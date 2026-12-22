@@ -57,8 +57,18 @@ Tested in `commands/packs.rs` (`stripping_takes_out_keys_tokens_secrets_and_home
 - Set the address in **Settings → Data → Packs → Library**, or in the zone library under **From your library**. Default: empty (the built-in curated library shows either way). Over the API: `PUT /api/library/source {url}`.
 - Its packs list in the zone library beside the curated zones. **Install** shows the same preview as any pack, then installs; nothing blocks on a prompt.
 - Where each pack came from, its version and what it installed are remembered (table `library_installs`, migration 160).
-- When the repo has a newer version the card says **Update available**. The update screen lists what changed per item: prompt changed (before and after), tools added or removed, an MCP server's command or address, variables to fill in, a skill's files. Added and removed items are named; a part that runs code (an MCP server that starts a program, a skill script, a zone's shell or file tools) is called out, and so is a rule that was left out.
-- **Update** takes the new version of everything you did not change. An item you also edited here asks which to keep (**Keep mine**, the default, or **Take the new one**). New items install; items the pack dropped stay where they are; one you deleted stays deleted. Your zone's provider and model, its approval rules and sandbox, MCP values you filled in, names and on/off are never overwritten; a new version can only add stricter rules. Boards and automations are not updated in place (the old one stays).
+- When the repo has a newer version the card says **Update available**. The update screen lists what changed per item: prompt changed (before and after), tools added or removed, an MCP server's command or address, variables to fill in, a skill's files. Added and removed items are named; a part that runs code (an MCP server that starts a program, a skill script, a zone's shell or file tools) is called out, and so is a rule that was left out. If you changed the item, the list is against yours, not against the pack's old version. A zone that a switched-on automation runs in says so.
+- **Update** takes the new version of everything you did not change. An item you also edited here asks which to keep (**Keep mine**, the default, or **Take the new one**). New items install; items the pack dropped stay where they are; one you deleted stays deleted. Your zone's provider and model, its approval rules and sandbox, MCP values you filled in, names and on/off are never overwritten. A new version can only add stricter rules, and not where you set your own: a rule you made looser or stricter in the zone since you installed it stays as you set it, whatever you choose here. The preview says what was left out, and which stricter rules of the pack aren't added for that reason. A stricter rule you passed over with **Keep mine** is offered again the next time the pack changes that zone. Something that couldn't be updated is named, and the card goes on saying **Update available** for it.
+- **A file of a folder skill** that the new version drops is deleted, if it is still as the pack made it. One you changed stays, and so does every file of your own.
+- **A server that would start or reach something else** waits for you again: another command, argument or variable needs your approval as a new one does, and one with another address is switched off until you switch it on in Settings → MCP, so what you filled in doesn't go there by itself.
+- **Boards and automations are updated in place** (T181): the same board, the same automation, so open tabs, links, run history and its place in the sidebar stay.
+  - One you changed asks: **Keep mine** (the default), **Take the new one**, or **Keep both** (the new one is added beside yours, and is the one later updates change). What you changed is judged by what is there, paths included.
+  - A board as it was before an update is in its History, named "Before update 1.1" (what is on it and its pages, not its paper or scale). Your name for it, its sound and how pen and touch work on it are never part of an update.
+  - An automation keeps its switch, name, zones (also each step's), project, folder, repository, calendar, mail server, sign-ins, webhook address and token, daily and hourly limits and run history. The update never switches one on. The preview says in full what would be different here: prompt, steps that come and go, a question it no longer asks, when it runs. A step that is new runs in the zone the pack made for it, or in the automation's own if it names none; the preview says which. A run that is going, or waiting for your answer, finishes the old way. If one is on and the new version couldn't run, it is left as it was.
+  - If the new version is set off in another way (a webhook instead of a schedule), it is added beside yours, switched off.
+  - **Installed before this**: MultiZone remembered which board or automation came from the pack, but not how it looked. If it is still exactly what the pack brought, it is updated like any other. If not, the preview says it can't tell whether you changed it, and asks, with Keep mine as the default. This also offers what earlier updates left behind.
+  - A pack installed from a file has no updates: installing it again gives a second copy, as always.
+- Between the preview and **Update**, nothing may move: if the library or one of the things here changed meanwhile, nothing is written and you are told to look again. Something you edit while the update runs is left as you made it, named, and stays on offer. If MultiZone closes halfway, the next update goes on from there.
 
 ### Over the API
 
@@ -68,10 +78,10 @@ Tested in `commands/packs.rs` (`stripping_takes_out_keys_tokens_secrets_and_home
 | `GET /api/library/packs` | `{source, name, packs: [{id, name, description, version, installedVersion, updateAvailable}], error}` |
 | `POST /api/library/preview` | `{packId}` → as `/api/packs/preview` |
 | `POST /api/library/install` | `{packId}` → as `/api/packs/install`, and remembered |
-| `POST /api/library/update/preview` | `{packId}` → `{fromVersion, toVersion, items: [{kind, packId, name, status, lines, edited, deletedHere}], runsCode}` |
-| `POST /api/library/update` | `{packId, choices?: {"zone:<packId>": "theirs"}}` → `{updated, kept, added, removedFromPack, skipped, failures}` |
+| `POST /api/library/update/preview` | `{packId}` → `{fromVersion, toVersion, items: [{kind, packId, name, status, lines, edited, unsure, canKeepBoth, beside, deletedHere}], runsCode, seen}` |
+| `POST /api/library/update` | `{packId, choices?: {"zone:<packId>": "theirs", "board:<packId>": "both"}, seen?}` (`seen` from the preview: 409 when something changed since) → `{updated, kept, added, removedFromPack, skipped, failures}` |
 
-`app_control` (an agent) may not install or update to a pack whose zones carry approval rules.
+`app_control` (an agent) may not install or update to a pack whose zones carry approval rules, nor update one that changes an automation that is switched on or a zone it runs in: you do that, where you see what changes.
 
 ### Publish your own
 
@@ -98,4 +108,6 @@ packs/another.mzpack.json
 
 Rules: `path` stays inside the repo; a `sha256` that doesn't match refuses the pack; versions compare as numbers (`1.10.0` is newer than `1.9.0`, `1.2.0-beta` older than `1.2.0`). A GitHub address `https://github.com/you/lib` reads the default branch; `…/tree/branch/folder` reads a branch or folder. Any http(s) folder holding `index.json` also works.
 
-Tested in `commands/library_source.rs` (source URLs, version compare, index parsing, the diff, edit detection) and `scripts/library-index.test.mjs`.
+An id in a pack is only ever looked up in what that pack installed here, so a pack can't name something of yours to overwrite it.
+
+Tested in `commands/library_source.rs` (source URLs, version compare, index parsing, the diff, edit detection, boards and automations in place) and `scripts/library-index.test.mjs`.

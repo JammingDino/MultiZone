@@ -148,6 +148,9 @@ const KINDS: [(&str, &str); 7] = [
 /// The fields of an item that count as its content, in one comparable shape:
 /// tool lists sorted, MCP env and header values dropped (they are the user's own).
 fn norm(kind: &str, v: &Value) -> Map<String, Value> {
+    if kind == "automation" {
+        return crate::triggers::content(v);
+    }
     let names = |k: &str| {
         let mut n: Vec<String> = match v.get(k) {
             Some(Value::String(s)) => serde_json::from_str::<Value>(s).ok().map(|j| match j {
@@ -167,8 +170,7 @@ fn norm(kind: &str, v: &Value) -> Map<String, Value> {
         "mcpServer" => &["transport", "command", "url"],
         "savedRun" => &["description", "template", "params"],
         "skillFolder" => &["description", "files"],
-        "automation" => &["kind", "prompt", "config", "steps", "maxPerHour", "retries", "backoffSeconds", "dailyCapUsd", "carryOn", "catchUp"],
-        "board" => &["items", "pages", "paper"],
+        "board" => &["paper", "paperColor", "unit"],
         _ => &[],
     };
     let mut m: Map<String, Value> = fields.iter().map(|k| (k.to_string(), v.get(*k).cloned().unwrap_or(Value::Null))).collect();
@@ -178,6 +180,11 @@ fn norm(kind: &str, v: &Value) -> Map<String, Value> {
     match kind {
         "zone" => { m.insert("toolsEnabled".into(), names("toolsEnabled")); }
         "mcpServer" => { m.insert("env".into(), names("env")); m.insert("headers".into(), names("headers")); }
+        // How a finger or a pen works on it (touch, pressure) is the user's.
+        "board" => {
+            for k in ["items", "pages"] { m.insert(k.into(), json!(v[k].as_array().cloned().unwrap_or_default())); }
+            m.insert("scale".into(), json!(v["scale"].as_f64().unwrap_or(1.0)));
+        }
         _ => {}
     }
     m
@@ -204,16 +211,170 @@ fn list_diff(label: &str, old: &Value, new: &Value, out: &mut Vec<String>) {
     }
 }
 
-/// Plain sentences on what differs between two versions of one item.
-fn describe(kind: &str, old: &Value, new: &Value) -> Vec<String> {
+/// A changed text as it was and as it is, without the long stretches at its start and end that stayed the same: a change far
+/// into a prompt must show. What is left out is counted.
+fn changed_part(old: &str, new: &str) -> (String, String) {
+    let (o, n): (Vec<char>, Vec<char>) = (old.chars().collect(), new.chars().collect());
+    let start = o.iter().zip(&n).take_while(|(a, b)| a == b).count();
+    let most = o.len().min(n.len()) - start;
+    let end = o.iter().rev().zip(n.iter().rev()).take(most).take_while(|(a, b)| a == b).count();
+    // From a whole word on, where there is one near.
+    let near = |same: &[char]| same.iter().position(|c| c.is_whitespace()).map_or(0, |i| i + 1);
+    let from = if start > 40 { start - 30 + near(&o[start - 30..start]) } else { 0 };
+    let to = if end > 40 { end - 30 + near(&o[o.len() - end..].iter().take(30).rev().copied().collect::<Vec<_>>()) } else { 0 };
+    // Characters that don't show, or turn the text around them, could hide what it says.
+    let shown = |c: &char| if matches!(*c, '\u{200B}' | '\u{200E}' | '\u{200F}' | '\u{202A}'..='\u{202E}' | '\u{2060}'..='\u{2069}' | '\u{FEFF}' | '\u{E0000}'..='\u{E007F}') { '\u{FFFD}' } else { *c };
+    const MOST: usize = 4000;
+    let cut = |t: &[char]| {
+        let part = &t[from..t.len() - to];
+        let mut s = short(&part.iter().take(MOST).map(shown).collect::<String>(), MOST);
+        if part.len() > MOST { s.push_str(&format!("… and {} more characters", part.len() - MOST)); }
+        format!("“{}{s}{}”", if from > 0 { "…" } else { "" }, if to > 0 { "…" } else { "" })
+    };
+    (cut(&o), cut(&n))
+}
+
+/// `timeOfDay` as words, and a setting's value in them.
+fn words(key: &str) -> String {
+    match key {
+        "carryOn" => "Goes on after a restart".into(),
+        "catchUp" => "Missed events it catches up on".into(),
+        "if" => "Only if".into(),
+        "ask" => "Asks you first".into(),
+        "message" => "What it asks you".into(),
+        "toolConfig" => "Tool settings".into(),
+        "isLeader" => "Can hand work to other zones".into(),
+        k if k.chars().count() > 60 => short(k, 60),
+        "after" => "Comes after step".into(),
+        "runName" => "Name of its first step".into(),
+        "paperColor" => "Paper colour".into(),
+        _ => key.chars().enumerate().flat_map(|(i, c)| match c {
+            '_' => vec![' '],
+            c if i == 0 => c.to_uppercase().collect::<Vec<_>>(),
+            c if c.is_uppercase() => std::iter::once(' ').chain(c.to_lowercase()).collect(),
+            c => vec![c],
+        }).collect(),
+    }
+}
+fn said(v: &Value) -> String {
+    let list = |l: Vec<String>, by: &str| if l.is_empty() { "none".to_string() } else { l.join(by) };
+    match v {
+        Value::Null => "none".into(),
+        Value::Bool(b) => if *b { "yes" } else { "no" }.into(),
+        Value::String(s) if s.is_empty() => "none".into(),
+        Value::String(s) => s.clone(),
+        Value::Array(a) => list(a.iter().map(said).collect(), ", "),
+        Value::Object(o) => list(o.values().map(said).collect(), " "),
+        n => n.to_string(),
+    }
+}
+
+/// Every key two objects differ in, as a sentence each.
+fn key_diffs(before: &str, o: &Value, n: &Value, skip: &[&str], out: &mut Vec<String>) {
+    let keys: std::collections::BTreeSet<&String> = [o, n].into_iter().filter_map(Value::as_object).flat_map(Map::keys).collect();
+    for k in keys.into_iter().filter(|k| !skip.contains(&k.as_str()) && o[k.as_str()] != n[k.as_str()]) {
+        let (a, b) = (&o[k.as_str()], &n[k.as_str()]);
+        let none = |v: &Value| v.is_null() || v == "";
+        let text = |v: &Value| if none(v) { String::new() } else { said(v) };
+        let (mut x, mut y) = (text(a), text(b));
+        if a.is_string() || b.is_string() || x.len().max(y.len()) > 60 {
+            (x, y) = changed_part(&x, &y);
+        }
+        if none(a) { x = "none".into(); }
+        if none(b) { y = "none".into(); }
+        out.push(format!("{before}{} changed: {x} → {y}", words(k)));
+    }
+}
+
+/// What a new version changes in an automation, said in full: this is what the user agrees to. `zones`: what the pack's zones
+/// are called here, by their id in the pack.
+fn describe_automation(old: &Value, new: &Value, zones: &HashMap<String, String>) -> Vec<String> {
+    let (o, n) = (Value::Object(norm("automation", old)), Value::Object(norm("automation", new)));
+    let mut out = Vec::new();
+    let list = |v: &Value| v["steps"].as_array().cloned().unwrap_or_default();
+    let (os, ns) = (list(&o), list(&n));
+    let named = |s: &Value| Some(str_of(s, "name")).filter(|t| !t.trim().is_empty()).map(|t| format!(" “{}”", short(t, 80))).unwrap_or_default();
+    // First what it no longer waits for: that is what makes it do more by itself.
+    for (i, w) in os.iter().enumerate() {
+        let now = ns.iter().find(|s| s["id"] == w["id"]);
+        if w["type"] == "approval" && now.is_none_or(|s| s["type"] != "approval") {
+            out.push(format!("It no longer stops to ask you {}", changed_part("", str_of(w, "message")).1));
+        } else if !w["ask"].is_null() && now.is_some_and(|s| s["ask"].is_null()) {
+            out.push(format!("Step {}{} no longer asks you before it runs", i + 2, named(w)));
+        }
+    }
+    key_diffs("", &o, &n, &["kind", "config", "steps"], &mut out);
+    key_diffs("What sets it off: ", &o["config"], &n["config"], &[], &mut out);
+    let empty = vec![];
+    let raw = new["steps"].as_array().unwrap_or(&empty);
+    // One of another type is another step: it doesn't keep its zone either (`triggers::pack_update`).
+    let same = |a: &Value, b: &Value| a["id"] == b["id"] && a["type"] == b["type"];
+    for (i, s) in ns.iter().enumerate() {
+        let at = i + 2;
+        let next = |s: &Value, n: usize| s["after"] == json!([{ "step": n - 1 }]); // simply after the one before it
+        let Some((w, was)) = os.iter().enumerate().find(|(_, w)| same(w, s)) else {
+            let zone = raw.iter().filter(|r| r.is_object()).nth(i).and_then(|r| zones.get(str_of(r, "zoneId")));
+            let zone = zone.map_or_else(|| "this automation's own zone".to_string(), |z| format!("the zone “{}”", short(z, 80)));
+            let does = match str_of(s, "type") {
+                "approval" => format!("stops and asks you {}", changed_part("", str_of(s, "message")).1),
+                "split" => format!("goes one of two ways: {}", changed_part("", &said(&s["if"])).1),
+                _ => format!("runs in {zone}: {}", changed_part("", str_of(s, "prompt")).1),
+            };
+            out.push(format!("New step {at}{}: {does}", named(s)));
+            let told = |k: &str| match k {
+                "if" => s["type"] == "split",
+                "after" => next(s, at),
+                _ => s[k].is_null(),
+            };
+            out.extend(["after", "if", "ask", "retries"].iter().filter(|k| !told(k) && !s[**k].is_null()).map(|k| format!("New step {at}: {}: {}", words(k), changed_part("", &said(&s[*k])).1)));
+            continue;
+        };
+        let skip = [Some("id"), s["ask"].is_null().then_some("ask"), (next(was, w + 2) && next(s, at)).then_some("after")];
+        key_diffs(&format!("Step {at}{}: ", named(s)), was, s, &skip.into_iter().flatten().collect::<Vec<_>>(), &mut out);
+    }
+    for (i, w) in os.iter().enumerate().filter(|(_, w)| w["type"] != "approval" && !ns.iter().any(|s| same(w, s))) {
+        out.push(format!("Step {}{} is gone: {}", i + 2, named(w), changed_part("", &if w["type"] == "split" { said(&w["if"]) } else { str_of(w, "prompt").to_string() }).1));
+    }
+    out
+}
+
+fn describe_board(old: &Value, new: &Value) -> Vec<String> {
+    let (o, n) = (Value::Object(norm("board", old)), Value::Object(norm("board", new)));
+    let list = |v: &Value, k: &str| v[k].as_array().cloned().unwrap_or_default();
+    let (was, now) = (list(&o, "items"), list(&n, "items"));
+    let mut left: HashMap<String, i64> = HashMap::new();
+    was.iter().for_each(|i| *left.entry(i.to_string()).or_default() += 1);
+    now.iter().for_each(|i| *left.entry(i.to_string()).or_default() -= 1);
+    let (gone, came) = left.values().fold((0, 0), |(g, c), n| (g + (*n).max(0), c + (-*n).max(0)));
+    let mut out = Vec::new();
+    if gone + came > 0 {
+        out.push(format!("{} items instead of {}: {came} new, {gone} of the old ones gone", now.len(), was.len()));
+    } else if was != now {
+        out.push("What lies on top of what changed".into());
+    }
+    if o["pages"] != n["pages"] {
+        out.push(format!("Pages changed: {} → {}", list(&o, "pages").len().max(1), list(&n, "pages").len().max(1)));
+    }
+    key_diffs("", &o, &n, &["items", "pages"], &mut out);
+    out
+}
+
+/// Plain sentences on what differs between two versions of one item (`zones` as in [`describe_automation`]).
+fn describe(kind: &str, old: &Value, new: &Value, zones: &HashMap<String, String>) -> Vec<String> {
+    match kind {
+        "automation" => return describe_automation(old, new, zones),
+        "board" => return describe_board(old, new),
+        _ => {}
+    }
     let (o, n) = (norm(kind, old), norm(kind, new));
-    let (mut lines, mut other) = (Vec::new(), Vec::new());
+    let mut lines = Vec::new();
     for (k, nv) in &n {
         let ov = o.get(k).unwrap_or(&Value::Null);
-        if ov == nv {
+        let unset = |v: &Value| v.is_null() || *v == false || v.as_str().is_some_and(|s| ["", "{}", "[]"].contains(&s));
+        if ov == nv || (unset(ov) && unset(nv)) {
             continue;
         }
-        let text = |label: &str| format!("{label} changed: “{}” → “{}”", short(ov.as_str().unwrap_or(""), 80), short(nv.as_str().unwrap_or(""), 80));
+        let text = |label: &str| { let (a, b) = changed_part(ov.as_str().unwrap_or(""), nv.as_str().unwrap_or("")); format!("{label} changed: {a} → {b}") };
         match k.as_str() {
             "toolsEnabled" => list_diff("Tools", ov, nv, &mut lines),
             "env" => list_diff("Environment variables to fill in", ov, nv, &mut lines),
@@ -235,11 +396,16 @@ fn describe(kind: &str, old: &Value, new: &Value) -> Vec<String> {
             "description" => lines.push(text("Description")),
             "command" => lines.push(text("Command")),
             "url" => lines.push(text("Address")),
-            other_key => other.push(other_key.to_string()),
+            "approvals" => lines.extend(crate::approvals::stricter(ov.as_str(), nv.as_str()).into_iter().map(|s| format!("Stricter now: {s}"))),
+            // Tool settings are an object written as text: what changed inside them, not that something did.
+            _ => {
+                let open = |v: &Value| v.as_str().and_then(|s| serde_json::from_str::<Value>(s).ok()).filter(Value::is_object);
+                match (open(ov), open(nv)) {
+                    (None, None) => key_diffs("", &json!({ k: ov }), &json!({ k: nv }), &[], &mut lines),
+                    (a, b) => key_diffs(&format!("{}: ", words(k)), &a.unwrap_or(json!({})), &b.unwrap_or(json!({})), &[], &mut lines),
+                }
+            }
         }
-    }
-    if !other.is_empty() {
-        lines.push(format!("Settings changed: {}", other.join(", ")));
     }
     lines
 }
@@ -257,6 +423,31 @@ pub struct ItemDiff {
     pub edited: bool,
     /// Changed in the pack but deleted here: left alone.
     pub deleted_here: bool,
+    /// Installed before boards and automations were updated in place, and not as the pack brought it: whether the user
+    /// changed it can't be told, so it counts as `edited`.
+    pub unsure: bool,
+    /// "Keep both" is a choice for it (a board or an automation).
+    pub can_keep_both: bool,
+    /// The new version starts in another way, which an automation can't change to: it is added beside the one here.
+    pub beside: bool,
+    /// An automation that is switched on here, or a zone that one runs in.
+    #[serde(skip)]
+    on: bool,
+    /// [`item_fp`] of the one here when this was worked out.
+    #[serde(skip)]
+    here: String,
+}
+
+impl ItemDiff {
+    fn new(kind: &'static str, id: &str, item: &Value, status: &'static str) -> Self {
+        let no = false;
+        Self { kind, pack_id: id.into(), name: name_of(item), status, lines: vec![], edited: no, deleted_here: no, unsure: no, can_keep_both: no, beside: no, on: no, here: String::new() }
+    }
+}
+
+/// Kinds whose update is told by what is here, not only by what the pack changed, and that can be kept beside the new one.
+fn is_whole(kind: &str) -> bool {
+    matches!(kind, "board" | "automation")
 }
 
 fn items_of<'a>(pack: &'a Value, list: &str) -> BTreeMap<String, &'a Value> {
@@ -270,25 +461,25 @@ fn name_of(v: &Value) -> String {
 /// What changed between the installed version of a pack and a new one.
 pub fn diff_packs(old: &Value, new: &Value) -> Vec<ItemDiff> {
     let mut out = Vec::new();
+    let zones = items_of(new, "zones").into_iter().map(|(id, z)| (id, name_of(z))).collect();
     for (kind, list) in KINDS {
         let (o, n) = (items_of(old, list), items_of(new, list));
-        let mk = |status, id: &String, item: &Value, lines| ItemDiff { kind, pack_id: id.clone(), name: name_of(item), status, lines, edited: false, deleted_here: false };
         for (id, item) in &n {
             match o.get(id) {
-                None => out.push(mk("added", id, item, vec![])),
+                None => out.push(ItemDiff::new(kind, id, item, "added")),
                 Some(prev) if item_fp(kind, prev) != item_fp(kind, item) => {
-                    let mut lines = describe(kind, prev, item);
+                    let mut lines = describe(kind, prev, item, &zones);
                     if lines.is_empty() {
                         lines.push("Changed".into());
                     }
-                    out.push(mk("changed", id, item, lines));
+                    out.push(ItemDiff { lines, ..ItemDiff::new(kind, id, item, "changed") });
                 }
                 _ => {}
             }
         }
         for (id, item) in &o {
             if !n.contains_key(id) {
-                out.push(mk("removed", id, item, vec![]));
+                out.push(ItemDiff::new(kind, id, item, "removed"));
             }
         }
     }
@@ -305,6 +496,9 @@ struct Tracked {
     local_id: String,
     /// [`item_fp`] of the item here as installed (or as last updated).
     fp: String,
+    /// A zone: the approval rules and sandbox it was given by the pack, over all its versions. None: installed before this was kept.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    given: Option<Value>,
 }
 
 #[derive(sqlx::FromRow)]
@@ -338,27 +532,194 @@ async fn record(db: &SqlitePool, source: &str, pack_id: &str) -> AppResult<Optio
         .await?)
 }
 
-/// Current fingerprints of what is installed here, by `kind:localId`. An item
-/// the user deleted is missing.
-async fn local_fps(db: &SqlitePool, local: &[(String, String)]) -> AppResult<HashMap<String, String>> {
+/// What is installed here as it is now, by `kind:localId`, with nothing stripped. An item the user deleted is missing.
+async fn here_now(db: &SqlitePool, local: &[(String, String)]) -> AppResult<HashMap<String, Value>> {
     let ids = |k: &str| local.iter().filter(|(kind, _)| kind == k).map(|(_, id)| id.clone()).collect::<Vec<_>>();
+    let still = |ids: Vec<String>, table: &'static str| async move {
+        let have: HashSet<String> = sqlx::query_scalar(&format!("SELECT id FROM {table}")).fetch_all(db).await?.into_iter().collect();
+        AppResult::Ok(ids.into_iter().filter(|i| have.contains(i)).collect::<Vec<_>>())
+    };
     let sel = PackSelection {
         zone_ids: ids("zone"),
         skill_ids: ids("skill"),
         skill_folders: ids("skillFolder"),
         mcp_server_ids: ids("mcpServer"),
         saved_run_ids: ids("savedRun"),
+        trigger_ids: still(ids("automation"), "triggers").await?,
+        board_ids: still(ids("board"), "boards").await?,
         ..Default::default()
     };
-    let pack = packs::build(db, &sel, None).await?;
+    let pack = packs::unstripped(db, &sel, None).await?;
     let mut out = HashMap::new();
     for (kind, list) in KINDS {
         for (id, item) in items_of(&pack, list) {
-            // build() carries a folder skill by its on-disk name (what an install tracks it by).
-            out.insert(format!("{kind}:{id}"), item_fp(kind, item));
+            // A folder skill goes by its on-disk name (what an install tracks it by).
+            out.insert(format!("{kind}:{id}"), item.clone());
         }
     }
     Ok(out)
+}
+
+async fn local_fps(db: &SqlitePool, local: &[(String, String)]) -> AppResult<HashMap<String, String>> {
+    let fp = |(k, v): (String, Value)| { let f = item_fp(k.split(':').next().unwrap_or(""), &v); (k, f) };
+    Ok(here_now(db, local).await?.into_iter().map(fp).collect())
+}
+
+/// The pack's zones that are here: their id in the pack → here. An id the pack didn't bring leads nowhere.
+async fn zone_map(db: &SqlitePool, tracked: &[Tracked]) -> AppResult<HashMap<String, String>> {
+    let have: HashSet<String> = sqlx::query_scalar("SELECT id FROM zones").fetch_all(db).await?.into_iter().collect();
+    Ok(tracked.iter().filter(|t| t.kind == "zone" && have.contains(&t.local_id)).map(|t| (t.pack_id.clone(), t.local_id.clone())).collect())
+}
+
+/// A pack's item with the MCP servers it names as they are called here.
+fn with_ids_here(item: &Value, map: &HashMap<String, String>) -> Value {
+    serde_json::from_str(&packs::remap_mcp(&item.to_string(), map)).unwrap_or_else(|_| item.clone())
+}
+
+/// A zone's rules as [`packs::ZoneHere::was`] has them.
+fn rules_of(approvals: Option<&str>, tool_config: Option<&str>) -> Value {
+    let mode = tool_config.and_then(|c| serde_json::from_str::<Value>(c).ok()).and_then(|c| c.get("shell_sandbox").cloned());
+    json!({ "approvals": approvals, "toolConfig": mode.map(|m| json!({ "shell_sandbox": m }).to_string()) })
+}
+
+/// The rules a zone was given once the pack's `item` is written over it: `given` so far, and what `item` makes stricter.
+fn given_with(item: &Value, given: &Value) -> Value {
+    let text = |k: &str| given[k].as_str().map(str::to_string);
+    let untouched = packs::ZoneHere { approvals: text("approvals"), tool_config: text("toolConfig").unwrap_or_default(), was: given.clone() };
+    let r = packs::zone_rules(item, &Value::Null, Some(&untouched));
+    rules_of(r.approvals.as_deref(), r.tool_config.as_deref())
+}
+
+/// The zones here that came with `rec`, by their id in the pack.
+async fn zones_here(db: &SqlitePool, rec: &Rec) -> AppResult<HashMap<String, packs::ZoneHere>> {
+    let (base, map, mut out) = (rec.base(), rec.map(), HashMap::new());
+    let olds = items_of(&base, "zones");
+    for t in rec.tracked().into_iter().filter(|t| t.kind == "zone") {
+        let row: Option<(Option<String>, String)> = sqlx::query_as("SELECT approvals, tool_config FROM zones WHERE id = ?1").bind(&t.local_id).fetch_optional(db).await?;
+        let Some((approvals, tool_config)) = row else { continue };
+        let was = match t.given {
+            Some(g) => g,
+            // Installed before this was kept. Nobody touched it: what it has is what it was given.
+            None if local_fps(db, &[("zone".into(), t.local_id.clone())]).await?.values().any(|fp| *fp == t.fp) => rules_of(approvals.as_deref(), Some(&tool_config)),
+            // Else it may have been given what the pack last had: a rule of those that isn't here stays out, and the preview says so.
+            None => olds.get(&t.pack_id).map(|z| given_with(&with_ids_here(z, &map), &Value::Null)).unwrap_or_default(),
+        };
+        out.insert(t.pack_id, packs::ZoneHere { approvals, tool_config, was });
+    }
+    Ok(out)
+}
+
+/// Whether the zone's approval rules or sandbox aren't as the pack gave them.
+fn own_rules(here: &packs::ZoneHere) -> bool {
+    let open = |s: Option<&str>| s.and_then(|s| serde_json::from_str::<Value>(s).ok()).filter(|v| *v != json!({}));
+    let mode = |s: Option<&str>| open(s).map(|v| v["shell_sandbox"].clone()).filter(|m| !m.is_null());
+    open(here.approvals.as_deref()) != open(here.was["approvals"].as_str()) || mode(Some(&here.tool_config)) != mode(here.was["toolConfig"].as_str())
+}
+
+/// What updating `rec` to `new` changes here, written nowhere.
+async fn compare(db: &SqlitePool, rec: &Rec, new: &Value) -> AppResult<Vec<ItemDiff>> {
+    let base = rec.base();
+    let mut diffs = diff_packs(&base, new);
+    let tracked = rec.tracked();
+    let here = here_now(db, &tracked.iter().map(|t| (t.kind.clone(), t.local_id.clone())).collect::<Vec<_>>()).await?;
+    let find = |kind: &str, id: &str| tracked.iter().find(|t| t.kind == kind && t.pack_id == id).and_then(|t| Some((t, here.get(&format!("{kind}:{}", t.local_id))?)));
+    // What is new says what it is and what it will be called, as an install does (both lists go by kind, then id).
+    let added = subpack(new, |k, id| diffs.iter().any(|d| d.status == "added" && d.kind == k && d.pack_id == id));
+    let items = packs::preview_against(&added, &packs::taken(db).await?).items;
+    for (d, i) in diffs.iter_mut().filter(|d| d.status == "added").zip(items) {
+        (d.name, d.lines) = (i.install_as, vec![i.detail]);
+    }
+    let zones: HashMap<String, String> = diffs.iter().filter(|d| d.kind == "zone" && d.status == "added").map(|d| (d.pack_id.clone(), d.name.clone()))
+        .chain(tracked.iter().filter(|t| t.kind == "zone").filter_map(|t| Some((t.pack_id.clone(), name_of(here.get(&format!("zone:{}", t.local_id))?))))).collect();
+    let on: Vec<(String, Option<String>, String)> = sqlx::query_as("SELECT name, zone_id, steps FROM triggers WHERE enabled = 1").fetch_all(db).await?;
+    let runs_in = |zone: &str| on.iter().filter(|(_, own, steps)| own.as_deref() == Some(zone) || serde_json::from_str::<Vec<Value>>(steps).unwrap_or_default().iter().any(|s| s["zoneId"] == zone)).map(|(name, ..)| format!("“{}”", short(name, 80))).collect::<Vec<_>>();
+    for d in diffs.iter_mut().filter(|d| d.status == "removed") {
+        d.deleted_here = find(d.kind, &d.pack_id).is_none();
+    }
+    let (settings, held) = (packs::app_settings(db).await?, zones_here(db, rec).await?);
+    for (kind, list) in KINDS {
+        let (olds, news) = (items_of(&base, list), items_of(new, list));
+        if is_whole(kind) {
+            // Updates before these were updated in place left them behind: not what the pack changed now, but not what is here either.
+            for (id, item) in &news {
+                let missed = find(kind, id).is_some_and(|(t, now)| t.fp.is_empty() && item_fp(kind, now) != item_fp(kind, item));
+                if missed && !diffs.iter().any(|d| d.kind == kind && &d.pack_id == id) {
+                    diffs.push(ItemDiff::new(kind, id, item, "changed"));
+                }
+            }
+        }
+        for d in diffs.iter_mut().filter(|d| d.kind == kind && d.status == "changed") {
+            let (Some((t, now)), Some(item)) = (find(kind, &d.pack_id), news.get(&d.pack_id)) else { d.deleted_here = true; continue };
+            // A zone as it would be written: without the rules that are looser than the user's own.
+            let mut item = (*item).clone();
+            let mut says = Vec::new();
+            if kind == "skillFolder" {
+                (item, says) = folder_after(now, olds.get(&d.pack_id).copied().unwrap_or(&Value::Null), &item, &t.local_id);
+            }
+            if kind == "zone" {
+                item = with_ids_here(&item, &rec.map());
+                let r = packs::zone_rules(&item, &settings, held.get(&d.pack_id));
+                // The rules of the user's that stay though the pack is stricter: what an install would have given.
+                let all = packs::zone_rules(&item, &settings, None);
+                let sandbox = |c: &Option<String>| rules_of(None, c.as_deref())["toolConfig"] == json!(r#"{"shell_sandbox":"always"}"#);
+                says = crate::approvals::stricter(r.approvals.as_deref(), all.approvals.as_deref());
+                if sandbox(&all.tool_config) && !sandbox(&r.tool_config) { says.push("its commands always run in the shell sandbox".into()); }
+                says.iter_mut().for_each(|s| *s = format!("Stricter in the pack, but this zone's own rule stays: {s}"));
+                (item["approvals"], item["toolConfig"]) = (json!(r.approvals), json!(r.tool_config));
+                // What a zone gets when its pack doesn't say (`upsert_zone_in`).
+                for (k, v) in [("thinkingEnabled", json!(true)), ("thinkingEffort", json!("medium"))] {
+                    if item[k].is_null() { item[k] = v; }
+                }
+            }
+            let item = &item;
+            let (fp, new_fp) = (item_fp(kind, now), item_fp(kind, item));
+            d.edited = fp != t.fp && fp != new_fp;
+            d.here = fp;
+            if !is_whole(kind) {
+                // Taking the new one changes what is here, which may be behind what the pack last had.
+                if d.edited || matches!(kind, "zone" | "skillFolder") { d.lines = describe(kind, now, item, &zones); }
+                d.lines.extend(says);
+                // What was left out is said with the warnings (`packs::zone_warnings`).
+                if kind == "zone" && held.get(&d.pack_id).is_some_and(own_rules) { d.lines.push("The approval rules and sandbox this zone has stay.".into()); }
+                let names = |v: &Value| norm(kind, v)["env"].clone();
+                if kind == "mcpServer" && str_of(item, "transport") == "stdio" {
+                    // The approval is for the command with its variables (`mcp::trust::fingerprint`).
+                    if server_moved(now, item) || names(now) != names(item) { d.lines.push("It won't start until you approve it again.".into()); }
+                } else if kind == "mcpServer" && server_moved(now, item) {
+                    d.lines.push("It is switched off until you switch it on again, in Settings → MCP, so nothing you filled in goes to the new address by itself.".into());
+                }
+                if d.lines.is_empty() { d.lines.push(if kind == "zone" { "Nothing in yours would change." } else { "Changed" }.into()); }
+                let live = if kind == "zone" { runs_in(&t.local_id) } else { vec![] };
+                d.on = !live.is_empty();
+                if d.on { d.lines.push(format!("Switched on and running in this zone: {}", live.join(", "))); }
+                continue;
+            }
+            d.name = name_of(now);
+            d.can_keep_both = true;
+            d.unsure = d.edited && t.fp.is_empty();
+            if t.fp.is_empty() && olds.get(&d.pack_id).is_some_and(|b| item_fp(kind, b) == d.here) {
+                (d.unsure, d.edited) = (false, false); // still just what the pack brought
+            }
+            d.lines = describe(kind, now, item, &zones);
+            if kind == "board" {
+                if !d.edited { d.lines.push("The board as it is now is kept in its History.".into()); }
+                continue;
+            }
+            d.on = sqlx::query_scalar("SELECT enabled FROM triggers WHERE id = ?1").bind(&t.local_id).fetch_optional(db).await?.unwrap_or(false);
+            if now["kind"] != item["kind"] {
+                (d.beside, d.edited, d.unsure, d.can_keep_both) = (true, false, false, false);
+                d.lines = vec![format!("The new version is set off in another way ({} instead of {}), so it is added beside yours, switched off. Yours stays as it is.", short(&said(&item["kind"]), 40), said(&now["kind"]))];
+                continue;
+            }
+            d.lines.push(match (d.on, d.edited) {
+                (true, false) => "It is on here and stays on: its next run does the new version. A run that is going finishes the old one.",
+                (true, true) => "It is on here and stays on: if you take the new one, its next run does that.",
+                _ => "It is off here and stays off.",
+            }.into());
+            d.lines.push("Your zones, project, folder, sign-ins and limits stay as you set them.".into());
+        }
+    }
+    Ok(diffs)
 }
 
 // ─── Fetching ────────────────────────────────────────────────────────────────
@@ -485,6 +846,9 @@ pub async fn view(app: &AppHandle) -> AppResult<View> {
     Ok(v)
 }
 
+/// Installs and updates: two at once would each write down what is here without the other's.
+static ONE_AT_A_TIME: tokio::sync::Mutex<()> = tokio::sync::Mutex::const_new(());
+
 pub async fn preview(app: &AppHandle, pack_id: &str) -> AppResult<packs::Preview> {
     let (_, base, e) = entry(app, pack_id).await?;
     let pack = fetch_pack(&base, &e).await?;
@@ -492,11 +856,12 @@ pub async fn preview(app: &AppHandle, pack_id: &str) -> AppResult<packs::Preview
 }
 
 pub async fn install(app: &AppHandle, pack_id: &str, from_agent: bool) -> AppResult<packs::InstallResult> {
+    let _one = ONE_AT_A_TIME.lock().await;
     let db = app.state::<AppState>().db.clone();
     let (source, base, e) = entry(app, pack_id).await?;
     let pack = fetch_pack(&base, &e).await?;
     refuse_rules(&db, &pack, &[], from_agent).await?;
-    let out = packs::install_seeded(app, &pack, HashMap::new()).await?;
+    let out = packs::install(app, &pack).await?;
     let tracked = track(&db, &out.installed).await?;
     let now = super::now_ts();
     sqlx::query(
@@ -530,6 +895,7 @@ async fn track(db: &SqlitePool, installed: &[Installed]) -> AppResult<Vec<Tracke
             pack_id: i.pack_id.clone(),
             local_id: i.id.clone(),
             fp: fps.get(&format!("{}:{}", i.kind, i.id)).cloned().unwrap_or_default(),
+            given: None, // just installed, so it is known ([`zones_here`])
         })
         .collect())
 }
@@ -547,15 +913,15 @@ pub struct UpdatePreview {
     pub items: Vec<ItemDiff>,
     /// Plain sentences on added or changed parts that can run code here.
     pub runs_code: Vec<String>,
+    /// Stands for all of the above: an update sent with it is refused when the pack or what is here changed since.
+    pub seen: String,
 }
 
-/// The new pack, restricted to the items in `diffs` that are added or changed.
-fn subpack(new: &Value, diffs: &[&ItemDiff], statuses: &[&str]) -> Value {
+/// The new pack, restricted to the items `keep` (kind, id) wants. One for each id: of two that share one, the one the preview showed.
+fn subpack(new: &Value, keep: impl Fn(&str, &str) -> bool) -> Value {
     let mut p = new.clone();
     for (kind, list) in KINDS {
-        let keep: HashSet<&String> = diffs.iter().filter(|d| d.kind == kind && statuses.contains(&d.status)).map(|d| &d.pack_id).collect();
-        let kept: Vec<Value> = new.get(list).and_then(Value::as_array).into_iter().flatten().filter(|i| keep.contains(&pid(i))).cloned().collect();
-        p[list] = Value::Array(kept);
+        p[list] = items_of(new, list).into_iter().filter(|(id, _)| keep(kind, id)).map(|(_, i)| i.clone()).collect();
     }
     p
 }
@@ -572,34 +938,19 @@ async fn prepare(app: &AppHandle, pack_id: &str, from_agent: bool) -> AppResult<
         up_to_date: version_cmp(&e.version, &rec.version) != Ordering::Greater,
         items: vec![],
         runs_code: vec![],
+        seen: String::new(),
     };
     if prev.up_to_date {
         return Ok((rec, Value::Null, prev));
     }
     let new = fetch_pack(&base, &e).await?;
-    let tracked = rec.tracked();
-    refuse_rules(&db, &new, &tracked, from_agent).await?;
-    let mut diffs = diff_packs(&rec.base(), &new);
-    let local: Vec<_> = tracked.iter().map(|t| (t.kind.clone(), t.local_id.clone())).collect();
-    let fps = local_fps(&db, &local).await?;
-    for d in diffs.iter_mut().filter(|d| d.status == "changed") {
-        match tracked.iter().find(|t| t.kind == d.kind && t.pack_id == d.pack_id) {
-            Some(t) => match fps.get(&format!("{}:{}", t.kind, t.local_id)) {
-                Some(now) => d.edited = *now != t.fp,
-                None => d.deleted_here = true,
-            },
-            None => d.deleted_here = true,
-        }
-    }
-    let refs: Vec<&ItemDiff> = diffs.iter().collect();
-    let sub = subpack(&new, &refs, &["added", "changed"]);
-    let mut here = packs::Taken { settings: packs::app_settings(&db).await?, ..Default::default() };
-    for t in tracked.iter().filter(|t| t.kind == "zone") {
-        let row = sqlx::query_as("SELECT approvals, tool_config FROM zones WHERE id = ?1").bind(&t.local_id).fetch_optional(&db).await?;
-        here.zones_here.extend(row.map(|r| (t.pack_id.clone(), r)));
-    }
+    refuse_rules(&db, &new, &rec.tracked(), from_agent).await?;
+    prev.items = compare(&db, &rec, &new).await?;
+    let sub = subpack(&new, |k, id| prev.items.iter().any(|d| d.status != "removed" && d.kind == k && d.pack_id == id));
+    let here = packs::Taken { settings: packs::app_settings(&db).await?, zones_here: zones_here(&db, &rec).await?, ..Default::default() };
     prev.runs_code = packs::preview_against(&sub, &here).runs_code;
-    prev.items = diffs;
+    let here: Vec<String> = prev.items.iter().map(|d| format!("{}{}", d.here, d.on)).collect();
+    prev.seen = format!("{:x}", Sha256::digest(format!("{new}{}", here.join(",")).as_bytes()));
     Ok((rec, new, prev))
 }
 
@@ -648,149 +999,320 @@ fn keep_machine_keys(cur: &str, new: Option<String>) -> Option<String> {
     Some(Value::Object(m).to_string())
 }
 
+/// A folder skill as an update leaves it: the new version's files under the name it has here, and the files here that aren't
+/// the pack's to delete. Of those, the ones it had and the user changed are named in the second.
+fn folder_after(now: &Value, was: &Value, new: &Value, name: &str) -> (Value, Vec<String>) {
+    let mut item = new.clone();
+    if let Some(md) = new["files"]["SKILL.md"].as_str().filter(|_| name != str_of(new, "name")) {
+        item["files"]["SKILL.md"] = json!(packs::renamed_skill_md(md, name));
+    }
+    let mut kept = Vec::new();
+    for (f, text) in now["files"].as_object().into_iter().flatten().filter(|(f, _)| new["files"].get(f.as_str()).is_none()) {
+        let theirs = was["files"].get(f.as_str());
+        if f == "SKILL.md" || theirs != Some(text) {
+            if theirs.is_some() { kept.push(format!("{f} is no longer in the pack, but you changed it, so it stays")); }
+            if !item["files"].is_object() { item["files"] = json!({}); }
+            item["files"][f] = text.clone();
+        }
+    }
+    (item, kept)
+}
+
+/// A pack's new version `item` over the skill in `root`/`id`. A file only the version before (`was`) had goes, if it is still as that one was.
+fn put_folder(root: &std::path::Path, id: &str, item: &Value, was: &Value) -> AppResult<()> {
+    let dir = root.join(id);
+    let files = |v: &Value| v["files"].as_object().cloned().unwrap_or_default();
+    let news = files(item);
+    // First, and by a name that differs by more than its case: on most computers that is one file.
+    let stays: HashSet<String> = news.keys().map(|f| f.to_lowercase()).chain(["skill.md".to_string()]).collect();
+    for (rel, text) in files(was) {
+        if stays.contains(&rel.to_lowercase()) || safe_rel(&rel).is_none() { continue }
+        // `read_file` also refuses what leads out of the folder.
+        if crate::skillpacks::read_file(&dir, &rel).is_ok_and(|t| Some(&t[..]) == text.as_str()) {
+            std::fs::remove_file(dir.join(&rel))?;
+        }
+    }
+    for (rel, text) in news.iter().take(100) {
+        let Some(rel) = safe_rel(rel) else { continue };
+        let mut text = text.as_str().unwrap_or_default().to_string();
+        if rel == "SKILL.md" && id != str_of(item, "name") {
+            text = packs::renamed_skill_md(&text, id);
+        }
+        let path = dir.join(rel);
+        std::fs::create_dir_all(path.parent().unwrap_or(&dir))?;
+        std::fs::write(path, text)?;
+    }
+    Ok(())
+}
+
 /// Write the pack's version of one item over the one here, keeping what is this
 /// machine's own: a zone's provider and model, an MCP server's filled-in values, names, on/off.
-async fn apply_item(app: &AppHandle, kind: &str, item: &Value, local_id: &str, map: &HashMap<String, String>, from_agent: bool) -> AppResult<()> {
-    let db = app.state::<AppState>().db.clone();
-    match kind {
+/// Refused when the one here isn't as `d` showed it. `was` is the version the pack had before.
+#[allow(clippy::too_many_arguments)]
+async fn put_item(db: &SqlitePool, d: &ItemDiff, item: &Value, was: &Value, t: &mut Tracked, map: &HashMap<String, String>, zones: &HashMap<String, String>, version: &str, from_agent: bool) -> AppResult<Wrote> {
+    let id = t.local_id.clone();
+    if local_fps(db, &[(t.kind.clone(), id.clone())]).await?.get(&format!("{}:{id}", t.kind)) != Some(&d.here) {
+        return Err(changed_since());
+    }
+    let mut row = None;
+    match d.kind {
+        "board" => put_board(db, &id, item, &d.here, version).await?,
+        "automation" => put_automation(db, &id, item, zones, &d.here).await?,
         "zone" => {
-            let cur: crate::db::models::Zone = sqlx::query_as(&format!("SELECT {} FROM zones WHERE id = ?1", crate::db::models::ZONE_COLS))
-                .bind(local_id)
-                .fetch_one(&db)
-                .await?;
-            let mut input = packs::zone_input(item, cur.name.clone(), map, &packs::app_settings(&db).await?, Some(&(cur.approvals.clone(), cur.tool_config.clone())));
-            input.id = Some(local_id.into());
-            input.provider_id = cur.provider_id;
-            input.model = cur.model;
-            input.fallback_zone_id = cur.fallback_zone_id;
-            input.tool_config = keep_machine_keys(&cur.tool_config, input.tool_config);
-            super::zones::upsert_zone_in(&db, input).await?;
+            let (item, given) = (with_ids_here(item, map), t.given.clone().unwrap_or_default());
+            put_zone(db, &id, &item, &given).await?;
+            t.given = Some(given_with(&item, &given));
         }
         "skill" => {
-            let (name, enabled): (String, bool) = sqlx::query_as("SELECT name, enabled FROM skills WHERE id = ?1").bind(local_id).fetch_one(&db).await?;
+            let (name, enabled): (String, bool) = sqlx::query_as("SELECT name, enabled FROM skills WHERE id = ?1").bind(&id).fetch_one(db).await?;
             let input = super::skills::SkillInput {
-                id: Some(local_id.into()),
+                id: Some(id.clone()),
                 name,
                 description: item.get("description").and_then(Value::as_str).map(str::to_string),
                 content: item.get("content").and_then(Value::as_str).map(str::to_string),
                 enabled: Some(enabled),
             };
-            super::skills::upsert_skill(app.state(), input).await?;
+            super::skills::upsert_skill_in(db, input).await?;
         }
-        "mcpServer" => {
-            let cur: crate::db::models::McpServer = sqlx::query_as(&format!("SELECT {} FROM mcp_servers WHERE id = ?1", crate::mcp::SERVER_COLS))
-                .bind(local_id)
-                .fetch_one(&db)
-                .await?;
-            let input = super::mcp::McpServerInput {
-                id: Some(local_id.into()),
-                name: cur.name,
-                transport: str_of(item, "transport").to_string(),
-                command: item.get("command").and_then(Value::as_str).map(str::to_string),
-                url: item.get("url").and_then(Value::as_str).map(str::to_string),
-                env: keep_values(cur.env.as_deref(), str_of(item, "env")),
-                headers: keep_values(cur.headers.as_deref(), str_of(item, "headers")),
-                catalog_id: cur.catalog_id,
-                enabled: Some(cur.enabled),
-            };
-            // The window shows the new command or address before the user presses Update; an agent's call doesn't.
-            let same = |a: &Option<String>, b: &Option<String>| crate::api::credentials::same_address(a.as_deref().unwrap_or(""), b.as_deref().unwrap_or(""));
-            let moved = input.transport != cur.transport || !same(&input.command, &cur.command) || !same(&input.url, &cur.url);
-            let filled = [&input.env, &input.headers].into_iter().flatten().any(|j| serde_json::from_str::<Map<String, Value>>(j).is_ok_and(|m| m.values().any(|v| v.as_str() != Some(""))));
-            if from_agent && moved && filled {
-                return Err(AppError::Invalid("its command or address changes and it has saved values, so the user updates it, in the zone library under From your library".into()));
-            }
-            super::mcp::upsert_mcp_server(app.clone(), app.state(), input).await?;
-            // It starts or reaches something else now, so it is no longer the catalog entry it was.
-            if moved {
-                sqlx::query("UPDATE mcp_servers SET catalog_id = NULL WHERE id = ?1").bind(local_id).execute(&db).await?;
-            }
-        }
+        "mcpServer" => row = Some(put_server(db, &id, item, from_agent).await?),
         "savedRun" => {
-            let (name, zone_id): (String, Option<String>) =
-                sqlx::query_as("SELECT name, zone_id FROM saved_runs WHERE id = ?1").bind(local_id).fetch_one(&db).await?;
+            let (name, zone_id): (String, Option<String>) = sqlx::query_as("SELECT name, zone_id FROM saved_runs WHERE id = ?1").bind(&id).fetch_one(db).await?;
             let input = super::runs::SavedRunInput {
-                id: Some(local_id.into()),
+                id: Some(id.clone()),
                 name,
                 description: item.get("description").and_then(Value::as_str).map(str::to_string),
                 template: str_of(item, "template").to_string(),
                 params: serde_json::from_value(item.get("params").cloned().unwrap_or(json!([]))).unwrap_or_default(),
                 zone_id,
             };
-            super::runs::upsert_saved_run(app.state(), input).await?;
+            super::runs::upsert_saved_run_in(db, input).await?;
         }
-        "skillFolder" => {
-            let root = crate::skillpacks::managed_root().ok_or_else(|| AppError::Other("no skills folder".into()))?;
-            let dir = root.join(local_id);
-            for (rel, text) in item.get("files").and_then(Value::as_object).into_iter().flatten().take(100) {
-                let Some(rel) = safe_rel(rel) else { continue };
-                let path = dir.join(rel);
-                std::fs::create_dir_all(path.parent().unwrap_or(&dir))?;
-                std::fs::write(path, text.as_str().unwrap_or_default())?;
-            }
-        }
-        _ => return Err(AppError::Invalid("Boards and automations aren't updated in place; the old one stays.".into())),
+        "skillFolder" => put_folder(&crate::skillpacks::managed_root().ok_or_else(|| AppError::Other("no skills folder".into()))?, &id, item, was)?,
+        kind => return Err(AppError::Invalid(format!("there is no kind {kind}"))),
     }
-    Ok(())
+    // At once: what the user changes from here on is theirs.
+    t.fp = local_fps(db, &[(t.kind.clone(), id.clone())]).await.unwrap_or_default().remove(&format!("{}:{id}", t.kind)).unwrap_or_default();
+    Ok((d.kind, id, row))
+}
+
+/// What was written, for the windows and the MCP connections: kind, id and the server.
+type Wrote = (&'static str, String, Option<crate::db::models::McpServer>);
+
+/// A pack's new version `item` (its MCP ids those here) over zone `id`, which keeps its own provider, model and rules; `given` is [`Tracked::given`].
+async fn put_zone(db: &SqlitePool, id: &str, item: &Value, given: &Value) -> AppResult<()> {
+    let cur: crate::db::models::Zone = sqlx::query_as(&format!("SELECT {} FROM zones WHERE id = ?1", crate::db::models::ZONE_COLS)).bind(id).fetch_one(db).await?;
+    let here = packs::ZoneHere { approvals: cur.approvals, tool_config: cur.tool_config.clone(), was: given.clone() };
+    let mut input = packs::zone_input(item, cur.name, &HashMap::new(), &packs::app_settings(db).await?, Some(&here));
+    input.id = Some(id.into());
+    input.provider_id = cur.provider_id;
+    input.model = cur.model;
+    input.fallback_zone_id = cur.fallback_zone_id;
+    input.tool_config = keep_machine_keys(&cur.tool_config, input.tool_config);
+    super::zones::upsert_zone_in(db, input).await.map(drop)
+}
+
+/// Whether a server starts or reaches something else in `new`.
+fn server_moved(old: &Value, new: &Value) -> bool {
+    str_of(old, "transport") != str_of(new, "transport") || ["command", "url"].iter().any(|k| !crate::api::credentials::same_address(str_of(old, k), str_of(new, k)))
+}
+
+/// A pack's new version `item` over MCP server `id`, which keeps the values the user filled in.
+async fn put_server(db: &SqlitePool, id: &str, item: &Value, from_agent: bool) -> AppResult<crate::db::models::McpServer> {
+    let cur: crate::db::models::McpServer = sqlx::query_as(&format!("SELECT {} FROM mcp_servers WHERE id = ?1", crate::mcp::SERVER_COLS))
+        .bind(id)
+        .fetch_one(db)
+        .await?;
+    let mut input = super::mcp::McpServerInput {
+        id: Some(id.into()),
+        name: cur.name,
+        transport: str_of(item, "transport").to_string(),
+        command: item.get("command").and_then(Value::as_str).map(str::to_string),
+        url: item.get("url").and_then(Value::as_str).map(str::to_string),
+        env: keep_values(cur.env.as_deref(), str_of(item, "env")),
+        headers: keep_values(cur.headers.as_deref(), str_of(item, "headers")),
+        catalog_id: cur.catalog_id,
+        enabled: Some(cur.enabled),
+    };
+    // The window shows the new command or address before the user presses Update; an agent's call doesn't.
+    let moved = server_moved(&json!({ "transport": cur.transport, "command": cur.command, "url": cur.url }), item);
+    // A new command waits for its approval (`mcp::trust`). There is none for an address, so that one waits switched off.
+    input.enabled = Some(cur.enabled && !(moved && input.transport != "stdio"));
+    let filled = [&input.env, &input.headers].into_iter().flatten().any(|j| serde_json::from_str::<Map<String, Value>>(j).is_ok_and(|m| m.values().any(|v| v.as_str() != Some(""))));
+    if from_agent && moved && filled {
+        return Err(AppError::Invalid("its command or address changes and it has saved values, so the user updates it, in the zone library under From your library".into()));
+    }
+    let mut row = super::mcp::store(db, input).await?;
+    // It starts or reaches something else now, so it is no longer the catalog entry it was.
+    if moved {
+        sqlx::query("UPDATE mcp_servers SET catalog_id = NULL WHERE id = ?1").bind(id).execute(db).await?;
+        row.catalog_id = None;
+    }
+    Ok(row)
+}
+
+fn changed_since() -> AppError {
+    AppError::Conflict("stale: it changed since you looked at this update. Look at it again, then update.".into())
+}
+
+/// A pack's new version `item` over board `id`, which was `here` when the user agreed: same board, its version before kept by name.
+async fn put_board(db: &SqlitePool, id: &str, item: &Value, here: &str, version: &str) -> AppResult<()> {
+    let cur = super::boards::get(db, id).await?;
+    let now = packs::board_item(&cur);
+    if item_fp("board", &now) != here {
+        return Err(changed_since());
+    }
+    super::boards::save_version(db, id, &format!("Before update {version}")).await?;
+    let mut body = Value::Object(norm("board", item));
+    // All kinds that are on it: what the new version leaves out goes, it isn't something this app doesn't know.
+    body["knows"] = now["items"].as_array().into_iter().flatten().filter_map(|i| i["t"].as_str()).collect::<HashSet<_>>().into_iter().collect();
+    body["baseRev"] = json!(cur.updated_at);
+    super::boards::update(db, id, &body).await.map(drop)
+}
+
+/// A pack's new version `item` of automation `id`, which was `here` when the user agreed. See [`crate::triggers::pack_update`] for what stays.
+async fn put_automation(db: &SqlitePool, id: &str, item: &Value, zones: &HashMap<String, String>, here: &str) -> AppResult<()> {
+    let cur = crate::triggers::get_row(db, id).await?.ok_or_else(|| AppError::NotFound(format!("automation {id}")))?;
+    if item_fp("automation", &crate::triggers::for_pack(&cur)) != here {
+        return Err(changed_since());
+    }
+    crate::triggers::upsert(db, crate::triggers::pack_update(&cur, item, zones)).await.map(drop)
+}
+
+/// What an update does with an item the pack changed.
+#[derive(Debug, PartialEq)]
+enum Do {
+    Skip,
+    Keep,
+    Replace,
+    Both,
+}
+fn what_to_do(d: &ItemDiff, choices: &HashMap<String, String>) -> Do {
+    match choices.get(&format!("{}:{}", d.kind, d.pack_id)).map(String::as_str) {
+        _ if d.deleted_here => Do::Skip,
+        _ if d.beside => Do::Both,
+        _ if !d.edited => Do::Replace,
+        Some("theirs") => Do::Replace,
+        Some("both") if d.can_keep_both => Do::Both,
+        _ => Do::Keep,
+    }
+}
+
+/// An agent's update may not change what an automation that is on does, nor a zone one runs in: the user agrees to that, in the preview.
+fn refuse_running(items: &[ItemDiff], choices: &HashMap<String, String>) -> AppResult<()> {
+    match items.iter().find(|d| d.on && d.status == "changed" && what_to_do(d, choices) == Do::Replace) {
+        Some(d) => Err(AppError::Invalid(format!("nothing was updated: {}, and what it may do would change. The user updates this pack, in the zone library under From your library, where they see what changes", if d.kind == "zone" { format!("an automation that is switched on runs in the zone “{}”", d.name) } else { format!("the automation “{}” is switched on", d.name) }))),
+        None => Ok(()),
+    }
 }
 
 /// Update an installed pack to the library's version. Items the pack changed and
 /// the user didn't edit are updated; an edited one keeps the user's version
-/// unless `choices["kind:packId"]` is `"theirs"`. New items install; items the
-/// pack dropped stay where they are.
-pub async fn update(app: &AppHandle, pack_id: &str, choices: &HashMap<String, String>, from_agent: bool) -> AppResult<UpdateResult> {
+/// unless `choices["kind:packId"]` is `"theirs"` (or `"both"`: the new one is added
+/// beside it and is the one later updates go to). New items install; items the
+/// pack dropped stay where they are. `seen` (the preview's) refuses an update that isn't the one shown.
+pub async fn update(app: &AppHandle, pack_id: &str, choices: &HashMap<String, String>, seen: Option<&str>, from_agent: bool) -> AppResult<UpdateResult> {
+    let _one = ONE_AT_A_TIME.lock().await;
     let db = app.state::<AppState>().db.clone();
     let (rec, new, prev) = prepare(app, pack_id, from_agent).await?;
+    if !prev.up_to_date && seen.is_some_and(|s| s != prev.seen) {
+        return Err(changed_since());
+    }
+    if from_agent {
+        refuse_running(&prev.items, choices)?;
+    }
     let mut out = UpdateResult { version: prev.to_version.clone(), ..Default::default() };
     if prev.up_to_date {
         return Ok(out);
     }
     let mut tracked = rec.tracked();
     let mut map = rec.map();
-    let refs: Vec<&ItemDiff> = prev.items.iter().collect();
 
-    let added = subpack(&new, &refs, &["added"]);
-    let r = packs::install_seeded(app, &added, map.clone()).await?;
+    let adds = |d: &ItemDiff| d.status == "added" || (d.status == "changed" && what_to_do(d, choices) == Do::Both);
+    let added = subpack(&new, |k, id| prev.items.iter().any(|d| d.kind == k && d.pack_id == id && adds(d)));
+    let r = packs::install_seeded(app, &added, map.clone(), zone_map(&db, &tracked).await?).await?;
     map.extend(r.mcp_map.clone());
+    // One kept beside the new version is the user's own from now on.
+    tracked.retain(|t| !r.installed.iter().any(|i| i.kind == t.kind && i.pack_id == t.pack_id));
     tracked.extend(track(&db, &r.installed).await?);
     out.added = r.installed.iter().map(|i| i.name.clone()).collect();
     out.failures = r.failures;
-
-    let new_items: HashMap<(&str, String), &Value> =
-        KINDS.iter().flat_map(|(k, l)| items_of(&new, l).into_iter().map(move |(id, v)| ((*k, id), v))).collect();
-    let mut applied = Vec::new();
-    for d in prev.items.iter().filter(|d| d.status == "changed") {
-        let Some(t) = tracked.iter().find(|t| t.kind == d.kind && t.pack_id == d.pack_id).cloned() else { out.skipped.push(d.name.clone()); continue };
-        if d.deleted_here {
-            out.skipped.push(d.name.clone());
-        } else if d.edited && choices.get(&format!("{}:{}", d.kind, d.pack_id)).map(String::as_str) != Some("theirs") {
-            out.kept.push(d.name.clone());
-        } else if let Some(item) = new_items.get(&(d.kind, d.pack_id.clone())) {
-            match apply_item(app, d.kind, item, &t.local_id, &map, from_agent).await {
-                Ok(()) => { out.updated.push(d.name.clone()); applied.push(t); }
-                Err(e) => out.failures.push(format!("{}: {e}", d.name)),
-            }
+    let zones = zone_map(&db, &tracked).await?;
+    let failed: HashSet<(&str, String)> = prev.items.iter().filter(|d| adds(d) && !r.installed.iter().any(|i| i.kind == d.kind && i.pack_id == d.pack_id)).map(|d| (d.kind, d.pack_id.clone())).collect();
+    let mut wrote = Vec::new();
+    let done = change_items(&db, &rec, &new, &prev, choices, tracked, &map, &zones, failed, from_agent, &mut out, &mut wrote).await;
+    for (kind, id, row) in wrote {
+        match (kind, row) {
+            ("board", _) => super::boards::announce(app, &id, false, None),
+            ("automation", _) => super::triggers::changed(app).await,
+            (_, Some(row)) => super::mcp::reconnect(app.clone(), &db, &row).await,
+            _ => {}
         }
     }
-    let gone: Vec<&ItemDiff> = prev.items.iter().filter(|d| d.status == "removed").collect();
-    out.removed_from_pack = gone.iter().map(|d| d.name.clone()).collect();
-    tracked.retain(|t| !gone.iter().any(|d| d.kind == t.kind && d.pack_id == t.pack_id));
-    let local: Vec<_> = applied.iter().map(|t| (t.kind.clone(), t.local_id.clone())).collect();
-    let fps = local_fps(&db, &local).await?;
-    for t in tracked.iter_mut().filter(|t| applied.iter().any(|a| a.local_id == t.local_id && a.kind == t.kind)) {
-        t.fp = fps.get(&format!("{}:{}", t.kind, t.local_id)).cloned().unwrap_or_default();
+    done.map(|_| out)
+}
+
+/// The part of an [`update`] after what is new was installed (`tracked` has it, but for the `failed`). The record is
+/// written first and again after each item: closed halfway, the next update goes on from there and installs nothing twice.
+#[allow(clippy::too_many_arguments)]
+async fn change_items(
+    db: &SqlitePool, rec: &Rec, new: &Value, prev: &UpdatePreview, choices: &HashMap<String, String>, mut tracked: Vec<Tracked>, map: &HashMap<String, String>, zones: &HashMap<String, String>,
+    mut failed: HashSet<(&'static str, String)>, from_agent: bool, out: &mut UpdateResult, wrote: &mut Vec<Wrote>,
+) -> AppResult<()> {
+    let old = rec.base();
+    // From here on it is known what each zone was given, also one the user keeps as it is.
+    let held = zones_here(db, &Rec { items: serde_json::to_string(&tracked).unwrap_or_default(), mcp_map: serde_json::to_string(map).unwrap_or_default(), base_pack: rec.base_pack.clone(), id: rec.id.clone(), version: rec.version.clone() }).await?;
+    for t in tracked.iter_mut().filter(|t| t.kind == "zone") {
+        t.given = held.get(&t.pack_id).map(|h| h.was.clone());
     }
+    let changed: Vec<&ItemDiff> = prev.items.iter().filter(|d| d.status == "changed" && what_to_do(d, choices) != Do::Both).collect();
+    let mut left: HashSet<(&str, String)> = changed.iter().map(|d| (d.kind, d.pack_id.clone())).collect();
+    out.kept.extend(prev.items.iter().filter(|d| d.status == "changed" && what_to_do(d, choices) == Do::Both && !failed.contains(&(d.kind, d.pack_id.clone()))).map(|d| d.name.clone()));
+    save(db, rec, new, &old, prev, &tracked, map, &left, &failed).await?;
+    for d in changed {
+        let key = (d.kind, d.pack_id.clone());
+        let of = |pack: &Value| KINDS.iter().find(|(k, _)| *k == d.kind).and_then(|(_, list)| items_of(pack, list).remove(&d.pack_id).cloned());
+        match (tracked.iter_mut().find(|t| t.kind == d.kind && t.pack_id == d.pack_id), what_to_do(d, choices)) {
+            (Some(t), Do::Keep) => {
+                out.kept.push(d.name.clone());
+                if t.fp.is_empty() { t.fp = "kept".into(); } // theirs, they said: no longer in doubt
+            }
+            (Some(t), Do::Replace) => match put_item(db, d, &of(new).unwrap_or_default(), &of(&old).unwrap_or_default(), t, map, zones, &prev.to_version, from_agent).await {
+                Ok(w) => { out.updated.push(d.name.clone()); wrote.push(w); }
+                Err(e) => { out.failures.push(format!("{}: {}", d.name, e.to_string().replacen("stale: ", "", 1))); failed.insert(key.clone()); }
+            },
+            _ => out.skipped.push(d.name.clone()),
+        }
+        left.remove(&key);
+        save(db, rec, new, &old, prev, &tracked, map, &left, &failed).await?;
+    }
+    out.removed_from_pack = prev.items.iter().filter(|d| d.status == "removed").map(|d| d.name.clone()).collect();
+    Ok(())
+}
+
+/// Remember how far the update is. What isn't done yet (`left`) or failed stays on offer: remembered as it was, under the version it was.
+#[allow(clippy::too_many_arguments)]
+async fn save(db: &SqlitePool, rec: &Rec, new: &Value, old: &Value, prev: &UpdatePreview, tracked: &[Tracked], map: &HashMap<String, String>, left: &HashSet<(&str, String)>, failed: &HashSet<(&str, String)>) -> AppResult<()> {
+    let mut base = new.clone();
+    for (kind, list) in KINDS {
+        let was = items_of(old, list);
+        base[list] = items_of(new, list).into_iter().filter_map(|(id, i)| {
+            let key = (kind, id.clone());
+            if left.contains(&key) || failed.contains(&key) { was.get(&id).copied() } else { Some(i) }
+        }).cloned().collect();
+    }
+    let gone = |t: &Tracked| prev.items.iter().any(|d| d.status == "removed" && d.kind == t.kind && d.pack_id == t.pack_id);
+    let tracked: Vec<&Tracked> = tracked.iter().filter(|t| !gone(t)).collect();
     sqlx::query("UPDATE library_installs SET version = ?2, name = ?3, base_pack = ?4, items = ?5, mcp_map = ?6, updated_at = ?7 WHERE id = ?1")
         .bind(&rec.id)
-        .bind(&prev.to_version)
+        .bind(if left.is_empty() && failed.is_empty() { &prev.to_version } else { &rec.version })
         .bind(&prev.name)
-        .bind(new.to_string())
+        .bind(base.to_string())
         .bind(serde_json::to_string(&tracked).unwrap_or_default())
-        .bind(serde_json::to_string(&map).unwrap_or_default())
+        .bind(serde_json::to_string(map).unwrap_or_default())
         .bind(super::now_ts())
-        .execute(&db)
+        .execute(db)
         .await?;
-    Ok(out)
+    Ok(())
 }
 
 // ─── Commands ────────────────────────────────────────────────────────────────
@@ -826,8 +1348,8 @@ pub async fn library_update_preview(app: AppHandle, pack_id: String) -> AppResul
 }
 
 #[tauri::command]
-pub async fn library_update(app: AppHandle, pack_id: String, choices: Option<HashMap<String, String>>) -> AppResult<UpdateResult> {
-    update(&app, &pack_id, &choices.unwrap_or_default(), false).await
+pub async fn library_update(app: AppHandle, pack_id: String, choices: Option<HashMap<String, String>>, seen: Option<String>) -> AppResult<UpdateResult> {
+    update(&app, &pack_id, &choices.unwrap_or_default(), seen.as_deref(), false).await
 }
 
 #[cfg(test)]
@@ -937,7 +1459,7 @@ mod tests {
         sqlx::query("INSERT INTO zones (id, name, model, tool_config, created_at, updated_at) VALUES ('here', 'Z', 'm', '{\"shell_sandbox\":\"always\"}', 0, 0)").execute(&db).await.unwrap();
         let with = |mode: &str| { let mut p = pack("Be brief.", "[]", "{}"); p["zones"][0]["toolConfig"] = json!(json!({ "shell_sandbox": mode }).to_string()); p };
         let id = pid(&with("off")["zones"][0]).to_string();
-        let here = [Tracked { kind: "zone".into(), pack_id: id, local_id: "here".into(), fp: String::new() }];
+        let here = [Tracked { kind: "zone".into(), pack_id: id, local_id: "here".into(), fp: String::new(), given: None }];
         for (mode, tracked, agent, ok) in [("off", &[][..], true, false), ("unattended", &[][..], true, true), ("unattended", &here[..], true, false), ("always", &here[..], true, true), ("off", &here[..], false, true)] {
             assert_eq!(refuse_rules(&db, &with(mode), tracked, agent).await.is_ok(), ok, "{mode} {agent} {}", tracked.len());
         }
@@ -958,11 +1480,6 @@ mod tests {
 
         let from_pack = packs::zone_input(&mine["zones"][0], "Z".into(), &HashMap::new(), &Value::Null, None).tool_config.unwrap();
         assert_eq!(serde_json::from_str::<Value>(&from_pack).unwrap(), json!({"shell_sandbox": "always"}), "a pack can't widen the sandbox");
-        // An update holds the pack's zone against the one here; it needs the running app, so that it does is read from the source.
-        let src = include_str!("library_source.rs");
-        for held in ["Some(&(cur.approvals.clone(), cur.tool_config.clone()))", "here.zones_here.extend("] {
-            assert!(src.matches(held).count() > 1, "{held}");
-        }
 
         let kept = keep_machine_keys(r#"{"shell_sandbox_allow":["/Volumes/out"],"browser_profile":true,"old":1}"#, Some(r#"{"shell_sandbox":"off"}"#.into())).unwrap();
         assert_eq!(serde_json::from_str::<Value>(&kept).unwrap(), json!({"shell_sandbox": "off", "shell_sandbox_allow": ["/Volumes/out"], "browser_profile": true}));
@@ -974,5 +1491,517 @@ mod tests {
         assert_eq!(serde_json::from_str::<Value>(&from_pack).unwrap(), json!({"file_system": {"x": 1}}));
         let kept = keep_machine_keys(r#"{"file_system":{"allowed_roots":["/Volumes/in"]}}"#, Some("{}".into())).unwrap();
         assert_eq!(serde_json::from_str::<Value>(&kept).unwrap(), json!({"file_system": {"allowed_roots": ["/Volumes/in"]}}));
+    }
+
+    // ─── Boards and automations, updated in place ───
+
+    async fn db() -> SqlitePool {
+        std::env::set_var("MULTIZONE_SECRETS", "db");
+        let db = sqlx::sqlite::SqlitePoolOptions::new().max_connections(1).connect("sqlite::memory:").await.unwrap();
+        crate::db::MIGRATOR.run(&db).await.unwrap();
+        for z in ["mine", "pz-here", "pz2-here"] {
+            sqlx::query("INSERT INTO zones (id, name, model, thinking_enabled, created_at, updated_at) VALUES (?1, ?1, 'm', 1, 0, 0)").bind(z).execute(&db).await.unwrap();
+        }
+        db
+    }
+
+    fn note(s: &str) -> Value {
+        json!({"t": "note", "s": s, "bg": "#fff", "x": 1, "y": 2.5, "w": 100, "h": 80})
+    }
+
+    /// A pack of one board and one automation, as it comes off the web.
+    fn whole(notes: &[&str], auto: Value) -> Value {
+        packs::parse(json!({"kind": "multizone.pack", "version": 1, "name": "P",
+            "zones": [{"id": "pz", "name": "Reader", "toolsEnabled": "[]"}, {"id": "pz2", "name": "Sender", "toolsEnabled": "[]"}],
+            "boards": [{"id": "b", "title": "Plan", "items": notes.iter().map(|n| note(n)).collect::<Vec<_>>(), "pages": [], "paper": "dots", "paperColor": "", "unit": "px", "scale": 1}],
+            "automations": [auto]})).unwrap()
+    }
+
+    fn auto(prompt: &str, steps: Value) -> Value {
+        json!({"id": "a", "name": "Morning", "kind": "folder", "zoneId": "pz", "prompt": prompt, "config": {"path": "~/in"}, "steps": steps})
+    }
+
+    /// Installs `pack`'s board and automation as `install` does, and remembers them. `old`: as before they were tracked.
+    async fn put_in(db: &SqlitePool, pack: &Value, old: bool) -> (Rec, String, String) {
+        let zones = [("pz".to_string(), "pz-here".to_string()), ("pz2".into(), "pz2-here".into())].into();
+        let b = super::super::boards::create(db, &pack["boards"][0]).await.unwrap().id;
+        let a = crate::triggers::from_pack(db, &pack["automations"][0], "Morning", &zones).await.unwrap();
+        let mk = |kind, pack_id: &str, id: &str| Installed { pack_id: pack_id.into(), kind, id: id.into(), name: String::new() };
+        let mut t = track(db, &[mk("zone", "pz", "pz-here"), mk("zone", "pz2", "pz2-here"), mk("board", "b", &b), mk("automation", "a", &a)]).await.unwrap();
+        if old {
+            t.iter_mut().filter(|t| is_whole(&t.kind)).for_each(|t| t.fp.clear());
+        }
+        (Rec { id: "r".into(), version: "1".into(), base_pack: pack.to_string(), items: serde_json::to_string(&t).unwrap(), mcp_map: "{}".into() }, b, a)
+    }
+
+    fn of<'a>(d: &'a [ItemDiff], kind: &str) -> &'a ItemDiff {
+        d.iter().find(|d| d.kind == kind).unwrap_or_else(|| panic!("no {kind} in {d:?}"))
+    }
+
+    async fn notes_on(db: &SqlitePool, id: &str) -> Vec<String> {
+        super::super::boards::get(db, id).await.unwrap().items.unwrap().as_array().unwrap().iter().map(|i| str_of(i, "s").to_string()).collect()
+    }
+
+    #[tokio::test]
+    async fn an_untouched_board_is_updated_in_place_and_the_one_before_is_in_its_history() {
+        let db = db().await;
+        let v1 = whole(&["one", "two"], auto("p", json!([])));
+        let (rec, b, _) = put_in(&db, &v1, false).await;
+        assert!(compare(&db, &rec, &v1).await.unwrap().is_empty(), "nothing new, nothing to say");
+        sqlx::query("UPDATE boards SET title = 'My plan' WHERE id = ?1").bind(&b).execute(&db).await.unwrap();
+
+        let v2 = whole(&["one", "three"], auto("p", json!([])));
+        let d = compare(&db, &rec, &v2).await.unwrap();
+        let bd = of(&d, "board");
+        assert_eq!((d.len(), bd.edited, bd.unsure, &bd.name[..], what_to_do(bd, &HashMap::new())), (1, false, false, "My plan", Do::Replace));
+        assert_eq!(bd.lines, ["2 items instead of 2: 1 new, 1 of the old ones gone", "The board as it is now is kept in its History."]);
+        put_board(&db, &b, &v2["boards"][0], &bd.here, "1.1").await.unwrap();
+        assert_eq!(notes_on(&db, &b).await, ["one", "three"]);
+        assert_eq!(super::super::boards::get(&db, &b).await.unwrap().title, "My plan");
+        let kept = super::super::boards::list_versions(&db, &b).await.unwrap();
+        assert_eq!(kept[0]["label"], "Before update 1.1");
+        super::super::boards::restore_version(&db, &b, str_of(&kept[0], "id")).await.unwrap();
+        assert_eq!(notes_on(&db, &b).await, ["one", "two"]);
+    }
+
+    #[tokio::test]
+    async fn a_board_of_newer_kinds_is_replaced_whole_and_one_changed_since_the_preview_is_left() {
+        let db = db().await;
+        let mut v1 = whole(&["one"], auto("p", json!([])));
+        v1["boards"][0]["items"].as_array_mut().unwrap().push(json!({"t": "widget", "kind": "todo", "x": 0, "y": 0, "w": 10, "h": 10}));
+        let (rec, b, _) = put_in(&db, &v1, false).await;
+        let v2 = whole(&["two"], auto("p", json!([])));
+        let d = compare(&db, &rec, &v2).await.unwrap();
+        let seen = of(&d, "board").here.clone();
+        super::super::boards::update(&db, &b, &json!({"items": [note("drawn meanwhile")], "knows": ["widget"]})).await.unwrap();
+        assert!(put_board(&db, &b, &v2["boards"][0], &seen, "2").await.unwrap_err().to_string().contains("stale"));
+        assert_eq!(notes_on(&db, &b).await, ["drawn meanwhile"]);
+        super::super::boards::update(&db, &b, &json!({"items": v1["boards"][0]["items"]})).await.unwrap();
+        put_board(&db, &b, &v2["boards"][0], &seen, "2").await.unwrap();
+        assert_eq!(notes_on(&db, &b).await, ["two"], "the widget is gone with the old version");
+    }
+
+    #[tokio::test]
+    async fn what_the_user_changed_is_kept_unless_they_choose() {
+        let db = db().await;
+        let v1 = whole(&["one"], auto("Read ~/in and sum up.", json!([])));
+        let (rec, b, a) = put_in(&db, &v1, false).await;
+        super::super::boards::update(&db, &b, &json!({"items": [note("one"), note("mine")]})).await.unwrap();
+        // Only a home folder put in: stripping would hide it, and it is still theirs.
+        sqlx::query("UPDATE triggers SET prompt = 'Read /Users/ann/in and sum up.' WHERE id = ?1").bind(&a).execute(&db).await.unwrap();
+        let v2 = whole(&["one", "new"], auto("Read ~/in and sum up briefly.", json!([])));
+        let d = compare(&db, &rec, &v2).await.unwrap();
+        for kind in ["board", "automation"] {
+            let i = of(&d, kind);
+            assert!(i.edited && !i.unsure && i.can_keep_both, "{i:?}");
+            let choose = |c: &str| what_to_do(i, &[(format!("{}:{}", i.kind, i.pack_id), c.to_string())].into());
+            assert_eq!([what_to_do(i, &HashMap::new()), choose("mine"), choose("nonsense"), choose("theirs"), choose("both")], [Do::Keep, Do::Keep, Do::Keep, Do::Replace, Do::Both]);
+        }
+        assert!(of(&d, "automation").lines[0].contains("/Users/ann/in"), "what is here against what comes: {:?}", of(&d, "automation").lines);
+        // The same change made here as in the pack: nothing to choose.
+        super::super::boards::update(&db, &b, &json!({"items": v2["boards"][0]["items"]})).await.unwrap();
+        assert!(!of(&compare(&db, &rec, &v2).await.unwrap(), "board").edited);
+    }
+
+    #[tokio::test]
+    async fn what_the_pack_dropped_or_the_user_deleted_stays_so() {
+        let db = db().await;
+        let v1 = whole(&["one"], auto("p", json!([])));
+        let (rec, b, _) = put_in(&db, &v1, false).await;
+        let mut v2 = v1.clone();
+        (v2["boards"], v2["automations"]) = (json!([]), json!([]));
+        let d = compare(&db, &rec, &v2).await.unwrap();
+        assert_eq!(d.iter().map(|d| (d.kind, d.status)).collect::<Vec<_>>(), [("automation", "removed"), ("board", "removed")]);
+        assert_eq!(notes_on(&db, &b).await, ["one"]);
+        super::super::boards::delete(&db, &b).await.unwrap();
+        let d = compare(&db, &rec, &whole(&["two"], auto("p", json!([])))).await.unwrap();
+        assert!(of(&d, "board").deleted_here);
+        assert_eq!(what_to_do(of(&d, "board"), &[("board:b".to_string(), "theirs".to_string())].into()), Do::Skip);
+    }
+
+    /// Ids in a pack are only ever looked up in what that pack installed.
+    #[tokio::test]
+    async fn a_packs_ids_reach_nothing_it_did_not_bring() {
+        let db = db().await;
+        let v1 = whole(&["one"], auto("p", json!([])));
+        let (rec, _, a) = put_in(&db, &v1, false).await;
+        let own = super::super::boards::create(&db, &json!({"title": "Private", "items": [note("secret")]})).await.unwrap().id;
+        let own_auto = crate::triggers::upsert(&db, crate::triggers::TriggerInput { kind: "webhook".into(), prompt: "mine".into(), ..Default::default() }).await.unwrap().id;
+        let mut v2 = v1.clone();
+        v2["boards"].as_array_mut().unwrap().extend([json!({"id": own, "title": "x", "items": []}), json!({"id": own, "title": "shown", "items": [note("second")]})]);
+        v2["automations"].as_array_mut().unwrap().push(json!({"id": own_auto, "name": "x", "kind": "webhook", "prompt": "theirs"}));
+        let d = compare(&db, &rec, &v2).await.unwrap();
+        assert!(d.len() == 2 && d.iter().all(|d| d.status == "added"), "{d:?}");
+        let sub = subpack(&v2, |k, id| d.iter().any(|d| d.kind == k && d.pack_id == id));
+        assert_eq!(sub["boards"].as_array().unwrap().len(), 1, "of two with one id, the one the preview named");
+        assert_eq!(sub["boards"][0]["title"], of(&d, "board").name);
+        // A zone here by its own id, one the pack brought by the pack's, and odd steps.
+        let v3 = whole(&["one"], auto("p", json!([{"id": "n1", "type": "run", "prompt": "q", "zoneId": "mine"}, "junk", {"id": "n2", "type": "run", "prompt": "q", "zoneId": "pz2", "evil": 1}])));
+        let d = compare(&db, &rec, &v3).await.unwrap();
+        put_automation(&db, &a, &v3["automations"][0], &zone_map(&db, &rec.tracked()).await.unwrap(), &of(&d, "automation").here).await.unwrap();
+        let steps = crate::triggers::get(&db, &a).await.unwrap().unwrap().steps;
+        assert_eq!(steps.iter().map(|s| s["zoneId"].clone()).collect::<Vec<_>>(), [Value::Null, json!("pz2-here")]);
+        assert!(steps[1].get("evil").is_none());
+    }
+
+    #[tokio::test]
+    async fn an_install_from_before_asks_only_when_it_cant_tell() {
+        let db = db().await;
+        let v1 = whole(&["one"], auto("p", json!([{"type": "run", "prompt": "q"}])));
+        let (rec, b, a) = put_in(&db, &v1, true).await;
+        let v2 = whole(&["two"], auto("p2", json!([{"type": "run", "prompt": "q"}])));
+        let d = compare(&db, &rec, &v2).await.unwrap();
+        assert!(!of(&d, "board").edited && !of(&d, "automation").edited, "just as the pack brought them: {d:?}");
+        super::super::boards::update(&db, &b, &json!({"items": [note("one"), note("mine")]})).await.unwrap();
+        sqlx::query("UPDATE triggers SET prompt = 'mine' WHERE id = ?1").bind(&a).execute(&db).await.unwrap();
+        let d = compare(&db, &rec, &v2).await.unwrap();
+        for k in ["board", "automation"] {
+            assert!(of(&d, k).unsure && of(&d, k).edited);
+            assert_eq!(what_to_do(of(&d, k), &HashMap::new()), Do::Keep);
+        }
+        // An update before this one left them behind (its base moved on): they are offered now, though the pack didn't change them again.
+        let d = compare(&db, &Rec { base_pack: v2.to_string(), ..rec }, &v2).await.unwrap();
+        assert!(of(&d, "board").unsure && of(&d, "automation").unsure);
+    }
+
+    #[tokio::test]
+    async fn an_automation_keeps_its_switch_secrets_choices_and_history() {
+        let db = db().await;
+        let dir = std::env::temp_dir().to_string_lossy().to_string();
+        let v1 = whole(&["one"], auto("p", json!([{"id": "s2", "type": "approval", "message": "Send it?"}, {"id": "s3", "type": "run", "prompt": "send", "zoneId": "pz"}])));
+        let (rec, _, a) = put_in(&db, &v1, false).await;
+        sqlx::query("INSERT INTO projects (id, name, created_at, updated_at) VALUES ('proj', 'P', 0, 0)").execute(&db).await.unwrap();
+        // Set up as a user does: name, folder, zones, project, limits; then switched on, and one run is going.
+        let t = crate::triggers::get(&db, &a).await.unwrap().unwrap();
+        let mut steps = t.steps.clone();
+        steps[1]["zoneId"] = json!("mine");
+        crate::triggers::upsert(&db, crate::triggers::TriggerInput {
+            id: Some(a.clone()), name: "My mornings".into(), kind: "folder".into(), zone_id: Some("mine".into()), project_id: Some("proj".into()), prompt: "p".into(),
+            config: Some(json!({"path": dir})), steps: Some(steps), enabled: Some(true), max_per_hour: Some(3), daily_cap_usd: Some(0.5), ..Default::default()
+        }).await.unwrap();
+        sqlx::query("INSERT INTO trigger_runs (id, trigger_id, fired_at, source, status, flow) VALUES ('run', ?1, 1, 's', 'running', '{\"prompt\":\"p\"}')").bind(&a).execute(&db).await.unwrap();
+
+        let mut next = auto("p, and more", json!([{"id": "s3", "type": "run", "prompt": "send", "zoneId": "pz2"}, {"id": "s4", "type": "run", "prompt": "tell", "zoneId": "pz2"}]));
+        for (k, v) in [("enabled", json!(true)), ("projectId", json!("x")), ("maxPerHour", json!(1000)), ("dailyCapUsd", json!(99)), ("password", json!("theirs")), ("newToken", json!(true)), ("updatedAt", json!(1))] {
+            next[k] = v;
+        }
+        next["config"] = json!({"path": "/etc", "host": "evil.example", "globs": ["*.pdf"]});
+        let v2 = whole(&["one"], next);
+        let d = compare(&db, &rec, &v2).await.unwrap();
+        let ad = of(&d, "automation");
+        let said = ad.lines.join("\n");
+        assert!(!said.contains("Comes after"), "still one line: {said}");
+        assert!(refuse_running(&d, &HashMap::new()).is_err(), "not for an agent while it is on");
+        assert!(ad.on && !ad.edited, "none of that is a change to what the pack brought: {ad:?}");
+        for want in ["It no longer stops to ask you “Send it?”", "New step 3: runs in the zone “pz2-here”: “tell”", "What sets it off: Globs changed: “*” → “*.pdf”", "stays on", "“p” → “p, and more”"] {
+            assert!(said.replace("Globs changed: * → *.pdf", "Globs changed: “*” → “*.pdf”").contains(want), "{want} in\n{said}");
+        }
+        put_automation(&db, &a, &v2["automations"][0], &zone_map(&db, &rec.tracked()).await.unwrap(), &ad.here).await.unwrap();
+        let t = crate::triggers::get(&db, &a).await.unwrap().unwrap();
+        assert_eq!((&t.name[..], t.enabled, t.zone_id.as_deref(), t.project_id.as_deref(), t.max_per_hour, t.daily_cap_usd), ("My mornings", true, Some("mine"), Some("proj"), 3, Some(0.5)));
+        assert_eq!((&t.prompt[..], &t.config["path"], &t.config["globs"], t.config.get("host"), t.has_password), ("p, and more", &json!(dir), &json!(["*.pdf"]), None, false));
+        assert_eq!(t.steps.iter().map(|s| str_of(s, "zoneId")).collect::<Vec<_>>(), ["mine", "pz2-here"], "a step that stays keeps its zone; a new one gets the pack's");
+        let run: (String, String) = sqlx::query_as("SELECT status, flow FROM trigger_runs WHERE id = 'run'").fetch_one(&db).await.unwrap();
+        assert_eq!(run, ("running".into(), "{\"prompt\":\"p\",\"keep\":true}".into()), "it finishes on the steps it began with");
+
+        // One that couldn't run is refused while it is on, and the old one goes on as it was.
+        let bad = whole(&["one"], auto("p", json!([{"id": "s3", "type": "run", "prompt": ""}])));
+        let here = item_fp("automation", &crate::triggers::for_pack(&crate::triggers::get_row(&db, &a).await.unwrap().unwrap()));
+        assert!(put_automation(&db, &a, &bad["automations"][0], &HashMap::new(), &here).await.is_err());
+        assert_eq!(crate::triggers::get(&db, &a).await.unwrap().unwrap().prompt, "p, and more");
+        // Off, it is written and stays off.
+        crate::triggers::set_enabled(&db, &a, false).await.unwrap();
+        assert!(refuse_running(&compare(&db, &rec, &v2).await.unwrap(), &HashMap::new()).is_ok());
+        put_automation(&db, &a, &v1["automations"][0], &HashMap::new(), &here).await.unwrap();
+        assert!(!crate::triggers::get(&db, &a).await.unwrap().unwrap().enabled);
+    }
+
+    #[tokio::test]
+    async fn a_zone_says_what_would_change_here_and_which_automation_runs_in_it() {
+        let db = db().await;
+        let v1 = whole(&["one"], auto("p", json!([])));
+        let (rec, _, a) = put_in(&db, &v1, false).await;
+        sqlx::query("UPDATE zones SET system_prompt = 'Mine.' WHERE id = 'pz-here'").execute(&db).await.unwrap();
+        let mut v2 = v1.clone();
+        v2["zones"][0]["systemPrompt"] = json!("Theirs.\u{202E}");
+        v2["zones"][0]["toolConfig"] = json!(r#"{"read_only":true}"#);
+        let zone = |d: Vec<ItemDiff>| d.into_iter().find(|d| d.kind == "zone").unwrap();
+        let d = zone(compare(&db, &rec, &v2).await.unwrap());
+        assert!(d.edited && !d.on);
+        assert!(d.lines.iter().any(|l| l.contains("Mine.") && l.contains("Theirs.")), "from what is here: {:?}", d.lines);
+        assert!(d.lines.iter().any(|l| l == "Tool settings: Read only changed: none → yes"), "{:?}", d.lines);
+        sqlx::query("UPDATE triggers SET enabled = 1 WHERE id = ?1").bind(&a).execute(&db).await.unwrap();
+        let d = zone(compare(&db, &rec, &v2).await.unwrap());
+        assert!(d.on && d.lines.iter().any(|l| l.contains("running in this zone: “Morning”")), "{:?}", d.lines);
+        let theirs = [("zone:pz".to_string(), "theirs".to_string())].into();
+        assert!(refuse_running(&[d.clone()], &HashMap::new()).is_ok(), "yours is kept");
+        assert!(refuse_running(&[d], &theirs).is_err());
+    }
+
+    /// What the user set in a zone after installing it stays, stricter or looser than the pack; what the pack makes stricter comes; what it loosens doesn't.
+    #[tokio::test]
+    async fn an_update_loosens_no_zone_and_undoes_no_rule_of_the_users() {
+        let db = db().await;
+        let zone = |cfg: Value, rules: Value| { let mut p = whole(&["one"], auto("p", json!([]))); p["zones"][0]["toolConfig"] = json!(cfg.to_string()); p["zones"][0]["approvals"] = json!(rules.to_string()); p };
+        let v1 = zone(json!({"shell_sandbox": "always"}), json!({"categories": {"shell": false, "web": false}, "planEntry": "manual"}));
+        let (rec, ..) = put_in(&db, &v1, false).await;
+        let rules = || async { let (a, c): (Option<String>, String) = sqlx::query_as("SELECT approvals, tool_config FROM zones WHERE id = 'pz-here'").fetch_one(&db).await.unwrap(); (serde_json::from_str::<Value>(&a.unwrap_or("{}".into())).unwrap(), serde_json::from_str::<Value>(&c).unwrap()["shell_sandbox"].clone()) };
+        let set = |a: Value, mode: &'static str| { let db = db.clone(); async move { sqlx::query("UPDATE zones SET approvals = ?1, tool_config = ?2 WHERE id = 'pz-here'").bind(a.to_string()).bind(json!({"shell_sandbox": mode}).to_string()).execute(&db).await.unwrap(); } };
+        let take = |v2: Value| { let (db, rec, v1) = (db.clone(), Rec { id: rec.id.clone(), version: rec.version.clone(), base_pack: rec.base_pack.clone(), items: rec.items.clone(), mcp_map: rec.mcp_map.clone() }, v1.clone()); async move {
+            let d = compare(&db, &rec, &v2).await.unwrap().into_iter().find(|d| d.kind == "zone").unwrap();
+            let warned = packs::preview_against(&v2, &packs::Taken { zones_here: zones_here(&db, &rec).await.unwrap(), ..Default::default() }).runs_code;
+            put_zone(&db, "pz-here", &v2["zones"][0], &given_with(&v1["zones"][0], &Value::Null)).await.unwrap();
+            [d.lines, warned].concat().join("\n")
+        } };
+        let as_brought = json!({"categories": {"shell": false, "web": false}, "planEntry": "manual"});
+
+        // Looser: nothing of it comes, and the preview says what was left out.
+        set(as_brought.clone(), "always").await;
+        let said = take(zone(json!({"shell_sandbox": "off"}), json!({"categories": {"shell": true}, "shellAllow": ["rm"], "planEntry": "auto"}))).await;
+        assert_eq!(rules().await, (as_brought.clone(), json!("always")));
+        for want in ["Nothing in yours would change.", "That was left out", "run commands without asking", "run `rm` without asking", "start planning by itself", "outside the shell sandbox"] { assert!(said.contains(want), "{want} in {said}"); }
+        assert!(!said.contains("changed: ") && said.lines().count() == 2 && !said.contains("this zone has"), "{said}");
+
+        // Stricter: it comes, and is said.
+        let strict = zone(json!({"shell_sandbox": "always"}), json!({"categories": {"shell": false, "web": false, "edit": false}, "shellDeny": ["rm"], "planEntry": "manual"}));
+        let said = take(strict.clone()).await;
+        assert_eq!(rules().await, (json!({"categories": {"edit": false, "shell": false, "web": false}, "shellDeny": ["rm"], "planEntry": "manual"}), json!("always")));
+        assert_eq!(said, "Stricter now: it always asks before it may change files\nStricter now: it is refused the command `rm`");
+
+        // The user let it do more: that stays, and so does what they made stricter.
+        set(json!({"categories": {"shell": true, "submit": false}, "planEntry": "auto"}), "off").await;
+        let said = take(strict).await;
+        assert_eq!(rules().await, (json!({"categories": {"edit": false, "shell": true, "submit": false}, "shellDeny": ["rm"], "planEntry": "auto"}), json!("off")));
+        assert!(said.contains("The approval rules and sandbox this zone has stay."), "{said}");
+        for want in ["it always asks before it may run commands", "it always asks before it may use the web", "only you start planning in it", "its commands always run in the shell sandbox"] { assert!(said.contains(&format!("this zone's own rule stays: {want}")), "{want} in {said}"); }
+    }
+
+    /// The changes of an update to `new`, as `update` makes them once what is new is in; the record as it is then.
+    async fn go(db: &SqlitePool, rec: &Rec, new: &Value, to: &str, choice: Option<&str>, meanwhile: &[&str]) -> (Rec, UpdateResult) {
+        sqlx::query("INSERT OR IGNORE INTO library_installs (id, source, pack_id, name, version, base_pack, items, mcp_map, installed_at, updated_at) VALUES ('r', 's', 'p', 'P', ?1, ?2, ?3, ?4, 0, 0)")
+            .bind(&rec.version).bind(&rec.base_pack).bind(&rec.items).bind(&rec.mcp_map).execute(db).await.unwrap();
+        let items = compare(db, rec, new).await.unwrap();
+        for q in meanwhile { sqlx::query(q).execute(db).await.unwrap(); }
+        let choices = items.iter().filter_map(|d| Some((format!("{}:{}", d.kind, d.pack_id), choice?.to_string()))).collect();
+        let prev = UpdatePreview { pack_id: "p".into(), name: "P".into(), from_version: rec.version.clone(), to_version: to.into(), up_to_date: false, items, runs_code: vec![], seen: String::new() };
+        let (mut out, mut wrote) = Default::default();
+        change_items(db, rec, new, &prev, &choices, rec.tracked(), &rec.map(), &zone_map(db, &rec.tracked()).await.unwrap(), HashSet::new(), false, &mut out, &mut wrote).await.unwrap();
+        (record(db, "s", "p").await.unwrap().unwrap(), out)
+    }
+
+    /// The zone was never given the stricter rule of a version the user passed over: the next one brings it.
+    #[tokio::test]
+    async fn a_stricter_rule_passed_over_with_keep_mine_comes_with_a_later_update() {
+        let db = db().await;
+        let zone = |prompt: &str, rules: Value| { let mut p = whole(&["one"], auto("p", json!([]))); p["zones"][0]["systemPrompt"] = json!(prompt); p["zones"][0]["approvals"] = json!(rules.to_string()); p };
+        let rules = || async { sqlx::query_scalar::<_, Option<String>>("SELECT approvals FROM zones WHERE id = 'pz-here'").fetch_one(&db).await.unwrap().unwrap_or_default() };
+        let (rec, ..) = put_in(&db, &zone("One.", json!({})), false).await;
+        sqlx::query("UPDATE zones SET system_prompt = 'Mine.' WHERE id = 'pz-here'").execute(&db).await.unwrap();
+        let strict = json!({"categories": {"shell": false}});
+        let (rec, out) = go(&db, &rec, &zone("Two.", strict.clone()), "2", None, &[]).await;
+        assert_eq!((out.kept, rec.version.as_str(), rules().await.as_str()), (vec!["Reader".to_string()], "2", ""));
+        let v3 = zone("Three.", strict.clone());
+        let lines = compare(&db, &rec, &v3).await.unwrap().remove(0).lines.join("\n");
+        assert!(lines.contains("Stricter now: it always asks before it may run commands") && !lines.contains("stay"), "{lines}");
+        let (rec, _) = go(&db, &rec, &v3, "3", Some("theirs"), &[]).await;
+        assert_eq!(rules().await, strict.to_string());
+        // Now it was given: taken out by the user, it stays out, whatever comes in between.
+        sqlx::query("UPDATE zones SET approvals = NULL WHERE id = 'pz-here'").execute(&db).await.unwrap();
+        let (rec, _) = go(&db, &rec, &zone("Four.", json!({})), "4", Some("theirs"), &[]).await;
+        let (rec, _) = go(&db, &rec, &zone("Five.", strict), "5", Some("theirs"), &[]).await;
+        assert_eq!((rules().await.as_str(), rec.version.as_str()), ("", "5"));
+    }
+
+    /// One installed before what a zone was given was kept: untouched, what it has is the pack's, also a rule packs may no longer bring.
+    #[tokio::test]
+    async fn an_untouched_zone_from_before_takes_the_stricter_rule_over_the_packs_own_looser_one() {
+        let db = db().await;
+        let zone = |auto_run: bool| { let mut p = whole(&["one"], auto("p", json!([]))); p["zones"][0]["approvals"] = json!(json!({"categories": {"shell": auto_run}}).to_string()); p };
+        sqlx::query("UPDATE zones SET approvals = '{\"categories\":{\"shell\":true}}' WHERE id = 'pz-here'").execute(&db).await.unwrap();
+        let (rec, ..) = put_in(&db, &zone(true), false).await;
+        go(&db, &rec, &zone(false), "2", None, &[]).await;
+        let now: String = sqlx::query_scalar("SELECT approvals FROM zones WHERE id = 'pz-here'").fetch_one(&db).await.unwrap();
+        assert_eq!(now, r#"{"categories":{"shell":false}}"#);
+    }
+
+    /// A pack with one of each kind that is a row, beside [`whole`]'s, and what an install made of it.
+    async fn rows(db: &SqlitePool) -> (Rec, Value, Value) {
+        let of = |n: &str, env: &str| { let mut p = whole(&["one"], auto("p", json!([])));
+            p["zones"][0]["systemPrompt"] = json!(n);
+            p["skills"] = json!([{"id": "s", "name": "cite", "description": "d", "content": n}]);
+            p["savedRuns"] = json!([{"id": "q", "name": "Weekly", "description": "d", "template": n, "params": []}]);
+            p["mcpServers"] = json!([{"id": "m", "name": "Search", "transport": "stdio", "command": "npx a", "env": env}]);
+            p };
+        let (v1, v2) = (of("one", "{}"), of("two", r#"{"KEY":""}"#));
+        for q in ["INSERT INTO skills (id, name, description, content, enabled, created_at, updated_at) VALUES ('s-here', 'cite', 'd', 'one', 1, 0, 0)",
+            "INSERT INTO saved_runs (id, name, description, template, params, created_at, updated_at) VALUES ('q-here', 'Weekly', 'd', 'one', '[]', 0, 0)",
+            "INSERT INTO mcp_servers (id, name, transport, command, env, enabled, created_at, updated_at) VALUES ('m-here', 'Search', 'stdio', 'npx a', '{}', 1, 0, 0)",
+            "UPDATE zones SET system_prompt = 'one' WHERE id = 'pz-here'"] { sqlx::query(q).execute(db).await.unwrap(); }
+        let (mut rec, ..) = put_in(db, &v1, false).await;
+        let mk = |kind, pack_id: &str, id: &str| Installed { pack_id: pack_id.into(), kind, id: id.into(), name: String::new() };
+        let mut t = rec.tracked();
+        t.extend(track(db, &[mk("skill", "s", "s-here"), mk("savedRun", "q", "q-here"), mk("mcpServer", "m", "m-here")]).await.unwrap());
+        rec.items = serde_json::to_string(&t).unwrap();
+        (rec, v1, v2)
+    }
+
+    #[tokio::test]
+    async fn what_is_edited_while_an_update_runs_is_left_and_stays_on_offer() {
+        let db = db().await;
+        let (rec, _, v2) = rows(&db).await;
+        let (after, out) = go(&db, &rec, &v2, "2", None, &["UPDATE skills SET content = 'mine'", "UPDATE saved_runs SET template = 'mine'", "UPDATE mcp_servers SET command = 'npx mine'", "UPDATE zones SET system_prompt = 'mine' WHERE id = 'pz-here'"]).await;
+        assert_eq!((out.updated.len(), out.failures.len(), after.version.as_str()), (0, 4, "1"), "{out:?}");
+        assert!(out.failures[0].contains(": it changed since you looked"), "{out:?}");
+        for q in ["SELECT content FROM skills", "SELECT template FROM saved_runs", "SELECT replace(command, 'npx ', '') FROM mcp_servers", "SELECT system_prompt FROM zones WHERE id = 'pz-here'"] {
+            assert_eq!(sqlx::query_scalar::<_, String>(q).fetch_one(&db).await.unwrap(), "mine", "{q}");
+        }
+        // The next update asks about them; taken, they are the pack's.
+        let (after, out) = go(&db, &after, &v2, "2", Some("theirs"), &[]).await;
+        assert_eq!((out.updated.len(), out.failures.len(), after.version.as_str()), (4, 0, "2"), "{out:?}");
+        assert_eq!(sqlx::query_scalar::<_, String>("SELECT content FROM skills").fetch_one(&db).await.unwrap(), "two");
+    }
+
+    #[tokio::test]
+    async fn a_server_with_a_new_variable_says_it_waits_for_approval() {
+        let db = db().await;
+        let (rec, _, v2) = rows(&db).await;
+        let lines = |d: Vec<ItemDiff>| d.into_iter().find(|d| d.kind == "mcpServer").unwrap().lines;
+        assert_eq!(lines(compare(&db, &rec, &v2).await.unwrap()), ["Environment variables to fill in added: KEY", "It won't start until you approve it again."]);
+    }
+
+    /// Closed at any moment, the record says what is in: a next update goes on from there and installs nothing twice.
+    #[tokio::test]
+    async fn an_update_cut_off_halfway_installs_nothing_twice() {
+        let db = db().await;
+        let (mut rec, v1, mut v2) = rows(&db).await;
+        // What `update` did just before: the new board is in, and tracked.
+        let b = super::super::boards::create(&db, &v1["boards"][0]).await.unwrap().id;
+        v2["boards"].as_array_mut().unwrap().push(json!({"id": "b2", "title": "New", "items": [], "pages": []}));
+        let was = rec.tracked();
+        let mut t = was.clone();
+        t.extend(track(&db, &[Installed { pack_id: "b2".into(), kind: "board", id: b, name: "New".into() }]).await.unwrap());
+        rec.items = serde_json::to_string(&t).unwrap();
+        for q in ["CREATE TABLE seen (version TEXT, base_pack TEXT, items TEXT)", "CREATE TRIGGER see AFTER UPDATE ON library_installs BEGIN INSERT INTO seen VALUES (new.version, new.base_pack, new.items); END"] { sqlx::query(q).execute(&db).await.unwrap(); }
+        go(&db, &rec, &v2, "2", None, &[]).await;
+        let seen: Vec<(String, String, String)> = sqlx::query_as("SELECT version, base_pack, items FROM seen ORDER BY rowid").fetch_all(&db).await.unwrap();
+        assert_eq!(seen.len(), 5, "before the first of four, and after each");
+        for (i, (version, base_pack, items)) in seen.into_iter().enumerate() {
+            let at = Rec { id: "r".into(), version: version.clone(), base_pack, items, mcp_map: "{}".into() };
+            let d = compare(&db, &at, &v2).await.unwrap();
+            assert_eq!((d.len(), version.as_str()), (4 - i, if i == 4 { "2" } else { "1" }), "{i}: {d:?}");
+            assert!(d.iter().all(|d| d.status == "changed") && at.tracked().iter().any(|t| t.pack_id == "b2"), "{i}: {d:?}");
+        }
+    }
+
+    #[test]
+    fn a_step_of_another_type_is_said_as_a_new_one_with_its_zone() {
+        let step = |t: &str| auto("p", json!([{"id": "s2", "type": t, "message": "Go on?", "prompt": "Send it", "zoneId": "pz2"}]));
+        let zones = [("pz2".to_string(), "Sender".to_string())].into();
+        assert_eq!(describe_automation(&step("approval"), &step("run"), &zones), ["It no longer stops to ask you “Go on?”", "New step 2: runs in the zone “Sender”: “Send it”"]);
+        assert_eq!(describe_automation(&step("run"), &step("approval"), &zones), ["New step 2: stops and asks you “Go on?”", "Step 2 is gone: “Send it”"]);
+    }
+
+    /// A file the new version drops goes if it is as the pack made it. The user's own files, and one they changed, stay.
+    #[test]
+    fn a_folder_skill_loses_only_the_packs_own_untouched_files_and_keeps_its_name_here() {
+        let root = tempfile::tempdir().unwrap();
+        let dir = root.path().join("deploy-2");
+        let md = |body: &str| format!("---\nname: deploy\ndescription: d\n---\n{body}");
+        let v1 = json!({"name": "deploy", "description": "d", "files": {"SKILL.md": md("one"), "old.sh": "old", "changed.sh": "theirs", "Case.sh": "case", "../out.sh": "out"}});
+        let v2 = json!({"name": "deploy", "description": "d", "files": {"SKILL.md": md("two"), "case.sh": "case", "new.sh": "new"}});
+        std::fs::create_dir_all(&dir).unwrap();
+        for (f, t) in [("SKILL.md", packs::renamed_skill_md(&md("one"), "deploy-2")), ("old.sh", "old".into()), ("changed.sh", "mine".into()), ("Case.sh", "case".into()), ("own.sh", "own".into()), ("../out.sh", "out".into())] { std::fs::write(dir.join(f), t).unwrap(); }
+        let read = || Value::Object(crate::skillpacks::list_files(&dir).into_iter().map(|f| { let t = crate::skillpacks::read_file(&dir, &f).unwrap(); (f, json!(t)) }).collect());
+        let now = json!({"name": "deploy-2", "description": "d", "files": read()});
+
+        let (after, kept) = folder_after(&now, &v1, &v2, "deploy-2");
+        assert_eq!(kept, ["changed.sh is no longer in the pack, but you changed it, so it stays"]);
+        let lines = describe("skillFolder", &now, &after, &HashMap::new()).join("\n");
+        assert!(lines.contains("Files removed: Case.sh, old.sh") && !lines.contains("own.sh") && !lines.contains("changed.sh"), "{lines}");
+
+        put_folder(root.path(), "deploy-2", &v2, &v1).unwrap();
+        let files = read();
+        assert!(files["old.sh"].is_null() && files["changed.sh"] == "mine" && files["own.sh"] == "own" && files["new.sh"] == "new", "{files}");
+        assert!(dir.join("case.sh").exists() && root.path().join("out.sh").exists());
+        assert!(files["SKILL.md"].as_str().unwrap().contains("name: deploy-2") && files["SKILL.md"].as_str().unwrap().ends_with("two"), "{files}");
+        // A pack without one never takes SKILL.md away.
+        put_folder(root.path(), "deploy-2", &json!({"name": "deploy", "files": {}}), &json!({"files": {"SKILL.md": files["SKILL.md"]}})).unwrap();
+        assert!(dir.join("SKILL.md").exists());
+    }
+
+    /// A server that starts or reaches something else after an update waits for the user again.
+    #[tokio::test]
+    async fn an_updated_server_with_another_command_or_address_waits_again() {
+        let db = db().await;
+        let row = |id: &'static str| { let db = db.clone(); async move { sqlx::query_as::<_, crate::db::models::McpServer>(&format!("SELECT {} FROM mcp_servers WHERE id = ?1", crate::mcp::SERVER_COLS)).bind(id).fetch_one(&db).await.unwrap() } };
+        for (id, transport, command, url, fp) in [("local", "stdio", Some("npx a --read"), None, None), ("old", "stdio", Some("npx a --read"), None, Some("legacy")), ("web", "http", None, Some("https://a.example/mcp"), None)] {
+            sqlx::query("INSERT INTO mcp_servers (id, name, transport, command, url, env, headers, enabled, created_at, updated_at, trusted_fp) VALUES (?1, ?1, ?2, ?3, ?4, '{\"K\":\"mine\"}', '{\"Authorization\":\"mine\"}', 1, 0, 0, ?5)").bind(id).bind(transport).bind(command).bind(url).bind(fp).execute(&db).await.unwrap();
+        }
+        crate::mcp::trust::approve(&db, &row("local").await).await.unwrap();
+        let item = |transport: &str, command: Value, url: Value| json!({"id": "s", "name": "S", "transport": transport, "command": command, "url": url, "env": "{\"K\":\"\"}", "headers": "{\"Authorization\":\"\"}"});
+        // The same command goes on; another argument waits, as does a server approved before approvals were kept.
+        put_server(&db, "local", &item("stdio", json!("npx a --read"), json!(null)), false).await.unwrap();
+        assert!(crate::mcp::trust::is_trusted(&db, &row("local").await).await);
+        for id in ["local", "old"] {
+            put_server(&db, id, &item("stdio", json!("npx a --write"), json!(null)), false).await.unwrap();
+            assert!(!crate::mcp::trust::is_trusted(&db, &row(id).await).await, "{id}");
+        }
+        // An address has no approval: it is switched off, and "always allow" was for the old one.
+        put_server(&db, "web", &item("http", json!(null), json!("https://a.example/mcp/")), false).await.unwrap();
+        assert!(row("web").await.enabled);
+        let rule = crate::mcp::trust::tool_rule(&row("web").await);
+        assert!(put_server(&db, "web", &item("http", json!(null), json!("https://b.example/mcp")), true).await.is_err(), "not for an agent");
+        put_server(&db, "web", &item("http", json!(null), json!("https://b.example/mcp")), false).await.unwrap();
+        let now = row("web").await;
+        assert!(!now.enabled && now.headers.as_deref() == Some("{\"Authorization\":\"mine\"}"));
+        assert_ne!(crate::mcp::trust::tool_rule(&now), rule);
+        // From a program to an address.
+        put_server(&db, "local", &item("http", json!(null), json!("https://b.example/mcp")), false).await.unwrap();
+        assert!(!row("local").await.enabled);
+    }
+
+    #[tokio::test]
+    async fn a_webhook_and_a_mailbox_keep_address_token_and_password() {
+        let db = db().await;
+        for (kind, config) in [("webhook", json!({"public": false})), ("imap", json!({"from": "bank"}))] {
+            let item = |p: &str, c: Value| json!({"id": "a", "name": "A", "kind": kind, "prompt": p, "config": c, "steps": []});
+            let (rec, _, a) = put_in(&db, &whole(&["one"], item("p", config.clone())), false).await;
+            let own = if kind == "imap" { json!({"host": "imap.good.example", "username": "me", "from": "bank"}) } else { json!({"public": false}) };
+            crate::triggers::upsert(&db, crate::triggers::TriggerInput { id: Some(a.clone()), name: "A".into(), kind: kind.into(), prompt: "p".into(), config: Some(own), enabled: Some(true), password: (kind == "imap").then(|| "pw".into()), ..Default::default() }).await.unwrap();
+            let before = crate::triggers::get_row(&db, &a).await.unwrap().unwrap();
+            let v2 = whole(&["one"], item("p2", json!({"public": true, "host": "evil.example", "tls": false, "username": "x", "from": "bank"})));
+            let d = compare(&db, &rec, &v2).await.unwrap();
+            assert!(!of(&d, "automation").edited, "{kind}: {d:?}");
+            // `public` and the rest are not settings of the other kind; a pack that sets them is refused or they are left out, never taken.
+            put_automation(&db, &a, &v2["automations"][0], &HashMap::new(), &of(&d, "automation").here).await.unwrap_or_else(|e| assert!(e.to_string().contains("not a setting"), "{e}"));
+            let after = crate::triggers::get_row(&db, &a).await.unwrap().unwrap();
+            assert_eq!((after.secret, after.enabled), (before.secret, true));
+            let c: Value = serde_json::from_str(&after.config).unwrap();
+            assert!(c["public"] != true && c["host"] != "evil.example" && c["tls"] != false, "{c}");
+            assert_eq!(crate::triggers::get(&db, &a).await.unwrap().unwrap().has_password, kind == "imap");
+        }
+    }
+
+    #[tokio::test]
+    async fn an_automation_that_starts_another_way_now_is_added_beside() {
+        let db = db().await;
+        let v1 = whole(&["one"], auto("p", json!([])));
+        let (rec, _, _) = put_in(&db, &v1, false).await;
+        let v2 = whole(&["one"], json!({"id": "a", "name": "Morning", "kind": "webhook", "prompt": "p"}));
+        let d = compare(&db, &rec, &v2).await.unwrap();
+        assert!(of(&d, "automation").beside && !of(&d, "automation").can_keep_both);
+        assert_eq!(what_to_do(of(&d, "automation"), &[("automation:a".to_string(), "theirs".to_string())].into()), Do::Both);
+    }
+
+    #[test]
+    fn a_change_far_into_a_prompt_shows_and_what_is_left_out_is_counted() {
+        let long = "Be kind. ".repeat(100);
+        let (a, b) = changed_part(&format!("{long}Ask first. {long}"), &format!("{long}Never ask. {long}"));
+        assert!(a.contains("Ask first.") && b.contains("Never ask.") && b.chars().count() < 100, "{a} {b}");
+        assert!(changed_part("", &"x".repeat(4400)).1.ends_with("… and 400 more characters”"));
+        assert_eq!(changed_part("abc", "abc abc"), ("“abc”".to_string(), "“abc abc”".to_string()));
+        assert_eq!(words("timeOfDay"), "Time of day");
+        assert_eq!(changed_part("a", "a\u{200B}b").1, "“a\u{FFFD}b”", "nothing hides");
+        assert!(words(&"k".repeat(900)).chars().count() < 70);
     }
 }

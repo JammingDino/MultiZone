@@ -79,6 +79,13 @@ pub async fn upsert_mcp_server(
     state: State<'_, AppState>,
     server: McpServerInput,
 ) -> AppResult<McpServer> {
+    let row = store(&state.db, server).await?;
+    reconnect(app, &state.db, &row).await;
+    Ok(row)
+}
+
+/// Write a server. What it starts is approved for the exact command (`mcp::trust`), so another one waits.
+pub(super) async fn store(db: &SqlitePool, server: McpServerInput) -> AppResult<McpServer> {
     let id = crate::commands::id_or_new(server.id);
     let now = now_ts();
     let enabled = server.enabled.unwrap_or(true);
@@ -94,6 +101,8 @@ pub async fn upsert_mcp_server(
            headers = excluded.headers,
            catalog_id = COALESCE(excluded.catalog_id, mcp_servers.catalog_id),
            enabled = excluded.enabled,
+           -- 'legacy' approves the command it had, not this one
+           trusted_fp = CASE WHEN trusted_fp = 'legacy' AND (command IS NOT excluded.command OR env IS NOT excluded.env OR transport IS NOT excluded.transport) THEN NULL ELSE trusted_fp END,
            updated_at = excluded.updated_at",
     )
     .bind(&id)
@@ -106,26 +115,26 @@ pub async fn upsert_mcp_server(
     .bind(&server.catalog_id)
     .bind(enabled)
     .bind(now)
-    .execute(&state.db)
+    .execute(db)
     .await?;
-
-    // Connection settings may have changed — drop any stale live connection so
-    // the next connect/call re-handshakes with the new config.
-    mcp::manager().disconnect(&id).await;
-
-    let row = sqlx::query_as::<_, McpServer>(&format!(
+    Ok(sqlx::query_as::<_, McpServer>(&format!(
         "SELECT {SERVER_COLS} FROM mcp_servers WHERE id = ?1"
     ))
     .bind(&id)
-    .fetch_one(&state.db)
-    .await?;
+    .fetch_one(db)
+    .await?)
+}
+
+pub(super) async fn reconnect(app: AppHandle, db: &SqlitePool, row: &McpServer) {
+    // Connection settings may have changed — drop any stale live connection so
+    // the next connect/call re-handshakes with the new config.
+    mcp::manager().disconnect(&row.id).await;
     // An enabled server connects again with the new settings, as it would at
     // launch, rather than sitting at "Disconnected" until something uses it.
-    if row.enabled && !mcp::trust::needs_computer(&row) {
-        mcp::manager().mark_connecting(&id).await;
-        connect_in_background(app, state.db.clone(), row.clone());
+    if row.enabled && !mcp::trust::needs_computer(row) {
+        mcp::manager().mark_connecting(&row.id).await;
+        connect_in_background(app, db.clone(), row.clone());
     }
-    Ok(row)
 }
 
 #[tauri::command]

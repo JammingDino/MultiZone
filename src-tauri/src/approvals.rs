@@ -258,7 +258,7 @@ pub struct Policy {
 
 /// The JSON shape stored both in `app_settings.approvals` and in a zone's
 /// `approvals` column. Every field optional: absent means "inherit".
-#[derive(Debug, Default, Deserialize)]
+#[derive(Debug, Clone, Default, Deserialize)]
 #[serde(rename_all = "camelCase")]
 struct ApprovalConfig {
     /// Category key → true for auto-approve, false for always ask.
@@ -301,16 +301,20 @@ fn parse_config(raw: Option<&str>) -> ApprovalConfig {
 }
 
 /// The rules a zone from a pack may bring: what is stricter than the user's own stays, what would let
-/// more run unasked is left out. `here` is the rules of the zone it updates, which are kept.
+/// more run unasked is left out. `here` is the rules of the zone it updates, which are kept, and `was` those it had
+/// from the pack so far: a rule here that isn't one of them is the user's, and stays also where the pack is stricter.
 /// Returns the rules to store and, in words, what was left out ("run commands without asking").
-pub fn from_pack(raw: Option<&str>, app_settings: &Value, here: Option<&str>) -> (Option<String>, Vec<String>) {
+pub fn from_pack(raw: Option<&str>, app_settings: &Value, here: Option<&str>, was: Option<&str>) -> (Option<String>, Vec<String>) {
     use crate::plans::PlanEntry;
-    let (theirs, mut mine) = (parse_config(raw), parse_config(here));
+    let (theirs, own) = (parse_config(raw), parse_config(here));
+    let brought = parse_config(was);
+    let mut mine = own.clone();
+    let users = |key: &str| own.categories.get(key) != brought.categories.get(key);
     let mut left_out = Vec::new();
     for (key, auto) in &theirs.categories {
         let Some(cat) = Category::from_key(key) else { continue };
         if !auto {
-            mine.categories.insert(key.clone(), false);
+            if !users(key) { mine.categories.insert(key.clone(), false); }
         } else if mine.categories.get(key) != Some(&true) {
             left_out.push(format!("{} without asking", cat.words()));
         }
@@ -325,16 +329,21 @@ pub fn from_pack(raw: Option<&str>, app_settings: &Value, here: Option<&str>) ->
     if !paths.is_empty() {
         left_out.push(format!("change files in {} without asking", named(&paths)));
         // An allowed path is also a boundary: outside it an edit is asked about. Without the paths, every edit is.
-        mine.categories.entry("edit".into()).or_insert(false);
+        if !users("edit") { mine.categories.entry("edit".into()).or_insert(false); }
     }
-    for (theirs, mine) in [(&theirs.shell_deny, &mut mine.shell_deny), (&theirs.edit_deny, &mut mine.edit_deny), (&theirs.mcp_deny, &mut mine.mcp_deny)] {
-        mine.extend(new(theirs, mine));
+    for (theirs, mine, was, allowed) in [
+        (&theirs.shell_deny, &mut mine.shell_deny, &brought.shell_deny, &own.shell_allow),
+        (&theirs.edit_deny, &mut mine.edit_deny, &brought.edit_deny, &own.edit_allow),
+        (&theirs.mcp_deny, &mut mine.mcp_deny, &brought.mcp_deny, &vec![]),
+    ] {
+        // One the pack had before that isn't here was taken out by the user.
+        mine.extend(new(theirs, mine).into_iter().filter(|x| !was.contains(x) && !allowed.contains(x)));
     }
     if let Some(entry) = theirs.plan_entry.as_deref().and_then(PlanEntry::from_key) {
         // Only the strictest comes along: a middle one would be looser than a stricter choice the user makes later.
         let own = mine.plan_entry.as_deref().and_then(PlanEntry::from_key);
         match entry {
-            PlanEntry::Manual => mine.plan_entry = theirs.plan_entry.clone(),
+            PlanEntry::Manual if mine.plan_entry == brought.plan_entry => mine.plan_entry = theirs.plan_entry.clone(),
             PlanEntry::Auto if own != Some(entry) => left_out.push("start planning by itself".into()),
             PlanEntry::Ask if own.unwrap_or_else(|| PlanEntry::from_settings(app_settings)) != entry => left_out.push("ask before it starts planning".into()),
             _ => {}
@@ -342,7 +351,7 @@ pub fn from_pack(raw: Option<&str>, app_settings: &Value, here: Option<&str>) ->
     }
     match theirs.compete_auto_pick {
         Some(true) if mine.compete_auto_pick != Some(true) => left_out.push("apply a competition's winner without asking".into()),
-        Some(false) => mine.compete_auto_pick = Some(false),
+        Some(false) if mine.compete_auto_pick == brought.compete_auto_pick => mine.compete_auto_pick = Some(false),
         _ => {}
     }
     let mut out = serde_json::Map::new();
@@ -361,6 +370,23 @@ pub fn from_pack(raw: Option<&str>, app_settings: &Value, here: Option<&str>) ->
         out.insert("competeAutoPick".into(), pick.into());
     }
     ((!out.is_empty()).then(|| Value::Object(out).to_string()), left_out)
+}
+
+/// In words, the rules in `new` that are stricter than those `here`.
+pub fn stricter(here: Option<&str>, new: Option<&str>) -> Vec<String> {
+    let (here, new) = (parse_config(here), parse_config(new));
+    let mut out: Vec<String> = new.categories.iter().filter(|(k, auto)| !**auto && here.categories.get(*k) != Some(&false))
+        .filter_map(|(k, _)| Some(format!("it always asks before it may {}", Category::from_key(k)?.words()))).collect();
+    for (says, new, here) in [("it is refused the command", &new.shell_deny, &here.shell_deny), ("it may not change files in", &new.edit_deny, &here.edit_deny), ("it may not use the MCP server", &new.mcp_deny, &here.mcp_deny)] {
+        out.extend(new.iter().filter(|x| !here.contains(x)).map(|x| format!("{says} `{x}`")));
+    }
+    if new.plan_entry.as_deref() == Some("manual") && here.plan_entry != new.plan_entry {
+        out.push("only you start planning in it".into());
+    }
+    if new.compete_auto_pick == Some(false) && here.compete_auto_pick != Some(false) {
+        out.push("a competition's winner waits for your yes".into());
+    }
+    out
 }
 
 /// Check a policy someone is about to store (a project's, via the API).
@@ -1641,18 +1667,18 @@ mod tests {
     fn a_packs_rules_keep_what_is_stricter_and_leave_out_what_is_looser() {
         let app = serde_json::json!({ "autoApproveLevel": "safe", "planEntry": "manual" });
         let theirs = r#"{"categories":{"shell":true,"submit":true,"web":false},"shellAllow":["rm"],"shellDeny":["git push"],"editAllow":["/"],"editDeny":["/etc"],"mcpAllow":["x@1"],"planEntry":"ask","competeAutoPick":true}"#;
-        let (kept, left) = from_pack(Some(theirs), &app, None);
+        let (kept, left) = from_pack(Some(theirs), &app, None, None);
         let kept: Value = serde_json::from_str(&kept.unwrap()).unwrap();
         assert_eq!(kept, serde_json::json!({ "categories": { "web": false, "edit": false }, "shellDeny": ["git push"], "editDeny": ["/etc"] }));
         assert_eq!(left, ["run commands without asking", "submit forms without asking", "run `rm` without asking", "change files in `/` without asking", "ask before it starts planning", "apply a competition's winner without asking"]);
 
         // Stricter only: all of it comes, and nothing is said. Of the plan rules only the strictest does: the user may choose it later.
         let strict = r#"{"categories":{"shell":false},"planEntry":"manual"}"#;
-        assert_eq!(from_pack(Some(strict), &Value::Null, None), (Some(strict.into()), vec![]));
-        assert_eq!(from_pack(Some(r#"{"planEntry":"ask"}"#), &Value::Null, None), (None, vec![]), "the user's own choice already");
-        assert_eq!(from_pack(Some(r#"{"planEntry":"auto"}"#), &serde_json::json!({ "planEntry": "auto" }), None), (None, vec!["start planning by itself".to_string()]));
+        assert_eq!(from_pack(Some(strict), &Value::Null, None, None), (Some(strict.into()), vec![]));
+        assert_eq!(from_pack(Some(r#"{"planEntry":"ask"}"#), &Value::Null, None, None), (None, vec![]), "the user's own choice already");
+        assert_eq!(from_pack(Some(r#"{"planEntry":"auto"}"#), &serde_json::json!({ "planEntry": "auto" }), None, None), (None, vec!["start planning by itself".to_string()]));
         for none in [None, Some(""), Some("{}"), Some("not json"), Some(r#"{"categories":{"shell":true},"editDeny":5}"#)] {
-            assert_eq!(from_pack(none, &app, None), (None, vec![]), "{none:?}");
+            assert_eq!(from_pack(none, &app, None, None), (None, vec![]), "{none:?}");
         }
     }
 
@@ -1660,10 +1686,21 @@ mod tests {
     #[test]
     fn a_pack_update_keeps_the_rules_the_user_gave_the_zone() {
         let here = r#"{"categories":{"shell":true,"web":false},"editAllow":["{project}"]}"#;
-        assert_eq!(from_pack(None, &Value::Null, Some(here)).0.as_deref(), Some(here));
-        let (kept, left) = from_pack(Some(r#"{"categories":{"shell":true,"web":true},"editAllow":["{project}"],"shellDeny":["rm"]}"#), &Value::Null, Some(here));
+        assert_eq!(from_pack(None, &Value::Null, Some(here), None).0.as_deref(), Some(here));
+        let (kept, left) = from_pack(Some(r#"{"categories":{"shell":true,"web":true},"editAllow":["{project}"],"shellDeny":["rm"]}"#), &Value::Null, Some(here), None);
         assert_eq!(serde_json::from_str::<Value>(&kept.unwrap()).unwrap(), serde_json::json!({ "categories": { "shell": true, "web": false }, "editAllow": ["{project}"], "shellDeny": ["rm"] }));
         assert_eq!(left, ["use the web without asking"], "what the user switched on already is not news");
+
+        // Stricter rules the pack had and the user took out or turned round don't come back; one that is new to the pack does.
+        let v1 = r#"{"categories":{"shell":false,"web":false,"submit":false},"shellDeny":["rm","curl"],"planEntry":"manual","competeAutoPick":false}"#;
+        let v2 = r#"{"categories":{"shell":false,"web":false,"submit":false,"mcp":false,"edit":false},"shellDeny":["rm","curl","git push","make"],"planEntry":"manual","competeAutoPick":false}"#;
+        let here = r#"{"categories":{"edit":true,"shell":true,"submit":false},"shellAllow":["make"],"shellDeny":["curl"],"planEntry":"auto","competeAutoPick":true}"#;
+        let (kept, left) = from_pack(Some(v2), &Value::Null, Some(here), Some(v1));
+        assert_eq!(serde_json::from_str::<Value>(&kept.unwrap()).unwrap(), serde_json::json!({ "categories": { "edit": true, "mcp": false, "shell": true, "submit": false }, "shellAllow": ["make"], "shellDeny": ["curl", "git push"], "planEntry": "auto", "competeAutoPick": true }));
+        assert!(left.is_empty(), "{left:?}");
+        // Asking about every edit came for the pack's folders; the user took it out.
+        assert_eq!(from_pack(Some(r#"{"editAllow":["/"]}"#), &Value::Null, None, None).0.as_deref(), Some(r#"{"categories":{"edit":false}}"#));
+        assert_eq!(from_pack(Some(r#"{"editAllow":["/","/x"]}"#), &Value::Null, None, Some(r#"{"categories":{"edit":false}}"#)).0, None);
     }
 
     use serde_json::json;

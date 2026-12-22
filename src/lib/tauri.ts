@@ -1260,7 +1260,7 @@ export const libraryPacks = () => invoke<import("./packs").LibraryView>("library
 export const libraryPreview = (packId: string) => invoke<import("./packs").PackPreview>("library_preview", { packId });
 export const libraryInstall = (packId: string) => invoke<import("./packs").PackInstallResult>("library_install", { packId });
 export const libraryUpdatePreview = (packId: string) => invoke<import("./packs").UpdatePreview>("library_update_preview", { packId });
-export const libraryUpdate = (packId: string, choices: Record<string, string>) => invoke<import("./packs").UpdateResult>("library_update", { packId, choices });
+export const libraryUpdate = (packId: string, choices: Record<string, string>, seen: string) => invoke<import("./packs").UpdateResult>("library_update", { packId, choices, seen });
 export const exportPack = (selection: import("./packs").PackSelection) => invoke<import("./packs").Pack>("export_pack", { selection });
 export const previewPack = (pack: import("./packs").Pack) => invoke<import("./packs").PackPreview>("preview_pack", { pack });
 export const openInstallLink = (link: string) => invoke<{ url: string; preview: import("./packs").PackPreview; pack: import("./packs").Pack }>("open_install_link", { link });

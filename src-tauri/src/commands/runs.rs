@@ -37,6 +37,10 @@ pub async fn upsert_saved_run(
     state: State<'_, AppState>,
     run: SavedRunInput,
 ) -> AppResult<SavedRun> {
+    upsert_saved_run_in(&state.db, run).await
+}
+
+pub(super) async fn upsert_saved_run_in(db: &sqlx::SqlitePool, run: SavedRunInput) -> AppResult<SavedRun> {
     let name = run.name.trim();
     if name.is_empty() {
         return Err(AppError::Invalid("a saved run needs a name".into()));
@@ -61,13 +65,13 @@ pub async fn upsert_saved_run(
     .bind(&params)
     .bind(&run.zone_id)
     .bind(now)
-    .execute(&state.db)
+    .execute(db)
     .await?;
 
     Ok(
         sqlx::query_as::<_, SavedRun>(&format!("SELECT {RUN_COLS} FROM saved_runs WHERE id = ?1"))
             .bind(&id)
-            .fetch_one(&state.db)
+            .fetch_one(db)
             .await?,
     )
 }

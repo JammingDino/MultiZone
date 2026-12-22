@@ -161,6 +161,19 @@ fn mcp_shorts(tools_json: &str) -> HashSet<String> {
 
 /// The pack for `sel`, already stripped.
 pub async fn build(db: &SqlitePool, sel: &PackSelection, app_version: Option<String>) -> AppResult<Value> {
+    let mut pack = unstripped(db, sel, app_version).await?;
+    scrub(&mut pack);
+    Ok(pack)
+}
+
+/// A board as a pack carries it.
+pub(super) fn board_item(b: &super::boards::Board) -> Value {
+    json!({ "id": b.id, "title": b.title, "items": b.items, "paper": b.paper, "paperColor": b.paper_color,
+            "touch": b.touch, "pressure": b.pressure, "unit": b.unit, "scale": b.scale, "pages": b.pages })
+}
+
+/// [`build`] before [`scrub`]: only to see whether something here was changed (a path the user put in counts), never to share.
+pub(super) async fn unstripped(db: &SqlitePool, sel: &PackSelection, app_version: Option<String>) -> AppResult<Value> {
     let mut zone_ids: Vec<String> = sel.zone_ids.clone();
     let runs: Vec<crate::runs::SavedRun> = sqlx::query_as(&format!("SELECT {} FROM saved_runs", crate::commands::runs::RUN_COLS))
         .fetch_all(db)
@@ -246,16 +259,14 @@ pub async fn build(db: &SqlitePool, sel: &PackSelection, app_version: Option<Str
         .collect();
     let mut boards = Vec::new();
     for id in &sel.board_ids {
-        let b = super::boards::get(db, id).await?;
-        boards.push(json!({ "id": b.id, "title": b.title, "items": b.items, "paper": b.paper, "paperColor": b.paper_color,
-                            "touch": b.touch, "pressure": b.pressure, "unit": b.unit, "scale": b.scale, "pages": b.pages }));
+        boards.push(board_item(&super::boards::get(db, id).await?));
     }
     let first = zones.first().or(skills.first()).or(folders.first()).or(saved_runs.first()).or(automations.first()).or(servers.first());
     let fallback = first
         .map(|v| str_of(v, "name").to_string())
         .or(boards.first().map(|b| str_of(b, "title").to_string()))
         .unwrap_or_else(|| "Pack".into());
-    let mut pack = json!({
+    Ok(json!({
         "kind": PACK_KIND,
         "version": PACK_VERSION,
         "name": sel.name.clone().filter(|n| !n.trim().is_empty()).unwrap_or(fallback),
@@ -269,9 +280,7 @@ pub async fn build(db: &SqlitePool, sel: &PackSelection, app_version: Option<Str
         "savedRuns": saved_runs,
         "automations": automations,
         "boards": boards,
-    });
-    scrub(&mut pack);
-    Ok(pack)
+    }))
 }
 
 // ─── Install ─────────────────────────────────────────────────────────────────
@@ -341,8 +350,16 @@ pub struct Taken {
     pub boards: HashSet<String>,
     /// The user's `app_settings`, which a zone's own rules are held against.
     pub settings: Value,
-    /// On an update, the zones here that the pack's zones update, by the pack's id: (approvals, toolConfig).
-    pub zones_here: HashMap<String, (Option<String>, String)>,
+    /// On an update, the zones here that the pack's zones update, by the pack's id.
+    pub zones_here: HashMap<String, ZoneHere>,
+}
+
+/// A zone here that a pack's zone updates: its rules now, and in `was` those it had from the pack so far (`approvals`, `toolConfig`).
+#[derive(Debug, Clone, Default)]
+pub struct ZoneHere {
+    pub approvals: Option<String>,
+    pub tool_config: String,
+    pub was: Value,
 }
 
 pub async fn taken(db: &SqlitePool) -> AppResult<Taken> {
@@ -484,7 +501,7 @@ pub(super) fn remap_mcp(text: &str, map: &HashMap<String, String>) -> String {
 }
 
 /// SKILL.md with its frontmatter `name:` set to `name` (a renamed folder skill).
-fn renamed_skill_md(raw: &str, name: &str) -> String {
+pub(super) fn renamed_skill_md(raw: &str, name: &str) -> String {
     let mut done = false;
     raw.lines()
         .map(|l| {
@@ -529,18 +546,22 @@ pub(super) struct ZoneRules {
 
 /// A pack zone's approval rules and `toolConfig` without what is looser than the user's own: the app's `settings`, or
 /// the rules of the zone `here` that it updates.
-pub(super) fn zone_rules(z: &Value, settings: &Value, here: Option<&(Option<String>, String)>) -> ZoneRules {
+pub(super) fn zone_rules(z: &Value, settings: &Value, here: Option<&ZoneHere>) -> ZoneRules {
     let text = |k: &str| z.get(k).and_then(Value::as_str);
-    let (approvals, mut left_out) = crate::approvals::from_pack(text("approvals"), settings, here.and_then(|h| h.0.as_deref()));
+    let was = |k: &str| here.and_then(|h| h.was.get(k)).and_then(Value::as_str);
+    let (approvals, mut left_out) = crate::approvals::from_pack(text("approvals"), settings, here.and_then(|h| h.approvals.as_deref()), was("approvals"));
     let mut tool_config = text("toolConfig").map(without_machine_keys);
     const KEY: &str = "shell_sandbox";
     let mode = |cfg: &str| serde_json::from_str::<Value>(cfg).ok().and_then(|v| v[KEY].as_str().map(str::to_string));
     let theirs = tool_config.as_deref().and_then(mode);
-    let mine = here.and_then(|h| mode(&h.1));
+    let mine = here.and_then(|h| mode(&h.tool_config));
+    // What isn't as the pack brought it is the user's choice, also where the pack is stricter.
+    let users = here.is_some() && mine != was("toolConfig").and_then(mode);
     let fence = |zone: Option<&str>| crate::api::routes::fence(zone, settings["shellSandbox"].as_str());
     // Only "always" comes along: anything less would be looser than the app's own once the user turns that up.
-    if theirs.as_deref() != Some("always") && theirs != mine {
+    if (users || theirs.as_deref() != Some("always")) && theirs != mine {
         match theirs.as_deref() {
+            Some("always") => {}
             Some("off") => left_out.push("run commands outside the shell sandbox".into()),
             Some(m) if fence(Some(m)) != fence(mine.as_deref()) => left_out.push("use the shell sandbox for unattended runs only".into()),
             _ => {}
@@ -574,7 +595,7 @@ pub(super) fn zone_warnings(z: &Value, left_out: &[String]) -> Vec<String> {
     out
 }
 
-pub(super) fn zone_input(z: &Value, name: String, mcp_map: &HashMap<String, String>, settings: &Value, here: Option<&(Option<String>, String)>) -> super::zones::ZoneInput {
+pub(super) fn zone_input(z: &Value, name: String, mcp_map: &HashMap<String, String>, settings: &Value, here: Option<&ZoneHere>) -> super::zones::ZoneInput {
     let rules = zone_rules(z, settings, here);
     let text = |k: &str| z.get(k).and_then(Value::as_str).map(|s| remap_mcp(s, mcp_map));
     super::zones::ZoneInput {
@@ -610,11 +631,11 @@ fn catalog_id(app_data_dir: &std::path::Path, s: &Value) -> Option<String> {
 /// Install a parsed pack, following its preview. Each item that fails is
 /// reported and the rest go on.
 pub async fn install(app: &AppHandle, pack: &Value) -> AppResult<InstallResult> {
-    install_seeded(app, pack, HashMap::new()).await
+    install_seeded(app, pack, HashMap::new(), HashMap::new()).await
 }
 
-/// [`install`], knowing MCP servers an earlier install of the same pack made.
-pub async fn install_seeded(app: &AppHandle, pack: &Value, seed: HashMap<String, String>) -> AppResult<InstallResult> {
+/// [`install`], knowing the MCP servers and zones an earlier install of the same pack made.
+pub async fn install_seeded(app: &AppHandle, pack: &Value, seed: HashMap<String, String>, mut zone_map: HashMap<String, String>) -> AppResult<InstallResult> {
     let state = app.state::<AppState>();
     let db = state.db.clone();
     let taken = taken(&db).await?;
@@ -647,7 +668,6 @@ pub async fn install_seeded(app: &AppHandle, pack: &Value, seed: HashMap<String,
             Err(e) => out.failures.push(format!("MCP server \"{name}\": {e}")),
         }
     }
-    let mut zone_map = HashMap::new();
     for z in list("zones") {
         let name = next();
         let input = zone_input(&z, name.clone(), &mcp_map, &taken.settings, None);
@@ -818,7 +838,7 @@ mod tests {
     #[test]
     fn a_pack_cant_loosen_approvals_or_the_sandbox_and_the_preview_says_so() {
         let zone = |cfg: Value, rules: Value| json!({ "zones": [{ "id": "z", "name": "Coder", "toolsEnabled": "[\"shell_exec\",\"file_system\"]", "toolConfig": cfg.to_string(), "approvals": rules.to_string() }] });
-        let run = |pack: &Value, settings: Value, here: Option<(Option<String>, String)>| {
+        let run = |pack: &Value, settings: Value, here: Option<ZoneHere>| {
             let z = zone_input(&pack["zones"][0], "Coder".into(), &HashMap::new(), &settings, here.as_ref());
             let t = Taken { settings, zones_here: here.map(|h| ("z".to_string(), h)).into_iter().collect(), ..Default::default() };
             let cfg: Value = serde_json::from_str(&z.tool_config.unwrap()).unwrap();
@@ -842,10 +862,16 @@ mod tests {
         }
 
         // An update: the zone's own sandbox stays unless the pack's holds more, and a pack that stops saying loosens nothing.
-        let here = |mode: &str| Some((None, json!({ "shell_sandbox": mode }).to_string()));
+        let from = |was: &str, mode: &str| Some(ZoneHere { tool_config: json!({ "shell_sandbox": mode }).to_string(), was: json!({ "toolConfig": json!({ "shell_sandbox": was }).to_string() }), ..Default::default() });
+        let here = |mode: &str| from("", mode);
         assert_eq!(run(&loose, Value::Null, here("always")).1["shell_sandbox"], "always");
         assert_eq!(run(&zone(json!({}), json!({})), Value::Null, here("always")).1["shell_sandbox"], "always");
-        assert_eq!(run(&strict, Value::Null, here("off")).1["shell_sandbox"], "always");
+        assert_eq!(run(&strict, Value::Null, Some(ZoneHere::default())).1["shell_sandbox"], "always");
+        for was in ["", "always"] {
+            let (_, cfg, said) = run(&strict, Value::Null, from(was, "off"));
+            assert_eq!((cfg["shell_sandbox"].as_str(), said.len()), (Some("off"), 1), "the user turned it off here");
+        }
+        assert_eq!(run(&strict, Value::Null, Some(ZoneHere { was: strict["zones"][0].clone(), ..Default::default() })).1, json!({}), "or back to the app's own");
         let (_, cfg, said) = run(&zone(json!({ "shell_sandbox": "off" }), json!({})), Value::Null, here("off"));
         assert_eq!((cfg["shell_sandbox"].as_str(), said.len()), (Some("off"), 1), "the user's own choice, so nothing to say");
     }
