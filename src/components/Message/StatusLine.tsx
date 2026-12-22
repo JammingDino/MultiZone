@@ -249,7 +249,7 @@ function useLiveElapsed(origin: number | null): number {
 
 /** Said once a minute has passed without a word: the wait is the model's, and Stop is there. */
 function nothingYet(ms: number): string | null {
-  return ms < 60_000 ? null : `Nothing has arrived for ${Math.floor(ms / 60_000)} min. The model may be loading or busy…`;
+  return ms < 60_000 ? null : `Nothing from the model for ${Math.floor(ms / 60_000)} min…`;
 }
 
 function estimateTokens(chars: number): number {

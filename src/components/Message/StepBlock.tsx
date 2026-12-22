@@ -258,7 +258,7 @@ function ToolStepView({
       </button>
 
       {typeof parsedResult?.cantUndo === "string" && (
-        <div className="flex items-center gap-1.5 px-2.5 pb-2 text-xs text-amber-600 dark:text-amber-400">
+        <div className="flex items-center gap-1.5 px-2.5 py-2 text-xs text-amber-600 dark:text-amber-400">
           <AlertTriangle size={12} className="shrink-0" /> This change can't be undone: {parsedResult.cantUndo}.
         </div>
       )}
