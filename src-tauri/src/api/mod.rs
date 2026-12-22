@@ -234,8 +234,7 @@ pub(crate) async fn call_in_process(
     // from the user's own script holding the same kind of token.
     request.extensions_mut().insert(FromAgent);
 
-    let response = build_router(state)
-        .oneshot(request)
+    let response = crate::chat_lock::as_agent(build_router(state).oneshot(request))
         .await
         .map_err(|e| AppError::Other(format!("api call failed: {e}")))?;
     let status = response.status().as_u16();

@@ -257,9 +257,18 @@ pub struct TurnOverride {
     pub cost_stop: Option<(i64, i64)>,
     /// A Run once hands its answer to this chat: the turn asks before what has an effect (`triggers::restart::begin_turn`).
     pub asks_first: bool,
+    /// Not the user's own message, though nothing else here says so: an agent sent it through the app's API. It leaves a
+    /// chat that asks first as it is.
+    pub not_yours: bool,
 }
 
 impl TurnOverride {
+    /// Marked when an agent's own call to the app sends it.
+    pub(crate) fn from_caller(mut self) -> Self {
+        self.not_yours |= crate::chat_lock::by_agent();
+        self
+    }
+
     fn is_active(&self) -> bool {
         self.zone_id.is_some() || self.model.is_some()
     }
@@ -1320,7 +1329,7 @@ pub async fn run_send_entry(
     crate::limit_resume::cancel(&ctx.db, sink.app(), chat_id).await;
     // The one-shot zone/model override belongs to the message it was set for.
     // A queued follow-up is a plain user turn against the chat's own zone.
-    let mut ov = ov;
+    let mut ov = ov.from_caller();
     // The room chat of a board joined from another app: the agent reads the board as it is now, as a host's room does
     // (it has no board_read there: the board's text is someone else's).
     if ov.guest.is_none() {

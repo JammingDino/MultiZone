@@ -300,7 +300,7 @@ async fn mark(db: &SqlitePool, chat_id: &str, lasts: bool) -> AppResult<()> {
 
 /// Whether a message about to go into this chat is Run once's work: its answer handed over (`ov.asks_first`), a leader that
 /// asks first itself, or what MultiZone sends to go on with work that did (after a usage limit; a turn with nothing in it
-/// you would see, as a plan's next step), or a guest writing meanwhile. Also asked for a message that has to wait, which keeps the answer.
+/// you would see, as a plan's next step), or a guest or an agent writing meanwhile. Also asked for a message that has to wait, which keeps the answer.
 pub async fn turn_asks(db: &SqlitePool, chat_id: &str, ov: &TurnOverride, shown: bool) -> bool {
     if ov.asks_first {
         return true;
@@ -312,7 +312,7 @@ pub async fn turn_asks(db: &SqlitePool, chat_id: &str, ov: &TurnOverride, shown:
             _ => asks_first(db, chat_id).await, // its leader is gone, or not known: as it was
         };
     }
-    (ov.continues || !shown || ov.guest.is_some()) && asks_first(db, chat_id).await
+    (ov.continues || !shown || ov.guest.is_some() || ov.not_yours) && asks_first(db, chat_id).await
 }
 
 /// A new message begins a turn: the chat asks first while it works on Run once's answer, and no longer once you (or a
