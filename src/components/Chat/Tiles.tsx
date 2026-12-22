@@ -3,7 +3,7 @@ import { openFind } from "@/lib/chatFind";
 import "@danfessler/trellis/style.css";
 import { memo, startTransition, useEffect, useMemo, useRef, useState, useSyncExternalStore, type ReactNode } from "react";
 import { afterPaint } from "@/lib/afterPaint";
-import { ChevronsRight, ClipboardList, Flag, GraduationCap, Library, MessageSquare, PanelLeft, PenLine, Plus, Repeat, Settings } from "lucide-react";
+import { ChevronsRight, ClipboardList, Flag, GraduationCap, Library, Maximize2, MessageSquare, Minimize2, PanelLeft, PenLine, Plus, Repeat, Settings } from "lucide-react";
 import { loadOptouts, openEverything, optedOut, setOptout } from "@/lib/everything";
 import { ViewType, Workspace, useView, useViewBadge, useViewTitle, type MenuEntry, type MenuItem, type WorkspaceHandle } from "@danfessler/trellis-react";
 import { Sidebar } from "@/components/Sidebar/Sidebar";
@@ -52,6 +52,9 @@ const onCoarse = (cb: () => void) => { COARSE?.addEventListener("change", cb); r
 
 /** The tiles on screen, for drags that start outside them. */
 let tilesDrag: ((tab: string, x: number, y: number, phase: DragPhase) => void) | null = null;
+
+/** Maximize the pane a tab is in, or put it back (POST /api/layout/show). */
+export let maximizeTab: (tab: string, on: boolean) => void = () => {};
 
 /**
  * Drag a tab in from outside the tiles — a chat from the sidebar — onto a
@@ -182,7 +185,11 @@ export function Tiles({ renderTab, renderBar }: {
     // layout without the layout changing — a window widened past the phone
     // breakpoint now has panes to show.
     const drawn = fromDocument(ws.getDocument(), shown.focused);
-    if (JSON.stringify(drawn) !== JSON.stringify(shown)) ws.setDocument(toDocument(shown), { animate: !samePanes(drawn, shown) });
+    if (JSON.stringify(drawn) !== JSON.stringify(shown)) {
+      // Something opened in the maximized pane leaves it maximized; opened in another, all the panes come back.
+      const kept = ws.navigation.framed === focusedGroup(shown).id ? ws.getDocument().navigation : undefined;
+      ws.setDocument({ ...toDocument(shown), navigation: kept }, { animate: !samePanes(drawn, shown) });
+    }
     // A change the tiles made already has focus where the user put it.
     if (layout === fromTiles.current) return;
     // The empty group (nothing open) is not a panel Trellis has.
@@ -299,6 +306,15 @@ export function Tiles({ renderTab, renderBar }: {
     return () => window.removeEventListener("keydown", onKey);
   }, [ws]);
 
+  useEffect(() => {
+    if (!ws) return;
+    maximizeTab = (tab, on) => {
+      const id = groupOf(useApp.getState().tabLayout, tab)?.id;
+      if (id && (ws.navigation.framed === id) !== on) ws.navigation.toggle(id);
+    };
+    return () => { maximizeTab = () => {}; };
+  }, [ws]);
+
   // Drags from the sidebar: the pane under the pointer, and which part of it.
   const [drop, setDrop] = useState<{ tab: string; x: number; y: number; target: Target | null } | null>(null);
   const dropRef = useRef(drop);
@@ -325,7 +341,7 @@ export function Tiles({ renderTab, renderBar }: {
           title={(v) => nameOf(v.id, useApp.getState())}
           icon={<TabIcon />}
           menu={MENUS[k]}
-          accessory={(v) => <>{v.selected && <TabOverflow ws={v.workspace} />}{k === "chat" && renderBar(v.id)}</>}
+          accessory={(v) => <>{v.selected && <TabOverflow ws={v.workspace} />}{k === "chat" && renderBar(v.id)}{v.selected && <MaximizeButton ws={v.workspace} tab={v.id} />}</>}
         >
           <Tile render={renderTab} />
         </ViewType>
@@ -798,6 +814,20 @@ function SectionView({ section }: { section: Section }) {
       {section === "review" && <ReviewBadge chatId={chatId} />}
       <SectionBody chatId={chatId} section={section} />
     </div>
+  );
+}
+
+/** The pane to the whole window and back (Ctrl+Shift+Enter, or a double-click on the bar). Nothing to show with one pane open. */
+function MaximizeButton({ ws, tab }: { ws: WorkspaceHandle; tab: string }) {
+  const pane = useApp((s) => (allGroups(s.tabLayout).length > 1 ? groupOf(s.tabLayout, tab)?.id : undefined));
+  const on = useSyncExternalStore(ws.subscribe, () => ws.getSnapshot().framed === pane);
+  if (!pane) return null;
+  const Icon = on ? Minimize2 : Maximize2;
+  const label = on ? "Restore size" : "Maximize";
+  return (
+    <button onClick={() => ws.navigation.toggle(pane)} aria-label={label} title={`${label} (${formatCombo("Mod+Shift+Enter")})`} className={`mz-maximize flex shrink-0 items-center rounded p-1 ${CHROME_QUIET}`}>
+      <Icon size={12} />
+    </button>
   );
 }
 

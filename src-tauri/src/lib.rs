@@ -324,6 +324,9 @@ pub fn run() {
                 quick::sync(&handle, &handle.state::<AppState>().db).await;
                 chat_lock::sync_idle(&handle.state::<AppState>().db).await;
                 commands::boards::sync_limits(&handle.state::<AppState>().db).await;
+                if let Err(e) = commands::messages::partial::recover(&handle.state::<AppState>().db).await {
+                    tracing::warn!("answers cut off by the last close were not kept: {e}");
+                }
                 commands::pending::restore(&handle.state::<AppState>().db).await;
                 {
                     let st = handle.state::<AppState>();
@@ -519,6 +522,9 @@ pub fn run() {
                 tauri::async_runtime::block_on(browser::close_all());
                 // A chat left unlocked must not stay decrypted on disk after quitting.
                 if let Some(st) = _app.try_state::<AppState>() {
+                    if let Err(e) = tauri::async_runtime::block_on(commands::messages::partial::recover(&st.db)) {
+                        tracing::warn!("an answer cut off by quitting is kept for the next start: {e}");
+                    }
                     tauri::async_runtime::block_on(chat_lock::seal_on_exit(&st.db));
                 }
                 local_stt::shutdown();

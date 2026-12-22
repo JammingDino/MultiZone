@@ -1,4 +1,5 @@
 import { useCallback, useEffect, useRef, useState } from "react";
+import { KeptScope } from "@/lib/kept";
 import { PenLine, Bell, Bot, ShieldCheck, Server, Smartphone, Palette, MessageSquare, Database, Globe, Brain, Sparkles, Plug, Library, Layers, Mic, Volume2, CalendarClock, Zap, SquareArrowOutUpRight, Bookmark, Cable, ChartColumn, KeyRound } from "lucide-react";
 import { useApp } from "@/store/app";
 import { useIsNarrow } from "@/lib/useIsNarrow";
@@ -77,6 +78,10 @@ function UnsavableWarning() {
   );
 }
 
+/** An editor in here with a Save button keeps what was typed: a stray Escape, a click beside the dialog or a look at
+ * another tab dropped a long prompt. In memory only: an automation's draft can hold a mail password. */
+const KEPT = (body: React.ReactNode) => <KeptScope chat="@settings" id="edit">{body}</KeptScope>;
+
 /** What the dialog's search held when it became a tab, for the tab to start from. */
 let handoffQuery = "";
 
@@ -105,7 +110,7 @@ export function SettingsModal() {
         </button>
       }
     >
-      <SettingsBody search={search} />
+      {KEPT(<SettingsBody search={search} />)}
     </Modal>
   );
 }
@@ -143,7 +148,7 @@ export function SettingsView() {
   return (
     <div ref={root} className="mz-settings-tab flex min-h-0 min-w-0 flex-1 flex-col bg-[var(--color-panel)]">
       <div className="mz-settings-tab-head flex h-11 shrink-0 items-center border-b border-[var(--color-border)] px-3">{search.field}</div>
-      <SettingsBody search={search} />
+      {KEPT(<SettingsBody search={search} />)}
     </div>
   );
 }

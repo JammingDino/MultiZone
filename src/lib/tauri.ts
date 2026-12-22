@@ -1476,7 +1476,7 @@ export const WINDOW: string = (() => {
 })();
 /** An event for one window; one that names none is the main window's. */
 const forMe = (w?: string) => (w ?? "main") === WINDOW;
-export type ShowTab = { tab: string; show: "tab" | "beside" | "window" | "close"; fromChatId?: string; source?: string; window?: string };
+export type ShowTab = { tab: string; show: "tab" | "beside" | "window" | "close" | "maximize" | "restore"; fromChatId?: string; source?: string; window?: string };
 /**
  * Open, float or close a tab (0.21.0): asked for over the API, or by a model
  * for a sub-agent it started (`fromChatId` is then the chat that started it).

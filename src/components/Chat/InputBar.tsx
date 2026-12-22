@@ -4,6 +4,8 @@ import { Paperclip, Send, X, Loader2, Square, SlidersHorizontal, Maximize2, Mini
 import { Popover } from "@/components/common/Popover";
 import { Toggle } from "@/components/common/Toggle";
 import * as api from "@/lib/tauri";
+import { draftOf, keepDraft, watchDraft } from "@/lib/drafts";
+import { lockRoot } from "@/lib/chatLock";
 import { useApp } from "@/store/app";
 import { byId } from "@/lib/byId";
 import { classifyUnreachable } from "@/lib/unreachable";
@@ -83,7 +85,10 @@ interface InputBarProps {
 }
 
 export function InputBar({ chatId, disabled, ref, notice }: InputBarProps) {
-  const [text, setText] = useState("");
+  const [text, setText] = useState(() => draftOf(chatId));
+  // Not for a chat under a lock: what is typed there is not left readable (`pruneDrafts` drops one locked later).
+  useEffect(() => { if (!lockRoot(useApp.getState().chats, chatId)) keepDraft(chatId, text); }, [text]);
+  useEffect(() => watchDraft(chatId, (was, now) => setText((cur) => (cur === was ? now : cur))), [chatId]);
   // A tall editor for reading a long prompt back before it goes (0.18.1).
   const [expanded, setExpanded] = useState(false);
   // Escape (or a pick) closes the slash menu without clearing what was typed;

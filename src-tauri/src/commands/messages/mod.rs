@@ -21,6 +21,7 @@ use tokio::sync::{mpsc, oneshot, RwLock};
 
 mod hold;
 pub(crate) mod context;
+pub mod partial;
 pub mod resume;
 pub use context::*;
 
@@ -2840,8 +2841,11 @@ async fn run_participant_turn(
         }
         crate::compete::run::begin(&ctx.db, chat_id, &turn_id).await;
     }
-    let result =
-        run_participant_turn_inner(ctx, sink, chat_id, participant, cancel.clone(), &turn_id).await;
+    // A panic fails the turn like any error: past here it would leave the chat "running" for good, Stop included.
+    let turn = std::panic::AssertUnwindSafe(run_participant_turn_inner(ctx, sink, chat_id, participant, cancel.clone(), &turn_id));
+    let result = futures_util::FutureExt::catch_unwind(turn)
+        .await
+        .unwrap_or_else(|_| Err(AppError::Other("the answer stopped unexpectedly (a bug in MultiZone)".into())));
     // What a quit broke off has not ended: the next start finds it as a crash leaves it.
     crate::util::children::hold_if_quitting().await;
     // Every ending, a stop or an error included, gets its changed files (0.22.1).
@@ -3652,13 +3656,26 @@ async fn run_participant_turn_inner(
         let sink_for_emit = sink.clone();
         let chat_id_for_emit = chat_id.to_string();
         let persp_for_emit = persp_zone_id.clone();
+        let said = partial::Said::default();
+        let _keeper = (!(unattended || agent_driven || sandbox.unattended) && consult_id.is_none()).then(|| {
+            let answer = partial::Answer {
+                message_id: assistant_msg_id.clone(),
+                chat_id: chat_id.to_string(),
+                turn_id: turn_id.to_string(),
+                zone_id: store_zone.map(str::to_string),
+                active_zone_id: persp.is_none().then(|| zone.id.clone()),
+            };
+            partial::keep(&ctx.db, answer, said.clone())
+        });
         let agg = consume_stream(response, cancel.clone(), parse_inline_think, reply_guard, move |ev| {
             let persp = persp_for_emit.as_deref();
             match ev {
                 StreamEvent::Token { delta } => {
+                    said.lock().unwrap().0.push_str(&delta);
                     sink_for_emit.emit_for(&chat_id_for_emit, persp, StreamPayload::Token { delta });
                 }
                 StreamEvent::ThinkingToken { delta } => {
+                    said.lock().unwrap().1.push_str(&delta);
                     sink_for_emit.emit_for(
                         &chat_id_for_emit,
                         persp,
@@ -3985,6 +4002,8 @@ async fn run_participant_turn_inner(
                 Err(e) => tracing::warn!("checkpoint message link failed: {e}"),
             }
         }
+
+        partial::done(&ctx.db, &assistant_msg_id).await;
 
         if agg.cancelled {
             sink.emit_for(chat_id, persp, StreamPayload::Cancelled);
@@ -6162,6 +6181,29 @@ mod tests {
         let prompt = system_prompt_for(&pool, &zone).await;
         assert!(!prompt.contains("Write plan-z.txt"));
         assert!(!prompt.contains("enter_plan_mode"), "the offer gives way to the plan");
+    }
+
+    /// Closed or stopped while it was still thinking: the row has no words. Sent on, it is an assistant message with
+    /// nothing in it, which some providers refuse, for every later message of the chat.
+    #[tokio::test]
+    async fn an_answer_that_never_got_to_a_word_is_not_sent() {
+        let pool = pool_with_long_chat().await;
+        sqlx::query(
+            "INSERT INTO messages (id, chat_id, role, content, reasoning, tool_calls, created_at) VALUES
+             ('q1', 'c1', 'user', '[{\"type\":\"text\",\"text\":\"one\"}]', NULL, NULL, 1),
+             ('a1', 'c1', 'assistant', '[]', 'let me think', NULL, 2),
+             ('a2', 'c1', 'assistant', '[{\"type\":\"text\",\"text\":\"<think>never closed\"}]', NULL, NULL, 3),
+             ('a3', 'c1', 'assistant', '[]', NULL, '[{\"id\":\"k\",\"function\":{\"name\":\"bash\",\"arguments\":\"{}\"}}]', 4),
+             ('t3', 'c1', 'tool', '[]', NULL, NULL, 5),
+             ('q2', 'c1', 'user', '[{\"type\":\"text\",\"text\":\"two\"}]', NULL, NULL, 6)",
+        )
+        .execute(&pool)
+        .await
+        .unwrap();
+        sqlx::query("UPDATE messages SET tool_call_id = 'k' WHERE id = 't3'").execute(&pool).await.unwrap();
+        let sent = build_message_history(&pool, "c1", &zone_with_compact_tool(), None).await.unwrap();
+        let sent: Vec<&str> = sent.iter().map(|m| m.role.as_str()).filter(|r| *r != "system").collect();
+        assert_eq!(sent, ["user", "assistant", "tool", "user"], "only the assistant message with a call");
     }
 
     // ── Zones talking to each other ──────────────────────────────────────────

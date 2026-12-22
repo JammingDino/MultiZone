@@ -1,5 +1,6 @@
 import { HelpLink } from "@/components/common/HelpModal";
 import { useEffect, useState } from "react";
+import { useEditForm } from "@/lib/useEditForm";
 import { ConfirmDelete } from "@/components/common/ConfirmDelete";
 import { EmptyState } from "@/components/common/EmptyState";
 import { CalendarClock, Play, Pencil, Trash2, Plus } from "lucide-react";
@@ -8,7 +9,7 @@ import * as api from "@/lib/tauri";
 import { reportError } from "@/lib/reportError";
 import { friendlyError } from "@/lib/errors";
 import type { ScheduleInput, ScheduledRun } from "@/lib/types";
-import { Field, SettingSelect } from "../controls";
+import { ChangedNote, GoneNote, Field, SettingSelect } from "../controls";
 import { ToggleRow } from "@/components/common/Toggle";
 import { SchedulesNudge, useNudgeRun } from "../UsageNudge";
 
@@ -49,6 +50,24 @@ function blank(): ScheduleInput {
   };
 }
 
+/** A scheduled run as the form holds it. The next time of a daily or weekly one moves by itself, and is not shown: no change. */
+const asInput = (r: ScheduledRun): ScheduleInput => ({
+  id: r.id,
+  name: r.name,
+  prompt: r.prompt,
+  target: r.target,
+  chatId: r.chatId,
+  zoneId: r.zoneId,
+  projectId: r.projectId,
+  watchChatId: r.watchChatId,
+  repeat: r.repeat,
+  intervalMinutes: r.intervalMinutes ?? 60,
+  timeOfDay: r.timeOfDay ?? "12:00",
+  weekdays: r.weekdays ? JSON.parse(r.weekdays) : [1, 2, 3, 4, 5],
+  runAt: r.repeat === "daily" || r.repeat === "weekly" ? undefined : r.runAt ?? undefined,
+  enabled: r.enabled,
+});
+
 /**
  * Scheduled runs (0.18): prompts sent on a clock — into a fresh chat each
  * time, or appended to one chat. The same runs an agent creates with
@@ -56,7 +75,7 @@ function blank(): ScheduleInput {
  */
 export function SchedulesTab() {
   const [runs, setRuns] = useState<ScheduledRun[]>([]);
-  const [draft, setDraft] = useState<ScheduleInput | null>(null);
+  const { draft, changed, open: setDraft, edit: change, look, gone, toSave } = useEditForm<ScheduleInput>("schedule");
   const [askDelete, setAskDelete] = useState<ScheduledRun | null>(null);
   const zones = useApp((s) => s.zones);
   const projects = useApp((s) => s.projects);
@@ -71,36 +90,27 @@ export function SchedulesTab() {
     return () => { un.then((f) => f()).catch(() => {}); };
   }, []);
 
+  const stored = (l: ScheduledRun[]) => { const r = l.find((x) => x.id === draft?.id); return r && asInput(r); };
+  const now = async () => stored(await api.listScheduledRuns());
+  useEffect(() => { look(now).catch(() => {}); }, [runs]); // eslint-disable-line react-hooks/exhaustive-deps
+
   function edit(r: ScheduledRun) {
-    setDraft({
-      id: r.id,
-      name: r.name,
-      prompt: r.prompt,
-      target: r.target,
-      chatId: r.chatId,
-      zoneId: r.zoneId,
-      projectId: r.projectId,
-      watchChatId: r.watchChatId,
-      repeat: r.repeat,
-      intervalMinutes: r.intervalMinutes ?? 60,
-      timeOfDay: r.timeOfDay ?? "12:00",
-      weekdays: r.weekdays ? JSON.parse(r.weekdays) : [1, 2, 3, 4, 5],
-      runAt: r.runAt ?? r.nextRunAt ?? Date.now() + 60 * 60_000,
-      enabled: r.enabled,
-    });
+    const was = asInput(r);
+    setDraft({ ...was, runAt: r.runAt ?? r.nextRunAt ?? Date.now() + 60 * 60_000 }, was);
   }
 
   async function save() {
     if (!draft) return;
     try {
-      await api.upsertScheduledRun(draft);
+      if (await look(now)) return;
+      await api.upsertScheduledRun(toSave!);
       setDraft(null);
     } catch (e) {
       reportError("Couldn't save the scheduled run")(e);
     }
   }
 
-  const set = (patch: Partial<ScheduleInput>) => setDraft((d) => (d ? { ...d, ...patch } : d));
+  const set = (patch: Partial<ScheduleInput>) => change((d) => ({ ...d, ...patch }));
   const chatTitle = (id: string | null) => chats.find((c) => c.id === id)?.title ?? "a deleted chat";
 
   return (
@@ -228,13 +238,15 @@ export function SchedulesTab() {
             </>
           )}
           <ToggleRow label="Enabled" checked={draft.enabled ?? true} onChange={(v) => set({ enabled: v })} />
+          <ChangedNote show={changed && !gone} />
+          <GoneNote show={gone} />
           <div className="mt-3 flex gap-2">
             <button
               onClick={save}
               disabled={!draft.prompt.trim()}
               className="rounded bg-[var(--color-accent-fill)] px-3 py-1.5 text-sm text-[var(--color-on-accent)] disabled:opacity-50"
             >
-              Save
+              {gone ? "Save as new" : "Save"}
             </button>
             <button onClick={() => setDraft(null)} className="rounded border border-[var(--color-border)] px-3 py-1.5 text-sm">
               Cancel
@@ -256,9 +268,9 @@ export function SchedulesTab() {
               <li
                 key={r.id}
                 ref={r.id === nudgeRunId ? (el) => el?.scrollIntoView({ block: "nearest" }) : undefined}
-                className={`rounded border p-2.5 ${r.id === nudgeRunId ? "border-[var(--color-accent)]" : "border-[var(--color-border)]"}`}
+                className={`mz-fold rounded border p-2.5 ${r.id === nudgeRunId ? "border-[var(--color-accent)]" : "border-[var(--color-border)]"}`}
               >
-                <div className="flex items-start gap-2">
+                <div className="mz-fold-line">
                   <div className="min-w-0 flex-1">
                     <div className="text-sm font-medium">
                       {r.name}
@@ -279,6 +291,7 @@ export function SchedulesTab() {
                     )}
                     {r.notice && <div className="mt-1 text-2xs text-amber-500">{r.notice}</div>}
                   </div>
+                  <div className="mz-fold-acts mz-fold-words">
                   <button title="Run now" onClick={() => api.runScheduledNow(r.id).catch(reportError("Couldn't start the run"))} className="rounded p-1 hover:bg-[var(--color-panel-hover)]">
                     <Play size={14} />
                   </button>
@@ -288,6 +301,7 @@ export function SchedulesTab() {
                   <button title="Delete" onClick={() => setAskDelete(r)} className="rounded p-1 hover:bg-[var(--color-panel-hover)]">
                     <Trash2 size={14} />
                   </button>
+                  </div>
                 </div>
               </li>
             ))}

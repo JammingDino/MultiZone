@@ -1,4 +1,5 @@
-import { useEffect, useRef, useState, type ReactNode } from "react";
+import { keepInStep } from "@/lib/rebase";
+import { useEffect, useState, type ReactNode } from "react";
 import { DeleteProjectDialog, useConfirmDelete } from "@/components/common/ConfirmDelete";
 import { X, Plus, Trash2, Folder, FolderOpen, Database, RefreshCw, FileText, Loader2, AlertTriangle, ChevronLeft, GraduationCap, PenTool } from "lucide-react";
 import { open } from "@tauri-apps/plugin-dialog";
@@ -252,6 +253,23 @@ function parseReview(raw: string | null): ReviewSetting | null {
   }
 }
 
+/** A stored project (or a blank one) as the form holds it: as typed, trimmed only when saved. */
+const toForm = (p: Project | null) => ({
+  name: p?.name ?? "",
+  icon: p?.icon ?? null,
+  accentColor: p?.accentColor ?? null,
+  defaultZoneId: p?.defaultZoneId ?? null,
+  contextSnippet: p?.contextSnippet ?? "",
+  directory: p?.directory ?? null,
+  defaultContextEnabled: p?.defaultContextEnabled ?? false,
+  lintCommand: p?.lintCommand ?? "",
+  testCommand: p?.testCommand ?? "",
+  studyMode: p?.studyMode ?? false,
+  approvals: p ? parseApprovals(p.approvals) : EMPTY_APPROVALS,
+  spendLimit: p?.spendLimit == null ? "" : String(p.spendLimit),
+  review: p ? parseReview(p.review) : null,
+});
+
 function ProjectForm({
   project,
   zones,
@@ -284,35 +302,20 @@ function ProjectForm({
   const [saving, setSaving] = useState(false);
   const [saveError, setSaveError] = useState<unknown>(null);
   const refreshProjects = useApp((s) => s.refreshProjects);
-  // `updatedAt` of this form's own last save. A newer one on the project came
-  // from somewhere else — an agent's app_control call — and the form takes it
-  // in, or it would show stale values and its next autosave would put them
-  // back over the agent's.
-  const ownSaveAt = useRef<number | null>(null);
+  // A change made elsewhere (an agent's app_control call, another window) comes into the form under what is typed
+  // here and not saved yet, or the next autosave would put the old values back over it.
+  const [step] = useState(() => keepInStep<ReturnType<typeof toForm>>());
+  const form = () => ({ name, icon, accentColor, defaultZoneId, contextSnippet, directory, defaultContextEnabled, lintCommand, testCommand, studyMode, approvals, spendLimit, review });
 
   useEffect(() => {
-    if (project && project.updatedAt === ownSaveAt.current) return;
-    if (project) {
-      setName(project.name);
-      setIcon(project.icon ?? null);
-      setAccentColor(project.accentColor ?? null);
-      setDefaultZoneId(project.defaultZoneId ?? null);
-      setContextSnippet(project.contextSnippet ?? "");
-      setDirectory(project.directory ?? null);
-      setDefaultContextEnabled(project.defaultContextEnabled ?? false);
-      setLintCommand(project.lintCommand ?? "");
-      setTestCommand(project.testCommand ?? "");
-      setStudyMode(project.studyMode ?? false);
-      setApprovals(parseApprovals(project.approvals));
-      setSpendLimit(project.spendLimit == null ? "" : String(project.spendLimit));
-      setReview(parseReview(project.review));
-    } else {
-      setName(""); setIcon(null); setAccentColor(null);
-      setDefaultZoneId(null); setContextSnippet(""); setDirectory(null);
-      setDefaultContextEnabled(false);
-      setStudyMode(false);
-      setApprovals(EMPTY_APPROVALS); setSpendLimit(""); setReview(null);
-    }
+    const news = step.arrived(project && { ...toForm(project), id: project.id, updatedAt: project.updatedAt }, form);
+    if (project && !news) return;
+    const f = news ?? toForm(null);
+    setName(f.name); setIcon(f.icon); setAccentColor(f.accentColor);
+    setDefaultZoneId(f.defaultZoneId); setContextSnippet(f.contextSnippet); setDirectory(f.directory);
+    setDefaultContextEnabled(f.defaultContextEnabled);
+    setLintCommand(f.lintCommand); setTestCommand(f.testCommand); setStudyMode(f.studyMode);
+    setApprovals(f.approvals); setSpendLimit(f.spendLimit); setReview(f.review);
   }, [project?.id, project?.updatedAt]);
 
   /**
@@ -336,23 +339,23 @@ function ProjectForm({
   const activeColor = accentColor ?? "var(--color-accent)";
   const PreviewIcon = getZoneIcon(icon);
 
-  function payload() {
+  function payload(f = form()) {
     return {
       id: project?.id,
-      name: name.trim(),
-      icon,
-      accentColor,
-      defaultZoneId,
-      contextSnippet: contextSnippet.trim() || null,
-      directory: directory || null,
-      defaultContextEnabled,
-      lintCommand: lintCommand.trim() || null,
-      testCommand: testCommand.trim() || null,
-      studyMode,
-      approvals: serializeApprovals(approvals),
+      name: f.name.trim(),
+      icon: f.icon,
+      accentColor: f.accentColor,
+      defaultZoneId: f.defaultZoneId,
+      contextSnippet: f.contextSnippet.trim() || null,
+      directory: f.directory || null,
+      defaultContextEnabled: f.defaultContextEnabled,
+      lintCommand: f.lintCommand.trim() || null,
+      testCommand: f.testCommand.trim() || null,
+      studyMode: f.studyMode,
+      approvals: serializeApprovals(f.approvals),
       // Blank inherits the global limit; anything not a whole number is too.
-      spendLimit: /^\d+$/.test(spendLimit.trim()) ? Number(spendLimit.trim()) : null,
-      review: review ? JSON.stringify(review) : null,
+      spendLimit: /^\d+$/.test(f.spendLimit.trim()) ? Number(f.spendLimit.trim()) : null,
+      review: f.review ? JSON.stringify(f.review) : null,
     };
   }
 
@@ -372,7 +375,7 @@ function ProjectForm({
   useAutosave(project?.id, project?.id && name.trim() ? async () => {
     setSaving(true);
     try {
-      ownSaveAt.current = (await api.upsertProject(payload())).updatedAt;
+      await step.save(project!.id, form(), (f) => api.upsertProject(payload(f)));
       await refreshProjects();
       setSaveError(null);
     } catch (e) {

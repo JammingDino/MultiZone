@@ -412,7 +412,7 @@ async fn one_shot(command: &str, timeout: Duration, fence: Option<&Fence>) -> St
             }
             let mut text = crate::secrets::redact_active(&text);
             if text.len() > MAX_OUTPUT_CHARS {
-                text.truncate(MAX_OUTPUT_CHARS);
+                text = crate::llm::repair::clip(&text, MAX_OUTPUT_CHARS);
                 text.push_str("\n[output truncated]\n");
             }
             json!({

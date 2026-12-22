@@ -323,7 +323,7 @@ pub fn parse(raw: Value) -> AppResult<Value> {
     if version > BUNDLE_VERSION {
         return Err(bad(&format!("That export was written by a newer MultiZone (format v{version}). Update this install first.")));
     }
-    let list = |k: &str| b.get(k).and_then(Value::as_array).cloned().unwrap_or_default();
+    let list = |k: &str| -> Vec<Value> { b.get(k).and_then(Value::as_array).into_iter().flatten().filter(|v| v.is_object()).cloned().collect() };
     let app_version = b.get("appVersion").and_then(Value::as_str);
     let incoming = b.get("appSettings");
     let kept_local: Vec<&str> =
@@ -856,6 +856,14 @@ mod tests {
         assert!(bundle["appSettings"].get("markdownMirrorDir").is_none());
         assert!(bundle["appSettings"].get("browserPath").is_none());
         assert_eq!(bundle["zones"][0]["libraryEntryId"], "by-name");
+    }
+
+    #[test]
+    fn rows_that_are_not_items_are_left_out() {
+        // The import sets fields on each row, and on a number that panics: the window then waits for ever.
+        let b = parse(json!({ "kind": BUNDLE_KIND, "version": 1, "zones": [1, null, "x", { "name": "Mine" }], "providers": [[]] })).unwrap();
+        assert_eq!(b["zones"].as_array().unwrap().len(), 1);
+        assert_eq!(b["providers"], json!([]));
     }
 
     #[test]

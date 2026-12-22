@@ -2,7 +2,7 @@ use serde::{Serialize, Serializer};
 
 #[derive(Debug, thiserror::Error)]
 pub enum AppError {
-    #[error("database error: {0}")]
+    #[error("database error: {}", describe_db(.0))]
     Db(#[from] sqlx::Error),
 
     #[error("migration error: {0}")]
@@ -99,8 +99,26 @@ fn describe_http(e: &reqwest::Error) -> String {
     }
 }
 
+/// SQLite's words for a full disk ("database or disk is full", or at start only "disk I/O error": 4618, its
+/// shared-memory file could not grow) name neither the cause nor the way out.
+fn describe_db(e: &sqlx::Error) -> String {
+    match e.as_database_error().and_then(|d| d.code()).as_deref() {
+        Some("13" | "4618") => "this computer's disk is full, so nothing can be saved. What you had is safe. Free up some space, then try again".into(),
+        _ => e.to_string(),
+    }
+}
+
 #[cfg(test)]
 mod http_tests {
+    #[tokio::test]
+    async fn a_full_disk_is_named() {
+        let db = sqlx::sqlite::SqlitePoolOptions::new().max_connections(1).connect("sqlite::memory:").await.unwrap();
+        sqlx::query("CREATE TABLE t (x)").execute(&db).await.unwrap();
+        sqlx::query("PRAGMA max_page_count = 3").execute(&db).await.unwrap();
+        let err = sqlx::query("INSERT INTO t VALUES (zeroblob(100000))").execute(&db).await.unwrap_err();
+        assert!(super::AppError::from(err).to_string().contains("disk is full, so nothing"));
+    }
+
     /// A server that isn't there says so, not only "error sending request".
     #[tokio::test]
     async fn a_refused_connection_names_the_address_and_the_cause() {
