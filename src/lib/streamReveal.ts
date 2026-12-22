@@ -128,8 +128,8 @@ export function rehypeReveal({ unit }: { unit: RevealUnit }) {
 
 /**
  * Ease-out in steps of `stepMs`, for the fade of new text. A colour is animated on the main thread, at whatever rate the
- * screen runs: 60 steps a second look the same at 240 Hz and draw a quarter of the frames. A step is half a stream
- * tick (33 ms, 99 behind another window), so the fades running at one moment step together.
+ * screen runs: 60 steps a second look the same at 240 Hz and draw a quarter of the frames. A step is a whole part of a
+ * stream tick (`motionStep`), so the fades running at one moment step together.
  */
 export function fadeSteps(ms: number, stepMs: number): string {
   const n = Math.max(1, Math.round(ms / stepMs)), at = (i: number) => `${+((100 * i) / n).toFixed(2)}%`;

@@ -2,7 +2,7 @@ import { createContext, useContext, useLayoutEffect, useMemo, useRef, type React
 import ReactMarkdown from "react-markdown";
 import remarkGfm from "remark-gfm";
 import remarkMath from "remark-math";
-import { appActivity } from "@/lib/appActivity";
+import { motionStep } from "@/lib/streamTick";
 import { fadeSteps, rehypeReveal, type RevealUnit } from "@/lib/streamReveal";
 import type { Components } from "react-markdown";
 import { CodeBlock } from "./CodeBlock";
@@ -248,7 +248,7 @@ export function Markdown({
       className={`${part ? `markdown markdown-part${part === true ? "" : ` markdown-${part}`}` : "markdown"}${className ? ` ${className}` : ""}`}
       style={{
         fontSize: fontSize ?? "var(--font-size-message, 14px)",
-        ...(reveal ? { ["--mz-tok-ms" as string]: `${reveal.ms}ms`, ["--mz-tok-ease" as string]: fadeSteps(reveal.ms, appActivity().focused ? 16.5 : 49.5) } : {}),
+        ...(reveal ? { ["--mz-tok-ms" as string]: `${reveal.ms}ms`, ["--mz-tok-ease" as string]: fadeSteps(reveal.ms, motionStep()) } : {}),
       }}
       data-reveal={reveal?.animation}
       onClick={onClick}

@@ -4,6 +4,7 @@ import { LIVE_RATE_WINDOW_MS, useApp, type StreamingState, type TurnAggregate } 
 import { formatTokens } from "@/lib/format";
 import { CardDrawn, useInFront } from "@/lib/paneChat";
 import { usePoll } from "@/lib/usePoll";
+import { onNextTick } from "@/lib/streamTick";
 import { laneZone } from "@/lib/grouping";
 import { zoneById } from "@/lib/zoneById";
 
@@ -243,7 +244,7 @@ function rollingRate(samples: [number, number][] | undefined): number | null {
 function useLiveElapsed(origin: number | null): number {
   const [now, setNow] = useState(() => Date.now());
   const inFront = useInFront(origin !== null), card = useContext(CardDrawn); // a board's card brings its own time with each draw
-  usePoll(() => setNow(Date.now()), 250, origin !== null && inFront && !card);
+  usePoll(() => { const set = () => setNow(Date.now()); if (!onNextTick(set)) set(); }, 250, origin !== null && inFront && !card);
   if (origin === null) return 0;
   return Math.max(0, (card || now) - origin);
 }

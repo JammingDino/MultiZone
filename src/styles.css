@@ -221,8 +221,8 @@ html.backdrop-motion body::before {
   animation: mz-backdrop-drift 48s steps(45) infinite alternate;
 }
 html.backdrop-motion[data-behind] body::before { animation-timing-function: steps(15); }
-html[data-behind] .animate-spin { animation-timing-function: steps(12); }
-html[data-behind] .animate-pulse { animation-timing-function: steps(2); }
+html[data-behind] .animate-spin { animation-timing-function: steps(24); }
+html[data-behind] .animate-pulse { animation-timing-function: steps(4); } /* both 24 steps a second: `motionStep` in lib/streamTick.ts */
 html[data-unseen] :is(.animate-spin, .animate-pulse), html.backdrop-motion[data-unseen] body::before { animation-play-state: paused; }
 @keyframes mz-backdrop-drift {
   0% { transform: translate(-9.03e-36%, 6.77e-36%) rotate(9.03e-36deg) scale(1); }
@@ -929,6 +929,7 @@ input[type="color"]:hover { border-color: var(--color-accent); }
  */
 [data-reveal] .mz-tok {
   animation-duration: var(--mz-tok-ms, 250ms);
+  animation-delay: -2ms; /* AHEAD_MS in lib/streamTick.ts */
   animation-timing-function: ease-out;
   /* Not `both`: the base style is already each animation's end state, and a
      finished animation that fills forwards stays live, so a long paragraph's
