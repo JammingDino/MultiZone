@@ -11,6 +11,7 @@ import { classifyUnreachable, unreachableText } from "@/lib/unreachable";
 import { activeConnection } from "@/lib/remote/connections";
 import { isPhoneApp, wakeComputer } from "@/lib/remote/phone";
 import { onConnectionChange } from "@/lib/remote/transport";
+import { useZoneById } from "@/lib/zoneById";
 
 const CARD_BUTTON = "mz-tap flex items-center gap-1.5 rounded-lg border border-[var(--color-border)] bg-[var(--color-panel)] px-3 py-1.5 coarse:min-h-11 coarse:px-3.5 text-[13px] hover:border-[var(--color-accent)] hover:text-[var(--color-accent)] disabled:opacity-50";
 
@@ -139,7 +140,7 @@ const TURN_FAILED = {
  */
 export function TurnErrorNotice({ chatId }: { chatId: string }) {
   const errors = useApp((s) => s.errorsByChat[chatId]);
-  const zones = useApp((s) => s.zones);
+  const zoneOf = useZoneById();
   const dismiss = useApp((s) => s.dismissChatErrors);
   const interrupted = useApp((s) => s.interruptedByChat[chatId]);
   const limit = useApp((s) => s.limitResumeByChat[chatId]);
@@ -170,7 +171,7 @@ export function TurnErrorNotice({ chatId }: { chatId: string }) {
           <RunawayCard
             key={i}
             message={e.message}
-            zoneName={e.zoneId ? zones.find((z) => z.id === laneZone(e.zoneId!))?.name ?? "A zone" : null}
+            zoneName={e.zoneId ? zoneOf(laneZone(e.zoneId!))?.name ?? "A zone" : null}
             onDismiss={() => dismiss(chatId)}
           />
         ) : (
@@ -178,7 +179,7 @@ export function TurnErrorNotice({ chatId }: { chatId: string }) {
             key={i}
             chatId={chatId}
             message={e.message}
-            zoneName={e.zoneId ? zones.find((z) => z.id === laneZone(e.zoneId!))?.name ?? "A zone" : null}
+            zoneName={e.zoneId ? zoneOf(laneZone(e.zoneId!))?.name ?? "A zone" : null}
             onDismiss={() => dismiss(chatId)}
             onOpenSettings={() => openConnections()}
           />

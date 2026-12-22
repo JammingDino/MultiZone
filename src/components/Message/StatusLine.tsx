@@ -5,6 +5,7 @@ import { formatTokens } from "@/lib/format";
 import { CardDrawn, useInFront } from "@/lib/paneChat";
 import { usePoll } from "@/lib/usePoll";
 import { laneZone } from "@/lib/grouping";
+import { zoneById } from "@/lib/zoneById";
 
 /**
  * Live status line for one participant in a turn — the primary or a
@@ -49,7 +50,7 @@ function ZoneStatusLine({
   const prefillStartedAt = turn?.prefillStartedAt ?? null;
   const recentChars = turn?.recentChars;
   const elapsed = useLiveElapsed(firstTokenAt);
-  const accent = useApp((s) => s.zones.find((z) => z.id === zoneId)?.accentColor ?? null);
+  const accent = useApp((s) => zoneById(s, zoneId)?.accentColor ?? null);
 
   let icon = <Loader2 size={12} className="animate-spin" />;
   let label = "Generating…";

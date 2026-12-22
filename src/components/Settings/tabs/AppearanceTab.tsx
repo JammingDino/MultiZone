@@ -462,14 +462,14 @@ export function AppearanceTab() {
         <StreamingSection />
 
         <section>
-          <h3 className="mb-3 text-sm font-medium">Zone layout</h3>
+          <h3 className="mb-3 text-sm font-medium">Side by side layout</h3>
           <OptionCards
             value={appSettings.zoneLayout}
             onChange={(zoneLayout) => setAppSettings({ zoneLayout })}
             options={[
               ["chronological", "Chronological", "One column, in the order the replies arrived."],
               ["stacked", "Stacked", "One column, the chat's own zone first."],
-              ["columns", "Columns", "Side-by-side columns for direct comparison."],
+              ["columns", "Columns", "A column for each answer, as Side by side chats always have."],
             ]}
           />
         </section>

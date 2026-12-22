@@ -26,6 +26,7 @@ import { FilesPanel } from "./FilesPanel";
 import { ChatSection } from "./ChatSection";
 import { StudyPanel, useStudyDue } from "./StudyPanel";
 import { BrowserPanel } from "./BrowserPanel";
+import { zoneById } from "@/lib/zoneById";
 
 /**
  * The workspace panel (0.17.9): everything that used to pile up between the
@@ -291,7 +292,7 @@ function PlanSection({ chatId }: { chatId: string }) {
         return undefined;
       }
     };
-    const zone = own(s.zones.find((z) => z.id === c?.zoneId)?.approvals);
+    const zone = own(zoneById(s, c?.zoneId)?.approvals);
     const project = own(s.projects.find((p) => p.id === c?.projectId)?.approvals);
     return zone ? `zone:${zone}` : project ? `project:${project}` : `Settings:${s.appSettings.planEntry}`;
   });

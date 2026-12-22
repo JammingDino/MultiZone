@@ -71,11 +71,11 @@ test("rows fit the pane unless set", () => {
 });
 
 test("try rows fill the free rows, unused kinds first, and give way to your own work", () => {
-  assert.deepEqual(tryRows([], false, 6), ["file", "research", "board", "meeting", "goal"]);
+  assert.deepEqual(tryRows([], false, 6), ["side", "file", "research", "board", "meeting", "goal"]);
   const board = { kind: "board" };
-  assert.deepEqual(tryRows([board], false, 5), ["file", "research", "meeting", "goal", "board"]);
+  assert.deepEqual(tryRows([board], false, 6, true), ["file", "research", "meeting", "goal", "side", "board"]);
   assert.deepEqual(tryRows([board, board, board, board, board], false, 1), []);
-  assert.deepEqual(tryRows([board, board], true, 2), ["file", "research"]);
+  assert.deepEqual(tryRows([board, board], true, 2), ["side", "file"]);
 });
 
 test("relative times read plainly", () => {

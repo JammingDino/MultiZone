@@ -65,6 +65,10 @@ pub struct Zone {
     /// survives a rename. None for a zone made by hand or installed earlier.
     #[serde(default)]
     pub library_entry_id: Option<String>,
+    /// The one chat this zone belongs to (`chats::set_models`): left out of every
+    /// list of zones until the user keeps it. None for an ordinary zone.
+    #[serde(default)]
+    pub chat_id: Option<String>,
     pub created_at: i64,
     pub updated_at: i64,
 }
@@ -80,7 +84,7 @@ pub struct Zone {
 pub const ZONE_COLS: &str = "id, name, provider_id, model, system_prompt,
     temperature_override AS temperature, max_tokens, top_p,
     tools_enabled, tool_config, thinking_enabled, thinking_effort, include_thinking_in_context,
-    icon, accent_color, is_leader, fallback_zone_id, approvals, library_entry_id, created_at, updated_at";
+    icon, accent_color, is_leader, fallback_zone_id, approvals, library_entry_id, chat_id, created_at, updated_at";
 
 #[derive(Debug, Clone, Serialize, Deserialize, sqlx::FromRow)]
 #[serde(rename_all = "camelCase")]
@@ -96,6 +100,9 @@ pub struct Chat {
     /// Per-chat override for how perspective zones run: `Some("sequential")`,
     /// `Some("parallel")`, or `None` to inherit the global app setting.
     pub perspective_mode: Option<String>,
+    /// `Some("columns")` lays this chat's answers out side by side whatever the
+    /// `zoneLayout` setting says; `None` follows the setting.
+    pub zone_layout: Option<String>,
     /// When true, a router model picks the best zone to answer each turn
     /// (Smart chat). `zone_id` stays NULL while this is on.
     pub smart_routing: bool,

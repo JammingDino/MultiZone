@@ -13,6 +13,7 @@ import { estimateTokens } from "@/lib/tokens";
 import { ACTION_ICON, CHROME_OUTLINED, CHROME_QUIET } from "@/lib/chrome";
 import { errorText } from "@/lib/errors";
 import { reportError } from "@/lib/reportError";
+import { zoneById } from "@/lib/zoneById";
 
 interface Props {
   /** Used for copy. */
@@ -720,7 +721,7 @@ function ReadAloudButton({
   const ttsConfigured = useApp((s) => !!s.appSettings.ttsProviderId && !!s.appSettings.ttsModel);
   const globalVoice = useApp((s) => s.appSettings.ttsVoice);
   const chatZoneId = useApp((s) => byId(s.chats, chatId)?.zoneId ?? null);
-  const zone = useApp((s) => s.zones.find((z) => z.id === (zoneId ?? chatZoneId)));
+  const zone = useApp((s) => zoneById(s, zoneId ?? chatZoneId));
   const activeMessageId = useTts((s) => s.activeMessageId);
   const status = useTts((s) => s.status);
   const error = useTts((s) => s.error);

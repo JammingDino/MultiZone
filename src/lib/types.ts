@@ -49,6 +49,8 @@ export interface Zone {
   approvals: string | null;
   /** The library entry it was installed from (0.23.2); null for older or hand-made zones. */
   libraryEntryId?: string | null;
+  /** The one chat it belongs to (a model asked side by side), in no list of zones until kept; null for your own. */
+  chatId?: string | null;
   /**
    * Zone to answer with when this one's provider will not serve the request —
    * rate limited past its cooldown, host down, key rejected (0.14.1). Null for
@@ -69,6 +71,8 @@ export interface Chat {
   knowledgeEnabled: boolean;
   /** Per-chat override for perspective execution; null = inherit global setting. */
   perspectiveMode: "sequential" | "parallel" | null;
+  /** "columns" lays this chat's answers out side by side whatever `zoneLayout` says; null follows the setting. */
+  zoneLayout?: "columns" | null;
   /** When true, the router picks the best zone per turn (Smart chat). */
   smartRouting: boolean;
   /** Set on chats created via "Branch from here" — the chat this forked from. */

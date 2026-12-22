@@ -28,7 +28,9 @@ import {
   Users,
   Cable,
   LayoutGrid,
+  SplitSquareHorizontal,
 } from "lucide-react";
+import { startSideBySide } from "@/components/Home/SideBySide";
 import { openGoals } from "@/components/Goals/openGoals";
 import { askForTemplates } from "@/components/Goals/GoalTemplates";
 import { openPacks } from "@/lib/packs";
@@ -167,6 +169,7 @@ function Palette() {
     out.push(
       { id: "act:new", label: "New chat", group: "Actions", icon: <Plus size={14} />,
         run: go(() => { s.triggerNewChat(null); void s.setActiveChat(null); }) },
+      { id: "act:side", label: "Side by side", detail: "Ask two models the same thing and read both answers", group: "Actions", icon: <SplitSquareHorizontal size={14} />, run: go(startSideBySide) },
       { id: "act:board", label: "New board", detail: "Draw, sketch flowcharts, mark up PDFs", group: "Actions", icon: <PenLine size={14} />,
         run: go(() => void newBoard().catch(reportError("Couldn't make the board"))) },
       { id: "act:grid", label: "The Grid", detail: "A board of your chats: what's running, each goal and each project, kept up to date", group: "Actions", icon: <LayoutGrid size={14} />,

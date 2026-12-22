@@ -1,6 +1,7 @@
 import { useApp } from "@/store/app";
 import { resolveBaseProvider } from "@/lib/baseZone";
 import type { PlanWindow } from "@/lib/types";
+import { zoneById } from "@/lib/zoneById";
 
 /** "9:01 pm" today, "Thu 9:01 pm" any other day; `s` is in seconds. */
 export function resetAt(s: number | undefined): string {
@@ -29,7 +30,7 @@ export interface PlanUse {
 export function usePlanUse(chatId: string): PlanUse | null {
   const usage = useApp((s) => s.planUsage);
   const provider = useApp((s) => {
-    const zone = s.zones.find((z) => z.id === s.chats.find((c) => c.id === chatId)?.zoneId);
+    const zone = zoneById(s, s.chats.find((c) => c.id === chatId)?.zoneId);
     const own = zone?.providerId ? s.providers.find((p) => p.id === zone.providerId) : null;
     return own ?? resolveBaseProvider(s.providers, s.zones, s.appSettings.baseZoneId);
   });

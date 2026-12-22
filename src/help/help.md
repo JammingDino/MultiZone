@@ -1,5 +1,8 @@
 ## Zones
-A zone is a role for a model: a name, a model, instructions and the tools it may use. Make one in Settings > Zones > New zone, or install one from the Library. Pick the zone for a chat from the chip above the message box. Add several zones to one chat to get several answers side by side. A zone set to "Follow the chat" uses whatever model the chat uses.
+A zone is a role for a model: a name, a model, instructions and the tools it may use. Make one in Settings > Zones > New zone, or install one from the Library. Pick the zone for a chat from the chip above the message box. Add several zones to one chat and they answer side by side. A zone set to "Follow the chat" uses whatever model the chat uses.
+
+## Side by side
+Ask two models the same thing and read both answers next to each other. On the home screen pick Side by side, over the message box (or the button beside New chat, or the command palette). Two models you have are picked for you: press one to change it, or add a third. Every message in that chat then goes to all of them. The models stay in that chat and add nothing to your zones; to use one elsewhere, open This chat in the panel on the right (the speech bubble) and press Keep. You can also add zones to any chat, there or with Add zones in the message box. Settings > Runs > Side by side chooses whether they answer all at once or one at a time.
 
 ## Compete
 Compete runs the same task in several zones at once, each in its own copy of your files, and lets you compare the results. Use it when you want the best of a few tries, then keep the winner. Start one from the chat's menu or with /agents compete.
@@ -34,7 +37,7 @@ An automation starts a run by itself: when a file lands in a folder, a webhook i
 A schedule runs a prompt in a zone at set times, for example a daily summary. Make one in Settings > Schedules (on a computer, or a phone connected to one). Runs show up as chats. They need the computer to be on.
 
 ## Local models
-Any server that speaks the OpenAI style API works: Ollama, LM Studio, oMLX and others. Add it in Settings > Providers with its address (for example http://localhost:11434/v1) and a key if it needs one. On a phone use the computer's network or Tailscale address, not localhost. Pictures go to a model as pictures when its own model list says it can see them; you can override this per model.
+Any server that speaks the OpenAI style API works: Ollama, LM Studio, oMLX and others. The first screen finds the ones running on your computer by itself, and Settings > Connections finds them later. For one on another computer, add it in Settings > Providers with its address (for example http://localhost:11434/v1) and a key if it needs one. On a phone use the computer's network or Tailscale address, not localhost. Pictures go to a model as pictures when its own model list says it can see them; you can override this per model.
 
 ## Import
 Bring your history in from ChatGPT, Claude.ai, Claude Code and Codex exports: Settings > Data > Import chats. Chats arrive as normal chats you can search and continue. You can also import a zone file or a whole settings export from the same page.
