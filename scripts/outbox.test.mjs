@@ -23,3 +23,30 @@ test("a dropped chat keeps nothing", () => {
   box.drop("c");
   assert.deepEqual(last, {});
 });
+
+test("a reload finds every message not known to have gone, the one on its way too", async () => {
+  let all, done;
+  const box = createOutbox(() => new Promise((ok) => { done = ok; }), (_, a) => { all = a; }, join, { old: "from before" });
+  box.hold("c", "one");
+  assert.deepEqual(all, { old: "from before", c: "one" });
+  const flushing = box.flush("c");
+  box.hold("c", "two");
+  assert.equal(all.c, "one+two");
+  done();
+  await flushing;
+  assert.deepEqual(all, { old: "from before", c: "two" });
+});
+
+test("held messages are on this device, except a locked chat's", async () => {
+  const disk = new Map();
+  globalThis.localStorage = { getItem: (k) => disk.get(k) ?? null, setItem: (k, v) => void disk.set(k, v), removeItem: (k) => void disk.delete(k) };
+  const { keepUnsent, readUnsent } = await import("../src/lib/unsentStore.ts");
+  keepUnsent({ a: { text: "hello" }, secret: { text: "no" } }, (id) => id === "secret");
+  assert.deepEqual(readUnsent(), { a: { text: "hello" } });
+  keepUnsent({}, () => false);
+  assert.equal(disk.size, 0);
+  localStorage.setItem = () => { throw new Error("full"); };
+  keepUnsent({ a: { text: "big" } }, () => false);
+  disk.set("ui.unsent", "not json");
+  assert.deepEqual(readUnsent(), {});
+});

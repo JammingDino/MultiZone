@@ -516,7 +516,7 @@ export function InputBar({ chatId, disabled, ref, notice }: InputBarProps) {
       // The phone could not reach its computer: the message never left. Hold it,
       // visibly ("Will send when connected"), and it goes once, when the network is back.
       if (down?.kind === "computer" && sentParts.length > 0) {
-        useApp.getState().holdUnsent(chatId, { parts: sentParts, opts: sentOpts, text: savedText.trim() || "(attachment)", at: Date.now() });
+        useApp.getState().holdUnsent(chatId, { parts: sentParts, opts: sentOpts, text: savedText.trim() || "(attachment)", attachments: savedPending, at: Date.now() });
         return;
       }
       // The model could not be reached: the message is already in the chat, and

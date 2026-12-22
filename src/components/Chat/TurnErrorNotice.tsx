@@ -106,7 +106,7 @@ function UnsentCard({ chatId }: { chatId: string }) {
               </button>
             )}
             <button
-              onClick={() => { drop(chatId); if (unsent.text !== "(attachment)") setDraft(unsent.text, "replace", chatId); }}
+              onClick={() => { drop(chatId); setDraft(unsent.text === "(attachment)" ? "" : unsent.text, "append", chatId, unsent.attachments); }}
               className={CARD_BUTTON}
             >
               <X size={12} />Edit instead

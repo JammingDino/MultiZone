@@ -10,6 +10,7 @@ import * as speed from "@/lib/speed";
 import { backToComposer } from "@/lib/keyboard";
 import { isLockedNow, lockRoot, useChatLocks } from "@/lib/chatLock";
 import { draftOf, keepDraft, pruneDrafts, watchDraft } from "@/lib/drafts";
+import { keepUnsent, readUnsent } from "@/lib/unsentStore";
 import { setUi } from "@/lib/uiState";
 import { whenAway } from "@/lib/appActivity";
 import { chatsToForget, KEEP_READ, keepUnchangedMaps, pruneChatMaps, REREAD_ON_OPEN } from "@/lib/chatMaps";
@@ -1415,17 +1416,22 @@ function retryLoad(key: string, again: () => void) {
 
 const resuming = new Set<string>();
 
-export interface UnsentSend { parts: InputPart[]; opts?: { zoneId?: string | null; model?: string | null; clientId?: string }; text: string; at: number }
+export interface UnsentSend { parts: InputPart[]; opts?: { zoneId?: string | null; model?: string | null; clientId?: string }; text: string; attachments?: PendingAttachment[]; at: number }
 
 /** A second message while one waits joins it: the held one must not be lost. */
 function joinUnsent(old: UnsentSend, item: UnsentSend): UnsentSend {
-  return { ...item, parts: [...old.parts, ...item.parts], text: old.text === "(attachment)" ? item.text : item.text === "(attachment)" ? old.text : `${old.text}\n${item.text}`, at: old.at };
+  return { ...item, parts: [...old.parts, ...item.parts], attachments: [...(old.attachments ?? []), ...(item.attachments ?? [])], text: old.text === "(attachment)" ? item.text : item.text === "(attachment)" ? old.text : `${old.text}\n${item.text}`, at: old.at };
 }
 
+const unsentAtStart = readUnsent<UnsentSend>();
 const outbox: ReturnType<typeof createOutbox<UnsentSend>> = createOutbox<UnsentSend>(
   (chatId, u) => api.sendMessage(chatId, u.parts, u.opts),
-  (unsentByChat) => useApp.setState({ unsentByChat }),
+  (unsentByChat, all) => {
+    useApp.setState({ unsentByChat });
+    keepUnsent(all, (id) => !!lockRoot(useApp.getState().chats, id));
+  },
   joinUnsent,
+  unsentAtStart,
 );
 
 /** How many times its laptop size what lies on a board is shown at: as big as the rest of the app, never smaller than itself. */
@@ -1466,7 +1472,7 @@ export const useApp = create<AppStore>()(batchable((set, get) => ({
   errorsByChat: {},
   spendLimitByChat: {},
   interruptedByChat: {},
-  unsentByChat: {},
+  unsentByChat: unsentAtStart,
   // A second message while one waits joins it: the held one must not be lost.
   holdUnsent: (chatId, item) => outbox.hold(chatId, item),
   flushUnsent: (chatId) => outbox.flush(chatId),
