@@ -408,7 +408,8 @@ mod tests {
     #[tokio::test]
     async fn every_file_tool_needs_a_yes_for_a_key_and_none_for_the_rest() {
         let none = json!({});
-        for (path, allow) in [(".ssh/id_ed25519", "~/.ssh/id_ed25519"), (".aws/credentials", "~/.aws"), (".netrc", "~/.netrc"), ("code/../.config/gh/hosts.yml", "~/.config/gh"), ("Library/Application Support/Google/Chrome/Default/Cookies", "~/Library/Application Support/Google/Chrome")] {
+        for (path, allow) in [(".ssh/id_ed25519", "~/.ssh/id_ed25519"), (".aws/credentials", "~/.aws"), (".netrc", "~/.netrc"), ("code/../.config/gh/hosts.yml", "~/.config/gh"), ("Library/Application Support/Google/Chrome/Default/Cookies", "~/Library/Application Support/Google/Chrome"),
+            ("AppData/Roaming/GitHub CLI/hosts.yml", "~/AppData/Roaming/GitHub CLI"), ("_netrc", "~/_netrc")] {
             for (tool, args) in [
                 ("read", json!({ "path": path })), ("grep", json!({ "path": path, "query": "x" })), ("present_file", json!({ "path": path })), ("write", json!({ "path": path, "content": "x" })),
                 ("edit", json!({ "path": path, "old_text": "a", "new_text": "b" })), ("edit", json!({ "edits": [{ "path": "code/app/.env" }, { "path": path }] })), ("delete_file", json!({ "path": path })),
@@ -535,7 +536,6 @@ mod tests {
         // Reading one through the app's own routes is opening it; naming a folder is not.
         let app = |p: String| async move { needs("app_read", &json!({ "path": p }), &json!({}), None, &db().await).await };
         assert_eq!(key(&app("/api/fs/file?path=~/.aws/credentials".into()).await), "~/.aws");
-        assert!(app("/api/fs/list?path=~/.ssh".into()).await.is_empty() && app("/api/fs/file?path=~/.zshrc".into()).await.is_empty() && app("/api/routes".into()).await.is_empty());
         #[cfg(target_os = "macos")]
         {
             // By inode, as a route that copies files for a project would open it.
@@ -543,6 +543,7 @@ mod tests {
             let m = std::fs::metadata(home.join(".aws/credentials")).unwrap();
             assert_eq!(key(&run(post("/api/projects/p/sources", json!({ "paths": [format!("/.vol/{}/{}", m.dev(), m.ino())] })), json!({})).await), "~/.aws");
         }
+        assert!(app("/api/fs/list?path=~/.ssh".into()).await.is_empty() && app("/api/fs/file?path=~/.zshrc".into()).await.is_empty() && app("/api/routes".into()).await.is_empty());
 
         // An ordinary folder: a project as before, a chat's or a sandbox's folder on a card, and nothing new with nobody there.
         let other = concat!(env!("CARGO_MANIFEST_DIR"), "/target").to_string();

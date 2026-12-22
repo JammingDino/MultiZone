@@ -47,6 +47,29 @@ pub const PLACES: &[&str] = &[
     ".config/microsoft-edge", ".config/vivaldi", ".config/opera", ".mozilla", ".zen", ".librewolf",
 ];
 
+/// The same on Windows, under `AppData` in the home folder (or where `APPDATA` and `LOCALAPPDATA` say its two halves are).
+const WINDOWS: &[&str] = &[
+    // Windows' own store of saved passwords, and the keys to it.
+    "Local/Microsoft/Credentials", "Roaming/Microsoft/Credentials", "Local/Microsoft/Vault", "Roaming/Microsoft/Vault", "Roaming/Microsoft/Protect", "Roaming/Microsoft/Crypto",
+    // Browser profiles.
+    "Local/Google/Chrome/User Data", "Local/Google/Chrome Beta/User Data", "Local/Google/Chrome Dev/User Data", "Local/Google/Chrome SxS/User Data", "Local/Chromium/User Data",
+    "Local/BraveSoftware", "Local/Microsoft/Edge/User Data", "Local/Microsoft/Edge Beta/User Data", "Local/Microsoft/Edge Dev/User Data", "Local/Microsoft/Edge SxS/User Data",
+    "Local/Vivaldi/User Data", "Local/Arc/User Data", "Roaming/Opera Software", "Roaming/Mozilla/Firefox", "Roaming/zen", "Roaming/librewolf",
+    // Keys, cloud and hosting tools, code hosting.
+    "Roaming/gnupg", "Roaming/sops/age", "Roaming/gcloud", "Roaming/doctl", "Roaming/hcloud", "Roaming/rclone", "Roaming/helm/registry", "Roaming/terraform.rc",
+    "Roaming/terraform.d/credentials.tfrc.json", "Roaming/netlify", "Roaming/com.vercel.cli", "Roaming/xdg.config/.wrangler", "Roaming/GitHub CLI", "Roaming/glab-cli", "Local/glab-cli",
+    "Local/github-copilot",
+    // Package registries and databases.
+    "Roaming/pip/pip.ini", "Roaming/npm/etc/npmrc", "Local/pnpm/config/auth.ini", "Roaming/pypoetry/auth.toml", "Roaming/NuGet/NuGet.Config", "Roaming/uv/data/credentials", "Roaming/Composer/auth.json",
+    "Roaming/postgresql/pgpass.conf", "Roaming/MySQL/.mylogin.cnf",
+];
+
+/// [`WINDOWS`] under these two folders, and what Windows alone keeps in the home folder itself.
+fn windows_places(home: &Path, roaming: &Path, local: &Path) -> Vec<PathBuf> {
+    let own = ["_netrc", "pip/pip.ini"].map(|p| home.join(p));
+    own.into_iter().chain(WINDOWS.iter().filter_map(|p| Some(p.strip_prefix("Roaming/").map(|r| roaming.join(r)).or_else(|| Some(local.join(p.strip_prefix("Local/")?)))?))).collect()
+}
+
 /// Where a tool has been told to keep its file somewhere else.
 const VARS: &[(&str, &str)] = &[
     ("AWS_SHARED_CREDENTIALS_FILE", ""), ("AWS_CONFIG_FILE", ""), ("CLOUDSDK_CONFIG", ""), ("GOOGLE_APPLICATION_CREDENTIALS", ""), ("AZURE_CONFIG_DIR", ""),
@@ -69,7 +92,7 @@ fn public(place: &Path) -> Option<&'static str> {
 
 /// Files that hold a registry address or a memory limit as often as a password. Gradle, Maven, Yarn and NuGet stop with an error when
 /// they can't read theirs, and npm and pip quietly use the public registry, so one with no sign of a secret in it may be read (not written).
-const SETTINGS_TOO: &[&str] = &["gradle.properties", "settings.xml", ".yarnrc.yml", "NuGet.Config", ".npmrc", "pip.conf"];
+const SETTINGS_TOO: &[&str] = &["gradle.properties", "settings.xml", ".yarnrc.yml", "NuGet.Config", ".npmrc", "pip.conf", "pip.ini"];
 
 /// In doubt it holds a secret: a telling word, a sign-in in an address, or a long run of letters and digits.
 // shortcut: a short password under a name that says nothing (`nexus=hunter2`) is missed; shut such files whole again if that is ever seen.
@@ -103,6 +126,11 @@ pub fn places(home: &Path) -> Vec<PathBuf> {
     if let Some(x) = std::env::var_os("XDG_CONFIG_HOME").filter(|v| !v.is_empty()) {
         all.extend(PLACES.iter().filter_map(|p| p.strip_prefix(".config/")).map(|p| Path::new(&x).join(p)));
     }
+    if cfg!(any(windows, test)) {
+        // In tests, only the made-up home's own.
+        let dir = |var: &str, own: &str| std::env::var_os(var).map(PathBuf::from).filter(|p| cfg!(windows) && p.is_absolute()).unwrap_or_else(|| home.join(own));
+        all.extend(windows_places(home, &dir("APPDATA", "AppData/Roaming"), &dir("LOCALAPPDATA", "AppData/Local")));
+    }
     for (var, file) in VARS {
         // KUBECONFIG may name several.
         let named = std::env::var_os(var).map(|v| std::env::split_paths(&v).collect::<Vec<_>>()).unwrap_or_default();
@@ -131,13 +159,13 @@ impl Names {
     }
 }
 
-/// The links straight inside a place, with where each leads (a dotfiles folder). Not in `Library`: apps' own folders, big and never kept that way.
+/// The links straight inside a place, with where each leads (a dotfiles folder). Not in `Library` or `AppData`: apps' own folders, big and never kept that way.
 pub(crate) fn links(place: &Path, home: &Path) -> Vec<(PathBuf, PathBuf)> {
     entries(place, home).into_iter().filter(|e| e.is_symlink()).filter_map(|e| { let to = e.canonicalize().ok()?; Some((e, to)) }).filter(|(_, to)| !too_wide(to, home)).collect()
 }
 
 pub(crate) fn entries(place: &Path, home: &Path) -> Vec<PathBuf> {
-    if place.starts_with(home.join("Library")) {
+    if ["Library", "AppData"].iter().any(|d| place.starts_with(home.join(d))) {
         return vec![];
     }
     std::fs::read_dir(place).into_iter().flatten().flatten().map(|e| e.path()).collect()
@@ -243,9 +271,10 @@ pub(crate) fn second_name(p: &Path, home: &Path) -> bool {
     use std::os::unix::fs::MetadataExt;
     std::fs::metadata(p).is_ok_and(|m| m.is_file() && m.nlink() > 1 && std::fs::metadata(home).is_ok_and(|h| h.uid() == m.uid()))
 }
-#[cfg(not(unix))]
-pub(crate) fn second_name(_: &Path, _: &Path) -> bool {
-    false
+#[cfg(windows)]
+pub(crate) fn second_name(p: &Path, _: &Path) -> bool {
+    const FOLDER: u64 = 0x10;
+    crate::own_data::on_windows(p).is_some_and(|i| i.number_of_links() > 1 && i.file_attributes() & FOLDER == 0)
 }
 
 impl Shut {
@@ -371,12 +400,13 @@ const SECRET: &[&str] = &[
     ".kube/config", ".docker/config.json", ".git-credentials", ".config/gh/hosts.yml", ".netrc", ".npmrc", ".pypirc", ".config/pip/pip.conf", ".cargo/credentials.toml", ".m2/settings.xml",
     ".cache/huggingface/token", ".codex/auth.json", "Library/Keychains/login.keychain-db", "Library/Application Support/Google/Chrome/Default/Cookies",
     "Library/Application Support/Firefox/Profiles/a.default/logins.json", "Library/Safari/History.db",
+    "AppData/Local/Google/Chrome/User Data/Default/Network/Cookies", "AppData/Roaming/GitHub CLI/hosts.yml", "AppData/Roaming/pip/pip.ini", "_netrc",
     "Library/Application Support/sops/age/keys.txt", ".tauri/app.key", ".config/configstore/firebase-tools.json", ".pulumi/credentials.json",
 ];
 #[cfg(test)]
 const OPEN: &[&str] = &[
     ".ssh/config", ".ssh/config.d/work", ".ssh/known_hosts", ".ssh/id_ed25519.pub", ".gnupg/pubring.kbx", ".gnupg/gpg.conf", ".gitconfig", ".zshrc", ".config/git/ignore", ".config/other/settings.json", ".cargo/config.toml",
-    ".cargo/registry/index", ".docker/daemon.json", ".cache/pip/x", ".pulumi/plugins/x", "Library/Application Support/Google/AndroidStudio/x", "Library/Caches/x", "code/app/.env", "code/app/.npmrc",
+    ".cargo/registry/index", ".docker/daemon.json", ".cache/pip/x", ".pulumi/plugins/x", "Library/Application Support/Google/AndroidStudio/x", "Library/Caches/x", "AppData/Local/Google/Chrome/Application/x", "AppData/Roaming/npm/x", "code/app/.env", "code/app/.npmrc",
 ];
 
 #[cfg(test)]
@@ -405,6 +435,24 @@ mod tests {
         // An old entry never blocks a save; a new one is checked.
         assert!(check_new(&json!(["/gone", "~/.aws"]), Some(&json!(["/gone"])), &home).is_ok());
         assert!(check_new(&json!(["/gone"]), None, &home).is_err() && check_new(&json!([3]), None, &home).is_err());
+    }
+
+    /// Read off the list, not run on Windows. Each half of `AppData` can be kept somewhere else (a work computer's network share).
+    #[test]
+    fn on_windows_the_places_under_appdata_are_on_the_list() {
+        let all = windows_places(Path::new("C:/Users/me"), Path::new("//server/me/Roaming"), Path::new("C:/Users/me/AppData/Local"));
+        for p in [
+            "C:/Users/me/_netrc", "C:/Users/me/pip/pip.ini", "C:/Users/me/AppData/Local/Google/Chrome/User Data", "C:/Users/me/AppData/Local/Microsoft/Edge/User Data", "C:/Users/me/AppData/Local/BraveSoftware",
+            "//server/me/Roaming/Mozilla/Firefox", "//server/me/Roaming/GitHub CLI", "//server/me/Roaming/gcloud", "//server/me/Roaming/pip/pip.ini", "//server/me/Roaming/Microsoft/Credentials",
+        ] {
+            assert!(all.contains(&PathBuf::from(p)), "{p}");
+        }
+        assert_eq!(all.len(), WINDOWS.len() + 2, "each is under one half or the other");
+        // As it is asked about: in one, it is shut; a program's own files beside it are not.
+        let (home, g) = (test_home(), names(&test_home()));
+        for (p, shut) in [("AppData/Roaming/GitHub CLI/hosts.yml", true), ("AppData/Local/Google/Chrome/User Data/Default/Network/Cookies", true), ("_netrc", true), ("AppData/Local/Google/Chrome/Application/x", false), ("AppData/Roaming/npm/x", false)] {
+            assert_eq!(g.holding(&home.join(p)).is_some(), shut, "{p}");
+        }
     }
 
     #[test]
@@ -477,6 +525,9 @@ mod tests {
     #[cfg(target_os = "macos")]
     #[test]
     fn a_sandboxed_command_reads_none_of_them_and_all_the_rest() {
+        if crate::sandbox::nested() {
+            return;
+        }
         let (t, home) = fresh();
         let out = t.path().canonicalize().unwrap().join("out");
         std::fs::create_dir(&out).unwrap();
@@ -498,6 +549,9 @@ mod tests {
     #[cfg(target_os = "macos")]
     #[test]
     fn no_other_way_of_naming_moving_or_copying_one_reads_it() {
+        if crate::sandbox::nested() {
+            return;
+        }
         let (t, home) = fresh();
         let root = t.path().canonicalize().unwrap();
         let out = root.join("out");
@@ -525,9 +579,6 @@ mod tests {
             format!("python3 '{o}/clone.py' clonefile .cargo '{o}/i' 0 && cat '{o}/i/credentials.toml'"), format!("python3 '{o}/clone.py' clonefile .ssh '{o}/j' 0 && cat '{o}/j/id_ed25519'"),
             format!("python3 '{o}/clone.py' clonefile .config '{o}/k' 0 && cat '{o}/k/gh/hosts.yml'"), format!("python3 '{o}/clone.py' clonefile \"$PWD\" '{o}/l' 0 && cat '{o}/l/.netrc'"),
             // Nor for a folder deeper in a place, or its parent.
-        if crate::sandbox::nested() {
-            return;
-        }
             format!("python3 '{o}/clone.py' clonefile .aws/sso '{o}/n' 0 && cat '{o}/n/cache/a.json'"), format!("python3 '{o}/clone.py' clonefile .aws/sso/cache '{o}/o' 0 && cat '{o}/o/a.json'"),
             format!("python3 '{o}/clone.py' clonefile 'Library/Application Support/Google/Chrome/Default' '{o}/p' 0 && cat '{o}/p/Cookies'"),
             format!("python3 '{o}/clone.py' clonefile .aws/credentials '{o}/q' 0 && cat '{o}/q'"),
@@ -549,12 +600,12 @@ mod tests {
         }
     }
 
-        if crate::sandbox::nested() {
-            return;
-        }
     #[cfg(target_os = "macos")]
     #[test]
     fn one_place_allowed_opens_that_one_only() {
+        if crate::sandbox::nested() {
+            return;
+        }
         let (t, home) = fresh();
         let out = t.path().canonicalize().unwrap().join("out");
         let cat = |allow: &[&str], f: &str| sh(&home, &[out.clone()], allow, &format!("cat '{f}'")).0;
@@ -601,11 +652,11 @@ mod tests {
     #[cfg(target_os = "macos")]
     #[test]
     fn an_allowed_place_swapped_for_a_link_opens_nothing_else() {
-        let ln = |home: &Path, to: &str, at: &str| {
-            std::fs::remove_file(home.join(at)).unwrap();
         if crate::sandbox::nested() {
             return;
         }
+        let ln = |home: &Path, to: &str, at: &str| {
+            std::fs::remove_file(home.join(at)).unwrap();
             std::os::unix::fs::symlink(home.join(to), home.join(at)).unwrap();
         };
         for (allow, to) in [(".cargo/credentials.toml", ".ssh"), (".cargo/credentials.toml", ""), (".cargo/credentials.toml", ".ssh/id_ed25519"), (".cargo/credentials.toml", ".config"), (".ssh/id_ed25519", ".ssh"), (".ssh/id_ed25519", ".ssh/work/deploy")] {
@@ -629,6 +680,9 @@ mod tests {
     #[cfg(target_os = "macos")]
     #[test]
     fn ssh_still_works_through_its_agent() {
+        if crate::sandbox::nested() {
+            return;
+        }
         // Short: a socket's path may be no longer than 104 bytes.
         let t = tempfile::Builder::new().prefix("mz").tempdir_in("/private/tmp").unwrap();
         let (home, out) = (t.path().join("me"), t.path().join("out"));
@@ -652,9 +706,6 @@ mod tests {
         quiet(std::process::Command::new("/usr/bin/ssh-add").arg(&key).env("SSH_AUTH_SOCK", &sock));
         let run = |s: &str| sh(&home, &[out.clone()], &[], &format!("export SSH_AUTH_SOCK='{}'; {s}", sock.display()));
         let signed = run(&format!("echo hi | ssh-keygen -Y sign -n git -f .ssh/id_ed25519.pub > '{}/sig' && cat '{}/sig'", out.display(), out.display()));
-        if crate::sandbox::nested() {
-            return;
-        }
         let config = run(&format!("ssh -F '{}/.ssh/config' -G work", home.display()));
         let key_itself = run("cat .ssh/id_ed25519");
         let _ = agent.kill();
@@ -664,6 +715,3 @@ mod tests {
         assert!(!key_itself.0 && !key_itself.1.contains("PRIVATE"), "the key file itself stays shut");
     }
 }
-        if crate::sandbox::nested() {
-            return;
-        }
