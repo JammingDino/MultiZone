@@ -266,48 +266,49 @@ async fn chat_markdown_of(db: &SqlitePool, chat: &Chat) -> AppResult<String> {
 
 // ─── Writing ─────────────────────────────────────────────────────────────────
 
-/// Best-effort mirror of one chat. Logs and swallows any error so it never
+/// Best-effort mirror of one chat, and of the `zones/` exports. Logs and swallows any error so it never
 /// blocks the message engine.
 pub async fn mirror_chat_best_effort(db: &SqlitePool, chat_id: &str) {
-    if let Err(e) = mirror_chat(db, chat_id).await {
+    let Some(cfg) = read_config(db).await else { return };
+    let recreated = !cfg.dir.is_dir();
+    let done = match mirror_chat(db, &cfg.dir, chat_id).await {
+        Ok(true) => mirror_zones(db, &cfg.dir).await,
+        other => other.map(|_| ()),
+    };
+    if let Err(e) = done {
         tracing::warn!("markdown mirror failed for chat {chat_id}: {e}");
+    }
+    // A folder deleted while the app runs is made again by this write, but the
+    // watch went with the old one: watch the new one too, so edits there sync.
+    if recreated && cfg.dir.is_dir() {
+        resync().await;
     }
 }
 
-/// Mirror one chat to disk (if the feature is enabled). Rewrites the whole file
+/// Mirror one chat to disk; false when it is one that stays out. Rewrites the whole file
 /// from current DB state, so it's always correct regardless of which save
-/// triggered it. Also refreshes the `zones/` JSON exports.
-async fn mirror_chat(db: &SqlitePool, chat_id: &str) -> AppResult<()> {
-    let Some(cfg) = read_config(db).await else { return Ok(()); };
-
+/// triggered it.
+async fn mirror_chat(db: &SqlitePool, dir: &Path, chat_id: &str) -> AppResult<bool> {
     let chat = sqlx::query_as::<_, Chat>(&format!("SELECT {CHAT_COLS} FROM chats WHERE id = ?1"))
         .bind(chat_id)
         .fetch_optional(db)
         .await?;
-    let Some(chat) = chat else { return Ok(()); }; // deleted out from under us
+    let Some(chat) = chat else { return Ok(false); }; // deleted out from under us
 
     // Subchats are an implementation detail (sub-agent transcripts), not
     // user-facing conversations — skip them from the mirror.
     if chat.initiated_by_zone_id.is_some() {
-        return Ok(());
+        return Ok(false);
     }
     // The mirror is plain text in a folder the user may sync elsewhere; a
     // locked chat stays out of it (locking removes its file, see `chat_lock`).
     if crate::chat_lock::lock_root(db, chat_id).await?.is_some() {
-        return Ok(());
+        return Ok(false);
     }
 
     let md = chat_markdown_of(db, &chat).await?;
-
-    // A folder deleted while the app runs is made again by this write, but the
-    // watch went with the old one: watch the new one too, so edits there sync.
-    let recreated = !cfg.dir.is_dir();
-    write_chat_file(&cfg.dir, &chat.id, &slugify(&chat.title), &md)?;
-    mirror_zones(db, &cfg.dir).await?;
-    if recreated {
-        resync().await;
-    }
-    Ok(())
+    write_chat_file(dir, &chat.id, &slugify(&chat.title), &md)?;
+    Ok(true)
 }
 
 /// Write a chat's `.md`, removing any stale file for the same chat id first (so
@@ -320,12 +321,14 @@ fn write_chat_file(dir: &Path, chat_id: &str, slug: &str, md: &str) -> AppResult
         for entry in rd.flatten() {
             let name = entry.file_name();
             let name = name.to_string_lossy();
-            if name.ends_with(&suffix) && *name != *target {
+            if name.ends_with(&suffix) && *name != *target && entry.path().is_file() {
+                keep_edited(&entry.path())?;
                 let _ = std::fs::remove_file(entry.path());
             }
         }
     }
     let path = dir.join(target);
+    keep_edited(&path)?;
     let md = stamped(md);
     // Record the content we're about to write so the watcher can tell our own
     // write apart from an external edit and skip the round-trip (0.7.2 two-way).
@@ -334,9 +337,31 @@ fn write_chat_file(dir: &Path, chat_id: &str, slug: &str, md: &str) -> AppResult
     Ok(())
 }
 
+/// What a kept copy of the user's version has after the chat's file name. It doesn't end as a chat's file does, so
+/// nothing reads it back; the chat id is in it, so it goes when the chat is deleted or locked.
+const KEPT: &str = " (your edit ";
+
+/// A chat's file someone changed since the app wrote it, and the chat doesn't say so (edited while the app was closed,
+/// a turn added): move it to a name of its own before it is written over. The same words again take the same name.
+fn keep_edited(path: &Path) -> std::io::Result<()> {
+    let bytes = match std::fs::read(path) {
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => return Ok(()),
+        read => read?,
+    };
+    let src = String::from_utf8_lossy(&bytes);
+    let recoded = matches!(src, std::borrow::Cow::Owned(_)); // the app writes UTF-8 only
+    let src = src.strip_prefix('\u{feff}').unwrap_or(&src);
+    if !(recoded || edited_since(src)) || was_our_write(path, src) {
+        return Ok(());
+    }
+    let stem = path.file_stem().unwrap_or_default().to_string_lossy();
+    std::fs::rename(path, path.with_file_name(format!("{stem}{KEPT}{}).md", &digest(src)[..8])))
+}
+
+/// Line ends don't count: editors and sync tools change them, and a message can hold `\r\n` itself.
 fn digest(md: &str) -> String {
     use sha2::{Digest, Sha256};
-    Sha256::digest(md.as_bytes()).iter().take(8).map(|b| format!("{b:02x}")).collect()
+    Sha256::digest(md.replace('\r', "").as_bytes()).iter().take(8).map(|b| format!("{b:02x}")).collect()
 }
 
 /// `md` with a line in its front matter that shows the file is as the app wrote it.
@@ -346,29 +371,9 @@ fn stamped(md: &str) -> String {
 
 /// Was this file changed after the app wrote it? One without the line (written before 0.23.12) can't say, so no.
 fn edited_since(src: &str) -> bool {
-    let src = src.replace("\r\n", "\n");
+    let src = src.replace('\r', "");
     let Some((sum, rest)) = src.strip_prefix("---\nwritten: ").and_then(|s| s.split_once('\n')) else { return false };
     sum.trim() != digest(&format!("---\n{rest}"))
-}
-
-/// Read back the chat files edited while nothing was watching, or the chat's next message writes over them. A chat that
-/// changed after its file was saved is the newer of the two. Returns the chats that changed.
-async fn read_offline_edits(db: &SqlitePool, dir: &Path) -> Vec<String> {
-    let folder = dir.to_path_buf();
-    let edited = tokio::task::spawn_blocking(move || {
-        let files = std::fs::read_dir(folder).into_iter().flatten().flatten().map(|e| e.path());
-        files.filter(|p| p.extension().is_some_and(|e| e == "md") && read_file(p).is_some_and(|s| edited_since(&s))).collect::<Vec<_>>()
-    });
-    let mut out = Vec::new();
-    for path in edited.await.unwrap_or_default() {
-        let Some(id) = read_file(&path).and_then(|s| frontmatter_chat_id(&s)) else { continue };
-        let changed: Option<i64> = sqlx::query_scalar("SELECT updated_at FROM chats WHERE id = ?1").bind(&id).fetch_optional(db).await.ok().flatten();
-        let saved = std::fs::metadata(&path).and_then(|m| m.modified()).ok().and_then(|t| t.duration_since(std::time::UNIX_EPOCH).ok()).map(|d| d.as_millis() as i64);
-        if saved > changed && changed.is_some() {
-            out.extend(sync_file(db, &path).await);
-        }
-    }
-    out
 }
 
 /// Export every zone config as `zones/<zone_id>.json` alongside the chats.
@@ -379,12 +384,15 @@ async fn mirror_zones(db: &SqlitePool, dir: &Path) -> AppResult<()> {
     let zdir = dir.join("zones");
     std::fs::create_dir_all(&zdir)?;
     for z in &zones {
-        crate::util::atomic::write(&zdir.join(format!("{}.json", z.id)), serde_json::to_string_pretty(z)?.as_bytes())?;
+        let (path, json) = (zdir.join(format!("{}.json", z.id)), serde_json::to_string_pretty(z)?);
+        if std::fs::read(&path).ok().as_deref() != Some(json.as_bytes()) {
+            crate::util::atomic::write(&path, json.as_bytes())?;
+        }
     }
     Ok(())
 }
 
-/// Remove a chat's mirrored `.md` (called when the chat is deleted).
+/// Remove a chat's mirrored `.md`, and any version of it kept (called when the chat is deleted).
 pub async fn unmirror_chat_best_effort(db: &SqlitePool, chat_id: &str) {
     let _ = unmirror_chat(db, chat_id).await;
 }
@@ -397,10 +405,14 @@ pub async fn unmirror_chat(db: &SqlitePool, chat_id: &str) -> Vec<String> {
 }
 
 fn remove_chat_files(dir: &Path, chat_id: &str) -> Vec<String> {
-    let suffix = format!("--{chat_id}.md");
+    let (suffix, kept) = (format!("--{chat_id}.md"), format!("--{chat_id}{KEPT}"));
     let Ok(rd) = std::fs::read_dir(dir) else { return Vec::new() }; // no folder, no copy
     rd.flatten()
-        .filter(|e| e.file_name().to_string_lossy().ends_with(&suffix))
+        .filter(|e| {
+            let name = e.file_name();
+            let name = name.to_string_lossy();
+            name.ends_with(&suffix) || name.contains(&kept)
+        })
         .filter_map(|e| std::fs::remove_file(e.path()).err().map(|err| format!("{} ({err})", e.path().display())))
         .collect()
 }
@@ -484,12 +496,16 @@ pub async fn mirror_all_chats(state: State<'_, AppState>) -> AppResult<usize> {
     )
     .fetch_all(&state.db)
     .await?;
+    let recreated = !cfg.dir.is_dir();
     for id in &ids {
-        if let Err(e) = mirror_chat(&state.db, id).await {
+        if let Err(e) = mirror_chat(&state.db, &cfg.dir, id).await {
             tracing::warn!("markdown mirror failed for chat {id}: {e}");
         }
     }
     mirror_zones(&state.db, &cfg.dir).await?;
+    if recreated {
+        resync().await;
+    }
     Ok(ids.len())
 }
 
@@ -541,6 +557,12 @@ fn escape_turn_headers(text: &str) -> String {
     lines.join("\n")
 }
 
+/// The line `build_markdown` puts under a message with images.
+fn is_image_note(line: &str) -> bool {
+    let n = line.strip_prefix('_').and_then(|l| l.strip_suffix(" images attached_").or_else(|| l.strip_suffix(" image attached_")));
+    n.is_some_and(|n| n.parse::<usize>().is_ok())
+}
+
 /// Parse a mirrored `.md` document: YAML frontmatter + `## Who · date` blocks.
 /// Lenient — anything it can't read degrades to a sensible default.
 fn parse_markdown(src: &str) -> ParsedChat {
@@ -578,14 +600,13 @@ fn parse_markdown(src: &str) -> ParsedChat {
     let flush = |role: &Option<String>, buf: &mut Vec<String>, out: &mut Vec<(String, String)>| {
         if let Some(role) = role {
             let mut text = buf.join("\n").trim().to_string();
-            // Drop a trailing "_N images attached_" note.
-            if let Some(pos) = text.rfind("\n_") {
-                if text[pos..].trim_start_matches('\n').starts_with("_") && text.trim_end().ends_with("attached_") {
-                    text.truncate(pos);
-                    text = text.trim_end().to_string();
-                }
+            // Drop a trailing "_N images attached_" note. A message of images only still counts as a turn, without words.
+            let (before, last) = text.rsplit_once('\n').unwrap_or(("", &text));
+            let noted = is_image_note(last);
+            if noted {
+                text = before.trim_end().to_string();
             }
-            if !text.is_empty() {
+            if noted || !text.is_empty() {
                 out.push((role.clone(), text));
             }
         }
@@ -665,7 +686,7 @@ pub async fn import_chat_from_markdown(
 
     // Recreate messages in order, with monotonically increasing timestamps so
     // ordering is preserved even though the original per-message times aren't.
-    for (i, (role, text)) in parsed.messages.iter().enumerate() {
+    for (i, (role, text)) in parsed.messages.iter().filter(|(_, text)| !text.is_empty()).enumerate() {
         let content = serde_json::to_string(&vec![ContentPart::Text { text: text.clone() }])?;
         let ts = now + i as i64;
         let active_zone = if role == "assistant" { zone_id.as_deref() } else { None };
@@ -740,14 +761,12 @@ pub struct MirrorWatcher {
     db: SqlitePool,
     app: AppHandle,
     debouncer: Mutex<Option<Debouncer<RecommendedWatcher>>>,
-    /// The folder already looked through for edits made while it was not watched.
-    looked: Mutex<Option<PathBuf>>,
 }
 
 static WATCHER: OnceLock<MirrorWatcher> = OnceLock::new();
 
 pub fn init(db: SqlitePool, app: AppHandle) {
-    let _ = WATCHER.set(MirrorWatcher { db, app, debouncer: Mutex::new(None), looked: Mutex::new(None) });
+    let _ = WATCHER.set(MirrorWatcher { db, app, debouncer: Mutex::new(None) });
 }
 
 /// (Re)build the watch from current config: watch the mirror directory when the
@@ -764,16 +783,10 @@ impl MirrorWatcher {
         let cfg = read_config(&self.db).await;
         let Some(cfg) = cfg else {
             *self.debouncer.lock().await = None; // feature off — stop watching
-            *self.looked.lock().await = None;
             return;
         };
         if std::fs::create_dir_all(&cfg.dir).is_err() {
             return;
-        }
-        if self.looked.lock().await.replace(cfg.dir.clone()).as_ref() != Some(&cfg.dir) {
-            for id in read_offline_edits(&self.db, &cfg.dir).await {
-                let _ = self.app.emit("chat-file-synced", serde_json::json!({ "chatId": id }));
-            }
         }
 
         let db = self.db.clone();
@@ -829,19 +842,48 @@ async fn sync_file(db: &SqlitePool, path: &Path) -> Option<String> {
     // Only files we manage (with a chat_id in frontmatter) are synced; loose
     // markdown is brought in via the explicit "Import from markdown" action.
     let chat_id = frontmatter_chat_id(&content)?;
+    // A copy of one (the user's own, a sync tool's "conflicted copy") names the chat too, but isn't its file; a locked
+    // chat has none.
+    if !path.file_name()?.to_string_lossy().ends_with(&format!("--{chat_id}.md"))
+        || !matches!(crate::chat_lock::lock_root(db, &chat_id).await, Ok(None))
+    {
+        return None;
+    }
 
-    match sync_chat_from_parsed(db, &chat_id, &parsed).await {
-        Ok(true) => {
-            // Record the now-current content so a duplicate event is a no-op.
-            note_written(path, &content);
-            Some(chat_id)
-        }
-        Ok(false) => None,
+    let was = title_of(db, &chat_id).await?;
+    let changed = match sync_chat_from_parsed(db, &chat_id, &parsed).await {
+        Ok(changed) => changed,
         Err(e) => {
             tracing::warn!("mirror sync of {} failed: {e}", path.display());
-            None
+            return None;
         }
+    };
+    // Only when the chat now says all the file does (a turn added there isn't taken in) may the file be written over
+    // without a copy kept.
+    let now = title_of(db, &chat_id).await?;
+    let headings = [format!("# {was}"), format!("# {now}")];
+    if chat_markdown(db, &chat_id).await.ok().flatten().is_some_and(|md| said(&md, &headings) == said(&content, &headings)) {
+        note_written(path, &content);
     }
+    changed.then_some(chat_id)
+}
+
+async fn title_of(db: &SqlitePool, chat_id: &str) -> Option<String> {
+    sqlx::query_scalar("SELECT title FROM chats WHERE id = ?1").bind(chat_id).fetch_optional(db).await.ok().flatten()
+}
+
+/// The lines of a chat's file that are the user's to change: no blank ones, no title heading (the front matter has it),
+/// none of the app's own times.
+fn said<'a>(md: &'a str, headings: &[String]) -> Vec<&'a str> {
+    let own = |l: &str| ["written: ", "updated: ", "exported: "].iter().any(|k| l.starts_with(k));
+    let mut fences = 0;
+    md.lines()
+        .map(str::trim_end)
+        .filter(|l| {
+            fences += usize::from(*l == "---");
+            !(l.is_empty() || (fences < 2 && own(l)) || headings.iter().any(|h| h == l))
+        })
+        .collect()
 }
 
 /// Pull `chat_id` from a document's frontmatter, if present.
@@ -931,7 +973,8 @@ async fn sync_chat_from_parsed(
             .all(|(m, (role, _))| &m.role == role)
     {
         for (m, (_, text)) in visible.iter().zip(&parsed.messages) {
-            if visible_text(&m.content).trim() != text.trim() {
+            // Words that were a message with no image emptied are a note someone typed, not an edit.
+            if (!text.is_empty() || image_count(&m.content) > 0) && !visible_text(&m.content).trim().lines().eq(text.trim().lines()) {
                 let content = with_text(&m.content, text)?;
                 sqlx::query("UPDATE messages SET content = ?1, edited = 1 WHERE id = ?2")
                     .bind(&content)
@@ -995,36 +1038,140 @@ mod tests {
         assert!(std::fs::read_to_string(d.path().join("tea--c1.md")).unwrap().contains("second"));
     }
 
-    /// Settings says these files sync both ways. One edited while the app was closed was never read, and the chat's next
-    /// message wrote over it.
-    #[tokio::test]
-    async fn an_edit_made_while_the_app_was_closed_is_read() {
-        let db = sqlx::SqlitePool::connect("sqlite::memory:").await.unwrap();
+    async fn tea(messages: &[(&str, &str)]) -> (SqlitePool, tempfile::TempDir, PathBuf) {
+        let db = SqlitePool::connect("sqlite::memory:").await.unwrap();
         crate::db::MIGRATOR.run(&db).await.unwrap();
-        for q in [
-            "INSERT INTO chats (id, title, created_at, updated_at) VALUES ('c1', 'Tea', 1, 2)",
-            "INSERT INTO chats (id, title, created_at, updated_at) VALUES ('c2', 'Same', 1, 2)",
-            r#"INSERT INTO messages (id, chat_id, role, content, created_at) VALUES ('m1', 'c1', 'user', '[{"type":"text","text":"Green or blakc?"}]', 10)"#,
-            r#"INSERT INTO messages (id, chat_id, role, content, created_at) VALUES ('m2', 'c2', 'user', '[{"type":"text","text":"as it was"}]', 10)"#,
-        ] {
-            sqlx::query(q).execute(&db).await.unwrap();
+        sqlx::query("INSERT INTO chats (id, title, created_at, updated_at) VALUES ('c1', 'Tea', 1, 2)").execute(&db).await.unwrap();
+        for (i, (role, content)) in messages.iter().enumerate() {
+            sqlx::query("INSERT INTO messages (id, chat_id, role, content, created_at) VALUES (?1, 'c1', ?2, ?3, ?4)")
+                .bind(format!("m{i}")).bind(role).bind(content).bind(i as i64).execute(&db).await.unwrap();
         }
         let d = tempfile::tempdir().unwrap();
-        for (id, slug) in [("c1", "tea"), ("c2", "same")] {
-            super::write_chat_file(d.path(), id, slug, &super::chat_markdown(&db, id).await.unwrap().unwrap()).unwrap();
-        }
         let p = d.path().join("tea--c1.md");
-        let edited = std::fs::read_to_string(&p).unwrap().replace("blakc", "black").replace('\n', "\r\n"); // as a Windows editor saves it
-        std::fs::write(&p, edited).unwrap();
-        super::last_written().lock().unwrap().clear(); // a new start remembers nothing
-        assert_eq!(super::read_offline_edits(&db, d.path()).await, ["c1"]);
-        let said: String = sqlx::query_scalar("SELECT content FROM messages WHERE id = 'm1'").fetch_one(&db).await.unwrap();
-        assert!(said.contains("Green or black?"), "{said}");
-        assert!(super::read_offline_edits(&db, d.path()).await.is_empty(), "once");
+        save(&db, d.path()).await;
+        (db, d, p)
+    }
 
-        // A chat that moved on after the file was saved is newer than it.
-        sqlx::query("UPDATE messages SET content = '[{\"type\":\"text\",\"text\":\"newer\"}]' WHERE id = 'm1'").execute(&db).await.unwrap();
-        assert!(super::read_offline_edits(&db, d.path()).await.is_empty());
+    async fn save(db: &SqlitePool, dir: &Path) {
+        write_chat_file(dir, "c1", "tea", &chat_markdown(db, "c1").await.unwrap().unwrap()).unwrap();
+    }
+
+    fn edit(p: &Path, from: &str, to: &str) {
+        let was = std::fs::read_to_string(p).unwrap();
+        assert!(was.contains(from), "{was}");
+        std::fs::write(p, was.replace(from, to)).unwrap();
+    }
+
+    fn kept(dir: &Path) -> Vec<PathBuf> {
+        let mut all: Vec<_> = std::fs::read_dir(dir).unwrap().flatten().map(|e| e.path()).filter(|p| p.to_string_lossy().contains("(your edit ")).collect();
+        all.sort();
+        all
+    }
+
+    async fn message(db: &SqlitePool, id: &str) -> String {
+        sqlx::query_scalar("SELECT content FROM messages WHERE id = ?1").bind(id).fetch_one(db).await.unwrap()
+    }
+
+    /// A chat's file changed while the app was closed was written over by the chat's next message.
+    #[tokio::test]
+    async fn an_edit_the_chat_has_not_taken_in_is_kept_beside_its_file() {
+        let (db, d, p) = tea(&[("user", r#"[{"type":"text","text":"Green or blakc?"}]"#)]).await;
+        save(&db, d.path()).await;
+        assert!(kept(d.path()).is_empty(), "nobody changed it");
+
+        edit(&p, "blakc", "black");
+        let edited = std::fs::read_to_string(&p).unwrap();
+        last_written().lock().unwrap().remove(&p); // a new start remembers nothing
+        save(&db, d.path()).await;
+        save(&db, d.path()).await;
+        let copies = kept(d.path());
+        assert_eq!(copies.len(), 1, "{copies:?}");
+        assert_eq!(std::fs::read_to_string(&copies[0]).unwrap(), edited);
+        assert!(std::fs::read_to_string(&p).unwrap().contains("blakc"), "the chat's file is the app's again");
+        assert_eq!(sync_file(&db, &copies[0]).await, None, "a kept copy isn't read back");
+
+        std::fs::write(&p, &edited).unwrap(); // a sync tool puts the same version back
+        save(&db, d.path()).await;
+        assert_eq!(kept(d.path()), copies, "the same words are kept once");
+
+        // Under a name the chat no longer has, and in another encoding.
+        edit(&p, "blakc", "caf\u{e9}");
+        let latin: Vec<u8> = std::fs::read_to_string(&p).unwrap().chars().map(|c| c as u32 as u8).collect();
+        std::fs::write(d.path().join("old-name--c1.md"), latin).unwrap();
+        save(&db, d.path()).await;
+        assert_eq!(kept(d.path()).len(), 3);
+        assert!(!d.path().join("old-name--c1.md").exists());
+
+        assert!(remove_chat_files(d.path(), "c1").is_empty());
+        assert_eq!(std::fs::read_dir(d.path()).unwrap().count(), 0, "deleting or locking the chat takes them too");
+    }
+
+    /// The live watcher takes in words and a title; anything else in the file is only there.
+    #[tokio::test]
+    async fn a_live_edit_is_kept_only_when_it_was_not_taken_in() {
+        let (db, d, p) = tea(&[("user", r#"[{"type":"text","text":"Green or blakc?"}]"#)]).await;
+        edit(&p, "blakc", "black");
+        edit(&p, "title: Tea", "title: Hot tea");
+        assert_eq!(sync_file(&db, &p).await.as_deref(), Some("c1"));
+        save(&db, d.path()).await;
+        assert!(kept(d.path()).is_empty(), "the chat says it: {:?}", kept(d.path()));
+
+        edit(&p, "title: Hot tea", "title: Tea");
+        let more = std::fs::read_to_string(&p).unwrap() + "\n## User · 2026-12-23 10:00:00\n\nAnd with milk?\n";
+        std::fs::write(&p, more).unwrap();
+        assert_eq!(sync_file(&db, &p).await.as_deref(), Some("c1"), "the title");
+        save(&db, d.path()).await;
+        let copies = kept(d.path());
+        assert_eq!(copies.len(), 1);
+        assert!(std::fs::read_to_string(&copies[0]).unwrap().contains("And with milk?"));
+    }
+
+    /// A message with Windows line ends in it made its file look edited for ever.
+    #[tokio::test]
+    async fn line_ends_are_no_edit() {
+        let (db, d, p) = tea(&[("user", r#"[{"type":"text","text":"one\r\ntwo"}]"#), ("assistant", r#"[{"type":"text","text":"thre"}]"#)]).await;
+        assert!(!edited_since(&std::fs::read_to_string(&p).unwrap()));
+        let windows = std::fs::read_to_string(&p).unwrap().replace('\r', "").replace('\n', "\r\n");
+        std::fs::write(&p, windows).unwrap();
+        last_written().lock().unwrap().remove(&p);
+        save(&db, d.path()).await;
+        assert!(kept(d.path()).is_empty());
+
+        edit(&p, "thre", "three");
+        assert_eq!(sync_file(&db, &p).await.as_deref(), Some("c1"));
+        assert_eq!(message(&db, "m0").await, r#"[{"type":"text","text":"one\r\ntwo"}]"#, "only the message that was edited");
+        assert!(message(&db, "m1").await.contains("three"));
+    }
+
+    /// "_1 image attached_" is the app's note, not words; its message still counts as a turn.
+    #[tokio::test]
+    async fn an_image_on_its_own_stays_without_words() {
+        let image = r#"[{"type":"image_url","image_url":{"url":"data:image/png;base64,AA=="}}]"#;
+        let noted = r#"[{"type":"text","text":"_2 images attached_"}]"#;
+        let (db, _d, p) = tea(&[("user", image), ("assistant", r#"[{"type":"text","text":"A catt."}]"#), ("user", noted)]).await;
+        edit(&p, "catt", "cat");
+        assert_eq!(sync_file(&db, &p).await.as_deref(), Some("c1"));
+        assert_eq!(message(&db, "m0").await, image);
+        assert!(message(&db, "m1").await.contains("A cat."));
+        assert_eq!(message(&db, "m2").await, noted);
+        assert_eq!(parse_markdown("## User · 2026-12-23 10:00:00\n\nLast words\n_he is attached_\n").messages[0].1, "Last words\n_he is attached_");
+    }
+
+    /// The user's copy of a file, and a sync tool's, name the chat too.
+    #[tokio::test]
+    async fn only_the_chats_own_file_is_read_and_never_into_a_locked_chat() {
+        let (db, d, p) = tea(&[("user", r#"[{"type":"text","text":"mine"}]"#)]).await;
+        edit(&p, "mine", "theirs");
+        for name in ["tea--c1 (conflicted copy).md", "my notes.md"] {
+            let copy = d.path().join(name);
+            std::fs::copy(&p, &copy).unwrap();
+            assert_eq!(sync_file(&db, &copy).await, None, "{name}");
+        }
+        sqlx::query("UPDATE chats SET lock_kind = 'pin' WHERE id = 'c1'").execute(&db).await.unwrap();
+        assert_eq!(sync_file(&db, &p).await, None);
+        assert!(message(&db, "m0").await.contains("mine"));
+        sqlx::query("UPDATE chats SET lock_kind = NULL WHERE id = 'c1'").execute(&db).await.unwrap();
+        assert_eq!(sync_file(&db, &p).await.as_deref(), Some("c1"));
     }
 
     #[test]

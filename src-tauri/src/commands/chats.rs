@@ -124,7 +124,9 @@ pub async fn rename_chat(
     if title.is_empty() {
         return Err(AppError::Invalid("a chat's title can't be blank".into()));
     }
-    if !set_title(&state.db, &id, title, if_untitled.unwrap_or(false)).await? {
+    if set_title(&state.db, &id, title, if_untitled.unwrap_or(false)).await? {
+        crate::commands::mirror::mirror_chat_best_effort(&state.db, &id).await; // its file has the title, inside and in its name
+    } else {
         crate::commands::messages::require_chat(&state.db, &id).await?;
     }
     Ok(())
