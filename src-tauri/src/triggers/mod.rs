@@ -1058,7 +1058,7 @@ fn step_on(app: &AppHandle, run_id: &str, at: usize, going: Going) {
     tauri::async_runtime::spawn(async move {
         let db = app.state::<AppState>().db.clone();
         let result = futures_util::FutureExt::catch_unwind(std::panic::AssertUnwindSafe(one_step(&app, &run_id, at))).await;
-        let capped = match result.unwrap_or_else(|_| Err(AppError::Other("the run stopped unexpectedly (a bug in MultiZone). Run it again".into()))) {
+        let capped = match result.unwrap_or_else(|_| Err(AppError::Other("the run stopped unexpectedly (a bug in MultiZone)".into()))) {
             Ok(capped) => capped,
             Err(e) => {
                 let _ = sqlx::query("UPDATE trigger_runs SET error = ?1, steps_log = json_set(steps_log, ?2 || '.status', 'failed', ?2 || '.error', ?1) WHERE id = ?3 AND json_extract(steps_log, ?2 || '.status') IS NOT 'stopped'")

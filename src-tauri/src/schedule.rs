@@ -400,7 +400,7 @@ pub async fn fire(app: &AppHandle, run: ScheduledRun) {
     let _ = in_flight().lock().map(|mut f| f.insert(run.id.clone()));
     let result = futures_util::FutureExt::catch_unwind(std::panic::AssertUnwindSafe(fire_inner(app, &run)))
         .await
-        .unwrap_or_else(|_| Err(AppError::Other("the run stopped unexpectedly (a bug in MultiZone). Run it again".into())));
+        .unwrap_or_else(|_| Err(AppError::Other("the run stopped unexpectedly (a bug in MultiZone)".into())));
     let _ = in_flight().lock().map(|mut f| f.remove(&run.id));
     let (chat_id, error) = match result {
         Ok((chat_id, failed)) => (Some(chat_id).filter(|c| !c.is_empty()), failed),
