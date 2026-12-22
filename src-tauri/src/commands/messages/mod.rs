@@ -889,8 +889,16 @@ fn live_approvals(map: &mut HashMap<String, PendingApproval>, now: i64) -> Vec<P
 }
 
 /// Replace a message's text content in place and flag it as user-edited.
-/// Used by "edit AI response": the new text becomes the message's sole text
-/// part, `edited` is set so the UI can show the marker, and the chat's
+/// Used by "edit AI response": the new text becomes the message's one text
+/// part (its other parts stay), `edited` is set so the UI can show the marker, and the chat's
+/// Put `text` in place of a message's own words. Its pictures, sound and files stay.
+async fn set_text(db: &SqlitePool, message_id: &str, text: String) -> AppResult<()> {
+    let was: String = sqlx::query_scalar("SELECT content FROM messages WHERE id = ?1").bind(message_id).fetch_one(db).await?;
+    let content = crate::commands::mirror::with_text(&was, &text)?;
+    sqlx::query("UPDATE messages SET content = ?1, edited = 1 WHERE id = ?2").bind(&content).bind(message_id).execute(db).await?;
+    Ok(())
+}
+
 /// `updated_at` bumps. Returns the updated message. History/order is untouched,
 /// so a later branch from this message copies the edited content verbatim.
 #[tauri::command]
@@ -912,13 +920,8 @@ pub async fn update_message(
         crate::events::record(&state.db, &chat_id, None, None, "message_edited", "A message was edited", None).await;
     }
 
-    let content_json = serde_json::to_string(&vec![ContentPart::Text { text }])?;
     let now = now_ts();
-    sqlx::query("UPDATE messages SET content = ?1, edited = 1 WHERE id = ?2")
-        .bind(&content_json)
-        .bind(&message_id)
-        .execute(&state.db)
-        .await?;
+    set_text(&state.db, &message_id, text).await?;
     sqlx::query("UPDATE chats SET updated_at = ?1 WHERE id = ?2")
         .bind(now)
         .bind(&chat_id)
@@ -5852,6 +5855,18 @@ mod tests {
         assert_eq!(shown("", None, Some(&schema)), serde_json::json!({}));
         assert_eq!(shown(r#"{"command":"ls"}"#, None, Some(&schema)), serde_json::json!({ "command": "ls" }));
     }
+    /// Edit answer put one text part in place of everything the message held.
+    #[tokio::test]
+    async fn a_text_edit_keeps_the_pictures_and_files() {
+        let db = sqlx::SqlitePool::connect("sqlite::memory:").await.unwrap();
+        crate::db::MIGRATOR.run(&db).await.unwrap();
+        sqlx::query("INSERT INTO chats (id, title, created_at, updated_at) VALUES ('c', 't', 0, 0)").execute(&db).await.unwrap();
+        sqlx::query(r#"INSERT INTO messages (id, chat_id, role, content, created_at) VALUES ('m', 'c', 'assistant', '[{"type":"text","text":"a cta"},{"type":"image_url","image_url":{"url":"data:x"}}]', 1)"#).execute(&db).await.unwrap();
+        super::set_text(&db, "m", "a cat".into()).await.unwrap();
+        let (content, edited): (String, bool) = sqlx::query_as("SELECT content, edited FROM messages WHERE id = 'm'").fetch_one(&db).await.unwrap();
+        assert!(content.contains("a cat") && !content.contains("a cta") && content.contains("data:x") && edited, "{content}");
+    }
+
 
     /// What only the turn may say is written over whatever the zone's own config says.
     #[tokio::test]
