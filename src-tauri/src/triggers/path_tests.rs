@@ -336,6 +336,8 @@ async fn a_chat_run_once_hands_to_asks_until_you_write_to_it() {
     assert!(!yours.clone().from_caller().not_yours);
     restart::begin_turn(&db, "mine", &yours, true).await.unwrap();
     assert!(!asks("mine").await && asks("made").await, "its helper is still on Run once's work");
+    restart::ask_always(&db, "before").await.unwrap();
+    assert_eq!([restart::asks_how(&db, "mine").await, restart::asks_how(&db, "made").await, restart::asks_how(&db, "before").await], [None, Some("now"), Some("always")], "as its chat says");
     restart::begin_turn(&db, "made", &lead, true).await.unwrap();
     assert!(!asks("made").await, "and now on yours");
 }

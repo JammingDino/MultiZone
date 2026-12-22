@@ -3401,6 +3401,8 @@ export interface TurnState {
   limitResume: LimitResume | null;
   /** The provider an unattended run is waiting on for a free slot, when this is asked mid-wait. */
   queuedFor?: string | null;
+  /** It asks before anything with an effect, whatever its zone allows (Run once): for good, or until your next message. */
+  asksFirst?: "always" | "now" | null;
 }
 
 /** A chat waiting out a usage limit: the continue message goes at `resetsAt` + 1 min. */

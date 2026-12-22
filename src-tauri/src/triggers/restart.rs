@@ -329,16 +329,25 @@ pub async fn begin_turn(db: &SqlitePool, chat_id: &str, ov: &TurnOverride, shown
 /// and those under them, and for a chat it handed an answer to while that is worked on. Kept in the database, not told from
 /// how the run stands: a run that failed, was deleted or is tried again leaves turns behind that go on.
 pub async fn asks_first(db: &SqlitePool, chat_id: &str) -> bool {
-    sqlx::query_scalar::<_, i64>(
+    marked(db, chat_id).await.map_or(true, |(known, lasts)| !known || lasts.is_some()) // not known, or a chat that is gone: ask
+}
+
+/// The same for the chat's own line about it: "always", or "now" (until your next message).
+pub async fn asks_how(db: &SqlitePool, chat_id: &str) -> Option<&'static str> {
+    marked(db, chat_id).await.ok()?.1.map(|lasts| if lasts { "always" } else { "now" })
+}
+
+/// (is there such a chat, does it ask first and does that last)
+async fn marked(db: &SqlitePool, chat_id: &str) -> sqlx::Result<(bool, Option<bool>)> {
+    sqlx::query_as(
         "WITH RECURSIVE up(id, parent) AS (
             SELECT id, parent_chat_id FROM chats WHERE id = ?1
             UNION SELECT c.id, c.parent_chat_id FROM chats c JOIN up ON c.id = up.parent
-         ) SELECT NOT EXISTS(SELECT 1 FROM up) OR EXISTS(SELECT 1 FROM asks_first a JOIN up ON up.id = a.chat_id WHERE a.lasts OR up.id = ?1)",
+         ) SELECT EXISTS(SELECT 1 FROM up), (SELECT MAX(a.lasts) FROM asks_first a JOIN up ON up.id = a.chat_id WHERE a.lasts OR up.id = ?1)",
     )
     .bind(chat_id)
     .fetch_one(db)
     .await
-    .map_or(true, |n| n > 0) // not known, or a chat that is gone: ask
 }
 
 /// Is this chat a step of a run that carries on (or waits to)? The run takes care of it: the window's list of
