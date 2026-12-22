@@ -184,6 +184,13 @@ async fn revoke(State(f): State<Fake>) -> StatusCode {
     StatusCode::OK
 }
 
+/// One page of a list, as Google gives it.
+fn page(name: &str, all: Vec<Value>, from: Option<usize>, most: Option<usize>) -> Json<Value> {
+    let (from, most) = (from.unwrap_or(0), most.unwrap_or(100));
+    let next = (from + most < all.len()).then(|| (from + most).to_string());
+    Json(json!({ name: all.into_iter().skip(from).take(most).collect::<Vec<_>>(), "nextPageToken": next }))
+}
+
 async fn messages(State(f): State<Fake>, h: HeaderMap, Query(q): Query<Vec<(String, String)>>) -> Response {
     if !authorized(&h) {
         return StatusCode::UNAUTHORIZED.into_response();
@@ -192,7 +199,8 @@ async fn messages(State(f): State<Fake>, h: HeaderMap, Query(q): Query<Vec<(Stri
     let words: Vec<&str> = query.split_whitespace().filter(|w| !w.starts_with("newer_than:") && !w.starts_with("after:") && !w.starts_with("label:")).map(|w| w.trim_start_matches("from:")).collect();
     let mail = f.lock().unwrap().mail.clone();
     let hits: Vec<Value> = mail.iter().rev().filter(|(_, raw)| words.iter().all(|w| raw.to_lowercase().contains(w))).map(|(uid, _)| json!({ "id": format!("m{uid}"), "threadId": format!("t{uid}") })).collect();
-    Json(json!({ "messages": hits })).into_response()
+    let get = |k: &str| q.iter().find(|(n, _)| n == k).and_then(|(_, v)| v.parse::<usize>().ok());
+    page("messages", hits, get("pageToken"), get("maxResults")).into_response()
 }
 
 async fn message(State(f): State<Fake>, h: HeaderMap, Path(id): Path<String>, Query(q): Query<Vec<(String, String)>>) -> Response {
@@ -206,7 +214,9 @@ async fn message(State(f): State<Fake>, h: HeaderMap, Path(id): Path<String>, Qu
         return Json(json!({ "id": id, "threadId": format!("t{uid}"), "labelIds": ["INBOX"], "raw": base64::engine::general_purpose::URL_SAFE_NO_PAD.encode(raw.as_bytes()) })).into_response();
     }
     let headers: Vec<Value> = ["From", "Subject", "Date"].iter().map(|n| json!({ "name": n, "value": parsed[n.to_lowercase()] })).collect();
-    Json(json!({ "id": id, "threadId": format!("t{uid}"), "snippet": parsed["body"].as_str().unwrap_or("").chars().take(80).collect::<String>(), "payload": { "headers": headers } })).into_response()
+    // When Gmail got it: now, unless the mail says so.
+    let got = raw.lines().find_map(|l| l.strip_prefix("X-Got: ")).map_or_else(|| crate::commands::now_ts().to_string(), str::to_string);
+    Json(json!({ "id": id, "threadId": format!("t{uid}"), "internalDate": got, "snippet": parsed["body"].as_str().unwrap_or("").chars().take(80).collect::<String>(), "payload": { "headers": headers } })).into_response()
 }
 
 async fn events(State(f): State<Fake>, h: HeaderMap, Query(q): Query<HashMap<String, String>>) -> Response {
@@ -221,7 +231,14 @@ async fn events(State(f): State<Fake>, h: HeaderMap, Query(q): Query<HashMap<Str
             && t("timeMax").map_or(true, |m| start.is_some_and(|s| s <= m))
             && t("updatedMin").map_or(true, |m| created.is_some_and(|c| c >= m))
     }).cloned().collect();
-    Json(json!({ "items": items })).into_response()
+    // Asked for single events, a repeating one comes back once for each time it happens.
+    let single = q.get("singleEvents").is_some_and(|s| s == "true");
+    let items = items.into_iter().flat_map(|e| {
+        let times = if single && !e["recurrence"].is_null() { 20 } else { 1 };
+        (0..times).map(move |i| { let mut e = e.clone(); if times > 1 { e["id"] = json!(format!("{}_{i}", e["id"].as_str().unwrap_or(""))); } e })
+    }).collect();
+    let get = |k: &str| q.get(k).and_then(|v| v.parse().ok());
+    page("items", items, get("pageToken"), get("maxResults")).into_response()
 }
 
 async fn create_draft(State(f): State<Fake>, h: HeaderMap, Json(b): Json<Value>) -> Response {

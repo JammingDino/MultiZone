@@ -1,38 +1,36 @@
 import { useEffect, useRef, useState } from "react";
 import { AlertCircle, AlertTriangle, ChevronDown, ChevronRight, Hourglass, PauseCircle, Play, RotateCw, Settings as SettingsIcon, X } from "lucide-react";
 import { openConnections } from "@/lib/connections";
-import { useApp } from "@/store/app";
+import { HELD_TOO_LONG_MS, useApp } from "@/store/app";
 import { CHROME_QUIET, PRIMARY_ACTION } from "@/lib/chrome";
-import { friendlyError } from "@/lib/errors";
+import { failedAnswer, friendlyError } from "@/lib/errors";
 import { reportError } from "@/lib/reportError";
 import { laneZone } from "@/lib/grouping";
 import type { InterruptedRun } from "@/lib/types";
 import { classifyUnreachable, unreachableText } from "@/lib/unreachable";
 import { activeConnection } from "@/lib/remote/connections";
 import { isPhoneApp, wakeComputer } from "@/lib/remote/phone";
-import { onConnectionChange } from "@/lib/remote/transport";
+import { useZoneById } from "@/lib/zoneById";
+import { useShare } from "./ShareChat";
 
-const CARD_BUTTON = "mz-tap flex items-center gap-1.5 rounded-lg border border-[var(--color-border)] bg-[var(--color-panel)] px-3 py-1.5 coarse:min-h-11 coarse:px-3.5 text-[13px] hover:border-[var(--color-accent)] hover:text-[var(--color-accent)] disabled:opacity-50";
+const CARD_BUTTON = "mz-tap flex items-center gap-1.5 rounded-lg border border-[var(--color-border)] bg-[var(--color-panel)] px-3 py-1.5 coarse:min-h-11 coarse:px-3.5 text-[0.8125rem] hover:border-[var(--color-accent)] hover:text-[var(--color-accent)] disabled:opacity-50";
 
-const CARD_PRIMARY = "mz-tap flex items-center gap-1.5 rounded-lg px-3.5 py-1.5 coarse:min-h-11 coarse:px-4 text-[13px] font-medium " + PRIMARY_ACTION;
+const CARD_PRIMARY = "mz-tap flex items-center gap-1.5 rounded-lg px-3.5 py-1.5 coarse:min-h-11 coarse:px-4 text-[0.8125rem] font-medium " + PRIMARY_ACTION;
 
 /** Icon in a soft tile, as the update prompt does. */
 function Tile({ tone, children }: { tone: "danger" | "amber"; children: React.ReactNode }) {
-  return <span className={`flex h-9 w-9 shrink-0 items-center justify-center rounded-xl ${tone === "danger" ? "bg-[var(--color-danger)]/15 text-[var(--color-danger)]" : "bg-amber-400/15 text-amber-400"}`}>{children}</span>;
+  return <span className={`flex h-9 w-9 shrink-0 items-center justify-center rounded-xl ${tone === "danger" ? "bg-[var(--color-danger)]/15 text-[var(--color-danger-ink)]" : "bg-amber-400/15 text-amber-400"}`}>{children}</span>;
 }
 
 /** Run `fn` when the network comes back or the app returns to the front. */
-function useWhenBackOnline(fn: () => void, computerToo = false) {
+function useWhenBackOnline(fn: () => void) {
   const ref = useRef(fn);
   ref.current = fn;
   useEffect(() => {
     const go = () => { if (document.visibilityState !== "hidden" && navigator.onLine !== false) ref.current(); };
     window.addEventListener("online", go);
     document.addEventListener("visibilitychange", go);
-    // The paired computer's link coming back (not its current state at mount).
-    let prev: string | null = null;
-    const off = computerToo ? onConnectionChange((s) => { if (s === "live" && prev && prev !== "live") ref.current(); prev = s; }) : () => {};
-    return () => { window.removeEventListener("online", go); document.removeEventListener("visibilitychange", go); off(); };
+    return () => { window.removeEventListener("online", go); document.removeEventListener("visibilitychange", go); };
   }, []);
 }
 
@@ -59,8 +57,8 @@ function ModelDownCard({ chatId, message, onDismiss }: { chatId: string; message
       <div className="flex items-start gap-3">
         <Tile tone="danger"><AlertCircle size={18} /></Tile>
         <div className="min-w-0 flex-1">
-          <div className="text-[15px] font-semibold leading-snug text-[var(--color-text)]">{headline}</div>
-          <div className="mt-0.5 text-[13px] leading-snug text-[var(--color-text-muted)]">{hint}</div>
+          <div className="text-[0.9375rem] font-semibold leading-snug text-[var(--color-text)]">{headline}</div>
+          <div className="mt-0.5 text-[0.8125rem] leading-snug text-[var(--color-text-muted)]">{hint}</div>
           <div className="mt-3">
             <button disabled={busy} onClick={retry} className={CARD_PRIMARY}><RotateCw size={12} />{busy ? (u.cutOff ? "Continuing…" : "Retrying…") : u.cutOff ? "Continue" : "Retry"}</button>
           </div>
@@ -71,29 +69,31 @@ function ModelDownCard({ chatId, message, onDismiss }: { chatId: string; message
   );
 }
 
-/** A message the phone could not hand to its computer, waiting for the connection. */
+/** A message the phone could not hand to its computer, waiting for the connection (the store sends it, `heldSender`). */
 function UnsentCard({ chatId }: { chatId: string }) {
   const unsent = useApp((s) => s.unsentByChat[chatId]);
   const flush = useApp((s) => s.flushUnsent);
   const drop = useApp((s) => s.dropUnsent);
   const setDraft = useApp((s) => s.setComposerDraft);
   const [woke, setWoke] = useState<"idle" | "sent" | "failed">("idle");
-  const [failed, setFailed] = useState(false);
-  const send = () => { setFailed(false); flush(chatId).catch(() => setFailed(true)); };
-  useWhenBackOnline(send, true);
+  const { sending, why } = useApp((s) => s.unsentNow[chatId]) ?? { sending: false, why: "" };
+  const send = () => void flush(chatId).catch(() => {}); // `why` says it
   if (!unsent) return null;
+  const text = unsent.map((m) => m.text).filter((t) => t !== "(attachment)").join("\n");
+  const old = Date.now() - unsent[0].at > HELD_TOO_LONG_MS;
   const mac = isPhoneApp() ? activeConnection()?.mac : undefined;
-  const { headline, hint } = unreachableText({ kind: "computer", host: null, tailscale: false });
+  const { hint } = unreachableText({ kind: "computer", host: null, tailscale: false });
   return (
     <div className="rounded-xl border border-amber-400/40 bg-amber-400/5 p-3.5" data-testid="unsent-message">
       <div className="flex items-start gap-3">
         <Tile tone="amber"><Hourglass size={18} /></Tile>
         <div className="min-w-0 flex-1">
-          <div className="text-[15px] font-semibold leading-snug text-[var(--color-text)]">Will send when connected</div>
-          <div className="mt-2 line-clamp-3 whitespace-pre-wrap break-words rounded-lg border border-[var(--color-border)] bg-[var(--color-bg)] px-3 py-2 text-[13px] leading-snug">{unsent.text}</div>
-          <div className="mt-2 text-[13px] leading-snug text-[var(--color-text-muted)]">{failed ? `${headline}. ${hint}` : hint}</div>
+          <div className="text-[0.9375rem] font-semibold leading-snug text-[var(--color-text)]">{sending ? "Sending…" : old ? "Not sent" : "Will send when connected"}</div>
+          <div className="mt-2 line-clamp-3 whitespace-pre-wrap break-words rounded-lg border border-[var(--color-border)] bg-[var(--color-bg)] px-3 py-2 text-[0.8125rem] leading-snug">{text || "(attachment)"}</div>
+          {!sending && <div className="mt-2 text-[0.8125rem] leading-snug text-[var(--color-text-muted)]">{why || (old ? `Written ${new Date(unsent[0].at).toLocaleString([], { dateStyle: "medium", timeStyle: "short" })}. It waits for you to send it.` : hint)}</div>}
+          {unsent.some((m) => m.filesGone) && <div className="mt-1 text-[0.8125rem] leading-snug text-[var(--color-text-muted)]">It is sent with its files. They couldn't be kept for editing, so Edit instead brings back only the words: attach them again.</div>}
           <div className="mt-3 flex flex-wrap gap-2">
-            <button onClick={send} className={CARD_PRIMARY}><RotateCw size={12} />Send now</button>
+            <button onClick={send} disabled={sending} className={CARD_PRIMARY}><RotateCw size={12} className={sending ? "animate-spin" : ""} />{sending ? "Sending…" : "Send now"}</button>
             {mac && (
               <button
                 onClick={() => wakeComputer(mac).then(() => setWoke("sent"), () => setWoke("failed"))}
@@ -104,7 +104,8 @@ function UnsentCard({ chatId }: { chatId: string }) {
               </button>
             )}
             <button
-              onClick={() => { drop(chatId); if (unsent.text !== "(attachment)") setDraft(unsent.text, "replace", chatId); }}
+              onClick={() => { drop(chatId); setDraft(text, "append", chatId, unsent.flatMap((m) => m.attachments ?? [])); }}
+              disabled={sending}
               className={CARD_BUTTON}
             >
               <X size={12} />Edit instead
@@ -139,7 +140,7 @@ const TURN_FAILED = {
  */
 export function TurnErrorNotice({ chatId }: { chatId: string }) {
   const errors = useApp((s) => s.errorsByChat[chatId]);
-  const zones = useApp((s) => s.zones);
+  const zoneOf = useZoneById();
   const dismiss = useApp((s) => s.dismissChatErrors);
   const interrupted = useApp((s) => s.interruptedByChat[chatId]);
   const limit = useApp((s) => s.limitResumeByChat[chatId]);
@@ -170,7 +171,7 @@ export function TurnErrorNotice({ chatId }: { chatId: string }) {
           <RunawayCard
             key={i}
             message={e.message}
-            zoneName={e.zoneId ? zones.find((z) => z.id === laneZone(e.zoneId!))?.name ?? "A zone" : null}
+            zoneName={e.zoneId ? zoneOf(laneZone(e.zoneId!))?.name ?? "A zone" : null}
             onDismiss={() => dismiss(chatId)}
           />
         ) : (
@@ -178,7 +179,8 @@ export function TurnErrorNotice({ chatId }: { chatId: string }) {
             key={i}
             chatId={chatId}
             message={e.message}
-            zoneName={e.zoneId ? zones.find((z) => z.id === laneZone(e.zoneId!))?.name ?? "A zone" : null}
+            lane={e.zoneId}
+            zoneName={e.zoneId ? zoneOf(laneZone(e.zoneId!))?.name ?? "A zone" : null}
             onDismiss={() => dismiss(chatId)}
             onOpenSettings={() => openConnections()}
           />
@@ -188,6 +190,18 @@ export function TurnErrorNotice({ chatId }: { chatId: string }) {
       {limit && <LimitResumeCard chatId={chatId} at={limit.resetsAt + 60_000} attempts={limit.attempts} />}
     </div>
   );
+}
+
+/** Why this chat asks though its zone allows it: an automation you ran once set it going (docs/TRIGGERS.md, Run once). */
+export function AsksFirstLine({ chatId }: { chatId: string }) {
+  const asks = useApp((s) => s.asksFirstByChat[chatId]);
+  return asks ? (
+    <p className="text-xs text-[var(--color-text-muted)]">
+      {asks === "always"
+        ? "This chat always asks before it sends, writes or runs anything, whatever its zone allows: an automation you ran once made it."
+        : "Until your next message, this chat asks before it sends, writes or runs anything: it works on what an automation you ran once gave it."}
+    </p>
+  ) : null;
 }
 
 /** "9:01 pm" today, "Thu 9:01 pm" any other day. */
@@ -215,8 +229,8 @@ function LimitResumeCard({ chatId, at, attempts }: { chatId: string; at: number;
       <div className="flex items-start gap-3">
         <Tile tone="amber"><Hourglass size={18} /></Tile>
         <div className="min-w-0 flex-1">
-          <div className="text-[15px] font-semibold leading-snug text-[var(--color-text)]">Usage limit reached — continues at {whenLocal(at)}</div>
-          <div className="mt-0.5 text-[13px] leading-snug text-[var(--color-text-muted)]">
+          <div className="text-[0.9375rem] font-semibold leading-snug text-[var(--color-text)]">Usage limit reached — continues at {whenLocal(at)}</div>
+          <div className="mt-0.5 text-[0.8125rem] leading-snug text-[var(--color-text-muted)]">
             At the reset a continue message is sent so the model carries on
             {attempts > 0 ? ` (still limited after ${attempts} ${attempts === 1 ? "try" : "tries"}; ${3 - attempts} left)` : ""}.
           </div>
@@ -250,12 +264,12 @@ function InterruptedCard({ chatId, reason, error }: { chatId: string; reason: In
       <div className="flex items-start gap-3">
         <Tile tone="amber"><PauseCircle size={18} /></Tile>
         <div className="min-w-0 flex-1">
-          <div className="text-[15px] font-semibold leading-snug text-[var(--color-text)]">
+          <div className="text-[0.9375rem] font-semibold leading-snug text-[var(--color-text)]">
             {reason === "stopped"
               ? "You stopped this run"
               : reason === "outage" ? "The run stopped when the provider went away" : reason === "paused" ? "Android paused this run" : "This run was interrupted when MultiZone closed"}
           </div>
-          <div className="mt-0.5 text-[13px] leading-snug text-[var(--color-text-muted)]">
+          <div className="mt-0.5 text-[0.8125rem] leading-snug text-[var(--color-text-muted)]">
             {reason === "stopped"
               ? "Continue picks up from above, including a stopped command's output."
               : `Every step that finished is above. Resume carries on from the last one${reason === "outage" && error ? ` (${friendlyError(error, TURN_FAILED).headline.toLowerCase()})` : ""}.`}
@@ -303,10 +317,10 @@ function RunawayCard({
       <div className="flex items-start gap-3">
         <Tile tone="amber"><AlertTriangle size={18} /></Tile>
         <div className="min-w-0 flex-1">
-          <div className="text-[15px] font-semibold leading-snug text-[var(--color-text)]">
+          <div className="text-[0.9375rem] font-semibold leading-snug text-[var(--color-text)]">
             {zoneName ? `${zoneName} was going in circles` : "This run was going in circles"}
           </div>
-          <div className="mt-0.5 text-[13px] leading-snug text-[var(--color-text-muted)]">{message}.</div>
+          <div className="mt-0.5 text-[0.8125rem] leading-snug text-[var(--color-text-muted)]">{message}.</div>
           <div className="mt-1 text-xs text-[var(--color-text-muted)]">
             Tools were withdrawn for the rest of the turn.
           </div>
@@ -324,29 +338,33 @@ function RunawayCard({
 }
 
 function ErrorCard({
-  chatId, message, zoneName, onDismiss, onOpenSettings,
+  chatId, message, lane, zoneName, onDismiss, onOpenSettings,
 }: {
   chatId: string;
   message: string;
+  /** The side answer it is about; none for the chat's own. */
+  lane?: string;
   zoneName: string | null;
   onDismiss: () => void;
   onOpenSettings: () => void;
 }) {
   const [showRaw, setShowRaw] = useState(false);
   const resume = useApp((s) => s.resumeRun);
+  const retryAnswer = useApp((s) => s.retryAnswer);
+  const [share] = useShare(chatId);
   const [busy, setBusy] = useState(false);
-  const retry = () => { setBusy(true); onDismiss(); void resume(chatId).finally(() => setBusy(false)); };
-  const { headline, hint, action } = friendlyError(message, TURN_FAILED);
+  const retry = () => { setBusy(true); void (lane ? retryAnswer(chatId, lane) : resume(chatId)).finally(() => setBusy(false)); };
+  const { headline, hint, action } = failedAnswer(message, TURN_FAILED, lane, share?.active);
 
   return (
     <div className="rounded-xl border border-[var(--color-danger)]/40 bg-[var(--color-danger)]/5 p-3.5">
       <div className="flex items-start gap-3">
         <Tile tone="danger"><AlertCircle size={18} /></Tile>
         <div className="min-w-0 flex-1">
-          <div className="text-[15px] font-semibold leading-snug text-[var(--color-text)]">
+          <div className="text-[0.9375rem] font-semibold leading-snug text-[var(--color-text)]">
             {zoneName ? `${zoneName}: ${headline.charAt(0).toLowerCase()}${headline.slice(1)}` : headline}
           </div>
-          <div className="mt-0.5 text-[13px] leading-snug text-[var(--color-text-muted)]">{hint}</div>
+          <div className="mt-0.5 text-[0.8125rem] leading-snug text-[var(--color-text-muted)]">{hint}</div>
 
           <div className="mt-3 flex flex-wrap items-center gap-3">
             {action === "settings" && (

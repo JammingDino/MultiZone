@@ -1,4 +1,4 @@
-import { useEffect, useState } from "react";
+import { useEffect, useState, type ReactNode } from "react";
 import { ChevronDown, Search } from "lucide-react";
 import type { ApprovalCategory, ApprovalPolicy } from "@/lib/types";
 import { rovingKeyDown, rovingTab } from "@/lib/keyboard";
@@ -49,7 +49,7 @@ export function PickList({
           <button onClick={() => onAll(false)} className="text-[var(--color-accent)] hover:underline">None</button>
         </div>
       </div>
-      <div className="flex max-h-[120px] flex-col gap-0.5 overflow-y-auto">
+      <div className="flex max-h-[7.5rem] flex-col gap-0.5 overflow-y-auto">
         {rows.map((r) => (
           <label key={r.id} className="flex cursor-pointer items-center gap-2 text-xs">
             <input type="checkbox" checked={isOn(r.id)} onChange={() => onToggle(r.id)} />
@@ -130,8 +130,8 @@ export function OptionCards<T extends string | number>({
 }: {
   value: T;
   onChange: (value: T) => void;
-  /** `[value, label]` or `[value, label, description]`. */
-  options: readonly (readonly [T, string] | readonly [T, string, string])[];
+  /** `[value, label]`, `[value, label, description]`, or with a small picture of it as well: then cards in a grid. */
+  options: readonly (readonly [T, string] | readonly [T, string, string] | readonly [T, string, string, ReactNode])[];
   /** Kept for callers; the shape now follows whether options are described. */
   layout?: "row" | "column";
   align?: "left" | "center";
@@ -153,6 +153,28 @@ export function OptionCards<T extends string | number>({
             className={`px-3 py-1.5 ${value === val ? SEG_ON : SEG_OFF}`}
           >
             {label}
+          </button>
+        ))}
+      </div>
+    );
+  }
+  if (options.every((o) => o.length === 4)) {
+    return (
+      <div role="radiogroup" onKeyDown={radioKeys} className="grid grid-cols-4 narrow:grid-cols-2 gap-3">
+        {options.map(([val, label, description, picture], i) => (
+          <button
+            key={val}
+            role="radio"
+            aria-checked={value === val}
+            tabIndex={rovingTab(value === val, i, anyChosen)}
+            onClick={() => onChange(val)}
+            className={`flex min-w-0 flex-col gap-1.5 rounded-lg p-1.5 text-left transition-shadow ${
+              value === val ? "ring-2 ring-[var(--color-accent)]" : "ring-1 ring-[var(--color-border)] hover:ring-[var(--color-text-muted)]"
+            }`}
+          >
+            {picture}
+            <span className="px-0.5 text-sm">{label}</span>
+            <span className="px-0.5 text-xs text-[var(--color-text-muted)]">{description}</span>
           </button>
         ))}
       </div>
@@ -198,7 +220,7 @@ const APPROVAL_CATEGORIES: [ApprovalCategory, string, string][] = [
   ["mcp", "MCP", "Anything served by a connected MCP server."],
   ["spawn", "Sub-agents", "Start a sub-agent or hand it work."],
   ["state", "App state", "Change settings, memories, skills, zones, tags."],
-  ["submit", "Submit, sign in, pay", "A browser step that sends a form, signs in or pays. Inherit asks."],
+  ["submit", "Submit, sign in, pay", "A browser step that sends a form, signs in, pays, deletes, publishes or sends something. Inherit asks."],
 ];
 
 /**
@@ -327,7 +349,7 @@ export function NumberField({
         }`}
       />
       {invalid && (
-        <p className="mt-1 text-2xs text-[var(--color-danger)]">
+        <p className="mt-1 text-2xs text-[var(--color-danger-ink)]">
           Enter a whole number {max !== undefined ? `between ${min} and ${max}` : `${min} or greater`}.
         </p>
       )}
@@ -342,6 +364,11 @@ export function Field({ label, children }: { label: string; children: React.Reac
       {children}
     </label>
   );
+}
+
+/** Above Save, when what the form edits was changed while it was open (`useEditForm`). */
+export function ChangedNote({ show }: { show: boolean }) {
+  return show && <p role="status" className="my-2 text-xs text-amber-600 dark:text-amber-400">This changed while the form was open. The new values are in the form now, and what you typed is kept. Check it, then save.</p>;
 }
 
 export function SliderRow({
@@ -369,4 +396,9 @@ export function SliderRow({
       />
     </div>
   );
+}
+
+/** Above "Save as new", when what the form edits was deleted while it was open (`useEditForm`). */
+export function GoneNote({ show, also }: { show: boolean; also?: string }) {
+  return show && <p role="alert" className="my-2 text-xs text-amber-600 dark:text-amber-400">This was deleted while it was open here. What you typed is kept. Save as new makes a new one.{also && ` ${also}`}</p>;
 }

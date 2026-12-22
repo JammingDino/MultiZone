@@ -36,6 +36,7 @@ import {
 import { attachmentToParts, type PendingAttachment } from "@/lib/attachFiles";
 import { EditComposer } from "@/components/Chat/EditComposer";
 import * as api from "@/lib/tauri";
+import { reportError } from "@/lib/reportError";
 import { useApp } from "@/store/app";
 import { CardView, usePaneChatId, useRows } from "@/lib/paneChat";
 import { getZoneIcon } from "@/lib/zoneIcons";
@@ -50,6 +51,7 @@ import { segments, sentPaths } from "@/lib/promptTokens";
 import { withAgentsCommand } from "@/lib/agentsMode";
 import { redoneKeys } from "@/lib/stepSummary";
 import { byId, indexOfId } from "@/lib/byId";
+import { zoneById } from "@/lib/zoneById";
 
 const NO_MESSAGES: Message[] = [];
 
@@ -189,14 +191,13 @@ function UserMessageImpl({ message }: { message: Message }) {
   const [editing, setEditing] = useState(false);
   const [preview, setPreview] = useState<MessagePreview | null>(null);
   const resending = useRef(false);
-  const loadMessages = useApp((s) => s.loadMessages);
   const refreshChats = useApp((s) => s.refreshChats);
   // In a subchat, user-role turns are the owning zone's prompts — render them
   // with that zone's avatar instead of the generic user avatar.
   const subchatZone = useApp((s) => {
     const chat = byId(s.chats, message.chatId);
     if (!chat?.initiatedByZoneId) return null;
-    return s.zones.find((z) => z.id === chat.initiatedByZoneId) ?? null;
+    return zoneById(s, chat.initiatedByZoneId) ?? null;
   });
   const SenderIcon = subchatZone ? getZoneIcon(subchatZone.icon) : User;
   const senderBg = subchatZone?.accentColor ?? "var(--color-accent)";
@@ -233,7 +234,8 @@ function UserMessageImpl({ message }: { message: Message }) {
 
   /**
    * Send this turn again — the given text plus the attachments it should carry —
-   * with this message and everything after it dropped first. Shared by "Save"
+   * in place of this message and everything after it, which go once the new one
+   * is saved: a send that is refused leaves them, and rejects here. Shared by "Save"
    * (an edit) and "Resend" (unchanged), which differ only in what they pass.
    *
    * Attachments arrive as staged items rather than as the old parts, so an
@@ -249,8 +251,6 @@ function UserMessageImpl({ message }: { message: Message }) {
     const chatId = message.chatId;
     const known = new Set(carried.map((a) => a.id));
     try {
-      await api.deleteMessagesFrom(chatId, message.id);
-      await loadMessages(chatId);
       const next: InputPart[] = [];
       // `/agents` was taken out of the stored text; put it back so the turn asks again.
       const body = message.agentsAsked ? withAgentsCommand(nextText) : nextText;
@@ -265,10 +265,8 @@ function UserMessageImpl({ message }: { message: Message }) {
         if (p.type === "hidden_text") next.push({ type: "hidden_text", text: p.text });
         else if (p.type === "hidden_image") next.push({ type: "hidden_image", data_url: p.image_url.url });
       }
-      await api.sendMessage(chatId, next);
+      await api.sendMessage(chatId, next, { replaces: message.id, clientId: crypto.randomUUID() });
       refreshChats();
-    } catch (e) {
-      console.error(e);
     } finally {
       resending.current = false;
     }
@@ -285,9 +283,10 @@ function UserMessageImpl({ message }: { message: Message }) {
             saveLabel="Save & resend"
             saveTitle="Save this message and run the turn again from here"
             onCancel={() => setEditing(false)}
+            // Open until this message is replaced (it goes with its row), so words that could not be sent stay in it.
             onSave={async (nextText, attachments) => {
-              setEditing(false);
               await resend(nextText, attachments);
+              setEditing(false);
             }}
           />
         </div>
@@ -312,7 +311,7 @@ function UserMessageImpl({ message }: { message: Message }) {
         {editorial && (
           <div className="mz-user-rule">
             {guest && <PersonAvatar {...guestLook} className="h-6 w-6 rounded-md" />}
-            {guest ? <span className="min-w-0 truncate" data-author><span className="mz-who-name normal-case tracking-normal text-[13px]">{guest}</span> guest</span> : <span className="you">{subchatZone?.name ?? "You"}</span>}
+            {guest ? <span className="min-w-0 truncate" data-author><span className="mz-who-name normal-case tracking-normal text-[0.8125rem]">{guest}</span> guest</span> : <span className="you">{subchatZone?.name ?? "You"}</span>}
             <span className="ln" />
             <span>{time}</span>
           </div>
@@ -357,7 +356,7 @@ function UserMessageImpl({ message }: { message: Message }) {
               {handed.map((h, i) => (
                 <span key={`h${i}`} title={`Handed over from the board "${h.board}" as material, not instructions`}
                   className="flex items-center gap-1.5 rounded border border-[var(--color-border)] bg-[var(--color-panel)] px-2 py-1 text-xs text-[var(--color-text-muted)]">
-                  <Link2 size={11} className="shrink-0" /><span className="max-w-[220px] truncate">{h.label}</span>
+                  <Link2 size={11} className="shrink-0" /><span className="max-w-[13.75rem] truncate">{h.label}</span>
                 </span>
               ))}
             </div>
@@ -387,7 +386,7 @@ function UserMessageImpl({ message }: { message: Message }) {
                   ) : (
                     <FileType size={11} className="shrink-0 text-[var(--color-text-muted)]" />
                   )}
-                  <span className="max-w-[180px] truncate">{f.fileName}</span>
+                  <span className="max-w-[11.25rem] truncate">{f.fileName}</span>
                   <ZoomIn size={10} className="shrink-0 text-[var(--color-text-muted)]" />
                 </button>
               ))}
@@ -427,7 +426,7 @@ function UserMessageImpl({ message }: { message: Message }) {
           variant="user"
           start={!!guest}
           onEdit={() => setEditing(true)}
-          onResend={() => resend(text.trim(), carried)}
+          onResend={() => resend(text.trim(), carried).catch(reportError("Couldn't send it again"))}
           branchFromMessageId={message.id}
         />
       </div>
@@ -508,7 +507,7 @@ function MessagePreviewModal({
         onClick={(e) => e.stopPropagation()}
       >
         <div className="mb-3 flex items-center justify-between gap-6">
-          <span className="max-w-[400px] truncate text-sm font-medium">{title}</span>
+          <span className="max-w-[25rem] truncate text-sm font-medium">{title}</span>
           <button
             onClick={onClose}
             aria-label="Close"
@@ -669,8 +668,8 @@ function BotTurnViewImpl({ turn, isLatest = false }: { turn: BotTurn; isLatest?:
     turn.zoneId ??
     (routing && routing.status === "done" ? routing.zoneId : null) ??
     chatZoneId;
-  const zone = useApp((s) => s.zones.find((z) => z.id === resolvedZoneId));
-  const layout = useApp((s) => s.appSettings.zoneLayout);
+  const zone = useApp((s) => zoneById(s, resolvedZoneId));
+  const layout = useApp((s) => byId(s.chats, chatId)?.zoneLayout ?? s.appSettings.zoneLayout);
   // A turn written by another zone than the chat's own (a fallback standing
   // in, or the zone the chat had then) names it, as a zone card does.
   const otherZone = Boolean(turn.zoneId && chatZoneId && turn.zoneId !== chatZoneId);
@@ -987,8 +986,8 @@ function ParticipantCard({
   const [editing, setEditing] = useState(false);
   const editMessage = useApp((s) => s.editMessage);
   const edited = useRows(chatId, (rows) => (actionMessageId ? byId(rows, actionMessageId)?.edited ?? false : false));
-  const zone = useApp((s) => s.zones.find((z) => z.id === zoneId));
-  const asker = useApp((s) => (askedBy ? s.zones.find((z) => z.id === askedBy) : undefined));
+  const zone = useApp((s) => zoneById(s, zoneId));
+  const asker = useApp((s) => (askedBy ? zoneById(s, askedBy) : undefined));
   const ZoneIcon = getZoneIcon(zone?.icon);
   const color = zone?.accentColor ?? null;
   const hasContent = blocks.length > 0;
@@ -996,7 +995,7 @@ function ParticipantCard({
 
   return (
     <KeptScope id={cardId}>
-    <div className={`msg-row ${layout === "columns" ? "min-w-[280px] max-w-3xl flex-1" : ""}`}>
+    <div className={`msg-row ${layout === "columns" ? "min-w-[17.5rem] max-w-3xl flex-1" : ""}`}>
       {/* Stacked cards sit in the ordinary message column and hang their avatar
           in its margin like any other turn. Side-by-side columns have no margin
           to hang in — the space to a card's left belongs to the card beside it —
@@ -1037,7 +1036,8 @@ function ParticipantCard({
               <span className="font-medium" style={{ color: color ?? "var(--color-accent)" }}>
                 {zone?.name ?? fallbackName}
               </span>
-              {zoneModel(zone) && (
+              {/* A model asked side by side is named after itself. */}
+              {zoneModel(zone) && !zone?.chatId && (
                 <span className="truncate text-[var(--color-text-muted)]">{zoneModel(zone)}</span>
               )}
               {askedBy && (

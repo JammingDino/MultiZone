@@ -9,17 +9,20 @@
 //! (docs/SANDBOX.md). Steps can follow the run: an approval that waits for
 //! the user's tick (the phone is told), or another zone's run given this
 //! one's answer as `{{previous}}` (`{{steps.N}}` for any earlier one), each
-//! step optionally guarded by a condition and retried with backoff (`chain`).
+//! step optionally guarded by a condition and retried with backoff (`chain`). Steps can go two ways and meet again (`flow`).
 //! A daily spend cap pauses a trigger. GitHub issues and PRs are polled
 //! (`github`). Every firing is a row in `trigger_runs`. What a close of the app does to a run, and to what
 //! happened meanwhile, is each trigger's `carry_on` (`restart`) and `catch_up` (the pollers here, `folder`).
 
 pub mod chain;
+pub mod flow;
 pub mod folder;
 pub mod github;
 pub mod ics;
 pub mod imap;
 pub mod mail;
+#[cfg(test)]
+mod path_tests;
 pub mod restart;
 #[cfg(test)]
 pub mod fakes;
@@ -59,10 +62,11 @@ pub struct Row {
     pub updated_at: i64,
     pub carry_on: bool,
     pub catch_up: i64,
+    pub run_name: Option<String>,
 }
 
 const COLS: &str = "id, name, kind, zone_id, project_id, prompt, config, steps, enabled, secret, max_per_hour, carry_on, catch_up, \
-                    retries, backoff_seconds, daily_cap_micros, state, last_fired_at, last_error, created_at, updated_at";
+                    retries, backoff_seconds, daily_cap_micros, state, last_fired_at, last_error, created_at, updated_at, run_name";
 
 impl Row {
     pub fn config(&self) -> Value {
@@ -70,6 +74,19 @@ impl Row {
     }
     pub fn steps(&self) -> Vec<Value> {
         serde_json::from_str(&self.steps).unwrap_or_default()
+    }
+    /// What a run of it does: kept on the run.
+    fn flow(&self) -> String {
+        json!({ "prompt": self.prompt, "zoneId": self.zone_id, "steps": self.steps() }).to_string()
+    }
+    /// It, doing what `run` began with.
+    fn as_of(mut self, run: &RunRow) -> Self {
+        if let Some(f) = run.flow.as_deref().and_then(|f| serde_json::from_str::<Value>(f).ok()) {
+            self.prompt = f["prompt"].as_str().unwrap_or("").into();
+            self.zone_id = f["zoneId"].as_str().map(String::from);
+            self.steps = f["steps"].to_string();
+        }
+        self
     }
     fn state(&self) -> Value {
         serde_json::from_str(&self.state).unwrap_or_else(|_| json!({}))
@@ -90,6 +107,11 @@ pub struct Trigger {
     /// Keys in `config` that this kind does not use, each with the closest one it does; empty when all are known.
     pub config_warnings: Vec<String>,
     pub steps: Vec<Value>,
+    /// What its own run (step 1) is called; the other steps carry their `name`.
+    pub run_name: Option<String>,
+    /// What it still lacks before it can be switched on, in words (saved with `unfinished`).
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub missing: Option<String>,
     pub enabled: bool,
     pub max_per_hour: i64,
     /// Retries of a failed step (a step's own `retries` wins) and the first wait, doubling.
@@ -119,7 +141,7 @@ pub(crate) fn password_key(id: &str) -> String {
 }
 
 async fn present(db: &SqlitePool, r: Row) -> Trigger {
-    let has_password = matches!(&r.kind[..], "imap" | "github") && crate::secret_store::get(db, &password_key(&r.id)).await.ok().flatten().is_some();
+    let has_password = matches!(&r.kind[..], "imap" | "github") && !matches!(crate::secret_store::get(db, &password_key(&r.id)).await, Ok(None)); // one that can't be read is there
     Trigger {
         hook_path: (r.kind == "webhook").then(|| format!("/api/hooks/{}?token={}", r.id, r.secret.clone().unwrap_or_default())),
         has_password,
@@ -127,6 +149,8 @@ async fn present(db: &SqlitePool, r: Row) -> Trigger {
         config_warnings: config_problems(&r.kind, &r.config()),
         config: r.config(),
         steps: r.steps(),
+        missing: not_ready(&r),
+        run_name: r.run_name,
         retries: r.retries,
         backoff_seconds: r.backoff_seconds,
         daily_cap_usd: r.daily_cap_micros.map(|m| m as f64 / 1e6),
@@ -163,6 +187,8 @@ pub struct TriggerInput {
     pub config: Option<Value>,
     #[serde(default)]
     pub steps: Option<Vec<Value>>,
+    /// Left out: kept; empty: none.
+    pub run_name: Option<String>,
     pub enabled: Option<bool>,
     pub max_per_hour: Option<i64>,
     pub retries: Option<i64>,
@@ -177,13 +203,25 @@ pub struct TriggerInput {
     /// Webhooks: make a new token (the old URL stops working).
     #[serde(default)]
     pub new_token: bool,
-    /// From a pack: it may lack what its maker could not send (a folder here, an address, a password). Never from outside.
-    #[serde(skip)]
+    /// Save it though something is missing (a step's prompt; from a pack, a folder or a password): it is off until that is there.
+    #[serde(default)]
     pub unfinished: bool,
+    /// The `updatedAt` this change was made on: refused (409, "stale: …") when the automation was changed since. Left out: written whatever is there.
+    pub updated_at: Option<i64>,
+    /// A pack's update: the runs that are going, also one that waits for the user's answer, keep to what they began with.
+    /// Unlike a change the user makes, it isn't one they made with that run in mind.
+    #[serde(skip)]
+    pub keep_runs: bool,
 }
 
 /// The most a trigger may catch up on at once.
 pub const MAX_CATCH_UP: i64 = 50;
+
+/// What a new automation that says nothing catches up on: the newest few, for the sources that can look back. One
+/// already stored keeps what it has. A new one's first look only notes what is there, so this floods nothing.
+fn new_catch_up(kind: &str) -> i64 {
+    if matches!(kind, "folder" | "imap" | "gmail" | "github") { 5 } else { 0 }
+}
 
 fn bad(m: impl Into<String>) -> AppError {
     AppError::Invalid(m.into())
@@ -242,9 +280,6 @@ pub fn check_config(kind: &str, config: &Value) -> AppResult<Value> {
             let path = s(o, "path");
             if path.is_empty() {
                 return Err(bad("A folder trigger needs a folder (config.path)."));
-            }
-            if !std::path::Path::new(&path).is_dir() {
-                return Err(bad(format!("{path} is not a folder on this computer.")));
             }
             let globs: Vec<String> = o.get("globs").and_then(|g| g.as_array()).map(|a| a.iter().filter_map(|g| g.as_str()).map(|g| g.trim().to_string()).filter(|g| !g.is_empty()).collect()).unwrap_or_default();
             for g in &globs {
@@ -311,21 +346,37 @@ pub async fn upsert(db: &SqlitePool, input: TriggerInput) -> AppResult<Trigger> 
         Err(_) if input.unfinished && KINDS.contains(&&kind[..]) => input.config.clone().unwrap_or_else(|| json!({})),
         c => c?,
     };
-    let steps = input.steps.clone().unwrap_or_default();
+    let old = match &input.id {
+        Some(id) => get_row(db, id).await?,
+        None => None,
+    };
+    // Asked of a new folder only: the disk of the one it has may be away, or not answer.
+    if let Some(path) = config["path"].as_str().filter(|p| kind == "folder" && !input.unfinished && old.as_ref().is_none_or(|o| o.config()["path"] != **p)) {
+        if folder::is_dir(path).await == Some(false) {
+            return Err(bad(format!("{path} is not a folder on this computer.")));
+        }
+    }
+    if old.is_none() && input.updated_at.is_some() {
+        return Err(AppError::Conflict("stale: this automation was deleted meanwhile, so nothing was saved. Without updatedAt it is made again.".into()));
+    }
+    // Stored steps without ids are known by their number: a list where only some have one doesn't say which is which.
+    let given = input.steps.as_deref().unwrap_or_default();
+    let none = |s: &[Value]| s.iter().all(|s| s["id"].is_null());
+    if let Some(i) = given.iter().position(|s| s["id"].is_null()).filter(|_| !none(given) && old.as_ref().is_some_and(|o| !o.steps().is_empty() && none(&o.steps()))) {
+        return Err(bad(format!("Step {} has no id and others do: give every step one, or none, as they are stored.", i + 2)));
+    }
+    let steps = flow::with_ids(input.steps.clone().unwrap_or_default(), &old.as_ref().map(Row::steps).unwrap_or_default());
     check_steps(&steps)?;
     // An unknown key is refused when it is new; one an automation already stores is only warned about (config_warnings),
     // so saving the rest of an old automation still works.
-    let stored = match &input.id {
-        Some(id) => get_row(db, id).await?.map(|o| unknown_config_keys(&o.kind, &o.config())).unwrap_or_default(),
-        None => vec![],
-    };
+    let stored = old.as_ref().map(|o| unknown_config_keys(&o.kind, &o.config())).unwrap_or_default();
     let fresh: Vec<String> = unknown_config_keys(&kind, &config).into_iter().filter(|k| !stored.contains(k)).collect();
     if !fresh.is_empty() {
         return Err(bad(format!("nothing was saved: {}", describe_unknown(&kind, &fresh).join(" "))));
     }
     let prompt = input.prompt.trim().to_string();
-    if prompt.is_empty() {
-        return Err(bad("A trigger needs a prompt: what the zone should do when it fires."));
+    if let Some(m) = flow::missing(&prompt, &steps).filter(|_| !input.unfinished) {
+        return Err(bad(m));
     }
     for (id, table, what) in [(&input.zone_id, "zones", "zone"), (&input.project_id, "projects", "project")] {
         let Some(id) = id else { continue };
@@ -334,16 +385,14 @@ pub async fn upsert(db: &SqlitePool, input: TriggerInput) -> AppResult<Trigger> 
             return Err(bad(format!("There is no {what} {id}.")));
         }
     }
-    let old = match &input.id {
-        Some(id) => get_row(db, id).await?,
-        None => None,
-    };
+    let zones: Vec<&str> = input.zone_id.as_deref().into_iter().chain(steps.iter().filter_map(|s| s["zoneId"].as_str())).collect();
+    crate::commands::zones::none_of_a_chat(db, &zones).await?;
     if old.as_ref().is_some_and(|o| o.kind != kind) {
         return Err(bad("A trigger's kind can't change; make a new one."));
     }
     let id = crate::commands::id_or_new(input.id.clone());
     let password = input.password.clone().filter(|p| !p.is_empty());
-    if matches!(&kind[..], "imap" | "github") && password.is_none() && !input.unfinished && crate::secret_store::get(db, &password_key(&id)).await?.is_none() {
+    if matches!(&kind[..], "imap" | "github") && password.is_none() && !input.unfinished && matches!(crate::secret_store::get(db, &password_key(&id)).await, Ok(None)) {
         return Err(bad(if kind == "imap" { "An email trigger needs the app password (password)." } else { "A GitHub trigger needs a token (password)." }));
     }
     let secret = match (&kind[..], &old) {
@@ -351,32 +400,40 @@ pub async fn upsert(db: &SqlitePool, input: TriggerInput) -> AppResult<Trigger> 
         ("webhook", _) => Some(token()),
         _ => None,
     };
-    // A changed schedule starts its clock again; a poller keeps its bookmark.
+    // A changed schedule starts its clock again, as one switched on does (every save would put "every 30 minutes" off); a
+    // poller keeps its bookmark.
     let mut state = old.as_ref().map(|o| o.state()).unwrap_or_else(|| json!({}));
-    if kind == "schedule" {
+    let ticking = old.as_ref().is_some_and(|o| o.enabled && o.config() == config) && state["nextRunAt"].is_i64();
+    if kind == "schedule" && !ticking {
         let weekdays: Vec<u32> = serde_json::from_value(config["weekdays"].clone()).unwrap_or_default();
         state["nextRunAt"] = json!(crate::schedule::next_after(config["repeat"].as_str().unwrap_or(""), config["intervalMinutes"].as_i64(), config["timeOfDay"].as_str(), &weekdays, Local::now()));
     }
-    if old.as_ref().is_some_and(|o| o.config() != config) && matches!(&kind[..], "imap" | "gmail" | "calendar" | "github") {
+    let enabled = !input.unfinished && input.enabled.unwrap_or(old.as_ref().map_or(true, |o| o.enabled));
+    if old.as_ref().is_some_and(|o| (o.config() != config && polls(&kind)) || (enabled && !o.enabled && looks_afresh(&kind, &config))) {
         state = json!({});
     }
     let name = match input.name.trim() {
+        "" if prompt.is_empty() => "New automation".to_string(),
         "" => prompt.chars().take(40).collect(),
         n => n.to_string(),
     };
-    if let Some(p) = &password {
-        crate::secret_store::set(db, &password_key(&id), p).await?;
+    let ts = now_ts().max(old.as_ref().map_or(0, |o| o.updated_at + 1)); // never the same as the version it replaces
+    let mut tx = db.begin_with(crate::db::WRITE).await?;
+    if let Some(o) = old.as_ref().filter(|_| input.keep_runs) {
+        sqlx::query("UPDATE trigger_runs SET flow = json_set(COALESCE(flow, ?2), '$.keep', json('true')) WHERE trigger_id = ?1 AND status IN ('running', 'waiting')")
+            .bind(&id).bind(o.flow()).execute(&mut *tx).await?;
     }
-    let ts = now_ts();
-    sqlx::query(
+    let done = sqlx::query(
         "INSERT INTO triggers (id, name, kind, zone_id, project_id, prompt, config, steps, enabled, secret, max_per_hour, state, created_at, updated_at,
-                               retries, backoff_seconds, daily_cap_micros, carry_on, catch_up)
-         VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13, ?13, ?14, ?15, ?16, ?17, ?18)
+                               retries, backoff_seconds, daily_cap_micros, carry_on, catch_up, run_name)
+         SELECT ?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13, ?13, ?14, ?15, ?16, ?17, ?18, ?19
+          WHERE ?20 IS NULL OR EXISTS (SELECT 1 FROM triggers WHERE id = ?1)
          ON CONFLICT(id) DO UPDATE SET name = excluded.name, zone_id = excluded.zone_id, project_id = excluded.project_id,
             prompt = excluded.prompt, config = excluded.config, steps = excluded.steps, enabled = excluded.enabled,
             secret = excluded.secret, max_per_hour = excluded.max_per_hour, state = excluded.state,
             retries = excluded.retries, backoff_seconds = excluded.backoff_seconds, daily_cap_micros = excluded.daily_cap_micros,
-            carry_on = excluded.carry_on, catch_up = excluded.catch_up, last_error = NULL, updated_at = excluded.updated_at",
+            carry_on = excluded.carry_on, catch_up = excluded.catch_up, run_name = excluded.run_name, last_error = NULL, updated_at = excluded.updated_at
+            WHERE ?20 IS NULL OR triggers.updated_at = ?20",
     )
     .bind(&id)
     .bind(&name)
@@ -386,7 +443,7 @@ pub async fn upsert(db: &SqlitePool, input: TriggerInput) -> AppResult<Trigger> 
     .bind(&prompt)
     .bind(config.to_string())
     .bind(Value::Array(steps).to_string())
-    .bind(input.enabled.unwrap_or(old.as_ref().map_or(true, |o| o.enabled)))
+    .bind(enabled)
     .bind(&secret)
     .bind(input.max_per_hour.unwrap_or(20).clamp(1, 1000))
     .bind(state.to_string())
@@ -394,10 +451,24 @@ pub async fn upsert(db: &SqlitePool, input: TriggerInput) -> AppResult<Trigger> 
     .bind(input.retries.unwrap_or(0).clamp(0, chain::MAX_RETRIES))
     .bind(input.backoff_seconds.unwrap_or(30).clamp(1, 3600))
     .bind(input.daily_cap_usd.filter(|c| *c > 0.0).map(|c| (c * 1e6).round() as i64))
-    .bind(input.carry_on.unwrap_or(old.as_ref().is_some_and(|o| o.carry_on)))
-    .bind(input.catch_up.unwrap_or(old.as_ref().map_or(0, |o| o.catch_up)).clamp(0, MAX_CATCH_UP))
-    .execute(db)
+    .bind(input.carry_on.unwrap_or_else(|| old.as_ref().map_or(true, |o| o.carry_on)))
+    .bind(input.catch_up.unwrap_or_else(|| old.as_ref().map_or_else(|| new_catch_up(&kind), |o| o.catch_up)).clamp(0, MAX_CATCH_UP))
+    .bind(input.run_name.clone().or_else(|| old.as_ref().and_then(|o| o.run_name.clone())).map(|n| n.trim().chars().take(80).collect::<String>()).filter(|n| !n.is_empty()))
+    .bind(input.updated_at)
+    .execute(&mut *tx)
     .await?;
+    if done.rows_affected() == 0 {
+        return Err(AppError::Conflict("stale: this automation was changed meanwhile, so nothing was saved. Read it again first.".into()));
+    }
+    tx.commit().await?;
+    if let Some(p) = &password {
+        if let Err(e) = crate::secret_store::set(db, &password_key(&id), p).await {
+            if old.is_none() {
+                sqlx::query("DELETE FROM triggers WHERE id = ?1").bind(&id).execute(db).await?; // an error means nothing was made
+            }
+            return Err(e);
+        }
+    }
     get(db, &id).await?.ok_or_else(|| AppError::NotFound(format!("trigger {id}")))
 }
 
@@ -414,7 +485,7 @@ pub fn for_pack(t: &Row) -> Value {
             c.remove("calendarId");
         }
     }
-    json!({ "id": t.id, "name": t.name, "kind": t.kind, "zoneId": t.zone_id, "prompt": t.prompt, "config": config, "steps": t.steps(), "maxPerHour": t.max_per_hour,
+    json!({ "id": t.id, "name": t.name, "kind": t.kind, "zoneId": t.zone_id, "prompt": t.prompt, "config": config, "steps": t.steps(), "runName": t.run_name, "maxPerHour": t.max_per_hour,
         "retries": t.retries, "backoffSeconds": t.backoff_seconds, "dailyCapUsd": t.daily_cap_micros.map(|c| c as f64 / 1e6), "carryOn": t.carry_on, "catchUp": t.catch_up })
 }
 
@@ -424,13 +495,103 @@ pub fn zones_of(t: &Value) -> Vec<String> {
     std::iter::once(t).chain(steps).filter_map(|s| s["zoneId"].as_str().map(String::from)).collect()
 }
 
+/// What of `config` is its user's own: where it looks, who it signs in as, who may call it. A pack's update leaves these be.
+const OWN_CONFIG: [&str; 10] = ["host", "port", "tls", "username", "icsUrl", "folder", "path", "repo", "calendarId", "public"];
+const STEP_KEYS: [&str; 10] = ["type", "id", "name", "message", "prompt", "zoneId", "retries", "ask", "if", "after"];
+
+/// The steps of a pack's automation: only what a step is made of (the update preview shows all of that).
+fn pack_steps(v: &Value) -> Vec<Value> {
+    let mut steps: Vec<Value> = v["steps"].as_array().into_iter().flatten().filter(|s| s.is_object()).cloned().collect();
+    steps.iter_mut().filter_map(Value::as_object_mut).for_each(|s| s.retain(|k, v| STEP_KEYS.contains(&&k[..]) && !v.is_null()));
+    flow::with_ids(steps, &[])
+}
+
+/// What of an automation (as [`for_pack`] gives it) its pack decides, in one comparable shape: not what is the user's own
+/// (name, switch, zones, project, limits, [`OWN_CONFIG`]), and what is left out the same as its default written down.
+pub fn content(v: &Value) -> serde_json::Map<String, Value> {
+    let kind = v["kind"].as_str().unwrap_or("").trim();
+    let own = |c: &mut serde_json::Map<String, Value>| c.retain(|k, v| !OWN_CONFIG.contains(&&k[..]) && !v.is_null());
+    let mut config = v["config"].as_object().cloned().unwrap_or_default();
+    own(&mut config);
+    let mut whole = config.clone(); // with stand-ins for the user's own, only to have the defaults filled in
+    for (k, s) in [("path", "/"), ("repo", "a/b"), ("host", "h"), ("username", "u")] {
+        whole.insert(k.into(), json!(s));
+    }
+    if let Ok(Value::Object(mut filled)) = check_config(kind, &Value::Object(whole)) {
+        own(&mut filled);
+        config = filled;
+    }
+    let steps = pack_steps(v);
+    let shape = |(i, s): (usize, &Value)| {
+        let mut s = s.clone();
+        s["id"] = json!(flow::id_of(&steps, i + 2));
+        s["after"] = flow::after(&steps, i + 2).iter().map(|l| l.answer.map_or_else(|| json!({ "step": l.step }), |a| json!({ "step": l.step, "answer": if a { "yes" } else { "no" } }))).collect();
+        s.as_object_mut().map(|o| o.remove("zoneId"));
+        s
+    };
+    let num = |k: &str, d: i64, lo: i64, hi: i64| v[k].as_i64().unwrap_or(d).clamp(lo, hi);
+    let out = json!({
+        "kind": kind, "prompt": v["prompt"].as_str().unwrap_or("").trim(), "runName": v["runName"].as_str().unwrap_or("").trim(),
+        "config": config, "steps": steps.iter().enumerate().map(shape).collect::<Vec<_>>(),
+        "retries": num("retries", 0, 0, chain::MAX_RETRIES), "backoffSeconds": num("backoffSeconds", 30, 1, 3600),
+        "carryOn": v["carryOn"].as_bool().unwrap_or(true), "catchUp": num("catchUp", new_catch_up(kind), 0, MAX_CATCH_UP),
+    });
+    out.as_object().cloned().unwrap_or_default()
+}
+
+/// The write that gives `cur`, installed from a pack, what a newer version `v` of it does. Its switch, zones, project, limits
+/// and [`OWN_CONFIG`] stay (its password and history aren't touched by a write); a step that is new runs in the zone the pack made for it.
+/// One that is on stays on, so the write is refused if the new version couldn't run.
+pub fn pack_update(cur: &Row, v: &Value, zones: &std::collections::HashMap<String, String>) -> TriggerInput {
+    let new = content(v);
+    let (mine, mut steps) = (cur.steps(), pack_steps(v));
+    let ids: Vec<String> = (0..steps.len()).map(|i| flow::id_of(&steps, i + 2)).collect();
+    for (s, id) in steps.iter_mut().zip(ids) {
+        let was = flow::number_of(&mine, &id).and_then(|n| mine.get(n.checked_sub(2)?)).filter(|m| m["type"] == s["type"]);
+        s["zoneId"] = was.map_or_else(|| json!(s["zoneId"].as_str().and_then(|z| zones.get(z))), |m| m["zoneId"].clone());
+        if mine.iter().any(|m| !m["id"].is_null()) {
+            s["id"] = json!(id);
+        }
+    }
+    let mut config = new["config"].clone();
+    for (k, v) in cur.config().as_object().into_iter().flatten().filter(|(k, _)| OWN_CONFIG.contains(&&k[..])) {
+        config[k] = v.clone();
+    }
+    TriggerInput {
+        id: Some(cur.id.clone()),
+        name: cur.name.clone(),
+        kind: v["kind"].as_str().unwrap_or("").into(),
+        zone_id: cur.zone_id.clone(),
+        project_id: cur.project_id.clone(),
+        prompt: new["prompt"].as_str().unwrap_or("").into(),
+        config: Some(config),
+        steps: Some(steps),
+        run_name: new["runName"].as_str().map(String::from),
+        enabled: Some(cur.enabled),
+        max_per_hour: Some(cur.max_per_hour),
+        retries: new["retries"].as_i64(),
+        backoff_seconds: new["backoffSeconds"].as_i64(),
+        daily_cap_usd: cur.daily_cap_micros.map(|m| m as f64 / 1e6),
+        carry_on: new["carryOn"].as_bool(),
+        catch_up: new["catchUp"].as_i64(),
+        password: None,
+        new_token: false,
+        unfinished: !cur.enabled,
+        updated_at: Some(cur.updated_at),
+        keep_runs: true,
+    }
+}
+
 /// Make one that came in a pack, under `name`, its zones being those the pack made. It arrives paused, and a webhook
 /// closed to the internet: what runs by itself here is the user's to switch on.
 pub async fn from_pack(db: &SqlitePool, v: &Value, name: &str, zones: &std::collections::HashMap<String, String>) -> AppResult<String> {
     let mut v = v.clone();
     let here = |z: &Value| json!(z.as_str().and_then(|z| zones.get(z)));
     v["zoneId"] = here(&v["zoneId"]);
-    for s in v["steps"].as_array_mut().into_iter().flatten().filter(|s| s.is_object()) {
+    if let Some(s) = v["steps"].as_array_mut() {
+        s.retain(Value::is_object);
+    }
+    for s in v["steps"].as_array_mut().into_iter().flatten() {
         s["zoneId"] = here(&s["zoneId"]);
     }
     if v["kind"] == "webhook" {
@@ -442,6 +603,19 @@ pub async fn from_pack(db: &SqlitePool, v: &Value, name: &str, zones: &std::coll
     let input: TriggerInput = serde_json::from_value(v).map_err(|e| bad(e.to_string()))?;
     let input = TriggerInput { id: None, name: name.into(), project_id: None, enabled: Some(false), password: None, unfinished: true, ..input };
     Ok(upsert(db, input).await?.id)
+}
+
+/// What an automation still needs before it can run: in its steps, or in what sets it off.
+fn not_ready(r: &Row) -> Option<String> {
+    let c = r.config();
+    let empty = |k: &str| c[k].as_str().map_or(true, |v| v.trim().is_empty());
+    let source = match &r.kind[..] {
+        "folder" if empty("path") => Some("it needs a folder to watch."),
+        "imap" if empty("host") || empty("username") => Some("it needs a mail server and an address."),
+        "github" if empty("repo") => Some("it needs a repository."),
+        _ => None,
+    };
+    source.map(String::from).or_else(|| flow::missing(&r.prompt, &r.steps()))
 }
 
 pub async fn get_row(db: &SqlitePool, id: &str) -> AppResult<Option<Row>> {
@@ -464,22 +638,56 @@ pub async fn list(db: &SqlitePool) -> AppResult<Vec<Trigger>> {
     Ok(out)
 }
 
-pub async fn delete(db: &SqlitePool, id: &str) -> AppResult<bool> {
-    let r = sqlx::query("DELETE FROM triggers WHERE id = ?1").bind(id).execute(db).await?;
-    sqlx::query("DELETE FROM trigger_runs WHERE trigger_id = ?1").bind(id).execute(db).await?;
+/// Delete an automation with its runs. Gives the chats of the runs it cut short, for the caller to stop; None: there is no such one.
+pub async fn delete(db: &SqlitePool, id: &str) -> AppResult<Option<Vec<String>>> {
+    let mut tx = db.begin_with(crate::db::WRITE).await?;
+    // Its runs first: they go with it by themselves, and then say nothing of what they were on.
+    let runs: Vec<(String, String)> = sqlx::query_as("DELETE FROM trigger_runs WHERE trigger_id = ?1 RETURNING status, steps_log").bind(id).fetch_all(&mut *tx).await?;
+    let r = sqlx::query("DELETE FROM triggers WHERE id = ?1").bind(id).execute(&mut *tx).await?;
+    tx.commit().await?;
+    ENDED.notify_waiters();
     let _ = crate::secret_store::delete(db, &password_key(id)).await;
-    Ok(r.rows_affected() > 0)
+    let mut chats = vec![];
+    for (_, log) in runs.iter().filter(|r| matches!(&r.0[..], "running" | "waiting")) {
+        for step in serde_json::from_str::<Vec<Value>>(log).unwrap_or_default() {
+            // An earlier try's too: a sub-agent of it may still be at work.
+            let tries = step["attempts"].as_array().into_iter().flatten().chain([&step]);
+            chats.extend(tries.filter_map(|a| a["chatId"].as_str().map(String::from)));
+        }
+    }
+    chats.sort();
+    chats.dedup();
+    Ok((r.rows_affected() > 0).then_some(chats))
+}
+
+fn polls(kind: &str) -> bool {
+    matches!(kind, "imap" | "gmail" | "calendar" | "github")
+}
+
+/// Does it look afresh when it is switched on: what came while it was off was not missed, so its first look only notes what
+/// is there? (A folder's list: folder.rs bring_up.) An event about to start is told of once, off meanwhile or not.
+fn looks_afresh(kind: &str, config: &Value) -> bool {
+    polls(kind) && config["mode"] != "soon"
 }
 
 pub async fn set_enabled(db: &SqlitePool, id: &str, enabled: bool) -> AppResult<Trigger> {
     let row = get_row(db, id).await?.ok_or_else(|| AppError::NotFound(format!("trigger {id}")))?;
+    if let Some(m) = not_ready(&row).filter(|_| enabled) {
+        return Err(bad(format!("Not yet: {m}")));
+    }
+    if enabled && matches!(&row.kind[..], "imap" | "github") && crate::secret_store::get(db, &password_key(id)).await?.is_none() {
+        return Err(bad(if row.kind == "imap" { "Not yet: it needs the mail account's app password." } else { "Not yet: it needs a GitHub token." }));
+    }
     let mut state = row.state();
+    if enabled && !row.enabled && looks_afresh(&row.kind, &row.config()) {
+        state = json!({});
+    }
     if row.kind == "schedule" && enabled {
         let c = row.config();
         let weekdays: Vec<u32> = serde_json::from_value(c["weekdays"].clone()).unwrap_or_default();
         state["nextRunAt"] = json!(crate::schedule::next_after(c["repeat"].as_str().unwrap_or(""), c["intervalMinutes"].as_i64(), c["timeOfDay"].as_str(), &weekdays, Local::now()));
     }
-    sqlx::query("UPDATE triggers SET enabled = ?1, state = ?2, updated_at = ?3 WHERE id = ?4")
+    sqlx::query("UPDATE triggers SET enabled = ?1, state = ?2, updated_at = MAX(?3, updated_at + 1) WHERE id = ?4")
         .bind(enabled)
         .bind(state.to_string())
         .bind(now_ts())
@@ -524,9 +732,22 @@ pub struct RunRow {
     pub resumes: i64,
     #[serde(skip)]
     pub in_call: Option<String>,
+    /// What it does, as it was when it began: {prompt, zoneId, steps}. None on older runs: the automation as it is.
+    #[serde(skip)]
+    pub flow: Option<String>,
 }
 
-const RUN_COLS: &str = "id, trigger_id, fired_at, source, event, status, step, chat_id, output, error, steps_log, finished_at, cost_micros, resumes, in_call";
+impl RunRow {
+    fn log(&self) -> Vec<Value> {
+        serde_json::from_str(&self.steps_log).unwrap_or_default()
+    }
+    /// Started by the user: no cap holds it.
+    fn by_hand(&self) -> bool {
+        self.source == BY_HAND || self.source == ONCE
+    }
+}
+
+const RUN_COLS: &str = "id, trigger_id, fired_at, source, event, status, step, chat_id, output, error, steps_log, finished_at, cost_micros, resumes, in_call, flow";
 
 /// A run as the window sees it: its event and step log parsed, and what an
 /// approval it waits on says.
@@ -540,6 +761,8 @@ pub struct TriggerRun {
     pub steps: Vec<Value>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub waiting_for: Option<String>,
+    /// Each step that waits for the user (two paths can wait at once): {step, message, cutOff, canRepeat}.
+    pub waiting: Vec<Value>,
     /// A running run's chat is queued behind its provider's other runs ("Waiting for <provider>").
     #[serde(skip_serializing_if = "Option::is_none")]
     pub queued_for: Option<String>,
@@ -565,18 +788,26 @@ pub async fn runs(db: &SqlitePool, trigger_id: Option<&str>, status: Option<&str
     };
     let mut out: Vec<TriggerRun> = rows.into_iter().map(|(r, name)| as_run(r, name)).collect();
     for r in out.iter_mut().filter(|r| r.row.status == "running") {
-        let Some(c) = &r.row.chat_id else { continue };
-        let last: Option<(String, String)> = sqlx::query_as("SELECT kind, label FROM session_events WHERE chat_id = ?1 AND kind IN ('queued', 'queue_done') ORDER BY created_at DESC, rowid DESC LIMIT 1")
-            .bind(c).fetch_optional(db).await?;
-        r.queued_for = last.filter(|(k, _)| k == "queued").map(|(_, l)| l);
+        let mut chats: Vec<String> = r.steps.iter().filter(|s| flow::working(s)).filter_map(|s| s["chatId"].as_str().map(String::from)).collect();
+        if chats.is_empty() {
+            chats.extend(r.row.chat_id.clone());
+        }
+        for c in &chats {
+            let last: Option<(String, String)> = sqlx::query_as("SELECT kind, label FROM session_events WHERE chat_id = ?1 AND kind IN ('queued', 'queue_done') ORDER BY created_at DESC, rowid DESC LIMIT 1")
+                .bind(c).fetch_optional(db).await?;
+            r.queued_for = r.queued_for.take().or(last.filter(|(k, _)| k == "queued").map(|(_, l)| l));
+        }
     }
     Ok(out)
 }
 
 fn as_run(row: RunRow, trigger_name: String) -> TriggerRun {
-    let steps: Vec<Value> = serde_json::from_str(&row.steps_log).unwrap_or_default();
-    let waiting_for = (row.status == "waiting").then(|| steps.last().and_then(|s| s["message"].as_str()).unwrap_or("Approve to carry on.").to_string());
-    TriggerRun { event: serde_json::from_str(&row.event).unwrap_or_default(), steps, waiting_for, queued_for: None, trigger_name, row }
+    let steps = row.log();
+    let says = |s: &Value| s["message"].as_str().unwrap_or("Approve to carry on.").to_string();
+    let waiting: Vec<Value> = steps.iter().enumerate().filter(|(_, s)| row.status == "waiting" && flow::asking(s))
+        .map(|(i, s)| json!({ "step": i + 1, "message": says(s), "cutOff": s["status"] == "cut_off", "canRepeat": s["canRepeat"] == true })).collect();
+    let waiting_for = (row.status == "waiting").then(|| waiting.first().map_or_else(|| "Approve to carry on.".into(), says));
+    TriggerRun { event: serde_json::from_str(&row.event).unwrap_or_default(), steps, waiting_for, waiting, queued_for: None, trigger_name, row }
 }
 
 async fn run_row(db: &SqlitePool, id: &str) -> AppResult<RunRow> {
@@ -639,8 +870,8 @@ impl Drop for Going {
     }
 }
 
-/// Is a run of this trigger going now? Its folder events don't fire it meanwhile.
-pub fn busy(trigger_id: &str) -> bool {
+/// Is a run of this trigger going now?
+fn busy(trigger_id: &str) -> bool {
     in_flight().lock().map(|f| f.contains_key(trigger_id)).unwrap_or(false)
 }
 
@@ -649,7 +880,7 @@ fn changed(app: &AppHandle, payload: Value) {
 }
 
 /// Runs of the last hour, for the cap an hour. Manual firings count but are never held.
-async fn last_hour(db: &SqlitePool, trigger_id: &str) -> AppResult<i64> {
+async fn last_hour(db: impl sqlx::SqliteExecutor<'_>, trigger_id: &str) -> AppResult<i64> {
     Ok(sqlx::query_scalar("SELECT COUNT(*) FROM trigger_runs WHERE trigger_id = ?1 AND status != 'skipped' AND fired_at > ?2")
         .bind(trigger_id)
         .bind(now_ts() - 3_600_000)
@@ -667,6 +898,8 @@ pub enum Mark {
     /// Merged into the trigger's state (a poller's bookmark, the next time on the clock).
     State(Value),
     Files(Vec<folder::Seen>),
+    /// A webhook's call, by the id its caller gave it: one made again starts nothing.
+    Call { delivery: String, body: String },
 }
 
 /// Record a firing and start it. `manual` is Run now (never capped). Returns
@@ -692,14 +925,24 @@ pub async fn fire_all(app: &AppHandle, trigger_id: &str, happened: Vec<Happened>
     }
     for run_id in start {
         let (app, going) = (app.clone(), Going::new(&t.id));
-        tauri::async_runtime::spawn(async move { advance(&app, &run_id, going).await });
+        tauri::async_runtime::spawn(async move {
+            go(&app, &run_id, false).await;
+            drop(going);
+        });
     }
     Ok(ids)
 }
 
 /// The rows of [`fire_all`]: every run's id, and those to start.
 async fn record(db: &SqlitePool, t: &Row, happened: Vec<Happened>, skipped: Vec<(Happened, String)>, mark: Mark, broke: bool, manual: bool) -> AppResult<(Vec<String>, Vec<String>)> {
-    let mut room = if manual { i64::MAX } else { t.max_per_hour - last_hour(db, &t.id).await? };
+    // Counted with the write lock held: two that come at once must not both take the last place, nor both be the first.
+    let mut tx = db.begin_with(crate::db::WRITE).await?;
+    if let Mark::Call { delivery, body } = &mark {
+        if let Some(run) = delivered(&mut *tx, &t.id, delivery, body).await? {
+            return Ok((vec![run], vec![]));
+        }
+    }
+    let mut room = if manual { i64::MAX } else { t.max_per_hour - last_hour(&mut *tx, &t.id).await? };
     let now = now_ts();
     let mut rows = vec![];
     let fired = !happened.is_empty();
@@ -713,7 +956,6 @@ async fn record(db: &SqlitePool, t: &Row, happened: Vec<Happened>, skipped: Vec<
         rows.push((what, why));
     }
     rows.extend(skipped.into_iter().map(|(what, why)| (what, Some(why))));
-    let mut tx = db.begin_with(crate::db::WRITE).await?;
     let (mut ids, mut start) = (vec![], vec![]);
     for ((source, mut event), why) in rows {
         if let Some(o) = event.as_object_mut() {
@@ -721,7 +963,7 @@ async fn record(db: &SqlitePool, t: &Row, happened: Vec<Happened>, skipped: Vec<
             o.entry("time").or_insert(json!(Local::now().format("%Y-%m-%d %H:%M").to_string()));
         }
         let id = crate::commands::new_id();
-        sqlx::query("INSERT INTO trigger_runs (id, trigger_id, fired_at, finished_at, source, event, status, error) VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8)")
+        sqlx::query("INSERT INTO trigger_runs (id, trigger_id, fired_at, finished_at, source, event, status, error, flow) VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9)")
             .bind(&id)
             .bind(&t.id)
             .bind(now)
@@ -730,6 +972,7 @@ async fn record(db: &SqlitePool, t: &Row, happened: Vec<Happened>, skipped: Vec<
             .bind(event.to_string())
             .bind(if why.is_some() { "skipped" } else { "running" })
             .bind(&why)
+            .bind(why.is_none().then(|| t.flow()))
             .execute(&mut *tx)
             .await?;
         if why.is_none() {
@@ -741,7 +984,7 @@ async fn record(db: &SqlitePool, t: &Row, happened: Vec<Happened>, skipped: Vec<
         sqlx::query("UPDATE triggers SET last_fired_at = ?1 WHERE id = ?2").bind(now).bind(&t.id).execute(&mut *tx).await?;
     }
     match mark {
-        Mark::None => {}
+        Mark::None | Mark::Call { .. } => {}
         Mark::State(b) => {
             // Taken fresh: it may have moved on (nextPollAt) since the trigger was read.
             let state: String = sqlx::query_scalar("SELECT state FROM triggers WHERE id = ?1").bind(&t.id).fetch_one(&mut *tx).await?;
@@ -757,28 +1000,108 @@ async fn record(db: &SqlitePool, t: &Row, happened: Vec<Happened>, skipped: Vec<
     Ok((ids, start))
 }
 
-/// Carry a run on from its current step until it ends or waits.
-async fn advance(app: &AppHandle, run_id: &str, _going: Going) {
+/// Start whatever of a run can start now, each path a task of its own, or write how the run stands. Every step comes back
+/// here when it is over. `capped`: today's spend cap is reached, so nothing more starts.
+async fn go(app: &AppHandle, run_id: &str, capped: bool) {
     let db = app.state::<AppState>().db.clone();
-    let Ok(run) = run_row(&db, run_id).await else { return };
-    let Ok(Some(t)) = get_row(&db, &run.trigger_id).await else { return };
-    let result = futures_util::FutureExt::catch_unwind(std::panic::AssertUnwindSafe(steps_from(app, &t, run))).await;
-    if let Err(e) = result.unwrap_or_else(|_| Err(AppError::Other("the run failed unexpectedly (a bug in MultiZone)".into()))) {
-        let _ = sqlx::query(
-            "UPDATE trigger_runs SET status = 'failed', error = ?1, finished_at = ?2,
-                steps_log = CASE WHEN json_extract(steps_log, '$[#-1].status') IN ('running', 'retrying') THEN json_set(steps_log, '$[#-1].status', 'failed') ELSE steps_log END WHERE id = ?3",
-        )
-            .bind(e.to_string())
-            .bind(now_ts())
-            .bind(run_id)
-            .execute(&db)
-            .await;
+    match claim(&db, run_id, capped).await {
+        Ok((id, start)) => {
+            for at in start {
+                step_on(app, run_id, at, Going::new(&id));
+            }
+            changed(app, json!({ "id": id, "runId": run_id }));
+        }
+        Err(e) => tracing::warn!("automation run {run_id}: {e}"),
     }
-    changed(app, json!({ "id": t.id, "runId": run_id }));
 }
+
+/// Mark what can start as running, in one write with reading it, so two paths that end together never both start the
+/// step they meet in. Gives the trigger's id and the log entries to run; with none, and none going, the run's end is written.
+async fn claim(db: &SqlitePool, run_id: &str, capped: bool) -> AppResult<(String, Vec<usize>)> {
+    let mut tx = db.begin_with(crate::db::WRITE).await?;
+    let run: RunRow = sqlx::query_as(&format!("SELECT {RUN_COLS} FROM trigger_runs WHERE id = ?1")).bind(run_id).fetch_one(&mut *tx).await?;
+    if !matches!(&run.status[..], "running" | "waiting") {
+        return Ok((run.trigger_id, vec![]));
+    }
+    let t: Option<Row> = sqlx::query_as(&format!("SELECT {COLS} FROM triggers WHERE id = ?1")).bind(&run.trigger_id).fetch_optional(&mut *tx).await?;
+    let Some(t) = t.map(|t| t.as_of(&run)) else { return Ok((run.trigger_id, vec![])) }; // deleted meanwhile
+    let steps = t.steps();
+    let mut log = flow::full_log(&steps, !t.prompt.is_empty(), run.log());
+    let ready = flow::ready(&steps, &mut log);
+    let held = capped && !ready.is_empty();
+    let start: Vec<usize> = if held { vec![] } else { ready.iter().map(|n| n - 1).collect() };
+    for at in &start {
+        log[*at]["status"] = json!("running");
+        log[*at]["at"] = json!(now_ts());
+    }
+    let (status, error) = match flow::status(&log) {
+        s @ ("running" | "waiting") => (s, held.then_some(AT_CAP)),
+        _ if held => ("failed", Some(AT_CAP)),
+        s => (s, None),
+    };
+    sqlx::query("UPDATE trigger_runs SET status = ?1, step = ?2, steps_log = ?3, error = COALESCE(?4, error), finished_at = ?5 WHERE id = ?6")
+        .bind(status)
+        .bind(flow::behind(&log) as i64)
+        .bind(Value::Array(flow::stored(&log)).to_string())
+        .bind(error)
+        .bind((!matches!(status, "running" | "waiting")).then(now_ts))
+        .bind(run_id)
+        .execute(&mut *tx)
+        .await?;
+    tx.commit().await?;
+    Ok((t.id, start))
+}
+
+/// Run entry `at` of a run's log (step `at` + 1), then see what comes after it.
+fn step_on(app: &AppHandle, run_id: &str, at: usize, going: Going) {
+    let (app, run_id) = (app.clone(), run_id.to_string());
+    tauri::async_runtime::spawn(async move {
+        let db = app.state::<AppState>().db.clone();
+        let result = futures_util::FutureExt::catch_unwind(std::panic::AssertUnwindSafe(one_step(&app, &run_id, at))).await;
+        let capped = match result.unwrap_or_else(|_| Err(AppError::Other("the run failed unexpectedly (a bug in MultiZone)".into()))) {
+            Ok(capped) => capped,
+            Err(e) => {
+                let _ = sqlx::query("UPDATE trigger_runs SET error = ?1, steps_log = json_set(steps_log, ?2 || '.status', 'failed', ?2 || '.error', ?1) WHERE id = ?3 AND json_extract(steps_log, ?2 || '.status') IS NOT 'stopped'")
+                    .bind(e.to_string())
+                    .bind(format!("$[{at}]"))
+                    .bind(&run_id)
+                    .execute(&db)
+                    .await;
+                at_cap(&db, &run_id).await // it may have spent the last of it, or have been refused for that
+            }
+        };
+        go(&app, &run_id, capped).await;
+        drop(going);
+    });
+}
+
+/// Write entry `at` of a run's log, leaving the others to their own paths. False, and nothing written: the step was stopped
+/// meanwhile, or the run is gone.
+async fn put_entry(db: &SqlitePool, run_id: &str, at: usize, entry: &Value) -> AppResult<bool> {
+    let sql = "UPDATE trigger_runs SET steps_log = json_set(steps_log, ?1, json(?2)) WHERE id = ?3 AND json_extract(steps_log, ?1 || '.status') IN ('running', 'retrying')";
+    Ok(sqlx::query(sql).bind(format!("$[{at}]")).bind(entry.to_string()).bind(run_id).execute(db).await?.rows_affected() > 0)
+}
+
+/// Entry `at` is at work in `chat` from now on, which Stop then ends: until here it ends the step itself (`end_tries`).
+/// False: it did, or the run is gone.
+async fn take_up(db: &SqlitePool, run_id: &str, at: usize, chat: &str) -> AppResult<bool> {
+    let sql = "UPDATE trigger_runs SET chat_id = COALESCE(chat_id, ?1), steps_log = json_remove(json_set(steps_log, ?2 || '.chatId', ?1), ?2 || '.retryAt')
+                WHERE id = ?3 AND json_extract(steps_log, ?2 || '.status') IN ('running', 'retrying')";
+    Ok(sqlx::query(sql).bind(chat).bind(format!("$[{at}]")).bind(run_id).execute(db).await?.rows_affected() > 0)
+}
+
+async fn at_work(db: &SqlitePool, run_id: &str, at: usize) -> bool {
+    run_row(db, run_id).await.is_ok_and(|r| r.log().get(at).is_some_and(flow::working))
+}
+
+/// What a run says when the cap stopped it between two steps.
+const AT_CAP: &str = "Stopped: this automation reached its daily spend cap and was paused.";
 
 /// The source text of a run started by "Run now": never held by a cap.
 pub const BY_HAND: &str = "it was run by hand";
+/// "Run once" in the flow editor: by hand too, and it asks before anything that sends, writes or runs a command
+/// (`restart::asks_first`), whatever the zones let their agents do unasked.
+pub const ONCE: &str = "you ran it once";
 
 fn local_midnight_ms() -> i64 {
     Local::now().date_naive().and_hms_opt(0, 0, 0).and_then(|d| d.and_local_timezone(Local).earliest()).map_or(0, |d| d.timestamp_millis())
@@ -804,10 +1127,25 @@ pub(crate) async fn over_budget(db: &SqlitePool, chat_id: &str, before: i64, roo
     chat_cost_micros(db, chat_id).await - before >= room
 }
 
+/// What the tries of the steps a run is on have cost and is not booked yet: a step's cost is, when it ends.
+async fn not_booked(db: &SqlitePool, run_id: &str) -> i64 {
+    let log = run_row(db, run_id).await.map(|r| r.log()).unwrap_or_default();
+    log.iter().filter(|e| flow::working(e)).map(|e| e["attempts"].as_array().into_iter().flatten().filter_map(|a| a["costMicros"].as_i64()).sum::<i64>() - e["charged"].as_i64().unwrap_or(0)).sum()
+}
+
 async fn cap_reached(db: &SqlitePool, t: &Row) -> bool {
     match t.daily_cap_micros {
         Some(cap) => spent_today(db, &t.id).await >= cap,
         None => false,
+    }
+}
+
+/// Does its automation's cap keep this run from starting another step?
+async fn at_cap(db: &SqlitePool, run_id: &str) -> bool {
+    let Ok(run) = run_row(db, run_id).await else { return true };
+    match get_row(db, &run.trigger_id).await {
+        Ok(Some(t)) => !run.by_hand() && cap_reached(db, &t).await,
+        _ => true,
     }
 }
 
@@ -858,7 +1196,7 @@ async fn pause_at_cap(app: &AppHandle, t: &Row, run_id: &str, chat_id: Option<&s
     let cap = t.daily_cap_micros.unwrap_or(0) as f64 / 1e6;
     let spent = spent_today(&db, &t.id).await as f64 / 1e6;
     let message = format!("It has spent ${spent:.2} today, its cap is ${cap:.2}. Resume it to carry on (raise the cap first, or wait for tomorrow).");
-    let _ = sqlx::query("UPDATE triggers SET enabled = 0, last_error = ?1, updated_at = ?2 WHERE id = ?3")
+    let _ = sqlx::query("UPDATE triggers SET enabled = 0, last_error = ?1, updated_at = MAX(?2, updated_at + 1) WHERE id = ?3")
         .bind(format!("Paused: reached its daily spend cap of ${cap:.2}."))
         .bind(now_ts())
         .bind(&t.id)
@@ -889,187 +1227,209 @@ async fn condition_holds(db: &SqlitePool, http: &reqwest::Client, c: &Value, ans
     Ok((held, json!({ "type": kind, "text": c["text"], "question": c["question"], "step": c["step"], "result": held })))
 }
 
-/// Step 1 is the trigger's own run; `steps[i]` is step i + 2. Outputs of the
-/// steps so far are in the log, so a run resumes after an approval or a restart.
-async fn steps_from(app: &AppHandle, t: &Row, run: RunRow) -> AppResult<()> {
+/// Runs entry `at` of the run's log (0 is the trigger's own run, `steps[i]` is entry i + 1): its condition, its question,
+/// its zone. A try a close cut off goes on from what its entry holds. Says whether the spend cap was reached with it.
+async fn one_step(app: &AppHandle, run_id: &str, at: usize) -> AppResult<bool> {
     let db = app.state::<AppState>().db.clone();
     let http = app.state::<AppState>().http.clone();
+    let run = run_row(&db, run_id).await?;
+    let t = &get_row(&db, &run.trigger_id).await?.ok_or_else(|| AppError::NotFound(format!("trigger {}", run.trigger_id)))?.as_of(&run);
     let event: Value = serde_json::from_str(&run.event).unwrap_or_default();
     let steps = t.steps();
-    let manual = run.source == BY_HAND;
-    let mut step = run.step as usize;
-    let mut log: Vec<Value> = serde_json::from_str(&run.steps_log).unwrap_or_default();
-    // What the last close left of the step the run is on: its tries so far, and the chat of the one it was in.
-    let mut left = log.get(step).cloned();
-    log.truncate(step);
-    if !manual && restart::has_more(&db, left.as_ref()).await? && cap_reached(&db, t).await {
+    let manual = run.by_hand();
+    let n = at + 1;
+    let log = flow::full_log(&steps, !t.prompt.is_empty(), run.log());
+    let left = log[at].clone();
+    let begun = !left["chatId"].is_null() || !left["attempts"].is_null();
+    if !manual && (begun || !left["carried"].is_null()) && restart::has_more(&db, Some(&left)).await? && cap_reached(&db, t).await {
         pause_at_cap(app, t, &run.id, run.chat_id.as_deref()).await;
         return Err(AppError::Other("Not carried on after MultiZone closed: this automation reached its daily spend cap and was paused.".into()));
     }
-    let mut first_chat = run.chat_id.clone();
-    while step <= steps.len() {
-        // What each step answered (empty when it skipped or only asked), and the last answer there was.
-        let outs: Vec<String> = log.iter().map(|e| e["output"].as_str().unwrap_or("").to_string()).collect();
-        let previous = log.iter().rev().find(|e| e["status"] == "done").and_then(|e| e["output"].as_str().map(String::from)).or_else(|| run.output.clone().filter(|_| step > 0)).unwrap_or_default();
-        let mut fields = event.clone();
-        if let Some(o) = fields.as_object_mut() {
-            o.insert("previous".into(), json!(previous));
-            o.insert("steps".into(), Value::Object(outs.iter().enumerate().map(|(i, v)| ((i + 1).to_string(), json!(v))).collect()));
+    // What each step before this one answered (empty when it skipped or only asked), and the last answer there was.
+    // Only those before it: what another path has or hasn't said yet must not decide what this one does.
+    let before = flow::before(&steps, n);
+    let outs: Vec<String> = log.iter().enumerate().map(|(i, e)| e["output"].as_str().filter(|_| before.contains(&(i + 1))).unwrap_or("").to_string()).collect();
+    let previous = Some(flow::previous(&steps, &log, &event, n)).filter(|p| !p.is_empty() || log.iter().any(|e| e["status"] == "done")).or_else(|| run.output.clone().filter(|_| at > 0)).unwrap_or_default();
+    let mut fields = event.clone();
+    if let Some(o) = fields.as_object_mut() {
+        o.insert("previous".into(), json!(previous));
+        o.insert("steps".into(), Value::Object(outs.iter().enumerate().map(|(i, v)| ((i + 1).to_string(), json!(v))).collect()));
+    }
+    let spec = if at == 0 { json!({ "type": "run" }) } else { steps[at - 1].clone() };
+    let mut entry = left;
+    entry["type"] = spec["type"].clone();
+    // A step that had begun, or was let go on, keeps its verdict.
+    if !begun && entry["condition"].is_null() && !spec["if"].is_null() {
+        let looked_at = match spec["if"]["step"].as_u64() {
+            Some(0) => flow::event_text(&event),
+            Some(s) => outs.get(s as usize - 1).cloned().unwrap_or_default(),
+            None => previous.clone(),
+        };
+        let (held, shown) = condition_holds(&db, &http, &spec["if"], &looked_at).await.map_err(|e| AppError::Other(format!("Step {n}'s condition: {e}")))?;
+        entry["condition"] = shown;
+        entry["at"] = json!(now_ts());
+        if spec["type"] == "split" {
+            entry["status"] = json!("done");
+            entry["output"] = json!(if held { "yes" } else { "no" });
+        } else if !held {
+            entry["status"] = json!("skipped");
         }
-        let spec = if step == 0 { json!({ "type": "run" }) } else { steps[step - 1].clone() };
-        let left = left.take();
-        // A step that had begun keeps its verdict.
-        let mut condition = left.as_ref().map(|l| l["condition"].clone()).filter(|c| !c.is_null());
-        let begun = left.as_ref().is_some_and(|l| !l["chatId"].is_null() || !l["attempts"].is_null());
-        if !begun && condition.is_none() && !spec["if"].is_null() {
-            let looked_at = spec["if"]["step"].as_u64().map(|n| outs.get((n as usize).saturating_sub(1)).cloned().unwrap_or_default()).unwrap_or_else(|| previous.clone());
-            let (held, shown) = condition_holds(&db, &http, &spec["if"], &looked_at).await.map_err(|e| AppError::Other(format!("Step {}'s condition: {e}", step + 1)))?;
-            if !held {
-                log.push(json!({ "type": spec["type"], "status": "skipped", "condition": shown, "at": now_ts() }));
-                sqlx::query("UPDATE trigger_runs SET steps_log = ?1, step = ?2 WHERE id = ?3").bind(Value::Array(log.clone()).to_string()).bind(step as i64 + 1).bind(&run.id).execute(&db).await?;
-                step += 1;
+        if entry["status"] != "running" {
+            put_entry(&db, &run.id, at, &entry).await?;
+            return Ok(false);
+        }
+    }
+    let asks = spec["ask"].as_str().filter(|_| !begun && entry["answeredAt"].is_null());
+    if spec["type"] == "approval" || asks.is_some() {
+        let words = asks.or(spec["message"].as_str()).filter(|m| !m.trim().is_empty()).unwrap_or("Approve to carry on: {{previous}}");
+        let message = render(words, &fields);
+        entry["status"] = json!("waiting");
+        entry["message"] = json!(message);
+        entry["at"] = json!(now_ts());
+        if !put_entry(&db, &run.id, at, &entry).await? {
+            return Ok(false);
+        }
+        let title = format!("\"{}\" is waiting for you", t.name);
+        let short: String = message.chars().take(200).collect();
+        changed(app, json!({ "id": t.id, "runId": run.id, "approval": { "title": title, "message": short } }));
+        if let Some(chat) = &run.chat_id {
+            crate::phone_notify::notify(app, &db, chat, crate::phone_notify::Kind::Waiting, &title, &short).await;
+        }
+        return Ok(false);
+    }
+    let zone = if at == 0 { t.zone_id.clone() } else { spec["zoneId"].as_str().map(String::from).or(t.zone_id.clone()) };
+    let template = if at == 0 { t.prompt.clone() } else { spec["prompt"].as_str().unwrap_or("").to_string() };
+    let prompt = render(&template, &fields);
+    let retries = spec["retries"].as_i64().unwrap_or(t.retries).clamp(0, chain::MAX_RETRIES);
+
+    // A deleted zone fails at once with a plain reason, not five retries of a database error.
+    let gone = match &zone {
+        Some(z) => sqlx::query_scalar::<_, i64>("SELECT COUNT(*) FROM zones WHERE id = ?1").bind(z).fetch_one(&db).await? == 0,
+        None => false,
+    };
+    entry["status"] = json!("running");
+    if !put_entry(&db, &run.id, at, &entry).await? {
+        return Ok(false);
+    }
+    let mut attempts: Vec<Value> = entry["attempts"].as_array().cloned().unwrap_or_default();
+    let mut cost: i64 = attempts.iter().filter_map(|a| a["costMicros"].as_i64()).sum();
+    // Booked when the run was picked up.
+    let charged = entry["charged"].as_i64().unwrap_or(0);
+    let mut carry = restart::cut_off_chat(&entry);
+    if let Some(when) = entry["retryAt"].as_i64().filter(|_| carry.is_none()) {
+        if !wait_for_try(&db, &run.id, at, (when - now_ts()).min(3_600_000)).await {
+            return Ok(false);
+        }
+    }
+    let mut offline = 0;
+    let (chat_id, answer, failed) = loop {
+        let nth = attempts.len() as u32 + 1;
+        let (chat, answer, failed) = match gone {
+            true => (None, String::new(), Some(ZONE_GONE.to_string())),
+            false => {
+                let ran = match carry.take() {
+                    Some(chat) => carry_on(app, t, &run, chat, zone.clone(), &prompt, &event, at, nth).await,
+                    None => run_step(app, t, &run, zone.clone(), &prompt, &event, at, nth).await,
+                };
+                match ran {
+                    Ok((c, a, f)) => (Some(c), a, f),
+                    Err(_) if !at_work(&db, &run.id, at).await => return Ok(false),
+                    Err(e) => (None, String::new(), Some(e.to_string())),
+                }
+            }
+        };
+        // The computer has just started, and its network or a model server on it has not: nothing was sent, so this
+        // is no try. The same chat goes on when the provider answers.
+        if let Some(c) = chat.as_ref().filter(|_| (t.carry_on || t.catch_up > 0) && offline < 5 && now_ts() - started() < 600_000) {
+            if failed.is_some() && restart::unreachable(&db, c).await {
+                let wait = chain::retry_delay_secs(10, offline + 1);
+                offline += 1;
+                let mut waiting = entry.clone();
+                waiting["status"] = json!("retrying");
+                waiting["chatId"] = json!(c);
+                waiting["attempts"] = json!(attempts);
+                waiting["error"] = json!(failed);
+                waiting["retryAt"] = json!(now_ts() + wait * 1000);
+                if !put_entry(&db, &run.id, at, &waiting).await? {
+                    return Ok(false);
+                }
                 changed(app, json!({ "id": t.id, "runId": run.id }));
+                if !wait_for_try(&db, &run.id, at, wait * 1000).await {
+                    return Ok(false);
+                }
+                carry = chat;
                 continue;
             }
-            condition = Some(shown);
         }
-        if spec["type"] == "approval" {
-            let message = render(spec["message"].as_str().filter(|m| !m.trim().is_empty()).unwrap_or("Approve to carry on: {{previous}}"), &fields);
-            log.push(json!({ "type": "approval", "status": "waiting", "message": message, "condition": condition, "at": now_ts() }));
-            sqlx::query("UPDATE trigger_runs SET status = 'waiting', step = ?1, steps_log = ?2 WHERE id = ?3")
-                .bind(step as i64)
-                .bind(Value::Array(log).to_string())
-                .bind(&run.id)
-                .execute(&db)
-                .await?;
-            let title = format!("\"{}\" is waiting for you", t.name);
-            let short: String = message.chars().take(200).collect();
-            changed(app, json!({ "id": t.id, "runId": run.id, "approval": { "title": title, "message": short } }));
-            if let Some(chat) = &first_chat {
-                crate::phone_notify::notify(app, &db, chat, crate::phone_notify::Kind::Waiting, &title, &short).await;
-            }
-            return Ok(());
+        let spent = match &chat {
+            Some(c) => chat_cost_micros(&db, c).await,
+            None => 0,
+        };
+        cost += spent;
+        attempts.push(json!({ "chatId": chat, "error": failed, "costMicros": spent, "at": now_ts() }));
+        let again = !gone && tries_again(&entry, failed.as_deref(), nth as i64, retries);
+        if !again {
+            break (chat, answer, failed);
         }
-        let zone = if step == 0 { t.zone_id.clone() } else { spec["zoneId"].as_str().map(String::from).or(t.zone_id.clone()) };
-        let template = if step == 0 { t.prompt.clone() } else { spec["prompt"].as_str().unwrap_or("").to_string() };
-        let prompt = render(&template, &fields);
-        let retries = spec["retries"].as_i64().unwrap_or(t.retries).clamp(0, chain::MAX_RETRIES);
-
-        // A deleted zone fails at once with a plain reason, not five retries of a database error.
-        let gone = match &zone {
-            Some(z) => sqlx::query_scalar::<_, i64>("SELECT COUNT(*) FROM zones WHERE id = ?1").bind(z).fetch_one(&db).await? == 0,
+        let wait = chain::retry_delay_secs(t.backoff_seconds, nth);
+        let mut waiting = entry.clone();
+        waiting["status"] = json!("retrying");
+        waiting["attempts"] = json!(attempts);
+        waiting["error"] = json!(failed);
+        waiting["retryAt"] = json!(now_ts() + wait * 1000);
+        waiting["at"] = json!(now_ts());
+        waiting.as_object_mut().map(|o| o.remove("chatId"));
+        if !put_entry(&db, &run.id, at, &waiting).await? {
+            return Ok(false);
+        }
+        // Retries cost money too: a failing step can't spend past the cap, nor can two paths together.
+        let broke = !manual && match t.daily_cap_micros {
+            Some(cap) => spent_today(&db, &t.id).await + not_booked(&db, &run.id).await >= cap,
             None => false,
         };
-        let mut entry = left.unwrap_or_else(|| json!({ "type": "run", "condition": condition }));
-        entry["status"] = json!("running");
-        let show = |entry: &Value| {
-            let shown: Vec<Value> = log.iter().chain([entry]).cloned().collect();
-            sqlx::query("UPDATE trigger_runs SET steps_log = ?1, step = ?2 WHERE id = ?3").bind(Value::Array(shown).to_string()).bind(step as i64).bind(&run.id).execute(&db)
-        };
-        show(&entry).await?;
-        let mut attempts: Vec<Value> = entry["attempts"].as_array().cloned().unwrap_or_default();
-        let mut cost: i64 = attempts.iter().filter_map(|a| a["costMicros"].as_i64()).sum();
-        // Booked when the run was picked up.
-        let charged = entry["charged"].as_i64().unwrap_or(0);
-        let mut carry = restart::cut_off_chat(&entry);
-        if let Some(at) = entry["retryAt"].as_i64().filter(|_| carry.is_none()) {
-            let wait = (at - now_ts()).clamp(0, 3_600_000);
-            tokio::time::sleep(std::time::Duration::from_millis(wait as u64)).await;
+        if broke {
+            break (chat, answer, failed);
         }
-        let mut offline = 0;
-        let (chat_id, answer, failed) = loop {
-            let n = attempts.len() as u32 + 1;
-            let (chat, answer, failed) = match gone {
-                true => (None, String::new(), Some(ZONE_GONE.to_string())),
-                false => {
-                    let ran = match carry.take() {
-                        Some(chat) => carry_on(app, t, &run, chat, zone.clone(), &prompt, &event, step, n).await,
-                        None => run_step(app, t, &run, zone.clone(), &prompt, &event, step, n).await,
-                    };
-                    match ran {
-                        Ok((c, a, f)) => (Some(c), a, f),
-                        Err(e) => (None, String::new(), Some(e.to_string())),
-                    }
-                }
-            };
-            // The computer has just started, and its network or a model server on it has not: nothing was sent, so this
-            // is no try. The same chat goes on when the provider answers.
-            if let Some(c) = chat.as_ref().filter(|_| (t.carry_on || t.catch_up > 0) && offline < 5 && now_ts() - started() < 600_000) {
-                if failed.is_some() && restart::unreachable(&db, c).await {
-                    let wait = chain::retry_delay_secs(10, offline + 1);
-                    offline += 1;
-                    let mut waiting = entry.clone();
-                    waiting["status"] = json!("retrying");
-                    waiting["chatId"] = json!(c);
-                    waiting["attempts"] = json!(attempts);
-                    waiting["error"] = json!(failed);
-                    waiting["retryAt"] = json!(now_ts() + wait * 1000);
-                    show(&waiting).await?;
-                    changed(app, json!({ "id": t.id, "runId": run.id }));
-                    tokio::time::sleep(std::time::Duration::from_secs(wait as u64)).await;
-                    carry = chat;
-                    continue;
-                }
-            }
-            let spent = match &chat {
-                Some(c) => chat_cost_micros(&db, c).await,
-                None => 0,
-            };
-            cost += spent;
-            attempts.push(json!({ "chatId": chat, "error": failed, "costMicros": spent, "at": now_ts() }));
-            if let Some(c) = &chat {
-                first_chat.get_or_insert(c.clone());
-            }
-            let again = failed.is_some() && failed.as_deref() != Some(STOPPED) && n as i64 <= retries && !gone;
-            // Retries cost money too: a failing step can't spend past the cap.
-            let broke = again && !manual && match t.daily_cap_micros {
-                Some(cap) => spent_today(&db, &t.id).await + cost - charged >= cap,
-                None => false,
-            };
-            if !again || broke {
-                break (chat, answer, failed);
-            }
-            let wait = chain::retry_delay_secs(t.backoff_seconds, n);
-            show(&json!({ "type": "run", "status": "retrying", "attempts": attempts, "retryAt": now_ts() + wait * 1000, "error": failed, "at": now_ts(),
-                "condition": condition, "charged": charged, "carried": entry["carried"] })).await?;
-            changed(app, json!({ "id": t.id, "runId": run.id }));
-            tokio::time::sleep(std::time::Duration::from_secs(wait as u64)).await;
-        };
-        let cut: String = answer.chars().take(4000).collect();
-        log.push(json!({
-            "type": "run", "status": if failed.as_deref() == Some(STOPPED) { "stopped" } else if failed.is_some() { "failed" } else { "done" }, "chatId": chat_id, "output": cut,
-            "attempts": attempts, "costMicros": cost, "condition": condition, "error": failed, "carried": entry["carried"], "at": now_ts(),
-        }));
-        sqlx::query("UPDATE trigger_runs SET chat_id = COALESCE(chat_id, ?1), output = ?2, steps_log = ?3, step = ?4, cost_micros = cost_micros + ?5, resumes = 0, in_call = NULL WHERE id = ?6")
-            .bind(&chat_id)
-            .bind(&cut)
-            .bind(Value::Array(log.clone()).to_string())
-            .bind(step as i64 + 1)
-            .bind(cost - charged)
-            .bind(&run.id)
-            .execute(&db)
-            .await?;
-        let stopped = !manual && cap_reached(&db, t).await;
-        if stopped {
-            pause_at_cap(app, t, &run.id, chat_id.as_deref()).await;
-        }
-        if failed.as_deref() == Some(STOPPED) {
-            sqlx::query("UPDATE trigger_runs SET status = 'stopped', finished_at = ?1 WHERE id = ?2").bind(now_ts()).bind(&run.id).execute(&db).await?;
-            changed(app, json!({ "id": t.id, "runId": run.id }));
-            return Ok(());
-        }
-        if let Some(e) = failed {
-            return Err(AppError::Other(e));
-        }
-        hand_on(app, t, &run.id, step + 1, &cut).await;
-        if stopped && step < steps.len() {
-            return Err(AppError::Other("Stopped: this automation reached its daily spend cap and was paused.".into()));
-        }
-        step += 1;
         changed(app, json!({ "id": t.id, "runId": run.id }));
+        if !wait_for_try(&db, &run.id, at, wait * 1000).await {
+            return Ok(false);
+        }
+    };
+    let cut: String = answer.chars().take(4000).collect();
+    let mut over = json!({
+        "type": "run", "status": if failed.as_deref() == Some(STOPPED) { "stopped" } else if failed.is_some() { "failed" } else { "done" }, "chatId": chat_id, "output": cut,
+        "attempts": attempts, "costMicros": cost, "condition": entry["condition"], "error": failed, "carried": entry["carried"], "at": now_ts(),
+    });
+    for k in ["id", "message", "answeredAt", "note"] {
+        if !entry[k].is_null() {
+            over[k] = entry[k].clone();
+        }
     }
-    sqlx::query("UPDATE trigger_runs SET status = 'done', finished_at = ?1 WHERE id = ?2").bind(now_ts()).bind(&run.id).execute(&db).await?;
-    Ok(())
+    let ended = sqlx::query("UPDATE trigger_runs SET chat_id = COALESCE(chat_id, ?1), output = ?2, steps_log = json_set(steps_log, ?3, json(?4)), cost_micros = cost_micros + ?5, resumes = 0, error = COALESCE(?6, error)
+                              WHERE id = ?7 AND json_extract(steps_log, ?3 || '.status') IN ('running', 'retrying')")
+        .bind(&chat_id)
+        .bind(&cut)
+        .bind(format!("$[{at}]"))
+        .bind(over.to_string())
+        .bind(cost - charged)
+        .bind(failed.as_deref().filter(|f| *f != STOPPED))
+        .bind(&run.id)
+        .execute(&db)
+        .await?;
+    if ended.rows_affected() == 0 {
+        return Ok(false); // stopped meanwhile, and booked there
+    }
+    if let Some(c) = &chat_id {
+        restart::forget(&db, &run.id, c).await?;
+    }
+    let capped = !manual && cap_reached(&db, t).await;
+    if capped {
+        pause_at_cap(app, t, &run.id, chat_id.as_deref()).await;
+    }
+    if failed.is_none() {
+        hand_on(app, t, &run.id, run.source == ONCE, n, &cut).await;
+    }
+    Ok(capped)
 }
 
 /// The real-model check found drafts pasted into prose, where nothing can pick them out (docs/REAL_MODEL_CHECK.md).
@@ -1093,25 +1453,29 @@ fn preload_group(kind: &str) -> Option<&'static str> {
 
 const ZONE_GONE: &str = "The zone this step runs was deleted. Choose another zone in the automation.";
 
-/// A step's turn: nobody is watching, and with `carry_on` its calls are noted on the run (`restart`).
-fn step_turn(t: &Row, run: &RunRow) -> TurnOverride {
-    TurnOverride { unattended: true, autonomous: true, journal: t.carry_on.then(|| run.id.clone()), ..Default::default() }
+/// A step's turn: nobody is watching. Its calls are noted on the run (`restart`), also with `carry_on` off: what counts is
+/// how that stands when the app starts again.
+fn step_turn(run: &RunRow) -> TurnOverride {
+    TurnOverride { unattended: true, autonomous: true, journal: Some(run.id.clone()), ..Default::default() }
 }
 
 /// Arrows on a board from step `n` into chats (The Grid, step 8): while the automation is on and inside its daily cap, the
 /// step's answer goes into each such chat as a turn of its own, marked as material, not instructions. What those turns
-/// cost counts as the run's, so towards the cap. A Run now of an automation that is off hands nothing on.
-async fn hand_on(app: &AppHandle, t: &Row, run_id: &str, n: usize, answer: &str) {
+/// cost counts as the run's, so towards the cap. A Run now of an automation that is off hands nothing on; a Run once does
+/// all of it, and that chat asks before what has an effect.
+async fn hand_on(app: &AppHandle, t: &Row, run_id: &str, once: bool, n: usize, answer: &str) {
     let db = app.state::<AppState>().db.clone();
     if answer.trim().is_empty() {
         return;
     }
-    let targets = match crate::handover::step_targets(&db, &t.id, n).await {
+    let steps = t.steps();
+    let which = flow::called(t.run_name.as_deref(), &steps, n);
+    let targets = match crate::handover::step_targets(&db, &t.id, &flow::id_of(&steps, n)).await {
         Ok(v) if !v.is_empty() => v,
         _ => return,
     };
     let on = get_row(&db, &t.id).await.ok().flatten().is_some_and(|r| r.enabled);
-    if !on || cap_reached(&db, t).await {
+    if !(on || once) || cap_reached(&db, t).await {
         return;
     }
     // What the cap leaves now; each turn stops between its steps once it has spent that (parallel turns each get the whole room).
@@ -1120,17 +1484,17 @@ async fn hand_on(app: &AppHandle, t: &Row, run_id: &str, n: usize, answer: &str)
         None => None,
     };
     for (chat, key) in targets {
-        let (app, db, run_id, trigger, name, text) = (app.clone(), db.clone(), run_id.to_string(), t.id.clone(), t.name.clone(), answer.to_string());
+        let (app, db, run_id, trigger, name, which, text) = (app.clone(), db.clone(), run_id.to_string(), t.id.clone(), t.name.clone(), which.clone(), answer.to_string());
         tauri::async_runtime::spawn(async move {
             let before = chat_cost_micros(&db, &chat).await;
             let parts = vec![
-                InputPart::HiddenText { text: crate::handover::step_material(&name, n, &text) },
-                InputPart::Text { text: format!("\"{name}\" handed over step {n}'s answer.") },
+                InputPart::HiddenText { text: crate::handover::step_material(&name, &which, &text) },
+                InputPart::Text { text: format!("\"{name}\" handed over {which}'s answer.") },
             ];
             let state = app.state::<AppState>();
-            let ov = TurnOverride { unattended: true, autonomous: true, cost_stop: room.map(|r| (before, r)), ..Default::default() };
+            let ov = TurnOverride { unattended: true, autonomous: true, cost_stop: room.map(|r| (before, r)), asks_first: once, ..Default::default() };
             if let Err(e) = run_send_entry(&EngineCtx::from_state(&state), &StreamSink::tauri(app.clone()), &chat, parts, ov).await {
-                tracing::warn!("automation {trigger}: handing step {n} to chat {chat} failed: {e}");
+                tracing::warn!("automation {trigger}: handing {which} to chat {chat} failed: {e}");
             }
             let spent = (chat_cost_micros(&db, &chat).await - before).max(0);
             let _ = sqlx::query("UPDATE trigger_runs SET cost_micros = cost_micros + ?1 WHERE id = ?2").bind(spent).bind(&run_id).execute(&db).await;
@@ -1152,6 +1516,9 @@ async fn carry_on(app: &AppHandle, t: &Row, run: &RunRow, chat: String, zone: Op
     if there == 0 {
         return Err(AppError::Other("The chat of this step was deleted, so it can't carry on.".into()));
     }
+    if !take_up(&state.db, &run.id, step, &chat).await? {
+        return Err(AppError::Other(STOPPED.into()));
+    }
     let since = match restart::left_at(&state.db, &chat).await? {
         // Nothing was asked of a model yet: this try begins anew.
         restart::Left::NotBegun => {
@@ -1162,7 +1529,7 @@ async fn carry_on(app: &AppHandle, t: &Row, run: &RunRow, chat: String, zone: Op
         restart::Left::Over(at) if !restart::unreachable(&state.db, &chat).await => at,
         _ => {
             let at = now_ts();
-            let ov = TurnOverride { replay: true, ..step_turn(t, run) };
+            let ov = TurnOverride { replay: true, ..step_turn(run) };
             if let Err(e) = crate::commands::messages::resume::run_resume_owned_as(EngineCtx::from_state(&state), StreamSink::tauri(app.clone()), chat.clone(), ov).await {
                 return Ok((chat, String::new(), Some(e.to_string())));
             }
@@ -1177,18 +1544,17 @@ async fn carry_on(app: &AppHandle, t: &Row, run: &RunRow, chat: String, zone: Op
 async fn run_step(app: &AppHandle, t: &Row, run: &RunRow, zone: Option<String>, prompt: &str, event: &Value, step: usize, attempt: u32) -> AppResult<(String, String, Option<String>)> {
     let state = app.state::<AppState>();
     let zone_id = zone.clone();
+    run_row(&state.db, &run.id).await?; // deleted meanwhile: nothing more runs
     let chat = crate::commands::chats::insert_chat(&state.db, zone, t.project_id.clone()).await?;
+    if run.source == ONCE {
+        restart::ask_always(&state.db, &chat.id).await?;
+    }
     // The row links to its chat while it runs, not only at the end.
     // So does the step, which is also how a run the app closed on is charged (`close_cut_off`).
-    sqlx::query(
-        "UPDATE trigger_runs SET chat_id = COALESCE(chat_id, ?1),
-            steps_log = json_set(json_insert(steps_log, ?3, json('{\"type\":\"run\",\"status\":\"running\"}')), ?3 || '.chatId', ?1) WHERE id = ?2",
-    )
-    .bind(&chat.id)
-    .bind(&run.id)
-    .bind(format!("$[{step}]"))
-    .execute(&state.db)
-    .await?;
+    if !take_up(&state.db, &run.id, step, &chat.id).await? {
+        sqlx::query("DELETE FROM chats WHERE id = ?1").bind(&chat.id).execute(&state.db).await?;
+        return Err(AppError::Other(STOPPED.into()));
+    }
     if let Some(g) = preload_group(&t.kind) {
         // Refused (not in the zone's tools) just leaves the group held back, as before.
         crate::tools::load_tools::run(&json!({ "group": g }), &state.db, &chat.id, zone_id.as_deref()).await;
@@ -1196,7 +1562,11 @@ async fn run_step(app: &AppHandle, t: &Row, run: &RunRow, zone: Option<String>, 
     let title = format!(
         "{}{}{} · {}",
         t.name,
-        if step > 0 { format!(" (step {})", step + 1) } else { String::new() },
+        match flow::name_of(t.run_name.as_deref(), &t.steps(), step + 1) {
+            Some(name) => format!(": {name}"),
+            None if step > 0 => format!(" (step {})", step + 1),
+            None => String::new(),
+        },
         if attempt > 1 { format!(" (try {attempt})") } else { String::new() },
         Local::now().format("%b %-d %H:%M"),
     );
@@ -1227,7 +1597,7 @@ async fn run_step(app: &AppHandle, t: &Row, run: &RunRow, zone: Option<String>, 
     let ctx = EngineCtx::from_state(&state);
     let sink = StreamSink::tauri(app.clone());
     // With its chat: what it spent before it failed counts towards the day's cap.
-    if let Err(e) = run_send_entry(&ctx, &sink, &chat.id, parts, step_turn(t, run)).await {
+    if let Err(e) = run_send_entry(&ctx, &sink, &chat.id, parts, step_turn(run)).await {
         return Ok((chat.id, String::new(), Some(e.to_string())));
     }
     outcome(&state.db, chat.id, start).await
@@ -1255,107 +1625,276 @@ async fn outcome(db: &SqlitePool, chat: String, since: i64) -> AppResult<(String
 }
 
 /// Answer what a run waits on: an approval, or what to do about a step a close cut off. Carry on (`again`: run the
-/// half-done call once more), or stop it there.
-pub async fn answer(app: &AppHandle, run_id: &str, approve: bool, note: Option<String>, again: bool) -> AppResult<TriggerRun> {
+/// half-done call once more), or stop there: what follows that step doesn't run, another path goes on. `step` says which
+/// one when two paths wait at once.
+pub async fn answer(app: &AppHandle, run_id: &str, approve: bool, note: Option<String>, again: bool, step: Option<usize>) -> AppResult<TriggerRun> {
     let db = app.state::<AppState>().db.clone();
-    let run = run_row(&db, run_id).await?;
-    if run.status != "waiting" {
-        return Err(AppError::Conflict(format!("That run isn't waiting for an approval (it is {}).", run.status)));
-    }
-    let mut log: Vec<Value> = serde_json::from_str(&run.steps_log).unwrap_or_default();
-    let cut_off = log.last().is_some_and(|l| l["status"] == "cut_off");
-    if again && !(approve && cut_off && log.last().is_some_and(|l| l["canRepeat"] == true)) {
-        return Err(bad("This run has no half-done call to run again."));
-    }
-    if let Some(last) = log.last_mut() {
-        last["status"] = json!(match (cut_off, approve) {
-            (true, true) => "running",
-            (true, false) => "stopped",
-            (false, true) => "approved",
-            (false, false) => "rejected",
-        });
-        last["answeredAt"] = json!(now_ts());
-        if let Some(n) = note.as_ref().filter(|n| !n.trim().is_empty()) {
-            last["note"] = json!(n);
+    let (run, at, status, half_done) = take_answer(&db, run_id, approve, note.as_deref(), again, step).await?;
+    let going = Going::new(&run.trigger_id);
+    if status == "running" {
+        if let Some(chat) = half_done {
+            tell_cut_off(&db, &run, at, &chat, again, note.as_deref()).await?;
         }
+        step_on(app, run_id, at, going);
+    } else {
+        // A path the cap stopped meanwhile stays stopped while the cap holds.
+        let capped = match get_row(&db, &run.trigger_id).await? {
+            Some(t) => run.error.as_deref() == Some(AT_CAP) && cap_reached(&db, &t).await,
+            None => false,
+        };
+        go(app, run_id, capped).await;
     }
-    let chat = log.last().and_then(restart::cut_off_chat);
-    // Claimed in one statement, so two answers (phone and window) can't both carry it on.
-    let claimed = sqlx::query("UPDATE trigger_runs SET status = ?1, step = step + ?2, steps_log = ?3, finished_at = ?4, resumes = 0 WHERE id = ?5 AND status = 'waiting'")
-        .bind(if approve { "running" } else if cut_off { "stopped" } else { "rejected" })
-        .bind((approve && !cut_off) as i64)
-        .bind(Value::Array(log).to_string())
-        .bind((!approve).then(now_ts))
-        .bind(run_id)
-        .execute(&db)
-        .await?;
-    if claimed.rows_affected() == 0 {
-        return Err(AppError::Conflict("That approval was already answered.".into()));
-    }
-    if approve {
-        if let Some(chat) = chat.filter(|_| cut_off) {
-            restart::answered(&db, &run, &chat, again, note.as_deref()).await?;
-        }
-        let (app, id, going) = (app.clone(), run_id.to_string(), Going::new(&run.trigger_id));
-        tauri::async_runtime::spawn(async move { advance(&app, &id, going).await });
-    }
-    changed(app, json!({ "id": run.trigger_id, "runId": run_id }));
     let name: Option<String> = sqlx::query_scalar("SELECT name FROM triggers WHERE id = ?1").bind(&run.trigger_id).fetch_optional(&db).await?;
     Ok(as_run(run_row(&db, run_id).await?, name.unwrap_or_default()))
 }
 
-/// Retry: a run that failed goes on again from the step that failed (a fresh try of it), as the user's Retry on an
-/// automation's board frame does. Inside today's spend cap; 409 for a run that didn't fail.
+/// [`restart::answered`] for entry `at`. When that fails the step asks again, or nothing would ever carry it on.
+async fn tell_cut_off(db: &SqlitePool, run: &RunRow, at: usize, chat: &str, again: bool, note: Option<&str>) -> AppResult<()> {
+    let told = restart::answered(db, run, chat, again, note).await;
+    if told.is_err() {
+        sqlx::query("UPDATE trigger_runs SET status = 'waiting', resumes = ?1, steps_log = json_remove(json_set(steps_log, ?2 || '.status', 'cut_off'), ?2 || '.answeredAt', ?2 || '.note') WHERE id = ?3")
+            .bind(run.resumes)
+            .bind(format!("$[{at}]"))
+            .bind(&run.id)
+            .execute(db)
+            .await?;
+    }
+    told
+}
+
+/// Write the user's answer on the step it is for, in one write with reading it, so two answers (phone and window) can't
+/// both carry it on. Gives the run as it was, where the entry answered is now, what became of it, and the chat of the step
+/// a close had cut off (from the log as it was: the step may be at another place since).
+async fn take_answer(db: &SqlitePool, run_id: &str, approve: bool, note: Option<&str>, again: bool, step: Option<usize>) -> AppResult<(RunRow, usize, &'static str, Option<String>)> {
+    let mut tx = db.begin_with(crate::db::WRITE).await?;
+    let run: RunRow = sqlx::query_as(&format!("SELECT {RUN_COLS} FROM trigger_runs WHERE id = ?1")).bind(run_id).fetch_optional(&mut *tx).await?.ok_or_else(|| AppError::NotFound(format!("trigger run {run_id}")))?;
+    if run.status != "waiting" {
+        return Err(AppError::Conflict(format!("That run isn't waiting for an approval (it is {}).", run.status)));
+    }
+    let mut log = run.log();
+    let asks: Vec<usize> = (0..log.len()).filter(|i| flow::asking(&log[*i])).collect();
+    let at = match (step, &asks[..]) {
+        (Some(n), _) => *asks.iter().find(|i| **i + 1 == n).ok_or_else(|| AppError::Conflict(format!("Step {n} of that run isn't waiting; it was answered already, or never asked.")))?,
+        (None, [one]) => *one,
+        (None, []) => return Err(AppError::Conflict("That approval was already answered.".into())),
+        (None, many) => return Err(bad(format!("Steps {} of that run wait: say which one this answers (step).", many.iter().map(|i| (i + 1).to_string()).collect::<Vec<_>>().join(" and ")))),
+    };
+    let entry = &mut log[at];
+    let cut_off = entry["status"] == "cut_off";
+    if again && !(approve && cut_off && entry["canRepeat"] == true) {
+        return Err(bad("This run has no half-done call to run again."));
+    }
+    let half_done = Some(&*entry).filter(|_| cut_off).and_then(restart::cut_off_chat);
+    // A run step that asked first runs now; a step that only asks is over.
+    let status = match (approve, cut_off, entry["type"] == "approval") {
+        (true, true, _) | (true, false, false) => "running",
+        (true, false, true) => "approved",
+        (false, true, _) => "stopped",
+        (false, false, _) => "rejected",
+    };
+    entry["status"] = json!(status);
+    entry["answeredAt"] = json!(now_ts());
+    if let Some(n) = note.filter(|n| !n.trim().is_empty()) {
+        entry["note"] = json!(n);
+    }
+    let settled = flow::status(&log);
+    let (flow_now, log, at_now) = refreshed(&mut tx, &run, log, Some(at)).await?;
+    // Something is left to do, or another path is still at it: `go` writes the end.
+    let status_now = if settled == "waiting" { "waiting" } else { "running" };
+    sqlx::query("UPDATE trigger_runs SET status = ?1, step = ?2, steps_log = ?3, flow = ?4, resumes = 0 WHERE id = ?5")
+        .bind(status_now)
+        .bind(flow::behind(&log) as i64)
+        .bind(Value::Array(flow::stored(&log)).to_string())
+        .bind(flow_now)
+        .bind(run_id)
+        .execute(&mut *tx)
+        .await?;
+    tx.commit().await?;
+    Ok((run, at_now, status, half_done))
+}
+
+/// A run that goes on after it waited or failed does what the automation says now, as it always did, with each entry of
+/// its log kept by its step. Not while another path of it is at work or asks, nor when what it says now can't run or which step is which can't be told. `at`:
+/// the entry it goes on from, and where that is now.
+async fn refreshed(tx: &mut sqlx::SqliteConnection, run: &RunRow, log: Vec<Value>, at: Option<usize>) -> AppResult<(Option<String>, Vec<Value>, usize)> {
+    let t: Option<Row> = sqlx::query_as(&format!("SELECT {COLS} FROM triggers WHERE id = ?1")).bind(&run.trigger_id).fetch_optional(&mut *tx).await?;
+    let same = |log| Ok((run.flow.clone(), log, at.unwrap_or(0)));
+    let Some(t) = t else { return same(log) };
+    if run.flow.as_deref().and_then(|f| serde_json::from_str::<Value>(f).ok()).is_some_and(|f| f["keep"] == true) {
+        return same(log); // a pack's update came meanwhile (`TriggerInput::keep_runs`)
+    }
+    let (now, was) = (t.steps(), t.clone().as_of(run).steps());
+    let there = at.map_or(Some(1), |i| flow::number_of(&now, &flow::id_of(&was, i + 1)));
+    let busy = log.iter().enumerate().any(|(i, e)| Some(i) != at && (flow::working(e) || flow::asking(e)));
+    match there {
+        Some(n) if !busy && !flow::lost_track(&was, &now, &log) && flow::missing(&t.prompt, &now).is_none() => Ok((Some(t.flow()), flow::refit(&was, &now, !t.prompt.is_empty(), &log), n - 1)),
+        _ => same(log),
+    }
+}
+
+/// Is a step that failed run again by itself? Not one that was cut off with a call half done: a try starts from the prompt
+/// and would make that call again, which was the user's to say.
+fn tries_again(entry: &Value, failed: Option<&str>, nth: i64, retries: i64) -> bool {
+    failed.is_some_and(|e| e != STOPPED) && nth <= retries && entry["canRepeat"].is_null()
+}
+
+/// Woken when a run is stopped or its automation deleted: a step that waits for its next try then looks whether it still is to.
+static ENDED: tokio::sync::Notify = tokio::sync::Notify::const_new();
+
+/// Wait `ms` for step entry `at`'s next try. False: it was stopped meanwhile, or the run is gone.
+async fn wait_for_try(db: &SqlitePool, run_id: &str, at: usize, ms: i64) -> bool {
+    let over = tokio::time::sleep(std::time::Duration::from_millis(ms.max(0) as u64));
+    tokio::pin!(over);
+    loop {
+        let ended = ENDED.notified();
+        tokio::pin!(ended);
+        ended.as_mut().enable(); // before looking, so nothing that ends it in between is missed
+        if !at_work(db, run_id, at).await {
+            return false;
+        }
+        tokio::select! {
+            _ = &mut over => return true,
+            _ = &mut ended => {}
+        }
+    }
+}
+
+/// Stop a run: the turns of the steps at work, and the steps that wait for their next try. What waits for your answer
+/// still does.
+pub async fn stop(app: &AppHandle, run_id: &str) -> AppResult<TriggerRun> {
+    let state = app.state::<AppState>();
+    for chat in end_tries(&state.db, run_id).await? {
+        crate::commands::messages::cancel_chat(app, &state.active_streams, &state.tool_approvals, &chat).await;
+    }
+    go(app, run_id, false).await; // with nothing at work any more, this writes its end
+    let run = run_row(&state.db, run_id).await?;
+    let name: Option<String> = sqlx::query_scalar("SELECT name FROM triggers WHERE id = ?1").bind(&run.trigger_id).fetch_optional(&state.db).await?;
+    Ok(as_run(run, name.unwrap_or_default()))
+}
+
+/// End the steps of a run that have no chat at work: they wait for their next try, or a model judges their condition.
+/// Gives the chats of those that do.
+async fn end_tries(db: &SqlitePool, run_id: &str) -> AppResult<Vec<String>> {
+    let mut tx = db.begin_with(crate::db::WRITE).await?;
+    let run: RunRow = sqlx::query_as(&format!("SELECT {RUN_COLS} FROM trigger_runs WHERE id = ?1")).bind(run_id).fetch_optional(&mut *tx).await?.ok_or_else(|| AppError::NotFound(format!("trigger run {run_id}")))?;
+    if !matches!(&run.status[..], "running" | "waiting") {
+        return Err(AppError::Conflict(format!("That run is over (it is {}).", run.status)));
+    }
+    let (mut log, mut chats, mut spent) = (run.log(), vec![], 0);
+    for e in log.iter_mut().filter(|e| flow::working(e)) {
+        if let Some(c) = e["chatId"].as_str().filter(|_| e["retryAt"].is_null()) {
+            chats.push(c.to_string());
+        } else {
+            // Its tries are booked as when it ends by itself.
+            let cost: i64 = e["attempts"].as_array().into_iter().flatten().filter_map(|a| a["costMicros"].as_i64()).sum();
+            spent += cost - e["charged"].as_i64().unwrap_or(0);
+            e["costMicros"] = json!(cost);
+            e["status"] = json!("stopped");
+            e["error"] = json!(STOPPED);
+        }
+    }
+    sqlx::query("UPDATE trigger_runs SET steps_log = ?1, cost_micros = cost_micros + ?2 WHERE id = ?3").bind(Value::Array(log).to_string()).bind(spent).bind(run_id).execute(&mut *tx).await?;
+    tx.commit().await?;
+    ENDED.notify_waiters();
+    Ok(chats)
+}
+
+/// Retry: a run that failed goes on again from what failed (a fresh try of it, on every path that did), as the user's
+/// Retry in the flow editor does; one that was skipped runs. Inside today's spend cap; 409 for any other.
 pub async fn retry(app: &AppHandle, run_id: &str) -> AppResult<TriggerRun> {
     let db = app.state::<AppState>().db.clone();
     let run = run_row(&db, run_id).await?;
-    if run.status != "failed" {
-        return Err(AppError::Conflict(format!("Only a run that failed is retried (this one is {}).", run.status)));
+    if !matches!(run.status.as_str(), "failed" | "skipped") || run.event.contains("\"leftOut\":") {
+        return Err(AppError::Conflict(format!("Only a run that failed, or one that was skipped, can be run again (this one is {}).", if run.status == "skipped" { "a list" } else { &run.status })));
     }
     let t = get_row(&db, &run.trigger_id).await?.ok_or_else(|| AppError::NotFound(format!("trigger {}", run.trigger_id)))?;
+    if let Some(m) = not_ready(&t).filter(|_| run.status == "skipped") {
+        return Err(bad(format!("Not yet: {m}"))); // it never began, so it does what the automation says now
+    }
     if cap_reached(&db, &t).await {
         return Err(bad("This automation reached today's spend cap, so nothing was retried. Raise the cap in Settings → Automations, or retry tomorrow."));
     }
-    let mut log: Vec<Value> = serde_json::from_str(&run.steps_log).unwrap_or_default();
-    let at = log.iter().position(|e| e["status"] == "failed").unwrap_or(log.len());
-    log.truncate(at);
-    let claimed = sqlx::query("UPDATE trigger_runs SET status = 'running', step = ?1, steps_log = ?2, error = NULL, finished_at = NULL, resumes = 0, in_call = NULL WHERE id = ?3 AND status = 'failed'")
-        .bind(at as i64)
-        .bind(Value::Array(log).to_string())
-        .bind(run_id)
-        .execute(&db)
-        .await?;
-    if claimed.rows_affected() == 0 {
+    begin_again(&db, run_id).await?;
+    let _going = Going::new(&run.trigger_id);
+    go(app, run_id, false).await;
+    Ok(as_run(run_row(&db, run_id).await?, t.name))
+}
+
+/// Clear what failed in a run, so it can start again. What was done stays done, and what you said yes to stays said.
+async fn begin_again(db: &SqlitePool, run_id: &str) -> AppResult<()> {
+    let mut tx = db.begin_with(crate::db::WRITE).await?;
+    let run: RunRow = sqlx::query_as(&format!("SELECT {RUN_COLS} FROM trigger_runs WHERE id = ?1")).bind(run_id).fetch_one(&mut *tx).await?;
+    if !matches!(&run.status[..], "failed" | "skipped") {
         return Err(AppError::Conflict("That run is already being retried.".into()));
     }
-    let (a, id, going) = (app.clone(), run_id.to_string(), Going::new(&run.trigger_id));
-    tauri::async_runtime::spawn(async move { advance(&a, &id, going).await });
-    changed(app, json!({ "id": run.trigger_id, "runId": run_id }));
-    Ok(as_run(run_row(&db, run_id).await?, t.name))
+    let mut log = run.log();
+    for e in log.iter_mut().filter(|e| e["status"] == "failed") {
+        let mut fresh = json!({ "type": e["type"], "status": "later" });
+        let said = !e["message"].is_null() && !e["answeredAt"].is_null();
+        for k in ["id"].into_iter().chain(["message", "answeredAt", "note"].into_iter().filter(|_| said)) {
+            if !e[k].is_null() {
+                fresh[k] = e[k].clone();
+            }
+        }
+        *e = fresh;
+    }
+    let (flow_now, log, _) = refreshed(&mut tx, &run, log, None).await?;
+    sqlx::query("UPDATE trigger_runs SET status = 'running', step = ?1, steps_log = ?2, flow = ?3, error = NULL, finished_at = NULL, resumes = 0, in_call = NULL WHERE id = ?4")
+        .bind(flow::behind(&log) as i64)
+        .bind(Value::Array(flow::stored(&log)).to_string())
+        .bind(flow_now)
+        .bind(run_id)
+        .execute(&mut *tx)
+        .await?;
+    tx.commit().await?;
+    Ok(())
 }
 
 // ─── The clock and the pollers ──────────────────────────────────────────────
 
 /// When this app started. What is due from before then was missed while it was closed.
-fn started() -> i64 {
+pub(crate) fn started() -> i64 {
     static AT: std::sync::OnceLock<i64> = std::sync::OnceLock::new();
     *AT.get_or_init(now_ts)
 }
 
-/// The runs the last close cut off (one that waits on the user was not). `before` is when this app started.
-async fn cut_off(db: &SqlitePool, before: i64) -> AppResult<Vec<RunRow>> {
-    Ok(sqlx::query_as(&format!("SELECT {RUN_COLS} FROM trigger_runs WHERE status = 'running' AND fired_at < ?1 ORDER BY fired_at")).bind(before).fetch_all(db).await?)
+/// Until when the app was up before this start: when its clock last ticked, however it ended.
+static WAS_UP: std::sync::OnceLock<i64> = std::sync::OnceLock::new();
+
+/// From when to when the app was closed before this start. What comes within one tick of the last sign of life counts
+/// as while it was up. From 0: not known when.
+fn closed() -> (i64, i64) {
+    (WAS_UP.get().map_or(0, |up| up + ALIVE_EVERY.as_millis() as i64), started())
 }
 
-/// A cut-off run that doesn't carry on won't finish: say so, and count what the step it was on had spent.
+const ALIVE_EVERY: std::time::Duration = std::time::Duration::from_secs(20);
+
+/// The file whose time says when the app was last up.
+fn alive_file(app: &AppHandle) -> std::path::PathBuf {
+    app.state::<AppState>().app_data_dir.join("last-up")
+}
+
+/// The runs the last close cut off (one that only waits on the user was not; one that waits on one path and worked on
+/// another was). `before` is when this app started; one that began later than now is from before the clock was put back.
+async fn cut_off(db: &SqlitePool, before: i64) -> AppResult<Vec<RunRow>> {
+    let runs: Vec<RunRow> = sqlx::query_as(&format!("SELECT {RUN_COLS} FROM trigger_runs WHERE status IN ('running', 'waiting') AND (fired_at < ?1 OR fired_at > ?2) ORDER BY fired_at")).bind(before).bind(now_ts() + 60_000).fetch_all(db).await?;
+    Ok(runs.into_iter().filter(|r| r.status == "running" || { let log = r.log(); log.iter().any(flow::asking) && log.iter().any(flow::working) }).collect())
+}
+
+/// A cut-off run that doesn't carry on won't finish: say so, and count what the steps it was on had spent. A path that
+/// waits for the user can still be answered.
 async fn close_cut_off(db: &SqlitePool, run: &RunRow) -> AppResult<()> {
-    let mut log: Vec<Value> = serde_json::from_str(&run.steps_log).unwrap_or_default();
-    if let Some(step) = log.get_mut(run.step as usize) {
-        restart::charge(db, run, step).await;
-        step["status"] = json!("failed");
+    let mut log = run.log();
+    for at in 0..log.len() {
+        if flow::working(&log[at]) {
+            restart::charge(db, run, at, &mut log[at]).await;
+            log[at]["status"] = json!("failed");
+        }
     }
-    sqlx::query("UPDATE trigger_runs SET status = 'failed', error = 'The app closed during this run.', finished_at = ?1, steps_log = ?2 WHERE id = ?3")
-        .bind(now_ts())
+    let waits = log.iter().any(flow::asking);
+    sqlx::query("UPDATE trigger_runs SET status = ?1, error = 'The app closed during this run.', finished_at = ?2, steps_log = ?3 WHERE id = ?4")
+        .bind(if waits { "waiting" } else { "failed" })
+        .bind((!waits).then(now_ts))
         .bind(Value::Array(log).to_string())
         .bind(&run.id)
         .execute(db)
@@ -1366,27 +1905,40 @@ async fn close_cut_off(db: &SqlitePool, run: &RunRow) -> AppResult<()> {
 /// Start watching folders and polling. One task for the life of the app.
 pub fn start(app: AppHandle) {
     let before = started();
+    if let Some(up) = std::fs::metadata(alive_file(&app)).and_then(|m| m.modified()).ok().and_then(|t| t.duration_since(std::time::UNIX_EPOCH).ok()) {
+        let _ = WAS_UP.set(up.as_millis() as i64);
+    }
+    let alive = alive_file(&app);
+    tauri::async_runtime::spawn(async move {
+        loop {
+            let _ = std::fs::File::options().create(true).append(true).open(&alive).and_then(|f| f.set_modified(std::time::SystemTime::now()));
+            tokio::time::sleep(ALIVE_EVERY).await;
+        }
+    });
     tauri::async_runtime::spawn(async move {
         let db = app.state::<AppState>().db.clone();
         let runs = cut_off(&db, before).await.unwrap_or_else(|e| {
             tracing::warn!("reading the runs cut off by the last close: {e}");
             vec![]
         });
-        // Looked at before any run goes on: what they write from here on is theirs.
-        folder::sync_at_start(&app).await;
+        // Its lists are of what was there now, before any run goes on, however late a drive answers.
+        folder::sync(&app).await;
         let folders = app.clone();
         tauri::async_runtime::spawn(async move { folder::keep_trying(&folders).await });
         for run in runs {
             let t = get_row(&db, &run.trigger_id).await.ok().flatten();
             let done = match &t {
                 Some(t) if t.carry_on => match restart::pick_up(&db, &run).await {
-                    Ok(true) => {
-                        let (app, going) = (app.clone(), Going::new(&t.id));
-                        tauri::async_runtime::spawn(async move { advance(&app, &run.id, going).await });
-                        Ok(())
-                    }
-                    Ok(false) => {
-                        restart::tell(&app, t, &run.id).await;
+                    Ok(p) => {
+                        for at in &p.on {
+                            step_on(&app, &run.id, *at, Going::new(&t.id));
+                        }
+                        if p.asks {
+                            restart::tell(&app, t, &run.id).await;
+                        }
+                        if p.on.is_empty() {
+                            go(&app, &run.id, false).await; // closed between two steps, or another path has something to start
+                        }
                         Ok(())
                     }
                     Err(e) => Err(e),
@@ -1433,6 +1985,32 @@ fn realigned(c: &Value, due: i64, last: Option<i64>, now: i64) -> i64 {
     }
 }
 
+const STILL_ASKS: &str = "Skipped: a run is still waiting for your answer.";
+const STILL_GOES: &str = "Skipped: the run before it was still going.";
+
+/// Why a schedule's time passes without a run while one is going, for the history; None when it says so already since
+/// that run began, so one that comes round every minute doesn't fill it. `asking`: the chats that wait for the user.
+async fn skipped_for(db: &SqlitePool, trigger_id: &str, asking: &[String]) -> AppResult<Option<&'static str>> {
+    let open: Vec<RunRow> = sqlx::query_as(&format!("SELECT {RUN_COLS} FROM trigger_runs WHERE trigger_id = ?1 AND status IN ('running', 'waiting')")).bind(trigger_id).fetch_all(db).await?;
+    // One that only waits at an approval step holds nothing up.
+    let going: Vec<&RunRow> = open.iter().filter(|r| r.status == "running" || r.log().iter().any(flow::working)).collect();
+    let Some(since) = going.iter().map(|r| r.fired_at).min() else { return Ok(None) };
+    let said: bool = sqlx::query_scalar("SELECT EXISTS(SELECT 1 FROM trigger_runs WHERE trigger_id = ?1 AND status = 'skipped' AND fired_at >= ?2 AND error IN (?3, ?4))")
+        .bind(trigger_id).bind(since).bind(STILL_ASKS).bind(STILL_GOES).fetch_one(db).await?;
+    if said {
+        return Ok(None);
+    }
+    // A sub-agent of a step asks for it too.
+    let above: Vec<String> = sqlx::query_scalar(
+        "WITH RECURSIVE up(id) AS (SELECT value FROM json_each(?1) UNION SELECT c.parent_chat_id FROM chats c JOIN up ON c.id = up.id WHERE c.parent_chat_id IS NOT NULL) SELECT id FROM up",
+    )
+    .bind(json!(asking).to_string())
+    .fetch_all(db)
+    .await?;
+    let asks = going.iter().any(|r| r.log().iter().filter(|e| flow::working(e)).any(|e| above.iter().any(|c| e["chatId"] == **c)));
+    Ok(Some(if asks { STILL_ASKS } else { STILL_GOES }))
+}
+
 async fn tick(app: &AppHandle) -> AppResult<()> {
     let db = app.state::<AppState>().db.clone();
     let rows: Vec<Row> = sqlx::query_as(&format!(
@@ -1461,11 +2039,6 @@ async fn tick(app: &AppHandle) -> AppResult<()> {
             }
             // Moved on as it fires: a crash mid-run must not fire it again.
             let mark = json!({ "nextRunAt": next_time(&c, now), "lastDue": due });
-            if running {
-                state.as_object_mut().unwrap().extend(mark.as_object().unwrap().clone());
-                save_state(&db, &t.id, &state, None).await;
-                continue;
-            }
             let at = |ms: i64, f: &str| chrono::TimeZone::timestamp_millis_opt(&Local, ms).single().map(|d| d.format(f).to_string()).unwrap_or_default();
             let (n, late) = (passed(&c, due, now), now - due > 120_000);
             let source = match (late, n) {
@@ -1473,7 +2046,15 @@ async fn tick(app: &AppHandle) -> AppResult<()> {
                 (true, 1) => format!("its scheduled time ({}) passed while MultiZone was closed or the computer slept", at(due, "%a %-d %b %H:%M")),
                 (true, n) => format!("{n} scheduled times passed while MultiZone was closed or the computer slept (the first {}): one run for all of them", at(due, "%a %-d %b %H:%M")),
             };
-            if let Err(e) = fire_all(app, &t.id, vec![(source, json!({ "scheduledFor": due, "missed": n - 1 }))], vec![], Mark::State(mark), false).await {
+            let what = (source, json!({ "scheduledFor": due, "missed": n - 1 }));
+            let (happened, skipped) = if running {
+                let mut asking: Vec<String> = app.state::<AppState>().tool_approvals.lock().await.values().map(|a| a.chat_id.clone()).collect();
+                asking.extend(crate::questions::pending(None).into_iter().map(|q| q.chat_id));
+                (vec![], skipped_for(&db, &t.id, &asking).await?.map(|why| (what, why.to_string())).into_iter().collect())
+            } else {
+                (vec![what], vec![])
+            };
+            if let Err(e) = fire_all(app, &t.id, happened, skipped, Mark::State(mark), false).await {
                 tracing::warn!("trigger {}: {e}", t.name);
             }
             continue;
@@ -1483,10 +2064,14 @@ async fn tick(app: &AppHandle) -> AppResult<()> {
         if state["nextPollAt"].as_i64().is_some_and(|n| n > now && n <= now + every) || busy(&t.id) {
             continue;
         }
+        let Some(checking) = Checking::new(&t.id) else { continue };
         state["nextPollAt"] = json!(now + every);
         let app = app.clone();
         save_state(&db, &t.id, &state, t.last_error.as_deref()).await;
-        tauri::async_runtime::spawn(async move { poll(&app, t).await });
+        tauri::async_runtime::spawn(async move {
+            poll(&app, t).await;
+            drop(checking);
+        });
     }
     Ok(())
 }
@@ -1499,12 +2084,36 @@ pub struct Found {
     pub left_out: Vec<String>,
 }
 
-/// How many to run for when a trigger that catches up has not looked for a while (the app closed, the computer
-/// asleep, no network). None: an ordinary poll.
-fn coming_back(t: &Row, now: i64) -> Option<usize> {
+/// It has not looked for a while: the app closed, the computer asleep, no network.
+pub fn long_gap(t: &Row, now: i64) -> bool {
     let every = t.config()["pollMinutes"].as_i64().unwrap_or(5).max(1) * 60_000;
-    let last = t.state()["lastPollAt"].as_i64()?;
-    (t.catch_up > 0 && now - last > (2 * every).max(600_000)).then_some(t.catch_up as usize)
+    t.state()["lastPollAt"].as_i64().is_some_and(|last| now - last > (2 * every).max(600_000))
+}
+
+/// How many to run for when a trigger that catches up has not looked for a while. None: an ordinary poll.
+fn coming_back(t: &Row, now: i64) -> Option<usize> {
+    (t.catch_up > 0 && long_gap(t, now)).then_some(t.catch_up as usize)
+}
+
+/// The triggers being checked now. One check at a time: two from the same bookmark would find the same things.
+static CHECKING: std::sync::Mutex<Vec<String>> = std::sync::Mutex::new(vec![]);
+
+struct Checking(String);
+
+impl Checking {
+    fn new(id: &str) -> Option<Self> {
+        let mut c = CHECKING.lock().ok().filter(|c| !c.iter().any(|x| x == id))?;
+        c.push(id.to_string());
+        Some(Checking(id.to_string()))
+    }
+}
+
+impl Drop for Checking {
+    fn drop(&mut self) {
+        if let Ok(mut c) = CHECKING.lock() {
+            c.retain(|x| *x != self.0);
+        }
+    }
 }
 
 /// The newest `most` of what came meanwhile, newest first, and the line that says what was left out.
@@ -1513,33 +2122,53 @@ fn newest_first(mut found: Found, most: usize) -> (Vec<Happened>, Option<(Happen
     let mut names: Vec<String> = found.events.into_iter().map(|(s, _)| s).rev().collect();
     names.append(&mut found.left_out);
     let run = run.into_iter().rev().map(|(s, e)| (format!("{s} (it came while MultiZone was closed or offline)"), e)).collect();
-    (run, (!names.is_empty()).then(|| left_out(names, most)))
+    (run, (!names.is_empty()).then(|| left_out(names, most, " while MultiZone was closed or offline")))
 }
 
-/// The history's one line for what catching up left out.
-pub fn left_out(names: Vec<String>, most: usize) -> (Happened, String) {
+/// The history's one line for what catching up left out. `when` it came: " while …".
+pub fn left_out(names: Vec<String>, most: usize, when: &str) -> (Happened, String) {
     let n = names.len();
     let shown: Vec<&str> = names.iter().take(20).map(String::as_str).collect();
     let rest = n - shown.len();
     let and = if rest > 0 { format!("; and {rest} more") } else { String::new() };
-    let why = format!("Skipped: this automation catches up on the newest {most}. Not run: {}{and}.", shown.join("; "));
-    ((format!("{n} more came while MultiZone was closed or offline"), json!({ "leftOut": n, "names": names.iter().take(200).collect::<Vec<_>>() })), why)
+    let (more, does) = if most > 0 { (" more", format!("catches up on the newest {most}")) } else { ("", "doesn't catch up".to_string()) };
+    let why = format!("Skipped: this automation {does}. Not run: {}{and}.", shown.join("; "));
+    ((format!("{n}{more} came{when}"), json!({ "leftOut": n, "names": names.iter().take(200).collect::<Vec<_>>() })), why)
+}
+
+/// It isn't checked while one of its runs goes, so after a long one the gap counts from that run's end. Not when the
+/// app was closed since the last check: then nobody looked.
+async fn not_since_its_run(db: &SqlitePool, t: &mut Row) {
+    let mut state = t.state();
+    let Some(last) = state["lastPollAt"].as_i64().filter(|l| *l >= started()) else { return };
+    let ended: Option<i64> = sqlx::query_scalar("SELECT MAX(finished_at) FROM trigger_runs WHERE trigger_id = ?1 AND status != 'skipped'").bind(&t.id).fetch_one(db).await.unwrap_or_default();
+    if let Some(ended) = ended.filter(|e| *e > last) {
+        state["lastPollAt"] = json!(ended);
+        t.state = state.to_string();
+    }
 }
 
 /// Check a mail or calendar trigger now: fire for what is new, keep the bookmark.
-async fn poll(app: &AppHandle, t: Row) {
+async fn poll(app: &AppHandle, mut t: Row) {
     let db = app.state::<AppState>().db.clone();
+    not_since_its_run(&db, &mut t).await;
     let now = now_ts();
     // An event about to start is never one that was missed.
     let newest = coming_back(&t, now).filter(|_| t.config()["mode"] != "soon");
-    let result = match t.kind.as_str() {
+    let look = async { match t.kind.as_str() {
         "imap" => poll_imap(&db, &t, newest).await,
-        "gmail" => crate::google::poll_gmail(app, &t, newest, now).await,
+        "gmail" => crate::google::poll_gmail(&db, &app.state::<AppState>().http, &t, newest, now).await,
         "calendar" if t.config()["icsUrl"].as_str().is_some_and(|u| !u.is_empty()) => ics::poll(&app.state::<AppState>().http, &t.config(), &t.state(), now).await,
-        "calendar" => crate::google::poll_calendar(app, &t).await,
-        "github" => poll_github(app, &db, &t, newest).await,
-        _ => return,
-    };
+        "calendar" => crate::google::poll_calendar(&db, &app.state::<AppState>().http, &t).await,
+        "github" => poll_github(app, &db, &t, newest, now).await,
+        _ => Ok(Found::default()),
+    } };
+    // A connection that the computer slept through may never answer.
+    let result = tokio::time::timeout(std::time::Duration::from_secs(300), look).await.unwrap_or_else(|_| Err(AppError::Other("It didn't answer for five minutes.".into())));
+    // Paused, deleted or set to look somewhere else meanwhile: what this found, and its bookmark, are of no use.
+    if !matches!(get_row(&db, &t.id).await, Ok(Some(n)) if n.enabled && n.config == t.config) {
+        return;
+    }
     let done = match result {
         Ok(mut found) => {
             found.bookmark["lastPollAt"] = json!(now);
@@ -1554,7 +2183,9 @@ async fn poll(app: &AppHandle, t: Row) {
     };
     if let Err(e) = done {
         tracing::warn!("trigger {} poll failed: {e}", t.name);
-        let _ = sqlx::query("UPDATE triggers SET last_error = ?1 WHERE id = ?2").bind(e.to_string()).bind(&t.id).execute(&db).await;
+        // The network often comes back a moment after the computer wakes: the first failure is tried again in a minute.
+        let _ = sqlx::query("UPDATE triggers SET last_error = ?1, state = CASE WHEN ?3 THEN json_set(state, '$.nextPollAt', ?4) ELSE state END WHERE id = ?2")
+            .bind(e.to_string()).bind(&t.id).bind(t.last_error.is_none()).bind(now_ts() + 60_000).execute(&db).await;
     }
     changed(app, json!({ "id": t.id }));
 }
@@ -1593,9 +2224,11 @@ async fn poll_imap(db: &SqlitePool, t: &Row, newest: Option<usize>) -> AppResult
     Ok(Found { events, bookmark: json!({ "uidValidity": got.uid_validity, "lastUid": got.last_uid }), left_out })
 }
 
-async fn poll_github(app: &AppHandle, db: &SqlitePool, t: &Row, newest: Option<usize>) -> AppResult<Found> {
+async fn poll_github(app: &AppHandle, db: &SqlitePool, t: &Row, newest: Option<usize>, now: i64) -> AppResult<Found> {
     let token = crate::secret_store::get(db, &password_key(&t.id)).await?.ok_or_else(|| bad("No GitHub token stored for this trigger."))?;
-    let (mut events, bookmark) = github::poll(&app.state::<AppState>().http, &t.config(), &token, &t.state()).await?;
+    // Many at once are taken over several checks; after a long gap the rest are passed over.
+    let most = if long_gap(t, now) { usize::MAX } else { github::MAX_PER_POLL };
+    let (mut events, bookmark) = github::poll(&app.state::<AppState>().http, &t.config(), &token, &t.state(), most).await?;
     if newest.is_none() {
         events.truncate(github::MAX_PER_POLL);
     }
@@ -1618,9 +2251,19 @@ pub fn private_address(ip: std::net::IpAddr) -> bool {
     }
 }
 
+/// The run this same call started before, when the caller never got the answer (a crash, a lost connection) and calls
+/// again. One that failed is not in the way of a new one, nor is one that said something else under the same id.
+async fn delivered(db: impl sqlx::SqliteExecutor<'_>, id: &str, delivery: &str, body: &str) -> AppResult<Option<String>> {
+    if delivery.is_empty() {
+        return Ok(None);
+    }
+    Ok(sqlx::query_scalar("SELECT id FROM trigger_runs WHERE trigger_id = ?1 AND fired_at > ?2 AND status NOT IN ('failed', 'skipped') AND json_extract(event, '$.deliveryId') = ?3 AND json_extract(event, '$.body') = ?4 LIMIT 1")
+        .bind(id).bind(now_ts() - 86_400_000).bind(delivery).bind(body).fetch_optional(db).await?)
+}
+
 /// A webhook arrived. Checks the token and where it came from, then fires.
 /// `from` is the socket's peer and any forwarded-for addresses (a tunnel).
-pub async fn webhook(app: &AppHandle, id: &str, token: &str, from: &[std::net::IpAddr], body: &[u8], content_type: &str) -> AppResult<String> {
+pub async fn webhook(app: &AppHandle, id: &str, token: &str, from: &[std::net::IpAddr], body: &[u8], content_type: &str, delivery: &str) -> AppResult<String> {
     let db = app.state::<AppState>().db.clone();
     let t = get_row(&db, id).await?.filter(|t| t.kind == "webhook");
     let Some(t) = t else { return Err(AppError::NotFound("no such webhook".into())) };
@@ -1640,9 +2283,11 @@ pub async fn webhook(app: &AppHandle, id: &str, token: &str, from: &[std::net::I
     let text = String::from_utf8_lossy(body).into_owned();
     let cut: String = text.chars().take(100_000).collect();
     let parsed: Value = serde_json::from_str(&cut).unwrap_or(Value::Null);
-    let event = json!({ "body": cut, "json": parsed, "contentType": content_type });
+    let event = json!({ "body": cut, "json": parsed, "contentType": content_type, "deliveryId": delivery });
     let source = format!("a webhook was called ({} bytes)", body.len());
-    fire(app, id, source, event, false).await
+    let mark = Mark::Call { delivery: delivery.to_string(), body: event["body"].as_str().unwrap_or("").to_string() };
+    let ids = fire_all(app, id, vec![(source, event)], vec![], mark, false).await?;
+    Ok(ids.into_iter().next().unwrap_or_default())
 }
 
 #[cfg(test)]
@@ -1684,7 +2329,7 @@ mod tests {
         assert_eq!((t.daily_cap_usd, t.retries, t.backoff_seconds), (Some(0.5), 2, 1));
         let row = get_row(&db, &t.id).await.unwrap().unwrap();
         assert!(!cap_reached(&db, &row).await);
-        let mut add = |id: &str, ago_ms: i64, micros: i64| {
+        let add = |id: &str, ago_ms: i64, micros: i64| {
             let (db, tid, id) = (db.clone(), t.id.clone(), id.to_string());
             async move {
                 sqlx::query("INSERT INTO trigger_runs (id, trigger_id, fired_at, source, status, cost_micros) VALUES (?1, ?2, ?3, 's', 'done', ?4)")
@@ -1786,7 +2431,6 @@ mod tests {
         let dir = std::env::temp_dir();
         let f = check_config("folder", &json!({ "path": dir.to_string_lossy() })).unwrap();
         assert_eq!((f["globs"].clone(), f["debounceMs"].as_i64()), (json!(["*"]), Some(2000)));
-        assert!(check_config("folder", &json!({ "path": "/no/such/place" })).is_err());
         assert!(check_config("folder", &json!({ "path": dir.to_string_lossy(), "globs": ["[bad"] })).is_err());
         assert!(check_config("schedule", &json!({ "repeat": "daily" })).is_err());
         assert!(check_config("schedule", &json!({ "repeat": "interval", "intervalMinutes": 5 })).is_ok());
@@ -1798,7 +2442,7 @@ mod tests {
         assert_eq!(check_config("imap", &json!({ "host": "h", "username": "u" })).unwrap()["pollMinutes"], 5);
         assert!(check_config("teleport", &json!({})).is_err());
         assert!(check_steps(&[json!({ "type": "approval" }), json!({ "type": "run", "prompt": "p" })]).is_ok());
-        assert!(check_steps(&[json!({ "type": "run" })]).is_err());
+        assert!(check_steps(&[json!({ "type": "run" })]).is_ok() && flow::missing("p", &[json!({ "type": "run" })]).is_some());
     }
 
     #[tokio::test]
@@ -1871,6 +2515,40 @@ mod tests {
         assert_eq!(runs(&db, Some(&hook.id), None, 10).await.unwrap().len(), 4);
     }
 
+    /// Catch-up is on for a new automation, and still its first look only notes what is already there. (A folder's: folder.rs.)
+    #[tokio::test]
+    async fn a_new_mail_or_github_automation_runs_on_nothing_already_there() {
+        let db = SqlitePool::connect("sqlite::memory:").await.unwrap();
+        crate::db::MIGRATOR.run(&db).await.unwrap();
+        let f: fakes::Fake = Default::default();
+        for i in 0..40 {
+            fakes::add_mail(&f, "Old <o@example.com>", &format!("old {i}"), "x");
+        }
+        let config = json!({ "host": "127.0.0.1", "port": fakes::serve_imap(f.clone(), 0).await, "tls": false, "username": "me@example.com" });
+        let t = upsert(&db, TriggerInput { kind: "imap".into(), prompt: "p".into(), config: Some(config), password: Some("secret".into()), ..Default::default() }).await.unwrap();
+        let row = get_row(&db, &t.id).await.unwrap().unwrap();
+        assert_eq!((row.catch_up, coming_back(&row, now_ts())), (5, None), "never looked, so nothing was missed");
+        let found = poll_imap(&db, &row, coming_back(&row, now_ts())).await.unwrap();
+        assert_eq!((found.events.len(), found.left_out.len(), found.bookmark["lastUid"].as_u64()), (0, 0, Some(40)));
+        let issues = [json!({ "number": 1 }), json!({ "number": 2 })];
+        assert!(github::extract(&json!({ "repo": "o/r", "event": "issue" }), &issues, None, usize::MAX).0.is_empty());
+    }
+
+    /// A long time closed: only the newest few are run for, within the cap on runs an hour, and the rest are one line.
+    #[tokio::test]
+    async fn many_missed_events_stay_within_the_hours_cap() {
+        let db = SqlitePool::connect("sqlite::memory:").await.unwrap();
+        crate::db::MIGRATOR.run(&db).await.unwrap();
+        for (cap, run, skipped) in [(20, 5, 1), (3, 3, 3)] {
+            let t = upsert(&db, TriggerInput { kind: "webhook".into(), prompt: "p".into(), catch_up: Some(5), max_per_hour: Some(cap), ..Default::default() }).await.unwrap();
+            let row = get_row(&db, &t.id).await.unwrap().unwrap();
+            let found = Found { events: (0..500).map(|i| (format!("e{i}"), json!({ "n": i }))).collect(), ..Default::default() };
+            let (events, rest) = newest_first(found, row.catch_up as usize);
+            let (ids, start) = record(&db, &row, events, rest.into_iter().collect(), Mark::None, false, false).await.unwrap();
+            assert_eq!((start.len(), ids.len() - start.len()), (run, skipped), "cap {cap}");
+        }
+    }
+
     /// The runs and the mark that their events are dealt with stand or fall together.
     #[tokio::test]
     async fn a_firing_and_its_bookmark_are_one_write() {
@@ -1883,7 +2561,7 @@ mod tests {
         sqlx::query("CREATE TRIGGER no BEFORE UPDATE OF state ON triggers WHEN instr(NEW.state, 'boom') BEGIN SELECT RAISE(ABORT, 'disk'); END").execute(&db).await.unwrap();
         assert!(record(&db, &row, some(2), vec![], Mark::State(json!({ "lastUid": "boom" })), false, false).await.is_err());
         assert_eq!(runs(&db, None, None, 10).await.unwrap().len(), 0, "no run without its bookmark");
-        let (ids, start) = record(&db, &row, some(3), vec![left_out((0..24).map(|i| format!("f{i}")).collect(), 3)], Mark::State(json!({ "lastUid": 5 })), false, false).await.unwrap();
+        let (ids, start) = record(&db, &row, some(3), vec![left_out((0..24).map(|i| format!("f{i}")).collect(), 3, " while MultiZone was closed")], Mark::State(json!({ "lastUid": 5 })), false, false).await.unwrap();
         assert_eq!((ids.len(), start.as_slice()), (4, &ids[..2]), "the first two get the hour's cap");
         assert_eq!(get_row(&db, &t.id).await.unwrap().unwrap().state(), json!({ "nextPollAt": 9, "lastUid": 5 }));
         let all = runs(&db, None, Some("skipped"), 10).await.unwrap();
@@ -1911,14 +2589,88 @@ mod tests {
         assert_eq!((t.catch_up, t.carry_on), (MAX_CATCH_UP, true));
         let kept = upsert(&db, TriggerInput { id: Some(t.id.clone()), kind: "webhook".into(), prompt: "p".into(), ..Default::default() }).await.unwrap();
         assert_eq!((kept.catch_up, kept.carry_on), (MAX_CATCH_UP, true), "left out keeps them");
+        // New ones have both on where the source can look back; one stored with them off stays off through an edit.
         let plain = upsert(&db, TriggerInput { kind: "webhook".into(), prompt: "p".into(), ..Default::default() }).await.unwrap();
-        assert_eq!((plain.catch_up, plain.carry_on), (0, false), "off unless asked for");
+        assert_eq!((plain.catch_up, plain.carry_on), (0, true));
+        let github = upsert(&db, TriggerInput { kind: "github".into(), prompt: "p".into(), config: Some(json!({ "repo": "o/r" })), password: Some("x".into()), ..Default::default() }).await.unwrap();
+        assert_eq!((github.catch_up, github.carry_on), (5, true));
+        let folder = upsert(&db, TriggerInput { kind: "folder".into(), prompt: "p".into(), config: Some(json!({ "path": std::env::temp_dir() })), catch_up: Some(0), carry_on: Some(false), ..Default::default() }).await.unwrap();
+        let edited = upsert(&db, TriggerInput { id: Some(folder.id), kind: "folder".into(), prompt: "q".into(), config: Some(json!({ "path": std::env::temp_dir() })), ..Default::default() }).await.unwrap();
+        assert_eq!((edited.catch_up, edited.carry_on), (0, false));
         let now = now_ts();
         let row = |last: Value, n| { let db = db.clone(); let id = t.id.clone(); async move { Row { state: last.to_string(), catch_up: n, ..get_row(&db, &id).await.unwrap().unwrap() } } };
         assert_eq!(coming_back(&row(json!({ "lastPollAt": now - 3_600_000 }), 5).await, now), Some(5));
         assert_eq!(coming_back(&row(json!({ "lastPollAt": now - 300_000 }), 5).await, now), None, "an ordinary wait");
         assert_eq!(coming_back(&row(json!({ "lastPollAt": now - 3_600_000 }), 0).await, now), None);
         assert_eq!(coming_back(&row(json!({}), 5).await, now), None, "never looked yet");
+    }
+
+    #[tokio::test]
+    async fn a_long_run_is_not_a_time_the_app_was_closed() {
+        let db = SqlitePool::connect("sqlite::memory:").await.unwrap();
+        crate::db::MIGRATOR.run(&db).await.unwrap();
+        let t = upsert(&db, TriggerInput { kind: "gmail".into(), prompt: "p".into(), ..Default::default() }).await.unwrap();
+        let mut row = get_row(&db, &t.id).await.unwrap().unwrap();
+        let (hour, open) = (3_600_000, started());
+        sqlx::query("INSERT INTO trigger_runs (id, trigger_id, fired_at, finished_at, source, status) VALUES ('r', ?1, ?2, ?3, 's', 'done')").bind(&t.id).bind(open).bind(open + hour).execute(&db).await.unwrap();
+        let now = open + hour + 20_000;
+        row.state = json!({ "lastPollAt": open }).to_string();
+        assert!(long_gap(&row, now));
+        not_since_its_run(&db, &mut row).await;
+        assert!(!long_gap(&row, now) && long_gap(&row, now + hour), "from the run's end");
+        // The run a close cut off is marked failed at the next start: that is no look.
+        row.state = json!({ "lastPollAt": open - hour }).to_string();
+        not_since_its_run(&db, &mut row).await;
+        assert!(long_gap(&row, now));
+    }
+
+    #[test]
+    fn one_check_at_a_time() {
+        let first = Checking::new("a-trigger");
+        assert!(first.is_some() && Checking::new("a-trigger").is_none() && Checking::new("another").is_some());
+        drop(first);
+        assert!(Checking::new("a-trigger").is_some());
+    }
+
+    #[tokio::test]
+    async fn a_call_made_again_runs_once_unless_its_run_failed() {
+        let db = SqlitePool::connect("sqlite::memory:").await.unwrap();
+        crate::db::MIGRATOR.run(&db).await.unwrap();
+        let t = upsert(&db, TriggerInput { kind: "webhook".into(), prompt: "p".into(), ..Default::default() }).await.unwrap();
+        let row = get_row(&db, &t.id).await.unwrap().unwrap();
+        let call = |delivery: &'static str, body: &'static str| {
+            let what = vec![("a webhook was called".to_string(), json!({ "body": body, "deliveryId": delivery }))];
+            let mark = Mark::Call { delivery: delivery.into(), body: body.into() };
+            let (db, row) = (&db, &row);
+            async move { record(db, row, what, vec![], mark, false, false).await.unwrap() }
+        };
+        let (ids, start) = call("d1", "a").await;
+        assert_eq!((ids.len(), start.len()), (1, 1));
+        assert_eq!(call("d1", "a").await, (ids, vec![]), "answered with the first one's run");
+        assert_eq!(call("d1", "b").await.1.len(), 1, "the same id on another message");
+        assert_eq!((call("d2", "a").await.1.len(), call("", "a").await.1.len(), call("", "a").await.1.len()), (1, 1, 1));
+        sqlx::query("UPDATE trigger_runs SET status = 'failed'").execute(&db).await.unwrap();
+        assert_eq!(call("d1", "a").await.1.len(), 1, "the app closed on it: the second call runs");
+    }
+
+    #[tokio::test(flavor = "multi_thread")]
+    async fn calls_at_the_same_moment_share_the_hours_cap_and_the_first_ones_run() {
+        let dir = tempfile::tempdir().unwrap();
+        let db = crate::db::init(dir.path()).await.unwrap();
+        let t = upsert(&db, TriggerInput { kind: "webhook".into(), prompt: "p".into(), max_per_hour: Some(3), ..Default::default() }).await.unwrap();
+        let row = get_row(&db, &t.id).await.unwrap().unwrap();
+        let at_once = |same: bool| {
+            let calls = (0..12).map(|i| {
+                let (db, row, delivery) = (db.clone(), row.clone(), if same { "d".to_string() } else { format!("d{i}") });
+                tokio::spawn(async move {
+                    let what = vec![("called".to_string(), json!({ "body": "", "deliveryId": delivery }))];
+                    record(&db, &row, what, vec![], Mark::Call { delivery, body: String::new() }, false, false).await.unwrap().1.len()
+                })
+            });
+            futures_util::future::join_all(calls)
+        };
+        assert_eq!(at_once(true).await.into_iter().map(|n| n.unwrap()).sum::<usize>(), 1);
+        assert_eq!(at_once(false).await.into_iter().map(|n| n.unwrap()).sum::<usize>(), 2, "one of the three was taken");
     }
 
     /// A clock that moved, a computer that slept: one run, at the right time, and not the same time twice.
@@ -1954,6 +2706,9 @@ mod tests {
         m.run(&db).await.unwrap();
         let t = get(&db, "t").await.unwrap().unwrap();
         assert_eq!((t.name.as_str(), t.carry_on, t.catch_up), ("Old", false, 0));
+        // Saved again by something that doesn't send the two fields: still off.
+        let t = upsert(&db, TriggerInput { id: Some("t".into()), kind: "webhook".into(), prompt: "q".into(), ..Default::default() }).await.unwrap();
+        assert_eq!((t.carry_on, t.catch_up), (false, 0));
         let r = run_row(&db, "r").await.unwrap();
         assert_eq!((r.status.as_str(), r.resumes, r.in_call), ("waiting", 0, None));
     }
@@ -1994,5 +2749,27 @@ mod tests {
         let made = from_pack(&db, &pack["automations"][1], "Hook (2)", &Default::default()).await.unwrap();
         let t = get(&db, &made).await.unwrap().unwrap();
         assert_eq!((t.enabled, &t.config["public"]), (false, &json!(false)), "not open to the internet unless the user opens it");
+    }
+
+    #[tokio::test]
+    async fn a_password_the_keychain_keeps_shut_is_not_a_missing_one() {
+        use crate::secret_store::fake::{keychain, Mood};
+        let db = sqlx::sqlite::SqlitePoolOptions::new().max_connections(1).connect("sqlite::memory:").await.unwrap();
+        crate::db::MIGRATOR.run(&db).await.unwrap();
+        keychain(Mood::Opens, &[]);
+        let mail = TriggerInput { kind: "imap".into(), prompt: "p".into(), config: Some(json!({ "host": "h", "username": "u" })), ..Default::default() };
+        let m = upsert(&db, TriggerInput { password: Some("pw".into()), ..mail.clone() }).await.unwrap();
+        // The next start, and macOS says no.
+        let f = keychain(Mood::Refuses, &[(&password_key(&m.id), "pw")]);
+        let row = get_row(&db, &m.id).await.unwrap().unwrap();
+        for _ in 0..3 {
+            let e = poll_imap(&db, &row, None).await.err().unwrap().to_string();
+            assert!(e.contains("Ask again") && !e.contains("No app password"), "{e}");
+        }
+        assert!(get(&db, &m.id).await.unwrap().unwrap().has_password);
+        let saved = upsert(&db, TriggerInput { id: Some(m.id.clone()), name: "Renamed".into(), ..mail }).await.unwrap();
+        assert_eq!(saved.name, "Renamed", "other changes still save");
+        assert!(set_enabled(&db, &m.id, true).await.unwrap_err().to_string().contains("Ask again"));
+        assert_eq!(f.asked(), 1, "asked about once, however often it is checked");
     }
 }

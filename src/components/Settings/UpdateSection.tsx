@@ -61,7 +61,7 @@ export function UpdateSection() {
                   literal `##` and `-`. */}
               {u.notes && (
                 <div className="mt-1.5 max-h-40 overflow-auto rounded border border-[var(--color-border)] px-2.5 py-2">
-                  <Markdown source={u.notes} fontSize="12px" plainTables />
+                  <Markdown source={u.notes} fontSize="0.75rem" plainTables />
                 </div>
               )}
             </div>
@@ -87,7 +87,7 @@ export function UpdateSection() {
           <div className="flex items-start gap-2 text-xs">
             <CheckCircle2 size={14} className="mt-0.5 shrink-0 text-emerald-500" />
             <span className="text-[var(--color-text)]">
-              Version {u.version} is installed. Restart to finish. Unsent messages and running turns are lost.
+              Version {u.version} is installed. Restart to finish. Words in a chat&rsquo;s box or in a file are kept. A message you are editing, words in a locked chat, files attached to an unsent message and a board&rsquo;s recording that isn&rsquo;t saved yet are not, and running turns stop.
               {u.error && <span className="block text-amber-500">Could not restart: {u.error}</span>}
             </span>
           </div>

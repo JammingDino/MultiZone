@@ -190,6 +190,53 @@ impl InlineThinkParser {
     }
 }
 
+/// How long a server may say nothing at all. Any byte counts as a sign of life, a keep-alive too.
+#[derive(Clone)]
+pub struct Quiet {
+    heard: Arc<std::sync::Mutex<std::time::Instant>>,
+    most: Option<std::time::Duration>,
+}
+
+impl Quiet {
+    pub fn new(most: Option<std::time::Duration>) -> Self {
+        Quiet { heard: Arc::new(std::sync::Mutex::new(std::time::Instant::now())), most }
+    }
+
+    pub fn heard(&self) {
+        *self.heard.lock().unwrap() = std::time::Instant::now();
+    }
+
+    /// Resolves once it has been silent for too long; never where there is no limit.
+    pub async fn too_long(&self) {
+        let Some(most) = self.most else { return std::future::pending().await };
+        loop {
+            let left = most.saturating_sub(self.heard.lock().unwrap().elapsed());
+            if left.is_zero() {
+                return;
+            }
+            tokio::time::sleep(left).await;
+        }
+    }
+
+    /// Reads as an outage (`transient_message`).
+    pub fn message(&self) -> String {
+        let minutes = self.most.map_or(0, |m| ((m.as_secs() + 30) / 60).max(1));
+        format!("timed out: nothing arrived for {minutes} minute{}", if minutes == 1 { "" } else { "s" })
+    }
+}
+
+/// Is the model on the user's own machines? One on Tailscale is.
+pub fn own_server(base_url: &str) -> bool {
+    crate::llm::thinking::is_local_server(base_url) || crate::brain::is_local(base_url)
+}
+
+/// The limit for a run nobody watches. A server on the user's own machine sends nothing while it reads the prompt,
+/// so a long one gets the time a slow computer needs for it (50 tokens a second) on top.
+pub fn silence_limit(minutes: Option<f64>, local: bool, prompt_tokens: u64) -> Option<std::time::Duration> {
+    let minutes = minutes.unwrap_or(10.0).clamp(0.0, 240.0);
+    (minutes > 0.0).then(|| std::time::Duration::from_secs_f64(minutes * 60.0 + if local { prompt_tokens as f64 / 50.0 } else { 0.0 }))
+}
+
 /// Resolves once `cancel` is set. Polled rather than notified because the flag
 /// is a plain `AtomicBool` shared with every caller that already holds one;
 /// a tenth of a second is below what anyone pressing Stop can notice.
@@ -226,7 +273,10 @@ where
         && stream.response.headers().get(reqwest::header::CONTENT_TYPE).is_some_and(|t| t.as_bytes().starts_with(b"application/json"));
     let body = Arc::new(std::sync::Mutex::new(Vec::new()));
     let seen = body.clone();
+    let (quiet, heard) = (stream.quiet.clone(), stream.quiet);
+    heard.heard();
     let bytes = stream.response.bytes_stream().inspect(move |b| {
+        heard.heard();
         if let (true, Ok(b)) = (json, b) {
             seen.lock().unwrap().extend_from_slice(b);
         }
@@ -241,6 +291,10 @@ where
         let event = tokio::select! {
             ev = stream.next() => ev,
             _ = until_cancelled(&cancel) => None,
+            _ = quiet.too_long() => {
+                agg.error = Some(quiet.message());
+                break;
+            }
         };
         if cancel.load(Ordering::Relaxed) {
             agg.cancelled = true;
@@ -528,7 +582,7 @@ mod tests {
     /// What a server that answers `body` as `content_type` and then hangs up is read as.
     async fn answer(content_type: &str, body: &str, inline_think: bool) -> StreamAggregate {
         let r = axum::http::Response::builder().header("content-type", content_type).body(body.to_string()).unwrap();
-        let s = LlmStream { response: reqwest::Response::from(r), dialect: Dialect::ChatCompletions };
+        let s = LlmStream { response: reqwest::Response::from(r), dialect: Dialect::ChatCompletions, quiet: Quiet::new(None) };
         consume_stream(s, Arc::default(), inline_think, true, |_| {}).await.unwrap()
     }
     fn chunk(text: &str) -> String {
@@ -552,7 +606,35 @@ mod tests {
         assert!(done.error.is_none());
         let reason = r#"data: {"choices":[{"index":0,"delta":{},"finish_reason":"stop"}]}"#;
         assert!(answer("text/event-stream", &(chunk("All of it") + reason + "\n\n"), false).await.error.is_none());
+        let bare = r#"data: {"choices":[{"index":0,"finish_reason":"stop"}]}"#;
+        assert!(answer("text/event-stream", &(chunk("All of it") + bare + "\n\n"), false).await.error.is_none(), "an end without an empty delta");
         assert!(answer("text/event-stream", "", false).await.error.is_none(), "nothing at all is an empty reply, told apart later");
+    }
+
+    #[test]
+    fn an_unattended_run_waits_ten_minutes_and_longer_for_a_local_model_with_a_long_prompt() {
+        for own in ["http://100.101.2.3:8000/v1", "http://mini.tail1234.ts.net:1234/v1", "http://localhost:1234/v1", "http://box.lan/v1"] {
+            assert!(own_server(own), "{own}");
+        }
+        assert!(!own_server("https://api.example.com/v1") && !own_server("http://100.200.1.1/v1"));
+        let mins = |m, local, t| silence_limit(m, local, t).map(|d| d.as_secs() / 60);
+        assert_eq!((mins(None, false, 90_000), mins(None, true, 90_000), mins(Some(0.0), true, 9)), (Some(10), Some(40), None));
+        assert!(crate::commands::messages::resume::transient_message(&Quiet::new(silence_limit(Some(240.0), false, 0)).message()), "an outage, so it is tried again");
+    }
+
+    #[tokio::test]
+    async fn a_server_that_goes_silent_is_given_up_and_one_that_shows_life_is_not() {
+        let ms = std::time::Duration::from_millis;
+        // Four keep-alives 60 ms apart, longer together than the limit, then a word, then nothing.
+        let parts = futures_util::stream::unfold(0, move |i| async move {
+            tokio::time::sleep(if i < 5 { ms(60) } else { ms(60_000) }).await;
+            Some((Ok::<_, std::io::Error>(if i < 4 { ": still here\n\n".to_string() } else { chunk("Half") }), i + 1))
+        });
+        let r = axum::http::Response::builder().header("content-type", "text/event-stream").body(reqwest::Body::wrap_stream(parts)).unwrap();
+        let s = LlmStream { response: reqwest::Response::from(r), dialect: Dialect::ChatCompletions, quiet: Quiet::new(Some(ms(200))) };
+        let agg = consume_stream(s, Arc::default(), false, true, |_| {}).await.unwrap();
+        assert_eq!(agg.content, "Half");
+        assert!(agg.error.unwrap().contains("timed out") && !agg.cancelled);
     }
 
     #[tokio::test]

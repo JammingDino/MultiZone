@@ -49,7 +49,7 @@ export function HttpVisual({
       {headers != null && <Fold label="Response headers" value={headers} />}
 
       {body != null && (
-        <div className="max-h-[280px] overflow-auto px-2 py-1.5">
+        <div className="max-h-[17.5rem] overflow-auto px-2 py-1.5">
           <Shaped value={body} />
         </div>
       )}
@@ -72,7 +72,7 @@ function StatusPill({ status, text }: { status: number; text: string }) {
     status >= 200 && status < 300
       ? "bg-emerald-500/10 text-emerald-400"
       : status >= 400
-        ? "bg-[var(--color-danger)]/10 text-[var(--color-danger)]"
+        ? "bg-[var(--color-danger)]/10 text-[var(--color-danger-ink)]"
         : "bg-amber-500/10 text-amber-400";
   return (
     <span className={`ml-auto shrink-0 rounded px-1.5 py-0.5 text-2xs tabular-nums ${tone}`}>
@@ -93,7 +93,7 @@ function Fold({ label, value }: { label: string; value: unknown }) {
         {open ? "▾" : "▸"} {label}
       </button>
       {open && (
-        <div className="max-h-[160px] overflow-auto px-2 pb-1.5 text-2xs">
+        <div className="max-h-[10rem] overflow-auto px-2 pb-1.5 text-2xs">
           <Shaped value={value} depth={1} />
         </div>
       )}

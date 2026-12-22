@@ -1,5 +1,6 @@
 import { useEffect, useMemo, useRef, useState } from "react";
 import { useKept } from "@/lib/kept";
+import { keepInStep } from "@/lib/rebase";
 import { ReviewerModel } from "@/components/common/ReviewerModel";
 
 import { ConfirmDelete } from "@/components/common/ConfirmDelete";
@@ -28,6 +29,7 @@ import { PromptSections } from "./FirstRequest";
 import { ToggleRow } from "@/components/common/Toggle";
 import { ZoneGuestTools, ZoneSandboxFolders, ZoneSecrets } from "./ZoneGuestSandbox";
 import { promptUsesAgents, setAgentsMode, zoneAgentsMode } from "@/lib/agentsMode";
+import { pastYourRules } from "@/lib/settingsBundleFile";
 import { approvalsSummary, moreOptionsSummary } from "@/lib/zoneMoreOptions";
 import { ErrorNote } from "@/components/common/ErrorNote";
 import { reportError } from "@/lib/reportError";
@@ -513,11 +515,16 @@ export function ZoneForm({ zone, providers, onSaved, onDeleted }: Props) {
     setRawOpen(false);
   }, [zone?.id]);
 
-  // Reset form when switching zones (keyed on zone id, not object reference).
+  // Reset form when switching zones (keyed on zone id, not object reference), and take in a change to this one made
+  // elsewhere (an agent, another window), under what is typed here and not saved yet.
+  const [step] = useState(() => keepInStep<ReturnType<typeof buildPayload>>());
+  const shown = useRef<string | undefined>(undefined);
   // eslint-disable-next-line react-hooks/exhaustive-deps
   useEffect(() => {
+    const news = step.arrived(zone, buildPayload);
+    if (zone && !news) return;
     // A new zone not made yet comes back as it was left.
-    const from = zone ?? unmade;
+    const from = news ?? unmade;
     if (from) {
       setName(from.name);
       setProviderId(from.providerId);
@@ -572,8 +579,9 @@ export function ZoneForm({ zone, providers, onSaved, onDeleted }: Props) {
       setIcon(null);
       setAccentColor(null);
     }
-    setOpenGroups({});
-  }, [zone?.id, providers]);
+    if (!zone || shown.current !== zone.id) setOpenGroups({});
+    shown.current = zone?.id;
+  }, [zone?.id, zone?.updatedAt, providers]);
 
   useEffect(() => {
     if (!providerId) return;
@@ -676,15 +684,15 @@ export function ZoneForm({ zone, providers, onSaved, onDeleted }: Props) {
    * write then would copy them onto the new zone. The reset effect refills them
    * in the same commit cycle, which cancels that timer long before it fires.
    */
-  useAutosave(zone?.id, zone?.id && name.trim() ? async () => {
+  const dropSave = useAutosave(zone?.id, zone?.id && name.trim() ? async () => {
     setSaving(true);
     try {
-      await api.upsertZone(buildPayload());
+      await step.save(zone.id, buildPayload(), api.upsertZone);
       await refreshZones();
       setSaveError(null);
     } catch (e) {
-      console.error("zone autosave failed", e);
       setSaveError(e);
+      throw e;
     } finally {
       setSaving(false);
     }
@@ -698,6 +706,7 @@ export function ZoneForm({ zone, providers, onSaved, onDeleted }: Props) {
   async function handleDelete() {
     if (!zone) return;
     await api.deleteZone(zone.id);
+    dropSave();
     onDeleted();
   }
 
@@ -797,6 +806,8 @@ export function ZoneForm({ zone, providers, onSaved, onDeleted }: Props) {
   const mcpSearch = (() => { try { return String(JSON.parse(toolConfig || "{}").mcp_tool_search ?? ""); } catch { return ""; } })();
   const shellSandbox = (() => { try { return String(JSON.parse(toolConfig || "{}").shell_sandbox ?? ""); } catch { return ""; } })();
   const agentsMode = zoneAgentsMode(toolConfig, agentsDefault);
+  const appRules = useApp((s) => s.appSettings);
+  const pastRules = pastYourRules({ approvals: serializeApprovals(approvals), toolConfig }, appRules);
   const toolLabel = (id: string) =>
     ALL_TOOLS.find((t) => t.id === id)?.label ??
     mcpServers.flatMap((sv) => sv.tools.map((t) => [mcpToolEnableId(sv.id, t.name), t.name])).find(([k]) => k === id)?.[1] ??
@@ -852,7 +863,7 @@ export function ZoneForm({ zone, providers, onSaved, onDeleted }: Props) {
             {/* Only what this model supports, read from the provider where it says (0.24); none, no picker. */}
             {reasoningOptions && (
               <label
-                className="flex shrink-0 items-center gap-2 rounded border border-[var(--color-border)] bg-[var(--color-panel)] px-2.5 text-[13px] focus-within:border-[var(--color-accent)] sm:w-56"
+                className="flex shrink-0 items-center gap-2 rounded border border-[var(--color-border)] bg-[var(--color-panel)] px-2.5 text-[0.8125rem] focus-within:border-[var(--color-accent)] sm:w-56"
                 title={thinkingProfile ? `${thinkingProfile.family}: ${thinkingProfile.note}` : undefined}
               >
                 <span className="shrink-0 text-xs text-[var(--color-text-muted)]">Reasoning</span>
@@ -880,7 +891,7 @@ export function ZoneForm({ zone, providers, onSaved, onDeleted }: Props) {
             anchorRef={modelBtnRef}
             matchAnchorWidth
             zIndex={80}
-            className="w-[340px] rounded-md border border-[var(--color-border)] bg-[var(--color-panel)] p-3 shadow-xl"
+            className="w-[21.25rem] rounded-md border border-[var(--color-border)] bg-[var(--color-panel)] p-3 shadow-xl"
           >
             <Field label="Provider">
               <select value={providerId ?? ""} onChange={(e) => setProviderId(e.target.value || null)} className="input">
@@ -985,7 +996,7 @@ export function ZoneForm({ zone, providers, onSaved, onDeleted }: Props) {
                   title={o.title}
                   className={`min-w-0 flex-1 truncate border-[var(--color-border)] px-2 py-2 text-xs transition last:col-span-2 [&:nth-child(-n+3)]:border-b [&:not(:nth-child(3n)):not(:last-child)]:border-r sm:border-b-0 sm:border-r sm:last:border-r-0 ${
                     on
-                      ? "bg-[var(--color-accent)]/15 font-medium text-[var(--color-accent)]"
+                      ? "bg-[var(--color-accent)]/15 font-medium text-[color-mix(in_srgb,var(--color-accent-ink)_85%,var(--color-text))]"
                       : "text-[var(--color-text-muted)] hover:bg-[var(--color-panel-hover)] hover:text-[var(--color-text)]"
                   }`}
                 >
@@ -1098,7 +1109,7 @@ export function ZoneForm({ zone, providers, onSaved, onDeleted }: Props) {
                                       <>
                                         {calls}× used
                                         {errors > 0 && (
-                                          <span className="text-[var(--color-danger)]"> · {errors} failed</span>
+                                          <span className="text-[var(--color-danger-ink)]"> · {errors} failed</span>
                                         )}
                                       </>
                                     )}
@@ -1336,7 +1347,7 @@ export function ZoneForm({ zone, providers, onSaved, onDeleted }: Props) {
                 Sandbox shell commands
                 <span className="block text-2xs text-[var(--color-text-muted)]">
                   {IS_MAC
-                    ? "Commands write only in the project, added folders, temp and tool caches."
+                    ? "Commands write only in the project, added folders, temp and tool caches, and can't read places with saved keys."
                     : "Not available on this OS yet: commands run with your normal rights."}
                 </span>
               </span>
@@ -1442,6 +1453,11 @@ export function ZoneForm({ zone, providers, onSaved, onDeleted }: Props) {
 
         {/* The rare settings. The closed line names whatever inside isn't default. */}
         <div className="border-t border-[var(--color-border)] pt-4">
+          {pastRules.length > 0 && (
+            <p data-testid="past-your-rules" className="mb-2 text-xs text-[var(--color-text-muted)] [overflow-wrap:anywhere]">
+              This zone goes past your own rules: {pastRules.join(" ")} You set this, or the pack or file it came from did.
+            </p>
+          )}
           <button
             type="button"
             onClick={() => setMoreOpen((v) => !v)}
@@ -1557,7 +1573,7 @@ export function ZoneForm({ zone, providers, onSaved, onDeleted }: Props) {
 
       <div className="flex items-center justify-end gap-2 border-t border-[var(--color-border)] px-4 py-3">
         {zone && (saveError ? (
-          <ErrorNote error={saveError} context="Not saved" className="mr-auto text-2xs text-[var(--color-danger)]" />
+          <ErrorNote error={saveError} context="Not saved" className="mr-auto text-2xs text-[var(--color-danger-ink)]" />
         ) : (
           <span className="mr-auto text-2xs text-[var(--color-text-muted)]">
             {saving ? "Saving…" : "Changes save as you make them"}
@@ -1569,7 +1585,7 @@ export function ZoneForm({ zone, providers, onSaved, onDeleted }: Props) {
         {zone && (
           <button
             onClick={() => setAskDelete(true)}
-            className="flex items-center gap-1 rounded border border-[var(--color-danger)] px-3 py-1.5 text-xs text-[var(--color-danger)] hover:bg-[var(--color-danger)] hover:text-white"
+            className="flex items-center gap-1 rounded border border-[var(--color-danger)] px-3 py-1.5 text-xs text-[var(--color-danger-ink)] hover:bg-[var(--color-danger)] hover:text-white"
           >
             <Trash2 size={12} /> Delete
           </button>

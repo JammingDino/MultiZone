@@ -3,15 +3,15 @@
 // remote/share.rs tests).
 import test from "node:test";
 import assert from "node:assert/strict";
-import { askReach, inSight, reviewReads, through, waitingSize, READ_MIN, REVIEW_SIZE, blocksOf, reviewPlaces, reviewWord, chatsByState, chipWord, goalLayout, goalLines, goalSize, joinRows, landingView, levelOf, onCards, overCards, pictureItems, readingView, spendDays, stateOf, stateOfWord, subState, tailOf, toolTarget, whenWord } from "../src/lib/gridCards.ts";
+import { askReach, farPlan, isFar, inSight, reviewReads, through, waitingSize, READ_MIN, REVIEW_SIZE, blocksOf, reviewPlaces, reviewWord, chatsByState, chipWord, goalLayout, goalLines, goalSize, joinRows, landingView, levelOf, onCards, overCards, pictureItems, readingView, spendDays, stateOf, stateOfWord, subState, tailOf, toolTarget, whenWord } from "../src/lib/gridCards.ts";
 import { cleanItems, eraseAt, itemsText, undrawn } from "../src/lib/board.ts";
 
 const card = { t: "chat", chat: "c-secret", x: 10, y: 20, w: 440, h: 320, u: "k1" };
 const facts = { exists: true, locked: false, streaming: null, approvals: 0, questions: 0, unseen: false };
 
 test("what a card shows goes by its size on screen, not by the zoom", () => {
-  assert.deepEqual([levelOf(60), levelOf(119), levelOf(120), levelOf(279), levelOf(280), levelOf(900)], [0, 0, 1, 1, 2, 2]);
-  assert.equal(levelOf(600, 100), 1, "a wide low card has no room for the chat");
+  assert.deepEqual([levelOf(60), levelOf(199), levelOf(200), levelOf(279), levelOf(280), levelOf(900)], [0, 0, 1, 1, 2, 2]);
+  assert.deepEqual([levelOf(600, 100), levelOf(600, 140)], [0, 1], "a wide low card has no room for the chat");
 });
 
 test("a card says its state in a word, so colour is never the only sign", () => {
@@ -61,6 +61,16 @@ test("a card keeps only the end of its chat that fits, laid out as blocks", () =
   assert.deepEqual(blocksOf("```\nstill writing").map((b) => b.k), ["code"], "code still being written shows");
 });
 
+test("a preview starts at a word, never inside a list or checkbox mark", () => {
+  assert.deepEqual(blocksOf("- [ ] Book it\n* [x] Pay").map((b) => b.k + ":" + b.s), ["li:Book it", "li:Pay"]);
+  const list = Array.from({ length: 60 }, (_, i) => `- [ ] Right when the clocks go forward ${i}`).join("\n");
+  for (let chars = 80; chars < 400; chars++) {
+    const [first] = tailOf([{ role: "assistant", text: list }], chars);
+    assert.match(first.s, /^(… )?[A-Za-z0-9]/, `${chars}: ${first.s}`);
+    assert.ok(!first.s.startsWith("…") || first.k === "p", "what is cut is not a list line any more");
+  }
+});
+
 test("a chat card is a board item the canvas keeps, and the eraser skips", () => {
   assert.equal(cleanItems([card, { t: "chat", x: 0, y: 0, w: 0, h: 5, chat: "c" }, { t: "chat", x: 0, y: 0, w: 5, h: 5 }]).length, 1, "a card needs a size and a chat (\"\" for a private box)");
   assert.equal(cleanItems([{ ...card, chat: "" }]).length, 1);
@@ -91,6 +101,8 @@ test("clicking into a card glides only as far as it must: zoomed in to reading s
   assert.ok(off && off.z <= 2 && off.z * c.w <= 1600 - 96, "a big card out of sight comes into view whole");
   const near = readingView(c, 1600, 1000, { x: -150, y: 0, z: 0.9 }); // big enough, half out of sight
   assert.ok(near && near.z >= 0.9, "never zoomed out to read");
+  const bars = { l: 0, t: 50, r: 280, b: 110 }, clear = readingView(c, 850, 1000, { x: 0, y: 0, z: 1.2 }, bars);
+  assert.ok(clear && clear.x + c.x * clear.z >= 0 && clear.x + (c.x + c.w) * clear.z <= 850 - 280, "clear of the bars and the panel");
 });
 
 test("ink on a card is drawn above it and moves with it; ink beside it is not", () => {
@@ -228,7 +240,7 @@ test("far out waiting cards grow only as far as halfway to each other, so none c
     const drawn = row.map((c) => { const [w, h] = waitingSize(c, row.filter((o) => o !== c), z); return { x: (c.x + 220) * z - w / 2, y: (c.y + 160) * z - h / 2, w, h }; });
     drawn.forEach((a, i) => { drawn.forEach((b, k) => { if (k > i) assert.ok(a.x + a.w <= b.x || b.x + b.w <= a.x || a.y + a.h <= b.y || b.y + b.h <= a.y, `${i} and ${k} at ${z}`); }); assert.ok(a.w >= 440 * z && a.h >= 320 * z, "never smaller than its place"); });
   }
-  assert.deepEqual(waitingSize(row[4], row.slice(0, 4), 0.06), [96, 40], "one with room is as big as it was");
+  assert.deepEqual(waitingSize(row[4], row.slice(0, 4), 0.06), [64, 40], "one with room is as big as it was");
 });
 
 test("\"N need you\" shows the card with its review card, or the review card alone where both would be too small to answer on", () => {
@@ -240,19 +252,47 @@ test("\"N need you\" shows the card with its review card, or the review card alo
 });
 
 test("the view comes to a new thing that can't be read from where it is, and stays put otherwise", () => {
-  const w = { x: 0, y: 0, w: 380, h: 460 }, W = 1600, H = 1000, see = (b, v, chosen = false, w1 = W, h1 = H) => landingView(b, w1, h1, v, 60, 140, chosen);
+  const w = { x: 0, y: 0, w: 380, h: 460 }, W = 1600, H = 1000, see = (b, v, chosen = false, w1 = W, h1 = H) => landingView(b, w1, h1, v, { l: 0, t: 60, r: 0, b: 140 }, chosen);
+  assert.equal(landingView(w, 2400, 1500, { x: 0, y: 0, z: 0.8 }, { l: 0, t: 60, r: 0, b: 140 }, false, 1.5).z, 1.5, "on a 4K screen 80% is too far out to read, and it opens at 150%");
   const shown = (b, v) => [v.x + b.x * v.z, v.y + b.y * v.z, b.w * v.z, b.h * v.z].map(Math.round);
   assert.equal(see(w, { x: 600, y: 200, z: 1 }), null, "in sight and readable");
   for (const chosen of [false, true]) for (const z of [0.05, 0.11, 0.6, 9.31, 24]) assert.deepEqual(shown(w, see(w, { x: 0, y: 0, z }, chosen)), [610, 230, 380, 460], `at ${z} it comes to 100%, clear of the bars`);
   assert.deepEqual(see(w, { x: 1500, y: 200, z: 0.8 }), { x: 1600 - 12 - 304, y: 200, z: 0.8 }, "out of sight: slid over, no further than needed");
   assert.equal(see(w, { x: 1500, y: 200, z: 0.8 }, true), null, "dropped there by hand: the view stays");
-  assert.deepEqual(shown(w, see(w, { x: 0, y: 0, z: 1 }, false, 390, 400)), [12, 72, 366, 443], "no room for all of it: across the screen, from its top");
+  assert.deepEqual(shown(w, see(w, { x: 0, y: 0, z: 1 }, false, 390, 400)), [122, 72, 145, 176], "little room: still all of it");
   const big = { x: -500, y: 40, w: 1560, h: 900 };
-  assert.deepEqual(shown(big, see(big, { x: 0, y: 0, z: 1 }, false, 390, 760)), [12, 72, 1014, 585], "a goal on a phone: its start, still readable");
+  assert.deepEqual(shown(big, see(big, { x: 0, y: 0, z: 1 }, false, 390, 760)), [12, 234, 366, 211], "a goal on a phone: the whole of it, as its summary");
+  assert.deepEqual(shown(w, landingView(w, W, H, { x: 0, y: 0, z: 9 }, { l: 0, t: 60, r: 300, b: 140 }, false)), [460, 230, 380, 460], "beside an open panel, not under it");
 });
 
 test("what this app can't draw is kept beside what it can: together they are the whole list", () => {
   const list = [card, { t: "hologram", x: 1 }, { t: "note", x: "a", y: 0, w: 1, h: 1, s: "", bg: "" }, null, { t: "widget", kind: "zz", x: 0, y: 0, w: 10, h: 10 }];
   assert.deepEqual([cleanItems(list).map((i) => i.t), undrawn(list)], [["chat", "widget"], [list[1], list[2], null]]);
   assert.deepEqual([undrawn(undefined), undrawn([card])], [[], []]);
+});
+
+test("far out each thing says as much as fits its room, in whole lines of 12 px and up", () => {
+  const goal = { title: "Trip plan for March", big: 1, of: 9, word: 9, need: true, bar: true, now: true, sub: true, rows: 5 };
+  for (const [w, h] of [[900, 500], [470, 270], [330, 190], [240, 150], [180, 90], [110, 60], [60, 30], [40, 20]]) for (const has of [goal, { title: "A chat with a long name to it", word: 11, now: true, sub: true }, { title: "Today's spend", big: 5, first: true, now: true }, { title: "Sort the inbox", word: 11, rows: 6 }]) {
+    const p = farPlan(w, h, has), row = p.word === "under" ? 1.5 * p.s + p.gap : 0;
+    const tall = p.lines * p.t * 1.22 + row + (p.big ? p.b * 1.05 + p.gap : 0) + (p.need ? p.s * 1.75 + p.gap : 0) + (p.bar ? 7 + p.gap : 0) + (p.rows ? p.rows * p.s * 1.7 + p.gap : 0) + (p.now ? p.s * 1.4 + p.gap : 0) + (p.sub ? p.s * 1.4 + p.gap : 0) + (p.marks === "under" ? p.s * 1.4 + p.gap : 0);
+    assert.ok(tall <= h - 2 * p.pad + p.gap + 0.01 || (p.lines === 1 && !row) || w < 56, `${w} by ${h}: ${JSON.stringify(p)}`);
+    assert.ok(Math.min(p.t, p.s) >= 12 && (p.lines || p.big || p.word), `${w} by ${h} says something, to read`);
+  }
+  const big = farPlan(470, 270, goal), small = farPlan(180, 90, goal);
+  assert.ok(big.big && big.need && big.bar && small.lines && small.word && !small.now, "the name and how it is go last");
+  assert.ok(farPlan(400, 110, { title: "Sort the inbox", word: 11, rows: 6 }).rows, "an automation's steps show");
+  assert.ok(farPlan(262, 48, { title: "Summarise new mail", word: 19, rows: 4 }).rows + farPlan(262, 48, { title: "Summarise new mail", word: 19, rows: 4 }).marks.length, "and in a low one");
+  assert.ok(farPlan(200, 46, { title: "Weekly backup check", word: 10, rows: 3 }).marks, "with no room for their names, how each went");
+  assert.deepEqual([farPlan(300, 200, goal).of, farPlan(64, 50, { title: "Trip plan", big: 1, of: 9, first: true }).of], [true, false], "what a number is of never runs off the edge");
+  assert.ok(farPlan(96, 40, { title: "Pick a colour", word: 9 }).lines, "one that needs you, however far out, keeps its name");
+  assert.deepEqual([isFar(260, 0.44), isFar(260, 0.5), isFar(60, 1)], [true, false, false]);
+});
+
+test("however much of the board the bars and panels cover, the view it goes to is one you can see", () => {
+  const b = { x: 300, y: 200, w: 440, h: 320 };
+  for (const W of [0, 40, 390, 1600]) for (const H of [0, 40, 700]) for (const r of [0, 380, 400, 2000]) for (const t of [0, 690, 900]) for (const z of [0.05, 1, 6]) {
+    const clear = { l: 0, t, r, b: 60 }, v = { x: 0, y: 0, z };
+    for (const to of [landingView(b, W, H, v, clear, true, 1.5), landingView(b, W, H, v, clear, false), readingView(b, W, H, v, clear)]) if (to) assert.ok(to.z > 0 && [to.x, to.y, to.z].every(Number.isFinite), JSON.stringify([W, H, clear, z, to]));
+  }
 });

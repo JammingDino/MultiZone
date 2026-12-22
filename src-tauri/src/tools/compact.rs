@@ -240,7 +240,8 @@ pub enum Condensed {
 }
 
 /// Harness-driven condensing after a turn (0.18): the free rewrite first, and
-/// a summary — a full-context request — only when trimming was not enough.
+/// a summary — a full-context request — only when trimming was not enough,
+/// and not after a turn a guest pays: the summary would be made with the host's key.
 /// `None` when neither changed anything.
 pub async fn condense(
     db: &SqlitePool,
@@ -254,11 +255,15 @@ pub async fn condense(
     use crate::tools::smart_compact as smart;
     let cpt = crate::llm::tokens::chars_per_token(db, &zone.model).await;
     let before = smart::saved_tokens(db, chat_id, cpt).await;
+    let only_trim = crate::remote::share::on_own_key(chat_id);
     if let Some(n) = smart::compact(db, chat_id, smart::DEFAULT_KEEP_RECENT).await? {
         let freed = smart::saved_tokens(db, chat_id, cpt).await - before;
-        if !should_compact(context_tokens - freed, window) {
+        if only_trim || !should_compact(context_tokens - freed, window) {
             return Ok(Some(Condensed::Trimmed(n)));
         }
+    }
+    if only_trim {
+        return Ok(None);
     }
     Ok(auto_compact(db, http, chat_id, zone, provider).await?.map(Condensed::Summarized))
 }
@@ -294,8 +299,8 @@ pub async fn auto_compact(
 ) -> AppResult<Option<i64>> {
     use crate::llm::types::{ChatMessage, ChatRequest, MessageContent};
 
-    let mut messages =
-        crate::commands::messages::build_message_history(db, chat_id, zone, None).await?;
+    // From the whole history even on a guest's turn: it stands in for it on the host's (and is never given to a guest's).
+    let mut messages = crate::commands::messages::history_for(db, chat_id, zone, None, None).await?;
     messages.push(ChatMessage {
         role: "user".into(),
         content: Some(MessageContent::Text(SUMMARY_INSTRUCTION.into())),
@@ -384,6 +389,19 @@ mod tests {
         .execute(pool)
         .await
         .unwrap();
+    }
+
+    #[tokio::test]
+    async fn after_a_turn_a_guest_pays_no_summary_is_made_with_the_hosts_key() {
+        use crate::remote::share::{GuestRef, GuestTurn};
+        let pool = pool_with_chat().await;
+        sqlx::query("INSERT INTO chats (id, title, created_at, updated_at) VALUES ('c-pays','t',0,0)").execute(&pool).await.unwrap();
+        // Nothing listens at the provider's address: asking it for a summary would be an error.
+        let provider = crate::db::models::Provider { id: "p".into(), name: "P".into(), base_url: "http://127.0.0.1:1/v1".into(), api_key: Some("host-key".into()), default_model: None, created_at: 0, max_parallel: None };
+        let zone = crate::commands::messages::quick_zone(&provider, "m".into());
+        let _turn = GuestTurn::enter("c-pays", Some(&GuestRef { id: "g".into(), name: "Gina".into(), icon: None, own_key: Some("p".into()) }));
+        let done = condense(&pool, &reqwest::Client::new(), "c-pays", &zone, &provider, 99_000, Some(100_000)).await;
+        assert!(matches!(done, Ok(None)));
     }
 
     /// The cutoff must not land on the assistant message carrying this very

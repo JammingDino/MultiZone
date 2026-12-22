@@ -51,7 +51,7 @@ Test on a machine (or VM/fresh user profile) that has never run MultiZone.
 - [ ] Edit a user message; edit an assistant message; both persist across reload
 - [ ] Copy-as-markdown yields source, not rendered HTML
 - [ ] Branch from a message — history up to that point is copied
-- [ ] Branch from a *perspective* card, not just the primary
+- [ ] Branch from a *side by side* answer, not just the first zone's
 - [ ] Auto-title fires while the answer streams and produces a noun phrase
 - [ ] 🔁 **Chat crossover**: two chats each with ≥1 answer, neither streaming — switch A→B→A repeatedly. Each chat shows *its own* answer text every time. (Was: B rendered A's answer; the prompt updated but the body did not.)
 - [ ] 🔁 Switching chats does not carry over scroll position, expanded step rails, or an open edit box
@@ -113,7 +113,7 @@ Needs an embedding provider (OpenAI, or Ollama serving `nomic-embed-text`).
 
 - [ ] Markdown export: frontmatter correct, sub-agent conversations nested
 - [ ] PDF export: theme matches, one continuous page, tool calls and diagrams present
-- [ ] Markdown mirror on: a chat writes a `.md`; an external edit to that file flows back
+- [ ] Markdown mirror on: a chat writes a `.md`; an edit to that file while the app is open flows back; one made while it was closed is kept beside it as `… (your edit …).md` when the chat is next written
 - [ ] Settings export → import on a second profile reproduces zones, skills, MCP servers
 - [ ] Database stats load; **Compact the database** (or `POST /api/data/vacuum`) reports the size before and after, and is refused while a chat is working
 

@@ -3,7 +3,8 @@ import { AlertTriangle, Download, Loader2, RefreshCw } from "lucide-react";
 import * as api from "@/lib/tauri";
 import { errorText } from "@/lib/errors";
 import { useApp } from "@/store/app";
-import { KIND_LABEL, type LibraryView, type PackPreview, type UpdatePreview, type UpdateResult } from "@/lib/packs";
+import { isStale } from "@/lib/boardLive";
+import { choiceHint, KIND_LABEL, type LibraryView, type PackPreview, type UpdateChoice, type UpdatePreview, type UpdateResult } from "@/lib/packs";
 
 const button =
   "flex items-center gap-1.5 rounded border border-[var(--color-border)] px-2.5 py-1 coarse:min-h-10.5 text-xs hover:border-[var(--color-accent)] hover:text-[var(--color-accent)] disabled:cursor-not-allowed disabled:opacity-50";
@@ -49,7 +50,7 @@ export function PackLibrary() {
   const [busy, setBusy] = useState<string | null>(null);
   const [msg, setMsg] = useState<string | null>(null);
   const [install, setInstall] = useState<{ id: string; name: string; preview: PackPreview } | null>(null);
-  const [update, setUpdate] = useState<{ preview: UpdatePreview; theirs: Record<string, boolean> } | null>(null);
+  const [update, setUpdate] = useState<{ preview: UpdatePreview; choices: Record<string, UpdateChoice> } | null>(null);
   const [done, setDone] = useState<UpdateResult | null>(null);
 
   const load = useCallback(() => api.libraryPacks().then(setView).catch((e) => setMsg(errorText(e))), []);
@@ -63,7 +64,7 @@ export function PackLibrary() {
 
   const showInstall = (id: string, name: string) => run(id, async () => setInstall({ id, name, preview: await api.libraryPreview(id) }));
   const doInstall = () => install && run(install.id, async () => {
-    const r = await api.libraryInstall(install.id);
+    const r = await api.libraryInstall(install.id, install.preview.hash);
     setInstall(null);
     setMsg(`Installed ${r.installed.length} item${r.installed.length === 1 ? "" : "s"}${r.failures.length ? `; not installed: ${r.failures.join("; ")}` : ""}.`);
     void useApp.getState().refreshZones?.();
@@ -71,11 +72,17 @@ export function PackLibrary() {
   });
   const showUpdate = (id: string) => run(id, async () => {
     setDone(null);
-    setUpdate({ preview: await api.libraryUpdatePreview(id), theirs: {} });
+    setUpdate({ preview: await api.libraryUpdatePreview(id), choices: {} });
   });
   const doUpdate = () => update && run(update.preview.packId, async () => {
-    const choices = Object.fromEntries(Object.entries(update.theirs).filter(([, v]) => v).map(([k]) => [k, "theirs"]));
-    setDone(await api.libraryUpdate(update.preview.packId, choices));
+    try {
+      setDone(await api.libraryUpdate(update.preview.packId, update.choices, update.preview.seen));
+    } catch (e) {
+      if (!isStale(e)) throw e;
+      setUpdate({ preview: await api.libraryUpdatePreview(update.preview.packId), choices: {} });
+      setMsg("Something changed since you looked, so nothing was updated. This is the update as it is now.");
+      return;
+    }
     setUpdate(null);
     void useApp.getState().refreshZones?.();
     await load();
@@ -87,17 +94,17 @@ export function PackLibrary() {
         From your library{view?.name ? ` · ${view.name}` : ""}
       </div>
       {!view?.source ? (
-        <div className="flex flex-col gap-2 rounded-lg border border-dashed border-[var(--color-border)] bg-[var(--color-bg)]/40 px-4 py-4 text-[12.5px] text-[var(--color-text-muted)]">
+        <div className="flex flex-col gap-2 rounded-lg border border-dashed border-[var(--color-border)] bg-[var(--color-bg)]/40 px-4 py-4 text-[0.78125rem] text-[var(--color-text-muted)]">
           Add a GitHub repo of packs to list them here.
           <LibrarySourceField onSaved={() => void load()} />
         </div>
       ) : (
         <div className="flex flex-col gap-2">
-          {view.error && <div className="text-xs text-[var(--color-danger)]">{view.error}</div>}
+          {view.error && <div className="text-xs text-[var(--color-danger-ink)]">{view.error}</div>}
           {view.packs.map((p) => (
             <div key={p.id} className="flex items-start justify-between gap-3 rounded-lg border border-[var(--color-border)] px-3 py-2">
               <div className="min-w-0">
-                <div className="text-[13px] font-medium">{p.name} <span className="text-2xs font-normal text-[var(--color-text-muted)]">{p.version}</span></div>
+                <div className="text-[0.8125rem] font-medium">{p.name} <span className="text-2xs font-normal text-[var(--color-text-muted)]">{p.version}</span></div>
                 {p.description && <div className="text-xs text-[var(--color-text-muted)]">{p.description}</div>}
                 {p.installedVersion && !p.updateAvailable && <div className="text-2xs text-[var(--color-text-muted)]">Installed {p.installedVersion}</div>}
               </div>
@@ -119,8 +126,6 @@ export function PackLibrary() {
           </details>
         </div>
       )}
-      {msg && <div role="status" className="mt-2 text-xs text-[var(--color-text-muted)]">{msg}</div>}
-
       {install && (
         <div role="region" aria-label="Pack preview" className="mt-3 flex flex-col gap-2 rounded border border-[var(--color-border)] bg-[var(--color-bg)] p-3 text-xs">
           <div className="font-medium">Install “{install.name}”?</div>
@@ -128,7 +133,8 @@ export function PackLibrary() {
           <ul className="flex flex-col gap-1">
             {install.preview.items.map((it, i) => (
               <li key={i}><Tag>{KIND_LABEL[it.kind]}</Tag> <span className="font-medium">{it.installAs}</span>
-                {it.detail && <div className="truncate text-[var(--color-text-muted)]" title={it.detail}>{it.detail}</div>}</li>
+                {it.detail && <div className="truncate text-[var(--color-text-muted)]" title={it.detail}>{it.detail}</div>}
+                {!!it.needs?.length && <div className="text-amber-600">Fill in afterwards in Settings → MCP: {it.needs.join(", ")}</div>}</li>
             ))}
           </ul>
           <div className="flex gap-2">
@@ -145,22 +151,26 @@ export function PackLibrary() {
           <ul className="flex flex-col gap-2">
             {update.preview.items.map((it) => {
               const key = `${it.kind}:${it.packId}`;
+              const choice = update.choices[key] ?? "mine";
               return (
                 <li key={key}>
                   <Tag>{KIND_LABEL[it.kind]}</Tag> <span className="font-medium">{it.name}</span>{" "}
-                  <span className="text-[var(--color-text-muted)]">{it.status === "removed" ? "no longer in the pack (yours stays)" : it.status}</span>
-                  {it.lines.map((l) => <div key={l} className="break-words text-[var(--color-text-muted)]">{l}</div>)}
-                  {it.deletedHere && <div className="text-[var(--color-text-muted)]">You deleted this one; it stays deleted.</div>}
+                  <span className="text-[var(--color-text-muted)]">{it.status !== "removed" ? it.status : it.deletedHere ? "no longer in the pack" : "no longer in the pack (yours stays)"}</span>
+                  {it.lines.length > 0 && <ul className="mt-0.5 flex list-disc flex-col gap-0.5 pl-4 text-[var(--color-text-muted)]">{it.lines.map((l, i) => <li key={i} className="break-words">{l}</li>)}</ul>}
+                  {it.deletedHere && it.status !== "removed" && <div className="text-[var(--color-text-muted)]">You deleted this one; it stays deleted.</div>}
                   {it.edited && (
-                    <div className="mt-1 flex items-center gap-3" role="radiogroup" aria-label={`Which ${it.name} to keep`}>
-                      <span className="text-amber-600">You changed this one too.</span>
-                      {[false, true].map((theirs) => (
-                        <label key={String(theirs)} className="flex items-center gap-1">
-                          <input type="radio" name={key} checked={!!update.theirs[key] === theirs}
-                            onChange={() => setUpdate({ ...update, theirs: { ...update.theirs, [key]: theirs } })} />
-                          {theirs ? "Take the new one" : "Keep mine"}
-                        </label>
-                      ))}
+                    <div className="mt-1">
+                      <div className="text-amber-600">{it.unsure ? "Installed before MultiZone kept track of changes, so it can't tell whether you changed this one." : "You changed this one too."}</div>
+                      <div className="flex flex-wrap items-center gap-x-3" role="radiogroup" aria-label={`Which ${it.name} to keep`}>
+                        {(["mine", "theirs", "both"] as const).filter((c) => c !== "both" || it.canKeepBoth).map((c) => (
+                          <label key={c} className="flex items-center gap-1 coarse:min-h-10.5">
+                            <input type="radio" name={key} checked={choice === c}
+                              onChange={() => setUpdate({ ...update, choices: { ...update.choices, [key]: c } })} />
+                            {{ mine: "Keep mine", theirs: "Take the new one", both: "Keep both" }[c]}
+                          </label>
+                        ))}
+                      </div>
+                      <div className="text-[var(--color-text-muted)]">{choiceHint(it.kind, choice)}</div>
                     </div>
                   )}
                 </li>
@@ -174,6 +184,8 @@ export function PackLibrary() {
         </div>
       )}
 
+      {/* Under the previews: that is where the button they pressed is. */}
+      {msg && <div role="status" className="mt-2 text-xs text-[var(--color-text-muted)]">{msg}</div>}
       {done && (
         <div role="status" className="mt-3 text-xs">
           Updated to {done.version}.
@@ -181,7 +193,7 @@ export function PackLibrary() {
           {done.kept.length > 0 && <div>Kept your version of: {done.kept.join(", ")}.</div>}
           {done.added.length > 0 && <div>Added: {done.added.join(", ")}.</div>}
           {done.removedFromPack.length > 0 && <div>No longer in the pack, left alone: {done.removedFromPack.join(", ")}.</div>}
-          {done.failures.length > 0 && <div className="text-[var(--color-danger)]">Not updated: {done.failures.join("; ")}</div>}
+          {done.failures.length > 0 && <div className="text-[var(--color-danger-ink)]">Not updated: {done.failures.join("; ")}. The pack still says Update available, to try again.</div>}
         </div>
       )}
     </section>
@@ -192,7 +204,7 @@ function Tag({ children }: { children: React.ReactNode }) {
   return <span className="mr-1 rounded bg-[var(--color-panel)] px-1.5 py-px text-2xs text-[var(--color-text-muted)]">{children}</span>;
 }
 
-function Warn({ lines }: { lines: string[] }) {
+export function Warn({ lines }: { lines: string[] }) {
   return (
     <div className="flex gap-2 rounded border border-amber-500/40 bg-amber-500/10 p-2">
       <AlertTriangle size={13} className="mt-px shrink-0 text-amber-500" />

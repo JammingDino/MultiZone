@@ -18,6 +18,7 @@ import { ModelCombobox } from "@/components/common/ModelCombobox";
 import { LOCAL_STT_PROVIDER } from "../LocalDictation";
 import { ZonePick } from "../connections/ZonePick";
 import { ProblemNote } from "../ProblemNote";
+import { KeychainNote } from "../KeychainNote";
 import { Field } from "../controls";
 import { GoogleSection, newAutomation } from "./AutomationsTab";
 import { ApproveAllWaiting, ApproveCommand, ConnectorCatalogPanel, McpServerEditor } from "./McpTab";
@@ -208,7 +209,7 @@ const hostOf = (url: string) => { try { return new URL(url).hostname; } catch { 
 
 /** What a paste was taken for, above the form it filled. */
 function Said({ children }: { children: React.ReactNode }) {
-  return <p className="mb-3 rounded-lg bg-[var(--color-accent)]/10 px-3 py-2 text-[13px]" data-said>{children}</p>;
+  return <p className="mb-3 rounded-lg bg-[var(--color-accent)]/10 px-3 py-2 text-[0.8125rem]" data-said>{children}</p>;
 }
 
 /** The moment it works: said plainly, before the zones. */
@@ -447,8 +448,8 @@ function List({ go }: { go: (s: Step) => void }) {
     const n = gives("google");
     const again = !!google.needsReconnect;
     rows.push({
-      id: "google", icon: <Mail size={17} />, name: "Gmail & Calendar", state: again ? "bad" : n ? "ok" : "wait", word: again ? "Signed out" : n ? "Working" : "No zone has it",
-      detail: again ? "Google ended the sign-in" : [google.email, n ? `${n} ${n === 1 ? "zone" : "zones"}` : ""].filter(Boolean).join(" · "), action: again ? "Reconnect" : n ? "Open" : "Choose zones", todo: again || !n, go: () => go({ k: "google" }),
+      id: "google", icon: <Mail size={17} />, name: "Gmail & Calendar", state: again || google.unread ? "bad" : n ? "ok" : "wait", word: again ? "Signed out" : google.unread ? "Not working" : n ? "Working" : "No zone has it",
+      detail: again ? "Google ended the sign-in" : google.unread ? problemOf(google.unread).text : [google.email, n ? `${n} ${n === 1 ? "zone" : "zones"}` : ""].filter(Boolean).join(" · "), action: again ? "Reconnect" : google.unread ? "Fix" : n ? "Open" : "Choose zones", todo: again || !!google.unread || !n, go: () => google.unread ? setTab("secrets") : go({ k: "google" }),
     });
   }
   if (searxng) {
@@ -476,6 +477,7 @@ function List({ go }: { go: (s: Step) => void }) {
 
   return (
     <div className="flex flex-col gap-7">
+      <KeychainNote />
       <PasteBox go={go} />
       {!ALONE && <OnThisComputer providers={providers} searxng={searxng} go={go} />}
 
@@ -538,7 +540,7 @@ function Tile({ icon, name, hint, onClick }: { icon: React.ReactNode; name: stri
     <button type="button" onClick={onClick} className="group flex min-w-0 items-center gap-3 rounded-xl border border-[var(--color-border)] px-3 py-2.5 text-left transition-colors hover:border-[var(--color-accent)] hover:bg-[var(--color-panel-hover)] narrow:flex-col narrow:items-start narrow:gap-2">
       <span className={`shrink-0 ${MUTED} transition-colors group-hover:text-[var(--color-accent)]`}>{icon}</span>
       <span className="min-w-0">
-        <span className="block text-[13px] font-medium">{name}</span>
+        <span className="block text-[0.8125rem] font-medium">{name}</span>
         <span className={`block text-xs ${MUTED}`}>{hint}</span>
       </span>
     </button>

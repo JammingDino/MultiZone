@@ -169,3 +169,6 @@ export function groupEnd(group: string, chars: number): string {
   }
   return group;
 }
+
+/** The words of a code block as Markdown hands them over: none at all while it has only just opened. */
+export const codeOf = (children: unknown): string => String(children ?? "").replace(/\n$/, "");

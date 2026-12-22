@@ -11,7 +11,7 @@ import { reportError } from "@/lib/reportError";
 import { boardTab, goalOf, goalTab, openTab, closeTab } from "@/lib/tabLayout";
 import { openGoals } from "./openGoals";
 import { SaveAsTemplate, TemplateList, plainName, TemplateToggle, useTemplatesAsked } from "./GoalTemplates";
-import { capWarning, cardOpen, fillBlanks, cardsByDay, estimateText, totalNote, STATUS_LABEL, type PlanEstimate, type GoalCard, type GoalChanges, type GoalDetail, type GoalItem, type GoalKind, type GoalSummary, type GoalTemplate } from "@/lib/goals";
+import { capWarning, cardOpen, fillBlanks, cardsByDay, estimateText, totalNote, STATUS_LABEL, type PlanEstimate, type GoalCard, type GoalChanges, type GoalDetail, type GoalItem, type GoalKind, type GoalSummary, type GoalTemplate, cancelDetail, deleteDetail } from "@/lib/goals";
 import { Markdown } from "@/components/Renderers/Markdown";
 import { OptionCards } from "@/components/Settings/controls";
 import { Modal, ModalTitle } from "@/components/common/Modal";
@@ -171,7 +171,7 @@ function NewGoal() {
       )}
       <div aria-label="Kind of goal" role="group"><OptionCards value={kind} onChange={setKind} options={[["code", "Code (a git folder)"], ["general", "Research, writing or planning"]]} /></div>
       <label className="block text-xs text-[var(--color-text-muted)]">{code ? "What should be true when it's done?" : "What's the goal?"}
-        <textarea className={`${INPUT} mt-1 min-h-[90px]`} value={description} onChange={(e) => setDescription(e.target.value)}
+        <textarea className={`${INPUT} mt-1 min-h-[5.625rem]`} value={description} onChange={(e) => setDescription(e.target.value)}
           placeholder={code ? "Get the phone app to parity with the desktop's settings screens" : "Find the best mirrorless camera under $1500 for travel"} />
       </label>
       {!code && (
@@ -244,7 +244,7 @@ function NewGoal() {
           {guessCap && <p role="status" className="flex items-start gap-1.5 text-[var(--color-warning,#b7791f)]" data-testid="goal-cap-warning"><TriangleAlert size={13} className="mt-0.5 shrink-0" />{guessCap}</p>}
         </div>
       )}
-      {error && <p role="alert" className="text-xs text-[var(--color-danger,#c33)]">{error}</p>}
+      {error && <p role="alert" className="text-xs text-[var(--color-danger-ink,#c33)]">{error}</p>}
       <div className="flex flex-wrap items-center gap-x-3 gap-y-2">
         <button type="button" className={`${BTN} border-transparent bg-[var(--color-accent-fill)] text-[var(--color-on-accent)] hover:text-[var(--color-on-accent)] hover:brightness-110 disabled:opacity-40`} disabled={busy || !description.trim() || (code && !folder.trim()) || capBad || blanksLeft.length > 0} onClick={() => void start()}>
           <Play size={13} /> {busy ? "Starting…" : "Start goal"}
@@ -299,6 +299,7 @@ function GoalView({ id }: { id: string }) {
   const [goal, setGoal] = useState<GoalDetail | null>(null);
   const [missing, setMissing] = useState(false);
   const [asking, setAsking] = useState(false);
+  const [lost, setLost] = useState<number | null>(null);
   const [ask, askDialog] = useConfirmDelete();
   const [raise, setRaise] = useState<string | null>(null); // the new cap being typed, when a capped goal is resumed
   const [boarding, setBoarding] = useState(false);
@@ -316,6 +317,8 @@ function GoalView({ id }: { id: string }) {
   }, [goal, id]);
   if (missing) return <p className="text-sm text-[var(--color-text-muted)]">This goal was deleted. <button type="button" className="underline" onClick={() => openGoals()}>All goals</button></p>;
   if (!goal) return null;
+  // Counted as it is asked: what the workers changed or made is what deleting would take.
+  const askDelete = () => void (goal.kind === "general" ? api.goalChanges(id).then((c) => c.files.length, () => null) : Promise.resolve(null)).then((n) => { setLost(n); setAsking(true); });
   const act = (fn: () => Promise<unknown>, what: string) => () => void fn().then(reload, reportError(what));
   const remove = (withBoard: boolean) => { const board = withBoard ? goal.boardId : null; setAsking(false); void api.deleteGoal(id, !!board).then(() => { useApp.getState().updateTabLayout((l) => closeTab(board ? closeTab(l, boardTab(board)) : l, goalTab(id))); openGoals(); }, reportError("Couldn't delete")); };
   const live = goal.status === "planning" || goal.status === "running";
@@ -348,12 +351,12 @@ function GoalView({ id }: { id: string }) {
             <button type="button" className={BTN} onClick={() => (goal.status === "capped" ? setRaise(String(Math.ceil((goal.capUsd ?? 0) * 2))) : act(() => api.resumeGoal(id), "Couldn't resume")())}><Play size={13} /> Resume</button>
           )}
           {(live || goal.status === "paused" || goal.status === "capped") && (
-            <button type="button" className={BTN} onClick={() => void ask({ name: goal.title, action: "Cancel", detail: "Workers stop; branches are kept." }).then((ok) => ok && act(() => api.cancelGoal(id), "Couldn't cancel")())}><Square size={13} /> Cancel</button>
+            <button type="button" className={BTN} onClick={() => void ask({ name: goal.title, action: "Cancel", detail: cancelDetail(goal) }).then((ok) => ok && act(() => api.cancelGoal(id), "Couldn't cancel")())}><Square size={13} /> Cancel</button>
           )}
           {goal.boardId && <button type="button" className={BTN} onClick={() => useApp.getState().updateTabLayout((l) => openTab(l, boardTab(goal.boardId!)))}><PenLine size={13} /> Results board</button>}
           {goal.leadChatId && <button type="button" className={BTN} onClick={() => openChat(goal.leadChatId!)}><MessageSquare size={13} /> Lead's chat</button>}
           <button ref={boardBtn} type="button" className={BTN} aria-haspopup="menu" aria-expanded={boarding} onClick={() => setBoarding((v) => !v)}><LayoutDashboard size={13} /> Show on a board</button>
-          <Popover open={boarding} onClose={() => setBoarding(false)} anchorRef={boardBtn} align="start" className="min-w-[220px] rounded-lg bg-[var(--color-panel)] py-1 shadow-lg ring-1 ring-[var(--color-border)]">
+          <Popover open={boarding} onClose={() => setBoarding(false)} anchorRef={boardBtn} align="start" className="min-w-[13.75rem] rounded-lg bg-[var(--color-panel)] py-1 shadow-lg ring-1 ring-[var(--color-border)]">
             <div role="menu" aria-label="Show on a board">
               <p className="px-3 pb-1 pt-1.5 text-2xs text-[var(--color-text-muted)]">Its sub-agents as cards, lit while they work</p>
               {[...(goal.boardId ? [{ id: goal.boardId, title: "Its results board" }] : []), ...useApp.getState().boards.filter((b) => !b.joined && b.id !== goal.boardId).slice(0, 10)].map((b) => (
@@ -364,13 +367,13 @@ function GoalView({ id }: { id: string }) {
           </Popover>
           <SaveAsTemplate goalId={id} title={goal.title} hasFolder={!!goal.folder} />
           {!live && goal.status !== "paused" && (
-            <button type="button" className={BTN} onClick={() => setAsking(true)}><Trash2 size={13} /> Delete</button>
+            <button type="button" className={BTN} onClick={askDelete}><Trash2 size={13} /> Delete</button>
           )}
         </div>}
       </header>
       {askDialog}
       {raise !== null && (
-        <Modal onClose={() => setRaise(null)} header={<ModalTitle>Raise the cap</ModalTitle>} size="dialog" className="w-[380px]">
+        <Modal onClose={() => setRaise(null)} header={<ModalTitle>Raise the cap</ModalTitle>} size="dialog" className="w-[23.75rem]">
           <form className="p-4" onSubmit={(e) => { e.preventDefault(); const n = Number(raise); if (!(n > (goal.capUsd ?? 0))) return; setRaise(null); act(() => api.resumeGoal(id, n), "Couldn't resume")(); }}>
             <label className="mb-4 flex flex-col gap-1 text-xs text-[var(--color-text-muted)]">New cap in $ (more than {money(goal.capUsd ?? 0)})
               <input autoFocus type="number" min="0" step="any" value={raise} onChange={(e) => setRaise(e.target.value)} aria-label="New cap in dollars" className="rounded border border-[var(--color-border)] bg-[var(--color-bg)] px-2 py-1.5 text-sm text-[var(--color-text)] outline-none focus:border-[var(--color-accent)]" />
@@ -383,12 +386,12 @@ function GoalView({ id }: { id: string }) {
         </Modal>
       )}
       {asking && (
-        <Modal onClose={() => setAsking(false)} header={<ModalTitle>Delete “{goal.title}”?</ModalTitle>} size="dialog" className="w-[380px]">
+        <Modal onClose={() => setAsking(false)} header={<ModalTitle>Delete “{goal.title}”?</ModalTitle>} size="dialog" className="w-[23.75rem]">
           <div className="p-4">
-            <p className="mb-4 text-xs text-[var(--color-text-muted)]">Branches and chats stay. The goal's record goes.{goal.folderCopy && " Changes in its copy that you haven't applied go too."}</p>
+            <p className="mb-4 text-xs text-[var(--color-text-muted)]">{deleteDetail(goal, lost)}</p>
             <div className="flex flex-col gap-2">
               <button type="button" autoFocus onClick={() => remove(false)} className="flex flex-col items-start rounded border border-[var(--color-border)] px-3 py-2 text-left transition hover:border-[var(--color-accent)]"><span className="text-sm">Delete the goal</span>{goal.boardId && <span className="text-xs text-[var(--color-text-muted)]">Keep its results board</span>}</button>
-              {goal.boardId && <button type="button" onClick={() => remove(true)} className="flex flex-col items-start rounded border border-[var(--color-danger)]/50 px-3 py-2 text-left text-[var(--color-danger)] transition hover:bg-[var(--color-danger)]/10"><span className="text-sm">Delete the goal and its board</span><span className="text-xs opacity-80">Permanently removes the results board</span></button>}
+              {goal.boardId && <button type="button" onClick={() => remove(true)} className="flex flex-col items-start rounded border border-[var(--color-danger)]/50 px-3 py-2 text-left text-[var(--color-danger-ink)] transition hover:bg-[var(--color-danger)]/10"><span className="text-sm">Delete the goal and its board</span><span className="text-xs opacity-80">Permanently removes the results board</span></button>}
             </div>
             <div className="mt-3 flex justify-end"><button type="button" onClick={() => setAsking(false)} className="rounded px-3 py-1.5 text-xs text-[var(--color-text-muted)] hover:bg-[var(--color-panel-hover)] hover:text-[var(--color-text)]">Cancel</button></div>
           </div>
@@ -479,7 +482,7 @@ export function CardView({ card, onSaved }: { card: GoalCard; onSaved: () => voi
               className={`ml-1 ${BTN} ${card.ticked ? "border-[var(--color-accent)] text-[var(--color-accent)]" : ""}`}><Check size={13} /> Looks good</button>
           </div>
           <div className="flex gap-1.5">
-            <textarea className={`${INPUT} min-h-[36px]`} rows={1} value={comment} onChange={(e) => setComment(e.target.value)} placeholder="A comment for the lead" aria-label="Comment" />
+            <textarea className={`${INPUT} min-h-[2.25rem]`} rows={1} value={comment} onChange={(e) => setComment(e.target.value)} placeholder="A comment for the lead" aria-label="Comment" />
             <button type="button" className={BTN} disabled={comment === (card.comment ?? "")} onClick={() => answer({ comment })}>Send</button>
           </div>
           {card.answeredAt && <p className="text-2xs text-[var(--color-text-muted)]">{card.fedBackAt ? "The lead has read this." : "The lead reads this at the next check-in."}</p>}

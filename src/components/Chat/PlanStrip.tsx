@@ -385,7 +385,7 @@ function StepIcon({ status, index }: { status: PlanStep["status"]; index: number
   if (status === "done") return <Check className={`${cls} text-green-500`} />;
   if (status === "in_progress") return <CircleDot className={`${cls} animate-pulse text-[var(--color-accent)]`} />;
   if (status === "skipped") return <Minus className={`${cls} text-[var(--color-text-muted)]`} />;
-  if (status === "failed") return <X className={`${cls} text-[var(--color-danger)]`} />;
+  if (status === "failed") return <X className={`${cls} text-[var(--color-danger-ink)]`} />;
   return <span className="w-4 shrink-0 text-right text-2xs tabular-nums text-[var(--color-text-muted)]">{index + 1}</span>;
 }
 

@@ -12,7 +12,7 @@ use tauri::{AppHandle, Emitter, State};
 /// `commands::messages` — `query_as::<Chat>` fails to decode if the list and the
 /// struct drift, so there must only ever be one of these.
 pub const CHAT_COLS: &str =
-    "id, title, zone_id, project_id, project_context_enabled, knowledge_enabled, perspective_mode, smart_routing, parent_chat_id, branched_from_message_id, initiated_by_zone_id, context_summary, context_summary_through, plan_mode, plan_entry, spend_limit, rolling_context_tokens, lock_kind, created_at, updated_at";
+    "id, title, zone_id, project_id, project_context_enabled, knowledge_enabled, perspective_mode, zone_layout, smart_routing, parent_chat_id, branched_from_message_id, initiated_by_zone_id, context_summary, context_summary_through, plan_mode, plan_entry, spend_limit, rolling_context_tokens, lock_kind, created_at, updated_at";
 
 /// The global default for whether new chats start with knowledge enabled, read
 /// from the `knowledgeDefaultEnabled` field of the `app_settings` JSON blob.
@@ -124,7 +124,9 @@ pub async fn rename_chat(
     if title.is_empty() {
         return Err(AppError::Invalid("a chat's title can't be blank".into()));
     }
-    if !set_title(&state.db, &id, title, if_untitled.unwrap_or(false)).await? {
+    if set_title(&state.db, &id, title, if_untitled.unwrap_or(false)).await? {
+        crate::commands::mirror::mirror_chat_best_effort(&state.db, &id).await; // its file has the title, inside and in its name
+    } else {
         crate::commands::messages::require_chat(&state.db, &id).await?;
     }
     Ok(())
@@ -394,6 +396,104 @@ pub async fn remove_perspective_zone(
     Ok(())
 }
 
+/// A model to ask: the provider it is on and its name there.
+#[derive(Debug, Clone, serde::Deserialize, PartialEq)]
+#[serde(rename_all = "camelCase")]
+pub struct ModelRef {
+    pub provider_id: String,
+    pub model: String,
+}
+
+#[tauri::command]
+pub async fn set_chat_models(state: State<'_, AppState>, chat_id: String, models: Vec<ModelRef>) -> AppResult<Vec<crate::db::models::Zone>> {
+    set_models(&state.db, &chat_id, models).await
+}
+
+/// Side by side: these models answer every message in this chat, the first as
+/// its primary and the rest beside it, laid out in columns. Each gets a zone of
+/// its own with Quick chat's role, which belongs to this chat and is in no list
+/// of zones until it is kept (`zones::keep`). Whoever answered before stops.
+pub async fn set_models(db: &sqlx::SqlitePool, chat_id: &str, models: Vec<ModelRef>) -> AppResult<Vec<crate::db::models::Zone>> {
+    use crate::db::models::{Provider, Zone, ZONE_COLS};
+    crate::commands::messages::require_chat(db, chat_id).await?;
+    let mut asked: Vec<ModelRef> = Vec::new();
+    for m in models {
+        let m = ModelRef { model: m.model.trim().to_string(), ..m };
+        if m.model.is_empty() {
+            return Err(AppError::Invalid("each of models needs a providerId and a model".into()));
+        }
+        if !asked.contains(&m) {
+            asked.push(m);
+        }
+    }
+    if asked.is_empty() {
+        return Err(AppError::Invalid("models is empty: give at least one {providerId, model}".into()));
+    }
+    let mut tx = db.begin_with(crate::db::WRITE).await?;
+    let mut own: Vec<Zone> = sqlx::query_as(&format!("SELECT {ZONE_COLS} FROM zones WHERE chat_id = ?1")).bind(chat_id).fetch_all(&mut *tx).await?;
+    let mut out: Vec<Zone> = Vec::new();
+    let now = now_ts();
+    for m in asked {
+        if let Some(i) = own.iter().position(|z| z.model == m.model && z.provider_id.as_deref() == Some(&m.provider_id)) {
+            out.push(own.swap_remove(i));
+            continue;
+        }
+        let provider: Provider = sqlx::query_as("SELECT id, name, base_url, api_key, default_model, created_at, max_parallel FROM providers WHERE id = ?1")
+            .bind(&m.provider_id)
+            .fetch_optional(&mut *tx)
+            .await?
+            .ok_or_else(|| AppError::NotFound(format!("provider {}", m.provider_id)))?;
+        // "org/model" reads as the model; the same model on two providers says which.
+        let short = m.model.rsplit('/').next().filter(|s| !s.is_empty()).unwrap_or(&m.model).to_string();
+        let name = if out.iter().any(|z| z.name == short) { format!("{short} ({})", provider.name) } else { short };
+        const COLORS: [&str; 6] = ["#3b82f6", "#f97316", "#22c55e", "#8b5cf6", "#ec4899", "#14b8a6"];
+        let color = COLORS.into_iter().find(|c| !out.iter().chain(&own).any(|z| z.accent_color.as_deref() == Some(c))).unwrap_or(COLORS[out.len() % COLORS.len()]);
+        let z = Zone {
+            id: crate::commands::new_id(),
+            name,
+            icon: Some("Bot".into()),
+            accent_color: Some(color.into()),
+            chat_id: Some(chat_id.to_string()),
+            created_at: now,
+            updated_at: now,
+            ..crate::commands::messages::quick_zone(&provider, m.model)
+        };
+        sqlx::query(
+            "INSERT INTO zones (id, name, provider_id, model, temperature_override, tools_enabled, tool_config, thinking_enabled,
+                                thinking_effort, icon, accent_color, chat_id, created_at, updated_at)
+             VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13, ?13)",
+        )
+        .bind(&z.id)
+        .bind(&z.name)
+        .bind(&z.provider_id)
+        .bind(&z.model)
+        .bind(z.temperature)
+        .bind(&z.tools_enabled)
+        .bind(&z.tool_config)
+        .bind(z.thinking_enabled)
+        .bind(&z.thinking_effort)
+        .bind(&z.icon)
+        .bind(&z.accent_color)
+        .bind(chat_id)
+        .bind(now)
+        .execute(&mut *tx)
+        .await?;
+        out.push(z);
+    }
+    sqlx::query("UPDATE chats SET zone_id = ?1, smart_routing = 0, zone_layout = 'columns', updated_at = ?2 WHERE id = ?3")
+        .bind(&out[0].id)
+        .bind(now)
+        .bind(chat_id)
+        .execute(&mut *tx)
+        .await?;
+    sqlx::query("DELETE FROM chat_zones WHERE chat_id = ?1").bind(chat_id).execute(&mut *tx).await?;
+    for z in &out[1..] {
+        sqlx::query("INSERT INTO chat_zones (chat_id, zone_id) VALUES (?1, ?2)").bind(chat_id).bind(&z.id).execute(&mut *tx).await?;
+    }
+    tx.commit().await?;
+    Ok(out)
+}
+
 // ─── Multizone sub-agents (0.6.0) ───────────────────────────────────────────
 // The sub-agent roster for a multizone session. The chat's primary `zone_id` is
 // the leader; these are the zones it may delegate to via the subchat tools.
@@ -645,8 +745,8 @@ pub async fn branch_chat(
     sqlx::query(
         "INSERT INTO chats
            (id, title, zone_id, project_id, project_context_enabled, knowledge_enabled, perspective_mode,
-            smart_routing, parent_chat_id, branched_from_message_id, created_at, updated_at)
-         VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?11)",
+            smart_routing, parent_chat_id, branched_from_message_id, created_at, updated_at, zone_layout)
+         VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?11, ?12)",
     )
     .bind(&new_id)
     .bind(&new_title)
@@ -659,6 +759,7 @@ pub async fn branch_chat(
     .bind(if standalone { None } else { Some(&chat_id) })
     .bind(if standalone { None } else { Some(&message_id) })
     .bind(now)
+    .bind(&source.zone_layout)
     .execute(&state.db)
     .await?;
 
@@ -721,6 +822,8 @@ async fn copy_messages_and_attachments(
     dst: &str,
     through_ts: i64,
 ) -> AppResult<std::collections::HashMap<String, String>> {
+    // A chat that asks first (Run once) is copied with that: the copy's last turn can be made again as it stands.
+    sqlx::query("INSERT OR IGNORE INTO asks_first (chat_id, lasts) SELECT ?2, lasts FROM asks_first WHERE chat_id = ?1").bind(src).bind(dst).execute(db).await?;
     // Copy messages up to and including the pivot. Each gets a fresh primary key;
     // tool_call_id is the model-supplied id (not a row PK) so copying it verbatim
     // keeps tool calls matched within the branch. Map old→new ids for attachments.
@@ -798,6 +901,7 @@ async fn copy_messages_and_attachments(
         .await?;
     }
 
+    crate::remote::share::copy_steers(db, src, dst, &id_map).await?;
     Ok(id_map)
 }
 
@@ -851,8 +955,8 @@ async fn copy_child_chats(
         sqlx::query(
             "INSERT INTO chats
                (id, title, zone_id, project_id, project_context_enabled, knowledge_enabled, perspective_mode,
-                smart_routing, parent_chat_id, branched_from_message_id, initiated_by_zone_id, created_at, updated_at)
-             VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?12)",
+                smart_routing, parent_chat_id, branched_from_message_id, initiated_by_zone_id, created_at, updated_at, zone_layout)
+             VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?12, ?13)",
         )
         .bind(&child_new_id)
         .bind(&child.title)
@@ -866,6 +970,7 @@ async fn copy_child_chats(
         .bind(&new_anchor)
         .bind(&child.initiated_by_zone_id)
         .bind(now)
+        .bind(&child.zone_layout)
         .execute(db)
         .await?;
 
@@ -889,6 +994,34 @@ async fn copy_child_chats(
     Ok(())
 }
 
+/// When a message of this chat was sent; not found when it isn't there.
+pub(crate) async fn sent_at(db: &mut sqlx::SqliteConnection, chat_id: &str, message_id: &str) -> AppResult<i64> {
+    sqlx::query_scalar("SELECT created_at FROM messages WHERE id = ?1 AND chat_id = ?2")
+        .bind(message_id)
+        .bind(chat_id)
+        .fetch_optional(db)
+        .await?
+        .ok_or_else(|| AppError::NotFound(format!("message {message_id}")))
+}
+
+/// Delete a message and all after it in its chat: when it was sent, and the ids that went.
+pub(crate) async fn remove_from(db: &mut sqlx::SqliteConnection, chat_id: &str, message_id: &str) -> AppResult<(i64, Vec<String>)> {
+    let ts = sent_at(db, chat_id, message_id).await?;
+    let ids = sqlx::query_scalar("DELETE FROM messages WHERE chat_id = ?1 AND created_at >= ?2 RETURNING id")
+        .bind(chat_id)
+        .bind(ts)
+        .fetch_all(db)
+        .await?;
+    Ok((ts, ids))
+}
+
+/// The log keeps the removed turns' events; this marks where they end, so
+/// the replay can show them as removed rather than as more of the turn before.
+pub(crate) async fn note_removed(db: &sqlx::SqlitePool, chat_id: &str, from: i64, count: usize) {
+    let what = format!("{count} message{} removed from here", if count == 1 { "" } else { "s" });
+    crate::events::record(db, chat_id, None, None, "messages_removed", what, Some(serde_json::json!({ "from": from, "count": count }))).await;
+}
+
 /// Deletes the given message and everything chronologically after it in the same chat.
 #[tauri::command]
 pub async fn delete_messages_from(
@@ -896,33 +1029,8 @@ pub async fn delete_messages_from(
     chat_id: String,
     message_id: String,
 ) -> AppResult<()> {
-    let row: Option<(i64,)> =
-        sqlx::query_as("SELECT created_at FROM messages WHERE id = ?1 AND chat_id = ?2")
-            .bind(&message_id)
-            .bind(&chat_id)
-            .fetch_optional(&state.db)
-            .await?;
-    let Some((ts,)) = row else {
-        return Err(AppError::NotFound(format!("message {message_id}")));
-    };
-    let removed = sqlx::query("DELETE FROM messages WHERE chat_id = ?1 AND created_at >= ?2")
-        .bind(&chat_id)
-        .bind(ts)
-        .execute(&state.db)
-        .await?
-        .rows_affected();
-    // The log keeps the removed turns' events; this marks where they end, so
-    // the replay can show them as removed rather than as more of the turn before.
-    crate::events::record(
-        &state.db,
-        &chat_id,
-        None,
-        None,
-        "messages_removed",
-        format!("{removed} message{} removed from here", if removed == 1 { "" } else { "s" }),
-        Some(serde_json::json!({ "from": ts, "count": removed })),
-    )
-    .await;
+    let (from, ids) = remove_from(&mut *state.db.acquire().await?, &chat_id, &message_id).await?;
+    note_removed(&state.db, &chat_id, from, ids.len()).await;
     sqlx::query("UPDATE chats SET updated_at = ?1 WHERE id = ?2")
         .bind(now_ts())
         .bind(&chat_id)
@@ -933,8 +1041,8 @@ pub async fn delete_messages_from(
 
 /// Deletes one participant's messages in the latest round (everything that
 /// participant produced since the last user message). `zone_id = None` targets
-/// the primary turn; `Some(z)` targets that perspective zone. Used by
-/// per-participant regenerate so siblings and earlier rounds stay intact.
+/// the primary turn; `Some(z)` targets that perspective zone. Siblings and
+/// earlier rounds stay intact.
 #[tauri::command]
 pub async fn delete_participant_messages(
     state: State<'_, AppState>,
@@ -942,31 +1050,36 @@ pub async fn delete_participant_messages(
     zone_id: Option<String>,
 ) -> AppResult<()> {
     crate::commands::messages::require_chat(&state.db, &chat_id).await?;
+    remove_answer(&state.db, &chat_id, zone_id.as_deref()).await?;
+    Ok(())
+}
+
+/// [`delete_participant_messages`], and what per-participant regenerate starts with: the ids it deleted.
+pub async fn remove_answer(db: &sqlx::SqlitePool, chat_id: &str, zone_id: Option<&str>) -> AppResult<Vec<String>> {
     let last_user_ts: Option<i64> = sqlx::query_scalar(
         "SELECT created_at FROM messages WHERE chat_id = ?1 AND role = 'user' ORDER BY created_at DESC LIMIT 1",
     )
-    .bind(&chat_id)
-    .fetch_optional(&state.db)
+    .bind(chat_id)
+    .fetch_optional(db)
     .await?;
-    let Some(ts) = last_user_ts else { return Ok(()); };
+    let Some(ts) = last_user_ts else { return Ok(vec![]); };
 
     // The participant's own reply, and the answers other zones gave to its
     // `ask_zone` calls (the questions go with it). Answers it gave to others
     // stay: they belong to the zone that asked.
-    let (own, asker) = match &zone_id {
+    let (own, asker) = match zone_id {
         Some(_) => ("zone_id = ?3 AND consult_id IS NULL", "?3"),
         None => ("zone_id IS NULL AND ?3 IS NULL", "(SELECT zone_id FROM chats WHERE id = ?1)"),
     };
-    sqlx::query(&format!(
+    Ok(sqlx::query_scalar(&format!(
         "DELETE FROM messages WHERE chat_id = ?1 AND created_at >= ?2 AND role != 'user'
-           AND ({own} OR consult_id LIKE {asker} || '.%')"
+           AND ({own} OR consult_id LIKE {asker} || '.%') RETURNING id"
     ))
-    .bind(&chat_id)
+    .bind(chat_id)
     .bind(ts)
-    .bind(&zone_id)
-    .execute(&state.db)
-    .await?;
-    Ok(())
+    .bind(zone_id)
+    .fetch_all(db)
+    .await?)
 }
 
 #[tauri::command]
@@ -1003,6 +1116,9 @@ pub async fn after_delete(db: &sqlx::SqlitePool, id: &str) {
     // deleted chat's log has to be swept explicitly rather than cascading.
     crate::events::clear(db, &id).await.ok();
     crate::plans::delete_for_chat(db, &id).await;
+    if let Err(e) = crate::checkpoints::forget_deleted_chats(db).await {
+        tracing::warn!("could not remove a deleted chat's checkpoints: {e}");
+    }
     // Tear down any persistent WSL shell owned by this chat, so deleting a chat
     // does not leave an orphaned `bash` running until the idle reaper notices.
     crate::tools::wsl::close_session(&id).await;
@@ -1873,6 +1989,24 @@ mod fork_tests {
         .execute(pool).await.unwrap();
     }
 
+    /// Edit & resend took the message out before the new one was sent: refused, both were gone.
+    #[tokio::test]
+    async fn what_an_edit_replaces_goes_only_with_the_new_message() {
+        let pool = pool().await;
+        chat(&pool, "a", None, None).await;
+        for (id, ts) in [("m1", 1), ("m2", 2), ("m3", 3)] { msg(&pool, id, "a", ts).await; }
+        let left = || async { sqlx::query_scalar::<_, String>("SELECT id FROM messages ORDER BY id").fetch_all(&pool).await.unwrap() };
+        let mut tx = pool.begin().await.unwrap();
+        assert!(remove_from(&mut tx, "other", "m2").await.is_err(), "another chat's message");
+        let (from, mut ids) = remove_from(&mut tx, "a", "m2").await.unwrap();
+        ids.sort();
+        assert_eq!((from, ids), (2, vec!["m2".to_string(), "m3".into()]));
+        tx.rollback().await.unwrap();
+        assert_eq!(left().await, ["m1", "m2", "m3"]);
+        remove_from(&mut *pool.acquire().await.unwrap(), "a", "m2").await.unwrap();
+        assert_eq!(left().await, ["m1"]);
+    }
+
     #[tokio::test]
     async fn the_newest_messages_come_oldest_first() {
         let db = pool().await;
@@ -1919,6 +2053,26 @@ mod fork_tests {
         assert_eq!(count(&pool, "dst").await, 2);
         assert!(map.contains_key("m1") && map.contains_key("m2"));
         assert!(!map.contains_key("m3"), "the turn after the cut must not come along");
+    }
+
+    #[tokio::test]
+    async fn a_branch_still_knows_what_the_host_added_to_a_guests_answer() {
+        let db = pool().await;
+        for id in ["src", "dst"] {
+            chat(&db, id, None, None).await;
+        }
+        for (id, ts) in [("m1", 1), ("m2", 2), ("m3", 3)] {
+            msg(&db, id, "src", ts).await;
+        }
+        sqlx::query("UPDATE messages SET author = 'Ana' WHERE id = 'm1'").execute(&db).await.unwrap();
+        for added in ["m2", "m3"] {
+            crate::events::record(&db, "src", None, None, "guest_steer", "", Some(json!({ "message": added }))).await;
+        }
+        copy_messages_and_attachments(&db, "src", "dst", 2).await.unwrap();
+        let notes: i64 = sqlx::query_scalar("SELECT COUNT(*) FROM session_events WHERE chat_id = 'dst' AND kind = 'guest_steer'").fetch_one(&db).await.unwrap();
+        assert_eq!(notes, 1, "only for what was copied");
+        crate::remote::share::start(&db, "dst", Some(1.0), None).await.unwrap();
+        assert_eq!(crate::remote::share::asked_again(&db, "dst").await.unwrap().expect("Ana's question").name, "Ana");
     }
 
     /// A branch points at a message; its copy has to point at *that message's
@@ -2228,6 +2382,49 @@ mod perspective_tests {
         assert!(persp(db.clone()).await.is_empty());
         let smart: i64 = sqlx::query_scalar("SELECT smart_routing FROM chats WHERE id = 'c'").fetch_one(&db).await.unwrap();
         assert_eq!(smart, 0);
+    }
+
+    /// Side by side: each model gets a zone only this chat has, asking again reuses it, and it goes with
+    /// the last chat that shows its answers, or stays once kept.
+    #[tokio::test]
+    async fn models_asked_side_by_side_leave_no_zones_behind() {
+        let db = sqlx::SqlitePool::connect("sqlite::memory:").await.unwrap();
+        crate::db::MIGRATOR.run(&db).await.unwrap();
+        for p in ["p1", "p2"] {
+            sqlx::query("INSERT INTO providers (id, name, base_url, created_at) VALUES (?1, ?1, 'http://x', 0)").bind(p).execute(&db).await.unwrap();
+        }
+        for c in ["c", "branch"] {
+            sqlx::query("INSERT INTO chats (id, title, smart_routing, created_at, updated_at) VALUES (?1, 't', 1, 0, 0)").bind(c).execute(&db).await.unwrap();
+        }
+        let m = |p: &str, m: &str| super::ModelRef { provider_id: p.into(), model: m.into() };
+        let count = |db: sqlx::SqlitePool| async move { sqlx::query_scalar::<_, i64>("SELECT COUNT(*) FROM zones").fetch_one(&db).await.unwrap() };
+
+        assert!(matches!(super::set_models(&db, "c", vec![]).await, Err(crate::error::AppError::Invalid(_))));
+        assert!(matches!(super::set_models(&db, "c", vec![m("p1", " ")]).await, Err(crate::error::AppError::Invalid(_))));
+        assert!(matches!(super::set_models(&db, "c", vec![m("p1", "a"), m("gone", "b")]).await, Err(crate::error::AppError::NotFound(_))));
+        assert_eq!(count(db.clone()).await, 0, "a refused ask makes nothing");
+
+        let two = super::set_models(&db, "c", vec![m("p1", "org/a"), m("p2", "a"), m("p1", "org/a")]).await.unwrap();
+        assert_eq!(two.iter().map(|z| z.name.as_str()).collect::<Vec<_>>(), ["a", "a (p2)"]);
+        assert_ne!(two[0].accent_color, two[1].accent_color);
+        let chat: (Option<String>, i64, Option<String>) = sqlx::query_as("SELECT zone_id, smart_routing, zone_layout FROM chats WHERE id = 'c'").fetch_one(&db).await.unwrap();
+        assert_eq!(chat, (Some(two[0].id.clone()), 0, Some("columns".into())));
+        assert!(crate::commands::zones::zones_in(&db, false).await.unwrap().is_empty(), "no list of zones shows them");
+        assert_eq!(crate::commands::zones::zones_in(&db, true).await.unwrap().len(), 2);
+
+        // A third, and the other two are the zones they were.
+        let three = super::set_models(&db, "c", vec![m("p1", "org/a"), m("p2", "a"), m("p2", "b")]).await.unwrap();
+        assert_eq!((&three[0].id, &three[1].id), (&two[0].id, &two[1].id));
+        assert_eq!(count(db.clone()).await, 3);
+
+        // One is kept, one answers in a branch; the third goes with the chat.
+        crate::commands::zones::keep(&db, &three[2].id).await.unwrap();
+        super::set_zone(&db, "branch", Some(&three[0].id)).await.unwrap();
+        sqlx::query("DELETE FROM chats WHERE id = 'c'").execute(&db).await.unwrap();
+        let left: Vec<(String, Option<String>)> = sqlx::query_as("SELECT name, chat_id FROM zones ORDER BY name").fetch_all(&db).await.unwrap();
+        assert_eq!(left, [("a".to_string(), Some("branch".to_string())), ("b".to_string(), None)]);
+        sqlx::query("DELETE FROM chats WHERE id = 'branch'").execute(&db).await.unwrap();
+        assert_eq!(count(db.clone()).await, 1);
     }
 }
 

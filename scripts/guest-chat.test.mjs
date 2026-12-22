@@ -2,6 +2,7 @@
 // fetching anything, an answer with nothing in it is not drawn at all, and what the browser remembers may be anything.
 import test, { after } from "node:test";
 import assert from "node:assert/strict";
+import { readFileSync } from "node:fs";
 import { createServer } from "vite";
 import { createElement } from "react";
 import { renderToStaticMarkup } from "react-dom/server";
@@ -38,6 +39,11 @@ test("a picture is never fetched: it is a link to it", () => {
 test("headings, lists, tables and code are drawn", () => {
   const html = draw("## Plan\n\n1. one\n2. two\n\n| a | b |\n|--|--|\n| 1 | 2 |\n\n```js\nlet x = 1;\n```");
   for (const part of ["<h2", "<ol", "<table", "<th", "mz-code", "copy"]) assert.ok(html.includes(part), part);
+});
+
+test("a code block that has only just opened is empty, here and in the app", () => {
+  assert.doesNotMatch(draw("Here:\n\n```js"), /undefined/);
+  assert.match(readFileSync(new URL("../src/components/Renderers/Markdown.tsx", import.meta.url), "utf8"), /code=\{codeOf\(children\)\}/, "the app's own draws it the same way");
 });
 
 test("an icon is looked up, never drawn as given", () => {

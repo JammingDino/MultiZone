@@ -1112,8 +1112,10 @@ async fn snapshot(db: &SqlitePool, id: &str, label: &str, items: &str, pages: &s
     keep_pictures(&mut *db.acquire().await?, id, "", &found).await?; // a board not yet moved over: its pictures, for the version
     let items = &shelved;
     if last.is_some() {
-        let same: (bool,) = sqlx::query_as("SELECT items = ?2 FROM board_versions WHERE board_id = ?1 ORDER BY created_at DESC, rowid DESC LIMIT 1").bind(id).bind(items).fetch_one(db).await?;
+        let same: (bool,) = sqlx::query_as("SELECT items = ?2 AND pages = ?3 FROM board_versions WHERE board_id = ?1 ORDER BY created_at DESC, rowid DESC LIMIT 1").bind(id).bind(items).bind(pages).fetch_one(db).await?;
         if same.0 {
+            // Named, it is one that isn't thinned out later.
+            sqlx::query("UPDATE board_versions SET label = ?2 WHERE ?2 != '' AND label = '' AND id = (SELECT id FROM board_versions WHERE board_id = ?1 ORDER BY created_at DESC, rowid DESC LIMIT 1)").bind(id).bind(label).execute(db).await?;
             return Ok(false);
         }
     }
@@ -1771,11 +1773,17 @@ pub async fn add_goal(db: &SqlitePool, id: &str, goal: &str, at: &Value) -> AppR
     add_frame(db, id, json!({ "t": "goal", "goal": goal }), goal_size(n.max(4) as usize), at).await
 }
 
-/// An automation frame's size when none is given, for `n` nodes in a row (what sets it off, each step, each "only if").
-/// Mirrors src/lib/gridCards.ts autoSize.
-pub fn auto_size(n: usize) -> (f64, f64) {
-    let n = n.max(2) as f64;
-    ((190.0 + n * 260.0 + (n - 1.0) * 70.0).min(6000.0), 440.0)
+/// An automation frame's size when none is given: as many steps across as its longest path, as many down as run side by side.
+/// Mirrors src/components/Board/flow/model.ts (NODE, HEAD, needs), which fits the frame again once it is shown.
+pub fn auto_size(own_run: bool, steps: &[Value]) -> (f64, f64) {
+    let mut depth = vec![0, usize::from(own_run)]; // what sets it off, step 1, …
+    for i in 0..steps.len() {
+        depth.push(1 + crate::triggers::flow::after(steps, i + 2).iter().filter_map(|l| depth.get(l.step)).max().copied().unwrap_or(0));
+    }
+    let deepest = *depth.iter().max().unwrap_or(&0);
+    let across = (deepest + 1) as f64;
+    let down = (1..=deepest).map(|d| depth.iter().filter(|x| **x == d).count()).max().unwrap_or(1) as f64;
+    ((24.0 + across * 260.0 + (across - 1.0) * 62.0).max(560.0) + 40.0, 128.0 + down * 112.0 + (down - 1.0) * 30.0)
 }
 
 /// Puts automation `trigger` on the board as a frame of its nodes (`{t: "auto", trigger, x, y, w, h}`, The Grid step 8): the
@@ -1783,9 +1791,8 @@ pub fn auto_size(n: usize) -> (f64, f64) {
 /// trigger's id and, once a node is moved, its place (`np`). Answers {board, item}.
 pub async fn add_auto(db: &SqlitePool, id: &str, trigger: &str, at: &Value) -> AppResult<Value> {
     let Some(t) = crate::triggers::get_row(db, trigger).await? else { return Err(AppError::NotFound(format!("automation {trigger}"))) };
-    let steps = t.steps();
-    let n = 2 + steps.len() + steps.iter().filter(|s| !s["if"].is_null()).count();
-    add_frame(db, id, json!({ "t": "auto", "trigger": trigger }), auto_size(n), at).await
+    let own_run = !t.prompt.trim().is_empty();
+    add_frame(db, id, json!({ "t": "auto", "trigger": trigger }), auto_size(own_run, &t.steps()), at).await
 }
 
 /// "Show on a board" from the Automations list: automation `trigger` onto board `board`, or ("new" or none) a new board

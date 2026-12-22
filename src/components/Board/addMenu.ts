@@ -7,6 +7,7 @@ import {
 import type { MenuSection } from "./BoardMenu";
 import { freeSpot } from "../../lib/gridCards.ts";
 import type { BoardItem } from "../../lib/types.ts";
+import { ON } from "./flow/model.ts";
 
 /** One of the things a card asks between: a chat, a goal, a window… */
 export interface AddRow { id: string; label: string; hint?: string; Icon?: LucideIcon }
@@ -44,6 +45,7 @@ export function addGroups(d: AddData): AddGroup[] {
       { key: "new-chat", label: "New chat", Icon: MessageSquarePlus, blurb: "Its answer stays on the board", keys: "J" },
       { key: "chat", label: "A chat", Icon: MessageSquare, blurb: "One you already have, live", pick: { title: "Which chat", none: "No chats yet", note: "Or drag one in from the sidebar", rows: newest(d.chats).map((c) => ({ id: c.id, label: c.title || "Untitled chat" })) } },
       { key: "goal", label: "A goal", Icon: Flag, blurb: "Its steps and progress, in detail", pick: { title: "Which goal", none: "No goals yet", rows: goals } },
+      ...(d.standalone ? [] : [{ key: "new-auto", label: "New automation", Icon: Zap, blurb: "Say what sets it off, then add steps", pick: { title: "What sets it off", none: "", note: "It starts switched off", rows: Object.entries(ON).map(([id, k]): AddRow => ({ id, label: k.name, hint: k.says })) } }]),
       { key: "auto", label: "An automation", Icon: Zap, blurb: "Its steps; turn it on or off", pick: { title: "Which automation", none: "No automations yet", rows: d.autos.map((t) => ({ id: t.id, label: t.name || "Untitled automation", hint: t.enabled ? "On" : "Off" })) } },
       { key: "fill", label: "A filling frame", Icon: LayoutGrid, blurb: "Fills itself with a project's chats", pick: { title: "Fill it with", none: "", note: "New chats join it; cards you move or remove stay as you left them", rows: [{ id: "", label: "What's running now", Icon: Activity }, ...newest(d.projects).map((p) => ({ id: p.id, label: p.name || "Untitled project", Icon: Folder }))] } },
       { key: "window", label: "A window", Icon: AppWindow, blurb: "Terminal, browser, files, a tab", pick: { title: "Which window", none: "", note: d.front ? `The terminal, browser and files are those of "${d.front.title}". Zoomed in, a window works as the real thing` : "Open a chat to add its terminal, browser and files", rows: [

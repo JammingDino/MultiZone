@@ -9,7 +9,7 @@ import { useConfirmDelete } from "@/components/common/ConfirmDelete";
 import { phoneNow } from "@/lib/mobileLayout";
 import { isEmptyNotebook } from "@/lib/notebookEmpty";
 import { SIDEBAR_ROW } from "./ChatList";
-import { openBoardMenu } from "./BoardOptions";
+import { openBoardMenu, whatGoes } from "./BoardOptions";
 
 /** Open a board's tab in the focused pane. */
 export const openBoard = (id: string) => useApp.getState().updateTabLayout((l) => openTab(l, boardTab(id)));
@@ -84,7 +84,7 @@ export function BoardList({ editingId, setEditingId, limit }: { editingId: strin
     }
   };
   const remove = async (id: string, title: string) => {
-    if (!(await ask({ name: title, detail: "The drawing is deleted with it." }))) return;
+    if (!(await ask({ name: title, detail: whatGoes(boards.find((b) => b.id === id) ?? {}) }))) return;
     try {
       await api.deleteBoard(id);
     } catch (e) {
@@ -135,7 +135,7 @@ export function BoardList({ editingId, setEditingId, limit }: { editingId: strin
                   className="rounded p-0.5 coarse:p-3.5 hover:text-[var(--color-text)]"><Pencil size={12} /></button>
                 <button type="button" aria-label={`Delete ${b.title}`} title="Delete"
                   onClick={(e) => { e.stopPropagation(); void remove(b.id, b.title); }}
-                  className="rounded p-0.5 coarse:p-3.5 hover:text-[var(--color-danger)]"><Trash2 size={12} /></button>
+                  className="rounded p-0.5 coarse:p-3.5 hover:text-[var(--color-danger-ink)]"><Trash2 size={12} /></button>
               </span>
             )}
           </div>
@@ -146,7 +146,7 @@ export function BoardList({ editingId, setEditingId, limit }: { editingId: strin
           Show {all.length - boards.length} more
         </button>
       )}
-      {error && <p role="alert" className="px-2 text-2xs text-[var(--color-danger)]">{error}</p>}
+      {error && <p role="alert" className="px-2 text-2xs text-[var(--color-danger-ink)]">{error}</p>}
       {dialog}
     </>
   );

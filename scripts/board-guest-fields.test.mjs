@@ -5,7 +5,7 @@ import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 
 const read = (f) => readFileSync(new URL(`../${f}`, import.meta.url), "utf8");
-const PRIVATE = ["pdf", "from", "fill", "had"];
+const PRIVATE = ["pdf", "from", "fill", "had", "ask"];
 
 test("every field of a drawing is one guests see or one named private", () => {
   const ts = read("src/lib/types.ts"), from = ts.indexOf("export interface BoardStroke"), to = ts.indexOf("export interface BoardChat ");

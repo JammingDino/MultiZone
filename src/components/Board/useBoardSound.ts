@@ -2,7 +2,7 @@ import { useCallback, useEffect, useRef, useState, type MutableRefObject } from 
 import * as api from "@/lib/tauri";
 import { plainError } from "@/lib/errors";
 import type { RecEvent } from "@/lib/boardPages";
-import { recordSound } from "@/lib/boardSound";
+import { heldSound, keepSound, recordSound, trySound, watchSound } from "@/lib/boardSound";
 
 type Opts = {
   boardId: string;
@@ -55,20 +55,35 @@ export function useBoardSound(o: Opts) {
   // The tab closed while it records: the sound so far is kept (the recorder's own stop saves it and lets the microphone go).
   useEffect(() => () => { halt(); stopRef.current(); replay.current = null; }, [halt, replay]);
 
+  // One not saved yet outlives the tab: say so when the board is opened again, and when it lands.
+  const heard = useRef(say);
+  heard.current = say;
+  useEffect(() => {
+    const waits = heldSound(boardId);
+    if (waits) heard.current(waits);
+    return watchSound(boardId, (said, len) => { heard.current(said); if (len !== undefined) setMs(len); });
+  }, [boardId]);
+
   const start = async () => {
     let full = false;
+    const waits = heldSound(boardId);
+    if (waits) { say(waits); void trySound(boardId); return; }
     try {
       if (!navigator.mediaDevices?.getUserMedia || typeof MediaRecorder === "undefined") throw new Error("This window cannot record sound.");
       const stream = await navigator.mediaDevices.getUserMedia({ audio: true });
       const r = recordSound(stream, () => { full = true; stopRef.current(); }, (sound) => {
         const len = Math.max(1, rec.current?.len ?? 1);
         rec.current = null;
-        const fr = new FileReader();
-        fr.onload = () => {
-          save();
-          api.setBoardAudio(boardId, String(fr.result), len, source, events.current).then(() => { setMs(len); say(full ? "The recording reached the most a board holds, so it stopped there and was saved." : "The sound is saved with the board. Press play to hear it with the drawing."); }).catch((e) => say(plainError(e)));
-        };
-        fr.readAsDataURL(sound);
+        const marks = events.current;
+        const src = new Promise<string>((ok, no) => {
+          const fr = new FileReader();
+          fr.onload = () => ok(String(fr.result));
+          fr.onerror = () => no(fr.error);
+          fr.readAsDataURL(sound);
+        });
+        save();
+        void keepSound(boardId, async () => api.setBoardAudio(boardId, await src, len, source, marks), len,
+          full ? "The recording reached the most a board holds, so it stopped there and was saved." : "The sound is saved with the board. Press play to hear it with the drawing.");
       });
       events.current = [];
       rec.current = { r, stream, len: 0 };

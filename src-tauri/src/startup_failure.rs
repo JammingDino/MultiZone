@@ -25,8 +25,10 @@ pub fn handle(app: &AppHandle, err: AppError) {
         let _ = w.hide();
     }
     let newer_data = matches!(err, AppError::DatabaseFromNewerBuild { .. });
+    let back = crate::util::data_dir(app).ok().and_then(|d| crate::db::upgrade_copy::how_to_go_back(&d));
     let text = format!(
-        "MultiZone could not start.\n\n{err}\n\nDetails were written to:\n{}",
+        "MultiZone could not start.\n\n{err}\n\n{}Details were written to:\n{}",
+        back.map(|b| b + "\n\n").unwrap_or_default(),
         std::env::temp_dir().join("multizone.log").display()
     );
     let app = app.clone();

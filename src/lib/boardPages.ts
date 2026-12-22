@@ -25,7 +25,7 @@ export function splitPages(items: BoardItem[], pages: BoardPage[]): BoardItem[][
 
 const placed = new WeakMap<BoardItem, BoardItem>();
 /** The item as it is stored on page `id` (none: the first). The same object each time, so a save can tell what has not changed. */
-function onPage(it: BoardItem, id: string | undefined): BoardItem {
+export function onPage(it: BoardItem, id: string | undefined): BoardItem {
   if (it.pg === id) return it;
   const had = placed.get(it);
   if (had && had.pg === id) return had;

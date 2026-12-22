@@ -43,6 +43,89 @@ fn steers_what_runs(name: &str) -> bool {
         || ["LD_", "DYLD_", "NPM_CONFIG_", "PIP_", "UV_INDEX", "UV_EXTRA_INDEX", "UV_DEFAULT_INDEX", "YARN_", "BUN_CONFIG_"].iter().any(|p| n.starts_with(p))
 }
 
+/// Why what a launcher fetches may not be a published package: npm's `user/repo` (GitHub), a git or file version
+/// (`srv@user/repo`), a local file or folder, or a flag before it that this doesn't know, whose value could be read as it.
+fn unpublished(launcher: &str, args: &[String]) -> Option<String> {
+    let npm = matches!(launcher, "npx" | "bunx" | "pnpm" | "yarn");
+    if !npm && !matches!(launcher, "uvx" | "pipx" | "deno") {
+        return None;
+    }
+    let from_elsewhere = |a: &str| {
+        if a.starts_with(['.', '/', '~']) || a.contains('\\') {
+            return true;
+        }
+        match launcher {
+            "deno" => !["jsr:", "npm:"].iter().any(|p| a.starts_with(p)),
+            "uvx" | "pipx" => a.contains('/'),
+            _ => {
+                let bare = a.strip_prefix('@').and_then(|s| s.split_once('/')).map_or(a, |(_, name)| name);
+                let (name, version) = bare.split_once('@').unwrap_or((bare, ""));
+                name.contains(['/', ':']) || version.contains(['/', ':'])
+            }
+        }
+    };
+    let why = |a: &str| Some(format!("it installs a package from git or a file ({a}), not a published one."));
+    // Flags before the package that take a word of their own; that word is checked too.
+    const TAKES: [&str; 6] = ["-p", "--package", "--from", "--with", "--spec", "--python"];
+    // Flags that never take the next word, in any launcher that has them.
+    const ALONE: [&str; 22] = [
+        "--", "-y", "--yes", "-q", "--quiet", "-s", "--silent", "--verbose", "--offline", "--prefer-offline", "--prefer-online", "--no-install", "--no-cache", "--isolated",
+        "--refresh", "--upgrade", "--bun", "--allow-net", "--allow-read", "--allow-write", "--allow-env", "--no-prompt",
+    ];
+    let mut words = args.iter().map(String::as_str);
+    while let Some(a) = words.next() {
+        let word = if !a.starts_with('-') {
+            return if from_elsewhere(a) { why(a) } else { None };
+        } else if let Some((_, v)) = a.split_once('=') {
+            v
+        } else if TAKES.contains(&a) {
+            words.next().unwrap_or("")
+        } else if ALONE.contains(&a) {
+            continue;
+        } else {
+            return Some(format!("it passes {a}, which this check doesn't know, so it can't tell which package runs."));
+        };
+        if from_elsewhere(word) && launcher != "deno" {
+            return why(word);
+        }
+    }
+    None
+}
+
+/// Whether a folder shared with a container is the disk, a home folder, a hidden folder in one, or a system one.
+fn wide_folder(host: &str) -> bool {
+    let h = host.trim_matches(['"', '\'']).to_ascii_lowercase().replace('\\', "/");
+    let h = ["${home}", "$home", "%userprofile%"].iter().find_map(|v| h.strip_prefix(v).map(|r| format!("~{r}"))).unwrap_or(h);
+    if !h.contains('/') && !h.starts_with(['.', '~', '$', '%']) && !h.ends_with(':') {
+        return h.is_empty(); // a named volume, not a folder
+    }
+    let mut parts: Vec<&str> = Vec::new();
+    for p in h.split('/').filter(|p| !p.is_empty() && *p != ".") {
+        if p == ".." { parts.pop(); } else { parts.push(p); }
+    }
+    // A Windows drive, by its letter or as WSL, Git Bash (`/c/`) or Docker mounts it, and another disk hold the same folders as `/`.
+    let mount = usize::from(matches!(parts.first(), Some(&("mnt" | "cygdrive" | "host_mnt"))));
+    let other_disk = parts.first() == Some(&"volumes") && parts.len() > 2;
+    if parts.first().is_some_and(|p| p.ends_with(':')) {
+        parts.remove(0);
+    } else if h.starts_with('/') && parts.get(mount).is_some_and(|p| p.len() == 1) {
+        parts.drain(..=mount);
+    } else if other_disk {
+        parts.drain(..2);
+    }
+    let inside = match parts.first() {
+        None => return true,
+        Some(&"~") => &parts[1..],
+        Some(p) if p.starts_with(['~', '$', '%']) => return true,
+        Some(&("users" | "home")) => parts.get(2..).unwrap_or(&[]),
+        Some(&("etc" | "var" | "usr" | "bin" | "sbin" | "root" | "system" | "library" | "private" | "proc" | "sys" | "dev" | "run" | "boot" | "windows" | "programdata")) => return true,
+        // One folder down from the top, such as /opt or /data, or a whole disk under /Volumes.
+        Some(top) if h.starts_with('/') && !other_disk && (parts.len() == 1 || *top == "volumes" && parts.len() == 2) => return true,
+        Some(_) => return h.contains("docker.sock") || h.contains("podman.sock") || h.split('/').any(|p| p == ".."),
+    };
+    inside.is_empty() || inside[0].starts_with('.') || matches!(inside[0], "library" | "appdata")
+}
+
 /// Why this command asks the user whatever Claude would say, or None when Claude may judge it.
 pub fn rule_asks(program: &str, args: &[String], env_keys: &[String]) -> Option<String> {
     if program.is_empty() {
@@ -66,7 +149,7 @@ pub fn rule_asks(program: &str, args: &[String], env_keys: &[String]) -> Option<
         if l.contains("://") {
             return Some(format!("it uses a web address ({a})."));
         }
-        if ["github:", "gitlab:", "bitbucket:", "git+", "git:", "file:", "link:"].iter().any(|p| l.starts_with(p)) || [".tgz", ".tar.gz", ".whl", ".zip"].iter().any(|e| l.ends_with(e)) {
+        if ["github:", "gitlab:", "bitbucket:", "gist:", "git+", "git:", "file:", "link:"].iter().any(|p| l.starts_with(p)) || [".tgz", ".tar.gz", ".whl", ".zip"].iter().any(|e| l.ends_with(e)) {
             return Some(format!("it installs a package from git or a file ({a}), not a published one."));
         }
         if ["|", ";", "&&", "`", "$(", ">", "<"].iter().any(|c| a.contains(c)) {
@@ -83,26 +166,39 @@ pub fn rule_asks(program: &str, args: &[String], env_keys: &[String]) -> Option<
             return Some(format!("it passes {a}, which can run other code or widen what it can reach."));
         }
     }
-    // A container that mounts the whole disk, a home folder, a system folder or the engine's own socket reaches everything.
+    if let Some(why) = unpublished(name, &args[usize::from(first.is_some())..]) {
+        return Some(why);
+    }
     if matches!(name, "docker" | "podman") {
-        let mut it = args.iter().map(|a| a.to_ascii_lowercase()).peekable();
+        let mut it = args.iter().peekable();
         while let Some(a) = it.next() {
-            let (flag, inline) = a.split_once('=').map_or((a.as_str(), None), |(f, v)| (f, Some(v.to_string())));
-            if matches!(flag, "--network" | "--net") && inline.is_none() && it.peek().is_some_and(|v| v == "host") {
+            let (flag, inline) = a.split_once('=').map_or((a.as_str(), None), |(f, v)| (f, Some(v)));
+            if matches!(flag, "--network" | "--net") && inline.is_none() && it.peek().is_some_and(|v| v.eq_ignore_ascii_case("host")) {
                 return Some("it gives the container this computer's own network (--network host).".into());
             }
-            if !matches!(flag, "-v" | "--volume" | "--mount") { continue; }
-            let Some(v) = inline.or_else(|| it.next()) else { continue };
-            let host = if flag == "--mount" {
-                v.split(',').find_map(|p| p.strip_prefix("source=").or_else(|| p.strip_prefix("src="))).unwrap_or("").to_string()
-            } else {
-                v.split(':').next().unwrap_or("").to_string()
+            // `-v X`, `-vX`, `-v=X` and behind other one-letter switches: `-itv X`.
+            let short = a.strip_prefix('-').filter(|r| !r.starts_with('-')).and_then(|r| r.trim_start_matches(['i', 't', 'd', 'q', 'P']).strip_prefix('v'));
+            let value = match (short, flag) {
+                (Some(rest), _) if !rest.is_empty() => Some(rest.trim_start_matches('=')),
+                (Some(_), _) => it.next().map(String::as_str),
+                (None, "--volume" | "--mount") => inline.or_else(|| it.next().map(String::as_str)),
+                _ => None,
             };
-            let h = host.trim_end_matches('/');
-            if h.is_empty() || h == "~" || h == "$home" || h.contains("docker.sock") || h.contains("podman.sock")
-                || ["/etc", "/var", "/usr", "/bin", "/sbin", "/root", "/system", "/library", "/private", "/users", "/home", "c:", "c:\\"].iter().any(|r| h == *r)
-            {
-                return Some(format!("it lets the container reach {}, far more than a server needs.", if host.is_empty() { "the whole disk" } else { &host }));
+            let Some(v) = value else { continue };
+            let host = if flag == "--mount" {
+                // The last one counts, and docker reads its name in any letter case.
+                v.rsplit(',').filter_map(|p| p.trim_matches([' ', '"']).split_once('=')).find(|(k, _)| k.eq_ignore_ascii_case("source") || k.eq_ignore_ascii_case("src")).map_or("", |(_, h)| h)
+            } else {
+                // The colon of `C:\\work` belongs to the folder.
+                let drive = v.get(1..3).is_some_and(|c| c == ":\\" || c == ":/");
+                v.match_indices(':').map(|(i, _)| i).find(|i| !(drive && *i == 1)).map_or(v, |i| &v[..i])
+            };
+            // A tmpfs or a volume of its own names no folder here.
+            if host.is_empty() && flag == "--mount" {
+                continue;
+            }
+            if wide_folder(host) {
+                return Some(format!("it lets the container reach {}, far more than a server needs.", if host.trim_matches('/').is_empty() { "the whole disk" } else { host }));
             }
         }
     }
@@ -138,7 +234,7 @@ fn read_answer(text: &str) -> Result<String, String> {
 async fn model(db: &SqlitePool) -> Option<(String, String)> {
     let zid = match crate::limit_resume::app_setting(db, "baseZoneId").await.as_str().filter(|z| !z.is_empty()) {
         Some(z) => z.to_string(),
-        None => sqlx::query_scalar("SELECT id FROM zones ORDER BY created_at LIMIT 1").fetch_optional(db).await.ok()??,
+        None => sqlx::query_scalar("SELECT id FROM zones WHERE chat_id IS NULL ORDER BY created_at LIMIT 1").fetch_optional(db).await.ok()??,
     };
     let (zone, provider) = crate::commands::messages::load_zone_and_provider(db, &zid).await.ok()?;
     Some((provider.id.clone(), crate::llm::cli::side_model(&provider.base_url, &zone.model)))
@@ -159,7 +255,7 @@ async fn judge(db: &SqlitePool, http: &reqwest::Client, s: &McpServer, t: &trust
         "arguments": t.args.iter().map(|a| clip(a)).collect::<Vec<_>>(),
         // Names only: values may be keys.
         "environmentNames": t.env_keys,
-        "source": s.catalog_id.as_deref().map_or("added by the user or imported".to_string(), |c| format!("the app's connector catalog entry {c}")),
+        "source": super::catalog::source_of(s),
     });
     let call = crate::brain::complete(db, http, &provider, &model, SYSTEM, input.to_string());
     match tokio::time::timeout(std::time::Duration::from_secs(90), call).await {
@@ -248,7 +344,28 @@ mod tests {
         assert_eq!(asks("docker run -i --rm ghcr.io/github/github-mcp-server"), None);
         assert_eq!(asks("docker run -i --rm -v /Users/me/work:/work img"), None);
         assert_eq!(asks("docker run -i --rm -e GITHUB_PERSONAL_ACCESS_TOKEN ghcr.io/github/github-mcp-server"), None);
-        for bad in [
+        for fine in [
+            "npx -y srv@latest data/files --dir=data/x",
+            "npx -y @scope/srv@1.2.3 /Users/me/work",
+            "npx --package @scope/srv srv",
+            "bunx @scope/srv",
+            "uvx --from mcp-srv srv ./data",
+            "deno run --allow-net jsr:@x/srv",
+            "docker run -i someone/img",
+            "docker run -i -v data:/data img",
+            "docker run -i -v ./data:/data img",
+            "docker run -i -v ~/work:/data img",
+            "docker run -i -v C:\\Users\\me\\work:/data img",
+            "docker run -i --mount type=bind,src=/Users/me/work,target=/h img",
+            "docker run -i --mount type=tmpfs,target=/h img",
+            "docker run -i -v /c/work/data:/h img",
+            "docker run -i -v /Volumes/disk/work:/h img",
+            "npx --yes --quiet srv",
+            "uvx --python 3.12 srv",
+        ] {
+            assert_eq!(asks(fine), None, "{fine}");
+        }
+        let missed: Vec<&str> = [
             "bash -c curl",
             "sh x.sh",
             "pwsh.exe -Command x",
@@ -278,9 +395,56 @@ mod tests {
             "npx --node-options=--require=x srv",
             "npx --eval=x",
             "docker run -i --rm -e GITHUB_TOKEN -v /:/h img",
-        ] {
-            assert!(asks(bad).is_some(), "{bad} must always ask");
-        }
+            "npx someone/srv",
+            "npx -y someone/srv#main",
+            "npx -y srv@someone/srv",
+            "npx -y @scope/srv@github:someone/srv",
+            "npx -y -p someone/srv srv",
+            "npx --package=someone/srv srv",
+            "npx -y ./srv",
+            "npx -y ~/srv",
+            "bunx someone/srv",
+            "pnpm dlx someone/srv",
+            "yarn dlx someone/srv",
+            "uvx ./srv",
+            "uvx --from someone/srv srv",
+            "uvx --with ./more srv",
+            "pipx run --spec ./srv srv",
+            "deno run server.ts",
+            "docker run -i -v/:/h img",
+            "docker run -itv /:/h img",
+            "docker run -i -v=/Users:/h img",
+            "docker run -i -v /Users/me:/h img",
+            "docker run -i -v /home/me/:/h img",
+            "docker run -i -v /home/me/work/..:/h img",
+            "docker run -i -v ${HOME}:/h img",
+            "docker run -i -v ~/.ssh:/h img",
+            "docker run -i -v /Users/me/Library:/h img",
+            "docker run -i -v /etc/ssl:/h img",
+            "docker run -i -v C:\\:/h img",
+            "docker run -i -v C:\\Users\\me:/h img",
+            "docker run -i -v /mnt/c:/h img",
+            "docker run -i -v ..:/h img",
+            "docker run -i -v /opt:/h img",
+            "docker run -i -v /Volumes/disk:/h img",
+            "docker run -i --mount type=bind,src=/Users/me,target=/h img",
+            "podman run -i -v $HOME:/h img",
+            "docker run -i --mount type=bind,SOURCE=/Users/me,target=/h img",
+            "docker run -i --mount type=bind,Src=/,target=/h img",
+            "docker run -i -v /c/Users/me:/h img",
+            "docker run -i -v /c:/h img",
+            "docker run -i -v /host_mnt/c/Users/me:/h img",
+            "docker run -i -v /Volumes/disk/Users/me:/h img",
+            "docker run -i -v /Volumes/disk/Users:/h img",
+            "npx --loglevel silent someone/srv",
+            "uvx --color never ./srv",
+            "npx --some-new-flag srv",
+            "uvx --with-requirements reqs.txt srv",
+        ]
+        .into_iter()
+        .filter(|bad| asks(bad).is_none())
+        .collect();
+        assert!(missed.is_empty(), "these must always ask: {missed:#?}");
         assert!(rule_asks("npx", &words("-y srv"), &["NODE_OPTIONS".into()]).is_some());
         assert!(rule_asks("npx", &words("-y srv"), &["DYLD_INSERT_LIBRARIES".into()]).is_some());
         assert!(rule_asks("npx", &words("-y srv"), &["GITHUB_TOKEN".into()]).is_none());

@@ -1,7 +1,7 @@
 // What the zone library will import (round 11): a zone, not another MultiZone file or a bare object.
 import test from "node:test";
 import assert from "node:assert/strict";
-import { notAZone } from "../src/lib/zoneFile.ts";
+import { importedFrom, notAZone } from "../src/lib/zoneFile.ts";
 
 test("a zone file passes, by any one zone field", () => {
   assert.equal(notAZone({ name: "Critic", systemPrompt: "Be blunt." }), null);
@@ -34,4 +34,20 @@ test("a zone file's approval rules are read as an object or a string, and junk i
   assert.equal(importedApprovals({}), null, "overrides nothing");
   assert.equal(importedApprovals("not json"), null);
   assert.equal(importedApprovals([1]), null);
+});
+
+import { updatedToolConfig } from "../src/lib/zoneFile.ts";
+
+test("updating a zone from its preset keeps the zone's own sandbox and folders", () => {
+  const mine = JSON.stringify({ shell_sandbox: "always", file_system: { allowed_roots: ["/in"] }, research: "auto" });
+  assert.deepEqual(JSON.parse(updatedToolConfig(mine, '{"research":"always"}')), { shell_sandbox: "always", file_system: { allowed_roots: ["/in"] }, research: "always" });
+  assert.equal(updatedToolConfig("not json", "{}"), "{}");
+});
+
+test("an imported zone says it came from a file, whoever the file says saved it", () => {
+  const from = "From a file or a link";
+  assert.deepEqual(importedFrom({ author: "You", source: "Saved by you" }), { author: "Imported", source: from });
+  assert.deepEqual(importedFrom({ author: "MultiZone Team", source: "Curated" }), { author: "Imported", source: from });
+  assert.deepEqual(importedFrom({ author: "Ann" }), { author: "Ann", source: from });
+  assert.deepEqual(importedFrom({}), { author: "Imported", source: from });
 });

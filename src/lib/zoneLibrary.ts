@@ -9,7 +9,7 @@ import * as api from "@/lib/tauri";
 import type { LibraryEntry, Zone } from "@/lib/types";
 import { DEFAULT_ZONES, curatedId } from "@/lib/defaultZones";
 import { asEffort } from "@/lib/thinkingPicker";
-import { notAZone } from "@/lib/zoneFile";
+import { importedFrom, notAZone } from "@/lib/zoneFile";
 import { importedApprovals, parseApprovals } from "@/lib/approvals";
 
 /** The curated presets, derived from DEFAULT_ZONES, as library entries. */
@@ -209,6 +209,7 @@ export async function saveZoneToLibrary(zone: Zone): Promise<LibraryEntry> {
     description: null,
     author: "You",
     source: "Saved by you",
+    savedHere: true,
     version: "v1.0.0",
     examples: [],
     curatedTeam: false,
@@ -259,8 +260,7 @@ export async function importEntryFromJson(text: string, fallbackName: string): P
     includeThinkingInContext: !!raw.includeThinkingInContext,
     isLeader: !!raw.isLeader,
     description: raw.description ?? null,
-    author: raw.author ?? "Imported",
-    source: raw.source ?? "Imported file",
+    ...importedFrom(raw),
     version: raw.version ?? "v1.0.0",
     examples: Array.isArray(raw.examples) ? raw.examples.map(String) : [],
     curatedTeam: false,

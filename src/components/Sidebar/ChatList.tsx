@@ -14,7 +14,9 @@ import { boardTab, chatTab, openTab, type TabLayout } from "@/lib/tabLayout";
 import { phoneNow } from "@/lib/mobileLayout";
 import { lockRoot, useChatLocks } from "@/lib/chatLock";
 import { warmMarkdown } from "@/components/Renderers/Markdown";
-import { DeleteLockedDialog, LockDialog, RemoveLockDialog, closeLock } from "@/components/Chat/LockGate";
+import { useConfirmDelete } from "@/components/common/ConfirmDelete";
+import { DeleteLockedDialog, LockDialog, RemoveLockDialog, closeLock, keptGoes } from "@/components/Chat/LockGate";
+import { useZoneById } from "@/lib/zoneById";
 const openBoard = (id: string) => useApp.getState().updateTabLayout((l) => openTab(l, boardTab(id)));
 
 interface Props {
@@ -64,7 +66,7 @@ export function ChatList({ chats, onSelect, projectId, limit, step }: Props) {
       setChatProject: s.setChatProject,
     })),
   );
-  const zones = useApp((s) => s.zones);
+  const zoneOf = useZoneById();
   const regenerating = useApp((s) => s.regeneratingTitles);
   const pendingApprovalByChat = useApp((s) => s.pendingApprovalByChat);
   const interruptedByChat = useApp((s) => s.interruptedByChat);
@@ -73,6 +75,7 @@ export function ChatList({ chats, onSelect, projectId, limit, step }: Props) {
   const [boarding, setBoarding] = useState(false);
   const [exporting, setExporting] = useState(false);
   // The lock dialogs outlive the menu that opened them.
+  const [askDelete, deleteDialog] = useConfirmDelete();
   const [lockDialog, setLockDialog] = useState<{ chatId: string; remove: boolean } | null>(null);
   const [deleteLocked, setDeleteLocked] = useState<string | null>(null);
   // Every chat, not just this section's: a lock is inherited from a parent
@@ -147,9 +150,11 @@ export function ChatList({ chats, onSelect, projectId, limit, step }: Props) {
   }
 
   async function onDelete(chatId: string) {
+    setMenu(null);
+    const kept = await api.keptEdits(chatId, false).catch(() => 0);
+    if (kept && !(await askDelete({ name: allChats.find((c) => c.id === chatId)?.title || "Untitled", detail: `${keptGoes(kept)} This can't be undone.` }))) return;
     await api.deleteChat(chatId);
     await refreshChats();
-    setMenu(null);
   }
 
   async function onRegenerate(chatId: string) {
@@ -189,7 +194,7 @@ export function ChatList({ chats, onSelect, projectId, limit, step }: Props) {
     // icon for either (0.18.1): the split bar on its left says it hangs off the
     // chat above, in the driving zone's colour for a sub-agent.
     const subchatZone = chat.initiatedByZoneId
-      ? zones.find((z) => z.id === chat.initiatedByZoneId)
+      ? zoneOf(chat.initiatedByZoneId)
       : null;
     const tagLinks = tagsByChatId[chat.id] ?? NO_TAGS;
     const lockedBy = lockRoot(allChats, chat.id);
@@ -254,7 +259,7 @@ export function ChatList({ chats, onSelect, projectId, limit, step }: Props) {
   // The zone the chat runs in (a sub-agent's, else the one that started it): its
   // editor, and a new chat in it (over the API: POST /api/chats {zoneId}).
   const menuChat = menu ? allChats.find((c) => c.id === menu.chatId) : undefined;
-  const menuZone = menuChat ? zones.find((z) => z.id === (menuChat.zoneId ?? menuChat.initiatedByZoneId)) : undefined;
+  const menuZone = menuChat ? zoneOf(menuChat.zoneId ?? menuChat.initiatedByZoneId) : undefined;
 
   const hidden = roots.length - shown.length;
 
@@ -265,7 +270,7 @@ export function ChatList({ chats, onSelect, projectId, limit, step }: Props) {
           key={i}
           rows={block.rows}
           roots={block.chats.length}
-          first={i * BLOCK * rowHeight() < window.innerHeight}
+          first={i * BLOCK * rowHeight() * useApp.getState().uiPx < window.innerHeight}
           keep={i === Math.ceil(shown.length / BLOCK) - 1 || holds(block.ids, editingId)}
           holds={(id) => holds(block.ids, id)}
         >
@@ -286,6 +291,7 @@ export function ChatList({ chats, onSelect, projectId, limit, step }: Props) {
       {lockDialog && (lockDialog.remove
         ? <RemoveLockDialog chatId={lockDialog.chatId} onClose={() => setLockDialog(null)} />
         : <LockDialog chatId={lockDialog.chatId} onClose={() => setLockDialog(null)} />)}
+      {deleteDialog}
       {deleteLocked && <DeleteLockedDialog chatId={deleteLocked} onClose={() => setDeleteLocked(null)} />}
 
       {menu && (
@@ -433,7 +439,7 @@ export function ChatList({ chats, onSelect, projectId, limit, step }: Props) {
 const BLOCK = 40;
 const blocksOf = (chats: Chat[]) => Array.from({ length: Math.ceil(chats.length / BLOCK) }, (_, i) => chats.slice(i * BLOCK, (i + 1) * BLOCK));
 /** SIDEBAR_ROW's h-8, or h-10 under a finger. */
-const rowHeight = () => (matchMedia("(pointer: coarse)").matches ? 40 : 32);
+const rowHeight = () => (matchMedia("(pointer: coarse)").matches ? 2.5 : 2); // rem
 
 /**
  * A block of rows that exists while it is within a screen of the view, and is an empty box of the same height otherwise.
@@ -460,7 +466,7 @@ function Block({ rows, roots, first, keep, holds, children }: { rows: number; ro
   const open = useApp((s) => holds(s.activeChatId));
   const there = near || keep || open;
   return (
-    <div ref={el} className="flex flex-col gap-px" style={there ? undefined : { height: rows * rowHeight() + roots - 1 }}>
+    <div ref={el} className="flex flex-col gap-px" style={there ? undefined : { height: `calc(${rows * rowHeight()}rem + ${roots - 1}px)` }}>
       {there && children()}
     </div>
   );
@@ -682,14 +688,14 @@ export function ContextMenu({
   // Delete among them — were off-screen with no way to scroll to them.
   return (
     <Popover open onClose={onClose} anchorRect={pointRect(x, y)} zIndex={40}
-      className="min-w-[180px] rounded-md border border-[var(--color-border)] bg-[var(--color-panel)] py-1 shadow-lg">
+      className="min-w-[11.25rem] rounded-md border border-[var(--color-border)] bg-[var(--color-panel)] py-1 shadow-lg">
       <div>
         {items.map((item, i) => (
           <div key={i}>
             <button
               onClick={item.onClick}
               className={`flex w-full items-center gap-2 px-3 py-1.5 coarse:min-h-10 text-left text-sm hover:bg-[var(--color-panel-hover)] ${
-                item.danger ? "text-[var(--color-danger)]" : ""
+                item.danger ? "text-[var(--color-danger-ink)]" : ""
               }`}
             >
               {item.icon}

@@ -1,5 +1,5 @@
-import type { BoardChat, BoardItem, BoardWidget, Message, Trigger, TriggerRun, TriggerStep, UsageDay, WidgetFilter } from "./types";
-import { bounds, type View } from "./board.ts";
+import type { BoardChat, BoardItem, BoardWidget, Message, UsageDay, WidgetFilter } from "./types";
+import { bounds, type Clear, type View } from "./board.ts";
 
 // Chats as live cards on a board (The Grid, step 1: docs/designs/grid-on-boards.md, docs/designs/r29-grid.md): what a
 // card shows and how it looks. No DOM here, so it is tested on its own; components/Board/chatCards.ts puts it on screen.
@@ -8,11 +8,54 @@ import { bounds, type View } from "./board.ts";
 export type CardState = "needs" | "working" | "done" | "idle" | "gone" | "locked" | "private" | "finished" | "failed";
 
 export const CARD_RADIUS = 12;
-/** What a card shows by its size on screen (never by the zoom number): name and state; then what it is doing and its last
+/** What a card shows by its size on screen (never by the zoom number): its summary (farPlan); then its name, state, what it is doing and its last
  * words; then the chat itself, drawn as in its tab, once there is room to read it. */
-export const levelOf = (screenW: number, screenH = Infinity): 0 | 1 | 2 => (screenW < 120 ? 0 : screenW < 280 || screenH < 150 ? 1 : 2);
+export const levelOf = (screenW: number, screenH = Infinity): 0 | 1 | 2 => (screenW < 200 || screenH < 120 ? 0 : screenW < 280 || screenH < 150 ? 1 : 2);
+/** A goal's or automation's frame shows its summary (farPlan) while one of its cards, `cardW` wide on the board, is too narrow on screen for its name (one narrow on the board too, till it is as big as it gets). */
+export const FAR_CARD = 116;
+export const isFar = (cardW: number, z: number) => Math.max(cardW, 150) * z < FAR_CARD;
+/** What a summary has to say, for how much of it fits. `big`: how many figures wide its number is, `of`: how many letters say what it is of; `first`: its number before its name (a widget); `word`: how many letters say how it is. */
+export interface FarHas { title: string; big?: number; of?: number; first?: boolean; word?: number; need?: boolean; bar?: boolean; now?: boolean; sub?: boolean; rows?: number }
+export interface FarPlan { pad: number; gap: number; /** Sizes in px: its name, its number, the rest. */ t: number; b: number; s: number; lines: number; /** How it is: under its name, beside it, or only its mark (in its name, or `below` it). */ word: "" | "under" | "beside" | "mark" | "below"; big: boolean; of: boolean; need: boolean; bar: boolean; now: boolean; sub: boolean; rows: number; cols: number; /** Its steps, each only by how it went: beside how it is, or on a line of their own. */ marks: "" | "beside" | "under" }
+/**
+ * What a goal, automation, widget or window says from far out, and how big, in `w` by `h` px on screen: a page of its own, laid out
+ * for that room, never a shrunken copy. Its name first (a widget's number), then how it is and what needs you, then the rest as far
+ * as whole lines of it fit; no words under 12 px.
+ */
+export function farPlan(w: number, h: number, has: FarHas): FarPlan {
+  const clamp = (a: number, v: number, z: number) => Math.max(a, Math.min(z, v));
+  const letters = has.title.length * 0.56, pad = clamp(3, Math.min(w, h) * 0.075, 20), side = Math.max(pad, w < 80 ? 4 : 7), iw = Math.max(1, w - 2 * side), ih = h - 2 * pad, gap = clamp(2, ih * 0.035, 10);
+  const s = clamp(12, Math.min(iw / 20, ih / 11), 16), most = clamp(12, Math.min(iw / 9.5, ih / (has.first ? 6 : has.rows ? 5.6 : 4.6)), 26), t = Math.min(most, Math.max(14, iw / (letters + 1.5))) /* a long name is a little smaller before it is cut */, line = t * 1.22;
+  const wide = (digits: number) => iw / (Math.max(2, digits) * 0.64), n = has.big || 1, said = has.of ?? 0, small = (iw - 5 - said * 6.6) / (n * 0.64); // its number with what that is of in words of 12 px
+  const all = small < 26 ? small : Math.max(26, wide(n + 1 + said * 0.45)), of = said > 0 && all >= 15; // the words go before the number gets small
+  let b = has.big ? clamp(13, Math.min(of ? all : wide(n), ih * (has.first ? 0.62 : 0.3)), has.first ? 84 : 58) : 0;
+  if (has.first && ih - line - gap >= 13) b = Math.min(b, (ih - line - gap) / 1.05); // the number never pushes its own name out
+  let left = ih + gap; // each line brings the gap before it, the first has none
+  const take = (want: unknown, tall: number) => { const ok = !!want && left >= tall + gap; if (ok) left -= tall + gap; return ok; };
+  const plan: FarPlan = { pad, gap, t, b, s, lines: 1, word: "", big: false, of, need: false, bar: false, now: false, sub: false, rows: 0, cols: 1, marks: "" };
+  if (w < 56 || h < 26) return { ...plan, lines: has.first && has.big ? 0 : has.word ? 0 : 1, word: has.first ? "" : has.word ? "mark" : "", big: !!has.first && !!has.big }; // a speck: one thing
+  if (has.first) plan.big = take(has.big, b * 1.05);
+  if (!take(true, line) && plan.big) plan.lines = 0;
+  const chip = has.word ? has.word * s * 0.56 + 30 : 0;
+  const steps = has.rows && !has.now, low = steps && ih < line + s * 1.5 + s * 1.7 + 2 * gap; // too low for its name, how it is and its steps under each other
+  if (chip) plan.word = low && chip + letters * t + 24 <= iw ? "beside" : take(chip <= iw, s * 1.5) ? "under" : chip + 5 * t <= iw ? "beside" : iw < 72 && take(true, s * 1.35) ? "below" : "mark";
+  plan.need = take(has.need, s * 1.75);
+  if (!has.first) plan.big = take(has.big, b * 1.05);
+  for (const need = letters * t + (iw < 72 ? 0 : 20); plan.lines && plan.lines < (has.first ? 2 : 3) && need > plan.lines * iw * 0.92 && left >= line && !(has.first && !plan.big); ) { plan.lines++; left -= line; }
+  plan.bar = take(has.bar && plan.big, 7);
+  if (has.rows) { // its steps, each with its name: as many side by side as it takes to show them all, while a name still reads
+    const tall = Math.floor((left - gap) / (s * 1.7)), across = clamp(1, Math.floor(iw / (has.now ? 140 : 88)), 6);
+    if (tall > 0 && (!has.now || tall * across >= has.rows)) { // where they would be cut, what it is at now says more
+      plan.cols = clamp(1, Math.max(Math.ceil(has.rows / tall), Math.min(3, Math.floor(iw / 180))), across); plan.rows = Math.min(tall, Math.ceil(has.rows / plan.cols)); left -= plan.rows * s * 1.7 + gap;
+    }
+  }
+  if (steps && !plan.rows) { const run = has.rows! * s * 1.6; plan.marks = plan.word === "under" && chip + 8 + run <= iw ? "beside" : run <= iw && take(true, s * 1.4) ? "under" : ""; }
+  if (!plan.rows) plan.now = take(has.now, s * 1.4);
+  plan.sub = take(has.sub, s * 1.4);
+  return plan;
+}
 /** However far out, a card that needs you stays this tall on screen, and this wide. */
-export const NEEDS_MIN: [number, number] = [96, 40];
+export const NEEDS_MIN: [number, number] = [64, 40];
 /** How big on screen, at zoom `z`, waiting card `it` is drawn: that much at least, but only as far as halfway to the other waiting
  * ones (`others`), so none lies on another's words. The same for both of a pair, whichever is asked for. */
 export function waitingSize(it: Box, others: Box[], z: number): [number, number] {
@@ -100,7 +143,7 @@ export function blocksOf(text: string, you = false): Block[] {
     if (code) { code.push(line); continue; }
     const t = line.trim();
     if (!t) { flush(); continue; }
-    const h = /^#{1,6}\s+(.*)$/.exec(t), li = /^([-*+]|\d+[.)])\s+(.*)$/.exec(t);
+    const h = /^#{1,6}\s+(.*)$/.exec(t), li = /^([-*+]|\d+[.)])\s+(?:\[[ xX]\]\s+)?(.*)$/.exec(t);
     if (h) { flush(); out.push({ k: "h", s: plain(h[1]!) }); }
     else if (li) { flush(); out.push({ k: "li", s: plain(li[2]!) }); }
     else if (/^\|.*\|$/.test(t)) { flush(); if (!/^\|[\s:|-]+\|$/.test(t)) out.push({ k: "code", s: t }); } // a table row, as it is
@@ -122,10 +165,14 @@ export function tailOf(msgs: { role: string; text: string }[], chars: number): B
   const out: Block[] = [];
   let left = chars;
   for (let i = msgs.length - 1; i >= 0 && left > 0; i--) {
-    const m = msgs[i]!, bs = blocksOf(m.role === "user" ? m.text : m.text.slice(-Math.max(chars * 2, 400)), m.role === "user");
+    const m = msgs[i]!, from = m.text.length - Math.max(chars * 2, 400); // from the start of a line, or its list or checkbox mark would be cut in two
+    const bs = blocksOf(m.role === "user" || from <= 0 ? m.text : m.text.slice(m.text.lastIndexOf("\n", from) + 1), m.role === "user");
     for (let k = bs.length - 1; k >= 0 && left > 0; k--) {
       const b = bs[k]!;
-      if (b.s.length > left) { out.push({ ...b, s: "… " + b.s.slice(b.s.length - left).replace(/^\S*\s+/, "") }); left = 0; }
+      if (b.s.length > left) { // cut: on from a word, with no list mark
+        const end = b.s.slice(b.s.length - left).replace(/^\S*\s+/, "");
+        out.push({ k: b.k === "li" ? "p" : b.k, s: "… " + (b.k === "code" ? end : end.replace(/^[^\p{L}\p{N}]+(?=[\p{L}\p{N}])/u, "")) }); left = 0;
+      }
       else { out.push(b); left -= b.s.length + 20; } // a block's own line costs room too
     }
   }
@@ -199,36 +246,38 @@ export const READ_MIN: [number, number] = [300, 220];
 export const LIVE_DEFAULT = 4;
 
 /**
- * Where the view goes so card `c` can be used: as it is, if it is in sight and already big enough to read; else zoomed in
- * (never out) until it is, and centred, with room round it. `null`: no need to move.
+ * Where the view goes so card `c` can be used: as it is, if all of it is in sight, clear of the bars (`clear`), and already big
+ * enough to read (`min`, on screen); else zoomed in until it is, and centred between the bars with room round it. `null`: no need to move.
  */
-export function readingView(c: { x: number; y: number; w: number; h: number }, W: number, H: number, v: { x: number; y: number; z: number }, pad = 48): { x: number; y: number; z: number } | null {
+export function readingView(c: { x: number; y: number; w: number; h: number }, W: number, H: number, v: { x: number; y: number; z: number }, clear: Clear = { l: 0, t: 0, r: 0, b: 0 }, pad = 48, min = READ_MIN): { x: number; y: number; z: number } | null {
+  if (W - clear.l - clear.r <= 84 || H - clear.t - clear.b <= 84) clear = { l: 0, t: 0, r: 0, b: 0 }; // nothing left between them
   const sx = v.x + c.x * v.z, sy = v.y + c.y * v.z, sw = c.w * v.z, sh = c.h * v.z;
-  const big = sw >= READ_MIN[0] && sh >= READ_MIN[1], inSight = sx >= 0 && sy >= 0 && sx + sw <= W && sy + sh <= H;
+  const big = sw >= min[0] && sh >= min[1], L = clear.l, T = clear.t, w = W - L - clear.r, h = H - T - clear.b, inSight = sx >= L && sy >= T && sx + sw <= L + w && sy + sh <= T + h;
   if (big && inSight) return null;
-  const fit = Math.min((W - 2 * pad) / c.w, (H - 2 * pad) / c.h);
-  const z = big ? Math.min(v.z, fit) : Math.max(Math.min(fit, Math.max(READ_MIN[0] / c.w, READ_MIN[1] / c.h, 1)), v.z);
-  return { x: W / 2 - (c.x + c.w / 2) * z, y: H / 2 - (c.y + c.h / 2) * z, z };
+  const m = Math.min(pad, w / 16, h / 16), fit = Math.min((w - 2 * m) / c.w, (h - 2 * m) / c.h);
+  const z = Math.max(0.01, big ? Math.min(v.z, fit) : Math.min(fit, Math.max(READ_MIN[0] / c.w, READ_MIN[1] / c.h, 1, v.z)));
+  return { x: L + w / 2 - (c.x + c.w / 2) * z, y: T + h / 2 - (c.y + c.h / 2) * z, z };
 }
 
 /** Under this zoom a card's words are too small to read (an ordinary card, 440 wide, then shows only its name: levelOf). */
 export const READ_ZOOM = 0.65;
 /**
- * Where the view goes when `b` was just added, on a board W by H whose bars cover `top` and `bottom` of it. `null`: it stays.
+ * Where the view goes when `b` was just added, on a board W by H whose bars and panels cover `clear` of it. `null`: it stays.
  * Things land at their own size on the board, as a card's words are laid out for it, and it is the view that comes to them:
- * too far out to read, or too close to see all of it, to 100% or what fits; what can't be read whole, from its start.
+ * too far out to read, or too close to see all of it, to `most` (100%) or to where the whole of it fits.
  * Just out of sight, it slides over at the same zoom, unless the place was chosen (`chosen`).
  */
-export function landingView(b: Box, W: number, H: number, v: View, top: number, bottom: number, chosen: boolean): View | null {
-  const M = 12, room = H - top - bottom, slide = (at: number, size: number, lo: number, hi: number) => (at < lo || at + size > hi ? Math.max(lo + M, Math.min(at, hi - M - size)) : at);
+export function landingView(b: Box, W: number, H: number, v: View, { l, t: top, r, b: bottom }: Clear, chosen: boolean, most = 1): View | null {
+  if (W - l - r <= 84 || H - top - bottom <= 84) l = top = r = bottom = 0; // nothing left between them
+  const M = 12, room = H - top - bottom, across = W - l - r, slide = (at: number, size: number, lo: number, hi: number) => (at < lo || at + size > hi ? Math.max(lo + M, Math.min(at, hi - M - size)) : at);
   const sx = v.x + b.x * v.z, sy = v.y + b.y * v.z, sw = b.w * v.z, sh = b.h * v.z;
-  if (v.z >= READ_ZOOM && sw <= W && sh <= room) {
-    const x = slide(sx, sw, 0, W), y = slide(sy, sh, top, H - bottom);
+  if (v.z >= READ_ZOOM * most && sw <= across && sh <= room) {
+    const x = slide(sx, sw, l, W - r), y = slide(sy, sh, top, H - bottom);
     return chosen || (x === sx && y === sy) ? null : { x: v.x + x - sx, y: v.y + y - sy, z: v.z };
   }
-  const wide = (W - 2 * M) / b.w, tall = (room - 2 * M) / b.h, fits = Math.min(wide, tall), z = Math.min(1, fits >= READ_ZOOM ? fits : Math.max(READ_ZOOM, wide));
+  const z = Math.max(0.01, Math.min(most, (across - 2 * M) / b.w, (room - 2 * M) / b.h));
   const at = (size: number, lo: number, span: number) => lo + Math.max(M, (span - size) / 2);
-  return { x: at(b.w * z, 0, W) - b.x * z, y: at(b.h * z, top, room) - b.y * z, z };
+  return { x: at(b.w * z, l, across) - b.x * z, y: at(b.h * z, top, room) - b.y * z, z };
 }
 
 /**
@@ -541,141 +590,4 @@ export function ripen<T extends { key: string; shown: boolean }>(live: T[], ente
   const over = live.length + add.length - max;
   const spare = live.filter((l) => !l.shown && l !== entered).reverse();
   return { add, drop: over > 0 ? spare.slice(0, over) : [] };
-}
-
-// ── Step 8: automations on a board ──
-// An automation on a board is a frame ({t: "auto", trigger, np?}) of nodes read left to right: what sets it off, its first
-// run, then each step (a zone and its prompt, or an approval that waits for your tick), each "only if" check as a node
-// before its step. The arrows between them are the order. Laid out here from the automation; the frame stores only the
-// trigger's id and the places of nodes moved by hand.
-
-export type AutoNodeKind = "on" | "run" | "ok" | "if";
-/** A node: `key` names it in the frame's `np` (on, s1, s2…, if2…), `step` its step number (1 is the automation's own run,
- * 0 what sets it off), `i` its index in the trigger's steps (-1 for on and s1). */
-export interface AutoNode { key: string; kind: AutoNodeKind; step: number; i: number; title: string; body: string; zoneId: string | null }
-export type AutoState = "idle" | "working" | "done" | "failed" | "waiting" | "skipped";
-export interface AutoBox { key: string; x: number; y: number; w: number; h: number }
-
-/** The frame's band at its top (name, on or off, last runs), in board units. */
-export const AUTO_HEAD = 64;
-const AUTO_PAD = 40, AUTO_GAP = 70;
-
-const ON_WORDS: Record<string, string> = { folder: "A file in a folder", webhook: "A web call", schedule: "On a schedule", imap: "An email", gmail: "An email", calendar: "A calendar event", github: "On GitHub" };
-
-/** What sets automation `t` off, in a few words: the folder, the time, the repo. */
-function onBody(t: Pick<Trigger, "kind" | "config">): string {
-  const c = t.config ?? {};
-  switch (t.kind) {
-    case "folder": return [c.path, Array.isArray(c.globs) && c.globs.length ? c.globs.join(", ") : ""].filter(Boolean).join(" · ");
-    case "schedule": return c.repeat === "interval" ? `Every ${c.intervalMinutes ?? "?"} min` : c.repeat === "weekly" ? `Weekly at ${c.timeOfDay ?? "?"}` : `Daily at ${c.timeOfDay ?? "?"}`;
-    case "imap": return [c.username, c.from && `from ${c.from}`, c.subject && `"${c.subject}"`].filter(Boolean).join(" · ");
-    case "gmail": return c.query ?? "";
-    case "calendar": return c.icsUrl ? `${c.minutesBefore ?? 15} min before each event` : c.mode === "new" ? "A new event" : `${c.minutesBefore ?? 15} min before an event`;
-    case "github": return [c.repo, c.event].filter(Boolean).join(" · ");
-    default: return c.public ? "From anywhere" : "From this computer";
-  }
-}
-
-/** Only if…, in words. */
-export function ifWords(c: { type: string; text?: string; question?: string; step?: number }): string {
-  const of = c.step ? `step ${c.step}'s answer` : "the answer";
-  return c.type === "model" ? `The model says yes: ${c.question ?? ""}` : `${of} ${c.type === "notContains" ? "doesn't contain" : "contains"} "${c.text ?? ""}"`;
-}
-
-/** The nodes of automation `t`, in order. */
-export function autoNodes(t: Pick<Trigger, "kind" | "config" | "prompt" | "zoneId" | "steps">): AutoNode[] {
-  const out: AutoNode[] = [
-    { key: "on", kind: "on", step: 0, i: -1, title: ON_WORDS[t.kind] ?? "When it happens", body: onBody(t), zoneId: null },
-    { key: "s1", kind: "run", step: 1, i: -1, title: "Step 1", body: t.prompt, zoneId: t.zoneId },
-  ];
-  (t.steps ?? []).forEach((st, i) => {
-    const n = i + 2;
-    if (st.if) out.push({ key: `if${n}`, kind: "if", step: n, i, title: "Only if", body: ifWords(st.if), zoneId: null });
-    if (st.type === "approval") out.push({ key: `s${n}`, kind: "ok", step: n, i, title: "Wait for your tick", body: st.message ?? "", zoneId: null });
-    else out.push({ key: `s${n}`, kind: "run", step: n, i, title: `Step ${n}`, body: st.prompt, zoneId: st.zoneId ?? t.zoneId });
-  });
-  return out;
-}
-
-/** Automation `t` with node `n`'s words (and zone, for a step that runs) changed: the pieces of a write that the frame's own Change saves. */
-export function withNodeText(t: Pick<Trigger, "prompt" | "zoneId" | "steps">, n: Pick<AutoNode, "i" | "kind">, text: string, zoneId: string | null): { prompt: string; zoneId: string | null; steps: TriggerStep[] } {
-  if (n.i < 0) return { prompt: text, zoneId: zoneId || t.zoneId, steps: t.steps };
-  const steps = [...t.steps], st = steps[n.i]!;
-  steps[n.i] = n.kind === "ok" ? { ...st, message: text } as TriggerStep : { ...st, type: "run", prompt: text, zoneId: zoneId || null } as TriggerStep;
-  return { prompt: t.prompt, zoneId: t.zoneId, steps };
-}
-
-const NODE_W: Record<AutoNodeKind, number> = { on: 260, run: 260, ok: 260, if: 260 };
-const NODE_H: Record<AutoNodeKind, number> = { on: 150, run: 210, ok: 150, if: 130 };
-
-/** Where each node of frame `f` goes (board units): in a row along the middle, or where it was moved to (`np`, from the frame's corner). */
-export function autoLayout(f: { x: number; y: number; w: number; h: number; np?: Record<string, [number, number]> }, nodes: AutoNode[]): AutoBox[] {
-  const mid = f.y + AUTO_HEAD + Math.max(0, f.h - AUTO_HEAD) / 2;
-  let x = f.x + AUTO_PAD;
-  return nodes.map((n) => {
-    const w = NODE_W[n.kind], h = Math.min(NODE_H[n.kind], Math.max(60, f.h - AUTO_HEAD - 24));
-    const p = f.np?.[n.key];
-    const b = p && p.every(Number.isFinite) ? { key: n.key, x: f.x + p[0], y: f.y + p[1], w, h } : { key: n.key, x, y: mid - h / 2, w, h };
-    x += w + AUTO_GAP;
-    return b;
-  });
-}
-
-/** The arrows between the nodes, in order (board units): from each one's right side to the next one's left. */
-export function autoLines(boxes: AutoBox[]): { into: string; d: string; head: [number, number, number] }[] {
-  const out: { into: string; d: string; head: [number, number, number] }[] = [];
-  for (let i = 0; i + 1 < boxes.length; i++) {
-    const a = boxes[i]!, b = boxes[i + 1]!;
-    const x1 = a.x + a.w, y1 = a.y + a.h / 2, x2 = b.x, y2 = b.y + b.h / 2, k = Math.max(30, Math.abs(x2 - x1) / 2);
-    const d = Math.abs(y2 - y1) < 0.5 && x2 > x1 ? `M${x1} ${y1}H${x2 - 2}` : `M${x1} ${y1}C${x1 + k} ${y1} ${x2 - k} ${y2} ${x2 - 2} ${y2}`;
-    out.push({ into: b.key, d, head: [x2, y2, 0] });
-  }
-  return out;
-}
-
-/** Where an arrow from a node starts: the middle of its lower edge, as fractions of the frame `f`. */
-export function autoAnchor(f: { x: number; y: number; w: number; h: number }, b: { x: number; y: number; w: number; h: number }): [number, number] {
-  return [(b.x + b.w / 2 - f.x) / f.w, (b.y + b.h - f.y) / f.h];
-}
-
-/** The board's items with the arrows that start from node `key` of frame `frame` leaving from `af`: they follow a node that was moved. */
-export function followNode<T extends { t: string; a?: string; ap?: string; af?: [number, number] }>(items: T[], frame: string, key: string, af: [number, number]): T[] {
-  return items.map((s) => (s.t === "shape" && s.a === frame && s.ap === key ? { ...s, af } : s));
-}
-
-/** How each node did in run `r` (none: nothing has run): its state, a word, and the chat it ran in. */
-export function autoStates(nodes: AutoNode[], r: TriggerRun | null): Record<string, { state: AutoState; word: string; chat?: string }> {
-  const out: Record<string, { state: AutoState; word: string; chat?: string }> = {};
-  for (const n of nodes) out[n.key] = { state: "idle", word: n.kind === "ok" ? "Waits for your tick" : n.kind === "on" ? "Waiting for it" : "" };
-  if (!r) return out;
-  out.on = { state: "done", word: r.source };
-  for (const n of nodes) {
-    if (n.kind === "on") continue;
-    const e = r.steps[n.step - 1];
-    if (!e) continue;
-    if (n.kind === "if") {
-      const c = e.condition;
-      if (c) out[n.key] = c.result ? { state: "done", word: "Yes" } : { state: "skipped", word: "No: the step was skipped" };
-      continue;
-    }
-    const chat = e.chatId ?? e.attempts?.at(-1)?.chatId ?? undefined;
-    const st = e.status;
-    out[n.key] = st === "running" ? { state: "working", word: "Working", chat }
-      : st === "retrying" ? { state: "working", word: `Trying again (${(e.attempts?.length ?? 0) + 1})`, chat }
-      : st === "waiting" ? { state: "waiting", word: e.message ? "Waiting for your tick" : "Waiting for you", chat }
-      : st === "done" ? { state: "done", word: "✓ Done", chat }
-      : st === "approved" ? { state: "done", word: "✓ Ticked", chat }
-      : st === "skipped" ? { state: "skipped", word: "Skipped", chat }
-      : st === "rejected" ? { state: "failed", word: "Turned down", chat }
-      : st === "stopped" ? { state: "failed", word: "Stopped", chat }
-      : st === "cut_off" ? { state: "waiting", word: "Cut off: it asks you", chat }
-      : { state: "failed", word: e.error ? `Failed: ${e.error}` : "Failed", chat };
-  }
-  return out;
-}
-
-/** An automation frame's size for `n` nodes. Mirrors src-tauri commands/boards.rs auto_size. */
-export function autoSize(n: number): [number, number] {
-  const k = Math.max(2, n);
-  return [Math.min(6000, 190 + k * 260 + (k - 1) * 70), 440]; // and room after the last node for "+ Step" and "+ Tick"
 }

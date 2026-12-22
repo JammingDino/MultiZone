@@ -63,6 +63,8 @@ pub struct RequestMeasure {
     pub tools_tokens: i64,
     pub tool_count: i64,
     pub message_count: i64,
+    /// What came back, estimated by the caller once it has: used when the provider reports no usage.
+    pub output_tokens: i64,
     /// Characters measured, before the chars-per-token division. Kept so a
     /// request whose provider reports real usage can calibrate the ratio.
     pub payload_chars: i64,
@@ -156,6 +158,7 @@ pub fn measure_request(req: &ChatRequest, chars_per_token: f64) -> RequestMeasur
     let tools_tokens = to_tokens(tools_chars);
 
     RequestMeasure {
+        output_tokens: 0,
         input_tokens: system_tokens + history_tokens + tools_tokens + envelope,
         system_tokens,
         history_tokens,
@@ -165,6 +168,13 @@ pub fn measure_request(req: &ChatRequest, chars_per_token: f64) -> RequestMeasur
         payload_chars: system_chars + history_chars + tools_chars,
         image_tokens,
     }
+}
+
+/// A reply's tokens, estimated the way a request's are: by characters, not bytes, whatever the language.
+pub fn reply_tokens(reply: &crate::llm::streaming::StreamAggregate, chars_per_token: f64) -> i64 {
+    let calls = reply.tool_calls.iter().map(|c| c.function.arguments.as_str());
+    let chars: usize = [reply.content.as_str(), &reply.reasoning].into_iter().chain(calls).map(|t| t.chars().count()).sum();
+    (chars as f64 / chars_per_token).ceil() as i64
 }
 
 /// The chars-per-token ratio learned for `model`, or the default if it has never
@@ -317,7 +327,9 @@ pub async fn record_request_on(
         tracing::debug!("chat usage: failed to record a request for {chat_id}: {e}");
     }
     let cost = reported.and_then(|u| u.cost);
-    crate::remote::share::charge(db, chat_id, provider_id, model, input, cached, writes, output, cost).await;
+    // The usage tables keep to what was reported; a guest's limit counts the reply that came all the same.
+    let came = if reported.is_some() { output } else { measure.output_tokens };
+    crate::remote::share::charge(db, chat_id, provider_id, model, input, cached, writes, came, cost).await;
     crate::usage_history::record_daily(db, chat_id, zone_id, provider_id, model, input, cached, writes, output, cost).await;
 }
 
@@ -413,6 +425,19 @@ mod tests {
             .unwrap();
         crate::db::MIGRATOR.run(&pool).await.unwrap();
         pool
+    }
+
+    #[test]
+    fn a_reply_is_counted_by_characters_whatever_the_language() {
+        let reply = |t: &str| crate::llm::streaming::StreamAggregate {
+            content: t.into(),
+            reasoning: t.into(),
+            tool_calls: vec![ToolCall { id: "1".into(), call_type: "function".into(), function: FunctionCall { name: "x".into(), arguments: t.into() } }],
+            ..Default::default()
+        };
+        assert_eq!(reply_tokens(&reply("abcdefgh"), 4.0), 6);
+        assert_eq!(reply_tokens(&reply("приветик"), 4.0), 6);
+        assert_eq!(reply_tokens(&reply(""), 4.0), 0);
     }
 
     /// The whole point of measuring the request rather than the stored messages:

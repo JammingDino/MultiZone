@@ -10,6 +10,10 @@
  */
 import type { Provider, Zone } from "./types";
 
+/** The first provider added, as Rust picks it (`ORDER BY created_at`). The list itself comes sorted by name. */
+const first = (providers: Provider[]): Provider | null =>
+  providers.reduce<Provider | null>((a, p) => (a && a.createdAt <= p.createdAt ? a : p), null);
+
 /**
  * The provider behind the base zone, or the first provider when no base zone is
  * set (or its zone/provider has since been deleted). Null only when the user
@@ -24,7 +28,7 @@ export function resolveBaseProvider(
   const fromZone = zone?.providerId
     ? providers.find((p) => p.id === zone.providerId) ?? null
     : null;
-  return fromZone ?? providers[0] ?? null;
+  return fromZone ?? first(providers);
 }
 
 /** The base zone itself, or null when Quick Chat falls back to a bare model. */
@@ -66,7 +70,7 @@ export function resolveZoneRun(
   }
   const base = baseZoneId && baseZoneId !== zone.id ? zones.find((z) => z.id === baseZoneId) : undefined;
   const baseProvider = base?.providerId ? providers.find((p) => p.id === base.providerId) : undefined;
-  const provider = baseProvider ?? providers[0] ?? null;
+  const provider = baseProvider ?? first(providers);
   const model = (baseProvider ? base!.model.trim() : "") || provider?.defaultModel?.trim() || "";
   return { provider, model, inherited: true };
 }

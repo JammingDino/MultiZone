@@ -22,7 +22,7 @@ test("zones from a file written before the library link match the library by nam
   assert.deepEqual(b.zones.map((z) => z.libraryEntryId), ["by-name", null, "curated-coder"]);
 });
 
-import { riskyImportChanges } from "../src/lib/settingsBundleFile.ts";
+import { pastYourRules, riskyImportChanges } from "../src/lib/settingsBundleFile.ts";
 
 test("an import that loosens approvals lists what it loosens, and tightening is quiet", () => {
   const current = {
@@ -43,6 +43,52 @@ test("an import that loosens approvals lists what it loosens, and tightening is 
   assert.doesNotMatch(loose, /git status/);
   const tight = riskyImportChanges({ autoApproveLevel: "none", protectGit: true, approvals: { ...current.approvals, shellDeny: ["git push", "curl"] } }, current);
   assert.deepEqual(tight.approvals, []);
+});
+
+test("an import that turns the sandbox down, hands MCP commands to Claude or brings a zone with its own rules says so", () => {
+  const says = (inc, cur, zones) => riskyImportChanges(inc, cur, zones).approvals;
+  assert.deepEqual(says({ shellSandbox: "off", mcpCommandReview: "claude" }, {}), ["Turns the shell sandbox off.", "Lets Claude approve new MCP commands, instead of you."]);
+  assert.deepEqual(says({ shellSandbox: "unattended" }, { shellSandbox: "always" }), ["Uses the shell sandbox for unattended runs only."]);
+  assert.deepEqual(says({ shellSandbox: "always", mcpCommandReview: "ask" }, { shellSandbox: "off", mcpCommandReview: "claude" }), []);
+
+  const loose = { name: "Coder", approvals: JSON.stringify({ categories: { shell: true }, editAllow: ["/"] }), toolConfig: JSON.stringify({ shell_sandbox: "off" }) };
+  assert.deepEqual(says({}, {}, [loose]), ["Zone “Coder”: runs shell tools without asking.", "Zone “Coder”: edits these paths without asking: `/`.", "Zone “Coder”: turns the shell sandbox off."]);
+  assert.deepEqual(says({}, {}, [{ ...loose, here: loose }]), [], "a zone that comes back as it is here is not news");
+  const strict = { name: "Safe", approvals: JSON.stringify({ categories: { shell: false }, shellDeny: ["rm"] }), toolConfig: JSON.stringify({ shell_sandbox: "always" }) };
+  assert.deepEqual(says({}, {}, [strict, { name: "Plain", approvals: null, toolConfig: "{}" }]), []);
+  assert.deepEqual(says({}, {}, [{ name: "Safe", approvals: null, toolConfig: "{}", here: strict }]),
+    ["Zone “Safe”: stops always asking about shell tools.", "Zone “Safe”: stops refusing these commands: `rm`.", "Zone “Safe”: uses the shell sandbox for unattended runs only."]);
+});
+
+test("an import names what else lets agents, guests or a zone do more", () => {
+  const says = (inc, cur, zones) => riskyImportChanges(inc, cur, zones).approvals;
+  assert.deepEqual(says({ approvals: { mcpAllow: ["a@1", "b@2"] } }, { approvals: { mcpAllow: ["a@1"], mcpDeny: ["c"] } }),
+    ["Runs the tools of 1 MCP server without asking.", "Stops refusing the tools of 1 MCP server."]);
+  assert.deepEqual(says({ reviewQueue: false, guestTools: ["smart_search", "render_chart", "bash"], webPictures: "show", shareGuestDailyCapUsd: 5 },
+    { reviewQueue: true, guestTools: ["smart_search"], webPictures: "ask", shareGuestDailyCapUsd: 2 }),
+    ["Stops holding edits for your review.", "Gives guests in a shared chat more tools: render_chart.", "Raises what all guests of a share together may spend to $5 a day (now: $2).", "Shows pictures from the web in answers without asking."]);
+  assert.deepEqual(says({ reviewQueue: true, guestTools: ["smart_search"], webPictures: "never", shareGuestDailyCapUsd: 1, approvals: { mcpDeny: ["c"] } }, {}), []);
+
+  const wide = { name: "Z", toolsEnabled: '["shell_exec","file_system"]', toolConfig: JSON.stringify({ shell_sandbox_allow: ["/out"], file_system: { allowed_roots: ["/in"] }, browser_profile: true, browser_show_unattended: true }) };
+  assert.deepEqual(says({}, {}, [{ ...wide, here: { toolsEnabled: '["memory"]', toolConfig: "{}" } }]), [
+    "Zone “Z”: lets sandboxed commands write in: `/out`.", "Zone “Z”: lets its file tools reach: `/in`.", "Zone “Z”: keeps its browser signed in between chats.",
+    "Zone “Z”: opens a browser window on your screen in runs nobody watches.", "Zone “Z”: gains tools that run commands.", "Zone “Z”: gains tools that change files."]);
+  assert.equal(says({}, {}, [wide]).length, 4, "a new zone's tools are not news");
+  assert.deepEqual(says({}, {}, [{ ...wide, here: wide }]), []);
+});
+
+test("a zone's page says what it lets run past the user's own rules, and only that", () => {
+  const zone = (approvals, toolConfig = {}) => ({ approvals: approvals && JSON.stringify(approvals), toolConfig: JSON.stringify(toolConfig) });
+  const asks = { autoApproveLevel: "none", approvals: { categories: { web: true }, shellAllow: ["ls"], shellDeny: ["rm"] } };
+  assert.deepEqual(pastYourRules(zone({ categories: { shell: true, web: true, edit: false }, shellAllow: ["ls", "curl"] }, { shell_sandbox: "off" }), asks),
+    ["Runs shell tools without asking.", "Runs these commands without asking: `curl`.", "Turns the shell sandbox off."]);
+  assert.deepEqual(pastYourRules(zone({ categories: { shell: false, web: false }, shellDeny: ["git push"], planEntry: "manual" }, { shell_sandbox: "always" }), asks), [], "stricter rules");
+  assert.deepEqual(pastYourRules(zone(null), asks), []);
+  assert.deepEqual(pastYourRules(zone({ categories: { shell: true }, planEntry: "auto" }), { approvals: { categories: {} }, planEntry: "auto" }), [], "what the user's own settings already let run");
+  assert.deepEqual(pastYourRules(zone({ categories: { shell: true } }), { approvals: { categories: { shell: false } } }), ["Runs shell tools without asking."], "a choice of the user's");
+  for (const app of [{}, { autoApproveLevel: "all", approvals: { categories: {} } }]) {
+    assert.deepEqual(pastYourRules(zone({ categories: { submit: true, web: true } }), app), ["Submits forms, signs in and pays in its browser without asking."], "a submit asks unless you said otherwise");
+  }
 });
 
 import { blankValues, keepLocalValues } from "../src/lib/settingsBundleFile.ts";

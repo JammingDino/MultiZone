@@ -49,6 +49,8 @@ export interface Zone {
   approvals: string | null;
   /** The library entry it was installed from (0.23.2); null for older or hand-made zones. */
   libraryEntryId?: string | null;
+  /** The one chat it belongs to (a model asked side by side), in no list of zones until kept; null for your own. */
+  chatId?: string | null;
   /**
    * Zone to answer with when this one's provider will not serve the request —
    * rate limited past its cooldown, host down, key rejected (0.14.1). Null for
@@ -69,6 +71,8 @@ export interface Chat {
   knowledgeEnabled: boolean;
   /** Per-chat override for perspective execution; null = inherit global setting. */
   perspectiveMode: "sequential" | "parallel" | null;
+  /** "columns" lays this chat's answers out side by side whatever `zoneLayout` says; null follows the setting. */
+  zoneLayout?: "columns" | null;
   /** When true, the router picks the best zone per turn (Smart chat). */
   smartRouting: boolean;
   /** Set on chats created via "Branch from here" — the chat this forked from. */
@@ -129,16 +133,26 @@ export interface Chat {
 export type TriggerKind = "folder" | "webhook" | "schedule" | "imap" | "gmail" | "calendar" | "github";
 /** Only run a step if... (steps count the trigger's own run as 1; `step` defaults to the previous one). */
 export type StepCondition = { type: "contains" | "notContains"; text: string; step?: number } | { type: "model"; question: string; step?: number };
-export type TriggerStep =
-  | { type: "approval"; message?: string; if?: StepCondition | null }
-  | { type: "run"; zoneId?: string | null; prompt: string; retries?: number; if?: StepCondition | null };
+/** What every step may say: its name, its lasting id (arrows, places and runs hold on to it), and what it follows: earlier
+ * steps by number (0: what sets it off), of a split with the answer. No `after`: the step before it. */
+interface StepAny { id?: string; name?: string; after?: { step: number; answer?: "yes" | "no" }[]; if?: StepCondition | null }
+/** `split`: its `if` sends the run one of two ways. `ask` on a run: what it asks you before it starts. */
+export type TriggerStep = StepAny & (
+  | { type: "approval"; message?: string }
+  | { type: "split" }
+  | { type: "run"; zoneId?: string | null; prompt: string; retries?: number; ask?: string | null });
 export interface Trigger {
   id: string;
   name: string;
   kind: TriggerKind;
   zoneId: string | null;
   projectId: string | null;
+  /** What its own run does (step 1). Empty with steps: it has none, and they come straight after what sets it off. */
   prompt: string;
+  /** What that run is called. */
+  runName?: string | null;
+  /** What it still needs before it can be turned on or run. Read-only. */
+  missing?: string | null;
   config: Record<string, any>;
   /** Keys in `config` this kind does not read, each with the closest one it does. Read-only. */
   configWarnings?: string[];
@@ -171,6 +185,9 @@ export interface TriggerInput {
   prompt: string;
   config: Record<string, any>;
   steps?: TriggerStep[];
+  runName?: string | null;
+  /** Save it, switched off, though something is still missing. */
+  unfinished?: boolean;
   enabled?: boolean;
   maxPerHour?: number;
   retries?: number;
@@ -180,6 +197,8 @@ export interface TriggerInput {
   catchUp?: number;
   password?: string;
   newToken?: boolean;
+  /** The one it was read with: refused ("stale: …") when it was changed since. */
+  updatedAt?: number;
 }
 export interface TriggerRun {
   id: string;
@@ -196,7 +215,12 @@ export interface TriggerRun {
   costMicros: number;
   steps: {
     type: string;
-    /** "cut_off": MultiZone closed in the middle of something that can't simply be repeated, and it asks. */
+    /** The step's lasting id (none: "s" and its number). */
+    id?: string;
+    /** When you answered what it asked. */
+    answeredAt?: number;
+    /** "cut_off": MultiZone closed in the middle of something that can't simply be repeated, and it asks. "later": not come
+     * to yet. "off": the run went the other way. "none": it has no run of its own. */
     status: string;
     /** A cut-off step whose half-done call can be run again. */
     canRepeat?: boolean;
@@ -214,6 +238,8 @@ export interface TriggerRun {
     condition?: { type: string; text?: string; question?: string; step?: number; result: boolean } | null;
   }[];
   waitingFor?: string;
+  /** Every step that waits on you: two paths can wait at once. */
+  waiting?: { step: number; message: string; cutOff: boolean; canRepeat: boolean }[];
   /** "Waiting for <provider>" while the run's chat is queued behind other runs on that provider. */
   queuedFor?: string;
   finishedAt: number | null;
@@ -228,6 +254,8 @@ export interface GoogleStatus {
   canDraft?: boolean;
   needsReconnect?: boolean;
   error?: string;
+  /** Signed in, but macOS did not let the app read the sign-in: why. */
+  unread?: string | null;
 }
 
 export interface ScheduledRun {
@@ -728,6 +756,10 @@ export interface LibraryEntry {
    */
   team: string | null;
   createdAt: number;
+  /** Saved from a zone on this computer: it keeps its own rules. Never set on an import. */
+  savedHere?: boolean;
+  /** What to say before installing one from elsewhere, as a pack's preview does (the backend's, on every read). */
+  runsCode?: string[];
 }
 
 /** Joined tag info + per-chat context toggle returned by get_chat_tags. */
@@ -852,6 +884,8 @@ export interface ConnectorCatalog {
   entries: ConnectorEntry[];
   /** catalogId → the id of the server installed from it. */
   installed: Record<string, string>;
+  /** Earlier imports not listed, because each has the id or name of one that comes with the app (`shipped`). */
+  leftOut?: { id: string; name: string; shipped: string }[];
 }
 
 /** One question a diagnosis answered. */
@@ -899,6 +933,10 @@ export interface McpServerView extends McpServer {
   trust: McpServerTrust;
   /** Its `approvals.mcpAllow` entry, `<id>@<pin>`: any edit to the server changes it. */
   toolRule: string;
+  /** Tools that say something else than when you last agreed to them → what they said then. They ask until `keepMcpTools`. */
+  changedTools?: Record<string, Pick<McpTool, "description" | "inputSchema">>;
+  /** What the tools say now, for `keepMcpTools`. */
+  toolsFingerprint?: string;
 }
 
 export interface McpServerTrust {
@@ -1118,6 +1156,8 @@ export type StreamEvent =
   | { type: "tool_call_result"; index: number; name: string; result: string }
   | { type: "tool_message_saved"; message: Message }
   | { type: "assistant_saved"; message: Message }
+  /** An answer is made again and its turn has begun: the old one is gone. */
+  | { type: "answer_removed"; ids: string[] }
   | { type: "steer_delivered"; id: string; message: Message }
   | { type: "pending_cleared"; ids: string[] }
   | { type: "pending_queued"; id: string; text: string }
@@ -1308,6 +1348,8 @@ export interface AppSettings {
    * dialog. Anything else reads as "dialog".
    */
   settingsOpenIn: "dialog" | "tab";
+  /** In a very wide window the sidebar and the workspace stop growing ("steady"), or keep their share of it ("share"). */
+  sideColumns: "steady" | "share";
   /**
    * Where a turn's changed files are listed (0.22.1): one collapsed dropdown
    * at the end of the turn, or under the tool call that made each change (a
@@ -1361,6 +1403,13 @@ export interface AppSettings {
    * with it.
    */
   uiFontSize: number;
+  /**
+   * The interface and message text at the size that suits the screen the
+   * window is on (lib/uiScale.ts), whatever the two sizes say. Off: the two
+   * sizes. A stored row without it follows the screen unless it holds a size
+   * other than 16 or 14.
+   */
+  uiSizeAuto: boolean;
   /** When true, the interface size follows the message size. */
   fontSizeLinked: boolean;
   /** Font family for message text. Empty string = Inter (default). */
@@ -1449,6 +1498,10 @@ export interface AppSettings {
    * say and with or without a project. Anything but false reads as on.
    */
   protectGit: boolean;
+  /** Pictures linked from the web in answers, diagrams, boards and exports (lib/webPictures). Never an agent's to change. */
+  webPictures: "show" | "ask" | "never";
+  /** Sites whose pictures show without asking while `webPictures` is "ask". */
+  webPictureSites: string[];
   /**
    * Notify when a run stops and waits for you — a tool approval or an
    * `ask_user` (0.14.3). The taskbar entry is highlighted, and an OS
@@ -1531,7 +1584,7 @@ export interface AppSettings {
   boardPaperColor: string;
   /** What one finger does on every board, at once: "auto" draws until a pen has been used on this device, then pans. */
   boardTouch: "auto" | "draw" | "pan";
-  /** How big a board's controls and handles are: 1 to 2, or 0 to follow the board's size on screen. */
+  /** How big a board's controls and handles are: 1 to 2, or 0 for the same size as the rest of the app. */
   boardControlSize: number;
   /** A board's panels, each folded away by its own handle: the tools on the left, the style panel on the right, the actions along the top, the zoom bar and pages along the bottom. */
   boardToolsShown: boolean;
@@ -1641,6 +1694,19 @@ export interface AppSettings {
    * macOS only for now; elsewhere commands run as before and say so.
    */
   shellSandbox: "unattended" | "always" | "off";
+  /**
+   * Minutes a provider may send nothing before a run nobody watches (automations, scheduled runs, goals, their
+   * sub-agents) gives up on the request and goes the way of any outage: its retries, else failed. A local model gets
+   * a minute more for each 3,000 tokens of prompt. Chats and CLI agents wait on. 0: never gives up; at most 240.
+   */
+  unattendedSilenceMinutes: number;
+  /**
+   * Places with saved keys and passwords agents may open without asking, and
+   * sandboxed commands may read (`~/.aws`, `~/.ssh/id_ed25519`). The rest of the built-in list
+   * (secret_places.rs) stays shut. An agent can't add to it, and it is never
+   * exported or imported.
+   */
+  sandboxReadAllow: string[];
   /**
    * Your own Google OAuth client (docs/GOOGLE.md): the JSON file Google's
    * console downloads for a "Desktop app" client, or just its client ID.
@@ -2019,7 +2085,7 @@ export interface AppSettings {
    * beats it; nothing outside the guest-safe set is ever offered.
    */
   guestTools: string[];
-  /** Each guest's daily spending cap in a shared chat, in dollars; the host pays. */
+  /** The daily spending cap for a share's guests together, in dollars; the host pays. */
   shareGuestDailyCapUsd: number;
   /**
    * Tokens of repository map injected at session start (0.14.5), or 0 for none.
@@ -2198,7 +2264,7 @@ export interface AppSettings {
   whatsNewSeenVersion: string;
 }
 
-// A 2560 px or wider screen at 1x starts at 125% (16 -> 20 px); anyone's saved choice replaces it.
+// Sizes set by hand start from 125% on a 2560 px or wider screen at 1x (16 -> 20 px).
 const BIG_SCREEN_UI_FONT_SIZE =
   typeof window !== "undefined" && window.devicePixelRatio === 1 && window.screen?.width >= 2560 ? 20 : 16;
 
@@ -2207,6 +2273,7 @@ export const DEFAULT_APP_SETTINGS: AppSettings = {
   chatClickOpens: "tab",
   searchJumpOpens: "tab",
   settingsOpenIn: "dialog",
+  sideColumns: "steady",
   changedFilesShow: "dropdown",
   quickAssistant: true,
   quickShortcut: "CmdOrCtrl+Shift+Space",
@@ -2221,6 +2288,7 @@ export const DEFAULT_APP_SETTINGS: AppSettings = {
   compactSteps: true,
   fontSize: 14,
   uiFontSize: BIG_SCREEN_UI_FONT_SIZE,
+  uiSizeAuto: true,
   fontSizeLinked: false,
   fontFamily: "",
   defaultDirectory: "",
@@ -2240,6 +2308,8 @@ export const DEFAULT_APP_SETTINGS: AppSettings = {
   autoApproveLevel: "all",
   approvals: { categories: {}, shellAllow: [], shellDeny: [], editAllow: [], editDeny: [] },
   protectGit: true,
+  webPictures: "show",
+  webPictureSites: [],
   notifyWhenWaiting: true,
   notifyWhenFinished: true,
   notifyPreview: true,
@@ -2278,7 +2348,7 @@ export const DEFAULT_APP_SETTINGS: AppSettings = {
   boardControlSize: 0,
   boardToolsShown: true,
   boardStyleShown: true,
-  boardStyleMore: true,
+  boardStyleMore: false,
   boardTopShown: true,
   boardBottomShown: true,
   boardNotebookShown: false,
@@ -2313,6 +2383,8 @@ export const DEFAULT_APP_SETTINGS: AppSettings = {
   readLineNumbers: true,
   toolsOnDemand: true,
   shellSandbox: "unattended",
+  unattendedSilenceMinutes: 10,
+  sandboxReadAllow: [],
   googleOAuthClient: "",
   googleDrafts: false,
   browserPath: "",
@@ -2579,7 +2651,10 @@ export interface BrainHit {
   title: string;
   ref: string | null;
   at: number;
+  /** A line or two in plain words, from where it matches best. */
   text: string;
+  /** The words that matched, for highlighting. */
+  marks?: string[];
   projectId: string | null;
   path: string | null;
 }
@@ -3379,6 +3454,8 @@ export interface TurnState {
   limitResume: LimitResume | null;
   /** The provider an unattended run is waiting on for a free slot, when this is asked mid-wait. */
   queuedFor?: string | null;
+  /** It asks before anything with an effect, whatever its zone allows (Run once): for good, or until your next message. */
+  asksFirst?: "always" | "now" | null;
 }
 
 /** A chat waiting out a usage limit: the continue message goes at `resetsAt` + 1 min. */
@@ -3564,7 +3641,8 @@ export interface BoardText { t: "text"; id?: string; /** a calc block: each line
 export interface BoardNote { t: "note"; id?: string; x: number; y: number; w: number; h: number; s: string; bg: string }
 /** A pasted picture, as a data URL. */
 export interface BoardImage { t: "image"; id?: string; /** cropped: the part of the picture shown, as fractions [left, top, right, bottom] of the whole */ cr?: [number, number, number, number]; x: number; y: number; w: number; h: number; /** a data URL, or `blob:<sha256>` for one kept beside the board (read with `pictures: "refs"`; components/Board/paint.ts fetches it) */ src: string; /** mirrored left to right, top to bottom */ fx?: boolean; fy?: boolean; /** a PDF page placed from this file (absolute path) and its 1-based number, so it can be drawn sharper when zoomed */ pdf?: string; pn?: number;
-  /** made by an agent in this chat and put beside its card (The Grid, step 5): what it shows is the chat's, so guests and pictures of the board get a private box */ from?: string }
+  /** made by an agent in this chat and put beside its card (The Grid, step 5): what it shows is the chat's, so guests and pictures of the board get a private box */ from?: string;
+  /** a guest put it here from an address: it loads only once it is asked for (lib/webPictures) */ ask?: true }
 /** A dimension line: it measures (x1, y1) to (x2, y2), drawn `off` board units to one side, and reads the length in the board's unit (or `s`). */
 export interface BoardDim { t: "dim"; c: string; w: number; x1: number; y1: number; x2: number; y2: number; off: number; s?: string;
   /** a radius (centre to the circle) or a diameter (across it) instead of a length; read with R or Ø */
@@ -3651,7 +3729,7 @@ export interface Board {
   /** The stroke items without `t`, for older clients. */
   strokes?: BoardStroke[];
   /** Joined from another app's share (live sharing phase 4): saves go to that host; read-only once `ended`. */
-  joined?: { host: string; name: string; chatId: string | null; ended: boolean };
+  joined?: { host: string; name: string; chatId: string | null; ended: boolean; /** Its sign-in is in the keychain and macOS keeps it shut. */ unread?: boolean };
   /** Read `since` a revision: in place of `items`, how the list went from that revision's to this one's, one delta per write (lib/boardPages.ts applySteps). */
   itemsSince?: ([number, number] | BoardItem)[][];
   /** The room the items take (bytes) and the limit in MB (0 for none); a whole read adds what takes it, in bytes. */
@@ -3713,7 +3791,7 @@ export interface Reminder {
 
 /** A chat's live share, as `GET /api/chats/:id/share` answers (docs/LIVE_SHARING.md). */
 export interface SharePerson { id: string; name: string; kind: "host" | "guest" | "agent"; icon?: string | null; typing: boolean }
-export interface ShareGuest { id: string; name: string; icon?: string | null; here: boolean; spentUsd: number; capUsd: number; capped: boolean; unpriced: boolean; /** false: view-only */ canEdit?: boolean }
+export interface ShareGuest { id: string; name: string; icon?: string | null; here: boolean; spentUsd: number; unpriced: boolean; /** false: view-only */ canEdit?: boolean }
 export interface ChatShare {
   active: boolean;
   code?: string;
@@ -3724,7 +3802,10 @@ export interface ChatShare {
   public?: boolean;
   publicLink?: string | null;
   networkLink?: string | null;
+  /** What all guests together may cost in a day, and what they have so far (removed ones too). */
   capUsd?: number;
+  spentUsd?: number;
+  capped?: boolean;
   guests?: ShareGuest[];
   people: SharePerson[];
   guestTools?: string[];

@@ -17,8 +17,9 @@
 //!    stray request.
 //! 3. **The models.dev catalogue** — the community-maintained database that
 //!    opencode reads: every model on every notable provider with its
-//!    `limit.context`. Fetched once a day and kept on disk under the app data
-//!    dir, so an offline start still has yesterday's copy.
+//!    `limit.context`. Kept on disk under the app data dir; fetched only for a
+//!    model it and the provider don't name, at most weekly, and never for a
+//!    provider on this computer or its network.
 //! 4. **A short table of family names**, for a model nobody has catalogued,
 //!    which is mostly a local fine-tune whose name still says what it is.
 //!
@@ -33,7 +34,7 @@ use serde_json::Value;
 use std::collections::HashMap;
 use std::path::{Path, PathBuf};
 use std::sync::{Mutex, OnceLock};
-use std::time::{Duration, Instant, SystemTime};
+use std::time::{Duration, SystemTime};
 
 use crate::db::models::Provider;
 
@@ -48,16 +49,57 @@ pub struct ContextWindow {
 
 const CATALOG_URL: &str = "https://models.dev/api.json";
 const CATALOG_FILE: &str = "models-dev.json";
-const CATALOG_MAX_AGE: Duration = Duration::from_secs(24 * 60 * 60);
-/// How long a resolved (or failed) lookup is held before the provider is asked
-/// again. The meter polls every few seconds while a turn runs; the answer does
-/// not change on that timescale.
-const LOOKUP_TTL: Duration = Duration::from_secs(60 * 60);
+/// The catalogue is fetched at most this often, and only for a model nothing else knows.
+const CATALOG_MAX_AGE: Duration = Duration::from_secs(7 * 24 * 60 * 60);
+/// A provider is asked again after a day (sooner if its model list is shown); see [`kept_for`].
+const LOOKUP_TTL: u64 = 24 * 60 * 60;
+/// One that didn't answer is tried again after this.
+const RETRY_AFTER: u64 = 60 * 60;
+/// Seconds an answer of the provider at `base` holds: a server of the user's own may be restarted with another size, and asking it costs nothing.
+fn kept_for(base: &str) -> u64 {
+    if is_private_host(base) { RETRY_AFTER } else { LOOKUP_TTL }
+}
+const LOOKUP_FILE: &str = "context-windows.json";
 const PROBE_TIMEOUT: Duration = Duration::from_secs(6);
 
+#[derive(Serialize, Deserialize, Clone)]
 struct Cached {
-    at: Instant,
-    value: Option<ContextWindow>,
+    /// When the provider was asked, Unix seconds.
+    at: u64,
+    tokens: Option<i64>,
+    source: String,
+    /// It answered, so this outlives a restart.
+    #[serde(default)]
+    kept: bool,
+}
+
+impl Cached {
+    fn value(&self) -> Option<ContextWindow> {
+        let source = ["provider", "ollama", "lmstudio", "catalog", "heuristic"].into_iter().find(|s| *s == self.source)?;
+        self.tokens.map(|tokens| ContextWindow { tokens, source })
+    }
+}
+
+/// What one provider's model list said, for every model at once.
+#[derive(Serialize, Deserialize, Clone)]
+struct Listing {
+    at: u64,
+    answered: bool,
+    sizes: HashMap<String, i64>,
+}
+
+#[derive(Serialize, Deserialize, Default)]
+struct Lookups {
+    models: HashMap<String, Cached>,
+    providers: HashMap<String, Listing>,
+}
+
+fn sizes_of<'a>(entries: impl Iterator<Item = (&'a str, &'a Value)>) -> HashMap<String, i64> {
+    entries.filter_map(|(id, e)| Some((id.to_string(), window_field(e)?))).collect()
+}
+
+fn unix_now() -> u64 {
+    SystemTime::now().duration_since(SystemTime::UNIX_EPOCH).map_or(0, |d| d.as_secs())
 }
 
 /// Where the models.dev catalogue is cached on disk, for callers that have no
@@ -81,59 +123,139 @@ pub async fn lookup_default(
     lookup(http, dir, provider, model).await
 }
 
-fn lookup_cache() -> &'static Mutex<HashMap<String, Cached>> {
-    static CACHE: OnceLock<Mutex<HashMap<String, Cached>>> = OnceLock::new();
-    CACHE.get_or_init(|| Mutex::new(HashMap::new()))
+/// The last answers, kept on disk so a restart doesn't ask every provider again.
+fn lookup_cache(dir: &Path) -> std::sync::MutexGuard<'static, Lookups> {
+    static CACHE: OnceLock<Mutex<Lookups>> = OnceLock::new();
+    CACHE
+        .get_or_init(|| {
+            let kept = std::fs::read(dir.join(LOOKUP_FILE)).ok().and_then(|b| serde_json::from_slice(&b).ok());
+            Mutex::new(kept.unwrap_or_default())
+        })
+        .lock()
+        .unwrap_or_else(|e| e.into_inner())
+}
+
+fn save_lookups(dir: &Path, cache: &Lookups) {
+    let kept = serde_json::json!({
+        "models": cache.models.iter().filter(|(_, c)| c.kept).collect::<HashMap<_, _>>(),
+        "providers": cache.providers.iter().filter(|(_, l)| l.answered).collect::<HashMap<_, _>>(),
+    });
+    let _ = std::fs::write(dir.join(LOOKUP_FILE), kept.to_string());
+}
+
+/// The provider's list, asked at most once a day however many chats and models want a size.
+async fn provider_listing(http: &reqwest::Client, dir: &Path, base: &str, api_key: Option<&str>) -> Listing {
+    static ASKING: OnceLock<Mutex<HashMap<String, std::sync::Arc<tokio::sync::Mutex<()>>>>> = OnceLock::new();
+    let one = ASKING.get_or_init(Default::default).lock().unwrap_or_else(|e| e.into_inner()).entry(base.to_string()).or_default().clone();
+    let _one = one.lock().await;
+    if let Some(l) = lookup_cache(dir).providers.get(base).filter(|l| unix_now().saturating_sub(l.at) < kept_for(base)) {
+        return l.clone();
+    }
+    let list = models_listed(http, base, api_key).await;
+    let data = list.as_ref().and_then(|l| l.get("data")?.as_array());
+    let listing = Listing {
+        at: if data.is_some() { unix_now() } else { unix_now().saturating_sub(kept_for(base) - RETRY_AFTER) },
+        answered: data.is_some(),
+        sizes: sizes_of(data.into_iter().flatten().filter_map(|e| Some((e.get("id")?.as_str()?, e)))),
+    };
+    let mut cache = lookup_cache(dir);
+    cache.providers.insert(base.to_string(), listing.clone());
+    save_lookups(dir, &cache);
+    listing
+}
+
+fn cache_key(base: &str, model: &str) -> String {
+    format!("{}\u{0}{}", base.trim_end_matches('/'), model)
 }
 
 /// The ceiling for `model` as served by `provider`, from the best source that
-/// will answer, or `None` if nothing knows. Cached per provider+model for an
-/// hour, misses included.
+/// will answer, or `None` if nothing knows. Cached per provider+model for a
+/// day, misses included.
 pub async fn lookup(
     http: &reqwest::Client,
     app_data_dir: &Path,
     provider: &Provider,
     model: &str,
 ) -> Option<ContextWindow> {
-    let key = format!("{}\u{0}{}", provider.base_url.trim_end_matches('/'), model);
-    if let Some(hit) = lookup_cache().lock().ok().and_then(|c| {
-        c.get(&key)
-            .filter(|c| c.at.elapsed() < LOOKUP_TTL)
-            .map(|c| c.value.clone())
-    }) {
-        return hit;
+    let key = cache_key(&provider.base_url, model);
+    let hit = lookup_cache(app_data_dir).models.get(&key).filter(|c| unix_now().saturating_sub(c.at) < kept_for(&provider.base_url)).cloned();
+    if let Some(hit) = hit {
+        return hit.value();
     }
-    let value = resolve(http, app_data_dir, provider, model).await;
-    if let Ok(mut c) = lookup_cache().lock() {
-        c.insert(key, Cached { at: Instant::now(), value: value.clone() });
-    }
+    let (value, known) = resolve(http, app_data_dir, provider, model).await;
+    let entry = Cached {
+        at: known.unwrap_or_else(|| unix_now().saturating_sub(kept_for(&provider.base_url) - RETRY_AFTER)),
+        tokens: value.as_ref().map(|v| v.tokens),
+        source: value.as_ref().map_or("", |v| v.source).to_string(),
+        kept: known.is_some(),
+    };
+    let mut cache = lookup_cache(app_data_dir);
+    cache.models.insert(key, entry);
+    save_lookups(app_data_dir, &cache);
     value
 }
 
+/// The user was just shown this provider's model list: take the sizes it states, and for a
+/// server of their own that states none, ask again next time (its settings may have changed).
+pub fn listed(app_data_dir: &Path, base: &str, models: &[crate::llm::types::ModelEntry]) {
+    let values: Vec<(&str, Value)> = models.iter().map(|m| (m.id.as_str(), Value::Object(m.extra.clone()))).collect();
+    let sizes = sizes_of(values.iter().map(|(id, v)| (*id, v)));
+    let mut cache = lookup_cache(app_data_dir);
+    for m in models {
+        let key = cache_key(base, &m.id);
+        match sizes.get(&m.id) {
+            Some(&tokens) => {
+                cache.models.insert(key, Cached { at: unix_now(), tokens: Some(tokens), source: "provider".into(), kept: true });
+            }
+            None if is_private_host(base) => {
+                cache.models.remove(&key);
+            }
+            None => {}
+        }
+    }
+    cache.providers.insert(base.trim_end_matches('/').to_string(), Listing { at: unix_now(), answered: true, sizes });
+    save_lookups(app_data_dir, &cache);
+}
+
+/// The window, and when what it rests on was read; None when something didn't answer, so it is asked again soon.
 async fn resolve(
     http: &reqwest::Client,
     app_data_dir: &Path,
     provider: &Provider,
     model: &str,
-) -> Option<ContextWindow> {
+) -> (Option<ContextWindow>, Option<u64>) {
     let base = provider.base_url.trim_end_matches('/');
-    if let Some(t) = from_models_endpoint(http, base, provider.api_key.as_deref(), model).await {
-        return Some(ContextWindow { tokens: t, source: "provider" });
+    let listing = provider_listing(http, app_data_dir, base, provider.api_key.as_deref()).await;
+    let mut read_at = listing.answered.then_some(listing.at);
+    let found = |tokens, source| (Some(ContextWindow { tokens, source }), read_at);
+    if let Some(&t) = listing.sizes.get(model) {
+        return found(t, "provider");
     }
     if is_private_host(base) {
         if let Some(t) = from_ollama(http, base, model).await {
-            return Some(ContextWindow { tokens: t, source: "ollama" });
+            return (Some(ContextWindow { tokens: t, source: "ollama" }), Some(unix_now()));
         }
         if let Some(t) = from_lmstudio(http, base, model).await {
-            return Some(ContextWindow { tokens: t, source: "lmstudio" });
+            return (Some(ContextWindow { tokens: t, source: "lmstudio" }), Some(unix_now()));
         }
     }
-    if let Some(catalog) = catalog(http, app_data_dir).await {
-        if let Some(t) = catalog.find(base, model) {
-            return Some(ContextWindow { tokens: t, source: "catalog" });
+    if let Some(t) = kept_catalog(app_data_dir).and_then(|c| c.find(base, model)) {
+        return found(t, "catalog");
+    }
+    let age = std::fs::metadata(catalog_path(app_data_dir)).and_then(|m| m.modified()).ok().and_then(|t| t.elapsed().ok());
+    if may_fetch_catalog(base, age) {
+        match fetch_into_slot(http, app_data_dir).await.map(|c| c.find(base, model)) {
+            Some(Some(t)) => return found(t, "catalog"),
+            Some(None) => {}
+            None => read_at = None, // the list couldn't be had: what follows is a guess, not kept
         }
     }
-    heuristic(model).map(|t| ContextWindow { tokens: t, source: "heuristic" })
+    (heuristic(model).map(|tokens| ContextWindow { tokens, source: "heuristic" }), read_at)
+}
+
+/// Never for a provider on this computer or its network; otherwise when there is no copy under a week old.
+fn may_fetch_catalog(base: &str, copy_age: Option<Duration>) -> bool {
+    !is_private_host(base) && crate::llm::cli::Cli::from_base_url(base).is_none() && copy_age.is_none_or(|a| a >= CATALOG_MAX_AGE)
 }
 
 // ── 1. The provider's /models entry ─────────────────────────────────────────
@@ -173,13 +295,17 @@ fn positive(v: &Value) -> Option<i64> {
     (n > 0).then_some(n)
 }
 
-async fn from_models_endpoint(
-    http: &reqwest::Client,
-    base: &str,
-    api_key: Option<&str>,
-    model: &str,
-) -> Option<i64> {
-    models_entry(http, base, api_key, model).await.as_ref().and_then(window_field)
+/// `GET {base}/models`, or None if it couldn't be had.
+async fn models_listed(http: &reqwest::Client, base: &str, api_key: Option<&str>) -> Option<Value> {
+    let mut req = http.get(format!("{base}/models")).timeout(PROBE_TIMEOUT);
+    if let Some(k) = api_key.filter(|k| !k.is_empty()) {
+        req = req.bearer_auth(k);
+    }
+    req.send().await.ok()?.error_for_status().ok()?.json().await.ok()
+}
+
+fn find_model(list: &Value, model: &str) -> Option<Value> {
+    list.get("data")?.as_array()?.iter().find(|e| e.get("id").and_then(Value::as_str) == Some(model)).cloned()
 }
 
 /// `model`'s entry in the provider's `/models` list, if it lists it.
@@ -189,36 +315,26 @@ pub(crate) async fn models_entry(
     api_key: Option<&str>,
     model: &str,
 ) -> Option<Value> {
-    let mut req = http.get(format!("{base}/models")).timeout(PROBE_TIMEOUT);
-    if let Some(k) = api_key.filter(|k| !k.is_empty()) {
-        req = req.bearer_auth(k);
-    }
-    let body: Value = req.send().await.ok()?.error_for_status().ok()?.json().await.ok()?;
-    body.get("data")?.as_array()?.iter().find(|e| e.get("id").and_then(Value::as_str) == Some(model)).cloned()
+    find_model(&models_listed(http, base, api_key).await?, model)
 }
 
 // ── 2. Local servers ────────────────────────────────────────────────────────
 
-/// True for an address that can only be this machine or its network — the
-/// only kind worth probing with a non-OpenAI request.
+/// True for an address on this computer or its own network (a bare name, a home
+/// domain or a tailnet counts): the only kind probed with a non-OpenAI request,
+/// and one models.dev is never fetched for.
 pub fn is_private_host(base: &str) -> bool {
+    use std::net::IpAddr;
     let host = host_of(base);
-    host == "localhost"
-        || host == "127.0.0.1"
-        || host == "0.0.0.0"
-        || host == "::1"
-        || host.ends_with(".local")
-        || host.ends_with(".lan")
-        || host.starts_with("10.")
-        || host.starts_with("192.168.")
-        || {
-            let mut it = host.split('.');
-            it.next() == Some("172")
-                && it
-                    .next()
-                    .and_then(|s| s.parse::<u8>().ok())
-                    .map_or(false, |n| (16..=31).contains(&n))
+    let host = host.trim_end_matches('.');
+    match host.parse::<IpAddr>() {
+        Ok(IpAddr::V4(a)) => {
+            let [x, y, ..] = a.octets();
+            a.is_loopback() || a.is_private() || a.is_link_local() || a.is_unspecified() || (x == 100 && (64..128).contains(&y))
         }
+        Ok(IpAddr::V6(a)) => a.is_loopback() || a.is_unspecified() || (a.segments()[0] & 0xfe00) == 0xfc00 || (a.segments()[0] & 0xffc0) == 0xfe80,
+        Err(_) => !host.contains('.') || [".local", ".lan", ".internal", ".home.arpa", ".ts.net"].iter().any(|end| host.ends_with(end)),
+    }
 }
 
 /// `scheme://host:port` with any path removed, for a server whose native API
@@ -401,7 +517,7 @@ impl Catalog {
 /// Whether the catalogue lists `model` as a reasoning model, if it is loaded
 /// and knows the model. Same id fallbacks as [`Catalog::find`].
 pub fn catalog_reasoning(model: &str) -> Option<bool> {
-    let cat = catalog_slot().lock().ok()?.clone()?;
+    let cat = kept_catalog(DATA_DIR.get()?)?;
     let m = model.to_lowercase();
     let mut ids: Vec<&str> = vec![&m];
     if let Some((_, rest)) = m.rsplit_once('/') {
@@ -439,39 +555,27 @@ fn catalog_path(app_data_dir: &Path) -> PathBuf {
     app_data_dir.join(CATALOG_FILE)
 }
 
-/// The catalogue, from memory, else from the disk copy, else from the network
-/// — refreshed in the background once the disk copy is a day old.
-async fn catalog(http: &reqwest::Client, app_data_dir: &Path) -> Option<std::sync::Arc<Catalog>> {
+/// The kept copy (memory, else disk). Never the network.
+fn kept_catalog(app_data_dir: &Path) -> Option<std::sync::Arc<Catalog>> {
     if let Some(c) = catalog_slot().lock().ok().and_then(|s| s.clone()) {
         return Some(c);
     }
-    let path = catalog_path(app_data_dir);
-    let age = std::fs::metadata(&path)
-        .and_then(|m| m.modified())
-        .ok()
-        .and_then(|t| SystemTime::now().duration_since(t).ok());
-    let fresh = age.map_or(false, |a| a < CATALOG_MAX_AGE);
+    remember(&std::fs::read_to_string(catalog_path(app_data_dir)).ok()?)
+}
 
-    let text = if fresh {
-        tokio::fs::read_to_string(&path).await.ok()
-    } else {
-        match fetch_catalog(http).await {
-            Some(t) => {
-                if let Some(parent) = path.parent() {
-                    let _ = tokio::fs::create_dir_all(parent).await;
-                }
-                let _ = tokio::fs::write(&path, &t).await;
-                Some(t)
-            }
-            // Offline: a stale copy beats no copy.
-            None => tokio::fs::read_to_string(&path).await.ok(),
-        }
-    }?;
-    let parsed = std::sync::Arc::new(Catalog::parse(&text)?);
+fn remember(text: &str) -> Option<std::sync::Arc<Catalog>> {
+    let parsed = std::sync::Arc::new(Catalog::parse(text)?);
     if let Ok(mut s) = catalog_slot().lock() {
         *s = Some(parsed.clone());
     }
     Some(parsed)
+}
+
+async fn fetch_into_slot(http: &reqwest::Client, app_data_dir: &Path) -> Option<std::sync::Arc<Catalog>> {
+    let text = fetch_catalog(http).await?;
+    let _ = tokio::fs::create_dir_all(app_data_dir).await;
+    let _ = tokio::fs::write(catalog_path(app_data_dir), &text).await;
+    remember(&text)
 }
 
 async fn fetch_catalog(http: &reqwest::Client) -> Option<String> {
@@ -561,6 +665,71 @@ mod tests {
         assert!(is_private_host("http://[::1]:11434/v1"));
         assert!(!is_private_host("https://api.openai.com/v1"));
         assert!(!is_private_host("http://172.40.0.5/v1"));
+        for own in ["http://127.0.1.1/v1", "http://studio:1234/v1", "http://[fd00::2]/v1", "http://100.100.1.2/v1", "http://mac.tail1.ts.net/v1", "http://nas.home.arpa/v1"] {
+            assert!(is_private_host(own), "{own}");
+        }
+        for public in ["http://10.example.com/v1", "http://100.200.1.1/v1", "https://openrouter.ai/api/v1"] {
+            assert!(!is_private_host(public), "{public}");
+        }
+    }
+
+    #[test]
+    fn the_catalogue_is_fetched_weekly_and_never_for_your_own_server() {
+        let day = Duration::from_secs(24 * 60 * 60);
+        assert!(may_fetch_catalog("https://api.openai.com/v1", None));
+        assert!(may_fetch_catalog("https://api.openai.com/v1", Some(day * 8)));
+        assert!(!may_fetch_catalog("https://api.openai.com/v1", Some(day * 6)));
+        assert!(!may_fetch_catalog("http://localhost:11434/v1", None));
+        assert!(!may_fetch_catalog("http://192.168.1.5:8000/v1", None));
+        assert!(!may_fetch_catalog("cli://claude", None));
+    }
+
+    #[test]
+    fn your_own_server_is_asked_again_within_the_hour() {
+        assert_eq!((kept_for("http://localhost:11434/v1"), kept_for("https://api.example.com/v1")), (RETRY_AFTER, LOOKUP_TTL));
+    }
+
+    #[test]
+    fn a_shown_model_list_refreshes_the_sizes_it_states() {
+        let dir = std::env::temp_dir().join(format!("mz-windows-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let m: crate::llm::types::ModelEntry = serde_json::from_value(json!({ "id": "listed-model", "context_length": 9000 })).unwrap();
+        listed(&dir, "https://listed.example/v1/", &[m]);
+        let kept = lookup_cache(&dir).models[&cache_key("https://listed.example/v1", "listed-model")].clone();
+        assert_eq!(kept.value(), Some(ContextWindow { tokens: 9000, source: "provider" }));
+        assert!(std::fs::read_to_string(dir.join(LOOKUP_FILE)).unwrap().contains("listed-model"));
+        let _ = std::fs::remove_dir_all(dir);
+    }
+
+    #[tokio::test]
+    async fn chats_opened_together_ask_a_provider_once() {
+        use tokio::io::{AsyncReadExt, AsyncWriteExt};
+        let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let base = format!("http://{}/v1", listener.local_addr().unwrap());
+        let asked = std::sync::Arc::new(std::sync::atomic::AtomicUsize::new(0));
+        let seen = asked.clone();
+        tokio::spawn(async move {
+            while let Ok((mut s, _)) = listener.accept().await {
+                let mut buf = [0u8; 2048];
+                let n = s.read(&mut buf).await.unwrap_or(0);
+                let list = buf[..n].starts_with(b"GET /v1/models");
+                if list {
+                    seen.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
+                }
+                let body = if list { r#"{"data":[{"id":"a","context_length":1000}]}"# } else { "{}" };
+                let _ = s.write_all(format!("HTTP/1.1 200 OK\r\ncontent-length: {}\r\nconnection: close\r\n\r\n{body}", body.len()).as_bytes()).await;
+            }
+        });
+        let dir = std::env::temp_dir().join(format!("mz-windows-once-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let p = Provider { id: "p".into(), name: "p".into(), base_url: base, api_key: None, default_model: None, created_at: 0, max_parallel: None };
+        let http = reqwest::Client::new();
+        let ask = |m| lookup(&http, &dir, &p, m);
+        let (a, b, c, d, e) = tokio::join!(ask("a"), ask("a"), ask("b"), ask("c"), ask("d"));
+        assert_eq!((a.map(|w| w.tokens), b.map(|w| w.tokens), c, d, e), (Some(1000), Some(1000), None, None, None));
+        ask("e").await;
+        assert_eq!(asked.load(std::sync::atomic::Ordering::SeqCst), 1);
+        let _ = std::fs::remove_dir_all(dir);
     }
 
     #[test]

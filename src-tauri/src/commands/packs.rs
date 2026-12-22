@@ -161,6 +161,19 @@ fn mcp_shorts(tools_json: &str) -> HashSet<String> {
 
 /// The pack for `sel`, already stripped.
 pub async fn build(db: &SqlitePool, sel: &PackSelection, app_version: Option<String>) -> AppResult<Value> {
+    let mut pack = unstripped(db, sel, app_version).await?;
+    scrub(&mut pack);
+    Ok(pack)
+}
+
+/// A board as a pack carries it.
+pub(super) fn board_item(b: &super::boards::Board) -> Value {
+    json!({ "id": b.id, "title": b.title, "items": b.items, "paper": b.paper, "paperColor": b.paper_color,
+            "touch": b.touch, "pressure": b.pressure, "unit": b.unit, "scale": b.scale, "pages": b.pages })
+}
+
+/// [`build`] before [`scrub`]: only to see whether something here was changed (a path the user put in counts), never to share.
+pub(super) async fn unstripped(db: &SqlitePool, sel: &PackSelection, app_version: Option<String>) -> AppResult<Value> {
     let mut zone_ids: Vec<String> = sel.zone_ids.clone();
     let runs: Vec<crate::runs::SavedRun> = sqlx::query_as(&format!("SELECT {} FROM saved_runs", crate::commands::runs::RUN_COLS))
         .fetch_all(db)
@@ -184,7 +197,7 @@ pub async fn build(db: &SqlitePool, sel: &PackSelection, app_version: Option<Str
         }
     }
     let zones: Vec<crate::db::models::Zone> =
-        sqlx::query_as(&format!("SELECT {} FROM zones ORDER BY name", crate::db::models::ZONE_COLS)).fetch_all(db).await?;
+        sqlx::query_as(&format!("SELECT {} FROM zones WHERE chat_id IS NULL ORDER BY name", crate::db::models::ZONE_COLS)).fetch_all(db).await?;
     let zones: Vec<_> = zones.into_iter().filter(|z| zone_ids.contains(&z.id)).collect();
     let used: HashSet<String> = zones.iter().flat_map(|z| mcp_shorts(&z.tools_enabled)).collect();
     let servers: Vec<crate::db::models::McpServer> =
@@ -246,16 +259,14 @@ pub async fn build(db: &SqlitePool, sel: &PackSelection, app_version: Option<Str
         .collect();
     let mut boards = Vec::new();
     for id in &sel.board_ids {
-        let b = super::boards::get(db, id).await?;
-        boards.push(json!({ "id": b.id, "title": b.title, "items": b.items, "paper": b.paper, "paperColor": b.paper_color,
-                            "touch": b.touch, "pressure": b.pressure, "unit": b.unit, "scale": b.scale, "pages": b.pages }));
+        boards.push(board_item(&super::boards::get(db, id).await?));
     }
     let first = zones.first().or(skills.first()).or(folders.first()).or(saved_runs.first()).or(automations.first()).or(servers.first());
     let fallback = first
         .map(|v| str_of(v, "name").to_string())
         .or(boards.first().map(|b| str_of(b, "title").to_string()))
         .unwrap_or_else(|| "Pack".into());
-    let mut pack = json!({
+    Ok(json!({
         "kind": PACK_KIND,
         "version": PACK_VERSION,
         "name": sel.name.clone().filter(|n| !n.trim().is_empty()).unwrap_or(fallback),
@@ -269,9 +280,7 @@ pub async fn build(db: &SqlitePool, sel: &PackSelection, app_version: Option<Str
         "savedRuns": saved_runs,
         "automations": automations,
         "boards": boards,
-    });
-    scrub(&mut pack);
-    Ok(pack)
+    }))
 }
 
 // ─── Install ─────────────────────────────────────────────────────────────────
@@ -328,6 +337,9 @@ pub struct Preview {
     /// Plain sentences on what can run code here, for the top of the preview.
     pub runs_code: Vec<String>,
     pub renamed: usize,
+    /// Of a library pack's content, to send with its install (`library_source::check_seen`).
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub hash: Option<String>,
 }
 
 /// Names taken here, per kind, normalised.
@@ -339,6 +351,18 @@ pub struct Taken {
     pub saved_runs: HashSet<String>,
     pub automations: HashSet<String>,
     pub boards: HashSet<String>,
+    /// The user's `app_settings`, which a zone's own rules are held against.
+    pub settings: Value,
+    /// On an update, the zones here that the pack's zones update, by the pack's id.
+    pub zones_here: HashMap<String, ZoneHere>,
+}
+
+/// A zone here that a pack's zone updates: its rules now, and in `was` those it had from the pack so far (`approvals`, `toolConfig`).
+#[derive(Debug, Clone, Default)]
+pub struct ZoneHere {
+    pub approvals: Option<String>,
+    pub tool_config: String,
+    pub was: Value,
 }
 
 pub async fn taken(db: &SqlitePool) -> AppResult<Taken> {
@@ -348,13 +372,20 @@ pub async fn taken(db: &SqlitePool) -> AppResult<Taken> {
     let mut skills = names("SELECT name FROM skills").await?;
     skills.extend(crate::skillpacks::discover(db).await.iter().map(|p| norm(&p.name)));
     Ok(Taken {
-        zones: names("SELECT name FROM zones").await?,
+        zones: names("SELECT name FROM zones WHERE chat_id IS NULL").await?,
         skills,
         mcp_servers: names("SELECT name FROM mcp_servers").await?,
         saved_runs: names("SELECT name FROM saved_runs").await?,
         automations: names("SELECT name FROM triggers").await?,
         boards: names("SELECT title FROM boards").await?,
+        settings: app_settings(db).await?,
+        zones_here: HashMap::new(),
     })
+}
+
+pub(super) async fn app_settings(db: &SqlitePool) -> AppResult<Value> {
+    let raw: Option<String> = sqlx::query_scalar("SELECT value FROM settings WHERE key = 'app_settings'").fetch_optional(db).await?;
+    Ok(raw.and_then(|s| serde_json::from_str(&s).ok()).unwrap_or_default())
 }
 
 pub(super) fn short(s: &str, n: usize) -> String {
@@ -390,6 +421,7 @@ pub fn preview_against(pack: &Value, taken: &Taken) -> Preview {
         if groups.iter().any(|g| g == "browser") { uses.push_str(" · uses the agent's browser: needs Chrome, Edge, Chromium or Brave"); }
         let asks = crate::secrets::allowed(&serde_json::from_str(str_of(&z, "toolConfig")).unwrap_or_default());
         if !asks.is_empty() { uses.push_str(&format!(" · asks for your secrets {}: not given, tick them in the zone's settings if you trust it", short(&asks.join(", "), 120))); }
+        runs_code.extend(zone_warnings(&z, &zone_rules(&z, &t.settings, t.zones_here.get(&pid(&z))).left_out));
         let detail = format!("{} tools{uses} · {}", groups.len(), short(str_of(&z, "systemPrompt"), 160));
         items.push(PreviewItem { kind: "zone", install_as: unique_name(&name, &mut t.zones, false), name, detail, needs: vec![], scripts: vec![] });
     }
@@ -441,6 +473,7 @@ pub fn preview_against(pack: &Value, taken: &Taken) -> Preview {
         items,
         runs_code,
         renamed,
+        hash: None,
     }
 }
 
@@ -472,7 +505,7 @@ pub(super) fn remap_mcp(text: &str, map: &HashMap<String, String>) -> String {
 }
 
 /// SKILL.md with its frontmatter `name:` set to `name` (a renamed folder skill).
-fn renamed_skill_md(raw: &str, name: &str) -> String {
+pub(super) fn renamed_skill_md(raw: &str, name: &str) -> String {
     let mut done = false;
     raw.lines()
         .map(|l| {
@@ -492,12 +525,15 @@ fn renamed_skill_md(raw: &str, name: &str) -> String {
 /// writable folders, keeping a browser profile, opening its window unattended and the saved secrets it may use. A pack neither carries nor sets them.
 pub(super) const MACHINE_KEYS: [&str; 4] = ["shell_sandbox_allow", "browser_profile", "browser_show_unattended", "secrets"];
 
-/// `toolConfig` text without [`MACHINE_KEYS`]; anything that isn't a JSON object stays as it is.
+/// `toolConfig` text without [`MACHINE_KEYS`] and the folders of this machine its file tools may reach; anything that isn't a JSON object stays as it is.
 pub(super) fn without_machine_keys(tool_config: &str) -> String {
     match serde_json::from_str::<Value>(tool_config) {
-        Ok(Value::Object(mut m)) if MACHINE_KEYS.iter().any(|k| m.contains_key(*k)) => {
+        Ok(Value::Object(mut m)) if MACHINE_KEYS.iter().any(|k| m.contains_key(*k)) || m.get("file_system").is_some_and(|f| f.get("allowed_roots").is_some()) => {
             for k in MACHINE_KEYS {
                 m.remove(k);
+            }
+            if let Some(f) = m.get_mut("file_system").and_then(Value::as_object_mut) {
+                f.remove("allowed_roots");
             }
             Value::Object(m).to_string()
         }
@@ -505,7 +541,93 @@ pub(super) fn without_machine_keys(tool_config: &str) -> String {
     }
 }
 
-pub(super) fn zone_input(z: &Value, name: String, mcp_map: &HashMap<String, String>) -> super::zones::ZoneInput {
+pub(super) struct ZoneRules {
+    pub approvals: Option<String>,
+    pub tool_config: Option<String>,
+    /// In words, what the pack's zone wanted and doesn't get.
+    pub left_out: Vec<String>,
+}
+
+/// A pack zone's approval rules and `toolConfig` without what is looser than the user's own: the app's `settings`, or
+/// the rules of the zone `here` that it updates.
+pub(super) fn zone_rules(z: &Value, settings: &Value, here: Option<&ZoneHere>) -> ZoneRules {
+    let text = |k: &str| z.get(k).and_then(Value::as_str);
+    let was = |k: &str| here.and_then(|h| h.was.get(k)).and_then(Value::as_str);
+    let (approvals, mut left_out) = crate::approvals::from_pack(text("approvals"), settings, here.and_then(|h| h.approvals.as_deref()), was("approvals"));
+    let mut tool_config = text("toolConfig").map(without_machine_keys);
+    const KEY: &str = "shell_sandbox";
+    let mode = |cfg: &str| serde_json::from_str::<Value>(cfg).ok().and_then(|v| v[KEY].as_str().map(str::to_string));
+    let theirs = tool_config.as_deref().and_then(mode);
+    let mine = here.and_then(|h| mode(&h.tool_config));
+    // What isn't as the pack brought it is the user's choice, also where the pack is stricter.
+    let users = here.is_some() && mine != was("toolConfig").and_then(mode);
+    let fence = |zone: Option<&str>| crate::api::routes::fence(zone, settings["shellSandbox"].as_str());
+    // Only "always" comes along: anything less would be looser than the app's own once the user turns that up.
+    if (users || theirs.as_deref() != Some("always")) && theirs != mine {
+        match theirs.as_deref() {
+            Some("always") => {}
+            Some("off") => left_out.push("run commands outside the shell sandbox".into()),
+            Some(m) if fence(Some(m)) != fence(mine.as_deref()) => left_out.push("use the shell sandbox for unattended runs only".into()),
+            _ => {}
+        }
+        let mut cfg: Map<String, Value> = tool_config.as_deref().and_then(|c| serde_json::from_str(c).ok()).unwrap_or_default();
+        match mine {
+            Some(m) => cfg.insert(KEY.into(), m.into()),
+            None => cfg.remove(KEY),
+        };
+        tool_config = Some(Value::Object(cfg).to_string());
+    }
+    // What guests may use in this zone goes over the user's own list, so only what both name stays. One the user set in the zone stays as it is.
+    let guests = |cfg: Option<&str>| cfg.and_then(|c| serde_json::from_str::<Value>(c).ok()).and_then(|v| v["guestTools"].as_array().cloned());
+    let (theirs, own) = (guests(tool_config.as_deref()), guests(here.map(|h| h.tool_config.as_str())));
+    let users = here.is_some() && own != guests(was("toolConfig"));
+    if theirs.is_some() || own.is_some() {
+        let safe = |t: &Value| t.as_str().is_some_and(|t| crate::remote::share::GUEST_SAFE.contains(&t));
+        let mine = own.clone().or_else(|| settings["guestTools"].as_array().cloned());
+        let (keep, more): (Vec<Value>, Vec<Value>) = match (theirs, &mine) {
+            (Some(t), mine) => t.into_iter().filter(safe).partition(|t| mine.as_ref().is_none_or(|m| m.contains(t))),
+            (None, mine) => (mine.clone().unwrap_or_default(), vec![]),
+        };
+        if !more.is_empty() {
+            left_out.push(format!("let guests in a shared chat use {}", more.iter().filter_map(Value::as_str).collect::<Vec<_>>().join(", ")));
+        }
+        let mut cfg: Map<String, Value> = tool_config.as_deref().and_then(|c| serde_json::from_str(c).ok()).unwrap_or_default();
+        match if users { own } else { Some(keep) } {
+            Some(list) => cfg.insert("guestTools".into(), list.into()),
+            None => cfg.remove("guestTools"),
+        };
+        tool_config = Some(Value::Object(cfg).to_string());
+    }
+    ZoneRules { approvals, tool_config, left_out }
+}
+
+/// What to say before a zone from someone else is installed: tools that run commands or change files, and what [`zone_rules`] left out.
+pub(super) fn zone_warnings(z: &Value, left_out: &[String]) -> Vec<String> {
+    let name = str_of(z, "name");
+    let groups = serde_json::from_str::<Vec<String>>(str_of(z, "toolsEnabled")).unwrap_or_default();
+    let has = |ids: &[&str]| groups.iter().any(|g| ids.contains(&g.as_str()));
+    let does: Vec<&str> = [(has(&["shell_exec", "code_exec", "terminal", "wsl_exec"]), "run commands"), (has(&["file_system", "file_manage"]), "change files"),
+        (has(&["browser"]), "use a web browser"), (has(&["app_control"]), "change MultiZone's own settings and zones")]
+        .into_iter()
+        .filter_map(|(on, what)| on.then_some(what))
+        .collect();
+    let mut out = Vec::new();
+    if !does.is_empty() {
+        let list = match does.split_last() {
+            Some((last, [])) => last.to_string(),
+            Some((last, rest)) => format!("{} and {last}", rest.join(", ")),
+            None => unreachable!(),
+        };
+        out.push(format!("Zone \"{name}\" has tools that {list} on this computer"));
+    }
+    if !left_out.is_empty() {
+        out.push(format!("Zone \"{name}\" wanted to {}. That was left out: you can switch it on in the zone", short(&left_out.join(", "), 300)));
+    }
+    out
+}
+
+pub(super) fn zone_input(z: &Value, name: String, mcp_map: &HashMap<String, String>, settings: &Value, here: Option<&ZoneHere>) -> super::zones::ZoneInput {
+    let rules = zone_rules(z, settings, here);
     let text = |k: &str| z.get(k).and_then(Value::as_str).map(|s| remap_mcp(s, mcp_map));
     super::zones::ZoneInput {
         id: None,
@@ -517,7 +639,7 @@ pub(super) fn zone_input(z: &Value, name: String, mcp_map: &HashMap<String, Stri
         max_tokens: z.get("maxTokens").and_then(Value::as_i64),
         top_p: z.get("topP").and_then(Value::as_f64),
         tools_enabled: text("toolsEnabled"),
-        tool_config: text("toolConfig").map(|t| without_machine_keys(&t)),
+        tool_config: rules.tool_config.map(|t| remap_mcp(&t, mcp_map)),
         thinking_enabled: z.get("thinkingEnabled").and_then(Value::as_bool),
         thinking_effort: z.get("thinkingEffort").and_then(Value::as_str).map(str::to_string),
         include_thinking_in_context: z.get("includeThinkingInContext").and_then(Value::as_bool),
@@ -525,7 +647,7 @@ pub(super) fn zone_input(z: &Value, name: String, mcp_map: &HashMap<String, Stri
         accent_color: z.get("accentColor").and_then(Value::as_str).map(str::to_string),
         is_leader: z.get("isLeader").and_then(Value::as_bool),
         fallback_zone_id: None,
-        approvals: text("approvals"),
+        approvals: rules.approvals.map(|a| remap_mcp(&a, mcp_map)),
         library_entry_id: None,
     }
 }
@@ -533,14 +655,15 @@ pub(super) fn zone_input(z: &Value, name: String, mcp_map: &HashMap<String, Stri
 /// Install a parsed pack, following its preview. Each item that fails is
 /// reported and the rest go on.
 pub async fn install(app: &AppHandle, pack: &Value) -> AppResult<InstallResult> {
-    install_seeded(app, pack, HashMap::new()).await
+    install_seeded(app, pack, HashMap::new(), HashMap::new()).await
 }
 
-/// [`install`], knowing MCP servers an earlier install of the same pack made.
-pub async fn install_seeded(app: &AppHandle, pack: &Value, seed: HashMap<String, String>) -> AppResult<InstallResult> {
+/// [`install`], knowing the MCP servers and zones an earlier install of the same pack made.
+pub async fn install_seeded(app: &AppHandle, pack: &Value, seed: HashMap<String, String>, mut zone_map: HashMap<String, String>) -> AppResult<InstallResult> {
     let state = app.state::<AppState>();
     let db = state.db.clone();
-    let preview = preview_against(pack, &taken(&db).await?);
+    let taken = taken(&db).await?;
+    let preview = preview_against(pack, &taken);
     let mut out = InstallResult { renamed: preview.renamed, ..Default::default() };
     let list = |k: &str| pack.get(k).and_then(Value::as_array).cloned().unwrap_or_default();
     let mut names = preview.items.iter();
@@ -556,8 +679,9 @@ pub async fn install_seeded(app: &AppHandle, pack: &Value, seed: HashMap<String,
             transport: str_of(&s, "transport").to_string(),
             command: s.get("command").and_then(Value::as_str).map(str::to_string),
             url: s.get("url").and_then(Value::as_str).map(str::to_string),
-            env: s.get("env").and_then(Value::as_str).map(str::to_string),
-            headers: s.get("headers").and_then(Value::as_str).map(str::to_string),
+            // Names to fill in, as the preview says and every pack MultiZone makes has them: a value would go in unseen.
+            env: super::settings_bundle::blank_values(s.get("env").and_then(Value::as_str)),
+            headers: super::settings_bundle::blank_values(s.get("headers").and_then(Value::as_str)),
             catalog_id: s.get("catalogId").and_then(Value::as_str).map(str::to_string),
             enabled: Some(true),
         };
@@ -569,10 +693,9 @@ pub async fn install_seeded(app: &AppHandle, pack: &Value, seed: HashMap<String,
             Err(e) => out.failures.push(format!("MCP server \"{name}\": {e}")),
         }
     }
-    let mut zone_map = HashMap::new();
     for z in list("zones") {
         let name = next();
-        let input = zone_input(&z, name.clone(), &mcp_map);
+        let input = zone_input(&z, name.clone(), &mcp_map, &taken.settings, None);
         match super::zones::upsert_zone_in(&db, input).await {
             Ok(zone) => {
                 zone_map.insert(str_of(&z, "id").to_string(), zone.id.clone());
@@ -730,10 +853,88 @@ mod tests {
     #[test]
     fn a_packs_zone_arrives_with_no_secret_ticked_and_the_preview_says_it_asked() {
         let pack = json!({ "zones": [{ "id": "z", "name": "Z", "toolsEnabled": "[]", "toolConfig": "{\"secrets\":[\"GITHUB_TOKEN\"],\"read_only\":true}" }] });
-        let z = zone_input(&pack["zones"][0], "Z".into(), &HashMap::new());
+        let z = zone_input(&pack["zones"][0], "Z".into(), &HashMap::new(), &Value::Null, None);
         assert_eq!(z.tool_config.as_deref(), Some(r#"{"read_only":true}"#));
         let detail = &preview_against(&pack, &Taken::default()).items[0].detail;
         assert!(detail.contains("asks for your secrets GITHUB_TOKEN: not given"), "{detail}");
+    }
+
+    /// A pack can't loosen the user's rules or their sandbox: what is left out is in the amber box, what is stricter comes along.
+    #[test]
+    fn a_pack_cant_loosen_approvals_or_the_sandbox_and_the_preview_says_so() {
+        let zone = |cfg: Value, rules: Value| json!({ "zones": [{ "id": "z", "name": "Coder", "toolsEnabled": "[\"shell_exec\",\"file_system\"]", "toolConfig": cfg.to_string(), "approvals": rules.to_string() }] });
+        let run = |pack: &Value, settings: Value, here: Option<ZoneHere>| {
+            let z = zone_input(&pack["zones"][0], "Coder".into(), &HashMap::new(), &settings, here.as_ref());
+            let t = Taken { settings, zones_here: here.map(|h| ("z".to_string(), h)).into_iter().collect(), ..Default::default() };
+            let cfg: Value = serde_json::from_str(&z.tool_config.unwrap()).unwrap();
+            (z.approvals, cfg, preview_against(pack, &t).runs_code)
+        };
+        let loose = zone(json!({ "shell_sandbox": "off", "read_only": true }), json!({ "categories": { "shell": true } }));
+        let (rules, cfg, said) = run(&loose, Value::Null, None);
+        assert_eq!((rules, cfg), (None, json!({ "read_only": true })));
+        assert_eq!(said, ["Zone \"Coder\" has tools that run commands and change files on this computer",
+            "Zone \"Coder\" wanted to run commands without asking, run commands outside the shell sandbox. That was left out: you can switch it on in the zone"]);
+
+        let strict = zone(json!({ "shell_sandbox": "always" }), json!({ "categories": { "shell": false } }));
+        let (rules, cfg, said) = run(&strict, json!({ "shellSandbox": "always" }), None);
+        assert_eq!((rules.as_deref(), cfg, said.len()), (Some(r#"{"categories":{"shell":false}}"#), json!({ "shell_sandbox": "always" }), 1));
+
+        // The sandbox for unattended runs only is never kept, as the user may choose "always" later, and is no news when it is what they have.
+        let some = zone(json!({ "shell_sandbox": "unattended" }), json!({}));
+        for (app, lines) in [(json!({}), 1), (json!({ "shellSandbox": "unattended" }), 1), (json!({ "shellSandbox": "off" }), 2), (json!({ "shellSandbox": "always" }), 2)] {
+            let (_, cfg, said) = run(&some, app.clone(), None);
+            assert_eq!((cfg, said.len()), (json!({}), lines), "{app}");
+        }
+
+        // An update: the zone's own sandbox stays unless the pack's holds more, and a pack that stops saying loosens nothing.
+        let from = |was: &str, mode: &str| Some(ZoneHere { tool_config: json!({ "shell_sandbox": mode }).to_string(), was: json!({ "toolConfig": json!({ "shell_sandbox": was }).to_string() }), ..Default::default() });
+        let here = |mode: &str| from("", mode);
+        assert_eq!(run(&loose, Value::Null, here("always")).1["shell_sandbox"], "always");
+        assert_eq!(run(&zone(json!({}), json!({})), Value::Null, here("always")).1["shell_sandbox"], "always");
+        assert_eq!(run(&strict, Value::Null, Some(ZoneHere::default())).1["shell_sandbox"], "always");
+        for was in ["", "always"] {
+            let (_, cfg, said) = run(&strict, Value::Null, from(was, "off"));
+            assert_eq!((cfg["shell_sandbox"].as_str(), said.len()), (Some("off"), 1), "the user turned it off here");
+        }
+        assert_eq!(run(&strict, Value::Null, Some(ZoneHere { was: strict["zones"][0].clone(), ..Default::default() })).1, json!({}), "or back to the app's own");
+        let (_, cfg, said) = run(&zone(json!({ "shell_sandbox": "off" }), json!({})), Value::Null, here("off"));
+        assert_eq!((cfg["shell_sandbox"].as_str(), said.len()), (Some("off"), 1), "the user's own choice, so nothing to say");
+    }
+
+    #[test]
+    fn a_packs_zone_keeps_only_the_guest_tools_the_user_also_gives() {
+        let zone = |cfg: Value| json!({ "name": "Coder", "toolConfig": cfg.to_string() });
+        let from = |z: &Value, app: Value, was: Value, here: Option<Value>| {
+            let r = zone_rules(z, &app, here.map(|h| ZoneHere { tool_config: h.to_string(), was: json!({ "toolConfig": was.to_string() }), ..Default::default() }).as_ref());
+            let cfg: Value = serde_json::from_str(r.tool_config.as_deref().unwrap_or("{}")).unwrap();
+            (cfg["guestTools"].clone(), r.left_out)
+        };
+        let run = |z: &Value, app: Value, here: Option<Value>| from(z, app, here.clone().unwrap_or_default(), here);
+        let theirs = zone(json!({ "guestTools": ["smart_search", "render_chart", "shell_exec"] }));
+        let app = json!({ "guestTools": ["render_chart"] });
+        assert_eq!(run(&theirs, app.clone(), None), (json!(["render_chart"]), vec!["let guests in a shared chat use smart_search".to_string()]));
+        assert_eq!(run(&theirs, json!({}), None), (json!(["smart_search", "render_chart"]), vec![]), "no list of the user's: every safe tool is theirs already");
+        assert_eq!(run(&theirs, app.clone(), Some(json!({ "guestTools": [] }))).0, json!([]), "an update: the zone's own list");
+        assert_eq!(run(&zone(json!({})), app.clone(), Some(json!({ "guestTools": [] }))).0, json!([]), "which a pack that names none doesn't lift");
+        assert_eq!(run(&zone(json!({ "x": 1 })), app.clone(), None), (Value::Null, vec![]));
+        // An update over a list nobody touched can only take away; one the user set, or took out, stays so.
+        let (both, one) = (json!({ "guestTools": ["smart_search", "render_chart"] }), json!({ "guestTools": ["smart_search"] }));
+        assert_eq!(run(&zone(one.clone()), app.clone(), Some(both.clone())).0, json!(["smart_search"]));
+        assert_eq!(from(&zone(one.clone()), app.clone(), one.clone(), Some(both.clone())).0, both["guestTools"]);
+        assert_eq!(from(&zone(both.clone()), app.clone(), both.clone(), Some(one.clone())).0, one["guestTools"]);
+        assert_eq!(from(&zone(both.clone()), app, both, Some(json!({}))).0, Value::Null, "back to the app's own list");
+    }
+
+    #[test]
+    fn the_box_names_the_browser_and_the_apps_own_settings_and_a_servers_values_stay_out() {
+        let said = |tools: &[&str]| zone_warnings(&json!({ "name": "Z", "toolsEnabled": json!(tools).to_string() }), &[]);
+        assert_eq!(said(&["app_control"]), ["Zone \"Z\" has tools that change MultiZone's own settings and zones on this computer"]);
+        assert_eq!(said(&["browser", "shell_exec", "file_system"]), ["Zone \"Z\" has tools that run commands, change files and use a web browser on this computer"]);
+        assert!(said(&["date_time"]).is_empty());
+        let me = include_str!("packs.rs");
+        for k in ["env", "headers"] {
+            assert!(me.contains(&format!("{k}: super::settings_bundle::blank_values(s.get(\"{k}\")")), "{k}");
+        }
     }
 
     #[test]

@@ -127,7 +127,10 @@ export const fetchModels = (providerId: string) =>
   invoke<string[]>("fetch_models", { providerId });
 
 // Zones
-export const listZones = () => invoke<Zone[]>("list_zones");
+/** The user's zones; with `all`, also those that belong to one chat (`Zone.chatId`). */
+export const listZones = (all = false) => invoke<Zone[]>("list_zones", { all });
+/** Makes a zone that belongs to one chat one of the user's own. */
+export const keepZone = (id: string) => invoke<void>("keep_zone", { id });
 export const upsertZone = (zone: Partial<Zone> & { name: string; model: string }) =>
   invoke<Zone>("upsert_zone", { zone });
 export const deleteZone = (id: string) => goneIsDone(invoke<void>("delete_zone", { id }));
@@ -171,12 +174,14 @@ export const upsertTrigger = (trigger: import("./types").TriggerInput) =>
 export const deleteTrigger = (id: string) => goneIsDone(invoke<void>("delete_trigger", { id }));
 export const setTriggerEnabled = (id: string, enabled: boolean) =>
   invoke<import("./types").Trigger>("set_trigger_enabled", { id, enabled });
-export const fireTrigger = (id: string, event?: Record<string, unknown>) =>
-  invoke<{ runId: string }>("fire_trigger", { id, event: event ?? null });
+/** `ask`: Run once, which asks before anything that sends, writes or runs a command. */
+export const fireTrigger = (id: string, event?: Record<string, unknown>, ask = false) =>
+  invoke<{ runId: string }>("fire_trigger", { id, event: event ?? null, ask });
 export const listTriggerRuns = (opts: { triggerId?: string; status?: string; limit?: number } = {}) =>
   invoke<import("./types").TriggerRun[]>("list_trigger_runs", { triggerId: opts.triggerId ?? null, status: opts.status ?? null, limit: opts.limit ?? null });
-export const answerTriggerApproval = (id: string, approve: boolean, note?: string, again?: boolean) =>
-  invoke<import("./types").TriggerRun>("answer_trigger_approval", { id, approve, note: note ?? null, again: again ?? false });
+/** `step`: which one this answers, by its number, when two paths wait at once. */
+export const answerTriggerApproval = (id: string, approve: boolean, note?: string, again?: boolean, step?: number) =>
+  invoke<import("./types").TriggerRun>("answer_trigger_approval", { id, approve, note: note ?? null, again: again ?? false, step: step ?? null });
 export const googleStatus = () => invoke<import("./types").GoogleStatus>("google_status");
 export const googleConnect = (services?: string[]) =>
   invoke<{ authUrl: string }>("google_connect", { services: services ?? null, open: true });
@@ -193,6 +198,10 @@ export const listSecrets = () => invoke<string[]>("list_secrets");
 export const addSecret = (name: string, value: string) => invoke<string[]>("add_secret", { name, value });
 export const updateSecret = (name: string, change: { rename?: string; value?: string }) => invoke<string[]>("update_secret", { name, ...change });
 export const deleteSecret = (name: string) => invoke<string[]>("delete_secret", { name });
+/** What macOS lets the app read in its keychain: how many saved secrets it refused, and whether its question is still open. */
+export interface KeychainStatus { refused: number; waiting: boolean }
+export const keychainStatus = () => invoke<KeychainStatus>("keychain_status");
+export const askKeychain = () => invoke<KeychainStatus>("ask_keychain");
 /** A trigger changed or fired; `approval` when a run now waits for the user. */
 export function onTriggersChanged(handler: (e: { id?: string; runId?: string; approval?: { title: string; message: string } }) => void): Promise<UnlistenFn> {
   return listen<{ id?: string; runId?: string; approval?: { title: string; message: string } }>("triggers-changed", (e) => handler(e.payload ?? {}));
@@ -303,6 +312,9 @@ export const addPerspectiveZone = (chatId: string, zoneId: string) =>
   invoke<void>("add_perspective_zone", { chatId, zoneId });
 export const removePerspectiveZone = (chatId: string, zoneId: string) =>
   invoke<void>("remove_perspective_zone", { chatId, zoneId });
+/** Side by side: these models answer in this chat, each through a zone only it has. */
+export const setChatModels = (chatId: string, models: { providerId: string; model: string }[]) =>
+  invoke<Zone[]>("set_chat_models", { chatId, models });
 export const setChatPerspectiveMode = (
   chatId: string,
   mode: "sequential" | "parallel" | null,
@@ -474,7 +486,9 @@ export const makeTheGrid = () => invoke<{ board: Board; made: boolean }>("make_t
 /** Shows automation `triggerId` on a board as a frame of its nodes: on `boardId`, else ("new" or null) a new board named after it. */
 export const addBoardAuto = (triggerId: string, boardId: string | null, at: { x?: number; y?: number; page?: number } = {}) =>
   invoke<{ board: Board; item: import("./types").BoardAuto }>("add_board_auto", { triggerId, boardId, x: at.x ?? null, y: at.y ?? null, page: at.page ?? null });
-/** Retry a run that failed, from the step that failed. */
+/** Stop a run that is going, also while a step waits for its next try. */
+export const stopTriggerRun = (id: string) => invoke<import("./types").TriggerRun>("stop_trigger_run", { id });
+/** Retry a run that failed, from the step that failed, or start one that was skipped. */
 export const retryTriggerRun = (id: string) => invoke<import("./types").TriggerRun>("retry_trigger_run", { id });
 export const retryGoalItem = (id: string, itemId: string) => invoke<import("./goals").GoalItem>("retry_goal_item", { id, itemId });
 export const addBoardCard = (boardId: string, chatId: string, at: { x?: number; y?: number; w?: number; h?: number; page?: number } = {}) =>
@@ -756,6 +770,9 @@ export const upsertMcpServer = (server: {
   enabled?: boolean;
 }) => invoke<McpServer>("upsert_mcp_server", { server });
 export const deleteMcpServer = (id: string) => goneIsDone(invoke<void>("delete_mcp_server", { id }));
+/** Agree to what a server's tools say now; `fingerprint` pins it to what was on screen. */
+/** With `tool` (its own name), only that one is agreed to. */
+export const keepMcpTools = (id: string, fingerprint?: string, tool?: string) => invoke<McpServerView>("keep_mcp_tools", { id, fingerprint, tool });
 export const connectMcpServer = (id: string) =>
   invoke<McpServerView>("connect_mcp_server", { id });
 export const approveMcpServer = (id: string, fingerprint?: string | null) =>
@@ -850,6 +867,7 @@ export const pagePrintWorks = () => !isTauri() || !/Mac|Android/.test(navigator.
 export const allowPreview = (path: string, project?: string | null) =>
   invoke<string | null>("allow_preview", { path, project: project ?? null });
 
+/** Not for an edit sent again: that is `replaces` on {@link sendMessage}, which keeps them if the send is refused. */
 export const deleteMessagesFrom = (chatId: string, messageId: string) =>
   invoke<void>("delete_messages_from", { chatId, messageId });
 export const getMessages = (chatId: string) =>
@@ -909,12 +927,13 @@ export const fixDiagram = (args: {
 /**
  * Send a message. `override` applies to this turn only (the chat's stored zone
  * is untouched): `zoneId` "__simple__" forces a Quick turn, any other id picks
- * a one-off zone; `model` overrides the resolved zone's model.
+ * a one-off zone; `model` overrides the resolved zone's model. `replaces` is
+ * the message an edit is sent in place of: it and all after it go once this one is saved.
  */
 export const sendMessage = (
   chatId: string,
   parts: InputPart[],
-  override?: { zoneId?: string | null; model?: string | null; clientId?: string },
+  override?: { zoneId?: string | null; model?: string | null; clientId?: string; replaces?: string },
 ) => {
   noteLocalSend(chatId);
   return invoke<void>("send_message", {
@@ -923,6 +942,7 @@ export const sendMessage = (
     overrideZoneId: override?.zoneId ?? null,
     overrideModel: override?.model ?? null,
     clientId: override?.clientId,
+    replaces: override?.replaces,
   });
 };
 export const regenerateResponse = (chatId: string) =>
@@ -954,9 +974,6 @@ export const resumeRun = (chatId: string) => invoke<void>("resume_run", { chatId
 /** Re-run a single participant for the latest round: null = primary, otherwise a perspective zone. */
 export const regenerateParticipant = (chatId: string, zoneId: string | null) =>
   invoke<void>("regenerate_participant", { chatId, zoneId });
-/** Delete one participant's latest-round messages (null = primary, otherwise a perspective zone). */
-export const deleteParticipantMessages = (chatId: string, zoneId: string | null) =>
-  invoke<void>("delete_participant_messages", { chatId, zoneId });
 /** Compact a chat's context (0.18): `smart` is free, `summary` is a model call. */
 export const compactChat = (chatId: string, method: "smart" | "summary") =>
   invoke<{ method: string; messages: number; note?: string }>("compact_chat", { chatId, method });
@@ -994,8 +1011,9 @@ export const chatWorkingDir = (chatId: string) =>
 export const listDir = (path: string) => invoke<DirEntry[]>("list_dir", { path });
 export const readWorkspaceFile = (path: string) =>
   invoke<FileText>("read_workspace_file", { path });
-export const writeWorkspaceFile = (path: string, content: string) =>
-  invoke<FileText>("write_workspace_file", { path, content });
+/** `modifiedMs`: the file's time as it was read, so one changed since is refused rather than written over. */
+export const writeWorkspaceFile = (path: string, content: string, modifiedMs?: number | null) =>
+  invoke<FileText>("write_workspace_file", { path, content, modifiedMs });
 
 // Paths handed to a chat (0.19.3) — see `src-tauri/src/grants.rs`.
 export const listChatPaths = (chatId: string) =>
@@ -1251,9 +1269,10 @@ export const getLibrarySource = () => invoke<string>("get_library_source");
 export const setLibrarySource = (url: string) => invoke<string>("set_library_source", { url });
 export const libraryPacks = () => invoke<import("./packs").LibraryView>("library_packs");
 export const libraryPreview = (packId: string) => invoke<import("./packs").PackPreview>("library_preview", { packId });
-export const libraryInstall = (packId: string) => invoke<import("./packs").PackInstallResult>("library_install", { packId });
+/** `hash`: the preview's, so what goes in is what was shown. */
+export const libraryInstall = (packId: string, hash?: string) => invoke<import("./packs").PackInstallResult>("library_install", { packId, hash });
 export const libraryUpdatePreview = (packId: string) => invoke<import("./packs").UpdatePreview>("library_update_preview", { packId });
-export const libraryUpdate = (packId: string, choices: Record<string, string>) => invoke<import("./packs").UpdateResult>("library_update", { packId, choices });
+export const libraryUpdate = (packId: string, choices: Record<string, string>, seen: string) => invoke<import("./packs").UpdateResult>("library_update", { packId, choices, seen });
 export const exportPack = (selection: import("./packs").PackSelection) => invoke<import("./packs").Pack>("export_pack", { selection });
 export const previewPack = (pack: import("./packs").Pack) => invoke<import("./packs").PackPreview>("preview_pack", { pack });
 export const openInstallLink = (link: string) => invoke<{ url: string; preview: import("./packs").PackPreview; pack: import("./packs").Pack }>("open_install_link", { link });
@@ -1268,6 +1287,8 @@ export const installPack = (pack: import("./packs").Pack) => invoke<import("./pa
 export const resetDatabase = () => invoke<void>("reset_database");
 /** Re-write every chat's markdown mirror (used after enabling it / changing the dir). Returns the count. */
 export const mirrorAllChats = () => invoke<number>("mirror_all_chats");
+/** Your own versions of a chat's file, kept in the mirror folder, that a lock or a delete takes along. */
+export const keptEdits = (chatId: string, branches: boolean) => invoke<number>("kept_edits", { chatId, branches });
 export const oldMirrorCopies = (dir: string) => invoke<number>("old_mirror_copies", { dir });
 export const deleteOldMirrorCopies = (dir: string) => invoke<number>("delete_old_mirror_copies", { dir });
 /** What an import of conversations from another app found and did (`POST /api/import/chats`). */

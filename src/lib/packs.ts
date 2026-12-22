@@ -30,6 +30,8 @@ export interface PackPreview {
   items: { kind: PackItemKind; name: string; installAs: string; detail: string; needs?: string[]; scripts?: string[] }[];
   runsCode: string[];
   renamed: number;
+  /** A library pack's, to send with its install. */
+  hash?: string;
 }
 
 export interface PackInstallResult {
@@ -56,8 +58,15 @@ export interface UpdateItem {
   /** Edited here and changed in the pack: the user chooses. */
   edited: boolean;
   deletedHere: boolean;
+  /** Installed before boards and automations kept track: nobody can tell whether you changed it, so it counts as edited. */
+  unsure: boolean;
+  /** A board or an automation: the new one can be added beside yours. */
+  canKeepBoth: boolean;
+  /** An automation that starts in another way now: the new one is added beside yours, whatever you choose. */
+  beside: boolean;
 }
-export interface UpdatePreview { packId: string; name: string; fromVersion: string; toVersion: string; upToDate: boolean; items: UpdateItem[]; runsCode: string[] }
+export type UpdateChoice = "mine" | "theirs" | "both";
+export interface UpdatePreview { packId: string; name: string; fromVersion: string; toVersion: string; upToDate: boolean; items: UpdateItem[]; runsCode: string[]; seen: string }
 export interface UpdateResult { version: string; updated: string[]; kept: string[]; added: string[]; removedFromPack: string[]; skipped: string[]; failures: string[] }
 
 export const KIND_LABEL: Record<PackItemKind, string> = {
@@ -69,6 +78,15 @@ export const KIND_LABEL: Record<PackItemKind, string> = {
   automation: "Automation",
   board: "Board",
 };
+
+/** What a choice about an item you changed does, in words. */
+export function choiceHint(kind: PackItemKind, choice: UpdateChoice): string {
+  if (choice === "mine") return "Yours stays exactly as it is.";
+  if (choice === "both") return `Yours stays as it is. The new one is added beside it${kind === "automation" ? ", switched off," : ""} and is the one later updates change.`;
+  if (kind === "board") return "Yours is replaced. What is on it is kept in the board's History (not its paper or scale).";
+  if (kind === "automation") return "What you changed in its steps and settings is replaced, for good.";
+  return "What you changed is replaced, for good.";
+}
 
 /** The parsed file when `text` is a pack, else null. */
 export function packFromText(text: string): Pack | null {

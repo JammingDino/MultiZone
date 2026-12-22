@@ -1,8 +1,9 @@
 //! The shell sandbox (computer use, phase 1; docs/SANDBOX.md).
 //!
 //! On macOS an agent's `bash` and `execute_code` commands run under
-//! `sandbox-exec` with a Seatbelt profile: they read anything and use the
-//! network, but write only inside the project, the chat's granted folders, the
+//! `sandbox-exec` with a Seatbelt profile: they use the network and read anything
+//! but MultiZone's own key files and the places other programs keep theirs
+//! (`secret_places`), and write only inside the project, the chat's granted folders, the
 //! temp folder and the tool caches a build needs. Children inherit it, so a
 //! build's compiler stays inside too. Other systems have no sandbox yet: the
 //! command runs as before and its result says so, never that it was fenced.
@@ -12,6 +13,7 @@
 //! `unattended` (the default: on for scheduled runs, compete and their
 //! sub-agents, off in ordinary chats), `always` or `off`.
 
+use crate::secret_places;
 use serde_json::{json, Value};
 use sqlx::SqlitePool;
 use std::collections::HashMap;
@@ -46,6 +48,17 @@ pub struct Run {
     pub explicit: Option<bool>,
     /// Nobody is watching: a scheduled run, compete, or a sub-agent of one.
     pub unattended: bool,
+    /// Nobody is there to answer, though the sandbox settings don't count it as unattended: a sub-agent of an unattended run that
+    /// had the sandbox off. It is off for the sub-agent too, but a question would wait for no one.
+    pub alone: bool,
+}
+
+/// A chat's latest turn: was it sandboxed, was that by its own switch, was nobody at it.
+#[derive(Clone, Copy, Default)]
+struct Latest {
+    on: bool,
+    forced: bool,
+    alone: bool,
 }
 
 /// The run's switch, else the zone's mode, else the app's.
@@ -63,22 +76,30 @@ pub fn decide(zone_mode: Option<&str>, app_mode: Option<&str>, run: Run) -> bool
 /// Each chat's latest decision, so a sub-agent, a consult or a usage-limit
 /// continue follows the turn it belongs to. In memory: after a restart they
 /// fall back to the settings.
-fn last() -> &'static Mutex<HashMap<String, bool>> {
-    static LAST: OnceLock<Mutex<HashMap<String, bool>>> = OnceLock::new();
+fn last() -> &'static Mutex<HashMap<String, Latest>> {
+    static LAST: OnceLock<Mutex<HashMap<String, Latest>>> = OnceLock::new();
     LAST.get_or_init(Default::default)
 }
 
-pub fn record(chat_id: &str, on: bool) {
-    last().lock().unwrap_or_else(|e| e.into_inner()).insert(chat_id.to_string(), on);
+/// The turn `run` brought was sandboxed or not.
+pub fn record(chat_id: &str, on: bool, run: Run) {
+    let latest = Latest { on, forced: on && run.explicit == Some(true), alone: run.unattended || run.alone };
+    last().lock().unwrap_or_else(|e| e.into_inner()).insert(chat_id.to_string(), latest);
 }
 
 pub fn last_for(chat_id: &str) -> Option<bool> {
-    last().lock().unwrap_or_else(|e| e.into_inner()).get(chat_id).copied()
+    last().lock().unwrap_or_else(|e| e.into_inner()).get(chat_id).map(|l| l.on)
 }
 
-/// Whether a sub-agent's turn counts as unattended: a compete candidate or
-/// reviewer always does; any other follows the sandbox of the chat that started it.
-pub async fn inherited(db: &SqlitePool, chat_id: &str) -> bool {
+/// What a turn started by this chat's latest one brings: unattended if that was sandboxed, and sandboxed whatever the
+/// settings say if that was so by its own switch. Alone if that was.
+pub fn following(chat_id: &str) -> Run {
+    let l = last().lock().unwrap_or_else(|e| e.into_inner()).get(chat_id).copied().unwrap_or_default();
+    Run { explicit: l.forced.then_some(true), unattended: l.on, alone: l.alone }
+}
+
+/// What a sub-agent's turn takes from the chat that started it. A compete candidate or reviewer always counts as unattended.
+pub async fn inherited(db: &SqlitePool, chat_id: &str) -> Run {
     let row: Option<(Option<String>, Option<String>)> =
         sqlx::query_as("SELECT work_dir, parent_chat_id FROM chats WHERE id = ?1")
             .bind(chat_id)
@@ -86,11 +107,22 @@ pub async fn inherited(db: &SqlitePool, chat_id: &str) -> bool {
             .await
             .ok()
             .flatten();
-    match row {
-        Some((Some(_), _)) => true,
-        Some((None, Some(parent))) => last_for(&parent).unwrap_or(false),
-        _ => false,
-    }
+    let Some((work_dir, parent)) = row else { return Run::default() };
+    let from = parent.map(|p| following(&p)).unwrap_or_default();
+    Run { unattended: from.unattended || work_dir.is_some(), ..from }
+}
+
+/// The config for a command the app runs itself on code agents wrote (a goal's or compete's tests): the fence, folders and allowed
+/// places a turn of this chat would have.
+pub async fn own_run(db: &SqlitePool, chat_id: &str, run: Run) -> Value {
+    let zone: Option<Option<String>> =
+        sqlx::query_scalar("SELECT z.tool_config FROM chats c JOIN zones z ON z.id = c.zone_id WHERE c.id = ?1").bind(chat_id).fetch_optional(db).await.ok().flatten();
+    let mut cfg = zone.flatten().and_then(|t| serde_json::from_str(&t).ok()).filter(Value::is_object).unwrap_or_else(|| json!({}));
+    crate::commands::messages::inject_grants(&mut cfg, db, chat_id).await;
+    let app_mode = crate::commands::messages::app_settings_str(db, "shellSandbox").await;
+    cfg[ACTIVE_KEY] = json!(decide(cfg["shell_sandbox"].as_str(), app_mode.as_deref(), run));
+    cfg[secret_places::ALLOW_KEY] = crate::commands::messages::app_settings_value(db, secret_places::SETTING).await;
+    cfg
 }
 
 /// The folders a sandboxed command may write in. Canonical, because Seatbelt
@@ -131,16 +163,28 @@ const CACHES: &[&str] = &[
     ".gradle", ".m2", "go/pkg", "Library/Caches", "Library/pnpm",
 ];
 
-/// A git worktree keeps its index and objects in the main repository's
-/// `.git`, which `git commit` must write.
+/// A git worktree keeps its index and objects in the main repository's `.git`, and a submodule in its parent's, which `git commit`
+/// must write. The project's own `.git` file can be written by the command, so its word is not enough: the git folder must name this
+/// project too. The main repository is where the folder really is, never what a file says.
 fn git_dirs(project: &Path) -> Vec<PathBuf> {
-    let Ok(text) = std::fs::read_to_string(project.join(".git")) else { return vec![] };
-    let Some(dir) = text.trim().strip_prefix("gitdir:").map(|d| project.join(d.trim())) else { return vec![] };
-    let mut dirs = vec![dir.clone()];
-    if let Ok(common) = std::fs::read_to_string(dir.join("commondir")) {
-        dirs.push(dir.join(common.trim()));
+    let (project, own) = (real(project), project.join(".git"));
+    let Some(text) = std::fs::read_to_string(&own).ok().filter(|_| !own.is_symlink()) else { return vec![] };
+    let Some(dir) = text.trim().strip_prefix("gitdir:").map(|d| real(&project.join(d.trim()))) else { return vec![] };
+    let is_git = |d: &Path| d.join("HEAD").is_file();
+    if !is_git(&dir) {
+        return vec![];
     }
-    dirs
+    if let Ok(back) = std::fs::read_to_string(dir.join("gitdir")) {
+        let main = dir.parent().filter(|w| w.ends_with("worktrees")).and_then(Path::parent).filter(|m| is_git(m)).map(Path::to_path_buf);
+        return match main {
+            Some(main) if real(&dir.join(back.trim())) == project.join(".git") => vec![dir, main],
+            _ => vec![],
+        };
+    }
+    // A submodule has no `gitdir`: its config names the folder.
+    let config = std::fs::read_to_string(dir.join("config")).unwrap_or_default();
+    let back = config.lines().find_map(|l| l.trim().strip_prefix("worktree")?.trim_start().strip_prefix('='));
+    if back.is_some_and(|b| real(&dir.join(b.trim().trim_matches('"'))) == project) { vec![dir] } else { vec![] }
 }
 
 /// A Seatbelt string literal.
@@ -148,42 +192,96 @@ pub(crate) fn quote(s: &str) -> String {
     format!("\"{}\"", s.replace('\\', "\\\\").replace('"', "\\\""))
 }
 
-/// Allow everything but writing outside `roots`, and reading MultiZone's own files with keys in them.
-pub fn profile(roots: &[PathBuf]) -> String {
+/// Allow everything but writing outside `roots`, and reading the shut places and MultiZone's own files with keys in them.
+pub fn profile(roots: &[PathBuf], shut: &secret_places::Shut) -> String {
     let mut p = String::from("(version 1)\n(allow default)\n(deny file-write*)\n(allow file-write*\n");
     for r in roots {
         p.push_str(&format!("  (subpath {})\n", quote(&r.to_string_lossy())));
     }
     p.push_str(")\n");
+    p.push_str(&shut.seatbelt(roots));
     p.push_str(&crate::own_data::seatbelt());
     p
 }
 
 /// The profile for a command run from `project` in a turn with this config. Err is the refusal to answer instead (nothing ran).
 pub fn profile_for(project: Option<&str>, zone_config: &Value) -> Result<String, String> {
-    if let Some(why) = crate::own_data::refuse_sandbox() {
+    let own = secret_places::home();
+    let shut = secret_places::shut(&own, &secret_places::allowed(zone_config, &own));
+    if let Some(why) = crate::own_data::refuse_sandbox().or_else(|| shut.refuse(&own)) {
         return Err(json!({ "error": why, "error_kind": "denied" }).to_string());
     }
-    let granted: Vec<String> = zone_config
-        .pointer("/file_system/granted_roots")
-        .and_then(Value::as_array)
-        .map(|a| a.iter().filter_map(|v| v.as_str().map(String::from)).collect())
-        .unwrap_or_default();
+    let granted = crate::grants::handed(zone_config).into_iter().map(|p| p.to_string_lossy().into_owned());
     let allowed = allowed_folders(zone_config);
     let home = std::env::var_os("HOME").map(PathBuf::from).unwrap_or_else(|| PathBuf::from("/var/empty"));
-    let granted: Vec<String> = granted.into_iter().chain(allowed).collect();
-    Ok(profile(&writable_roots(project.map(Path::new), &granted, &home, &std::env::temp_dir())))
+    let granted: Vec<String> = granted.chain(allowed).collect();
+    let kept = in_place(project.into_iter().chain(granted.iter().map(String::as_str)).map(Path::new).filter(|p| p.is_dir()));
+    let rules = profile(&writable_roots(project.map(Path::new), &granted, &home, &std::env::temp_dir()), &shut);
+    Ok(rules + &crate::own_data::pin(kept.iter().map(PathBuf::as_path)))
 }
 
-/// The zone's allowed folders, minus any that fail [`check_folder`] (one saved
-/// before that check existed): they never take effect.
+/// What a command may not move or remove, for the run's folders to stay where their names say: the folders, and every link on the way to
+/// one. With a link of its own in a folder's place, the next command and the file tools would follow that anywhere.
+fn in_place<'a>(folders: impl Iterator<Item = &'a Path>) -> Vec<PathBuf> {
+    let mut out: Vec<PathBuf> = Vec::new();
+    for f in folders {
+        let mut names = vec![f.to_path_buf()];
+        while let Some(name) = names.pop() {
+            for link in name.ancestors().filter(|a| a.is_symlink()) {
+                let (Some(up), Some(n)) = (link.parent(), link.file_name()) else { continue };
+                let at = crate::own_data::real(up).join(n);
+                if !out.contains(&at) {
+                    names.extend(std::fs::read_link(link).map(|to| up.join(to)));
+                    out.push(at);
+                }
+            }
+        }
+        out.push(crate::own_data::real(f));
+    }
+    out
+}
+
+/// The zone's allowed folders, minus any that fail [`check_folder`] (one saved before that check existed) and any no longer at the
+/// real path it was stored by ([`store_folder`]): a command that may write beside it could have put a link there. They never take effect.
 pub fn allowed_folders(zone_config: &Value) -> Vec<String> {
     let home = std::env::var_os("HOME").map(PathBuf::from).unwrap_or_default();
-    zone_config
-        .get(ALLOW_KEY)
-        .and_then(Value::as_array)
-        .map(|a| a.iter().filter_map(|v| v.as_str()).filter(|f| check_folder(f, &home).is_ok()).map(String::from).collect())
-        .unwrap_or_default()
+    let mut all = listed(zone_config);
+    all.retain(|f| check_folder(f, &home).is_ok() && real(Path::new(f)) == Path::new(f));
+    all
+}
+
+fn listed(zone_config: &Value) -> Vec<String> {
+    zone_config.get(ALLOW_KEY).and_then(Value::as_array).into_iter().flatten().filter_map(|v| v.as_str().map(String::from)).collect()
+}
+
+fn real(p: &Path) -> PathBuf {
+    crate::grants::strip_verbatim(&crate::own_data::real(p))
+}
+
+/// A folder to allow, checked, as it is stored: by its real path, which must pass the check too (a link to the home folder doesn't).
+fn store_folder(path: &str, home: &Path) -> Result<String, String> {
+    Ok(check_folder(&real(&check_folder(path, home)?).to_string_lossy(), home)?.to_string_lossy().into_owned())
+}
+
+/// Folders allowed before they were stored by their real path keep working: each is rewritten to it, once in a database's life, so a
+/// link put there later is never taken for the folder. `PRAGMA user_version` 1 says it is done.
+pub async fn store_real_folders(db: &SqlitePool) -> crate::error::AppResult<()> {
+    let mut tx = db.begin().await?;
+    if sqlx::query_scalar::<_, i64>("PRAGMA user_version").fetch_one(&mut *tx).await? >= 1 {
+        return Ok(());
+    }
+    let home = secret_places::home();
+    let rows: Vec<(String, String)> = sqlx::query_as("SELECT id, tool_config FROM zones WHERE tool_config LIKE '%shell_sandbox_allow%'").fetch_all(&mut *tx).await?;
+    for (id, text) in rows {
+        let Ok(mut cfg) = serde_json::from_str::<Value>(&text) else { continue };
+        let folders: Vec<String> = listed(&cfg).into_iter().map(|f| store_folder(&f, &home).unwrap_or(f)).collect();
+        if !folders.is_empty() && folders != listed(&cfg) {
+            cfg[ALLOW_KEY] = json!(folders);
+            sqlx::query("UPDATE zones SET tool_config = ?2 WHERE id = ?1").bind(id).bind(cfg.to_string()).execute(&mut *tx).await?;
+        }
+    }
+    sqlx::query("PRAGMA user_version = 1").execute(&mut *tx).await?;
+    Ok(tx.commit().await?)
 }
 
 /// The one check for a folder a zone may allow: absolute, and not the root, the
@@ -209,18 +307,12 @@ pub fn check_folder(path: &str, home: &Path) -> Result<PathBuf, String> {
 pub fn clean_config(tool_config: &str, stored: &str, home: &Path) -> Result<String, String> {
     let Ok(mut cfg) = serde_json::from_str::<Value>(tool_config) else { return Ok(tool_config.into()) };
     let Some(obj) = cfg.as_object_mut().filter(|o| o.contains_key(ALLOW_KEY)) else { return Ok(tool_config.into()) };
-    let old: Vec<String> = serde_json::from_str::<Value>(stored)
-        .ok()
-        .and_then(|v| v.get(ALLOW_KEY).and_then(Value::as_array).map(|a| a.iter().filter_map(|x| x.as_str().map(String::from)).collect()))
-        .unwrap_or_default();
-    let raw: Vec<String> = obj[ALLOW_KEY].as_array().map(|a| a.iter().filter_map(|v| v.as_str().map(String::from)).collect()).unwrap_or_default();
-    let mut keep = Vec::new();
-    for f in raw {
-        match check_folder(&f, home) {
-            Ok(_) => keep.push(f),
-            Err(e) if !old.contains(&f) => return Err(e),
-            Err(_) => {}
-        }
+    let old = listed(&serde_json::from_str(stored).unwrap_or_default());
+    let mut keep: Vec<String> = Vec::new();
+    for f in listed(&Value::Object(obj.clone())) {
+        // One the zone has stays as it was stored: read again, a link put there since would become the folder.
+        let f = if old.contains(&f) { check_folder(&f, home).ok().map(|_| f) } else { Some(store_folder(&f, home)?) };
+        keep.extend(f.filter(|f| !keep.contains(f)));
     }
     if keep.is_empty() {
         obj.remove(ALLOW_KEY);
@@ -234,13 +326,15 @@ pub fn clean_config(tool_config: &str, stored: &str, home: &Path) -> Result<Stri
 /// return the new JSON. Refuses a relative path and a folder so wide that the
 /// fence would mean nothing (the root, the home folder).
 pub fn edit_allowed(tool_config: &str, path: &str, remove: bool, home: &Path) -> Result<String, String> {
-    let clean = if remove { Path::new(path.trim()).components().collect() } else { check_folder(path, home)? };
     let mut cfg: Value = serde_json::from_str(tool_config).unwrap_or_else(|_| json!({}));
     let obj = cfg.as_object_mut().ok_or("the zone's toolConfig is not an object")?;
-    let mut list = allowed_folders(&Value::Object(obj.clone()));
-    let s = clean.to_string_lossy().to_string();
-    list.retain(|x| *x != s);
-    if !remove {
+    let mut list = listed(&Value::Object(obj.clone()));
+    if remove {
+        let said: PathBuf = Path::new(path.trim()).components().collect();
+        list.retain(|x| Path::new(x) != said && Path::new(x) != real(&said));
+    } else {
+        let s = store_folder(path, home)?;
+        list.retain(|x| *x != s);
         list.push(s);
     }
     if list.is_empty() {
@@ -272,26 +366,55 @@ pub fn folder_to_allow(path: &str, home: &Path) -> Option<String> {
 /// How `wsl.exe` is called for a sandboxed run: as root in a private mount
 /// namespace where every Windows drive is an empty tmpfs except the project
 /// (bound back at the same path) and the interop socket is hidden, then back to
-/// the user with no new privileges. `inner` is what runs after, e.g. `["bash"]`.
+/// the user with no new privileges. It sees only its own processes: through another's `/proc/<pid>/root` it
+/// would see the disk as it is. `inner` is what runs after, e.g. `["bash"]`.
 /// Not run anywhere but a Windows machine with WSL2 (see docs/SANDBOX.md).
-pub fn wsl_args(project: Option<&str>, uid: u32, gid: u32, inner: &[&str]) -> Vec<String> {
-    const SCRIPT: &str = r#"set -e
-U=$1; G=$2; P=$3; shift 3
+///
+/// Places with saved keys in the Linux home (`secret_places`) are covered too: a
+/// file by an unreadable one, a folder by a read-only one holding only what is
+/// no secret or was allowed.
+pub fn wsl_args(project: Option<&str>, uid: u32, gid: u32, (shut, allow): &(String, String), inner: &[&str]) -> Vec<String> {
+    let mut a: Vec<String> = ["-u", "root", "-e", "unshare", "--mount", "--propagation", "private", "--pid", "--fork", "--mount-proc", "--", "bash", "-c", WSL_SCRIPT, "mz"]
+        .into_iter()
+        .map(String::from)
+        .collect();
+    a.extend([uid.to_string(), gid.to_string(), project.and_then(wsl_path).unwrap_or_default(), shut.clone(), allow.clone()]);
+    a.extend(inner.iter().map(|s| s.to_string()));
+    a
+}
+
+const WSL_SCRIPT: &str = r#"set -e
+U=$1; G=$2; P=$3; S=$4; A=$5; shift 5
+H=$(getent passwd "$U" | cut -d: -f6)
+E=/run/mz-shut
+mkdir -p "$E"; mount -t tmpfs -o size=8m,mode=755 tmpfs "$E"
+: > "$E/file"; chmod 000 "$E/file"
+hide() { case "$1" in /dev/*) ;; *) if [ -f "$1" ]; then mount --bind "$E/file" "$1"; fi ;; esac; }
+open() { while IFS= read -r a; do if [ -n "$a" ] && [ "$1" = "$a" ]; then return 0; fi; done <<< "$A"; return 1; }
+n=0
+while IFS= read -r p; do
+  q=$(readlink -f "$H/$p") || continue
+  case "$H/" in "$q"/*) continue ;; esac
+  if [ ! -d "$q" ]; then hide "$q"; continue; fi
+  n=$((n+1)); d="$E/$n"; mkdir "$d"
+  while IFS= read -r f; do
+    b=${f##*/}; keep=
+    case "$p/$b" in
+      .ssh/config|.ssh/config.d|.ssh/conf.d|.ssh/known_hosts*|.ssh/allowed_signers|.ssh/authorized_keys|.ssh/*.pub) keep=1 ;;
+      .gnupg/*.conf|.gnupg/pubring.kbx|.gnupg/pubring.gpg|.gnupg/trustdb.gpg|.gnupg/public-keys.d) keep=1 ;;
+    esac
+    if open "$p/$b"; then keep=1; fi
+    if [ -n "$keep" ]; then cp -rpL "$f" "$d/$b"; elif [ -L "$f" ]; then hide "$(readlink -f "$f")"; fi
+  done < <(find "$q" -mindepth 1 -maxdepth 1)
+  chown "$U:$G" "$d"; chmod 700 "$d"
+  mount --bind "$d" "$q"; mount -o remount,bind,ro "$q"
+done <<< "$S"
 if [ -n "$P" ]; then mkdir -p /run/mz-proj; mount --bind "$P" /run/mz-proj; fi
 for d in /mnt/?; do [ -d "$d" ] && mount -t tmpfs -o size=1m tmpfs "$d"; done
 [ -d /run/WSL ] && mount -t tmpfs -o size=1m tmpfs /run/WSL
 if [ -n "$P" ]; then mkdir -p "$P"; mount --bind /run/mz-proj "$P"; fi
 for d in /mnt/?; do [ -d "$d" ] && mount -o remount,ro "$d"; done
-H=$(getent passwd "$U" | cut -d: -f6)
 exec setpriv --reuid="$U" --regid="$G" --init-groups --no-new-privs env HOME="$H" "$@""#;
-    let mut a: Vec<String> = ["-u", "root", "-e", "unshare", "--mount", "--propagation", "private", "--", "bash", "-c", SCRIPT, "mz"]
-        .into_iter()
-        .map(String::from)
-        .collect();
-    a.extend([uid.to_string(), gid.to_string(), project.and_then(wsl_path).unwrap_or_default()]);
-    a.extend(inner.iter().map(|s| s.to_string()));
-    a
-}
 
 /// `C:\Users\me\app` as WSL sees it: `/mnt/c/Users/me/app`. None for anything else.
 pub fn wsl_path(win: &str) -> Option<String> {
@@ -316,6 +439,29 @@ pub fn wrap(prog: &str, args: &[String], profile: &str) -> (String, Vec<String>)
     ("/usr/bin/sandbox-exec".to_string(), a)
 }
 
+/// Are these tests themselves in a sandbox (a goal's gate on this very repository)? macOS starts none inside another, so a test that needs
+/// one says so and is left out there.
+#[cfg(test)]
+pub(crate) fn nested() -> bool {
+    static NESTED: OnceLock<bool> = OnceLock::new();
+    let is = *NESTED.get_or_init(|| {
+        AVAILABLE && std::process::Command::new("/usr/bin/sandbox-exec").args(["-p", "(version 1)(allow default)", "/usr/bin/true"]).output().is_ok_and(|o| !o.status.success())
+    });
+    if is {
+        eprintln!("left out: this test starts a sandbox, and these tests are in one already");
+    }
+    is
+}
+
+/// What to do about a place a sandboxed command may not read.
+pub(crate) fn read_blocked(what: &str, allow: &str) -> String {
+    format!(
+        "{what} Do not try to get round it. If the work needs it, ask the user to allow that one place: Settings, Runs, Shell sandbox, \"Places with keys that \
+         agents may open\", add {allow}. Only they can. It counts from their next message, and for terminals opened after it. (If it is on that list already, a command tried to \
+         write there: that is Zones, Behaviour, \"Folders sandboxed commands may write in\".)"
+    )
+}
+
 /// Tell the model, and the tool card, how the command ran.
 pub fn annotate(v: &mut Value, wanted: bool, project: Option<&str>) {
     if !wanted {
@@ -324,19 +470,39 @@ pub fn annotate(v: &mut Value, wanted: bool, project: Option<&str>) {
     if !AVAILABLE {
         v["sandbox"] = json!("unavailable");
         v["sandbox_note"] = json!(
-            "The shell sandbox is not available on this OS yet: this command ran with the user's normal rights, unsandboxed."
+            "The shell sandbox is not available on this OS yet: this command ran with the user's normal rights, unsandboxed: it could write anywhere and read any file the user can, saved keys and passwords included."
         );
         return;
     }
     v["sandbox"] = json!("on");
     v["sandbox_tools"] = json!(wrapped_tools());
     // Whatever the exit code: a script's last line can succeed after a refused write.
-    let refused = ["stderr", "stdout", "output"]
-        .iter()
-        .filter_map(|k| v.get(*k).and_then(Value::as_str))
-        .any(|t| t.to_lowercase().contains("operation not permitted"));
+    let text = ["stderr", "stdout", "output"].iter().filter_map(|k| v.get(*k).and_then(Value::as_str)).collect::<Vec<_>>().join("\n");
+    let own = secret_places::home();
+    let refused = text.to_lowercase().contains("operation not permitted");
+    // macOS allows no sandbox inside another, whatever the inner one's rules are.
+    if text.contains("sandbox_apply: Operation not permitted") {
+        v["sandbox_blocked"] = json!(
+            "Blocked by the shell sandbox: the command tried to start a sandbox of its own (sandbox-exec), and macOS allows none inside another. Changing the code will not \
+             fix that, and no folder to allow will. If the command needs it, tell the user: only they can run it with the shell sandbox off (the goal's or run's own Sandboxed \
+             switch, or Zones, Behaviour)."
+        );
+        return;
+    }
+    let names = refused.then(|| secret_places::names(&own));
+    if let Some(r) = names.and_then(|n| text.lines().find_map(|l| secret_places::refused_read(l, &n, &own))) {
+        v["sandbox_blocked"] = json!(read_blocked(&format!("Blocked by the shell sandbox: {} was not opened, because sandboxed commands are kept out of places with saved keys and passwords.", r.path), &r.allow));
+        v["sandbox_blocked_path"] = json!(r.path);
+        v["sandbox_allow_place"] = json!(r.allow);
+        return;
+    }
+    if !refused {
+        if let Some((place, why)) = secret_places::sign_in_hint(&text) {
+            v["sandbox_blocked"] = json!(read_blocked(&format!("This may be the shell sandbox: sandboxed commands can't read {place}, unless the user has allowed it, and {why}."), place));
+            v["sandbox_allow_place"] = json!(place);
+        }
+    }
     if refused {
-        let text = ["stderr", "stdout", "output"].iter().filter_map(|k| v.get(*k).and_then(Value::as_str)).collect::<Vec<_>>().join("\n");
         let home = std::env::var_os("HOME").map(PathBuf::from).unwrap_or_default();
         let path = blocked_path(&text);
         let folder = path.as_deref().and_then(|p| folder_to_allow(p, &home));
@@ -344,14 +510,14 @@ pub fn annotate(v: &mut Value, wanted: bool, project: Option<&str>) {
         let what = path.as_deref().map(|p| format!(" to {p}")).unwrap_or_default();
         let how = match &folder {
             Some(f) => format!(
-                "If the write is needed, ask the user to allow the folder {f} for this zone: POST /api/zones/<zone id>/sandbox-allow with {{\"path\": \"{f}\"}}, or add it to this chat (drop it on the chat, or Add folder)."
+                "If the write is needed, ask the user to allow the folder {f}: Zones, Behaviour, \"Folders sandboxed commands may write in\", or add it to this chat (drop it on the chat, or Add folder). Only they can."
             ),
-            None => "If the write is needed, ask the user to allow the specific folder for this zone (POST /api/zones/<zone id>/sandbox-allow with {\"path\": ...}) or add it to this chat.".to_string(),
+            None => "If the write is needed, ask the user to allow the specific folder (Zones, Behaviour, \"Folders sandboxed commands may write in\") or to add it to this chat. Only they can.".to_string(),
         };
         v["sandbox_blocked"] = json!(format!(
             "Blocked by the shell sandbox: a write{what} was refused (\"Operation not permitted\"). A sandboxed command may write only \
              inside the project folder{place}, folders added to this chat or allowed for this zone, the temp folder and tool caches \
-             (~/.cargo, ~/.npm, ~/.cache, ~/Library/Caches and similar); it can read anywhere and use the network. Do not try to get \
+             (~/.cargo, ~/.npm, ~/.cache, ~/Library/Caches and similar); it can use the network and read anything but places with saved keys and passwords (~/.ssh, ~/.aws, keychains, browser profiles). Do not try to get \
              round it. {how} Or the user can turn the shell sandbox off for this zone (Zones, Behaviour) or in Settings, Runs."
         ));
         if let Some(p) = path {
@@ -393,15 +559,15 @@ mod tests {
         assert!(decide(Some("always"), Some("off"), watched));
         assert!(!decide(Some("off"), Some("always"), unattended));
         assert!(decide(None, Some("always"), watched));
-        assert!(!decide(Some("always"), None, Run { explicit: Some(false), unattended: true }));
-        assert!(decide(Some("off"), None, Run { explicit: Some(true), unattended: false }));
+        assert!(!decide(Some("always"), None, Run { explicit: Some(false), ..unattended }));
+        assert!(decide(Some("off"), None, Run { explicit: Some(true), ..Default::default() }));
     }
 
     #[test]
     fn the_profile_allows_the_project_and_caches_but_not_home() {
         let home = Path::new("/Users/someone");
         let roots = writable_roots(Some(Path::new("/Users/someone/code/app")), &[], home, Path::new("/var/folders/ab/xyz/T"));
-        let p = profile(&roots);
+        let p = profile(&roots, &Default::default());
         assert!(p.contains("(deny file-write*)"), "{p}");
         assert!(p.contains("(subpath \"/Users/someone/code/app\")"), "{p}");
         assert!(p.contains("(subpath \"/Users/someone/.cargo\")"), "{p}");
@@ -413,7 +579,7 @@ mod tests {
     #[test]
     fn paths_are_escaped() {
         let roots = vec![PathBuf::from("/tmp/a \"b\" \\c")];
-        let p = profile(&roots);
+        let p = profile(&roots, &Default::default());
         assert!(p.contains(r#"(subpath "/tmp/a \"b\" \\c")"#), "{p}");
     }
 
@@ -423,19 +589,54 @@ mod tests {
         assert!(profile_for(Some("/Users/someone/code"), &cfg).unwrap().contains("/Users/someone/elsewhere"));
     }
 
+    fn git(at: &Path, args: &[&str]) {
+        let out = std::process::Command::new("git").arg("-C").arg(at).args(["-c", "user.name=t", "-c", "user.email=t@t", "-c", "protocol.file.allow=always"]).args(args).output().unwrap();
+        assert!(out.status.success(), "{args:?}: {}", String::from_utf8_lossy(&out.stderr));
+    }
+
+    /// Real ones, as git makes them. What the project's own files say is never enough: a command can write those.
     #[test]
-    fn a_worktree_can_commit_to_its_main_repository() {
-        let base = std::env::temp_dir().join(format!("mz-sbx-wt-{}", std::process::id()));
-        let wt = base.join("wt");
-        let gitdir = base.join("main/.git/worktrees/wt");
-        std::fs::create_dir_all(&wt).unwrap();
-        std::fs::create_dir_all(&gitdir).unwrap();
-        std::fs::write(wt.join(".git"), format!("gitdir: {}\n", gitdir.display())).unwrap();
-        std::fs::write(gitdir.join("commondir"), "../..\n").unwrap();
-        let roots = writable_roots(Some(&wt), &[], Path::new("/nowhere"), Path::new("/nowhere/T"));
-        let common = std::fs::canonicalize(base.join("main/.git")).unwrap();
-        assert!(roots.contains(&common), "{roots:?}");
-        let _ = std::fs::remove_dir_all(base);
+    fn a_worktree_and_a_submodule_can_commit_and_a_rewritten_git_file_opens_nothing() {
+        let tmp = tempfile::tempdir().unwrap();
+        let base = real(tmp.path());
+        let (main, wt, sub) = (base.join("main"), base.join("wt"), base.join("main/sub"));
+        for repo in ["main", "lib"] {
+            std::fs::create_dir(base.join(repo)).unwrap();
+            git(&base.join(repo), &["init", "-q"]);
+            git(&base.join(repo), &["commit", "-q", "--allow-empty", "-m", "x"]);
+        }
+        git(&main, &["worktree", "add", "-q", "../wt"]);
+        git(&main, &["worktree", "add", "-q", "../other"]);
+        git(&main, &["submodule", "add", "-q", "../lib", "sub"]);
+        let admin = main.join(".git/worktrees/wt");
+        let worktree = vec![admin.clone(), main.join(".git")];
+        assert_eq!(git_dirs(&wt), worktree);
+        assert_eq!(git_dirs(&sub), vec![main.join(".git/modules/sub")]);
+        assert!(git_dirs(&main).is_empty(), "its .git is inside it");
+
+        // The common folder is where the worktree's folder is, whatever `commondir` says.
+        std::fs::write(admin.join("commondir"), base.display().to_string()).unwrap();
+        assert_eq!(git_dirs(&wt), worktree);
+
+        // A folder that isn't git's, one with nothing that names this project, and another project's.
+        let home = base.join("home");
+        std::fs::create_dir_all(home.join("worktrees/x")).unwrap();
+        for d in [&home, &home.join("worktrees/x"), &main.join(".git"), &main.join(".git/worktrees/other"), &main.join(".git/modules/sub")] {
+            std::fs::write(wt.join(".git"), format!("gitdir: {}\n", d.display())).unwrap();
+            assert!(git_dirs(&wt).is_empty(), "{}", d.display());
+        }
+        // One that names this project, in a folder that is no repository.
+        let x = home.join("worktrees/x");
+        std::fs::write(x.join("HEAD"), "ref: refs/heads/x").unwrap();
+        std::fs::write(x.join("gitdir"), wt.join(".git").display().to_string()).unwrap();
+        std::fs::write(wt.join(".git"), format!("gitdir: {}\n", x.display())).unwrap();
+        assert!(git_dirs(&wt).is_empty());
+        #[cfg(unix)]
+        {
+            std::fs::remove_file(wt.join(".git")).unwrap();
+            std::os::unix::fs::symlink(base.join("other/.git"), wt.join(".git")).unwrap();
+            assert!(git_dirs(&wt).is_empty(), "a link to another worktree's");
+        }
     }
 
     #[test]
@@ -470,7 +671,7 @@ mod tests {
             assert_eq!(v["sandbox_blocked_path"], format!("{}/f.txt", dir.display()));
             assert_eq!(v["sandbox_allow_folder"], std::fs::canonicalize(&dir).unwrap().to_string_lossy().to_string());
             let why = v["sandbox_blocked"].as_str().unwrap();
-            assert!(why.contains("sandbox-allow") && why.contains("turn the shell sandbox off"), "{why}");
+            assert!(why.contains("Folders sandboxed commands may write in") && !why.contains("/api/") && why.contains("turn the shell sandbox off"), "{why}");
             assert!(v["sandbox_tools"].as_array().unwrap().iter().any(|t| t == "terminal_start"));
         }
         let _ = std::fs::remove_dir_all(dir);
@@ -498,19 +699,185 @@ mod tests {
         assert!(edit_allowed("{}", "/Users", false, home).is_err(), "a parent of home is wider still");
     }
 
+    /// An allowed folder is kept by its real path: a link put in its place opens nothing, and one stored before keeps working.
+    #[cfg(unix)]
+    #[tokio::test]
+    async fn an_allowed_folder_swapped_for_a_link_is_not_followed() {
+        use std::os::unix::fs::symlink;
+        let t = tempfile::tempdir().unwrap();
+        let (top, home) = (t.path().canonicalize().unwrap(), Path::new("/Users/x"));
+        for d in ["real", "other", "out"] {
+            std::fs::create_dir(top.join(d)).unwrap();
+        }
+        symlink(top.join("real"), top.join("named")).unwrap();
+        symlink("/", top.join("disk")).unwrap();
+        let p = |d: &str| top.join(d).to_string_lossy().into_owned();
+        let folders = |cfg: &str| allowed_folders(&serde_json::from_str(cfg).unwrap());
+        // By the route and by a zone's config, by the name of a link: stored where it leads, taken back by either name.
+        let cfg = edit_allowed("{}", &p("named"), false, home).unwrap();
+        assert_eq!(folders(&cfg), [p("real")]);
+        assert_eq!(edit_allowed(&cfg, &p("named"), true, home).unwrap(), "{}");
+        let list = |f: &[String]| json!({ ALLOW_KEY: f }).to_string();
+        assert_eq!(folders(&clean_config(&list(&[p("named"), p("real")]), "{}", home).unwrap()), [p("real")]);
+        assert!(edit_allowed("{}", &p("disk"), false, home).is_err() && clean_config(&list(&[p("disk")]), "{}", home).is_err(), "a link to the disk");
+        // Swapped: no effect, not when the zone is saved again either, and still there to take back.
+        let cfg = edit_allowed("{}", &p("out"), false, home).unwrap();
+        std::fs::remove_dir(top.join("out")).unwrap();
+        symlink(top.join("other"), top.join("out")).unwrap();
+        assert!(folders(&cfg).is_empty() && folders(&clean_config(&cfg, &cfg, home).unwrap()).is_empty());
+        assert!(folders(&edit_allowed(&cfg, &p("real"), false, home).unwrap()) == [p("real")] && edit_allowed(&cfg, &p("out"), true, home).unwrap() == "{}");
+        // Stored by a link's name before this: works as it did, and only once is a name followed.
+        let db = sqlx::sqlite::SqlitePoolOptions::new().max_connections(1).connect("sqlite::memory:").await.unwrap();
+        crate::db::MIGRATOR.run(&db).await.unwrap();
+        let zone = |id: &'static str, cfg: String| sqlx::query("INSERT INTO zones (id, name, model, tool_config, created_at, updated_at) VALUES (?1, 'Z', 'm', ?2, 0, 0)").bind(id).bind(cfg).execute(&db);
+        zone("old", list(&[p("named"), "/Volumes/gone".into()])).await.unwrap();
+        store_real_folders(&db).await.unwrap();
+        zone("new", list(&[p("named")])).await.unwrap();
+        store_real_folders(&db).await.unwrap();
+        for (id, want) in [("old", vec![p("real"), "/Volumes/gone".into()]), ("new", vec![])] {
+            let cfg: String = sqlx::query_scalar("SELECT tool_config FROM zones WHERE id = ?1").bind(id).fetch_one(&db).await.unwrap();
+            assert_eq!(folders(&cfg), want, "{id}");
+        }
+    }
+
+    /// Moved away, a link could be put in a folder's place, and the next command and the file tools would go where that leads.
+    #[cfg(target_os = "macos")]
+    #[test]
+    fn a_command_cannot_move_or_remove_the_folders_its_run_was_given() {
+        if nested() {
+            return;
+        }
+        use std::os::unix::fs::symlink;
+        let t = tempfile::tempdir().unwrap();
+        let top = t.path().canonicalize().unwrap();
+        for d in ["proj/src", "handed", "allowed", "deep/real", "names"] {
+            std::fs::create_dir_all(top.join(d)).unwrap();
+        }
+        symlink(top.join("deep/real"), top.join("names/mid")).unwrap();
+        symlink("names/mid", top.join("linked")).unwrap();
+        std::fs::write(top.join("handed.txt"), "x").unwrap();
+        let p = |d: &str| top.join(d).to_string_lossy().into_owned();
+        // Everything beside them is writable: it is the temp folder.
+        let run = |project: &str, script: &str| {
+            let cfg = json!({ "file_system": { "granted_roots": [p("handed"), p("handed.txt")] }, ALLOW_KEY: [p("allowed")] });
+            let (prog, args) = wrap("/bin/sh", &["-c".into(), script.into()], &profile_for(Some(&p(project)), &cfg).unwrap());
+            std::process::Command::new(prog).args(args).current_dir(&top).output().unwrap().status.success()
+        };
+        for (project, script) in [
+            ("proj", "mv proj away"), ("proj", "mv handed away"), ("proj", "mv allowed away"), ("proj", "rmdir allowed"), ("proj", "rmdir handed"), ("proj", "cd proj && mv ../proj ../away"),
+            ("linked", "mv linked away"), ("linked", "rm linked"), ("linked", "ln -sfn /usr linked"), ("linked", "rm names/mid"), ("linked", "mv names away"), ("linked", "mv deep/real away"), ("linked", "mv deep away"),
+        ] {
+            assert!(!run(project, script), "{script}");
+            assert!(top.join("proj/src").is_dir() && top.join("linked").canonicalize().unwrap() == top.join("deep/real") && !top.join("away").exists(), "{script}");
+        }
+        let work = "cd proj && echo x > a && mv a b && mkdir d && mv b d/ && mv src src2 && mv src2 src && rm -r d && echo y > ../handed/n && rm ../handed/n && mv ../handed.txt ../h && mv ../h ../handed.txt && mkdir ../beside && rmdir ../beside";
+        assert!(run("proj", work), "work inside them, and beside them, goes on");
+        assert!(run("linked", "cd linked && echo x > a && mv a b && rm b"));
+    }
+
+    /// A sub-agent of a run sandboxed by its own switch is sandboxed with the zone and the app both set to off.
+    #[tokio::test]
+    async fn a_sub_agent_keeps_the_fence_of_the_run_that_started_it() {
+        let db = SqlitePool::connect("sqlite::memory:").await.unwrap();
+        crate::db::MIGRATOR.run(&db).await.unwrap();
+        for (id, up) in [("fence-lead", None), ("fence-sub", Some("fence-lead")), ("fence-sub2", Some("fence-sub"))] {
+            sqlx::query("INSERT INTO chats (id, title, parent_chat_id, created_at, updated_at) VALUES (?1, 't', ?2, 0, 0)").bind(id).bind(up).execute(&db).await.unwrap();
+        }
+        let off = |run: Run| decide(Some("off"), Some("off"), run);
+        assert!(!off(inherited(&db, "fence-sub").await), "before any run");
+        let forced = Run { explicit: Some(true), ..Default::default() };
+        record("fence-lead", true, forced);
+        let sub = inherited(&db, "fence-sub").await;
+        assert!(off(sub) && off(following("fence-lead")));
+        record("fence-sub", off(sub), sub);
+        assert!(off(inherited(&db, "fence-sub2").await), "and its own");
+        // By the settings, not a switch: unattended, as before.
+        record("fence-lead", true, Run::default());
+        let sub = inherited(&db, "fence-sub").await;
+        assert!(sub.unattended && sub.explicit.is_none());
+        record("fence-lead", false, forced);
+        assert!(!off(inherited(&db, "fence-sub").await), "the last run counts");
+        // Nobody at the run, and its sandbox off: nobody is at its sub-agents either, however deep, and theirs is off as well.
+        record("fence-lead", false, Run { unattended: true, ..Default::default() });
+        let sub = inherited(&db, "fence-sub").await;
+        assert!(sub.alone && !decide(None, None, sub), "{sub:?}");
+        record("fence-sub", false, sub);
+        assert!(inherited(&db, "fence-sub2").await.alone);
+        record("fence-lead", false, Run::default());
+        assert!(!inherited(&db, "fence-sub").await.alone, "someone is there again");
+    }
+
+    /// A goal's or compete's tests are fenced as a turn of its chat would be.
+    #[tokio::test]
+    async fn the_apps_own_runs_take_the_chats_zone_and_the_users_list() {
+        let db = SqlitePool::connect("sqlite::memory:").await.unwrap();
+        crate::db::MIGRATOR.run(&db).await.unwrap();
+        sqlx::query("INSERT INTO zones (id, name, model, tool_config, created_at, updated_at) VALUES ('z', 'Z', 'm', '{\"shell_sandbox\":\"off\",\"shell_sandbox_allow\":[\"/Volumes/out\"],\"sandbox_read_allow\":[\"~/.ssh\"]}', 0, 0)").execute(&db).await.unwrap();
+        sqlx::query("INSERT INTO chats (id, title, zone_id, created_at, updated_at) VALUES ('c', 't', 'z', 0, 0), ('plain', 't', NULL, 0, 0)").execute(&db).await.unwrap();
+        let nobody = Run { unattended: true, ..Default::default() };
+        let own = own_run(&db, "c", nobody).await;
+        assert!(!active(&own) && own[secret_places::ALLOW_KEY].is_null() && allowed_folders(&own) == ["/Volumes/out"], "the zone's own choice: {own}");
+        assert!(active(&own_run(&db, "c", Run { explicit: Some(true), ..nobody }).await));
+        assert!(active(&own_run(&db, "plain", nobody).await) && active(&own_run(&db, "gone", nobody).await));
+        assert!(!active(&own_run(&db, "plain", Run { explicit: Some(false), ..nobody }).await), "a goal with it turned off");
+    }
+
     #[test]
     fn wsl_sees_only_the_project_on_the_windows_drives() {
         assert_eq!(wsl_path(r"C:\Users\me\app").as_deref(), Some("/mnt/c/Users/me/app"));
         assert_eq!(wsl_path(r"D:\").as_deref(), Some("/mnt/d"));
         assert_eq!(wsl_path("/home/me"), None);
-        let a = wsl_args(Some(r"C:\Users\me\app"), 1000, 1001, &["bash", "-c", "ls"]);
+        let shut = (".ssh\n.aws".to_string(), String::new());
+        let a = wsl_args(Some(r"C:\Users\me\app"), 1000, 1001, &shut, &["bash", "-c", "ls"]);
         assert_eq!(&a[..4], ["-u", "root", "-e", "unshare"]);
         let n = a.len();
-        assert_eq!(&a[n - 6..], ["1000", "1001", "/mnt/c/Users/me/app", "bash", "-c", "ls"]);
-        let script = &a[10];
+        assert_eq!(&a[n - 8..], ["1000", "1001", "/mnt/c/Users/me/app", ".ssh\n.aws", "", "bash", "-c", "ls"]);
+        assert!(a[4..10].contains(&"--pid".into()) && a[4..10].contains(&"--mount-proc".into()));
+        let script = &a[13];
         assert!(script.contains("mount -t tmpfs") && script.contains("remount,ro") && script.contains("--no-new-privs"), "{script}");
         assert!(script.contains("/run/WSL"), "interop hidden: {script}");
-        let none = wsl_args(None, 1, 2, &["bash"]);
-        assert_eq!(none[none.len() - 2], "", "no project: no drive is mounted back");
+        let none = wsl_args(None, 1, 2, &shut, &["bash"]);
+        assert_eq!(none[none.len() - 4], "", "no project: no drive is mounted back");
+    }
+
+    /// The part of the WSL script that covers the places, run with `mount` and friends replaced by ones that act on a made-up home.
+    /// It shows what is covered and what is kept, not that Linux does as it is told: that needs a Windows machine.
+    #[cfg(unix)]
+    #[test]
+    fn the_wsl_fence_covers_the_places_and_keeps_what_is_no_secret() {
+        let t = tempfile::tempdir().unwrap();
+        let root = t.path().canonicalize().unwrap();
+        let home = root.join("me");
+        for f in [".ssh/id_a", ".ssh/id_b", ".ssh/config", ".ssh/id_a.pub", ".ssh/known_hosts", ".aws/credentials", ".npmrc", ".zshrc", "dots/token", "dots/kube/config"] {
+            let p = home.join(f);
+            std::fs::create_dir_all(p.parent().unwrap()).unwrap();
+            std::fs::write(p, "x").unwrap();
+        }
+        std::os::unix::fs::symlink(home.join("dots/token"), home.join(".aws/linked")).unwrap();
+        std::os::unix::fs::symlink(home.join("dots/kube"), home.join(".kube")).unwrap();
+        std::os::unix::fs::symlink("/dev/null", home.join(".netrc")).unwrap();
+        let bin = root.join("bin");
+        std::fs::create_dir(&bin).unwrap();
+        let tool = |n: &str, body: &str| {
+            use std::os::unix::fs::PermissionsExt;
+            std::fs::write(bin.join(n), format!("#!/bin/sh\n{body}\n")).unwrap();
+            std::fs::set_permissions(bin.join(n), std::fs::Permissions::from_mode(0o755)).unwrap();
+        };
+        tool("mount", &format!("echo \"$@\" >> '{}'", root.join("mounts").display()));
+        tool("getent", &format!("echo 'me:x:1:1::{}:/bin/sh'", home.display()));
+        tool("chown", "");
+        tool("setpriv", "echo ran");
+        let (shut, allow) = secret_places::for_wsl(&[home.join(".ssh/id_b"), home.join(".npmrc")], &home);
+        let script = WSL_SCRIPT.replace("/run/", &format!("{}/", root.display()));
+        let o = std::process::Command::new("bash").args(["-c", &script, "mz", "1", "1", "", &shut, &allow, "bash"])
+            .env("PATH", format!("{}:{}", bin.display(), std::env::var("PATH").unwrap())).output().unwrap();
+        assert!(o.status.success() && String::from_utf8_lossy(&o.stdout).contains("ran"), "{}", String::from_utf8_lossy(&o.stderr));
+        let mounts = std::fs::read_to_string(root.join("mounts")).unwrap();
+        let over = |f: &str| mounts.lines().find(|l| l.starts_with("--bind") && l.ends_with(&format!(" {}", home.join(f).display()))).map(|l| PathBuf::from(l.split(' ').nth(1).unwrap()));
+        let kept = |f: &str| { let mut n: Vec<_> = std::fs::read_dir(over(f).unwrap()).unwrap().map(|e| e.unwrap().file_name().into_string().unwrap()).collect(); n.sort(); n };
+        assert_eq!(kept(".ssh"), ["config", "id_a.pub", "id_b", "known_hosts"], "the allowed key and no other");
+        assert!(kept(".aws").is_empty() && kept("dots/kube").is_empty());
+        assert!(over("dots/token").is_some_and(|p| p.ends_with("mz-shut/file")), "where a link in a place leads: {mounts}");
+        assert!(over(".npmrc").is_none() && over(".zshrc").is_none() && !mounts.contains("/dev/null"), "{mounts}");
     }
 }

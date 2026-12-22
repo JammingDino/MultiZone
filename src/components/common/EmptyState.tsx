@@ -19,8 +19,8 @@ export function EmptyState({ icon, title, children, action, className = "" }: {
           {icon}
         </span>
       )}
-      <p className="text-[13px] font-medium text-[var(--color-text)]">{title}</p>
-      {children && <p className="max-w-[320px] text-[12px] leading-relaxed text-[var(--color-text-muted)]">{children}</p>}
+      <p className="text-[0.8125rem] font-medium text-[var(--color-text)]">{title}</p>
+      {children && <p className="max-w-[20rem] text-[0.75rem] leading-relaxed text-[var(--color-text-muted)]">{children}</p>}
       {action && <div className="mt-2">{action}</div>}
     </div>
   );

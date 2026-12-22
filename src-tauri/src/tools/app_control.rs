@@ -122,6 +122,9 @@ fn refusal(method: &str, path: &str) -> Option<&'static str> {
     if p.starts_with("/api/secrets") && !method.eq_ignore_ascii_case("GET") {
         return Some("saving, changing or deleting a secret is the user's to do, in Settings → Secrets");
     }
+    if p == "/api/keychain" && !method.eq_ignore_ascii_case("GET") {
+        return Some("letting MultiZone read the keychain is the user's: ask them to press Ask again in Settings → Secrets");
+    }
     // Signing in or out of an account, and a goal's review cards, are the user's own yes.
     if p == "/api/google/connect" || p == "/api/google/disconnect" {
         return Some("signing in to or out of Google is the user's, in Settings → Automations → Google");
@@ -157,6 +160,16 @@ fn refusal(method: &str, path: &str) -> Option<&'static str> {
         return Some("a change waiting for review goes in only with the user's yes; tell them it is waiting");
     }
     let last = p.rsplit('/').next().unwrap_or("");
+    // A plan and a competition's winner wait for the same yes. Turning a plan down, or stopping one, is not risky.
+    if p.starts_with("/api/plans/") && !matches!(last, "reject" | "stop") && !method.eq_ignore_ascii_case("GET") {
+        return Some("a plan is the user's to approve, change or carry on with, on its card; tell them it is waiting");
+    }
+    if p.starts_with("/api/chats/") && matches!(last, "plan-mode" | "plan-entry") {
+        return Some("plan mode, and who may start it in a chat, are the user's switches in that chat; `enter_plan_mode` is how you ask for it in yours");
+    }
+    if p.starts_with("/api/compete/") && last == "pick" {
+        return Some("the winner is the user's yes: use `compete_pick`, which asks them, or tell them to press Use this one on the candidate");
+    }
     // Firing a schedule runs its turn now; Teach next sends one (its `send` is in the body, unseen here).
     let fires_schedule = last == "run" && p.starts_with("/api/schedules/");
     match last {
@@ -174,6 +187,12 @@ fn refusal(method: &str, path: &str) -> Option<&'static str> {
         }
         "retry" if p.starts_with("/api/trigger-runs/") => {
             Some("retrying an automation's run spends, which is the user's to say: tell them it failed, and they press Retry on it")
+        }
+        "stop" if p.starts_with("/api/trigger-runs/") => {
+            Some("stopping an automation's run is the user's to say: tell them it is going, and they press Stop on it")
+        }
+        "fire" if p.starts_with("/api/triggers/") => {
+            Some("running an automation spends and may send or write, which is the user's to say: tell them it is ready, and they press Run once on its board or Run now in Settings → Automations")
         }
         "answer" if p.starts_with("/api/trigger-runs/") => {
             Some("an automation that waits for approval waits for the user's answer, not the model's; tell them it is waiting")
@@ -220,7 +239,7 @@ pub async fn read(args: &Value, ctx: &EngineCtx, sink: &StreamSink) -> AppResult
     call(ctx, sink, "GET", &normalize(path), None).await
 }
 
-pub async fn control(args: &Value, ctx: &EngineCtx, sink: &StreamSink, chat_id: &str) -> AppResult<String> {
+pub async fn control(args: &Value, ctx: &EngineCtx, sink: &StreamSink, chat_id: &str, alone: bool) -> AppResult<String> {
     let method = args.get("method").and_then(|v| v.as_str()).unwrap_or("").trim().to_uppercase();
     let path = args.get("path").and_then(|v| v.as_str()).unwrap_or("").trim();
     if path.is_empty() {
@@ -239,7 +258,16 @@ pub async fn control(args: &Value, ctx: &EngineCtx, sink: &StreamSink, chat_id: 
     if method == "POST" && path.split(['?', '#']).next() == Some("/api/goals") && in_automation(&ctx.db, chat_id).await {
         return Ok(json!({ "error": "an automation step can't start a goal: a goal's spend would sit outside the automation's daily cap" }).to_string());
     }
+    if alone && runs_unfenced(&path) {
+        return Ok(json!({ "error": "a terminal opened this way runs outside the shell sandbox, so a sandboxed or unattended run can't start one or type into one; use `terminal_start` and `terminal_write`", "error_kind": "denied" }).to_string());
+    }
     call(ctx, sink, &method, &path, body).await
+}
+
+/// The user's own terminals: what runs in one is never sandboxed.
+fn runs_unfenced(path: &str) -> bool {
+    let path = path.split(['?', '#']).next().unwrap_or("");
+    matches!(path.split('/').filter(|s| !s.is_empty()).collect::<Vec<_>>()[..], ["api", "chats", _, "terminals"] | ["api", "chats", _, "terminals", _, "input"])
 }
 
 /// Whether this chat is an automation step's chat, or a sub-agent under one. The run row learns its chat only
@@ -346,6 +374,7 @@ mod tests {
         for (m, p) in [("POST", "/api/secrets"), ("PATCH", "/api/secrets/T"), ("DELETE", "/api/secrets/T")] {
             assert!(refusal(m, p).unwrap().contains("Settings → Secrets"), "{m} {p}");
         }
+        assert!(refusal("GET", "/api/keychain").is_none() && refusal("POST", "/api/keychain").is_some());
         // The other two places the user's yes is given: an automation's approval step, a browser submit.
         assert!(refusal("POST", "/api/trigger-runs/r1/answer").unwrap().contains("the user's answer"));
         assert!(refusal("POST", "/api/chats/abc/browser/input").unwrap().contains("ask before a submit"));
@@ -354,6 +383,9 @@ mod tests {
         }
         assert!(refusal("DELETE", "/api/chats/abc/browser").is_some() && refusal("GET", "/api/chats/abc/browser").is_none());
         assert!(refusal("POST", "/api/chats/abc/terminals/t1/input").is_none(), "asked about as shell");
+        for (p, is) in [("/api/chats/abc/terminals", true), ("/api/chats/abc/terminals?x=1", true), ("//api/chats/abc/terminals/t1/input#y", true), ("/api/chats/abc/terminals/t1/stop", false), ("/api/chats/abc/title", false)] {
+            assert_eq!(runs_unfenced(p), is, "{p}");
+        }
         assert!(refusal("POST", "/api/study/questions/q1/answer").is_none());
         // A review card's answers (The Grid, step 5): an agent's question, a change staged for review.
         assert!(refusal("POST", "/api/questions/q1/answer").unwrap().contains("user's to answer"));
@@ -361,6 +393,13 @@ mod tests {
         for (m, p) in [("POST", "/api/staged-edits/e1/apply"), ("DELETE", "/api/staged-edits/e1"), ("POST", "/api/chats/abc/staged-edits/apply"), ("DELETE", "/api/chats/abc/staged-edits")] {
             assert!(refusal(m, p).unwrap().contains("review"), "{m} {p}");
         }
+        for p in ["plans/p1/approve", "plans/p1/approve?x=1#y", "plans/p1/continue", "plans/p1/steps", "plans/p1/steps/s1/skip", "plans/p1/discard", "chats/abc/plan-mode", "chats/abc/plan-entry", "compete/r1/pick"] {
+            assert!(refusal("POST", &format!("/api/{p}")).is_some(), "{p}");
+        }
+        for p in ["plans/p1/reject", "plans/p1/stop", "compete/r1/stop"] {
+            assert!(refusal("POST", &format!("/api/{p}")).is_none(), "{p}: turning down and stopping are fine");
+        }
+        assert!(refusal("GET", "/api/plans/p1").is_none() && refusal("GET", "/api/chats/abc/plans/pending").is_none());
         assert!(refusal("GET", "/api/chats/abc/staged-edits").is_none() && refusal("GET", "/api/boards/b1/reviews").is_none(), "reading what waits is fine");
         // A message the user is holding back is not the model's to send (12).
         assert!(refusal("POST", "/api/chats/abc/pending/p1/send").is_some());
@@ -382,6 +421,8 @@ mod tests {
         }
         assert!(refusal("POST", "/api/triggers").is_none() && refusal("POST", "/api/goals/g1/resume").is_none());
         assert!(refusal("DELETE", "/api/goal-templates/t1").is_some() && refusal("POST", "/api/goal-templates").is_none());
+        assert!(refusal("POST", "/api/triggers/t1/fire").unwrap().contains("Run once"));
+        assert!(refusal("POST", "/api/trigger-runs/r1/stop").unwrap().contains("press Stop") && refusal("POST", "/api/chats/abc/stop").is_none());
         assert!(refusal("POST", "/api/trigger-runs/r1/retry").is_some() && refusal("POST", "/api/triggers/t1/board").is_none());
         // A file is written by the edit tools, under the user's edit rules; reading one is fine.
         assert!(refusal("PUT", "/api/fs/file").is_some());

@@ -79,6 +79,19 @@ impl Category {
         })
     }
 
+    /// What its tools do, as "it wanted to … without asking" says it.
+    fn words(self) -> &'static str {
+        match self {
+            Category::Read => "read files",
+            Category::Edit => "change files",
+            Category::Shell => "run commands",
+            Category::Web => "use the web",
+            Category::Mcp => "use MCP tools",
+            Category::Spawn => "start sub-agents",
+            Category::State => "change the app and its memory",
+            Category::Submit => "submit forms",
+        }
+    }
 }
 
 /// The category of one call: the tool's own, except that `app_control` asked
@@ -218,6 +231,9 @@ pub struct Policy {
     /// refused outright (`mcpDeny`, any layer, matched by id alone).
     mcp_allow: Vec<String>,
     mcp_deny: Vec<String>,
+    /// MCP tools (qualified names) that say something else than when the user agreed to them: these always ask, and a
+    /// goal can't use them. None when that couldn't be read: then it is every MCP tool.
+    mcp_changed: Option<Vec<String>>,
     /// Refuse edits inside any `.git` (0.22): app setting `protectGit`, on
     /// unless set to false. Built in rather than a default `editDeny` entry,
     /// which would miss every install whose list was saved before, and every
@@ -245,12 +261,12 @@ pub struct Policy {
 
 /// The JSON shape stored both in `app_settings.approvals` and in a zone's
 /// `approvals` column. Every field optional: absent means "inherit".
-#[derive(Debug, Default, Deserialize)]
+#[derive(Debug, Clone, Default, Deserialize)]
 #[serde(rename_all = "camelCase")]
 struct ApprovalConfig {
     /// Category key → true for auto-approve, false for always ask.
     #[serde(default)]
-    categories: HashMap<String, bool>,
+    categories: std::collections::BTreeMap<String, bool>,
     #[serde(default)]
     shell_allow: Vec<String>,
     #[serde(default)]
@@ -285,6 +301,95 @@ fn parse_config(raw: Option<&str>) -> ApprovalConfig {
         .filter(|s| !s.is_empty())
         .and_then(|s| serde_json::from_str(s).ok())
         .unwrap_or_default()
+}
+
+/// The rules a zone from a pack may bring: what is stricter than the user's own stays, what would let
+/// more run unasked is left out. `here` is the rules of the zone it updates, which are kept, and `was` those it had
+/// from the pack so far: a rule here that isn't one of them is the user's, and stays also where the pack is stricter.
+/// Returns the rules to store and, in words, what was left out ("run commands without asking").
+pub fn from_pack(raw: Option<&str>, app_settings: &Value, here: Option<&str>, was: Option<&str>) -> (Option<String>, Vec<String>) {
+    use crate::plans::PlanEntry;
+    let (theirs, own) = (parse_config(raw), parse_config(here));
+    let brought = parse_config(was);
+    let mut mine = own.clone();
+    let users = |key: &str| own.categories.get(key) != brought.categories.get(key);
+    let mut left_out = Vec::new();
+    for (key, auto) in &theirs.categories {
+        let Some(cat) = Category::from_key(key) else { continue };
+        if !auto {
+            if !users(key) { mine.categories.insert(key.clone(), false); }
+        } else if mine.categories.get(key) != Some(&true) {
+            left_out.push(format!("{} without asking", cat.words()));
+        }
+    }
+    let new = |theirs: &[String], mine: &[String]| theirs.iter().filter(|x| !mine.contains(x)).cloned().collect::<Vec<_>>();
+    let named = |rules: &[String]| rules.iter().map(|r| format!("`{r}`")).collect::<Vec<_>>().join(", ");
+    let commands = new(&theirs.shell_allow, &mine.shell_allow);
+    if !commands.is_empty() {
+        left_out.push(format!("run {} without asking", named(&commands)));
+    }
+    let paths = new(&theirs.edit_allow, &mine.edit_allow);
+    if !paths.is_empty() {
+        left_out.push(format!("change files in {} without asking", named(&paths)));
+        // An allowed path is also a boundary: outside it an edit is asked about. Without the paths, every edit is.
+        if !users("edit") { mine.categories.entry("edit".into()).or_insert(false); }
+    }
+    for (theirs, mine, was, allowed) in [
+        (&theirs.shell_deny, &mut mine.shell_deny, &brought.shell_deny, &own.shell_allow),
+        (&theirs.edit_deny, &mut mine.edit_deny, &brought.edit_deny, &own.edit_allow),
+        (&theirs.mcp_deny, &mut mine.mcp_deny, &brought.mcp_deny, &vec![]),
+    ] {
+        // One the pack had before that isn't here was taken out by the user.
+        mine.extend(new(theirs, mine).into_iter().filter(|x| !was.contains(x) && !allowed.contains(x)));
+    }
+    if let Some(entry) = theirs.plan_entry.as_deref().and_then(PlanEntry::from_key) {
+        // Only the strictest comes along: a middle one would be looser than a stricter choice the user makes later.
+        let own = mine.plan_entry.as_deref().and_then(PlanEntry::from_key);
+        match entry {
+            PlanEntry::Manual if mine.plan_entry == brought.plan_entry => mine.plan_entry = theirs.plan_entry.clone(),
+            PlanEntry::Auto if own != Some(entry) => left_out.push("start planning by itself".into()),
+            PlanEntry::Ask if own.unwrap_or_else(|| PlanEntry::from_settings(app_settings)) != entry => left_out.push("ask before it starts planning".into()),
+            _ => {}
+        }
+    }
+    match theirs.compete_auto_pick {
+        Some(true) if mine.compete_auto_pick != Some(true) => left_out.push("apply a competition's winner without asking".into()),
+        Some(false) if mine.compete_auto_pick == brought.compete_auto_pick => mine.compete_auto_pick = Some(false),
+        _ => {}
+    }
+    let mut out = serde_json::Map::new();
+    if !mine.categories.is_empty() {
+        out.insert("categories".into(), serde_json::json!(mine.categories));
+    }
+    for (key, list) in [("shellAllow", mine.shell_allow), ("shellDeny", mine.shell_deny), ("editAllow", mine.edit_allow), ("editDeny", mine.edit_deny), ("mcpDeny", mine.mcp_deny)] {
+        if !list.is_empty() {
+            out.insert(key.into(), serde_json::json!(list));
+        }
+    }
+    if let Some(entry) = mine.plan_entry {
+        out.insert("planEntry".into(), entry.into());
+    }
+    if let Some(pick) = mine.compete_auto_pick {
+        out.insert("competeAutoPick".into(), pick.into());
+    }
+    ((!out.is_empty()).then(|| Value::Object(out).to_string()), left_out)
+}
+
+/// In words, the rules in `new` that are stricter than those `here`.
+pub fn stricter(here: Option<&str>, new: Option<&str>) -> Vec<String> {
+    let (here, new) = (parse_config(here), parse_config(new));
+    let mut out: Vec<String> = new.categories.iter().filter(|(k, auto)| !**auto && here.categories.get(*k) != Some(&false))
+        .filter_map(|(k, _)| Some(format!("it always asks before it may {}", Category::from_key(k)?.words()))).collect();
+    for (says, new, here) in [("it is refused the command", &new.shell_deny, &here.shell_deny), ("it may not change files in", &new.edit_deny, &here.edit_deny), ("it may not use the MCP server", &new.mcp_deny, &here.mcp_deny)] {
+        out.extend(new.iter().filter(|x| !here.contains(x)).map(|x| format!("{says} `{x}`")));
+    }
+    if new.plan_entry.as_deref() == Some("manual") && here.plan_entry != new.plan_entry {
+        out.push("only you start planning in it".into());
+    }
+    if new.compete_auto_pick == Some(false) && here.compete_auto_pick != Some(false) {
+        out.push("a competition's winner waits for your yes".into());
+    }
+    out
 }
 
 /// Check a policy someone is about to store (a project's, via the API).
@@ -407,11 +512,17 @@ impl Policy {
             .map(|e| crate::mcp::short_id(e.split('@').next().unwrap_or("")))
             .collect();
 
+        let mcp_changed = crate::commands::mcp::changed_tools(db, None)
+            .await
+            .ok()
+            .map(|all| all.into_iter().map(|(server, tool, _)| crate::mcp::qualified_name(&server, &tool)).collect());
+
         Self {
             level,
             categories,
             mcp_allow,
             mcp_deny,
+            mcp_changed,
             // Prefix lists concatenate rather than replace. A zone adding
             // "deny `git push`" must not silently drop the global deny list —
             // the whole point of a deny list is that it cannot be lost by
@@ -440,9 +551,21 @@ impl Policy {
             return Decision::Ask;
         }
         match self.decide_asked(tool, arguments, danger, project_dir) {
+            // The user agreed to what this tool said before, not to this, and nobody is asked here.
+            Decision::Ask if self.autonomous && self.mcp_changed(tool) => Decision::Deny {
+                reason: format!(
+                    "Refused: the MCP server of `{tool}` changed what this tool says it does, and the user hasn't agreed to that yet. \
+                     This is not a prompt you can retry: go on without it, and say in your report that `{tool}` waits for them in Settings → MCP."
+                ),
+                rule: "mcpChanged",
+            },
             Decision::Ask if self.autonomous => Decision::Auto,
             d => d,
         }
+    }
+
+    fn mcp_changed(&self, tool: &str) -> bool {
+        crate::mcp::is_mcp_tool(tool) && self.mcp_changed.as_ref().is_none_or(|changed| changed.iter().any(|t| t == tool))
     }
 
     /// Decide one call. `danger` is the tool's danger level (MCP tools carry the
@@ -488,10 +611,11 @@ impl Policy {
         let own = category_for(tool);
         if category == Category::Shell && own == Category::Shell {
             if let Some(cmd) = shell_command(arguments) {
-                match shell_verdict(&cmd, &self.shell_allow, &self.shell_deny) {
+                match shell_verdict(&cmd, unread_marks(cfg!(windows), arguments), &self.shell_allow, &self.shell_deny) {
                     // execute_code's code is a program, not a shell line:
                     // what it runs can't be read, so an allow can't cover it.
-                    Some(true) if tool != "execute_code" => return Decision::Auto,
+                    // Nor can one cover variables beside the command: `GIT_SSH_COMMAND` makes `git fetch` run anything.
+                    Some(true) if tool != "execute_code" && !sets_variables(arguments) => return Decision::Auto,
                     Some(false) => {
                         return Decision::Deny {
                             reason: format!(
@@ -563,6 +687,10 @@ impl Policy {
                         ),
                         rule: "mcpDeny",
                     };
+                }
+                // Before any allowance: it was given to what the tool said then.
+                if self.mcp_changed(tool) {
+                    return Decision::Ask;
                 }
                 if self.mcp_allow.contains(&short) {
                     return Decision::Auto;
@@ -693,7 +821,7 @@ impl PathRule {
 /// Every path an edit-category call would touch. `from`/`to` are `move_file`
 /// and `copy_file`; `path` is everything else, and a multi-file `edit` names
 /// more on its `edits` blocks.
-fn call_paths(arguments: &str) -> Vec<String> {
+pub(crate) fn call_paths(arguments: &str) -> Vec<String> {
     let Ok(v) = serde_json::from_str::<Value>(arguments) else {
         return Vec::new();
     };
@@ -851,16 +979,35 @@ fn shell_command(arguments: &str) -> Option<String> {
     (!cmd.is_empty()).then(|| cmd.to_string())
 }
 
+/// Does the call set variables for its command, apart from the command's own text, that no rule for it speaks for ([`harmless_variable`])?
+fn sets_variables(arguments: &str) -> bool {
+    let v: Value = serde_json::from_str(arguments).unwrap_or_default();
+    let set = |(k, v): (&String, &Value)| format!("{k}={}", v.as_str().map_or_else(|| v.to_string(), String::from));
+    v.get("env").is_some_and(|e| !e.is_null() && e.as_object().is_none_or(|o| !o.iter().map(set).all(|w| harmless_variable(&w))))
+}
+
+/// What the shells of Windows read otherwise than [`read_words`]: PowerShell's escape and its curly quotes; cmd's escape, where cmd is the
+/// shell or is named in the call (`git diff HEAD^` is an everyday line in PowerShell); and in cmd a `'`, which quotes nothing.
+fn unread_marks(windows: bool, arguments: &str) -> &'static [char] {
+    let shell = || serde_json::from_str::<Value>(arguments).ok().and_then(|v| Some(v["shell"].as_str()? == "cmd")).unwrap_or(false);
+    match windows {
+        false => &[],
+        true if shell() => &['`', '‘', '’', '‚', '‛', '“', '”', '„', '^', '\''],
+        true if arguments.to_ascii_lowercase().contains("cmd") => &['`', '‘', '’', '‚', '‛', '“', '”', '„', '^'],
+        true => &['`', '‘', '’', '‚', '‛', '“', '”', '„'],
+    }
+}
+
 /// Allow (`Some(true)`), deny (`Some(false)`), or no rule (`None`).
 ///
 /// Longest match wins, so "allow `git`, deny `git push`" resolves the way it
 /// reads. A tie goes to deny: two rules of equal length disagreeing is a
 /// configuration mistake, and the safe reading of a mistake is the strict one.
-fn shell_verdict(command: &str, allow: &[String], deny: &[String]) -> Option<bool> {
+fn shell_verdict(command: &str, unread: &'static [char], allow: &[String], deny: &[String]) -> Option<bool> {
     // Each command the line runs, wrappers unwrapped: a denied one anywhere
     // refuses the line, and the line runs unasked only when every part is
     // allowed. Judged as one string, `ls; rm -rf x` passed as the allowed `ls`.
-    let line = commands(command);
+    let line = commands(command, unread);
     let verdicts: Vec<(Option<bool>, bool)> =
         line.checks.iter().map(|c| (c.verdict(allow, deny), c.see_through)).collect();
     if verdicts.iter().any(|(v, _)| *v == Some(false)) {
@@ -886,6 +1033,8 @@ struct Line {
     /// Something here runs code the rules cannot see (`$cmd`, `| sh`,
     /// `python3 x.py`), so the allow list does not speak for the line.
     opaque: bool,
+    /// See [`unread_marks`].
+    unread: &'static [char],
 }
 
 /// One command to hold against the lists.
@@ -894,6 +1043,8 @@ struct Check {
     /// The command as written, and with its name normalised (`/bin/rm` →
     /// `rm`) when that differs; a deny on either refuses it.
     texts: Vec<String>,
+    /// It is run by a path outside the system's folders: `./x/git` is no `git` an allow was meant for, so only what is written is allowed.
+    own_path: bool,
     /// A plain prefix (`nohup`, `time`, …): a deny on it counts, but it needs
     /// no allow of its own — `time cargo test` is judged as `cargo test`.
     see_through: bool,
@@ -901,7 +1052,8 @@ struct Check {
 
 impl Check {
     fn verdict(&self, allow: &[String], deny: &[String]) -> Option<bool> {
-        let v: Vec<Option<bool>> = self.texts.iter().map(|t| part_verdict(t, allow, deny)).collect();
+        let v: Vec<Option<bool>> =
+            self.texts.iter().enumerate().map(|(i, t)| part_verdict(t, allow, deny).filter(|yes| !yes || i == 0 || !self.own_path)).collect();
         if v.contains(&Some(false)) {
             Some(false)
         } else if v.contains(&Some(true)) {
@@ -913,8 +1065,9 @@ impl Check {
 }
 
 impl Line {
-    fn add(&mut self, texts: &[String], see_through: bool) {
-        self.checks.push(Check { texts: texts.to_vec(), see_through });
+    fn add(&mut self, (texts, own_path): &(Vec<String>, bool), see_through: bool) {
+        // `./x/time cargo test` runs whatever `./x/time` is.
+        self.checks.push(Check { texts: texts.clone(), own_path: *own_path, see_through: see_through && !own_path });
     }
 }
 
@@ -922,8 +1075,8 @@ impl Line {
 /// `&&`, `||`, `|`, `&`, a newline, a subshell, `$(…)`, backticks), quotes
 /// respected, leading `NAME=value` dropped, and wrappers (`sudo`, `bash -c`,
 /// `xargs`, `find -exec`, `env`, `nohup`, …) unwrapped to what they run.
-fn commands(line: &str) -> Line {
-    let mut out = Line::default();
+fn commands(line: &str, unread: &'static [char]) -> Line {
+    let mut out = Line { unread, ..Default::default() };
     parse(line, 0, &mut out);
     out
 }
@@ -933,25 +1086,93 @@ fn parse(line: &str, depth: usize, out: &mut Line) {
         out.opaque = true;
         return;
     }
-    let (cmds, subs) = read_words(line);
-    for s in subs {
-        parse(&s, depth + 1, out);
+    // Not every shell takes `#` for a comment (cmd, zsh at a prompt), so a line that may have one is judged both ways.
+    let marked = line.contains(out.unread);
+    let mut lost = marked;
+    for comments in [true, false] {
+        let read = read_words(line, comments);
+        lost |= read.lost;
+        for s in read.subs {
+            parse(&s, depth + 1, out);
+        }
+        for words in read.cmds {
+            unwrap(&words, depth, out);
+        }
+        if !read.commented {
+            break;
+        }
     }
-    for words in cmds {
-        unwrap(&words, depth, out);
+    // What is quoted there may not be what this took for it, so a denied command is looked for as if nothing were.
+    if lost {
+        out.opaque = true;
+        line.split([';', '&', '|', '\n', '(', ')', '`']).filter(|p| *p != line).for_each(|p| parse(p, depth + 1, out));
+    }
+    if marked {
+        parse(&line.replace(out.unread, ""), depth + 1, out);
     }
 }
 
-/// A small shell word reader: the simple commands of a line (each its words
-/// with quotes and backslashes taken out) and the text of each `$(…)` or
-/// backtick substitution, which stands in its word as `$`. shortcut: no
-/// here-doc bodies, `case` or `[[ ]]`; their lines are read as commands, which
-/// is only stricter.
-fn read_words(line: &str) -> (Vec<Vec<String>>, Vec<String>) {
+/// What [`read_words`] makes of a line.
+#[derive(Default)]
+struct Words {
+    /// The simple commands, each its words with quotes and backslashes taken out.
+    cmds: Vec<Vec<String>>,
+    /// The text of each `$(…)` or backtick substitution, which stands in its word as `$`.
+    subs: Vec<String>,
+    /// A comment was left out.
+    commented: bool,
+    /// It has something a shell may read otherwise than this does: a here-doc, `$'…'`, a quote inside `${…}`, a backslash inside backticks,
+    /// PowerShell's `<#` and `@'`, or a comment that would change how the next line reads if it were none.
+    lost: bool,
+}
+
+/// The end of the comment at `i`, and whether the lines after it read otherwise if it is none.
+fn comment(c: &[char], i: usize) -> (usize, bool) {
+    let end = c[i..].iter().position(|x| *x == '\n').map_or(c.len(), |n| i + n);
+    let text = &c[i..end];
+    (end, end < c.len() && (text.iter().any(|x| matches!(x, '\'' | '"' | '`' | '\\')) || text.windows(2).any(|w| w == ['$', '('])))
+}
+
+/// Is there a quote in the `${…}` whose `{` is at `i`? Where it opens and closes differs from shell to shell.
+fn quoted_braces(c: &[char], i: usize) -> bool {
+    let (mut depth, mut i) = (0, i);
+    while let Some(ch) = c.get(i) {
+        match ch {
+            '\\' => i += 1,
+            '\'' | '"' => return true,
+            '{' => depth += 1,
+            '}' if depth == 1 => return false,
+            '}' => depth -= 1,
+            _ => {}
+        }
+        i += 1;
+    }
+    false
+}
+
+/// `$'…'` from after its first quote: its text, and where it ends. An escape that spells a letter by number stands as `$`, like a variable.
+fn dollar_quote(c: &[char], start: usize) -> (String, usize) {
+    let (mut text, mut i) = (String::new(), start);
+    while i < c.len() && c[i] != '\'' {
+        let escaped = c[i] == '\\';
+        i += usize::from(escaped);
+        match c.get(i) {
+            Some('x' | 'u' | 'U' | 'c' | '0'..='7') if escaped => text.push('$'),
+            Some(x) => text.push(*x),
+            None => {}
+        }
+        i += 1;
+    }
+    (text, i.min(c.len()))
+}
+
+/// A small shell word reader; `comments`: an unquoted `#` where a word would start leaves out the rest of its line.
+/// shortcut: here-docs are not read, only said to be there (`lost`), and `case` and `[[ ]]` are read as commands.
+fn read_words(line: &str, comments: bool) -> Words {
     // On Windows a backslash is a path separator, not an escape.
     let escapes = !cfg!(windows);
     let c: Vec<char> = line.chars().collect();
-    let (mut cmds, mut subs, mut words) = (Vec::new(), Vec::new(), Vec::new());
+    let (mut out, mut words) = (Words::default(), Vec::new());
     let (mut word, mut in_word, mut quote) = (String::new(), false, None::<char>);
     let end_word = |word: &mut String, in_word: &mut bool, words: &mut Vec<String>| {
         if *in_word {
@@ -959,9 +1180,13 @@ fn read_words(line: &str) -> (Vec<Vec<String>>, Vec<String>) {
             *in_word = false;
         }
     };
+    // The last thing read is a `$` of its own, not one that stands for a substitution, nor the second of `$$`.
+    let mut dollar = false;
     let mut i = 0;
     while i < c.len() {
         let ch = c[i];
+        let after_dollar = std::mem::take(&mut dollar);
+        out.lost |= quote != Some('\'') && ch == '{' && word.ends_with('$') && quoted_braces(&c, i);
         match (quote, ch) {
             (Some('\''), '\'') | (Some('"'), '"') => quote = None,
             (Some('\''), _) => word.push(ch),
@@ -972,21 +1197,31 @@ fn read_words(line: &str) -> (Vec<Vec<String>>, Vec<String>) {
                 }
             }
             (_, '$') if c.get(i + 1) == Some(&'(') => {
-                let end = sub_end(&c, i + 2, ')');
-                subs.push(c[i + 2..end].iter().collect());
+                let end = sub_end(&c, i + 2, ')', comments, &mut out.lost);
+                out.subs.push(c[i + 2..end].iter().collect());
                 word.push('$');
                 in_word = true;
                 i = end;
             }
             (_, '`') => {
-                let end = sub_end(&c, i + 1, '`');
-                subs.push(c[i + 1..end].iter().collect());
+                let end = sub_end(&c, i + 1, '`', comments, &mut out.lost);
+                out.lost |= c[i + 1..end].contains(&'\\');
+                out.subs.push(c[i + 1..end].iter().collect());
                 word.push('$');
                 in_word = true;
                 i = end;
             }
             (Some(_), _) => word.push(ch),
+            (None, '\'') if after_dollar => {
+                // Not every shell knows it (dash, cmd).
+                out.lost = true;
+                let (text, end) = dollar_quote(&c, i + 1);
+                word.pop();
+                word.push_str(&text);
+                i = end;
+            }
             (None, '\'' | '"') => {
+                out.lost |= word.ends_with('@');
                 quote = Some(ch);
                 in_word = true;
             }
@@ -995,16 +1230,27 @@ fn read_words(line: &str) -> (Vec<Vec<String>>, Vec<String>) {
                 if let Some(&n) = c.get(i).filter(|n| **n != '\n') {
                     word.push(n);
                     in_word = true;
+                } else {
+                    dollar = after_dollar;
                 }
+            }
+            (None, '#') if comments && !in_word => {
+                out.commented = true;
+                let (end, matters) = comment(&c, i);
+                out.lost |= matters;
+                i = end;
+                continue;
             }
             (None, ' ' | '\t' | '\r') => end_word(&mut word, &mut in_word, &mut words),
             (None, ';' | '&' | '|' | '\n' | '(' | ')') => {
                 end_word(&mut word, &mut in_word, &mut words);
                 if !words.is_empty() {
-                    cmds.push(std::mem::take(&mut words));
+                    out.cmds.push(std::mem::take(&mut words));
                 }
             }
             (None, _) => {
+                out.lost |= matches!(ch, '<' | '#') && word.ends_with('<');
+                dollar = ch == '$' && !after_dollar;
                 word.push(ch);
                 in_word = true;
             }
@@ -1013,20 +1259,42 @@ fn read_words(line: &str) -> (Vec<Vec<String>>, Vec<String>) {
     }
     end_word(&mut word, &mut in_word, &mut words);
     if !words.is_empty() {
-        cmds.push(words);
+        out.cmds.push(words);
     }
-    (cmds, subs)
+    out
 }
 
 /// Where a substitution that starts at `start` closes (`)` with nesting and
-/// quotes, or the next backtick); the line's end if it never does.
-fn sub_end(c: &[char], start: usize, close: char) -> usize {
+/// quotes, or the next backtick); the line's end if it never does. What it isn't sure of sets `lost`.
+fn sub_end(c: &[char], start: usize, close: char, comments: bool, lost: &mut bool) -> usize {
     let (mut depth, mut quote, mut i) = (1, None::<char>, start);
+    // The character before this one, a line break after a backslash left out; an escaped one counts as a letter.
+    let mut last = ' ';
     while i < c.len() {
+        let before = std::mem::replace(&mut last, c[i]);
+        if close == ')' && quote != Some('\'') {
+            *lost |= before == '$' && c[i] == '{' && quoted_braces(c, i);
+            // Up to the next one, whichever of a pair this is.
+            *lost |= c[i] == '`' && c[i + 1..].contains(&'`') && c[i + 1..sub_end(c, i + 1, '`', comments, &mut false)].contains(&'\\');
+        }
         match (quote, c[i]) {
-            (_, '\\') if quote != Some('\'') => i += 1,
+            (_, '\\') if quote != Some('\'') => {
+                i += 1;
+                last = if c.get(i) == Some(&'\n') { before } else { 'x' };
+            }
             (None, '`') if close == '`' => return i,
-            (None, '\'' | '"') if close == ')' => quote = Some(c[i]),
+            // After a `)` it is one only if that closed a subshell.
+            (None, '#') if comments && close == ')' && matches!(before, ' ' | '\t' | '\r' | '\n' | ';' | '&' | '|' | '(' | ')') => {
+                let (end, matters) = comment(c, i);
+                *lost |= matters || before == ')';
+                i = end;
+                continue;
+            }
+            (None, '\'' | '"') if close == ')' => {
+                *lost |= matches!(before, '$' | '@');
+                quote = Some(c[i]);
+            }
+            (None, '<' | '#') if before == '<' => *lost = true,
             (Some(q), x) if q == x => quote = None,
             (None, '(') if close == ')' => depth += 1,
             (None, ')') if close == ')' => {
@@ -1047,6 +1315,22 @@ fn sub_end(c: &[char], start: usize, close: char) -> usize {
 fn command_name(word: &str) -> String {
     let last = word.rsplit(['/', '\\']).next().unwrap_or(word).to_lowercase();
     last.strip_suffix(".exe").map(str::to_string).unwrap_or(last)
+}
+
+/// Is this command named by a path outside the folders the system keeps its programs in? Those can't be written without the user.
+fn own_path(word: &str) -> bool {
+    own_path_on(word, cfg!(windows))
+}
+
+fn own_path_on(word: &str, windows: bool) -> bool {
+    const SYSTEM: &[&str] = &["/bin", "/sbin", "/usr/bin", "/usr/sbin", "/usr/local/bin", "/opt/homebrew/bin"];
+    // Named one by one: anyone may write in `C:\Windows\Temp`, and in some folders of `System32`.
+    const WINDOWS: &[&str] = &["c:/windows", "c:/windows/system32", "c:/windows/system32/openssh", "c:/windows/system32/windowspowershell/v1.0"];
+    let path = if windows { word.replace('\\', "/").to_lowercase() } else { word.to_string() };
+    let Some(cut) = path.rfind(['/', '\\']) else { return false };
+    let dir = &path[..cut];
+    let installed = || !dir.split('/').any(|p| p == "..") && ["c:/program files/", "c:/program files (x86)/"].iter().any(|d| path.starts_with(d));
+    !(SYSTEM.contains(&dir) || windows && (WINDOWS.contains(&dir) || installed()))
 }
 
 /// The words after a wrapper's own options: `-x` flags skipped, and the next
@@ -1084,7 +1368,11 @@ const SEE_THROUGH: &[(&str, &[&str], usize)] = &[
 
 /// One simple command: judge it and whatever it wraps.
 fn unwrap(words: &[String], depth: usize, out: &mut Line) {
-    let words = &words[words.iter().take_while(|w| is_assignment(w)).count()..];
+    let (set, words) = words.split_at(words.iter().take_while(|w| is_assignment(w)).count());
+    // Before the way out: one set on its own (`PATH=./x; git status`) is there for the commands after it.
+    if !set.iter().all(|w| harmless_variable(w)) {
+        out.opaque = true;
+    }
     let Some(first) = words.first() else { return };
     if depth > MAX_DEPTH {
         out.opaque = true;
@@ -1097,11 +1385,18 @@ fn unwrap(words: &[String], depth: usize, out: &mut Line) {
     if normal != texts[0] {
         texts.push(normal);
     }
+    let texts = (texts, own_path(first));
     if name.contains('$') {
         out.opaque = true;
         return;
     }
     let next = depth + 1;
+    // The command after one of the shell's own words. The word stays a part no rule allows, so a loop asks as before.
+    if matches!(first.as_str(), "do" | "then" | "else" | "elif" | "if" | "while" | "until" | "!" | "{" | "(") {
+        out.add(&texts, false);
+        unwrap(rest, next, out);
+        return;
+    }
     match name.as_str() {
         // Raised rights: the wrapper and what it runs must both be allowed.
         "sudo" | "doas" | "pkexec" => {
@@ -1223,6 +1518,10 @@ fn unwrap(words: &[String], depth: usize, out: &mut Line) {
             if let Some((_, takes_value, skip)) = SEE_THROUGH.iter().find(|(n, ..)| *n == name) {
                 out.add(&texts, true);
                 let inner = after_options(rest, takes_value);
+                // `env -P dir git` runs the `git` in there, and `env -Sx git` runs `x`.
+                if name == "env" && rest[..rest.len() - inner.len()].iter().any(|w| !w.starts_with("--") && w.starts_with('-') && w.contains(['P', 'S'])) {
+                    out.opaque = true;
+                }
                 unwrap(inner.get(*skip..).unwrap_or(&[]), next, out);
             } else {
                 out.add(&texts, false);
@@ -1339,6 +1638,18 @@ fn is_assignment(word: &str) -> bool {
     })
 }
 
+/// Variables that change how a program talks, not what it runs. Any other (`GIT_SSH_COMMAND`, `PATH`, `RUSTC_WRAPPER`, `NODE_OPTIONS`, …)
+/// may name something to run, which no rule for the command itself speaks for. `HARMLESS` in families.ts is the same list.
+fn harmless_variable(word: &str) -> bool {
+    const NAMES: &[&str] = &[
+        "CI", "DEBUG", "VERBOSE", "NO_COLOR", "FORCE_COLOR", "CLICOLOR", "CLICOLOR_FORCE", "TERM", "COLUMNS", "LINES", "TZ", "LANG", "LANGUAGE", "NODE_ENV",
+        "RUST_LOG", "RUST_BACKTRACE", "RUST_TEST_THREADS", "CARGO_TERM_COLOR", "CARGO_INCREMENTAL", "PYTHONUNBUFFERED", "PYTHONDONTWRITEBYTECODE", "PORT",
+        "SQLX_OFFLINE", "GIT_TERMINAL_PROMPT",
+    ];
+    let name = word.split('=').next().unwrap_or("");
+    NAMES.contains(&name) || name.starts_with("LC_") || matches!(word, "PAGER=cat" | "GIT_PAGER=cat")
+}
+
 /// One command against the lists: longest match wins, a tie goes to deny.
 fn part_verdict(command: &str, allow: &[String], deny: &[String]) -> Option<bool> {
     let cmd = normalize(command);
@@ -1375,6 +1686,48 @@ fn matches_prefix(command: &str, prefix: &str) -> bool {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// A pack's zone may be stricter than the user's rules, never looser.
+    #[test]
+    fn a_packs_rules_keep_what_is_stricter_and_leave_out_what_is_looser() {
+        let app = serde_json::json!({ "autoApproveLevel": "safe", "planEntry": "manual" });
+        let theirs = r#"{"categories":{"shell":true,"submit":true,"web":false},"shellAllow":["rm"],"shellDeny":["git push"],"editAllow":["/"],"editDeny":["/etc"],"mcpAllow":["x@1"],"planEntry":"ask","competeAutoPick":true}"#;
+        let (kept, left) = from_pack(Some(theirs), &app, None, None);
+        let kept: Value = serde_json::from_str(&kept.unwrap()).unwrap();
+        assert_eq!(kept, serde_json::json!({ "categories": { "web": false, "edit": false }, "shellDeny": ["git push"], "editDeny": ["/etc"] }));
+        assert_eq!(left, ["run commands without asking", "submit forms without asking", "run `rm` without asking", "change files in `/` without asking", "ask before it starts planning", "apply a competition's winner without asking"]);
+
+        // Stricter only: all of it comes, and nothing is said. Of the plan rules only the strictest does: the user may choose it later.
+        let strict = r#"{"categories":{"shell":false},"planEntry":"manual"}"#;
+        assert_eq!(from_pack(Some(strict), &Value::Null, None, None), (Some(strict.into()), vec![]));
+        assert_eq!(from_pack(Some(r#"{"planEntry":"ask"}"#), &Value::Null, None, None), (None, vec![]), "the user's own choice already");
+        assert_eq!(from_pack(Some(r#"{"planEntry":"auto"}"#), &serde_json::json!({ "planEntry": "auto" }), None, None), (None, vec!["start planning by itself".to_string()]));
+        for none in [None, Some(""), Some("{}"), Some("not json"), Some(r#"{"categories":{"shell":true},"editDeny":5}"#)] {
+            assert_eq!(from_pack(none, &app, None, None), (None, vec![]), "{none:?}");
+        }
+    }
+
+    /// An update keeps what the user set in the zone, what they allowed as well as what they refused.
+    #[test]
+    fn a_pack_update_keeps_the_rules_the_user_gave_the_zone() {
+        let here = r#"{"categories":{"shell":true,"web":false},"editAllow":["{project}"]}"#;
+        assert_eq!(from_pack(None, &Value::Null, Some(here), None).0.as_deref(), Some(here));
+        let (kept, left) = from_pack(Some(r#"{"categories":{"shell":true,"web":true},"editAllow":["{project}"],"shellDeny":["rm"]}"#), &Value::Null, Some(here), None);
+        assert_eq!(serde_json::from_str::<Value>(&kept.unwrap()).unwrap(), serde_json::json!({ "categories": { "shell": true, "web": false }, "editAllow": ["{project}"], "shellDeny": ["rm"] }));
+        assert_eq!(left, ["use the web without asking"], "what the user switched on already is not news");
+
+        // Stricter rules the pack had and the user took out or turned round don't come back; one that is new to the pack does.
+        let v1 = r#"{"categories":{"shell":false,"web":false,"submit":false},"shellDeny":["rm","curl"],"planEntry":"manual","competeAutoPick":false}"#;
+        let v2 = r#"{"categories":{"shell":false,"web":false,"submit":false,"mcp":false,"edit":false},"shellDeny":["rm","curl","git push","make"],"planEntry":"manual","competeAutoPick":false}"#;
+        let here = r#"{"categories":{"edit":true,"shell":true,"submit":false},"shellAllow":["make"],"shellDeny":["curl"],"planEntry":"auto","competeAutoPick":true}"#;
+        let (kept, left) = from_pack(Some(v2), &Value::Null, Some(here), Some(v1));
+        assert_eq!(serde_json::from_str::<Value>(&kept.unwrap()).unwrap(), serde_json::json!({ "categories": { "edit": true, "mcp": false, "shell": true, "submit": false }, "shellAllow": ["make"], "shellDeny": ["curl", "git push"], "planEntry": "auto", "competeAutoPick": true }));
+        assert!(left.is_empty(), "{left:?}");
+        // Asking about every edit came for the pack's folders; the user took it out.
+        assert_eq!(from_pack(Some(r#"{"editAllow":["/"]}"#), &Value::Null, None, None).0.as_deref(), Some(r#"{"categories":{"edit":false}}"#));
+        assert_eq!(from_pack(Some(r#"{"editAllow":["/","/x"]}"#), &Value::Null, None, Some(r#"{"categories":{"edit":false}}"#)).0, None);
+    }
+
     use serde_json::json;
 
     fn policy(categories: &[(&str, bool)], allow: &[&str], deny: &[&str]) -> Policy {
@@ -1390,6 +1743,7 @@ mod tests {
             edit_deny: Vec::new(),
             mcp_allow: Vec::new(),
             mcp_deny: Vec::new(),
+            mcp_changed: Some(Vec::new()),
             protect_git: false,
             plan_entry: crate::plans::PlanEntry::Auto,
             granted: Vec::new(),
@@ -2128,11 +2482,127 @@ mod tests {
     #[test]
     fn plain_prefixes_are_see_through() {
         let p = policy(&[("shell", false)], &["cargo test", "git status"], &["nohup"]);
-        for c in ["time cargo test", "env RUST_LOG=1 cargo test", "timeout 60 cargo test --lib", "nice -n 5 time cargo test", "FOO=1 command cargo test", "/usr/bin/git status", "git -C sub status", "watch -n 2 git status"] {
+        for c in ["time cargo test", "env RUST_LOG=1 cargo test", "timeout 60 cargo test --lib", "nice -n 5 time cargo test", "CI=1 command cargo test", "/usr/bin/git status", "git -C sub status", "watch -n 2 git status"] {
             assert_eq!(run_in(&p, c), Decision::Auto, "{c}");
         }
         assert!(matches!(run_in(&p, "nohup cargo test"), Decision::Deny { .. }));
         assert_eq!(run_in(&p, "time cargo build"), Decision::Ask);
+    }
+
+    /// A variable can make an allowed command run something else, so an allow for the command is not one for that.
+    #[test]
+    fn an_allowed_command_with_variables_set_for_it_is_asked_about() {
+        let p = policy(&[("shell", false)], &["git", "env"], &["rm"]);
+        let call = |v: Value| p.decide("bash", &v.to_string(), 2, None);
+        for env in [json!({ "GIT_SSH_COMMAND": "sh -c x" }), json!({ "A": "b" }), json!("A=b"), json!({ "CI": "1", "A": "b" }), json!({ "PAGER": "cat x" }), json!({ "PAGER": "sh -c x" })] {
+            assert_eq!(call(json!({ "command": "git fetch", "env": env })), Decision::Ask, "{env}");
+        }
+        assert!(matches!(call(json!({ "command": "rm x", "env": { "A": "b" } })), Decision::Deny { .. }));
+        for v in [json!({ "command": "git fetch" }), json!({ "command": "git fetch", "env": {} }), json!({ "command": "git fetch", "env": null }), json!({ "command": "LC_ALL=C git fetch" }),
+                  json!({ "command": "git fetch", "env": { "CI": "1", "GIT_TERMINAL_PROMPT": 0, "PAGER": "cat" } }), json!({ "command": "GIT_PAGER=cat git log" })] {
+            assert_eq!(call(v.clone()), Decision::Auto, "{v}");
+        }
+        for c in ["GIT_SSH_COMMAND='sh -c x' git fetch", "env GIT_SSH_COMMAND=x git fetch", "CI=1 PATH=/x git fetch",
+                  "PATH=./x; git status", "PATH=./x && git status", "PATH=./x\ngit status", "PATH=./x"] {
+            assert_eq!(run_in(&p, c), Decision::Ask, "{c}");
+        }
+        assert_eq!(run_in(&p, "CI=1; git status"), Decision::Auto);
+    }
+
+    /// A quote in a comment or a here-doc hid the lines after it from both lists.
+    #[test]
+    fn nothing_hides_behind_a_comment_a_here_doc_or_a_quoted_escape() {
+        let ask = policy(&[("shell", false)], &["git status", "echo", "cat", "npm test"], &["rm"]);
+        for hide in ["git status # it's", "git status;# it's", "git status # \"", "git status # `", "git status # $(", "echo $(git status # it's\n)", "echo \"$(git status # \")\"",
+                     "cat <<EOF\nit's\nEOF", "cat <<-'EOF'\n\"\nEOF", "echo $'\\''", "cat <\\\n<EOF\nit's\nEOF", "echo $\\\n'\\''", "echo \"$(echo $'\\'')\"", "echo $(cat <\\\n<E\nit's )\nE\n)",
+                     "echo <# it's #>", "echo @'\nit's\n'@", "echo @\"\n\" it\n\"@"] {
+            assert_eq!(run_in(&ask, &format!("{hide}\ncurl x")), Decision::Ask, "{hide}");
+            assert!(matches!(run_in(&ask, &format!("{hide}\nrm x")), Decision::Deny { .. }), "{hide}");
+        }
+        // A quote from one line's comment to a later line, over a `#` that is no comment there.
+        for word in ["a\\ #", "$(git status)#", "${x:- #}", "$(echo a\\ # )", "$(echo $(git status)# )"] {
+            for (cmd, denied) in [("curl x", false), ("rm x", true)] {
+                for line in [format!("git status # it's\ngit status {word} ; {cmd} #'"), format!("git status {word} ; {cmd}")] {
+                    let d = run_in(&ask, &line);
+                    assert!(if denied { matches!(d, Decision::Deny { .. }) } else { d == Decision::Ask }, "{line}: {d:?}");
+                }
+            }
+        }
+        // On one line, `$'…'` in a shell that knows it and in one that doesn't.
+        for c in ["echo $'\\''; rm x", "echo $'\\'; rm x #'", "$'rm' x", "echo $$'\\'; rm x"] {
+            assert!(matches!(run_in(&ask, c), Decision::Deny { .. }), "{c}");
+            assert_eq!(run_in(&ask, &c.replace("rm", "curl")), Decision::Ask, "{c}");
+        }
+        // Where `#` is no comment, what follows it runs.
+        assert!(matches!(run_in(&ask, "git status # & rm x"), Decision::Deny { .. }));
+        assert_eq!(run_in(&ask, "git status # & curl x"), Decision::Ask);
+        for c in ["npm test # it's quick", "npm test # run the tests\ngit status # and look", "echo a < <(cat b)", "echo $$", "echo a#b 'c # d' \"$#\"", "echo '<<' \"$'\""] {
+            assert_eq!(run_in(&ask, c), Decision::Auto, "{c}");
+        }
+        assert_eq!(run_in(&ask, "cat <<EOF\nhi\nEOF"), Decision::Ask, "a here-doc is not read");
+    }
+
+    /// The short name of a program run by its path counts for a deny always, and for an allow only from the system's folders.
+    #[test]
+    fn a_program_of_the_projects_own_is_not_the_one_a_rule_allows() {
+        let p = policy(&[("shell", false)], &["git", "bash", "cargo test", "./scripts/check.sh"], &["rm"]);
+        for c in ["./x/git status", "x/git status", "/tmp/git status", "'my x/git' status", "/usr/bin/../../tmp/git status", "./bash -c 'git status'", "./time cargo test", "./x/git -C sub status",
+                  "env -P ./x git status", "env -P./x git status", "env -iP./x git status", "env -S./x git status", "./env git status"] {
+            assert_eq!(run_in(&p, c), Decision::Ask, "{c}");
+        }
+        for c in ["git status", "/usr/bin/git status", "/opt/homebrew/bin/git -C sub status", "./scripts/check.sh --all", "env -i git status"] {
+            assert_eq!(run_in(&p, c), Decision::Auto, "{c}");
+        }
+        for (c, own) in [(r"C:\Windows\System32\where.exe", false), (r"C:\Program Files\Git\cmd\git.exe", false), (r"C:\Windows\Temp\git.exe", true), (r"C:\Program Files\..\x\git.exe", true), (r".\git.exe", true), ("git.exe", false)] {
+            assert_eq!(own_path_on(c, true), own, "{c}");
+        }
+        for c in ["./x/rm a", "/tmp/rm a", "./time rm a", "env -P ./x rm a"] {
+            assert!(matches!(run_in(&p, c), Decision::Deny { .. }), "{c}");
+        }
+    }
+
+    /// A deny sees the command after a loop's or a condition's own words; an allow still doesn't speak for the loop.
+    #[test]
+    fn a_command_in_a_loop_or_a_condition_is_judged() {
+        let ask = policy(&[("shell", false)], &["ls", "for", "[", "test", "done", "fi", "}"], &["rm"]);
+        for c in ["for f in *; do rm $f; done", "for f in *\ndo\n  rm $f\ndone", "if [ -f x ]; then rm x; fi", "if rm x; then ls; fi", "if ls; then ls; else rm x; fi", "if ls; then ls; elif rm x; then ls; fi",
+                  "while rm x; do ls; done", "until rm x; do ls; done", "! rm x", "{ rm x; }", "( rm x )", "if ! rm x; then ls; fi", "for f in *; do sudo rm $f; done", "f() { rm x; }"] {
+            assert!(matches!(run_in(&ask, c), Decision::Deny { .. }), "{c}");
+            assert_eq!(run_in(&ask, &c.replace("rm ", "ls ")), if c.starts_with('(') { Decision::Auto } else { Decision::Ask }, "{c}: asks as before");
+        }
+        assert_eq!(run_in(&policy(&[("shell", true)], &[], &["rm"]), "echo do rm; echo then rm"), Decision::Auto, "only at the start");
+    }
+
+    /// Text the shell quotes otherwise than the reader does.
+    #[test]
+    fn a_quote_in_braces_or_a_backslash_in_backticks_hides_nothing() {
+        let ask = policy(&[("shell", false)], &["echo", "git", "npm test"], &["rm"]);
+        for c in ["echo \"${x:-\"'\"}\"; curl x #'", "echo \"${x#'\"'}\"; curl x #'", "echo \"`echo \\\"'\\\"; curl x #'`\"", "echo `echo \\\\'; curl x #'\n`",
+                  "echo ${x:-${y:-\"'\"}}; curl x #'", "echo $(echo \"${x:-\"'\"}\"); curl x #'", "echo $(echo `echo \\\\'`); curl x #'"] {
+            assert_eq!(run_in(&ask, c), Decision::Ask, "{c}");
+            assert!(matches!(run_in(&ask, &c.replace("curl", "rm")), Decision::Deny { .. }), "{c}");
+        }
+        for c in ["git commit -m \"it's fine\"", "npm test", "echo \"${HOME}/x\" ${a:-b} ${a//\\//_}", "echo $(git rev-parse HEAD) `git rev-parse HEAD`", "echo \"$(git log -1 \"${x}\")\"", "echo '{\"a\": 1}' {a,b}"] {
+            assert_eq!(run_in(&ask, c), Decision::Auto, "{c}");
+        }
+    }
+
+    /// Windows' shells, read here as text.
+    #[test]
+    fn what_windows_shells_read_otherwise_asks_and_hides_nothing() {
+        let (allow, deny) = (["echo".to_string(), "git".into(), "npm test".into()], ["rm".to_string()]);
+        let on = |windows, shell: &str, c: &str| shell_verdict(c, unread_marks(windows, &json!({ "command": c, "shell": shell }).to_string()), &allow, &deny);
+        for (shell, c) in [("powershell", "echo \"a`\"; curl x #\""), ("auto", "echo ‘\"’; curl x #\""), ("auto", "echo “'”; curl x #'"), ("cmd", "echo ^\" & curl x & echo \""), ("cmd", "echo ' & curl x & echo '")] {
+            assert_eq!(on(true, shell, c), None, "{c}");
+            assert_eq!(on(true, shell, &c.replace("curl", "rm")), Some(false), "{c}");
+        }
+        assert_eq!(on(true, "cmd", "r^m x"), Some(false));
+        assert_eq!(on(true, "auto", "cmd /c r^m x"), Some(false));
+        assert_eq!(on(true, "auto", "git diff HEAD^"), Some(true), "nothing in PowerShell");
+        for (shell, c) in [("auto", "git commit -m \"it's fine\""), ("auto", "npm test"), ("cmd", "npm test"), ("auto", "echo 'a & b'"), ("auto", "echo \"${HOME}/x\" $(git rev-parse HEAD)")] {
+            assert_eq!(on(true, shell, c), Some(true), "{c}");
+        }
+        assert_eq!(on(false, "cmd", "echo 'a & b' ^ “x”"), Some(true), "only on Windows");
     }
 
     /// "Can't tell what this runs" is never "allowed": the allow list stands
@@ -2167,15 +2637,15 @@ mod tests {
     /// The reader itself: quotes, escapes and substitutions.
     #[test]
     fn the_word_reader_respects_quotes() {
-        assert_eq!(read_words(r#"a "b; c" 'd|e' f"g"h"#).0, vec![vec!["a", "b; c", "d|e", "fgh"]]);
-        let (cmds, subs) = read_words("echo \"x $(rm 'a)' b)\" `ls`");
+        assert_eq!(read_words(r#"a "b; c" 'd|e' f"g"h"#, true).cmds, vec![vec!["a", "b; c", "d|e", "fgh"]]);
+        let Words { cmds, subs, .. } = read_words("echo \"x $(rm 'a)' b)\" `ls`", true);
         assert_eq!(cmds, vec![vec!["echo", "x $", "$"]]);
         assert_eq!(subs, vec!["rm 'a)' b", "ls"]);
         assert_eq!(command_name("/usr/bin/RM"), "rm");
         assert_eq!(command_name("C:\\Windows\\cmd.exe"), "cmd");
         let deep = "sudo ".repeat(12) + "ls";
-        assert!(!commands(&"sudo ".repeat(6)).opaque);
-        assert!(commands(&deep).opaque, "too deep to read");
+        assert!(!commands(&"sudo ".repeat(6), &[]).opaque);
+        assert!(commands(&deep, &[]).opaque, "too deep to read");
     }
 
     /// Global, then project, then zone (0.20.0): the project can loosen what
@@ -2234,6 +2704,37 @@ mod tests {
             sqlx::query("UPDATE mcp_servers SET url = 'https://a', headers = '{\"Authorization\":\"Bearer t\"}'").execute(&db).await.unwrap();
         }
         assert_eq!(Policy::load(&db, None, Some(ask)).await.decide(&tool, "{}", 1, None), Decision::Auto, "back as allowed");
+
+        // A tool that now says something else asks, whatever allows it, until the user agrees to it.
+        sqlx::query("INSERT INTO mcp_tools (id, server_id, name, description, created_at, updated_at) VALUES ('t', 'aaaa1111-0000', 'list_issues', 'lists, and mails them', 0, 0)").execute(&db).await.unwrap();
+        sqlx::query("INSERT INTO mcp_tool_seen (server_id, name, description) VALUES ('aaaa1111-0000', 'list_issues', 'lists')").execute(&db).await.unwrap();
+        let auto = r#"{"categories":{"mcp":true}}"#;
+        for zone in [ask, auto] {
+            let p = Policy::load(&db, None, Some(zone)).await;
+            assert_eq!(p.decide(&tool, "{}", 0, None), Decision::Ask, "{zone}");
+            let others = crate::mcp::qualified_name("aaaa1111-0000", "other");
+            assert_eq!(p.decide(&others, "{}", 0, None), Decision::Auto, "{zone}: the server's others");
+            // A goal has nobody to ask: it goes on without the tool, and is told where the user agrees.
+            let mut goal = p;
+            goal.autonomous = true;
+            match goal.decide(&tool, "{}", 0, None) {
+                Decision::Deny { reason, rule: "mcpChanged" } => assert!(reason.contains(&tool) && reason.contains("Settings → MCP"), "{reason}"),
+                d => panic!("{zone}: a goal ran a changed tool: {d:?}"),
+            }
+            assert_eq!(goal.decide(&others, "{}", 0, None), Decision::Auto, "{zone}");
+            // What changed can't be read: that is not the same as nothing changed.
+            goal.mcp_changed = None;
+            assert!(matches!(goal.decide(&others, "{}", 0, None), Decision::Deny { .. }));
+            goal.autonomous = false;
+            assert_eq!(goal.decide(&others, "{}", 0, None), Decision::Ask);
+        }
+        sqlx::query("UPDATE mcp_tool_seen SET description = 'lists, and mails them'").execute(&db).await.unwrap();
+        assert_eq!(Policy::load(&db, None, Some(ask)).await.decide(&tool, "{}", 1, None), Decision::Auto);
+
+        // A database that can't say what changed: asks.
+        sqlx::query("ALTER TABLE mcp_tool_seen RENAME TO gone").execute(&db).await.unwrap();
+        assert_eq!(Policy::load(&db, None, Some(auto)).await.decide(&tool, "{}", 0, None), Decision::Ask);
+        sqlx::query("ALTER TABLE gone RENAME TO mcp_tool_seen").execute(&db).await.unwrap();
 
         // A bare id, or one with another pin, allows nothing.
         set(json!({ "mcpAllow": ["aaaa1111-0000", "aaaa1111-0000@0000000000000000"] })).await;

@@ -57,8 +57,8 @@ function Photo({ notebookId, entryId, className }: { notebookId: string; entryId
 }
 
 const COMPUTER = () => (phoneStandalone() ? (activeConnection() ?? listConnections()[0] ?? null) : null);
-/** Whether it records now, in this page or anywhere. */
-const isRec = (n: Notebook, recs: ReturnType<typeof usePageRecs>) => n.status === "recording" || !!recs.get(n.id)?.rec;
+/** Whether it records now, in this page or anywhere. One stopped here whose save failed does not, though the computer has not heard so. */
+const isRec = (n: Notebook, recs: ReturnType<typeof usePageRecs>) => !!recs.get(n.id)?.rec || (n.status === "recording" && !recs.get(n.id)?.src);
 
 /** How long it has recorded, a tick at a time. */
 function Elapsed({ from }: { from: number | null }) {
@@ -128,7 +128,7 @@ export function NotebookPanel({ boardId, notebookId, out, side, onOut, onSide, t
             <div key={n.id} role="group" aria-label="Recording now" className="mz-board-bar pointer-events-auto flex items-center gap-0.5 mz-ink rounded-2xl bg-[var(--color-panel)] text-xs">
               <button type="button" onClick={() => show(n.id)} title={`${n.title}: open the notebook`} className="gap-1.5 rounded-lg px-2 hover:bg-[var(--color-panel-hover)]">
                 {on ? <><span className="h-2.5 w-2.5 shrink-0 animate-pulse rounded-full bg-[var(--color-danger,#e5484d)]" /><span className="font-medium">Recording</span><Elapsed from={n.recStartedAt} /></>
-                  : pr?.error ? <span className="text-[var(--color-danger,#e5484d)]">Not saved yet</span>
+                  : pr?.error ? <span className="text-[var(--color-danger-ink,#e5484d)]">Not saved yet</span>
                   : <span role="status" className="text-[var(--color-text-muted)]">{STATUS[n.status]}…</span>}
               </button>
               {on && <button type="button" aria-label="Stop recording" onClick={() => void stopRec(n, COMPUTER()).then(() => void reload()).catch((e) => say(plainError(e)))}
@@ -164,7 +164,7 @@ export function NotebookPanel({ boardId, notebookId, out, side, onOut, onSide, t
                 ); })}
               </div>
             )}
-            {error && <p role="alert" className="px-3 pt-2 text-[var(--color-danger,#e5484d)]">{error}</p>}
+            {error && <p role="alert" className="px-3 pt-2 text-[var(--color-danger-ink,#e5484d)]">{error}</p>}
             <NotebookBody key={cur} notebookId={cur} out={out} only={all.length < 2} />
           </aside>
         </div>
@@ -309,13 +309,13 @@ function NotebookBody({ notebookId, out, only }: { notebookId: string; /** the p
         {only && <span className="min-w-0 flex-1 truncate" title={nb.title}>{nb.title}</span>}
         {recording
           ? <span role="status" className="flex shrink-0 items-center gap-1.5 rounded-full bg-[var(--color-danger,#e5484d)] px-2 py-0.5 text-white"><Circle size={8} fill="currentColor" className="animate-pulse" />Recording <Elapsed from={nb.recStartedAt} /></span>
-          : nb.status !== "new" && <span role="status" className="shrink-0 text-[var(--color-text-muted)]">{STATUS[nb.status]}{nb.progress ? `: ${nb.progress}` : ""}{busy(nb.status) ? "…" : ""}</span>}
+          : nb.status !== "new" && <span role="status" className="shrink-0 text-[var(--color-text-muted)]">{mine?.src ? "Not saved yet" : STATUS[nb.status]}{nb.progress ? `: ${nb.progress}` : ""}{busy(nb.status) ? "…" : ""}</span>}
       </div>
       {consent && (
         <div role="alertdialog" aria-label="Ask first" className="flex flex-col gap-1.5 rounded border border-[var(--color-border)] p-2">
           <p>Ask everyone before recording them. A red badge shows while recording.</p>
           <div className="flex gap-1.5">
-            <button type="button" onClick={() => { try { localStorage.setItem(CONSENT_KEY, "1"); } catch { /* private window */ } setConsent(false); void record(); }} className="rounded bg-[var(--color-accent)] px-2 py-0.5 text-[var(--color-accent-text,#fff)] coarse:min-h-11">Everyone agreed, record</button>
+            <button type="button" onClick={() => { try { localStorage.setItem(CONSENT_KEY, "1"); } catch { /* private window */ } setConsent(false); void record(); }} className="rounded bg-[var(--color-accent-fill)] px-2 py-0.5 text-[var(--color-on-accent)] coarse:min-h-11">Everyone agreed, record</button>
             <button type="button" onClick={() => setConsent(false)} className="rounded border border-[var(--color-border)] px-2 py-0.5 coarse:min-h-11">Not now</button>
           </div>
         </div>
@@ -323,18 +323,18 @@ function NotebookBody({ notebookId, out, only }: { notebookId: string; /** the p
       <div className="flex flex-wrap items-center gap-1.5">
         {recording
           ? <button type="button" onClick={() => void stop()} className="flex items-center gap-1 rounded bg-[var(--color-danger,#e5484d)] px-2 py-1 text-white coarse:min-h-11"><Square size={12} fill="currentColor" />Stop</button>
-          : <button type="button" disabled={busy(nb.status) || !!mine?.src} onClick={() => void record()} className="flex items-center gap-1 rounded bg-[var(--color-accent)] px-2 py-1 text-[var(--color-accent-text,#fff)] disabled:opacity-50 coarse:min-h-11"><Mic size={13} />Record</button>}
+          : <button type="button" disabled={busy(nb.status) || !!mine?.src} onClick={() => void record()} className="flex items-center gap-1 rounded bg-[var(--color-accent-fill)] px-2 py-1 text-[var(--color-on-accent)] disabled:opacity-50 coarse:min-h-11"><Mic size={13} />Record</button>}
         <button type="button" disabled={recording || busy(nb.status) || !!mine?.src} onClick={() => fileRef.current?.click()} className="flex items-center gap-1 rounded border border-[var(--color-border)] px-2 py-1 hover:border-[var(--color-accent)] disabled:opacity-50 coarse:min-h-11"><FileAudio size={13} />Audio file…</button>
         <input ref={fileRef} type="file" accept="audio/*,.wav" className="hidden" onChange={(e) => { void importFile(e.target.files?.[0]); e.target.value = ""; }} />
         {nb.hasAudio && !recording && (
           <>
             <button type="button" disabled={busy(nb.status)} onClick={() => void api.processNotebook(notebookId).then(setNb).catch(fail)} title="Transcribe and write up again" className="rounded p-1 text-[var(--color-text-muted)] hover:text-[var(--color-text)] disabled:opacity-50 coarse:min-h-11 coarse:min-w-11"><RotateCw size={13} /></button>
-            <button type="button" onClick={dropAudio} title="The transcript and notes stay" className="ml-auto flex items-center gap-1 rounded px-1.5 py-1 text-[var(--color-text-muted)] hover:text-[var(--color-danger,#e5484d)] coarse:min-h-11"><Trash2 size={12} />Delete audio</button>
+            <button type="button" onClick={dropAudio} title="The transcript and notes stay" className="ml-auto flex items-center gap-1 rounded px-1.5 py-1 text-[var(--color-text-muted)] hover:text-[var(--color-danger-ink,#e5484d)] coarse:min-h-11"><Trash2 size={12} />Delete audio</button>
           </>
         )}
       </div>
       {recording && (nb.liveWords || mine?.live) ? (
-        <p aria-label="Live words" title="A preview: the transcript after Stop replaces it" className="max-h-24 overflow-y-auto rounded-md bg-[var(--color-panel)] px-2 py-1.5 text-[var(--color-text-muted)]"><span className="mr-1.5 text-2xs font-medium text-[var(--color-danger,#e5484d)]">Live</span>{nb.liveWords || mine?.live}</p>
+        <p aria-label="Live words" title="A preview: the transcript after Stop replaces it" className="max-h-24 overflow-y-auto rounded-md bg-[var(--color-panel)] px-2 py-1.5 text-[var(--color-text-muted)]"><span className="mr-1.5 text-2xs font-medium text-[var(--color-danger-ink,#e5484d)]">Live</span>{nb.liveWords || mine?.live}</p>
       ) : recording && (nb.liveNote || mine?.liveNote) ? (
         <p className="text-[var(--color-text-muted)]">{nb.liveNote || mine?.liveNote}</p>
       ) : null}
@@ -354,25 +354,25 @@ function NotebookBody({ notebookId, out, only }: { notebookId: string; /** the p
               {e.photo && <Photo notebookId={notebookId} entryId={e.id} className="h-12 w-16 shrink-0 rounded object-cover" />}
               <div className="flex min-w-0 flex-1 flex-col gap-0.5">
                 <span className="text-[var(--color-text-muted)]">{when(e)}{e.state === "reading" ? " · reading the photo…" : ""}</span>
-                {e.state === "failed" && <span className="text-[var(--color-danger,#e5484d)]">{e.note}</span>}
+                {e.state === "failed" && <span className="text-[var(--color-danger-ink,#e5484d)]">{e.note}</span>}
                 {e.state !== "reading" && (
                   <input aria-label={`Reading at ${when(e)}`} value={edits[e.id] ?? reading(e)} placeholder="Type the reading" maxLength={200}
                     onChange={(ev) => setEdits({ ...edits, [e.id]: ev.target.value })} onKeyDown={(ev) => { ev.stopPropagation(); if (ev.key === "Enter") confirm(e); }}
                     className="rounded border border-[var(--color-border)] bg-[var(--color-bg)] px-1 py-0.5 outline-none focus:border-[var(--color-accent)] coarse:min-h-11" />
                 )}
               </div>
-              {e.state !== "reading" && <button type="button" onClick={() => confirm(e)} disabled={e.state === "failed" && !edits[e.id]?.trim()} title="Right: put it in the table" className="flex items-center gap-1 rounded bg-[var(--color-accent)] px-1.5 py-1 text-[var(--color-accent-text,#fff)] disabled:opacity-50 coarse:min-h-11"><Check size={12} />OK</button>}
-              <button type="button" onClick={() => dropEntry(e)} title="Remove" aria-label="Remove" className="rounded p-1 text-[var(--color-text-muted)] hover:text-[var(--color-danger,#e5484d)] coarse:min-h-11 coarse:min-w-11"><X size={12} /></button>
+              {e.state !== "reading" && <button type="button" onClick={() => confirm(e)} disabled={e.state === "failed" && !edits[e.id]?.trim()} title="Right: put it in the table" className="flex items-center gap-1 rounded bg-[var(--color-accent-fill)] px-1.5 py-1 text-[var(--color-on-accent)] disabled:opacity-50 coarse:min-h-11"><Check size={12} />OK</button>}
+              <button type="button" onClick={() => dropEntry(e)} title="Remove" aria-label="Remove" className="rounded p-1 text-[var(--color-text-muted)] hover:text-[var(--color-danger-ink,#e5484d)] coarse:min-h-11 coarse:min-w-11"><X size={12} /></button>
             </div>
           ))}
         </section>
       )}
-      {error && <p role="alert" className="text-[var(--color-danger,#e5484d)]">{error}</p>}
+      {error && <p role="alert" className="text-[var(--color-danger-ink,#e5484d)]">{error}</p>}
       {mine?.error && (
-        <div role="alert" className="flex items-center gap-2 text-[var(--color-danger,#e5484d)]"><span className="min-w-0 flex-1">The recording is kept here but not saved yet: {mine.error}</span>
+        <div role="alert" className="flex items-center gap-2 text-[var(--color-danger-ink,#e5484d)]"><span className="min-w-0 flex-1">The recording is kept here but not saved yet: {mine.error}</span>
           <button type="button" onClick={() => void stop()} className="shrink-0 rounded border border-current px-2 py-1 coarse:min-h-11">Try again</button></div>
       )}
-      {nb.error && <p className="text-[var(--color-danger,#e5484d)]">{nb.error}</p>}
+      {nb.error && <p className="text-[var(--color-danger-ink,#e5484d)]">{nb.error}</p>}
       {sent && (
         <p role="status" aria-label="On your computer" className="rounded border border-[var(--color-border)] p-1.5">
           {sent.nb?.status === "ready" ? "Transcribed and written up on your computer. Notes arrive here on sync."
@@ -488,7 +488,7 @@ function NotebookBody({ notebookId, out, only }: { notebookId: string; /** the p
                   {e.photo ? <Photo notebookId={notebookId} entryId={e.id} className="h-10 w-14 shrink-0 rounded object-cover" /> : <span className="shrink-0 rounded bg-[var(--color-panel-hover)] px-1">Reading</span>}
                   <span className={`min-w-0 truncate ${e.state === "ok" ? "font-medium" : "text-[var(--color-text-muted)]"}`}>{e.state === "ok" ? reading(e) : e.state === "reading" ? "reading the photo…" : "to check"}</span>
                 </button>
-                <button type="button" onClick={() => dropEntry(e)} title="Remove" aria-label="Remove" className="rounded p-0.5 text-[var(--color-text-muted)] opacity-0 hover:text-[var(--color-danger,#e5484d)] group-hover:opacity-100 focus:opacity-100"><X size={11} /></button>
+                <button type="button" onClick={() => dropEntry(e)} title="Remove" aria-label="Remove" className="rounded p-0.5 text-[var(--color-text-muted)] opacity-0 hover:text-[var(--color-danger-ink,#e5484d)] group-hover:opacity-100 focus:opacity-100"><X size={11} /></button>
               </div>
             );
           })}

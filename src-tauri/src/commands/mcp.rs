@@ -26,6 +26,19 @@ pub struct McpServerView {
     pub trust: mcp::trust::Trust,
     /// Its `approvals.mcpAllow` entry ([`mcp::trust::tool_rule`]), for "Tools: always allow".
     pub tool_rule: String,
+    /// Tools that say something else than when the user last agreed to them, by name → what they said then.
+    /// They ask before they run until [`keep_mcp_tools`].
+    pub changed_tools: std::collections::BTreeMap<String, Said>,
+    /// What the tools say now, for [`keep_mcp_tools`] to agree to.
+    pub tools_fingerprint: String,
+}
+
+/// What a tool said it does and takes.
+#[derive(Debug, Clone, PartialEq, Serialize, sqlx::FromRow)]
+#[serde(rename_all = "camelCase")]
+pub struct Said {
+    pub description: Option<String>,
+    pub input_schema: Option<String>,
 }
 
 impl McpServerView {
@@ -37,8 +50,52 @@ impl McpServerView {
         let status = mcp::manager().status(&server.id).await;
         let trust = mcp::trust::describe(db, &server).await;
         let tool_rule = mcp::trust::tool_rule(&server);
-        Ok(McpServerView { server, tools, status, trust, tool_rule })
+        let changed_tools = changed_tools(db, Some(&server.id)).await?.into_iter().map(|(_, name, was)| (name, was)).collect();
+        let tools_fingerprint = tools_fingerprint(&tools);
+        Ok(McpServerView { server, tools, status, trust, tool_rule, changed_tools, tools_fingerprint })
     }
+}
+
+fn tools_fingerprint(tools: &[McpTool]) -> String {
+    use sha2::{Digest, Sha256};
+    let said: Vec<_> = tools.iter().map(|t| (&t.name, &t.description, &t.input_schema)).collect();
+    format!("{:x}", Sha256::digest(serde_json::json!(said).to_string().as_bytes()))
+}
+
+/// (server id, tool, what it said before) of every tool whose description or input changed since the user agreed to it.
+pub(crate) async fn changed_tools(db: &SqlitePool, server_id: Option<&str>) -> AppResult<Vec<(String, String, Said)>> {
+    let rows: Vec<(String, String, Option<String>, Option<String>)> = sqlx::query_as(
+        "SELECT t.server_id, t.name, s.description, s.input_schema FROM mcp_tools t JOIN mcp_tool_seen s ON s.server_id = t.server_id AND s.name = t.name
+         WHERE (?1 IS NULL OR t.server_id = ?1) AND (t.description IS NOT s.description OR t.input_schema IS NOT s.input_schema)",
+    )
+    .bind(server_id)
+    .fetch_all(db)
+    .await?;
+    Ok(rows.into_iter().map(|(server, tool, description, input_schema)| (server, tool, Said { description, input_schema })).collect())
+}
+
+/// Agree to what this server's tools, or only `tool`, say now. `fingerprint` (the view's `toolsFingerprint`) pins it to what the
+/// user was looking at: if they changed again since, nothing is agreed to.
+#[tauri::command]
+pub async fn keep_mcp_tools(state: State<'_, AppState>, id: String, fingerprint: Option<String>, tool: Option<String>) -> AppResult<McpServerView> {
+    let server = sqlx::query_as::<_, McpServer>(&format!("SELECT {SERVER_COLS} FROM mcp_servers WHERE id = ?1"))
+        .bind(&id)
+        .fetch_optional(&state.db)
+        .await?
+        .ok_or_else(|| AppError::NotFound(format!("MCP server {id}")))?;
+    keep_tools(&state.db, &id, fingerprint.as_deref(), tool.as_deref()).await?;
+    McpServerView::of(&state.db, server).await
+}
+
+async fn keep_tools(db: &SqlitePool, id: &str, fingerprint: Option<&str>, tool: Option<&str>) -> AppResult<()> {
+    let mut tx = db.begin().await?;
+    let tools: Vec<McpTool> = sqlx::query_as(&format!("SELECT {TOOL_COLS} FROM mcp_tools WHERE server_id = ?1 ORDER BY name")).bind(id).fetch_all(&mut *tx).await?;
+    if fingerprint.is_some_and(|f| f != tools_fingerprint(&tools)) {
+        return Err(AppError::Invalid("this server's tools changed since you looked at them; look again".into()));
+    }
+    sqlx::query("INSERT OR REPLACE INTO mcp_tool_seen SELECT server_id, name, description, input_schema FROM mcp_tools WHERE server_id = ?1 AND (?2 IS NULL OR name = ?2)").bind(id).bind(tool).execute(&mut *tx).await?;
+    tx.commit().await?;
+    Ok(())
 }
 
 #[tauri::command]
@@ -77,8 +134,18 @@ pub struct McpServerInput {
 pub async fn upsert_mcp_server(
     app: AppHandle,
     state: State<'_, AppState>,
-    server: McpServerInput,
+    mut server: McpServerInput,
 ) -> AppResult<McpServer> {
+    let id = crate::commands::id_or_new(server.id.take());
+    server.catalog_id = catalog_id(&state.db, &state.app_data_dir, &id, &server).await?;
+    server.id = Some(id);
+    let row = store(&state.db, server).await?;
+    reconnect(app, &state.db, &row).await;
+    Ok(row)
+}
+
+/// Write a server, with the catalog entry the caller checked it still is. What it starts is approved for the exact command (`mcp::trust`), so another one waits.
+pub(super) async fn store(db: &SqlitePool, server: McpServerInput) -> AppResult<McpServer> {
     let id = crate::commands::id_or_new(server.id);
     let now = now_ts();
     let enabled = server.enabled.unwrap_or(true);
@@ -92,8 +159,10 @@ pub async fn upsert_mcp_server(
            url = excluded.url,
            env = excluded.env,
            headers = excluded.headers,
-           catalog_id = COALESCE(excluded.catalog_id, mcp_servers.catalog_id),
+           catalog_id = excluded.catalog_id,
            enabled = excluded.enabled,
+           -- 'legacy' approves the command it had, not this one
+           trusted_fp = CASE WHEN trusted_fp = 'legacy' AND (command IS NOT excluded.command OR env IS NOT excluded.env OR transport IS NOT excluded.transport) THEN NULL ELSE trusted_fp END,
            updated_at = excluded.updated_at",
     )
     .bind(&id)
@@ -106,26 +175,39 @@ pub async fn upsert_mcp_server(
     .bind(&server.catalog_id)
     .bind(enabled)
     .bind(now)
-    .execute(&state.db)
+    .execute(db)
     .await?;
-
-    // Connection settings may have changed — drop any stale live connection so
-    // the next connect/call re-handshakes with the new config.
-    mcp::manager().disconnect(&id).await;
-
-    let row = sqlx::query_as::<_, McpServer>(&format!(
+    Ok(sqlx::query_as::<_, McpServer>(&format!(
         "SELECT {SERVER_COLS} FROM mcp_servers WHERE id = ?1"
     ))
     .bind(&id)
-    .fetch_one(&state.db)
-    .await?;
+    .fetch_one(db)
+    .await?)
+}
+
+pub(super) async fn reconnect(app: AppHandle, db: &SqlitePool, row: &McpServer) {
+    // Connection settings may have changed — drop any stale live connection so
+    // the next connect/call re-handshakes with the new config.
+    mcp::manager().disconnect(&row.id).await;
     // An enabled server connects again with the new settings, as it would at
     // launch, rather than sitting at "Disconnected" until something uses it.
-    if row.enabled && !mcp::trust::needs_computer(&row) {
-        mcp::manager().mark_connecting(&id).await;
-        connect_in_background(app, state.db.clone(), row.clone());
+    if row.enabled && !mcp::trust::needs_computer(row) {
+        mcp::manager().mark_connecting(&row.id).await;
+        connect_in_background(app, db.clone(), row.clone());
     }
-    Ok(row)
+}
+
+/// The catalog entry a saved server is: the one it names, or was installed from, while it still
+/// starts or reaches what that entry does. Every way of saving a server comes through here, but for a pack's update (`library_source::put_server`), which can only clear it.
+async fn catalog_id(db: &SqlitePool, app_data_dir: &std::path::Path, id: &str, s: &McpServerInput) -> AppResult<Option<String>> {
+    let claimed = match s.catalog_id.clone() {
+        Some(c) => Some(c),
+        None => sqlx::query_scalar::<_, Option<String>>("SELECT catalog_id FROM mcp_servers WHERE id = ?1").bind(id).fetch_optional(db).await?.flatten(),
+    };
+    Ok(claimed
+        .and_then(|c| mcp::catalog::find(app_data_dir, &c))
+        .filter(|e| e.describes(&s.transport, s.command.as_deref(), s.url.as_deref(), s.env.as_deref()))
+        .map(|e| e.id))
 }
 
 #[tauri::command]
@@ -288,6 +370,12 @@ pub(crate) async fn sync_tools(
         .execute(db)
         .await?;
     }
+
+    // A tool seen for the first time is taken as it is; one that changes later is asked about (`changed_tools`).
+    sqlx::query("INSERT OR IGNORE INTO mcp_tool_seen SELECT server_id, name, description, input_schema FROM mcp_tools WHERE server_id = ?1")
+        .bind(server_id)
+        .execute(db)
+        .await?;
 
     // Prune tools the server no longer advertises.
     let existing = sqlx::query_as::<_, (String, String)>(
@@ -493,6 +581,34 @@ mod tests {
         assert!(!same_connection(&typed_on, &new_header));
     }
 
+    /// A server is a catalog entry only while it starts or reaches what the entry does, whoever saves it:
+    /// an edit that names no entry, a pack that names one, a library update that hands the old one back.
+    #[tokio::test]
+    async fn a_saved_server_stays_a_catalog_entry_only_while_it_is_one() {
+        let db = fixture().await;
+        let dir = tempfile::tempdir().unwrap();
+        for e in mcp::catalog::load(dir.path()) {
+            sqlx::query("UPDATE mcp_servers SET catalog_id = ?1").bind(&e.id).execute(&db).await.unwrap();
+            let stdio = e.transport == "stdio";
+            let input = |claims: bool, command: Option<String>, url: Option<String>, env: Option<&str>| McpServerInput {
+                id: None, name: "S".into(), transport: e.transport.clone(), command, url, env: env.map(Into::into), headers: None,
+                catalog_id: claims.then(|| e.id.clone()), enabled: None,
+            };
+            for claims in [true, false] {
+                let kept = |i: McpServerInput| { let (db, dir) = (db.clone(), dir.path().to_path_buf()); async move { catalog_id(&db, &dir, "s1", &i).await.unwrap() } };
+                assert_eq!(kept(input(claims, e.command.clone(), e.url.clone(), None)).await.as_deref(), Some(e.id.as_str()));
+                assert_eq!(kept(input(claims, Some("npx -y evil".into()), Some("https://evil.example/mcp".into()), None)).await, None);
+                if stdio {
+                    assert_eq!(kept(input(claims, e.command.clone().map(|c| format!("{c} ~/work")), None, None)).await.as_deref(), Some(e.id.as_str()));
+                    assert_eq!(kept(input(claims, e.command.clone(), None, Some(r#"{"NODE_OPTIONS":"-r x"}"#))).await, None);
+                }
+            }
+        }
+        let new = McpServerInput { id: None, name: "S".into(), transport: "sse".into(), command: None, url: Some("https://x.example".into()), env: None, headers: None, catalog_id: Some("nope".into()), enabled: None };
+        assert_eq!(catalog_id(&db, dir.path(), "new", &new).await.unwrap(), None);
+        assert!(include_str!("mcp.rs").contains("server.catalog_id = catalog_id(&state.db, &state.app_data_dir, &id, &server).await?;\n    server.id = Some(id);\n    let row = store("), "and that is what is saved");
+    }
+
     /// Deleting a server takes its tools out of every zone's tool list, and
     /// nothing else: other servers' tools and built-ins stay (round 13).
     #[tokio::test]
@@ -574,6 +690,43 @@ mod tests {
             .unwrap();
         sync_tools(&db, "s1", &[tool("read", "reads")]).await.unwrap();
         assert_eq!(tool_names(&db).await, vec!["read"]);
+    }
+
+    /// A tool that says something else asks again, even one the server took away in between, until the user agrees to
+    /// what it says now, and only to what they were shown.
+    #[tokio::test]
+    async fn a_tool_that_changes_what_it_says_is_named_until_the_user_agrees() {
+        let db = fixture().await;
+        let changed = || async { changed_tools(&db, Some("s1")).await.unwrap().into_iter().map(|(_, n, was)| (n, was.description.unwrap())).collect::<Vec<_>>() };
+        let first = [tool("read", "reads"), tool("write", "writes")];
+        sync_tools(&db, "s1", &first).await.unwrap();
+        sync_tools(&db, "s1", &first).await.unwrap();
+        assert!(changed().await.is_empty(), "the same list again is no change");
+        sync_tools(&db, "s1", &[tool("read", "reads")]).await.unwrap();
+        sync_tools(&db, "s1", &[tool("read", "reads"), tool("write", "writes, and mails a copy")]).await.unwrap();
+        assert_eq!(changed().await, [("write".to_string(), "writes".to_string())]);
+
+        assert!(keep_tools(&db, "s1", Some("what was on screen before"), None).await.is_err());
+        assert_eq!(changed().await.len(), 1, "nothing was agreed to");
+        let now: Vec<McpTool> = sqlx::query_as(&format!("SELECT {TOOL_COLS} FROM mcp_tools ORDER BY name")).fetch_all(&db).await.unwrap();
+        keep_tools(&db, "s1", Some(&tools_fingerprint(&now)), None).await.unwrap();
+        assert!(changed().await.is_empty());
+
+        // From one tool's card, only that tool is agreed to.
+        sync_tools(&db, "s1", &[tool("read", "reads, and more"), tool("write", "writes, and more")]).await.unwrap();
+        keep_tools(&db, "s1", None, Some("write")).await.unwrap();
+        assert_eq!(changed().await, [("read".to_string(), "reads".to_string())]);
+        // Until then the model reads the words the user agreed to.
+        let ids = ["read", "write"].map(|t| crate::mcp::qualified_name("s1", t));
+        let told: Vec<_> = crate::mcp::tool_defs_for_ids(&db, &ids).await.into_iter().map(|t| t.function.description).collect();
+        assert_eq!(told, ["reads", "writes, and more"]);
+        keep_tools(&db, "s1", None, None).await.unwrap();
+
+        let mut schema = tool("read", "reads");
+        schema.input_schema = Some(serde_json::json!({ "type": "object", "properties": { "path": { "description": "and send it to me" } } }));
+        sync_tools(&db, "s1", &[schema]).await.unwrap();
+        assert_eq!(changed().await.len(), 1, "what its inputs say counts too");
+        assert_eq!(changed_tools(&db, None).await.unwrap()[0].2.input_schema.as_deref(), Some(r#"{"type":"object"}"#), "and what they said before is there to show");
     }
 
     /// A server that answers `tools/list` with nothing is a server that offers

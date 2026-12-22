@@ -1,3 +1,5 @@
+import { mayReachWeb, pictureRules, showOnce, usePictureRules, wasShown } from "@/lib/webPictures";
+import { HeldBack } from "./WebPicture";
 import { useCallback, useEffect, useId, useMemo, useRef, useState } from "react";
 import { contentKey, useKept } from "@/lib/kept";
 import { createPortal } from "react-dom";
@@ -117,7 +119,7 @@ function initializeMermaid(mermaid: Mermaid) {
       clusterBorder: t.border,
       edgeLabelBackground: t.panel,
       fontFamily: 'Inter, -apple-system, "Segoe UI", sans-serif',
-      fontSize: "13px",
+      fontSize: `${0.8125 * (parseFloat(document.documentElement.style.fontSize) || 16)}px`, // px is all mermaid measures in
       // Mind maps, timelines and journeys colour by cScale, which "base" derives
       // from the panel colour and then darkens by 25: black on a dark theme.
       // Mid-tone hues (darkened to ~37% lightness) with white labels read on both.
@@ -159,7 +161,8 @@ async function ensureInitialized(): Promise<Mermaid> {
  */
 export async function renderMermaidSvg(source: string): Promise<string | null> {
   const clean = source.trim();
-  if (!clean) return null;
+  // An export keeps a held diagram as its source.
+  if (!clean || (pictureRules().mode !== "show" && !wasShown(clean) && mayReachWeb(clean))) return null;
   const cached = svgCache.get(clean);
   if (cached) return cached;
   const id = "mermaid-export-" + Math.random().toString(36).slice(2, 10);
@@ -261,6 +264,9 @@ export function MermaidBlock({
   // render effect on every re-render.
   const autoFixRef = useRef(autoFix);
   autoFixRef.current = autoFix;
+  // Mermaid fetches while it draws (an image node, a label, a style), so a diagram that could is held whole.
+  const rules = usePictureRules();
+  const held = rules.mode !== "show" && !wasShown(cleanSource) && mayReachWeb(cleanSource);
 
   // A new diagram in the same slot starts over from whatever is known about it.
   useEffect(() => {
@@ -316,8 +322,9 @@ export function MermaidBlock({
   }, [originalSource, repairChatId]);
 
   useEffect(() => {
-    if (!cleanSource) {
-      setLoading(false);
+    if (!cleanSource || held) {
+      setSvg("");
+      setLoading(!!cleanSource);
       return;
     }
 
@@ -368,10 +375,19 @@ export function MermaidBlock({
     return () => {
       cancelled = true;
     };
-  }, [cleanSource, originalSource, renderId, near]);
+  }, [cleanSource, originalSource, renderId, near, held]);
 
   if (repairing) {
     return <MermaidRepairingView />;
+  }
+
+  if (held) {
+    return (
+      <div ref={holderRef} className="my-2">
+        <HeldBack what="This diagram links to the web" onShow={rules.mode === "ask" ? () => showOnce(cleanSource) : undefined} />
+        <pre className="mt-1 overflow-x-auto rounded border border-[var(--color-border)] p-2 text-xs">{cleanSource}</pre>
+      </div>
+    );
   }
 
   if (error) {
@@ -462,6 +478,8 @@ function MermaidViewport({ svg }: { svg: string }) {
   } | null>(null);
   const viewportRef = useRef<HTMLDivElement>(null);
   const contentRef = useRef<HTMLDivElement>(null);
+  // Kept: React 19 sets the HTML again for a new object with the same text, and a diagram's own style sheet then restyles the whole page.
+  const html = useMemo(() => ({ __html: svg }), [svg]);
   // Height of the taller canvas, in px — sized to the diagram it is showing
   // (see `applyBaseline`). Null until the mode has been opened once.
   const [tallHeight, setTallHeight] = useState<number | null>(null);
@@ -518,7 +536,7 @@ function MermaidViewport({ svg }: { svg: string }) {
       setZoom(z);
       // The transform scales about the centre, so the top-left moved out by (z-1)/2 of each side.
       setPan({ x: ((z - 1) * c.offsetWidth) / 2, y: ((z - 1) * c.offsetHeight) / 2 });
-      setInlineHeight(Math.min(600, Math.round(svgEl.clientHeight * z + VIEWPORT_PADDING_Y)));
+      setInlineHeight(Math.min(37.5 * useApp.getState().uiPx, Math.round(svgEl.clientHeight * z + VIEWPORT_PADDING_Y)));
       return;
     }
     if (!v || !c) return;
@@ -792,7 +810,7 @@ function MermaidViewport({ svg }: { svg: string }) {
             transformOrigin: "center center",
             transition: dragRef.current ? "none" : "transform 80ms linear",
           }}
-          dangerouslySetInnerHTML={{ __html: svg }}
+          dangerouslySetInnerHTML={html}
         />
       </div>
       <div className="absolute right-2 top-2 flex items-center gap-1 rounded-md border border-[var(--color-border)] bg-[var(--color-panel)]/90 p-0.5 text-[var(--color-text-muted)] backdrop-blur">
@@ -832,7 +850,7 @@ function MermaidViewport({ svg }: { svg: string }) {
         </ZoomButton>
       </div>
       {edges && <EdgeSegments {...edges} onPan={panToward} />}
-      <div className="pointer-events-none absolute bottom-1.5 left-2 flex items-center gap-1 text-2xs text-[var(--color-text-muted)] opacity-50">
+      <div className="pointer-events-none absolute bottom-1.5 left-2 flex items-center gap-1 text-2xs text-[var(--color-text-muted)]">
         <Move size={10} /> drag to pan · ctrl+wheel or pinch to zoom
         {fullscreen && " · esc to exit"}
       </div>
@@ -1008,7 +1026,7 @@ function MermaidErrorView({
   return (
     <div className="my-2 rounded border border-[var(--color-danger)] bg-[var(--color-panel)] p-3 text-xs">
       <div className="mb-1 flex items-center justify-between gap-2">
-        <span className="text-[var(--color-danger)]">This diagram couldn't be drawn — its source has a mistake</span>
+        <span className="text-[var(--color-danger-ink)]">This diagram couldn't be drawn — its source has a mistake</span>
         {canRepair && (
           <button
             onClick={onRepair}

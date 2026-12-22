@@ -49,9 +49,9 @@ export function SpendLimitNotice({ chatId }: { chatId: string }) {
   return (
     <div className="rounded-lg border border-[var(--color-danger)]/40 bg-[var(--color-danger)]/5 p-3">
       <div className="flex items-start gap-2.5">
-        <CircleSlash size={16} className="mt-px shrink-0 text-[var(--color-danger)]" />
+        <CircleSlash size={16} className="mt-px shrink-0 text-[var(--color-danger-ink)]" />
         <div className="min-w-0 flex-1">
-          <div className="text-sm font-medium text-[var(--color-danger)]">
+          <div className="text-sm font-medium text-[var(--color-danger-ink)]">
             Session spend limit reached
           </div>
           <div className="mt-0.5 text-xs text-[var(--color-text-muted)]">

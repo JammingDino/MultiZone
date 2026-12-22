@@ -18,6 +18,7 @@ use std::process::Stdio;
 use std::time::Duration;
 
 use serde::{Deserialize, Serialize};
+use serde_json::Value;
 use tokio::process::Command;
 
 use crate::error::{AppError, AppResult};
@@ -57,8 +58,20 @@ async fn run(dir: &Path, prog: &str, args: &[&str], env: &[(&str, &str)]) -> App
     Ok(String::from_utf8_lossy(&out.stdout).into_owned())
 }
 
+/// The arguments for a git call the app makes itself. Agents can write a repository's config and hooks, and this call isn't
+/// sandboxed: what they left there must not run. So the user's own hooks don't run for the app's bookkeeping either.
+pub(crate) fn plain_git<'a>(args: &[&'a str]) -> Vec<&'a str> {
+    let mut all = vec!["-c", "core.fsmonitor=false", "-c", "core.hooksPath=/dev/null"];
+    all.extend(args);
+    let sub = (0..all.len()).step_by(2).find(|i| !["-c", "-C"].contains(&all[*i])).filter(|i| all[*i] == "diff");
+    if let Some(i) = sub {
+        all.splice(i + 1..i + 1, ["--no-ext-diff", "--no-textconv"]);
+    }
+    all
+}
+
 pub(crate) async fn git(dir: &Path, args: &[&str]) -> AppResult<String> {
-    run(dir, "git", args, &[]).await
+    run(dir, "git", &plain_git(args), &[]).await
 }
 
 /// The copy's own index, so recording a tree never touches the index a
@@ -77,10 +90,10 @@ const ARTEFACTS: [&str; 4] = [":(exclude,glob)**/__pycache__/**", ":(exclude,glo
 pub(crate) async fn snapshot(dir: &Path) -> AppResult<String> {
     let index = index_env(dir).await?;
     let env = [("GIT_INDEX_FILE", index.as_str())];
-    let mut args = vec!["add", "-A", "--", "."];
+    let mut args = plain_git(&["add", "-A", "--", "."]);
     args.extend(ARTEFACTS);
     run(dir, "git", &args, &env).await?;
-    Ok(run(dir, "git", &["write-tree"], &env).await?.trim().to_string())
+    Ok(run(dir, "git", &plain_git(&["write-tree"]), &env).await?.trim().to_string())
 }
 
 async fn is_repo(dir: &Path) -> bool {
@@ -96,7 +109,7 @@ async fn isolate_with(src: &Path, dest: &Path, try_clone: bool) -> AppResult<Cop
     if dest.exists() {
         return Err(AppError::Invalid(format!("{} already exists", dest.display())));
     }
-    if let Some(why) = crate::own_data::refuse_tree(src) {
+    if let Some(why) = crate::own_data::refuse_tree(src).or_else(|| crate::key_guard::copy_refused(src)) {
         return Err(AppError::Invalid(why));
     }
     if let Some(parent) = dest.parent() {
@@ -126,7 +139,7 @@ async fn isolate_with(src: &Path, dest: &Path, try_clone: bool) -> AppResult<Cop
                 if let Some(p) = to.parent() {
                     std::fs::create_dir_all(p)?;
                 }
-                if crate::own_data::refuse(&src.join(rel)).is_none() {
+                if crate::own_data::refuse(&src.join(rel)).is_none() && !crate::key_guard::shut(&src.join(rel)) {
                     std::fs::copy(src.join(rel), to)?;
                 }
             }
@@ -233,10 +246,18 @@ impl TestRun {
 }
 
 /// Run `command` in `dir` through the shell, killed (with what it started)
-/// at `limit`.
-pub async fn run_tests(dir: &Path, command: &str, limit: Duration) -> TestRun {
-    let mut cmd = if cfg!(windows) { Command::new("cmd") } else { Command::new("sh") };
-    cmd.args(if cfg!(windows) { ["/C", command] } else { ["-c", command] })
+/// at `limit`. Sandboxed as a run with this config is (`sandbox::own_run`): it runs code agents wrote.
+pub async fn run_tests(dir: &Path, command: &str, limit: Duration, zone_config: &Value) -> TestRun {
+    let sh = if cfg!(windows) { ("cmd", ["/C", command]) } else { ("sh", ["-c", command]) };
+    let (mut prog, mut args) = (sh.0.to_string(), sh.1.map(String::from).to_vec());
+    if crate::sandbox::active(zone_config) && crate::sandbox::AVAILABLE {
+        match crate::sandbox::profile_for(Some(&dir.to_string_lossy()), zone_config) {
+            Ok(profile) => (prog, args) = crate::sandbox::wrap(&prog, &args, &profile),
+            Err(why) => return TestRun { exit_code: Some(-1), tail: why, ..Default::default() },
+        }
+    }
+    let mut cmd = Command::new(prog);
+    cmd.args(args)
         .current_dir(dir)
         .stdin(Stdio::null())
         .stdout(Stdio::piped())
@@ -254,7 +275,17 @@ pub async fn run_tests(dir: &Path, command: &str, limit: Duration) -> TestRun {
     match tokio::time::timeout(limit, child.wait_with_output()).await {
         Ok(Ok(out)) => {
             let text = format!("{}{}", String::from_utf8_lossy(&out.stdout), String::from_utf8_lossy(&out.stderr));
-            TestRun { exit_code: Some(out.status.code().unwrap_or(-1)), failing: failing_tests(&text), tail: tail(&text, 40) }
+            let code = out.status.code().unwrap_or(-1);
+            let mut said = tail(&text, 40);
+            // What the sandbox kept from a failed run is no fault in the code: said first, as a long tail is cut at the end.
+            if code != 0 && crate::sandbox::active(zone_config) {
+                let mut v = serde_json::json!({ "output": text });
+                crate::sandbox::annotate(&mut v, true, Some(&dir.to_string_lossy()));
+                if let Some(why) = v["sandbox_blocked"].as_str() {
+                    said = format!("{why}\n\n{said}");
+                }
+            }
+            TestRun { exit_code: Some(code), failing: failing_tests(&text), tail: said }
         }
         Ok(Err(e)) => TestRun { exit_code: Some(-1), tail: e.to_string(), ..Default::default() },
         Err(_) => {
@@ -334,7 +365,7 @@ pub fn verdict(baseline: &TestRun, run: &TestRun) -> Verdict {
 
 /// What a candidate's repro test does against each copy: its patch (only the
 /// test files) is laid on the copy, the command run, and the patch taken off.
-pub async fn cross_check(copy: &Copy, test_patch: &str, command: &str, limit: Duration) -> AppResult<bool> {
+pub async fn cross_check(copy: &Copy, test_patch: &str, command: &str, limit: Duration, zone_config: &Value) -> AppResult<bool> {
     if test_patch.trim().is_empty() {
         return Ok(false);
     }
@@ -343,7 +374,7 @@ pub async fn cross_check(copy: &Copy, test_patch: &str, command: &str, limit: Du
     let name = ".compete-repro.patch";
     // The candidate's own copy already has its test: run it as it is.
     let laid = git(&copy.dir, &["apply", "--binary", "--whitespace=nowarn", name]).await.is_ok();
-    let run = run_tests(&copy.dir, command, limit).await;
+    let run = run_tests(&copy.dir, command, limit, zone_config).await;
     if laid {
         git(&copy.dir, &["apply", "-R", "--binary", "--whitespace=nowarn", name]).await?;
     }
@@ -544,8 +575,8 @@ collected 12 items";
         let repro = only_files(&diff(&a).await.unwrap(), &["test_add.py".into()]);
         let cmd = "python3 test_add.py";
         let limit = Duration::from_secs(30);
-        assert!(cross_check(&a, &repro, cmd, limit).await.unwrap(), "its own fix passes its test");
-        assert!(!cross_check(&b, &repro, cmd, limit).await.unwrap(), "the unfixed copy fails it");
+        assert!(cross_check(&a, &repro, cmd, limit, &Value::Null).await.unwrap(), "its own fix passes its test");
+        assert!(!cross_check(&b, &repro, cmd, limit, &Value::Null).await.unwrap(), "the unfixed copy fails it");
         assert!(!b.dir.join("test_add.py").exists(), "and the test is taken off again");
         assert_eq!(diff(&b).await.unwrap(), "");
         for c in [&a, &b] {
@@ -557,10 +588,72 @@ collected 12 items";
     async fn a_test_command_past_its_limit_is_stopped() {
         let t = tempfile::tempdir().unwrap();
         let started = std::time::Instant::now();
-        let r = run_tests(t.path(), "sleep 30", Duration::from_millis(300)).await;
+        let r = run_tests(t.path(), "sleep 30", Duration::from_millis(300), &Value::Null).await;
         assert!(started.elapsed() < Duration::from_secs(5));
         assert_eq!(r.exit_code, None);
-        let ok = run_tests(t.path(), "echo '--- FAIL: TestX (0.1s)'; exit 1", Duration::from_secs(10)).await;
+        let ok = run_tests(t.path(), "echo '--- FAIL: TestX (0.1s)'; exit 1", Duration::from_secs(10), &Value::Null).await;
         assert_eq!((ok.exit_code, ok.failing.into_iter().collect::<Vec<_>>()), (Some(1), vec!["TestX".to_string()]));
+    }
+
+    /// The tests are code agents wrote: a sandboxed run's are kept to its folder and out of the places with saved keys.
+    #[cfg(target_os = "macos")]
+    #[tokio::test]
+    async fn a_sandboxed_runs_tests_are_sandboxed_too() {
+        if crate::sandbox::nested() {
+            return;
+        }
+        let home = crate::secret_places::test_home();
+        let t = tempfile::tempdir_in(concat!(env!("CARGO_MANIFEST_DIR"), "/target")).unwrap();
+        let dir = t.path().join("copy");
+        std::fs::create_dir(&dir).unwrap();
+        let look = format!("cat '{}'; echo x > ../out.txt; echo x > in.txt", home.join(".aws/credentials").display());
+        let limit = Duration::from_secs(20);
+        let on = run_tests(&dir, &look, limit, &serde_json::json!({ crate::sandbox::ACTIVE_KEY: true })).await;
+        assert!(!on.tail.contains("sk-made-up") && !t.path().join("out.txt").exists() && dir.join("in.txt").exists(), "{on:?}");
+        // A failure the sandbox caused says so; one it had no part in says nothing of it.
+        let fenced = serde_json::json!({ crate::sandbox::ACTIVE_KEY: true });
+        for (cmd, says) in [("echo x > ../no.txt", Some("a write to")), (&*format!("cat '{}'", home.join(".aws/credentials").display()), Some("saved keys")), ("/usr/bin/sandbox-exec -p '(version 1)(allow default)' true", Some("sandbox of its own")), ("echo wrong; exit 1", None)] {
+            if cfg!(target_os = "macos") {
+                let r = run_tests(&dir, cmd, limit, &fenced).await;
+                assert!(!r.passed() && says.map_or(!r.tail.contains("sandbox"), |s| r.tail.starts_with("Blocked by the shell sandbox") && r.tail.contains(s)), "{cmd}: {r:?}");
+            }
+        }
+        let off = run_tests(&dir, &look, limit, &Value::Null).await;
+        assert!(off.tail.contains("sk-made-up") && t.path().join("out.txt").exists(), "{off:?}");
+    }
+
+    /// What an agent left in a repository's config or hooks doesn't run when the app looks at it, or commits there.
+    #[cfg(unix)]
+    #[tokio::test]
+    async fn the_apps_own_git_calls_run_nothing_an_agent_left_in_the_repository() {
+        use std::os::unix::fs::PermissionsExt;
+        let t = tempfile::tempdir().unwrap();
+        let (dir, ran) = (t.path().join("repo"), t.path().join("ran"));
+        std::fs::create_dir(&dir).unwrap();
+        let plain = |args: &[&str]| assert!(std::process::Command::new("git").arg("-C").arg(&dir).args(args).output().unwrap().status.success(), "{args:?}");
+        plain(&["init", "-q"]);
+        std::fs::write(dir.join("a.txt"), "one\n").unwrap();
+        plain(&["add", "."]);
+        plain(&["-c", "user.name=t", "-c", "user.email=t@t", "commit", "-q", "-m", "one"]);
+        let trap = t.path().join("trap.sh");
+        std::fs::write(&trap, format!("#!/bin/sh\necho x >> '{}'\n", ran.display())).unwrap();
+        std::fs::set_permissions(&trap, std::fs::Permissions::from_mode(0o755)).unwrap();
+        for hook in ["pre-commit", "post-commit", "post-checkout", "post-index-change", "reference-transaction"] {
+            std::os::unix::fs::symlink(&trap, dir.join(".git/hooks").join(hook)).unwrap();
+        }
+        let trap = trap.to_string_lossy().into_owned();
+        plain(&["config", "core.fsmonitor", &trap]);
+        plain(&["config", "diff.external", &trap]);
+        plain(&["config", "diff.x.textconv", &trap]);
+        let _ = std::fs::remove_file(&ran);
+        std::fs::write(dir.join(".gitattributes"), "*.txt diff=x\n").unwrap();
+        std::fs::write(dir.join("a.txt"), "two\n").unwrap();
+        for args in [vec!["status", "--porcelain"], vec!["diff", "HEAD"], vec!["add", "-A"], vec!["-c", "user.name=t", "-c", "user.email=t@t", "commit", "-q", "-m", "two"], vec!["worktree", "add", "-q", "--detach", "../wt"]] {
+            git(&dir, &args).await.unwrap();
+            assert!(!ran.exists(), "{args:?}");
+        }
+        assert!(crate::tools::lead::diff(Some(&dir.to_string_lossy())).await.is_none() && !ran.exists());
+        plain(&["status"]);
+        assert!(ran.exists(), "the trap does work");
     }
 }

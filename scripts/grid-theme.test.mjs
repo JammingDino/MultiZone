@@ -2,7 +2,7 @@
 import test from "node:test";
 import assert from "node:assert/strict";
 import { contrast } from "../src/lib/color.ts";
-import { gridTone, hueOf, mix, paletteOf, toneCss } from "../src/lib/gridTheme.ts";
+import { GRID_LOOKS, chipOn, gridTone, hueOf, lookColours, lookCss, lookOf, mix, paletteOf, toneCss } from "../src/lib/gridTheme.ts";
 import { THEME_PRESETS, presetPalette, presetPrefs } from "../src/lib/themes.ts";
 
 const STATES = ["needs", "working", "done", "idle", "finished", "failed", "gone", "locked", "private"];
@@ -53,4 +53,25 @@ test("the phone's lists get the cards' working and failed colours as page variab
     assert.ok(css.includes(`--mz-working:${gridTone("working", p).edge};`), `${preset.name}: working`);
     assert.ok(css.includes(`--mz-failed:${gridTone("failed", p).edge};`), `${preset.name}: failed`);
   }
+});
+
+test("in every theme and look, a card's words and every state's word and chip read on what is behind them (4.5:1)", () => {
+  for (const pr of THEME_PRESETS) for (const [look] of GRID_LOOKS) {
+    const p = palOf(pr), c = lookColours(look, p), dark = p.mode === "dark", at = `${pr.name} ${look}`;
+    const reads = (what, a, b) => assert.ok(contrast(a, b) >= 4.5, `${at} ${what}: ${a} on ${b} is ${contrast(a, b).toFixed(2)}`);
+    reads("words", c.text, c.card); reads("quiet words", c.mute, c.card); reads("solid", c.onSolid, c.solid); reads("needs", c.onNeeds, c.needs);
+    for (const s of STATES) {
+      for (const g of c.under(s)) reads(s, c.word(s), g);
+      reads(`${s} chip`, c.word(s), chipOn(c.word(s), c.under(s).at(-1), dark));
+      if (look === "chat") reads(`quiet words in a ${s} head`, c.mute, gridTone(s, p).fill);
+    }
+  }
+});
+
+test("a look this app does not know is Chat, and the page gets the look's own colours", () => {
+  assert.deepEqual(["glance", "colour", "neon", undefined, 3].map(lookOf), ["glance", "colour", "chat", "chat", "chat"]);
+  const p = palOf(THEME_PRESETS.find((x) => x.id === "ember")), css = lookCss("colour", p);
+  assert.ok(css.includes(`--gl-card:${lookColours("colour", p).card};`) && css.includes('[data-tone="needs"]:not(.mz-gc-chat)'), "chat cards keep their own");
+  // Ember's own orange never fills a card: only what needs you is that loud.
+  assert.notEqual(lookColours("colour", p).solid, p.accent);
 });

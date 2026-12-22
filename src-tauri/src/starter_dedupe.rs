@@ -130,7 +130,7 @@ pub async fn run(db: &SqlitePool, library: &Path) -> AppResult<Vec<String>> {
 }
 
 async fn dedupe(db: &SqlitePool, presets: &HashMap<String, LibraryEntry>) -> AppResult<Vec<String>> {
-    let rows: Vec<Row> = sqlx::query_as("SELECT * FROM zones ORDER BY created_at, id").fetch_all(db).await?;
+    let rows: Vec<Row> = sqlx::query_as("SELECT * FROM zones WHERE chat_id IS NULL ORDER BY created_at, id").fetch_all(db).await?;
     let mut groups: HashMap<(String, Option<String>), Vec<Row>> = HashMap::new();
     for z in rows {
         if presets.get(&z.name).is_some_and(|p| as_seeded(&z, p)) {

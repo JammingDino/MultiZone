@@ -251,11 +251,11 @@ export function DataTab() {
       {/* Markdown two-way sync (0.7.2) */}
       <section>
         <h3 className="mb-1 text-sm font-medium">Plaintext markdown storage</h3>
-        <p className="mb-3 text-xs text-[var(--color-text-muted)]">Every chat as an editable <span className="font-mono">.md</span> file, synced both ways.</p>
+        <p className="mb-3 text-xs text-[var(--color-text-muted)]">Every chat as an editable <span className="font-mono">.md</span> file. Change the title or a message there while MultiZone is open and the chat follows. Any other change is kept beside the file as "your edit".</p>
 
         <ToggleRow
           label="Store chats as markdown"
-          description={mirrorDir ? "Files sync two-way with the database." : "Choose an output folder below to start."}
+          description={mirrorDir ? "Files are written again as each chat changes." : "Choose an output folder below to start."}
           checked={mirrorOn}
           onChange={toggleMirror}
         />
@@ -301,7 +301,7 @@ export function DataTab() {
                   .catch(reportError("Couldn't delete the old copies"))
                   .finally(() => setOldMirror(null))
               }
-              className="rounded border border-[var(--color-danger)]/50 px-2 py-1 text-[var(--color-danger)] hover:bg-[var(--color-danger)]/10"
+              className="rounded border border-[var(--color-danger)]/50 px-2 py-1 text-[var(--color-danger-ink)] hover:bg-[var(--color-danger)]/10"
             >
               Delete them
             </button>
@@ -351,7 +351,7 @@ export function DataTab() {
         {resetStage === "idle" && (
           <button
             onClick={() => setResetStage("confirm")}
-            className="flex items-center gap-2 rounded border border-[var(--color-danger)] px-4 py-2 text-sm text-[var(--color-danger)] hover:bg-[var(--color-danger)] hover:text-white"
+            className="flex items-center gap-2 rounded border border-[var(--color-danger)] px-4 py-2 text-sm text-[var(--color-danger-ink)] hover:bg-[var(--color-danger)] hover:text-white"
           >
             <Trash2 size={14} />
             Reset to fresh install…
@@ -361,9 +361,9 @@ export function DataTab() {
         {resetStage === "confirm" && (
           <div className="rounded border border-[var(--color-danger)] bg-[var(--color-danger)]/5 p-4">
             <div className="mb-3 flex items-start gap-2 text-sm">
-              <AlertTriangle size={16} className="mt-0.5 shrink-0 text-[var(--color-danger)]" />
+              <AlertTriangle size={16} className="mt-0.5 shrink-0 text-[var(--color-danger-ink)]" />
               <div>
-                <div className="font-medium text-[var(--color-danger)]">This cannot be undone.</div>
+                <div className="font-medium text-[var(--color-danger-ink)]">This cannot be undone.</div>
                 <div className="mt-0.5 text-[var(--color-text-muted)]">
                   Permanently deletes all chats, zones, projects, tags, providers and attached files, then exits.
                 </div>
@@ -765,12 +765,12 @@ function ChatLocksSection() {
             {appPasswordSet ? "Change app password" : "Set app password"}
           </button>
           {appPasswordSet && (
-            <button disabled={!current} onClick={() => save(true)} className="rounded border border-[var(--color-border)] px-3 py-1 text-xs hover:border-[var(--color-danger)] hover:text-[var(--color-danger)] disabled:opacity-50">
+            <button disabled={!current} onClick={() => save(true)} className="rounded border border-[var(--color-border)] px-3 py-1 text-xs hover:border-[var(--color-danger)] hover:text-[var(--color-danger-ink)] disabled:opacity-50">
               Remove
             </button>
           )}
         </div>
-        {note && <div className={`text-xs ${note.ok ? "text-[var(--color-text-muted)]" : "text-[var(--color-danger)]"}`}>{note.text}</div>}
+        {note && <div className={`text-xs ${note.ok ? "text-[var(--color-text-muted)]" : "text-[var(--color-danger-ink)]"}`}>{note.text}</div>}
       </div>
       )}
     </section>

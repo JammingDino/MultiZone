@@ -21,12 +21,12 @@ const CHATS: FaceWords[] = [
   { title: "Stats for the method chapter", state: "failed", word: "Stopped: an error", line: "The R script failed at line 40", zone: STUDY, at: now - 20 * min },
   { title: "Pick a chart style", state: "finished", word: "Finished", line: "Chose the slate theme", zone: WORK, at: now - 26 * 60 * min },
 ];
-const rows = CHATS.map((c) => ({ title: c.title, word: c.word, state: c.state }));
+const rows = CHATS.map((c) => ({ title: c.title, word: c.word, state: c.state, when: "" }));
 const WIDGETS: WidgetWords[] = [
   { kind: "chats", title: "Chats", count: "11", tone: "done", rows: rows.slice(0, 4), more: 7, lines: [], empty: "" },
   { kind: "needs", title: "Needs you", count: "1", tone: "needs", rows: [{ ...rows[0]!, word: "Wants to write 14 files" }], more: 0, lines: [], empty: "" },
-  { kind: "spend", title: "Today's spend", count: "", tone: "done", rows: [], more: 0, lines: ["$2.18", "$0.41 more than yesterday"], days: [0.4, 0.9, 0.6, 1.4, 1.1, 1.77, 2.18], empty: "" },
-  { kind: "goal", title: "Trip plan for March", count: "3 of 7", tone: "working", rows: [], more: 0, lines: ["3 working"], steps: { done: 3, working: 3, of: 7 }, empty: "" },
+  { kind: "spend", title: "Today's spend", count: "", tone: "done", rows: [], more: 0, big: "$2.18", sub: "$0.41 more than yesterday", lines: [], days: [0.4, 0.9, 0.6, 1.4, 1.1, 1.77, 2.18].map((v, i) => ({ v, money: `$${v.toFixed(2)}`, name: "MTWTFSS"[i]! })), empty: "" },
+  { kind: "goal", title: "Trip plan for March", count: "", chip: { state: "working", word: "3 working" }, big: "3", of: "of 7 done", tone: "working", rows: [], more: 0, lines: [], steps: { done: 3, working: 3, of: 7 }, empty: "" },
 ];
 
 let n = 0;
@@ -53,9 +53,9 @@ function Card({ i, lv }: { i: number; lv: 0 | 1 | 2 }) {
   const at = useRef<HTMLDivElement>(null), [w, h] = SIZE[lv];
   useEffect(() => {
     const f = makeFace(), c = CHATS[i]!;
-    Object.assign(f.el.dataset, { lv, room: "2", state: c.state, tone: c.state });
+    Object.assign(f.el.dataset, { lv, state: c.state, tone: c.state });
     f.el.style.cssText = `width:${w}px;height:${h}px;border-radius:12px`;
-    drawFace(f, lv, c); at.current!.replaceChildren(f.el);
+    drawFace(f, lv, c, w, h); at.current!.replaceChildren(f.el);
     if (lv < 2) return;
     f.el.dataset.deep = "1"; const body = document.createElement("div"); body.className = "mz-gc-thread"; f.head.after(body);
     const t = threadIn(body); t.draw({ chatId: `c${i}`, rows: THREADS[i]!, w, h: h - 34, at: now });

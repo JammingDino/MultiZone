@@ -226,6 +226,8 @@ pub struct StreamChunk {
 
 #[derive(Debug, Clone, Deserialize)]
 pub struct StreamChoice {
+    /// Left out of the last frame by some servers, which only carries the reason it ended.
+    #[serde(default)]
     pub delta: StreamDelta,
     #[serde(default)]
     pub finish_reason: Option<String>,

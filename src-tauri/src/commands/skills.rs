@@ -3,6 +3,7 @@ use crate::db::models::Skill;
 use crate::error::{AppError, AppResult};
 use crate::state::AppState;
 use serde::Deserialize;
+use sqlx::SqlitePool;
 use tauri::State;
 
 const SKILL_COLS: &str =
@@ -108,10 +109,14 @@ pub struct SkillInput {
 
 #[tauri::command]
 pub async fn upsert_skill(state: State<'_, AppState>, skill: SkillInput) -> AppResult<Skill> {
+    upsert_skill_in(&state.db, skill).await
+}
+
+pub(super) async fn upsert_skill_in(db: &SqlitePool, skill: SkillInput) -> AppResult<Skill> {
     // The editor trims and refuses a blank name; the API does the same, out loud.
     let name = skill_name(&skill.name)?;
     let id = crate::commands::id_or_new(skill.id);
-    if let Some(other) = clashing_name(&state.db, &id, name).await? {
+    if let Some(other) = clashing_name(db, &id, name).await? {
         return Err(AppError::Conflict(format!(
             "there is already a skill named \"{other}\"; skill names can't differ only in case"
         )));
@@ -135,14 +140,14 @@ pub async fn upsert_skill(state: State<'_, AppState>, skill: SkillInput) -> AppR
     .bind(&content)
     .bind(enabled)
     .bind(now)
-    .execute(&state.db)
+    .execute(db)
     .await?;
 
     let row = sqlx::query_as::<_, Skill>(&format!(
         "SELECT {SKILL_COLS} FROM skills WHERE id = ?1"
     ))
     .bind(&id)
-    .fetch_one(&state.db)
+    .fetch_one(db)
     .await?;
     Ok(row)
 }

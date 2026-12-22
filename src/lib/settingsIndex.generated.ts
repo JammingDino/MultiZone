@@ -105,6 +105,28 @@ export const SETTINGS_INDEX: SettingsEntry[] = [
   {
     "tab": "appearance",
     "tabLabel": "Appearance",
+    "heading": "Pictures from the web in answers",
+    "description": "Fetching a picture tells its site your address, and the picture's address can carry words from your chat to it. Pictures on this computer and in a chat's own files always show.",
+    "keywords": [
+      "Show",
+      "Fetched as the answer appears",
+      "Ask first",
+      "A box with the site's name",
+      "Never",
+      "Nothing is fetched",
+      "Always shown:"
+    ]
+  },
+  {
+    "tab": "appearance",
+    "tabLabel": "Appearance",
+    "heading": "Cards on boards",
+    "description": "Goals, lists, automations and windows on a board. Chat cards stay as they are.",
+    "keywords": []
+  },
+  {
+    "tab": "appearance",
+    "tabLabel": "Appearance",
     "heading": "Background",
     "description": "Shows between the panes, and through them with glass on.",
     "keywords": [
@@ -136,7 +158,11 @@ export const SETTINGS_INDEX: SettingsEntry[] = [
     "keywords": [
       "Reset",
       "Gap between panes",
-      "Corner roundness"
+      "Corner roundness",
+      "Side columns stay narrow",
+      "In a very wide window, chats and boards get the room.",
+      "Side columns grow",
+      "They take the same share of any window."
     ]
   },
   {
@@ -200,6 +226,10 @@ export const SETTINGS_INDEX: SettingsEntry[] = [
       "Any Google Font, e.g. Source Code Pro",
       "Reset",
       "Inter comes with the app. Other fonts are downloaded from Google Fonts.",
+      "Size to suit the screen",
+      "Bigger on a large screen.",
+      "Set the size",
+      "The same on every screen.",
       "Message text",
       "Interface",
       "Scale the interface with message text"
@@ -231,7 +261,7 @@ export const SETTINGS_INDEX: SettingsEntry[] = [
   {
     "tab": "appearance",
     "tabLabel": "Appearance",
-    "heading": "Zone layout",
+    "heading": "Side by side layout",
     "description": "",
     "keywords": [
       "Chronological",
@@ -239,7 +269,7 @@ export const SETTINGS_INDEX: SettingsEntry[] = [
       "Stacked",
       "One column, the chat's own zone first.",
       "Columns",
-      "Side-by-side columns for direct comparison."
+      "A column for each answer, as Side by side chats always have."
     ],
     "advanced": true
   },
@@ -485,7 +515,7 @@ export const SETTINGS_INDEX: SettingsEntry[] = [
       "Tools",
       "Along the bottom.",
       "Colour and style",
-      "On the right. Folded on a phone.",
+      "On the right, when there is something to style. On a phone, the colour button beside the tools.",
       "Style details",
       "Opacity, pressure, fill, arrange and the rest, beside the colours.",
       "Actions",
@@ -498,7 +528,7 @@ export const SETTINGS_INDEX: SettingsEntry[] = [
       "Notebook on the right",
       "Notebook on the left",
       "Control size: automatic",
-      "Bigger on dense screens such as 4K at 100%."
+      "The same size as the rest of the app."
     ]
   },
   {
@@ -544,11 +574,10 @@ export const SETTINGS_INDEX: SettingsEntry[] = [
     "tab": "boards",
     "tabLabel": "Boards",
     "heading": "Pen",
-    "description": "How a board opens, and how a line is drawn.",
+    "description": "The tool a board opens with, and how a line is drawn. A board with chats, goals or widgets on it opens with Select instead of Pen, and so does any board with something on it on a phone.",
     "keywords": [
       "Highlighter",
       "Eraser",
-      "Select",
       "Pan",
       "Fine",
       "Medium",
@@ -744,7 +773,13 @@ export const SETTINGS_INDEX: SettingsEntry[] = [
       "write folders",
       "network",
       "read files",
-      "Commands write only in the project, added folders, temp and tool caches. They can still read files and use the network.",
+      "ssh",
+      "aws",
+      "keys",
+      "passwords",
+      "credentials",
+      "keychain",
+      "Commands write only in the project, added folders, temp and tool caches. They can use the network and read files, but not places with saved keys and passwords.",
       "Not on this OS yet: commands run with your normal rights.",
       "Unattended runs",
       "On for scheduled runs, compete and their sub-agents; off in ordinary chats.",
@@ -752,6 +787,19 @@ export const SETTINGS_INDEX: SettingsEntry[] = [
       "Every agent command runs sandboxed.",
       "Off",
       "Commands run with your normal rights."
+    ]
+  },
+  {
+    "tab": "agents",
+    "tabLabel": "Runs",
+    "heading": "Silent provider",
+    "description": "An unattended run gives up on a model that sends nothing for this long, then retries or fails as in any outage. Local models get longer for long prompts. Your own chats keep waiting.",
+    "keywords": [
+      "timeout",
+      "hang",
+      "stuck",
+      "no answer",
+      "minutes (0 waits for ever)"
     ]
   },
   {
@@ -907,13 +955,13 @@ export const SETTINGS_INDEX: SettingsEntry[] = [
   {
     "tab": "agents",
     "tabLabel": "Runs",
-    "heading": "Multi-zone run mode",
-    "description": "",
+    "heading": "Side by side",
+    "description": "When several zones or models answer the same message.",
     "keywords": [
-      "Parallel",
-      "All zones at once — fastest.",
-      "Sequential",
-      "One at a time — each zone sees the replies before it. Easier on local VRAM."
+      "All at once",
+      "Fastest.",
+      "One at a time",
+      "Each sees the replies before it. Easier on local models' memory."
     ]
   },
   {
@@ -1057,6 +1105,7 @@ export const SETTINGS_INDEX: SettingsEntry[] = [
       "Report to a chat (optional)",
       "Each run sees that chat's latest messages.",
       "Enabled",
+      "Save as new",
       "Save",
       "Cancel",
       "No scheduled runs yet",
@@ -1146,6 +1195,7 @@ export const SETTINGS_INDEX: SettingsEntry[] = [
       "Not in the prompt:",
       "Zone",
       "— the chat's zone —",
+      "Save as new",
       "Cancel",
       "No saved runs yet",
       "Save a prompt you use often, with blanks for what changes."
@@ -1191,6 +1241,7 @@ export const SETTINGS_INDEX: SettingsEntry[] = [
       "Provider",
       "— choose a provider —",
       "Model",
+      "Dictation model",
       "e.g. whisper-1"
     ]
   },
@@ -1217,6 +1268,7 @@ export const SETTINGS_INDEX: SettingsEntry[] = [
     "heading": "Notebook photos",
     "description": "Reads numbers off bench photos. Needs a vision model; you check each number first.",
     "keywords": [
+      "Photo reading provider",
       "The base zone's model",
       "Model (blank: the provider's default)"
     ]
@@ -1260,6 +1312,7 @@ export const SETTINGS_INDEX: SettingsEntry[] = [
     "keywords": [
       "Recorded here, converted on your computer (needs ffmpeg).",
       "Microphone used for dictation.",
+      "Microphone",
       "System default"
     ]
   },
@@ -1317,8 +1370,10 @@ export const SETTINGS_INDEX: SettingsEntry[] = [
     "keywords": [
       "No providers yet. Add one in Providers.",
       "Provider",
+      "Speech provider",
       "— choose a provider —",
       "Model",
+      "Speech model",
       "e.g. tts-1",
       "Voice",
       "e.g. alloy",
@@ -1612,6 +1667,8 @@ export const SETTINGS_INDEX: SettingsEntry[] = [
     "description": "",
     "keywords": [
       "Search memories",
+      "Save as new",
+      "Cancel",
       "No memory mentions that",
       "No memories yet",
       "Try another word.",
@@ -1750,14 +1807,14 @@ export const SETTINGS_INDEX: SettingsEntry[] = [
     "tab": "remote",
     "tabLabel": "Phone & remote",
     "heading": "Live sharing",
-    "description": "Guests join a chat live from its link. You pay for their messages, up to a daily limit each.",
+    "description": "Guests join a chat live from its link. You pay for their messages, up to one daily limit for all guests of a share together.",
     "keywords": [
       "funnel",
       "public link",
       "spending cap",
       "guest tools",
       "Share from a chat's header. Guests on your network or Tailscale can join; a public link is off by default.",
-      "Daily limit per guest, $",
+      "Daily limit for a share's guests, $",
       "Tools for guests",
       "A shared chat gets only these: never files, commands, the browser, MCP, memories or settings."
     ]
@@ -1957,10 +2014,10 @@ export const SETTINGS_INDEX: SettingsEntry[] = [
     "tab": "data",
     "tabLabel": "Data",
     "heading": "Plaintext markdown storage",
-    "description": "Every chat as an editable.md file, synced both ways.",
+    "description": "Every chat as an editable.md file. Change the title or a message there while MultiZone is open and the chat follows. Any other change is kept beside the file as \"your edit\".",
     "keywords": [
       "Store chats as markdown",
-      "Files sync two-way with the database.",
+      "Files are written again as each chat changes.",
       "Choose an output folder below to start.",
       "Choose folder…",
       "Stop mirroring",

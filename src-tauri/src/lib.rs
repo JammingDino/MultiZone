@@ -42,6 +42,7 @@ mod knowledge;
 mod brain;
 mod brain_mail;
 mod brain_people;
+mod brain_snippet;
 mod llm;
 // Fallback zones coming back on their own (0.22).
 mod fallback;
@@ -124,6 +125,8 @@ mod updater_token;
 #[cfg(desktop)]
 mod screen_lock;
 mod sandbox;
+mod secret_places;
+mod key_guard;
 mod browser;
 #[cfg(desktop)]
 mod perf;
@@ -135,10 +138,38 @@ use tauri::Manager;
 #[cfg(desktop)]
 use tracing_subscriber::EnvFilter;
 
+/// The threads everything async runs on. A chat turn polls its whole chain in one go (send, turn, tool, web request); with
+/// an agent's browser at the end that came to 2.1 MB in a debug build, over tokio's 2 MB, and the app went down with it.
+/// Address space only: a thread takes up what it has touched.
+fn runtime() -> tokio::runtime::Runtime {
+    tokio::runtime::Builder::new_multi_thread().enable_all().thread_stack_size(8 << 20).build().expect("the async runtime starts")
+}
+
+/// First thing in both `run`s: Tauri makes a runtime of its own at the first use of one.
+fn use_runtime() {
+    static RUNTIME: std::sync::OnceLock<tokio::runtime::Runtime> = std::sync::OnceLock::new();
+    tauri::async_runtime::set(RUNTIME.get_or_init(runtime).handle().clone());
+}
+
+#[test]
+fn a_deep_turn_fits_its_thread() {
+    // Measured, not counted: a debug build keeps several copies of a frame.
+    #[inline(never)]
+    fn deep(top: usize) -> usize {
+        let frame = [1u8; 4096];
+        let used = top.saturating_sub(std::hint::black_box(&frame).as_ptr() as usize);
+        if used > 6 << 20 { used } else { deep(top).max(frame[0] as usize) }
+    }
+    let rt = runtime();
+    let used = rt.block_on(rt.spawn(async { let top = 0u8; deep(std::hint::black_box(&top) as *const u8 as usize) })).unwrap();
+    assert!(used > 6 << 20);
+}
+
 /// The mobile entry point. Android and iOS call this instead of `main`.
 #[cfg(mobile)]
 #[tauri::mobile_entry_point]
 pub fn run() {
+    use_runtime();
     mobile::run();
 }
 
@@ -170,6 +201,9 @@ fn build_updater_plugin<R: tauri::Runtime>(
 /// The desktop entry point, called by `main`.
 #[cfg(desktop)]
 pub fn run() {
+    use_runtime();
+    // From here on the app counts as up: a file or a call that comes while it is still starting is not one it missed.
+    triggers::started();
     let filter =
         || EnvFilter::from_default_env().add_directive("multizone=debug".parse().unwrap());
 
@@ -552,6 +586,7 @@ fn invoke_handler() -> impl Fn(tauri::ipc::Invoke) -> bool + Send + Sync + 'stat
         commands::providers::delete_provider,
         commands::providers::fetch_models,
         commands::zones::list_zones,
+        commands::zones::keep_zone,
         commands::zones::upsert_zone,
         commands::zones::delete_zone,
         commands::zones::list_zone_fallbacks,
@@ -591,6 +626,7 @@ fn invoke_handler() -> impl Fn(tauri::ipc::Invoke) -> bool + Send + Sync + 'stat
         commands::triggers::list_trigger_runs,
         commands::triggers::answer_trigger_approval,
         commands::triggers::retry_trigger_run,
+        commands::triggers::stop_trigger_run,
         commands::triggers::google_status,
         commands::triggers::google_connect,
         commands::triggers::google_disconnect,
@@ -600,6 +636,8 @@ fn invoke_handler() -> impl Fn(tauri::ipc::Invoke) -> bool + Send + Sync + 'stat
         commands::secrets::add_secret,
         commands::secrets::update_secret,
         commands::secrets::delete_secret,
+        commands::secrets::keychain_status,
+        commands::secrets::ask_keychain,
         commands::projects::setup_new_project,
         commands::projects::draw_project_icon,
         commands::projects::list_generated_icons,
@@ -649,6 +687,7 @@ fn invoke_handler() -> impl Fn(tauri::ipc::Invoke) -> bool + Send + Sync + 'stat
         commands::chats::set_chat_tag_context,
         commands::chats::get_chat_zones,
         commands::chats::add_perspective_zone,
+        commands::chats::set_chat_models,
         commands::chats::remove_perspective_zone,
         commands::chats::set_chat_perspective_mode,
         commands::chats::get_chat_subagents,
@@ -706,6 +745,7 @@ fn invoke_handler() -> impl Fn(tauri::ipc::Invoke) -> bool + Send + Sync + 'stat
         commands::mcp::approve_mcp_server,
         commands::mcp::approve_mcp_servers,
         commands::mcp::revoke_mcp_server,
+        commands::mcp::keep_mcp_tools,
         commands::mcp::disconnect_mcp_server,
         commands::mcp::set_mcp_tool_danger,
         commands::connectors::list_connectors,
@@ -949,6 +989,7 @@ fn invoke_handler() -> impl Fn(tauri::ipc::Invoke) -> bool + Send + Sync + 'stat
         commands::settings::reset_database,
         commands::mirror::mirror_all_chats,
         commands::mirror::old_mirror_copies,
+        commands::mirror::kept_edits,
         commands::mirror::delete_old_mirror_copies,
         commands::mirror::import_chat_from_markdown,
         commands::chat_import::import_chats,

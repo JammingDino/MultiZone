@@ -22,15 +22,15 @@ import * as api from "@/lib/tauri";
 import { useApp } from "@/store/app";
 import type { PendingApproval } from "@/lib/types";
 import { adoptQueuedApprovals } from "@/lib/chatMaps";
+import { ToolChanged } from "@/components/Chat/ToolChanged";
+import { askedOf, OUTWARD } from "@/components/Message/visuals/families";
+import { ScrollBox, WholeText } from "@/components/Message/visuals/WholeText";
 import { queueForBar, reachableApprovals } from "@/lib/approvalHere";
 import { formatRemaining, recordDeadlines } from "@/lib/approvalClock";
 import { usePoll } from "@/lib/usePoll";
 import { humanizeTool, parseMcpName } from "@/lib/useToolName";
 
 /** "enter_plan_mode" reads as "Enter plan mode"; an MCP tool by its own name. */
-/** Tools that act in the user's name (Rust `tools::ALWAYS_ASK`). */
-const OUTWARD = ["gmail_create_draft", "github_comment", "github_add_label"];
-
 const toolName = (t: string) => humanizeTool(parseMcpName(t)?.tool ?? t);
 
 /** How often the queue is re-read when something is waiting.
@@ -147,6 +147,8 @@ export function ApprovalQueue() {
         )}
       </div>
 
+      {queue.length === 1 && <div className="-mt-1 pb-3 pl-16 pr-4 narrow:pl-4"><Asked item={first} /></div>}
+
       {expanded && (
         <div className="flex flex-col gap-2 px-4 pb-4 coarse:gap-2.5">
           {queue.map((item) => (
@@ -156,8 +158,7 @@ export function ApprovalQueue() {
             >
               <div className="min-w-[14rem] flex-1">
                 <div className="truncate text-[13px] font-semibold">{toolName(item.tool)}{where(item)}</div>
-                {/* The command on its own line, in a box; the countdown below it never truncates. */}
-                <div className="mt-1 truncate rounded-md bg-[var(--color-bg)] px-2 py-1 font-mono text-xs">{summarize(item)}</div>
+                <Asked item={item} />
                 <div className="mt-1 whitespace-nowrap text-xs text-[var(--color-text-muted)]">{formatRemaining(item.expiresInSecs)}</div>
               </div>
               <Answer item={item} busy={answering === item.key} onAnswer={answer} />
@@ -213,15 +214,16 @@ function Answer({
   );
 }
 
-/** One line about what the call would do — the file it touches, or the command
- *  it would run. Best-effort: the arguments are the model's JSON and a preview
- *  that cannot be built must not stop the call being answerable. */
-function summarize(item: PendingApproval): string {
-  if (item.diff?.path) return item.diff.path;
-  try {
-    const args = JSON.parse(item.arguments);
-    const first = args?.command ?? args?.path ?? args?.url ?? args?.query;
-    if (typeof first === "string") return first.slice(0, 80);
-  } catch {}
-  return "no preview";
+/** What Approve here would run: the app's own reason for asking (a place with saved keys, a form about to be sent), then the call itself,
+ *  whole, since this bar can approve it. */
+function Asked({ item }: { item: PendingApproval }) {
+  const { said, call, extra } = askedOf(item.tool, item.arguments);
+  return (
+    <>
+      {said && <div data-testid="approval-reason" className="mt-0.5 text-[0.8125rem] [overflow-wrap:anywhere]">{said}</div>}
+      <ToolChanged tool={item.tool} />
+      <div className="mt-1"><WholeText testid="approval-call" text={call} className="max-h-24 text-xs" /></div>
+      {extra && <div className="mt-1 text-xs text-[var(--color-text-muted)] [overflow-wrap:anywhere]"><ScrollBox testid="approval-extra" className="max-h-9">The agent also wrote: {extra}</ScrollBox></div>}
+    </>
+  );
 }

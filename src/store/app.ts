@@ -1,13 +1,19 @@
+import { setPictureRules } from "@/lib/webPictures";
 import { create } from "zustand";
 import { DEFAULT_APP_SETTINGS, type AppSettings, type Board, type Chat, type Checkpoint, type TurnChangeSet, type Review, type PlanEntry, type RestoreReport, type RewindReport, type RewindStatus, type ChatTagEntry, type ChatTagLink, type ChatZone, type McpServerView, type Memory, type Message, type PendingMessage, type PendingQuestion, type PendingMode, type Plan, type PlanStep, type Project, type GeneratedIcon, type Provider, type Skill, type SkillPack, type Tag, type Zone } from "@/lib/types";
 import * as api from "@/lib/tauri";
-import { createOutbox } from "@/lib/outbox";
+import { createOutbox, createSender } from "@/lib/outbox";
 import { pickedFontHref } from "@/lib/fontHref";
 import type { InputPart } from "@/lib/types";
 import { putIfNew, reuseRows } from "@/lib/byId";
 import * as speed from "@/lib/speed";
-import { isLockedNow, lockRoot, useChatLocks } from "@/lib/chatLock";
-import { draftOf, keepDraft, pruneDrafts } from "@/lib/drafts";
+import { backToComposer } from "@/lib/keyboard";
+import { isLockedNow, keepable, lockRoot, rememberLocked, useChatLocks } from "@/lib/chatLock";
+import { draftOf, keepDraft, pruneDrafts, watchDraft } from "@/lib/drafts";
+import { keepUnsent, readUnsent, watchUnsent } from "@/lib/unsentStore";
+import { classifyUnreachable, unreachableText } from "@/lib/unreachable";
+import { connection, onConnectionChange } from "@/lib/remote/transport";
+import { setUi } from "@/lib/uiState";
 import { whenAway } from "@/lib/appActivity";
 import { chatsToForget, KEEP_READ, keepUnchangedMaps, pruneChatMaps, REREAD_ON_OPEN } from "@/lib/chatMaps";
 import { forgetKept } from "@/lib/kept";
@@ -26,7 +32,8 @@ import { normalizeApprovals } from "@/lib/approvals";
 import { sameKindAsDefault } from "@/lib/settingKinds";
 import SETTING_KINDS from "../../src-tauri/src/commands/setting_kinds.json";
 import type { PendingAttachment } from "@/lib/attachFiles";
-import { errorText } from "@/lib/errors";
+import { errorText, isGuestsLimit } from "@/lib/errors";
+import { reportError } from "@/lib/reportError";
 import {
   HOME_TAB, chatOf, chatTab, planOf, closeTab, closeWhere, floatTab, focusedGroup, initialLayout, isAuxTab, navigate, openBeside, openTab,
   SIDEBAR_TAB, DEFAULT_SECTIONS, allGroups, dockPanel, ensureHome, isPanelTab, revealSection, sectionOf, sectionTab,
@@ -35,6 +42,7 @@ import {
 } from "@/lib/tabLayout";
 import { afterPaint } from "@/lib/afterPaint";
 import { phoneNow } from "@/lib/mobileLayout";
+import { UI_PX, followsScreen, sizesFor, thisScreen } from "@/lib/uiScale";
 import { joinsFromTurnState, joinsStep } from "@/lib/joinTurn";
 
 // The sidebar and the workspace became panes in the layout in 0.21.0. A
@@ -489,6 +497,8 @@ interface AppStore {
   /** The chat list has been read at least once. */
   chatsLoaded: boolean;
   zones: Zone[];
+  /** Zones that belong to one chat (models asked side by side): looked up by id (`lib/zoneById`), never listed. */
+  chatOnlyZones: Zone[];
   chats: Chat[];
   projects: Project[];
   /** Icons a model drew (see `GeneratedIcon`), loaded with the projects. */
@@ -572,15 +582,21 @@ interface AppStore {
   resyncAfterReconnect: () => Promise<void>;
   /** Pick the chat's interrupted run up from its last completed step. */
   resumeRun: (chatId: string) => Promise<void>;
+  /** Run one side answer again from its failure card. */
+  retryAnswer: (chatId: string, zoneId: string) => Promise<void>;
   /** A message a phone could not hand to its computer: held and shown as "Will send when connected" (0.21). */
-  unsentByChat: Record<string, UnsentSend>;
+  unsentByChat: Record<string, UnsentSend[]>;
+  /** Whether they are on their way now, and why the last try failed, for the card. */
+  unsentNow: Record<string, { sending: boolean; why: string }>;
   holdUnsent: (chatId: string, item: UnsentSend) => void;
-  /** Send the held message now. Safe to call twice: it is taken out before it is sent. */
+  /** Send a chat's held messages now. Safe to call twice: the second finds them on their way. */
   flushUnsent: (chatId: string) => Promise<boolean>;
   dropUnsent: (chatId: string) => void;
   dismissInterrupted: (chatId: string) => void;
   /** Chats waiting for a usage limit to reset (0.23.0), from their turn state. */
   limitResumeByChat: Record<string, import("@/lib/types").LimitResume>;
+  /** Chats that ask before anything with an effect, whatever their zone allows (Run once), from their turn state. */
+  asksFirstByChat: Record<string, "always" | "now">;
   cancelLimitResume: (chatId: string) => Promise<void>;
   runLimitResumeNow: (chatId: string) => Promise<void>;
   /** The latest plan usage each CLI reported (0.23.0), re-read after every turn. */
@@ -647,6 +663,8 @@ interface AppStore {
   appSettings: AppSettings;
   /** True once app settings have been read from the backend (gates seeding). */
   appSettingsLoaded: boolean;
+  /** The interface size on screen now (the root font size), whoever chose it. */
+  uiPx: number;
   loadAppSettings: () => Promise<void>;
   setAppSettings: (partial: Partial<AppSettings>) => Promise<void>;
 
@@ -1134,6 +1152,12 @@ export interface ThemePrefs {
    * command tokens and the `/` menu follow it.
    */
   messageStyle?: "bubble" | "editorial";
+  /**
+   * How a board's cards that are not chats look (0.23.11): `chat` (the default)
+   * gives them the chat card's frame and header, `glance` one big thing each,
+   * `ledger` thin lines and columns, `colour` a fill of the theme's colour.
+   */
+  gridCards?: import("@/lib/gridTheme").GridLook;
 }
 
 /**
@@ -1270,25 +1294,18 @@ function mergeAppSettings(...parts: Partial<AppSettings>[]): AppSettings {
   );
   const merged = Object.assign({ ...DEFAULT_APP_SETTINGS }, ...defined) as AppSettings;
   merged.approvals = normalizeApprovals(merged.approvals);
+  merged.uiSizeAuto = followsScreen(Object.assign({}, ...defined));
   return merged;
 }
 
 function applyAppSettingsToDom(settings: AppSettings) {
-  // The Appearance sliders' ranges; a value set over the API outside them (0
-  // made message text invisible, "big" was applied raw) is held to them.
-  const within = (v: unknown, lo: number, hi: number, d: number) =>
-    typeof v === "number" && Number.isFinite(v) ? Math.min(hi, Math.max(lo, v)) : d;
-  const fs = within(settings.fontSize, 10, 24, 14);
-  document.documentElement.style.setProperty("--font-size-message", `${fs}px`);
-
-  // Interface size rides the root font size, which is what every rem-based
-  // Tailwind size in the app resolves against. Linked mode keeps the same ratio
-  // the defaults have (16px UI to 14px messages) rather than making them equal.
-  const linked = !!settings.fontSizeLinked;
-  const ui = linked
-    ? Math.round((fs / 14) * 16)
-    : within(settings.uiFontSize, 12, 22, 16);
+  // Interface size rides the root font size, which is what every rem-based size in the app resolves against.
+  const { ui, message } = sizesFor(settings, thisScreen());
+  document.documentElement.style.setProperty("--font-size-message", `${message}px`);
   document.documentElement.style.fontSize = `${ui}px`;
+  document.documentElement.style.setProperty("--mz-ui", String(Math.max(1, ui / UI_PX))); // what is written in px is made bigger by it
+  document.documentElement.toggleAttribute("data-big-screen", settings.uiSizeAuto && ui > UI_PX);
+  if (useApp.getState().uiPx !== ui) useApp.setState({ uiPx: ui });
 
   const family = settings.fontFamily?.trim();
   if (family) {
@@ -1403,24 +1420,56 @@ function retryLoad(key: string, again: () => void) {
 
 const resuming = new Set<string>();
 
-export interface UnsentSend { parts: InputPart[]; opts?: { zoneId?: string | null; model?: string | null; clientId?: string }; text: string; at: number }
+export interface UnsentSend { parts: InputPart[]; opts?: { zoneId?: string | null; model?: string | null; clientId?: string }; text: string; attachments?: PendingAttachment[]; at: number; filesGone?: boolean }
 
-/** A second message while one waits joins it: the held one must not be lost. */
-function joinUnsent(old: UnsentSend, item: UnsentSend): UnsentSend {
-  return { ...item, parts: [...old.parts, ...item.parts], text: old.text === "(attachment)" ? item.text : item.text === "(attachment)" ? old.text : `${old.text}\n${item.text}`, at: old.at };
-}
-
-const outbox: ReturnType<typeof createOutbox<UnsentSend>> = createOutbox<UnsentSend>(
+const unsentAtStart = readUnsent<UnsentSend>();
+const outbox = createOutbox<UnsentSend>(
   (chatId, u) => api.sendMessage(chatId, u.parts, u.opts),
-  (unsentByChat) => useApp.setState({ unsentByChat }),
-  joinUnsent,
+  (unsentByChat, id, held, gone) => {
+    useApp.setState({ unsentByChat });
+    keepUnsent(id, held, gone, keepable(useApp.getState().chats, id));
+  },
+  unsentAtStart,
 );
+
+/** Held longer ago than this, a message is sent only when asked: it may be out of date. */
+export const HELD_TOO_LONG_MS = 24 * 3600_000;
+/** The computer has it from the last try and hasn't decided, or the chat is busy with an answer: nothing is wrong with it. */
+const NOT_YET = /still being taken in|still (working on|answering)/;
+/** Sends held messages, oldest first, also in chats that aren't open. */
+const heldSender = createSender(
+  () => {
+    const { chats, chatsLoaded, unsentByChat } = useApp.getState();
+    if (!chatsLoaded) return []; // the list says which are this computer's
+    const goes = (id: string, at: number) => Date.now() - at < HELD_TOO_LONG_MS && chats.some((c) => c.id === id) && !isLockedNow(chats, id, useChatLocks.getState().unlocked);
+    return Object.entries(unsentByChat).filter(([id, held]) => goes(id, held[0].at)).sort(([, a], [, b]) => a[0].at - b[0].at).map(([id]) => id);
+  },
+  async (chatId) => {
+    if (useApp.getState().unsentNow[chatId]?.sending) return false;
+    const mark = (unsentSending: boolean, why = "") => useApp.setState((s) => ({ unsentNow: { ...s.unsentNow, [chatId]: { sending: unsentSending, why } } }));
+    mark(true);
+    try {
+      const sent = await outbox.flush(chatId);
+      mark(false);
+      return sent;
+    } catch (e) {
+      const down = classifyUnreachable(e);
+      mark(false, NOT_YET.test(String(e)) ? "Your computer isn't ready for it yet. This tries again in a moment." : down ? Object.values(unreachableText(down)).join(". ") : errorText(e));
+      throw e;
+    }
+  },
+  (e) => (NOT_YET.test(String(e)) ? "later" : !classifyUnreachable(e) ? "no" : connection() === "live" ? "later" : "down"),
+);
+
+/** How many times its laptop size what lies on a board is shown at: as big as the rest of the app, never smaller than itself. */
+export const cardScale = () => Math.max(1, useApp.getState().uiPx / UI_PX);
 
 export const useApp = create<AppStore>()(batchable((set, get) => ({
   providers: [],
   providersLoaded: false,
   chatsLoaded: false,
   zones: [],
+  chatOnlyZones: [],
   chats: [],
   projects: [],
   generatedIcons: [],
@@ -1450,12 +1499,13 @@ export const useApp = create<AppStore>()(batchable((set, get) => ({
   errorsByChat: {},
   spendLimitByChat: {},
   interruptedByChat: {},
-  unsentByChat: {},
-  // A second message while one waits joins it: the held one must not be lost.
-  holdUnsent: (chatId, item) => outbox.hold(chatId, item),
-  flushUnsent: (chatId) => outbox.flush(chatId),
+  unsentByChat: unsentAtStart,
+  unsentNow: {},
+  holdUnsent: (chatId, item) => { outbox.hold(chatId, item); heldSender.soon(chatId); },
+  flushUnsent: (chatId) => heldSender.one(chatId),
   dropUnsent: (chatId) => outbox.drop(chatId),
   limitResumeByChat: {},
+  asksFirstByChat: {},
   planUsage: {},
   pendingImport: null,
   statsByMessage: {},
@@ -1471,6 +1521,7 @@ export const useApp = create<AppStore>()(batchable((set, get) => ({
   themeLoaded: false,
   appSettings: DEFAULT_APP_SETTINGS,
   appSettingsLoaded: false,
+  uiPx: (typeof document !== "undefined" && parseFloat(document.documentElement.style.fontSize)) || 16, // what the boot script put back
 
   pendingByChat: {},
 
@@ -1530,8 +1581,9 @@ export const useApp = create<AppStore>()(batchable((set, get) => ({
     set({ providers, providersLoaded: true });
   },
   async refreshZones() {
-    const zones = await api.listZones();
-    set({ zones });
+    const every = await api.listZones(true);
+    const zones = every.filter((z) => !z.chatId);
+    set({ zones, chatOnlyZones: every.filter((z) => z.chatId) });
 
     // One-time cleanup: the retired `web_search` tool kept its provider and key
     // in each zone's `tool_config`. Nothing reads that block any more (the tool
@@ -1557,11 +1609,15 @@ export const useApp = create<AppStore>()(batchable((set, get) => ({
     const read = await api.listChats();
     const chats = reuseRows(get().chats, read);
     const ids = new Set(chats.map((c) => c.id));
+    const first = !get().chatsLoaded;
     // A deleted chat's cached state goes with it, messages included.
     const deleted = new Set(get().chats.map((c) => c.id).filter((id) => !ids.has(id)));
     if (chats !== get().chats || !get().chatsLoaded) set({ chats, chatsLoaded: true, ...pruneChatMaps(get(), deleted) });
+    rememberLocked(chats);
     deleted.forEach((id) => outbox.drop(id)); // a held message for a deleted chat has nowhere to go
-    pruneDrafts((id) => ids.has(id) && !lockRoot(chats, id));
+    outbox.again(); // one for a chat locked since goes from the device, and one held before the list was here is kept
+    if (first) void heldSender.run();
+    pruneDrafts((id) => deleted.has(id) || !!lockRoot(chats, id)); // not every chat this list lacks: another computer's are not here either
     // And so does its tab, wherever it was.
     // A chat's plan tab too (sweep 10).
     get().updateTabLayout((l) => closeWhere(l, (t) => { const c = chatOf(t) ?? planOf(t); return c !== null && !ids.has(c); }));
@@ -1699,6 +1755,7 @@ export const useApp = create<AppStore>()(batchable((set, get) => ({
     return report;
   },
   async stopChat(chatId) {
+    backToComposer(chatId);
     // Settle the turn locally first, the same way a `cancelled` event would.
     // A server still prefilling, or one that never answers, used to hold the
     // stop button — and the composer — until it did; whatever the backend
@@ -1818,6 +1875,15 @@ export const useApp = create<AppStore>()(batchable((set, get) => ({
         delete retryByChat[chatId];
         return { retryByChat };
       });
+    }
+
+    // Either lane's: the messages are kept in one list.
+    if (event.type === "answer_removed") {
+      set((s) => {
+        const had = s.messagesByChat[chatId];
+        return had ? { messagesByChat: { ...s.messagesByChat, [chatId]: had.filter((m) => !event.ids.includes(m.id)) } } : {};
+      });
+      return;
     }
 
     // Route perspective events to the separate perspective streams map. A
@@ -2292,6 +2358,9 @@ export const useApp = create<AppStore>()(batchable((set, get) => ({
       );
     };
 
+    // A new message can begin or end asking first (Run once).
+    if (event.type === "user_message_saved" && get().messagesByChat[chatId]) void get().refreshTurnState(chatId);
+
     // Deriving the title from the user's own text costs no provider call, so it
     // can land the moment the message is saved.
     if (event.type === "user_message_saved" && !get().appSettings.autoTitle) {
@@ -2527,6 +2596,9 @@ export const useApp = create<AppStore>()(batchable((set, get) => ({
       const limitResumeByChat = { ...s.limitResumeByChat };
       if (st.limitResume) limitResumeByChat[chatId] = st.limitResume;
       else delete limitResumeByChat[chatId];
+      const asksFirstByChat = { ...s.asksFirstByChat };
+      if (st.asksFirst) asksFirstByChat[chatId] = st.asksFirst;
+      else delete asksFirstByChat[chatId];
       // The loop-guard notice outlives a reload (0.22.0): seeded once per
       // window from the log, unless this window already shows it live.
       const fresh = st.runaway.filter((r) => !seededRunaway.has(r.id));
@@ -2544,12 +2616,13 @@ export const useApp = create<AppStore>()(batchable((set, get) => ({
       const queuedByChat = st.running && st.queuedFor && !s.queuedByChat[chatId] ? { ...s.queuedByChat, [chatId]: st.queuedFor } : s.queuedByChat;
       if (st.running || shown || fresh.length === 0) {
         const errors = failedErrors.length || goneFailure ? { errorsByChat: { ...s.errorsByChat, [chatId]: [...errorsBase, ...failedErrors] } } : {};
-        return keepUnchangedMaps(s, { interruptedByChat, limitResumeByChat, queuedByChat, ...joined, ...errors });
+        return keepUnchangedMaps(s, { interruptedByChat, limitResumeByChat, asksFirstByChat, queuedByChat, ...joined, ...errors });
       }
       return {
         ...joined,
         interruptedByChat,
         limitResumeByChat,
+        asksFirstByChat,
         errorsByChat: {
           ...s.errorsByChat,
           [chatId]: [
@@ -2565,11 +2638,12 @@ export const useApp = create<AppStore>()(batchable((set, get) => ({
     // Several cards (and the online and visibility events) can ask at once: one resume per chat, and none into a live turn.
     if (resuming.has(chatId) || get().streamingByChat[chatId]) return;
     resuming.add(chatId);
-    get().dismissChatErrors(chatId);
     set((s) => {
       const interruptedByChat = { ...s.interruptedByChat };
       delete interruptedByChat[chatId];
-      return { interruptedByChat };
+      // This goes on with the chat's own answer only: a side answer the guests' limit stopped keeps its card and its Retry.
+      const errorsByChat = { ...s.errorsByChat, [chatId]: (s.errorsByChat[chatId] ?? []).filter((e) => e.zoneId && isGuestsLimit(e.message)) };
+      return { interruptedByChat, errorsByChat };
     });
     try {
       await api.resumeRun(chatId);
@@ -2582,6 +2656,20 @@ export const useApp = create<AppStore>()(batchable((set, get) => ({
       }));
     } finally {
       resuming.delete(chatId);
+    }
+  },
+  async retryAnswer(chatId, zoneId) {
+    const cards = (s: AppStore) => s.errorsByChat[chatId] ?? [];
+    const own = cards(get()).filter((e) => e.zoneId === zoneId);
+    set((s) => ({ errorsByChat: { ...s.errorsByChat, [chatId]: cards(s).filter((e) => e.zoneId !== zoneId) } }));
+    try {
+      await api.regenerateParticipant(chatId, zoneId);
+    } catch (e) {
+      // It ran and failed: its own card says so. Refused before it began (the chat is working): the old card stays.
+      if (cards(get()).some((c) => c.zoneId === zoneId)) return;
+      set((s) => ({ errorsByChat: { ...s.errorsByChat, [chatId]: [...cards(s), ...own] } }));
+      // Still at the guests' limit: the card says that already.
+      if (!isGuestsLimit(String(e))) reportError("Couldn't run that answer again")(e);
     }
   },
   async cancelLimitResume(chatId) {
@@ -2633,6 +2721,7 @@ export const useApp = create<AppStore>()(batchable((set, get) => ({
   },
 
   async respondApproval(chatId, zoneId, approved, hunks) {
+    backToComposer(chatId);
     set((s) => ({
       pendingApprovalByChat: {
         ...s.pendingApprovalByChat,
@@ -2658,7 +2747,7 @@ export const useApp = create<AppStore>()(batchable((set, get) => ({
     try {
       stored = await api.patchSetting<ThemePrefs>("theme", wanted.followSystem ? { ...partial, mode: wanted.mode } : partial);
     } catch (e) {
-      console.warn("failed to persist theme", e);
+      if (Object.keys(partial).length) reportError("Your change wasn't saved")(e); // none: only following the system's light or dark
       return;
     }
     const next = withSystemMode({ ...DEFAULT_THEME, ...stored });
@@ -2732,7 +2821,7 @@ export const useApp = create<AppStore>()(batchable((set, get) => ({
     try {
       stored = await api.patchSetting<AppSettings>("app_settings", partial);
     } catch (e) {
-      console.warn("failed to persist app settings", e);   // left as it was: the screen shows what is stored
+      reportError("Your change wasn't saved")(e); // left as it was: the screen shows what is stored
       return;
     }
     const next = mergeAppSettings(stored);
@@ -2951,11 +3040,13 @@ export const useApp = create<AppStore>()(batchable((set, get) => ({
   openCommandPalette: () => { speed.begin("Open the command palette"); set({ commandPaletteOpen: true }); speed.finish("Open the command palette"); },
   closeCommandPalette: () => set({ commandPaletteOpen: false }),
   async setDefaultZone(id) {
+    const was = get().defaultZoneId;
     set({ defaultZoneId: id });
     try {
       await api.setSetting("default_zone_id", id ?? "");
     } catch (e) {
-      console.warn("failed to persist default zone", e);
+      if (get().defaultZoneId === id) set({ defaultZoneId: was });
+      reportError("Your change wasn't saved")(e);
     }
   },
   async loadDefaultZone() {
@@ -2969,13 +3060,17 @@ export const useApp = create<AppStore>()(batchable((set, get) => ({
 
   openProjectsPanel: (projectId?: string) => set({ projectsPanelOpen: true, projectsPanelInitId: projectId ?? null }),
   closeProjectsPanel: () => set({ projectsPanelOpen: false, projectsPanelInitId: null }),
-  triggerNewChat: (projectId, opts) => set((s) => ({
-    newChatProjectId: projectId ?? null,
-    newChatZoneId: opts?.zoneId ?? null,
-    ...(opts?.draft !== undefined ? { homeScreenDraft: opts.draft } : {}),
-    homeScreenAttachments: opts?.attachments ?? [],
-    newChatTimestamp: s.newChatTimestamp + 1,
-  })),
+  triggerNewChat: (projectId, opts) => {
+    // A zone or a prompt is for a chat, whatever the home screen started last.
+    if (opts?.zoneId || opts?.draft?.trim()) { set({ researchArmed: false }); setUi("home.start", "chat"); }
+    set((s) => ({
+      newChatProjectId: projectId ?? null,
+      newChatZoneId: opts?.zoneId ?? null,
+      ...(opts?.draft !== undefined ? { homeScreenDraft: opts.draft } : {}),
+      homeScreenAttachments: opts?.attachments ?? [],
+      newChatTimestamp: s.newChatTimestamp + 1,
+    }));
+  },
   setHomeScreenDraft: (text) => { keepDraft("home", text); set({ homeScreenDraft: text }); },
   setHomeScreenAttachments: (attachments) => set({ homeScreenAttachments: attachments }),
 
@@ -3112,6 +3207,8 @@ export const useApp = create<AppStore>()(batchable((set, get) => ({
  */
 useApp.subscribe((state, prev) => {
   if (state.appSettings !== prev.appSettings) applyAppSettingsToDom(state.appSettings);
+  if (state.appSettingsLoaded && (state.appSettings !== prev.appSettings || !prev.appSettingsLoaded))
+    setPictureRules(state.appSettings.webPictures, state.appSettings.webPictureSites);
   if (state.theme !== prev.theme) applyThemeToDom(state.theme);
 });
 
@@ -3124,8 +3221,25 @@ systemDark?.addEventListener("change", () => {
 // Crossing the phone breakpoint swaps drawers for panes and back (0.21): the
 // flags follow, so a window widened with a drawer out does not lose its panes.
 if (typeof window !== "undefined") {
+  // The new-chat screen's words, typed on or sent in another window while this one shows something else.
+  watchDraft("home", (was, now) => { if (useApp.getState().homeScreenDraft === was) useApp.setState({ homeScreenDraft: now }); });
+  watchUnsent<UnsentSend>((id, held, gone) => outbox.take(id, held, gone));
+  // What is held goes when the computer answers again, the network is back, the app is in front or its chat is unlocked.
+  onConnectionChange((s) => { if (s === "live") void heldSender.fresh(); });
+  window.addEventListener("online", () => void heldSender.fresh());
+  document.addEventListener("visibilitychange", () => { if (document.visibilityState !== "hidden") void heldSender.run(); });
+  useChatLocks.subscribe((s, was) => { if (s.unlocked.length > was.unlocked.length) void heldSender.fresh(); });
   let wasPhone = phoneNow();
+  // Carried to another screen (its size changes; zooming a browser page only changes the ratio): the size that suits it.
+  const size = () => `${window.screen?.width}x${window.screen?.height}`;
+  let on = size();
+  const moved = () => {
+    const now = size(), s = useApp.getState();
+    if (now !== on && s.appSettingsLoaded) { on = now; applyAppSettingsToDom(s.appSettings); }
+  };
+  window.addEventListener("focus", moved);
   window.addEventListener("resize", () => {
+    moved();
     if (phoneNow() === wasPhone) return;
     wasPhone = !wasPhone;
     useApp.setState(wasPhone ? { sidebarOpen: false, workspaceOpen: false } : panelFlags(useApp.getState().tabLayout));

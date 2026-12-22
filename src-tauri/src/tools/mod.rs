@@ -655,6 +655,13 @@ pub async fn dispatch(
     }
     let args: Value = serde_json::from_str(arguments).unwrap_or(Value::Null);
 
+    // Places with saved keys, and folders this run wasn't given (`key_guard`): the turn loop asked the user, or
+    // refused; whatever still needs their yes here has none.
+    let needs = crate::key_guard::needs(name, &args, zone_config, project_dir, db).await;
+    if !needs.is_empty() {
+        return Ok(crate::key_guard::refusal(&needs, zone_config));
+    }
+
     // Applies a compete winner as this turn's change: checkpointed by the run itself.
     if name == crate::compete::run::PICK {
         return crate::compete::run::pick_tool(&args, ctx, sink, caller_zone_id, chat_id, turn_id).await;
@@ -665,14 +672,11 @@ pub async fn dispatch(
     // of them. Best-effort in both directions: a checkpoint that cannot be
     // taken is logged and the tool still runs, because refusing to edit a file
     // because we could not back it up would be a worse failure than the one it
-    // guards against.
-    if let Err(e) = crate::checkpoints::capture(
-        db, chat_id, turn_id, caller_zone_id, name, &args, project_dir,
-    )
-    .await
-    {
+    // guards against. Its card says so.
+    let cant_undo = crate::checkpoints::capture(db, chat_id, turn_id, caller_zone_id, name, &args, project_dir).await.unwrap_or_else(|e| {
         tracing::warn!("checkpoint capture failed for {name}: {e}");
-    }
+        Some("its undo copy could not be saved".into())
+    });
     let out = match dispatch_inner(
         name, &args, zone_config, db, chat_id, project_dir, http, ctx, sink, caller_zone_id,
     )
@@ -693,7 +697,21 @@ pub async fn dispatch(
     {
         tracing::warn!("checkpoint post-state failed for {name}: {e}");
     }
-    out
+    match cant_undo {
+        Some(why) => out.map(|o| say_cant_undo(o, &why)),
+        None => out,
+    }
+}
+
+/// `cantUndo` on the result of a call that changed something.
+fn say_cant_undo(out: String, why: &str) -> String {
+    match serde_json::from_str::<Value>(&out) {
+        Ok(Value::Object(mut o)) if !o.contains_key("error") => {
+            o.insert("cantUndo".into(), why.into());
+            Value::Object(o).to_string()
+        }
+        _ => out,
+    }
 }
 
 async fn dispatch_inner(
@@ -735,12 +753,14 @@ async fn dispatch_inner(
     // default, and one settings read decides, so an ordinary chat pays nothing.
     if crate::review::queue_enabled(db).await {
         if crate::review::is_reviewable(name) {
-            return crate::review::stage_call(db, chat_id, caller_zone_id, name, args, project_dir).await;
+            return crate::review::stage_call(db, chat_id, caller_zone_id, name, args, zone_config, project_dir).await;
         }
         if name == "read" {
             if let Some(path) = args.get("path").and_then(|v| v.as_str()) {
-                let resolved = filesystem::resolve_path(path, project_dir);
-                if let Some(text) = crate::review::staged_content(db, chat_id, &resolved).await {
+                // Anything else is the tool's to refuse, below.
+                let resolved = filesystem::opens(name, path, zone_config, project_dir);
+                let staged = match &resolved { Some(p) => crate::review::staged_content(db, chat_id, p).await, None => None };
+                if let (Some(resolved), Some(text)) = (resolved, staged) {
                     return Ok(serde_json::json!({
                         "path": resolved.to_string_lossy(),
                         "content": text,
@@ -864,7 +884,7 @@ async fn dispatch_inner(
         "read_subchat" => subchat::read(args, db, chat_id).await,
         "ask_zone" => ask_zone::run(args, ctx, sink, chat_id, caller_zone_id).await,
         "terminal_start" => terminal::start(args, db, chat_id, project_dir, zone_config).await,
-        "terminal_write" => terminal::write(args, db, chat_id).await,
+        "terminal_write" => terminal::write(args, db, chat_id, zone_config).await,
         "terminal_read" => terminal::read(args, db, chat_id).await,
         "terminal_list" => terminal::list(db, chat_id).await,
         "terminal_stop" => terminal::stop(args, db, chat_id).await,
@@ -888,7 +908,7 @@ async fn dispatch_inner(
             boards::write(&a, db, chat_id, sink.app()).await
         }
         "app_read" => app_control::read(args, ctx, sink).await,
-        "app_control" => app_control::control(args, ctx, sink, chat_id).await,
+        "app_control" => app_control::control(args, ctx, sink, chat_id, crate::key_guard::alone(zone_config)).await,
         n if browser::NAMES.contains(&n) => browser::run(n, args, zone_config, db, chat_id, project_dir, caller_zone_id).await,
         "team_status" => teamwork::status(db, chat_id).await,
         "claim_files" | "release_files" => Ok(teamwork::retired_claim()),
@@ -922,6 +942,12 @@ fn relative_error(out: String, project_dir: Option<&str>) -> String {
 mod tests {
     use super::*;
     use serde_json::json;
+
+    #[test]
+    fn a_change_that_cant_be_undone_says_so_only_where_it_was_made() {
+        assert_eq!(serde_json::from_str::<Value>(&say_cant_undo(r#"{"ok":true}"#.into(), "why")).unwrap(), serde_json::json!({ "ok": true, "cantUndo": "why" }));
+        assert_eq!(say_cant_undo(r#"{"error":"no such text"}"#.into(), "why"), r#"{"error":"no such text"}"#);
+    }
 
     /// Retiring a tool must not silently strip a capability from existing zones.
     ///

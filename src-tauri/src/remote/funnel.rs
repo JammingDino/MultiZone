@@ -388,7 +388,7 @@ pub async fn public_asset(State(st): State<ApiState>, uri: Uri) -> Response {
 
 // ─── Rate limit on joining ──────────────────────────────────────────────────
 
-/// Joins a minute from one address, and from everyone, on the public listener.
+/// Failed joins a minute from one address, and joins of any kind from everyone.
 pub const JOINS_PER_ADDRESS: u32 = 6;
 pub const JOINS_PER_MINUTE: u32 = 30;
 
@@ -415,15 +415,24 @@ impl JoinLimiter {
         self.total += 1;
         true
     }
+
+    /// It got in, so it doesn't count toward its address's tries: friends behind one router share an address. Counted
+    /// first and given back, so many guesses sent at once can't all pass.
+    fn joined(&mut self, address: &str, minute: u64) {
+        if let Some(n) = self.by_address.get_mut(address).filter(|_| minute == self.minute) {
+            *n = n.saturating_sub(1);
+        }
+    }
 }
 
 static JOINS: std::sync::LazyLock<Mutex<JoinLimiter>> = std::sync::LazyLock::new(Default::default);
 
 /// Who is joining: Funnel connects from this computer and names the caller in
-/// `X-Forwarded-For`; only it can reach the loopback listener from outside.
+/// `X-Forwarded-For`; only it can reach the loopback listener from outside. On the network that header is anyone's to write.
 fn caller(req: &Request) -> String {
     req.headers()
         .get("x-forwarded-for")
+        .filter(|_| req.extensions().get::<PublicListener>().is_some())
         .and_then(|v| v.to_str().ok())
         .and_then(|v| v.split(',').next())
         .map(|v| v.trim().to_string())
@@ -432,11 +441,12 @@ fn caller(req: &Request) -> String {
         .unwrap_or_default()
 }
 
-/// `POST /api/guest/join` on the public listener: at most
-/// [`JOINS_PER_ADDRESS`] a minute from one address and [`JOINS_PER_MINUTE`] from all.
+/// `POST /api/guest/join`, on the network and the public listener: at most
+/// [`JOINS_PER_ADDRESS`] failed ones a minute from one address and [`JOINS_PER_MINUTE`] from all.
 pub async fn join_limit(req: Request, next: Next) -> Response {
     let minute = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map(|d| d.as_secs() / 60).unwrap_or(0);
-    let ok = JOINS.lock().map(|mut l| l.allow(&caller(&req), minute)).unwrap_or(false);
+    let from = caller(&req);
+    let ok = JOINS.lock().map(|mut l| l.allow(&from, minute)).unwrap_or(false);
     if !ok {
         return (
             StatusCode::TOO_MANY_REQUESTS,
@@ -445,7 +455,13 @@ pub async fn join_limit(req: Request, next: Next) -> Response {
         )
             .into_response();
     }
-    next.run(req).await
+    let answer = next.run(req).await;
+    if answer.status().is_success() {
+        if let Ok(mut l) = JOINS.lock() {
+            l.joined(&from, minute);
+        }
+    }
+    answer
 }
 
 #[cfg(test)]
@@ -493,6 +509,24 @@ mod tests {
             assert!(l.allow(&format!("10.0.0.{i}"), 1));
         }
         assert!(!l.allow("10.0.1.1", 1), "everyone together past the minute's limit");
+        let mut l = JoinLimiter::default();
+        for _ in 0..JOINS_PER_ADDRESS * 2 {
+            assert!(l.allow("1.2.3.4", 1), "friends behind one address all get in");
+            l.joined("1.2.3.4", 1);
+        }
+        for _ in 0..JOINS_PER_ADDRESS {
+            assert!(l.allow("1.2.3.4", 1));
+        }
+        assert!(!l.allow("1.2.3.4", 1), "wrong codes still count");
+    }
+
+    #[test]
+    fn on_the_network_a_caller_is_its_address_whatever_it_says_of_itself() {
+        let mut req = Request::builder().header("x-forwarded-for", "9.9.9.9").body(axum::body::Body::empty()).unwrap();
+        req.extensions_mut().insert(axum::extract::ConnectInfo(std::net::SocketAddr::from(([10, 0, 0, 7], 1234))));
+        assert_eq!(caller(&req), "10.0.0.7");
+        req.extensions_mut().insert(PublicListener);
+        assert_eq!(caller(&req), "9.9.9.9", "Funnel names the caller");
     }
 
     #[test]

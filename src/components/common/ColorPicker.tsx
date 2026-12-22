@@ -24,7 +24,7 @@ export function HexColorField({
   onChange,
   fallback = "#4f9cf9",
   title,
-  width = "w-[72px]",
+  width = "w-[4.5rem]",
 }: {
   /** The colour in force as `#rrggbb`, or `null` for "nothing chosen" — the
    *  field then sits empty and the swatch shows `fallback`. */
@@ -139,10 +139,13 @@ export function ColorPicker({
             className="h-6 w-6 rounded-full transition hover:scale-110"
             style={{
               background: color,
-              outline: value === color ? `2px solid ${color}` : "2px solid transparent",
+              // Unset when not chosen, so the focus ring can draw.
+              outline: value === color ? `2px solid ${color}` : undefined,
               outlineOffset: "2px",
             }}
             title={color}
+            aria-label={`Colour ${color}`}
+            aria-pressed={value === color}
           />
         ))}
         <HexColorField

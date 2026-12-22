@@ -1,12 +1,13 @@
 import { MARKER_O } from "@/lib/boardStyle";
+import { holdBack, mayAsk, mayLoad, onPictureRules, webSite } from "@/lib/webPictures";
 import { bounds, shiftOf, PX, wrapText, inlineTex, angleDeg, connectorPath, isWire, junctions, dimGeometry, dimLeader, fmtLen, labelPoint, rulerGeometry, tickStep, toBoard, widthAt, type Box, type Units, type View } from "@/lib/board";
 import { calcLines, type CalcLine } from "@/lib/calc";
 import { strokeOutline, strokeQuick, type PathSink } from "./strokePath";
 import { labelAt, placed as placedParts } from "@/lib/symbols";
 import { CURVES, GRAPH_PAD, niceTicks, sampleGraph, surface3 } from "@/lib/graph";
 import { PAPER_STEP, isLight, relaxPx, settle } from "@/lib/ink";
-import { CARD_RADIUS, GOAL_HEAD, stateOfWord } from "@/lib/gridCards";
-import { gridTone, worn } from "@/lib/gridTheme";
+import { CARD_RADIUS, stateOfWord } from "@/lib/gridCards";
+import { LOOK_RADIUS, gridTone, lookColours, worn, wornLook } from "@/lib/gridTheme";
 import type { BoardAngle, BoardChat, BoardGoal, BoardDim, BoardGraph, BoardItem, BoardNote, BoardPaper, BoardRuler, BoardShape, BoardStroke, BoardSymbol, BoardText } from "@/lib/types";
 
 /** The original's five line styles (render.js dashFor), scaled by the line's weight. */
@@ -249,6 +250,8 @@ const images = new Map<string, HTMLImageElement>();
 const watching = new Set<(src: string) => void>();
 /** Told of each picture as it comes in, by its address; answers how to stop. Every open board listens: the picture may be on any of them. */
 export const onImageLoaded = (f: (src: string) => void) => { watching.add(f); return () => void watching.delete(f); };
+const heldBack = new Set<string>();
+onPictureRules(() => watching.forEach((f) => heldBack.forEach(f)));
 
 /** Sharper renders of PDF pages for the current zoom (see BoardTab's `sharpen`), by `pdf|page`; drawn instead of the stored picture once it is stretched past its own pixels. */
 export const hires = new Map<string, HTMLCanvasElement>();
@@ -264,12 +267,15 @@ export const knownPicture = (ref: string, data: string) => { if (!images.has(ref
 const REF = /^blob:[0-9a-f]{64}$/;
 const coming = new Map<string, Promise<void>>();
 
-function imageOf(src: string) {
+function imageOf({ src, ask }: { src: string; ask?: boolean }) {
+  if (ask) holdBack(src);
   let img = images.get(src);
   if (!img) {
     const im = (img = new Image());
     img.onload = () => watching.forEach((f) => f(src));
     // shortcut: one that can't be fetched stays a blank box until the page reloads; retry it if the app ever drops out mid-board.
+    // A web picture that is held isn't kept here, so it is fetched once it is allowed.
+    if (!mayLoad(src)) { heldBack.add(src); return img; }
     if (pictureOf && REF.test(src)) coming.set(src, pictureOf(src.slice(5)).then((d) => { im.src = d; }, () => {}).finally(() => coming.delete(src)));
     else img.src = src;
     images.set(src, img);
@@ -279,12 +285,12 @@ function imageOf(src: string) {
 /** Once every picture among `items` can be drawn (or can't be read at all): an export is painted once, so it has to wait for them. */
 export const picturesIn = (items: BoardItem[]) => Promise.all(items.map((it) => {
   if (it.t !== "image") return undefined;
-  const img = imageOf(it.src);
+  const img = imageOf(it);
   return (coming.get(it.src) ?? Promise.resolve()).then(() => img.decode()).catch(() => undefined);
 }));
 
 function paintImage(ctx: CanvasRenderingContext2D, it: Extract<BoardItem, { t: "image" }>, dark = false) {
-  const img = imageOf(it.src);
+  const img = imageOf(it);
   if (img.complete && img.naturalWidth) {
     let src: CanvasImageSource = img;
     const h = it.pdf ? hires.get(hiresKey(it)) : undefined;
@@ -306,7 +312,16 @@ function paintImage(ctx: CanvasRenderingContext2D, it: Extract<BoardItem, { t: "
     }
     if (flip) ctx.restore();
     if (invert) ctx.restore();
-  } else { ctx.strokeStyle = "#888"; ctx.strokeRect(it.x, it.y, it.w, it.h); }
+  } else {
+    ctx.strokeStyle = "#888"; ctx.strokeRect(it.x, it.y, it.w, it.h);
+    if (!mayLoad(it.src)) {
+      const size = Math.max(6, Math.min(14, it.w / 18));
+      ctx.save(); ctx.fillStyle = "#888"; ctx.font = `${size}px system-ui, sans-serif`; ctx.textAlign = "center";
+      ctx.fillText(`Picture from ${webSite(it.src) ?? "a guest"}`, it.x + it.w / 2, it.y + it.h / 2, it.w - 8);
+      if (mayAsk(it.src)) ctx.fillText("Select it, then Show", it.x + it.w / 2, it.y + it.h / 2 + size * 1.4, it.w - 8);
+      ctx.restore();
+    }
+  }
 }
 
 function paintNote(ctx: CanvasRenderingContext2D, it: BoardNote) {
@@ -354,16 +369,25 @@ function paintChat(ctx: CanvasRenderingContext2D, it: BoardChat, ink: string) {
 }
 
 /**
- * A goal frame's ground: a quiet panel with its band at the top. The window lays the goal's name, its line and its cards
- * over it; a guest, an export or a picture only ever gets the frame as a private chat box (gridCards pictureItems).
+ * A goal's or automation's ground, in the look its band and border have (the window lays those over it, chatCards.ts, with the
+ * same corners): the board's own paper, its dots dulled, with the look's tint. See-through, so ink under it stays in sight. A
+ * guest, an export or a picture only ever gets the frame as a private chat box (gridCards pictureItems).
  */
-function paintGoal(ctx: CanvasRenderingContext2D, it: BoardGoal, ink: string) {
+function paintGoal(ctx: CanvasRenderingContext2D, it: XYWH, ink: string) {
+  const own = worn && (!paperFill.c || paperFill.c === worn.bg), c = worn && lookColours(wornLook, worn);
   ctx.save();
-  ctx.fillStyle = ctx.strokeStyle = ink;
-  ctx.beginPath(); ctx.roundRect(it.x, it.y, it.w, it.h, Math.min(18, it.w / 6, it.h / 6));
-  ctx.globalAlpha = 0.035; ctx.fill();
-  ctx.globalAlpha = 0.16; ctx.lineWidth = 1.25; ctx.stroke();
-  if (it.h > GOAL_HEAD * 1.5) { ctx.globalAlpha = 0.09; ctx.beginPath(); ctx.moveTo(it.x + 1, it.y + GOAL_HEAD); ctx.lineTo(it.x + it.w - 1, it.y + GOAL_HEAD); ctx.stroke(); }
+  ctx.beginPath(); ctx.roundRect(it.x, it.y, it.w, it.h, Math.min(LOOK_RADIUS[wornLook] * 1.5, it.w / 6, it.h / 6));
+  ctx.fillStyle = paperFill.c || (worn?.bg ?? (isLight(ink) ? "#1f2023" : "#ffffff")); ctx.globalAlpha = 0.8; ctx.fill();
+  if (c?.a) { ctx.fillStyle = own || wornLook === "colour" ? c.tint : ink; ctx.globalAlpha = own || wornLook === "colour" ? c.a : 0.04; ctx.fill(); } // on a paper of its own colour, the ink's tint
+  ctx.restore();
+}
+
+type XYWH = { x: number; y: number; w: number; h: number };
+/** Under a widget or a window: a plain box in the card's own colour, inside its edge, so none of it shows round the card. */
+function paintUnder(ctx: CanvasRenderingContext2D, it: XYWH, ink: string) {
+  ctx.save();
+  ctx.beginPath(); ctx.roundRect(it.x + 1, it.y + 1, Math.max(1, it.w - 2), Math.max(1, it.h - 2), Math.min(LOOK_RADIUS[wornLook], it.w / 4, it.h / 4));
+  ctx.fillStyle = worn ? lookColours(wornLook, worn).card : isLight(ink) ? "#1a1d23" : "#f3f4f6"; ctx.fill();
   ctx.restore();
 }
 
@@ -615,6 +639,11 @@ function paintGraph(ctx: CanvasRenderingContext2D, g: BoardGraph, ink: string) {
 }
 
 /** A frame: a faint sheet with soft corners and a quiet outline, and its name above the top-left corner. */
+/** How far over a frame its name can reach from far out (inkBox leaves that much for it). */
+const FRAME_NAME = 46;
+/** The smallest a frame's name is drawn on screen: as much bigger as the rest of the app is. */
+let namePx = 12;
+export const setNamePx = (px: number) => { namePx = px; };
 function paintFrame(ctx: CanvasRenderingContext2D, it: Extract<BoardItem, { t: "frame" }>, ink: string) {
   ctx.save();
   ctx.fillStyle = ctx.strokeStyle = ink;
@@ -633,9 +662,10 @@ function paintFrame(ctx: CanvasRenderingContext2D, it: Extract<BoardItem, { t: "
     ctx.restore();
   }
   ctx.globalAlpha = 0.72;
-  ctx.font = `600 13px Inter, system-ui, sans-serif`;
+  const name = (it.s || "Frame").slice(0, 80), far = (ctx.canvas as HTMLCanvasElement | undefined)?.getContext ? (namePx * (window.devicePixelRatio || 1)) / ctx.getTransform().a : 0; // not in an SVG (svgCtx.ts), which has no screen; from far out it stays namePx on screen, as far as its frame is wide and FRAME_NAME high
+  ctx.font = `600 ${Math.max(13, Math.min(far, FRAME_NAME - 10, (it.w - 8) / (name.length * 0.6)))}px Inter, system-ui, sans-serif`;
   ctx.textBaseline = "alphabetic";
-  ctx.fillText((it.s || "Frame").slice(0, 80), it.x + 4, it.y - 8, Math.max(40, it.w - 4));
+  ctx.fillText(name, it.x + 4, it.y - 8, Math.max(40, it.w - 4));
   ctx.restore();
 }
 
@@ -661,9 +691,8 @@ function paintOne(ctx: CanvasRenderingContext2D, it: BoardItem, ink: string, uni
   else if (it.t === "symbol") paintSymbol(ctx, it, ink);
   else if (it.t === "graph") paintGraph(ctx, it, ink);
   else if (it.t === "chat") paintChat(ctx, it, ink);
-  else if (it.t === "goal") paintGoal(ctx, it, ink);
-  else if (it.t === "auto") paintGoal(ctx, { t: "goal", goal: "", x: it.x, y: it.y, w: it.w, h: it.h }, ink); // the same ground; the window lays the nodes over it
-  else if (it.t === "widget" || it.t === "window") paintChat(ctx, { t: "chat", chat: "-", x: it.x, y: it.y, w: it.w, h: it.h }, ink); // the box under it; the window lays the widget or window over it
+  else if (it.t === "goal" || it.t === "auto") paintGoal(ctx, it, ink);
+  else if (it.t === "widget" || it.t === "window") paintUnder(ctx, it, ink); // the window lays the widget or window over it
   else if (it.t === "math") { ctx.fillStyle = colourOf(it.c, ink); ctx.font = `italic ${it.size}px serif`; ctx.textBaseline = "top"; it.s.split("\n").forEach((l, i) => ctx.fillText(l, it.x, it.y + i * it.size * 1.25)); } // the page typesets it over the canvas; a picture of the board shows its TeX
   else paintImage(ctx, it, isLight(ink) === true);
 }
@@ -721,7 +750,7 @@ function reachOf(it: Exclude<BoardItem, { t: "stroke" }>, b: Box): Box {
   } else if (it.t === "angle") round(it.x, it.y, Math.min(Math.hypot(it.x1 - it.x, it.y1 - it.y), Math.hypot(it.x2 - it.x, it.y2 - it.y)) * 0.4 + 18 + 32);
   else if (it.t === "symbol") { if (it.s) { const [lx, ly] = labelAt(it, SYMBOL_LABEL), [w] = wordsAt(oneLine(it.s), `${SYMBOL_LABEL}px sans-serif`, SYMBOL_LABEL), [cx, cy, c, s] = [it.x + it.w / 2, it.y + it.h / 2, Math.cos(it.rot ?? 0), Math.sin(it.rot ?? 0)], [x, y] = [cx + (lx - cx) * c - (ly - cy) * s, cy + (lx - cx) * s + (ly - cy) * c]; also(x - w / 2, y - SYMBOL_LABEL, x + w / 2, y + SYMBOL_LABEL); } by(4); }
   else if (it.t === "graph") { const [w, h] = wordsAt(it.fns.map((f) => `y = ${f}`).join("\n"), "600 11px sans-serif", 12); also(it.x, it.y, it.x + 12 + w, it.y + 12 + h); by(60); } // the numbers along its sides
-  else by(it.t === "note" ? 10 : 4);
+  else { by(it.t === "note" ? 10 : 4); if (it.t === "frame") also(it.x, it.y - FRAME_NAME, it.x, it.y); }
   return out;
 }
 

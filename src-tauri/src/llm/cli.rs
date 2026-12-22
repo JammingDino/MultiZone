@@ -1871,7 +1871,7 @@ sleep 60"#,
         let (_, next, pid) = parked("cli-test-fake-calls", &script).await;
         tokio::time::sleep(std::time::Duration::from_millis(200)).await;
         let response = stream(Cli::Claude, &next, "cli-test-fake-calls", None).await.unwrap();
-        let s = crate::llm::client::LlmStream { response, dialect: crate::llm::responses::Dialect::ChatCompletions };
+        let s = crate::llm::client::LlmStream { response, dialect: crate::llm::responses::Dialect::ChatCompletions, quiet: crate::llm::streaming::Quiet::new(None) };
         let cancel = std::sync::Arc::new(std::sync::atomic::AtomicBool::new(false));
         let agg = tokio::time::timeout(
             std::time::Duration::from_secs(10),
@@ -1907,7 +1907,7 @@ sleep 60"#,
         };
         let session = "live-tool-test";
         let response = stream(Cli::Claude, &req, session, None).await.unwrap();
-        let s = crate::llm::client::LlmStream { response, dialect: crate::llm::responses::Dialect::ChatCompletions };
+        let s = crate::llm::client::LlmStream { response, dialect: crate::llm::responses::Dialect::ChatCompletions, quiet: crate::llm::streaming::Quiet::new(None) };
         let cancel = std::sync::Arc::new(std::sync::atomic::AtomicBool::new(false));
         let agg = crate::llm::streaming::consume_stream(s, cancel, false, true, |_| {}).await.unwrap();
         assert!(agg.error.is_none(), "{:?}", agg.error);
@@ -1926,7 +1926,7 @@ sleep 60"#,
         result.tool_call_id = Some(agg.tool_calls[0].id.clone());
         next.messages.extend([called, result]);
         let response = stream(Cli::Claude, &next, session, None).await.unwrap();
-        let s = crate::llm::client::LlmStream { response, dialect: crate::llm::responses::Dialect::ChatCompletions };
+        let s = crate::llm::client::LlmStream { response, dialect: crate::llm::responses::Dialect::ChatCompletions, quiet: crate::llm::streaming::Quiet::new(None) };
         let cancel = std::sync::Arc::new(std::sync::atomic::AtomicBool::new(false));
         let agg = crate::llm::streaming::consume_stream(s, cancel, false, true, |_| {}).await.unwrap();
         assert!(agg.error.is_none(), "{:?}", agg.error);
@@ -1943,7 +1943,7 @@ sleep 60"#,
         answered.messages.push(msg("assistant", &agg.content));
         answered.messages.push(msg("user", "And in Bergen? Use the tool."));
         let response = stream(Cli::Claude, &answered, session, None).await.unwrap();
-        let s = crate::llm::client::LlmStream { response, dialect: crate::llm::responses::Dialect::ChatCompletions };
+        let s = crate::llm::client::LlmStream { response, dialect: crate::llm::responses::Dialect::ChatCompletions, quiet: crate::llm::streaming::Quiet::new(None) };
         let cancel = std::sync::Arc::new(std::sync::atomic::AtomicBool::new(false));
         let agg = crate::llm::streaming::consume_stream(s, cancel, false, true, |_| {}).await.unwrap();
         assert!(agg.error.is_none(), "{:?}", agg.error);
@@ -1967,7 +1967,7 @@ sleep 60"#,
             thinking_ask: None, stream_options: None, stream: true,
         };
         let response = stream(Cli::Claude, &req, "live-test", None).await.unwrap();
-        let s = crate::llm::client::LlmStream { response, dialect: crate::llm::responses::Dialect::ChatCompletions };
+        let s = crate::llm::client::LlmStream { response, dialect: crate::llm::responses::Dialect::ChatCompletions, quiet: crate::llm::streaming::Quiet::new(None) };
         let cancel = std::sync::Arc::new(std::sync::atomic::AtomicBool::new(false));
         let agg = crate::llm::streaming::consume_stream(s, cancel, false, true, |_| {}).await.unwrap();
         assert!(agg.error.is_none(), "{:?}", agg.error);

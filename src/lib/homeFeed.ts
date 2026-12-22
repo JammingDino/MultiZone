@@ -129,15 +129,16 @@ export function rowsFor(paneHeight: number, setting: number): number {
   return Math.max(3, Math.min(8, Math.floor((paneHeight - 360) / 52)));
 }
 
-export type TryKind = "file" | "research" | "board" | "meeting" | "goal";
-const TRY_ORDER: TryKind[] = ["file", "research", "board", "meeting", "goal"];
+export type TryKind = "side" | "file" | "research" | "board" | "meeting" | "goal";
+const TRY_ORDER: TryKind[] = ["side", "file", "research", "board", "meeting", "goal"];
 
 /** "Try one of these" for the free rows: kinds you have not used yet first; they give way as your own rows arrive. */
-export function tryRows(own: HomeRow[], hasGoal: boolean, free: number): TryKind[] {
+export function tryRows(own: HomeRow[], hasGoal: boolean, free: number, hasSide = false): TryKind[] {
   const used = new Set<TryKind>();
   if (own.some((r) => r.kind === "board")) used.add("board");
   if (own.some((r) => r.kind === "notebook")) used.add("meeting");
   if (hasGoal) used.add("goal");
+  if (hasSide) used.add("side");
   const order = [...TRY_ORDER.filter((k) => !used.has(k)), ...TRY_ORDER.filter((k) => used.has(k))];
   return free > 0 && own.length < 5 ? order.slice(0, free) : [];
 }
@@ -152,7 +153,19 @@ export function relTime(at: number, now: number): string {
   if (days === 0) return `${Math.round(min / 60)} h`;
   if (days === 1) return "Yesterday";
   if (days < 7) return d.toLocaleDateString(undefined, { weekday: "short" });
-  return d.toLocaleDateString(undefined, { day: "numeric", month: "short" });
+  return d.toLocaleDateString(undefined, { day: "numeric", month: "short", ...(d.getFullYear() !== n.getFullYear() && { year: "numeric" }) });
+}
+
+/** The heading a time falls under in a long list: Today, Yesterday, This week, Last week, then its month. */
+export function timeGroup(at: number, now: number): string {
+  const d = new Date(at), n = new Date(now);
+  const days = Math.round((new Date(n.toDateString()).getTime() - new Date(d.toDateString()).getTime()) / 86_400_000);
+  if (days <= 0) return "Today";
+  if (days === 1) return "Yesterday";
+  const sinceMonday = (n.getDay() + 6) % 7;
+  if (days <= sinceMonday) return "This week";
+  if (days <= sinceMonday + 7) return "Last week";
+  return d.toLocaleDateString(undefined, { month: "long", ...(d.getFullYear() !== n.getFullYear() && { year: "numeric" }) });
 }
 
 export interface DayEvent {

@@ -262,7 +262,7 @@ tools. Best: the palette (7.5) and the guest page (7.4).
 - Pictures: `scratchpad/polish/round12/` (before/ and after/). Not done: light theme, blank-free templates at 4K not re-marked, no blind marking, notebook recording state not shot (no microphone), ICS import not run against a real link.
 
 **Round 13 (the three app-wide changes the user okayed on 20 Dec).**
-- Big screens: on a screen 2560 px or wider at 1x the interface starts at 125% (the existing Settings → Appearance "Interface" size, 20 px instead of 16). It is only the default: a saved choice wins, and it is the same `uiFontSize` setting over the API.
+- Big screens: on a screen 2560 px or wider at 1x the interface starts at 125% (the existing Settings → Appearance "Interface" size, 20 px instead of 16). It is only the default: a saved choice wins, and it is the same `uiFontSize` setting over the API. (Since T179 the size follows the screen instead: `src/lib/uiScale.ts`.)
 - Sentence case: spaced capitals (CSS `uppercase` plus wide tracking) removed from 40 files (sidebar Projects/Boards/Chats, palette groups, settings, zone library, Goals, step blocks, help, and more); "Keyboard Shortcuts" and "See Usage" are now sentence case. Left alone: the file-type chip on a saved file, product and zone names, anything API or test related.
 - Light borders: `#d8dde4` to `#bcc3cd` (1.37:1 to 1.78:1 on white); the strong border `#b8bfc9` to `#a0a8b4` (1.85 to 2.3). Also in the agent-facing theme colours, charts and exports. Not taken to 3:1 for plain inputs: that would make every light card heavy.
 - Blind marking, before against after (38 pairs: all laptop, 4K and phone for home, sidebar, settings, palette, Goals; dark and light; random sides, Sonnet marker, Read and Write only, rubric only): **new 7.26, old 7.03**; new better in 22, old in 0, the same in 16 (pairs that look alike apart from test data). Marker's reasons: sentence-case section labels, and a calmer light theme.
@@ -377,3 +377,88 @@ light), sides in random order, a fresh Sonnet marker given only the rubric and t
 - Seen and not understood: tapping a card on the phone while zoomed in left it scrolled off the left edge (the picture of "arrow chip" on the phone); the docked Add panel looked the same as the pop-up in my picture on laptop and phone, so docked was not really checked; the automation's Change form did not open on the laptop dark/light pictures (it did on 4K light).
 - Marks, before to after (mean of the eight criteria; the same picture, only the touch text and the Add wording changed): 40 card far 7.4, middle 7.8, close 8.0, opened 7.8, all unchanged; 41 goal with steps 6.9 to 7.0, goal with none 7.2; 42 arrow 7.4 (the chip itself not seen well); 43 review and approval cards 6.3 (stubs overlap and are cut, see above); 44 self-filling filled 6.6, empty 7.4; 45 widgets 7.4 to 7.6; 46 window far 7.0, opened 6.8; 47 automation frame 7.0, edit form 7.6 (phone only); 48 Add menu: right-click 7.6, pop-up 7.4 to 7.7, docked not marked; 49 hop bar 7.2 to 7.4; goal list 8.2, automation list 8.3, chat list (widget) 7.2 to 7.4, approval screen 7.4 (all phone).
 - Not checked: Windows; a real finger or pen; a real phone; docked Add; the 4K and light pictures of most surfaces by eye; panning and zoom speed at 4K (nothing touched the drawing path); idle cost (only CSS and labels changed). No blind marking.
+
+**Round 32 (T165, 22 Dec, build cee81ce3): blind marking of every surface, mixed in with good apps.**
+
+
+**HEADLINE**
+- Ours 6.5 per picture (279 pictures; markers 6.47 and 6.54). Reference apps 7.75 (26 pictures; 7.77 and 7.72). Gap 1.25.
+- By size: laptop 6.82, phone 6.60, 4K 5.96. Surfaces 01-30: 6.63 (laptop only 7.06). The Grid (40-49): 5.82 (laptop 6.26).
+- LOWER than the last marks (mean about 7.3, maker's own). Not proof anything got worse: this is blind, mixed with good apps, six criteria not eight, includes 4K, and markers were told to be critical. Do not compare the two numbers as a trend.
+- Criteria, ours/refs: consistency 6.9/8.3, hierarchy 6.1/7.7, states 6.5/7.0, wording 6.9/7.9, fit 5.3/7.2, belongs 7.3/8.4. Fit and hierarchy are the gap.
+- Dark 6.48, light 6.56: no real difference.
+
+**HOW FAR THE MARKERS DIFFER**
+305 pictures, two independent model markers, 10 batches each, references mixed in. Mean gap per picture 0.32; 255 within 0.5, 298 within 1; none over 1.5 (largest 1.33), so no third marker. Both are the same model, so agreement says it is consistent, not that it is right. Re-marking the board surfaces moved single 4K pictures by up to about 1: read one picture's mark as +-0.5 to 1.
+
+**TABLE (laptop/4K/phone as marker1/marker2; yardstick = reference pictures of that kind: chat 7.7, list with sidebar 8.2, settings 8.2, palette/menu 8.3, canvas 7.8 wide and 7.0 phone, empty state/start 8.0)**
+
+Surface | laptop | 4K | phone | mean | yardstick | why below
+---|---|---|---|---|---|---
+01 Home | 7.8/7.8 | 6.9/7.0 | 7.7/7.9 | 7.5 | 8.0 | empty Files column takes a quarter; small column lost on 4K
+02 Sidebar menu | 7.1/7.2 | 6.9/6.8 | 7.4/7.5 | 7.2 | 8.3 | long flat menu, no groups, covers the composer
+03 Chat, shared | 7.6/7.7 | 6.4/6.2 | 7.2/7.8 | 7.2 | 7.7 | table cut under the tab bar; raw temp path in Files
+04 Chat, long | 7.6/7.6 | 6.2/6.7 | 7.1/7.2 | 7.1 | 7.7 | empty right column; duplicate copy/action rows
+05 Chat, steps | 7.6/7.8 | 6.3/6.5 | 6.7/7.0 | 7.0 | 7.7 | "2 steps" said twice; dead space
+06 Zone menu | 7.0/7.3 | 6.3/6.2 | 7.5/7.4 | 7.0 | 8.3 | menu cuts the Carry on titles
+07 Slash menu | 6.4/6.4 | 5.7/5.3 | 6.3/6.0 | 6.0 | 8.3 | long model-facing skill text, truncated
+08 Tabs and panes | 6.2/6.3 | 5.8/5.6 | 6.4/6.3 | 6.1 | 8.2 | narrow columns clip titles, code, toolbar
+09 First run | 6.3/6.8 | 5.5/6.0 | 6.2/5.9 | 6.1 | 8.0 | services, disclaimer, 11 chips and a form at once
+10 Settings (22 pages) | 7.1/7.1 | 6.2/6.1 | 6.8/6.9 | 6.7 | 8.2 | walls of grey help text; sparse pages in a huge box
+11 Zone editor | 7.1/7.2 | 6.1/5.6 | 5.9/6.5 | 6.4 | 8.2 | instructions box slices a line; footer covers form
+12 Goals | 6.9/7.3 | 6.2/6.2 | 6.4/6.5 | 6.6 | 8.2 | long form of equal dim boxes
+13 Automations | 6.8/6.6 | 6.1/6.3 | 4.2/4.3 | 5.7 | 8.2 | phone row broken: icons over the name, one-word column
+14 Everything | 6.3/6.7 | 5.1/5.2 | 5.8/5.8 | 5.8 | 8.2 | snippets show raw markdown, LaTeX, JSON, prompts
+15 Palette | 7.6/7.8 | 6.2/6.2 | 6.8/7.2 | 7.0 | 8.3 | 13-14 two-line actions of equal weight
+16 Projects | 5.5/5.8 | 5.2/5.7 | 6.2/6.2 | 5.8 | 8.2 | one long form; phone nearly blank
+17 Board | 6.8/6.3 | 5.8/5.5 | 6.8/6.7 | 6.3 | 7.8/7.0 | pen popover and rails over the drawing
+18 Pen panel | 6.4/6.3 | 5.4/5.2 | 6.2/6.0 | 5.9 | 7.8/7.0 | two popovers plus rail; orphan icon on phone
+19 Notebook | 7.2/6.8 | 5.4/5.5 | 6.8/6.2 | 6.3 | 7.8/7.0 | stray edge tabs, many panels
+20 Export | 7.2/7.8 | 5.8/6.0 | 7.3/7.8 | 7.0 | 8.3 | ragged 3+2 choices; tiny dialog on 4K
+21 Browser pane | 7.5/7.6 | 6.2/6.7 | 6.8/6.5 | 6.9 | 8.0 | empty pane beside clipped chat
+22 Help | 7.4/7.4 | 6.5/6.3 | 7.3/7.8 | 7.1 | 8.2 | list cut mid-row, identical heavy rows
+23 Notice | 7.4/7.6 | 6.3/6.7 | 7.8/7.8 | 7.3 | 7.7 | raw "(the server had an error)"; blank below
+30 Guest page | 7.6/7.5 | 6.5/6.3 | 7.5/7.7 | 7.2 | 8.0 | Join looks live with no name
+40 Grid chat card | 6.3/6.7 | 5.8/5.8 | 6.2/6.5 | 6.2 | 7.8/7.0 | half-clipped preview line when far out
+41 Grid goal frame | 5.3/5.4 | 5.3/4.8 | 5.6/5.0 | 5.2 | 7.8/7.0 | tiny graph, blank step boxes, cut titles
+42 Grid arrow | 7.2/6.7 | 6.0/5.8 | 5.3/6.7 | 6.3 | 7.8/7.0 | tiny content on an empty grid
+43 Grid review cards | 6.6/6.8 | 5.4/5.5 | 5.6/6.1 | 6.0 | 7.8/7.0 | question cut mid-sentence with room all round
+44 Grid filling frame | 6.8/7.0 | 6.0/5.8 | 5.9/6.0 | 6.3 | 7.8/7.0 | faint frames, tiny labels
+45 Grid widgets | 5.6/5.7 | 5.8/5.9 | 5.2/5.8 | 5.7 | 7.8/7.0 | cut at pane edges, hint card covers them
+46 Grid window | 6.2/6.1 | 5.7/5.5 | 5.3/5.7 | 5.7 | 7.8/7.0 | opened window runs off screen
+47 Grid automation | 5.8/5.6 | 5.6/5.2 | 4.7/4.7 | 5.3 | 7.8/7.0 | blank node boxes, hint covers step 3
+48 Grid Add menu | 6.2/6.6 | 5.6/5.4 | 6.7/6.5 | 6.2 | 8.3 | dense two-line grid
+49 Grid on phone | - | - | 5.5/5.2 | 5.3 | 7.0 | stacked floating bars hide the card under them
+
+Worst settings pages: Usage 5.9, Zones 6.3, Phone & remote 6.3, Data 6.4, Skills 6.5, API 6.5. Best: Notifications and Saved runs 7.8.
+
+**TEN WEAKEST, ONE CHANGE EACH**
+1. 41 goal frame 5.2: far out, show a summary (big title, progress, current step, what needs you), not a shrunken graph.
+2. 47 automation frame 5.3: each node keeps its name and state at any zoom; frame says On or Off.
+3. 49 Grid on phone 5.3: one bottom bar (hop, zoom and tools together); drop the second zoom control and floating chips.
+4. 45 widgets 5.7: far out, one large number and label per widget; a hop fits the whole widget on screen.
+5. 13 automations 5.7 (phone 4.2): a phone row layout: name and state on top, labelled actions below. A real bug.
+6. 46 window 5.7: opening a window fits it whole; far out, a designed tile saying what is inside.
+7. 16 Projects 5.8: an overview first (chats, folder, New chat); settings folded away.
+8. 14 Everything 5.8: clean one-line snippets (no markdown, maths source, JSON or agent prompts), title as the focus.
+9. 18 pen panel 5.9: one board panel open at a time, never over the content.
+10. 43 review cards 6.0: the card shows the whole question and its answer button.
+Just outside: 07 slash menu 6.0 (one short human line per command).
+
+**FIVE TO REDESIGN**
+Goal frame (41), automation frame (47; one "far out" design with 45 and 46), board floating bars on laptop and phone (17-19, 49), Everything results (14), Projects page (16).
+
+**THE YARDSTICK, HONESTLY**
+- Real screens (16): Excalidraw and tldraw live apps, Linear docs (filters, search, quick search, project, display, settings), Zed (3), LibreChat (2), Raycast iOS keyboard: mean 7.69.
+- Marketing art or mock-ups (10): Linear features, LM Studio, Msty (2), Jan, Notion (3), Things collage, Raycast snippets: mean 7.83.
+- LibreChat, Msty, Jan and LM Studio are extra (not in the doc), added for chat. Without them refs are still 7.75.
+- Claude and Cursor gave no usable app picture on their public pages; ChatGPT not tried.
+- Only 3 phone references (7.22), so the phone comparison is weak. Reference pictures are hand-picked demos; ours include dense and error states.
+
+**HOW THE PICTURES WERE MADE (limits)**
+- Mock provider with hand-written answers. I stripped the mock's script text from bubbles and replaced failed mock tool results with plausible ones in my throwaway profile.
+- Top bar (app name) cropped off for marking; first run, guest page and some text still say MultiZone. 4K and laptop scaled to 1920 wide for markers, so 4K type may be judged a bit harshly.
+- Settings: all 22 pages marked at laptop and phone dark; only 6 pages also at 4K and light. The Automations page counts as surface 13. Grid: laptop dark and light, 4K dark, phone dark.
+- Board surfaces were re-shot and re-marked after my first seed put notes under the top toolbar.
+- Not pictured: docked Add panel; automation Change form on some variants.
+- Stills cannot show: motion, hover and focus order, touch and pen feel, speed, Windows, a real 4K 240 Hz screen or the Surface. The rubric's Motion and Keyboard/touch criteria were not marked.

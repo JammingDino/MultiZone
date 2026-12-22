@@ -24,7 +24,7 @@ export function DiffView({
   diff,
   selected,
   onToggleHunk,
-  maxHeight = "max-h-[320px]",
+  maxHeight = "max-h-[20rem]",
   label,
 }: {
   diff: FileDiff;

@@ -76,7 +76,7 @@ pub async fn get(db: &SqlitePool, board_id: &str) -> Option<Joined> {
 
 /// What the window is told about a joined board (`Board.joined`).
 pub fn view(j: &Joined) -> Value {
-    json!({ "host": j.base, "name": j.name, "chatId": j.chat_id, "ended": j.ended })
+    json!({ "host": j.base, "name": j.name, "chatId": j.chat_id, "ended": j.ended, "unread": crate::secret_store::is_unread(&key(&j.board_id)) })
 }
 
 /// The joined board a chat is the local room of: your agent draws there, and only there,
@@ -156,7 +156,15 @@ pub async fn forget(db: &SqlitePool, board_id: &str) {
 /// What the host sent, as items fit to keep: checked like any save, no `pdf` path
 /// (this app's Everything reads the file a path names), and a chat card only as the empty box it is to a guest.
 pub fn clean_items(items: &Value) -> Value {
-    Value::Array(items.as_array().into_iter().flatten().filter_map(crate::remote::share::for_others).collect())
+    Value::Array(items.as_array().into_iter().flatten().filter_map(for_the_copy).collect())
+}
+
+/// `share::for_others`, keeping a notebook's id: a host on 0.23.10 doesn't put it back on a save, and its next redraw
+/// would draw the pages a second time. Not for guests.
+fn for_the_copy(i: &Value) -> Option<Value> {
+    let mut o = crate::remote::share::for_others(i)?;
+    if let Some(nb) = i.get("nb") { o["nb"] = nb.clone(); }
+    Some(o)
 }
 
 /// Write the local copy at the host's revision (no version kept, no event: the caller says).
@@ -221,7 +229,7 @@ pub async fn save(db: &SqlitePool, j: &Joined, body: &Value) -> AppResult<()> {
 /// host's own cards are here as empty private boxes, which stay. The rest goes as it would to anyone (share.rs for_others).
 pub fn without_own_cards(items: Value) -> Value {
     match items {
-        Value::Array(a) => Value::Array(a.iter().filter(|i| !crate::remote::share::is_card(i) || (i["t"] == "chat" && i["chat"] == "")).filter_map(crate::remote::share::for_others).collect()),
+        Value::Array(a) => Value::Array(a.iter().filter(|i| !crate::remote::share::is_card(i) || (i["t"] == "chat" && i["chat"] == "")).filter_map(for_the_copy).collect()),
         v => v,
     }
 }
@@ -446,6 +454,15 @@ mod tests {
         Joined { board_id: "local".into(), base: "http://h:8765".into(), guest_id: "g1".into(), name: "Ben".into(), chat_id: Some("c".into()), ended: false }
     }
 
+    /// A host on 0.23.10 doesn't put back what a guest's save drops: without `nb` its next notebook redraw draws the pages twice.
+    #[test]
+    fn a_notebooks_id_stays_in_the_copy_and_goes_back_to_the_host() {
+        let items = json!([{ "t": "text", "nb": "n1", "id": "n1-0", "x": 0, "y": 0, "s": "a" }]);
+        assert_eq!(clean_items(&items)[0]["nb"], "n1");
+        assert_eq!(without_own_cards(items.clone())[0]["nb"], "n1");
+        assert!(crate::remote::share::for_others(&items[0]).unwrap().get("nb").is_none(), "guests are not sent it");
+    }
+
     #[test]
     fn a_board_link_parses_and_anything_else_is_refused() {
         assert_eq!(parse_link(" http://100.1.2.3:8765/guest/board#ABCD-EFGH ").unwrap(), Link { base: "http://100.1.2.3:8765".into(), code: "ABCD-EFGH".into() });
@@ -544,5 +561,31 @@ mod tests {
         assert_eq!(items[0]["u"], "n1");
         assert!(items[1].get("pdf").is_none());
         assert!(get(&db, &b.id).await.is_some_and(|j| j.ended), "the original stays joined, ended");
+    }
+
+    #[tokio::test]
+    async fn a_keychain_that_says_no_ends_no_joined_board() {
+        use crate::secret_store::fake::{keychain, Mood};
+        let db = sqlx::sqlite::SqlitePoolOptions::new().max_connections(1).connect("sqlite::memory:").await.unwrap();
+        sqlx::migrate!("./migrations").run(&db).await.unwrap();
+        let b = crate::commands::boards::create(&db, &json!({ "title": "Plan" })).await.unwrap();
+        // Nothing listens there: with the token, the host is only out of reach.
+        sqlx::query("INSERT INTO joined_boards (board_id, host, guest_id, name, created_at) VALUES (?1, 'http://127.0.0.1:1', 'g', 'Ben', 1)").bind(&b.id).execute(&db).await.unwrap();
+        for mood in [Mood::Refuses, Mood::Fails, Mood::Hangs] {
+            let f = keychain(mood, &[(&key(&b.id), "tok")]);
+            for _ in 0..3 {
+                let e = fetch(&db, &get(&db, &b.id).await.unwrap()).await.unwrap_err().to_string();
+                assert!(!e.contains(ENDED), "{e}");
+            }
+            let j = get(&db, &b.id).await.unwrap();
+            assert!(!j.ended && f.holds(&key(&b.id)).as_deref() == Some("tok"));
+            assert_eq!(view(&j)["unread"], mood != Mood::Fails);
+            assert_eq!(f.asked(), if mood == Mood::Fails { 3 } else { 1 });
+            f.mood(Mood::Refuses);
+        }
+        // One that really has no token is over, as before.
+        keychain(Mood::Opens, &[]);
+        assert!(fetch(&db, &get(&db, &b.id).await.unwrap()).await.is_err());
+        assert!(get(&db, &b.id).await.unwrap().ended);
     }
 }

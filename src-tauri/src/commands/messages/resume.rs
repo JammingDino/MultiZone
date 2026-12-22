@@ -103,6 +103,8 @@ pub struct TurnState {
     pub limit_resume: Option<crate::limit_resume::LimitResume>,
     /// The provider an unattended run is queued behind, for a window opened after the wait began (the `queued` stream event is gone by then).
     pub queued_for: Option<String>,
+    /// It asks before anything with an effect, whatever its zone allows (Run once): "always", or "now", until the user's next message.
+    pub asks_first: Option<&'static str>,
 }
 
 /// Has this turn written its ending?
@@ -200,11 +202,17 @@ fn classify(events: &[(String, Option<String>)], last: Option<(&str, bool)>) -> 
 fn failed_error(events: &[(String, Option<String>)], last: Option<(&str, bool)>) -> Option<String> {
     let (k, detail) = events.iter().rev().find(|(k, _)| ENDINGS.contains(&k.as_str()))?;
     // An answer was saved, or the message it answered is gone: nothing is left to run again.
-    if k != "turn_error" || matches!(last, None | Some(("assistant", false))) {
+    if matches!(last, None | Some(("assistant", false))) {
         return None;
     }
     let d: serde_json::Value = detail.as_deref().and_then(|d| serde_json::from_str(d).ok())?;
-    Some(d.get("error").and_then(|e| e.as_str()).unwrap_or_default().to_string())
+    let error = d.get("error").and_then(|e| e.as_str());
+    match k.as_str() {
+        "turn_error" => Some(error.unwrap_or_default().to_string()),
+        // The guests' daily limit says why it stopped: the host may raise it and go on. The session's own limit has its own card.
+        "spend_limit" => error.map(str::to_string),
+        _ => None,
+    }
 }
 
 /// The chat's latest primary turn, if the app did not finish it.
@@ -245,13 +253,17 @@ pub async fn turn_to_resume(db: &SqlitePool, chat_id: &str, retry: bool) -> Opti
     .fetch_optional(db)
     .await
     .ok()??;
-    let events: Vec<(String, Option<String>)> = sqlx::query_as(
+    let mut events: Vec<(String, Option<String>)> = sqlx::query_as(
         "SELECT kind, detail FROM session_events WHERE turn_id = ?1 ORDER BY created_at, rowid",
     )
     .bind(&turn_id)
     .fetch_all(db)
     .await
     .ok()?;
+    // The half answer was deleted since: what is left of the chat says whether anything is unfinished.
+    if events.iter().any(|(k, _)| k == CUT_OFF) && events_since(db, chat_id, at, "'messages_removed'").await {
+        events.retain(|(k, _)| k != CUT_OFF);
+    }
     let last: Option<(String, Option<String>)> = sqlx::query_as(
         "SELECT role, tool_calls FROM messages WHERE chat_id = ?1 AND zone_id IS NULL
          ORDER BY created_at DESC, rowid DESC LIMIT 1",
@@ -332,7 +344,8 @@ pub async fn turn_state(ctx: &EngineCtx, chat_id: &str) -> TurnState {
             _ => None,
         }
     };
-    TurnState { running, interrupted, failed, runaway, limit_resume, queued_for }
+    let asks_first = crate::triggers::restart::asks_how(&ctx.db, chat_id).await;
+    TurnState { running, interrupted, failed, runaway, limit_resume, queued_for, asks_first }
 }
 
 /// The provider named by the chat's latest queue event, when it is still waiting (`queued` with no `queue_done` after it).
@@ -387,8 +400,8 @@ fn resume_note(i: &Interrupted) -> String {
         ("outage", Some(e)) => format!("the provider could not be reached ({})", crate::llm::repair::clip(first_line(e), 200)),
         ("outage", None) => "the provider could not be reached".to_string(),
         ("failed", e) => format!("the last attempt failed ({})", crate::llm::repair::clip(first_line(e.as_deref().unwrap_or("no reason given")), 200)),
-        ("paused", _) => "Android paused MultiZone in the background (if your last message above is an answer, it stops part-way: go on from its last word)".to_string(),
-        _ => "MultiZone closed while it was running (if your last message above is an answer, it stops part-way: go on from its last word)".to_string(),
+        ("paused", _) => "Android paused MultiZone in the background (if the last thing you wrote is an answer, it stops part-way: go on from its last word)".to_string(),
+        _ => "MultiZone closed while it was running (if the last thing you wrote is an answer, it stops part-way: go on from its last word)".to_string(),
     };
     format!(
         "This run was interrupted before it finished: {why}. You are now resuming it. The \
@@ -396,6 +409,70 @@ fn resume_note(i: &Interrupted) -> String {
          stopped and do not redo steps that already succeeded. A tool call whose result says it \
          did not finish may or may not have taken effect: check before repeating it."
     )
+}
+
+/// What the log says of a turn that is picked up again.
+fn resumed_label(reason: &str) -> &'static str {
+    match reason {
+        "outage" => "Resumed the run the provider outage stopped",
+        "stopped" => "Continued the run you stopped",
+        "failed" => "Retried the answer that failed",
+        "paused" => "Resumed the run Android paused",
+        _ => "Resumed the run that was interrupted when MultiZone closed",
+    }
+}
+
+/// `resumed` takes the old turn off offer before the new one has begun. A resume that failed before its `turn_start`
+/// (the zone or provider deleted) gives it back, or the next Retry finds nothing.
+async fn give_back_if_not_started(db: &SqlitePool, chat_id: &str, turn_id: &str) {
+    let r = sqlx::query(
+        "DELETE FROM session_events WHERE turn_id = ?2 AND kind = 'resumed' AND ?2 =
+             (SELECT turn_id FROM session_events WHERE chat_id = ?1 AND kind = 'turn_start' AND zone_id IS NULL AND turn_id IS NOT NULL
+              ORDER BY created_at DESC, rowid DESC LIMIT 1)",
+    )
+    .bind(chat_id)
+    .bind(turn_id)
+    .execute(db)
+    .await;
+    if let Err(e) = r {
+        tracing::warn!("couldn't put {chat_id}'s run back on offer: {e}");
+    }
+}
+
+/// [`resume_note`], with what the zone had done for this message where its request leaves that out: in a chat with
+/// several zones each is sent the round without its own part (`build_multi_model_history`).
+async fn note_for(db: &SqlitePool, chat_id: &str, i: &Interrupted) -> String {
+    let note = resume_note(i);
+    if !super::context::is_multi_model(db, chat_id).await {
+        return note;
+    }
+    let rows: Vec<(String, String, Option<String>)> = sqlx::query_as(
+        "SELECT role, content, tool_calls FROM messages WHERE chat_id = ?1 AND zone_id IS NULL AND role != 'user'
+            AND created_at >= (SELECT COALESCE(MAX(created_at), 0) FROM messages WHERE chat_id = ?1 AND role = 'user') ORDER BY created_at, rowid",
+    )
+    .bind(chat_id)
+    .fetch_all(db)
+    .await
+    .unwrap_or_default();
+    let mut own = String::new();
+    for (role, content, calls) in rows {
+        let text = super::context::assistant_text(&content);
+        if role == "tool" {
+            own.push_str(&format!("\n\n[Result]\n{}", crate::llm::repair::clip(&text, 2000)));
+            continue;
+        }
+        let text = crate::llm::thinking::strip_thinking_blocks(&text);
+        if !text.trim().is_empty() {
+            own.push_str(&format!("\n\n[You wrote]\n{text}"));
+        }
+        for c in calls.and_then(|c| serde_json::from_str::<Vec<crate::llm::types::ToolCall>>(&c).ok()).unwrap_or_default() {
+            own.push_str(&format!("\n\n[You called {}]\n{}", c.function.name, crate::llm::repair::clip(&c.function.arguments, 500)));
+        }
+    }
+    if own.is_empty() {
+        return note;
+    }
+    format!("{note}\n\nYour own part so far is not among the messages above; it is this, and the user sees it:{own}")
 }
 
 /// Resume the chat's interrupted run (window and `POST /api/chats/:id/resume`).
@@ -413,24 +490,33 @@ pub(crate) fn run_resume_owned_as(
     Box::pin(async move { resume_as(&ctx, &sink, &chat_id, ov).await })
 }
 
+/// The turn to go on with, now this caller's alone, and what Stop sets.
+async fn claim(ctx: &EngineCtx, chat_id: &str, ov: &TurnOverride) -> AppResult<(Interrupted, Arc<AtomicBool>)> {
+    // Checked and claimed under one lock: two resumes must not both run.
+    let mut streams = ctx.active_streams.write().await;
+    if streams.contains_key(chat_id) {
+        return Err(AppError::Invalid("This chat is already running.".into()));
+    }
+    let Some(i) = turn_to_resume(&ctx.db, chat_id, true).await else {
+        return Err(AppError::Invalid("Nothing to resume: this chat's last run finished.".into()));
+    };
+    let cancel = Arc::new(AtomicBool::new(false));
+    streams.insert(chat_id.to_string(), cancel.clone());
+    super::note_watched(&ctx.db, chat_id, ov).await;
+    Ok((i, cancel))
+}
+
 async fn resume_as(ctx: &EngineCtx, sink: &StreamSink, chat_id: &str, ov: TurnOverride) -> AppResult<()> {
     crate::chat_lock::ensure_open(&ctx.db, chat_id).await?;
-    let cancel = Arc::new(AtomicBool::new(false));
-    let i = {
-        // Checked and claimed under one lock: two resumes must not both run.
-        let mut streams = ctx.active_streams.write().await;
-        if streams.contains_key(chat_id) {
-            return Err(AppError::Invalid("This chat is already running.".into()));
-        }
-        let Some(i) = turn_to_resume(&ctx.db, chat_id, true).await else {
-            return Err(AppError::Invalid("Nothing to resume: this chat's last run finished.".into()));
-        };
-        streams.insert(chat_id.to_string(), cancel.clone());
-        i
-    };
+    let (i, cancel) = claim(ctx, chat_id, &ov).await?;
     crate::keep_alive::sync(sink.app(), &ctx.active_streams).await;
+    // A guest's question goes on as the guest's turn (and never takes up the host's plan again).
+    let asked = match ov.guest {
+        Some(_) => Ok(ov.guest.clone()),
+        None => crate::remote::share::asked_again(&ctx.db, chat_id).await,
+    };
     // Continuing a run the user stopped continues the plan that Stop stopped.
-    if matches!(i.reason, "stopped" | "paused") {
+    if matches!(i.reason, "stopped" | "paused") && matches!(asked, Ok(None)) {
         crate::plans::resume_latest_stopped(&ctx.db, chat_id).await?;
     }
     crate::events::record(
@@ -439,22 +525,23 @@ async fn resume_as(ctx: &EngineCtx, sink: &StreamSink, chat_id: &str, ov: TurnOv
         Some(&i.turn_id),
         None,
         "resumed",
-        if i.reason == "outage" {
-            "Resumed the run the provider outage stopped"
-        } else if i.reason == "stopped" {
-            "Continued the run you stopped"
-        } else if i.reason == "paused" {
-            "Resumed the run Android paused"
-        } else {
-            "Resumed the run that was interrupted when MultiZone closed"
-        },
+        resumed_label(i.reason),
         None,
     )
     .await;
     // The interrupted turn's changed files died with its tracker; its checkpoint still has them.
     crate::turn_changes::record_from_checkpoint(&ctx.db, chat_id, &i.turn_id).await;
-    let ov = TurnOverride { note: Some(resume_note(&i)), ..ov };
-    let result = run_agentic_loop(ctx, sink, chat_id, &ov, cancel.clone()).await;
+    let note = Some(note_for(&ctx.db, chat_id, &i).await);
+    let result = match asked {
+        Err(e) => Err(e),
+        Ok(guest) => {
+            let ov = TurnOverride { note, guest, ..ov };
+            let _guest_turn = crate::remote::share::GuestTurn::enter(chat_id, ov.guest.as_ref());
+            run_agentic_loop(ctx, sink, chat_id, &ov, cancel.clone()).await
+        }
+    };
+    // Before `end_turn` lets go of the chat, so a second Retry can't come between.
+    give_back_if_not_started(&ctx.db, chat_id, &i.turn_id).await;
     super::end_turn(ctx, sink, chat_id, cancel.load(std::sync::atomic::Ordering::SeqCst)).await;
     if let Err(e) = &result {
         sink.emit(chat_id, StreamPayload::Error { message: e.to_string() });
@@ -478,6 +565,41 @@ mod tests {
         assert_eq!(queued_provider(&db, "c").await.as_deref(), Some("Local box"));
         crate::events::record(&db, "c", None, None, "queue_done", "Got a slot", None).await;
         assert_eq!(queued_provider(&db, "c").await, None, "it has its slot");
+    }
+
+    /// An automation's run carried on after a restart has the silence limit again; one the user resumes has not.
+    #[tokio::test]
+    async fn who_resumes_it_says_whether_anybody_watches() {
+        let db = SqlitePool::connect("sqlite::memory:").await.unwrap();
+        crate::db::MIGRATOR.run(&db).await.unwrap();
+        sqlx::query("INSERT INTO chats (id, title, created_at, updated_at) VALUES ('w-resumed', 't', 0, 0)").execute(&db).await.unwrap();
+        sqlx::query("INSERT INTO messages (id, chat_id, role, content, created_at) VALUES ('m', 'w-resumed', 'user', '[]', 1)").execute(&db).await.unwrap();
+        crate::events::record(&db, "w-resumed", Some("turn"), None, "turn_start", "", None).await;
+        let ctx = EngineCtx { db, http: Default::default(), active_streams: Default::default(), tool_approvals: Default::default() };
+        for (ov, nobody) in [(TurnOverride { unattended: true, autonomous: true, ..Default::default() }, true), (TurnOverride::default(), false)] {
+            claim(&ctx, "w-resumed", &ov).await.unwrap();
+            assert_eq!(super::super::nobody_watches("w-resumed"), nobody);
+            assert!(claim(&ctx, "w-resumed", &ov).await.is_err(), "it runs already");
+            ctx.active_streams.write().await.clear();
+        }
+    }
+
+    #[tokio::test]
+    async fn a_guests_answer_the_limit_stopped_goes_on_as_the_guests_once_sharing_has_stopped() {
+        use crate::remote::share;
+        let db = SqlitePool::connect("sqlite::memory:").await.unwrap();
+        crate::db::MIGRATOR.run(&db).await.unwrap();
+        sqlx::query("INSERT INTO chats (id, title, created_at, updated_at) VALUES ('w-limit', 't', 0, 0)").execute(&db).await.unwrap();
+        sqlx::query("INSERT INTO messages (id, chat_id, role, content, author, created_at) VALUES ('m', 'w-limit', 'user', '[]', 'Ana', 1)").execute(&db).await.unwrap();
+        crate::events::record(&db, "w-limit", Some("turn"), None, "turn_start", "", None).await;
+        let why = serde_json::json!({ "error": share::cap_message(0) });
+        crate::events::record(&db, "w-limit", Some("turn"), None, "spend_limit", "", Some(why)).await;
+        share::start(&db, "w-limit", Some(0.0), None).await.unwrap();
+        assert!(share::asked_again(&db, "w-limit").await.is_err(), "shared, the limit holds");
+        share::end(&db, "w-limit").await.unwrap();
+        let ctx = EngineCtx { db, http: Default::default(), active_streams: Default::default(), tool_approvals: Default::default() };
+        claim(&ctx, "w-limit", &TurnOverride::default()).await.unwrap();
+        assert_eq!(share::asked_again(&ctx.db, "w-limit").await.unwrap().expect("Ana's turn").name, "Ana");
     }
 
     fn ev(kinds: &[(&str, Option<&str>)]) -> Vec<(String, Option<String>)> {
@@ -548,6 +670,56 @@ mod tests {
         assert_eq!(failed_error(&e, None), None, "the message it answered is gone");
         let done = ev(&[("turn_start", None), ("turn_end", None)]);
         assert_eq!(failed_error(&done, Some(("user", false))), None);
+        let guests = ev(&[("turn_start", None), ("spend_limit", Some(r#"{"error":"today's limit"}"#))]);
+        assert_eq!(failed_error(&guests, Some(("tool", false))).as_deref(), Some("today's limit"), "the host raised the guests' limit");
+        let session = ev(&[("turn_start", None), ("spend_limit", Some(r#"{"spent":5,"cap":5}"#))]);
+        assert_eq!(failed_error(&session, Some(("tool", false))), None, "that limit has its own way on");
+    }
+
+    #[tokio::test]
+    async fn a_cut_off_answer_that_was_deleted_is_not_offered() {
+        let db = SqlitePool::connect("sqlite::memory:").await.unwrap();
+        crate::db::MIGRATOR.run(&db).await.unwrap();
+        sqlx::query("INSERT INTO chats (id, title, created_at, updated_at) VALUES ('c', 't', 0, 0)").execute(&db).await.unwrap();
+        sqlx::query("INSERT INTO messages (id, chat_id, role, content, created_at) VALUES ('q', 'c', 'user', '[]', 1), ('a', 'c', 'assistant', '[]', 2)").execute(&db).await.unwrap();
+        crate::events::record(&db, "c", Some("t2"), None, "turn_start", "x", None).await;
+        crate::events::record(&db, "c", Some("t2"), None, CUT_OFF, "x", None).await;
+        assert!(interrupted_turn(&db, "c").await.is_some());
+        crate::events::record(&db, "c", None, None, "messages_removed", "x", None).await;
+        assert!(interrupted_turn(&db, "c").await.is_none(), "what is left is the exchange before, whole");
+        // Only the half was deleted: its question still waits for an answer.
+        sqlx::query("INSERT INTO messages (id, chat_id, role, content, created_at) VALUES ('q2', 'c', 'user', '[]', 3)").execute(&db).await.unwrap();
+        assert!(interrupted_turn(&db, "c").await.is_some());
+    }
+
+    /// A chat with a panel sends each zone the round without its own part of it, so the note carries that part.
+    #[tokio::test]
+    async fn on_resume_a_panel_chats_zone_reads_its_own_half() {
+        let db = SqlitePool::connect("sqlite::memory:").await.unwrap();
+        crate::db::MIGRATOR.run(&db).await.unwrap();
+        for q in [
+            "INSERT INTO zones (id, name, model, created_at, updated_at) VALUES ('za', 'A', 'm', 0, 0), ('zb', 'B', 'm', 0, 0)",
+            "INSERT INTO chats (id, title, zone_id, created_at, updated_at) VALUES ('c', 't', 'za', 0, 0)",
+            "INSERT INTO messages (id, chat_id, role, content, zone_id, tool_calls, tool_call_id, created_at) VALUES
+             ('a0', 'c', 'assistant', '[{\"type\":\"text\",\"text\":\"An older answer\"}]', NULL, NULL, NULL, 1),
+             ('q', 'c', 'user', '[{\"type\":\"text\",\"text\":\"Question\"}]', NULL, NULL, NULL, 2),
+             ('s', 'c', 'assistant', '[]', NULL, '[{\"id\":\"k\",\"function\":{\"name\":\"bash\",\"arguments\":\"{\\\"command\\\":\\\"make\\\"}\"}}]', NULL, 3),
+             ('r', 'c', 'tool', '[{\"type\":\"text\",\"text\":\"built\"}]', NULL, NULL, 'k', 4),
+             ('b', 'c', 'assistant', '[{\"type\":\"text\",\"text\":\"B says\"}]', 'zb', NULL, NULL, 5),
+             ('a', 'c', 'assistant', '[{\"type\":\"text\",\"text\":\"It starts with a\"}]', NULL, NULL, NULL, 6)",
+        ] {
+            sqlx::query(q).execute(&db).await.unwrap();
+        }
+        let i = Interrupted { chat_id: "c".into(), chat_title: "t".into(), turn_id: "t".into(), reason: "crash", error: None, at: 0 };
+        sqlx::query("UPDATE messages SET zone_id = NULL").execute(&db).await.unwrap();
+        assert_eq!(note_for(&db, "c", &i).await, resume_note(&i), "a chat with one zone has it in the messages above");
+        sqlx::query("UPDATE messages SET zone_id = 'zb' WHERE id = 'b'").execute(&db).await.unwrap();
+        sqlx::query("INSERT INTO chat_zones (chat_id, zone_id) VALUES ('c', 'zb')").execute(&db).await.unwrap();
+        let note = note_for(&db, "c", &i).await;
+        for has in ["It starts with a", "bash", "make", "built"] {
+            assert!(note.contains(has), "{has}: {note}");
+        }
+        assert!(!note.contains("B says") && !note.contains("An older answer"), "{note}");
     }
 
     #[tokio::test]
@@ -580,6 +752,32 @@ mod tests {
         // The message it answered is gone.
         sqlx::query("DELETE FROM messages").execute(&db).await.unwrap();
         assert!(turn_to_resume(&db, "c", true).await.is_none());
+    }
+
+    #[tokio::test]
+    async fn a_retry_that_never_started_can_be_retried_again() {
+        let db = SqlitePool::connect("sqlite::memory:").await.unwrap();
+        crate::db::MIGRATOR.run(&db).await.unwrap();
+        sqlx::query("INSERT INTO chats (id, title, created_at, updated_at) VALUES ('c', 't', 0, 0)").execute(&db).await.unwrap();
+        sqlx::query("INSERT INTO messages (id, chat_id, role, content, created_at) VALUES ('m', 'c', 'user', '[]', 1)").execute(&db).await.unwrap();
+        let key = serde_json::json!({ "error": "400 bad request", "transient": false });
+        crate::events::record(&db, "c", Some("t1"), None, "turn_start", "x", None).await;
+        crate::events::record(&db, "c", Some("t1"), None, "turn_error", "x", Some(key)).await;
+        crate::events::record(&db, "c", Some("t1"), None, "resumed", "x", None).await;
+        give_back_if_not_started(&db, "c", "t1").await;
+        assert!(turn_to_resume(&db, "c", true).await.is_some(), "nothing ran, so Retry still has it");
+        // One that did begin stays taken.
+        crate::events::record(&db, "c", Some("t1"), None, "resumed", "x", None).await;
+        crate::events::record(&db, "c", Some("t2"), None, "turn_start", "x", None).await;
+        give_back_if_not_started(&db, "c", "t1").await;
+        let taken: i64 = sqlx::query_scalar("SELECT COUNT(*) FROM session_events WHERE turn_id = 't1' AND kind = 'resumed'").fetch_one(&db).await.unwrap();
+        assert_eq!(taken, 1);
+    }
+
+    #[test]
+    fn retrying_a_failed_answer_is_not_logged_as_a_close() {
+        assert_eq!(resumed_label("failed"), "Retried the answer that failed");
+        assert!(resumed_label("crash").contains("MultiZone closed"));
     }
 
     #[test]

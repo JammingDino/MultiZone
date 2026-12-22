@@ -83,6 +83,7 @@ pub async fn proposal(
     chat_id: &str,
     name: &str,
     args: &Value,
+    zone_config: &Value,
     project_dir: Option<&str>,
 ) -> Option<Result<Vec<Proposal>, String>> {
     if !is_reviewable(name) {
@@ -99,7 +100,7 @@ pub async fn proposal(
             return None;
         }
         let label = |why: String| if multi && why != "binary" { format!("files[{display}].{why}") } else { why };
-        match one_proposal(db, chat_id, name, display.clone(), &call, project_dir).await {
+        match one_proposal(db, chat_id, name, display.clone(), &call, zone_config, project_dir).await {
             Ok(p) => out.push(p),
             Err(why) => return Some(Err(label(why))),
         }
@@ -113,12 +114,12 @@ async fn one_proposal(
     name: &str,
     display: String,
     args: &Value,
+    zone_config: &Value,
     project_dir: Option<&str>,
 ) -> Result<Proposal, String> {
-    let path = resolve_path(&display, project_dir);
-    if let Some(why) = crate::own_data::refuse(&path) {
-        return Err(why);
-    }
+    // The path the tool itself would open, or its refusal: `key_guard` leaves one outside the chat's folders to that.
+    let path = crate::tools::filesystem::checked_path(&display, zone_config, project_dir)
+        .map_err(|e| serde_json::from_str::<Value>(&e).ok().and_then(|v| Some(v["error"].as_str()?.to_string())).unwrap_or(e))?;
     let base = match staged_content(db, chat_id, &path).await {
         Some(text) => Current::Text(text),
         None => read_current(&path),
@@ -158,10 +159,11 @@ pub async fn preview(
     chat_id: &str,
     name: &str,
     arguments: &str,
+    zone_config: &Value,
     project_dir: Option<&str>,
 ) -> AppResult<Option<FileDiff>> {
     let args: Value = serde_json::from_str(arguments).unwrap_or(Value::Null);
-    let Some(result) = proposal(db, chat_id, name, &args, project_dir).await else {
+    let Some(result) = proposal(db, chat_id, name, &args, zone_config, project_dir).await else {
         return Ok(None);
     };
     let display = args.get("path").and_then(|v| v.as_str()).unwrap_or("").to_string();
@@ -267,10 +269,20 @@ pub async fn queue_enabled(db: &SqlitePool) -> bool {
 }
 
 /// Normalised absolute key, matching the checkpoint store's so the same file
-/// named three ways is one row.
+/// named three ways is one row. By its real path: a link put in its place later is another file ([`moved`]).
 fn key(path: &Path) -> String {
-    let s = path.to_string_lossy().replace('\\', "/");
-    if cfg!(windows) { s.to_lowercase() } else { s }
+    key_text(&crate::own_data::real(path), cfg!(windows))
+}
+
+fn key_text(real: &Path, windows: bool) -> String {
+    let s = crate::grants::strip_verbatim(real).to_string_lossy().replace('\\', "/");
+    if windows { s.to_lowercase() } else { s }
+}
+
+/// The stored path leads somewhere else than it says: a folder on the way, or the file, has become a link since it was queued. A change
+/// queued before real paths were stored reads the same if its project was opened through a link: where that led isn't known, so it doesn't pass.
+fn moved(path: &str) -> bool {
+    Path::new(path).is_symlink() || key(Path::new(path)) != path
 }
 
 /// The staged content for a path in this chat, if any. This is what makes the
@@ -299,9 +311,10 @@ pub async fn stage_call(
     zone_id: Option<&str>,
     name: &str,
     args: &Value,
+    zone_config: &Value,
     project_dir: Option<&str>,
 ) -> AppResult<String> {
-    let why = match proposal(db, chat_id, name, args, project_dir).await {
+    let why = match proposal(db, chat_id, name, args, zone_config, project_dir).await {
         Some(Ok(p)) => return stage(db, chat_id, zone_id, name, &p).await,
         Some(Err(why)) if why == "binary" => "the file is binary, and review mode can only queue text changes".to_string(),
         Some(Err(why)) => why,
@@ -416,8 +429,9 @@ pub async fn list(db: &SqlitePool, chat_id: &str) -> AppResult<Vec<StagedEdit>> 
 
     let mut out = Vec::with_capacity(rows.len());
     for (id, chat_id, zone_id, path, display_path, tool, created_at, disk_hash, content, change_id) in rows {
-        let current = std::fs::read_to_string(&path).ok();
-        let diverged = diverged(&disk_hash, &path);
+        let moved = moved(&path);
+        let current = if moved { None } else { std::fs::read_to_string(&path).ok() };
+        let diverged = moved || diverged(&disk_hash, &path);
         let diff = diffs::file_diff(&path, &display_path, current.as_deref(), &content);
         out.push(StagedEdit {
             id,
@@ -501,6 +515,15 @@ pub async fn apply_change(
     .bind(id)
     .fetch_all(db)
     .await?;
+    // "Apply anyway" is for a file someone edited, never for another file than the one that was looked at.
+    let (own, own_name): (String, String) = sqlx::query_as("SELECT path, display_path FROM staged_edits WHERE id = ?1").bind(id).fetch_one(db).await?;
+    if let Some(path) = std::iter::once(&own).chain(siblings.iter().map(|s| &s.1)).find(|p| moved(p)) {
+        let detail = format!("{path} leads to another file: a link has taken its place since this change was queued, or it was queued before an update of the app. Nothing was written. Discard the change and ask for it again.");
+        let rest = siblings.iter().filter(|s| s.0 != id).map(|s| (s.0.as_str(), &s.3));
+        return Ok(std::iter::once((id, &own_name)).chain(rest)
+            .map(|(sid, name)| ApplyOutcome { id: sid.into(), display_path: name.clone(), outcome: "failed".into(), detail: Some(detail.clone()) })
+            .collect());
+    }
     if !force {
         if let Some((_, path, _, _)) = siblings.iter().find(|(_, path, h, _)| diverged(h, path)) {
             let detail = format!(
@@ -695,6 +718,29 @@ mod tests {
         dir
     }
 
+    fn anywhere() -> Value {
+        json!({ "file_system": { "allowed_roots": [std::env::temp_dir()] } })
+    }
+
+    /// With the queue on, a write outside the chat's folders (a key, say) was staged and could be read back, and a near miss quoted the file.
+    #[tokio::test]
+    async fn a_file_outside_the_chats_folders_is_not_staged_quoted_or_shown() {
+        let (dir, db) = (workspace("outside"), pool().await);
+        let key = crate::secret_places::test_home().join(".aws/credentials");
+        for (name, args) in [
+            ("write", json!({ "path": key, "content": "x" })), ("edit", json!({ "path": key, "old_text": "sk-made-up", "new_text": "x" })),
+            ("edit", json!({ "path": key, "old_text": "sk-made-uq", "new_text": "x" })), ("edit", json!({ "path": "a.txt", "edits": [{ "path": key, "old_text": "sk-made-uq", "new_text": "x" }] })),
+        ] {
+            let out = stage_call(&db, "c", None, name, &args, &json!({}), Some(&dir.to_string_lossy())).await.unwrap();
+            assert!(out.contains("outside the project directory") && !out.contains("k-made-up"), "{out}");
+            let d = preview(&db, "c", name, &args.to_string(), &json!({}), Some(&dir.to_string_lossy())).await.unwrap().unwrap();
+            assert!(!format!("{d:?}").contains("k-made-up"), "{d:?}");
+        }
+        assert!(list(&db, "c").await.unwrap().is_empty());
+        stage_call(&db, "c", None, "write", &json!({ "path": "a.txt", "content": "x" }), &json!({}), Some(&dir.to_string_lossy())).await.unwrap();
+        assert_eq!(list(&db, "c").await.unwrap().len(), 1);
+    }
+
     /// The prompt shows a diff, not a wall of proposed content — the whole
     /// point of the release.
     #[tokio::test]
@@ -708,7 +754,7 @@ mod tests {
             "path": file.to_string_lossy(),
             "content": "name = \"new\"\nport = 8080\n",
         });
-        let d = preview(&db, "c", "write", &args.to_string(), None)
+        let d = preview(&db, "c", "write", &args.to_string(), &anywhere(), None)
             .await
             .unwrap()
             .unwrap();
@@ -719,7 +765,7 @@ mod tests {
         assert_eq!(d.hunks.len(), 1);
 
         // A tool with no reviewable change has no preview rather than an empty one.
-        assert!(preview(&db, "c", "bash", "{}", None).await.unwrap().is_none());
+        assert!(preview(&db, "c", "bash", "{}", &anywhere(), None).await.unwrap().is_none());
     }
 
     /// Approving some hunks and not others runs the call against the content
@@ -739,7 +785,7 @@ mod tests {
         let after = lines.join("\n");
 
         let args = json!({ "path": file.to_string_lossy(), "content": after });
-        let p = proposal(&db, "c", "write", &args, None).await.unwrap().unwrap();
+        let p = proposal(&db, "c", "write", &args, &anywhere(), None).await.unwrap().unwrap();
         let narrowed = narrow_arguments("write", &args, &p, &[0]);
 
         let written = narrowed["content"].as_str().unwrap();
@@ -759,7 +805,7 @@ mod tests {
         std::fs::write(&file, "on disk\n").unwrap();
 
         let args = json!({ "path": file.to_string_lossy(), "content": "staged version\n" });
-        let p = proposal(&db, "c", "write", &args, None).await.unwrap().unwrap();
+        let p = proposal(&db, "c", "write", &args, &anywhere(), None).await.unwrap().unwrap();
         let result = stage(&db, "c", None, "write", &p).await.unwrap();
 
         assert!(result.contains("\"staged\":true"));
@@ -775,7 +821,7 @@ mod tests {
             "old_text": "staged",
             "new_text": "twice staged",
         });
-        let p2 = proposal(&db, "c", "edit", &args2, None).await.unwrap().unwrap();
+        let p2 = proposal(&db, "c", "edit", &args2, &anywhere(), None).await.unwrap().unwrap();
         assert_eq!(p2[0].after, "twice staged version\n");
         stage(&db, "c", None, "edit", &p2).await.unwrap();
 
@@ -798,7 +844,7 @@ mod tests {
         let db = pool().await;
         let file = dir.join("new.txt");
         let args = json!({ "path": file.to_string_lossy(), "content": "new file\n" });
-        let p = proposal(&db, "c", "write", &args, None).await.unwrap().unwrap();
+        let p = proposal(&db, "c", "write", &args, &anywhere(), None).await.unwrap().unwrap();
         stage(&db, "c", None, "write", &p).await.unwrap();
         let id = list(&db, "c").await.unwrap()[0].id.clone();
         assert!(matches!(apply(&db, &id, Some(&[7]), false).await, Err(AppError::Invalid(_))));
@@ -819,8 +865,8 @@ mod tests {
         std::fs::write(&file, "on disk\n").unwrap();
         let p = file.to_string_lossy().to_string();
 
-        stage_call(&db, "c", None, "write", &json!({ "path": p, "content": "staged\n" }), None).await.unwrap();
-        let out = stage_call(&db, "c", None, "edit", &json!({ "path": p, "old_text": "on disk", "new_text": "x" }), None)
+        stage_call(&db, "c", None, "write", &json!({ "path": p, "content": "staged\n" }), &anywhere(), None).await.unwrap();
+        let out = stage_call(&db, "c", None, "edit", &json!({ "path": p, "old_text": "on disk", "new_text": "x" }), &anywhere(), None)
             .await
             .unwrap();
 
@@ -838,7 +884,7 @@ mod tests {
         std::fs::write(&file, "original\n").unwrap();
 
         let args = json!({ "path": file.to_string_lossy(), "content": "the agent's version\n" });
-        let p = proposal(&db, "c", "write", &args, None).await.unwrap().unwrap();
+        let p = proposal(&db, "c", "write", &args, &anywhere(), None).await.unwrap().unwrap();
         stage(&db, "c", None, "write", &p).await.unwrap();
 
         std::fs::write(&file, "the user's own edit\n").unwrap();
@@ -856,6 +902,60 @@ mod tests {
         assert_eq!(std::fs::read_to_string(&file).unwrap(), "the agent's version\n");
     }
 
+    /// A link put where the file or its folder was, once the change was queued: Apply wrote through it, dangling or not.
+    #[cfg(unix)]
+    #[tokio::test]
+    async fn a_change_whose_file_became_a_link_is_not_applied_or_shown() {
+        for (tag, folder, there) in [("link_file", false, true), ("link_new", false, false), ("link_folder", true, true)] {
+            let (dir, db) = (workspace(tag), pool().await);
+            let (sub, kept) = (dir.join("sub"), dir.join("kept"));
+            for d in [&sub, &kept] {
+                std::fs::create_dir(d).unwrap();
+                if there { std::fs::write(d.join("a.txt"), "the user's\n").unwrap(); }
+            }
+            let args = json!({ "path": sub.join("a.txt"), "content": "the agent's\n" });
+            let p = proposal(&db, "c", "write", &args, &anywhere(), None).await.unwrap().unwrap();
+            stage(&db, "c", None, "write", &p).await.unwrap();
+            let id = list(&db, "c").await.unwrap()[0].id.clone();
+            std::fs::rename(&sub, dir.join("old")).unwrap();
+            if folder {
+                std::os::unix::fs::symlink(&kept, &sub).unwrap();
+            } else {
+                std::fs::create_dir(&sub).unwrap();
+                std::os::unix::fs::symlink(kept.join("a.txt"), sub.join("a.txt")).unwrap();
+            }
+            for force in [false, true] {
+                let out = apply(&db, &id, None, force).await.unwrap();
+                assert!(out.outcome == "failed" && out.detail.as_ref().unwrap().contains("leads to another file"), "{tag}: {out:?}");
+            }
+            assert_eq!(std::fs::read_to_string(kept.join("a.txt")).ok().as_deref(), there.then_some("the user's\n"), "{tag}");
+            let shown = list(&db, "c").await.unwrap();
+            assert!(shown[0].diverged && !format!("{:?}", shown[0].diff).contains("the user's"), "{tag}: {:?}", shown[0].diff);
+        }
+    }
+
+    /// Changes queued before real paths were stored, by the name the tool was given.
+    #[tokio::test]
+    async fn a_change_queued_before_the_update_applies_unless_its_path_goes_through_a_link() {
+        for (real, older) in [(r"\\?\C:\Users\X\Code\A.txt", "c:/users/x/code/a.txt"), (r"\\?\UNC\srv\share\A.txt", "//srv/share/a.txt"), (r"C:\Users\X\a.txt", "c:/users/x/a.txt")] {
+            assert_eq!(key_text(Path::new(real), true), older);
+        }
+        let (dir, db) = (crate::own_data::real(&workspace("older")), pool().await);
+        std::fs::create_dir(dir.join("real")).unwrap();
+        let row = |id: &'static str, path: PathBuf| {
+            sqlx::query("INSERT INTO staged_edits (id, chat_id, path, display_path, tool, existed, content, created_at) VALUES (?1, 'c', ?2, 'a.txt', 'write', 0, 'x', 0)").bind(id).bind(path.to_string_lossy().replace('\\', "/")).execute(&db)
+        };
+        row("plain", dir.join("real/a.txt")).await.unwrap();
+        assert_eq!(apply(&db, "plain", None, false).await.unwrap().outcome, "applied");
+        #[cfg(unix)]
+        {
+            std::os::unix::fs::symlink(dir.join("real"), dir.join("link")).unwrap();
+            row("linked", dir.join("link/b.txt")).await.unwrap();
+            let out = apply(&db, "linked", None, true).await.unwrap();
+            assert!(out.outcome == "failed" && out.detail.unwrap().contains("queued before an update") && !dir.join("real/b.txt").exists());
+        }
+    }
+
     /// An edit whose one file is named only on its blocks still names that
     /// file once narrowed to some hunks; it used to lose its path and fail.
     #[tokio::test]
@@ -869,7 +969,7 @@ mod tests {
             { "path": p, "old_text": "one", "new_text": "ONE" },
             { "path": p, "old_text": "ten", "new_text": "TEN" },
         ]});
-        let ps = proposal(&db, "c", "edit", &args, None).await.unwrap().unwrap();
+        let ps = proposal(&db, "c", "edit", &args, &anywhere(), None).await.unwrap().unwrap();
         let narrowed = narrow_arguments("edit", &args, &ps, &[0]);
         let groups = crate::tools::filesystem::edit_groups(&narrowed);
         assert_eq!(groups.len(), 1);
@@ -892,14 +992,14 @@ mod tests {
             { "path": b.to_string_lossy(), "old_text": "b", "new_text": "B" },
         ]});
 
-        let d = preview(&db, "c", "edit", &args.to_string(), None).await.unwrap().unwrap();
+        let d = preview(&db, "c", "edit", &args.to_string(), &anywhere(), None).await.unwrap().unwrap();
         assert_eq!(d.hunks.len(), 2);
         assert_eq!((d.added, d.removed), (2, 2));
         let files: Vec<_> = d.hunks.iter().map(|h| h.file.clone().unwrap()).collect();
         assert_eq!(files, vec![a.to_string_lossy().to_string(), b.to_string_lossy().to_string()]);
 
         // Taking only the second hunk changes only the second file.
-        let ps = proposal(&db, "c", "edit", &args, None).await.unwrap().unwrap();
+        let ps = proposal(&db, "c", "edit", &args, &anywhere(), None).await.unwrap().unwrap();
         let narrowed = narrow_arguments("edit", &args, &ps, &[1]);
         assert_eq!(narrowed["edits"].as_array().unwrap().len(), 1);
         assert_eq!(narrowed["edits"][0]["new_text"], "B\n");
@@ -928,7 +1028,7 @@ mod tests {
         std::fs::write(&file, "keep me\n").unwrap();
 
         let args = json!({ "path": file.to_string_lossy(), "content": "replace me\n" });
-        let p = proposal(&db, "c", "write", &args, None).await.unwrap().unwrap();
+        let p = proposal(&db, "c", "write", &args, &anywhere(), None).await.unwrap().unwrap();
         stage(&db, "c", None, "write", &p).await.unwrap();
 
         let queued = list(&db, "c").await.unwrap();
@@ -958,7 +1058,7 @@ mod tests {
             { "path": a.to_string_lossy(), "old_text": "x", "new_text": "A" },
             { "path": b.to_string_lossy(), "old_text": "x", "new_text": "B" },
         ]});
-        let ps = proposal(&db, "c", "edit", &args, None).await.unwrap().unwrap();
+        let ps = proposal(&db, "c", "edit", &args, &anywhere(), None).await.unwrap().unwrap();
         stage(&db, "c", None, "edit", &ps).await.unwrap();
         let ids: Vec<String> = list(&db, "c").await.unwrap().into_iter().map(|e| e.id).collect();
 
@@ -975,7 +1075,7 @@ mod tests {
         assert_eq!(conflict(discard(&db, &ids[1]).await), "already applied");
 
         let one = json!({ "path": c.to_string_lossy(), "content": "C\n" });
-        let p = proposal(&db, "c", "write", &one, None).await.unwrap().unwrap();
+        let p = proposal(&db, "c", "write", &one, &anywhere(), None).await.unwrap().unwrap();
         stage(&db, "c", None, "write", &p).await.unwrap();
         let cid = list(&db, "c").await.unwrap()[0].id.clone();
         discard(&db, &cid).await.unwrap();

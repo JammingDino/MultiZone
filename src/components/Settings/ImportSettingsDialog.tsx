@@ -66,11 +66,17 @@ export function ImportSettingsDialog() {
   }, [pending]);
 
   const summary = useMemo(() => (plan ? summarizePlan(plan) : null), [plan]);
-  const risky = useMemo(
-    // What the import would write: the plan has already dropped machine-local keys and an old file's defaults.
-    () => (plan ? riskyImportChanges(plan.appSettings, appSettings) : { approvals: [] }),
-    [plan, appSettings],
-  );
+  const zones = useApp((s) => s.zones);
+  const risky = useMemo(() => {
+    if (!plan) return { approvals: [] };
+    const written = plan.zones.filter((r) => r.disposition !== "skip");
+    return riskyImportChanges(
+      // What the import would write: the plan has already dropped machine-local keys and an old file's defaults.
+      plan.includePreferences ? plan.appSettings : {},
+      appSettings,
+      written.map((r) => ({ ...r.item, here: zones.find((z) => z.id === r.targetId) })),
+    );
+  }, [plan, appSettings, zones]);
 
   if (!pending) return null;
 
@@ -103,13 +109,13 @@ export function ImportSettingsDialog() {
       onClose={busy ? () => {} : close}
       header={<ModalTitle>{result ? "Import complete" : "Import settings"}</ModalTitle>}
       size="dialog"
-      className="w-[560px]"
+      className="w-[35rem]"
     >
       <div className="overflow-y-auto px-5 py-4">
         {result ? (
           <ImportOutcome result={result} />
         ) : planError ? (
-          <div className="rounded border border-[var(--color-danger)]/40 bg-[var(--color-danger)]/10 p-3 text-xs text-[var(--color-danger)]">
+          <div className="rounded border border-[var(--color-danger)]/40 bg-[var(--color-danger)]/10 p-3 text-xs text-[var(--color-danger-ink)]">
             {planError}
           </div>
         ) : !plan || !summary ? (
@@ -168,11 +174,11 @@ export function ImportSettingsDialog() {
               </div>
             )}
 
-            {plan.includePreferences && risky.approvals.length > 0 && (
+            {risky.approvals.length > 0 && (
               <RiskBox
-                title="This file lets more run without asking"
+                title="This file lets agents do more"
                 lines={risky.approvals}
-                after="Change these later in Settings → Approvals."
+                after="Change these later in Settings, or in the zone."
               />
             )}
 
@@ -290,7 +296,7 @@ function ConflictList({ plan }: { plan: ImportPlan }) {
       <div className="flex flex-col gap-1">
         {rows.slice(0, 8).map((r, i) => (
           <div key={i} className="flex gap-1.5 text-xs">
-            <span className="w-[76px] shrink-0 text-[var(--color-text-muted)]">{r.kind}</span>
+            <span className="w-[4.75rem] shrink-0 text-[var(--color-text-muted)]">{r.kind}</span>
             <span className="truncate">{r.name}</span>
           </div>
         ))}
@@ -333,7 +339,7 @@ function ImportOutcome({ result }: { result: ImportResult }) {
         </div>
       )}
       {result.failures.length > 0 && (
-        <div className="rounded border border-[var(--color-danger)]/40 bg-[var(--color-danger)]/10 p-2.5 text-xs text-[var(--color-danger)]">
+        <div className="rounded border border-[var(--color-danger)]/40 bg-[var(--color-danger)]/10 p-2.5 text-xs text-[var(--color-danger-ink)]">
           <div className="font-medium">{result.failures.length} item(s) not fully imported</div>
           <ul className="mt-1 list-inside list-disc">
             {result.failures.slice(0, 5).map((f, i) => <li key={i} className="break-words">{f}</li>)}
@@ -350,6 +356,7 @@ function keptWords(keys: string[]): string {
     k.startsWith("api") ? "its API settings"
     : k === "openIn" || k === "restoreWindow" ? "how the app opens"
     : k === "defaultDirectory" || k === "markdownMirrorDir" || k === "skillPackDirs" ? "its folders"
+    : k === "sandboxReadAllow" ? "the places agents may open keys from"
     : k === "browserPath" ? "the agent's browser"
     : k === "searxngUrl" ? "its SearXNG address"
     : k;

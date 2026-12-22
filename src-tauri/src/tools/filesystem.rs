@@ -721,7 +721,7 @@ pub fn search_definitions(_project_dir: Option<&str>) -> Vec<Tool> {
 ///     "allowed_roots": ["C:\\Users\\me\\project"]
 ///   }
 /// }
-fn allowed_roots(zone_config: &Value, project_dir: Option<&str>) -> Vec<PathBuf> {
+pub(crate) fn allowed_roots(zone_config: &Value, project_dir: Option<&str>) -> Vec<PathBuf> {
     let mut roots: Vec<PathBuf> = zone_config
         .get("file_system")
         .and_then(|v| v.get("allowed_roots"))
@@ -736,13 +736,7 @@ fn allowed_roots(zone_config: &Value, project_dir: Option<&str>) -> Vec<PathBuf>
     // the zone's own `allowed_roots`, and written per turn rather than stored,
     // so a zone config that is exported or copied never carries one chat's
     // grants into another.
-    if let Some(arr) = zone_config
-        .get("file_system")
-        .and_then(|v| v.get("granted_roots"))
-        .and_then(|v| v.as_array())
-    {
-        roots.extend(arr.iter().filter_map(|v| v.as_str().map(PathBuf::from)));
-    }
+    roots.extend(crate::grants::handed(zone_config));
     if let Some(dir) = project_dir {
         if !dir.trim().is_empty() {
             roots.push(PathBuf::from(dir));
@@ -1533,7 +1527,7 @@ pub(crate) async fn read_for_test(args: &Value, zone_config: &Value, project_dir
 /// Resolve a path and check it against the allowed roots, returning the error
 /// JSON the tools return verbatim when it fails. Shared by every file tool so
 /// the scoping rules can't drift between them.
-fn checked_path(
+pub(crate) fn checked_path(
     path: &str,
     zone_config: &Value,
     project_dir: Option<&str>,
@@ -1553,6 +1547,14 @@ fn checked_path(
         Some(why) => Err(json!({ "error": why }).to_string()),
         None => Ok(p),
     }
+}
+
+/// The path a call to `tool` would act on, for `key_guard`; none when the tool will refuse it anyway.
+pub(crate) fn opens(tool: &str, path: &str, zone_config: &Value, project_dir: Option<&str>) -> Option<PathBuf> {
+    if tool == "present_file" {
+        return path_candidates(path, project_dir).into_iter().map(|c| c.path).find(|c| c.is_file());
+    }
+    checked_path(path, zone_config, project_dir).ok()
 }
 
 /// [`checked_path`] for a call that moves or deletes whatever is at the path, a whole folder included.
@@ -1597,18 +1599,33 @@ pub async fn move_file(
             return Ok(json!({ "error": format!("failed to create destination directory: {e}") }).to_string());
         }
     }
+    // Onto itself ("Docs" to "docs" where the disk ignores case) nothing is in the way; into or over a folder that holds
+    // the other end, clearing the destination would take the source with it.
+    let (real_src, real_dst) = (src.canonicalize().ok(), dst.canonicalize().ok());
+    let same = real_src.is_some() && real_src == real_dst;
+    if same && src.is_symlink() {
+        return Ok(json!({ "error": "that is a link to the destination itself. Nothing was moved." }).to_string());
+    }
+    if same && dst.is_symlink() && src.is_dir() {
+        return Ok(json!({ "error": "the destination is a link to that folder. Nothing was moved." }).to_string());
+    }
+    if let (Some(s), Some(d), false) = (&real_src, &real_dst, same) {
+        if s.starts_with(d) || d.starts_with(s) {
+            return Ok(json!({ "error": "one of these folders is inside the other, so one can't replace the other. Nothing was moved." }).to_string());
+        }
+    }
     // A rename replaces a file atomically (on Windows too), so only a folder on
-    // either end is cleared first: deleting a file destination up front lost it
-    // whenever the rename then failed, as it does across volumes.
-    if dst.exists() && overwrite && (dst.is_dir() || src.is_dir()) {
-        let cleared = if dst.is_dir() {
-            tokio::fs::remove_dir_all(&dst).await
-        } else {
-            tokio::fs::remove_file(&dst).await
-        };
-        if let Err(e) = cleared {
+    // either end has to go first: put aside, not deleted, until the move is made,
+    // or a move that then failed (a folder to another volume) had already lost it.
+    let mut aside = None;
+    if dst.exists() && overwrite && !same && (dst.is_dir() || src.is_dir()) {
+        let name = dst.file_name().unwrap_or_default().to_string_lossy();
+        // A name the user can find and read: a crash before the move is made leaves it.
+        let old = dst.with_file_name(format!("{name} (replaced by MultiZone {})", &crate::commands::new_id()[..8]));
+        if let Err(e) = tokio::fs::rename(&dst, &old).await {
             return Ok(json!({ "error": format!("failed to replace destination: {e}") }).to_string());
         }
+        aside = Some(old);
     }
     let mut moved = tokio::fs::rename(&src, &dst).await;
     if moved.as_ref().is_err_and(|e| e.kind() == std::io::ErrorKind::CrossesDevices) && src.is_file() {
@@ -1618,13 +1635,25 @@ pub async fn move_file(
             .await
             .unwrap_or_else(|e| Err(std::io::Error::other(e.to_string())));
     }
+    let mut left = None;
+    if let Some(old) = aside {
+        if moved.is_err() {
+            if let Err(e) = tokio::fs::rename(&old, &dst).await {
+                return Ok(json!({ "error": format!("the move failed, and what was at the destination is now at {}: {e}", old.to_string_lossy()) }).to_string());
+            }
+        } else {
+            let gone = if old.is_dir() { tokio::fs::remove_dir_all(&old).await } else { tokio::fs::remove_file(&old).await };
+            left = gone.err().map(|e| format!("what was at the destination could not be deleted ({e}); what is left of it is now at {}", old.to_string_lossy()));
+        }
+    }
     match moved {
-        Ok(_) => Ok(json!({
-            "ok": true,
-            "from": src.to_string_lossy(),
-            "to": dst.to_string_lossy(),
-        })
-        .to_string()),
+        Ok(_) => {
+            let mut said = json!({ "ok": true, "from": src.to_string_lossy(), "to": dst.to_string_lossy() });
+            if let Some(left) = left {
+                said["note"] = json!(left);
+            }
+            Ok(said.to_string())
+        }
         Err(e) => Ok(json!({ "error": e.to_string() }).to_string()),
     }
 }
@@ -1804,7 +1833,7 @@ fn walk_files(root: &Path) -> Vec<PathBuf> {
 
 /// Search root: the caller's `path` when given, else the project directory, else
 /// the first allowed root. Always scope-checked.
-fn search_root(
+pub(crate) fn search_root(
     args: &Value,
     zone_config: &Value,
     project_dir: Option<&str>,
@@ -1942,8 +1971,11 @@ pub async fn search_file_text(
 
     let root_for_walk = root.clone();
     let root_for_scan = root.clone();
+    let guard = crate::key_guard::Guard::new(zone_config);
     let scan = tokio::task::spawn_blocking(move || {
         let files = walk_files(&root_for_walk);
+        let shut = guard.passes_over(&root_for_walk);
+        let mut passed_over = 0usize;
         let mut hits: Vec<Value> = Vec::new();
         let mut truncated = false;
         let mut files_searched = 0usize;
@@ -1967,6 +1999,10 @@ pub async fn search_file_text(
                 .map(|m| m.len() > MAX_SEARCHABLE_BYTES)
                 .unwrap_or(true);
             if too_big || held.has_file(&f) {
+                continue;
+            }
+            if shut(&f) {
+                passed_over += 1;
                 continue;
             }
             let bytes = match std::fs::read(&f) {
@@ -1999,24 +2035,27 @@ pub async fn search_file_text(
                 }
             }
         }
-        (hits, truncated, files_searched)
+        (hits, truncated, files_searched, passed_over)
     })
     .await;
 
-    let (hits, truncated, files_searched) = match scan {
+    let (hits, truncated, files_searched, passed_over) = match scan {
         Ok(v) => v,
         Err(e) => return Ok(json!({ "error": format!("search task failed: {e}") }).to_string()),
     };
 
-    Ok(json!({
+    let mut out = json!({
         "root": root.to_string_lossy(),
         "query": query,
         "files_searched": files_searched,
         "count": hits.len(),
         "truncated": truncated,
         "matches": hits,
-    })
-    .to_string())
+    });
+    if passed_over > 0 {
+        out["not_searched"] = json!(format!("{passed_over} files in places where keys or passwords are saved were passed over. To search one, give its path as `path`: the user is asked first"));
+    }
+    Ok(out.to_string())
 }
 
 // ─── Editing (0.14.0) ────────────────────────────────────────────────────────
@@ -3169,6 +3208,64 @@ mod tests {
         assert!(!sb.root.join("a.txt").exists() && !sb.root.join("d").exists());
     }
 
+    /// The destination was deleted before the move was known to work: a folder moved onto itself, or over the folder that
+    /// holds it, was gone, and so was what a failed move was to replace.
+    #[tokio::test]
+    async fn move_file_with_overwrite_loses_nothing_when_it_cannot_move() {
+        let sb = Sandbox::new("mv_keep");
+        sb.write("a/b/keep.txt", "only copy");
+        sb.write("a/other.txt", "also");
+        for (from, to) in [("a", "a"), ("a/b", "a"), ("a", "a/b")] {
+            move_file(&json!({ "from": from, "to": to, "overwrite": true }), &sb.zone_config(), sb.dir()).await.unwrap();
+            assert_eq!(std::fs::read_to_string(sb.root.join("a/b/keep.txt")).unwrap(), "only copy", "{from} -> {to}");
+            assert_eq!(std::fs::read_to_string(sb.root.join("a/other.txt")).unwrap(), "also", "{from} -> {to}");
+        }
+        assert_eq!(std::fs::read_dir(sb.dir().unwrap()).unwrap().count(), 1, "nothing left beside it");
+    }
+
+    #[cfg(unix)]
+    #[tokio::test]
+    async fn move_file_puts_the_destination_back_when_the_move_fails() {
+        use std::os::unix::fs::PermissionsExt;
+        let sb = Sandbox::new("mv_back");
+        sb.write("shut/new/n.txt", "new");
+        sb.write("old/o.txt", "old");
+        let shut = sb.root.join("shut");
+        std::fs::set_permissions(&shut, std::fs::Permissions::from_mode(0o555)).unwrap(); // nothing can be moved out of it
+        let out = move_file(&json!({ "from": "shut/new", "to": "old", "overwrite": true }), &sb.zone_config(), sb.dir()).await.unwrap();
+        std::fs::set_permissions(&shut, std::fs::Permissions::from_mode(0o755)).unwrap();
+        assert!(out.contains("error"), "{out}");
+        assert_eq!(std::fs::read_to_string(sb.root.join("old/o.txt")).unwrap(), "old");
+    }
+
+    #[cfg(unix)]
+    #[tokio::test]
+    async fn move_file_says_where_a_replaced_folder_is_when_it_cannot_be_deleted() {
+        use std::os::unix::fs::PermissionsExt;
+        let sb = Sandbox::new("mv_left");
+        sb.write("new/n.txt", "new");
+        sb.write("old/shut/o.txt", "old");
+        std::fs::set_permissions(sb.root.join("old/shut"), std::fs::Permissions::from_mode(0o555)).unwrap(); // nothing in it can be deleted
+        let out = move_file(&json!({ "from": "new", "to": "old", "overwrite": true }), &sb.zone_config(), sb.dir()).await.unwrap();
+        let left = std::fs::read_dir(&sb.root).unwrap().flatten().map(|e| e.path()).find(|p| p.join("shut").exists()).unwrap();
+        std::fs::set_permissions(left.join("shut"), std::fs::Permissions::from_mode(0o755)).unwrap();
+        assert!(sb.root.join("old/n.txt").exists());
+        let name = left.file_name().unwrap().to_string_lossy().into_owned();
+        assert!(name.starts_with("old (replaced by MultiZone "), "a name the user can find and read: {name}");
+        assert!(out.contains("\"ok\":true") && out.contains(&name), "{out}");
+    }
+
+    #[cfg(unix)]
+    #[tokio::test]
+    async fn move_file_refuses_a_folder_over_a_link_to_itself() {
+        let sb = Sandbox::new("mv_link");
+        sb.write("real/n.txt", "n");
+        std::os::unix::fs::symlink(sb.root.join("real"), sb.root.join("link")).unwrap();
+        let out = move_file(&json!({ "from": "real", "to": "link", "overwrite": true }), &sb.zone_config(), sb.dir()).await.unwrap();
+        assert!(out.contains("a link to that folder"), "{out}");
+        assert!(sb.root.join("real/n.txt").exists() && sb.root.join("link").is_symlink());
+    }
+
     #[tokio::test]
     async fn move_file_refuses_an_existing_destination_without_overwrite() {
         let sb = Sandbox::new("move_clobber");
@@ -3890,6 +3987,27 @@ mod tests {
             assert!(create_file(&json!({ "path": f, "content": "x" }), &zc, p, CHAT).await.unwrap().contains("\"ok\":true"), "{f}");
             assert!(delete_file(&json!({ "path": f }), &zc, p).await.unwrap().contains("\"ok\":true"), "{f}");
         }
+    }
+
+    /// A search of the whole home folder passes over the places with saved keys and says so; one that was allowed is searched.
+    #[tokio::test]
+    async fn a_search_from_above_passes_over_places_with_saved_keys() {
+        let home = crate::secret_places::test_home();
+        let dir = home.to_string_lossy().into_owned();
+        #[cfg(unix)]
+        {
+            let _ = std::os::unix::fs::symlink(home.join(".aws/credentials"), home.join("code/notes-link.txt"));
+        }
+        let look = |zc: Value, path: &'static str| { let dir = dir.clone(); async move { search_file_text(&json!({ "query": "sk-made-up|^fine", "path": path, "max_results": 500 }), &zc, Some(&dir)).await.unwrap() } };
+        for path in [".", "code"] {
+            let out = look(json!({}), path).await;
+            assert!(!out.contains("sk-made-up\"") && out.contains("app/.env") && out.contains("passed over"), "{path}: {out}");
+            let v: Value = serde_json::from_str(&out).unwrap();
+            assert!(v["matches"].as_array().unwrap().iter().all(|m| !m["text"].as_str().unwrap().contains("sk-made-up")), "{path}: {out}");
+        }
+        let out = look(json!({ crate::secret_places::ALLOW_KEY: ["~/.aws"] }), ".").await;
+        assert!(out.contains(".aws/credentials") && !out.contains("\".netrc\""), "{out}");
+        let _ = std::fs::remove_file(home.join("code/notes-link.txt"));
     }
 
     /// `new/../../x`: the folder `new` is made before the write, and then the `..`s would have led out.

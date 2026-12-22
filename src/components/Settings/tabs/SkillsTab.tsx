@@ -1,5 +1,6 @@
 import { useEffect, useRef, useState } from "react";
 import { useKept } from "@/lib/kept";
+import { keepInStep } from "@/lib/rebase";
 import { ClampText } from "@/components/common/ClampText";
 import { MiddlePath } from "@/components/common/MiddlePath";
 import { onComputer } from "@/lib/remote/transport";
@@ -59,7 +60,7 @@ export function SkillsTab() {
   if (editing || creating) {
     return (
       <SkillEditor
-        skill={editing}
+        skill={editing && (skills.find((s) => s.id === editing.id) ?? editing)}
         seed={creating}
         onTyped={setCreating}
         onDone={async () => { setEditing(null); setCreating(null); await refreshSkills(); }}
@@ -129,15 +130,15 @@ export function SkillsTab() {
           {sortedSkills.map((s) => (
             <div
               key={s.id}
-              className={`rounded border bg-[var(--color-bg)] p-3 ${
+              className={`mz-fold rounded border bg-[var(--color-bg)] p-3 ${
                 s.authoredByZoneId && !s.enabled
                   ? "border-[var(--color-accent)]/40"
                   : "border-[var(--color-border)]"
               }`}
             >
-              <div className="flex items-start justify-between gap-3">
+              <div className="mz-fold-line">
                 <div className="min-w-0 flex-1">
-                  <div className="flex items-center gap-2">
+                  <div className="flex flex-wrap items-center gap-x-2 gap-y-1">
                     <span className="truncate text-sm font-medium">{s.name}</span>
                     {!s.enabled && (
                       <span className="rounded border border-[var(--color-border)] px-1.5 py-0.5 text-2xs text-[var(--color-text-muted)]">disabled</span>
@@ -153,10 +154,10 @@ export function SkillsTab() {
                   </div>
                   {s.description && <ClampText text={s.description} className="mt-0.5 text-xs text-[var(--color-text-muted)]" />}
                 </div>
-                <div className="flex shrink-0 items-center gap-1">
+                <div className="mz-fold-acts">
                   <span title={s.enabled ? "Enabled — click to remove from the agent catalog" : "Disabled — click to offer to agents"} className="flex"><Toggle checked={s.enabled} onChange={() => toggle(s)} label={`${s.name} enabled`} /></span>
                   <button onClick={() => { setCreating(null); setEditing(s); }} aria-label={`Edit ${s.name}`} className="rounded px-2 py-0.5 text-2xs text-[var(--color-text-muted)] hover:bg-[var(--color-panel-hover)]">Edit</button>
-                  <button onClick={() => setAskDelete(s)} className="rounded p-1 text-[var(--color-text-muted)] hover:text-[var(--color-danger)]" title="Delete" aria-label={`Delete ${s.name}`}>
+                  <button onClick={() => setAskDelete(s)} className="rounded p-1 text-[var(--color-text-muted)] hover:text-[var(--color-danger-ink)]" title="Delete" aria-label={`Delete ${s.name}`}>
                     <Trash2 size={12} />
                   </button>
                 </div>
@@ -313,7 +314,7 @@ function SkillPacksSection() {
               <MiddlePath path={dir} className="flex-1" />
               <button
                 onClick={() => removeFolder(dir)}
-                className="ml-auto shrink-0 rounded p-1 hover:text-[var(--color-danger)]"
+                className="ml-auto shrink-0 rounded p-1 hover:text-[var(--color-danger-ink)]"
                 title="Stop scanning this folder"
               >
                 <Trash2 size={11} />
@@ -330,10 +331,10 @@ function SkillPacksSection() {
       ) : (
         <div className="mt-3 flex flex-col gap-2">
           {packs.map((pack) => (
-            <div key={pack.dir} className="rounded border border-[var(--color-border)] bg-[var(--color-bg)] p-3">
-              <div className="flex items-start justify-between gap-3">
+            <div key={pack.dir} className="mz-fold rounded border border-[var(--color-border)] bg-[var(--color-bg)] p-3">
+              <div className="mz-fold-line">
                 <div className="min-w-0 flex-1">
-                  <div className="flex items-center gap-2">
+                  <div className="flex flex-wrap items-center gap-x-2 gap-y-1">
                     <span className="truncate text-sm font-medium">{pack.name}</span>
                     {pack.fileCount !== null && (
                       <span className="rounded border border-[var(--color-border)] px-1.5 py-0.5 text-2xs text-[var(--color-text-muted)]">
@@ -349,7 +350,7 @@ function SkillPacksSection() {
                   )}
                   <MiddlePath path={pack.dir} className="mt-1 block text-2xs text-[var(--color-text-muted)]" />
                 </div>
-                <div className="flex shrink-0 items-center gap-1">
+                <div className="mz-fold-acts">
                   <span title={pack.enabled ? "Enabled — click to remove from the agent catalog" : "Disabled — click to offer to agents"} className="flex"><Toggle checked={pack.enabled} onChange={() => togglePack(pack)} label={`${pack.name} enabled`} /></span>
                   <button
                     onClick={() => api.openPath(pack.dir).catch(reportError("Couldn't open the folder"))}
@@ -406,6 +407,18 @@ function SkillEditor({
   const refreshSkills = useApp((s) => s.refreshSkills);
   useEffect(() => { if (!skill) onTyped({ name, description, content }); }, [skill, name, description, content]); // eslint-disable-line react-hooks/exhaustive-deps
 
+  const form = () => ({ name: name.trim(), description: description.trim() || null, content, enabled });
+  // A change made elsewhere (an agent, a switch flipped in another window) comes into the form, or the next save undid it.
+  const [step] = useState(() => keepInStep<ReturnType<typeof form>>());
+  useEffect(() => {
+    const now = step.arrived(skill, form);
+    if (!now) return;
+    setName(now.name);
+    setDescription(now.description ?? "");
+    setContent(now.content);
+    setEnabled(now.enabled);
+  }, [skill?.updatedAt]); // eslint-disable-line react-hooks/exhaustive-deps
+
   async function onCreate() {
     if (!name.trim()) return;
     setSaving(true);
@@ -422,12 +435,12 @@ function SkillEditor({
   useAutosave(skill?.id, skill?.id && name.trim() ? async () => {
     setSaving(true);
     try {
-      await api.upsertSkill({ id: skill.id, name: name.trim(), description: description.trim() || null, content, enabled });
+      await step.save(skill.id, form(), (p) => api.upsertSkill({ id: skill.id, ...p }));
       await refreshSkills();
       setSaveError(null);
     } catch (e) {
-      console.error("skill autosave failed", e);
       setSaveError(e);
+      throw e;
     } finally { setSaving(false); }
   } : null, [name, description, content, enabled]);
 
@@ -480,9 +493,9 @@ function SkillEditor({
           <>
             {!name.trim() ? (
               // Autosave skips a blank name, so say so rather than claim it saved.
-              <span className="text-2xs text-[var(--color-danger)]">Not saved: a skill needs a name</span>
+              <span className="text-2xs text-[var(--color-danger-ink)]">Not saved: a skill needs a name</span>
             ) : saveError ? (
-              <ErrorNote error={saveError} context="Not saved" className="text-2xs text-[var(--color-danger)]" />
+              <ErrorNote error={saveError} context="Not saved" className="text-2xs text-[var(--color-danger-ink)]" />
             ) : (
               <span className="text-2xs text-[var(--color-text-muted)]">
                 {saving ? "Saving…" : "Changes save as you make them"}
@@ -492,7 +505,7 @@ function SkillEditor({
           </>
         ) : (
           <>
-            {saveError ? <ErrorNote error={saveError} context="Not created" className="text-2xs text-[var(--color-danger)]" /> : null}
+            {saveError ? <ErrorNote error={saveError} context="Not created" className="text-2xs text-[var(--color-danger-ink)]" /> : null}
             <button onClick={onCancel} className="rounded px-3 py-1.5 text-xs text-[var(--color-text-muted)] hover:bg-[var(--color-panel-hover)]">Cancel</button>
             <button onClick={onCreate} disabled={saving || !name.trim()} className={`rounded px-3 py-1.5 text-xs ${PRIMARY_ACTION}`}>
               Create skill

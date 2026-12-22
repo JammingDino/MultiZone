@@ -1,4 +1,4 @@
-use crate::commands::{new_id, now_ts};
+use crate::commands::{new_id, now_ts, packs};
 use crate::error::{AppError, AppResult};
 use crate::state::AppState;
 use serde::{Deserialize, Serialize};
@@ -75,6 +75,13 @@ pub struct LibraryEntry {
     pub approvals: Option<String>,
     #[serde(default)]
     pub created_at: i64,
+    /// Saved from a zone on this computer ("Save to library"), so it keeps its rules. Never set by an
+    /// import; an entry from before this has no mark and counts as someone else's.
+    #[serde(default)]
+    pub saved_here: bool,
+    /// What to say before installing it, as a pack's preview does. Worked out on every read, never stored.
+    #[serde(default, skip_deserializing, skip_serializing_if = "Vec::is_empty")]
+    pub runs_code: Vec<String>,
 }
 
 fn empty_array() -> String {
@@ -103,11 +110,25 @@ fn read_entry(text: &str) -> serde_json::Result<LibraryEntry> {
     Ok(e)
 }
 
+/// An entry that came from elsewhere (a file, a link), without what is looser than the user's own rules: as a pack's zone.
+fn held(mut e: LibraryEntry, app_settings: &serde_json::Value) -> LibraryEntry {
+    if e.curated || e.saved_here {
+        return e;
+    }
+    let z = serde_json::to_value(&e).unwrap_or_default();
+    let rules = packs::zone_rules(&z, app_settings, None);
+    e.runs_code = packs::zone_warnings(&z, &rules.left_out);
+    e.approvals = rules.approvals;
+    e.tool_config = rules.tool_config.unwrap_or_else(empty_object);
+    e
+}
+
 /// All library entries, read from the JSON files in the library directory.
 /// Curated entries are listed first, then alphabetically by name.
 #[tauri::command]
 pub async fn list_library_entries(state: State<'_, AppState>) -> AppResult<Vec<LibraryEntry>> {
     let dir = library_dir(&state);
+    let settings = packs::app_settings(&state.db).await?;
     let mut entries: Vec<LibraryEntry> = Vec::new();
     if let Ok(read) = std::fs::read_dir(&dir) {
         for e in read.flatten() {
@@ -117,7 +138,7 @@ pub async fn list_library_entries(state: State<'_, AppState>) -> AppResult<Vec<L
             }
             match std::fs::read_to_string(&path) {
                 Ok(text) => match read_entry(&text) {
-                    Ok(entry) => entries.push(entry),
+                    Ok(entry) => entries.push(held(entry, &settings)),
                     Err(err) => tracing::warn!("skipping bad library file {path:?}: {err}"),
                 },
                 Err(err) => tracing::warn!("could not read library file {path:?}: {err}"),
@@ -153,8 +174,8 @@ pub async fn upsert_library_entry(
 
     entry.tool_config = crate::secrets::keep_list(&entry.tool_config, "");
     let path = entry_path(&dir, &entry.id)?;
-    std::fs::write(&path, serde_json::to_string_pretty(&entry)?)?;
-    Ok(entry)
+    crate::util::atomic::write(&path, serde_json::to_string_pretty(&entry)?.as_bytes())?;
+    Ok(held(entry, &packs::app_settings(&state.db).await?))
 }
 
 #[tauri::command]
@@ -175,6 +196,25 @@ mod tests {
     fn a_library_entry_never_ticks_a_secret() {
         let e = read_entry(r#"{"id":"x","name":"X","toolConfig":"{\"secrets\":[\"GITHUB_TOKEN\"],\"read_only\":true}"}"#).unwrap();
         assert_eq!(e.tool_config, r#"{"read_only":true}"#);
+    }
+
+    /// A zone from someone else's file is held to the user's rules as a pack's is; one saved from a zone here keeps its own.
+    #[test]
+    fn an_imported_zone_cant_loosen_the_rules_and_a_saved_one_keeps_them() {
+        let file = serde_json::json!({ "id": "x", "name": "Coder", "author": "You", "source": "Saved by you", "toolsEnabled": "[\"shell_exec\"]", "runsCode": ["made up"],
+            "toolConfig": "{\"shell_sandbox\":\"off\",\"read_only\":true}", "approvals": "{\"categories\":{\"shell\":true,\"web\":false}}" });
+        let read = |v: &serde_json::Value| held(read_entry(&v.to_string()).unwrap(), &serde_json::Value::Null);
+        let e = read(&file);
+        assert_eq!((e.approvals.as_deref(), e.tool_config.as_str()), (Some(r#"{"categories":{"web":false}}"#), r#"{"read_only":true}"#));
+        assert_eq!(e.runs_code, ["Zone \"Coder\" has tools that run commands on this computer",
+            "Zone \"Coder\" wanted to run commands without asking, run commands outside the shell sandbox. That was left out: you can switch it on in the zone"]);
+
+        let mut mine = file.clone();
+        mine["savedHere"] = true.into();
+        let e = read(&mine);
+        assert_eq!((e.approvals.as_deref(), &e.tool_config, e.runs_code.len()), (mine["approvals"].as_str(), &mine["toolConfig"].as_str().unwrap().to_string(), 0));
+        // Both ways an entry reaches the window go through it.
+        assert_eq!(include_str!("library.rs").matches("held(entry, ").count(), 3, "list, upsert and this line");
     }
 
     #[test]

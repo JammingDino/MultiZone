@@ -1,3 +1,4 @@
+import { keepInStep } from "@/lib/rebase";
 import { useEffect, useRef, useState } from "react";
 import { useConfirmDelete } from "@/components/common/ConfirmDelete";
 import { Toggle } from "@/components/common/Toggle";
@@ -12,7 +13,8 @@ import { ErrorNote } from "@/components/common/ErrorNote";
 import { EmptyState } from "@/components/common/EmptyState";
 import { reportError } from "@/lib/reportError";
 import { OptionCards, SettingSelect } from "../controls";
-import { mcpToolRule, withMcpToolRule, type McpToolRule } from "@/lib/mcpToolRule";
+import { mcpToolRule, toolChange, withMcpToolRule, type McpToolRule } from "@/lib/mcpToolRule";
+import { WhatChanged } from "@/components/Chat/ToolChanged";
 import { phoneStandalone } from "@/lib/remote/phone";
 import type { McpDraft } from "@/lib/connect";
 import { ClaudeImportPanel } from "@/components/Settings/ClaudeImportPanel";
@@ -89,6 +91,12 @@ export function McpTab() {
     await refreshMcpServers();
   }
 
+  async function keepTools(s: McpServerView) {
+    setErrorById((e) => ({ ...e, [s.id]: "" }));
+    await api.keepMcpTools(s.id, s.toolsFingerprint).catch((e) => setErrorById((prev) => ({ ...prev, [s.id]: String(e) })));
+    await refreshMcpServers();
+  }
+
   async function revoke(s: McpServerView) {
     setErrorById((e) => ({ ...e, [s.id]: "" }));
     await api.revokeMcpServer(s.id).catch((e) => setErrorById((prev) => ({ ...prev, [s.id]: String(e) })));
@@ -128,10 +136,12 @@ export function McpTab() {
     await refreshMcpServers();
   }
 
-  if (editing) {
+  // As stored now, not as it was when Edit was pressed. Removed elsewhere: back to the list, rather than saving it back.
+  const current = editing && editing !== "new" ? mcpServers.find((s) => s.id === editing.id) : null;
+  if (editing === "new" || current) {
     return (
       <McpServerEditor
-        server={editing === "new" ? null : editing}
+        server={current ?? null}
         onDone={async () => { setEditing(null); await refreshMcpServers(); }}
         onCancel={() => setEditing(null)}
       />
@@ -156,7 +166,7 @@ export function McpTab() {
       {askDialog}
       <section>
         <h3 className="mb-1 text-base font-semibold">MCP servers</h3>
-        <p className="text-[13px] text-[var(--color-text-muted)]">
+        <p className="text-[0.8125rem] text-[var(--color-text-muted)]">
           {ALONE
             ? "Hosted servers (web addresses) run on this phone. Ones that start a program need a computer."
             : "Local commands or remote endpoints. Enable tools per zone."}
@@ -169,19 +179,19 @@ export function McpTab() {
       <div className="flex flex-wrap items-center gap-2">
         <button
           onClick={() => setBrowsing(true)}
-          className="flex items-center gap-1.5 rounded-lg border border-[var(--color-border)] bg-[var(--color-panel)] px-3.5 py-2 coarse:min-h-11 text-[13px] font-medium transition hover:border-[var(--color-accent)] hover:text-[var(--color-accent)]"
+          className="flex items-center gap-1.5 rounded-lg border border-[var(--color-border)] bg-[var(--color-panel)] px-3.5 py-2 coarse:min-h-11 text-[0.8125rem] font-medium transition hover:border-[var(--color-accent)] hover:text-[var(--color-accent)]"
         >
           <Library size={12} /> Browse catalog
         </button>
         <button
           onClick={() => setEditing("new")}
-          className="flex items-center gap-1.5 rounded-lg border border-dashed border-[var(--color-border)] px-3.5 py-2 coarse:min-h-11 text-[13px] font-medium transition hover:border-[var(--color-accent)] hover:text-[var(--color-accent)]"
+          className="flex items-center gap-1.5 rounded-lg border border-dashed border-[var(--color-border)] px-3.5 py-2 coarse:min-h-11 text-[0.8125rem] font-medium transition hover:border-[var(--color-accent)] hover:text-[var(--color-accent)]"
         >
           <Plus size={12} /> Add manually
         </button>
         {!ALONE && <button
           onClick={() => setImporting(true)}
-          className="flex items-center gap-1.5 rounded-lg border border-[var(--color-border)] px-3.5 py-2 coarse:min-h-11 text-[13px] font-medium transition hover:border-[var(--color-accent)] hover:text-[var(--color-accent)]"
+          className="flex items-center gap-1.5 rounded-lg border border-[var(--color-border)] px-3.5 py-2 coarse:min-h-11 text-[0.8125rem] font-medium transition hover:border-[var(--color-accent)] hover:text-[var(--color-accent)]"
         >
           <Download size={12} /> From Claude Code
         </button>}
@@ -194,15 +204,15 @@ export function McpTab() {
       ) : (
         <div className="flex flex-col gap-4 coarse:gap-5">
           {mcpServers.map((s) => (
-            <div key={s.id} className="rounded-lg border border-[var(--color-border)] bg-[var(--color-bg)] p-5">
+            <div key={s.id} className="mz-fold rounded-lg border border-[var(--color-border)] bg-[var(--color-bg)] p-5 narrow:p-3">
               {/* Five actions and four badges fit a 980px panel and not a phone
                   (0.17.3). Unwrapped, the name column collapsed to nothing and
                   the buttons still ran off the right edge — the screenshot that
                   prompted this had a card showing half a Disconnect button and
                   no server name at all. */}
-              <div className="flex items-start justify-between gap-3 narrow:flex-col narrow:items-stretch">
+              <div className="mz-fold-line">
                 <div className="min-w-0 flex-1">
-                  <div className="flex items-center gap-2 narrow:flex-wrap">
+                  <div className="flex flex-wrap items-center gap-x-2 gap-y-1">
                     <span className="truncate text-sm font-medium">{s.name}</span>
                     <span className="rounded border border-[var(--color-border)] px-1.5 py-0.5 text-2xs text-[var(--color-text-muted)]">
                       {whereItRuns(s.transport)}
@@ -219,10 +229,10 @@ export function McpTab() {
                   </div>
                   {/* Spelled out, not only the pill's tooltip: a touch screen has no hover. */}
                   {s.status.state === "error" && s.status.error && (
-                    <div className="mt-1 text-2xs text-[var(--color-danger)]">{s.status.error}</div>
+                    <div className="mt-1 text-2xs text-[var(--color-danger-ink)]">{s.status.error}</div>
                   )}
                 </div>
-                <div className="flex shrink-0 items-center gap-1.5 coarse:gap-2.5 narrow:flex-wrap">
+                <div className="mz-fold-acts">
                   {s.trust.state !== "needsComputer" && <>
                   <button
                     onClick={() => connect(s)}
@@ -245,7 +255,7 @@ export function McpTab() {
                   )}
                   <button onClick={() => setEditing(s)} className="rounded px-2 py-1 coarse:min-h-11 text-2xs text-[var(--color-text-muted)] hover:bg-[var(--color-panel-hover)]">Edit</button>
                   </>}
-                  <button onClick={() => remove(s)} aria-label={`Delete ${s.name}`} className="rounded p-1 coarse:flex coarse:min-h-11 coarse:min-w-11 coarse:items-center coarse:justify-center text-[var(--color-text-muted)] hover:text-[var(--color-danger)]" title="Delete">
+                  <button onClick={() => remove(s)} aria-label={`Delete ${s.name}`} className="rounded p-1 coarse:flex coarse:min-h-11 coarse:min-w-11 coarse:items-center coarse:justify-center text-[var(--color-text-muted)] hover:text-[var(--color-danger-ink)]" title="Delete">
                     <Trash2 size={12} />
                   </button>
                 </div>
@@ -260,6 +270,7 @@ export function McpTab() {
               {s.trust.state === "pending" && <ApproveCommand server={s} onApprove={() => void approve(s)} />}
               {s.trust.state === "trusted" && <ApprovedBy server={s} onRevoke={() => void revoke(s)} />}
               {s.trust.state !== "needsComputer" && <ToolsRule server={s} />}
+              <ChangedTools server={s} onKeep={() => void keepTools(s)} />
 
               {errorById[s.id] && (
                 <ErrorNote error={errorById[s.id]} className="mt-2 rounded border border-red-600/40 bg-red-600/10 p-2 text-2xs text-red-500" />
@@ -344,7 +355,7 @@ export function ApproveAllWaiting({ servers, className = "" }: { servers: McpSer
   }
   return (
     <div data-testid="mcp-approve-all" className={`${className} rounded-lg border border-amber-500/40 bg-amber-500/10 p-4 text-xs`}>
-      <div className="text-[13px] font-semibold">{waiting.length} servers are waiting for your approval. They won't run until you approve.</div>
+      <div className="text-[0.8125rem] font-semibold">{waiting.length} servers are waiting for your approval. They won't run until you approve.</div>
       <ul className="mt-2.5 flex flex-col gap-2">
         {waiting.map((s) => (
           <li key={s.id} className="min-w-0 text-[var(--color-text-muted)]">
@@ -355,14 +366,14 @@ export function ApproveAllWaiting({ servers, className = "" }: { servers: McpSer
         ))}
       </ul>
       <div className="mt-4 flex flex-wrap gap-2.5">
-        <button onClick={() => void approveAll()} disabled={busy} className={`rounded-lg px-4 py-2 text-[13px] font-semibold coarse:min-h-11 ${PRIMARY_ACTION}`}>
+        <button onClick={() => void approveAll()} disabled={busy} className={`rounded-lg px-4 py-2 text-[0.8125rem] font-semibold coarse:min-h-11 ${PRIMARY_ACTION}`}>
           {busy ? <Loader2 size={12} className="animate-spin" /> : `Approve all ${waiting.length}`}
         </button>
-        <button onClick={() => setOneByOne(true)} className="rounded-lg border border-[var(--color-border)] px-4 py-2 text-[13px] font-medium coarse:min-h-11 hover:border-[var(--color-accent)]">
+        <button onClick={() => setOneByOne(true)} className="rounded-lg border border-[var(--color-border)] px-4 py-2 text-[0.8125rem] font-medium coarse:min-h-11 hover:border-[var(--color-accent)]">
           Choose one by one
         </button>
       </div>
-      {skipped.length > 0 && <div className="mt-1.5 text-2xs text-[var(--color-danger)]">Not approved: {skipped.join("; ")}</div>}
+      {skipped.length > 0 && <div className="mt-1.5 text-2xs text-[var(--color-danger-ink)]">Not approved: {skipped.join("; ")}</div>}
     </div>
   );
 }
@@ -372,7 +383,7 @@ function ApprovedBy({ server: s, onRevoke }: { server: McpServerView; onRevoke: 
   return (
     <div className="mt-1.5 flex flex-wrap items-baseline gap-x-2 text-2xs text-[var(--color-text-muted)]">
       <span>{s.trust.reviewedBy === "claude" ? `Approved by Claude${s.trust.reason ? `: ${s.trust.reason}` : ""}` : "Approved by you"}</span>
-      <button onClick={onRevoke} className="underline-offset-2 hover:text-[var(--color-danger)] hover:underline coarse:min-h-11">Take back</button>
+      <button onClick={onRevoke} className="underline-offset-2 hover:text-[var(--color-danger-ink)] hover:underline coarse:min-h-11">Take back</button>
     </div>
   );
 }
@@ -398,11 +409,34 @@ function ToolsRule({ server: s }: { server: McpServerView }) {
   );
 }
 
+/** Tools whose description or input the server changed since you agreed to them: what each said and says, and the button that agrees. */
+function ChangedTools({ server: s, onKeep }: { server: McpServerView; onKeep: () => void }) {
+  const names = Object.keys(s.changedTools ?? {});
+  if (!names.length) return null;
+  return (
+    <div data-testid="mcp-changed-tools" className="mt-3 rounded-lg border border-amber-500/40 bg-amber-500/10 p-3 text-xs">
+      <div className="font-semibold">{names.length === 1 ? "A tool now says" : `${names.length} tools now say`} something different, so {names.length === 1 ? "it asks" : "they ask"} before running.</div>
+      <div className="mt-2 flex max-h-60 flex-col gap-2 overflow-y-auto">
+        {names.map((n) => {
+          const now = s.tools.find((t) => t.name === n);
+          return now && (
+            <div key={n} className="break-words">
+              <span className="font-mono text-2xs">{n}</span>
+              <WhatChanged change={toolChange(s.changedTools![n], now)} />
+            </div>
+          );
+        })}
+      </div>
+      <button onClick={onKeep} className="mt-2.5 rounded-lg border border-[var(--color-border)] px-3 py-1.5 coarse:min-h-11 hover:border-[var(--color-accent)] hover:text-[var(--color-accent)]">That's fine, stop asking for this</button>
+    </div>
+  );
+}
+
 /** A command waiting for the user's yes: what it runs, in full, and the one button that lets it. */
 export function ApproveCommand({ server: s, onApprove }: { server: McpServerView; onApprove: () => void }) {
   return (
     <div className="mt-4 rounded-lg border border-amber-500/40 bg-amber-500/10 p-4 text-xs">
-      <div className="text-[13px] font-semibold">Waiting for your approval. It won't run until you approve.</div>
+      <div className="text-[0.8125rem] font-semibold">Waiting for your approval. It won't run until you approve.</div>
       {s.trust.reason && <div className="mt-1">{whyWaiting(s.trust.reason)}</div>}
       <div className="mt-2.5 text-[var(--color-text-muted)]">
         Runs
@@ -412,7 +446,7 @@ export function ApproveCommand({ server: s, onApprove }: { server: McpServerView
         </span>
       </div>
       <div className="mt-2 text-[var(--color-text-muted)]">Any later change to the command, arguments or environment asks again.</div>
-      <button onClick={onApprove} className={`mt-3 rounded-lg px-4 py-2 text-[13px] font-semibold coarse:min-h-11 ${PRIMARY_ACTION}`}>Approve this command</button>
+      <button onClick={onApprove} className={`mt-3 rounded-lg px-4 py-2 text-[0.8125rem] font-semibold coarse:min-h-11 ${PRIMARY_ACTION}`}>Approve this command</button>
     </div>
   );
 }
@@ -582,7 +616,7 @@ export function ConnectorCatalogPanel({ onDone, onCancel, start, embedded }: {
     }
   }
 
-  async function removeEntry(entry: ConnectorEntry) {
+  async function removeEntry(entry: { id: string; name: string }) {
     if (!(await ask({ name: entry.name, action: "Remove", detail: "Servers already installed from it stay." }))) return;
     try {
       await api.deleteConnector(entry.id);
@@ -628,10 +662,10 @@ export function ConnectorCatalogPanel({ onDone, onCancel, start, embedded }: {
           <section key={category} className="flex flex-col gap-2 coarse:gap-3">
             <div className="text-2xs font-medium text-[var(--color-text-muted)]">{category}</div>
             {entries.map((e) => (
-              <div key={e.id} className="rounded border border-[var(--color-border)] bg-[var(--color-bg)] p-3 coarse:p-4">
-                <div className="flex items-start justify-between gap-3">
-                  <div className="min-w-0">
-                    <div className="flex items-center gap-2">
+              <div key={e.id} className="mz-fold rounded border border-[var(--color-border)] bg-[var(--color-bg)] p-3 coarse:p-4">
+                <div className="mz-fold-line">
+                  <div className="min-w-0 flex-1">
+                    <div className="flex flex-wrap items-center gap-x-2 gap-y-1">
                       <span className="truncate text-sm font-medium">{e.name}</span>
                       <span className="rounded border border-[var(--color-border)] px-1.5 py-0.5 text-2xs text-[var(--color-text-muted)]">{whereItRuns(e.transport)}</span>
                       {catalog.installed[e.id] && (
@@ -643,7 +677,7 @@ export function ConnectorCatalogPanel({ onDone, onCancel, start, embedded }: {
                     </div>
                     <div className="mt-0.5 text-xs text-[var(--color-text-muted)]">{e.description}</div>
                   </div>
-                  <div className="flex shrink-0 items-center gap-1 coarse:gap-2">
+                  <div className="mz-fold-acts">
                     <button
                       onClick={() => setChosen(e)}
                       className="rounded border border-[var(--color-border)] px-2 py-1 coarse:min-h-11 text-2xs hover:border-[var(--color-accent)] hover:text-[var(--color-accent)]"
@@ -651,7 +685,7 @@ export function ConnectorCatalogPanel({ onDone, onCancel, start, embedded }: {
                       {catalog.installed[e.id] ? "Reinstall" : "Install"}
                     </button>
                     {!e.curated && (
-                      <button onClick={() => removeEntry(e)} className="rounded p-1 text-[var(--color-text-muted)] hover:text-[var(--color-danger)]" title="Remove this catalog entry">
+                      <button onClick={() => removeEntry(e)} className="rounded p-1 text-[var(--color-text-muted)] hover:text-[var(--color-danger-ink)]" title="Remove this catalog entry">
                         <Trash2 size={12} />
                       </button>
                     )}
@@ -683,6 +717,17 @@ export function ConnectorCatalogPanel({ onDone, onCancel, start, embedded }: {
         </div>
       </section>
 
+      {catalog?.leftOut?.map((e) => (
+        <div key={e.id} className="flex items-start gap-2 rounded border border-amber-500/40 bg-amber-500/10 p-2 text-2xs">
+          <span className="min-w-0 flex-1 break-words">
+            {/* Its card is gone from the list above; the servers installed from it are not. */}
+            “{e.name}”, which you imported, isn't listed: it has the name or id of {e.shipped}, which comes with MultiZone. Servers you installed from it still work. To list it, import it under another name and id.
+          </span>
+          <button onClick={() => void removeEntry(e)} className="shrink-0 rounded p-1 coarse:min-h-11 coarse:min-w-11 text-[var(--color-text-muted)] hover:text-[var(--color-danger-ink)]" title="Remove this import" aria-label={`Remove the import ${e.name}`}>
+            <Trash2 size={12} />
+          </button>
+        </div>
+      ))}
       {note && <div className="rounded border border-green-600/40 bg-green-600/10 p-2 text-2xs text-green-500">{note}</div>}
       {error && <ErrorNote error={error} className="rounded border border-red-600/40 bg-red-600/10 p-2 text-2xs text-red-500" />}
     </div>
@@ -930,12 +975,25 @@ function SecretRows({ label, value, onChange, name }: { label: string; value: st
         <div key={i} className="mb-1.5 flex gap-1.5">
           <input aria-label={`Name ${i + 1}`} value={k} onChange={(e) => set(rows.map((r, j) => (j === i ? [e.target.value, r[1]] : r)))} autoCapitalize="none" spellCheck={false} placeholder={name} className="input min-w-0 flex-1 font-mono" />
           <input aria-label={`Value of ${k || `name ${i + 1}`}`} type="password" autoComplete="off" value={v} onChange={(e) => set(rows.map((r, j) => (j === i ? [r[0], e.target.value] : r)))} placeholder="Value" className="input min-w-0 flex-[1.5] font-mono" />
-          <button type="button" aria-label={`Remove ${k || "this row"}`} onClick={() => set(rows.filter((_, j) => j !== i))} className="shrink-0 rounded px-2 coarse:min-w-10 text-[var(--color-text-muted)] hover:text-[var(--color-danger)]"><X size={13} /></button>
+          <button type="button" aria-label={`Remove ${k || "this row"}`} onClick={() => set(rows.filter((_, j) => j !== i))} className="shrink-0 rounded px-2 coarse:min-w-10 text-[var(--color-text-muted)] hover:text-[var(--color-danger-ink)]"><X size={13} /></button>
         </div>
       ))}
       <button type="button" onClick={() => set([...rows, ["", ""]])} className="flex items-center gap-1 py-1 coarse:min-h-11 text-xs text-[var(--color-text-muted)] hover:text-[var(--color-accent)]"><Plus size={12} /> Add one</button>
     </div>
   );
+}
+
+/** A stored server, or a new one's pasted fields, as the editor holds it. */
+function toForm(server: McpServerView | null, initial?: McpDraft) {
+  return {
+    name: server?.name ?? initial?.name ?? "",
+    transport: (server ? (server.transport === "stdio" ? "stdio" : "sse") : ALONE ? "sse" : initial?.transport ?? "stdio") as "stdio" | "sse",
+    command: server?.command ?? initial?.command ?? "",
+    url: server?.url ?? initial?.url ?? "",
+    env: server?.env ?? initial?.env ?? "",
+    headers: server?.headers ?? initial?.headers ?? "",
+    enabled: server?.enabled ?? true,
+  };
 }
 
 export function McpServerEditor({
@@ -953,13 +1011,14 @@ export function McpServerEditor({
   onDone: (serverId?: string) => void;
   onCancel: () => void;
 }) {
-  const [name, setName] = useState(server?.name ?? initial?.name ?? "");
-  const [transport, setTransport] = useState<"stdio" | "sse">(server ? (server.transport === "stdio" ? "stdio" : "sse") : ALONE ? "sse" : initial?.transport ?? "stdio");
-  const [command, setCommand] = useState(server?.command ?? initial?.command ?? "");
-  const [url, setUrl] = useState(server?.url ?? initial?.url ?? "");
-  const [env, setEnv] = useState(server?.env ?? initial?.env ?? "");
-  const [headers, setHeaders] = useState(server?.headers ?? initial?.headers ?? "");
-  const [enabled, setEnabled] = useState(server?.enabled ?? true);
+  const [start] = useState(() => toForm(server, initial));
+  const [name, setName] = useState(start.name);
+  const [transport, setTransport] = useState(start.transport);
+  const [command, setCommand] = useState(start.command);
+  const [url, setUrl] = useState(start.url);
+  const [env, setEnv] = useState(start.env);
+  const [headers, setHeaders] = useState(start.headers);
+  const [enabled, setEnabled] = useState(start.enabled);
   const [saving, setSaving] = useState(false);
   const [error, setError] = useState("");
   const refreshMcpServers = useApp((s) => s.refreshMcpServers);
@@ -978,7 +1037,8 @@ export function McpServerEditor({
     return null;
   }
 
-  function payload() {
+  const form = () => ({ name, transport, command, url, env, headers, enabled });
+  function payload({ name, transport, command, url, env, headers, enabled } = form()) {
     return {
       id: server?.id,
       name: name.trim(),
@@ -990,6 +1050,15 @@ export function McpServerEditor({
       enabled,
     };
   }
+
+  // A change made elsewhere comes into the form, under what is typed and not saved yet (the next save would undo it).
+  const [step] = useState(() => keepInStep<ReturnType<typeof toForm>>());
+  useEffect(() => {
+    const now = step.arrived(server && { ...toForm(server), id: server.id, updatedAt: server.updatedAt }, form);
+    if (!now) return;
+    setName(now.name); setTransport(now.transport); setCommand(now.command); setUrl(now.url);
+    setEnv(now.env); setHeaders(now.headers); setEnabled(now.enabled);
+  }, [server?.id, server?.updatedAt]); // eslint-disable-line react-hooks/exhaustive-deps
 
   async function onCreate() {
     const problem = invalid();
@@ -1012,10 +1081,11 @@ export function McpServerEditor({
   useAutosave(server?.id, server?.id && !problem ? async () => {
     setSaving(true);
     try {
-      await api.upsertMcpServer(payload());
+      await step.save(server.id, form(), (f) => api.upsertMcpServer(payload(f)));
       await refreshMcpServers();
     } catch (e) {
       setError(String(e));
+      throw e;
     } finally { setSaving(false); }
   } : null, [name, transport, command, url, env, headers, enabled]);
 

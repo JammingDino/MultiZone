@@ -1,3 +1,5 @@
+import { pageMayReachWeb, showOnce, usePictureRules, wasShown } from "@/lib/webPictures";
+import { HeldBack } from "@/components/Renderers/WebPicture";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { useConfirmDelete } from "@/components/common/ConfirmDelete";
 import { AlertCircle, ChevronDown, ChevronUp, Code2, Eye, Search, X, FileText as FileTextIcon, Loader2, Minus, Plus, RefreshCw, Save } from "lucide-react";
@@ -13,6 +15,7 @@ import { openPdf, drawPdfPage, findInPdf, type PdfDoc } from "@/lib/pdf";
 import type { PdfMatch, PdfRect } from "@/lib/pdfSearch";
 import type { FileText as FileTextData } from "@/lib/types";
 import { errorText } from "@/lib/errors";
+import { draftOf, keepDraft } from "@/lib/drafts";
 import { ErrorNote } from "@/components/common/ErrorNote";
 
 /**
@@ -74,6 +77,14 @@ function Zoom({ value, onChange }: { value: number; onChange: (z: number) => voi
   );
 }
 
+/** An edit past this is not kept: the storage it goes in holds a few MB for everything. */
+const KEEP_MAX = 1_000_000;
+
+/** What was typed into this file here and not saved, with the file's time when it was read. */
+function unsavedIn(path: string): { modifiedMs: number | null; text: string } | null {
+  try { return JSON.parse(draftOf(`file:${path}`)); } catch { return null; }
+}
+
 /**
  * One file, as a document tab in the main column (0.17.9, moved 0.18).
  *
@@ -99,6 +110,8 @@ export function FileViewer({ path }: { path: string }) {
   const [saving, setSaving] = useState(false);
   const [saveError, setSaveError] = useState<string | null>(null);
   const [savedAt, setSavedAt] = useState<number | null>(null);
+  /** The last save was refused because something else changed the file after it was read here. */
+  const [newer, setNewer] = useState(false);
 
   const kind = kindOf(path);
   // An image or a PDF has a preview and nothing else: the "source" is bytes,
@@ -118,6 +131,7 @@ export function FileViewer({ path }: { path: string }) {
     setAsText(false);
     setSavedAt(null);
     setSaveError(null);
+    setNewer(false);
   }, [path]);
 
   const load = useCallback(() => {
@@ -125,8 +139,16 @@ export function FileViewer({ path }: { path: string }) {
     if (viewOnlyKind(path)) return;
     api.readWorkspaceFile(path)
       .then((f) => {
-        setFile(f);
-        setDraft(f.content);
+        // Unsaved words from before (the pane moved, the window went narrow, a reload), over the file they were typed in:
+        // one that has changed since is refused at Save.
+        const kept = unsavedIn(path);
+        const lines = (t: string) => t.replace(/\r\n/g, "\n"); // a text box only knows these
+        const was = kept && lines(kept.text) !== lines(f.content) ? kept : null;
+        if (kept && !was) keepDraft(`file:${path}`, "");
+        setFile(was ? { ...f, modifiedMs: was.modifiedMs } : f);
+        setDraft(was?.text ?? f.content);
+        setSaveError(null);
+        setNewer(!!was && was.modifiedMs !== f.modifiedMs);
       })
       .catch((e) => setError(String(e)));
   }, [path]);
@@ -136,17 +158,31 @@ export function FileViewer({ path }: { path: string }) {
   }, [load]);
 
   const dirty = file !== null && draft !== file.content;
+  const tooBig = dirty && draft.length > KEEP_MAX;
+  /** This viewer's own edit is kept: only then is it this one's to clear (the file may be open in a card on a board too). */
+  const mine = useRef(false);
+  useEffect(() => {
+    if (file?.path !== path || !(dirty || mine.current)) return;
+    mine.current = dirty;
+    keepDraft(`file:${path}`, dirty && !tooBig ? () => JSON.stringify({ modifiedMs: file.modifiedMs, text: draft }) : "");
+  }, [file, path, draft, dirty, tooBig]);
+  /** The file can't be read, and words typed into it before are still kept. */
+  const stranded = error !== null && unsavedIn(path) !== null;
 
-  const save = useCallback(async () => {
+  const save = useCallback(async (over = false) => {
     if (!file || !dirty || saving) return;
     setSaving(true);
     setSaveError(null);
     try {
-      const f = await api.writeWorkspaceFile(path, draft);
+      const f = await api.writeWorkspaceFile(path, draft, over ? null : file.modifiedMs);
       setFile(f);
-      setDraft(f.content);
+      // What was typed while it saved stays, as an unsaved change.
+      setDraft((d) => (d === draft ? f.content : d));
       setSavedAt(Date.now());
+      setNewer(false);
     } catch (e) {
+      const now = await api.readWorkspaceFile(path).catch(() => null);
+      setNewer(now !== null && now.modifiedMs !== file.modifiedMs);
       setSaveError(errorText(e));
     } finally {
       setSaving(false);
@@ -156,7 +192,12 @@ export function FileViewer({ path }: { path: string }) {
   useViewBadge(dirty || null);
   // Ctrl+W is one slip away from Ctrl+S; closing must not drop an unsaved edit.
   const [ask, askDialog] = useConfirmDelete();
-  useCloseGuard(() => !dirty || ask({ name, action: "Close without saving", detail: "Your changes to it are lost." }));
+  useCloseGuard(async () => {
+    if (!dirty && !stranded) return true;
+    if (!(await ask({ name, action: "Close without saving", detail: "Your changes to it are lost." }))) return false;
+    keepDraft(`file:${path}`, "");
+    return true;
+  });
 
   const paneRef = useCtrlWheelZoom(setZoom);
   const name = file?.name ?? path.slice(Math.max(path.lastIndexOf("/"), path.lastIndexOf("\\")) + 1);
@@ -182,22 +223,37 @@ export function FileViewer({ path }: { path: string }) {
         )}
         <Zoom value={zoom} onChange={setZoom} />
         {!viewOnly && !asText && (
-          <Action title={dirty ? "Save (Ctrl+S)" : "Saved"} onClick={save} disabled={!dirty || saving} accent={dirty}>
+          <Action title={dirty ? "Save (Ctrl+S)" : "Saved"} onClick={() => save()} disabled={!dirty || saving} accent={dirty}>
             {saving ? <Loader2 size={12} className="animate-spin" /> : <Save size={12} />}
           </Action>
         )}
-        <Action title="Re-read from disk" onClick={load}>
+        <Action title="Re-read from disk" onClick={async () => {
+          if (dirty) {
+            if (!(await ask({ name, action: "Re-read", detail: "Your unsaved changes to it are lost." }))) return;
+            keepDraft(`file:${path}`, "");
+          }
+          load();
+        }}>
           <RefreshCw size={12} />
         </Action>
       </div>
 
-      {(saveError || savedAt) && (
+      {(saveError || newer || tooBig || savedAt) && (
         <div
-          className={`border-b border-[var(--color-border)] px-2 py-1 text-2xs ${
-            saveError ? "text-[var(--color-danger)]" : "text-[var(--color-text-muted)]"
+          role={saveError || newer ? "alert" : "status"}
+          className={`flex flex-wrap items-center gap-x-3 gap-y-1 border-b border-[var(--color-border)] px-2 py-1 text-2xs ${
+            saveError || newer ? "text-[var(--color-danger-ink)]" : "text-[var(--color-text-muted)]"
           }`}
         >
-          {saveError ? `Couldn't save. ${saveError}` : `Saved ${new Date(savedAt!).toLocaleTimeString()}`}
+          {newer ? "Not saved: something else changed this file after you opened it."
+            : saveError ? `Couldn't save. ${saveError}`
+            : tooBig ? "Not saved. An edit this big isn't kept if the window reloads or closes, so save it."
+            : `Saved ${new Date(savedAt!).toLocaleTimeString()}`}
+          {newer && (
+            <button onClick={() => save(true)} disabled={saving} className="rounded border border-[var(--color-border)] px-2 py-0.5 text-[var(--color-text)] hover:bg-[var(--color-panel-hover)] coarse:min-h-11 coarse:px-3">
+              Save mine over it
+            </button>
+          )}
         </div>
       )}
 
@@ -215,6 +271,7 @@ export function FileViewer({ path }: { path: string }) {
         ) : error ? (
           <Notice icon={<AlertCircle size={12} />} danger>
             <ErrorNote error={error} className="" />
+            {stranded && <span className="mt-2">You typed changes into this file that aren't saved. They are kept, and come back when it can be read.</span>}
           </Notice>
         ) : !file ? (
           <Notice icon={<Loader2 size={12} className="animate-spin text-[var(--color-accent)]" />}>Loading…</Notice>
@@ -241,7 +298,7 @@ export function FileViewer({ path }: { path: string }) {
           <Editor
             value={draft}
             onChange={setDraft}
-            onSave={save}
+            onSave={() => save()}
             path={path}
             zoom={zoom}
             readOnly={asText}
@@ -295,7 +352,16 @@ function Preview({
   // The served file, re-fetched after each save: the frame shows what is on
   // disk, which is what the report's own relative references see too.
   const url = usePreviewUrl(path, savedAt);
+  // A page runs what it likes, so one that could reach the web waits while pictures from the web are held.
+  const rules = usePictureRules();
+  const key = `${path}\n${content}`;
   if (kind === "html") {
+    if (rules.mode !== "show" && !wasShown(key) && pageMayReachWeb(content))
+      return (
+        <div className="p-4">
+          <HeldBack what="This page can load things from the web" onShow={rules.mode === "ask" ? () => showOnce(key) : undefined} />
+        </div>
+      );
     if (url === undefined) return null;
     return (
       <iframe
@@ -321,7 +387,7 @@ function Preview({
     );
   }
   return (
-    <div className="min-h-0 flex-1 overflow-auto px-4 py-3" style={{ fontSize: `${13 * zoom}px` }}>
+    <div className="min-h-0 flex-1 overflow-auto px-4 py-3" style={{ fontSize: `${0.8125 * zoom}rem` }}>
       <div className="mx-auto max-w-3xl"><Markdown source={content} /></div>
     </div>
   );
@@ -688,7 +754,7 @@ function PdfPage({ doc, n, total, zoom, marks }: { doc: PdfDoc; n: number; total
         />
       ))}
       {failed && (
-        <span className="absolute inset-0 flex items-center justify-center text-2xs text-[var(--color-danger)]">
+        <span className="absolute inset-0 flex items-center justify-center text-2xs text-[var(--color-danger-ink)]">
           Page {n} could not be drawn.
         </span>
       )}
@@ -842,7 +908,7 @@ function Editor({
       // Zoom is the font size here. It is the honest knob for text, and
       // because every layer inherits it they all scale together and stay
       // aligned — which CSS `zoom` on a textarea does not reliably manage.
-      style={{ fontSize: `${12 * zoom}px` }}
+      style={{ fontSize: `${0.75 * zoom}rem` }}
     >
       <div
         ref={gutterRef}
@@ -949,7 +1015,7 @@ function Action({
 
 function Notice({ icon, danger, children }: { icon: React.ReactNode; danger?: boolean; children: React.ReactNode }) {
   return (
-    <div className={`flex items-start gap-2 p-3 text-2xs ${danger ? "text-[var(--color-danger)]" : "text-[var(--color-text-muted)]"}`}>
+    <div className={`flex items-start gap-2 p-3 text-2xs ${danger ? "text-[var(--color-danger-ink)]" : "text-[var(--color-text-muted)]"}`}>
       <span className="mt-px shrink-0">{icon}</span>
       <div className="flex min-w-0 flex-col items-start">{children}</div>
     </div>

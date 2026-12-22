@@ -421,7 +421,7 @@ export function ProviderForm({ value, onClose, onDeleted, onConnected }: {
           <ConfirmDelete name={name.trim() || "this provider"} detail="Zones that use it are left with no provider." onConfirm={() => { setAskDelete(false); void onDelete(); }} onCancel={() => setAskDelete(false)} />
         )}
         {/* Discarding a form that never became a provider has nothing to ask about. */}
-        <button onClick={() => (id ? setAskDelete(true) : void onDelete())} className="flex items-center gap-1 rounded border border-[var(--color-danger)] px-2 py-1 coarse:min-h-10 text-xs text-[var(--color-danger)] hover:bg-[var(--color-danger)] hover:text-white">
+        <button onClick={() => (id ? setAskDelete(true) : void onDelete())} className="flex items-center gap-1 rounded border border-[var(--color-danger)] px-2 py-1 coarse:min-h-10 text-xs text-[var(--color-danger-ink)] hover:bg-[var(--color-danger)] hover:text-white">
           <Trash2 size={12} /> {id ? "Delete" : "Discard"}
         </button>
         <button onClick={onTest} disabled={testing} className="flex items-center gap-1 rounded border border-[var(--color-border)] px-2 py-1 coarse:min-h-10 text-xs hover:border-[var(--color-accent)] hover:text-[var(--color-accent)] disabled:opacity-50">

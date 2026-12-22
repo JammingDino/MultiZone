@@ -1,0 +1,198 @@
+// What sets an automation off, as fields: in Settings → Automations and on the step it opens as on a board (Board/flow).
+import { useEffect, useState } from "react";
+import * as api from "@/lib/tauri";
+import { rawError } from "@/lib/errors";
+import { ToggleRow } from "@/components/common/Toggle";
+import type { Trigger, TriggerInput, TriggerKind } from "@/lib/types";
+import { Field, SettingSelect } from "./controls";
+import { ProblemNote } from "./ProblemNote";
+
+export const INPUT = "w-full rounded border border-[var(--color-border)] bg-[var(--color-panel)] px-2 py-1.5 text-sm outline-none coarse:min-h-11 focus:border-[var(--color-accent)]";
+export const BTN = "flex items-center gap-1.5 rounded border border-[var(--color-border)] px-3 py-1.5 text-sm hover:border-[var(--color-accent)]";
+export const DAYS = ["Sun", "Mon", "Tue", "Wed", "Thu", "Fri", "Sat"];
+
+/** What a new automation of each kind starts with. */
+export const blankConfig = (kind: TriggerKind): Record<string, any> =>
+  kind === "folder" ? { path: "", globs: ["*"], events: ["created"], debounceMs: 2000 }
+  : kind === "schedule" ? { repeat: "daily", timeOfDay: "09:00", intervalMinutes: 60, weekdays: [1, 2, 3, 4, 5] }
+  : kind === "imap" ? { host: "", port: 993, tls: true, username: "", folder: "INBOX", from: "", subject: "", pollMinutes: 5 }
+  : kind === "gmail" ? { query: "", pollMinutes: 5 }
+  : kind === "github" ? { repo: "", event: "issue", label: "", word: "", pollMinutes: 5 }
+  : kind === "calendar" ? { mode: "soon", minutesBefore: 15, calendarId: "primary", icsUrl: "", pollMinutes: 5 }
+  : { public: false };
+
+/** The address a webhook is reached at: the API's, from Settings → API. */
+export function hookUrl(t: Trigger, s: { apiPort?: number; apiLan?: boolean; apiBindAddress?: string; apiEnabled?: boolean }): string {
+  const host = s.apiLan && s.apiBindAddress ? s.apiBindAddress : "127.0.0.1";
+  return `http://${host}:${s.apiPort ?? 8765}${t.hookPath ?? ""}`;
+}
+
+/** Sign in for real before saving, and say what happened. */
+function CheckSignIn({ check }: { check: Parameters<typeof api.checkConnection>[0] | null }) {
+  const [busy, setBusy] = useState(false);
+  const [result, setResult] = useState<{ ok?: string; bad?: string } | null>(null);
+  const key = JSON.stringify(check);
+  useEffect(() => setResult(null), [key]);
+  return (
+    <div className="mb-2">
+      <button type="button" className={BTN} disabled={!check || busy} onClick={async () => {
+        setBusy(true);
+        setResult(await api.checkConnection(check!).then((ok) => ({ ok }), (e) => ({ bad: rawError(e) })));
+        setBusy(false);
+      }}>{busy ? "Checking…" : "Check sign-in"}</button>
+      {result?.ok && <p role="status" className="mt-1.5 text-xs text-green-500">{result.ok}</p>}
+      {result?.bad && <ProblemNote raw={result.bad} />}
+    </div>
+  );
+}
+
+export function SourceFields({ draft, set, setConfig }: { draft: Pick<TriggerInput, "id" | "kind" | "config" | "password" | "newToken">; set: (patch: Pick<TriggerInput, "password" | "newToken">) => void; setConfig: (patch: Record<string, any>) => void }) {
+  return (
+    <>
+      {draft.kind === "folder" && (
+        <>
+          <Field label="Folder">
+            <input className={INPUT} value={draft.config.path ?? ""} onChange={(e) => setConfig({ path: e.target.value })} placeholder="/Users/me/Scans" />
+          </Field>
+          <Field label="File patterns, comma-separated">
+            <input className={INPUT} value={(draft.config.globs ?? []).join(", ")} onChange={(e) => setConfig({ globs: e.target.value.split(",").map((g) => g.trim()).filter(Boolean) })} placeholder="*.pdf, *.png" />
+          </Field>
+          <Field label="On">
+            <SettingSelect value={(draft.config.events ?? []).join(",")} onChange={(v) => setConfig({ events: v.split(",") })}>
+              <option value="created">A new file</option>
+              <option value="changed">A changed file</option>
+              <option value="created,changed">New or changed</option>
+            </SettingSelect>
+          </Field>
+          <Field label="Wait for quiet (ms)">
+            <input type="number" min={200} className={INPUT} value={draft.config.debounceMs ?? 2000} onChange={(e) => setConfig({ debounceMs: Number(e.target.value) })} />
+          </Field>
+          <ToggleRow label="Include subfolders" checked={!!draft.config.recursive} onChange={(v) => setConfig({ recursive: v })} />
+        </>
+      )}
+      {draft.kind === "webhook" && (
+        <>
+          <p className="mb-2 text-xs text-[var(--color-text-muted)]">After saving, POST to the address shown. Needs the API on (Settings → API).</p>
+          <ToggleRow
+            label="Public link"
+            description="Off: only this computer, your network and Tailscale. On: anyone with the address (it holds a secret token)."
+            checked={!!draft.config.public}
+            onChange={(v) => setConfig({ public: v })}
+          />
+          {draft.id && <ToggleRow label="New address (old one stops)" checked={!!draft.newToken} onChange={(v) => set({ newToken: v })} />}
+        </>
+      )}
+      {draft.kind === "schedule" && (
+        <>
+          <Field label="Repeat">
+            <SettingSelect value={draft.config.repeat} onChange={(v) => setConfig({ repeat: v })}>
+              <option value="interval">Every N minutes</option>
+              <option value="daily">Every day</option>
+              <option value="weekly">On certain days</option>
+            </SettingSelect>
+          </Field>
+          {draft.config.repeat === "interval" ? (
+            <Field label="Every (minutes)">
+              <input type="number" min={1} className={INPUT} value={draft.config.intervalMinutes ?? 60} onChange={(e) => setConfig({ intervalMinutes: Math.max(1, Number(e.target.value) || 1) })} />
+            </Field>
+          ) : (
+            <Field label="Time">
+              <input type="time" className={INPUT} value={draft.config.timeOfDay ?? "09:00"} onChange={(e) => setConfig({ timeOfDay: e.target.value })} />
+            </Field>
+          )}
+          {draft.config.repeat === "weekly" && (
+            <div className="mb-2 flex flex-wrap gap-1">
+              {DAYS.map((d, i) => {
+                const days: number[] = draft.config.weekdays ?? [];
+                const on = days.includes(i);
+                return (
+                  <button key={d} onClick={() => setConfig({ weekdays: on ? days.filter((x) => x !== i) : [...days, i] })}
+                    className={`rounded border px-2 py-1 text-xs ${on ? "border-[var(--color-accent)] text-[var(--color-accent)]" : "border-[var(--color-border)] text-[var(--color-text-muted)]"}`}>{d}</button>
+                );
+              })}
+            </div>
+          )}
+        </>
+      )}
+      {draft.kind === "imap" && (
+        <>
+          <Field label="Mail server (IMAP)">
+            <input className={INPUT} value={draft.config.host ?? ""} onChange={(e) => setConfig({ host: e.target.value })} placeholder="imap.gmail.com, imap.mail.me.com, outlook.office365.com" />
+          </Field>
+          <Field label="Email address">
+            <input className={INPUT} value={draft.config.username ?? ""} onChange={(e) => setConfig({ username: e.target.value })} placeholder="me@example.com" />
+          </Field>
+          <Field label={draft.id ? "App password (leave empty to keep it)" : "App password"}>
+            <input type="password" className={INPUT} value={draft.password ?? ""} onChange={(e) => set({ password: e.target.value })} placeholder="Made in your mail account's security settings" />
+          </Field>
+          <p className="mb-2 text-2xs text-[var(--color-text-muted)]">Stored in the macOS keychain, else MultiZone's database on this device. Use an app password, not your normal one.</p>
+          <CheckSignIn check={draft.config.host && draft.config.username && draft.password ? { kind: "mail", config: draft.config, password: draft.password } : null} />
+          <Field label="Folder">
+            <input className={INPUT} value={draft.config.folder ?? "INBOX"} onChange={(e) => setConfig({ folder: e.target.value })} />
+          </Field>
+          <Field label="Only from (contains)">
+            <input className={INPUT} value={draft.config.from ?? ""} onChange={(e) => setConfig({ from: e.target.value })} placeholder="bank.com" />
+          </Field>
+          <Field label="Subject contains">
+            <input className={INPUT} value={draft.config.subject ?? ""} onChange={(e) => setConfig({ subject: e.target.value })} />
+          </Field>
+        </>
+      )}
+      {draft.kind === "gmail" && (
+        <Field label="Gmail search">
+          <input className={INPUT} value={draft.config.query ?? ""} onChange={(e) => setConfig({ query: e.target.value })} placeholder="from:bank.com is:unread" />
+        </Field>
+      )}
+      {draft.kind === "github" && (
+        <>
+          <Field label="Repository">
+            <input className={INPUT} value={draft.config.repo ?? ""} onChange={(e) => setConfig({ repo: e.target.value })} placeholder="owner/name" />
+          </Field>
+          <Field label={draft.id ? "Token (leave empty to keep it)" : "Token"}>
+            <input type="password" className={INPUT} value={draft.password ?? ""} onChange={(e) => set({ password: e.target.value })} placeholder="A personal access token that can read issues" />
+          </Field>
+          <p className="mb-2 text-2xs text-[var(--color-text-muted)]">Stored in the macOS keychain, else MultiZone's database on this device. The first check only notes what is there.</p>
+          <CheckSignIn check={draft.config.repo && draft.password ? { kind: "github", repo: draft.config.repo, token: draft.password } : null} />
+          <Field label="Fire on">
+            <SettingSelect value={draft.config.event ?? "issue"} onChange={(v) => setConfig({ event: v })}>
+              <option value="issue">A new issue</option>
+              <option value="pr">A new pull request</option>
+              <option value="label">A label added</option>
+              <option value="comment">A comment mentioning a word</option>
+            </SettingSelect>
+          </Field>
+          {draft.config.event === "label" && (
+            <Field label="Label"><input className={INPUT} value={draft.config.label ?? ""} onChange={(e) => setConfig({ label: e.target.value })} placeholder="bug" /></Field>
+          )}
+          {draft.config.event === "comment" && (
+            <Field label="Word"><input className={INPUT} value={draft.config.word ?? ""} onChange={(e) => setConfig({ word: e.target.value })} placeholder="deploy" /></Field>
+          )}
+        </>
+      )}
+      {draft.kind === "calendar" && (
+        <>
+          <Field label="Calendar link or file">
+            <input className={INPUT} value={draft.config.icsUrl ?? ""} onChange={(e) => setConfig({ icsUrl: e.target.value })} placeholder="https://… .ics, or leave empty to use Google" />
+          </Field>
+          <p className="-mt-1 mb-2 text-xs text-[var(--color-text-muted)]">{draft.config.icsUrl ? "Read straight from the link, no sign-in." : "Paste a calendar's private .ics address (Google, Outlook and Apple all give one) to skip signing in."}</p>
+          {!draft.config.icsUrl && <Field label="Fire">
+            <SettingSelect value={draft.config.mode} onChange={(v) => setConfig({ mode: v })}>
+              <option value="soon">Before an event starts</option>
+              <option value="new">When an event is added</option>
+            </SettingSelect>
+          </Field>}
+          {(draft.config.icsUrl || draft.config.mode !== "new") && (
+            <Field label="Minutes before">
+              <input type="number" min={1} className={INPUT} value={draft.config.minutesBefore ?? 15} onChange={(e) => setConfig({ minutesBefore: Number(e.target.value) })} />
+            </Field>
+          )}
+        </>
+      )}
+      {(draft.kind === "imap" || draft.kind === "gmail" || draft.kind === "calendar" || draft.kind === "github") && (
+        <Field label="Check every (minutes)">
+          <input type="number" min={1} className={INPUT} value={draft.config.pollMinutes ?? 5} onChange={(e) => setConfig({ pollMinutes: Number(e.target.value) })} />
+        </Field>
+      )}
+    </>
+  );
+}

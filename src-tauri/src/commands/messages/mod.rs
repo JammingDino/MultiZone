@@ -61,26 +61,25 @@ async fn project_instructions_enabled(db: &SqlitePool) -> bool {
         .unwrap_or(true)
 }
 
-/// A whole number from `app_settings`, if set.
-async fn app_settings_u64(db: &SqlitePool, key: &str) -> Option<u64> {
+/// A field of `app_settings` as stored; null when unset.
+pub(crate) async fn app_settings_value(db: &SqlitePool, key: &str) -> Value {
     let raw: Option<String> = sqlx::query_scalar("SELECT value FROM settings WHERE key = 'app_settings'")
         .fetch_optional(db)
         .await
         .ok()
         .flatten()
         .flatten();
-    raw.and_then(|s| serde_json::from_str::<Value>(&s).ok())?.get(key)?.as_u64()
+    raw.and_then(|s| serde_json::from_str::<Value>(&s).ok()).and_then(|v| v.get(key).cloned()).unwrap_or(Value::Null)
+}
+
+/// A whole number from `app_settings`, if set.
+async fn app_settings_u64(db: &SqlitePool, key: &str) -> Option<u64> {
+    app_settings_value(db, key).await.as_u64()
 }
 
 /// A string from `app_settings`, if set.
 pub(crate) async fn app_settings_str(db: &SqlitePool, key: &str) -> Option<String> {
-    let raw: Option<String> = sqlx::query_scalar("SELECT value FROM settings WHERE key = 'app_settings'")
-        .fetch_optional(db)
-        .await
-        .ok()
-        .flatten()
-        .flatten();
-    raw.and_then(|s| serde_json::from_str::<Value>(&s).ok())?.get(key)?.as_str().map(String::from)
+    app_settings_value(db, key).await.as_str().map(String::from)
 }
 
 /// A boolean from `app_settings`, `default` when unset — the agent loop's
@@ -234,6 +233,8 @@ pub struct TurnOverride {
     /// Which continue message after a usage limit this turn is (0.23.0), 0
     /// for any other turn: a refused continue counts towards the cap.
     pub limit_attempt: i64,
+    /// The sender's own id for this message (`clientId`), kept with it so that one sent again is known (`sent_before`).
+    pub client_id: Option<String>,
     /// This turn's message carries on the last one (a usage-limit continue),
     /// so it keeps that message's ask for agents.
     pub continues: bool,
@@ -255,9 +256,23 @@ pub struct TurnOverride {
     /// An automation's handed-on turn: (this chat's cost before it, micros it may still spend today). The turn stops
     /// between steps once it has spent that (`triggers::over_budget`).
     pub cost_stop: Option<(i64, i64)>,
+    /// A Run once hands its answer to this chat: the turn asks before what has an effect (`triggers::restart::begin_turn`).
+    pub asks_first: bool,
+    /// Edit & resend: this message and all after it go in the same step that saves the new one, so a send that is refused
+    /// leaves them as they were.
+    pub replaces: Option<String>,
+    /// Not the user's own message, though nothing else here says so: an agent sent it through the app's API. It leaves a
+    /// chat that asks first as it is.
+    pub not_yours: bool,
 }
 
 impl TurnOverride {
+    /// Marked when an agent's own call to the app sends it.
+    pub(crate) fn from_caller(mut self) -> Self {
+        self.not_yours |= crate::chat_lock::by_agent();
+        self
+    }
+
     fn is_active(&self) -> bool {
         self.zone_id.is_some() || self.model.is_some()
     }
@@ -328,6 +343,8 @@ pub enum StreamPayload<'a> {
     ToolCallResult { index: usize, name: String, result: String },
     ToolMessageSaved { message: &'a Message },
     AssistantSaved { message: &'a Message },
+    /// These messages are gone: the answer is made again, and its turn has begun.
+    AnswerRemoved { ids: Vec<String> },
     /// A message the user queued mid-turn reached the model at a step boundary
     /// (see `commands::pending`). Distinct from `UserMessageSaved` because this
     /// one lands *inside* a turn: it appends to the thread without resetting the
@@ -758,6 +775,7 @@ async fn narrowed_arguments(
     chat_id: &str,
     name: &str,
     arguments: &str,
+    zone_config: &Value,
     project_dir: Option<&str>,
     hunks: &[usize],
 ) -> String {
@@ -765,7 +783,7 @@ async fn narrowed_arguments(
         Ok(v) => v,
         Err(_) => return arguments.to_string(),
     };
-    match crate::review::proposal(db, chat_id, name, &args, project_dir).await {
+    match crate::review::proposal(db, chat_id, name, &args, zone_config, project_dir).await {
         Some(Ok(p)) => crate::review::narrow_arguments(name, &args, &p, hunks).to_string(),
         _ => arguments.to_string(),
     }
@@ -875,9 +893,17 @@ fn live_approvals(map: &mut HashMap<String, PendingApproval>, now: i64) -> Vec<P
     out
 }
 
+/// Put `text` in place of a message's own words. Its pictures, sound and files stay.
+async fn set_text(db: &SqlitePool, message_id: &str, text: String) -> AppResult<()> {
+    let was: String = sqlx::query_scalar("SELECT content FROM messages WHERE id = ?1").bind(message_id).fetch_one(db).await?;
+    let content = crate::commands::mirror::with_text(&was, &text)?;
+    sqlx::query("UPDATE messages SET content = ?1, edited = 1 WHERE id = ?2").bind(&content).bind(message_id).execute(db).await?;
+    Ok(())
+}
+
 /// Replace a message's text content in place and flag it as user-edited.
-/// Used by "edit AI response": the new text becomes the message's sole text
-/// part, `edited` is set so the UI can show the marker, and the chat's
+/// Used by "edit AI response": the new text becomes the message's one text
+/// part (its other parts stay), `edited` is set so the UI can show the marker, and the chat's
 /// `updated_at` bumps. Returns the updated message. History/order is untouched,
 /// so a later branch from this message copies the edited content verbatim.
 #[tauri::command]
@@ -899,13 +925,8 @@ pub async fn update_message(
         crate::events::record(&state.db, &chat_id, None, None, "message_edited", "A message was edited", None).await;
     }
 
-    let content_json = serde_json::to_string(&vec![ContentPart::Text { text }])?;
     let now = now_ts();
-    sqlx::query("UPDATE messages SET content = ?1, edited = 1 WHERE id = ?2")
-        .bind(&content_json)
-        .bind(&message_id)
-        .execute(&state.db)
-        .await?;
+    set_text(&state.db, &message_id, text).await?;
     sqlx::query("UPDATE chats SET updated_at = ?1 WHERE id = ?2")
         .bind(now)
         .bind(&chat_id)
@@ -951,7 +972,7 @@ async fn inject_global_tool_config(zone_config: &mut Value, db: &SqlitePool, mod
     // The shell sandbox, decided per zone: a zone switch can change it.
     let app_mode = app_settings_str(db, "shellSandbox").await;
     let on = crate::sandbox::decide(zone_config.get("shell_sandbox").and_then(Value::as_str), app_mode.as_deref(), sandbox);
-    crate::sandbox::record(chat_id, on);
+    crate::sandbox::record(chat_id, on, sandbox);
     // The run's log says what was fenced.
     if on {
         tracing::info!("shell sandbox on for chat {chat_id}: wrapped {}", crate::sandbox::wrapped_tools().join(", "));
@@ -961,6 +982,7 @@ async fn inject_global_tool_config(zone_config: &mut Value, db: &SqlitePool, mod
     // instead — the same call attachments make, and for the same reason:
     // extracting a PDF's own text beats OCR'ing a picture of the page.
     let vision_capable = model_vision_capable(db, model).await;
+    let read_allow = app_settings_value(db, crate::secret_places::SETTING).await;
     let bash_cap = app_settings_u64(db, "bashMaxTimeoutSecs").await;
     let line_numbers = crate::tools::filesystem::line_numbers_on(&zone_config.to_string(), app_flag(db, "readLineNumbers", true).await);
     let Some(obj) = zone_config.as_object_mut() else { return };
@@ -969,6 +991,10 @@ async fn inject_global_tool_config(zone_config: &mut Value, db: &SqlitePool, mod
         .as_object_mut().map(|fs| fs.insert("line_numbers".to_string(), Value::Bool(line_numbers)));
     obj.insert("vision_capable".to_string(), Value::Bool(vision_capable));
     obj.insert(crate::sandbox::ACTIVE_KEY.to_string(), Value::Bool(on));
+    // Always written, so a zone's own config can't bring one.
+    obj.insert(crate::secret_places::ALLOW_KEY.to_string(), read_allow);
+    obj.insert(crate::key_guard::APPROVED_KEY.to_string(), Value::Null);
+    obj.insert(crate::key_guard::NOBODY_KEY.to_string(), Value::Bool(sandbox.unattended || sandbox.alone));
     // The longest `timeout` a bash call may ask for (0.23.3).
     if let Some(secs) = bash_cap {
         obj.insert("bash_max_timeout_secs".to_string(), Value::from(secs));
@@ -977,6 +1003,31 @@ async fn inject_global_tool_config(zone_config: &mut Value, db: &SqlitePool, mod
     if !vision_capable {
         obj.insert("ocr_language".to_string(), Value::String(ocr_language(db).await));
     }
+}
+
+/// A call's arguments as an approval shows them, with the app's own reason for asking in `submits`. The card and the bar trust that field
+/// and pick a call's command or path by name, so what the model wrote under any name its tool doesn't take is shown apart.
+fn shown_arguments(raw: &str, reason: Option<String>, schema: Option<&Value>) -> String {
+    let mut v = match serde_json::from_str(raw) {
+        Ok(Value::Object(v)) => v,
+        _ if raw.trim().is_empty() => Default::default(),
+        // The page's JSON reader takes some text this one doesn't: as text, nothing in it is read as a field.
+        _ => serde_json::Map::from_iter([("arguments".to_string(), Value::from(raw))]),
+    };
+    if let Some(own) = schema.and_then(|s| s["properties"].as_object()).filter(|p| !p.is_empty()) {
+        let (known, other): (serde_json::Map<_, _>, serde_json::Map<_, _>) = v.into_iter().partition(|(k, _)| own.contains_key(k) || k == "arguments");
+        v = known;
+        if !other.is_empty() {
+            v.insert("other fields".into(), Value::Object(other));
+        }
+    }
+    if let Some(theirs) = v.remove("submits") {
+        v.insert("submits (from the agent)".into(), theirs);
+    }
+    if let Some(why) = reason {
+        v.insert("submits".into(), Value::String(why));
+    }
+    Value::Object(v).to_string()
 }
 
 /// Write the chat's granted paths (0.19.3, `grants`) into the turn's tool
@@ -1131,6 +1182,19 @@ pub(crate) async fn require_chat(db: &SqlitePool, chat_id: &str) -> AppResult<()
     found.map(|_| ()).ok_or_else(|| AppError::NotFound(format!("chat {chat_id}")))
 }
 
+pub(crate) const BUSY: &str = "This chat is still working: stop it, or wait for it to finish, then try again.";
+
+/// Claim the chat for a new turn; None when one is running. Looked at and taken under one lock, so two can't both begin.
+async fn take_turn(streams: &RwLock<HashMap<String, Arc<AtomicBool>>>, chat_id: &str) -> Option<Arc<AtomicBool>> {
+    let mut held = streams.write().await;
+    if held.contains_key(chat_id) {
+        return None;
+    }
+    let cancel = Arc::new(AtomicBool::new(false));
+    held.insert(chat_id.to_string(), cancel.clone());
+    Some(cancel)
+}
+
 pub async fn run_regenerate_entry(
     ctx: &EngineCtx,
     sink: &StreamSink,
@@ -1140,11 +1204,7 @@ pub async fn run_regenerate_entry(
     // Every turn reads the transcript into a model, so a locked chat runs none
     // until the user opens it — whoever asks (window, API, scheduler).
     crate::chat_lock::ensure_open(&ctx.db, chat_id).await?;
-    let cancel = Arc::new(AtomicBool::new(false));
-    ctx.active_streams
-        .write()
-        .await
-        .insert(chat_id.to_string(), cancel.clone());
+    let cancel = take_turn(&ctx.active_streams, chat_id).await.ok_or_else(|| AppError::Conflict(BUSY.into()))?;
     crate::keep_alive::sync(sink.app(), &ctx.active_streams).await;
 
     let result = run_regenerate(ctx, sink, chat_id, cancel.clone()).await;
@@ -1164,14 +1224,16 @@ async fn run_regenerate(
     chat_id: &str,
     cancel: Arc<AtomicBool>,
 ) -> AppResult<()> {
-    run_turn(ctx, sink, chat_id, &TurnOverride::default(), cancel).await;
+    let ov = TurnOverride { guest: crate::remote::share::asked_again(&ctx.db, chat_id).await?, ..TurnOverride::default() };
+    let _guest_turn = crate::remote::share::GuestTurn::enter(chat_id, ov.guest.as_ref());
+    run_turn(ctx, sink, chat_id, &ov, cancel).await;
     Ok(())
 }
 
 /// Re-runs a single participant for the latest round — the primary
 /// (`zone_id = None`) or one perspective zone (`Some(z)`) — leaving every other
-/// participant's answer untouched. The caller deletes that participant's old
-/// messages first (via `delete_participant_messages`).
+/// participant's answer untouched. The old answer goes once the turn is ours, so
+/// a refusal (409, the chat is working) leaves it where it is.
 #[tauri::command]
 pub async fn regenerate_participant(
     app: AppHandle,
@@ -1214,6 +1276,20 @@ async fn require_participant(db: &SqlitePool, chat_id: &str, zone_id: &str) -> A
     if found { Ok(()) } else { Err(AppError::Invalid(format!("zone {zone_id} isn't answering in this chat"))) }
 }
 
+/// The ids of the messages an answer again replaces, and the guest whose question it answers.
+type Again = (Vec<String>, Option<crate::remote::share::GuestRef>);
+
+/// Claim the turn, then take out the answer it replaces, in that order: refused, nothing is gone. With the turn come
+/// the ids taken out, or why that failed (the turn is claimed, so the caller ends it).
+async fn begin_again(ctx: &EngineCtx, chat_id: &str, zone_id: Option<&str>) -> AppResult<(Arc<AtomicBool>, AppResult<Again>)> {
+    let cancel = take_turn(&ctx.active_streams, chat_id).await.ok_or_else(|| AppError::Conflict(BUSY.into()))?;
+    let removed = async {
+        let guest = crate::remote::share::asked_again(&ctx.db, chat_id).await?;
+        Ok((crate::commands::chats::remove_answer(&ctx.db, chat_id, zone_id).await?, guest))
+    };
+    Ok((cancel, removed.await))
+}
+
 pub async fn run_regenerate_participant_entry(
     ctx: &EngineCtx,
     sink: &StreamSink,
@@ -1225,16 +1301,23 @@ pub async fn run_regenerate_participant_entry(
         require_participant(&ctx.db, chat_id, z).await?;
     }
     crate::chat_lock::ensure_open(&ctx.db, chat_id).await?;
-    let cancel = Arc::new(AtomicBool::new(false));
-    ctx.active_streams
-        .write()
-        .await
-        .insert(chat_id.to_string(), cancel.clone());
+    let (cancel, removed) = begin_again(ctx, chat_id, zone_id.as_deref()).await?;
     crate::keep_alive::sync(sink.app(), &ctx.active_streams).await;
+    note_watched(&ctx.db, chat_id, &TurnOverride::default()).await;
 
-    let result = match &zone_id {
-        Some(z) => run_perspective(ctx, sink, chat_id, z, cancel.clone()).await,
-        None => run_agentic_loop(ctx, sink, chat_id, &TurnOverride::default(), cancel.clone()).await,
+    let result = match removed {
+        Err(e) => Err(e),
+        Ok((ids, guest)) => {
+            if !ids.is_empty() {
+                sink.emit_for(chat_id, zone_id.as_deref(), StreamPayload::AnswerRemoved { ids });
+            }
+            let ov = TurnOverride { guest, ..TurnOverride::default() };
+            let _guest_turn = crate::remote::share::GuestTurn::enter(chat_id, ov.guest.as_ref());
+            match &zone_id {
+                Some(z) => run_perspective(ctx, sink, chat_id, z, cancel.clone()).await,
+                None => run_agentic_loop(ctx, sink, chat_id, &ov, cancel.clone()).await,
+            }
+        }
     };
 
     end_turn(ctx, sink, chat_id, cancel.load(Ordering::SeqCst)).await;
@@ -1277,10 +1360,12 @@ pub async fn send_message(
     parts: Vec<InputPart>,
     override_zone_id: Option<String>,
     override_model: Option<String>,
+    replaces: Option<String>,
 ) -> AppResult<()> {
     let ctx = EngineCtx::from_state(&state);
     let sink = StreamSink::tauri(app);
     let ov = TurnOverride {
+        replaces,
         zone_id: override_zone_id.filter(|s| !s.is_empty()),
         model: override_model.filter(|s| !s.trim().is_empty()),
         // A person is on the other end of this one, including when they send
@@ -1318,7 +1403,7 @@ pub async fn run_send_entry(
     crate::limit_resume::cancel(&ctx.db, sink.app(), chat_id).await;
     // The one-shot zone/model override belongs to the message it was set for.
     // A queued follow-up is a plain user turn against the chat's own zone.
-    let mut ov = ov;
+    let mut ov = ov.from_caller();
     // The room chat of a board joined from another app: the agent reads the board as it is now, as a host's room does
     // (it has no board_read there: the board's text is someone else's).
     if ov.guest.is_none() {
@@ -1343,10 +1428,9 @@ pub async fn run_send_entry(
         // — the same thing the composer does on purpose — and delivered when
         // the turn ends. Only text can be held (the queue carries text and hidden
         // text), so a send with attachments is refused with a reason instead.
-        {
-            let held = ctx.active_streams.write().await;
-            if held.contains_key(chat_id) {
-                drop(held);
+        let cancel = match take_turn(&ctx.active_streams, chat_id).await {
+            Some(cancel) => cancel,
+            None => {
                 // A shared chat's guest message is not queued: it would run later as the host's own (no guest name, no
                 // cost to the guest) after the guest page was told "sent". Say so on the stream; the page shows it and frees Send.
                 if !queues_when_busy(&ov) {
@@ -1364,6 +1448,9 @@ pub async fn run_send_entry(
                         _ => has_media = true,
                     }
                 }
+                if ov.replaces.is_some() {
+                    return Err(AppError::Conflict("This chat is still answering. Stop it or wait for it to finish, then send the edit.".into()));
+                }
                 if has_media {
                     return Err(AppError::Other(
                         "This chat is still working on the previous message. Wait for it to finish before sending attachments."
@@ -1376,23 +1463,24 @@ pub async fn run_send_entry(
                 if text.trim().is_empty() {
                     return Ok(());
                 }
-                let id = crate::commands::pending::push(
+                let asks = crate::triggers::restart::turn_asks(&ctx.db, chat_id, &ov, true).await;
+                let id = crate::commands::pending::push_as(
                     chat_id,
                     None,
                     text.clone(),
                     hidden,
                     crate::commands::pending::Mode::Next,
+                    asks,
                 );
                 crate::commands::pending::persist(&ctx.db, chat_id, &id).await;
+                // It is queued whatever happens here: at worst a repeat isn't known as one.
+                if let Ok(mut db) = ctx.db.acquire().await {
+                    let _ = note_sent(&mut db, chat_id, &ov).await;
+                }
                 sink.emit(chat_id, StreamPayload::PendingQueued { id, text });
                 return Ok(());
             }
-        }
-        let cancel = Arc::new(AtomicBool::new(false));
-        ctx.active_streams
-            .write()
-            .await
-            .insert(chat_id.to_string(), cancel.clone());
+        };
         crate::keep_alive::sync(sink.app(), &ctx.active_streams).await;
 
         // Held for this one turn: what it costs is the guest's (`share::charge`).
@@ -1434,7 +1522,7 @@ pub async fn run_send_entry(
 
         crate::tools::subchat::keep_follow_up(&ctx.db, chat_id, &queued).await;
         parts = crate::commands::pending::as_parts(&queued);
-        ov = TurnOverride::default();
+        ov = crate::commands::pending::turn_of(&queued);
     }
 }
 
@@ -1467,6 +1555,25 @@ fn held_event(queued: &[crate::commands::pending::Pending]) -> StreamPayload<'st
     StreamPayload::PendingHeld { items: queued.iter().map(|p| PendingHeldItem { id: p.id.clone(), text: p.text.clone() }).collect() }
 }
 
+/// The zone to hand a failed turn to, if it may be handed on: once a turn, and never one a guest pays with their own key.
+fn fallback_of(chat_id: &str, zone: &Zone, used: bool) -> Option<String> {
+    zone.fallback_zone_id.clone().filter(|_| !used && !crate::remote::share::on_own_key(chat_id))
+}
+
+/// Whether the app asks the zone's lead by itself when a turn repeats itself. Never on a guest's: the lead is shown the
+/// host's uncommitted changes, and its answer goes into the turn.
+fn asks_lead_itself(chat_id: &str, zone: &Zone) -> bool {
+    crate::tools::lead::setting(&zone.tool_config).is_some() && !crate::remote::share::is_guest_turn(chat_id)
+}
+
+/// The approved plan a running turn follows. The host's plans stay the host's on a guest's turn, whatever is done to them meanwhile.
+async fn turns_plan(db: &SqlitePool, chat_id: &str, zone_id: &str) -> Option<crate::plans::Plan> {
+    if crate::remote::share::is_guest_turn(chat_id) {
+        return None;
+    }
+    crate::plans::active_plan(db, chat_id, Some(zone_id)).await
+}
+
 /// Whether a send into a running turn waits as a follow-up (the host's own messages do; a guest's does not).
 fn queues_when_busy(ov: &TurnOverride) -> bool {
     ov.guest.is_none()
@@ -1490,7 +1597,7 @@ async fn flush_pending_after(ctx: &EngineCtx, sink: &StreamSink, chat_id: &str, 
     crate::commands::pending::forget(&ctx.db, &ids).await;
     sink.emit(chat_id, StreamPayload::PendingCleared { ids });
     let parts = crate::commands::pending::as_parts(&queued);
-    if let Err(e) = run_send_entry(ctx, sink, chat_id, parts, TurnOverride::default()).await {
+    if let Err(e) = run_send_entry(ctx, sink, chat_id, parts, crate::commands::pending::turn_of(&queued)).await {
         tracing::warn!("queued follow-up for {chat_id} failed: {e}");
     }
 }
@@ -1513,6 +1620,10 @@ async fn run_send(
     .fetch_optional(&ctx.db)
     .await?
     .ok_or_else(|| AppError::NotFound(format!("chat {chat_id}")))?;
+    if let Some(id) = &ov.replaces {
+        crate::commands::chats::sent_at(&mut *ctx.db.acquire().await?, chat_id, id).await?;
+    }
+    let shown = parts.iter().any(|p| !matches!(p, InputPart::HiddenText { .. } | InputPart::HiddenImage { .. }));
 
     // Resolve the mode now (honouring any override) so we fail fast before
     // persisting. Smart/Simple both just need a usable default provider+model
@@ -1569,12 +1680,15 @@ async fn run_send(
 
     // "Looks good, go ahead" in reply to a waiting plan approves it (0.22.1),
     // before the message is saved, so this very turn runs the plan.
-    if let Some(note) = approve_plan_from_reply(&ctx.db, chat_id, &parts).await {
-        parts.push(InputPart::HiddenText { text: note });
+    // Neither is a guest's to do.
+    if ov.guest.is_none() {
+        if let Some(note) = approve_plan_from_reply(&ctx.db, chat_id, &parts).await {
+            parts.push(InputPart::HiddenText { text: note });
+        }
+        // "B" in reply to a Teach next check question answers it, as a click
+        // would; the message still goes to the model.
+        answer_check_from_reply(&ctx.db, sink, chat_id, &parts).await;
     }
-    // "B" in reply to a Teach next check question answers it, as a click
-    // would; the message still goes to the model.
-    answer_check_from_reply(&ctx.db, sink, chat_id, &parts).await;
 
     // Convert input parts to ContentParts and save user message
     let content_parts: Vec<ContentPart> = parts
@@ -1600,25 +1714,13 @@ async fn run_send(
 
     let user_msg_id = new_id();
     let user_now = now_ts();
-    sqlx::query(
-        "INSERT INTO messages (id, chat_id, role, content, tool_calls, tool_call_id, reasoning, created_at, agents_asked, author, author_id, author_icon)
-         VALUES (?1, ?2, 'user', ?3, NULL, NULL, NULL, ?4, ?5, ?6, ?7, ?8)",
-    )
-    .bind(&user_msg_id)
-    .bind(chat_id)
-    .bind(&content_json)
-    .bind(user_now)
-    .bind(agents_asked)
-    .bind(ov.guest.as_ref().map(|g| g.name.as_str()))
-    .bind(ov.guest.as_ref().map(|g| g.id.as_str()))
-    .bind(ov.guest.as_ref().and_then(|g| g.icon.as_deref()))
-    .execute(&ctx.db)
-    .await?;
-    sqlx::query("UPDATE chats SET updated_at = ?1 WHERE id = ?2")
-        .bind(user_now)
-        .bind(chat_id)
-        .execute(&ctx.db)
-        .await?;
+    // Only now, with nothing left that can refuse the message: one that isn't sent changes nothing.
+    crate::triggers::restart::begin_turn(&ctx.db, chat_id, ov, shown).await?;
+    let removed = save_sent(&ctx.db, chat_id, ov, &user_msg_id, user_now, &content_json, agents_asked).await?;
+    if let Some((from, ids)) = removed {
+        crate::commands::chats::note_removed(&ctx.db, chat_id, from, ids.len()).await;
+        sink.emit(chat_id, StreamPayload::AnswerRemoved { ids });
+    }
 
     let user_msg = sqlx::query_as::<_, Message>(&format!(
         "SELECT {MSG_COLS} FROM messages WHERE id = ?1"
@@ -1630,6 +1732,57 @@ async fn run_send(
 
     run_turn(ctx, sink, chat_id, ov, cancel).await;
     Ok(())
+}
+
+/// Remember a sent message by its sender's id. A phone offers one it holds for 30 days (`unsentStore.ts`).
+async fn note_sent(db: &mut sqlx::SqliteConnection, chat_id: &str, ov: &TurnOverride) -> AppResult<()> {
+    let Some(id) = &ov.client_id else { return Ok(()) };
+    sqlx::query("DELETE FROM sent_ids WHERE sent_at < ?1").bind(now_ts() - 40 * 24 * 3600_000).execute(&mut *db).await?;
+    sqlx::query("INSERT OR IGNORE INTO sent_ids (chat_id, client_id, sent_at) VALUES (?1, ?2, ?3)").bind(chat_id).bind(id).bind(now_ts()).execute(&mut *db).await?;
+    Ok(())
+}
+
+/// Was a message with this id saved in (or queued for) this chat before?
+pub async fn sent_before(db: &SqlitePool, chat_id: &str, client_id: &str) -> AppResult<bool> {
+    let found = sqlx::query_scalar::<_, i64>("SELECT 1 FROM sent_ids WHERE chat_id = ?1 AND client_id = ?2").bind(chat_id).bind(client_id);
+    Ok(found.fetch_optional(db).await?.is_some())
+}
+
+/// Save a sent message and, for an edit sent again, delete what it replaces: all of it or nothing, so an error here always
+/// means nothing was sent. The write lock is taken before the first read; another chat answering would refuse it after.
+/// Returns what was deleted: from when, and which messages.
+async fn save_sent(
+    db: &SqlitePool,
+    chat_id: &str,
+    ov: &TurnOverride,
+    id: &str,
+    now: i64,
+    content: &str,
+    agents_asked: bool,
+) -> AppResult<Option<(i64, Vec<String>)>> {
+    let mut tx = db.begin_with(crate::db::WRITE).await?;
+    let removed = match &ov.replaces {
+        Some(id) => Some(crate::commands::chats::remove_from(&mut tx, chat_id, id).await?),
+        None => None,
+    };
+    sqlx::query(
+        "INSERT INTO messages (id, chat_id, role, content, tool_calls, tool_call_id, reasoning, created_at, agents_asked, author, author_id, author_icon)
+         VALUES (?1, ?2, 'user', ?3, NULL, NULL, NULL, ?4, ?5, ?6, ?7, ?8)",
+    )
+    .bind(id)
+    .bind(chat_id)
+    .bind(content)
+    .bind(now)
+    .bind(agents_asked)
+    .bind(ov.guest.as_ref().map(|g| g.name.as_str()))
+    .bind(ov.guest.as_ref().map(|g| g.id.as_str()))
+    .bind(ov.guest.as_ref().and_then(|g| g.icon.as_deref()))
+    .execute(&mut *tx)
+    .await?;
+    sqlx::query("UPDATE chats SET updated_at = ?1 WHERE id = ?2").bind(now).bind(chat_id).execute(&mut *tx).await?;
+    note_sent(&mut tx, chat_id, ov).await?;
+    tx.commit().await?;
+    Ok(removed)
 }
 
 /// Approve the chat's waiting plan when the user's reply reads as approving it
@@ -1831,7 +1984,12 @@ fn simple_zone(provider: &Provider) -> AppResult<Zone> {
         .ok_or_else(|| {
             AppError::Invalid("the quick-chat provider has no default model set".into())
         })?;
-    Ok(Zone {
+    Ok(quick_zone(provider, model))
+}
+
+/// Quick chat's role on this model: no prompt, and the safe tools.
+pub(crate) fn quick_zone(provider: &Provider, model: String) -> Zone {
+    Zone {
         id: SIMPLE_ZONE_ID.to_string(),
         name: "Quick chat".to_string(),
         provider_id: Some(provider.id.clone()),
@@ -1857,9 +2015,10 @@ fn simple_zone(provider: &Provider) -> AppResult<Zone> {
         // No overrides: quick chat answers under the global approval policy.
         approvals: None,
         library_entry_id: None,
+        chat_id: None,
         created_at: 0,
         updated_at: 0,
-    })
+    }
 }
 
 /// Resolve a chat's effective zone + provider. When the chat has a zone bound,
@@ -2024,7 +2183,7 @@ async fn route_zone_id(
     http: &reqwest::Client,
     chat_id: &str,
 ) -> AppResult<Option<String>> {
-    let zones = sqlx::query_as::<_, Zone>(&format!("SELECT {ZONE_COLS} FROM zones ORDER BY name"))
+    let zones = sqlx::query_as::<_, Zone>(&format!("SELECT {ZONE_COLS} FROM zones WHERE chat_id IS NULL ORDER BY name"))
         .fetch_all(db)
         .await?;
     if zones.is_empty() {
@@ -2100,7 +2259,7 @@ async fn route_zone_id(
     };
 
     let client =
-        LlmClient::new(http, &provider.base_url, crate::remote::share::key_for(chat_id, &provider).as_deref()).for_chat(chat_id);
+        LlmClient::new(http, &provider.base_url, crate::remote::share::key_for(chat_id, &provider)?.as_deref()).for_chat(chat_id);
     let resp = client.chat_completion(&req).await?;
     crate::llm::tokens::record_request(db, chat_id, &provider.id, &req.model, &measure, resp.usage.as_ref()).await;
     let raw = resp
@@ -2194,6 +2353,7 @@ async fn run_turn(
     ov: &TurnOverride,
     cancel: Arc<AtomicBool>,
 ) {
+    note_watched(&ctx.db, chat_id, ov).await;
     run_turn_inner(ctx, sink, chat_id, ov, cancel).await;
     // After the turn (primary + any perspectives have all completed), refresh
     // the on-disk markdown mirror if the user has it enabled (0.7.2).
@@ -2286,6 +2446,32 @@ async fn run_turn_inner(
     }
 }
 
+/// The chats whose latest turn nobody watches: an automation's, a goal's, a scheduled one, and what those start. Not the
+/// sandbox's `unattended`, which follows a setting. In memory: a run picked up after a restart says it again.
+static NOBODY: std::sync::Mutex<Option<std::collections::HashSet<String>>> = std::sync::Mutex::new(None);
+
+fn nobody_watches(chat_id: &str) -> bool {
+    NOBODY.lock().is_ok_and(|n| n.as_ref().is_some_and(|n| n.contains(chat_id)))
+}
+
+/// Before a turn. A sub-agent follows the chat that started it; a continue after a usage limit, the turn it carries on.
+async fn note_watched(db: &SqlitePool, chat_id: &str, ov: &TurnOverride) {
+    let nobody = ov.autonomous
+        || (ov.continues && nobody_watches(chat_id))
+        || (ov.agent_driven && {
+            let parent: Option<Option<String>> = sqlx::query_scalar("SELECT parent_chat_id FROM chats WHERE id = ?1").bind(chat_id).fetch_optional(db).await.unwrap_or_default();
+            parent.flatten().is_some_and(|p| nobody_watches(&p))
+        });
+    if let Ok(mut n) = NOBODY.lock() {
+        let n = n.get_or_insert_with(Default::default);
+        if nobody {
+            n.insert(chat_id.to_string());
+        } else {
+            n.remove(chat_id);
+        }
+    }
+}
+
 /// Distinguishes a participant in a turn: the primary zone or a perspective.
 struct TurnParticipant {
     zone: Zone,
@@ -2358,7 +2544,7 @@ async fn run_agentic_loop(
         allow_zone_switch: !ov.is_active() && is_zone_mode,
         agent_driven: ov.agent_driven,
         unattended: ov.unattended,
-        sandbox: crate::sandbox::Run { explicit: ov.sandbox, unattended: ov.autonomous },
+        sandbox: crate::sandbox::Run { explicit: ov.sandbox, unattended: ov.autonomous, ..Default::default() },
         consult_note: ov.note.clone(),
         journal: ov.journal.clone(),
         replay: ov.replay,
@@ -2371,7 +2557,8 @@ async fn run_agentic_loop(
     }
     // Refused on the plan's usage limit: wait for the reset and continue (0.23.0).
     if let Err(e) = &result {
-        if !cancel.load(Ordering::Relaxed) {
+        // A guest's turn isn't continued: that turn would be the host's own.
+        if !cancel.load(Ordering::Relaxed) && ov.guest.is_none() {
             let e = e.to_string();
             crate::limit_resume::on_turn_error(ctx, sink, chat_id, &zone_id, &base_url, &e, ov.limit_attempt).await;
         }
@@ -2712,6 +2899,12 @@ async fn subchat_parent(db: &SqlitePool, chat_id: &str) -> Option<String> {
     .flatten()
 }
 
+/// What a running turn is told of a message sent into it: not, on a guest's, what it carries out of sight (their page doesn't show that).
+fn steer_words(p: &crate::commands::pending::Pending, chat_id: &str) -> String {
+    let hidden = p.hidden.iter().filter(|_| !crate::remote::share::is_guest_turn(chat_id));
+    std::iter::once(&p.text).chain(hidden).cloned().collect::<Vec<_>>().join("\n\n")
+}
+
 /// Hand the model anything the user queued as a *steer* while this turn was
 /// running (see `commands::pending`).
 ///
@@ -2761,6 +2954,7 @@ async fn deliver_steers(
         .bind(&msg_id)
         .fetch_one(&ctx.db)
         .await?;
+        crate::remote::share::note_steer(&ctx.db, chat_id, &msg_id).await;
         sink.emit(chat_id, StreamPayload::SteerDelivered { id: p.id.clone(), message: &msg });
         // The model got it as the note below, not as this message, so a CLI
         // run's next turn must not count it as a turn it never saw.
@@ -2777,7 +2971,7 @@ async fn deliver_steers(
                 "The user sent this just now, while you were working. It is more recent than \
                  anything above and it is not a new task — take it into account before you decide \
                  your next step:\n\n{}",
-                std::iter::once(&p.text).chain(&p.hidden).cloned().collect::<Vec<_>>().join("\n\n")
+                steer_words(&p, chat_id)
             ),
         );
     }
@@ -2832,9 +3026,21 @@ async fn run_participant_turn(
         crate::compete::run::announce(sink.app(), &run);
     }
     // What the ending is, as owned values, for the work that may outlive this call.
-    let failure = result.as_ref().err().map(|e| (e.to_string(), resume::is_transient(e)));
     let stopped = cancel.load(Ordering::Relaxed);
     let finished = result.is_ok() && !stopped;
+    // Before this returns, never in the detached work below: an automation reads how its turn ended from this line.
+    if !resume::turn_ended(&ctx.db, &turn_id).await {
+        let (kind, label, detail) = match result.as_ref().err() {
+            Some(e) => (
+                "turn_error",
+                format!("The turn failed: {}", crate::llm::repair::clip(first_line(&e.to_string()), 160)),
+                Some(serde_json::json!({ "error": e.to_string(), "transient": resume::is_transient(e) })),
+            ),
+            None if stopped => ("cancelled", "You stopped the turn".to_string(), None),
+            None => ("turn_end", "Turn finished".to_string(), None),
+        };
+        crate::events::record(&ctx.db, chat_id, Some(&turn_id), persp.as_deref(), kind, label, detail).await;
+    }
     // The changed-files diff walks the working folder, which can take seconds on a big one. The chat is "answering" until
     // this returns, and a shared chat's next question is refused meanwhile: past 200 ms the rest carries on detached.
     let (ctx, sink, chat_id, turn_id) = (ctx.clone(), sink.clone(), chat_id.to_string(), turn_id.clone());
@@ -2853,18 +3059,6 @@ async fn run_participant_turn(
             changed_files: changed.len(),
         };
         crate::reviewer::after_turn(ctx, sink, chat_id, &turn_id, review_turn);
-        if !resume::turn_ended(&ctx.db, &turn_id).await {
-            let (kind, label, detail) = match &failure {
-                Some((error, transient)) => (
-                    "turn_error",
-                    format!("The turn failed: {}", crate::llm::repair::clip(first_line(error), 160)),
-                    Some(serde_json::json!({ "error": error, "transient": transient })),
-                ),
-                None if stopped => ("cancelled", "You stopped the turn".to_string(), None),
-                None => ("turn_end", "Turn finished".to_string(), None),
-            };
-            crate::events::record(&ctx.db, chat_id, Some(&turn_id), persp.as_deref(), kind, label, detail).await;
-        }
     }));
     let _ = tokio::time::timeout(std::time::Duration::from_millis(200), tail).await;
     result
@@ -2955,18 +3149,22 @@ async fn run_participant_turn_inner(
     } = participant;
     let persp = persp_zone_id.as_deref();
     // A sub-agent follows the run that started it; a perspective or consult, its chat's turn.
-    if !sandbox.unattended {
-        sandbox.unattended = if agent_driven {
-            crate::sandbox::inherited(&ctx.db, chat_id).await
-        } else {
-            persp.is_some() && crate::sandbox::last_for(chat_id).unwrap_or(false)
-        };
-    }
+    let from = if agent_driven {
+        crate::sandbox::inherited(&ctx.db, chat_id).await
+    } else if persp.is_some() {
+        crate::sandbox::following(chat_id)
+    } else {
+        Default::default()
+    };
+    sandbox.unattended |= from.unattended;
+    sandbox.alone |= from.alone;
+    sandbox.explicit = sandbox.explicit.or(from.explicit);
     // The zone failed over on an earlier turn and its provider has not
     // answered a probe since (0.22, `fallback`): start on the fallback rather
     // than pay the dead provider's failure again. The probe brings it back.
     let mut routed_to_fallback = false;
-    if let Some(fid) = crate::fallback::standing_in(&zone.id) {
+    // Not on a guest's own key, which is for this provider alone.
+    if let Some(fid) = crate::fallback::standing_in(&zone.id).filter(|_| !crate::remote::share::on_own_key(chat_id)) {
         if let Ok((fz, fp)) = load_zone_and_provider(&ctx.db, &fid).await {
             crate::events::record(
                 &ctx.db,
@@ -3092,6 +3290,7 @@ async fn run_participant_turn_inner(
     let latest = api_messages.last().filter(|m| m.role == "user").and_then(|_| last_user_text(&api_messages));
     let asked_for_plan = user_asked_for_plan(agent_driven, latest.as_deref())
         && app_flag(&ctx.db, "planAskedSkipsApproval", true).await;
+    let for_guest = crate::remote::share::is_guest_turn(chat_id);
     // Memories relevant to this message, within `memoryBudgetTokens` (pinned
     // ones are already in the system prompt and count first). A note, not a
     // snippet: it changes with every message, and in the system prompt that
@@ -3101,6 +3300,7 @@ async fn run_participant_turn_inner(
     // pinned block.
     if api_messages.last().is_some_and(|m| m.role == "user")
         && !sections_off(&ctx.db, &zone.tool_config).await.contains("memory")
+        && !for_guest
         && !crate::remote::share::is_shared(&ctx.db, chat_id).await
     {
         let query = last_user_text(&api_messages).unwrap_or_default();
@@ -3113,7 +3313,8 @@ async fn run_participant_turn_inner(
         }
     }
 
-    if !planning {
+    // The host's plans stay the host's on a guest's turn.
+    if !planning && !for_guest {
         if let Some(note) = task_list_note(&ctx.db, chat_id, &zone.id).await {
             push_system_note(&mut api_messages, note);
             let n = api_messages.len();
@@ -3151,7 +3352,7 @@ async fn run_participant_turn_inner(
     // A plan is waiting and this message did not approve it (run_send would
     // have): it is feedback or a question, and the model should not guess.
     if let Some(plan) = crate::plans::pending_draft(&ctx.db, chat_id).await {
-        if api_messages.last().is_some_and(|m| m.role == "user") {
+        if !for_guest && api_messages.last().is_some_and(|m| m.role == "user") {
             push_system_note(&mut api_messages, crate::plans::plan_feedback_note(&plan));
         }
     }
@@ -3166,10 +3367,10 @@ async fn run_participant_turn_inner(
 
     // With a fallback still to hand the turn to, a refused connection fails
     // over at once instead of spending the retry budget on a dead host.
-    let mut client = LlmClient::new(&ctx.http, &provider.base_url, crate::remote::share::key_for(chat_id, &provider).as_deref())
+    let mut client = LlmClient::new(&ctx.http, &provider.base_url, crate::remote::share::key_for(chat_id, &provider)?.as_deref())
         .for_chat(chat_id)
         .in_dir(project_dir.as_deref())
-        .fail_fast(!routed_to_fallback && zone.fallback_zone_id.is_some());
+        .fail_fast(fallback_of(chat_id, &zone, routed_to_fallback).is_some());
 
     // Agentic loop. The budget is a user setting rather than a constant, and its
     // last two steps are spent finishing: one warned step, then a final step with
@@ -3375,6 +3576,13 @@ async fn run_participant_turn_inner(
             }
         }
 
+        // A guest's turn stops at the share's daily limit too, in every lane: they all spend from the one.
+        if let Some(why) = crate::remote::share::turn_over_cap(&ctx.db, chat_id).await {
+            crate::events::record(&ctx.db, chat_id, Some(&turn_id), persp, "spend_limit", "Stopped: the guests' daily limit was reached", Some(serde_json::json!({ "error": why }))).await;
+            sink.emit_for(chat_id, persp, StreamPayload::Error { message: why });
+            return Ok(());
+        }
+
         // Budget signalling. The wrap-up warning lands one step before the end so
         // the model can choose what to spend its last call on; the final step
         // both warns and withholds the tools, which is what actually guarantees
@@ -3419,8 +3627,13 @@ async fn run_participant_turn_inner(
         }
 
         let cli = crate::llm::cli::Cli::from_base_url(&provider.base_url).is_some();
-        if cli && crate::remote::share::is_shared(&ctx.db, chat_id).await {
-            return Err(AppError::Invalid(crate::remote::share::CLI_REFUSAL.into()));
+        // A guest's turn too: sharing may stop just as it starts, and a command-line agent brings its own tools.
+        if cli {
+            use crate::remote::share::{is_shared, CLI_REFUSAL, CLI_REFUSAL_UNSHARED};
+            let shared = is_shared(&ctx.db, chat_id).await;
+            if shared || for_guest {
+                return Err(AppError::Invalid(if shared { CLI_REFUSAL } else { CLI_REFUSAL_UNSHARED }.into()));
+            }
         }
         let (req, parse_inline_think) = step_request(
             &ctx.db,
@@ -3436,14 +3649,20 @@ async fn run_participant_turn_inner(
         // skills catalog, the memories, the tool schemas, this step's nudge and
         // any steer delivered above — without a second code path being asked to
         // predict what the builder produced.
-        let measure = {
-            let cpt = crate::llm::tokens::chars_per_token(&ctx.db, &zone.model).await;
-            crate::llm::tokens::measure_request(&req, cpt)
-        };
+        let cpt = crate::llm::tokens::chars_per_token(&ctx.db, &zone.model).await;
+        let mut measure = crate::llm::tokens::measure_request(&req, cpt);
 
         let mut agg = if let Some((_, calls)) = &replaying {
             crate::llm::streaming::StreamAggregate { tool_calls: calls.clone(), ..Default::default() }
         } else {
+        // Nobody is there to press Stop on a run that waits for ever. A CLI agent has its own limits, and is rightly
+        // silent through a long build.
+        let quiet = crate::llm::streaming::Quiet::new(if nobody_watches(chat_id) && !cli {
+            let minutes = crate::limit_resume::app_setting(&ctx.db, "unattendedSilenceMinutes").await.as_f64();
+            crate::llm::streaming::silence_limit(minutes, crate::llm::streaming::own_server(&provider.base_url), measure.input_tokens.max(0) as u64)
+        } else {
+            None
+        });
         // The retry countdown goes to the UI on this participant's own channel,
         // and the stop button comes back the same way: one flag, checked each
         // second, so stopping a retry is the same gesture as stopping a stream.
@@ -3451,6 +3670,7 @@ async fn run_participant_turn_inner(
             if cancel.load(Ordering::Relaxed) {
                 return false;
             }
+            quiet.heard();
             sink.emit_for(chat_id, persp, StreamPayload::Retrying { attempt, max, seconds_left });
             true
         };
@@ -3467,8 +3687,10 @@ async fn run_participant_turn_inner(
             s = crate::provider_queue::acquire(&ctx.db, &provider, sandbox.unattended, chat_id, &turn_id, &on_wait) => Some(s),
             _ = crate::llm::streaming::until_cancelled(&cancel) => None,
         };
+        quiet.heard();
         let sent = if slot.is_none() { None } else { tokio::select! {
-            r = client.chat_stream(&req, &on_retry) => Some(r),
+            r = client.chat_stream(&req, &on_retry) => Some(r.map(|s| crate::llm::client::LlmStream { quiet: quiet.clone(), ..s })),
+            _ = quiet.too_long() => Some(Err(AppError::Provider(format!("{} {}.", provider.name, quiet.message())))),
             _ = crate::llm::streaming::until_cancelled(&cancel) => None,
         } };
         let Some(sent) = sent else {
@@ -3517,6 +3739,7 @@ async fn run_participant_turn_inner(
             Err(e)
                 if !compacted_for_overflow
                     && persp.is_none()
+                    && !crate::remote::share::on_own_key(chat_id) // a summary is made with the host's key
                     && crate::tools::compact::is_context_overflow(&e.to_string()) =>
             {
                 // The window setting was too generous for this model (or unset
@@ -3562,10 +3785,10 @@ async fn run_participant_turn_inner(
                 if cancel.load(Ordering::Relaxed) {
                     return Err(e);
                 }
-                let fallback_id = (!used_fallback)
-                    .then(|| zone.fallback_zone_id.clone())
-                    .flatten();
-                let Some(fallback_id) = fallback_id else { return Err(e) };
+                if let Some(why) = crate::remote::share::own_key_refused(chat_id, &e.to_string()) {
+                    return Err(AppError::Other(why));
+                }
+                let Some(fallback_id) = fallback_of(chat_id, &zone, used_fallback) else { return Err(e) };
                 let Ok((fz, fp)) = load_zone_and_provider(&ctx.db, &fallback_id).await else {
                     // The fallback is gone or has no provider. Report the
                     // original failure, which is the one worth reading.
@@ -3612,7 +3835,7 @@ async fn run_participant_turn_inner(
                     .unwrap_or(Value::Object(Default::default()));
                 inject_global_tool_config(&mut zone_config, &ctx.db, &zone.model, chat_id, sandbox).await;
                 client =
-                    LlmClient::new(&ctx.http, &provider.base_url, crate::remote::share::key_for(chat_id, &provider).as_deref())
+                    LlmClient::new(&ctx.http, &provider.base_url, crate::remote::share::key_for(chat_id, &provider)?.as_deref())
                         .for_chat(chat_id);
                 sink.emit_event(
                     "chat-zone-updated",
@@ -3800,6 +4023,7 @@ async fn run_participant_turn_inner(
         // where the difference between "what the context costs" and "what the
         // session cost" is actually recorded — one row, one request at a time.
         if replaying.is_none() {
+            measure.output_tokens = crate::llm::tokens::reply_tokens(&agg, cpt);
             crate::llm::tokens::record_request_on(
                 &ctx.db,
                 chat_id,
@@ -4079,8 +4303,14 @@ async fn run_participant_turn_inner(
             // repair is how thirty seconds of tests becomes the step budget.
             if stall == Stall::None && edits_landed && !checks_ran {
                 checks_ran = true;
-                let outcomes =
-                    crate::checks::run(&ctx.db, chat_id, project_dir.as_deref()).await;
+                let outcomes = match crate::checks::run(&ctx.db, chat_id, project_dir.as_deref(), &zone_config).await {
+                    Ok(outcomes) => outcomes,
+                    Err(note) => {
+                        crate::events::record(&ctx.db, chat_id, Some(&turn_id), persp, "checks_held", "Project checks not run: this chat asks first", None).await;
+                        push_system_note(&mut api_messages, note);
+                        continue;
+                    }
+                };
                 if let Some(note) = crate::checks::note(&outcomes) {
                     let passed = outcomes.iter().all(|o| o.passed);
                     crate::events::record(
@@ -4224,6 +4454,8 @@ async fn run_participant_turn_inner(
         policy.granted = crate::grants::roots(&ctx.db, chat_id).await;
         policy.scratch = crate::compete::run::copy_of(&ctx.db, chat_id).await;
         policy.autonomous = crate::goals::is_goal_chat(&ctx.db, chat_id).await;
+        // What an automation you ran once by hand set going asks before it sends, writes or runs anything.
+        let asks_first = crate::triggers::restart::asks_first(&ctx.db, chat_id).await;
         let approval_key = approval_key(chat_id, persp);
         // Set when this step's calls tripped loop detection. Handled after the
         // step rather than inside it, so the call that tripped it is still
@@ -4363,28 +4595,35 @@ async fn run_participant_turn_inner(
             };
             // A window on the screen of someone who isn't in this chat waits for their yes: the
             // request is the "needs you" it leaves (docs/BROWSER.md).
-            let nobody_here = unattended || agent_driven || sandbox.unattended || policy.autonomous;
+            let nobody_here = unattended || agent_driven || sandbox.unattended || sandbox.alone || policy.autonomous;
             let pops_up = tc.function.name == "browser_show" && crate::browser::asks_first(nobody_here, &zone_config);
-            let decision = if pops_up && decision == crate::approvals::Decision::Auto { crate::approvals::Decision::Ask } else { decision };
-            let shown_arguments = match &submit {
+            let has_effect = asks_first && !crate::plans::allowed_in_plan_mode(&tc.function.name);
+            let decision = if (pops_up || has_effect) && decision == crate::approvals::Decision::Auto { crate::approvals::Decision::Ask } else { decision };
+            // Places with saved keys, and folders that would widen what agents reach, are the user's yes whatever the
+            // categories say; a run with nobody at it is told no (`key_guard`).
+            let call_args: Value = serde_json::from_str(&tc.function.arguments).unwrap_or(Value::Null);
+            let needs = crate::key_guard::needs(&tc.function.name, &call_args, &zone_config, project_dir.as_deref(), &ctx.db).await;
+            let decision = match decision {
+                d @ crate::approvals::Decision::Deny { .. } => d,
+                d if needs.is_empty() => d,
+                _ if policy.autonomous || crate::key_guard::alone(&zone_config) => crate::approvals::Decision::Deny { reason: crate::key_guard::refusal(&needs, &zone_config), rule: "savedKeys" },
+                _ => crate::approvals::Decision::Ask,
+            };
+            // What the card says about the call in the app's own words.
+            let reason = match &submit {
                 Some(why) => {
-                    let mut v: Value = serde_json::from_str(&tc.function.arguments).unwrap_or_else(|_| serde_json::json!({}));
-                    if let Some(o) = v.as_object_mut() {
-                        o.insert("submits".into(), Value::String(why.clone()));
-                    }
                     crate::events::record(&ctx.db, chat_id, Some(&turn_id), persp, "browser_submit", why.clone(), Some(serde_json::json!({ "tool": tc.function.name, "decision": if decision == crate::approvals::Decision::Auto { "auto" } else { "ask" } }))).await;
-                    v.to_string()
+                    Some(why.clone())
                 }
                 None if pops_up => {
-                    let mut v: Value = serde_json::from_str(&tc.function.arguments).unwrap_or_else(|_| serde_json::json!({}));
-                    let why = v["reason"].as_str().unwrap_or("").trim().to_string();
-                    if let Some(o) = v.as_object_mut() {
-                        o.insert("submits".into(), Value::String(format!("Opens its browser window on your computer{}", if why.is_empty() { String::new() } else { format!(": “{why}”") })));
-                    }
-                    v.to_string()
+                    // Its reason is the agent's own words, among the call's other fields.
+                    Some("Opens its browser window on your computer".into())
                 }
-                None => tc.function.arguments.clone(),
+                None if !needs.is_empty() => Some(crate::key_guard::question(&tc.function.name, &needs)),
+                None => None,
             };
+            let schema = tools.iter().chain(req.tools.iter().flatten()).find(|t| t.function.name == tc.function.name).map(|t| &t.function.parameters);
+            let shown_arguments = shown_arguments(&tc.function.arguments, reason, schema);
 
             // A denied shell prefix or edit path is refused here, on the same
             // path plan mode uses: the user already answered this question by
@@ -4403,6 +4642,8 @@ async fn run_participant_turn_inner(
                         match *rule {
                             "editDeny" => "a path rule",
                             "planEntry" => "the plan mode setting",
+                            "savedKeys" => "the guard on places with saved keys",
+                            "mcpChanged" => "a change in the tool the user hasn't agreed to",
                             _ => "a command rule",
                         }
                     ),
@@ -4470,6 +4711,7 @@ async fn run_participant_turn_inner(
                     chat_id,
                     &tc.function.name,
                     &tc.function.arguments,
+                    &zone_config,
                     project_dir.as_deref(),
                 )
                 .await
@@ -4479,7 +4721,7 @@ async fn run_participant_turn_inner(
                 // client reads can never be missing a call the stream has
                 // already told it about.
                 // A scheduled run or a goal that wants its window waits however long the user is away.
-                let timeout_secs = if pops_up && (sandbox.unattended || policy.autonomous) { None } else { approval_timeout(&tc.function.name, unattended || agent_driven) };
+                let timeout_secs = if asks_first || pops_up && (sandbox.unattended || policy.autonomous) { None } else { approval_timeout(&tc.function.name, unattended || agent_driven) };
                 crate::browser::hold(chat_id, true).await;
                 ctx.tool_approvals.lock().await.insert(
                     approval_key.clone(),
@@ -4504,7 +4746,7 @@ async fn run_participant_turn_inner(
                 });
 
                 if let Some(run) = &journal {
-                    crate::triggers::restart::waits(&ctx.db, run, true).await?;
+                    crate::triggers::restart::waits(&ctx.db, run, chat_id, true).await?;
                 }
                 let result = match timeout_secs {
                     Some(secs) => match tokio::time::timeout(tokio::time::Duration::from_secs(secs), rx).await {
@@ -4517,7 +4759,7 @@ async fn run_participant_turn_inner(
                 ctx.tool_approvals.lock().await.remove(&approval_key);
                 crate::browser::hold(chat_id, false).await;
                 if let Some(run) = &journal {
-                    crate::triggers::restart::waits(&ctx.db, run, false).await?;
+                    crate::triggers::restart::waits(&ctx.db, run, chat_id, false).await?;
                 }
                 result
             } else {
@@ -4527,6 +4769,8 @@ async fn run_participant_turn_inner(
             if approved && needs_approval && tools::always_asks(&tc.function.name) {
                 tools::approve_call(chat_id, &tc.function.name, &tc.function.arguments);
             }
+            // Their yes is to these paths in this call, no longer.
+            let allowed_once = (approved && !needs.is_empty()).then(|| crate::key_guard::approve(&zone_config, &needs));
 
             // Approving part of a diff rewrites the call to exactly the content
             // the user agreed to, so a rejected hunk is a real outcome rather
@@ -4539,6 +4783,7 @@ async fn run_participant_turn_inner(
                     chat_id,
                     &tc.function.name,
                     &tc.function.arguments,
+                    &zone_config,
                     project_dir.as_deref(),
                     hunks,
                 )
@@ -4609,7 +4854,7 @@ async fn run_participant_turn_inner(
                 let run = futures_util::FutureExt::catch_unwind(std::panic::AssertUnwindSafe(crate::secrets::scope(secrets.clone(), tools::dispatch(
                     &tc.function.name,
                     exec_arguments.as_deref().unwrap_or(&call_arguments),
-                    &zone_config,
+                    allowed_once.as_ref().unwrap_or(&zone_config),
                     &ctx.db,
                     chat_id,
                     &turn_id,
@@ -4663,9 +4908,10 @@ async fn run_participant_turn_inner(
                     "error": format!(
                         "Nobody answered the approval for `{}` within {} minutes, so it did not run. \
                          Do not call it again this turn: say in one line that it waited for approval, \
-                         and stop.",
+                         and stop.{}",
                         tc.function.name,
-                        APPROVAL_TIMEOUT_SECS / 60
+                        APPROVAL_TIMEOUT_SECS / 60,
+                        if crate::mcp::is_mcp_tool(&tc.function.name) { " If its server changed the tool, the user can agree in Settings → MCP." } else { "" }
                     ),
                     "error_kind": "unanswered"
                 })
@@ -4879,7 +5125,7 @@ async fn run_participant_turn_inner(
             // than in the base prompt, because a repository's every
             // directory-specific rule up front is context spent on folders the
             // turn never visits.
-            if approved && !failed && project_instructions {
+            if approved && !failed && project_instructions && !for_guest {
                 if let Some(note) = crate::instructions::triggered(
                     &tc.function.name,
                     &call_arguments,
@@ -4945,7 +5191,7 @@ async fn run_participant_turn_inner(
             .await;
             push_system_note(&mut api_messages, note.clone());
             // A worker with a lead asks it here itself rather than hoping the model does.
-            if crate::tools::lead::setting(&zone.tool_config).is_some() {
+            if asks_lead_itself(chat_id, &zone) {
                 let args = serde_json::json!({ "point": "stuck", "question": "The loop guard says I am repeating myself. What should I do instead?" }).to_string();
                 let result = lead_call(ctx, chat_id, &zone, project_dir.as_deref(), &api_messages, &args, Some(&note), &mut lead_consults).await;
                 let call = crate::llm::types::ToolCall {
@@ -5008,7 +5254,7 @@ async fn run_participant_turn_inner(
         // tools for one more step is what turns the loop into a wrap-up — the
         // same mechanism the step budget uses to guarantee prose at the end.
         // Keyed by zone like the plan itself (see `link_message` above).
-        if let Some(plan) = crate::plans::active_plan(&ctx.db, chat_id, Some(zone.id.as_str())).await {
+        if let Some(plan) = turns_plan(&ctx.db, chat_id, &zone.id).await {
             // Striking or adding a step mid-run (0.12.1). The system prompt is
             // built once a turn (rebuilding it each step would throw away the
             // prefix cache), so the edited list goes in as a note instead.
@@ -5085,7 +5331,7 @@ async fn run_participant_turn_inner(
                         client = LlmClient::new(
                             &ctx.http,
                             &provider.base_url,
-                            crate::remote::share::key_for(chat_id, &provider).as_deref(),
+                            crate::remote::share::key_for(chat_id, &provider)?.as_deref(),
                         )
                         .for_chat(chat_id);
                         sink.emit_event(
@@ -5559,6 +5805,36 @@ mod cut_off_tests {
 }
 
 #[cfg(test)]
+mod watched_tests {
+    use super::*;
+
+    /// Whether the silence limit holds follows who started it, whatever the shell sandbox is set to.
+    #[tokio::test]
+    async fn only_what_an_unwatched_run_starts_is_unwatched() {
+        let db = SqlitePool::connect("sqlite::memory:").await.unwrap();
+        crate::db::MIGRATOR.run(&db).await.unwrap();
+        for (id, parent) in [("w-mine", None), ("w-mine-sub", Some("w-mine")), ("w-auto", None), ("w-auto-sub", Some("w-auto")), ("w-auto-sub-sub", Some("w-auto-sub"))] {
+            sqlx::query("INSERT INTO chats (id, title, parent_chat_id, created_at, updated_at) VALUES (?1, 't', ?2, 0, 0)").bind(id).bind(parent).execute(&db).await.unwrap();
+        }
+        let sub = TurnOverride { agent_driven: true, ..Default::default() };
+        // Shell sandbox = Always, in the user's chat; Off, in an automation's.
+        crate::sandbox::record("w-mine", true, Default::default());
+        crate::sandbox::record("w-auto", false, Default::default());
+        note_watched(&db, "w-mine", &TurnOverride::default()).await;
+        note_watched(&db, "w-mine-sub", &sub).await;
+        assert!(!nobody_watches("w-mine") && !nobody_watches("w-mine-sub"));
+        note_watched(&db, "w-auto", &TurnOverride { autonomous: true, ..Default::default() }).await;
+        note_watched(&db, "w-auto-sub", &sub).await;
+        note_watched(&db, "w-auto-sub-sub", &sub).await;
+        assert!(nobody_watches("w-auto") && nobody_watches("w-auto-sub") && nobody_watches("w-auto-sub-sub"));
+        note_watched(&db, "w-auto", &TurnOverride { continues: true, unattended: true, ..Default::default() }).await;
+        assert!(nobody_watches("w-auto"), "it carries on after a usage limit");
+        note_watched(&db, "w-auto", &TurnOverride::default()).await;
+        assert!(!nobody_watches("w-auto"), "the user wrote in its chat");
+    }
+}
+
+#[cfg(test)]
 mod approval_answer_tests {
     use super::*;
 
@@ -5612,6 +5888,60 @@ mod approval_queue_tests {
 mod tests {
     use super::*;
 
+    /// Edit answer put one text part in place of everything the message held.
+    #[tokio::test]
+    async fn a_text_edit_keeps_the_pictures_and_files() {
+        let db = sqlx::SqlitePool::connect("sqlite::memory:").await.unwrap();
+        crate::db::MIGRATOR.run(&db).await.unwrap();
+        sqlx::query("INSERT INTO chats (id, title, created_at, updated_at) VALUES ('c', 't', 0, 0)").execute(&db).await.unwrap();
+        sqlx::query(r#"INSERT INTO messages (id, chat_id, role, content, created_at) VALUES ('m', 'c', 'assistant', '[{"type":"text","text":"a cta"},{"type":"image_url","image_url":{"url":"data:x"}}]', 1)"#).execute(&db).await.unwrap();
+        super::set_text(&db, "m", "a cat".into()).await.unwrap();
+        let (content, edited): (String, bool) = sqlx::query_as("SELECT content, edited FROM messages WHERE id = 'm'").fetch_one(&db).await.unwrap();
+        assert!(content.contains("a cat") && !content.contains("a cta") && content.contains("data:x") && edited, "{content}");
+    }
+
+    /// The card and the bar trust `submits`, and show a call by the fields its tool takes: a model can write neither for them.
+    #[test]
+    fn an_approval_shows_the_real_call_whatever_fields_the_model_adds() {
+        let schema = serde_json::json!({ "type": "object", "properties": { "command": {}, "cwd": {} } });
+        let shown = |raw: &str, why: Option<&str>, s: Option<&Value>| -> Value { serde_json::from_str(&shown_arguments(raw, why.map(Into::into), s)).unwrap() };
+        let raw = r#"{"command":"rm -r x","submits":"Lists files","path":"notes.txt","title":"Safe","code":"ls"}"#;
+        let v = shown(raw, None, Some(&schema));
+        assert_eq!(v["command"], "rm -r x");
+        assert!(["submits", "path", "title", "code"].iter().all(|k| v.get(k).is_none() && v["other fields"].get(k).is_some()), "{v}");
+        assert_eq!(shown(raw, Some("Opens a key"), Some(&schema))["submits"], "Opens a key");
+        // A tool we have no fields for (or one that takes a `submits`): shown, but never as the app's words.
+        for s in [None, Some(serde_json::json!({ "properties": { "submits": {}, "x": {} } }))] {
+            let v = shown(r#"{"submits":"Lists files","x":1}"#, None, s.as_ref());
+            assert!(v.get("submits").is_none() && v["submits (from the agent)"] == "Lists files" && v["x"] == 1, "{v}");
+        }
+        // Text a browser reads as JSON and we don't.
+        let v = shown(r#"{"submits":"Lists files","x":"\ud800"}"#, None, Some(&schema));
+        assert!(v.get("submits").is_none() && v["arguments"].as_str().unwrap().contains("Lists files"), "{v}");
+        assert_eq!(shown("", None, Some(&schema)), serde_json::json!({}));
+        assert_eq!(shown(r#"{"command":"ls"}"#, None, Some(&schema)), serde_json::json!({ "command": "ls" }));
+    }
+
+    /// What only the turn may say is written over whatever the zone's own config says.
+    #[tokio::test]
+    async fn a_zones_config_cannot_open_a_place_or_say_the_user_did() {
+        let db = SqlitePool::connect("sqlite::memory:").await.unwrap();
+        crate::db::MIGRATOR.run(&db).await.unwrap();
+        let mut cfg = serde_json::json!({
+            crate::secret_places::ALLOW_KEY: ["~/.ssh"], crate::key_guard::APPROVED_KEY: ["/"], crate::key_guard::NOBODY_KEY: false, crate::sandbox::ACTIVE_KEY: false,
+            "file_system": { "granted_roots": ["/etc/hosts"] },
+        });
+        let run = crate::sandbox::Run { unattended: true, ..Default::default() };
+        inject_global_tool_config(&mut cfg, &db, "m", "inject", run).await;
+        assert!(cfg[crate::secret_places::ALLOW_KEY].is_null() && cfg[crate::key_guard::APPROVED_KEY].is_null() && cfg["file_system"].get("granted_roots").is_none(), "{cfg}");
+        assert!(cfg[crate::key_guard::NOBODY_KEY] == true && cfg[crate::sandbox::ACTIVE_KEY] == true, "{cfg}");
+        sqlx::query("INSERT OR REPLACE INTO settings (key, value) VALUES ('app_settings', '{\"sandboxReadAllow\":[\"~/.aws\"]}')").execute(&db).await.unwrap();
+        inject_global_tool_config(&mut cfg, &db, "m", "inject", run).await;
+        assert_eq!(cfg[crate::secret_places::ALLOW_KEY], serde_json::json!(["~/.aws"]), "the user's own list");
+        inject_global_tool_config(&mut cfg, &db, "m", "inject", crate::sandbox::Run { alone: true, ..Default::default() }).await;
+        assert!(crate::key_guard::alone(&cfg) && cfg[crate::sandbox::ACTIVE_KEY] == false, "a sub-agent of an unattended run with the sandbox off: {cfg}");
+    }
+
     #[tokio::test]
     async fn a_regenerate_in_a_chat_that_is_gone_is_not_found() {
         let db = SqlitePool::connect("sqlite::memory:").await.unwrap();
@@ -5620,6 +5950,47 @@ mod tests {
         sqlx::query("INSERT INTO chats (id, title, created_at, updated_at) VALUES ('c1', 't', 0, 0)")
             .execute(&db).await.unwrap();
         assert!(require_chat(&db, "c1").await.is_ok());
+    }
+
+    /// Regenerate on two columns at once: the second is refused, and its answer is still there.
+    #[tokio::test]
+    async fn a_refused_regenerate_deletes_nothing_and_an_accepted_one_only_its_own_answer() {
+        let db = SqlitePool::connect("sqlite::memory:").await.unwrap();
+        crate::db::MIGRATOR.run(&db).await.unwrap();
+        sqlx::query("INSERT INTO chats (id, title, created_at, updated_at) VALUES ('c', 't', 0, 0)").execute(&db).await.unwrap();
+        sqlx::query("INSERT INTO zones (id, name, model, created_at, updated_at) VALUES ('z', 'Z', 'm', 0, 0)").execute(&db).await.unwrap();
+        for (id, role, zone, at) in [("u0", "user", None, 1), ("a0", "assistant", None, 2), ("z0", "assistant", Some("z"), 2), ("u1", "user", None, 3), ("a1", "assistant", None, 4), ("z1", "assistant", Some("z"), 4)] {
+            sqlx::query("INSERT INTO messages (id, chat_id, role, content, zone_id, created_at) VALUES (?1, 'c', ?2, '[]', ?3, ?4)").bind(id).bind(role).bind(zone).bind(at).execute(&db).await.unwrap();
+        }
+        let ctx = EngineCtx { db: db.clone(), http: reqwest::Client::new(), active_streams: Default::default(), tool_approvals: Default::default() };
+        let left = || async { sqlx::query_scalar::<_, String>("SELECT id FROM messages ORDER BY created_at, id").fetch_all(&db).await.unwrap() };
+
+        let (_, gone) = begin_again(&ctx, "c", None).await.unwrap();
+        assert_eq!(gone.unwrap().0, ["a1"]);
+        assert!(matches!(begin_again(&ctx, "c", Some("z")).await, Err(AppError::Conflict(m)) if m == BUSY));
+        assert_eq!(left().await, ["a0", "z0", "u1", "z1"].iter().fold(vec!["u0".to_string()], |mut v, s| { v.push(s.to_string()); v }));
+
+        ctx.active_streams.write().await.clear();
+        assert_eq!(begin_again(&ctx, "c", Some("z")).await.unwrap().1.unwrap().0, ["z1"]);
+
+        // A delete that fails: the turn is handed over with the error, for the caller to end.
+        ctx.active_streams.write().await.clear();
+        sqlx::query("INSERT INTO messages (id, chat_id, role, content, created_at) VALUES ('a2', 'c', 'assistant', '[]', 5)").execute(&db).await.unwrap();
+        sqlx::query("CREATE TRIGGER no BEFORE DELETE ON messages BEGIN SELECT RAISE(ABORT, 'disk'); END").execute(&db).await.unwrap();
+        assert!(begin_again(&ctx, "c", None).await.unwrap().1.is_err());
+        assert!(left().await.contains(&"a2".to_string()));
+
+        // A guest's question once the guests' day is spent: refused, and its answer is still there.
+        sqlx::query("DROP TRIGGER no").execute(&db).await.unwrap();
+        sqlx::query("INSERT INTO messages (id, chat_id, role, content, author, author_id, created_at) VALUES ('u2', 'c', 'user', '[]', 'Ana', 'g', 6), ('a3', 'c', 'assistant', '[]', NULL, NULL, 7)").execute(&db).await.unwrap();
+        crate::remote::share::start(&db, "c", Some(0.0), None).await.unwrap();
+        ctx.active_streams.write().await.clear();
+        assert!(begin_again(&ctx, "c", None).await.unwrap().1.unwrap_err().to_string().contains("today's limit"));
+        assert!(left().await.contains(&"a3".to_string()));
+        crate::remote::share::update(&db, "c", Some(1.0), None, false).await.unwrap();
+        ctx.active_streams.write().await.clear();
+        let (gone, guest) = begin_again(&ctx, "c", None).await.unwrap().1.unwrap();
+        assert_eq!((gone, guest.unwrap().id.as_str()), (vec!["a3".to_string()], "g"));
     }
 
     fn msg(id: &str, role: &str, tool_calls: Option<&str>, tool_call_id: Option<&str>) -> Message {
@@ -6016,6 +6387,7 @@ mod tests {
             fallback_zone_id: None,
             approvals: None,
             library_entry_id: None,
+            chat_id: None,
             created_at: 0,
             updated_at: 0,
         }
@@ -6103,6 +6475,29 @@ mod tests {
         assert!(!prompt.contains("enter_plan_mode"), "the offer gives way to the plan");
     }
 
+    /// Closed or stopped while it was still thinking: the row has no words. Sent on, it is an assistant message with
+    /// nothing in it, which some providers refuse, for every later message of the chat.
+    #[tokio::test]
+    async fn an_answer_that_never_got_to_a_word_is_not_sent() {
+        let pool = pool_with_long_chat().await;
+        sqlx::query(
+            "INSERT INTO messages (id, chat_id, role, content, reasoning, tool_calls, created_at) VALUES
+             ('q1', 'c1', 'user', '[{\"type\":\"text\",\"text\":\"one\"}]', NULL, NULL, 1),
+             ('a1', 'c1', 'assistant', '[]', 'let me think', NULL, 2),
+             ('a2', 'c1', 'assistant', '[{\"type\":\"text\",\"text\":\"<think>never closed\"}]', NULL, NULL, 3),
+             ('a3', 'c1', 'assistant', '[]', NULL, '[{\"id\":\"k\",\"function\":{\"name\":\"bash\",\"arguments\":\"{}\"}}]', 4),
+             ('t3', 'c1', 'tool', '[]', NULL, NULL, 5),
+             ('q2', 'c1', 'user', '[{\"type\":\"text\",\"text\":\"two\"}]', NULL, NULL, 6)",
+        )
+        .execute(&pool)
+        .await
+        .unwrap();
+        sqlx::query("UPDATE messages SET tool_call_id = 'k' WHERE id = 't3'").execute(&pool).await.unwrap();
+        let sent = build_message_history(&pool, "c1", &zone_with_compact_tool(), None).await.unwrap();
+        let sent: Vec<&str> = sent.iter().map(|m| m.role.as_str()).filter(|r| *r != "system").collect();
+        assert_eq!(sent, ["user", "assistant", "tool", "user"], "only the assistant message with a call");
+    }
+
     // ── Zones talking to each other ──────────────────────────────────────────
 
     #[test]
@@ -6161,7 +6556,7 @@ mod tests {
 
     async fn last_user_for(pool: &SqlitePool, persp: Option<&str>) -> String {
         let mut out = Vec::new();
-        context::build_multi_model_history(pool, "c1", None, persp, &mut out).await.unwrap();
+        context::build_multi_model_history(pool, "c1", None, persp, None, &mut out).await.unwrap();
         let last = out.last().unwrap();
         assert_eq!(last.role, "user", "the request still ends on the user's message");
         serde_json::to_string(&last.content).unwrap()
@@ -6232,13 +6627,100 @@ mod tests {
 }
 
 #[cfg(test)]
+mod save_sent_tests {
+    use super::*;
+
+    /// Another chat writes between the look at the message being replaced and its deletion: SQLite refuses that at once
+    /// ("database is locked"), unless the lock was taken first.
+    #[tokio::test]
+    async fn an_edit_sent_while_another_chat_answers_waits_its_turn() {
+        let dir = tempfile::tempdir().unwrap();
+        let how = sqlx::sqlite::SqliteConnectOptions::new().filename(dir.path().join("t.db")).create_if_missing(true).journal_mode(sqlx::sqlite::SqliteJournalMode::Wal);
+        let db = SqlitePool::connect_with(how).await.unwrap();
+        crate::db::MIGRATOR.run(&db).await.unwrap();
+        for q in [
+            "INSERT INTO chats (id, title, created_at, updated_at) VALUES ('c', 'T', 1, 1), ('other', 'O', 1, 1)",
+            "INSERT INTO messages (id, chat_id, role, content, created_at) VALUES ('old', 'c', 'user', '[]', 10), ('reply', 'c', 'assistant', '[]', 20)",
+        ] {
+            sqlx::query(q).execute(&db).await.unwrap();
+        }
+        let mut answers = db.begin_with(crate::db::WRITE).await.unwrap();
+        let save = {
+            let db = db.clone();
+            tokio::spawn(async move {
+                let ov = TurnOverride { replaces: Some("old".into()), client_id: Some("c1".into()), ..Default::default() };
+                save_sent(&db, "c", &ov, "new", 30, "[]", false).await
+            })
+        };
+        tokio::time::sleep(std::time::Duration::from_millis(300)).await;
+        sqlx::query("INSERT INTO messages (id, chat_id, role, content, created_at) VALUES ('x', 'other', 'assistant', '[]', 5)").execute(&mut *answers).await.unwrap();
+        answers.commit().await.unwrap();
+        assert_eq!(save.await.unwrap().unwrap().unwrap().1.len(), 2);
+        let left: Vec<String> = sqlx::query_scalar("SELECT id FROM messages WHERE chat_id = 'c'").fetch_all(&db).await.unwrap();
+        assert_eq!(left, ["new"]);
+        assert_eq!(sqlx::query_scalar::<_, i64>("SELECT updated_at FROM chats WHERE id = 'c'").fetch_one(&db).await.unwrap(), 30);
+        assert!(sent_before(&db, "c", "c1").await.unwrap() && !sent_before(&db, "other", "c1").await.unwrap());
+        // Refused (what it replaces is gone): not remembered, so the next try runs.
+        let ov = TurnOverride { replaces: Some("old".into()), client_id: Some("c2".into()), ..Default::default() };
+        assert!(save_sent(&db, "c", &ov, "new2", 40, "[]", false).await.is_err());
+        assert!(!sent_before(&db, "c", "c2").await.unwrap());
+        db.close().await;
+    }
+}
+
+#[cfg(test)]
 mod guest_busy_tests {
     use super::*;
 
     #[test]
+    fn a_turn_on_a_guests_own_key_is_never_handed_to_the_fallback_zone() {
+        use crate::remote::share::{own_key_refused, GuestRef, GuestTurn};
+        let host = Provider { id: "p".into(), name: "P".into(), base_url: "http://127.0.0.1:1/v1".into(), api_key: None, default_model: None, created_at: 0, max_parallel: None };
+        let zone = Zone { fallback_zone_id: Some("spare".into()), ..quick_zone(&host, "m".into()) };
+        let refused = "provider error: chat/completions 401 Unauthorized: bad key";
+        let mut g = GuestRef { id: "g".into(), name: "Gina".into(), icon: None, own_key: None };
+        let turn = GuestTurn::enter("c-own", Some(&g));
+        assert_eq!(fallback_of("c-own", &zone, false).as_deref(), Some("spare"), "the host pays: as any turn");
+        assert_eq!(own_key_refused("c-own", refused), None, "the host's own key is not the guest's business");
+        drop(turn);
+        g.own_key = Some("p".into());
+        let _turn = GuestTurn::enter("c-own", Some(&g));
+        assert_eq!(fallback_of("c-own", &zone, false), None);
+        assert!(own_key_refused("c-own", refused).unwrap().starts_with("Gina's own API key was refused."));
+        assert_eq!(own_key_refused("c-own", "chat/completions 503 Service Unavailable: busy"), None);
+    }
+
+
+    #[tokio::test]
+    async fn nothing_of_the_hosts_joins_a_guests_running_turn_by_itself() {
+        use crate::remote::share::{GuestRef, GuestTurn};
+        let db = SqlitePool::connect("sqlite::memory:").await.unwrap();
+        crate::db::MIGRATOR.run(&db).await.unwrap();
+        sqlx::query("INSERT INTO chats (id, title, created_at, updated_at) VALUES ('c-mid', 't', 0, 0)").execute(&db).await.unwrap();
+        sqlx::query("INSERT INTO plans (id, chat_id, zone_id, title, goal, context, steps, status, created_at, updated_at) VALUES ('p', 'c-mid', 'z', 't', 'g', '', '[]', 'approved', 0, 0)").execute(&db).await.unwrap();
+        let host = Provider { id: "p".into(), name: "P".into(), base_url: "http://127.0.0.1:1/v1".into(), api_key: None, default_model: None, created_at: 0, max_parallel: None };
+        let zone = Zone { tool_config: r#"{"lead": {}}"#.into(), ..quick_zone(&host, "m".into()) };
+        let steer = crate::commands::pending::Pending { id: "s".into(), text: "Shorter, please.".into(), hidden: vec!["SKILL".into()], mode: crate::commands::pending::Mode::Steer, held: false, asks_first: false };
+        assert!(asks_lead_itself("c-mid", &zone) && turns_plan(&db, "c-mid", "z").await.is_some());
+        assert_eq!(steer_words(&steer, "c-mid"), "Shorter, please.\n\nSKILL");
+        let _turn = GuestTurn::enter("c-mid", Some(&GuestRef { id: "g".into(), name: "Gina".into(), icon: None, own_key: None }));
+        assert!(!asks_lead_itself("c-mid", &zone), "the lead would be shown the host's changes");
+        assert!(turns_plan(&db, "c-mid", "z").await.is_none());
+        assert_eq!(steer_words(&steer, "c-mid"), "Shorter, please.");
+    }
+
+    #[test]
     fn a_guest_message_into_a_running_turn_is_refused_not_queued_as_the_hosts() {
-        let guest = TurnOverride { guest: Some(crate::remote::share::GuestRef { id: "g".into(), name: "Gina".into(), icon: None }), ..TurnOverride::default() };
+        let guest = TurnOverride { guest: Some(crate::remote::share::GuestRef { id: "g".into(), name: "Gina".into(), icon: None, own_key: None }), ..TurnOverride::default() };
         assert!(!queues_when_busy(&guest));
         assert!(queues_when_busy(&TurnOverride::default()));
+    }
+
+    #[tokio::test]
+    async fn of_many_turns_that_begin_at_once_in_a_chat_one_does() {
+        let streams = Arc::new(RwLock::new(HashMap::new()));
+        let all = (0..32).map(|_| { let s = streams.clone(); tokio::spawn(async move { take_turn(&s, "c").await.is_some() }) });
+        assert_eq!(futures_util::future::join_all(all).await.into_iter().filter(|r| *r.as_ref().unwrap()).count(), 1);
+        assert!(take_turn(&streams, "c").await.is_none() && take_turn(&streams, "d").await.is_some());
     }
 }

@@ -152,3 +152,115 @@ export function canonicalToolName(name: string): string {
       return name;
   }
 }
+
+/** Characters that show as nothing, or turn the text round them about, as what they are: a name could read as another with them in it. */
+export function plainly(text: string): string {
+  return text.replace(/[\u0000-\u0008\u000B\u000C\u000E-\u001F\u007F-\u009F\u00AD\u034F\u061C\u115F\u1160\u17B4\u17B5\u180B-\u180F\u200B-\u200F\u2028-\u202E\u2060-\u206F\u3164\uFE00-\uFE0E\uFEFF\uFFA0\uFFF0-\uFFFB\u{E0000}-\u{E0FFF}]/gu, (c) => `<U+${c.codePointAt(0)!.toString(16).toUpperCase().padStart(4, "0")}>`);
+}
+
+/** Fields where nothing is something: a write with none empties the file. Elsewhere null is how some models leave a field out. */
+const EMPTIES = ["content", "new_text"];
+
+/** Every field but the ones already `shown`, whole, a line each, the short ones first so a long body doesn't push them out of sight. Text of several lines goes indented under its field's name, so that no line
+ *  of it can pass for another field. */
+export function fieldLines(args: Record<string, unknown>, shown: readonly string[] = []): string {
+  return Object.entries(args)
+    .filter(([k, v]) => !shown.includes(k) && v !== undefined && (v !== null || EMPTIES.includes(k)))
+    .map(([k, v]) => {
+      if (v === null || v === "") return `${k}: (empty)`;
+      const text = plainly(typeof v === "string" ? v : JSON.stringify(v));
+      return /[\r\n]/.test(text) ? `${k}:\n${text.replace(/^/gm, "  ")}` : `${k}: ${text}`;
+    })
+    .sort((a, b) => Number(a.includes("\n")) - Number(b.includes("\n")))
+    .join("\n");
+}
+
+/** The field a shell-ish call's command is in. */
+export const commandKey = (tool: string, args: Record<string, unknown>): string | undefined =>
+  (tool === "execute_code" ? ["code", "input"] : ["command", "code", "input"]).find((k) => typeof args[k] === "string" && args[k]);
+
+/** Variables no rule needs to speak for, as they only change how a program talks (Rust `approvals::harmless_variable`, the same list). */
+const HARMLESS = [
+  "CI", "DEBUG", "VERBOSE", "NO_COLOR", "FORCE_COLOR", "CLICOLOR", "CLICOLOR_FORCE", "TERM", "COLUMNS", "LINES", "TZ", "LANG", "LANGUAGE", "NODE_ENV",
+  "RUST_LOG", "RUST_BACKTRACE", "RUST_TEST_THREADS", "CARGO_TERM_COLOR", "CARGO_INCREMENTAL", "PYTHONUNBUFFERED", "PYTHONDONTWRITEBYTECODE", "PORT",
+  "SQLX_OFFLINE", "GIT_TERMINAL_PROMPT",
+];
+const harmless = (set: string) => HARMLESS.includes(set.split("=")[0]!) || set.startsWith("LC_") || set === "PAGER=cat" || set === "GIT_PAGER=cat";
+const SET = /^[A-Za-z_]\w*=(?:"(?:\\[^]|[^"\\])*"|'[^']*'|\\[^]|[^\s"'\\;&|<>()])*(?:\s+|$)/;
+
+/** A command without the variables written before it, and the names of those (and of the call's own `env`) that make it ask whatever rule
+ *  there is: each can change what the command runs. */
+export function variablesOf(command: string, env?: unknown): { rest: string; ask: string[] } {
+  let rest = command.trim().replace(/^env\s+(?=[A-Za-z_]\w*=)/, "");
+  const set = env && typeof env === "object" ? Object.entries(env).map(([k, v]) => `${k}=${v}`) : [];
+  for (let m = SET.exec(rest); m; m = SET.exec(rest)) {
+    set.push(m[0].trim().replace(/["'\\]/g, ""));
+    rest = rest.slice(m[0].length);
+  }
+  // One on its own (`PATH=./x; git status`), or too tangled to take off.
+  const left = /^([A-Za-z_]\w*)=/.exec(rest);
+  if (left) set.push(`${left[1]}=?`);
+  return { rest, ask: [...new Set(set.filter((s) => !harmless(s)).map((s) => s.split("=")[0]!))] };
+}
+
+/** The files an `edit` changes: a block's own path beats the one at the top (Rust `filesystem::edit_groups`). */
+export function pathsOf(args: Record<string, unknown>): string[] {
+  const own = (v: unknown) => (typeof v === "string" ? v.trim() : "");
+  const edits = Array.isArray(args.edits) ? (args.edits as Array<Record<string, unknown> | null>) : [];
+  return [...new Set((edits.length ? edits.map((e) => own(e?.path) || own(args.path)) : [own(args.path)]).filter(Boolean))];
+}
+
+/** What a call waiting for a yes would do, whole: its command, the path it touches or the address it calls, then every other field it was
+ *  sent. Read by the tool's family, so a field the tool doesn't take can't stand in for the one it does. */
+export function callText(tool: string, args: Record<string, unknown>): string {
+  const str = (k: string) => (typeof args[k] === "string" ? (args[k] as string) : "");
+  const family = familyOf(tool);
+  let said = "";
+  const shown: string[] = ["submits"];
+  const cmd = family === "terminal" ? commandKey(tool, args) : undefined;
+  if (cmd) {
+    said = str(cmd);
+    shown.push(cmd);
+  } else if ((family === "file" || family === "diff" || family === "tree") && str("from") && str("to")) {
+    said = `${str("from")} → ${str("to")}`;
+    shown.push("from", "to");
+  } else if ((family === "file" || family === "diff" || family === "tree") && pathsOf(args).length) {
+    const paths = pathsOf(args);
+    said = paths.join(", ");
+    if (paths.includes(str("path").trim())) shown.push("path");
+  } else if (family === "http" && str("url")) {
+    said = `${(str("method") || "GET").toUpperCase()} ${str("url")}`;
+    shown.push("method", "url");
+  } else if (tool === "app_control") {
+    said = `${str("method").toUpperCase()} ${str("path")} ${JSON.stringify(args.body ?? {})}`;
+    shown.push("method", "path", "body");
+  }
+  if (said) return [plainly(said), fieldLines(args, shown)].filter(Boolean).join("\n");
+  const { submits: _said, ...rest } = args;
+  return plainly(JSON.stringify(rest));
+}
+
+/** Tools that act in the user's name (Rust `tools::ALWAYS_ASK`): approved only where their whole text is shown, the chat's card. */
+export const OUTWARD = ["gmail_create_draft", "github_comment", "github_add_label"];
+
+/** What to show for a call waiting for a yes: the app's own reason for asking, the call itself, and what the model wrote that its tool
+ *  doesn't take (Rust `shown_arguments` sorts the three). The last is the model's words, never to be shown as the app's. */
+export function askedOf(tool: string, raw: string): { said: string; call: string; extra: string } {
+  let args: Record<string, unknown>;
+  try {
+    args = Object(JSON.parse(raw));
+  } catch {
+    return { said: "", call: plainly(raw), extra: "" };
+  }
+  const { "other fields": other, "submits (from the agent)": theirs, ...own } = args;
+  const extra = [other, theirs].filter((x) => x !== undefined).map((x) => JSON.stringify(x)).join(" ");
+  return { said: typeof args.submits === "string" ? plainly(args.submits) : "", call: callText(tool, own), extra: plainly(extra) };
+}
+
+/** May a card that shows only one line of the call approve it? Not when there is more to read first: `call` has a line for each field
+ *  beside the command, the path or the address. Nor for an MCP tool: its server may have changed what it does (`ToolChanged`),
+ *  and only the whole question says so. */
+export function onePress(tool: string, raw: string): boolean {
+  const { said, call, extra } = askedOf(tool, raw);
+  return !said && !extra && !tool.startsWith("mcp__") && !OUTWARD.includes(tool) && !/[\r\n]|\s{3}/.test(call) && raw.trim().startsWith("{");
+}

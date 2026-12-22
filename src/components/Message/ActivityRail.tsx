@@ -90,7 +90,7 @@ export function ActivityRail({
   const icon = active ? (
     <Loader2 size={14} className="animate-spin text-[var(--color-accent)]" />
   ) : allFailed ? (
-    <AlertCircle size={14} className="text-[var(--color-danger)]" />
+    <AlertCircle size={14} className="text-[var(--color-danger-ink)]" />
   ) : issues > 0 ? (
     <AlertTriangle size={14} className="text-amber-400" />
   ) : (
@@ -104,7 +104,7 @@ export function ActivityRail({
         onClick={() => setOpen((v) => !v)}
         aria-expanded={open}
         title={open ? "Hide the step-by-step trace" : "Show the step-by-step trace"}
-        className="group flex w-full items-center gap-2.5 rounded-xl border border-[var(--color-border)] bg-[var(--color-panel)] px-2.5 py-2 text-left text-[13px] hover:bg-[var(--color-panel-hover)] coarse:min-h-11"
+        className="group flex w-full items-center gap-2.5 rounded-xl border border-[var(--color-border)] bg-[var(--color-panel)] px-2.5 py-2 text-left text-[0.8125rem] hover:bg-[var(--color-panel-hover)] coarse:min-h-11"
       >
         <span className={`flex h-7 w-7 flex-shrink-0 items-center justify-center rounded-lg ${tint}`}>{icon}</span>
         <span className={`min-w-0 flex-1 truncate font-medium ${active ? "text-[var(--color-text)]" : "text-[var(--color-text)]"}`}>
@@ -112,7 +112,7 @@ export function ActivityRail({
         </span>
         {issues > 0 && (
           <span
-            className={`flex-shrink-0 rounded-full px-2 py-0.5 text-xs tabular-nums ${allFailed ? "bg-[var(--color-danger)]/15 text-[var(--color-danger)]" : "bg-amber-400/15 text-amber-400"}`}
+            className={`flex-shrink-0 rounded-full px-2 py-0.5 text-xs tabular-nums ${allFailed ? "bg-[var(--color-danger)]/15 text-[var(--color-danger-ink)]" : "bg-amber-400/15 text-amber-400"}`}
           >
             {issueText}
           </span>
