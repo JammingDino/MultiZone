@@ -117,6 +117,11 @@ pub async fn is_shared(db: &SqlitePool, chat_id: &str) -> bool {
         .is_some()
 }
 
+/// Whether the chat holds anything a guest wrote, shared now or not.
+pub async fn has_guest_words(db: &SqlitePool, chat_id: &str) -> bool {
+    sqlx::query_scalar::<_, i64>("SELECT 1 FROM messages WHERE chat_id = ?1 AND author IS NOT NULL LIMIT 1").bind(chat_id).fetch_optional(db).await.ok().flatten().is_some()
+}
+
 async fn app_guest_tools(db: &SqlitePool) -> Value {
     json!({ "guestTools": crate::limit_resume::app_setting(db, "guestTools").await })
 }
@@ -544,7 +549,7 @@ impl Drop for GuestTurn {
 /// request the app books (`record_request_on`); a no-op outside guest turns.
 #[allow(clippy::too_many_arguments)]
 pub async fn charge(db: &SqlitePool, chat_id: &str, provider_id: &str, model: &str, input: i64, cached: i64, writes: (i64, i64), output: i64, cost: Option<f64>) {
-    let Some(GuestRef { id: guest_id, own_key, .. }) = turn_of(chat_id) else { return };
+    let Some(GuestRef { id: guest_id, name, own_key, .. }) = turn_of(chat_id) else { return };
     // On the guest's own key, the guest pays the provider, not the host.
     if own_key.is_some_and(|p| p == provider_id) {
         return;
@@ -553,7 +558,10 @@ pub async fn charge(db: &SqlitePool, chat_id: &str, provider_id: &str, model: &s
         Some(c) => Some(c),
         None => {
             let prices = crate::limit_resume::app_setting(db, "modelPrices").await;
-            crate::tools::lead::priced(&prices, model, input, cached, writes, output)
+            match crate::tools::lead::priced(&prices, model, input, cached, writes, output) {
+                Some(c) => Some(c),
+                None => usual_cost(db, provider_id, model, input + output).await,
+            }
         }
     };
     if cost.is_none() {
@@ -562,7 +570,43 @@ pub async fn charge(db: &SqlitePool, chat_id: &str, provider_id: &str, model: &s
         }
     }
     let micros = (cost.unwrap_or(0.0).max(0.0) * 1e6).round() as i64;
-    let _ = add_spend(db, &guest_id, micros, &today()).await;
+    let _ = book(db, chat_id, &guest_id, &name, micros, &today()).await;
+}
+
+/// What so many tokens usually cost on a model whose provider reports its costs: a reply cut off part-way ends before the
+/// provider has said. `None` when it never has. shortcut: input and output at one average rate, price the model for better.
+async fn usual_cost(db: &SqlitePool, provider_id: &str, model: &str, tokens: i64) -> Option<f64> {
+    let (micros, of): (Option<i64>, Option<i64>) = sqlx::query_as(
+        "SELECT SUM(reported_cost_micros), SUM(input_tokens + output_tokens) FROM usage_daily WHERE provider_id = ?1 AND model = ?2 AND reported_cost_micros IS NOT NULL",
+    )
+    .bind(provider_id)
+    .bind(model)
+    .fetch_one(db)
+    .await
+    .ok()?;
+    let of = of.filter(|n| *n > 0)?;
+    Some(micros? as f64 / of as f64 * tokens as f64 / 1e6)
+}
+
+/// Book it to the share in force now. Someone who asked under an earlier share, or before ids were kept, isn't among its
+/// guests: they get a row there, already removed, so the share's total counts them like anyone who left.
+async fn book(db: &SqlitePool, chat_id: &str, guest_id: &str, name: &str, micros: i64, today: &str) -> AppResult<()> {
+    let Some(share) = active(db, chat_id).await? else { return add_spend(db, guest_id, micros, today).await };
+    let here: Option<i64> = sqlx::query_scalar("SELECT 1 FROM chat_guests WHERE id = ?1 AND share_id = ?2").bind(guest_id).bind(&share.id).fetch_optional(db).await?;
+    if here.is_some() {
+        return add_spend(db, guest_id, micros, today).await;
+    }
+    let row = format!("{}:{}", share.id, if guest_id.is_empty() { name } else { guest_id });
+    // The hash of a token nobody was given.
+    sqlx::query("INSERT OR IGNORE INTO chat_guests (id, share_id, name, token_hash, created_at, removed_at) VALUES (?1, ?2, ?3, ?4, ?5, ?5)")
+        .bind(&row)
+        .bind(&share.id)
+        .bind(name)
+        .bind(crate::remote::devices::hash_token(&uuid::Uuid::new_v4().to_string()))
+        .bind(now_ts())
+        .execute(db)
+        .await?;
+    add_spend(db, &row, micros, today).await
 }
 
 async fn add_spend(db: &SqlitePool, guest_id: &str, micros: i64, today: &str) -> AppResult<()> {
@@ -591,12 +635,22 @@ pub async fn turn_over_cap(db: &SqlitePool, chat_id: &str) -> Option<String> {
     over_cap(spent, share.daily_cap_micros).then(|| cap_message(share.daily_cap_micros))
 }
 
+/// What the host says into a guest's running answer steers it, and the question stays the guest's: noted, so that
+/// [`asked_again`] looks past it.
+pub async fn note_steer(db: &SqlitePool, chat_id: &str, message_id: &str) {
+    if is_guest_turn(chat_id) {
+        crate::events::record(db, chat_id, None, None, "guest_steer", "You added to a guest's question", Some(json!({ "message": message_id }))).await;
+    }
+}
+
 /// The guest whose question the shared chat ends on, removed since or not: to answer it again is their turn, on the host's
 /// key and out of the share's limit, so refused with the same words once that is spent.
 pub async fn asked_again(db: &SqlitePool, chat_id: &str) -> AppResult<Option<GuestRef>> {
     let Some(share) = active(db, chat_id).await? else { return Ok(None) };
     let last: Option<(Option<String>, Option<String>, Option<String>)> =
-        sqlx::query_as("SELECT author_id, author, author_icon FROM messages WHERE chat_id = ?1 AND role = 'user' ORDER BY created_at DESC, rowid DESC LIMIT 1")
+        sqlx::query_as("SELECT author_id, author, author_icon FROM messages WHERE chat_id = ?1 AND role = 'user'
+               AND id NOT IN (SELECT json_extract(detail, '$.message') FROM session_events WHERE chat_id = ?1 AND kind = 'guest_steer')
+             ORDER BY created_at DESC, rowid DESC LIMIT 1")
             .bind(chat_id)
             .fetch_optional(db)
             .await?;
@@ -1968,6 +2022,73 @@ mod tests {
         who.own_key = Some("p".into());
         let _turn = GuestTurn::enter("c-cap", Some(&who));
         assert_eq!(turn_over_cap(&db, "c-cap").await, None, "and so does one the guest pays");
+    }
+
+    #[tokio::test]
+    async fn an_old_guests_question_answered_again_counts_toward_the_share_in_force_now() {
+        let db = db().await;
+        sqlx::query("INSERT INTO chats (id, title, created_at, updated_at) VALUES ('c-old', 't', 0, 0)").execute(&db).await.unwrap();
+        let first = start(&db, "c-old", Some(1.0), None).await.unwrap();
+        let (_, g, _) = join(&db, &first.code, "Ana", None, false).await.unwrap();
+        end(&db, "c-old").await.unwrap();
+        let now = start(&db, "c-old", Some(1.0), None).await.unwrap();
+        // One with an id from the share before, one from before ids were kept.
+        for (n, id) in [(1, Some(g.id.clone())), (2, None)] {
+            sqlx::query("INSERT INTO messages (id, chat_id, role, content, author, author_id, created_at) VALUES (?1, 'c-old', 'user', '[]', 'Ana', ?2, ?1)")
+                .bind(n).bind(id).execute(&db).await.unwrap();
+            let who = asked_again(&db, "c-old").await.unwrap().unwrap();
+            let _turn = GuestTurn::enter("c-old", Some(&who));
+            for _ in 0..2 {
+                charge(&db, "c-old", "p", "m", 0, 0, (0, 0), 0, Some(0.25)).await;
+            }
+            assert_eq!(share_spent(&db, &now.id, &today()).await.unwrap(), n * 500_000);
+        }
+        assert!(asked_again(&db, "c-old").await.is_err(), "and so the limit holds");
+        assert!(guests(&db, &now.id).await.unwrap().is_empty(), "nobody has joined this share");
+        assert_eq!(share_spent(&db, &first.id, &today()).await.unwrap(), 0);
+    }
+
+    #[tokio::test]
+    async fn a_guests_reply_cut_off_before_its_usage_came_still_counts() {
+        use crate::llm::{tokens::{record_request, RequestMeasure}, types::Usage};
+        let db = db().await;
+        sqlx::query("INSERT INTO chats (id, title, created_at, updated_at) VALUES ('c-cut', 't', 0, 0)").execute(&db).await.unwrap();
+        let share = start(&db, "c-cut", Some(1.0), None).await.unwrap();
+        let (_, g, _) = join(&db, &share.code, "Ana", None, false).await.unwrap();
+        let spent = || async { share_spent(&db, &share.id, &today()).await.unwrap() };
+        let _turn = GuestTurn::enter("c-cut", Some(&GuestRef { id: g.id.clone(), name: g.name.clone(), icon: None, own_key: None }));
+        let cut = RequestMeasure { input_tokens: 1000, output_tokens: 1000, ..Default::default() };
+        // The provider says what it charges: here 0.10 for 1000 tokens, once.
+        let whole = Usage { prompt_tokens: 900, completion_tokens: 100, cost: Some(0.1), ..Default::default() };
+        record_request(&db, "c-cut", "p", "says", &cut, Some(&whole)).await;
+        assert_eq!(spent().await, 100_000);
+        record_request(&db, "c-cut", "p", "says", &cut, None).await;
+        assert_eq!(spent().await, 300_000, "2000 tokens at what the model usually costs");
+        // The host has set the price: what was written before the cut is priced as output.
+        sqlx::query("INSERT INTO settings (key, value) VALUES ('app_settings', '{\"modelPrices\":{\"set\":{\"input\":10,\"output\":100}}}')").execute(&db).await.unwrap();
+        record_request(&db, "c-cut", "p", "set", &cut, None).await;
+        assert_eq!(spent().await, 300_000 + 10_000 + 100_000);
+    }
+
+    #[tokio::test]
+    async fn what_the_host_adds_to_a_guests_answer_leaves_the_question_the_guests() {
+        let db = db().await;
+        sqlx::query("INSERT INTO chats (id, title, created_at, updated_at) VALUES ('c-steer', 't', 0, 0)").execute(&db).await.unwrap();
+        let share = start(&db, "c-steer", Some(1.0), None).await.unwrap();
+        let (_, g, _) = join(&db, &share.code, "Ana", None, false).await.unwrap();
+        let said = |id: &'static str, at: i64, guest: Option<String>| {
+            sqlx::query("INSERT INTO messages (id, chat_id, role, content, author, author_id, created_at) VALUES (?1, 'c-steer', 'user', '[]', ?2, ?3, ?4)")
+                .bind(id).bind(guest.as_ref().map(|_| "Ana")).bind(guest).bind(at).execute(&db)
+        };
+        said("m1", 1, Some(g.id.clone())).await.unwrap();
+        let turn = GuestTurn::enter("c-steer", asked_again(&db, "c-steer").await.unwrap().as_ref());
+        said("m2", 2, None).await.unwrap();
+        note_steer(&db, "c-steer", "m2").await;
+        drop(turn);
+        assert_eq!(asked_again(&db, "c-steer").await.unwrap().unwrap().id, g.id, "answered again, it is still Ana's question");
+        said("m3", 3, None).await.unwrap();
+        note_steer(&db, "c-steer", "m3").await; // into a turn of the host's own
+        assert!(asked_again(&db, "c-steer").await.unwrap().is_none());
     }
 
     #[tokio::test]

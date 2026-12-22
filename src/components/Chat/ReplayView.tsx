@@ -634,6 +634,7 @@ function kindLabel(kind: string): string {
     nudge: "nudge",
     turn_error: "turn failed",
     resumed: "resumed",
+    guest_steer: "you added",
   };
   return map[kind] ?? kind;
 }

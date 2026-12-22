@@ -349,7 +349,11 @@ function ErrorCard({
   const resume = useApp((s) => s.resumeRun);
   const [busy, setBusy] = useState(false);
   const retry = () => { setBusy(true); onDismiss(); void resume(chatId).finally(() => setBusy(false)); };
-  const { headline, hint, action } = friendlyError(message, TURN_FAILED);
+  const { headline, hint: why, action: can } = friendlyError(message, TURN_FAILED);
+  // The words are the guest's too (share.rs `cap_message`); only the host can do something about it.
+  const guestsLimit = message.includes("for all its guests together");
+  const hint = guestsLimit ? "Raise it under Share, then press Retry to go on from here." : why;
+  const action = guestsLimit ? "retry" : can;
 
   return (
     <div className="rounded-xl border border-[var(--color-danger)]/40 bg-[var(--color-danger)]/5 p-3.5">

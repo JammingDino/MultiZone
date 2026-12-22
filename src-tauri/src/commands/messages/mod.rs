@@ -2869,6 +2869,7 @@ async fn deliver_steers(
         .bind(&msg_id)
         .fetch_one(&ctx.db)
         .await?;
+        crate::remote::share::note_steer(&ctx.db, chat_id, &msg_id).await;
         sink.emit(chat_id, StreamPayload::SteerDelivered { id: p.id.clone(), message: &msg });
         // The model got it as the note below, not as this message, so a CLI
         // run's next turn must not count it as a turn it never saw.
@@ -3492,7 +3493,7 @@ async fn run_participant_turn_inner(
 
         // A guest's turn stops at the share's daily limit too, in every lane: they all spend from the one.
         if let Some(why) = crate::remote::share::turn_over_cap(&ctx.db, chat_id).await {
-            crate::events::record(&ctx.db, chat_id, Some(&turn_id), persp, "spend_limit", "Stopped: the guests' daily limit was reached", None).await;
+            crate::events::record(&ctx.db, chat_id, Some(&turn_id), persp, "spend_limit", "Stopped: the guests' daily limit was reached", Some(serde_json::json!({ "error": why }))).await;
             sink.emit_for(chat_id, persp, StreamPayload::Error { message: why });
             return Ok(());
         }
@@ -3559,10 +3560,8 @@ async fn run_participant_turn_inner(
         // skills catalog, the memories, the tool schemas, this step's nudge and
         // any steer delivered above — without a second code path being asked to
         // predict what the builder produced.
-        let measure = {
-            let cpt = crate::llm::tokens::chars_per_token(&ctx.db, &zone.model).await;
-            crate::llm::tokens::measure_request(&req, cpt)
-        };
+        let cpt = crate::llm::tokens::chars_per_token(&ctx.db, &zone.model).await;
+        let mut measure = crate::llm::tokens::measure_request(&req, cpt);
 
         let mut agg = if let Some((_, calls)) = &replaying {
             crate::llm::streaming::StreamAggregate { tool_calls: calls.clone(), ..Default::default() }
@@ -3924,6 +3923,8 @@ async fn run_participant_turn_inner(
         // where the difference between "what the context costs" and "what the
         // session cost" is actually recorded — one row, one request at a time.
         if replaying.is_none() {
+            let came = agg.content.len() + agg.reasoning.len() + agg.tool_calls.iter().map(|c| c.function.arguments.len()).sum::<usize>();
+            measure.output_tokens = (came as f64 / cpt).ceil() as i64;
             crate::llm::tokens::record_request_on(
                 &ctx.db,
                 chat_id,

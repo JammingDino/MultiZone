@@ -180,11 +180,17 @@ fn classify(events: &[(String, Option<String>)], last: Option<(&str, bool)>) -> 
 fn failed_error(events: &[(String, Option<String>)], last: Option<(&str, bool)>) -> Option<String> {
     let (k, detail) = events.iter().rev().find(|(k, _)| ENDINGS.contains(&k.as_str()))?;
     // An answer was saved, or the message it answered is gone: nothing is left to run again.
-    if k != "turn_error" || matches!(last, None | Some(("assistant", false))) {
+    if matches!(last, None | Some(("assistant", false))) {
         return None;
     }
     let d: serde_json::Value = detail.as_deref().and_then(|d| serde_json::from_str(d).ok())?;
-    Some(d.get("error").and_then(|e| e.as_str()).unwrap_or_default().to_string())
+    let error = d.get("error").and_then(|e| e.as_str());
+    match k.as_str() {
+        "turn_error" => Some(error.unwrap_or_default().to_string()),
+        // The guests' daily limit says why it stopped: the host may raise it and go on. The session's own limit has its own card.
+        "spend_limit" => error.map(str::to_string),
+        _ => None,
+    }
 }
 
 /// The chat's latest primary turn, if the app did not finish it.
@@ -589,6 +595,10 @@ mod tests {
         assert_eq!(failed_error(&e, None), None, "the message it answered is gone");
         let done = ev(&[("turn_start", None), ("turn_end", None)]);
         assert_eq!(failed_error(&done, Some(("user", false))), None);
+        let guests = ev(&[("turn_start", None), ("spend_limit", Some(r#"{"error":"today's limit"}"#))]);
+        assert_eq!(failed_error(&guests, Some(("tool", false))).as_deref(), Some("today's limit"), "the host raised the guests' limit");
+        let session = ev(&[("turn_start", None), ("spend_limit", Some(r#"{"spent":5,"cap":5}"#))]);
+        assert_eq!(failed_error(&session, Some(("tool", false))), None, "that limit has its own way on");
     }
 
     #[tokio::test]
