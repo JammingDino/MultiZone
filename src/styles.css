@@ -609,9 +609,11 @@ input[type="color"]:hover { border-color: var(--color-accent); }
   counter-reset: katexEqnNo mmlEqnNo;
 }
 
-/* Set on a big screen only (store/app.ts). */
-.mz-thread .markdown > :is(p, ul, ol, blockquote, h1, h2, h3, h4) {
-  max-width: var(--mz-measure, none);
+/* A big screen (store/app.ts). An answer's lines stop at about 80 letters, while its code and
+   tables have the whole column; settings pages use more of a wide dialog. */
+:root[data-big-screen] { --mz-page: 62rem; }
+:root[data-big-screen] .mz-thread .markdown > :is(p, ul, ol, blockquote, h1, h2, h3, h4) {
+  max-width: calc(var(--font-size-message, 14px) * 44);
 }
 
 /* Inline citation markers (0.4.1): small superscript chips linking to sources. */
@@ -2944,8 +2946,8 @@ input[type="range"]:focus-visible::-moz-range-thumb {
 .mz-ev-go:not(:disabled):hover { background: color-mix(in srgb, var(--color-accent) 24%, var(--color-panel-hover)); }
 .mz-ev :is(.mz-ev-row, .mz-ev-tabs > button):focus-visible { outline: 2px solid var(--color-accent); outline-offset: -2px; }
 
-/* A big window on a 4K screen is read from further away. */
-@container mz-ev (min-width: 100rem) { .mz-ev-head, .mz-ev-list { --ev-w: 64rem; --ev-title: 1.125rem; --ev-body: 0.9375rem; } }
+/* A big window shows more of each result. */
+@container mz-ev (min-width: 100rem) { .mz-ev-head, .mz-ev-list { --ev-w: 60rem; } }
 @container mz-ev (max-width: 34rem) {
   .mz-ev-head, .mz-ev-list { padding-inline: 0.75rem; }
   .mz-ev-row { column-gap: 0.625rem; padding-inline: 0.25rem; }
