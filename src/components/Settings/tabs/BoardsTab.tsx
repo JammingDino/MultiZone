@@ -26,7 +26,7 @@ export function BoardsTab() {
           options={[["auto", "Draws, then pans after a pen", "A finger draws until a pen is used here."], ["pan", "One finger pans", "A pen still draws."], ["draw", "One finger draws"]]}
         />
       </section>
-      <section data-search="handle|small button|notebook|phone|control size|clear the board">
+      <section data-search="handle|small button|notebook|phone|control size|clear the board|only the board|notebook on the right|notebook on the left|control size: automatic|same size as the rest">
         <h3 className="mb-1 text-sm font-medium">Panels</h3>
         <p className="mb-3 text-xs text-[var(--color-text-muted)]">What shows around a board. Ctrl+\ (Cmd+\ on a Mac) hides or shows all of them.</p>
         <ToggleRow label="Hide all panels" description="Only the board, and one button to bring them back." checked={s.boardClear} onChange={(boardClear) => set({ boardClear })} />
@@ -40,7 +40,7 @@ export function BoardsTab() {
         <ChoiceRow label="Notebook side" value={s.boardNotebookSide} onChange={(boardNotebookSide) => set({ boardNotebookSide })} options={[["left", "Left"], ["right", "Right"]]} />
         <ChoiceRow label="Button size" description="Automatic: the same as the rest of the app." value={s.boardControlSize} onChange={(boardControlSize) => set({ boardControlSize })} options={[[0, "Automatic"], [1, "100%"], [1.25, "125%"], [1.5, "150%"], [2, "200%"]]} />
       </section>
-      <section data-search="long press|barrel button|eraser|hold">
+      <section data-search="long press|barrel button|eraser|hold|rub it out">
         <h3 className="mb-1 text-sm font-medium">Right click</h3>
         <p className="mb-3 text-xs text-[var(--color-text-muted)]">
           The right mouse button and the pen's barrel button.
@@ -64,7 +64,7 @@ export function BoardsTab() {
         </div>
       </section>
       <PenSetups />
-      <section>
+      <section data-search="round nib|chisel nib|fast ink|scrub over a drawing">
         <h3 className="mb-1 text-sm font-medium">Pen</h3>
         <p className="mb-3 text-xs text-[var(--color-text-muted)]">The tool a board opens with, and how a line is drawn.</p>
         <div className="flex flex-col gap-2">
@@ -120,7 +120,7 @@ export function BoardsTab() {
           <ToggleRow label="Scribble to erase" description="Scribble over a drawing to erase it." checked={s.boardScribbleErase} onChange={(boardScribbleErase) => set({ boardScribbleErase })} />
         </div>
       </section>
-      <section>
+      <section data-search="rubs out only what it touches">
         <h3 className="mb-2 text-sm font-medium">Eraser</h3>
         <OptionCards
           value={s.boardEraser}
@@ -128,7 +128,7 @@ export function BoardsTab() {
           options={[["object", "Takes the whole stroke"], ["partial", "Erases only what it touches"]]}
         />
       </section>
-      <section data-search="snap|guides|grid|dots|undo|ruler|protractor|smart guides">
+      <section data-search="snap|guides|grid|dots|undo|ruler|protractor|smart guides|action bar on touch|action bar always|no action bar|lines up with nearby edges">
         <h3 className="mb-1 text-sm font-medium">Selection</h3>
         <div className="flex flex-col">
           <ToggleRow label="Line things up" description="Shows when an edge or middle meets a nearby one." checked={s.boardGuides} onChange={(boardGuides) => set({ boardGuides })} />
@@ -138,7 +138,7 @@ export function BoardsTab() {
           <ToggleRow label="Tap to undo" description="Two fingers undo, three redo." checked={s.boardTapUndo} onChange={(boardTapUndo) => set({ boardTapUndo })} />
         </div>
       </section>
-      <section data-search="dpi|200 dpi|300 dpi|fitted to a4|fitted to a3|letter|png 1×|png 3×|png 4×|pdf at actual size|pdf pictures">
+      <section data-search="dpi|200 dpi|300 dpi|fitted to a4|fitted to a3|letter|png 1×|png 3×|png 4×|pdf at actual size|pdf pictures|transparent background|png 2×|192 dpi|no margin|margin s|margin m|margin l|fitted to letter|pdf pictures 150 dpi|ink and paper">
         <h3 className="mb-1 text-sm font-medium">Export</h3>
         <p className="mb-3 text-xs text-[var(--color-text-muted)]">Where a board's Export window starts.</p>
         <div className="flex flex-col">
@@ -150,7 +150,7 @@ export function BoardsTab() {
           <ChoiceRow label="Pictures in a PDF" description="More dots an inch are sharper and make a bigger file." value={s.boardExportDpi} onChange={(boardExportDpi) => set({ boardExportDpi })} options={[[150, "150"], [200, "200"], [300, "300"]]} />
         </div>
       </section>
-      <section>
+      <section data-search="zoom pad on touch|zoom pad always|no zoom pad|wheel pans|wheel zooms">
         <h3 className="mb-1 text-sm font-medium">Moving around</h3>
         <ChoiceRow label="Wheel" description="Ctrl with the wheel, or a pinch, always zooms." value={s.boardWheel} onChange={(boardWheel) => set({ boardWheel })} options={[["pan", "Pans"], ["zoom", "Zooms"]]} />
         <ChoiceRow label="Zoom pad" description="A round pad in the corner: drag up to zoom in." value={s.boardZoomPad} onChange={(boardZoomPad) => set({ boardZoomPad })} options={[["touch", "On touch"], ["always", "Always"], ["off", "Off"]]} />

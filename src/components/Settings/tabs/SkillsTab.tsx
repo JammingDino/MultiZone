@@ -78,7 +78,7 @@ export function SkillsTab() {
           onCancel={() => setAskDelete(null)}
         />
       )}
-      <section>
+      <section data-search="disabled until you enable">
         <h3 className="mb-1 text-sm font-medium">Skills</h3>
         <p className="text-xs text-[var(--color-text-muted)]">Instructions a zone with the <span className="font-mono">Skills</span> tool loads when the description matches.</p>
       </section>
@@ -232,7 +232,7 @@ function SkillPacksSection() {
   const installTarget = root || "<skills folder>";
 
   return (
-    <section className="mt-2 border-t border-[var(--color-border)] pt-4" data-search="rescan|.claude/skills|.agents/skills">
+    <section className="mt-2 border-t border-[var(--color-border)] pt-4" data-search="rescan|.claude/skills|.agents/skills|rescan the folders below">
       <div className="mb-1 flex items-center justify-between gap-2">
         <h3 className="text-sm font-medium">Installed skill folders</h3>
         <div className="flex items-center gap-1">

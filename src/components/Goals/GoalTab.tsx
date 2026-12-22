@@ -332,7 +332,7 @@ function GoalView({ id }: { id: string }) {
         <h1 className="flex items-center gap-2 text-lg font-semibold"><Flag size={18} style={{ color: "var(--color-accent)" }} /> {goal.title}</h1>
         <p className="text-xs text-[var(--color-text-muted)]">
           <span className="font-medium text-[var(--color-text)]">{STATUS_LABEL[goal.status]}</span>
-          {!review && <>{" · "}{money(goal.spentUsd)}{goal.capUsd != null ? ` of ${money(goal.capUsd)}` : " (no cap)"}</>}
+          {!review && <>{" · "}{money(goal.spentUsd)}{goal.capUsd != null ? ` of ${money(goal.capUsd)}` : " (no limit)"}</>}
           {goal.kind === "general" ? <>{" · "}done when: {goal.finishLine || goal.description}</> : <>{" · "}branch <code>{goal.goalBranch}</code></>}
           {goal.testCommand && <> · must pass <code>{goal.testCommand}</code></>}
         </p>

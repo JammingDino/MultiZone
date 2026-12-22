@@ -162,7 +162,7 @@ function OnEditor() {
         {f.on === "webhook" && t.hookPath && <p className="fe-hint fe-hook" title="POST here">{hookUrl(t, api)}</p>}
       </div>
       <Row label="Zone"><ZonePick value={f.zone} same="The app's own" onChange={(zone) => F.change((x) => ({ ...x, zone }))} /></Row>
-      <p className="fe-hint">Runs an hour, the day's cap and what happens after a close are in <button type="button" className="fe-linkish" onClick={() => { useApp.setState({ settingsTab: "automations" }); useApp.getState().openSettings(); }}>Settings, Automations</button>.</p>
+      <p className="fe-hint">Runs an hour, the day's limit and what happens after a close are in <button type="button" className="fe-linkish" onClick={() => { useApp.setState({ settingsTab: "automations" }); useApp.getState().openSettings(); }}>Settings, Automations</button>.</p>
     </>
   );
 }

@@ -665,7 +665,7 @@ pub async fn pending_questions(chat_id: Option<String>) -> AppResult<Vec<crate::
 pub async fn answer_question(id: String, answers: Option<Vec<Value>>, skip: Option<bool>) -> AppResult<()> {
     crate::questions::answer(&id, answers.unwrap_or_default(), skip.unwrap_or(false))
         .map(|_| ())
-        .ok_or_else(|| AppError::NotFound("no such question is waiting: it was already answered, or its turn ended (GET /api/questions lists what is)".into()))
+        .ok_or_else(|| AppError::NotFound("no such question is waiting: it was already answered, or its answer ended (GET /api/questions lists what is)".into()))
 }
 
 /// Stop a chat's turn and everything it started. Shared by the window and the
@@ -1496,7 +1496,7 @@ pub async fn run_send_entry(
         if !stopped && !ov.agent_driven && !ov.unattended {
             match &result {
                 Ok(()) => crate::phone_notify::notify(sink.app(), &ctx.db, chat_id, crate::phone_notify::Kind::Finished, "Finished", "").await,
-                Err(e) => crate::phone_notify::notify(sink.app(), &ctx.db, chat_id, crate::phone_notify::Kind::Finished, "Run failed", &e.to_string().chars().take(160).collect::<String>()).await,
+                Err(e) => crate::phone_notify::notify(sink.app(), &ctx.db, chat_id, crate::phone_notify::Kind::Finished, "Couldn't finish the answer", &e.to_string().chars().take(160).collect::<String>()).await,
             }
         }
 

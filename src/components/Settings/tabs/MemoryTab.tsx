@@ -281,7 +281,7 @@ export function MemoryTab() {
   return (
     <div className="flex flex-col gap-6">
       {askDialog}
-      <section data-search="topic cap|entry cap|pinned|topic map|token budget|max entries|max topics|scope">
+      <section data-search="topic cap|entry cap|pinned|topic map|token budget|max entries|max topics|scope|topic map in prompt|token budget per message|max entries per scope|max topics per scope">
         <h3 className="mb-1 text-sm font-medium">Memory</h3>
         <p className="text-xs text-[var(--color-text-muted)]">
           Facts your zones saved. Pinned ones go with every message, the rest when a message is about them.

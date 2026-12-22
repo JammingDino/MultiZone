@@ -167,12 +167,12 @@ pub fn request_code(requester: Requester) -> Result<PairingOffer, &'static str> 
         // would let a second device on the network cancel the first device's
         // pairing simply by asking.
         Some(State::Offered { expires_at, .. }) if now < *expires_at => {
-            return Err("the desktop is already showing a code for another device")
+            return Err("your computer is already showing a code for another device. Use that one, or wait for it to run out")
         }
         _ => {
             *guard = None;
             return Err(
-                "the desktop is not waiting for a device — open Settings → Phone & remote on your computer and tap \"Pair a device\"",
+                "your computer is not waiting for a device — open Settings → Phone & remote there and tap \"Pair a device\"",
             );
         }
     }
@@ -253,10 +253,10 @@ enum Refusal {
 impl Refusal {
     fn reason(self) -> &'static str {
         match self {
-            Refusal::NoWindow => "no pairing window is open on the desktop",
-            Refusal::Expired => "the pairing code has expired",
+            Refusal::NoWindow => "your computer isn't showing a pairing code. Tap \"Pair a device\" there",
+            Refusal::Expired => "the pairing code has run out. Show a new one on your computer",
             Refusal::WrongCode => "wrong pairing code",
-            Refusal::Burned => "too many wrong codes — the desktop must show a new one",
+            Refusal::Burned => "too many wrong codes, so this one no longer works. Show a new one on your computer",
         }
     }
 }

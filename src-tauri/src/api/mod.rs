@@ -1555,7 +1555,7 @@ async fn send_message(
             watched(Box::pin(run_send_entry(&ctx, &sink, &id, parts, turn)), &mut events, guard, |_, _| {}).await
         }))
         .await
-        .map_err(|e| AppError::Other(format!("the turn stopped unexpectedly: {e}")))??;
+        .map_err(|e| AppError::Other(format!("the answer stopped unexpectedly. Send the message again: {e}")))??;
         let extra = (!large.is_empty()).then(|| json!(large));
         return waited(&st, &chat_id, start, extra).await;
     }
@@ -1567,7 +1567,7 @@ async fn send_message(
     // Boxed (here and above): a turn is large, and each layer around it would keep a copy on the stack.
     let run = Box::pin(async move { run_send_entry(&ctx, &sink, &chat_id, parts, turn).await });
     tokio::spawn(crate::chat_lock::carry(relay(run, events, out, answer, guard)));
-    accepted.await.map_err(|_| AppError::Other("the turn stopped unexpectedly".into()))??;
+    accepted.await.map_err(|_| AppError::Other("the answer stopped unexpectedly. Send the message again".into()))??;
 
     let stream = UnboundedReceiverStream::new(rx)
         .map(|line| Ok::<Event, Infallible>(Event::default().data(line)));
@@ -1746,7 +1746,7 @@ async fn regenerate(
             run_regenerate_entry(&ctx, &sink, &id).await
         }))
         .await
-        .map_err(|e| AppError::Other(format!("the turn stopped unexpectedly: {e}")))??;
+        .map_err(|e| AppError::Other(format!("the answer stopped unexpectedly. Send the message again: {e}")))??;
         return waited(&st, &chat_id, start, None).await;
     }
 
@@ -1787,7 +1787,7 @@ async fn resume(
             crate::commands::messages::resume::run_resume_entry(&ctx, &sink, &id).await
         }))
         .await
-        .map_err(|e| AppError::Other(format!("the turn stopped unexpectedly: {e}")))??;
+        .map_err(|e| AppError::Other(format!("the answer stopped unexpectedly. Send the message again: {e}")))??;
         return waited(&st, &chat_id, start, None).await;
     }
 

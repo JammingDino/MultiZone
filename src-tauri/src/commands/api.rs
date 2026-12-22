@@ -93,7 +93,7 @@ fn resolve_bind_address(lan: bool, requested: &str) -> Result<Ipv4Addr, String> 
             .parse::<Ipv4Addr>()
             .map_err(|_| format!("'{addr}' is not an IPv4 address")),
         None => Err(
-            "this machine has no network address — it is not on a network, so nothing can reach it"
+            "this computer has no network address — it isn't on a network, so nothing can reach it. Connect it, then try again"
                 .into(),
         ),
     }
@@ -292,7 +292,7 @@ pub async fn apply_api_settings(
     let started = start_and_record(&app, &state, &cfg).await;
     // The tailnet's HTTPS address follows the server: re-pointed or off.
     crate::remote::tailnet::sync(&state.db).await;
-    started.map_err(|e| AppError::Other(format!("failed to start API server: {e}")))
+    started.map_err(|e| AppError::Other(format!("couldn't start the API server: {e}")))
 }
 
 /// Generate a fresh random bearer token for the API.

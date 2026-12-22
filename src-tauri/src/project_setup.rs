@@ -194,7 +194,7 @@ async fn projects_root(db: &SqlitePool, app: &tauri::AppHandle) -> AppResult<Pat
         Some(d) => PathBuf::from(d),
         None => {
             crate::util::data_dir(app)
-                .map_err(|e| AppError::Invalid(format!("no save directory: {e}")))?
+                .map_err(|e| AppError::Invalid(format!("couldn't make the save folder: {e}")))?
         }
     };
     Ok(base.join(PROJECTS_FOLDER))

@@ -16,9 +16,9 @@ pub enum AppError {
     /// cause nor the remedy. Carries both revision numbers so the log keeps the
     /// detail the dialog leaves out.
     #[error(
-        "This copy of MultiZone is older than the data on this machine.\n\n\
+        "This copy of MultiZone is older than the data on this device.\n\n\
          You are running {running}, which understands database revisions up to \
-         {ours}, but this machine's data is at revision {applied} — written by a \
+         {ours}, but this device's data is at revision {applied} — written by a \
          newer version.\n\n\
          Install a newer MultiZone to open it. Your data has not been changed \
          or lost: an older build refuses to open a newer database precisely so \

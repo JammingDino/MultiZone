@@ -154,7 +154,7 @@ export function RemoteAccess({ apply, busy }: RemoteAccessProps) {
   return (
     <>
       {readOnly && !isLocalBrowser() && <ThisConnection />}
-      <section data-search="drive|another device|machine|announce on the network|lan">
+      <section data-search="drive|another device|machine|announce on the network|lan|reachable on this network|this machine|announcing as">
         <h3 className="mb-1 text-sm font-medium">Remote access</h3>
         <p className="mb-3 text-xs text-[var(--color-text-muted)]">Use this app from another device. Everything still runs here.</p>
 

@@ -1192,7 +1192,7 @@ fn start_reading(app: &AppHandle, id: &str, eid: &str) {
                     es.splice(pos..pos, more);
                 }
                 Ok(_) => { e.state = "failed".into(); e.note = Some("no number could be read off the photo: type it".into()); }
-                Err(err) => { e.state = "failed".into(); e.note = Some(format!("reading the photo failed: {err}")); }
+                Err(err) => { e.state = "failed".into(); e.note = Some(format!("couldn't read the photo: {err}")); }
             }
             Ok(())
         }).await;
@@ -1215,7 +1215,7 @@ pub async fn record_start(app: &AppHandle, id: &str, device: Option<String>, in_
     if !in_page {
         let mut sessions = st.voice_sessions.lock().await;
         if !sessions.is_empty() { return Err(AppError::Invalid("the microphone is already recording (dictation or another notebook)".into())); }
-        let handle = tokio::task::spawn_blocking(move || crate::audio::start_capture(device)).await.map_err(|e| AppError::Other(format!("capture failed to start: {e}")))??;
+        let handle = tokio::task::spawn_blocking(move || crate::audio::start_capture(device)).await.map_err(|e| AppError::Other(format!("couldn't start recording: {e}")))??;
         let _ = std::fs::remove_file(rec_path(&st.app_data_dir, id));
         sessions.insert(rec_key(id), handle);
         drop(sessions);
@@ -1242,7 +1242,7 @@ pub async fn record_stop(app: &AppHandle, id: &str) -> AppResult<Notebook> {
         return set_status(app, id, if nb.segments.is_empty() { "new" } else { "ready" }, "", None).await;
     };
     live_clear(id);
-    let samples = tokio::task::spawn_blocking(move || crate::audio::stop_capture(handle)).await.map_err(|e| AppError::Other(format!("capture failed to stop: {e}")))??;
+    let samples = tokio::task::spawn_blocking(move || crate::audio::stop_capture(handle)).await.map_err(|e| AppError::Other(format!("couldn't stop recording: {e}")))??;
     keep_audio(app, id, samples).await
 }
 
@@ -1431,7 +1431,7 @@ async fn process(app: &AppHandle, id: &str) -> AppResult<()> {
             match in_time(PART_MINUTES, "the transcriber", part).await? {
                 Ok(t) => break t,
                 Err(e) if tries < 2 => { tries += 1; tracing::warn!("notebook {id} part {} failed, trying again: {e}", i + 1); }
-                Err(e) => return Err(AppError::Other(format!("transcribing part {} of {n} failed: {e}", i + 1))),
+                Err(e) => return Err(AppError::Other(format!("couldn't transcribe part {} of {n}: {e}", i + 1))),
             }
         };
         let mut placed = place_segments(&t.segments, offset, len);
@@ -1488,7 +1488,7 @@ async fn write_up(app: &AppHandle, id: &str) -> AppResult<()> {
             let _ = app.emit("reminders-changed", json!({ "id": id })); // the open panel lists them without a reload
             None
         }
-        Err(e) => Some(format!("the transcript is done; the write-up failed: {e}")),
+        Err(e) => Some(format!("the transcript is done, but the write-up couldn't be made: {e}")),
     };
     render(app, id).await?;
     render_others(app, &nb.board_id, id).await; // their list of the recordings shows this one's length

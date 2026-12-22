@@ -136,7 +136,7 @@ pub async fn start_dictation(
     }
     let handle = tokio::task::spawn_blocking(move || audio::start_capture(device_name))
         .await
-        .map_err(|e| AppError::Other(format!("capture startup task failed: {e}")))??;
+        .map_err(|e| AppError::Other(format!("couldn't start recording: {e}")))??;
     let session_id = crate::commands::new_id();
     sessions.insert(session_id.clone(), handle);
     *state.voice_kept.lock().await = None;
@@ -162,7 +162,7 @@ fn take_session(
 ) -> AppResult<CaptureHandle> {
     sessions
         .remove(session_id)
-        .ok_or_else(|| AppError::NotFound(format!("no active dictation session: {session_id}")))
+        .ok_or_else(|| AppError::NotFound(format!("dictation is no longer running ({session_id}). Start it again")))
 }
 
 #[tauri::command]
@@ -176,7 +176,7 @@ pub async fn stop_dictation(
     };
     let samples = tokio::task::spawn_blocking(move || audio::stop_capture(handle))
         .await
-        .map_err(|e| AppError::Other(format!("capture stop task failed: {e}")))??;
+        .map_err(|e| AppError::Other(format!("couldn't stop recording: {e}")))??;
     if samples.is_empty() {
         return Ok(String::new());
     }
@@ -271,16 +271,16 @@ pub(crate) fn encode_wav(samples: &[f32]) -> AppResult<Vec<u8>> {
     };
     {
         let mut writer = hound::WavWriter::new(&mut buf, spec)
-            .map_err(|e| AppError::Other(format!("wav encode failed: {e}")))?;
+            .map_err(|e| AppError::Other(format!("couldn't save the recording: {e}")))?;
         for &s in samples {
             let clamped = (s.clamp(-1.0, 1.0) * i16::MAX as f32) as i16;
             writer
                 .write_sample(clamped)
-                .map_err(|e| AppError::Other(format!("wav encode failed: {e}")))?;
+                .map_err(|e| AppError::Other(format!("couldn't save the recording: {e}")))?;
         }
         writer
             .finalize()
-            .map_err(|e| AppError::Other(format!("wav encode failed: {e}")))?;
+            .map_err(|e| AppError::Other(format!("couldn't save the recording: {e}")))?;
     }
     Ok(buf.into_inner())
 }
@@ -563,7 +563,7 @@ pub async fn create_cloned_voice(
         return Err(AppError::Invalid("voice name is required".to_string()));
     }
     let bytes = std::fs::read(&audio_path)
-        .map_err(|e| AppError::Invalid(format!("could not read audio file {audio_path}: {e}")))?;
+        .map_err(|e| AppError::Invalid(format!("couldn't read the recording {audio_path}: {e}")))?;
     store_cloned_voice(&state, name, &bytes, &audio_path, ref_text).await
 }
 
@@ -646,7 +646,7 @@ async fn store_cloned_voice(state: &AppState, name: String, bytes: &[u8], file_n
     std::fs::create_dir_all(&dir)?;
     let file = format!("{}.{ext}", crate::commands::new_id());
     std::fs::write(dir.join(&file), bytes)
-        .map_err(|e| AppError::Other(format!("could not store voice sample: {e}")))?;
+        .map_err(|e| AppError::Other(format!("couldn't save the voice sample: {e}")))?;
 
     let _one_at_a_time = CLONED_VOICES.lock().await;
     let mut voices = read_cloned_voices(&state).await;
@@ -694,7 +694,7 @@ pub async fn transcribe_audio_file(
 ) -> AppResult<String> {
     let (base_url, api_key, model, lang) = stt_config(&state).await?;
     let bytes = std::fs::read(&audio_path)
-        .map_err(|e| AppError::Invalid(format!("could not read audio file {audio_path}: {e}")))?;
+        .map_err(|e| AppError::Invalid(format!("couldn't read the recording {audio_path}: {e}")))?;
     let file_name = std::path::Path::new(&audio_path)
         .file_name()
         .and_then(|s| s.to_str())
@@ -866,7 +866,7 @@ pub async fn cancel_dictation(state: State<'_, AppState>, session_id: String) ->
     };
     tokio::task::spawn_blocking(move || audio::cancel_capture(handle))
         .await
-        .map_err(|e| AppError::Other(format!("capture cancel task failed: {e}")))?;
+        .map_err(|e| AppError::Other(format!("couldn't cancel the recording: {e}")))?;
     Ok(())
 }
 

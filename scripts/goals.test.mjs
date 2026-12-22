@@ -41,7 +41,7 @@ test("estimates read as a range, or say how few there are, or say nothing", () =
 });
 
 test("the cap warning only shows when the estimate passes the cap", () => {
-  assert.equal(capWarning({ estimated: 2, of: 2, lowUsd: 9, highUsd: 14, overCap: true }, 10), "Likely $9.00-14; your cap is $10. It stops at the cap.");
+  assert.equal(capWarning({ estimated: 2, of: 2, lowUsd: 9, highUsd: 14, overCap: true }, 10), "Likely $9.00-14; your limit is $10. It stops at the limit.");
   assert.equal(capWarning({ estimated: 2, of: 2, lowUsd: 1, highUsd: 2, overCap: false }, 10), null);
   assert.equal(capWarning({ estimated: 2, of: 2, lowUsd: 9, highUsd: 14, overCap: true }, null), null);
 });

@@ -400,7 +400,7 @@ pub async fn fire(app: &AppHandle, run: ScheduledRun) {
     let _ = in_flight().lock().map(|mut f| f.insert(run.id.clone()));
     let result = futures_util::FutureExt::catch_unwind(std::panic::AssertUnwindSafe(fire_inner(app, &run)))
         .await
-        .unwrap_or_else(|_| Err(AppError::Other("the run failed unexpectedly (a bug in MultiZone)".into())));
+        .unwrap_or_else(|_| Err(AppError::Other("the run stopped unexpectedly (a bug in MultiZone). Run it again".into())));
     let _ = in_flight().lock().map(|mut f| f.remove(&run.id));
     let (chat_id, error) = match result {
         Ok((chat_id, failed)) => (Some(chat_id).filter(|c| !c.is_empty()), failed),
@@ -436,12 +436,12 @@ async fn fire_inner(app: &AppHandle, run: &ScheduledRun) -> AppResult<(String, O
     }
     let start = now_ts();
     let chat_id = if run.target == "chat" {
-        let id = run.chat_id.clone().ok_or_else(|| AppError::Invalid("no chat to append to".into()))?;
+        let id = run.chat_id.clone().ok_or_else(|| AppError::Invalid("this run has no chat to add to. Edit it and pick one".into()))?;
         let exists: Option<String> = sqlx::query_scalar("SELECT id FROM chats WHERE id = ?1")
             .bind(&id)
             .fetch_optional(&state.db)
             .await?;
-        exists.ok_or_else(|| AppError::NotFound("the chat this run appends to was deleted".into()))?
+        exists.ok_or_else(|| AppError::NotFound("the chat this run adds to was deleted. Edit the run and pick another.".into()))?
     } else {
         let chat = crate::commands::chats::create_chat(
             app.state::<AppState>(),

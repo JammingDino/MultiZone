@@ -64,7 +64,7 @@ export function FlowBar({ rows, phone, tidy }: { rows: 1 | 2; phone?: boolean; t
       </div>
       {rows === 2 && <div className="fe-bar-row fe-bar-2">
         {phone && <span className="fe-sets">{onWords(f)}</span>}
-        <span className="fe-spend" title={cap != null ? `Spent today: ${money(t.spentTodayUsd)} of ${money(cap)}. At the cap it turns itself off.` : "Spent today. It has no cap for a day: set one in Settings, Automations"}>
+        <span className="fe-spend" title={cap != null ? `Spent today: ${money(t.spentTodayUsd)} of ${money(cap)}. At the limit it turns itself off.` : "Spent today. It has no limit for a day: set one in Settings, Automations"}>
           {cap != null && cap > 0 && <span className="fe-meter" aria-hidden><i style={{ width: `${Math.min(1, t.spentTodayUsd / cap) * 100}%` }} data-near={t.spentTodayUsd / cap > 0.8 || undefined} /></span>}{money(t.spentTodayUsd)}{cap != null ? ` of ${money(cap)}` : ""} today</span>
         <span className="fe-last"><span className="fe-label">Last runs</span>{runs.length ? <span className="mz-auto-dots">{[...runs].reverse().map((r) => { const it = r.id === run?.id, says = `${ago(r.firedAt)}: ${RUN_WORD[r.status] ?? r.status}`; return <button key={r.id} type="button" className="mz-auto-dot" data-s={r.status} data-on={it ? "1" : undefined} aria-label={`Run ${says}${it ? " (shown)" : ""}`} title={says} onClick={() => F.set({ shown: it ? null : r.id })} />; })}</span> : <span>none yet</span>}</span>
         {run && <Now run={run} />}

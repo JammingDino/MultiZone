@@ -487,7 +487,7 @@ impl Translator {
                     if let Some(t) = &self.thread {
                         note_codex_limits(t);
                     }
-                    Err(v["error"]["message"].as_str().unwrap_or("Codex turn failed").to_string())
+                    Err(v["error"]["message"].as_str().unwrap_or("Codex couldn't finish the answer").to_string())
                 }
                 "error" => Err(v["message"].as_str().unwrap_or("Codex reported an error").to_string()),
                 _ => Ok(vec![]),
