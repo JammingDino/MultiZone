@@ -390,15 +390,15 @@ function ProjectForm({
 
   // An existing project saves itself, like the zone and provider editors. The
   // debounce is what makes switching projects safe — see ZoneForm.
-  useAutosave(project?.id, project?.id && name.trim() ? async () => {
+  const dropSave = useAutosave(project?.id, project?.id && name.trim() ? async () => {
     setSaving(true);
     try {
       await step.save(project!.id, form(), (f) => api.upsertProject(payload(f)));
       await refreshProjects();
       setSaveError(null);
     } catch (e) {
-      console.error("project autosave failed", e);
       setSaveError(e);
+      throw e;
     } finally { setSaving(false); }
   } : null, [name, icon, accentColor, defaultZoneId, contextSnippet, directory, defaultContextEnabled, lintCommand, testCommand, studyMode, approvals, spendLimit, review]);
 
@@ -411,6 +411,7 @@ function ProjectForm({
     setAskDelete(false);
     if (!project) return;
     await api.deleteProject(project.id, deleteChats);
+    dropSave();
     await refreshChats();
     onDeleted();
   }
@@ -1032,25 +1033,22 @@ function TagForm({
   }
 
   // An existing tag saves itself; see ProjectEditor.
-  useEffect(() => {
-    if (!tag?.id || !name.trim()) return;
-    const timer = setTimeout(async () => {
-      setSaving(true);
-      try {
-        await api.upsertTag({ id: tag.id, name: name.trim(), color, contextSnippet: contextSnippet.trim() || null });
-        await refreshTags();
-        setSaveError(null);
-      } catch (e) {
-        console.error("tag autosave failed", e);
-        setSaveError(e);
-      } finally { setSaving(false); }
-    }, 600);
-    return () => clearTimeout(timer);
-  }, [tag?.id, name, color, contextSnippet]);
+  const dropSave = useAutosave(tag?.id, tag?.id && name.trim() ? async () => {
+    setSaving(true);
+    try {
+      await api.upsertTag({ id: tag.id, name: name.trim(), color, contextSnippet: contextSnippet.trim() || null });
+      await refreshTags();
+      setSaveError(null);
+    } catch (e) {
+      setSaveError(e);
+      throw e;
+    } finally { setSaving(false); }
+  } : null, [name, color, contextSnippet]);
 
   async function onDelete() {
     if (!tag) return;
     await api.deleteTag(tag.id);
+    dropSave();
     onDeleted();
   }
 
