@@ -246,7 +246,8 @@ async function settle() {
   }
 }
 await settle();
-process.kill(pid, "SIGKILL"); up = false; await sleep(500);
+process.kill(pid, "SIGKILL"); up = false;
+await sleep(22000); // what lands within 20 s of a close counts as landed while it was up, all of it
 const flood = []; for (let i = 0; i < 12; i++) { flood.push(file()); await sleep(30); }
 for (let i = 0; i < 8; i++) await mail();
 sql("UPDATE triggers SET state = json_set(state, '$.lastPollAt', json_extract(state, '$.lastPollAt') - 3600000, '$.nextPollAt', 0) WHERE kind = 'imap'", true);
