@@ -139,6 +139,7 @@ export function VoiceTab() {
         </p>
         <div className="flex flex-col gap-2">
           <SettingSelect
+            label="Photo reading provider"
             value={appSettings.notebookVisionProviderId ?? ""}
             onChange={(v) => setAppSettings({ notebookVisionProviderId: v || null, notebookVisionModel: "" })}
           >
@@ -254,6 +255,7 @@ export function VoiceTab() {
               Microphone used for dictation.
             </p>
             <SettingSelect
+              label="Microphone"
               value={appSettings.sttInputDevice ?? ""}
               onChange={(v) => setAppSettings({ sttInputDevice: v || null })}
             >

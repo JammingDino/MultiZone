@@ -1224,6 +1224,7 @@ export const SETTINGS_INDEX: SettingsEntry[] = [
     "heading": "Notebook photos",
     "description": "Reads numbers off bench photos. Needs a vision model; you check each number first.",
     "keywords": [
+      "Photo reading provider",
       "The base zone's model",
       "Model (blank: the provider's default)"
     ]
@@ -1267,6 +1268,7 @@ export const SETTINGS_INDEX: SettingsEntry[] = [
     "keywords": [
       "Recorded here, converted on your computer (needs ffmpeg).",
       "Microphone used for dictation.",
+      "Microphone",
       "System default"
     ]
   },

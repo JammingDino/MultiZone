@@ -91,7 +91,7 @@ html.light {
   --color-accent-fill-hover: #2565bb;
   --color-accent-ink: #2971d1;
   --color-danger: #d63031;
-  --color-danger-ink: #c92a2b;
+  --color-danger-ink: #c02526;
   --viz-1: #2a78d6;
   --viz-2: #eb6834;
   --viz-3: #1baf7a;
@@ -358,7 +358,7 @@ summary:focus-visible {
 /* Fields, sliders' colour wells and pane dividers draw no ring of their own. They get one for someone
    using Tab (main.tsx sets data-keys), never on a click. */
 html[data-keys] :is(input:not([type="checkbox"], [type="radio"], [type="range"], [type="file"]), textarea:not(.mz-composer textarea), select, [data-trellis-part="divider"]):focus,
-:has(> input[type="color"]:focus-visible) {
+:has(> input:is([type="color"], [type="file"]):focus-visible) {
   outline: 2px solid var(--color-accent);
   outline-offset: 1px;
 }
