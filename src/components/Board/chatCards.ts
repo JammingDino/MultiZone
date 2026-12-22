@@ -35,6 +35,8 @@ import { WIDGET_ICON, drawChip, drawFace, drawFar, drawWidgetFace, el, makeFace,
 import { threadIn } from "./CardThread";
 import { HEAD as FLOW_HEAD, NODE, anchor, fromTrigger, nameOf, places } from "./flow/model";
 import { didOf } from "./flow/run";
+import { APPROVAL_ATTR } from "@/lib/approvalHere";
+import { leftOf } from "@/lib/approvalClock";
 import { STATUS_LABEL, cardOpen, readyWord, weekLines, type GoalCard, type GoalDetail, type WeekSummary } from "@/lib/goals";
 import { phoneStandalone } from "@/lib/remote/phone";
 import { openGoals } from "@/components/Goals/openGoals";
@@ -331,6 +333,9 @@ function widthOf(text: string, font: string, el: Element): number {
   return ruler.measureText(text).width;
 }
 
+/** Which of the week's counts stay when a widget is small. */
+const WEEK_FIRST = ["needs", "done", "failed", "working"];
+
 /** A short line saying what an approval would do: the app's own reason for asking, else the tool and its command or path. */
 function approvalLine(name: string, args: string): string {
   const a = askedOf(name, args), what = (a.said || a.call).replace(/\s+/g, " ").trim();
@@ -535,6 +540,7 @@ export class ChatCards {
   }
 
   destroy() {
+    window.clearInterval(this.asking);
     this.unsub.forEach((u) => u());
     this.goalEls.clear();
     this.autoEls.clear();
@@ -1289,7 +1295,7 @@ export class ChatCards {
       if (!now || now.name !== a.name || now.arguments !== a.arguments) { w.drawn = ""; this.drawWidget(w); return; }
       if (performance.now() - w.asked > 400) useApp.getState().respondApproval(c.id, now.zoneId, yes).catch(reportError("Couldn't answer that"));
     };
-    return { what, from: d && (d.added || d.removed) ? `${c.title}, +${d.added} -${d.removed}` : c.title, when: "", open, no: { text: "Deny", run: answer(false) }, ...(onePress(a.name, a.arguments) && whole(what) && !what.endsWith("…") ? { yes: { text: "Approve", run: answer(true) } } : {}) };
+    return { what, from: d && (d.added || d.removed) ? `${c.title}, +${d.added} -${d.removed}` : c.title, when: "", open, no: { text: "Deny", run: answer(false) }, ...(onePress(a.name, a.arguments) && whole(what) && !what.endsWith("…") ? { yes: { text: "Approve", run: answer(true) }, key: a.zoneId ? `${c.id}::${a.zoneId}` : c.id } : {}) };
   }
 
   /** Puts in what a widget shows now; the same as last time changes nothing on the page. */
@@ -1348,7 +1354,11 @@ export class ChatCards {
       if (!v) empty = "Reading the week…";
       else {
         if (look === "ledger") count = String(v.finished + v.failed + v.open);
-        face.facts = [{ name: "Finished", n: v.finished, s: "done" }, { name: "Still open", n: v.open, s: "working" }, ...(v.failed ? [{ name: "Failed", n: v.failed, s: "failed" }] : []), { name: "Ready for you", n: v.cardsWaiting, s: "needs" }].filter((x) => !plain || x.n || x.s === "done"); // little room: only what there is
+        face.facts = [{ name: "Finished", n: v.finished, s: "done" }, { name: "Still open", n: v.open, s: "working" }, ...(v.failed ? [{ name: "Failed", n: v.failed, s: "failed" }] : []), { name: "Ready for you", n: v.cardsWaiting, s: "needs" }];
+        if (plain) { // little room: what is waiting for you, then what is done, then the rest of what there is
+          const best = face.facts.filter((x) => x.n || x.s === "done").sort((a, b) => WEEK_FIRST.indexOf(a.s) - WEEK_FIRST.indexOf(b.s)).slice(0, Math.max(1, Math.floor(area / (look === "ledger" ? 30 : 28))));
+          face.facts = face.facts.filter((x) => best.includes(x));
+        }
         lines = weekLines(v).slice(1).filter((l) => !l.endsWith("waiting for you"));
       }
     } else if (kind === "goal") {
@@ -1391,6 +1401,7 @@ export class ChatCards {
     // A redraw keeps the keys where they were: on the same row or button, or the one now in its place.
     const at = [...w.list.querySelectorAll("button")].indexOf(document.activeElement as HTMLButtonElement);
     drawWidgetFace(w, w.lv, words, look);
+    if (words.asks?.some((a) => a.key)) { this.askTick(); this.asking ||= window.setInterval(this.askTick, 1000); }
     const done = face.facts?.[0], left = face.facts?.slice(1).filter((x) => x.n).map((x) => `${x.n} ${x.name.toLowerCase()}`).join(", "); // the week's goals
     drawFar(w.el, w.lv ? null : { icon: WIDGET_ICON[kind] ?? WIDGET_ICON.chats!, title: kind === "spend" && w.sw < 130 ? "Spend" : title, tone, first: true, big: (face.big ?? (done ? String(done.n) : count)) || undefined, of: face.of ?? (done && "finished"), steps: face.steps, now: (all.length ? all[0]!.title : empty) || (done ? left : face.sub) || undefined }, w.sw, w.sh);
     if (at >= 0) { const now = [...w.list.querySelectorAll("button")]; now[Math.min(at, now.length - 1)]?.focus({ preventScroll: true }); }
@@ -1623,6 +1634,14 @@ export class ChatCards {
 
   private beats = 0; private beatAt = 0;
   private calm = window.matchMedia("(prefers-reduced-motion: reduce)");
+  private asking = 0;
+  /** How long each ask on a widget has left, said in place: it is not redrawn, so a press on it is never lost. */
+  private askTick = () => {
+    const all = [...this.widgets.values()].flatMap((w) => [...w.list.querySelectorAll<HTMLElement>(`[${APPROVAL_ATTR}]`)]);
+    if (!all.length) { window.clearInterval(this.asking); this.asking = 0; }
+    for (const e of all) { const t = e.querySelector(".mz-wg-from time"), left = leftOf(e.getAttribute(APPROVAL_ATTR)!); if (t && t.textContent !== left) t.textContent = left; }
+  };
+
   /**
    * What moves in the cards (dots, runs of light, spinners, the ring) is moved on here, eight times a second, while the view is
    * still: a CSS animation that runs costs every frame the screen draws, 240 a second on a fast one, and even a paused one is

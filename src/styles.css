@@ -1800,7 +1800,7 @@ html.glass .mz-splash-tile {
 .mz-wg-askt { pointer-events: auto; display: block; min-width: 0; text-align: left; border-radius: 6px; }
 .mz-wg-askt:hover .mz-wg-what { text-decoration: underline; text-decoration-thickness: 1px; text-underline-offset: 3px; }
 .mz-wg-what { font-weight: 600; font-size: 14px; line-height: 19px; display: -webkit-box; -webkit-line-clamp: var(--what, 2); -webkit-box-orient: vertical; overflow: hidden; overflow-wrap: anywhere; }
-.mz-wg-from { display: flex; gap: 8px; font-size: 12px; line-height: 17px; color: var(--mute); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.mz-wg-from { display: flex; gap: 8px; font-size: 12px; line-height: 17px; color: var(--mute); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; } .mz-wg-from > span { min-width: 0; overflow: hidden; text-overflow: ellipsis; }
 .mz-wg-ask .mz-gc-btns { align-items: center; gap: 8px; margin-top: 10px; } .mz-wg-after { font-size: 12px; color: var(--mute); }
 .mz-wg .mz-gc-btn { min-height: 30px; padding: 0 13px; font-weight: 550; color: var(--on); border-color: color-mix(in srgb, var(--on) 26%, transparent); }
 .mz-wg .mz-gc-btn.yes { background: var(--color-accent-fill); border-color: var(--color-accent-fill); color: var(--color-on-accent); }
@@ -1972,7 +1972,9 @@ html.glass .mz-splash-tile {
 .mz-gc[data-state="finished"] { padding-top: 8px; padding-bottom: 8px; }
 .mz-gc[data-state="finished"] .mz-gc-title { font-weight: 550; }
 /* The goal's lead stands a little above the board even while it waits: it is where the goal starts. */
-.mz-gc[data-sub="lead"]:is([data-state="idle"], [data-state="done"]) { background: color-mix(in srgb, var(--gc-fill) 86%, var(--color-text) 6%); border-color: color-mix(in srgb, var(--gc-edge) 40%, var(--color-accent) 35%); border-width: 1.5px; }
+.mz-gc[data-sub="lead"]:is([data-state="idle"], [data-state="done"]):not([data-deep="1"]) { background: color-mix(in srgb, var(--gc-fill) 94%, var(--color-text)); } /* the chat in it, once drawn, keeps a chat's own ground */
+html.light .mz-gc[data-sub="lead"]:is([data-state="idle"], [data-state="done"]):not([data-deep="1"]) { background: color-mix(in srgb, var(--gc-fill) 94%, var(--color-accent)); } /* grey on light reads as switched off */
+.mz-gc[data-sub="lead"]:is([data-state="idle"], [data-state="done"]) { border-color: color-mix(in srgb, var(--gc-edge) 40%, var(--color-accent) 35%); border-width: 1.5px; }
 
 /* Step 3: a goal in detail. Over the frame's ground (drawn on the canvas): its band, the goal's line from the lead to the
    end with a branch into each sub-agent, those not started yet, the end. Lines keep their width on screen at any zoom.

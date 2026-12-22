@@ -4133,9 +4133,9 @@ function OpenBoard({ boardId, onGone }: { boardId: string; onGone: () => void })
           )}
         </div>
       )}
-      {up && styles && !phone && !panelOpen && <EdgeTab side="right" what="style panel" open={false} onToggle={() => foldPanel(true)} icon={styleOver ? <SlidersHorizontal size={13} /> : undefined} style={styleOver ? { right: styleOver - EDGE, top: notebookTop + 12 /* on the notebook's own edge, however short it is */ } : undefined} className={styleOver ? "" : "right-0 top-1/2 -mt-6"} />}
+      {up && styles && !phone && !panelOpen && !(notebookOut && compact) && <EdgeTab side="right" what="style panel" open={false} onToggle={() => foldPanel(true)} icon={styleOver ? <SlidersHorizontal size={13} /> : undefined} style={styleOver ? { right: styleOver - EDGE, top: notebookTop + 12 /* on the notebook's own edge, however short it is */ } : undefined} className={styleOver ? "" : "right-0 top-1/2 -mt-6"} />}
       {paperMenu && (
-        <div role="group" aria-label="Paper" style={{ left: EDGE, right: phone ? EDGE : undefined, bottom: under + 6, "--pop-from": "0 100%" } as React.CSSProperties}
+        <div role="group" aria-label="Paper" style={{ left: EDGE + (notebookTakes && shown.notebookSide === "left" ? NOTEBOOK_W : 0), right: phone ? EDGE : undefined, bottom: under + 6, "--pop-from": "0 100%" } as React.CSSProperties}
           className="mz-ink mz-ink-pop pointer-events-auto absolute z-20 flex max-w-[calc(100%-16px)] flex-col gap-1.5 rounded-2xl bg-[var(--color-panel)] p-3 text-xs">
           <div className="-mt-1 flex items-center justify-between"><p className="font-semibold text-[var(--color-text)]">Paper</p>
             <button type="button" aria-label="Close" onClick={() => setPaperMenu(false)} className="-mr-1 grid h-7 w-7 place-items-center rounded-lg text-[var(--color-text-muted)] hover:bg-[var(--color-panel-hover)] hover:text-[var(--color-text)] coarse:h-11 coarse:w-11"><X size={15} /></button></div>
@@ -4185,7 +4185,7 @@ function OpenBoard({ boardId, onGone }: { boardId: string; onGone: () => void })
         </div>
       )}
       {panelOpen && (
-        <div style={phone ? { left: EDGE, right: EDGE, bottom: under + 6 } : { top: styleOver ? notebookTop /* side by side with it */ : over + (padOn ? 76 : 6), bottom: under + (padOn ? 76 : 6), right: EDGE + styleOver }} className={`absolute z-10 flex items-center${phone ? " mz-ph-style" : ""}`}>
+        <div style={phone ? { left: EDGE, right: EDGE, bottom: under + 6 } : { top: styleOver ? notebookTop /* side by side with it */ : over + (padOn ? 76 : 6), bottom: under + (padOn ? 76 : 6), right: EDGE + (styleOver || (notebookId && !notebookOut && shown.notebookSide !== "left" ? 16 : 0)) /* clear of the notebook, or of its handle at the edge */ }} className={`absolute z-10 flex items-center${phone ? " mz-ph-style" : ""}`}>
         <aside aria-label="Style" onKeyDown={(e) => e.stopPropagation()}
           onClick={(e) => { if (e.detail && (e.target as HTMLElement).matches('input[type="range"], input[type="checkbox"]')) wrapRef.current?.focus({ preventScroll: true }); }} // set by hand: the board's own keys go on working
           className={`pointer-events-none flex h-full min-h-0 ${styleOver ? "items-start" : "items-center"} gap-2 text-xs`}>
@@ -4477,7 +4477,7 @@ function OpenBoard({ boardId, onGone }: { boardId: string; onGone: () => void })
       {notebookId && (
         <NotebookPanel notebookId={notebookId} boardId={boardId} out={notebookOut} side={shown.notebookSide === "left" ? "left" : "right"} full={compact} chrome={up} say={setNote}
           onOut={(boardNotebookShown) => setApp({ boardNotebookShown })} onSide={(boardNotebookSide) => setApp({ boardNotebookSide })}
-          top={notebookTop} bottom={under + (padOn && !compact && shown.notebookSide !== "left" ? 76 : 6)} edge={toolsOn && (compact || shown.notebookSide === "left") ? (compact ? 64 : 80) : EDGE /* a phone's full-width notebook stops short of the tool rail */}
+          top={notebookTop} bottom={under + (padOn && !compact && shown.notebookSide !== "left" ? 76 : 6)} edge={EDGE}
           handle={(open, onToggle, className) => (phone && !open ? null : <EdgeTab side={shown.notebookSide === "left" ? "left" : "right"} id="notebook" icon={open ? <X size={15} /> : <NotebookPen size={13} />} inline what="notebook" hint="Hide the notebook; a recording goes on" open={open} onToggle={onToggle} style={open ? undefined : { top: over + 14 }} className={className} />)} />
       )}
       {up && !phone && !topOn && <EdgeTab side="top" what="board actions" open={false} onToggle={() => setApp({ boardTopShown: true })} className="left-1/2 top-0 -ml-6" />}

@@ -7,7 +7,7 @@
  */
 
 /** The data attribute a chat's own approval card carries: the approval's key (`chatId`, or `chatId::zoneId`).
- *  A board's "N need you" carries those of all its waiting cards, one a line: it takes you to each. */
+ *  A board's "N need you" carries those of all its waiting cards, one a line: it takes you to each; an ask on its needs-you widget, its own. */
 export const APPROVAL_ATTR = "data-approval-key";
 
 /** The queue minus the approvals whose in-chat card is reachable right now. */
@@ -26,7 +26,11 @@ function reachable(el: Element, doc: Document): boolean {
   const y0 = Math.max(r.top, 0), y1 = Math.min(r.bottom, view.innerHeight);
   // Mostly off the screen counts as not there: the buttons would be out of reach.
   if (x1 - x0 < r.width * 0.9 || y1 - y0 < r.height * 0.9) return false;
-  const probes: [number, number][] = [[(x0 + x1) / 2, (y0 + y1) / 2], [x0 + 8, y0 + 8], [x1 - 8, y1 - 8]];
+  const c = Math.max(8, Math.min(24, r.height * 0.16)); // inside a round end, however big it is drawn
+  const probes: [number, number][] = [[(x0 + x1) / 2, (y0 + y1) / 2], [x0 + c, y0 + c], [x1 - c, y1 - c]];
+  const parts = [...el.querySelectorAll("button")];
+  // On a board only its words and buttons take a press (the rest drags the board): each of those has to be reachable.
+  if (parts.length && view.getComputedStyle(el).pointerEvents === "none") return parts.every((p) => reachable(p, doc));
   return probes.every(([x, y]) => { const hit = doc.elementFromPoint(x, y); return !!hit && el.contains(hit); });
 }
 

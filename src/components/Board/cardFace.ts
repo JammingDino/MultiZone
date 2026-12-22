@@ -2,6 +2,7 @@
 // board and keeps them up to date; the design page (src/prototypes/grid-cards) shows the same ones with made-up words. Their
 // colours come from the state they say (`data-tone`, lib/gridTheme.ts toneCss), their layout from styles.css.
 import { chipWord, farPlan, whenWord, type CardState } from "@/lib/gridCards";
+import { APPROVAL_ATTR } from "@/lib/approvalHere";
 import type { GridLook } from "@/lib/gridTheme";
 
 export const el = <K extends keyof HTMLElementTagNameMap>(tag: K, cls: string, text?: string) => { const e = document.createElement(tag); e.className = cls; if (text !== undefined) e.textContent = text; return e; };
@@ -129,7 +130,7 @@ export function makeWidgetFace(): WidgetFace {
 /** Something a widget's button does; `text` is its words, or its name when it is only a mark. */
 export interface Act { text: string; run: () => void }
 /** What waits for you, answered on the widget: `yes` and `no` answer it, `open` shows it where it is. */
-export interface Ask { what: string; from: string; when: string; yes?: Act; no?: Act; open: Act }
+export interface Ask { what: string; from: string; when: string; /** Shown whole, with its answers: the approval it is, so the top bar leaves it to this (approvalHere.ts). */ key?: string; yes?: Act; no?: Act; open: Act }
 export interface WidgetWords {
   kind: string; title: string; tone: CardState;
   /** How many, beside its name. */
@@ -184,9 +185,11 @@ function dayChart(look: GridLook, days: NonNullable<WidgetWords["days"]>): HTMLE
   return box;
 }
 function askBlock(a: Ask): HTMLElement {
-  const e = el("div", "mz-wg-ask"), t = el("button", "mz-wg-askt"), from = el("span", "mz-wg-from", a.from), btns = el("div", "mz-gc-btns");
+  const e = el("div", "mz-wg-ask"), t = el("button", "mz-wg-askt"), from = el("span", "mz-wg-from"), btns = el("div", "mz-gc-btns");
   t.type = "button"; t.title = a.open.text; t.append(el("span", "mz-wg-what", a.what), from);
-  if (a.when) from.append(el("time", "", a.when));
+  from.append(el("span", "", a.from)); // cut before the time beside it is
+  if (a.when || a.key) from.append(el("time", "", a.when));
+  if (a.key) e.setAttribute(APPROVAL_ATTR, a.key);
   t.addEventListener("click", (ev) => { ev.stopPropagation(); a.open.run(); });
   if (a.yes) btns.append(button("mz-gc-btn yes", a.yes)); else btns.append(button("mz-gc-btn yes", a.open));
   if (a.no) btns.append(button("mz-gc-btn", a.no));
