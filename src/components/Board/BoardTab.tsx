@@ -2741,11 +2741,15 @@ function OpenBoard({ boardId, onGone }: { boardId: string; onGone: () => void })
     const tl = (label: string, to: Tool, Icon: MenuItem["Icon"]): MenuItem => A(label, Icon, () => setTool(to), { on: tool === to });
     const fr = framesOf(strokes.current).slice(0, 16);
     const toFrame = (f: (typeof fr)[number]) => { const cv = canvasRef.current; if (cv) go(fitView([f], cv.clientWidth, cv.clientHeight, 24, 4)); };
+    const tools: MenuSection[] = [
+      { k: "tiles", items: [tl("Pen", "pen", Pen), tl("Highlight", "highlighter", Highlighter), tl("Eraser", "eraser", Eraser), tl("Select", "select", MousePointer2)] },
+      { k: "tiles", items: [tl("Laser", "laser", Crosshair), tl("Lasso", "lasso", Lasso), tl("Text", "text", Type), tl("Note", "note", StickyNote)] },
+    ];
     if (c.held) { // one movement: what a hand reaches for while drawing, and the rest a step further
       const full = buildMenu({ ...c, held: false });
       // A ring round the pointer: the eight tools, Paste here and Add here a short slide away, colours over them, sizes under, and the rest (pen setups, …) in its middle.
       return { title: "Board", ring: true, subs: { ...full.subs, more: [full.main[0]!, ...full.main.filter((s) => s.k !== "tiles" && !(s.k === "title" && s.text === "Tool"))] }, main: [
-        ...full.main.slice(2, 4),
+        ...tools,
         { k: "tiles", items: [A("Paste here", ClipboardPaste, () => void pasteHere([c.bx, c.by])), { label: "Add here", Icon: Plus, sub: "add" }] }, // Paste was praised where it was: kept a slide away
         { k: "swatches", label: "Colour", colours: darkUi ? COLOURS_DARK : COLOURS, value: colour, pick: (v) => { pickColour(v); if (tool !== "pen" && tool !== "highlighter") setTool("pen"); } },
         { k: "sizes", label: "Size", of: SIZES.length, value: sz, pick: (i) => { setSize(SIZES[i]); if (tool !== "pen" && tool !== "highlighter") setTool("pen"); } },
@@ -2767,9 +2771,7 @@ function OpenBoard({ boardId, onGone }: { boardId: string; onGone: () => void })
         A(notebookId ? "Notebook" : "Record a meeting (notebook)", Mic, () => void openNotebook()), A("Share as a pack…", Package, () => openPacks({ share: { boardIds: [boardId] } })), A(nib === "chisel" ? "Chisel nib (on)" : "Chisel nib", Pencil, () => setNib(nib === "chisel" ? "round" : "chisel"), { on: nib === "chisel" }),
       ] }] }, main: [
       { k: "tiles", items: [A("Paste here", ClipboardPaste, () => void pasteHere([c.bx, c.by])), A("Select all", BoxSelect, () => { sel.current = strokes.current.flatMap((it, i) => (it.lk ? [] : [i])); setSelN(sel.current.length); setTool("select"); redraw(); }, { off: !strokes.current.length }), A("Fit view", Maximize2, fitNow), A("Frame here", Frame, () => { const f: BoardItem = { t: "frame", x: c.bx - 200, y: c.by - 140, w: 400, h: 280 }; commit([f, ...strokes.current]); sel.current = [0]; setSelN(1); setTool("select"); redraw(); })] },
-      { k: "title", text: "Tool" },
-      { k: "tiles", items: [tl("Pen", "pen", Pen), tl("Highlight", "highlighter", Highlighter), tl("Eraser", "eraser", Eraser), tl("Select", "select", MousePointer2)] },
-      { k: "tiles", items: [tl("Laser", "laser", Crosshair), tl("Lasso", "lasso", Lasso), tl("Text", "text", Type), tl("Note", "note", StickyNote)] },
+      ...(toolsOn ? [] : [{ k: "title", text: "Tool" } as MenuSection, ...tools]), // the toolbar has them, while it is shown
       { k: "rows", items: [
         { label: "Add here…", Icon: Plus, sub: "add" }, ...(framesOf(strokes.current).length ? [{ label: "Frames on this page…", Icon: Frame, sub: "frames" } as MenuItem] : []),
         { label: "Measure…", Icon: Ruler, sub: "measure" }, { label: "Board…", Icon: Info, sub: "board" }, ...unlockAll,
@@ -2779,7 +2781,7 @@ function OpenBoard({ boardId, onGone }: { boardId: string; onGone: () => void })
         ...pens.map((q, n) => A(q.name, Bookmark, () => usePen(q), { on: isPen(q, t, colour, sz) && tool === q.tool, hint: n < 8 ? `Alt+${n + 1}` : undefined })),
         A("Keep this pen as a setup", BookmarkPlus, keepPen),
       ] },
-      redoUndo,
+      ...(topOn ? [] : [redoUndo]),
     ] };
   };
   /** Open the board's notebook, making one first: record or import a meeting, its write-up lands on this board. */
