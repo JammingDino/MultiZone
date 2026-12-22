@@ -202,6 +202,8 @@ export interface TriggerInput {
 }
 export interface TriggerRun {
   id: string;
+  /** Background jobs this ended run started that are still going, by the chat whose terminals hold them. */
+  background?: { chatId: string; count: number }[];
   triggerId: string;
   triggerName: string;
   firedAt: number;

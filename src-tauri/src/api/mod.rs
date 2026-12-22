@@ -960,6 +960,10 @@ async fn auth_mw(
 
     let token = token.to_string();
     let Some(device) = crate::remote::devices::authenticate(&st.db, &token).await else {
+        // A phone clears the words it kept for this computer only on this answer.
+        if crate::remote::devices::is_revoked(&st.db, &token).await {
+            return (StatusCode::UNAUTHORIZED, Json(json!({ "error": "revoked" }))).into_response();
+        }
         return unauthorized();
     };
     let address = peer_address(&req);

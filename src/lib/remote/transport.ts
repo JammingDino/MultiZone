@@ -30,6 +30,8 @@
 import { invoke as tauriInvoke } from "@tauri-apps/api/core";
 import { clearDrafts } from "@/lib/drafts";
 import { clearUnsent } from "@/lib/unsentStore";
+import { clearIfRevoked } from "@/lib/revoked";
+import { setWordsOwner } from "@/lib/wordsOwner";
 import { listen as tauriListen, type UnlistenFn } from "@tauri-apps/api/event";
 import { GUI_ONLY, ROUTE_MAP } from "./routeMap.generated";
 import {
@@ -243,6 +245,8 @@ async function appVersion(): Promise<string> {
   const res = await fetch(`${session?.baseUrl ?? location.origin}/api/health`);
   return ((await readBody(res)) as { version?: string } | undefined)?.version ?? "";
 }
+
+setWordsOwner(() => (localBrowser ? undefined : session?.deviceId));
 
 // A phone on its own keeps its saved computers but talks to its own backend.
 if (!localBrowser && !phoneStandalone()) session = fromSaved();
@@ -763,6 +767,8 @@ async function runEventStream() {
         // computer or pair again. A browser tab's session ends with the app.
         if (localBrowser) endLocal();
         else if (session) {
+          await clearIfRevoked(res, session.deviceId);
+          if (controller.signal.aborted) return; // switched computers meanwhile
           forgetConnection(session.deviceId);
           unpaired = true;
         }
