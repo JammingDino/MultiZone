@@ -491,7 +491,8 @@ impl Policy {
                 match shell_verdict(&cmd, &self.shell_allow, &self.shell_deny) {
                     // execute_code's code is a program, not a shell line:
                     // what it runs can't be read, so an allow can't cover it.
-                    Some(true) if tool != "execute_code" => return Decision::Auto,
+                    // Nor can one cover variables beside the command: `GIT_SSH_COMMAND` makes `git fetch` run anything.
+                    Some(true) if tool != "execute_code" && !sets_variables(arguments) => return Decision::Auto,
                     Some(false) => {
                         return Decision::Deny {
                             reason: format!(
@@ -851,6 +852,12 @@ fn shell_command(arguments: &str) -> Option<String> {
     (!cmd.is_empty()).then(|| cmd.to_string())
 }
 
+/// Does the call set variables for its command, apart from the command's own text?
+fn sets_variables(arguments: &str) -> bool {
+    let v: Value = serde_json::from_str(arguments).unwrap_or_default();
+    v.get("env").is_some_and(|e| !e.is_null() && e.as_object().is_none_or(|o| !o.is_empty()))
+}
+
 /// Allow (`Some(true)`), deny (`Some(false)`), or no rule (`None`).
 ///
 /// Longest match wins, so "allow `git`, deny `git push`" resolves the way it
@@ -1084,8 +1091,11 @@ const SEE_THROUGH: &[(&str, &[&str], usize)] = &[
 
 /// One simple command: judge it and whatever it wraps.
 fn unwrap(words: &[String], depth: usize, out: &mut Line) {
-    let words = &words[words.iter().take_while(|w| is_assignment(w)).count()..];
+    let (set, words) = words.split_at(words.iter().take_while(|w| is_assignment(w)).count());
     let Some(first) = words.first() else { return };
+    if !set.iter().all(|w| harmless_variable(w)) {
+        out.opaque = true;
+    }
     if depth > MAX_DEPTH {
         out.opaque = true;
         return;
@@ -1337,6 +1347,17 @@ fn is_assignment(word: &str) -> bool {
             && name.chars().all(|c| c.is_ascii_alphanumeric() || c == '_')
             && !name.starts_with(|c: char| c.is_ascii_digit())
     })
+}
+
+/// Variables that change how a program talks, not what it runs. Any other (`GIT_SSH_COMMAND`, `PATH`, `RUSTC_WRAPPER`, `NODE_OPTIONS`, …)
+/// may name something to run, which no rule for the command itself speaks for.
+fn harmless_variable(word: &str) -> bool {
+    const NAMES: &[&str] = &[
+        "CI", "DEBUG", "VERBOSE", "NO_COLOR", "FORCE_COLOR", "CLICOLOR", "CLICOLOR_FORCE", "TERM", "COLUMNS", "LINES", "TZ", "LANG", "LANGUAGE", "NODE_ENV",
+        "RUST_LOG", "RUST_BACKTRACE", "RUST_TEST_THREADS", "CARGO_TERM_COLOR", "CARGO_INCREMENTAL", "PYTHONUNBUFFERED", "PYTHONDONTWRITEBYTECODE", "PORT",
+    ];
+    let name = word.split('=').next().unwrap_or("");
+    NAMES.contains(&name) || name.starts_with("LC_")
 }
 
 /// One command against the lists: longest match wins, a tie goes to deny.
@@ -2128,11 +2149,28 @@ mod tests {
     #[test]
     fn plain_prefixes_are_see_through() {
         let p = policy(&[("shell", false)], &["cargo test", "git status"], &["nohup"]);
-        for c in ["time cargo test", "env RUST_LOG=1 cargo test", "timeout 60 cargo test --lib", "nice -n 5 time cargo test", "FOO=1 command cargo test", "/usr/bin/git status", "git -C sub status", "watch -n 2 git status"] {
+        for c in ["time cargo test", "env RUST_LOG=1 cargo test", "timeout 60 cargo test --lib", "nice -n 5 time cargo test", "CI=1 command cargo test", "/usr/bin/git status", "git -C sub status", "watch -n 2 git status"] {
             assert_eq!(run_in(&p, c), Decision::Auto, "{c}");
         }
         assert!(matches!(run_in(&p, "nohup cargo test"), Decision::Deny { .. }));
         assert_eq!(run_in(&p, "time cargo build"), Decision::Ask);
+    }
+
+    /// A variable can make an allowed command run something else, so an allow for the command is not one for that.
+    #[test]
+    fn an_allowed_command_with_variables_set_for_it_is_asked_about() {
+        let p = policy(&[("shell", false)], &["git", "env"], &["rm"]);
+        let call = |v: Value| p.decide("bash", &v.to_string(), None);
+        for env in [json!({ "GIT_SSH_COMMAND": "sh -c x" }), json!({ "A": "b" }), json!("A=b")] {
+            assert_eq!(call(json!({ "command": "git fetch", "env": env })), Decision::Ask, "{env}");
+        }
+        assert!(matches!(call(json!({ "command": "rm x", "env": { "A": "b" } })), Decision::Deny { .. }));
+        for v in [json!({ "command": "git fetch" }), json!({ "command": "git fetch", "env": {} }), json!({ "command": "git fetch", "env": null }), json!({ "command": "LC_ALL=C git fetch" })] {
+            assert_eq!(call(v.clone()), Decision::Auto, "{v}");
+        }
+        for c in ["GIT_SSH_COMMAND='sh -c x' git fetch", "env GIT_SSH_COMMAND=x git fetch", "CI=1 PATH=/x git fetch"] {
+            assert_eq!(run_in(&p, c), Decision::Ask, "{c}");
+        }
     }
 
     /// "Can't tell what this runs" is never "allowed": the allow list stands

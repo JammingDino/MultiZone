@@ -1,6 +1,6 @@
 import { Terminal, FileText, FolderTree, Search, Globe, Send, Users, Plug, Wrench } from "lucide-react";
-import { familyOf } from "./families";
-import { Shaped } from "./Shaped";
+import { commandKey, familyOf, fieldLines, pathsOf, plainly } from "./families";
+import { WholeText } from "./WholeText";
 import { humanizeTool, useToolName } from "@/lib/useToolName";
 
 /**
@@ -20,7 +20,12 @@ import { humanizeTool, useToolName } from "@/lib/useToolName";
  */
 export function IntentVisual({ name, args }: { name: string; args: any }): React.ReactElement {
   const a = (args ?? {}) as Record<string, unknown>;
-  const str = (k: string): string => (typeof a[k] === "string" ? (a[k] as string) : "");
+  const str = (k: string): string => (typeof a[k] === "string" ? plainly(a[k] as string) : "");
+  /** The fields not named here, whole. */
+  const more = (...shown: string[]) => {
+    const text = fieldLines(a, shown);
+    return text && <WholeText text={text} testid="approval-more" className="max-h-60 text-2xs text-[var(--color-text-muted)]" />;
+  };
   const shown = useToolName(name);
 
   // Acting in the user's name: every field in full, since Approve sends exactly this.
@@ -34,6 +39,7 @@ export function IntentVisual({ name, args }: { name: string; args: any }): React
           <p className="mb-1 text-xs" data-testid="draft-subject"><span className="text-[var(--color-text-muted)]">Subject: </span>{str("subject")}{str("replyTo") && <span className="text-[var(--color-text-muted)]"> · a reply in the same thread</span>}</p>
         )}
         <pre data-testid="outward-text" className="max-h-[50vh] overflow-auto whitespace-pre-wrap break-words rounded bg-[var(--color-bg)] px-2 py-1.5 text-[12px] leading-relaxed text-[var(--color-text)]">{text}</pre>
+        {name === "gmail_create_draft" ? more("to", "subject", "body", "replyTo") : more("repo", "issue", name === "github_comment" ? "body" : "label")}
       </Frame>
     );
   }
@@ -42,82 +48,60 @@ export function IntentVisual({ name, args }: { name: string; args: any }): React
     case "terminal": {
       // The command, as a command. This is the case the whole component exists
       // for: it is the difference between "run a tool" and "run `rm -rf /`".
-      const cmd = str("command") || str("code") || str("input");
-      if (!cmd) break;
-      const cwd = str("cwd") || str("working_dir");
+      const key = commandKey(name, a);
+      if (!key) break;
       return (
-        <Frame icon={Terminal} title={label(name)} subtitle={cwd || undefined}>
-          <pre className="overflow-x-auto whitespace-pre-wrap break-all rounded bg-[var(--color-bg)] px-2 py-1.5 font-mono text-[12px] leading-relaxed text-[var(--color-text)]">
-            {cmd}
-          </pre>
+        <Frame icon={Terminal} title={label(name)}>
+          <WholeText text={str(key)} className="text-[12px] text-[var(--color-text)]" />
+          {more(key)}
         </Frame>
       );
     }
 
-    case "diff": {
+    case "diff":
+    case "file": {
       // A diff is rendered by the caller when the backend produced a preview;
       // this is the fallback for a create with no previous version to diff.
-      const path = str("path");
-      const content = str("content") || str("new_text");
-      if (!path) break;
+      const [from, to] = [str("from"), str("to")];
+      const paths = pathsOf(a);
+      if (from && to) return <Frame icon={FileText} title={label(name)} subtitle={`${from} → ${to}`}>{more("from", "to")}</Frame>;
+      if (!paths.length) break;
       return (
-        <Frame icon={FileText} title={label(name)} subtitle={path}>
-          {content && (
-            <pre className="max-h-40 overflow-auto whitespace-pre-wrap break-all rounded bg-[var(--color-bg)] px-2 py-1.5 font-mono text-2xs leading-relaxed text-[var(--color-text-muted)]">
-              {content.slice(0, 2000)}
-              {content.length > 2000 && "\n…"}
-            </pre>
-          )}
+        <Frame icon={FileText} title={label(name)} subtitle={plainly(paths.join(", "))}>
+          {paths.includes(String(a.path ?? "").trim()) ? more("path") : more()}
         </Frame>
-      );
-    }
-
-    case "file": {
-      const path = str("path") || str("from");
-      if (!path) break;
-      const to = str("to");
-      return (
-        <Frame icon={FileText} title={label(name)} subtitle={to ? `${path} → ${to}` : path} />
       );
     }
 
     case "tree": {
       const path = str("path") || str("dir") || ".";
-      return <Frame icon={FolderTree} title={label(name)} subtitle={`${path}${str("pattern") ? `  ${str("pattern")}` : ""}`} />;
+      return <Frame icon={FolderTree} title={label(name)} subtitle={`${path}${str("pattern") ? `  ${str("pattern")}` : ""}`}>{more(str("path") ? "path" : "dir", "pattern")}</Frame>;
     }
 
     case "match": {
-      const q = [str("query") || str("pattern") || str("text"), str("path")].filter(Boolean).join("  in ");
-      return <Frame icon={Search} title={label(name)} subtitle={q || undefined} />;
+      const key = ["query", "pattern", "text"].find((k) => str(k)) ?? "query";
+      return <Frame icon={Search} title={label(name)} subtitle={[str(key), str("path")].filter(Boolean).join("  in ") || undefined}>{more(key, "path")}</Frame>;
     }
 
     case "web":
     case "page": {
       const q = [str("url"), str("query")].filter(Boolean).join("  ");
-      return <Frame icon={Globe} title={label(name)} subtitle={q || undefined} />;
+      return <Frame icon={Globe} title={label(name)} subtitle={q || undefined}>{more("url", "query")}</Frame>;
     }
 
     case "http": {
-      const method = (str("method") || "GET").toUpperCase();
       const url = str("url");
       if (!url) break;
-      return (
-        <Frame icon={Send} title={label(name)} subtitle={`${method} ${url}`}>
-          {str("body") && (
-            <pre className="max-h-32 overflow-auto whitespace-pre-wrap break-all rounded bg-[var(--color-bg)] px-2 py-1.5 font-mono text-2xs text-[var(--color-text-muted)]">
-              {str("body").slice(0, 1000)}
-            </pre>
-          )}
-        </Frame>
-      );
+      return <Frame icon={Send} title={label(name)} subtitle={`${(str("method") || "GET").toUpperCase()} ${url}`}>{more("url", "method")}</Frame>;
     }
 
     case "agent": {
-      const zone = str("zone") || str("subchat_id");
-      const task = str("task") || str("message");
+      const zone = str("zone") ? "zone" : "subchat_id";
+      const task = str("task") ? "task" : "message";
       return (
-        <Frame icon={Users} title={label(name)} subtitle={zone || undefined}>
-          {task && <p className="text-xs leading-relaxed text-[var(--color-text)]">{task}</p>}
+        <Frame icon={Users} title={label(name)} subtitle={str(zone) || undefined}>
+          {str(task) && <p className="whitespace-pre-wrap text-xs leading-relaxed text-[var(--color-text)] [overflow-wrap:anywhere]">{str(task)}</p>}
+          {more(zone, task)}
         </Frame>
       );
     }
@@ -127,14 +111,10 @@ export function IntentVisual({ name, args }: { name: string; args: any }): React
   }
 
   // MCP tools carry a server-defined schema we know nothing about, so the
-  // arguments themselves are the intent — shaped, not stringified.
+  // arguments themselves are the intent, each whole.
   return (
     <Frame icon={shown.server ? Plug : Wrench} title={shown.label} subtitle={shown.server ?? undefined}>
-      {Object.keys(a).length > 0 ? (
-        <Shaped value={a} />
-      ) : (
-        <p className="text-xs text-[var(--color-text-muted)]">No arguments.</p>
-      )}
+      {more() || <p className="text-xs text-[var(--color-text-muted)]">No arguments.</p>}
     </Frame>
   );
 }

@@ -1032,15 +1032,15 @@ function ToolApprovalBanner({
               already the best possible answer to "what will this do"; anything
               else gets the intent visual. Raw JSON stays available, one click
               down, for the times the shaped view is not enough. */}
-          {typeof parsedArgs?.submits === "string" && (
+          {asked.said && (
             // The agent's browser is about to submit, sign in or pay (docs/BROWSER.md), or a tool to open a place with saved keys (docs/SANDBOX.md).
             <p className="mb-2 text-sm font-medium text-[var(--color-text)] [overflow-wrap:anywhere]" data-testid="browser-submit">
-              {parsedArgs.submits}
+              {asked.said}
             </p>
           )}
           {asked.extra && <p className="mb-2 text-xs text-[var(--color-text-muted)] [overflow-wrap:anywhere]">The agent also wrote: {asked.extra}</p>}
           <div className="mb-3 narrow:max-h-[30vh] narrow:overflow-y-auto">
-            {diff ? (
+            {hunkCount > 0 && diff ? (
               <>
                 <DiffView
                   diff={diff}
@@ -1054,7 +1054,11 @@ function ToolApprovalBanner({
                 )}
               </>
             ) : (
+              <>
+              {/* No changed lines to show (too big, binary, or an edit that will not match): the reason, then the call itself. */}
+              {diff && <DiffView diff={diff} />}
               <IntentVisual name={toolName} args={(({ submits: _said, "other fields": _other, "submits (from the agent)": _theirs, ...rest }) => rest)(parsedArgs ?? {})} />
+              </>
             )}
           </div>
           {showArgs && (
