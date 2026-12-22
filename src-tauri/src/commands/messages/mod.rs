@@ -1216,7 +1216,9 @@ async fn run_regenerate(
     chat_id: &str,
     cancel: Arc<AtomicBool>,
 ) -> AppResult<()> {
-    run_turn(ctx, sink, chat_id, &TurnOverride::default(), cancel).await;
+    let ov = TurnOverride { guest: crate::remote::share::asked_again(&ctx.db, chat_id).await?, ..TurnOverride::default() };
+    let _guest_turn = crate::remote::share::GuestTurn::enter(chat_id, ov.guest.as_ref());
+    run_turn(ctx, sink, chat_id, &ov, cancel).await;
     Ok(())
 }
 
@@ -1266,11 +1268,18 @@ async fn require_participant(db: &SqlitePool, chat_id: &str, zone_id: &str) -> A
     if found { Ok(()) } else { Err(AppError::Invalid(format!("zone {zone_id} isn't answering in this chat"))) }
 }
 
+/// The ids of the messages an answer again replaces, and the guest whose question it answers.
+type Again = (Vec<String>, Option<crate::remote::share::GuestRef>);
+
 /// Claim the turn, then take out the answer it replaces, in that order: refused, nothing is gone. With the turn come
 /// the ids taken out, or why that failed (the turn is claimed, so the caller ends it).
-async fn begin_again(ctx: &EngineCtx, chat_id: &str, zone_id: Option<&str>) -> AppResult<(Arc<AtomicBool>, AppResult<Vec<String>>)> {
+async fn begin_again(ctx: &EngineCtx, chat_id: &str, zone_id: Option<&str>) -> AppResult<(Arc<AtomicBool>, AppResult<Again>)> {
     let cancel = take_turn(&ctx.active_streams, chat_id).await.ok_or_else(|| AppError::Conflict(BUSY.into()))?;
-    Ok((cancel, crate::commands::chats::remove_answer(&ctx.db, chat_id, zone_id).await))
+    let removed = async {
+        let guest = crate::remote::share::asked_again(&ctx.db, chat_id).await?;
+        Ok((crate::commands::chats::remove_answer(&ctx.db, chat_id, zone_id).await?, guest))
+    };
+    Ok((cancel, removed.await))
 }
 
 pub async fn run_regenerate_participant_entry(
@@ -1289,13 +1298,15 @@ pub async fn run_regenerate_participant_entry(
 
     let result = match removed {
         Err(e) => Err(e),
-        Ok(ids) => {
+        Ok((ids, guest)) => {
             if !ids.is_empty() {
                 sink.emit_for(chat_id, zone_id.as_deref(), StreamPayload::AnswerRemoved { ids });
             }
+            let ov = TurnOverride { guest, ..TurnOverride::default() };
+            let _guest_turn = crate::remote::share::GuestTurn::enter(chat_id, ov.guest.as_ref());
             match &zone_id {
                 Some(z) => run_perspective(ctx, sink, chat_id, z, cancel.clone()).await,
-                None => run_agentic_loop(ctx, sink, chat_id, &TurnOverride::default(), cancel.clone()).await,
+                None => run_agentic_loop(ctx, sink, chat_id, &ov, cancel.clone()).await,
             }
         }
     };
@@ -5810,12 +5821,12 @@ mod tests {
         let left = || async { sqlx::query_scalar::<_, String>("SELECT id FROM messages ORDER BY created_at, id").fetch_all(&db).await.unwrap() };
 
         let (_, gone) = begin_again(&ctx, "c", None).await.unwrap();
-        assert_eq!(gone.unwrap(), ["a1"]);
+        assert_eq!(gone.unwrap().0, ["a1"]);
         assert!(matches!(begin_again(&ctx, "c", Some("z")).await, Err(AppError::Conflict(m)) if m == BUSY));
         assert_eq!(left().await, ["a0", "z0", "u1", "z1"].iter().fold(vec!["u0".to_string()], |mut v, s| { v.push(s.to_string()); v }));
 
         ctx.active_streams.write().await.clear();
-        assert_eq!(begin_again(&ctx, "c", Some("z")).await.unwrap().1.unwrap(), ["z1"]);
+        assert_eq!(begin_again(&ctx, "c", Some("z")).await.unwrap().1.unwrap().0, ["z1"]);
 
         // A delete that fails: the turn is handed over with the error, for the caller to end.
         ctx.active_streams.write().await.clear();
@@ -5823,6 +5834,18 @@ mod tests {
         sqlx::query("CREATE TRIGGER no BEFORE DELETE ON messages BEGIN SELECT RAISE(ABORT, 'disk'); END").execute(&db).await.unwrap();
         assert!(begin_again(&ctx, "c", None).await.unwrap().1.is_err());
         assert!(left().await.contains(&"a2".to_string()));
+
+        // A guest's question once the guests' day is spent: refused, and its answer is still there.
+        sqlx::query("DROP TRIGGER no").execute(&db).await.unwrap();
+        sqlx::query("INSERT INTO messages (id, chat_id, role, content, author, author_id, created_at) VALUES ('u2', 'c', 'user', '[]', 'Ana', 'g', 6), ('a3', 'c', 'assistant', '[]', NULL, NULL, 7)").execute(&db).await.unwrap();
+        crate::remote::share::start(&db, "c", Some(0.0), None).await.unwrap();
+        ctx.active_streams.write().await.clear();
+        assert!(begin_again(&ctx, "c", None).await.unwrap().1.unwrap_err().to_string().contains("today's limit"));
+        assert!(left().await.contains(&"a3".to_string()));
+        crate::remote::share::update(&db, "c", Some(1.0), None, false).await.unwrap();
+        ctx.active_streams.write().await.clear();
+        let (gone, guest) = begin_again(&ctx, "c", None).await.unwrap().1.unwrap();
+        assert_eq!((gone, guest.unwrap().id.as_str()), (vec!["a3".to_string()], "g"));
     }
 
     fn msg(id: &str, role: &str, tool_calls: Option<&str>, tool_call_id: Option<&str>) -> Message {

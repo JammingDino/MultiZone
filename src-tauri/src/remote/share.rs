@@ -123,7 +123,8 @@ async fn app_guest_tools(db: &SqlitePool) -> Value {
 
 pub async fn apply_guest_tools(db: &SqlitePool, chat_id: &str, zone_tool_config: &str, tools: &mut Vec<Tool>) {
     // A joined board's local chat too: the board's text comes from someone else.
-    if !is_shared(db, chat_id).await && super::joined::room(db, chat_id).await.is_none() {
+    // And a guest's turn still running when sharing stops.
+    if !is_shared(db, chat_id).await && !is_guest_turn(chat_id) && super::joined::room(db, chat_id).await.is_none() {
         return;
     }
     let mut allowed = guest_tool_set(&app_guest_tools(db).await, zone_tool_config);
@@ -588,6 +589,23 @@ pub async fn turn_over_cap(db: &SqlitePool, chat_id: &str) -> Option<String> {
     let share = active(db, chat_id).await.ok().flatten()?;
     let spent = share_spent(db, &share.id, &today()).await.ok()?;
     over_cap(spent, share.daily_cap_micros).then(|| cap_message(share.daily_cap_micros))
+}
+
+/// The guest whose question the shared chat ends on, removed since or not: to answer it again is their turn, on the host's
+/// key and out of the share's limit, so refused with the same words once that is spent.
+pub async fn asked_again(db: &SqlitePool, chat_id: &str) -> AppResult<Option<GuestRef>> {
+    let Some(share) = active(db, chat_id).await? else { return Ok(None) };
+    let last: Option<(Option<String>, Option<String>, Option<String>)> =
+        sqlx::query_as("SELECT author_id, author, author_icon FROM messages WHERE chat_id = ?1 AND role = 'user' ORDER BY created_at DESC, rowid DESC LIMIT 1")
+            .bind(chat_id)
+            .fetch_optional(db)
+            .await?;
+    // A message from before ids were kept has only the name: still a guest's.
+    let Some((id, Some(name), icon)) = last else { return Ok(None) };
+    if over_cap(share_spent(db, &share.id, &today()).await?, share.daily_cap_micros) {
+        return Err(AppError::Other(cap_message(share.daily_cap_micros)));
+    }
+    Ok(Some(GuestRef { id: id.unwrap_or_default(), name, icon, own_key: None }))
 }
 
 fn unpriced(guest_id: &str) -> bool {
@@ -1946,6 +1964,33 @@ mod tests {
         who.own_key = Some("p".into());
         let _turn = GuestTurn::enter("c-cap", Some(&who));
         assert_eq!(turn_over_cap(&db, "c-cap").await, None, "and so does one the guest pays");
+    }
+
+    #[tokio::test]
+    async fn answering_a_guests_question_again_is_the_guests_turn_and_counts_toward_the_limit() {
+        let db = db().await;
+        sqlx::query("INSERT INTO chats (id, title, created_at, updated_at) VALUES ('c-again', 't', 0, 0)").execute(&db).await.unwrap();
+        let share = start(&db, "c-again", Some(1.0), None).await.unwrap();
+        let (_, g, _) = join(&db, &share.code, "Ana", None, false).await.unwrap();
+        let said = |id: &'static str, at: i64, guest: Option<String>| {
+            sqlx::query("INSERT INTO messages (id, chat_id, role, content, author, author_id, created_at) VALUES (?1, 'c-again', 'user', '[]', ?2, ?3, ?4)")
+                .bind(id).bind(guest.as_ref().map(|_| "Ana")).bind(guest).bind(at).execute(&db)
+        };
+        said("m1", 1, None).await.unwrap();
+        assert!(asked_again(&db, "c-again").await.unwrap().is_none(), "the host's own question");
+        said("m2", 2, Some(g.id.clone())).await.unwrap();
+        remove_guest(&db, "c-again", &g.id).await.unwrap();
+        let who = asked_again(&db, "c-again").await.unwrap().expect("a removed guest's question is still a guest's");
+        assert_eq!((who.id.as_str(), who.name.as_str(), who.own_key.as_deref()), (g.id.as_str(), "Ana", None));
+        let turn = GuestTurn::enter("c-again", Some(&who));
+        charge(&db, "c-again", "p", "m", 0, 0, (0, 0), 0, Some(1.0)).await;
+        drop(turn);
+        assert_eq!(asked_again(&db, "c-again").await.unwrap_err().to_string(), cap_message(1_000_000));
+        said("m3", 3, None).await.unwrap();
+        assert!(asked_again(&db, "c-again").await.unwrap().is_none(), "the limit is the guests', not the host's");
+        end(&db, "c-again").await.unwrap();
+        sqlx::query("DELETE FROM messages WHERE id = 'm3'").execute(&db).await.unwrap();
+        assert!(asked_again(&db, "c-again").await.unwrap().is_none(), "sharing stopped: nobody reads along");
     }
 
     #[test]
