@@ -3,11 +3,13 @@
  * phone closing the app lost what the card promised to send. Not kept for a locked chat: that would leave it readable.
  */
 const KEY = "ui.unsent";
+/** One whose chat was deleted elsewhere can't be told from another computer's, and has no card to drop it with. */
+const KEEP_MS = 30 * 24 * 3600_000;
 
-export function readUnsent<T>(): Record<string, T> {
+export function readUnsent<T extends { at: number }>(now = Date.now()): Record<string, T> {
   try {
-    const v = JSON.parse(localStorage.getItem(KEY) ?? "{}");
-    return v && typeof v === "object" && !Array.isArray(v) ? v : {};
+    const v = JSON.parse(localStorage.getItem(KEY) ?? "{}") as Record<string, T>;
+    return Object.fromEntries(Object.entries(v).filter(([, m]) => now - m.at < KEEP_MS));
   } catch { return {}; }
 }
 
