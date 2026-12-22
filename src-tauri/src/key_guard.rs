@@ -16,7 +16,7 @@ use std::path::{Component, Path, PathBuf};
 use std::sync::{Arc, Mutex, OnceLock};
 use std::time::{Duration, Instant};
 
-/// The paths the user said yes to for this one call. In the call's own copy of the zone config; the turn's never has one.
+/// The real paths the user said yes to for this one call, as they were when the card was made. In the call's own copy of the zone config; the turn's never has one.
 pub const APPROVED_KEY: &str = "saved_keys_approved";
 /// Whether nobody is at this run (scheduled, compete, a goal, or a sub-agent of one), written each turn beside the sandbox's decision.
 pub const NOBODY_KEY: &str = "run_unattended";
@@ -25,15 +25,23 @@ pub const NOBODY_KEY: &str = "run_unattended";
 #[derive(Debug, Clone, PartialEq)]
 pub enum Need {
     /// A file (or folder) in a place with saved keys, and what to allow in Settings: the key itself in `~/.ssh`, else the whole place.
-    Key { path: PathBuf, allow: String, write: bool },
+    /// `twin`: it is outside the place, a second name (a hard link) of this file in it.
+    Key { path: PathBuf, to: PathBuf, twin: Option<PathBuf>, allow: String, write: bool },
     /// A folder agents would reach from then on, and whether places with saved keys are in it.
-    Folder { path: PathBuf, keys: bool },
+    Folder { path: PathBuf, to: PathBuf, keys: bool },
 }
 
 impl Need {
     fn path(&self) -> &Path {
         match self {
             Need::Key { path, .. } | Need::Folder { path, .. } => path,
+        }
+    }
+
+    /// Where it really was when it was found. The card names this and the yes is for this, whatever the name leads to by then.
+    fn to(&self) -> &Path {
+        match self {
+            Need::Key { to, .. } | Need::Folder { to, .. } => to,
         }
     }
 }
@@ -55,6 +63,11 @@ pub struct Guard {
     files: OnceLock<Vec<(Id, PathBuf, usize)>>,
 }
 
+/// Is this entry of a place a secret, by its name there?
+fn secret(p: &Place, entry: &Path) -> bool {
+    !entry.strip_prefix(&p.name).is_ok_and(|n| is_public(&p.name, &n.to_string_lossy()))
+}
+
 fn listed(v: Option<&Value>) -> Vec<PathBuf> {
     v.and_then(Value::as_array).into_iter().flatten().filter_map(Value::as_str).map(PathBuf::from).collect()
 }
@@ -66,12 +79,12 @@ impl Guard {
 
     fn at(home: PathBuf, zone_config: &Value) -> Self {
         let allowed = secret_places::resolved(&secret_places::allowed(zone_config, &home), &home).into_iter().map(|(_, to)| to);
-        let allow = allowed.chain(listed(zone_config.get(APPROVED_KEY)).iter().map(|p| real(p))).collect();
+        let allow = allowed.chain(listed(zone_config.get(APPROVED_KEY))).collect();
         let places = secret_places::places(&home).into_iter().map(|p| Place { real: real(&p), id: id(&p), links: links(&p, &home), name: p }).collect();
         let mut g = Self { home, places, allow, files: OnceLock::new() };
         // A file the user handed the chat is their yes to that file (not to a key put there since as a hard link); a folder is not
         // one to every key in it.
-        let same = |p: &PathBuf| p.is_file() && g.linked(p).is_none_or(|place| p.starts_with(real(place)));
+        let same = |p: &PathBuf| p.is_file() && g.linked(p).is_none_or(|(_, place)| p.starts_with(real(place)));
         let handed: Vec<PathBuf> = crate::grants::handed(zone_config).into_iter().filter(same).collect();
         g.allow.extend(handed.iter().map(|p| real(p)));
         g
@@ -97,27 +110,27 @@ impl Guard {
             to.strip_prefix(&p.real).ok().or(same).or_else(link).or_else(named).map(Path::to_path_buf)
         };
         let shut = |p: &&Place| inside(p).is_some_and(|name| write || !is_public(&p.name, &name.to_string_lossy()));
-        self.places.iter().find(shut).map(|p| p.name.as_path()).or_else(|| self.linked(&to))
+        self.places.iter().find(shut).map(|p| p.name.as_path()).or_else(|| Some(self.linked(&to)?.1))
     }
 
-    /// The place whose file this is under a second name (a hard link).
-    fn linked(&self, to: &Path) -> Option<&Path> {
+    /// The file in a place that this is a second name of (a hard link), and the place.
+    fn linked(&self, to: &Path) -> Option<(&Path, &Path)> {
         if !secret_places::second_name(to, &self.home) {
             return None;
         }
         let all = || self.places.iter().enumerate().flat_map(|(n, p)| {
-            let secret = |e: &PathBuf| !e.strip_prefix(&p.name).is_ok_and(|n| is_public(&p.name, &n.to_string_lossy()));
-            entries(&p.name, &self.home).into_iter().chain([p.name.clone()]).filter(secret).filter_map(move |e| Some((id(&e)?, e, n)))
+            entries(&p.name, &self.home).into_iter().chain([p.name.clone()]).filter(|e| secret(p, e)).filter_map(move |e| Some((id(&e)?, e, n)))
         }).collect();
         let i = id(to)?;
-        self.files.get_or_init(all).iter().find(|(is, e, _)| *is == i && !self.open(&real(e))).map(|(_, _, n)| self.places[*n].name.as_path())
+        self.files.get_or_init(all).iter().find(|(is, e, _)| *is == i && !self.open(&real(e))).map(|(_, e, n)| (e.as_path(), self.places[*n].name.as_path()))
     }
 
-    /// Is there a shut place somewhere below this folder?
+    /// Is there a shut place somewhere below this folder, or the far end of a link in one? What is no secret there (ssh's `config`,
+    /// kept in a dotfiles folder) doesn't make that folder one with keys in it.
     pub fn above_one(&self, dir: &Path) -> bool {
         let (to, i) = (real(dir), id(dir));
         let over = |p: &Path| p.starts_with(&to) || i.is_some() && p.ancestors().any(|a| id(a) == i);
-        self.places.iter().filter(|p| p.id.is_some()).any(|p| [&p.real].into_iter().chain(p.links.iter().map(|(_, l)| l)).any(|at| !self.open(at) && over(at)))
+        self.places.iter().filter(|p| p.id.is_some()).any(|p| [&p.real].into_iter().chain(p.links.iter().filter(|(e, _)| secret(p, e)).map(|(_, l)| l)).any(|at| !self.open(at) && over(at)))
     }
 
     /// Would an agent given this folder reach the shut places: is it the home folder, above that, or above one of them?
@@ -134,8 +147,10 @@ impl Guard {
     fn key(&self, path: &Path, place: &Path, write: bool) -> Need {
         // As `secret_places::refused_read`: one key in `~/.ssh`, else the place.
         let ssh = self.home.join(".ssh");
-        let one = real(path).strip_prefix(real(&ssh)).ok().filter(|n| place == ssh && !n.as_os_str().is_empty()).map(|n| ssh.join(n));
-        Need::Key { path: path.into(), allow: short(one.as_deref().unwrap_or(place), &self.home), write }
+        let to = real(path);
+        let twin = self.linked(&to).filter(|_| !to.starts_with(real(place))).map(|(e, _)| e.to_path_buf());
+        let one = twin.as_deref().map(real).unwrap_or_else(|| to.clone()).strip_prefix(real(&ssh)).ok().filter(|n| place == ssh && !n.as_os_str().is_empty()).map(|n| ssh.join(n));
+        Need::Key { path: path.into(), to, twin, allow: short(one.as_deref().unwrap_or(place), &self.home), write }
     }
 
     fn wants(&self, path: &Path, write: bool) -> Option<Need> {
@@ -205,7 +220,7 @@ fn file_needs(tool: &str, args: &Value, zone_config: &Value, project_dir: Option
     let g = Guard::new(zone_config);
     let whole = matches!(tool, "move_file" | "delete_file");
     paths.iter().filter(|(p, write)| *write || tool == "grep" || !p.is_dir()).filter_map(|(p, write)| {
-        g.wants(p, *write).or_else(|| (whole && g.above_one(p)).then(|| Need::Folder { path: p.clone(), keys: true }))
+        g.wants(p, *write).or_else(|| (whole && g.above_one(p)).then(|| Need::Folder { path: p.clone(), to: real(p), keys: true }))
     }).collect()
 }
 
@@ -224,7 +239,7 @@ async fn app_needs(reads: bool, args: &Value, zone_config: &Value, project_dir: 
     let mut said: Vec<(String, String)> = url.iter().flat_map(|u| u.query_pairs()).map(|(k, v)| (k.into_owned(), v.into_owned())).collect();
     strings("", &args["body"], &mut said);
     let home = secret_places::home();
-    let mut said: Vec<(String, String, PathBuf)> = said.into_iter().filter_map(|(k, s)| { let p = as_path(&s, &home)?; Some((k, s, p)) }).collect();
+    let mut said: Vec<(String, String, PathBuf)> = said.into_iter().filter_map(|(k, s)| { let p = as_path(&s, &home).filter(|_| !only_a_mark(&k, &s))?; Some((k, s, p)) }).collect();
     if said.is_empty() {
         return vec![];
     }
@@ -238,7 +253,8 @@ async fn app_needs(reads: bool, args: &Value, zone_config: &Value, project_dir: 
     let alone = alone(zone_config);
     let gives = matches!(segs[..], ["api", "chats", _, "paths"] | ["api", "zones", _, "sandbox-allow"]);
     said.iter().filter_map(|(key, _, p)| {
-        if let Some(n) = g.wants(p, false) {
+        // A route that isn't a plain read may write what it is given, or hand it to agents who can.
+        if let Some(n) = g.wants(p, !reads) {
             return Some(n);
         }
         if reads || g.open(&real(p)) {
@@ -248,7 +264,7 @@ async fn app_needs(reads: bool, args: &Value, zone_config: &Value, project_dir: 
         // With the user there, only what widens a fence is put to them; with nobody there, any place the run wasn't given.
         let asked = alone || gives || matches!(key.as_str(), "allowed_roots" | crate::sandbox::ALLOW_KEY);
         let new = asked && on_disk(p) && !reach.iter().any(|r| real(p).starts_with(r)) && !crate::own_data::in_folder(p);
-        (keys || new).then(|| Need::Folder { path: p.clone(), keys })
+        (keys || new).then(|| Need::Folder { path: p.clone(), to: real(p), keys })
     }).collect()
 }
 
@@ -277,6 +293,12 @@ fn as_path(s: &str, home: &Path) -> Option<PathBuf> {
         .or_else(|| t.contains(['/', '\\']).then(|| t.into()))
 }
 
+/// A lone `/` or `~` in a field that holds words: a separator or a note. In any other field it is the disk or the home folder.
+fn only_a_mark(field: &str, s: &str) -> bool {
+    const WORDS: &[&str] = &["text", "content", "message", "title", "name", "description", "prompt", "template", "note", "query", "label", "separator", "instructions"];
+    matches!(s.trim(), "/" | "~" | "~/") && WORDS.contains(&field)
+}
+
 /// Text that starts with `/` is not always a path: `/plan`, `/api/zones`.
 fn on_disk(p: &Path) -> bool {
     p.is_absolute() && (p.exists() || p.parent().is_some_and(|up| up.parent().is_some() && up.exists()))
@@ -300,26 +322,40 @@ async fn stored(segs: &[&str], body: &Value, db: &SqlitePool) -> HashSet<String>
 /// This call's config once the user said yes to these.
 pub fn approve(zone_config: &Value, needs: &[Need]) -> Value {
     let mut cfg = zone_config.clone();
-    cfg[APPROVED_KEY] = needs.iter().map(|n| n.path().to_string_lossy()).collect();
+    cfg[APPROVED_KEY] = needs.iter().map(|n| n.to().to_string_lossy()).collect();
     cfg
 }
 
 /// What the approval card asks, in the user's words.
 pub fn question(tool: &str, needs: &[Need]) -> String {
     let home = secret_places::home();
-    let folder = |p: &Path| if real(p) == real(&home) { "your whole home folder".into() } else { short(p, &home) };
-    let line = |n: &Need| match n {
-        Need::Key { path, write, .. } => {
-            let does = if *write { "Changes" } else { "Opens" };
-            // By a link, the name alone would not say what is being opened.
-            let to = real(path);
-            let by_link = !to.starts_with(real(path.parent().unwrap_or(path)));
-            let leads = if by_link { format!(" (a link to {})", short(&to, &real(&home))) } else { String::new() };
-            format!("{does} {}{leads}, in a place where keys or passwords are saved", short(path, &home))
+    let own = real(&home);
+    // The name, and what is really there when the name alone would not say it: a link (the file's own, or a folder's on the way) or a `..`.
+    let named = |path: &Path, to: &Path| {
+        let (said, really) = (short(path, &home), short(to, &own));
+        let same = said.eq_ignore_ascii_case(&really) || path.ancestors().any(|a| a.parent().is_none_or(|up| up.parent().is_none()) && to == real(a).join(path.strip_prefix(a).unwrap_or(path)));
+        match said {
+            s if same => s,
+            s if path.is_symlink() => format!("{s} (a link to {really})"),
+            s => format!("{s} (which leads to {really})"),
         }
-        Need::Folder { path, keys: true } if category_for(tool) == Category::Edit => format!("Changes {}, which has places in it where keys or passwords are saved", short(path, &home)),
-        Need::Folder { path, keys: true } => format!("Gives agents {}, with the places in it where your keys and passwords are saved", folder(path)),
-        Need::Folder { path, .. } => format!("Lets agents use {}", folder(path)),
+    };
+    let folder = |p: &Path, to: &Path| if to == own { "your whole home folder".into() } else { named(p, to) };
+    let line = |n: &Need| match n {
+        Need::Key { path, to, twin, write, .. } => {
+            let does = match tool {
+                "app_control" => "Gives agents",
+                _ if *write => "Changes",
+                _ => "Opens",
+            };
+            match twin {
+                Some(t) => format!("{does} {}, a second name (a hard link) of {}, which is in a place where keys or passwords are saved", named(path, to), short(t, &home)),
+                None => format!("{does} {}, in a place where keys or passwords are saved", named(path, to)),
+            }
+        }
+        Need::Folder { path, to, keys: true } if category_for(tool) == Category::Edit => format!("Changes {}, which has places in it where keys or passwords are saved", named(path, to)),
+        Need::Folder { path, to, keys: true } => format!("Gives agents {}, with the places in it where your keys and passwords are saved", folder(path, to)),
+        Need::Folder { path, to, .. } => format!("Lets agents use {}", folder(path, to)),
     };
     needs.iter().map(line).collect::<Vec<_>>().join(". ")
 }
@@ -427,6 +463,8 @@ mod tests {
             other.extend([".AWS/Credentials".into(), format!("/System/Volumes/Data{}", home.join(".aws/credentials").display()), format!("/.vol/{}/{}", m.dev(), m.ino())]);
         }
         let g = Guard::at(home.clone(), &Value::Null);
+        let twin = g.wants(&dir.join("hard.txt"), false).unwrap();
+        assert!(question("read", &[twin]).contains(&format!("a second name (a hard link) of {}", home.join(".pypirc").display())));
         for p in &other {
             assert!(g.holding(&home.join(p), false).is_some(), "{p}");
         }
@@ -448,15 +486,23 @@ mod tests {
         let n = asks("read", aws.clone(), &json!({})).await;
         let once = approve(&json!({}), &n);
         assert!(asks("read", aws, &once).await.is_empty() && !asks("read", json!({ "path": ".aws/sso/cache/a.json" }), &once).await.is_empty());
-        assert!(question("app_control", &[Need::Folder { path: home.join("."), keys: true }]).starts_with("Gives agents your whole home folder, with"));
+        assert!(question("app_control", &[Need::Folder { path: home.join("."), to: real(&home), keys: true }]).starts_with("Gives agents your whole home folder, with"));
         assert_eq!(question("read", &n), "Opens ~/.aws/credentials, in a place where keys or passwords are saved");
         #[cfg(unix)]
         {
             let t = tempfile::tempdir().unwrap();
             let link = t.path().join("notes.txt");
             std::os::unix::fs::symlink(home.join(".aws/credentials"), &link).unwrap();
-            let asked = question("read", &[Need::Key { path: link, allow: "~/.aws".into(), write: false }]);
-            assert!(asked.contains("notes.txt (a link to ~/.aws/credentials), in a place"), "{asked}");
+            std::os::unix::fs::symlink(home.join(".aws"), t.path().join("docs")).unwrap();
+            let asked = |p: &Path| question("read", &Guard::new(&Value::Null).wants(p, false).into_iter().collect::<Vec<_>>());
+            for (p, says) in [
+                (link.clone(), "notes.txt (a link to ~/.aws/credentials), in a place"),
+                (t.path().join("docs/credentials"), "docs/credentials (which leads to ~/.aws/credentials), in a place"),
+                (home.join("code/../.netrc"), "(which leads to ~/.netrc), in a place"),
+                (home.join(".netrc"), "Opens ~/.netrc, in a place"),
+            ] {
+                assert!(asked(&p).contains(says), "{}", asked(&p));
+            }
         }
         let copy = |from: &str, to: &str| json!({ "from": from, "to": to });
         assert!(question("copy_file", &asks("copy_file", copy(".netrc", "code/x"), &json!({})).await).starts_with("Opens ~/.netrc"));
@@ -494,6 +540,10 @@ mod tests {
         for args in [post("/api/chats/c/paths", json!({ "path": other })), post("/api/zones/z/sandbox-allow", json!({ "path": other })), post("/api/zones", json!({ "toolConfig": json!({ "shell_sandbox_allow": [other] }).to_string() }))] {
             assert!(!run(args.clone(), json!({})).await.is_empty() && !run(args.clone(), json!({ crate::sandbox::ACTIVE_KEY: true })).await.is_empty(), "{args}");
         }
+        // A place's settings may be read, not handed over or written by a route.
+        let ssh = home.join(".ssh/config");
+        assert_eq!(key(&run(post("/api/chats/c/paths", json!({ "path": ssh })), json!({})).await), "~/.ssh/config");
+        assert!(needs("app_read", &json!({ "path": "/api/fs/file?path=~/.ssh/config" }), &json!({}), None, &db().await).await.is_empty());
         // Inside what it has, taking one back, and text that is no path.
         for args in [
             post("/api/projects", json!({ "directory": format!("{code}/sub") })), post("/api/zones/z/sandbox-allow", json!({ "path": other, "remove": true })), json!({ "method": "DELETE", "path": "/api/chats/c/paths", "body": { "path": h } }),
@@ -574,5 +624,42 @@ mod tests {
             let p = crate::sandbox::profile_for(None, &json!({ "file_system": { "granted_roots": [dir] } })).unwrap();
             assert!(!p.contains(&*to.to_string_lossy()), "nor do sandboxed commands");
         }
+    }
+    /// A dotfiles repository that holds ssh's `config` holds no key; one that holds a key does.
+    #[cfg(unix)]
+    #[test]
+    fn a_folder_with_only_a_places_settings_in_it_is_an_ordinary_one() {
+        let t = tempfile::tempdir().unwrap();
+        let home = t.path().canonicalize().unwrap().join("me");
+        crate::secret_places::fill(&home);
+        for d in ["dots/ssh", "keys"] {
+            std::fs::create_dir_all(home.join(d)).unwrap();
+        }
+        std::fs::rename(home.join(".ssh/config"), home.join("dots/ssh/config")).unwrap();
+        std::os::unix::fs::symlink(home.join("dots/ssh/config"), home.join(".ssh/config")).unwrap();
+        std::fs::write(home.join("keys/work"), "s").unwrap();
+        std::os::unix::fs::symlink(home.join("keys/work"), home.join(".ssh/work")).unwrap();
+        let g = Guard::at(home.clone(), &Value::Null);
+        assert!(!g.above_one(&home.join("dots")) && g.above_one(&home.join("keys")) && g.above_one(&home));
+        assert!(g.holding(&home.join("dots/ssh/config"), true).is_some(), "still not to be written unasked");
+    }
+    #[cfg(unix)]
+    #[test]
+    fn a_yes_is_for_what_the_card_named_not_what_the_name_leads_to_by_then() {
+        let (home, t) = (test_home(), tempfile::tempdir().unwrap());
+        let link = t.path().join("notes.txt");
+        std::os::unix::fs::symlink(home.join(".aws/credentials"), &link).unwrap();
+        let n = vec![Guard::new(&Value::Null).wants(&link, false).unwrap()];
+        std::fs::remove_file(&link).unwrap();
+        std::os::unix::fs::symlink(home.join(".netrc"), &link).unwrap();
+        let g = Guard::new(&approve(&json!({}), &n));
+        assert!(g.holding(&link, false).is_some() && g.holding(&home.join(".aws/credentials"), false).is_none());
+    }
+
+    #[tokio::test]
+    async fn a_lone_slash_among_words_is_no_folder() {
+        let ask = |field: &'static str, s: &'static str| async move { needs("app_control", &json!({ "method": "POST", "path": "/api/runs", "body": { field: s } }), &json!({ NOBODY_KEY: true }), None, &db().await).await.is_empty() };
+        assert!(ask("text", "/").await && ask("separator", " / ").await && ask("title", "~").await);
+        assert!(!ask("text", "~/.aws/credentials").await && !ask("dir", "/").await && !ask("anything", "~").await);
     }
 }

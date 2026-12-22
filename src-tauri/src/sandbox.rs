@@ -206,15 +206,47 @@ pub fn profile_for(project: Option<&str>, zone_config: &Value) -> Result<String,
     Ok(profile(&writable_roots(project.map(Path::new), &granted, &home, &std::env::temp_dir()), &shut))
 }
 
-/// The zone's allowed folders, minus any that fail [`check_folder`] (one saved
-/// before that check existed): they never take effect.
+/// The zone's allowed folders, minus any that fail [`check_folder`] (one saved before that check existed) and any no longer at the
+/// real path it was stored by ([`store_folder`]): a command that may write beside it could have put a link there. They never take effect.
 pub fn allowed_folders(zone_config: &Value) -> Vec<String> {
     let home = std::env::var_os("HOME").map(PathBuf::from).unwrap_or_default();
-    zone_config
-        .get(ALLOW_KEY)
-        .and_then(Value::as_array)
-        .map(|a| a.iter().filter_map(|v| v.as_str()).filter(|f| check_folder(f, &home).is_ok()).map(String::from).collect())
-        .unwrap_or_default()
+    let mut all = listed(zone_config);
+    all.retain(|f| check_folder(f, &home).is_ok() && real(Path::new(f)) == Path::new(f));
+    all
+}
+
+fn listed(zone_config: &Value) -> Vec<String> {
+    zone_config.get(ALLOW_KEY).and_then(Value::as_array).into_iter().flatten().filter_map(|v| v.as_str().map(String::from)).collect()
+}
+
+fn real(p: &Path) -> PathBuf {
+    crate::grants::strip_verbatim(&crate::own_data::real(p))
+}
+
+/// A folder to allow, checked, as it is stored: by its real path, which must pass the check too (a link to the home folder doesn't).
+fn store_folder(path: &str, home: &Path) -> Result<String, String> {
+    Ok(check_folder(&real(&check_folder(path, home)?).to_string_lossy(), home)?.to_string_lossy().into_owned())
+}
+
+/// Folders allowed before they were stored by their real path keep working: each is rewritten to it, once in a database's life, so a
+/// link put there later is never taken for the folder. `PRAGMA user_version` 1 says it is done.
+pub async fn store_real_folders(db: &SqlitePool) -> crate::error::AppResult<()> {
+    let mut tx = db.begin().await?;
+    if sqlx::query_scalar::<_, i64>("PRAGMA user_version").fetch_one(&mut *tx).await? >= 1 {
+        return Ok(());
+    }
+    let home = secret_places::home();
+    let rows: Vec<(String, String)> = sqlx::query_as("SELECT id, tool_config FROM zones WHERE tool_config LIKE '%shell_sandbox_allow%'").fetch_all(&mut *tx).await?;
+    for (id, text) in rows {
+        let Ok(mut cfg) = serde_json::from_str::<Value>(&text) else { continue };
+        let folders: Vec<String> = listed(&cfg).into_iter().map(|f| store_folder(&f, &home).unwrap_or(f)).collect();
+        if !folders.is_empty() && folders != listed(&cfg) {
+            cfg[ALLOW_KEY] = json!(folders);
+            sqlx::query("UPDATE zones SET tool_config = ?2 WHERE id = ?1").bind(id).bind(cfg.to_string()).execute(&mut *tx).await?;
+        }
+    }
+    sqlx::query("PRAGMA user_version = 1").execute(&mut *tx).await?;
+    Ok(tx.commit().await?)
 }
 
 /// The one check for a folder a zone may allow: absolute, and not the root, the
@@ -240,18 +272,12 @@ pub fn check_folder(path: &str, home: &Path) -> Result<PathBuf, String> {
 pub fn clean_config(tool_config: &str, stored: &str, home: &Path) -> Result<String, String> {
     let Ok(mut cfg) = serde_json::from_str::<Value>(tool_config) else { return Ok(tool_config.into()) };
     let Some(obj) = cfg.as_object_mut().filter(|o| o.contains_key(ALLOW_KEY)) else { return Ok(tool_config.into()) };
-    let old: Vec<String> = serde_json::from_str::<Value>(stored)
-        .ok()
-        .and_then(|v| v.get(ALLOW_KEY).and_then(Value::as_array).map(|a| a.iter().filter_map(|x| x.as_str().map(String::from)).collect()))
-        .unwrap_or_default();
-    let raw: Vec<String> = obj[ALLOW_KEY].as_array().map(|a| a.iter().filter_map(|v| v.as_str().map(String::from)).collect()).unwrap_or_default();
-    let mut keep = Vec::new();
-    for f in raw {
-        match check_folder(&f, home) {
-            Ok(_) => keep.push(f),
-            Err(e) if !old.contains(&f) => return Err(e),
-            Err(_) => {}
-        }
+    let old = listed(&serde_json::from_str(stored).unwrap_or_default());
+    let mut keep: Vec<String> = Vec::new();
+    for f in listed(&Value::Object(obj.clone())) {
+        // One the zone has stays as it was stored: read again, a link put there since would become the folder.
+        let f = if old.contains(&f) { check_folder(&f, home).ok().map(|_| f) } else { Some(store_folder(&f, home)?) };
+        keep.extend(f.filter(|f| !keep.contains(f)));
     }
     if keep.is_empty() {
         obj.remove(ALLOW_KEY);
@@ -265,13 +291,15 @@ pub fn clean_config(tool_config: &str, stored: &str, home: &Path) -> Result<Stri
 /// return the new JSON. Refuses a relative path and a folder so wide that the
 /// fence would mean nothing (the root, the home folder).
 pub fn edit_allowed(tool_config: &str, path: &str, remove: bool, home: &Path) -> Result<String, String> {
-    let clean = if remove { Path::new(path.trim()).components().collect() } else { check_folder(path, home)? };
     let mut cfg: Value = serde_json::from_str(tool_config).unwrap_or_else(|_| json!({}));
     let obj = cfg.as_object_mut().ok_or("the zone's toolConfig is not an object")?;
-    let mut list = allowed_folders(&Value::Object(obj.clone()));
-    let s = clean.to_string_lossy().to_string();
-    list.retain(|x| *x != s);
-    if !remove {
+    let mut list = listed(&Value::Object(obj.clone()));
+    if remove {
+        let said: PathBuf = Path::new(path.trim()).components().collect();
+        list.retain(|x| Path::new(x) != said && Path::new(x) != real(&said));
+    } else {
+        let s = store_folder(path, home)?;
+        list.retain(|x| *x != s);
         list.push(s);
     }
     if list.is_empty() {
@@ -403,6 +431,15 @@ pub fn annotate(v: &mut Value, wanted: bool, project: Option<&str>) {
     let text = ["stderr", "stdout", "output"].iter().filter_map(|k| v.get(*k).and_then(Value::as_str)).collect::<Vec<_>>().join("\n");
     let own = secret_places::home();
     let refused = text.to_lowercase().contains("operation not permitted");
+    // macOS allows no sandbox inside another, whatever the inner one's rules are.
+    if text.contains("sandbox_apply: Operation not permitted") {
+        v["sandbox_blocked"] = json!(
+            "Blocked by the shell sandbox: the command tried to start a sandbox of its own (sandbox-exec), and macOS allows none inside another. Changing the code will not \
+             fix that, and no folder to allow will. If the command needs it, tell the user: only they can run it with the shell sandbox off (the goal's or run's own Sandboxed \
+             switch, or Zones, Behaviour)."
+        );
+        return;
+    }
     let names = refused.then(|| secret_places::names(&own));
     if let Some(r) = names.and_then(|n| text.lines().find_map(|l| secret_places::refused_read(l, &n, &own))) {
         v["sandbox_blocked"] = json!(read_blocked(&format!("Blocked by the shell sandbox: {} was not opened, because sandboxed commands are kept out of places with saved keys and passwords.", r.path), &r.allow));
@@ -576,6 +613,47 @@ mod tests {
         assert!(edit_allowed("{}", "/", false, home).is_err());
         assert!(edit_allowed("{}", "/Users/x", false, home).is_err());
         assert!(edit_allowed("{}", "/Users", false, home).is_err(), "a parent of home is wider still");
+    }
+
+    /// An allowed folder is kept by its real path: a link put in its place opens nothing, and one stored before keeps working.
+    #[cfg(unix)]
+    #[tokio::test]
+    async fn an_allowed_folder_swapped_for_a_link_is_not_followed() {
+        use std::os::unix::fs::symlink;
+        let t = tempfile::tempdir().unwrap();
+        let (top, home) = (t.path().canonicalize().unwrap(), Path::new("/Users/x"));
+        for d in ["real", "other", "out"] {
+            std::fs::create_dir(top.join(d)).unwrap();
+        }
+        symlink(top.join("real"), top.join("named")).unwrap();
+        symlink("/", top.join("disk")).unwrap();
+        let p = |d: &str| top.join(d).to_string_lossy().into_owned();
+        let folders = |cfg: &str| allowed_folders(&serde_json::from_str(cfg).unwrap());
+        // By the route and by a zone's config, by the name of a link: stored where it leads, taken back by either name.
+        let cfg = edit_allowed("{}", &p("named"), false, home).unwrap();
+        assert_eq!(folders(&cfg), [p("real")]);
+        assert_eq!(edit_allowed(&cfg, &p("named"), true, home).unwrap(), "{}");
+        let list = |f: &[String]| json!({ ALLOW_KEY: f }).to_string();
+        assert_eq!(folders(&clean_config(&list(&[p("named"), p("real")]), "{}", home).unwrap()), [p("real")]);
+        assert!(edit_allowed("{}", &p("disk"), false, home).is_err() && clean_config(&list(&[p("disk")]), "{}", home).is_err(), "a link to the disk");
+        // Swapped: no effect, not when the zone is saved again either, and still there to take back.
+        let cfg = edit_allowed("{}", &p("out"), false, home).unwrap();
+        std::fs::remove_dir(top.join("out")).unwrap();
+        symlink(top.join("other"), top.join("out")).unwrap();
+        assert!(folders(&cfg).is_empty() && folders(&clean_config(&cfg, &cfg, home).unwrap()).is_empty());
+        assert!(folders(&edit_allowed(&cfg, &p("real"), false, home).unwrap()) == [p("real")] && edit_allowed(&cfg, &p("out"), true, home).unwrap() == "{}");
+        // Stored by a link's name before this: works as it did, and only once is a name followed.
+        let db = sqlx::sqlite::SqlitePoolOptions::new().max_connections(1).connect("sqlite::memory:").await.unwrap();
+        crate::db::MIGRATOR.run(&db).await.unwrap();
+        let zone = |id: &'static str, cfg: String| sqlx::query("INSERT INTO zones (id, name, model, tool_config, created_at, updated_at) VALUES (?1, 'Z', 'm', ?2, 0, 0)").bind(id).bind(cfg).execute(&db);
+        zone("old", list(&[p("named"), "/Volumes/gone".into()])).await.unwrap();
+        store_real_folders(&db).await.unwrap();
+        zone("new", list(&[p("named")])).await.unwrap();
+        store_real_folders(&db).await.unwrap();
+        for (id, want) in [("old", vec![p("real"), "/Volumes/gone".into()]), ("new", vec![])] {
+            let cfg: String = sqlx::query_scalar("SELECT tool_config FROM zones WHERE id = ?1").bind(id).fetch_one(&db).await.unwrap();
+            assert_eq!(folders(&cfg), want, "{id}");
+        }
     }
 
     /// A sub-agent of a run sandboxed by its own switch is sandboxed with the zone and the app both set to off.

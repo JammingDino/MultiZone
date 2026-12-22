@@ -275,7 +275,17 @@ pub async fn run_tests(dir: &Path, command: &str, limit: Duration, zone_config: 
     match tokio::time::timeout(limit, child.wait_with_output()).await {
         Ok(Ok(out)) => {
             let text = format!("{}{}", String::from_utf8_lossy(&out.stdout), String::from_utf8_lossy(&out.stderr));
-            TestRun { exit_code: Some(out.status.code().unwrap_or(-1)), failing: failing_tests(&text), tail: tail(&text, 40) }
+            let code = out.status.code().unwrap_or(-1);
+            let mut said = tail(&text, 40);
+            // What the sandbox kept from a failed run is no fault in the code: said first, as a long tail is cut at the end.
+            if code != 0 && crate::sandbox::active(zone_config) {
+                let mut v = serde_json::json!({ "output": text });
+                crate::sandbox::annotate(&mut v, true, Some(&dir.to_string_lossy()));
+                if let Some(why) = v["sandbox_blocked"].as_str() {
+                    said = format!("{why}\n\n{said}");
+                }
+            }
+            TestRun { exit_code: Some(code), failing: failing_tests(&text), tail: said }
         }
         Ok(Err(e)) => TestRun { exit_code: Some(-1), tail: e.to_string(), ..Default::default() },
         Err(_) => {
@@ -597,6 +607,14 @@ collected 12 items";
         let limit = Duration::from_secs(20);
         let on = run_tests(&dir, &look, limit, &serde_json::json!({ crate::sandbox::ACTIVE_KEY: true })).await;
         assert!(!on.tail.contains("sk-made-up") && !t.path().join("out.txt").exists() && dir.join("in.txt").exists(), "{on:?}");
+        // A failure the sandbox caused says so; one it had no part in says nothing of it.
+        let fenced = serde_json::json!({ crate::sandbox::ACTIVE_KEY: true });
+        for (cmd, says) in [("echo x > ../no.txt", Some("a write to")), (&*format!("cat '{}'", home.join(".aws/credentials").display()), Some("saved keys")), ("/usr/bin/sandbox-exec -p '(version 1)(allow default)' true", Some("sandbox of its own")), ("echo wrong; exit 1", None)] {
+            if cfg!(target_os = "macos") {
+                let r = run_tests(&dir, cmd, limit, &fenced).await;
+                assert!(!r.passed() && says.map_or(!r.tail.contains("sandbox"), |s| r.tail.starts_with("Blocked by the shell sandbox") && r.tail.contains(s)), "{cmd}: {r:?}");
+            }
+        }
         let off = run_tests(&dir, &look, limit, &Value::Null).await;
         assert!(off.tail.contains("sk-made-up") && t.path().join("out.txt").exists(), "{off:?}");
     }
