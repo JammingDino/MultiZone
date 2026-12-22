@@ -5,7 +5,7 @@
 ## What you can do
 
 - **Runs that start themselves.** Settings → Automations (also the ⚡ Automations button at the bottom of the sidebar, and "Automations" in the command palette). Pick when, a zone, and a prompt:
-  - **A file lands in a folder**: new or changed files matching patterns (`*.pdf, *.png`), with a quiet time before it fires (debounce, default 2 s), optionally in subfolders. Hidden files (editor temp files) are ignored. A new file that is still being written fires when it is quiet. A file that comes while MultiZone is closed fires only with **Catch up** on (below).
+  - **A file lands in a folder**: new or changed files matching patterns (`*.pdf, *.png`), with a quiet time before it fires (debounce, default 2 s), optionally in subfolders. Hidden files (editor temp files) are ignored. A new file that is still being written fires when it is quiet. A file that comes while MultiZone is closed fires when it starts again, with **Catch up** on (below; on for new automations).
   - **A webhook is called**: each automation gets its own address, `http://<API address>/api/hooks/<id>?token=<secret>`. POST anything; the body is the event. Needs the API on (Settings → API). By default only this computer, your network and Tailscale can call it. Switch on **Public link** to let calls in from the internet (through your own tunnel, e.g. Tailscale Funnel or cloudflared); the secret token in the address is then the only lock, so "Make a new address" if it leaks.
   - **On a schedule**: every N minutes, daily or on chosen weekdays at a time (the scheduled runs' clock). A time the clocks skip when daylight saving starts runs an hour later that day.
   - **New email (IMAP)**: any provider with an app password. Filters: from (contains), subject (contains), folder. Checked every N minutes (default 5). The first check only notes what is already there.
@@ -19,6 +19,8 @@
   - **Passing answers on.** `{{previous}}` is the last answer that ran (a skipped step doesn't change it); `{{steps.1}}`, `{{steps.2}}`… are the answers of those steps (empty for a step that skipped or only asked).
   - **Only if** (any step): the previous answer, or step N's, **contains** or **doesn't contain** a text (case ignored); or **the model says yes to** a question you write (the cheapest model: the Everything model setting if set, else the base zone's side model; it is asked for one word and sees up to 8,000 characters of the answer). A step whose condition fails is skipped and the chain carries on. If the model's reply is neither yes nor no, the run fails and says so.
   - **Retries.** "Retry a failed step 0 to 5 times": the wait before the first retry (default 30 s) doubles each time, at most an hour; each try is a chat of its own ("… (try 2)"). A step can set its own number. Retries never spend past the daily cap.
+- **Two ways, and joining again** (22 Dec, T159). See [below](#two-ways-and-joining-again): on a computer you draw it on a board, on a phone it is a list of steps.
+- **Run once** (22 Dec, T159): press it on the automation's bar on a board (or the phone's list). Pick what it works with: what set it off last time, or words you type for each field. It really runs and really spends, but the first time anything would write, send or run a command (any tool that does more than read), it asks first, whatever the zone's own approvals say. That goes for the chats it made and every sub-agent, candidate or copy of them for good: also when the run failed, was retried or deleted, after a usage limit or a restart, and for what you type there later. A chat of yours it hands an answer to asks while it works on that, and is as before with your own next message (not with one from a schedule, an automation, a goal, an agent, a zone (`senderZoneId`) or a guest). A project's own lint and test commands, which run by themselves after an agent's edits, are left out in a chat that asks; the agent is told, and can run them itself, which asks. The chat says so in one line at its end. It holds on your phone too (sync carries it, and never takes it away) and in a chat made again from its mirrored `.md` file; a chat exported and imported in any other way, or handed over as text, is a new one that doesn't know of it. Yes to starting a goal or making a schedule is a yes to what those then do in chats of their own.
 - **Spend cap.** Dollars a day per automation (empty for none). When the runs it started today have cost that much (what the provider reports, else tokens at your model prices; an unpriced model counts as free), the automation is **paused** and you are told (the window's notice, and a paired phone). The run that hit it stops before its next step. Resume it after raising the cap, or tomorrow; a firing past the cap is recorded as skipped. "Run now" is never held.
 - **Run history** per automation (the clock icon): when, what fired it, the result (running, waiting, done, failed, rejected, skipped), its cost, and each step with its status (done, failed, skipped, retrying, waiting), the condition's verdict ("only if step 1 contains “urgent” → no"), the number of tries, its cost, and a link to its chat. The automation's line shows today's spend against the cap.
 - **Approved actions: a draft or comment that lands when you say so** (13 Dec, w3). A run can propose three things, and each waits for you:
@@ -30,13 +32,34 @@
   - Runs fired by email, Gmail, a webhook, the calendar or GitHub are told to call these tools rather than write the draft into their answer (the real-model check found drafts pasted into prose, where nothing could pick them out).
 - **Pause, resume, run now, edit, delete.** Run now fires with an empty event and is never capped.
 - **Guards.** At most N runs an hour per automation (default 20; firings past it are recorded as skipped). A folder automation doesn't start on changes while its own run is going (a new file that comes meanwhile is listed as skipped, since 0.23.9; save it again to run it), so a run that writes into its folder doesn't fire itself forever.
-- **If MultiZone closes** (16 Dec, w2): two settings per automation, both off unless you switch them on. See [below](#if-multizone-closes).
+- **If MultiZone closes** (16 Dec, w2): two settings per automation, both on for new automations since 22 Dec. See [below](#if-multizone-closes).
 - **Google.** In Automations → Google: paste your own OAuth client and press Connect; your browser opens Google's sign-in, and MultiZone is told the answer on a one-shot address on this computer (`127.0.0.1`, any port, two minutes). Read-only scopes only (`gmail.readonly`, `calendar.readonly`). Zones get three tools when you turn on **Gmail & Calendar** in their tools: `gmail_search`, `gmail_read_message` (both ask, as moderate), `calendar_list_events` (safe). Disconnect revokes the sign-in at Google and forgets it.
   - **Drafts are off until you opt in**: tick **Let zones put drafts in Gmail** under Google, then Disconnect and Connect again (the box says so while the grant doesn't match). That Connect also asks Google for `gmail.compose`. Google has no "drafts only" permission, so this one could send mail too; MultiZone has no tool that sends, and each draft asks you. Setting `googleDrafts` (off); `GET /api/google` answers `canDraft`.
 
+## Two ways, and joining again
+
+*22 Dec 2026, T159. The design was chosen from a clickable draft: "Wires" on a computer, "Steps" on a phone.*
+
+- **On a board, on a computer**: an automation is a wide frame with a box per step and lines between them. Press a step to open it in place. Pull from the dot on a step's right edge onto another step (or press **C** and pick) to join them; pull it onto a chat card to hand that chat the answer. The **+** on a line puts a step in between. Undo and redo take back every change. Nothing else on the board moves.
+- **On a phone**: the same automation as a list, top to bottom, two paths side by side under each other. It replaces the list from T141.
+- **A step has a name** (optional). Without one it is called after what it does.
+- **What a step follows.** With nothing set it follows the step before it, as always, so every older automation is the same line it was. A step may name the steps it follows, and for each, on which answer:
+  - Two steps that follow the same step both go, at the same time.
+  - **Yes or no** (a `split`) asks one question (contains, doesn't contain, or the model says yes) and has two ways out, *yes* and *no*. Only the steps on the way it went are run; the others are greyed out as skipped.
+  - **Ask me** has one way out: turning it down ends that path.
+- **Joining.** A step that follows several waits until each of them is finished or can no longer come. It runs if **at least one** got there, with the answers of those that did (in the order of the list) in `{{previous}}`. If none got there, it is skipped too.
+- **A path that fails or is turned down ends itself, not the others.** They run to their end; the run is then marked failed (or turned down). Retry goes again from the failed step and does not repeat what finished.
+- **Loops are refused**: the editor says so as you pull the line, and the API refuses a step that names itself or a later one.
+- **The day's cap, retries, the cut-off settings** hold over all paths together: at the cap nothing new starts on any path. If MultiZone closes while two paths are going, each is carried on from its own last finished step.
+- Up to 8 steps, not counting the yes-or-no steps (up to 8 of those).
+
 ## If MultiZone closes
 
-A quit, a crash, a restart of the computer: both settings are under "If MultiZone closes" in the automation's editor, off by default (then it is as before: a run that was cut off is marked failed, with what it had spent, and what came meanwhile is let go).
+Nothing runs while MultiZone is closed. These two settings, under "If MultiZone closes" in the automation's editor, say what happens when it starts again after a quit, a crash or a restart of the computer.
+
+**New automations have both on** (22 Dec): made in the editor, over the API, by a zone or from a pack that doesn't say. Catch up starts at 5 for folders, email, Gmail and GitHub; a calendar "added" automation starts with it off. **Automations you already had keep what they had.** With a setting off, a run that was cut off is marked failed, with what it had spent, and catch-up doesn't happen.
+
+A new automation never runs on what is already there: its first look at a folder, mailbox or repository only notes it. Catch up never runs more than its number (at most 50), and the cap on runs an hour still holds.
 
 ### Carry on a run that was cut off (`carryOn`)
 
@@ -66,7 +89,7 @@ The run goes on from its last finished step, in the same chat and the same try; 
 | Calendar "before an event" | Events that have started are passed over |
 | Webhook | Calls are lost: the caller gets no answer and has to try again |
 
-The newest ones run first, up to the number you set. The rest don't run; one line in the history says how many and names them. The cap on runs an hour holds. A file that the automation's own cut-off run was working with is listed, not run, so that it can't set itself off.
+What came while the automation itself was switched off is not run: once it is on again, its first look only notes what is there. The newest ones run first, up to the number you set. The rest don't run; one line in the history says how many and names them. The cap on runs an hour holds. A file that the automation's own cut-off run was working with is listed, not run, so that it can't set itself off.
 
 ## Where things are kept
 
@@ -76,18 +99,19 @@ The newest ones run first, up to the number you set. The rest don't run; one lin
 
 ## Over the API
 
-An agent in the app reaches all of this through `app_control` (find the fields with `app_read "/api/routes?q=trigger"`). Its writes name only known fields, and it may lower an automation's daily cap but never raise or remove it; answering approvals and signing in to Google are refused.
+An agent in the app reaches all of this through `app_control` (find the fields with `app_read "/api/routes?q=trigger"`). Its writes name only known fields, and it may lower an automation's daily cap but never raise or remove it; turning an automation on, running, answering, retrying and signing in to Google are refused, and one it makes is saved switched off.
 
 Everything is in `GET /api/routes`. In short:
 
 | Route | Does |
 |---|---|
-| `GET /api/triggers`, `POST /api/triggers` | list; create or update (`{kind, name, zoneId, prompt, config, steps, enabled, maxPerHour, retries, backoffSeconds, dailyCapUsd, carryOn, catchUp, password, newToken}`; a step is `{type: "run", prompt, zoneId?, retries?, if?}` or `{type: "approval", message?, if?}`, `if` being `{type: "contains"|"notContains", text, step?}` or `{type: "model", question, step?}`; github config `{repo, event: issue|pr|label|comment, label?, word?, pollMinutes}` with the token as `password`) |
-| `DELETE /api/triggers/:id` | delete with its history and stored password |
+| `GET /api/triggers`, `POST /api/triggers` | list; create or update (`{kind, name, zoneId, prompt, config, steps, enabled, maxPerHour, retries, backoffSeconds, dailyCapUsd, carryOn, catchUp, password, newToken, updatedAt}`, with `updatedAt` as you read it to be refused (409, "stale: …") when it was changed since; a step is `{type: "run", prompt, zoneId?, retries?, if?}` or `{type: "approval", message?, if?}` or `{type: "split", if}`, each with an optional `id`, `name` and `after: [{step: N, answer?: "yes"|"no"}]` (what it follows; none = the step before; step 0 is what set it off, step 1 the automation's own run, named by `runName`), `if` being `{type: "contains"|"notContains", text, step?}` or `{type: "model", question, step?}`; github config `{repo, event: issue|pr|label|comment, label?, word?, pollMinutes}` with the token as `password`) |
+| `DELETE /api/triggers/:id` | delete with its history and stored password; the chats of a run that is going are stopped |
 | `POST /api/triggers/:id/enabled` | pause / resume (`{enabled}`) |
-| `POST /api/triggers/:id/fire` | run now (`{event?}`) |
+| `POST /api/triggers/:id/fire` | run now (`{event?, ask?}`; `ask: true` is Run once: it asks before every call that does more than read) |
 | `GET /api/trigger-runs` | history (`?triggerId=`, `?status=waiting`, `?limit=`) |
-| `POST /api/trigger-runs/:id/answer` | approve or stop (`{approve, note?}`); for a step with status `cut_off`, `approve: true` carries on without repeating the call, `again: true` with it runs that call again (where `canRepeat`) |
+| `POST /api/trigger-runs/:id/stop` | stop a run that is going, also while a step waits for its next try |
+| `POST /api/trigger-runs/:id/answer` | approve or stop (`{approve, note?, step?}`; `step` says which, when two wait at once: a run's `waiting` lists them); for a step with status `cut_off`, `approve: true` carries on without repeating the call, `again: true` with it runs that call again (where `canRepeat`) |
 | `POST /api/hooks/:id?token=` | the webhook itself (no bearer token; `X-Hook-Token` header works too) → 202 `{runId}` |
 | `GET /api/google`, `POST /api/google/connect`, `POST /api/google/disconnect` | status; start a sign-in (`{open: false}` returns `authUrl` without opening a browser); revoke |
 
@@ -109,7 +133,7 @@ Everything is in `GET /api/routes`. In short:
 
 ## Not built (later phases)
 
-ICS calendar links, a visual editor, branching (an "else" path), a condition on a number, sending email (deliberately: drafts only), editing a draft on the approval card, Calendar writes, a GitHub token of its own for the tools (they borrow a watching automation's), a standalone phone's own Google sign-in, listing scheduled runs in the same list.
+ICS calendar links, a condition on a number, once for each item in a list, named pieces of an answer, sending email (deliberately: drafts only), editing a draft on the approval card, Calendar writes, a GitHub token of its own for the tools (they borrow a watching automation's), a standalone phone's own Google sign-in, listing scheduled runs in the same list.
 
 ## Requests at once
 

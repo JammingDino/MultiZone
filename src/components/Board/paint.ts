@@ -5,8 +5,8 @@ import { strokeOutline, strokeQuick, type PathSink } from "./strokePath";
 import { labelAt, placed as placedParts } from "@/lib/symbols";
 import { CURVES, GRAPH_PAD, niceTicks, sampleGraph, surface3 } from "@/lib/graph";
 import { PAPER_STEP, isLight, relaxPx, settle } from "@/lib/ink";
-import { CARD_RADIUS, GOAL_HEAD, stateOfWord } from "@/lib/gridCards";
-import { gridTone, worn } from "@/lib/gridTheme";
+import { CARD_RADIUS, stateOfWord } from "@/lib/gridCards";
+import { LOOK_RADIUS, gridTone, lookColours, worn, wornLook } from "@/lib/gridTheme";
 import type { BoardAngle, BoardChat, BoardGoal, BoardDim, BoardGraph, BoardItem, BoardNote, BoardPaper, BoardRuler, BoardShape, BoardStroke, BoardSymbol, BoardText } from "@/lib/types";
 
 /** The original's five line styles (render.js dashFor), scaled by the line's weight. */
@@ -354,16 +354,25 @@ function paintChat(ctx: CanvasRenderingContext2D, it: BoardChat, ink: string) {
 }
 
 /**
- * A goal frame's ground: a quiet panel with its band at the top. The window lays the goal's name, its line and its cards
- * over it; a guest, an export or a picture only ever gets the frame as a private chat box (gridCards pictureItems).
+ * A goal's or automation's ground, in the look its band and border have (the window lays those over it, chatCards.ts, with the
+ * same corners): the board's own paper, its dots dulled, with the look's tint. See-through, so ink under it stays in sight. A
+ * guest, an export or a picture only ever gets the frame as a private chat box (gridCards pictureItems).
  */
-function paintGoal(ctx: CanvasRenderingContext2D, it: BoardGoal, ink: string) {
+function paintGoal(ctx: CanvasRenderingContext2D, it: XYWH, ink: string) {
+  const own = worn && (!paperFill.c || paperFill.c === worn.bg), c = worn && lookColours(wornLook, worn);
   ctx.save();
-  ctx.fillStyle = ctx.strokeStyle = ink;
-  ctx.beginPath(); ctx.roundRect(it.x, it.y, it.w, it.h, Math.min(18, it.w / 6, it.h / 6));
-  ctx.globalAlpha = 0.035; ctx.fill();
-  ctx.globalAlpha = 0.16; ctx.lineWidth = 1.25; ctx.stroke();
-  if (it.h > GOAL_HEAD * 1.5) { ctx.globalAlpha = 0.09; ctx.beginPath(); ctx.moveTo(it.x + 1, it.y + GOAL_HEAD); ctx.lineTo(it.x + it.w - 1, it.y + GOAL_HEAD); ctx.stroke(); }
+  ctx.beginPath(); ctx.roundRect(it.x, it.y, it.w, it.h, Math.min(LOOK_RADIUS[wornLook] * 1.5, it.w / 6, it.h / 6));
+  ctx.fillStyle = paperFill.c || (worn?.bg ?? (isLight(ink) ? "#1f2023" : "#ffffff")); ctx.globalAlpha = 0.8; ctx.fill();
+  if (c?.a) { ctx.fillStyle = own || wornLook === "colour" ? c.tint : ink; ctx.globalAlpha = own || wornLook === "colour" ? c.a : 0.04; ctx.fill(); } // on a paper of its own colour, the ink's tint
+  ctx.restore();
+}
+
+type XYWH = { x: number; y: number; w: number; h: number };
+/** Under a widget or a window: a plain box in the card's own colour, inside its edge, so none of it shows round the card. */
+function paintUnder(ctx: CanvasRenderingContext2D, it: XYWH, ink: string) {
+  ctx.save();
+  ctx.beginPath(); ctx.roundRect(it.x + 1, it.y + 1, Math.max(1, it.w - 2), Math.max(1, it.h - 2), Math.min(LOOK_RADIUS[wornLook], it.w / 4, it.h / 4));
+  ctx.fillStyle = worn ? lookColours(wornLook, worn).card : isLight(ink) ? "#1a1d23" : "#f3f4f6"; ctx.fill();
   ctx.restore();
 }
 
@@ -661,9 +670,8 @@ function paintOne(ctx: CanvasRenderingContext2D, it: BoardItem, ink: string, uni
   else if (it.t === "symbol") paintSymbol(ctx, it, ink);
   else if (it.t === "graph") paintGraph(ctx, it, ink);
   else if (it.t === "chat") paintChat(ctx, it, ink);
-  else if (it.t === "goal") paintGoal(ctx, it, ink);
-  else if (it.t === "auto") paintGoal(ctx, { t: "goal", goal: "", x: it.x, y: it.y, w: it.w, h: it.h }, ink); // the same ground; the window lays the nodes over it
-  else if (it.t === "widget" || it.t === "window") paintChat(ctx, { t: "chat", chat: "-", x: it.x, y: it.y, w: it.w, h: it.h }, ink); // the box under it; the window lays the widget or window over it
+  else if (it.t === "goal" || it.t === "auto") paintGoal(ctx, it, ink);
+  else if (it.t === "widget" || it.t === "window") paintUnder(ctx, it, ink); // the window lays the widget or window over it
   else if (it.t === "math") { ctx.fillStyle = colourOf(it.c, ink); ctx.font = `italic ${it.size}px serif`; ctx.textBaseline = "top"; it.s.split("\n").forEach((l, i) => ctx.fillText(l, it.x, it.y + i * it.size * 1.25)); } // the page typesets it over the canvas; a picture of the board shows its TeX
   else paintImage(ctx, it, isLight(ink) === true);
 }

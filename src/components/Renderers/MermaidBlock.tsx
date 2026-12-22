@@ -462,6 +462,8 @@ function MermaidViewport({ svg }: { svg: string }) {
   } | null>(null);
   const viewportRef = useRef<HTMLDivElement>(null);
   const contentRef = useRef<HTMLDivElement>(null);
+  // Kept: React 19 sets the HTML again for a new object with the same text, and a diagram's own style sheet then restyles the whole page.
+  const html = useMemo(() => ({ __html: svg }), [svg]);
   // Height of the taller canvas, in px — sized to the diagram it is showing
   // (see `applyBaseline`). Null until the mode has been opened once.
   const [tallHeight, setTallHeight] = useState<number | null>(null);
@@ -792,7 +794,7 @@ function MermaidViewport({ svg }: { svg: string }) {
             transformOrigin: "center center",
             transition: dragRef.current ? "none" : "transform 80ms linear",
           }}
-          dangerouslySetInnerHTML={{ __html: svg }}
+          dangerouslySetInnerHTML={html}
         />
       </div>
       <div className="absolute right-2 top-2 flex items-center gap-1 rounded-md border border-[var(--color-border)] bg-[var(--color-panel)]/90 p-0.5 text-[var(--color-text-muted)] backdrop-blur">

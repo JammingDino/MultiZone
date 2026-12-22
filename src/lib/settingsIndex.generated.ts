@@ -105,6 +105,13 @@ export const SETTINGS_INDEX: SettingsEntry[] = [
   {
     "tab": "appearance",
     "tabLabel": "Appearance",
+    "heading": "Cards on boards",
+    "description": "Goals, lists, automations and windows on a board. Chat cards stay as they are.",
+    "keywords": []
+  },
+  {
+    "tab": "appearance",
+    "tabLabel": "Appearance",
     "heading": "Background",
     "description": "Shows between the panes, and through them with glass on.",
     "keywords": [
@@ -1057,6 +1064,7 @@ export const SETTINGS_INDEX: SettingsEntry[] = [
       "Report to a chat (optional)",
       "Each run sees that chat's latest messages.",
       "Enabled",
+      "Save as new",
       "Save",
       "Cancel",
       "No scheduled runs yet",
@@ -1146,6 +1154,7 @@ export const SETTINGS_INDEX: SettingsEntry[] = [
       "Not in the prompt:",
       "Zone",
       "— the chat's zone —",
+      "Save as new",
       "Cancel",
       "No saved runs yet",
       "Save a prompt you use often, with blanks for what changes."
@@ -1612,6 +1621,8 @@ export const SETTINGS_INDEX: SettingsEntry[] = [
     "description": "",
     "keywords": [
       "Search memories",
+      "Save as new",
+      "Cancel",
       "No memory mentions that",
       "No memories yet",
       "Try another word.",

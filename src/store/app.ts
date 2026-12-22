@@ -7,7 +7,7 @@ import type { InputPart } from "@/lib/types";
 import { putIfNew, reuseRows } from "@/lib/byId";
 import * as speed from "@/lib/speed";
 import { isLockedNow, lockRoot, useChatLocks } from "@/lib/chatLock";
-import { draftOf, keepDraft, pruneDrafts } from "@/lib/drafts";
+import { draftOf, keepDraft, pruneDrafts, watchDraft } from "@/lib/drafts";
 import { whenAway } from "@/lib/appActivity";
 import { chatsToForget, KEEP_READ, keepUnchangedMaps, pruneChatMaps, REREAD_ON_OPEN } from "@/lib/chatMaps";
 import { forgetKept } from "@/lib/kept";
@@ -581,6 +581,8 @@ interface AppStore {
   dismissInterrupted: (chatId: string) => void;
   /** Chats waiting for a usage limit to reset (0.23.0), from their turn state. */
   limitResumeByChat: Record<string, import("@/lib/types").LimitResume>;
+  /** Chats that ask before anything with an effect, whatever their zone allows (Run once), from their turn state. */
+  asksFirstByChat: Record<string, "always" | "now">;
   cancelLimitResume: (chatId: string) => Promise<void>;
   runLimitResumeNow: (chatId: string) => Promise<void>;
   /** The latest plan usage each CLI reported (0.23.0), re-read after every turn. */
@@ -1134,6 +1136,12 @@ export interface ThemePrefs {
    * command tokens and the `/` menu follow it.
    */
   messageStyle?: "bubble" | "editorial";
+  /**
+   * How a board's cards that are not chats look (0.23.11): `chat` (the default)
+   * gives them the chat card's frame and header, `glance` one big thing each,
+   * `ledger` thin lines and columns, `colour` a fill of the theme's colour.
+   */
+  gridCards?: import("@/lib/gridTheme").GridLook;
 }
 
 /**
@@ -1456,6 +1464,7 @@ export const useApp = create<AppStore>()(batchable((set, get) => ({
   flushUnsent: (chatId) => outbox.flush(chatId),
   dropUnsent: (chatId) => outbox.drop(chatId),
   limitResumeByChat: {},
+  asksFirstByChat: {},
   planUsage: {},
   pendingImport: null,
   statsByMessage: {},
@@ -1561,7 +1570,7 @@ export const useApp = create<AppStore>()(batchable((set, get) => ({
     const deleted = new Set(get().chats.map((c) => c.id).filter((id) => !ids.has(id)));
     if (chats !== get().chats || !get().chatsLoaded) set({ chats, chatsLoaded: true, ...pruneChatMaps(get(), deleted) });
     deleted.forEach((id) => outbox.drop(id)); // a held message for a deleted chat has nowhere to go
-    pruneDrafts((id) => ids.has(id) && !lockRoot(chats, id));
+    pruneDrafts((id) => deleted.has(id) || !!lockRoot(chats, id)); // not every chat this list lacks: another computer's are not here either
     // And so does its tab, wherever it was.
     // A chat's plan tab too (sweep 10).
     get().updateTabLayout((l) => closeWhere(l, (t) => { const c = chatOf(t) ?? planOf(t); return c !== null && !ids.has(c); }));
@@ -2292,6 +2301,9 @@ export const useApp = create<AppStore>()(batchable((set, get) => ({
       );
     };
 
+    // A new message can begin or end asking first (Run once).
+    if (event.type === "user_message_saved" && get().messagesByChat[chatId]) void get().refreshTurnState(chatId);
+
     // Deriving the title from the user's own text costs no provider call, so it
     // can land the moment the message is saved.
     if (event.type === "user_message_saved" && !get().appSettings.autoTitle) {
@@ -2527,6 +2539,9 @@ export const useApp = create<AppStore>()(batchable((set, get) => ({
       const limitResumeByChat = { ...s.limitResumeByChat };
       if (st.limitResume) limitResumeByChat[chatId] = st.limitResume;
       else delete limitResumeByChat[chatId];
+      const asksFirstByChat = { ...s.asksFirstByChat };
+      if (st.asksFirst) asksFirstByChat[chatId] = st.asksFirst;
+      else delete asksFirstByChat[chatId];
       // The loop-guard notice outlives a reload (0.22.0): seeded once per
       // window from the log, unless this window already shows it live.
       const fresh = st.runaway.filter((r) => !seededRunaway.has(r.id));
@@ -2544,12 +2559,13 @@ export const useApp = create<AppStore>()(batchable((set, get) => ({
       const queuedByChat = st.running && st.queuedFor && !s.queuedByChat[chatId] ? { ...s.queuedByChat, [chatId]: st.queuedFor } : s.queuedByChat;
       if (st.running || shown || fresh.length === 0) {
         const errors = failedErrors.length || goneFailure ? { errorsByChat: { ...s.errorsByChat, [chatId]: [...errorsBase, ...failedErrors] } } : {};
-        return keepUnchangedMaps(s, { interruptedByChat, limitResumeByChat, queuedByChat, ...joined, ...errors });
+        return keepUnchangedMaps(s, { interruptedByChat, limitResumeByChat, asksFirstByChat, queuedByChat, ...joined, ...errors });
       }
       return {
         ...joined,
         interruptedByChat,
         limitResumeByChat,
+        asksFirstByChat,
         errorsByChat: {
           ...s.errorsByChat,
           [chatId]: [
@@ -3124,6 +3140,8 @@ systemDark?.addEventListener("change", () => {
 // Crossing the phone breakpoint swaps drawers for panes and back (0.21): the
 // flags follow, so a window widened with a drawer out does not lose its panes.
 if (typeof window !== "undefined") {
+  // The new-chat screen's words, typed on or sent in another window while this one shows something else.
+  watchDraft("home", (was, now) => { if (useApp.getState().homeScreenDraft === was) useApp.setState({ homeScreenDraft: now }); });
   let wasPhone = phoneNow();
   window.addEventListener("resize", () => {
     if (phoneNow() === wasPhone) return;

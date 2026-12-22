@@ -1,6 +1,7 @@
-import { useEffect, useRef, useState, type ReactNode } from "react";
+import { keepInStep } from "@/lib/rebase";
+import { useEffect, useState, type ReactNode } from "react";
 import { DeleteProjectDialog, useConfirmDelete } from "@/components/common/ConfirmDelete";
-import { X, Plus, Trash2, Folder, FolderOpen, Database, RefreshCw, FileText, Loader2, AlertTriangle, ChevronLeft, GraduationCap, PenTool } from "lucide-react";
+import { X, Plus, Trash2, Folder, FolderOpen, RefreshCw, FileText, Loader2, AlertTriangle, ChevronLeft, PenTool, PenLine } from "lucide-react";
 import { open } from "@tauri-apps/plugin-dialog";
 import { useApp } from "@/store/app";
 import { useShallow } from "zustand/react/shallow";
@@ -27,6 +28,11 @@ import { ErrorNote } from "@/components/common/ErrorNote";
 import { EmptyState } from "@/components/common/EmptyState";
 import { reportError } from "@/lib/reportError";
 import { useZoneModel } from "@/lib/useZoneModel";
+import { ToggleRow } from "@/components/common/Toggle";
+import { SettingSelect } from "@/components/Settings/controls";
+import { newBoard } from "@/components/Sidebar/BoardList";
+import { relTime } from "@/lib/homeFeed";
+import { Fold, ProjectWork, openFold } from "./ProjectOverview";
 
 export function ProjectsPanel() {
   const { zones, projects, tags, closeProjectsPanel, refreshProjects, refreshTags } = useApp(
@@ -153,9 +159,16 @@ function ProjectsTab({
   // The sidebar's "New project" button opens the panel with the "__new__"
   // sentinel so we land straight in the create form.
   const initNew = initId === "__new__";
-  const [selectedId, setSelectedId] = useState<string | null>(initNew ? null : initId ?? null);
-  const [isNew, setIsNew] = useState(initNew);
   const narrow = useIsNarrow();
+  // With one project there is nothing to pick on a phone either: it opens on it, and Back shows the list.
+  const [selectedId, setSelectedId] = useState<string | null>(initNew ? null : initId ?? (narrow && projects.length === 1 ? projects[0].id : null));
+  const [isNew, setIsNew] = useState(initNew);
+  const chats = useApp((s) => s.chats);
+  /** "12 chats · 3 d": how much is in it, and when it was last used. */
+  const since = (p: Project) => {
+    const own = chats.filter((c) => c.projectId === p.id && !c.initiatedByZoneId);
+    return own.length ? `${own.length} ${own.length === 1 ? "chat" : "chats"} · ${relTime(Math.max(...own.map((c) => c.updatedAt)), Date.now())}` : "No chats yet";
+  };
   // A wide pane opens on the first project rather than an empty "pick one"; the phone keeps the list first.
   const shownId = selectedId ?? (narrow || isNew ? null : projects[0]?.id ?? null);
   const selected = projects.find((p) => p.id === shownId) ?? null;
@@ -206,15 +219,16 @@ function ProjectsTab({
                   aria-current={isSelected || undefined}
                   data-project-row
                   tabIndex={rovingTab(isSelected, i, projects.some((q) => q.id === shownId) && !isNew)}
-                  className={`flex w-full cursor-pointer items-center gap-2 px-2 py-2 text-left transition coarse:py-3 ${
+                  className={`flex w-full cursor-pointer items-center gap-3 px-3 py-2 text-left transition coarse:py-3 ${
                     isSelected ? "bg-[var(--color-panel-hover)]" : "hover:bg-[var(--color-panel-hover)]"
                   }`}
                 >
-                  <div className="flex h-6 w-6 shrink-0 items-center justify-center rounded" style={{ background: color }}>
-                    <Icon size={13} color="white" />
+                  <div className="flex h-8 w-8 shrink-0 items-center justify-center rounded-md" style={{ background: color }}>
+                    <Icon size={16} color="white" />
                   </div>
                   <div className="min-w-0 flex-1">
                     <div className="truncate text-sm font-medium">{p.name}</div>
+                    <div className="truncate text-xs text-[var(--color-text-muted)]">{since(p)}</div>
                   </div>
                 </button>
               );
@@ -241,6 +255,9 @@ function ProjectsTab({
   );
 }
 
+/** A folder's last two names: enough to know it by; the whole path is its tooltip. */
+const shortDir = (d: string) => d.split(/[\\/]/).filter(Boolean).slice(-2).join("/");
+
 /** A project's stored reviewer setting; null (or unreadable) follows Settings. */
 function parseReview(raw: string | null): ReviewSetting | null {
   if (!raw) return null;
@@ -251,6 +268,23 @@ function parseReview(raw: string | null): ReviewSetting | null {
     return null;
   }
 }
+
+/** A stored project (or a blank one) as the form holds it: as typed, trimmed only when saved. */
+const toForm = (p: Project | null) => ({
+  name: p?.name ?? "",
+  icon: p?.icon ?? null,
+  accentColor: p?.accentColor ?? null,
+  defaultZoneId: p?.defaultZoneId ?? null,
+  contextSnippet: p?.contextSnippet ?? "",
+  directory: p?.directory ?? null,
+  defaultContextEnabled: p?.defaultContextEnabled ?? false,
+  lintCommand: p?.lintCommand ?? "",
+  testCommand: p?.testCommand ?? "",
+  studyMode: p?.studyMode ?? false,
+  approvals: p ? parseApprovals(p.approvals) : EMPTY_APPROVALS,
+  spendLimit: p?.spendLimit == null ? "" : String(p.spendLimit),
+  review: p ? parseReview(p.review) : null,
+});
 
 function ProjectForm({
   project,
@@ -284,35 +318,20 @@ function ProjectForm({
   const [saving, setSaving] = useState(false);
   const [saveError, setSaveError] = useState<unknown>(null);
   const refreshProjects = useApp((s) => s.refreshProjects);
-  // `updatedAt` of this form's own last save. A newer one on the project came
-  // from somewhere else — an agent's app_control call — and the form takes it
-  // in, or it would show stale values and its next autosave would put them
-  // back over the agent's.
-  const ownSaveAt = useRef<number | null>(null);
+  // A change made elsewhere (an agent's app_control call, another window) comes into the form under what is typed
+  // here and not saved yet, or the next autosave would put the old values back over it.
+  const [step] = useState(() => keepInStep<ReturnType<typeof toForm>>());
+  const form = () => ({ name, icon, accentColor, defaultZoneId, contextSnippet, directory, defaultContextEnabled, lintCommand, testCommand, studyMode, approvals, spendLimit, review });
 
   useEffect(() => {
-    if (project && project.updatedAt === ownSaveAt.current) return;
-    if (project) {
-      setName(project.name);
-      setIcon(project.icon ?? null);
-      setAccentColor(project.accentColor ?? null);
-      setDefaultZoneId(project.defaultZoneId ?? null);
-      setContextSnippet(project.contextSnippet ?? "");
-      setDirectory(project.directory ?? null);
-      setDefaultContextEnabled(project.defaultContextEnabled ?? false);
-      setLintCommand(project.lintCommand ?? "");
-      setTestCommand(project.testCommand ?? "");
-      setStudyMode(project.studyMode ?? false);
-      setApprovals(parseApprovals(project.approvals));
-      setSpendLimit(project.spendLimit == null ? "" : String(project.spendLimit));
-      setReview(parseReview(project.review));
-    } else {
-      setName(""); setIcon(null); setAccentColor(null);
-      setDefaultZoneId(null); setContextSnippet(""); setDirectory(null);
-      setDefaultContextEnabled(false);
-      setStudyMode(false);
-      setApprovals(EMPTY_APPROVALS); setSpendLimit(""); setReview(null);
-    }
+    const news = step.arrived(project && { ...toForm(project), id: project.id, updatedAt: project.updatedAt }, form);
+    if (project && !news) return;
+    const f = news ?? toForm(null);
+    setName(f.name); setIcon(f.icon); setAccentColor(f.accentColor);
+    setDefaultZoneId(f.defaultZoneId); setContextSnippet(f.contextSnippet); setDirectory(f.directory);
+    setDefaultContextEnabled(f.defaultContextEnabled);
+    setLintCommand(f.lintCommand); setTestCommand(f.testCommand); setStudyMode(f.studyMode);
+    setApprovals(f.approvals); setSpendLimit(f.spendLimit); setReview(f.review);
   }, [project?.id, project?.updatedAt]);
 
   /**
@@ -336,23 +355,23 @@ function ProjectForm({
   const activeColor = accentColor ?? "var(--color-accent)";
   const PreviewIcon = getZoneIcon(icon);
 
-  function payload() {
+  function payload(f = form()) {
     return {
       id: project?.id,
-      name: name.trim(),
-      icon,
-      accentColor,
-      defaultZoneId,
-      contextSnippet: contextSnippet.trim() || null,
-      directory: directory || null,
-      defaultContextEnabled,
-      lintCommand: lintCommand.trim() || null,
-      testCommand: testCommand.trim() || null,
-      studyMode,
-      approvals: serializeApprovals(approvals),
+      name: f.name.trim(),
+      icon: f.icon,
+      accentColor: f.accentColor,
+      defaultZoneId: f.defaultZoneId,
+      contextSnippet: f.contextSnippet.trim() || null,
+      directory: f.directory || null,
+      defaultContextEnabled: f.defaultContextEnabled,
+      lintCommand: f.lintCommand.trim() || null,
+      testCommand: f.testCommand.trim() || null,
+      studyMode: f.studyMode,
+      approvals: serializeApprovals(f.approvals),
       // Blank inherits the global limit; anything not a whole number is too.
-      spendLimit: /^\d+$/.test(spendLimit.trim()) ? Number(spendLimit.trim()) : null,
-      review: review ? JSON.stringify(review) : null,
+      spendLimit: /^\d+$/.test(f.spendLimit.trim()) ? Number(f.spendLimit.trim()) : null,
+      review: f.review ? JSON.stringify(f.review) : null,
     };
   }
 
@@ -372,7 +391,7 @@ function ProjectForm({
   useAutosave(project?.id, project?.id && name.trim() ? async () => {
     setSaving(true);
     try {
-      ownSaveAt.current = (await api.upsertProject(payload())).updatedAt;
+      await step.save(project!.id, form(), (f) => api.upsertProject(payload(f)));
       await refreshProjects();
       setSaveError(null);
     } catch (e) {
@@ -382,6 +401,7 @@ function ProjectForm({
   } : null, [name, icon, accentColor, defaultZoneId, contextSnippet, directory, defaultContextEnabled, lintCommand, testCommand, studyMode, approvals, spendLimit, review]);
 
   const [askDelete, setAskDelete] = useState(false);
+  const closeProjectsPanel = useApp((s) => s.closeProjectsPanel);
   const chats = useApp((s) => s.chats);
   const refreshChats = useApp((s) => s.refreshChats);
   // The same choice as the sidebar's project delete: keep the chats or take them too.
@@ -404,25 +424,11 @@ function ProjectForm({
           onCancel={() => setAskDelete(false)}
         />
       )}
-      <div className="flex-1 overflow-y-auto p-4">
-        {/* Name + icon preview */}
-        <div className="mb-3 flex items-end gap-3">
-          <div className="flex-1">
-            <label className="mb-3 block">
-              <div className="mb-1 text-xs text-[var(--color-text-muted)]">Name</div>
-              <input value={name} onChange={(e) => setName(e.target.value)} className="input" />
-            </label>
-          </div>
-          <div className="mb-0.5 flex h-9 w-9 shrink-0 items-center justify-center rounded-lg shadow-sm" style={{ background: activeColor }}>
-            <PreviewIcon size={18} color="white" />
-          </div>
-        </div>
-
-        {/* Identity: the same side-by-side icon + colour pair the zone editor
-            uses, from the same two controls. */}
-        <div className="mb-4 grid grid-cols-2 gap-3 narrow:grid-cols-1">
-          <div>
-            <IconPicker value={icon} onChange={setIcon} activeColor={activeColor} />
+      <div className="mz-pj" data-testid="project-page">
+        <header className="mz-pj-head">
+          {/* The same tile as a zone's: icon and colour in one popover. */}
+          <IconPicker value={icon} onChange={setIcon} activeColor={activeColor} tile>
+            <ColorPicker value={accentColor} onChange={setAccentColor} label="Colour" />
             {project && (
               <button
                 type="button"
@@ -443,246 +449,181 @@ function ProjectForm({
                   }
                 }}
                 title="Have the model draw an icon. It's kept under Generated."
-                className="mt-1 flex items-center gap-1 text-2xs text-[var(--color-text-muted)] hover:text-[var(--color-accent)] disabled:opacity-60"
+                className="mt-2 flex items-center gap-1.5 text-xs text-[var(--color-text-muted)] hover:text-[var(--color-text)] disabled:opacity-60 coarse:min-h-11"
               >
-                {drawing ? <Loader2 size={11} className="animate-spin" /> : <PenTool size={11} />}
+                {drawing ? <Loader2 size={12} className="animate-spin" /> : <PenTool size={12} />}
                 {drawing ? "Drawing…" : "Draw an icon with AI"}
               </button>
             )}
             {drawError ? <ErrorNote error={drawError} context="Couldn't draw an icon" className="mt-1 text-2xs text-[var(--color-danger)]" /> : null}
-          </div>
-          <ColorPicker value={accentColor} onChange={setAccentColor} />
-        </div>
-
-        {/* Default zone */}
-        <label className="mb-3 block">
-          <div className="mb-1 text-xs text-[var(--color-text-muted)]">Default zone for new chats</div>
-          <select value={defaultZoneId ?? ""} onChange={(e) => setDefaultZoneId(e.target.value || null)} className="input">
-            <option value="">— inherit global default —</option>
-            {zones.map((z: Zone) => <option key={z.id} value={z.id}>{z.name} · {zoneModel(z)}</option>)}
-          </select>
-        </label>
-
-        {/* Study mode — changes what every chat in the project may answer
-            from, so it sits up here with the other things that define the
-            project rather than down among the checks. */}
-        <div
-          onClick={() => setStudyMode((v) => !v)}
-          className="mb-3 flex cursor-pointer items-center justify-between rounded border border-[var(--color-border)] px-3 py-2.5 hover:border-[var(--color-accent)]"
-        >
-          <div className="flex items-start gap-2">
-            <GraduationCap size={15} className="mt-0.5 shrink-0 text-[var(--color-text-muted)]" />
-            <div>
-              <div className="text-sm font-medium">Study project</div>
-              <div className="mt-0.5 text-xs text-[var(--color-text-muted)]">
-                Chats answer only from this project's sources. Adds flashcards, quizzes and a Study tab.
-              </div>
+          </IconPicker>
+          <input key={project ? "is" : "new"} value={name} onChange={(e) => setName(e.target.value)} aria-label="Project name" placeholder="Name this project" autoFocus={!project} className="mz-pj-name" />
+          {project && (
+            <div className="mz-pj-acts">
+              <button type="button" onClick={() => { closeProjectsPanel(); void newBoard(undefined, project.id).catch(reportError("Couldn't make a board")); }}><PenLine size={14} /> New board</button>
+              <button type="button" onClick={() => { closeProjectsPanel(); useApp.getState().triggerNewChat(project.id); }} className={`new ${PRIMARY_ACTION}`}><Plus size={14} /> New chat</button>
             </div>
-          </div>
-          <button
-            onClick={(e) => { e.stopPropagation(); setStudyMode((v) => !v); }}
-            aria-pressed={studyMode}
-            aria-label="Study project"
-            className={`relative h-5 w-9 flex-shrink-0 rounded-full transition-colors ${studyMode ? "bg-[var(--color-accent)]" : "bg-[var(--color-border)]"}`}
-          >
-            <span className={`absolute left-0.5 top-0.5 h-4 w-4 rounded-full bg-white shadow transition-all duration-200 ${studyMode ? "translate-x-4" : ""}`} />
-          </button>
-        </div>
-
-        {!ALONE && (<>
-        {/* Project directory */}
-        <div className="mb-3">
-          <div className="mb-1 text-xs text-[var(--color-text-muted)]">
-            Project directory
-            <span className="ml-2 font-normal opacity-60">(file_system tool reads run from here)</span>
-          </div>
-          {remote ? (
-            <>
-              <input
-                value={directory ?? ""}
-                onChange={(e) => setDirectory(e.target.value.trim() || null)}
-                spellCheck={false}
-                autoCapitalize="off"
-                autoCorrect="off"
-                placeholder="C:\\Users\\you\\code\\thing"
-                className="input font-mono text-xs"
-              />
-              <p className="mt-1 text-2xs text-[var(--color-text-muted)]">
-                A path on the computer, not on this device — the file tools run at the other end.
-              </p>
-            </>
-          ) : (
-            <div className="flex items-center gap-2 narrow:flex-col narrow:items-stretch">
-              <button
-                onClick={pickDirectory}
-                className="flex shrink-0 items-center gap-1.5 rounded border border-[var(--color-border)] px-2.5 py-1.5 text-xs hover:border-[var(--color-accent)] hover:text-[var(--color-accent)]"
-              >
-                <FolderOpen size={13} /> Choose folder…
+          )}
+          {project && (
+            <div className="mz-pj-is">
+              <button type="button" onClick={() => openFold("chats")} title="Change what it says about this project" className={contextSnippet.trim() ? "about" : ""}>
+                {contextSnippet.trim() || "Say what this project is"}
               </button>
-              {directory ? (
-                <div className="flex min-w-0 flex-1 items-center gap-1.5 rounded border border-[var(--color-border)] bg-[var(--color-bg)] px-2 py-1.5">
-                  <Folder size={12} className="shrink-0 text-[var(--color-text-muted)]" />
-                  <span className="truncate font-mono text-xs" title={directory}>{directory}</span>
-                  <button
-                    onClick={() => setDirectory(null)}
-                    className="ml-auto shrink-0 text-[var(--color-text-muted)] hover:text-[var(--color-text)]"
-                    title="Clear directory"
-                  >
-                    <X size={12} />
-                  </button>
-                </div>
+              {!ALONE && (directory && !remote ? (
+                <button type="button" onClick={() => void api.openPath(directory).catch(reportError("Couldn't open the folder"))} title={`Open ${directory}`} className="folder"><Folder size={13} aria-hidden /> <span>{shortDir(directory)}</span></button>
               ) : (
-                <span className="text-xs text-[var(--color-text-muted)]">No directory set</span>
+                <button type="button" onClick={() => openFold("folder")} title={directory ?? undefined} className="folder"><Folder size={13} aria-hidden /> <span>{directory ? shortDir(directory) : "Add a folder"}</span></button>
+              ))}
+            </div>
+          )}
+        </header>
+
+        {project && <ProjectWork project={project} />}
+
+        <div className="mz-pj-set">
+          {project && <h3>Settings{!saveError && <span className="n">{saving ? "Saving…" : "Changes save as you make them"}</span>}</h3>}
+
+          <Fold id="chats" title="New chats" open={!project} now={[
+            zones.find((z) => z.id === defaultZoneId)?.name ?? "Your usual zone",
+            contextSnippet.trim() && (defaultContextEnabled ? "told about the project" : "not told about the project"),
+            studyMode && "study",
+          ].filter(Boolean).join(" · ")}>
+            <label className="block">
+              <span className="mz-pj-label">About this project</span>
+              <textarea
+                data-first
+                value={contextSnippet}
+                onChange={(e) => setContextSnippet(e.target.value)}
+                rows={4}
+                className="input"
+                placeholder="What it is, who it is for, and how you want things done."
+              />
+            </label>
+            <ToggleRow label="Tell new chats about it" description="They start out knowing what you wrote above. You can switch it for one chat, in its Chat pane." checked={defaultContextEnabled} onChange={setDefaultContextEnabled} />
+            <label className="block">
+              <span className="mz-pj-label">Zone</span>
+              <SettingSelect value={defaultZoneId ?? ""} onChange={(v) => setDefaultZoneId(v || null)}>
+                <option value="">Your usual zone</option>
+                {zones.map((z: Zone) => <option key={z.id} value={z.id}>{z.name} · {zoneModel(z)}</option>)}
+              </SettingSelect>
+            </label>
+            <ToggleRow label="Study project" description="Chats answer only from this project's sources. Adds flashcards, quizzes and a Study tab." checked={studyMode} onChange={setStudyMode} />
+          </Fold>
+
+          {!ALONE && (
+          <Fold id="folder" title="Folder and checks" open={!project} now={[
+            directory ? shortDir(directory) : "No folder",
+            (lintCommand.trim() || testCommand.trim()) && "checks after an edit",
+            review?.enabled && "reviewer",
+          ].filter(Boolean).join(" · ")}>
+            <div>
+              <span className="mz-pj-label">Folder</span>
+              {remote ? (
+                <>
+                  <input
+                    data-first
+                    value={directory ?? ""}
+                    onChange={(e) => setDirectory(e.target.value.trim() || null)}
+                    aria-label="Folder"
+                    spellCheck={false}
+                    autoCapitalize="off"
+                    autoCorrect="off"
+                    placeholder="C:\\Users\\you\\code\\thing"
+                    className="input font-mono text-xs"
+                  />
+                  <p>A folder on your computer, not on this device. Chats here read and write files in it.</p>
+                </>
+              ) : (
+                <>
+                  <div className="flex items-center gap-2">
+                    <button type="button" data-first onClick={pickDirectory} className="mz-pj-btn"><FolderOpen size={13} /> {directory ? "Change…" : "Choose…"}</button>
+                    <span className="min-w-0 truncate font-mono text-xs" title={directory ?? undefined}>{directory}</span>
+                    {directory && <button type="button" onClick={() => setDirectory(null)} className="mz-pj-btn quiet" title="Take the folder off this project" aria-label="Take the folder off this project"><X size={13} /></button>}
+                  </div>
+                  <p>Chats here read and write files in it.</p>
+                </>
               )}
             </div>
-          )}
-        </div>
-        </>)}
-
-        {/* Context snippet */}
-        <label className="mb-3 block">
-          <div className="mb-1 text-xs text-[var(--color-text-muted)]">
-            Context snippet
-            <span className="ml-2 font-normal opacity-60">(prepended to system prompt when enabled per-chat)</span>
-          </div>
-          <textarea
-            value={contextSnippet}
-            onChange={(e) => setContextSnippet(e.target.value)}
-            rows={5}
-            className="input font-mono text-xs"
-            placeholder="e.g. You are working in the context of the Work project. Always respond professionally."
-          />
-        </label>
-
-        {/* Default context on */}
-        <div
-          onClick={() => setDefaultContextEnabled((v) => !v)}
-          className="flex cursor-pointer items-center justify-between rounded border border-[var(--color-border)] px-3 py-2.5 hover:border-[var(--color-accent)]"
-        >
-          <div>
-            <div className="text-sm font-medium">Enable context by default</div>
-            <div className="mt-0.5 text-xs text-[var(--color-text-muted)]">
-              New chats in this project will start with the context snippet active
+            {/* Checks (0.14.5) — what turns "done" into evidence. */}
+            <div>
+              <div className="grid grid-cols-2 gap-3 narrow:grid-cols-1">
+                <label className="block">
+                  <span className="mz-pj-label">Check after an edit</span>
+                  <input value={lintCommand} onChange={(e) => setLintCommand(e.target.value)} spellCheck={false} placeholder="npm run typecheck" className="input font-mono text-xs" />
+                </label>
+                <label className="block">
+                  <span className="mz-pj-label">Then test with</span>
+                  <input value={testCommand} onChange={(e) => setTestCommand(e.target.value)} spellCheck={false} placeholder="npm test" className="input font-mono text-xs" />
+                </label>
+              </div>
+              <p>Commands run in the folder when a chat has changed files. What fails goes back to it to fix.</p>
             </div>
-          </div>
-          <button
-            type="button" role="switch" aria-checked={defaultContextEnabled} aria-label="Enable context by default"
-            onClick={(e) => { e.stopPropagation(); setDefaultContextEnabled((v) => !v); }}
-            className={`relative h-5 w-9 flex-shrink-0 rounded-full transition-colors ${defaultContextEnabled ? "bg-[var(--color-accent)]" : "bg-[var(--color-border)]"}`}
-          >
-            <span className={`absolute left-0.5 top-0.5 h-4 w-4 rounded-full bg-white shadow transition-all duration-200 ${defaultContextEnabled ? "translate-x-4" : ""}`} />
-          </button>
-        </div>
-
-        {!ALONE && (<>
-        {/* Checks (0.14.5) — what turns "done" into evidence. */}
-        <div className="mt-3">
-          <div className="mb-1 text-xs text-[var(--color-text-muted)]">
-            Checks after an edit
-          </div>
-          <div className="grid gap-2 sm:grid-cols-2">
-            <label className="block">
-              <span className="mb-1 block text-2xs font-medium">Lint / typecheck</span>
-              <input
-                value={lintCommand}
-                onChange={(e) => setLintCommand(e.target.value)}
-                spellCheck={false}
-                placeholder="npm run typecheck"
-                className="input font-mono text-xs"
-              />
-            </label>
-            <label className="block">
-              <span className="mb-1 block text-2xs font-medium">Tests</span>
-              <input
-                value={testCommand}
-                onChange={(e) => setTestCommand(e.target.value)}
-                spellCheck={false}
-                placeholder="npm test"
-                className="input font-mono text-xs"
-              />
-            </label>
-          </div>
-          <p className="mt-1 text-2xs text-[var(--color-text-muted)]">One command per line, run after each turn's edits. Failures go back to the model.</p>
-        </div>
-        </>)}
-
-        {/* Permissions (0.20.0): what every chat here may do without asking.
-            Shown so whatever an agent set through app_control is visible. */}
-        <div className="mt-3">
-          <div className="mb-1 text-xs text-[var(--color-text-muted)]">Approvals for chats in this project</div>
-          <p className="mb-2 text-2xs text-[var(--color-text-muted)]">Inherit follows Settings → Approvals; a zone's own overrides still win.</p>
-          <ApprovalsEditor value={approvals} onChange={setApprovals} withPlanEntry />
-          <label className="mt-2 flex items-center justify-between gap-2 text-xs">
-            <span className="text-[var(--color-text-muted)]">Session token limit</span>
-            <input
-              value={spendLimit}
-              onChange={(e) => setSpendLimit(e.target.value)}
-              inputMode="numeric"
-              placeholder="Global default"
-              className="input w-36"
-            />
-          </label>
-          <p className="mt-1 text-2xs text-[var(--color-text-muted)]">For chats with no limit of their own. 0 = unmetered.</p>
-        </div>
-
-        {!ALONE && (<>
-        {/* The reviewer (0.24): off unless this project or Settings turns it on. */}
-        <div className="mt-3">
-          <div className="mb-1 text-xs text-[var(--color-text-muted)]">Reviewer</div>
-          <select
-            value={review ? (review.enabled ? "on" : "off") : "inherit"}
-            onChange={(e) => {
-              const v = e.target.value;
-              setReview(v === "inherit" ? null : { ...(review ?? {}), enabled: v === "on" });
-            }}
-            className="input text-xs"
-            data-testid="project-review"
-          >
-            <option value="inherit">Follow Settings ({appReview?.enabled ? "on" : "off"})</option>
-            <option value="on">On for this project</option>
-            <option value="off">Off for this project</option>
-          </select>
-          {review?.enabled && (
-            <div className="mt-2">
-              <ReviewerModel value={review} onChange={setReview} />
+            {/* The reviewer (0.24): off unless this project or Settings turns it on. */}
+            <div>
+              <label className="block">
+                <span className="mz-pj-label">Reviewer</span>
+                <select
+                  value={review ? (review.enabled ? "on" : "off") : "inherit"}
+                  onChange={(e) => {
+                    const v = e.target.value;
+                    setReview(v === "inherit" ? null : { ...(review ?? {}), enabled: v === "on" });
+                  }}
+                  className="input"
+                  data-testid="project-review"
+                >
+                  <option value="inherit">As in Settings ({appReview?.enabled ? "on" : "off"})</option>
+                  <option value="on">On for this project</option>
+                  <option value="off">Off for this project</option>
+                </select>
+              </label>
+              {review?.enabled && (
+                <div className="mt-2">
+                  <ReviewerModel value={review} onChange={setReview} />
+                </div>
+              )}
+              <p>A second agent reads each change and points out problems. It can't edit anything.</p>
             </div>
+          </Fold>
           )}
-          <p className="mt-1 text-2xs text-[var(--color-text-muted)]">A read-only agent checks file changes and flags problems.</p>
-        </div>
-        </>)}
 
-        {!ALONE && (<>
-        {/* Knowledge (RAG) — only for saved projects, since indexing needs a
-            persisted project id + directory. */}
-        {project ? (
-          <KnowledgeSection project={project} />
-        ) : (
-          <div className="mt-4 rounded border border-dashed border-[var(--color-border)] px-3 py-2.5 text-xs text-[var(--color-text-muted)]">
-            <Database size={13} className="mb-1 inline" /> Set up Knowledge here once the project has a directory.
-          </div>
-        )}
-        </>)}
+          {/* Permissions (0.20.0): what every chat here may do without asking.
+              Shown so whatever an agent set through app_control is visible. */}
+          <Fold id="approvals" title="Approvals and limits" now={[
+            serializeApprovals(approvals) ? "Its own rules" : "As in Settings",
+            /^\d+$/.test(spendLimit.trim()) && (Number(spendLimit) ? `${Number(spendLimit).toLocaleString()} tokens a chat` : "no token limit"),
+          ].filter(Boolean).join(" · ")}>
+            <div>
+              <ApprovalsEditor value={approvals} onChange={setApprovals} withPlanEntry />
+              <p>Inherit does as Settings → Approvals says. A zone with its own rules keeps them.</p>
+            </div>
+            <label className="block">
+              <span className="mz-pj-label">Tokens a chat may use</span>
+              <input value={spendLimit} onChange={(e) => setSpendLimit(e.target.value)} inputMode="numeric" placeholder="As in Settings" className="input" />
+              <p>For chats with no limit of their own. 0 is no limit.</p>
+            </label>
+          </Fold>
+
+          {/* Knowledge (RAG) — only for saved projects, since indexing needs a
+              persisted project id + directory. */}
+          {!ALONE && project && (
+            <Fold id="knowledge" title="Knowledge" now={project.kbIndexedAt ? "Chats can search its files" : "Off: chats can't search its files"}>
+              <KnowledgeSection project={project} />
+            </Fold>
+          )}
+          {project && <button type="button" onClick={() => setAskDelete(true)} className="mz-pj-del"><Trash2 size={14} /> Delete project…</button>}
+        </div>
       </div>
 
-      <div className="flex items-center justify-end gap-2 border-t border-[var(--color-border)] px-4 py-3">
-        {project && (saveError ? (
-          <ErrorNote error={saveError} context="Not saved" className="mr-auto text-2xs text-[var(--color-danger)]" />
-        ) : (
-          <span className="mr-auto text-2xs text-[var(--color-text-muted)]">
-            {saving ? "Saving…" : "Changes save as you make them"}
-          </span>
-        ))}
-        {project && (
-          <button onClick={() => setAskDelete(true)} className="flex items-center gap-1 rounded border border-[var(--color-danger)] px-3 py-1.5 text-xs text-[var(--color-danger)] hover:bg-[var(--color-danger)] hover:text-white">
-            <Trash2 size={12} /> Delete
-          </button>
-        )}
-        {!project && (
-          <button onClick={onCreate} disabled={saving || !name.trim()} className="rounded px-3 py-1.5 text-xs text-white disabled:opacity-50" style={{ background: activeColor }}>
-            Create project
-          </button>
-        )}
-      </div>
+      {(!project || !!saveError) && (
+        <div className="flex items-center justify-end gap-2 border-t border-[var(--color-border)] px-4 py-3">
+          {!!saveError && <ErrorNote error={saveError} context="Not saved" className="mr-auto text-2xs text-[var(--color-danger)]" />}
+          {!project && (
+            <button onClick={onCreate} disabled={saving || !name.trim()} className={`rounded-md px-4 py-2 text-sm disabled:opacity-50 coarse:min-h-11 ${PRIMARY_ACTION}`}>
+              Create project
+            </button>
+          )}
+        </div>
+      )}
     </>
   );
 }
@@ -799,7 +740,7 @@ function KnowledgeSection({ project }: { project: Project }) {
   }
 
   async function removeDoc(id: string, path: string) {
-    if (!(await ask({ name: path, action: "Remove", detail: "It leaves the index until the next Re-index finds it in the folder again." }))) return;
+    if (!(await ask({ name: path, action: "Remove", detail: "It leaves the index until Read again finds it in the folder again." }))) return;
     await api.removeKnowledgeDocument(id);
     await refreshProjects();
     await reload();
@@ -808,29 +749,25 @@ function KnowledgeSection({ project }: { project: Project }) {
   const indexed = !!project.kbIndexedAt;
 
   return (
-    <div className="mt-4 rounded-lg border border-[var(--color-border)] p-3">
+    <div>
       {askDialog}
-      <div className="mb-2 flex items-center gap-2">
-        <Database size={14} className="text-[var(--color-accent)]" />
-        <span className="text-sm font-medium">Knowledge (document search)</span>
-      </div>
-      <p className="mb-3 text-xs text-[var(--color-text-muted)]">Lets zones search this project's files. For a local model, add Ollama and pick <code className="rounded bg-[var(--color-bg)] px-1">nomic-embed-text</code>.</p>
+      <p className="mb-3 text-xs text-[var(--color-text-muted)]">Reads the folder's files once so chats can search them by meaning. It needs an embedding model; to keep it on this computer, add Ollama and pick <code className="rounded bg-[var(--color-bg)] px-1">nomic-embed-text</code>.</p>
 
       {/* Embedding provider + model */}
       <div className="mb-2 grid grid-cols-2 gap-2">
         <label className="block">
-          <div className="mb-1 text-2xs text-[var(--color-text-muted)]">Embedding provider</div>
+          <div className="mb-1 text-xs text-[var(--color-text-muted)]">Embedding provider</div>
           <select
             value={providerId ?? ""}
             onChange={(e) => setProviderId(e.target.value || null)}
             className="input"
           >
-            <option value="">— none —</option>
+            <option value="">None</option>
             {providers.map((p) => <option key={p.id} value={p.id}>{p.name}</option>)}
           </select>
         </label>
         <label className="block">
-          <div className="mb-1 text-2xs text-[var(--color-text-muted)]">Embedding model</div>
+          <div className="mb-1 text-xs text-[var(--color-text-muted)]">Embedding model</div>
           <input
             value={model}
             onChange={(e) => setModel(e.target.value)}
@@ -851,7 +788,7 @@ function KnowledgeSection({ project }: { project: Project }) {
           <span>
             {indexed
               ? "Applying this discards the current index and rebuilds it with the new model."
-              : "Apply the embedding settings, then index the directory."}
+              : "Apply the embedding settings, then read the folder."}
           </span>
         </div>
       )}
@@ -870,15 +807,15 @@ function KnowledgeSection({ project }: { project: Project }) {
           onClick={runIndex}
           disabled={indexing || !configured || dirty || !hasDir}
           title={
-            !hasDir ? "Set a project directory first."
+            !hasDir ? "Choose the project's folder first."
               : !configured ? "Choose an embedding provider and model first."
               : dirty ? "Apply the embedding change first."
-              : "Walk the directory and (re)build the index."
+              : "Read the folder's files again."
           }
           className="flex items-center gap-1.5 rounded border border-[var(--color-border)] px-2.5 py-1 text-xs hover:border-[var(--color-accent)] hover:text-[var(--color-accent)] disabled:opacity-50"
         >
           {indexing ? <Loader2 size={12} className="animate-spin" /> : <RefreshCw size={12} />}
-          {indexing ? "Indexing…" : indexed ? "Re-index" : "Index directory"}
+          {indexing ? "Reading…" : indexed ? "Read again" : "Read the folder"}
         </button>
         {status && status.documentCount > 0 && (
           <button
@@ -892,7 +829,7 @@ function KnowledgeSection({ project }: { project: Project }) {
 
       {!hasDir && (
         <div className="mb-2 text-2xs italic text-[var(--color-text-muted)]">
-          This project has no directory set — choose one above and save the project first.
+          Choose a folder under Folder and checks first.
         </div>
       )}
 
@@ -901,13 +838,11 @@ function KnowledgeSection({ project }: { project: Project }) {
         <div className="mb-1 text-xs text-[var(--color-text-muted)]">
           {status.documentCount > 0 ? (
             <>
-              {status.documentCount} document{status.documentCount === 1 ? "" : "s"} ·{" "}
-              {status.chunkCount} chunk{status.chunkCount === 1 ? "" : "s"}
-              {project.kbDimensions ? ` · ${project.kbDimensions}-dim` : ""}
-              {project.kbIndexedAt ? ` · indexed ${new Date(project.kbIndexedAt).toLocaleString()}` : ""}
+              {status.documentCount} {status.documentCount === 1 ? "file" : "files"}, {status.chunkCount} {status.chunkCount === 1 ? "passage" : "passages"}
+              {project.kbIndexedAt ? `, read ${new Date(project.kbIndexedAt).toLocaleString()}` : ""}
             </>
           ) : (
-            <>Not indexed yet.</>
+            <>Not read yet.</>
           )}
         </div>
       )}
@@ -977,13 +912,13 @@ function KnowledgeSection({ project }: { project: Project }) {
             }}
             className="input w-32"
           >
-            <option value="inherit">Use global default</option>
+            <option value="inherit">As in Settings</option>
             <option value="on">On</option>
             <option value="off">Off</option>
           </select>
         </label>
         <div className="mt-1 text-2xs text-[var(--color-text-muted)]">
-          Whether chats in this project start with the <code className="rounded bg-[var(--color-bg)] px-1">search_local_files</code> tool available from the first message.
+          Whether new chats here can search the files from the first message.
         </div>
       </div>
     </div>
@@ -1037,7 +972,7 @@ function TagsTab({
                   key={t.id}
                   onClick={() => { setSelectedId(t.id); setIsNew(false); }}
                   aria-current={isSelected || undefined}
-                  className={`flex w-full cursor-pointer items-center gap-2 px-2 py-2 text-left transition coarse:py-3 ${isSelected ? "bg-[var(--color-panel-hover)]" : "hover:bg-[var(--color-panel-hover)]"}`}
+                  className={`flex w-full cursor-pointer items-center gap-3 px-3 py-2 text-left transition coarse:py-3 ${isSelected ? "bg-[var(--color-panel-hover)]" : "hover:bg-[var(--color-panel-hover)]"}`}
                 >
                   <span className="h-3 w-3 shrink-0 rounded-full" style={{ background: t.color ?? "var(--color-text-muted)" }} />
                   <span className="truncate text-sm">{t.name}</span>

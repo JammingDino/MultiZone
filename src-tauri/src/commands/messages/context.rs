@@ -1188,6 +1188,13 @@ pub(crate) async fn build_message_history(
                 }
             }
         }
+        let tool_calls = m.tool_calls.as_ref().and_then(|s| serde_json::from_str::<Vec<ToolCall>>(s).ok());
+        // Stopped, or closed, before its first word: only its thinking was kept. An assistant message with nothing in it
+        // is refused by some providers, and with it every later request of the chat.
+        let silent = content_parts.iter().all(|p| matches!(p, ContentPart::Text { text } | ContentPart::HiddenText { text } if text.trim().is_empty()));
+        if m.role == "assistant" && silent && tool_calls.as_ref().is_none_or(|c| c.is_empty()) {
+            continue;
+        }
         // Promote hidden parts to their visible equivalents for the API (the
         // hidden flag is only meaningful to the UI renderer). When the model is
         // vision-incapable, image parts are OCR'd into text here instead.
@@ -1234,10 +1241,6 @@ pub(crate) async fn build_message_history(
         } else {
             Some(MessageContent::Parts(content_parts))
         };
-
-        let tool_calls = m.tool_calls.as_ref().and_then(|s| {
-            serde_json::from_str::<Vec<ToolCall>>(s).ok()
-        });
 
         out.push(ChatMessage {
             role: m.role,

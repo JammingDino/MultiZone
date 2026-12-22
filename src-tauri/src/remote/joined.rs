@@ -156,7 +156,15 @@ pub async fn forget(db: &SqlitePool, board_id: &str) {
 /// What the host sent, as items fit to keep: checked like any save, no `pdf` path
 /// (this app's Everything reads the file a path names), and a chat card only as the empty box it is to a guest.
 pub fn clean_items(items: &Value) -> Value {
-    Value::Array(items.as_array().into_iter().flatten().filter_map(crate::remote::share::for_others).collect())
+    Value::Array(items.as_array().into_iter().flatten().filter_map(for_the_copy).collect())
+}
+
+/// `share::for_others`, keeping a notebook's id: a host on 0.23.10 doesn't put it back on a save, and its next redraw
+/// would draw the pages a second time. Not for guests.
+fn for_the_copy(i: &Value) -> Option<Value> {
+    let mut o = crate::remote::share::for_others(i)?;
+    if let Some(nb) = i.get("nb") { o["nb"] = nb.clone(); }
+    Some(o)
 }
 
 /// Write the local copy at the host's revision (no version kept, no event: the caller says).
@@ -221,7 +229,7 @@ pub async fn save(db: &SqlitePool, j: &Joined, body: &Value) -> AppResult<()> {
 /// host's own cards are here as empty private boxes, which stay. The rest goes as it would to anyone (share.rs for_others).
 pub fn without_own_cards(items: Value) -> Value {
     match items {
-        Value::Array(a) => Value::Array(a.iter().filter(|i| !crate::remote::share::is_card(i) || (i["t"] == "chat" && i["chat"] == "")).filter_map(crate::remote::share::for_others).collect()),
+        Value::Array(a) => Value::Array(a.iter().filter(|i| !crate::remote::share::is_card(i) || (i["t"] == "chat" && i["chat"] == "")).filter_map(for_the_copy).collect()),
         v => v,
     }
 }
@@ -444,6 +452,15 @@ mod tests {
 
     fn j() -> Joined {
         Joined { board_id: "local".into(), base: "http://h:8765".into(), guest_id: "g1".into(), name: "Ben".into(), chat_id: Some("c".into()), ended: false }
+    }
+
+    /// A host on 0.23.10 doesn't put back what a guest's save drops: without `nb` its next notebook redraw draws the pages twice.
+    #[test]
+    fn a_notebooks_id_stays_in_the_copy_and_goes_back_to_the_host() {
+        let items = json!([{ "t": "text", "nb": "n1", "id": "n1-0", "x": 0, "y": 0, "s": "a" }]);
+        assert_eq!(clean_items(&items)[0]["nb"], "n1");
+        assert_eq!(without_own_cards(items.clone())[0]["nb"], "n1");
+        assert!(crate::remote::share::for_others(&items[0]).unwrap().get("nb").is_none(), "guests are not sent it");
     }
 
     #[test]
