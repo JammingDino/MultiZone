@@ -334,7 +334,7 @@ function widthOf(text: string, font: string, el: Element): number {
 /** A short line saying what an approval would do: the app's own reason for asking, else the tool and its command or path. */
 function approvalLine(name: string, args: string): string {
   const a = askedOf(name, args), what = (a.said || a.call).replace(/\s+/g, " ").trim();
-  return `Wants to ${toolWord(name)}${what ? `: ${what.length > 140 ? what.slice(0, 139) + "…" : what}` : ""}`;
+  return `Wants to ${name === "bash" ? "run" : toolWord(name)}${what ? `: ${what.length > 140 ? what.slice(0, 139) + "…" : what}` : ""}`;
 }
 
 export class ChatCards {
@@ -933,6 +933,8 @@ export class ChatCards {
     const lv = c.lv === 2 && words && !deep ? 1 : c.lv;
     c.el.dataset.lv = String(lv); c.el.dataset.deep = deep ? "1" : "";
     const what = c.state === "needs" ? this.asks(chat) : "";
+    // What it asks, whole, before its last words: as many lines as the card has under a name of two (styles.css's heights).
+    if (what && lv === 1) c.line.style.setProperty("--lines", String(Math.max(2, Math.floor((c.sh - (sub ? 108 : 90)) / 17)))); else c.line.style.removeProperty("--lines");
     // A goal's card: whose it is, its tries and what it has cost.
     const meta = sub ? [sub.item ? `Try ${Math.max(1, sub.attempts ?? 1)}` : "Lead", money(sub.spent ?? 0)].join(" · ") : "";
     if (sub) c.el.dataset.sub = sub.item ? "item" : "lead";

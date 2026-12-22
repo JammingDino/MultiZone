@@ -1655,7 +1655,7 @@ html.glass .mz-splash-tile {
 .mz-gc-chip-i, .mz-gc-dots { display: inline-flex; align-items: center; flex-shrink: 0; }
 .mz-gc-chip-dot { width: 6px; height: 6px; border-radius: 99px; background: currentColor; }
 .mz-gc-when { margin-left: auto; flex-shrink: 0; font-size: 10.5px; color: var(--color-text-muted); font-variant-numeric: tabular-nums; }
-.mz-gc-line { flex-shrink: 0; margin-top: 6px; font-size: 11.5px; line-height: 1.4; color: var(--gc-word); display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 2; overflow: hidden; overflow-wrap: anywhere; }
+.mz-gc-line { flex-shrink: 0; margin-top: 6px; font-size: 11.5px; line-height: 1.4; color: var(--gc-word); display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: var(--lines, 2); overflow: hidden; overflow-wrap: anywhere; }
 .mz-gc-line:empty { display: none; }
 /* What says a card is alive: a run of light along the foot of a working one, its chip's dots, and a ring that breathes a few
    times in one that starts to need you. Moved on eight times a second by chatCards.ts (step), never at the screen's rate:
@@ -1711,7 +1711,7 @@ html.glass .mz-splash-tile {
 .mz-gc-you { align-self: flex-end; max-width: 85%; padding: 4px 9px; border-radius: 10px; font-size: 12.5px; background: color-mix(in srgb, var(--gc-edge) 26%, transparent); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 .mz-gc-ask { flex-shrink: 0; display: flex; flex-direction: column; gap: 6px; }
 .mz-gc-ask:not(:empty) { margin-top: 8px; padding-top: 8px; border-top: 1px solid color-mix(in srgb, var(--gc-edge) 45%, transparent); }
-.mz-gc-what { font-size: 12.5px; display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; overflow: hidden; }
+.mz-gc-what { font-size: 12.5px; overflow-wrap: anywhere; display: -webkit-box; -webkit-line-clamp: 4; -webkit-box-orient: vertical; overflow: hidden; }
 .mz-gc-btns { display: flex; flex-wrap: wrap; gap: 6px; }
 .mz-gc-btn {
   pointer-events: auto; min-height: 28px; padding: 3px 12px; border-radius: 8px; font-size: 12.5px; font-weight: 500;
@@ -1856,7 +1856,7 @@ html.glass .mz-splash-tile {
 .mz-far-big { font-size: var(--fb); line-height: 1.05; font-weight: 650; letter-spacing: -.03em; white-space: nowrap; font-variant-numeric: tabular-nums; }
 .mz-far-big small { font-size: max(12px, .45em); font-weight: 500; letter-spacing: 0; color: var(--mute); }
 .mz-far[data-first="1"] .mz-far-name { font-weight: 550; color: var(--mute); }
-[data-cards] .mz-far .mz-wg-steps { margin: 0; width: auto; } .mz-far :is(.mz-far-now, .mz-far-sub) { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; } .mz-far-sub { color: var(--mute); }
+[data-cards] .mz-far .mz-wg-steps { margin: 0; width: auto; } .mz-far-now { display: -webkit-box; -webkit-box-orient: vertical; overflow: hidden; overflow-wrap: anywhere; line-height: 1.4; } .mz-far-sub { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; } .mz-far-sub { color: var(--mute); }
 .mz-far .mz-goal-look { align-self: flex-start; max-width: 100%; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-size: var(--fs); line-height: 1.5; }
 .mz-far-rows { display: grid; grid-auto-flow: column; column-gap: 1.2em; min-width: 0; }
 .mz-far-row { display: flex; align-items: center; gap: .5em; min-width: 0; height: 1.7em; } .mz-far-row > span:last-child { min-width: 0; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
