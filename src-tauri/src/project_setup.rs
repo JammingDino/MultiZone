@@ -490,13 +490,15 @@ fn normal_url(u: &str) -> String {
     }
 }
 
-/// The Markdown file in `dir` already saved from this link (its `Source:` line).
+/// The Markdown file in `dir` already saved from this link: its `Source:` line with the app's `Saved:` line under it. A
+/// note of the user's own that only names the link is not one.
 fn saved_from(dir: &Path, url: &str) -> Option<PathBuf> {
     let want = normal_url(url);
     std::fs::read_dir(dir).ok()?.flatten().map(|e| e.path()).find(|p| {
         p.extension().is_some_and(|e| e == "md")
             && std::fs::read_to_string(p).ok().is_some_and(|t| {
-                t.lines().take(6).any(|l| l.strip_prefix("Source: ").is_some_and(|s| normal_url(s) == want))
+                let top: Vec<&str> = t.lines().take(6).collect();
+                top.windows(2).any(|l| l[1].starts_with("Saved: ") && l[0].strip_prefix("Source: ").is_some_and(|s| normal_url(s) == want))
             })
     })
 }
@@ -730,6 +732,7 @@ mod tests {
         std::fs::write(dir.path().join("other.md"), "# Other\n\nSource: https://example.com/other\n").unwrap();
         assert_eq!(saved_from(dir.path(), "https://EXAMPLE.com/tides/#x"), Some(dir.path().join("tides.md")));
         assert_eq!(saved_from(dir.path(), "https://example.com/tide"), None);
+        assert_eq!(saved_from(dir.path(), "https://example.com/other"), None, "the user's own note about that page is not the app's to write over");
 
         assert_eq!(page_name("http://127.0.0.1:8897/doc.pdf"), "doc");
         assert_eq!(page_name("https://example.com/notes/Caf%C3%A9%20menu.html?x=1"), "café-menu");
