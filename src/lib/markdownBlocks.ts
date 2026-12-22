@@ -170,5 +170,12 @@ export function groupEnd(group: string, chars: number): string {
   return group;
 }
 
+/** The start of a long group, for a card that shows an answer from its top: `chars` letters, to the end of that line. What a cut would change comes back whole. */
+export function groupStart(group: string, chars: number): string {
+  if (group.length <= chars * 1.5 || (!FENCE_RE.test(group) && WHOLE_RE.test(group))) return group;
+  const at = group.indexOf("\n", chars);
+  return at < 0 ? group : group.slice(0, at);
+}
+
 /** The words of a code block as Markdown hands them over: none at all while it has only just opened. */
 export const codeOf = (children: unknown): string => String(children ?? "").replace(/\n$/, "");

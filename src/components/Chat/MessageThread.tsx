@@ -63,7 +63,7 @@ export function MessageThread({ chatId, bottomInset = 0 }: {
   // not geometry — see `lib/stickToBottom.ts` for why. A ref, because the
   // listeners below read it and nothing renders from it directly.
   const pinnedRef = useRef(true);
-  const fromAnswerRef = useRef<boolean | "placed">(useContext(FromAnswer));
+  const fromAnswerRef = useRef<boolean | "placed">(useContext(FromAnswer)), openedRef = useRef(0);
   // The last geometry seen, so a scroll event can tell which way it moved.
   const lastGeomRef = useRef<ScrollGeom>({ scrollTop: 0, scrollHeight: 0, clientHeight: 0 });
   const [jumpShown, setJumpShown] = useState(false);
@@ -165,14 +165,17 @@ export function MessageThread({ chatId, bottomInset = 0 }: {
     // Following: snap first, so the turns are measured where the view will be.
     if (from !== "scroll" && pinnedRef.current) c.scrollTop = c.scrollHeight;
     const box = c.getBoundingClientRect();
-    // Held there until the reader moves: the card is still gliding up to its size, and its turns are still being measured.
+    // Held there until the reader moves: the card is still gliding up to its size, its turns are still being measured, and
+    // its message box can grow a row (what an arrow hands it), so an answer that just fits is looked at again for a second.
     const follow = fromAnswerRef.current;
-    if (follow === "placed" && (pinnedRef.current || Math.abs(c.scrollTop - lastGeomRef.current.scrollTop) > 2)) fromAnswerRef.current = false;
+    if (follow === "placed" && (pinnedRef.current || Math.abs(c.scrollTop - Math.min(lastGeomRef.current.scrollTop, c.scrollHeight - c.clientHeight)) > 2 /* not a taller view's own clamp */)) fromAnswerRef.current = false;
     else if (follow && from !== "scroll") {
       const last = rows.lastElementChild as HTMLElement, top = last.getBoundingClientRect().top - box.top;
       const answered = !!last.dataset.key?.startsWith("bot-") && !useApp.getState().streamingByChat[chatId];
-      fromAnswerRef.current = answered && (top < 0 || follow === "placed") && "placed";
-      if (fromAnswerRef.current) {
+      openedRef.current ||= performance.now();
+      const place = answered && (top < 0 || follow === "placed");
+      fromAnswerRef.current = place ? "placed" : answered && performance.now() - openedRef.current < 1000;
+      if (place) {
         pinnedRef.current = false;
         c.scrollTop += (top * c.offsetHeight) / box.height - 12; // the glide scales what the box measures
         lastGeomRef.current = geomOf(c);

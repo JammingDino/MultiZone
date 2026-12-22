@@ -19,10 +19,10 @@ export function usePaneChatId(): string | null {
 
 /**
  * Set round a chat drawn on a board's card (components/Board/CardThread.tsx): the same messages, still. They take the chat's
- * rows from here (the newest, read for the card), show about the last `chars` letters of each answer, and follow nothing
- * between two draws of the card.
+ * rows from here (the newest, read for the card), show about the last `chars` letters of each answer (the first, with
+ * `start`), and follow nothing between two draws of the card.
  */
-export const CardView = createContext<{ chars: number; rows: Message[] } | null>(null);
+export const CardView = createContext<{ chars: number; rows: Message[]; start?: boolean } | null>(null);
 /** Round a real chat inside a card: it opens where its still card stood, at the start of an answer too long for it, not at its end. */
 export const FromAnswer = createContext(false);
 /** When the card was drawn, for what counts time in it; 0 in a chat, which keeps its own clock. */
