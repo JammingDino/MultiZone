@@ -154,7 +154,7 @@
 .fe-node:not([data-open]) .fe-card > :not(.fe-run), .fe-port span { zoom: var(--big); }
 .fe-node:is([data-lv="1"], [data-lv="0"]):not([data-open]) :is(.fe-what, .fe-badges, .fe-err, .fe-acts, .mz-gc-line) { display: none; }
 .fe-node:is([data-lv="1"], [data-lv="0"]):not([data-open]) .fe-card { padding: 6px 9px !important; }
-.fe-node[data-kind="split"][data-lv="1"]:not([data-open]) .fe-card { padding-right: 44px !important; }
+.fe-node[data-kind="split"][data-lv="1"]:not([data-open]) .fe-card { padding-right: calc(18px + 26px * var(--big)) !important; }
 .fe-node[data-kind="split"][data-lv="1"]:not([data-open]) .mz-gc-chip { display: none; } /* the way it went is lit */
 .fe-node:is([data-lv="1"], [data-lv="0"]):not([data-open]) .fe-head { flex: 1; min-width: 0; height: auto; min-height: 0 !important; margin: 0 !important; padding: 0 !important; border: 0 !important; background: none !important; align-items: center; gap: 5px; }
 .fe-node:is([data-lv="1"], [data-lv="0"]):not([data-open]) .mz-gc-title { white-space: normal; display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 3; font-size: 12.5px; line-height: 1.2; }
@@ -354,6 +354,7 @@ html:not([data-cards="glance"], [data-cards="ledger"], [data-cards="colour"]) .f
 [data-cards="ledger"] .fe-tile > .fe-head { margin: -9px -11px 2px; padding: 0 9px 0 11px; min-height: 31px; border-bottom: 1px solid var(--rule); }
 [data-cards="ledger"] .fe-card .mz-gc-chip { background: none; padding: 0; }
 [data-cards="ledger"] .fe-card .mz-gc-chip-i { display: none; }
+[data-cards="ledger"] .fe-node[data-lv="1"]:not([data-open]) .mz-gc-chip-i { display: inline-flex; } /* no room for the word there */
 [data-cards="ledger"] .fe-tile .fe-badges { margin: 0 -11px -9px; padding: 0 11px; min-height: 25px; border-top: 1px solid color-mix(in srgb, var(--color-text) 12%, transparent); }
 [data-cards="ledger"] .fe-node, [data-cards="ledger"] :is(.fe-bar) { border-radius: 4px; }
 [data-cards="ledger"] :is(.fe-btn, .fe-in, .fe-prompt, .fe-giv, .fe-now) { border-radius: 3px; }
@@ -378,9 +379,10 @@ html:not([data-cards="glance"], [data-cards="ledger"], [data-cards="colour"]) .f
 [data-cards="colour"] .fe-l { stroke: color-mix(in srgb, var(--color-accent) 45%, var(--color-bg)); stroke-width: 3px; }
 [data-cards="colour"] .fe-lines g[data-k="done"] .fe-l { stroke: var(--color-accent); stroke-width: 3px; }
 [data-cards="colour"] .fe { --color-text-muted: color-mix(in srgb, var(--color-text) 80%, var(--color-panel)); } /* quiet words on coloured paper */
+[data-cards="colour"] .mz-auto[data-grown] { background: color-mix(in srgb, var(--color-accent) 11%, var(--color-bg)); }
 [data-cards="colour"] .mz-auto > .mz-goal-head:not([data-lv="0"]) { --on: var(--color-text); background: color-mix(in srgb, var(--color-accent) 20%, var(--color-panel)); } /* further out: the same band */
 [data-cards="colour"] .fe-bar { --band: color-mix(in srgb, var(--color-accent) 20%, var(--color-panel)); background: var(--band); box-shadow: 0 0 0 3px var(--band); border-radius: 8px; border-color: transparent; }
-[data-cards="colour"] .fe-bar [role="switch"][aria-checked="false"] { background: color-mix(in srgb, var(--color-text) 36%, transparent); }
+[data-cards="colour"] .fe [role="switch"][aria-checked="false"] { background: color-mix(in srgb, var(--color-text) 36%, transparent); }
 /* The Steps view's rows, the same four ways */
 html:not([data-cards="glance"], [data-cards="ledger"], [data-cards="colour"]) .fe-row-card { background: var(--color-bg); }
 html:not([data-cards="glance"], [data-cards="ledger"], [data-cards="colour"]) .fe-row-card:is([data-tone="done"], [data-tone="idle"], [data-tone="finished"]) { border-color: var(--color-border); }
