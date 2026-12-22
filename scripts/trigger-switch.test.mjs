@@ -1,6 +1,6 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import { switchSource, whileClosed } from "../src/lib/triggerSwitch.ts";
+import { newCatchUp, switchSource, whileClosed } from "../src/lib/triggerSwitch.ts";
 
 const fresh = { name: "", prompt: "NEW EXAMPLE", config: { q: 1 }, steps: [], enabled: true, maxPerHour: 20 };
 test("a prompt and zone the user filled in survive a click on another source", () => {
@@ -20,4 +20,9 @@ test("only sources that can look back offer to catch up", () => {
   for (const k of ["folder", "imap", "gmail", "github"]) assert.ok("catchUp" in whileClosed(k, {}), k);
   assert.ok("catchUp" in whileClosed("calendar", { mode: "new" }));
   for (const [k, c] of [["webhook", {}], ["schedule", {}], ["calendar", { mode: "soon" }]]) assert.ok("note" in whileClosed(k, c), k);
+});
+
+test("a new automation catches up where the source can look back, and nowhere else", () => {
+  for (const k of ["folder", "imap", "gmail", "github"]) assert.equal(newCatchUp(k), 5, k);
+  for (const k of ["webhook", "schedule", "calendar"]) assert.equal(newCatchUp(k), 0, k);
 });

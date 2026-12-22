@@ -7,7 +7,7 @@ import { reportError } from "@/lib/reportError";
 import { saveTextFile } from "@/lib/saveFile";
 import { runParams, type RunParam, type SavedRun } from "@/lib/types";
 import { runFileName, runFromFile, runToFile, templateGaps, type RunInput } from "@/lib/savedRunFile";
-import { ChangedNote, Field, SettingSelect } from "../controls";
+import { ChangedNote, GoneNote, Field, SettingSelect } from "../controls";
 import { EmptyState } from "@/components/common/EmptyState";
 
 const INPUT = "w-full rounded border border-[var(--color-border)] bg-[var(--color-panel)] px-2 py-1.5 text-sm outline-none focus:border-[var(--color-accent)]";
@@ -26,9 +26,10 @@ export function SavedRunsTab() {
   const runs = useApp((s) => s.savedRuns);
   const refresh = useApp((s) => s.refreshSavedRuns);
   const zones = useApp((s) => s.zones);
-  const { draft, changed, open: setDraft, edit: change, meet } = useEditForm<RunInput>("savedRun");
+  const { draft, changed, open: setDraft, edit: change, look, gone, toSave } = useEditForm<RunInput>("savedRun");
   const stored = (l: SavedRun[]) => { const r = l.find((x) => x.id === draft?.id); return r && asInput(r); };
-  useEffect(() => { meet(stored(runs)); }, [runs]); // eslint-disable-line react-hooks/exhaustive-deps
+  const now = async () => stored(await api.listSavedRuns());
+  useEffect(() => { look(now).catch(() => {}); }, [runs]); // eslint-disable-line react-hooks/exhaustive-deps
   const [note, setNote] = useState<string | null>(null);
   const fileRef = useRef<HTMLInputElement>(null);
 
@@ -47,9 +48,9 @@ export function SavedRunsTab() {
   async function save() {
     if (!draft) return;
     try {
-      if (draft.id && meet(stored(await api.listSavedRuns()))) return;
+      if (await look(now)) return;
       // A row left without a name is a row nobody finished; it can't be filled in.
-      await api.upsertSavedRun({ ...draft, params: draft.params.filter((p) => p.name.trim()).map((p) => ({ ...p, name: p.name.trim() })) });
+      await api.upsertSavedRun({ ...toSave!, params: draft.params.filter((p) => p.name.trim()).map((p) => ({ ...p, name: p.name.trim() })) });
       setDraft(null);
       await refresh();
     } catch (e) {
@@ -186,14 +187,15 @@ export function SavedRunsTab() {
               {zones.map((z) => <option key={z.id} value={z.id}>{z.name}</option>)}
             </SettingSelect>
           </Field>
-          <ChangedNote show={changed} />
+          <ChangedNote show={changed && !gone} />
+          <GoneNote show={gone} />
           <div className="mt-3 flex gap-2">
             <button
               onClick={save}
               disabled={!draft.name.trim() || !draft.template.trim()}
               className="rounded bg-[var(--color-accent-fill)] px-3 py-1.5 text-sm text-[var(--color-on-accent)] disabled:opacity-50"
             >
-              Save
+              {gone ? "Save as new" : "Save"}
             </button>
             <button onClick={() => setDraft(null)} className="rounded border border-[var(--color-border)] px-3 py-1.5 text-sm">
               Cancel
