@@ -220,14 +220,17 @@ export function Markdown({
   // renders correctly, so display equations become centered blocks instead of
   // being squeezed inline. Memoized so streaming re-renders don't repeat the work.
   // Reveal spans exist only while streaming, and citations belong to one message: only plain text is worth keeping.
-  const unit = reveal?.unit;
+  // Letters that grow do it each from its own place, so there a whole word is not one.
+  const unit = reveal?.unit === "adaptive" && reveal.animation === "grow" ? "char" : reveal?.unit;
+  const seen = useRef(new Map<string, boolean>());
   const body = useMemo(() => {
+    if (!unit) seen.current.clear();
     const text = normalizeMath(ownMacros(source));
     if (!unit && !citations?.length) return passing && plainWords(text) ? <Words text={text} /> : parseOnce(text, plainTables, passing);
     return parse(
       text,
       citations?.length ? [...REMARK_PLUGINS, citationPlugin(citations)] : REMARK_PLUGINS,
-      unit ? [rehypeKatexLenient, [rehypeReveal, { unit }]] : [rehypeKatexLenient],
+      unit ? [rehypeKatexLenient, [rehypeReveal, { unit, seen: seen.current, whole: /\s$/.test(source) }]] : [rehypeKatexLenient],
       plainTables,
     );
   }, [source, citations, unit, plainTables]); // not `passing`: the same text once it is done needs no other parse

@@ -79,6 +79,11 @@ const RUN_WORDS = 32;
  * the word itself by word, each character otherwise. Whitespace stays plain
  * text, so lines wrap exactly as they would without it.
  *
+ * "Adaptive" text mostly comes in whole words, whose characters would all fade
+ * as one: such a word is one span, and only a word first seen half written has
+ * its characters. `seen` keeps which it was, for a word that changed shape
+ * would play again. `whole` says that the last word shown is complete.
+ *
  * Each text node's words go in runs of `RUN_WORDS` (`<mz-run>`, inline). A run
  * with two more after it has long finished animating, so it is plain text:
  * a long paragraph keeps a few hundred spans, not one per character, and
@@ -86,15 +91,21 @@ const RUN_WORDS = 32;
  * count, so a run turning into text never re-keys (and replays) the spans of
  * the runs after it.
  */
-export function rehypeReveal({ unit }: { unit: RevealUnit }) {
-  const byWord = unit === "word";
-  const tok = (piece: string): HNode =>
+export function rehypeReveal({ unit, seen, whole }: { unit: RevealUnit; seen?: Map<string, boolean>; whole?: boolean }) {
+  const wordAsOne = (key: string, last: boolean): boolean => {
+    if (unit !== "adaptive" || !seen) return unit === "word";
+    if (!seen.has(key)) seen.set(key, !last || !!whole);
+    return seen.get(key)!;
+  };
+  const tok = (piece: string, asOne: boolean): HNode =>
     /^\s/.test(piece)
       ? { type: "text", value: piece }
-      : byWord
+      : asOne
         ? span(["mz-w", ...tokClass(piece)], [{ type: "text", value: piece }])
         : span(["mz-w"], chars(piece).map((ch) => span(tokClass(ch), [{ type: "text", value: ch }])));
-  const runs = (text: string): HNode[] => {
+  let nodes = 0;
+  const runs = (text: string, end: boolean): HNode[] => {
+    const node = nodes++;
     const groups: string[][] = [];
     let words = RUN_WORDS;
     for (const piece of text.match(/\s+|\S+/g) ?? []) {
@@ -108,22 +119,23 @@ export function rehypeReveal({ unit }: { unit: RevealUnit }) {
       type: "element",
       tagName: "mz-run",
       properties: {},
-      children: i < groups.length - 2 ? [{ type: "text", value: g.join("") }] : g.map(tok),
+      children: i < groups.length - 2 ? [{ type: "text", value: g.join("") }] : g.map((p, j) => tok(p, wordAsOne(`${node}:${i}:${j}`, end && i === groups.length - 1 && j === g.length - 1))),
     }));
   };
-  const walk = (node: HNode) => {
+  /** `end`: nothing comes after this node. A newline between two blocks is not text a reader sees. */
+  const walk = (node: HNode, end: boolean) => {
     if (!node.children) return;
-    const out: HNode[] = [];
-    for (const child of node.children) {
-      if (child.type === "text" && child.value) out.push(...runs(child.value));
+    const out: HNode[] = [], last = node.children.map((c) => c.type !== "text" || !!c.value?.trim()).lastIndexOf(true);
+    node.children.forEach((child, i) => {
+      if (child.type === "text" && child.value) out.push(...runs(child.value, end && i >= last));
       else {
-        if (child.type === "element" && !skip(child)) walk(child);
+        if (child.type === "element" && !skip(child)) walk(child, end && i >= last);
         out.push(child);
       }
-    }
+    });
     node.children = out;
   };
-  return (tree: HNode) => walk(tree);
+  return (tree: HNode) => { nodes = 0; walk(tree, true); };
 }
 
 /**
