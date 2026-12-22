@@ -77,7 +77,7 @@ import { FlowSheet } from "./flow/list";
 import { blankConfig } from "@/components/Settings/AutomationSource";
 import { anchor as flowAnchor, fromTrigger, needs as flowSize, places as flowPlaces } from "./flow/model";
 import type { FlowApi, FlowBoard } from "./flow/store";
-import { placesOf, placeView } from "@/lib/boardPlaces";
+import { openingView, placesOf, placeView } from "@/lib/boardPlaces";
 import { reachable } from "@/lib/approvalHere";
 import { ChatCards, autoFor, goalFor, type FlowHost, dressCard, markSeen, restage, type CardRow, type LiveCard, type ReviewCard } from "./chatCards";
 import { part } from "@/lib/part";
@@ -338,7 +338,7 @@ function OpenBoard({ boardId, onGone }: { boardId: string; onGone: () => void })
   const [drawing, setDrawing] = useState(false), looking = useRef(false); looking.current = phone && !drawing;
   const lastDraw = useRef<Tool>("pen"), [detailsAway, setDetailsAway] = useState(false); // the style details, put away by a press on a board with little room
   useEffect(() => { if (!["select", "lasso", "pan"].includes(tool)) { if (tool === "pen" || tool === "highlighter") lastDraw.current = tool; setDrawing(true); } }, [tool]); // however it was picked: a key, the menu
-  const clear = useRef<() => Clear>(() => ({ l: 0, t: 0, r: 0, b: 0 })); // what the bars and panels cover now
+  const clear = useRef<(bare?: boolean) => Clear>(() => ({ l: 0, t: 0, r: 0, b: 0 })); // what the bars and panels cover now (`bare`: were the notebook put away)
   /** The right-click menu (Settings → Boards → Open a menu), where it was opened. */
   const [ctx, setCtx] = useState<{ x: number; y: number; bx: number; by: number; locked: number; held: boolean } | null>(null);
   const [addHere, setAddHere] = useState(false), [roomy, setRoomy] = useState(false); // the Add panel over this board; whether there is room for it beside the board
@@ -1121,7 +1121,7 @@ function OpenBoard({ boardId, onGone }: { boardId: string; onGone: () => void })
         const onPhone = window.matchMedia("(max-width: 640px)").matches, first = placesOf(strokes.current)[0], cv = canvasRef.current;
         if (firstLoad && prefs.current.boardTool === "pen" && toolRef.current === "pen" && (first || (onPhone && strokes.current.length))) { setTool("select"); setDrawing(false); } // a board of chats, goals and widgets is there to be used first, and on a phone every board to be looked at; the pen is a press away
         if (hadView === false && cv && strokes.current.length) { // not seen on this device before: all of it, or the first thing on it where that is too small to read (a phone always)
-          const all = fitClear(strokes.current, cv.clientWidth, cv.clientHeight, clear.current(), 24, openZoom());
+          const all = openingView(strokes.current, cv.clientWidth, cv.clientHeight, clear.current(), clear.current(true), openZoom()) ?? fitClear(strokes.current, cv.clientWidth, cv.clientHeight, clear.current(), 24, openZoom());
           view.current = first && (onPhone || all.z < 0.25 * openZoom()) ? placeView(first, cv.clientWidth, cv.clientHeight, clear.current(), openZoom()) : all;
           if (view.current === all) opened.current = { v: all, at: performance.now() };
         } else if (hadView === false) view.current = { x: 0, y: 0, z: openZoom() };
@@ -1550,7 +1550,8 @@ function OpenBoard({ boardId, onGone }: { boardId: string; onGone: () => void })
         setReviewCards(l);
         const o = opened.current;
         if (!o || view.current !== o.v || performance.now() - o.at > 5000) return; // a board just opened, not moved yet: the review cards that came after it are in sight too, if they are drawn that far out
-        o.v = view.current = fitAll(24, openZoom()); redraw();
+        const cv = canvasRef.current;
+        o.v = view.current = (cv && openingView(strokes.current, cv.clientWidth, cv.clientHeight, clear.current(), clear.current(true), openZoom())) ?? fitAll(24, openZoom()); redraw();
       },
       look: (b) => { const cv = canvasRef.current, to = cv && readAt(b, cv, view.current, clear.current()); if (to) go(to, 110); },
       widget: (it, filter) => { const i = strokes.current.indexOf(it); if (i >= 0) commit(strokes.current.map((x, k) => (k === i ? { ...it, filter } : x))); },
@@ -3939,11 +3940,11 @@ function OpenBoard({ boardId, onGone }: { boardId: string; onGone: () => void })
     go.forEach((k) => shut[k]());
   }, [outKey, tight]); // eslint-disable-line react-hooks/exhaustive-deps -- when one opens or closes
   useEffect(() => { setDetailsAway(tight); }, [tight]); // set to show and little room: behind its button until asked for
-  clear.current = () => {
+  clear.current = (bare) => {
     const at = up && wrapRef.current?.getBoundingClientRect();
     if (!at) return { l: 0, t: 0, r: 0, b: 0 };
     const reach = (q: string, f: (b: DOMRect) => number) => { const b = wrapRef.current!.querySelector(q)?.getBoundingClientRect(); return b?.width ? Math.max(0, f(b)) + 8 : 0; };
-    const beside = notebookTakes ? (NOTEBOOK_W + EDGE) * uiK : 0, left = shown.notebookSide === "left" ? beside : 0;
+    const beside = notebookTakes && !bare ? (NOTEBOOK_W + EDGE) * uiK : 0, left = shown.notebookSide === "left" ? beside : 0;
     const style = (f: (b: DOMRect) => number) => reach('aside[aria-label="Style"]', f); // at the right; on a phone across the bottom
     return { l: left, t: (over + (needs.length && !narrow ? 34 : 0)) * uiK, r: Math.max(beside - left, phone ? 0 : style((b) => at.right - b.left)), b: Math.max(under * uiK, phone ? style((b) => at.bottom - b.top) : 0) };
   };
