@@ -857,7 +857,7 @@ export class ChatCards {
       const r = this.revs.get(w.key) ?? this.makeRev(w.key, w.kind, w.chat, w.goal);
       this.revs.set(w.key, r);
       Object.assign(r, { n: w.n, card: w.card, of: w.of, ofAt: ofAt(w) }, boxes[i]);
-      const title = nameOf(w), word = reviewWord(w.kind, w.n);
+      const title = nameOf(w), word = w.card?.kind === "question" ? reviewWord("question") : reviewWord(w.kind, w.n);
       if (r.title.textContent !== title) r.title.textContent = title;
       drawChip(r.word, "needs", word);
       r.el.setAttribute("aria-label", `${word}: ${title}`);

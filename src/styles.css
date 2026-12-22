@@ -2083,7 +2083,7 @@ html.glass .mz-splash-tile {
 }
 .mz-rc-head .mz-gc-title { flex: 1 1 auto; } .mz-rc-head > :is(.mz-gc-chip, .mz-gc-open) { flex-shrink: 0; margin: 0; }
 .mz-rc-in > article { border: 0; padding: 0; } /* a goal's own card: this is its frame */
-@media (pointer: fine) { .mz-rc-in > article > :last-child { position: sticky; bottom: -10px; margin: 8px -12px 0; padding: 8px 12px 10px; background: var(--rc, var(--color-bg)); border-top: 1px solid var(--color-border); } } /* a long result scrolls under its answer, which stays in reach */
+@media (pointer: fine) { /* its question comes before them, and is never under them */ .mz-rc-in > article:not(:has(> p)) > :last-child { position: sticky; bottom: -10px; margin: 8px -12px 0; padding: 8px 12px 10px; background: var(--rc, var(--color-bg)); border-top: 1px solid var(--color-border); } } /* a long result scrolls under its answer, which stays in reach */
 [data-cards="glance"] .mz-rc { --rc: var(--gl-card); background: var(--rc); } [data-cards="glance"] .mz-rc-head { min-height: 44px; padding: 8px 10px 0 18px; background: none; border: 0; color: var(--gc-word); } [data-cards="glance"] .mz-rc-head .mz-gc-dot { display: none; } [data-cards="glance"] .mz-rc-body { padding: 6px 18px 16px; }
 [data-cards="ledger"] .mz-rc-head { min-height: 34px; background: none; border-color: var(--rule); color: var(--on); }
 [data-cards="colour"] .mz-rc[data-tone] { --rc: var(--color-panel); background: var(--rc); border: 1.5px solid var(--gl-needs); } [data-cards="colour"] .mz-rc-head { --mute: var(--gl-on-needs); min-height: 40px; background: var(--gl-needs); border: 0; color: var(--gl-on-needs); } [data-cards="colour"] .mz-rc-head .mz-gc-dot { background: currentColor; }

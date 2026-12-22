@@ -17,8 +17,8 @@ export function useAsks(chats: string[]): Record<string, string> {
   return keys ? { [APPROVAL_ATTR]: keys } : NONE;
 }
 
-/** "2 need you", and how long is left before the first of them is refused by itself. */
-export function NeedCount({ n, asks }: { n: number; asks: Record<string, string> }) {
+/** "2 need you", and how long is left before the first of them is refused by itself; `short`, in whole minutes. */
+export function NeedCount({ n, asks, short }: { n: number; asks: Record<string, string>; short?: boolean }) {
   const at = useDeadline(asks[APPROVAL_ATTR] ?? ""), [now, setNow] = useState(Date.now);
   useEffect(() => {
     if (typeof at !== "number") return;
@@ -26,7 +26,8 @@ export function NeedCount({ n, asks }: { n: number; asks: Record<string, string>
     const t = window.setInterval(() => setNow(Date.now()), 1000);
     return () => window.clearInterval(t);
   }, [at]);
-  return <>{n === 1 ? "1 needs you" : `${n} need you`}{typeof at === "number" && <span aria-hidden className="mz-gc-left">{waitText(at, now)}</span>}</>;
+  const left = typeof at === "number" ? waitText(at, now) : "";
+  return <>{n === 1 ? "1 needs you" : `${n} need you`}{left && <span aria-hidden className="mz-gc-left">{short ? left.replace(/( \d+s)? left$/, "") : left}</span>}</>;
 }
 
 /** A bar's "More": what it has no room for, by name, in a list over or under the button (`up`). */
@@ -85,7 +86,7 @@ export function LookBar({ at, n, name, needs, asks, list, onHop, onList, onAll, 
       {n > 0 && <div role="group" aria-label="Move between the things on this board" className="mz-ph-hop">
         {n > 1 && <button type="button" aria-label="Previous" onClick={() => onHop(-1)}><ChevronLeft size={20} /></button>}
         <button type="button" className="mz-ph-name" {...asks} aria-expanded={list} aria-label={`${name}, ${at + 1} of ${n}${needs ? `, ${needs} ${needs === 1 ? "needs" : "need"} you` : ""}. Show the list`} onClick={onList}>
-          <b>{name}</b><i data-needs={needs ? "" : undefined}>{needs ? <NeedCount n={needs} asks={asks} /> : `${at + 1} of ${n}`}<ChevronDown size={12} aria-hidden /></i>
+          <b>{name}</b><i data-needs={needs ? "" : undefined}>{needs ? <NeedCount n={needs} asks={asks} short /> : `${at + 1} of ${n}`}<ChevronDown size={12} aria-hidden /></i>
         </button>
         {n > 1 && <button type="button" aria-label="Next" onClick={() => onHop(1)}><ChevronRight size={20} /></button>}
       </div>}

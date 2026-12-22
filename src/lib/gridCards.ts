@@ -417,7 +417,7 @@ export function goalSize(n: number): [number, number] {
 
 export type ReviewKind = "approval" | "question" | "changes" | "goal";
 /** A review card's size on the board (board units): room for a short diff, the question's options, a goal card's rating. */
-export const REVIEW_SIZE: Record<ReviewKind, [number, number]> = { approval: [440, 340], question: [400, 300], changes: [460, 360], goal: [400, 320] };
+export const REVIEW_SIZE: Record<ReviewKind, [number, number]> = { approval: [440, 340], question: [400, 300], changes: [460, 360], goal: [400, 380] };
 /** On screen at least this big, a review card is drawn, with the chat's own buttons; smaller, the chat's card (or the goal's band) says it waits. */
 export const REVIEW_READ: [number, number] = [280, 180];
 export const reviewReads = (r: Box, z: number) => r.w * z >= REVIEW_READ[0] && r.h * z >= REVIEW_READ[1];
