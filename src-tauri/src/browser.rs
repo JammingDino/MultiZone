@@ -351,6 +351,8 @@ pub struct Session {
     dl: Arc<Downloads>,
     /// The frame the last click landed in: where typing goes.
     focus: Option<String>,
+    /// What the approval step found each step about to run would press.
+    judged: HashMap<String, Verdict>,
     /// The tabs, cookies and half-filled forms of the visible window, kept in memory so that
     /// closing it loses nothing ([`window`]).
     snap: window::Snap,
@@ -443,7 +445,7 @@ pub async fn ensure(db: &SqlitePool, chat_id: &str, keep_for_zone: Option<&str>)
     };
     let browser = exe.file_name().map(|n| n.to_string_lossy().into_owned()).unwrap_or_default();
     let h = Arc::new(Handle {
-        inner: Mutex::new(Session { child, exe, profile: profile.clone(), cdp, browser, last_used: Instant::now(), port, known: vec![target_id.clone()], target_id, dl_dir, dl, focus: None, snap: Default::default() }),
+        inner: Mutex::new(Session { child, exe, profile: profile.clone(), cdp, browser, last_used: Instant::now(), port, known: vec![target_id.clone()], target_id, dl_dir, dl, focus: None, judged: Default::default(), snap: Default::default() }),
         hands,
         reason: Default::default(),
         profile,
@@ -883,33 +885,42 @@ pub async fn submit_check(chat_id: &str, tool: &str, arguments: &str) -> Option<
         let on = url.split('?').next().unwrap_or("").trim_start_matches("https://").trim_start_matches("http://").to_string();
         return Some(format!("Uploads {} on {on}", names.join(", ")));
     }
-    let act = match tool {
-        "browser_click" => Act::Click,
-        // Every name `Session::key` takes for these.
-        "browser_key" => match args["key"].as_str()?.to_ascii_lowercase().as_str() {
-            "enter" | "return" => Act::Enter,
-            "space" | " " => Act::Space,
-            "arrowup" | "up" | "arrowdown" | "down" | "arrowleft" | "left" | "arrowright" | "right" | "home" | "end" | "pageup" | "pagedown" => Act::Arrow,
-            _ => return None,
-        },
-        "browser_type" if args["enter"] == true => Act::Enter,
-        _ => return None,
-    };
+    if !matches!(tool, "browser_click" | "browser_type" | "browser_key") {
+        return None;
+    }
     let h = get(chat_id).await.filter(|h| !h.hands.skips(tool))?;
-    let s = h.inner.lock().await;
-    // The same element the step itself will pick.
-    let named = match tool {
-        "browser_click" if click_point(&args).is_none() => Some(finder(&args)),
-        "browser_type" => typed_field(&args).map(|t| finder(&t)),
-        _ => None,
+    let mut s = h.inner.lock().await;
+    let verdict = s.verdict(tool, &args).await;
+    let card = match (&verdict.click, &verdict.press) {
+        (Some(c), Some(p)) if c != p => Some(format!("{c}; then {p}")),
+        (c, p) => c.clone().or_else(|| p.clone()),
     };
-    let v = match named {
-        Some(target) => s.find(&s.frames().await, &format!("return facts({target});")).await?.0,
-        // A click at x/y, or a key for whatever has the keys, through any frames.
-        None => s.reached(if tool == "browser_click" { click_point(&args) } else { None }).await?,
-    };
-    let facts: Facts = serde_json::from_value(v).ok()?;
-    let kind = classify(act, &facts)?;
+    s.judged.insert(step_key(tool, &args), verdict);
+    card
+}
+
+/// What a step would press, in the card's words: by its click, then by its key.
+#[derive(Default)]
+struct Verdict {
+    click: Option<String>,
+    press: Option<String>,
+}
+
+fn step_key(tool: &str, args: &Value) -> String {
+    format!("{tool} {}", json!(["ref", "text", "field", "x", "y", "enter", "key"].map(|k| &args[k])))
+}
+
+/// The keys that can press something, by every name `Session::key` takes.
+fn key_act(key: &str) -> Option<Act> {
+    Some(match key.to_ascii_lowercase().as_str() {
+        "enter" | "return" => Act::Enter,
+        "space" | " " => Act::Space,
+        "arrowup" | "up" | "arrowdown" | "down" | "arrowleft" | "left" | "arrowright" | "right" | "home" | "end" | "pageup" | "pagedown" => Act::Arrow,
+        _ => return None,
+    })
+}
+
+fn card(_act: Act, kind: &str, facts: &Facts, _page: &str) -> String {
     let what = match kind {
         "pay" => "Pays",
         "sign in" => "Signs in",
@@ -918,7 +929,7 @@ pub async fn submit_check(chat_id: &str, tool: &str, arguments: &str) -> Option<
     };
     let label = Some(facts.label.trim()).filter(|l| !l.is_empty()).unwrap_or(facts.text.trim());
     let on: String = facts.url.split('?').next().unwrap_or("").trim_start_matches("https://").trim_start_matches("http://").chars().take(80).collect();
-    Some(if label.is_empty() { format!("{what} on {on}") } else { format!("{what}: “{label}” on {on}") })
+    if label.is_empty() { format!("{what} on {on}") } else { format!("{what}: “{label}” on {on}") }
 }
 
 // ── Page scripts ─────────────────────────────────────────────────────────────
@@ -930,7 +941,7 @@ const label = (el) => { const t = el.tagName.toLowerCase(); const l = (el.labels
 const byText = (text) => { const q = String(text).toLowerCase(); let best = null; for (const el of document.querySelectorAll(SEL)) { if (!vis(el)) continue; const l = label(el).toLowerCase(); if (l === q) return el; if (!best && l.includes(q)) best = el; } return best; };
 const deep = (x, y) => { let el = document.elementFromPoint(x, y); while (el && el.shadowRoot) { const i = el.shadowRoot.elementFromPoint(x, y); if (!i || i === el) break; el = i; } return el; };
 const byPoint = (x, y) => { const el = deep(x, y); for (let n = el; n; n = n.getRootNode().host) { const c = n.closest(SEL); if (c) return c; } return el; };
-const focused = () => { let el = document.activeElement; while (el && el.shadowRoot && el.shadowRoot.activeElement) el = el.shadowRoot.activeElement; return el; };
+const focused = () => { let el = document.activeElement; while (el && el.shadowRoot && el.shadowRoot.activeElement) el = el.shadowRoot.activeElement; return el || document.documentElement; };
 const byRef = (r) => document.querySelector('[data-mz-ref="' + r + '"]');
 const facts = (el) => { if (!el) return null; if (el.tagName === 'LABEL' && el.control) el = el.control; const t = el.tagName.toLowerCase(); const f = el.form || el.closest('form'); const scope = f || document; const ins = [...scope.querySelectorAll('input')].filter(i => f || vis(i)); return { tag: t, type: (el.getAttribute('type') || '').toLowerCase(), role: el.getAttribute('role') || '', label: label(el), in_form: !!f, form_method: f ? (el.getAttribute('formmethod') || f.getAttribute('method') || 'get').toLowerCase() : '', has_password: ins.some(i => i.type === 'password'), has_card: ins.some(i => /^cc-/.test(i.autocomplete || '') || /card|cc-?num|cvc|cvv|expir/i.test((i.name || '') + ' ' + (i.id || ''))), submit_control: (t === 'button' && (el.type === 'submit')) || (t === 'input' && (el.type === 'submit' || el.type === 'image')), text: String((t === 'input' ? (/^(submit|button|reset)$/.test(el.type) ? el.value : '') : el.innerText) || '').trim().replace(/\s+/g, ' ').slice(0, 80), clickable: !!el.closest('a[href],button,summary,[role=button],[role=link],[role=menuitem],[onclick]') || (t === 'input' && /^(submit|button|image|reset)$/.test(el.type)) || getComputedStyle(el).cursor === 'pointer', changes: /submit\s*\(/i.test((el.getAttribute('onchange') || '') + ((el.form && el.form.getAttribute('onchange')) || '')), url: location.href }; };
 "#;
@@ -1091,17 +1102,77 @@ impl Session {
     /// [`Facts`] of what a click at `point` lands on, or (`None`) of what has the keys, in whichever frame that is.
     async fn reached(&self, point: Option<(f64, f64)>) -> Option<Value> {
         let frames = self.frames().await;
-        let mut f = frames.first()?;
+        let mut f = self.apart(frames.first()?).await?;
         let expr = |f: &Frame, inner: bool| match point {
             Some((x, y)) => format!("{}({}, {})", if inner { "deep" } else { "byPoint" }, x - f.off.0, y - f.off.1),
             None => "focused()".into(),
         };
         // Frames inside frames, but not for ever.
         for _ in 0..8 {
-            let Some(child) = self.frame_in(f, &expr(f, true)).await.and_then(|id| frames.iter().find(|g| g.id == id)) else { break };
-            f = child;
+            let Some(child) = self.frame_in(&f, &expr(&f, true)).await.and_then(|id| frames.iter().find(|g| g.id == id)) else { break };
+            f = self.apart(child).await?;
         }
-        self.eval_frame(f, &script(&format!("return facts({});", expr(f, false)))).await.ok()
+        self.eval_frame(&f, &script(&format!("return facts({});", expr(&f, false)))).await.ok().filter(|v| !v.is_null())
+    }
+
+    /// `f`, run in a script world of its own: a page that rewrites `elementFromPoint` isn't believed.
+    async fn apart(&self, f: &Frame) -> Option<Frame> {
+        let mut f = f.clone();
+        if f.ctx.is_none() {
+            let w = self.cdp.call_in(f.sess.as_deref(), "Page.createIsolatedWorld", json!({ "frameId": f.id, "worldName": "mz", "grantUniveralAccess": true })).await.ok()?;
+            f.ctx = Some(w["executionContextId"].as_i64()?);
+        }
+        Some(f)
+    }
+
+    /// The card for `act` on what is at `point`, or (`None`) on what has the keys. `Err` when that can't be told.
+    async fn judge(&self, act: Act, point: Option<(f64, f64)>) -> Result<Option<String>, ()> {
+        let facts: Facts = self.reached(point).await.and_then(|v| serde_json::from_value(v).ok()).ok_or(())?;
+        // Still a frame: one we can't see into.
+        if matches!(facts.tag.as_str(), "iframe" | "frame") {
+            return Err(());
+        }
+        let Some(kind) = classify(act, &facts) else { return Ok(None) };
+        Ok(Some(card(act, kind, &facts, &self.where_().await.0)))
+    }
+
+    /// Judge a step before it runs. An element that isn't there, or can't be judged, approves nothing.
+    async fn verdict(&mut self, tool: &str, args: &Value) -> Verdict {
+        let mut v = Verdict::default();
+        let target = match tool {
+            "browser_click" if click_point(args).is_none() => Some(args.clone()),
+            "browser_type" => typed_field(args),
+            _ => None,
+        };
+        let point = match target {
+            Some(t) => match self.locate(&t).await {
+                Ok((x, y, _)) => Some((x, y)),
+                Err(_) => return v,
+            },
+            None if tool == "browser_click" => click_point(args),
+            None => None,
+        };
+        if point.is_some() {
+            v.click = self.judge(Act::Click, point).await.ok().flatten();
+        }
+        let key = match tool {
+            "browser_type" if args["enter"] == true => Some(Act::Enter),
+            "browser_key" => args["key"].as_str().and_then(key_act),
+            _ => None,
+        };
+        if let Some(act) = key {
+            v.press = self.judge(act, point).await.ok().flatten();
+        }
+        v
+    }
+
+    /// Just before a press: it must still be what `approved` said (nothing, for an ordinary one).
+    async fn hold_to(&self, act: Act, point: Option<(f64, f64)>, approved: &Option<String>) -> Result<(), String> {
+        match self.judge(act, point).await {
+            Ok(now) if now == *approved => Ok(()),
+            Ok(_) => Err("The page changed, so nothing was pressed. Call browser_look, then decide the step again.".into()),
+            Err(()) => Err("What is there couldn't be checked (the page changed, or it is inside a frame that can't be read), so nothing was pressed. Call browser_look, then try again.".into()),
+        }
     }
 
     /// The frame typing goes to: the one last clicked in, else the top.
@@ -1306,6 +1377,7 @@ pub async fn act(db: &SqlitePool, chat_id: &str, tool: &str, args: &Value, env: 
         return Ok((json!({ "skipped": true, "url": url, "title": title, "note": "The user had the browser and has handed it back, so this step was NOT done: the page may have changed. Call browser_look, then decide the next step." }), None));
     }
     s.last_used = Instant::now();
+    let approved = s.judged.remove(&step_key(tool, args)).unwrap_or_default();
     let mut out = json!({});
     let mut image = None;
     let begun0 = s.dl.begun.load(Ordering::SeqCst);
@@ -1369,6 +1441,7 @@ pub async fn act(db: &SqlitePool, chat_id: &str, tool: &str, args: &Value, env: 
                 }
                 _ => s.locate(args).await?,
             };
+            s.hold_to(Act::Click, Some((x, y)), &approved.click).await?;
             s.click_at(x, y).await?;
             s.wait_settled().await;
             out = json!({ "clicked": label });
@@ -1377,6 +1450,7 @@ pub async fn act(db: &SqlitePool, chat_id: &str, tool: &str, args: &Value, env: 
             let text = args["text"].as_str().ok_or("browser_type needs `text`")?;
             if let Some(target) = typed_field(args) {
                 let (x, y, _) = s.locate(&target).await?;
+                s.hold_to(Act::Click, Some((x, y)), &approved.click).await?;
                 s.click_at(x, y).await?;
             }
             let ff = s.focus_frame().await;
@@ -1385,6 +1459,7 @@ pub async fn act(db: &SqlitePool, chat_id: &str, tool: &str, args: &Value, env: 
             }
             s.insert_text(text).await?;
             if args["enter"] == true {
+                s.hold_to(Act::Enter, None, &approved.press).await?;
                 s.key("Enter").await?;
                 s.wait_settled().await;
             }
@@ -1392,6 +1467,9 @@ pub async fn act(db: &SqlitePool, chat_id: &str, tool: &str, args: &Value, env: 
         }
         "browser_key" => {
             let key = args["key"].as_str().ok_or("browser_key needs `key`")?;
+            if let Some(act) = key_act(key) {
+                s.hold_to(act, None, &approved.press).await?;
+            }
             s.key(key).await?;
             s.wait_settled().await;
         }
