@@ -3,7 +3,7 @@ import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, typ
 import { useInFront } from "@/lib/paneChat";
 import katex from "katex";
 import { createPortal } from "react-dom";
-import { Flag, List, Bell, CircleDollarSign, LayoutDashboard, AppWindow, Globe, TerminalSquare, Ellipsis, SlidersHorizontal, ChevronDown, ChevronUp, Expand, PanelsTopLeft, Pointer, Users, RectangleHorizontal, Activity, Cable, ArrowBigRight, RotateCcw, Waypoints, NotebookPen, ArrowUpRight, CircleDot, Gauge, PenLine, Pipette, BringToFront, Copy, Crosshair, FlipHorizontal2, FlipVertical2, Frame, Group, SendToBack, Ungroup, History, Info, Mic, Pause, Play, Presentation, X, ChevronLeft, ChevronRight, BoxSelect, Calculator, Sigma, Circle, CornerDownRight, Diamond, DraftingCompass, Eraser, Grid3x3, Hand, Highlighter, Lasso, FileText, Maximize2, MoreHorizontal, MessageSquarePlus, MessageSquare, MoveHorizontal, Network, Pen, Redo2, Ruler, Shapes, Square, Zap, StickyNote, Trash2, Type, Undo2, Workflow, Scissors, ClipboardPaste, Lock, LockOpen, AlignStartVertical, AlignCenterVertical, AlignEndVertical, AlignStartHorizontal, AlignCenterHorizontal, AlignEndHorizontal, AlignHorizontalSpaceAround, AlignVerticalSpaceAround, Bookmark, BookmarkPlus, ZoomIn, ZoomOut, Pencil, MousePointer2, Check, Equal, Hexagon, Spline, RotateCw, Search, Link2, Link2Off, ImageDown, Triangle, Slash, MoveUpRight, Minus, Plus, Package, GripHorizontal, LayoutGrid, Folder } from "lucide-react";
+import { CircleStop, Flag, List, Bell, CircleDollarSign, LayoutDashboard, AppWindow, Globe, TerminalSquare, Ellipsis, SlidersHorizontal, ChevronDown, ChevronUp, Expand, PanelsTopLeft, Pointer, Users, RectangleHorizontal, Activity, Cable, ArrowBigRight, RotateCcw, Waypoints, NotebookPen, ArrowUpRight, CircleDot, Gauge, PenLine, Pipette, BringToFront, Copy, Crosshair, FlipHorizontal2, FlipVertical2, Frame, Group, SendToBack, Ungroup, History, Info, Mic, Pause, Play, Presentation, X, ChevronLeft, ChevronRight, BoxSelect, Calculator, Sigma, Circle, CornerDownRight, Diamond, DraftingCompass, Eraser, Grid3x3, Hand, Highlighter, Lasso, FileText, Maximize2, MoreHorizontal, MessageSquarePlus, MessageSquare, MoveHorizontal, Network, Pen, Redo2, Ruler, Shapes, Square, Zap, StickyNote, Trash2, Type, Undo2, Workflow, Scissors, ClipboardPaste, Lock, LockOpen, AlignStartVertical, AlignCenterVertical, AlignEndVertical, AlignStartHorizontal, AlignCenterHorizontal, AlignEndHorizontal, AlignHorizontalSpaceAround, AlignVerticalSpaceAround, Bookmark, BookmarkPlus, ZoomIn, ZoomOut, Pencil, MousePointer2, Check, Equal, Hexagon, Spline, RotateCw, Search, Link2, Link2Off, ImageDown, Triangle, Slash, MoveUpRight, Minus, Plus, Package, GripHorizontal, LayoutGrid, Folder } from "lucide-react";
 import { open as pickFile } from "@tauri-apps/plugin-dialog";
 import { useShallow } from "zustand/react/shallow";
 import { cardScale, useApp } from "@/store/app";
@@ -1987,6 +1987,11 @@ function OpenBoard({ boardId, onGone }: { boardId: string; onGone: () => void })
     if (cancelled) setCtx(null);
     else if (moved && hot) hot.click();
     else if (moved && !over) setCtx(null);
+    else if (!moved) { // the browser can turn that same letting go into a click, on whatever row of the menu came up under the finger
+      const eat = (e: Event) => { e.preventDefault(); e.stopPropagation(); };
+      window.addEventListener("click", eat, true);
+      window.setTimeout(() => window.removeEventListener("click", eat, true), 60);
+    }
   };
   const stopHold = () => { window.clearTimeout(holdTimer.current); holdTimer.current = 0; };
   const startHold = () => {
@@ -2635,6 +2640,7 @@ function OpenBoard({ boardId, onGone }: { boardId: string; onGone: () => void })
       const grp = isOneGroup(items, ix), one = picked.length === 1 ? picked[0] : null, units = unitsOf(items, ix).length;
       const edit = one && (one.t === "text" || one.t === "note" || one.t === "math" || one.t === "shape" || one.t === "frame") ? one : null;
       const sizeable = picked.some((i) => hasWidth(i) || hasText(i));
+      const running = useApp.getState().streamingByChat, writing = picked.flatMap((i) => (i.t === "chat" && running[i.chat] ? [i.chat] : []));
       const main: MenuSection[] = [
         { k: "tiles", items: [A("Copy", Copy, () => { copySelection(false); setNote("Copied"); }), A("Cut", Scissors, () => copySelection(true)), A("Duplicate", Copy, duplicateSel), A("Delete", Trash2, deleteSelection, { danger: true })] },
         { k: "tiles", items: [ // in the original's order (To front, To back, Turn, Flip, Group, Lock), then ours
@@ -2650,6 +2656,7 @@ function OpenBoard({ boardId, onGone }: { boardId: string; onGone: () => void })
       if (sizeable) main.push({ k: "sizes", label: "Size", pick: (i) => applyAll((all, k) => sizeTo(all, k, i)), thinner: () => applyAll((all, k) => thicken(all, k, 0.8)), thicker: () => applyAll((all, k) => thicken(all, k, 1.25)) });
       main.push(
         { k: "rows", items: [ // the original's first rows, in its order, then ours
+          ...(writing.length ? [A(writing.length > 1 ? `Stop ${writing.length} chats` : "Stop the chat", CircleStop, () => writing.forEach((id) => void useApp.getState().stopChat(id).catch(reportError("Couldn't stop the chat"))))] : []),
           A("Paste here", ClipboardPaste, () => void pasteHere([c.bx, c.by])),
           A("Copy style", Pencil, () => { looks.held = lookOf(picked[0]); setNote("Style copied"); }),
           A("Paste style", Pencil, () => applyAll((all, k) => paintLook(all, k, looks.held!)), { off: !looks.held }),
