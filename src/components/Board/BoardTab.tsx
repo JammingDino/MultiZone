@@ -77,6 +77,7 @@ import { blankConfig } from "@/components/Settings/AutomationSource";
 import { anchor as flowAnchor, fromTrigger, needs as flowSize, places as flowPlaces } from "./flow/model";
 import type { FlowApi, FlowBoard } from "./flow/store";
 import { placesOf, placeView } from "@/lib/boardPlaces";
+import { reachable } from "@/lib/approvalHere";
 import { ChatCards, autoFor, goalFor, type FlowHost, dressCard, markSeen, restage, type CardRow, type LiveCard, type ReviewCard } from "./chatCards";
 import { part } from "@/lib/part";
 import { CARD_RADIUS, WIDGET_SIZE, WINDOW_SIZE, chatsByState, freeSpot, goalSize, landingView, needsOrder, onCards, overCards, readingView, widgetTitle, windowOf } from "@/lib/gridCards";
@@ -3860,6 +3861,15 @@ function OpenBoard({ boardId, onGone }: { boardId: string; onGone: () => void })
   const toolH = 56, rowNow = toolsOn && bottomOn && inRow && !compact;
   const barsH = bottomOn ? (compact && !narrow ? barH * 2 + 6 : barH) : 0;
   const under = EDGE + (phoneOn ? toolH + (soundOut ? cell + 16 : 0) : rowNow ? Math.max(barsH, toolH) : barsH + (toolsOn ? toolH + (barsH ? 6 : 0) : 0)), over = phone ? EDGE : EDGE + barH + (narrow && bottomOn ? barH + 4 : 0);
+  const inKey = cards.current?.inKey, inAsks = !!inKey && needs.some((r) => r.key === inKey) && inKey;
+  useEffect(() => { // the card you are in starts to ask while its buttons are out of sight: it comes whole into view, once they are drawn
+    if (!inAsks) return;
+    const id = window.setTimeout(() => {
+      const row = cardsHost.current?.querySelector('.mz-gc-live[data-in="1"] [data-approval-answer]');
+      if (cards.current?.inKey === inAsks && !(row && reachable(row))) keepIn.current();
+    }, 300);
+    return () => window.clearTimeout(id);
+  }, [inAsks]);
   const addPanel = addOpen && (
     <AddPanel key={addMode} groups={addList()} mode={addMode} focus={addByHand.current} onClose={() => showAdd(false)} onDock={dockAdd} onPick={(c, row, to) => addPicked(c.key, row?.id, to)}
       sizeOf={(c, row) => { const z = view.current.z, [w, h] = addSize(c.key, row?.id); return c.key === "page" ? null : { w: w * z, h: h * z, zoom: z }; }}

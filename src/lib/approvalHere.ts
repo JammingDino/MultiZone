@@ -16,7 +16,7 @@ export function queueForBar<T extends { key: string }>(queue: T[], reachable: Re
 }
 
 /** Whether `el` is on the page, seen, and the thing a click at its middle and near two corners would land on. */
-function reachable(el: Element, doc: Document): boolean {
+export function reachable(el: Element, doc: Document = document): boolean {
   const view = doc.defaultView;
   if (!view || !el.isConnected) return false;
   if ((el as Element & { checkVisibility?: (o: object) => boolean }).checkVisibility?.({ visibilityProperty: true, opacityProperty: true }) === false) return false;

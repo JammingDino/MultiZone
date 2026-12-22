@@ -2075,6 +2075,13 @@ html.light .mz-gc[data-sub="lead"]:is([data-state="idle"], [data-state="done"]):
 .mz-gc-live-head .mz-gc-open { margin: 0; }
 .mz-gc-live-body { position: relative; flex: 1; min-height: 0; display: flex; flex-direction: column; overscroll-behavior: contain; touch-action: pan-x pan-y; }
 .mz-gc-live[data-in="1"] .mz-gc-live-body { pointer-events: auto; }
+.mz-gc-live-body { container: mz-live / size; }
+@container mz-live (max-height: 260px) { /* in a low card an approval gives its room to what it would do, over its buttons */
+  :has(> * > [data-approval-key]) { padding-block: 4px; }
+  [data-approval-key] { padding: 6px 12px; }
+  [data-approval-key] > :first-child { margin-bottom: 4px; } [data-approval-key] > :first-child > span { display: none; }
+  [data-approval-key] > :first-child > div { display: flex; align-items: baseline; gap: 8px; }
+}
 .mz-gc-live-in { display: flex; flex: 1; min-height: 0; flex-direction: column; }
 @media (pointer: coarse) { .mz-gc-live-head { height: 44px; } }
 /* A review card (The Grid, step 5): what waits for your yes, beside its chat's card or goal's frame, with the chat's own buttons. */

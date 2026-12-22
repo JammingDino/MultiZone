@@ -260,6 +260,7 @@ export const LIVE_DEFAULT = 4;
 /**
  * Where the view goes so card `c` can be used: as it is, if all of it is in sight, clear of the bars (`clear`), and already big
  * enough to read (`min`, on screen); else zoomed in until it is, and centred between the bars with room round it. `null`: no need to move.
+ * Never smaller than its chat can be used at: where that is more than the room there is, its foot and its left edge, where the buttons are, are what shows.
  */
 export function readingView(c: { x: number; y: number; w: number; h: number }, W: number, H: number, v: { x: number; y: number; z: number }, clear: Clear = { l: 0, t: 0, r: 0, b: 0 }, pad = 48, min = READ_MIN): { x: number; y: number; z: number } | null {
   if (W - clear.l - clear.r <= 84 || H - clear.t - clear.b <= 84) clear = { l: 0, t: 0, r: 0, b: 0 }; // nothing left between them
@@ -267,8 +268,9 @@ export function readingView(c: { x: number; y: number; w: number; h: number }, W
   const big = sw >= min[0] && sh >= min[1], L = clear.l, T = clear.t, w = W - L - clear.r, h = H - T - clear.b, inSight = sx >= L && sy >= T && sx + sw <= L + w && sy + sh <= T + h;
   if (big && inSight) return null;
   const m = Math.min(pad, w / 16, h / 16), fit = Math.min((w - 2 * m) / c.w, (h - 2 * m) / c.h);
-  const z = Math.max(0.01, big ? Math.min(v.z, fit) : Math.min(fit, Math.max(READ_MIN[0] / c.w, READ_MIN[1] / c.h, 1, v.z)));
-  return { x: L + w / 2 - (c.x + c.w / 2) * z, y: T + h / 2 - (c.y + c.h / 2) * z, z };
+  const least = Math.max(READ_MIN[0] / c.w, READ_MIN[1] / c.h) * 1.001; // a hair over: a rounding under it and the chat would not show
+  const z = Math.max(least, big ? Math.min(v.z, fit) : Math.min(fit, Math.max(1, v.z)));
+  return { x: L + Math.max(0, (w - c.w * z) / 2) - c.x * z, y: T + Math.min(h - c.h * z, (h - c.h * z) / 2) - c.y * z, z };
 }
 
 /** Under this zoom a card's words are too small to read (an ordinary card, 440 wide, then shows only its name: levelOf). */

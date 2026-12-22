@@ -104,6 +104,9 @@ test("clicking into a card glides only as far as it must: zoomed in to reading s
   assert.ok(near && near.z >= 0.9, "never zoomed out to read");
   const bars = { l: 0, t: 50, r: 280, b: 110 }, clear = readingView(c, 850, 1000, { x: 0, y: 0, z: 1.2 }, bars);
   assert.ok(clear && clear.x + c.x * clear.z >= 0 && clear.x + (c.x + c.w) * clear.z <= 850 - 280, "clear of the bars and the panel");
+  const low = readingView(c, 850, 340, { x: 0, y: 0, z: 0.3 }, bars); // 180 between the bars: less than a chat can be used at
+  assert.ok(low.z * c.w >= READ_MIN[0] && low.z * c.h >= READ_MIN[1], "a short pane still brings it to the size its chat opens at");
+  assert.ok(Math.abs(low.y + (c.y + c.h) * low.z - 230) < 1e-6, "with its foot, where the buttons are, above the toolbar");
 });
 
 test("ink on a card is drawn above it and moves with it; ink beside it is not", () => {
