@@ -576,6 +576,10 @@ input[type="color"]:hover { border-color: var(--color-accent); }
   opacity: 1;
   pointer-events: auto;
 }
+/* A finger can't hover: the newest turn shows its buttons, which is how anyone learns that a tap on an older one does too. */
+@media (hover: none) {
+  .mz-thread [data-msg]:last-child .msg-actions { opacity: 1; pointer-events: auto; }
+}
 
 /* ===== Turn gutters =====
    Both sides of the conversation square up with the message column, and hang
