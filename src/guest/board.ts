@@ -11,9 +11,8 @@ import { paintCursors, throttleLast, type SeenCursor } from "@/components/Board/
 import type { BoardCursor, BoardItem, BoardPaper } from "@/lib/types";
 import type { GuestCards } from "./cards";
 import { CHATS, CODE, codeIn, forgetChat, fromBoard, joinedChats, keepChat, leaveBoard, TOKEN } from "./chats";
-import { keepWho, remember, who } from "./who";
+import { BOARD_KEY as KEY, keepWho, remember, who } from "./who";
 
-const KEY = "mz-guest-board";
 // For a dev page served by Vite: ?api=http://127.0.0.1:port. Served by the app, the API is this page's own origin.
 const API = (import.meta.env.DEV && new URLSearchParams(location.search).get("api")) || "";
 const $ = <T extends HTMLElement>(id: string) => document.getElementById(id) as T;
@@ -573,7 +572,7 @@ function setup() {
     try {
       const r = await call("POST", "/api/guest/join", { code, name, icon: who().icon });
       keepWho({ ...who(), name });
-      if (!r.boardId) { location.replace(`/guest#${code}`); return; } // an invite to a chat, not a board
+      if (!r.boardId) { remember(TOKEN, r.token); remember(CODE, code); location.replace(`/guest#${code}`); return; } // an invite to a chat, not a board: its page goes on as who just joined
       token = r.token;
       store({ token, code });
       await enter();
