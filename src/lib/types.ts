@@ -1540,7 +1540,7 @@ export interface AppSettings {
   boardPaperColor: string;
   /** What one finger does on every board, at once: "auto" draws until a pen has been used on this device, then pans. */
   boardTouch: "auto" | "draw" | "pan";
-  /** How big a board's controls and handles are: 1 to 2, or 0 to follow the board's size on screen. */
+  /** How big a board's controls and handles are: 1 to 2, or 0 for the same size as the rest of the app. */
   boardControlSize: number;
   /** A board's panels, each folded away by its own handle: the tools on the left, the style panel on the right, the actions along the top, the zoom bar and pages along the bottom. */
   boardToolsShown: boolean;

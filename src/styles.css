@@ -51,6 +51,12 @@
    interface size, 14 px at 100%. No weight of its own, so a size class on an icon still wins. */
 @layer base {
   :root { --mz-px: 0.0625rem; }
+  /* What is made bigger as a whole by `zoom` (a board's controls, which have a size of their own): the theme's sizes in px, so
+     the interface size does not count twice. An own size inside is written in px too. */
+  .mz-own-scale {
+    --mz-px: 1px; --spacing: 4px; --text-2xs: 11px; --text-xs: 12px; --text-sm: 14px; --text-base: 16px; --text-lg: 18px;
+    --radius-sm: 4px; --radius-md: 6px; --radius-lg: 8px; --radius-xl: 12px; --radius-2xl: 16px;
+  }
   :where(svg.lucide[width="8"]) { width: calc(8 * var(--mz-px)); height: calc(8 * var(--mz-px)); }
   :where(svg.lucide[width="9"]) { width: calc(9 * var(--mz-px)); height: calc(9 * var(--mz-px)); }
   :where(svg.lucide[width="10"]) { width: calc(10 * var(--mz-px)); height: calc(10 * var(--mz-px)); }
@@ -601,6 +607,11 @@ input[type="color"]:hover { border-color: var(--color-accent); }
    * this is the belt-and-suspenders backstop for anything that slips through
    * (e.g. an explicit \tag{}). */
   counter-reset: katexEqnNo mmlEqnNo;
+}
+
+/* Set on a big screen only (store/app.ts). */
+.mz-thread .markdown > :is(p, ul, ol, blockquote, h1, h2, h3, h4) {
+  max-width: var(--mz-measure, none);
 }
 
 /* Inline citation markers (0.4.1): small superscript chips linking to sources. */

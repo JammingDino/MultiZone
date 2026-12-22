@@ -316,7 +316,7 @@ fn board_ranges(fields: &serde_json::Map<String, serde_json::Value>) -> Vec<Stri
     if num("gridLiveWindows").is_some_and(|n| n.fract() != 0.0 || !(1.0..=8.0).contains(&n)) { bad.push("gridLiveWindows is a whole number from 1 to 8".into()); }
     if num("boardHoldMs").is_some_and(|n| !(0.0..=1500.0).contains(&n)) { bad.push("boardHoldMs is between 0 and 1500".into()); }
     if num("boardHoldDelay").is_some_and(|n| !(200.0..=1500.0).contains(&n)) { bad.push("boardHoldDelay is between 200 and 1500".into()); }
-    if num("boardControlSize").is_some_and(|n| n != 0.0 && !(1.0..=2.0).contains(&n)) { bad.push("boardControlSize is 1 to 2, or 0 to follow the board's size".into()); }
+    if num("boardControlSize").is_some_and(|n| n != 0.0 && !(1.0..=2.0).contains(&n)) { bad.push("boardControlSize is 1 to 2, or 0 for the same size as the rest of the app".into()); }
     for (k, empty) in [("boardColour", false), ("boardPaperColor", true)] {
         if let Some(c) = fields.get(k).and_then(|v| v.as_str()) {
             let hex = c.strip_prefix('#').is_some_and(|h| [3, 4, 6, 8].contains(&h.len()) && h.bytes().all(|b| b.is_ascii_hexdigit()));

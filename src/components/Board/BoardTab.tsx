@@ -128,6 +128,8 @@ const SAVE_MS = 40; // a change is saved this soon, however fast the next follow
 const SAVE_MAX = 500; // and never longer, nor put off longer while the pen is down: what a kill of the app can take is this and the save under way
 const HOP_TOP = 120, HOP_BOTTOM = 200; // a phone: what the bars cover at the top and bottom of the board, so a place fits in between
 /** Presenting: the view of the frame `at` on this page (down the board, left to right), or of the whole page when it has none or `at` is -1. */
+/** The zoom a board opens at: as big as the rest of the app, so 150% on a 4K screen, where 100% is a small note a long way off. */
+const openZoom = () => Math.max(1, useApp.getState().uiPx / 16);
 const presentFit = (items: BoardItem[], at: number, cv: HTMLCanvasElement | null) => { const f = framesOf(items)[at]; return fitView(f ? [f] : items, cv?.clientWidth ?? 0, cv?.clientHeight ?? 0, 24, 4); };
 const LASER = "#ef4444";
 const LASER_LIFE = 900; // the laser's trail fades over this, as the original's
@@ -332,7 +334,7 @@ export function BoardTab({ boardId }: { boardId: string }) {
   /** On a pane too narrow for it, the style panel covers the board: there it opens only when asked for. */
   const [styleHere, setStyleHere] = useState(false);
   /** How big the controls are, and the same for the drawing code. */
-  const [wide, setWide] = useState(1), uiK = shown.size || wide;
+  const uiK = useApp((st) => st.appSettings.boardControlSize || Math.max(1, st.uiPx / 16)); // as big as the rest of the app, unless a size is set
   const layerRef = useRef<HTMLDivElement>(null), refit = useRef(() => {});
   /** The rail's flyout that is open, and the tool each rail group last had. */
   const [fly, setFly] = useState<{ g: string; x: number; y: number } | null>(null);
@@ -1070,6 +1072,7 @@ export function BoardTab({ boardId }: { boardId: string }) {
           live.current!.save();
         }
         setState("ready");
+        if (hadView === false) view.current = { x: 0, y: 0, z: openZoom() };
         if (hadView === false && window.matchMedia("(max-width: 640px)").matches) { // a phone opening a board it has not seen: at the first thing, at reading size, not the whole board at a few percent
           const ps = placesOf(strokes.current), first = ps.find((p) => p.kind !== "goal") ?? ps[0], cv = canvasRef.current;
           if (first && cv) { view.current = first.kind === "goal" ? fitView(strokes.current, cv.clientWidth, cv.clientHeight, 40, 1) : placeView(first, cv.clientWidth, cv.clientHeight, HOP_TOP, HOP_BOTTOM); setHop(ps.indexOf(first)); }
@@ -1204,7 +1207,7 @@ export function BoardTab({ boardId }: { boardId: string }) {
     const nf = framesOf(strokes.current).length;
     frameAt.current = fit && nf ? (back ? nf - 1 : 0) : -1;
     setFrameN(frameAt.current); // stepping onto a page with frames starts at its first (or, going back, its last)
-    view.current = fit ? presentFit(strokes.current, frameAt.current, cv) : views.current[i] ?? fitView(strokes.current, cv?.clientWidth ?? 0, cv?.clientHeight ?? 0, 40, 1);
+    view.current = fit ? presentFit(strokes.current, frameAt.current, cv) : views.current[i] ?? fitView(strokes.current, cv?.clientWidth ?? 0, cv?.clientHeight ?? 0, 40, openZoom());
     sel.current = [];
     setSelN(0);
     undo.current = [];
@@ -1312,7 +1315,7 @@ export function BoardTab({ boardId }: { boardId: string }) {
     setPresent(false);
     const kept = views.current[cur.current];
     if (kept) view.current = kept;
-    else window.setTimeout(() => { const cv = canvasRef.current; if (cv && !presenting.current) { view.current = fitView(strokes.current, cv.clientWidth, cv.clientHeight, 40, 1); redraw(); } }, 60); // a page first seen while presenting: fitted once the board is its own size again
+    else window.setTimeout(() => { const cv = canvasRef.current; if (cv && !presenting.current) { view.current = fitView(strokes.current, cv.clientWidth, cv.clientHeight, 40, openZoom()); redraw(); } }, 60); // a page first seen while presenting: fitted once the board is its own size again
     redraw();
   };
   /** Next or previous: the next frame on this page if it has frames, else the next page. */
@@ -1381,7 +1384,6 @@ export function BoardTab({ boardId }: { boardId: string }) {
       for (const c of [cv, inkCv.current]) if (c) { c.style.width = `${w / dpr}px`; c.style.height = `${h / dpr}px`; } // a canvas pixel is a screen pixel, at 125% and 150% too
       if (inkCv.current) (inkLine.current ??= new LiveInk(inkCv.current)).size(w, h);
       theme.current = null;
-      setWide(dpr < 1.4 && window.innerWidth >= 3000 && wrap.clientWidth >= 1200 && wrap.clientHeight >= 1100 ? 1.25 : 1); // a 4K screen at 100%: small pixels and a long way to the edges
       draw();
     };
     wake.current = () => { asleep.current = false; fit(); };
@@ -1616,7 +1618,7 @@ export function BoardTab({ boardId }: { boardId: string }) {
   };
   /** Brings something just added into sight, big enough to read (gridCards.ts landingView); `chosen`: where it is was picked by hand. */
   const seeNew = (b: { x: number; y: number; w: number; h: number }, chosen = false) => {
-    const cv = canvasRef.current, to = cv && landingView(b, cv.clientWidth, cv.clientHeight, view.end, over * uiK, addOpen && addMode === "sheet" ? cv.clientHeight * SHEET : under * uiK, chosen);
+    const cv = canvasRef.current, to = cv && landingView(b, cv.clientWidth, cv.clientHeight, view.end, over * uiK, addOpen && addMode === "sheet" ? cv.clientHeight * SHEET : under * uiK, chosen, openZoom());
     if (!to) return;
     if (strokes.current.length <= 1) view.current = to; // alone on the board: nothing to keep your bearings by
     go(to, 110);
@@ -3680,7 +3682,7 @@ export function BoardTab({ boardId }: { boardId: string }) {
   const addPanel = addOpen && (
     <AddPanel key={addMode} groups={addList()} mode={addMode} focus={addByHand.current} onClose={() => showAdd(false)} onDock={dockAdd} onPick={(c, row, to) => addPicked(c.key, row?.id, to)}
       sizeOf={(c, row) => { const z = view.current.z, [w, h] = addSize(c.key, row?.id); return c.key === "page" ? null : { w: w * z, h: h * z, zoom: z }; }}
-      style={addMode === "pop" ? { bottom: under + 6, maxHeight: `min(30rem, calc(100% - ${under + over * uiK + 8}px))` } : addMode === "sheet" ? { height: `${SHEET * 100}%` } : uiK === 1 ? undefined : { zoom: uiK }} />
+      style={addMode === "pop" ? { bottom: under + 6, maxHeight: `min(480px, calc(100% - ${under + over * uiK + 8}px))` } : addMode === "sheet" ? { height: `${SHEET * 100}%` } : uiK === 1 ? undefined : { zoom: uiK }} />
   );
   /** Which ends of the scrolling tool strip have more past them. */
   const ends = (el: HTMLElement) => { el.toggleAttribute("data-l", el.scrollLeft > 1); el.toggleAttribute("data-r", el.scrollLeft + el.clientWidth < el.scrollWidth - 1); };
@@ -3821,7 +3823,7 @@ export function BoardTab({ boardId }: { boardId: string }) {
           <ReviewBody kind={r.kind} chat={r.chat} card={r.card} settled={() => { if (r.chat) restage(r.chat); }} />
         </div>, r.body, r.key))}
       <canvas ref={inkCv} aria-hidden className="pointer-events-none absolute left-0 top-0" />
-      <div ref={layerRef} data-board-controls className="pointer-events-none absolute inset-0 z-10" style={uiK === 1 ? undefined : { zoom: uiK }}>
+      <div ref={layerRef} data-board-controls className="mz-own-scale pointer-events-none absolute inset-0 z-10" style={uiK === 1 ? undefined : { zoom: uiK }}>
       {needs.length > 0 && !present && !narrow && ( // chats on the board waiting for you: each in turn, nearest first
         <button type="button" onClick={nextNeeding} className="mz-gc-needs pointer-events-auto" title="Go to the next chat that needs you" aria-live="polite">
           <span aria-hidden className="mz-gc-needs-dot" />{needs.length === 1 ? "1 needs you" : `${needs.length} need you`}
@@ -3865,7 +3867,7 @@ export function BoardTab({ boardId }: { boardId: string }) {
         <div role="menu" aria-label="More tools" onPointerDown={(e) => e.stopPropagation()}
           ref={(el) => { if (el) el.style.left = `${Math.max(8, Math.min(el.offsetParent!.clientWidth - el.offsetWidth - 8, fly.x - el.offsetWidth / 2))}px`; }}
           style={{ bottom: fly.y, "--pop-from": "50% 100%" } as React.CSSProperties}
-          className="mz-ink mz-ink-pop pointer-events-auto absolute z-40 flex max-w-[min(30rem,calc(100%-1rem))] flex-wrap justify-center gap-1 rounded-[1.6rem] bg-[var(--color-panel)] p-1.5">
+          className="mz-ink mz-ink-pop pointer-events-auto absolute z-40 flex max-w-[min(480px,calc(100%-16px))] flex-wrap justify-center gap-1 rounded-[25.6px] bg-[var(--color-panel)] p-1.5">
           {GROUPS[fly.g]!.map(([t, label, Icon]) => (
             <button key={t} type="button" role="menuitemradio" aria-checked={tool === t} aria-label={label} title={label} onClick={() => pickTool(t, fly.g)} className={railCls(tool === t)}><Icon size={20} strokeWidth={1.75} /></button>
           ))}
@@ -4067,7 +4069,7 @@ export function BoardTab({ boardId }: { boardId: string }) {
         </div>
         )}
         {/* The colours and sizes, always in reach, in a slim column at the edge */}
-        <div role="group" aria-label="Colour and size" className="mz-ink pointer-events-auto flex max-h-full min-h-0 w-[3.25rem] shrink-0 flex-col items-center rounded-[1.625rem] bg-[var(--color-panel)] py-2 coarse:w-14">
+        <div role="group" aria-label="Colour and size" className="mz-ink pointer-events-auto flex max-h-full min-h-0 w-[52px] shrink-0 flex-col items-center rounded-[26px] bg-[var(--color-panel)] py-2 coarse:w-14">
           <div className="flex min-h-0 flex-col items-center gap-0.5 overflow-y-auto [scrollbar-width:none]">
           {inkCtx && (<>
             {palette.map((c) => inkDot(c, colourNow === c, c === "ink" ? "Ink colour" : `Colour ${c}`, () => onColour(c)))}
@@ -4108,7 +4110,7 @@ export function BoardTab({ boardId }: { boardId: string }) {
         <div className={`grid items-end ${compact ? "grid-cols-1 gap-1.5" : "grid-cols-[auto_minmax(0,1fr)] gap-3"}`}>
         <div role="toolbar" aria-label="Zoom" className="mz-board-bar mz-ink-bare pointer-events-auto flex w-max max-w-full items-center gap-0.5 text-xs">
           <button type="button" aria-label="Zoom out" title="Zoom out (Ctrl+-)" onClick={() => zoomMid(0.8)} className="rounded text-[var(--color-text-muted)] hover:text-[var(--color-text)]"><Minus /></button>
-          <button type="button" aria-label="Zoom to 100%" title="Back to 100% (Ctrl+0)" ref={zoomText} onClick={() => zoomMid(1 / view.end.z)} className="min-w-[3rem] rounded px-1 tabular-nums text-[var(--color-text)] hover:bg-[var(--color-panel-hover)]">{Math.round(view.current.z * 100)}%</button>
+          <button type="button" aria-label="Zoom to 100%" title="Back to 100% (Ctrl+0)" ref={zoomText} onClick={() => zoomMid(1 / view.end.z)} className="min-w-[48px] rounded px-1 tabular-nums text-[var(--color-text)] hover:bg-[var(--color-panel-hover)]">{Math.round(view.current.z * 100)}%</button>
           <button type="button" aria-label="Zoom in" title="Zoom in (Ctrl+=)" onClick={() => zoomMid(1.25)} className="rounded text-[var(--color-text-muted)] hover:text-[var(--color-text)]"><Plus /></button>
           {(coarse || navigator.maxTouchPoints > 0) && (
             <button type="button" aria-label={`One finger ${fingerPans() ? "pans" : "draws"}`} aria-pressed={fingerPans()} title={fingerPans() ? "One finger moves the board; a pen draws. Press for a finger that draws." : "One finger draws. Press for a finger that moves the board, with a pen to draw."}
@@ -4140,11 +4142,11 @@ export function BoardTab({ boardId }: { boardId: string }) {
           handle={(open, onToggle, className) => <EdgeTab side={shown.notebookSide === "left" ? "left" : "right"} id="notebook" icon={<NotebookPen size={13} />} what="notebook" open={open} onToggle={onToggle} style={open ? undefined : { top: over + 14 }} className={`${open ? "top-3" : ""} ${className}`} />} />
       )}
       {up && !topOn && <EdgeTab side="top" what="board actions" open={false} onToggle={() => setApp({ boardTopShown: true })} className="left-1/2 top-0 -ml-6" />}
-      <div className={`pointer-events-none absolute left-2 top-2 flex w-max max-w-[calc(100%-1rem)] flex-col items-start gap-1${present ? " hidden" : ""}`}>
+      <div className={`pointer-events-none absolute left-2 top-2 flex w-max max-w-[calc(100%-16px)] flex-col items-start gap-1${present ? " hidden" : ""}`}>
       {topOn && (
       <div className="relative">
       <div role="toolbar" aria-label="Board actions"
-        className={`mz-board-bar mz-ink-bare pointer-events-auto flex flex-wrap items-center justify-center gap-0.5 ${moreOpen && fewActions ? "rounded-[1.25rem]" : ""}`}>
+        className={`mz-board-bar mz-ink-bare pointer-events-auto flex flex-wrap items-center justify-center gap-0.5 ${moreOpen && fewActions ? "rounded-[20px]" : ""}`}>
         <button type="button" aria-label="Undo" title="Undo (Ctrl+Z)" disabled={!hist.u} onClick={() => step(true)}
           className="rounded text-[var(--color-text-muted)] hover:text-[var(--color-text)] disabled:opacity-40"><Undo2 /></button>
         <button type="button" aria-label="Redo" title="Redo (Ctrl+Shift+Z)" disabled={!hist.r} onClick={() => step(false)}
@@ -4238,7 +4240,7 @@ export function BoardTab({ boardId }: { boardId: string }) {
       }} />}
       {(tool === "symbol" || tool === "wire") && layerRef.current && createPortal(
         <div role="toolbar" aria-label="Parts" onPointerDown={(e) => e.stopPropagation()}
-          style={{ bottom: under + 20 }} className="pointer-events-auto absolute left-1/2 z-20 flex max-w-[calc(100%-1rem)] -translate-x-1/2 items-center gap-0.5 overflow-x-auto mz-ink rounded-2xl bg-[var(--color-panel)] px-1 py-1 text-xs">
+          style={{ bottom: under + 20 }} className="pointer-events-auto absolute left-1/2 z-20 flex max-w-[calc(100%-16px)] -translate-x-1/2 items-center gap-0.5 overflow-x-auto mz-ink rounded-2xl bg-[var(--color-panel)] px-1 py-1 text-xs">
           <button type="button" aria-pressed={tool === "wire"} title="Wire: drag from a terminal to a terminal (W)" onClick={() => setTool(tool === "wire" ? "symbol" : "wire")}
             className={`flex shrink-0 items-center gap-1 rounded-lg px-1.5 py-1 ${tool === "wire" ? "bg-[color-mix(in_srgb,var(--color-accent)_22%,transparent)] text-[var(--color-accent)]" : "hover:bg-[var(--color-panel-hover)]"}`}>
             <svg viewBox="0 0 32 32" width={24} height={24} aria-hidden><path d="M4 22h10V10h14" fill="none" stroke="currentColor" strokeWidth={2} strokeLinecap="round" strokeLinejoin="round" /><circle cx={4} cy={22} r={2.6} fill="currentColor" /><circle cx={28} cy={10} r={2.6} fill="currentColor" /></svg>Wire
@@ -4395,7 +4397,7 @@ export function BoardTab({ boardId }: { boardId: string }) {
       </div>
       {present && (
         <div role="toolbar" aria-label="Presenting"
-          className="mz-board-bar pointer-events-auto absolute bottom-4 left-1/2 flex max-w-[calc(100%-1rem)] -translate-x-1/2 items-center gap-1 mz-ink rounded-full bg-[var(--color-panel)] text-xs opacity-70 transition-opacity focus-within:opacity-100 hover:opacity-100">
+          className="mz-board-bar pointer-events-auto absolute bottom-4 left-1/2 flex max-w-[calc(100%-16px)] -translate-x-1/2 items-center gap-1 mz-ink rounded-full bg-[var(--color-panel)] text-xs opacity-70 transition-opacity focus-within:opacity-100 hover:opacity-100">
           <button type="button" aria-label="Previous page" disabled={curN === 0 && frameN <= 0} onClick={() => presentStep(-1)} className="rounded-full disabled:opacity-40"><ChevronLeft /></button>
           <span aria-live="polite" className="max-w-40 truncate px-1 tabular-nums">{pageName(pages[curN] ?? pages[0], curN)} · {curN + 1} / {pages.length}{frameN >= 0 && ` · frame ${frameN + 1} / ${framesOf(strokes.current).length}`}</span>
           <button type="button" aria-label="Next page" disabled={curN >= pages.length - 1 && (frameN < 0 || frameN >= framesOf(strokes.current).length - 1)} onClick={() => presentStep(1)} className="rounded-full disabled:opacity-40"><ChevronRight /></button>
@@ -4434,7 +4436,7 @@ export function BoardTab({ boardId }: { boardId: string }) {
       )}
       {state === "ready" && up && !edit && !strokes.current.length && ( // a clean page says how to begin, and goes with the first stroke
         <div aria-hidden className="mz-ink-pop pointer-events-none absolute inset-0 grid place-items-center text-center">
-          <div className={`flex ${coarse ? "max-w-[17rem] px-2" : "max-w-[9.5rem] px-1"} flex-col items-center gap-1 text-balance`}>
+          <div className={`flex ${coarse ? "max-w-[272px] px-2" : "max-w-[152px] px-1"} flex-col items-center gap-1 text-balance`}>
             <p className="text-sm font-medium text-[var(--color-text-muted)]">{coarse ? "Write or draw anywhere" : "Draw anywhere"}</p>
             <p className="text-xs text-[color-mix(in_srgb,var(--color-text-muted)_75%,transparent)]">{coarse ? "Hold a finger or the pen still for the ring of tools" : "Hold the pen still for the ring of tools; right-click for everything"}</p>
           </div>
@@ -4442,7 +4444,7 @@ export function BoardTab({ boardId }: { boardId: string }) {
       )}
       {state !== "ready" && (
         state === "loading" ? <p className="absolute inset-x-0 top-14 text-center text-xs text-[var(--color-text-muted)]">Loading the board…</p>
-          : <p role="alert" className="pointer-events-none absolute left-1/2 top-16 z-20 max-w-[min(32rem,90%)] -translate-x-1/2 rounded-lg border border-[var(--color-danger)] bg-[var(--color-panel)] px-3 py-2 text-sm text-[var(--color-text)] shadow-md">{state}</p>
+          : <p role="alert" className="pointer-events-none absolute left-1/2 top-16 z-20 max-w-[min(512px,90%)] -translate-x-1/2 rounded-lg border border-[var(--color-danger)] bg-[var(--color-panel)] px-3 py-2 text-sm text-[var(--color-text)] shadow-md">{state}</p>
       )}
     </div>
     {addMode === "side" && addPanel}
@@ -4593,7 +4595,7 @@ function CalcPanel({ text, onText, onPlace, onClose }: { text: string; onText: (
             }
           }}
           className="min-w-0 flex-1 resize-none rounded border border-[var(--color-border)] bg-[var(--color-bg)] p-1.5 font-mono leading-5 outline-none focus:border-[var(--color-accent)]" />
-        <ol aria-label="Answers" className="min-w-[7rem] font-mono leading-5" onPointerDown={(e) => e.preventDefault() /* the caret stays in the lines */}>
+        <ol aria-label="Answers" className="min-w-[112px] font-mono leading-5" onPointerDown={(e) => e.preventDefault() /* the caret stays in the lines */}>
           {lines.map((l, i) => <li key={i} className={`whitespace-pre ${l.err ? "text-[var(--color-danger,#e5484d)]" : "text-[var(--color-accent)]"}`} title={l.err}>
             {l.err ? "error" : l.out ? <button type="button" title="Use this answer" onClick={() => key(/^[A-Za-z_]\w* = /.test(l.out) ? l.out.split(" = ")[1]!.split(", ")[0]! : l.out)} className="rounded px-0.5 hover:bg-[var(--color-panel-hover)]">{l.out}</button> : "\u00a0"}</li>)}
         </ol>

@@ -34,7 +34,7 @@ import {
 } from "@/lib/tabLayout";
 import { afterPaint } from "@/lib/afterPaint";
 import { phoneNow } from "@/lib/mobileLayout";
-import { followsScreen, sizesFor, thisScreen } from "@/lib/uiScale";
+import { UI_PX, followsScreen, sizesFor, thisScreen } from "@/lib/uiScale";
 import { joinsFromTurnState, joinsStep } from "@/lib/joinTurn";
 
 // The sidebar and the workspace became panes in the layout in 0.21.0. A
@@ -1287,6 +1287,9 @@ function applyAppSettingsToDom(settings: AppSettings) {
   const { ui, message } = sizesFor(settings, thisScreen());
   document.documentElement.style.setProperty("--font-size-message", `${message}px`);
   document.documentElement.style.fontSize = `${ui}px`;
+  // On a big screen a line of an answer stops at about 80 letters; its code and tables have the whole column.
+  if (settings.uiSizeAuto && ui > UI_PX) document.documentElement.style.setProperty("--mz-measure", `${message * 44}px`);
+  else document.documentElement.style.removeProperty("--mz-measure");
   if (useApp.getState().uiPx !== ui) useApp.setState({ uiPx: ui });
 
   const family = settings.fontFamily?.trim();
