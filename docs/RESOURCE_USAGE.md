@@ -310,6 +310,93 @@ As with the particles, the processes moved from the performance cores (100 % of 
 - **20 fps** (behind another app), Retina, and glass over the effects.
 - **Puzzle** (82 mW) was not changed. Its cost is filling and stroking pieces that cover the window under transforms, not gradients or text. Caching each piece as an image would need two large images per piece.
 
+## State by state (23 Dec 2026): what runs while the app is open, and the three worst fixed
+
+Mac mini (M4 Pro, macOS 15.3), release builds, before = 7b2bb330. A profile of its own with 300 chats (one of 600 messages), 10 boards (one with 24 chat cards), 3 goals, 6 automations, and the mock model at about 30 words a second a chat. `node scripts/perf/resources.mjs <binary> [--chromium]` measures all of it and says how at its top. The machine was busy with other work throughout, so **instructions** (millions a second) are what to compare: processor time and energy moved by half between two runs of the same build, instructions by a tenth.
+
+### The app's own window, open behind another
+
+Processor (% of one core) of the app / the page / the process that draws; wake-ups a second and memory likewise. 40 to 60 s a state.
+
+| State | Processor | Page, Minstr/s | Wake-ups/s | Memory, MB | Still running, a minute |
+|---|---|---|---|---|---|
+| Home | 0.1 / 0.1 / 0 | 1 | 3 / 3 / 0 | 38 / 97 / 24 | 5 timers |
+| Long chat open | 0.1 / 0.1 / 0 | 2 | 4 / 4 / 1 | 39 / 114 / 24 | 6 timers, 1 call |
+| A chat streaming | 2.6 / 12.9 / 3.6 | 800 | 121 / 34 / 23 | 45 / 189 / 166 | 864 timers, 21 calls |
+| The long chat streaming | 3.1 / 15.4 / 4.1 | 775 | 121 / 34 / 26 | 51 / 227 / 155 | 864 timers, 21 calls |
+| Four panes, two streaming | 3.7 / 18.6 / 5.4 | 1304 | 132 / 36 / 31 | 53 / 360 / 168 | 1120 timers, 39 calls |
+| Side by side streaming | 2.9 / 18.5 / 6.1 | 1450 | 123 / 37 / 35 | 53 / 385 / 157 | 1104 timers, 22 calls |
+| Grid of 24 cards | 0.1 / 0.2 / 0 | 2 | 3 / 3 / 0 | 40 / 168 / 26 | 4 timers, 1 call |
+| The same, six writing | 5.1 / 4.7 / 0.1 | 55 | 130 / 20 / 10 | 45 / 177 / 25 | 601 timers, 4 calls |
+| Board, after 60 strokes | 0.1 / 0.1 / 0 | 1 | 3 / 3 / 0 | 53 / 184 / 25 | 6 timers, 1 call |
+| An automation in the background | 1.1 / 0.9 / 0 | 15 | 62 / 13 / 1 | 46 / 123 / 25 | 129 timers, 4 calls |
+| Hidden | 0.1 / 0.1 / 0 | 2 | 3 / 2 / 0 | 38 / 122 / 25 | 3 timers |
+| Hidden, a chat streaming | 1.7 / 5.3 / 0.8 | 108 | 110 / 19 / 15 | 38 / 174 / 167 | 124 timers, 1 call |
+| Settings | 0.1 / 0.1 / 0 | 1 | 3 / 3 / 0 | 39 / 146 / 26 | 6 timers, 1 call |
+
+No state draws a frame when nothing moves, and the app asks its database about once a second then. **Idle is clean; what costs is an answer being written.** In Chromium a blinking caret (long chat, settings) costs another 1.5% in the process that draws: the engine's, not ours.
+
+### What was fixed
+
+1. **Every message saved in a chat indexed the whole chat again for search.** All its passages were deleted, written back, and embedded again. Now a passage whose words are still there keeps its row and its vector (`brain.rs`). One more message in a chat of 600, two runs each, unoptimised build:
+
+   | | Before | After |
+   |---|---|---|
+   | Rows written | 10,163 | 18 |
+   | Passages sent to the embedding model | 603 | 1 |
+   | Time, no embedding model | 120 ms | 16 ms |
+   | Time, with one that answers at once | 379 ms | 17 ms |
+
+   A real embedding model takes far longer than the stand-in, on your own graphics card or on your bill.
+2. **Words, spinner and dots each drew frames of their own.** New words fade in steps, and the spinner and the dots turn in steps, but each had started at its own moment, so on a fast screen their steps fell in different frames. One clock now runs them (`streamTick.ts`). Frames a 240 Hz screen would draw a second (`--unlimited`):
+
+   | | Before | After |
+   |---|---|---|
+   | A chat streaming | 110 to 136 | 101 |
+   | Four panes, two streaming | 187 to 192 | 89 |
+   | Side by side | 172 to 174 | 83 |
+
+   At 60 Hz nothing changes: 60 before and after. Behind another window the spinner and the dots now move 24 times a second (the spinner was 12, the dots 12), and all of it in the frames the text is drawn in.
+3. **Every letter of a new word was an element with an animation of its own**, though at a model's usual speed words land whole and their letters fade as one. Such a word is now one element (`rehypeReveal`). A word first seen half written keeps its letters, and so does the "Grow" look, where each letter grows from its own place.
+
+   Fixes 2 and 3 together, the page's instructions (millions a second), in turns, a number a run:
+
+   | | Window, before | after | | Chromium, before | after | |
+   |---|---|---|---|---|---|---|
+   | A chat streaming | 834, 766 | 596, 621 | −24% | 1023 | 743 | −27% |
+   | The long chat streaming | 808, 741 | 570, 569 | −27% | | | |
+   | Four panes, two streaming | 1381, 1227 | 959, 947 | −27% | 1933, 1826, 2121 | 1122, 1229, 1184 | −40% |
+   | Side by side streaming | 1551, 1349 | 1022, 1005 | −30% | | | |
+
+   The process that draws does 10 to 20% less in the window. Processor time in these runs did not show it: the Mac's clock moved more than that between runs.
+
+**Looks the same.** The same words, stopped 60 ms and 120 ms into the fade, were drawn both ways: the same shades, with letters at most a pixel apart. One element is closer to where the finished text puts them.
+
+The other states, after (25 s a state), are as they were:
+
+| State | Processor | Page, Minstr/s | Wake-ups/s | Memory, MB |
+|---|---|---|---|---|
+| Home | 0.1 / 0.1 / 0 | 1 | 7 / 4 / 0 | 37 / 97 / 24 |
+| Long chat open | 0.1 / 0 / 0 | 1 | 3 / 3 / 0 | 40 / 115 / 25 |
+| Grid of 24 cards | 0.1 / 0 / 0 | 0 | 3 / 3 / 0 | 41 / 170 / 26 |
+| The same, six writing | 3.6 / 3.1 / 0.1 | 56 | 123 / 21 / 10 | 47 / 178 / 26 |
+| Board, after 60 strokes | 0.1 / 0.1 / 0 | 1 | 3 / 3 / 0 | 55 / 184 / 26 |
+| An automation in the background | 1.5 / 1.4 / 0 | 13 | 58 / 12 / 0 | 56 / 139 / 26 |
+| Hidden | 0 / 0.1 / 0 | 0 | 3 / 3 / 0 | 41 / 139 / 26 |
+| Hidden, a chat streaming | 1.6 / 4.6 / 0.7 | 83 | 110 / 18 / 13 | 40 / 183 / 166 |
+| Settings | 0.1 / 0 / 0 | 1 | 3 / 3 / 0 | 40 / 154 / 26 |
+
+### Tried and undone
+
+- **Sending text half as often as the page needs it while nobody can see the window** (every 500 ms, not 33). 28 fewer wake-ups a second out of about 145, but the page's instructions stayed the same (88 → 85). Not worth another rule about who is looking.
+- **Drawing the hidden page every 2 s, not every 500 ms.** A quarter fewer instructions in a state that uses about 5 mW, and older text for a moment on the way back.
+
+### Windows
+
+- All three fixes are in code Windows runs too. **None of it was run on Windows.** Chromium stands in for WebView2, on this Mac.
+- Fix 2 matters most there: at 120 Hz on the laptop and 240 Hz on the 4K screen. At 120 Hz the gain was only reasoned (there are at most 120 frames to save from, not 240).
+- What these save in battery life is unknown. Nothing here reads a battery, and the drawing itself (graphics card) can't be measured without an administrator's rights.
+
 ## Left for later (measured, not changed)
 
 - **Canvas effects:** particles, mountains, fireflies and matrix were fixed (see Particles, and Other canvas effects above). At 60 fps they went from about 253 to 28, 558 to 26, 258 to 24 and 155 to 56 mW, with the same look. **Puzzle** (82 mW) is now the most expensive and wasn't changed. Every other effect costs 47 mW or less. Stars measured worse as sprites, so they stay as arc fills.
