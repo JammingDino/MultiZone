@@ -1045,8 +1045,9 @@ function TagForm({
     } finally { setSaving(false); }
   } : null, [name, color, contextSnippet]);
 
+  const [ask, askDialog] = useConfirmDelete();
   async function onDelete() {
-    if (!tag) return;
+    if (!tag || !(await ask({ name: tag.name, detail: "It comes off every chat that has it, and its context snippet is deleted. This can't be undone." }))) return;
     await api.deleteTag(tag.id);
     dropSave();
     onDeleted();
@@ -1056,6 +1057,7 @@ function TagForm({
 
   return (
     <>
+      {askDialog}
       <div className="flex-1 overflow-y-auto p-4">
         <label className="mb-3 block">
           <div className="mb-1 text-xs text-[var(--color-text-muted)]">Name</div>

@@ -42,6 +42,7 @@ import { MOD } from "@/lib/shortcuts";
 import { boardTime } from "@/lib/speed";
 import { clipWords, isOurs, putClip, readClip, wrapWords } from "@/lib/boardClip";
 import { NotebookPanel } from "./NotebookPanel";
+import { useConfirmDelete } from "@/components/common/ConfirmDelete";
 import { useBoardSound } from "./useBoardSound";
 import { applySteps, deltaOf, joinPages, newPageId, openLists, normPages, packBlob, packDelta, pageName, replayFrame, splitPages, type BoardPage, type RecEvent } from "@/lib/boardPages";
 import { sharpen } from "./sharpPdf";
@@ -1014,6 +1015,7 @@ export function BoardTab({ boardId }: { boardId: string }) {
     metaRef.current = { paper: b.paper, paperColor: b.paperColor, touch: b.touch, pressure: b.pressure, unit: b.unit ?? "px", scale: b.scale ?? 1 };
     setMeta(metaRef.current);
   };
+  const [askSound, soundDialog] = useConfirmDelete();
   const sound = useBoardSound({ boardId, source: SOURCE, replay, recAt, events: recEvents, redraw: () => redraw(), save: () => save(), say: (m) => setNote(m) });
 
   const commit = useCallback((to: BoardItem[]) => {
@@ -3872,7 +3874,7 @@ export function BoardTab({ boardId }: { boardId: string }) {
               </>
             )}
             <span className="text-xs tabular-nums text-[var(--color-text-muted)]">{clock(sound.mode === "idle" ? sound.ms : sound.pos)}</span>
-            <button type="button" aria-label="Delete the recording" title="Delete the recording (the strokes stay)" onClick={() => void sound.remove()} className="rounded text-[var(--color-text-muted)] hover:text-[var(--color-text)]"><Trash2 /></button>
+            <button type="button" aria-label="Delete the recording" title="Delete the recording (the strokes stay)" onClick={async () => { if (await askSound({ name: "Recording", detail: "The sound can't be brought back. What you drew stays." })) void sound.remove(); }} className="rounded text-[var(--color-text-muted)] hover:text-[var(--color-text)]"><Trash2 /></button>
           </span>
         );
   const foldTop = <EdgeTab inline side="top" what="board actions" open onToggle={() => setApp({ boardTopShown: false })} className="" />;
@@ -4024,6 +4026,7 @@ export function BoardTab({ boardId }: { boardId: string }) {
       />
       <div aria-hidden className="pointer-events-none absolute inset-0 overflow-hidden"><div ref={mathLayer} className="absolute left-0 top-0 origin-top-left" /></div>
       <div ref={cardsHost} className="mz-gc-host" />
+      {soundDialog}
       <div ref={emptyHost} aria-hidden className="pointer-events-none absolute left-0 top-0" />
       <canvas ref={overCv} aria-hidden className="pointer-events-none absolute left-0 top-0" width={0} height={0} />
       {liveCards.map((l) => createPortal( // the real chat in each card that has one ready; Esc gives the keys back (and glides back)

@@ -35,6 +35,7 @@ import { Popover } from "@/components/common/Popover";
 import { NavItem } from "@/components/common/NavRail";
 import { ClaudeImportPanel } from "@/components/Settings/ClaudeImportPanel";
 import { useDismissOnEscape } from "@/lib/useDismissOnEscape";
+import { useConfirmDelete } from "@/components/common/ConfirmDelete";
 
 type View = "library" | "detail" | "editor" | "claude";
 
@@ -103,6 +104,7 @@ export function ZoneLibrary({ rail }: { rail: (items: React.ReactNode) => React.
   const [busy, setBusy] = useState(false);
   const [toast, setToast] = useState("");
   const [toastOk, setToastOk] = useState(true);
+  const [ask, askDialog] = useConfirmDelete();
   const fileRef = useRef<HTMLInputElement>(null);
   const toastTimer = useRef<number | undefined>(undefined);
   // Opened over the library, so Escape closes the menu first and the library second.
@@ -318,6 +320,7 @@ export function ZoneLibrary({ rail }: { rail: (items: React.ReactNode) => React.
   async function onUninstall(e: LibraryEntry) {
     const z = liveZoneFor(e);
     if (!z || busy) return;
+    if (!(await ask({ name: z.name, action: "Remove", detail: "Changes you made to this zone go with it. The library keeps its own copy." }))) return;
     setBusy(true);
     try {
       await api.deleteZone(z.id);
@@ -329,6 +332,7 @@ export function ZoneLibrary({ rail }: { rail: (items: React.ReactNode) => React.
   }
 
   async function onDeleteEntry(e: LibraryEntry) {
+    if (!(await ask({ name: e.name, detail: "It is deleted from your library. This can't be undone." }))) return;
     setBusy(true);
     try {
       await api.deleteLibraryEntry(e.id);
@@ -402,6 +406,7 @@ export function ZoneLibrary({ rail }: { rail: (items: React.ReactNode) => React.
 
   return (
     <>
+        {askDialog}
         <div className="mz-rail-host relative flex min-h-0 min-w-0 flex-1 narrow:flex-col">
           {/* The Settings rail itself (0.18.1), with this page's items nested
               one indent under "Zones": the library, a new zone, and every
