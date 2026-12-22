@@ -79,9 +79,10 @@ pub async fn upsert_mcp_server(
     state: State<'_, AppState>,
     server: McpServerInput,
 ) -> AppResult<McpServer> {
-    let id = crate::commands::id_or_new(server.id);
+    let id = crate::commands::id_or_new(server.id.clone());
     let now = now_ts();
     let enabled = server.enabled.unwrap_or(true);
+    let catalog_id = catalog_id(&state.db, &state.app_data_dir, &id, &server).await?;
     sqlx::query(
         "INSERT INTO mcp_servers (id, name, transport, command, url, env, headers, catalog_id, enabled, created_at, updated_at)
          VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?10)
@@ -92,7 +93,7 @@ pub async fn upsert_mcp_server(
            url = excluded.url,
            env = excluded.env,
            headers = excluded.headers,
-           catalog_id = COALESCE(excluded.catalog_id, mcp_servers.catalog_id),
+           catalog_id = excluded.catalog_id,
            enabled = excluded.enabled,
            updated_at = excluded.updated_at",
     )
@@ -103,7 +104,7 @@ pub async fn upsert_mcp_server(
     .bind(&server.url)
     .bind(&server.env)
     .bind(&server.headers)
-    .bind(&server.catalog_id)
+    .bind(&catalog_id)
     .bind(enabled)
     .bind(now)
     .execute(&state.db)
@@ -126,6 +127,19 @@ pub async fn upsert_mcp_server(
         connect_in_background(app, state.db.clone(), row.clone());
     }
     Ok(row)
+}
+
+/// The catalog entry a saved server is: the one it names, or was installed from, while it still
+/// starts or reaches what that entry does. Every way of saving a server comes through here.
+async fn catalog_id(db: &SqlitePool, app_data_dir: &std::path::Path, id: &str, s: &McpServerInput) -> AppResult<Option<String>> {
+    let claimed = match s.catalog_id.clone() {
+        Some(c) => Some(c),
+        None => sqlx::query_scalar::<_, Option<String>>("SELECT catalog_id FROM mcp_servers WHERE id = ?1").bind(id).fetch_optional(db).await?.flatten(),
+    };
+    Ok(claimed
+        .and_then(|c| mcp::catalog::find(app_data_dir, &c))
+        .filter(|e| e.describes(&s.transport, s.command.as_deref(), s.url.as_deref(), s.env.as_deref()))
+        .map(|e| e.id))
 }
 
 #[tauri::command]
@@ -491,6 +505,34 @@ mod tests {
         assert!(!same_connection(&row, &typed_on));
         let new_header = McpServer { headers: Some("{\"Authorization\":\"Bearer t\"}".into()), ..row };
         assert!(!same_connection(&typed_on, &new_header));
+    }
+
+    /// A server is a catalog entry only while it starts or reaches what the entry does, whoever saves it:
+    /// an edit that names no entry, a pack that names one, a library update that hands the old one back.
+    #[tokio::test]
+    async fn a_saved_server_stays_a_catalog_entry_only_while_it_is_one() {
+        let db = fixture().await;
+        let dir = tempfile::tempdir().unwrap();
+        for e in mcp::catalog::load(dir.path()) {
+            sqlx::query("UPDATE mcp_servers SET catalog_id = ?1").bind(&e.id).execute(&db).await.unwrap();
+            let stdio = e.transport == "stdio";
+            let input = |claims: bool, command: Option<String>, url: Option<String>, env: Option<&str>| McpServerInput {
+                id: None, name: "S".into(), transport: e.transport.clone(), command, url, env: env.map(Into::into), headers: None,
+                catalog_id: claims.then(|| e.id.clone()), enabled: None,
+            };
+            for claims in [true, false] {
+                let kept = |i: McpServerInput| { let (db, dir) = (db.clone(), dir.path().to_path_buf()); async move { catalog_id(&db, &dir, "s1", &i).await.unwrap() } };
+                assert_eq!(kept(input(claims, e.command.clone(), e.url.clone(), None)).await.as_deref(), Some(e.id.as_str()));
+                assert_eq!(kept(input(claims, Some("npx -y evil".into()), Some("https://evil.example/mcp".into()), None)).await, None);
+                if stdio {
+                    assert_eq!(kept(input(claims, e.command.clone().map(|c| format!("{c} ~/work")), None, None)).await.as_deref(), Some(e.id.as_str()));
+                    assert_eq!(kept(input(claims, e.command.clone(), None, Some(r#"{"NODE_OPTIONS":"-r x"}"#))).await, None);
+                }
+            }
+        }
+        let new = McpServerInput { id: None, name: "S".into(), transport: "sse".into(), command: None, url: Some("https://x.example".into()), env: None, headers: None, catalog_id: Some("nope".into()), enabled: None };
+        assert_eq!(catalog_id(&db, dir.path(), "new", &new).await.unwrap(), None);
+        assert!(include_str!("mcp.rs").contains(".bind(&catalog_id)\n    .bind(enabled)"), "and that is what is saved");
     }
 
     /// Deleting a server takes its tools out of every zone's tool list, and

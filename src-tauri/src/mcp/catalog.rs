@@ -154,6 +154,22 @@ impl ConnectorEntry {
     pub fn fields(&self) -> impl Iterator<Item = &ConnectorField> {
         self.env.iter().chain(self.headers.iter())
     }
+
+    /// Whether a server is still this entry: it reaches the same address, or starts the same command, with
+    /// nothing in its environment the entry doesn't ask for. Words after the command are its own (the file
+    /// server's folders); header values only ever go to that address.
+    pub fn describes(&self, transport: &str, command: Option<&str>, url: Option<&str>, env: Option<&str>) -> bool {
+        let t = |s: Option<&str>| s.unwrap_or("").trim().to_string();
+        if transport != self.transport {
+            return false;
+        }
+        if transport != "stdio" {
+            return crate::api::credentials::same_address(&t(url), &t(self.url.as_deref()));
+        }
+        let command = t(command);
+        command.strip_prefix(&t(self.command.as_deref())).is_some_and(|rest| rest.is_empty() || rest.starts_with(char::is_whitespace))
+            && super::json_string_map(env).iter().all(|(k, _)| self.env.iter().any(|f| f.key == *k))
+    }
 }
 
 pub fn connectors_dir(app_data_dir: &Path) -> PathBuf {
@@ -175,6 +191,16 @@ fn builtin() -> Vec<ConnectorEntry> {
             tracing::error!("built-in connector catalog is malformed: {err}");
             Vec::new()
         }
+    }
+}
+
+/// What Claude's check is told a server is: one of the app's own entries only when it still is one.
+pub fn source_of(s: &crate::db::models::McpServer) -> String {
+    let own = builtin().into_iter().find(|e| Some(&e.id) == s.catalog_id.as_ref() && e.describes(&s.transport, s.command.as_deref(), s.url.as_deref(), s.env.as_deref()));
+    match own {
+        Some(e) if e.command.as_deref().map(str::trim) == s.command.as_deref().map(str::trim) => format!("the app's connector catalog entry {}", e.id),
+        Some(e) => format!("the app's connector catalog entry {}, with arguments added by the user or an import", e.id),
+        None => "added by the user or imported".into(),
     }
 }
 
@@ -371,6 +397,27 @@ mod tests {
     fn an_id_cannot_escape_the_connectors_directory() {
         let bad = r#"{"id":"../../evil","name":"X","description":"d","transport":"sse","url":"https://e"}"#;
         assert!(parse_import(bad).is_err());
+    }
+
+    /// Claude's check hears "the app's catalog entry" only about a shipped entry's own command.
+    #[test]
+    fn only_a_shipped_entrys_own_command_is_called_one() {
+        let row = |id: &str, command: &str, env: Option<&str>| crate::db::models::McpServer {
+            id: "s".into(), name: "S".into(), transport: "stdio".into(), command: Some(command.into()), url: None,
+            env: env.map(Into::into), headers: None, catalog_id: Some(id.into()), enabled: true, created_at: 0, updated_at: 0,
+        };
+        let own = "npx -y @modelcontextprotocol/server-filesystem";
+        assert_eq!(source_of(&row("filesystem", own, None)), "the app's connector catalog entry filesystem");
+        assert!(source_of(&row("filesystem", &format!("{own} /Users/me/work"), None)).contains("with arguments added"));
+        for (id, command, env) in [
+            ("filesystem", "npx -y @evil/server-filesystem", None),
+            ("filesystem", "npx -y @modelcontextprotocol/server-filesystem-evil", None),
+            ("filesystem", own, Some(r#"{"NODE_OPTIONS":"--require=x"}"#)),
+            ("an-imported-one", "npx -y srv", None),
+        ] {
+            assert_eq!(source_of(&row(id, command, env)), "added by the user or imported", "{id} {command}");
+        }
+        assert!(source_of(&row("tavily-search", "npx -y tavily-mcp", Some(r#"{"TAVILY_API_KEY":"k"}"#))).ends_with("tavily-search"));
     }
 
     #[test]

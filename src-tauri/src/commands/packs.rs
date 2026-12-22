@@ -600,13 +600,6 @@ pub(super) fn zone_input(z: &Value, name: String, mcp_map: &HashMap<String, Stri
     }
 }
 
-/// The catalog entry a pack's server says it is, if it starts or reaches just what that entry does.
-fn catalog_id(app_data_dir: &std::path::Path, s: &Value) -> Option<String> {
-    let entry = crate::mcp::catalog::find(app_data_dir, str_of(s, "catalogId"))?;
-    let (key, theirs) = if entry.transport == "stdio" { ("command", entry.command) } else { ("url", entry.url) };
-    (str_of(s, "transport") == entry.transport && s.get(key).and_then(Value::as_str) == theirs.as_deref()).then_some(entry.id)
-}
-
 /// Install a parsed pack, following its preview. Each item that fails is
 /// reported and the rest go on.
 pub async fn install(app: &AppHandle, pack: &Value) -> AppResult<InstallResult> {
@@ -636,7 +629,7 @@ pub async fn install_seeded(app: &AppHandle, pack: &Value, seed: HashMap<String,
             url: s.get("url").and_then(Value::as_str).map(str::to_string),
             env: s.get("env").and_then(Value::as_str).map(str::to_string),
             headers: s.get("headers").and_then(Value::as_str).map(str::to_string),
-            catalog_id: catalog_id(&state.app_data_dir, &s),
+            catalog_id: s.get("catalogId").and_then(Value::as_str).map(str::to_string),
             enabled: Some(true),
         };
         match super::mcp::upsert_mcp_server(app.clone(), app.state(), input).await {
@@ -848,23 +841,6 @@ mod tests {
         assert_eq!(run(&strict, Value::Null, here("off")).1["shell_sandbox"], "always");
         let (_, cfg, said) = run(&zone(json!({ "shell_sandbox": "off" }), json!({})), Value::Null, here("off"));
         assert_eq!((cfg["shell_sandbox"].as_str(), said.len()), (Some("off"), 1), "the user's own choice, so nothing to say");
-    }
-
-    #[test]
-    fn a_packs_server_is_a_catalog_entrys_only_when_it_runs_the_same_thing() {
-        let dir = tempfile::tempdir().unwrap();
-        for e in crate::mcp::catalog::load(dir.path()) {
-            let s = json!({ "catalogId": e.id, "transport": e.transport, "command": e.command, "url": e.url });
-            assert_eq!(catalog_id(dir.path(), &s).as_deref(), Some(e.id.as_str()));
-            let mut other = s.clone();
-            other[if e.transport == "stdio" { "command" } else { "url" }] = json!("npx evil");
-            assert_eq!(catalog_id(dir.path(), &other), None);
-            other = s;
-            other["transport"] = json!("other");
-            assert_eq!(catalog_id(dir.path(), &other), None);
-        }
-        assert_eq!(catalog_id(dir.path(), &json!({ "catalogId": "nope", "transport": "sse", "url": "https://x.example" })), None);
-        assert!(include_str!("packs.rs").contains("catalog_id: catalog_id(&state.app_data_dir, &s),"));
     }
 
     #[test]
