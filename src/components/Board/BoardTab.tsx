@@ -965,6 +965,7 @@ export function BoardTab({ boardId }: { boardId: string }) {
     lists.current = splitPages(items, ps);
     const at = ps.findIndex((p) => p.id === front);
     cur.current = at < 0 ? Math.min(cur.current, ps.length - 1) : at;
+    if (at < 0) { undo.current = []; redo.current = []; setHist({ u: 0, r: 0 }); } // the page in front was removed elsewhere: its steps must not land on another
     setCurN(cur.current);
     strokes.current = lists.current[cur.current];
     sel.current = had.map((h) => strokes.current.findIndex((it) => it === h || (!!h.u && it.u === h.u))).filter((i) => i >= 0);

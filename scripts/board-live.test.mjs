@@ -389,3 +389,41 @@ test("two windows that each fitted a frame to its steps are left with one frame,
   assert.deepEqual(take(base, theirs), [[0, 900, { s1: [344, 344] }], [2000, 600, null]], "only they did");
   assert.deepEqual(take([base[0], base[2]], theirs), [[0, 900, { s1: [344, 344] }], [2000, 600, null]], "taken away here, changed there: kept, as any item is");
 });
+
+test("a frame that fills itself: a chat it placed anew since a step is there once after undo (T197)", () => {
+  const frame = (x, had) => ({ t: "frame", id: "g", x, y: 0, w: 1000, h: 712, s: "Running", fill: { by: "running" }, had });
+  const card = (c, fx, dx, y = 24) => ({ t: "chat", chat: c, x: fx + dx, y, w: 440, h: 320, rf: "g", rp: [dx, y, 440, 320] });
+  const chats = (b) => b.now.filter((i) => i.t === "chat").map((i) => [i.chat, i.x, i.y]);
+  // The frame was moved; then c2 finished and started again, and got another place.
+  const b = board([frame(0, ["c1", "c2"]), card("c1", 0, 24), card("c2", 0, 488)]);
+  b.edit([frame(2000, ["c1", "c2"]), card("c1", 2000, 24), card("c2", 2000, 488)]);
+  b.app(() => [frame(2000, ["c1", "c2"]), card("c1", 2000, 24), card("c2", 2000, 24, 368)]);
+  b.back(); assert.deepEqual(chats(b), [["c1", 24, 24], ["c2", 488, 24]]);
+  b.fwd(); assert.deepEqual(chats(b), [["c1", 2024, 24], ["c2", 2488, 24]]);
+  // A card taken off by hand, and placed again by the frame since.
+  const d = board([frame(0, ["c1"]), card("c1", 0, 24)]);
+  d.edit([d.now[0]]);
+  d.app((l) => [...l, card("c1", 0, 488)]);
+  d.back(); assert.deepEqual(chats(d), [["c1", 24, 24]]);
+  // A copy someone put elsewhere by hand is theirs, and stays.
+  const e = board([frame(0, ["c1"]), card("c1", 0, 24)]);
+  e.edit([frame(2000, ["c1"]), card("c1", 2000, 24)]);
+  e.app((l) => [...l, { ...card("c1", 2000, 24), x: 5000 }]);
+  e.back(); assert.deepEqual(chats(e), [["c1", 24, 24], ["c1", 3000, 24]]);
+});
+
+test("undo on page 2 after a change from elsewhere takes back the step, though the app named the items' page since (T197)", () => {
+  // Drawn here, an item has no `pg`; read back from the app, every item of page 2 does.
+  const read = (l) => plain(l.map((i) => ({ ...i, pg: "p2" })));
+  const b = board(read([box(0)]));
+  b.edit([...b.now, box(1)]);
+  b.app((l) => read([...l, box(2)]));
+  b.back(); assert.deepEqual(b.now.map((i) => [i.x, i.pg]), [[0, "p2"], [2, "p2"]]);
+  b.fwd(); assert.deepEqual(b.now.map((i) => i.x), [0, 1, 2]);
+  // Moved, too: once, at the old place.
+  const d = board(read([box(0)]));
+  d.edit([...d.now, box(1)]);
+  d.edit([d.now[0], { ...d.now[1], x: 50 }]);
+  d.app((l) => read([...l, box(2)]));
+  d.back(); assert.deepEqual(d.now.map((i) => i.x), [0, 1, 2]);
+});
