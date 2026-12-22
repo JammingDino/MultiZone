@@ -1082,7 +1082,7 @@ export class ChatCards {
     const state = working ? `${working} working` : STATUS_LABEL[g.status] ?? g.status, spent = `${money(g.spentUsd)}${g.capUsd != null ? ` of ${money(g.capUsd)}` : ""}`;
     e.dataset.tone = working ? "working" : ready || g.status === "capped" ? "needs" : "idle";
     if (ge.far) {
-      const wants = ask.length ? { text: `${ask.length} need${ask.length > 1 ? "" : "s"} you`, run: () => this.opts.look?.(ask[0]!.it) } : ready ? { text: `${ready} ready for your look`, run: () => this.lookAtGoal(f.goal) } : undefined;
+      const wants = ask.length ? { text: `${ask.length} need${ask.length > 1 ? "" : "s"} you`, run: () => { const c = this.askingIn(ge)[0]; if (c) this.opts.look?.(c.it); } /* as it is when pressed: the button stays while its words do */ } : ready ? { text: `${ready} ready for your look`, run: () => this.lookAtGoal(f.goal) } : undefined;
       if (wants) e.dataset.tone = "needs";
       const tone: CardState = working ? "working" : g.status === "capped" || g.status === "paused" ? "needs" : g.status === "done" ? "finished" : "idle";
       drawFar(e, { icon: WINDOW_ICON.goal!, title: g.title, tone, word: state, big: n ? String(inn) : undefined, of: `of ${n} done`, steps: { done: inn, working, of: n }, need: wants,
