@@ -629,6 +629,15 @@ fn read_rec(path: &Path) -> Option<Vec<f32>> {
 /// Recordings whose audio could not be kept (a full disk), until the next Stop, a quit or the notebook's delete.
 static UNSAVED: Mutex<std::collections::BTreeMap<String, Vec<f32>>> = Mutex::new(std::collections::BTreeMap::new());
 
+/// One recording is stopped or replaced at a time: a second Stop while the first is saving found nothing to save, and showed
+/// the notebook as ready without its words.
+static SAVING: tokio::sync::Mutex<()> = tokio::sync::Mutex::const_new(());
+
+fn nothing_held(id: &str) -> AppResult<()> {
+    if UNSAVED.lock().unwrap().contains_key(id) { return Err(AppError::Conflict("the last recording is not saved yet: press Stop to try again".into())); }
+    Ok(())
+}
+
 /// Keep a recording's audio, or hold it for the next Stop. Returns how many samples it has.
 fn save_recording(data_dir: &Path, id: &str, samples: Vec<f32>) -> AppResult<usize> {
     let path = audio_path(data_dir, id);
@@ -874,6 +883,8 @@ pub async fn set_audio(app: &AppHandle, id: &str, v: &Value) -> AppResult<Notebo
             decode_wav(&p.bytes).map_err(|_| AppError::Invalid(format!("{name}: only WAV can be read without ffmpeg{}", p.note.map(|n| format!(" ({n})")).unwrap_or_default())))?
         }
     };
+    let _saving = SAVING.lock().await;
+    nothing_held(id)?;
     // Not held: the sender still has this one, and there is no Stop to press.
     keep_audio(app, id, samples).await.inspect_err(|_| { UNSAVED.lock().unwrap().remove(id); })
 }
@@ -1199,7 +1210,7 @@ fn rec_key(id: &str) -> String { format!("notebook:{id}") }
 pub async fn record_start(app: &AppHandle, id: &str, device: Option<String>, in_page: bool) -> AppResult<Notebook> {
     let st = app.state::<AppState>();
     get(&st.db, id).await?;
-    if UNSAVED.lock().unwrap().contains_key(id) { return Err(AppError::Conflict("the last recording is not saved yet: press Stop to try again".into())); }
+    nothing_held(id)?;
     if !in_page {
         let mut sessions = st.voice_sessions.lock().await;
         if !sessions.is_empty() { return Err(AppError::Invalid("the microphone is already recording (dictation or another notebook)".into())); }
@@ -1217,6 +1228,7 @@ pub async fn record_start(app: &AppHandle, id: &str, device: Option<String>, in_
 
 /// Stop recording, keep the audio, and transcribe it.
 pub async fn record_stop(app: &AppHandle, id: &str) -> AppResult<Notebook> {
+    let _saving = SAVING.lock().await;
     let st = app.state::<AppState>();
     let Some(handle) = st.voice_sessions.lock().await.remove(&rec_key(id)) else {
         // A page's recording that ended without its audio (the page failed or went away): stop showing it as recording.
@@ -1667,8 +1679,10 @@ mod tests {
         append_rec(&rec_path(dir.path(), "full"), &vec![0.1; RATE]).unwrap();
         std::fs::write(dir.path().join("shut"), "").unwrap(); // a file where a folder must be: every write under it fails
         assert!(save_recording(&dir.path().join("shut"), "full", vec![0.1; RATE * 3]).is_err());
+        assert!(matches!(nothing_held("full"), Err(AppError::Conflict(_))), "other audio put in its place would drop it");
         assert_eq!(cut_off(dir.path(), "full").unwrap().len(), RATE * 3, "all of it, not the part on disk");
         assert_eq!(cut_off(dir.path(), "full").unwrap().len(), RATE, "handed over once");
+        assert!(nothing_held("full").is_ok());
         assert_eq!(save_recording(dir.path(), "full", vec![0.1; RATE * 3]).unwrap(), RATE * 3);
         assert!(audio_path(dir.path(), "full").exists());
         assert!(cut_off(dir.path(), "none").is_none());
