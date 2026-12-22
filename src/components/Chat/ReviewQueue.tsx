@@ -153,9 +153,9 @@ export function ReviewQueue({ chatId, embedded, empty }: { chatId: string; embed
   return (
     <div className={embedded ? "" : "border-t border-[var(--color-border)] bg-[var(--color-bg)] px-4 py-3"}>
       <div className={embedded ? "flex flex-col gap-2" : "mx-auto flex max-w-3xl flex-col gap-2"}>
-        <div className="flex items-center gap-2">
+        <div className="flex flex-wrap items-center gap-2">
           <ClipboardCheck size={14} className="shrink-0 text-[var(--color-accent)]" />
-          <span className="text-sm font-medium">
+          <span className="whitespace-nowrap text-sm font-medium">
             {edits.length} change{edits.length === 1 ? "" : "s"} waiting for review
           </span>
           {diverged > 0 && (
@@ -164,7 +164,7 @@ export function ReviewQueue({ chatId, embedded, empty }: { chatId: string; embed
               {diverged} edited on disk since
             </span>
           )}
-          <div className="ml-auto flex gap-1.5">
+          <div className="ml-auto flex gap-1.5 whitespace-nowrap">
             <button
               onClick={applyAll}
               disabled={busy !== null}
