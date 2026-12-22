@@ -2,6 +2,7 @@ import { create } from "zustand";
 import { DEFAULT_APP_SETTINGS, type AppSettings, type Board, type Chat, type Checkpoint, type TurnChangeSet, type Review, type PlanEntry, type RestoreReport, type RewindReport, type RewindStatus, type ChatTagEntry, type ChatTagLink, type ChatZone, type McpServerView, type Memory, type Message, type PendingMessage, type PendingQuestion, type PendingMode, type Plan, type PlanStep, type Project, type GeneratedIcon, type Provider, type Skill, type SkillPack, type Tag, type Zone } from "@/lib/types";
 import * as api from "@/lib/tauri";
 import { createOutbox } from "@/lib/outbox";
+import { pickedFontHref } from "@/lib/fontHref";
 import type { InputPart } from "@/lib/types";
 import { putIfNew, reuseRows } from "@/lib/byId";
 import * as speed from "@/lib/speed";
@@ -1296,22 +1297,12 @@ function applyAppSettingsToDom(settings: AppSettings) {
     document.documentElement.style.removeProperty("--font-family");
   }
 
-  // The face the app is actually about to render in — the user's choice, or Inter,
-  // which the default stack asks for first and no desktop OS ships. Fetching it
-  // here rather than only when the user picks something means it is on its way
-  // during launch, behind the splash.
-  //
-  // It was previously fetched *only* for a custom family, so the app ran on the
-  // stack's next fallback (Segoe UI on Windows) until something else happened to
-  // pull Inter down — and one thing did: opening Settings → Appearance, whose
-  // dropdown loads every preset face for its previews, Inter among them. Every
-  // piece of text in the app then re-rendered in a different typeface, on a panel
-  // where the user had changed nothing.
-  const webfont = family || "Inter";
-  const encoded = encodeURIComponent(webfont);
-  const href = `https://fonts.googleapis.com/css2?family=${encoded}:wght@400;500;600;700&display=swap`;
+  // Inter ships with the app (assets/fonts/inter.css), so only a face the user
+  // picked is fetched, from Google Fonts. index.html replays it at next launch.
+  const href = pickedFontHref(family);
   let link = fontLinkEl();
-  if (!link || link.href !== href) {
+  if (!href) link?.remove();
+  else if (link?.href !== href) {
     link?.remove();
     link = document.createElement("link");
     link.id = FONT_LINK_ID;
