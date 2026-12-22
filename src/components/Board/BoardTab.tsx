@@ -1403,6 +1403,7 @@ export function BoardTab({ boardId }: { boardId: string }) {
       pane!.style.translate = `${off[0]}px ${off[1]}px`;
     };
     const finger = window.matchMedia("(pointer: coarse)");
+    let kept = 0;
     const fit = () => {
       if (asleep.current) return;
       const c = finger.matches, w0 = wrap.clientWidth / ui.current; // in the controls' own px; a finger's buttons are wider
@@ -1411,7 +1412,7 @@ export function BoardTab({ boardId }: { boardId: string }) {
       const dpr = window.devicePixelRatio || 1;
       onPixel();
       const w = Math.ceil(wrap.clientWidth * dpr), h = Math.ceil(wrap.clientHeight * dpr);
-      if (cv.width !== w || cv.height !== h) { cv.width = w; cv.height = h; }
+      if (cv.width !== w || cv.height !== h) { cv.width = w; cv.height = h; if (cards.current?.inKey) { window.clearTimeout(kept); kept = window.setTimeout(() => keepIn.current(), 200); } } // once it stops changing
       for (const c of [cv, inkCv.current]) if (c) { c.style.width = `${w / dpr}px`; c.style.height = `${h / dpr}px`; } // a canvas pixel is a screen pixel, at 125% and 150% too
       if (inkCv.current) (inkLine.current ??= new LiveInk(inkCv.current)).size(w, h);
       theme.current = null;
@@ -1484,7 +1485,7 @@ export function BoardTab({ boardId }: { boardId: string }) {
     cv.addEventListener("gesturestart", onGesture);
     cv.addEventListener("gesturechange", onGesture);
     return () => {
-      ro.disconnect();
+      ro.disconnect(); window.clearTimeout(kept);
       moved.disconnect();
       if (pane) pane.style.translate = ""; // what opens here next starts from the layout's own place
       finger.removeEventListener("change", fit); // left on, it held every board ever opened: its canvases, items and controls
@@ -1597,6 +1598,8 @@ export function BoardTab({ boardId }: { boardId: string }) {
     if (goalOf(tab)) { openGoals(goalOf(tab) === "all" ? undefined : goalOf(tab)!); return; }
     s.updateTabLayout((l) => (phone ? openTab(l, tab) : showBeside(l, tab, boardTab(boardId))));
   };
+  /** The view card or window `it` is used in, all of it in sight; null when it is already. A window is a whole page: near its own size. */
+  const toUse = (it: { t: "chat" | "window"; x: number; y: number; w: number; h: number }, cv: HTMLCanvasElement) => readAt(it, cv, view.current, clear.current(), it.t === "window" ? [it.w * 0.8, it.h * 0.8] : undefined);
   /**
    * Into a card: its real chat, in place, taking the keys. A small card first glides up to reading size (Esc glides back).
    * On a phone the chat opens full screen instead, and Back comes back to the same spot.
@@ -1614,9 +1617,17 @@ export function BoardTab({ boardId }: { boardId: string }) {
       if (!useApp.getState().chats.some((x) => x.id === it.chat)) { setNote(phoneStandalone() ? "This chat is on your computer" : "This chat was deleted"); return; }
       if (window.matchMedia("(max-width: 640px)").matches) { openChat(it.chat); return; }
     }
-    const to = readAt(it, cv, view.current, clear.current(), it.t === "window" ? [it.w * 0.8, it.h * 0.8] : undefined); // a window is a whole page: near its own size
+    const to = toUse(it, cv);
     if (to) { if (!c.inKey) backTo.current = view.current; go(to, 110); }
     if (c.enter(key) && sel.current.length) { sel.current = []; setSelN(0); redraw(); } // the chat is open, not picked: no handles or style panel over it
+  };
+  /** The board's room changed (a pane opened beside it, the screen turned): the card or window you are in comes whole into what is left. */
+  const keepIn = useRef(() => {});
+  keepIn.current = () => {
+    const c = cards.current, cv = canvasRef.current, it = c?.inKey && withCards().find((x) => (x.t === "chat" || x.t === "window") && c.keyOf(x) === c.inKey);
+    if (!cv || !it || (it.t !== "chat" && it.t !== "window")) return;
+    const to = toUse(it, cv);
+    if (to) go(to, 110);
   };
   /** Gives the keys back to the board; with `glide`, the view goes back to where it was before a small card was brought up. */
   const leaveCard = (glide: boolean) => {
