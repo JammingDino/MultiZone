@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useRef, useState, type MutableRefObject } from "react";
 import * as api from "@/lib/tauri";
-import { plainError } from "@/lib/errors";
+import { plainError, rawError } from "@/lib/errors";
 import type { RecEvent } from "@/lib/boardPages";
 import { recordSound } from "@/lib/boardSound";
 
@@ -35,6 +35,7 @@ export function useBoardSound(o: Opts) {
   const raf = useRef(0);
   const lastPos = useRef(0);
   const stopRef = useRef(() => {});
+  const unsaved = useRef(false);
   const { replay, recAt, events, redraw, save, say, boardId, source } = o;
 
   const halt = useCallback(() => {
@@ -57,17 +58,27 @@ export function useBoardSound(o: Opts) {
 
   const start = async () => {
     let full = false;
+    if (unsaved.current) { say("The last recording isn't saved yet. A new one can start once it is."); return; }
     try {
       if (!navigator.mediaDevices?.getUserMedia || typeof MediaRecorder === "undefined") throw new Error("This window cannot record sound.");
       const stream = await navigator.mediaDevices.getUserMedia({ audio: true });
       const r = recordSound(stream, () => { full = true; stopRef.current(); }, (sound) => {
         const len = Math.max(1, rec.current?.len ?? 1);
         rec.current = null;
+        unsaved.current = true;
         const fr = new FileReader();
-        fr.onload = () => {
-          save();
-          api.setBoardAudio(boardId, String(fr.result), len, source, events.current).then(() => { setMs(len); say(full ? "The recording reached the most a board holds, so it stopped there and was saved." : "The sound is saved with the board. Press play to hear it with the drawing."); }).catch((e) => say(plainError(e)));
-        };
+        const marks = events.current;
+        // This is the only copy: a save that fails is tried again until it works, also with the board's tab closed.
+        const keep = (wait: number) => api.setBoardAudio(boardId, String(fr.result), len, source, marks).then(() => {
+          unsaved.current = false;
+          setMs(len);
+          say(full ? "The recording reached the most a board holds, so it stopped there and was saved." : "The sound is saved with the board. Press play to hear it with the drawing.");
+        }).catch((e) => {
+          if (/not found/i.test(rawError(e))) { unsaved.current = false; say(plainError(e)); return; } // the board is gone
+          say(`The recording isn't saved yet; keep this window open and it is tried again. ${plainError(e)}`);
+          setTimeout(() => void keep(Math.min(wait * 2, 60_000)), wait);
+        });
+        fr.onload = () => { save(); void keep(5000); };
         fr.readAsDataURL(sound);
       });
       events.current = [];
