@@ -4416,8 +4416,8 @@ async fn run_participant_turn_inner(
                     Some(why.clone())
                 }
                 None if pops_up => {
-                    let why = call_args["reason"].as_str().unwrap_or("").trim();
-                    Some(format!("Opens its browser window on your computer{}", if why.is_empty() { String::new() } else { format!(": “{why}”") }))
+                    // Its reason is the agent's own words, among the call's other fields.
+                    Some("Opens its browser window on your computer".into())
                 }
                 None if !needs.is_empty() => Some(crate::key_guard::question(&tc.function.name, &needs)),
                 None => None,

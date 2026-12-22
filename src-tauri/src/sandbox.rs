@@ -693,20 +693,6 @@ mod tests {
         }
     }
 
-    /// A sub-agent of a run sandboxed by its own switch is sandboxed with the zone and the app both set to off.
-    #[tokio::test]
-    async fn a_sub_agent_keeps_the_fence_of_the_run_that_started_it() {
-        let db = SqlitePool::connect("sqlite::memory:").await.unwrap();
-        crate::db::MIGRATOR.run(&db).await.unwrap();
-        for (id, up) in [("fence-lead", None), ("fence-sub", Some("fence-lead")), ("fence-sub2", Some("fence-sub"))] {
-            sqlx::query("INSERT INTO chats (id, title, parent_chat_id, created_at, updated_at) VALUES (?1, 't', ?2, 0, 0)").bind(id).bind(up).execute(&db).await.unwrap();
-        }
-        let off = |run: Run| decide(Some("off"), Some("off"), run);
-        assert!(!off(inherited(&db, "fence-sub").await), "before any run");
-        let forced = Run { explicit: Some(true), ..Default::default() };
-        record("fence-lead", true, forced);
-        let sub = inherited(&db, "fence-sub").await;
-        assert!(off(sub) && off(following("fence-lead")));
     /// Moved away, a link could be put in a folder's place, and the next command and the file tools would go where that leads.
     #[cfg(target_os = "macos")]
     #[test]
@@ -742,6 +728,20 @@ mod tests {
         assert!(run("linked", "cd linked && echo x > a && mv a b && rm b"));
     }
 
+    /// A sub-agent of a run sandboxed by its own switch is sandboxed with the zone and the app both set to off.
+    #[tokio::test]
+    async fn a_sub_agent_keeps_the_fence_of_the_run_that_started_it() {
+        let db = SqlitePool::connect("sqlite::memory:").await.unwrap();
+        crate::db::MIGRATOR.run(&db).await.unwrap();
+        for (id, up) in [("fence-lead", None), ("fence-sub", Some("fence-lead")), ("fence-sub2", Some("fence-sub"))] {
+            sqlx::query("INSERT INTO chats (id, title, parent_chat_id, created_at, updated_at) VALUES (?1, 't', ?2, 0, 0)").bind(id).bind(up).execute(&db).await.unwrap();
+        }
+        let off = |run: Run| decide(Some("off"), Some("off"), run);
+        assert!(!off(inherited(&db, "fence-sub").await), "before any run");
+        let forced = Run { explicit: Some(true), ..Default::default() };
+        record("fence-lead", true, forced);
+        let sub = inherited(&db, "fence-sub").await;
+        assert!(off(sub) && off(following("fence-lead")));
         record("fence-sub", off(sub), sub);
         assert!(off(inherited(&db, "fence-sub2").await), "and its own");
         // By the settings, not a switch: unattended, as before.

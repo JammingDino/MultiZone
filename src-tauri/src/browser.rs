@@ -264,6 +264,11 @@ impl Cdp {
                     let _ = t.send(Message::text(msg.to_string()));
                 } else if v["method"] == "Page.downloadWillBegin" {
                     downloads.fetch_add(1, Ordering::Relaxed);
+                    // A saved file is taken into the chat's files, so what a page may not open it may not save either.
+                    if let Some(url) = v["params"]["url"].as_str().filter(|u| closed_page(u).is_some()) {
+                        tracing::warn!("the agent's browser was stopped from saving {url}");
+                        let _ = t.send(Message::text(json!({ "id": 0, "method": "Browser.cancelDownload", "params": { "guid": v["params"]["guid"] } }).to_string()));
+                    }
                 }
             }
             // Dropping the senders wakes every waiting call with "closed".
