@@ -302,7 +302,7 @@ export function JoinedBadge({ boardId, joined }: { boardId: string; joined: NonN
   );
 }
 
-const CAN_ASK = "When a guest asks, the agent goes by the messages they can see and the zone's prompt, not by your files, attachments, earlier tool results or project notes.";
+const CAN_ASK = "When a guest asks, the agent goes by the messages they can see and the zone's prompt, not by your files, attachments, earlier tool results or project notes. When you ask, it goes by all of those, and guests see that answer too.";
 
 function ShareDialog({ chatId: key, onClose }: { chatId: string; onClose: () => void }) {
   const [share, setShare, reload] = useShare(key);
