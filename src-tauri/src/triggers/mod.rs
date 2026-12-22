@@ -1988,17 +1988,30 @@ pub fn left_out(names: Vec<String>, most: usize, when: &str) -> (Happened, Strin
     ((format!("{n}{more} came{when}"), json!({ "leftOut": n, "names": names.iter().take(200).collect::<Vec<_>>() })), why)
 }
 
+/// It isn't checked while one of its runs goes, so after a long one the gap counts from that run's end. Not when the
+/// app was closed since the last check: then nobody looked.
+async fn not_since_its_run(db: &SqlitePool, t: &mut Row) {
+    let mut state = t.state();
+    let Some(last) = state["lastPollAt"].as_i64().filter(|l| *l >= started()) else { return };
+    let ended: Option<i64> = sqlx::query_scalar("SELECT MAX(finished_at) FROM trigger_runs WHERE trigger_id = ?1 AND status != 'skipped'").bind(&t.id).fetch_one(db).await.unwrap_or_default();
+    if let Some(ended) = ended.filter(|e| *e > last) {
+        state["lastPollAt"] = json!(ended);
+        t.state = state.to_string();
+    }
+}
+
 /// Check a mail or calendar trigger now: fire for what is new, keep the bookmark.
-async fn poll(app: &AppHandle, t: Row) {
+async fn poll(app: &AppHandle, mut t: Row) {
     let db = app.state::<AppState>().db.clone();
+    not_since_its_run(&db, &mut t).await;
     let now = now_ts();
     // An event about to start is never one that was missed.
     let newest = coming_back(&t, now).filter(|_| t.config()["mode"] != "soon");
     let look = async { match t.kind.as_str() {
         "imap" => poll_imap(&db, &t, newest).await,
-        "gmail" => crate::google::poll_gmail(app, &t, newest, now).await,
+        "gmail" => crate::google::poll_gmail(&db, &app.state::<AppState>().http, &t, newest, now).await,
         "calendar" if t.config()["icsUrl"].as_str().is_some_and(|u| !u.is_empty()) => ics::poll(&app.state::<AppState>().http, &t.config(), &t.state(), now).await,
-        "calendar" => crate::google::poll_calendar(app, &t).await,
+        "calendar" => crate::google::poll_calendar(&db, &app.state::<AppState>().http, &t).await,
         "github" => poll_github(app, &db, &t, newest, now).await,
         _ => Ok(Found::default()),
     } };
@@ -2443,6 +2456,25 @@ mod tests {
         assert_eq!(coming_back(&row(json!({ "lastPollAt": now - 300_000 }), 5).await, now), None, "an ordinary wait");
         assert_eq!(coming_back(&row(json!({ "lastPollAt": now - 3_600_000 }), 0).await, now), None);
         assert_eq!(coming_back(&row(json!({}), 5).await, now), None, "never looked yet");
+    }
+
+    #[tokio::test]
+    async fn a_long_run_is_not_a_time_the_app_was_closed() {
+        let db = SqlitePool::connect("sqlite::memory:").await.unwrap();
+        crate::db::MIGRATOR.run(&db).await.unwrap();
+        let t = upsert(&db, TriggerInput { kind: "gmail".into(), prompt: "p".into(), ..Default::default() }).await.unwrap();
+        let mut row = get_row(&db, &t.id).await.unwrap().unwrap();
+        let (hour, open) = (3_600_000, started());
+        sqlx::query("INSERT INTO trigger_runs (id, trigger_id, fired_at, finished_at, source, status) VALUES ('r', ?1, ?2, ?3, 's', 'done')").bind(&t.id).bind(open).bind(open + hour).execute(&db).await.unwrap();
+        let now = open + hour + 20_000;
+        row.state = json!({ "lastPollAt": open }).to_string();
+        assert!(long_gap(&row, now));
+        not_since_its_run(&db, &mut row).await;
+        assert!(!long_gap(&row, now) && long_gap(&row, now + hour), "from the run's end");
+        // The run a close cut off is marked failed at the next start: that is no look.
+        row.state = json!({ "lastPollAt": open - hour }).to_string();
+        not_since_its_run(&db, &mut row).await;
+        assert!(long_gap(&row, now));
     }
 
     #[test]
