@@ -1642,6 +1642,12 @@ export interface AppSettings {
    */
   shellSandbox: "unattended" | "always" | "off";
   /**
+   * Minutes a provider may send nothing before a run nobody watches (automations, scheduled runs, goals, their
+   * sub-agents) gives up on the request and goes the way of any outage: its retries, else failed. A local model gets
+   * a minute more for each 3,000 tokens of prompt. Chats and CLI agents wait on. 0: never gives up; at most 240.
+   */
+  unattendedSilenceMinutes: number;
+  /**
    * Your own Google OAuth client (docs/GOOGLE.md): the JSON file Google's
    * console downloads for a "Desktop app" client, or just its client ID.
    * Empty until set; Gmail and Calendar stay off without it.
@@ -2313,6 +2319,7 @@ export const DEFAULT_APP_SETTINGS: AppSettings = {
   readLineNumbers: true,
   toolsOnDemand: true,
   shellSandbox: "unattended",
+  unattendedSilenceMinutes: 10,
   googleOAuthClient: "",
   googleDrafts: false,
   browserPath: "",

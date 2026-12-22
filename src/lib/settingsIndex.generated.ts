@@ -756,6 +756,19 @@ export const SETTINGS_INDEX: SettingsEntry[] = [
   {
     "tab": "agents",
     "tabLabel": "Runs",
+    "heading": "Silent provider",
+    "description": "An unattended run gives up on a model that sends nothing for this long, then retries or fails as in any outage. Local models get longer for long prompts. Your own chats keep waiting.",
+    "keywords": [
+      "timeout",
+      "hang",
+      "stuck",
+      "no answer",
+      "minutes (0 waits for ever)"
+    ]
+  },
+  {
+    "tab": "agents",
+    "tabLabel": "Runs",
     "heading": "Web search",
     "description": "Your own SearXNG server, tried first (needs “json” in search.formats). Empty: built-in engines.",
     "keywords": [

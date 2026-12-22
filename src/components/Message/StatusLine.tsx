@@ -49,6 +49,8 @@ function ZoneStatusLine({
   const prefillStartedAt = turn?.prefillStartedAt ?? null;
   const recentChars = turn?.recentChars;
   const elapsed = useLiveElapsed(firstTokenAt);
+  // A request that has brought nothing yet: the first of the turn, or a later step's.
+  const waited = useLiveElapsed(firstTokenAt === null ? streaming.startedAt : prefillStartedAt);
   const accent = useApp((s) => s.zones.find((z) => z.id === zoneId)?.accentColor ?? null);
 
   let icon = <Loader2 size={12} className="animate-spin" />;
@@ -66,14 +68,14 @@ function ZoneStatusLine({
     label = "Working…";
   } else if (firstTokenAt === null) {
     icon = <Loader2 size={12} className="animate-spin" />;
-    label = "Waiting for first token…";
+    label = nothingYet(waited) ?? "Waiting for first token…";
   } else if (prefillStartedAt !== null) {
     // A step that has been asked for and has sent nothing back yet: the model is
     // re-reading the conversation, including whatever the last tool returned.
     // Named rather than shown as "Generating…", because the difference between
     // "the model is slow" and "the context is large" is the whole diagnosis.
     icon = <Loader2 size={12} className="animate-spin" />;
-    label = "Reading the conversation…";
+    label = nothingYet(waited) ?? "Reading the conversation…";
   } else if (streaming.phase === "thinking") {
     icon = <Brain size={12} className="animate-pulse text-violet-400" />;
     label = "Thinking…";
@@ -243,6 +245,11 @@ function useLiveElapsed(origin: number | null): number {
   usePoll(() => setNow(Date.now()), 250, origin !== null && inFront && !card);
   if (origin === null) return 0;
   return Math.max(0, (card || now) - origin);
+}
+
+/** Said once a minute has passed without a word: the wait is the model's, and Stop is there. */
+function nothingYet(ms: number): string | null {
+  return ms < 60_000 ? null : `Nothing has arrived for ${Math.floor(ms / 60_000)} min. The model may be loading or busy…`;
 }
 
 function estimateTokens(chars: number): number {

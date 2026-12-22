@@ -3444,6 +3444,14 @@ async fn run_participant_turn_inner(
         let mut agg = if let Some((_, calls)) = &replaying {
             crate::llm::streaming::StreamAggregate { tool_calls: calls.clone(), ..Default::default() }
         } else {
+        // Nobody is there to press Stop on a run that waits for ever. A CLI agent has its own limits, and is rightly
+        // silent through a long build.
+        let quiet = crate::llm::streaming::Quiet::new(if sandbox.unattended && !cli {
+            let minutes = crate::limit_resume::app_setting(&ctx.db, "unattendedSilenceMinutes").await.as_f64();
+            crate::llm::streaming::silence_limit(minutes, crate::llm::thinking::is_local_server(&provider.base_url), measure.input_tokens.max(0) as u64)
+        } else {
+            None
+        });
         // The retry countdown goes to the UI on this participant's own channel,
         // and the stop button comes back the same way: one flag, checked each
         // second, so stopping a retry is the same gesture as stopping a stream.
@@ -3451,6 +3459,7 @@ async fn run_participant_turn_inner(
             if cancel.load(Ordering::Relaxed) {
                 return false;
             }
+            quiet.heard();
             sink.emit_for(chat_id, persp, StreamPayload::Retrying { attempt, max, seconds_left });
             true
         };
@@ -3467,8 +3476,10 @@ async fn run_participant_turn_inner(
             s = crate::provider_queue::acquire(&ctx.db, &provider, sandbox.unattended, chat_id, &turn_id, &on_wait) => Some(s),
             _ = crate::llm::streaming::until_cancelled(&cancel) => None,
         };
+        quiet.heard();
         let sent = if slot.is_none() { None } else { tokio::select! {
-            r = client.chat_stream(&req, &on_retry) => Some(r),
+            r = client.chat_stream(&req, &on_retry) => Some(r.map(|s| crate::llm::client::LlmStream { quiet: quiet.clone(), ..s })),
+            _ = quiet.too_long() => Some(Err(AppError::Provider(format!("{} {}.", provider.name, quiet.message())))),
             _ = crate::llm::streaming::until_cancelled(&cancel) => None,
         } };
         let Some(sent) = sent else {
