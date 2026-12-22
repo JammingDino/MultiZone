@@ -78,6 +78,7 @@ export interface NotebookHost {
   full: boolean;
   /** the board's panels show (not presenting, nor all put away): the handle to bring this one back does too */
   chrome: boolean;
+  /** the board's fold button: at its edge while this is away, the last of the header's buttons while it is out */
   handle: (open: boolean, onToggle: () => void, className: string) => ReactNode;
   say: (m: string) => void;
 }
@@ -139,8 +140,7 @@ export function NotebookPanel({ boardId, notebookId, out, side, onOut, onSide, t
       )}
       {opened && (
         <div hidden={!out} style={{ top, bottom, ...(full ? { left: edge, right: Math.min(edge, 8) } : at), transform: dx ? `translateX(${dx}px)` : undefined }} className={`pointer-events-none absolute ${full ? "z-40" : "z-20"}`}>
-        <div className="relative flex max-h-full">
-          {out && !dx && handle(true, () => onOut(false), side === "left" ? "left-full" : "right-full")}
+        <div className="flex max-h-full">
           <aside ref={box} aria-label="Notebook" onKeyDown={(e) => e.stopPropagation()}
             className={`pointer-events-auto flex max-h-full min-h-0 flex-col mz-ink rounded-2xl bg-[var(--color-panel)] text-xs ${full ? "w-full" : "w-80"}`}>
             <header className={`flex shrink-0 items-center gap-1 border-b border-[var(--color-border)] py-1 pl-3 pr-1 ${full ? "" : "cursor-grab touch-none select-none active:cursor-grabbing"}`} title={full ? undefined : "Drag to the other side of the board"}
@@ -150,7 +150,7 @@ export function NotebookPanel({ boardId, notebookId, out, side, onOut, onSide, t
               <h3 className="min-w-0 flex-1 truncate font-medium">Notebook</h3>
               <button type="button" onClick={another} title="Another recording on this board" className={HEAD}><Plus size={14} />New</button>
               {!full && <button type="button" aria-label={side === "left" ? "Move to the right" : "Move to the left"} title={side === "left" ? "Move to the right" : "Move to the left"} onClick={() => onSide(side === "left" ? "right" : "left")} className={HEAD}>{side === "left" ? <PanelRight size={14} /> : <PanelLeft size={14} />}</button>}
-              <button type="button" aria-label="Hide the notebook" title="Hide the notebook; a recording goes on" onClick={() => onOut(false)} className={HEAD}><X size={15} /></button>
+              {out && handle(true, () => onOut(false), `${HEAD} !opacity-100`)}
             </header>
             {all.length > 1 && (
               <div role="tablist" aria-label="Recordings on this board" aria-orientation="vertical" className="flex max-h-40 shrink-0 flex-col overflow-y-auto border-b border-[var(--color-border)] p-1">
