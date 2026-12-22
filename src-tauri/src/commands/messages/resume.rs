@@ -68,6 +68,24 @@ pub struct RunawayNotice {
     pub at: i64,
 }
 
+/// The chat's token limit stopped its latest turn and is still in force.
+#[derive(Debug, Clone, Serialize, PartialEq)]
+#[serde(rename_all = "camelCase")]
+pub struct SpendStop {
+    pub spent: i64,
+    pub cap: i64,
+    pub mid_turn: bool,
+    pub at: i64,
+}
+
+/// A line saying why the latest turn stopped (an automation's daily limit).
+#[derive(Debug, Clone, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct StopNote {
+    pub text: String,
+    pub at: i64,
+}
+
 /// What a chat's last run left for the user to see when it is opened.
 #[derive(Debug, Clone, Serialize)]
 #[serde(rename_all = "camelCase")]
@@ -77,6 +95,9 @@ pub struct TurnState {
     /// The latest turn failed outright (a refused request, a bad key) and nothing has run or been said since: the red card and its Retry, kept across a reload and a restart. Reason `"failed"`.
     pub failed: Option<Interrupted>,
     pub runaway: Vec<RunawayNotice>,
+    /// The token-limit card, kept across a reload and shown in every window. Never sent to a guest.
+    pub spend_stop: Option<SpendStop>,
+    pub stop_note: Option<StopNote>,
     /// Waiting for the plan's usage limit to reset (0.23.0).
     pub limit_resume: Option<crate::limit_resume::LimitResume>,
     /// The provider an unattended run is queued behind, for a window opened after the wait began (the `queued` stream event is gone by then).
@@ -193,6 +214,59 @@ fn failed_error(events: &[(String, Option<String>)], last: Option<(&str, bool)>)
     }
 }
 
+/// The turn ended at the chat's own token limit (not a guests' or an automation's) before its answer was done:
+/// raising the limit goes on with it.
+fn stopped_at_limit(events: &[(String, Option<String>)], last: Option<(&str, bool)>) -> bool {
+    let Some((k, detail)) = events.iter().rev().find(|(k, _)| ENDINGS.contains(&k.as_str())) else { return false };
+    let at_limit = || serde_json::from_str::<serde_json::Value>(detail.as_deref()?).ok()?.get("spent").map(|_| ());
+    k == "spend_limit" && !matches!(last, None | Some(("assistant", false))) && at_limit().is_some()
+}
+
+/// What a limit left to say about the chat's latest turn: nothing once a later turn ran or it was resumed, a message
+/// was edited or removed, or (the token limit) the limit in force now is above what was spent.
+async fn limit_stop(db: &SqlitePool, chat_id: &str) -> (Option<SpendStop>, Option<StopNote>) {
+    let none = (None, None);
+    let turn: Option<(String, i64)> = sqlx::query_as(
+        "SELECT turn_id, created_at FROM session_events
+         WHERE chat_id = ?1 AND kind = 'turn_start' AND zone_id IS NULL AND turn_id IS NOT NULL
+         ORDER BY created_at DESC, rowid DESC LIMIT 1",
+    )
+    .bind(chat_id)
+    .fetch_optional(db)
+    .await
+    .ok()
+    .flatten();
+    let Some((turn_id, since)) = turn else { return none };
+    if events_since(db, chat_id, since, "'messages_removed', 'message_edited'").await {
+        return none;
+    }
+    // By time, not turn id: in a chat with several zones any lane may be the one that reached it.
+    let row: Option<(String, i64)> = sqlx::query_as(
+        "SELECT detail, created_at FROM session_events
+         WHERE chat_id = ?1 AND kind = 'spend_limit' AND detail IS NOT NULL AND created_at >= ?2
+           AND NOT EXISTS (SELECT 1 FROM session_events WHERE turn_id = ?3 AND kind = 'resumed')
+         ORDER BY created_at DESC, rowid DESC LIMIT 1",
+    )
+    .bind(chat_id)
+    .bind(since)
+    .bind(&turn_id)
+    .fetch_optional(db)
+    .await
+    .ok()
+    .flatten();
+    let Some((detail, at)) = row else { return none };
+    let Ok(d) = serde_json::from_str::<serde_json::Value>(&detail) else { return none };
+    if let Some(text) = d["note"].as_str() {
+        return (None, Some(StopNote { text: text.to_string(), at }));
+    }
+    let Some(spent) = d["spent"].as_i64() else { return none };
+    let cap = super::max_session_tokens(db, chat_id).await;
+    if cap <= 0 || spent < cap {
+        return none;
+    }
+    (Some(SpendStop { spent, cap, mid_turn: d["midTurn"].as_bool().unwrap_or(true), at }), None)
+}
+
 /// The chat's latest primary turn, if the app did not finish it.
 pub async fn interrupted_turn(db: &SqlitePool, chat_id: &str) -> Option<Interrupted> {
     turn_to_resume(db, chat_id, false).await
@@ -255,7 +329,11 @@ pub async fn turn_to_resume(db: &SqlitePool, chat_id: &str, retry: bool) -> Opti
     });
     let (reason, error) = match classify(&events, last) {
         Some(c) => c,
-        None if retry && !failure_cleared(db, chat_id, at).await => ("failed", Some(failed_error(&events, last)?)),
+        None if retry && !failure_cleared(db, chat_id, at).await => match failed_error(&events, last) {
+            Some(e) => ("failed", Some(e)),
+            None if stopped_at_limit(&events, last) => ("limit", None),
+            None => return None,
+        },
         None if retry => return None,
         None => return None,
     };
@@ -323,7 +401,8 @@ pub async fn turn_state(ctx: &EngineCtx, chat_id: &str) -> TurnState {
         }
     };
     let asks_first = crate::triggers::restart::asks_how(&ctx.db, chat_id).await;
-    TurnState { running, interrupted, failed, runaway, limit_resume, queued_for, asks_first }
+    let (spend_stop, stop_note) = if running { (None, None) } else { limit_stop(&ctx.db, chat_id).await };
+    TurnState { running, interrupted, failed, runaway, spend_stop, stop_note, limit_resume, queued_for, asks_first }
 }
 
 /// The provider named by the chat's latest queue event, when it is still waiting (`queued` with no `queue_done` after it).
@@ -377,6 +456,7 @@ fn resume_note(i: &Interrupted) -> String {
     let why = match (i.reason, &i.error) {
         ("outage", Some(e)) => format!("the provider could not be reached ({})", crate::llm::repair::clip(first_line(e), 200)),
         ("outage", None) => "the provider could not be reached".to_string(),
+        ("limit", _) => "it reached the chat's token limit, which the user has now raised".to_string(),
         ("failed", e) => format!("the last attempt failed ({})", crate::llm::repair::clip(first_line(e.as_deref().unwrap_or("no reason given")), 200)),
         _ => "MultiZone closed while it was running (if the last thing you wrote is an answer, it stops part-way: go on from its last word)".to_string(),
     };
@@ -394,6 +474,7 @@ fn resumed_label(reason: &str) -> &'static str {
         "outage" => "Resumed the run the provider outage stopped",
         "stopped" => "Continued the run you stopped",
         "failed" => "Retried the answer that failed",
+        "limit" => "Carried on past the token limit",
         _ => "Resumed the run that was interrupted when MultiZone closed",
     }
 }
@@ -449,6 +530,16 @@ async fn note_for(db: &SqlitePool, chat_id: &str, i: &Interrupted) -> String {
         return note;
     }
     format!("{note}\n\nYour own part so far is not among the messages above; it is this, and the user sees it:{own}")
+}
+
+async fn nothing_ran(db: &SqlitePool, chat_id: &str, since: i64) -> bool {
+    sqlx::query_scalar::<_, i64>("SELECT COUNT(*) FROM messages WHERE chat_id = ?1 AND role != 'user' AND created_at >= ?2")
+        .bind(chat_id)
+        .bind(since)
+        .fetch_one(db)
+        .await
+        .map(|n| n == 0)
+        .unwrap_or(false)
 }
 
 /// Resume the chat's interrupted run (window and `POST /api/chats/:id/resume`).
@@ -507,13 +598,20 @@ async fn resume_as(ctx: &EngineCtx, sink: &StreamSink, chat_id: &str, ov: TurnOv
     .await;
     // The interrupted turn's changed files died with its tracker; its checkpoint still has them.
     crate::turn_changes::record_from_checkpoint(&ctx.db, chat_id, &i.turn_id).await;
-    let note = Some(note_for(&ctx.db, chat_id, &i).await);
+    // Stopped at the limit before anything ran: every zone answers, with nothing to tell them.
+    let unanswered = i.reason == "limit" && nothing_ran(&ctx.db, chat_id, i.at).await;
+    let note = if unanswered { None } else { Some(note_for(&ctx.db, chat_id, &i).await) };
     let result = match asked {
         Err(e) => Err(e),
         Ok(guest) => {
             let ov = TurnOverride { note, guest, ..ov };
             let _guest_turn = crate::remote::share::GuestTurn::enter(chat_id, ov.guest.as_ref());
-            run_agentic_loop(ctx, sink, chat_id, &ov, cancel.clone()).await
+            if unanswered {
+                super::run_turn(ctx, sink, chat_id, &ov, cancel.clone()).await;
+                Ok(())
+            } else {
+                run_agentic_loop(ctx, sink, chat_id, &ov, cancel.clone()).await
+            }
         }
     };
     // Before `end_turn` lets go of the chat, so a second Retry can't come between.
@@ -638,6 +736,44 @@ mod tests {
         assert_eq!(failed_error(&guests, Some(("tool", false))).as_deref(), Some("today's limit"), "the host raised the guests' limit");
         let session = ev(&[("turn_start", None), ("spend_limit", Some(r#"{"spent":5,"cap":5}"#))]);
         assert_eq!(failed_error(&session, Some(("tool", false))), None, "that limit has its own way on");
+    }
+
+    #[tokio::test]
+    async fn the_token_limit_card_stays_only_while_the_limit_stops_the_chat() {
+        let db = SqlitePool::connect("sqlite::memory:").await.unwrap();
+        crate::db::MIGRATOR.run(&db).await.unwrap();
+        let run = |q: &'static str| sqlx::query(q).execute(&db);
+        run("INSERT INTO chats (id, title, spend_limit, created_at, updated_at) VALUES ('w-cap', 't', 100, 0, 0)").await.unwrap();
+        run("INSERT INTO messages (id, chat_id, role, content, created_at) VALUES ('m', 'w-cap', 'user', '[]', 1)").await.unwrap();
+        crate::events::record(&db, "w-cap", Some("t1"), None, "turn_start", "x", None).await;
+        let why = serde_json::json!({ "spent": 120, "cap": 100, "midTurn": false });
+        crate::events::record(&db, "w-cap", Some("t1"), None, "spend_limit", "x", Some(why)).await;
+
+        let stop = limit_stop(&db, "w-cap").await.0.expect("the limit is in force");
+        assert_eq!((stop.spent, stop.cap, stop.mid_turn), (120, 100, false));
+        assert_eq!(turn_to_resume(&db, "w-cap", true).await.map(|i| i.reason), Some("limit"), "raising it goes on");
+        assert!(interrupted_turn(&db, "w-cap").await.is_none(), "not offered as an interruption");
+
+        for (limit, shown) in [(500, false), (0, false), (110, true)] {
+            sqlx::query("UPDATE chats SET spend_limit = ?1").bind(limit).execute(&db).await.unwrap();
+            assert_eq!(limit_stop(&db, "w-cap").await.0.is_some(), shown, "limit {limit}");
+        }
+        for kind in ["message_edited", "messages_removed", "resumed"] {
+            crate::events::record(&db, "w-cap", Some("t1"), None, kind, "x", None).await;
+            assert!(limit_stop(&db, "w-cap").await.0.is_none(), "{kind}");
+            sqlx::query("DELETE FROM session_events WHERE kind = ?1").bind(kind).execute(&db).await.unwrap();
+        }
+        assert!(turn_to_resume(&db, "w-cap", true).await.is_some());
+
+        // A later turn: what stopped the one before is over, and an automation's stop is a line, not a card.
+        tokio::time::sleep(std::time::Duration::from_millis(3)).await;
+        crate::events::record(&db, "w-cap", Some("t2"), None, "turn_start", "x", None).await;
+        assert!(limit_stop(&db, "w-cap").await.0.is_none());
+        crate::events::record(&db, "w-cap", Some("t2"), None, "spend_limit", "x", Some(serde_json::json!({ "note": "Stopped: why" }))).await;
+        let (card, note) = limit_stop(&db, "w-cap").await;
+        assert!(card.is_none());
+        assert_eq!(note.unwrap().text, "Stopped: why");
+        assert!(turn_to_resume(&db, "w-cap", true).await.is_none(), "an automation's limit is not raised from the chat");
     }
 
     #[tokio::test]

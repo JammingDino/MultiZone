@@ -253,9 +253,9 @@ pub struct TurnOverride {
     pub journal: Option<String>,
     /// Begin with the calls the last turn left unanswered, exactly as they were, instead of a new request.
     pub replay: bool,
-    /// An automation's handed-on turn: (this chat's cost before it, micros it may still spend today). The turn stops
+    /// An automation's handed-on turn: (this chat's cost before it, micros it may still spend today, its daily cap). The turn stops
     /// between steps once it has spent that (`triggers::over_budget`).
-    pub cost_stop: Option<(i64, i64)>,
+    pub cost_stop: Option<(i64, i64, i64)>,
     /// A Run once hands its answer to this chat: the turn asks before what has an effect (`triggers::restart::begin_turn`).
     pub asks_first: bool,
     /// Edit & resend: this message and all after it go in the same step that saves the new one, so a send that is refused
@@ -2496,7 +2496,7 @@ struct TurnParticipant {
     /// Carried from [`TurnOverride::journal`] and [`TurnOverride::replay`].
     journal: Option<String>,
     replay: bool,
-    cost_stop: Option<(i64, i64)>,
+    cost_stop: Option<(i64, i64, i64)>,
 }
 
 /// Primary-zone wrapper: resolves the turn's mode (override → chat state →
@@ -3542,7 +3542,7 @@ async fn run_participant_turn_inner(
                         format!(
                             "Stopped: this session has spent {spent} tokens of its {spend_cap} limit"
                         ),
-                        Some(serde_json::json!({ "spent": spent, "cap": spend_cap })),
+                        Some(serde_json::json!({ "spent": spent, "cap": spend_cap, "midTurn": step > 0 })),
                     )
                     .await;
                     sink.emit_for(
@@ -3568,9 +3568,12 @@ async fn run_participant_turn_inner(
         }
 
         // An automation's handed-on turn stops at its daily cap, between steps like the session limit above.
-        if let Some((before, room)) = cost_stop {
+        if let Some((before, room, cap)) = cost_stop {
             if crate::triggers::over_budget(&ctx.db, chat_id, before, room).await {
-                crate::events::record(&ctx.db, chat_id, Some(&turn_id), persp, "spend_limit", "Stopped: the automation's daily cap was reached", None).await;
+                // Said in the chat, now and after a reload (`turn_state`). Not on the guest stream.
+                let note = format!("Stopped: the automation reached its daily limit of ${:.2}. You can change it in Settings → Automations", cap as f64 / 1e6);
+                crate::events::record(&ctx.db, chat_id, Some(&turn_id), persp, "spend_limit", "Stopped: the automation's daily cap was reached", Some(serde_json::json!({ "note": note }))).await;
+                sink.emit(chat_id, StreamPayload::Notice { text: note });
                 sink.emit_for(chat_id, persp, StreamPayload::Done);
                 return Ok(());
             }

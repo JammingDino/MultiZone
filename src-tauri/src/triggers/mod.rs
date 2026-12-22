@@ -1480,7 +1480,7 @@ async fn hand_on(app: &AppHandle, t: &Row, run_id: &str, once: bool, n: usize, a
     }
     // What the cap leaves now; each turn stops between its steps once it has spent that (parallel turns each get the whole room).
     let room = match t.daily_cap_micros {
-        Some(cap) => Some((cap - spent_today(&db, &t.id).await).max(0)),
+        Some(cap) => Some(((cap - spent_today(&db, &t.id).await).max(0), cap)),
         None => None,
     };
     for (chat, key) in targets {
@@ -1492,7 +1492,7 @@ async fn hand_on(app: &AppHandle, t: &Row, run_id: &str, once: bool, n: usize, a
                 InputPart::Text { text: format!("\"{name}\" handed over {which}'s answer.") },
             ];
             let state = app.state::<AppState>();
-            let ov = TurnOverride { unattended: true, autonomous: true, cost_stop: room.map(|r| (before, r)), asks_first: once, ..Default::default() };
+            let ov = TurnOverride { unattended: true, autonomous: true, cost_stop: room.map(|(r, cap)| (before, r, cap)), asks_first: once, ..Default::default() };
             if let Err(e) = run_send_entry(&EngineCtx::from_state(&state), &StreamSink::tauri(app.clone()), &chat, parts, ov).await {
                 tracing::warn!("automation {trigger}: handing {which} to chat {chat} failed: {e}");
             }

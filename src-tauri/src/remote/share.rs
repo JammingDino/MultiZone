@@ -2348,6 +2348,10 @@ mod tests {
             assert_eq!(m["content"], plain);
         }
         // The raw stream's other events go out as they are, and no zone's side answer does.
+        // The host's limits and amounts: neither the token-limit event nor an automation's line reaches a guest.
+        for event in [r#"{"type":"spend_limit","spent":120,"cap":100,"midTurn":false}"#, r#"{"type":"notice","text":"Stopped: the automation reached its daily limit of $2.00"}"#] {
+            assert!(!for_chat("stream", &format!(r#"{{"chatId":"c","event":{event}}}"#), "c", None), "{event}");
+        }
         let token = r#"{"chatId":"c","event":{"type":"token","delta":"Hi"}}"#;
         assert_eq!(guest_payload(token.into(), &shown).as_deref(), Some(token));
         let start = |name: &str| json!({ "chatId": "c", "event": { "type": "tool_call_start", "index": 0, "id": "t", "name": name } }).to_string();
