@@ -40,7 +40,7 @@ import {
   DEFAULT_SECTIONS, HOME_TAB, activate, SETTINGS_TAB, EVERYTHING_TAB, SIDEBAR_TAB, allGroups, chatOf, closeTab, closeWhere, sectionTab, focusGroup, focusedGroup, groupOf,
   isPanelTab, moveTab, sectionOf, studyOf, planOf, boardOf, goalOf, type DropZone, type Section, type TabLayout,
 } from "@/lib/tabLayout";
-import { clippedTabs, dropZone, evenPanels, fromDocument, nearDivider, onScreen, paneMinimums, resizePanel, samePanes, tabBarMetrics, toDocument } from "@/lib/trellisLayout";
+import { clippedTabs, dropZone, evenPanels, fromDocument, nearDivider, onScreen, paneMinimums, resizePanel, sameLayout, samePanes, scaleSides, sideFactor, tabBarMetrics, toDocument } from "@/lib/trellisLayout";
 import { formatCombo, type Command, type LayoutNode, type PanelNode } from "@danfessler/trellis";
 
 const EverythingView = part(() => import("@/components/Everything/EverythingView").then((m) => m.default));
@@ -154,7 +154,19 @@ export function Tiles({ renderTab, renderBar }: {
       "--trellis-tabbar-height": `${bar.bar}px`, "--trellis-font-size": `${bar.font}px`, "--trellis-tab-max-width": `${bar.tabMax}px` };
   }, [paneGap, paneRadius, uiPx, coarse]);
   const narrow = useIsNarrow();
-  const shown = narrow ? withoutPanels(layout) : layout;
+  // The side columns' share of a very wide window. Settled once the window stops changing size, not at every step of it.
+  const steady = useApp((s) => s.appSettings.sideColumns !== "share");
+  const [windowPx, setWindowPx] = useState(() => window.innerWidth);
+  useEffect(() => {
+    let t = 0;
+    const settle = () => { clearTimeout(t); t = window.setTimeout(() => setWindowPx(window.innerWidth), 150); };
+    window.addEventListener("resize", settle);
+    return () => { clearTimeout(t); window.removeEventListener("resize", settle); };
+  }, []);
+  const factor = steady && !narrow ? sideFactor(windowPx, uiPx) : 1;
+  const factorRef = useRef(factor);
+  factorRef.current = factor;
+  const shown = useMemo(() => (narrow ? withoutPanels(layout) : scaleSides(layout, factor)), [narrow, layout, factor]);
   const narrowRef = useRef(narrow);
   narrowRef.current = narrow;
   // The phone's drawer runs its own (WorkspacePanel).
@@ -172,7 +184,7 @@ export function Tiles({ renderTab, renderBar }: {
     // its layout back (BU 6).
     if (narrowRef.current || phoneNow()) return;
     const cur = useApp.getState().tabLayout;
-    if (JSON.stringify(next) === JSON.stringify(cur)) return;
+    if (sameLayout(next, cur)) return;
     fromTiles.current = next;
     change(() => next);
   }
@@ -183,7 +195,7 @@ export function Tiles({ renderTab, renderBar }: {
     // layout without the layout changing — a window widened past the phone
     // breakpoint now has panes to show.
     const drawn = fromDocument(ws.getDocument(), shown.focused);
-    if (JSON.stringify(drawn) !== JSON.stringify(shown)) {
+    if (!sameLayout(drawn, shown)) {
       // Something opened in the maximized pane leaves it maximized; opened in another, all the panes come back.
       const kept = ws.navigation.framed === focusedGroup(shown).id ? ws.getDocument().navigation : undefined;
       ws.setDocument({ ...toDocument(shown), navigation: kept }, { animate: !samePanes(drawn, shown) });
@@ -193,7 +205,7 @@ export function Tiles({ renderTab, renderBar }: {
     // The empty group (nothing open) is not a panel Trellis has.
     const g = focusedGroup(shown);
     if (g.tabs.length && ws.getSnapshot().focusedPanel !== g.id) ws.focus(g.id);
-  }, [ws, layout, narrow]); // eslint-disable-line react-hooks/exhaustive-deps
+  }, [ws, shown]); // eslint-disable-line react-hooks/exhaustive-deps
 
   // Trellis scrolls a tab into view only as it is selected, so a strip laid
   // out or narrowed afterwards could open with its active tab cut off.
@@ -373,7 +385,7 @@ export function Tiles({ renderTab, renderBar }: {
           // Trellis floats a pane where it sat, which can be partly off the tiles: put it back inside.
           const off = doc.floating.some((f) => JSON.stringify(onScreen(f.rect)) !== JSON.stringify(f.rect));
           if (off) ws?.setDocument({ ...doc, floating: doc.floating.map((f) => ({ ...f, rect: onScreen(f.rect) })) });
-          take(fromDocument(doc, useApp.getState().tabLayout.focused));
+          take(scaleSides(fromDocument(doc, useApp.getState().tabLayout.focused), 1 / factorRef.current));
         }}
         onFocus={(viewId) => {
           const l = useApp.getState().tabLayout;

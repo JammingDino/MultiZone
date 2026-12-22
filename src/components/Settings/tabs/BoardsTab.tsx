@@ -38,7 +38,7 @@ export function BoardsTab() {
         <ToggleRow label="Notebook" description="For boards with a recording." checked={s.boardNotebookShown} onChange={(boardNotebookShown) => set({ boardNotebookShown })} />
         <ToggleRow label="Add panel at the side" description="Everything you can put on a board, beside it to drag from. Off, the Add button opens it over the tools." checked={s.boardAddDocked} onChange={(boardAddDocked) => set({ boardAddDocked, boardAddShown: boardAddDocked })} />
         <OptionCards value={s.boardNotebookSide} onChange={(boardNotebookSide) => set({ boardNotebookSide })} options={[["right", "Notebook on the right"], ["left", "Notebook on the left"]]} />
-        <div className="mt-3"><OptionCards value={s.boardControlSize} onChange={(boardControlSize) => set({ boardControlSize })} options={[[0, "Control size: automatic", "Bigger on dense screens such as 4K at 100%."], [1, "100%"], [1.25, "125%"], [1.5, "150%"], [2, "200%"]]} /></div>
+        <div className="mt-3"><OptionCards value={s.boardControlSize} onChange={(boardControlSize) => set({ boardControlSize })} options={[[0, "Control size: automatic", "The same size as the rest of the app."], [1, "100%"], [1.25, "125%"], [1.5, "150%"], [2, "200%"]]} /></div>
       </section>
       <section data-search="long press|barrel button|eraser|hold">
         <h3 className="mb-1 text-sm font-medium">Right click</h3>

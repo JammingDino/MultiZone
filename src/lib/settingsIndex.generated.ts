@@ -143,7 +143,11 @@ export const SETTINGS_INDEX: SettingsEntry[] = [
     "keywords": [
       "Reset",
       "Gap between panes",
-      "Corner roundness"
+      "Corner roundness",
+      "Side columns stay narrow",
+      "In a very wide window, chats and boards get the room.",
+      "Side columns grow",
+      "They take the same share of any window."
     ]
   },
   {
@@ -508,7 +512,7 @@ export const SETTINGS_INDEX: SettingsEntry[] = [
       "Notebook on the right",
       "Notebook on the left",
       "Control size: automatic",
-      "Bigger on dense screens such as 4K at 100%."
+      "The same size as the rest of the app."
     ]
   },
   {

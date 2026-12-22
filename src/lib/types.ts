@@ -1308,6 +1308,8 @@ export interface AppSettings {
    * dialog. Anything else reads as "dialog".
    */
   settingsOpenIn: "dialog" | "tab";
+  /** In a very wide window the sidebar and the workspace keep a laptop's width ("steady"), or grow with it ("share"). */
+  sideColumns: "steady" | "share";
   /**
    * Where a turn's changed files are listed (0.22.1): one collapsed dropdown
    * at the end of the turn, or under the tool call that made each change (a
@@ -2214,6 +2216,7 @@ export const DEFAULT_APP_SETTINGS: AppSettings = {
   chatClickOpens: "tab",
   searchJumpOpens: "tab",
   settingsOpenIn: "dialog",
+  sideColumns: "steady",
   changedFilesShow: "dropdown",
   quickAssistant: true,
   quickShortcut: "CmdOrCtrl+Shift+Space",

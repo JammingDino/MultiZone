@@ -328,6 +328,16 @@ export function AppearanceTab() {
               onChange={(v) => setTheme({ paneRadius: v })}
             />
           </div>
+          <div className="mt-3">
+            <OptionCards
+              value={appSettings.sideColumns}
+              onChange={(sideColumns) => setAppSettings({ sideColumns })}
+              options={[
+                ["steady", "Side columns stay narrow", "In a very wide window, chats and boards get the room."],
+                ["share", "Side columns grow", "They take the same share of any window."],
+              ]}
+            />
+          </div>
         </div>
 
         <div>
