@@ -30,13 +30,21 @@ function store(id: string, text: string) {
 }
 
 export function keepDraft(id: string, text: string) {
-  clearTimeout(waiting.get(id)?.timer);
+  const w = waiting.get(id);
+  // Later keys don't restart the clock: someone who types without a pause is stored too.
+  if (text && w) { w.text = text; return; }
+  clearTimeout(w?.timer);
   waiting.delete(id);
   if (text === draftOf(id)) return;
   // Sent or cleared: gone at once, so a restart never offers a message again that went out.
   if (!text) store(id, text);
-  else waiting.set(id, { text, timer: setTimeout(() => store(id, text), HOLD_MS) });
+  else { const now = { text, timer: setTimeout(() => store(id, now.text), HOLD_MS) }; waiting.set(id, now); }
 }
+
+// A reload or a close gives no later turn to the timers.
+globalThis.addEventListener?.("pagehide", () => {
+  for (const [id, w] of [...waiting]) { clearTimeout(w.timer); store(id, w.text); }
+});
 
 /** A message that was refused goes back to its chat, never over newer words. */
 export function returnDraft(id: string, text: string) {

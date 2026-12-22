@@ -7,8 +7,8 @@ globalThis.localStorage = {
   getItem: (k) => disk.get(k) ?? null, setItem: (k, v) => void disk.set(k, v), removeItem: (k) => void disk.delete(k),
   key: (i) => [...disk.keys()][i] ?? null, get length() { return disk.size; },
 };
-let heard;
-globalThis.addEventListener = (_, f) => { heard = f; };
+let heard, hide = () => {};
+globalThis.addEventListener = (type, f) => { if (type === "pagehide") hide = f; else heard = f; };
 globalThis.removeEventListener = () => { heard = undefined; };
 const { draftOf, keepDraft, pruneDrafts, returnDraft, watchDraft } = await import("../src/lib/drafts.ts");
 const later = () => new Promise((r) => setTimeout(r, 450));
@@ -24,6 +24,19 @@ test("a draft is on disk a moment after the last key, and gone the moment it is 
   assert.equal(disk.has("ui.draft.a"), false);
   await later();
   assert.equal(disk.has("ui.draft.a"), false, "a save still waiting does not bring back what was sent");
+});
+
+test("typing without a pause is stored as it goes, and a reload stores the last keys", async () => {
+  for (let i = 0; i < 12; i++) {
+    keepDraft("fast", "w".repeat(i + 1));
+    await new Promise((r) => setTimeout(r, 100));
+  }
+  assert.ok(disk.has("ui.draft.fast"), "a second of typing with no gap of 400 ms is on disk");
+  keepDraft("quick", "last keys");
+  hide();
+  assert.equal(JSON.parse(disk.get("ui.draft.quick") ?? '""'), "last keys");
+  keepDraft("fast", "");
+  keepDraft("quick", "");
 });
 
 test("another window's typing or sending is read from the disk, not from what this window remembers", async () => {
