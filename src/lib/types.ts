@@ -882,6 +882,8 @@ export interface ConnectorCatalog {
   entries: ConnectorEntry[];
   /** catalogId → the id of the server installed from it. */
   installed: Record<string, string>;
+  /** Earlier imports not listed, because each has the id or name of one that comes with the app (`shipped`). */
+  leftOut?: { id: string; name: string; shipped: string }[];
 }
 
 /** One question a diagnosis answered. */
@@ -929,6 +931,10 @@ export interface McpServerView extends McpServer {
   trust: McpServerTrust;
   /** Its `approvals.mcpAllow` entry, `<id>@<pin>`: any edit to the server changes it. */
   toolRule: string;
+  /** Tools that say something else than when you last agreed to them → what they said then. They ask until `keepMcpTools`. */
+  changedTools?: Record<string, string | null>;
+  /** What the tools say now, for `keepMcpTools`. */
+  toolsFingerprint?: string;
 }
 
 export interface McpServerTrust {

@@ -214,7 +214,13 @@ fn shipped_as<'a>(shipped: &'a [ConnectorEntry], entry: &ConnectorEntry) -> Opti
 /// directory. A file never replaces a shipped entry: the card the user trusts would
 /// then start someone else's command.
 pub fn load(app_data_dir: &Path) -> Vec<ConnectorEntry> {
+    load_all(app_data_dir).0
+}
+
+/// [`load`], and (id, name, the shipped entry's name) of each import left out because it has a shipped one's id or name.
+pub fn load_all(app_data_dir: &Path) -> (Vec<ConnectorEntry>, Vec<LeftOut>) {
     let mut entries = builtin();
+    let mut left_out = Vec::new();
     let dir = connectors_dir(app_data_dir);
     if let Ok(read) = std::fs::read_dir(&dir) {
         for e in read.flatten() {
@@ -235,6 +241,7 @@ pub fn load(app_data_dir: &Path) -> Vec<ConnectorEntry> {
                     entry.curated = false;
                     if let Some(own) = shipped_as(&entries, &entry) {
                         tracing::warn!("skipping {path:?}: it has the id or name of {}, which ships with the app", own.name);
+                        left_out.push(LeftOut { shipped: own.name.clone(), id: entry.id, name: entry.name });
                         continue;
                     }
                     match entries.iter().position(|x| x.id == entry.id) {
@@ -253,7 +260,16 @@ pub fn load(app_data_dir: &Path) -> Vec<ConnectorEntry> {
             .cmp(b.category.as_deref().unwrap_or(""))
             .then(a.name.to_lowercase().cmp(&b.name.to_lowercase()))
     });
-    entries
+    (entries, left_out)
+}
+
+/// An import the picker doesn't offer, and the entry of the app's own it would pass for.
+#[derive(Debug, Clone, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct LeftOut {
+    pub id: String,
+    pub name: String,
+    pub shipped: String,
 }
 
 pub fn find(app_data_dir: &Path, id: &str) -> Option<ConnectorEntry> {
@@ -384,7 +400,8 @@ mod tests {
         let dir = tempfile::tempdir().unwrap();
         let other = ConnectorEntry { id: "my-own-one".into(), ..theirs.clone() };
         save(dir.path(), &[theirs, other, named], None).unwrap();
-        let all = load(dir.path());
+        let (all, left_out) = load_all(dir.path());
+        assert!(left_out.iter().any(|l| l.id == "other" && l.shipped == shipped.name), "the picker can say why it is gone: {left_out:?}");
         let kept: Vec<_> = all.iter().filter(|e| e.id == shipped.id).collect();
         assert_eq!((kept.len(), kept[0].curated, &kept[0].name, &kept[0].command), (1, true, &shipped.name, &shipped.command));
         assert!(!all.iter().any(|e| e.id == "other"));

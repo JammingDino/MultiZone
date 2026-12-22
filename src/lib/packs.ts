@@ -30,6 +30,8 @@ export interface PackPreview {
   items: { kind: PackItemKind; name: string; installAs: string; detail: string; needs?: string[]; scripts?: string[] }[];
   runsCode: string[];
   renamed: number;
+  /** A library pack's, to send with its install. */
+  hash?: string;
 }
 
 export interface PackInstallResult {
@@ -57,7 +59,7 @@ export interface UpdateItem {
   edited: boolean;
   deletedHere: boolean;
 }
-export interface UpdatePreview { packId: string; name: string; fromVersion: string; toVersion: string; upToDate: boolean; items: UpdateItem[]; runsCode: string[] }
+export interface UpdatePreview { packId: string; name: string; fromVersion: string; toVersion: string; upToDate: boolean; items: UpdateItem[]; runsCode: string[]; hash?: string }
 export interface UpdateResult { version: string; updated: string[]; kept: string[]; added: string[]; removedFromPack: string[]; skipped: string[]; failures: string[] }
 
 export const KIND_LABEL: Record<PackItemKind, string> = {

@@ -649,6 +649,7 @@ fn build_router(state: ApiState) -> Router {
         .route("/api/mcp/servers/:id/approve", post(h::approve_mcp_server))
         .route("/api/mcp/servers/approve-all", post(h::approve_mcp_servers))
         .route("/api/mcp/servers/:id/revoke", post(h::revoke_mcp_server))
+        .route("/api/mcp/servers/:id/keep-tools", post(h::keep_mcp_tools))
         .route("/api/mcp/servers/:id/disconnect", post(h::disconnect_mcp_server))
         .route("/api/mcp/tools/:toolId/danger", post(h::set_mcp_tool_danger))
         .route("/api/mcp/servers/:id/diagnose", get(h::diagnose_mcp_server))
@@ -782,15 +783,15 @@ fn build_router(state: ApiState) -> Router {
         // Both discovery routes are unauthenticated on purpose: a caller trying
         // to work out why nothing answers must not have to authenticate to find
         // out that its token is the thing that is wrong.
-        .route("/api/health", get(health))
+        .route("/api/health", get(health).route_layer(middleware::from_fn(own_pages_only)))
         .route("/api/routes", get(routes::routes))
         // Pairing is the *only* unauthenticated write on the surface, and it
         // has to be: a device with no token is exactly what it is for. What
         // keeps that honest is on the other side — see `remote::pairing`. There
         // is no window unless the user opened one on the desktop, the code is
         // single-use, it expires, and five wrong answers burn it.
-        .route("/api/pair", post(h::pair))
-        .route("/api/pair/request", post(h::pair_request))
+        .route("/api/pair", post(h::pair).route_layer(middleware::from_fn(own_pages_only)))
+        .route("/api/pair/request", post(h::pair_request).route_layer(middleware::from_fn(own_pages_only)))
         // A webhook carries its own token (docs/TRIGGERS.md), so apps and
         // scripts that can't hold a bearer token can call it.
         .route("/api/hooks/:id", post(h::webhook))
@@ -809,6 +810,29 @@ fn build_router(state: ApiState) -> Router {
         None => router.layer(middleware::from_fn(crate::remote::local::lan_host_check)),
     };
     router.with_state(state)
+}
+
+/// The routes that ask for no token answer our own pages only: the phone app, a page this address served, and a page
+/// on the same computer (the dev window). A browser names the page in `Origin`; an app or a script sends none.
+async fn own_pages_only(req: axum::extract::Request, next: Next) -> Response {
+    let other_site = {
+        let head = |name| req.headers().get(name).map(|v: &axum::http::HeaderValue| v.to_str().unwrap_or("?").to_ascii_lowercase());
+        head(axum::http::header::ORIGIN).is_some_and(|o| !own_page(&o, head(axum::http::header::HOST).as_deref().unwrap_or("")))
+    };
+    if other_site {
+        return (StatusCode::FORBIDDEN, Json(json!({ "error": "this address answers MultiZone's own pages and apps, not other websites" }))).into_response();
+    }
+    next.run(req).await
+}
+
+fn own_page(origin: &str, host: &str) -> bool {
+    let Some((scheme, at)) = origin.split_once("://") else { return false };
+    let name = at.rsplit_once(':').map_or(at, |(n, _)| n);
+    match scheme {
+        "tauri" => at == "localhost",
+        "http" | "https" => at == host || at == "tauri.localhost" || matches!(name, "localhost" | "127.0.0.1"),
+        _ => false,
+    }
 }
 
 /// axum's own refusals (bad JSON body, wrong method, a body too large) come back
@@ -1520,6 +1544,7 @@ async fn start_research(
 async fn start_compete(
     State(st): State<ApiState>,
     Path(chat_id): Path<String>,
+    agent: Option<axum::Extension<FromAgent>>,
     Json(body): Json<Value>,
 ) -> ApiResult<Response> {
     let task = body.get("task").and_then(Value::as_str).unwrap_or("").trim().to_string();
@@ -1527,6 +1552,7 @@ async fn start_compete(
     if send && task.is_empty() {
         return Err(AppError::Invalid("give the `task`, or send: false and send it yourself".into()).into());
     }
+    agent_sends_no_turn(agent.is_some() && send)?;
     let run = crate::compete::run::arm(&st.db, &chat_id, &task).await?;
     crate::compete::run::announce(&st.app, &run);
     if send {
@@ -1544,11 +1570,20 @@ async fn start_compete(
     Ok((StatusCode::CREATED, Json(crate::compete::run::view(&run))).into_response())
 }
 
+/// For routes that start a turn unless `send` is false, which app_control's path rules can't see.
+fn agent_sends_no_turn(sends: bool) -> ApiResult<()> {
+    if sends {
+        return Err(AppError::Invalid("nothing was started: running a turn from inside a turn is what the `subchat` tool is for. Pass send: false to set this up for the user to send".into()).into());
+    }
+    Ok(())
+}
+
 /// `POST /api/chats/:id/study-tools`: a study tool's turn, as the Study panel
 /// sends it — the short ask shown, the grounding instructions hidden.
 async fn run_study_tool(
     State(st): State<ApiState>,
     Path(chat_id): Path<String>,
+    agent: Option<axum::Extension<FromAgent>>,
     Json(body): Json<Value>,
 ) -> ApiResult<Response> {
     let kind = body.get("kind").and_then(Value::as_str).unwrap_or("");
@@ -1557,7 +1592,9 @@ async fn run_study_tool(
     else {
         return Err(AppError::Invalid(format!("unknown study tool `{kind}`")).into());
     };
-    if body.get("send").and_then(Value::as_bool).unwrap_or(true) {
+    let send = body.get("send").and_then(Value::as_bool).unwrap_or(true);
+    agent_sends_no_turn(agent.is_some() && send)?;
+    if send {
         send_with_hidden(&st, &chat_id, &text, &instructions);
     }
     Ok((StatusCode::CREATED, Json(json!({ "kind": kind, "text": text, "instructions": instructions }))).into_response())
@@ -1895,5 +1932,44 @@ mod tests {
         for p in ["/api/chats/c1/lock", "/api/chats/c1/unlock", "/api/chats/c1", "/api/chats", "/api/search", "/api/chats/"] {
             assert_eq!(lock_checked_chat(p), None, "{p}");
         }
+    }
+}
+
+#[cfg(test)]
+mod open_route_tests {
+    use super::*;
+    use axum::{body::Body, http::Request};
+    use tower::ServiceExt;
+
+    /// A route without a token answers the phone app and the pages this address serves, not another website; a script
+    /// (no Origin) as before.
+    #[tokio::test]
+    async fn the_open_routes_answer_our_own_pages_only() {
+        let app = Router::new().route("/api/health", get(|| async { "ok" }).route_layer(middleware::from_fn(own_pages_only)));
+        for (origin, status) in [
+            (None, 200),
+            (Some("http://tauri.localhost"), 200),
+            (Some("tauri://localhost"), 200),
+            (Some("http://192.168.1.5:8765"), 200),
+            (Some("http://localhost:1421"), 200),
+            (Some("http://127.0.0.1:1420"), 200),
+            (Some("https://evil.example"), 403),
+            (Some("http://192.168.1.5:80"), 403),
+            (Some("http://localhost.evil.example"), 403),
+            (Some("null"), 403),
+        ] {
+            let mut req = Request::get("/api/health").header("host", "192.168.1.5:8765");
+            if let Some(o) = origin {
+                req = req.header("origin", o);
+            }
+            assert_eq!(app.clone().oneshot(req.body(Body::empty()).unwrap()).await.unwrap().status().as_u16(), status, "{origin:?}");
+        }
+        assert_eq!(include_str!("mod.rs").matches(".route_layer(middleware::from_fn(own_pages_only))").count(), 5, "health, pair, pair/request, and twice in this test");
+    }
+
+    #[test]
+    fn an_agent_starts_no_turn_by_a_route_whose_send_is_in_the_body() {
+        assert!(agent_sends_no_turn(true).is_err() && agent_sends_no_turn(false).is_ok());
+        assert_eq!(include_str!("mod.rs").matches("agent_sends_no_turn(agent.is_some() && send)?;").count(), 3, "compete, study tools, and this line");
     }
 }

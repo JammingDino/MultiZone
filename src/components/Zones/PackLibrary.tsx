@@ -63,7 +63,7 @@ export function PackLibrary() {
 
   const showInstall = (id: string, name: string) => run(id, async () => setInstall({ id, name, preview: await api.libraryPreview(id) }));
   const doInstall = () => install && run(install.id, async () => {
-    const r = await api.libraryInstall(install.id);
+    const r = await api.libraryInstall(install.id, install.preview.hash);
     setInstall(null);
     setMsg(`Installed ${r.installed.length} item${r.installed.length === 1 ? "" : "s"}${r.failures.length ? `; not installed: ${r.failures.join("; ")}` : ""}.`);
     void useApp.getState().refreshZones?.();
@@ -75,7 +75,7 @@ export function PackLibrary() {
   });
   const doUpdate = () => update && run(update.preview.packId, async () => {
     const choices = Object.fromEntries(Object.entries(update.theirs).filter(([, v]) => v).map(([k]) => [k, "theirs"]));
-    setDone(await api.libraryUpdate(update.preview.packId, choices));
+    setDone(await api.libraryUpdate(update.preview.packId, choices, update.preview.hash));
     setUpdate(null);
     void useApp.getState().refreshZones?.();
     await load();

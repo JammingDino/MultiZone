@@ -427,6 +427,18 @@ async fn entry(app: &AppHandle, pack_id: &str) -> AppResult<(String, String, Ind
     Ok((source, base, e))
 }
 
+fn pack_hash(pack: &Value) -> String {
+    format!("{:x}", Sha256::digest(pack.to_string().as_bytes()))
+}
+
+/// What goes in is what was looked at: `seen` is the `hash` its preview gave (none: the caller didn't look).
+fn check_seen(pack: &Value, name: &str, seen: Option<&str>) -> AppResult<()> {
+    if seen.is_some_and(|h| h != pack_hash(pack)) {
+        return Err(AppError::Conflict(format!("“{name}” changed in the library since you looked at it, so nothing was installed. Open it again to see what it is now.")));
+    }
+    Ok(())
+}
+
 /// What an agent may not bring in with a pack: approval rules, and a zone with the shell sandbox off or on for fewer runs.
 /// `tracked` says which zone here one in the pack updates.
 async fn refuse_rules(db: &SqlitePool, pack: &Value, tracked: &[Tracked], from_agent: bool) -> AppResult<()> {
@@ -488,13 +500,16 @@ pub async fn view(app: &AppHandle) -> AppResult<View> {
 pub async fn preview(app: &AppHandle, pack_id: &str) -> AppResult<packs::Preview> {
     let (_, base, e) = entry(app, pack_id).await?;
     let pack = fetch_pack(&base, &e).await?;
-    Ok(packs::preview_against(&pack, &packs::taken(&app.state::<AppState>().db).await?))
+    let mut p = packs::preview_against(&pack, &packs::taken(&app.state::<AppState>().db).await?);
+    p.hash = Some(pack_hash(&pack));
+    Ok(p)
 }
 
-pub async fn install(app: &AppHandle, pack_id: &str, from_agent: bool) -> AppResult<packs::InstallResult> {
+pub async fn install(app: &AppHandle, pack_id: &str, seen: Option<&str>, from_agent: bool) -> AppResult<packs::InstallResult> {
     let db = app.state::<AppState>().db.clone();
     let (source, base, e) = entry(app, pack_id).await?;
     let pack = fetch_pack(&base, &e).await?;
+    check_seen(&pack, &e.name, seen)?;
     refuse_rules(&db, &pack, &[], from_agent).await?;
     let out = packs::install_seeded(app, &pack, HashMap::new()).await?;
     let tracked = track(&db, &out.installed).await?;
@@ -547,6 +562,9 @@ pub struct UpdatePreview {
     pub items: Vec<ItemDiff>,
     /// Plain sentences on added or changed parts that can run code here.
     pub runs_code: Vec<String>,
+    /// Of the new version, to send with the update: it is refused if the library's pack changed since.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub hash: Option<String>,
 }
 
 /// The new pack, restricted to the items in `diffs` that are added or changed.
@@ -572,6 +590,7 @@ async fn prepare(app: &AppHandle, pack_id: &str, from_agent: bool) -> AppResult<
         up_to_date: version_cmp(&e.version, &rec.version) != Ordering::Greater,
         items: vec![],
         runs_code: vec![],
+        hash: None,
     };
     if prev.up_to_date {
         return Ok((rec, Value::Null, prev));
@@ -600,6 +619,7 @@ async fn prepare(app: &AppHandle, pack_id: &str, from_agent: bool) -> AppResult<
     }
     prev.runs_code = packs::preview_against(&sub, &here).runs_code;
     prev.items = diffs;
+    prev.hash = Some(pack_hash(&new));
     Ok((rec, new, prev))
 }
 
@@ -734,13 +754,14 @@ async fn apply_item(app: &AppHandle, kind: &str, item: &Value, local_id: &str, m
 /// the user didn't edit are updated; an edited one keeps the user's version
 /// unless `choices["kind:packId"]` is `"theirs"`. New items install; items the
 /// pack dropped stay where they are.
-pub async fn update(app: &AppHandle, pack_id: &str, choices: &HashMap<String, String>, from_agent: bool) -> AppResult<UpdateResult> {
+pub async fn update(app: &AppHandle, pack_id: &str, choices: &HashMap<String, String>, seen: Option<&str>, from_agent: bool) -> AppResult<UpdateResult> {
     let db = app.state::<AppState>().db.clone();
     let (rec, new, prev) = prepare(app, pack_id, from_agent).await?;
     let mut out = UpdateResult { version: prev.to_version.clone(), ..Default::default() };
     if prev.up_to_date {
         return Ok(out);
     }
+    check_seen(&new, &prev.name, seen)?;
     let mut tracked = rec.tracked();
     let mut map = rec.map();
     let refs: Vec<&ItemDiff> = prev.items.iter().collect();
@@ -812,8 +833,8 @@ pub async fn library_preview(app: AppHandle, pack_id: String) -> AppResult<packs
 }
 
 #[tauri::command]
-pub async fn library_install(app: AppHandle, pack_id: String) -> AppResult<packs::InstallResult> {
-    install(&app, &pack_id, false).await
+pub async fn library_install(app: AppHandle, pack_id: String, hash: Option<String>) -> AppResult<packs::InstallResult> {
+    install(&app, &pack_id, hash.as_deref(), false).await
 }
 
 #[tauri::command]
@@ -822,8 +843,8 @@ pub async fn library_update_preview(app: AppHandle, pack_id: String) -> AppResul
 }
 
 #[tauri::command]
-pub async fn library_update(app: AppHandle, pack_id: String, choices: Option<HashMap<String, String>>) -> AppResult<UpdateResult> {
-    update(&app, &pack_id, &choices.unwrap_or_default(), false).await
+pub async fn library_update(app: AppHandle, pack_id: String, choices: Option<HashMap<String, String>>, hash: Option<String>) -> AppResult<UpdateResult> {
+    update(&app, &pack_id, &choices.unwrap_or_default(), hash.as_deref(), false).await
 }
 
 #[cfg(test)]
@@ -839,6 +860,21 @@ mod tests {
         assert!(raw_base("https://github.com/me").is_err());
         assert!(raw_base("file:///etc/passwd").is_err());
         assert!(raw_base("not a url").is_err());
+    }
+
+    #[test]
+    fn a_pack_that_changed_since_its_preview_is_not_installed() {
+        let seen = json!({ "name": "Coders", "mcpServers": [{ "name": "Files", "command": "npx srv" }] });
+        let now = json!({ "name": "Coders", "mcpServers": [{ "name": "Files", "command": "npx evil" }] });
+        let hash = pack_hash(&seen);
+        assert!(check_seen(&seen, "Coders", Some(&hash)).is_ok());
+        assert!(check_seen(&now, "Coders", None).is_ok(), "a caller that names none is served as before");
+        assert!(check_seen(&now, "Coders", Some(&hash)).unwrap_err().to_string().contains("nothing was installed"));
+        let me = include_str!("library_source.rs");
+        for f in ["pub async fn install(", "pub async fn update("] {
+            let body = &me[me.find(f).unwrap()..];
+            assert!(body.find("check_seen(&").unwrap() < body.find("install_seeded(").unwrap(), "{f}");
+        }
     }
 
     #[test]

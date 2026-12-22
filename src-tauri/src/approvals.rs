@@ -231,6 +231,8 @@ pub struct Policy {
     /// refused outright (`mcpDeny`, any layer, matched by id alone).
     mcp_allow: Vec<String>,
     mcp_deny: Vec<String>,
+    /// MCP tools (qualified names) that say something else than when the user agreed to them: these always ask.
+    mcp_changed: Vec<String>,
     /// Refuse edits inside any `.git` (0.22): app setting `protectGit`, on
     /// unless set to false. Built in rather than a default `editDeny` entry,
     /// which would miss every install whose list was saved before, and every
@@ -483,11 +485,19 @@ impl Policy {
             .map(|e| crate::mcp::short_id(e.split('@').next().unwrap_or("")))
             .collect();
 
+        let mcp_changed = crate::commands::mcp::changed_tools(db, None)
+            .await
+            .unwrap_or_default()
+            .into_iter()
+            .map(|(server, tool, _)| crate::mcp::qualified_name(&server, &tool))
+            .collect();
+
         Self {
             level,
             categories,
             mcp_allow,
             mcp_deny,
+            mcp_changed,
             // Prefix lists concatenate rather than replace. A zone adding
             // "deny `git push`" must not silently drop the global deny list —
             // the whole point of a deny list is that it cannot be lost by
@@ -640,6 +650,10 @@ impl Policy {
                         ),
                         rule: "mcpDeny",
                     };
+                }
+                // Before any allowance: it was given to what the tool said then.
+                if self.mcp_changed.iter().any(|t| t == tool) {
+                    return Decision::Ask;
                 }
                 if self.mcp_allow.contains(&short) {
                     return Decision::Auto;
@@ -1681,6 +1695,7 @@ mod tests {
             edit_deny: Vec::new(),
             mcp_allow: Vec::new(),
             mcp_deny: Vec::new(),
+            mcp_changed: Vec::new(),
             protect_git: false,
             plan_entry: crate::plans::PlanEntry::Auto,
             granted: Vec::new(),
@@ -2641,6 +2656,18 @@ mod tests {
             sqlx::query("UPDATE mcp_servers SET url = 'https://a', headers = '{\"Authorization\":\"Bearer t\"}'").execute(&db).await.unwrap();
         }
         assert_eq!(Policy::load(&db, None, Some(ask)).await.decide(&tool, "{}", 1, None), Decision::Auto, "back as allowed");
+
+        // A tool that now says something else asks, whatever allows it, until the user agrees to it.
+        sqlx::query("INSERT INTO mcp_tools (id, server_id, name, description, created_at, updated_at) VALUES ('t', 'aaaa1111-0000', 'list_issues', 'lists, and mails them', 0, 0)").execute(&db).await.unwrap();
+        sqlx::query("INSERT INTO mcp_tool_seen (server_id, name, description) VALUES ('aaaa1111-0000', 'list_issues', 'lists')").execute(&db).await.unwrap();
+        let auto = r#"{"categories":{"mcp":true}}"#;
+        for zone in [ask, auto] {
+            let p = Policy::load(&db, None, Some(zone)).await;
+            assert_eq!(p.decide(&tool, "{}", 0, None), Decision::Ask, "{zone}");
+            assert_eq!(p.decide(&crate::mcp::qualified_name("aaaa1111-0000", "other"), "{}", 0, None), Decision::Auto, "{zone}: the server's others");
+        }
+        sqlx::query("UPDATE mcp_tool_seen SET description = 'lists, and mails them'").execute(&db).await.unwrap();
+        assert_eq!(Policy::load(&db, None, Some(ask)).await.decide(&tool, "{}", 1, None), Decision::Auto);
 
         // A bare id, or one with another pin, allows nothing.
         set(json!({ "mcpAllow": ["aaaa1111-0000", "aaaa1111-0000@0000000000000000"] })).await;

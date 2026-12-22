@@ -766,6 +766,8 @@ export const upsertMcpServer = (server: {
   enabled?: boolean;
 }) => invoke<McpServer>("upsert_mcp_server", { server });
 export const deleteMcpServer = (id: string) => goneIsDone(invoke<void>("delete_mcp_server", { id }));
+/** Agree to what a server's tools say now; `fingerprint` pins it to what was on screen. */
+export const keepMcpTools = (id: string, fingerprint?: string) => invoke<McpServerView>("keep_mcp_tools", { id, fingerprint });
 export const connectMcpServer = (id: string) =>
   invoke<McpServerView>("connect_mcp_server", { id });
 export const approveMcpServer = (id: string, fingerprint?: string | null) =>
@@ -1258,9 +1260,10 @@ export const getLibrarySource = () => invoke<string>("get_library_source");
 export const setLibrarySource = (url: string) => invoke<string>("set_library_source", { url });
 export const libraryPacks = () => invoke<import("./packs").LibraryView>("library_packs");
 export const libraryPreview = (packId: string) => invoke<import("./packs").PackPreview>("library_preview", { packId });
-export const libraryInstall = (packId: string) => invoke<import("./packs").PackInstallResult>("library_install", { packId });
+/** `hash`: the preview's, so what goes in is what was shown. */
+export const libraryInstall = (packId: string, hash?: string) => invoke<import("./packs").PackInstallResult>("library_install", { packId, hash });
 export const libraryUpdatePreview = (packId: string) => invoke<import("./packs").UpdatePreview>("library_update_preview", { packId });
-export const libraryUpdate = (packId: string, choices: Record<string, string>) => invoke<import("./packs").UpdateResult>("library_update", { packId, choices });
+export const libraryUpdate = (packId: string, choices: Record<string, string>, hash?: string) => invoke<import("./packs").UpdateResult>("library_update", { packId, choices, hash });
 export const exportPack = (selection: import("./packs").PackSelection) => invoke<import("./packs").Pack>("export_pack", { selection });
 export const previewPack = (pack: import("./packs").Pack) => invoke<import("./packs").PackPreview>("preview_pack", { pack });
 export const openInstallLink = (link: string) => invoke<{ url: string; preview: import("./packs").PackPreview; pack: import("./packs").Pack }>("open_install_link", { link });

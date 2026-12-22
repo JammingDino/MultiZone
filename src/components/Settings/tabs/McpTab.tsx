@@ -90,6 +90,12 @@ export function McpTab() {
     await refreshMcpServers();
   }
 
+  async function keepTools(s: McpServerView) {
+    setErrorById((e) => ({ ...e, [s.id]: "" }));
+    await api.keepMcpTools(s.id, s.toolsFingerprint).catch((e) => setErrorById((prev) => ({ ...prev, [s.id]: String(e) })));
+    await refreshMcpServers();
+  }
+
   async function revoke(s: McpServerView) {
     setErrorById((e) => ({ ...e, [s.id]: "" }));
     await api.revokeMcpServer(s.id).catch((e) => setErrorById((prev) => ({ ...prev, [s.id]: String(e) })));
@@ -263,6 +269,7 @@ export function McpTab() {
               {s.trust.state === "pending" && <ApproveCommand server={s} onApprove={() => void approve(s)} />}
               {s.trust.state === "trusted" && <ApprovedBy server={s} onRevoke={() => void revoke(s)} />}
               {s.trust.state !== "needsComputer" && <ToolsRule server={s} />}
+              <ChangedTools server={s} onKeep={() => void keepTools(s)} />
 
               {errorById[s.id] && (
                 <ErrorNote error={errorById[s.id]} className="mt-2 rounded border border-red-600/40 bg-red-600/10 p-2 text-2xs text-red-500" />
@@ -397,6 +404,32 @@ function ToolsRule({ server: s }: { server: McpServerView }) {
       />
       </span>
       {changed && <span className="text-amber-500">Changed since you allowed its tools, so they ask again.</span>}
+    </div>
+  );
+}
+
+/** Tools whose description or input the server changed since you agreed to them: what each said and says, and the button that agrees. */
+function ChangedTools({ server: s, onKeep }: { server: McpServerView; onKeep: () => void }) {
+  const names = Object.keys(s.changedTools ?? {});
+  if (!names.length) return null;
+  return (
+    <div data-testid="mcp-changed-tools" className="mt-3 rounded-lg border border-amber-500/40 bg-amber-500/10 p-3 text-xs">
+      <div className="font-semibold">{names.length === 1 ? "A tool now says" : `${names.length} tools now say`} something different, so {names.length === 1 ? "it asks" : "they ask"} before running.</div>
+      <div className="mt-2 flex max-h-60 flex-col gap-2 overflow-y-auto">
+        {names.map((n) => {
+          const was = s.changedTools?.[n] ?? "";
+          const now = s.tools.find((t) => t.name === n)?.description ?? "";
+          return (
+            <div key={n} className="break-words">
+              <span className="font-mono text-2xs">{n}</span>
+              {was === now
+                ? <div className="text-[var(--color-text-muted)]">What you can send it changed. See its input under Tools.</div>
+                : <><div className="text-[var(--color-text-muted)]">Said: {was || "nothing"}</div><div>Says: {now || "nothing"}</div></>}
+            </div>
+          );
+        })}
+      </div>
+      <button onClick={onKeep} className="mt-2.5 rounded-lg border border-[var(--color-border)] px-3 py-1.5 coarse:min-h-11 hover:border-[var(--color-accent)] hover:text-[var(--color-accent)]">That's fine, stop asking for this</button>
     </div>
   );
 }
@@ -585,7 +618,7 @@ export function ConnectorCatalogPanel({ onDone, onCancel, start, embedded }: {
     }
   }
 
-  async function removeEntry(entry: ConnectorEntry) {
+  async function removeEntry(entry: { id: string; name: string }) {
     if (!(await ask({ name: entry.name, action: "Remove", detail: "Servers already installed from it stay." }))) return;
     try {
       await api.deleteConnector(entry.id);
@@ -686,6 +719,17 @@ export function ConnectorCatalogPanel({ onDone, onCancel, start, embedded }: {
         </div>
       </section>
 
+      {catalog?.leftOut?.map((e) => (
+        <div key={e.id} className="flex items-start gap-2 rounded border border-amber-500/40 bg-amber-500/10 p-2 text-2xs">
+          <span className="min-w-0 flex-1 break-words">
+            {/* Its card is gone from the list above; the servers installed from it are not. */}
+            “{e.name}”, which you imported, isn't listed: it has the name or id of {e.shipped}, which comes with MultiZone. Servers you installed from it still work. To list it, import it under another name and id.
+          </span>
+          <button onClick={() => void removeEntry(e)} className="shrink-0 rounded p-1 coarse:min-h-11 coarse:min-w-11 text-[var(--color-text-muted)] hover:text-[var(--color-danger-ink)]" title="Remove this import" aria-label={`Remove the import ${e.name}`}>
+            <Trash2 size={12} />
+          </button>
+        </div>
+      ))}
       {note && <div className="rounded border border-green-600/40 bg-green-600/10 p-2 text-2xs text-green-500">{note}</div>}
       {error && <ErrorNote error={error} className="rounded border border-red-600/40 bg-red-600/10 p-2 text-2xs text-red-500" />}
     </div>

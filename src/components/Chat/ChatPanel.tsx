@@ -14,6 +14,7 @@ import type { PendingApproval } from "@/store/app";
 import { useShallow } from "zustand/react/shallow";
 import { forgetUnsaved } from "@/lib/boardUnsaved";
 import * as api from "@/lib/tauri";
+import { reportError } from "@/lib/reportError";
 import { notifyWaiting } from "@/lib/notify";
 import { MessageThread } from "./MessageThread";
 import { LockGate, refreshLockStatus, watchIdle } from "./LockGate";
@@ -988,9 +989,16 @@ function ToolApprovalBanner({
   // An MCP tool is answered for its whole server (R24), pinned to the server as it is now.
   const mcpServers = useApp((s) => s.mcpServers);
   const mcpServer = !chosenPrefix ? serverOfTool(toolName, mcpServers) : undefined;
+  const refreshMcpServers = useApp((s) => s.refreshMcpServers);
+  // The server may have changed its tools since this window last read them.
+  useEffect(() => { if (toolName.startsWith("mcp__")) refreshMcpServers().catch(() => {}); }, [toolName, refreshMcpServers]);
+  const mcpToolName = toolName.replace(/^mcp__[0-9a-f]{8}__/i, "");
+  const toolChanged = mcpServer?.changedTools && mcpToolName in mcpServer.changedTools;
   function addServerRule(rule: "allow" | "deny") {
     if (!mcpServer) return;
     setAppSettings({ approvals: withMcpToolRule(appSettings.approvals, mcpServer, rule) });
+    // Allowing them all is agreeing to what they say now, as shown here.
+    if (rule === "allow" && toolChanged) void api.keepMcpTools(mcpServer.id, mcpServer.toolsFingerprint).then(refreshMcpServers).catch(reportError("Couldn't save that; the tool will ask again"));
     if (rule === "allow") onApprove();
     else onDeny();
   }
@@ -1147,6 +1155,11 @@ function ToolApprovalBanner({
           {setVars.length > 0 && (
             <p data-testid="asks-anyway" className="mt-2 text-xs text-[var(--color-text-muted)] [overflow-wrap:anywhere]">
               A command that sets <code>{setVars.join(", ")}</code> asks every time, whatever you allow: {setVars.length > 1 ? "they" : "it"} can change what the command runs.
+            </p>
+          )}
+          {mcpServer && toolChanged && (
+            <p data-testid="mcp-tool-changed" className="mt-3 max-h-40 overflow-y-auto rounded-lg border border-amber-500/40 bg-amber-500/10 px-3 py-2 text-xs [overflow-wrap:anywhere]">
+              {mcpServer.name} changed what this tool says it does, so it asks again. It now says: {mcpServer.tools.find((t) => t.name === mcpToolName)?.description || "nothing"}
             </p>
           )}
           {mcpServer && (
