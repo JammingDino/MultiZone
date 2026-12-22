@@ -100,7 +100,7 @@ export function blocksOf(text: string, you = false): Block[] {
     if (code) { code.push(line); continue; }
     const t = line.trim();
     if (!t) { flush(); continue; }
-    const h = /^#{1,6}\s+(.*)$/.exec(t), li = /^([-*+]|\d+[.)])\s+(.*)$/.exec(t);
+    const h = /^#{1,6}\s+(.*)$/.exec(t), li = /^([-*+]|\d+[.)])\s+(?:\[[ xX]\]\s+)?(.*)$/.exec(t);
     if (h) { flush(); out.push({ k: "h", s: plain(h[1]!) }); }
     else if (li) { flush(); out.push({ k: "li", s: plain(li[2]!) }); }
     else if (/^\|.*\|$/.test(t)) { flush(); if (!/^\|[\s:|-]+\|$/.test(t)) out.push({ k: "code", s: t }); } // a table row, as it is
@@ -122,10 +122,14 @@ export function tailOf(msgs: { role: string; text: string }[], chars: number): B
   const out: Block[] = [];
   let left = chars;
   for (let i = msgs.length - 1; i >= 0 && left > 0; i--) {
-    const m = msgs[i]!, bs = blocksOf(m.role === "user" ? m.text : m.text.slice(-Math.max(chars * 2, 400)), m.role === "user");
+    const m = msgs[i]!, from = m.text.length - Math.max(chars * 2, 400); // from the start of a line, or its list or checkbox mark would be cut in two
+    const bs = blocksOf(m.role === "user" || from <= 0 ? m.text : m.text.slice(m.text.lastIndexOf("\n", from) + 1), m.role === "user");
     for (let k = bs.length - 1; k >= 0 && left > 0; k--) {
       const b = bs[k]!;
-      if (b.s.length > left) { out.push({ ...b, s: "… " + b.s.slice(b.s.length - left).replace(/^\S*\s+/, "") }); left = 0; }
+      if (b.s.length > left) { // cut: on from a word, with no list mark
+        const end = b.s.slice(b.s.length - left).replace(/^\S*\s+/, "");
+        out.push({ k: b.k === "li" ? "p" : b.k, s: "… " + (b.k === "code" ? end : end.replace(/^[^\p{L}\p{N}]+(?=[\p{L}\p{N}])/u, "")) }); left = 0;
+      }
       else { out.push(b); left -= b.s.length + 20; } // a block's own line costs room too
     }
   }

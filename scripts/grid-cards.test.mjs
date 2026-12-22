@@ -61,6 +61,16 @@ test("a card keeps only the end of its chat that fits, laid out as blocks", () =
   assert.deepEqual(blocksOf("```\nstill writing").map((b) => b.k), ["code"], "code still being written shows");
 });
 
+test("a preview starts at a word, never inside a list or checkbox mark", () => {
+  assert.deepEqual(blocksOf("- [ ] Book it\n* [x] Pay").map((b) => b.k + ":" + b.s), ["li:Book it", "li:Pay"]);
+  const list = Array.from({ length: 60 }, (_, i) => `- [ ] Right when the clocks go forward ${i}`).join("\n");
+  for (let chars = 80; chars < 400; chars++) {
+    const [first] = tailOf([{ role: "assistant", text: list }], chars);
+    assert.match(first.s, /^(… )?[A-Za-z0-9]/, `${chars}: ${first.s}`);
+    assert.ok(!first.s.startsWith("…") || first.k === "p", "what is cut is not a list line any more");
+  }
+});
+
 test("a chat card is a board item the canvas keeps, and the eraser skips", () => {
   assert.equal(cleanItems([card, { t: "chat", x: 0, y: 0, w: 0, h: 5, chat: "c" }, { t: "chat", x: 0, y: 0, w: 5, h: 5 }]).length, 1, "a card needs a size and a chat (\"\" for a private box)");
   assert.equal(cleanItems([{ ...card, chat: "" }]).length, 1);
