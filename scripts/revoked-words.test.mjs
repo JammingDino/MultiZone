@@ -109,3 +109,14 @@ test("a chat's draft and its held message are owned apart", async () => {
     keepDraft("c", "");
   }
 });
+
+test("once a chat's held messages are gone, the next one is the computer's it is for", async () => {
+  disk.clear();
+  computer = "a";
+  keepUnsent("c", [held_("1")], [], true);
+  keepUnsent("c", [], ["1"], true);
+  computer = "b";
+  keepUnsent("c", [held_("2")], [], true);
+  await revoke("a");
+  assert.deepEqual(Object.keys(readUnsent()), ["c"]);
+});

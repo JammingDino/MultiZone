@@ -49,7 +49,7 @@ export function keepUnsent<T extends Kept>(chatId: string, mine: T[], gone: stri
   const put = (k: string, all: Kept[]) => { const v = JSON.stringify(all); try { if (localStorage.getItem(k) !== v) localStorage.setItem(k, v); return true; } catch { return false; } };
   try {
     const had = parse<Kept>(localStorage.getItem(key));
-    if (mine.some((m) => !had.some((x) => heldId(x) === heldId(m)))) claimWords(`held:${chatId}`, undefined, true);
+    if (mine.some((m) => !had.some((x) => heldId(x) === heldId(m)))) claimWords(`held:${chatId}`, undefined, had.length > 0);
     const others = had.filter((m) => !gone.includes(heldId(m)) && !mine.some((x) => heldId(x) === heldId(m)));
     let all = [...others, ...(mine as Kept[])].sort((a, b) => a.at - b.at);
     if (!all.length) return localStorage.removeItem(key);
