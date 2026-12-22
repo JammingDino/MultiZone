@@ -6,6 +6,7 @@ import { CHROME_ACTIVE, CHROME_QUIET, HEADER_CHEVRON, HEADER_ICON } from "@/lib/
 import { Popover } from "@/components/common/Popover";
 import { useZoneModel } from "@/lib/useZoneModel";
 import { agentsChipLabel, zoneAgentsMode } from "@/lib/agentsMode";
+import { useZoneById } from "@/lib/zoneById";
 
 type RoutingState =
   | { status: "routing" }
@@ -21,21 +22,21 @@ interface Props {
 
 export function ZonePicker({ chatId, currentZoneId, smartRouting, routingState }: Props) {
   const zoneModel = useZoneModel();
-  const zones = useApp((s) => s.zones);
+  const zones = useApp((s) => s.zones), zoneOf = useZoneById();
   const setChatZone = useApp((s) => s.setChatZone);
   const setChatSmart = useApp((s) => s.setChatSmart);
   const openZoneEditor = useApp((s) => s.openZoneEditor);
   const [open, setOpen] = useState(false);
   const buttonRef = useRef<HTMLButtonElement>(null);
 
-  const current = zones.find((z) => z.id === currentZoneId) ?? null;
+  const current = zoneOf(currentZoneId) ?? null;
   const CurrentIcon = getZoneIcon(current?.icon);
   const currentColor = current?.accentColor ?? null;
 
   // The zone the router picked last turn (null while idle or routing).
   const routedZone =
     smartRouting && routingState?.status === "done"
-      ? (zones.find((z) => z.id === routingState.zoneId) ?? null)
+      ? (zoneOf(routingState.zoneId) ?? null)
       : null;
   const RoutedIcon = getZoneIcon(routedZone?.icon);
 
@@ -95,7 +96,7 @@ export function ZonePicker({ chatId, currentZoneId, smartRouting, routingState }
         ) : routedZone ? (
           // Show the routed zone's own icon + color so it's visually distinct
           <span
-            className="flex h-[18px] w-[18px] items-center justify-center rounded"
+            className="flex h-[1.125rem] w-[1.125rem] items-center justify-center rounded"
             style={{ background: routedZone.accentColor ?? "var(--color-accent)" }}
           >
             <RoutedIcon size={11} color="white" />
@@ -104,7 +105,7 @@ export function ZonePicker({ chatId, currentZoneId, smartRouting, routingState }
           <Brain size={HEADER_ICON} className="text-[var(--color-accent)]" />
         ) : current ? (
           <span
-            className="flex h-[18px] w-[18px] items-center justify-center rounded"
+            className="flex h-[1.125rem] w-[1.125rem] items-center justify-center rounded"
             style={{ background: currentColor ?? "var(--color-accent)" }}
           >
             <CurrentIcon size={11} color="white" />
@@ -118,7 +119,7 @@ export function ZonePicker({ chatId, currentZoneId, smartRouting, routingState }
             here. It is still on the name's tooltip, on every row of the menu
             below, and in the zone editor. */}
         <span
-          className="mz-zone-label max-w-[160px] truncate"
+          className="mz-zone-label max-w-[10rem] truncate"
           title={current && !smartRouting ? `${current.name} · ${current.model}` : label}
         >
           {label}
@@ -139,7 +140,7 @@ export function ZonePicker({ chatId, currentZoneId, smartRouting, routingState }
         onClose={() => setOpen(false)}
         anchorRef={buttonRef}
         align="end"
-        className="min-w-[260px] rounded-md border border-[var(--color-border)] bg-[var(--color-panel)] py-1 shadow-lg"
+        className="min-w-[16.25rem] rounded-md border border-[var(--color-border)] bg-[var(--color-panel)] py-1 shadow-lg"
       >
         <div role="menu" aria-label="Zone">
           <button

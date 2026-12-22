@@ -51,20 +51,55 @@ pub fn init(app: &tauri::AppHandle) {
 
 /// What a path is, whatever it is spelled as: a link, a `..`, another letter case or `/.vol/…` end at the same inode.
 #[cfg(unix)]
-fn id(p: &Path) -> Option<(u64, u64)> {
+pub(crate) fn id(p: &Path) -> Option<(u64, u64)> {
     use std::os::unix::fs::MetadataExt;
     std::fs::metadata(p).ok().map(|m| (m.dev(), m.ino()))
 }
-// shortcut: a hard link made beforehand is missed here; compare file indexes if std gains them.
-#[cfg(not(unix))]
-fn id(p: &Path) -> Option<PathBuf> {
-    p.canonicalize().ok()
+/// Its volume and file index, the same by every name: another drive letter, a share of this computer, a hard link.
+#[cfg(windows)]
+pub(crate) fn id(p: &Path) -> Option<(u64, u64)> {
+    let i = on_windows(p)?;
+    // Some network and virtual drives say 0 for every file.
+    (i.file_index() != 0).then(|| (i.volume_serial_number(), i.file_index()))
 }
 
-#[cfg(unix)]
-type Id = (u64, u64);
-#[cfg(not(unix))]
-type Id = PathBuf;
+/// Asked for no access at all, so a file another program holds open (a browser its cookies) answers too.
+#[cfg(windows)]
+pub(crate) fn on_windows(p: &Path) -> Option<winapi_util::file::Information> {
+    use std::os::windows::fs::OpenOptionsExt;
+    const FILE_FLAG_BACKUP_SEMANTICS: u32 = 0x0200_0000; // folders too
+    let f = std::fs::OpenOptions::new().access_mode(0).custom_flags(FILE_FLAG_BACKUP_SEMANTICS).open(p).ok()?;
+    winapi_util::file::information(&f).ok()
+}
+
+pub(crate) type Id = (u64, u64);
+
+/// A Windows path by its plain name: a drive reached as a share of this same computer (`\\localhost\C$\…`, `\\?\UNC\127.0.0.1\C$\…`)
+/// by its letter, and a file without the name of a stream (`key::$DATA` opens `key`).
+#[cfg(any(windows, test))]
+fn plain_windows(path: &str, computer: &str) -> String {
+    let p = path.replace('/', r"\");
+    let cut = |start: &str| p.get(..start.len()).filter(|h| h.eq_ignore_ascii_case(start)).map(|_| &p[start.len()..]);
+    let p = match cut(r"\\?\UNC\").or_else(|| cut(r"\\.\UNC\")) {
+        Some(share) => format!(r"\\{share}"),
+        // Not a volume's or a pipe's name, which means nothing without its start.
+        None => cut(r"\\?\").or_else(|| cut(r"\\.\")).filter(|r| r.get(1..2) == Some(":")).map(String::from).unwrap_or_else(|| p.clone()),
+    };
+    let here = |host: &str| {
+        let host = host.trim_end_matches('.').to_lowercase();
+        let v4 = host.parse::<std::net::Ipv4Addr>().is_ok_and(|a| a.is_loopback());
+        v4 || ["localhost", "::1", "[::1]", "0--1.ipv6-literal.net"].contains(&host.as_str()) || !computer.is_empty() && host == computer.to_lowercase()
+    };
+    let local = p.strip_prefix(r"\\").and_then(|r| {
+        let (host, rest) = r.split_once('\\')?;
+        let (share, rest) = rest.split_once('\\').unwrap_or((rest, ""));
+        let drive = share.strip_suffix('$').filter(|d| d.len() == 1 && d.starts_with(|c: char| c.is_ascii_alphabetic()))?;
+        here(host).then(|| format!(r"{drive}:\{rest}"))
+    });
+    let p = local.unwrap_or(p);
+    let (drive, rest) = if p.get(1..2) == Some(":") { p.split_at(2) } else { ("", p.as_str()) };
+    drive.to_string() + &rest.split('\\').map(|c| c.split(':').next().unwrap_or(c)).collect::<Vec<_>>().join(r"\")
+}
 
 /// The files as they are on disk now. Take one for a whole walk.
 #[derive(Default)]
@@ -130,6 +165,7 @@ impl Held {
         let real = real(path);
         // The app's own open files, the database among them.
         real.starts_with("/dev/fd")
+            || nameless(path)
             || real.ancestors().any(|a| id(a).is_some_and(|i| self.whole.contains(&i)))
             || named(&real) && real.parent().and_then(id).is_some_and(|i| self.dirs.contains(&i))
     }
@@ -154,11 +190,41 @@ impl Held {
     }
 }
 
+/// Is this in the app's data folder (attachments, plans, worktrees)?
+pub fn in_folder(path: &Path) -> bool {
+    PLACES.get().is_some_and(|p| real(path).starts_with(real(&p.base)))
+}
+
+/// Where a path that exists really is. macOS opens `/.vol/<device>/<inode>` though `realpath` says nothing is there: the open file knows its path.
+fn real_now(path: &Path) -> Option<PathBuf> {
+    let to = path.canonicalize().ok();
+    #[cfg(target_os = "macos")]
+    let to = to.or_else(|| {
+        use std::os::{fd::AsRawFd, unix::ffi::OsStringExt, unix::fs::OpenOptionsExt};
+        let f = std::fs::OpenOptions::new().read(true).custom_flags(libc::O_NONBLOCK).open(path).ok()?;
+        let mut name = vec![0u8; libc::PATH_MAX as usize];
+        // SAFETY: F_GETPATH writes at most PATH_MAX bytes, a NUL among them, and `name` has that many.
+        if unsafe { libc::fcntl(f.as_raw_fd(), libc::F_GETPATH, name.as_mut_ptr()) } == -1 {
+            return None;
+        }
+        name.truncate(name.iter().position(|b| *b == 0)?);
+        Some(std::ffi::OsString::from_vec(name).into())
+    });
+    to
+}
+
+/// Something is there, and nothing says what it really is: kept shut. (Windows can't name what is on some virtual drives, so not there.)
+pub(crate) fn nameless(path: &Path) -> bool {
+    cfg!(unix) && path.canonicalize().is_err() && path.exists() && real_now(path).is_none()
+}
+
 /// The path with its links and `..` resolved, whether or not it exists yet.
 pub fn real(path: &Path) -> PathBuf {
     let path = std::path::absolute(path).unwrap_or_else(|_| path.to_path_buf());
+    #[cfg(windows)]
+    let path = path.to_str().map(|p| plain_windows(p, &std::env::var("COMPUTERNAME").unwrap_or_default()).into()).unwrap_or(path);
     path.ancestors()
-        .find_map(|a| Some((a.canonicalize().ok()?, path.strip_prefix(a).ok()?)))
+        .find_map(|a| Some((real_now(a)?, path.strip_prefix(a).ok()?)))
         .map_or_else(|| path.clone(), |(mut a, rest)| {
             // Nothing below `a` exists yet, so a `..` there is taken back by name: `new/../x` is `x` once `new` is made.
             for c in rest.components() {
@@ -209,7 +275,8 @@ fn linked_why(p: &Path) -> String {
 
 /// `std::fs::read` for something read on an agent's behalf.
 pub fn read(path: &Path) -> io::Result<Vec<u8>> {
-    match refuse(path) {
+    let kept = || crate::key_guard::shut(path).then(|| format!("{} is in a place where keys or passwords are saved, so the app doesn't read it for agents or keep a copy", path.display()));
+    match refuse(path).or_else(kept) {
         Some(w) => Err(io::Error::new(io::ErrorKind::PermissionDenied, w)),
         None => std::fs::read(path),
     }
@@ -234,9 +301,16 @@ pub fn named_in(v: &Value) -> Option<String> {
 
 /// The file a `file:` address opens, `view-source:` or not.
 pub fn file_url(url: &str) -> Option<PathBuf> {
-    let url = url.trim();
-    let url = url.get(..12).filter(|p| p.eq_ignore_ascii_case("view-source:")).map_or(url, |_| &url[12..]);
-    reqwest::Url::parse(url).ok().filter(|u| u.scheme() == "file")?.to_file_path().ok()
+    let mut url = url.trim();
+    while let Some(rest) = url.get(..12).filter(|p| p.eq_ignore_ascii_case("view-source:")).map(|_| &url[12..]) {
+        url = rest;
+    }
+    let mut u = reqwest::Url::parse(url).ok().filter(|u| u.scheme() == "file")?;
+    // A host names a share on Windows. Elsewhere a browser refuses the address or drops the host, so it is read as dropped.
+    if !cfg!(windows) {
+        let _ = u.set_host(Some("localhost"));
+    }
+    u.to_file_path().ok()
 }
 
 /// Seatbelt rules denying the same files, to go after every `allow` in a profile (the last rule that matches wins).
@@ -244,11 +318,51 @@ pub fn seatbelt() -> String {
     PLACES.get().map(seatbelt_for).unwrap_or_default()
 }
 
+/// Text as it stands inside a Seatbelt regular expression.
+pub(crate) fn escape(s: &str) -> String {
+    s.chars().flat_map(|c| (!c.is_alphanumeric() && !"/ -_".contains(c)).then_some('\\').into_iter().chain([c])).collect()
+}
+
+/// Does this system's sandbox know the word? An unknown one makes it turn down the whole profile, and no command runs.
+#[cfg(target_os = "macos")]
+fn knows(word: &str) -> bool {
+    let rule = format!("(version 1)(allow default)(deny {word} (literal \"/nowhere\"))");
+    let quiet = std::process::Stdio::null;
+    std::process::Command::new("/usr/bin/sandbox-exec").args(["-p", &rule, "/usr/bin/true"]).stdout(quiet()).stderr(quiet()).status().map_or(true, |s| s.success())
+}
+
+/// What a folder kept in place may not have done to it. Older macOS may not know `file-clone`, so it is tried once per start and left out if refused.
+fn stay_put() -> &'static str {
+    #[cfg(target_os = "macos")]
+    {
+        static CLONE: OnceLock<bool> = OnceLock::new();
+        if !*CLONE.get_or_init(|| knows("file-clone")) {
+            return "file-write-unlink";
+        }
+    }
+    "file-write-unlink file-clone"
+}
+
+/// Seatbelt rules that keep the folders above (and at) these paths in place: moving one would take what is in it out from
+/// under a rule that goes by name, and `clonefile` copies a whole folder without asking about the files in it.
+pub(crate) fn pin<'a>(paths: impl IntoIterator<Item = &'a Path>) -> String {
+    let mut out = format!("(deny {}\n", stay_put());
+    let mut seen = HashSet::new();
+    for p in paths {
+        for a in p.ancestors().filter(|a| a.parent().is_some()) {
+            if seen.insert(a) {
+                out.push_str(&format!("  (literal {})\n", crate::sandbox::quote(&a.to_string_lossy())));
+            }
+        }
+    }
+    out.push_str(")\n");
+    out
+}
+
 fn seatbelt_for(p: &Places) -> String {
     // Seatbelt sees real paths, in the letter case they have on disk.
-    let esc = |s: &str| s.chars().flat_map(|c| (!c.is_alphanumeric() && !"/ -_".contains(c)).then_some('\\').into_iter().chain([c])).collect::<String>();
-    let re = |d: &Path| esc(&real(d).to_string_lossy());
-    let names = NAMES.map(esc).join("|");
+    let re = |d: &Path| escape(&real(d).to_string_lossy());
+    let names = NAMES.map(escape).join("|");
     let (base, backup) = (re(&p.base), re(&p.backup_dir));
     let mut rules = vec![
         format!("^{base}/(profiles/[^/]+/)?({names})"),
@@ -262,17 +376,9 @@ fn seatbelt_for(p: &Places) -> String {
         out.push_str(&format!("  (regex #\"{r}\")\n"));
     }
     out.push_str(")\n");
-    // Moving a folder above them would take them out from under those names.
-    out.push_str(&format!("(deny file-write-unlink\n  (regex #\"^{base}/profiles(/[^/]+)?$\")\n"));
-    let mut seen = HashSet::new();
-    for d in [&p.base, &p.backup_dir].map(|d| real(d)) {
-        for a in d.ancestors().filter(|a| a.parent().is_some()) {
-            if seen.insert(a.to_path_buf()) {
-                out.push_str(&format!("  (literal {})\n", crate::sandbox::quote(&a.to_string_lossy())));
-            }
-        }
-    }
-    out.push_str(")\n");
+    out.push_str(&format!("(deny {} (regex #\"^{base}/profiles(/[^/]+)?$\"))\n", stay_put()));
+    let above: Vec<PathBuf> = [&p.base, &p.backup_dir].into_iter().chain(&p.whole).chain(&p.files).map(|d| real(d)).collect();
+    out.push_str(&pin(above.iter().map(PathBuf::as_path)));
     out
 }
 
@@ -314,6 +420,16 @@ mod tests {
     ];
     const OPEN: [&str; 8] = ["attachments/c1/notes.txt", "attachments/c1/settings-backup.json", "plans/p.md", "skills/s/SKILL.md", "compete/r/a/main.rs", "goals/g/README.md", "zone_library/z.json", "models-dev.json"];
 
+    #[cfg(target_os = "macos")]
+    #[test]
+    fn a_word_this_macos_does_not_know_is_found_out_before_a_profile_uses_it() {
+        if crate::sandbox::nested() {
+            return;
+        }
+        assert!(knows("file-write-unlink") && !knows("file-from-the-future"));
+        assert_eq!(stay_put().contains("file-clone"), knows("file-clone"));
+    }
+
     #[test]
     fn the_files_with_keys_are_held_however_they_are_spelled_and_the_rest_is_open() {
         let d = test_folder();
@@ -341,22 +457,44 @@ mod tests {
             symlink(d.join("multizone.db"), e("notes.md")).unwrap();
             symlink(e("notes.md"), e("again.md")).unwrap();
             symlink(&d, e("docs")).unwrap();
-            std::fs::hard_link(d.join("profiles/w1/settings-backup.json"), e("hard.json")).unwrap();
-            for f in ["notes.md", "again.md", "docs/multizone.db", "docs/multizone.db-shm", "docs/browser-profiles/run-1/Cookies", "hard.json"] {
+            // Not a hard link here: it would stop the sandbox for every test running at the same moment (see the test on second names).
+            for f in ["notes.md", "again.md", "docs/multizone.db", "docs/multizone.db-shm", "docs/browser-profiles/run-1/Cookies"] {
                 assert!(refuse(&e(f)).is_some(), "{f}");
             }
             assert!(refuse(&e("docs/plans/p.md")).is_none());
             let h = held();
-            assert!(h.has_file(&e("again.md")) && h.has_file(&e("hard.json")) && !h.has_file(&d.join("plans/p.md")));
+            assert!(h.has_file(&e("again.md")) && !h.has_file(&d.join("plans/p.md")));
             if d.join("MULTIZONE.DB").exists() {
                 assert!(refuse(&d.join("MULTIZONE.DB")).is_some() && refuse(&d.join("Profiles/W1/MultiZone.db-SHM")).is_some(), "a volume that ignores case");
             }
             if cfg!(target_os = "macos") {
                 let m = std::fs::metadata(d.join("multizone.db")).unwrap();
                 assert!(refuse(Path::new(&format!("/.vol/{}/{}", m.dev(), m.ino()))).is_some(), "by inode");
+                let by_inode = |f: &str, rest: &str| { let m = std::fs::metadata(d.join(f)).unwrap(); PathBuf::from(format!("/.vol/{}/{}{rest}", m.dev(), m.ino())) };
+                for p in [by_inode("browser-profiles/run-1/Cookies", ""), by_inode("browser-profiles", "/run-1/Cookies"), by_inode("profiles/w1", "/multizone.db-shm")] {
+                    assert!(refuse(&p).is_some(), "{} in a held folder, by inode", p.display());
+                }
+                assert!(refuse(&by_inode("plans/p.md", "")).is_none());
                 assert!(refuse(&Path::new("/System/Volumes/Data").join(d.strip_prefix("/").unwrap()).join("multizone.db-shm")).is_some(), "by its volume");
             }
             assert!(refuse(Path::new("/dev/fd/3")).is_some(), "the app's own open files");
+        }
+    }
+
+    /// Windows spellings, tried as text: the rest of the check needs Windows itself.
+    #[test]
+    fn a_windows_path_goes_by_its_plain_name() {
+        let key = r"C:\Users\me\.ssh\id_ed25519";
+        for p in [
+            key, r"\\?\C:\Users\me\.ssh\id_ed25519", r"\\.\C:\Users\me\.ssh\id_ed25519", r"\\127.0.0.1\C$\Users\me\.ssh\id_ed25519", r"\\localhost\C$\Users\me\.ssh\id_ed25519",
+            r"\\LOCALHOST\C$\Users\me\.ssh\id_ed25519", r"\\?\UNC\localhost\C$\Users\me\.ssh\id_ed25519", r"\\?\unc\127.0.0.1\C$\Users\me\.ssh\id_ed25519", r"\\desk\C$\Users\me\.ssh\id_ed25519",
+            "//localhost/C$/Users/me/.ssh/id_ed25519", r"C:\Users\me\.ssh\id_ed25519::$DATA", r"C:\Users\me\.ssh::$INDEX_ALLOCATION\id_ed25519:x", r"\\localhost\C$\Users\me\.ssh\id_ed25519::$DATA",
+        ] {
+            assert_eq!(plain_windows(p, "DESK"), key, "{p}");
+        }
+        assert_eq!(plain_windows(r"\\localhost\C$", ""), "C:\\");
+        for p in [r"\\server\C$\x", r"\\server\share\x", r"\\localhost\Users\me", r"D:\x y\ü.txt", r"\\127.0.0.1.example\share\x", r"\\?\Volume{1a}\x", r"\\.\pipe\x"] {
+            assert_eq!(plain_windows(p, ""), p);
         }
     }
 
@@ -376,12 +514,16 @@ mod tests {
     #[cfg(target_os = "macos")]
     #[test]
     fn a_sandboxed_shell_cannot_read_copy_link_or_move_them() {
+        if crate::sandbox::nested() {
+            return;
+        }
         let d = test_folder();
         let out = tempfile::tempdir().unwrap();
         // Everything round it writable, as if the user had allowed the folder above.
-        let profile = crate::sandbox::profile(&[d.parent().unwrap().to_path_buf(), out.path().canonicalize().unwrap()]);
+        let profile = crate::sandbox::profile(&[d.parent().unwrap().to_path_buf(), out.path().canonicalize().unwrap()], &Default::default());
         let sh = |script: &str| {
-            let o = std::process::Command::new("/usr/bin/sandbox-exec").args(["-p", &profile, "/bin/sh", "-c", script]).current_dir(&d).env("OUT", out.path()).output().unwrap();
+            let o = std::process::Command::new("/usr/bin/sandbox-exec").args(["-p", &profile, "/bin/sh", "-c", script]).current_dir(&d).env("OUT", out.path())
+                .env("CLONE", "import ctypes,sys,os; sys.exit(ctypes.CDLL(None).clonefile(os.path.realpath(sys.argv[1]).encode(),sys.argv[2].encode(),0) != 0)").output().unwrap();
             (o.status.success(), format!("{}{}", String::from_utf8_lossy(&o.stdout), String::from_utf8_lossy(&o.stderr)))
         };
         let (ok, text) = sh("cat plans/p.md && echo x > plans/new.md && ls -l multizone.db");
@@ -395,6 +537,9 @@ mod tests {
             "ln -s \"$PWD/multizone.db\" \"$OUT/c\"; cat \"$OUT/c\"", "mv multizone.db \"$OUT/d\" && cat \"$OUT/d\"", "echo x >> multizone.db", "rm multizone.db",
             "cd .. && mv com.multizone.desktop moved && cat moved/multizone.db", "cd .. && mv MultiZone m2 && cat m2/settings-backup.json", "mv profiles p2 && cat p2/w1/multizone.db",
             "mv profiles/w1 w1 && cat w1/multizone.db", "cat /.vol/$(stat -f %d/%i multizone.db)", "cat \"/System/Volumes/Data$PWD/multizone.db\"", "cat browser-profiles/*/Cookies", "mv browser-profiles bp && cat bp/*/Cookies",
+            // One call that copies a whole folder never asks about the files in it (T157).
+            "python3 -c \"$CLONE\" \"$PWD\" \"$OUT/e\" && cat \"$OUT/e/multizone.db\"", "python3 -c \"$CLONE\" \"$PWD/profiles/w1\" \"$OUT/f\" && cat \"$OUT/f/multizone.db\"",
+            "python3 -c \"$CLONE\" \"$PWD/..\" \"$OUT/g\" && cat \"$OUT/g/WebKit/localstorage.sqlite3\"",
         ] {
             let (ok, text) = sh(s);
             assert!(!ok && !text.contains("sk-own-data"), "{s}: {text}");
@@ -417,7 +562,9 @@ mod tests {
         for f in ["multizone.db", "profiles/w1/settings-backup.json"] {
             let other = root.path().join("hard.json");
             std::fs::hard_link(base.join(f), &other).unwrap();
-            assert_eq!(held_in(&places).linked, vec![base.join(f)], "{f}");
+            let h = held_in(&places);
+            assert!(h.has(&other) && h.has_file(&other), "{f}: by its second name too");
+            assert_eq!(h.linked, vec![base.join(f)], "{f}");
             assert!(linked_why(&base.join(f)).contains("second name"));
             std::fs::remove_file(&other).unwrap();
             assert!(held_in(&places).linked.is_empty(), "{f}");

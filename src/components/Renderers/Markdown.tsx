@@ -11,12 +11,15 @@ import type { Citation } from "@/lib/citations";
 import { citationPlugin } from "@/lib/remarkCitations";
 import { ownMacros, rehypeKatexLenient } from "@/lib/markdownMath";
 import { normalizeMath } from "@/lib/normalizeMath";
-import { plainWords, splitMarkdownBlocks } from "@/lib/markdownBlocks";
+import { codeOf, plainWords, splitMarkdownBlocks } from "@/lib/markdownBlocks";
 import { textOf } from "@/lib/grouping";
 import type { Message } from "@/lib/types";
 import { openPath, revealPath } from "@/lib/tauri";
 import { reportError } from "@/lib/reportError";
 import { whenAway } from "@/lib/appActivity";
+import { mayLoad, showOnce, usePictureRules, webSite } from "@/lib/webPictures";
+import { useApp } from "@/store/app";
+import { HeldBack } from "./WebPicture";
 
 /** http(s) links can't navigate inside the Tauri webview — route them through
  *  the OS default browser. Other hrefs (in-page anchors) fall through to default. */
@@ -32,8 +35,20 @@ export const RemotePictures = createContext(true);
 
 function Picture({ src, alt, ...rest }: React.ImgHTMLAttributes<HTMLImageElement>) {
   const remote = useContext(RemotePictures);
+  const rules = usePictureRules();
   if (!remote && src && !/^(data|blob):/i.test(src))
     return <a href={src} target="_blank" rel="noopener noreferrer" onClick={(e) => { if (isExternal(src)) { e.preventDefault(); openPath(src).catch(reportError("Couldn't open it")); } }}>{alt || "Picture"}</a>;
+  if (src && !mayLoad(src)) {
+    const site = webSite(src)!;
+    const ask = rules.mode === "ask";
+    return (
+      <HeldBack
+        what={`Picture from ${site}${alt ? `: ${alt.slice(0, 80)}` : ""}`}
+        onShow={ask ? () => showOnce(src) : undefined}
+        onAlways={ask ? () => void useApp.getState().setAppSettings({ webPictureSites: [...new Set([...rules.sites, site])] }) : undefined}
+      />
+    );
+  }
   return <img src={src} alt={alt} {...rest} />;
 }
 
@@ -50,7 +65,7 @@ const MD_COMPONENTS: Components = {
     return (
       <CodeBlock
         language={match[1]}
-        code={String(children).replace(/\n$/, "")}
+        code={codeOf(children)}
       />
     );
   },

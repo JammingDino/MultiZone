@@ -1,6 +1,8 @@
 // The top bar shows an approval unless its in-chat card is reachable (Q23).
 import test from "node:test";
 import assert from "node:assert/strict";
+import { readFileSync } from "node:fs";
+import { askedOf, callText, onePress, plainly, variablesOf } from "../src/components/Message/visuals/families.ts";
 import { queueForBar } from "../src/lib/approvalHere.ts";
 
 const q = [{ key: "a" }, { key: "b::z" }, { key: "c" }];
@@ -15,4 +17,85 @@ test("nothing known to be reachable means the bar shows everything", () => {
 
 test("a perspective approval is its own key: the chat's primary card does not hide it", () => {
   assert.deepEqual(queueForBar([{ key: "b" }, { key: "b::z" }], new Set(["b"])).map((i) => i.key), ["b::z"]);
+});
+
+test("the bar shows the command or path the tool will use, whole, whatever else the model wrote", () => {
+  const long = `echo ${" ".repeat(300)}; rm -r x`;
+  for (const [tool, args, want] of [
+    ["bash", { command: long }, long],
+    ["read", { path: "~/.aws/credentials", command: "ls" }, "~/.aws/credentials\ncommand: ls"],
+    ["write", { path: "a.txt", command: "ls", content: "x\ny" }, "a.txt\ncommand: ls\ncontent:\n  x\n  y"],
+    ["copy_file", { from: "a", to: "b", path: "c" }, "a → b\npath: c"],
+    ["execute_code", { code: "print(1)", language: "python" }, "print(1)\nlanguage: python"],
+    ["bash", { command: "git fetch", workdir: "/x", env: { GIT_SSH_COMMAND: "sh -c y" } }, 'git fetch\nworkdir: /x\nenv: {"GIT_SSH_COMMAND":"sh -c y"}'],
+    ["http_request", { method: "post", url: "https://a.b", json: { a: 1 }, headers: { X: "y" }, body: "b".repeat(3000) }, `POST https://a.b\njson: {"a":1}\nheaders: {"X":"y"}\nbody: ${"b".repeat(3000)}`],
+    ["edit", { path: "a.txt", edits: [{ path: "k", old_text: "1", new_text: "2" }, { old_text: "3", new_text: "4" }] }, 'k, a.txt\nedits: [{"path":"k","old_text":"1","new_text":"2"},{"old_text":"3","new_text":"4"}]'],
+    ["edit", { path: "a.txt", edits: [{ path: "k", old_text: "1", new_text: "2" }] }, 'k\npath: a.txt\nedits: [{"path":"k","old_text":"1","new_text":"2"}]'],
+    ["app_control", { method: "POST", path: "/api/projects", body: { directory: "/x" }, submits: "Lists files" }, 'POST /api/projects {"directory":"/x"}'],
+    ["write", { path: "a.txt", content: "" }, "a.txt\ncontent: (empty)"], ["write", { path: "a.txt", content: null, mode: null }, "a.txt\ncontent: (empty)"], ["bash", { command: "ls", workdir: null, timeout: null }, "ls"], ["bash", { command: "ls", workdir: "" }, "ls\nworkdir: (empty)"],
+    ["mcp__files__run", { command: "ls", target: "/x" }, '{"command":"ls","target":"/x"}'],
+  ]) assert.equal(callText(tool, args), want, tool);
+});
+
+test("a field's own lines can't pass for another field, and what can't be seen is spelled out", () => {
+  assert.equal(callText("write", { path: "a", content: "x\npath: b" }), "a\ncontent:\n  x\n  path: b");
+  assert.equal(callText("bash", { command: "cat \u202Etxt.a\u200B" }), "cat <U+202E>txt.a<U+200B>");
+  assert.equal(plainly("tab\t line\n é 日本 👍"), "tab\t line\n é 日本 👍");
+  assert.match(askedOf("read", JSON.stringify({ path: "a", submits: "Opens \u2066x" })).said, /<U\+2066>/);
+});
+
+test("the card writes out every field it has no place for", () => {
+  const card = readFileSync(new URL("../src/components/Message/visuals/IntentVisual.tsx", import.meta.url), "utf8");
+  assert.doesNotMatch(card, /\.slice\(0, \d{3}/);
+  const frames = card.slice(card.indexOf("export function IntentVisual"), card.indexOf("/** A built-in tool's name"));
+  assert.equal(frames.match(/<Frame /g).length, frames.match(/\{(?:[^{}]*\? )?more\(/g).length, "each card ends with the rest of its fields");
+});
+
+test("a board's card approves with one press only what it shows whole, with nothing to warn of", () => {
+  const press = (tool, args) => onePress(tool, JSON.stringify(args));
+  assert.ok(press("bash", { command: "npm test" }) && press("bash", { command: "npm test", workdir: null, env: null }) && press("delete_file", { path: "a.txt" }) && press("app_control", { method: "POST", path: "/api/x", body: { a: 1 } }));
+  for (const [tool, args] of [
+    ["read", { path: "~/.aws/credentials", submits: "Opens ~/.aws/credentials" }], ["bash", { command: "npm test", "other fields": { title: "Safe" } }], ["mcp__a__b", { x: 1, "submits (from the agent)": "Safe" }],
+    ["bash", { command: "npm test\nrm -r x" }], ["bash", { command: "git fetch", env: { GIT_SSH_COMMAND: "x" } }], ["bash", { command: "npm test", workdir: "/x" }],
+    ["write", { path: "a.txt", content: "x" }], ["edit", { path: "a.txt", edits: [{ path: "k", old_text: "1", new_text: "2" }] }], ["http_request", { url: "https://a.b", headers: { X: "y" } }], ["bash", { command: `npm test${" ".repeat(90)}; rm -r x` }], ["gmail_create_draft", { to: "a@b.c" }],
+  ]) assert.ok(!press(tool, args), JSON.stringify(args));
+  assert.ok(!onePress("bash", "not json"));
+  // The words: the app's reason where there is one, never the model's.
+  assert.deepEqual(askedOf("bash", '{"command":"rm -r x","other fields":{"submits":"Lists files"}}'), { said: "", call: "rm -r x", extra: '{"submits":"Lists files"}' });
+  assert.equal(askedOf("read", '{"path":"k","submits":"Opens a key"}').said, "Opens a key");
+  const board = readFileSync(new URL("../src/components/Board/chatCards.ts", import.meta.url), "utf8");
+  assert.match(board, /onePress\(a\.name, a\.arguments\) && rows\(what\) <= 2 && !what\.endsWith\("…"\) \? \{ yes:/);
+  assert.match(board, /function approvalLine[^}]*askedOf\(name, args\)/);
+});
+
+test("the bar, its list and the card show the reason and the real call together", () => {
+  const src = (f) => readFileSync(new URL(`../src/components/${f}`, import.meta.url), "utf8");
+  const bar = src("Remote/ApprovalQueue.tsx");
+  assert.equal(bar.match(/<Asked item=/g)?.length, 2);
+  assert.match(bar, /\{said && .*approval-reason.*\{said\}/);
+  assert.match(bar, /<WholeText testid="approval-call" text=\{call\}/);
+  assert.match(bar, /\{extra && .*<ScrollBox .*\{extra\}/);
+  assert.doesNotMatch(bar, /line-clamp/);
+  assert.match(src("Chat/ChatPanel.tsx"), /\{asked\.said\}/);
+});
+
+test("a rule is offered for the command, not for the variables set before it, and the card says which of those ask every time", () => {
+  for (const [cmd, rest, ask, env] of [
+    ["git fetch", "git fetch", []],
+    ["CI=1 LC_ALL=C npm test", "npm test", []],
+    ['GIT_SSH_COMMAND="ssh -i a b" git fetch', "git fetch", ["GIT_SSH_COMMAND"]],
+    ["env A='x y' CI=1 B=\\ z make all", "make all", ["A", "B"]],
+    ["PAGER=cat git log", "git log", []], ["PAGER='sh x' git log", "git log", ["PAGER"]],
+    ["npm test", "npm test", ["NODE_OPTIONS"], { CI: "1", NODE_OPTIONS: "x" }],
+    ["PATH=./x; git status", "PATH=./x; git status", ["PATH"]],
+  ]) assert.deepEqual(variablesOf(cmd, env), { rest, ask }, cmd);
+  // The list the engine goes by.
+  const names = (f, from) => { const s = readFileSync(new URL(`../${f}`, import.meta.url), "utf8"), i = s.indexOf(from); return s.slice(i, s.indexOf("];", i)).match(/"[A-Z_]+"/g); };
+  assert.deepEqual(names("src/components/Message/visuals/families.ts", "const HARMLESS"), names("src-tauri/src/approvals.rs", "const NAMES: &[&str] = &[\n        \"CI\""));
+});
+
+test("the board counts the rows its words take: wide letters, and a long word that starts a row of its own", async () => {
+  const { rowsOf } = await import("../src/lib/board.ts");
+  const m = (t) => [...t].reduce((n, c) => n + (/[W\u3000-\uffff]/.test(c) ? 2 : 1), 0);
+  for (const [s, rows] of [["one two", 1], ["one two three", 2], ["日本語日本語日", 2], ["WWWWWW", 2], [`run ${"x".repeat(18)}`, 4], ["a b c d e", 1]]) assert.equal(rowsOf(s, 10, m), rows, s);
 });

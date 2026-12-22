@@ -48,7 +48,7 @@ export function RawCode({ language, code }: { language: string; code: string }) 
         customStyle={{
           margin: 0,
           padding: "0.75rem",
-          fontSize: "13px",
+          fontSize: "0.8125rem",
         }}
         codeTagProps={{
           style: { background: "transparent", fontFamily: "ui-monospace, 'Cascadia Code', 'JetBrains Mono', Menlo, Consolas, monospace" },

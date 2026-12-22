@@ -194,7 +194,7 @@ export function PacksSection() {
         <div role="status" className="mt-3 text-xs">
           Installed {result.installed.length} item{result.installed.length === 1 ? "" : "s"}
           {result.renamed ? `, ${result.renamed} renamed to avoid a clash` : ""}: {result.installed.map((i) => i.name).join(", ")}.
-          {result.failures.length > 0 && <div className="text-[var(--color-danger)]">Not installed: {result.failures.join("; ")}</div>}
+          {result.failures.length > 0 && <div className="text-[var(--color-danger-ink)]">Not installed: {result.failures.join("; ")}</div>}
         </div>
       )}
     </section>

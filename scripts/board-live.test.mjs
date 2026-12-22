@@ -2,7 +2,8 @@
 // undo takes back only your own edit, and two editors saving at once both keep their work.
 import test from "node:test";
 import assert from "node:assert/strict";
-import { LiveSync, isStale, isUnreachable, merge3, mergeKnown, named, mergePages, mergePlain, withIds } from "../src/lib/boardLive.ts";
+import { LiveSync, isStale, isUnreachable, merge3, mergeKnown, named, mergePages, mergePlain, mergeStep, oneOfEach, withIds } from "../src/lib/boardLive.ts";
+import { relink } from "../src/lib/board.ts";
 
 const note = (u, s, x = 0) => ({ t: "note", u, x, y: 0, w: 100, h: 80, s, bg: "#ff0" });
 const ink = (u, x) => ({ t: "stroke", u, c: "ink", w: 2, p: [x, 0, 0.5, x + 10, 10, 0.5] });
@@ -280,4 +281,111 @@ test("work done before a board is read, or between Share and the read after it, 
   assert.deepEqual(merge3(B2, withIds(M2), theirs), theirs);
   assert.deepEqual(named(base, base, base), [base, base]);
   assert.equal(named(theirs, theirs, [])[0], theirs);
+});
+
+// Undo on a board that is not shared, with what the app itself sizes and fills (T183).
+const plain = (l) => JSON.parse(JSON.stringify(l));
+/** A board as the tab holds it: `edit` is a step of undo, `app` a change that is none (an automation's frame fitting itself). */
+function board(items) {
+  const b = { now: items, undo: [], redo: [] };
+  b.edit = (next) => { b.undo.push({ b: b.now, a: next }); b.redo = []; b.now = next; };
+  b.app = (fn) => { b.now = fn(b.now); };
+  const go = (from, to, back) => { const ch = from.pop(), m = mergeStep(back ? ch.a : ch.b, back ? ch.b : ch.a, b.now); to.push(back ? { b: m.to, a: m.was } : { b: m.was, a: m.to }); b.now = m.now; };
+  b.back = () => go(b.undo, b.redo, true); b.fwd = () => go(b.redo, b.undo, false);
+  return b;
+}
+const auto = (x, o = {}) => ({ t: "auto", trigger: "t", x, y: 0, w: 600, h: 200, ...o });
+const box = (x) => ({ t: "note", x, y: 900, w: 90, h: 90, s: "n", bg: "#fff" });
+/** Frame `n` of the automations fits its steps: this wide, with these places. */
+const fit = (w, np, n = 0) => (l) => { let k = 0; return relink(l.map((it) => (it.t === "auto" && k++ === n ? { ...it, w, np } : it))); };
+const frames = (b) => plain(b.now.filter((i) => i.t === "auto").map((i) => [i.x, i.w, i.np ?? null]));
+
+test("undo and redo of a moved automation frame leave one frame, as big as its steps are now", () => {
+  const b = board([box(0), auto(0)]);
+  b.edit([b.now[0], { ...b.now[1], x: 500 }]);
+  b.app(fit(900, { s2: [700, 40] }));
+  b.edit([{ ...b.now[0], s: "words" }, b.now[1]]); // a step that has nothing to do with it
+  b.edit([b.now[0], { ...b.now[1], x: 800 }]);
+  b.app(fit(1200, { s2: [900, 40] }));
+  const np = { s2: [900, 40] }, size = [1200, np];
+  assert.deepEqual(frames(b), [[800, ...size]]);
+  b.back(); assert.deepEqual(frames(b), [[500, ...size]]);
+  b.back(); assert.deepEqual([frames(b), b.now[0].s], [[[500, ...size]], "n"]);
+  b.back(); assert.deepEqual(frames(b), [[0, ...size]]);
+  b.app(fit(700, undefined)); // the automation changes between undo and redo
+  b.fwd(); b.fwd(); assert.deepEqual([frames(b), b.now[0].s], [[[500, 700, null]], "words"]);
+  b.fwd(); assert.deepEqual(frames(b), [[800, 700, null]]);
+  assert.equal(b.now.length, 2);
+  assert.equal(b.now[1].t, "auto", "in its place in the drawing order");
+});
+
+test("an automation frame that was added goes with undo, and comes back with redo as it last was", () => {
+  const b = board([box(0)]);
+  b.edit([...b.now, auto(40)]);
+  b.app(fit(900, { s2: [700, 40] }));
+  b.back(); assert.deepEqual(plain(b.now), [box(0)]);
+  b.fwd(); assert.deepEqual(frames(b), [[40, 900, { s2: [700, 40] }]]);
+  b.edit([b.now[0]]); // deleted
+  b.back(); assert.deepEqual(frames(b), [[40, 900, { s2: [700, 40] }]]);
+  b.fwd(); assert.deepEqual(frames(b), []);
+});
+
+test("two frames of the same automation are told apart in undo", () => {
+  const b = board([auto(0), auto(2000)]);
+  b.edit([b.now[0], { ...b.now[1], x: 3000 }]);
+  b.app(fit(700, { s1: [1, 1] }, 0)); b.app(fit(900, { s1: [9, 9] }, 1));
+  b.edit([b.now[1]]); // the first is deleted
+  b.app(fit(950, { s1: [9, 9] }, 0));
+  b.back(); assert.deepEqual(frames(b).sort(), [[0, 700, { s1: [1, 1] }], [3000, 950, { s1: [9, 9] }]]);
+  b.back(); assert.deepEqual(frames(b).sort(), [[0, 700, { s1: [1, 1] }], [2000, 950, { s1: [9, 9] }]]);
+  b.fwd(); b.fwd(); assert.deepEqual(frames(b), [[3000, 950, { s1: [9, 9] }]]);
+});
+
+test("the arrows tied to an automation's frame are not doubled either, and end where it is now", () => {
+  const step = (af) => ({ t: "shape", k: "arrow", c: "ink", w: 2, id: "f1", x1: 0, y1: 0, x2: 0, y2: 0, a: "A", ap: "s1", af, b: "C" });
+  const own = { t: "shape", k: "arrow", c: "ink", w: 2, x1: 0, y1: 0, x2: 0, y2: 0, a: "N", b: "A" }; // drawn by hand: no id
+  const b = board(relink([auto(0, { id: "A" }), { ...box(1500), id: "C" }, { ...box(-900), id: "N" }, step([0.5, 0.5]), own]));
+  b.edit(relink(b.now.map((i) => (i.t === "auto" ? { ...i, y: 300 } : i))));
+  b.app((l) => relink(l.map((i) => (i.t === "auto" ? { ...i, w: 1200 } : i.id === "f1" ? { ...i, af: [0.25, 0.5] } : i))));
+  const after = plain(b.now);
+  b.back();
+  assert.equal(b.now.length, 5);
+  assert.deepEqual([b.now[3].af, b.now[3].x1, b.now[3].y1], [[0.25, 0.5], 300, 100]);
+  assert.deepEqual(plain(relink(b.now)), plain(b.now), "each on what it is tied to");
+  b.fwd(); assert.deepEqual(plain(b.now), after);
+});
+
+test("another window's change in between stays, and one that moved the frame doesn't double it", () => {
+  const b = board([auto(0)]);
+  b.edit([{ ...b.now[0], x: 500 }]);
+  b.app(fit(900, undefined));
+  b.app((l) => plain([...l, box(7)])); // read again from the app: other objects
+  b.back(); assert.deepEqual([frames(b), b.now.length], [[[0, 900, null]], 2]);
+  b.fwd(); assert.deepEqual([frames(b), b.now.length], [[[500, 900, null]], 2]);
+  b.app((l) => l.map((i) => (i.t === "auto" ? { ...i, x: 640 } : i)));
+  b.back(); assert.deepEqual(frames(b), [[0, 900, null]]);
+});
+
+test("a frame that fills itself: one frame after undo, with the cards it was given since", () => {
+  const frame = { t: "frame", id: "g", x: 0, y: 0, w: 500, h: 368, s: "Running", fill: { by: "running" }, had: ["c1"] };
+  const card = (c, x, y) => ({ t: "chat", chat: c, x, y, w: 440, h: 320, rf: "g", rp: [24, y - 0, 440, 320] });
+  const b = board([frame, card("c1", 24, 24)]);
+  b.edit([{ ...frame, x: 1000 }, card("c1", 1024, 24)]);
+  b.app((l) => [{ ...l[0], h: 712, had: ["c1", "c2"] }, l[1], card("c2", 1024, 368)]);
+  const at = () => plain(b.now.map((i) => [i.chat ?? i.id, i.x, i.h]));
+  b.back(); assert.deepEqual(at(), [["g", 0, 712], ["c1", 24, 320], ["c2", 24, 320]]);
+  b.fwd(); assert.deepEqual(at(), [["g", 1000, 712], ["c1", 1024, 320], ["c2", 1024, 320]]);
+  // Its size by hand is a step like any other.
+  b.edit([{ ...b.now[0], w: 900 }, ...b.now.slice(1)]);
+  b.back(); assert.equal(b.now[0].w, 500);
+});
+
+test("two windows that each fitted a frame to its steps are left with one frame, with the places put by hand", () => {
+  const base = [box(0), auto(0), auto(2000)], read = plain(base); // theirs, read whole: other objects
+  const take = (mine, theirs) => plain(mergeKnown(base, ...oneOfEach(base, mine, theirs)).filter((i) => i.t === "auto").map((i) => [i.x, i.w, i.np ?? null])).sort();
+  const theirs = [read[0], { ...read[1], w: 900, np: { s1: [344, 344] } }, read[2]];
+  assert.deepEqual(take([base[0], { ...base[1], w: 960 }, base[2]], theirs), [[0, 960, { s1: [344, 344] }], [2000, 600, null]]);
+  assert.deepEqual(take([base[0], { ...base[1], x: 50 }, base[2]], theirs), [[2000, 600, null], [50, 900, { s1: [344, 344] }]], "moved here, fitted there");
+  assert.deepEqual(take(base, theirs), [[0, 900, { s1: [344, 344] }], [2000, 600, null]], "only they did");
+  assert.deepEqual(take([base[0], base[2]], theirs), [[0, 900, { s1: [344, 344] }], [2000, 600, null]], "taken away here, changed there: kept, as any item is");
 });

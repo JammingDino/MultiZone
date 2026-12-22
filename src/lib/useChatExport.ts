@@ -1,4 +1,4 @@
-import { useCallback, useState } from "react";
+import { useCallback, useMemo, useState } from "react";
 import { useApp } from "@/store/app";
 import * as api from "@/lib/tauri";
 import { reportError } from "@/lib/reportError";
@@ -22,7 +22,8 @@ export type ExportKind = "md" | "pdf";
  */
 export function useChatExport(chatId: string) {
   const chats = useApp((s) => s.chats);
-  const zones = useApp((s) => s.zones);
+  const own = useApp((s) => s.zones), chatOnly = useApp((s) => s.chatOnlyZones);
+  const zones = useMemo(() => [...own, ...chatOnly], [own, chatOnly]);
   const projects = useApp((s) => s.projects);
   const tagsByChat = useApp((s) => s.tagsByChat);
   const theme = useApp((s) => s.theme);

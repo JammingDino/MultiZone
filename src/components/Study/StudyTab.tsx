@@ -325,7 +325,7 @@ function QuizTab({ detail }: { detail: StudySetDetail }) {
       {done && (
         <div className="mb-5 rounded-lg border border-[var(--color-border)] bg-[var(--color-panel)] p-4">
           <div className="flex items-center gap-3">
-            <Trophy size={22} className={pct >= 80 ? "text-green-500" : pct >= 50 ? "text-amber-500" : "text-[var(--color-danger)]"} />
+            <Trophy size={22} className={pct >= 80 ? "text-green-500" : pct >= 50 ? "text-amber-500" : "text-[var(--color-danger-ink)]"} />
             <div>
               <div className="text-2xl font-semibold tabular-nums text-[var(--color-text)]">{pct}%</div>
               <div className="text-xs text-[var(--color-text-muted)]">
@@ -380,7 +380,7 @@ function QuizTab({ detail }: { detail: StudySetDetail }) {
                   >
                     <span className="mt-0.5 h-1.5 w-1.5 shrink-0 rounded-full bg-[var(--color-danger)]" />
                     <span className="line-clamp-2 min-w-0 flex-1">
-                      <StudyMarkdown source={q.question} fontSize="12px" />
+                      <StudyMarkdown source={q.question} fontSize="0.75rem" />
                     </span>
                   </button>
                 </li>
@@ -600,10 +600,10 @@ function DeckTab({ detail }: { detail: StudySetDetail }) {
                 </span>
               </div>
               <div className="font-medium text-[var(--color-text)]">
-                <StudyMarkdown source={c.front} fontSize="13px" />
+                <StudyMarkdown source={c.front} fontSize="0.8125rem" />
               </div>
               <div className="mt-2 border-t border-[var(--color-border)] pt-2 text-[var(--color-text-muted)]">
-                <StudyMarkdown source={c.back} fontSize="13px" />
+                <StudyMarkdown source={c.back} fontSize="0.8125rem" />
               </div>
               <SourceLine source={c.source} />
               <button
@@ -690,7 +690,7 @@ function SheetTab({ detail }: { detail: StudySetDetail }) {
     }
   }
 
-  const fontSize = density === "compact" ? "12.5px" : "14px";
+  const fontSize = density === "compact" ? "0.78125rem" : "0.875rem";
   // An HTML or SVG sheet lays itself out: no columns or text size to choose.
   const framed = useMemo(() => sheetFrame(body) !== null, [body]);
   const updated = detail.updatedAt ? new Date(detail.updatedAt).toLocaleString() : null;
@@ -778,10 +778,10 @@ function SheetTab({ detail }: { detail: StudySetDetail }) {
               className="min-h-[60vh] resize-none rounded border border-[var(--color-border)] bg-[var(--color-panel)] p-3 font-mono text-xs leading-relaxed text-[var(--color-text)] outline-none focus:border-[var(--color-accent)]"
             />
             <div className="hidden overflow-y-auto rounded border border-dashed border-[var(--color-border)] p-3 lg:block">
-              <SheetBody source={draft} fontSize="12.5px" height="60vh" />
+              <SheetBody source={draft} fontSize="0.78125rem" height="60vh" />
             </div>
           </div>
-          {error && <p className="text-xs text-[var(--color-danger)]">{error}</p>}
+          {error && <p className="text-xs text-[var(--color-danger-ink)]">{error}</p>}
         </div>
       ) : (
         // Up to `cols` columns, none narrower than 260px: a sheet in a narrow

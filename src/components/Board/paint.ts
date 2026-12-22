@@ -1,4 +1,5 @@
 import { MARKER_O } from "@/lib/boardStyle";
+import { mayLoad, onPictureRules, pictureRules, webSite } from "@/lib/webPictures";
 import { bounds, shiftOf, PX, wrapText, inlineTex, angleDeg, connectorPath, isWire, junctions, dimGeometry, dimLeader, fmtLen, labelPoint, rulerGeometry, tickStep, toBoard, widthAt, type Box, type Units, type View } from "@/lib/board";
 import { calcLines, type CalcLine } from "@/lib/calc";
 import { strokeOutline, strokeQuick, type PathSink } from "./strokePath";
@@ -249,6 +250,8 @@ const images = new Map<string, HTMLImageElement>();
 const watching = new Set<(src: string) => void>();
 /** Told of each picture as it comes in, by its address; answers how to stop. Every open board listens: the picture may be on any of them. */
 export const onImageLoaded = (f: (src: string) => void) => { watching.add(f); return () => void watching.delete(f); };
+const heldBack = new Set<string>();
+onPictureRules(() => watching.forEach((f) => heldBack.forEach(f)));
 
 /** Sharper renders of PDF pages for the current zoom (see BoardTab's `sharpen`), by `pdf|page`; drawn instead of the stored picture once it is stretched past its own pixels. */
 export const hires = new Map<string, HTMLCanvasElement>();
@@ -270,6 +273,8 @@ function imageOf(src: string) {
     const im = (img = new Image());
     img.onload = () => watching.forEach((f) => f(src));
     // shortcut: one that can't be fetched stays a blank box until the page reloads; retry it if the app ever drops out mid-board.
+    // A web picture that is held isn't kept here, so it is fetched once it is allowed.
+    if (!mayLoad(src)) { heldBack.add(src); return img; }
     if (pictureOf && REF.test(src)) coming.set(src, pictureOf(src.slice(5)).then((d) => { im.src = d; }, () => {}).finally(() => coming.delete(src)));
     else img.src = src;
     images.set(src, img);
@@ -306,7 +311,16 @@ function paintImage(ctx: CanvasRenderingContext2D, it: Extract<BoardItem, { t: "
     }
     if (flip) ctx.restore();
     if (invert) ctx.restore();
-  } else { ctx.strokeStyle = "#888"; ctx.strokeRect(it.x, it.y, it.w, it.h); }
+  } else {
+    ctx.strokeStyle = "#888"; ctx.strokeRect(it.x, it.y, it.w, it.h);
+    if (!mayLoad(it.src)) {
+      const size = Math.max(6, Math.min(14, it.w / 18));
+      ctx.save(); ctx.fillStyle = "#888"; ctx.font = `${size}px system-ui, sans-serif`; ctx.textAlign = "center";
+      ctx.fillText(`Picture from ${webSite(it.src)}`, it.x + it.w / 2, it.y + it.h / 2, it.w - 8);
+      if (pictureRules().mode === "ask") ctx.fillText("Select it, then Show", it.x + it.w / 2, it.y + it.h / 2 + size * 1.4, it.w - 8);
+      ctx.restore();
+    }
+  }
 }
 
 function paintNote(ctx: CanvasRenderingContext2D, it: BoardNote) {
@@ -624,6 +638,11 @@ function paintGraph(ctx: CanvasRenderingContext2D, g: BoardGraph, ink: string) {
 }
 
 /** A frame: a faint sheet with soft corners and a quiet outline, and its name above the top-left corner. */
+/** How far over a frame its name can reach from far out (inkBox leaves that much for it). */
+const FRAME_NAME = 46;
+/** The smallest a frame's name is drawn on screen: as much bigger as the rest of the app is. */
+let namePx = 12;
+export const setNamePx = (px: number) => { namePx = px; };
 function paintFrame(ctx: CanvasRenderingContext2D, it: Extract<BoardItem, { t: "frame" }>, ink: string) {
   ctx.save();
   ctx.fillStyle = ctx.strokeStyle = ink;
@@ -642,9 +661,10 @@ function paintFrame(ctx: CanvasRenderingContext2D, it: Extract<BoardItem, { t: "
     ctx.restore();
   }
   ctx.globalAlpha = 0.72;
-  ctx.font = `600 13px Inter, system-ui, sans-serif`;
+  const name = (it.s || "Frame").slice(0, 80), far = (ctx.canvas as HTMLCanvasElement | undefined)?.getContext ? (namePx * (window.devicePixelRatio || 1)) / ctx.getTransform().a : 0; // not in an SVG (svgCtx.ts), which has no screen; from far out it stays namePx on screen, as far as its frame is wide and FRAME_NAME high
+  ctx.font = `600 ${Math.max(13, Math.min(far, FRAME_NAME - 10, (it.w - 8) / (name.length * 0.6)))}px Inter, system-ui, sans-serif`;
   ctx.textBaseline = "alphabetic";
-  ctx.fillText((it.s || "Frame").slice(0, 80), it.x + 4, it.y - 8, Math.max(40, it.w - 4));
+  ctx.fillText(name, it.x + 4, it.y - 8, Math.max(40, it.w - 4));
   ctx.restore();
 }
 
@@ -729,7 +749,7 @@ function reachOf(it: Exclude<BoardItem, { t: "stroke" }>, b: Box): Box {
   } else if (it.t === "angle") round(it.x, it.y, Math.min(Math.hypot(it.x1 - it.x, it.y1 - it.y), Math.hypot(it.x2 - it.x, it.y2 - it.y)) * 0.4 + 18 + 32);
   else if (it.t === "symbol") { if (it.s) { const [lx, ly] = labelAt(it, SYMBOL_LABEL), [w] = wordsAt(oneLine(it.s), `${SYMBOL_LABEL}px sans-serif`, SYMBOL_LABEL), [cx, cy, c, s] = [it.x + it.w / 2, it.y + it.h / 2, Math.cos(it.rot ?? 0), Math.sin(it.rot ?? 0)], [x, y] = [cx + (lx - cx) * c - (ly - cy) * s, cy + (lx - cx) * s + (ly - cy) * c]; also(x - w / 2, y - SYMBOL_LABEL, x + w / 2, y + SYMBOL_LABEL); } by(4); }
   else if (it.t === "graph") { const [w, h] = wordsAt(it.fns.map((f) => `y = ${f}`).join("\n"), "600 11px sans-serif", 12); also(it.x, it.y, it.x + 12 + w, it.y + 12 + h); by(60); } // the numbers along its sides
-  else by(it.t === "note" ? 10 : 4);
+  else { by(it.t === "note" ? 10 : 4); if (it.t === "frame") also(it.x, it.y - FRAME_NAME, it.x, it.y); }
   return out;
 }
 

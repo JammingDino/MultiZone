@@ -188,6 +188,8 @@ pub async fn upsert(db: &SqlitePool, input: ScheduleInput) -> AppResult<Schedule
             return Err(bad(&format!("There is no {what} {id}.")));
         }
     }
+    // A run into a chat is answered by that chat, whatever zone it names.
+    crate::commands::zones::none_of_a_chat(db, input.zone_id.as_deref().filter(|_| target == "new_chat").as_slice()).await?;
     let name = if name.is_empty() { prompt.chars().take(40).collect() } else { name };
     let id = crate::commands::id_or_new(input.id.clone());
     let ts = now_ts();
@@ -629,6 +631,19 @@ mod tests {
         assert_eq!(run.notice.as_deref(), Some("Its zone \"Night shift\" was deleted, so it runs on the default zone."));
         upsert(&db, ScheduleInput { zone_id: None, ..input }).await.unwrap();
         assert_eq!(get(&db, "r").await.unwrap().unwrap().notice, None);
+    }
+
+    /// A model asked side by side has a zone that goes with its chat: no run that starts chats of its own may use it.
+    #[tokio::test]
+    async fn a_run_on_a_zone_that_goes_with_its_chat_is_refused() {
+        let db = SqlitePool::connect("sqlite::memory:").await.unwrap();
+        crate::db::MIGRATOR.run(&db).await.unwrap();
+        sqlx::query("INSERT INTO chats (id, title, created_at, updated_at) VALUES ('c', 't', 0, 0)").execute(&db).await.unwrap();
+        sqlx::query("INSERT INTO zones (id, name, model, chat_id, created_at, updated_at) VALUES ('its', 'qwen', 'm', 'c', 0, 0)").execute(&db).await.unwrap();
+        let input = ScheduleInput { prompt: "p".into(), zone_id: Some("its".into()), repeat: Some("interval".into()), interval_minutes: Some(5), ..Default::default() };
+        let e = upsert(&db, input.clone()).await.unwrap_err();
+        assert!(matches!(&e, AppError::Invalid(m) if m.contains("\"qwen\" belongs to one")), "{e}");
+        upsert(&db, ScheduleInput { target: Some("chat".into()), chat_id: Some("c".into()), ..input }).await.expect("the chat answers it itself");
     }
 
     /// A skip is a notice, gone at the next firing, and never replaces a

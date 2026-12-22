@@ -1,3 +1,5 @@
+import { pageMayReachWeb, showOnce, usePictureRules, wasShown } from "@/lib/webPictures";
+import { HeldBack } from "@/components/Renderers/WebPicture";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { useConfirmDelete } from "@/components/common/ConfirmDelete";
 import { AlertCircle, ChevronDown, ChevronUp, Code2, Eye, Search, X, FileText as FileTextIcon, Loader2, Minus, Plus, RefreshCw, Save } from "lucide-react";
@@ -194,7 +196,7 @@ export function FileViewer({ path }: { path: string }) {
       {(saveError || savedAt) && (
         <div
           className={`border-b border-[var(--color-border)] px-2 py-1 text-2xs ${
-            saveError ? "text-[var(--color-danger)]" : "text-[var(--color-text-muted)]"
+            saveError ? "text-[var(--color-danger-ink)]" : "text-[var(--color-text-muted)]"
           }`}
         >
           {saveError ? `Couldn't save. ${saveError}` : `Saved ${new Date(savedAt!).toLocaleTimeString()}`}
@@ -295,7 +297,16 @@ function Preview({
   // The served file, re-fetched after each save: the frame shows what is on
   // disk, which is what the report's own relative references see too.
   const url = usePreviewUrl(path, savedAt);
+  // A page runs what it likes, so one that could reach the web waits while pictures from the web are held.
+  const rules = usePictureRules();
+  const key = `${path}\n${content}`;
   if (kind === "html") {
+    if (rules.mode !== "show" && !wasShown(key) && pageMayReachWeb(content))
+      return (
+        <div className="p-4">
+          <HeldBack what="This page can load things from the web" onShow={rules.mode === "ask" ? () => showOnce(key) : undefined} />
+        </div>
+      );
     if (url === undefined) return null;
     return (
       <iframe
@@ -321,7 +332,7 @@ function Preview({
     );
   }
   return (
-    <div className="min-h-0 flex-1 overflow-auto px-4 py-3" style={{ fontSize: `${13 * zoom}px` }}>
+    <div className="min-h-0 flex-1 overflow-auto px-4 py-3" style={{ fontSize: `${0.8125 * zoom}rem` }}>
       <div className="mx-auto max-w-3xl"><Markdown source={content} /></div>
     </div>
   );
@@ -688,7 +699,7 @@ function PdfPage({ doc, n, total, zoom, marks }: { doc: PdfDoc; n: number; total
         />
       ))}
       {failed && (
-        <span className="absolute inset-0 flex items-center justify-center text-2xs text-[var(--color-danger)]">
+        <span className="absolute inset-0 flex items-center justify-center text-2xs text-[var(--color-danger-ink)]">
           Page {n} could not be drawn.
         </span>
       )}
@@ -842,7 +853,7 @@ function Editor({
       // Zoom is the font size here. It is the honest knob for text, and
       // because every layer inherits it they all scale together and stay
       // aligned — which CSS `zoom` on a textarea does not reliably manage.
-      style={{ fontSize: `${12 * zoom}px` }}
+      style={{ fontSize: `${0.75 * zoom}rem` }}
     >
       <div
         ref={gutterRef}
@@ -949,7 +960,7 @@ function Action({
 
 function Notice({ icon, danger, children }: { icon: React.ReactNode; danger?: boolean; children: React.ReactNode }) {
   return (
-    <div className={`flex items-start gap-2 p-3 text-2xs ${danger ? "text-[var(--color-danger)]" : "text-[var(--color-text-muted)]"}`}>
+    <div className={`flex items-start gap-2 p-3 text-2xs ${danger ? "text-[var(--color-danger-ink)]" : "text-[var(--color-text-muted)]"}`}>
       <span className="mt-px shrink-0">{icon}</span>
       <div className="flex min-w-0 flex-col items-start">{children}</div>
     </div>

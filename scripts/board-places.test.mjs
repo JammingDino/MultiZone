@@ -11,14 +11,14 @@ test("places read in rows from the top, each left to right; drawings and frames 
 });
 
 test("a place is fitted to the free part of the screen, at most 120%", () => {
-  const v = placeView(placesOf([c(0, 0)])[0], 390, 700, 100, 200);
+  const v = placeView(placesOf([c(0, 0)])[0], 390, 700, { l: 0, t: 100, r: 0, b: 200 });
   assert.ok(v.z <= 1.2 && v.z > 0.7);
   assert.ok(v.y >= 100 && v.y + 320 * v.z <= 700 - 200 + 1);
 });
 
-test("an automation is shown at 100% from its start", () => {
-  const v = placeView(placesOf([{ t: "auto", trigger: "t", x: 100, y: 50, w: 780, h: 440 }])[0], 390, 700, 100, 200);
-  assert.deepEqual(v, { x: -88, y: 62, z: 1 });
+test("an automation is shown whole, clear of the bars", () => {
+  const v = placeView(placesOf([{ t: "auto", trigger: "t", x: 100, y: 50, w: 780, h: 440 }])[0], 390, 700, { l: 0, t: 8, r: 0, b: 80 });
+  assert.ok(v.x + 100 * v.z >= 11.9 && v.x + 880 * v.z <= 378.1 && v.y + 50 * v.z >= 20 && v.y + 490 * v.z <= 608);
 });
 
 test("an empty self-filling frame is found; one with a chat in it, or an ordinary frame, is not", () => {

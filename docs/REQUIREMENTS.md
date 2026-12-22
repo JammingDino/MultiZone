@@ -43,7 +43,7 @@ Concrete scenarios that drive feature decisions. Grouped by persona; each is som
 - Give a zone file tools scoped to a project directory and have it read, search, create, move, and (with approval) delete files there — without being able to escape that root.
 - Connect an MCP server, set a danger level per tool, and enable specific MCP tools per zone alongside built-in tools.
 - Drive the app from a script via the local HTTP API — create a chat, pick a zone, stream a response — using the same agentic loop the GUI uses.
-- Send one message to several zones at once (perspective mode) and compare their answers side by side.
+- Send one message to several zones at once (Side by side) and compare their answers.
 
 **Local-model operator**
 - Run a full session — chat, tools, voice — entirely on-device by pointing every provider at a local server, with anything that would leave the machine clearly marked.
@@ -69,7 +69,7 @@ What the app must do. Stated as requirements; the release plan tracks which are 
 - Every chat must be grounded in a **zone** (a named provider + model + system prompt + tool set + appearance). There is **no zone-less state** — Quick Chat inherits a configurable base zone, never a bare provider/model pair.
 - The app must support any **OpenAI-compatible** provider (cloud or local server) via user-configured provider rows; there is no fixed vendor list.
 - A user must be able to create, edit, duplicate, export, and delete zones, and browse/install curated and user-saved zones from a **zone library**.
-- **Perspective mode**: one message may be sent to several zones at once (sequential or parallel); each response renders identically, distinguished only by zone avatar/accent. Perspective zones are equal participants and may use tools.
+- **Side by side**: one message may be sent to several zones at once (sequential or parallel); each response renders identically, distinguished only by zone avatar/accent. Perspective zones are equal participants and may use tools.
 - **Smart routing**: a chat may let a router pick the best zone per turn.
 - A user must be able to branch a chat from any message, and edit any assistant response in place.
 

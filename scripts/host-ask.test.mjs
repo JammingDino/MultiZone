@@ -20,6 +20,12 @@ test("the answer shows as it streams, and the saved message replaces it", () => 
   assert.equal(s.msgs[1].text, "Draw boxes.");
 });
 
+test("an answer the host makes again takes the old one away as its turn begins", () => {
+  let s = run(emptyAsk, [answer[0], { type: "assistant_saved", message: { id: "a1", role: "assistant", content: "Old." } }, { type: "done" }]);
+  s = run(s, [{ type: "answer_removed", ids: ["a1"] }, { type: "assistant_start", messageId: "a2" }, { type: "token", delta: "New." }]);
+  assert.deepEqual(s.msgs.map((m) => m.text), ["What is the plan?", "New."]);
+});
+
 test("done, cancelled and error each clear busy, so the next question can go", () => {
   for (const end of [{ type: "done" }, { type: "cancelled" }, { type: "error", message: "model offline" }]) {
     const s = run(sent(emptyAsk), [...answer, end]);

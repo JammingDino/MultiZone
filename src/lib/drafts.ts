@@ -38,6 +38,11 @@ export function keepDraft(id: string, text: string) {
   else waiting.set(id, { text, timer: setTimeout(() => store(id, text), HOLD_MS) });
 }
 
+/** A message that was refused goes back to its chat, never over newer words. */
+export function returnDraft(id: string, text: string) {
+  if (!draftOf(id).trim()) keepDraft(id, text);
+}
+
 /**
  * Another window or tab changed this draft, from `was` to `now`. A box that still holds `was` takes `now`: the same words
  * are in both, and once sent from one they are gone from the other. A box with words of its own keeps them.

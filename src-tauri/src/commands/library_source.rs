@@ -705,10 +705,16 @@ async fn entry(app: &AppHandle, pack_id: &str) -> AppResult<(String, String, Ind
     Ok((source, base, e))
 }
 
-fn refuse_rules(pack: &Value, from_agent: bool) -> AppResult<()> {
+/// What an agent may not bring in with a pack: approval rules, and a zone with the shell sandbox off or on for fewer runs.
+/// `tracked` says which zone here one in the pack updates.
+async fn refuse_rules(db: &SqlitePool, pack: &Value, tracked: &[Tracked], from_agent: bool) -> AppResult<()> {
     let rules = |z: &Value| z.get("approvals").is_some_and(|a| !a.is_null() && a.as_str() != Some(""));
     if from_agent && pack["zones"].as_array().is_some_and(|zs| zs.iter().any(rules)) {
         return Err(AppError::Invalid("An agent can't install a pack whose zones carry approval rules; install it yourself.".into()));
+    }
+    for z in pack["zones"].as_array().into_iter().flatten().filter(|_| from_agent) {
+        let here = tracked.iter().find(|t| t.kind == "zone" && t.pack_id == pid(z)).map_or("", |t| &t.local_id);
+        crate::api::routes::agent_zone_fence_check(db, here, z.get("toolConfig").and_then(Value::as_str)).await.map_err(|e| e.0)?;
     }
     Ok(())
 }
@@ -771,7 +777,7 @@ pub async fn install(app: &AppHandle, pack_id: &str, from_agent: bool) -> AppRes
     let db = app.state::<AppState>().db.clone();
     let (source, base, e) = entry(app, pack_id).await?;
     let pack = fetch_pack(&base, &e).await?;
-    refuse_rules(&pack, from_agent)?;
+    refuse_rules(&db, &pack, &[], from_agent).await?;
     let out = packs::install(app, &pack).await?;
     let tracked = track(&db, &out.installed).await?;
     let now = super::now_ts();
@@ -854,7 +860,7 @@ async fn prepare(app: &AppHandle, pack_id: &str, from_agent: bool) -> AppResult<
         return Ok((rec, Value::Null, prev));
     }
     let new = fetch_pack(&base, &e).await?;
-    refuse_rules(&new, from_agent)?;
+    refuse_rules(&db, &new, &rec.tracked(), from_agent).await?;
     prev.items = compare(&db, &rec, &new).await?;
     let sub = subpack(&new, |k, id| prev.items.iter().any(|d| d.status != "removed" && d.kind == k && d.pack_id == id));
     prev.runs_code = packs::preview_against(&sub, &packs::Taken::default()).runs_code;
@@ -892,12 +898,18 @@ fn keep_values(existing: Option<&str>, new_text: &str) -> Option<String> {
 fn keep_machine_keys(cur: &str, new: Option<String>) -> Option<String> {
     let cur: Map<String, Value> = serde_json::from_str(cur).unwrap_or_default();
     let mine: Vec<(&str, &Value)> = packs::MACHINE_KEYS.iter().filter_map(|k| Some((*k, cur.get(*k)?))).collect();
-    if mine.is_empty() {
+    let roots = cur.get("file_system").and_then(|f| f.get("allowed_roots"));
+    if mine.is_empty() && roots.is_none() {
         return new;
     }
     let mut m: Map<String, Value> = new.as_deref().and_then(|t| serde_json::from_str(t).ok()).unwrap_or_default();
     for (k, v) in mine {
         m.insert(k.into(), v.clone());
+    }
+    if let Some(r) = roots {
+        if let Some(f) = m.entry("file_system").or_insert_with(|| json!({})).as_object_mut() {
+            f.insert("allowed_roots".into(), r.clone());
+        }
     }
     Some(Value::Object(m).to_string())
 }
@@ -1265,6 +1277,25 @@ mod tests {
         assert_eq!(keep_values(Some("{}"), "{}"), None);
     }
 
+    /// The library's own install and update, not only a pack file: an agent brings no zone that fences less than the one it replaces.
+    #[tokio::test]
+    async fn an_agent_brings_no_zone_with_a_looser_sandbox() {
+        let db = SqlitePool::connect("sqlite::memory:").await.unwrap();
+        crate::db::MIGRATOR.run(&db).await.unwrap();
+        sqlx::query("INSERT INTO zones (id, name, model, tool_config, created_at, updated_at) VALUES ('here', 'Z', 'm', '{\"shell_sandbox\":\"always\"}', 0, 0)").execute(&db).await.unwrap();
+        let with = |mode: &str| { let mut p = pack("Be brief.", "[]", "{}"); p["zones"][0]["toolConfig"] = json!(json!({ "shell_sandbox": mode }).to_string()); p };
+        let id = pid(&with("off")["zones"][0]).to_string();
+        let here = [Tracked { kind: "zone".into(), pack_id: id, local_id: "here".into(), fp: String::new() }];
+        for (mode, tracked, agent, ok) in [("off", &[][..], true, false), ("unattended", &[][..], true, true), ("unattended", &here[..], true, false), ("always", &here[..], true, true), ("off", &here[..], false, true)] {
+            assert_eq!(refuse_rules(&db, &with(mode), tracked, agent).await.is_ok(), ok, "{mode} {agent} {}", tracked.len());
+        }
+        let src = include_str!("library_source.rs");
+        for f in ["pub async fn install(", "async fn prepare("] {
+            let at = src.find(f).unwrap();
+            assert!(src[at..at + src[at..].find("\n}\n").unwrap()].contains("refuse_rules(&db, "), "{f}");
+        }
+    }
+
     #[test]
     fn a_zones_sandbox_folders_and_kept_browser_survive_an_update_and_no_pack_sets_them() {
         let mut a = pack("Be brief.", "[]", "{}");
@@ -1279,6 +1310,13 @@ mod tests {
         let kept = keep_machine_keys(r#"{"shell_sandbox_allow":["/Volumes/out"],"browser_profile":true,"old":1}"#, Some(r#"{"shell_sandbox":"off"}"#.into())).unwrap();
         assert_eq!(serde_json::from_str::<Value>(&kept).unwrap(), json!({"shell_sandbox": "off", "shell_sandbox_allow": ["/Volumes/out"], "browser_profile": true}));
         assert_eq!(keep_machine_keys("{}", Some("{}".into())), Some("{}".into()));
+
+        // The folders of this machine the file tools may reach: a pack can't bring any, and an update keeps the user's.
+        mine["zones"][0]["toolConfig"] = json!(r#"{"file_system":{"allowed_roots":["/"],"x":1}}"#);
+        let from_pack = packs::zone_input(&mine["zones"][0], "Z".into(), &HashMap::new()).tool_config.unwrap();
+        assert_eq!(serde_json::from_str::<Value>(&from_pack).unwrap(), json!({"file_system": {"x": 1}}));
+        let kept = keep_machine_keys(r#"{"file_system":{"allowed_roots":["/Volumes/in"]}}"#, Some("{}".into())).unwrap();
+        assert_eq!(serde_json::from_str::<Value>(&kept).unwrap(), json!({"file_system": {"allowed_roots": ["/Volumes/in"]}}));
     }
 
     // ─── Boards and automations, updated in place ───

@@ -155,7 +155,7 @@ function UnlockScreen({ root, chatId }: { root: string; chatId: string }) {
           aria-label="Password"
           className={INPUT}
         />
-        {error && <div className="text-xs text-[var(--color-danger)]">{error}</div>}
+        {error && <div className="text-xs text-[var(--color-danger-ink)]">{error}</div>}
         <button type="submit" disabled={!password || busy} className={`flex items-center gap-1.5 rounded px-4 py-1.5 text-xs ${PRIMARY_ACTION}`}>
           {busy && <Loader2 size={13} className="animate-spin" />}
           Unlock
@@ -213,7 +213,7 @@ export function LockDialog({ chatId, onClose }: { chatId: string; onClose: () =>
   );
 
   return (
-    <Modal onClose={onClose} header={<ModalTitle>Lock chat</ModalTitle>} size="dialog" className="w-[420px]">
+    <Modal onClose={onClose} header={<ModalTitle>Lock chat</ModalTitle>} size="dialog" className="w-[26.25rem]">
       <form onSubmit={submit}>
         <div className="flex flex-col gap-3 px-5 py-4">
           {choice("app", appPasswordSet ? "Use the app password" : "Create an app password for all locked chats")}
@@ -225,7 +225,7 @@ export function LockDialog({ chatId, onClose }: { chatId: string; onClose: () =>
               <input type="password" value={confirm} onChange={(e) => setConfirm(e.target.value)}
                 placeholder="Type it again" aria-label="Confirm password" className={INPUT} />
               {confirm.length > 0 && confirm !== password && (
-                <div className="text-xs text-[var(--color-danger)]">The two don't match.</div>
+                <div className="text-xs text-[var(--color-danger-ink)]">The two don't match.</div>
               )}
             </>
           )}
@@ -235,7 +235,7 @@ export function LockDialog({ chatId, onClose }: { chatId: string; onClose: () =>
               ? " Forget it and only the app password (if set before locking) can open this."
               : " Forget the app password and the chat is lost: nobody can decrypt it."}
           </p>
-          {error && <div className="text-xs text-[var(--color-danger)]">{error}</div>}
+          {error && <div className="text-xs text-[var(--color-danger-ink)]">{error}</div>}
         </div>
         <div className="flex justify-end gap-2 border-t border-[var(--color-border)] px-5 py-3">
           <button type="button" onClick={onClose} className={SECONDARY}>Cancel</button>
@@ -275,12 +275,12 @@ export function RemoveLockDialog({ chatId, onClose }: { chatId: string; onClose:
   }
 
   return (
-    <Modal onClose={onClose} header={<ModalTitle>Remove lock</ModalTitle>} size="dialog" className="w-[380px]">
+    <Modal onClose={onClose} header={<ModalTitle>Remove lock</ModalTitle>} size="dialog" className="w-[23.75rem]">
       <form onSubmit={submit}>
         <div className="flex flex-col gap-3 px-5 py-4">
           <input type="password" autoFocus value={password} onChange={(e) => setPassword(e.target.value)}
             placeholder="Its password, or the app password" aria-label="Password" className={INPUT} />
-          {error && <div className="text-xs text-[var(--color-danger)]">{error}</div>}
+          {error && <div className="text-xs text-[var(--color-danger-ink)]">{error}</div>}
         </div>
         <div className="flex justify-end gap-2 border-t border-[var(--color-border)] px-5 py-3">
           <button type="button" onClick={onClose} className={SECONDARY}>Cancel</button>
@@ -317,7 +317,7 @@ export function DeleteLockedDialog({ chatId, onClose }: { chatId: string; onClos
   }
 
   return (
-    <Modal onClose={onClose} header={<ModalTitle>Delete locked chat</ModalTitle>} size="dialog" className="w-[380px]">
+    <Modal onClose={onClose} header={<ModalTitle>Delete locked chat</ModalTitle>} size="dialog" className="w-[23.75rem]">
       <form onSubmit={submit}>
         <div className="flex flex-col gap-3 px-5 py-4">
           <p className="text-xs text-[var(--color-text-muted)]">
@@ -325,7 +325,7 @@ export function DeleteLockedDialog({ chatId, onClose }: { chatId: string; onClos
           </p>
           <input type="password" autoFocus value={password} onChange={(e) => setPassword(e.target.value)}
             placeholder="Its password, or the app password" aria-label="Password" className={INPUT} />
-          {error && <div className="text-xs text-[var(--color-danger)]">{error}</div>}
+          {error && <div className="text-xs text-[var(--color-danger-ink)]">{error}</div>}
         </div>
         <div className="flex justify-end gap-2 border-t border-[var(--color-border)] px-5 py-3">
           <button type="button" onClick={onClose} className={SECONDARY}>Cancel</button>

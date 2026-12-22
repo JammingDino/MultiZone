@@ -1,3 +1,4 @@
+import { SandboxPlaces } from "../SandboxPlaces";
 import { useEffect, useState } from "react";
 import { browserProfiles, browserWipeProfile, type KeptBrowserProfile } from "@/lib/tauri";
 import { HelpLink } from "@/components/common/HelpModal";
@@ -278,6 +279,7 @@ export function ChatTab() {
         <p className="mb-3 text-xs text-[var(--color-text-muted)]">For models that can't see images.</p>
         <input
           type="text"
+          aria-label="Text recognition language"
           value={appSettings.ocrLanguage}
           onChange={(e) => setAppSettings({ ocrLanguage: e.target.value.trim() })}
           placeholder="eng"
@@ -463,11 +465,11 @@ export function AgentsTab() {
           <span className="text-xs text-[var(--color-text-muted)]">minutes (0 is no limit)</span>
         </div>
       </section>
-      <section data-search="write folders|network|read files">
+      <section data-search="write folders|network|read files|ssh|aws|keys|passwords|credentials|keychain">
         <h3 className="mb-1 text-sm font-medium">Shell sandbox</h3>
         <p className="mb-3 text-xs text-[var(--color-text-muted)]">
           {IS_MAC
-            ? "Commands write only in the project, added folders, temp and tool caches. They can still read files and use the network."
+            ? "Commands write only in the project, added folders, temp and tool caches. They can use the network and read files, but not places with saved keys and passwords."
             : "Not on this OS yet: commands run with your normal rights."}
         </p>
         <OptionCards
@@ -479,6 +481,7 @@ export function AgentsTab() {
             ["off", "Off", "Commands run with your normal rights."],
           ]}
         />
+        <SandboxPlaces />
       </section>
       <section data-search="searxng|json|search engines">
         <h3 className="mb-1 text-sm font-medium">Web search</h3>
@@ -733,13 +736,14 @@ export function AgentsTab() {
         </label>
       </section>
       <section>
-        <h3 className="mb-3 text-sm font-medium">Multi-zone run mode</h3>
+        <h3 className="mb-1 text-sm font-medium">Side by side</h3>
+        <p className="mb-3 text-xs text-[var(--color-text-muted)]">When several zones or models answer the same message.</p>
         <OptionCards
           value={appSettings.perspectiveMode}
           onChange={(perspectiveMode) => setAppSettings({ perspectiveMode })}
           options={[
-            ["parallel",   "Parallel",   "All zones at once — fastest."],
-            ["sequential", "Sequential", "One at a time — each zone sees the replies before it. Easier on local VRAM."],
+            ["parallel",   "All at once",   "Fastest."],
+            ["sequential", "One at a time", "Each sees the replies before it. Easier on local models' memory."],
           ]}
         />
       </section>

@@ -129,15 +129,16 @@ export function rowsFor(paneHeight: number, setting: number): number {
   return Math.max(3, Math.min(8, Math.floor((paneHeight - 360) / 52)));
 }
 
-export type TryKind = "file" | "research" | "board" | "meeting" | "goal";
-const TRY_ORDER: TryKind[] = ["file", "research", "board", "meeting", "goal"];
+export type TryKind = "side" | "file" | "research" | "board" | "meeting" | "goal";
+const TRY_ORDER: TryKind[] = ["side", "file", "research", "board", "meeting", "goal"];
 
 /** "Try one of these" for the free rows: kinds you have not used yet first; they give way as your own rows arrive. */
-export function tryRows(own: HomeRow[], hasGoal: boolean, free: number): TryKind[] {
+export function tryRows(own: HomeRow[], hasGoal: boolean, free: number, hasSide = false): TryKind[] {
   const used = new Set<TryKind>();
   if (own.some((r) => r.kind === "board")) used.add("board");
   if (own.some((r) => r.kind === "notebook")) used.add("meeting");
   if (hasGoal) used.add("goal");
+  if (hasSide) used.add("side");
   const order = [...TRY_ORDER.filter((k) => !used.has(k)), ...TRY_ORDER.filter((k) => used.has(k))];
   return free > 0 && own.length < 5 ? order.slice(0, free) : [];
 }

@@ -1,6 +1,6 @@
 # MultiZone
 
-A desktop LLM chat application built with Tauri + React + Rust. Supports multiple named "zones" (LLM configurations), perspective mode (send the same message to several zones simultaneously), projects, tags, file attachments, and an extensible tool system including web search.
+A desktop LLM chat application built with Tauri + React + Rust. Supports multiple named "zones" (LLM configurations), Side by side (ask several models the same thing at once), projects, tags, file attachments, and an extensible tool system including web search.
 
 ![MultiZone — one prompt, every model, side by side](promo/01-hero.png)
 
@@ -14,17 +14,17 @@ Prefer to build it yourself? See [CONTRIBUTING.md](CONTRIBUTING.md).
 
 ## First run
 
-On first launch, go to **Settings** to add a provider (any OpenAI-compatible API endpoint + key), then create a **Zone** pointing at that provider and choosing a model. The zone library also ships curated zones you can install in one action.
+On first launch MultiZone looks for model servers already running on your computer (Ollama, LM Studio, llama.cpp, Jan and others). If it finds one, press **Start chatting** and you are in. Otherwise paste a key for any OpenAI-compatible service, or use your Claude or Codex plan. Later, create a **Zone** to give a model its own instructions and tools. The zone library also ships curated zones you can install in one action.
 
-## Perspective mode
+## Side by side
 
-Each zone is its own provider, model, system prompt and toolset — a frontier API, a self-hosted endpoint, or a model on your own GPU. Add a zone as a *perspective* and every message you send fans out to all of them in parallel: one shared thread, independent replies you can read side by side. There is no fixed number — one zone or twenty, whatever you configure.
+Each zone is its own provider, model, system prompt and toolset — a frontier API, a self-hosted endpoint, or a model on your own GPU. Pick **Side by side** on the home screen and two of your models answer the same message; add a third, or add zones to any chat, and every message you send fans out to all of them: one shared thread, independent replies you can read side by side. There is no fixed number — one zone or twenty, whatever you configure.
 
-![How perspective mode works](promo/02-perspectives.png)
+![How Side by side works](promo/02-perspectives.png)
 
 ## Multizone mode — the Response Leader
 
-Where perspective mode shows you every model's answer, Multizone mode resolves them into one. A zone flagged as a **Response Leader** doesn't answer from its own knowledge: it spawns a panel of sub-agent zones via `spawn_subagent`, briefs each one on a deliberately *opposing* angle rather than forwarding your message, cross-examines them against each other with `send_subchat_message`, and only then writes a single synthesized answer.
+Where Side by side shows you every model's answer, Multizone mode resolves them into one. A zone flagged as a **Response Leader** doesn't answer from its own knowledge: it spawns a panel of sub-agent zones via `spawn_subagent`, briefs each one on a deliberately *opposing* angle rather than forwarding your message, cross-examines them against each other with `send_subchat_message`, and only then writes a single synthesized answer.
 
 While a leader is driving them, sub-agents can't reach you — their `ask_user` calls are suppressed, since a question raised in a chat nobody is watching would wait forever. The whole leader → sub-agent call tree is inspectable inline in the stack tracer, with every subchat transcript openable, and you can open a subchat and **talk to the sub-agent yourself**: it takes messages like any other chat, exports like any other chat, and can ask *you* a question when you are the one who sent. Exporting the chat keeps them: sub-agent conversations are nested under the turns that spawned them in both the Markdown and PDF exports, with each turn attributed to the zone that wrote it, so a prompt from the leader is never presented as something you asked for. Turn it off under **Settings → Appearance → Chat export** when you only want the conversation you were part of.
 
@@ -281,7 +281,7 @@ Everything else needs the bearer token. Rather than reproduce the whole surface 
 curl http://127.0.0.1:8765/api/routes | jq -r '.routes[] | "\(.method)\t\(.path)\t\(.description)"'
 ```
 
-The surface covers chats and messages, zones, providers, projects, tags, perspectives and sub-agents, skills, memory, MCP servers, knowledge indexes, checkpoints and the review queue, tool and token usage, settings, and the markdown mirror — reads and writes both, so a script can provision the app rather than only drive it. A test pairs every Tauri command with either a route or an explicit "GUI-only" reason, so a new capability cannot ship API-invisible without failing the build.
+The surface covers chats and messages, zones, providers, projects, tags, side by side answers and sub-agents, skills, memory, MCP servers, knowledge indexes, checkpoints and the review queue, tool and token usage, settings, and the markdown mirror — reads and writes both, so a script can provision the app rather than only drive it. A test pairs every Tauri command with either a route or an explicit "GUI-only" reason, so a new capability cannot ship API-invisible without failing the build.
 
 The most-used handful:
 
@@ -296,7 +296,8 @@ The most-used handful:
 | `POST` | `/api/chats/:id/cancel` | Cancel the in-flight stream. |
 | `POST` | `/api/chats/:id/zone` | Set the primary zone. Body: `{ "zoneId" }`. |
 | `POST` | `/api/chats/:id/approval` | Answer a pending tool approval. Body: `{ "approved", "zoneId"?, "hunks"? }`. |
-| `GET`/`POST`/`DELETE` | `/api/chats/:id/perspectives` | List/add/remove perspective zones. Body for add/remove: `{ "zoneId" }`. |
+| `GET`/`POST`/`DELETE` | `/api/chats/:id/perspectives` | Side by side: list/add/remove the zones that answer beside the chat's own. Body for add/remove: `{ "zoneId" }`. |
+| `POST` | `/api/chats/:id/models` | Side by side: ask two or more models in this chat. Body: `{ "models": [{ "providerId", "model" }] }`. |
 | `GET` | `/api/zones` · `/api/projects` · `/api/tags` | List each. `POST` to create or update; `DELETE /:id` to remove. |
 | `PATCH` | `/api/settings/:key` | Merge fields into a JSON settings row — `PATCH /api/settings/theme -d '{"mode":"dark"}'` switches to dark mode without re-sending every other appearance setting. `PUT` still writes a row whole. |
 | `GET`/`PATCH` | `/api/theme` | The appearance settings in force, plus a schema for them: every field with its type, range, default and meaning, and the palette-key ↔ CSS-variable table. `PATCH` validates what you send and names what is wrong with a patch it rejects, rather than writing a misspelled field and reporting success. |
@@ -378,9 +379,9 @@ The app talks to other computers when you set it up to: a cloud model, web searc
 It also does a few things without being asked:
 
 - **The desktop app checks GitHub for an update** shortly after it starts. Turn it off in **Settings → Data**.
-- **Opening a chat** asks its provider for its model list, and sometimes downloads a public list of model sizes from models.dev.
+- **Opening a chat** may ask its provider for its model list (at most daily), and for a cloud provider sometimes downloads a public list of model sizes from models.dev (at most weekly).
 - **A font you picked** (anything but Inter, which comes with the app) is downloaded from Google Fonts.
-- **Pictures linked in an answer** are loaded from their sites.
+- **Pictures linked in an answer** are loaded from their sites. Settings → Appearance can make them ask first, or never load.
 
 **Provider API keys are stored in plain text** in the app's database, not encrypted and not in the system's keychain.
 

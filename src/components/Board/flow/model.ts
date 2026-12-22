@@ -256,6 +256,8 @@ export function toInput(f: Flow, t: Trigger): TriggerInput {
 
 // ── Where steps go ──
 export const NODE = { w: 260, h: 112, gx: 62, gy: 30, py: 56 };
+/** How far down a step its output is: a split's Yes and No both under its header, so neither runs into its name or how it went. */
+export const outY = (p: Port): number => NODE.py + (p === "yes" ? -2 : p === "no" ? 30 : 0);
 /** The frame's band at its top, and the room round its steps. */
 export const HEAD = 80;
 const PAD = { x: 24, y: 24 };

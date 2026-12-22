@@ -922,6 +922,7 @@ fn zone_from_draft(d: crate::commands::zones::ZoneInput) -> Zone {
         fallback_zone_id: d.fallback_zone_id,
         approvals: d.approvals,
         library_entry_id: None,
+        chat_id: None,
         created_at: 0,
         updated_at: 0,
     }
@@ -2017,6 +2018,7 @@ mod section_tests {
             fallback_zone_id: None,
             approvals: None,
             library_entry_id: None,
+            chat_id: None,
             created_at: 0,
             updated_at: 0,
         }

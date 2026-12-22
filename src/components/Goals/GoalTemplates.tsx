@@ -76,14 +76,14 @@ export function SaveAsTemplate({ goalId, title, hasFolder }: { goalId: string; t
       <button type="button" className={BTN} onClick={() => { setName(title); setSaved(null); setOpen(true); }}><BookmarkPlus size={13} /> Save as template</button>
       {saved && <span role="status" className="self-center text-xs text-[var(--color-text-muted)]">Saved “{saved}”. Find it under New goal, From a template.</span>}
       {open && (
-        <Modal onClose={() => setOpen(false)} header={<ModalTitle>Save as template</ModalTitle>} size="dialog" className="w-[400px]">
+        <Modal onClose={() => setOpen(false)} header={<ModalTitle>Save as template</ModalTitle>} size="dialog" className="w-[25rem]">
           <form className="space-y-3 p-4" onSubmit={(e) => { e.preventDefault(); if (name.trim()) save(); }}>
             <label className="block text-xs text-[var(--color-text-muted)]">Name
               <input autoFocus className="mt-1 w-full rounded border border-[var(--color-border)] bg-[var(--color-bg)] px-2 py-1.5 text-sm text-[var(--color-text)] outline-none focus:border-[var(--color-accent)]" value={name} onChange={(e) => setName(e.target.value)} />
             </label>
             <p className="text-xs text-[var(--color-text-muted)]">Keeps the description, finish line, tests, cap, check-in time, workers, zones and the plan's step titles. Not the results, branches or chats. Write <code>{"{{name}}"}</code> in the text to leave a blank for next time.</p>
             {hasFolder && <label className="flex items-center gap-2 text-xs"><input type="checkbox" checked={keep} onChange={(e) => setKeep(e.target.checked)} /> Keep the folder</label>}
-            {error && <p role="alert" className="text-xs text-[var(--color-danger,#c33)]">{error}</p>}
+            {error && <p role="alert" className="text-xs text-[var(--color-danger-ink,#c33)]">{error}</p>}
             <div className="flex justify-end gap-2">
               <button type="button" onClick={() => setOpen(false)} className="rounded px-3 py-1.5 text-xs text-[var(--color-text-muted)] hover:bg-[var(--color-panel-hover)]">Cancel</button>
               <button type="submit" disabled={!name.trim()} className="rounded border border-[var(--color-border)] px-3 py-1.5 text-xs hover:border-[var(--color-accent)] disabled:opacity-50">Save</button>

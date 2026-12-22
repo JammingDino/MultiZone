@@ -105,7 +105,8 @@ export function ChartBlock({ data, caption, height }: { data: ChartData; caption
   const theme = useChartTheme();
   const [hover, setHover] = useState<Hover | null>(null);
   const setComposerDraft = useApp((s) => s.setComposerDraft);
-  const [ref, width] = useMeasuredWidth(600);
+  const [ref, shown] = useMeasuredWidth(600);
+  const width = Math.round(shown / useApp((s) => s.uiPx / 16)); // drawn as at 100%, then shown at the interface size, words and all
   const [showData, setShowData] = useKept(`chartData:${useMemo(() => contentKey(JSON.stringify(data)), [data])}`, false);
   const [copied, setCopied] = useState(false);
 
@@ -195,7 +196,7 @@ export function ChartBlock({ data, caption, height }: { data: ChartData; caption
             onBlur: () => setHover(null),
           })}
         >
-          <div ref={ref} className="w-full" dangerouslySetInnerHTML={svg} />
+          <div ref={ref} className={`w-full ${width === shown ? "" : "[&>svg]:h-auto [&>svg]:w-full"}`} dangerouslySetInnerHTML={svg} />
           {hover && data.labels[hover.i] !== undefined && (
             <div
               role="tooltip"
@@ -289,7 +290,7 @@ export function ChartBlock({ data, caption, height }: { data: ChartData; caption
 export function ChartError({ message }: { message: string }) {
   return (
     <div className="my-2 rounded border border-[var(--color-danger)] bg-[var(--color-panel)] p-3 text-xs">
-      <div className="mb-1 text-[var(--color-danger)]">Chart error:</div>
+      <div className="mb-1 text-[var(--color-danger-ink)]">Chart error:</div>
       <pre className="whitespace-pre-wrap">{message}</pre>
     </div>
   );
