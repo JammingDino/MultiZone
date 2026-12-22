@@ -139,7 +139,7 @@ export function NotebookPanel({ boardId, notebookId, out, side, onOut, onSide, t
         </div>
       )}
       {opened && (
-        <div hidden={!out} style={{ top, bottom, ...(full ? { left: edge, right: Math.min(edge, 8) } : at), transform: dx ? `translateX(${dx}px)` : undefined }} className={`pointer-events-none absolute ${full ? "z-40" : "z-20"}`}>
+        <div hidden={!out} style={{ top, bottom, ...(full ? { left: edge, right: edge } : at), transform: dx ? `translateX(${dx}px)` : undefined }} className="pointer-events-none absolute z-20" /* under the bars, so their More opens over it */>
         <div className="flex max-h-full">
           <aside ref={box} aria-label="Notebook" onKeyDown={(e) => e.stopPropagation()}
             className={`pointer-events-auto flex max-h-full min-h-0 flex-col mz-ink rounded-2xl bg-[var(--color-panel)] text-xs ${full ? "w-full" : "w-80"}`}>
