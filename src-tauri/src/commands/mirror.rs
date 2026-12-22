@@ -322,13 +322,13 @@ fn write_chat_file(dir: &Path, chat_id: &str, slug: &str, md: &str) -> AppResult
             let name = entry.file_name();
             let name = name.to_string_lossy();
             if name.ends_with(&suffix) && *name != *target && entry.path().is_file() {
-                keep_edited(&entry.path())?;
+                keep_edited(&entry.path(), md)?;
                 let _ = std::fs::remove_file(entry.path());
             }
         }
     }
     let path = dir.join(target);
-    keep_edited(&path)?;
+    keep_edited(&path, md)?;
     let md = stamped(md);
     // Record the content we're about to write so the watcher can tell our own
     // write apart from an external edit and skip the round-trip (0.7.2 two-way).
@@ -342,8 +342,9 @@ fn write_chat_file(dir: &Path, chat_id: &str, slug: &str, md: &str) -> AppResult
 const KEPT: &str = " (your edit ";
 
 /// A chat's file someone changed since the app wrote it, and the chat doesn't say so (edited while the app was closed,
-/// a turn added): move it to a name of its own before it is written over. The same words again take the same name.
-fn keep_edited(path: &Path) -> std::io::Result<()> {
+/// a turn added): move it to a name of its own before `md`, the chat now, is written over it. The same words again take the
+/// same name.
+fn keep_edited(path: &Path, md: &str) -> std::io::Result<()> {
     let bytes = match std::fs::read(path) {
         Err(e) if e.kind() == std::io::ErrorKind::NotFound => return Ok(()),
         read => read?,
@@ -354,8 +355,12 @@ fn keep_edited(path: &Path) -> std::io::Result<()> {
     if !(recoded || edited_since(src)) || was_our_write(path, src) {
         return Ok(());
     }
+    let words = said(src, &[]);
+    if !recoded && said(md, &[]).starts_with(&words) {
+        return Ok(()); // the chat has all of it: taken in before a restart, and gone on since
+    }
     let stem = path.file_stem().unwrap_or_default().to_string_lossy();
-    std::fs::rename(path, path.with_file_name(format!("{stem}{KEPT}{}).md", &digest(src)[..8])))
+    std::fs::rename(path, path.with_file_name(format!("{stem}{KEPT}{}).md", &digest(&words.join("\n"))[..8])))
 }
 
 /// Line ends don't count: editors and sync tools change them, and a message can hold `\r\n` itself.
@@ -872,18 +877,20 @@ async fn title_of(db: &SqlitePool, chat_id: &str) -> Option<String> {
     sqlx::query_scalar("SELECT title FROM chats WHERE id = ?1").bind(chat_id).fetch_optional(db).await.ok().flatten()
 }
 
-/// The lines of a chat's file that are the user's to change: no blank ones, no title heading (the front matter has it),
-/// none of the app's own times.
-fn said<'a>(md: &'a str, headings: &[String]) -> Vec<&'a str> {
-    let own = |l: &str| ["written: ", "updated: ", "exported: "].iter().any(|k| l.starts_with(k));
-    let mut fences = 0;
-    md.lines()
-        .map(str::trim_end)
-        .filter(|l| {
-            fences += usize::from(*l == "---");
-            !(l.is_empty() || (fences < 2 && own(l)) || headings.iter().any(|h| h == l))
-        })
-        .collect()
+/// What a chat's file says that is the user's to change: the words of its front matter in any order (editors write that
+/// their own way) without the app's own times, then its lines, without blank ones and the title's `headings`.
+fn said(md: &str, headings: &[String]) -> Vec<String> {
+    let mut lines = md.lines().map(str::trim_end).peekable();
+    let mut front = Vec::new();
+    if lines.next_if_eq(&"---").is_some() {
+        let own = |l: &str| ["written:", "created:", "updated:", "exported:"].iter().any(|k| l.starts_with(k));
+        for l in lines.by_ref().take_while(|l| *l != "---").filter(|l| !own(l)) {
+            front.extend(l.split(|c: char| !c.is_alphanumeric()).filter(|w| !w.is_empty()));
+        }
+    }
+    front.sort_unstable();
+    let body = lines.filter(|l| !l.is_empty() && !headings.iter().any(|h| h == l));
+    std::iter::once(front.join(" ")).chain(body.map(str::to_string)).collect()
 }
 
 /// Pull `chat_id` from a document's frontmatter, if present.
@@ -1104,6 +1111,40 @@ mod tests {
 
         assert!(remove_chat_files(d.path(), "c1").is_empty());
         assert_eq!(std::fs::read_dir(d.path()).unwrap().count(), 0, "deleting or locking the chat takes them too");
+    }
+
+    /// An edit the chat took in, then a restart, then a message: the chat says it all, so there is nothing to keep. Nor is
+    /// there after a program that only writes the front matter its own way.
+    #[tokio::test]
+    async fn what_the_chat_already_says_is_not_kept() {
+        let (db, d, p) = tea(&[("user", r#"[{"type":"text","text":"Green or blakc?"}]"#)]).await;
+        let say = |id: &'static str, at: i64| {
+            let db = db.clone();
+            async move {
+                sqlx::query("INSERT INTO messages (id, chat_id, role, content, created_at) VALUES (?1, 'c1', 'user', '[{\"type\":\"text\",\"text\":\"And milk?\"}]', ?2)").bind(id).bind(at).execute(&db).await.unwrap();
+            }
+        };
+        edit(&p, "blakc", "black");
+        assert_eq!(sync_file(&db, &p).await.as_deref(), Some("c1"));
+        last_written().lock().unwrap().remove(&p); // a new start remembers nothing
+        say("m8", 8).await;
+        save(&db, d.path()).await;
+        assert!(kept(d.path()).is_empty(), "{:?}", kept(d.path()));
+
+        edit(&p, "title: Tea\nchat_id: c1", "chat_id: \"c1\"\ntitle: 'Tea'");
+        edit(&p, "updated: ", "updated: about ");
+        say("m9", 9).await;
+        save(&db, d.path()).await;
+        assert!(kept(d.path()).is_empty(), "{:?}", kept(d.path()));
+
+        // The same words, saved again with another time of the app's own in them: still one copy.
+        for time in ["one", "two"] {
+            edit(&p, "Green", "Red");
+            edit(&p, "exported: ", &format!("exported: {time} "));
+            last_written().lock().unwrap().remove(&p);
+            save(&db, d.path()).await;
+        }
+        assert_eq!(kept(d.path()).len(), 1);
     }
 
     /// The live watcher takes in words and a title; anything else in the file is only there.

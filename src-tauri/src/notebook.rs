@@ -1210,6 +1210,7 @@ fn rec_key(id: &str) -> String { format!("notebook:{id}") }
 pub async fn record_start(app: &AppHandle, id: &str, device: Option<String>, in_page: bool) -> AppResult<Notebook> {
     let st = app.state::<AppState>();
     get(&st.db, id).await?;
+    let _saving = SAVING.lock().await;
     nothing_held(id)?;
     if !in_page {
         let mut sessions = st.voice_sessions.lock().await;
