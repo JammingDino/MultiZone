@@ -1459,7 +1459,7 @@ mod tests {
         sqlx::query("INSERT INTO zones (id, name, model, tool_config, created_at, updated_at) VALUES ('here', 'Z', 'm', '{\"shell_sandbox\":\"always\"}', 0, 0)").execute(&db).await.unwrap();
         let with = |mode: &str| { let mut p = pack("Be brief.", "[]", "{}"); p["zones"][0]["toolConfig"] = json!(json!({ "shell_sandbox": mode }).to_string()); p };
         let id = pid(&with("off")["zones"][0]).to_string();
-        let here = [Tracked { kind: "zone".into(), pack_id: id, local_id: "here".into(), fp: String::new() }];
+        let here = [Tracked { kind: "zone".into(), pack_id: id, local_id: "here".into(), fp: String::new(), given: None }];
         for (mode, tracked, agent, ok) in [("off", &[][..], true, false), ("unattended", &[][..], true, true), ("unattended", &here[..], true, false), ("always", &here[..], true, true), ("off", &here[..], false, true)] {
             assert_eq!(refuse_rules(&db, &with(mode), tracked, agent).await.is_ok(), ok, "{mode} {agent} {}", tracked.len());
         }

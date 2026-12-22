@@ -211,7 +211,7 @@ pub struct TriggerInput {
     /// A pack's update: the runs that are going, also one that waits for the user's answer, keep to what they began with.
     /// Unlike a change the user makes, it isn't one they made with that run in mind.
     #[serde(skip)]
-    keep_runs: bool,
+    pub keep_runs: bool,
 }
 
 /// The most a trigger may catch up on at once.
