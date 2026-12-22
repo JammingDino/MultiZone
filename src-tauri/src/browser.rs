@@ -1302,6 +1302,11 @@ impl Session {
             None if tool == "browser_click" => click_point(args),
             None => None,
         };
+        if let Some((x, y)) = point {
+            if self.hover(x, y).await.is_err() {
+                return v;
+            }
+        }
         // Refused by the step itself, so nothing to ask about.
         if tool == "browser_type" && point.is_some() && self.facts(point).await.is_ok_and(|f| is_button(&f)) {
             return v;
@@ -1423,8 +1428,13 @@ impl Session {
         self.cdp.input("Input.dispatchMouseEvent", p).await
     }
 
+    /// The mouse over the spot: a page may change what it says on hover, so it is judged from here.
+    async fn hover(&self, x: f64, y: f64) -> Result<(), String> {
+        self.mouse("mouseMoved", x, y, json!({ "button": "none" })).await
+    }
+
     pub async fn click_at(&self, x: f64, y: f64) -> Result<(), String> {
-        self.mouse("mouseMoved", x, y, json!({ "button": "none" })).await?;
+        self.hover(x, y).await?;
         self.mouse("mousePressed", x, y, json!({})).await?;
         self.mouse("mouseReleased", x, y, json!({})).await
     }
@@ -1468,7 +1478,7 @@ impl Session {
     /// The centre of the element `args` names (in the top page's pixels, whichever frame it is in), scrolled into view.
     async fn locate(&mut self, args: &Value) -> Result<(f64, f64, String), String> {
         let body = format!(
-            "const el = {}; if (!el) return null; el.scrollIntoView({{block: 'center', inline: 'center'}}); const r = el.getBoundingClientRect(); return [r.left + r.width / 2, r.top + r.height / 2, label(el)];",
+            "const el = {}; if (!el) return null; el.scrollIntoView({{block: 'center', inline: 'center', behavior: 'instant'}}); return (async () => {{ let r = el.getBoundingClientRect(); for (let i = 0; i < 40; i++) {{ await new Promise(done => setTimeout(done, 30)); const n = el.getBoundingClientRect(); const still = n.top === r.top && n.left === r.left; r = n; if (still) break; }} return [r.left + r.width / 2, r.top + r.height / 2, label(el)]; }})();",
             finder(args)
         );
         let frames = self.frames().await;
@@ -1604,6 +1614,7 @@ pub async fn act(db: &SqlitePool, chat_id: &str, tool: &str, args: &Value, env: 
                 }
                 _ => s.locate(args).await?,
             };
+            s.hover(x, y).await?;
             s.hold_to(Act::Click, Some((x, y)), &approved.click, false).await?;
             s.click_at(x, y).await?;
             s.wait_settled().await;
@@ -1613,6 +1624,7 @@ pub async fn act(db: &SqlitePool, chat_id: &str, tool: &str, args: &Value, env: 
             let text = args["text"].as_str().ok_or("browser_type needs `text`")?;
             if let Some(target) = typed_field(args) {
                 let (x, y, _) = s.locate(&target).await?;
+                s.hover(x, y).await?;
                 if s.facts(Some((x, y))).await.is_ok_and(|f| is_button(&f)) {
                     return Err("That is a button or a link, not a field, so nothing was typed or pressed. Press it with browser_click.".into());
                 }
@@ -2584,6 +2596,31 @@ mod tests {
             let r = step(&db, chat, "browser_click", args).await;
             if r.is_err() || hit_list(chat).await != "Apples" {
                 wrong.push(format!("redrawn: {r:?} {:?}", hit_list(chat).await));
+            }
+        }
+        close(chat).await;
+        assert!(wrong.is_empty(), "\n{}", wrong.join("\n"));
+    }
+
+    #[tokio::test]
+    async fn what_is_judged_is_what_is_under_the_mouse_once_the_page_stands_still() {
+        if test_browser().is_none() {
+            return eprintln!("skipped: no test Chromium");
+        }
+        let chat = "hover-test";
+        let (db, page) = on(chat, "/hover").await;
+        let mut wrong: Vec<String> = vec![];
+        for (path, expr, args, want, hit) in [("/hover", "hov", None, "Buy now", "Buy now"), ("/smooth", "far", Some(json!({ "text": "Place order" })), "Place order", "far")] {
+            visit(&db, chat, &page.replace("/hover", path)).await;
+            let args = match args {
+                Some(a) => a,
+                None => point(chat, expr).await,
+            };
+            let card = submit_check(chat, "browser_click", &args.to_string()).await.unwrap_or_default();
+            run_js(chat, "scrollTo({top:0,behavior:'instant'})").await;
+            let r = step(&db, chat, "browser_click", args).await;
+            if !card.contains(want) || r.is_err() || hit_list(chat).await != hit {
+                wrong.push(format!("{path}: {card:?} {r:?} {:?}", hit_list(chat).await));
             }
         }
         close(chat).await;
