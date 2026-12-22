@@ -346,7 +346,7 @@ export function AutomationsTab() {
                     {t.lastError && <div className="mt-1 text-2xs text-[var(--color-danger-ink)]">{t.lastError}</div>}
                   </div>
                   <div className="mz-fold-acts mz-fold-words">
-                  <button title="Run now" onClick={() => api.fireTrigger(t.id).catch(reportError("Couldn't start the run"))} className={ICON}><Play size={14} /></button>
+                  <button title="Run now" onClick={(e) => e.detail < 2 && api.fireTrigger(t.id).catch(reportError("Couldn't start the run"))} className={ICON}><Play size={14} /></button>
                   <button title={t.enabled ? "Pause" : "Resume"} onClick={() => api.setTriggerEnabled(t.id, !t.enabled).catch(reportError("Couldn't change it"))} className={ICON}>
                     {t.enabled ? <Pause size={14} /> : <Check size={14} />}
                   </button>
@@ -375,7 +375,7 @@ export function AutomationsTab() {
                             {r.error && <span className={`block break-words ${r.status === "skipped" ? "text-[var(--color-text-muted)]" : "text-[var(--color-danger-ink)]"}`}>{r.error}</span>}
                           </span>
                           {(r.status === "failed" || (r.status === "skipped" && !r.event.leftOut)) && (
-                            <button className="shrink-0 text-[var(--color-accent)] hover:underline" title={r.status === "failed" ? "Goes on from the step that failed" : "Starts it now"} onClick={() => api.retryTriggerRun(r.id).catch(reportError("Couldn't start the run"))}>
+                            <button className="shrink-0 text-[var(--color-accent)] hover:underline" title={r.status === "failed" ? "Goes on from the step that failed" : "Starts it now"} onClick={(e) => e.detail < 2 && api.retryTriggerRun(r.id).catch(reportError("Couldn't start the run"))}>
                               {r.status === "failed" ? "Try again" : "Run it"}
                             </button>
                           )}

@@ -858,6 +858,7 @@ export function HomeScreen() {
           )}
           <textarea
             ref={taRef}
+            data-composer=""
             value={text}
             onChange={(e) => {
               setText(e.target.value);

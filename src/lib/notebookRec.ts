@@ -68,13 +68,14 @@ const here = () => (isLocalBrowser() ? "own" : currentSession()?.deviceId ?? "ow
 /** Keep the recording on disk as it grows; the lock tells another page of this browser that it is still being made. */
 function keepSafe(id: string, rec: WavRecording) {
   const on = here();
+  const held = () => recs.get(id)?.rec === rec || !!recs.get(id)?.src; // recording, or stopped and not saved yet
   void navigator.locks?.request(lockName(id), async () => {
     let from = 0;
     while (recs.get(id)?.rec === rec) {
       await new Promise((r) => setTimeout(r, 3000));
       const { chunks, rate } = rec.chunks(from);
-      if (!chunks.length || recs.get(id)?.rec !== rec) continue;
-      try { await addPart({ id, rate, chunks, on }); from += chunks.length; } catch (e) { console.warn("this recording is not being kept on disk", e); }
+      if (!chunks.length || !held()) continue;
+      try { await addPart({ id, rate, chunks, on }); from += chunks.length; if (!held()) await dropParts(id); /* saved meanwhile */ } catch (e) { console.warn("this recording is not being kept on disk", e); }
     }
   });
 }

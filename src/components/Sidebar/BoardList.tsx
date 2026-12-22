@@ -14,14 +14,24 @@ import { openBoardMenu, whatGoes } from "./BoardOptions";
 /** Open a board's tab in the focused pane. */
 export const openBoard = (id: string) => useApp.getState().updateTabLayout((l) => openTab(l, boardTab(id)));
 
+/** The second press of a double click gives what the first one makes, not another. */
+export function onePress<A extends unknown[]>(make: (...a: A) => Promise<string>) {
+  let last: Promise<string> | null = null, at = 0;
+  return (...a: A) => {
+    if (last && performance.now() - at < 500) return last;
+    at = performance.now();
+    return (last = make(...a));
+  };
+}
+
 /** Make a board and open it, named for renaming at once. */
-export async function newBoard(title = "Untitled board", projectId?: string): Promise<string> {
+export const newBoard = onePress(async (title: string = "Untitled board", projectId?: string) => {
   const b = await api.createBoard(title, projectId);
   // Open at once: the list comes by itself, with the change it was told of.
   useApp.setState((s) => ({ boards: [b, ...s.boards.filter((x) => x.id !== b.id)] }));
   openBoard(b.id);
   return b.id;
-}
+});
 
 /** The Grid (R29): one board with a frame for what is running, each goal and each project, filling themselves; opened. */
 export async function openTheGrid(): Promise<string> {
@@ -33,12 +43,12 @@ export async function openTheGrid(): Promise<string> {
 
 const showNotebook = () => useApp.getState().setAppSettings({ boardNotebookShown: true });
 /** Start a meeting notebook on a board of its own and open it, with its panel out. */
-export async function newNotebook(projectId?: string, title?: string): Promise<string> {
+export const newNotebook = onePress(async (projectId?: string, title?: string) => {
   const nb = await api.createNotebook({ projectId, title });
   await Promise.all([useApp.getState().loadBoards(), showNotebook()]);
   openBoard(nb.boardId);
   return nb.id;
-}
+});
 
 /** What's New's "New notebook": the newest notebook still empty if there is one, else a new one (it made one per press). */
 export async function tryNotebook(): Promise<string> {
