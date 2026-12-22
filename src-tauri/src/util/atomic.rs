@@ -71,7 +71,15 @@ fn stage(path: &Path) -> io::Result<(PathBuf, PathBuf, PathBuf)> {
 /// one, never a half-copied one. Takes `src`'s permissions, as `fs::copy` does.
 pub fn copy(src: &Path, dst: &Path) -> io::Result<u64> {
     let (target, dir, tmp) = stage(dst)?;
-    let staged = fs::copy(src, &tmp).and_then(|n| File::open(&tmp)?.sync_all().map(|_| n));
+    // Windows flushes only through a handle opened for writing. The copy of a read-only file can't be
+    // opened so: it is flushed where reading is enough, and lands unflushed on Windows.
+    let staged = fs::copy(src, &tmp).and_then(|n| match File::options().write(true).open(&tmp) {
+        Ok(f) => f.sync_all().map(|_| n),
+        Err(_) => {
+            let _ = File::open(&tmp).and_then(|f| f.sync_all());
+            Ok(n)
+        }
+    });
     let n = match staged {
         Ok(n) => n,
         Err(e) => {
@@ -111,6 +119,35 @@ mod tests {
         write(&f, b"new").unwrap();
         assert_eq!(fs::read(&f).unwrap(), b"new");
         assert!(leftovers(tmp.path()).is_empty());
+    }
+
+    /// On every system: Windows refuses to flush a file opened for reading, which once failed every copy there.
+    #[test]
+    fn a_copy_lands_also_from_a_read_only_file() {
+        let tmp = tempfile::tempdir().unwrap();
+        let (src, dst, locked) = (tmp.path().join("s.txt"), tmp.path().join("d.txt"), tmp.path().join("l.txt"));
+        fs::write(&src, b"new").unwrap();
+        fs::write(&dst, b"old and longer").unwrap();
+        assert_eq!(copy(&src, &dst).unwrap(), 3);
+        assert_eq!(fs::read(&dst).unwrap(), b"new");
+        let writable = fs::metadata(&src).unwrap().permissions();
+        let mut read_only = writable.clone();
+        read_only.set_readonly(true);
+        fs::set_permissions(&src, read_only).unwrap();
+        assert_eq!(copy(&src, &locked).unwrap(), 3);
+        assert_eq!(fs::read(&locked).unwrap(), b"new");
+        assert!(leftovers(tmp.path()).is_empty());
+        for f in [&src, &locked] {
+            fs::set_permissions(f, writable.clone()).unwrap();
+        }
+    }
+
+    /// The test above can only fail on Windows, so the way of opening is checked here.
+    #[test]
+    fn nothing_flushes_a_copy_only_through_a_reading_handle() {
+        let code = include_str!("atomic.rs").split("#[cfg(test)]").next().unwrap();
+        assert!(code.contains("File::options().write(true).open(&tmp)"));
+        assert!(!code.contains("File::open(&tmp)?.sync_all()"));
     }
 
     #[cfg(unix)]
