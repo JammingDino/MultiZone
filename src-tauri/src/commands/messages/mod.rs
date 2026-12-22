@@ -4085,8 +4085,14 @@ async fn run_participant_turn_inner(
             // repair is how thirty seconds of tests becomes the step budget.
             if stall == Stall::None && edits_landed && !checks_ran {
                 checks_ran = true;
-                let outcomes =
-                    crate::checks::run(&ctx.db, chat_id, project_dir.as_deref()).await;
+                let outcomes = match crate::checks::run(&ctx.db, chat_id, project_dir.as_deref()).await {
+                    Ok(outcomes) => outcomes,
+                    Err(note) => {
+                        crate::events::record(&ctx.db, chat_id, Some(&turn_id), persp, "checks_held", "Project checks not run: this chat asks first", None).await;
+                        push_system_note(&mut api_messages, note);
+                        continue;
+                    }
+                };
                 if let Some(note) = crate::checks::note(&outcomes) {
                     let passed = outcomes.iter().all(|o| o.passed);
                     crate::events::record(
