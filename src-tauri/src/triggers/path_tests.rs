@@ -331,6 +331,28 @@ async fn a_path_that_errs_at_the_cap_lets_nothing_else_start() {
     }
 }
 
+/// Closed between two steps again and again, with a way not taken in the middle: the question is on the step that comes
+/// next, and what the others did stays.
+#[tokio::test]
+async fn a_run_that_keeps_being_cut_off_asks_on_the_step_that_comes_next() {
+    let db = db().await;
+    let steps = vec![
+        json!({ "type": "split", "id": "q", "if": { "type": "contains", "text": "x" } }),
+        json!({ "type": "run", "id": "yes", "prompt": "p", "after": [{ "step": 2, "answer": "yes" }] }),
+        json!({ "type": "run", "id": "far", "prompt": "p", "after": [{ "step": 5 }] }),
+        json!({ "type": "run", "id": "no", "prompt": "p", "after": [{ "step": 2, "answer": "no" }] }),
+    ];
+    let t = upsert(&db, TriggerInput { kind: "webhook".into(), prompt: "p".into(), carry_on: Some(true), steps: Some(steps), ..Default::default() }).await.unwrap();
+    let run = fire_at(&db, &t.id, "s").await;
+    claim(&db, &run, false).await.unwrap();
+    set(&db, &run, 0, "done", "a").await;
+    claim(&db, &run, false).await.unwrap();
+    put_entry(&db, &run, 1, &json!({ "type": "split", "id": "q", "status": "done", "output": "no", "condition": { "result": false } })).await.unwrap();
+    sqlx::query("UPDATE trigger_runs SET step = 2, resumes = ?1 WHERE id = ?2").bind(restart::MAX_PICK_UPS).bind(&run).execute(&db).await.unwrap();
+    assert!(restart::pick_up(&db, &run_row(&db, &run).await.unwrap()).await.unwrap().asks);
+    assert_eq!(stands(&db, &run).await, ("waiting".into(), words(&["done", "done", "off", "later", "cut_off"])));
+}
+
 /// The database of an app that already had 440 when 430 and 460 came.
 #[tokio::test]
 async fn a_database_that_is_ahead_gets_what_it_lacks() {

@@ -217,9 +217,17 @@ pub async fn pick_up(db: &SqlitePool, run: &RunRow) -> AppResult<Picked> {
     let mut out = Picked { on: vec![], asks: false };
     let tired = run.resumes >= MAX_PICK_UPS;
     if open.is_empty() && tired {
-        open = vec![run.step as usize]; // closed between two steps, again and again: the question is put on the next
-        log.truncate(run.step as usize);
-        log.push(json!({ "type": "run", "status": "running" }));
+        // Closed between two steps, again and again: the question is put on the next, which with two paths is not the one
+        // after as many as are done.
+        if let Some(t) = super::get_row(db, &run.trigger_id).await?.map(|t| t.as_of(run)) {
+            let steps = t.steps();
+            log = flow::full_log(&steps, !t.prompt.is_empty(), log);
+            if let Some(n) = flow::ready(&steps, &mut log).first() {
+                log[n - 1]["status"] = json!("running");
+                open = vec![n - 1];
+            }
+            log = flow::stored(&log);
+        }
     }
     let mut counts = open.is_empty();
     for at in open {
