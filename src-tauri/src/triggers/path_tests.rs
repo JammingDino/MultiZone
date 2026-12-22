@@ -144,6 +144,20 @@ async fn a_failed_path_is_retried_alone_and_the_cap_holds_both() {
     assert_eq!(run_row(&db, &run).await.unwrap().log()[1]["answeredAt"], 5, "you said yes to it: it isn't asked again");
 }
 
+/// One that was skipped (over its cap an hour, or its file may have been the automation's own) is run by hand: from the start.
+#[tokio::test]
+async fn a_skipped_run_of_a_drawn_automation_starts_from_the_start() {
+    let db = db().await;
+    let t = two_paths(&db, false).await;
+    let row = get_row(&db, &t.id).await.unwrap().unwrap();
+    let (ids, start) = record(&db, &row, vec![], vec![(("a file".into(), json!({})), "Skipped: over its cap.".into())], Mark::None, false, false).await.unwrap();
+    assert!(start.is_empty());
+    begin_again(&db, &ids[0]).await.unwrap();
+    assert_eq!(claim(&db, &ids[0], false).await.unwrap().1, [0]);
+    set(&db, &ids[0], 0, "done", "a").await;
+    assert_eq!(claim(&db, &ids[0], false).await.unwrap().1, [1, 2], "then both paths");
+}
+
 #[tokio::test]
 async fn closing_mid_run_ends_what_worked_and_leaves_the_question() {
     let db = db().await;

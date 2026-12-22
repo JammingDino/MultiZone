@@ -337,6 +337,7 @@
  "ttsVoice": "string",
  "uiFontSize": "number",
  "uiSizeAuto": "boolean",
+ "unattendedSilenceMinutes": "number",
  "updateCheckOnLaunch": "boolean",
  "usageHistory": "boolean",
  "usageNudge": "boolean",

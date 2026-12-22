@@ -1295,6 +1295,7 @@ pub async fn run_regenerate_participant_entry(
     crate::chat_lock::ensure_open(&ctx.db, chat_id).await?;
     let (cancel, removed) = begin_again(ctx, chat_id, zone_id.as_deref()).await?;
     crate::keep_alive::sync(sink.app(), &ctx.active_streams).await;
+    note_watched(&ctx.db, chat_id, &TurnOverride::default()).await;
 
     let result = match removed {
         Err(e) => Err(e),
@@ -2295,6 +2296,7 @@ async fn run_turn(
     ov: &TurnOverride,
     cancel: Arc<AtomicBool>,
 ) {
+    note_watched(&ctx.db, chat_id, ov).await;
     run_turn_inner(ctx, sink, chat_id, ov, cancel).await;
     // After the turn (primary + any perspectives have all completed), refresh
     // the on-disk markdown mirror if the user has it enabled (0.7.2).
@@ -2383,6 +2385,32 @@ async fn run_turn_inner(
                     StreamPayload::Error { message: e.to_string() },
                 );
             }
+        }
+    }
+}
+
+/// The chats whose latest turn nobody watches: an automation's, a goal's, a scheduled one, and what those start. Not the
+/// sandbox's `unattended`, which follows a setting. In memory: a run picked up after a restart says it again.
+static NOBODY: std::sync::Mutex<Option<std::collections::HashSet<String>>> = std::sync::Mutex::new(None);
+
+fn nobody_watches(chat_id: &str) -> bool {
+    NOBODY.lock().is_ok_and(|n| n.as_ref().is_some_and(|n| n.contains(chat_id)))
+}
+
+/// Before a turn. A sub-agent follows the chat that started it; a continue after a usage limit, the turn it carries on.
+async fn note_watched(db: &SqlitePool, chat_id: &str, ov: &TurnOverride) {
+    let nobody = ov.autonomous
+        || (ov.continues && nobody_watches(chat_id))
+        || (ov.agent_driven && {
+            let parent: Option<Option<String>> = sqlx::query_scalar("SELECT parent_chat_id FROM chats WHERE id = ?1").bind(chat_id).fetch_optional(db).await.unwrap_or_default();
+            parent.flatten().is_some_and(|p| nobody_watches(&p))
+        });
+    if let Ok(mut n) = NOBODY.lock() {
+        let n = n.get_or_insert_with(Default::default);
+        if nobody {
+            n.insert(chat_id.to_string());
+        } else {
+            n.remove(chat_id);
         }
     }
 }
@@ -2941,9 +2969,21 @@ async fn run_participant_turn(
         crate::compete::run::announce(sink.app(), &run);
     }
     // What the ending is, as owned values, for the work that may outlive this call.
-    let failure = result.as_ref().err().map(|e| (e.to_string(), resume::is_transient(e)));
     let stopped = cancel.load(Ordering::Relaxed);
     let finished = result.is_ok() && !stopped;
+    // Before this returns, never in the detached work below: an automation reads how its turn ended from this line.
+    if !resume::turn_ended(&ctx.db, &turn_id).await {
+        let (kind, label, detail) = match result.as_ref().err() {
+            Some(e) => (
+                "turn_error",
+                format!("The turn failed: {}", crate::llm::repair::clip(first_line(&e.to_string()), 160)),
+                Some(serde_json::json!({ "error": e.to_string(), "transient": resume::is_transient(e) })),
+            ),
+            None if stopped => ("cancelled", "You stopped the turn".to_string(), None),
+            None => ("turn_end", "Turn finished".to_string(), None),
+        };
+        crate::events::record(&ctx.db, chat_id, Some(&turn_id), persp.as_deref(), kind, label, detail).await;
+    }
     // The changed-files diff walks the working folder, which can take seconds on a big one. The chat is "answering" until
     // this returns, and a shared chat's next question is refused meanwhile: past 200 ms the rest carries on detached.
     let (ctx, sink, chat_id, turn_id) = (ctx.clone(), sink.clone(), chat_id.to_string(), turn_id.clone());
@@ -2962,18 +3002,6 @@ async fn run_participant_turn(
             changed_files: changed.len(),
         };
         crate::reviewer::after_turn(ctx, sink, chat_id, &turn_id, review_turn);
-        if !resume::turn_ended(&ctx.db, &turn_id).await {
-            let (kind, label, detail) = match &failure {
-                Some((error, transient)) => (
-                    "turn_error",
-                    format!("The turn failed: {}", crate::llm::repair::clip(first_line(error), 160)),
-                    Some(serde_json::json!({ "error": error, "transient": transient })),
-                ),
-                None if stopped => ("cancelled", "You stopped the turn".to_string(), None),
-                None => ("turn_end", "Turn finished".to_string(), None),
-            };
-            crate::events::record(&ctx.db, chat_id, Some(&turn_id), persp.as_deref(), kind, label, detail).await;
-        }
     }));
     let _ = tokio::time::timeout(std::time::Duration::from_millis(200), tail).await;
     result
@@ -3566,6 +3594,14 @@ async fn run_participant_turn_inner(
         let mut agg = if let Some((_, calls)) = &replaying {
             crate::llm::streaming::StreamAggregate { tool_calls: calls.clone(), ..Default::default() }
         } else {
+        // Nobody is there to press Stop on a run that waits for ever. A CLI agent has its own limits, and is rightly
+        // silent through a long build.
+        let quiet = crate::llm::streaming::Quiet::new(if nobody_watches(chat_id) && !cli {
+            let minutes = crate::limit_resume::app_setting(&ctx.db, "unattendedSilenceMinutes").await.as_f64();
+            crate::llm::streaming::silence_limit(minutes, crate::llm::streaming::own_server(&provider.base_url), measure.input_tokens.max(0) as u64)
+        } else {
+            None
+        });
         // The retry countdown goes to the UI on this participant's own channel,
         // and the stop button comes back the same way: one flag, checked each
         // second, so stopping a retry is the same gesture as stopping a stream.
@@ -3573,6 +3609,7 @@ async fn run_participant_turn_inner(
             if cancel.load(Ordering::Relaxed) {
                 return false;
             }
+            quiet.heard();
             sink.emit_for(chat_id, persp, StreamPayload::Retrying { attempt, max, seconds_left });
             true
         };
@@ -3589,8 +3626,10 @@ async fn run_participant_turn_inner(
             s = crate::provider_queue::acquire(&ctx.db, &provider, sandbox.unattended, chat_id, &turn_id, &on_wait) => Some(s),
             _ = crate::llm::streaming::until_cancelled(&cancel) => None,
         };
+        quiet.heard();
         let sent = if slot.is_none() { None } else { tokio::select! {
-            r = client.chat_stream(&req, &on_retry) => Some(r),
+            r = client.chat_stream(&req, &on_retry) => Some(r.map(|s| crate::llm::client::LlmStream { quiet: quiet.clone(), ..s })),
+            _ = quiet.too_long() => Some(Err(AppError::Provider(format!("{} {}.", provider.name, quiet.message())))),
             _ = crate::llm::streaming::until_cancelled(&cancel) => None,
         } };
         let Some(sent) = sent else {
@@ -5702,6 +5741,36 @@ mod cut_off_tests {
         assert_eq!((v["error_kind"].as_str(), v["stdout"].as_str()), (Some("stopped"), Some("3 of 9 tests passed")));
         let v: serde_json::Value = serde_json::from_str(&super::stopped_result(None)).unwrap();
         assert!(v["stdout"].is_null() && v["error"].as_str().unwrap().contains("Stop"));
+    }
+}
+
+#[cfg(test)]
+mod watched_tests {
+    use super::*;
+
+    /// Whether the silence limit holds follows who started it, whatever the shell sandbox is set to.
+    #[tokio::test]
+    async fn only_what_an_unwatched_run_starts_is_unwatched() {
+        let db = SqlitePool::connect("sqlite::memory:").await.unwrap();
+        crate::db::MIGRATOR.run(&db).await.unwrap();
+        for (id, parent) in [("w-mine", None), ("w-mine-sub", Some("w-mine")), ("w-auto", None), ("w-auto-sub", Some("w-auto")), ("w-auto-sub-sub", Some("w-auto-sub"))] {
+            sqlx::query("INSERT INTO chats (id, title, parent_chat_id, created_at, updated_at) VALUES (?1, 't', ?2, 0, 0)").bind(id).bind(parent).execute(&db).await.unwrap();
+        }
+        let sub = TurnOverride { agent_driven: true, ..Default::default() };
+        // Shell sandbox = Always, in the user's chat; Off, in an automation's.
+        crate::sandbox::record("w-mine", true, Default::default());
+        crate::sandbox::record("w-auto", false, Default::default());
+        note_watched(&db, "w-mine", &TurnOverride::default()).await;
+        note_watched(&db, "w-mine-sub", &sub).await;
+        assert!(!nobody_watches("w-mine") && !nobody_watches("w-mine-sub"));
+        note_watched(&db, "w-auto", &TurnOverride { autonomous: true, ..Default::default() }).await;
+        note_watched(&db, "w-auto-sub", &sub).await;
+        note_watched(&db, "w-auto-sub-sub", &sub).await;
+        assert!(nobody_watches("w-auto") && nobody_watches("w-auto-sub") && nobody_watches("w-auto-sub-sub"));
+        note_watched(&db, "w-auto", &TurnOverride { continues: true, unattended: true, ..Default::default() }).await;
+        assert!(nobody_watches("w-auto"), "it carries on after a usage limit");
+        note_watched(&db, "w-auto", &TurnOverride::default()).await;
+        assert!(!nobody_watches("w-auto"), "the user wrote in its chat");
     }
 }
 

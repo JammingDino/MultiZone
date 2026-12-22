@@ -340,12 +340,17 @@ pub async fn gmail_search(db: &SqlitePool, http: &reqwest::Client, query: &str, 
     let list = get_json(db, http, &format!("{base}/users/me/messages"), &[("q", query.to_string()), ("maxResults", max.clamp(1, 50).to_string())]).await?;
     let mut out = Vec::new();
     for m in list["messages"].as_array().cloned().unwrap_or_default() {
-        let id = m["id"].as_str().unwrap_or_default();
-        let meta = get_json(db, http, &format!("{base}/users/me/messages/{id}"), &[("format", "metadata".into()), ("metadataHeaders", "From".into()), ("metadataHeaders", "Subject".into()), ("metadataHeaders", "Date".into())]).await?;
-        let header = |n: &str| meta["payload"]["headers"].as_array().and_then(|hs| hs.iter().find(|h| h["name"].as_str().is_some_and(|x| x.eq_ignore_ascii_case(n)))).and_then(|h| h["value"].as_str()).unwrap_or("").to_string();
-        out.push(json!({ "id": id, "threadId": meta["threadId"], "from": header("From"), "subject": header("Subject"), "date": header("Date"), "snippet": meta["snippet"] }));
+        out.push(gmail_head(db, http, m["id"].as_str().unwrap_or_default()).await?.0);
     }
     Ok(out)
+}
+
+/// A message's headers and snippet, and when Gmail got it (ms).
+async fn gmail_head(db: &SqlitePool, http: &reqwest::Client, id: &str) -> AppResult<(Value, i64)> {
+    let meta = get_json(db, http, &format!("{}/users/me/messages/{id}", endpoints().gmail), &[("format", "metadata".into()), ("metadataHeaders", "From".into()), ("metadataHeaders", "Subject".into()), ("metadataHeaders", "Date".into())]).await?;
+    let header = |n: &str| meta["payload"]["headers"].as_array().and_then(|hs| hs.iter().find(|h| h["name"].as_str().is_some_and(|x| x.eq_ignore_ascii_case(n)))).and_then(|h| h["value"].as_str()).unwrap_or("").to_string();
+    let got = meta["internalDate"].as_str().and_then(|d| d.parse().ok()).unwrap_or(i64::MAX);
+    Ok((json!({ "id": id, "threadId": meta["threadId"], "from": header("From"), "subject": header("Subject"), "date": header("Date"), "snippet": meta["snippet"] }), got))
 }
 
 /// Ids of the newest messages matching a Gmail search, following pages up to `max`.
@@ -439,6 +444,23 @@ pub async fn calendar_events(db: &SqlitePool, http: &reqwest::Client, calendar: 
     Ok(body["items"].as_array().cloned().unwrap_or_default().into_iter().map(slim_event).collect())
 }
 
+/// What changed on a calendar since then, every page, as Google gives it: a repeating event is one item, not one for
+/// each time it happens.
+async fn calendar_changes(db: &SqlitePool, http: &reqwest::Client, calendar: &str, since: i64) -> AppResult<Vec<Value>> {
+    let cal: String = url::form_urlencoded::byte_serialize(calendar.as_bytes()).collect();
+    let (mut items, mut page) = (vec![], None);
+    loop {
+        let mut q = vec![("singleEvents", "false".to_string()), ("maxResults", "250".into()), ("showDeleted", "false".into()), ("updatedMin", rfc3339(since))];
+        q.extend(page.take().map(|p| ("pageToken", p)));
+        let body = get_json(db, http, &format!("{}/calendars/{cal}/events", endpoints().calendar), &q).await?;
+        items.extend(body["items"].as_array().cloned().unwrap_or_default());
+        page = body["nextPageToken"].as_str().map(String::from);
+        if page.is_none() {
+            return Ok(items);
+        }
+    }
+}
+
 fn slim_event(e: Value) -> Value {
     let when = |k: &str| match e[k]["dateTime"].as_str() {
         Some(t) => local_time(t),
@@ -466,75 +488,104 @@ fn rfc3339(ms: i64) -> String {
 
 use crate::triggers::Found;
 
-fn engine(app: &tauri::AppHandle) -> (SqlitePool, reqwest::Client) {
-    use tauri::Manager;
-    let st = app.state::<crate::state::AppState>();
-    (st.db.clone(), st.http.clone())
-}
-
 /// New Gmail messages matching the trigger's query. The first poll only
 /// notes what is there; later ones fire for ids not seen before.
 ///
 /// `newest`: after a long gap, how many to fetch; the rest are only named.
-pub async fn poll_gmail(app: &tauri::AppHandle, t: &crate::triggers::Row, newest: Option<usize>, now: i64) -> AppResult<Found> {
-    let (db, http) = engine(app);
+pub async fn poll_gmail(db: &SqlitePool, http: &reqwest::Client, t: &crate::triggers::Row, newest: Option<usize>, now: i64) -> AppResult<Found> {
     let c = t.config();
     let state: Value = serde_json::from_str(&t.state).unwrap_or_default();
     let query = c["query"].as_str().unwrap_or("").trim().to_string();
     // Two days, or back to the last check when that is longer ago (a month at most).
     let days = newest.and(state["lastPollAt"].as_i64()).map_or(2, |at| ((now - at) / 86_400_000 + 2).clamp(2, 31));
-    let found = gmail_search(&db, &http, format!("{query} newer_than:{days}d").trim(), if newest.is_some() { 50 } else { 25 }).await?;
-    let ids: Vec<String> = found.iter().filter_map(|m| m["id"].as_str().map(String::from)).collect();
+    let mut ids = gmail_ids(db, http, format!("{query} newer_than:{days}d").trim(), GMAIL_MOST).await?;
+    let window = ids.len();
     let seen: Vec<String> = serde_json::from_value(state["seen"].clone()).unwrap_or_default();
-    let (mut events, mut left_out) = (Vec::new(), Vec::new());
-    if state.get("seen").is_some() {
-        for (i, m) in found.iter().filter(|m| !seen.iter().any(|s| Some(s.as_str()) == m["id"].as_str())).enumerate() {
-            let name = |m: &Value| format!("new Gmail from {}: \"{}\"", m["from"].as_str().unwrap_or("?"), m["subject"].as_str().unwrap_or(""));
-            if i >= newest.unwrap_or(10) {
-                left_out.push(name(m));
-                continue;
-            }
-            let mut full = gmail_message(&db, &http, m["id"].as_str().unwrap_or("")).await?;
-            full["snippet"] = m["snippet"].clone();
-            events.push((name(&full), full));
+    // Mail from before the first look is never news, also when the search only finds it now (a label put on it).
+    let first = state.get("seen").is_none();
+    // A bookmark from before this was kept holds only the 25 newest ids: what the last check could see is not news.
+    let from = if first { now } else { state["from"].as_i64().or(state["lastPollAt"].as_i64()).unwrap_or(now) };
+    let (mut events, mut left_out, mut older) = (Vec::new(), Vec::new(), 0);
+    let known: std::collections::HashSet<&str> = seen.iter().map(String::as_str).collect();
+    let fresh: Vec<String> = ids.iter().filter(|id| !first && !known.contains(id.as_str())).cloned().collect();
+    for id in fresh {
+        // One check names at most this many more; the rest are counted.
+        if left_out.len() == 50 {
+            older += 1;
+            continue;
         }
+        // More at once than one check runs for: still new at the next one. After a long gap they are passed over.
+        if events.len() == newest.unwrap_or(10) && newest.is_none() && !crate::triggers::long_gap(t, now) {
+            ids.retain(|i| *i != id);
+            continue;
+        }
+        let (head, got) = gmail_head(db, http, &id).await?;
+        // Google's clock and this one differ.
+        if got < from - OVERLAP {
+            continue;
+        }
+        let name = |m: &Value| format!("new Gmail from {}: \"{}\"", m["from"].as_str().unwrap_or("?"), m["subject"].as_str().unwrap_or(""));
+        if events.len() == newest.unwrap_or(10) {
+            left_out.push(name(&head));
+            continue;
+        }
+        let mut full = gmail_message(db, http, &id).await?;
+        full["snippet"] = head["snippet"].clone();
+        events.push((name(&full), full));
     }
     // Gmail answers newest first.
     events.reverse();
-    if newest.is_some() && found.len() == 50 {
-        left_out.push("perhaps older messages, not looked at".into());
+    if older > 0 || window == GMAIL_MOST {
+        left_out.push(format!("{}{older} older messages, not looked at", if window == GMAIL_MOST { "at least " } else { "" }));
     }
-    // Kept short: ids older than the last few hundred can't come back into a two-day window.
-    let mut keep: Vec<String> = ids.into_iter().chain(seen).collect();
-    keep.dedup();
-    keep.truncate(300);
-    Ok(Found { events, bookmark: json!({ "seen": keep }), left_out, ..Default::default() })
+    // All that the search still finds, or they would be new again; besides those the last few hundred.
+    let mut had = std::collections::HashSet::new();
+    let most = ids.len().max(300);
+    let mut keep: Vec<String> = ids.into_iter().chain(seen).filter(|id| had.insert(id.clone())).collect();
+    keep.truncate(most);
+    Ok(Found { events, bookmark: json!({ "seen": keep, "from": from }), left_out, ..Default::default() })
+}
+
+/// How many of the messages that match one check lists.
+const GMAIL_MOST: usize = 1000;
+
+/// Google's clock and this one differ, and an event can be added while it is being asked: each check looks this far
+/// back again, past the ones it has already told of.
+const OVERLAP: i64 = 600_000;
+
+/// The events created since the last check, and the ids to pass over at the next.
+fn added(items: Vec<Value>, state: &Value, since: i64) -> (Vec<Value>, Vec<String>) {
+    let from = (since - OVERLAP).max(state["from"].as_i64().unwrap_or(since));
+    let before: Vec<String> = serde_json::from_value(state["added"].clone()).unwrap_or_default();
+    // One time of a repeating event that was changed is not a new event, unless it is all there is (an invitation to it).
+    let series: std::collections::HashSet<String> = items.iter().filter_map(|e| e["id"].as_str().map(String::from)).chain(before.iter().cloned()).collect();
+    let created = |e: &Value| e["created"].as_str().and_then(|s| chrono::DateTime::parse_from_rfc3339(s).ok()).map(|d| d.timestamp_millis());
+    let recent: Vec<Value> = items.into_iter().filter(|e| created(e).is_some_and(|c| c >= from) && !e["recurringEventId"].as_str().is_some_and(|s| series.contains(s))).collect();
+    let ids = recent.iter().filter_map(|e| e["id"].as_str().map(String::from)).collect();
+    (recent.into_iter().filter(|e| !before.iter().any(|b| Some(b.as_str()) == e["id"].as_str())).collect(), ids)
 }
 
 /// Calendar: `soon` fires once per event when it is within minutesBefore of
 /// starting; `new` fires for events created since the last poll.
-pub async fn poll_calendar(app: &tauri::AppHandle, t: &crate::triggers::Row) -> AppResult<Found> {
-    let (db, http) = engine(app);
+pub async fn poll_calendar(db: &SqlitePool, http: &reqwest::Client, t: &crate::triggers::Row) -> AppResult<Found> {
     let c = t.config();
     let state: Value = serde_json::from_str(&t.state).unwrap_or_default();
     let cal = c["calendarId"].as_str().filter(|s| !s.trim().is_empty()).unwrap_or("primary").to_string();
     let now = crate::commands::now_ts();
     let mut events = Vec::new();
     if c["mode"] == "new" {
-        let since = state["since"].as_i64();
-        if let Some(since) = since {
-            let items = calendar_events(&db, &http, &cal, &[("updatedMin", rfc3339(since)), ("showDeleted", "false".into())]).await?;
-            for e in items {
-                let created = e["created"].as_str().and_then(|s| chrono::DateTime::parse_from_rfc3339(s).ok()).map(|d| d.timestamp_millis());
-                if created.is_some_and(|c| c >= since) {
-                    events.push((format!("a calendar event was added: \"{}\" at {}", e["summary"].as_str().unwrap_or(""), e["start"].as_str().unwrap_or("")), e));
-                }
-            }
+        let mut bookmark = json!({ "since": now, "from": state["from"].as_i64().or(state["since"].as_i64()).unwrap_or(now), "added": [] });
+        if let Some(since) = state["since"].as_i64() {
+            // Google refuses to look back a month or more.
+            let items = calendar_changes(db, http, &cal, (since - OVERLAP).max(now - 25 * 86_400_000)).await?;
+            let (new, added) = added(items, &state, since);
+            events = new.into_iter().map(slim_event).map(|e| (format!("a calendar event was added: \"{}\" at {}", e["summary"].as_str().unwrap_or(""), e["start"].as_str().unwrap_or("")), e)).collect();
+            bookmark["added"] = json!(added);
         }
-        return Ok(Found { events, bookmark: json!({ "since": now }), ..Default::default() });
+        return Ok(Found { events, bookmark, ..Default::default() });
     }
     let before = c["minutesBefore"].as_i64().unwrap_or(15);
-    let items = calendar_events(&db, &http, &cal, &[("timeMin", rfc3339(now)), ("timeMax", rfc3339(now + before * 60_000)), ("orderBy", "startTime".into())]).await?;
+    let items = calendar_events(db, http, &cal, &[("timeMin", rfc3339(now)), ("timeMax", rfc3339(now + before * 60_000)), ("orderBy", "startTime".into())]).await?;
     let fired: Vec<String> = serde_json::from_value(state["fired"].clone()).unwrap_or_default();
     let mut keep = fired.clone();
     for e in items {
@@ -627,6 +678,20 @@ mod tests {
     }
 
     #[test]
+    fn an_event_added_while_it_asks_is_told_once() {
+        let at = |id: &str, ms: i64| json!({ "id": id, "created": rfc3339(ms) });
+        let ids = |v: &[Value]| v.iter().map(|e| e["id"].as_str().unwrap().to_string()).collect::<Vec<_>>();
+        let now = 1_797_129_000_000;
+        // Made 5 minutes ago: what was there before that is not news.
+        let state = json!({ "since": now, "from": now - 300_000 });
+        let items = vec![at("old", now - 400_000), at("behind", now - 2_000), at("during", now + 1_000)];
+        let (new, added_ids) = added(items.clone(), &state, now);
+        assert_eq!(ids(&new), ["behind", "during"], "by a clock that is behind, and while it was asked");
+        let state = json!({ "since": now + 60_000, "from": now - 300_000, "added": added_ids });
+        assert!(added(items, &state, now + 60_000).0.is_empty(), "and not again");
+    }
+
+    #[test]
     fn an_id_token_names_the_account() {
         let payload = base64::engine::general_purpose::URL_SAFE_NO_PAD.encode(br#"{"email":"me@example.com"}"#);
         assert_eq!(id_token_email(&format!("h.{payload}.s")).as_deref(), Some("me@example.com"));
@@ -693,6 +758,55 @@ mod live_fake {
         assert_eq!((new.len(), errors.len()), (1, 0), "{errors:?}");
         assert_eq!(crate::brain_mail::get(&db, &new[0]).await.unwrap()["body"], "Your statement is ready");
         assert!(fetch(&db, &http).await.0.is_empty(), "already stored mail is not fetched again");
+
+        // An automation on new mail: each once, whatever order they come back in, and none from before its first look.
+        let row = |kind: &'static str, config: Value, state: Value| {
+            let db = db.clone();
+            async move {
+                let t = crate::triggers::upsert(&db, crate::triggers::TriggerInput { kind: kind.into(), prompt: "p".into(), config: Some(config), ..Default::default() }).await.unwrap();
+                sqlx::query("UPDATE triggers SET state = ?1 WHERE id = ?2").bind(state.to_string()).bind(&t.id).execute(&db).await.unwrap();
+                crate::triggers::get_row(&db, &t.id).await.unwrap().unwrap()
+            }
+        };
+        let first = poll_gmail(&db, &http, &row("gmail", json!({}), json!({})).await, None, now).await.unwrap();
+        assert!(first.events.is_empty() && first.bookmark["from"] == now && first.bookmark["seen"] == json!(["m1"]));
+        for i in 0..32 {
+            fakes::add_mail(&f, "a@example.com", &format!("n{i}"), "x");
+        }
+        f.lock().unwrap().mail.push((900, format!("X-Got: {}\nFrom: a@example.com\nSubject: labelled later\n\nx", now - 86_400_000)));
+        let (mut state, mut told) = (first.bookmark, vec![]);
+        for _ in 0..5 {
+            let found = poll_gmail(&db, &http, &row("gmail", json!({}), state).await, None, now).await.unwrap();
+            told.extend(found.events.iter().map(|e| e.1["subject"].as_str().unwrap().to_string()));
+            state = found.bookmark;
+        }
+        // The same mailbox under a bookmark made before `from` was kept: nothing old is run for.
+        let old = json!({ "seen": ["m33"], "lastPollAt": now + 3_600_000 });
+        assert!(poll_gmail(&db, &http, &row("gmail", json!({}), old).await, None, now).await.unwrap().events.is_empty());
+        told.sort();
+        let mut want: Vec<String> = (0..32).map(|i| format!("n{i}")).collect();
+        want.sort();
+        assert_eq!(told, want, "all of them over a few checks, past the first page, and the old one never");
+        let seen: Vec<String> = serde_json::from_value(state["seen"].clone()).unwrap();
+        assert_eq!(seen.len(), 34, "each id once");
+
+        // A weekly meeting is one new event, on the second page of a busy calendar.
+        let state = json!({ "since": now - 1000, "from": now - 1000 });
+        for i in 0..260 {
+            fakes::add_event(&f, &format!("e{i}"), 60);
+        }
+        {
+            let mut s = f.lock().unwrap();
+            let old = rfc3339(now - 300_000);
+            s.events.iter_mut().for_each(|e| e["created"] = json!(old));
+            let at = json!({ "dateTime": rfc3339(now + 3_600_000) });
+            let made = |id: &str, more: Value| { let mut e = json!({ "id": id, "summary": id, "status": "confirmed", "start": at, "end": at, "created": rfc3339(now + 1000) }); e.as_object_mut().unwrap().extend(more.as_object().unwrap().clone()); e };
+            s.events.push(made("weekly", json!({ "recurrence": ["RRULE:FREQ=WEEKLY"] })));
+            s.events.push(made("weekly_2", json!({ "recurringEventId": "weekly" })));
+            s.events.push(made("one-of-theirs", json!({ "recurringEventId": "someone's" })));
+        }
+        let added = poll_calendar(&db, &http, &row("calendar", json!({ "mode": "new" }), state).await).await.unwrap();
+        assert_eq!(added.events.iter().map(|e| e.1["id"].as_str().unwrap()).collect::<Vec<_>>(), ["weekly", "one-of-theirs"]);
 
         // Drafts: refused without the user's approval; with it, off until opted in and reconnected.
         use crate::tools::{approve_call, run_outward};

@@ -138,7 +138,7 @@ pub async fn check_connection(state: State<'_, AppState>, check: Check) -> AppRe
         Check::Github { repo, token } => {
             let mut cfg = serde_json::json!({ "repo": repo });
             github::check(cfg.as_object_mut().expect("an object")).map_err(AppError::Invalid)?;
-            github::poll(&state.http, &cfg, &token, &Value::Null).await?;
+            github::poll(&state.http, &cfg, &token, &Value::Null, 0).await?;
             Ok(format!("It works: {} can be read.", cfg["repo"].as_str().unwrap_or_default()))
         }
     }

@@ -62,7 +62,9 @@ createServer((req, res) => {
     open++;
     most = Math.max(most, open);
     let gone = false;
-    res.on("close", () => { if (!gone) open--; gone = true; });
+    // Answered in full counts as over: the app's next request can be here before this one's socket says "close".
+    const over = () => { if (!gone) open--; gone = true; };
+    res.on("close", over);
     await sleep(250 + (requests % 5) * 120);
     if (gone) return;
     if (step.refuse) return res.writeHead(403, { "content-type": "application/json" }).end('{"error":{"message":"mock: refused this once"}}');
@@ -75,6 +77,7 @@ createServer((req, res) => {
       streaming--;
     }
     send({}, step.bash ? "tool_calls" : "stop", { usage: { prompt_tokens: 10, completion_tokens: 5, total_tokens: 15, cost: 0.001 } });
+    over();
     res.end("data: [DONE]\n\n");
   });
 }).listen(PORT, "127.0.0.1");
@@ -243,7 +246,8 @@ async function settle() {
   }
 }
 await settle();
-process.kill(pid, "SIGKILL"); up = false; await sleep(500);
+process.kill(pid, "SIGKILL"); up = false;
+await sleep(22000); // what lands within 20 s of a close counts as landed while it was up, all of it
 const flood = []; for (let i = 0; i < 12; i++) { flood.push(file()); await sleep(30); }
 for (let i = 0; i < 8; i++) await mail();
 sql("UPDATE triggers SET state = json_set(state, '$.lastPollAt', json_extract(state, '$.lastPollAt') - 3600000, '$.nextPollAt', 0) WHERE kind = 'imap'", true);

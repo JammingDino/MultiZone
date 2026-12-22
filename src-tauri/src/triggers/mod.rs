@@ -867,8 +867,8 @@ impl Drop for Going {
     }
 }
 
-/// Is a run of this trigger going now? Its folder events don't fire it meanwhile.
-pub fn busy(trigger_id: &str) -> bool {
+/// Is a run of this trigger going now?
+fn busy(trigger_id: &str) -> bool {
     in_flight().lock().map(|f| f.contains_key(trigger_id)).unwrap_or(false)
 }
 
@@ -877,7 +877,7 @@ fn changed(app: &AppHandle, payload: Value) {
 }
 
 /// Runs of the last hour, for the cap an hour. Manual firings count but are never held.
-async fn last_hour(db: &SqlitePool, trigger_id: &str) -> AppResult<i64> {
+async fn last_hour(db: impl sqlx::SqliteExecutor<'_>, trigger_id: &str) -> AppResult<i64> {
     Ok(sqlx::query_scalar("SELECT COUNT(*) FROM trigger_runs WHERE trigger_id = ?1 AND status != 'skipped' AND fired_at > ?2")
         .bind(trigger_id)
         .bind(now_ts() - 3_600_000)
@@ -895,6 +895,8 @@ pub enum Mark {
     /// Merged into the trigger's state (a poller's bookmark, the next time on the clock).
     State(Value),
     Files(Vec<folder::Seen>),
+    /// A webhook's call, by the id its caller gave it: one made again starts nothing.
+    Call { delivery: String, body: String },
 }
 
 /// Record a firing and start it. `manual` is Run now (never capped). Returns
@@ -930,7 +932,14 @@ pub async fn fire_all(app: &AppHandle, trigger_id: &str, happened: Vec<Happened>
 
 /// The rows of [`fire_all`]: every run's id, and those to start.
 async fn record(db: &SqlitePool, t: &Row, happened: Vec<Happened>, skipped: Vec<(Happened, String)>, mark: Mark, broke: bool, manual: bool) -> AppResult<(Vec<String>, Vec<String>)> {
-    let mut room = if manual { i64::MAX } else { t.max_per_hour - last_hour(db, &t.id).await? };
+    // Counted with the write lock held: two that come at once must not both take the last place, nor both be the first.
+    let mut tx = db.begin_with(crate::db::WRITE).await?;
+    if let Mark::Call { delivery, body } = &mark {
+        if let Some(run) = delivered(&mut *tx, &t.id, delivery, body).await? {
+            return Ok((vec![run], vec![]));
+        }
+    }
+    let mut room = if manual { i64::MAX } else { t.max_per_hour - last_hour(&mut *tx, &t.id).await? };
     let now = now_ts();
     let mut rows = vec![];
     let fired = !happened.is_empty();
@@ -944,7 +953,6 @@ async fn record(db: &SqlitePool, t: &Row, happened: Vec<Happened>, skipped: Vec<
         rows.push((what, why));
     }
     rows.extend(skipped.into_iter().map(|(what, why)| (what, Some(why))));
-    let mut tx = db.begin_with(crate::db::WRITE).await?;
     let (mut ids, mut start) = (vec![], vec![]);
     for ((source, mut event), why) in rows {
         if let Some(o) = event.as_object_mut() {
@@ -973,7 +981,7 @@ async fn record(db: &SqlitePool, t: &Row, happened: Vec<Happened>, skipped: Vec<
         sqlx::query("UPDATE triggers SET last_fired_at = ?1 WHERE id = ?2").bind(now).bind(&t.id).execute(&mut *tx).await?;
     }
     match mark {
-        Mark::None => {}
+        Mark::None | Mark::Call { .. } => {}
         Mark::State(b) => {
             // Taken fresh: it may have moved on (nextPollAt) since the trigger was read.
             let state: String = sqlx::query_scalar("SELECT state FROM triggers WHERE id = ?1").bind(&t.id).fetch_one(&mut *tx).await?;
@@ -1789,14 +1797,17 @@ async fn end_tries(db: &SqlitePool, run_id: &str) -> AppResult<Vec<String>> {
 }
 
 /// Retry: a run that failed goes on again from what failed (a fresh try of it, on every path that did), as the user's
-/// Retry in the flow editor does. Inside today's spend cap; 409 for a run that didn't fail.
+/// Retry in the flow editor does; one that was skipped runs. Inside today's spend cap; 409 for any other.
 pub async fn retry(app: &AppHandle, run_id: &str) -> AppResult<TriggerRun> {
     let db = app.state::<AppState>().db.clone();
     let run = run_row(&db, run_id).await?;
-    if run.status != "failed" {
-        return Err(AppError::Conflict(format!("Only a run that failed is retried (this one is {}).", run.status)));
+    if !matches!(run.status.as_str(), "failed" | "skipped") || run.event.contains("\"leftOut\":") {
+        return Err(AppError::Conflict(format!("Only a run that failed, or one that was skipped, can be run again (this one is {}).", if run.status == "skipped" { "a list" } else { &run.status })));
     }
     let t = get_row(&db, &run.trigger_id).await?.ok_or_else(|| AppError::NotFound(format!("trigger {}", run.trigger_id)))?;
+    if let Some(m) = not_ready(&t).filter(|_| run.status == "skipped") {
+        return Err(bad(format!("Not yet: {m}"))); // it never began, so it does what the automation says now
+    }
     if cap_reached(&db, &t).await {
         return Err(bad("This automation reached today's spend cap, so nothing was retried. Raise the cap in Settings → Automations, or retry tomorrow."));
     }
@@ -1810,7 +1821,7 @@ pub async fn retry(app: &AppHandle, run_id: &str) -> AppResult<TriggerRun> {
 async fn begin_again(db: &SqlitePool, run_id: &str) -> AppResult<()> {
     let mut tx = db.begin_with(crate::db::WRITE).await?;
     let run: RunRow = sqlx::query_as(&format!("SELECT {RUN_COLS} FROM trigger_runs WHERE id = ?1")).bind(run_id).fetch_one(&mut *tx).await?;
-    if run.status != "failed" {
+    if !matches!(&run.status[..], "failed" | "skipped") {
         return Err(AppError::Conflict("That run is already being retried.".into()));
     }
     let mut log = run.log();
@@ -1839,15 +1850,31 @@ async fn begin_again(db: &SqlitePool, run_id: &str) -> AppResult<()> {
 // ─── The clock and the pollers ──────────────────────────────────────────────
 
 /// When this app started. What is due from before then was missed while it was closed.
-fn started() -> i64 {
+pub(crate) fn started() -> i64 {
     static AT: std::sync::OnceLock<i64> = std::sync::OnceLock::new();
     *AT.get_or_init(now_ts)
 }
 
+/// Until when the app was up before this start: when its clock last ticked, however it ended.
+static WAS_UP: std::sync::OnceLock<i64> = std::sync::OnceLock::new();
+
+/// From when to when the app was closed before this start. What comes within one tick of the last sign of life counts
+/// as while it was up. From 0: not known when.
+fn closed() -> (i64, i64) {
+    (WAS_UP.get().map_or(0, |up| up + ALIVE_EVERY.as_millis() as i64), started())
+}
+
+const ALIVE_EVERY: std::time::Duration = std::time::Duration::from_secs(20);
+
+/// The file whose time says when the app was last up.
+fn alive_file(app: &AppHandle) -> std::path::PathBuf {
+    app.state::<AppState>().app_data_dir.join("last-up")
+}
+
 /// The runs the last close cut off (one that only waits on the user was not; one that waits on one path and worked on
-/// another was). `before` is when this app started.
+/// another was). `before` is when this app started; one that began later than now is from before the clock was put back.
 async fn cut_off(db: &SqlitePool, before: i64) -> AppResult<Vec<RunRow>> {
-    let runs: Vec<RunRow> = sqlx::query_as(&format!("SELECT {RUN_COLS} FROM trigger_runs WHERE status IN ('running', 'waiting') AND fired_at < ?1 ORDER BY fired_at")).bind(before).fetch_all(db).await?;
+    let runs: Vec<RunRow> = sqlx::query_as(&format!("SELECT {RUN_COLS} FROM trigger_runs WHERE status IN ('running', 'waiting') AND (fired_at < ?1 OR fired_at > ?2) ORDER BY fired_at")).bind(before).bind(now_ts() + 60_000).fetch_all(db).await?;
     Ok(runs.into_iter().filter(|r| r.status == "running" || { let log = r.log(); log.iter().any(flow::asking) && log.iter().any(flow::working) }).collect())
 }
 
@@ -1875,6 +1902,16 @@ async fn close_cut_off(db: &SqlitePool, run: &RunRow) -> AppResult<()> {
 /// Start watching folders and polling. One task for the life of the app.
 pub fn start(app: AppHandle) {
     let before = started();
+    if let Some(up) = std::fs::metadata(alive_file(&app)).and_then(|m| m.modified()).ok().and_then(|t| t.duration_since(std::time::UNIX_EPOCH).ok()) {
+        let _ = WAS_UP.set(up.as_millis() as i64);
+    }
+    let alive = alive_file(&app);
+    tauri::async_runtime::spawn(async move {
+        loop {
+            let _ = std::fs::File::options().create(true).append(true).open(&alive).and_then(|f| f.set_modified(std::time::SystemTime::now()));
+            tokio::time::sleep(ALIVE_EVERY).await;
+        }
+    });
     tauri::async_runtime::spawn(async move {
         let db = app.state::<AppState>().db.clone();
         let runs = cut_off(&db, before).await.unwrap_or_else(|e| {
@@ -1882,7 +1919,7 @@ pub fn start(app: AppHandle) {
             vec![]
         });
         // Looked at before any run goes on: what they write from here on is theirs.
-        folder::sync_at_start(&app).await;
+        folder::sync(&app).await;
         let folders = app.clone();
         tauri::async_runtime::spawn(async move { folder::keep_trying(&folders).await });
         for run in runs {
@@ -2024,10 +2061,14 @@ async fn tick(app: &AppHandle) -> AppResult<()> {
         if state["nextPollAt"].as_i64().is_some_and(|n| n > now && n <= now + every) || busy(&t.id) {
             continue;
         }
+        let Some(checking) = Checking::new(&t.id) else { continue };
         state["nextPollAt"] = json!(now + every);
         let app = app.clone();
         save_state(&db, &t.id, &state, t.last_error.as_deref()).await;
-        tauri::async_runtime::spawn(async move { poll(&app, t).await });
+        tauri::async_runtime::spawn(async move {
+            poll(&app, t).await;
+            drop(checking);
+        });
     }
     Ok(())
 }
@@ -2040,12 +2081,36 @@ pub struct Found {
     pub left_out: Vec<String>,
 }
 
-/// How many to run for when a trigger that catches up has not looked for a while (the app closed, the computer
-/// asleep, no network). None: an ordinary poll.
-fn coming_back(t: &Row, now: i64) -> Option<usize> {
+/// It has not looked for a while: the app closed, the computer asleep, no network.
+pub fn long_gap(t: &Row, now: i64) -> bool {
     let every = t.config()["pollMinutes"].as_i64().unwrap_or(5).max(1) * 60_000;
-    let last = t.state()["lastPollAt"].as_i64()?;
-    (t.catch_up > 0 && now - last > (2 * every).max(600_000)).then_some(t.catch_up as usize)
+    t.state()["lastPollAt"].as_i64().is_some_and(|last| now - last > (2 * every).max(600_000))
+}
+
+/// How many to run for when a trigger that catches up has not looked for a while. None: an ordinary poll.
+fn coming_back(t: &Row, now: i64) -> Option<usize> {
+    (t.catch_up > 0 && long_gap(t, now)).then_some(t.catch_up as usize)
+}
+
+/// The triggers being checked now. One check at a time: two from the same bookmark would find the same things.
+static CHECKING: std::sync::Mutex<Vec<String>> = std::sync::Mutex::new(vec![]);
+
+struct Checking(String);
+
+impl Checking {
+    fn new(id: &str) -> Option<Self> {
+        let mut c = CHECKING.lock().ok().filter(|c| !c.iter().any(|x| x == id))?;
+        c.push(id.to_string());
+        Some(Checking(id.to_string()))
+    }
+}
+
+impl Drop for Checking {
+    fn drop(&mut self) {
+        if let Ok(mut c) = CHECKING.lock() {
+            c.retain(|x| *x != self.0);
+        }
+    }
 }
 
 /// The newest `most` of what came meanwhile, newest first, and the line that says what was left out.
@@ -2054,33 +2119,53 @@ fn newest_first(mut found: Found, most: usize) -> (Vec<Happened>, Option<(Happen
     let mut names: Vec<String> = found.events.into_iter().map(|(s, _)| s).rev().collect();
     names.append(&mut found.left_out);
     let run = run.into_iter().rev().map(|(s, e)| (format!("{s} (it came while MultiZone was closed or offline)"), e)).collect();
-    (run, (!names.is_empty()).then(|| left_out(names, most)))
+    (run, (!names.is_empty()).then(|| left_out(names, most, " while MultiZone was closed or offline")))
 }
 
-/// The history's one line for what catching up left out.
-pub fn left_out(names: Vec<String>, most: usize) -> (Happened, String) {
+/// The history's one line for what catching up left out. `when` it came: " while …".
+pub fn left_out(names: Vec<String>, most: usize, when: &str) -> (Happened, String) {
     let n = names.len();
     let shown: Vec<&str> = names.iter().take(20).map(String::as_str).collect();
     let rest = n - shown.len();
     let and = if rest > 0 { format!("; and {rest} more") } else { String::new() };
-    let why = format!("Skipped: this automation catches up on the newest {most}. Not run: {}{and}.", shown.join("; "));
-    ((format!("{n} more came while MultiZone was closed or offline"), json!({ "leftOut": n, "names": names.iter().take(200).collect::<Vec<_>>() })), why)
+    let (more, does) = if most > 0 { (" more", format!("catches up on the newest {most}")) } else { ("", "doesn't catch up".to_string()) };
+    let why = format!("Skipped: this automation {does}. Not run: {}{and}.", shown.join("; "));
+    ((format!("{n}{more} came{when}"), json!({ "leftOut": n, "names": names.iter().take(200).collect::<Vec<_>>() })), why)
+}
+
+/// It isn't checked while one of its runs goes, so after a long one the gap counts from that run's end. Not when the
+/// app was closed since the last check: then nobody looked.
+async fn not_since_its_run(db: &SqlitePool, t: &mut Row) {
+    let mut state = t.state();
+    let Some(last) = state["lastPollAt"].as_i64().filter(|l| *l >= started()) else { return };
+    let ended: Option<i64> = sqlx::query_scalar("SELECT MAX(finished_at) FROM trigger_runs WHERE trigger_id = ?1 AND status != 'skipped'").bind(&t.id).fetch_one(db).await.unwrap_or_default();
+    if let Some(ended) = ended.filter(|e| *e > last) {
+        state["lastPollAt"] = json!(ended);
+        t.state = state.to_string();
+    }
 }
 
 /// Check a mail or calendar trigger now: fire for what is new, keep the bookmark.
-async fn poll(app: &AppHandle, t: Row) {
+async fn poll(app: &AppHandle, mut t: Row) {
     let db = app.state::<AppState>().db.clone();
+    not_since_its_run(&db, &mut t).await;
     let now = now_ts();
     // An event about to start is never one that was missed.
     let newest = coming_back(&t, now).filter(|_| t.config()["mode"] != "soon");
-    let result = match t.kind.as_str() {
+    let look = async { match t.kind.as_str() {
         "imap" => poll_imap(&db, &t, newest).await,
-        "gmail" => crate::google::poll_gmail(app, &t, newest, now).await,
+        "gmail" => crate::google::poll_gmail(&db, &app.state::<AppState>().http, &t, newest, now).await,
         "calendar" if t.config()["icsUrl"].as_str().is_some_and(|u| !u.is_empty()) => ics::poll(&app.state::<AppState>().http, &t.config(), &t.state(), now).await,
-        "calendar" => crate::google::poll_calendar(app, &t).await,
-        "github" => poll_github(app, &db, &t, newest).await,
-        _ => return,
-    };
+        "calendar" => crate::google::poll_calendar(&db, &app.state::<AppState>().http, &t).await,
+        "github" => poll_github(app, &db, &t, newest, now).await,
+        _ => Ok(Found::default()),
+    } };
+    // A connection that the computer slept through may never answer.
+    let result = tokio::time::timeout(std::time::Duration::from_secs(300), look).await.unwrap_or_else(|_| Err(AppError::Other("It didn't answer for five minutes.".into())));
+    // Paused, deleted or set to look somewhere else meanwhile: what this found, and its bookmark, are of no use.
+    if !matches!(get_row(&db, &t.id).await, Ok(Some(n)) if n.enabled && n.config == t.config) {
+        return;
+    }
     let done = match result {
         Ok(mut found) => {
             found.bookmark["lastPollAt"] = json!(now);
@@ -2095,7 +2180,9 @@ async fn poll(app: &AppHandle, t: Row) {
     };
     if let Err(e) = done {
         tracing::warn!("trigger {} poll failed: {e}", t.name);
-        let _ = sqlx::query("UPDATE triggers SET last_error = ?1 WHERE id = ?2").bind(e.to_string()).bind(&t.id).execute(&db).await;
+        // The network often comes back a moment after the computer wakes: the first failure is tried again in a minute.
+        let _ = sqlx::query("UPDATE triggers SET last_error = ?1, state = CASE WHEN ?3 THEN json_set(state, '$.nextPollAt', ?4) ELSE state END WHERE id = ?2")
+            .bind(e.to_string()).bind(&t.id).bind(t.last_error.is_none()).bind(now_ts() + 60_000).execute(&db).await;
     }
     changed(app, json!({ "id": t.id }));
 }
@@ -2134,9 +2221,11 @@ async fn poll_imap(db: &SqlitePool, t: &Row, newest: Option<usize>) -> AppResult
     Ok(Found { events, bookmark: json!({ "uidValidity": got.uid_validity, "lastUid": got.last_uid }), left_out })
 }
 
-async fn poll_github(app: &AppHandle, db: &SqlitePool, t: &Row, newest: Option<usize>) -> AppResult<Found> {
+async fn poll_github(app: &AppHandle, db: &SqlitePool, t: &Row, newest: Option<usize>, now: i64) -> AppResult<Found> {
     let token = crate::secret_store::get(db, &password_key(&t.id)).await?.ok_or_else(|| bad("No GitHub token stored for this trigger."))?;
-    let (mut events, bookmark) = github::poll(&app.state::<AppState>().http, &t.config(), &token, &t.state()).await?;
+    // Many at once are taken over several checks; after a long gap the rest are passed over.
+    let most = if long_gap(t, now) { usize::MAX } else { github::MAX_PER_POLL };
+    let (mut events, bookmark) = github::poll(&app.state::<AppState>().http, &t.config(), &token, &t.state(), most).await?;
     if newest.is_none() {
         events.truncate(github::MAX_PER_POLL);
     }
@@ -2159,9 +2248,19 @@ pub fn private_address(ip: std::net::IpAddr) -> bool {
     }
 }
 
+/// The run this same call started before, when the caller never got the answer (a crash, a lost connection) and calls
+/// again. One that failed is not in the way of a new one, nor is one that said something else under the same id.
+async fn delivered(db: impl sqlx::SqliteExecutor<'_>, id: &str, delivery: &str, body: &str) -> AppResult<Option<String>> {
+    if delivery.is_empty() {
+        return Ok(None);
+    }
+    Ok(sqlx::query_scalar("SELECT id FROM trigger_runs WHERE trigger_id = ?1 AND fired_at > ?2 AND status NOT IN ('failed', 'skipped') AND json_extract(event, '$.deliveryId') = ?3 AND json_extract(event, '$.body') = ?4 LIMIT 1")
+        .bind(id).bind(now_ts() - 86_400_000).bind(delivery).bind(body).fetch_optional(db).await?)
+}
+
 /// A webhook arrived. Checks the token and where it came from, then fires.
 /// `from` is the socket's peer and any forwarded-for addresses (a tunnel).
-pub async fn webhook(app: &AppHandle, id: &str, token: &str, from: &[std::net::IpAddr], body: &[u8], content_type: &str) -> AppResult<String> {
+pub async fn webhook(app: &AppHandle, id: &str, token: &str, from: &[std::net::IpAddr], body: &[u8], content_type: &str, delivery: &str) -> AppResult<String> {
     let db = app.state::<AppState>().db.clone();
     let t = get_row(&db, id).await?.filter(|t| t.kind == "webhook");
     let Some(t) = t else { return Err(AppError::NotFound("no such webhook".into())) };
@@ -2181,9 +2280,11 @@ pub async fn webhook(app: &AppHandle, id: &str, token: &str, from: &[std::net::I
     let text = String::from_utf8_lossy(body).into_owned();
     let cut: String = text.chars().take(100_000).collect();
     let parsed: Value = serde_json::from_str(&cut).unwrap_or(Value::Null);
-    let event = json!({ "body": cut, "json": parsed, "contentType": content_type });
+    let event = json!({ "body": cut, "json": parsed, "contentType": content_type, "deliveryId": delivery });
     let source = format!("a webhook was called ({} bytes)", body.len());
-    fire(app, id, source, event, false).await
+    let mark = Mark::Call { delivery: delivery.to_string(), body: event["body"].as_str().unwrap_or("").to_string() };
+    let ids = fire_all(app, id, vec![(source, event)], vec![], mark, false).await?;
+    Ok(ids.into_iter().next().unwrap_or_default())
 }
 
 #[cfg(test)]
@@ -2225,7 +2326,7 @@ mod tests {
         assert_eq!((t.daily_cap_usd, t.retries, t.backoff_seconds), (Some(0.5), 2, 1));
         let row = get_row(&db, &t.id).await.unwrap().unwrap();
         assert!(!cap_reached(&db, &row).await);
-        let mut add = |id: &str, ago_ms: i64, micros: i64| {
+        let add = |id: &str, ago_ms: i64, micros: i64| {
             let (db, tid, id) = (db.clone(), t.id.clone(), id.to_string());
             async move {
                 sqlx::query("INSERT INTO trigger_runs (id, trigger_id, fired_at, source, status, cost_micros) VALUES (?1, ?2, ?3, 's', 'done', ?4)")
@@ -2428,7 +2529,7 @@ mod tests {
         let found = poll_imap(&db, &row, coming_back(&row, now_ts())).await.unwrap();
         assert_eq!((found.events.len(), found.left_out.len(), found.bookmark["lastUid"].as_u64()), (0, 0, Some(40)));
         let issues = [json!({ "number": 1 }), json!({ "number": 2 })];
-        assert!(github::extract(&json!({ "repo": "o/r", "event": "issue" }), &issues, None).0.is_empty());
+        assert!(github::extract(&json!({ "repo": "o/r", "event": "issue" }), &issues, None, usize::MAX).0.is_empty());
     }
 
     /// A long time closed: only the newest few are run for, within the cap on runs an hour, and the rest are one line.
@@ -2458,7 +2559,7 @@ mod tests {
         sqlx::query("CREATE TRIGGER no BEFORE UPDATE OF state ON triggers WHEN instr(NEW.state, 'boom') BEGIN SELECT RAISE(ABORT, 'disk'); END").execute(&db).await.unwrap();
         assert!(record(&db, &row, some(2), vec![], Mark::State(json!({ "lastUid": "boom" })), false, false).await.is_err());
         assert_eq!(runs(&db, None, None, 10).await.unwrap().len(), 0, "no run without its bookmark");
-        let (ids, start) = record(&db, &row, some(3), vec![left_out((0..24).map(|i| format!("f{i}")).collect(), 3)], Mark::State(json!({ "lastUid": 5 })), false, false).await.unwrap();
+        let (ids, start) = record(&db, &row, some(3), vec![left_out((0..24).map(|i| format!("f{i}")).collect(), 3, " while MultiZone was closed")], Mark::State(json!({ "lastUid": 5 })), false, false).await.unwrap();
         assert_eq!((ids.len(), start.as_slice()), (4, &ids[..2]), "the first two get the hour's cap");
         assert_eq!(get_row(&db, &t.id).await.unwrap().unwrap().state(), json!({ "nextPollAt": 9, "lastUid": 5 }));
         let all = runs(&db, None, Some("skipped"), 10).await.unwrap();
@@ -2500,6 +2601,74 @@ mod tests {
         assert_eq!(coming_back(&row(json!({ "lastPollAt": now - 300_000 }), 5).await, now), None, "an ordinary wait");
         assert_eq!(coming_back(&row(json!({ "lastPollAt": now - 3_600_000 }), 0).await, now), None);
         assert_eq!(coming_back(&row(json!({}), 5).await, now), None, "never looked yet");
+    }
+
+    #[tokio::test]
+    async fn a_long_run_is_not_a_time_the_app_was_closed() {
+        let db = SqlitePool::connect("sqlite::memory:").await.unwrap();
+        crate::db::MIGRATOR.run(&db).await.unwrap();
+        let t = upsert(&db, TriggerInput { kind: "gmail".into(), prompt: "p".into(), ..Default::default() }).await.unwrap();
+        let mut row = get_row(&db, &t.id).await.unwrap().unwrap();
+        let (hour, open) = (3_600_000, started());
+        sqlx::query("INSERT INTO trigger_runs (id, trigger_id, fired_at, finished_at, source, status) VALUES ('r', ?1, ?2, ?3, 's', 'done')").bind(&t.id).bind(open).bind(open + hour).execute(&db).await.unwrap();
+        let now = open + hour + 20_000;
+        row.state = json!({ "lastPollAt": open }).to_string();
+        assert!(long_gap(&row, now));
+        not_since_its_run(&db, &mut row).await;
+        assert!(!long_gap(&row, now) && long_gap(&row, now + hour), "from the run's end");
+        // The run a close cut off is marked failed at the next start: that is no look.
+        row.state = json!({ "lastPollAt": open - hour }).to_string();
+        not_since_its_run(&db, &mut row).await;
+        assert!(long_gap(&row, now));
+    }
+
+    #[test]
+    fn one_check_at_a_time() {
+        let first = Checking::new("a-trigger");
+        assert!(first.is_some() && Checking::new("a-trigger").is_none() && Checking::new("another").is_some());
+        drop(first);
+        assert!(Checking::new("a-trigger").is_some());
+    }
+
+    #[tokio::test]
+    async fn a_call_made_again_runs_once_unless_its_run_failed() {
+        let db = SqlitePool::connect("sqlite::memory:").await.unwrap();
+        crate::db::MIGRATOR.run(&db).await.unwrap();
+        let t = upsert(&db, TriggerInput { kind: "webhook".into(), prompt: "p".into(), ..Default::default() }).await.unwrap();
+        let row = get_row(&db, &t.id).await.unwrap().unwrap();
+        let call = |delivery: &'static str, body: &'static str| {
+            let what = vec![("a webhook was called".to_string(), json!({ "body": body, "deliveryId": delivery }))];
+            let mark = Mark::Call { delivery: delivery.into(), body: body.into() };
+            let (db, row) = (&db, &row);
+            async move { record(db, row, what, vec![], mark, false, false).await.unwrap() }
+        };
+        let (ids, start) = call("d1", "a").await;
+        assert_eq!((ids.len(), start.len()), (1, 1));
+        assert_eq!(call("d1", "a").await, (ids, vec![]), "answered with the first one's run");
+        assert_eq!(call("d1", "b").await.1.len(), 1, "the same id on another message");
+        assert_eq!((call("d2", "a").await.1.len(), call("", "a").await.1.len(), call("", "a").await.1.len()), (1, 1, 1));
+        sqlx::query("UPDATE trigger_runs SET status = 'failed'").execute(&db).await.unwrap();
+        assert_eq!(call("d1", "a").await.1.len(), 1, "the app closed on it: the second call runs");
+    }
+
+    #[tokio::test(flavor = "multi_thread")]
+    async fn calls_at_the_same_moment_share_the_hours_cap_and_the_first_ones_run() {
+        let dir = tempfile::tempdir().unwrap();
+        let db = crate::db::init(dir.path()).await.unwrap();
+        let t = upsert(&db, TriggerInput { kind: "webhook".into(), prompt: "p".into(), max_per_hour: Some(3), ..Default::default() }).await.unwrap();
+        let row = get_row(&db, &t.id).await.unwrap().unwrap();
+        let at_once = |same: bool| {
+            let calls = (0..12).map(|i| {
+                let (db, row, delivery) = (db.clone(), row.clone(), if same { "d".to_string() } else { format!("d{i}") });
+                tokio::spawn(async move {
+                    let what = vec![("called".to_string(), json!({ "body": "", "deliveryId": delivery }))];
+                    record(&db, &row, what, vec![], Mark::Call { delivery, body: String::new() }, false, false).await.unwrap().1.len()
+                })
+            });
+            futures_util::future::join_all(calls)
+        };
+        assert_eq!(at_once(true).await.into_iter().map(|n| n.unwrap()).sum::<usize>(), 1);
+        assert_eq!(at_once(false).await.into_iter().map(|n| n.unwrap()).sum::<usize>(), 2, "one of the three was taken");
     }
 
     /// A clock that moved, a computer that slept: one run, at the right time, and not the same time twice.

@@ -356,6 +356,11 @@ export function AutomationsTab() {
                             {r.queuedFor && <span className="block text-amber-500">{r.queuedFor}</span>}
                             {r.error && <span className={`block break-words ${r.status === "skipped" ? "text-[var(--color-text-muted)]" : "text-[var(--color-danger-ink)]"}`}>{r.error}</span>}
                           </span>
+                          {(r.status === "failed" || (r.status === "skipped" && !r.event.leftOut)) && (
+                            <button className="shrink-0 text-[var(--color-accent)] hover:underline" title={r.status === "failed" ? "Goes on from the step that failed" : "Starts it now"} onClick={() => api.retryTriggerRun(r.id).catch(reportError("Couldn't start the run"))}>
+                              {r.status === "failed" ? "Try again" : "Run it"}
+                            </button>
+                          )}
                           {r.status === "running" && r.chatId && <button className="shrink-0 text-[var(--color-accent)] hover:underline" onClick={() => openChat(r.chatId)}>chat</button>}
                         </div>
                         <ul className="ml-[4.5rem] flex flex-col gap-0.5">

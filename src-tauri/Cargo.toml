@@ -221,7 +221,7 @@ webview2-com = "0.38"
 winapi-util = "0.1.11"
 windows-core = "0.61"
 # What the window's processes use (speed.rs) and whether anything of it shows (background.rs). In the tree under Tauri.
-windows = { version = "0.61", features = ["Win32_Foundation", "Win32_System_ProcessStatus", "Win32_System_Threading", "Win32_UI_WindowsAndMessaging", "Data_Xml_Dom", "UI_Notifications", "Win32_System_Power", "Win32_System_Com", "Win32_UI_Shell", "Win32_UI_Shell_Common", "Win32_UI_Shell_PropertiesSystem", "Win32_Storage_EnhancedStorage", "Win32_System_Com_StructuredStorage", "Win32_System_Variant"] }
+windows = { version = "0.61", features = ["Win32_Foundation", "Win32_System_ProcessStatus", "Win32_System_Threading", "Win32_UI_WindowsAndMessaging", "Data_Xml_Dom", "UI_Notifications", "Win32_System_Power", "Win32_System_Com", "Win32_UI_Shell", "Win32_UI_Shell_Common", "Win32_UI_Shell_PropertiesSystem", "Win32_Storage_EnhancedStorage", "Win32_Storage_FileSystem", "Win32_System_Com_StructuredStorage", "Win32_System_Variant"] }
 
 [dev-dependencies]
 # Checkpoint tests write real files and restore them — the behaviour under test

@@ -483,6 +483,28 @@ export function AgentsTab() {
         />
         <SandboxPlaces />
       </section>
+      <section data-search="timeout|hang|stuck|no answer|unattended">
+        <h3 className="mb-1 text-sm font-medium">Silent provider</h3>
+        <p className="mb-3 text-xs text-[var(--color-text-muted)]">
+          An unattended run gives up on a model that sends nothing for this long, then retries or fails as in any outage. Local models get longer for long prompts. Your own chats keep waiting.
+        </p>
+        <div className="flex items-center gap-3">
+          <input
+            type="number"
+            min={0}
+            max={240}
+            step={1}
+            aria-label="Give up on a silent provider after, in minutes"
+            value={appSettings.unattendedSilenceMinutes}
+            onChange={(e) => {
+              const n = Number(e.target.value);
+              if (Number.isFinite(n)) setAppSettings({ unattendedSilenceMinutes: Math.min(240, Math.max(0, Math.round(n))) });
+            }}
+            className="w-24 rounded border border-[var(--color-border)] bg-[var(--color-panel)] px-2 py-1.5 text-sm"
+          />
+          <span className="text-xs text-[var(--color-text-muted)]">minutes (0 waits for ever)</span>
+        </div>
+      </section>
       <section data-search="searxng|json|search engines">
         <h3 className="mb-1 text-sm font-medium">Web search</h3>
         <p className="mb-3 text-xs text-[var(--color-text-muted)]">

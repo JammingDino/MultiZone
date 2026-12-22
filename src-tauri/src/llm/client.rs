@@ -324,7 +324,8 @@ impl<'a> LlmClient<'a> {
             return crate::llm::cli::complete(cli, req, &self.session, self.workdir.as_deref()).await;
         }
         let (path, body) = self.wire(req);
-        let http_req = self.http.post(self.url(path)).json(&body);
+        // Not streamed, so silence says nothing: only one that will surely never answer is given up.
+        let http_req = self.http.post(self.url(path)).json(&body).timeout(Duration::from_secs(3600));
         let res = self.auth(http_req).send().await?;
         if !res.status().is_success() {
             let status = res.status();
@@ -360,13 +361,13 @@ impl<'a> LlmClient<'a> {
     ) -> AppResult<LlmStream> {
         if let Some(cli) = self.cli() {
             let response = crate::llm::cli::stream(cli, req, &self.session, self.workdir.as_deref()).await?;
-            return Ok(LlmStream { response, dialect: Dialect::ChatCompletions });
+            return Ok(LlmStream { response, dialect: Dialect::ChatCompletions, quiet: crate::llm::streaming::Quiet::new(None) });
         }
         let mut attempt = 0;
         loop {
             match self.chat_stream_once(req).await {
                 Ok(res) => {
-                    return Ok(LlmStream { response: res, dialect: self.dialect(&req.model) });
+                    return Ok(LlmStream { response: res, dialect: self.dialect(&req.model), quiet: crate::llm::streaming::Quiet::new(None) });
                 }
                 Err((status, wait, e)) => {
                     // Not the provider's health — a bad key, an unknown model, a
@@ -541,6 +542,8 @@ impl<'a> LlmClient<'a> {
 pub struct LlmStream {
     pub response: reqwest::Response,
     pub dialect: Dialect,
+    /// How long it may go silent; no limit unless the caller sets one.
+    pub quiet: crate::llm::streaming::Quiet,
 }
 
 /// Did the provider reject the request itself, as opposed to failing to serve

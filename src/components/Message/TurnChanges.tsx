@@ -336,7 +336,7 @@ function FileRow({
           {checkpoint && onRevert && onArm && (
             checkpoint.unstorable ? (
               <span className="text-[var(--color-text-muted)]" title={checkpoint.unstorable}>
-                not captured
+                can't be undone
               </span>
             ) : checkpoint.diverged && !forced ? (
               <button

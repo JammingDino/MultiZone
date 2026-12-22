@@ -251,7 +251,7 @@ pub fn disk_hold(free: Option<u64>, floor_gb: i64) -> Option<String> {
 }
 
 /// Free bytes on the disk holding `dir` (its nearest existing parent); None when it can't be read.
-async fn free_bytes(dir: &Path) -> Option<u64> {
+pub(crate) async fn free_bytes(dir: &Path) -> Option<u64> {
     let mut d = dir;
     while !d.exists() {
         d = d.parent()?;

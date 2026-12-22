@@ -468,6 +468,7 @@ pub async fn reset_database(
         let p = state.app_data_dir.join(format!("multizone.db{ext}"));
         if p.exists() { let _ = std::fs::remove_file(p); }
     }
+    crate::db::upgrade_copy::remove(&state.app_data_dir);
     if state.attachments_dir.exists() {
         let _ = std::fs::remove_dir_all(&state.attachments_dir);
     }

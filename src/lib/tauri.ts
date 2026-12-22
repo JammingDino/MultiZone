@@ -484,7 +484,7 @@ export const addBoardAuto = (triggerId: string, boardId: string | null, at: { x?
   invoke<{ board: Board; item: import("./types").BoardAuto }>("add_board_auto", { triggerId, boardId, x: at.x ?? null, y: at.y ?? null, page: at.page ?? null });
 /** Stop a run that is going, also while a step waits for its next try. */
 export const stopTriggerRun = (id: string) => invoke<import("./types").TriggerRun>("stop_trigger_run", { id });
-/** Retry a run that failed, from the step that failed. */
+/** Retry a run that failed, from the step that failed, or start one that was skipped. */
 export const retryTriggerRun = (id: string) => invoke<import("./types").TriggerRun>("retry_trigger_run", { id });
 export const retryGoalItem = (id: string, itemId: string) => invoke<import("./goals").GoalItem>("retry_goal_item", { id, itemId });
 export const addBoardCard = (boardId: string, chatId: string, at: { x?: number; y?: number; w?: number; h?: number; page?: number } = {}) =>

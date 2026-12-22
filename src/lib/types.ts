@@ -1693,6 +1693,12 @@ export interface AppSettings {
    */
   shellSandbox: "unattended" | "always" | "off";
   /**
+   * Minutes a provider may send nothing before a run nobody watches (automations, scheduled runs, goals, their
+   * sub-agents) gives up on the request and goes the way of any outage: its retries, else failed. A local model gets
+   * a minute more for each 3,000 tokens of prompt. Chats and CLI agents wait on. 0: never gives up; at most 240.
+   */
+  unattendedSilenceMinutes: number;
+  /**
    * Places with saved keys and passwords agents may open without asking, and
    * sandboxed commands may read (`~/.aws`, `~/.ssh/id_ed25519`). The rest of the built-in list
    * (secret_places.rs) stays shut. An agent can't add to it, and it is never
@@ -2375,6 +2381,7 @@ export const DEFAULT_APP_SETTINGS: AppSettings = {
   readLineNumbers: true,
   toolsOnDemand: true,
   shellSandbox: "unattended",
+  unattendedSilenceMinutes: 10,
   sandboxReadAllow: [],
   googleOAuthClient: "",
   googleDrafts: false,

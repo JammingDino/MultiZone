@@ -466,21 +466,25 @@ pub(crate) fn run_resume_owned_as(
     Box::pin(async move { resume_as(&ctx, &sink, &chat_id, ov).await })
 }
 
+/// The turn to go on with, now this caller's alone, and what Stop sets.
+async fn claim(ctx: &EngineCtx, chat_id: &str, ov: &TurnOverride) -> AppResult<(Interrupted, Arc<AtomicBool>)> {
+    // Checked and claimed under one lock: two resumes must not both run.
+    let mut streams = ctx.active_streams.write().await;
+    if streams.contains_key(chat_id) {
+        return Err(AppError::Invalid("This chat is already running.".into()));
+    }
+    let Some(i) = turn_to_resume(&ctx.db, chat_id, true).await else {
+        return Err(AppError::Invalid("Nothing to resume: this chat's last run finished.".into()));
+    };
+    let cancel = Arc::new(AtomicBool::new(false));
+    streams.insert(chat_id.to_string(), cancel.clone());
+    super::note_watched(&ctx.db, chat_id, ov).await;
+    Ok((i, cancel))
+}
+
 async fn resume_as(ctx: &EngineCtx, sink: &StreamSink, chat_id: &str, ov: TurnOverride) -> AppResult<()> {
     crate::chat_lock::ensure_open(&ctx.db, chat_id).await?;
-    let cancel = Arc::new(AtomicBool::new(false));
-    let i = {
-        // Checked and claimed under one lock: two resumes must not both run.
-        let mut streams = ctx.active_streams.write().await;
-        if streams.contains_key(chat_id) {
-            return Err(AppError::Invalid("This chat is already running.".into()));
-        }
-        let Some(i) = turn_to_resume(&ctx.db, chat_id, true).await else {
-            return Err(AppError::Invalid("Nothing to resume: this chat's last run finished.".into()));
-        };
-        streams.insert(chat_id.to_string(), cancel.clone());
-        i
-    };
+    let (i, cancel) = claim(ctx, chat_id, &ov).await?;
     crate::keep_alive::sync(sink.app(), &ctx.active_streams).await;
     // A guest's question goes on as the guest's turn (and never takes up the host's plan again).
     let asked = match ov.guest {
@@ -537,6 +541,23 @@ mod tests {
         assert_eq!(queued_provider(&db, "c").await.as_deref(), Some("Local box"));
         crate::events::record(&db, "c", None, None, "queue_done", "Got a slot", None).await;
         assert_eq!(queued_provider(&db, "c").await, None, "it has its slot");
+    }
+
+    /// An automation's run carried on after a restart has the silence limit again; one the user resumes has not.
+    #[tokio::test]
+    async fn who_resumes_it_says_whether_anybody_watches() {
+        let db = SqlitePool::connect("sqlite::memory:").await.unwrap();
+        crate::db::MIGRATOR.run(&db).await.unwrap();
+        sqlx::query("INSERT INTO chats (id, title, created_at, updated_at) VALUES ('w-resumed', 't', 0, 0)").execute(&db).await.unwrap();
+        sqlx::query("INSERT INTO messages (id, chat_id, role, content, created_at) VALUES ('m', 'w-resumed', 'user', '[]', 1)").execute(&db).await.unwrap();
+        crate::events::record(&db, "w-resumed", Some("turn"), None, "turn_start", "", None).await;
+        let ctx = EngineCtx { db, http: Default::default(), active_streams: Default::default(), tool_approvals: Default::default() };
+        for (ov, nobody) in [(TurnOverride { unattended: true, autonomous: true, ..Default::default() }, true), (TurnOverride::default(), false)] {
+            claim(&ctx, "w-resumed", &ov).await.unwrap();
+            assert_eq!(super::super::nobody_watches("w-resumed"), nobody);
+            assert!(claim(&ctx, "w-resumed", &ov).await.is_err(), "it runs already");
+            ctx.active_streams.write().await.clear();
+        }
     }
 
     fn ev(kinds: &[(&str, Option<&str>)]) -> Vec<(String, Option<String>)> {
