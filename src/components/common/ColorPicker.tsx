@@ -151,7 +151,7 @@ export function ColorPicker({
         <HexColorField
           value={value}
           onChange={onChange}
-          title="Custom color"
+          title="Custom colour"
         />
       </div>
     </div>

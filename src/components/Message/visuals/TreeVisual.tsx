@@ -87,7 +87,7 @@ function Frame({
       <div className="max-h-[20rem] overflow-auto py-1">{children}</div>
       {(truncated || note) && (
         <div className="border-t border-[var(--color-border)] px-2 py-1 text-2xs text-[var(--color-text-muted)]">
-          {truncated ? "Truncated — more matched than are listed here. " : ""}
+          {truncated ? "There are more than are listed here. " : ""}
           {note}
         </div>
       )}

@@ -366,7 +366,7 @@ export function InputBar({ chatId, disabled, ref, notice }: InputBarProps) {
     if (target && target.projectId !== chatProjectId && projects.some((p) => p.id === target.projectId)) {
       out.push({
         label: `Move chat to ${target.name}`,
-        title: "Its working directory, context and knowledge become the project's",
+        title: "It then uses the project's folder, notes and files",
         run: async (x) => {
           await setChatProject(chatId, target.projectId).catch(reportError("Couldn't move the chat"));
           pasteOffers.dismiss(x.path);
@@ -573,7 +573,7 @@ export function InputBar({ chatId, disabled, ref, notice }: InputBarProps) {
         refreshChats();
       }
     } catch (e) {
-      reportError("Couldn't queue the message")(e);
+      reportError("Couldn't hold the message for later. Try again")(e);
       setText((cur) => (cur.trim() ? cur : body));
     } finally {
       setSending(false);
@@ -631,17 +631,17 @@ export function InputBar({ chatId, disabled, ref, notice }: InputBarProps) {
         {ocrFallback && hasVisualAttachment && (
           <div
             className="mb-2 flex w-fit items-center gap-1.5 rounded-full border border-amber-500/40 bg-amber-500/10 px-2.5 py-1 text-xs text-amber-600 dark:text-amber-400"
-            title={`${effectiveModel} can't process images directly. Attached images and PDFs will be sent as OCR-extracted text.`}
+            title={`${effectiveModel} can't see pictures, so the text in attached pictures and PDFs is read out and sent instead.`}
           >
             <ScanText size={11} />
-            <span>OCR fallback: images sent as extracted text</span>
+            <span>Pictures are sent as text</span>
           </div>
         )}
         {overrideActive && (
           <div className="mb-2 flex w-fit items-center gap-1.5 rounded-full border border-[var(--color-accent)]/40 bg-[var(--color-accent)]/10 px-2.5 py-1 text-xs text-[var(--color-accent)]">
             <Zap size={11} />
             <span>This message: {overrideLabel}</span>
-            <button onClick={clearOverride} className="hover:text-[var(--color-text)]" title="Clear override">
+            <button onClick={clearOverride} className="hover:text-[var(--color-text)]" title="Go back to this chat's zone and model">
               <X size={11} />
             </button>
           </div>
@@ -658,7 +658,7 @@ export function InputBar({ chatId, disabled, ref, notice }: InputBarProps) {
                     ? `Not sent: the turn was stopped or failed.\n\n${q.text}`
                     : q.mode === "steer"
                     ? `Waiting to reach the model at its next step:\n\n${q.text}`
-                    : `Will be sent when this turn finishes:\n\n${q.text}`
+                    : `Will be sent when this answer is finished:\n\n${q.text}`
                 }
               >
                 {q.mode === "steer" ? <CornerDownRight size={11} /> : <Clock size={11} />}
@@ -705,14 +705,14 @@ export function InputBar({ chatId, disabled, ref, notice }: InputBarProps) {
               label="now"
               icon={<CornerDownRight size={10} />}
               active={queueMode === "steer"}
-              title="Give it to the model at its next step, in this turn. Nothing done so far is lost."
+              title="Give it to the model at its next step. Nothing done so far is lost."
               onClick={() => setQueueMode("steer")}
             />
             <QueueModeChip
               label="after"
               icon={<Clock size={10} />}
               active={queueMode === "next"}
-              title="Hold it until this turn finishes, then send."
+              title="Keep it until this answer is finished, then send it."
               onClick={() => setQueueMode("next")}
             />
           </div>
@@ -811,7 +811,7 @@ export function InputBar({ chatId, disabled, ref, notice }: InputBarProps) {
             data-composer={chatId}
             placeholder={
               disabled
-                ? "Configure a zone for this chat first"
+                ? "Pick a zone for this chat first"
                 : planWaiting
                   ? approveByReply
                     ? "Say “go ahead”, or what to change…"
@@ -857,7 +857,7 @@ export function InputBar({ chatId, disabled, ref, notice }: InputBarProps) {
             <button
               onClick={toggleConversation}
               disabled={disabled}
-              title={conversationActive ? "End conversation mode" : "Start hands-free conversation"}
+              title={conversationActive ? "End the hands-free conversation" : "Start hands-free conversation"}
               className={`rounded p-1.5 disabled:opacity-40 ${
                 conversationActive ? CHROME_ACTIVE : CHROME_QUIET
               }`}
@@ -920,17 +920,17 @@ export function InputBar({ chatId, disabled, ref, notice }: InputBarProps) {
                   />
 
                   <label className="mt-3 flex items-center justify-between gap-2 text-xs">
-                    <span title="Search the web on a budget and answer with sources, as /research does">Deep research</span>
+                    <span title="Reads up on the web and answers with sources, like /research">Deep research</span>
                     <Toggle checked={researchArmed} onChange={setResearchArmed} />
                   </label>
                   {researchArmed && (
                     <label className="mt-1.5 flex items-center justify-between gap-2 pl-3 text-2xs text-[var(--color-text-muted)]">
-                      <span title="Sub-agents research parts of the question, then merge (/research team)">Team</span>
+                      <span title="Several sub-agents each take a part of the question (/research team)">Team</span>
                       <Toggle checked={teamOv ?? researchTeamDefault} onChange={setTeamOv} />
                     </label>
                   )}
                   <label className="mt-2 flex items-center justify-between gap-2 text-xs">
-                    <span title="This message may start sub-agents, as /agents does">Allow sub-agents</span>
+                    <span title="This message may start sub-agents, like /agents">Allow sub-agents</span>
                     <Toggle checked={ovAgents} onChange={setOvAgents} />
                   </label>
                   {ovAgents && (
@@ -946,7 +946,7 @@ export function InputBar({ chatId, disabled, ref, notice }: InputBarProps) {
             {(expanded || text.length > 280 || text.split("\n").length > 5) && (
               <button
                 onClick={() => { setExpanded((v) => !v); taRef.current?.focus(); }}
-                title={expanded ? "Shrink the prompt box" : "Expand the prompt box to review it"}
+                title={expanded ? "Make the message box smaller" : "Make the message box bigger"}
                 className={`rounded p-1.5 ${expanded ? CHROME_ACTIVE : CHROME_QUIET}`}
               >
                 {expanded ? <Minimize2 size={16} /> : <Maximize2 size={16} />}
@@ -965,19 +965,19 @@ export function InputBar({ chatId, disabled, ref, notice }: InputBarProps) {
                 }
                 title={
                   pending.length > 0
-                    ? "Attachments can't be queued — wait for this turn to finish"
+                    ? "Files can only be sent once this answer is finished"
                     : queueMode === "steer"
                       ? "Send to the model at its next step"
-                      : "Send when this turn finishes"
+                      : "Send when this answer is finished"
                 }
                 className={`rounded p-1.5 ${PRIMARY_ACTION}`}
               >
                 <Send size={16} />
               </button>
               <button
-                onClick={() => useApp.getState().stopChat(chatId).catch(reportError("Couldn't stop the run"))}
+                onClick={() => useApp.getState().stopChat(chatId).catch(reportError("Couldn't stop the answer"))}
                 className="flex items-center gap-1 rounded bg-[var(--color-panel-hover)] p-1.5 coarse:min-h-10 coarse:min-w-10 coarse:justify-center text-[var(--color-text)] hover:bg-[var(--color-border)]"
-                title="Stop generating"
+                title="Stop the answer"
               >
                 <Loader2 size={14} className="animate-spin text-[var(--color-accent)]" />
                 <Square size={12} />

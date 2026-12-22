@@ -233,7 +233,7 @@ export function ChangeVisual({
     return (
       <Frame
         icon={Layers}
-        title="Context compacted"
+        title="Conversation shortened"
         count={typeof compacted === "number" ? `${compacted} messages` : ""}
       >
         {str(result.summary) && (
@@ -256,7 +256,7 @@ export function ChangeVisual({
       <Line icon={Layers}>
         {typeof compacted === "number"
           ? `Trimmed old tool output across ${compacted} messages`
-          : str(result.note) || "Nothing to compact yet"}
+          : str(result.note) || "Nothing to shorten yet"}
       </Line>
     );
   }
@@ -460,7 +460,7 @@ function ContextReadout({ result }: { result: Record<string, unknown> }) {
   const rows: Array<[string, string]> = [
     ["Next request", `${formatTokens(total)}${win.tokens ? ` of ${formatTokens(num(win.tokens))} (${num(win.used_pct)}%)` : ""}`],
     ["System prompt", formatTokens(system)],
-    ["Tool schemas", `${formatTokens(num(tools.tokens_est))} · ${num(tools.count)} tools`],
+    ["Tools", `${formatTokens(num(tools.tokens_est))} · ${num(tools.count)} tools`],
     ["Conversation", `${formatTokens(num(conv.tokens_est))} · ${num(conv.messages)} messages`],
   ];
   if (num(spent.requests) > 0) {
@@ -468,7 +468,7 @@ function ContextReadout({ result }: { result: Record<string, unknown> }) {
     rows.push(["Spent", `${formatTokens(num(spent.total_tokens))} over ${num(spent.requests)} requests${hit}`]);
   }
   if (limit.limit_tokens) {
-    rows.push(["Session limit", `${num(limit.used_pct)}% of ${formatTokens(num(limit.limit_tokens))}`]);
+    rows.push(["Chat token limit", `${num(limit.used_pct)}% of ${formatTokens(num(limit.limit_tokens))}`]);
   }
   return (
     <Frame icon={Gauge} title="Context read" count={str(result.model)}>

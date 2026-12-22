@@ -120,10 +120,10 @@ function SourceRow({ c, numbered = false }: { c: Citation; numbered?: boolean })
         // or in the worst case run a script.
         <button
           onClick={() =>
-            revealPath(c.absPath!).catch(reportError("Couldn't show it in Explorer"))
+            revealPath(c.absPath!).catch(reportError("Couldn't show it in its folder"))
           }
           className="flex min-w-0 items-baseline gap-1 text-left text-[var(--color-accent)] hover:underline"
-          title={`Show in file manager — ${c.absPath}`}
+          title={`Show in its folder: ${c.absPath}`}
         >
           <Database size={11} className="shrink-0 translate-y-0.5" />
           <span className="truncate">{c.fileName ?? c.title}</span>

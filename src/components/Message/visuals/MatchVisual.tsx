@@ -74,7 +74,7 @@ export function MatchVisual({
       ]
         .filter(Boolean)
         .join(" · ")}
-      note={result.truncated === true ? "Truncated — more matched than are listed here." : ""}
+      note={result.truncated === true ? "There are more matches than are listed here." : ""}
     >
       {matches.length === 0 && (
         <div className="px-2 py-1.5 text-2xs text-[var(--color-text-muted)]">No matches.</div>

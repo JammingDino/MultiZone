@@ -13,7 +13,7 @@ const CATEGORIES: [ApprovalCategory, string][] = [
 ];
 
 /**
- * Approval overrides for one zone or project: Inherit / Ask / Auto per
+ * Approval overrides for one zone or project: Default / Ask / Allow per
  * category, and the shell and edit lists. Shared so a zone and a project — the
  * two places overrides live — cannot drift into different editors. The
  * plan-entry row is the project's only (see `approvals::Policy::load`).
@@ -37,9 +37,9 @@ export function ApprovalsEditor({
               <span className="min-w-0 flex-1 text-xs">{label}</span>
               <div className="flex shrink-0 overflow-hidden rounded border border-[var(--color-border)] text-2xs">
                 {([
-                  [undefined, "Inherit"],
+                  [undefined, "Default"],
                   [false, "Ask"],
-                  [true, "Auto"],
+                  [true, "Allow"],
                 ] as [boolean | undefined, string][]).map(([state, text]) => (
                   <button
                     key={text}
@@ -76,7 +76,7 @@ export function ApprovalsEditor({
               }}
               className="rounded border border-[var(--color-border)] bg-[var(--color-panel)] px-1 py-0.5 text-2xs"
             >
-              <option value="">Inherit</option>
+              <option value="">Default</option>
               <option value="auto">By itself</option>
               <option value="ask">After asking</option>
               <option value="manual">Never (only /plan)</option>
@@ -94,7 +94,7 @@ export function ApprovalsEditor({
               }}
               className="rounded border border-[var(--color-border)] bg-[var(--color-panel)] px-1 py-0.5 text-2xs"
             >
-              <option value="">Inherit</option>
+              <option value="">Default</option>
               <option value="true">Without asking</option>
               <option value="false">Ask as an edit</option>
             </select>

@@ -65,7 +65,7 @@ export function ReviewCard({ chatId, messageIds }: { chatId: string; messageIds:
         <button
           data-testid="review-fix"
           onClick={() => review.fixPrompt && setComposerDraft(review.fixPrompt, "replace", chatId)}
-          title="Put the reviewer's prompt in the composer"
+          title="Put the reviewer's request in the message box"
           className="rounded border border-[var(--color-border)] px-2 py-0.5 hover:bg-[var(--color-panel-hover)]"
         >
           Fix

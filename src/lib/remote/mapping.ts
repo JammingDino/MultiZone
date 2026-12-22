@@ -193,7 +193,7 @@ export function browserDeviceName(userAgent: string, address?: string | null): s
  *  the same thing to a person typing an address, so they mean it here too. */
 export function normalizeBaseUrl(input: string): string {
   let s = input.trim();
-  if (!s) throw new Error("enter the desktop's address");
+  if (!s) throw new Error("type the computer's address");
   if (!/^https?:\/\//i.test(s)) s = `http://${s}`;
   const url = new URL(s);
   // An https address (the web app over Tailscale, `https://<name>.ts.net`) is on 443, which a URL leaves out.
@@ -234,8 +234,8 @@ export function errorMessage(body: unknown, status: number): string {
     return String((body as { error: unknown }).error);
   }
   if (typeof body === "string" && body.trim()) return body;
-  if (status === 401) return "This device is no longer paired with the desktop.";
-  return `The desktop answered ${status}.`;
+  if (status === 401) return "This device is no longer paired with your computer. Pair it again in Settings → Phone & remote.";
+  return `Your computer answered ${status}.`;
 }
 
 /** Build the request one command becomes. Exported whole so a test can assert

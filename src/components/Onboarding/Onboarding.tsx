@@ -488,7 +488,7 @@ export function Onboarding() {
             so the answer to "what does it do with my data" belongs here rather
             than only in a settings tab they may never open. */}
         <div className="mt-3 flex items-center justify-between gap-3 text-2xs text-[var(--color-text-muted)]">
-          <span>{ALONE ? "Chats stay on this phone. No account or telemetry; messages go only to the model you connect." : "Chats are kept on this machine. No account, no telemetry."}</span>
+          <span>{ALONE ? "Chats stay on this phone. No account or telemetry; messages go only to the model you connect." : "Chats are kept on this computer. No account, and nothing is reported back."}</span>
           <button
             onClick={() => setShowPrivacy(true)}
             className="shrink-0 coarse:min-h-10 coarse:px-2 text-[var(--color-accent)] hover:underline"

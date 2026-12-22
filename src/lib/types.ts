@@ -3189,10 +3189,10 @@ export interface ToolInfo {
  */
 export const ALL_TOOLS: ToolInfo[] = [
   // Files
-  { id: "file_system",  label: "Read & write files",  category: "Files", safety: 1, description: "Read a file, list a folder, create a file, and make targeted edits — within the project directory and any allowed paths." },
-  { id: "file_search",  label: "Find files by name or contents", category: "Files", safety: 1, description: "Find files by name pattern, or search inside files for an exact word, string, or symbol. Exact search — the counterpart to the meaning-based search in Knowledge." },
-  { id: "file_manage",  label: "Rename, move & delete files",    category: "Files", safety: 2, description: "Rename or move a file, copy it, create a folder, and delete files. Every delete asks for your approval." },
-  { id: "present_file", label: "Show a file in the chat",        category: "Files", safety: 0, description: "Display a file the assistant has produced, inline in the conversation — HTML reports get a live preview with an open-in-browser button; other files get a card that opens them." },
+  { id: "file_system",  label: "Read & write files",  category: "Files", safety: 1, description: "Read a file, list a folder, make a file and change parts of one, in the project folder and any folder you gave access to." },
+  { id: "file_search",  label: "Find files by name or contents", category: "Files", safety: 1, description: "Find files by name, or by an exact word inside them. Knowledge searches by meaning instead." },
+  { id: "file_manage",  label: "Rename, move & delete files",    category: "Files", safety: 2, description: "Rename, move, copy and delete files, and make folders. Every delete asks for your approval." },
+  { id: "present_file", label: "Show a file in the chat",        category: "Files", safety: 0, description: "Show a file it made in the chat. Web pages show live; other files get a card that opens them." },
 
   // Web
   // The single-provider `web_search` and the `extract` page reader were removed
@@ -3201,16 +3201,16 @@ export const ALL_TOOLS: ToolInfo[] = [
   // `ToolId::from_str`, so a zone that predates the change keeps its capability;
   // for a paid provider, connect a search MCP.
   // Hound-based searching tools — https://github.com/dondai1234/master-fetch
-  { id: "smart_search", label: "Search the web",      category: "Web", safety: 1, description: "Search the web through a few independent engines (DuckDuckGo, Bing, Brave, Yandex, Ecosia, Yahoo), and Wikipedia when they refuse. Keyless — no API key or paid service. For a paid provider like Tavily, connect a search MCP." },
-  { id: "smart_fetch",  label: "Fetch a page or PDF", category: "Web", safety: 1, description: "Read one or more web pages or PDFs in full as clean markdown. Handles PDFs, and can focus a long page on a relevance query. HTTP-only — honest when a page needs JavaScript instead of returning it blank." },
-  { id: "smart_crawl",  label: "Crawl a site",        category: "Web", safety: 1, description: "Follow links within one site and read several pages at once, visiting the most relevant first. Good for pulling a topic off a documentation site in a single call." },
-  { id: "http_request", label: "Call an API",         category: "Web", safety: 2, description: "Make an HTTP request to any URL and get back the raw status, headers, and body — for talking to an API rather than reading a page. You approve each request, and can see the method, URL, and body first." },
+  { id: "smart_search", label: "Search the web",      category: "Web", safety: 1, description: "Search the web through a few independent engines (DuckDuckGo, Bing, Brave, Yandex, Ecosia, Yahoo), and Wikipedia when they refuse. Free, with no key. For a paid one like Tavily, connect its MCP server." },
+  { id: "smart_fetch",  label: "Fetch a page or PDF", category: "Web", safety: 1, description: "Read web pages and PDFs in full, or only the parts that matter. It can't read a page that needs JavaScript, and says so." },
+  { id: "smart_crawl",  label: "Crawl a site",        category: "Web", safety: 1, description: "Follow links within one site and read several pages, the most useful first. Good for a site's help or manual." },
+  { id: "http_request", label: "Call an API",         category: "Web", safety: 2, description: "Send a request to any web address and get the raw answer, for services rather than pages. You see each request and approve it first." },
 
   // Knowledge
-  { id: "skills",       label: "Skills",              category: "Knowledge", safety: 0, description: "Load a set of instructions from your Skills catalog when a task calls for it, including the reference files of installed multi-file skills — and write a new skill when the assistant works out a procedure worth keeping (saved disabled for your review)." },
-  { id: "memory",       label: "Remember things",     category: "Knowledge", safety: 0, description: "Save, read, and delete facts that persist across turns — scoped to this chat, this project, or everywhere." },
-  { id: "compact",      label: "Condense a long chat", category: "Knowledge", safety: 1, description: "When a conversation grows long, let the assistant shrink what it re-reads: smart compaction trims its old tool output for free, or it can summarize the earlier turns. You still see the whole conversation — only what the model re-reads is condensed." },
-  { id: "context_usage", label: "Read its own context meter", category: "Knowledge", safety: 0, description: "Let the assistant read the same figures the workspace panel's Context section shows — what the next request is made of, every tool schema's size, what the chat has spent and how full the model's window is — so it can answer why a conversation is expensive and what to do about it." },
+  { id: "skills",       label: "Skills",              category: "Knowledge", safety: 0, description: "Use the instructions in your skills when a task calls for them, and write a new skill when it works out something worth keeping (off until you have read it)." },
+  { id: "memory",       label: "Remember things",     category: "Knowledge", safety: 0, description: "Save, read and delete facts, kept for this chat, this project or every chat." },
+  { id: "compact",      label: "Shorten a long chat", category: "Knowledge", safety: 1, description: "Shrink what the model reads again in a long chat: cut old tool output for free, or sum up the earlier messages. You still see the whole conversation." },
+  { id: "context_usage", label: "Read its own context meter", category: "Knowledge", safety: 0, description: "See the figures in the workspace panel's Context section: what the next message is made of, what the chat has used and how full the model is. Then it can say why a chat is expensive." },
 
   { id: "browser",      label: "Use a browser",       category: "Web", safety: 1, description: "Drive your installed Chrome or Edge in a throwaway profile with none of your logins: open pages, look, click, type, scroll and read. You watch it live in the Browser pane, and can take over or open it in a window of its own. Submitting a form, signing in or paying follows the Submit approval rule (asks unless allowed). The profile is deleted when it closes." },
   { id: "boards",       label: "Drawing boards",      category: "Knowledge", safety: 1, description: "Read your drawing boards as text, and add sticky notes, boxes, arrows or a Mermaid flowchart to one (or a new board) while you watch. Off in most zones: it changes what is on your boards, though you can undo it there." },
@@ -3218,22 +3218,22 @@ export const ALL_TOOLS: ToolInfo[] = [
   { id: "github",       label: "Comment on GitHub",    category: "Web", safety: 2, description: "Post a comment on, or add a label to, a GitHub issue or pull request. Every one asks you first and shows exactly what will be posted where. Uses the token of a GitHub automation watching that repository (Settings → Automations), which needs write access to issues." },
 
   // Agents
-  { id: "subchat",      label: "Delegate to other zones", category: "Agents", safety: 1, description: "Hand a task to another zone in its own subchat, exchange messages with it, and read the transcript — the basis of Multizone mode. Sub-agents can run in the background, so one leader can put a whole panel to work at once and keep going while they think." },
-  { id: "teamwork",     label: "Work alongside other zones", category: "Agents", safety: 0, description: "Lets several zones edit one project at the same time, with a board every agent reads for decisions. The app keeps agents from overwriting each other: an edit to a file someone changed is applied on top when it does not touch the same lines, and refused with their change when it does. Enable it on every member of a team." },
+  { id: "subchat",      label: "Ask other zones", category: "Agents", safety: 1, description: "Give a task to another zone, talk with it and read what it did. Multizone needs this. Several can work at once while the lead carries on." },
+  { id: "teamwork",     label: "Work alongside other zones", category: "Agents", safety: 0, description: "Let several zones edit one project at once, with a shared board for decisions. They can't overwrite each other: an edit that clashes is refused and shown. Turn it on for every zone in the team." },
   { id: "plan",         label: "Plan a multi-step task",  category: "Agents", safety: 0, description: "Keep a visible checklist of the steps in a long task, ticking them off as it goes. Helps the assistant stay on track and shows you what it is doing." },
   { id: "ask_user",     label: "Ask you a question",      category: "Agents", safety: 0, description: "Pause and ask you a clarifying question, with answer buttons, instead of guessing." },
   { id: "switch_zone",  label: "Switch zone",             category: "Agents", safety: 1, description: "List your zones and switch this chat to a better-suited one mid-conversation." },
 
   // System
-  { id: "render_graph", label: "Charts & graphs",  category: "System", safety: 0, description: "Chart data, render a diagram, or plot a maths function inline in the chat." },
+  { id: "render_graph", label: "Charts & graphs",  category: "System", safety: 0, description: "Draw charts, diagrams and maths functions in the chat." },
   { id: "date_time",    label: "Check the date & time",    category: "System", safety: 0, description: "Look up the current date and time." },
   { id: "manage_tags",  label: "Tag this chat",            category: "System", safety: 0, description: "Create tags and apply them to this chat so it is easier to find later." },
-  { id: "code_exec",    label: "Run code",                 category: "System", safety: 2, description: "Run a code snippet in a subprocess with your rights (Python, Node, Bash, PowerShell); fenced to the project only when the shell sandbox is on." },
-  { id: "shell_exec",   label: "Run terminal commands",    category: "System", safety: 2, description: "Run any shell command in the chat's working directory. The most powerful and most dangerous tool here." },
-  { id: "terminal",     label: "Keep terminals open",      category: "System", safety: 2, description: "Start terminals that keep running between messages — a dev server, a REPL, a log to follow — then read what they print and type into them, with control over the timing. Answers a prompt that appears part-way through, which a plain command cannot. Terminals stay open until stopped or until you close the app." },
-  { id: "wsl_exec",     label: "Run Linux commands (WSL)", category: "System", safety: 2, description: "Run Linux commands in WSL. Each call is independent by default; the assistant can opt into a shell that persists for this chat, so working directory, environment and virtualenvs carry across steps. Requires WSL to be installed." },
-  { id: "schedule",     label: "Schedule runs",           category: "System", safety: 2, description: "Let the assistant put a prompt on a clock — a reminder to itself in this chat, a daily sweep in a fresh chat, a progress report on this chat's work every half hour. You approve every run it schedules, and all of them are listed in Settings → Schedules." },
-  { id: "app_control",  label: "Change MultiZone itself",  category: "System", safety: 2, description: "Let the assistant read and change the app you are talking to it in — switch to dark mode, create a zone, add a provider, file a chat under a project, turn a skill on. It goes through the same API a script would use, so it can do what you can do in the app and no more. You approve every change; reading is free." },
+  { id: "code_exec",    label: "Run code",                 category: "System", safety: 2, description: "Run Python, Node, Bash or PowerShell code with the same rights as you. It is held to the project only when the shell sandbox is on." },
+  { id: "shell_exec",   label: "Run terminal commands",    category: "System", safety: 2, description: "Run any command in the chat's folder. The most powerful and most dangerous tool here." },
+  { id: "terminal",     label: "Keep terminals open",      category: "System", safety: 2, description: "Start terminals that keep running between messages, like a dev server or a log, then read them and type into them. They stay open until stopped or you close the app." },
+  { id: "wsl_exec",     label: "Run Linux commands (WSL)", category: "System", safety: 2, description: "Run Linux commands in WSL, one by one or in a shell that stays open for this chat. WSL must be installed." },
+  { id: "schedule",     label: "Schedule runs",           category: "System", safety: 2, description: "Set prompts to run later or again and again: a reminder, a daily check, a progress report. You approve every run it schedules, and Settings → Schedules lists them." },
+  { id: "app_control",  label: "Change MultiZone itself",  category: "System", safety: 2, description: "Read and change MultiZone: switch to dark mode, make a zone, add a provider, file a chat under a project. It can do what you can do in the app and no more. You approve every change; reading needs no approval." },
 ];
 
 /**

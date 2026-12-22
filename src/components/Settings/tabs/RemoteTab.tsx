@@ -112,7 +112,7 @@ function PhoneMode() {
         description={
           on
             ? "Chats, files and tools come from the computer. Off: the phone works alone."
-            : "Chat, search, memory, knowledge and hosted MCP run here. Files, the shell, local MCP and CLI providers need the computer."
+            : "Chat, search, memory, knowledge and MCP servers on the web work here. Files, commands, MCP servers that start a program, and Claude Code or Codex need the computer."
         }
         checked={on}
         onChange={(v) => void setPhoneMode(v ? "computer" : "standalone")}

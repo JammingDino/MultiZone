@@ -237,7 +237,7 @@ export function ChartBlock({ data, caption, height }: { data: ChartData; caption
         </button>
         <button
           onClick={() => setComposerDraft(chartReference(data), "append")}
-          title="Put this chart's data in the composer"
+          title="Put this chart's data in the message box"
           className={`flex items-center gap-1 rounded px-1.5 py-0.5 ${CHROME_QUIET}`}
         >
           <Quote size={12} /> ask about this

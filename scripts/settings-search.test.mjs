@@ -16,7 +16,7 @@ test("the index reaches sections in other files, nested components and Advanced"
   const find = (tab, heading) => SETTINGS_INDEX.find((e) => e.tab === tab && e.heading === heading);
   assert.ok(find("chat", "Clicking a chat"));
   assert.ok(find("remote", "Pair a device"), "RemoteAccess.tsx, rendered by RemoteTab");
-  assert.equal(find("appearance", "Typography")?.advanced, true);
+  assert.equal(find("appearance", "Font and text size")?.advanced, true);
   assert.equal(find("appearance", "Theme")?.advanced, undefined);
   assert.ok(find("chat", "Clicking a chat").keywords.includes("Opens a new tab"), "option labels are keywords");
   assert.ok(!SETTINGS_INDEX.some((e) => e.heading === "Install"), "a heading about a dynamic name is left out");
@@ -24,7 +24,7 @@ test("the index reaches sections in other files, nested components and Advanced"
 
 test("the words people search for reach their section (audit 0.23.2)", () => {
   const top = (q) => searchSettings(SETTINGS_INDEX, q)[0]?.entry.heading;
-  assert.equal(top("font size"), "Typography");
+  assert.equal(top("font size"), "Font and text size");
   assert.equal(top("idle"), "Chat locks");
   // replyGuard (0.23.3) had no switch in Settings until bug sweep 5.
   assert.equal(top("looping reply"), "When a step goes wrong");

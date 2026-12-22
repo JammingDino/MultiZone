@@ -387,7 +387,7 @@ const ChatBar = memo(function ChatBar({ chatId }: { chatId: string }) {
         routingState={routing}
       />
       {chat.smartRouting && noZones && (
-        <span className="text-xs text-[var(--color-text-muted)]" title="Add a zone to enable routing">
+        <span className="text-xs text-[var(--color-text-muted)]" title="Add a zone, so there is one to pick">
           No zones
         </span>
       )}
@@ -1062,7 +1062,7 @@ function ToolApprovalBanner({
                 />
                 {hunkCount > 1 && (
                   <p className="mt-1 text-2xs text-[var(--color-text-muted)]">
-                    Untick a hunk to leave it out — the rest is written as proposed.
+                    Untick a change to leave it out. The rest is written as shown.
                   </p>
                 )}
               </>

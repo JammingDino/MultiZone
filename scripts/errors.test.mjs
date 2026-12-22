@@ -24,7 +24,7 @@ test("backend AppError strings get a plain headline, raw kept", () => {
     "Something with that name already exists",
   );
   assert.equal(headline("not found: chat 3f2a9c1e-0000-4000-8000-000000000000"), "That chat no longer exists");
-  assert.equal(headline("json error: expected value at line 1 column 1"), "The data wasn't in the expected format");
+  assert.equal(headline("json error: expected value at line 1 column 1"), "That data couldn't be read");
 });
 
 test("provider errors", () => {
