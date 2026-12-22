@@ -343,7 +343,7 @@ function EverythingBody() {
                 const kind = KINDS.find((k) => k.id === h.kind)?.one;
                 const from = projects.find((p) => p.id === h.projectId)?.name;
                 // A memory with no title is named by its own first words: say it once, whole.
-                const whole = h.text.startsWith(h.title.replace(/…$/, ""));
+                const whole = h.kind === "memory" && h.text.startsWith(h.title.replace(/…$/, ""));
                 const all = opened.has(`${h.kind}:${h.sourceId}`);
                 return (
                   <li key={`${h.kind}:${h.sourceId}`}>
