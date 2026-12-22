@@ -156,3 +156,19 @@ export function errorText(e: unknown): string {
   const end = (t: string) => (/[.!?]$/.test(t) ? t : `${t}.`);
   return f.hint ? `${end(f.headline)} ${f.hint}` : end(f.headline);
 }
+
+/** The guests' daily limit (share.rs `cap_message`): the words are the guest's too. */
+export const isGuestsLimit = (message: string) => message.includes("for all its guests together");
+
+/**
+ * What a failed answer's card says and offers. `lane` is the side answer it is about, none for the chat's own;
+ * `shared` is false once the chat is known not to be.
+ */
+export function failedAnswer(message: string, fallback: Fallback, lane?: string, shared?: boolean): FriendlyError {
+  const f = friendlyError(message, fallback);
+  const limit = isGuestsLimit(message);
+  if (limit && shared === false) return { ...f, hint: "Sharing has stopped, so this can't go on. You can ask the question yourself.", action: null };
+  // What a zone says to another's `ask_zone` belongs to the answer that asked: there is nothing to restart by itself.
+  if (lane?.includes("~")) return { ...f, hint: limit ? "Raise it under Share, then retry the answer that asked for this one." : f.hint, action: f.action === "retry" ? null : f.action };
+  return limit ? { ...f, hint: `Raise it under Share, then press Retry to ${lane ? "run this answer again" : "go on from here"}.`, action: "retry" } : f;
+}

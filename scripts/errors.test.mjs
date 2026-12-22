@@ -6,7 +6,7 @@
 
 import test from "node:test";
 import assert from "node:assert/strict";
-import { friendlyError, rawError, errorText, plainError } from "../src/lib/errors.ts";
+import { failedAnswer, friendlyError, rawError, errorText, plainError } from "../src/lib/errors.ts";
 
 const headline = (e) => friendlyError(e).headline;
 
@@ -79,4 +79,19 @@ test("a full disk is said plainly, not in the database's words", () => {
   const e = "error returned from database: (code: 13) database or disk is full";
   assert.equal(plainError(e), "The disk is full. Free up some space.");
   assert.equal(headline(e), "The disk is full");
+});
+
+test("the guests' limit card offers only what can work", () => {
+  const limit = "This shared chat has reached today's limit of $1.00 for all its guests together, so the agent can't answer you until tomorrow. You can still read along, and the host can raise the limit.";
+  const fallback = { headline: "The response failed", hint: "", action: "retry" };
+  const card = (message, lane, shared) => failedAnswer(message, fallback, lane, shared);
+  assert.equal(card(limit, undefined, true).action, "retry");
+  assert.match(card(limit, undefined, undefined).hint, /go on from here/, "not known yet reads as shared");
+  assert.match(card(limit, "z1", true).hint, /run this answer again/);
+  for (const lane of [undefined, "z1", "z1~z2.c"]) {
+    assert.equal(card(limit, lane, false).action, null, "sharing stopped");
+    assert.match(card(limit, lane, false).hint, /Sharing has stopped.*ask the question yourself/);
+  }
+  assert.equal(card(limit, "z1~z2.c", true).action, null, "it belongs to the answer that asked");
+  assert.equal(card("{oops}", undefined, false).action, "retry", "any other failure is as it was");
 });

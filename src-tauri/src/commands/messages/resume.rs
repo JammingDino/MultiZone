@@ -476,6 +476,10 @@ async fn claim(ctx: &EngineCtx, chat_id: &str, ov: &TurnOverride) -> AppResult<(
     let Some(i) = turn_to_resume(&ctx.db, chat_id, true).await else {
         return Err(AppError::Invalid("Nothing to resume: this chat's last run finished.".into()));
     };
+    // Going on with a guest's answer is the guest's turn, so there is none once sharing has stopped.
+    if i.error.as_deref().is_some_and(crate::remote::share::is_cap_message) && !crate::remote::share::is_shared(&ctx.db, chat_id).await {
+        return Err(AppError::Invalid("Sharing has stopped, so this answer to a guest can't go on. You can ask the question yourself.".into()));
+    }
     let cancel = Arc::new(AtomicBool::new(false));
     streams.insert(chat_id.to_string(), cancel.clone());
     super::note_watched(&ctx.db, chat_id, ov).await;
@@ -558,6 +562,23 @@ mod tests {
             assert!(claim(&ctx, "w-resumed", &ov).await.is_err(), "it runs already");
             ctx.active_streams.write().await.clear();
         }
+    }
+
+    #[tokio::test]
+    async fn a_guests_answer_the_limit_stopped_goes_on_only_while_the_chat_is_shared() {
+        let db = SqlitePool::connect("sqlite::memory:").await.unwrap();
+        crate::db::MIGRATOR.run(&db).await.unwrap();
+        sqlx::query("INSERT INTO chats (id, title, created_at, updated_at) VALUES ('w-limit', 't', 0, 0)").execute(&db).await.unwrap();
+        sqlx::query("INSERT INTO messages (id, chat_id, role, content, author, created_at) VALUES ('m', 'w-limit', 'user', '[]', 'Ana', 1)").execute(&db).await.unwrap();
+        crate::events::record(&db, "w-limit", Some("turn"), None, "turn_start", "", None).await;
+        let why = serde_json::json!({ "error": crate::remote::share::cap_message(1_000_000) });
+        crate::events::record(&db, "w-limit", Some("turn"), None, "spend_limit", "", Some(why)).await;
+        let ctx = EngineCtx { db, http: Default::default(), active_streams: Default::default(), tool_approvals: Default::default() };
+        let refused = claim(&ctx, "w-limit", &TurnOverride::default()).await.unwrap_err().to_string();
+        assert!(refused.contains("Sharing has stopped"), "{refused}");
+        assert!(ctx.active_streams.read().await.is_empty(), "nothing was begun");
+        crate::remote::share::start(&ctx.db, "w-limit", Some(1.0), None).await.unwrap();
+        claim(&ctx, "w-limit", &TurnOverride::default()).await.unwrap();
     }
 
     fn ev(kinds: &[(&str, Option<&str>)]) -> Vec<(String, Option<String>)> {

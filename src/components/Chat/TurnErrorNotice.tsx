@@ -3,7 +3,7 @@ import { AlertCircle, AlertTriangle, ChevronDown, ChevronRight, Hourglass, Pause
 import { openConnections } from "@/lib/connections";
 import { useApp } from "@/store/app";
 import { CHROME_QUIET, PRIMARY_ACTION } from "@/lib/chrome";
-import { friendlyError } from "@/lib/errors";
+import { failedAnswer, friendlyError } from "@/lib/errors";
 import { reportError } from "@/lib/reportError";
 import { laneZone } from "@/lib/grouping";
 import type { InterruptedRun } from "@/lib/types";
@@ -12,6 +12,7 @@ import { activeConnection } from "@/lib/remote/connections";
 import { isPhoneApp, wakeComputer } from "@/lib/remote/phone";
 import { onConnectionChange } from "@/lib/remote/transport";
 import { useZoneById } from "@/lib/zoneById";
+import { useShare } from "./ShareChat";
 
 const CARD_BUTTON = "mz-tap flex items-center gap-1.5 rounded-lg border border-[var(--color-border)] bg-[var(--color-panel)] px-3 py-1.5 coarse:min-h-11 coarse:px-3.5 text-[0.8125rem] hover:border-[var(--color-accent)] hover:text-[var(--color-accent)] disabled:opacity-50";
 
@@ -179,6 +180,7 @@ export function TurnErrorNotice({ chatId }: { chatId: string }) {
             key={i}
             chatId={chatId}
             message={e.message}
+            lane={e.zoneId}
             zoneName={e.zoneId ? zoneOf(laneZone(e.zoneId!))?.name ?? "A zone" : null}
             onDismiss={() => dismiss(chatId)}
             onOpenSettings={() => openConnections()}
@@ -337,23 +339,23 @@ function RunawayCard({
 }
 
 function ErrorCard({
-  chatId, message, zoneName, onDismiss, onOpenSettings,
+  chatId, message, lane, zoneName, onDismiss, onOpenSettings,
 }: {
   chatId: string;
   message: string;
+  /** The side answer it is about; none for the chat's own. */
+  lane?: string;
   zoneName: string | null;
   onDismiss: () => void;
   onOpenSettings: () => void;
 }) {
   const [showRaw, setShowRaw] = useState(false);
   const resume = useApp((s) => s.resumeRun);
+  const retryAnswer = useApp((s) => s.retryAnswer);
+  const [share] = useShare(chatId);
   const [busy, setBusy] = useState(false);
-  const retry = () => { setBusy(true); onDismiss(); void resume(chatId).finally(() => setBusy(false)); };
-  const { headline, hint: why, action: can } = friendlyError(message, TURN_FAILED);
-  // The words are the guest's too (share.rs `cap_message`); only the host can do something about it.
-  const guestsLimit = message.includes("for all its guests together");
-  const hint = guestsLimit ? "Raise it under Share, then press Retry to go on from here." : why;
-  const action = guestsLimit ? "retry" : can;
+  const retry = () => { setBusy(true); void (lane ? retryAnswer(chatId, lane) : resume(chatId)).finally(() => setBusy(false)); };
+  const { headline, hint, action } = failedAnswer(message, TURN_FAILED, lane, share?.active);
 
   return (
     <div className="rounded-xl border border-[var(--color-danger)]/40 bg-[var(--color-danger)]/5 p-3.5">

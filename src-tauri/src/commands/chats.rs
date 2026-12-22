@@ -899,6 +899,7 @@ async fn copy_messages_and_attachments(
         .await?;
     }
 
+    crate::remote::share::copy_steers(db, src, dst, &id_map).await?;
     Ok(id_map)
 }
 
@@ -2026,6 +2027,26 @@ mod fork_tests {
         assert_eq!(count(&pool, "dst").await, 2);
         assert!(map.contains_key("m1") && map.contains_key("m2"));
         assert!(!map.contains_key("m3"), "the turn after the cut must not come along");
+    }
+
+    #[tokio::test]
+    async fn a_branch_still_knows_what_the_host_added_to_a_guests_answer() {
+        let db = pool().await;
+        for id in ["src", "dst"] {
+            chat(&db, id, None, None).await;
+        }
+        for (id, ts) in [("m1", 1), ("m2", 2), ("m3", 3)] {
+            msg(&db, id, "src", ts).await;
+        }
+        sqlx::query("UPDATE messages SET author = 'Ana' WHERE id = 'm1'").execute(&db).await.unwrap();
+        for added in ["m2", "m3"] {
+            crate::events::record(&db, "src", None, None, "guest_steer", "", Some(json!({ "message": added }))).await;
+        }
+        copy_messages_and_attachments(&db, "src", "dst", 2).await.unwrap();
+        let notes: i64 = sqlx::query_scalar("SELECT COUNT(*) FROM session_events WHERE chat_id = 'dst' AND kind = 'guest_steer'").fetch_one(&db).await.unwrap();
+        assert_eq!(notes, 1, "only for what was copied");
+        crate::remote::share::start(&db, "dst", Some(1.0), None).await.unwrap();
+        assert_eq!(crate::remote::share::asked_again(&db, "dst").await.unwrap().expect("Ana's question").name, "Ana");
     }
 
     /// A branch points at a message; its copy has to point at *that message's

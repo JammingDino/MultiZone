@@ -29,7 +29,8 @@ import { normalizeApprovals } from "@/lib/approvals";
 import { sameKindAsDefault } from "@/lib/settingKinds";
 import SETTING_KINDS from "../../src-tauri/src/commands/setting_kinds.json";
 import type { PendingAttachment } from "@/lib/attachFiles";
-import { errorText } from "@/lib/errors";
+import { errorText, isGuestsLimit } from "@/lib/errors";
+import { reportError } from "@/lib/reportError";
 import {
   HOME_TAB, chatOf, chatTab, planOf, closeTab, closeWhere, floatTab, focusedGroup, initialLayout, isAuxTab, navigate, openBeside, openTab,
   SIDEBAR_TAB, DEFAULT_SECTIONS, allGroups, dockPanel, ensureHome, isPanelTab, revealSection, sectionOf, sectionTab,
@@ -578,6 +579,8 @@ interface AppStore {
   resyncAfterReconnect: () => Promise<void>;
   /** Pick the chat's interrupted run up from its last completed step. */
   resumeRun: (chatId: string) => Promise<void>;
+  /** Run one side answer again from its failure card. */
+  retryAnswer: (chatId: string, zoneId: string) => Promise<void>;
   /** A message a phone could not hand to its computer: held and shown as "Will send when connected" (0.21). */
   unsentByChat: Record<string, UnsentSend>;
   holdUnsent: (chatId: string, item: UnsentSend) => void;
@@ -2598,11 +2601,12 @@ export const useApp = create<AppStore>()(batchable((set, get) => ({
     // Several cards (and the online and visibility events) can ask at once: one resume per chat, and none into a live turn.
     if (resuming.has(chatId) || get().streamingByChat[chatId]) return;
     resuming.add(chatId);
-    get().dismissChatErrors(chatId);
     set((s) => {
       const interruptedByChat = { ...s.interruptedByChat };
       delete interruptedByChat[chatId];
-      return { interruptedByChat };
+      // This goes on with the chat's own answer only: a side answer the guests' limit stopped keeps its card and its Retry.
+      const errorsByChat = { ...s.errorsByChat, [chatId]: (s.errorsByChat[chatId] ?? []).filter((e) => e.zoneId && isGuestsLimit(e.message)) };
+      return { interruptedByChat, errorsByChat };
     });
     try {
       await api.resumeRun(chatId);
@@ -2615,6 +2619,20 @@ export const useApp = create<AppStore>()(batchable((set, get) => ({
       }));
     } finally {
       resuming.delete(chatId);
+    }
+  },
+  async retryAnswer(chatId, zoneId) {
+    const cards = (s: AppStore) => s.errorsByChat[chatId] ?? [];
+    const own = cards(get()).filter((e) => e.zoneId === zoneId);
+    set((s) => ({ errorsByChat: { ...s.errorsByChat, [chatId]: cards(s).filter((e) => e.zoneId !== zoneId) } }));
+    try {
+      await api.regenerateParticipant(chatId, zoneId);
+    } catch (e) {
+      // It ran and failed: its own card says so. Refused before it began (the chat is working): the old card stays.
+      if (cards(get()).some((c) => c.zoneId === zoneId)) return;
+      set((s) => ({ errorsByChat: { ...s.errorsByChat, [chatId]: [...cards(s), ...own] } }));
+      // Still at the guests' limit: the card says that already.
+      if (!isGuestsLimit(String(e))) reportError("Couldn't run that answer again")(e);
     }
   },
   async cancelLimitResume(chatId) {

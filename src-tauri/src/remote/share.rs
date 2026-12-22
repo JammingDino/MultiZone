@@ -636,11 +636,25 @@ pub async fn turn_over_cap(db: &SqlitePool, chat_id: &str) -> Option<String> {
 }
 
 /// What the host says into a guest's running answer steers it, and the question stays the guest's: noted, so that
-/// [`asked_again`] looks past it.
+/// [`asked_again`] looks past it, until the host edits it to ask it themselves.
 pub async fn note_steer(db: &SqlitePool, chat_id: &str, message_id: &str) {
     if is_guest_turn(chat_id) {
-        crate::events::record(db, chat_id, None, None, "guest_steer", "You added to a guest's question", Some(json!({ "message": message_id }))).await;
+        record_steer(db, chat_id, message_id).await;
     }
+}
+
+async fn record_steer(db: &SqlitePool, chat_id: &str, message_id: &str) {
+    crate::events::record(db, chat_id, None, None, "guest_steer", "You added to a guest's question", Some(json!({ "message": message_id }))).await;
+}
+
+/// The notes of [`note_steer`], for a copy of the chat: `ids` maps its messages old to new.
+pub async fn copy_steers(db: &SqlitePool, from: &str, to: &str, ids: &HashMap<String, String>) -> AppResult<()> {
+    let noted: Vec<Option<String>> =
+        sqlx::query_scalar("SELECT json_extract(detail, '$.message') FROM session_events WHERE chat_id = ?1 AND kind = 'guest_steer' ORDER BY created_at, rowid").bind(from).fetch_all(db).await?;
+    for new in noted.iter().flatten().filter_map(|old| ids.get(old)) {
+        record_steer(db, to, new).await;
+    }
+    Ok(())
 }
 
 /// The guest whose question the shared chat ends on, removed since or not: to answer it again is their turn, on the host's
@@ -648,8 +662,8 @@ pub async fn note_steer(db: &SqlitePool, chat_id: &str, message_id: &str) {
 pub async fn asked_again(db: &SqlitePool, chat_id: &str) -> AppResult<Option<GuestRef>> {
     let Some(share) = active(db, chat_id).await? else { return Ok(None) };
     let last: Option<(Option<String>, Option<String>, Option<String>)> =
-        sqlx::query_as("SELECT author_id, author, author_icon FROM messages WHERE chat_id = ?1 AND role = 'user'
-               AND id NOT IN (SELECT json_extract(detail, '$.message') FROM session_events WHERE chat_id = ?1 AND kind = 'guest_steer')
+        sqlx::query_as("SELECT author_id, author, author_icon FROM messages m WHERE chat_id = ?1 AND role = 'user'
+               AND (edited OR NOT EXISTS (SELECT 1 FROM session_events WHERE chat_id = ?1 AND kind = 'guest_steer' AND json_extract(detail, '$.message') = m.id))
              ORDER BY created_at DESC, rowid DESC LIMIT 1")
             .bind(chat_id)
             .fetch_optional(db)
@@ -671,6 +685,11 @@ pub fn cap_message(cap_micros: i64) -> String {
         "This shared chat has reached today's limit of ${:.2} for all its guests together, so the agent can't answer you until tomorrow.{CAP_HINT}",
         cap_micros as f64 / 1e6
     )
+}
+
+/// Is this error the guests' daily limit?
+pub fn is_cap_message(m: &str) -> bool {
+    m.ends_with(CAP_HINT)
 }
 
 /// Ends [`cap_message`], and like [`KEY_HINT`] marks an error every guest may read in full.
@@ -1810,7 +1829,7 @@ fn guest_payload(payload: String, shown: &HashSet<String>) -> Option<String> {
         // A provider's error can name the host's account, address or files: the guest only learns that it failed.
         // What became of a guest's own key, and that the share's day is spent, is for them to know.
         Ok(mut v) if v.pointer("/event/type").is_some_and(|t| t == "error") => {
-            let say = v.pointer("/event/message").and_then(Value::as_str).filter(|m| m.ends_with(KEY_HINT) || m.ends_with(CAP_HINT)).unwrap_or_default().to_string();
+            let say = v.pointer("/event/message").and_then(Value::as_str).filter(|m| m.ends_with(KEY_HINT) || is_cap_message(m)).unwrap_or_default().to_string();
             v["event"] = json!({ "type": "error", "message": say });
             Some(v.to_string())
         }
@@ -2088,6 +2107,13 @@ mod tests {
         assert_eq!(asked_again(&db, "c-steer").await.unwrap().unwrap().id, g.id, "answered again, it is still Ana's question");
         said("m3", 3, None).await.unwrap();
         note_steer(&db, "c-steer", "m3").await; // into a turn of the host's own
+        assert!(asked_again(&db, "c-steer").await.unwrap().is_none());
+        // A note that names no message says nothing about the others.
+        sqlx::query("DELETE FROM messages WHERE id = 'm3'").execute(&db).await.unwrap();
+        crate::events::record(&db, "c-steer", None, None, "guest_steer", "", None).await;
+        assert_eq!(asked_again(&db, "c-steer").await.unwrap().expect("still Ana's").id, g.id);
+        // Edited, it is a question of the host's own from then on.
+        sqlx::query("UPDATE messages SET edited = 1 WHERE id = 'm2'").execute(&db).await.unwrap();
         assert!(asked_again(&db, "c-steer").await.unwrap().is_none());
     }
 
