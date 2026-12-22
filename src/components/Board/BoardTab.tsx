@@ -1103,7 +1103,7 @@ export function BoardTab({ boardId }: { boardId: string }) {
           const all = fitClear(strokes.current, cv.clientWidth, cv.clientHeight, clear.current(), 24, openZoom());
           view.current = first && (onPhone || all.z < 0.25 * openZoom()) ? placeView(first, cv.clientWidth, cv.clientHeight, clear.current(), openZoom()) : all;
           if (view.current === all) opened.current = { v: all, at: performance.now() };
-        }
+        } else if (hadView === false) view.current = { x: 0, y: 0, z: openZoom() };
         hadView = true;
         redraw();
         if (!b.joined?.ended) void bringBack();
