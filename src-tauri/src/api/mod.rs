@@ -1552,7 +1552,7 @@ async fn send_message(
         // leaving a tool approval waiting on a turn that no longer exists.
         let id = chat_id.clone();
         tokio::spawn(crate::chat_lock::carry(async move {
-            watched(run_send_entry(&ctx, &sink, &id, parts, turn), &mut events, guard, |_, _| {}).await
+            watched(Box::pin(run_send_entry(&ctx, &sink, &id, parts, turn)), &mut events, guard, |_, _| {}).await
         }))
         .await
         .map_err(|e| AppError::Other(format!("the turn stopped unexpectedly: {e}")))??;
@@ -1564,7 +1564,8 @@ async fn send_message(
     let (out, rx) = tokio::sync::mpsc::unbounded_channel::<String>();
     let (answer, accepted) = tokio::sync::oneshot::channel();
     // Carried into the task: the turn runs as the device that sent it. Dropping `sink` when the run finishes ends the SSE.
-    let run = async move { run_send_entry(&ctx, &sink, &chat_id, parts, turn).await };
+    // Boxed (here and above): a turn is large, and each layer around it would keep a copy on the stack.
+    let run = Box::pin(async move { run_send_entry(&ctx, &sink, &chat_id, parts, turn).await });
     tokio::spawn(crate::chat_lock::carry(relay(run, events, out, answer, guard)));
     accepted.await.map_err(|_| AppError::Other("the turn stopped unexpectedly".into()))??;
 

@@ -138,10 +138,38 @@ use tauri::Manager;
 #[cfg(desktop)]
 use tracing_subscriber::EnvFilter;
 
+/// The threads everything async runs on. A chat turn polls its whole chain in one go (send, turn, tool, web request); with
+/// an agent's browser at the end that came to 2.1 MB in a debug build, over tokio's 2 MB, and the app went down with it.
+/// Address space only: a thread takes up what it has touched.
+fn runtime() -> tokio::runtime::Runtime {
+    tokio::runtime::Builder::new_multi_thread().enable_all().thread_stack_size(8 << 20).build().expect("the async runtime starts")
+}
+
+/// First thing in both `run`s: Tauri makes a runtime of its own at the first use of one.
+fn use_runtime() {
+    static RUNTIME: std::sync::OnceLock<tokio::runtime::Runtime> = std::sync::OnceLock::new();
+    tauri::async_runtime::set(RUNTIME.get_or_init(runtime).handle().clone());
+}
+
+#[test]
+fn a_deep_turn_fits_its_thread() {
+    // Measured, not counted: a debug build keeps several copies of a frame.
+    #[inline(never)]
+    fn deep(top: usize) -> usize {
+        let frame = [1u8; 4096];
+        let used = top.saturating_sub(std::hint::black_box(&frame).as_ptr() as usize);
+        if used > 6 << 20 { used } else { deep(top).max(frame[0] as usize) }
+    }
+    let rt = runtime();
+    let used = rt.block_on(rt.spawn(async { let top = 0u8; deep(std::hint::black_box(&top) as *const u8 as usize) })).unwrap();
+    assert!(used > 6 << 20);
+}
+
 /// The mobile entry point. Android and iOS call this instead of `main`.
 #[cfg(mobile)]
 #[tauri::mobile_entry_point]
 pub fn run() {
+    use_runtime();
     mobile::run();
 }
 
@@ -173,6 +201,7 @@ fn build_updater_plugin<R: tauri::Runtime>(
 /// The desktop entry point, called by `main`.
 #[cfg(desktop)]
 pub fn run() {
+    use_runtime();
     // From here on the app counts as up: a file or a call that comes while it is still starting is not one it missed.
     triggers::started();
     let filter =
