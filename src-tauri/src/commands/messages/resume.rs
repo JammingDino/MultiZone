@@ -47,6 +47,7 @@ pub const CUT_OFF: &str = "answer_cut_off";
 const PAUSED: &str = "paused";
 
 /// Call before cancelling the chat's run.
+#[cfg_attr(not(target_os = "android"), allow(dead_code))]
 pub async fn mark_paused(db: &SqlitePool, chat_id: &str) {
     let turn: Option<String> = sqlx::query_scalar(
         "SELECT turn_id FROM session_events WHERE chat_id = ?1 AND kind = 'turn_start' AND zone_id IS NULL AND turn_id IS NOT NULL
