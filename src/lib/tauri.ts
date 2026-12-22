@@ -766,6 +766,9 @@ export const upsertMcpServer = (server: {
   enabled?: boolean;
 }) => invoke<McpServer>("upsert_mcp_server", { server });
 export const deleteMcpServer = (id: string) => goneIsDone(invoke<void>("delete_mcp_server", { id }));
+/** Agree to what a server's tools say now; `fingerprint` pins it to what was on screen. */
+/** With `tool` (its own name), only that one is agreed to. */
+export const keepMcpTools = (id: string, fingerprint?: string, tool?: string) => invoke<McpServerView>("keep_mcp_tools", { id, fingerprint, tool });
 export const connectMcpServer = (id: string) =>
   invoke<McpServerView>("connect_mcp_server", { id });
 export const approveMcpServer = (id: string, fingerprint?: string | null) =>
@@ -1258,7 +1261,8 @@ export const getLibrarySource = () => invoke<string>("get_library_source");
 export const setLibrarySource = (url: string) => invoke<string>("set_library_source", { url });
 export const libraryPacks = () => invoke<import("./packs").LibraryView>("library_packs");
 export const libraryPreview = (packId: string) => invoke<import("./packs").PackPreview>("library_preview", { packId });
-export const libraryInstall = (packId: string) => invoke<import("./packs").PackInstallResult>("library_install", { packId });
+/** `hash`: the preview's, so what goes in is what was shown. */
+export const libraryInstall = (packId: string, hash?: string) => invoke<import("./packs").PackInstallResult>("library_install", { packId, hash });
 export const libraryUpdatePreview = (packId: string) => invoke<import("./packs").UpdatePreview>("library_update_preview", { packId });
 export const libraryUpdate = (packId: string, choices: Record<string, string>, seen: string) => invoke<import("./packs").UpdateResult>("library_update", { packId, choices, seen });
 export const exportPack = (selection: import("./packs").PackSelection) => invoke<import("./packs").Pack>("export_pack", { selection });

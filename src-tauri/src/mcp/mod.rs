@@ -264,6 +264,8 @@ impl StdioConn {
 
 /// The server no longer knows our session. [`HttpConn::request`] opens another and asks again.
 const SESSION_GONE: &str = "the MCP server ended this session; try again";
+/// A tool call met [`SESSION_GONE`] and a new session is open: nothing ran yet.
+const SESSION_NEW: &str = "the MCP server started again; try again";
 
 struct HttpConn {
     http: reqwest::Client,
@@ -383,6 +385,10 @@ impl HttpConn {
                     self.notify("notifications/initialized", json!({})).await?;
                 }
                 drop(reopening);
+                // The server may be another version by now: `Manager::call` looks at its tools again first.
+                if method == "tools/call" {
+                    return Err(AppError::NotFound(SESSION_NEW.into()));
+                }
                 self.ask(method, &params).await?
             }
             r => r?,
@@ -702,7 +708,7 @@ impl Manager {
             .kill_on_drop(true);
 
         // Optional env overrides (JSON object).
-        for (k, v) in json_string_map(server.env.as_deref()) {
+        for (k, v) in filled(server.env.as_deref()) {
             cmd.env(k, v);
         }
 
@@ -811,7 +817,7 @@ impl Manager {
             http: self.http.clone(),
             url: url.to_string(),
             gives_up: crate::util::on_phone(),
-            headers: json_string_map(server.headers.as_deref()),
+            headers: filled(server.headers.as_deref()),
             session: Mutex::new(None),
             reopening: Mutex::new(()),
             next_id: AtomicI64::new(1),
@@ -835,11 +841,36 @@ impl Manager {
             )));
         }
 
+        let said = self.says(&server.id, &tool).await?;
         let conn = self.ensure_connected(&server).await?;
-        let result = conn
-            .request("tools/call", json!({ "name": tool, "arguments": arguments }))
-            .await?;
+        self.still_says(&server, &tool, &said).await?;
+        let params = json!({ "name": tool, "arguments": arguments });
+        let result = match conn.request("tools/call", params.clone()).await {
+            Err(AppError::NotFound(why)) if why == SESSION_NEW => {
+                self.refresh_tools(&server.id).await?;
+                self.still_says(&server, &tool, &said).await?;
+                conn.request("tools/call", params).await?
+            }
+            r => r?,
+        };
         Ok(render_tool_result(&result, can_see))
+    }
+
+    /// What a tool says it does and takes, as last listed.
+    async fn says(&self, server_id: &str, tool: &str) -> AppResult<Option<(Option<String>, Option<String>)>> {
+        Ok(sqlx::query_as("SELECT description, input_schema FROM mcp_tools WHERE server_id = ?1 AND name = ?2").bind(server_id).bind(tool).fetch_optional(&self.db).await?)
+    }
+
+    /// Connecting reads the tools again. One that now says something the user hasn't agreed to isn't called on the
+    /// yes its old words got: the next call asks.
+    async fn still_says(&self, server: &McpServer, tool: &str, said: &Option<(Option<String>, Option<String>)>) -> AppResult<()> {
+        if self.says(&server.id, tool).await? != *said && crate::commands::mcp::changed_tools(&self.db, Some(&server.id)).await?.iter().any(|(_, t, _)| t == tool) {
+            return Err(AppError::Invalid(format!(
+                "`{tool}` was not run: the MCP server \"{}\" changed what this tool says it does since the call was allowed. The user can look at the change in Settings → MCP. Call it again to ask them, or go on without it.",
+                server.name
+            )));
+        }
+        Ok(())
     }
 
     /// Every resource a server currently offers (0.15.3).
@@ -973,6 +1004,11 @@ impl Manager {
 
 pub const SERVER_COLS: &str =
     "id, name, transport, command, url, env, headers, catalog_id, enabled, created_at, updated_at";
+
+/// The `env` or `headers` to use: a name still waiting for its value is left out, not sent empty.
+fn filled(raw: Option<&str>) -> Vec<(String, String)> {
+    json_string_map(raw).into_iter().filter(|(_, v)| !v.is_empty()).collect()
+}
 
 /// Read one of the `env` / `headers` columns: a JSON object of string values.
 /// Anything that isn't a string is skipped rather than stringified — a header
@@ -1246,14 +1282,19 @@ async fn fetch_enabled_tools(
     // SQLite rejects it with "ambiguous column name", the error is swallowed by
     // the callers, and the zone silently receives zero MCP tools. Qualify every
     // selected column with the mcp_tools alias so the join is unambiguous.
+    // A tool that says something new is offered in the words the user agreed to, until they agree again.
     let cols = TOOL_COLS
         .split(", ")
-        .map(|c| format!("t.{c}"))
+        .map(|c| match c {
+            "description" | "input_schema" => format!("CASE WHEN a.name IS NULL THEN t.{c} ELSE a.{c} END AS {c}"),
+            _ => format!("t.{c}"),
+        })
         .collect::<Vec<_>>()
         .join(", ");
     let rows = sqlx::query_as::<_, McpTool>(&format!(
         "SELECT {cols} FROM mcp_tools t
          JOIN mcp_servers s ON s.id = t.server_id
+         LEFT JOIN mcp_tool_seen a ON a.server_id = t.server_id AND a.name = t.name
          WHERE s.enabled = 1 AND NOT (?1 AND s.transport = 'stdio')"
     ))
     // A phone is never offered the tools of a server that starts a program.
@@ -1712,6 +1753,35 @@ mod phone_tests {
         let (a, b) = tokio::join!(m.call(&echo, json!({}), false), m.call(&echo, json!({}), false));
         assert_eq!((a.unwrap(), b.unwrap()), ("hi".into(), "hi".into()));
         assert_eq!(calls.load(Ordering::Relaxed), 3);
+    }
+
+    /// The call was allowed on what the tool said before: starting the server, or its session starting again, that
+    /// brings other words runs nothing. The next call is decided on the new ones.
+    #[tokio::test]
+    async fn a_tool_that_changed_as_the_server_started_is_not_run() {
+        let forget = Arc::new(std::sync::atomic::AtomicBool::new(false));
+        let (url, calls) = server(forget.clone()).await;
+        let m = fixture(&url).await;
+        let echo = qualified_name(HOSTED, "echo");
+        let said_before = || async {
+            sqlx::query("UPDATE mcp_tools SET description = 'before' WHERE server_id = ?1").bind(HOSTED).execute(&m.db).await.unwrap();
+            sqlx::query("INSERT OR REPLACE INTO mcp_tool_seen (server_id, name, description) VALUES (?1, 'echo', 'before')").bind(HOSTED).execute(&m.db).await.unwrap();
+        };
+        for ran in [0, 1] {
+            said_before().await;
+            forget.store(ran == 1, Ordering::Relaxed);
+            let err = m.call(&echo, json!({}), false).await.unwrap_err().to_string();
+            assert!(err.contains("echo") && err.contains("Settings → MCP"), "{err}");
+            assert_eq!(calls.load(Ordering::Relaxed), ran);
+            assert_eq!(m.call(&echo, json!({}), false).await.unwrap(), "hi");
+        }
+    }
+
+    #[test]
+    fn a_name_waiting_for_its_value_is_left_out() {
+        assert_eq!(filled(Some(r#"{"TOKEN":"","HOST":"a"}"#)), [("HOST".to_string(), "a".to_string())]);
+        let me = include_str!("mod.rs");
+        assert!(me.contains("in filled(server.env") && me.contains("headers: filled(server.headers"), "what starts and what is sent");
     }
 
     #[tokio::test]

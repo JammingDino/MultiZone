@@ -64,7 +64,7 @@ export function PackLibrary() {
 
   const showInstall = (id: string, name: string) => run(id, async () => setInstall({ id, name, preview: await api.libraryPreview(id) }));
   const doInstall = () => install && run(install.id, async () => {
-    const r = await api.libraryInstall(install.id);
+    const r = await api.libraryInstall(install.id, install.preview.hash);
     setInstall(null);
     setMsg(`Installed ${r.installed.length} item${r.installed.length === 1 ? "" : "s"}${r.failures.length ? `; not installed: ${r.failures.join("; ")}` : ""}.`);
     void useApp.getState().refreshZones?.();
@@ -133,7 +133,8 @@ export function PackLibrary() {
           <ul className="flex flex-col gap-1">
             {install.preview.items.map((it, i) => (
               <li key={i}><Tag>{KIND_LABEL[it.kind]}</Tag> <span className="font-medium">{it.installAs}</span>
-                {it.detail && <div className="truncate text-[var(--color-text-muted)]" title={it.detail}>{it.detail}</div>}</li>
+                {it.detail && <div className="truncate text-[var(--color-text-muted)]" title={it.detail}>{it.detail}</div>}
+                {!!it.needs?.length && <div className="text-amber-600">Fill in afterwards in Settings → MCP: {it.needs.join(", ")}</div>}</li>
             ))}
           </ul>
           <div className="flex gap-2">

@@ -30,6 +30,8 @@ export interface PackPreview {
   items: { kind: PackItemKind; name: string; installAs: string; detail: string; needs?: string[]; scripts?: string[] }[];
   runsCode: string[];
   renamed: number;
+  /** A library pack's, to send with its install. */
+  hash?: string;
 }
 
 export interface PackInstallResult {

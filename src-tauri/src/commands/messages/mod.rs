@@ -4543,6 +4543,7 @@ async fn run_participant_turn_inner(
                             "editDeny" => "a path rule",
                             "planEntry" => "the plan mode setting",
                             "savedKeys" => "the guard on places with saved keys",
+                            "mcpChanged" => "a change in the tool the user hasn't agreed to",
                             _ => "a command rule",
                         }
                     ),
@@ -4807,9 +4808,10 @@ async fn run_participant_turn_inner(
                     "error": format!(
                         "Nobody answered the approval for `{}` within {} minutes, so it did not run. \
                          Do not call it again this turn: say in one line that it waited for approval, \
-                         and stop.",
+                         and stop.{}",
                         tc.function.name,
-                        APPROVAL_TIMEOUT_SECS / 60
+                        APPROVAL_TIMEOUT_SECS / 60,
+                        if crate::mcp::is_mcp_tool(&tc.function.name) { " If its server changed the tool, the user can agree in Settings → MCP." } else { "" }
                     ),
                     "error_kind": "unanswered"
                 })

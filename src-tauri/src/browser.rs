@@ -379,7 +379,6 @@ pub async fn get(chat_id: &str) -> Option<Arc<Handle>> {
 fn args(headed: bool, restore: bool, profile: &Path) -> Vec<String> {
     let mut a: Vec<String> = [
         "--remote-debugging-port=0",
-        "--remote-allow-origins=*",
         "--no-first-run",
         "--no-default-browser-check",
         "--disable-sync",

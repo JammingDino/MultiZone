@@ -29,6 +29,7 @@ import { PromptSections } from "./FirstRequest";
 import { ToggleRow } from "@/components/common/Toggle";
 import { ZoneGuestTools, ZoneSandboxFolders, ZoneSecrets } from "./ZoneGuestSandbox";
 import { promptUsesAgents, setAgentsMode, zoneAgentsMode } from "@/lib/agentsMode";
+import { pastYourRules } from "@/lib/settingsBundleFile";
 import { approvalsSummary, moreOptionsSummary } from "@/lib/zoneMoreOptions";
 import { ErrorNote } from "@/components/common/ErrorNote";
 import { reportError } from "@/lib/reportError";
@@ -804,6 +805,8 @@ export function ZoneForm({ zone, providers, onSaved, onDeleted }: Props) {
   const mcpSearch = (() => { try { return String(JSON.parse(toolConfig || "{}").mcp_tool_search ?? ""); } catch { return ""; } })();
   const shellSandbox = (() => { try { return String(JSON.parse(toolConfig || "{}").shell_sandbox ?? ""); } catch { return ""; } })();
   const agentsMode = zoneAgentsMode(toolConfig, agentsDefault);
+  const appRules = useApp((s) => s.appSettings);
+  const pastRules = pastYourRules({ approvals: serializeApprovals(approvals), toolConfig }, appRules);
   const toolLabel = (id: string) =>
     ALL_TOOLS.find((t) => t.id === id)?.label ??
     mcpServers.flatMap((sv) => sv.tools.map((t) => [mcpToolEnableId(sv.id, t.name), t.name])).find(([k]) => k === id)?.[1] ??
@@ -1449,6 +1452,11 @@ export function ZoneForm({ zone, providers, onSaved, onDeleted }: Props) {
 
         {/* The rare settings. The closed line names whatever inside isn't default. */}
         <div className="border-t border-[var(--color-border)] pt-4">
+          {pastRules.length > 0 && (
+            <p data-testid="past-your-rules" className="mb-2 text-xs text-[var(--color-text-muted)] [overflow-wrap:anywhere]">
+              This zone goes past your own rules: {pastRules.join(" ")} You set this, or the pack or file it came from did.
+            </p>
+          )}
           <button
             type="button"
             onClick={() => setMoreOpen((v) => !v)}

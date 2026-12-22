@@ -31,11 +31,13 @@ pub struct CatalogView {
     pub entries: Vec<ConnectorEntry>,
     /// catalogId → the id of the server installed from it.
     pub installed: HashMap<String, String>,
+    /// Earlier imports not in `entries`, because each has the id or name of one that comes with the app.
+    pub left_out: Vec<catalog::LeftOut>,
 }
 
 #[tauri::command]
 pub async fn list_connectors(state: State<'_, AppState>) -> AppResult<CatalogView> {
-    let mut entries = catalog::load(&state.app_data_dir);
+    let (mut entries, left_out) = catalog::load_all(&state.app_data_dir);
     // A phone lists only what it can run.
     entries.retain(|e| !(crate::util::on_phone() && e.transport == "stdio"));
     let rows = sqlx::query_as::<_, (String, String)>(
@@ -43,7 +45,7 @@ pub async fn list_connectors(state: State<'_, AppState>) -> AppResult<CatalogVie
     )
     .fetch_all(&state.db)
     .await?;
-    Ok(CatalogView { entries, installed: rows.into_iter().collect() })
+    Ok(CatalogView { entries, installed: rows.into_iter().collect(), left_out })
 }
 
 #[derive(Debug, Deserialize)]

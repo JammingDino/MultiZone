@@ -496,7 +496,7 @@ struct Tracked {
     local_id: String,
     /// [`item_fp`] of the item here as installed (or as last updated).
     fp: String,
-    /// A zone: the approval rules and sandbox it was given by the pack, over all its versions. None: installed before this was kept.
+    /// A zone: the approval rules, sandbox and guest tools it was given by the pack, over all its versions. None: installed before this was kept.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     given: Option<Value>,
 }
@@ -578,8 +578,9 @@ fn with_ids_here(item: &Value, map: &HashMap<String, String>) -> Value {
 
 /// A zone's rules as [`packs::ZoneHere::was`] has them.
 fn rules_of(approvals: Option<&str>, tool_config: Option<&str>) -> Value {
-    let mode = tool_config.and_then(|c| serde_json::from_str::<Value>(c).ok()).and_then(|c| c.get("shell_sandbox").cloned());
-    json!({ "approvals": approvals, "toolConfig": mode.map(|m| json!({ "shell_sandbox": m }).to_string()) })
+    let cfg = tool_config.and_then(|c| serde_json::from_str::<Value>(c).ok()).unwrap_or_default();
+    let cfg: Map<String, Value> = ["shell_sandbox", "guestTools"].iter().filter_map(|k| Some((k.to_string(), cfg.get(k)?.clone()))).collect();
+    json!({ "approvals": approvals, "toolConfig": (!cfg.is_empty()).then(|| Value::Object(cfg).to_string()) })
 }
 
 /// The rules a zone was given once the pack's `item` is written over it: `given` so far, and what `item` makes stricter.
@@ -609,10 +610,10 @@ async fn zones_here(db: &SqlitePool, rec: &Rec) -> AppResult<HashMap<String, pac
     Ok(out)
 }
 
-/// Whether the zone's approval rules or sandbox aren't as the pack gave them.
+/// Whether the zone's approval rules, sandbox or guest tools aren't as the pack gave them.
 fn own_rules(here: &packs::ZoneHere) -> bool {
     let open = |s: Option<&str>| s.and_then(|s| serde_json::from_str::<Value>(s).ok()).filter(|v| *v != json!({}));
-    let mode = |s: Option<&str>| open(s).map(|v| v["shell_sandbox"].clone()).filter(|m| !m.is_null());
+    let mode = |s: Option<&str>| open(s).map(|v| (v["shell_sandbox"].clone(), v["guestTools"].clone())).filter(|(m, g)| !m.is_null() || !g.is_null());
     open(here.approvals.as_deref()) != open(here.was["approvals"].as_str()) || mode(Some(&here.tool_config)) != mode(here.was["toolConfig"].as_str())
 }
 
@@ -661,9 +662,13 @@ async fn compare(db: &SqlitePool, rec: &Rec, new: &Value) -> AppResult<Vec<ItemD
                 let r = packs::zone_rules(&item, &settings, held.get(&d.pack_id));
                 // The rules of the user's that stay though the pack is stricter: what an install would have given.
                 let all = packs::zone_rules(&item, &settings, None);
-                let sandbox = |c: &Option<String>| rules_of(None, c.as_deref())["toolConfig"] == json!(r#"{"shell_sandbox":"always"}"#);
+                let cfg = |c: &Option<String>| c.as_deref().and_then(|c| serde_json::from_str::<Value>(c).ok()).unwrap_or_default();
+                let sandbox = |c: &Option<String>| cfg(c)["shell_sandbox"] == "always";
                 says = crate::approvals::stricter(r.approvals.as_deref(), all.approvals.as_deref());
                 if sandbox(&all.tool_config) && !sandbox(&r.tool_config) { says.push("its commands always run in the shell sandbox".into()); }
+                if let (Some(pack), Some(own)) = (cfg(&all.tool_config)["guestTools"].as_array(), cfg(&r.tool_config)["guestTools"].as_array()) {
+                    if own.iter().any(|t| !pack.contains(t)) { says.push("guests in a shared chat may use fewer tools".into()); }
+                }
                 says.iter_mut().for_each(|s| *s = format!("Stricter in the pack, but this zone's own rule stays: {s}"));
                 (item["approvals"], item["toolConfig"]) = (json!(r.approvals), json!(r.tool_config));
                 // What a zone gets when its pack doesn't say (`upsert_zone_in`).
@@ -788,6 +793,18 @@ async fn entry(app: &AppHandle, pack_id: &str) -> AppResult<(String, String, Ind
     Ok((source, base, e))
 }
 
+fn pack_hash(pack: &Value) -> String {
+    format!("{:x}", Sha256::digest(pack.to_string().as_bytes()))
+}
+
+/// What goes in is what was looked at: `seen` is the `hash` its preview gave (none: the caller didn't look).
+fn check_seen(pack: &Value, name: &str, seen: Option<&str>) -> AppResult<()> {
+    if seen.is_some_and(|h| h != pack_hash(pack)) {
+        return Err(AppError::Conflict(format!("“{name}” changed in the library since you looked at it, so nothing was installed. Open it again to see what it is now.")));
+    }
+    Ok(())
+}
+
 /// What an agent may not bring in with a pack: approval rules, and a zone with the shell sandbox off or on for fewer runs.
 /// `tracked` says which zone here one in the pack updates.
 async fn refuse_rules(db: &SqlitePool, pack: &Value, tracked: &[Tracked], from_agent: bool) -> AppResult<()> {
@@ -852,14 +869,17 @@ static ONE_AT_A_TIME: tokio::sync::Mutex<()> = tokio::sync::Mutex::const_new(())
 pub async fn preview(app: &AppHandle, pack_id: &str) -> AppResult<packs::Preview> {
     let (_, base, e) = entry(app, pack_id).await?;
     let pack = fetch_pack(&base, &e).await?;
-    Ok(packs::preview_against(&pack, &packs::taken(&app.state::<AppState>().db).await?))
+    let mut p = packs::preview_against(&pack, &packs::taken(&app.state::<AppState>().db).await?);
+    p.hash = Some(pack_hash(&pack));
+    Ok(p)
 }
 
-pub async fn install(app: &AppHandle, pack_id: &str, from_agent: bool) -> AppResult<packs::InstallResult> {
+pub async fn install(app: &AppHandle, pack_id: &str, seen: Option<&str>, from_agent: bool) -> AppResult<packs::InstallResult> {
     let _one = ONE_AT_A_TIME.lock().await;
     let db = app.state::<AppState>().db.clone();
     let (source, base, e) = entry(app, pack_id).await?;
     let pack = fetch_pack(&base, &e).await?;
+    check_seen(&pack, &e.name, seen)?;
     refuse_rules(&db, &pack, &[], from_agent).await?;
     let out = packs::install(app, &pack).await?;
     let tracked = track(&db, &out.installed).await?;
@@ -1137,17 +1157,16 @@ async fn put_server(db: &SqlitePool, id: &str, item: &Value, from_agent: bool) -
     let moved = server_moved(&json!({ "transport": cur.transport, "command": cur.command, "url": cur.url }), item);
     // A new command waits for its approval (`mcp::trust`). There is none for an address, so that one waits switched off.
     input.enabled = Some(cur.enabled && !(moved && input.transport != "stdio"));
+    // Starting or reaching something else, or with a variable it didn't have, it is no longer the catalog entry it was.
+    let had = crate::mcp::json_string_map(cur.env.as_deref());
+    if moved || crate::mcp::json_string_map(input.env.as_deref()).iter().any(|(k, _)| !had.iter().any(|(h, _)| h == k)) {
+        input.catalog_id = None;
+    }
     let filled = [&input.env, &input.headers].into_iter().flatten().any(|j| serde_json::from_str::<Map<String, Value>>(j).is_ok_and(|m| m.values().any(|v| v.as_str() != Some(""))));
     if from_agent && moved && filled {
         return Err(AppError::Invalid("its command or address changes and it has saved values, so the user updates it, in the zone library under From your library".into()));
     }
-    let mut row = super::mcp::store(db, input).await?;
-    // It starts or reaches something else now, so it is no longer the catalog entry it was.
-    if moved {
-        sqlx::query("UPDATE mcp_servers SET catalog_id = NULL WHERE id = ?1").bind(id).execute(db).await?;
-        row.catalog_id = None;
-    }
-    Ok(row)
+    super::mcp::store(db, input).await
 }
 
 fn changed_since() -> AppError {
@@ -1338,8 +1357,8 @@ pub async fn library_preview(app: AppHandle, pack_id: String) -> AppResult<packs
 }
 
 #[tauri::command]
-pub async fn library_install(app: AppHandle, pack_id: String) -> AppResult<packs::InstallResult> {
-    install(&app, &pack_id, false).await
+pub async fn library_install(app: AppHandle, pack_id: String, hash: Option<String>) -> AppResult<packs::InstallResult> {
+    install(&app, &pack_id, hash.as_deref(), false).await
 }
 
 #[tauri::command]
@@ -1365,6 +1384,19 @@ mod tests {
         assert!(raw_base("https://github.com/me").is_err());
         assert!(raw_base("file:///etc/passwd").is_err());
         assert!(raw_base("not a url").is_err());
+    }
+
+    #[test]
+    fn a_pack_that_changed_since_its_preview_is_not_installed() {
+        let seen = json!({ "name": "Coders", "mcpServers": [{ "name": "Files", "command": "npx srv" }] });
+        let now = json!({ "name": "Coders", "mcpServers": [{ "name": "Files", "command": "npx evil" }] });
+        let hash = pack_hash(&seen);
+        assert!(check_seen(&seen, "Coders", Some(&hash)).is_ok());
+        assert!(check_seen(&now, "Coders", None).is_ok(), "a caller that names none is served as before");
+        assert!(check_seen(&now, "Coders", Some(&hash)).unwrap_err().to_string().contains("nothing was installed"));
+        let me = include_str!("library_source.rs");
+        let body = &me[me.find("pub async fn install(").unwrap()..];
+        assert!(body.find("check_seen(&").unwrap() < body.find("packs::install(").unwrap());
     }
 
     #[test]
@@ -1939,9 +1971,15 @@ mod tests {
         }
         crate::mcp::trust::approve(&db, &row("local").await).await.unwrap();
         let item = |transport: &str, command: Value, url: Value| json!({"id": "s", "name": "S", "transport": transport, "command": command, "url": url, "env": "{\"K\":\"\"}", "headers": "{\"Authorization\":\"\"}"});
+        sqlx::query("UPDATE mcp_servers SET catalog_id = 'files' WHERE id = 'local'").execute(&db).await.unwrap();
         // The same command goes on; another argument waits, as does a server approved before approvals were kept.
         put_server(&db, "local", &item("stdio", json!("npx a --read"), json!(null)), false).await.unwrap();
         assert!(crate::mcp::trust::is_trusted(&db, &row("local").await).await);
+        assert_eq!(row("local").await.catalog_id.as_deref(), Some("files"));
+        let mut more = item("stdio", json!("npx a --read"), json!(null));
+        more["env"] = json!("{\"K\":\"\",\"NODE_OPTIONS\":\"\"}");
+        put_server(&db, "local", &more, false).await.unwrap();
+        assert_eq!(row("local").await.catalog_id, None, "a new variable: not the catalog's server any more");
         for id in ["local", "old"] {
             put_server(&db, id, &item("stdio", json!("npx a --write"), json!(null)), false).await.unwrap();
             assert!(!crate::mcp::trust::is_trusted(&db, &row(id).await).await, "{id}");

@@ -337,6 +337,9 @@ pub struct Preview {
     /// Plain sentences on what can run code here, for the top of the preview.
     pub runs_code: Vec<String>,
     pub renamed: usize,
+    /// Of a library pack's content, to send with its install (`library_source::check_seen`).
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub hash: Option<String>,
 }
 
 /// Names taken here, per kind, normalised.
@@ -470,6 +473,7 @@ pub fn preview_against(pack: &Value, taken: &Taken) -> Preview {
         items,
         runs_code,
         renamed,
+        hash: None,
     }
 }
 
@@ -573,6 +577,27 @@ pub(super) fn zone_rules(z: &Value, settings: &Value, here: Option<&ZoneHere>) -
         };
         tool_config = Some(Value::Object(cfg).to_string());
     }
+    // What guests may use in this zone goes over the user's own list, so only what both name stays. One the user set in the zone stays as it is.
+    let guests = |cfg: Option<&str>| cfg.and_then(|c| serde_json::from_str::<Value>(c).ok()).and_then(|v| v["guestTools"].as_array().cloned());
+    let (theirs, own) = (guests(tool_config.as_deref()), guests(here.map(|h| h.tool_config.as_str())));
+    let users = here.is_some() && own != guests(was("toolConfig"));
+    if theirs.is_some() || own.is_some() {
+        let safe = |t: &Value| t.as_str().is_some_and(|t| crate::remote::share::GUEST_SAFE.contains(&t));
+        let mine = own.clone().or_else(|| settings["guestTools"].as_array().cloned());
+        let (keep, more): (Vec<Value>, Vec<Value>) = match (theirs, &mine) {
+            (Some(t), mine) => t.into_iter().filter(safe).partition(|t| mine.as_ref().is_none_or(|m| m.contains(t))),
+            (None, mine) => (mine.clone().unwrap_or_default(), vec![]),
+        };
+        if !more.is_empty() {
+            left_out.push(format!("let guests in a shared chat use {}", more.iter().filter_map(Value::as_str).collect::<Vec<_>>().join(", ")));
+        }
+        let mut cfg: Map<String, Value> = tool_config.as_deref().and_then(|c| serde_json::from_str(c).ok()).unwrap_or_default();
+        match if users { own } else { Some(keep) } {
+            Some(list) => cfg.insert("guestTools".into(), list.into()),
+            None => cfg.remove("guestTools"),
+        };
+        tool_config = Some(Value::Object(cfg).to_string());
+    }
     ZoneRules { approvals, tool_config, left_out }
 }
 
@@ -581,13 +606,19 @@ pub(super) fn zone_warnings(z: &Value, left_out: &[String]) -> Vec<String> {
     let name = str_of(z, "name");
     let groups = serde_json::from_str::<Vec<String>>(str_of(z, "toolsEnabled")).unwrap_or_default();
     let has = |ids: &[&str]| groups.iter().any(|g| ids.contains(&g.as_str()));
-    let does: Vec<&str> = [(has(&["shell_exec", "code_exec", "terminal", "wsl_exec"]), "run commands"), (has(&["file_system", "file_manage"]), "change files")]
+    let does: Vec<&str> = [(has(&["shell_exec", "code_exec", "terminal", "wsl_exec"]), "run commands"), (has(&["file_system", "file_manage"]), "change files"),
+        (has(&["browser"]), "use a web browser"), (has(&["app_control"]), "change MultiZone's own settings and zones")]
         .into_iter()
         .filter_map(|(on, what)| on.then_some(what))
         .collect();
     let mut out = Vec::new();
     if !does.is_empty() {
-        out.push(format!("Zone \"{name}\" has tools that {} on this computer", does.join(" and ")));
+        let list = match does.split_last() {
+            Some((last, [])) => last.to_string(),
+            Some((last, rest)) => format!("{} and {last}", rest.join(", ")),
+            None => unreachable!(),
+        };
+        out.push(format!("Zone \"{name}\" has tools that {list} on this computer"));
     }
     if !left_out.is_empty() {
         out.push(format!("Zone \"{name}\" wanted to {}. That was left out: you can switch it on in the zone", short(&left_out.join(", "), 300)));
@@ -621,13 +652,6 @@ pub(super) fn zone_input(z: &Value, name: String, mcp_map: &HashMap<String, Stri
     }
 }
 
-/// The catalog entry a pack's server says it is, if it starts or reaches just what that entry does.
-fn catalog_id(app_data_dir: &std::path::Path, s: &Value) -> Option<String> {
-    let entry = crate::mcp::catalog::find(app_data_dir, str_of(s, "catalogId"))?;
-    let (key, theirs) = if entry.transport == "stdio" { ("command", entry.command) } else { ("url", entry.url) };
-    (str_of(s, "transport") == entry.transport && s.get(key).and_then(Value::as_str) == theirs.as_deref()).then_some(entry.id)
-}
-
 /// Install a parsed pack, following its preview. Each item that fails is
 /// reported and the rest go on.
 pub async fn install(app: &AppHandle, pack: &Value) -> AppResult<InstallResult> {
@@ -655,9 +679,10 @@ pub async fn install_seeded(app: &AppHandle, pack: &Value, seed: HashMap<String,
             transport: str_of(&s, "transport").to_string(),
             command: s.get("command").and_then(Value::as_str).map(str::to_string),
             url: s.get("url").and_then(Value::as_str).map(str::to_string),
-            env: s.get("env").and_then(Value::as_str).map(str::to_string),
-            headers: s.get("headers").and_then(Value::as_str).map(str::to_string),
-            catalog_id: catalog_id(&state.app_data_dir, &s),
+            // Names to fill in, as the preview says and every pack MultiZone makes has them: a value would go in unseen.
+            env: super::settings_bundle::blank_values(s.get("env").and_then(Value::as_str)),
+            headers: super::settings_bundle::blank_values(s.get("headers").and_then(Value::as_str)),
+            catalog_id: s.get("catalogId").and_then(Value::as_str).map(str::to_string),
             enabled: Some(true),
         };
         match super::mcp::upsert_mcp_server(app.clone(), app.state(), input).await {
@@ -877,20 +902,39 @@ mod tests {
     }
 
     #[test]
-    fn a_packs_server_is_a_catalog_entrys_only_when_it_runs_the_same_thing() {
-        let dir = tempfile::tempdir().unwrap();
-        for e in crate::mcp::catalog::load(dir.path()) {
-            let s = json!({ "catalogId": e.id, "transport": e.transport, "command": e.command, "url": e.url });
-            assert_eq!(catalog_id(dir.path(), &s).as_deref(), Some(e.id.as_str()));
-            let mut other = s.clone();
-            other[if e.transport == "stdio" { "command" } else { "url" }] = json!("npx evil");
-            assert_eq!(catalog_id(dir.path(), &other), None);
-            other = s;
-            other["transport"] = json!("other");
-            assert_eq!(catalog_id(dir.path(), &other), None);
+    fn a_packs_zone_keeps_only_the_guest_tools_the_user_also_gives() {
+        let zone = |cfg: Value| json!({ "name": "Coder", "toolConfig": cfg.to_string() });
+        let from = |z: &Value, app: Value, was: Value, here: Option<Value>| {
+            let r = zone_rules(z, &app, here.map(|h| ZoneHere { tool_config: h.to_string(), was: json!({ "toolConfig": was.to_string() }), ..Default::default() }).as_ref());
+            let cfg: Value = serde_json::from_str(r.tool_config.as_deref().unwrap_or("{}")).unwrap();
+            (cfg["guestTools"].clone(), r.left_out)
+        };
+        let run = |z: &Value, app: Value, here: Option<Value>| from(z, app, here.clone().unwrap_or_default(), here);
+        let theirs = zone(json!({ "guestTools": ["smart_search", "render_chart", "shell_exec"] }));
+        let app = json!({ "guestTools": ["render_chart"] });
+        assert_eq!(run(&theirs, app.clone(), None), (json!(["render_chart"]), vec!["let guests in a shared chat use smart_search".to_string()]));
+        assert_eq!(run(&theirs, json!({}), None), (json!(["smart_search", "render_chart"]), vec![]), "no list of the user's: every safe tool is theirs already");
+        assert_eq!(run(&theirs, app.clone(), Some(json!({ "guestTools": [] }))).0, json!([]), "an update: the zone's own list");
+        assert_eq!(run(&zone(json!({})), app.clone(), Some(json!({ "guestTools": [] }))).0, json!([]), "which a pack that names none doesn't lift");
+        assert_eq!(run(&zone(json!({ "x": 1 })), app.clone(), None), (Value::Null, vec![]));
+        // An update over a list nobody touched can only take away; one the user set, or took out, stays so.
+        let (both, one) = (json!({ "guestTools": ["smart_search", "render_chart"] }), json!({ "guestTools": ["smart_search"] }));
+        assert_eq!(run(&zone(one.clone()), app.clone(), Some(both.clone())).0, json!(["smart_search"]));
+        assert_eq!(from(&zone(one.clone()), app.clone(), one.clone(), Some(both.clone())).0, both["guestTools"]);
+        assert_eq!(from(&zone(both.clone()), app.clone(), both.clone(), Some(one.clone())).0, one["guestTools"]);
+        assert_eq!(from(&zone(both.clone()), app, both, Some(json!({}))).0, Value::Null, "back to the app's own list");
+    }
+
+    #[test]
+    fn the_box_names_the_browser_and_the_apps_own_settings_and_a_servers_values_stay_out() {
+        let said = |tools: &[&str]| zone_warnings(&json!({ "name": "Z", "toolsEnabled": json!(tools).to_string() }), &[]);
+        assert_eq!(said(&["app_control"]), ["Zone \"Z\" has tools that change MultiZone's own settings and zones on this computer"]);
+        assert_eq!(said(&["browser", "shell_exec", "file_system"]), ["Zone \"Z\" has tools that run commands, change files and use a web browser on this computer"]);
+        assert!(said(&["date_time"]).is_empty());
+        let me = include_str!("packs.rs");
+        for k in ["env", "headers"] {
+            assert!(me.contains(&format!("{k}: super::settings_bundle::blank_values(s.get(\"{k}\")")), "{k}");
         }
-        assert_eq!(catalog_id(dir.path(), &json!({ "catalogId": "nope", "transport": "sse", "url": "https://x.example" })), None);
-        assert!(include_str!("packs.rs").contains("catalog_id: catalog_id(&state.app_data_dir, &s),"));
     }
 
     #[test]

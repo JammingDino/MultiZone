@@ -22,7 +22,7 @@ test("zones from a file written before the library link match the library by nam
   assert.deepEqual(b.zones.map((z) => z.libraryEntryId), ["by-name", null, "curated-coder"]);
 });
 
-import { riskyImportChanges } from "../src/lib/settingsBundleFile.ts";
+import { pastYourRules, riskyImportChanges } from "../src/lib/settingsBundleFile.ts";
 
 test("an import that loosens approvals lists what it loosens, and tightening is quiet", () => {
   const current = {
@@ -75,6 +75,20 @@ test("an import names what else lets agents, guests or a zone do more", () => {
     "Zone “Z”: opens a browser window on your screen in runs nobody watches.", "Zone “Z”: gains tools that run commands.", "Zone “Z”: gains tools that change files."]);
   assert.equal(says({}, {}, [wide]).length, 4, "a new zone's tools are not news");
   assert.deepEqual(says({}, {}, [{ ...wide, here: wide }]), []);
+});
+
+test("a zone's page says what it lets run past the user's own rules, and only that", () => {
+  const zone = (approvals, toolConfig = {}) => ({ approvals: approvals && JSON.stringify(approvals), toolConfig: JSON.stringify(toolConfig) });
+  const asks = { autoApproveLevel: "none", approvals: { categories: { web: true }, shellAllow: ["ls"], shellDeny: ["rm"] } };
+  assert.deepEqual(pastYourRules(zone({ categories: { shell: true, web: true, edit: false }, shellAllow: ["ls", "curl"] }, { shell_sandbox: "off" }), asks),
+    ["Runs shell tools without asking.", "Runs these commands without asking: `curl`.", "Turns the shell sandbox off."]);
+  assert.deepEqual(pastYourRules(zone({ categories: { shell: false, web: false }, shellDeny: ["git push"], planEntry: "manual" }, { shell_sandbox: "always" }), asks), [], "stricter rules");
+  assert.deepEqual(pastYourRules(zone(null), asks), []);
+  assert.deepEqual(pastYourRules(zone({ categories: { shell: true }, planEntry: "auto" }), { approvals: { categories: {} }, planEntry: "auto" }), [], "what the user's own settings already let run");
+  assert.deepEqual(pastYourRules(zone({ categories: { shell: true } }), { approvals: { categories: { shell: false } } }), ["Runs shell tools without asking."], "a choice of the user's");
+  for (const app of [{}, { autoApproveLevel: "all", approvals: { categories: {} } }]) {
+    assert.deepEqual(pastYourRules(zone({ categories: { submit: true, web: true } }), app), ["Submits forms, signs in and pays in its browser without asking."], "a submit asks unless you said otherwise");
+  }
 });
 
 import { blankValues, keepLocalValues } from "../src/lib/settingsBundleFile.ts";

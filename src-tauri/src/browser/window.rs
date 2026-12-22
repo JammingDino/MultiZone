@@ -382,6 +382,7 @@ mod tests {
             assert_eq!(a.contains(&"--restore-last-session".to_string()), restore);
         }
         // The ordinary case starts exactly as it did before there was a window.
+        assert!(!args(true, false, ours).iter().any(|x| x.contains("allow-origins")), "no web page may drive it; the app names no origin, which Chrome allows");
         assert!(!args(false, false, ours).iter().any(|x| x.contains("background-timer") || x.contains("occluded")));
     }
 

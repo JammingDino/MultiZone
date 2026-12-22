@@ -14,6 +14,7 @@ import type { PendingApproval } from "@/store/app";
 import { useShallow } from "zustand/react/shallow";
 import { forgetUnsaved } from "@/lib/boardUnsaved";
 import * as api from "@/lib/tauri";
+import { reportError } from "@/lib/reportError";
 import { notifyWaiting } from "@/lib/notify";
 import { MessageThread } from "./MessageThread";
 import { LockGate, refreshLockStatus, watchIdle } from "./LockGate";
@@ -41,6 +42,7 @@ import {
   rulePrefixes,
   shellCommandOf,
 } from "@/components/Message/visuals/IntentVisual";
+import { ToolChanged } from "./ToolChanged";
 import { askedOf, variablesOf } from "@/components/Message/visuals/families";
 import { ScrollBox } from "@/components/Message/visuals/WholeText";
 import { HomeScreen } from "./HomeScreen";
@@ -988,9 +990,14 @@ function ToolApprovalBanner({
   // An MCP tool is answered for its whole server (R24), pinned to the server as it is now.
   const mcpServers = useApp((s) => s.mcpServers);
   const mcpServer = !chosenPrefix ? serverOfTool(toolName, mcpServers) : undefined;
+  const refreshMcpServers = useApp((s) => s.refreshMcpServers);
+  const mcpToolName = toolName.replace(/^mcp__[0-9a-f]{8}__/i, "");
+  const toolChanged = mcpServer?.changedTools && mcpToolName in mcpServer.changedTools;
   function addServerRule(rule: "allow" | "deny") {
     if (!mcpServer) return;
     setAppSettings({ approvals: withMcpToolRule(appSettings.approvals, mcpServer, rule) });
+    // It agrees to what this tool says now, as shown here; another that changed still asks.
+    if (rule === "allow" && toolChanged) void api.keepMcpTools(mcpServer.id, mcpServer.toolsFingerprint, mcpToolName).then(refreshMcpServers).catch(reportError("Couldn't save that; the tool will ask again"));
     if (rule === "allow") onApprove();
     else onDeny();
   }
@@ -1042,6 +1049,7 @@ function ToolApprovalBanner({
               {asked.said}
             </p>
           )}
+          <ToolChanged tool={toolName} />
           {asked.extra && <p className="mb-2 text-xs text-[var(--color-text-muted)] [overflow-wrap:anywhere]">The agent also wrote: {asked.extra}</p>}
           <div className="mb-3">
           <ScrollBox className="narrow:max-h-[30vh]">
