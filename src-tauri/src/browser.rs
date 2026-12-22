@@ -862,9 +862,10 @@ pub fn classify(act: Act, f: &Facts) -> Option<&'static str> {
     if !fires {
         return None;
     }
-    Some(if f.has_card || marks(PAY) {
+    // Fields elsewhere on the page don't name what a link does.
+    Some(if f.has_card && f.in_form || marks(PAY) {
         "pay"
-    } else if f.has_password || marks(SIGN_IN) {
+    } else if f.has_password && f.in_form || marks(SIGN_IN) {
         "sign in"
     } else {
         "submit"
@@ -932,16 +933,48 @@ fn key_act(key: &str) -> Option<Act> {
     })
 }
 
-fn card(_act: Act, kind: &str, facts: &Facts, _page: &str) -> String {
+/// A page's own words, for the card: no quote marks to close ours with, nothing unseen or right-to-left.
+fn clean(text: &str) -> String {
+    let odd = |c: char| c.is_control() || matches!(c, '"' | '“' | '”' | '„' | '«' | '»' | '\u{ad}' | '\u{61c}' | '\u{180e}' | '\u{200b}'..='\u{200f}' | '\u{2028}'..='\u{202e}' | '\u{2060}'..='\u{206f}' | '\u{feff}' | '\u{e0000}'..='\u{e007f}');
+    let kept: String = text.chars().map(|c| if c.is_whitespace() { ' ' } else { c }).filter(|c| !odd(*c)).collect();
+    kept.split_whitespace().collect::<Vec<_>>().join(" ").chars().take(60).collect()
+}
+
+/// Host (and port) of an address, and its path when asked.
+fn site(url: &str, path: bool) -> String {
+    let Ok(u) = reqwest::Url::parse(url) else { return "this page".into() };
+    let host = match (u.host_str(), u.port()) {
+        (Some(h), Some(p)) => format!("{h}:{p}"),
+        (Some(h), None) => h.to_string(),
+        (None, _) => format!("{}:", u.scheme()),
+    };
+    let tail: String = u.path().chars().take(40).collect();
+    if path && tail != "/" { format!("{host}{tail}") } else { host }
+}
+
+/// What the approval card says: where first, then what would be pressed, in the words on screen and,
+/// when it differs, the name the page gives it.
+fn card(act: Act, kind: &str, facts: &Facts, page: &str) -> String {
+    let by_button = act == Act::Enter && facts.tag == "input" && !facts.form_button.is_empty();
     let what = match kind {
         "pay" => "Pays",
         "sign in" => "Signs in",
-        _ if facts.in_form && (facts.submit_control || matches!(facts.tag.as_str(), "input" | "select")) => "Submits a form",
+        _ if by_button || facts.in_form && (facts.submit_control || matches!(facts.tag.as_str(), "input" | "select")) => "Submits a form",
         _ => "Presses",
     };
-    let label = Some(facts.label.trim()).filter(|l| !l.is_empty()).unwrap_or(facts.text.trim());
-    let on: String = facts.url.split('?').next().unwrap_or("").trim_start_matches("https://").trim_start_matches("http://").chars().take(80).collect();
-    if label.is_empty() { format!("{what} on {on}") } else { format!("{what}: “{label}” on {on}") }
+    let (mut shown, mut named) = (clean(if by_button { &facts.form_button } else { &facts.text }), clean(&facts.label));
+    if shown.is_empty() {
+        shown = std::mem::take(&mut named);
+    }
+    let framed = Some(site(&facts.url, false)).filter(|f| *f != site(page, false)).map(|f| format!(" (in a frame from {f})")).unwrap_or_default();
+    let mut out = format!("On {}{framed}: {what}", site(page, true));
+    if !shown.is_empty() {
+        out += &format!(" “{shown}”");
+    }
+    if !by_button && !named.is_empty() && words(&named) != words(&shown) {
+        out += &format!(" (named “{named}” in the page)");
+    }
+    out
 }
 
 // ── Page scripts ─────────────────────────────────────────────────────────────
@@ -955,7 +988,7 @@ const deep = (x, y) => { let el = document.elementFromPoint(x, y); while (el && 
 const byPoint = (x, y) => { const el = deep(x, y); for (let n = el; n; n = n.getRootNode().host) { const c = n.closest(SEL); if (c) return c; } return el; };
 const focused = () => { let el = document.activeElement; while (el && el.shadowRoot && el.shadowRoot.activeElement) el = el.shadowRoot.activeElement; return el || document.documentElement; };
 const byRef = (r) => document.querySelector('[data-mz-ref="' + r + '"]');
-const facts = (el) => { if (!el) return null; if (el.tagName === 'LABEL' && el.control) el = el.control; const t = el.tagName.toLowerCase(); const f = el.form || el.closest('form'); const scope = f || document; const ins = [...scope.querySelectorAll('input')].filter(i => f || vis(i)); return { tag: t, type: (el.getAttribute('type') || '').toLowerCase(), role: el.getAttribute('role') || '', label: label(el), in_form: !!f, form_method: f ? (el.getAttribute('formmethod') || f.getAttribute('method') || 'get').toLowerCase() : '', has_password: ins.some(i => i.type === 'password'), has_card: ins.some(i => /^cc-/.test(i.autocomplete || '') || /card|cc-?num|cvc|cvv|expir/i.test((i.name || '') + ' ' + (i.id || ''))), submit_control: (t === 'button' && (el.type === 'submit')) || (t === 'input' && (el.type === 'submit' || el.type === 'image')), text: String((t === 'input' ? (/^(submit|button|reset)$/.test(el.type) ? el.value : '') : el.innerText) || '').trim().replace(/\s+/g, ' ').slice(0, 80), clickable: !!el.closest('a[href],button,summary,[role=button],[role=link],[role=menuitem],[onclick]') || (t === 'input' && /^(submit|button|image|reset)$/.test(el.type)) || getComputedStyle(el).cursor === 'pointer', goes: !el.closest('[onclick],[role]') && !!el.closest('a[href]') && /^https?:$/.test(el.closest('a[href]').protocol) && el.closest('a[href]').href.split('#')[0] !== location.href.split('#')[0], form_button: (() => { if (!f || f.hasAttribute('method')) return ''; const b = [...document.querySelectorAll('button,input')].find(b => b.form === f && (b.type === 'submit' || b.type === 'image')); return b ? String(b.innerText || b.value || label(b)).trim().replace(/\s+/g, ' ').slice(0, 80) : ''; })(), changes: /submit\s*\(/i.test((el.getAttribute('onchange') || '') + ((el.form && el.form.getAttribute('onchange')) || '')), url: location.href }; };
+const facts = (el) => { if (!el) return null; if (el.tagName === 'LABEL' && el.control) el = el.control; const t = el.tagName.toLowerCase(); const f = el.form || el.closest('form'); const scope = f || document; const ins = [...scope.querySelectorAll('input')].filter(i => f || vis(i)); return { tag: t, type: (el.getAttribute('type') || '').toLowerCase(), role: el.getAttribute('role') || '', label: label(el), in_form: !!f, form_method: f ? (el.getAttribute('formmethod') || f.getAttribute('method') || 'get').toLowerCase() : '', has_password: ins.some(i => i.type === 'password'), has_card: ins.some(i => /^cc-/.test(i.autocomplete || '') || /card|cc-?num|cvc|cvv|expir/i.test((i.name || '') + ' ' + (i.id || ''))), submit_control: (t === 'button' && (el.type === 'submit')) || (t === 'input' && (el.type === 'submit' || el.type === 'image')), text: String((t === 'input' ? (/^(submit|button|reset)$/.test(el.type) ? el.value : '') : /^(select|textarea)$/.test(t) ? '' : el.innerText) || '').trim().replace(/\s+/g, ' ').slice(0, 80), clickable: !!el.closest('a[href],button,summary,[role=button],[role=link],[role=menuitem],[onclick]') || (t === 'input' && /^(submit|button|image|reset)$/.test(el.type)) || getComputedStyle(el).cursor === 'pointer', goes: !el.closest('[onclick],[role]') && !!el.closest('a[href]') && /^https?:$/.test(el.closest('a[href]').protocol) && el.closest('a[href]').href.split('#')[0] !== location.href.split('#')[0], form_button: (() => { if (!f || f.hasAttribute('method')) return ''; const b = [...document.querySelectorAll('button,input')].find(b => b.form === f && (b.type === 'submit' || b.type === 'image')); return b ? String(b.innerText || b.value || label(b)).trim().replace(/\s+/g, ' ').slice(0, 80) : ''; })(), changes: /submit\s*\(/i.test((el.getAttribute('onchange') || '') + ((el.form && el.form.getAttribute('onchange')) || '')), url: location.href }; };
 "#;
 
 fn script(body: &str) -> String {
