@@ -87,6 +87,7 @@ pub fn plugin() -> tauri::plugin::TauriPlugin<tauri::Wry> {
 async fn pause_all(app: tauri::AppHandle) {
     use tauri::Manager;
     let Some(state) = app.try_state::<crate::state::AppState>() else { return };
+    crate::goals::hold_for_android(&app).await;
     let ids: Vec<String> = state.active_streams.read().await.keys().cloned().collect();
     for id in ids {
         crate::commands::messages::resume::mark_paused(&state.db, &id).await;

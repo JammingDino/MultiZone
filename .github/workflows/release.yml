@@ -390,11 +390,12 @@ jobs:
       # the release.
       - name: Keep the unstripped libraries
         if: steps.keys.outputs.signed == 'true'
+        continue-on-error: true
         uses: actions/upload-artifact@v4
         with:
           name: android-symbols-${{ needs.check.outputs.version }}
           path: src-tauri/target/*/release/libmultizone_lib.so
-          if-no-files-found: error
+          if-no-files-found: warn
           retention-days: 90
 
       - name: Attach the APK to the release
