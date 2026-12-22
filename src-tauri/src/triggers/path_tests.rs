@@ -203,9 +203,9 @@ async fn a_step_put_in_or_taken_out_in_settings_makes_a_retry_skip_or_repeat_not
     // (steps when it is tried again, what those steps then are, how they stand)
     let (a, b, c) = (step("a"), step("b"), step("c"));
     for (now, runs, stand) in [
-        (vec![b.clone(), c.clone()], vec![a.clone(), b.clone(), c.clone()], ["done", "done", "running", "later"].as_slice()), // "a" was done; "b" is not
-        (vec![step("new"), a.clone(), b.clone(), c.clone()], vec![a.clone(), b.clone(), c.clone()], &["done", "done", "running", "later"]),
-        (vec![a.clone(), step("b, put right"), c.clone()], vec![a.clone(), step("b, put right"), c.clone()], &["done", "done", "running", "later"]), // the usual: what failed was mended
+        (vec![b.clone(), c.clone()], vec![a.clone(), b.clone(), c.clone()], ["done", "done", "running"].as_slice()), // "a" was done; "b" is not
+        (vec![step("new"), a.clone(), b.clone(), c.clone()], vec![a.clone(), b.clone(), c.clone()], &["done", "done", "running"]),
+        (vec![a.clone(), step("b, put right"), c.clone()], vec![a.clone(), step("b, put right"), c.clone()], &["done", "done", "running"]), // the usual: what failed was mended
         (vec![a.clone(), c.clone()], vec![a.clone(), c.clone()], &["done", "done", "running"]),
     ] {
         let t = upsert(&db, steps(vec![a.clone(), b.clone(), c.clone()])).await.unwrap();
