@@ -350,14 +350,15 @@ pub async fn write_workspace_file(path: String, content: String, modified_ms: Op
     let bytes = encode_as(&was, &content).ok_or_else(|| {
         AppError::Invalid(format!("{} is not in an encoding this editor can write (UTF-8 or UTF-16), so saving would damage it. Nothing was saved.", name(p)))
     })?;
-    let (content, binary) = decode_text(&bytes);
-    let size = bytes.len() as u64;
     crate::util::atomic::write_async(p.to_path_buf(), bytes)
         .await
         .map_err(|e| AppError::Other(format!("{path}: {e}")))?;
-    // Not read again: from here it is saved, and a file now over the viewer's limit can't be read by it.
+    // Read back whole, also past the viewer's limit: it is saved. The time first: something else writing in between then
+    // makes the next save a conflict.
     let modified_ms = tokio::fs::metadata(p).await.ok().and_then(|m| saved_at(&m));
-    Ok(FileText { name: name(p), size, content, binary, modified_ms, path })
+    let now = tokio::fs::read(p).await.map_err(|e| AppError::Other(format!("{path}: {e}")))?;
+    let (content, binary) = decode_text(&now);
+    Ok(FileText { name: name(p), size: now.len() as u64, content, binary, modified_ms, path })
 }
 
 #[cfg(test)]
