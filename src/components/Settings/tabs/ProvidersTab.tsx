@@ -14,6 +14,7 @@ import { PROVIDER_PRESETS, presetForBaseUrl, type ProviderPreset } from "@/lib/p
 import type { Provider } from "@/lib/types";
 import { errorText, rawError } from "@/lib/errors";
 import { ProblemNote } from "../ProblemNote";
+import { withScheme } from "@/lib/connect";
 import { PRIMARY_ACTION } from "@/lib/chrome";
 import { ErrorNote } from "@/components/common/ErrorNote";
 import { Field } from "../controls";
@@ -355,6 +356,7 @@ export function ProviderForm({ value, onClose, onDeleted, onConnected }: {
         <input
           value={baseUrl}
           onChange={(e) => { setPresetId(null); setBaseUrl(e.target.value); }}
+          onBlur={() => setBaseUrl(withScheme(baseUrl))}
           className="input"
           placeholder="http://localhost:11434/v1"
         />

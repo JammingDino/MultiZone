@@ -16,7 +16,8 @@ import {
 } from "@/lib/providerPresets";
 import { chats, pickModel, type Found } from "./pick";
 import { OnThisComputer, useOnThisComputer } from "./OnThisComputer";
-import { samePlace } from "@/lib/connect";
+import { samePlace, withScheme } from "@/lib/connect";
+import { ProblemNote } from "@/components/Settings/ProblemNote";
 import { isPhoneApp, phoneStandalone } from "@/lib/remote/phone";
 import { PRIMARY_ACTION } from "@/lib/chrome";
 import { errorText } from "@/lib/errors";
@@ -75,17 +76,21 @@ export function Onboarding() {
   // An address of one's own, typed: its fields stay, whatever preset it comes to match.
   const [own, setOwn] = useState(!!saved && !presetForBaseUrl(saved.baseUrl));
   const [error, setError] = useState<string | null>(null);
+  /** Why the last Connect didn't work, as the server or the network said it. */
+  const [problem, setProblem] = useState<string | null>(null);
   const [isDragOver, setIsDragOver] = useState(false);
   const dragDepth = useRef(0);
 
   const selectedPreset = own ? null : presetForBaseUrl(baseUrl);
   const needsKey = !!selectedPreset?.needsKey;
 
-  const ready = !!baseUrl.trim() && (!needsKey || !!apiKey.trim());
+  const address = withScheme(baseUrl);
+  const ready = !!address && (!needsKey || !!apiKey.trim());
 
   /** Fill the form from a preset, including the model hint for the next step. */
   function applyPreset(p: ProviderPreset) {
     if (p.baseUrl !== baseUrl) setApiKey(""); // a key typed for one company never goes to another
+    setProblem(null);
     setOwn(false);
     setName(p.name);
     setBaseUrl(p.baseUrl);
@@ -97,6 +102,7 @@ export function Onboarding() {
   /** An address nobody listed. */
   function ownAddress(called = "", url = "") {
     if (url !== baseUrl) setApiKey("");
+    setProblem(null);
     setOwn(true);
     setName(called);
     setBaseUrl(url);
@@ -109,26 +115,27 @@ export function Onboarding() {
   function nameFor() {
     if (name.trim()) return name.trim();
     if (selectedPreset) return selectedPreset.name;
-    try { return new URL(baseUrl.trim()).hostname; } catch { return "My model server"; }
+    try { return new URL(address).hostname; } catch { return "My model server"; }
   }
 
   async function onConnect() {
-    if (!baseUrl.trim()) return;
+    if (!ready || busy) return;
     setBusy(true);
     setError(null);
+    setProblem(null);
     try {
       // Save the provider first so we can query its model list.
       const saved = await api.upsertProvider({
         id: providerId ?? undefined,
         name: nameFor(),
-        baseUrl: baseUrl.trim(),
+        baseUrl: address,
         apiKey: apiKey.trim() || null,
         defaultModel: null,
       });
       setProviderId(saved.id);
       void setAppSettings({ onboardingStarted: true });
-      // Best-effort model fetch — if it fails (offline / wrong URL) the user can
-      // still type a model name by hand rather than being stuck.
+      // A wrong key or address is put right where it was typed; a server that
+      // doesn't list its models can still be used by typing a model's name.
       try {
         const list = await api.fetchModels(saved.id);
         setModels(list);
@@ -137,11 +144,12 @@ export function Onboarding() {
         const pick = model && list.includes(model) ? model : pickModel(list, selectedPreset?.suggestedModel);
         if (pick) {
           setModel(pick);
-          await finish(saved.id, pick, isPlanProvider(baseUrl) ? "on_request" : "auto");
+          await finish(saved.id, pick, isPlanProvider(address) ? "on_request" : "auto");
           return;
         }
       } catch (e: any) {
-        setError(`Couldn't list this provider's models. ${errorText(e)} You can type a model name instead.`);
+        setProblem(errorText(e));
+        return;
       }
       setStep("model");
     } catch (e: any) {
@@ -180,7 +188,7 @@ export function Onboarding() {
       await api.upsertProvider({
         id,
         name: nameFor(),
-        baseUrl: baseUrl.trim(),
+        baseUrl: address,
         apiKey: apiKey.trim() || null,
         defaultModel: chosen,
       });
@@ -325,7 +333,8 @@ export function Onboarding() {
         </div>}
 
         {step === "provider" ? (
-          <div className="flex flex-col gap-3" onChange={() => setOpened(true)} onClick={() => setOpened(true)}>
+          <div className="flex flex-col gap-3" onChange={() => setOpened(true)} onClick={() => setOpened(true)}
+            onKeyDown={(e) => { if (e.key === "Enter" && e.target instanceof HTMLInputElement) void onConnect(); }}>
             {/* The free tiers come first because "install a local model" is not a real answer for most
                 people: it wants a capable machine and a download in gigabytes. */}
             {/* A phone's usual model is one on the user's own network (oMLX, Ollama, LM Studio on a computer at home), so that comes before any service. */}
@@ -369,8 +378,16 @@ export function Onboarding() {
               </>
             )}
             {!baseUrl.startsWith("cli://") && <FieldRow label={needsKey ? "API key" : "API key (if it wants one)"}>
-              <input ref={keyRef} value={apiKey} onChange={(e) => setApiKey(e.target.value)} onKeyDown={(e) => { if (e.key === "Enter" && !busy && ready) void onConnect(); }} type="password" className="ob-input" placeholder={needsKey ? "Paste it here" : ""} />
+              <input ref={keyRef} value={apiKey} onChange={(e) => setApiKey(e.target.value)} type="password" className="ob-input" placeholder={needsKey ? "Paste it here" : ""} />
             </FieldRow>}
+            {problem && (
+              <div>
+                <ProblemNote raw={problem} />
+                <button type="button" onClick={() => { setProblem(null); setStep("model"); }} className="text-xs text-[var(--color-accent)] hover:underline coarse:min-h-10">
+                  Go on anyway and type a model's name
+                </button>
+              </div>
+            )}
             {error && <div className="rounded bg-[var(--color-danger)]/10 p-2 text-xs text-[var(--color-danger-ink)]">{error}</div>}
             <button
               ref={connectRef}
