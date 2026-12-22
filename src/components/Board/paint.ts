@@ -647,7 +647,7 @@ function paintFrame(ctx: CanvasRenderingContext2D, it: Extract<BoardItem, { t: "
     ctx.restore();
   }
   ctx.globalAlpha = 0.72;
-  const name = (it.s || "Frame").slice(0, 80), far = (namePx * (window.devicePixelRatio || 1)) / ctx.getTransform().a; // from far out it stays namePx on screen, as far as its frame is wide and FRAME_NAME high
+  const name = (it.s || "Frame").slice(0, 80), far = (ctx.canvas as HTMLCanvasElement | undefined)?.getContext ? (namePx * (window.devicePixelRatio || 1)) / ctx.getTransform().a : 0; // not in an SVG (svgCtx.ts), which has no screen; from far out it stays namePx on screen, as far as its frame is wide and FRAME_NAME high
   ctx.font = `600 ${Math.max(13, Math.min(far, FRAME_NAME - 10, (it.w - 8) / (name.length * 0.6)))}px Inter, system-ui, sans-serif`;
   ctx.textBaseline = "alphabetic";
   ctx.fillText(name, it.x + 4, it.y - 8, Math.max(40, it.w - 4));
