@@ -8,7 +8,7 @@
 - **Watch it live.** The **Browser** pane (workspace section, or the pane menu's Browser) shows what the agent sees about once a second. It opens itself the first time a chat's browser starts. Each browser step's card in the chat says what it did and shows a screenshot of the page after it.
 - **Use it yourself in a real window (0.23.10).** **Open window** in the Browser pane, or on a browser step's card, opens the same browser in an ordinary window on the computer running MultiZone: same tabs, same page, same sign-in. Use your mouse, keyboard, pen or touch. The agent can open it too (`browser_show`), with a short reason. See [The real window](#the-real-window).
 - **Take over here and hand back.** **Take over here**, or a click on the picture, pauses the agent: its next browser step waits (up to 15 minutes). Click on the picture to click the page, type in the box under it, press Enter, Tab, Backspace or Back, and scroll with the wheel. **Hand back** lets the agent go on; its next result says you took over, so it looks again.
-- **Submitting, signing in and paying ask first** unless you allow them. A click or Enter that would send a form, sign in or pay is caught before it runs and goes to the approval rules' new **Submit, sign in, pay** category. Left unset it asks, in ordinary chats and in unattended runs alike; set it to Auto in Settings → Approvals, a project's policy, or a zone's (`approvals: {"categories": {"submit": true}}`). The approval card says what it would do, e.g. *Signs in: "Log in" on example.com/login*.
+- **Submitting, signing in and paying ask first** unless you allow them. A click or key press that would send a form, sign in, pay, send or delete (as far as the page's words and form say; see [What the ask can't stop](#what-the-ask-cant-stop)) is caught before it runs and goes to the approval rules' new **Submit, sign in, pay** category. Left unset it asks, in ordinary chats and in unattended runs alike; set it to Auto in Settings → Approvals, a project's policy, or a zone's (`approvals: {"categories": {"submit": true}}`). The approval card says what it would do, e.g. *Signs in: "Log in" on example.com/login*.
 - **Nothing of yours is in it.** Each chat's browser starts on a fresh profile in the app's data folder (`browser-profiles/run-…`): none of your logins, cookies, history or extensions. The profile is **deleted** when the browser closes.
 - **Tabs.** A link that opens a new tab (`target=_blank`, `window.open`) makes it the current one: the agent's next step and the pane are on it, and the step says so. `browser_tabs` lists the tabs and `switch`es to one by number. The pane's header shows "2 tabs".
 - **Frames.** `browser_look`, `_read`, `_click` and `_type` reach into iframes: their elements are listed after the page's, numbered on from it, under a "--- inside a frame ---" line. Same-site and cross-site frames both work (a cross-site frame runs in its own process, which the agent's connection attaches to).
@@ -59,8 +59,11 @@ The first of Google Chrome, Microsoft Edge, Chromium and Brave that is installed
 
 `browser::classify` (unit-tested) looks at the element the step lands on:
 
-- **Click** on a button (`<button>`, `role=button`, `input[type=submit|button|image]`) counts when it submits a form sent by POST, or a form with a password or card field, or when its label says what it does: *pay, buy, checkout, place order, subscribe…* (pay), *sign in, log in, sign up, register…* (sign in), *submit, send, post, publish, confirm, delete, apply, book…* (submit). Links never count; a search form (GET, no password) doesn't.
-- **Enter** (`browser_key` Enter, or `browser_type` with `enter: true`) in a text field of such a form counts; in a textarea it doesn't.
+- **Click** or **Space** on a button (`<button>`, `role=button`, `input[type=submit|button|image|reset]`) counts when it submits a form sent by POST (the button's own `formmethod` counts), or a form with a password or card field, or when its words say what it does: *pay, buy, checkout, place order, subscribe…* (pay), *sign in, log in, sign up, register…* (sign in), *submit, send, post, publish, confirm, delete, apply, book…* (submit). A `<label>` is judged by the control it presses.
+- **A link or other clickable thing** (click or Enter) counts only when its whole label is one that acts: *Pay, Buy now, Place order, Send, Delete account, Publish, Transfer…* (prices are ignored). "Sign in", "Checkout" or "How to send money" links only lead somewhere and don't ask; a search form (GET, no password) doesn't either.
+- **Enter** (`browser_key` Enter or Return, or `browser_type` with `enter: true`) on a button, or in a field, tick box or radio button of such a form, counts; in a textarea it doesn't.
+- **A list, tick box or radio button that sends its form on change** (an `onchange` attribute that calls `submit`) counts when clicked, ticked with Space, or changed with the arrow keys.
+- The element judged is the one the step reaches: through frames (also another site's) and shadow trees, and by the same choice between ref, text and x/y that the step makes.
 - The kind is **pay** when card fields or pay words are present, else **sign in** when a password field or sign-in words are, else **submit**.
 
 ## The tools (zone tool group `browser`)
@@ -123,6 +126,18 @@ Playwright's Chromium on macOS, local pages, the scripted mock. The clicks and t
 6. With the window up, end MultiZone in Task Manager. The window should go too.
 7. From the phone: the button says the window opens on the computer, and it does.
 8. Let an automation use `browser_show`: it asks first.
+
+## What the ask can't stop
+
+It reads the page's markup and words, not what the page's scripts will do. It does not ask for:
+
+- keys a script listens for (a chat box that sends on Enter, keyboard shortcuts);
+- a page that sends on typing, ticking or choosing through a script's own listener, or a GET form a script turns into something else;
+- a button with no words, only an icon; words in a language other than English; a link worded some other way ("Get it today");
+- a page that draws something over the element or swaps it just before the press;
+- a link whose address is itself a script, when the link is not worded as above.
+
+`browser_open` takes only http, https, file (under the file rules), data and about addresses. There is no tool that runs script in the page.
 
 ## Not built / not checked
 
