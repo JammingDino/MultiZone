@@ -1877,6 +1877,40 @@ mod tests {
         assert_eq!(runs(&db, Some(&hook.id), None, 10).await.unwrap().len(), 4);
     }
 
+    /// Catch-up is on for a new automation, and still its first look only notes what is already there. (A folder's: folder.rs.)
+    #[tokio::test]
+    async fn a_new_mail_or_github_automation_runs_on_nothing_already_there() {
+        let db = SqlitePool::connect("sqlite::memory:").await.unwrap();
+        crate::db::MIGRATOR.run(&db).await.unwrap();
+        let f: fakes::Fake = Default::default();
+        for i in 0..40 {
+            fakes::add_mail(&f, "Old <o@example.com>", &format!("old {i}"), "x");
+        }
+        let config = json!({ "host": "127.0.0.1", "port": fakes::serve_imap(f.clone(), 0).await, "tls": false, "username": "me@example.com" });
+        let t = upsert(&db, TriggerInput { kind: "imap".into(), prompt: "p".into(), config: Some(config), password: Some("secret".into()), ..Default::default() }).await.unwrap();
+        let row = get_row(&db, &t.id).await.unwrap().unwrap();
+        assert_eq!((row.catch_up, coming_back(&row, now_ts())), (5, None), "never looked, so nothing was missed");
+        let found = poll_imap(&db, &row, coming_back(&row, now_ts())).await.unwrap();
+        assert_eq!((found.events.len(), found.left_out.len(), found.bookmark["lastUid"].as_u64()), (0, 0, Some(40)));
+        let issues = [json!({ "number": 1 }), json!({ "number": 2 })];
+        assert!(github::extract(&json!({ "repo": "o/r", "event": "issue" }), &issues, None).0.is_empty());
+    }
+
+    /// A long time closed: only the newest few are run for, within the cap on runs an hour, and the rest are one line.
+    #[tokio::test]
+    async fn many_missed_events_stay_within_the_hours_cap() {
+        let db = SqlitePool::connect("sqlite::memory:").await.unwrap();
+        crate::db::MIGRATOR.run(&db).await.unwrap();
+        for (cap, run, skipped) in [(20, 5, 1), (3, 3, 3)] {
+            let t = upsert(&db, TriggerInput { kind: "webhook".into(), prompt: "p".into(), catch_up: Some(5), max_per_hour: Some(cap), ..Default::default() }).await.unwrap();
+            let row = get_row(&db, &t.id).await.unwrap().unwrap();
+            let found = Found { events: (0..500).map(|i| (format!("e{i}"), json!({ "n": i }))).collect(), ..Default::default() };
+            let (events, rest) = newest_first(found, row.catch_up as usize);
+            let (ids, start) = record(&db, &row, events, rest.into_iter().collect(), Mark::None, false, false).await.unwrap();
+            assert_eq!((start.len(), ids.len() - start.len()), (run, skipped), "cap {cap}");
+        }
+    }
+
     /// The runs and the mark that their events are dealt with stand or fall together.
     #[tokio::test]
     async fn a_firing_and_its_bookmark_are_one_write() {
@@ -1966,6 +2000,9 @@ mod tests {
         m.run(&db).await.unwrap();
         let t = get(&db, "t").await.unwrap().unwrap();
         assert_eq!((t.name.as_str(), t.carry_on, t.catch_up), ("Old", false, 0));
+        // Saved again by something that doesn't send the two fields: still off.
+        let t = upsert(&db, TriggerInput { id: Some("t".into()), kind: "webhook".into(), prompt: "q".into(), ..Default::default() }).await.unwrap();
+        assert_eq!((t.carry_on, t.catch_up), (false, 0));
         let r = run_row(&db, "r").await.unwrap();
         assert_eq!((r.status.as_str(), r.resumes, r.in_call), ("waiting", 0, None));
     }
