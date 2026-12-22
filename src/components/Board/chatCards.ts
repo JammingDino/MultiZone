@@ -331,6 +331,9 @@ function widthOf(text: string, font: string, el: Element): number {
   return ruler.measureText(text).width;
 }
 
+/** Which of the week's counts stay when a widget is small. */
+const WEEK_FIRST = ["needs", "done", "failed", "working"];
+
 /** A short line saying what an approval would do: the app's own reason for asking, else the tool and its command or path. */
 function approvalLine(name: string, args: string): string {
   const a = askedOf(name, args), what = (a.said || a.call).replace(/\s+/g, " ").trim();
@@ -1348,7 +1351,11 @@ export class ChatCards {
       if (!v) empty = "Reading the week…";
       else {
         if (look === "ledger") count = String(v.finished + v.failed + v.open);
-        face.facts = [{ name: "Finished", n: v.finished, s: "done" }, { name: "Still open", n: v.open, s: "working" }, ...(v.failed ? [{ name: "Failed", n: v.failed, s: "failed" }] : []), { name: "Ready for you", n: v.cardsWaiting, s: "needs" }].filter((x) => !plain || x.n || x.s === "done"); // little room: only what there is
+        face.facts = [{ name: "Finished", n: v.finished, s: "done" }, { name: "Still open", n: v.open, s: "working" }, ...(v.failed ? [{ name: "Failed", n: v.failed, s: "failed" }] : []), { name: "Ready for you", n: v.cardsWaiting, s: "needs" }];
+        if (plain) { // little room: what is waiting for you, then what is done, then the rest of what there is
+          const best = face.facts.filter((x) => x.n || x.s === "done").sort((a, b) => WEEK_FIRST.indexOf(a.s) - WEEK_FIRST.indexOf(b.s)).slice(0, Math.max(1, Math.floor(area / (look === "ledger" ? 30 : 28))));
+          face.facts = face.facts.filter((x) => best.includes(x));
+        }
         lines = weekLines(v).slice(1).filter((l) => !l.endsWith("waiting for you"));
       }
     } else if (kind === "goal") {
