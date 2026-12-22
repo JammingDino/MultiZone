@@ -3045,7 +3045,7 @@ export const useApp = create<AppStore>()(batchable((set, get) => ({
     try {
       await api.setSetting("default_zone_id", id ?? "");
     } catch (e) {
-      set({ defaultZoneId: was });
+      if (get().defaultZoneId === id) set({ defaultZoneId: was });
       reportError("Your change wasn't saved")(e);
     }
   },
