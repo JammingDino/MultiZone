@@ -121,5 +121,5 @@ test("a message that was refused is back in its chat, also when the box was clos
   returnDraft("refused", "my message");
   assert.equal(draftOf("refused"), "newer words");
   // The box does so when a send fails, for a chat that is not under a lock.
-  assert.match(readFileSync(new URL("../src/components/Chat/InputBar.tsx", import.meta.url), "utf8"), /cur : savedText\)\);\s+if \(!lockRoot\(useApp\.getState\(\)\.chats, chatId\)\) returnDraft\(chatId, savedText\)/);
+  assert.match(readFileSync(new URL("../src/components/Chat/InputBar.tsx", import.meta.url), "utf8"), /cur : savedText\)\);\s+if \(keepable\(useApp\.getState\(\)\.chats, chatId\) === "open"\) returnDraft\(chatId, savedText\)/);
 });

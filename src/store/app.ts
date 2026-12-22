@@ -8,9 +8,11 @@ import type { InputPart } from "@/lib/types";
 import { putIfNew, reuseRows } from "@/lib/byId";
 import * as speed from "@/lib/speed";
 import { backToComposer } from "@/lib/keyboard";
-import { isLockedNow, lockRoot, useChatLocks } from "@/lib/chatLock";
+import { isLockedNow, keepable, lockRoot, useChatLocks } from "@/lib/chatLock";
 import { draftOf, keepDraft, pruneDrafts, watchDraft } from "@/lib/drafts";
-import { keepUnsent, readUnsent } from "@/lib/unsentStore";
+import { keepUnsent, readUnsent, watchUnsent } from "@/lib/unsentStore";
+import { classifyUnreachable, unreachableText } from "@/lib/unreachable";
+import { connection, onConnectionChange } from "@/lib/remote/transport";
 import { setUi } from "@/lib/uiState";
 import { whenAway } from "@/lib/appActivity";
 import { chatsToForget, KEEP_READ, keepUnchangedMaps, pruneChatMaps, REREAD_ON_OPEN } from "@/lib/chatMaps";
@@ -584,6 +586,8 @@ interface AppStore {
   retryAnswer: (chatId: string, zoneId: string) => Promise<void>;
   /** A message a phone could not hand to its computer: held and shown as "Will send when connected" (0.21). */
   unsentByChat: Record<string, UnsentSend>;
+  /** Why the last try to send it failed, for the card. */
+  unsentWhy: Record<string, string>;
   holdUnsent: (chatId: string, item: UnsentSend) => void;
   /** Send the held message now. Safe to call twice: it is taken out before it is sent. */
   flushUnsent: (chatId: string) => Promise<boolean>;
@@ -1416,7 +1420,7 @@ function retryLoad(key: string, again: () => void) {
 
 const resuming = new Set<string>();
 
-export interface UnsentSend { parts: InputPart[]; opts?: { zoneId?: string | null; model?: string | null; clientId?: string }; text: string; attachments?: PendingAttachment[]; at: number }
+export interface UnsentSend { parts: InputPart[]; opts?: { zoneId?: string | null; model?: string | null; clientId?: string }; text: string; attachments?: PendingAttachment[]; at: number; filesGone?: boolean }
 
 /** A second message while one waits joins it: the held one must not be lost. */
 function joinUnsent(old: UnsentSend, item: UnsentSend): UnsentSend {
@@ -1426,13 +1430,34 @@ function joinUnsent(old: UnsentSend, item: UnsentSend): UnsentSend {
 const unsentAtStart = readUnsent<UnsentSend>();
 const outbox: ReturnType<typeof createOutbox<UnsentSend>> = createOutbox<UnsentSend>(
   (chatId, u) => api.sendMessage(chatId, u.parts, u.opts),
-  (unsentByChat, all) => {
+  (unsentByChat, id, held) => {
     useApp.setState({ unsentByChat });
-    keepUnsent(all, (id) => !!lockRoot(useApp.getState().chats, id));
+    keepUnsent(id, held, keepable(useApp.getState().chats, id));
   },
   joinUnsent,
   unsentAtStart,
 );
+
+let sendingHeld = false;
+let heldLater: ReturnType<typeof setTimeout> | undefined;
+/** Try again in a moment: the computer answers, but took too long over one or is still taking it in. */
+function sendHeldSoon() {
+  clearTimeout(heldLater);
+  heldLater = setTimeout(() => void sendHeld(), 5000);
+}
+
+/** Send every held message, oldest first and one at a time, also in chats that aren't open. */
+async function sendHeld() {
+  const { chats, chatsLoaded, unsentByChat } = useApp.getState();
+  if (sendingHeld || !chatsLoaded) return; // the list says which are this computer's
+  sendingHeld = true;
+  try {
+    for (const [id] of Object.entries(unsentByChat).sort(([, a], [, b]) => a.at - b.at)) {
+      if (!chats.some((c) => c.id === id) || isLockedNow(chats, id, useChatLocks.getState().unlocked)) continue;
+      try { await useApp.getState().flushUnsent(id); } catch (e) { if (classifyUnreachable(e)) break; }
+    }
+  } finally { sendingHeld = false; }
+}
 
 /** How many times its laptop size what lies on a board is shown at: as big as the rest of the app, never smaller than itself. */
 export const cardScale = () => Math.max(1, useApp.getState().uiPx / UI_PX);
@@ -1473,9 +1498,20 @@ export const useApp = create<AppStore>()(batchable((set, get) => ({
   spendLimitByChat: {},
   interruptedByChat: {},
   unsentByChat: unsentAtStart,
+  unsentWhy: {},
   // A second message while one waits joins it: the held one must not be lost.
-  holdUnsent: (chatId, item) => outbox.hold(chatId, item),
-  flushUnsent: (chatId) => outbox.flush(chatId),
+  holdUnsent: (chatId, item) => { outbox.hold(chatId, item); sendHeldSoon(); },
+  async flushUnsent(chatId) {
+    const why = (text?: string) => set((s) => { const unsentWhy = { ...s.unsentWhy }; if (text) unsentWhy[chatId] = text; else delete unsentWhy[chatId]; return { unsentWhy }; });
+    why();
+    try { return await outbox.flush(chatId); } catch (e) {
+      const down = classifyUnreachable(e);
+      const taking = /still being taken in/.test(String(e)); // the computer has it from the last try, and hasn't decided
+      why(taking ? "Your computer is still taking it in. This checks again in a moment." : down ? Object.values(unreachableText(down)).join(". ") : errorText(e));
+      if (taking || (down && connection() === "live")) sendHeldSoon();
+      throw e;
+    }
+  },
   dropUnsent: (chatId) => outbox.drop(chatId),
   limitResumeByChat: {},
   asksFirstByChat: {},
@@ -1582,10 +1618,13 @@ export const useApp = create<AppStore>()(batchable((set, get) => ({
     const read = await api.listChats();
     const chats = reuseRows(get().chats, read);
     const ids = new Set(chats.map((c) => c.id));
+    const first = !get().chatsLoaded;
     // A deleted chat's cached state goes with it, messages included.
     const deleted = new Set(get().chats.map((c) => c.id).filter((id) => !ids.has(id)));
     if (chats !== get().chats || !get().chatsLoaded) set({ chats, chatsLoaded: true, ...pruneChatMaps(get(), deleted) });
     deleted.forEach((id) => outbox.drop(id)); // a held message for a deleted chat has nowhere to go
+    outbox.again(); // one for a chat locked since goes from the device, and one held before the list was here is kept
+    if (first) void sendHeld();
     pruneDrafts((id) => deleted.has(id) || !!lockRoot(chats, id)); // not every chat this list lacks: another computer's are not here either
     // And so does its tab, wherever it was.
     // A chat's plan tab too (sweep 10).
@@ -3190,6 +3229,12 @@ systemDark?.addEventListener("change", () => {
 if (typeof window !== "undefined") {
   // The new-chat screen's words, typed on or sent in another window while this one shows something else.
   watchDraft("home", (was, now) => { if (useApp.getState().homeScreenDraft === was) useApp.setState({ homeScreenDraft: now }); });
+  watchUnsent<UnsentSend>((id, item) => outbox.take(id, item));
+  // What is held goes when the computer answers again, the network is back or the app is in front.
+  const up = () => { if (document.visibilityState !== "hidden" && navigator.onLine !== false) void sendHeld(); };
+  onConnectionChange((s) => { if (s === "live") void sendHeld(); });
+  window.addEventListener("online", up);
+  document.addEventListener("visibilitychange", up);
   let wasPhone = phoneNow();
   // Carried to another screen (its size changes; zooming a browser page only changes the ratio): the size that suits it.
   const size = () => `${window.screen?.width}x${window.screen?.height}`;

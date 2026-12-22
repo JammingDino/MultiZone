@@ -65,6 +65,12 @@ export function watchDraft(id: string, changed: (was: string, now: string) => vo
   return () => removeEventListener("storage", on);
 }
 
+/** Signed out: no draft stays on this device, a file's unsaved edit included. */
+export function clearDrafts() {
+  pruneDrafts(() => true);
+  keepDraft("home", "");
+}
+
 /** Drop the drafts of chats that are gone or under a lock: what is typed there is not left readable. */
 export function pruneDrafts(drop: (chatId: string) => boolean) {
   const ids = new Set([...waiting.keys(), ...unstored.keys()]);

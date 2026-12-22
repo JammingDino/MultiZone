@@ -28,6 +28,8 @@
  */
 
 import { invoke as tauriInvoke } from "@tauri-apps/api/core";
+import { clearDrafts } from "@/lib/drafts";
+import { clearUnsent } from "@/lib/unsentStore";
 import { listen as tauriListen, type UnlistenFn } from "@tauri-apps/api/event";
 import { GUI_ONLY, ROUTE_MAP } from "./routeMap.generated";
 import {
@@ -458,6 +460,9 @@ export async function signOutThisBrowser(): Promise<void> {
     headers: { Authorization: `Bearer ${session.token}` },
   });
   if (!res.ok && res.status !== 401) throw new Error(errorMessage(await readBody(res), res.status));
+  // What was typed here and not sent or saved is as private as the chats.
+  clearDrafts();
+  clearUnsent();
   forgetConnection(session.deviceId);
   useConnection(null);
 }

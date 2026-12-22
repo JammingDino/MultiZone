@@ -29,6 +29,12 @@ export function lockRoot(chats: readonly LockFields[], id: string): string | nul
   return null;
 }
 
+/** May this chat's words be kept on the device? Not under a lock, and not before the list of chats says there is none. */
+export function keepable(chats: readonly LockFields[], id: string): "open" | "locked" | "unknown" {
+  if (lockRoot(chats, id)) return "locked";
+  return byIdCache.get(chats)!.has(id) ? "open" : "unknown";
+}
+
 interface ChatLocks {
   /** Lock roots opened this session. Rust forgets them on restart; so do we. */
   unlocked: string[];
