@@ -411,3 +411,19 @@ test("a frame that fills itself: a chat it placed anew since a step is there onc
   e.app((l) => [...l, { ...card("c1", 2000, 24), x: 5000 }]);
   e.back(); assert.deepEqual(chats(e), [["c1", 24, 24], ["c1", 3000, 24]]);
 });
+
+test("undo on page 2 after a change from elsewhere takes back the step, though the app named the items' page since (T197)", () => {
+  // Drawn here, an item has no `pg`; read back from the app, every item of page 2 does.
+  const read = (l) => plain(l.map((i) => ({ ...i, pg: "p2" })));
+  const b = board(read([box(0)]));
+  b.edit([...b.now, box(1)]);
+  b.app((l) => read([...l, box(2)]));
+  b.back(); assert.deepEqual(b.now.map((i) => [i.x, i.pg]), [[0, "p2"], [2, "p2"]]);
+  b.fwd(); assert.deepEqual(b.now.map((i) => i.x), [0, 1, 2]);
+  // Moved, too: once, at the old place.
+  const d = board(read([box(0)]));
+  d.edit([...d.now, box(1)]);
+  d.edit([d.now[0], { ...d.now[1], x: 50 }]);
+  d.app((l) => read([...l, box(2)]));
+  d.back(); assert.deepEqual(d.now.map((i) => i.x), [0, 1, 2]);
+});

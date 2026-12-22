@@ -4,7 +4,7 @@
 // with its own changes (a three-way merge, item by item and field by field) and saves again. Undo uses
 // the same merge, so it takes back only your own edit, whatever others did since.
 import type { BoardChat, BoardFrame, BoardItem } from "./types.ts";
-import type { BoardPage } from "./boardPages.ts";
+import { onPage, type BoardPage } from "./boardPages.ts";
 import { relink } from "./board.ts";
 
 type Rec = Record<string, unknown>;
@@ -179,6 +179,9 @@ const asPlaced = (c: BoardChat, f: BoardFrame) => !!c.rp && [c.x - f.x, c.y - f.
  */
 export function mergeStep(was: BoardItem[], to: BoardItem[], now: BoardItem[]): { now: BoardItem[]; was: BoardItem[]; to: BoardItem[] } {
   if (now === was) return { now: to, was, to };
+  // Page 2 and later: what was drawn here has no `pg`, what was read back from the app has. All one page: say so on all, or nothing matches.
+  const pg = [now, to, was].flat().find((it) => it.pg)?.pg;
+  if (pg) [now, to, was] = [now, to, was].map((l) => l.map((it) => onPage(it, pg))) as [BoardItem[], BoardItem[], BoardItem[]];
   const here = twins(was, now);
   if (here.size) {
     const before = twins(to, was), frames = new Map<string, [BoardFrame, BoardFrame | null]>(); // by id: a frame that fills itself, now and after the step
