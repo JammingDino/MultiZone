@@ -339,7 +339,7 @@ async fn a_run_that_keeps_being_cut_off_asks_on_the_step_that_comes_next() {
     let steps = vec![
         json!({ "type": "split", "id": "q", "if": { "type": "contains", "text": "x" } }),
         json!({ "type": "run", "id": "yes", "prompt": "p", "after": [{ "step": 2, "answer": "yes" }] }),
-        json!({ "type": "run", "id": "far", "prompt": "p", "after": [{ "step": 5 }] }),
+        json!({ "type": "run", "id": "then", "prompt": "p", "after": [{ "step": 3 }] }),
         json!({ "type": "run", "id": "no", "prompt": "p", "after": [{ "step": 2, "answer": "no" }] }),
     ];
     let t = upsert(&db, TriggerInput { kind: "webhook".into(), prompt: "p".into(), carry_on: Some(true), steps: Some(steps), ..Default::default() }).await.unwrap();
@@ -348,9 +348,35 @@ async fn a_run_that_keeps_being_cut_off_asks_on_the_step_that_comes_next() {
     set(&db, &run, 0, "done", "a").await;
     claim(&db, &run, false).await.unwrap();
     put_entry(&db, &run, 1, &json!({ "type": "split", "id": "q", "status": "done", "output": "no", "condition": { "result": false } })).await.unwrap();
-    sqlx::query("UPDATE trigger_runs SET step = 2, resumes = ?1 WHERE id = ?2").bind(restart::MAX_PICK_UPS).bind(&run).execute(&db).await.unwrap();
+    sqlx::query("UPDATE trigger_runs SET resumes = ?1 WHERE id = ?2").bind(restart::MAX_PICK_UPS).bind(&run).execute(&db).await.unwrap();
     assert!(restart::pick_up(&db, &run_row(&db, &run).await.unwrap()).await.unwrap().asks);
-    assert_eq!(stands(&db, &run).await, ("waiting".into(), words(&["done", "done", "off", "later", "cut_off"])));
+    assert_eq!(stands(&db, &run).await, ("waiting".into(), words(&["done", "done", "off", "off", "cut_off"])));
+}
+
+/// A step that waits for its next try is over at once when you stop the run or delete the automation.
+#[tokio::test]
+async fn a_step_that_waits_to_try_again_is_stopped_and_deleted() {
+    for deleted in [false, true] {
+        let db = db().await;
+        let t = two_paths(&db, false).await;
+        let run = fire_at(&db, &t.id, "s").await;
+        claim(&db, &run, false).await.unwrap();
+        put_entry(&db, &run, 0, &json!({ "type": "run", "status": "retrying", "retryAt": now_ts() + 60_000, "attempts": [{ "chatId": "c", "costMicros": 7 }] })).await.unwrap();
+        let waits = { let (db, run) = (db.clone(), run.clone()); tokio::spawn(async move { wait_for_try(&db, &run, 0, 60_000).await }) };
+        tokio::time::sleep(std::time::Duration::from_millis(50)).await;
+        assert!(!waits.is_finished());
+        if deleted {
+            assert_eq!(delete(&db, &t.id).await.unwrap().unwrap(), ["c"]);
+        } else {
+            assert!(end_tries(&db, &run).await.unwrap().is_empty(), "no turn to stop");
+            claim(&db, &run, false).await.unwrap();
+            assert_eq!((stands(&db, &run).await, run_row(&db, &run).await.unwrap().cost_micros), (("stopped".into(), words(&["stopped"])), 7));
+            assert!(end_tries(&db, &run).await.is_err(), "it is over");
+        }
+        let again = tokio::time::timeout(std::time::Duration::from_secs(5), waits).await.expect("at once").unwrap();
+        assert!(!again);
+        assert!(deleted || wait_for_try(&db, &fire_at(&db, &t.id, "s").await, 0, 1).await == false, "a run without that step");
+    }
 }
 
 /// The database of an app that already had 440 when 430 and 460 came.

@@ -390,6 +390,7 @@ export const ROUTE_MAP: Record<string, RouteBinding> = {
   stop_notebook_recording: { method: "POST", path: "/api/notebooks/:id/record/stop" },
   stop_research: { method: "POST", path: "/api/research/:id/stop" },
   stop_terminal: { method: "DELETE", path: "/api/chats/:id/terminals/:terminalId" },
+  stop_trigger_run: { method: "POST", path: "/api/trigger-runs/:id/stop" },
   study_overview: { method: "GET", path: "/api/projects/:id/study" },
   study_probe: { method: "GET", path: "/api/study/sets/:id/probe" },
   summarize_for_speech: { method: "POST", path: "/api/voice/speech/summary", unwrap: "text" },

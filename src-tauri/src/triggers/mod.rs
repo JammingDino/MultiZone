@@ -514,6 +514,7 @@ pub async fn delete(db: &SqlitePool, id: &str) -> AppResult<Option<Vec<String>>>
     let runs: Vec<(String, String)> = sqlx::query_as("DELETE FROM trigger_runs WHERE trigger_id = ?1 RETURNING status, steps_log").bind(id).fetch_all(&mut *tx).await?;
     let r = sqlx::query("DELETE FROM triggers WHERE id = ?1").bind(id).execute(&mut *tx).await?;
     tx.commit().await?;
+    ENDED.notify_waiters();
     let _ = crate::secret_store::delete(db, &password_key(id)).await;
     let mut chats = vec![];
     for (_, log) in runs.iter().filter(|r| matches!(&r.0[..], "running" | "waiting")) {
@@ -1147,8 +1148,9 @@ async fn one_step(app: &AppHandle, run_id: &str, at: usize) -> AppResult<bool> {
     let charged = entry["charged"].as_i64().unwrap_or(0);
     let mut carry = restart::cut_off_chat(&entry);
     if let Some(when) = entry["retryAt"].as_i64().filter(|_| carry.is_none()) {
-        let wait = (when - now_ts()).clamp(0, 3_600_000);
-        tokio::time::sleep(std::time::Duration::from_millis(wait as u64)).await;
+        if !wait_for_try(&db, &run.id, at, (when - now_ts()).min(3_600_000)).await {
+            return Ok(false);
+        }
     }
     let mut offline = 0;
     let (chat_id, answer, failed) = loop {
@@ -1180,7 +1182,9 @@ async fn one_step(app: &AppHandle, run_id: &str, at: usize) -> AppResult<bool> {
                 waiting["retryAt"] = json!(now_ts() + wait * 1000);
                 put_entry(&db, &run.id, at, &waiting).await?;
                 changed(app, json!({ "id": t.id, "runId": run.id }));
-                tokio::time::sleep(std::time::Duration::from_secs(wait as u64)).await;
+                if !wait_for_try(&db, &run.id, at, wait * 1000).await {
+                    return Ok(false);
+                }
                 carry = chat;
                 continue;
             }
@@ -1213,7 +1217,9 @@ async fn one_step(app: &AppHandle, run_id: &str, at: usize) -> AppResult<bool> {
             break (chat, answer, failed);
         }
         changed(app, json!({ "id": t.id, "runId": run.id }));
-        tokio::time::sleep(std::time::Duration::from_secs(wait as u64)).await;
+        if !wait_for_try(&db, &run.id, at, wait * 1000).await {
+            return Ok(false);
+        }
     };
     let cut: String = answer.chars().take(4000).collect();
     let mut over = json!({
@@ -1356,8 +1362,7 @@ async fn carry_on(app: &AppHandle, t: &Row, run: &RunRow, chat: String, zone: Op
 async fn run_step(app: &AppHandle, t: &Row, run: &RunRow, zone: Option<String>, prompt: &str, event: &Value, step: usize, attempt: u32) -> AppResult<(String, String, Option<String>)> {
     let state = app.state::<AppState>();
     let zone_id = zone.clone();
-    // Deleted while this step waited for its next try: nothing more runs.
-    run_row(&state.db, &run.id).await?;
+    run_row(&state.db, &run.id).await?; // deleted meanwhile: nothing more runs
     let chat = crate::commands::chats::insert_chat(&state.db, zone, t.project_id.clone()).await?;
     if run.source == ONCE {
         restart::ask_always(&state.db, &chat.id).await?;
@@ -1531,6 +1536,66 @@ async fn refreshed(tx: &mut sqlx::SqliteConnection, run: &RunRow, log: Vec<Value
         Some(n) if !busy && flow::missing(&t.prompt, &now).is_none() => Ok((Some(t.flow()), flow::refit(&was, &now, !t.prompt.is_empty(), &log), n - 1)),
         _ => same(log),
     }
+}
+
+/// Woken when a run is stopped or its automation deleted: a step that waits for its next try then looks whether it still is to.
+static ENDED: tokio::sync::Notify = tokio::sync::Notify::const_new();
+
+/// Wait `ms` for step entry `at`'s next try. False: it was stopped meanwhile, or the run is gone.
+async fn wait_for_try(db: &SqlitePool, run_id: &str, at: usize, ms: i64) -> bool {
+    let over = tokio::time::sleep(std::time::Duration::from_millis(ms.max(0) as u64));
+    tokio::pin!(over);
+    loop {
+        let ended = ENDED.notified();
+        tokio::pin!(ended);
+        ended.as_mut().enable(); // before looking, so nothing that ends it in between is missed
+        if !run_row(db, run_id).await.is_ok_and(|r| r.log().get(at).is_some_and(flow::working)) {
+            return false;
+        }
+        tokio::select! {
+            _ = &mut over => return true,
+            _ = &mut ended => {}
+        }
+    }
+}
+
+/// Stop a run: the turns of the steps at work, and the steps that wait for their next try. What waits for your answer
+/// still does.
+pub async fn stop(app: &AppHandle, run_id: &str) -> AppResult<TriggerRun> {
+    let state = app.state::<AppState>();
+    for chat in end_tries(&state.db, run_id).await? {
+        crate::commands::messages::cancel_chat(app, &state.active_streams, &state.tool_approvals, &chat).await;
+    }
+    go(app, run_id, false).await; // with nothing at work any more, this writes its end
+    let run = run_row(&state.db, run_id).await?;
+    let name: Option<String> = sqlx::query_scalar("SELECT name FROM triggers WHERE id = ?1").bind(&run.trigger_id).fetch_optional(&state.db).await?;
+    Ok(as_run(run, name.unwrap_or_default()))
+}
+
+/// End the steps of a run that wait for their next try. Gives the chats of those that are at work.
+async fn end_tries(db: &SqlitePool, run_id: &str) -> AppResult<Vec<String>> {
+    let mut tx = db.begin_with(crate::db::WRITE).await?;
+    let run: RunRow = sqlx::query_as(&format!("SELECT {RUN_COLS} FROM trigger_runs WHERE id = ?1")).bind(run_id).fetch_optional(&mut *tx).await?.ok_or_else(|| AppError::NotFound(format!("trigger run {run_id}")))?;
+    if !matches!(&run.status[..], "running" | "waiting") {
+        return Err(AppError::Conflict(format!("That run is over (it is {}).", run.status)));
+    }
+    let (mut log, mut chats, mut spent) = (run.log(), vec![], 0);
+    for e in log.iter_mut().filter(|e| flow::working(e)) {
+        if e["retryAt"].as_i64().is_some_and(|t| t > now_ts()) {
+            // Its tries are booked as when it ends by itself.
+            let cost: i64 = e["attempts"].as_array().into_iter().flatten().filter_map(|a| a["costMicros"].as_i64()).sum();
+            spent += cost - e["charged"].as_i64().unwrap_or(0);
+            e["costMicros"] = json!(cost);
+            e["status"] = json!("stopped");
+            e["error"] = json!(STOPPED);
+        } else if let Some(c) = e["chatId"].as_str() {
+            chats.push(c.to_string());
+        }
+    }
+    sqlx::query("UPDATE trigger_runs SET steps_log = ?1, cost_micros = cost_micros + ?2 WHERE id = ?3").bind(Value::Array(log).to_string()).bind(spent).bind(run_id).execute(&mut *tx).await?;
+    tx.commit().await?;
+    ENDED.notify_waiters();
+    Ok(chats)
 }
 
 /// Retry: a run that failed goes on again from what failed (a fresh try of it, on every path that did), as the user's

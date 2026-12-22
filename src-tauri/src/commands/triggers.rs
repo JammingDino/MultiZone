@@ -79,6 +79,12 @@ pub async fn retry_trigger_run(app: AppHandle, id: String) -> AppResult<TriggerR
     triggers::retry(&app, &id).await
 }
 
+/// Stop a run: what it is doing now, also when that is waiting for a step's next try.
+#[tauri::command]
+pub async fn stop_trigger_run(app: AppHandle, id: String) -> AppResult<TriggerRun> {
+    triggers::stop(&app, &id).await
+}
+
 #[tauri::command]
 pub async fn google_status(state: State<'_, AppState>) -> AppResult<Value> {
     crate::google::status(&state.db).await

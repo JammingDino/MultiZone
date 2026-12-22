@@ -125,6 +125,7 @@ pub const ROUTES: &[RouteDef] = &[
     r("POST", "/api/triggers/:id/fire", "Run an automation now, never capped: {event? (fills the prompt's fields), ask? (true: Run once, as in the flow editor: it acts for real, and asks the user before every tool call that sends, writes or runs a command, whatever its zones may do unasked)} → {runId}. 400 while something is `missing`. Not for agents: running one is the user's"),
     r("GET", "/api/trigger-runs", "Run history, newest first: [{id, triggerId, triggerName, firedAt, source (what set it off), event, status: running|waiting|done|failed|rejected|skipped|stopped, step, chatId (the run's chat), output (the last answer, cut), error, costMicros (the run's chats), steps: [{type, id?, status: done|failed|skipped|running|retrying|waiting|approved|rejected|stopped|cut_off|later (not come to yet)|off (the run went the other way)|none (no run of its own), carried? (times it went on after MultiZone closed), canRepeat? (cut_off), chatId?, output?, message?, condition?: {type, text|question, result}, attempts?: [{chatId, error, costMicros}], costMicros?, at}], waiting: [{step, message, cutOff, canRepeat}] (every step that waits on the user; two paths can wait at once), waitingFor (the first one's message), queuedFor (\"Waiting for <provider>\" while the run is queued behind other runs on its provider), finishedAt}]. ?triggerId= one trigger, ?status=waiting the approvals waiting on the user, ?limit= (50)"),
     r("POST", "/api/trigger-runs/:id/retry", "Retry a run that failed: it goes on from the step that failed, a fresh try of it, inside today's spend cap (400 when it is reached) → the run. 409 for a run that didn't fail. Not for app_control: retrying spends, which is the user's to say"),
+    r("POST", "/api/trigger-runs/:id/stop", "Stop a run that is going: the turns of its steps at work, and a step that waits for its next try → the run. What waits for the user's answer still does. 409 when it is over"),
     r("POST", "/api/trigger-runs/:id/answer", "Answer what a run waits on: {approve: true|false, note?, step? (which one, when two paths wait: its number in `waiting`)} → the run. false ends that path; another path goes on. A step with status cut_off (MultiZone closed in the middle of something that can't simply be repeated; waitingFor says what): approve true goes on without repeating it, with again: true (only where the step says canRepeat) that one call is run again, after its approval if it needs one, and false stops the run. 409 when it isn't waiting. Not for app_control: the answer is the user's"),
     r("GET", "/api/google", "The Google connection (docs/GOOGLE.md): {configured (the googleOAuthClient setting holds a client), connected, email, services: [gmail, calendar], scopes, canDraft (gmail.compose granted: the googleDrafts setting was on at the last Connect), connectedAt, signingIn, needsReconnect, error}"),
     r("POST", "/api/google/connect", "Start a Google sign-in ({services?: [gmail, calendar], open?: true}): a loopback listener waits two minutes for the browser → {authUrl, redirectUri}; open: false leaves opening authUrl to the caller"),
@@ -654,6 +655,7 @@ pub const COVERAGE: &[(&str, Coverage)] = &[
     ("triggers::list_trigger_runs", Route("GET /api/trigger-runs")),
     ("triggers::answer_trigger_approval", Route("POST /api/trigger-runs/:id/answer")),
     ("triggers::retry_trigger_run", Route("POST /api/trigger-runs/:id/retry")),
+    ("triggers::stop_trigger_run", Route("POST /api/trigger-runs/:id/stop")),
     ("triggers::google_status", Route("GET /api/google")),
     ("triggers::google_connect", Route("POST /api/google/connect")),
     ("triggers::google_disconnect", Route("POST /api/google/disconnect")),
@@ -5640,6 +5642,10 @@ pub async fn trigger_to_board(State(st): State<ApiState>, Path(id): Path<String>
 pub async fn retry_trigger_run(State(st): State<ApiState>, agent: Option<axum::Extension<crate::api::FromAgent>>, Path(id): Path<String>) -> ApiResult<Response> {
     not_an_agents(agent.is_some())?;
     Ok(Json(commands::triggers::retry_trigger_run(st.app.clone(), id).await?).into_response())
+}
+
+pub async fn stop_trigger_run(State(st): State<ApiState>, Path(id): Path<String>) -> ApiResult<Response> {
+    Ok(Json(commands::triggers::stop_trigger_run(st.app.clone(), id).await?).into_response())
 }
 
 pub async fn list_trigger_runs(State(st): State<ApiState>, Query(q): Query<std::collections::HashMap<String, String>>) -> ApiResult<Response> {

@@ -483,6 +483,7 @@ fn build_router(state: ApiState) -> Router {
         .route("/api/trigger-runs", get(h::list_trigger_runs))
         .route("/api/trigger-runs/:id/answer", post(h::answer_trigger_approval))
         .route("/api/trigger-runs/:id/retry", post(h::retry_trigger_run))
+        .route("/api/trigger-runs/:id/stop", post(h::stop_trigger_run))
         .route("/api/google", get(h::google_status))
         .route("/api/google/connect", post(h::google_connect))
         .route("/api/google/disconnect", post(h::google_disconnect))

@@ -106,6 +106,7 @@ Everything is in `GET /api/routes`. In short:
 | `POST /api/triggers/:id/enabled` | pause / resume (`{enabled}`) |
 | `POST /api/triggers/:id/fire` | run now (`{event?, ask?}`; `ask: true` is Run once: it asks before every call that does more than read) |
 | `GET /api/trigger-runs` | history (`?triggerId=`, `?status=waiting`, `?limit=`) |
+| `POST /api/trigger-runs/:id/stop` | stop a run that is going, also while a step waits for its next try |
 | `POST /api/trigger-runs/:id/answer` | approve or stop (`{approve, note?, step?}`; `step` says which, when two wait at once: a run's `waiting` lists them); for a step with status `cut_off`, `approve: true` carries on without repeating the call, `again: true` with it runs that call again (where `canRepeat`) |
 | `POST /api/hooks/:id?token=` | the webhook itself (no bearer token; `X-Hook-Token` header works too) → 202 `{runId}` |
 | `GET /api/google`, `POST /api/google/connect`, `POST /api/google/disconnect` | status; start a sign-in (`{open: false}` returns `authUrl` without opening a browser); revoke |

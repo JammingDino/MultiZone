@@ -1501,10 +1501,11 @@ mod tests {
     #[test]
     fn a_late_message_keeps_the_run_going() {
         let tx = register("steer-late");
-        assert!(steer_if_running("steer-late", "one more thing", false));
-        let (next, asked, _) = settle("steer-late", RunState::Done, &tx).expect("a follow-up turn");
+        assert!(steer_if_running("steer-late", "one more thing", true));
+        let (next, asked, asks_first) = settle("steer-late", RunState::Done, &tx).expect("a follow-up turn");
         assert!(matches!(&next[0], InputPart::Text { text } if text == "one more thing"));
         assert!(asked.is_empty(), "the lead's own message is not the user's");
+        assert!(asks_first, "sent by a lead on Run once's work: the turn it starts asks first too");
         assert!(is_running("steer-late"));
         assert!(settle("steer-late", RunState::Done, &tx).is_none());
         assert!(!is_running("steer-late"));

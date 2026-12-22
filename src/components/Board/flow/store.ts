@@ -155,7 +155,7 @@ export function makeFlow(id: string, board: FlowBoard | null, openChat: (chat: s
   const act = (what: string, go: Promise<unknown>) => { go.then(() => readAutos([id])).catch(failed(what)); };
   const retry = () => { const r = shownRun(); if (r) act("Couldn't try again", saved().then(() => api.retryTriggerRun(r.id))); };
   const answer = (d: Did, yes: boolean, again = false) => { const r = shownRun(); if (r) act("Couldn't answer", api.answerTriggerApproval(r.id, yes, undefined, again, d.n)); };
-  const stop = () => { const r = shownRun(), chats = r ? Object.values(didOf(r)).flatMap((d) => (d.state === "working" && d.chat ? [d.chat] : [])) : []; act("Couldn't stop it", Promise.all(chats.map((c) => api.cancelStream(c)))); };
+  const stop = () => { const r = shownRun(); if (r) act("Couldn't stop it", api.stopTriggerRun(r.id)); };
 
   sync();
   return {
