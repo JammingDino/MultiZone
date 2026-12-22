@@ -56,7 +56,7 @@ function describe(t: Trigger): string {
 }
 
 /** An automation as the form holds it. */
-const asInput = (t: Trigger): TriggerInput => ({ id: t.id, name: t.name, kind: t.kind, zoneId: t.zoneId, projectId: t.projectId, prompt: t.prompt, config: t.config, steps: t.steps, runName: t.runName, enabled: t.enabled, maxPerHour: t.maxPerHour, retries: t.retries, backoffSeconds: t.backoffSeconds, dailyCapUsd: t.dailyCapUsd, carryOn: t.carryOn, catchUp: t.catchUp });
+const asInput = (t: Trigger): TriggerInput => ({ id: t.id, updatedAt: t.updatedAt, name: t.name, kind: t.kind, zoneId: t.zoneId, projectId: t.projectId, prompt: t.prompt, config: t.config, steps: t.steps, runName: t.runName, enabled: t.enabled, maxPerHour: t.maxPerHour, retries: t.retries, backoffSeconds: t.backoffSeconds, dailyCapUsd: t.dailyCapUsd, carryOn: t.carryOn, catchUp: t.catchUp });
 
 
 /**

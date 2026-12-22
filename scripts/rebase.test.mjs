@@ -1,7 +1,7 @@
 // A form left open never writes old values over a newer change, nor drops what was typed (T164).
 import test from "node:test";
 import assert from "node:assert/strict";
-import { keepInStep, meetStored, rebase } from "../src/lib/rebase.ts";
+import { keepInStep, meetStored, rebase, toSave } from "../src/lib/rebase.ts";
 
 const was = { id: "a", name: "Scans", prompt: "File it", enabled: true, config: { path: "/in", globs: ["*.pdf"] }, steps: [] };
 
@@ -57,6 +57,7 @@ test("an item deleted elsewhere: the form keeps what was typed and holds the fir
   assert.equal(first.news, true);
   assert.deepEqual(first.form, { ...form, gone: true });
   assert.equal(meetStored(first.form, undefined).news, false, "Save as new goes through");
+  assert.deepEqual(toSave({ ...first.form, draft: { ...first.form.draft, updatedAt: 3 } }), { ...was, prompt: "Typed", id: undefined, updatedAt: undefined }, "a new one, which no version of the old one can refuse");
   const back = meetStored(first.form, was); // there again
   assert.deepEqual([back.news, back.form.gone, back.form.draft.prompt], [true, undefined, "Typed"]);
 });
