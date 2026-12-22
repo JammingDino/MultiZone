@@ -275,7 +275,8 @@ export function HomeScreen() {
   // Focus-the-composer shortcut (Ctrl/Cmd+K).
   const focusComposerNonce = useApp((s) => s.focusComposerNonce);
   useEffect(() => {
-    if (focusComposerNonce > 0) taRef.current?.focus();
+    // Not from beside a chat: that chat's box is the one asked for.
+    if (focusComposerNonce > 0 && !useApp.getState().activeChatId) taRef.current?.focus();
   }, [focusComposerNonce]);
   // Grow with the prompt up to the CSS max-height, then scroll — as InputBar does.
   useLayoutEffect(() => {
