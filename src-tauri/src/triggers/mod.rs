@@ -208,6 +208,10 @@ pub struct TriggerInput {
     pub unfinished: bool,
     /// The `updatedAt` this change was made on: refused (409, "stale: …") when the automation was changed since. Left out: written whatever is there.
     pub updated_at: Option<i64>,
+    /// A pack's update: the runs that are going, also one that waits for the user's answer, keep to what they began with.
+    /// Unlike a change the user makes, it isn't one they made with that run in mind.
+    #[serde(skip)]
+    keep_runs: bool,
 }
 
 /// The most a trigger may catch up on at once.
@@ -411,6 +415,11 @@ pub async fn upsert(db: &SqlitePool, input: TriggerInput) -> AppResult<Trigger> 
         n => n.to_string(),
     };
     let ts = now_ts().max(old.as_ref().map_or(0, |o| o.updated_at + 1)); // never the same as the version it replaces
+    let mut tx = db.begin_with(crate::db::WRITE).await?;
+    if let Some(o) = old.as_ref().filter(|_| input.keep_runs) {
+        sqlx::query("UPDATE trigger_runs SET flow = json_set(COALESCE(flow, ?2), '$.keep', json('true')) WHERE trigger_id = ?1 AND status IN ('running', 'waiting')")
+            .bind(&id).bind(o.flow()).execute(&mut *tx).await?;
+    }
     let done = sqlx::query(
         "INSERT INTO triggers (id, name, kind, zone_id, project_id, prompt, config, steps, enabled, secret, max_per_hour, state, created_at, updated_at,
                                retries, backoff_seconds, daily_cap_micros, carry_on, catch_up, run_name)
@@ -443,11 +452,12 @@ pub async fn upsert(db: &SqlitePool, input: TriggerInput) -> AppResult<Trigger> 
     .bind(input.catch_up.unwrap_or_else(|| old.as_ref().map_or_else(|| new_catch_up(&kind), |o| o.catch_up)).clamp(0, MAX_CATCH_UP))
     .bind(input.run_name.clone().or_else(|| old.as_ref().and_then(|o| o.run_name.clone())).map(|n| n.trim().chars().take(80).collect::<String>()).filter(|n| !n.is_empty()))
     .bind(input.updated_at)
-    .execute(db)
+    .execute(&mut *tx)
     .await?;
     if done.rows_affected() == 0 {
         return Err(AppError::Conflict("stale: this automation was changed meanwhile, so nothing was saved. Read it again first.".into()));
     }
+    tx.commit().await?;
     if let Some(p) = &password {
         if let Err(e) = crate::secret_store::set(db, &password_key(&id), p).await {
             if old.is_none() {
@@ -565,15 +575,8 @@ pub fn pack_update(cur: &Row, v: &Value, zones: &std::collections::HashMap<Strin
         new_token: false,
         unfinished: !cur.enabled,
         updated_at: Some(cur.updated_at),
+        keep_runs: true,
     }
-}
-
-/// Write [`pack_update`]. The runs that are going, also one that waits for the user's answer, keep to what they began with:
-/// unlike a change the user makes, a pack's isn't one they made with that run in mind.
-pub async fn update_from_pack(db: &SqlitePool, cur: &Row, v: &Value, zones: &std::collections::HashMap<String, String>) -> AppResult<Trigger> {
-    sqlx::query("UPDATE trigger_runs SET flow = json_set(COALESCE(flow, ?2), '$.keep', json('true')) WHERE trigger_id = ?1 AND status IN ('running', 'waiting')")
-        .bind(&cur.id).bind(cur.flow()).execute(db).await?;
-    upsert(db, pack_update(cur, v, zones)).await
 }
 
 /// Make one that came in a pack, under `name`, its zones being those the pack made. It arrives paused, and a webhook
@@ -1707,7 +1710,7 @@ async fn refreshed(tx: &mut sqlx::SqliteConnection, run: &RunRow, log: Vec<Value
     let same = |log| Ok((run.flow.clone(), log, at.unwrap_or(0)));
     let Some(t) = t else { return same(log) };
     if run.flow.as_deref().and_then(|f| serde_json::from_str::<Value>(f).ok()).is_some_and(|f| f["keep"] == true) {
-        return same(log); // a pack's update came meanwhile (`update_from_pack`)
+        return same(log); // a pack's update came meanwhile (`TriggerInput::keep_runs`)
     }
     let (now, was) = (t.steps(), t.clone().as_of(run).steps());
     let there = at.map_or(Some(1), |i| flow::number_of(&now, &flow::id_of(&was, i + 1)));

@@ -593,13 +593,19 @@ async fn a_run_waiting_for_an_answer_finishes_the_old_way_when_a_pack_changed_th
         sqlx::query("UPDATE trigger_runs SET status = 'waiting', steps_log = ?1, flow = iif(?2, NULL, flow) WHERE id = ?3").bind(log.to_string()).bind(old_app).bind(&run).execute(&db).await.unwrap();
         let was = get_row(&db, &id).await.unwrap().unwrap();
         let had = was.steps()[1]["prompt"].clone();
-        update_from_pack(&db, &was, &of("send it to everyone"), &Default::default()).await.unwrap();
+        upsert(&db, pack_update(&was, &of("send it to everyone"), &Default::default())).await.unwrap();
         assert_eq!(get_row(&db, &id).await.unwrap().unwrap().steps()[1]["prompt"], "send it to everyone");
         take_answer(&db, &run, true, None, false, None).await.unwrap();
         let now = get_row(&db, &id).await.unwrap().unwrap().as_of(&run_row(&db, &run).await.unwrap());
         assert_eq!(now.steps()[1]["prompt"], had, "what they said yes to");
-        update_from_pack(&db, &get_row(&db, &id).await.unwrap().unwrap(), &of("write a note"), &Default::default()).await.unwrap();
+        upsert(&db, pack_update(&get_row(&db, &id).await.unwrap().unwrap(), &of("write a note"), &Default::default())).await.unwrap();
     }
+    // An update that is refused leaves the runs as they were, too.
+    let run = fire_at(&db, &id, "s").await;
+    let was = get_row(&db, &id).await.unwrap().unwrap();
+    sqlx::query("UPDATE triggers SET updated_at = updated_at + 1 WHERE id = ?1").bind(&id).execute(&db).await.unwrap();
+    assert!(upsert(&db, pack_update(&was, &of("send it to everyone"), &Default::default())).await.is_err());
+    assert_eq!(run_row(&db, &run).await.unwrap().flow, Some(was.flow()));
 }
 
 /// A schedule's time that comes while a run is still going leaves one line, however often it comes round.

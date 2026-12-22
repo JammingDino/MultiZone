@@ -354,7 +354,7 @@ pub struct Taken {
     pub zones_here: HashMap<String, ZoneHere>,
 }
 
-/// A zone here that a pack's zone updates: its rules now, and that zone as the pack had it before.
+/// A zone here that a pack's zone updates: its rules now, and in `was` those it had from the pack so far (`approvals`, `toolConfig`).
 #[derive(Debug, Clone, Default)]
 pub struct ZoneHere {
     pub approvals: Option<String>,
@@ -501,7 +501,7 @@ pub(super) fn remap_mcp(text: &str, map: &HashMap<String, String>) -> String {
 }
 
 /// SKILL.md with its frontmatter `name:` set to `name` (a renamed folder skill).
-fn renamed_skill_md(raw: &str, name: &str) -> String {
+pub(super) fn renamed_skill_md(raw: &str, name: &str) -> String {
     let mut done = false;
     raw.lines()
         .map(|l| {
@@ -556,7 +556,7 @@ pub(super) fn zone_rules(z: &Value, settings: &Value, here: Option<&ZoneHere>) -
     let theirs = tool_config.as_deref().and_then(mode);
     let mine = here.and_then(|h| mode(&h.tool_config));
     // What isn't as the pack brought it is the user's choice, also where the pack is stricter.
-    let users = here.is_some() && mine != was("toolConfig").and_then(mode).filter(|m| m == "always");
+    let users = here.is_some() && mine != was("toolConfig").and_then(mode);
     let fence = |zone: Option<&str>| crate::api::routes::fence(zone, settings["shellSandbox"].as_str());
     // Only "always" comes along: anything less would be looser than the app's own once the user turns that up.
     if (users || theirs.as_deref() != Some("always")) && theirs != mine {

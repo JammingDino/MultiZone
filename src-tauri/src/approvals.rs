@@ -301,13 +301,13 @@ fn parse_config(raw: Option<&str>) -> ApprovalConfig {
 }
 
 /// The rules a zone from a pack may bring: what is stricter than the user's own stays, what would let
-/// more run unasked is left out. `here` is the rules of the zone it updates, which are kept, and `was` those the pack
-/// had for it before: a rule here that isn't what the pack brought is the user's, and stays also where the pack is stricter.
+/// more run unasked is left out. `here` is the rules of the zone it updates, which are kept, and `was` those it had
+/// from the pack so far: a rule here that isn't one of them is the user's, and stays also where the pack is stricter.
 /// Returns the rules to store and, in words, what was left out ("run commands without asking").
 pub fn from_pack(raw: Option<&str>, app_settings: &Value, here: Option<&str>, was: Option<&str>) -> (Option<String>, Vec<String>) {
     use crate::plans::PlanEntry;
     let (theirs, own) = (parse_config(raw), parse_config(here));
-    let brought = was.map(|w| parse_config(from_pack(Some(w), app_settings, None, None).0.as_deref())).unwrap_or_default();
+    let brought = parse_config(was);
     let mut mine = own.clone();
     let users = |key: &str| own.categories.get(key) != brought.categories.get(key);
     let mut left_out = Vec::new();
@@ -372,19 +372,19 @@ pub fn from_pack(raw: Option<&str>, app_settings: &Value, here: Option<&str>, wa
     ((!out.is_empty()).then(|| Value::Object(out).to_string()), left_out)
 }
 
-/// In words, the rules in `new` that are stricter than those `here`: all that [`from_pack`] can add.
+/// In words, the rules in `new` that are stricter than those `here`.
 pub fn stricter(here: Option<&str>, new: Option<&str>) -> Vec<String> {
     let (here, new) = (parse_config(here), parse_config(new));
     let mut out: Vec<String> = new.categories.iter().filter(|(k, auto)| !**auto && here.categories.get(*k) != Some(&false))
-        .filter_map(|(k, _)| Some(format!("It now always asks before it may {}", Category::from_key(k)?.words()))).collect();
-    for (says, new, here) in [("It is now refused the command", &new.shell_deny, &here.shell_deny), ("It may no longer change files in", &new.edit_deny, &here.edit_deny), ("It may no longer use the MCP server", &new.mcp_deny, &here.mcp_deny)] {
+        .filter_map(|(k, _)| Some(format!("it always asks before it may {}", Category::from_key(k)?.words()))).collect();
+    for (says, new, here) in [("it is refused the command", &new.shell_deny, &here.shell_deny), ("it may not change files in", &new.edit_deny, &here.edit_deny), ("it may not use the MCP server", &new.mcp_deny, &here.mcp_deny)] {
         out.extend(new.iter().filter(|x| !here.contains(x)).map(|x| format!("{says} `{x}`")));
     }
     if new.plan_entry.as_deref() == Some("manual") && here.plan_entry != new.plan_entry {
-        out.push("Only you can start planning in it now".into());
+        out.push("only you start planning in it".into());
     }
     if new.compete_auto_pick == Some(false) && here.compete_auto_pick != Some(false) {
-        out.push("A competition's winner now waits for your yes".into());
+        out.push("a competition's winner waits for your yes".into());
     }
     out
 }
@@ -1700,7 +1700,7 @@ mod tests {
         assert!(left.is_empty(), "{left:?}");
         // Asking about every edit came for the pack's folders; the user took it out.
         assert_eq!(from_pack(Some(r#"{"editAllow":["/"]}"#), &Value::Null, None, None).0.as_deref(), Some(r#"{"categories":{"edit":false}}"#));
-        assert_eq!(from_pack(Some(r#"{"editAllow":["/","/x"]}"#), &Value::Null, None, Some(r#"{"editAllow":["/"]}"#)).0, None);
+        assert_eq!(from_pack(Some(r#"{"editAllow":["/","/x"]}"#), &Value::Null, None, Some(r#"{"categories":{"edit":false}}"#)).0, None);
     }
 
     use serde_json::json;
