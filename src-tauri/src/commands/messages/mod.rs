@@ -3492,7 +3492,7 @@ async fn run_participant_turn_inner(
 
         // A guest's turn stops at the share's daily limit too, in every lane: they all spend from the one.
         if let Some(why) = crate::remote::share::turn_over_cap(&ctx.db, chat_id).await {
-            crate::events::record(&ctx.db, chat_id, Some(&turn_id), persp, "spend_limit", "Stopped: the guests' daily limit was reached", None).await;
+            crate::events::record(&ctx.db, chat_id, Some(&turn_id), persp, "spend_limit", "Stopped: the guests' daily limit was reached", Some(serde_json::json!({ "error": why }))).await;
             sink.emit_for(chat_id, persp, StreamPayload::Error { message: why });
             return Ok(());
         }
