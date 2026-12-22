@@ -425,11 +425,11 @@ pub async fn set_models(db: &sqlx::SqlitePool, chat_id: &str, models: Vec<ModelR
         }
     }
     if asked.is_empty() {
-        return Err(AppError::Invalid("models is empty: give two or more of {providerId, model}".into()));
+        return Err(AppError::Invalid("models is empty: give at least one {providerId, model}".into()));
     }
-    let mut own: Vec<Zone> = sqlx::query_as(&format!("SELECT {ZONE_COLS} FROM zones WHERE chat_id = ?1")).bind(chat_id).fetch_all(db).await?;
+    let mut tx = db.begin_with(crate::db::WRITE).await?;
+    let mut own: Vec<Zone> = sqlx::query_as(&format!("SELECT {ZONE_COLS} FROM zones WHERE chat_id = ?1")).bind(chat_id).fetch_all(&mut *tx).await?;
     let mut out: Vec<Zone> = Vec::new();
-    let mut tx = db.begin().await?;
     let now = now_ts();
     for m in asked {
         if let Some(i) = own.iter().position(|z| z.model == m.model && z.provider_id.as_deref() == Some(&m.provider_id)) {
@@ -1035,8 +1035,8 @@ pub async fn delete_messages_from(
 
 /// Deletes one participant's messages in the latest round (everything that
 /// participant produced since the last user message). `zone_id = None` targets
-/// the primary turn; `Some(z)` targets that perspective zone. Used by
-/// per-participant regenerate so siblings and earlier rounds stay intact.
+/// the primary turn; `Some(z)` targets that perspective zone. Siblings and
+/// earlier rounds stay intact.
 #[tauri::command]
 pub async fn delete_participant_messages(
     state: State<'_, AppState>,
@@ -1044,31 +1044,36 @@ pub async fn delete_participant_messages(
     zone_id: Option<String>,
 ) -> AppResult<()> {
     crate::commands::messages::require_chat(&state.db, &chat_id).await?;
+    remove_answer(&state.db, &chat_id, zone_id.as_deref()).await?;
+    Ok(())
+}
+
+/// [`delete_participant_messages`], and what per-participant regenerate starts with: the ids it deleted.
+pub async fn remove_answer(db: &sqlx::SqlitePool, chat_id: &str, zone_id: Option<&str>) -> AppResult<Vec<String>> {
     let last_user_ts: Option<i64> = sqlx::query_scalar(
         "SELECT created_at FROM messages WHERE chat_id = ?1 AND role = 'user' ORDER BY created_at DESC LIMIT 1",
     )
-    .bind(&chat_id)
-    .fetch_optional(&state.db)
+    .bind(chat_id)
+    .fetch_optional(db)
     .await?;
-    let Some(ts) = last_user_ts else { return Ok(()); };
+    let Some(ts) = last_user_ts else { return Ok(vec![]); };
 
     // The participant's own reply, and the answers other zones gave to its
     // `ask_zone` calls (the questions go with it). Answers it gave to others
     // stay: they belong to the zone that asked.
-    let (own, asker) = match &zone_id {
+    let (own, asker) = match zone_id {
         Some(_) => ("zone_id = ?3 AND consult_id IS NULL", "?3"),
         None => ("zone_id IS NULL AND ?3 IS NULL", "(SELECT zone_id FROM chats WHERE id = ?1)"),
     };
-    sqlx::query(&format!(
+    Ok(sqlx::query_scalar(&format!(
         "DELETE FROM messages WHERE chat_id = ?1 AND created_at >= ?2 AND role != 'user'
-           AND ({own} OR consult_id LIKE {asker} || '.%')"
+           AND ({own} OR consult_id LIKE {asker} || '.%') RETURNING id"
     ))
-    .bind(&chat_id)
+    .bind(chat_id)
     .bind(ts)
-    .bind(&zone_id)
-    .execute(&state.db)
-    .await?;
-    Ok(())
+    .bind(zone_id)
+    .fetch_all(db)
+    .await?)
 }
 
 #[tauri::command]

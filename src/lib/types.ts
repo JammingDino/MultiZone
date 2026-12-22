@@ -1144,6 +1144,8 @@ export type StreamEvent =
   | { type: "tool_call_result"; index: number; name: string; result: string }
   | { type: "tool_message_saved"; message: Message }
   | { type: "assistant_saved"; message: Message }
+  /** An answer is made again and its turn has begun: the old one is gone. */
+  | { type: "answer_removed"; ids: string[] }
   | { type: "steer_delivered"; id: string; message: Message }
   | { type: "pending_cleared"; ids: string[] }
   | { type: "pending_queued"; id: string; text: string }

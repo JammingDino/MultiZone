@@ -378,6 +378,8 @@ pub async fn upsert(db: &SqlitePool, input: TriggerInput) -> AppResult<Trigger> 
             return Err(bad(format!("There is no {what} {id}.")));
         }
     }
+    let zones: Vec<&str> = input.zone_id.as_deref().into_iter().chain(steps.iter().filter_map(|s| s["zoneId"].as_str())).collect();
+    crate::commands::zones::none_of_a_chat(db, &zones).await?;
     if old.as_ref().is_some_and(|o| o.kind != kind) {
         return Err(bad("A trigger's kind can't change; make a new one."));
     }
@@ -1520,7 +1522,7 @@ pub async fn answer(app: &AppHandle, run_id: &str, approve: bool, note: Option<S
     let going = Going::new(&run.trigger_id);
     if status == "running" {
         if let Some(chat) = half_done {
-            restart::answered(&db, &run, &chat, again, note.as_deref()).await?;
+            tell_cut_off(&db, &run, at, &chat, again, note.as_deref()).await?;
         }
         step_on(app, run_id, at, going);
     } else {
@@ -1533,6 +1535,20 @@ pub async fn answer(app: &AppHandle, run_id: &str, approve: bool, note: Option<S
     }
     let name: Option<String> = sqlx::query_scalar("SELECT name FROM triggers WHERE id = ?1").bind(&run.trigger_id).fetch_optional(&db).await?;
     Ok(as_run(run_row(&db, run_id).await?, name.unwrap_or_default()))
+}
+
+/// [`restart::answered`] for entry `at`. When that fails the step asks again, or nothing would ever carry it on.
+async fn tell_cut_off(db: &SqlitePool, run: &RunRow, at: usize, chat: &str, again: bool, note: Option<&str>) -> AppResult<()> {
+    let told = restart::answered(db, run, chat, again, note).await;
+    if told.is_err() {
+        sqlx::query("UPDATE trigger_runs SET status = 'waiting', resumes = ?1, steps_log = json_remove(json_set(steps_log, ?2 || '.status', 'cut_off'), ?2 || '.answeredAt', ?2 || '.note') WHERE id = ?3")
+            .bind(run.resumes)
+            .bind(format!("$[{at}]"))
+            .bind(&run.id)
+            .execute(db)
+            .await?;
+    }
+    told
 }
 
 /// Write the user's answer on the step it is for, in one write with reading it, so two answers (phone and window) can't
@@ -1826,6 +1842,32 @@ fn realigned(c: &Value, due: i64, last: Option<i64>, now: i64) -> i64 {
     }
 }
 
+const STILL_ASKS: &str = "Skipped: a run is still waiting for your answer.";
+const STILL_GOES: &str = "Skipped: the run before it was still going.";
+
+/// Why a schedule's time passes without a run while one is going, for the history; None when it says so already since
+/// that run began, so one that comes round every minute doesn't fill it. `asking`: the chats that wait for the user.
+async fn skipped_for(db: &SqlitePool, trigger_id: &str, asking: &[String]) -> AppResult<Option<&'static str>> {
+    let open: Vec<RunRow> = sqlx::query_as(&format!("SELECT {RUN_COLS} FROM trigger_runs WHERE trigger_id = ?1 AND status IN ('running', 'waiting')")).bind(trigger_id).fetch_all(db).await?;
+    // One that only waits at an approval step holds nothing up.
+    let going: Vec<&RunRow> = open.iter().filter(|r| r.status == "running" || r.log().iter().any(flow::working)).collect();
+    let Some(since) = going.iter().map(|r| r.fired_at).min() else { return Ok(None) };
+    let said: bool = sqlx::query_scalar("SELECT EXISTS(SELECT 1 FROM trigger_runs WHERE trigger_id = ?1 AND status = 'skipped' AND fired_at >= ?2 AND error IN (?3, ?4))")
+        .bind(trigger_id).bind(since).bind(STILL_ASKS).bind(STILL_GOES).fetch_one(db).await?;
+    if said {
+        return Ok(None);
+    }
+    // A sub-agent of a step asks for it too.
+    let above: Vec<String> = sqlx::query_scalar(
+        "WITH RECURSIVE up(id) AS (SELECT value FROM json_each(?1) UNION SELECT c.parent_chat_id FROM chats c JOIN up ON c.id = up.id WHERE c.parent_chat_id IS NOT NULL) SELECT id FROM up",
+    )
+    .bind(json!(asking).to_string())
+    .fetch_all(db)
+    .await?;
+    let asks = going.iter().any(|r| r.log().iter().filter(|e| flow::working(e)).any(|e| above.iter().any(|c| e["chatId"] == **c)));
+    Ok(Some(if asks { STILL_ASKS } else { STILL_GOES }))
+}
+
 async fn tick(app: &AppHandle) -> AppResult<()> {
     let db = app.state::<AppState>().db.clone();
     let rows: Vec<Row> = sqlx::query_as(&format!(
@@ -1854,11 +1896,6 @@ async fn tick(app: &AppHandle) -> AppResult<()> {
             }
             // Moved on as it fires: a crash mid-run must not fire it again.
             let mark = json!({ "nextRunAt": next_time(&c, now), "lastDue": due });
-            if running {
-                state.as_object_mut().unwrap().extend(mark.as_object().unwrap().clone());
-                save_state(&db, &t.id, &state, None).await;
-                continue;
-            }
             let at = |ms: i64, f: &str| chrono::TimeZone::timestamp_millis_opt(&Local, ms).single().map(|d| d.format(f).to_string()).unwrap_or_default();
             let (n, late) = (passed(&c, due, now), now - due > 120_000);
             let source = match (late, n) {
@@ -1866,7 +1903,15 @@ async fn tick(app: &AppHandle) -> AppResult<()> {
                 (true, 1) => format!("its scheduled time ({}) passed while MultiZone was closed or the computer slept", at(due, "%a %-d %b %H:%M")),
                 (true, n) => format!("{n} scheduled times passed while MultiZone was closed or the computer slept (the first {}): one run for all of them", at(due, "%a %-d %b %H:%M")),
             };
-            if let Err(e) = fire_all(app, &t.id, vec![(source, json!({ "scheduledFor": due, "missed": n - 1 }))], vec![], Mark::State(mark), false).await {
+            let what = (source, json!({ "scheduledFor": due, "missed": n - 1 }));
+            let (happened, skipped) = if running {
+                let mut asking: Vec<String> = app.state::<AppState>().tool_approvals.lock().await.values().map(|a| a.chat_id.clone()).collect();
+                asking.extend(crate::questions::pending(None).into_iter().map(|q| q.chat_id));
+                (vec![], skipped_for(&db, &t.id, &asking).await?.map(|why| (what, why.to_string())).into_iter().collect())
+            } else {
+                (vec![what], vec![])
+            };
+            if let Err(e) = fire_all(app, &t.id, happened, skipped, Mark::State(mark), false).await {
                 tracing::warn!("trigger {}: {e}", t.name);
             }
             continue;

@@ -65,6 +65,7 @@ export function onStream(s: HostAsk, e: any): HostAsk {
       const m = msgOf(e.message);
       return { ...s, msgs: m ? put(s.msgs, m) : s.msgs.filter((x) => x.id !== e.message?.id) };
     }
+    case "answer_removed": return { ...s, msgs: s.msgs.filter((x) => !e.ids?.includes(x.id)) };
     case "done": case "cancelled": return { ...s, busy: false, msgs: settled(s.msgs) };
     case "error": return { ...s, busy: false, msgs: settled(s.msgs), notice: `The host's agent couldn't answer. ${whyNot(e.message)}` };
     default: return s;

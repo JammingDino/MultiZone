@@ -964,9 +964,6 @@ export const resumeRun = (chatId: string) => invoke<void>("resume_run", { chatId
 /** Re-run a single participant for the latest round: null = primary, otherwise a perspective zone. */
 export const regenerateParticipant = (chatId: string, zoneId: string | null) =>
   invoke<void>("regenerate_participant", { chatId, zoneId });
-/** Delete one participant's latest-round messages (null = primary, otherwise a perspective zone). */
-export const deleteParticipantMessages = (chatId: string, zoneId: string | null) =>
-  invoke<void>("delete_participant_messages", { chatId, zoneId });
 /** Compact a chat's context (0.18): `smart` is free, `summary` is a model call. */
 export const compactChat = (chatId: string, method: "smart" | "summary") =>
   invoke<{ method: string; messages: number; note?: string }>("compact_chat", { chatId, method });

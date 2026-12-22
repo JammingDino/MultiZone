@@ -1835,6 +1835,15 @@ export const useApp = create<AppStore>()(batchable((set, get) => ({
       });
     }
 
+    // Either lane's: the messages are kept in one list.
+    if (event.type === "answer_removed") {
+      set((s) => {
+        const had = s.messagesByChat[chatId];
+        return had ? { messagesByChat: { ...s.messagesByChat, [chatId]: had.filter((m) => !event.ids.includes(m.id)) } } : {};
+      });
+      return;
+    }
+
     // Route perspective events to the separate perspective streams map. A
     // perspective runs the same agentic loop as the primary, so it emits the
     // full set of token/tool/approval events — handled here mirroring the

@@ -339,6 +339,8 @@ pub enum StreamPayload<'a> {
     ToolCallResult { index: usize, name: String, result: String },
     ToolMessageSaved { message: &'a Message },
     AssistantSaved { message: &'a Message },
+    /// These messages are gone: the answer is made again, and its turn has begun.
+    AnswerRemoved { ids: Vec<String> },
     /// A message the user queued mid-turn reached the model at a step boundary
     /// (see `commands::pending`). Distinct from `UserMessageSaved` because this
     /// one lands *inside* a turn: it appends to the thread without resetting the
@@ -1190,8 +1192,8 @@ async fn run_regenerate(
 
 /// Re-runs a single participant for the latest round — the primary
 /// (`zone_id = None`) or one perspective zone (`Some(z)`) — leaving every other
-/// participant's answer untouched. The caller deletes that participant's old
-/// messages first (via `delete_participant_messages`).
+/// participant's answer untouched. The old answer goes once the turn is ours, so
+/// a refusal (409, the chat is working) leaves it where it is.
 #[tauri::command]
 pub async fn regenerate_participant(
     app: AppHandle,
@@ -1234,6 +1236,13 @@ async fn require_participant(db: &SqlitePool, chat_id: &str, zone_id: &str) -> A
     if found { Ok(()) } else { Err(AppError::Invalid(format!("zone {zone_id} isn't answering in this chat"))) }
 }
 
+/// Claim the turn, then take out the answer it replaces, in that order: refused, nothing is gone. With the turn come
+/// the ids taken out, or why that failed (the turn is claimed, so the caller ends it).
+async fn begin_again(ctx: &EngineCtx, chat_id: &str, zone_id: Option<&str>) -> AppResult<(Arc<AtomicBool>, AppResult<Vec<String>>)> {
+    let cancel = take_turn(&ctx.active_streams, chat_id).await.ok_or_else(|| AppError::Conflict(BUSY.into()))?;
+    Ok((cancel, crate::commands::chats::remove_answer(&ctx.db, chat_id, zone_id).await))
+}
+
 pub async fn run_regenerate_participant_entry(
     ctx: &EngineCtx,
     sink: &StreamSink,
@@ -1245,12 +1254,20 @@ pub async fn run_regenerate_participant_entry(
         require_participant(&ctx.db, chat_id, z).await?;
     }
     crate::chat_lock::ensure_open(&ctx.db, chat_id).await?;
-    let cancel = take_turn(&ctx.active_streams, chat_id).await.ok_or_else(|| AppError::Conflict(BUSY.into()))?;
+    let (cancel, removed) = begin_again(ctx, chat_id, zone_id.as_deref()).await?;
     crate::keep_alive::sync(sink.app(), &ctx.active_streams).await;
 
-    let result = match &zone_id {
-        Some(z) => run_perspective(ctx, sink, chat_id, z, cancel.clone()).await,
-        None => run_agentic_loop(ctx, sink, chat_id, &TurnOverride::default(), cancel.clone()).await,
+    let result = match removed {
+        Err(e) => Err(e),
+        Ok(ids) => {
+            if !ids.is_empty() {
+                sink.emit_for(chat_id, zone_id.as_deref(), StreamPayload::AnswerRemoved { ids });
+            }
+            match &zone_id {
+                Some(z) => run_perspective(ctx, sink, chat_id, z, cancel.clone()).await,
+                None => run_agentic_loop(ctx, sink, chat_id, &TurnOverride::default(), cancel.clone()).await,
+            }
+        }
     };
 
     end_turn(ctx, sink, chat_id, cancel.load(Ordering::SeqCst)).await;
@@ -5650,6 +5667,35 @@ mod tests {
         sqlx::query("INSERT INTO chats (id, title, created_at, updated_at) VALUES ('c1', 't', 0, 0)")
             .execute(&db).await.unwrap();
         assert!(require_chat(&db, "c1").await.is_ok());
+    }
+
+    /// Regenerate on two columns at once: the second is refused, and its answer is still there.
+    #[tokio::test]
+    async fn a_refused_regenerate_deletes_nothing_and_an_accepted_one_only_its_own_answer() {
+        let db = SqlitePool::connect("sqlite::memory:").await.unwrap();
+        crate::db::MIGRATOR.run(&db).await.unwrap();
+        sqlx::query("INSERT INTO chats (id, title, created_at, updated_at) VALUES ('c', 't', 0, 0)").execute(&db).await.unwrap();
+        sqlx::query("INSERT INTO zones (id, name, model, created_at, updated_at) VALUES ('z', 'Z', 'm', 0, 0)").execute(&db).await.unwrap();
+        for (id, role, zone, at) in [("u0", "user", None, 1), ("a0", "assistant", None, 2), ("z0", "assistant", Some("z"), 2), ("u1", "user", None, 3), ("a1", "assistant", None, 4), ("z1", "assistant", Some("z"), 4)] {
+            sqlx::query("INSERT INTO messages (id, chat_id, role, content, zone_id, created_at) VALUES (?1, 'c', ?2, '[]', ?3, ?4)").bind(id).bind(role).bind(zone).bind(at).execute(&db).await.unwrap();
+        }
+        let ctx = EngineCtx { db: db.clone(), http: reqwest::Client::new(), active_streams: Default::default(), tool_approvals: Default::default() };
+        let left = || async { sqlx::query_scalar::<_, String>("SELECT id FROM messages ORDER BY created_at, id").fetch_all(&db).await.unwrap() };
+
+        let (_, gone) = begin_again(&ctx, "c", None).await.unwrap();
+        assert_eq!(gone.unwrap(), ["a1"]);
+        assert!(matches!(begin_again(&ctx, "c", Some("z")).await, Err(AppError::Conflict(m)) if m == BUSY));
+        assert_eq!(left().await, ["a0", "z0", "u1", "z1"].iter().fold(vec!["u0".to_string()], |mut v, s| { v.push(s.to_string()); v }));
+
+        ctx.active_streams.write().await.clear();
+        assert_eq!(begin_again(&ctx, "c", Some("z")).await.unwrap().1.unwrap(), ["z1"]);
+
+        // A delete that fails: the turn is handed over with the error, for the caller to end.
+        ctx.active_streams.write().await.clear();
+        sqlx::query("INSERT INTO messages (id, chat_id, role, content, created_at) VALUES ('a2', 'c', 'assistant', '[]', 5)").execute(&db).await.unwrap();
+        sqlx::query("CREATE TRIGGER no BEFORE DELETE ON messages BEGIN SELECT RAISE(ABORT, 'disk'); END").execute(&db).await.unwrap();
+        assert!(begin_again(&ctx, "c", None).await.unwrap().1.is_err());
+        assert!(left().await.contains(&"a2".to_string()));
     }
 
     fn msg(id: &str, role: &str, tool_calls: Option<&str>, tool_call_id: Option<&str>) -> Message {
