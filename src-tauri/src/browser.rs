@@ -1906,18 +1906,26 @@ mod tests {
             let m = std::fs::metadata(home.join(".netrc")).unwrap();
             keys.extend([PathBuf::from(format!("/System/Volumes/Data{}", home.join(".aws/credentials").display())), format!("/.vol/{}/{}", m.dev(), m.ino()).into()]);
         }
+        let mut open = vec![];
         for k in &keys {
-            assert!(sensitive(&crate::own_data::real(k), Some(&home), None).is_some(), "{}", k.display());
+            if sensitive(&crate::own_data::real(k), Some(&home), None).is_none() {
+                open.push(format!("open {}", k.display()));
+            }
             // An attachment row that leads to one is no way round it.
             let row = [("cv.txt".to_string(), k.display().to_string())];
-            assert!(upload_path_in("cv.txt", &row, None, Some(&home), None).is_err(), "upload {}", k.display());
+            if upload_path_in("cv.txt", &row, None, Some(&home), None).is_ok() {
+                open.push(format!("upload {}", k.display()));
+            }
         }
         assert!(sensitive(&home.join("work/cv.txt"), Some(&home), None).is_none());
         // A page, however its address is spelled.
         let key = crate::secret_places::test_home().join(".aws/credentials").display().to_string();
         for u in [format!("file://{key}"), format!("FILE://{key}"), format!("view-source:file://{key}"), format!("View-Source:view-source:file://{key}"), format!("file://localhost{key}"), format!("file://any.host{key}"), format!("file:{key}"), format!("file:///{key}"), format!("file://{}#x", key.replace("aws", "%61ws"))] {
-            assert!(closed_page(&u).is_some(), "{u}");
+            if closed_page(&u).is_none() {
+                open.push(format!("page {u}"));
+            }
         }
+        assert!(open.is_empty(), "{open:#?}");
         let fine = crate::secret_places::test_home().join(".zshrc");
         assert!(closed_page(&format!("file://{}", fine.display())).is_none() && closed_page("https://a.b/c").is_none() && closed_page("about:blank").is_none());
     }

@@ -206,8 +206,9 @@ async fn app_needs(reads: bool, args: &Value, zone_config: &Value, project_dir: 
     let url = reqwest::Url::parse(&format!("http://app{}", app_control::normalize(args["path"].as_str().unwrap_or("")))).ok();
     let segs: Vec<String> = url.iter().flat_map(|u| u.path_segments()).flatten().filter(|s| !s.is_empty()).map(crate::tools::web_util::percent_decode).collect();
     let segs: Vec<&str> = segs.iter().map(String::as_str).collect();
-    // Taking a folder back is not reaching it, and names are no secret.
-    if method == "DELETE" || args["body"]["remove"] == true || reads && matches!(segs[..], ["api", "fs", "list" | "stat" | "context"]) {
+    // Taking a folder back is not reaching it (`remove` means that on this one route and nothing on any other), and names are no secret.
+    let back = matches!(segs[..], ["api", "zones", _, "sandbox-allow"]) && args["body"]["remove"] == true;
+    if !reads && (method == "DELETE" || back) || reads && matches!(segs[..], ["api", "fs", "list" | "stat" | "context"]) {
         return vec![];
     }
     let mut said: Vec<(String, String)> = url.iter().flat_map(|u| u.query_pairs()).map(|(k, v)| (k.into_owned(), v.into_owned())).collect();
@@ -519,7 +520,7 @@ mod tests {
             }
         }
         assert!(seen > 1000, "{seen}");
-        for args in [json!({ "path": format!("/api/fs/file?path={}&remove=true", key.display()) }), json!({ "path": format!("/api/fs/file?path={}", key.display()), "body": { "remove": true }, "method": "DELETE" })] {
+        for args in [json!({ "path": "/api/fs/file?path=~/.aws/credentials&remove=true" }), json!({ "path": "/api/fs/file?path=~/.aws/credentials", "body": { "remove": true }, "method": "DELETE" })] {
             assert!(!needs("app_read", &args, &json!({}), None, &pool).await.is_empty(), "{args}");
         }
     }
