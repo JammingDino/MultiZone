@@ -25,23 +25,8 @@ const ACCENT_PRESETS = ["#4f9cf9", "#22c55e", "#a855f7", "#f97316", "#ec4899", "
 
 const FONT_PRESETS = ["Inter", "Roboto", "JetBrains Mono", "Fira Code", "Merriweather", "Lato"];
 
-/**
- * Pulls every preset face down in one request so the dropdown can render each
- * option in its own font — a name set in Inter tells you nothing about what the
- * font looks like. Only the regular weight, since it is preview text.
- */
-function usePresetFontPreviews() {
-  useEffect(() => {
-    const id = "font-preset-previews";
-    if (document.getElementById(id)) return;
-    const families = FONT_PRESETS.map((f) => `family=${encodeURIComponent(f)}`).join("&");
-    const link = document.createElement("link");
-    link.id = id;
-    link.rel = "stylesheet";
-    link.href = `https://fonts.googleapis.com/css2?${families}&display=swap`;
-    document.head.appendChild(link);
-  }, []);
-}
+/** A face's name set in that face where this computer has it (installed, or already picked), else plain. Previews fetch nothing. */
+const preview = (f: string): CSSProperties => ({ fontFamily: `"${f}", var(--font-family, "Inter", sans-serif)` });
 
 const COLOR_LABELS: Record<ThemeColorKey, string> = {
   bg: "Background",
@@ -114,7 +99,6 @@ export function AppearanceTab() {
   // Follow a change made elsewhere (the API, app_control): a stale copy here was
   // written back over it on the next blur.
   useEffect(() => setFontInput(appSettings.fontFamily ?? ""), [appSettings.fontFamily]);
-  usePresetFontPreviews();
 
   const auto = appSettings.uiSizeAuto;
   const uiPx = useApp((s) => s.uiPx); // an automatic size changes with the screen
@@ -430,10 +414,10 @@ export function AppearanceTab() {
               >
                 <option value="" style={{ fontFamily: "Inter, sans-serif" }}>Default (Inter)</option>
                 {FONT_PRESETS.map((f) => (
-                  <option key={f} value={f} style={{ fontFamily: `"${f}"` }}>{f}</option>
+                  <option key={f} value={f} style={preview(f)}>{f}</option>
                 ))}
                 {fontInput && !FONT_PRESETS.includes(fontInput) && (
-                  <option value="__custom" style={{ fontFamily: `"${fontInput}"` }}>{fontInput} (custom)</option>
+                  <option value="__custom" style={preview(fontInput)}>{fontInput} (custom)</option>
                 )}
               </select>
               <div className="mt-2 flex gap-2">
@@ -454,6 +438,7 @@ export function AppearanceTab() {
                   </button>
                 )}
               </div>
+              <div className="mt-1 text-2xs text-[var(--color-text-muted)]">Inter comes with the app. Other fonts are downloaded from Google Fonts.</div>
             </div>
             <div className="flex flex-col gap-3">
               <OptionCards

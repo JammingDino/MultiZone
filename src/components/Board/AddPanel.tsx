@@ -142,7 +142,7 @@ export function AddPanel({ groups, mode, focus = true, onPick, onClose, onDock, 
         {nothing && <p className="px-2 py-6 text-center text-[var(--color-text-muted)]">{q.trim() ? `Nothing called "${q.trim()}"` : open?.pick!.none}</p>}
         {open?.pick!.note && <p className="px-2 pt-2 text-2xs coarse:text-xs text-[var(--color-text-muted)]">{open.pick!.note}</p>}
       </div>
-      {!pop && <p className="border-t border-[var(--color-border)] px-3 py-2 text-2xs coarse:text-xs text-[var(--color-text-muted)]"><span className="coarse:hidden">Drag onto the board, or click to put it in the middle.</span><span className="hidden coarse:inline">Hold, then drag onto the board. Or tap to put it in the middle.</span></p>}
+      {!pop && sizeOf && <p className="border-t border-[var(--color-border)] px-3 py-2 text-2xs coarse:text-xs text-[var(--color-text-muted)]"><span className="coarse:hidden">Drag onto the board, or click to put it in the middle.</span><span className="hidden coarse:inline">Hold, then drag onto the board. Or tap to put it in the middle.</span></p>}
       {drag && createPortal( // what is in the hand: its name, and over the board the outline of where it lands, at its size there
         <div ref={(el) => { if (el) follow.current(); }} className="pointer-events-none">
           {drag.size && <div className="fixed z-[90] overflow-hidden" style={drag.clip}><span ref={outline} style={{ width: drag.size.w, height: drag.size.h, visibility: "hidden" }} className="absolute left-0 top-0 rounded-xl border-2 border-dashed border-[var(--color-accent)] bg-[color-mix(in_srgb,var(--color-accent)_10%,transparent)]" /></div>}

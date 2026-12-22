@@ -210,6 +210,7 @@ export const SETTINGS_INDEX: SettingsEntry[] = [
       "(custom)",
       "Any Google Font, e.g. Source Code Pro",
       "Reset",
+      "Inter comes with the app. Other fonts are downloaded from Google Fonts.",
       "Size to suit the screen",
       "Bigger on a large screen.",
       "Set the size",
@@ -1872,7 +1873,7 @@ export const SETTINGS_INDEX: SettingsEntry[] = [
     "tab": "data",
     "tabLabel": "Data",
     "heading": "Privacy",
-    "description": "Everything stays on this machine: no account, telemetry or cloud sync. Data leaves only when you message a cloud model, search the web or connect a service; the statement lists each.",
+    "description": "No account, telemetry or cloud sync. Apart from the update check, data leaves when you message a cloud model, search the web or connect a service; the statement lists every case.",
     "keywords": [
       "analytics",
       "keychain",

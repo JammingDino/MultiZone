@@ -628,6 +628,7 @@ function kindLabel(kind: string): string {
     instructions: "directory rules",
     checks_passed: "checks passed",
     checks_failed: "checks failed",
+    checks_held: "checks not run",
     tool_repair: "repaired call",
     tool_invalid: "bad call",
     nudge: "nudge",

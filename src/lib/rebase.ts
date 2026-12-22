@@ -53,6 +53,9 @@ export function keepInStep<P extends object>() {
 
 export type EditForm<T> = { draft: T; was: T; changed?: boolean; gone?: boolean };
 
+/** What a form saves: a deleted item's has no id any more, nor the version it was read with, so it makes a new one. */
+export const toSave = <T extends { id?: string }>(form: EditForm<T>): T => (form.gone ? { ...form.draft, id: undefined, updatedAt: undefined } : form.draft);
+
 /**
  * A form with a Save button, told how its item is stored `now` (undefined: deleted elsewhere). `news`: it has something
  * to show first, so a Save waits for another press. A deleted item's form keeps what was typed and is marked `gone`.

@@ -190,6 +190,18 @@ export function TurnErrorNotice({ chatId }: { chatId: string }) {
   );
 }
 
+/** Why this chat asks though its zone allows it: an automation you ran once set it going (docs/TRIGGERS.md, Run once). */
+export function AsksFirstLine({ chatId }: { chatId: string }) {
+  const asks = useApp((s) => s.asksFirstByChat[chatId]);
+  return asks ? (
+    <p className="text-xs text-[var(--color-text-muted)]">
+      {asks === "always"
+        ? "This chat always asks before it sends, writes or runs anything, whatever its zone allows: an automation you ran once made it."
+        : "Until your next message, this chat asks before it sends, writes or runs anything: it works on what an automation you ran once gave it."}
+    </p>
+  ) : null;
+}
+
 /** "9:01 pm" today, "Thu 9:01 pm" any other day. */
 function whenLocal(ms: number): string {
   const d = new Date(ms);
