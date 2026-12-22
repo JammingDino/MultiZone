@@ -20,7 +20,8 @@
   const $ = (s, el = document) => el.querySelector(s);
   const $$ = (s, el = document) => [...el.querySelectorAll(s)];
   // Not one in a tab behind another: those are skipped but still laid out, and can't be typed in.
-  const shown = (el) => !!el && el.getClientRects().length > 0 && !el.closest("[inert], [data-behind]");
+  // Within the page only: the app marks <html> the same way while its window is behind another program's.
+  const shown = (el) => !!el && el.getClientRects().length > 0 && !el.closest("[inert], body [data-behind]");
   const until = async (fn, ms = 20000) => { const end = now() + ms; for (;;) { const v = fn(); if (v) return v; if (now() > end) throw new Error("timed out: " + fn); await raf(); } };
 
   // Long tasks exist only in Chromium; everywhere, frames over the screen's budget count what they overran by.
