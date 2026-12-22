@@ -735,9 +735,9 @@ pub struct Hit {
     pub text: String,
     /// The words in `title` and `text` that matched, for highlighting.
     pub marks: Vec<String>,
-    /// More of the passage as it was written, for a model to read.
+    /// The whole passage as it was written; a model reads part of it (`brain_snippet::passage`).
     #[serde(skip)]
-    pub passage: String,
+    pub raw: String,
     pub project_id: Option<String>,
     /// A file's absolute path, to open it.
     pub path: Option<String>,
@@ -824,7 +824,7 @@ pub async fn search(db: &SqlitePool, http: &reqwest::Client, q: &Query) -> AppRe
         .filter(|r| filter.is_empty() || filter.passes_source(&r.1, &r.2, &r.6))
         .map(|(rid, kind, source_id, title, reference, at, text, project_id, path)| {
             let s = brain_snippet::shown(&text, &kind, &title, &stems);
-            (rid, Hit { kind, source_id, title, reference, at, text: s.text, marks: s.marks, passage: brain_snippet::passage(&text, &stems), project_id, path })
+            (rid, Hit { kind, source_id, title, reference, at, text: s.text, marks: s.marks, raw: text, project_id, path })
         })
         .collect();
     let mut hits: Vec<Hit> = top.iter().filter_map(|id| by_id.remove(id)).take(limit).collect();
@@ -950,7 +950,7 @@ pub async fn facts(db: &SqlitePool, kind: Option<&str>, q: Option<&str>) -> AppR
 }
 
 /// Words too common to say a decision is about the question.
-const STOP: &[&str] = &["what", "did", "decide", "decided", "about", "the", "and", "for", "with", "that", "this", "was", "were", "how", "why", "when", "who", "which", "todo", "todos", "decision", "decisions"];
+const STOP: &[&str] = &["what", "did", "decide", "decided", "about", "the", "and", "for", "with", "that", "this", "was", "were", "how", "why", "when", "who", "which", "is", "are", "does", "should", "we", "you", "my", "of", "in", "on", "to", "todo", "todos", "decision", "decisions"];
 
 pub async fn delete_fact(db: &SqlitePool, id: &str) -> AppResult<()> {
     let r = sqlx::query("DELETE FROM brain_facts WHERE id = ?1").bind(id).execute(db).await?;
@@ -1230,8 +1230,9 @@ pub async fn ask(db: &SqlitePool, http: &reqwest::Client, question: &str, entiti
     let Some((pid, model)) = ask_model(db, &s).await else {
         return Ok(json!({ "answer": null, "sources": sources, "note": "No model to write an answer; the sources are below." }));
     };
+    let asked = stems(question);
     // The page shows each source's plain line; the model reads more of it, as written.
-    let read = |i: usize, v: &Value| i.checked_sub(facts.len()).map_or_else(|| v["text"].as_str().unwrap_or("").to_string(), |h| hits[h].passage.clone());
+    let read = |i: usize, v: &Value| i.checked_sub(facts.len()).map_or_else(|| v["text"].as_str().unwrap_or("").to_string(), |h| brain_snippet::passage(&hits[h].raw, &asked));
     let context = sources
         .iter()
         .enumerate()
@@ -1266,13 +1267,14 @@ pub async fn run_tool(args: &Value, db: &SqlitePool, http: &reqwest::Client) -> 
         Err(e) => return Err(e),
     };
     let facts = if with_facts { related_facts(db, query, &hits, &entities).await? } else { Vec::new() };
+    let asked = stems(query);
     let mut results: Vec<Value> = Vec::new();
     for f in facts.iter().take(6) {
         results.push(json!({ "ref": results.len() + 1, "kind": f.kind, "text": f.text, "source": format!("{} \"{}\"", if f.mail_id.is_some() { "email" } else { "chat" }, f.chat_title), "date": fmt_day(f.at), "chat_id": f.chat_id, "mail_id": f.mail_id, "message_id": f.message_id }));
     }
     for h in &hits {
         let source = match h.kind.as_str() { "file" => h.path.clone().unwrap_or_else(|| h.title.clone()), k => format!("{k} \"{}\"", h.title) };
-        results.push(json!({ "ref": results.len() + 1, "kind": h.kind, "text": h.passage, "source": source, "date": fmt_day(h.at), "id": h.source_id, "at": h.reference }));
+        results.push(json!({ "ref": results.len() + 1, "kind": h.kind, "text": brain_snippet::passage(&h.raw, &asked), "source": source, "date": fmt_day(h.at), "id": h.source_id, "at": h.reference }));
     }
     if results.is_empty() {
         return Ok(json!({ "results": [], "note": "Nothing in the user's chats, boards, memories or files matches." }).to_string());
@@ -1339,7 +1341,7 @@ mod tests {
         sqlx::query("INSERT INTO brain_mail_sources (id, enabled, facts) VALUES ('s', 1, 1)").execute(&db).await.unwrap();
         sqlx::query("INSERT INTO brain_mail (id, source_id, ext_id, subject, sender, recipients, at, body) VALUES ('m', 's', 'e', 'Site visit', 'Hemi', '', 5, '')").execute(&db).await.unwrap();
         sqlx::query("INSERT INTO brain_mail_facts (id, kind, text, mail_id, at, created_at) VALUES ('f', 'todo', 'Confirm the delivery address', 'm', 5, 5)").execute(&db).await.unwrap();
-        let hit = |kind: &str, id: &str| Hit { kind: kind.into(), source_id: id.into(), title: "t".into(), reference: None, at: 5, text: "x".into(), marks: Vec::new(), passage: String::new(), project_id: None, path: None };
+        let hit = |kind: &str, id: &str| Hit { kind: kind.into(), source_id: id.into(), title: "t".into(), reference: None, at: 5, text: "x".into(), marks: Vec::new(), raw: String::new(), project_id: None, path: None };
         let got = related_facts(&db, "what must I send zzz", &[hit("email", "m")], &[]).await.unwrap();
         assert_eq!(got.len(), 1, "the email passage brings its to-do though no word matches");
         assert!(related_facts(&db, "what must I send zzz", &[hit("email", "other")], &[]).await.unwrap().is_empty());

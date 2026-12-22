@@ -2,7 +2,8 @@
 //! where it matches best, without markdown, tables' pipes, formula source, code
 //! or JSON. The agents' tool gets `passage` instead: the raw text, and more of it.
 
-use regex::{Captures, Regex};
+use regex::{Captures, Regex, Replacer};
+use std::borrow::Cow;
 use std::sync::LazyLock;
 
 /// About two lines of a result.
@@ -42,26 +43,48 @@ struct Unit {
     you: bool,
 }
 
+/// `re` replaced in `s`, looked for only when `s` holds what every match must: most lines are plain already.
+fn swap<'a>(s: Cow<'a, str>, needs: char, re: &Regex, with: impl Replacer) -> Cow<'a, str> {
+    if !s.contains(needs) {
+        return s;
+    }
+    match re.replace_all(&s, with) {
+        Cow::Owned(new) => Cow::Owned(new),
+        Cow::Borrowed(_) => s,
+    }
+}
+
+fn formula(c: &Captures, line: &str) -> String {
+    let whole = c.get(0).unwrap();
+    let dollars = c.get(2);
+    let m = c.get(1).or(dollars).unwrap().as_str().trim();
+    // "$5 and $10" is money: a formula has its own signs, or is one short name.
+    let formula = m.contains(['\\', '^', '_', '{', '=']) || (m.chars().count() <= 3 && m.chars().all(char::is_alphabetic));
+    if dollars.is_some() && (!formula || line[whole.end()..].starts_with(|c: char| c.is_ascii_digit())) {
+        return whole.as_str().to_string();
+    }
+    if m.contains(['\\', '^', '_', '{']) { "…".into() } else { m.into() }
+}
+
 fn inline(line: &str) -> String {
-    let s = INLINE_MATH.replace_all(line, |c: &Captures| {
-        let whole = c.get(0).unwrap();
-        let dollars = c.get(2);
-        let m = c.get(1).or(dollars).unwrap().as_str().trim();
-        // "$5 and $10" is money: a formula has its own signs, or is one short name.
-        let formula = m.contains(['\\', '^', '_', '{', '=']) || (m.chars().count() <= 3 && m.chars().all(char::is_alphabetic));
-        if dollars.is_some() && (!formula || line[whole.end()..].starts_with(|c: char| c.is_ascii_digit())) {
-            return whole.as_str().to_string();
-        }
-        if m.contains(['\\', '^', '_', '{']) { "…".into() } else { m.into() }
-    });
-    let s = LINK.replace_all(&s, "$1");
-    let s = TAG.replace_all(&s, " ");
-    let s = JSON_TAIL.replace(&s, "…");
-    let s = s.replace("**", "").replace("~~", "").replace('`', "");
-    let s = STAR.replace_all(&s, "$1$2");
-    let s = UNDER.replace_all(&s, "$1$2$3");
-    let s = ESCAPED.replace_all(&s, "$1");
+    let mut s = Cow::Borrowed(line);
+    if line.contains(['$', '\\']) {
+        s = Cow::Owned(INLINE_MATH.replace_all(line, |c: &Captures| formula(c, line)).into_owned());
+    }
+    s = swap(s, '[', &LINK, "$1");
+    s = swap(s, '<', &TAG, " ");
+    s = swap(s, '{', &JSON_TAIL, "…");
+    if s.contains(['*', '~', '`']) {
+        s = Cow::Owned(s.replace("**", "").replace("~~", "").replace('`', ""));
+    }
+    s = swap(s, '*', &STAR, "$1$2");
+    s = swap(s, '_', &UNDER, "$1$2$3");
+    s = swap(s, '\\', &ESCAPED, "$1");
     s.split_whitespace().collect::<Vec<_>>().join(" ")
+}
+
+fn has_tex(s: &str) -> bool {
+    s.contains('\\') && TEX.is_match(s)
 }
 
 /// A table row's cells, or None for any other line.
@@ -91,17 +114,23 @@ fn sentences(line: &str, out: &mut Vec<Unit>, you: bool) {
     out.push(Unit { text: line[from..].into(), you });
 }
 
-/// A passage in plain words, and its lines of code apart (shown only when nothing else matches).
-fn plain(text: &str, kind: &str, title: &str) -> (Vec<Unit>, Vec<String>) {
-    let text = BLOCK_MATH.replace_all(text, "\n");
+/// A passage in plain words, and its lines of code apart (shown only when nothing else matches). `enough`: stop once a result is full.
+fn plain(text: &str, kind: &str, title: &str, enough: bool) -> (Vec<Unit>, Vec<String>) {
+    let text = if text.contains("$$") || text.contains("\\[") { BLOCK_MATH.replace_all(text, "\n") } else { Cow::Borrowed(text) };
     let lines: Vec<&str> = text.lines().collect();
-    let fence = |l: &str| l.trim_start().starts_with("```") || l.trim_start().starts_with("~~~");
+    let fence = |l: &str| {
+        let l = l.trim_start_matches("You: ").trim_start_matches("Assistant: ").trim_start();
+        l.starts_with("```") || l.starts_with("~~~")
+    };
     // A passage cut out of the middle of a code block starts in it: its first fence is a bare, closing one.
     let fences: Vec<&&str> = lines.iter().filter(|l| fence(l)).collect();
     let mut in_code = fences.len() % 2 == 1 && fences[0].trim().len() == 3;
     let (mut units, mut code) = (Vec::new(), Vec::new());
     let mut you = false;
     for (i, raw) in lines.iter().enumerate() {
+        if enough && units.iter().map(|u: &Unit| u.text.len()).sum::<usize>() > 4 * LEN {
+            break;
+        }
         let mut line = *raw;
         if kind == "chat" {
             for (who, me) in [("You: ", true), ("Assistant: ", false)] {
@@ -119,19 +148,19 @@ fn plain(text: &str, kind: &str, title: &str) -> (Vec<Unit>, Vec<String>) {
             continue;
         }
         let ours = kind == "board" && (line.starts_with("Board: ") || line.starts_with("Pages: ") || (line.starts_with("PDF ") && line.ends_with(':')));
-        if ours || RULE.is_match(line) || TABLE_RULE.is_match(line) || JSON_LINE.is_match(line) {
+        if ours || (!line.starts_with(char::is_alphabetic) && (RULE.is_match(line) || TABLE_RULE.is_match(line) || JSON_LINE.is_match(line))) {
             continue;
         }
         if let Some(row) = cells(line) {
             let heads = lines.get(i + 1).is_some_and(|n| n.contains('|') && TABLE_RULE.is_match(n));
-            if !heads && !row.is_empty() && !TEX.is_match(&row) {
+            if !heads && !row.is_empty() && !has_tex(&row) {
                 units.push(Unit { text: row, you });
             }
             continue;
         }
-        let line = inline(&LEAD.replace(line, ""));
+        let line = if line.starts_with(char::is_alphabetic) { inline(line) } else { inline(&LEAD.replace(line, "")) };
         let said = line.chars().any(char::is_alphanumeric);
-        if !said || TEX.is_match(&line) || line.trim_end_matches(['.', ':']).eq_ignore_ascii_case(title.trim()) {
+        if !said || has_tex(&line) || line.trim_end_matches(['.', ':']).eq_ignore_ascii_case(title.trim()) {
             continue;
         }
         sentences(&line, &mut units, you);
@@ -145,6 +174,12 @@ fn parts(stems: &[String]) -> Vec<String> {
     stems.iter().flat_map(|s| s.split(|c: char| !c.is_alphanumeric())).filter(|s| s.chars().count() > 1).map(String::from).collect()
 }
 
+/// Whether `word` begins with `stem` (which is in lower case), whatever its own case.
+fn begins(word: &str, stem: &str) -> bool {
+    let mut w = word.chars().flat_map(char::to_lowercase);
+    stem.chars().all(|c| w.next() == Some(c))
+}
+
 /// The words of `text` that begin with one of the stems: byte range and stem.
 fn matches(text: &str, stems: &[String]) -> Vec<(usize, usize, usize)> {
     if stems.is_empty() {
@@ -156,8 +191,8 @@ fn matches(text: &str, stems: &[String]) -> Vec<(usize, usize, usize)> {
         match (c.is_alphanumeric(), start) {
             (true, None) => start = Some(i),
             (false, Some(s)) => {
-                let word = text[s..i].to_lowercase();
-                if let Some(n) = stems.iter().position(|t| word.starts_with(t.as_str())) {
+                let word = &text[s..i];
+                if let Some(n) = stems.iter().position(|t| begins(word, t)) {
                     out.push((s, i, n));
                 }
                 start = None;
@@ -207,7 +242,7 @@ pub fn shown(text: &str, kind: &str, title: &str, stems: &[String]) -> Shown {
         return Shown { text: format!("{head}\n\n{}", s.text), marks: s.marks };
     }
     let stems = parts(stems);
-    let (units, code) = plain(text, kind, title);
+    let (units, code) = plain(text, kind, title, stems.is_empty());
     let score: Vec<usize> = units.iter().map(|u| distinct(matches(&u.text, &stems).iter())).collect();
     let best = (0..units.len()).max_by_key(|&i| (2 * score[i] + score.get(i + 1).copied().filter(|_| score[i] > 0).unwrap_or(0), std::cmp::Reverse(i)));
     let hit = best.is_some_and(|i| score[i] > 0);
@@ -288,6 +323,7 @@ mod tests {
         let s = see(&long, "memory", "zeolites");
         assert!(s.text.starts_with("…word") && s.text.contains("zeolite") && s.text.ends_with('…') && s.text.chars().count() < 260, "{}", s.text);
         assert_eq!(see("mid = 3;\n```\nThen é run it.", "chat", "").text, "Then é run it.", "a passage cut out of a code block");
+        assert_eq!(see("You: Read it.\nAssistant: ```json\n{\"day\": 4}\n```\n\nThe wettest day.", "chat", "").text, "Read it. The wettest day.", "an answer that opens with code");
     }
 
     #[test]
