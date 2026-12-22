@@ -273,10 +273,10 @@ export function PromptSectionDefaults() {
     void setAppSettings({ promptSections: next });
   }
   return (
-    <section>
-      <h3 className="mb-1 text-sm font-medium">System prompt sections</h3>
+    <section data-search="system prompt sections|system prompt|environment|skills catalog|identity|preamble">
+      <h3 className="mb-1 text-sm font-medium">What zones are told</h3>
       <p className="mb-2 text-xs text-[var(--color-text-muted)]">
-        What every zone's system prompt may include. A zone can override each.
+        What goes with every message, besides a zone's own instructions. Each zone can choose for itself.
       </p>
       <div className="grid grid-cols-1 gap-x-4 sm:grid-cols-2">
         {SECTION_SWITCHES.map((s) => (

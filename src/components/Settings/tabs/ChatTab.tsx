@@ -7,6 +7,7 @@ import { X, Folder, FolderOpen } from "lucide-react";
 import { open } from "@tauri-apps/plugin-dialog";
 import { useApp } from "@/store/app";
 import { ToggleRow } from "@/components/common/Toggle";
+import { More } from "@/components/common/ClampText";
 import { resolveBaseProvider } from "@/lib/baseZone";
 import { ApprovalCategoryGrid, NumberField, OptionCards, PrefixList, SettingSelect } from "../controls";
 import { useZoneModel } from "@/lib/useZoneModel";
@@ -15,6 +16,9 @@ import { QuickAssistantSection } from "../QuickAssistant";
 import { isPhoneApp } from "@/lib/remote/phone";
 import { IS_MAC } from "@/lib/shortcuts";
 import { ReviewerModel } from "@/components/common/ReviewerModel";
+
+/** A setting that is one number: its name and line on the left, the field on the right; stacked on a phone. */
+const ONE_NUMBER = "grid grid-cols-[minmax(0,1fr)_auto] items-center gap-x-6 narrow:block [&>p]:mb-0 narrow:[&>p]:mb-3 [&>:last-child]:col-start-2 [&>:last-child]:row-span-2 [&>:last-child]:row-start-1 [&>:last-child]:w-64";
 
 export function ChatTab() {
   const zoneModel = useZoneModel();
@@ -350,7 +354,8 @@ export function ApprovalsTab() {
       </section>
       <section>
         <h3 className="mb-1 text-sm font-medium">Command rules</h3>
-        <p className="mb-3 text-xs text-[var(--color-text-muted)]">One per line: how the command starts. If two match, the longer one counts. A command run through <code>sudo</code>, <code>bash -c</code>, <code>xargs</code> or <code>find -exec</code> is checked too (<code>find -delete</code> as <code>rm</code>), and a line whose commands can’t be read (<code>python3 -c</code>, <code>| sh</code>) is never run unasked by an allow.</p>
+        <p className="text-xs text-[var(--color-text-muted)]">One per line: how the command starts. If two match, the longer one counts.</p>
+        <More className="mb-3 mt-1">A command run through <code>sudo</code>, <code>bash -c</code>, <code>xargs</code> or <code>find -exec</code> is checked too (<code>find -delete</code> as <code>rm</code>). A rule here never lets a line run unasked when its commands can’t be read (<code>python3 -c</code>, <code>| sh</code>).</More>
         <div className="grid gap-3 sm:grid-cols-2">
           <PrefixList
             label="Run without asking"
@@ -422,7 +427,7 @@ export function AgentsTab() {
   const setAppSettings = useApp((s) => s.setAppSettings);
   return (
     <div className="flex flex-col gap-6">
-      <section data-search="loop|steps|backstop|max task length|steps per response">
+      <section className={ONE_NUMBER} data-search="loop|steps|backstop|max task length|steps per response">
         <h3 className="mb-1 text-sm font-medium">Most steps in an answer</h3>
         <p className="mb-3 text-xs text-[var(--color-text-muted)]">
           At this many the model wraps up. You can ask it to go on.
@@ -445,7 +450,7 @@ export function AgentsTab() {
           <span className="text-xs text-[var(--color-text-muted)]">steps (4 to 1000)</span>
         </div>
       </section>
-      <section>
+      <section className={ONE_NUMBER}>
         <h3 className="mb-1 text-sm font-medium">Longest command</h3>
         <p className="mb-3 text-xs text-[var(--color-text-muted)]">
           A command is stopped after this long. Stop ends one at any time.
@@ -483,7 +488,7 @@ export function AgentsTab() {
         />
         <SandboxPlaces />
       </section>
-      <section data-search="timeout|hang|stuck|no answer|unattended|silent provider">
+      <section className={ONE_NUMBER} data-search="timeout|hang|stuck|no answer|unattended|silent provider">
         <h3 className="mb-1 text-sm font-medium">When a model goes quiet</h3>
         <p className="mb-3 text-xs text-[var(--color-text-muted)]">
           A run nobody is watching gives up after this long, then tries again or fails. Local models get longer for long prompts. Your own chats keep waiting.
@@ -585,7 +590,7 @@ export function AgentsTab() {
           onChange={(v) => setAppSettings({ replyGuard: v })}
         />
       </section>
-      <section>
+      <section className={ONE_NUMBER}>
         <h3 className="mb-1 text-sm font-medium">Rolling context</h3>
         <p className="mb-3 text-xs text-[var(--color-text-muted)]">
           Past this size the model stops seeing the oldest messages. You still do. 0 is off.
@@ -658,7 +663,7 @@ export function AgentsTab() {
           />
         </div>
       </section>
-      <section data-search="session|spend">
+      <section className={ONE_NUMBER} data-search="session|spend">
         <h3 className="mb-1 text-sm font-medium">Chat token limit</h3>
         <p className="mb-3 text-xs text-[var(--color-text-muted)]">A chat and its sub-agents stop here. 0 is off.</p>
         <div className="flex items-center gap-3">
@@ -737,7 +742,7 @@ export function AgentsTab() {
           </div>
         )}
       </section>
-      <section>
+      <section className={ONE_NUMBER}>
         <h3 className="mb-1 text-sm font-medium">Repository map</h3>
         <p className="mb-3 text-xs text-[var(--color-text-muted)]">The project's key definitions, for zones with file tools.</p>
         <label className="flex items-center gap-2 text-xs">
@@ -754,7 +759,7 @@ export function AgentsTab() {
             }
             className="w-24 rounded border border-[var(--color-border)] bg-[var(--color-bg)] px-2 py-1.5 text-sm outline-none focus:border-[var(--color-accent)]"
           />
-          <span className="text-[var(--color-text-muted)]">tokens · 0 is off</span>
+          <span className="text-[var(--color-text-muted)]">tokens (0 is off)</span>
         </label>
       </section>
       <section>
@@ -832,7 +837,6 @@ export function AgentsTab() {
         <div className="mt-3">
           <ToggleRow
             label="Count sub-agents in the context meter"
-            
             checked={appSettings.teamContextMeter !== false}
             onChange={(v) => setAppSettings({ teamContextMeter: v })}
           />

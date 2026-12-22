@@ -208,6 +208,25 @@ export function OptionCards<T extends string | number>({
   );
 }
 
+/** One choice of a few short values, on a line with its name: the choosing counterpart of `ToggleRow`. */
+export function ChoiceRow<T extends string | number>({ label, description, ...choice }: {
+  label: string;
+  description?: ReactNode;
+  value: T;
+  onChange: (value: T) => void;
+  options: readonly (readonly [T, string])[];
+}) {
+  return (
+    <div role="group" aria-label={label} className="flex flex-wrap items-center justify-between gap-x-3 gap-y-1.5 py-1.5">
+      <div className="min-w-0 flex-1 basis-40">
+        <div className="text-sm">{label}</div>
+        {description && <div className="mt-0.5 text-2xs text-[var(--color-text-muted)]">{description}</div>}
+      </div>
+      <OptionCards {...choice} />
+    </div>
+  );
+}
+
 /**
  * The eight categories, in the order someone reads them: what an agent looks
  * at, then what it changes, then what it reaches (0.14.2).

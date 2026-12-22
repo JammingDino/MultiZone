@@ -84,7 +84,7 @@ export function homeRows(f: FeedInput): { needs: HomeRow[]; rest: HomeRow[] } {
       ? { what: "question", text: locked ? "Asks you something" : `Asks: ${q}`, action: "Answer" }
       : stop === "limit"
       ? { what: "limit", text: "Stopped at its spending limit", action: "Open" }
-      : { what: "stopped", text: stop === "outage" ? "Stopped when the provider went away" : "Stopped when MultiZone closed", action: "Resume" };
+      : { what: "stopped", text: stop === "outage" ? "Stopped when the model couldn't be reached" : "Stopped when MultiZone closed", action: "Resume" };
     rows.push(row);
     seen.add(id);
   }
