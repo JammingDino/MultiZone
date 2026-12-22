@@ -53,13 +53,17 @@ function intervalFor(count: number): number {
 function beat(t: number) {
   last = t;
   if (t - aligned > 1000) { aligned = t; inStep(t); }
-  // Drawn in this very frame: left to React, it would come a frame later.
-  flushSync(() => {
-    for (const fn of [...once]) { once.delete(fn); fn(); }
-    // Copied because a subscriber may unsubscribe from inside its own tick.
-    for (const fn of [...subscribers]) fn();
-  });
-  if (currentMs && timer === undefined && !frame) arm();
+  try {
+    // Drawn in this very frame: left to React, it would come a frame later.
+    flushSync(() => {
+      for (const fn of [...once]) { once.delete(fn); fn(); }
+      // Copied because a subscriber may unsubscribe from inside its own tick.
+      for (const fn of [...subscribers]) fn();
+    });
+  } finally {
+    // Also after a failed draw, which flushSync throws here: the other chats' text goes on.
+    if (currentMs && timer === undefined && !frame) arm();
+  }
 }
 
 /** Moves the start of the spinners and dots on the page by less than a step, so that theirs fall in the frames the text's do. */

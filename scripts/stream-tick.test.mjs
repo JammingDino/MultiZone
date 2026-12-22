@@ -49,6 +49,10 @@ test("ticks come every second step, in a frame, and take the spinner with them",
   visible = "visible"; heard.visibilitychange?.();
   at.length = 0; run(1000, 240);
   assert.ok(at.length > 25, `and is back at once (${at.length})`);
+  onNextTick(() => { throw new Error("a draw that failed"); });
+  assert.throws(() => run(100, 240), /failed/);
+  frames = []; at.length = 0; run(1000, 240);
+  assert.ok(at.length > 25, `one failed draw doesn't stop the text (${at.length})`);
   off(); at.length = 0; run(500, 240);
   assert.deepEqual([at.length, timers.length, frames.length], [0, 0, 0], "with nothing streaming nothing runs");
 });
