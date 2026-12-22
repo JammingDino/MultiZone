@@ -84,7 +84,7 @@ import { layerOpen } from "@/lib/useDismissOnEscape";
 import { inkPressure, laserWidth, percentOr, pressureAmount, pressurePatch, penAhead, DOUBLE_GUARD, GRAB_GRACE, MOVE_SLOP, TAP_MS, axisLock, dragSlop, endPx, handlePx, hitPx, isDoubleTap, settleTurn, tapSlop, turnPx, isEraserEnd, type Tap } from "@/lib/boardFeel";
 import { boardPending, zoneHasBoards, type BoardRef } from "@/lib/attachmentParts";
 import { HOME_TAB, allGroups, boardTab, chatTab, goalOf, openTab, sectionOf, showBeside, type Section } from "@/lib/tabLayout";
-import type { AppSettings, Board, BoardAuto, BoardGoal, BoardChat, BoardGraph, BoardPen, BoardItem, BoardMath, BoardShape, BoardStroke, BoardUnit, Trigger, TriggerKind, WidgetFilter, WidgetKind } from "@/lib/types";
+import type { AppSettings, Board, BoardAuto, BoardGoal, BoardChat, BoardGraph, BoardPen, BoardItem, BoardMath, BoardShape, BoardStroke, BoardUnit, BoardWidget, Trigger, TriggerKind, WidgetFilter, WidgetKind } from "@/lib/types";
 const ReviewBody = part(() => import("./ReviewCards").then((m) => m.ReviewBody)); // what waits for your yes, beside its card (The Grid, step 5)
 
 setPictureSource((hash) => api.getBoardPicture(hash).then((p) => p.src)); // a board is read with its pictures beside it (getBoard)
@@ -1698,7 +1698,8 @@ export function BoardTab({ boardId }: { boardId: string }) {
     const [x, y] = board(p), hit = strokes.current[pickAt(x, y, true)];
     const card = hit?.t === "chat" || hit?.t === "window" ? hit : !hit || hit.t === "stroke" || hit.t === "goal" ? [...withCards()].reverse().find((it) => (it.t === "chat" || it.t === "window") && within(it, x, y, 0) && !cards.current?.summed(it)) ?? cards.current?.waitingAt(p.x, p.y) : undefined; // ink on a card is the card's surface; a goal frame's cards are in it; far out a waiting one is drawn bigger than its place
     const key = card && cards.current?.keyOf(card);
-    if (looking.current && hit?.t === "widget") { sel.current = []; setSelN(0); hopTo(places.findIndex((p) => p.item === hit)); return; } // up to it; close up its own buttons take the taps
+    const wg = looking.current && !card && (!hit || hit.t === "stroke" || hit.t === "widget") ? places.findIndex((p) => p.kind === "widget" && within(p.item, x, y, 0)) : -1; // ink on it is its surface too
+    if (wg >= 0) { sel.current = []; setSelN(0); hopTo(wg); return; } // up to it; close up its own buttons take the taps
     const frame = !key && phone ? (hit?.t === "goal" || hit?.t === "auto" ? hit : !hit || hit.t === "stroke" ? [...strokes.current].reverse().find((it) => (it.t === "goal" || it.t === "auto") && within(it, x, y, 0)) : undefined) : undefined; // the pen's dot on it is not what was tapped; a note on it is
     if (frame?.t === "goal" || frame?.t === "auto") { // a goal or automation frame is too small to read: its list
       if (tool === "pen" || tool === "highlighter") dropDots(strokes.current.indexOf(frame), 1);
@@ -3497,7 +3498,7 @@ export function BoardTab({ boardId }: { boardId: string }) {
       const key = cards.current?.keyOf(card); if (key && !cards.current?.inKey) enterKey(key);
       return;
     }
-    const far = !writes && !card && [...strokes.current].reverse().find((it): it is BoardGoal | BoardAuto => (it.t === "goal" || it.t === "auto") && within(it, x, y, 0) && !!cards.current?.summed(it)), cv = canvasRef.current;
+    const far = !writes && !card && [...strokes.current].reverse().find((it): it is BoardGoal | BoardAuto | BoardWidget => (it.t === "goal" || it.t === "auto" || it.t === "widget") && within(it, x, y, 0) && !!cards.current?.summed(it)), cv = canvasRef.current;
     if (far && cv) { dblAt.current = performance.now(); sel.current = []; setSelN(0); go(fitClear([far], cv.clientWidth, cv.clientHeight, clear.current(), 20, 1), 110); return; } // a summary: up to the thing itself, all of it
     const i = strokes.current.map((it) => !it.lk && (it.t === "text" || it.t === "note" || it.t === "math" || it.t === "frame" || it.t === "symbol" ? hits(it, x, y, r) : it.t === "shape" && (within(it, x, y, 0) || hits(it, x, y, r)))).lastIndexOf(true);
     if (i < 0 && tool !== "select") return; // nothing to do: a pen's two dots stay (that was a colon)
@@ -3767,7 +3768,7 @@ export function BoardTab({ boardId }: { boardId: string }) {
   const noteCtx = picked.length ? picked.some((i) => i.t === "note") : tool === "note";
   const firstShape = picked.find((i): i is BoardShape => i.t === "shape");
   const firstInk = picked.find((i): i is BoardShape | (BoardStroke & { t: "stroke" }) => i.t === "shape" || i.t === "stroke");
-  const styles = picked.length > 0 || inkCtx || sizeCtx || textCtx || noteCtx || tool === "eraser"; // with nothing to style the panel is not there
+  const styles = picked.length ? placesOf(picked).length < picked.length : inkCtx || sizeCtx || textCtx || noteCtx || tool === "eraser"; // with nothing to style (cards and widgets have no ink) the panel is not there
   const penCtx = (tool === "pen" || tool === "highlighter") && !picked.length, markerCtx = firstInk ? firstInk.t === "stroke" && !!firstInk.e : tool === "highlighter";
   const opacityNow = firstInk ? firstInk.o ?? (markerCtx ? MARKER_O : 1) : markerCtx ? markerO : opacity;
   const colourNow = picked.length ? sharedInk(strokes.current, pickedIx) : colour;

@@ -986,8 +986,9 @@ export class ChatCards {
 
   // ── Goal frames ──
 
-  /** Whether goal or automation `it` shows only its summary from here, or card `it` is one of such a goal's, which stands for it. */
+  /** Whether goal, automation or widget `it` shows only its summary from here, or card `it` is one of such a goal's, which stands for it. */
   summed(it: BoardItem): boolean {
+    if (it.t === "widget") return [...this.widgets.values()].some((w) => w.it === it && !w.lv);
     const f = it.t === "chat" ? it.sub?.of : it;
     return !!f && (f.t === "goal" ? [...this.goalEls.values()].some((g) => g.far && g.it === f) : f.t === "auto" && [...this.autoEls.values()].some((a) => a.it === f && !!a.el.dataset.far));
   }
