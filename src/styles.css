@@ -1650,6 +1650,7 @@ html.glass .mz-splash-tile {
 @media (pointer: coarse) { .mz-gc-btn { min-height: 44px; padding: 6px 14px; } .mz-gc-open { width: 44px; height: 44px; margin: -10px -10px -10px -4px; } }
 /* Smaller: its name in up to two lines, its state, and whole lines of its last words: what does not fit goes to a column out of sight. */
 .mz-gc-chat[data-lv="0"] > :not(.mz-far, .mz-gc-run) { display: none; }
+.mz-gc-chat[data-up="1"] { z-index: 9999 !important; } /* over its own place in the order, which is set on it */
 .mz-gc-chat[data-lv="1"] .mz-gc-title { white-space: normal; display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 2; overflow-wrap: anywhere; }
 .mz-gc-chat[data-lv="1"] .mz-gc-head { align-items: flex-start; } .mz-gc-chat[data-lv="1"] .mz-gc-dot { margin-top: 5px; }
 .mz-gc[data-lv="1"] .mz-gc-body { display: block; columns: 1; column-fill: auto; font-size: 12px; } .mz-gc[data-lv="1"] .mz-gc-body > * { margin-bottom: 2px; }
@@ -1767,7 +1768,7 @@ html.glass .mz-splash-tile {
 [data-cards="chat"] .mz-auto > .mz-far { --on: var(--color-text); } /* one that ran well is not over */
 .mz-far-top, .mz-far-foot { display: flex; flex-direction: column; gap: var(--fgap); min-width: 0; } .mz-far-foot:empty { display: none; }
 .mz-far[data-lines="0"] { justify-content: center; }
-.mz-far-top > .mz-gc-chip { align-self: flex-start; box-sizing: border-box; max-width: 100%; height: 1.5em; padding: 0 .55em 0 .45em; font-size: var(--fs); }
+.mz-far-top > .mz-gc-chip { align-self: flex-start; box-sizing: border-box; max-width: 100%; height: 1.5em; padding: 0 .4em 0 .3em; font-size: var(--fs); }
 .mz-far[data-word="beside"] .mz-far-top { flex-direction: row; align-items: center; justify-content: space-between; } .mz-far[data-word="mark"][data-lines="0"] .mz-far-top { align-items: center; } :is(.mz-far[data-word="beside"], .mz-far-say) .mz-gc-chip { flex-shrink: 0; }
 .mz-far-say { display: flex; align-items: center; justify-content: space-between; gap: 8px; } .mz-far-say > .mz-gc-chip { height: 1.5em; padding: 0 .55em 0 .45em; font-size: var(--fs); }
 .mz-far-marks { display: flex; gap: .25em; }

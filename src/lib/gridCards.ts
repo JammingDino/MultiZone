@@ -55,7 +55,7 @@ export function farPlan(w: number, h: number, has: FarHas): FarPlan {
   return plan;
 }
 /** However far out, a card that needs you stays this tall on screen, and this wide. */
-export const NEEDS_MIN: [number, number] = [96, 40];
+export const NEEDS_MIN: [number, number] = [64, 40];
 /** How big on screen, at zoom `z`, waiting card `it` is drawn: that much at least, but only as far as halfway to the other waiting
  * ones (`others`), so none lies on another's words. The same for both of a pair, whichever is asked for. */
 export function waitingSize(it: Box, others: Box[], z: number): [number, number] {

@@ -240,7 +240,7 @@ test("far out waiting cards grow only as far as halfway to each other, so none c
     const drawn = row.map((c) => { const [w, h] = waitingSize(c, row.filter((o) => o !== c), z); return { x: (c.x + 220) * z - w / 2, y: (c.y + 160) * z - h / 2, w, h }; });
     drawn.forEach((a, i) => { drawn.forEach((b, k) => { if (k > i) assert.ok(a.x + a.w <= b.x || b.x + b.w <= a.x || a.y + a.h <= b.y || b.y + b.h <= a.y, `${i} and ${k} at ${z}`); }); assert.ok(a.w >= 440 * z && a.h >= 320 * z, "never smaller than its place"); });
   }
-  assert.deepEqual(waitingSize(row[4], row.slice(0, 4), 0.06), [96, 40], "one with room is as big as it was");
+  assert.deepEqual(waitingSize(row[4], row.slice(0, 4), 0.06), [64, 40], "one with room is as big as it was");
 });
 
 test("\"N need you\" shows the card with its review card, or the review card alone where both would be too small to answer on", () => {

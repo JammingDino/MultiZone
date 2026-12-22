@@ -719,11 +719,12 @@ export class ChatCards {
     t.near = b.near;
     if (!b.near || (t === c && this.summed(c.it))) { s.display = "none"; t.lv = -1; return; }
     let { sx, sy, sw, sh } = b;
-    if (t.state === "needs" && (sw < NEEDS_MIN[0] || sh < NEEDS_MIN[1])) { // however far out, one that needs you stays big enough to see and press
+    const small = t.state === "needs" && (sw < NEEDS_MIN[0] || sh < NEEDS_MIN[1]);
+    if (small) { // however far out, one that needs you stays big enough to see and press
       const [w, h] = waitingSize(c.it, this.needsList().filter((o) => o.key !== c.key), b.S.z);
       sx -= (w - sw) / 2; sy -= (h - sh) / 2; sw = w; sh = h;
     }
-    s.display = "";
+    s.display = ""; if (small !== (t.el.dataset.up === "1")) t.el.dataset.up = small ? "1" : ""; // drawn bigger than its place: over the card beside it, not under
     t.S = b.S; t.px = Math.round(sx); t.py = Math.round(sy);
     s.transform = b.at(t.px, t.py);
     s.width = `${Math.round(sw)}px`; s.height = `${Math.round(sh)}px`;

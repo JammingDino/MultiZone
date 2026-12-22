@@ -1388,7 +1388,7 @@ export function BoardTab({ boardId }: { boardId: string }) {
     const fit = () => {
       if (asleep.current) return;
       const c = finger.matches, w0 = wrap.clientWidth / ui.current; // in the controls' own px; a finger's buttons are wider
-      setCoarse(c); setTouched(fingerSeen); setNarrow(w0 < 560); setTight(w0 < (c || fingerSeen ? 1120 : 900)); setCompact(w0 < (c ? 800 : 760)); // compact: the style panel would cover the toolbar, so it starts folded
+      setCoarse(c); setTouched(fingerSeen); setNarrow(w0 < 560); setTight(w0 < (c || fingerSeen ? 1120 : 900)); setCompact(w0 < (c || fingerSeen ? 800 : 760)); // compact: the style panel would cover the toolbar, so it starts folded
       setRoomy((wrap.parentElement?.clientWidth ?? 0) / ui.current >= 272 + 640); // of the board and the panel together, so docking it can't change the answer
       const dpr = window.devicePixelRatio || 1;
       onPixel();
@@ -4627,9 +4627,9 @@ export function BoardTab({ boardId }: { boardId: string }) {
   );
 }
 
+let fingerSeen = false; // a finger has touched a board since the app opened
 let foldKeys: { id: string; board: HTMLElement | null } | null = null; // pressed from the keyboard: the tab that comes in its place takes it on (the setting is saved first, so it comes a moment later)
 /** The handle on a panel's inner edge: folds it away, and stays at the board's edge to bring it back. */
-let fingerSeen = false; // a finger has touched a board since the app opened
 function EdgeTab({ side, what, open, onToggle, className, style, id = side, icon, inline }: { side: "left" | "right" | "top" | "bottom"; what: string; open: boolean; onToggle: () => void; className: string; style?: React.CSSProperties; /** a second one on a side has its own name, and a picture of what it brings */ id?: string; icon?: React.ReactNode; /** open, it is the last button of its own bar rather than a tab on the bar's edge */ inline?: boolean }) {
   const flat = side === "top" || side === "bottom", label = `${open ? "Hide" : "Show"} the ${what}`;
   const Icon = { left: open ? ChevronLeft : ChevronRight, right: open ? ChevronRight : ChevronLeft, top: open ? ChevronUp : ChevronDown, bottom: open ? ChevronDown : ChevronUp }[side];
