@@ -942,6 +942,11 @@ async fn remove_worktree(folder: &Path, dir: &Path) {
     let _ = git(folder, &["worktree", "prune"]).await;
 }
 
+/// A deleted goal's folder goes only when nothing is left in it: `remove_dir` refuses one that holds anything.
+fn drop_if_empty(root: &Path) {
+    let _ = std::fs::remove_dir(root);
+}
+
 fn goal_root(app: &AppHandle, id: &str) -> AppResult<PathBuf> {
     Ok(crate::util::data_dir(app).map_err(|e| AppError::Other(e.to_string()))?.join("goals").join(id))
 }
@@ -1943,6 +1948,10 @@ pub async fn delete(app: &AppHandle, id: &str, with_board: bool) -> AppResult<()
         }
     }
     sqlx::query("DELETE FROM goals WHERE id = ?1").bind(id).execute(&db).await?;
+    // A finished goal's folder is often left empty.
+    if let Ok(root) = goal_root(app, id) {
+        drop_if_empty(&root);
+    }
     // The results board only on request: it holds the user's work, and they may have drawn on it.
     if let Some(b) = board.filter(|_| with_board) {
         if crate::commands::boards::delete(&db, &b).await.is_ok() {
@@ -2118,6 +2127,18 @@ mod tests {
         }
         crate::commands::zones::keep(&db, "its").await.unwrap();
         assert!(check_zones(&db, "its", None).await.is_ok(), "kept, it is the user's own");
+    }
+
+    #[test]
+    fn a_deleted_goals_folder_goes_only_when_empty() {
+        let dir = std::env::temp_dir().join(format!("mz-goal-root-{}", new_id()));
+        let (empty, held) = (dir.join("empty"), dir.join("held"));
+        std::fs::create_dir_all(&empty).unwrap();
+        std::fs::create_dir_all(held.join("goal")).unwrap();
+        drop_if_empty(&empty);
+        drop_if_empty(&held);
+        assert!(!empty.exists() && held.join("goal").is_dir());
+        std::fs::remove_dir_all(&dir).unwrap();
     }
 
     #[test]
