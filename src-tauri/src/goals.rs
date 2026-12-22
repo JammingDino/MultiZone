@@ -967,6 +967,15 @@ fn folder_problem(raw: &str) -> Option<String> {
     (!Path::new(raw).is_dir()).then(|| format!("{raw} isn't a folder on this computer: check the path"))
 }
 
+async fn check_zones(db: &SqlitePool, lead: &str, worker: Option<&str>) -> AppResult<()> {
+    for z in [Some(lead), worker].into_iter().flatten().filter(|z| !z.is_empty()) {
+        let found: Option<String> = sqlx::query_scalar("SELECT id FROM zones WHERE id = ?1").bind(z).fetch_optional(db).await?;
+        found.ok_or_else(|| AppError::NotFound(format!("zone {z}")))?;
+        crate::commands::zones::none_of_a_chat(db, [z]).await?;
+    }
+    Ok(())
+}
+
 pub async fn create(app: &AppHandle, mut input: GoalInput) -> AppResult<Goal> {
     let db = &app.state::<AppState>().db.clone();
     let bad = |m: &str| AppError::Invalid(m.to_string());
@@ -1037,10 +1046,7 @@ pub async fn create(app: &AppHandle, mut input: GoalInput) -> AppResult<Goal> {
             .await?
             .ok_or_else(|| bad("there is no zone to lead the goal; make one first"))?,
     };
-    for z in [Some(&lead_zone), input.worker_zone_id.as_ref()].into_iter().flatten().filter(|z| !z.is_empty()) {
-        let found: Option<String> = sqlx::query_scalar("SELECT id FROM zones WHERE id = ?1").bind(z).fetch_optional(db).await?;
-        found.ok_or_else(|| AppError::NotFound(format!("zone {z}")))?;
-    }
+    check_zones(db, &lead_zone, input.worker_zone_id.as_deref()).await?;
 
     let id = new_id();
     let dir = goal_root(app, &id)?.join("goal");
@@ -2095,6 +2101,21 @@ async fn unlock(dir: &Path) {
 
 #[cfg(test)]
 mod tests {
+    #[tokio::test]
+    async fn a_zone_that_goes_with_its_chat_is_refused() {
+        let db = SqlitePool::connect("sqlite::memory:").await.unwrap();
+        crate::db::MIGRATOR.run(&db).await.unwrap();
+        sqlx::query("INSERT INTO chats (id, title, created_at, updated_at) VALUES ('c', 't', 0, 0)").execute(&db).await.unwrap();
+        sqlx::query("INSERT INTO zones (id, name, model, chat_id, created_at, updated_at) VALUES ('mine', 'Mine', 'm', NULL, 0, 0), ('its', 'qwen', 'm', 'c', 0, 0)").execute(&db).await.unwrap();
+        assert!(check_zones(&db, "mine", Some("")).await.is_ok());
+        for (lead, worker) in [("its", None), ("mine", Some("its"))] {
+            let e = check_zones(&db, lead, worker).await.unwrap_err();
+            assert!(matches!(&e, AppError::Invalid(m) if m.contains("\"qwen\" belongs to one")), "{e}");
+        }
+        crate::commands::zones::keep(&db, "its").await.unwrap();
+        assert!(check_zones(&db, "its", None).await.is_ok(), "kept, it is the user's own");
+    }
+
     #[test]
     fn a_goal_folder_that_is_wrong_says_how() {
         assert!(folder_problem("  ").unwrap().starts_with("give `folder`"));

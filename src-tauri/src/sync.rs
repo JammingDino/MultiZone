@@ -21,7 +21,8 @@
 //!   stays on it.
 //! - Locked chats, providers, keys, zones and projects stay on their device;
 //!   a chat's zone/project link is kept where it exists and left empty where not.
-//! - A chat that asks first (Run once, `asks_first`) does so on both; a sync can begin that, never end it.
+//! - A chat that asks first for good (Run once, `asks_first`) does so on both; a sync can begin that, never end it.
+//!   One that asks only until your next message stays with its device: the mark could come back after you wrote.
 
 use crate::error::{AppError, AppResult};
 use serde::{Deserialize, Serialize};
@@ -140,8 +141,8 @@ async fn to_changes(db: &SqlitePool, log: Vec<(i64, String, String, Option<Strin
         }
         if let Some(r) = row.as_mut().filter(|_| tbl == "chats") {
             // Beside the row's own columns: an app from before it skips it.
-            if let Some(lasts) = sqlx::query_scalar::<_, i64>("SELECT lasts FROM asks_first WHERE chat_id = ?1").bind(&id).fetch_optional(db).await? {
-                r.insert("asks_first".into(), json!(lasts));
+            if sqlx::query_scalar::<_, i64>("SELECT 1 FROM asks_first WHERE chat_id = ?1 AND lasts = 1").bind(&id).fetch_optional(db).await?.is_some() {
+                r.insert("asks_first".into(), json!(1));
             }
         }
         out.push(Change { seq, tbl, id, chat_id, deleted, row });
@@ -355,8 +356,9 @@ async fn apply_since(db: &SqlitePool, changes: &[Change], origin: Option<&str>, 
             q = bind_json(q, v);
         }
         n += q.execute(&mut *tx).await?.rows_affected() as usize;
-        if let Some(lasts) = row.get("asks_first").and_then(Value::as_i64).filter(|_| tbl == "chats") {
-            crate::triggers::restart::mark(&mut *tx, &c.id, lasts != 0).await?;
+        // 0, from an app before this one: a mark for one message, which may be over here.
+        if tbl == "chats" && row.get("asks_first").and_then(Value::as_i64) == Some(1) {
+            crate::triggers::restart::mark(&mut *tx, &c.id, true).await?;
         }
         if tbl == "boards" {
             let stored = names.iter().position(|c| *c == "items").and_then(|i| vals[i].as_str()).unwrap_or("");
@@ -962,6 +964,22 @@ mod tests {
         sqlx::query("UPDATE chats SET title = 'new', updated_at = 9 WHERE id = 'x'").execute(&p).await.unwrap();
         run(&p, &c, &mut st).await;
         assert_eq!((ids(&c, "SELECT title FROM chats").await, asks_how(&c, "x").await), (vec!["new".to_string()], Some("always")));
+    }
+
+    #[tokio::test]
+    async fn a_mark_for_one_message_stays_with_its_device() {
+        use crate::triggers::restart::{ask_for_now, asks_how};
+        let (p, c) = (pool().await, pool().await);
+        chat(&c, "x", 1).await;
+        ask_for_now(&c, "x").await.unwrap();
+        run(&p, &c, &mut SyncState::default()).await;
+        assert_eq!((asks_how(&p, "x").await, asks_how(&c, "x").await), (None, Some("now")));
+        // Cleared here by the user's own message; an older app still sends its copy of the mark.
+        let mut old = chat_rows(&c, "x").await.unwrap();
+        old[0].row.as_mut().unwrap().insert("asks_first".into(), json!(0));
+        sqlx::query("DELETE FROM asks_first").execute(&c).await.unwrap();
+        apply(&c, &old, Some("phone")).await.unwrap();
+        assert_eq!(asks_how(&c, "x").await, None);
     }
 
     #[tokio::test]

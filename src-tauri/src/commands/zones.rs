@@ -31,6 +31,17 @@ pub async fn keep(db: &sqlx::SqlitePool, id: &str) -> AppResult<()> {
     Ok(())
 }
 
+/// Refuse to save something that lives on (an automation, a goal, a schedule) on a zone that goes with its chat.
+pub async fn none_of_a_chat(db: &sqlx::SqlitePool, ids: impl IntoIterator<Item = &str>) -> AppResult<()> {
+    for id in ids {
+        let name: Option<String> = sqlx::query_scalar("SELECT name FROM zones WHERE id = ?1 AND chat_id IS NOT NULL").bind(id).fetch_optional(db).await?;
+        if let Some(name) = name {
+            return Err(AppError::Invalid(format!("\"{name}\" belongs to one side by side chat and is deleted with it. Keep it first (\"Keep {name}\", under This chat in that chat), or pick another zone.")));
+        }
+    }
+    Ok(())
+}
+
 #[derive(Debug, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct ZoneInput {

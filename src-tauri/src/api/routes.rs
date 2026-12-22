@@ -126,7 +126,7 @@ pub const ROUTES: &[RouteDef] = &[
     r("POST", "/api/triggers/:id/fire", "Run an automation now, never capped: {event? (fills the prompt's fields), ask? (true: Run once, as in the flow editor: it acts for real, and asks the user before every tool call that sends, writes or runs a command, whatever its zones may do unasked)} → {runId}. 400 while something is `missing`. Not for agents: running one is the user's"),
     r("GET", "/api/trigger-runs", "Run history, newest first: [{id, triggerId, triggerName, firedAt, source (what set it off), event, status: running|waiting|done|failed|rejected|skipped|stopped, step, chatId (the run's chat), output (the last answer, cut), error, costMicros (the run's chats), steps: [{type, id?, status: done|failed|skipped|running|retrying|waiting|approved|rejected|stopped|cut_off|later (not come to yet)|off (the run went the other way)|none (no run of its own), carried? (times it went on after MultiZone closed), canRepeat? (cut_off), chatId?, output?, message?, condition?: {type, text|question, result}, attempts?: [{chatId, error, costMicros}], costMicros?, at}], waiting: [{step, message, cutOff, canRepeat}] (every step that waits on the user; two paths can wait at once), waitingFor (the first one's message), queuedFor (\"Waiting for <provider>\" while the run is queued behind other runs on its provider), finishedAt}]. ?triggerId= one trigger, ?status=waiting the approvals waiting on the user, ?limit= (50)"),
     r("POST", "/api/trigger-runs/:id/retry", "Retry a run that failed: it goes on from the step that failed, a fresh try of it, inside today's spend cap (400 when it is reached) → the run. 409 for a run that didn't fail. Not for app_control: retrying spends, which is the user's to say"),
-    r("POST", "/api/trigger-runs/:id/stop", "Stop a run that is going: the turns of its steps at work, and a step that waits for its next try → the run. What waits for the user's answer still does. 409 when it is over"),
+    r("POST", "/api/trigger-runs/:id/stop", "Stop a run that is going: the turns of its steps at work, and a step that waits for its next try → the run. What waits for the user's answer still does. 409 when it is over. Not for app_control: stopping a run is the user's to say"),
     r("POST", "/api/trigger-runs/:id/answer", "Answer what a run waits on: {approve: true|false, note?, step? (which one, when two paths wait: its number in `waiting`)} → the run. false ends that path; another path goes on. A step with status cut_off (MultiZone closed in the middle of something that can't simply be repeated; waitingFor says what): approve true goes on without repeating it, with again: true (only where the step says canRepeat) that one call is run again, after its approval if it needs one, and false stops the run. 409 when it isn't waiting. Not for app_control: the answer is the user's"),
     r("GET", "/api/google", "The Google connection (docs/GOOGLE.md): {configured (the googleOAuthClient setting holds a client), connected, email, services: [gmail, calendar], scopes, canDraft (gmail.compose granted: the googleDrafts setting was on at the last Connect), connectedAt, signingIn, needsReconnect, error}"),
     r("POST", "/api/google/connect", "Start a Google sign-in ({services?: [gmail, calendar], open?: true}): a loopback listener waits two minutes for the browser → {authUrl, redirectUri}; open: false leaves opening authUrl to the caller"),
@@ -255,7 +255,7 @@ pub const ROUTES: &[RouteDef] = &[
     r("POST", "/api/chats/:id/tags", "Add a tag to a chat ({tagId})"),
     r("DELETE", "/api/chats/:id/tags/:tagId", "Remove a tag from a chat"),
     r("POST", "/api/chats/:id/tags/:tagId/context", "Turn one tag's context snippet on or off for this chat ({enabled})"),
-    r("POST", "/api/chats/:id/models", "Side by side: ask two or more models the same thing in this chat ({models: [{providerId, model}]}; a provider's models are at GET /api/providers/:id/models). From the next message each answers, the first as the chat's own zone, in columns, in place of whoever answered before. Answers with the zones it made: they belong to this chat, and are in no list of zones until POST /api/zones/:id/keep"),
+    r("POST", "/api/chats/:id/models", "Side by side: ask several models the same thing in this chat ({models: [{providerId, model}]}; a provider's models are at GET /api/providers/:id/models). From the next message each answers, the first as the chat's own zone, in columns, in place of whoever answered before. One model is allowed and then answers alone; an empty list is 400. Answers with the zones it made: they belong to this chat, and are in no list of zones until POST /api/zones/:id/keep"),
     r("GET", "/api/chats/:id/perspectives", "Side by side: the zones that answer in this chat beside its own"),
     r("POST", "/api/chats/:id/perspectives", "Side by side: add a zone that answers beside the chat's own ({zoneId})"),
     r("DELETE", "/api/chats/:id/perspectives", "Side by side: stop a zone answering beside the chat's own ({zoneId})"),
@@ -265,7 +265,7 @@ pub const ROUTES: &[RouteDef] = &[
     r("GET", "/api/chats/:id/subchats", "The leader→sub-agent call tree"),
     r("POST", "/api/chats/:id/branch", "Fork the chat at a message ({messageId}; optional scope: \"visible\" (default) for this thread, \"branches\" to also carry the branches and sub-agent runs from before the cut, \"all\" for the whole transcript and every child; standalone: true for a root chat rather than one nested under this; solo: true, from an answer in a multi-zone chat, makes a chat that goes on with one zone only (zoneId, else this chat's primary) and no perspectives)"),
     r("POST", "/api/chats/:id/regenerate", "Run a turn on the transcript as it stands: continues a stopped or unanswered turn, or answers the last message again. The last answer is kept, not replaced (DELETE /api/chats/:id/messages/from first to replace it); 409 while the chat is working; streams SSE unless ?wait=true"),
-    r("POST", "/api/chats/:id/regenerate-participant", "Re-run one participant's answer ({zoneId})"),
+    r("POST", "/api/chats/:id/regenerate-participant", "Make one participant's answer to the last message again ({zoneId}: a zone answering beside the chat's own; left out: the chat's own). Its old answer is deleted when the new turn begins, so don't delete it first; the others stay. 409 while the chat is working, and then nothing is deleted"),
     r("GET", "/api/chats/:id/turn-state", "Whether the chat is running, an interrupted run it can resume (crash or provider outage), a failed answer still waiting for Retry (`failed`), its latest turn's loop-guard stops, and asksFirst (Run once: it asks before anything with an effect, \"always\" or \"now\", until the user's next message)"),
     r("POST", "/api/chats/:id/resume", "Resume the chat's interrupted run from its last completed step; streams SSE unless ?wait=true"),
     r("GET", "/api/chats/:id/resume", "The chat's wait for a usage limit to reset, or null: {chatId, zoneId, resetsAt (ms), attempts, createdAt}. At resetsAt + 1 min the app sends a continue message (setting autoResumeOnLimit)"),
@@ -5614,10 +5614,10 @@ pub async fn fire_trigger(State(st): State<ApiState>, agent: Option<axum::Extens
     Ok(Json(commands::triggers::fire_trigger(st.app.clone(), app_state(&st), id, body.get("event").cloned(), body["ask"].as_bool()).await?).into_response())
 }
 
-/// Running an automation, answering what a run waits on and retrying one are the user's.
+/// Running an automation, answering what a run waits on, retrying one and stopping one are the user's.
 fn not_an_agents(agent: bool) -> ApiResult<()> {
     match agent {
-        true => Err(invalid("nothing was done: running an automation, answering what it waits on and retrying it are the user's; tell them it is ready or waiting".into())),
+        true => Err(invalid("nothing was done: running an automation, answering what it waits on, retrying it and stopping it are the user's; tell them how it stands".into())),
         false => Ok(()),
     }
 }
@@ -5659,7 +5659,8 @@ pub async fn retry_trigger_run(State(st): State<ApiState>, agent: Option<axum::E
     Ok(Json(commands::triggers::retry_trigger_run(st.app.clone(), id).await?).into_response())
 }
 
-pub async fn stop_trigger_run(State(st): State<ApiState>, Path(id): Path<String>) -> ApiResult<Response> {
+pub async fn stop_trigger_run(State(st): State<ApiState>, agent: Option<axum::Extension<crate::api::FromAgent>>, Path(id): Path<String>) -> ApiResult<Response> {
+    not_an_agents(agent.is_some())?;
     Ok(Json(commands::triggers::stop_trigger_run(st.app.clone(), id).await?).into_response())
 }
 

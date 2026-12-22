@@ -114,7 +114,6 @@ function ActionBar({
   );
   const isBusy = primaryStreaming || perspStreaming;
   const refreshChats = useApp((s) => s.refreshChats);
-  const loadMessages = useApp((s) => s.loadMessages);
   const branchFromMessage = useApp((s) => s.branchFromMessage);
 
   async function onCopy() {
@@ -178,16 +177,19 @@ function ActionBar({
     }
   }
 
+  const regenerating = useRef(false);
   async function onRegenerate() {
-    if (isBusy || !canRegenerate) return;
+    // A double click is one press: the first event of the turn is a moment away.
+    if (isBusy || !canRegenerate || regenerating.current) return;
+    regenerating.current = true;
     try {
-      // Drop just this participant's latest-round messages, then re-run only it.
-      await api.deleteParticipantMessages(chatId, regenerateZoneId);
-      await loadMessages(chatId);
+      // Re-runs only this participant. Its old answer goes when the turn begins (`answer_removed`); refused, it stays.
       await api.regenerateParticipant(chatId, regenerateZoneId);
       refreshChats();
     } catch (e) {
-      console.error(e);
+      reportError("Couldn't regenerate that answer")(e);
+    } finally {
+      regenerating.current = false;
     }
   }
 
