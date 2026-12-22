@@ -6,6 +6,7 @@ import { pickedFontHref } from "@/lib/fontHref";
 import type { InputPart } from "@/lib/types";
 import { putIfNew, reuseRows } from "@/lib/byId";
 import * as speed from "@/lib/speed";
+import { backToComposer } from "@/lib/keyboard";
 import { isLockedNow, lockRoot, useChatLocks } from "@/lib/chatLock";
 import { draftOf, keepDraft, pruneDrafts, watchDraft } from "@/lib/drafts";
 import { whenAway } from "@/lib/appActivity";
@@ -1712,6 +1713,7 @@ export const useApp = create<AppStore>()(batchable((set, get) => ({
     return report;
   },
   async stopChat(chatId) {
+    backToComposer(chatId);
     // Settle the turn locally first, the same way a `cancelled` event would.
     // A server still prefilling, or one that never answers, used to hold the
     // stop button — and the composer — until it did; whatever the backend
@@ -2653,6 +2655,7 @@ export const useApp = create<AppStore>()(batchable((set, get) => ({
   },
 
   async respondApproval(chatId, zoneId, approved, hunks) {
+    backToComposer(chatId);
     set((s) => ({
       pendingApprovalByChat: {
         ...s.pendingApprovalByChat,

@@ -336,7 +336,7 @@ function StepRow({ step, onStrike }: { step: PlanStep; onStrike: () => void }) {
                   : step.status === "in_progress"
                     ? "font-medium text-[var(--color-text)]"
                     : step.status === "failed"
-                      ? "text-[var(--color-danger)]"
+                      ? "text-[var(--color-danger-ink)]"
                       : "text-[var(--color-text-muted)]"
             }
           >
@@ -391,7 +391,7 @@ function StatusIcon({ status }: { status: PlanStep["status"] }) {
     case "skipped":
       return <Minus className={`${cls} text-[var(--color-text-muted)]`} />;
     case "failed":
-      return <AlertTriangle className={`${cls} text-[var(--color-danger)]`} />;
+      return <AlertTriangle className={`${cls} text-[var(--color-danger-ink)]`} />;
     default:
       return <Circle className={`${cls} text-[var(--color-text-muted)]`} />;
   }

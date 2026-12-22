@@ -78,7 +78,7 @@ export function RemoteTab() {
     <div className="mz-set-cards flex flex-col gap-4">
       {error && (
         <div className="flex items-start gap-2 rounded border border-[var(--color-danger)]/50 bg-[var(--color-danger)]/5 px-2.5 py-2 text-xs">
-          <AlertTriangle size={13} className="mt-0.5 shrink-0 text-[var(--color-danger)]" />
+          <AlertTriangle size={13} className="mt-0.5 shrink-0 text-[var(--color-danger-ink)]" />
           <ErrorNote error={error} className="min-w-0" />
         </div>
       )}

@@ -29,12 +29,15 @@ function Toast({ item }: { item: Reported }) {
 
   return (
     <div
+      role="alert"
+      onFocus={() => setHeld(true)}
+      onBlur={() => setHeld(false)}
       onMouseEnter={() => setHeld(true)}
       onMouseLeave={() => setHeld(false)}
       className="pointer-events-auto flex items-start gap-2 rounded-lg border border-[var(--color-danger)]/40 bg-[var(--color-panel)] p-3 shadow-lg"
     >
-      <AlertCircle size={15} className="mt-px shrink-0 text-[var(--color-danger)]" />
-      <ErrorNote error={item.error} context={item.context} className="min-w-0 flex-1 text-xs text-[var(--color-danger)]" />
+      <AlertCircle size={15} className="mt-px shrink-0 text-[var(--color-danger-ink)]" />
+      <ErrorNote error={item.error} context={item.context} className="min-w-0 flex-1 text-xs text-[var(--color-danger-ink)]" />
       <button onClick={() => dismiss(item.id)} aria-label="Dismiss" className={`shrink-0 rounded p-0.5 ${CHROME_QUIET}`}>
         <X size={13} />
       </button>

@@ -1207,6 +1207,7 @@ export const SETTINGS_INDEX: SettingsEntry[] = [
       "Provider",
       "— choose a provider —",
       "Model",
+      "Dictation model",
       "e.g. whisper-1"
     ]
   },
@@ -1233,6 +1234,7 @@ export const SETTINGS_INDEX: SettingsEntry[] = [
     "heading": "Notebook photos",
     "description": "Reads numbers off bench photos. Needs a vision model; you check each number first.",
     "keywords": [
+      "Photo reading provider",
       "The base zone's model",
       "Model (blank: the provider's default)"
     ]
@@ -1276,6 +1278,7 @@ export const SETTINGS_INDEX: SettingsEntry[] = [
     "keywords": [
       "Recorded here, converted on your computer (needs ffmpeg).",
       "Microphone used for dictation.",
+      "Microphone",
       "System default"
     ]
   },
@@ -1333,8 +1336,10 @@ export const SETTINGS_INDEX: SettingsEntry[] = [
     "keywords": [
       "No providers yet. Add one in Providers.",
       "Provider",
+      "Speech provider",
       "— choose a provider —",
       "Model",
+      "Speech model",
       "e.g. tts-1",
       "Voice",
       "e.g. alloy",

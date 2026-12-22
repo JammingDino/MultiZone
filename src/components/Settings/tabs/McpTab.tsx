@@ -222,7 +222,7 @@ export function McpTab() {
                   </div>
                   {/* Spelled out, not only the pill's tooltip: a touch screen has no hover. */}
                   {s.status.state === "error" && s.status.error && (
-                    <div className="mt-1 text-2xs text-[var(--color-danger)]">{s.status.error}</div>
+                    <div className="mt-1 text-2xs text-[var(--color-danger-ink)]">{s.status.error}</div>
                   )}
                 </div>
                 <div className="mz-fold-acts">
@@ -248,7 +248,7 @@ export function McpTab() {
                   )}
                   <button onClick={() => setEditing(s)} className="rounded px-2 py-1 coarse:min-h-11 text-2xs text-[var(--color-text-muted)] hover:bg-[var(--color-panel-hover)]">Edit</button>
                   </>}
-                  <button onClick={() => remove(s)} aria-label={`Delete ${s.name}`} className="rounded p-1 coarse:flex coarse:min-h-11 coarse:min-w-11 coarse:items-center coarse:justify-center text-[var(--color-text-muted)] hover:text-[var(--color-danger)]" title="Delete">
+                  <button onClick={() => remove(s)} aria-label={`Delete ${s.name}`} className="rounded p-1 coarse:flex coarse:min-h-11 coarse:min-w-11 coarse:items-center coarse:justify-center text-[var(--color-text-muted)] hover:text-[var(--color-danger-ink)]" title="Delete">
                     <Trash2 size={12} />
                   </button>
                 </div>
@@ -365,7 +365,7 @@ export function ApproveAllWaiting({ servers, className = "" }: { servers: McpSer
           Choose one by one
         </button>
       </div>
-      {skipped.length > 0 && <div className="mt-1.5 text-2xs text-[var(--color-danger)]">Not approved: {skipped.join("; ")}</div>}
+      {skipped.length > 0 && <div className="mt-1.5 text-2xs text-[var(--color-danger-ink)]">Not approved: {skipped.join("; ")}</div>}
     </div>
   );
 }
@@ -375,7 +375,7 @@ function ApprovedBy({ server: s, onRevoke }: { server: McpServerView; onRevoke: 
   return (
     <div className="mt-1.5 flex flex-wrap items-baseline gap-x-2 text-2xs text-[var(--color-text-muted)]">
       <span>{s.trust.reviewedBy === "claude" ? `Approved by Claude${s.trust.reason ? `: ${s.trust.reason}` : ""}` : "Approved by you"}</span>
-      <button onClick={onRevoke} className="underline-offset-2 hover:text-[var(--color-danger)] hover:underline coarse:min-h-11">Take back</button>
+      <button onClick={onRevoke} className="underline-offset-2 hover:text-[var(--color-danger-ink)] hover:underline coarse:min-h-11">Take back</button>
     </div>
   );
 }
@@ -654,7 +654,7 @@ export function ConnectorCatalogPanel({ onDone, onCancel, start, embedded }: {
                       {catalog.installed[e.id] ? "Reinstall" : "Install"}
                     </button>
                     {!e.curated && (
-                      <button onClick={() => removeEntry(e)} className="rounded p-1 text-[var(--color-text-muted)] hover:text-[var(--color-danger)]" title="Remove this catalog entry">
+                      <button onClick={() => removeEntry(e)} className="rounded p-1 text-[var(--color-text-muted)] hover:text-[var(--color-danger-ink)]" title="Remove this catalog entry">
                         <Trash2 size={12} />
                       </button>
                     )}
@@ -933,7 +933,7 @@ function SecretRows({ label, value, onChange, name }: { label: string; value: st
         <div key={i} className="mb-1.5 flex gap-1.5">
           <input aria-label={`Name ${i + 1}`} value={k} onChange={(e) => set(rows.map((r, j) => (j === i ? [e.target.value, r[1]] : r)))} autoCapitalize="none" spellCheck={false} placeholder={name} className="input min-w-0 flex-1 font-mono" />
           <input aria-label={`Value of ${k || `name ${i + 1}`}`} type="password" autoComplete="off" value={v} onChange={(e) => set(rows.map((r, j) => (j === i ? [r[0], e.target.value] : r)))} placeholder="Value" className="input min-w-0 flex-[1.5] font-mono" />
-          <button type="button" aria-label={`Remove ${k || "this row"}`} onClick={() => set(rows.filter((_, j) => j !== i))} className="shrink-0 rounded px-2 coarse:min-w-10 text-[var(--color-text-muted)] hover:text-[var(--color-danger)]"><X size={13} /></button>
+          <button type="button" aria-label={`Remove ${k || "this row"}`} onClick={() => set(rows.filter((_, j) => j !== i))} className="shrink-0 rounded px-2 coarse:min-w-10 text-[var(--color-text-muted)] hover:text-[var(--color-danger-ink)]"><X size={13} /></button>
         </div>
       ))}
       <button type="button" onClick={() => set([...rows, ["", ""]])} className="flex items-center gap-1 py-1 coarse:min-h-11 text-xs text-[var(--color-text-muted)] hover:text-[var(--color-accent)]"><Plus size={12} /> Add one</button>

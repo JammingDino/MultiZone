@@ -291,7 +291,7 @@ export function Onboarding() {
                 Use a key, or a Claude or Codex plan <ChevronDown size={12} />
               </button>
             )}
-            {!formOpen && error && <div className="rounded bg-[var(--color-danger)]/10 p-2 text-xs text-[var(--color-danger)]">{error}</div>}
+            {!formOpen && error && <div className="rounded bg-[var(--color-danger)]/10 p-2 text-xs text-[var(--color-danger-ink)]">{error}</div>}
           </div>
         )}
 
@@ -403,7 +403,7 @@ export function Onboarding() {
                 )
               )}
             </p>
-            {error && <div className="rounded bg-[var(--color-danger)]/10 p-2 text-xs text-[var(--color-danger)]">{error}</div>}
+            {error && <div className="rounded bg-[var(--color-danger)]/10 p-2 text-xs text-[var(--color-danger-ink)]">{error}</div>}
             <button
               onClick={onConnect}
               disabled={busy || !baseUrl.trim()}
@@ -429,7 +429,7 @@ export function Onboarding() {
                 ? `Found ${models.length} model${models.length === 1 ? "" : "s"}. Pick the one Quick chats should use — you can change it later in Settings.`
                 : "Type the model name your provider exposes. You can change it later in Settings."}
             </p>
-            {error && <div className="rounded bg-[var(--color-danger)]/10 p-2 text-xs text-[var(--color-danger)]">{error}</div>}
+            {error && <div className="rounded bg-[var(--color-danger)]/10 p-2 text-xs text-[var(--color-danger-ink)]">{error}</div>}
             <div className="mt-1 flex gap-2">
               <button
                 onClick={() => { setStep("provider"); setError(null); }}

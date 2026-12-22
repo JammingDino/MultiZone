@@ -57,7 +57,7 @@ function Tests({ c }: { c: CompeteCandidate }) {
   const r = c.tests.regressions.length;
   if (r > 0) {
     return (
-      <span className="text-[var(--color-danger)]" title={`Newly failing: ${c.tests.regressions.join(", ")}`}>
+      <span className="text-[var(--color-danger-ink)]" title={`Newly failing: ${c.tests.regressions.join(", ")}`}>
         {r} {r === 1 ? "regression" : "regressions"}
       </span>
     );
@@ -86,7 +86,7 @@ function DiffView({ runId, k }: { runId: string; k: number }) {
             l.startsWith("+") && !l.startsWith("+++")
               ? "text-green-500"
               : l.startsWith("-") && !l.startsWith("---")
-                ? "text-[var(--color-danger)]"
+                ? "text-[var(--color-danger-ink)]"
                 : l.startsWith("@@") || l.startsWith("diff ")
                   ? "text-[var(--color-accent)]"
                   : "text-[var(--color-text-muted)]"
@@ -133,7 +133,7 @@ function Row({ run, c, rank, lead, now }: { run: CompeteRun; c: CompeteCandidate
       {c.status === "working" && (c.activity || c.repeated) && (
         <div className="mt-0.5 truncate pl-4 font-mono text-2xs text-[var(--color-text-muted)]" data-testid="compete-activity" title={c.activity}>
           {c.steps ?? 0} steps · {c.activity}
-          {c.repeated && <span className="text-[var(--color-danger)]"> · repeated ×{c.repeated[1]}: {c.repeated[0]}</span>}
+          {c.repeated && <span className="text-[var(--color-danger-ink)]"> · repeated ×{c.repeated[1]}: {c.repeated[0]}</span>}
         </div>
       )}
       <div className="mt-0.5 flex flex-wrap items-center gap-x-2 gap-y-0.5 pl-4 text-2xs">
@@ -144,7 +144,7 @@ function Row({ run, c, rank, lead, now }: { run: CompeteRun; c: CompeteCandidate
           </span>
         )}
         <span className="tabular-nums" title={c.diffStat.files.join("\n")}>
-          <span className="text-green-500">+{c.diffStat.added}</span> <span className="text-[var(--color-danger)]">−{c.diffStat.removed}</span>
+          <span className="text-green-500">+{c.diffStat.added}</span> <span className="text-[var(--color-danger-ink)]">−{c.diffStat.removed}</span>
         </span>
         <span className="hidden tabular-nums text-[var(--color-text-muted)] sm:inline">{costLine(c.tokens, c.costUsd)}</span>
         <span className="ml-auto" />
@@ -257,7 +257,7 @@ export function CompeteStrip({ chatId }: { chatId: string }) {
               The agent reads the issue, then candidates each fix it in their own copy.
             </p>
           )}
-          {run.error && <p className="text-[var(--color-danger)]">{run.error}</p>}
+          {run.error && <p className="text-[var(--color-danger-ink)]">{run.error}</p>}
           {rows.length > 0 && (
             <ol className="space-y-1" data-testid="compete-candidates">
               {rows.map((c) => (

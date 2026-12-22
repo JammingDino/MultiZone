@@ -608,7 +608,7 @@ function CompactRow({
       </button>
       <SkipToggle skipped={step.status === "skipped"} index={index} onToggle={onSkip} />
       <RiskChip risk={step.risk} />
-      <div className="flex shrink-0 items-center gap-0.5 opacity-0 transition group-hover:opacity-100">
+      <div className="mz-reveal flex shrink-0 items-center gap-0.5 opacity-0 transition group-hover:opacity-100">
         <IconBtn label="Move up" onClick={() => onMove(-1)} disabled={index === 0}>
           <ArrowUp size={11} />
         </IconBtn>
@@ -741,7 +741,7 @@ export function DiscardPlan({ plan, className = "" }: { plan: Plan; className?: 
       <span className="mz-plan-foot-label text-[var(--color-text-muted)]">Discard the plan?</span>
       <button
         onClick={() => discard(plan.chatId, plan.id).catch(reportError("Couldn't discard the plan"))}
-        className="rounded px-1.5 py-0.5 font-medium text-[var(--color-danger)] hover:bg-[var(--color-danger)]/10"
+        className="rounded px-1.5 py-0.5 font-medium text-[var(--color-danger-ink)] hover:bg-[var(--color-danger)]/10"
       >
         Discard
       </button>
@@ -814,7 +814,7 @@ export function RiskChip({ risk }: { risk: PlanStep["risk"] }) {
       title={high ? "High risk — getting this wrong is expensive" : "Medium risk"}
       className={`flex shrink-0 items-center gap-1 rounded px-1.5 py-0.5 text-2xs ${
         high
-          ? "bg-[var(--color-danger)]/15 text-[var(--color-danger)]"
+          ? "bg-[var(--color-danger)]/15 text-[var(--color-danger-ink)]"
           : "bg-amber-400/15 text-amber-400"
       }`}
     >

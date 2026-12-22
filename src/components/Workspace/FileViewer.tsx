@@ -194,7 +194,7 @@ export function FileViewer({ path }: { path: string }) {
       {(saveError || savedAt) && (
         <div
           className={`border-b border-[var(--color-border)] px-2 py-1 text-2xs ${
-            saveError ? "text-[var(--color-danger)]" : "text-[var(--color-text-muted)]"
+            saveError ? "text-[var(--color-danger-ink)]" : "text-[var(--color-text-muted)]"
           }`}
         >
           {saveError ? `Couldn't save. ${saveError}` : `Saved ${new Date(savedAt!).toLocaleTimeString()}`}
@@ -688,7 +688,7 @@ function PdfPage({ doc, n, total, zoom, marks }: { doc: PdfDoc; n: number; total
         />
       ))}
       {failed && (
-        <span className="absolute inset-0 flex items-center justify-center text-2xs text-[var(--color-danger)]">
+        <span className="absolute inset-0 flex items-center justify-center text-2xs text-[var(--color-danger-ink)]">
           Page {n} could not be drawn.
         </span>
       )}
@@ -949,7 +949,7 @@ function Action({
 
 function Notice({ icon, danger, children }: { icon: React.ReactNode; danger?: boolean; children: React.ReactNode }) {
   return (
-    <div className={`flex items-start gap-2 p-3 text-2xs ${danger ? "text-[var(--color-danger)]" : "text-[var(--color-text-muted)]"}`}>
+    <div className={`flex items-start gap-2 p-3 text-2xs ${danger ? "text-[var(--color-danger-ink)]" : "text-[var(--color-text-muted)]"}`}>
       <span className="mt-px shrink-0">{icon}</span>
       <div className="flex min-w-0 flex-col items-start">{children}</div>
     </div>

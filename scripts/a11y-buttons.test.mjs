@@ -1,4 +1,4 @@
-// Every icon-only <button> in the UI has a name a screen reader can read (aria-label, aria-labelledby or title).
+// Every icon-only <button> (or role="button") in the UI has a name a screen reader can read (aria-label, aria-labelledby or title).
 // Found by reading the source rather than the page, so a button on a screen no test opens is covered too.
 import test from "node:test";
 import assert from "node:assert/strict";
@@ -19,7 +19,7 @@ export function unnamedButtons() {
   for (const file of files) {
     const sf = ts.createSourceFile(file, readFileSync(file, "utf8"), ts.ScriptTarget.Latest, true, ts.ScriptKind.TSX);
     (function visit(n) {
-      if (ts.isJsxElement(n) && n.openingElement.tagName.getText() === "button") {
+      if (ts.isJsxElement(n) && (n.openingElement.tagName.getText() === "button" || n.openingElement.attributes.properties.some((a) => ts.isJsxAttribute(a) && a.name.getText() === "role" && a.initializer?.getText() === '"button"'))) {
         const attrs = n.openingElement.attributes.properties;
         const names = attrs.map((a) => (ts.isJsxAttribute(a) ? a.name.getText() : "..."));
         if (!names.includes("...") && !names.some((a) => ["aria-label", "aria-labelledby", "title"].includes(a)) && onlyIcons(n)) {

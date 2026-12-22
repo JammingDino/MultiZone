@@ -447,7 +447,7 @@ function ZoneChip({ zone, fallback, onOpen, onRemove }: { zone: Zone | undefined
         </span>
         <span className="max-w-[7.5rem] truncate">{zone?.name ?? fallback}</span>
       </button>
-      <button onClick={onRemove} className="rounded-full p-0.5 text-[var(--color-text-muted)] hover:text-[var(--color-danger)]" title="Remove zone">
+      <button onClick={onRemove} className="rounded-full p-0.5 text-[var(--color-text-muted)] hover:text-[var(--color-danger-ink)]" title="Remove zone">
         <X size={9} />
       </button>
     </div>

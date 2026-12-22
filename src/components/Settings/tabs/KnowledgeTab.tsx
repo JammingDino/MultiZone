@@ -162,7 +162,7 @@ export function KnowledgeTab() {
             {indexing ? "Indexing…" : (kb && kb.documentCount > 0 ? "Re-index" : "Index folder")}
           </button>
           {kb && kb.documentCount > 0 && (
-            <button onClick={clearAll} className="rounded border border-[var(--color-border)] px-3 py-1.5 text-xs text-[var(--color-text-muted)] hover:border-[var(--color-danger)] hover:text-[var(--color-danger)]">
+            <button onClick={clearAll} className="rounded border border-[var(--color-border)] px-3 py-1.5 text-xs text-[var(--color-text-muted)] hover:border-[var(--color-danger)] hover:text-[var(--color-danger-ink)]">
               Clear index
             </button>
           )}
@@ -180,7 +180,7 @@ export function KnowledgeTab() {
             Indexed {summary.indexed}, unchanged {summary.unchanged}, removed {summary.removed}, failed {summary.failed}
             {summary.totalChunks ? ` · ${summary.totalChunks} new chunks` : ""}.
             {summary.errors.length > 0 && (
-              <ul className="mt-1 list-inside list-disc text-[var(--color-danger)]">
+              <ul className="mt-1 list-inside list-disc text-[var(--color-danger-ink)]">
                 {summary.errors.slice(0, 8).map((e, i) => <li key={i} className="truncate" title={e}>{e}</li>)}
               </ul>
             )}

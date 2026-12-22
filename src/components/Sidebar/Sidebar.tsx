@@ -450,7 +450,7 @@ export function Sidebar({ docked = false }: { docked?: boolean } = {}) {
                 setProjectMenu(null);
                 setDeleteConfirm(project);
               }}
-              className="flex w-full items-center gap-2 px-3 py-1.5 coarse:min-h-10 text-left text-sm text-[var(--color-danger)] hover:bg-[var(--color-panel-hover)]"
+              className="flex w-full items-center gap-2 px-3 py-1.5 coarse:min-h-10 text-left text-sm text-[var(--color-danger-ink)] hover:bg-[var(--color-panel-hover)]"
             >
               <Trash2 size={14} /> Delete project
             </button>

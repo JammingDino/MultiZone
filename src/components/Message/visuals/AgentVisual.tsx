@@ -160,7 +160,7 @@ function AgentCard({
           </div>
           <div
             className={`whitespace-pre-wrap break-words text-2xs leading-relaxed ${
-              failed ? "text-[var(--color-danger)]" : "text-[var(--color-text)]"
+              failed ? "text-[var(--color-danger-ink)]" : "text-[var(--color-text)]"
             }`}
           >
             {body}
@@ -203,7 +203,7 @@ function StatusPill({ status }: { status: string }) {
     status === "running" || status === "still_running"
       ? (["running", "text-[var(--color-accent)]", Loader2] as const)
       : status === "failed"
-        ? (["failed", "text-[var(--color-danger)]", AlertCircle] as const)
+        ? (["failed", "text-[var(--color-danger-ink)]", AlertCircle] as const)
         : status === "unknown"
           ? (["no reply", "text-[var(--color-text-muted)]", AlertCircle] as const)
           : (["done", "text-emerald-400", CheckCircle2] as const);

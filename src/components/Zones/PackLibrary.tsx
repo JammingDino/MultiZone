@@ -93,7 +93,7 @@ export function PackLibrary() {
         </div>
       ) : (
         <div className="flex flex-col gap-2">
-          {view.error && <div className="text-xs text-[var(--color-danger)]">{view.error}</div>}
+          {view.error && <div className="text-xs text-[var(--color-danger-ink)]">{view.error}</div>}
           {view.packs.map((p) => (
             <div key={p.id} className="flex items-start justify-between gap-3 rounded-lg border border-[var(--color-border)] px-3 py-2">
               <div className="min-w-0">
@@ -181,7 +181,7 @@ export function PackLibrary() {
           {done.kept.length > 0 && <div>Kept your version of: {done.kept.join(", ")}.</div>}
           {done.added.length > 0 && <div>Added: {done.added.join(", ")}.</div>}
           {done.removedFromPack.length > 0 && <div>No longer in the pack, left alone: {done.removedFromPack.join(", ")}.</div>}
-          {done.failures.length > 0 && <div className="text-[var(--color-danger)]">Not updated: {done.failures.join("; ")}</div>}
+          {done.failures.length > 0 && <div className="text-[var(--color-danger-ink)]">Not updated: {done.failures.join("; ")}</div>}
         </div>
       )}
     </section>

@@ -204,7 +204,7 @@ export function RemoteAccess({ apply, busy }: RemoteAccessProps) {
 
         {lanOn && status && !status.bound && (
           <div className="mt-2 flex items-start gap-2 rounded border border-[var(--color-danger)]/50 bg-[var(--color-danger)]/5 px-2.5 py-2 text-xs">
-            <AlertTriangle size={13} className="mt-0.5 shrink-0 text-[var(--color-danger)]" />
+            <AlertTriangle size={13} className="mt-0.5 shrink-0 text-[var(--color-danger-ink)]" />
             <span>
               Switched on, but not listening
               {status.bindError ? (
@@ -283,7 +283,7 @@ export function RemoteAccess({ apply, busy }: RemoteAccessProps) {
 
       {error && (
         <div className="flex items-start gap-2 rounded border border-[var(--color-danger)]/50 bg-[var(--color-danger)]/5 px-2.5 py-2 text-xs">
-          <AlertTriangle size={13} className="mt-0.5 shrink-0 text-[var(--color-danger)]" />
+          <AlertTriangle size={13} className="mt-0.5 shrink-0 text-[var(--color-danger-ink)]" />
           <ErrorNote error={error} className="min-w-0" />
         </div>
       )}
@@ -371,7 +371,7 @@ function TailnetWeb({
       )}
       {!busy && why && (
         <div className="mt-2 flex items-start gap-2 rounded border border-[var(--color-danger)]/50 bg-[var(--color-danger)]/5 px-2.5 py-2 text-xs">
-          <AlertTriangle size={13} className="mt-0.5 shrink-0 text-[var(--color-danger)]" />
+          <AlertTriangle size={13} className="mt-0.5 shrink-0 text-[var(--color-danger-ink)]" />
           <ErrorNote error={why} className="min-w-0" />
         </div>
       )}
@@ -693,7 +693,7 @@ function DeviceList({
                 <button
                   onClick={() => setAsk({ id: d.id, name: d.name, revoked })}
                   disabled={pendingId === d.id}
-                  className="flex shrink-0 items-center gap-1 rounded border border-[var(--color-border)] px-2 py-1 coarse:min-h-10.5 text-xs hover:border-[var(--color-danger)] hover:text-[var(--color-danger)] disabled:opacity-50"
+                  className="flex shrink-0 items-center gap-1 rounded border border-[var(--color-border)] px-2 py-1 coarse:min-h-10.5 text-xs hover:border-[var(--color-danger)] hover:text-[var(--color-danger-ink)] disabled:opacity-50"
                 >
                   {pendingId === d.id ? <Loader2 size={12} className="animate-spin" /> : <Trash2 size={12} />}
                   {revoked ? "Remove" : "Revoke"}

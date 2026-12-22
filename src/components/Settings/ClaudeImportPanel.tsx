@@ -173,7 +173,7 @@ export function ClaudeImportPanel({ onDone, onCancel }: { onDone: () => void; on
         </Group>
       )}
 
-      {error && <p className="text-xs text-[var(--color-danger)]">{error}</p>}
+      {error && <p className="text-xs text-[var(--color-danger-ink)]">{error}</p>}
 
       {found && !nothing && (
         <div className="mt-auto flex justify-end gap-2 pt-2">

@@ -35,7 +35,7 @@ export function ConfirmDelete({
           </button>
           <button
             onClick={onConfirm}
-            className="rounded border border-[var(--color-danger)]/50 px-3 py-1.5 text-xs coarse:min-h-11 coarse:px-4 focus-visible:outline focus-visible:outline-2 focus-visible:outline-[var(--color-accent)] text-[var(--color-danger)] transition hover:bg-[var(--color-danger)]/10"
+            className="rounded border border-[var(--color-danger)]/50 px-3 py-1.5 text-xs coarse:min-h-11 coarse:px-4 focus-visible:outline focus-visible:outline-2 focus-visible:outline-[var(--color-accent)] text-[var(--color-danger-ink)] transition hover:bg-[var(--color-danger)]/10"
           >
             {action}
           </button>
@@ -81,7 +81,7 @@ export function DeleteProjectDialog({
           )}
           <button
             onClick={onDeleteChats}
-            className="flex flex-col items-start rounded border border-[var(--color-danger)]/50 px-3 py-2 text-left text-[var(--color-danger)] transition hover:bg-[var(--color-danger)]/10"
+            className="flex flex-col items-start rounded border border-[var(--color-danger)]/50 px-3 py-2 text-left text-[var(--color-danger-ink)] transition hover:bg-[var(--color-danger)]/10"
           >
             <span className="text-sm">
               {chatCount > 0 ? `Delete project and ${chatLabel}` : "Delete project"}
