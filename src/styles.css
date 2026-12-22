@@ -1741,6 +1741,7 @@ html.glass .mz-splash-tile {
   background: var(--color-panel); border: 1px solid color-mix(in srgb, var(--mz-needs, #e0a33a) 55%, var(--color-border));
 }
 [data-board-tab][data-chat-over="1"] { box-shadow: inset 0 0 0 2px var(--color-accent); }
+.mz-gc-left { font-weight: 500; font-variant-numeric: tabular-nums; } .mz-gc-left::before { content: "\00b7  "; }
 .mz-gc-needs-dot { width: 7px; height: 7px; border-radius: 99px; background: var(--mz-needs, #e0a33a); }
 /* Step 2: the real chat inside a card you clicked into. A layer over the still cards; while the view moves each slides and
    scales as a picture (one transform). Only the one you are in takes the pointer; the rest pass presses to the board, which

@@ -6,7 +6,8 @@
  * Whatever can't be told counts as unreachable, so it stays in the bar.
  */
 
-/** The data attribute a chat's own approval card carries: the approval's key (`chatId`, or `chatId::zoneId`). */
+/** The data attribute a chat's own approval card carries: the approval's key (`chatId`, or `chatId::zoneId`).
+ *  A board's "N need you" carries those of all its waiting cards, one a line: it takes you to each. */
 export const APPROVAL_ATTR = "data-approval-key";
 
 /** The queue minus the approvals whose in-chat card is reachable right now. */
@@ -33,8 +34,8 @@ function reachable(el: Element, doc: Document): boolean {
 export function reachableApprovals(doc: Document = document): Set<string> {
   const out = new Set<string>();
   for (const el of doc.querySelectorAll(`[${APPROVAL_ATTR}]`)) {
-    const key = el.getAttribute(APPROVAL_ATTR);
-    if (key && reachable(el, doc)) out.add(key);
+    const keys = el.getAttribute(APPROVAL_ATTR);
+    if (keys && reachable(el, doc)) for (const k of keys.split("\n")) out.add(k);
   }
   return out;
 }

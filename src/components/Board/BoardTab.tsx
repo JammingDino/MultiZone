@@ -33,7 +33,7 @@ import { splitDrop } from "@/lib/dropPaths";
 import { WritingStrip, openBox, type StripBox, type StripHost } from "./WritingStrip";
 import { KNOB_R, followEdge, knobAt, paintReadout, paintSnap, paintStencil, snapTurn, stencilHit, type Stencil, type StencilHit, type StencilKind } from "@/lib/stencil";
 import { PageStrip } from "./PageStrip";
-import { LookBar, MoreMenu, MoreSheet, type More } from "./BoardMore";
+import { LookBar, MoreMenu, MoreSheet, NeedCount, useAsks, type More } from "./BoardMore";
 import { giveWay, type BoardPanels } from "@/lib/boardPanels";
 import { HistoryPanel } from "./HistoryPanel";
 import { useBoardOptions } from "@/components/Sidebar/BoardOptions";
@@ -243,7 +243,7 @@ export function BoardTab({ boardId }: { boardId: string }) {
     const off = api.onGoalsChanged(load);
     return () => { window.clearTimeout(t); void off.then((f) => f()); };
   }, []);
-  const needs = useMemo(() => cardRows.filter((r) => r.state === "needs"), [cardRows]);
+  const needs = useMemo(() => cardRows.filter((r) => r.state === "needs"), [cardRows]), asks = useAsks(needs.map((r) => r.chat));
   const [hop, setHop] = useState(0), [goalSheet, setGoalSheet] = useState<string | null>(null), [autoSheet, setAutoSheet] = useState<string | null>(null), [needSheet, setNeedSheet] = useState<{ chat: string; title: string } | null>(null); // a phone: where the hop bar is, the goal list, the approval screen
   const [liveCards, setLiveCards] = useState<LiveCard[]>([]); // cards whose real chat is ready (portals below)
   const [reviewCards, setReviewCards] = useState<ReviewCard[]>([]); // review cards big enough to answer on (portals below)
@@ -4045,13 +4045,13 @@ export function BoardTab({ boardId }: { boardId: string }) {
       <canvas ref={inkCv} aria-hidden className="pointer-events-none absolute left-0 top-0" />
       <div ref={layerRef} data-board-controls className="mz-own-scale pointer-events-none absolute inset-0 z-10" style={uiK === 1 ? undefined : { zoom: uiK }}>
       {needs.length > 0 && !present && !narrow && ( // chats on the board waiting for you: each in turn, nearest first
-        <button type="button" onClick={nextNeeding} className="mz-gc-needs pointer-events-auto" title="Go to the next chat that needs you" aria-live="polite">
-          <span aria-hidden className="mz-gc-needs-dot" />{needs.length === 1 ? "1 needs you" : `${needs.length} need you`}
+        <button type="button" onClick={nextNeeding} {...asks} className="mz-gc-needs pointer-events-auto" title="Go to the next chat that needs you" aria-live="polite">
+          <span aria-hidden className="mz-gc-needs-dot" /><NeedCount n={needs.length} asks={asks} />
         </button>
       )}
       {narrow && !phone && cardRows.length > 0 && !present && ( // a phone: a corner of its own opens the list of the board's chats
-        <button type="button" onClick={() => setChatList((o) => !o)} aria-expanded={chatList} className="mz-gc-needs mz-gc-corner pointer-events-auto" style={{ visibility: underSheet }} title="The chats on this board" aria-live="polite">
-          {needs.length > 0 && <span aria-hidden className="mz-gc-needs-dot" />}{needs.length ? (needs.length === 1 ? "1 needs you" : `${needs.length} need you`) : cardRows.length === 1 ? "1 chat" : `${cardRows.length} chats`}
+        <button type="button" onClick={() => setChatList((o) => !o)} {...asks} aria-expanded={chatList} className="mz-gc-needs mz-gc-corner pointer-events-auto" style={{ visibility: underSheet }} title="The chats on this board" aria-live="polite">
+          {needs.length > 0 && <span aria-hidden className="mz-gc-needs-dot" />}{needs.length ? <NeedCount n={needs.length} asks={asks} /> : cardRows.length === 1 ? "1 chat" : `${cardRows.length} chats`}
         </button>
       )}
       {goalSheet && <GoalSheet goal={goalSheet} rows={cardRows} onClose={() => setGoalSheet(null)} onOpen={(c) => { setGoalSheet(null); openChat(c); }} />}
@@ -4337,7 +4337,7 @@ export function BoardTab({ boardId }: { boardId: string }) {
               <button type="button" aria-label="Undo" disabled={!hist.u} onClick={() => step(true)}><Undo2 size={18} /></button>
               <button type="button" aria-label="More tools" aria-expanded={!!moreOpen} onClick={() => setMoreOpen((m) => (m ? false : "bottom"))}><MoreHorizontal size={20} /></button>
             </> : (
-              <LookBar at={Math.min(hop, places.length - 1)} n={places.length} name={places.length ? placeName(places[Math.min(hop, places.length - 1)]!) : ""} needs={needs.length} list={chatList} more={!!moreOpen}
+              <LookBar at={Math.min(hop, places.length - 1)} n={places.length} name={places.length ? placeName(places[Math.min(hop, places.length - 1)]!) : ""} needs={needs.length} asks={asks} list={chatList} more={!!moreOpen}
                 onHop={(d) => { setChatList(false); hopTo((hop + d + places.length) % places.length); }} onList={() => { setMoreOpen(false); setChatList((o) => !o); }} onAll={() => fitTo(false)}
                 onDraw={() => setTool(lastDraw.current)} onAdd={() => showAdd(true)} onMore={() => { setChatList(false); setMoreOpen((m) => (m ? false : "bottom")); }} />
             )}

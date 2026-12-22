@@ -3,7 +3,8 @@ import test from "node:test";
 import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 import { askedOf, callText, onePress, plainly, variablesOf } from "../src/components/Message/visuals/families.ts";
-import { queueForBar } from "../src/lib/approvalHere.ts";
+import { queueForBar, reachableApprovals } from "../src/lib/approvalHere.ts";
+import { soonest } from "../src/lib/approvalClock.ts";
 
 const q = [{ key: "a" }, { key: "b::z" }, { key: "c" }];
 
@@ -17,6 +18,15 @@ test("nothing known to be reachable means the bar shows everything", () => {
 
 test("a perspective approval is its own key: the chat's primary card does not hide it", () => {
   assert.deepEqual(queueForBar([{ key: "b" }, { key: "b::z" }], new Set(["b"])).map((i) => i.key), ["b::z"]);
+});
+
+test("a board's 'N need you' in sight stands for every approval it leads to, and says the soonest end", () => {
+  const el = { isConnected: true, getAttribute: () => "a\nb::z", getBoundingClientRect: () => ({ left: 0, right: 120, top: 0, bottom: 28, width: 120, height: 28 }), contains: () => true };
+  const doc = { defaultView: { innerWidth: 800, innerHeight: 600 }, querySelectorAll: () => [el], elementFromPoint: () => el };
+  assert.deepEqual(queueForBar(q, reachableApprovals(doc)).map((i) => i.key), ["c"]);
+  assert.deepEqual(queueForBar(q, reachableApprovals({ ...doc, elementFromPoint: () => null })).length, 3, "covered: the bar has them all");
+  const of = new Map([["a", 900], ["b::z", 400], ["c", null]]);
+  assert.deepEqual([soonest("a\nb::z\nc", of), soonest("c", of), soonest("x", of)], [400, null, undefined]);
 });
 
 test("the bar shows the command or path the tool will use, whole, whatever else the model wrote", () => {
