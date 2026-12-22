@@ -372,6 +372,23 @@ pub fn from_pack(raw: Option<&str>, app_settings: &Value, here: Option<&str>, wa
     ((!out.is_empty()).then(|| Value::Object(out).to_string()), left_out)
 }
 
+/// In words, the rules in `new` that are stricter than those `here`: all that [`from_pack`] can add.
+pub fn stricter(here: Option<&str>, new: Option<&str>) -> Vec<String> {
+    let (here, new) = (parse_config(here), parse_config(new));
+    let mut out: Vec<String> = new.categories.iter().filter(|(k, auto)| !**auto && here.categories.get(*k) != Some(&false))
+        .filter_map(|(k, _)| Some(format!("It now always asks before it may {}", Category::from_key(k)?.words()))).collect();
+    for (says, new, here) in [("It is now refused the command", &new.shell_deny, &here.shell_deny), ("It may no longer change files in", &new.edit_deny, &here.edit_deny), ("It may no longer use the MCP server", &new.mcp_deny, &here.mcp_deny)] {
+        out.extend(new.iter().filter(|x| !here.contains(x)).map(|x| format!("{says} `{x}`")));
+    }
+    if new.plan_entry.as_deref() == Some("manual") && here.plan_entry != new.plan_entry {
+        out.push("Only you can start planning in it now".into());
+    }
+    if new.compete_auto_pick == Some(false) && here.compete_auto_pick != Some(false) {
+        out.push("A competition's winner now waits for your yes".into());
+    }
+    out
+}
+
 /// Check a policy someone is about to store (a project's, via the API).
 ///
 /// Stricter than reading one back: an agent that writes `"shel"` or

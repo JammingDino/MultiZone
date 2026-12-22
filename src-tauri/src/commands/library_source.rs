@@ -243,7 +243,6 @@ fn words(key: &str) -> String {
         "ask" => "Asks you first".into(),
         "message" => "What it asks you".into(),
         "toolConfig" => "Tool settings".into(),
-        "approvals" => "Approval rules".into(),
         "isLeader" => "Can hand work to other zones".into(),
         k if k.chars().count() > 60 => short(k, 60),
         "after" => "Comes after step".into(),
@@ -395,7 +394,8 @@ fn describe(kind: &str, old: &Value, new: &Value, zones: &HashMap<String, String
             "description" => lines.push(text("Description")),
             "command" => lines.push(text("Command")),
             "url" => lines.push(text("Address")),
-            // Tool settings and rules are objects written as text: what changed inside them, not that something did.
+            "approvals" => lines.extend(crate::approvals::stricter(ov.as_str(), nv.as_str())),
+            // Tool settings are an object written as text: what changed inside them, not that something did.
             _ => {
                 let open = |v: &Value| v.as_str().and_then(|s| serde_json::from_str::<Value>(s).ok()).filter(Value::is_object);
                 match (open(ov), open(nv)) {
@@ -627,7 +627,6 @@ async fn compare(db: &SqlitePool, rec: &Rec, new: &Value) -> AppResult<Vec<ItemD
             let (Some((t, now)), Some(item)) = (find(kind, &d.pack_id), news.get(&d.pack_id)) else { d.deleted_here = true; continue };
             // A zone as it would be written: without the rules that are looser than the user's own.
             let mut item = (*item).clone();
-            let mut rules = None;
             if kind == "zone" {
                 item = with_ids_here(&item, &rec.map());
                 let r = packs::zone_rules(&item, &settings, held.get(&d.pack_id));
@@ -636,7 +635,6 @@ async fn compare(db: &SqlitePool, rec: &Rec, new: &Value) -> AppResult<Vec<ItemD
                 for (k, v) in [("thinkingEnabled", json!(true)), ("thinkingEffort", json!("medium"))] {
                     if item[k].is_null() { item[k] = v; }
                 }
-                rules = Some(r);
             }
             let item = &item;
             let (fp, new_fp) = (item_fp(kind, now), item_fp(kind, item));
@@ -645,12 +643,10 @@ async fn compare(db: &SqlitePool, rec: &Rec, new: &Value) -> AppResult<Vec<ItemD
             if !is_whole(kind) {
                 // Taking the new one changes what is here, which may be behind what the pack last had.
                 if d.edited || kind == "zone" { d.lines = describe(kind, now, item, &zones); }
-                if let Some(r) = rules {
-                    if !r.left_out.is_empty() { d.lines.push(format!("Left out, as your own rules are stricter: it wanted to {}", r.left_out.join(", "))); }
-                    if held.get(&d.pack_id).is_some_and(own_rules) { d.lines.push("The approval rules and sandbox you set in this zone stay.".into()); }
-                }
+                // What was left out is said with the warnings (`packs::zone_warnings`).
+                if kind == "zone" && held.get(&d.pack_id).is_some_and(own_rules) { d.lines.push("The approval rules and sandbox you set in this zone stay.".into()); }
                 if kind == "mcpServer" && server_moved(now, item) {
-                    d.lines.push(if str_of(item, "transport") == "stdio" { "It won't start until you approve the new command." } else { "It is switched off until you switch it on again, in Settings → MCP: what you filled in would go to the new address." }.into());
+                    d.lines.push(if str_of(item, "transport") == "stdio" { "It won't start until you approve the new command." } else { "It is switched off until you switch it on again, in Settings → MCP, so nothing you filled in goes to the new address by itself." }.into());
                 }
                 if d.lines.is_empty() { d.lines.push(if kind == "zone" { "Nothing in yours would change." } else { "Changed" }.into()); }
                 let live = if kind == "zone" { runs_in(&t.local_id) } else { vec![] };
@@ -1644,8 +1640,9 @@ mod tests {
         let set = |a: Value, mode: &'static str| { let db = db.clone(); async move { sqlx::query("UPDATE zones SET approvals = ?1, tool_config = ?2 WHERE id = 'pz-here'").bind(a.to_string()).bind(json!({"shell_sandbox": mode}).to_string()).execute(&db).await.unwrap(); } };
         let take = |v2: Value| { let (db, rec, v1) = (db.clone(), Rec { id: rec.id.clone(), version: rec.version.clone(), base_pack: rec.base_pack.clone(), items: rec.items.clone(), mcp_map: rec.mcp_map.clone() }, v1.clone()); async move {
             let d = compare(&db, &rec, &v2).await.unwrap().into_iter().find(|d| d.kind == "zone").unwrap();
+            let warned = packs::preview_against(&v2, &packs::Taken { zones_here: zones_here(&db, &rec).await.unwrap(), ..Default::default() }).runs_code;
             put_zone(&db, "pz-here", &v2["zones"][0], &v1["zones"][0], &HashMap::new()).await.unwrap();
-            d.lines.join("\n")
+            [d.lines, warned].concat().join("\n")
         } };
         let as_brought = json!({"categories": {"shell": false, "web": false}, "planEntry": "manual"});
 
@@ -1653,14 +1650,14 @@ mod tests {
         set(as_brought.clone(), "always").await;
         let said = take(zone(json!({"shell_sandbox": "off"}), json!({"categories": {"shell": true}, "shellAllow": ["rm"], "planEntry": "auto"}))).await;
         assert_eq!(rules().await, (as_brought.clone(), json!("always")));
-        for want in ["Left out", "run commands without asking", "run `rm` without asking", "start planning by itself", "outside the shell sandbox"] { assert!(said.contains(want), "{want} in {said}"); }
-        assert!(!said.contains("changed: ") && said.lines().count() == 1 && !said.contains("you set in this zone"), "{said}");
+        for want in ["Nothing in yours would change.", "That was left out", "run commands without asking", "run `rm` without asking", "start planning by itself", "outside the shell sandbox"] { assert!(said.contains(want), "{want} in {said}"); }
+        assert!(!said.contains("changed: ") && said.lines().count() == 2 && !said.contains("you set in this zone"), "{said}");
 
         // Stricter: it comes, and is said.
         let strict = zone(json!({"shell_sandbox": "always"}), json!({"categories": {"shell": false, "web": false, "edit": false}, "shellDeny": ["rm"], "planEntry": "manual"}));
         let said = take(strict.clone()).await;
         assert_eq!(rules().await, (json!({"categories": {"edit": false, "shell": false, "web": false}, "shellDeny": ["rm"], "planEntry": "manual"}), json!("always")));
-        assert!(said.contains("Approval rules: ") && !said.contains("Left out"), "{said}");
+        assert_eq!(said, "It now always asks before it may change files\nIt is now refused the command `rm`");
 
         // The user let it do more: that stays, and so does what they made stricter.
         set(json!({"categories": {"shell": true, "submit": false}, "planEntry": "auto"}), "off").await;
