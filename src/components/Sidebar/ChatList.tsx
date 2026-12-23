@@ -10,7 +10,7 @@ import { Popover, pointRect } from "@/components/common/Popover";
 import { useChatExport } from "@/lib/useChatExport";
 import { reportError } from "@/lib/reportError";
 import { dragIntoTiles } from "@/components/Chat/Tiles";
-import { boardTab, chatTab, openTab, type TabLayout } from "@/lib/tabLayout";
+import { boardOf, boardTab, chatTab, focusedGroup, openTab, type TabLayout } from "@/lib/tabLayout";
 import { phoneNow } from "@/lib/mobileLayout";
 import { lockRoot, useChatLocks } from "@/lib/chatLock";
 import { warmMarkdown } from "@/components/Renderers/Markdown";
@@ -524,7 +524,8 @@ const ChatRow = memo(function ChatRow({ chat, editing, regenerating, awaitingApp
   on: React.RefObject<RowActions>;
   dragged: React.RefObject<boolean>;
 }) {
-  const active = useApp((s) => s.activeChatId === chat.id);
+  // One place is marked at a time: with a board in front, that is the board.
+  const active = useApp((s) => s.activeChatId === chat.id && !boardOf(focusedGroup(s.tabLayout).active));
   return (
     <div
       // A click opens the chat as the "Clicking a chat" setting says;
