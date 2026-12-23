@@ -123,7 +123,7 @@ const REMARK_PLUGINS = [remarkGfm, remarkMath];
  */
 const parsed = new Map<string, ReactElement>();
 let parsedChars = 0;
-const PARSED_MAX = 1_500_000;
+const PARSED_MAX = 600_000; // the latest 16 answers of the 12 chats kept read, at 3,000 characters each: an older chat is read again anyway
 whenAway(() => { parsed.clear(); parsedChars = 0; }); // tens of MB of elements, worth one parse on the way back
 
 function parseOnce(text: string, plainTables: boolean, passing = false): ReactElement {

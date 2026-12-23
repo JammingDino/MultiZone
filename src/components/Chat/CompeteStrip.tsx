@@ -4,6 +4,7 @@ import type { CompeteCandidate, CompeteRun } from "@/lib/types";
 import { reportError } from "@/lib/reportError";
 import { CHROME_QUIET } from "@/lib/chrome";
 import * as api from "@/lib/tauri";
+import { usePoll } from "@/lib/usePoll";
 import { useApp } from "@/store/app";
 
 const open = (r: CompeteRun) => r.status === "armed" || r.status === "running" || r.status === "ranked";
@@ -173,11 +174,7 @@ function Row({ run, c, rank, lead, now }: { run: CompeteRun; c: CompeteCandidate
 /** The time, each second while `on`, for the candidates' clocks. */
 function useNow(on: boolean) {
   const [now, setNow] = useState(Date.now);
-  useEffect(() => {
-    if (!on) return;
-    const t = setInterval(() => setNow(Date.now()), 1000);
-    return () => clearInterval(t);
-  }, [on]);
+  usePoll(() => setNow(Date.now()), 1000, on);
   return now;
 }
 

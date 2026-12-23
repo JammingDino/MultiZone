@@ -143,7 +143,12 @@ const retryMs = new Map<string, number>();
 const load = lastFirst((key) => {
   const project = key.startsWith("project:") ? key.slice(8) : null;
   return api.listSkillCommands(project ? null : key || null, project)
-    .then((l) => { cached.set(key, l); retryMs.delete(key); })
+    .then((l) => {
+      // Most chats have the same skills: they share one list, or each chat ever opened would keep its own.
+      const said = JSON.stringify(l);
+      cached.set(key, [...new Set(cached.values())].find((had) => JSON.stringify(had) === said) ?? l);
+      retryMs.delete(key);
+    })
     .catch(() => {
       const ms = retryMs.get(key) ?? 1000;
       setTimeout(() => load(key), ms);

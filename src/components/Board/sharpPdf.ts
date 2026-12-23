@@ -1,8 +1,8 @@
 import { openPdf } from "@/lib/pdf";
 import { previewUrl } from "@/lib/tauri";
 import type { View } from "@/lib/board";
-import type { BoardItem } from "@/lib/types";
-import { hires, hiresKey, tiles } from "./paint";
+import type { BoardImage, BoardItem } from "@/lib/types";
+import { hires, hiresKey, tiles, trimPictures } from "./paint";
 
 const MAX_EDGE = 8192; // longest side of a re-rendered page, in pixels
 const KEEP = 4; // re-rendered pages kept; the least recently needed go first
@@ -15,6 +15,19 @@ export async function pdfDoc(path: string) {
   const url = previewUrl(path) ?? (window as { __pdfUrl?: (p: string) => string }).__pdfUrl?.(path);
   if (!url) return null;
   try { return await (docs.get(path) ?? docs.set(path, openPdf(url)).get(path)!); } catch { docs.delete(path); return null; }
+}
+
+const boards = new Set<() => readonly BoardItem[]>();
+/** A board is open, with these items: its pictures and PDFs are kept. The answer says it closed, and lets go of what no open board has: an open PDF is a worker with the file in it, a sharp page up to 190 MB. */
+export function holdPictures(items: () => readonly BoardItem[]): () => void {
+  boards.add(items);
+  return () => {
+    boards.delete(items);
+    const pics = (l: readonly BoardItem[]) => l.filter((i): i is BoardItem & BoardImage => i.t === "image"), open = [...boards].flatMap((f) => pics(f())), pdfs = new Set(open.map((i) => i.pdf)), keys = new Set(open.map(hiresKey));
+    trimPictures(pics(items()).map((i) => i.src), new Set(open.map((i) => i.src)));
+    for (const [path, doc] of docs) if (!pdfs.has(path)) { docs.delete(path); void doc.then((d) => d.destroy()).catch(() => {}); }
+    for (const m of [hires, tiles, used] as Map<string, unknown>[]) for (const k of [...m.keys()]) if (!keys.has(k)) m.delete(k);
+  };
 }
 
 /**

@@ -30,6 +30,9 @@ export function watchChat(chatId: string): () => void {
   return () => { const n = (watched.get(chatId) ?? 1) - 1; if (n) watched.set(chatId, n); else watched.delete(chatId); };
 }
 
+/** The chats on screen here, in a tab or on a board. */
+export const watchedChats = () => [...watched.keys()];
+
 export function textWait(inView: boolean, a: AppActivity): number {
   return !inView || a.hidden ? UNSEEN_MS : a.focused ? ON_SCREEN_MS : BEHIND_MS;
 }
