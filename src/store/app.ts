@@ -46,6 +46,7 @@ import {
 } from "@/lib/tabLayout";
 import { afterPaint } from "@/lib/afterPaint";
 import { phoneNow } from "@/lib/mobileLayout";
+import { rereadAutomationRuns } from "@/lib/automationRuns";
 import { startupAnimation } from "@/lib/splash";
 import { UI_PX, followsScreen, sizesFor, thisScreen } from "@/lib/uiScale";
 import { joinsFromTurnState, joinsStep } from "@/lib/joinTurn";
@@ -1673,7 +1674,8 @@ export const useApp = create<AppStore>()(batchable((set, get) => ({
   },
   async setActiveChat(id, where = get().appSettings.chatClickOpens === "replace" ? "here" : "tab") {
     if (id && get().chatsLoaded && !get().chats.some((c) => c.id === id)) { // new, or an old link: a goal's or a run's chat deleted since
-      const read = await get().refreshChats().then(() => true, () => false);
+      const from = get().activeChatId, read = await get().refreshChats().then(() => true, () => false);
+      if (get().activeChatId !== from) return; // on to another while it was looked for
       if (read && !get().chats.some((c) => c.id === id)) return reportError("Couldn't open it")("This chat was deleted.");
     }
     const timed = !id ? "Open the new-chat screen" : get().messagesByChat[id] ? "Open a chat again" : "Open a chat";
@@ -2612,6 +2614,7 @@ export const useApp = create<AppStore>()(batchable((set, get) => ({
   },
   async resyncAfterReconnect() {
     void get().refreshChats().catch(() => {});
+    rereadAutomationRuns();
     // The chat on screen is read again too: an answer that finished while the screen was off (or the stream was down)
     // is in the database even if no event said so. Not while a turn here is streaming into it.
     const open = get().activeChatId;
