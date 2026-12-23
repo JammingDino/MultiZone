@@ -313,7 +313,7 @@ function MergeButton({ goal, onDone }: { goal: GoalDetail; onDone: () => void })
     setError(null);
     const now = await api.goalMergePreview(goal.id).catch(() => plan);
     const files = `${now.files} changed file${now.files === 1 ? "" : "s"}`;
-    if (!(await ask({ name: now.into, action: "Merge into", detail: `Merges ${now.from} into ${now.into} in ${goal.folder}: ${files}. Nothing is pushed.` }))) return;
+    if (!(await ask({ name: now.into, action: "Merge into", button: "Merge", detail: `Merges ${now.from} into ${now.into} in ${goal.folder}: ${files}. Nothing is pushed.` }))) return;
     setBusy(true);
     await api.mergeGoal(goal.id).then(() => { onDone(); return load(); }, (e) => setError(plainError(e)));
     setBusy(false);
@@ -324,7 +324,7 @@ function MergeButton({ goal, onDone }: { goal: GoalDetail; onDone: () => void })
         <GitMerge size={13} className="shrink-0" /> <span className="truncate">{busy ? "Merging…" : `Merge into ${plan.into}`}</span>
       </button>
       {askDialog}
-      {error && <p role="alert" className="w-full break-words text-xs text-[var(--color-danger-ink,#c33)]">{error}</p>}
+      {error && <p role="alert" className="order-last w-full break-words text-xs text-[var(--color-danger-ink,#c33)]">{error}</p>}
     </>
   );
 }

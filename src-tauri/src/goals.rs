@@ -1857,9 +1857,10 @@ async fn finish_goal(app: &AppHandle, goal: &Goal, summary: Option<&str>) -> App
         format!("{merged} of {} items done. The results and their sources are on the goal's board.", all.len())
     } else {
         format!(
-            "{merged} of {} items merged into {}. Merge it when you're happy: `git merge {}` in {}.",
+            "{merged} of {} items merged into {}. When you're happy, press Merge into {} on the goal's page (or `git merge {}` in {}).",
             all.len(),
             goal.goal_branch,
+            goal.base_branch,
             goal.goal_branch,
             goal.folder
         )
@@ -2843,7 +2844,7 @@ mod tests {
         // A finished goal opens again, unless its spending limit is in the way.
         sqlx::query("UPDATE goals SET lead_chat_id = 'lead', cap_usd = 1 WHERE id = 'g'").execute(&db).await.unwrap();
         sqlx::query("INSERT INTO chats (id, title, created_at, updated_at) VALUES ('lead', 'L', 0, 0)").execute(&db).await.unwrap();
-        sqlx::query("INSERT INTO chat_usage (chat_id, reported_cost_micros) VALUES ('lead', 2000000)").execute(&db).await.unwrap();
+        sqlx::query("INSERT INTO chat_usage (chat_id, reported_cost_micros, updated_at) VALUES ('lead', 2000000, 0)").execute(&db).await.unwrap();
         let why = retry_in(&db, "g", &its[0].id, None).await.unwrap_err().to_string();
         assert!(why.contains("spending limit") && why.contains("$2.00 spent of $1.00"), "{why}");
         assert_eq!(get(&db, "g").await.unwrap().status, "done", "nothing changed");
