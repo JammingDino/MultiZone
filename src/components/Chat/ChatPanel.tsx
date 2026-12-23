@@ -398,7 +398,7 @@ const ChatBar = memo(function ChatBar({ chatId }: { chatId: string }) {
 
 /** The real chat, inside a card on a board (The Grid, step 2): the same pane a tab shows, behind the same lock. */
 export function ChatInCard({ chatId }: { chatId: string }) {
-  return <FromAnswer.Provider value><LockGate chatId={chatId}><ChatPane chatId={chatId} /></LockGate></FromAnswer.Provider>;
+  return <FromAnswer.Provider value><LockGate chatId={chatId}><ChatPane chatId={chatId} inCard /></LockGate></FromAnswer.Provider>;
 }
 
 /**
@@ -420,7 +420,7 @@ export function WindowInCard({ tab, chat }: { tab: string; chat: string }) {
  * composer. Everything here is about `chatId`, not "the active chat", so two
  * of these side by side each run their own conversation.
  */
-function ChatPane({ chatId }: { chatId: string }) {
+function ChatPane({ chatId, inCard = false }: { chatId: string; inCard?: boolean }) {
   const { zones, loadMessages, loadChatTags, loadChatZones } = useApp(
     useShallow((s) => ({
       zones: s.zones,
@@ -547,10 +547,11 @@ function ChatPane({ chatId }: { chatId: string }) {
   // instead of stopping at a line above it. The thread is padded by the
   // composer's measured height so its last message can still scroll clear.
   // Anything else in that slot — an approval, a question, a banner — keeps
-  // the old stacked layout, where nothing sits on top of it.
+  // the old stacked layout, where nothing sits on top of it. So does a card on
+  // a board: it is too low for words to go behind the box and be read again above it.
   const showElsewhere = elsewhereApprovals.length > 0;
   const floatComposer =
-    !showElsewhere && pendingApprovals.length === 0 && !pendingAskUser && !liveQuestion;
+    !inCard && !showElsewhere && pendingApprovals.length === 0 && !pendingAskUser && !liveQuestion;
   const [composerEl, setComposerEl] = useState<HTMLDivElement | null>(null);
   const [composerHeight, setComposerHeight] = useState(0);
   useEffect(() => {
@@ -730,7 +731,7 @@ function ChatPane({ chatId }: { chatId: string }) {
           and (before the `useThrottledStreaming` fix) the old answer text. */}
       <FallbackNotice zoneId={activeChat.zoneId} />
       <ZoneSnapshotNotice chatId={activeChat.id} zoneId={activeChat.zoneId} />
-      <MessageThread key={activeChat.id} chatId={activeChat.id} bottomInset={composerHeight} />
+      <MessageThread key={activeChat.id} chatId={activeChat.id} bottomInset={composerHeight} inCard={inCard} />
       {showElsewhere && (
         <div className="border-t border-amber-500/40 bg-amber-500/10 px-4 py-2">
           <div className="mx-auto flex max-w-3xl flex-col gap-1.5">

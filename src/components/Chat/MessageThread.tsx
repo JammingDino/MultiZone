@@ -38,11 +38,13 @@ const EMPTY_PERSPECTIVE_STREAMS: Record<string, StreamingState> = {};
 /** A measured turn's stand-in size: `contain-intrinsic-size` is the content box, so the row's `pb-5` (20 px) comes off. */
 const standIn = (h: number) => `auto ${Math.max(0, h - 20)}px`;
 
-export function MessageThread({ chatId, bottomInset = 0 }: {
+export function MessageThread({ chatId, bottomInset = 0, inCard = false }: {
   chatId: string;
   /** Height of whatever floats over the bottom of the thread — the composer
    *  (0.18.1). The transcript is padded by it so nothing ends up beneath. */
   bottomInset?: number;
+  /** In a card on a board, where the words are few: what floats over them in a tab has a line of its own under them. */
+  inCard?: boolean;
 }) {
   // Selected per-chat (rather than destructuring the whole store) so a token
   // streaming into a different chat, or any unrelated store update, doesn't
@@ -696,8 +698,8 @@ export function MessageThread({ chatId, bottomInset = 0 }: {
       {ttsStatus !== "idle" && (
         <button
           onClick={() => useTts.getState().stop()}
-          style={{ bottom: bottomInset + 56 }}
-          className="absolute left-1/2 z-20 flex -translate-x-1/2 items-center gap-1.5 rounded-full border border-[var(--color-border)] bg-[var(--color-panel)] px-3 py-1.5 text-xs text-[var(--color-text)] shadow-lg"
+          style={inCard ? undefined : { bottom: bottomInset + 56 }}
+          className={`${inCard ? "my-1 self-center" : "absolute left-1/2 z-20 -translate-x-1/2 shadow-lg"} flex items-center gap-1.5 rounded-full border border-[var(--color-border)] bg-[var(--color-panel)] px-3 py-1.5 text-xs text-[var(--color-text)]`}
           title="Stop speaking"
         >
           <VolumeX size={12} className="text-[var(--color-accent)]" />
@@ -708,8 +710,8 @@ export function MessageThread({ chatId, bottomInset = 0 }: {
       {jumpShown && (
         <button
           onClick={scrollToBottom}
-          style={{ bottom: bottomInset + 16 }}
-          className="absolute left-1/2 z-20 flex -translate-x-1/2 items-center gap-1.5 rounded-full border border-[var(--color-border)] bg-[var(--color-panel)] px-3 py-1.5 text-xs text-[var(--color-text)] shadow-lg"
+          style={inCard ? undefined : { bottom: bottomInset + 16 }}
+          className={`${inCard ? "my-1 self-center" : "absolute left-1/2 z-20 -translate-x-1/2 shadow-lg"} flex items-center gap-1.5 rounded-full border border-[var(--color-border)] bg-[var(--color-panel)] px-3 py-1.5 text-xs text-[var(--color-text)]`}
           title="Jump to latest"
         >
           <ArrowDown size={12} className="text-[var(--color-accent)]" />

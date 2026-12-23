@@ -4,7 +4,7 @@
 import test from "node:test";
 import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
-import { askReach, farPlan, isFar, inSight, reviewReads, through, waitingSize, READ_MIN, REVIEW_SIZE, blocksOf, reviewPlaces, reviewWord, chatsByState, chipWord, gistOf, goalLayout, goalLines, goalSize, WIDGET_SIZE, joinRows, landingView, levelOf, onCards, overCards, pictureItems, readingView, spendDays, stateOf, stateOfWord, subState, tailOf, toolTarget, whenWord } from "../src/lib/gridCards.ts";
+import { askReach, USE_MIN, usedBox, farPlan, isFar, inSight, reviewReads, through, waitingSize, READ_MIN, REVIEW_SIZE, blocksOf, reviewPlaces, reviewWord, chatsByState, chipWord, gistOf, goalLayout, goalLines, goalSize, WIDGET_SIZE, joinRows, landingView, levelOf, onCards, overCards, pictureItems, readingView, spendDays, stateOf, stateOfWord, subState, tailOf, toolTarget, whenWord } from "../src/lib/gridCards.ts";
 import { cleanItems, eraseAt, itemsText, undrawn } from "../src/lib/board.ts";
 
 const card = { t: "chat", chat: "c-secret", x: 10, y: 20, w: 440, h: 320, u: "k1" };
@@ -321,4 +321,12 @@ test("however much of the board the bars and panels cover, the view it goes to i
     const clear = { l: 0, t, r, b: 60 }, v = { x: 0, y: 0, z };
     for (const to of [landingView(b, W, H, v, clear, true, 1.5), landingView(b, W, H, v, clear, false), readingView(b, W, H, v, clear)]) if (to) assert.ok(to.z > 0 && [to.x, to.y, to.z].every(Number.isFinite), JSON.stringify([W, H, clear, z, to]));
   }
+});
+
+test("a chat you go into has room for its words and its message box, whatever its card is", () => {
+  const step = usedBox({ x: 0, y: 0, w: 150, h: 40 }), full = { x: 0, y: 0, w: 440, h: 320 };
+  assert.ok(step.h > 100); assert.equal(usedBox(full), full);
+  const to = readingView(step, 860, 900, { x: 0, y: 0, z: 0.5 }, undefined, 48, USE_MIN);
+  assert.ok(step.w * to.z >= 400 && step.h * to.z >= 290 && to.x >= 0 && to.x + step.w * to.z <= 860, "all of it, in sight");
+  assert.equal(readingView(full, 860, 900, { x: 100, y: 100, z: 0.95 }, undefined, 48, USE_MIN), null, "one near its own size stays");
 });

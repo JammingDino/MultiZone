@@ -81,7 +81,7 @@ import { openingView, placesOf, placeView } from "@/lib/boardPlaces";
 import { reachable } from "@/lib/approvalHere";
 import { ChatCards, autoFor, goalFor, type FlowHost, dressCard, markSeen, restage, type CardRow, type LiveCard, type ReviewCard } from "./chatCards";
 import { part } from "@/lib/part";
-import { CARD_RADIUS, WIDGET_SIZE, WINDOW_SIZE, chatsByState, freeSpot, goalSize, landingView, needsOrder, onCards, overCards, readingView, widgetTitle, windowOf } from "@/lib/gridCards";
+import { CARD_RADIUS, USE_MIN, usedBox, WIDGET_SIZE, WINDOW_SIZE, chatsByState, freeSpot, goalSize, landingView, needsOrder, onCards, overCards, readingView, widgetTitle, windowOf } from "@/lib/gridCards";
 import { openGoals } from "@/components/Goals/openGoals";
 import type { GoalSummary } from "@/lib/goals";
 import { GRID_LOOKS, lookOf as cardLook, worn, wornLook } from "@/lib/gridTheme";
@@ -1619,8 +1619,8 @@ function OpenBoard({ boardId, onGone }: { boardId: string; onGone: () => void })
     if (goalOf(tab)) { openGoals(goalOf(tab) === "all" ? undefined : goalOf(tab)!); return; }
     s.updateTabLayout((l) => (phone ? openTab(l, tab) : showBeside(l, tab, boardTab(boardId))));
   };
-  /** The view card or window `it` is used in, all of it in sight; null when it is already. A window is a whole page: near its own size. */
-  const toUse = (it: { t: "chat" | "window"; x: number; y: number; w: number; h: number }, cv: HTMLCanvasElement) => readAt(it, cv, view.current, clear.current(), it.t === "window" ? [it.w * 0.8, it.h * 0.8] : undefined);
+  /** The view card or window `it` is used in, all of it in sight; null when it is already. A window is a whole page: near its own size; a chat has room for its words and its message box. */
+  const toUse = (it: { t: "chat" | "window"; x: number; y: number; w: number; h: number }, cv: HTMLCanvasElement) => readAt(it.t === "window" ? it : usedBox(it), cv, view.current, clear.current(), it.t === "window" ? [it.w * 0.8, it.h * 0.8] : USE_MIN);
   /**
    * Into a card: its real chat, in place, taking the keys. A small card first glides up to reading size (Esc glides back).
    * On a phone the chat opens full screen instead, and Back comes back to the same spot.

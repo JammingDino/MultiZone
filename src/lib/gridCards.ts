@@ -269,11 +269,15 @@ export function readingView(c: { x: number; y: number; w: number; h: number }, W
   if (big && inSight) return null;
   const m = Math.min(pad, w / 16, h / 16), fit = Math.min((w - 2 * m) / c.w, (h - 2 * m) / c.h);
   const least = Math.max(READ_MIN[0] / c.w, READ_MIN[1] / c.h) * 1.001; // a hair over: a rounding under it and the chat would not show
-  const z = Math.max(least, big ? Math.min(v.z, fit) : Math.min(fit, Math.max(1, v.z)));
+  const z = Math.max(least, big ? Math.min(v.z, fit) : Math.min(fit, Math.max(1, v.z, min[0] / c.w, min[1] / c.h)));
   return { x: L + Math.max(0, (w - c.w * z) / 2) - c.x * z, y: T + Math.min(h - c.h * z, (h - c.h * z) / 2) - c.y * z, z };
 }
 
 /** Under this zoom a card's words are too small to read (an ordinary card, 440 wide, then shows only its name: levelOf). */
+/** The size on screen a chat card is brought to when you go into it, as far as the board has room: its words and its message box both have a place. */
+export const USE_MIN: [number, number] = [400, 290];
+/** The box card `c` takes while you are in it: a low one (a goal's finished step is one line) grows down to where a chat fits. */
+export const usedBox = <T extends { w: number; h: number }>(c: T): T => (c.h >= c.w * 0.7 ? c : { ...c, h: c.w * 0.725 });
 export const READ_ZOOM = 0.65;
 /**
  * Where the view goes when `b` was just added, on a board W by H whose bars and panels cover `clear` of it. `null`: it stays.

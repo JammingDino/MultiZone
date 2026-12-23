@@ -24,7 +24,7 @@ import * as api from "@/lib/tauri";
 import { isNotFound } from "@/lib/goneIsDone";
 import { bounds, rowsOf, type View } from "@/lib/board";
 import type { BoardAuto, BoardChat, BoardGoal, BoardItem, BoardWidget, BoardWindow, Chat, Message, Trigger, TriggerInput, TriggerRun, WidgetFilter } from "@/lib/types";
-import { ChatReads, askReach, CARD_RADIUS, GOAL_HEAD, LIVE_DEFAULT, NEEDS_MIN, READ_MIN, reviewPlaces, reviewReads, reviewWord, through, type ReviewKind, charsFor, chipWord, finishedStatus, gistOf, goalLayout, goalLines, inSight, isFar, joinRows, levelOf, localDay, money, spendDays, spendToday, stateOf, subState, tailOf, toolWord, waitingSize, whenWord, widgetRows, widgetTitle, windowChat, windowOf, ripen, type CardState, type ItemStatus, type WidgetChat } from "@/lib/gridCards";
+import { ChatReads, askReach, usedBox, CARD_RADIUS, GOAL_HEAD, LIVE_DEFAULT, NEEDS_MIN, READ_MIN, reviewPlaces, reviewReads, reviewWord, through, type ReviewKind, charsFor, chipWord, finishedStatus, gistOf, goalLayout, goalLines, inSight, isFar, joinRows, levelOf, localDay, money, spendDays, spendToday, stateOf, subState, tailOf, toolWord, waitingSize, whenWord, widgetRows, widgetTitle, windowChat, windowOf, ripen, type CardState, type ItemStatus, type WidgetChat } from "@/lib/gridCards";
 import { askedOf, onePress } from "@/components/Message/visuals/families";
 import { LOOK_RADIUS, lookOf, paletteOf, wearTheme, wornLook } from "@/lib/gridTheme";
 import { reportError } from "@/lib/reportError";
@@ -1800,7 +1800,7 @@ export class ChatCards {
   /** The card of chat `chat` is about to be put on the board: go into it once it is there (`opts.into`). */
   enterSoon(chat: string) { this.soon = chat; }
   /** Gives the keys back to the board; its chat stays ready. True if you were in one. */
-  exit(): boolean { if (!this.entered) return false; this.setIn(null); return true; }
+  exit(): boolean { if (!this.entered) return false; this.setIn(null); this.placeLive(true); return true; } // a low card is its own height again
   /** The key of the card you are in, if any. */
   get inKey(): string | null { return this.entered?.key ?? null; }
   /** The board items whose real chat is showing now (ink over them is drawn faded). */
@@ -1914,7 +1914,7 @@ export class ChatCards {
       const c = this.cards.get(l.key), win = c ? null : this.wins.get(l.key);
       if (!c && !win) continue;
       const it = this.held.get(l.key) ?? (c ?? win!).it, held = this.held.has(l.key);
-      let sx = V.x + it.x * V.z, sy = V.y + it.y * V.z, sw = it.w * V.z, sh = it.h * V.z;
+      let sx = V.x + it.x * V.z, sy = V.y + it.y * V.z, sw = it.w * V.z, sh = (c && l === this.entered ? usedBox(it) : it).h * V.z;
       const show = sw >= READ_MIN[0] && sh >= READ_MIN[1] && sx < this.W && sy < this.H && sx + sw > 0 && sy + sh > 0;
       if (show !== l.shown) {
         if (!show && win) this.keepPicture(l); // the picture it leaves behind is what it showed just now
