@@ -13,6 +13,7 @@ import { boardTab, goalOf, goalTab, openTab, closeTab } from "@/lib/tabLayout";
 import { openGoals } from "./openGoals";
 import { SaveAsTemplate, TemplateList, plainName, TemplateToggle, useTemplatesAsked } from "./GoalTemplates";
 import { capWarning, cardOpen, fillBlanks, cardsByDay, estimateText, totalNote, STATUS_LABEL, type PlanEstimate, type GoalCard, type GoalChanges, type GoalDetail, type GoalItem, type GoalKind, type GoalSummary, type GoalTemplate, cancelDetail, deleteDetail } from "@/lib/goals";
+import { isStale } from "@/lib/boardLive";
 import { Markdown } from "@/components/Renderers/Markdown";
 import { OptionCards } from "@/components/Settings/controls";
 import { Modal, ModalTitle } from "@/components/common/Modal";
@@ -264,11 +265,16 @@ function ChangesPanel({ id, folder, stamp, onApplied }: { id: string; folder: st
   const [c, setC] = useState<GoalChanges | null>(null);
   const [busy, setBusy] = useState(false);
   const [done, setDone] = useState<string | null>(null);
-  useEffect(() => { api.goalChanges(id).then(setC, () => setC(null)); }, [id, stamp]);
+  const [moved, setMoved] = useState(false); // the last press applied nothing: the copy had changed since it was read
+  const load = useCallback(() => api.goalChanges(id).then(setC, () => setC(null)), [id]);
+  useEffect(() => { void load(); }, [load, stamp]);
   if (!c) return null;
   const apply = () => {
     setBusy(true);
-    void api.applyGoalChanges(id).then((r) => { setDone(`Applied ${r.applied.length} file(s) to ${folder}.`); onApplied(); }, reportError("Couldn't apply")).finally(() => setBusy(false));
+    setMoved(false);
+    void api.applyGoalChanges(id, c.tree)
+      .then((r) => { setDone(`Applied ${r.applied.length} file(s) to ${folder}.`); onApplied(); }, (e) => (isStale(e) ? load().then(() => setMoved(true)) : reportError("Couldn't apply")(e)))
+      .finally(() => setBusy(false));
   };
   return (
     <section aria-labelledby="goal-changes" className="rounded-lg border border-[var(--color-border)] p-3">
@@ -286,6 +292,7 @@ function ChangesPanel({ id, folder, stamp, onApplied }: { id: string; folder: st
             <summary className="cursor-pointer text-xs text-[var(--color-text-muted)]">Read the changes</summary>
             <pre className="mt-1 max-h-72 overflow-auto rounded bg-[var(--color-panel)] p-2 text-2xs">{c.patch}</pre>
           </details>
+          {moved && <p role="status" className="mt-3 text-xs">Nothing was applied: the workers changed the copy while you were reading. These are the changes as they are now. Look at them, then apply.</p>}
           <button type="button" className={`${BTN} mt-3`} disabled={busy} onClick={apply}><Check size={13} /> {busy ? "Applying…" : "Apply to my folder"}</button>
         </>
       )}
@@ -301,6 +308,7 @@ function GoalView({ id }: { id: string }) {
   const [goal, setGoal] = useState<GoalDetail | null>(null);
   const [missing, setMissing] = useState(false);
   const [asking, setAsking] = useState(false);
+  const [deleting, setDeleting] = useState(false); // it waits for the workers to stop
   const [lost, setLost] = useState<number | null>(null);
   const [ask, askDialog] = useConfirmDelete();
   const [raise, setRaise] = useState<string | null>(null); // the new cap being typed, when a capped goal is resumed
@@ -322,7 +330,7 @@ function GoalView({ id }: { id: string }) {
   // Counted as it is asked: what the workers changed or made is what deleting would take.
   const askDelete = () => void (goal.kind === "general" ? api.goalChanges(id).then((c) => c.files.length, () => null) : Promise.resolve(null)).then((n) => { setLost(n); setAsking(true); });
   const act = (fn: () => Promise<unknown>, what: string) => () => void fn().then(reload, reportError(what));
-  const remove = (withBoard: boolean) => { const board = withBoard ? goal.boardId : null; setAsking(false); void api.deleteGoal(id, !!board).then(() => { useApp.getState().updateTabLayout((l) => closeTab(board ? closeTab(l, boardTab(board)) : l, goalTab(id))); openGoals(); }, reportError("Couldn't delete")); };
+  const remove = (withBoard: boolean) => { const board = withBoard ? goal.boardId : null; setAsking(false); setDeleting(true); void api.deleteGoal(id, !!board).then(() => { useApp.getState().updateTabLayout((l) => closeTab(board ? closeTab(l, boardTab(board)) : l, goalTab(id))); openGoals(); }, reportError("Couldn't delete")).finally(() => setDeleting(false)); };
   const live = goal.status === "planning" || goal.status === "running";
   const openChat = (chatId: string) => void useApp.getState().setActiveChat(chatId, "tab");
   const open = goal.cards.filter(cardOpen).length;
@@ -369,7 +377,7 @@ function GoalView({ id }: { id: string }) {
           </Popover>
           <SaveAsTemplate goalId={id} title={goal.title} hasFolder={!!goal.folder} />
           {!live && goal.status !== "paused" && (
-            <button type="button" className={BTN} onClick={askDelete}><Trash2 size={13} /> Delete</button>
+            <button type="button" className={BTN} disabled={deleting} aria-busy={deleting} onClick={askDelete}><Trash2 size={13} /> {deleting ? "Deleting…" : "Delete"}</button>
           )}
         </div>}
       </header>
