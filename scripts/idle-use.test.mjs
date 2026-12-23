@@ -45,3 +45,21 @@ test("no panel re-reads the app on a timer of its own", () => {
   // Once a minute at most, or only while macOS asks about a folder.
   assert.deepEqual(own.filter((l) => !/60_000/.test(l) && !l.startsWith("Workspace/FilesPanel")), []);
 });
+
+// The same for clocks and anything else on an interval: a new one goes through usePoll, or is named here with why it may run unseen.
+test("nothing in a panel ticks while the window can't be seen", () => {
+  const src = new URL("../src/components/", import.meta.url), own = {};
+  for (const f of readdirSync(src, { recursive: true })) if (/\.tsx?$/.test(f)) { const n = readFileSync(new URL(f.replaceAll("\\", "/"), src), "utf8").split("setInterval(").length - 1; if (n) own[f.replaceAll("\\", "/")] = n; }
+  assert.deepEqual(own, {
+    "Board/NotebookPanel.tsx": 1, // a phone waiting for its computer to write a recording up
+    "Board/chatCards.ts": 2, // the beat stops itself when hidden; an ask's time left, while one waits on a widget
+    "Board/flow/link.tsx": 1, // while a line is being dragged
+    "Chat/LockGate.tsx": 1, // locks a chat again though nobody looks
+    "Chat/ReplayView.tsx": 1, // while a replay plays
+    "Chat/ShareChat.tsx": 2, // guests are told the owner is there
+    "Chat/useDictation.tsx": 2, // while the microphone is on
+    "Settings/RemoteAccess.tsx": 1, // while a pairing code is up
+    "Workspace/FilesPanel.tsx": 2, // twice a minute; and while macOS asks about a folder
+    "Workspace/StudyPanel.tsx": 2, // once a minute
+  });
+});

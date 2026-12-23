@@ -132,7 +132,7 @@ export function hasTokens(text: string, commands: Set<string>, paths: string[], 
 // window regains focus — a skill installed in Settings or by an installer shows
 // up without a restart. A chat's list adds its project folder's own skills.
 type Command = { name: string; description: string; off?: boolean };
-const cached = new Map<string, Command[]>();
+export const cached = new Map<string, Command[]>();
 const listeners = new Set<() => void>();
 // A failed load used to leave the list empty until the window next regained
 // focus, so every skill read as plain text while `/plan` (built in) still
@@ -140,7 +140,7 @@ const listeners = new Set<() => void>();
 const retryMs = new Map<string, number>();
 // One at a time: each list rereads every skill folder, and a board of chats asks for dozens at once. Those held all
 // six of a browser's connections, so the words of the board's cards waited behind them.
-const load = lastFirst((key) => {
+export const load = lastFirst((key) => {
   const project = key.startsWith("project:") ? key.slice(8) : null;
   return api.listSkillCommands(project ? null : key || null, project)
     .then((l) => {
