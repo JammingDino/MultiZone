@@ -486,8 +486,8 @@ async function loadMessages() {
   const got = await Promise.all([call("GET", "/api/guest/me"), call("GET", "/api/guest/messages")]).catch(() => null);
   if (got) { ask = reread(ask, ...got); drawAsk(); }
 }
-function drawAsk() {
-  const log = $("log"), follow = log.scrollHeight - log.scrollTop - log.clientHeight < 40;
+function drawAsk(toEnd = false) {
+  const log = $("log"), follow = toEnd || log.scrollHeight - log.scrollTop - log.clientHeight < 40;
   log.replaceChildren(...ask.msgs.map((m) => {
     const d = document.createElement("div");
     const who = document.createElement("div");
@@ -595,7 +595,7 @@ function setup() {
     if (key) call("POST", "/api/guest/key", { key }).then(keyBox).catch((err) => { const n = $("notice"); n.textContent = err.message; n.classList.remove("hidden"); });
   };
   $("keyOff").onclick = () => void call("DELETE", "/api/guest/key").then(() => call("GET", "/api/guest/me")).then(keyBox).catch(() => {});
-  $("askBtn").onclick = () => { const a = $("ask"); a.classList.toggle("hidden"); $("askBtn").setAttribute("aria-pressed", String(!a.classList.contains("hidden"))); };
+  $("askBtn").onclick = () => { const a = $("ask"); a.classList.toggle("hidden"); $("askBtn").setAttribute("aria-pressed", String(!a.classList.contains("hidden"))); drawAsk(true); /* hidden, it could not scroll: it opens at the latest */ };
   $("say").onsubmit = (e) => {
     e.preventDefault();
     const t = $<HTMLTextAreaElement>("text"), sent = t.value, text = sent.trim();
@@ -603,7 +603,7 @@ function setup() {
     if (asking) return; // a double click asks once
     asking = true;
     $("notice").classList.add("hidden");
-    call("POST", "/api/guest/messages", { text }).then(() => { if (t.value.startsWith(sent)) t.value = t.value.slice(sent.length); }).catch((err) => say(err.message)).finally(() => { asking = false; });
+    call("POST", "/api/guest/messages", { text }).then(() => { if (t.value.startsWith(sent)) t.value = t.value.slice(sent.length); drawAsk(true); }).catch((err) => say(err.message)).finally(() => { asking = false; });
   };
   $("joinForm").onsubmit = async (e) => {
     e.preventDefault();

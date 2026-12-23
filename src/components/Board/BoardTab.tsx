@@ -1558,8 +1558,12 @@ function OpenBoard({ boardId, onGone }: { boardId: string; onGone: () => void })
     }, HIDDEN_KEEP_MS);
     return () => window.clearTimeout(id);
   }, [inView]);
-  useEffect(() => (inView ? boardUp(boardId) : pauseNote()), [inView, boardId]); // what records here shows here; nothing plays on behind another tab
-  useEffect(() => () => pauseNote(), []);
+  const hush = () => { // its own only (one taken off the board too): a board beside this one plays on
+    everyItem().forEach((it) => { if (it.t === "notebook") pauseNote(it.notebook); });
+    addNotes.current.forEach((n) => { if (n.boardId === boardId) pauseNote(n.id); });
+  };
+  useEffect(() => (inView ? boardUp(boardId) : hush()), [inView, boardId]); // what records here shows here; nothing plays on behind another tab
+  useEffect(() => hush, []); // eslint-disable-line react-hooks/exhaustive-deps -- it reads refs
   useEffect(() => watchNotes(undefined, (all) => {
     addNotes.current = all;
     const mine = all.filter((n) => n.boardId === boardId), said = (l: Notebook[]) => l.map((n) => [n.id, n.title, n.status, n.hasAudio, n.recStartedAt, n.carded].join()).join("|");
@@ -2525,10 +2529,14 @@ function OpenBoard({ boardId, onGone }: { boardId: string; onGone: () => void })
   const grouped = selN > 0 && chosen().some((i) => i.g);
   const deleteSelection = () => {
     if (!sel.current.length) return;
-    const gone = new Set(sel.current), kept = chosen().filter((it) => it.t === "notebook" && noteOf(it.notebook).nb?.audioMs);
+    const gone = new Set(sel.current), off = chosen(), kept = off.filter((it) => it.t === "notebook" && noteOf(it.notebook).nb?.audioMs);
     noteErased(strokes.current, strokes.current.filter((_, i) => !gone.has(i)));
     commit(strokes.current.filter((_, i) => !gone.has(i)));
-    if (kept.length) toast(`Off the board. The recording${kept.length > 1 ? "s are" : " is"} kept: Undo, or Add, puts ${kept.length > 1 ? "them" : "it"} back.`, { label: "Undo", run: () => step(true) });
+    const did = undo.current[undo.current.length - 1];
+    if (kept.length) toast(`Off the board. The recording${kept.length > 1 ? "s are" : " is"} kept: Undo, or Add, puts ${kept.length > 1 ? "them" : "it"} back.`, { label: "Undo", run: () => { // this, even if something was drawn since
+      if (undo.current[undo.current.length - 1] === did) step(true);
+      else commit([...strokes.current, ...off.filter((it) => !strokes.current.includes(it))]);
+    } });
     redraw();
   };
 
