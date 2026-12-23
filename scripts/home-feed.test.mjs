@@ -110,3 +110,9 @@ test("the day so far groups by day, newest first, and keeps open cards", () => {
   assert.ok(groups.flatMap((g) => g.events).some((e) => e.key === "card:c3"), "an open card stays however old");
   assert.ok(!groups.flatMap((g) => g.events).some((e) => e.key === "old"));
 });
+
+test("due study cards are a quiet row with the project's name; none due, no row", () => {
+  const { needs, rest } = homeRows(base({ study: [{ projectId: "p", due: 5, at: 9 }, { projectId: "q", due: 0, at: 9 }], projectName: () => "Biology" }));
+  assert.equal(needs.length, 0);
+  assert.deepEqual(rest.map((r) => [r.key, r.title, r.detail]), [["study:p", "5 cards due", "Biology"]]);
+});

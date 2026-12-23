@@ -1,5 +1,5 @@
 import { useEffect, useMemo, useRef, useState } from "react";
-import { ArrowRight, AudioLines, Columns2, Flag, MessageSquare, MoreHorizontal, Paperclip, PenLine, Plug, SplitSquareHorizontal, SquarePlus, Telescope, Zap } from "lucide-react";
+import { ArrowRight, AudioLines, Columns2, Flag, GraduationCap, MessageSquare, MoreHorizontal, Paperclip, PenLine, Plug, SplitSquareHorizontal, SquarePlus, Telescope, Zap } from "lucide-react";
 import { useApp } from "@/store/app";
 import { phoneNow } from "@/lib/mobileLayout";
 import * as api from "@/lib/tauri";
@@ -17,6 +17,7 @@ import { reportError } from "@/lib/reportError";
 import { cardOpen, type GoalSummary } from "@/lib/goals";
 import { dayLog, homeRows, relTime, type DayEvent, type HomeRow, type TryKind } from "@/lib/homeFeed";
 import { useAutomationRuns } from "@/lib/automationRuns";
+import { studyReviewTab } from "@/lib/tabLayout";
 import type { PendingQuestion } from "@/lib/types";
 
 /** Everything the list is made from, kept current by events (never a timer). */
@@ -34,6 +35,20 @@ export function useHomeFeed(on: boolean) {
   const [asked, setAsked] = useState<PendingQuestion[]>([]);
   const [ready, setReady] = useState(false);
   const { news: runs } = useAutomationRuns();
+  const [study, setStudy] = useState<{ projectId: string; due: number; at: number }[]>([]);
+  // Cards come due on a clock: read on each visit and when a card or deck changes, never on a timer.
+  useEffect(() => {
+    if (!on) return;
+    let live = true;
+    const load = () => {
+      void Promise.all(projects.filter((p) => p.studyMode).map((p) =>
+        api.studyOverview(p.id).then((o) => ({ projectId: p.id, due: o.dueCount, at: Date.now() }), () => null),
+      )).then((l) => { if (live) setStudy(l.filter((x) => x !== null)); });
+    };
+    load();
+    const off = api.onStudyChanged(load);
+    return () => { live = false; void off.then((f) => f()); };
+  }, [on, projects]);
 
   // A turn ending, a rename or a new chat replaces the store's list: read the lines again, once it settles.
   const first = useRef(true);
@@ -71,11 +86,11 @@ export function useHomeFeed(on: boolean) {
     for (const id of Object.keys(spend)) stopped[id] = "limit";
     const names = new Map(projects.map((p) => [p.id, p.name]));
     return homeRows({
-      chats, homeChats, approvals, questions, stopped, goals, boards, runs, lastLines,
+      chats, homeChats, approvals, questions, stopped, goals, boards, runs, study, lastLines,
       locked: (id) => lockRoot(chats, id) !== null,
       projectName: (id) => (id ? names.get(id) : undefined),
     });
-  }, [chats, homeChats, approvalsBy, questionsBy, asked, interrupted, spend, goals, boards, runs, projects, lastLines]);
+  }, [chats, homeChats, approvalsBy, questionsBy, asked, interrupted, spend, goals, boards, runs, study, projects, lastLines]);
 
   return { all, goals, ready };
 }
@@ -95,6 +110,7 @@ export function openRow(r: HomeRow, where: "here" | "right" | "tab" = "here") {
     if (r.need?.what === "stopped") void s.resumeRun(r.id).catch(reportError("Couldn't resume the run"));
     void s.setActiveChat(r.id, where);
   } else if (r.kind === "goal") openGoals(r.id);
+  else if (r.kind === "study") s.openStudyTab(studyReviewTab(r.id), "Review");
   else if (r.kind === "automation") {
     if (r.chatId) void s.setActiveChat(r.chatId, where);
     else { s.setSettingsTab("automations"); s.openSettings(); }
@@ -175,14 +191,14 @@ export function HomeList({ rows, tries, noModel, typing, onTry, onLeave }: {
                 <Text title={r.title} detail={r.need?.text ?? r.detail} need={!!r.need} />
                 {r.need ? (
                   <span className={NEED_BTN}>{r.need.action}</span>
-                ) : (
+                ) : r.kind === "study" ? null : (
                   <span className="shrink-0 text-xs tabular-nums text-[var(--color-text-muted)] group-hover/row:invisible coarse:!visible">
                     {relTime(r.at, now)}
                   </span>
                 )}
               </button>
               {/* On hover the time gives way to "open beside" and the row's menu (not on touch: long press is the menu). */}
-              {!r.need && (
+              {!r.need && r.kind !== "study" && (
                 <span className="pointer-events-none absolute inset-y-0 right-1.5 flex items-center gap-0.5 opacity-0 group-hover/row:pointer-events-auto group-hover/row:opacity-100 coarse:hidden">
                   {r.kind === "chat" && !phoneNow() && (
                     <button type="button" tabIndex={-1} title="Open beside" aria-label="Open beside" onClick={() => openRow(r, "right")}
@@ -260,6 +276,7 @@ function Text({ title, detail, need }: { title: string; detail: string | null; n
 
 function RowIcon({ row }: { row: HomeRow }) {
   const zoneOf = useZoneById();
+  if (row.kind === "study") return <Tile><GraduationCap size={17} className="text-[var(--color-accent)]" /></Tile>;
   if (row.kind === "goal") return <Tile>{row.progress?.[1] ? <Ring done={row.progress[0]} total={row.progress[1]} /> : <Flag size={17} className="text-[var(--color-accent)]" />}</Tile>;
   if (row.kind === "board") return <Tile><PenLine size={17} className="text-[var(--color-accent)]" /></Tile>;
   if (row.kind === "automation") return <Tile><Zap size={17} className="text-[var(--color-accent)]" /></Tile>;
@@ -303,7 +320,7 @@ export function DaySoFar({ all, goals }: { all: { needs: HomeRow[]; rest: HomeRo
     return () => { live = false; };
   }, [goals, now]);
   // A goal's cards say more than its "2 waiting for you" row.
-  const rows = useMemo(() => [...all.needs, ...all.rest].filter((r) => !(r.kind === "goal" && cards.some((c) => c.goalId === r.id))), [all, cards]);
+  const rows = useMemo(() => [...all.needs, ...all.rest].filter((r) => r.kind !== "study" && !(r.kind === "goal" && cards.some((c) => c.goalId === r.id))), [all, cards]);
   const groups = useMemo(() => dayLog(rows, cards, now), [rows, cards, now]);
   const waiting = all.needs.filter((n) => !(n.kind === "goal" && cards.some((c) => c.goalId === n.id))).length + cards.filter((c) => c.open).length;
   const working = goals.filter((g) => g.status === "running" || g.status === "planning").length;
