@@ -14,6 +14,8 @@ export const parseClock = (t: string): number | null => {
   const m = /^\s*(?:(\d+):)?(\d{1,2}):(\d{2})\s*$/.exec(t);
   return m ? (Number(m[1] ?? 0) * 3600 + Number(m[2]) * 60 + Number(m[3])) * 1000 : null;
 };
+/** What a date and time field says, as a moment; null for one not all typed (typing a year goes through the year 2). */
+export const momentOf = (typed: string): number | null => { const t = new Date(typed).getTime(); return t > 0 ? t : null; };
 /** "42 min", "1 h 5 min", "30 s". */
 export const lasts = (ms: number) => { const m = Math.round(ms / 60000); return ms < 60000 ? `${Math.max(1, Math.round(ms / 1000))} s` : m < 60 ? `${m} min` : `${Math.floor(m / 60)} h${m % 60 ? ` ${m % 60} min` : ""}`; };
 

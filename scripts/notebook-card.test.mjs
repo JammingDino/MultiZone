@@ -32,6 +32,11 @@ test("a passage found in Everything opens at the line that says it, not at the p
   assert.equal(N.saidAt([], ["seal"], 7), 7);
 });
 
+test("a to-do's time: a year half typed is no moment to remind at", () => {
+  assert.equal(N.momentOf("2027-01-15T09:30"), new Date(2027, 0, 15, 9, 30).getTime());
+  for (const half of ["", "0002-01-15T09:30", "0202-01-15T09:30"]) assert.equal(N.momentOf(half), null, half);
+});
+
 test("search: whatever the case, and with signs a pattern would read", () => {
   assert.deepEqual(N.findLines(lines, "seal"), [1, 2]);
   assert.deepEqual(N.findLines(lines, "  "), []);
