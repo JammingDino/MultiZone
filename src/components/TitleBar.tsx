@@ -325,6 +325,7 @@ function LayoutMenu({ open, setOpen }: { open: boolean; setOpen: (v: boolean) =>
           {items.map((i) => (
             <button
               key={i.label}
+              aria-pressed={i.on}
               onClick={() => { setOpen(false); i.run(); }}
               className="flex w-full items-center gap-2 px-3 py-1.5 text-left hover:bg-[var(--color-panel-hover)]"
             >
@@ -351,6 +352,7 @@ function WinBtn({
   return (
     <button
       title={title}
+      data-ring-in=""
       onClick={(e) => { e.stopPropagation(); onClick(); }}
       onMouseEnter={() => setHovered(true)}
       onMouseLeave={() => setHovered(false)}

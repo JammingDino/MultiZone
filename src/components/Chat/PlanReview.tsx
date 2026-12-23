@@ -456,7 +456,7 @@ function StepRail({
         return (
           <button
             key={s.id}
-            onClick={() => onPick(i)}
+            aria-current={active || undefined} onClick={() => onPick(i)}
             title={s.step || "empty step"}
             className={`flex h-5 w-5 shrink-0 items-center justify-center rounded text-2xs transition ${
               active

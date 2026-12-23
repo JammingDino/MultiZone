@@ -661,7 +661,8 @@ impl Manager {
                      restart of the app (or of your session) to be visible."
                 ))
             } else {
-                AppError::Other(format!("failed to start MCP server '{program}': {e}"))
+                let why = Some(()).filter(|_| e.kind() == std::io::ErrorKind::InvalidInput).and_then(|_| line_break(program, args)).unwrap_or_else(|| e.to_string());
+                AppError::Other(format!("failed to start MCP server '{program}': {why}"))
             }
         })?;
         crate::util::children::track(child.id());
@@ -1248,6 +1249,22 @@ pub const TOOL_COLS: &str =
 /// A very small shell-style splitter: whitespace-separated, honouring single and
 /// double quotes. Enough for MCP command lines like
 /// `npx -y @scope/server --root "C:\\Program Files"`.
+/// Windows can't hand a `.cmd` or `.bat` file (npx is one) an argument with a line break in it, and its error doesn't say which it was.
+fn line_break(program: &str, args: &[String]) -> Option<String> {
+    let at = args.iter().position(|a| a.contains(['\r', '\n']))?;
+    // By its option, never by its value: that may be a key.
+    let option = match args[at].split_once('=') {
+        Some((name, _)) if name.starts_with('-') && !name.contains(['\r', '\n']) => Some(name),
+        _ => at.checked_sub(1).map(|i| args[i].as_str()).filter(|a| a.starts_with('-') && !a.contains('=')),
+    };
+    let named = option.map(|o| format!(" ({o})")).unwrap_or_default();
+    Some(format!(
+        "argument {}{named} has a line break in it. On Windows `{program}` starts through a .cmd file, which can't be given one. \
+         Put that argument on one line in the server's command, or start the program itself instead: `node` and the path of its .js file, or its .exe.",
+        at + 1
+    ))
+}
+
 pub(crate) fn shell_split(input: &str) -> Vec<String> {
     let mut out = Vec::new();
     let mut cur = String::new();
@@ -1457,6 +1474,27 @@ mod tests {
         assert!(parse_qualified("web_search").is_none());
         assert!(!is_mcp_tool("web_search"));
         assert!(is_mcp_tool("mcp__abcd1234__x"));
+    }
+
+    #[test]
+    fn a_line_break_is_named_by_its_argument_and_not_by_its_value() {
+        let said = |c: &str| line_break("npx", &shell_split(c));
+        assert!(said("-y server --key 'sk-1\n'").unwrap().starts_with("argument 4 (--key) has a line break"));
+        assert!(said("-y --json='{\r\n}' x").unwrap().starts_with("argument 2 (--json) has"));
+        assert!(said("server 'a\nb'").unwrap().starts_with("argument 2 has"));
+        assert!(!said("--key 'sk-1\n'").unwrap().contains("sk-1"));
+        assert_eq!(said("-y server"), None);
+    }
+
+    /// The real thing: what std refuses, and that it is told apart from other failures.
+    #[cfg(windows)]
+    #[tokio::test]
+    async fn a_batch_file_given_a_line_break_says_which_argument() {
+        let dir = tempfile::tempdir().unwrap();
+        let shim = dir.path().join("srv.cmd");
+        std::fs::write(&shim, "@echo off\r\n").unwrap();
+        let e = crate::util::program::command(shim.to_str().unwrap()).args(["a", "b\nc"]).spawn().unwrap_err();
+        assert_eq!(e.kind(), std::io::ErrorKind::InvalidInput);
     }
 
     #[test]

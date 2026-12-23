@@ -1,0 +1,5 @@
+#!/bin/sh
+# Stand-in CMake for `check:windows`: BoringSSL's build script still unpacks and
+# patches its own headers and writes the Rust bindings from them, and only the C
+# is left out. See ./cc.
+exit 0

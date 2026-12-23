@@ -118,7 +118,7 @@ function SpeechSynthesisSettings() {
                 Voices from this provider: {serverVoices.map((v) => (
                   <button
                     key={v}
-                    onClick={() => setAppSettings({ ttsVoice: v })}
+                    aria-pressed={appSettings.ttsVoice === v} onClick={() => setAppSettings({ ttsVoice: v })}
                     className={`mr-1 rounded px-1.5 py-0.5 ${appSettings.ttsVoice === v ? "bg-[var(--color-accent)]/15 text-[var(--color-accent)]" : "hover:bg-[var(--color-panel-hover)]"}`}
                   >
                     {v}

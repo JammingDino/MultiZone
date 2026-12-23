@@ -1,6 +1,6 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { cannotResume, keptSteps, turnCards, stoppedAnswers, goOnWords } from "../src/lib/errorCards.ts";
+import { cannotResume, keptSteps, turnCards, stoppedAnswers, goOnWords, turnEnd } from "../src/lib/errorCards.ts";
 
 const msg = (role, zoneId = null, toolCalls = null) => ({ role, zoneId, toolCalls });
 const err = (message, zoneId) => ({ message, at: 1, zoneId });
@@ -53,4 +53,13 @@ test("the answer Stop cut short is marked, and only that one", () => {
 test("a chat stopped before a word came offers Try again, whoever stopped it", () => {
   for (const reason of ["stopped", "crash"]) assert.equal(goOnWords(reason, false).button, "Try again");
   assert.deepEqual(["stopped", "crash"].map((r) => goOnWords(r, true).button), ["Continue", "Resume"]);
+});
+
+test("a screen reader hears how an answer ended", () => {
+  const end = (errors, run) => turnEnd("Garden", errors, run, (m) => m.toUpperCase());
+  assert.equal(end([], undefined), "Reply finished in Garden");
+  assert.equal(end([], stopped("stopped")), "Stopped in Garden");
+  assert.equal(end([err("no model")], undefined), "No full answer in Garden: NO MODEL");
+  assert.equal(end([], stopped("outage")), "No full answer in Garden: 429 RATE LIMIT");
+  assert.equal(end([{ ...err("used another model"), kind: "notice" }], undefined), "Reply finished in Garden");
 });

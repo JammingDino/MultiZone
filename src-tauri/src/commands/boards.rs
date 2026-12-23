@@ -2431,8 +2431,8 @@ mod tests {
 
     #[test]
     fn a_pdf_path_must_be_a_pdf_and_absolute() {
-        assert!(pdf_path("/tmp/Notes.PDF").is_ok());
-        for bad in ["notes.pdf", "/tmp/x.txt", ""] {
+        assert!(pdf_path(std::env::temp_dir().join("Notes.PDF").to_str().unwrap()).is_ok());
+        for bad in ["notes.pdf", std::env::temp_dir().join("x.txt").to_str().unwrap(), ""] {
             assert!(matches!(pdf_path(bad), Err(AppError::Invalid(_))), "{bad}");
         }
     }

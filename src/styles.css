@@ -2842,6 +2842,12 @@ input[type="range"]:focus-visible::-webkit-slider-thumb {
 input[type="range"]:focus-visible::-moz-range-thumb {
   box-shadow: 0 0 0 2px var(--color-bg), 0 0 0 4px var(--color-accent);
 }
+/* A pane's bar, the title bar and strips that scroll (data-ring-in) are as tall as their buttons, and clip a ring outside them. */
+[data-trellis-part="tabbar"] button:focus-visible,
+[data-ring-in] button:focus-visible,
+button[data-ring-in]:focus-visible {
+  outline-offset: -2px;
+}
 /* A segmented control clips its corners, and a ring outside a segment with it. */
 [role="radiogroup"].overflow-hidden > [role="radio"]:focus-visible {
   outline-offset: -2px;
@@ -3063,3 +3069,24 @@ nav.mz-strip { scroll-padding-left: 0.5rem; }
 /* The Zones page's own strip: "Zones" says where you are, and only the page within it is filled in. */
 @media (max-width: 767px) { [data-nav-parent] { background: none; } }
 @container mz-settings (max-width: 40rem) { .mz-settings-tab [data-nav-parent] { background: none; } }
+
+/* Windows' contrast themes (forced colours) take away fills and shadows, which is how a chosen row, a pressed tool, a
+   switch, a status dot and a board's bars are told. They come back here, in the theme's own colours. */
+@media (forced-colors: active) {
+  :is([aria-selected="true"], [aria-checked="true"], [aria-pressed="true"], [aria-current]:not([aria-current="false"])):not([role="switch"], [data-trellis-part], :has(> :empty[style*="background"])) {
+    forced-color-adjust: none;
+    background: Highlight !important;
+    &, & * { color: HighlightText !important; border-color: HighlightText !important; }
+    &:focus-visible { outline: 2px solid HighlightText !important; outline-offset: -4px !important; }
+  }
+  [aria-pressed="true"]:has(> :empty[style*="background"]) { outline: 1px solid CanvasText; }
+  :empty:is([style*="background"], [class*="rounded-full"][class*="bg-"], [class*="-dot"]) { forced-color-adjust: none; }
+  [role="switch"] {
+    forced-color-adjust: none;
+    background: ButtonFace !important;
+    box-shadow: inset 0 0 0 1px ButtonText;
+    & > * { background: ButtonText !important; }
+    &[aria-checked="true"] { background: Highlight !important; & > * { background: HighlightText !important; } }
+  }
+  .mz-ink { outline: 1px solid CanvasText; outline-offset: -1px; }
+}

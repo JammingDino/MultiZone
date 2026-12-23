@@ -1028,7 +1028,7 @@ fn files_in(root: &Path) -> Vec<String> {
             if e.file_type().is_ok_and(|t| t.is_dir()) {
                 dirs.push(e.path());
             } else if let Ok(rel) = e.path().strip_prefix(root) {
-                out.push(rel.to_string_lossy().into_owned());
+                out.push(crate::turn_changes::slash(rel));
             }
         }
     }
@@ -1084,9 +1084,9 @@ async fn project_of(db: &SqlitePool, named: Option<&str>, folder: &Path) -> AppR
     if folder.as_os_str().is_empty() {
         return Ok(None);
     }
-    // By the folder itself, not its text: git writes `C:/Work/tides` for a project kept as `C:\Work\tides`. Newest first: of two on one folder, the last wins.
+    // By the folder itself, not its text: git writes `C:/Work/tides` for a project kept as `C:\Work\tides`. Of two on one folder the last here wins: one that isn't archived, then the oldest.
     let all: Vec<(String, String, String)> =
-        sqlx::query_as("SELECT id, name, directory FROM projects WHERE TRIM(COALESCE(directory, '')) <> '' ORDER BY created_at DESC").fetch_all(db).await?;
+        sqlx::query_as("SELECT id, name, directory FROM projects WHERE TRIM(COALESCE(directory, '')) <> '' ORDER BY archived_at IS NULL, created_at DESC").fetch_all(db).await?;
     let folder = folder.canonicalize().map_or_else(|_| folder.to_path_buf(), |f| crate::grants::strip_verbatim(&f));
     Ok(crate::grants::best_project(&folder, &all).filter(|p| p.exact).map(|p| p.project_id))
 }
@@ -2523,6 +2523,12 @@ mod tests {
         }
         assert_eq!(project_of(&db, None, &repo.canonicalize().unwrap()).await.unwrap().as_deref(), Some("old"));
         assert_eq!(project_of(&db, None, &repo.join("app")).await.unwrap(), None);
+        // One that is archived only when no other is on the folder.
+        sqlx::query("UPDATE projects SET archived_at = 9 WHERE id = 'old'").execute(&db).await.unwrap();
+        assert_eq!(project_of(&db, None, &repo.canonicalize().unwrap()).await.unwrap().as_deref(), Some("new"));
+        assert_eq!(crate::grants::path_context(&db, &repo.to_string_lossy()).await.unwrap().project.unwrap().project_id, "new");
+        sqlx::query("UPDATE projects SET archived_at = 9 WHERE id = 'new'").execute(&db).await.unwrap();
+        assert_eq!(project_of(&db, None, &repo.canonicalize().unwrap()).await.unwrap().as_deref(), Some("old"));
         // As git names it on Windows.
         #[cfg(windows)]
         assert_eq!(project_of(&db, None, Path::new(&repo.to_string_lossy().replace('\\', "/"))).await.unwrap().as_deref(), Some("old"));
@@ -2630,11 +2636,7 @@ mod tests {
     }
 
     use super::*;
-
-    fn sh(dir: &Path, script: &str) {
-        let ok = std::process::Command::new("sh").arg("-c").arg(script).current_dir(dir).status().unwrap().success();
-        assert!(ok, "{script}");
-    }
+    use crate::util::program::sh;
 
     #[test]
     fn workers_follow_the_ceiling_and_a_low_disk_holds_new_ones() {
@@ -2908,7 +2910,7 @@ mod tests {
     async fn merge_into_the_users_branch_or_leaves_the_folder_as_it_was() {
         let t = tempfile::tempdir().unwrap();
         let d = t.path();
-        sh(d, "git init -q -b main && git config user.email t@t && git config user.name t && echo one > a && echo two > b && git add -A && git commit -qm i && git checkout -q -b goal/x && echo goal > a && echo new > c && git add -A && git commit -qm g && git checkout -q main");
+        sh(d, "git init -q -b main && git config core.autocrlf false && git config user.email t@t && git config user.name t && echo one > a && echo two > b && git add -A && git commit -qm i && git checkout -q -b goal/x && echo goal > a && echo new > c && git add -A && git commit -qm g && git checkout -q main");
         let state = || async { (git(d, &["rev-parse", "HEAD"]).await.unwrap(), git(d, &["status", "--porcelain"]).await.unwrap(), std::fs::read_to_string(d.join("a")).unwrap()) };
         // A dirty file the merge would touch, a staged one, a file in the way, another branch.
         for spoil in ["echo mine > a", "echo mine > b && git add b", "echo mine > c", "git checkout -q -b other"] {
@@ -2965,14 +2967,14 @@ mod tests {
         let t = tempfile::tempdir().unwrap();
         let repo = t.path().join("repo");
         std::fs::create_dir(&repo).unwrap();
-        sh(&repo, "git init -q -b main && git config user.email t@t && git config user.name t && \
+        sh(&repo, "git init -q -b main && git config core.autocrlf false && git config user.email t@t && git config user.name t && \
                    printf 'a\\n' > a.txt && git add -A && git commit -qm init && git branch goal/x");
         let gdir = t.path().join("goal");
-        sh(&repo, &format!("git worktree add -q {} goal/x", gdir.display()));
+        sh(&repo, &format!("git worktree add -q '{}' goal/x", gdir.display()));
         let item = |name: &str, file: &str, text: &str| {
             sh(&repo, &format!("git checkout -q -b {name} goal/x && printf '{text}' > {file} && git add -A && git commit -qm {name} && git checkout -q main"));
         };
-        let check = Some("grep -q ok a.txt");
+        let check = Some("git grep --no-index -q ok a.txt"); // the same in sh and cmd
         let limit = Duration::from_secs(30);
 
         sh(&gdir, "touch $(git rev-parse --git-path index.lock) && ! git commit -q --allow-empty -m locked 2>/dev/null");
@@ -3000,7 +3002,7 @@ mod tests {
 
         // The check sees the merge before the goal branch does, so a crash during it leaves the branch alone, …
         item("slow", "c.txt", "c\\n");
-        let unmoved = format!("test -f c.txt && test \"$(git rev-parse HEAD)\" = {}", head(&gdir).trim());
+        let unmoved = format!("git ls-files --error-unmatch c.txt && git merge-base --is-ancestor HEAD {}", head(&gdir).trim());
         sh(&gdir, "git merge -q --no-ff --no-commit slow"); // as a kill mid-check leaves it
         let Merge::Merged(stat) = merge_item(&gdir, "slow", Some(&unmoved), limit, &Value::Null).await.unwrap() else { panic!("picked up again") };
         // … and one merged just before the close is known as merged, not as a worker that did nothing.

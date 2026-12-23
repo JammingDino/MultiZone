@@ -1,3 +1,4 @@
+import { typeahead, wrapTab } from "@/lib/keyboard";
 import { useEffect, useLayoutEffect, useRef, useState } from "react";
 import type { LucideIcon } from "lucide-react";
 import { ChevronRight, Ellipsis } from "lucide-react";
@@ -50,9 +51,11 @@ export function BoardMenu({ x, y, model, onClose, held, big }: { x: number; y: n
   const arrow = (e: React.KeyboardEvent) => {
     if (e.key === "ArrowLeft" && sub) { e.preventDefault(); e.stopPropagation(); back(); return; }
     if (e.key === "ArrowRight" && (document.activeElement as HTMLElement | null)?.getAttribute("aria-haspopup") === "menu") { e.preventDefault(); e.stopPropagation(); (document.activeElement as HTMLElement).click(); return; }
-    if (e.key !== "ArrowDown" && e.key !== "ArrowUp" && e.key !== "Home" && e.key !== "End") return;
+    if (ref.current) wrapTab(e as React.KeyboardEvent<HTMLElement>, ref.current);
+    const letter = e.key.length === 1 && e.key !== " " && !(e.ctrlKey || e.metaKey || e.altKey);
+    if (!letter && e.key !== "ArrowDown" && e.key !== "ArrowUp" && e.key !== "Home" && e.key !== "End") return;
     const items = [...(ref.current?.querySelectorAll<HTMLElement>("[role=menuitem]:not(:disabled), [data-mg] button") ?? [])], i = items.indexOf(document.activeElement as HTMLElement);
-    const next = e.key === "Home" ? 0 : e.key === "End" ? items.length - 1 : e.key === "ArrowDown" ? (i + 1) % items.length : (i <= 0 ? items.length - 1 : i - 1);
+    const next = letter ? typeahead(e, items, i) ?? i : e.key === "Home" ? 0 : e.key === "End" ? items.length - 1 : e.key === "ArrowDown" ? (i + 1) % items.length : (i <= 0 ? items.length - 1 : i - 1);
     e.preventDefault(); e.stopPropagation(); items[next]?.focus();
   };
   // Kept wholly inside the board: measured once it is drawn, and again when a sub-menu changes its size.

@@ -682,7 +682,7 @@ export function MessageThread({ chatId, bottomInset = 0, inCard = false }: {
           <ActionsReady value={pageMounted}>
           <StoppedAnswers value={stopped}>
             {n > 0 && (
-              <div ref={rowsRef} data-wait={heightsRef.current.size ? undefined : ""} role="feed" aria-busy={!!streaming} className="-mb-5" style={{ paddingTop: pad.above, paddingBottom: pad.below }}>
+              <div ref={rowsRef} data-wait={heightsRef.current.size ? undefined : ""} role="feed" aria-label="Messages" aria-busy={!!streaming} className="-mb-5" style={{ paddingTop: pad.above, paddingBottom: pad.below }}>
                 {units.slice(start, end).map((unit, j) => {
                   const i = start + j;
                   const spansFull = columnsMode && unit.type === "bot" && unit.perspectives.length > 0;
@@ -698,6 +698,7 @@ export function MessageThread({ chatId, bottomInset = 0, inCard = false }: {
                       data-i={i}
                       data-msg={unit.type === "user" ? unit.message.id : unit.messageIds.join(" ")}
                       role="article"
+                      aria-label={unit.type === "user" ? "Your message" : "Answer"}
                       aria-posinset={i + 1}
                       aria-setsize={n}
                       className={`pb-5 ${spansFull ? "" : columnsMode ? "mx-auto w-full max-w-3xl" : "flex flex-col gap-5"}`}

@@ -10,8 +10,10 @@ import { reportError } from "@/lib/reportError";
 import { newBoard } from "@/components/Sidebar/BoardList";
 import { clearChatNotices, notifyWaiting } from "@/lib/notify";
 import { afterPaint } from "@/lib/afterPaint";
+import { whenSeen } from "@/lib/appActivity";
 
 let primed = false;
+const tagsSoon = whenSeen(() => useApp.getState().refreshTags());
 
 /** `main.tsx` asks before the app is mounted, so the first mount doesn't. Every later one does: pairing with another computer mounts it again. */
 export function primeAppData(): Promise<unknown> {
@@ -127,7 +129,7 @@ export function useAppData() {
       // A generated title arrives as `chat-title-updated`, which puts it in the list without reading it.
       else if (path.startsWith("/api/chats") && !path.endsWith("/generate-title")) {
         void refreshChatsSoon();
-        s.refreshTags();
+        tagsSoon();
         // Zones that answer side by side added, removed or promoted to primary; models bring zones of their own.
         const zones = /^\/api\/chats\/([^/]+)\/(perspectives|zone|models)$/.exec(path);
         if (zones) void s.loadChatZones(zones[1]);

@@ -18,7 +18,7 @@ if (installed.status !== 0 || !installed.stdout.split("\n").includes(target)) {
 const env = { ...process.env };
 const ndk = spawnSync("which", [`${target}-clang`]).status === 0 || process.env.CC_aarch64_linux_android;
 if (!ndk) {
-  const stub = new URL("./android-stub/", import.meta.url).pathname;
+  const stub = new URL("./c-stub/", import.meta.url).pathname;
   env.CC_aarch64_linux_android = stub + "cc";
   env.CXX_aarch64_linux_android = stub + "cc";
   env.AR_aarch64_linux_android = stub + "ar";

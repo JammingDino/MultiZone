@@ -53,6 +53,7 @@ function end() {
   removeEventListener("pointerdown", end);
   removeEventListener("keydown", end);
   delete html.dataset.splash;
+  player?.leave(); // drawn on this thread, it would ask for frames until it is told to go
   worker?.terminate();
   canvas?.remove();
   worker = canvas = player = null;
