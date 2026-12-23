@@ -109,6 +109,17 @@ ends up shrinking". It had a fifth of the row, so 318 px in a 1600 px window was
 - **Layouts from before** get the width they show, at least 15 rem, and at least the usual 18 if the sidebar still had its
   first fifth or more (a small window had squeezed it, not the user).
 - `sideColumns: "share"` (Settings > Appearance > Panes, "Side columns grow and shrink") is the old way.
+- **Frames while the window is resized** (production builds, Chromium on the Mac mini, 60 sizes in a row, old and new in turn):
+
+  | Work in a frame | Before | After |
+  |---|---|---|
+  | Laptop, 1600 to 1000 wide, slowed twice, median (5 runs) | 5.3–5.5 ms | 2.6–3.4 ms |
+  | The same, 95 of 100 frames | 6.8–7.1 ms | 5.4–5.8 ms |
+  | 4K, 3840 to 2400 wide, median (4 runs) | 3.0–3.1 ms | 2.1 ms |
+  | The same, 95 of 100 frames | 3.7–4.1 ms | 2.4–2.5 ms |
+  | The same, worst frame | 7.6–9.9 ms | 3.7–7.0 ms |
+
+  The sidebar no longer wraps its rows again at each size (61 widths before, one now).
 
 
 

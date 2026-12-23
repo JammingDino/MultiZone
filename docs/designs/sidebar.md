@@ -43,7 +43,7 @@ are happening now.
   (`src/lib/boardThumbs.ts`).
 - **Pins** have their own table (`pins`), so pinning a board doesn't send its ink to the other devices or clash with
   someone drawing on it. A pin on a locked chat stays on its device, like everything about that chat.
-- **One time style.** 9:40 today, Tue in the last week, 18 Dec before that, with the year when it isn't this one. The
+- **One time style.** 9:40 today, Tue since Monday (and yesterday), 18 Dec before that, with the year when it is not this one. The
   hours follow the system's clock.
 - **Nothing only on hover.** With a mouse the menu button takes the time's place; by touch it is always there, 44 px.
 
