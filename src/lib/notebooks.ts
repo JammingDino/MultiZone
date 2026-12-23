@@ -26,6 +26,7 @@ function listen() {
   if (hears) return;
   hears = true;
   void api.onNotebooksChanged((e) => { if (users.get(e.id)) read(e.id); boards.forEach((f) => f(e.boardId)); });
+  void api.onBoardsChanged((e) => { if (e.deleted) boards.forEach((f) => f(e.id)); }); // its notebooks went with it
 }
 const watch = (f: () => void) => { const g = () => f(); noteWatch.add(g); return () => void noteWatch.delete(g); };
 /** Notebook `id` with all that was said, for as long as something shows it. */
