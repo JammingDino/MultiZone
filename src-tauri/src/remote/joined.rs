@@ -347,17 +347,29 @@ fn relays() -> &'static Mutex<HashSet<String>> {
     R.get_or_init(Default::default)
 }
 
-/// Keep one relay of the host's event stream running per live joined board (started again by the next read if it drops).
+/// A stream silent for this long is dead (the computer slept, the network changed): the host says something every few seconds.
+const QUIET: Duration = Duration::from_secs(crate::api::events::KEEPALIVE_SECS * 6);
+
+/// Keep one relay of the host's event stream running per live joined board, opened again when it drops: a board
+/// that is only being looked at reads nothing by itself.
 pub fn ensure_relay(db: &SqlitePool, j: &Joined) {
     let Some(app) = APP.get().cloned() else { return };
     if j.ended || !relays().lock().map(|mut r| r.insert(j.board_id.clone())).unwrap_or(false) {
         return;
     }
-    let (db, j) = (db.clone(), j.clone());
+    let (db, id) = (db.clone(), j.board_id.clone());
     tauri::async_runtime::spawn(async move {
-        let _ = relay(&app, &db, &j).await;
+        let tell = |ev: &str, v: Value| drop(app.emit(ev, v));
+        if let Ok(Some(token)) = crate::secret_store::get(&db, &key(&id)).await {
+            let (mut again, mut wait) = (false, 5);
+            while let Some(j) = get(&db, &id).await.filter(|j| !j.ended) {
+                let was_open = relay(&db, &j, &token, QUIET, again, &tell).await;
+                (again, wait) = (true, if was_open { 5 } else { (wait * 2).min(60) });
+                tokio::time::sleep(Duration::from_secs(wait)).await;
+            }
+        }
         if let Ok(mut r) = relays().lock() {
-            r.remove(&j.board_id);
+            r.remove(&id);
         }
     });
 }
@@ -396,39 +408,45 @@ pub fn relayed(j: &Joined, ev: &str, data: &str) -> Option<(&'static str, Value)
     }
 }
 
-async fn relay(app: &AppHandle, db: &SqlitePool, j: &Joined) -> AppResult<()> {
-    let Some(token) = crate::secret_store::get(db, &key(&j.board_id)).await? else { return Ok(()) };
-    let r = http().get(format!("{}/api/guest/events", j.base)).bearer_auth(token).send().await.map_err(|_| unreachable(&j.base))?;
+/// Follow the host's stream until it drops or is `quiet` for that long; whether it was open at all. `again`: one was
+/// followed before, so the board is read again for what was missed.
+async fn relay(db: &SqlitePool, j: &Joined, token: &str, quiet: Duration, again: bool, tell: &(dyn Fn(&str, Value) + Sync)) -> bool {
+    let changed = || tell("boards-changed", json!({ "id": j.board_id, "deleted": false, "source": "host" }));
+    let ask = http().get(format!("{}/api/guest/events", j.base)).bearer_auth(token).send();
+    let Ok(Ok(r)) = tokio::time::timeout(quiet, ask).await else { return false };
     if r.status() == reqwest::StatusCode::UNAUTHORIZED {
         end(db, &j.board_id).await;
-        crate::commands::boards::announce(app, &j.board_id, false, Some("host"));
-        return Ok(());
+        changed();
+        return false;
     }
     if !r.status().is_success() {
-        return Ok(());
+        return false;
+    }
+    if again {
+        changed();
     }
     let mut s = r.bytes_stream();
     let mut buf: Vec<u8> = Vec::new();
-    while let Some(chunk) = s.next().await {
-        buf.extend_from_slice(&chunk.map_err(|_| unreachable(&j.base))?);
+    while let Ok(Some(Ok(chunk))) = tokio::time::timeout(quiet, s.next()).await {
+        buf.extend_from_slice(&chunk);
         while let Some(i) = buf.windows(2).position(|w| w == b"\n\n") {
             let block = String::from_utf8_lossy(&buf[..i]).replace('\r', "");
             buf.drain(..i + 2);
             let (ev, data) = sse_block(&block);
             if get(db, &j.board_id).await.is_none() {
-                return Ok(()); // left: the stream is dropped, so the host sees us go
+                return true; // left: the stream is dropped, so the host sees us go
             }
             if ev == "ended" {
                 end(db, &j.board_id).await;
-                crate::commands::boards::announce(app, &j.board_id, false, Some("host"));
-                return Ok(());
+                changed();
+                return true;
             }
             if let Some((name, payload)) = relayed(j, &ev, &data) {
-                let _ = app.emit(name, payload);
+                tell(name, payload);
             }
         }
     }
-    Ok(())
+    true
 }
 
 #[cfg(test)]
@@ -491,6 +509,24 @@ mod tests {
         let big = base64::engine::general_purpose::STANDARD.encode(vec![0u8; crate::remote::share::MAX_GUEST_IMAGE + 1]);
         assert!(picture_bytes(&format!("data:image/png;base64,{big}")).unwrap_err().to_string().contains("4 MB"));
         assert!(picture_bytes("data:,hello").is_err());
+    }
+
+    /// The computer slept or the network changed: the connection looks open and says nothing. It is given up, and the next one reads what was missed.
+    #[tokio::test]
+    async fn a_silent_stream_is_given_up_and_the_next_one_reads_the_board_again() {
+        let db = SqlitePool::connect("sqlite::memory:").await.unwrap();
+        crate::db::MIGRATOR.run(&db).await.unwrap();
+        let l = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let j = Joined { base: format!("http://{}", l.local_addr().unwrap()), ..j() };
+        let silent = || axum::response::Sse::new(futures_util::stream::pending::<Result<axum::response::sse::Event, std::convert::Infallible>>());
+        tokio::spawn(async move { axum::serve(l, axum::Router::new().route("/api/guest/events", axum::routing::get(move || async move { silent() }))).await.unwrap() });
+        let told = Mutex::new(Vec::new());
+        let tell = |ev: &str, v: Value| told.lock().unwrap().push((ev.to_string(), v["id"].clone()));
+        for again in [false, true] {
+            let open = tokio::time::timeout(Duration::from_secs(20), relay(&db, &j, "tok", Duration::from_millis(300), again, &tell)).await;
+            assert!(open.expect("given up"), "it was open");
+        }
+        assert_eq!(*told.lock().unwrap(), [("boards-changed".to_string(), json!("local"))]);
     }
 
     #[test]
