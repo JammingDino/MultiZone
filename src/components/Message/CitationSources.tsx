@@ -2,7 +2,8 @@ import { useState } from "react";
 import { useKept } from "@/lib/kept";
 import { ChevronDown, ChevronRight, Link2, FileType, Database } from "lucide-react";
 import { citationKey, type Citation } from "@/lib/citations";
-import { openPath, revealPath } from "@/lib/tauri";
+import { openPath } from "@/lib/tauri";
+import { openSource } from "@/lib/openSource";
 import { reportError } from "@/lib/reportError";
 
 function hostname(url: string): string {
@@ -113,17 +114,14 @@ function SourceRow({ c, numbered = false }: { c: Citation; numbered?: boolean })
           <span className="shrink-0 text-[var(--color-text-muted)]">— {hostname(c.url)}</span>
         </a>
       ) : c.kind === "knowledge" && c.absPath ? (
-        // A file the model read or matched. Clicking shows it in the OS file
-        // manager with the item selected — the file-source equivalent of a web
-        // source opening its page. Deliberately not `openPath`: a citation is a
-        // provenance claim, and checking it should not launch Excel, a browser,
-        // or in the worst case run a script.
+        // A file the model read or matched. Clicking opens it in a tab beside the
+        // answer. Deliberately not `openPath`: a citation is a provenance claim,
+        // and checking it should not launch Excel, a browser, or in the worst
+        // case run a script.
         <button
-          onClick={() =>
-            revealPath(c.absPath!).catch(reportError("Couldn't show it in its folder"))
-          }
+          onClick={() => openSource(c.absPath!)}
           className="flex min-w-0 items-baseline gap-1 text-left text-[var(--color-accent)] hover:underline"
-          title={`Show in its folder: ${c.absPath}`}
+          title={`Open beside the chat: ${c.absPath}`}
         >
           <Database size={11} className="shrink-0 translate-y-0.5" />
           <span className="truncate">{c.fileName ?? c.title}</span>
