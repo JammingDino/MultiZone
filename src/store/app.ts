@@ -39,7 +39,7 @@ import type { PendingAttachment } from "@/lib/attachFiles";
 import { errorText, isGuestsLimit } from "@/lib/errors";
 import { reportError } from "@/lib/reportError";
 import {
-  HOME_TAB, activeChat, chatOf, chatTab, planOf, closeTab, closeWhere, floatTab, focusedGroup, initialLayout, navigate, openBeside, openTab,
+  HOME_TAB, activeChat, restoredChat, chatOf, chatTab, planOf, closeTab, closeWhere, floatTab, focusedGroup, initialLayout, navigate, openBeside, openTab,
   SIDEBAR_TAB, DEFAULT_SECTIONS, allGroups, dockPanel, ensureHome, isPanelTab, revealSection, sectionOf, sectionTab,
   isShowing, parseLayout, type TabLayout, SETTINGS_TAB, settingsOpensIn,
   TAB_LAYOUT_KEY,
@@ -91,6 +91,11 @@ function readStoredLayout(): TabLayout | null {
   } catch {
     return null;
   }
+}
+// The chat the side panes were about, for the next start (`restoredChat`).
+const LAST_CHAT_KEY = "ui.lastChat";
+function readLastChat(): string | null {
+  try { return localStorage.getItem(LAST_CHAT_KEY); } catch { return null; }
 }
 function writeTabLayout(l: TabLayout) {
   if (api.WINDOW !== "main") return;
@@ -1517,8 +1522,8 @@ export const useApp = create<AppStore>()(batchable((set, get) => ({
   chatTagLinks: [],
   chatZonesByChat: {},
 
-  // A file or Settings left in front still has a chat behind it in its pane.
-  activeChatId: chatOf(focusedGroup(INITIAL_LAYOUT).active) ?? focusedGroup(INITIAL_LAYOUT).tabs.map(chatOf).find(Boolean) ?? activeChat(INITIAL_LAYOUT, null),
+  // A file or Settings left in front still has a chat behind it.
+  activeChatId: restoredChat(INITIAL_LAYOUT, readLastChat()),
   messagesByChat: {},
   streamingByChat: {},
   perspectiveStreamsByChat: {},
@@ -3313,3 +3318,7 @@ if (typeof window !== "undefined") {
     useApp.setState(wasPhone ? { sidebarOpen: false, workspaceOpen: false } : panelFlags(useApp.getState().tabLayout));
   });
 }
+
+if (api.WINDOW === "main") useApp.subscribe((s, was) => {
+  if (s.activeChatId && s.activeChatId !== was.activeChatId) try { localStorage.setItem(LAST_CHAT_KEY, s.activeChatId); } catch { /* storage off */ }
+});

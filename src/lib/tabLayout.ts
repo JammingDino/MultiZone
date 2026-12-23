@@ -136,6 +136,16 @@ export function activeChat(layout: TabLayout, kept: string | null): string | nul
   return kept ?? allGroups(layout).map((g) => chatOf(g.active)).find(Boolean) ?? null;
 }
 
+/**
+ * The same as the app starts again, `last` being the chat it was about when it closed. A file, board or goal left in
+ * front keeps that one while it still has a tab; failing that, a chat in its pane, then one on screen.
+ */
+export function restoredChat(layout: TabLayout, last: string | null): string | null {
+  const g = focusedGroup(layout);
+  const kept = isAuxTab(g.active) && last && allGroups(layout).some((x) => x.tabs.includes(chatTab(last))) ? last : null;
+  return kept ?? chatOf(g.active) ?? g.tabs.map(chatOf).find(Boolean) ?? activeChat(layout, null);
+}
+
 /** The focused group if it is tiled, else the first tiled one: what a split splits. */
 function tiledFocus(layout: TabLayout): TabGroup {
   const tiled = groups(layout.root);
