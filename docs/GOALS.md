@@ -73,7 +73,7 @@ All routes take the session token like every other route. Changes emit `goals-ch
 | `POST /api/goals/:id/checkin` | Check in now (204; the turn runs on) |
 | `POST /api/goals/:id/items` | Replace the items not yet started: `{items: [{title or step, detail?, acceptance?}]}`; merged, failed and working ones stay, and one named again is not added twice |
 | `POST /api/goal-cards/:id` | Answer a card: `{rating? 1-10, ticked?, comment?}` (an empty comment clears it) |
-| `DELETE /api/goals/:id` | Cancel if live, then delete the record. Branches and chats stay. **A general goal's copy or scratch folders are deleted, with changes never applied** (read `GET /api/goals/:id/changes` first). `?deleteBoard=true` also deletes the results board, default keep |
+| `DELETE /api/goals/:id` | Cancel if live, then delete the record, once the workers have stopped and their work is saved. Branches and chats stay. **A general goal's copy or scratch folders are deleted, with changes never applied** (read `GET /api/goals/:id/changes` first). `?deleteBoard=true` also deletes the results board, default keep |
 
 The workers' and the lead's chats are ordinary chats: read them with `GET /api/chats/:id/messages`. The check-in clock is `GET /api/schedules` (the run named "Goal check-in: ..."); `POST /api/schedules/:id/run` checks in now, as the clock does.
 

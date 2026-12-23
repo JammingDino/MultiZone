@@ -2010,13 +2010,26 @@ async fn stop_turns(app: &AppHandle, chats: &[String]) -> HashSet<String> {
     chats.iter().filter(|c| map.contains_key(*c)).cloned().collect()
 }
 
+/// The goal, for the one that ends it: waits for a cancel still saving its work. No guard: it has ended, and nothing is left
+/// to save. An item still "working" in a cancelled goal is one that a cancel cut short (the app closed) never got to.
+async fn to_end(db: &SqlitePool, id: &str) -> AppResult<(Goal, Option<tokio::sync::OwnedMutexGuard<()>>)> {
+    let guard = lock_for(&format!("end {id}")).lock_owned().await;
+    let goal = get(db, id).await?;
+    let ended = goal.status == "done" || (goal.status == "cancelled" && !items(db, id).await?.iter().any(|i| i.status == "working"));
+    Ok((goal, (!ended).then_some(guard)))
+}
+
+/// Cancel a goal, or wait for the cancel under way. In a task of its own: whoever asked may go before the work is saved (the
+/// lead's own turn, which this stops, or a phone that loses its connection).
 pub async fn cancel(app: &AppHandle, id: &str) -> AppResult<Goal> {
+    let (app, id) = (app.clone(), id.to_string());
+    tauri::async_runtime::spawn(async move { cancel_now(&app, &id).await }).await.map_err(|e| AppError::Other(e.to_string()))?
+}
+
+async fn cancel_now(app: &AppHandle, id: &str) -> AppResult<Goal> {
     let state = app.state::<AppState>();
     let db = state.db.clone();
-    let goal = get(&db, id).await?;
-    if matches!(goal.status.as_str(), "cancelled" | "done") {
-        return Ok(goal);
-    }
+    let (goal, Some(_ending)) = to_end(&db, id).await? else { return get(&db, id).await };
     let kept = if goal.has_copy() { "its copy is" } else if goal.general() { "its files are" } else { "its branches are" };
     set_status(&db, id, "cancelled", Some(&format!("Cancelled: {kept} kept."))).await?;
     if let Some(sid) = &goal.schedule_id {
@@ -2039,11 +2052,6 @@ pub async fn cancel(app: &AppHandle, id: &str) -> AppResult<Goal> {
     let mut trees = vec![];
     let mut left = vec![];
     for it in &all {
-        if it.status == "working" {
-            // It spent money before the cancel; the status goes back to pending, so no estimate learns from it.
-            snapshot(&db, &it.id).await;
-            sqlx::query("UPDATE goal_items SET status = 'pending', updated_at = ?2 WHERE id = ?1").bind(&it.id).bind(now_ts()).execute(&db).await?;
-        }
         if let (Some(d), Some(b)) = (&it.work_dir, &it.branch) {
             if it.chat_id.as_ref().is_some_and(|c| running.contains(c)) {
                 left.push(PathBuf::from(d));
@@ -2054,6 +2062,12 @@ pub async fn cancel(app: &AppHandle, id: &str) -> AppResult<Goal> {
     }
     let root = goal_root(app, id)?;
     left.extend(cancel_files(goal.general(), Path::new(&goal.folder), &root, &trees).await);
+    // Last: until then `to_end` knows that this isn't finished.
+    for it in all.iter().filter(|i| i.status == "working") {
+        // It spent money before the cancel; the status goes back to pending, so no estimate learns from it.
+        snapshot(&db, &it.id).await;
+        sqlx::query("UPDATE goal_items SET status = 'pending', updated_at = ?2 WHERE id = ?1").bind(&it.id).bind(now_ts()).execute(&db).await?;
+    }
     let mut body = if goal.has_copy() {
         format!("Nothing more runs. The copy is kept until you delete the goal. {}", copy_summary(app, &goal).await)
     } else if goal.general() {
@@ -2070,7 +2084,7 @@ pub async fn cancel(app: &AppHandle, id: &str) -> AppResult<Goal> {
     get(&db, id).await
 }
 
-/// Delete a goal's record (cancelling it first if it is live). Branches and chats are kept; the results board too unless
+/// Delete a goal's record (cancelling it first if it is live, or waiting for the cancel under way). Branches and chats are kept; the results board too unless
 /// `with_board`. A general goal's copy or scratch folders are deleted, with anything not applied.
 pub async fn delete(app: &AppHandle, id: &str, with_board: bool) -> AppResult<()> {
     let db = app.state::<AppState>().db.clone();
@@ -2142,6 +2156,12 @@ pub fn start(app: AppHandle) {
         for g in list(&db).await.unwrap_or_default() {
             let all = items(&db, &g.id).await.unwrap_or_default();
             clear_leftovers(&app, &g, &all).await;
+            if g.status == "cancelled" && all.iter().any(|i| i.status == "working") {
+                // The app closed before its cancel had saved the work.
+                if let Err(e) = cancel(&app, &g.id).await {
+                    tracing::warn!("goal {}: {e}", g.id);
+                }
+            }
             if !matches!(g.status.as_str(), "planning" | "running" | "paused") {
                 continue;
             }
@@ -2443,6 +2463,26 @@ mod tests {
         // A script names no tree: what is there now is applied.
         assert_eq!(apply_copy(&db, &goal, &mut copy, None).await.unwrap(), ["late.txt"]);
         assert!(crate::compete::diff(&copy).await.unwrap().trim().is_empty());
+    }
+
+    #[tokio::test]
+    async fn a_delete_waits_for_the_cancel_that_is_saving_the_work() {
+        let db = SqlitePool::connect("sqlite::memory:").await.unwrap();
+        crate::db::MIGRATOR.run(&db).await.unwrap();
+        let id = new_id();
+        sqlx::query("INSERT INTO goals (id, title, description, folder, base_branch, goal_branch, status, created_at, updated_at) VALUES (?1, 'T', 'd', '/f', 'main', 'goal/t', 'running', 0, 0)").bind(&id).execute(&db).await.unwrap();
+        sqlx::query("INSERT INTO goal_items (id, goal_id, position, title, status, created_at, updated_at) VALUES ('i', ?1, 1, 'I', 'working', 0, 0)").bind(&id).execute(&db).await.unwrap();
+        let cancel = to_end(&db, &id).await.unwrap().1;
+        assert!(cancel.is_some());
+        set_status(&db, &id, "cancelled", None).await.unwrap();
+        let mut delete = Box::pin(to_end(&db, &id));
+        assert!(tokio::time::timeout(Duration::from_millis(100), &mut delete).await.is_err(), "it went on while the work was being saved");
+        sqlx::query("UPDATE goal_items SET status = 'pending'").execute(&db).await.unwrap();
+        drop(cancel);
+        assert!(delete.await.unwrap().1.is_none(), "saved: nothing left to do");
+        // A cancel the app closed on is finished by the next one to ask.
+        sqlx::query("UPDATE goal_items SET status = 'working'").execute(&db).await.unwrap();
+        assert!(to_end(&db, &id).await.unwrap().1.is_some());
     }
 
     #[test]
