@@ -644,6 +644,8 @@ type Handler = (event: { payload: any }) => void;
 const handlers = new Map<string, Set<Handler>>();
 let streamController: AbortController | null = null;
 let streamStarted = false;
+/** Goes up each time the stream is torn down: a loop from before then ends, though a new one has started since. Every wake of a phone left one more connection open for good, and each event was handled once for each. */
+let streamRun = 0;
 
 /**
  * Subscribe to an app event — over IPC on the desktop, over one SSE stream on a
@@ -699,6 +701,7 @@ export function connection(): ConnectionState {
 }
 
 function closeEventStream() {
+  streamRun++;
   streamController?.abort();
   streamController = null;
   streamStarted = false;
@@ -743,8 +746,9 @@ async function runEventStream() {
   // the common reason a phone is retrying is that its owner is walking towards
   // the machine, and `wake()` above covers the pocket case.
   let delay = 1000;
+  const run = streamRun;
 
-  while (streamStarted && session) {
+  while (streamStarted && session && run === streamRun) {
     const controller = new AbortController();
     streamController = controller;
     // Only the *connect* is deadlined. Once the headers are in, the stream is
@@ -787,12 +791,12 @@ async function runEventStream() {
     } catch {
       // Includes the ordinary case of the connection being closed by a router,
       // a sleeping laptop, or a Wi-Fi handover.
-      setConnectionState("offline");
+      if (run === streamRun) setConnectionState("offline");
     } finally {
       clearTimeout(deadline);
     }
 
-    if (!streamStarted) return;
+    if (!streamStarted || run !== streamRun) return;
     await sleep(delay);
     delay = Math.min(delay * 2, 10_000);
   }
