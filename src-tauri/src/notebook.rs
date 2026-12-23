@@ -771,7 +771,7 @@ pub async fn create(app: &AppHandle, v: &Value) -> AppResult<Notebook> {
         put_card(db, &get(db, &id).await?, &at).await?;
         boards::announce(app, &board.id, false, None);
     }
-    render(app, &id).await?;
+    render(app, &id).await;
     render_others(app, &board.id, &id).await;
     let nb = get(db, &id).await?;
     announce(app, &nb);
@@ -838,7 +838,7 @@ fn is_card_of(i: &Value, id: &str) -> bool { i["t"] == "notebook" && i["notebook
 /// Puts the notebook's card on its board (or `boardId`), or changes the one it has there: `{x?, y?, w?, h?, tab?, page?}`.
 /// Answers {board, item}.
 async fn put_card(db: &SqlitePool, nb: &Notebook, v: &Value) -> AppResult<Value> {
-    if let Some(t) = v["tab"].as_str().filter(|t| !TABS.contains(t)) { return Err(AppError::Invalid(format!("{t} is not one of a notebook's tabs: {}", TABS.join(", ")))); }
+    tab_ok(v)?;
     let board = v["boardId"].as_str().filter(|b| !b.is_empty()).unwrap_or(&nb.board_id);
     for _ in 0..12 {
         let b = boards::get(db, board).await?;
@@ -860,6 +860,19 @@ async fn put_card(db: &SqlitePool, nb: &Notebook, v: &Value) -> AppResult<Value>
         }
     }
     Err(AppError::Conflict(boards::STALE.into()))
+}
+
+/// Refuses a card (`{notebook, tab?}`) that `put_card` could not put on a board.
+pub async fn placeable(db: &SqlitePool, v: &Value) -> AppResult<()> {
+    tab_ok(v)?;
+    get(db, v["notebook"].as_str().unwrap_or("")).await.map(|_| ())
+}
+
+fn tab_ok(v: &Value) -> AppResult<()> {
+    match v["tab"].as_str().filter(|t| !TABS.contains(t)) {
+        Some(t) => Err(AppError::Invalid(format!("{t} is not one of a notebook's tabs: {}", TABS.join(", ")))),
+        None => Ok(()),
+    }
 }
 
 /// The notebook's card: put on the board, moved, sized, or given a tab (see `put_card`). With `once`, only if it never had
@@ -896,44 +909,57 @@ async fn boards_of(db: &SqlitePool, id: &str) -> AppResult<Vec<String>> {
 async fn render_others(app: &AppHandle, board_id: &str, except: &str) {
     let Ok(all) = list(&app.state::<AppState>().db, Some(board_id)).await else { return };
     for n in all.into_iter().filter(|n| n.id != except) {
-        if let Err(e) = render(app, &n.id).await { tracing::warn!("notebook {}: redraw: {e}", n.id); }
+        render(app, &n.id).await;
     }
 }
 
 /// Bring what boards show of the notebook up to date: what its cards carry, and its pages where it has them.
-async fn render(app: &AppHandle, id: &str) -> AppResult<()> {
+/// What it shows is saved already: a board that can't take it (one that is full) is no failure of what was done to the notebook.
+async fn render(app: &AppHandle, id: &str) {
     let db = &app.state::<AppState>().db;
-    for b in draw(db, id, wants_pages(db).await).await? { boards::announce(app, &b, false, None); }
-    Ok(())
+    match draw(db, id, wants_pages(db).await).await {
+        Ok(changed) => for b in changed { boards::announce(app, &b, false, None); },
+        Err(e) => tracing::warn!("notebook {id}: redraw: {e}"),
+    }
 }
 
 /// `lay_out`: give it its pages; without, only pages it has already are redrawn. Everything else on the boards stays.
-/// Answers the boards it changed.
+/// Answers the boards it changed. One that can't take it doesn't stop the others; it is an error for the board asked to be laid out.
 async fn draw(db: &SqlitePool, id: &str, lay_out: bool) -> AppResult<Vec<String>> {
     let nb = get(db, id).await?;
     let kept = keep(&nb);
-    let mut changed = vec![];
+    let (mut changed, mut failed) = (vec![], None);
     for b in boards_of(db, id).await? {
-        let mut tries = 0;
-        loop {
-            let board = boards::get(db, &b).await?;
-            let had: Vec<Value> = board.items.and_then(|i| i.as_array().cloned()).unwrap_or_default();
-            let mut items = had.clone();
-            for i in items.iter_mut().filter(|i| is_card_of(i, id)) { i["keep"] = kept.clone(); }
-            let mut pages = board.pages.clone();
-            if b == nb.board_id && (lay_out || has_pages(&board.pages, &had, &nb)) {
-                items.retain(|i| !drawn_by(i, id));
-                items.extend(page_items(db, &nb).await?);
-                pages = with_pages(&board.pages, &nb.page_tag, &nb.title);
-            }
-            if items == had && pages == board.pages { break; }
-            match boards::update(db, &b, &json!({ "items": items, "pages": pages, "baseRev": board.updated_at, "knows": boards::GRID_KINDS })).await {
-                Err(AppError::Conflict(_)) if tries < 12 => tries += 1, // someone is drawing: again, on what they drew
-                r => { r?; changed.push(b); break; }
-            }
+        match draw_on(db, &nb, &kept, &b, lay_out).await {
+            Ok(true) => changed.push(b),
+            Ok(false) => {}
+            Err(e) if lay_out && b == nb.board_id => failed = Some(e),
+            Err(e) => tracing::warn!("notebook {id} on board {b}: {e}"),
         }
     }
-    Ok(changed)
+    failed.map_or(Ok(changed), Err)
+}
+
+/// Whether board `b` changed.
+async fn draw_on(db: &SqlitePool, nb: &Notebook, kept: &Value, b: &str, lay_out: bool) -> AppResult<bool> {
+    let mut tries = 0;
+    loop {
+        let board = boards::get(db, b).await?;
+        let had: Vec<Value> = board.items.and_then(|i| i.as_array().cloned()).unwrap_or_default();
+        let mut items = had.clone();
+        for i in items.iter_mut().filter(|i| is_card_of(i, &nb.id)) { i["keep"] = kept.clone(); }
+        let mut pages = board.pages.clone();
+        if b == nb.board_id && (lay_out || has_pages(&board.pages, &had, nb)) {
+            items.retain(|i| !drawn_by(i, &nb.id));
+            items.extend(page_items(db, nb).await?);
+            pages = with_pages(&board.pages, &nb.page_tag, &nb.title);
+        }
+        if items == had && pages == board.pages { return Ok(false); }
+        match boards::update(db, b, &json!({ "items": items, "pages": pages, "baseRev": board.updated_at, "knows": boards::GRID_KINDS })).await {
+            Err(AppError::Conflict(_)) if tries < 12 => tries += 1, // someone is drawing: again, on what they drew
+            r => return r.map(|_| true),
+        }
+    }
 }
 
 /// The notebook has pages of its own on the board: from before cards, or put there.
@@ -991,7 +1017,7 @@ pub async fn update(app: &AppHandle, id: &str, v: &Value) -> AppResult<Notebook>
         }
     }
     sqlx::query("UPDATE notebooks SET updated_at = ? WHERE id = ?").bind(now_ts()).bind(id).execute(db).await?;
-    render(app, id).await?;
+    render(app, id).await;
     if v.get("title").is_some() { render_others(app, &before.board_id, id).await; }
     let nb = get(db, id).await?;
     announce(app, &nb);
@@ -1238,7 +1264,7 @@ async fn edit_entries<R>(db: &SqlitePool, id: &str, f: impl FnOnce(&mut Vec<Entr
 
 /// Redraw and tell the windows, answering the notebook.
 async fn changed(app: &AppHandle, id: &str) -> AppResult<Notebook> {
-    render(app, id).await?;
+    render(app, id).await;
     let nb = get(&app.state::<AppState>().db, id).await?;
     announce(app, &nb);
     Ok(nb)
@@ -1659,7 +1685,7 @@ async fn process(app: &AppHandle, id: &str) -> AppResult<()> {
     save_segments(db, id, &segs).await?;
     let said = spoken_entries(&segs, now_ts());
     edit_entries(db, id, |es| { merge_said(es, said); Ok(()) }).await?;
-    render(app, id).await?;
+    render(app, id).await;
     write_up(app, id).await
 }
 
@@ -1694,7 +1720,7 @@ async fn write_up(app: &AppHandle, id: &str) -> AppResult<()> {
         }
         Err(e) => Some(format!("the transcript is done, but the write-up couldn't be made: {e}")),
     };
-    render(app, id).await?;
+    render(app, id).await;
     render_others(app, &nb.board_id, id).await; // their list of the recordings shows this one's length
     set_status(app, id, "ready", "", note.as_deref()).await?;
     Ok(())
