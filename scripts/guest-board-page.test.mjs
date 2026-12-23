@@ -74,3 +74,20 @@ test("a double tap on Join joins once", async () => {
   assert.equal(h.joins, 1);
   assert.equal(Stream.all.length, 1);
 });
+
+test("a page that slept through the end of the share says so by itself", async () => {
+  const h = host(), p = await open(h);
+  h.out = true;
+  p.es().drop(Stream.CLOSED); // the browser's own retry was answered 401, and it gives up
+  await until(() => !p.$("ended").classes.has("hidden") && p.$("room").classes.has("hidden"), "the board stays on the screen, and nothing says it ended");
+});
+
+test("a host that can't be reached is said, and no longer once it answers", async () => {
+  const h = host(), p = await open(h);
+  h.down = true;
+  p.es().drop(0);
+  await until(() => /reach the host/.test(p.$("notice").textContent) && !p.$("notice").classes.has("hidden"), "nothing says the host is away");
+  h.down = false;
+  p.es().send("ready");
+  assert.ok(p.$("notice").classes.has("hidden"));
+});

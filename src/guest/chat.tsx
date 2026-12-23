@@ -216,6 +216,7 @@ function Room({ first, theme, onOut }: { first: Room; theme: ReturnType<typeof u
   const [room, setRoom] = useState(first);
   const [ask, setAsk] = useState<HostAsk>({ ...emptyAsk, busy: first.busy });
   const [ended, setEnded] = useState(false);
+  const [away, setAway] = useState(false);
   const [tries, setTries] = useState(0);
   const [text, setText] = useState("");
   const log = useRef<HTMLDivElement>(null);
@@ -229,6 +230,8 @@ function Room({ first, theme, onOut }: { first: Room; theme: ReturnType<typeof u
   const reload = useCallback(async (all = false) => {
     const [r, m] = await Promise.all([call<Room>("GET", "/me"), all ? call("GET", "/messages") : null]);
     if (r.status === 401) return end();
+    if (r.status === 423) return location.reload(); // locked while this page was away: what it shows goes, and the invite is kept
+    setAway([0, 502, 504].includes(r.status)); // the last two: something in between, answering for a host that is away
     if (r.status !== 200) return;
     setRoom(r.body);
     if (r.body.theme) wear(r.body.theme);
@@ -326,6 +329,7 @@ function Room({ first, theme, onOut }: { first: Room; theme: ReturnType<typeof u
   const { me, capped, limited, ownKey, capUsd } = room;
   const writing = room.people.filter((p) => p.typing && p.id !== me.id).map((p) => p.name);
   const notice = ended ? GONE
+    : away ? "Can't reach the host just now. This page keeps trying."
     : !me.canEdit ? "The host made you view-only: you can read along, but not write."
     : ask.notice ? ask.notice.replace("The host's agent", "The agent")
     : capped && !ownKey ? `This chat has reached today's limit of $${capUsd.toFixed(2)} for all its guests together, so the agent can't answer you until tomorrow. You can still read along, and the host can raise the limit.`

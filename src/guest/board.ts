@@ -51,11 +51,13 @@ const store = (v: { token: string; code: string } | null) => { try { if (v) loca
 
 /** The words `isUnreachable` (boardLive.ts) knows: an edit then waits for the host. */
 const AWAY = "Couldn't reach the host just now. Try again in a moment.";
+const LOST = "Can't reach the host just now. This page keeps trying.";
 
 async function call(method: string, path: string, body?: unknown, chats?: string) {
   const r = await fetch(API + path, { method, headers: { "Content-Type": "application/json", ...(token ? { Authorization: `Bearer ${token}` } : {}), ...(chats ? { "X-Guest-Chats": chats } : {}) }, body: body === undefined ? undefined : JSON.stringify(body) }).catch(() => { throw new Error(AWAY); });
   const j = r.status === 204 ? {} : await r.json().catch(() => ({}));
   if (r.status === 401) { ended(); throw new Error("ended"); }
+  if (r.status === 423 && es) { es.close(); location.reload(); } // locked while this page was away: what it shows goes, and the invite is kept
   if (r.status === 502 || r.status === 504) throw new Error(AWAY); // something in between, answering for a host that is away
   if (!r.ok) throw new Error(j.error ? plainError(j.error) : `HTTP ${r.status}`);
   return j;
@@ -469,7 +471,7 @@ async function tidyChats() {
 }
 
 async function refreshMe() {
-  const v = await call("GET", "/api/guest/me").catch(() => null);
+  const v = await call("GET", "/api/guest/me").catch((e) => { if (token && !sync.offline && isUnreachable(e)) say(LOST); return null; });
   if (v && v.me.canEdit !== me.canEdit) { me = v.me; if (!me.canEdit) { tool = "pan"; drag = null; } renderTools(); }
 }
 
@@ -518,6 +520,7 @@ function ended() {
 }
 
 function listen() {
+  if (!token) return; // it ended while this waited to try again
   es = new EventSource(`${API}/api/guest/events?token=${encodeURIComponent(token)}`);
   es.addEventListener("boards-changed", () => sync.pull());
   es.addEventListener("board-cursor", (ev) => {
@@ -535,10 +538,10 @@ function listen() {
     askTimer ||= window.setTimeout(() => { askTimer = 0; drawAsk(); }, 100);
   });
   // On every (re)connect, and when the page fell behind: what was missed may be a whole answer.
-  for (const name of ["ready", "lagged"]) es.addEventListener(name, () => { if ($("notice").textContent === AWAY) $("notice").classList.add("hidden"); void loadMessages(); sync.pull(); });
+  for (const name of ["ready", "lagged"]) es.addEventListener(name, () => { if ([AWAY, LOST].includes($("notice").textContent!)) renderTools(); void loadMessages(); sync.pull(); });
   es.addEventListener("ended", ended);
-  // The browser tries again by itself, but gives up when something in between answers for the host.
-  es.onerror = (e) => { if ((e.target as EventSource).readyState === EventSource.CLOSED && token) window.setTimeout(listen, 5000); };
+  // The browser tries again by itself, but gives up when something in between answers for the host, or the share has ended: the host is asked which.
+  es.onerror = (e) => { void refreshMe(); if ((e.target as EventSource).readyState === EventSource.CLOSED && token) window.setTimeout(listen, 5000); };
 }
 
 async function enter() {
@@ -625,7 +628,7 @@ function setup() {
   const code = linkCode(), kept = stored();
   const again = () => void enter().catch((e) => {
     // Only the host's "you are out" (`ended`, which drops the token) ends an invite: away, locked or in trouble, it is kept.
-    if (token) { say(`${isUnreachable(e) ? "Can't reach the host just now." : e.message} This page keeps trying.`); window.setTimeout(again, 4000); return; }
+    if (token) { say(isUnreachable(e) ? LOST : `${e.message} This page keeps trying.`); window.setTimeout(again, 4000); return; }
     token = "";
     store(null);
     $("ended").classList.add("hidden");
