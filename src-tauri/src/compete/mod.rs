@@ -94,6 +94,8 @@ pub(crate) async fn snapshot(dir: &Path) -> AppResult<String> {
     static TURNS: std::sync::LazyLock<std::sync::Mutex<std::collections::HashMap<String, std::sync::Arc<tokio::sync::Mutex<()>>>>> = std::sync::LazyLock::new(Default::default);
     let turn = TURNS.lock().unwrap_or_else(|e| e.into_inner()).entry(index.clone()).or_default().clone();
     let _turn = turn.lock().await;
+    // With the turn ours no live call holds this private index's lock: one left there is from a killed app.
+    let _ = std::fs::remove_file(format!("{index}.lock"));
     let mut args = plain_git(&["add", "-A", "--", "."]);
     args.extend(ARTEFACTS);
     run(dir, "git", &args, &env).await?;
@@ -466,6 +468,16 @@ mod tests {
         let all = futures_util::future::join_all((0..8).map(|_| snapshot(t.path()))).await;
         let trees: Vec<String> = all.into_iter().map(|r| r.unwrap()).collect();
         assert!(trees.windows(2).all(|w| w[0] == w[1]));
+    }
+
+    #[tokio::test]
+    async fn a_lock_left_by_a_killed_app_does_not_block_the_next_snapshot() {
+        let t = repo();
+        let before = snapshot(t.path()).await.unwrap();
+        std::fs::write(format!("{}.lock", index_env(t.path()).await.unwrap()), "").unwrap();
+        std::fs::write(t.path().join(".git/index.lock"), "").unwrap();
+        assert_eq!(snapshot(t.path()).await.unwrap(), before);
+        assert!(t.path().join(".git/index.lock").exists(), "the repository's own lock is not ours to remove");
     }
 
     async fn check_copy(src: &Path, copy: &Copy) {
