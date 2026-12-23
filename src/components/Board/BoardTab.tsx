@@ -79,7 +79,7 @@ import { FlowSheet } from "./flow/list";
 import { blankConfig } from "@/components/Settings/AutomationSource";
 import { anchor as flowAnchor, fromTrigger, needs as flowSize, places as flowPlaces } from "./flow/model";
 import type { FlowApi, FlowBoard } from "./flow/store";
-import { firstView, leftFar, placesOf, placeView } from "@/lib/boardPlaces";
+import { besideView, firstView, leftFar, placesOf, placeView } from "@/lib/boardPlaces";
 import { reachable } from "@/lib/approvalHere";
 import { ChatCards, autoFor, goalFor, type FlowHost, dressCard, markSeen, restage, type CardRow, type LiveCard, type ReviewCard } from "./chatCards";
 import { part } from "@/lib/part";
@@ -4022,6 +4022,18 @@ function OpenBoard({ boardId, onGone }: { boardId: string; onGone: () => void })
     const style = (f: (b: DOMRect) => number) => reach('aside[aria-label="Style"]', f); // at the right; on a phone across the bottom
     return { l: left, t: (over + (needs.length && !narrow ? 34 : 0)) * uiK, r: Math.max(beside - left, phone ? 0 : style((b) => at.right - b.left)), b: Math.max(under * uiK, phone ? style((b) => at.bottom - b.top) : 0) };
   };
+  // The notebook opened over a board that was all in sight: the board moves over for it, and back when it is put away, unless it was moved since.
+  const bookWas = useRef(shown.notebook), bookMove = useRef<{ from: View; to: View } | null>(null);
+  useEffect(() => {
+    if (bookWas.current === shown.notebook) return;
+    bookWas.current = shown.notebook;
+    const cv = canvasRef.current, was = bookMove.current;
+    bookMove.current = null;
+    if (!cv?.clientWidth) return;
+    if (!notebookTakes) { if (was && view.end === was.to) go(was.from, 110); return; }
+    const from = view.end, to = besideView(strokes.current, cv.clientWidth, cv.clientHeight, from, clear.current(), clear.current(true), openZoom());
+    if (to) { bookMove.current = { from, to }; go(to, 110); }
+  }, [shown.notebook]); // eslint-disable-line react-hooks/exhaustive-deps -- when it is opened or put away, not when a board loads
   const line = roomLine(room, refused);
   /** Raise the size limit to the next step that holds the board (0: the next step above this limit) and save what was refused. */
   const raiseNow = (to = line?.raise ?? 0) => {

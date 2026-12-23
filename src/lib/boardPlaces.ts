@@ -32,6 +32,19 @@ export function openingView(items: BoardItem[], w: number, h: number, clear: Cle
 }
 const fromLeft = (b: Box, h: number, clear: Clear, z: number): View => ({ z, x: clear.l + 24 - b[0] * z, y: clear.t + 24 + Math.max(0, (h - clear.t - clear.b - 48 - (b[3] - b[1]) * z) / 2) - b[1] * z });
 
+/**
+ * Where the view goes as the notebook opens beside a board (`clear`; `bare`: before it) that was all in sight at `v`: all of it
+ * again in what is left, or from its left at half size, never nearer. `null`: nothing of it goes under, or the view was in the midst of it.
+ */
+export function besideView(items: BoardItem[], w: number, h: number, v: View, clear: Clear, bare: Clear, ui = 1): View | null {
+  const b = unionBox(items);
+  if (!b) return null;
+  const x0 = b[0] * v.z + v.x, x1 = b[2] * v.z + v.x, y0 = b[1] * v.z + v.y, y1 = b[3] * v.z + v.y;
+  if (x0 < bare.l - 1 || x1 > w - bare.r + 1 || y0 < bare.t - 1 || y1 > h - bare.b + 1 || (x0 >= clear.l && x1 <= w - clear.r)) return null;
+  const to = fitClear(items, w, h, clear, 24, v.z), least = Math.min(v.z, 0.5 * ui);
+  return to.z >= least ? { ...to, y: (y0 + y1) / 2 - ((b[1] + b[3]) / 2) * to.z } : fromLeft(b, h, clear, least);
+}
+
 /** Things whose words stay the size they are however close the view: closer only gives them more room. */
 const ROOMY = new Set(["chat", "window", "widget"]);
 /**

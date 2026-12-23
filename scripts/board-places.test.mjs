@@ -1,6 +1,6 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import { firstView, leftFar, openingView, placesOf, placeView } from "../src/lib/boardPlaces.ts";
+import { besideView, firstView, leftFar, openingView, placesOf, placeView } from "../src/lib/boardPlaces.ts";
 import { emptyFills } from "../src/components/Board/emptyFills.ts";
 
 const c = (x, y, w = 440, h = 320) => ({ t: "chat", chat: `${x},${y}`, x, y, w, h });
@@ -35,6 +35,17 @@ test("a board first opened with the notebook beside it starts readable, not at h
   assert.equal(at(cards(2), out), null, "all of it is readable as it is");
   assert.equal(at(cards(30), out), null, "a big board stays an overview");
   assert.equal(at([], out), null);
+});
+
+test("the notebook opened over a board that was all in sight: it all moves into what is left", () => {
+  const items = [c(0, 0), c(480, 0)], bare = { l: 0, t: 60, r: 0, b: 110 }, out = { ...bare, r: 344 }, v = { z: 0.84, x: 40, y: 200 };
+  const to = besideView(items, 860, 900, v, out, bare), right = (u) => 920 * u.z + u.x;
+  assert.ok(right(to) <= 860 - 344 && to.x >= 24 - 1e-9 && to.z < v.z, "clear of it");
+  const mid = (u) => 160 * u.z + u.y; assert.ok(Math.abs(mid(to) - mid(v)) < 1e-9, "at the height it was");
+  assert.equal(besideView([c(0, 0)], 860, 900, v, out, bare), null, "nothing goes under it: nothing moves");
+  assert.equal(besideView(items, 860, 900, { z: 1.5, x: 0, y: 0 }, out, bare), null, "in the midst of the board: left alone");
+  assert.equal(besideView([c(0, 0), c(1200, 0)], 860, 900, { z: 0.51, x: 10, y: 200 }, out, bare).z, 0.5, "never under half size: from its left");
+  assert.equal(besideView([], 860, 900, v, out, bare), null);
 });
 
 test("where a board opens: readable on a phone, a few things large, never lost far out", () => {
