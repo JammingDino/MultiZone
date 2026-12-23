@@ -131,7 +131,11 @@ export function useAppData() {
         const zones = /^\/api\/chats\/([^/]+)\/(perspectives|zone|models)$/.exec(path);
         if (zones) void s.loadChatZones(zones[1]);
         if (zones?.[2] === "models") void s.refreshZones();
+        const rewound = /^\/api\/chats\/([^/]+)\/(restore-to|rewind)/.exec(path);
+        if (rewound) void s.loadCheckpoints(rewound[1]).catch(() => {});
       }
+      // A turn's files put back: the route names the checkpoint, not its chat.
+      else if (path.startsWith("/api/checkpoints/")) Object.keys(s.checkpointsByChat).forEach((id) => void s.loadCheckpoints(id).catch(() => {}));
       // A settings import writes every kind at once.
       else if (path === "/api/settings/import") { s.refreshZones(); s.refreshProviders(); s.refreshSkills(); s.refreshMcpServers().catch(() => {}); }
     });
