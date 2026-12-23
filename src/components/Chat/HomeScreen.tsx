@@ -878,11 +878,11 @@ export function HomeScreen() {
             style={{ scrollbarGutter: "stable" }}
           />
           </div>
-          {/* Wraps on a phone (0.21): the row is wider than a handset, and
+          {/* Wraps on a phone (0.21) and in a narrow pane: the row is wider than a handset, and
               unwrapped its chips ran under the project and tag buttons. */}
           {startKind === "goal" && <GoalFields text={text} onStarted={made} planRef={planRef} />}
           {(startKind === "board" || startKind === "meeting") && <MakeFields start={startKind} busy={sending} onMake={() => void make()} />}
-          <div className={`flex items-center gap-2 px-1 pt-1 narrow:flex-wrap ${chatLike ? "" : "hidden"}`}>
+          <div className={`flex items-center gap-2 px-1 pt-1 narrow:flex-wrap @max-[36rem]:flex-wrap ${chatLike ? "" : "hidden"}`}>
             {/* Attach */}
             <button
               onClick={() => fileRef.current?.click()}
@@ -907,7 +907,7 @@ export function HomeScreen() {
                 left to right from the attach and mic buttons it follows. */}
             {/* On a phone the chips take a row of their own, under the buttons (polish round 1): squeezed
                 between them they broke onto two lines in the middle of the box, or lay under the folder button. */}
-            <div className="flex min-w-0 flex-1 items-center gap-2 narrow:order-last narrow:basis-full">
+            <div className="flex min-w-0 flex-1 items-center gap-2 narrow:order-last narrow:basis-full @max-[36rem]:order-last @max-[36rem]:basis-full">
 
             {sideOn && <SideFields side={side} />}
             {/* Mode */}
@@ -1123,7 +1123,7 @@ export function HomeScreen() {
                 where this chat goes rather than what it is, so they belong with
                 the button that sends it, not spread across the bar — and at a
                 tighter gap than the rest of the row, to read as one cluster. */}
-            <div className="flex shrink-0 items-center gap-1 narrow:ml-auto">
+            <div className="flex shrink-0 items-center gap-1 narrow:ml-auto @max-[36rem]:ml-auto">
 
             {/* Project — custom dropdown. Always shown: "New project" and "New
                 study project" live in it, and they are how a first project
@@ -1334,7 +1334,7 @@ export function HomeScreen() {
             </button>
           </div>
         )}
-        {mode.type === "quick" && chatLike && !sideOn && !quickSelectedButUnavailable && (selectedProject?.directory || pendingPaths.length > 0) && (
+        {mode.type === "quick" && chatLike && !sideOn && !quickSelectedButUnavailable && ((selectedProject?.directory && !selectedProject.studyMode) || pendingPaths.length > 0) && (
           <FilesNeedZone quick={baseZone} onUse={(id) => setMode({ type: "zone", id })} />
         )}
         {smartWithNoZones && !sideOn && (
