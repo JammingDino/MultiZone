@@ -27,7 +27,7 @@
 
 *10 Dec 2026.* The phone syncs only while it is on its own (standalone) and can reach its paired computer (LAN or Tailscale), with the token it already holds, over the computer's authenticated API. Nothing goes through a third-party store.
 
-**What syncs:** chats, messages, chat tags (and the tags themselves), memories and plans. **What does not:** providers and keys, zones, projects, settings, attachments' files, knowledge indexes, and locked chats (their rows are sealed with the device's own keys). A chat's zone or project link is kept where that zone or project exists on the device and left empty where it does not.
+**What syncs:** chats (archived or not), messages, chat tags (and the tags themselves), memories, plans, boards, pins, reminders and goals. **What does not:** providers and keys, zones, projects, settings, attachments' files, knowledge indexes, and locked chats (their rows are sealed with the device's own keys). A chat's zone or project link is kept where that zone or project exists on the device and left empty where it does not.
 
 **How changes are found.** Ids are UUIDs (text) in every synced table. `messages` and `chat_tags` have no `updated_at`, and chats' `updated_at` is not bumped by every write, so change detection does not rely on it: migration 089 logs every insert, update and delete on the synced tables by trigger into `sync_log` (one row per synced row; a newer change takes a new, larger `seq`; a delete leaves a tombstone, with the chat it was in). Each log row records its origin: this device, or the peer whose rows were being applied, so nothing is sent back to where it came from. Existing rows are seeded into the log by the migration, so the first sync copies everything.
 
@@ -38,6 +38,10 @@
 - **Any other row changed on both sides** (a chat's title, a memory, a plan): the later `updated_at` wins, with the computer's clock corrected by the skew measured during the sync; a tie goes to the computer. A chat is two halves, each from the side where it is later: its name and settings go by `edited_at`, the rest by `updated_at`. So a chat renamed on one device and written in on the other keeps both, whichever came first; the phone puts it together (`sync::joined`), or the computer when the phone's push meets a change made there. An app from before `edited_at` (0.23.12 and older) doesn't send it, so there a chat goes by its whole row; the computer holds its row to its own `edited_at`, and sends its name back at that phone's next pull.
 - **A chat's place:** after a sync its `updated_at` is at least its newest message's time, on both devices, whichever row won.
 - **Re-syncing is idempotent:** applying the same rows again changes nothing, and nothing echoes.
+- **A message brings an archived chat back**, also when it was written on the other device; so does one in a chat of an archived project. A chat the computer archived after that message stays archived.
+- **A chat deleted on one device** takes its event log, checkpoints and terminals with it on the other.
+- **Two versions:** a table or column the older app doesn't know is skipped, and an older app's row never clears what it left out. Each page of changes says which database version it comes from (`schema`). When either side's has changed since the last sync, both send their archived chats and pins once more (`GET /api/sync/changes?marks=1`), because the older app had skipped them. A notebook's card on a board lasts through an app that can't draw it.
+- **A lock taken off** sends the whole chat again, with what was written while it was locked.
 
 **When it runs:** at the app's start, when the phone comes back online or back to the foreground, and after each of its own turns, in the background (the window never waits on it). **Settings → Phone & remote → Sync with my computer** shows "Last synced …" or why not (off, connected to the computer, no paired computer, or the error), with a Sync now button.
 

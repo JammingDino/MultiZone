@@ -1,5 +1,7 @@
 pub mod models;
 pub mod upgrade_copy;
+#[cfg(test)]
+mod upgrade_tests;
 
 use crate::error::{AppError, AppResult};
 use sha2::{Digest, Sha384};

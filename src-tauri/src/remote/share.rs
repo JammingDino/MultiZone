@@ -1054,7 +1054,7 @@ pub async fn start_board(db: &SqlitePool, board_id: &str, cap_usd: Option<f64>, 
         return update(db, &s.chat_id, cap_usd, hours, false).await;
     }
     let mut items: Vec<Value> = board.items.and_then(|v| serde_json::from_value(v).ok()).unwrap_or_default();
-    let named = with_ids(&mut items);
+    with_ids(&mut items);
     let items = Value::Array(items).to_string();
     crate::commands::boards::fits_shared(items.len())?;
     let room: Option<String> = sqlx::query_scalar(
@@ -1073,16 +1073,7 @@ pub async fn start_board(db: &SqlitePool, board_id: &str, cap_usd: Option<f64>, 
     };
     let share = start(db, &chat_id, cap_usd, hours).await?;
     sqlx::query("UPDATE chat_shares SET board_id = ?2 WHERE id = ?1").bind(&share.id).bind(board_id).execute(db).await?;
-    if named {
-        let (items, found) = crate::commands::boards::shelve_text(items); // its pictures stay beside it
-        crate::commands::boards::keep_pictures(&mut *db.acquire().await?, board_id, &items, &found).await?;
-        sqlx::query("UPDATE boards SET items = ?2, updated_at = MAX(?3, updated_at + 1) WHERE id = ?1")
-            .bind(board_id)
-            .bind(items)
-            .bind(now_ts())
-            .execute(db)
-            .await?;
-    }
+    crate::commands::boards::edit(db, board_id, |_, items| Ok(with_ids(items))).await?;
     active(db, &chat_id).await?.ok_or_else(|| AppError::NotFound("share".into()))
 }
 
