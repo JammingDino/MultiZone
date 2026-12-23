@@ -1,5 +1,5 @@
 import { useEffect } from "react";
-import { useApp } from "@/store/app";
+import { refreshChatsSoon, useApp } from "@/store/app";
 import * as api from "@/lib/tauri";
 import { openPacks } from "@/lib/packs";
 import { loadUiRow } from "@/lib/uiState";
@@ -126,7 +126,7 @@ export function useAppData() {
       // list and its tag links both have to come back.
       // A generated title arrives as `chat-title-updated`, which puts it in the list without reading it.
       else if (path.startsWith("/api/chats") && !path.endsWith("/generate-title")) {
-        s.refreshChats();
+        void refreshChatsSoon();
         s.refreshTags();
         // Zones that answer side by side added, removed or promoted to primary; models bring zones of their own.
         const zones = /^\/api\/chats\/([^/]+)\/(perspectives|zone|models)$/.exec(path);

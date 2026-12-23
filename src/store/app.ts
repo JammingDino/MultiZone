@@ -1495,6 +1495,9 @@ const heldSender = createSender(
 /** How many times its laptop size what lies on a board is shown at: as big as the rest of the app, never smaller than itself. */
 export const cardScale = () => Math.max(1, useApp.getState().uiPx / UI_PX);
 
+/** For events, of which several come at once when an answer ends: one read between them. What the user does reads at once. */
+export const refreshChatsSoon = coalesce(() => useApp.getState().refreshChats());
+
 export const useApp = create<AppStore>()(batchable((set, get) => ({
   providers: [],
   providersLoaded: false,
@@ -1640,8 +1643,7 @@ export const useApp = create<AppStore>()(batchable((set, get) => ({
     // Reload after cleanup so the store reflects cleaned zones.
     set({ zones: await api.listZones() });
   },
-  // Several events ask at once when an answer ends: one read between them.
-  refreshChats: coalesce(async () => {
+  async refreshChats() {
     const read = await api.listChats();
     const chats = reuseRows(get().chats, read);
     const ids = new Set(chats.map((c) => c.id));
@@ -1657,7 +1659,7 @@ export const useApp = create<AppStore>()(batchable((set, get) => ({
     // And so does its tab, wherever it was.
     // A chat's plan tab too (sweep 10).
     get().updateTabLayout((l) => closeWhere(l, (t) => { const c = chatOf(t) ?? planOf(t); return c !== null && !ids.has(c); }));
-  }),
+  },
   pendingJump: null,
   async jumpToMessage(chatId, messageId) {
     // Order matters: the flag is set before the switch so a thread that is
@@ -2446,7 +2448,7 @@ export const useApp = create<AppStore>()(batchable((set, get) => ({
           // Only over "New Chat": a name set before the first message (an
           // agent's, through the API) stays. The list shows what was stored.
           if (title) {
-            api.renameChat(chatId, title, true).then(() => get().refreshChats()).catch(console.error);
+            api.renameChat(chatId, title, true).then(refreshChatsSoon).catch(console.error);
           }
         } catch { /* ignore parse errors */ }
       }
