@@ -30,7 +30,7 @@ export function PageStrip({ pages, cur, hasItems, onGo, onAdd, onRename, onMove,
     <div role="group" aria-label="Pages" className="mz-board-bar mz-ink-bare pointer-events-auto flex items-center gap-0.5 text-xs">
       <button type="button" aria-label="Pages list" title="All pages: click to go, drag to move" aria-expanded={list} onClick={() => setList((o) => !o)} className={btn}><LayoutList /></button>
       {many && !brief && <button type="button" aria-label="Previous page" title="Previous page" disabled={cur === 0} onClick={() => onGo(cur - 1)} className={btn}><ChevronLeft /></button>}
-      <div ref={tabs} role="tablist" aria-label="Board pages" onScroll={measure} onKeyDown={(e) => rovingKeyDown(e, '[role="tab"]', { orientation: "horizontal", select: true })}
+      <div ref={tabs} data-ring-in="" role="tablist" aria-label="Board pages" onScroll={measure} onKeyDown={(e) => rovingKeyDown(e, '[role="tab"]', { orientation: "horizontal", select: true })}
         style={cut ? { maskImage: `linear-gradient(to right, ${cut.includes("l") ? "transparent, black 20px" : "black"}, ${cut.includes("r") ? "black calc(100% - 20px), transparent" : "black"})` } : undefined}
         className="flex min-w-0 gap-0.5 overflow-x-auto [scrollbar-width:none]">
         {pages.map((p, i) => i === cur && renaming ? (

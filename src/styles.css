@@ -2842,6 +2842,12 @@ input[type="range"]:focus-visible::-webkit-slider-thumb {
 input[type="range"]:focus-visible::-moz-range-thumb {
   box-shadow: 0 0 0 2px var(--color-bg), 0 0 0 4px var(--color-accent);
 }
+/* A pane's bar, the title bar and strips that scroll (data-ring-in) are as tall as their buttons, and clip a ring outside them. */
+[data-trellis-part="tabbar"] button:focus-visible,
+[data-ring-in] button:focus-visible,
+button[data-ring-in]:focus-visible {
+  outline-offset: -2px;
+}
 /* A segmented control clips its corners, and a ring outside a segment with it. */
 [role="radiogroup"].overflow-hidden > [role="radio"]:focus-visible {
   outline-offset: -2px;

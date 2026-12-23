@@ -1664,6 +1664,17 @@ function OpenBoard({ boardId, onGone }: { boardId: string; onGone: () => void })
     const to = toUse(it, cv);
     if (to) go(to, 110);
   };
+  /** Tab went to a control on a card that is out of view: the board moves so it is seen. */
+  const focusSeen = (e: React.FocusEvent) => {
+    const el = e.target, cv = canvasRef.current;
+    if (!cv || !lastPress.key) return;
+    requestAnimationFrame(() => {
+      const a = el.getBoundingClientRect(), b = cv.getBoundingClientRect(), v = view.current;
+      const by = (lo: number, hi: number, min: number, max: number) => (lo < min ? min + 60 - lo : hi > max ? max - 60 - hi : 0);
+      const dx = by(a.left, a.right, b.left, b.right), dy = by(a.top, a.bottom, b.top, b.bottom);
+      if (el.isConnected && (dx || dy)) go({ ...v, x: v.x + dx, y: v.y + dy }, 110);
+    });
+  };
   /** Gives the keys back to the board; with `glide`, the view goes back to where it was before a small card was brought up. */
   const leaveCard = (glide: boolean) => {
     cards.current?.exit();
@@ -4163,7 +4174,7 @@ function OpenBoard({ boardId, onGone }: { boardId: string; onGone: () => void })
         onDoubleClick={onDoubleClick}
       />
       <div aria-hidden className="pointer-events-none absolute inset-0 overflow-hidden"><div ref={mathLayer} className="absolute left-0 top-0 origin-top-left" /></div>
-      <div ref={cardsHost} className="mz-gc-host" />
+      <div ref={cardsHost} className="mz-gc-host" onFocus={focusSeen} />
       {soundDialog}
       <div ref={emptyHost} aria-hidden className="pointer-events-none absolute left-0 top-0" />
       <canvas ref={overCv} aria-hidden className="pointer-events-none absolute left-0 top-0" width={0} height={0} />
@@ -4489,7 +4500,7 @@ function OpenBoard({ boardId, onGone }: { boardId: string; onGone: () => void })
         )}
         {/* The colours and sizes, always in reach, in a slim column at the edge */}
         <div role="group" aria-label="Colour and size" className={`pointer-events-auto flex max-h-full min-h-0 w-[52px] shrink-0 flex-col items-center py-2 coarse:w-14 ${phone ? "mz-ink bg-[var(--color-panel)]" : ""}`}>
-          <div className="flex min-h-0 flex-col items-center gap-0.5 overflow-y-auto [scrollbar-width:none]">
+          <div data-ring-in="" className="flex min-h-0 flex-col items-center gap-0.5 overflow-y-auto [scrollbar-width:none]">
           {inkCtx && (<>
             {palette.map((c) => inkDot(c, colourNow === c, c === "ink" ? "Ink colour" : `Colour ${c}`, () => onColour(c)))}
             <label title="Any colour" className="mz-focus-wrap relative grid h-8 w-10 shrink-0 cursor-pointer place-items-center coarse:h-9">

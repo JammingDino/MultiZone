@@ -46,8 +46,11 @@ const BOX = '[role="dialog"], [data-mz-popover], [data-trellis-part="surface"], 
 /** Presses that can take their own control away: not letters, arrows or Tab. */
 const ACTS = new Set(["Enter", " ", "Delete", "Backspace", "Escape", "ContextMenu", "F10"]);
 
+/** A pane's tab with another in front of it. */
+const BEHIND = '[data-trellis-part="tab"][aria-selected="false"]';
+
 // The rows of a list gone through with the arrows are not Tab stops, and one takes over from another.
-const usable = (el: HTMLElement, from = el) => el.isConnected && (from.tabIndex < 0 ? drawn(el) : tabbable(el));
+const usable = (el: HTMLElement, from = el) => el.isConnected && !el.matches(BEHIND) && (from.tabIndex < 0 ? drawn(el) : tabbable(el));
 const page: Page<HTMLElement> = {
   here: (el) => el.isConnected && el !== document.body && el.getClientRects().length > 0,
   usable,
@@ -79,7 +82,7 @@ export function keepFocus() {
     let twice = false;
     const look = () => {
       // A dialog gives the focus back to the tab it was opened from: when another is in front by then, that one has it.
-      const at = document.activeElement, behind = !!at?.matches('[data-trellis-part="tab"][aria-selected="false"]');
+      const at = document.activeElement, behind = !!at?.matches(BEHIND);
       const lost = !at || at === document.body || behind;
       // Only just gone: what took it away may be about to say where it goes (focusBack).
       if (lost && !twice) { twice = true; timer = window.setTimeout(look, 130); return; }
@@ -87,7 +90,9 @@ export function keepFocus() {
       if (lost && usable(el) && waits.length === 3) return;
       // Off while it works: it is likely back on in a moment, and then it is the place to be.
       if (lost && !(waits.length && (el as HTMLButtonElement).disabled && el.isConnected)) {
-        const to = (behind ? null : nextFocus(trail, page)) ?? front();
+        // What was pressed in a pane may have put another tab over it: not back to before that, but on to the new one.
+        const over = trail.map(({ box: b }) => b.matches('[data-trellis-part="surface"]') && (!b.isConnected || b.hasAttribute("data-behind"))).lastIndexOf(true);
+        const to = (behind ? null : nextFocus(trail.slice(over + 1), page)) ?? front();
         // By touch, a text box would bring up the on-screen keyboard.
         if (to && !(to.matches("input, textarea") && matchMedia("(pointer: coarse)").matches)) return to.focus({ preventScroll: el.isConnected });
       }

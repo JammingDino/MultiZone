@@ -51,7 +51,7 @@ export function StartTabs({ value, onChange }: { value: Start; onChange: (s: Sta
   // Picked from "Try one of these", its tab may be past the strip's edge.
   useEffect(() => { refs.current.find((b) => b?.ariaSelected === "true")?.scrollIntoView({ block: "nearest", inline: "nearest" }); }, [value]);
   return (
-    <div role="tablist" aria-label="Start" className="-mx-2 -mt-2 mb-1.5 flex items-stretch gap-0.5 overflow-x-auto border-b border-[var(--color-border)] px-1.5 [scrollbar-width:none]">
+    <div role="tablist" aria-label="Start" data-ring-in="" className="-mx-2 -mt-2 mb-1.5 flex items-stretch gap-0.5 overflow-x-auto border-b border-[var(--color-border)] px-1.5 [scrollbar-width:none]">
       {shown.map((t, i) => {
         const on = t.id === value;
         return (

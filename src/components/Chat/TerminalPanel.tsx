@@ -120,7 +120,7 @@ export function TerminalPanel({ chatId, embedded }: { chatId: string; embedded?:
         <span className="shrink-0 text-[var(--color-text-muted)]">
           {terms.length === 0 ? "none open" : `${live} running${terms.length > live ? ` · ${terms.length - live} exited` : ""}`}
         </span>
-        <div className="ml-1 flex min-w-0 flex-1 items-center gap-1 overflow-x-auto">
+        <div data-ring-in="" className="ml-1 flex min-w-0 flex-1 items-center gap-1 overflow-x-auto">
           {terms.map((t) => (
             <button
               key={t.id}
