@@ -1387,7 +1387,7 @@ mod tests {
     async fn a_tools_list_changed_notice_refreshes_the_saved_tools() {
         let db = sqlx::sqlite::SqlitePoolOptions::new().max_connections(1).connect("sqlite::memory:").await.unwrap();
         crate::db::MIGRATOR.run(&db).await.unwrap();
-        init(db.clone(), reqwest::Client::new());
+        init(db.clone(), reqwest::Client::new(), &std::env::temp_dir());
         let script = std::env::temp_dir().join(format!("mz-mcp-changed-{}.sh", std::process::id()));
         std::fs::write(
             &script,

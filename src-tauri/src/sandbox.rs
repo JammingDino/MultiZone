@@ -373,13 +373,22 @@ pub fn edit_allowed(tool_config: &str, path: &str, remove: bool, home: &Path) ->
     Ok(cfg.to_string())
 }
 
-/// The first absolute path on a line that says a write was refused.
+/// The first absolute path on a line that says a write was refused, or, where that line has only the reason (cargo's "Caused by:"), on
+/// the line it explains.
 pub fn blocked_path(text: &str) -> Option<String> {
     static PATH: OnceLock<regex::Regex> = OnceLock::new();
     let re = PATH.get_or_init(|| regex::Regex::new(r#"(/[^\s'"`:,()]+)"#).unwrap());
-    text.lines()
-        .filter(|l| l.to_lowercase().contains("operation not permitted"))
-        .find_map(|l| re.captures(l).map(|c| c[1].to_string()))
+    let mut above = "";
+    text.lines().find_map(|l| {
+        let said = l.trim().to_lowercase();
+        if said.contains("operation not permitted") {
+            return re.captures(if said.starts_with("operation") { above } else { l }).map(|c| c[1].to_string());
+        }
+        if !said.is_empty() && said != "caused by:" {
+            above = l;
+        }
+        None
+    })
 }
 
 /// The folder to allow for a refused write at `path`: the path itself if it is
@@ -705,6 +714,8 @@ mod tests {
         }
         let _ = std::fs::remove_dir_all(dir);
         assert_eq!(blocked_path("EPERM: operation not permitted, open '/opt/x/y.js'").as_deref(), Some("/opt/x/y.js"));
+        assert_eq!(blocked_path("error: failed to create directory `/x/bin`\n\nCaused by:\n  Operation not permitted (os error 1)").as_deref(), Some("/x/bin"));
+        assert_eq!(blocked_path("reading /x/y\nEPERM: operation not permitted"), None);
         assert_eq!(blocked_path("all fine"), None);
         let home = Path::new("/Users/x");
         assert_eq!(folder_to_allow("/Users/x/.zshrc", home), None, "the home folder is too wide to suggest");
@@ -921,13 +932,13 @@ mod tests {
         build("go version", "mkdir go; cd go; printf 'module a\\ngo 1.20\\n' > go.mod; printf 'package main\\nfunc main() {}\\n' > main.go; GOTOOLCHAIN=local GOPROXY=off go build -o a; ./a");
         build("python3 -m venv --help", "python3 -m venv v; python3 -c \"import zipfile as z; w=z.ZipFile('lib-1-py3-none-any.whl','w'); d='lib-1.dist-info/'; w.writestr('lib.py','x=1'); w.writestr(d+'METADATA','Metadata-Version: 2.1\\nName: lib\\nVersion: 1\\n'); w.writestr(d+'WHEEL','Wheel-Version: 1.0\\nGenerator: t\\nRoot-Is-Purelib: true\\nTag: py3-none-any\\n'); w.writestr(d+'RECORD',''); w.close()\"; v/bin/pip install --no-index ./lib-1-py3-none-any.whl; v/bin/python -c 'import lib'");
 
+        let bin = h.1.join("home/.cargo/bin").to_string_lossy().into_owned();
+        std::fs::create_dir_all(&bin).unwrap();
         let (ok, text) = h.sh(&[], "cd rust; cargo install --path .");
         let mut said = json!({ "stderr": text });
         annotate(&mut said, true, None);
         assert!(!ok && said["sandbox_blocked"].as_str().is_some_and(|w| w.contains("global installs fail")), "{said}");
-        let bin = h.1.join("home/.cargo/bin").to_string_lossy().into_owned();
         assert_eq!(said["sandbox_allow_folder"], bin, "{said}");
-        std::fs::create_dir_all(&bin).unwrap();
         let (ok, text) = h.sh(&[".cargo/bin"], "cd rust; cargo install --path .");
         assert!(ok && Path::new(&bin).join("mz-app").exists(), "{text}");
     }
