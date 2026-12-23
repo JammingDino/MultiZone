@@ -484,7 +484,7 @@ function SourceList({ sources, projectId }: { sources: SourceCoverage[]; project
                 <input id="desk-pages" value={placing.pages} onChange={(e) => setPlacing({ ...placing, pages: e.target.value })}
                   placeholder="1, 2-4 or all" className="w-24 rounded border border-[var(--color-border)] bg-[var(--color-bg)] px-1.5 py-0.5 outline-none focus:border-[var(--color-accent)]" />
                 <button type="button" onClick={() => { setError(null); openOnDesk(projectId, s.path, placing.pages || "1").then(() => setPlacing(null)).catch((e) => setError(plainError(e))); }}
-                  className="rounded bg-[var(--color-accent)] px-2 py-0.5 text-[var(--color-accent-text,#fff)]">Place and open</button>
+                  className="rounded bg-[var(--color-accent-fill)] px-2 py-0.5 text-[var(--color-on-accent)]">Place and open</button>
               </li>
             )}
             </Fragment>

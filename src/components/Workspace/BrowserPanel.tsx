@@ -11,7 +11,7 @@ import { useInFront } from "@/lib/paneChat";
 
 const BTN = "flex shrink-0 items-center gap-1 rounded border px-2 py-1 text-xs coarse:min-h-11 coarse:px-3 disabled:opacity-60";
 const PLAIN = `${BTN} border-[var(--color-border)] hover:bg-[var(--color-panel-hover)]`;
-const MAIN = `${BTN} border-transparent bg-[var(--color-accent)] font-medium text-[var(--color-accent-text,#fff)] hover:brightness-110`;
+const MAIN = `${BTN} border-transparent bg-[var(--color-accent-fill)] font-medium text-[var(--color-on-accent)] hover:brightness-110`;
 
 /**
  * The one thing to press about the browser's window: open it, or, while you
@@ -23,7 +23,7 @@ export function BrowserWindowButton({ chatId, view, main }: { chatId: string; vi
   const here = onComputer();
   if (view.shown && view.takenOver)
     return (
-      <button onClick={() => void browserTakeOver(chatId, false).catch(reportError)} title="Let the agent carry on" className={MAIN}>
+      <button onClick={() => void browserTakeOver(chatId, false).catch(reportError("Couldn't hand the browser back"))} title="Let the agent carry on" className={MAIN}>
         <Undo2 size={12} /> Hand back
       </button>
     );
@@ -33,7 +33,7 @@ export function BrowserWindowButton({ chatId, view, main }: { chatId: string; vi
       disabled={busy}
       onClick={() => {
         setBusy(true);
-        void browserWindow(chatId, true).catch(reportError).finally(() => setBusy(false));
+        void browserWindow(chatId, true).catch(reportError("Couldn't open the browser's window")).finally(() => setBusy(false));
       }}
       title={here ? "Open this browser in a real window and use it yourself. The agent waits." : "Opens on the computer running MultiZone, not on this device"}
       className={main ? MAIN : PLAIN}
@@ -80,8 +80,8 @@ export function BrowserPanel({ chatId }: { chatId: string }) {
   // The page itself moves without saying so; with no browser open, the event above says when there is one.
   usePoll(refresh, view?.open ? 1000 : 10_000, inFront);
 
-  const send = (input: BrowserInput) => browserInput(chatId, input).then(refresh).catch(reportError);
-  const takeOver = (on: boolean) => browserTakeOver(chatId, on).then(refresh).catch(reportError);
+  const send = (input: BrowserInput) => browserInput(chatId, input).then(refresh).catch(reportError("The browser didn't take that"));
+  const takeOver = (on: boolean) => browserTakeOver(chatId, on).then(refresh).catch(reportError(on ? "Couldn't take over the browser" : "Couldn't hand the browser back"));
 
   if (!view) return <p className="text-2xs text-[var(--color-text-muted)]">Loading…</p>;
   if (!view.open)
@@ -107,7 +107,7 @@ export function BrowserPanel({ chatId }: { chatId: string }) {
             browserClose(chatId)
               .then((r) => setClosed(r.profileDeleted ? "Closed. The throwaway profile was deleted." : "Closed."))
               .then(refresh)
-              .catch(reportError)
+              .catch(reportError("Couldn't close the browser"))
           }
           title="Close the browser and delete its profile"
           aria-label="Close the browser"
@@ -138,7 +138,7 @@ export function BrowserPanel({ chatId }: { chatId: string }) {
           </button>
         )}
         {view.shown && (
-          <button onClick={() => browserWindow(chatId, false).then(refresh).catch(reportError)} title="Take the window away. The browser stays open here, and the agent carries on" className={PLAIN}>
+          <button onClick={() => browserWindow(chatId, false).then(refresh).catch(reportError("Couldn't put the window away"))} title="Take the window away. The browser stays open here, and the agent carries on" className={PLAIN}>
             <EyeOff size={12} /> Hide window
           </button>
         )}

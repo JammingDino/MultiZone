@@ -28,7 +28,7 @@ export function ReminderToasts() {
             <p className="font-medium">{r.title}</p>
             {r.body && <p className="text-xs text-[var(--color-text-muted)]">{r.body}</p>}
             <div className="mt-2 flex gap-1.5 text-xs">
-              <button type="button" onClick={() => { void api.updateReminder(r.id, { done: true }).catch(reportError("Couldn't mark it done")); drop(r.id); }} className="rounded bg-[var(--color-accent)] px-2 py-0.5 text-[var(--color-accent-text,#fff)]">Done</button>
+              <button type="button" onClick={() => { void api.updateReminder(r.id, { done: true }).catch(reportError("Couldn't mark it done")); drop(r.id); }} className="rounded bg-[var(--color-accent-fill)] px-2 py-0.5 text-[var(--color-on-accent)]">Done</button>
               <button type="button" onClick={() => { void api.updateReminder(r.id, { dueAt: Date.now() + 3_600_000 }).catch(reportError("Couldn't snooze it")); drop(r.id); }} className="rounded border border-[var(--color-border)] px-2 py-0.5">In an hour</button>
               {r.boardId && <button type="button" onClick={() => { openBoard(r.boardId!); drop(r.id); }} className="rounded border border-[var(--color-border)] px-2 py-0.5">Open the board</button>}
             </div>

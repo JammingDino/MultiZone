@@ -15,7 +15,7 @@ export function RecalledMemories({ chatId, messageIds }: { chatId: string; messa
   const ids = JSON.parse(stored) as string[];
 
   function toggle() {
-    if (!open) listMemories().then(setAll, reportError);
+    if (!open) listMemories().then(setAll, reportError("Couldn't read the memories"));
     setOpen(!open);
   }
 

@@ -19,6 +19,9 @@ const load = () => {
   }, 200);
 };
 
+/** Read again: after a gap in the events, or a first read that failed. */
+export const rereadAutomationRuns = () => { if (started) load(); };
+
 export function useAutomationRuns() {
   useEffect(() => {
     if (started) return;

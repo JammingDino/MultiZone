@@ -1496,7 +1496,7 @@ function LeaderPicker({
         className="flex items-center gap-1.5 rounded-full border border-amber-500 px-2.5 py-1 text-xs text-amber-500 transition hover:opacity-90"
       >
         <Crown size={12} />
-        Leader
+        Lead zone
         <ChevronDown size={12} />
       </button>
       <Popover

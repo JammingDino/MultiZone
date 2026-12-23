@@ -96,7 +96,7 @@ export function SavedRunsTab() {
       <section data-search="parameters">
         <h3 className="mb-1 text-sm font-medium">Saved runs</h3>
         <p className="mb-3 text-xs text-[var(--color-text-muted)]">
-          A prompt with blanks to fill. Write <code>{"{{name}}"}</code> where a value goes and give it a default; open the run from ⌘K or by typing / in a chat.
+          A prompt with blanks to fill. Write <code>{"{{name}}"}</code> where a value goes and give it a default; open the run from the command palette or by typing / in a chat.
         </p>
         <div className="flex flex-wrap gap-2">
           {!draft && (

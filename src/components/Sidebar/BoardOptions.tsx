@@ -11,6 +11,7 @@ import { phoneStandalone } from "@/lib/remote/phone";
 import { reportError } from "@/lib/reportError";
 import { ConfirmDelete } from "@/components/common/ConfirmDelete";
 import { Modal, ModalTitle } from "@/components/common/Modal";
+import { menuPoint } from "@/components/common/Popover";
 import { ContextMenu } from "./ChatList";
 
 interface Ask {
@@ -28,7 +29,7 @@ export const useBoardOptions = create<{ ask: Ask | null; exportId: string | null
 /** A right click (or a hold) on a board, wherever it is listed. */
 export function openBoardMenu(e: React.MouseEvent, id: string, rename?: () => void) {
   e.preventDefault();
-  useBoardOptions.setState({ ask: { id, mode: "menu", x: e.clientX, y: e.clientY, rename } });
+  useBoardOptions.setState({ ask: { id, mode: "menu", ...menuPoint(e), rename } });
 }
 
 export const askBoard = (id: string, mode: "rename" | "delete") => useBoardOptions.setState({ ask: { id, mode } });
