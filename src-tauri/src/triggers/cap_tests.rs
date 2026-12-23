@@ -192,7 +192,7 @@ async fn a_schedule_the_cap_stops_says_whose_it_is() {
     let c = used_up(&db, "a", 0).await.unwrap();
     let (title, message, why) = said_at_cap(&t, &c, 2.0, 2.0, false);
     assert_eq!(title, "\"a\" was paused at the spending limit of \"night\"");
-    assert!(message.contains("daily cap of \"night\": $2.00 was spent today, that cap is $2.00"), "{message}");
+    assert!(message.contains("daily cap of \"night\": $2.00 was spent today, that cap is $2.00. Turn it on again under Edit"), "{message}");
     assert_eq!(why, "Paused: reached the daily spending limit of $2.00 of \"night\", which it counts towards.");
     let (ids, start) = record(&db, &t, vec![("s".into(), json!({}))], vec![], Mark::None, true, false).await.unwrap();
     assert!(start.is_empty());

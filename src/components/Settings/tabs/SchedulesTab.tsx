@@ -8,7 +8,7 @@ import { CalendarClock, Play, Pencil, Trash2, Plus } from "lucide-react";
 import { useApp } from "@/store/app";
 import * as api from "@/lib/tauri";
 import { reportError } from "@/lib/reportError";
-import { friendlyError } from "@/lib/errors";
+import { friendlyError, lastRunProblem } from "@/lib/errors";
 import type { ScheduleInput, ScheduledRun } from "@/lib/types";
 import { ChangedNote, GoneNote, Field, SettingSelect } from "../controls";
 import { ToggleRow } from "@/components/common/Toggle";
@@ -289,7 +289,7 @@ export function SchedulesTab() {
                         className={`mt-1 text-2xs ${r.lastError ? "text-[var(--color-danger-ink)]" : "text-[var(--color-text-muted)]"}`}
                         title={r.lastError ?? undefined}
                       >
-                        {r.lastRunAt ? `Last ran ${when(r.lastRunAt)}${r.lastError ? ` — failed: ${friendlyError(r.lastError).headline}` : ""}` : friendlyError(r.lastError!).headline}
+                        {r.lastRunAt ? `Last ran ${when(r.lastRunAt)}${r.lastError ? ` — ${lastRunProblem(r.lastError)}` : ""}` : friendlyError(r.lastError!).headline}
                       </div>
                     )}
                     {r.notice && <div className="mt-1 text-2xs text-amber-500">{r.notice}</div>}

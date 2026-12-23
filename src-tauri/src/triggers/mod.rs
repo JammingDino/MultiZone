@@ -1447,17 +1447,18 @@ async fn counted_with(db: &SqlitePool, id: &str) -> bool {
 
 /// What the user is told when `t` is paused at the cap `c`: the notice's title and text, and what stays on it.
 fn said_at_cap(t: &Row, c: &Cap, cap: f64, spent: f64, with_others: bool) -> (String, String, String) {
+    let again = if t.as_schedule { "Turn it on again under Edit" } else { "Resume it" }; // a schedule's row has no Resume
     if c.id == t.id {
         let who = if with_others { "It and the schedules it made have" } else { "It has" };
         return (
             format!("\"{}\" was paused at its spending limit", t.name),
-            format!("{who} spent ${spent:.2} today, its cap is ${cap:.2}. Resume it to carry on (raise the cap first, or wait for tomorrow)."),
+            format!("{who} spent ${spent:.2} today, its cap is ${cap:.2}. {again} to carry on (raise the cap first, or wait for tomorrow)."),
             format!("Paused: reached its daily spending limit of ${cap:.2}."),
         );
     }
     (
         format!("\"{}\" was paused at the spending limit of \"{}\"", t.name, c.name),
-        format!("What it spends counts towards the daily cap of \"{}\": ${spent:.2} was spent today, that cap is ${cap:.2}. Resume it to carry on (raise that cap first, or wait for tomorrow).", c.name),
+        format!("What it spends counts towards the daily cap of \"{}\": ${spent:.2} was spent today, that cap is ${cap:.2}. {again} to carry on (raise that cap first, or wait for tomorrow).", c.name),
         format!("Paused: reached the daily spending limit of ${cap:.2} of \"{}\", which it counts towards.", c.name),
     )
 }
