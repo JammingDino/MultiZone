@@ -1543,8 +1543,9 @@ pub async fn add_card(db: &SqlitePool, id: &str, chat: &str, at: &Value) -> AppR
     add_box(db, id, json!({ "t": "chat", "chat": chat }), at, CARD).await
 }
 
-/// The kinds of widget the window draws (The Grid, step 7), and each one's size when none is given (src/lib/gridCards.ts).
-pub const WIDGETS: &[(&str, (f64, f64))] = &[("chats", (380.0, 460.0)), ("needs", (380.0, 320.0)), ("spend", (320.0, 200.0)), ("goal", (380.0, 210.0)), ("goals-week", (340.0, 230.0))];
+/// The kinds of widget the window draws (The Grid, step 7), and each one's size when none is given (src/lib/gridCards.ts):
+/// one width and two heights, two low ones and the gap between them as high as a list, so they line up however they are put.
+pub const WIDGETS: &[(&str, (f64, f64))] = &[("chats", (380.0, 460.0)), ("needs", (380.0, 460.0)), ("spend", (380.0, 218.0)), ("goal", (380.0, 218.0)), ("goals-week", (380.0, 218.0))];
 
 /// A widget's filter as stored: only the keys the window reads, each a short string; `state` one of needs, working, done.
 /// Err says what is wrong. `goal` is the goal a "goal" widget shows (it must exist).

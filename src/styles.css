@@ -221,8 +221,8 @@ html.backdrop-motion body::before {
   animation: mz-backdrop-drift 48s steps(45) infinite alternate;
 }
 html.backdrop-motion[data-behind] body::before { animation-timing-function: steps(15); }
-html[data-behind] .animate-spin { animation-timing-function: steps(12); }
-html[data-behind] .animate-pulse { animation-timing-function: steps(2); }
+html[data-behind] .animate-spin { animation-timing-function: steps(24); }
+html[data-behind] .animate-pulse { animation-timing-function: steps(4); } /* both 24 steps a second: `motionStep` in lib/streamTick.ts */
 html[data-unseen] :is(.animate-spin, .animate-pulse), html.backdrop-motion[data-unseen] body::before { animation-play-state: paused; }
 @keyframes mz-backdrop-drift {
   0% { transform: translate(-9.03e-36%, 6.77e-36%) rotate(9.03e-36deg) scale(1); }
@@ -289,8 +289,11 @@ textarea,
 select {
   font-family: inherit;
   background: transparent;
-  color: inherit;
   outline: none;
+}
+/* In a layer, so a field's own text colour wins: under a grey label, what you typed was as grey as the hint. */
+@layer base {
+  input, textarea, select { color: inherit; }
 }
 
 /* Native <select> dropdown popups are rendered by the OS/engine, not the DOM,
@@ -575,6 +578,10 @@ input[type="color"]:hover { border-color: var(--color-accent); }
 .msg-row .msg-actions:hover {
   opacity: 1;
   pointer-events: auto;
+}
+/* A finger can't hover: the newest turn shows its buttons, which is how anyone learns that a tap on an older one does too. */
+@media (hover: none) {
+  .mz-thread [data-msg]:last-child .msg-actions { opacity: 1; pointer-events: auto; }
 }
 
 /* ===== Turn gutters =====
@@ -929,6 +936,7 @@ input[type="color"]:hover { border-color: var(--color-accent); }
  */
 [data-reveal] .mz-tok {
   animation-duration: var(--mz-tok-ms, 250ms);
+  animation-delay: -2ms; /* AHEAD_MS in lib/streamTick.ts */
   animation-timing-function: ease-out;
   /* Not `both`: the base style is already each animation's end state, and a
      finished animation that fills forwards stays live, so a long paragraph's
@@ -1619,7 +1627,7 @@ html.glass .mz-splash-tile {
 .mz-gc-chip-i, .mz-gc-dots { display: inline-flex; align-items: center; flex-shrink: 0; }
 .mz-gc-chip-dot { width: 6px; height: 6px; border-radius: 99px; background: currentColor; }
 .mz-gc-when { margin-left: auto; flex-shrink: 0; font-size: 10.5px; color: var(--color-text-muted); font-variant-numeric: tabular-nums; }
-.mz-gc-line { flex-shrink: 0; margin-top: 6px; font-size: 11.5px; line-height: 1.4; color: var(--gc-word); display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 2; overflow: hidden; overflow-wrap: anywhere; }
+.mz-gc-line { flex-shrink: 0; margin-top: 6px; font-size: 11.5px; line-height: 1.4; color: var(--gc-word); display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: var(--lines, 2); overflow: hidden; overflow-wrap: anywhere; }
 .mz-gc-line:empty { display: none; }
 /* What says a card is alive: a run of light along the foot of a working one, its chip's dots, and a ring that breathes a few
    times in one that starts to need you. Moved on eight times a second by chatCards.ts (step), never at the screen's rate:
@@ -1654,6 +1662,11 @@ html.glass .mz-splash-tile {
 .mz-card-thread svg.lucide { overflow: visible; }
 .mz-card-thread .animate-spin:not(.absolute) { position: relative; z-index: 1; } /* over the fade at the top, which would else be a layer of its own for lying on something that moves */
 .mz-card-thread > div { flex-shrink: 0; margin-bottom: auto; } /* a short chat starts at the top, a long one shows its end */
+/* An answer too long for the card is read from its start, and fades where it goes on: what is past the card's height is cut, with the fade. */
+.mz-gc-thread { container-type: size; }
+.mz-card-thread { --room: 100cqh; } .mz-gc-host.mz-own-scale .mz-card-thread { --room: calc(100cqh * var(--mz-ui)); } /* what is made smaller there measures the card in its own, bigger, px */
+.mz-card-thread [data-answer] { position: relative; max-height: calc(var(--room) - 32px); overflow: clip; }
+.mz-card-thread [data-answer]::after { content: ""; position: absolute; inset: calc(var(--room) - 72px) 0 auto; height: 40px; background: linear-gradient(transparent, var(--color-bg)); }
 .mz-gc[data-deep="1"] > .mz-gc-head { height: 34px; padding: 0 8px 0 12px; background: var(--gc-fill); border-bottom: 1px solid color-mix(in srgb, var(--gc-edge) 45%, transparent); }
 .mz-gc[data-deep="1"] > :is(.mz-gc-say, .mz-gc-line, .mz-gc-body) { display: none; }
 .mz-gc[data-deep="1"] > .mz-gc-meta:not(:empty) { order: 1; padding: 4px 12px; color: var(--color-text-muted); border-top: 1px solid var(--color-border); }
@@ -1669,13 +1682,14 @@ html.glass .mz-splash-tile {
 .mz-gc-body { flex: 1; min-height: 0; overflow: hidden; display: flex; flex-direction: column; justify-content: flex-end; gap: 6px; margin-top: 6px; overflow-wrap: anywhere; }
 .mz-gc-body > * { flex-shrink: 0; margin: 0; }
 .mz-gc-h { font-weight: 600; }
+.mz-gc-gist { display: -webkit-box; -webkit-box-orient: vertical; overflow: hidden; line-height: 1.4; }
 .mz-gc-li { padding-left: 14px; position: relative; }
 .mz-gc-li::before { content: ""; position: absolute; left: 3px; top: .62em; width: 4px; height: 4px; border-radius: 9px; background: currentColor; opacity: .6; }
 .mz-gc-code { font: 12px/1.4 ui-monospace, "SF Mono", Menlo, Consolas, monospace; white-space: pre-wrap; padding: 6px 8px; border-radius: 6px; background: color-mix(in srgb, var(--gc-edge) 22%, transparent); max-height: 9.8em; overflow: hidden; }
 .mz-gc-you { align-self: flex-end; max-width: 85%; padding: 4px 9px; border-radius: 10px; font-size: 12.5px; background: color-mix(in srgb, var(--gc-edge) 26%, transparent); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 .mz-gc-ask { flex-shrink: 0; display: flex; flex-direction: column; gap: 6px; }
 .mz-gc-ask:not(:empty) { margin-top: 8px; padding-top: 8px; border-top: 1px solid color-mix(in srgb, var(--gc-edge) 45%, transparent); }
-.mz-gc-what { font-size: 12.5px; display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; overflow: hidden; }
+.mz-gc-what { font-size: 12.5px; overflow-wrap: anywhere; display: -webkit-box; -webkit-line-clamp: 4; -webkit-box-orient: vertical; overflow: hidden; }
 .mz-gc-btns { display: flex; flex-wrap: wrap; gap: 6px; }
 .mz-gc-btn {
   pointer-events: auto; min-height: 28px; padding: 3px 12px; border-radius: 8px; font-size: 12.5px; font-weight: 500;
@@ -1705,6 +1719,7 @@ html.glass .mz-splash-tile {
   background: var(--color-panel); border: 1px solid color-mix(in srgb, var(--mz-needs, #e0a33a) 55%, var(--color-border));
 }
 [data-board-tab][data-chat-over="1"] { box-shadow: inset 0 0 0 2px var(--color-accent); }
+.mz-gc-left { font-weight: 500; font-variant-numeric: tabular-nums; } .mz-gc-left::before { content: "\00b7  "; }
 .mz-gc-needs-dot { width: 7px; height: 7px; border-radius: 99px; background: var(--mz-needs, #e0a33a); }
 /* Step 2: the real chat inside a card you clicked into. A layer over the still cards; while the view moves each slides and
    scales as a picture (one transform). Only the one you are in takes the pointer; the rest pass presses to the board, which
@@ -1745,6 +1760,7 @@ html.glass .mz-splash-tile {
 .mz-wg-row:focus-visible { outline: 2px solid var(--color-accent); outline-offset: -2px; }
 .mz-wg-row .mz-gc-dot { width: 7px; height: 7px; }
 .mz-wg-name { flex: 1 1 50%; min-width: 0; font-weight: 500; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.mz-wg[data-wrap="1"] .mz-wg-row { height: auto !important; min-height: calc(var(--row) - var(--row-gap, 0px)); padding-block: 4px; } .mz-wg[data-wrap="1"] .mz-wg-name { white-space: normal; display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 2; overflow-wrap: anywhere; }
 .mz-wg-word { flex: 0 1 auto; max-width: 45%; font-size: 12px; color: var(--gc-word); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 .mz-wg time { flex-shrink: 0; font-size: 11.5px; color: var(--mute); font-variant-numeric: tabular-nums; white-space: nowrap; }
 .mz-wg-row time { min-width: 42px; text-align: right; } .mz-wg-row time:empty { display: none; }
@@ -1755,8 +1771,8 @@ html.glass .mz-splash-tile {
 .mz-wg-ask + .mz-wg-ask { margin-top: 12px; padding-top: 12px; border-top: 1px solid var(--line); }
 .mz-wg-askt { pointer-events: auto; display: block; min-width: 0; text-align: left; border-radius: 6px; }
 .mz-wg-askt:hover .mz-wg-what { text-decoration: underline; text-decoration-thickness: 1px; text-underline-offset: 3px; }
-.mz-wg-what { font-weight: 600; font-size: 14px; line-height: 19px; display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; overflow: hidden; overflow-wrap: anywhere; }
-.mz-wg-from { display: flex; gap: 8px; font-size: 12px; line-height: 17px; color: var(--mute); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.mz-wg-what { font-weight: 600; font-size: 14px; line-height: 19px; display: -webkit-box; -webkit-line-clamp: var(--what, 2); -webkit-box-orient: vertical; overflow: hidden; overflow-wrap: anywhere; }
+.mz-wg-from { display: flex; gap: 8px; font-size: 12px; line-height: 17px; color: var(--mute); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; } .mz-wg-from > span { min-width: 0; overflow: hidden; text-overflow: ellipsis; }
 .mz-wg-ask .mz-gc-btns { align-items: center; gap: 8px; margin-top: 10px; } .mz-wg-after { font-size: 12px; color: var(--mute); }
 .mz-wg .mz-gc-btn { min-height: 30px; padding: 0 13px; font-weight: 550; color: var(--on); border-color: color-mix(in srgb, var(--on) 26%, transparent); }
 .mz-wg .mz-gc-btn.yes { background: var(--color-accent-fill); border-color: var(--color-accent-fill); color: var(--color-on-accent); }
@@ -1819,7 +1835,7 @@ html.glass .mz-splash-tile {
 .mz-far-big { font-size: var(--fb); line-height: 1.05; font-weight: 650; letter-spacing: -.03em; white-space: nowrap; font-variant-numeric: tabular-nums; }
 .mz-far-big small { font-size: max(12px, .45em); font-weight: 500; letter-spacing: 0; color: var(--mute); }
 .mz-far[data-first="1"] .mz-far-name { font-weight: 550; color: var(--mute); }
-[data-cards] .mz-far .mz-wg-steps { margin: 0; width: auto; } .mz-far :is(.mz-far-now, .mz-far-sub) { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; } .mz-far-sub { color: var(--mute); }
+[data-cards] .mz-far .mz-wg-steps { margin: 0; width: auto; } .mz-far-now { display: -webkit-box; -webkit-box-orient: vertical; overflow: hidden; overflow-wrap: anywhere; line-height: 1.4; } .mz-far-sub { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; } .mz-far-sub { color: var(--mute); }
 .mz-far .mz-goal-look { align-self: flex-start; max-width: 100%; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-size: var(--fs); line-height: 1.5; }
 .mz-far-rows { display: grid; grid-auto-flow: column; column-gap: 1.2em; min-width: 0; }
 .mz-far-row { display: flex; align-items: center; gap: .5em; min-width: 0; height: 1.7em; } .mz-far-row > span:last-child { min-width: 0; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
@@ -1887,7 +1903,7 @@ html.glass .mz-splash-tile {
 [data-cards="colour"] .mz-wg[data-kind="spend"] .mz-wg-bars i { background: color-mix(in srgb, var(--on) 34%, transparent); } [data-cards="colour"] .mz-wg[data-kind="spend"] .mz-wg-bars > :last-child i { background: var(--on); }
 [data-cards="colour"] .mz-wg[data-tone="needs"] .mz-wg-steps i[data-s="done"] { background: var(--on); }
 [data-cards="colour"] .mz-wg-big { font-size: 34px; } [data-cards="colour"] .mz-wg-split { height: 14px; } [data-cards="colour"] .mz-wg-split i { border-radius: 4px; }
-[data-cards="colour"] .mz-wg-row { width: 100% !important; margin: 0 0 4px; height: calc(var(--row) - 4px); padding: 0 10px; border-radius: 9px; background: var(--gl-row); } [data-cards="colour"] .mz-wg-row:hover { background: color-mix(in srgb, var(--gc-edge) 12%, var(--gl-row)); } [data-cards="colour"] .mz-wg-row time { display: none; }
+[data-cards="colour"] .mz-wg-row { --row-gap: 4px; width: 100% !important; margin: 0 0 4px; height: calc(var(--row) - 4px); padding: 0 10px; border-radius: 9px; background: var(--gl-row); } [data-cards="colour"] .mz-wg-row:hover { background: color-mix(in srgb, var(--gc-edge) 12%, var(--gl-row)); } [data-cards="colour"] .mz-wg-row time { display: none; }
 [data-cards="colour"] .mz-wg-what { font-size: 17px; line-height: 23px; font-weight: 650; letter-spacing: -.01em; } [data-cards="colour"] .mz-wg-ask .mz-gc-btns { margin-top: 14px; }
 [data-cards="colour"] .mz-wg[data-tone="needs"] .mz-gc-btn { border-color: color-mix(in srgb, var(--on) 45%, transparent); } [data-cards="colour"] .mz-wg[data-tone="needs"] .mz-gc-btn.yes { background: var(--on); border-color: var(--on); color: var(--gl-needs); }
 [data-cards="colour"] .mz-wg[data-tone="needs"] .mz-gc-chip, [data-cards="colour"] .mz-rc-head .mz-gc-chip { color: inherit; background: none; box-shadow: inset 0 0 0 1px color-mix(in srgb, currentColor 45%, transparent); }
@@ -1928,7 +1944,9 @@ html.glass .mz-splash-tile {
 .mz-gc[data-state="finished"] { padding-top: 8px; padding-bottom: 8px; }
 .mz-gc[data-state="finished"] .mz-gc-title { font-weight: 550; }
 /* The goal's lead stands a little above the board even while it waits: it is where the goal starts. */
-.mz-gc[data-sub="lead"]:is([data-state="idle"], [data-state="done"]) { background: color-mix(in srgb, var(--gc-fill) 86%, var(--color-text) 6%); border-color: color-mix(in srgb, var(--gc-edge) 40%, var(--color-accent) 35%); border-width: 1.5px; }
+.mz-gc[data-sub="lead"]:is([data-state="idle"], [data-state="done"]):not([data-deep="1"]) { background: color-mix(in srgb, var(--gc-fill) 94%, var(--color-text)); } /* the chat in it, once drawn, keeps a chat's own ground */
+html.light .mz-gc[data-sub="lead"]:is([data-state="idle"], [data-state="done"]):not([data-deep="1"]) { background: color-mix(in srgb, var(--gc-fill) 94%, var(--color-accent)); } /* grey on light reads as switched off */
+.mz-gc[data-sub="lead"]:is([data-state="idle"], [data-state="done"]) { border-color: color-mix(in srgb, var(--gc-edge) 40%, var(--color-accent) 35%); border-width: 1.5px; }
 
 /* Step 3: a goal in detail. Over the frame's ground (drawn on the canvas): its band, the goal's line from the lead to the
    end with a branch into each sub-agent, those not started yet, the end. Lines keep their width on screen at any zoom.
@@ -1989,7 +2007,7 @@ html.glass .mz-splash-tile {
   position: absolute; left: 11px; top: 50%; transform: translateY(-50%); width: 20px; height: 20px; border-radius: 99px; display: grid; place-items: center;
   font-size: 11px; font-weight: 600; box-shadow: inset 0 0 0 1.5px color-mix(in srgb, var(--goal-ink) 26%, transparent); font-variant-numeric: tabular-nums;
 }
-.mz-goal-wt { font-weight: 600; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; color: color-mix(in srgb, var(--goal-ink) 80%, transparent); }
+.mz-goal-wt { flex-shrink: 0; font-weight: 600; line-height: 18px; display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: var(--lines, 1); overflow: hidden; overflow-wrap: anywhere; color: color-mix(in srgb, var(--goal-ink) 80%, transparent); }
 .mz-goal-ww { font-size: 11.5px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 .mz-goal-wait[data-lv="1"] .mz-goal-ww { display: none; }
 .mz-goal-wait[data-lv="0"] { padding-left: 8px; }
@@ -2029,6 +2047,13 @@ html.glass .mz-splash-tile {
 .mz-gc-live-head .mz-gc-open { margin: 0; }
 .mz-gc-live-body { position: relative; flex: 1; min-height: 0; display: flex; flex-direction: column; overscroll-behavior: contain; touch-action: pan-x pan-y; }
 .mz-gc-live[data-in="1"] .mz-gc-live-body { pointer-events: auto; }
+.mz-gc-live-body { container: mz-live / size; }
+@container mz-live (max-height: 260px) { /* in a low card an approval gives its room to what it would do, over its buttons */
+  :has(> * > [data-approval-key]) { padding-block: 4px; }
+  [data-approval-key] { padding: 6px 12px; }
+  [data-approval-key] > :first-child { margin-bottom: 4px; } [data-approval-key] > :first-child > span { display: none; }
+  [data-approval-key] > :first-child > div { display: flex; align-items: baseline; gap: 8px; }
+}
 .mz-gc-live-in { display: flex; flex: 1; min-height: 0; flex-direction: column; }
 @media (pointer: coarse) { .mz-gc-live-head { height: 44px; } }
 /* A review card (The Grid, step 5): what waits for your yes, beside its chat's card or goal's frame, with the chat's own buttons. */
@@ -2044,9 +2069,10 @@ html.glass .mz-splash-tile {
 }
 .mz-rc-head .mz-gc-title { flex: 1 1 auto; } .mz-rc-head > :is(.mz-gc-chip, .mz-gc-open) { flex-shrink: 0; margin: 0; }
 .mz-rc-in > article { border: 0; padding: 0; } /* a goal's own card: this is its frame */
-[data-cards="glance"] .mz-rc { background: var(--gl-card); } [data-cards="glance"] .mz-rc-head { min-height: 44px; padding: 8px 10px 0 18px; background: none; border: 0; color: var(--gc-word); } [data-cards="glance"] .mz-rc-head .mz-gc-dot { display: none; } [data-cards="glance"] .mz-rc-body { padding: 6px 18px 16px; }
+@media (pointer: fine) { /* its question comes before them, and is never under them */ .mz-rc-in > article:not(:has(> p)) > :last-child { position: sticky; bottom: -10px; margin: 8px -12px 0; padding: 8px 12px 10px; background: var(--rc, var(--color-bg)); border-top: 1px solid var(--color-border); } } /* a long result scrolls under its answer, which stays in reach */
+[data-cards="glance"] .mz-rc { --rc: var(--gl-card); background: var(--rc); } [data-cards="glance"] .mz-rc-head { min-height: 44px; padding: 8px 10px 0 18px; background: none; border: 0; color: var(--gc-word); } [data-cards="glance"] .mz-rc-head .mz-gc-dot { display: none; } [data-cards="glance"] .mz-rc-body { padding: 6px 18px 16px; }
 [data-cards="ledger"] .mz-rc-head { min-height: 34px; background: none; border-color: var(--rule); color: var(--on); }
-[data-cards="colour"] .mz-rc[data-tone] { background: var(--color-panel); border: 1.5px solid var(--gl-needs); } [data-cards="colour"] .mz-rc-head { --mute: var(--gl-on-needs); min-height: 40px; background: var(--gl-needs); border: 0; color: var(--gl-on-needs); } [data-cards="colour"] .mz-rc-head .mz-gc-dot { background: currentColor; }
+[data-cards="colour"] .mz-rc[data-tone] { --rc: var(--color-panel); background: var(--rc); border: 1.5px solid var(--gl-needs); } [data-cards="colour"] .mz-rc-head { --mute: var(--gl-on-needs); min-height: 40px; background: var(--gl-needs); border: 0; color: var(--gl-on-needs); } [data-cards="colour"] .mz-rc-head .mz-gc-dot { background: currentColor; }
 .mz-rc-body { flex: 1; min-height: 0; overflow: auto; overscroll-behavior: contain; touch-action: pan-y; padding: 10px 12px; }
 .mz-rc-in > * { margin: 0; }
 @media (pointer: coarse) {
@@ -2284,11 +2310,11 @@ body,
 /* A narrow pane (BT 9 suggestion 5): the chat header keeps the meter's ring
    and the zone's icon, so the tab keeps its room. The number and the zone's
    name stay on the tooltips (the name also in the button's accessible name).
+   30rem: two panes beside the sidebar and Files on a laptop are ~27rem each,
+   where the title and the zone's name both ended in "…".
    Below 220 px the meter goes too; Context in the sections pane has it. */
-@container mz-tabbar (max-width: 22.5rem) {
-  .trellis :is([data-trellis-part="accessories"], [data-trellis-part="accessory"]) {
-    flex-shrink: 0;
-  }
+@container mz-tabbar (max-width: 30rem) {
+  .mz-share-label,
   .mz-meter-num,
   .mz-zone-note,
   .mz-zone-chev {
@@ -2302,12 +2328,14 @@ body,
     clip-path: inset(50%);
   }
 }
-/* Polish round 14: at ~420 px the title, meter number, "Share" and zone fought and "Share" was cut to "Shar". */
-@container mz-tabbar (max-width: 30rem) {
-  .mz-share-label,
-  .mz-meter-num {
-    display: none;
+@container mz-tabbar (max-width: 22.5rem) {
+  .trellis :is([data-trellis-part="accessories"], [data-trellis-part="accessory"]) {
+    flex-shrink: 0;
   }
+}
+/* The phone's row under the tabs: the ring says what the number is, and the zone's name fits. */
+.mz-phone-chatbar .mz-meter-num > :first-child:not(:only-child) {
+  display: none;
 }
 @container mz-tabbar (max-width: 13.75rem) {
   .mz-meter {
@@ -2460,9 +2488,9 @@ html.mz-editorial .mz-queue-chip {
   border-radius: 0.75rem;
   background: var(--color-panel);
   box-shadow: 0 18px 40px -14px rgb(0 0 0 / 0.45), 0 2px 6px rgb(0 0 0 / 0.2);
+  container-type: inline-size;
 }
-:root[data-big-screen] .mz-slash { max-width: none; max-height: min(28rem, 50vh); }
-:root[data-big-screen] .mz-slash-row .ds { -webkit-line-clamp: 1; }
+:root[data-big-screen] .mz-slash { max-height: min(28rem, 50vh); }
 .mz-slash-row {
   display: flex;
   align-items: center;
@@ -2473,11 +2501,18 @@ html.mz-editorial .mz-queue-chip {
   text-align: left;
 }
 .mz-slash-row > svg { flex: none; color: var(--color-text-muted); }
-.mz-slash-row .nm { flex: none; max-width: 40%; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font: 600 0.8125rem var(--mz-mono); }
-.mz-slash-row .ds { flex: 1; min-width: 0; overflow: hidden; display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; font-size: 0.75rem; line-height: 1.35; color: var(--color-text-muted); }
+.mz-slash-row .nm { flex: none; width: 38%; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font: 600 0.8125rem var(--mz-mono); }
+.mz-slash-row .ds { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-size: 0.75rem; line-height: 1.35; color: var(--color-text-muted); }
 .mz-slash-row .src { flex: none; font-size: var(--text-2xs); color: var(--color-text-muted); }
 .mz-slash-row .enter { flex: none; padding: 0 0.3125rem; border-radius: 0.25rem; font: var(--text-2xs) var(--mz-mono); background: rgb(255 255 255 / 0.2); }
 @media (pointer: coarse) { .mz-slash-row, .mz-palette-row { min-height: 44px; } }
+/* Too narrow for both side by side (a phone, a narrow pane): what it does goes under the name, so neither is cut short. */
+@container (max-width: 30rem) {
+  .mz-slash-row { display: grid; grid-template-columns: auto minmax(0, 1fr) auto auto; gap: 0 0.625rem; }
+  .mz-slash-row > svg, .mz-slash-row > .src, .mz-slash-row > .enter { grid-row: 1 / 3; }
+  .mz-slash-row .nm { width: auto; }
+  .mz-slash-row .ds { grid-row: 2; grid-column: 2; }
+}
 .mz-slash-row[data-selected] {
   color: #fff;
   background: linear-gradient(135deg, var(--mz-deep), var(--mz-deep2));
@@ -2838,25 +2873,25 @@ html.backdrop:not(.glass) .mz-guest-page { background: color-mix(in srgb, var(--
 
 /* ── A row in a settings list: its words, then its actions (T176) ──
    The row measures itself, so a phone and a narrow pane fold alike: the words take the
-   whole width and the actions go on a line below. `mz-fold-words` names each icon there from its title. */
+   whole width and the actions go on a line below. `mz-fold-words` (several actions, no switch) is
+   there at any width, each icon named from its title: a row of six bare icons says nothing. */
 .mz-fold { container: mz-fold / inline-size; }
 .mz-fold-line { display: flex; align-items: flex-start; gap: 0.5rem 0.75rem; }
 /* A long name or address breaks instead of pushing the actions out. */
 .mz-fold-line > :not(.mz-fold-acts) { overflow-wrap: anywhere; }
 .mz-fold-acts { display: flex; flex-shrink: 0; align-items: center; gap: 0.25rem; }
-@media (pointer: coarse) {
-  .mz-fold-acts button:not([role="switch"]) { display: inline-flex; min-width: 2.75rem; min-height: 2.75rem; align-items: center; justify-content: center; }
-}
+.mz-fold-line:has(> .mz-fold-words) { flex-wrap: wrap; }
+.mz-fold-line > .mz-fold-words { flex: 1 0 calc(100% + 0.75rem); flex-wrap: wrap; gap: 0 0.25rem; margin: -0.125rem -0.375rem -0.375rem; }
+.mz-fold-words > button { display: inline-flex; min-height: 2rem; align-items: center; gap: 0.375rem; padding: 0 0.5rem; width: auto; font-size: 0.75rem; color: var(--color-text-muted); }
+.mz-fold-words > button:hover { color: var(--color-text); }
+.mz-fold-words > button::after { content: attr(title); }
 @container mz-fold (max-width: 34rem) {
   .mz-fold-line { flex-wrap: wrap; }
-  .mz-fold-line > .mz-fold-acts { flex: 1 0 100%; flex-wrap: wrap; }
-  .mz-fold-line > .mz-fold-words { flex-basis: calc(100% + 0.75rem); gap: 0 0.25rem; margin: -0.125rem -0.375rem -0.375rem; }
-  .mz-fold-words > button { display: inline-flex; min-height: 2rem; align-items: center; gap: 0.375rem; padding: 0 0.5rem; width: auto; font-size: 0.75rem; color: var(--color-text-muted); }
-  .mz-fold-words > button:hover { color: var(--color-text); }
-  .mz-fold-words > button::after { content: attr(title); }
+  .mz-fold-line > .mz-fold-acts:not(.mz-fold-words) { flex: 1 0 100%; flex-wrap: wrap; }
 }
 @media (pointer: coarse) {
-  @container mz-fold (max-width: 34rem) { .mz-fold-words > button { min-height: 2.75rem; padding: 0 0.625rem; font-size: 0.8125rem; } }
+  .mz-fold-acts button:not([role="switch"]) { display: inline-flex; min-width: 2.75rem; min-height: 2.75rem; align-items: center; justify-content: center; }
+  .mz-fold-words > button { padding: 0 0.625rem; font-size: 0.8125rem; }
 }
 /* ── end: settings rows ── */
 

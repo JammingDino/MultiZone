@@ -1,28 +1,37 @@
 import { useEffect, useState } from "react";
 import { open as pickFile } from "@tauri-apps/plugin-dialog";
-import { PenLine, Pencil, Trash2 } from "lucide-react";
+import { PenLine } from "lucide-react";
 import { useApp } from "@/store/app";
 import * as api from "@/lib/tauri";
 import { plainError } from "@/lib/errors";
 import { boardTab, focusedGroup, openTab } from "@/lib/tabLayout";
-import { useConfirmDelete } from "@/components/common/ConfirmDelete";
 import { phoneNow } from "@/lib/mobileLayout";
 import { onPress } from "@/lib/onPress";
 import { isEmptyNotebook } from "@/lib/notebookEmpty";
-import { SIDEBAR_ROW } from "./ChatList";
-import { openBoardMenu, whatGoes } from "./BoardOptions";
+import { RowMore, SIDEBAR_ROW } from "./ChatList";
+import { openBoardMenu } from "./BoardOptions";
 
 /** Open a board's tab in the focused pane. */
 export const openBoard = (id: string) => useApp.getState().updateTabLayout((l) => openTab(l, boardTab(id)));
 
+/** The second press of a double click gives what the first one makes, not another. */
+export function onePress<A extends unknown[]>(make: (...a: A) => Promise<string>) {
+  let last: Promise<string> | null = null, at = 0;
+  return (...a: A) => {
+    if (last && performance.now() - at < 500) return last;
+    at = performance.now();
+    return (last = make(...a));
+  };
+}
+
 /** Make a board and open it, named for renaming at once. */
-export async function newBoard(title = "Untitled board", projectId?: string): Promise<string> {
+export const newBoard = onePress(async (title: string = "Untitled board", projectId?: string) => {
   const b = await api.createBoard(title, projectId);
   // Open at once: the list comes by itself, with the change it was told of.
   useApp.setState((s) => ({ boards: [b, ...s.boards.filter((x) => x.id !== b.id)] }));
   openBoard(b.id);
   return b.id;
-}
+});
 
 /** The Grid (R29): one board with a frame for what is running, each goal and each project, filling themselves; opened. */
 export async function openTheGrid(): Promise<string> {
@@ -34,12 +43,12 @@ export async function openTheGrid(): Promise<string> {
 
 const showNotebook = () => useApp.getState().setAppSettings({ boardNotebookShown: true });
 /** Start a meeting notebook on a board of its own and open it, with its panel out. */
-export async function newNotebook(projectId?: string, title?: string): Promise<string> {
+export const newNotebook = onePress(async (projectId?: string, title?: string) => {
   const nb = await api.createNotebook({ projectId, title });
   await Promise.all([useApp.getState().loadBoards(), showNotebook()]);
   openBoard(nb.boardId);
   return nb.id;
-}
+});
 
 /** What's New's "New notebook": the newest notebook still empty if there is one, else a new one (it made one per press). */
 export async function tryNotebook(): Promise<string> {
@@ -61,7 +70,7 @@ export async function importWorkings(projectId?: string): Promise<void> {
   openBoard(r.board.id);
 }
 
-/** The sidebar's boards (Workings phase 1): open, rename (F2 or the pencil) and delete. */
+/** The sidebar's boards (Workings phase 1): open, rename (F2) and the board's menu. */
 export function BoardList({ editingId, setEditingId, limit }: { editingId: string | null; setEditingId: (id: string | null) => void; limit?: number }) {
   const all = useApp((s) => s.boards);
   const [more, setMore] = useState(false);
@@ -69,7 +78,6 @@ export function BoardList({ editingId, setEditingId, limit }: { editingId: strin
   const boards = limit && !more && all.length > limit + 1 ? all.slice(0, limit) : all;
   const active = useApp((s) => focusedGroup(s.tabLayout).active);
   const [value, setValue] = useState("");
-  const [ask, dialog] = useConfirmDelete();
   const [error, setError] = useState<string | null>(null);
   // Only when a rename starts: a list reload while typing must not reset the input.
   useEffect(() => setValue(boards.find((b) => b.id === editingId)?.title ?? ""), [editingId]);
@@ -80,14 +88,6 @@ export function BoardList({ editingId, setEditingId, limit }: { editingId: strin
     if (!save || !title || title === boards.find((b) => b.id === id)?.title) return;
     try {
       await api.updateBoard(id, { title });
-    } catch (e) {
-      setError(plainError(e));
-    }
-  };
-  const remove = async (id: string, title: string) => {
-    if (!(await ask({ name: title, detail: whatGoes(boards.find((b) => b.id === id) ?? {}) }))) return;
-    try {
-      await api.deleteBoard(id);
     } catch (e) {
       setError(plainError(e));
     }
@@ -117,28 +117,19 @@ export function BoardList({ editingId, setEditingId, limit }: { editingId: strin
               className="flex min-w-0 flex-1 items-center gap-2 self-stretch">
               <PenLine size={13} className="shrink-0 text-[var(--color-accent)]" />
               {editingId === b.id ? (
-                <input autoFocus aria-label="Board name" value={value} onChange={(e) => setValue(e.target.value)}
+                <input autoFocus aria-label="Board name" defaultValue={b.title} onFocus={(e) => e.target.select()} onChange={(e) => setValue(e.target.value)}
                   onBlur={() => void done(b.id, true)}
                   onKeyDown={(e) => {
                     if (e.key === "Enter") void done(b.id, true);
                     if (e.key === "Escape") { e.stopPropagation(); void done(b.id, false); }
                   }}
                   onClick={(e) => e.stopPropagation()}
-                  className="min-w-0 flex-1 rounded bg-[var(--color-bg)] px-1 text-sm" />
+                  className="min-w-0 flex-1 rounded bg-[var(--color-bg)] px-1 text-sm ring-1 ring-[var(--color-accent)]" />
               ) : (
                 <span className="min-w-0 flex-1 truncate" title={b.title}>{b.title}</span>
               )}
             </div>
-            {editingId !== b.id && (
-              <span className="hidden shrink-0 gap-0.5 group-hover:flex group-focus-within:flex coarse:flex">
-                <button type="button" aria-label={`Rename ${b.title}`} title="Rename"
-                  onClick={(e) => { e.stopPropagation(); setEditingId(b.id); }}
-                  className="rounded p-0.5 coarse:p-3.5 hover:text-[var(--color-text)]"><Pencil size={12} /></button>
-                <button type="button" aria-label={`Delete ${b.title}`} title="Delete"
-                  onClick={(e) => { e.stopPropagation(); void remove(b.id, b.title); }}
-                  className="rounded p-0.5 coarse:p-3.5 hover:text-[var(--color-danger-ink)]"><Trash2 size={12} /></button>
-              </span>
-            )}
+            {editingId !== b.id && <RowMore name={b.title} onOpen={(e) => openBoardMenu(e, b.id, () => setEditingId(b.id))} />}
           </div>
         );
       })}
@@ -148,7 +139,6 @@ export function BoardList({ editingId, setEditingId, limit }: { editingId: strin
         </button>
       )}
       {error && <p role="alert" className="px-2 text-2xs text-[var(--color-danger-ink)]">{error}</p>}
-      {dialog}
     </>
   );
 }

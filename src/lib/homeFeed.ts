@@ -51,7 +51,7 @@ export interface FeedInput {
 
 const UNTITLED_BOARD = /^untitled( board)?$/i;
 const GOAL_STATUS: Record<string, string> = {
-  planning: "Planning", running: "Working", paused: "Paused", done: "Done", capped: "Stopped at the cap", cancelled: "Cancelled",
+  planning: "Planning", running: "Working", paused: "Paused", done: "Done", capped: "Stopped at its limit", cancelled: "Cancelled",
 };
 
 /** Every row the list could show, needs first (newest first), then the rest newest first. */
@@ -84,7 +84,7 @@ export function homeRows(f: FeedInput): { needs: HomeRow[]; rest: HomeRow[] } {
       ? { what: "question", text: locked ? "Asks you something" : `Asks: ${q}`, action: "Answer" }
       : stop === "limit"
       ? { what: "limit", text: "Stopped at its spending limit", action: "Open" }
-      : { what: "stopped", text: stop === "outage" ? "Stopped when the provider went away" : "Stopped when MultiZone closed", action: "Resume" };
+      : { what: "stopped", text: stop === "outage" ? "The model stopped answering" : "Stopped when MultiZone closed", action: "Resume" };
     rows.push(row);
     seen.add(id);
   }
@@ -109,7 +109,7 @@ export function homeRows(f: FeedInput): { needs: HomeRow[]; rest: HomeRow[] } {
       detail: `${GOAL_STATUS[g.status] ?? g.status}${g.itemsTotal ? ` · ${g.itemsMerged} of ${g.itemsTotal} ${g.kind === "general" ? "done" : "merged"}` : ""}`,
     };
     if (g.openCards > 0) row.need = { what: "review", text: `${g.openCards} ${g.openCards === 1 ? "card" : "cards"} to look at`, action: "Review" };
-    else if (g.status === "capped") row.need = { what: "capped", text: "Stopped at its spending cap", action: "Open" };
+    else if (g.status === "capped") row.need = { what: "capped", text: "Stopped at its spending limit", action: "Open" };
     rows.push(row);
   }
   const newest = (a: HomeRow, b: HomeRow) => b.at - a.at;

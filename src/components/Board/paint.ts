@@ -1,6 +1,6 @@
 import { MARKER_O } from "@/lib/boardStyle";
 import { holdBack, mayAsk, mayLoad, onPictureRules, webSite } from "@/lib/webPictures";
-import { bounds, shiftOf, PX, wrapText, inlineTex, angleDeg, connectorPath, isWire, junctions, dimGeometry, dimLeader, fmtLen, labelPoint, rulerGeometry, tickStep, toBoard, widthAt, type Box, type Units, type View } from "@/lib/board";
+import { bounds, shiftOf, PX, measured, noteWords, wrapText, type Measured, inlineTex, angleDeg, connectorPath, isWire, junctions, dimGeometry, dimLeader, fmtLen, labelPoint, rulerGeometry, tickStep, toBoard, widthAt, type Box, type Units, type View } from "@/lib/board";
 import { calcLines, type CalcLine } from "@/lib/calc";
 import { strokeOutline, strokeQuick, type PathSink } from "./strokePath";
 import { labelAt, placed as placedParts } from "@/lib/symbols";
@@ -112,7 +112,7 @@ export function thinLine(out: Pick<PathSink, "moveTo" | "lineTo">, s: BoardStrok
 }
 
 /** Device pixels a board unit covers in the picture being painted; whoever paints small sets it, so ink thinner than a pixel is drawn as a plain line. */
-export const detail = { scale: Infinity, /** the first picture of a full board: lines with no outline yet are drawn the quick way */ quick: false };
+export const detail = { scale: Infinity, /** the first picture of a full board: lines with no outline yet are drawn the quick way */ quick: false, /** a picture to save, not a screen: the same on every one */ saved: false };
 export const THIN_PX = 1.4; // a nib under this shows neither pressure nor taper
 const paths = new WeakMap<BoardStroke, { smooth: number; full?: Path2D; thin?: Path2D }>();
 export const centre = (out: Pick<PathSink, "moveTo" | "lineTo">, p: number[]) => {
@@ -324,6 +324,8 @@ function paintImage(ctx: CanvasRenderingContext2D, it: Extract<BoardItem, { t: "
   }
 }
 
+/** Each note's lines at its own size, the widths of its words, and how they were last set from far out: a zoom paints a note again and again, and measuring is what costs. */
+const noteSet = new WeakMap<BoardNote, { own: string[]; words?: Measured; far: number; set: ReturnType<typeof noteWords> }>();
 function paintNote(ctx: CanvasRenderingContext2D, it: BoardNote) {
   ctx.fillStyle = it.bg;
   ctx.shadowColor = "rgba(0,0,0,0.25)";
@@ -338,7 +340,17 @@ function paintNote(ctx: CanvasRenderingContext2D, it: BoardNote) {
   ctx.beginPath();
   ctx.rect(it.x, it.y, it.w, it.h);
   ctx.clip();
-  if (!inlineTex(it)) wrap(ctx, it.s, it.w - 2 * NOTE_PAD).forEach((l, i) => ctx.fillText(l, it.x + NOTE_PAD, it.y + NOTE_PAD + i * NOTE_LINE)); // with $…$ the words are typeset over it
+  if (!inlineTex(it)) { // with $…$ the words are typeset over it
+    const far = farUnits(ctx), w = it.w - 2 * NOTE_PAD;
+    const put = (lines: string[], x: number, y: number) => lines.forEach((l, i) => ctx.fillText(l, x, y + i * NOTE_LINE));
+    let was = far ? noteSet.get(it) : undefined; // an SVG and a PDF measure for themselves
+    if (!was) { was = { own: wrap(ctx, it.s, w), far: 0, set: null }; if (far) noteSet.set(it, was); }
+    if (was.far !== far) { was.far = far; was.set = far > NOTE_FONT ? noteWords((was.words ??= measured(it.s, (t) => ctx.measureText(t).width)), w, it.h - NOTE_PAD, far, NOTE_FONT) : null; }
+    if (was.set) { // scaled, not in another font size: each new one has its letters shaped again
+      ctx.translate(it.x + NOTE_PAD, it.y + NOTE_PAD); ctx.scale(was.set.size / NOTE_FONT, was.set.size / NOTE_FONT);
+      put(was.set.lines, 0, 0);
+    } else put(was.own, it.x + NOTE_PAD, it.y + NOTE_PAD);
+  }
   ctx.restore();
 }
 
@@ -641,9 +653,11 @@ function paintGraph(ctx: CanvasRenderingContext2D, g: BoardGraph, ink: string) {
 /** A frame: a faint sheet with soft corners and a quiet outline, and its name above the top-left corner. */
 /** How far over a frame its name can reach from far out (inkBox leaves that much for it). */
 const FRAME_NAME = 46;
-/** The smallest a frame's name is drawn on screen: as much bigger as the rest of the app is. */
+/** The smallest a frame's name and a note's words are drawn on screen: as much bigger as the rest of the app is. */
 let namePx = 12;
 export const setNamePx = (px: number) => { namePx = px; };
+/** That size in board units, from where the board is seen. 0 in an SVG or a PDF, which have no screen. */
+const farUnits = (ctx: CanvasRenderingContext2D) => ((ctx.canvas as HTMLCanvasElement | undefined)?.getContext ? (detail.saved ? 12 : namePx * (window.devicePixelRatio || 1)) / ctx.getTransform().a : 0);
 function paintFrame(ctx: CanvasRenderingContext2D, it: Extract<BoardItem, { t: "frame" }>, ink: string) {
   ctx.save();
   ctx.fillStyle = ctx.strokeStyle = ink;
@@ -662,7 +676,7 @@ function paintFrame(ctx: CanvasRenderingContext2D, it: Extract<BoardItem, { t: "
     ctx.restore();
   }
   ctx.globalAlpha = 0.72;
-  const name = (it.s || "Frame").slice(0, 80), far = (ctx.canvas as HTMLCanvasElement | undefined)?.getContext ? (namePx * (window.devicePixelRatio || 1)) / ctx.getTransform().a : 0; // not in an SVG (svgCtx.ts), which has no screen; from far out it stays namePx on screen, as far as its frame is wide and FRAME_NAME high
+  const name = (it.s || "Frame").slice(0, 80), far = farUnits(ctx); // from far out it stays namePx on screen, as far as its frame is wide and FRAME_NAME high
   ctx.font = `600 ${Math.max(13, Math.min(far, FRAME_NAME - 10, (it.w - 8) / (name.length * 0.6)))}px Inter, system-ui, sans-serif`;
   ctx.textBaseline = "alphabetic";
   ctx.fillText(name, it.x + 4, it.y - 8, Math.max(40, it.w - 4));

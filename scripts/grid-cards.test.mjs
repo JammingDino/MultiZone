@@ -3,7 +3,8 @@
 // remote/share.rs tests).
 import test from "node:test";
 import assert from "node:assert/strict";
-import { askReach, farPlan, isFar, inSight, reviewReads, through, waitingSize, READ_MIN, REVIEW_SIZE, blocksOf, reviewPlaces, reviewWord, chatsByState, chipWord, goalLayout, goalLines, goalSize, joinRows, landingView, levelOf, onCards, overCards, pictureItems, readingView, spendDays, stateOf, stateOfWord, subState, tailOf, toolTarget, whenWord } from "../src/lib/gridCards.ts";
+import { readFileSync } from "node:fs";
+import { askReach, farPlan, isFar, inSight, reviewReads, through, waitingSize, READ_MIN, REVIEW_SIZE, blocksOf, reviewPlaces, reviewWord, chatsByState, chipWord, gistOf, goalLayout, goalLines, goalSize, WIDGET_SIZE, joinRows, landingView, levelOf, onCards, overCards, pictureItems, readingView, spendDays, stateOf, stateOfWord, subState, tailOf, toolTarget, whenWord } from "../src/lib/gridCards.ts";
 import { cleanItems, eraseAt, itemsText, undrawn } from "../src/lib/board.ts";
 
 const card = { t: "chat", chat: "c-secret", x: 10, y: 20, w: 440, h: 320, u: "k1" };
@@ -103,6 +104,9 @@ test("clicking into a card glides only as far as it must: zoomed in to reading s
   assert.ok(near && near.z >= 0.9, "never zoomed out to read");
   const bars = { l: 0, t: 50, r: 280, b: 110 }, clear = readingView(c, 850, 1000, { x: 0, y: 0, z: 1.2 }, bars);
   assert.ok(clear && clear.x + c.x * clear.z >= 0 && clear.x + (c.x + c.w) * clear.z <= 850 - 280, "clear of the bars and the panel");
+  const low = readingView(c, 850, 340, { x: 0, y: 0, z: 0.3 }, bars); // 180 between the bars: less than a chat can be used at
+  assert.ok(low.z * c.w >= READ_MIN[0] && low.z * c.h >= READ_MIN[1], "a short pane still brings it to the size its chat opens at");
+  assert.ok(Math.abs(low.y + (c.y + c.h) * low.z - 230) < 1e-6, "with its foot, where the buttons are, above the toolbar");
 });
 
 test("ink on a card is drawn above it and moves with it; ink beside it is not", () => {
@@ -271,11 +275,31 @@ test("what this app can't draw is kept beside what it can: together they are the
   assert.deepEqual([undrawn(undefined), undrawn([card])], [[], []]);
 });
 
+test("a step's card says its last answer's opening, never code, figures or half a sentence", () => {
+  const a = (text, cut) => [{ role: "user", text: "Go" }, { role: "assistant", text, cut }];
+  assert.equal(gistOf(a("## Result\n\n```json\n{\"a\":1}\n```\n\nRead **nine** pages.\n\nThen more."), ""), "Read nine pages.");
+  assert.equal(gistOf(a("1960 1970 1971\n\nWrote the summary.", true), ""), "Wrote the summary.");
+  assert.equal(gistOf(a("1960 1970 1971", true), ""), "", "nothing worth saying: nothing");
+  assert.equal(gistOf(a("Old."), "First.\n\nNow the second"), "Now the second", "while it writes, what it is on");
+});
+
+test("a new widget is as wide as the next, and two low ones stand level with a list; the app and its API agree", () => {
+  const all = Object.entries(WIDGET_SIZE), rust = readFileSync(new URL("../src-tauri/src/commands/boards.rs", import.meta.url), "utf8");
+  assert.deepEqual([...new Set(all.map(([, s]) => s[0]))], [380]);
+  assert.deepEqual([...new Set(all.map(([, s]) => s[1]))].sort(), [218, 218 * 2 + 24]);
+  for (const [k, [w, h]] of all) assert.ok(rust.includes(`("${k}", (${w}.0, ${h}.0))`), k);
+});
+
+test("a step's name is never cut to make room for the word beside it", () => {
+  const step = (w) => farPlan(w, 80, { title: "Read the reviews", word: 4 });
+  for (let w = 72; w < 400; w += 4) assert.ok(step(w).word !== "beside" || "Read the reviews".length * 0.56 * step(w).t < w - 60, `${w}`);
+});
+
 test("far out each thing says as much as fits its room, in whole lines of 12 px and up", () => {
-  const goal = { title: "Trip plan for March", big: 1, of: 9, word: 9, need: true, bar: true, now: true, sub: true, rows: 5 };
-  for (const [w, h] of [[900, 500], [470, 270], [330, 190], [240, 150], [180, 90], [110, 60], [60, 30], [40, 20]]) for (const has of [goal, { title: "A chat with a long name to it", word: 11, now: true, sub: true }, { title: "Today's spend", big: 5, first: true, now: true }, { title: "Sort the inbox", word: 11, rows: 6 }]) {
+  const goal = { title: "Trip plan for March", big: 1, of: 9, word: 9, need: true, bar: true, now: 60, sub: true, rows: 5 };
+  for (const [w, h] of [[900, 500], [470, 270], [330, 190], [240, 150], [180, 90], [110, 60], [60, 30], [40, 20]]) for (const has of [goal, { title: "A chat with a long name to it", word: 11, now: 40, sub: true }, { title: "Tidy the logs", word: 9, now: 90, asks: true, sub: true }, { title: "Today's spend", big: 5, first: true, now: 24 }, { title: "Sort the inbox", word: 11, rows: 6 }]) {
     const p = farPlan(w, h, has), row = p.word === "under" ? 1.5 * p.s + p.gap : 0;
-    const tall = p.lines * p.t * 1.22 + row + (p.big ? p.b * 1.05 + p.gap : 0) + (p.need ? p.s * 1.75 + p.gap : 0) + (p.bar ? 7 + p.gap : 0) + (p.rows ? p.rows * p.s * 1.7 + p.gap : 0) + (p.now ? p.s * 1.4 + p.gap : 0) + (p.sub ? p.s * 1.4 + p.gap : 0) + (p.marks === "under" ? p.s * 1.4 + p.gap : 0);
+    const tall = p.lines * p.t * 1.22 + row + (p.big ? p.b * 1.05 + p.gap : 0) + (p.need ? p.s * 1.75 + p.gap : 0) + (p.bar ? 7 + p.gap : 0) + (p.rows ? p.rows * p.s * 1.7 + p.gap : 0) + (p.now ? p.now * p.s * 1.4 + p.gap : 0) + (p.sub ? p.s * 1.4 + p.gap : 0) + (p.marks === "under" ? p.s * 1.4 + p.gap : 0);
     assert.ok(tall <= h - 2 * p.pad + p.gap + 0.01 || (p.lines === 1 && !row) || w < 56, `${w} by ${h}: ${JSON.stringify(p)}`);
     assert.ok(Math.min(p.t, p.s) >= 12 && (p.lines || p.big || p.word), `${w} by ${h} says something, to read`);
   }
@@ -286,6 +310,8 @@ test("far out each thing says as much as fits its room, in whole lines of 12 px 
   assert.ok(farPlan(200, 46, { title: "Weekly backup check", word: 10, rows: 3 }).marks, "with no room for their names, how each went");
   assert.deepEqual([farPlan(300, 200, goal).of, farPlan(64, 50, { title: "Trip plan", big: 1, of: 9, first: true }).of], [true, false], "what a number is of never runs off the edge");
   assert.ok(farPlan(96, 40, { title: "Pick a colour", word: 9 }).lines, "one that needs you, however far out, keeps its name");
+  const ask = { title: "Tidy the logs", word: 9, now: 90, asks: true, sub: true };
+  assert.deepEqual([farPlan(130, 90, ask).now, farPlan(190, 190, ask).now, farPlan(190, 190, { ...ask, asks: false }).now], [0, 5, 2], "a question is there in lines enough to read, or not at all");
   assert.deepEqual([isFar(260, 0.44), isFar(260, 0.5), isFar(60, 1)], [true, false, false]);
 });
 

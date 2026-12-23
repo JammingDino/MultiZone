@@ -35,3 +35,11 @@ test("a review card goes when what it was for is answered or open, also right af
   c.setItems([]); // has everything placed again; nothing waits now
   assert.equal(c.revs.size, 0); assert.equal(shown, 0);
 });
+
+test("sending from a review card takes it out once, though that ends the typing in it and places the cards again", () => {
+  const c = new ChatCards({}, {}); let out = 0;
+  c.kick = c.placeReviews = c.emitReviews = () => {};
+  c.revs.set("g|card", { ofAt: "", chat: "", el: { contains: () => false, remove() { if (out++) throw new Error("taken out twice"); c.revSig = null; c.changed(); } } });
+  c.setItems([]);
+  assert.equal(out, 1);
+});

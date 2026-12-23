@@ -345,14 +345,14 @@ pub fn parse_file(name: &str, bytes: &[u8]) -> AppResult<Vec<ImpChat>> {
     let stem = name.rsplit(['/', '\\']).next().unwrap_or(name).trim_end_matches(".jsonl").to_string();
     let probe = trimmed.lines().find(|l| !l.trim().is_empty()).and_then(|l| serde_json::from_str::<Value>(l).ok());
     let Some(probe) = probe else {
-        return Err(AppError::Invalid("this file is not a conversation export or a session file".into()));
+        return Err(AppError::Invalid("this file isn't an exported or saved chat. Pick a different file".into()));
     };
     if probe.get("payload").is_some() {
         Ok(parse_codex(trimmed, &stem))
     } else if probe.get("type").is_some() || probe.get("sessionId").is_some() {
         Ok(parse_claude_code(trimmed, &stem))
     } else {
-        Err(AppError::Invalid("this file is not a conversation export or a session file".into()))
+        Err(AppError::Invalid("this file isn't an exported or saved chat. Pick a different file".into()))
     }
 }
 

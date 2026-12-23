@@ -29,6 +29,9 @@
  *    `mzZoom.s` is how far it is, 0 to 1, on a spring solved for
  *    the time passed (the same at 60 and 240 Hz), so a second press turns it round where it is.
  *    A floating window can be maximized the same way (`mzFull`); Trellis only did it for docked panes.
+ * 5. The caret (23 Dec). Opening a tab focused the first control in it, which on the start page is a button above the
+ *    message box: what you typed after New chat went nowhere until a space pressed that button. A chat and the start page
+ *    now take the caret in their message box. Not by touch: the on-screen keyboard would come up with every chat you open.
  *
  * Each `from` must be in Trellis exactly once, or the build and scripts/trellis-patch.test.mjs fail: when Trellis moves,
  * read what changed there before updating these.
@@ -65,13 +68,6 @@ const EDITS: [from: string, to: string][] = [
     requestAnimationFrame(() => setTimeout(() => tab.isConnected && tab.hasAttribute("data-selected") && mzRevealTab(list, tab)));
   }
   function mzRevealTab(list, tab) {\n`,
-  ],
-  // A pane shown again gives the focus to its message box, not to the first button in it (a Copy, the home screen's Chat):
-  // typing went nowhere (T203). Not where a finger is the pointer, as the keyboard would come up over the chat.
-  [
-    `    const target = record?.content.querySelector(\n`,
-    `    if (record?.content.contains(document.activeElement)) return;
-    const target = matchMedia("(pointer: fine)").matches && record?.content.querySelector("textarea[data-composer]:not(:disabled)") || record?.content.querySelector(\n`,
   ],
   // 3. Panes feel.
   [`  let tabbarHeight = 34;\n`, `  let tabbarHeight = 34;\n  let mzMin = { w: PANEL_MIN.w, h: 28 };\n`],
@@ -117,6 +113,12 @@ const EDITS: [from: string, to: string][] = [
     el.addEventListener("pointermove", move);\n    el.addEventListener("pointerup", up);\n`,
   ],
   [`    d.dropLabel = "";\n    const setSlotFrom`, `    d.dropLabel = next?.kind === "dock" ? "Open beside" : "";\n    const setSlotFrom`],
+  // 5. The caret.
+  [
+    `    const target = record?.content.querySelector(\n`,
+    `    if (record?.content.contains(doc.activeElement)) return; // in it already: typing goes on where it was
+    const target = /^(chat:|@home$)/.test(viewId) && !matchMedia("(pointer: coarse)").matches && record?.content.querySelector("textarea[data-composer]") || record?.content.querySelector(\n`,
+  ],
   // 4. Maximize.
   [
     `var RectSpring = class {`,

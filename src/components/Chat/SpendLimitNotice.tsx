@@ -1,6 +1,7 @@
-import { useState } from "react";
+import { useEffect, useState } from "react";
 import { CircleSlash, Settings as SettingsIcon } from "lucide-react";
 import { useApp } from "@/store/app";
+import { byId } from "@/lib/byId";
 import { formatTokens } from "@/lib/format";
 import { PRIMARY_ACTION } from "@/lib/chrome";
 
@@ -23,6 +24,13 @@ export function SpendLimitNotice({ chatId }: { chatId: string }) {
   const raiseSpendLimit = useApp((s) => s.raiseSpendLimit);
   const openSettings = useApp((s) => s.openSettings);
   const [busy, setBusy] = useState(false);
+  // The limit was changed somewhere else (the chat, its project, Settings): ask whether it still stops the chat.
+  const own = useApp((s) => byId(s.chats, chatId)?.spendLimit);
+  const project = useApp((s) => s.projects.find((p) => p.id === byId(s.chats, chatId)?.projectId)?.spendLimit);
+  const global = useApp((s) => s.appSettings.maxSessionTokens);
+  useEffect(() => {
+    if (useApp.getState().spendLimitByChat[chatId]) void useApp.getState().refreshTurnState(chatId);
+  }, [chatId, own, project, global]);
 
   if (!limit) return null;
 
@@ -52,22 +60,22 @@ export function SpendLimitNotice({ chatId }: { chatId: string }) {
         <CircleSlash size={16} className="mt-px shrink-0 text-[var(--color-danger-ink)]" />
         <div className="min-w-0 flex-1">
           <div className="text-sm font-medium text-[var(--color-danger-ink)]">
-            Session spend limit reached
+            This chat has reached its token limit
           </div>
           <div className="mt-0.5 text-xs text-[var(--color-text-muted)]">
-            This session has been billed <strong>{formatTokens(spent)}</strong> tokens against a
-            limit of <strong>{formatTokens(cap)}</strong>
+            It has used <strong>{formatTokens(spent)}</strong> tokens; the
+            limit is <strong>{formatTokens(cap)}</strong>
             {over > 0 && <> — {formatTokens(over)} over</>}.{" "}
             {midTurn
-              ? "The run stopped part-way through; what it finished is above."
+              ? "The answer stopped part-way; what it finished is above."
               : "Nothing ran for this message."}{" "}
-            Nothing further will run in this session — including sub-agents — until you decide.
+            Nothing more runs in it, sub-agents included, until you choose.
           </div>
           <div className="mt-1 text-2xs text-[var(--color-text-muted)]">
-            Spend, not context: every request billed this session, added up. Each step re-sends context, so it runs ahead of the header figure.
+            This counts every request in the chat. Each step sends the conversation again, so it is more than the figure at the top.
           </div>
           <div className="mt-1 text-2xs text-[var(--color-text-muted)]">
-            Whatever you choose applies to <strong>this chat and its sub-agents only</strong> — every
+            What you choose applies to <strong>this chat and its sub-agents only</strong> — every
             other chat keeps the default from Settings → Runs.
           </div>
 
@@ -89,7 +97,7 @@ export function SpendLimitNotice({ chatId }: { chatId: string }) {
             <button
               onClick={() => choose(0)}
               disabled={busy}
-              title="Removes the limit: this and future sessions run unmetered"
+              title="Removes the limit for this chat"
               className="rounded border border-[var(--color-border)] px-3 py-1.5 text-xs hover:border-[var(--color-accent)] hover:text-[var(--color-accent)] disabled:opacity-50"
             >
               No limit
@@ -103,7 +111,7 @@ export function SpendLimitNotice({ chatId }: { chatId: string }) {
             </button>
           </div>
           <p className="mt-1.5 text-2xs text-[var(--color-text-muted)]">
-            Doing nothing keeps the run stopped; nothing more is spent.
+            If you do nothing it stays stopped, and nothing more is spent.
           </p>
         </div>
       </div>

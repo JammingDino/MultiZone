@@ -205,7 +205,7 @@ function ToolStepView({
     status === "running" || status === "pending" ? (
       <Loader2 size={12} className="animate-spin text-[var(--color-accent)]" />
     ) : status === "error" && redone ? (
-      <span className="flex items-center gap-1 text-2xs text-amber-500" title="Refused, then redone in a later step">
+      <span className="flex items-center gap-1 text-2xs text-amber-500" title="Refused, then done again in a later step">
         <Redo2 size={12} /> redone
       </span>
     ) : status === "error" ? (
@@ -270,7 +270,7 @@ function ToolStepView({
       {pending && open && (
         <div className="border-t border-[var(--color-border)] p-2 text-xs">
           <div className="mb-1 text-2xs text-[var(--color-text-muted)]">
-            Building arguments…
+            Getting ready…
           </div>
           <pre className="max-h-[9.375rem] overflow-y-auto whitespace-pre-wrap text-[var(--color-text-muted)]">
             {toolCall.function.arguments || ""}
@@ -446,13 +446,13 @@ function SetupIssueBanner({
   const title =
     kind === "environment"
       ? language
-        ? `${capitalize(language)} isn't installed on this machine`
-        : "Runtime not installed"
+        ? `${capitalize(language)} isn't installed on this computer`
+        : "A program it needs isn't installed"
       : kind === "configuration"
-        ? "Tool isn't configured for this zone"
+        ? "This zone isn't set up for that tool"
         : kind === "timeout"
-          ? "Execution timed out"
-          : "Setup issue";
+          ? "It took too long and was stopped"
+          : "Something needs setting up";
 
   return (
     <div className="flex items-start gap-2 border-t border-[var(--color-border)] bg-amber-500/5 p-3 text-xs">
@@ -460,7 +460,7 @@ function SetupIssueBanner({
       <div className="flex-1">
         <div className="font-medium text-[var(--color-text)]">{title}</div>
         <div className="mt-0.5 text-[var(--color-text-muted)]">
-          This isn't the model's fault — it's a host setup issue.{" "}
+          The model did nothing wrong: this computer needs setting up.{" "}
           {hint || message}
         </div>
       </div>

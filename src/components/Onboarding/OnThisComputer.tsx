@@ -97,7 +97,7 @@ export function OnThisComputer({ here, busy, onStart, onKey }: {
             <span>
               {!found ? "Looking for models on this computer…"
                 : stuck.length ? "A model server is running here, but it needs one more thing."
-                : "No model server is running here. Start Ollama or LM Studio and it shows up, or use one of these."}
+                : "No model server is running here. Start Ollama or LM Studio and it shows up, or connect a service."}
             </span>
           </p>
           {found && again}

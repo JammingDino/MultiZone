@@ -52,3 +52,17 @@ export function parseSkill(raw: string, fallbackName: string): SkillSeed {
     content: raw.slice(m[0].length),
   };
 }
+
+/**
+ * A skill's description as one short line for a person. It is written for a model ("Use when the user asks for X…"),
+ * so the lead-in goes and it stops at the end of the first thought; a menu still shows the whole text on hover.
+ */
+export function skillLine(description: string): string {
+  const line = description.replace(/\s+/g, " ").trim()
+    .replace(/^(?:use|load|apply)(?: this(?: skill)?)? (?:whenever|when|if|for) /i, "")
+    .replace(/^the (?:user(?: explicitly)? (?:asks|wants|needs)(?: for| to)?|question is) /i, "")
+    .replace(/ \((?:[^()]|\([^()]*\))*\)/g, "")
+    .replace(/ — [^—.]* — (?=(?:into|to|for) )/g, " ")
+    .split(/[.:;!?](?: |$)| [—–-] | when(?:ever)? /)[0].trim();
+  return line ? line[0].toUpperCase() + line.slice(1) : description;
+}

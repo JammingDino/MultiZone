@@ -2,6 +2,7 @@
 // board and keeps them up to date; the design page (src/prototypes/grid-cards) shows the same ones with made-up words. Their
 // colours come from the state they say (`data-tone`, lib/gridTheme.ts toneCss), their layout from styles.css.
 import { chipWord, farPlan, whenWord, type CardState } from "@/lib/gridCards";
+import { APPROVAL_ATTR } from "@/lib/approvalHere";
 import type { GridLook } from "@/lib/gridTheme";
 
 export const el = <K extends keyof HTMLElementTagNameMap>(tag: K, cls: string, text?: string) => { const e = document.createElement(tag); e.className = cls; if (text !== undefined) e.textContent = text; return e; };
@@ -76,7 +77,7 @@ export function drawFar(host: HTMLElement, w: FarWords | null, sw = 0, sh = 0): 
     if (calm() || !was.isConnected) was.remove(); else { was.replaceChildren(); was.animate({ opacity: [0.6, 0] }, { duration: 160, easing: "ease-out" }).finished.then(() => was.remove(), () => was.remove()); }
     return;
   }
-  const p = farPlan(sw, sh, { title: w.title, big: w.big?.length, of: w.of?.length, first: w.first, word: w.word?.length, need: !!w.need, bar: !!w.steps?.of, now: !!w.now, sub: !!w.sub, rows: w.rows?.length });
+  const p = farPlan(sw, sh, { title: w.title, big: w.big?.length, of: w.of?.length, first: w.first, word: w.word?.length, need: !!w.need, bar: !!w.steps?.of, now: w.now?.length, asks: w.tone === "needs", sub: !!w.sub, rows: w.rows?.length });
   const e = was ?? el("div", "mz-far"), sig = JSON.stringify([w, p]);
   if (e.dataset.sig === sig) return;
   e.dataset.sig = sig; e.dataset.tone = w.tone; e.dataset.first = w.first ? "1" : ""; e.dataset.lines = String(p.lines); e.dataset.word = p.word;
@@ -93,11 +94,11 @@ export function drawFar(host: HTMLElement, w: FarWords | null, sw = 0, sh = 0): 
   if (p.big) { const of = w.of?.match(/^of (\d+)/)?.[1], b = el("div", "mz-far-big", p.of || !of ? w.big : `${w.big}/${of}`); if (w.of && p.of) b.append(el("small", "", ` ${w.of}`)); foot.append(b); }
   if (p.marks === "under") foot.append(marks(w.rows!));
   if (p.bar) foot.append(stepBar(w.steps!));
-  if (p.now) foot.append(el("div", "mz-far-now", w.now));
+  if (p.now) { const now = el("div", "mz-far-now", w.now); now.style.webkitLineClamp = String(p.now); foot.append(now); }
   if (p.sub) foot.append(el("div", "mz-far-sub", w.sub));
   if (p.rows) {
     const all = w.rows!, room = p.rows * p.cols, list = el("div", "mz-far-rows"), at = all.findIndex((r) => r.state !== "finished"), from = Math.max(0, Math.min(room > 2 ? at - 1 : at, all.length - room)), cut = all.length > room && room > 2, shown = all.slice(from, from + room - (cut ? 1 : 0)); // from the last one finished on, or only the one it is at
-    list.style.gridTemplateColumns = `repeat(${p.cols}, minmax(0, 1fr))`; list.style.gridTemplateRows = `repeat(${p.rows}, auto)`;
+    list.style.gridTemplateColumns = cut && p.rows === 1 && p.cols > 1 ? `repeat(${p.cols - 1}, minmax(0, auto)) auto` : `repeat(${p.cols}, minmax(0, 1fr))`; // each as wide as its words, so a short name leaves room for a long one list.style.gridTemplateRows = `repeat(${p.rows}, auto)`;
     for (const r of shown) { const x = el("div", "mz-far-row"), c = el("span", "mz-gc-chip"); x.dataset.tone = r.state; x.title = `${r.title}: ${r.word}`; drawChip(c, r.state, r.word); x.append(c, el("span", "", r.title)); list.append(x); }
     if (cut) list.append(el("div", "mz-far-row more", `${all.length - shown.length} more`));
     foot.append(list);
@@ -129,7 +130,7 @@ export function makeWidgetFace(): WidgetFace {
 /** Something a widget's button does; `text` is its words, or its name when it is only a mark. */
 export interface Act { text: string; run: () => void }
 /** What waits for you, answered on the widget: `yes` and `no` answer it, `open` shows it where it is. */
-export interface Ask { what: string; from: string; when: string; yes?: Act; no?: Act; open: Act }
+export interface Ask { what: string; from: string; when: string; /** Shown whole, with its answers: the approval it is, so the top bar leaves it to this (approvalHere.ts). */ key?: string; yes?: Act; no?: Act; open: Act }
 export interface WidgetWords {
   kind: string; title: string; tone: CardState;
   /** How many, beside its name. */
@@ -184,9 +185,11 @@ function dayChart(look: GridLook, days: NonNullable<WidgetWords["days"]>): HTMLE
   return box;
 }
 function askBlock(a: Ask): HTMLElement {
-  const e = el("div", "mz-wg-ask"), t = el("button", "mz-wg-askt"), from = el("span", "mz-wg-from", a.from), btns = el("div", "mz-gc-btns");
+  const e = el("div", "mz-wg-ask"), t = el("button", "mz-wg-askt"), from = el("span", "mz-wg-from"), btns = el("div", "mz-gc-btns");
   t.type = "button"; t.title = a.open.text; t.append(el("span", "mz-wg-what", a.what), from);
-  if (a.when) from.append(el("time", "", a.when));
+  from.append(el("span", "", a.from)); // cut before the time beside it is
+  if (a.when || a.key) from.append(el("time", "", a.when));
+  if (a.key) e.setAttribute(APPROVAL_ATTR, a.key);
   t.addEventListener("click", (ev) => { ev.stopPropagation(); a.open.run(); });
   if (a.yes) btns.append(button("mz-gc-btn yes", a.yes)); else btns.append(button("mz-gc-btn yes", a.open));
   if (a.no) btns.append(button("mz-gc-btn", a.no));

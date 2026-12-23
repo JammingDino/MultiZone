@@ -28,7 +28,7 @@ export function useStagedEdits(chatId: string) {
     try {
       setEdits(await api.listStagedEdits(chatId));
     } catch (e) {
-      reportError("Couldn't load the staged edits")(e);
+      reportError("Couldn't load the held edits")(e);
     }
   }, [chatId]);
 
@@ -153,18 +153,18 @@ export function ReviewQueue({ chatId, embedded, empty }: { chatId: string; embed
   return (
     <div className={embedded ? "" : "border-t border-[var(--color-border)] bg-[var(--color-bg)] px-4 py-3"}>
       <div className={embedded ? "flex flex-col gap-2" : "mx-auto flex max-w-3xl flex-col gap-2"}>
-        <div className="flex items-center gap-2">
+        <div className="flex flex-wrap items-center gap-2">
           <ClipboardCheck size={14} className="shrink-0 text-[var(--color-accent)]" />
-          <span className="text-sm font-medium">
+          <span className="whitespace-nowrap text-sm font-medium">
             {edits.length} change{edits.length === 1 ? "" : "s"} waiting for review
           </span>
           {diverged > 0 && (
             <span className="flex items-center gap-1 text-2xs text-amber-500">
               <TriangleAlert size={12} />
-              {diverged} edited on disk since
+              {diverged} changed since the edit was made
             </span>
           )}
-          <div className="ml-auto flex gap-1.5">
+          <div className="ml-auto flex gap-1.5 whitespace-nowrap">
             <button
               onClick={applyAll}
               disabled={busy !== null}
@@ -205,7 +205,7 @@ export function ReviewQueue({ chatId, embedded, empty }: { chatId: string; embed
                   {edit.diverged && (
                     <span className="flex items-center gap-1 text-amber-500">
                       <TriangleAlert size={12} />
-                      changed on disk since this was queued
+                      the file has changed since this edit was made
                     </span>
                   )}
                   <div className="ml-auto flex gap-1.5">

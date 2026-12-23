@@ -56,7 +56,7 @@ export function SavedFileChip({ output }: { output: SavedOutput }) {
           <ExternalLink size={11} /> Open
         </button>
         <button
-          onClick={() => api.revealPath(output.path).catch(reportError("Couldn't show it in Explorer"))}
+          onClick={() => api.revealPath(output.path).catch(reportError("Couldn't show it in its folder"))}
           className={`flex items-center gap-1 rounded px-2 py-0.5 ${CHROME_OUTLINED}`}
           title="Show in file explorer"
         >

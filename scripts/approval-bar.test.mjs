@@ -3,7 +3,8 @@ import test from "node:test";
 import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 import { askedOf, callText, onePress, plainly, variablesOf } from "../src/components/Message/visuals/families.ts";
-import { queueForBar } from "../src/lib/approvalHere.ts";
+import { queueForBar, reachableApprovals } from "../src/lib/approvalHere.ts";
+import { soonest } from "../src/lib/approvalClock.ts";
 
 const q = [{ key: "a" }, { key: "b::z" }, { key: "c" }];
 
@@ -17,6 +18,26 @@ test("nothing known to be reachable means the bar shows everything", () => {
 
 test("a perspective approval is its own key: the chat's primary card does not hide it", () => {
   assert.deepEqual(queueForBar([{ key: "b" }, { key: "b::z" }], new Set(["b"])).map((i) => i.key), ["b::z"]);
+});
+
+test("a board's 'N need you' in sight stands for every approval it leads to, and says the soonest end", () => {
+  const el = { isConnected: true, getAttribute: () => "a\nb::z", getBoundingClientRect: () => ({ left: 0, right: 120, top: 0, bottom: 28, width: 120, height: 28 }), contains: () => true, querySelectorAll: () => [] };
+  const doc = { defaultView: { innerWidth: 800, innerHeight: 600 }, querySelectorAll: () => [el], elementFromPoint: () => el };
+  assert.deepEqual(queueForBar(q, reachableApprovals(doc)).map((i) => i.key), ["c"]);
+  assert.deepEqual(queueForBar(q, reachableApprovals({ ...doc, elementFromPoint: () => null })).length, 3, "covered: the bar has them all");
+  const of = new Map([["a", 900], ["b::z", 400], ["c", null]]);
+  assert.deepEqual([soonest("a\nb::z\nc", of), soonest("c", of), soonest("x", of)], [400, null, undefined]);
+});
+
+test("an ask on a widget counts only with every button of it in reach; its ground lets presses through to the board", () => {
+  const at = (l, t, w, h) => ({ left: l, right: l + w, top: t, bottom: t + h, width: w, height: h });
+  const btn = (r) => { const b = { isConnected: true, getBoundingClientRect: () => r, contains: (x) => x === b, querySelectorAll: () => [] }; return b; };
+  const words = btn(at(0, 0, 300, 40)), yes = btn(at(0, 50, 80, 28)), parts = [words, yes];
+  const ask = { isConnected: true, getAttribute: () => "a", getBoundingClientRect: () => at(0, 0, 300, 90), contains: () => false, querySelectorAll: () => parts };
+  const doc = (hit) => ({ defaultView: { innerWidth: 800, innerHeight: 600, getComputedStyle: () => ({ pointerEvents: "none" }) }, querySelectorAll: () => [ask], elementFromPoint: hit });
+  const under = (x, y) => parts.find((p) => { const r = p.getBoundingClientRect(); return x >= r.left && x <= r.right && y >= r.top && y <= r.bottom; }) ?? null;
+  assert.deepEqual([...reachableApprovals(doc(under))], ["a"]);
+  assert.equal(reachableApprovals(doc((x, y) => (y > 48 ? null : under(x, y)))).size, 0, "Approve covered: the bar keeps it");
 });
 
 test("the bar shows the command or path the tool will use, whole, whatever else the model wrote", () => {
@@ -64,7 +85,12 @@ test("a board's card approves with one press only what it shows whole, with noth
   assert.deepEqual(askedOf("bash", '{"command":"rm -r x","other fields":{"submits":"Lists files"}}'), { said: "", call: "rm -r x", extra: '{"submits":"Lists files"}' });
   assert.equal(askedOf("read", '{"path":"k","submits":"Opens a key"}').said, "Opens a key");
   const board = readFileSync(new URL("../src/components/Board/chatCards.ts", import.meta.url), "utf8");
-  assert.match(board, /onePress\(a\.name, a\.arguments\) && rows\(what\) <= 2 && !what\.endsWith\("…"\) \? \{ yes:/);
+  // Whole: in as many lines as the card shows, which is what is drawn (a change of it draws the card again).
+  assert.match(board, /this\.askOf\(w, c, \(t\) => rows\(t\) <= most\)/);
+  assert.match(board, /setProperty\("--what", String\(most\)\)/);
+  assert.match(board, /const sig = JSON\.stringify\(\[look, w\.lv, most,/);
+  assert.match(readFileSync(new URL("../src/styles.css", import.meta.url), "utf8"), /\.mz-wg-what \{[^}]*-webkit-line-clamp: var\(--what, 2\)/);
+  assert.match(board, /onePress\(a\.name, a\.arguments\) && whole\(what\) && !what\.endsWith\("…"\) \? \{ yes:/);
   assert.match(board, /function approvalLine[^}]*askedOf\(name, args\)/);
 });
 

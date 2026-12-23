@@ -11,7 +11,6 @@ test("the installed Trellis is the one the app's changes were written for", () =
   const out = patchTrellis(read("dist/index.js"));
   // Nothing else may hide a surface in the way every element inside inherits.
   assert.deepEqual(out.match(/set(Style|Attr)\([\w.]*shell, "(visibility|inert)"/g), ['setStyle(shell, "visibility"', 'setAttr(shell, "inert"']);
-  assert.match(out, /querySelector\("textarea\[data-composer\]/); // a pane shown again: its message box takes the focus
   assert.throws(() => patchTrellis(out), /is not the/);
 });
 
@@ -46,4 +45,22 @@ test("what is laid out once, held at its larger size, or laid out as it goes whi
   const how = (tab) => (zoom.mzHeld.test(tab) ? "held" : zoom.mzOnce.test(tab) ? "once" : "live");
   for (const [tab, want] of [["chat:1", "once"], ["@home", "once"], ["/a/b.md", "once"], ["C:\\a\\b.md", "once"], ["board:1", "held"], ["@ws:terminals", "held"], ["@ws:browser", "held"],
     ["@ws:files", "live"], ["@sidebar", "live"], ["@settings", "live"], ["goal:1", "live"], ["plan:1", "live"], ["study:x", "live"]]) assert.equal(how(tab), want, tab);
+});
+
+test("a chat and the start page take the caret in their message box when they open, not in the first button", () => {
+  const out = patchTrellis(read("dist/index.js"));
+  const from = out.indexOf("  function moveFocusInto(viewId)"), body = out.slice(from, out.indexOf("  function selectAndFocus", from));
+  const opened = (id, has, touch = false, inside = false) => {
+    let got = null; const el = (name) => ({ focus: () => { got = name; } });
+    const content = { contains: () => inside, querySelector: (q) => (q === "textarea[data-composer]" ? has && el("message box") : el("first control")) };
+    new Function("focusedView", "records", "panelDoms", "panelOfView", "doc", "matchMedia", `${body}; moveFocusInto(focusedView);`)(id, new Map([[id, { content }]]), new Map(), () => null, {}, () => ({ matches: touch }));
+    return got;
+  };
+  assert.equal(opened("@home", true), "message box");
+  assert.equal(opened("chat:1", true), "message box");
+  assert.equal(opened("chat:1", true, true), "first control"); // by touch the keyboard stays down
+  assert.equal(opened("chat:1", false), "first control");
+  assert.equal(opened("board:1", true), "first control"); // a chat card's box doesn't take the board's keys
+  assert.equal(opened("chat:1", true, false, true), null); // the caret is in it already: it stays there
+  assert.match(readFileSync(new URL("../src/components/Chat/HomeScreen.tsx", import.meta.url), "utf8"), /<textarea\s+ref=\{taRef\}\s+data-composer/);
 });

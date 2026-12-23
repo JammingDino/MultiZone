@@ -170,7 +170,7 @@ export function ReplayView({ chatId, onClose }: { chatId: string; onClose: () =>
   const activeTab = tabs.some((t) => t.id === tab) ? tab : "summary";
 
   return (
-    <Modal onClose={onClose} header={<ModalTitle>Replay this session</ModalTitle>}>
+    <Modal onClose={onClose} header={<ModalTitle>Replay this chat</ModalTitle>}>
       <div
         className="flex min-h-0 flex-1 flex-col"
         onKeyDown={(ev) => {
@@ -192,8 +192,8 @@ export function ReplayView({ chatId, onClose }: { chatId: string; onClose: () =>
             <input
               value={query}
               onChange={(ev) => { setQuery(ev.target.value); setIndex(0); }}
-              placeholder="Search this run"
-              aria-label="Search this run"
+              placeholder="Search the replay"
+              aria-label="Search the replay"
               className="min-w-0 flex-1 bg-transparent outline-none placeholder:text-[var(--color-text-muted)]"
             />
           </label>
@@ -203,7 +203,7 @@ export function ReplayView({ chatId, onClose }: { chatId: string; onClose: () =>
         {placed.length > 0 && (
           // A long run's marks are narrower than a pixel and its gaps alone wider
           // than the dialog: past a few hundred, no gaps, and the marks may shrink to nothing.
-          <div className={`flex h-3 overflow-hidden border-b border-[var(--color-border)] px-4 py-0.5 ${placed.length > 300 ? "" : "gap-px"}`} role="group" aria-label="Run timeline" data-replay-strip>
+          <div className={`flex h-3 overflow-hidden border-b border-[var(--color-border)] px-4 py-0.5 ${placed.length > 300 ? "" : "gap-px"}`} role="group" aria-label="Timeline" data-replay-strip>
             {placed.map((p) => {
               const cat = categoryOf(p.entry.kind);
               const isCurrent = current?.entry.id === p.entry.id;
@@ -275,8 +275,8 @@ export function ReplayView({ chatId, onClose }: { chatId: string; onClose: () =>
             ) : filtered.length === 0 ? (
               <div className="p-4 text-xs text-[var(--color-text-muted)]">
                 {placed.length === 0
-                  ? "Nothing recorded yet. The log starts with the next turn."
-                  : "Nothing in this run matches."}
+                  ? "Nothing recorded yet. It starts with the next answer."
+                  : "Nothing here matches."}
               </div>
             ) : (
               filtered.map((p, k) => {
@@ -385,7 +385,7 @@ export function ReplayView({ chatId, onClose }: { chatId: string; onClose: () =>
                           <dd className="tabular-nums">{secs(e.durationMs)}</dd>
                         </>
                       )}
-                      <dt className="text-[var(--color-text-muted)]">Into the run</dt>
+                      <dt className="text-[var(--color-text-muted)]">Since the start</dt>
                       <dd className="tabular-nums">{elapsed(e.at - start)}</dd>
                       {at > 0 && (
                         <>
@@ -400,13 +400,13 @@ export function ReplayView({ chatId, onClose }: { chatId: string; onClose: () =>
                         {e.turnId ? ` (${e.turnId.slice(0, 8)})` : ""}
                       </dd>
                       <dt className="text-[var(--color-text-muted)]">Source</dt>
-                      <dd>{e.id.startsWith("msg-") ? "The saved conversation" : "The session log"}</dd>
+                      <dd>{e.id.startsWith("msg-") ? "The saved conversation" : "The recording"}</dd>
                     </dl>
                   )}
                 </div>
               </>
             ) : (
-              <div className="p-3 text-xs text-[var(--color-text-muted)]">Select an event to see what it carried.</div>
+              <div className="p-3 text-xs text-[var(--color-text-muted)]">Pick an event to see what is in it.</div>
             )}
           </div>
         </div>
@@ -506,7 +506,7 @@ function transcriptEntries(messages: Message[], who: string): ReplayEntry[] {
           // The reasoning text itself is deliberately not carried through the
           // trace model, so this is a marker with a size, not a transcript of it.
           label: `Thought for ${item.durationMs != null ? secs(item.durationMs) : "a while"}`,
-          meta: `${item.characters.toLocaleString()} characters of reasoning`,
+          meta: `${item.characters.toLocaleString()} characters of thinking`,
         });
       } else if (item.kind === "images") {
         out.push({
@@ -601,8 +601,8 @@ function elapsed(ms: number): string {
 
 function kindLabel(kind: string): string {
   const map: Record<string, string> = {
-    turn_start: "turn start",
-    turn_end: "turn end",
+    turn_start: "answer started",
+    turn_end: "answer finished",
     tool_call: "tool",
     tool_error: "failure",
     denial: "declined",
@@ -624,15 +624,15 @@ function kindLabel(kind: string): string {
     tool_result: "tool output",
     tool_failed: "tool failed",
     runaway: "loop stopped",
-    zone_fallback: "fallback zone",
-    instructions: "directory rules",
+    zone_fallback: "backup zone",
+    instructions: "folder rules",
     checks_passed: "checks passed",
     checks_failed: "checks failed",
     checks_held: "checks not run",
-    tool_repair: "repaired call",
-    tool_invalid: "bad call",
+    tool_repair: "tool call fixed",
+    tool_invalid: "tool call didn't work",
     nudge: "nudge",
-    turn_error: "turn failed",
+    turn_error: "answer failed",
     resumed: "resumed",
     guest_steer: "you added",
   };

@@ -151,3 +151,10 @@ test("a stream that drops while the chat is still shared opens again", async (t)
   await until(() => ready === 2, "open again");
   assert.equal(shut, 0);
 });
+
+test("a code opened on the wrong page (a board's on the chat page, or the other way) hands the seat over, so nobody joins twice", async () => {
+  const { readFileSync } = await import("node:fs");
+  const src = (f) => readFileSync(new URL(`../src/guest/${f}`, import.meta.url), "utf8");
+  assert.match(src("chat.tsx"), /remember\(BOARD_KEY, JSON\.stringify\(\{ token: r\.body\.token, code \}\)\);\s*return location\.replace\(`\/guest\/board#/);
+  assert.match(src("board.ts"), /remember\(TOKEN, r\.token\); remember\(CODE, code\); location\.replace\(`\/guest#/);
+});

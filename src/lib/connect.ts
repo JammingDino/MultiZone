@@ -268,7 +268,7 @@ export function problemOf(raw: string): Problem {
     const from: Record<string, string> = { npx: "Node.js from nodejs.org", node: "Node.js from nodejs.org", uvx: "uv from docs.astral.sh/uv", uv: "uv from docs.astral.sh/uv", docker: "Docker", python: "Python", python3: "Python", bunx: "Bun", deno: "Deno" };
     return p(program ? `${program} isn't installed on this computer` : "The program it starts isn't on this computer", program ? `Install ${from[program]}, then try again.` : "Check the command, or install the program.");
   }
-  if (/\b404\b|not found/.test(s)) return p("Nothing it knows is at that address", "Check the address. Model servers usually end in /v1, tool servers in /mcp.");
+  if (/\b404\b|not found/.test(s)) return p("Nothing it knows is at that address", "Check the address. Model servers usually end in /v1, MCP servers in /mcp.");
   if (/connection refused|error sending request|tcp connect|could not be reached|couldn't reach|didn't answer|unreachable|dns|failed to fetch|os error (61|111|10061)/.test(s)) return p("Nothing answered at that address", "Check the address, and that the server is running.");
   if (/timed out|timeout|took too long/.test(s)) return p("It took too long to answer", "Try again. The first start of a new program can be slow.");
   if (/closed|exited|broken pipe|unexpected eof/.test(s)) return p("It started, then stopped", "It may need a key or a folder. Check its setup guide.");
@@ -276,6 +276,17 @@ export function problemOf(raw: string): Problem {
   if (/\b5\d\d\b/.test(s)) return p("The service is having trouble", "That is on their side. Try again later.");
   if (/expected value|json error|error decoding|not a searxng/.test(s)) return p("Something answered, but not the right kind of server", "Check the address.");
   return p("It didn't connect", "Try again. Details says what came back.");
+}
+
+/**
+ * An address typed without its `http://`: http for this computer and what is on its network (an IP address, a bare name, `.local`
+ * and the like), https for a site, with a port too: a key must not go over the internet in the clear.
+ */
+export function withScheme(address: string): string {
+  const a = address.trim();
+  if (!a || /^[a-z][\w+.-]*:\/\//i.test(a)) return a;
+  const near = /^(\[[\da-f:.]+\]|[\d.]+|[^./:]+|[^/:]+\.(local|lan|home|internal|home\.arpa))(?=[:/]|$)/i.test(a);
+  return `${near ? "http" : "https"}://${a}`;
 }
 
 /** `http://localhost:11434/v1/` and `http://127.0.0.1:11434/v1` are one place. */

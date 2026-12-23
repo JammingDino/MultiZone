@@ -208,19 +208,38 @@ export function OptionCards<T extends string | number>({
   );
 }
 
+/** One choice of a few short values, on a line with its name: the choosing counterpart of `ToggleRow`. */
+export function ChoiceRow<T extends string | number>({ label, description, ...choice }: {
+  label: string;
+  description?: ReactNode;
+  value: T;
+  onChange: (value: T) => void;
+  options: readonly (readonly [T, string])[];
+}) {
+  return (
+    <div role="group" aria-label={label} className="flex flex-wrap items-center justify-between gap-x-3 gap-y-1.5 py-1.5">
+      <div className="min-w-0 flex-1 basis-40">
+        <div className="text-sm">{label}</div>
+        {description && <div className="mt-0.5 text-2xs text-[var(--color-text-muted)]">{description}</div>}
+      </div>
+      <OptionCards {...choice} />
+    </div>
+  );
+}
+
 /**
  * The eight categories, in the order someone reads them: what an agent looks
  * at, then what it changes, then what it reaches (0.14.2).
  */
 const APPROVAL_CATEGORIES: [ApprovalCategory, string, string][] = [
-  ["read", "Read", "Open files, search, list, read memory or another agent's transcript."],
+  ["read", "Read", "Open files, search, read memory or another agent's work."],
   ["edit", "Edit", "Write, move, copy or delete files."],
-  ["shell", "Shell", "Run commands, execute code, drive a terminal."],
-  ["web", "Web", "Search, fetch a page, crawl, raw HTTP."],
-  ["mcp", "MCP", "Anything served by a connected MCP server."],
+  ["shell", "Shell", "Run commands and code, use a terminal."],
+  ["web", "Web", "Search, read pages, call web addresses."],
+  ["mcp", "MCP", "Any tool from an MCP server."],
   ["spawn", "Sub-agents", "Start a sub-agent or hand it work."],
-  ["state", "App state", "Change settings, memories, skills, zones, tags."],
-  ["submit", "Submit, sign in, pay", "A browser step that sends a form, signs in, pays, deletes, publishes or sends something. Inherit asks."],
+  ["state", "MultiZone itself", "Change settings, memories, skills, zones, tags."],
+  ["submit", "Submit, sign in, pay", "A browser step that sends a form, signs in, pays, deletes, publishes or sends something. Default asks."],
 ];
 
 /**
@@ -258,9 +277,9 @@ export function ApprovalCategoryGrid({
             </div>
             <div role="radiogroup" aria-label={label} onKeyDown={radioKeys} className="flex shrink-0 overflow-hidden rounded border border-[var(--color-border)] text-2xs">
               {([
-                [undefined, "Inherit"],
+                [undefined, "Default"],
                 [false, "Ask"],
-                [true, "Auto"],
+                [true, "Allow"],
               ] as [boolean | undefined, string][]).map(([state, text]) => (
                 <button
                   key={text}

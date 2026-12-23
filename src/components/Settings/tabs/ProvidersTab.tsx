@@ -14,6 +14,7 @@ import { PROVIDER_PRESETS, presetForBaseUrl, type ProviderPreset } from "@/lib/p
 import type { Provider } from "@/lib/types";
 import { errorText, rawError } from "@/lib/errors";
 import { ProblemNote } from "../ProblemNote";
+import { withScheme } from "@/lib/connect";
 import { PRIMARY_ACTION } from "@/lib/chrome";
 import { ErrorNote } from "@/components/common/ErrorNote";
 import { Field } from "../controls";
@@ -71,7 +72,7 @@ export function ProvidersTab() {
       <div className="mb-3 flex items-center justify-between gap-2">
         <div>
         <h3 className="text-sm font-medium">Providers <HelpLink topic="local-models" openHelp={(t) => useApp.getState().openHelp(t)} /></h3>
-      <p className="mt-0.5 text-2xs text-[var(--color-text-muted)]">Open a provider to set its key, default model and parallel requests.</p>
+      <p className="mt-0.5 text-2xs text-[var(--color-text-muted)]">The services and programs your models come from. Open one to change its key or model.</p>
         </div>
         <button
           onClick={() => { setOpenId(null); setAdding(true); }}
@@ -236,7 +237,7 @@ export function ProviderForm({ value, onClose, onDeleted, onConnected }: {
   function save(): Promise<string | null> {
     const fields = {
       name: name.trim(),
-      baseUrl: baseUrl.trim(),
+      baseUrl: withScheme(baseUrl.trim()),
       apiKey: apiKey.trim() || null,
       defaultModel: defaultModel.trim() || null,
       maxParallel: /^\d+$/.test(maxParallel.trim()) ? Number(maxParallel) : null,
@@ -276,7 +277,7 @@ export function ProviderForm({ value, onClose, onDeleted, onConnected }: {
   }
 
   async function onTest() {
-    if (!name.trim() || !baseUrl.trim()) { setTestResult("Fill in a name and base URL first."); return; }
+    if (!name.trim() || !baseUrl.trim()) { setTestResult("Fill in a name and an address first."); return; }
     // Test what is in the form now, not what the last autosave wrote.
     clearTimeout(timer.current);
     timer.current = undefined;
@@ -315,16 +316,22 @@ export function ProviderForm({ value, onClose, onDeleted, onConnected }: {
     if (p.suggestedModel && !defaultModel.trim()) setDefaultModel(p.suggestedModel);
   }
 
+  const canConnect = !testing && !!name.trim() && !!baseUrl.trim();
   const preset = PROVIDER_PRESETS.find((p) => p.id === presetId) ?? presetForBaseUrl(baseUrl);
 
   return (
-    <div className={value.id || onConnected ? "" : "mb-4 rounded border border-[var(--color-border)] bg-[var(--color-bg)] p-3"}>
+    <div
+      onKeyDown={(e) => {
+        if (onConnected && e.key === "Enter" && e.target instanceof HTMLInputElement && canConnect) void onConnect();
+      }}
+      className={value.id || onConnected ? "" : "mb-4 rounded border border-[var(--color-border)] bg-[var(--color-bg)] p-3"}
+    >
       {!value.id && !(onConnected && value.baseUrl) && (
         <div className="mb-3">
           <div className="mb-1.5 text-xs text-[var(--color-text-muted)]">
             Start from a known service or fill in the fields.{" "}
-            <span className="text-[var(--color-accent)]">Free</span> marks the ones with a standing
-            free tier and no card.
+            <span className="text-[var(--color-accent)]">Free</span> marks the ones you can
+            use free, with no card.
           </div>
           <div className="flex flex-wrap gap-1.5">
             {PROVIDER_PRESETS.map((p) => (
@@ -351,21 +358,22 @@ export function ProviderForm({ value, onClose, onDeleted, onConnected }: {
       <Field label="Name">
         <input value={name} onChange={(e) => setName(e.target.value)} className="input" placeholder="Ollama local" />
       </Field>
-      <Field label="Base URL">
+      <Field label="Address">
         <input
           value={baseUrl}
           onChange={(e) => { setPresetId(null); setBaseUrl(e.target.value); }}
+          onBlur={() => setBaseUrl(withScheme(baseUrl))}
           className="input"
           placeholder="http://localhost:11434/v1"
         />
       </Field>
-      <Field label={preset && !preset.needsKey ? (preset.baseUrl.startsWith("cli://") ? "API key (not needed; the CLI signs in itself)" : "API key (not needed for a local server)") : "API key (optional)"}>
+      <Field label={preset && !preset.needsKey ? (preset.baseUrl.startsWith("cli://") ? "API key (not needed: the program signs in itself)" : "API key (not needed for a local server)") : "API key (optional)"}>
         <input value={apiKey} onChange={(e) => setApiKey(e.target.value)} type="password" className="input" placeholder="sk-..." />
       </Field>
       {/* Said where the key is typed rather than only in the privacy statement,
           because this is the moment someone decides whether to paste one. */}
       {apiKey.trim() !== "" && (
-        <p className="-mt-1 mb-2 text-2xs text-[var(--color-text-muted)]">Stored unencrypted on this machine.</p>
+        <p className="-mt-1 mb-2 text-2xs text-[var(--color-text-muted)]">Stored on this computer, not encrypted.</p>
       )}
       {preset?.keyUrl && (
         <p className="-mt-1 mb-2 text-2xs text-[var(--color-text-muted)]">
@@ -395,7 +403,7 @@ export function ProviderForm({ value, onClose, onDeleted, onConnected }: {
         <input value={maxParallel} onChange={(e) => setMaxParallel(e.target.value)} inputMode="numeric" className="input" placeholder="Automatic" />
       </Field>
       <p className="-mt-1 mb-2 text-2xs text-[var(--color-text-muted)]">
-        Most requests automations, schedules and goals send at once; the rest wait. Blank: 1 for local, else no limit. Your chats never wait.
+        How many automations, schedules and goals may send together; the rest wait. Blank: 1 for a local model, else no limit. Your chats never wait.
       </p>
       {defaultModel.trim() && (
         <div className="mb-2">
@@ -411,14 +419,14 @@ export function ProviderForm({ value, onClose, onDeleted, onConnected }: {
       {onConnected && (
         <div className="mt-3 flex justify-end gap-2">
           <button onClick={() => void onDelete()} className="rounded px-3 py-1.5 coarse:min-h-10 text-xs text-[var(--color-text-muted)] hover:bg-[var(--color-panel-hover)]">Cancel</button>
-          <button onClick={() => void onConnect()} disabled={testing || !name.trim() || !baseUrl.trim()} className={`flex items-center gap-1.5 rounded px-3 py-1.5 coarse:min-h-10 text-xs ${PRIMARY_ACTION}`}>
+          <button onClick={() => void onConnect()} disabled={!canConnect} className={`flex items-center gap-1.5 rounded px-3 py-1.5 coarse:min-h-10 text-xs ${PRIMARY_ACTION}`}>
             {testing && <RefreshCw size={12} className="animate-spin" />} {testing ? "Connecting…" : "Connect"}
           </button>
         </div>
       )}
       {!onConnected && <div className="mt-3 flex justify-end gap-2">
         {askDelete && (
-          <ConfirmDelete name={name.trim() || "this provider"} detail="Zones that use it are left with no provider." onConfirm={() => { setAskDelete(false); void onDelete(); }} onCancel={() => setAskDelete(false)} />
+          <ConfirmDelete name={name.trim() || "this provider"} detail="Zones that use it can't answer until you pick another provider for them." onConfirm={() => { setAskDelete(false); void onDelete(); }} onCancel={() => setAskDelete(false)} />
         )}
         {/* Discarding a form that never became a provider has nothing to ask about. */}
         <button onClick={() => (id ? setAskDelete(true) : void onDelete())} className="flex items-center gap-1 rounded border border-[var(--color-danger)] px-2 py-1 coarse:min-h-10 text-xs text-[var(--color-danger-ink)] hover:bg-[var(--color-danger)] hover:text-white">

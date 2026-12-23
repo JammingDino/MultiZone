@@ -123,3 +123,9 @@ test("a message that was refused is back in its chat, also when the box was clos
   // The box does so when a send fails, for a chat that is not under a lock.
   assert.match(readFileSync(new URL("../src/components/Chat/InputBar.tsx", import.meta.url), "utf8"), /cur : savedText\)\);\s+if \(keepable\(useApp\.getState\(\)\.chats, chatId\)\) returnDraft\(chatId, savedText\)/);
 });
+
+test("a box that opens with a draft has its caret after the draft", async () => {
+  const { readFileSync } = await import("node:fs");
+  const src = readFileSync(new URL("../src/components/Chat/PromptHighlight.tsx", import.meta.url), "utf8");
+  assert.match(src, /useEffect\(\(\) => \{ const el = taRef\.current; el\?\.setSelectionRange\(el\.value\.length, el\.value\.length\); \}, \[\]\)/);
+});

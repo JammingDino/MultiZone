@@ -57,7 +57,7 @@ const BACKGROUND_EFFECTS: [BackgroundEffect, string][] = [
 
 const GLASS_STYLES: [GlassStyle, string, string][] = [
   ["frosted", "Frosted", "Blurs what is behind the panes"],
-  ["clear", "Clear", "No blur — the background stays sharp"],
+  ["clear", "Clear", "No blur: the background stays sharp"],
   ["tinted", "Tinted", "Frosted, with a touch of your accent colour"],
 ];
 
@@ -120,11 +120,11 @@ export function AppearanceTab() {
 
   return (
     <div className="flex flex-col gap-6">
-      <section>
+      <section data-search="custom — pick one to start over">
         <div className="mb-2 flex items-baseline justify-between gap-3">
           <h3 className="text-sm font-medium">Theme</h3>
           {!active && (
-            <span className="text-xs text-[var(--color-text-muted)]">Custom — pick one to start over</span>
+            <span className="text-xs text-[var(--color-text-muted)]">Custom: pick one to start over</span>
           )}
         </div>
         {/* One Tab stop and the arrows between cards (0.21), but Enter or Space
@@ -423,9 +423,9 @@ export function AppearanceTab() {
 
         <PaletteSection />
 
-        <section>
-          <h3 className="mb-1 text-sm font-medium">Typography</h3>
-          <p className="mb-2 text-xs text-[var(--color-text-muted)]">The font, and the size of message and interface text.</p>
+        <section data-search="typography">
+          <h3 className="mb-1 text-sm font-medium">Font and text size</h3>
+          <p className="mb-2 text-xs text-[var(--color-text-muted)]">For messages and for the rest of the app.</p>
           <div className="grid grid-cols-2 narrow:grid-cols-1 gap-4">
             <div>
               <div className="mb-1 text-xs text-[var(--color-text-muted)]">Font</div>
@@ -524,8 +524,8 @@ export function AppearanceTab() {
           />
         </section>
 
-        <section>
-          <h3 className="mb-2 text-sm font-medium">Zone library page size</h3>
+        <section data-search="zone library page size">
+          <h3 className="mb-2 text-sm font-medium">Zones on a library page</h3>
           <OptionCards
             align="center"
             value={appSettings.zoneLibraryPageSize || 6}
@@ -537,20 +537,20 @@ export function AppearanceTab() {
         {/* Exporting a chat is a question of how the document looks — how much of
             the run it draws and in which theme — so it lives here with the rest of
             the appearance settings rather than under Chat. */}
-        <section>
+        <section data-search="session log|append the session log|reasoning block|every turn and tool">
           <h3 className="mb-3 text-sm font-medium">Chat export</h3>
           <OptionCards
             layout="column"
             value={appSettings.pdfExportDetail}
             onChange={(pdfExportDetail) => setAppSettings({ pdfExportDetail })}
             options={[
-              ["steps", "Every step",  "One card per tool call and reasoning block."],
-              ["rails", "Condensed",   "Each run of steps on one line. Plans, diagrams and files stay."],
+              ["steps", "Every step",  "A card for each tool used and each bit of thinking."],
+              ["rails", "Condensed",   "Steps in a row share one line. Plans, diagrams and files stay."],
               ["text",  "Text only",   "The conversation and its attachments, nothing else."],
             ]}
           />
           <p className="mb-2 mt-3 text-xs text-[var(--color-text-muted)]">
-            Theme the document is drawn in.
+            Colours of the exported page.
           </p>
           <OptionCards
             value={appSettings.pdfExportTheme}
@@ -571,8 +571,8 @@ export function AppearanceTab() {
               onChange={(exportSubchats) => setAppSettings({ exportSubchats })}
             />
             <ToggleRow
-              label="Append the session log"
-              description="Every turn and tool, timed. PDF only."
+              label="Add the full log at the end"
+              description="Everything that happened, with times. PDF only."
               checked={appSettings.pdfExportSessionLog}
               onChange={(pdfExportSessionLog) => setAppSettings({ pdfExportSessionLog })}
             />
@@ -938,7 +938,7 @@ function CustomCssSection() {
         <div className="flex flex-col gap-2">
           <ToggleRow
             label="Apply custom CSS"
-            description="Off restores the stock look."
+            description="Off brings back the standard look."
             checked={enabled}
             onChange={(customCssEnabled) => setTheme({ customCssEnabled })}
           />
@@ -954,7 +954,7 @@ function CustomCssSection() {
           />
           <div className="flex items-center justify-between gap-3 text-2xs text-[var(--color-text-muted)]">
             <span>
-              Use the theme variables so the rules survive a mode switch:{" "}
+              To work in light and dark, use the theme's own colours:{" "}
               <code className="font-mono">
                 {Object.values(THEME_COLOR_KEYS).join(", ")}, --color-accent
               </code>
@@ -970,7 +970,7 @@ function CustomCssSection() {
           )}
           {!enabled && draft.trim() !== "" && (
             <p className="text-2xs text-[var(--color-text-muted)]">
-              Saved, but not applied — turn “Apply custom CSS” on to see it.
+              Saved, but not in use. Turn on “Apply custom CSS” to see it.
             </p>
           )}
         </div>
@@ -984,7 +984,7 @@ function CustomCssSection() {
 // ─── Streaming text (0.18.3) ──────────────────────────────────────────────────
 
 const SAMPLE =
-  "Models rarely write at an even pace. Tokens arrive in bursts — a whole clause at once, then a pause " +
+  "Models rarely write at an even pace. Words arrive in bursts: half a sentence at once, then a pause " +
   "while the next one is decided. **Smoothing** spreads those bursts out, and the animation decides how " +
   "each new piece lands. Adjust the settings and replay to see the difference.";
 
@@ -997,9 +997,9 @@ function StreamingSection() {
   const ms = settings.streamAnimationMs ?? 250;
 
   return (
-    <section>
-      <h3 className="mb-1 text-sm font-medium">Streaming text</h3>
-      <p className="mb-3 text-xs text-[var(--color-text-muted)]">How an answer appears as the model writes it.</p>
+    <section data-search="streaming text|smoothing|reveal by|words when it is fast">
+      <h3 className="mb-1 text-sm font-medium">Answers as they appear</h3>
+      <p className="mb-3 text-xs text-[var(--color-text-muted)]">How an answer appears while the model writes it.</p>
       <div className="grid grid-cols-2 narrow:grid-cols-1 gap-4">
         <label className="block">
           <div className="mb-1 text-xs text-[var(--color-text-muted)]">Animation</div>
@@ -1015,14 +1015,14 @@ function StreamingSection() {
           </SettingSelect>
         </label>
         <label className="block">
-          <div className="mb-1 text-xs text-[var(--color-text-muted)]">Reveal by</div>
+          <div className="mb-1 text-xs text-[var(--color-text-muted)]">Show it by</div>
           <SettingSelect
             value={settings.streamUnit ?? "adaptive"}
             onChange={(v) => set({ streamUnit: v as AppSettings["streamUnit"] })}
           >
             <option value="char">Character</option>
             <option value="word">Whole word</option>
-            <option value="adaptive">Adaptive — words when it is fast</option>
+            <option value="adaptive">Automatic: words when it is fast</option>
           </SettingSelect>
         </label>
         <SliderRow

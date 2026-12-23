@@ -49,7 +49,7 @@ export function DataTab() {
 
   useEffect(() => {
     setLoadingStats(true);
-    api.getDbStats().then(setStats).catch(reportError("Couldn't read storage usage")).finally(() => setLoadingStats(false));
+    api.getDbStats().then(setStats).catch(reportError("Couldn't check the space used")).finally(() => setLoadingStats(false));
     api.lifetimeTokenUsage().then(setTokens).catch(reportError("Couldn't read token usage"));
   }, []);
 
@@ -59,10 +59,10 @@ export function DataTab() {
     setMirrorMsg(null);
     try {
       const n = await api.mirrorAllChats();
-      setMirrorMsg(`Mirrored ${n} chat${n === 1 ? "" : "s"}.`);
+      setMirrorMsg(`Wrote ${n} chat${n === 1 ? "" : "s"}.`);
     } catch (e) {
       console.error(e);
-      setMirrorMsg(`Mirror failed. ${errorText(e)}`);
+      setMirrorMsg(`Couldn't write the files. ${errorText(e)}`);
     } finally {
       setMirrorBusy(false);
     }
@@ -133,7 +133,7 @@ export function DataTab() {
     try {
       await api.resetDatabase();
     } catch (e) {
-      reportError("Couldn't reset the database")(e);
+      reportError("Couldn't delete everything")(e);
       setResetStage("idle");
     }
   }
@@ -151,7 +151,7 @@ export function DataTab() {
           </p>
           <p>
             <span className="text-[var(--color-text)]">Provider API keys are stored in plain text</span>{" "}
-            in the database below, not encrypted or in your OS keychain. Anyone who can read your user profile can read them. Moving them to the keychain is planned.
+            in the database below, not encrypted and not in your system's keychain. Anyone who can open your user folder can read them.
           </p>
           <PrivacyStatementLink className="self-start" />
         </div>
@@ -209,7 +209,7 @@ export function DataTab() {
           this conversation carrying"; this answers "what has all of it cost",
           which is what the provider's bill is actually a total of. */}
       {tokens && tokens.spent.requests > 0 && (
-        <section>
+        <section data-search="input served from cache">
           <div className="mb-3 flex items-baseline justify-between">
             <h3 className="text-sm font-medium">Token usage, all time</h3>
             <button onClick={() => setSettingsTab("usage")} className="text-xs text-[var(--color-accent)] hover:underline">
@@ -239,7 +239,7 @@ export function DataTab() {
             {tokens.spent.cachedInputTokens > 0 && (
               // Cached input bills at a fraction of the rate, so the raw total
               // overstates the cost — often by most of it on agentic turns.
-              <span>{formatTokens(tokens.spent.cachedInputTokens)} of input served from cache</span>
+              <span>{formatTokens(tokens.spent.cachedInputTokens)} of input already known to the provider (cached)</span>
             )}
             <span title="Counted since 0.23.2">
               {tokens.cacheWriteTokens === null ? "—" : formatTokens(tokens.cacheWriteTokens)} written to cache
@@ -249,13 +249,13 @@ export function DataTab() {
       )}
 
       {/* Markdown two-way sync (0.7.2) */}
-      <section>
-        <h3 className="mb-1 text-sm font-medium">Plaintext markdown storage</h3>
+      <section data-search="plaintext markdown storage|store chats as markdown|mirror|mirroring|output folder|choose an output folder|stop mirroring|mirror all chats now">
+        <h3 className="mb-1 text-sm font-medium">Chats as files</h3>
         <p className="mb-3 text-xs text-[var(--color-text-muted)]">Every chat as an editable <span className="font-mono">.md</span> file. Change the title or a message there while MultiZone is open and the chat follows. Any other change is kept beside the file as "your edit".</p>
 
         <ToggleRow
-          label="Store chats as markdown"
-          description={mirrorDir ? "Files are written again as each chat changes." : "Choose an output folder below to start."}
+          label="Keep each chat as a Markdown file"
+          description={mirrorDir ? "Files are written again as each chat changes." : "Choose a folder below to start."}
           checked={mirrorOn}
           onChange={toggleMirror}
         />
@@ -274,7 +274,7 @@ export function DataTab() {
               <Folder size={12} className="shrink-0 text-[var(--color-text-muted)]" />
               <span className="truncate font-mono text-xs" title={mirrorDir}>{mirrorDir}</span>
               <button
-                type="button" aria-label="Stop mirroring" title="Stop mirroring"
+                type="button" aria-label="Stop writing to this folder" title="Stop writing to this folder"
                 onClick={() => void moveMirror("")}
                 className="ml-auto shrink-0 text-[var(--color-text-muted)] hover:text-[var(--color-text)]"
               >
@@ -282,7 +282,7 @@ export function DataTab() {
               </button>
             </div>
           ) : (
-            <span className="text-xs text-[var(--color-text-muted)]">No output folder set</span>
+            <span className="text-xs text-[var(--color-text-muted)]">No folder chosen</span>
           )}
         </div>
 
@@ -290,7 +290,7 @@ export function DataTab() {
           <div data-old-mirror className="mt-2 flex flex-wrap items-center gap-2 rounded border border-[var(--color-border)] bg-[var(--color-bg)] px-2.5 py-2 text-xs">
             <span className="min-w-0 flex-1">
               The old folder <span className="font-mono" title={oldMirror.dir}>{oldMirror.dir}</span> still has{" "}
-              {oldMirror.count} file{oldMirror.count === 1 ? "" : "s"} the mirror wrote there. Delete them? Your own files
+              {oldMirror.count} file{oldMirror.count === 1 ? "" : "s"} MultiZone wrote there. Delete them? Your own files
               there stay.
             </span>
             <button
@@ -316,10 +316,10 @@ export function DataTab() {
             onClick={runFullMirror}
             disabled={!mirrorOn || !mirrorDir || mirrorBusy}
             className="flex items-center gap-1.5 rounded border border-[var(--color-border)] px-2.5 py-1 coarse:min-h-10.5 text-xs hover:border-[var(--color-accent)] hover:text-[var(--color-accent)] disabled:cursor-not-allowed disabled:opacity-50"
-            title={!mirrorDir ? "Choose a folder first." : "Re-write every chat to the folder now."}
+            title={!mirrorDir ? "Choose a folder first." : "Writes every chat to the folder again."}
           >
             {mirrorBusy ? <Loader2 size={13} className="animate-spin" /> : <FileDown size={13} />}
-            Mirror all chats now
+            Write all chats now
           </button>
           {onComputer() && (
 <button
@@ -430,27 +430,27 @@ function CheckpointStorageSection() {
       const out = await api.pruneCheckpoints();
       setMsg(
         out.removedCheckpoints > 0
-          ? `Removed ${out.removedCheckpoints} checkpoint${out.removedCheckpoints === 1 ? "" : "s"}, freeing ${formatBytes(out.freedBytes)}.`
-          : "Nothing to clean up — the store is already within its limits.",
+          ? `Deleted ${out.removedCheckpoints} checkpoint${out.removedCheckpoints === 1 ? "" : "s"}, freeing ${formatBytes(out.freedBytes)}.`
+          : "Nothing to clean up. It is within its limits.",
       );
       await refresh();
     } catch (e) {
       console.error(e);
-      setMsg(`Clean-up failed. ${errorText(e)}`);
+      setMsg(`Couldn't clean up. ${errorText(e)}`);
     } finally {
       setBusy(false);
     }
   }
 
   return (
-    <section>
-      <h3 className="mb-1 text-sm font-medium">File checkpoints</h3>
-      <p className="mb-3 text-xs text-[var(--color-text-muted)]">Files before each turn, for reverting.</p>
+    <section data-search="file checkpoints|turns kept|limits|apply limits now">
+      <h3 className="mb-1 text-sm font-medium">Saved copies of files</h3>
+      <p className="mb-3 text-xs text-[var(--color-text-muted)]">How files were before each answer changed them, so you can put them back.</p>
 
       {usage && (
         <div className="mb-3 grid grid-cols-3 gap-2">
           {([
-            ["Turns kept", formatCount(usage.checkpoints)],
+            ["Answers covered", formatCount(usage.checkpoints)],
             ["Files", formatCount(usage.files)],
             ["On disk", formatBytes(usage.bytes)],
           ] as const).map(([label, value]) => (
@@ -490,7 +490,7 @@ function CheckpointStorageSection() {
           className="flex items-center gap-1.5 rounded border border-[var(--color-border)] px-2.5 py-1 coarse:min-h-10.5 text-xs hover:border-[var(--color-accent)] hover:text-[var(--color-accent)] disabled:cursor-not-allowed disabled:opacity-50"
         >
           {busy ? <Loader2 size={13} className="animate-spin" /> : <Trash2 size={13} />}
-          Apply limits now
+          Clean up now
         </button>
         {msg && <span className="text-xs text-[var(--color-text-muted)]">{msg}</span>}
       </div>

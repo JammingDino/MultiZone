@@ -4,7 +4,7 @@
 import test from "node:test";
 import assert from "node:assert/strict";
 import { ChatReads, retryIn } from "../src/lib/gridCards.ts";
-import { groupEnd, plainWords } from "../src/lib/markdownBlocks.ts";
+import { groupEnd, groupStart, plainWords } from "../src/lib/markdownBlocks.ts";
 
 const settle = async () => { for (let i = 0; i < 5; i++) await Promise.resolve(); };
 
@@ -61,4 +61,10 @@ test("a long paragraph is never cut inside bold or code, and its start stays put
 test("only plain words skip the parser", () => {
   for (const s of ["The next step is to weigh them (twice), then: done.", "0001 0002 0003", "It's 5 - 3 = 2"]) assert.ok(plainWords(s), s);
   for (const s of ["", "- item", "1. item", "# Head", "a **b**", "see https://x.y", "www.x.y", "a@b.c", "two\nlines", "a `b`", "$x$", "1.", "    code", "a &amp; b", "[x]"]) assert.ok(!plainWords(s), s);
+});
+
+test("a finished answer's card draws only the start of a long group, cut at a line", () => {
+  const code = "```ts\n" + Array.from({ length: 400 }, (_, i) => `const line${i} = ${i};`).join("\n") + "\n```", start = groupStart(code, 1000);
+  assert.ok(code.startsWith(start) && start.length >= 1000 && start.length < 1100 && start.endsWith(";"));
+  for (const whole of ["| a | b |\n|---|---|\n" + "| 1 | 2 |\n".repeat(300), "short", "word ".repeat(900)]) assert.equal(groupStart(whole, 500), whole);
 });

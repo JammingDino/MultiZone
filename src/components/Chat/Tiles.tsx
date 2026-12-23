@@ -448,7 +448,7 @@ function chatMenu(view: { id: string }): MenuEntry[] {
     { label: "Find in chat", shortcut: "Ctrl+F", run: () => openFind(id) },
     { label: "Share…", run: () => s.openShare(id) },
     { label: "Include in Everything", checked: !optedOut.chats.has(id), run: () => void setOptout("chat", id, !optedOut.chats.has(id)).catch(reportError("Couldn't change it")) },
-    { label: "View replay session", run: () => s.openReplay(id) },
+    { label: "Replay this chat", run: () => s.openReplay(id) },
     { label: "Workspace", checked: s.workspaceOpen, run: () => s.setWorkspaceOpen(!s.workspaceOpen) },
     settingsEntry(),
     { label: "Help", run: () => useApp.getState().openHelp() },
@@ -835,7 +835,7 @@ function MaximizeButton({ ws, tab }: { ws: WorkspaceHandle; tab: string }) {
   const on = useSyncExternalStore(ws.subscribe, () => ws.getSnapshot().framed === pane);
   if (!pane) return null;
   const Icon = on ? Minimize2 : Maximize2;
-  const label = on ? "Restore size" : "Maximize";
+  const label = on ? "Restore size" : "Maximise";
   return (
     <button onClick={() => ws.navigation.toggle(pane)} aria-label={label} title={`${label} (${formatCombo("Mod+Shift+Enter")})`} className={`mz-maximize flex shrink-0 items-center rounded p-1 ${CHROME_QUIET}`}>
       <Icon size={12} />

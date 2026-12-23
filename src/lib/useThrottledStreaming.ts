@@ -43,7 +43,7 @@ export function useThrottledStreaming(source: string, streaming: boolean): strin
     if (!live) return;
     if (!inFront) { missed.current = true; return; }
     if (missed.current) { missed.current = false; r.current = { pos: latest.current.length, shown: latest.current, at: 0 }; repaint(); }
-    setStreamTickBase(smoothMs > 0 ? 33 : 60);
+    setStreamTickBase(smoothMs > 0 ? 1000 / 30 : 50);
     r.current.at = performance.now();
     return subscribeStreamTick(() => {
       const s = r.current;

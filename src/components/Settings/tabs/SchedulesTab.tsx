@@ -123,9 +123,9 @@ export function SchedulesTab() {
         />
       )}
       <SchedulesNudge />
-      <section>
+      <section data-search="enabled">
         <h3 className="mb-1 text-sm font-medium">Scheduled runs <HelpLink topic="schedules" openHelp={(t) => useApp.getState().openHelp(t)} /></h3>
-        <p className="mb-3 text-xs text-[var(--color-text-muted)]">Prompts sent on a clock. They run only while MultiZone is running{closeToTray ? " (the tray counts)" : ""}.</p>
+        <p className="mb-3 text-xs text-[var(--color-text-muted)]">Prompts sent at set times. They run only while MultiZone is open{closeToTray ? " (the tray counts)" : ""}.</p>
         {!draft && (
           <button
             onClick={() => setDraft(blank())}
@@ -237,7 +237,7 @@ export function SchedulesTab() {
               <p className="mb-2 text-2xs text-[var(--color-text-muted)]">Each run sees that chat's latest messages.</p>
             </>
           )}
-          <ToggleRow label="Enabled" checked={draft.enabled ?? true} onChange={(v) => set({ enabled: v })} />
+          <ToggleRow label="On" checked={draft.enabled ?? true} onChange={(v) => set({ enabled: v })} />
           <ChangedNote show={changed && !gone} />
           <GoneNote show={gone} />
           <div className="mt-3 flex gap-2">
@@ -257,7 +257,7 @@ export function SchedulesTab() {
 
       {runs.length === 0 && !draft && (
         <EmptyState icon={<CalendarClock size={16} />} title="No scheduled runs yet" className="rounded-lg border border-dashed border-[var(--color-border)]">
-          Send a prompt on a clock: every day, on certain days, or once.
+          Send a prompt every day, on certain days, or once.
         </EmptyState>
       )}
 

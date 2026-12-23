@@ -10,7 +10,7 @@ import { Popover, pointRect } from "@/components/common/Popover";
 import { useChatExport } from "@/lib/useChatExport";
 import { reportError } from "@/lib/reportError";
 import { dragIntoTiles } from "@/components/Chat/Tiles";
-import { boardTab, chatTab, openTab, type TabLayout } from "@/lib/tabLayout";
+import { boardOf, boardTab, chatTab, focusedGroup, openTab, type TabLayout } from "@/lib/tabLayout";
 import { phoneNow } from "@/lib/mobileLayout";
 import { lockRoot, useChatLocks } from "@/lib/chatLock";
 import { warmMarkdown } from "@/components/Renderers/Markdown";
@@ -343,7 +343,7 @@ export function ChatList({ chats, onSelect, projectId, limit, step }: Props) {
             // Rust would refuse them, and the menu should not offer a dead end.
             ...(!menuLockedNow
               ? [{
-                  label: "Regenerate title",
+                  label: "New title from the chat",
                   icon: <Sparkles size={14} />,
                   onClick: () => onRegenerate(menu.chatId),
                 }]
@@ -375,7 +375,7 @@ export function ChatList({ chats, onSelect, projectId, limit, step }: Props) {
             ...(!menuLockedNow
               ? [
                   {
-                    label: "View replay session",
+                    label: "Replay this chat",
                     icon: <History size={14} />,
                     onClick: () => {
                       const id = menu.chatId;
@@ -524,7 +524,8 @@ const ChatRow = memo(function ChatRow({ chat, editing, regenerating, awaitingApp
   on: React.RefObject<RowActions>;
   dragged: React.RefObject<boolean>;
 }) {
-  const active = useApp((s) => s.activeChatId === chat.id);
+  // One place is marked at a time: with a board in front, that is the board.
+  const active = useApp((s) => s.activeChatId === chat.id && !boardOf(focusedGroup(s.tabLayout).active));
   return (
     <div
       // A click opens the chat as the "Clicking a chat" setting says;
@@ -611,8 +612,8 @@ const ChatRow = memo(function ChatRow({ chat, editing, regenerating, awaitingApp
       {interrupted && (
         <span
           title={interrupted === "outage"
-            ? "Stopped when the provider went away — open to resume"
-            : "Interrupted when MultiZone closed — open to resume"}
+            ? "Stopped when the model couldn't be reached. Open it to carry on"
+            : "Cut off when MultiZone closed. Open it to carry on"}
           className="shrink-0"
         >
           <PauseCircle size={13} className="text-amber-500" />
@@ -629,28 +630,37 @@ const ChatRow = memo(function ChatRow({ chat, editing, regenerating, awaitingApp
           <Disclosure open={branchesOpen} />
         </button>
       )}
-      {/* A touchscreen has no right-click, and a long-press is not something anyone finds: rename, move and delete get a visible button. */}
-      {!editing && (
-        <button
-          type="button"
-          aria-label={`More for ${chat.title}`}
-          onClick={(e) => { e.stopPropagation(); on.current.openMenu(e, chat.id, e.currentTarget); }}
-          className="hidden h-10 w-10 shrink-0 items-center justify-center rounded text-[var(--color-text-muted)] coarse:flex"
-        >
-          <MoreHorizontal size={16} />
-        </button>
-      )}
+      {!editing && <RowMore name={chat.title} onOpen={(e) => on.current.openMenu(e, chat.id, e.currentTarget)} />}
     </div>
   );
 });
 
-/** Renaming in place. `onDone(null)` is Escape. */
+/**
+ * A sidebar row's menu, for whoever doesn't try the right button: there under the pointer, always there on a
+ * touchscreen, which has no right button (and a long press is not something anyone finds).
+ */
+export function RowMore({ name, onOpen }: { name: string; onOpen: (e: React.MouseEvent<HTMLButtonElement>) => void }) {
+  return (
+    <button
+      type="button"
+      title="More"
+      aria-label={`More for ${name}`}
+      onClick={(e) => { e.stopPropagation(); onOpen(e); }}
+      className="hidden h-5 w-5 shrink-0 items-center justify-center rounded text-[var(--color-text-muted)] hover:text-[var(--color-text)] group-hover:flex group-focus-within:flex coarse:flex coarse:h-10 coarse:w-10"
+    >
+      <MoreHorizontal size={15} />
+    </button>
+  );
+}
+
+/** Renaming in place, the old name selected so typing replaces it. `onDone(null)` is Escape. */
 function TitleInput({ title, onDone }: { title: string; onDone: (title: string | null) => void }) {
   const [value, setValue] = useState(title);
   return (
     <input
       autoFocus
       value={value}
+      onFocus={(e) => e.target.select()}
       onChange={(e) => setValue(e.target.value)}
       onBlur={() => onDone(value)}
       onKeyDown={(e) => {
@@ -658,7 +668,7 @@ function TitleInput({ title, onDone }: { title: string; onDone: (title: string |
         if (e.key === "Escape") { e.stopPropagation(); onDone(null); }
       }}
       onClick={(e) => e.stopPropagation()}
-      className="min-w-0 flex-1 rounded bg-[var(--color-bg)] px-1 text-sm"
+      className="min-w-0 flex-1 rounded bg-[var(--color-bg)] px-1 text-sm ring-1 ring-[var(--color-accent)]"
     />
   );
 }

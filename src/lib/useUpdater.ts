@@ -83,13 +83,14 @@ export function useUpdater() {
    * imply the server returned something malformed.
    */
   const explain = (raw: string, downloading = false): string => {
+    if (/not available in the browser/i.test(raw)) return "A browser can't update MultiZone. Check from the app window.";
     // Requests go without credentials first, then once with the built-in token.
     // A 401/403 after both means GitHub refused us — not something the user did,
     // and not something retrying will fix, so say what actually has to happen.
     if (/401|403|unauthorized|forbidden|bad credentials/i.test(raw)) {
       return (
-        "MultiZone isn't authorised to fetch updates. Its access token has most " +
-        "likely expired or been revoked — a new build with a fresh token is needed."
+        "GitHub refused to give MultiZone the update. Trying again won't help: " +
+        "download the newest version from the MultiZone page on GitHub and install it."
       );
     }
     // During the download the manifest was already read, so a 404 is the
@@ -98,22 +99,21 @@ export function useUpdater() {
     // search the wrong way.
     if (downloading && /404|not found/i.test(raw)) {
       return (
-        "The update's installer couldn't be downloaded — the release changed " +
-        "after its update manifest was published. Try again later."
+        "The update couldn't be downloaded: it was changed after it came out. " +
+        "Try again later."
       );
     }
     if (/valid release JSON|404|not found/i.test(raw)) {
       return (
-        "No update manifest was found. Either no release has been published yet, " +
-        "or the latest release was built without the signing key (so it has no " +
-        "latest.json)."
+        "No update was found where MultiZone looks for one. It may still be on its " +
+        "way out: try again later."
       );
     }
     if (/network|dns|connect|timed? ?out|unreachable/i.test(raw)) {
       return "Couldn't reach GitHub. Check your connection and try again.";
     }
     if (/signature|verif/i.test(raw)) {
-      return "The update failed signature verification and was not installed.";
+      return "The update isn't signed by MultiZone, so it was not installed. Your version is unchanged. Try again later.";
     }
     return errorText(raw);
   };

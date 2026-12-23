@@ -78,7 +78,7 @@ export function SkillsTab() {
           onCancel={() => setAskDelete(null)}
         />
       )}
-      <section>
+      <section data-search="disabled until you enable">
         <h3 className="mb-1 text-sm font-medium">Skills</h3>
         <p className="text-xs text-[var(--color-text-muted)]">Instructions a zone with the <span className="font-mono">Skills</span> tool loads when the description matches.</p>
       </section>
@@ -116,7 +116,7 @@ export function SkillsTab() {
               : `${pendingReview.length} skills written by zones are waiting for your review`}
           </div>
           <div className="mt-0.5 text-[var(--color-text-muted)]">
-            Disabled until you enable them below.
+            Off until you turn them on below.
           </div>
         </div>
       )}
@@ -141,12 +141,12 @@ export function SkillsTab() {
                   <div className="flex flex-wrap items-center gap-x-2 gap-y-1">
                     <span className="truncate text-sm font-medium">{s.name}</span>
                     {!s.enabled && (
-                      <span className="rounded border border-[var(--color-border)] px-1.5 py-0.5 text-2xs text-[var(--color-text-muted)]">disabled</span>
+                      <span className="rounded border border-[var(--color-border)] px-1.5 py-0.5 text-2xs text-[var(--color-text-muted)]">off</span>
                     )}
                     {s.authoredByZoneId && (
                       <span
                         className="rounded border border-[var(--color-accent)]/40 bg-[var(--color-accent)]/10 px-1.5 py-0.5 text-2xs text-[var(--color-accent)]"
-                        title={`Written by the ${zoneName(s.authoredByZoneId)} zone on ${new Date(s.createdAt).toLocaleDateString()} — review before enabling`}
+                        title={`Written by the ${zoneName(s.authoredByZoneId)} zone on ${new Date(s.createdAt).toLocaleDateString()}. Read it before you turn it on`}
                       >
                         written by {zoneName(s.authoredByZoneId)}
                       </span>
@@ -155,7 +155,7 @@ export function SkillsTab() {
                   {s.description && <ClampText text={s.description} className="mt-0.5 text-xs text-[var(--color-text-muted)]" />}
                 </div>
                 <div className="mz-fold-acts">
-                  <span title={s.enabled ? "Enabled — click to remove from the agent catalog" : "Disabled — click to offer to agents"} className="flex"><Toggle checked={s.enabled} onChange={() => toggle(s)} label={`${s.name} enabled`} /></span>
+                  <span title={s.enabled ? "On. Click to stop agents using it" : "Off. Click to let agents use it"} className="flex"><Toggle checked={s.enabled} onChange={() => toggle(s)} label={`${s.name} enabled`} /></span>
                   <button onClick={() => { setCreating(null); setEditing(s); }} aria-label={`Edit ${s.name}`} className="rounded px-2 py-0.5 text-2xs text-[var(--color-text-muted)] hover:bg-[var(--color-panel-hover)]">Edit</button>
                   <button onClick={() => setAskDelete(s)} className="rounded p-1 text-[var(--color-text-muted)] hover:text-[var(--color-danger-ink)]" title="Delete" aria-label={`Delete ${s.name}`}>
                     <Trash2 size={12} />
@@ -232,16 +232,16 @@ function SkillPacksSection() {
   const installTarget = root || "<skills folder>";
 
   return (
-    <section className="mt-2 border-t border-[var(--color-border)] pt-4">
+    <section className="mt-2 border-t border-[var(--color-border)] pt-4" data-search="rescan|.claude/skills|.agents/skills|rescan the folders below">
       <div className="mb-1 flex items-center justify-between gap-2">
         <h3 className="text-sm font-medium">Installed skill folders</h3>
         <div className="flex items-center gap-1">
           <button
             onClick={() => refreshSkillPacks().catch(reportError("Couldn't load skill packs"))}
             className="flex items-center gap-1 rounded px-2 py-1 text-2xs text-[var(--color-text-muted)] hover:bg-[var(--color-panel-hover)]"
-            title="Rescan the folders below"
+            title="Look in the folders below again"
           >
-            <RefreshCw size={11} /> Rescan
+            <RefreshCw size={11} /> Look again
           </button>
           <button
             onClick={() => setShowHelp((v) => !v)}
@@ -251,13 +251,12 @@ function SkillPacksSection() {
           </button>
         </div>
       </div>
-      <p className="text-xs text-[var(--color-text-muted)]">Installed by their own CLI. Edit them there.</p>
+      <p className="text-xs text-[var(--color-text-muted)]">Installed by other tools. Edit them there.</p>
 
       {showHelp && (
         <div className="mt-3 rounded border border-[var(--color-border)] bg-[var(--color-panel)] p-3 text-xs">
           <div className="mb-2 text-[var(--color-text-muted)]">
-            Install into MultiZone's skills folder, then hit Rescan. Both of these publish an
-            installer to npm; anything that writes a <span className="font-mono">SKILL.md</span> folder works
+            Install into MultiZone's skills folder, then press Look again. Anything that writes a <span className="font-mono">SKILL.md</span> folder works
             the same way.
           </div>
           <div className="mb-1 font-medium">Impeccable (frontend design)</div>
@@ -273,15 +272,13 @@ function SkillPacksSection() {
             onCopy={() => copy(`cd "${installTarget}"\nnpx hyperframes skills install`, "hyperframes")}
           />
           <div className="mt-3 text-[var(--color-text-muted)]">
-            The installers ask which coding tool you use — the answer only decides which folder name they
-            write (<span className="font-mono">.claude/skills/</span>, <span className="font-mono">.agents/skills/</span>, …).
-            MultiZone reads all of them, so pick any. You can also point it at a project you have already
-            installed into with "Add folder" below, instead of installing twice.
+            They ask which coding tool you use. Pick any: it only names the folder, and MultiZone reads them all.
+            Already installed them in a project? Add that folder below instead.
           </div>
           <div className="mt-2 text-[var(--color-text-muted)]">
-            Some skills shell out to their own scripts. Those steps only run for a zone that has the
+            Some skills run their own scripts. That needs Node on this computer and a zone with the
             <span className="font-mono"> Terminal</span> or <span className="font-mono">Code execution</span>{" "}
-            tool and a working Node install; without them an agent gets the instructions but not the scripts.
+            tool. Without them an agent only gets the instructions.
           </div>
         </div>
       )}
@@ -315,7 +312,7 @@ function SkillPacksSection() {
               <button
                 onClick={() => removeFolder(dir)}
                 className="ml-auto shrink-0 rounded p-1 hover:text-[var(--color-danger-ink)]"
-                title="Stop scanning this folder"
+                title="Stop looking in this folder"
               >
                 <Trash2 size={11} />
               </button>
@@ -342,7 +339,7 @@ function SkillPacksSection() {
                       </span>
                     )}
                     {!pack.enabled && (
-                      <span className="rounded border border-[var(--color-border)] px-1.5 py-0.5 text-2xs text-[var(--color-text-muted)]">disabled</span>
+                      <span className="rounded border border-[var(--color-border)] px-1.5 py-0.5 text-2xs text-[var(--color-text-muted)]">off</span>
                     )}
                   </div>
                   {pack.description && (
@@ -351,7 +348,7 @@ function SkillPacksSection() {
                   <MiddlePath path={pack.dir} className="mt-1 block text-2xs text-[var(--color-text-muted)]" />
                 </div>
                 <div className="mz-fold-acts">
-                  <span title={pack.enabled ? "Enabled — click to remove from the agent catalog" : "Disabled — click to offer to agents"} className="flex"><Toggle checked={pack.enabled} onChange={() => togglePack(pack)} label={`${pack.name} enabled`} /></span>
+                  <span title={pack.enabled ? "On. Click to stop agents using it" : "Off. Click to let agents use it"} className="flex"><Toggle checked={pack.enabled} onChange={() => togglePack(pack)} label={`${pack.name} enabled`} /></span>
                   <button
                     onClick={() => api.openPath(pack.dir).catch(reportError("Couldn't open the folder"))}
                     className="rounded p-1 text-[var(--color-text-muted)] hover:text-[var(--color-accent)]"
@@ -468,19 +465,19 @@ function SkillEditor({
 
       <label className="block">
         <div className="mb-1 text-xs text-[var(--color-text-muted)]">
-          Description <span className="ml-1 opacity-60">(the use case that should make an agent load this skill)</span>
+          Description <span className="ml-1 opacity-60">(when an agent should use it)</span>
         </div>
         <textarea value={description} onChange={(e) => setDescription(e.target.value)} rows={2} className="w-full rounded border border-[var(--color-border)] bg-[var(--color-panel)] px-3 py-2 text-sm outline-none focus:border-[var(--color-accent)]" placeholder="Use when the user asks for release notes or a changelog…" />
       </label>
 
       <label className="block">
-        <div className="mb-1 text-xs text-[var(--color-text-muted)]">Instructions <span className="ml-1 opacity-60">(freeform markdown, returned when the agent loads the skill)</span></div>
+        <div className="mb-1 text-xs text-[var(--color-text-muted)]">Instructions <span className="ml-1 opacity-60">(Markdown; the agent reads this when it uses the skill)</span></div>
         <textarea value={content} onChange={(e) => setContent(e.target.value)} rows={14} className="w-full rounded border border-[var(--color-border)] bg-[var(--color-panel)] px-3 py-2 font-mono text-xs outline-none focus:border-[var(--color-accent)]" />
       </label>
 
       <label className="flex cursor-pointer items-center gap-2 text-sm">
         <Toggle checked={enabled} onChange={() => setEnabled((v) => !v)} />
-        <span>Enabled — offered to agents in the skills catalog</span>
+        <span>On: agents can use it</span>
       </label>
 
       <div className="flex items-center justify-end gap-2 border-t border-[var(--color-border)] pt-3">

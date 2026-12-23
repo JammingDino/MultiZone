@@ -3,7 +3,7 @@ import { ChevronsLeft } from "lucide-react";
 import * as api from "@/lib/tauri";
 import { useApp } from "@/store/app";
 import { useBackDismiss } from "@/lib/useBackDismiss";
-import { cardOpen, STATUS_LABEL, type GoalDetail } from "@/lib/goals";
+import { cardOpen, readyWord, STATUS_LABEL, type GoalDetail } from "@/lib/goals";
 import { finishedStatus, subState, type ItemStatus } from "@/lib/gridCards";
 import { CardView } from "@/components/Goals/GoalTab";
 import { ReviewBody } from "./ReviewCards";
@@ -48,7 +48,7 @@ export function GoalSheet({ goal, rows, onOpen, onClose }: { goal: string; rows:
       {g && <>
         {ready.length > 0 && (
           <button type="button" className="mz-gc-row mz-sheet-ready" data-state="needs" aria-expanded={look} onClick={() => setLook((o) => !o)}>
-            <span aria-hidden className="mz-gc-dot" /><span className="mz-gc-row-title">{ready.length} ready for your look</span><span className="mz-gc-row-word">{look ? "Hide" : "Show"}</span>
+            <span aria-hidden className="mz-gc-dot" /><span className="mz-gc-row-title">{readyWord(ready)}</span><span className="mz-gc-row-word">{look ? "Hide" : "Show"}</span>
           </button>
         )}
         {look && ready.map((c) => <div key={c.id} className="mz-sheet-card"><CardView card={c} onSaved={() => api.getGoal(goal).then(setG, () => {})} /></div>)}

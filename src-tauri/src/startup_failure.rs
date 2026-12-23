@@ -27,7 +27,7 @@ pub fn handle(app: &AppHandle, err: AppError) {
     let newer_data = matches!(err, AppError::DatabaseFromNewerBuild { .. });
     let back = crate::util::data_dir(app).ok().and_then(|d| crate::db::upgrade_copy::how_to_go_back(&d));
     let text = format!(
-        "MultiZone could not start.\n\n{err}\n\n{}Details were written to:\n{}",
+        "MultiZone couldn't start.\n\n{err}\n\n{}Details were written to:\n{}",
         back.map(|b| b + "\n\n").unwrap_or_default(),
         std::env::temp_dir().join("multizone.log").display()
     );
@@ -54,7 +54,7 @@ fn run(app: &AppHandle, newer_data: bool, text: String) -> ! {
         .dialog()
         .message(&text)
         .kind(MessageDialogKind::Error)
-        .title("MultiZone — startup failed")
+        .title("MultiZone couldn't start")
         .buttons(MessageDialogButtons::OkCancelCustom(offer.into(), "Quit".into()))
         .blocking_show();
     if !go {
@@ -111,7 +111,7 @@ fn run(app: &AppHandle, newer_data: bool, text: String) -> ! {
         }
         Err(e) => {
             tracing::error!("startup update check failed: {e}");
-            say(app, MessageDialogKind::Error, &format!("Could not check for updates.\n\n{}", explain(&e)));
+            say(app, MessageDialogKind::Error, &format!("Couldn't check for updates.\n\n{}", explain(&e)));
             std::process::exit(1);
         }
     };
@@ -151,7 +151,7 @@ fn run(app: &AppHandle, newer_data: bool, text: String) -> ! {
                 app,
                 MessageDialogKind::Error,
                 &format!(
-                    "The update could not be installed.\n\n{}\n\nYour data has not been changed.",
+                    "Couldn't install the update.\n\n{}\n\nYour data has not been changed.",
                     explain(&e.to_string())
                 ),
             );
@@ -164,7 +164,7 @@ fn say(app: &AppHandle, kind: MessageDialogKind, text: &str) {
     app.dialog()
         .message(text)
         .kind(kind)
-        .title("MultiZone — startup failed")
+        .title("MultiZone couldn't start")
         .blocking_show();
 }
 
@@ -191,7 +191,7 @@ fn explain(raw: &str) -> String {
     } else if has(&["valid release json", "404", "not found"]) {
         "No update manifest or installer was found on GitHub.".into()
     } else if has(&["signature", "verif"]) {
-        "The update failed signature verification and was not installed.".into()
+        "The update's signature didn't match, so it was not installed.".into()
     } else if has(&["dns", "connect", "timed out", "timeout", "unreachable", "network"]) {
         "Couldn't reach GitHub. Check your connection and try again.".into()
     } else {

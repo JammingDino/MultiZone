@@ -1,4 +1,5 @@
 import { heldId, type Held } from "./outbox.ts";
+import { claimWords } from "./wordsOwner.ts";
 
 /**
  * Messages waiting to be sent ("Will send when connected"), on this device: they were in memory only, so a reload or a
@@ -47,7 +48,9 @@ export function keepUnsent<T extends Kept>(chatId: string, mine: T[], gone: stri
   const key = PREFIX + chatId;
   const put = (k: string, all: Kept[]) => { const v = JSON.stringify(all); try { if (localStorage.getItem(k) !== v) localStorage.setItem(k, v); return true; } catch { return false; } };
   try {
-    const others = parse<Kept>(localStorage.getItem(key)).filter((m) => !gone.includes(heldId(m)) && !mine.some((x) => heldId(x) === heldId(m)));
+    const had = parse<Kept>(localStorage.getItem(key));
+    if (mine.some((m) => !had.some((x) => heldId(x) === heldId(m)))) claimWords(`held:${chatId}`, undefined, had.length > 0);
+    const others = had.filter((m) => !gone.includes(heldId(m)) && !mine.some((x) => heldId(x) === heldId(m)));
     let all = [...others, ...(mine as Kept[])].sort((a, b) => a.at - b.at);
     if (!all.length) return localStorage.removeItem(key);
     if (!open) return void put(key, all.map(stub));
@@ -83,9 +86,10 @@ export function watchUnsent<T extends Kept>(changed: Changed<T>): () => void {
   return () => { removeEventListener("storage", on); watchers.delete(changed); };
 }
 
-/** Signed out: nothing stays, here or in this window. */
-export function clearUnsent() {
+/** Signed out: nothing stays, here or in this window. `only`: just these chats'. */
+export function clearUnsent(only?: (chatId: string) => boolean) {
   for (const k of kept()) {
+    if (only && !only(k.slice(PREFIX.length))) continue;
     const gone = parse(localStorage.getItem(k)).map(heldId);
     localStorage.removeItem(k);
     watchers.forEach((w) => w(k.slice(PREFIX.length), [], gone));

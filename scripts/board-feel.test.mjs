@@ -115,3 +115,14 @@ test("a highlighter's opacity can be set, and at its own 40% is left out", async
   assert.equal(restyle(hl, [0], { o: 1 })[0].o, 1);
   assert.ok(!("o" in restyle(restyle(hl, [0], { o: 0.8 }), [0], { o: 0.4 })[0]));
 });
+
+test("a note seen from far out: its words as big as is readable, all of them or as many as fit, and none cut in two", async () => {
+  const { measured, noteWords } = await import("../src/lib/board.ts"), set = (s, w, far) => noteWords(measured(s, (t) => t.length * 8), w, 132, far, 16), note = "Ask about the second chapter";
+  assert.equal(set(note, 204, 12), null, "near enough: as it was written");
+  const far = set(note, 204, 32);
+  assert.ok(far.size > 28 && far.lines.join(" ") === note && far.lines.length * far.size * 1.25 <= 132, JSON.stringify(far));
+  const long = set(`${note} `.repeat(8).trim(), 204, 32);
+  assert.deepEqual([long.size, long.lines.length, long.lines.at(-1).endsWith("…")], [24, 4, true], "too much to fit: as much as can be read");
+  assert.equal(set("Incomprehensibilities", 170, 32), null, "a word is not broken to be bigger");
+  assert.equal(set(note, 204, 200).lines.join(" "), note, "no room for two lines of it: all of it, as big as fits");
+});

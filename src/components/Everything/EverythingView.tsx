@@ -96,7 +96,7 @@ function NeedsComputer() {
     <div className="flex h-full flex-col items-center justify-center gap-3 p-6 text-center" data-testid="everything-needs-computer">
       <Smartphone size={28} className="text-[var(--color-text-muted)]" />
       <h2 className="text-base font-semibold">Connect to your computer to search everything</h2>
-      <p className="max-w-xs text-sm text-[var(--color-text-muted)]">Indexed on your computer; this phone asks it, so it must be connected.</p>
+      <p className="max-w-xs text-sm text-[var(--color-text-muted)]">Your computer does the searching, so this phone has to be connected to it.</p>
       <button onClick={() => void setPhoneMode("computer")} className={`rounded px-4 py-2 text-sm ${PRIMARY_ACTION}`}>Connect to my computer</button>
     </div>
   );

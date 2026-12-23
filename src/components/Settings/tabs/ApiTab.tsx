@@ -32,7 +32,7 @@ export function ApiTab() {
       ? api.remoteStatus()
           .then((r) => setBind({ ok: r.bound, port: r.port, address: r.address, error: r.bindError, at: 0 }))
           .catch(() => {})
-      : api.apiBindState().then(setBind).catch(reportError("Couldn't read the API server state"));
+      : api.apiBindState().then(setBind).catch(reportError("Couldn't check the API"));
   useEffect(() => { void refreshBind(); }, []);
 
   // The address it is *actually* bound to, not the one it used to always be.
@@ -129,9 +129,9 @@ export function ApiTab() {
 
   return (
     <div className="flex flex-col gap-6">
-      <section>
-        <h3 className="mb-1 text-sm font-medium">Local HTTP API</h3>
-        <p className="mb-3 text-xs text-[var(--color-text-muted)]">A REST API for everything the app does. Local unless remote access is on.</p>
+      <section data-search="http|rest|server|enable|local http api|enable api server">
+        <h3 className="mb-1 text-sm font-medium">API for scripts and other apps</h3>
+        <p className="mb-3 text-xs text-[var(--color-text-muted)]">Everything the app does, over HTTP. Only this computer can use it unless remote access is on.</p>
         {/* Rebinding is window-only (it could cut off the tab asking), as on Phone & remote. */}
         {inBrowser && (
           <p className="mb-3 rounded border border-[var(--color-border)] px-3 py-2.5 text-xs text-[var(--color-text-muted)]">Change this on the computer itself.</p>
@@ -140,8 +140,8 @@ export function ApiTab() {
           onClick={() => !busy && !inBrowser && apply({ apiEnabled: !appSettings.apiEnabled })}
           className="flex cursor-pointer items-center justify-between rounded border border-[var(--color-border)] px-3 py-2.5 hover:border-[var(--color-accent)]"
         >
-          <span className="text-sm">Enable API server</span>
-          <Toggle checked={appSettings.apiEnabled} onChange={(v) => { if (!inBrowser) void apply({ apiEnabled: v }); }} label="Enable API server" />
+          <span className="text-sm">Turn on the API</span>
+          <Toggle checked={appSettings.apiEnabled} onChange={(v) => { if (!inBrowser) void apply({ apiEnabled: v }); }} label="Turn on the API" />
         </div>
         {status && (
           <div className="mt-2 flex items-center gap-2 text-xs text-[var(--color-text-muted)]">
@@ -156,7 +156,7 @@ export function ApiTab() {
           <div className="mt-2 flex items-start gap-2 rounded border border-[var(--color-danger)]/50 bg-[var(--color-danger)]/5 px-2.5 py-2 text-xs">
             <AlertTriangle size={13} className="mt-0.5 shrink-0 text-[var(--color-danger-ink)]" />
             <span>
-              The server is switched on but is not listening on {bind.address}:{bind.port}
+              The API is on but couldn't start on {bind.address}:{bind.port}
               {bind.error ? <>: <span className="font-mono">{bind.error}</span></> : "."}
             </span>
           </div>
@@ -166,12 +166,12 @@ export function ApiTab() {
         )}
       </section>
 
-      <section data-search="address|browser|pair">
+      <section data-search="address|browser|pair|serve the app to browsers">
         <h3 className="mb-1 text-sm font-medium">Network access</h3>
         <p className="mb-2 text-xs text-[var(--color-text-muted)]">Open MultiZone in a browser on another machine and pair it like a phone.</p>
         {/* Read per request by the server, so no restart: just the setting. */}
         <ToggleRow
-          label="Serve the app to browsers"
+          label="Open MultiZone in other devices' browsers"
           description={
             appSettings.apiLan
               ? <>Browsers can open <span className="font-mono">{baseUrl}</span>. Each one still has to be paired before it sees anything.</>
@@ -203,16 +203,16 @@ export function ApiTab() {
         )}
       </section>
 
-      <section>
-        <h3 className="mb-1 text-sm font-medium">Bearer token</h3>
+      <section data-search="bearer|api key|bearer token|regenerate">
+        <h3 className="mb-1 text-sm font-medium">Access token</h3>
         <p className="mb-2 text-xs text-[var(--color-text-muted)]">
           Send as <span className="font-mono">Authorization: Bearer &lt;token&gt;</span>. Keep it secret.
         </p>
         <div className="flex items-center gap-2">
           <input
             readOnly
-            aria-label="Bearer token"
-            value={appSettings.apiToken || "— none generated —"}
+            aria-label="Access token"
+            value={appSettings.apiToken || "No token yet"}
             className="min-w-0 flex-1 rounded border border-[var(--color-border)] bg-[var(--color-bg)] px-2.5 py-1.5 font-mono text-xs outline-none"
           />
           <button
@@ -227,7 +227,7 @@ export function ApiTab() {
             disabled={busy || inBrowser}
             className="flex shrink-0 items-center gap-1 rounded border border-[var(--color-border)] px-2 py-1 coarse:min-h-10.5 text-xs hover:border-[var(--color-accent)] hover:text-[var(--color-accent)] disabled:opacity-50"
           >
-            <RefreshCw size={12} className={busy ? "animate-spin" : ""} /> Regenerate
+            <RefreshCw size={12} className={busy ? "animate-spin" : ""} /> Make a new one
           </button>
         </div>
       </section>
@@ -238,7 +238,7 @@ export function ApiTab() {
 {curlExample}
         </pre>
         <p className="mt-1.5 text-2xs text-[var(--color-text-muted)]">
-          Append <span className="font-mono">?wait=true</span> to get the final message as JSON instead of an SSE stream.
+          Append <span className="font-mono">?wait=true</span> to wait for the whole answer as JSON instead of a stream.
         </p>
       </section>
     </div>

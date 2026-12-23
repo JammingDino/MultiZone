@@ -4,6 +4,7 @@ import { LIVE_RATE_WINDOW_MS, useApp, type StreamingState, type TurnAggregate } 
 import { formatTokens } from "@/lib/format";
 import { CardDrawn, useInFront } from "@/lib/paneChat";
 import { usePoll } from "@/lib/usePoll";
+import { onNextTick } from "@/lib/streamTick";
 import { laneZone } from "@/lib/grouping";
 import { zoneById } from "@/lib/zoneById";
 
@@ -69,7 +70,7 @@ function ZoneStatusLine({
     label = "Working…";
   } else if (firstTokenAt === null) {
     icon = <Loader2 size={12} className="animate-spin" />;
-    label = nothingYet(waited) ?? "Waiting for first token…";
+    label = nothingYet(waited) ?? "Waiting for the model to start…";
   } else if (prefillStartedAt !== null) {
     // A step that has been asked for and has sent nothing back yet: the model is
     // re-reading the conversation, including whatever the last tool returned.
@@ -96,11 +97,11 @@ function ZoneStatusLine({
       />
     );
     const extra = tools.length > 1 ? ` (+${tools.length - 1} more)` : "";
-    label = t?.name ? `Requesting tool ${t.name}…${extra}` : "Requesting tool…";
+    label = t?.name ? `Asking for ${t.name}…${extra}` : "Asking for a tool…";
   } else if (streaming.phase === "tool_running") {
     icon = <Cog size={12} className="animate-spin" />;
     label = streaming.runningTool
-      ? `Running tool ${streaming.runningTool}…`
+      ? `Running ${streaming.runningTool}…`
       : "Running tool…";
   }
 
@@ -243,7 +244,7 @@ function rollingRate(samples: [number, number][] | undefined): number | null {
 function useLiveElapsed(origin: number | null): number {
   const [now, setNow] = useState(() => Date.now());
   const inFront = useInFront(origin !== null), card = useContext(CardDrawn); // a board's card brings its own time with each draw
-  usePoll(() => setNow(Date.now()), 250, origin !== null && inFront && !card);
+  usePoll(() => { const set = () => setNow(Date.now()); if (!onNextTick(set)) set(); }, 250, origin !== null && inFront && !card);
   if (origin === null) return 0;
   return Math.max(0, (card || now) - origin);
 }

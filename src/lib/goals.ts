@@ -50,7 +50,7 @@ export const totalNote = (e: GoalEstimate) => (e.partial ? ` (partly estimated: 
 /** "Likely $9-14; your cap is $10": shown when the estimate passes what is left of the cap. A warning only. */
 export function capWarning(e: GoalEstimate | null | undefined, cap: number | null | undefined): string | null {
   if (!e?.overCap || e.lowUsd == null || e.highUsd == null || cap == null) return null;
-  return `Likely ${usdSpan(e.lowUsd, e.highUsd)}; your cap is $${num(cap)}. It stops at the cap.`;
+  return `Likely ${usdSpan(e.lowUsd, e.highUsd)}; your limit is $${num(cap)}. It stops at the limit.`;
 }
 
 type Kept = { kind?: string; folderCopy?: boolean };
@@ -143,9 +143,15 @@ export function cardsByDay(cards: GoalCard[], now = Date.now()): { label: string
 
 /** Whether a card still wants the user: a finished item or a question nobody has answered. */
 export const cardOpen = (c: GoalCard) => c.answeredAt == null && (c.kind === "item" || c.kind === "question");
+/** What a goal's open cards are, in words: work to look over, or only questions (it may have no plan yet, let alone work). `short`: for little room. */
+export function readyWord(cards: GoalCard[], short = false): string {
+  const open = cards.filter(cardOpen), n = open.length;
+  if (!n) return "";
+  return open.every((c) => c.kind === "question") ? `${n} question${n === 1 ? "" : "s"}${short ? "" : " for you"}` : `${n} ready${short ? "" : " for your look"}`;
+}
 
 export const STATUS_LABEL: Record<GoalStatus, string> = {
-  planning: "Planning", running: "Running", paused: "Paused", done: "Done", capped: "Stopped at the cap", cancelled: "Cancelled",
+  planning: "Planning", running: "Running", paused: "Paused", done: "Done", capped: "Stopped at its limit", cancelled: "Cancelled",
 };
 
 /** `GET /api/goals/summary`: one week (Monday to Sunday, local time) of finished work, numbers only. */

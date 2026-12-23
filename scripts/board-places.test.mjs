@@ -1,6 +1,6 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import { placesOf, placeView } from "../src/lib/boardPlaces.ts";
+import { openingView, placesOf, placeView } from "../src/lib/boardPlaces.ts";
 import { emptyFills } from "../src/components/Board/emptyFills.ts";
 
 const c = (x, y, w = 440, h = 320) => ({ t: "chat", chat: `${x},${y}`, x, y, w, h });
@@ -24,4 +24,15 @@ test("an automation is shown whole, clear of the bars", () => {
 test("an empty self-filling frame is found; one with a chat in it, or an ordinary frame, is not", () => {
   const f = (x, fill) => ({ t: "frame", x, y: 0, w: 500, h: 400, ...(fill && { fill }) });
   assert.deepEqual(emptyFills([f(0, { by: "running" }), f(1000, { by: "running" }), f(2000), c(1010, 10)]).map((e) => e.x), [0]);
+});
+
+test("a board first opened with the notebook beside it starts readable, not at half size", () => {
+  const cards = (n) => Array.from({ length: n }, (_, i) => ({ t: "chat", chat: "c" + i, x: (i % (n / 2)) * 480, y: i < n / 2 ? 0 : 360, w: 440, h: 320 }));
+  const bare = { l: 0, t: 60, r: 0, b: 110 }, out = { ...bare, r: 330 }, at = (items, clear) => openingView(items, 860, 900, clear, bare);
+  const v = at(cards(6), out);
+  assert.equal(v.z, 0.65); assert.equal(v.x, 24, "from its left edge"); assert.ok(v.y >= 84 && v.y + 680 * v.z <= 900 - 110, "clear of the bars");
+  assert.equal(at(cards(6), bare), null, "the notebook away: all of it");
+  assert.equal(at(cards(2), out), null, "all of it is readable as it is");
+  assert.equal(at(cards(30), out), null, "a big board stays an overview");
+  assert.equal(at([], out), null);
 });

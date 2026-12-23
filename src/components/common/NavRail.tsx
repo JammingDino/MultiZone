@@ -1,4 +1,4 @@
-import type { ReactNode } from "react";
+import { useEffect, useRef, type ReactNode } from "react";
 import { rovingKeyDown } from "@/lib/keyboard";
 
 /**
@@ -50,8 +50,15 @@ export function NavItem({
 }: {
   active: boolean; icon: ReactNode; label: string; onClick: () => void;
 }) {
+  const ref = useRef<HTMLButtonElement>(null);
+  // In the narrow strip the page on screen may be past the edge: bring it to the middle.
+  useEffect(() => {
+    const el = ref.current, strip = el?.parentElement;
+    if (active && el && strip && strip.scrollWidth > strip.clientWidth) strip.scrollLeft = el.offsetLeft - strip.offsetLeft - (strip.clientWidth - el.offsetWidth) / 2;
+  }, [active]);
   return (
     <button
+      ref={ref}
       onClick={() => {
         onClick();
         // Zones draws the rail itself, so moving to or from it remounts the

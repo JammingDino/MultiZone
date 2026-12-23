@@ -147,3 +147,7 @@ export function focusBack(selector: string) {
 
 /** After stopping or answering: back to that chat's composer. */
 export const backToComposer = (chatId: string) => focusBack(`[data-composer="${chatId}"]`);
+
+/** Ctrl+Enter (Cmd on a Mac) in a box it sends or finishes. Elsewhere it maximizes the pane, so a box that uses it takes it. */
+export const isModEnter = (e: { key: string; ctrlKey: boolean; metaKey: boolean; shiftKey: boolean; altKey: boolean }) =>
+  e.key === "Enter" && (e.ctrlKey || e.metaKey) && !e.shiftKey && !e.altKey;

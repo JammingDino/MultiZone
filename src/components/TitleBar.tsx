@@ -232,10 +232,10 @@ export function TitleBar() {
       <LayoutMenu open={menuOpen} setOpen={setMenuOpen} />
       {/* A browser tab has the browser's own; these would do nothing. */}
       {!isLocalBrowser() && <>
-      <WinBtn title="Minimize" onClick={() => { appWindow.minimize().catch(() => {}); }}>
+      <WinBtn title="Minimise" onClick={() => { appWindow.minimize().catch(() => {}); }}>
         <Minus size={12} />
       </WinBtn>
-      <WinBtn title={maximized ? "Restore" : "Maximize"} onClick={toggleMaximize}>
+      <WinBtn title={maximized ? "Restore" : "Maximise"} onClick={toggleMaximize}>
         {maximized ? <Square size={11} /> : <Maximize2 size={11} />}
       </WinBtn>
       <WinBtn title={closeToTray ? "Close to tray" : "Close"} onClick={() => { appWindow.close().catch(() => {}); }} danger>
@@ -259,7 +259,7 @@ export function TitleBar() {
         className="flex flex-1 items-center gap-2 px-3 text-xs font-semibold tracking-wide"
         style={{ ...dragProps.style, color: "var(--color-text-muted)" }}
       >
-        <span className="pointer-events-none flex items-center gap-2">
+        <span className="pointer-events-none flex items-center">
           <span style={{ color: "var(--color-accent-ink)" }} className="font-bold">Multi</span>
           <span>Zone</span>
         </span>
@@ -275,7 +275,7 @@ export function TitleBar() {
   // the tab order, so the keyboard reaches them too: focusing one reveals it.
   return (
     <div className="mz-chrome" data-pinned={menuOpen ? "" : undefined}>
-      <div data-tauri-drag-region {...dragProps} className="mz-chrome-edge" title="Drag to move · double-click to maximize" />
+      <div data-tauri-drag-region {...dragProps} className="mz-chrome-edge" title="Drag to move · double-click to maximise" />
       {mode === "autohide" ? bar : (
         <div className="mz-chrome-cluster mz-chrome-reveal select-none">
           {/* Nothing else is left to hold the window by. */}
@@ -283,7 +283,7 @@ export function TitleBar() {
             data-tauri-drag-region
             {...dragProps}
             className="flex w-7 cursor-grab items-center justify-center text-[var(--color-text-muted)]"
-            title="Drag to move · double-click to maximize"
+            title="Drag to move · double-click to maximise"
           >
             <GripVertical size={12} className="pointer-events-none" />
           </div>

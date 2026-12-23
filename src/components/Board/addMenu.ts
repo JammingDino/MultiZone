@@ -33,7 +33,7 @@ export function addGroups(d: AddData): AddGroup[] {
   const newest = <T extends { updatedAt: number }>(l: T[]) => [...l].sort((a, b) => b.updatedAt - a.updatedAt);
   const goals = d.goals.map((g): AddRow => ({ id: g.id, label: g.title || "Untitled goal", hint: g.itemsTotal ? `${g.itemsMerged} of ${g.itemsTotal}` : undefined }));
   const paper: AddGroup = { title: d.joined ? "On the paper" : "Notes, maths and paper", cards: [
-    { key: "note", label: "Note", Icon: StickyNote, blurb: "A sticky note to type on", keys: "K" },
+    { key: "note", label: "Sticky note", Icon: StickyNote, blurb: "A sticky note to type on", keys: "K" },
     { key: "calc", label: "Calc block", Icon: Calculator, blurb: "Lines that work themselves out" },
     { key: "graph", label: "Graph", Icon: Activity, blurb: "Plot functions" },
     { key: "page", label: "Page", Icon: FileText, blurb: "A new page, after this one" },
@@ -47,7 +47,7 @@ export function addGroups(d: AddData): AddGroup[] {
       { key: "goal", label: "A goal", Icon: Flag, blurb: "Its steps and progress, in detail", pick: { title: "Which goal", none: "No goals yet", rows: goals } },
       ...(d.standalone ? [] : [{ key: "new-auto", label: "New automation", Icon: Zap, blurb: "Say what sets it off, then add steps", pick: { title: "What sets it off", none: "", note: "It starts switched off", rows: Object.entries(ON).map(([id, k]): AddRow => ({ id, label: k.name, hint: k.says })) } }]),
       { key: "auto", label: "An automation", Icon: Zap, blurb: "Its steps; turn it on or off", pick: { title: "Which automation", none: "No automations yet", rows: d.autos.map((t) => ({ id: t.id, label: t.name || "Untitled automation", hint: t.enabled ? "On" : "Off" })) } },
-      { key: "fill", label: "A filling frame", Icon: LayoutGrid, blurb: "Fills itself with a project's chats", pick: { title: "Fill it with", none: "", note: "New chats join it; cards you move or remove stay as you left them", rows: [{ id: "", label: "What's running now", Icon: Activity }, ...newest(d.projects).map((p) => ({ id: p.id, label: p.name || "Untitled project", Icon: Folder }))] } },
+      { key: "fill", label: "A self-filling frame", Icon: LayoutGrid, blurb: "Fills itself with a project's chats", pick: { title: "Fill it with", none: "", note: "New chats join it; cards you move or remove stay as you left them", rows: [{ id: "", label: "What's running now", Icon: Activity }, ...newest(d.projects).map((p) => ({ id: p.id, label: p.name || "Untitled project", Icon: Folder }))] } },
       { key: "window", label: "A window", Icon: AppWindow, blurb: "Terminal, browser, files, a tab", pick: { title: "Which window", none: "", note: d.front ? `The terminal, browser and files are those of "${d.front.title}". Zoomed in, a window works as the real thing` : "Open a chat to add its terminal, browser and files", rows: [
         ...(d.front ? [{ id: "@ws:terminals", label: "Terminal", Icon: TerminalSquare }, { id: "@ws:browser", label: "Browser", Icon: Globe }, { id: "@ws:files", label: "Files", Icon: Folder }] : []),
         { id: "goal:all", label: "Goals", Icon: Flag }, ...(d.standalone ? [] : [{ id: "@settings:automations", label: "Automations", Icon: Zap }]),

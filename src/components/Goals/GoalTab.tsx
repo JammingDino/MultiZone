@@ -4,9 +4,10 @@ import { Check, Flag, LayoutDashboard, MessageSquare, Pause, PenLine, Play, Refr
 import { Popover } from "@/components/common/Popover";
 import { useApp } from "@/store/app";
 import * as api from "@/lib/tauri";
-import { isRemote } from "@/lib/remote/transport";
+import { onComputer } from "@/lib/remote/transport";
 import { phoneStandalone } from "@/lib/remote/phone";
 import { plainError } from "@/lib/errors";
+import { isModEnter } from "@/lib/keyboard";
 import { reportError } from "@/lib/reportError";
 import { boardTab, goalOf, goalTab, openTab, closeTab } from "@/lib/tabLayout";
 import { openGoals } from "./openGoals";
@@ -134,6 +135,7 @@ function NewGoal() {
         leadZoneId: leadZone || undefined, workerZoneId: workerZone || undefined, maxWorkers: code ? Math.min(workers, 2) : Math.min(workers, maxWorkers),
         finishLine: (!code && (template ? fillBlanks(finishLine, blanks) : finishLine).trim()) || undefined,
       });
+      setDescription(""); setFinishLine(""); setTemplate(null); // the form is for the next one: a second press never starts this one twice
       openGoals(g.id);
     } catch (e) {
       setError(plainError(e));
@@ -169,10 +171,10 @@ function NewGoal() {
           ))}
         </div>
       )}
-      <div aria-label="Kind of goal" role="group"><OptionCards value={kind} onChange={setKind} options={[["code", "Code (a git folder)"], ["general", "Research, writing or planning"]]} /></div>
+      <div aria-label="Kind of goal" role="group"><OptionCards value={kind} onChange={setKind} options={[["code", "Code"], ["general", "Research, writing or planning"]]} /></div>
       <label className="block text-xs text-[var(--color-text-muted)]">{code ? "What should be true when it's done?" : "What's the goal?"}
         <textarea className={`${INPUT} mt-1 min-h-[5.625rem]`} value={description} onChange={(e) => setDescription(e.target.value)}
-          placeholder={code ? "Get the phone app to parity with the desktop's settings screens" : "Find the best mirrorless camera under $1500 for travel"} />
+          placeholder={code ? "Give the phone app every settings page the computer has" : "Find the best mirrorless camera under $1500 for travel"} />
       </label>
       {!code && (
         <label className="block text-xs text-[var(--color-text-muted)]">Finish line (empty: the goal above)
@@ -184,7 +186,7 @@ function NewGoal() {
         <label className="block text-xs text-[var(--color-text-muted)]">Folder to work on (optional)
           <span className="mt-1 flex gap-1.5">
             <input className={INPUT} value={copyFolder} onChange={(e) => setCopyFolder(e.target.value)} placeholder="Empty: results go on a board only" />
-            {!isRemote() && <button type="button" className={BTN} onClick={() => void pickCopy()}>Choose…</button>}
+            {onComputer() && <button type="button" className={BTN} onClick={() => void pickCopy()}>Choose…</button>}
           </span>
           <span className="mt-1 block text-2xs">The workers get a copy. Your folder changes only when you review and apply.</span>
         </label>
@@ -193,7 +195,7 @@ function NewGoal() {
       <label className="block text-xs text-[var(--color-text-muted)]">Git folder
         <span className="mt-1 flex gap-1.5">
           <input className={INPUT} value={folder} onChange={(e) => setFolder(e.target.value)} placeholder="/Users/you/code/project" />
-          {!isRemote() && <button type="button" className={BTN} onClick={() => void choose()}>Choose…</button>}
+          {onComputer() && <button type="button" className={BTN} onClick={() => void choose()}>Choose…</button>}
         </span>
       </label>
       {recent.length > 0 && (
@@ -206,13 +208,13 @@ function NewGoal() {
         </div>
       )}
       </>}
-      <div className="grid gap-3 sm:grid-cols-2">
+      <div className="grid items-end gap-3 sm:grid-cols-2">
         {code && (
           <label className="block text-xs text-[var(--color-text-muted)]">Tests to pass before merging
             <input className={`${INPUT} mt-1`} value={testCommand} onChange={(e) => setTestCommand(e.target.value)} placeholder="npm test" />
           </label>
         )}
-        <label className="block text-xs text-[var(--color-text-muted)]">Spending cap, $ (empty: no cap)
+        <label className="block text-xs text-[var(--color-text-muted)]">Stop spending at, $ (empty: no limit)
           <input className={`${INPUT} mt-1`} inputMode="decimal" value={cap} onChange={(e) => setCap(e.target.value)} aria-invalid={capBad} />
         </label>
         <label className="block text-xs text-[var(--color-text-muted)]">Lead zone
@@ -332,9 +334,9 @@ function GoalView({ id }: { id: string }) {
         <h1 className="flex items-center gap-2 text-lg font-semibold"><Flag size={18} style={{ color: "var(--color-accent)" }} /> {goal.title}</h1>
         <p className="text-xs text-[var(--color-text-muted)]">
           <span className="font-medium text-[var(--color-text)]">{STATUS_LABEL[goal.status]}</span>
-          {!review && <>{" · "}{money(goal.spentUsd)}{goal.capUsd != null ? ` of ${money(goal.capUsd)}` : " (no cap)"}</>}
+          {!review && <>{" · "}{money(goal.spentUsd)}{goal.capUsd != null ? ` of ${money(goal.capUsd)}` : " (no limit)"}</>}
           {goal.kind === "general" ? <>{" · "}done when: {goal.finishLine || goal.description}</> : <>{" · "}branch <code>{goal.goalBranch}</code></>}
-          {goal.testCommand && <> · gate <code>{goal.testCommand}</code></>}
+          {goal.testCommand && <> · must pass <code>{goal.testCommand}</code></>}
         </p>
         {goal.note && <p className="text-sm">{goal.note}</p>}
         <GoalWeek goal={id} />
@@ -373,10 +375,10 @@ function GoalView({ id }: { id: string }) {
       </header>
       {askDialog}
       {raise !== null && (
-        <Modal onClose={() => setRaise(null)} header={<ModalTitle>Raise the cap</ModalTitle>} size="dialog" className="w-[23.75rem]">
+        <Modal onClose={() => setRaise(null)} header={<ModalTitle>Raise the limit</ModalTitle>} size="dialog" className="w-[23.75rem]">
           <form className="p-4" onSubmit={(e) => { e.preventDefault(); const n = Number(raise); if (!(n > (goal.capUsd ?? 0))) return; setRaise(null); act(() => api.resumeGoal(id, n), "Couldn't resume")(); }}>
-            <label className="mb-4 flex flex-col gap-1 text-xs text-[var(--color-text-muted)]">New cap in $ (more than {money(goal.capUsd ?? 0)})
-              <input autoFocus type="number" min="0" step="any" value={raise} onChange={(e) => setRaise(e.target.value)} aria-label="New cap in dollars" className="rounded border border-[var(--color-border)] bg-[var(--color-bg)] px-2 py-1.5 text-sm text-[var(--color-text)] outline-none focus:border-[var(--color-accent)]" />
+            <label className="mb-4 flex flex-col gap-1 text-xs text-[var(--color-text-muted)]">New limit in $ (more than {money(goal.capUsd ?? 0)})
+              <input autoFocus type="number" min="0" step="any" value={raise} onChange={(e) => setRaise(e.target.value)} aria-label="New limit in dollars" className="rounded border border-[var(--color-border)] bg-[var(--color-bg)] px-2 py-1.5 text-sm text-[var(--color-text)] outline-none focus:border-[var(--color-accent)]" />
             </label>
             <div className="flex justify-end gap-2">
               <button type="button" onClick={() => setRaise(null)} className="rounded px-3 py-1.5 text-xs text-[var(--color-text-muted)] hover:bg-[var(--color-panel-hover)] hover:text-[var(--color-text)]">Cancel</button>
@@ -482,7 +484,8 @@ export function CardView({ card, onSaved }: { card: GoalCard; onSaved: () => voi
               className={`ml-1 ${BTN} ${card.ticked ? "border-[var(--color-accent)] text-[var(--color-accent)]" : ""}`}><Check size={13} /> Looks good</button>
           </div>
           <div className="flex gap-1.5">
-            <textarea className={`${INPUT} min-h-[2.25rem]`} rows={1} value={comment} onChange={(e) => setComment(e.target.value)} placeholder="A comment for the lead" aria-label="Comment" />
+            <textarea className={`${INPUT} min-h-[2.25rem]`} rows={1} value={comment} onChange={(e) => setComment(e.target.value)} placeholder="A comment for the lead" aria-label="Comment"
+              onKeyDown={(e) => { if (isModEnter(e)) { e.preventDefault(); if (comment !== (card.comment ?? "")) answer({ comment }); } }} />
             <button type="button" className={BTN} disabled={comment === (card.comment ?? "")} onClick={() => answer({ comment })}>Send</button>
           </div>
           {card.answeredAt && <p className="text-2xs text-[var(--color-text-muted)]">{card.fedBackAt ? "The lead has read this." : "The lead reads this at the next check-in."}</p>}

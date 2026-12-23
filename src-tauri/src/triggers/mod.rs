@@ -414,7 +414,12 @@ pub async fn upsert(db: &SqlitePool, input: TriggerInput) -> AppResult<Trigger> 
     }
     let name = match input.name.trim() {
         "" if prompt.is_empty() => "New automation".to_string(),
-        "" => prompt.chars().take(40).collect(),
+        // A name of whole words, never half a one.
+        "" if prompt.chars().count() > 40 => {
+            let short: String = prompt.chars().take(40).collect();
+            format!("{}…", short.rsplit_once(char::is_whitespace).map_or(&*short, |(words, _)| words).trim_end())
+        }
+        "" => prompt.clone(),
         n => n.to_string(),
     };
     let ts = now_ts().max(old.as_ref().map_or(0, |o| o.updated_at + 1)); // never the same as the version it replaces
@@ -766,6 +771,37 @@ pub struct TriggerRun {
     /// A running run's chat is queued behind its provider's other runs ("Waiting for <provider>").
     #[serde(skip_serializing_if = "Option::is_none")]
     pub queued_for: Option<String>,
+    /// Background jobs started during an ended run and still going now, by the chat whose terminals hold them.
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    pub background: Vec<BackgroundJobs>,
+}
+
+#[derive(Debug, Clone, Serialize, PartialEq)]
+#[serde(rename_all = "camelCase")]
+pub struct BackgroundJobs {
+    pub chat_id: String,
+    pub count: usize,
+}
+
+/// Asked of the terminals themselves, as the chat's panel asks: an ended job, or one from before a restart, is not there.
+async fn background(db: &SqlitePool, run: &TriggerRun) -> Vec<BackgroundJobs> {
+    let Some(end) = run.row.finished_at.filter(|_| !matches!(run.row.status.as_str(), "running" | "waiting")) else { return vec![] };
+    let mut chats: Vec<&str> = run.row.chat_id.as_deref().into_iter().collect();
+    for step in &run.steps {
+        // An earlier try's too, as `delete` looks.
+        let tries = step["attempts"].as_array().into_iter().flatten().chain([step]);
+        chats.extend(tries.filter_map(|a| a["chatId"].as_str()));
+    }
+    let (mut seen, mut out) = (std::collections::HashSet::new(), vec![]);
+    for chat in chats {
+        let jobs = crate::tools::terminal::ui_list(db, chat).await.unwrap_or_default();
+        let during = |t: &u64| (run.row.fired_at..=end).contains(&(*t as i64));
+        let count = jobs.into_iter().filter(|t| t.running && during(&t.created_at) && seen.insert(t.id.clone())).count();
+        if count > 0 {
+            out.push(BackgroundJobs { chat_id: chat.to_string(), count });
+        }
+    }
+    out
 }
 
 pub async fn runs(db: &SqlitePool, trigger_id: Option<&str>, status: Option<&str>, limit: i64) -> AppResult<Vec<TriggerRun>> {
@@ -798,6 +834,9 @@ pub async fn runs(db: &SqlitePool, trigger_id: Option<&str>, status: Option<&str
             r.queued_for = r.queued_for.take().or(last.filter(|(k, _)| k == "queued").map(|(_, l)| l));
         }
     }
+    for r in out.iter_mut() {
+        r.background = background(db, r).await;
+    }
     Ok(out)
 }
 
@@ -807,7 +846,7 @@ fn as_run(row: RunRow, trigger_name: String) -> TriggerRun {
     let waiting: Vec<Value> = steps.iter().enumerate().filter(|(_, s)| row.status == "waiting" && flow::asking(s))
         .map(|(i, s)| json!({ "step": i + 1, "message": says(s), "cutOff": s["status"] == "cut_off", "canRepeat": s["canRepeat"] == true })).collect();
     let waiting_for = (row.status == "waiting").then(|| waiting.first().map_or_else(|| "Approve to carry on.".into(), says));
-    TriggerRun { event: serde_json::from_str(&row.event).unwrap_or_default(), steps, waiting_for, waiting, queued_for: None, trigger_name, row }
+    TriggerRun { event: serde_json::from_str(&row.event).unwrap_or_default(), steps, waiting_for, waiting, queued_for: None, background: vec![], trigger_name, row }
 }
 
 async fn run_row(db: &SqlitePool, id: &str) -> AppResult<RunRow> {
@@ -1058,7 +1097,7 @@ fn step_on(app: &AppHandle, run_id: &str, at: usize, going: Going) {
     tauri::async_runtime::spawn(async move {
         let db = app.state::<AppState>().db.clone();
         let result = futures_util::FutureExt::catch_unwind(std::panic::AssertUnwindSafe(one_step(&app, &run_id, at))).await;
-        let capped = match result.unwrap_or_else(|_| Err(AppError::Other("the run failed unexpectedly (a bug in MultiZone)".into()))) {
+        let capped = match result.unwrap_or_else(|_| Err(AppError::Other("the run stopped unexpectedly (a bug in MultiZone)".into()))) {
             Ok(capped) => capped,
             Err(e) => {
                 let _ = sqlx::query("UPDATE trigger_runs SET error = ?1, steps_log = json_set(steps_log, ?2 || '.status', 'failed', ?2 || '.error', ?1) WHERE id = ?3 AND json_extract(steps_log, ?2 || '.status') IS NOT 'stopped'")
@@ -1480,7 +1519,7 @@ async fn hand_on(app: &AppHandle, t: &Row, run_id: &str, once: bool, n: usize, a
     }
     // What the cap leaves now; each turn stops between its steps once it has spent that (parallel turns each get the whole room).
     let room = match t.daily_cap_micros {
-        Some(cap) => Some((cap - spent_today(&db, &t.id).await).max(0)),
+        Some(cap) => Some(((cap - spent_today(&db, &t.id).await).max(0), cap)),
         None => None,
     };
     for (chat, key) in targets {
@@ -1492,7 +1531,7 @@ async fn hand_on(app: &AppHandle, t: &Row, run_id: &str, once: bool, n: usize, a
                 InputPart::Text { text: format!("\"{name}\" handed over {which}'s answer.") },
             ];
             let state = app.state::<AppState>();
-            let ov = TurnOverride { unattended: true, autonomous: true, cost_stop: room.map(|r| (before, r)), asks_first: once, ..Default::default() };
+            let ov = TurnOverride { unattended: true, autonomous: true, cost_stop: room.map(|(r, cap)| (before, r, cap)), asks_first: once, ..Default::default() };
             if let Err(e) = run_send_entry(&EngineCtx::from_state(&state), &StreamSink::tauri(app.clone()), &chat, parts, ov).await {
                 tracing::warn!("automation {trigger}: handing {which} to chat {chat} failed: {e}");
             }
@@ -2382,6 +2421,34 @@ mod tests {
         crate::events::record(&db, "c", Some("t1"), None, "cancelled", "You stopped the turn", None).await;
         assert!(crate::events::cancelled_since(&db, "c", 0).await.unwrap());
         assert!(!crate::events::cancelled_since(&db, "c", i64::MAX).await.unwrap());
+    }
+
+    #[cfg(unix)]
+    #[tokio::test]
+    async fn an_ended_run_names_the_jobs_it_left_running_until_they_end() {
+        let db = SqlitePool::connect("sqlite::memory:").await.unwrap();
+        crate::db::MIGRATOR.run(&db).await.unwrap();
+        let t = upsert(&db, TriggerInput { kind: "webhook".into(), prompt: "p".into(), ..Default::default() }).await.unwrap();
+        let start = |cmd: &'static str| {
+            let db = db.clone();
+            async move { crate::tools::terminal::start(&json!({ "command": cmd, "timeout_ms": 100 }), &db, "bg-run", None, &json!({})).await.unwrap() }
+        };
+        let fired = now_ts();
+        start("sleep 30").await;
+        start("true").await;
+        sqlx::query("INSERT INTO trigger_runs (id, trigger_id, fired_at, finished_at, source, event, status, steps_log) VALUES ('r', ?1, ?2, ?3, 's', '{}', 'done', ?4)")
+            .bind(&t.id).bind(fired).bind(now_ts()).bind(json!([{ "chatId": "bg-run" }, { "chatId": "bg-run" }]).to_string()).execute(&db).await.unwrap();
+        // One started in the chat after the run had ended is not the run's.
+        tokio::time::sleep(std::time::Duration::from_millis(5)).await;
+        start("sleep 30").await;
+        let seen = || async { runs(&db, None, None, 10).await.unwrap().remove(0).background };
+        assert_eq!(seen().await, vec![BackgroundJobs { chat_id: "bg-run".into(), count: 1 }]);
+        sqlx::query("UPDATE trigger_runs SET status = 'running'").execute(&db).await.unwrap();
+        assert!(seen().await.is_empty(), "a run still going says nothing of it");
+        sqlx::query("UPDATE trigger_runs SET status = 'done'").execute(&db).await.unwrap();
+        assert_eq!(seen().await.len(), 1, "looking left the job alone");
+        crate::tools::terminal::close_session("bg-run").await;
+        assert!(seen().await.is_empty());
     }
 
     /// Killed on step 2's second try: the first step and both tries are paid for, once.

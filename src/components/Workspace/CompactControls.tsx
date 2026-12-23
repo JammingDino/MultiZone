@@ -28,7 +28,7 @@ export function CompactControls({ chatId }: { chatId: string }) {
   }, [chatId]);
 
   function setLimit(tokens: number | null) {
-    api.setChatRollingContext(chatId, tokens).catch(reportError("Couldn't change rolling context"));
+    api.setChatRollingContext(chatId, tokens).catch(reportError("Couldn't change the limit"));
   }
 
   function unpin(id: string) {
@@ -46,13 +46,13 @@ export function CompactControls({ chatId }: { chatId: string }) {
       setResult(
         r.note ??
         (r.messages === 0
-          ? "Nothing old enough to compact yet."
+          ? "Nothing old enough to shorten yet."
           : method === "smart"
             ? `Trimmed ${r.messages} earlier messages.`
-            : `Summarized ${r.messages} earlier messages.`),
+            : `Summarised ${r.messages} earlier messages.`),
       );
     } catch (e) {
-      reportError("Couldn't compact the chat")(e);
+      reportError("Couldn't shorten the chat")(e);
     } finally {
       setBusy(null);
     }
@@ -62,15 +62,15 @@ export function CompactControls({ chatId }: { chatId: string }) {
     <div>
       <div className="flex gap-1.5">
         <Option
-          title="Smart compact"
-          body="Free. Trims old tool output."
+          title="Trim"
+          body="Free. Cuts old tool output."
           busy={busy === "smart"}
           disabled={busy !== null}
           onClick={() => run("smart")}
         />
         <Option
-          title="Summarize"
-          body="The model rewrites older turns."
+          title="Summarise"
+          body="The model sums up older messages."
           busy={busy === "summary"}
           disabled={busy !== null}
           onClick={() => run("summary")}
@@ -79,8 +79,8 @@ export function CompactControls({ chatId }: { chatId: string }) {
       {result && <p className="mt-1 text-2xs text-[var(--color-text-muted)]">{result}</p>}
 
       <div className="mt-2 flex items-center gap-2 text-xs">
-        <span className="text-[var(--color-text-muted)]" title="Past the limit the oldest messages drop, except what the model marks important.">
-          Rolling limit
+        <span className="text-[var(--color-text-muted)]" title="Past this many tokens the model stops seeing the oldest messages, except what it marked important. You still see them all.">
+          Keep only the last
         </span>
         <select
           value={own === null ? "default" : own === 0 ? "off" : "custom"}

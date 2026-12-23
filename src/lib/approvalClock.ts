@@ -41,7 +41,19 @@ export function waitText(deadline: number | null | undefined, now: number): stri
 
 const subscribe = (f: () => void) => { subs.add(f); return () => { subs.delete(f); }; };
 
-/** The deadline for one approval key; re-renders only on a real change. */
-export function useDeadline(key: string): number | null | undefined {
-  return useSyncExternalStore(subscribe, () => deadlines.get(key));
+/** The soonest deadline among approval keys (one a line). */
+export function soonest(keys: string, of: ReadonlyMap<string, number | null> = deadlines): number | null | undefined {
+  const all = keys.split("\n").map((k) => of.get(k)), timed = all.filter((d): d is number => typeof d === "number");
+  return timed.length ? Math.min(...timed) : all.includes(null) ? null : undefined;
+}
+
+/** How long approval `key` has left, in words; "" with no limit, or none known yet. */
+export function leftOf(key: string): string {
+  const at = soonest(key);
+  return typeof at === "number" ? waitText(at, Date.now()) : "";
+}
+
+/** The deadline for one approval key, or the soonest of several; re-renders only on a real change. */
+export function useDeadline(keys: string): number | null | undefined {
+  return useSyncExternalStore(subscribe, () => soonest(keys));
 }

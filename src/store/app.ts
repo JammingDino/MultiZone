@@ -1634,6 +1634,10 @@ export const useApp = create<AppStore>()(batchable((set, get) => ({
     set({ pendingJump: null });
   },
   async setActiveChat(id, where = get().appSettings.chatClickOpens === "replace" ? "here" : "tab") {
+    if (id && get().chatsLoaded && !get().chats.some((c) => c.id === id)) { // new, or an old link: a goal's or a run's chat deleted since
+      const read = await get().refreshChats().then(() => true, () => false);
+      if (read && !get().chats.some((c) => c.id === id)) return reportError("Couldn't open it")("This chat was deleted.");
+    }
     const timed = !id ? "Open the new-chat screen" : get().messagesByChat[id] ? "Open a chat again" : "Open a chat";
     speed.begin(timed);
     batchUpdates(() => {
@@ -1905,6 +1909,8 @@ export const useApp = create<AppStore>()(batchable((set, get) => ({
         const spendLimitByChat = { ...s.spendLimitByChat };
         const msgs = messagesByChat[chatId] ?? [];
         const current = chatPersp[perspectiveZoneId];
+        // Only this zone goes on after a raised limit: no event of the chat's own takes the card away in other windows.
+        if (event.type === "assistant_start" && !s.turnByChat[chatId] && !Object.keys(chatTurns).length) delete spendLimitByChat[chatId];
 
         // A perspective never sees `user_message_saved` (that's the primary's
         // event), so its turn opens at the first event of its stream and is
@@ -2085,6 +2091,12 @@ export const useApp = create<AppStore>()(batchable((set, get) => ({
       const pendingByChat = { ...s.pendingByChat };
       const spendLimitByChat = { ...s.spendLimitByChat };
       const current = streaming[chatId] ?? (joinsStep(event.type) ? joinedStreaming(chatId) : undefined);
+
+      // A new turn (started here or in another window) ends what the last one stopped on.
+      if (!turnByChat[chatId] && (event.type === "user_message_saved" || event.type === "assistant_start")) {
+        delete spendLimitByChat[chatId];
+        if (errorsByChat[chatId]?.some((e) => e.fromLog)) errorsByChat[chatId] = errorsByChat[chatId].filter((e) => !e.fromLog);
+      }
 
       /** Drop queued-message chips the backend says are no longer pending. */
       const dropPending = (ids: string[]) => {
@@ -2295,8 +2307,9 @@ export const useApp = create<AppStore>()(batchable((set, get) => ({
           break;
 
         case "notice":
-          // An aside, not a failure: the turn goes on.
-          errorsByChat[chatId] = [...(errorsByChat[chatId] ?? []), { message: event.text, at: now, kind: "notice" }];
+          // An aside, not a failure: the turn goes on. A "Stopped:" line is also kept by the backend (`stopNote`), and one is enough.
+          if (!errorsByChat[chatId]?.some((e) => e.kind === "notice" && e.message === event.text))
+            errorsByChat[chatId] = [...(errorsByChat[chatId] ?? []), { message: event.text, at: now, kind: "notice", fromLog: event.text.startsWith("Stopped: ") }];
           break;
 
         case "spend_limit":
@@ -2607,22 +2620,34 @@ export const useApp = create<AppStore>()(batchable((set, get) => ({
       const failed = st.failed && !st.running && !seededFailed.has(st.failed.turnId) ? st.failed : null;
       if (failed) seededFailed.add(failed.turnId);
       const hasFailureCard = (s.errorsByChat[chatId] ?? []).some((e) => e.zoneId === undefined && !e.kind);
-      const failedErrors = failed && !hasFailureCard ? [{ message: failed.error ?? "", at: failed.at, fromLog: true }] : [];
+      const failedErrors: ChatError[] = failed && !hasFailureCard ? [{ message: failed.error ?? "", at: failed.at, fromLog: true }] : [];
+      const note = st.stopNote;
+      if (note && !st.running && !(s.errorsByChat[chatId] ?? []).some((e) => e.message === note.text))
+        failedErrors.push({ message: note.text, at: note.at, fromLog: true, kind: "notice" });
+      // The token-limit card likewise: back after a reload, gone once the limit no longer stops the chat.
+      // Not if the turn ended here since asking: the answer is older than the card.
+      let spendLimitByChat = s.spendLimitByChat;
+      if (!st.running && !(turnEndedAt[chatId] >= asked) && (st.spendStop || spendLimitByChat[chatId])) {
+        spendLimitByChat = { ...spendLimitByChat };
+        if (st.spendStop) spendLimitByChat[chatId] = st.spendStop;
+        else delete spendLimitByChat[chatId];
+      }
       // The stored failure is gone (the message was edited or removed, here or in another window): so is its card.
-      const goneFailure = !st.failed && !st.running && (s.errorsByChat[chatId] ?? []).some((e) => e.fromLog);
+      const goneFailure = !st.failed && !note && !st.running && (s.errorsByChat[chatId] ?? []).some((e) => e.fromLog);
       const errorsBase = goneFailure ? (s.errorsByChat[chatId] ?? []).filter((e) => !e.fromLog) : s.errorsByChat[chatId] ?? [];
       const shown = (s.errorsByChat[chatId] ?? []).some((e) => e.kind === "runaway");
       // Opened mid-wait for a provider slot: the `queued` event already went by.
       const queuedByChat = st.running && st.queuedFor && !s.queuedByChat[chatId] ? { ...s.queuedByChat, [chatId]: st.queuedFor } : s.queuedByChat;
       if (st.running || shown || fresh.length === 0) {
         const errors = failedErrors.length || goneFailure ? { errorsByChat: { ...s.errorsByChat, [chatId]: [...errorsBase, ...failedErrors] } } : {};
-        return keepUnchangedMaps(s, { interruptedByChat, limitResumeByChat, asksFirstByChat, queuedByChat, ...joined, ...errors });
+        return keepUnchangedMaps(s, { interruptedByChat, limitResumeByChat, asksFirstByChat, queuedByChat, spendLimitByChat, ...joined, ...errors });
       }
       return {
         ...joined,
         interruptedByChat,
         limitResumeByChat,
         asksFirstByChat,
+        spendLimitByChat,
         errorsByChat: {
           ...s.errorsByChat,
           [chatId]: [
@@ -2717,7 +2742,8 @@ export const useApp = create<AppStore>()(batchable((set, get) => ({
     // with nothing answering it — a stopped turn never wrote one — so this
     // continues the run rather than re-asking, which is what "raise it and carry
     // on" has to mean if the limit is to be usable rather than merely correct.
-    await api.regenerateResponse(chatId);
+    // Through resume, which takes the stopped turn once: a second window's press can't answer it again.
+    await get().resumeRun(chatId);
   },
 
   async respondApproval(chatId, zoneId, approved, hunks) {
@@ -2747,7 +2773,7 @@ export const useApp = create<AppStore>()(batchable((set, get) => ({
     try {
       stored = await api.patchSetting<ThemePrefs>("theme", wanted.followSystem ? { ...partial, mode: wanted.mode } : partial);
     } catch (e) {
-      console.warn("failed to persist theme", e);
+      if (Object.keys(partial).length) reportError("Your change wasn't saved")(e); // none: only following the system's light or dark
       return;
     }
     const next = withSystemMode({ ...DEFAULT_THEME, ...stored });
@@ -2821,7 +2847,7 @@ export const useApp = create<AppStore>()(batchable((set, get) => ({
     try {
       stored = await api.patchSetting<AppSettings>("app_settings", partial);
     } catch (e) {
-      console.warn("failed to persist app settings", e);   // left as it was: the screen shows what is stored
+      reportError("Your change wasn't saved")(e); // left as it was: the screen shows what is stored
       return;
     }
     const next = mergeAppSettings(stored);
@@ -3040,11 +3066,13 @@ export const useApp = create<AppStore>()(batchable((set, get) => ({
   openCommandPalette: () => { speed.begin("Open the command palette"); set({ commandPaletteOpen: true }); speed.finish("Open the command palette"); },
   closeCommandPalette: () => set({ commandPaletteOpen: false }),
   async setDefaultZone(id) {
+    const was = get().defaultZoneId;
     set({ defaultZoneId: id });
     try {
       await api.setSetting("default_zone_id", id ?? "");
     } catch (e) {
-      console.warn("failed to persist default zone", e);
+      if (get().defaultZoneId === id) set({ defaultZoneId: was });
+      reportError("Your change wasn't saved")(e);
     }
   },
   async loadDefaultZone() {

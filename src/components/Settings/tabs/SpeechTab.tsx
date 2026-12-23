@@ -69,7 +69,7 @@ function SpeechSynthesisSettings() {
         <h3 className="mb-1 text-sm font-medium">Speech (read aloud)</h3>
         <p className="mb-3 text-xs text-[var(--color-text-muted)]">
           Any provider with an OpenAI-compatible <span className="font-mono">/audio/speech</span>{" "}
-          endpoint, including a local one.
+          address, including one on this computer.
         </p>
         {providers.length === 0 ? (
           <p className="text-xs text-amber-600 dark:text-amber-400">
@@ -142,32 +142,32 @@ function SpeechSynthesisSettings() {
         />
       </section>
 
-      <section>
-        <h3 className="mb-1 text-sm font-medium">Summarize long responses</h3>
-        <p className="mb-3 text-xs text-[var(--color-text-muted)]">Speak a short summary of long answers.</p>
+      <section data-search="summarize long responses|summarize before speaking|summarize above">
+        <h3 className="mb-1 text-sm font-medium">Sum up long answers</h3>
+        <p className="mb-3 text-xs text-[var(--color-text-muted)]">Speaks a short summary instead of the whole answer.</p>
         <ToggleRow
-          label="Summarize before speaking"
+          label="Speak a summary of long answers"
           checked={appSettings.ttsAutoSummarize}
           onChange={(v) => setAppSettings({ ttsAutoSummarize: v })}
         />
         {appSettings.ttsAutoSummarize && (
           <div className="mt-2">
             <SliderRow
-              label="Summarize above"
+              label="Longer than"
               value={appSettings.ttsSummarizeThreshold}
               min={300}
               max={4000}
               step={100}
-              display={`${appSettings.ttsSummarizeThreshold} chars`}
+              display={`${appSettings.ttsSummarizeThreshold} characters`}
               onChange={(v) => setAppSettings({ ttsSummarizeThreshold: v })}
             />
           </div>
         )}
       </section>
 
-      <section>
-        <h3 className="mb-1 text-sm font-medium">Auto-speak</h3>
-        <p className="mb-3 text-xs text-[var(--color-text-muted)]">Reads answers aloud as they arrive. No provider: your device's voice reads finished answers.</p>
+      <section data-search="auto-speak">
+        <h3 className="mb-1 text-sm font-medium">Read answers aloud</h3>
+        <p className="mb-3 text-xs text-[var(--color-text-muted)]">As they arrive. With no provider set, your device's own voice reads finished answers.</p>
         <ToggleRow
           label="Speak answers automatically"
           checked={appSettings.ttsAutoSpeak}
@@ -175,16 +175,16 @@ function SpeechSynthesisSettings() {
         />
       </section>
 
-      <section>
-        <h3 className="mb-1 text-sm font-medium">Prefetch</h3>
-        <p className="mb-3 text-xs text-[var(--color-text-muted)]">Sentences prepared ahead. Higher means fewer gaps.</p>
+      <section data-search="prefetch|sequential|1 (sequential)">
+        <h3 className="mb-1 text-sm font-medium">Prepare ahead</h3>
+        <p className="mb-3 text-xs text-[var(--color-text-muted)]">Sentences made ready in advance. More means fewer gaps.</p>
         <SliderRow
           label="Sentences ahead"
           value={appSettings.ttsPrefetch}
           min={1}
           max={8}
           step={1}
-          display={appSettings.ttsPrefetch === 1 ? "1 (sequential)" : `${appSettings.ttsPrefetch}`}
+          display={appSettings.ttsPrefetch === 1 ? "1 (one at a time)" : `${appSettings.ttsPrefetch}`}
           onChange={(v) => setAppSettings({ ttsPrefetch: v })}
         />
       </section>
@@ -239,7 +239,7 @@ function VoiceCloningSettings() {
     setBusy("creating"); setMsg(null);
     try {
       const saved = await api.createClonedVoice(name.trim(), audioPath, refText.trim());
-      setMsg({ kind: "ok", text: `Created voice "${saved.name}". ${saved.note ? saved.note + " " : ""}Set it as your voice above or per-zone.` });
+      setMsg({ kind: "ok", text: `Created voice "${saved.name}". ${saved.note ? saved.note + " " : ""}Pick it as your voice above, or in a zone.` });
       setName(""); setAudioPath(null); setRefText("");
       refreshVoices();
     } catch (e) {
@@ -252,14 +252,14 @@ function VoiceCloningSettings() {
   const fileName = audioPath ? audioPath.split(/[\\/]/).pop() : null;
 
   return (
-    <section>
+    <section data-search="reference sample|auto-transcribe">
       <div className="mb-1 flex items-center gap-2">
         <AudioLines size={14} className="text-[var(--color-accent)]" />
         <h3 className="text-sm font-medium">Voice cloning</h3>
       </div>
       <p className="mb-3 text-xs text-[var(--color-text-muted)]">For local models that clone a voice from a sample, like F5-TTS.</p>
       <ToggleRow
-        label="Voice cloning supported"
+        label="This model can clone a voice"
         checked={supported}
         onChange={(v) => setAppSettings({ ttsSupportsCloning: v })}
       />
@@ -283,7 +283,7 @@ function VoiceCloningSettings() {
           </div>
 
           <div>
-            <p className="mb-1 text-xs text-[var(--color-text-muted)]">Reference sample</p>
+            <p className="mb-1 text-xs text-[var(--color-text-muted)]">Sample of the voice</p>
             <div className="flex items-center gap-2">
               {onComputer() && (
 <button
@@ -310,7 +310,7 @@ function VoiceCloningSettings() {
                 title="Transcribe with your dictation provider"
               >
                 {busy === "transcribing" ? <Loader2 size={11} className="animate-spin" /> : <Mic size={11} />}
-                Auto-transcribe
+                Write it out for me
               </button>
             </div>
             <textarea
@@ -386,11 +386,11 @@ function ConversationModeSettings() {
   const appSettings = useApp((s) => s.appSettings);
   const setAppSettings = useApp((s) => s.setAppSettings);
   return (
-    <section>
-      <h3 className="mb-1 text-sm font-medium">Conversation mode (hands-free)</h3>
+    <section data-search="conversation mode|enable conversation mode|conversation mode (hands-free)">
+      <h3 className="mb-1 text-sm font-medium">Hands-free conversation</h3>
       <p className="mb-3 text-xs text-[var(--color-text-muted)]">The mic reopens after each answer. Needs dictation and speech.</p>
       <ToggleRow
-        label="Enable conversation mode"
+        label="Hands-free conversation"
         checked={appSettings.voiceConversationEnabled}
         onChange={(v) => setAppSettings({ voiceConversationEnabled: v })}
       />

@@ -18,7 +18,7 @@ pub async fn quick_status(app: AppHandle, state: State<'_, AppState>) -> AppResu
 #[tauri::command]
 pub async fn quick_window(app: AppHandle, state: State<'_, AppState>, action: String) -> AppResult<quick::QuickStatus> {
     match action.as_str() {
-        "show" => quick::show(&app).map_err(|e| AppError::Other(format!("the quick window failed to open: {e}")))?,
+        "show" => quick::show(&app).map_err(|e| AppError::Other(format!("couldn't open the quick window: {e}")))?,
         "hide" => quick::hide(&app),
         "toggle" => quick::toggle(&app),
         other => return Err(AppError::Invalid(format!("action must be show, hide or toggle, not {other}"))),

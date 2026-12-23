@@ -1,6 +1,10 @@
 // What sets an automation off, as fields: in Settings → Automations and on the step it opens as on a board (Board/flow).
 import { useEffect, useState } from "react";
+import { open } from "@tauri-apps/plugin-dialog";
 import * as api from "@/lib/tauri";
+import { reportError } from "@/lib/reportError";
+import { onComputer } from "@/lib/remote/transport";
+import { phoneStandalone } from "@/lib/remote/phone";
 import { rawError } from "@/lib/errors";
 import { ToggleRow } from "@/components/common/Toggle";
 import type { Trigger, TriggerInput, TriggerKind } from "@/lib/types";
@@ -52,9 +56,15 @@ export function SourceFields({ draft, set, setConfig }: { draft: Pick<TriggerInp
       {draft.kind === "folder" && (
         <>
           <Field label="Folder">
-            <input className={INPUT} value={draft.config.path ?? ""} onChange={(e) => setConfig({ path: e.target.value })} placeholder="/Users/me/Scans" />
+            <div className="flex gap-2">
+              <input className={INPUT} value={draft.config.path ?? ""} onChange={(e) => setConfig({ path: e.target.value })} placeholder="/Users/me/Scans" />
+              {/* A phone or another computer has no picker for this one's folders. */}
+              {onComputer() && !phoneStandalone() && (
+                <button type="button" className={`${BTN} shrink-0`} onClick={() => { open({ directory: true, multiple: false }).then((p) => { if (typeof p === "string") setConfig({ path: p }); }).catch(reportError("Couldn't open the folder picker")); }}>Choose…</button>
+              )}
+            </div>
           </Field>
-          <Field label="File patterns, comma-separated">
+          <Field label="Which files (separate with commas)">
             <input className={INPUT} value={(draft.config.globs ?? []).join(", ")} onChange={(e) => setConfig({ globs: e.target.value.split(",").map((g) => g.trim()).filter(Boolean) })} placeholder="*.pdf, *.png" />
           </Field>
           <Field label="On">
@@ -64,22 +74,22 @@ export function SourceFields({ draft, set, setConfig }: { draft: Pick<TriggerInp
               <option value="created,changed">New or changed</option>
             </SettingSelect>
           </Field>
-          <Field label="Wait for quiet (ms)">
-            <input type="number" min={200} className={INPUT} value={draft.config.debounceMs ?? 2000} onChange={(e) => setConfig({ debounceMs: Number(e.target.value) })} />
+          <Field label="Wait until the file stops changing (seconds)">
+            <input type="number" min={0.2} step="any" className={INPUT} value={(draft.config.debounceMs ?? 2000) / 1000} onChange={(e) => setConfig({ debounceMs: Math.round(Number(e.target.value) * 1000) })} />
           </Field>
           <ToggleRow label="Include subfolders" checked={!!draft.config.recursive} onChange={(v) => setConfig({ recursive: v })} />
         </>
       )}
       {draft.kind === "webhook" && (
         <>
-          <p className="mb-2 text-xs text-[var(--color-text-muted)]">After saving, POST to the address shown. Needs the API on (Settings → API).</p>
+          <p className="mb-2 text-xs text-[var(--color-text-muted)]">After saving, have the other app send a POST request to the address shown. Needs Settings → API on.</p>
           <ToggleRow
             label="Public link"
             description="Off: only this computer, your network and Tailscale. On: anyone with the address (it holds a secret token)."
             checked={!!draft.config.public}
             onChange={(v) => setConfig({ public: v })}
           />
-          {draft.id && <ToggleRow label="New address (old one stops)" checked={!!draft.newToken} onChange={(v) => set({ newToken: v })} />}
+          {draft.id && <ToggleRow label="Make a new address (the old one stops)" checked={!!draft.newToken} onChange={(v) => set({ newToken: v })} />}
         </>
       )}
       {draft.kind === "schedule" && (
@@ -153,7 +163,7 @@ export function SourceFields({ draft, set, setConfig }: { draft: Pick<TriggerInp
           </Field>
           <p className="mb-2 text-2xs text-[var(--color-text-muted)]">Stored in the macOS keychain, else MultiZone's database on this device. The first check only notes what is there.</p>
           <CheckSignIn check={draft.config.repo && draft.password ? { kind: "github", repo: draft.config.repo, token: draft.password } : null} />
-          <Field label="Fire on">
+          <Field label="Start on">
             <SettingSelect value={draft.config.event ?? "issue"} onChange={(v) => setConfig({ event: v })}>
               <option value="issue">A new issue</option>
               <option value="pr">A new pull request</option>
@@ -175,7 +185,7 @@ export function SourceFields({ draft, set, setConfig }: { draft: Pick<TriggerInp
             <input className={INPUT} value={draft.config.icsUrl ?? ""} onChange={(e) => setConfig({ icsUrl: e.target.value })} placeholder="https://… .ics, or leave empty to use Google" />
           </Field>
           <p className="-mt-1 mb-2 text-xs text-[var(--color-text-muted)]">{draft.config.icsUrl ? "Read straight from the link, no sign-in." : "Paste a calendar's private .ics address (Google, Outlook and Apple all give one) to skip signing in."}</p>
-          {!draft.config.icsUrl && <Field label="Fire">
+          {!draft.config.icsUrl && <Field label="Start">
             <SettingSelect value={draft.config.mode} onChange={(v) => setConfig({ mode: v })}>
               <option value="soon">Before an event starts</option>
               <option value="new">When an event is added</option>

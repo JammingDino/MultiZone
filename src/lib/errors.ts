@@ -67,7 +67,7 @@ function classify(s: string, body: string): Fallback | null {
 function classifyProvider(s: string): Fallback | null {
   // Credentials and quota — the provider errors people hit most.
   if (/\b401\b|unauthorized|invalid_api_key|invalid api key|incorrect api key/.test(s))
-    return rule("The provider rejected your API key", "Check the key for this provider in Settings → Providers.", "settings");
+    return rule("The provider rejected your API key", "Check the key for this provider in Settings → Connections.", "settings");
   if (/\b429\b|rate limit|rate_limit|insufficient_quota|quota/.test(s))
     return rule("Rate limited or out of quota", "The provider is asking you to slow down, or the account is out of credit. Wait a moment and try again.", "retry");
   if (/model_not_found|model .{0,80}(not found|does not exist)|\b404\b/.test(s))
@@ -79,7 +79,7 @@ function classifyProvider(s: string): Fallback | null {
 
 function classifyRest(s: string, body: string): Fallback | null {
   if (/context length|context_length|too many tokens|maximum context/.test(s))
-    return rule("The conversation is too long for this model", "Start a new chat, or switch to a model with a larger context window.", "settings");
+    return rule("The conversation is too long for this model", "Start a new chat, or switch to a model that can hold more.", "settings");
 
   // Windows file-system errors, by OS error code.
   if (/os error (2|3)\)|cannot find the (file|path)|no such file|folder does not exist/.test(s))
@@ -107,12 +107,12 @@ function classifyRest(s: string, body: string): Fallback | null {
   if (/connection refused|os error 10061|dns|timed out|timeout|unreachable|error sending request|tcp connect|network|failed to fetch/.test(s))
     return rule("Couldn't connect", "Check the address and your connection. If it's a local server like Ollama or LM Studio, make sure it's running.", "retry");
   if (/no provider|no default model|zone has no provider/.test(s))
-    return rule("No model is configured", "Pick a provider and model in Settings.", "settings");
+    return rule("No model is picked", "Pick a provider and model in Settings.", "settings");
   if (/\b50[0-4]\b|overloaded|bad gateway|service unavailable/.test(s))
     return rule("The server had an error", "This is on their end. Trying again usually works.", "retry");
 
   if (/^json error|expected value at line|invalid type: |eof while parsing/.test(s))
-    return rule("The data wasn't in the expected format", "The file or response may be damaged, or from an incompatible version.");
+    return rule("That data couldn't be read", "The file or response may be damaged, or from a version of MultiZone that doesn't match this one.");
 
   // "not found: chat 3f2a…" — the thing is named, the id is noise.
   const missing = /^not found: ([a-z][a-z ]*?) \S{6,}$/i.exec(body);

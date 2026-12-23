@@ -187,7 +187,7 @@ function ActionBar({
       await api.regenerateParticipant(chatId, regenerateZoneId);
       refreshChats();
     } catch (e) {
-      reportError("Couldn't regenerate that answer")(e);
+      reportError("Couldn't get a new answer")(e);
     } finally {
       regenerating.current = false;
     }
@@ -304,7 +304,7 @@ function ActionBar({
             <div>
               {stats.timeToFirstTokenMs !== null && (
                 <StatRow
-                  label="Time to first token"
+                  label="First words after"
                   value={formatDuration(stats.timeToFirstTokenMs)}
                 />
               )}
@@ -366,7 +366,7 @@ function ActionBar({
               )}
               {(stats.reasoningChars > 0 || (stats.toolCallChars ?? 0) > 0) && (
                 <StatRow
-                  label="Total tokens (est.)"
+                  label="All tokens (est.)"
                   value={formatTokens(
                     estimateTokens(
                       stats.contentChars + stats.reasoningChars + (stats.toolCallChars ?? 0),
@@ -476,7 +476,7 @@ function TurnHistory({
       const report = await rewindForward(chatId, force);
       const conflicts = report?.files.filter((f) => f.outcome === "conflict").length ?? 0;
       setForwardConflicts(conflicts);
-      if (!report) return "Nothing left to walk forward.";
+      if (!report) return "Nothing left to put forward again.";
       return conflicts > 0 ? `${restoreSummary([report])} — edited since, so left as found` : restoreSummary([report]);
     });
 
@@ -509,7 +509,7 @@ function TurnHistory({
       {forwardConflicts > 0 && canForward && !busy && (
         <button
           onClick={() => void forward(true)}
-          title="Restore the assistant's version, discarding later edits"
+          title="Put the assistant's version back and lose the later edits"
           className={`rounded px-1.5 py-0.5 text-2xs ${CHROME_OUTLINED}`}
         >
           Overwrite anyway
@@ -572,7 +572,7 @@ function TurnHistory({
               className={`mt-2 flex items-center gap-1.5 rounded px-2 py-1 ${CHROME_OUTLINED}`}
             >
               <Redo2 size={12} />
-              Walk forward — put back the {status?.forwardFiles ?? 0} file
+              Undo this rewind: put back the {status?.forwardFiles ?? 0} file
               {status?.forwardFiles === 1 ? "" : "s"} this rewind undid
             </button>
           )}
@@ -814,7 +814,8 @@ function ActionButton({
       aria-label={label}
     >
       {children}
-      {readout && <span>{readout}</span>}
+      {/* On a phone the icon alone: the six before it leave no room for one line of words. */}
+      {readout && <span className="narrow:hidden">{readout}</span>}
     </button>
   );
 }

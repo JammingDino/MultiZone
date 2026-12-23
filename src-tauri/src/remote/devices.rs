@@ -156,6 +156,22 @@ async fn authenticate_at(db: &SqlitePool, token: &str, now: i64) -> Option<Paire
     .flatten()
 }
 
+/// Whether this token's device was revoked by someone. A browser signed out for
+/// being idle was not, and neither is a token the database can't answer about.
+pub async fn is_revoked(db: &SqlitePool, token: &str) -> bool {
+    sqlx::query_scalar::<_, i64>(
+        "SELECT 1 FROM paired_devices WHERE token_hash = ?1 AND revoked_at IS NOT NULL
+         AND NOT (platform = 'web' AND revoked_at - COALESCE(last_seen_at, created_at) > ?2)",
+    )
+    .bind(hash_token(token))
+    .bind(BROWSER_IDLE_MS)
+    .fetch_optional(db)
+    .await
+    .ok()
+    .flatten()
+    .is_some()
+}
+
 /// Mark browsers past [`BROWSER_IDLE_MS`] revoked, so the device list shows
 /// them signed out. Their tokens already stopped working ([`LIVE`]).
 async fn sign_out_idle_browsers(db: &SqlitePool, now: i64) -> AppResult<()> {
@@ -252,7 +268,7 @@ pub async fn forget(db: &SqlitePool, id: &str) -> AppResult<()> {
         None => return Err(AppError::NotFound(format!("no paired device {id}"))),
         Some(None) => {
             return Err(AppError::Invalid(
-                "revoke the device before forgetting it — otherwise its token keeps working with nothing left to revoke".into(),
+                "sign the device out before removing it — otherwise it stays signed in with nothing left to sign out".into(),
             ))
         }
         Some(Some(_)) => {}
@@ -313,6 +329,20 @@ mod tests {
         revoke(&db, "d").await.unwrap();
         assert!(!is_live(&db, "d").await);
         assert!(!is_live(&db, "never-paired").await);
+    }
+
+    #[tokio::test]
+    async fn only_a_device_someone_revoked_is_told_so() {
+        let db = SqlitePool::connect("sqlite::memory:").await.unwrap();
+        crate::db::MIGRATOR.run(&db).await.unwrap();
+        let phone = register(&db, "Pixel", "android", None).await.unwrap();
+        let web = register(&db, "Chrome", "web", None).await.unwrap();
+        assert!(!is_revoked(&db, &phone.token).await);
+        assert!(!is_revoked(&db, "never-paired").await);
+        revoke(&db, &phone.device.id).await.unwrap();
+        assert!(is_revoked(&db, &phone.token).await);
+        sign_out_idle_browsers(&db, web.device.created_at + BROWSER_IDLE_MS + 1).await.unwrap();
+        assert!(!is_revoked(&db, &web.token).await, "idle is not revoked");
     }
 
     #[tokio::test]

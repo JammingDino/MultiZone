@@ -370,7 +370,7 @@ export function ZoneLibrary({ rail }: { rail: (items: React.ReactNode) => React.
       if (e.runsCode?.length) openDetail(e);
       flash(`Added “${e.name}” to library`);
     } catch (err) {
-      flash(`Import failed: ${(err as Error).message}`, false);
+      flash(`Couldn't add it: ${(err as Error).message}`, false);
     }
   }
 
@@ -385,7 +385,7 @@ export function ZoneLibrary({ rail }: { rail: (items: React.ReactNode) => React.
       const text = await res.text();
       const pack = packFromText(text);
       if (pack) return openPacks({ install: pack });
-      const name = url.split("/").pop()?.replace(/\.json.*$/i, "") ?? "Imported Zone";
+      const name = url.split("/").pop()?.replace(/\.json.*$/i, "") ?? "Imported zone";
       const e = await importEntryFromJson(text, name);
       await load();
       setAddOpen(false);
@@ -393,7 +393,7 @@ export function ZoneLibrary({ rail }: { rail: (items: React.ReactNode) => React.
       setUrlValue("");
       flash(`Added “${e.name}” to library`);
     } catch (err) {
-      flash(`Import failed: ${(err as Error).message}`, false);
+      flash(`Couldn't add it: ${(err as Error).message}`, false);
     }
   }
 
@@ -657,7 +657,7 @@ function LibraryView(props: {
                   </div>
                   <div className="my-3 flex items-center gap-2.5">
                     <div className="h-px flex-1 bg-[var(--color-border)]" />
-                    <span className="text-2xs font-semibold tracking-wider text-[var(--color-text-muted)]">OR PASTE A LINK</span>
+                    <span className="text-2xs font-semibold tracking-wider text-[var(--color-text-muted)]">Or paste a link</span>
                     <div className="h-px flex-1 bg-[var(--color-border)]" />
                   </div>
                   <div className="flex gap-2">
@@ -702,7 +702,7 @@ function LibraryView(props: {
         <SectionLabel>Curated</SectionLabel>
         {p.pageAvailable.length === 0 ? (
           <div className="rounded-lg border border-dashed border-[var(--color-border)] bg-[var(--color-bg)]/40 px-4 py-4 text-[0.78125rem] text-[var(--color-text-muted)]">
-            No curated zones.
+            No ready-made zones.
           </div>
         ) : (
           <div className="grid grid-cols-3 gap-3.5 narrow:grid-cols-1">
@@ -816,7 +816,7 @@ function TeamCard({
             </span>
           </div>
           <div className="mt-1 text-[0.75rem] leading-snug text-[var(--color-text-muted)]">
-            {leader?.description || "A leader zone plus the specialists it delegates to."}
+            {leader?.description || "A lead zone and the zones it asks."}
           </div>
         </div>
         {complete ? (
@@ -959,26 +959,28 @@ function EditorView({
 }) {
   return (
     <div className="flex min-h-0 flex-1 flex-col">
-      <div className="flex flex-shrink-0 items-center justify-between border-b border-[var(--color-border)] px-6 py-3">
-        <button onClick={onBack} className="flex items-center gap-1.5 rounded-md px-2 py-1 text-[0.78125rem] font-semibold text-[var(--color-text-muted)] hover:bg-[var(--color-panel-hover)] hover:text-[var(--color-text)]">
-          <ChevronLeft size={15} /> Library
-        </button>
-        <div className="flex items-center gap-2.5">
-          <span className="text-[0.8125rem] font-semibold">{zone ? "Edit zone" : "New zone"}</span>
-          {zone && (
-            <button
-              onClick={onToggleDefault}
-              title={isDefault ? "This is the default zone for new chats" : "Make this the default zone for new chats"}
-              className={`flex h-8 items-center gap-1.5 rounded-lg border px-3 text-[0.75rem] font-medium transition ${
-                isDefault ? "border-[var(--color-accent)] text-[var(--color-accent)]" : "border-[var(--color-border)] text-[var(--color-text-muted)] hover:border-[var(--color-accent)]"
-              }`}
-            >
-              <Star size={13} className={isDefault ? "fill-current" : ""} /> {isDefault ? "Default" : "Make default"}
-            </button>
-          )}
-        </div>
-      </div>
-      <ZoneForm zone={zone} providers={providers} onSaved={onSaved} onDeleted={onDeleted} />
+      <ZoneForm
+        zone={zone}
+        providers={providers}
+        onSaved={onSaved}
+        onDeleted={onDeleted}
+        back={
+          <button onClick={onBack} aria-label="Back to the library" title="Back to the library" className="-ml-2 -mr-2 flex h-8 w-8 shrink-0 items-center justify-center rounded-md text-[var(--color-text-muted)] hover:bg-[var(--color-panel-hover)] hover:text-[var(--color-text)] coarse:h-10 coarse:w-10">
+            <ChevronLeft size={18} />
+          </button>
+        }
+        action={zone && (
+          <button
+            onClick={onToggleDefault}
+            title={isDefault ? "This is the default zone for new chats" : "Make this the default zone for new chats"}
+            className={`flex h-8 shrink-0 items-center gap-1.5 rounded-lg border px-3 text-[0.75rem] font-medium transition coarse:min-h-10 ${
+              isDefault ? "border-[var(--color-accent)] text-[var(--color-accent)]" : "border-[var(--color-border)] text-[var(--color-text-muted)] hover:border-[var(--color-accent)]"
+            }`}
+          >
+            <Star size={13} className={isDefault ? "fill-current" : ""} /> {isDefault ? "Default" : "Make default"}
+          </button>
+        )}
+      />
     </div>
   );
 }
@@ -1022,7 +1024,7 @@ function DetailView({
             <button
               onClick={onUpdate}
               disabled={busy}
-              title="Re-apply the shipped setup (keeps name, provider and model)"
+              title="Bring in the newest version (keeps its name, provider and model)"
               className="flex h-8 items-center gap-1.5 rounded-lg border border-amber-500/50 px-3 text-[0.78125rem] font-semibold text-amber-500 transition hover:bg-amber-500/10 disabled:opacity-50"
             >
               {busy ? <Loader2 size={14} className="animate-spin" /> : <Download size={14} />} Update from library

@@ -65,7 +65,7 @@ export function ActivityRail({
   const label = active
     ? stepLabel(current)
     : steps.length === 1
-      ? pastTense(stepLabel(current))
+      ? errors ? stepLabel(current) : pastTense(stepLabel(current)) // "Edited file" says it was done
       : `Worked through ${steps.length} steps`;
 
   /**
@@ -82,10 +82,10 @@ export function ActivityRail({
   const allFailed = toolCount > 0 && errors === toolCount;
   const issueText =
     errors > 0
-      ? `${errors}/${steps.length} steps failed`
+      ? steps.length === 1 ? "Failed" : `${errors}/${steps.length} steps failed`
       : unanswered.length > 0
         ? `${unanswered[0]} waited for approval and didn't run`
-        : `${warnings}/${steps.length} steps needed setup`;
+        : steps.length === 1 ? "Needs setup" : `${warnings}/${steps.length} steps needed setup`;
 
   const icon = active ? (
     <Loader2 size={14} className="animate-spin text-[var(--color-accent)]" />
@@ -103,7 +103,7 @@ export function ActivityRail({
       <button
         onClick={() => setOpen((v) => !v)}
         aria-expanded={open}
-        title={open ? "Hide the step-by-step trace" : "Show the step-by-step trace"}
+        title={open ? "Hide the steps" : "Show the steps"}
         className="group flex w-full items-center gap-2.5 rounded-xl border border-[var(--color-border)] bg-[var(--color-panel)] px-2.5 py-2 text-left text-[0.8125rem] hover:bg-[var(--color-panel-hover)] coarse:min-h-11"
       >
         <span className={`flex h-7 w-7 flex-shrink-0 items-center justify-center rounded-lg ${tint}`}>{icon}</span>

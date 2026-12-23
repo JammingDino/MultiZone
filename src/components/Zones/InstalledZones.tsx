@@ -237,7 +237,7 @@ export function InstalledZones({
                     <Icon size={10} color="white" />
                   </span>
                   <span className="min-w-0 flex-1 truncate">{z.name}</span>
-                  {z.isLeader && <Crown size={11} className="shrink-0 text-amber-500" aria-label="Response Leader" />}
+                  {z.isLeader && <Crown size={11} className="shrink-0 text-amber-500" aria-label="Lead zone" />}
                   {z.id === defaultZoneId && (
                     <Star size={11} className="shrink-0 fill-current text-[var(--color-accent)]" aria-label="Default zone for new chats" />
                   )}
@@ -266,7 +266,7 @@ export function InstalledZones({
                       <Crown
                         size={11}
                         className="flex-shrink-0 text-amber-500"
-                        aria-label="Response Leader"
+                        aria-label="Lead zone"
                       />
                     )}
                     {z.id === defaultZoneId && (
@@ -314,7 +314,7 @@ export function ZoneContextMenu({
       <div>
         <MenuItem icon={<SettingsIcon size={13} />} label="Edit" onClick={onEdit} />
         <MenuItem icon={<Pencil size={13} />} label="Rename" onClick={onRename} />
-        <MenuItem icon={<Download size={13} />} label="Export JSON" onClick={onExport} />
+        <MenuItem icon={<Download size={13} />} label="Export to a file" onClick={onExport} />
         {onShare && <MenuItem icon={<Package size={13} />} label="Share as a pack…" onClick={onShare} />}
         <div className="my-1 border-t border-[var(--color-border)]" />
         <MenuItem

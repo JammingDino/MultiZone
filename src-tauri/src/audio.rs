@@ -59,7 +59,7 @@ fn resolve_device(host: &cpal::Host, device_name: Option<&str>) -> AppResult<cpa
         tracing::warn!("input device '{name}' not found, falling back to system default");
     }
     host.default_input_device()
-        .ok_or_else(|| AppError::Other("no microphone / input device available".to_string()))
+        .ok_or_else(|| AppError::Other("no microphone was found. Plug one in, or pick one in Settings → Voice".to_string()))
 }
 
 /// Handle to a live capture session. Dropping without calling `stop_capture`
@@ -122,7 +122,7 @@ pub fn start_capture(device_name: Option<String>) -> AppResult<CaptureHandle> {
     let device = resolve_device(&host, device_name.as_deref())?;
     let config = device
         .default_input_config()
-        .map_err(|e| AppError::Other(format!("failed to read input device config: {e}")))?;
+        .map_err(|e| AppError::Other(format!("couldn't read the microphone's settings: {e}")))?;
     let source_rate = config.sample_rate().0;
     let channels = config.channels() as usize;
     let sample_format = config.sample_format();
@@ -146,7 +146,7 @@ pub fn start_capture(device_name: Option<String>) -> AppResult<CaptureHandle> {
             }
         };
         if let Err(e) = stream.play() {
-            let _ = ready_tx.send(Err(AppError::Other(format!("failed to start capture: {e}"))));
+            let _ = ready_tx.send(Err(AppError::Other(format!("couldn't start recording: {e}"))));
             return;
         }
         let _ = ready_tx.send(Ok(()));
@@ -198,7 +198,7 @@ fn build_stream(
         cpal::SampleFormat::U16 => build!(u16, |s: u16| (s as f32 - 32768.0) / 32768.0),
         other => return Err(AppError::Other(format!("unsupported sample format: {other:?}"))),
     };
-    stream.map_err(|e| AppError::Other(format!("failed to open input stream: {e}")))
+    stream.map_err(|e| AppError::Other(format!("couldn't open the microphone: {e}")))
 }
 
 #[cfg(desktop)]
