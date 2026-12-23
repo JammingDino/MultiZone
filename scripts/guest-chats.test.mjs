@@ -4,7 +4,7 @@ import test, { after } from "node:test";
 import assert from "node:assert/strict";
 import { createServer as http } from "node:http";
 import { createServer } from "vite";
-import { chatWithCode, codeIn, CHATS, forgetChat, joinedChats, keepChat, parseChats, TOKEN } from "../src/guest/chats.ts";
+import { chatWithCode, codeIn, CHATS, forgetChat, joinedChats, keepChat, linkCode, parseChats, TOKEN } from "../src/guest/chats.ts";
 import { events, follow } from "../src/guest/stream.ts";
 
 const T = (c) => c.repeat(64);
@@ -157,4 +157,14 @@ test("a code opened on the wrong page (a board's on the chat page, or the other 
   const src = (f) => readFileSync(new URL(`../src/guest/${f}`, import.meta.url), "utf8");
   assert.match(src("chat.tsx"), /remember\(BOARD_KEY, JSON\.stringify\(\{ token: r\.body\.token, code \}\)\);\s*return location\.replace\(`\/guest\/board#/);
   assert.match(src("board.ts"), /remember\(TOKEN, r\.token\); remember\(CODE, code\); location\.replace\(`\/guest#/);
+});
+
+test("an address whose code can't be read opens the page with an empty code, never a blank page", () => {
+  const was = globalThis.location;
+  try {
+    globalThis.location = { hash: "#%E0%A4%A" };
+    assert.equal(linkCode(), "");
+    globalThis.location = { hash: "#AAAA-BBBB%2DCCCC" };
+    assert.equal(linkCode(), "AAAA-BBBB-CCCC");
+  } finally { globalThis.location = was; }
 });

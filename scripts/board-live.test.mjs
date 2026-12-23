@@ -103,7 +103,7 @@ test("two editors saving at once: the second is refused as stale, merges, and bo
   host.sync.pull();
   await new Promise((r) => setTimeout(r, 20));
   assert.deepEqual(host.items, server.items);
-  assert.ok(isStale("Error: stale: x") && !isStale("not found"));
+  assert.ok(isStale("Error: stale: x") && isStale(new Error("Stale: x")) && !isStale("not found"));
 });
 
 const pg = (id, name = id) => ({ id, name });
