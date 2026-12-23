@@ -766,17 +766,25 @@ impl Policy {
 
         let mut worst = PathRule::Allowed;
         for raw in &paths {
-            let key = path_key(&crate::tools::filesystem::resolve_path(raw, project_dir));
-            let best = |list: &[String]| -> Option<usize> {
+            let path = crate::tools::filesystem::resolve_path(raw, project_dir);
+            let key = path_key(&path);
+            // A refusal also holds for the file by another name (a share of this computer, a hard link) and, where most drives
+            // don't tell capitals apart, for one that doesn't exist yet in other capitals. An allowance never reads that widely.
+            let ids: Vec<_> = if deny.is_empty() { Vec::new() } else { crate::own_data::real(&path).ancestors().filter_map(crate::own_data::id).collect() };
+            let same = |r: &str| {
+                crate::own_data::id(Path::new(r)).is_some_and(|i| ids.contains(&i))
+                    || cfg!(target_os = "macos") && matches_path(&key.to_lowercase(), &r.to_lowercase())
+            };
+            let best = |list: &[String], wide: bool| -> Option<usize> {
                 list.iter()
-                    .filter(|r| matches_path(&key, r))
+                    .filter(|r| matches_path(&key, r) || wide && same(r))
                     .map(String::len)
                     .max()
             };
             // Longest match wins and a tie goes to deny, exactly as the shell
             // lists resolve: `{project}` allowed with `{project}/.git` denied
             // reads the way it looks.
-            let (allowed, denied) = (best(&allow), best(&deny));
+            let (allowed, denied) = (best(&allow, false), best(&deny, true));
             let verdict = match (allowed, denied) {
                 (a, Some(d)) if a.is_none_or(|a| a <= d) => PathRule::Denied(raw.clone()),
                 (Some(_), _) => PathRule::Allowed,
@@ -878,15 +886,16 @@ fn rule_keys(rules: &[String], project_dir: Option<&str>, granted: &[String]) ->
 
 /// One path, reduced to something a prefix comparison can be honest about.
 ///
-/// Canonicalized where the filesystem can answer — which is what resolves
-/// symlinks, `8.3` short names and the case a file was really created with —
-/// then lexically normalized for the part that does not exist yet, since
-/// `write` names a path precisely when it is absent. Separators are
+/// [`own_data::real`](crate::own_data::real) where the filesystem can answer —
+/// which is what resolves symlinks, `8.3` short names, a drive reached as a
+/// share, a stream's name and the case a file was really created with — and by
+/// name for the part that does not exist yet, since `write` names a path
+/// precisely when it is absent. Separators are
 /// unified and Windows is case-folded, because on Windows `C:\Src` and `c:\src`
 /// are the same directory and a rule that missed one would be a rule in name
 /// only.
 fn path_key(path: &Path) -> String {
-    let resolved = canonical_lenient(path);
+    let resolved = crate::grants::strip_verbatim(&crate::own_data::real(path));
     let mut out: Vec<String> = Vec::new();
     for comp in resolved.components() {
         match comp {
@@ -909,41 +918,6 @@ fn path_key(path: &Path) -> String {
         joined.to_lowercase()
     } else {
         joined
-    }
-}
-
-/// `std::fs::canonicalize` as far as the path actually exists, with the missing
-/// tail rejoined. The verbatim prefix Windows returns (`\\?\C:\...`) is stripped
-/// so a canonicalized path and a hand-written rule compare as the same string.
-fn canonical_lenient(path: &Path) -> PathBuf {
-    let mut ancestor = path.to_path_buf();
-    let mut tail: Vec<std::ffi::OsString> = Vec::new();
-    loop {
-        if let Ok(c) = ancestor.canonicalize() {
-            let mut out = strip_verbatim(&c);
-            for part in tail.iter().rev() {
-                out.push(part);
-            }
-            return out;
-        }
-        match (ancestor.file_name(), ancestor.parent()) {
-            (Some(name), Some(parent)) => {
-                tail.push(name.to_os_string());
-                ancestor = parent.to_path_buf();
-            }
-            _ => return path.to_path_buf(),
-        }
-    }
-}
-
-fn strip_verbatim(p: &Path) -> PathBuf {
-    let s = p.to_string_lossy();
-    match s.strip_prefix(r"\\?\UNC\") {
-        Some(rest) => PathBuf::from(format!(r"\\{rest}")),
-        None => match s.strip_prefix(r"\\?\") {
-            Some(rest) => PathBuf::from(rest),
-            None => p.to_path_buf(),
-        },
     }
 }
 
@@ -2387,6 +2361,55 @@ mod tests {
         for d in got {
             assert!(matches!(d, Decision::Deny { rule: "editDeny", .. }), "{d:?}");
         }
+    }
+
+    /// One file is one file: through a link that a `..` follows, by its number, by a second name, in other capitals before it exists.
+    #[cfg(unix)]
+    #[test]
+    fn a_path_rule_sees_one_file_however_the_path_is_written() {
+        use std::os::unix::fs::{symlink, MetadataExt};
+        let tmp = tempfile::tempdir().unwrap();
+        let d = tmp.path();
+        std::fs::create_dir_all(d.join("p/src")).unwrap();
+        std::fs::create_dir_all(d.join("p/secrets/deep")).unwrap();
+        std::fs::write(d.join("p/secrets/key.txt"), "k").unwrap();
+        symlink(d.join("p/secrets/deep"), d.join("p/src/link")).unwrap();
+        std::fs::hard_link(d.join("p/secrets/key.txt"), d.join("p/src/other.txt")).unwrap();
+        let dir = d.join("p").to_string_lossy().into_owned();
+        let p = path_policy(&[("edit", true)], &["{project}"], &["{project}/secrets", "{project}/Later.md", "{project}/secrets/key.txt"]);
+        let decide = |path: &str| p.decide("write", &edit(path), 1, Some(&dir));
+        let mut same: Vec<String> = ["secrets/key.txt", "secrets/new.txt", "src/link/x", "src/link/new/../../x", "src/new/../../secrets/x", "src/other.txt", "Later.md", "./Later.md"].map(String::from).into();
+        if cfg!(target_os = "macos") {
+            let m = std::fs::metadata(d.join("p/secrets")).unwrap();
+            same.extend([format!("/.vol/{}/{}/x", m.dev(), m.ino()), "later.MD".into(), "Secrets/key.txt".into()]);
+        }
+        for path in same {
+            assert!(matches!(decide(&path), Decision::Deny { rule: "editDeny", .. }), "{path}");
+        }
+        for path in ["src/a.rs", "Later.md.txt", "secrets.txt", "new/../src/b.rs"] {
+            assert_eq!(decide(path), Decision::Auto, "{path}");
+        }
+        assert_eq!(decide("src/link/new/../../../../x"), Decision::Ask, "outside the project");
+        // What is allowed is allowed by its own name only.
+        let p = path_policy(&[("edit", true)], &["{project}/Later.md"], &[]);
+        assert_eq!(p.decide("write", &edit("Later.md"), 1, Some(&dir)), Decision::Auto);
+        assert_eq!(p.decide("write", &edit("later.md"), 1, Some(&dir)), Decision::Ask);
+    }
+
+    /// The spellings only Windows has.
+    #[cfg(windows)]
+    #[test]
+    fn a_path_rule_sees_one_file_by_every_windows_spelling() {
+        let tmp = tempfile::tempdir().unwrap();
+        std::fs::create_dir_all(tmp.path().join("secrets")).unwrap();
+        std::fs::write(tmp.path().join("secrets/key.txt"), "k").unwrap();
+        let dir = tmp.path().to_string_lossy().into_owned();
+        let p = path_policy(&[("edit", true)], &["{project}"], &["{project}/secrets", "{project}/later"]);
+        let share = format!(r"\\localhost\{}$\{}\secrets\new.txt", &dir[..1], &dir[3..]);
+        for path in ["secrets/key.txt::$DATA", "SECRETS\\key.txt.", "secrets::$INDEX_ALLOCATION/new.txt", "later /x.txt", "later::$INDEX_ALLOCATION/x.txt", "Later", &share, &format!(r"\\?\{dir}\later \x")] {
+            assert!(matches!(p.decide("write", &edit(path), 1, Some(&dir)), Decision::Deny { rule: "editDeny", .. }), "{path}");
+        }
+        assert_eq!(p.decide("write", &edit("src/a.rs"), 1, Some(&dir)), Decision::Auto);
     }
 
     /// A rule is about each command a line runs, not its first word: an allowed

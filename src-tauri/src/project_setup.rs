@@ -21,6 +21,7 @@ use crate::db::models::Project;
 use crate::error::{AppError, AppResult};
 use crate::llm::client::LlmClient;
 use crate::llm::types::{ChatMessage, ChatRequest, ContentPart, MessageContent};
+use crate::util::names::plain;
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
 use sqlx::SqlitePool;
@@ -177,7 +178,7 @@ fn folder_name(name: &str) -> String {
         .collect();
     let s = s.split_whitespace().collect::<Vec<_>>().join(" ");
     let s = s.trim_end_matches(['.', ' ']).to_string();
-    if s.is_empty() { "Project".into() } else { s }
+    if s.is_empty() { "Project".into() } else { plain(&s).into_owned() }
 }
 
 /// Where new projects go: the save directory (the app's default directory)
@@ -530,7 +531,7 @@ fn slug(s: &str) -> String {
         }
         out.push_str(&w);
     }
-    if out.is_empty() { "page".into() } else { out }
+    if out.is_empty() { "page".into() } else { plain(&out).into_owned() }
 }
 
 /// `name` in `dir`, or "name (2).ext" and on if it is taken: nothing is overwritten.
@@ -630,7 +631,7 @@ pub async fn add_uploaded_sources(
 ) -> AppResult<Vec<String>> {
     let mut named = Vec::new();
     for f in files {
-        let name = Path::new(&f.name).file_name().map(|n| n.to_os_string()).filter(|n| !n.is_empty());
+        let name = Path::new(&f.name).file_name().map(|n| std::ffi::OsString::from(&*plain(&n.to_string_lossy())));
         let Some(name) = name else {
             return Err(AppError::Invalid(format!("\"{}\" is not a file name", f.name)));
         };
@@ -753,7 +754,7 @@ mod tests {
     #[test]
     fn a_page_is_saved_under_its_title_without_overwriting() {
         assert_eq!(slug("Tides — Why the Bay of Fundy's are 16 m!"), "tides-why-the-bay-of-fundy-s-are-16-m");
-        assert_eq!(slug("…"), "page");
+        assert_eq!((slug("…"), slug("Con")), ("page".to_string(), "_con".to_string()));
         assert!(slug(&"word ".repeat(40)).len() <= 60);
         let dir = tempfile::tempdir().unwrap();
         std::fs::write(dir.path().join("tides.md"), "x").unwrap();

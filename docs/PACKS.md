@@ -46,7 +46,7 @@ Tested in `commands/packs.rs` (`stripping_takes_out_keys_tokens_secrets_and_home
 
 ## Not yet
 
-- Packs are JSON, not zip: a folder skill carries its text files only (up to 100); binary files are left out.
+- Packs are JSON, not zip: a folder skill carries its text files only (up to 100); binary files are left out. A pack may only hold plain relative file names (`scripts/run.sh`): one with a `:` or `\` in a name, a dot or space at its end, `..`, or a name Windows keeps for a device (`con`, `nul`) is refused whole, on every system.
 
 ## Library
 

@@ -113,16 +113,7 @@ impl ConnectorEntry {
         }
         // The id becomes a filename. Keep it to something that cannot escape the
         // connectors directory or collide with a shipped entry by accident.
-        if !self
-            .id
-            .chars()
-            .all(|c| c.is_ascii_alphanumeric() || c == '-' || c == '_')
-        {
-            return Err(AppError::Invalid(format!(
-                "connector id '{}' may only contain letters, digits, - and _",
-                self.id
-            )));
-        }
+        crate::commands::plain_id(&self.id, "connector")?;
         match self.transport.as_str() {
             "stdio" => {
                 if self.command.as_deref().map(str::trim).unwrap_or("").is_empty() {
