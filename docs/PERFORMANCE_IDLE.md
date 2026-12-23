@@ -155,3 +155,64 @@ Switching between chats read lately is unchanged: they keep their messages and t
 - **WebKit keeps more than Chromium after use** (page 425 MB against 228): its own caches, which it only lets go under pressure or when hidden.
 - Chromium's drawing process is ~400 MB for the app with nothing open, data or none, against 84 MB for a blank page; the panes are each a composited layer (`will-change: transform` in Trellis) at full size. Not changed: it is how panes move smoothly, and WebView2's own number for it is unknown.
 - Pictures on boards: bounded since T235 (docs/RESOURCE_USAGE.md, A long day).
+
+# The next version against 0.23.11, open and hidden
+
+Measured 2026-12-23 on this Mac (M4 Pro), release builds: 0.23.11, the joined 0.23.13 before this work, and after it. The machine was busy with other work (load 6 to 18), so what is compared is **counts and instructions**, not times. Mi/s is million processor instructions a second.
+
+## How
+
+- `node scripts/perf/resources.mjs <binary> --only "<states>" [--queries]`: the app's own window (WebKit), 25 s or more a state. New states: "a goal at work, its page closed", "home, an automation every 10 s" and "hidden, an automation every 10 s". `--queries` counts the questions to the database and needs a release build.
+- `node scripts/perf/idle.mjs` for the budgets and `memory.mjs` for the long session, both in Chromium. `memory.mjs` had been measuring the sign-in page; it signs in now, also opens Settings 40 times, and counts listeners.
+
+## Nothing going on: no change, and nothing found running
+
+| State | 0.23.11 | Now |
+|---|---|---|
+| Home, a long chat, a full board, all left alone | 0 frames, 4 to 6 timers and 0 to 1 calls a minute | the same |
+| The Rust process with the window idle, a minute | 35 to 45 Mi, 14 to 16 ms of processor, 0 KB written | 39 to 43 Mi, 17 to 21 ms, 0 KB written |
+| A chat streaming in front, page / Rust | 1,146 / 82 Mi/s, 19 calls a minute | 1,162 / 90 Mi/s, 19 calls (one run each: within noise) |
+| A goal at work, its page closed, page / Rust | 25.1 / 19.2 Mi/s, 130 timers, 6 calls | 25.3 / 21.2 Mi/s, 129 timers, 5 calls |
+| The start-up animation, once it has ended | not there yet | 0 frames, no canvas, no worker (Still, Swarm, None; played or skipped) |
+
+Every state of `idle.mjs` is inside its budget, among them an answer in another tab (0.7% of a core, 6 reads a minute) and behind other windows (2 frames a second, 0 reads).
+
+## An automation that runs every 10 seconds
+
+This is where the new version had got dearer: each run made a hidden window read its lists again, and the list of runs asked the database several questions for every run it showed, so it grew with the history.
+
+| | 0.23.11 | Next, before | Now |
+|---|---|---|---|
+| **Hidden**: calls a minute | 90 to 91 | 77 to 93 | **48 to 57** |
+| Hidden: database questions a minute | 1,806 | 2,063 to 2,970 | **1,447** |
+| Hidden: page, Mi/s | 21.7 to 24.4 | 27.1 to 28.9 | **16.9 to 17.6** |
+| Hidden: Rust, Mi/s | 35.4 to 37.7 | 36.1 to 42.1 | **29.5 to 33.5** |
+| Home in view: calls a minute | 97 | 79 | 73 |
+| Home in view: database questions a minute | 2,129 | 2,185 | 1,796 |
+| Home in view: page / Rust, Mi/s | 45.2 / 42.6 | 47.9 / 47.9 | 48.2 / 44.5 |
+
+- **A hidden window reads its lists once, when it is seen again** (`whenSeen` in `appActivity.ts`): home, goals, automations, the board's cards and Add panel, tags, plan usage.
+- **The list of runs asks three questions, not up to five a run** (`triggers/mod.rs`), and says "changed" only when something did.
+- The approvals list is read when a chat asks for something, not whenever a chat starts.
+- Old usage samples are cleared once an hour, not at every sample.
+- With no automation that watches a folder, nothing wakes the app every 5 s to ask about folders.
+- On WebKit without a worker for canvases (old Safari), a skipped start-up animation asked for 60 frames a second for good; now 0.
+
+## After a long session (Chromium, 3,000 chats)
+
+120 chats, 8 answers, 33 boards and Settings 40 times, then everything closed. The two runs of the next version are from before the fixes above, which don't touch what is kept.
+
+| | 0.23.11 | Next |
+|---|---|---|
+| Rust / page, MB, fresh | 68 / 110 | 67 to 69 / 106 to 107 |
+| Rust / page, MB, after use | 152 / 198 | 154 to 162 / 189 to 195 |
+| JS heap after a forced collection, fresh → after | 10 → 34 MB | 10 → 27 MB |
+| Listeners, fresh → after | 3,767 → 3,877 | 3,759 → 3,834 |
+| DOM nodes, fresh → after | 2,446 → 3,512 | 1,977 → 2,779 |
+
+## What is left
+
+- **Windows was not measured.** The hidden-window reads, the database questions, the approvals read, the hourly clearing and the folder wake-ups are shared code and carry over. The start-up animation fault is old WebKit's only. The Mi/s figures are WebKit's.
+- The idle Rust process wakes somewhat more often than 0.23.11 did (62 to 72 times a minute against 41 to 44, before the 5 s folder wake-ups went). The processor time is about the same.
+- While hidden, a run still reads the chat list: a notice needs the chat's name.
+- While an answer streams, `/session_context_usage` is read every few seconds: it is the meter in view.
