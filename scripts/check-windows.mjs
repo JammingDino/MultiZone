@@ -15,7 +15,7 @@ if (installed.status !== 0 || !installed.stdout.split(/\r?\n/).includes(target))
 }
 const env = { ...process.env };
 // Without Microsoft's compiler, stand-ins that write empty files satisfy the C
-// build scripts, and four tiny headers give BoringSSL's bindings their types.
+// build scripts, and a few tiny headers give BoringSSL's bindings their types.
 // `cargo check` never links, so nothing ever looks inside. In a folder of its
 // own, so a real Windows build and this one don't undo each other.
 if (process.platform !== "win32") {

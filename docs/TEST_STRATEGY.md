@@ -221,6 +221,17 @@ platforms yet. When there is, the split is:
 Windows 11 is the only one testable today, and its manual pass is what
 TEST_CHECKLIST.md already describes.
 
+**`npm run check:windows`** (23 December 2026) type-checks the whole Rust crate for Windows on
+any computer: the app, its program and its tests, with every `#[cfg(windows)]` line in. It needs
+only the Rust target (`rustup target add x86_64-pc-windows-msvc`) and says so where that is
+missing. Small stand-ins in `scripts/c-stub/` take the place of Microsoft's compiler, because
+`cargo check` never links. So it finds a Windows line that doesn't compile, a result nobody
+looks at and code nobody calls there. It does **not** prove that the C code compiles, that the
+app links, or how anything behaves: a `/` in a compared path, a file still open when it is
+removed, or a PowerShell answer only shows when `cargo test --lib` runs on a Windows computer.
+Some of that can be seen here: Git for Windows writes CRLF, and so does git on any computer with
+`GIT_CONFIG_COUNT=1 GIT_CONFIG_KEY_0=core.autocrlf GIT_CONFIG_VALUE_0=true cargo test --lib`.
+
 ---
 
 ## 6 · Clean uninstall
