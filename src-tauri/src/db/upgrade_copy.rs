@@ -200,20 +200,24 @@ mod tests {
     async fn the_copy_goes_after_a_week() {
         let dir = tempfile::tempdir().unwrap();
         let (file, copy) = (dir.path().join("multizone.db"), dir.path().join(COPY));
-        let db = older(dir.path()).await;
-        make(&db, &file).await;
-        db.close().await;
-        let aged = |days: u64| {
+        let aged = |file: &Path, days: u64| {
             let then = std::time::SystemTime::now() - std::time::Duration::from_secs(days * 24 * 60 * 60);
-            std::fs::File::options().write(true).open(&copy).unwrap().set_modified(then).unwrap();
+            std::fs::File::options().write(true).open(file).unwrap().set_modified(then).unwrap();
         };
-        aged(6);
-        crate::db::init(dir.path()).await.unwrap().close().await; // the upgrade itself: a new copy
-        aged(6);
-        crate::db::init(dir.path()).await.unwrap().close().await;
+        let db = older(dir.path()).await;
+        aged(&file, 8);
+        make(&db, &file).await;
+        assert!(std::fs::metadata(&copy).unwrap().modified().unwrap().elapsed().unwrap() < KEEP, "its age counts from the upgrade");
+        db.close().await;
+
+        // Ordinary starts, with nothing to upgrade.
+        let other = tempfile::tempdir().unwrap();
+        let db = crate::db::init(other.path()).await.unwrap();
+        aged(&copy, 6);
+        make(&db, &file).await;
         assert!(copy.exists(), "still a way back");
-        aged(8);
-        crate::db::init(dir.path()).await.unwrap().close().await;
+        aged(&copy, 8);
+        make(&db, &file).await;
         assert!(!copy.exists());
     }
 

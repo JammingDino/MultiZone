@@ -136,8 +136,8 @@ pub async fn goal_changes(app: AppHandle, id: String) -> AppResult<Value> {
     goals::changes(&app, &id).await
 }
 
-/// Apply those changes to the user's folder: the user's own yes.
+/// Apply those changes to the user's folder: the user's own yes. `tree`: the one `goal_changes` gave, refused when the copy changed since.
 #[tauri::command]
-pub async fn apply_goal_changes(app: AppHandle, id: String) -> AppResult<Value> {
-    goals::apply_changes(&app, &id).await
+pub async fn apply_goal_changes(app: AppHandle, id: String, tree: Option<String>) -> AppResult<Value> {
+    goals::apply_changes(&app, &id, tree.as_deref()).await
 }

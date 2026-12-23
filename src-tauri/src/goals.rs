@@ -1817,9 +1817,9 @@ pub async fn changes(app: &AppHandle, id: &str) -> AppResult<Value> {
         let root = goal_root(app, id)?;
         return Ok(json!({ "folder": root, "files": files_in(&root), "added": 0, "removed": 0, "patch": "", "scratch": true }));
     }
-    let patch = crate::compete::diff(&load_copy(app, &goal).await?).await?;
+    let (patch, tree) = crate::compete::diff_now(&load_copy(app, &goal).await?).await?;
     let stat = crate::compete::diff_stat(&patch);
-    Ok(json!({ "folder": goal.folder, "files": stat.files, "added": stat.added, "removed": stat.removed, "patch": clip(&patch, 200_000) }))
+    Ok(json!({ "folder": goal.folder, "files": stat.files, "added": stat.added, "removed": stat.removed, "patch": clip(&patch, 200_000), "tree": tree }))
 }
 
 async fn copy_summary(app: &AppHandle, goal: &Goal) -> String {
@@ -1837,8 +1837,9 @@ async fn copy_summary(app: &AppHandle, goal: &Goal) -> String {
 }
 
 /// The user's yes: put the copy's changes into their folder, all or none (`git apply` checks every hunk first),
-/// as checkpointed changes of the lead's chat. The copy then counts as the new starting point.
-pub async fn apply_changes(app: &AppHandle, id: &str) -> AppResult<Value> {
+/// as checkpointed changes of the lead's chat. What was applied is then the new starting point. `seen`: the `tree` of the
+/// [`changes`] they read; nothing is applied when the workers changed the copy since.
+pub async fn apply_changes(app: &AppHandle, id: &str, seen: Option<&str>) -> AppResult<Value> {
     let db = app.state::<AppState>().db.clone();
     let lock = lock_for(id);
     let _guard = lock.lock().await;
@@ -1847,18 +1848,27 @@ pub async fn apply_changes(app: &AppHandle, id: &str) -> AppResult<Value> {
     if !Path::new(&goal.folder).is_dir() {
         return Err(AppError::Invalid(format!("{} isn't a folder any more", goal.folder)));
     }
-    let patch = crate::compete::diff(&copy).await?;
-    let lead = goal.lead_chat_id.clone().unwrap_or_default();
-    let files = crate::compete::run::apply_diff(&db, &lead, &new_id(), goal.lead_zone_id.as_deref(), &goal.folder, &patch, false)
-        .await
-        .map_err(|e| AppError::Invalid(format!("nothing was applied: {e} (your folder changed since it was copied, in a file the workers also changed)")))?;
+    let files = apply_copy(&db, &goal, &mut copy, seen).await?;
     if !files.is_empty() {
-        copy.base = crate::compete::snapshot(&copy.dir).await?;
         std::fs::write(goal_root(app, id)?.join("copy.json"), serde_json::to_string(&copy)?)?;
         add_card(&db, id, None, "note", "Changes applied", &format!("{} file(s) written to {}: {}", files.len(), goal.folder, files.join(", ")), None).await?;
         changed(app, id, None);
     }
     Ok(json!({ "applied": files }))
+}
+
+/// The copy is looked at once, for the patch and for its new starting point: what is written meanwhile stays a change.
+async fn apply_copy(db: &SqlitePool, goal: &Goal, copy: &mut crate::compete::Copy, seen: Option<&str>) -> AppResult<Vec<String>> {
+    let (patch, tree) = crate::compete::diff_now(copy).await?;
+    if seen.is_some_and(|s| s != tree) {
+        return Err(AppError::Conflict("stale: the workers changed the copy since you read its changes, so nothing was applied. Read them again, then apply.".into()));
+    }
+    let lead = goal.lead_chat_id.as_deref().unwrap_or_default();
+    let files = crate::compete::run::apply_diff(db, lead, &new_id(), goal.lead_zone_id.as_deref(), &goal.folder, &patch, false)
+        .await
+        .map_err(|e| AppError::Invalid(format!("nothing was applied: {e} (your folder changed since it was copied, in a file the workers also changed)")))?;
+    copy.base = tree;
+    Ok(files)
 }
 
 async fn enable_schedule(app: &AppHandle, goal: &Goal, on: bool) {
@@ -2036,13 +2046,26 @@ async fn stop_turns(app: &AppHandle, chats: &[String]) -> HashSet<String> {
     chats.iter().filter(|c| map.contains_key(*c)).cloned().collect()
 }
 
+/// The goal, for the one that ends it: waits for a cancel still saving its work. No guard: it has ended, and nothing is left
+/// to save. An item still "working" in a cancelled goal is one that a cancel cut short (the app closed) never got to.
+async fn to_end(db: &SqlitePool, id: &str) -> AppResult<(Goal, Option<tokio::sync::OwnedMutexGuard<()>>)> {
+    let guard = lock_for(&format!("end {id}")).lock_owned().await;
+    let goal = get(db, id).await?;
+    let ended = goal.status == "done" || (goal.status == "cancelled" && !items(db, id).await?.iter().any(|i| i.status == "working"));
+    Ok((goal, (!ended).then_some(guard)))
+}
+
+/// Cancel a goal, or wait for the cancel under way. In a task of its own: whoever asked may go before the work is saved (the
+/// lead's own turn, which this stops, or a phone that loses its connection).
 pub async fn cancel(app: &AppHandle, id: &str) -> AppResult<Goal> {
+    let (app, id) = (app.clone(), id.to_string());
+    tauri::async_runtime::spawn(async move { cancel_now(&app, &id).await }).await.map_err(|e| AppError::Other(e.to_string()))?
+}
+
+async fn cancel_now(app: &AppHandle, id: &str) -> AppResult<Goal> {
     let state = app.state::<AppState>();
     let db = state.db.clone();
-    let goal = get(&db, id).await?;
-    if matches!(goal.status.as_str(), "cancelled" | "done") {
-        return Ok(goal);
-    }
+    let (goal, Some(_ending)) = to_end(&db, id).await? else { return get(&db, id).await };
     let kept = if goal.has_copy() { "its copy is" } else if goal.general() { "its files are" } else { "its branches are" };
     set_status(&db, id, "cancelled", Some(&format!("Cancelled: {kept} kept."))).await?;
     if let Some(sid) = &goal.schedule_id {
@@ -2065,11 +2088,6 @@ pub async fn cancel(app: &AppHandle, id: &str) -> AppResult<Goal> {
     let mut trees = vec![];
     let mut left = vec![];
     for it in &all {
-        if it.status == "working" {
-            // It spent money before the cancel; the status goes back to pending, so no estimate learns from it.
-            snapshot(&db, &it.id).await;
-            sqlx::query("UPDATE goal_items SET status = 'pending', updated_at = ?2 WHERE id = ?1").bind(&it.id).bind(now_ts()).execute(&db).await?;
-        }
         if let (Some(d), Some(b)) = (&it.work_dir, &it.branch) {
             if it.chat_id.as_ref().is_some_and(|c| running.contains(c)) {
                 left.push(PathBuf::from(d));
@@ -2080,6 +2098,12 @@ pub async fn cancel(app: &AppHandle, id: &str) -> AppResult<Goal> {
     }
     let root = goal_root(app, id)?;
     left.extend(cancel_files(goal.general(), Path::new(&goal.folder), &root, &trees).await);
+    // Last: until then `to_end` knows that this isn't finished.
+    for it in all.iter().filter(|i| i.status == "working") {
+        // It spent money before the cancel; the status goes back to pending, so no estimate learns from it.
+        snapshot(&db, &it.id).await;
+        sqlx::query("UPDATE goal_items SET status = 'pending', updated_at = ?2 WHERE id = ?1").bind(&it.id).bind(now_ts()).execute(&db).await?;
+    }
     let mut body = if goal.has_copy() {
         format!("Nothing more runs. The copy is kept until you delete the goal. {}", copy_summary(app, &goal).await)
     } else if goal.general() {
@@ -2096,7 +2120,7 @@ pub async fn cancel(app: &AppHandle, id: &str) -> AppResult<Goal> {
     get(&db, id).await
 }
 
-/// Delete a goal's record (cancelling it first if it is live). Branches and chats are kept; the results board too unless
+/// Delete a goal's record (cancelling it first if it is live, or waiting for the cancel under way). Branches and chats are kept; the results board too unless
 /// `with_board`. A general goal's copy or scratch folders are deleted, with anything not applied.
 pub async fn delete(app: &AppHandle, id: &str, with_board: bool) -> AppResult<()> {
     let db = app.state::<AppState>().db.clone();
@@ -2168,6 +2192,12 @@ pub fn start(app: AppHandle) {
         for g in list(&db).await.unwrap_or_default() {
             let all = items(&db, &g.id).await.unwrap_or_default();
             clear_leftovers(&app, &g, &all).await;
+            if g.status == "cancelled" && all.iter().any(|i| i.status == "working") {
+                // The app closed before its cancel had saved the work.
+                if let Err(e) = cancel(&app, &g.id).await {
+                    tracing::warn!("goal {}: {e}", g.id);
+                }
+            }
             if !matches!(g.status.as_str(), "planning" | "running" | "paused") {
                 continue;
             }
@@ -2434,10 +2464,61 @@ mod tests {
         assert_eq!(files.len(), 2);
         assert_eq!(std::fs::read_to_string(src.join("a.txt")).unwrap(), "one\nTWO\nthree\n");
         assert_eq!(std::fs::read_to_string(src.join("b.txt")).unwrap(), "new\n");
-        // After applying, the copy's new starting point shows no change.
-        let mut copy = copy;
-        copy.base = crate::compete::snapshot(&copy.dir).await.unwrap();
+    }
+
+    #[tokio::test]
+    async fn apply_takes_what_was_read_and_what_comes_meanwhile_stays_a_change() {
+        let t = tempfile::tempdir().unwrap();
+        let (src, dest) = (t.path().join("notes"), t.path().join("copy"));
+        std::fs::create_dir_all(&src).unwrap();
+        std::fs::write(src.join("a.txt"), "one\n").unwrap();
+        let mut copy = crate::compete::isolate(&src, &dest).await.unwrap();
+        let db = SqlitePool::connect("sqlite::memory:").await.unwrap();
+        crate::db::MIGRATOR.run(&db).await.unwrap();
+        let goal = Goal { folder: src.to_string_lossy().into_owned(), kind: "general".into(), ..goal() };
+        std::fs::write(dest.join("b.txt"), "read\n").unwrap();
+        let read = crate::compete::diff_now(&copy).await.unwrap().1;
+        std::fs::write(dest.join("né.txt"), "not read\n").unwrap();
+        let e = apply_copy(&db, &goal, &mut copy, Some(&read)).await.unwrap_err();
+        assert!(matches!(&e, AppError::Conflict(m) if m.starts_with("stale:")), "{e}");
+        assert!(!src.join("b.txt").exists() && !src.join("né.txt").exists());
+
+        // A worker writes as soon as the first of it is in the folder: it isn't there, so it is still offered.
+        let (seen, late) = (src.join("b.txt"), dest.join("late.txt"));
+        let worker = std::thread::spawn(move || {
+            while !seen.exists() {
+                std::thread::yield_now();
+            }
+            std::fs::write(late, "late\n").unwrap();
+        });
+        let read = crate::compete::diff_now(&copy).await.unwrap().1;
+        assert_eq!(apply_copy(&db, &goal, &mut copy, Some(&read)).await.unwrap(), ["b.txt", "né.txt"]);
+        worker.join().unwrap();
+        assert!(!src.join("late.txt").exists());
+        assert_eq!(crate::compete::diff_stat(&crate::compete::diff(&copy).await.unwrap()).files, ["late.txt"]);
+        // A script names no tree: what is there now is applied.
+        assert_eq!(apply_copy(&db, &goal, &mut copy, None).await.unwrap(), ["late.txt"]);
         assert!(crate::compete::diff(&copy).await.unwrap().trim().is_empty());
+    }
+
+    #[tokio::test]
+    async fn a_delete_waits_for_the_cancel_that_is_saving_the_work() {
+        let db = SqlitePool::connect("sqlite::memory:").await.unwrap();
+        crate::db::MIGRATOR.run(&db).await.unwrap();
+        let id = new_id();
+        sqlx::query("INSERT INTO goals (id, title, description, folder, base_branch, goal_branch, status, created_at, updated_at) VALUES (?1, 'T', 'd', '/f', 'main', 'goal/t', 'running', 0, 0)").bind(&id).execute(&db).await.unwrap();
+        sqlx::query("INSERT INTO goal_items (id, goal_id, position, title, status, created_at, updated_at) VALUES ('i', ?1, 1, 'I', 'working', 0, 0)").bind(&id).execute(&db).await.unwrap();
+        let cancel = to_end(&db, &id).await.unwrap().1;
+        assert!(cancel.is_some());
+        set_status(&db, &id, "cancelled", None).await.unwrap();
+        let mut delete = Box::pin(to_end(&db, &id));
+        assert!(tokio::time::timeout(Duration::from_millis(100), &mut delete).await.is_err(), "it went on while the work was being saved");
+        sqlx::query("UPDATE goal_items SET status = 'pending'").execute(&db).await.unwrap();
+        drop(cancel);
+        assert!(delete.await.unwrap().1.is_none(), "saved: nothing left to do");
+        // A cancel the app closed on is finished by the next one to ask.
+        sqlx::query("UPDATE goal_items SET status = 'working'").execute(&db).await.unwrap();
+        assert!(to_end(&db, &id).await.unwrap().1.is_some());
     }
 
     #[test]

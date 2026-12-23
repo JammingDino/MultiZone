@@ -1243,20 +1243,8 @@ pub async fn update(app: &AppHandle, pack_id: &str, choices: &HashMap<String, St
     if prev.up_to_date {
         return Ok(out);
     }
-    let mut tracked = rec.tracked();
-    let mut map = rec.map();
-
-    let adds = |d: &ItemDiff| d.status == "added" || (d.status == "changed" && what_to_do(d, choices) == Do::Both);
-    let added = subpack(&new, |k, id| prev.items.iter().any(|d| d.kind == k && d.pack_id == id && adds(d)));
-    let r = packs::install_seeded(app, &added, map.clone(), zone_map(&db, &tracked).await?).await?;
-    map.extend(r.mcp_map.clone());
-    // One kept beside the new version is the user's own from now on.
-    tracked.retain(|t| !r.installed.iter().any(|i| i.kind == t.kind && i.pack_id == t.pack_id));
-    tracked.extend(track(&db, &r.installed).await?);
-    out.added = r.installed.iter().map(|i| i.name.clone()).collect();
-    out.failures = r.failures;
+    let (tracked, map, failed) = add_items(&db, &rec, &new, &prev, choices, &mut out, |pack, map, zones| async move { packs::install_seeded(app, &pack, map, zones).await }).await?;
     let zones = zone_map(&db, &tracked).await?;
-    let failed: HashSet<(&str, String)> = prev.items.iter().filter(|d| adds(d) && !r.installed.iter().any(|i| i.kind == d.kind && i.pack_id == d.pack_id)).map(|d| (d.kind, d.pack_id.clone())).collect();
     let mut wrote = Vec::new();
     let done = change_items(&db, &rec, &new, &prev, choices, tracked, &map, &zones, failed, from_agent, &mut out, &mut wrote).await;
     for (kind, id, row) in wrote {
@@ -1268,6 +1256,35 @@ pub async fn update(app: &AppHandle, pack_id: &str, choices: &HashMap<String, St
         }
     }
     done.map(|_| out)
+}
+
+type Added = (Vec<Tracked>, HashMap<String, String>, HashSet<(&'static str, String)>);
+
+/// The part of an [`update`] that installs what is new, one item at a time with the record saved after each: closed halfway,
+/// the next update adds only the rest. Gives what is tracked now, the servers' ids, and what couldn't be installed.
+async fn add_items<F: std::future::Future<Output = AppResult<packs::InstallResult>>>(
+    db: &SqlitePool, rec: &Rec, new: &Value, prev: &UpdatePreview, choices: &HashMap<String, String>, out: &mut UpdateResult,
+    install: impl Fn(Value, HashMap<String, String>, HashMap<String, String>) -> F,
+) -> AppResult<Added> {
+    let (old, mut tracked, mut map, mut failed) = (rec.base(), rec.tracked(), rec.map(), HashSet::new());
+    let mut left: HashSet<(&str, String)> = prev.items.iter().filter(|d| matches!(d.status, "added" | "changed")).map(|d| (d.kind, d.pack_id.clone())).collect();
+    for d in prev.items.iter().filter(|d| d.status == "added" || (d.status == "changed" && what_to_do(d, choices) == Do::Both)) {
+        let one = subpack(new, |k, id| d.kind == k && d.pack_id == id);
+        let r = install(one, map.clone(), zone_map(db, &tracked).await?).await?;
+        map.extend(r.mcp_map);
+        // One kept beside the new version is the user's own from now on.
+        tracked.retain(|t| !r.installed.iter().any(|i| i.kind == t.kind && i.pack_id == t.pack_id));
+        tracked.extend(track(db, &r.installed).await?);
+        let key = (d.kind, d.pack_id.clone());
+        left.remove(&key);
+        if r.installed.is_empty() {
+            failed.insert(key);
+        }
+        out.added.extend(r.installed.into_iter().map(|i| i.name));
+        out.failures.extend(r.failures);
+        save(db, rec, new, &old, prev, &tracked, &map, &left, &failed).await?;
+    }
+    Ok((tracked, map, failed))
 }
 
 /// The part of an [`update`] after what is new was installed (`tracked` has it, but for the `failed`). The record is
@@ -1819,6 +1836,35 @@ mod tests {
         let (mut out, mut wrote) = Default::default();
         change_items(db, rec, new, &prev, &choices, rec.tracked(), &rec.map(), &zone_map(db, &rec.tracked()).await.unwrap(), HashSet::new(), false, &mut out, &mut wrote).await.unwrap();
         (record(db, "s", "p").await.unwrap().unwrap(), out)
+    }
+
+    #[tokio::test]
+    async fn an_update_cut_short_adds_nothing_twice() {
+        let db = db().await;
+        let v1 = whole(&["one"], auto("p", json!([])));
+        let mut v2 = v1.clone();
+        v2["savedRuns"] = json!([{"id": "q1", "name": "One", "template": "one", "params": []}, {"id": "q2", "name": "Two", "template": "two", "params": []}]);
+        let (rec, ..) = put_in(&db, &v1, false).await;
+        sqlx::query("INSERT INTO library_installs (id, source, pack_id, name, version, base_pack, items, mcp_map, installed_at, updated_at) VALUES ('r', 's', 'p', 'P', '1', ?1, ?2, '{}', 0, 0)")
+            .bind(&rec.base_pack).bind(&rec.items).execute(&db).await.unwrap();
+        // The app closes at the second one.
+        let install = |closes: bool| { let db = db.clone(); move |pack: Value, map, _| { let db = db.clone(); async move {
+            let r = &pack["savedRuns"][0];
+            if closes && r["id"] == "q2" { return Err(AppError::Other("closed".into())); }
+            let id = crate::commands::new_id();
+            sqlx::query("INSERT INTO saved_runs (id, name, template, params, created_at, updated_at) VALUES (?1, ?2, ?3, '[]', 0, 0)").bind(&id).bind(str_of(r, "name")).bind(str_of(r, "template")).execute(&db).await?;
+            Ok(packs::InstallResult { installed: vec![Installed { pack_id: pid(r), kind: "savedRun", id, name: str_of(r, "name").into() }], mcp_map: map, ..Default::default() })
+        } } };
+        for (closes, adds) in [(true, vec!["q1", "q2"]), (false, vec!["q2"])] {
+            let rec = record(&db, "s", "p").await.unwrap().unwrap();
+            let items = compare(&db, &rec, &v2).await.unwrap();
+            assert_eq!(items.iter().filter(|d| d.status == "added").map(|d| d.pack_id.as_str()).collect::<Vec<_>>(), adds);
+            assert_eq!(rec.version, "1");
+            let prev = UpdatePreview { pack_id: "p".into(), name: "P".into(), from_version: "1".into(), to_version: "2".into(), up_to_date: false, items, runs_code: vec![], seen: String::new() };
+            assert_eq!(add_items(&db, &rec, &v2, &prev, &HashMap::new(), &mut UpdateResult::default(), install(closes)).await.is_err(), closes);
+        }
+        assert_eq!(sqlx::query_scalar::<_, String>("SELECT name FROM saved_runs ORDER BY name").fetch_all(&db).await.unwrap(), ["One", "Two"]);
+        assert_eq!(record(&db, "s", "p").await.unwrap().unwrap().version, "2");
     }
 
     /// The zone was never given the stricter rule of a version the user passed over: the next one brings it.

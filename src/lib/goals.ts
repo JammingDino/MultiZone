@@ -88,7 +88,7 @@ export type Goal = {
 };
 
 /** What a folder-copy goal's workers changed in the copy, against the folder as it was copied. */
-export type GoalChanges = { folder: string; files: string[]; added: number; removed: number; patch: string };
+export type GoalChanges = { folder: string; files: string[]; added: number; removed: number; patch: string; /** Names the copy as it was read: apply refuses when it changed since. */ tree?: string };
 
 export type GoalKind = "code" | "general";
 

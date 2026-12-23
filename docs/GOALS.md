@@ -30,8 +30,8 @@ Research, writing, planning, a trip, a purchase decision (`kind: "general"`). Th
 
 A goal that isn't code may also be given a `folder` (a folder of notes, drafts or data; it need not be git). The app copies it once (an instant clone on a Mac, else a plain copy; the app's own data folders are refused) into the goal's own folder, and every worker and the lead work in that copy: **your folder is not written to until you press Apply.** Workers are told to touch only the files their item needs, as they share the copy.
 
-- The goal page shows **Changes in the copy**: the files, lines added and removed, and the patch to read. **Apply to my folder** writes all of it, or none: if you changed a file meanwhile that the workers also changed, nothing is written and it says so. The write is checkpointed on the lead's chat. After applying, the copy is the new starting point, so the panel shows only later changes.
-- `GET /api/goals/:id/changes` reads them (`{folder, files, added, removed, patch}`), `POST /api/goals/:id/apply` applies them. Applying is the user's yes: an agent's call is refused. Starting a folder-copy goal over the API: `{"kind":"general","folder":"/abs/folder",...}`; the goal's JSON has `folderCopy: true`.
+- The goal page shows **Changes in the copy**: the files, lines added and removed, and the patch to read. **Apply to my folder** writes all of it, or none: if you changed a file meanwhile that the workers also changed, nothing is written and it says so. The write is checkpointed on the lead's chat. Only what the panel showed is applied: if a worker changed the copy since, nothing is written and the panel shows the changes as they are now. After applying, what was applied is the new starting point, so the panel shows only later changes.
+- `GET /api/goals/:id/changes` reads them (`{folder, files, added, removed, patch, tree}`), `POST /api/goals/:id/apply` applies them. Send `{tree}` to apply only what you read (409 if the copy changed since); without it, what is there now is applied. Applying is the user's yes: an agent's call is refused. Starting a folder-copy goal over the API: `{"kind":"general","folder":"/abs/folder",...}`; the goal's JSON has `folderCopy: true`.
 - Cancelling the goal keeps the copy: the page still shows what changed, and **Apply to my folder** still works.
 - Deleting the goal removes the copy, with anything not applied. The confirm says how many changed files that is.
 
@@ -66,14 +66,14 @@ All routes take the session token like every other route. Changes emit `goals-ch
 | `GET /api/goals` | Every goal, newest first, with `itemsTotal`, `itemsMerged` (merged or done), `openCards`, `spentUsd` |
 | `POST /api/goals` | Start one: `{description, kind? ("code" with a folder, else "general"), folder (code), title?, finishLine? (general), baseBranch?, leadZoneId?, workerZoneId?, workerModel?, testCommand? (code), capUsd?, deadlineAt?, checkinMinutes? (60, 5 to 10080), maxWorkers? (1-2 for code, 1-3 for general), sandboxed? (true)}` → the goal as below |
 | `GET /api/goals/:id` | The goal: `kind`, `status` (planning, running, paused, done, capped, cancelled), `note`, `goalBranch` (empty for general), `boardId` (general: the results board, `GET /api/boards/:id`), `finishLine`, `finishChecks`, `leadChatId`, `scheduleId`, `spentUsd`, `tokens`; `items` (the plan and its workers: `status` pending, working, merged (code), done (general), failed or skipped, `branch`, `workDir`, `chatId`, `attempts`, `note`); `cards` (newest first: `kind` item, question, checkin or note, `title`, `body`, `question`, `rating`, `ticked`, `comment`, `answeredAt`, `fedBackAt`) |
-| `GET /api/goals/:id/changes` | A copy goal's changes not yet applied: `{folder, files, added, removed, patch}`. A general goal without a folder: the files in its scratch folders (`scratch: true`) |
+| `GET /api/goals/:id/changes` | A copy goal's changes not yet applied: `{folder, files, added, removed, patch, tree}`. A general goal without a folder: the files in its scratch folders (`scratch: true`) |
 | `POST /api/goals/:id/pause` | Pause |
 | `POST /api/goals/:id/resume` | Resume a paused or capped goal; `{capUsd?}` raises the cap |
 | `POST /api/goals/:id/cancel` | Cancel. Keeps the work (see "What Cancel keeps") |
 | `POST /api/goals/:id/checkin` | Check in now (204; the turn runs on) |
 | `POST /api/goals/:id/items` | Replace the items not yet started: `{items: [{title or step, detail?, acceptance?}]}`; merged, failed and working ones stay, and one named again is not added twice |
 | `POST /api/goal-cards/:id` | Answer a card: `{rating? 1-10, ticked?, comment?}` (an empty comment clears it) |
-| `DELETE /api/goals/:id` | Cancel if live, then delete the record. Branches and chats stay. **A general goal's copy or scratch folders are deleted, with changes never applied** (read `GET /api/goals/:id/changes` first). `?deleteBoard=true` also deletes the results board, default keep |
+| `DELETE /api/goals/:id` | Cancel if live, then delete the record, once the workers have stopped and their work is saved. Branches and chats stay. **A general goal's copy or scratch folders are deleted, with changes never applied** (read `GET /api/goals/:id/changes` first). `?deleteBoard=true` also deletes the results board, default keep |
 
 The workers' and the lead's chats are ordinary chats: read them with `GET /api/chats/:id/messages`. The check-in clock is `GET /api/schedules` (the run named "Goal check-in: ..."); `POST /api/schedules/:id/run` checks in now, as the clock does.
 
