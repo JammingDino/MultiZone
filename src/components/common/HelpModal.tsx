@@ -12,7 +12,7 @@ export function HelpModal({ topic, onClose }: { topic: string | null; onClose: (
   // A topic opened from elsewhere (a Try-it, a "?") can sit below the fold of the list.
   useEffect(() => { if (topic) document.getElementById(`help-${topic}`)?.scrollIntoView({ block: "nearest" }); }, [topic]);
   return (
-    <Modal onClose={onClose} header={<ModalTitle>Help</ModalTitle>} size="dialog" className="h-[min(52rem,86vh)] w-[35rem]">
+    <Modal onClose={onClose} header={<ModalTitle>Help</ModalTitle>} size="dialog" className="mz-help h-[min(52rem,86vh)] w-[35rem]">
       <div className="flex min-h-0 flex-1 flex-col">
         <label className="mx-4 mt-3 flex shrink-0 items-center gap-2 rounded-md border border-[var(--color-border)] px-2.5">
           <Search size={14} className="text-[var(--color-text-muted)]" />

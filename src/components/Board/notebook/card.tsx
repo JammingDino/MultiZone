@@ -201,7 +201,7 @@ export function NotebookView({ id, it, w, h, tier, board, handle, sheet }: ViewP
     </>;
   } else body = trouble ?? (working || holds ? <>{strip}<p className="nb-one nb-quiet">{working ? step : "Nothing was said in it."}</p></> : <>
     <div className="nb-acts nb-start"><button type="button" className="nb-btn yes" onClick={() => void record()}><Mic size={13} />Record</button><button type="button" className="nb-btn" onClick={() => file.current?.click()}><FileAudio size={13} />Audio file…</button></div>
-    {!low && <p className="nb-quiet nb-hint">Or drop a recording on it.</p>}
+    {!low && <p className="nb-quiet nb-hint">{sheet ? "What was said, a summary and the to-dos come here afterwards." : "Or drop a recording on it."}</p>}
   </>);
 
   return (

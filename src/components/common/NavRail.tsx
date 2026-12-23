@@ -26,7 +26,7 @@ export function NavRail({ children }: { children: ReactNode }) {
     <nav
       ref={ref}
       onKeyDown={(e) => rovingKeyDown(e, "[data-nav-item]", { select: true })}
-      className="mz-strip flex w-48 shrink-0 flex-col gap-px overflow-y-auto border-r border-[var(--color-border)] p-2 text-sm narrow:w-full narrow:flex-none narrow:flex-row narrow:overflow-x-auto narrow:overflow-y-hidden narrow:border-r-0 narrow:border-b">
+      className="mz-strip mz-fade-end flex w-48 shrink-0 flex-col gap-px overflow-y-auto border-r border-[var(--color-border)] p-2 pb-0 text-sm narrow:w-full narrow:pb-2 narrow:flex-none narrow:flex-row narrow:overflow-x-auto narrow:overflow-y-hidden narrow:border-r-0 narrow:border-b">
       {children}
     </nav>
   );
@@ -35,7 +35,7 @@ export function NavRail({ children }: { children: ReactNode }) {
 /** A heading in the rail. Hidden in the narrow strip, where it would read as another tab. */
 export function NavGroup({ label }: { label: string }) {
   return (
-    <div className="mt-2 px-2 pb-1 pt-1 text-2xs font-semibold text-[var(--color-text-muted)] first:mt-0 narrow:hidden">
+    <div className="mt-1 px-2 pb-0.5 pt-1 text-2xs font-semibold text-[var(--color-text-muted)] first:mt-0 narrow:hidden">
       {label}
     </div>
   );
