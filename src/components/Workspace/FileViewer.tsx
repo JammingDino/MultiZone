@@ -862,6 +862,7 @@ function Editor({
   const gutterRef = useRef<HTMLDivElement>(null);
   const guideRef = useRef<HTMLDivElement>(null);
   const layerRef = useRef<HTMLDivElement>(null);
+  const leave = useRef(false);
   const lines = useMemo(() => value.split("\n").length, [value]);
   const numbers = useMemo(() => Array.from({ length: lines }, (_, i) => i + 1).join("\n"), [lines]);
   const guides = useMemo(() => indentGuides(value), [value]);
@@ -874,8 +875,12 @@ function Editor({
       onSave();
       return;
     }
+    // Tab writes spaces; after Escape it goes on to the next control, so the keyboard isn't held here.
+    const leaving = leave.current;
+    leave.current = e.key === "Escape";
+    if (leaving) return;
     // Ctrl+Tab is the pane's, to go to its next tab.
-    if (e.key === "Tab" && !e.shiftKey && !e.ctrlKey && !e.metaKey) {
+    if (e.key === "Tab" && !readOnly && !e.shiftKey && !e.ctrlKey && !e.metaKey) {
       e.preventDefault();
       const el = e.currentTarget;
       const { selectionStart: start, selectionEnd: end } = el;
@@ -940,6 +945,8 @@ function Editor({
           </div>
         )}
         <textarea
+          aria-label={path.split(/[\\/]/).pop()}
+          aria-description={readOnly ? undefined : "Tab writes spaces. To leave, press Escape, then Tab."}
           value={value}
           readOnly={readOnly}
           onChange={(e) => onChange(e.target.value)}

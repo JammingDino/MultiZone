@@ -1,5 +1,7 @@
 import { useEffect, useRef, useState } from "react";
 import { ChevronLeft, ChevronRight, GripVertical, LayoutList, MoveLeft, MoveRight, Pencil, Plus, Trash2 } from "lucide-react";
+import { rovingKeyDown } from "@/lib/keyboard";
+import { useDialogFocus } from "@/lib/useDialogFocus";
 import { dropIndex, pageName, type BoardPage } from "@/lib/boardPages";
 
 const btn = "rounded text-[var(--color-text-muted)] hover:text-[var(--color-text)] disabled:opacity-40";
@@ -28,7 +30,7 @@ export function PageStrip({ pages, cur, hasItems, onGo, onAdd, onRename, onMove,
     <div role="group" aria-label="Pages" className="mz-board-bar mz-ink-bare pointer-events-auto flex items-center gap-0.5 text-xs">
       <button type="button" aria-label="Pages list" title="All pages: click to go, drag to move" aria-expanded={list} onClick={() => setList((o) => !o)} className={btn}><LayoutList /></button>
       {many && !brief && <button type="button" aria-label="Previous page" title="Previous page" disabled={cur === 0} onClick={() => onGo(cur - 1)} className={btn}><ChevronLeft /></button>}
-      <div ref={tabs} role="tablist" aria-label="Board pages" onScroll={measure}
+      <div ref={tabs} role="tablist" aria-label="Board pages" onScroll={measure} onKeyDown={(e) => rovingKeyDown(e, '[role="tab"]', { orientation: "horizontal", select: true })}
         style={cut ? { maskImage: `linear-gradient(to right, ${cut.includes("l") ? "transparent, black 20px" : "black"}, ${cut.includes("r") ? "black calc(100% - 20px), transparent" : "black"})` } : undefined}
         className="flex min-w-0 gap-0.5 overflow-x-auto [scrollbar-width:none]">
         {pages.map((p, i) => i === cur && renaming ? (
@@ -36,7 +38,7 @@ export function PageStrip({ pages, cur, hasItems, onGo, onAdd, onRename, onMove,
             onBlur={(e) => done(e.target.value)} onKeyDown={(e) => { if (e.key === "Enter") e.currentTarget.blur(); if (e.key === "Escape") { e.currentTarget.value = p.name; e.currentTarget.blur(); } }}
             className="w-28 rounded border border-[var(--color-accent)] bg-[var(--color-bg)] px-1.5 outline-none" />
         ) : (
-          <button key={p.id} type="button" role="tab" aria-selected={i === cur} onClick={() => onGo(i)} onDoubleClick={() => i === cur && setRenaming(true)}
+          <button key={p.id} type="button" role="tab" aria-selected={i === cur} tabIndex={i === cur ? 0 : -1} onClick={() => onGo(i)} onDoubleClick={() => i === cur && setRenaming(true)}
             className={`max-w-32 shrink-0 rounded ${brief ? "px-1.5" : "px-2.5"} ${i === cur ? "bg-[color-mix(in_srgb,var(--color-text)_8%,transparent)] font-semibold text-[var(--color-text)]" : "text-[var(--color-text-muted)] hover:text-[var(--color-text)]"}`}><span className="truncate">{pageName(p, i)}</span></button>
         ))}
       </div>
@@ -65,6 +67,7 @@ function PagesList({ pages, cur, thumb, onGo, onReorder, onClose, down }: { down
   const [drag, setDrag] = useState<{ from: number; y: number; to: number } | null>(null);
   const rows = useRef<(HTMLLIElement | null)[]>([]);
   const box = useRef<HTMLDivElement>(null);
+  useDialogFocus(box);
   const key = pages.map((p) => p.id).join();
   useEffect(() => {
     let gone = false;
@@ -88,7 +91,7 @@ function PagesList({ pages, cur, thumb, onGo, onReorder, onClose, down }: { down
           <li key={p.id} ref={(el) => { rows.current[i] = el; }}
             style={drag?.from === i ? { transform: `translateY(${drag.y}px)`, zIndex: 1, position: "relative" } : undefined}
             className={`flex items-center gap-2 rounded-xl border px-1.5 py-1 ${i === cur ? "border-[var(--color-accent)]" : "border-transparent"} ${drag && drag.to === i && drag.from !== i ? "bg-[color-mix(in_srgb,var(--color-accent)_12%,transparent)]" : "bg-[var(--color-panel)]"}`}>
-            <button type="button" onClick={() => onGo(i)} className="flex min-w-0 flex-1 items-center gap-2 text-left">
+            <button type="button" aria-current={i === cur || undefined} onClick={() => onGo(i)} className="flex min-w-0 flex-1 items-center gap-2 text-left">
               <b className="w-4 shrink-0 text-right tabular-nums text-[var(--color-text-muted)]">{i + 1}</b>
               <span className="grid h-10 w-14 shrink-0 place-items-center overflow-hidden rounded-md bg-[var(--color-bg)] shadow-[0_0_0_1px_var(--color-border)]">{pics[i] ? <img src={pics[i]!} alt="" className="max-h-full max-w-full" /> : null}</span>
               <span className="min-w-0 flex-1 truncate">{pageName(p, i)}</span>

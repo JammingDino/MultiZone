@@ -78,14 +78,16 @@ export function keepFocus() {
     const waits = [150, 350, 700, 1500];
     let twice = false;
     const look = () => {
-      const lost = !document.activeElement || document.activeElement === document.body;
+      // A dialog gives the focus back to the tab it was opened from: when another is in front by then, that one has it.
+      const at = document.activeElement, behind = !!at?.matches('[data-trellis-part="tab"][aria-selected="false"]');
+      const lost = !at || at === document.body || behind;
       // Only just gone: what took it away may be about to say where it goes (focusBack).
       if (lost && !twice) { twice = true; timer = window.setTimeout(look, 130); return; }
       // A box that let go of the focus by itself (Escape in a search) is left alone.
       if (lost && usable(el) && waits.length === 3) return;
       // Off while it works: it is likely back on in a moment, and then it is the place to be.
       if (lost && !(waits.length && (el as HTMLButtonElement).disabled && el.isConnected)) {
-        const to = nextFocus(trail, page) ?? front();
+        const to = (behind ? null : nextFocus(trail, page)) ?? front();
         // By touch, a text box would bring up the on-screen keyboard.
         if (to && !(to.matches("input, textarea") && matchMedia("(pointer: coarse)").matches)) return to.focus({ preventScroll: el.isConnected });
       }

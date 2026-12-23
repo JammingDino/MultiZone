@@ -16,7 +16,7 @@ import { whenSeen } from "@/lib/appActivity";
 import * as api from "@/lib/tauri";
 import { plainError, rawError } from "@/lib/errors";
 import { reportError } from "@/lib/reportError";
-import { isModEnter } from "@/lib/keyboard";
+import { isModEnter, lastPress, rovingKeyDown, tabbables, wrapTab } from "@/lib/keyboard";
 import { PRESSURE_AMOUNT, withAmount, wrapText, bendPoint, bendTo, connectorPath, calibrate, inlineTex, attachDim, fmtArea, pathLen, polyArea, constrainDrag, fmtLen, rulerGeometry, bounds, bindEnds, bindable, cleanItems, undrawn, cloneItems, cornerAt, turnHandleAt, ensureId, labelPoint, mathKey, mathSizes, relink, within, fitClear, type Clear, fitView, isFlowchart, itemsText, itemWords, rubAlong, hits, inBox, inLasso, moveItem, resizeBy, scaleItem, toBoard, unionBox, zoomAt, type Box, type View } from "@/lib/board";
 import { arcPoints, momentArrow } from "@/lib/boardArc";
 import { growTree, snapAt, SNAP_WORD, GRID_STEP, flipItems, frameAround, framesOf, guideTargets, insideFrames, reorder, snapGrid, snapMove, isOneGroup, toggleGroup, withGroups, type Guide, type GapMark } from "@/lib/boardArrange";
@@ -385,6 +385,9 @@ function OpenBoard({ boardId, onGone }: { boardId: string; onGone: () => void })
   const layerRef = useRef<HTMLDivElement>(null), refit = useRef(() => {});
   /** The rail's flyout that is open, and the tool each rail group last had. */
   const [fly, setFly] = useState<{ g: string; x: number; y: number } | null>(null);
+  // Opened by a key, the other tools of a group and the history and info panels take the focus; by mouse the board keeps it.
+  const flyRef = useRef<HTMLDivElement>(null), sideRef = useRef<HTMLDivElement>(null);
+  useEffect(() => { const el = flyRef.current; if (el && lastPress.key) (el.querySelector<HTMLElement>('[aria-checked="true"]') ?? tabbables(el)[0])?.focus(); }, [fly]);
   const [groupPick, setGroupPick] = useState<Record<string, Tool>>({ select: "select", shapes: "rect", link: "connector", measure: "measure", insert: "graph" });
   /** The look new shapes, strokes and text get, from the style panel. */
   const [fillIn, setFillIn] = useState("");
@@ -428,6 +431,7 @@ function OpenBoard({ boardId, onGone }: { boardId: string; onGone: () => void })
   const [pages, setPages] = useState<BoardPage[]>(normPages());
   const [curN, setCurN] = useState(0);
   const [panel, setPanel] = useState<"history" | "info" | null>(null);
+  useEffect(() => { const el = sideRef.current; if (el && lastPress.key) tabbables(el)[0]?.focus(); }, [panel]);
   /** The room the items take against the limit (from the app on each read and save), and what a save the limit refused had. */
   const [room, setRoom] = useState<Board["size"]>(), [refused, setRefused] = useState<number | null>(null), [slow, setSlow] = useState(false);
   /** The meeting notebook on this board (docs/NOTEBOOK.md). */
@@ -1372,6 +1376,7 @@ function OpenBoard({ boardId, onGone }: { boardId: string; onGone: () => void })
     trail.current = [];
     laser.current = null;
     setPresent(false);
+    wrapRef.current?.focus({ preventScroll: true }); // the bar with "Leave" on it is gone
     const kept = views.current[cur.current];
     if (kept) view.current = kept;
     else window.setTimeout(() => { const cv = canvasRef.current; if (cv && !presenting.current) { view.current = fitView(strokes.current, cv.clientWidth, cv.clientHeight, 40, openZoom()); redraw(); } }, 60); // a page first seen while presenting: fitted once the board is its own size again
@@ -2576,6 +2581,7 @@ function OpenBoard({ boardId, onGone }: { boardId: string; onGone: () => void })
     goHit(find.hits[k]);
   };
   const openFind = () => setFind((f) => f ?? { q: "", n: 0, hits: [] });
+  const closeFind = () => { setFind(null); wrapRef.current?.focus({ preventScroll: true }); };
   /** The board a linked item points to, and a way to open it beside this one. */
   const followLink = (id: string) => {
     if (id.startsWith("@")) { // another page of this board
@@ -3691,6 +3697,8 @@ function OpenBoard({ boardId, onGone }: { boardId: string; onGone: () => void })
     if (e.key !== "Escape" && inField(e)) return; // typed in a panel's field: its own, whatever is held with it
     if (presenting.current) {
       const k = e.key;
+      if ((k === "Enter" || k === " ") && (e.target as HTMLElement).closest("button")) return; // it presses the button it is on
+      if (k === "Tab") return wrapTab(e as React.KeyboardEvent<HTMLElement>, wrapRef.current!); // the panes behind are out of sight
       if (["ArrowRight", "ArrowDown", "PageDown", " ", "Enter"].includes(k)) presentStep(1);
       else if (["ArrowLeft", "ArrowUp", "PageUp", "Backspace"].includes(k)) presentStep(-1);
       else if (k === "Home") goPage(0, true);
@@ -3863,6 +3871,7 @@ function OpenBoard({ boardId, onGone }: { boardId: string; onGone: () => void })
       </button>
     );
   };
+  const flyBack = () => railRef.current?.querySelector<HTMLElement>('[aria-expanded="true"]')?.focus();
   const railGap = <span aria-hidden className="mx-1 h-6 w-px shrink-0 bg-[var(--color-border)]" />;
   // The Add panel: docked, it stands beside the board (or, with no room there, along its bottom) and stays; else it is a pop-up over the toolbar.
   const addMode = !shown.addDocked ? "pop" : roomy ? "side" : "sheet", addOpen = !present && (addMode === "side" ? chrome && shown.add : addHere), addByHand = useRef(false);
@@ -4211,7 +4220,15 @@ function OpenBoard({ boardId, onGone }: { boardId: string; onGone: () => void })
       {up && !toolsOn && !phoneOn && <EdgeTab side="bottom" what="tools" open={false} onToggle={() => setApp({ boardToolsShown: true })} style={{ bottom: under - EDGE }} className="left-1/2 -ml-6" />}
       {fly && toolsOn && (
         <div role="menu" aria-label="More tools" onPointerDown={(e) => e.stopPropagation()}
-          ref={(el) => { if (el) el.style.left = `${Math.max(8, Math.min(el.offsetParent!.clientWidth - el.offsetWidth - 8, fly.x - el.offsetWidth / 2))}px`; }}
+          onKeyDown={(e) => {
+            rovingKeyDown(e, "button");
+            if (e.key !== "Escape" && e.key !== "Tab") return;
+            e.stopPropagation();
+            if (e.key === "Escape") flyBack();
+            setFly(null);
+          }}
+          onClick={() => lastPress.key && flyBack()}
+          ref={(el) => { flyRef.current = el; if (el) el.style.left = `${Math.max(8, Math.min(el.offsetParent!.clientWidth - el.offsetWidth - 8, fly.x - el.offsetWidth / 2))}px`; }}
           style={{ bottom: fly.y, "--pop-from": "50% 100%" } as React.CSSProperties}
           className="mz-ink mz-ink-pop pointer-events-auto absolute z-40 flex max-w-[min(480px,calc(100%-16px))] flex-wrap justify-center gap-1 rounded-[25.6px] bg-[var(--color-panel)] p-1.5">
           {GROUPS[fly.g]!.map(([t, label, Icon]) => (
@@ -4613,7 +4630,8 @@ function OpenBoard({ boardId, onGone }: { boardId: string; onGone: () => void })
       )}
       {narrow && bottomOn && pageStrip(true)}
       {panel && ( // clear of the tools at the left and the fold tab above
-      <div style={{ marginLeft: notebookTakes && shown.notebookSide === "left" ? NOTEBOOK_W : 0 }} className="flex flex-col">
+      <div style={{ marginLeft: notebookTakes && shown.notebookSide === "left" ? NOTEBOOK_W : 0 }} ref={sideRef} className="flex flex-col"
+        onKeyDown={(e) => { if (e.key === "Escape") { e.stopPropagation(); setPanel(null); wrapRef.current?.focus({ preventScroll: true }); } }}>
       {panel === "info" && <BoardInfo boardId={boardId} raise={raiseNow} />}
       {panel === "history" && <HistoryPanel boardId={boardId} onBefore={async () => { if (saveTimer.current) await save(); }} onRestored={(b) => {
         setBoardAs(b);
@@ -4638,7 +4656,7 @@ function OpenBoard({ boardId, onGone }: { boardId: string; onGone: () => void })
         </div>
       , layerRef.current)}
       {regionPick && canvasRef.current && wrapRef.current && createPortal(<RegionPick canvas={canvasRef.current} view={view} redraw={redraw} done={regionPick} />, wrapRef.current)}
-      {calc !== null && <CalcPanel text={calc} onText={setCalc} onClose={() => { setCalc(null); canvasRef.current?.focus(); }} onPlace={(s) => {
+      {calc !== null && <CalcPanel text={calc} onText={setCalc} onClose={() => { setCalc(null); wrapRef.current?.focus({ preventScroll: true }); }} onPlace={(s) => {
         const cv = canvasRef.current!, [cx, cy] = board({ x: cv.clientWidth / 3, y: cv.clientHeight / 3 });
         commit([...strokes.current, { t: "text", x: cx, y: cy, s, c: colour, size: 18 }]);
         redraw();
@@ -4735,12 +4753,12 @@ function OpenBoard({ boardId, onGone }: { boardId: string; onGone: () => void })
           <Search size={14} className="shrink-0 text-[var(--color-text-muted)]" />
           <input autoFocus aria-label="Search the board" placeholder="Find words on this board" value={find.q}
             onChange={(e) => runFind(e.target.value)}
-            onKeyDown={(e) => { e.stopPropagation(); if (e.key === "Enter") { e.preventDefault(); stepFind(e.shiftKey ? -1 : 1); } else if (e.key === "Escape") setFind(null); }}
+            onKeyDown={(e) => { e.stopPropagation(); if (e.key === "Enter") { e.preventDefault(); stepFind(e.shiftKey ? -1 : 1); } else if (e.key === "Escape") closeFind(); }}
             className="min-w-0 flex-1 bg-transparent py-1 outline-none" />
           <span className="shrink-0 tabular-nums text-[var(--color-text-muted)]">{find.q.trim() ? (find.hits.length ? `${find.n + 1} of ${find.hits.length}` : "none") : ""}</span>
           <button type="button" aria-label="Previous match" disabled={!find.hits.length} onClick={() => stepFind(-1)} className="rounded p-1 disabled:opacity-40"><ChevronLeft size={14} /></button>
           <button type="button" aria-label="Next match" disabled={!find.hits.length} onClick={() => stepFind(1)} className="rounded p-1 disabled:opacity-40"><ChevronRight size={14} /></button>
-          <button type="button" aria-label="Close search" onClick={() => setFind(null)} className="rounded p-1"><X size={14} /></button>
+          <button type="button" aria-label="Close search" onClick={closeFind} className="rounded p-1"><X size={14} /></button>
         </div>
       )}
       </div>
@@ -4932,7 +4950,7 @@ function CalcPanel({ text, onText, onPlace, onClose }: { text: string; onText: (
   const names = [...vals.keys()];
   const placed = lines.filter((l) => l.out).map((l) => { const name = /^\s*([A-Za-z_]\w*)\s*=/.exec(l.src); return `${name ? name[1] : l.src.trim()} = ${l.out}`; }).join("\n");
   return (
-    <div role="group" aria-label="Units calculator" className="pointer-events-auto flex w-96 max-w-full flex-col gap-1.5 mz-ink rounded-2xl bg-[var(--color-panel)] p-2 text-xs">
+    <div role="group" aria-label="Units calculator" onKeyDownCapture={(e) => { if (e.key === "Escape") { e.stopPropagation(); onClose(); } }} className="pointer-events-auto flex w-96 max-w-full flex-col gap-1.5 mz-ink rounded-2xl bg-[var(--color-panel)] p-2 text-xs">
       <div className="flex gap-2">
         <textarea ref={ta} autoFocus aria-label="Calculator lines" value={text} rows={Math.max(3, lines.length)} spellCheck={false} onChange={(e) => { walk.current = null; onText(e.target.value); }} onKeyDown={(e) => {
             e.stopPropagation();
@@ -4957,8 +4975,8 @@ function CalcPanel({ text, onText, onPlace, onClose }: { text: string; onText: (
         </div>
       )}
       <p className="text-[var(--color-text-muted)]">Units work: <code>5 km + 300 m</code>, <code>1 h to min</code>, <code>F = 2 kN</code> then <code>F*3 m</code>. So do <code>3+4i</code>, <code>[1, 2; 3, 4]</code> and <code>int(x^2, x, 0, 3)</code>. Tap an answer to use it; on a new line, Up and Down bring back the lines above. Ctrl+Shift+K opens and closes this.</p>
-      <div role="tablist" aria-label="Keypad" className="flex gap-1">
-        {[...Object.keys(CALC_KEYS), "Hide"].map((t) => <button key={t} type="button" role="tab" aria-selected={tab === t || (t === "Hide" && !tab)} onClick={() => setTab(t === "Hide" ? null : t)}
+      <div role="tablist" aria-label="Keypad" onKeyDown={(e) => rovingKeyDown(e, '[role="tab"]', { select: true })} className="flex gap-1">
+        {[...Object.keys(CALC_KEYS), "Hide"].map((t) => <button key={t} type="button" role="tab" aria-selected={tab === t || (t === "Hide" && !tab)} tabIndex={tab === t || (t === "Hide" && !tab) ? 0 : -1} onClick={() => setTab(t === "Hide" ? null : t)}
           className={`rounded px-2 py-0.5 ${tab === t ? "bg-[var(--color-accent-fill)] text-[var(--color-on-accent)]" : "text-[var(--color-text-muted)] hover:text-[var(--color-text)]"}`}>{t}</button>)}
       </div>
       {tab && (

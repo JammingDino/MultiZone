@@ -179,8 +179,8 @@ export function focusBack(selector: string, move = false) {
   const look = (more: number) => setTimeout(() => {
     if (!move && document.activeElement !== document.body) return;
     const el = [...document.querySelectorAll<HTMLElement>(selector)].find((el) => el.getClientRects().length && el.checkVisibility?.() !== false);
-    if (el) el.focus();
-    else if (more) look(more - 1);
+    el?.focus();
+    if (more && (!el || document.activeElement !== el)) look(more - 1); // not there yet, or still switched off
   }, 100);
   look(5);
 }
