@@ -32,10 +32,11 @@ import { clearDrafts } from "@/lib/drafts";
 import { clearUnsent } from "@/lib/unsentStore";
 import { clearIfRevoked } from "@/lib/revoked";
 import { setWordsOwner } from "@/lib/wordsOwner";
-import { listen as tauriListen, type UnlistenFn } from "@tauri-apps/api/event";
+import { emit as tauriEmit, listen as tauriListen, type UnlistenFn } from "@tauri-apps/api/event";
 import { GUI_ONLY, ROUTE_MAP } from "./routeMap.generated";
 import {
   buildRequest,
+  changesList,
   errorMessage,
   isBrowserRemote,
   normalizeBaseUrl,
@@ -520,13 +521,27 @@ export function invoke<T>(command: string, args: Record<string, any> = {}): Prom
   return send<T>(command, args);
 }
 
+/** This window, as [`tellOthers`] signs with. */
+export const THIS_WINDOW = Math.random().toString(36).slice(2);
+
+/**
+ * A change made in the computer's own window goes over IPC, where the server that tells phones, browser tabs and other
+ * windows of every other change doesn't see it. Without this they keep the old copy, and an editor open there saves it back.
+ */
+function tellOthers(command: string) {
+  const to = changesList(ROUTE_MAP[command]);
+  if (to) void tauriEmit("app-data-changed", { ...to, from: THIS_WINDOW }).catch(() => {});
+}
+
 async function send<T>(command: string, args: Record<string, any>): Promise<T> {
   if (localReady) await localReady;
   if (!session) {
     // The shim above sends commands back here, so falling through to the
     // shell's `invoke` from a browser would go round in a circle.
     if (localBrowser || browserRemote) throw new Error("This browser tab is no longer signed in to MultiZone.");
-    return tauriInvoke<T>(command, args);
+    const out = await tauriInvoke<T>(command, args);
+    tellOthers(command);
+    return out;
   }
 
   if (localBrowser && LOCAL_OK.has(command)) {

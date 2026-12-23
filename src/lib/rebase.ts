@@ -2,13 +2,23 @@ import { keyOf } from "./boardLive.ts";
 
 const fields = (v: unknown): v is Record<string, unknown> => !!v && typeof v === "object" && !Array.isArray(v);
 
+const inText = (v: unknown) => {
+  try { const o: unknown = typeof v === "string" && v.startsWith("{") ? JSON.parse(v) : null; return fields(o) ? o : null; } catch { return null; }
+};
+
 /**
  * A form opened on `was` and holding `mine`, when `now` is what is stored: each field changed in the form stays as typed,
  * every other one is as stored. Fields inside a field (an automation's config) are told apart the same way.
  */
 export function rebase<T>(was: T, mine: T, now: T): T {
   if (keyOf(mine) === keyOf(was)) return now;
-  if (!fields(was) || !fields(mine) || !fields(now)) return mine;
+  if (!fields(was) || !fields(mine) || !fields(now)) {
+    // A zone's tool settings are an object kept as text: told apart the same way.
+    const [a, b, c] = [was, mine, now].map(inText);
+    if (!a || !b || !c) return mine;
+    const out = rebase(a, b, c);
+    return out === c ? now : (JSON.stringify(out, null, 2) as T);
+  }
   const out: Record<string, unknown> = {};
   for (const k of Object.keys({ ...now, ...mine })) out[k] = rebase(was[k], mine[k], now[k]);
   return out as T;
