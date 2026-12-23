@@ -68,7 +68,7 @@ export function DeleteProjectDialog({
           {chatCount === 0
             ? "This project has no chats."
             : `This project has ${chatLabel}. Choose what to do with ${them}.`}
-          {" Its instructions, sources and settings go; the files in its folder and its boards stay."}
+          {" Its instructions, sources and settings go; the files in its folder, its boards, goals and automations stay."}
           {` Any study sets in it are deleted ${chatCount > 0 ? "either way" : "with it"}: their cards, notes and your answers.`}
         </p>
         <div className="flex flex-col gap-2">
