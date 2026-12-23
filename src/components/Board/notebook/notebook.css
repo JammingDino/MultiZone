@@ -51,6 +51,12 @@ html.light .nb-strip { background: color-mix(in srgb, #000 6%, transparent); }
 .nb-play:hover:enabled { filter: brightness(1.12); }
 .nb-in[data-tier="2"] .nb-play { width: 28px; height: 28px; }
 
+/* As low as it is of use: play beside the strip, and no line. */
+.nb-low { display: flex; align-items: center; gap: 8px; padding: 2px 12px 0; } .nb-low > .nb-strip { flex: 1; margin: 2px 0 0; }
+.nb-in[data-low] .nb-top { height: 34px; } .nb-in[data-low] .nb-start { padding-top: 2px; flex-wrap: nowrap; gap: 6px; } .nb-in[data-low] .nb-btn { padding-inline: 8px; }
+.nb-in[data-tier="1"] .nb-ask { flex: 1; min-height: 0; padding-top: 2px; } .nb-in[data-tier="1"] .nb-ask > p { min-height: 0; overflow-y: auto; scrollbar-width: thin; }
+.nb-ask > .nb-acts { flex-shrink: 0; }
+
 /* Open. */
 .nb-bar { display: flex; align-items: center; gap: 10px; flex-shrink: 0; min-height: 28px; padding: 9px 12px 8px; }
 .nb-time { white-space: nowrap; font-variant-numeric: tabular-nums; } .nb-time i { font-style: normal; color: var(--nb-mute); }
@@ -74,13 +80,15 @@ html.light .nb-strip { background: color-mix(in srgb, #000 6%, transparent); }
 .nb-line mark { padding: 0 1px; border-radius: 3px; background: #f5b94a55; color: inherit; }
 .nb-entry { align-items: center; padding-right: 4px; } .nb-entry i { font-style: normal; color: var(--nb-mute); } .nb-entry > .nb-icon { opacity: 0; } .nb-entry:is(:hover, :focus-within) > .nb-icon { opacity: 1; }
 .nb-back { position: absolute; left: 50%; bottom: 10px; transform: translateX(-50%); padding: 5px 12px; border-radius: 99px; font-size: 12px; font-weight: 600; background: var(--color-accent-fill, var(--color-accent)); color: var(--color-on-accent, #fff); box-shadow: 0 4px 14px #0005; }
-.nb-tabs { display: flex; align-items: center; gap: 2px; flex-shrink: 0; height: 38px; padding: 0 8px; border-top: 1px solid var(--nb-line); }
+.nb-tabs { display: flex; align-items: center; gap: 2px; flex-shrink: 0; height: 38px; padding: 0 16px 0 8px; /* clear of the corner it is sized by */ border-top: 1px solid var(--nb-line); }
 .nb-tabs > span { flex: 1; }
 .nb-tabs > [role="tab"] { min-width: 0; padding: 5px 9px; border-radius: 7px; font-size: 12px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; color: var(--nb-mute); }
 .nb-tabs > [aria-selected="true"] { background: var(--nb-soft); color: var(--on); font-weight: 600; }
 .nb-tabs > [data-check]::after { content: ""; display: inline-block; width: 6px; height: 6px; margin-left: 5px; border-radius: 99px; vertical-align: 2px; background: #f5b94a; }
-@container (max-width: 330px) { .nb-tabs { padding: 0 4px; gap: 0; } .nb-tabs > [role="tab"] { padding: 5px 6px; } .nb-time i { display: none; } }
-@container (max-width: 270px) { .nb-tabs > [role="tab"] { font-size: 11px; padding: 5px 4px; } }
+@container (max-width: 350px) { .nb-tabs { padding: 0 14px 0 4px; gap: 0; } .nb-tabs > [role="tab"] { padding: 5px 6px; font-size: 11.5px; } }
+@container (max-width: 330px) { .nb-time i { display: none; } }
+@container (max-width: 285px) { .nb-tabs > [role="tab"] { font-size: 10.5px; padding: 5px 4px; } .nb-tabs { padding-right: 10px; } }
+@container (max-width: 240px) { .nb-meta[data-long] { display: none; } }
 
 .nb-page { display: flex; flex-direction: column; gap: 8px; padding: 10px 14px 14px; user-select: text; }
 .nb-page > * { flex-shrink: 0; } .nb-page h4 { margin-top: 4px; font-size: 12px; font-weight: 650; }
@@ -109,7 +117,6 @@ html.light .nb-strip { background: color-mix(in srgb, #000 6%, transparent); }
 
 .nb-grip { position: absolute; right: 0; bottom: 0; width: 18px; height: 18px; pointer-events: auto; cursor: nwse-resize; touch-action: none; }
 .nb-grip::after { content: ""; position: absolute; right: 4px; bottom: 4px; width: 6px; height: 6px; border: solid var(--nb-mute); border-width: 0 2px 2px 0; border-bottom-right-radius: 4px; opacity: .7; }
-.nb-tabs { padding-right: 16px; } /* clear of the corner it is sized by */
 .nb-in[data-sheet] :is(.nb-top, .nb-tabs) { height: 48px; } .nb-in[data-sheet] .nb-tabs { padding-right: 8px; }
 
 /* The four looks of the Grid (Settings > Appearance): Glance and Colour have no lines, Ledger no roundings. */

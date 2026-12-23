@@ -1774,7 +1774,7 @@ function OpenBoard({ boardId, onGone }: { boardId: string; onGone: () => void })
     for (const [i, it] of strokes.current.entries()) if (it.t === "notebook") { const n = nth.get(it.notebook) ?? 0; nth.set(it.notebook, n + 1); if (`b:${it.notebook}|${n}` === key) return [i, it]; }
     return null;
   };
-  const noteWas = useRef(new Map<string, [number, number]>()); // how big each was before it was opened
+  const byGrip = useRef(false), noteWas = useRef(new Map<string, [number, number]>()); // how big each was before it was opened
   /** What the board does for the notebook in card `key` (notebook/card.tsx). */
   const noteOps = (key: string): NoteBoard => {
     const change = (p: Partial<BoardNotebook>) => { const a = noteAt(key); if (!a || readOnly.current || replay.current !== null) return; strokes.current = relink(strokes.current.map((s, k) => (k === a[0] ? { ...a[1], ...p } : s))); saveSoon(); redraw(); }; // no step of undo
@@ -1802,7 +1802,7 @@ function OpenBoard({ boardId, onGone }: { boardId: string; onGone: () => void })
       menu: (r, title, rows) => { const b = wrapRef.current!.getBoundingClientRect(); setNoteMenu({ x: (r.left - b.left) / uiK, y: (r.bottom - b.top + 4) / uiK, model: { title, main: [{ k: "rows", items: rows }] } }); },
       page: (id) => void takeRef.current().then(() => { const i = pagesRef.current.findIndex((p) => p.id === id); if (i >= 0) { setNoteSheet(null); goPage(i, true); } }),
       taken: (e) => e.button !== 0 || spaceRef.current || presenting.current || replay.current !== null,
-      grip: (e) => { const a = noteAt(key); if (a && !strokes.current[a[0]]!.lk && !readOnly.current && (tool === "select" || tool === "lasso")) { sel.current = [a[0]]; setSelN(1); } flowNow.current(key).pass(e); }, // chosen, its corner is a handle of the board's
+      grip: (e) => { const a = noteAt(key); if (a && !strokes.current[a[0]]!.lk && !readOnly.current && (tool === "select" || tool === "lasso")) { sel.current = [a[0]]; setSelN(1); byGrip.current = true; } flowNow.current(key).pass(e); byGrip.current = false; }, // the press goes to the board as one on its corner handle
       pass: (e) => flowNow.current(key).pass(e),
       leave: () => wrapRef.current?.focus({ preventScroll: true }),
     };
@@ -3269,7 +3269,7 @@ function OpenBoard({ boardId, onGone }: { boardId: string; onGone: () => void })
       const only = chosen().length === 1 ? chosen()[0] : undefined, z = view.current.z, r = endPx(e.pointerType) * ui.current / z; // the original's reach for each pointer: a line's ends, the turn handle, the eight handles
       const end = only?.t === "shape" && (only.k === "line" || only.k === "arrow") ? (Math.hypot(bx - only.x1, by - only.y1) <= r ? 1 : Math.hypot(bx - only.x2, by - only.y2) <= r ? 2 : bareLine(only) && Math.hypot(bx - bendPoint(only)[0], by - bendPoint(only)[1]) <= r ? 3 : undefined) : undefined; // 3: the bend
       const th = sb && !end && !cropRef.current && !bareLine(only) ? turnHandleAt(sb, z / ui.current, coarseNow()) : null;
-      const corner = th && Math.hypot(bx - th[0], by - th[1]) <= turnPx(e.pointerType) * ui.current / z ? 8 : sb && !end && !bareLine(only) ? cornerAt(sb, bx, by, handlePx(e.pointerType) * ui.current / z) : -1; // 8: the turn handle; a straight line has only its ends
+      const corner = byGrip.current ? 2 : th && Math.hypot(bx - th[0], by - th[1]) <= turnPx(e.pointerType) * ui.current / z ? 8 : sb && !end && !bareLine(only) ? cornerAt(sb, bx, by, handlePx(e.pointerType) * ui.current / z) : -1; // 8: the turn handle; a straight line has only its ends
       // As the original: a press on an item takes it (Shift adds or drops it) and a drag moves it at once. A picture or PDF page is written on, so it is not (below).
       let took = false;
       if (!(sb && end) && !(sb && (corner >= 0 || (bx >= sb[0] && bx <= sb[2] && by >= sb[1] && by <= sb[3])))) {

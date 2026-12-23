@@ -40,8 +40,8 @@ export function stripOf(lines: readonly Said[], ms: number, n: number): Bar[] {
       heard[i]!.set(l.speaker, (heard[i]!.get(l.speaker) ?? 0) + share * Math.max(1, l.text.length));
     }
   }
-  const all = heard.map((h) => [...h.values()].reduce((a, b) => a + b, 0)), top = Math.max(1, ...all);
-  return heard.map((h, i) => ({ who: [...h].reduce((a, b) => (b[1] > a[1] || (b[1] === a[1] && b[0] < a[0]) ? b : a), [-1, 0])[0], much: Math.sqrt(all[i]! / top) }));
+  const all = heard.map((h) => [...h.values()].reduce((a, b) => a + b, 0)), top = Math.max(1, ...all), low = Math.min(top, ...all.filter((n) => n > 0));
+  return heard.map((h, i) => ({ who: [...h].reduce((a, b) => (b[1] > a[1] || (b[1] === a[1] && b[0] < a[0]) ? b : a), [-1, 0])[0], much: !all[i] ? 0 : low === top ? 1 : 0.25 + (0.75 * (all[i]! - low)) / (top - low) })); // from the quietest talk to the busiest, or an even meeting is a flat block
 }
 /** The strip a card carries with it (no lines here to count): who, and all of one height. */
 export const keptStrip = (strip: readonly number[], n: number): Bar[] => Array.from({ length: n }, (_, i) => { const who = strip[Math.floor((i * strip.length) / n)] ?? -1; return { who, much: who < 0 ? 0 : 0.5 }; });

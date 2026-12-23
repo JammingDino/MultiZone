@@ -78,7 +78,7 @@ export function NotebookView({ id, it, w, h, tier, board, handle, sheet }: ViewP
   }, 3000, !!sent && !!computer && sent.nb?.status !== "ready" && sent.nb?.status !== "failed");
 
   // ── The strip ──
-  const wide = Math.max(40, Math.floor(w) - 24), lines = nb?.lines, kept = keep?.strip;
+  const low = tier === 1 && !sheet && h < 116, wide = Math.max(40, Math.floor(w) - 24 - (low && sound ? 32 : 0)), lines = nb?.lines, kept = keep?.strip;
   const bars = useMemo(() => (lines?.length ? stripOf(lines, ms, barsIn(wide)) : kept ? keptStrip(kept, barsIn(wide)) : Array.from({ length: barsIn(wide) }, () => ({ who: -1, much: 0 }))), [lines, kept, ms, wide]);
   const found = useMemo(() => (q?.trim() && lines ? findLines(lines, q) : null), [q, lines]);
   const rows = useMemo(() => (nb ? rowsOf(nb, q ?? "", found ?? []) : []), [nb, q, found]);
@@ -176,8 +176,8 @@ export function NotebookView({ id, it, w, h, tier, board, handle, sheet }: ViewP
   else if (!nb || has) {
     const some = ms > 0 && (bars.some((b) => b.who >= 0) || sound);
     body = <>
-      {some && strip}
-      {!open ? (trouble ?? (working ? <p className="nb-one nb-quiet" role="status">{word}</p> : <div className="nb-one">{playBtn}<span style={{ WebkitLineClamp: Math.max(1, Math.floor((h - (some ? 84 : 50)) / 18)) }}>{gist(up?.summary, up?.todos.length ?? 0) || (nb?.lines[0]?.text ?? "No write-up yet.")}</span></div>)) : <>
+      {some && (low && sound ? <div className="nb-low">{playBtn}{strip}</div> : strip)}
+      {!open ? (low && some && !trouble && !working ? null : trouble ?? (working ? <p className="nb-one nb-quiet" role="status">{word}</p> : <div className="nb-one">{playBtn}<span style={{ WebkitLineClamp: Math.max(1, Math.floor((h - (some ? 84 : 50)) / 18)) }}>{gist(up?.summary, up?.todos.length ?? 0) || (nb?.lines[0]?.text ?? "No write-up yet.")}</span></div>)) : <>
         {(some || names.length > 0) && <div className="nb-bar">{playBtn}{ms > 0 && <span className="nb-time">{clock(Math.max(0, at) * 1000)} <i>/ {clock(ms)}</i></span>}
           <div className="nb-who" aria-label="Speakers">{names.map((n, i) => naming?.who === i
             ? <input key={i} autoFocus aria-label={`Name for ${n}`} value={naming.value} placeholder={n} maxLength={60} onChange={(e) => setNaming({ who: i, value: e.target.value })} onKeyDown={(e) => { if (e.key === "Enter") name(); if (e.key === "Escape") { e.stopPropagation(); setNaming(null); } }} onBlur={name} />
@@ -195,18 +195,18 @@ export function NotebookView({ id, it, w, h, tier, board, handle, sheet }: ViewP
     </>;
   } else body = trouble ?? (working || holds ? <>{strip}<p className="nb-one nb-quiet" role="status">{working ? word : "Nothing was said in it."}</p></> : <>
     <div className="nb-acts nb-start"><button type="button" className="nb-btn yes" onClick={() => void record()}><Mic size={13} />Record</button><button type="button" className="nb-btn" onClick={() => file.current?.click()}><FileAudio size={13} />Audio file…</button></div>
-    <p className="nb-quiet nb-hint">Or drop a recording on it.</p>
+    {!low && <p className="nb-quiet nb-hint">Or drop a recording on it.</p>}
   </>);
 
   return (
-    <div ref={root} className="nb-in" data-tier={open ? 2 : tier} data-sheet={sheet || undefined} data-rec={recording || undefined}
+    <div ref={root} className="nb-in" data-tier={open ? 2 : tier} data-sheet={sheet || undefined} data-rec={recording || undefined} data-low={low || undefined}
       onPointerDown={(e) => { e.stopPropagation(); if (!sheet && board.taken(e.nativeEvent)) { e.preventDefault(); board.pass(e.nativeEvent); } }}
       onKeyDown={(e) => { if (!e.currentTarget.contains(e.target as Node)) return; /* its "Replace?" is drawn elsewhere */ if (e.key === "Escape" && !sheet) { e.preventDefault(); if (q !== null) setQ(null); else if (asking) setAsking(""); else board.leave(); } if (!sheet || e.key !== "Escape") e.stopPropagation(); }}>
       <div className="nb-top">
         {recording ? <i className="nb-dot" /> : <NotebookPen size={16} className="nb-mark" aria-hidden />}
         {title !== null ? <input className="nb-title" autoFocus value={title} aria-label="Name of the notebook" maxLength={120} onChange={(e) => setTitle(e.target.value)} onKeyDown={(e) => { if (e.key === "Enter") rename(); if (e.key === "Escape") { e.stopPropagation(); setTitle(null); } }} onBlur={rename} onFocus={(e) => e.currentTarget.select()} />
           : <b title={nb?.title ?? keep?.title}>{recording ? "Recording" : nb?.title ?? keep?.title ?? "Notebook"}</b>}
-        <span role="status" className="nb-meta">{recording ? <Elapsed from={nb.recStartedAt} /> : meta}</span>
+        <span role="status" className="nb-meta" data-long={(!word && !recording) || undefined}>{recording ? <Elapsed from={nb.recStartedAt} /> : meta}</span>
         {!sheet && !recording && (has || !nb) && <button type="button" className="nb-icon" aria-label={tier === 2 ? "Make it small" : "Open"} title={tier === 2 ? "Make it small" : "Open to read and play it here"} aria-expanded={tier === 2} onClick={board.open}>{tier === 2 ? <ArrowDownLeft size={15} /> : <ArrowUpRight size={15} />}</button>}
         {nb && <button ref={more} type="button" className="nb-icon" aria-label="More" aria-haspopup="menu" title="More" onClick={() => board.menu(more.current!.getBoundingClientRect(), nb.title, menu())}><MoreHorizontal size={15} /></button>}
       </div>
