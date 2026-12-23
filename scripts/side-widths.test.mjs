@@ -96,7 +96,8 @@ const layout = (sizes, sides) => ({ focused: "a", root: { kind: "split", id: "r"
 
 test("a layout from before keeps what it shows, at least 15 rem, and no more than it showed on a big screen", () => {
   assert.deepEqual(widthsShown(layout([0.2, 0.54, 0.26]), 1600, 16), { sidebar: 20, workspace: 26 });
-  assert.equal(widthsShown(layout([0.2, 0.54, 0.26]), 1000, 16).sidebar, 15);
+  assert.equal(widthsShown(layout([0.2, 0.54, 0.26]), 1000, 16).sidebar, 18, "squeezed by the window, not by hand");
+  assert.equal(widthsShown(layout([0.15, 0.59, 0.26]), 1000, 16).sidebar, 15);
   assert.equal(widthsShown(layout([0.2, 0.54, 0.26]), 3840, 24).sidebar, 24);
   assert.deepEqual(widthsShown({ focused: "a", root: g("a", "@home") }, 1600, 16), SIDE_DEFAULT);
 });

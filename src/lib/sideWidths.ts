@@ -76,11 +76,15 @@ function shares(l: TabLayout): SideWidths {
 
 const toRem = (share: number, windowPx: number, rootPx: number) => Math.round((share * windowPx * 1000) / rootPx) / 1000;
 
-/** The widths a layout from before they were kept is shown at in this window: its shares, of at most 120 rem (T179). */
+/**
+ * The widths a layout from before they were kept is shown at in this window: its shares, of at most 120 rem (T179). A
+ * sidebar nobody made narrower than it starts out (a fifth) gets at least the usual width, or one that a small window had
+ * squeezed that day would stay so in every window.
+ */
 export function widthsShown(l: TabLayout, windowPx: number, rootPx: number): Required<SideWidths> {
   const s = shares(l), px = Math.min(windowPx, 120 * rootPx);
   return {
-    sidebar: s.sidebar ? Math.max(SIDEBAR_LEAST, toRem(s.sidebar, px, rootPx)) : SIDE_DEFAULT.sidebar,
+    sidebar: s.sidebar ? Math.max(s.sidebar > 0.195 ? SIDE_DEFAULT.sidebar : SIDEBAR_LEAST, toRem(s.sidebar, px, rootPx)) : SIDE_DEFAULT.sidebar,
     workspace: s.workspace ? toRem(s.workspace, px, rootPx) : SIDE_DEFAULT.workspace,
   };
 }
