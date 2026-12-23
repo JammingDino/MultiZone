@@ -456,6 +456,7 @@ An automation answering every 20 s, a chat and a board of live cards open. Reque
 ### What still grows, and why
 
 - **The page's process, by about 0.6 MB a round after round 17**, of which 0.1 MB is ours to see. The rest is inside Chromium: no element, listener or canvas goes with it. It slows down round by round, and was not traced further.
+- **An observer every six rounds or so:** the sidebar has one for each block of chats, and the day makes new chats.
 - **Four small entries a round in the page's storage:** the view of each board opened and text not sent yet, under 100 bytes each, kept on purpose. A deleted chat's go with it.
 - **Small marks by chat, file or board** (a number or a date each) in the page and in the app, until it is closed.
 
