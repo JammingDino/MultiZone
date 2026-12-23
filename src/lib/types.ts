@@ -2592,6 +2592,8 @@ export interface CheckpointFile {
   /** The file has been edited since the assistant left it — restoring would
    *  discard that edit, so the UI says so before offering the button. */
   diverged: boolean;
+  /** Back as it was before the turn: nothing left to undo. */
+  undone: boolean;
 }
 
 /** The reviewer's setting (0.24). No provider: the answering zone's, on its
