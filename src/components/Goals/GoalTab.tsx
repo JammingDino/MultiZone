@@ -49,6 +49,10 @@ function GoalsHome() {
   const [goals, setGoals] = useState<GoalSummary[] | null>(null);
   const reload = useCallback(() => { api.listGoals().then(setGoals, () => setGoals([])); }, []);
   useGoalsChanged(reload);
+  // Asked for by name, the form is above the list: below many goals it was far down the page. A standalone phone only
+  // reviews: goals are planned and run on the computer.
+  const first = useGoalDraft((s) => s.first);
+  const form = !phoneStandalone() && <NewGoal />;
   return (
     <div className="space-y-6">
       <div>
@@ -57,6 +61,7 @@ function GoalsHome() {
           Hand over work that takes days. A lead plans it, workers do it, and you comment on the cards as they go.
         </p>
       </div>
+      {first && form}
       {goals && goals.length > 0 && <GoalWeek />}
       {goals && goals.length > 0 && (
         <ul className="space-y-2" aria-label="Goals">
@@ -76,8 +81,7 @@ function GoalsHome() {
           ))}
         </ul>
       )}
-      {/* A standalone phone only reviews: goals are planned and run on the computer. */}
-      {!phoneStandalone() && <NewGoal />}
+      {!first && form}
     </div>
   );
 }
@@ -87,13 +91,20 @@ const intoView = (el: HTMLElement | null) => el?.scrollIntoView({ block: "neares
 
 function NewGoal() {
   const zones = useApp((s) => s.zones);
-  const { kind, finishLine, description, folder, testCommand, cap, checkin, leadZone, workerZone, workers, copyFolder, template, blanks, projectId } = useGoalDraft();
+  const { kind, finishLine, description, folder, testCommand, cap, checkin, leadZone, workerZone, workers, copyFolder, template, blanks, projectId, first } = useGoalDraft();
   const set = useGoalDraft.setState;
   const project = useApp((s) => s.projects.find((p) => p.id === projectId));
   const maxWorkers = useApp((s) => s.appSettings?.goalMaxWorkers ?? 3);
   const [recent, setRecent] = useState<string[]>([]);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
+  const words = useRef<HTMLTextAreaElement>(null);
+  // A frame later: the dialog it was asked from hands the focus back as it closes.
+  useEffect(() => {
+    if (!first) return;
+    const frame = requestAnimationFrame(() => { words.current?.focus({ preventScroll: true }); words.current?.closest("section")?.scrollIntoView({ block: "start" }); });
+    return () => cancelAnimationFrame(frame);
+  }, [first]);
   useEffect(() => { api.recentFolders(4).then(setRecent, () => setRecent([])); }, []);
   // From a template: the list, the one picked, and its blanks as the user fills them.
   const [listOpen, setListOpen] = useState(false);
@@ -177,7 +188,7 @@ function NewGoal() {
         </p>
       )}
       <label className="block text-xs text-[var(--color-text-muted)]">{code ? "What should be true when it's done?" : "What's the goal?"}
-        <textarea className={`${INPUT} mt-1 min-h-[5.625rem]`} value={description} onChange={(e) => set({ description: e.target.value })}
+        <textarea ref={words} className={`${INPUT} mt-1 min-h-[5.625rem]`} value={description} onChange={(e) => set({ description: e.target.value })}
           placeholder={code ? "Give the phone app every settings page the computer has" : "Find the best mirrorless camera under $1500 for travel"} />
       </label>
       {!code && (
