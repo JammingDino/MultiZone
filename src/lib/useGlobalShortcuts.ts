@@ -5,7 +5,7 @@ import { shortcutFires } from "@/lib/keyboard";
 import { layerOpen } from "@/lib/useDismissOnEscape";
 import { newBoard } from "@/components/Sidebar/BoardList";
 import { reportError } from "@/lib/reportError";
-import { chatOf, focusedGroup } from "@/lib/tabLayout";
+import { boardOf, chatOf, focusedGroup } from "@/lib/tabLayout";
 
 /** True when focus is in a text-entry surface, where plain keys are content. */
 function isTyping(target: EventTarget | null): boolean {
@@ -131,10 +131,20 @@ export function useGlobalShortcuts() {
           return;
         }
       }
-      // A chat just picked with the mouse leaves the focus on its row or tab: typing goes to that chat's box (T203).
-      // The key itself is left alone, so it lands in the box that now has the focus.
+      // A chat or board just picked with the mouse leaves the focus on its row or tab: typing goes to that chat's box
+      // (T203), a board's letters to the board (T229).
       if (e.key.length === 1 && e.key !== " " && !e.metaKey && !e.ctrlKey && !e.altKey && !e.defaultPrevented && !layerOpen()
-        && (e.target as Element).matches?.('[data-row], [data-trellis-part="tab"]') && chatOf(focusedGroup(useApp.getState().tabLayout).active)) useApp.getState().focusComposer(); // a board's own keys stay the board's
+        && (e.target as Element).matches?.('[data-row], [data-trellis-part="tab"]')) {
+        const front = focusedGroup(useApp.getState().tabLayout).active, id = boardOf(front);
+        // The key itself is left alone, so it lands in the box that now has the focus.
+        if (chatOf(front)) useApp.getState().focusComposer();
+        const board = id && document.querySelector<HTMLElement>(`[data-board-tab="${id}"]`);
+        if (board) { // the board hears keys on itself, and this one is already on its way to the row: send it again
+          e.preventDefault();
+          board.focus({ preventScroll: true });
+          board.dispatchEvent(new KeyboardEvent("keydown", e));
+        }
+      }
     }
 
     window.addEventListener("keydown", onKeyDown);
