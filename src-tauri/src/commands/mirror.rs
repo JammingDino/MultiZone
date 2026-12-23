@@ -270,6 +270,11 @@ async fn chat_markdown_of(db: &SqlitePool, chat: &Chat) -> AppResult<String> {
 /// blocks the message engine.
 pub async fn mirror_chat_best_effort(db: &SqlitePool, chat_id: &str) {
     let Some(cfg) = read_config(db).await else { return };
+    // A turn waits for this: a folder that doesn't answer (macOS asking, a network disk gone) must not hold it.
+    if !crate::util::folder_read::probe(&cfg.dir).await {
+        tracing::warn!("markdown mirror skipped for chat {chat_id}: {} is not answering", cfg.dir.display());
+        return;
+    }
     let recreated = !cfg.dir.is_dir();
     let done = match mirror_chat(db, &cfg.dir, chat_id).await {
         Ok(true) => mirror_zones(db, &cfg.dir).await,
@@ -1351,5 +1356,29 @@ mod tests {
         assert!(out.contains("\"hidden_text\"") && out.contains("FILE"));
         assert_eq!(image_count(&out), 1);
         assert!(out.find("please").unwrap() < out.find("FILE").unwrap(), "the text stays first");
+    }
+
+    /// A turn ends after its mirror is written: a mirror folder that doesn't answer held the chat on "Working…".
+    #[tokio::test]
+    async fn a_mirror_folder_that_does_not_answer_is_skipped() {
+        let db = SqlitePool::connect("sqlite::memory:").await.unwrap();
+        crate::db::MIGRATOR.run(&db).await.unwrap();
+        sqlx::query("INSERT INTO chats (id, title, created_at, updated_at) VALUES ('c', 't', 0, 0)").execute(&db).await.unwrap();
+        let dir = tempfile::tempdir().unwrap();
+        let cfg = serde_json::json!({ "markdownMirrorEnabled": true, "markdownMirrorDir": dir.path() }).to_string();
+        sqlx::query("INSERT INTO settings (key, value) VALUES ('app_settings', ?1)").bind(cfg).execute(&db).await.unwrap();
+        let written = || std::fs::read_dir(dir.path()).unwrap().count();
+
+        crate::util::folder_read::seam::block(dir.path());
+        let t = std::time::Instant::now();
+        mirror_chat_best_effort(&db, "c").await;
+        assert!(t.elapsed() < crate::util::folder_read::LIMIT + std::time::Duration::from_secs(1) && written() == 0);
+        crate::util::folder_read::seam::release(dir.path());
+        for _ in 0..200 {
+            if !crate::util::folder_read::stuck(dir.path()) { break }
+            tokio::time::sleep(std::time::Duration::from_millis(10)).await;
+        }
+        mirror_chat_best_effort(&db, "c").await;
+        assert!(written() > 0, "written again once it answers");
     }
 }
