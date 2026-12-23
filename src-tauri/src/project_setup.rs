@@ -406,8 +406,8 @@ pub async fn list_icons(db: &SqlitePool) -> AppResult<Vec<GeneratedIcon>> {
 /// than pointing at nothing.
 pub async fn delete_icon(db: &SqlitePool, id: &str) -> AppResult<()> {
     let stored = format!("{GENERATED_PREFIX}{id}");
-    sqlx::query("UPDATE projects SET icon = NULL WHERE icon = ?1").bind(&stored).execute(db).await?;
-    sqlx::query("UPDATE zones SET icon = NULL WHERE icon = ?1").bind(&stored).execute(db).await?;
+    sqlx::query("UPDATE projects SET icon = NULL, updated_at = updated_at + 1 WHERE icon = ?1").bind(&stored).execute(db).await?;
+    sqlx::query("UPDATE zones SET icon = NULL, updated_at = updated_at + 1 WHERE icon = ?1").bind(&stored).execute(db).await?;
     if sqlx::query("DELETE FROM generated_icons WHERE id = ?1").bind(id).execute(db).await?.rows_affected() == 0 {
         return Err(AppError::NotFound(format!("icon {id}")));
     }

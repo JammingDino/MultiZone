@@ -1091,6 +1091,7 @@ async fn put_item(db: &SqlitePool, d: &ItemDiff, item: &Value, was: &Value, t: &
                 description: item.get("description").and_then(Value::as_str).map(str::to_string),
                 content: item.get("content").and_then(Value::as_str).map(str::to_string),
                 enabled: Some(enabled),
+                updated_at: None,
             };
             super::skills::upsert_skill_in(db, input).await?;
         }

@@ -74,14 +74,22 @@ pub struct ZoneInput {
     /// existing zone keeps the one it has.
     #[serde(default)]
     pub library_entry_id: Option<String>,
+    /// The one it was read with: refused with "stale: …" when it was changed since. Left out: written over.
+    #[serde(default)]
+    pub updated_at: Option<i64>,
 }
 
 #[tauri::command]
 pub async fn upsert_zone(state: State<'_, AppState>, zone: ZoneInput) -> AppResult<Zone> {
-    upsert_zone_in(&state.db, zone).await
+    save_zone(&state.db, zone).await
 }
 
+/// From a file or a pack: the `updatedAt` it carries is of another day or computer, and says nothing about the zone here.
 pub(crate) async fn upsert_zone_in(db: &sqlx::SqlitePool, zone: ZoneInput) -> AppResult<Zone> {
+    save_zone(db, ZoneInput { updated_at: None, ..zone }).await
+}
+
+async fn save_zone(db: &sqlx::SqlitePool, zone: ZoneInput) -> AppResult<Zone> {
     let id = crate::commands::id_or_new(zone.id);
     crate::commands::plain_id(&id, "zone")?;
     let now = now_ts();
@@ -103,6 +111,8 @@ pub(crate) async fn upsert_zone_in(db: &sqlx::SqlitePool, zone: ZoneInput) -> Ap
     let include_thinking_in_context = zone.include_thinking_in_context.unwrap_or(false);
     let is_leader = zone.is_leader.unwrap_or(false);
 
+    let mut tx = db.begin_with(crate::db::WRITE).await?;
+    crate::commands::unchanged_since(&mut tx, "zones", "zone", &id, zone.updated_at).await?;
     sqlx::query(
         "INSERT INTO zones (id, name, provider_id, model, system_prompt, temperature_override,
                             max_tokens, top_p, tools_enabled, tool_config, thinking_enabled,
@@ -128,7 +138,7 @@ pub(crate) async fn upsert_zone_in(db: &sqlx::SqlitePool, zone: ZoneInput) -> Ap
            fallback_zone_id = excluded.fallback_zone_id,
            approvals = excluded.approvals,
            library_entry_id = COALESCE(excluded.library_entry_id, zones.library_entry_id),
-           updated_at = excluded.updated_at",
+           updated_at = MAX(excluded.updated_at, zones.updated_at + 1)",
     )
     .bind(&id)
     .bind(&zone.name)
@@ -158,8 +168,9 @@ pub(crate) async fn upsert_zone_in(db: &sqlx::SqlitePool, zone: ZoneInput) -> Ap
     .bind(now)
     .bind(thinking_effort)
     .bind(zone.library_entry_id.filter(|e| !e.trim().is_empty()))
-    .execute(db)
+    .execute(&mut *tx)
     .await?;
+    tx.commit().await?;
 
     let row = sqlx::query_as::<_, Zone>(&format!(
         "SELECT {ZONE_COLS} FROM zones WHERE id = ?1"
@@ -337,5 +348,25 @@ mod tests {
         assert_eq!(id(&linked.id).await.unwrap().as_deref(), Some("curated-coder"));
         let mine = upsert_zone_in(&db, input(serde_json::json!({ "name": "Data Analyst", "model": "" }))).await.unwrap();
         assert_eq!(mine.library_entry_id, None);
+    }
+
+    /// An editor back from no connection names the version its form was read with: it doesn't write over a newer one, nor
+    /// bring back a deleted one. Left out, all is as it was.
+    #[tokio::test]
+    async fn a_zone_read_before_a_change_is_not_saved_over_it() {
+        let db = sqlx::SqlitePool::connect("sqlite::memory:").await.unwrap();
+        crate::db::MIGRATOR.run(&db).await.unwrap();
+        let input = |v: serde_json::Value| serde_json::from_value::<ZoneInput>(v).unwrap();
+        let read = save_zone(&db, input(serde_json::json!({ "name": "A", "model": "m" }))).await.unwrap();
+        let second = save_zone(&db, input(serde_json::json!({ "id": read.id, "name": "B", "model": "m", "updatedAt": read.updated_at }))).await.unwrap();
+        assert!(second.updated_at > read.updated_at, "never the same version twice");
+        let e = save_zone(&db, input(serde_json::json!({ "id": read.id, "name": "C", "model": "m", "updatedAt": read.updated_at }))).await.unwrap_err();
+        assert!(matches!(&e, AppError::Conflict(m) if m.starts_with("stale: ")), "{e}");
+        assert_eq!(sqlx::query_scalar::<_, String>("SELECT name FROM zones WHERE id = ?1").bind(&read.id).fetch_one(&db).await.unwrap(), "B");
+        assert_eq!(save_zone(&db, input(serde_json::json!({ "id": read.id, "name": "D", "model": "m" }))).await.unwrap().name, "D");
+        sqlx::query("DELETE FROM zones").execute(&db).await.unwrap();
+        assert!(save_zone(&db, input(serde_json::json!({ "id": read.id, "name": "E", "model": "m", "updatedAt": second.updated_at }))).await.is_err());
+        // A file's says nothing about the one here.
+        assert!(upsert_zone_in(&db, input(serde_json::json!({ "id": read.id, "name": "F", "model": "m", "updatedAt": 5 }))).await.is_ok());
     }
 }

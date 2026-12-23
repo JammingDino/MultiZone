@@ -351,10 +351,11 @@ function ProjectForm({
   // A change made elsewhere (an agent's app_control call, another window) comes into the form under what is typed
   // here and not saved yet, or the next autosave would put the old values back over it.
   const [step] = useState(() => keepInStep<ReturnType<typeof toForm>>());
+  const stored = (p: Project) => ({ ...toForm(p), id: p.id, updatedAt: p.updatedAt });
   const form = () => ({ name, icon, accentColor, defaultZoneId, contextSnippet, directory, defaultContextEnabled, lintCommand, testCommand, studyMode, approvals, spendLimit, review });
 
   useEffect(() => {
-    const f = step.arrived(project && { ...toForm(project), id: project.id, updatedAt: project.updatedAt }, form);
+    const f = step.arrived(project && stored(project), form);
     if (!f) return;
     setName(f.name); setIcon(f.icon); setAccentColor(f.accentColor);
     setDefaultZoneId(f.defaultZoneId); setContextSnippet(f.contextSnippet); setDirectory(f.directory);
@@ -421,7 +422,7 @@ function ProjectForm({
   // debounce is what makes switching projects safe — see ZoneForm.
   const dropSave = useAutosave(project?.id, project?.id && name.trim() ? async () => {
     try {
-      if (await step.save(project!.id, form(), (f) => { setSaving(true); return api.upsertProject(payload(f)); })) await refreshProjects();
+      if (await step.save(project!.id, form(), (f, at) => { setSaving(true); return api.upsertProject(payload(f), at); }, async () => (await api.listProjects()).filter((p) => p.id === project!.id).map(stored)[0])) await refreshProjects();
       setSaveError(null);
     } catch (e) {
       setSaveError(e);
@@ -1065,10 +1066,11 @@ function TagForm({
   const refreshTags = useApp((s) => s.refreshTags);
 
   const [step] = useState(() => keepInStep<{ name: string; color: string | null; contextSnippet: string }>());
+  const stored = (t: Tag) => ({ ...t, contextSnippet: t.contextSnippet ?? "" });
   const form = () => ({ name, color, contextSnippet });
 
   useEffect(() => {
-    const f = step.arrived(tag && { ...tag, contextSnippet: tag.contextSnippet ?? "" }, form);
+    const f = step.arrived(tag && stored(tag), form);
     if (tag && !f) return;
     setName(f?.name ?? ""); setColor(f?.color ?? null); setContextSnippet(f?.contextSnippet ?? "");
   }, [tag?.id, tag?.updatedAt]);
@@ -1088,7 +1090,7 @@ function TagForm({
   // An existing tag saves itself; see ProjectEditor.
   const dropSave = useAutosave(tag?.id, tag?.id && name.trim() ? async () => {
     try {
-      if (await step.save(tag.id, form(), (f) => { setSaving(true); return api.upsertTag({ id: tag.id, name: f.name.trim(), color: f.color, contextSnippet: f.contextSnippet.trim() || null }); })) await refreshTags();
+      if (await step.save(tag.id, form(), (f, at) => { setSaving(true); return api.upsertTag({ id: tag.id, name: f.name.trim(), color: f.color, contextSnippet: f.contextSnippet.trim() || null }, at); }, async () => (await api.listTags()).filter((t) => t.id === tag.id).map(stored)[0])) await refreshTags();
       setSaveError(null);
     } catch (e) {
       setSaveError(e);

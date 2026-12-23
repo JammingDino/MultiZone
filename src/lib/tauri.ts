@@ -134,8 +134,14 @@ export const fetchModels = (providerId: string) =>
 export const listZones = (all = false) => invoke<Zone[]>("list_zones", { all });
 /** Makes a zone that belongs to one chat one of the user's own. */
 export const keepZone = (id: string) => invoke<void>("keep_zone", { id });
-export const upsertZone = (zone: Partial<Zone> & { name: string; model: string }) =>
-  invoke<Zone>("upsert_zone", { zone });
+/**
+ * With `readAt`, the `updatedAt` it was read with, a zone changed since is not written over ("stale: …"). Without it, it is:
+ * the one in `zone` is only what a caller that spreads a stored zone happens to carry. The same for projects, tags and skills.
+ */
+export const upsertZone = (zone: Partial<Zone> & { name: string; model: string }, readAt?: number) => {
+  zone = { ...zone, updatedAt: readAt };
+  return invoke<Zone>("upsert_zone", { zone });
+};
 export const deleteZone = (id: string) => goneIsDone(invoke<void>("delete_zone", { id }));
 /** Zones standing down behind their fallback, and their probes (0.22). */
 export const listZoneFallbacks = () => invoke<ZoneFallback[]>("list_zone_fallbacks");
@@ -355,8 +361,10 @@ export const listProjects = () => invoke<Project[]>("list_projects");
 export const setChatArchived = (chatId: string, archived: boolean) => invoke<void>("set_chat_archived", { chatId, archived });
 /** Tokens and cost by project over the last `days` days; null: all time. */
 export const usageByProject = (days: number | null) => invoke<ProjectUsage>("usage_by_project", { days });
-export const upsertProject = (project: Partial<Project> & { name: string; archived?: boolean }) =>
-  invoke<Project>("upsert_project", { project });
+export const upsertProject = (project: Partial<Project> & { name: string; archived?: boolean }, readAt?: number) => {
+  project = { ...project, updatedAt: readAt };
+  return invoke<Project>("upsert_project", { project });
+};
 /** Delete a project. `deleteChats` false (default) moves its chats out of it; true deletes them too. */
 export const deleteProject = (id: string, deleteChats = false) =>
   goneIsDone(invoke<void>("delete_project", { id, deleteChats }));
@@ -642,8 +650,10 @@ export const clearGlobalKnowledge = () => invoke<void>("clear_global_knowledge")
 
 // Tags
 export const listTags = () => invoke<Tag[]>("list_tags");
-export const upsertTag = (tag: Partial<Tag> & { name: string }) =>
-  invoke<Tag>("upsert_tag", { tag });
+export const upsertTag = (tag: Partial<Tag> & { name: string }, readAt?: number) => {
+  tag = { ...tag, updatedAt: readAt };
+  return invoke<Tag>("upsert_tag", { tag });
+};
 export const deleteTag = (id: string) => goneIsDone(invoke<void>("delete_tag", { id }));
 
 /**
@@ -761,8 +771,10 @@ export const lifetimeTokenUsage = () => invoke<LifetimeUsage>("lifetime_token_us
 
 // Skills (global, on-demand catalog)
 export const listSkills = () => invoke<Skill[]>("list_skills");
-export const upsertSkill = (skill: Partial<Skill> & { name: string }) =>
-  invoke<Skill>("upsert_skill", { skill });
+export const upsertSkill = (skill: Partial<Skill> & { name: string }, readAt?: number) => {
+  skill = { ...skill, updatedAt: readAt };
+  return invoke<Skill>("upsert_skill", { skill });
+};
 export const setSkillEnabled = (id: string, enabled: boolean) =>
   invoke<void>("set_skill_enabled", { id, enabled });
 export const deleteSkill = (id: string) => goneIsDone(invoke<void>("delete_skill", { id }));
