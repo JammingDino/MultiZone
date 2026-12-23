@@ -503,7 +503,7 @@ async function tidyChats() {
 
 async function refreshMe() {
   const v = await call("GET", "/api/guest/me").catch((e) => { if (token && !sync.offline && isUnreachable(e)) say(LOST); return null; });
-  if (v && v.me.canEdit !== me.canEdit) { me = v.me; if (!me.canEdit) { tool = "pan"; drag = null; } renderTools(); }
+  if (v && v.me.canEdit !== me.canEdit) { me = v.me; if (!me.canEdit) { if (drag && drag.kind !== "pan") items = withPage(drag.start); tool = "pan"; drag = null; } renderTools(); redraw(); }
 }
 
 type KeyView = { ownKey?: boolean; keyFor?: { provider: string; host: string } };
@@ -631,6 +631,7 @@ function setup() {
   }, { passive: false });
   addEventListener("resize", redraw);
   onImageLoaded(redraw);
+  matchMedia("(prefers-color-scheme: dark)").addEventListener("change", redraw);
   addEventListener("keydown", (e) => {
     if ((e.target as HTMLElement).closest("input, textarea") || !me.canEdit) return;
     if ((e.metaKey || e.ctrlKey) && e.key.toLowerCase() === "z") { e.preventDefault(); letGo(); step(!e.shiftKey); }

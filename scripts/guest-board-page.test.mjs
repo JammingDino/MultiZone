@@ -148,3 +148,29 @@ test("the keyboard stays on the button that was pressed", async () => {
   assert.equal(document.activeElement.textContent, "Red");
   assert.equal(document.activeElement, p.tool("Red"));
 });
+
+test("the view is not another board's", async () => {
+  const h = host({ items: [line("a")] }), p = await open(h);
+  p.session.setItem("mzGuestBack", JSON.stringify({ view: { x: 9999, y: 9999, z: 3 }, page: 0, me: "ben" }));
+  await open(h, p);
+  assert.notEqual(globalThis.__guestBoard.view.x, 9999);
+});
+
+test("a line begun as the host made the guest view-only goes, and is not left as if it were on the board", async () => {
+  const h = host(), p = await open(h);
+  p.at("pointerdown", 10, 10); p.at("pointermove", 60, 10);
+  h.canEdit = false;
+  p.es().send("share-presence", { people: [], changed: true });
+  await until(() => p.tool("Pen").disabled, "never told");
+  await sleep(50);
+  assert.equal(strokes(p.items()), 0);
+});
+
+test("the ink follows the device from light to dark", async () => {
+  const p = await open(host());
+  await sleep(50);
+  p.$("cv").painted.length = 0;
+  p.page.fire("change");
+  await sleep(50);
+  assert.ok(p.$("cv").painted.length);
+});
