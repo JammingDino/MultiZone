@@ -242,7 +242,7 @@ export function mergePages(base: BoardPage[], mine: BoardPage[], theirs: BoardPa
 }
 
 /** The server refused a save made from a stale read. */
-export const isStale = (e: unknown) => /stale:/.test(e instanceof Error ? e.message : String(e));
+export const isStale = (e: unknown) => /stale:/i.test(e instanceof Error ? e.message : String(e));
 
 /** The joined board's host could not be reached (the backend's words, `remote/joined.rs`). */
 export const isUnreachable = (e: unknown) => /Couldn't reach the host/.test(e instanceof Error ? e.message : String(e));
