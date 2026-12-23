@@ -225,6 +225,11 @@ fn look(path: &Path) -> Option<String> {
     Some(format!("{}:{}", m.len(), nanos(m.modified())))
 }
 
+/// Not there any more. Any other error is a disk or network that didn't answer for a moment.
+fn surely_gone(path: &Path) -> bool {
+    matches!(std::fs::symlink_metadata(path), Err(e) if e.kind() == std::io::ErrorKind::NotFound)
+}
+
 /// Does something have it open to write? A copy on Windows has its full size from the start, so its look says nothing.
 /// Elsewhere a copy grows, which the look shows.
 #[cfg(windows)]
@@ -598,7 +603,7 @@ impl Watch {
         let mut known = self.known.lock().ok()?;
         let gone: Vec<String> = known.keys().filter(|p| !there.contains(*p)).cloned().collect();
         // Only what is surely gone: a folder that can't be read for a moment loses nothing.
-        let gone: Vec<String> = gone.into_iter().filter(|p| matches!(std::fs::symlink_metadata(p), Err(e) if e.kind() == std::io::ErrorKind::NotFound)).collect();
+        let gone: Vec<String> = gone.into_iter().filter(|p| surely_gone(Path::new(p))).collect();
         // Its disk went while this looked, and left an empty folder: nothing seen here is so.
         if !self.there() {
             return None;
@@ -990,7 +995,7 @@ fn came(app: &AppHandle, id: &str, w: &Arc<Watch>, mut paths: Vec<PathBuf>) {
         let asked = w.clone();
         let Some(((files, gone), turn)) = ask(&w.line, move || {
             let files: HashMap<PathBuf, String> = paths.iter().filter_map(|p| look(p).map(|sig| (p.clone(), sig))).collect();
-            paths.retain(|p| !files.contains_key(p) && !p.exists());
+            paths.retain(|p| !files.contains_key(p) && surely_gone(p));
             // Its disk is away, and its files with it.
             if !paths.is_empty() && !asked.there() {
                 paths.clear();
@@ -1263,6 +1268,24 @@ mod tests {
         assert!(wanted(&set, root, Path::new("/scans/in/x/b.png")));
         assert!(!wanted(&set, root, Path::new("/scans/a.txt")));
         assert!(!wanted(&set, root, Path::new("/scans/.a.pdf")), "editor temp files");
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn a_file_that_cannot_be_read_for_a_moment_is_not_gone() {
+        use std::os::unix::fs::PermissionsExt;
+        let dir = tempfile::tempdir().unwrap();
+        let (sub, file) = (dir.path().join("in"), dir.path().join("in/a.txt"));
+        std::fs::create_dir(&sub).unwrap();
+        std::fs::write(&file, "x").unwrap();
+        std::fs::set_permissions(&sub, std::fs::Permissions::from_mode(0o000)).unwrap();
+        let shut = surely_gone(&file);
+        std::fs::set_permissions(&sub, std::fs::Permissions::from_mode(0o700)).unwrap();
+        assert!(!shut && !surely_gone(&file));
+        std::fs::remove_file(&file).unwrap();
+        assert!(surely_gone(&file));
+        let me = include_str!("folder.rs");
+        assert!(!me[..me.find("mod tests").unwrap()].contains("!p.exists()"), "what the watch says goes through it too");
     }
 
     async fn db() -> SqlitePool {
