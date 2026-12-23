@@ -135,7 +135,8 @@ export function NotebookView({ id, it, w, h, tier, board, handle, sheet }: ViewP
     ...(nb.hasAudio && !recording ? [{ label: "Delete the audio…", Icon: Eraser, off: stuck, run: () => void ask({ name: "the audio", detail: "The transcript, write-up, board and reminders stay." }).then((yes) => { if (yes) { pause(id); void api.deleteNotebookAudio(id).then(set).catch(fail); } }) }] : []),
     { label: "Delete the recording and notes…", Icon: Trash2, danger: true, off: recording, run: () => void ask({ name: nb.title, detail: "Its audio, transcript, write-up, readings and photos go, from every board. This can't be undone. To only take the card off the board, press Delete with it chosen: the recording is then kept." }).then((yes) => { if (yes) { pause(id); void api.deleteNotebook(id).catch(fail); } }) },
   ] : []);
-  const focus = () => (root.current?.querySelector<HTMLElement>(".nb-strip[role=slider], .nb-body button:not(:disabled)") ?? root.current?.querySelector<HTMLElement>("button"))?.focus({ preventScroll: true });
+  /** The keyboard comes in: on Open where it is small (Enter opens it), else on the strip. */
+  const focus = () => (root.current?.querySelector<HTMLElement>('.nb-top [aria-expanded="false"], .nb-strip[role=slider], .nb-body button:not(:disabled)') ?? root.current?.querySelector<HTMLElement>("button"))?.focus({ preventScroll: true });
   if (handle) handle.current = { rows: menu, take: (f) => void take(f), focus };
 
   // ── What it shows ──

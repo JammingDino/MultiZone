@@ -34,7 +34,7 @@ const Row = memo(function Row({ r, i, n, top, on, q, tab, hears, nb, pick, drop 
     <div role="listitem" aria-setsize={n} aria-posinset={i + 1} data-i={i} className="nb-line nb-entry" data-on={on || undefined} style={at}>
       <button type="button" tabIndex={tab ? 0 : -1} title={what} onClick={() => pick(i)}><time>{when(e)}</time><span><i>{e.photo ? "Photo" : isNote(e) ? "Note" : "Reading"}</i> {isNote(e) ? e.text : e.state === "ok" ? reading(e) : e.state === "reading" ? "reading the photo…" : "to check"}</span></button>
       {e.photo && <Photo notebookId={nb} entryId={e.id} />}
-      <button type="button" className="nb-icon" title="Remove" aria-label="Remove" onClick={() => drop(e)}><X size={12} /></button>
+      <button type="button" className="nb-icon" title="Remove" aria-label={`Remove: ${isNote(e) ? e.text : reading(e) || "a photo"}`} onClick={() => drop(e)}><X size={12} /></button>
     </div>
   );
 });
