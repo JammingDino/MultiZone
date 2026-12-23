@@ -245,17 +245,26 @@ fn samples_of(usage: &Value) -> Vec<Sample> {
 }
 
 /// Store each window whose use, status or reset differs from its last row,
-/// then prune past the retention. Called from the scheduler's tick.
+/// and prune past the retention once an hour. Called from the scheduler's tick.
 pub async fn sample(db: &SqlitePool) {
-    if let Err(e) = sample_from(db, &crate::llm::cli::plan_usage(), now_ts()).await {
+    static PRUNED: std::sync::atomic::AtomicI64 = std::sync::atomic::AtomicI64::new(0);
+    let now = now_ts();
+    let mut done = sample_from(db, &crate::llm::cli::plan_usage()).await;
+    if (now - PRUNED.load(std::sync::atomic::Ordering::Relaxed)).abs() >= HOUR_MS {
+        PRUNED.store(now, std::sync::atomic::Ordering::Relaxed);
+        done = done.and(prune(db, now).await);
+    }
+    if let Err(e) = done {
         tracing::debug!("usage history: sampling failed: {e}");
     }
 }
 
-async fn sample_from(db: &SqlitePool, usage: &Value, now: i64) -> AppResult<()> {
-    // Off stops recording, not pruning: what was kept still ages out.
-    let usage = if enabled(db).await { usage } else { &Value::Null };
-    for s in samples_of(usage) {
+async fn sample_from(db: &SqlitePool, usage: &Value) -> AppResult<()> {
+    let found = samples_of(usage);
+    if found.is_empty() || !enabled(db).await {
+        return Ok(());
+    }
+    for s in found {
         let last: Option<(f64, i64, String)> = sqlx::query_as(
             "SELECT utilization, resets_at, status FROM plan_usage_samples
               WHERE cli = ?1 AND window = ?2 ORDER BY seen_at DESC LIMIT 1",
@@ -277,6 +286,11 @@ async fn sample_from(db: &SqlitePool, usage: &Value, now: i64) -> AppResult<()> 
             .execute(db)
             .await?;
     }
+    Ok(())
+}
+
+/// Also with recording off: what was kept still ages out.
+async fn prune(db: &SqlitePool, now: i64) -> AppResult<()> {
     let keep_ms = retention_days(db).await * 24 * HOUR_MS;
     sqlx::query("DELETE FROM plan_usage_samples WHERE seen_at < ?1").bind(now - keep_ms).execute(db).await?;
     sqlx::query("DELETE FROM usage_daily WHERE day < ?1").bind(local_day(now - keep_ms)).execute(db).await?;
@@ -859,16 +873,16 @@ mod tests {
     #[tokio::test]
     async fn the_sampler_skips_an_unchanged_reading_and_writes_a_changed_one() {
         let db = db().await;
-        sample_from(&db, &report(0.2, 0.4, "allowed", NOW), NOW).await.unwrap();
+        sample_from(&db, &report(0.2, 0.4, "allowed", NOW)).await.unwrap();
         assert_eq!(count(&db).await, 2);
         // Same reading, seen again later: nothing new.
-        sample_from(&db, &report(0.2, 0.4, "allowed", NOW + 1000), NOW).await.unwrap();
+        sample_from(&db, &report(0.2, 0.4, "allowed", NOW + 1000)).await.unwrap();
         assert_eq!(count(&db).await, 2);
         // The 5-hour use moved, the weekly didn't: one row.
-        sample_from(&db, &report(0.3, 0.4, "allowed", NOW + 2000), NOW).await.unwrap();
+        sample_from(&db, &report(0.3, 0.4, "allowed", NOW + 2000)).await.unwrap();
         assert_eq!(count(&db).await, 3);
         // A status change alone is a row (a limit hit).
-        sample_from(&db, &report(0.3, 0.4, "rejected", NOW + 3000), NOW).await.unwrap();
+        sample_from(&db, &report(0.3, 0.4, "rejected", NOW + 3000)).await.unwrap();
         assert_eq!(count(&db).await, 4);
     }
 
@@ -879,7 +893,7 @@ mod tests {
             .execute(&db)
             .await
             .unwrap();
-        sample_from(&db, &report(0.2, 0.4, "allowed", NOW), NOW).await.unwrap();
+        sample_from(&db, &report(0.2, 0.4, "allowed", NOW)).await.unwrap();
         record_daily(&db, "c1", None, "p1", "m", 100, 10, (0, 0), 5, None).await;
         assert_eq!(count(&db).await, 0);
         let daily: i64 = sqlx::query_scalar("SELECT COUNT(*) FROM usage_daily").fetch_one(&db).await.unwrap();
@@ -899,7 +913,8 @@ mod tests {
             .execute(&db)
             .await
             .unwrap();
-        sample_from(&db, &report(0.2, 0.4, "allowed", NOW), NOW).await.unwrap();
+        sample_from(&db, &report(0.2, 0.4, "allowed", NOW)).await.unwrap();
+        prune(&db, NOW).await.unwrap();
         assert_eq!(count(&db).await, 0);
     }
 
@@ -907,12 +922,12 @@ mod tests {
     async fn prune_keeps_the_retention_window() {
         let db = db().await;
         let day = 24 * HOUR_MS;
-        sample_from(&db, &report(0.1, 0.1, "allowed", NOW - 91 * day), NOW - 91 * day).await.unwrap();
-        sample_from(&db, &report(0.2, 0.2, "allowed", NOW - 89 * day), NOW - 89 * day).await.unwrap();
+        sample_from(&db, &report(0.1, 0.1, "allowed", NOW - 91 * day)).await.unwrap();
+        sample_from(&db, &report(0.2, 0.2, "allowed", NOW - 89 * day)).await.unwrap();
         for d in [local_day(NOW - 91 * day), local_day(NOW - 89 * day)] {
             sqlx::query("INSERT INTO usage_daily (day, provider_id, model) VALUES (?1, 'p', 'm')").bind(d).execute(&db).await.unwrap();
         }
-        sample_from(&db, &json!({}), NOW).await.unwrap();
+        prune(&db, NOW).await.unwrap();
         assert_eq!(count(&db).await, 2);
         let days: Vec<String> = sqlx::query_scalar("SELECT day FROM usage_daily").fetch_all(&db).await.unwrap();
         assert_eq!(days, vec![local_day(NOW - 89 * day)]);
@@ -954,8 +969,8 @@ mod tests {
     #[tokio::test]
     async fn restore_rebuilds_the_report_from_the_latest_samples() {
         let db = db().await;
-        sample_from(&db, &report(0.2, 0.4, "allowed", NOW), NOW).await.unwrap();
-        sample_from(&db, &report(1.0, 0.5, "rejected", NOW + 1000), NOW).await.unwrap();
+        sample_from(&db, &report(0.2, 0.4, "allowed", NOW)).await.unwrap();
+        sample_from(&db, &report(1.0, 0.5, "rejected", NOW + 1000)).await.unwrap();
         let rows: Vec<Sample> = sqlx::query_as(&format!(
             "SELECT {SAMPLE_COLS} FROM plan_usage_samples s
               WHERE seen_at = (SELECT MAX(seen_at) FROM plan_usage_samples t WHERE t.cli = s.cli AND t.window = s.window)"
@@ -1168,7 +1183,7 @@ mod tests {
         assert!(nudge(&db, "claude", &week(0.5, 3 * 24 * HOUR_MS)).await.unwrap().is_object(), "a run on another provider doesn't count: {}", other.id);
 
         // Dismissed: snoozed until this week's reset, back the week after.
-        sample_from(&db, &report(0.2, 0.5, "allowed", NOW), NOW).await.unwrap();
+        sample_from(&db, &report(0.2, 0.5, "allowed", NOW)).await.unwrap();
         let until = dismiss(&db, "claude").await.unwrap()["snoozedUntil"].as_i64().unwrap();
         let this_week = json!({"weekly": {"unused": 0.5, "resetsAt": until, "msLeft": 3 * 24 * HOUR_MS}, "byHour": []});
         quiet(nudge(&db, "claude", &this_week).await.unwrap());

@@ -12,6 +12,7 @@ import { cardScale, useApp } from "@/store/app";
 import { inkOn } from "@/lib/color";
 import { openPacks } from "@/lib/packs";
 import { takeAhead } from "@/lib/boardAhead";
+import { whenSeen } from "@/lib/appActivity";
 import * as api from "@/lib/tauri";
 import { plainError, rawError } from "@/lib/errors";
 import { reportError } from "@/lib/reportError";
@@ -253,14 +254,14 @@ function OpenBoard({ boardId, onGone }: { boardId: string; onGone: () => void })
     let t = 0;
     const load = () => { window.clearTimeout(t); t = window.setTimeout(() => void api.listTriggers().then((l) => { autoRows.current = l; if (addOn.current) setAddRows((n) => n + 1); }, () => {}), autoRows.current.length ? 2000 : 0); };
     load();
-    const off = api.onTriggersChanged(load);
+    const off = api.onTriggersChanged(whenSeen(load));
     return () => { window.clearTimeout(t); void off.then((f) => f()); };
   }, []);
   useEffect(() => {
     let t = 0;
     const load = () => { window.clearTimeout(t); t = window.setTimeout(() => void api.listGoals().then((g) => { goalRows.current = g; if (addOn.current) setAddRows((n) => n + 1); }, () => {}), goalRows.current.length ? 2000 : 0); };
     load();
-    const off = api.onGoalsChanged(load);
+    const off = api.onGoalsChanged(whenSeen(load));
     return () => { window.clearTimeout(t); void off.then((f) => f()); };
   }, []);
   const needs = useMemo(() => cardRows.filter((r) => r.state === "needs"), [cardRows]), asks = useAsks(needs.map((r) => r.chat));

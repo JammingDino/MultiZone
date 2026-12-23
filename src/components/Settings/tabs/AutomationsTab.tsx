@@ -10,6 +10,7 @@ import { More } from "@/components/common/ClampText";
 import { ConfirmDelete } from "@/components/common/ConfirmDelete";
 import { ToggleRow } from "@/components/common/Toggle";
 import { useApp } from "@/store/app";
+import { whenSeen } from "@/lib/appActivity";
 import * as api from "@/lib/tauri";
 import { reportError } from "@/lib/reportError";
 import { PRIMARY_ACTION } from "@/lib/chrome";
@@ -107,7 +108,7 @@ export function AutomationsTab() {
       });
     };
     load();
-    const un = api.onTriggersChanged(load);
+    const un = api.onTriggersChanged(whenSeen(load));
     return () => { un.then((f) => f()).catch(() => {}); };
   }, []);
 

@@ -1359,6 +1359,11 @@ fn ui_err(v: Value) -> crate::error::AppError {
     crate::error::AppError::Other(msg)
 }
 
+/// When each terminal of every chat was started.
+pub async fn all_since() -> Vec<u64> {
+    registry().lock().await.values().map(|t| t.created_at).collect()
+}
+
 pub async fn ui_list(db: &SqlitePool, chat_id: &str) -> AppResult<Vec<TerminalInfo>> {
     let session = crate::tools::teamwork::session_root(db, chat_id).await?;
     let mut rows = Vec::new();

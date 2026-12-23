@@ -862,6 +862,11 @@ pub struct BackgroundJobs {
 /// Asked of the terminals themselves, as the chat's panel asks: an ended job, or one from before a restart, is not there.
 async fn background(db: &SqlitePool, run: &TriggerRun) -> Vec<BackgroundJobs> {
     let Some(end) = run.row.finished_at.filter(|_| !matches!(run.row.status.as_str(), "running" | "waiting")) else { return vec![] };
+    let during = |t: &u64| (run.row.fired_at..=end).contains(&(*t as i64));
+    // Nearly always none: whose they are takes reads for every chat of every run in the list.
+    if !crate::tools::terminal::all_since().await.iter().any(during) {
+        return vec![];
+    }
     let mut chats: Vec<&str> = run.row.chat_id.as_deref().into_iter().collect();
     for step in &run.steps {
         // An earlier try's too, as `delete` looks.
@@ -871,7 +876,6 @@ async fn background(db: &SqlitePool, run: &TriggerRun) -> Vec<BackgroundJobs> {
     let (mut seen, mut out) = (std::collections::HashSet::new(), vec![]);
     for chat in chats {
         let jobs = crate::tools::terminal::ui_list(db, chat).await.unwrap_or_default();
-        let during = |t: &u64| (run.row.fired_at..=end).contains(&(*t as i64));
         let count = jobs.into_iter().filter(|t| t.running && during(&t.created_at) && seen.insert(t.id.clone())).count();
         if count > 0 {
             out.push(BackgroundJobs { chat_id: chat.to_string(), count });
@@ -894,12 +898,8 @@ pub async fn runs(db: &SqlitePool, trigger_id: Option<&str>, status: Option<&str
         .bind(all)
         .fetch_all(db)
         .await?;
-        let mut out = Vec::new();
-        for r in raw {
-            let name: Option<String> = sqlx::query_scalar("SELECT name FROM triggers WHERE id = ?1").bind(&r.trigger_id).fetch_optional(db).await?;
-            out.push((r, name.unwrap_or_default()));
-        }
-        out
+        let names: std::collections::HashMap<String, String> = sqlx::query_as::<_, (String, String)>("SELECT id, name FROM triggers").fetch_all(db).await?.into_iter().collect();
+        raw.into_iter().map(|r| { let name = names.get(&r.trigger_id).cloned().unwrap_or_default(); (r, name) }).collect()
     };
     let mut out: Vec<TriggerRun> = rows.into_iter().map(|(r, name)| as_run(r, name)).collect();
     for r in out.iter_mut().filter(|r| r.row.status == "running") {
@@ -2440,13 +2440,17 @@ async fn poll(app: &AppHandle, mut t: Row) {
         }
         Err(e) => Err(e),
     };
+    let error = done.as_ref().err().map(ToString::to_string);
     if let Err(e) = done {
         tracing::warn!("trigger {} poll failed: {e}", t.name);
         // The network often comes back a moment after the computer wakes: the first failure is tried again in a minute.
         let _ = sqlx::query("UPDATE triggers SET last_error = ?1, state = CASE WHEN ?3 THEN json_set(state, '$.nextPollAt', ?4) ELSE state END WHERE id = ?2")
             .bind(e.to_string()).bind(&t.id).bind(t.last_error.is_none()).bind(now_ts() + 60_000).execute(&db).await;
     }
-    changed(app, json!({ "id": t.id }));
+    // A run that starts says so itself, and a look that found nothing changed nothing anyone sees.
+    if error != t.last_error {
+        changed(app, json!({ "id": t.id }));
+    }
 }
 
 async fn poll_imap(db: &SqlitePool, t: &Row, newest: Option<usize>) -> AppResult<Found> {
