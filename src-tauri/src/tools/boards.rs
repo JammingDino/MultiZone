@@ -1089,15 +1089,16 @@ pub async fn write(args: &Value, db: &SqlitePool, chat_id: &str, app: &tauri::Ap
     }
     let mut page = 0;
     if !args["page"].is_null() {
-        let cur = match boards::get(db, &id).await { Ok(b) => b.pages, Err(e) => return err(&e.to_string()) };
-        match resolve_page(&cur, &args["page"]) {
-            Ok((p, new_pages)) => {
-                page = p;
-                if let Some(np) = new_pages {
-                    if let Err(e) = boards::update(db, &id, &json!({ "pages": np })).await { return err(&e.to_string()); }
-                }
+        for tries in 0.. {
+            let cur = match boards::get(db, &id).await { Ok(b) => b, Err(e) => return err(&e.to_string()) };
+            let (p, new_pages) = match resolve_page(&cur.pages, &args["page"]) { Ok(r) => r, Err(e) => return err(&e) };
+            page = p;
+            let Some(np) = new_pages else { break };
+            match boards::update(db, &id, &json!({ "pages": np, "baseRev": cur.updated_at })).await {
+                Err(AppError::Conflict(_)) if tries < 12 => continue, // someone drew: the page is added to what is there now
+                Err(e) => return err(&e.to_string()),
+                Ok(_) => break,
             }
-            Err(e) => return err(&e),
         }
     }
     let mut revision = args["revision"].as_i64();

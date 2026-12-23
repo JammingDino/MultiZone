@@ -12,6 +12,8 @@
 
 #[cfg(mobile)]
 mod mobile;
+#[cfg(test)]
+mod test_sqlite;
 
 mod api;
 mod pins;

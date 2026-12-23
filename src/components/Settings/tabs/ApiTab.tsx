@@ -234,7 +234,7 @@ export function ApiTab() {
 
       <section>
         <h3 className="mb-2 text-sm font-medium">Example</h3>
-        <pre className="overflow-x-auto rounded border border-[var(--color-border)] bg-[var(--color-bg)] p-3 font-mono text-2xs leading-relaxed text-[var(--color-text-muted)]">
+        <pre className="overflow-x-auto narrow:whitespace-pre-wrap narrow:[overflow-wrap:anywhere] rounded border border-[var(--color-border)] bg-[var(--color-bg)] p-3 font-mono text-2xs leading-relaxed text-[var(--color-text-muted)]">
 {curlExample}
         </pre>
         <p className="mt-1.5 text-2xs text-[var(--color-text-muted)]">

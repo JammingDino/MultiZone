@@ -12,7 +12,7 @@ export function HelpModal({ topic, onClose }: { topic: string | null; onClose: (
   // A topic opened from elsewhere (a Try-it, a "?") can sit below the fold of the list.
   useEffect(() => { if (topic) document.getElementById(`help-${topic}`)?.scrollIntoView({ block: "nearest" }); }, [topic]);
   return (
-    <Modal onClose={onClose} header={<ModalTitle>Help</ModalTitle>} size="dialog" className="h-[37.5rem] w-[35rem]">
+    <Modal onClose={onClose} header={<ModalTitle>Help</ModalTitle>} size="dialog" className="h-[min(52rem,86vh)] w-[35rem]">
       <div className="flex min-h-0 flex-1 flex-col">
         <label className="mx-4 mt-3 flex shrink-0 items-center gap-2 rounded-md border border-[var(--color-border)] px-2.5">
           <Search size={14} className="text-[var(--color-text-muted)]" />
@@ -24,7 +24,7 @@ export function HelpModal({ topic, onClose }: { topic: string | null; onClose: (
             className="h-9 min-w-0 flex-1 bg-transparent text-sm outline-none"
           />
         </label>
-        <div className="min-h-0 flex-1 overflow-y-auto px-4 py-3">
+        <div className="mz-fade-end min-h-0 flex-1 overflow-y-auto px-4 pt-3">
           {shown.length === 0 && <EmptyState icon={<Search size={16} />} title="Nothing matches">Try another word, or fewer of them.</EmptyState>}
           {/* One grouped list (polish round 2), not a stack of boxes; the chevron turns as a chat's steps do. */}
           <div data-ring-in="" className={`flex flex-col divide-y divide-[var(--color-border)] overflow-hidden rounded-lg border border-[var(--color-border)] ${shown.length ? "" : "hidden"}`}>

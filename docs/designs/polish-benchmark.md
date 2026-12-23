@@ -607,3 +607,37 @@ Biggest rises: first run 5.44 to 7.47, memory 5.92 to 7.50, slash menu 5.83 to 7
 - "What's new" and a leftover pen panel covered some first pictures; those were retaken on both versions before marking.
 - The new start-up part of Appearance has no older version and was only marked against Linear. The Schedules and Automations settings pages were marked, not fixed: they are being replaced.
 - Mock provider and made-up data. Stills cannot show motion, hover, focus order, touch and pen feel or speed. Chromium only, not the Windows or Mac window.
+
+## Fit, after round 35 (T255, 23 Dec)
+
+Fit was the weakest criterion, so every marker's note about it was read (323 marks) and grouped by cause. The causes were fixed in shared code, largest group first, and one fresh marker marked the changed screens blind against their own before.
+
+| Cause | Fix |
+|---|---|
+| Rows of tabs on a phone ending in half a tab | At rest the tab the edge would cut is hidden and an arrow shows there is more; while you swipe everything shows. The workspace's tabs put the icon over the name, so all fit |
+| Lists and dialogs cut through a line at the foot | One fade (`.mz-fade-end`), shared by Settings, Help, the palette, the slash menu and the library |
+| Dialogs and study cards half empty | Projects is as tall as its content; a study card takes over half its page's height, with larger words |
+| Choices and labels wrapping unevenly, words cut with room beside them | Export's choices in one row; slash commands, the palette on a phone, a goal's status and the phone bar's name wrap or get the room |
+| Usage tables cut at the right on a phone | Each name on its own line over its six numbers |
+| A card's top edge cutting the message above the answer | A message with under 40 px showing is hidden until the card is opened |
+| "Needs you" with empty room | It lists the question's choices, or the changed files, as far as the room goes |
+| A narrow column at 4K | Goals and a card review use the page width the rest of the app has on a large screen |
+
+**Marked blind, 86 pairs** (70 other pictures of the same screens had not changed and were left out): 6.85 to 7.01, newer better 66, older 8, same 12. By criterion: fit 5.64 to 6.47; the others within 0.1. Laptop 6.85 to 7.06, phone 6.89 to 7.07, 4K 6.77 to 6.88. Scores compare only inside this round.
+
+| Fit alone | Before | After |
+|---|---|---|
+| Browser in the workspace, phone | 5.0 | 8.0 |
+| Projects | 5.0 | 7.0 |
+| Providers, phone | 5.0 | 7.0 |
+| Help | 5.7 | 7.3 |
+| Study review | 5.0 | 6.7 |
+| Palette | 6.0 | 7.2 |
+| Export | 6.3 | 7.0 |
+| Usage tables, phone (second look) | 4.0 | 7.0 |
+
+**The 8 judged worse.** The zone library's buttons wrapped on a phone (2): one row again, then marked better. A quiz at 4K lost its side margins (2): put back, not marked again. Usage on a phone (2): the picture stopped between a name and its numbers; with the whole table in the picture the new one was better in both. The meeting notebook at 4K (2): the picture had kept the zoom of the laptop run before it; opened by hand at 4K nothing moves.
+
+**Left alone:** small words at 4K, the empty Files pane and how a board opens on a phone (questions for the user, above); a code block still scrolls sideways on a phone, since wrapping breaks drawings made of letters. A view the notebook moved is remembered as it is if the app is closed with the notebook open. Stills only, Chromium only, made-up data.
+
+**A full board moves as quickly as before** (24 cards, 8 writing, laptop size, production builds, old and new in turn, 2 to 3 runs each): 95 of 100 frames take 0.3 to 1.1 ms in both while panning, zooming and pinching. Processor share while cards write averaged 9.0% of one core before (6.8 to 11.8) and 10.8% after (8.6 to 12.6), 8 runs each. The page does the same number of layouts and style passes, and taking the new watcher off the cards changed nothing, so no cause was found; it may be this Mac's noise, but a rise of about 2 points is not ruled out.

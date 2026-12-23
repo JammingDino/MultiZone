@@ -147,7 +147,7 @@ function TotalsTable({ title, rows, keyOf, priced, onPriced }: {
   return (
     <div className="mt-4">
       <div className="mb-1 text-xs font-medium">{title}</div>
-      <div className="overflow-x-auto rounded-md border border-[var(--color-border)]">
+      <div className="mz-totals overflow-x-auto rounded-md border border-[var(--color-border)]">
       <table className="w-full text-xs tabular-nums">
         <thead className="text-left text-[var(--color-text-muted)]">
           <tr>{heads.map((h, i) => <th key={h} className={`border-b border-[var(--color-border)] px-2 py-1 font-normal ${i >= 1 && i <= 6 ? "text-right" : ""}`}>{h}</th>)}</tr>

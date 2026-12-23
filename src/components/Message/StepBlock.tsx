@@ -735,7 +735,7 @@ export function AskUserCard({
   }
 
   return (
-    <div className="my-1 rounded-md border border-[var(--color-accent)] bg-[var(--color-panel)] p-3">
+    <div className="my-1 wrap-anywhere rounded-md border border-[var(--color-accent)] bg-[var(--color-panel)] p-3">
       {/* Header */}
       <div className="mb-3 flex items-center justify-between text-xs text-[var(--color-text-muted)]">
         <div className="flex items-center gap-2">

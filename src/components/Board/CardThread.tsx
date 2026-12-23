@@ -32,6 +32,22 @@ export interface CardThreadProps {
 }
 
 const NONE: Record<string, StreamingState> = {}, NO_ZONES: { zoneId: string }[] = [];
+/** A message of yours cut by the card's top to a sliver is not shown at all: its place stays, so nothing moves. Seen by the
+ * browser once it has laid the card out, never asked for. */
+const SLIVER = 40;
+const noSliver = (thread: HTMLDivElement | null) => {
+  const page = thread?.firstElementChild;
+  if (!thread || !page) return;
+  const look = new ResizeObserver(() => {
+    const top = thread.getBoundingClientRect().top, k = thread.offsetHeight ? thread.getBoundingClientRect().height / thread.offsetHeight : 1;
+    for (const e of page.querySelectorAll<HTMLElement>(":scope > [data-you]")) {
+      const b = (e.querySelector(".mz-user-row") ?? e).getBoundingClientRect(); // not the room under it for its buttons
+      e.style.visibility = b.top < top - 1 && b.bottom - top < SLIVER * k && e.nextElementSibling ? "hidden" : "";
+    }
+  });
+  look.observe(page); look.observe(thread);
+  return () => look.disconnect();
+};
 /** Letters of an answer worth drawing for a card this big, in steps, so a card sized a little differently draws the same. */
 const lettersFor = (w: number, h: number) => { let n = 500; while (n < (w * h) / 90) n = Math.ceil(n * 1.25); return n; };
 
@@ -49,11 +65,11 @@ export function CardThread({ chatId, rows, streaming, lanes = NONE, w, h, at }: 
   return (
     <PaneChat.Provider value={chatId}><CardView.Provider value={view}><CardDrawn.Provider value={at}><RemotePictures value={!guests}><ActionsReady value={false}>
       {/* The thread's own classes (MessageThread.tsx); reversed, so its end shows whatever its height, with nothing to scroll. */}
-      <div className={`mz-thread mz-card-thread ${w < 400 ? "px-3" : "px-3 sm:px-6"}`} data-wide={w - 48 >= 832 ? "" : undefined}>
+      <div ref={noSliver} className={`mz-thread mz-card-thread ${w < 400 ? "px-3" : "px-3 sm:px-6"}`} data-wide={w - 48 >= 832 ? "" : undefined}>
         <div className={`mx-auto flex w-full flex-col gap-5 pb-4 pt-4 ${wide ? "" : "max-w-3xl"}`}>
           {units.map((u, i) => i >= from && (
             <KeptScope key={u.type === "user" ? u.message.id : `bot-${i}`} chat={chatId} id={u.type === "user" ? u.message.id : u.messageIds[0] ?? `bot-${i}`}>
-              <div className="flex flex-col gap-5" data-answer={i === answer ? "" : undefined}><CardView.Provider value={i === answer ? top : view}><Row unit={u} isLatest={i === lastBot} /></CardView.Provider></div>
+              <div className="flex flex-col gap-5" data-answer={i === answer ? "" : undefined} data-you={u.type === "user" ? "" : undefined}><CardView.Provider value={i === answer ? top : view}><Row unit={u} isLatest={i === lastBot} /></CardView.Provider></div>
             </KeptScope>
           ))}
           <TurnErrorNotice chatId={chatId} />

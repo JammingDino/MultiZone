@@ -35,7 +35,7 @@ export function GoalTab({ tab }: { tab: string }) {
   const id = goalOf(tab);
   return (
     <div className="flex min-h-0 flex-1 flex-col overflow-y-auto">
-      <div className="mx-auto w-full max-w-3xl px-4 py-4">{id && id !== "all" ? <GoalView id={id} /> : <GoalsHome />}</div>
+      <div className="mx-auto w-full max-w-[var(--mz-page,48rem)] px-4 py-4">{id && id !== "all" ? <GoalView id={id} /> : <GoalsHome />}</div>
     </div>
   );
 }
@@ -75,11 +75,11 @@ function GoalsHome() {
                 className="flex w-full items-center gap-3 rounded-lg border border-[var(--color-border)] px-3 py-2 text-left hover:border-[var(--color-accent)]">
                 <span className="min-w-0 flex-1">
                   <span className="block truncate text-sm font-medium">{g.title}</span>
-                  <span className="block truncate text-xs text-[var(--color-text-muted)]">
+                  <span className="block text-xs text-[var(--color-text-muted)]">
                     {goalStatus(g)} · {g.itemsMerged}/{g.itemsTotal} {g.kind === "general" ? "done" : "merged"} · {money(g.spentUsd)}{g.capUsd != null ? ` of ${money(g.capUsd)}` : ""}
                   </span>
                 </span>
-                {g.openCards > 0 && <span className="rounded-full bg-[var(--color-accent-fill)] px-2 py-0.5 text-xs text-[var(--color-on-accent)]">{g.openCards} waiting for you</span>}
+                {g.openCards > 0 && <span className="shrink-0 rounded-full bg-[var(--color-accent-fill)] px-2 py-0.5 text-xs text-[var(--color-on-accent)]">{g.openCards} waiting for you</span>}
               </button>
             </li>
           ))}
