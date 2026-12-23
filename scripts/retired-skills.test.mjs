@@ -19,7 +19,7 @@ test("frontend-design is retired and no longer seeded", () => {
   assert.equal(RETIRED_SKILLS["frontend-design"].length, 1);
   const src = readFileSync(new URL("../src/lib/defaultSkills.ts", import.meta.url), "utf8");
   assert.doesNotMatch(src, /name: "frontend-design"/);
-  assert.match(readFileSync(new URL("../src/lib/seedVersions.ts", import.meta.url), "utf8"), /SKILL_SEED_VERSION = 4/);
+  assert.match(readFileSync(new URL("../src/lib/seedVersions.ts", import.meta.url), "utf8"), /SKILL_SEED_VERSION = 5/);
 });
 
 test("an unedited older copy gets the new text and keeps its switch; an edited one stays", async () => {
