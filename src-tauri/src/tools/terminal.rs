@@ -383,7 +383,7 @@ impl Terminal {
     /// reach, still serving.
     async fn kill(&self) {
         if let Some(pid) = self.pid {
-            kill_tree(pid).await;
+            let _ = tokio::task::spawn_blocking(move || crate::util::children::kill_tree(pid)).await;
         }
         // Then let the supervisor reap, so `exit` is recorded either way — and so
         // a terminal with no pid still stops.
@@ -598,36 +598,6 @@ struct Launch {
     label: String,
 }
 
-/// Kill a process and its descendants, best effort.
-///
-/// Windows has no process groups, but `taskkill /T` walks the live parent-pid
-/// links and takes the tree with it. On Unix the children are in the process
-/// group the terminal was spawned into (see `process_group` in
-/// [`spawn_terminal`]), and a negative pid signals the whole group — done via
-/// `kill(1)` rather than adding a libc dependency for one call.
-async fn kill_tree(pid: u32) {
-    #[cfg(windows)]
-    {
-        let mut cmd = Command::new("taskkill");
-        cmd.args(["/PID", &pid.to_string(), "/T", "/F"])
-            .stdin(Stdio::null())
-            .stdout(Stdio::null())
-            .stderr(Stdio::null());
-        const CREATE_NO_WINDOW: u32 = 0x0800_0000;
-        cmd.creation_flags(CREATE_NO_WINDOW);
-        let _ = cmd.status().await;
-    }
-    #[cfg(not(windows))]
-    {
-        let mut cmd = Command::new("kill");
-        cmd.args(["-KILL", &format!("-{pid}")])
-            .stdin(Stdio::null())
-            .stdout(Stdio::null())
-            .stderr(Stdio::null());
-        let _ = cmd.status().await;
-    }
-}
-
 /// PowerShell's `-EncodedCommand` payload: UTF-16LE, base64.
 fn encode_command(command: &str) -> String {
     use base64::Engine;
@@ -806,8 +776,8 @@ async fn spawn_terminal(
             (launch.prog, launch.args) = crate::sandbox::wrap(&launch.prog, &launch.args, profile);
         }
         let mut cmd = Command::new(&launch.prog);
-        cmd.args(&launch.args)
-            .stdin(Stdio::piped())
+        crate::util::program::shell_args(cmd.as_std_mut(), &launch.prog, &launch.args);
+        cmd.stdin(Stdio::piped())
             .stdout(Stdio::piped())
             .stderr(Stdio::piped())
             .kill_on_drop(true)
@@ -825,7 +795,7 @@ async fn spawn_terminal(
             cmd.creation_flags(CREATE_NO_WINDOW);
         }
         // Its own process group, so stopping the terminal can signal everything
-        // it started rather than just the shell. See `kill_tree`.
+        // it started rather than just the shell. See `children::kill_tree`.
         #[cfg(unix)]
         cmd.process_group(0);
 

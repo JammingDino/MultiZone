@@ -19,7 +19,6 @@ use std::time::Duration;
 
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
-use tokio::process::Command;
 
 use crate::error::{AppError, AppResult};
 
@@ -40,7 +39,7 @@ pub struct Copy {
 }
 
 async fn run(dir: &Path, prog: &str, args: &[&str], env: &[(&str, &str)]) -> AppResult<String> {
-    let out = Command::new(prog)
+    let out = crate::util::program::quiet(prog)
         .args(args)
         .current_dir(dir)
         .envs(env.iter().copied())
@@ -60,8 +59,9 @@ async fn run(dir: &Path, prog: &str, args: &[&str], env: &[(&str, &str)]) -> App
 
 /// The arguments for a git call the app makes itself. Agents can write a repository's config and hooks, and this call isn't
 /// sandboxed: what they left there must not run. So the user's own hooks don't run for the app's bookkeeping either.
+/// Long paths: a copy lies deep in the app's folder, and git on Windows stops at 260 characters unless told not to.
 pub(crate) fn plain_git<'a>(args: &[&'a str]) -> Vec<&'a str> {
-    let mut all = vec!["-c", "core.fsmonitor=false", "-c", "core.hooksPath=/dev/null"];
+    let mut all = vec!["-c", "core.fsmonitor=false", "-c", "core.hooksPath=/dev/null", "-c", "core.longpaths=true"];
     all.extend(args);
     let sub = (0..all.len()).step_by(2).find(|i| !["-c", "-C"].contains(&all[*i])).filter(|i| all[*i] == "diff");
     if let Some(i) = sub {
@@ -96,8 +96,27 @@ pub(crate) async fn snapshot(dir: &Path) -> AppResult<String> {
     Ok(run(dir, "git", &plain_git(&["write-tree"]), &env).await?.trim().to_string())
 }
 
+/// Is `dir` the top of a repository? Both as the system names them: git on Windows says `C:/x`, which is `\\?\C:\x` there.
 async fn is_repo(dir: &Path) -> bool {
-    git(dir, &["rev-parse", "--show-toplevel"]).await.is_ok_and(|top| Path::new(top.trim()) == dir.canonicalize().unwrap_or(dir.to_path_buf()))
+    let Ok(top) = git(dir, &["rev-parse", "--show-toplevel"]).await else { return false };
+    matches!((Path::new(top.trim()).canonicalize(), dir.canonicalize()), (Ok(a), Ok(b)) if a == b)
+}
+
+/// `cp -R` for Windows, which has no `cp`.
+/// shortcut: links are left out, follow or remake them if a project without git needs them.
+#[cfg(any(windows, test))]
+fn copy_folder(src: &Path, dest: &Path) -> std::io::Result<()> {
+    std::fs::create_dir(dest)?;
+    for e in std::fs::read_dir(src)? {
+        let e = e?;
+        let (kind, to) = (e.file_type()?, dest.join(e.file_name()));
+        if kind.is_dir() {
+            copy_folder(&e.path(), &to)?;
+        } else if kind.is_file() {
+            std::fs::copy(e.path(), to)?;
+        }
+    }
+    Ok(())
 }
 
 /// Copy `src` (a project folder) to `dest`, which must not exist yet.
@@ -145,6 +164,12 @@ async fn isolate_with(src: &Path, dest: &Path, try_clone: bool) -> AppResult<Cop
             }
             "worktree"
         } else {
+            #[cfg(windows)]
+            {
+                let (src, dest) = (src.to_path_buf(), dest.to_path_buf());
+                tokio::task::spawn_blocking(move || copy_folder(&src, &dest)).await.map_err(|e| AppError::Other(e.to_string()))??;
+            }
+            #[cfg(not(windows))]
             run(Path::new("/"), "cp", &["-R", &s, &d], &[]).await?;
             "copy"
         }
@@ -261,9 +286,9 @@ pub async fn run_tests(dir: &Path, command: &str, limit: Duration, zone_config: 
             Err(why) => return TestRun { exit_code: Some(-1), tail: why, ..Default::default() },
         }
     }
-    let mut cmd = Command::new(prog);
-    cmd.args(args)
-        .current_dir(dir)
+    let mut cmd = crate::util::program::quiet(&prog);
+    crate::util::program::shell_args(cmd.as_std_mut(), &prog, &args);
+    cmd.current_dir(dir)
         .stdin(Stdio::null())
         .stdout(Stdio::piped())
         .stderr(Stdio::piped())
@@ -277,8 +302,11 @@ pub async fn run_tests(dir: &Path, command: &str, limit: Duration, zone_config: 
     let pid = child.id();
     #[cfg(unix)]
     crate::util::children::track(pid);
-    match tokio::time::timeout(limit, child.wait_with_output()).await {
+    let output = std::pin::pin!(child.wait_with_output());
+    let mut tree = crate::util::children::Tree(pid);
+    match tokio::time::timeout(limit, output).await {
         Ok(Ok(out)) => {
+            tree.0 = None;
             let text = format!("{}{}", String::from_utf8_lossy(&out.stdout), String::from_utf8_lossy(&out.stderr));
             let code = out.status.code().unwrap_or(-1);
             let mut said = tail(&text, 40);
@@ -293,13 +321,7 @@ pub async fn run_tests(dir: &Path, command: &str, limit: Duration, zone_config: 
             TestRun { exit_code: Some(code), failing: failing_tests(&text), tail: said }
         }
         Ok(Err(e)) => TestRun { exit_code: Some(-1), tail: e.to_string(), ..Default::default() },
-        Err(_) => {
-            #[cfg(unix)]
-            if let Some(pid) = pid {
-                let _ = std::process::Command::new("kill").args(["-KILL", &format!("-{pid}")]).status();
-            }
-            TestRun { exit_code: None, tail: format!("stopped after {} s", limit.as_secs()), ..Default::default() }
-        }
+        Err(_) => TestRun { exit_code: None, tail: format!("stopped after {} s", limit.as_secs()), ..Default::default() },
     }
 }
 
@@ -586,6 +608,45 @@ collected 12 items";
         assert_eq!(diff(&b).await.unwrap(), "");
         for c in [&a, &b] {
             remove(c).await;
+        }
+    }
+
+    /// However the folder is spelled; a folder inside a repository isn't one.
+    #[tokio::test]
+    async fn the_top_of_a_repository_is_known() {
+        let t = tempfile::tempdir().unwrap();
+        let dir = t.path().join("a b");
+        std::fs::create_dir_all(dir.join("sub")).unwrap();
+        assert!(!is_repo(&dir).await);
+        git(&dir, &["init", "-q"]).await.unwrap();
+        assert!(is_repo(&dir).await && is_repo(&dir.canonicalize().unwrap()).await && is_repo(&dir.join("sub/..")).await);
+        assert!(!is_repo(&dir.join("sub")).await && !is_repo(&dir.join("gone")).await);
+    }
+
+    #[test]
+    fn a_folder_is_copied_whole() {
+        let t = tempfile::tempdir().unwrap();
+        let (src, dest) = (t.path().join("src"), t.path().join("dest"));
+        std::fs::create_dir_all(src.join("a/b")).unwrap();
+        std::fs::create_dir(src.join("empty")).unwrap();
+        std::fs::write(src.join("a/b/c.txt"), "x").unwrap();
+        copy_folder(&src, &dest).unwrap();
+        assert_eq!(std::fs::read_to_string(dest.join("a/b/c.txt")).unwrap(), "x");
+        assert!(dest.join("empty").is_dir() && copy_folder(&src, &dest).is_err(), "and never into one that is there");
+    }
+
+    /// What the test command started goes with it, also when the run is stopped rather than out of time.
+    #[tokio::test]
+    async fn a_stopped_test_command_leaves_nothing_running() {
+        for stopped in [false, true] {
+            let t = tempfile::tempdir().unwrap();
+            let late = t.path().join("late.txt");
+            let command = if cfg!(windows) { "powershell -NoProfile -Command \"Start-Sleep 4; 'x' > late.txt\" & echo done" } else { "(sleep 3; echo x > late.txt) & wait" };
+            let limit = Duration::from_millis(if stopped { 60_000 } else { 500 });
+            let run = run_tests(t.path(), command, limit, &Value::Null);
+            assert_eq!(tokio::time::timeout(Duration::from_millis(1500), run).await.is_err(), stopped);
+            tokio::time::sleep(Duration::from_secs(4)).await;
+            assert!(!late.exists(), "stopped: {stopped}");
         }
     }
 

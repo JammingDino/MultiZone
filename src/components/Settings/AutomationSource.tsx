@@ -6,6 +6,7 @@ import { reportError } from "@/lib/reportError";
 import { onComputer } from "@/lib/remote/transport";
 import { phoneStandalone } from "@/lib/remote/phone";
 import { rawError } from "@/lib/errors";
+import { IS_MAC } from "@/lib/shortcuts";
 import { ToggleRow } from "@/components/common/Toggle";
 import type { Trigger, TriggerInput, TriggerKind } from "@/lib/types";
 import { Field, SettingSelect } from "./controls";
@@ -57,7 +58,7 @@ export function SourceFields({ draft, set, setConfig }: { draft: Pick<TriggerInp
         <>
           <Field label="Folder">
             <div className="flex gap-2">
-              <input className={INPUT} value={draft.config.path ?? ""} onChange={(e) => setConfig({ path: e.target.value })} placeholder="/Users/me/Scans" />
+              <input className={INPUT} value={draft.config.path ?? ""} onChange={(e) => setConfig({ path: e.target.value })} placeholder={IS_MAC ? "/Users/me/Scans" : "C:\\Users\\me\\Scans"} />
               {/* A phone or another computer has no picker for this one's folders. */}
               {onComputer() && !phoneStandalone() && (
                 <button type="button" className={`${BTN} shrink-0`} onClick={() => { open({ directory: true, multiple: false }).then((p) => { if (typeof p === "string") setConfig({ path: p }); }).catch(reportError("Couldn't open the folder picker")); }}>Choose…</button>

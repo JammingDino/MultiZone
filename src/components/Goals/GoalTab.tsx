@@ -8,6 +8,7 @@ import { onComputer } from "@/lib/remote/transport";
 import { phoneStandalone } from "@/lib/remote/phone";
 import { plainError } from "@/lib/errors";
 import { isModEnter } from "@/lib/keyboard";
+import { IS_MAC } from "@/lib/shortcuts";
 import { reportError } from "@/lib/reportError";
 import { boardTab, goalOf, goalTab, openTab, closeTab } from "@/lib/tabLayout";
 import { openGoals } from "./openGoals";
@@ -195,7 +196,7 @@ function NewGoal() {
       {code && <>
       <label className="block text-xs text-[var(--color-text-muted)]">Git folder
         <span className="mt-1 flex gap-1.5">
-          <input className={INPUT} value={folder} onChange={(e) => setFolder(e.target.value)} placeholder="/Users/you/code/project" />
+          <input className={INPUT} value={folder} onChange={(e) => setFolder(e.target.value)} placeholder={IS_MAC ? "/Users/you/code/project" : "C:\\Users\\you\\code\\project"} />
           {onComputer() && <button type="button" className={BTN} onClick={() => void choose()}>Choose…</button>}
         </span>
       </label>

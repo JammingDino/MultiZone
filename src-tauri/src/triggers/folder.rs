@@ -210,6 +210,11 @@ fn list_files(root: &Path, recursive: bool, set: &GlobSet) -> std::io::Result<Ve
     Ok(out)
 }
 
+/// A path as people write it: the watch works with the system's own form, `\\?\C:\x` on Windows.
+fn shown(path: &Path) -> String {
+    crate::grants::strip_verbatim(path).to_string_lossy().into_owned()
+}
+
 fn name_of(path: &Path) -> String {
     path.file_name().map(|n| n.to_string_lossy().into_owned()).unwrap_or_default()
 }
@@ -365,8 +370,9 @@ impl Taken {
     /// `gap`: said after it when it came while nothing was watching.
     fn happened(&self, root: &Path, gap: &str) -> super::Happened {
         let what = if self.created { "created" } else { "changed" };
-        let event = json!({ "path": self.path.to_string_lossy(), "name": name_of(&self.path), "folder": root.to_string_lossy(), "change": what });
-        (format!("a file was {what}{gap}: {}", self.path.display()), event)
+        let path = shown(&self.path);
+        let event = json!({ "path": path, "name": name_of(&self.path), "folder": shown(root), "change": what });
+        (format!("a file was {what}{gap}: {path}"), event)
     }
 }
 
@@ -567,7 +573,7 @@ impl Watch {
         let long = waiting.iter_mut().filter(|(p, g)| !g.said && g.began.elapsed() >= LONG && if self.knows(p) { self.on_change } else { self.on_create });
         long.map(|(p, g)| {
             g.said = true;
-            let what = (format!("a file is still changing: {}", p.display()), json!({ "leftOut": 1, "names": [p.to_string_lossy()] }));
+            let what = (format!("a file is still changing: {}", shown(p)), json!({ "leftOut": 1, "names": [shown(p)] }));
             (what, format!("{} is still being written. It runs once it is quiet.", name_of(p)))
         })
         .collect()
@@ -576,7 +582,7 @@ impl Watch {
     /// Note every file there as dealt with; those that were still waited for stay as the list had them.
     fn start_list(&self) -> Result<Vec<Seen>, String> {
         let mut known = HashMap::new();
-        for p in list_files(&self.root, self.recursive, &self.set).map_err(|e| format!("can't watch {}: {e}", self.root.display()))? {
+        for p in list_files(&self.root, self.recursive, &self.set).map_err(|e| format!("can't watch {}: {e}", shown(&self.root)))? {
             if self.own_disk && (self.asked_for + 1..=crate::commands::now_ts()).contains(&touched(&p)) {
                 continue;
             }
@@ -585,7 +591,7 @@ impl Watch {
             known.extend(k.map(|k| (key, k)));
         }
         if !self.there() {
-            return Err(format!("can't watch {}: it went away", self.root.display()));
+            return Err(format!("can't watch {}: it went away", shown(&self.root)));
         }
         let seen = known.iter().map(|(p, k)| Seen { path: p.clone(), sig: Some(k.sig.clone()), missed: k.missed }).collect();
         if let Ok(mut k) = self.known.lock() {
@@ -919,7 +925,7 @@ async fn start(app: &AppHandle, id: &str, k: &Arc<Keeper>, gap: Option<Gap>) -> 
         debouncer
             .watcher()
             .watch(&w.root, if w.recursive { RecursiveMode::Recursive } else { RecursiveMode::NonRecursive })
-            .map_err(|e| format!("can't watch {}: {e}", w.root.display()))?;
+            .map_err(|e| format!("can't watch {}: {e}", shown(&w.root)))?;
         Ok::<_, String>(On { watch: w, _debouncer: debouncer })
     });
     let (on, _turn) = on.await.ok_or("can't watch its folder")?;
@@ -1242,7 +1248,7 @@ async fn sort_out(db: &SqlitePool, id: &str, w: &Watch, files: Vec<(PathBuf, (i6
                 run.push(what);
             }
             // With catching up off, what came while the app was closed is let go; that a folder was away is news.
-            Whose::Theirs if w.most > 0 || w.gap.why == Gap::AWAY => names.push(f.path.display().to_string()),
+            Whose::Theirs if w.most > 0 || w.gap.why == Gap::AWAY => names.push(shown(&f.path)),
             _ => {}
         }
         if missed {
@@ -1259,6 +1265,14 @@ async fn sort_out(db: &SqlitePool, id: &str, w: &Watch, files: Vec<(PathBuf, (i6
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_file_is_named_as_people_write_it() {
+        let f = Taken { path: PathBuf::from(r"\\?\C:\Scans\a.pdf"), sig: String::new(), at: 0, around: 0, before: vec![], heard: None, created: true, missed: false, fires: true };
+        let (said, event) = f.happened(Path::new(r"\\?\UNC\nas\Scans"), "");
+        assert_eq!(said, r"a file was created: C:\Scans\a.pdf");
+        assert_eq!((event["path"].as_str(), event["folder"].as_str()), (Some(r"C:\Scans\a.pdf"), Some(r"\\nas\Scans")));
+    }
 
     #[test]
     fn patterns_match_names_and_skip_hidden_files() {

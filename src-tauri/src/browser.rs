@@ -477,6 +477,7 @@ pub async fn ensure(db: &SqlitePool, chat_id: &str, keep_for_zone: Option<&str>)
 async fn launch(exe: &Path, profile: &Path, restore: bool, dl_dir: &Path, dl: &Arc<Downloads>, hands: &Arc<Hands>) -> Result<(tokio::process::Child, Cdp, u16, String), String> {
     // The profile may hold the last run's port file; the new browser rewrites it.
     let _ = std::fs::remove_file(profile.join("DevToolsActivePort"));
+    // opens its own window
     let mut child = tokio::process::Command::new(exe)
         .args(args(Hands::on(&hands.shown), restore, profile))
         .stdin(std::process::Stdio::null())

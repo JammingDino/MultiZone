@@ -181,7 +181,7 @@ pub(crate) fn command(cli: Cli) -> tokio::process::Command {
     {
         // `codex` from npm is `codex.cmd`, which a bare name does not find;
         // std escapes a `.cmd` path's arguments safely when spawning it.
-        let path = crate::mcp::Manager::resolve_program_windows(cli.program());
+        let path = crate::util::program::resolve(cli.program());
         let mut cmd = tokio::process::Command::new(
             path.map(|p| p.into_os_string()).unwrap_or_else(|| cli.program().into()),
         );
