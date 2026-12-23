@@ -90,6 +90,10 @@ const ARTEFACTS: [&str; 4] = [":(exclude,glob)**/__pycache__/**", ":(exclude,glo
 pub(crate) async fn snapshot(dir: &Path) -> AppResult<String> {
     let index = index_env(dir).await?;
     let env = [("GIT_INDEX_FILE", index.as_str())];
+    // One at a time per copy: two reads at once (two windows, a refresh after Apply) fight over git's index.lock.
+    static TURNS: std::sync::LazyLock<std::sync::Mutex<std::collections::HashMap<String, std::sync::Arc<tokio::sync::Mutex<()>>>>> = std::sync::LazyLock::new(Default::default);
+    let turn = TURNS.lock().unwrap_or_else(|e| e.into_inner()).entry(index.clone()).or_default().clone();
+    let _turn = turn.lock().await;
     let mut args = plain_git(&["add", "-A", "--", "."]);
     args.extend(ARTEFACTS);
     run(dir, "git", &args, &env).await?;
@@ -432,6 +436,14 @@ mod tests {
              printf '# note\\n' >> calc.py && printf 'scratch\\n' > notes.txt && mkdir venv && printf 'lib\\n' > venv/lib.py",
         );
         t
+    }
+
+    #[tokio::test]
+    async fn snapshots_of_one_copy_at_once_all_succeed() {
+        let t = repo();
+        let all = futures_util::future::join_all((0..8).map(|_| snapshot(t.path()))).await;
+        let trees: Vec<String> = all.into_iter().map(|r| r.unwrap()).collect();
+        assert!(trees.windows(2).all(|w| w[0] == w[1]));
     }
 
     async fn check_copy(src: &Path, copy: &Copy) {
