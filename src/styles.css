@@ -289,8 +289,11 @@ textarea,
 select {
   font-family: inherit;
   background: transparent;
-  color: inherit;
   outline: none;
+}
+/* In a layer, so a field's own text colour wins: under a grey label, what you typed was as grey as the hint. */
+@layer base {
+  input, textarea, select { color: inherit; }
 }
 
 /* Native <select> dropdown popups are rendered by the OS/engine, not the DOM,
