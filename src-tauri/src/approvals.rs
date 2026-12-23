@@ -1962,8 +1962,8 @@ mod tests {
         let p = policy(&[("state", true), ("shell", false)], &["ls"], &[]);
         let args = json!({ "method": "POST", "path": "/api/mcp/servers", "command": "ls", "body": {} }).to_string();
         assert_eq!(p.decide("app_control", &args, 1, None), Decision::Ask);
-        // Nor does a deny list entry refuse it outright: the shell level decides.
-        let p = policy(&[("shell", true)], &[], &["ls"]);
+        // Nor does a deny list entry refuse it outright: the levels decide.
+        let p = policy(&[("shell", true), ("state", true)], &[], &["ls"]);
         assert_eq!(p.decide("app_control", &args, 1, None), Decision::Auto);
         // The real shell tool still meets both lists.
         let p = policy(&[("shell", false)], &["ls"], &[]);
