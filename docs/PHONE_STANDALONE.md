@@ -91,7 +91,7 @@ To drive these rules on a computer, start a debug build with `MULTIZONE_PHONE=1`
 15. Airplane mode, send in a chat the Mac mini also has; on the Mac mini send in the same chat; Wi-Fi back on: both devices show the chat with the Mac mini's turn and a "(this phone)" branch with the phone's.
 16. Turn Sync chats off: the status reads "Sync is off." and nothing more is copied.
 
-17. MCP: Settings → MCP → Add manually, a hosted server's address and token: it connects and lists its tools. Settings → Zones → a zone → Choose tools: tick them, go back in: still ticked. Ask the zone to use one: it asks for approval as usual and answers.
+17. MCP: Settings → MCP, then Add manually, a hosted server's address and token: it connects and lists its tools. Settings → Zones → a zone → Choose tools: tick them, go back in: still ticked. Ask the zone to use one: it asks for approval as usual and answers.
 18. Airplane mode, ask for the same tool: a clear "couldn't reach" message. Back online, ask again: it works.
 
 ## Phase A: what remains

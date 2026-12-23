@@ -251,10 +251,11 @@ export default function App() {
         // later top-up is a different matter: the install has accepted the
         // built-ins before, so the ones added since are filled in by name.
         const theirs = !seededSkills && existing.length > 0;
-        const [{ seedDefaultSkills }, { retireDefaultSkills }] = await Promise.all([import("./lib/defaultSkills"), import("./lib/retiredSkills")]);
+        const [{ seedDefaultSkills, DEFAULT_SKILLS }, { retireDefaultSkills, refreshDefaultSkills }] = await Promise.all([import("./lib/defaultSkills"), import("./lib/retiredSkills")]);
         const retired = await retireDefaultSkills(existing, api.deleteSkill);
         const seeded = theirs ? 0 : await seedDefaultSkills(existing.map((s) => s.name));
-        if (retired + seeded > 0) await refreshSkills();
+        const updated = await refreshDefaultSkills(existing, DEFAULT_SKILLS, api.upsertSkill);
+        if (retired + seeded + updated > 0) await refreshSkills();
         await setAppSettings({ seededSkills: true, seededSkillsVersion: SKILL_SEED_VERSION });
       } finally {
         skillsRef.current = false;

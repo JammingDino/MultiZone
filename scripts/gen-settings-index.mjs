@@ -72,10 +72,10 @@ const attrs = (el) => (ts.isJsxElement(el) ? el.openingElement : el).attributes.
 const isJsx = (n) => ts.isJsxElement(n) || ts.isJsxSelfClosingElement(n);
 
 /** JSX's own whitespace rule: lines are trimmed and joined with one space. */
-const ENTITIES = { lt: "<", gt: ">", amp: "&", quot: '"', apos: "'", nbsp: " " };
+const ENTITIES = { rsquo: "’", lt: "<", gt: ">", amp: "&", quot: '"', apos: "'", nbsp: " " };
 
 function jsxText(raw) {
-  raw = raw.replace(/&(lt|gt|amp|quot|apos|nbsp);/g, (_, e) => ENTITIES[e]);
+  raw = raw.replace(/&(rsquo|lt|gt|amp|quot|apos|nbsp);/g, (_, e) => ENTITIES[e]);
   const lines = raw.split(/\r?\n/);
   if (lines.length === 1) return raw;
   return lines
@@ -87,6 +87,10 @@ function jsxText(raw) {
 
 const tidy = (s) => s.replace(/\s+/g, " ").replace(/\s+([.,;:!?)])/g, "$1").trim();
 
+/** `{version && <span>…}` beside a heading is a badge, not part of its name. */
+const isBadge = (e) => ts.isBinaryExpression(e) && e.operatorToken.kind === ts.SyntaxKind.AmpersandAmpersandToken &&
+  isJsx(ts.isParenthesizedExpression(e.right) ? e.right.expression : e.right);
+
 /** The visible text of an element, with `null` where an expression is. */
 function childText(el, parts = []) {
   if (!ts.isJsxElement(el)) return parts;
@@ -94,7 +98,7 @@ function childText(el, parts = []) {
     if (ts.isJsxText(c)) parts.push(jsxText(c.text));
     else if (ts.isJsxExpression(c)) {
       if (c.expression && ts.isStringLiteralLike(c.expression)) parts.push(c.expression.text);
-      else if (c.expression) parts.push(null);
+      else if (c.expression && !isBadge(c.expression)) parts.push(null);
     } else if (ts.isJsxElement(c)) childText(c, parts);
   }
   return parts;

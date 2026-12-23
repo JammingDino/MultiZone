@@ -5,7 +5,7 @@ to close. This file is the operator's version: the commands, in order, for the
 things a machine has to actually run.
 
 Everything here needs the app running and, for most of it, the HTTP API on:
-**Settings → Data → HTTP API**, note the port and token. Nothing here needs a
+**Settings → API**, note the port and token. Nothing here needs a
 provider, a key, or a network connection.
 
 > Set the token once and the commands below shorten:
@@ -173,7 +173,7 @@ Then **corrupt one character of the signature and repeat.** An updater that
 accepts a bad manifest is worse than one that never runs, and this is the only
 step that proves it doesn't.
 
-Also check, in the same pass: Settings → Data → *Check for updates
+Also check, in the same pass: Settings → Data → Updates → *Check for updates
 automatically*, switched off, means no request at launch. Watch it with Fiddler
 or `netsh trace` if you want it proven rather than believed.
 
@@ -189,7 +189,7 @@ poisons the baseline.
 # install MultiZone, launch it, make a chat, a zone, a knowledge base,
 # let a tool edit a file (writes a checkpoint), download an update
 .\scripts\uninstall-audit.ps1 -Phase after
-# uninstall from Settings > Apps
+# uninstall from Windows Settings > Apps
 .\scripts\uninstall-audit.ps1 -Phase diff
 ```
 

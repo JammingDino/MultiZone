@@ -2,7 +2,7 @@
 
 ## Built (12 Dec 2026, w2), and the one thing you have to do
 
-**Your one step:** make a Google OAuth client of type "Desktop app" and paste its downloaded JSON into **Settings → Connections → Gmail & Calendar** (the same form is in Settings → Automations), then press **Connect Google**. About five minutes, once. The steps, also in the app under "How to get one":
+**Your one step:** make a Google OAuth client of type "Desktop app" and paste its downloaded JSON into **Settings → Connections**, under **Gmail & Calendar** (the same form is in Settings → Automations), then press **Connect Google**. About five minutes, once. The steps, also in the app under "First, make a Google client":
 
 1. console.cloud.google.com → create a project (any name).
 2. APIs & Services → Library → enable **Gmail API** and **Google Calendar API**.
@@ -20,7 +20,7 @@ What was built, following this design with option B and read-only scopes first:
 - Tools for zones (tool group "Gmail & Calendar", id `google`): `gmail_search`, `gmail_read_message` (moderate, results marked untrusted, 30,000-character cap), `calendar_list_events` (safe).
 - Triggers: new Gmail matching a search, an event starting within N minutes, an event added ([TRIGGERS.md](TRIGGERS.md)).
 - Checked against a fake Google (`src-tauri/src/triggers/fakes.rs`): unit test of the whole flow, and live on a test instance. **Not checked against real Google**: the exact console wording, the unverified-app screen, whether Google requires `client_secret` for this client type (we send it when the JSON has one), and the keychain prompt on an unsigned rebuild.
-- **Gmail drafts (13 Dec, w3):** `gmail_create_draft` puts a draft in your Gmail Drafts; it never sends, and there is no send tool. Off until you tick **Let zones put drafts in Gmail** in Settings → Automations → Google (setting `googleDrafts`), then **Disconnect and Connect again**: that Connect adds `gmail.compose`, which Google treats like the other Gmail scopes (restricted; fine for your own unverified client). Google has no draft-only scope, so `compose` could send too; "drafts, never send" is our rule, as section 3 planned. Every draft asks, whatever the approval settings or an automation's trust, and the card shows recipient, subject and the whole text ([TRIGGERS.md](TRIGGERS.md), "Approved actions"). A recipient or subject with a line break is refused (no smuggled headers). Not checked against real Google.
+- **Gmail drafts (13 Dec, w3):** `gmail_create_draft` puts a draft in your Gmail Drafts; it never sends, and there is no send tool. Off until you tick **Let zones draft Gmail, each draft for your approval** in Settings → Automations → Google (setting `googleDrafts`), then **Disconnect and Connect again**: that Connect adds `gmail.compose`, which Google treats like the other Gmail scopes (restricted; fine for your own unverified client). Google has no draft-only scope, so `compose` could send too; "drafts, never send" is our rule, as section 3 planned. Every draft asks, whatever the approval settings or an automation's trust, and the card shows recipient, subject and the whole text ([TRIGGERS.md](TRIGGERS.md), "Approved actions"). A recipient or subject with a line break is refused (no smuggled headers). Not checked against real Google.
 - Not built: sending, Calendar writes (section 5's other level 1–2 tools), per-service revoke, the standalone phone's own sign-in.
 
 ---

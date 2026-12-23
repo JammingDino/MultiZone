@@ -59,7 +59,7 @@ macOS, the `MultiZone` entries in Keychain Access.
 small file from GitHub to see if there is a newer version. The request says
 nothing about you; GitHub sees your IP address, as any website would. If GitHub
 refuses it, the app asks again with a read-only token that is the same in every
-copy. **Turn it off:** Settings → Data → *Check for updates*. The phone app does
+copy. **Turn it off:** Settings → Data → Updates → *Check for updates*. The phone app does
 not check.
 
 **The first screen** looks for model servers already running on this computer,
@@ -78,7 +78,7 @@ no provider set up, neither happens.
 **Fonts.** Inter comes with the app, so a fresh install asks nobody for fonts. If
 you pick another font, it is downloaded from Google Fonts when the app starts,
 and Google sees your IP address and the font's name. **Turn it off:** Settings →
-Appearance → Font → *Default (Inter)*.
+Appearance → Font and text size (under Advanced) → Font → *Default (Inter)*.
 
 **Pictures in answers.** If an answer or a note links to a picture on the web,
 showing it loads it from that site, so the site learns your IP address and the
