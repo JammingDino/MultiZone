@@ -112,7 +112,7 @@ struct Row(String, String, Option<String>, i64, i64, String, String, String, Str
 
 fn board(r: Row, with_items: bool) -> Board {
     let Row(id, title, project_id, created_at, updated_at, items, paper, paper_color, touch, pressure, unit, scale, pages, recording_ms, notebook_id, pinned_at, drawn_at) = r;
-    let items: Value = serde_json::from_str(&items).unwrap_or_else(|_| json!([]));
+    let items: Value = serde_json::from_str(&items).or_else(|_| serde_json::from_str(&mend(&items))).unwrap_or_else(|_| json!([]));
     let strokes = items.as_array().map(|a| {
         a.iter()
             .filter(|i| i["t"] == "stroke")
@@ -346,6 +346,26 @@ pub(crate) fn fits_shared(len: usize) -> AppResult<()> {
     Ok(())
 }
 
+/// Half an emoji (`\ud83d` without its other half, as a cut or pasted text can hold) as the "unknown letter" sign. The window
+/// writes and reads one, and nothing here can: a single one made the whole board read as empty, and the next writer saved that.
+fn mend(text: &str) -> std::borrow::Cow<'_, str> {
+    let b = text.as_bytes();
+    let unit = |i: usize| text.get(i..i + 6).and_then(|e| e.strip_prefix("\\u")).and_then(|h| u16::from_str_radix(h, 16).ok());
+    let (mut out, mut done, mut i) = (String::new(), 0, 0);
+    while let Some(at) = b.get(i..).and_then(|rest| rest.iter().position(|c| *c == b'\\')) {
+        i += at;
+        i += match unit(i) {
+            Some(0xD800..=0xDBFF) if unit(i + 6).is_some_and(|low| (0xDC00..=0xDFFF).contains(&low)) => 12,
+            Some(0xD800..=0xDFFF) => { out.push_str(&text[done..i]); out.push_str("\\ufffd"); done = i + 6; 6 }
+            Some(_) => 6,
+            None => 2, // another escape, `\\` among them
+        };
+    }
+    if done == 0 { return text.into(); }
+    out.push_str(&text[done..]);
+    out.into()
+}
+
 /// `itemsDelta`: the new list in order, `[start, count]` for a run of the items as they are and an object for one as it is
 /// now (or a text: several of them as JSON, with commas between, written out beforehand). A full board is many MB and a pen stroke one item, so this is what an open tab sends; only with the `baseRev` it counts from.
 /// `of`: how many items the sender thinks there are, so a list that isn't the one it counts from is refused and all of it sent.
@@ -371,8 +391,9 @@ fn spliced(current: &str, delta: &Value, of: Option<u64>) -> AppResult<(String, 
                 step.push(format!("[{from},{n}]").into());
             }
             Value::String(text) => {
+                let text = mend(text);
                 serde_json::from_str::<Vec<Typed>>(&format!("[{text}]")).map_err(|_| bad())?;
-                if !text.trim().is_empty() { out.push(text.as_str().into()); step.push(text.as_str().into()); }
+                if !text.trim().is_empty() { out.push(text.clone()); step.push(text); }
             }
             it if it.get("t").is_some_and(Value::is_string) => { let t: std::borrow::Cow<str> = it.to_string().into(); out.push(t.clone()); step.push(t); }
             _ => return Err(bad()),
@@ -587,6 +608,28 @@ pub async fn check_sent(db: &SqlitePool, id: Option<&str>, body: &Value) -> AppR
     Ok(())
 }
 
+/// What an agent sends to make (`id`: none) or change a board, as the board may take it: an arrow it connects to a chat's card
+/// is a line until the owner connects it (`handover::gate`), whichever way the items are said.
+pub async fn from_agent(db: &SqlitePool, id: Option<&str>, body: &mut Value) -> AppResult<()> {
+    let had: Option<(String, i64)> = match id { Some(id) => sqlx::query_as("SELECT items, updated_at FROM boards WHERE id = ?").bind(id).fetch_optional(db).await?, None => None };
+    let (had, rev) = had.unwrap_or_else(|| ("[]".into(), 0));
+    let now: Value = serde_json::from_str(&had).unwrap_or_default();
+    if let Some(d) = body.get("itemsDelta").filter(|d| !d.is_null()) {
+        let Some(base) = body["baseRev"].as_i64() else { return Ok(()) }; // refused where it is written
+        if base != rev { return Err(AppError::Conflict(STALE.into())); }
+        let (text, ..) = spliced(&had, d, body["itemsOf"].as_u64())?;
+        // Said whole from here; what it left out it meant to, so every kind there is one it knows.
+        let kinds: Vec<Value> = now.as_array().into_iter().flatten().map(|i| i["t"].clone()).collect();
+        let items: Value = serde_json::from_str(&text).map_err(|e| AppError::Invalid(format!("itemsDelta: {e}")))?;
+        let o = body.as_object_mut().ok_or_else(|| AppError::Invalid("send a JSON object".into()))?;
+        for k in ["itemsDelta", "itemsOf"] { o.remove(k); }
+        o.insert("items".into(), items);
+        o.insert("knows".into(), kinds.into());
+    }
+    if let Some(items) = body.get_mut("items").and_then(Value::as_array_mut) { crate::handover::gate(&now, items); }
+    Ok(())
+}
+
 /// What a write means for the item list: `items` replaces it; an old client's
 /// `strokes` replaces only the stroke items and keeps the rest.
 fn merged_items(current: &str, body: &Value) -> AppResult<Option<String>> {
@@ -766,11 +809,23 @@ async fn update_once(db: &SqlitePool, id: &str, body: &Value) -> AppResult<Optio
         });
     }
     if let (Some(p), None) = (&pages, &items) {
-        // Pages written without items: what sat on a page that is gone goes with it.
-        let keep: Vec<String> = serde_json::from_str::<Vec<Value>>(p).unwrap_or_default().iter().filter_map(|x| x["id"].as_str().map(str::to_string)).collect();
-        let all: Vec<Value> = serde_json::from_str(&current).unwrap_or_default();
-        let kept: Vec<&Value> = all.iter().filter(|i| i["pg"].as_str().map_or(true, |g| keep.iter().any(|k| k == g))).collect();
-        if kept.len() < all.len() { items = Some(serde_json::to_string(&kept).unwrap_or_default()); }
+        // Pages written without items: each item stays on the page that shows it, and goes with a page that is gone. With none of
+        // the old pages left, what the first one shows stays on the first.
+        use crate::tools::boards::{page_ids, page_of};
+        let ids = |p: &str| page_ids(&serde_json::from_str(p).unwrap_or_default());
+        let (was, now) = (ids(&current_pages), ids(p));
+        let mut all: Vec<Value> = serde_json::from_str(&current).unwrap_or_default();
+        if !was.is_empty() {
+            let (anew, mut changed) = (!was.iter().any(|w| now.contains(w)), false);
+            all.retain_mut(|i| {
+                let on = page_of(i, &was);
+                match now.iter().position(|n| *n == was[on]) {
+                    Some(at) => { if page_of(i, &now) != at { i["pg"] = json!(was[on]); changed = true; } true }
+                    None => { let stays = anew && on == 0; changed |= !stays; stays }
+                }
+            });
+            if changed { items = Some(Value::Array(all).to_string()); }
+        }
     }
     // Pictures out of the items and beside the board, in what is written and in what is handed on to open tabs.
     let mut found = vec![];
@@ -1160,10 +1215,11 @@ async fn snapshot(db: &SqlitePool, id: &str, label: &str, items: &str, pages: &s
     for gone in thin(&rows, now) {
         sqlx::query("DELETE FROM board_versions WHERE id = ?").bind(gone).execute(db).await?;
     }
-    sqlx::query("DELETE FROM board_versions WHERE board_id = ?1 AND id NOT IN (SELECT id FROM board_versions WHERE board_id = ?1 ORDER BY created_at DESC, rowid DESC LIMIT ?2)")
+    // Both caps are for the versions the app keeps by itself: one the user named stays, as in `thin`.
+    sqlx::query("DELETE FROM board_versions WHERE board_id = ?1 AND label IN ('', 'Before a restore') AND id NOT IN (SELECT id FROM board_versions WHERE board_id = ?1 ORDER BY created_at DESC, rowid DESC LIMIT ?2)")
         .bind(id).bind(HISTORY_CAP).execute(db).await?;
     // Over the byte cap: drop the oldest until it fits, keeping the newest two.
-    sqlx::query("DELETE FROM board_versions WHERE board_id = ?1 AND id IN (SELECT id FROM (SELECT id, SUM(length(items)) OVER (ORDER BY created_at DESC, rowid DESC) AS run, ROW_NUMBER() OVER (ORDER BY created_at DESC, rowid DESC) AS n FROM board_versions WHERE board_id = ?1) WHERE run > ?2 AND n > 2)")
+    sqlx::query("DELETE FROM board_versions WHERE board_id = ?1 AND label IN ('', 'Before a restore') AND id IN (SELECT id FROM (SELECT id, SUM(length(items)) OVER (ORDER BY created_at DESC, rowid DESC) AS run, ROW_NUMBER() OVER (ORDER BY created_at DESC, rowid DESC) AS n FROM board_versions WHERE board_id = ?1) WHERE run > ?2 AND n > 2)")
         .bind(id).bind(HISTORY_BYTES).execute(db).await?;
     tidy_pictures(db, id, now).await?;
     Ok(true)
@@ -1187,10 +1243,18 @@ pub async fn list_versions(db: &SqlitePool, id: &str) -> AppResult<Vec<Value>> {
 
 /// Put a version back. The board as it is now is kept first, so a restore is itself one step back.
 pub async fn restore_version(db: &SqlitePool, id: &str, version_id: &str) -> AppResult<Board> {
+    if crate::remote::joined::get(db, id).await.is_some() {
+        return Err(AppError::Invalid("This board is a friend's, so an earlier version can't be put back on it. Open the version as a new board instead.".into()));
+    }
     let v: Option<(String, String)> = sqlx::query_as("SELECT items, pages FROM board_versions WHERE id = ? AND board_id = ?").bind(version_id).bind(id).fetch_optional(db).await?;
-    let (items, pages) = v.ok_or_else(|| AppError::NotFound(format!("version {version_id} of board {id}")))?;
+    let (mut items, pages) = v.ok_or_else(|| AppError::NotFound(format!("version {version_id} of board {id}")))?;
     // The version's pictures are beside the board already: it goes back as it is kept, references and all.
-    if crate::remote::share::board_shared(db, id).await { fits_shared(whole_len(db, id, &items, &[]).await?)?; }
+    if crate::remote::share::board_shared(db, id).await {
+        // From before it was shared, its items have no `u`: each guest's app would make up its own, and show everything twice.
+        let mut all: Vec<Value> = serde_json::from_str(&items).unwrap_or_default();
+        if crate::remote::share::with_ids(&mut all) { items = Value::Array(all).to_string(); }
+        fits_shared(whole_len(db, id, &items, &[]).await?)?;
+    }
     for _ in 0..12 {
         let cur: (String, String, i64) = sqlx::query_as("SELECT items, pages, updated_at FROM boards WHERE id = ?").bind(id).fetch_optional(db).await?.ok_or_else(|| AppError::NotFound(format!("board {id}")))?;
         snapshot(db, id, "Before a restore", &cur.0, &cur.1, true).await?;
@@ -1346,7 +1410,7 @@ pub async fn update_board(
 #[tauri::command]
 pub async fn update_board_json(app: AppHandle, state: State<'_, AppState>, request: tauri::ipc::Request<'_>) -> AppResult<Board> {
     let tauri::ipc::InvokeBody::Raw(bytes) = request.body() else { return Err(AppError::Invalid("send the save as JSON bytes".into())) };
-    let mut body: Value = serde_json::from_slice(bytes).map_err(|e| AppError::Invalid(format!("the save is not JSON: {e}")))?;
+    let mut body: Value = serde_json::from_slice(bytes).or_else(|e| std::str::from_utf8(bytes).map_err(|_| e).and_then(|t| serde_json::from_str(&mend(t)))).map_err(|e| AppError::Invalid(format!("the save is not JSON: {e}")))?;
     let o = body.as_object_mut().ok_or_else(|| AppError::Invalid("the save is a JSON object".into()))?;
     let id = o.remove("boardId").and_then(|v| v.as_str().map(str::to_string)).ok_or_else(|| AppError::Invalid("the save names its boardId".into()))?;
     let source = o.remove("source").and_then(|v| v.as_str().map(str::to_string));
@@ -1486,10 +1550,12 @@ fn pdf_path(path: &str) -> AppResult<()> {
     Ok(())
 }
 
-/// The pages of the PDF at `path` (number, picture, size) below what the board holds by now: drawing them took a while.
-async fn put_pages(db: &SqlitePool, id: &str, path: &str, page: usize, got: &[(u32, (String, f64, f64))]) -> AppResult<Option<Board>> {
+/// The pages of the PDF at `path` (number, picture, size) below what the board holds by now: drawing them took a while,
+/// so `page` is the page's id (none: the first), wherever it is by now.
+async fn put_pages(db: &SqlitePool, id: &str, path: &str, page: Option<&str>, got: &[(u32, (String, f64, f64))]) -> AppResult<Option<Board>> {
     edit(db, id, |board, all| {
         let ids = crate::tools::boards::page_ids(&board.pages);
+        let page = page.map_or(Some(0), |p| ids.iter().position(|i| i == p)).ok_or_else(|| AppError::Invalid("The page was taken off the board before the PDF was ready. Add it again on another page.".into()))?;
         let here: Vec<Value> = all.iter().filter(|i| crate::tools::boards::page_of(i, &ids) == page).cloned().collect();
         let mut placed = page_items(&here, &got.iter().map(|(_, p)| p.clone()).collect::<Vec<_>>());
         for (it, (n, _)) in placed.iter_mut().zip(got) {
@@ -1507,6 +1573,7 @@ async fn put_pages(db: &SqlitePool, id: &str, path: &str, page: usize, got: &[(u
 pub async fn place_pdf(app: &AppHandle, db: &SqlitePool, id: &str, path: &str, pages: &str, page: usize) -> AppResult<Value> {
     pdf_path(path)?;
     let page = page_in(db, id, page).await?;
+    let page = crate::tools::boards::page_ids(&get(db, id).await?.pages).get(page).cloned();
     let p = std::path::Path::new(path);
     let len = tokio::fs::metadata(p).await.map_err(|e| AppError::Invalid(format!("cannot read {path}: {e}")))?.len();
     if len > MAX_PDF_BYTES {
@@ -1522,7 +1589,7 @@ pub async fn place_pdf(app: &AppHandle, db: &SqlitePool, id: &str, path: &str, p
     if got.is_empty() {
         return Err(AppError::Invalid(format!("no pages matched `{spec}`; the document has {} pages", r.page_count)));
     }
-    let b = put_pages(db, id, path, page, &got).await?;
+    let b = put_pages(db, id, path, page.as_deref(), &got).await?;
     Ok(json!({ "board": b, "placed": got.iter().map(|(n, _)| n).collect::<Vec<_>>(), "pageCount": r.page_count, "truncated": r.truncated }))
 }
 
@@ -1650,20 +1717,27 @@ pub fn window_tab(tab: &str, chat: &str) -> Result<(), String> {
     if absolute { Ok(()) } else { Err(format!("{tab} is not a tab: a file's tab is its absolute path")) }
 }
 
+/// Refuses a window whose tab, or what it is about, isn't there.
+pub async fn window_there(db: &SqlitePool, tab: &str, chat: &str) -> AppResult<()> {
+    let of = match tab.strip_prefix("chat:") {
+        Some(c) => c,
+        None => { window_tab(tab, chat).map_err(AppError::Invalid)?; if tab.starts_with("@ws:") { chat } else { tab.strip_prefix("plan:").unwrap_or("") } }
+    };
+    if !of.is_empty() && sqlx::query_scalar::<_, i64>("SELECT 1 FROM chats WHERE id = ?1").bind(of).fetch_optional(db).await?.is_none() { return Err(AppError::NotFound(format!("chat {of}"))); }
+    if let Some(g) = tab.strip_prefix("goal:").filter(|g| *g != "all") {
+        if sqlx::query_scalar::<_, i64>("SELECT 1 FROM goals WHERE id = ?1").bind(g).fetch_optional(db).await?.is_none() { return Err(AppError::NotFound(format!("goal {g}"))); }
+    }
+    Ok(())
+}
+
 /// Puts tab `tab` on the board as a window card (`{t: "window", tab, chat?, x, y, w, h}`, The Grid step 7): where `at` says,
 /// else in the next free place among the cards. Only the tab (and the chat a workspace section is about) is stored; the
 /// window shows it. A chat's tab (`chat:<id>`) goes on as a chat card. Answers {board, item}.
 pub async fn add_window(db: &SqlitePool, id: &str, tab: &str, chat: &str, at: &Value) -> AppResult<Value> {
     if let Some(c) = tab.strip_prefix("chat:") { return add_card(db, id, c, at).await; }
-    window_tab(tab, chat).map_err(AppError::Invalid)?;
-    let section = tab.starts_with("@ws:");
-    let of = if section { chat } else { tab.strip_prefix("plan:").unwrap_or("") };
-    if !of.is_empty() && sqlx::query_scalar::<_, i64>("SELECT 1 FROM chats WHERE id = ?1").bind(of).fetch_optional(db).await?.is_none() { return Err(AppError::NotFound(format!("chat {of}"))); }
-    if let Some(g) = tab.strip_prefix("goal:").filter(|g| *g != "all") {
-        if sqlx::query_scalar::<_, i64>("SELECT 1 FROM goals WHERE id = ?1").bind(g).fetch_optional(db).await?.is_none() { return Err(AppError::NotFound(format!("goal {g}"))); }
-    }
+    window_there(db, tab, chat).await?;
     let mut item = json!({ "t": "window", "tab": tab });
-    if section { item["chat"] = json!(chat); }
+    if tab.starts_with("@ws:") { item["chat"] = json!(chat); }
     add_box(db, id, item, at, WINDOW).await
 }
 
@@ -2406,12 +2480,12 @@ mod tests {
         let pool = pool().await;
         let b = create(&pool, &json!({ "title": "P", "pages": [{ "id": "a", "name": "A" }, { "id": "b", "name": "B" }] })).await.unwrap();
         let got = vec![(1, ("data:image/jpeg;base64,AA".to_string(), 600.0, 800.0))];
-        // Asked for page B (index 1); while the PDF is drawn someone puts a page before it, then takes B away.
+        // Asked for page B; while the PDF is drawn someone puts a page before it, then takes B away.
         update(&pool, &b.id, &json!({ "pages": [{ "id": "a", "name": "A" }, { "id": "new", "name": "" }, { "id": "b", "name": "B" }] })).await.unwrap();
-        let on = put_pages(&pool, &b.id, "/tmp/a.pdf", 1, &got).await.unwrap().unwrap();
+        let on = put_pages(&pool, &b.id, "/tmp/a.pdf", Some("b"), &got).await.unwrap().unwrap();
         assert_eq!(on.items.unwrap()[0]["pg"], "b");
         update(&pool, &b.id, &json!({ "pages": [{ "id": "a", "name": "A" }] })).await.unwrap();
-        assert!(put_pages(&pool, &b.id, "/tmp/a.pdf", 1, &got).await.is_err());
+        assert!(put_pages(&pool, &b.id, "/tmp/a.pdf", Some("b"), &got).await.is_err());
     }
 
     #[tokio::test]
@@ -2453,6 +2527,42 @@ mod tests {
         assert!(e.contains("new board"), "{e}");
         assert_eq!(get(&pool, &b.id).await.unwrap().items.unwrap()[0]["s"], "the host's");
         assert_eq!(copy_version(&pool, &b.id, &v, None).await.unwrap().items.unwrap()[0]["s"], "old");
+    }
+
+    #[tokio::test]
+    async fn an_agent_draws_a_line_to_a_chats_card_never_a_connected_arrow() {
+        let pool = pool().await;
+        let card = json!({ "t": "chat", "id": "c", "chat": "someone", "x": 0, "y": 0, "w": 90, "h": 90 });
+        let note = json!({ "t": "note", "id": "n", "x": 200, "y": 0, "w": 90, "h": 90, "s": "do this", "bg": "x" });
+        let arrow = |id: &str| json!({ "t": "shape", "k": "arrow", "id": id, "c": "ink", "w": 2, "x1": 0, "y1": 0, "x2": 5, "y2": 5, "a": "n", "b": "c", "cn": true });
+        let had = json!([card, note, arrow("owner")]);
+        let b = create(&pool, &json!({ "title": "G", "items": had })).await.unwrap();
+        let new = arrow("agent");
+        for mut body in [
+            json!({ "items": [card, note, arrow("owner"), new] }),
+            json!({ "itemsDelta": [[0, 3], new], "itemsOf": 3, "baseRev": b.updated_at }),
+            json!({ "itemsDelta": [[0, 3], new.to_string()], "baseRev": b.updated_at }),
+        ] {
+            from_agent(&pool, Some(&b.id), &mut body).await.unwrap();
+            let on: Vec<bool> = body["items"].as_array().unwrap().iter().map(|i| i["cn"] == true).collect();
+            assert_eq!(on, [false, false, true, false], "the owner's stays: {body}");
+        }
+        let mut made = json!({ "title": "New", "items": [card, note, new] });
+        from_agent(&pool, None, &mut made).await.unwrap();
+        assert!(made["items"][2].get("cn").is_none());
+        // A card left out of a delta is deleted, as without the check; a delta from an older board is refused as stale.
+        let mut less = json!({ "itemsDelta": [[1, 1]], "baseRev": b.updated_at });
+        from_agent(&pool, Some(&b.id), &mut less).await.unwrap();
+        let now = update(&pool, &b.id, &less).await.unwrap();
+        assert_eq!(now.items.unwrap(), json!([note]));
+        assert!(matches!(from_agent(&pool, Some(&b.id), &mut json!({ "itemsDelta": [[0, 1]], "baseRev": b.updated_at })).await, Err(AppError::Conflict(_))));
+    }
+
+    #[test]
+    fn only_half_an_emoji_is_mended() {
+        for (t, want) in [(r#"a \n \\ud83d \u00e9 \ud83d\ude00 b"#, None), (r#"\ud83d"#, Some(r#"\ufffd"#)), (r#"x\ude00\ud83dé\"#, Some(r#"x\ufffd\ufffdé\"#)), (r#"\ud83d\ud83d\ude00"#, Some(r#"\ufffd\ud83d\ude00"#))] {
+            assert_eq!(mend(t), want.unwrap_or(t));
+        }
     }
 
     /// Each board as the lists have it, from the top, with its time there.
@@ -2569,7 +2679,7 @@ mod tests {
         let got = vec![(1, ("data:image/jpeg;base64,AA".to_string(), 600.0, 800.0)), (2, ("data:image/jpeg;base64,AB".to_string(), 600.0, 800.0))];
         let (lines, ()) = drawn_during(&pool, &b.id, async {
             for _ in 0..6 {
-                put_pages(&pool, &b.id, "/tmp/a.pdf", 0, &got).await.unwrap();
+                put_pages(&pool, &b.id, "/tmp/a.pdf", None, &got).await.unwrap();
                 layout_tree(&pool, &b.id, "root", "down").await.unwrap();
                 delete_audio(&pool, &b.id).await.unwrap();
             }
