@@ -1404,7 +1404,7 @@ function OpenBoard({ boardId, onGone }: { boardId: string; onGone: () => void })
     const un = api.onBoardCard((e) => {
       if (e.id !== boardId) return;
       if (!e.on) { setNoteSheet(null); leaveCard(false); return; }
-      if (e.notebook) { toNote(e.notebook, e.ms ?? undefined); return; }
+      if (e.notebook) { void takeRef.current().catch(() => {}).then(() => toNote(e.notebook!, e.ms ?? undefined)); return; } // its card may have been put there just now
       const it = withCards().find((x) => (e.tab ? x.t === "window" && x.tab === e.tab && (!e.chat || x.chat === e.chat) : x.t === "chat" && x.chat === e.chat)), key = it && cards.current?.keyOf(it);
       if (key) enterKey(key); else setNote(e.tab ? "That window isn't on this page of the board" : "That chat isn't on this page of the board");
     });
@@ -1781,7 +1781,7 @@ function OpenBoard({ boardId, onGone }: { boardId: string; onGone: () => void })
     const change = (p: Partial<BoardNotebook>) => { const a = noteAt(key); if (!a || readOnly.current || replay.current !== null) return; strokes.current = relink(strokes.current.map((s, k) => (k === a[0] ? { ...a[1], ...p } : s))); saveSoon(); redraw(); }; // no step of undo
     return {
       say: (m) => toast(m),
-      grow: (w, h) => { const it = noteAt(key)?.[1]; if (it && window.matchMedia("(max-width: 640px)").matches) { if (pageRecs().has(it.notebook)) setNoteSheet(it.notebook); return; } if (it && (it.w < w || it.h < h)) change({ w: Math.max(w, it.w), h: Math.max(h, it.h) }); },
+      grow: (w, h) => { const it = noteAt(key)?.[1]; if (it && window.matchMedia("(max-width: 640px)").matches) { if (pageRecs().has(it.notebook)) setNoteSheet(it.notebook); return; } if (!it) return; const box = { x: it.x, y: it.y, w: Math.max(w, it.w), h: Math.max(h, it.h) }, cv = canvasRef.current; if (it.w < w || it.h < h) change(box); const to = cv && readAt(box, cv, view.end, clear.current(), [260, 120]); if (to) go(to, 110); /* its Stop is not left under a bar */ },
       open: () => {
         const a = noteAt(key), cv = canvasRef.current;
         if (!a || !cv) return;

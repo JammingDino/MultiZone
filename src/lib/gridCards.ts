@@ -292,7 +292,7 @@ export function readingView(c: { x: number; y: number; w: number; h: number }, W
   const big = sw >= min[0] && sh >= min[1], L = clear.l, T = clear.t, w = W - L - clear.r, h = H - T - clear.b, inSight = sx >= L && sy >= T && sx + sw <= L + w && sy + sh <= T + h;
   if (big && inSight) return null;
   const m = Math.min(pad, w / 16, h / 16), fit = Math.min((w - 2 * m) / c.w, (h - 2 * m) / c.h);
-  const least = Math.max(READ_MIN[0] / c.w, READ_MIN[1] / c.h) * 1.001; // a hair over: a rounding under it and the chat would not show
+  const least = Math.max(min[0] / c.w, min[1] / c.h) * 1.001; // a hair over: a rounding under it and the chat would not show
   const z = Math.max(least, big ? Math.min(v.z, fit) : Math.min(fit, Math.max(1, v.z, min[0] / c.w, min[1] / c.h)));
   return { x: L + Math.max(0, (w - c.w * z) / 2) - c.x * z, y: T + Math.min(h - c.h * z, (h - c.h * z) / 2) - c.y * z, z };
 }

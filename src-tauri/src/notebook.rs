@@ -541,7 +541,6 @@ pub fn board_items(id: &str, tag: &str, title: &str, created_at: i64, segs: &[Se
             text(sp, 0.0, y, line, 16.0);
             y += n * 22.0 + 4.0;
         }
-        y += 24.0;
     }
     let mut ty = 0.0;
     text(tp, 0.0, ty, format!("Transcript · {title}"), 24.0);

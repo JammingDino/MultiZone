@@ -57,7 +57,8 @@ export function NotebookView({ id, it, w, h, tier, board, handle, sheet }: ViewP
   const { nb, full, gone, error: unread } = useNote(id), recs = usePageRecs(), mine = recs.get(id), sent = mine?.sent ?? null, keep = it?.keep;
   const [error, setError] = useState<string | null>(null), [asking, setAsking] = useState<"" | "consent" | "unheard">(""), [adding, setAdding] = useState(false);
   const [q, setQ] = useState<string | null>(null), [naming, setNaming] = useState<{ who: number; value: string } | null>(null), [title, setTitle] = useState<string | null>(null);
-  const [tab0, setTab0] = useState<NotebookTab>("transcript"), tab = it?.tab && TABS.some(([t]) => t === it.tab) ? it.tab : tab0;
+  const [tab0, setTab0] = useState<NotebookTab | null>(null), tab = tab0 ?? (TABS.some(([t]) => t === it?.tab) ? it!.tab! : "transcript"); // what was asked for here, else what the card keeps
+  useEffect(() => setTab0(null), [it?.tab]);
   const root = useRef<HTMLDivElement>(null), file = useRef<HTMLInputElement>(null), more = useRef<HTMLButtonElement>(null);
   const [ask, askDialog] = useConfirmDelete();
   const did = useMemo<Did>(() => ({ set: (n) => { setError(null); putNote(n); }, fail: (e) => setError(plainError(e)) }), []);
@@ -87,7 +88,7 @@ export function NotebookView({ id, it, w, h, tier, board, handle, sheet }: ViewP
   const latest = useRef({ nb, sound }); latest.current = { nb, sound };
   const toggle = () => { if (!nb || !sound) return; if (state === "playing" || state === "loading") pause(id); else void play(nb); };
   /** To a moment, heard when it was pressed; without the audio, its line. */
-  const pick = useCallback((t: number, hear = true) => { const { nb, sound } = latest.current; if (nb && sound && hear) void play(nb, t); else goTo(id, t); }, [id]);
+  const pick = useCallback((t: number, hear = true) => { const { nb, sound } = latest.current; if (nb && sound && hear) void play(nb, t); else { goTo(id, t); if (hear) setTab0("transcript"); } }, [id]);
   useEffect(() => { if (show) setTab0("transcript"); }, [show]);
 
   // ── Recording ──

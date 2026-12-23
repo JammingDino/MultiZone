@@ -6,7 +6,7 @@ Record a meeting (or bring in an audio file). You get the transcript with who sa
 
 ## Using it
 
-- **Start**: the notebook button in the sidebar's New row, the palette's **New notebook** (each on a board of its own), or on a board: **Add > New notebook**, its notebook button, or right-click > **Record a meeting (notebook)**.
+- **Start**: the notebook button in the sidebar's New row, the palette's **New notebook** (each on a board of its own), or on a board: **Add > New notebook**, its notebook button, or right-click > **Add here…** > **New notebook**.
 - **It is a card on the board** (since 0.23.13; before, a panel at the side). Drag it by its head or any bare part, size it by its corner, copy, undo and delete it like any card. One card for each recording, as many on a board as you like; **Add > A notebook** puts a recording you already have on this board too. A copy is the same notebook seen twice, not a second recording.
 - **Taking the card off the board keeps the recording**: Undo, or Add > A notebook, puts it back. **Delete the recording and notes…** in the card's … menu is what deletes it, from every board.
 - **Small**, it has the strip (who spoke when, in their colours, with a mark for each photo and reading), play, and a line of the write-up. **Opened** (the arrow at its head, a double-click, or dragged bigger), it has the whole transcript, and tabs for **Notes**, **To-dos** and **Readings**. Zoomed far out it is its name and its strip.

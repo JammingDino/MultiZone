@@ -3704,7 +3704,8 @@ pub async fn board_open_card(State(st): State<ApiState>, Path(id): Path<String>,
     let body = body.map_or(json!({}), |b| b.0);
     let on = body.get("on").and_then(Value::as_bool).unwrap_or(true);
     if let Some(nb) = body["notebook"].as_str().or_else(|| body["notebookId"].as_str()) {
-        crate::notebook::card(&st.app, nb, &json!({ "boardId": id, "tab": body["tab"] })).await?;
+        let there = b.items.as_ref().and_then(Value::as_array).is_some_and(|l| l.iter().any(|i| i["t"] == "notebook" && i["notebook"] == nb));
+        if !there || body["tab"].is_string() { crate::notebook::card(&st.app, nb, &json!({ "boardId": id, "tab": body["tab"] })).await?; } // else nothing changes, and no window reads the board again
         commands::layout::window_takes_it(&st.app)?;
         let _ = st.app.emit("board-card", json!({ "id": id, "notebook": nb, "ms": body["ms"], "on": on }));
         return Ok(Json(json!({ "ok": true })).into_response());
