@@ -833,6 +833,7 @@ fn build_router(state: ApiState) -> Router {
         .route("/guest/board", get(crate::remote::share::board_page))
         .route("/api/guest/join", post(crate::remote::share::join_route).route_layer(middleware::from_fn(crate::remote::funnel::join_limit)))
         .merge(guest)
+        .layer(middleware::from_fn(never_on_a_dry_run))
         .merge(protected)
         .layer(middleware::from_fn_with_state(state.clone(), notify_gui_mw))
         .layer(middleware::from_fn(json_errors_mw))
@@ -844,6 +845,14 @@ fn build_router(state: ApiState) -> Router {
         None => router.layer(middleware::from_fn(crate::remote::local::lan_host_check)),
     };
     router.with_state(state)
+}
+
+/// The routes with no `h::dry_run` in front of them: a dry run stops here, before their handlers.
+async fn never_on_a_dry_run(req: axum::extract::Request, next: Next) -> Response {
+    if req.extensions().get::<DryRun>().is_some() {
+        return StatusCode::NOT_MODIFIED.into_response();
+    }
+    next.run(req).await
 }
 
 /// The routes that ask for no token answer our own pages only: the phone app, a page this address served, and a page
@@ -2165,6 +2174,20 @@ mod open_route_tests {
             assert_eq!(app.clone().oneshot(req.body(Body::empty()).unwrap()).await.unwrap().status().as_u16(), status, "{origin:?}");
         }
         assert_eq!(include_str!("mod.rs").matches(".route_layer(middleware::from_fn(own_pages_only))").count(), 5, "health, pair, pair/request, and twice in this test");
+    }
+
+    /// A dry run asks what a call would answer and must not make it: every route has `h::dry_run` or this in front of it.
+    #[tokio::test]
+    async fn a_dry_run_reaches_no_handler() {
+        let app = Router::new().route("/api/pair/request", post(|| async { "made" })).layer(middleware::from_fn(never_on_a_dry_run));
+        let ask = || Request::post("/api/pair/request").body(Body::empty()).unwrap();
+        assert_eq!(app.clone().oneshot(ask()).await.unwrap().status(), 200);
+        let mut dry = ask();
+        dry.extensions_mut().insert(DryRun);
+        assert_eq!(app.oneshot(dry).await.unwrap().status(), 304);
+        let src = include_str!("mod.rs");
+        let open = src.find(".layer(middleware::from_fn(never_on_a_dry_run))\n        .merge(protected)").expect("the open routes and the guests' stand behind it");
+        assert!(src[..open].contains(".merge(guest)") && !src[open + 60..].split("fn never_on_a_dry_run").next().unwrap().contains(".route("), "none is added after it");
     }
 
     #[test]

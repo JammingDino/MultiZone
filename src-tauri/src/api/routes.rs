@@ -1436,13 +1436,16 @@ async fn refused_early(st: &ApiState, agent: &crate::api::FromAgent, method: &st
     }
     match (method, route) {
         ("PATCH", "/api/settings/:key") if id == "app_settings" => {
+            token_patch_check(true, &body)?;
             if let Value::Object(patch) = &mut body {
                 commands::settings::check_kinds(&id, patch)?;
                 agent_patch_check(st, patch).await?;
             }
         }
         ("PUT", "/api/settings/:key") if id == "app_settings" => {
-            if let Some(value) = body["value"].as_str() {
+            let value = body["value"].as_str().unwrap_or_default();
+            if let Ok(Value::Object(whole)) = serde_json::from_str::<Value>(value) {
+                commands::settings::check_kinds(&id, &whole)?;
                 agent_row_check(st, value).await?;
             }
         }
@@ -1457,7 +1460,7 @@ async fn refused_early(st: &ApiState, agent: &crate::api::FromAgent, method: &st
                 agent_project_check(st, &input).await?;
             }
         }
-        ("PATCH", "/api/projects/:id") => agent_project_check(st, &project_of(id, &mut body)?).await?,
+        ("PATCH", "/api/projects/:id") if commands::projects::get_project(&st.db, &id).await.is_ok() => agent_project_check(st, &project_of(id, &mut body)?).await?,
         ("DELETE", "/api/projects/:id") => rules::project_deleted(&st.db, &id, query.split('&').any(|p| p == "deleteChats=true")).await?,
         ("POST", "/api/chats/:id/spend-limit") => {
             let limit = typed::<u64>(&body, "limit", "a whole number of tokens (0: no limit), or null for the default")?.map(|n| n.min(i64::MAX as u64) as i64);
@@ -1470,6 +1473,12 @@ async fn refused_early(st: &ApiState, agent: &crate::api::FromAgent, method: &st
         }
         ("PATCH", "/api/goal-templates/:id") => rules::template_cap(&st.db, &id, &body).await?,
         ("POST", "/api/triggers") => drop(trigger_of(st, Some(agent), body).await?),
+        ("POST", "/api/triggers/:id/enabled") if body["enabled"] == true => return Err(invalid(AGENT_TURNS_ON.into())),
+        ("POST", "/api/schedules") => {
+            if let Some(run) = read::<crate::schedule::ScheduleInput>(&body) {
+                rules::run_filed(&st.db, agent, &run).await?;
+            }
+        }
         _ => {}
     }
     Ok(())
@@ -5725,6 +5734,9 @@ mod tests {
             ("upsert_scheduled_run", "credentials::run_filed(&st.db, agent, &run).await?"), ("schedule_reminder", "agent.as_ref().map("), ("create_goal", "goal.from_agent = agent"), ("resume_goal", "credentials::goal_resumed(&st.db, &id, cap).await?"), ("retry_goal_item", "credentials::goal_resumed(&st.db, &id, cap).await?"), ("create_goal", "agent_goal_check(&body)?"), ("agent_goal_check", "credentials::goal_cap(body"), ("upsert_trigger", "trigger_of(&st, agent.as_ref().map(|a| &a.0), body).await?"), ("trigger_of", "credentials::trigger_input(&st.db, agent, &t).await?"),
             ("set_chat_smart", "credentials::chat_smart(&st.db, &id).await?"), ("set_chat_models", "credentials::chat_models(&st.db, &id).await?"), ("refresh_zone_snapshot", "credentials::snapshot_retaken(&st.db, &id,"), ("delete_zone", "credentials::zone_deleted(&st.db, &id).await?"),
             ("agent_zone_check", "credentials::fallback_kept(db, id,"), ("import_settings", "credentials::fallback_kept(&st.db, &row.target_id,"), ("agent_project_check", "credentials::project_zone_kept(&st.db,"), ("agent_settings_check", "credentials::base_zone_kept(&st.db,"), ("agent_settings_check", "credentials::snapshots_switched(&st.db,"), ("agent_row_check", "\"zoneSnapshots\""),
+            // What is refused before a card is what the route itself refuses, by the same check and in the same order.
+            ("set_trigger_enabled", "AGENT_TURNS_ON"), ("refused_early", "AGENT_TURNS_ON"), ("refused_early", "rules::run_filed(&st.db, agent, &run).await?"),
+            ("refused_early", "token_patch_check(true, &body)?"), ("refused_early", "check_kinds(&id, &whole)?;\n                agent_row_check(st, value).await?"),
             ("path_context", "agent_place_check(&st.db, &agent, &path).await?"), ("read_workspace_file", "agent_place_check(&st.db, &agent, &path).await?"),
         ] {
             let at = src.find(&format!("fn {handler}(")).unwrap_or_else(|| panic!("no {handler}"));

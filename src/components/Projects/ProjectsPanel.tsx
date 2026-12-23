@@ -2,7 +2,7 @@ import type { ProjectUsage } from "@/lib/types";
 import { formatTokens, usageMoney } from "@/lib/format";
 import { ArchivedLine } from "@/components/common/ArchivedLine";
 import { archiveProject, setProjectArchived } from "@/lib/archiveActions";
-import { liveProjects } from "@/lib/archive";
+import { chatsIn, liveProjects } from "@/lib/archive";
 import { keepInStep } from "@/lib/rebase";
 import { useEffect, useState, type ReactNode } from "react";
 import { DeleteProjectDialog, useConfirmDelete } from "@/components/common/ConfirmDelete";
@@ -174,7 +174,7 @@ function ProjectsTab({
   const chats = useApp((s) => s.chats);
   /** "12 chats · 3 d": how much is in it, and when it was last used. */
   const since = (p: Project) => {
-    const own = chats.filter((c) => c.projectId === p.id && !c.initiatedByZoneId && !c.archivedAt);
+    const own = chatsIn(p.id, chats);
     return own.length ? `${own.length} ${own.length === 1 ? "chat" : "chats"} · ${relTime(Math.max(...own.map((c) => c.updatedAt)), Date.now())}` : "No chats yet";
   };
   // A wide pane opens on the first project rather than an empty "pick one"; the phone keeps the list first.
