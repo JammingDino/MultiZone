@@ -3,7 +3,7 @@
 import test from "node:test";
 import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
-import { zoneMcpGroups } from "../src/lib/zoneMcp.ts";
+import { zoneMcpGroups, awaitingApproval } from "../src/lib/zoneMcp.ts";
 
 const server = (o) => ({ id: "s", name: "S", enabled: true, tools: [], status: { state: "disconnected" }, trust: { state: "notNeeded" }, ...o });
 const gap = (o) => zoneMcpGroups([server(o)])[0].gap;
@@ -35,4 +35,9 @@ test("the zone form lists from here, with no phone exception of its own", () => 
   const form = readFileSync(new URL("../src/components/Zones/ZoneForm.tsx", import.meta.url), "utf8");
   assert.equal(form.match(/zoneMcpGroups\(mcpServers\)/g).length, 2);
   assert.doesNotMatch(form, /phoneStandalone\(\) \? \[\] : mcpServers/);
+});
+
+test("the notice to approve a server's command leaves out one that is turned off (T247)", () => {
+  const s = (id, enabled, state) => ({ id, enabled, trust: { state } });
+  assert.deepEqual(awaitingApproval([s("on", true, "pending"), s("off", false, "pending"), s("ok", true, "approved")]).map((x) => x.id), ["on"]);
 });
