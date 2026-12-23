@@ -1,7 +1,7 @@
 // What the sidebar lists: grouping, order, times, and holding still under the pointer (src/lib/sideList.ts).
 import test from "node:test";
 import assert from "node:assert/strict";
-import { thumbBox } from "../src/lib/thumbBox.ts";
+import { thumbBox, tileNote } from "../src/lib/thumbBox.ts";
 import { byProject, chatTree, holdStill, mix, pinsFirst, projectOpen, projectSections, recentSections, shortTime } from "../src/lib/sideList.ts";
 
 const at = (d, h = 12, m = 0) => new Date(2026, 11, d, h, m).getTime(); // December 2026: the 21st is a Monday
@@ -96,4 +96,15 @@ test("a board's small picture: all of it in the middle, and the start of a very 
   }
   const [x0, y0, x1, y1] = thumbBox([0, 0, 400, 20000]);
   assert.ok(y0 < 0 && y1 < 5000 && x0 < 0 && x1 > 400, "its top");
+});
+
+test("a meeting notebook in a small picture: who spoke in their colours, the write-up's lines once there is one, all inside its card", () => {
+  const c = { note: "#111111", noteMute: "#999999", speakers: [{ fill: "#aa0000" }, { fill: "#00aa00" }] };
+  for (const [w, h] of [[300, 128], [400, 500], [340, 262], [300, 40]]) {
+    const it = { t: "notebook", notebook: "n", x: 10, y: 20, w, h, keep: { title: "Pump", strip: [...Array(48).fill(0), ...Array(48).fill(1)], summary: "Done." } };
+    const all = tileNote(it, c), colours = all.map((s) => s.c);
+    for (const s of all) assert.ok(s.x1 >= 10 && s.x2 <= 10 + w && s.y1 >= 20 && s.y2 <= 20 + h, `${w} by ${h}: ${JSON.stringify(s)}`);
+    assert.equal(colours.includes("#aa0000") && colours.includes("#00aa00"), h > 100);
+    assert.ok(tileNote({ ...it, keep: undefined }, c).every((s) => s.c === "#999999"), "nothing said yet: no colours");
+  }
 });
