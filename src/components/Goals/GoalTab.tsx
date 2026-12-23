@@ -82,6 +82,9 @@ function GoalsHome() {
   );
 }
 
+/** The form is taller than the page: why it didn't start must not land below the edge. */
+const intoView = (el: HTMLElement | null) => el?.scrollIntoView({ block: "nearest" });
+
 function NewGoal() {
   const zones = useApp((s) => s.zones);
   const { kind, finishLine, description, folder, testCommand, cap, checkin, leadZone, workerZone, workers, copyFolder, template, blanks, projectId } = useGoalDraft();
@@ -247,7 +250,7 @@ function NewGoal() {
           {guessCap && <p role="status" className="flex items-start gap-1.5 text-[var(--color-warning,#b7791f)]" data-testid="goal-cap-warning"><TriangleAlert size={13} className="mt-0.5 shrink-0" />{guessCap}</p>}
         </div>
       )}
-      {error && <p role="alert" className="text-xs text-[var(--color-danger-ink,#c33)]">{error}</p>}
+      {error && <p ref={intoView} role="alert" className="text-xs text-[var(--color-danger-ink,#c33)]">{error}</p>}
       <div className="flex flex-wrap items-center gap-x-3 gap-y-2">
         <button type="button" className={`${BTN} border-transparent bg-[var(--color-accent-fill)] text-[var(--color-on-accent)] hover:text-[var(--color-on-accent)] hover:brightness-110 disabled:opacity-40`} disabled={busy || !description.trim() || (code && !folder.trim()) || capBad || blanksLeft.length > 0} onClick={() => void start()}>
           <Play size={13} /> {busy ? "Starting…" : "Start goal"}
