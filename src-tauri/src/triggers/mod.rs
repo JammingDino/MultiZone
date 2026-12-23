@@ -1262,7 +1262,14 @@ pub const BY_HAND: &str = "it was run by hand";
 pub const ONCE: &str = "you ran it once";
 
 fn local_midnight_ms() -> i64 {
-    Local::now().date_naive().and_hms_opt(0, 0, 0).and_then(|d| d.and_local_timezone(Local).earliest()).map_or(0, |d| d.timestamp_millis())
+    day_start_ms(&Local::now())
+}
+
+/// When the day of `now` began: an hour later where the clocks went forward at midnight, so there was no 00:00.
+fn day_start_ms<Tz: chrono::TimeZone>(now: &chrono::DateTime<Tz>) -> i64 {
+    let midnight = now.date_naive().and_time(chrono::NaiveTime::MIN);
+    let at = |t| now.timezone().from_local_datetime(&t).earliest();
+    at(midnight).or_else(|| at(midnight + chrono::Duration::hours(1))).map_or_else(|| now.timestamp_millis(), |d| d.timestamp_millis())
 }
 
 /// Millionths of a dollar spent today: by the runs this trigger started today, and by the tries older runs made
@@ -2713,6 +2720,19 @@ mod tests {
     fn steps_are_numbered_from_the_triggers_own_run() {
         let e = json!({ "previous": "b", "steps": { "1": "a", "2": "b" }, "title": "T" });
         assert_eq!(render("{{steps.1}}+{{ steps.2 }}+{{previous}}+{{steps.3}}|{{title}}", &e), "a+b+b+|T");
+    }
+
+    /// Where the clocks go forward at midnight the day has no 00:00: every run there ever was counted as today's, and the cap paused it.
+    #[test]
+    fn a_day_without_a_midnight_begins_an_hour_later() {
+        let at = |tz: chrono_tz::Tz, t: &str| chrono::DateTime::parse_from_rfc3339(t).unwrap().with_timezone(&tz);
+        for (tz, now, began) in [
+            (chrono_tz::America::Santiago, "2026-09-06T12:00:00-03:00", "2026-09-06T01:00:00-03:00"),
+            (chrono_tz::America::Santiago, "2026-09-07T12:00:00-03:00", "2026-09-07T00:00:00-03:00"),
+            (chrono_tz::Africa::Cairo, "2026-04-24T09:00:00+03:00", "2026-04-24T01:00:00+03:00"),
+        ] {
+            assert_eq!(day_start_ms(&at(tz, now)), at(tz, began).timestamp_millis(), "{tz} {now}");
+        }
     }
 
     #[tokio::test]
