@@ -111,9 +111,15 @@ export function Todos({ nb, all, fail }: { nb: Notebook; all: Reminder[]; fail: 
 /** A reading or a note typed at this moment, or a photo whose number is read. `line`: only its box, over the recording's buttons. */
 export function useBench(nb: Notebook | null, did: Did) {
   const [typed, setTyped] = useState(""), photo = useRef<HTMLInputElement>(null);
-  const add = () => { const text = typed.trim(); if (text && nb) void api.addNotebookEntry(nb.id, { text }).then((n) => { did.set(n); setTyped(""); }).catch(did.fail); };
+  /** Empties the box at once, so what is typed next is its own; words that couldn't be kept come back in front of it. */
+  const send = (text: string, sent: Promise<Notebook>) => {
+    setTyped("");
+    void sent.then(did.set).catch((e) => { setTyped((now) => [text, now].filter(Boolean).join(" ")); did.fail(e); });
+  };
+  const add = () => { const text = typed.trim(); if (text && nb) send(text, api.addNotebookEntry(nb.id, { text })); };
   const addPhoto = (f: File | undefined) => {
-    if (f && nb) void shrink(f).then((photo) => api.addNotebookEntry(nb.id, { photo, takenAt: f.lastModified, ...(typed.trim() ? { text: typed.trim() } : {}) })).then((n) => { did.set(n); setTyped(""); }).catch(did.fail);
+    const text = typed.trim();
+    if (f && nb) send(text, shrink(f).then((photo) => api.addNotebookEntry(nb.id, { photo, takenAt: f.lastModified, ...(text ? { text } : {}) })));
   };
   return {
     pickPhoto: () => photo.current?.click(),
@@ -136,8 +142,7 @@ export function Checks({ nb, did }: { nb: Notebook; did: Did }) {
   /** As it is, or as typed over it. */
   const confirm = (e: NotebookEntry) => {
     const t = edits[e.id]?.trim();
-    void api.updateNotebookEntry(nb.id, e.id, t && t !== reading(e) ? { text: t } : { confirm: true }).then(did.set).catch(did.fail);
-    setEdits(({ [e.id]: _, ...rest }) => rest);
+    void api.updateNotebookEntry(nb.id, e.id, t && t !== reading(e) ? { text: t } : { confirm: true }).then((n) => { did.set(n); setEdits(({ [e.id]: _, ...rest }) => rest); }).catch(did.fail);
   };
   return (
     <section aria-label="To check" className="nb-checks">
