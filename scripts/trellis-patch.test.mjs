@@ -52,8 +52,8 @@ test("a chat and the start page take the caret in their message box when they op
   const from = out.indexOf("  function moveFocusInto(viewId)"), body = out.slice(from, out.indexOf("  function selectAndFocus", from));
   const opened = (id, has, touch = false, inside = false) => {
     let got = null; const el = (name) => ({ focus: () => { got = name; } });
-    const content = { contains: () => inside, querySelector: (q) => (q === "textarea[data-composer]" ? has && el("message box") : el("first control")) };
-    new Function("focusedView", "records", "panelDoms", "panelOfView", "doc", "matchMedia", `${body}; moveFocusInto(focusedView);`)(id, new Map([[id, { content }]]), new Map(), () => null, {}, () => ({ matches: touch }));
+    const content = { contains: (el) => inside && el === "it", querySelector: (q) => (q === "textarea[data-composer]" ? has && el("message box") : el("first control")) };
+    new Function("focusedView", "records", "panelDoms", "panelOfView", "doc", "matchMedia", "document", `${body}; moveFocusInto(focusedView);`)(id, new Map([[id, { content }]]), new Map(), () => null, {}, () => ({ matches: touch }), { activeElement: "it" });
     return got;
   };
   assert.equal(opened("@home", true), "message box");

@@ -116,7 +116,7 @@ const EDITS: [from: string, to: string][] = [
   // 5. The caret.
   [
     `    const target = record?.content.querySelector(\n`,
-    `    if (record?.content.contains(doc.activeElement)) return; // in it already: typing goes on where it was
+    `    if (record?.content.contains(document.activeElement)) return; // in it already: typing goes on where it was
     const target = /^(chat:|@home$)/.test(viewId) && !matchMedia("(pointer: coarse)").matches && record?.content.querySelector("textarea[data-composer]") || record?.content.querySelector(\n`,
   ],
   // 4. Maximize.
