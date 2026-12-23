@@ -1,3 +1,4 @@
+import { liveProjects, pickableChats } from "@/lib/archive";
 import { HelpLink } from "@/components/common/HelpModal";
 import { useEffect, useState } from "react";
 import { useEditForm } from "@/lib/useEditForm";
@@ -212,7 +213,7 @@ export function SchedulesTab() {
             <Field label="Chat">
               <SettingSelect value={draft.chatId ?? ""} onChange={(v) => set({ chatId: v || null })}>
                 <option value="">— choose a chat —</option>
-                {chats.filter((c) => !c.initiatedByZoneId).map((c) => <option key={c.id} value={c.id}>{c.title}</option>)}
+                {pickableChats(chats, projects, draft.chatId).filter((c) => !c.initiatedByZoneId).map((c) => <option key={c.id} value={c.id}>{c.title}</option>)}
               </SettingSelect>
             </Field>
           ) : (
@@ -226,13 +227,13 @@ export function SchedulesTab() {
               <Field label="Project">
                 <SettingSelect value={draft.projectId ?? ""} onChange={(v) => set({ projectId: v || null })}>
                   <option value="">— none —</option>
-                  {projects.map((p) => <option key={p.id} value={p.id}>{p.name}</option>)}
+                  {liveProjects(projects, draft.projectId).map((p) => <option key={p.id} value={p.id}>{p.name}</option>)}
                 </SettingSelect>
               </Field>
               <Field label="Report to a chat (optional)">
                 <SettingSelect value={draft.watchChatId ?? ""} onChange={(v) => set({ watchChatId: v || null })}>
                   <option value="">— none —</option>
-                  {chats.filter((c) => !c.initiatedByZoneId).map((c) => <option key={c.id} value={c.id}>{c.title}</option>)}
+                  {pickableChats(chats, projects, draft.watchChatId).filter((c) => !c.initiatedByZoneId).map((c) => <option key={c.id} value={c.id}>{c.title}</option>)}
                 </SettingSelect>
               </Field>
               <p className="mb-2 text-2xs text-[var(--color-text-muted)]">Each run sees that chat's latest messages.</p>

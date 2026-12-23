@@ -1,5 +1,6 @@
 import { useEffect, useRef, useState, type ReactNode } from "react";
 import { ChevronsLeft } from "lucide-react";
+import { whenSeen } from "@/lib/appActivity";
 import * as api from "@/lib/tauri";
 import { useApp } from "@/store/app";
 import { useBackDismiss } from "@/lib/useBackDismiss";
@@ -32,7 +33,7 @@ export function GoalSheet({ goal, rows, onOpen, onClose }: { goal: string; rows:
   useEffect(() => {
     const read = () => void api.getGoal(goal).then((d) => { setG(d); setGone(false); }, () => setGone(true));
     read();
-    const un = api.onGoalsChanged((e) => { if (e.id === goal) read(); });
+    const again = whenSeen(read), un = api.onGoalsChanged((e) => { if (e.id === goal) again(); });
     return () => void un.then((f) => f());
   }, [goal]);
   const stateOf = (chat: string | null) => rows.find((r) => r.chat === chat);

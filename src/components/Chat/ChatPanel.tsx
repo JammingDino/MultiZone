@@ -1,4 +1,7 @@
 import { memo, useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { ArchivedLine } from "@/components/common/ArchivedLine";
+import { bringBack } from "@/lib/archiveActions";
+import { goneChats } from "@/lib/archive";
 import { focusBack } from "@/lib/keyboard";
 import { serverOfTool, withMcpToolRule } from "@/lib/mcpToolRule";
 import { closeFind, openFind } from "@/lib/chatFind";
@@ -23,6 +26,7 @@ import { LockGate, refreshLockStatus, watchIdle } from "./LockGate";
 import { Tiles, maximizeTab } from "./Tiles";
 import { afterPaint } from "@/lib/afterPaint";
 import { MobileTiles } from "./MobileTiles";
+import { widthsAsked } from "@/lib/sideWidths";
 import { chatOf, chatTab, closeTab, closeWhere, deskLayout, floatTab, focusGroup, isFileTab, isShowing, isStudyTab, navigate, parseLayout, planOf, boardOf, goalOf, revealSection, sectionOf, SIDEBAR_TAB } from "@/lib/tabLayout";
 import { part } from "@/lib/part";
 import { FromAnswer, PaneChat } from "@/lib/paneChat";
@@ -309,7 +313,7 @@ export function ChatPanel() {
     });
     api.onLayoutSet((raw) => {
       const next = parseLayout(raw);
-      if (next) useApp.getState().updateTabLayout(() => next);
+      if (next) useApp.getState().updateTabLayout((l) => ({ ...next, sides: widthsAsked(next, l, window.innerWidth, useApp.getState().uiPx) }));
     }).then((u) => {
       if (cancelled) u();
       else unlistenLayout = u;
@@ -650,7 +654,14 @@ function ChatPane({ chatId, inCard = false }: { chatId: string; inCard?: boolean
 
   // Rendered inside whichever composer-row is showing (input, approval, or
   // ask-user) rather than as a strip of its own above them — see SubchatBanner.
-  const subchatNotice = isSubchat ? <SubchatBanner zone={subchatZone} /> : null;
+  // Out of the lists by itself, by its project or by the chat it hangs under.
+  const archived = useApp((s) => !!chatId && goneChats(s.chats, s.projects).has(chatId));
+  const subchatNotice = archived || isSubchat ? (
+    <>
+      {archived && <ArchivedLine onBack={() => void bringBack(chatId!).catch(reportError("Couldn't bring it back"))} />}
+      {isSubchat && <SubchatBanner zone={subchatZone} />}
+    </>
+  ) : null;
 
   function hasFiles(e: React.DragEvent) {
     return Array.from(e.dataTransfer?.types ?? []).includes("Files");

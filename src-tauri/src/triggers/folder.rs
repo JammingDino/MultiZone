@@ -741,8 +741,9 @@ fn follow(rows: Vec<(String, String, i64)>) -> Vec<(String, Arc<Keeper>)> {
 pub async fn keep_trying(app: &AppHandle) {
     let all = || keepers().map(|m| m.iter().map(|(id, k)| (id.clone(), k.clone())).collect::<Vec<_>>()).unwrap_or_default();
     loop {
-        for _ in 0..4 {
-            tokio::time::sleep(LOOKS.0 / 4).await;
+        let parts = if all().is_empty() { 1 } else { 4 }; // no folder to hear from: the computer isn't woken to ask
+        for _ in 0..parts {
+            tokio::time::sleep(LOOKS.0 / parts).await;
             for (id, k) in all() {
                 say_if_silent(app, &id, &k).await;
             }
@@ -1913,7 +1914,7 @@ mod tests {
         assert!(w.next_look.lock().unwrap().is_none() && w.compared().0.is_empty());
         std::fs::rename(other.path().join("batch"), dir.path().join("batch")).unwrap();
         let (run, ..) = sort_out(&db, "t", &w, files(w.compared().0)).await;
-        assert!(run.len() == 1 && run[0].0.ends_with("batch/a.txt"), "{run:?}");
+        assert!(run.len() == 1 && Path::new(&run[0].0).ends_with("batch/a.txt"), "{run:?}");
         assert!(w.compared().0.is_empty() && w.next_look.lock().unwrap().is_some());
     }
 

@@ -126,6 +126,8 @@ export interface Chat {
   lockKind?: "chat" | "app" | null;
   createdAt: number;
   updatedAt: number;
+  /** When it was archived; null: it is in the lists (lib/archive.ts). */
+  archivedAt?: number | null;
 }
 
 /** A prompt on a clock (0.18) — see `schedule.rs` and migration 048. */
@@ -173,6 +175,17 @@ export interface Trigger {
   nextRunAt: number | null;
   lastFiredAt: number | null;
   lastError: string | null;
+  /** Its own run (step 1) goes into this chat; none: a new chat each time. */
+  chatId?: string;
+  /** Each run is given the end of this chat. */
+  watchChatId?: string;
+  /** Not an error: a time it skipped or waits at, a zone or chat that was deleted. Read-only, as are the next three. */
+  notice?: string;
+  createdByChatId?: string;
+  /** It is one of `/api/schedules`: its prompt is sent as written. */
+  asSchedule?: boolean;
+  /** The goal whose check-ins it is. */
+  goalId?: string;
   createdAt: number;
   updatedAt: number;
 }
@@ -195,6 +208,9 @@ export interface TriggerInput {
   dailyCapUsd?: number | null;
   carryOn?: boolean;
   catchUp?: number;
+  /** Left out: kept; empty: none. */
+  chatId?: string;
+  watchChatId?: string;
   password?: string;
   newToken?: boolean;
   /** The one it was read with: refused ("stale: …") when it was changed since. */
@@ -502,6 +518,8 @@ export interface Project {
   review: string | null;
   createdAt: number;
   updatedAt: number;
+  /** When it was archived; null: it is in the lists (lib/archive.ts). */
+  archivedAt?: number | null;
 }
 
 /** An icon a model drew as SVG, offered in the icon picker under "Generated". */
@@ -1352,7 +1370,7 @@ export interface AppSettings {
    * dialog. Anything else reads as "dialog".
    */
   settingsOpenIn: "dialog" | "tab";
-  /** In a very wide window the sidebar and the workspace stop growing ("steady"), or keep their share of it ("share"). */
+  /** As the window changes size the sidebar and the workspace keep their width ("steady"), or their share of it ("share"). */
   sideColumns: "steady" | "share";
   /**
    * Where a turn's changed files are listed (0.22.1): one collapsed dropdown
@@ -3533,6 +3551,14 @@ export interface PlanSample {
   status: string;
   /** Unix ms. */
   seenAt: number;
+}
+
+/** `GET /api/usage/projects` (0.23.13). */
+export interface ProjectUsage {
+  /** The first day counted by project, or null. */
+  since: string | null;
+  /** Highest cost first; chats in no project (projectId null) last. `cost` is null when nothing says what it cost. */
+  projects: { projectId: string | null; name: string | null; tokens: number; cost: number | null; unpriced: boolean }[];
 }
 
 /** `GET /api/usage/history` (0.23.3). */

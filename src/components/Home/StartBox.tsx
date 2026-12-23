@@ -51,7 +51,7 @@ export function StartTabs({ value, onChange }: { value: Start; onChange: (s: Sta
   // Picked from "Try one of these", its tab may be past the strip's edge.
   useEffect(() => { refs.current.find((b) => b?.ariaSelected === "true")?.scrollIntoView({ block: "nearest", inline: "nearest" }); }, [value]);
   return (
-    <div role="tablist" aria-label="Start" className="-mx-2 -mt-2 mb-1.5 flex items-stretch gap-0.5 overflow-x-auto border-b border-[var(--color-border)] px-1.5 [scrollbar-width:none]">
+    <div role="tablist" aria-label="Start" data-ring-in="" className="-mx-2 -mt-2 mb-1.5 flex items-stretch gap-0.5 overflow-x-auto border-b border-[var(--color-border)] px-1.5 [scrollbar-width:none]">
       {shown.map((t, i) => {
         const on = t.id === value;
         return (
@@ -177,7 +177,7 @@ export function GoalFields({ text, project, onLeaveProject, onStarted, planRef }
         <button type="button" onClick={() => {
             // The words go with it, so they are in one place and can't be planned twice.
             if (text.trim()) { draftGoal({ text, folder, check, cap, projectId: project?.id ?? null }); onStarted(); }
-            openGoals();
+            openGoals(undefined, true);
           }} title="Every option: zones, check-ins, workers"
           className="flex shrink-0 items-center gap-1 rounded-full px-2 py-1 text-xs text-[var(--color-text-muted)] hover:text-[var(--color-text)] coarse:py-2">
           <SlidersHorizontal size={12} /> More

@@ -100,7 +100,7 @@ pub fn refill(items: &mut Vec<Value>, want: &dyn Fn(&Value) -> Option<Vec<String
 /// a turn running (`running`), newest first.
 pub async fn wanted(db: &SqlitePool, running: &HashSet<String>, by: &str, id: Option<&str>) -> AppResult<Vec<String>> {
     Ok(match by {
-        "project" => sqlx::query_scalar("SELECT id FROM chats WHERE project_id = ?1 AND parent_chat_id IS NULL ORDER BY updated_at DESC LIMIT ?2")
+        "project" => sqlx::query_scalar(&format!("{}SELECT id FROM chats WHERE project_id = ?1 AND parent_chat_id IS NULL AND id NOT IN gone ORDER BY updated_at DESC LIMIT ?2", crate::archive::GONE))
             .bind(id.unwrap_or("")).bind(PER_FRAME as i64).fetch_all(db).await?,
         _ => {
             let mut v: Vec<(String, i64)> = vec![];
@@ -187,11 +187,11 @@ pub fn poke(app: &tauri::AppHandle) {
 
 /// A project by its id or its name (any case), for an agent that says "my thesis work".
 async fn project(db: &SqlitePool, id: &str) -> AppResult<(String, String)> {
-    let found: Option<(String, String)> = sqlx::query_as("SELECT id, name FROM projects WHERE id = ?1 OR lower(name) = lower(?1) ORDER BY id = ?1 DESC LIMIT 1")
+    let found: Option<(String, String)> = sqlx::query_as("SELECT id, name FROM projects WHERE id = ?1 OR lower(name) = lower(?1) ORDER BY id = ?1 DESC, archived_at IS NOT NULL LIMIT 1")
         .bind(id.trim()).fetch_optional(db).await?;
     match found {
         Some(p) => Ok(p),
-        None => sqlx::query_as("SELECT id, name FROM projects WHERE instr(lower(name), lower(?1)) > 0 ORDER BY updated_at DESC LIMIT 1")
+        None => sqlx::query_as("SELECT id, name FROM projects WHERE instr(lower(name), lower(?1)) > 0 ORDER BY archived_at IS NOT NULL, updated_at DESC LIMIT 1")
             .bind(id.trim()).fetch_optional(db).await?.ok_or_else(|| AppError::NotFound(format!("project {id}"))),
     }
 }
@@ -268,7 +268,7 @@ pub async fn make(db: &SqlitePool, running: &HashSet<String>) -> AppResult<Value
     if let Some(why) = refused(db, &id).await? { return Err(AppError::Invalid(why.into())); }
     let goals: Vec<String> = sqlx::query_scalar("SELECT id FROM goals WHERE status IN ('planning', 'running', 'paused', 'capped') ORDER BY updated_at DESC LIMIT 6").fetch_all(db).await?;
     let projects: Vec<String> = sqlx::query_scalar(
-        "SELECT p.id FROM projects p JOIN chats c ON c.project_id = p.id GROUP BY p.id ORDER BY MAX(c.updated_at) DESC LIMIT 12").fetch_all(db).await?;
+        "SELECT p.id FROM projects p JOIN chats c ON c.project_id = p.id WHERE p.archived_at IS NULL AND c.archived_at IS NULL GROUP BY p.id ORDER BY MAX(c.updated_at) DESC LIMIT 12").fetch_all(db).await?;
     // Goals along the top (their frames are a fixed height); then a row of columns that grow downwards: running now, then projects.
     let before = boards::get(db, &id).await?.items.and_then(|v| v.as_array().cloned()).unwrap_or_default();
     // Asked again with the columns there: new goals go above them, never over them.
@@ -439,6 +439,10 @@ mod tests {
         assert!(refill_board(&db, &none, &b).await.unwrap(), "h1 finished");
         assert_eq!(on(&json!({ "items": boards::get(&db, &b).await.unwrap().items })), ["free", "t1", "t2"]);
         assert!(fill(&db, &none, &b, &json!({ "rule": "project", "id": "nothing like it" })).await.is_err());
+        // Of two by one name, the one that isn't archived, though the other changed last; by its id any.
+        sqlx::query("INSERT INTO projects (id, name, archived_at, created_at, updated_at) VALUES ('p3', 'Thesis', 9, 0, 9)").execute(&db).await.unwrap();
+        assert_eq!(project(&db, "thesis").await.unwrap().0, "p1");
+        assert_eq!(project(&db, "p3").await.unwrap().0, "p3");
         assert!(fill(&db, &none, &b, &json!({ "rule": "everything" })).await.is_err());
     }
 

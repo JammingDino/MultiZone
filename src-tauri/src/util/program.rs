@@ -100,6 +100,20 @@ fn cmd_line(prog: &str, args: &[String]) -> Option<String> {
     }
 }
 
+/// Run a script for a test. On Windows with the `sh` that comes with git, which isn't on its PATH; a path in it goes in single
+/// quotes, as `\` is an escape.
+#[cfg(test)]
+pub(crate) fn sh(dir: &std::path::Path, script: &str) {
+    #[cfg(windows)]
+    let sh = {
+        let at = no_window(&mut std::process::Command::new("git")).arg("--exec-path").output().unwrap().stdout; // Git/mingw64/libexec/git-core
+        Path::new(String::from_utf8_lossy(&at).trim()).ancestors().nth(3).unwrap().join("bin/sh.exe")
+    };
+    #[cfg(not(windows))]
+    let sh = "sh";
+    assert!(no_window(&mut std::process::Command::new(sh)).arg("-c").arg(script).current_dir(dir).status().unwrap().success(), "{script}");
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

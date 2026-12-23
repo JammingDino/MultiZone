@@ -21,6 +21,7 @@ import type {
   TurnState,
   PlanUsage,
   UsageHistory,
+  ProjectUsage,
   UsageTrends,
   ZoneSnapshot,
   DirEntry,
@@ -169,7 +170,8 @@ export const deleteScheduledRun = (id: string) => goneIsDone(invoke<void>("delet
 export const runScheduledNow = (id: string) => invoke<void>("run_scheduled_now", { id });
 
 // Triggers and Google (docs/TRIGGERS.md)
-export const listTriggers = () => invoke<import("./types").Trigger[]>("list_triggers");
+/** `all`: the schedules too (kind "schedule", `asSchedule`). */
+export const listTriggers = (all = false) => invoke<import("./types").Trigger[]>("list_triggers", { all });
 export const upsertTrigger = (trigger: import("./types").TriggerInput) =>
   invoke<import("./types").Trigger>("upsert_trigger", { trigger });
 export const deleteTrigger = (id: string) => goneIsDone(invoke<void>("delete_trigger", { id }));
@@ -178,8 +180,8 @@ export const setTriggerEnabled = (id: string, enabled: boolean) =>
 /** `ask`: Run once, which asks before anything that sends, writes or runs a command. */
 export const fireTrigger = (id: string, event?: Record<string, unknown>, ask = false) =>
   invoke<{ runId: string }>("fire_trigger", { id, event: event ?? null, ask });
-export const listTriggerRuns = (opts: { triggerId?: string; status?: string; limit?: number } = {}) =>
-  invoke<import("./types").TriggerRun[]>("list_trigger_runs", { triggerId: opts.triggerId ?? null, status: opts.status ?? null, limit: opts.limit ?? null });
+export const listTriggerRuns = (opts: { triggerId?: string; status?: string; limit?: number; all?: boolean } = {}) =>
+  invoke<import("./types").TriggerRun[]>("list_trigger_runs", { triggerId: opts.triggerId ?? null, status: opts.status ?? null, limit: opts.limit ?? null, all: opts.all ?? false });
 /** `step`: which one this answers, by its number, when two paths wait at once. */
 export const answerTriggerApproval = (id: string, approve: boolean, note?: string, again?: boolean, step?: number) =>
   invoke<import("./types").TriggerRun>("answer_trigger_approval", { id, approve, note: note ?? null, again: again ?? false, step: step ?? null });
@@ -347,7 +349,10 @@ export const branchChat = (
 
 // Projects
 export const listProjects = () => invoke<Project[]>("list_projects");
-export const upsertProject = (project: Partial<Project> & { name: string }) =>
+export const setChatArchived = (chatId: string, archived: boolean) => invoke<void>("set_chat_archived", { chatId, archived });
+/** Tokens and cost by project over the last `days` days; null: all time. */
+export const usageByProject = (days: number | null) => invoke<ProjectUsage>("usage_by_project", { days });
+export const upsertProject = (project: Partial<Project> & { name: string; archived?: boolean }) =>
   invoke<Project>("upsert_project", { project });
 /** Delete a project. `deleteChats` false (default) moves its chats out of it; true deletes them too. */
 export const deleteProject = (id: string, deleteChats = false) =>

@@ -2,7 +2,7 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import katex from "katex";
-import { rehypeKatexHtml, rehypeKatexLenient } from "../src/lib/markdownMath.ts";
+import { rehypeKatexHtml, rehypeKatexLenient, stylesLater } from "../src/lib/markdownMath.ts";
 
 const code = (tex, display) => ({ type: "element", tagName: "code", properties: { className: ["language-math", display ? "math-display" : "math-inline"] }, children: [{ type: "text", value: tex }] });
 const block = (tex) => ({ type: "element", tagName: "pre", properties: {}, children: [code(tex, true)] });
@@ -26,4 +26,12 @@ test("a \\gdef reaches the formulas after it, and only in its own text", () => {
 test("one that can't be read, and code that isn't maths, come out as before", () => {
   const ts = { type: "element", tagName: "code", properties: { className: ["language-ts"] }, children: [{ type: "text", value: "$x$" }] };
   for (const nodes of [() => [code("\\frac{1")], () => [ts], () => [block("\\begin{aligned} a &= b")]]) assert.deepEqual(run(rehypeKatexHtml, ...nodes()), run(rehypeKatexLenient, ...nodes()));
+});
+
+test("for a guest's page no style is left in the HTML, and words that look like one are left alone", () => {
+  const html = katex.renderToString('\\frac12 \\text{ style="x"}');
+  assert.match(html, / style="/);
+  assert.doesNotMatch(stylesLater(html), /<[^>]* style="/);
+  assert.match(stylesLater(html), /data-css="height:/);
+  assert.match(stylesLater(html), /style=&quot;x/);
 });

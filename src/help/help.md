@@ -71,5 +71,8 @@ Heavy tools (the browser, terminals, charts, boards, schedules, Google, site cra
 
 A zone with many MCP tools lists them by name and loads the ones the agent searches for, once their descriptions get large. Change it per zone under the zone's tools: Load MCP tools on demand (Automatic, Always or Off).
 
+## Archive
+Put a finished chat or project out of the way without deleting it: **Archive** in its menu, on the project's page, or in the command palette for the open chat. Undo is in the notice. It leaves the sidebar, home and the lists you pick from, and keeps everything: messages, files, memories and boards. An archived project takes its chats with it, and its automations keep running. Search still finds it, marked Archived, and Everything > Filter > Show: Archived lists them all. Open one and press **Bring back**, or just send a message. An automation, schedule or goal that posts into an archived chat brings the chat back; if its project is archived, the project stays archived. What each project cost is in Settings > Usage, under By project.
+
 ## Search and shortcuts
 Search chats finds a chat by its name or by any words in it. The command palette (Ctrl or Cmd + K) runs any action by typing its name. Keyboard shortcuts lists the keys.

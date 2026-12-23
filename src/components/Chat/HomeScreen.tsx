@@ -1,3 +1,4 @@
+import { liveProjects } from "@/lib/archive";
 import { useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import { Send, ChevronDown, Zap, Check, Layers, Settings as SettingsIcon, Loader2, Brain, Paperclip, Tag, X, SplitSquareHorizontal, Crown, Users, Upload, ScanText, Folder, FolderPlus, GraduationCap, PenTool } from "lucide-react";
 import { useApp } from "@/store/app";
@@ -863,6 +864,7 @@ export function HomeScreen() {
           <textarea
             ref={taRef}
             data-composer=""
+            aria-label="Message"
             value={text}
             onChange={(e) => {
               setText(e.target.value);
@@ -1138,7 +1140,7 @@ export function HomeScreen() {
                     of a new project has nothing else to say where it goes. */}
                 <button
                   ref={projectMenuBtnRef}
-                  onClick={() => setProjectMenuOpen((v) => !v)}
+                  aria-haspopup="dialog" aria-expanded={projectMenuOpen} onClick={() => setProjectMenuOpen((v) => !v)}
                   title={
                     newProjectKind
                       ? `A new ${newProjectKind === "study" ? "study " : ""}project, named from your message — click to change`
@@ -1223,7 +1225,7 @@ export function HomeScreen() {
                         </button>
                       )}
                       {projects.length > 0 && <div className="my-1 border-t border-[var(--color-border)]" />}
-                      {projects.map((p) => {
+                      {liveProjects(projects).map((p) => {
                         // Same swatch the in-chat project picker uses, so a
                         // project is recognisable by its colour in both menus.
                         const Icon = getZoneIcon(p.icon);
@@ -1270,7 +1272,7 @@ export function HomeScreen() {
                 })}
                 <button
                   ref={tagMenuBtnRef}
-                  onClick={() => setTagMenuOpen((v) => !v)}
+                  aria-haspopup="dialog" aria-expanded={tagMenuOpen} onClick={() => setTagMenuOpen((v) => !v)}
                   title="Tag this chat"
                   aria-label="Tag this chat"
                   className={`flex items-center rounded-full p-1.5 ${
@@ -1408,7 +1410,7 @@ function PerspectivePicker({
     <div className="shrink-0">
       <button
         ref={openBtnRef}
-        onClick={() => setOpen((v) => !v)}
+        aria-haspopup="dialog" aria-expanded={open} onClick={() => setOpen((v) => !v)}
         title="Side by side: more zones answer in the same chat, and can ask each other"
         className={`flex items-center gap-1.5 rounded-full px-2.5 py-1 text-xs ${
           count > 0 || open ? CHROME_ACTIVE : CHROME_OUTLINED

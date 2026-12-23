@@ -1,3 +1,4 @@
+import { liveChats } from "@/lib/archive";
 import { createContext, useCallback, useContext, useEffect, useState } from "react";
 import {
   ChevronDown,
@@ -26,6 +27,7 @@ import { phoneStandalone } from "@/lib/remote/phone";
 import { grantAll, pickFolders, useChatPaths } from "@/components/Chat/GrantChip";
 import { isLocalBrowser, isRemote } from "@/lib/remote/transport";
 import { reportError } from "@/lib/reportError";
+import { rovingKeyDown } from "@/lib/keyboard";
 import { Copy, Lock, MessageSquareShare, X } from "lucide-react";
 import { EmptyState } from "@/components/common/EmptyState";
 import { Popover, pointRect } from "@/components/common/Popover";
@@ -174,7 +176,9 @@ export function FilesPanel({ chatId }: { chatId: string }) {
         </>
       ) : (
         <p className="px-2.5 py-2.5 text-2xs leading-relaxed text-[var(--color-text-muted)]">
-          This chat has no folder. Give it a project folder, or set a default folder in Settings → Chat.
+          {root === ""
+            ? "The copy of the project this chat worked in has been cleared away."
+            : "This chat has no folder. Give it a project folder, or set a default folder in Settings → Chat."}
         </p>
       )}
     </div>
@@ -279,7 +283,8 @@ function Dir({ path, depth, open }: { path: string; depth: number; open: boolean
   if (entries.length === 0) return <div style={pad} className="py-0.5 text-2xs italic text-[var(--color-text-muted)]">empty</div>;
 
   return (
-    <ul>
+    // From the top one, over all the rows that show.
+    <ul onKeyDown={depth ? undefined : (e) => rovingKeyDown(e, "button", { orientation: "vertical" })}>
       {entries.map((e) => (
         <Row key={e.path} entry={e} depth={depth} />
       ))}
@@ -317,6 +322,7 @@ function Row({ entry, depth }: { entry: DirEntry; depth: number }) {
     return (
       <li>
         <button
+          aria-expanded={open}
           onClick={() => setOpen((v) => !v)}
           onContextMenu={onContextMenu}
           className={`relative flex h-[1.375rem] coarse:h-11 w-full items-center gap-1 pr-2 text-left hover:bg-[var(--color-panel-hover)] ${hidden ? "opacity-60" : ""}`}
@@ -342,6 +348,7 @@ function Row({ entry, depth }: { entry: DirEntry; depth: number }) {
   return (
     <li>
       <button
+        aria-current={selected || undefined}
         onClick={() => openFile(entry.path)}
         // Middle-click opens the file without leaving the tab you are on, the
         // way it does in a browser. `onMouseDown` only to stop Windows from
@@ -390,7 +397,7 @@ function FileMenu({ path, x, y, onClose }: { path: string; x: number; y: number;
   const here = useContext(PanelChat);
   const allChats = useApp((s) => s.chats);
   const [giving, setGiving] = useState(false);
-  const recent = allChats
+  const recent = liveChats(allChats, useApp.getState().projects)
     .filter((c) => c.id !== here && !c.initiatedByZoneId)
     .sort((a, b) => b.updatedAt - a.updatedAt)
     .slice(0, 8);

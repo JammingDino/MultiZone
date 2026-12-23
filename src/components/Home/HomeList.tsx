@@ -1,7 +1,9 @@
-import { useEffect, useMemo, useRef, useState } from "react";
+import { goneChats, liveProjects } from "@/lib/archive";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { ArrowRight, AudioLines, Columns2, Flag, GraduationCap, MessageSquare, MoreHorizontal, Paperclip, PenLine, Plug, SplitSquareHorizontal, SquarePlus, Telescope, Zap } from "lucide-react";
 import { useApp } from "@/store/app";
 import { phoneNow } from "@/lib/mobileLayout";
+import { whenSeen } from "@/lib/appActivity";
 import * as api from "@/lib/tauri";
 import { lockRoot } from "@/lib/chatLock";
 import { getZoneIcon } from "@/lib/zoneIcons";
@@ -23,11 +25,16 @@ import type { PendingQuestion } from "@/lib/types";
 
 /** Everything the list is made from, kept current by events (never a timer). */
 export function useHomeFeed(on: boolean) {
-  const chats = useApp((s) => s.chats);
+  const allChats = useApp((s) => s.chats);
   const boards = useApp((s) => s.boards);
   const projects = useApp((s) => s.projects);
   const approvalsBy = useApp((s) => s.pendingApprovalByChat);
   const questionsBy = useApp((s) => s.questionsByChat);
+  // Archived chats leave home, except one that waits for you.
+  const chats = useMemo(() => {
+    const gone = goneChats(allChats, projects);
+    return gone.size ? allChats.filter((c) => !gone.has(c.id) || !!approvalsBy[c.id]?.length || !!questionsBy[c.id]?.length) : allChats;
+  }, [allChats, projects, approvalsBy, questionsBy]);
   const interrupted = useApp((s) => s.interruptedByChat);
   const spend = useApp((s) => s.spendLimitByChat);
   const lastLines = useApp((s) => s.appSettings.homeLastLines) !== false;
@@ -42,30 +49,28 @@ export function useHomeFeed(on: boolean) {
     if (!on) return;
     let live = true;
     const load = () => {
-      void Promise.all(projects.filter((p) => p.studyMode).map((p) =>
+      void Promise.all(liveProjects(projects).filter((p) => p.studyMode).map((p) =>
         api.studyOverview(p.id).then((o) => ({ projectId: p.id, due: o.dueCount, at: Date.now() }), () => null),
       )).then((l) => { if (live) setStudy(l.filter((x) => x !== null)); });
     };
     load();
-    const off = api.onStudyChanged(load);
+    const off = api.onStudyChanged(whenSeen(load));
     return () => { live = false; void off.then((f) => f()); };
   }, [on, projects]);
 
   // A turn ending, a rename or a new chat replaces the store's list: read the lines again, once it settles.
-  const first = useRef(true);
+  const first = useRef(true), readLines = useCallback(() => { api.homeChats(24).then(setHomeChats, () => setHomeChats(null)).finally(() => setReady(true)); }, []), again = useMemo(() => whenSeen(readLines), [readLines]);
   useEffect(() => {
     if (!on) return;
-    const t = setTimeout(() => {
-      api.homeChats(24).then(setHomeChats, () => setHomeChats(null)).finally(() => setReady(true));
-    }, first.current ? 0 : 300);
+    const t = first.current ? setTimeout(readLines) : setTimeout(again, 300);
     first.current = false;
     return () => clearTimeout(t);
-  }, [on, chats, lastLines]);
+  }, [on, chats, lastLines, readLines, again]);
   useEffect(() => {
     if (!on) return;
     const load = () => { api.listGoals().then(setGoals, () => setGoals([])); };
     load();
-    const off = api.onGoalsChanged(load);
+    const off = api.onGoalsChanged(whenSeen(load));
     // Questions asked before this window loaded; the store has the ones asked since.
     api.pendingQuestions().then(setAsked, () => setAsked([]));
     return () => { void off.then((f) => f()); };

@@ -1,7 +1,8 @@
+import { liveChats } from "@/lib/archive";
 import { useEffect } from "react";
 import { useApp } from "@/store/app";
 import { GLOBAL_SHORTCUTS, type GlobalShortcut, type ShortcutAction } from "@/lib/shortcuts";
-import { shortcutFires } from "@/lib/keyboard";
+import { backToComposer, shortcutFires } from "@/lib/keyboard";
 import { layerOpen } from "@/lib/useDismissOnEscape";
 import { newBoard } from "@/components/Sidebar/BoardList";
 import { reportError } from "@/lib/reportError";
@@ -80,7 +81,7 @@ export function useGlobalShortcuts() {
         case "nextChat": {
           // Navigate the flat, top-level chat list (subchats excluded — they're
           // read-only). From the home screen, step onto the nearest end.
-          const list = s.chats.filter((c) => !c.parentChatId);
+          const list = liveChats(s.chats, s.projects).filter((c) => !c.parentChatId);
           if (list.length === 0) break;
           const idx = list.findIndex((c) => c.id === s.activeChatId);
           let next: number;
@@ -93,6 +94,7 @@ export function useGlobalShortcuts() {
           // Stepping moves the one view along whatever "Clicking a chat" is
           // set to: a tab per keypress would bury the tabs the user opened.
           void s.setActiveChat(list[next].id, "here");
+          backToComposer(list[next].id); // the box the focus was in went with the chat before
           break;
         }
         case "toggleShortcutsHelp":

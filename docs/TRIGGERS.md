@@ -96,9 +96,21 @@ What came while the automation itself was switched off is not run: once it is on
 
 Around a sleep or a close (T163): one check of a mailbox, calendar or repository at a time, given up after five minutes, so that one the computer slept through can't find the same things as the next. The first failed check is tried again after a minute. More than 10 new Gmail messages or 20 GitHub items at once are taken over several checks. A Google Calendar event added while MultiZone was asking is told of once; a repeating event is one event, however many times it happens. Gmail from before the automation's first look never starts it, also when a label brings it into the search later. A long run of its own is no time MultiZone was closed: what came meanwhile runs, without the catch-up number.
 
+## Schedules are automations too
+
+*23 Dec 2026, T242. The whole comparison: [designs/one-automations.md](designs/one-automations.md).*
+
+A schedule (Settings, Schedules; `/api/schedules`; an agent's `schedule_run`) is an automation of kind `schedule` with `asSchedule`. It has the same clock and the same run history. The two settings pages still list each its own. What schedules had, every automation now has, over the API:
+
+- **Into a chat**: `chatId`, for a clock or a folder. An automation started from outside (`webhook`, `imap`, `gmail`, `calendar`, `github`) opens a new chat each time, so `chatId` is refused for those, and a run of one that has it fails with the same words. Its own run (step 1) goes into that chat; later steps have chats of their own. Such a run is not carried on by itself after a close, and only what it spends itself counts towards the cap. When that chat is deleted, the automation is switched off and says so.
+- **Report on a chat**: `watchChatId`. Each run is given the end of that chat.
+- **Once, and from a time on**: `config: {repeat: "once", runAt}` (it switches itself off as it fires), and `runAt` with `interval` for the first run.
+- **Wait for the plan**: `config.waitForPlan`, for kind `schedule`. It waits while the plan's weekly use is over the limit you set. On for schedules, off for others.
+
 ## Where things are kept
 
-- Tables `triggers`, `trigger_runs` (migration **105**), and since migration **330** `trigger_files`, what a folder automation has dealt with. A firing, and the mark that its event is dealt with, are one write, so a crash between them neither loses nor repeats it. A trigger's settings and its pollers' bookmarks (last IMAP UID, Gmail ids seen, calendar events already announced, the next scheduled time) are JSON columns.
+
+- Tables `triggers` (the schedules too, `as_schedule`, since migration **550**; `scheduled_runs` is a view of those), `trigger_runs` (migration **105**), and since migration **330** `trigger_files`, what a folder automation has dealt with. A firing, and the mark that its event is dealt with, are one write, so a crash between them neither loses nor repeats it. A trigger's settings and its pollers' bookmarks (last IMAP UID, Gmail ids seen, calendar events already announced, the next scheduled time) are JSON columns.
 - **Secrets** (an IMAP app password, the Google refresh token) go to the macOS login keychain, service "MultiZone". On Windows, Linux and the phone, with `MULTIZONE_SECRETS=db`, or in a test profile (`MULTIZONE_PROFILE`) without `MULTIZONE_SECRETS=keychain` (then service "MultiZone (<profile>)"), they go to the `secrets` table in plain text, like provider keys today. When macOS refuses a read, or its question stays unanswered for 10 seconds, the secret counts as unreadable, not as missing: nothing is deleted or ended, checks say so, and nothing asks again until the user presses Ask again (Settings → Secrets, or `POST /api/keychain`), saves a new value or restarts. The Google access token lives in memory only.
 - The Google OAuth client is the app setting `googleOAuthClient` (the downloaded JSON, or just the client ID). Google documents a desktop client's secret as not secret; PKCE carries the security.
 
@@ -110,11 +122,11 @@ Everything is in `GET /api/routes`. In short:
 
 | Route | Does |
 |---|---|
-| `GET /api/triggers`, `POST /api/triggers` | list; create or update (`{kind, name, zoneId, prompt, config, steps, enabled, maxPerHour, retries, backoffSeconds, dailyCapUsd, carryOn, catchUp, password, newToken, updatedAt}`, with `updatedAt` as you read it to be refused (409, "stale: …") when it was changed since; a step is `{type: "run", prompt, zoneId?, retries?, if?}` or `{type: "approval", message?, if?}` or `{type: "split", if}`, each with an optional `id`, `name` and `after: [{step: N, answer?: "yes"|"no"}]` (what it follows; none = the step before; step 0 is what set it off, step 1 the automation's own run, named by `runName`), `if` being `{type: "contains"|"notContains", text, step?}` or `{type: "model", question, step?}`; github config `{repo, event: issue|pr|label|comment, label?, word?, pollMinutes}` with the token as `password`) |
+| `GET /api/triggers`, `POST /api/triggers` | list; create or update (`{kind, name, zoneId, prompt, config, steps, enabled, maxPerHour, retries, backoffSeconds, dailyCapUsd, carryOn, catchUp, chatId, watchChatId, password, newToken, updatedAt}`; `chatId` and `watchChatId` left out are kept, empty are taken out; `GET` with `?all=true` lists the schedules too; with `updatedAt` as you read it to be refused (409, "stale: …") when it was changed since; a step is `{type: "run", prompt, zoneId?, retries?, if?}` or `{type: "approval", message?, if?}` or `{type: "split", if}`, each with an optional `id`, `name` and `after: [{step: N, answer?: "yes"|"no"}]` (what it follows; none = the step before; step 0 is what set it off, step 1 the automation's own run, named by `runName`), `if` being `{type: "contains"|"notContains", text, step?}` or `{type: "model", question, step?}`; github config `{repo, event: issue|pr|label|comment, label?, word?, pollMinutes}` with the token as `password`) |
 | `DELETE /api/triggers/:id` | delete with its history and stored password; the chats of a run that is going are stopped |
 | `POST /api/triggers/:id/enabled` | pause / resume (`{enabled}`) |
 | `POST /api/triggers/:id/fire` | run now (`{event?, ask?}`; `ask: true` is Run once: it asks before every call that does more than read) |
-| `GET /api/trigger-runs` | history (`?triggerId=`, `?status=waiting`, `?limit=`) |
+| `GET /api/trigger-runs` | history (`?triggerId=`, `?status=waiting`, `?limit=`; `?all=true`: the schedules' runs too) |
 | `POST /api/trigger-runs/:id/retry` | run a failed run again from the step that failed, or a skipped one from the start |
 | `POST /api/trigger-runs/:id/stop` | stop a run that is going, also while a step waits for its next try |
 | `POST /api/trigger-runs/:id/answer` | approve or stop (`{approve, note?, step?}`; `step` says which, when two wait at once: a run's `waiting` lists them); for a step with status `cut_off`, `approve: true` carries on without repeating the call, `again: true` with it runs that call again (where `canRepeat`) |

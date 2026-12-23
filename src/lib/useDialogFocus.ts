@@ -1,5 +1,5 @@
 import { useEffect, useRef, type RefObject } from "react";
-import { tabbables } from "@/lib/keyboard";
+import { tabbables, wrapTab } from "@/lib/keyboard";
 
 /** What had the focus before each open menu (Popover writes it). */
 export const menuOpeners = new WeakMap<Element, HTMLElement>();
@@ -36,26 +36,7 @@ export function useDialogFocus(ref: RefObject<HTMLElement | null>, active = true
       const first = tabbables(panel).find((el) => !el.closest("[data-dialog-close]") && !(touch && el.matches("input, textarea")));
       (first ?? panel).focus({ preventScroll: true });
     });
-    const onKey = (e: KeyboardEvent) => {
-      if (e.key !== "Tab" || e.defaultPrevented || e.ctrlKey || e.metaKey || e.altKey) return;
-      if (!panel.contains(e.target as Node)) return;
-      const items = tabbables(panel);
-      if (!items.length) {
-        e.preventDefault();
-        return;
-      }
-      // By position, not index: focus can sit on something Tab skips (a
-      // radio that is not the group's stop, the panel itself).
-      const a = document.activeElement ?? panel;
-      const after = (el: Element) => !!(a.compareDocumentPosition(el) & Node.DOCUMENT_POSITION_FOLLOWING);
-      const wrap = e.shiftKey
-        ? !items.some((el) => el !== a && !after(el)) && items[items.length - 1]
-        : !items.some((el) => el !== a && after(el)) && items[0];
-      if (wrap) {
-        e.preventDefault();
-        wrap.focus();
-      }
-    };
+    const onKey = (e: KeyboardEvent) => wrapTab(e, panel);
     panel.addEventListener("keydown", onKey);
     return () => {
       cancelAnimationFrame(raf);

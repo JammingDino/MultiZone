@@ -1,7 +1,12 @@
+import type { ProjectUsage } from "@/lib/types";
+import { formatTokens, usageMoney } from "@/lib/format";
+import { ArchivedLine } from "@/components/common/ArchivedLine";
+import { archiveProject, setProjectArchived } from "@/lib/archiveActions";
+import { chatsIn, liveProjects } from "@/lib/archive";
 import { keepInStep } from "@/lib/rebase";
 import { useEffect, useState, type ReactNode } from "react";
 import { DeleteProjectDialog, useConfirmDelete } from "@/components/common/ConfirmDelete";
-import { X, Plus, Trash2, Folder, FolderOpen, RefreshCw, FileText, Loader2, AlertTriangle, ChevronLeft, PenTool, PenLine, Flag } from "lucide-react";
+import { X, Plus, Trash2, Folder, FolderOpen, RefreshCw, FileText, Loader2, AlertTriangle, ChevronLeft, PenTool, PenLine, Flag, Archive } from "lucide-react";
 import { open } from "@tauri-apps/plugin-dialog";
 import { useApp } from "@/store/app";
 import { useShallow } from "zustand/react/shallow";
@@ -54,10 +59,15 @@ export function ProjectsPanel() {
     <Modal
       onClose={closeProjectsPanel}
       header={
-        <div className="flex items-center gap-1">
+        <>
+        <h2 className="sr-only">Projects and tags</h2>
+        <div role="tablist" aria-label="Projects and tags" onKeyDown={(e) => rovingKeyDown(e, "[role=tab]", { select: true })} className="flex items-center gap-1">
           {(["projects", "tags"] as const).map((t) => (
             <button
               key={t}
+              role="tab"
+              aria-selected={tab === t}
+              tabIndex={tab === t ? 0 : -1}
               onClick={() => setTab(t)}
               className={`rounded px-3 py-1.5 text-sm capitalize transition ${
                 tab === t
@@ -69,6 +79,7 @@ export function ProjectsPanel() {
             </button>
           ))}
         </div>
+        </>
       }
     >
       {/* Body */}
@@ -164,18 +175,21 @@ function ProjectsTab({
   const initNew = initId === "__new__";
   const narrow = useIsNarrow();
   // With one project there is nothing to pick on a phone either: it opens on it, and Back shows the list.
-  const [selectedId, setSelectedId] = useState<string | null>(initNew ? null : initId ?? (narrow && projects.length === 1 ? projects[0].id : null));
+  const [selectedId, setSelectedId] = useState<string | null>(initNew ? null : initId ?? (narrow && liveProjects(projects).length === 1 ? liveProjects(projects)[0].id : null));
   const [isNew, setIsNew] = useState(initNew);
   const chats = useApp((s) => s.chats);
   /** "12 chats · 3 d": how much is in it, and when it was last used. */
   const since = (p: Project) => {
-    const own = chats.filter((c) => c.projectId === p.id && !c.initiatedByZoneId);
+    const own = chatsIn(p.id, chats);
     return own.length ? `${own.length} ${own.length === 1 ? "chat" : "chats"} · ${relTime(Math.max(...own.map((c) => c.updatedAt)), Date.now())}` : "No chats yet";
   };
   // A wide pane opens on the first project rather than an empty "pick one"; the phone keeps the list first.
   // Picked for real: the list is by name, so renaming it would put another first, and the typing in that one.
-  useEffect(() => { if (!narrow && !isNew && !selectedId && projects[0]) setSelectedId(projects[0].id); }, [narrow, isNew, selectedId, projects]);
-  const shownId = selectedId ?? (narrow || isNew ? null : projects[0]?.id ?? null);
+  const first = liveProjects(projects)[0]?.id;
+  useEffect(() => { if (!narrow && !isNew && !selectedId && first) setSelectedId(first); }, [narrow, isNew, selectedId, first]);
+  const shownId = selectedId ?? (narrow || isNew ? null : first ?? null);
+  // An archived project is listed only while it is the one open (reached from Everything).
+  const listed = liveProjects(projects, shownId);
   const selected = projects.find((p) => p.id === shownId) ?? null;
   const showForm = isNew || shownId !== null;
 
@@ -214,7 +228,7 @@ function ProjectsTab({
           {/* One Tab stop, the arrows opening each project as they go, as the Settings rail does:
               as Tab stops, fifty projects stood between the list and the one opened. */}
           <div className="flex-1 overflow-y-auto py-1" onKeyDown={(e) => rovingKeyDown(e, "[data-project-row]", { orientation: "vertical", select: true })}>
-            {projects.map((p, i) => {
+            {listed.map((p, i) => {
               const isSelected = p.id === shownId && !isNew;
               const Icon = getZoneIcon(p.icon);
               const color = p.accentColor ?? "var(--color-accent)";
@@ -225,7 +239,7 @@ function ProjectsTab({
                   onClick={() => { setSelectedId(p.id); setIsNew(false); }}
                   aria-current={isSelected || undefined}
                   data-project-row
-                  tabIndex={rovingTab(isSelected, i, projects.some((q) => q.id === shownId) && !isNew)}
+                  tabIndex={rovingTab(isSelected, i, listed.some((q) => q.id === shownId) && !isNew)}
                   className={`flex w-full cursor-pointer items-center gap-3 px-3 py-2 text-left transition coarse:py-3 ${
                     isSelected ? "bg-[var(--color-panel-hover)]" : "hover:bg-[var(--color-panel-hover)]"
                   }`}
@@ -478,7 +492,7 @@ function ProjectForm({
                   closeProjectsPanel();
                   // Over the form as it stands: words already typed there are not thrown away.
                   useGoalDraft.setState({ projectId: project.id, folder: project.directory ?? "", testCommand: project.testCommand ?? "", kind: project.directory ? "code" : "general" });
-                  openGoals();
+                  openGoals(undefined, true);
                 }}><Flag size={14} /> New goal</button>
               <button type="button" onClick={() => { closeProjectsPanel(); useApp.getState().triggerNewChat(project.id); void useApp.getState().setActiveChat(null); }} className={`new ${PRIMARY_ACTION}`}><Plus size={14} /> New chat</button>
             </div>
@@ -493,10 +507,14 @@ function ProjectForm({
               ) : (
                 <button type="button" onClick={() => openFold("folder")} title={directory ?? undefined} className="folder"><Folder size={13} aria-hidden /> <span>{directory ? shortDir(directory) : "Add a folder"}</span></button>
               ))}
+              <ProjectCost projectId={project.id} />
             </div>
           )}
         </header>
 
+        {project?.archivedAt && (
+          <div className="mt-4"><ArchivedLine onBack={() => void setProjectArchived(project, false).catch(reportError("Couldn't bring it back"))} /></div>
+        )}
         {project && <ProjectWork project={project} />}
 
         <div className="mz-pj-set">
@@ -630,6 +648,7 @@ function ProjectForm({
               <KnowledgeSection project={project} />
             </Fold>
           )}
+          {project && !project.archivedAt && <button type="button" onClick={() => archiveProject(project)} className="mz-pj-arch"><Archive size={14} /> Archive project</button>}
           {project && <button type="button" onClick={() => setAskDelete(true)} className="mz-pj-del"><Trash2 size={14} /> Delete project…</button>}
         </div>
       </div>
@@ -646,6 +665,19 @@ function ProjectForm({
       )}
     </>
   );
+}
+
+/** What the project's chats have cost in all, as Settings → Usage counts it. Nothing is said before there is any. */
+function ProjectCost({ projectId }: { projectId: string }) {
+  const [used, setUsed] = useState<ProjectUsage["projects"][number] | null>(null);
+  useEffect(() => {
+    let live = true;
+    api.usageByProject(null).then((u) => { if (live) setUsed(u.projects.find((x) => x.projectId === projectId) ?? null); }, () => {});
+    return () => { live = false; };
+  }, [projectId]);
+  if (!used?.tokens) return null;
+  const cost = used.cost === null ? "" : ` · ${usageMoney(used.cost)}${used.unpriced ? "+" : ""}`;
+  return <span data-testid="project-cost" title={used.cost !== null && used.unpriced ? "Some of it has no cost, so this is the least it cost" : undefined}>{formatTokens(used.tokens)} tokens{cost} in all</span>;
 }
 
 // ─── Knowledge (RAG) section ───────────────────────────────────────────────────

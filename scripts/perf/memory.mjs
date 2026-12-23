@@ -10,7 +10,7 @@
 // For each state it prints footprint in MB (what Activity Monitor and Task Manager call memory) of the Rust app, the page and
 // the process that draws, and in Chromium the page's JS heap before and after a forced collection and its DOM nodes.
 import { execFileSync, spawn } from "node:child_process";
-import { existsSync, mkdirSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { homedir, tmpdir } from "node:os";
 import { join } from "node:path";
 import { BOARDS } from "./board.mjs";
@@ -23,9 +23,11 @@ if (!BIN || !existsSync(BIN)) throw new Error("usage: memory.mjs <app-binary> [o
 const DATA = join(homedir(), "Library/Application Support/com.multizone.desktop/profiles", PROF), DB = join(DATA, "multizone.db");
 const W = join(tmpdir(), `perf-memory-${PROF}`), PORT = 8797, MOCK = 8798, TOKEN = "permem";
 mkdirSync(join(W, "work"), { recursive: true }); writeFileSync(join(W, "fake-tailscale"), "#!/bin/sh\nexit 0\n", { mode: 0o755 });
+// The app opens its page in "the browser" by this: only the address is kept, no browser of the user's opens.
+writeFileSync(join(W, "browser.sh"), `#!/bin/sh\necho "$1" > "${join(W, "login-url")}"\n`, { mode: 0o755 }); rmSync(join(W, "login-url"), { force: true });
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
 const sql = (s) => execFileSync("sqlite3", [DB], { input: s, maxBuffer: 1 << 30 }).toString().trim();
-const ENV = { ...process.env, MULTIZONE_PROFILE: PROF, BROWSER: "/usr/bin/true", MULTIZONE_SECRETS: "db", MULTIZONE_TAILSCALE: join(W, "fake-tailscale") };
+const ENV = { ...process.env, MULTIZONE_PROFILE: PROF, BROWSER: join(W, "browser.sh"), MULTIZONE_SECRETS: "db", MULTIZONE_TAILSCALE: join(W, "fake-tailscale") };
 
 // ── The profile: made by the app once, then filled ──
 if (!existsSync(DB)) {
@@ -34,7 +36,7 @@ if (!existsSync(DB)) {
   await sleep(3000); p.kill(); await sleep(1000);
 }
 sql(`INSERT OR IGNORE INTO settings(key,value) VALUES('app_settings','{}');
-UPDATE settings SET value=json_set(value,'$.openIn','${WINDOW ? "window" : "browser"}','$.apiEnabled',json('true'),'$.apiPort',${PORT},'$.apiToken','${TOKEN}','$.defaultDirectory','${join(W, "work")}') WHERE key='app_settings';`);
+UPDATE settings SET value=json_set(value,'$.openIn','${WINDOW ? "window" : "browser"}','$.apiEnabled',json('true'),'$.apiPort',${PORT},'$.apiToken','${TOKEN}','$.defaultDirectory','${join(W, "work")}','$.onboardingSkipped',json('true'),'$.whatsNewSeenVersion','${JSON.parse(readFileSync(join(import.meta.dirname, "../../package.json"), "utf8")).version}') WHERE key='app_settings';`);
 if (sql("select count(*) from chats where id like 'mm-%'") === "0") {
   const q = (s) => `'${String(s).replaceAll("'", "''")}'`, out = ["PRAGMA trusted_schema=ON;", "BEGIN;"], T = 1700000000000;
   out.push(`INSERT OR IGNORE INTO providers(id,name,base_url,default_model,created_at) VALUES('mm-mock','Mock (memory)','http://127.0.0.1:${MOCK}/v1','mock',${T});`,
@@ -77,19 +79,21 @@ if (WINDOW) {
   const mine = () => webkit().filter((p) => !before.has(p));
   pagePids = () => mine().filter((p) => !/GPU/.test(kind(p))); gpuPids = () => mine().filter((p) => /GPU/.test(kind(p)));
 } else {
+  for (let i = 0; i < 300 && !existsSync(join(W, "login-url")); i++) await sleep(100);
+  const url = readFileSync(join(W, "login-url"), "utf8").trim(), at = /[?#&]api=([^&]+)/.exec(url)?.[1] ?? url.split("/#")[0], code = /mzlogin=([^&]+)/.exec(url)[1];
+  const { token } = await (await fetch(`${at}/api/local/login`, { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ code }) })).json();
   b = await browser({ ...SCREENS.laptop, cpu: 1, capped: true });
-  await b.cdp("Page.addScriptToEvaluateOnNewDocument", { source: `try{localStorage.setItem("multizone.local.session",${JSON.stringify(JSON.stringify({ baseUrl: `http://127.0.0.1:${PORT}`, token: TOKEN }))})}catch{}` });
+  await b.cdp("Page.addScriptToEvaluateOnNewDocument", { source: `try{localStorage.setItem("multizone.local.session",${JSON.stringify(JSON.stringify({ baseUrl: at, token }))})}catch{}` });
   if (DIST) {
-    const { readFileSync } = await import("node:fs");
     const types = { html: "text/html", js: "text/javascript", css: "text/css", woff2: "font/woff2", png: "image/png", json: "application/json", mjs: "text/javascript", wasm: "application/wasm" };
     b.on("Fetch.requestPaused", (e) => {
       const path = new URL(e.request.url).pathname, file = join(DIST, path === "/" ? "index.html" : decodeURIComponent(path));
       if (!existsSync(file)) return void b.cdp("Fetch.continueRequest", { requestId: e.requestId });
       void b.cdp("Fetch.fulfillRequest", { requestId: e.requestId, responseCode: 200, responseHeaders: [{ name: "content-type", value: types[file.split(".").pop()] ?? "application/octet-stream" }], body: readFileSync(file).toString("base64") }).catch(() => {});
     });
-    await b.cdp("Fetch.enable", { patterns: [{ urlPattern: `http://127.0.0.1:${PORT}/` }, { urlPattern: `http://127.0.0.1:${PORT}/assets/*` }] });
+    await b.cdp("Fetch.enable", { patterns: [{ urlPattern: `${at}/` }, { urlPattern: `${at}/assets/*` }] });
   }
-  await b.cdp("Page.navigate", { url: `http://127.0.0.1:${PORT}/` });
+  await b.cdp("Page.navigate", { url: at + "/" });
   const procs = async (t) => (await b.root("SystemInfo.getProcessInfo")).processInfo.filter((p) => p.type === t).map((p) => p.id);
   let pp = [], gp = []; pagePids = () => pp; gpuPids = () => gp;
   await sleep(4000); pp = await procs("renderer"); gp = await procs("GPU");
@@ -107,11 +111,11 @@ async function measure(name, settle = 8000) {
     const heap = async () => Math.round((await b.cdp("Runtime.getHeapUsage")).usedSize / 1048576);
     row.heap = await heap();
     await b.cdp("HeapProfiler.collectGarbage"); await sleep(500);
-    row.heapGc = await heap(); row.nodes = (await b.cdp("Memory.getDOMCounters")).nodes;
+    row.heapGc = await heap(); const n = await b.cdp("Memory.getDOMCounters"); row.nodes = n.nodes; row.listeners = n.jsEventListeners;
   }
   row.total = row.rust + row.page + row.gpu;
   rows.push(row);
-  console.log(`${name.padEnd(34)} rust ${String(row.rust).padStart(4)}  page ${String(row.page).padStart(4)}  drawing ${String(row.gpu).padStart(4)}  total ${String(row.total).padStart(5)} MB` + (b ? `   heap ${row.heap} → ${row.heapGc} MB after GC, ${row.nodes} nodes` : ""));
+  console.log(`${name.padEnd(34)} rust ${String(row.rust).padStart(4)}  page ${String(row.page).padStart(4)}  drawing ${String(row.gpu).padStart(4)}  total ${String(row.total).padStart(5)} MB` + (b ? `   heap ${row.heap} → ${row.heapGc} MB after GC, ${row.listeners} listeners, ${row.nodes} nodes` : ""));
 }
 const answer = (chat, n) => api(`/chats/${chat}/messages?wait=true`, "POST", { text: `mix=${n} maths=1 tokens=1500 delay=2 go` }).catch(() => {});
 
@@ -129,7 +133,8 @@ for (let i = 0; i < CHATS; i++) {
 }
 for (let i = 1; i <= 30; i++) { await show(`board:mm-b-${i}`); await sleep(800); await show(`board:mm-b-${i}`, "close"); }
 for (const id of ["mm-b-full", "mm-b-huge", "mm-b-full"]) { await show(`board:${id}`); await sleep(2500); await show(`board:${id}`, "close"); }
-console.log(`   (${CHATS} chats, ${Math.ceil(CHATS / 15)} answers and 33 boards in ${Math.round((Date.now() - t0) / 1000)} s)`);
+for (let i = 0; i < 40; i++) { await show(`@settings:${["appearance", "chat", "usage", "automations", "providers", "memory", "boards", "data"][i % 8]}`); await sleep(400); await show("@settings:x", "close"); }
+console.log(`   (${CHATS} chats, ${Math.ceil(CHATS / 15)} answers 33 boards and Settings 40 times in ${Math.round((Date.now() - t0) / 1000)} s)`);
 await closeAll(); await measure("after use, all closed");
 await show("chat:mm-1"); await measure("after use, long chat open");
 await show("board:mm-b-huge"); await measure("after use, long chat + board open");

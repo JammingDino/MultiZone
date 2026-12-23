@@ -27,7 +27,7 @@ export function HelpModal({ topic, onClose }: { topic: string | null; onClose: (
         <div className="min-h-0 flex-1 overflow-y-auto px-4 py-3">
           {shown.length === 0 && <EmptyState icon={<Search size={16} />} title="Nothing matches">Try another word, or fewer of them.</EmptyState>}
           {/* One grouped list (polish round 2), not a stack of boxes; the chevron turns as a chat's steps do. */}
-          <div className={`flex flex-col divide-y divide-[var(--color-border)] overflow-hidden rounded-lg border border-[var(--color-border)] ${shown.length ? "" : "hidden"}`}>
+          <div data-ring-in="" className={`flex flex-col divide-y divide-[var(--color-border)] overflow-hidden rounded-lg border border-[var(--color-border)] ${shown.length ? "" : "hidden"}`}>
             {shown.map((t) => (
               <section key={t.id} id={`help-${t.id}`}>
                 <button

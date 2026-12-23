@@ -16,7 +16,7 @@ import { keepUnsent, readUnsent, watchUnsent } from "@/lib/unsentStore";
 import { classifyUnreachable, unreachableText } from "@/lib/unreachable";
 import { connection, onConnectionChange } from "@/lib/remote/transport";
 import { setUi, getUi } from "@/lib/uiState";
-import { whenAway } from "@/lib/appActivity";
+import { whenAway, whenSeen } from "@/lib/appActivity";
 import { chatsToForget, KEEP_READ, keepUnchangedMaps, pruneChatMaps, REREAD_ON_OPEN } from "@/lib/chatMaps";
 import { forgetKept } from "@/lib/kept";
 import { watchedChats } from "@/lib/streamDrain";
@@ -39,7 +39,7 @@ import type { PendingAttachment } from "@/lib/attachFiles";
 import { errorText, isGuestsLimit } from "@/lib/errors";
 import { reportError } from "@/lib/reportError";
 import {
-  HOME_TAB, activeChat, chatOf, chatTab, planOf, closeTab, closeWhere, floatTab, focusedGroup, initialLayout, navigate, openBeside, openTab,
+  HOME_TAB, activeChat, restoredChat, chatOf, chatTab, planOf, closeTab, closeWhere, floatTab, focusedGroup, initialLayout, navigate, openBeside, openTab,
   SIDEBAR_TAB, DEFAULT_SECTIONS, allGroups, dockPanel, ensureHome, isPanelTab, revealSection, sectionOf, sectionTab,
   isShowing, parseLayout, type TabLayout, SETTINGS_TAB, settingsOpensIn,
   TAB_LAYOUT_KEY,
@@ -48,6 +48,7 @@ import { afterPaint } from "@/lib/afterPaint";
 import { phoneNow } from "@/lib/mobileLayout";
 import { rereadAutomationRuns } from "@/lib/automationRuns";
 import { startupAnimation } from "@/lib/splash";
+import { SIDE_DEFAULT } from "@/lib/sideWidths";
 import { UI_PX, followsScreen, sizesFor, thisScreen } from "@/lib/uiScale";
 import { joinsFromTurnState, joinsStep } from "@/lib/joinTurn";
 
@@ -72,12 +73,14 @@ function panelFlags(l: TabLayout) {
 }
 function readTabLayout(): TabLayout {
   // An extra window's layout is the backend's (ChatPanel loads it): it starts empty.
-  if (api.WINDOW !== "main") return navigate(initialLayout(), HOME_TAB, "tab");
+  if (api.WINDOW !== "main") return { ...navigate(initialLayout(), HOME_TAB, "tab"), sides: SIDE_DEFAULT };
   const stored = readStoredLayout();
   // Nothing usable stored (a new profile, cleared site data, a layout that no
   // longer parses): start with both panels docked. The migration above runs
   // once, so without this a lost layout came back with no sidebar at all.
-  const l = ensureHome(stored ? withPanels(stored) : withBothPanels(initialLayout()));
+  // The widths the side columns keep: a new layout has the usual ones, one from before 0.23.13 those it shows (Tiles).
+  const home = ensureHome(stored ? withPanels(stored) : withBothPanels(initialLayout()));
+  const l = home.sides ? home : stored ? (stored.sides ? { ...home, sides: stored.sides } : home) : { ...home, sides: SIDE_DEFAULT };
   if (l !== stored) writeTabLayout(l);
   return l;
 }
@@ -92,6 +95,11 @@ function readStoredLayout(): TabLayout | null {
   } catch {
     return null;
   }
+}
+// The chat the side panes were about, for the next start (`restoredChat`).
+const LAST_CHAT_KEY = "ui.lastChat";
+function readLastChat(): string | null {
+  try { return localStorage.getItem(LAST_CHAT_KEY); } catch { return null; }
 }
 function writeTabLayout(l: TabLayout) {
   if (api.WINDOW !== "main") return;
@@ -1496,6 +1504,8 @@ const heldSender = createSender(
 /** How many times its laptop size what lies on a board is shown at: as big as the rest of the app, never smaller than itself. */
 export const cardScale = () => Math.max(1, useApp.getState().uiPx / UI_PX);
 
+const planUseSoon = whenSeen(() => useApp.getState().refreshPlanUsage());
+
 /** For events, of which several come at once when an answer ends: one read between them. What the user does reads at once. */
 export const refreshChatsSoon = coalesce(() => useApp.getState().refreshChats());
 
@@ -1518,8 +1528,8 @@ export const useApp = create<AppStore>()(batchable((set, get) => ({
   chatTagLinks: [],
   chatZonesByChat: {},
 
-  // A file or Settings left in front still has a chat behind it in its pane.
-  activeChatId: chatOf(focusedGroup(INITIAL_LAYOUT).active) ?? focusedGroup(INITIAL_LAYOUT).tabs.map(chatOf).find(Boolean) ?? activeChat(INITIAL_LAYOUT, null),
+  // A file or Settings left in front still has a chat behind it.
+  activeChatId: restoredChat(INITIAL_LAYOUT, readLastChat()),
   messagesByChat: {},
   streamingByChat: {},
   perspectiveStreamsByChat: {},
@@ -1833,7 +1843,7 @@ export const useApp = create<AppStore>()(batchable((set, get) => ({
       });
     }
     // Every Claude Code turn reports the plan's use (0.23.0).
-    if ((event.type === "done" || event.type === "error") && !perspectiveZoneId) void get().refreshPlanUsage();
+    if ((event.type === "done" || event.type === "error") && !perspectiveZoneId) planUseSoon();
     // Tell the user when a run is blocked on *them* (0.14.3, 0.18.1): it needs
     // an answer, or it has ended. Done before the reducers and outside them,
     // because a notification is a side effect and the reducers must stay pure.
@@ -3027,7 +3037,7 @@ export const useApp = create<AppStore>()(batchable((set, get) => ({
       const open = allGroups(l).flatMap((g) => g.tabs).filter((t) => sectionOf(t) !== null);
       const sections = [...open, ...DEFAULT_SECTIONS.map(sectionTab).filter((t) => !open.includes(t))];
       const base = closeWhere(l, isPanelTab);
-      return dockPanel(dockPanel(base, [SIDEBAR_TAB], "left", 0.2), sections, "right", 0.26);
+      return { ...dockPanel(dockPanel(base, [SIDEBAR_TAB], "left", 0.2), sections, "right", 0.26), sides: SIDE_DEFAULT };
     });
   },
   setWorkspaceOpen: (open) => {
@@ -3089,7 +3099,10 @@ export const useApp = create<AppStore>()(batchable((set, get) => ({
     const real = (l: TabLayout) => allGroups(l).some((g) => g.tabs.some((t) => t !== HOME_TAB));
     const empty = api.WINDOW !== "main" && real(cur) && !real(fresh);
     if (empty) void api.closeWindow(api.WINDOW).catch(() => {});
-    const next = empty ? navigate(initialLayout(), HOME_TAB, "tab") : ensureHome(fresh);
+    const homed = empty ? navigate(initialLayout(), HOME_TAB, "tab") : ensureHome(fresh);
+    // Opening, closing and moving panes says nothing about the side columns' widths: they stay.
+    const sides = fresh.sides ?? cur.sides;
+    const next = sides && homed.sides !== sides ? { ...homed, sides } : homed;
     writeTabLayout(next);
     const chatId = activeChat(next, get().activeChatId);
     set({ tabLayout: next, ...(phoneNow() ? {} : panelFlags(next)), ...(chatId !== get().activeChatId ? { activeChatId: chatId } : {}) });
@@ -3152,7 +3165,7 @@ export const useApp = create<AppStore>()(batchable((set, get) => ({
       api.listProjects(),
       api.listGeneratedIcons().catch(() => get().generatedIcons),
     ]);
-    set({ projects, generatedIcons });
+    set({ projects: reuseRows(get().projects, projects), generatedIcons });
   },
   async refreshTags() {
     const tags = await api.listTags();
@@ -3316,3 +3329,7 @@ if (typeof window !== "undefined") {
     useApp.setState(wasPhone ? { sidebarOpen: false, workspaceOpen: false } : panelFlags(useApp.getState().tabLayout));
   });
 }
+
+if (api.WINDOW === "main") useApp.subscribe((s, was) => {
+  if (s.activeChatId && s.activeChatId !== was.activeChatId) try { localStorage.setItem(LAST_CHAT_KEY, s.activeChatId); } catch { /* storage off */ }
+});

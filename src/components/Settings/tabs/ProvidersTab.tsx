@@ -132,7 +132,7 @@ export function ProvidersTab() {
               }`}
             >
               <button
-                onClick={() => setOpenId(open ? null : p.id)}
+                aria-expanded={open} onClick={() => setOpenId(open ? null : p.id)}
                 className="flex w-full items-center gap-2 px-3 py-2 coarse:min-h-10 text-left text-sm hover:text-[var(--color-accent)]"
               >
                 <ChevronRight

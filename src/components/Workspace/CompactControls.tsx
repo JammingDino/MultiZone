@@ -83,6 +83,7 @@ export function CompactControls({ chatId }: { chatId: string }) {
           Keep only the last
         </span>
         <select
+          aria-label="Keep only the last"
           value={own === null ? "default" : own === 0 ? "off" : "custom"}
           onChange={(e) => {
             const v = e.target.value;
@@ -97,6 +98,7 @@ export function CompactControls({ chatId }: { chatId: string }) {
         {own !== null && own > 0 && (
           <input
             type="number"
+            aria-label="Tokens to keep"
             min={1000}
             step={4000}
             defaultValue={own}

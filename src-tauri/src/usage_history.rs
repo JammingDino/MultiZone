@@ -85,6 +85,133 @@ pub async fn record_daily(
     if let Err(e) = res {
         tracing::debug!("usage history: failed to record a request for {chat_id}: {e}");
     }
+    // The same request per chat, for usage by project.
+    let res = sqlx::query(
+        "INSERT INTO usage_daily_chat (day, chat_id, provider_id, model, requests, input_tokens, cached_input_tokens, output_tokens, reported_cost_micros,
+                                       cache_write_tokens, cache_write_1h_tokens)
+         VALUES (?1, ?2, ?3, ?4, 1, ?5, ?6, ?7, ?8, ?9, ?10)
+         ON CONFLICT(day, chat_id, provider_id, model) DO UPDATE SET
+           requests = requests + 1,
+           input_tokens = input_tokens + excluded.input_tokens,
+           cached_input_tokens = cached_input_tokens + excluded.cached_input_tokens,
+           cache_write_tokens = cache_write_tokens + excluded.cache_write_tokens,
+           cache_write_1h_tokens = cache_write_1h_tokens + excluded.cache_write_1h_tokens,
+           output_tokens = output_tokens + excluded.output_tokens,
+           reported_cost_micros = CASE WHEN excluded.reported_cost_micros IS NULL THEN reported_cost_micros
+                                       ELSE COALESCE(reported_cost_micros, 0) + excluded.reported_cost_micros END",
+    )
+    .bind(local_day(now_ts()))
+    .bind(chat_id)
+    .bind(provider_id)
+    .bind(model)
+    .bind(input)
+    .bind(cached)
+    .bind(output)
+    .bind(cost.map(|c| (c * 1e6).round() as i64))
+    .bind(writes)
+    .bind(writes_1h)
+    .execute(db)
+    .await;
+    if let Err(e) = res {
+        tracing::debug!("usage history: failed to record a request by chat for {chat_id}: {e}");
+    }
+}
+
+#[derive(Debug, Default, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct ProjectUsage {
+    /// Null: chats in no project, and deleted chats.
+    pub project_id: Option<String>,
+    pub name: Option<String>,
+    pub tokens: i64,
+    /// Dollars, or null when nothing says what any of it cost.
+    pub cost: Option<f64>,
+    /// Some of it has no cost, so `cost` is a floor.
+    pub unpriced: bool,
+}
+
+#[derive(sqlx::FromRow)]
+struct ProjectRow {
+    project_id: Option<String>,
+    name: Option<String>,
+    model: String,
+    input_tokens: i64,
+    cached_input_tokens: i64,
+    output_tokens: i64,
+    cache_write_tokens: i64,
+    cache_write_1h_tokens: i64,
+    reported_cost_micros: Option<i64>,
+}
+
+/// Tokens and cost by project over the last `days` days (1: today), or over all time. Costs as `history` prices them.
+/// All time comes from `chat_usage`, which keeps no model: there only what the provider reported is a cost.
+/// Highest cost first, then most tokens; chats in no project last.
+pub async fn by_project(db: &SqlitePool, days: Option<i64>) -> AppResult<Value> {
+    let rows: Vec<ProjectRow> = match days {
+        Some(days) => {
+            let from = local_day(now_ts() - (days.clamp(1, 366) - 1) * 24 * HOUR_MS);
+            // Reported and unreported rows apart: a reported sum stands for its own requests only.
+            sqlx::query_as(
+                "SELECT p.id AS project_id, p.name, u.model, SUM(u.input_tokens) AS input_tokens,
+                        SUM(u.cached_input_tokens) AS cached_input_tokens, SUM(u.output_tokens) AS output_tokens,
+                        SUM(u.cache_write_tokens) AS cache_write_tokens, SUM(u.cache_write_1h_tokens) AS cache_write_1h_tokens,
+                        SUM(u.reported_cost_micros) AS reported_cost_micros
+                   FROM usage_daily_chat u
+                   LEFT JOIN chats c ON c.id = u.chat_id
+                   LEFT JOIN projects p ON p.id = c.project_id
+                  WHERE u.day >= ?1
+                  GROUP BY p.id, u.model, u.reported_cost_micros IS NULL",
+            )
+            .bind(from)
+            .fetch_all(db)
+            .await?
+        }
+        None => sqlx::query_as(
+            "SELECT p.id AS project_id, p.name, '' AS model, SUM(u.input_tokens) AS input_tokens, 0 AS cached_input_tokens,
+                    SUM(u.output_tokens) AS output_tokens, 0 AS cache_write_tokens, 0 AS cache_write_1h_tokens,
+                    SUM(u.reported_cost_micros) AS reported_cost_micros
+               FROM chat_usage u
+               LEFT JOIN chats c ON c.id = u.chat_id
+               LEFT JOIN projects p ON p.id = c.project_id
+              GROUP BY p.id, u.reported_cost_micros IS NULL",
+        )
+        .fetch_all(db)
+        .await?,
+    };
+    let prices = if days.is_some() { crate::limit_resume::app_setting(db, "modelPrices").await } else { Value::Null };
+    let mut by: std::collections::HashMap<Option<String>, ProjectUsage> = Default::default();
+    for r in rows {
+        let row = DailyRow {
+            model: r.model,
+            input_tokens: r.input_tokens,
+            cached_input_tokens: r.cached_input_tokens,
+            output_tokens: r.output_tokens,
+            cache_write_tokens: r.cache_write_tokens,
+            cache_write_1h_tokens: r.cache_write_1h_tokens,
+            reported_cost_micros: r.reported_cost_micros,
+            ..Default::default()
+        };
+        let p = by.entry(r.project_id.clone()).or_insert_with(|| ProjectUsage { project_id: r.project_id, name: r.name, ..Default::default() });
+        p.tokens += row.input_tokens + row.output_tokens;
+        match priced(&row, &prices).0 {
+            Some(c) => p.cost = Some(p.cost.unwrap_or(0.0) + c),
+            None => p.unpriced = true,
+        }
+    }
+    let mut projects: Vec<ProjectUsage> = by.into_values().collect();
+    projects.sort_by(|a, b| {
+        a.project_id.is_none().cmp(&b.project_id.is_none())
+            .then_with(|| b.cost.unwrap_or(0.0).total_cmp(&a.cost.unwrap_or(0.0)))
+            .then_with(|| b.tokens.cmp(&a.tokens))
+            .then_with(|| a.name.cmp(&b.name))
+    });
+    let since: Option<String> = sqlx::query_scalar("SELECT MIN(day) FROM usage_daily_chat").fetch_one(db).await?;
+    Ok(json!({ "since": since, "projects": projects }))
+}
+
+#[tauri::command]
+pub async fn usage_by_project(state: State<'_, AppState>, days: Option<i64>) -> AppResult<Value> {
+    by_project(&state.db, days).await
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize, sqlx::FromRow)]
@@ -118,17 +245,26 @@ fn samples_of(usage: &Value) -> Vec<Sample> {
 }
 
 /// Store each window whose use, status or reset differs from its last row,
-/// then prune past the retention. Called from the scheduler's tick.
+/// and prune past the retention once an hour. Called from the scheduler's tick.
 pub async fn sample(db: &SqlitePool) {
-    if let Err(e) = sample_from(db, &crate::llm::cli::plan_usage(), now_ts()).await {
+    static PRUNED: std::sync::atomic::AtomicI64 = std::sync::atomic::AtomicI64::new(0);
+    let now = now_ts();
+    let mut done = sample_from(db, &crate::llm::cli::plan_usage()).await;
+    if (now - PRUNED.load(std::sync::atomic::Ordering::Relaxed)).abs() >= HOUR_MS {
+        PRUNED.store(now, std::sync::atomic::Ordering::Relaxed);
+        done = done.and(prune(db, now).await);
+    }
+    if let Err(e) = done {
         tracing::debug!("usage history: sampling failed: {e}");
     }
 }
 
-async fn sample_from(db: &SqlitePool, usage: &Value, now: i64) -> AppResult<()> {
-    // Off stops recording, not pruning: what was kept still ages out.
-    let usage = if enabled(db).await { usage } else { &Value::Null };
-    for s in samples_of(usage) {
+async fn sample_from(db: &SqlitePool, usage: &Value) -> AppResult<()> {
+    let found = samples_of(usage);
+    if found.is_empty() || !enabled(db).await {
+        return Ok(());
+    }
+    for s in found {
         let last: Option<(f64, i64, String)> = sqlx::query_as(
             "SELECT utilization, resets_at, status FROM plan_usage_samples
               WHERE cli = ?1 AND window = ?2 ORDER BY seen_at DESC LIMIT 1",
@@ -150,9 +286,15 @@ async fn sample_from(db: &SqlitePool, usage: &Value, now: i64) -> AppResult<()> 
             .execute(db)
             .await?;
     }
+    Ok(())
+}
+
+/// Also with recording off: what was kept still ages out.
+async fn prune(db: &SqlitePool, now: i64) -> AppResult<()> {
     let keep_ms = retention_days(db).await * 24 * HOUR_MS;
     sqlx::query("DELETE FROM plan_usage_samples WHERE seen_at < ?1").bind(now - keep_ms).execute(db).await?;
     sqlx::query("DELETE FROM usage_daily WHERE day < ?1").bind(local_day(now - keep_ms)).execute(db).await?;
+    sqlx::query("DELETE FROM usage_daily_chat WHERE day < ?1").bind(local_day(now - keep_ms)).execute(db).await?;
     Ok(())
 }
 
@@ -544,7 +686,7 @@ async fn nudge(db: &SqlitePool, cli: &str, t: &Value) -> AppResult<Value> {
     .await?;
     let Some(zone_id) = zone_id else { return Ok(Value::Null) };
     let project_id: Option<String> = sqlx::query_scalar(
-        "SELECT id FROM projects WHERE COALESCE(directory, '') <> '' ORDER BY updated_at DESC LIMIT 1",
+        "SELECT id FROM projects WHERE COALESCE(directory, '') <> '' AND archived_at IS NULL ORDER BY updated_at DESC LIMIT 1",
     )
     .fetch_optional(db)
     .await?;
@@ -576,7 +718,7 @@ async fn nudge(db: &SqlitePool, cli: &str, t: &Value) -> AppResult<Value> {
     }))
 }
 
-#[derive(Debug, Serialize, sqlx::FromRow)]
+#[derive(Debug, Default, Serialize, sqlx::FromRow)]
 #[serde(rename_all = "camelCase")]
 pub struct DailyRow {
     pub day: String,
@@ -705,18 +847,42 @@ mod tests {
     }
 
     #[tokio::test]
+    async fn usage_by_project_adds_up_to_the_total() {
+        let db = db().await;
+        sqlx::query("INSERT INTO projects (id, name, created_at, updated_at) VALUES ('p', 'Garden', 0, 0)").execute(&db).await.unwrap();
+        for (id, project) in [("a", Some("p")), ("b", None)] {
+            sqlx::query("INSERT INTO chats (id, title, project_id, created_at, updated_at) VALUES (?1, 't', ?2, 0, 0)").bind(id).bind(project).execute(&db).await.unwrap();
+        }
+        record_daily(&db, "a", None, "p1", "m", 100, 0, (0, 0), 10, Some(0.002)).await;
+        record_daily(&db, "a", None, "p1", "plan", 100, 0, (0, 0), 10, None).await;
+        record_daily(&db, "b", None, "p1", "m", 30, 0, (0, 0), 3, None).await;
+        record_daily(&db, "gone", None, "p1", "m", 5, 0, (0, 0), 1, None).await;
+        let out = by_project(&db, Some(30)).await.unwrap();
+        let rows = out["projects"].as_array().unwrap();
+        assert_eq!((rows.len(), rows[0]["name"].as_str(), rows[0]["tokens"].as_i64()), (2, Some("Garden"), Some(220)));
+        assert_eq!((rows[0]["cost"].as_f64(), rows[0]["unpriced"].as_bool()), (Some(0.002), Some(true)));
+        assert!(rows[1]["projectId"].is_null() && rows[1]["cost"].is_null(), "no cost is shown where none is known");
+        let total: i64 = sqlx::query_scalar("SELECT SUM(input_tokens + output_tokens) FROM usage_daily").fetch_one(&db).await.unwrap();
+        assert_eq!(rows.iter().map(|r| r["tokens"].as_i64().unwrap()).sum::<i64>(), total);
+
+        sqlx::query("INSERT INTO chat_usage (chat_id, input_tokens, output_tokens, reported_cost_micros, updated_at) VALUES ('a', 7, 3, 500000, 0), ('b', 2, 0, NULL, 0)").execute(&db).await.unwrap();
+        let all = by_project(&db, None).await.unwrap();
+        assert_eq!((all["projects"][0]["tokens"].as_i64(), all["projects"][0]["cost"].as_f64(), all["projects"][1]["tokens"].as_i64()), (Some(10), Some(0.5), Some(2)));
+    }
+
+    #[tokio::test]
     async fn the_sampler_skips_an_unchanged_reading_and_writes_a_changed_one() {
         let db = db().await;
-        sample_from(&db, &report(0.2, 0.4, "allowed", NOW), NOW).await.unwrap();
+        sample_from(&db, &report(0.2, 0.4, "allowed", NOW)).await.unwrap();
         assert_eq!(count(&db).await, 2);
         // Same reading, seen again later: nothing new.
-        sample_from(&db, &report(0.2, 0.4, "allowed", NOW + 1000), NOW).await.unwrap();
+        sample_from(&db, &report(0.2, 0.4, "allowed", NOW + 1000)).await.unwrap();
         assert_eq!(count(&db).await, 2);
         // The 5-hour use moved, the weekly didn't: one row.
-        sample_from(&db, &report(0.3, 0.4, "allowed", NOW + 2000), NOW).await.unwrap();
+        sample_from(&db, &report(0.3, 0.4, "allowed", NOW + 2000)).await.unwrap();
         assert_eq!(count(&db).await, 3);
         // A status change alone is a row (a limit hit).
-        sample_from(&db, &report(0.3, 0.4, "rejected", NOW + 3000), NOW).await.unwrap();
+        sample_from(&db, &report(0.3, 0.4, "rejected", NOW + 3000)).await.unwrap();
         assert_eq!(count(&db).await, 4);
     }
 
@@ -727,7 +893,7 @@ mod tests {
             .execute(&db)
             .await
             .unwrap();
-        sample_from(&db, &report(0.2, 0.4, "allowed", NOW), NOW).await.unwrap();
+        sample_from(&db, &report(0.2, 0.4, "allowed", NOW)).await.unwrap();
         record_daily(&db, "c1", None, "p1", "m", 100, 10, (0, 0), 5, None).await;
         assert_eq!(count(&db).await, 0);
         let daily: i64 = sqlx::query_scalar("SELECT COUNT(*) FROM usage_daily").fetch_one(&db).await.unwrap();
@@ -747,7 +913,8 @@ mod tests {
             .execute(&db)
             .await
             .unwrap();
-        sample_from(&db, &report(0.2, 0.4, "allowed", NOW), NOW).await.unwrap();
+        sample_from(&db, &report(0.2, 0.4, "allowed", NOW)).await.unwrap();
+        prune(&db, NOW).await.unwrap();
         assert_eq!(count(&db).await, 0);
     }
 
@@ -755,12 +922,12 @@ mod tests {
     async fn prune_keeps_the_retention_window() {
         let db = db().await;
         let day = 24 * HOUR_MS;
-        sample_from(&db, &report(0.1, 0.1, "allowed", NOW - 91 * day), NOW - 91 * day).await.unwrap();
-        sample_from(&db, &report(0.2, 0.2, "allowed", NOW - 89 * day), NOW - 89 * day).await.unwrap();
+        sample_from(&db, &report(0.1, 0.1, "allowed", NOW - 91 * day)).await.unwrap();
+        sample_from(&db, &report(0.2, 0.2, "allowed", NOW - 89 * day)).await.unwrap();
         for d in [local_day(NOW - 91 * day), local_day(NOW - 89 * day)] {
             sqlx::query("INSERT INTO usage_daily (day, provider_id, model) VALUES (?1, 'p', 'm')").bind(d).execute(&db).await.unwrap();
         }
-        sample_from(&db, &json!({}), NOW).await.unwrap();
+        prune(&db, NOW).await.unwrap();
         assert_eq!(count(&db).await, 2);
         let days: Vec<String> = sqlx::query_scalar("SELECT day FROM usage_daily").fetch_all(&db).await.unwrap();
         assert_eq!(days, vec![local_day(NOW - 89 * day)]);
@@ -802,8 +969,8 @@ mod tests {
     #[tokio::test]
     async fn restore_rebuilds_the_report_from_the_latest_samples() {
         let db = db().await;
-        sample_from(&db, &report(0.2, 0.4, "allowed", NOW), NOW).await.unwrap();
-        sample_from(&db, &report(1.0, 0.5, "rejected", NOW + 1000), NOW).await.unwrap();
+        sample_from(&db, &report(0.2, 0.4, "allowed", NOW)).await.unwrap();
+        sample_from(&db, &report(1.0, 0.5, "rejected", NOW + 1000)).await.unwrap();
         let rows: Vec<Sample> = sqlx::query_as(&format!(
             "SELECT {SAMPLE_COLS} FROM plan_usage_samples s
               WHERE seen_at = (SELECT MAX(seen_at) FROM plan_usage_samples t WHERE t.cli = s.cli AND t.window = s.window)"
@@ -987,8 +1154,12 @@ mod tests {
         // The quietest early hour wins over 2am.
         let mut t = week(0.35, 3 * 24 * HOUR_MS);
         t["byHour"][2] = json!(0.1);
-        sqlx::query("DELETE FROM scheduled_runs").execute(&db).await.unwrap();
+        sqlx::query("DELETE FROM triggers").execute(&db).await.unwrap();
         assert_eq!(nudge(&db, "claude", &t).await.unwrap()["timeOfDay"], "03:00");
+
+        // Filed in the project last worked in, not in one just archived.
+        sqlx::query("INSERT INTO projects (id, name, directory, archived_at, created_at, updated_at) VALUES ('live', 'L', '/l', NULL, 0, 1), ('done', 'D', '/d', 9, 0, 9)").execute(&db).await.unwrap();
+        assert_eq!(nudge(&db, "claude", &t).await.unwrap()["suggestedRun"]["projectId"], "live");
     }
 
     #[tokio::test]
@@ -1010,13 +1181,13 @@ mod tests {
         };
         let other = crate::schedule::upsert(&db, run("z2")).await.unwrap();
         let mine = crate::schedule::upsert(&db, run("z1")).await.unwrap();
-        sqlx::query("UPDATE scheduled_runs SET next_run_at = ?1").bind(NOW + HOUR_MS).execute(&db).await.unwrap();
+        sqlx::query("UPDATE triggers SET state = json_set(state, '$.nextRunAt', ?1)").bind(NOW + HOUR_MS).execute(&db).await.unwrap();
         quiet(nudge(&db, "claude", &week(0.5, 3 * 24 * HOUR_MS)).await.unwrap());
         crate::schedule::delete(&db, &mine.id).await.unwrap();
         assert!(nudge(&db, "claude", &week(0.5, 3 * 24 * HOUR_MS)).await.unwrap().is_object(), "a run on another provider doesn't count: {}", other.id);
 
         // Dismissed: snoozed until this week's reset, back the week after.
-        sample_from(&db, &report(0.2, 0.5, "allowed", NOW), NOW).await.unwrap();
+        sample_from(&db, &report(0.2, 0.5, "allowed", NOW)).await.unwrap();
         let until = dismiss(&db, "claude").await.unwrap()["snoozedUntil"].as_i64().unwrap();
         let this_week = json!({"weekly": {"unused": 0.5, "resetsAt": until, "msLeft": 3 * 24 * HOUR_MS}, "byHour": []});
         quiet(nudge(&db, "claude", &this_week).await.unwrap());

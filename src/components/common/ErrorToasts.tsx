@@ -1,6 +1,7 @@
 import { useEffect, useState } from "react";
 import { AlertCircle, X } from "lucide-react";
 import { useReported, type Reported } from "@/lib/reportError";
+import { lastPress } from "@/lib/keyboard";
 import { ErrorNote } from "@/components/common/ErrorNote";
 import { CHROME_QUIET } from "@/lib/chrome";
 
@@ -19,13 +20,38 @@ export function ErrorToasts() {
 function Toast({ item }: { item: Reported }) {
   const dismiss = useReported((s) => s.dismiss);
   // Gone after ten seconds, unless the pointer is on it — someone reading the
-  // details should not have them pulled away mid-sentence.
+  // details should not have them pulled away mid-sentence. By keyboard, Undo takes longer to get to (F6).
+  const [ms] = useState(() => (item.undo && lastPress.key ? 30_000 : 10_000));
   const [held, setHeld] = useState(false);
   useEffect(() => {
     if (held) return;
-    const t = setTimeout(() => dismiss(item.id), 10_000);
+    const t = setTimeout(() => dismiss(item.id), ms);
     return () => clearTimeout(t);
-  }, [held, item.id, dismiss]);
+  }, [held, item.id, dismiss, ms]);
+
+  if (item.undo) {
+    const { undo } = item;
+    return (
+      <div
+        // Read out by the Announcer.
+        role="group"
+        aria-label="Undo"
+        data-testid="undo-notice"
+        data-notice=""
+        onFocus={() => setHeld(true)}
+        onBlur={() => setHeld(false)}
+        onMouseEnter={() => setHeld(true)}
+        onMouseLeave={() => setHeld(false)}
+        className="pointer-events-auto flex items-center gap-2 rounded-lg border border-[var(--color-border)] bg-[var(--color-panel)] py-2 pl-3 pr-2 text-xs shadow-lg"
+      >
+        <span className="min-w-0 flex-1 [overflow-wrap:anywhere]">{item.context}</span>
+        <button type="button" onClick={() => { dismiss(item.id); undo(); }} className="shrink-0 rounded px-2 py-1 font-medium text-[var(--color-accent)] hover:bg-[var(--color-panel-hover)] coarse:min-h-11 coarse:px-3">Undo</button>
+        <button type="button" onClick={() => dismiss(item.id)} aria-label="Dismiss" className={`shrink-0 rounded p-1 coarse:min-h-11 coarse:min-w-11 ${CHROME_QUIET}`}>
+          <X size={13} />
+        </button>
+      </div>
+    );
+  }
 
   return (
     <div

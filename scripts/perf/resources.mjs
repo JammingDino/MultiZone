@@ -147,7 +147,10 @@ const group = (tab, n) => ({ kind: "group", id: `g${n}`, tabs: [tab], active: ta
 const talking = new Set();
 const talk = (...ids) => ids.forEach((id) => { talking.add(id); void api(`/chats/${id}/messages?wait=true`, "POST", { text: "mix=12 maths=1 tokens=20000 delay=25 go" }).catch(() => {}); });
 /** Everything that writes stops, and what it wrote goes, so each state starts from the same chats. */
+let beat, goal; // an automation set off again and again; the goal that works
 const hush = async () => {
+  clearInterval(beat); beat = undefined;
+  if (goal) { talking.add(...(await api(`/goals/${goal}/items`)).map((i) => i.chatId).filter(Boolean)); await api(`/goals/${goal}/cancel`, "POST"); await api(`/goals/${goal}`, "DELETE"); goal = undefined; }
   for (const r of await api("/trigger-runs").catch(() => [])) if (r.chatId && r.status === "running") talking.add(r.chatId);
   for (const id of talking) await api(`/chats/${id}/cancel`, "POST").catch(() => {});
   if (talking.size) await sleep(1500);
@@ -160,6 +163,10 @@ const draw = async () => { // 60 pen strokes: by hand in Chromium, over the API 
   if (b) for (let i = 0; i < 60; i++) { const x = 500 + (i % 12) * 60, y = 350 + Math.floor(i / 12) * 70, at = (type, dx) => b.cdp("Input.dispatchMouseEvent", { type, x: x + dx, y: y + (dx % 9), button: "left", buttons: type === "mouseReleased" ? 0 : 1, clickCount: 1 }); if (!i) for (const type of ["keyDown", "keyUp"]) await b.cdp("Input.dispatchKeyEvent", { type, key: "p", code: "KeyP", windowsVirtualKeyCode: 80 }); await at("mousePressed", 0); for (let k = 1; k < 8; k++) await at("mouseMoved", k * 5); await at("mouseReleased", 40); }
   else { const { items } = await api("/boards/rp-b-1"); await api("/boards/rp-b-1", "PATCH", { items: [...items.slice(0, 200), ...BOARDS.page.items().slice(0, 60)] }); }
 };
+/** A goal of one step that writes for as long as the state lasts. */
+const work = async () => { const id = `rp-g-${Date.now()}`, now = Date.now(); sql(`INSERT INTO goals(id,title,description,folder,base_branch,goal_branch,kind,status,worker_zone_id,created_at,updated_at) VALUES('${id}','At work','','${join(W, "work")}','','','general','paused','rp-zone',${now},${now}); INSERT INTO goal_items(id,goal_id,position,title,status,created_at,updated_at) VALUES('${id}-0','${id}',0,'mix=12 maths=1 tokens=20000 delay=25 go','pending',${now},${now});`); goal = id; await api(`/goals/${id}/resume`, "POST"); };
+/** An automation that answers in a second, set off every ten. */
+const often = async () => { const t = (await api("/triggers")).find((x) => x.name === "Short run") ?? await api("/triggers", "POST", { name: "Short run", kind: "webhook", zoneId: "rp-zone", prompt: "tokens=60 delay=2 go", config: {} }); const fire = () => void api(`/triggers/${t.id}/fire`, "POST", {}).catch((e) => console.error("not set off:", String(e).slice(0, 200))); fire(); beat = setInterval(fire, 10_000); };
 /** name, then what to do first. `hidden`: the window is put away for it. */
 const STATES = [
   ["home", () => open(["@home"])],
@@ -172,8 +179,11 @@ const STATES = [
   ["grid, six writing", async () => { await open(["board:rp-b-grid"]); talk("rp-101", "rp-104", "rp-108", "rp-111", "rp-115", "rp-118"); }],
   ["board, after drawing", async () => { await open(["board:rp-b-1"]); await sleep(2500); await draw(); }],
   ["automation in the background", async () => { await open(["chat:rp-1"]); const t = (await api("/triggers")).find((x) => x.name === "Long run"); await api(`/triggers/${t.id}/fire`, "POST", {}); }],
+  ["a goal at work, its page closed", async () => { await open(["chat:rp-1"]); await work(); }],
+  ["home, an automation every 10 s", async () => { await open(["@home"]); await often(); }],
   ["hidden, still", () => open(["chat:rp-1"]), "hidden"],
   ["hidden, streaming", async () => { await open(["chat:rp-2"]); talk("rp-2"); }, "hidden"],
+  ["hidden, an automation every 10 s", async () => { await open(["@home"]); await often(); }, "hidden"],
   ["settings", () => open(["@settings"])],
 ];
 /** The lock, held for one state. */

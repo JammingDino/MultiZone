@@ -1751,6 +1751,7 @@ mod tests {
 
     /// A fake Claude Code run parked on the app's `bash` call `toolu_1`, its
     /// stdout written by `script`; with the request that brings the result.
+    #[cfg(unix)]
     async fn parked(session: &str, script: &str) -> (String, ChatRequest, u32) {
         let req = |m: Vec<ChatMessage>| ChatRequest {
             model: "m".into(), messages: m, temperature: None, max_tokens: None, top_p: None, tools: None,
@@ -1790,18 +1791,21 @@ mod tests {
         (key, next, pid)
     }
 
+    #[cfg(unix)]
     fn req_without_result(r: &ChatRequest) -> ChatRequest {
         let mut r = r.clone();
         r.messages.retain(|m| m.role != "tool");
         r
     }
 
+    #[cfg(unix)]
     fn alive(pid: u32) -> bool {
         let out = std::process::Command::new("ps").args(["-o", "stat=", "-p", &pid.to_string()]).output().unwrap();
         let stat = String::from_utf8_lossy(&out.stdout);
         !stat.trim().is_empty() && !stat.trim().starts_with('Z')
     }
 
+    #[cfg(unix)]
     async fn until(f: impl Fn() -> bool) {
         for _ in 0..100 {
             if f() {

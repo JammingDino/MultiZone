@@ -68,7 +68,7 @@ To drive these rules on a computer, start a debug build with `MULTIZONE_PHONE=1`
 
 ## What was tested where
 
-- **On the Mac:** `npm run check:android` now checks the whole shared backend for `aarch64-linux-android`. There is no NDK here, so `scripts/android-stub/` stands in for the C compiler and archiver: `cargo check` never links, so every line of Rust is checked, and the C (SQLite, ring) is compiled for real by the APK job in CI (which has the NDK). The desktop build and tests are unchanged.
+- **On the Mac:** `npm run check:android` now checks the whole shared backend for `aarch64-linux-android`. There is no NDK here, so `scripts/c-stub/` stands in for the C compiler and archiver: `cargo check` never links, so every line of Rust is checked, and the C (SQLite, ring) is compiled for real by the APK job in CI (which has the NDK). The desktop build and tests are unchanged.
 - **Through Vite, with `?phone=1`** (forces the phone paths in a desktop browser at a phone-sized viewport): the Settings → Phone & remote switch, the hidden Schedules tab, the provider presets without the CLIs, the Dictation tab without the local engine.
 - **Needs a real phone:** everything that depends on the APK actually linking and running: the backend starting, the database on the phone, a real provider call, dictation, the mode switch's reload.
 

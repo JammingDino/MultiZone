@@ -18,6 +18,7 @@
 // what it last showed (taken when it stops being real, or once, quietly, when the board first shows it). In sight at reading
 // size once the view is still it becomes real (components/Chat/ChatPanel WindowInCard, through the same portal as a chat),
 // sharing the `gridLiveWindows` places with the chats in use; it takes the pointer and the keys only once clicked into.
+import { goneChats, liveProjects } from "@/lib/archive";
 import { cardScale, useApp, type StreamingState, type ThemePrefs } from "@/store/app";
 import { phoneNow } from "@/lib/mobileLayout";
 import { isLockedNow, useChatLocks } from "@/lib/chatLock";
@@ -31,7 +32,7 @@ import { LOOK_RADIUS, lookOf, paletteOf, wearTheme, wornLook } from "@/lib/gridT
 import { reportError } from "@/lib/reportError";
 import { reuseRows } from "@/lib/byId";
 import { textOf } from "@/lib/grouping";
-import { appActivity, onAppActivity } from "@/lib/appActivity";
+import { appActivity, onAppActivity, whenSeen } from "@/lib/appActivity";
 import { WIDGET_ICON, drawChip, drawFace, drawFar, drawWidgetFace, el, makeFace, makeWidgetFace, mark, type Act, type Ask, type Face, type FarWords, type WidgetFace, type WidgetWords } from "./cardFace";
 import { threadIn } from "./CardThread";
 import { STATUS, busy, gist, isRec, lasts, lengthOf, noTranscriber, tierOf, writtenUp } from "@/lib/notebookCard";
@@ -242,12 +243,14 @@ function readGoal(id: string) {
   })
     .finally(() => { goalVer++; goalWatch.forEach((f) => f()); });
 }
+/** The goals that changed while nobody could see the window. */
+const goalsBack = whenSeen(() => { if (goalWatch.size) goals.forEach((e, id) => { if (e.old) readGoal(id); }); });
 /** Goal `id` as last read (null while it is first read, or if it is gone); reads it if it hasn't been. */
 export function goalFor(id: string): { g: GoalDetail | null; gone: boolean; failed?: boolean } {
   goalOff ??= api.onGoalsChanged((e) => {
     const had = goals.get(e.id);
     if (!had || goalSoon.has(e.id)) return;
-    if (!goalWatch.size) { had.old = true; return; }
+    if (!goalWatch.size || appActivity().hidden) { had.old = true; goalsBack(); return; }
     goalSoon.set(e.id, window.setTimeout(() => { goalSoon.delete(e.id); readGoal(e.id); }, 150)); // a burst of changes reads it once
   });
   const e = goals.get(id);
@@ -268,7 +271,7 @@ function readWeek(goal: string) {
   api.goalsWeek(undefined, goal || undefined).then((s) => { weeks.set(goal, { s, asked: false }); }, () => { weeks.set(goal, { s: e.s, asked: false }); }).finally(() => weekWatch.forEach((f) => f()));
 }
 function weekFor(goal: string): WeekSummary | null {
-  weekOff ??= api.onGoalsChanged(() => { window.clearTimeout(weekSoon); weekSoon = window.setTimeout(() => { if (weekWatch.size) [...weeks.keys()].forEach(readWeek); else weeks.forEach((e) => { e.old = true; }); }, 300); });
+  weekOff ??= api.onGoalsChanged(whenSeen(() => { window.clearTimeout(weekSoon); weekSoon = window.setTimeout(() => { if (weekWatch.size) [...weeks.keys()].forEach(readWeek); else weeks.forEach((e) => { e.old = true; }); }, 300); }));
   if (!weeks.has(goal) || weeks.get(goal)!.old) readWeek(goal);
   return weeks.get(goal)?.s ?? null;
 }
@@ -286,7 +289,7 @@ export function readAutos(ids: string[]) {
   void Promise.all([api.listTriggers().then((l) => { autos.list = l; }), ...ids.map((id) => api.listTriggerRuns({ triggerId: id, limit: 8 }).then((r) => { autos.runs.set(id, r); }))])
     .catch(() => {}).finally(() => { autoVer++; autoWatch.forEach((f) => f()); });
 }
-const watchAutos = () => { autoOff ??= api.onTriggersChanged(() => { window.clearTimeout(autoSoon); autoSoon = window.setTimeout(() => { if (autoWatch.size) readAutos([...autos.runs.keys()]); else autosOld = true; }, 150); }); }; // a burst of changes reads once
+const watchAutos = () => { autoOff ??= api.onTriggersChanged(whenSeen(() => { window.clearTimeout(autoSoon); autoSoon = window.setTimeout(() => { if (autoWatch.size) readAutos([...autos.runs.keys()]); else autosOld = true; }, 150); })); }; // a burst of changes reads once
 /** Automation `id` as last read (null while it is first read, or if it is gone), with its last runs, newest first. */
 export function autoFor(id: string): { t: Trigger | null; gone: boolean; runs: TriggerRun[] } {
   watchAutos();
@@ -1396,7 +1399,9 @@ export class ChatCards {
 
   /** The chats as a widget lists them: every chat you'd find in the sidebar (not sub-agents'), with its state in a word. */
   private widgetChats(): WidgetChat[] {
-    return useApp.getState().chats.filter((c) => !c.initiatedByZoneId).map((c) => ({ id: c.id, title: c.title || "Untitled chat", zoneId: c.zoneId, projectId: c.projectId, updatedAt: c.updatedAt, ...this.howIs(c) }));
+    const s = useApp.getState(), gone = goneChats(s.chats, s.projects);
+    // An archived chat still shows while it writes or waits for you.
+    return s.chats.filter((c) => !c.initiatedByZoneId && (!gone.has(c.id) || !!s.streamingByChat[c.id] || !!yesOf(c.id) || !!s.questionsByChat[c.id]?.length)).map((c) => ({ id: c.id, title: c.title || "Untitled chat", zoneId: c.zoneId, projectId: c.projectId, updatedAt: c.updatedAt, ...this.howIs(c) }));
   }
   private howIs(c: Chat): { state: CardState; word: string } {
     const s = useApp.getState();
@@ -1568,7 +1573,7 @@ export class ChatCards {
     const q = bar.querySelector<HTMLInputElement>(".mz-wg-q")!;
     if (document.activeElement !== q && q.value !== (f.q ?? "")) q.value = f.q ?? "";
     for (const p of bar.querySelectorAll<HTMLSelectElement>(".mz-wg-pick")) {
-      const k = p.dataset.k as "zone" | "project", list: { id: string; name: string }[] = k === "zone" ? s.zones : s.projects, any = k === "zone" ? "Any zone" : "Any project";
+      const k = p.dataset.k as "zone" | "project", list: { id: string; name: string }[] = k === "zone" ? s.zones : liveProjects(s.projects, f.project), any = k === "zone" ? "Any zone" : "Any project";
       const sig = list.map((o) => `${o.id}:${o.name}`).join("|");
       if (p.dataset.sig !== sig) { p.dataset.sig = sig; p.replaceChildren(new Option(any, ""), ...list.map((o) => new Option(o.name || "Untitled", o.id))); }
       const v = f[k] && list.some((o) => o.id === f[k]) ? f[k]! : "";

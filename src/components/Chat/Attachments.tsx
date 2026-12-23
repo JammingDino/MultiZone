@@ -411,7 +411,7 @@ function AudioModeChip({
 }: { label: string; active: boolean; title: string; onClick: () => void }) {
   return (
     <button
-      onClick={onClick}
+      aria-pressed={active} onClick={onClick}
       title={title}
       className={`flex shrink-0 items-center gap-1 rounded-full border px-2 py-0.5 transition ${
         active

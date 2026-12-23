@@ -5,6 +5,7 @@ import { Brain, ChevronDown, ChevronRight, FolderPlus, Pin, Plus, PinOff, Trash2
 import { EmptyState } from "@/components/common/EmptyState";
 import { useApp } from "@/store/app";
 import * as api from "@/lib/tauri";
+import { liveProjects } from "@/lib/archive";
 import type { Memory } from "@/lib/types";
 import { reportError } from "@/lib/reportError";
 import { breadcrumb, groupMemories, isTopic, moveTargets, scopeKey, topicOptions, treeOf, type TopicNode } from "@/lib/memoryScopes";
@@ -73,7 +74,7 @@ export function MemoryTab() {
   }
 
   async function move(m: Memory, value: string) {
-    const t = moveTargets(m, projects, chats).find((x) => x.value === value);
+    const t = moveTargets(m, liveProjects(projects, m.scope === "project" ? m.scopeId : null), chats).find((x) => x.value === value);
     if (!t) return;
     await api.moveMemory(m.id, t.scope, t.scopeId);
     await refreshMemories();
@@ -163,7 +164,7 @@ export function MemoryTab() {
             title="Move: who sees this memory"
             className={selectCls}
           >
-            {moveTargets(m, projects, chats).map((t) => (
+            {moveTargets(m, liveProjects(projects, m.scope === "project" ? m.scopeId : null), chats).map((t) => (
               <option key={t.value} value={t.value}>{t.label}</option>
             ))}
           </select>

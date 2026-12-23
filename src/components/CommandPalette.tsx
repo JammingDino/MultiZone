@@ -1,3 +1,5 @@
+import { archiveChat, bringBack } from "@/lib/archiveActions";
+import { goneChats, liveChats } from "@/lib/archive";
 import { openEverything } from "@/lib/everything";
 import { openFind } from "@/lib/chatFind";
 import { HELP_TOPICS } from "@/lib/help";
@@ -29,6 +31,7 @@ import {
   Cable,
   LayoutGrid,
   SplitSquareHorizontal,
+  Archive,
 } from "lucide-react";
 import { startSideBySide } from "@/components/Home/SideBySide";
 import { openGoals } from "@/components/Goals/openGoals";
@@ -41,6 +44,7 @@ import { useDialogFocus } from "@/lib/useDialogFocus";
 import { getZoneIcon } from "@/lib/zoneIcons";
 import * as api from "@/lib/tauri";
 import { byId } from "@/lib/byId";
+import { backToComposer } from "@/lib/keyboard";
 import { useZoneModel } from "@/lib/useZoneModel";
 import { runParams, type SavedRun } from "@/lib/types";
 import { TABS } from "@/components/Workspace/WorkspacePanel";
@@ -175,7 +179,7 @@ function Palette() {
       { id: "act:grid", label: "The Grid", detail: "A board of your chats: what's running, each goal and each project, kept up to date", group: "Actions", icon: <LayoutGrid size={14} />,
         run: go(() => void openTheGrid().catch(reportError("Couldn't make The Grid"))) },
       { id: "act:goal", label: "New goal…", detail: "A multi-day goal: a lead plans, workers do it, you review cards", group: "Actions", icon: <Flag size={14} />,
-        run: go(() => openGoals()) },
+        run: go(() => openGoals(undefined, true)) },
       { id: "act:goal-template", label: "New goal from template…", detail: "Fix the failing tests, research a topic, or one of your own saved goals", group: "Actions", icon: <Flag size={14} />,
         run: go(() => { openGoals(); askForTemplates(); }) },
       { id: "act:notebook", label: "New notebook", detail: "Record a meeting: transcript with speakers, decisions and to-dos on a board", group: "Actions", icon: <NotebookPen size={14} />,
@@ -209,6 +213,9 @@ function Palette() {
         return b ? [{ id: "act:share-board", label: "Share this board…", detail: "Draw on it live with someone on your network or Tailscale, with everyone's cursors", group: "Actions" as const, icon: <Users size={14} />, run: go(() => s.openShare(`board:${b}`)) }] : [];
       })(),
       ...(s.activeChatId ? [{ id: "act:find", label: "Find in this chat", detail: "The whole conversation, also what is scrolled out of view (Ctrl+F)", group: "Actions" as const, icon: <Search size={14} />, run: go(() => openFind(s.activeChatId!)) }] : []),
+      ...(s.activeChatId ? [goneChats(s.chats, s.projects).has(s.activeChatId)
+        ? { id: "act:bring-back", label: "Bring back this chat", detail: "It goes back into the lists", group: "Actions" as const, icon: <Archive size={14} />, run: go(() => void bringBack(s.activeChatId!).catch(reportError("Couldn't bring it back"))) }
+        : { id: "act:archive", label: "Archive this chat", detail: "Out of the lists; it keeps everything", group: "Actions" as const, icon: <Archive size={14} />, run: go(() => archiveChat(s.activeChatId!)) }] : []),
       ...(s.activeChatId ? [{ id: "act:share", label: "Share this chat…", detail: "Invite someone on your network or Tailscale; they see it live and can ask the agent", group: "Actions" as const, icon: <Users size={14} />, run: go(() => s.openShare(s.activeChatId)) }] : []),
       { id: "act:zones", label: "Zone library", detail: "Zones", group: "Actions", icon: <Layers size={14} />, run: go(() => s.openZoneLibrary()) },
       { id: "act:projects", label: "Projects", group: "Actions", icon: <FolderKanban size={14} />, run: go(() => s.openProjectsPanel()) },
@@ -230,17 +237,20 @@ function Palette() {
     // Chats, most-recent first. Sub-agents and branches are included — they are
     // exactly the conversations that are hard to reach any other way — and named
     // by the chat they hang under so two "Research" rows are tellable apart.
-    for (const c of asked ? chats : chats.slice(0, SHOWN + 1)) {
-      if (c.id === activeChatId) continue;
+    // Until something is typed, archived chats aren't offered; a search finds them, marked.
+    const gone = goneChats(chats, projects);
+    for (const c of asked ? chats : liveChats(chats, projects).slice(0, SHOWN + 1)) {
+      // Typed for, the open chat is offered too: another tab may be in front of it.
+      if (!asked && c.id === activeChatId) continue;
       const parent = byId(chats, c.parentChatId)?.title;
       const project = projects.find((p) => p.id === c.projectId)?.name;
       out.push({
         id: `chat:${c.id}`,
         label: c.title,
-        detail: parent ? `in ${parent}` : project,
+        detail: [gone.has(c.id) && "Archived", parent ? `in ${parent}` : project].filter(Boolean).join(" · ") || undefined,
         group: "Chats",
         icon: <MessageSquare size={14} />,
-        run: go(() => void s.setActiveChat(c.id)),
+        run: go(() => { void s.setActiveChat(c.id); backToComposer(c.id, true); }),
       });
     }
 

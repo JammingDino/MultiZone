@@ -64,3 +64,10 @@ export function turnCards<E extends Problem>(errors: E[], interrupted: Interrupt
     outage,
   };
 }
+
+/** What a screen reader is told when an answer ends: how it ended, not only that it did. */
+export function turnEnd(chat: string, errors: Problem[], interrupted: InterruptedRun | undefined, headline: (message: string) => string): string {
+  const failed = errors.filter((e) => !e.kind).at(-1)?.message ?? (interrupted?.reason === "outage" ? interrupted.error ?? "" : undefined);
+  if (failed !== undefined) return `No full answer in ${chat}: ${headline(failed)}`;
+  return interrupted ? `Stopped in ${chat}` : `Reply finished in ${chat}`;
+}

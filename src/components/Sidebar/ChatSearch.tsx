@@ -1,3 +1,4 @@
+import { goneChats } from "@/lib/archive";
 import { useEffect, useMemo, useRef, useState } from "react";
 import { EmptyState } from "@/components/common/EmptyState";
 import { Search, X, Loader2, Library } from "lucide-react";
@@ -68,6 +69,8 @@ export function ChatSearch({
   const [busy, setBusy] = useState(false);
   const jumpToMessage = useApp((s) => s.jumpToMessage);
   const chats = useApp((s) => s.chats);
+  // Archived chats are still found, and say so.
+  const gone = useApp((s) => goneChats(s.chats, s.projects));
   const inputRef = useRef<HTMLInputElement>(null);
 
   const active = query.trim().length > 0;
@@ -196,7 +199,7 @@ export function ChatSearch({
           {named.map((c) => (
             <li key={c.id}>
               <button onClick={() => void useApp.getState().setActiveChat(c.id)} className="flex w-full items-baseline gap-1.5 rounded-md px-2 py-1.5 text-left text-xs font-medium transition hover:bg-[var(--color-panel-hover)] coarse:min-h-10">
-                <span className="min-w-0 flex-1 truncate">{c.title}</span>{when(c.updatedAt)}
+                <span className="min-w-0 flex-1 truncate">{c.title}</span>{gone.has(c.id) && <span className="shrink-0 text-2xs font-normal text-[var(--color-text-muted)]">Archived</span>}{when(c.updatedAt)}
               </button>
             </li>
           ))}
@@ -215,7 +218,8 @@ export function ChatSearch({
                         in {under}
                       </span>
                     )}
-                    <span className="flex-1" />{when(hit.createdAt)}
+                    <span className="flex-1" />
+                    {gone.has(hit.chatId) && <span className="shrink-0 text-2xs text-[var(--color-text-muted)]">Archived</span>}{when(hit.createdAt)}
                   </div>
                   <p className="mt-0.5 line-clamp-2 text-2xs leading-snug text-[var(--color-text-muted)]">
                     <span className="mr-1">

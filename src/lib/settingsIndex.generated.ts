@@ -167,9 +167,9 @@ export const SETTINGS_INDEX: SettingsEntry[] = [
       "Reset",
       "Gap between panes",
       "Corner roundness",
-      "Side columns stay narrow",
-      "In a very wide window, chats and boards get the room.",
-      "Side columns grow",
+      "Side columns keep their width",
+      "When the window changes size, chats and boards give or take the room.",
+      "Side columns grow and shrink",
       "They take the same share of any window."
     ]
   },

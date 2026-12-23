@@ -1,3 +1,4 @@
+import { liveProjects } from "@/lib/archive";
 import { useEffect, useImperativeHandle, useLayoutEffect, useRef, useState, type Ref } from "react";
 import { noteHostTyping } from "@/components/Chat/ShareChat";
 import { Paperclip, Send, X, Loader2, Square, SlidersHorizontal, Maximize2, Minimize2, Zap, Brain, ScanText, AudioLines, Clock, CornerDownRight, ClipboardList, Telescope } from "lucide-react";
@@ -366,7 +367,7 @@ export function InputBar({ chatId, disabled, ref, notice }: InputBarProps) {
       });
     }
     const target = o.project;
-    if (target && target.projectId !== chatProjectId && projects.some((p) => p.id === target.projectId)) {
+    if (target && target.projectId !== chatProjectId && liveProjects(projects).some((p) => p.id === target.projectId)) {
       out.push({
         label: `Move chat to ${target.name}`,
         title: "It then uses the project's folder, notes and files",
@@ -862,7 +863,7 @@ export function InputBar({ chatId, disabled, ref, notice }: InputBarProps) {
           />
           {conversationEnabled && ttsConfigured && (
             <button
-              onClick={toggleConversation}
+              aria-pressed={conversationActive} onClick={toggleConversation}
               disabled={disabled}
               title={conversationActive ? "End the hands-free conversation" : "Start hands-free conversation"}
               className={`rounded p-1.5 disabled:opacity-40 ${
@@ -875,7 +876,7 @@ export function InputBar({ chatId, disabled, ref, notice }: InputBarProps) {
           <div>
             <button
               ref={ovBtnRef}
-              onClick={() => setOvOpen((v) => !v)}
+              aria-haspopup="dialog" aria-expanded={ovOpen} onClick={() => setOvOpen((v) => !v)}
               disabled={disabled}
               title="Options for this message (zone / model)"
               className={`rounded p-1.5 disabled:opacity-40 ${
@@ -924,6 +925,7 @@ export function InputBar({ chatId, disabled, ref, notice }: InputBarProps) {
                     options={ovModels}
                     className={OV_FIELD_CLS}
                     placeholder="Zone's default model"
+                    label="Model for this message"
                   />
 
                   <label className="mt-3 flex items-center justify-between gap-2 text-xs">
@@ -1018,7 +1020,7 @@ function QueueModeChip({
 }) {
   return (
     <button
-      onClick={onClick}
+      aria-pressed={active} onClick={onClick}
       title={title}
       className={`flex shrink-0 items-center gap-1 rounded-full px-2 py-0.5 ${
         active ? `${CHROME_ACTIVE} bg-[var(--color-accent)]/10` : CHROME_QUIET
@@ -1037,6 +1039,7 @@ function OvChip({
 }) {
   return (
     <button
+      aria-pressed={active}
       onClick={onClick}
       className={`flex items-center gap-1 rounded-full px-2 py-0.5 coarse:min-h-10 coarse:px-3 text-xs ${
         active ? `${CHROME_ACTIVE} bg-[var(--color-accent)]/10` : CHROME_OUTLINED

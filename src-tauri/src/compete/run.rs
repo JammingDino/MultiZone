@@ -1316,14 +1316,19 @@ pub async fn apply_diff(db: &SqlitePool, chat_id: &str, turn_id: &str, zone_id: 
     let off = super::look(Path::new(project), &call).await?;
     let file = std::env::temp_dir().join(format!("multizone-compete-{}.patch", new_id()));
     std::fs::write(&file, patch)?;
-    let mut cmd = crate::util::program::quiet("git");
-    cmd.args(off.args(&call, true));
-    if reverse {
-        cmd.arg("-R");
-    }
     // Paths are the project's own: a repository above it must not make them the repository's.
     let ceiling = Path::new(project).parent().map(|p| p.to_string_lossy().into_owned()).unwrap_or_default();
-    let out = cmd.arg(&file).current_dir(project).env("GIT_CEILING_DIRECTORIES", ceiling).output().await;
+    let apply = |ends: &[&str]| {
+        let mut cmd = crate::util::program::quiet("git");
+        cmd.args(ends).args(off.args(&call, true)).args(reverse.then_some("-R")).arg(&file).current_dir(project).env("GIT_CEILING_DIRECTORIES", &ceiling);
+        cmd.output()
+    };
+    // Outside git the files go in as they were written, without the line ends Git for Windows would give them.
+    let outside = !super::is_repo(Path::new(project)).await;
+    let mut out = apply(if outside { &["-c", "core.autocrlf=false"] } else { &[] }).await;
+    if outside && !out.as_ref().is_ok_and(|o| o.status.success()) {
+        out = apply(&[]).await; // a copy from before 0.23.13 has git's line ends
+    }
     let _ = std::fs::remove_file(&file);
     let out = out.map_err(|e| AppError::Other(format!("git apply: {e}")))?;
     if !out.status.success() {
@@ -1341,6 +1346,7 @@ pub async fn apply_diff(db: &SqlitePool, chat_id: &str, turn_id: &str, zone_id: 
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::util::program::sh;
 
     async fn pool() -> SqlitePool {
         let pool = SqlitePool::connect("sqlite::memory:").await.unwrap();
@@ -1495,8 +1501,7 @@ mod tests {
         crate::checkpoints::set_store_root(store.path().join("store"));
         let db = pool().await;
         let project = tempfile::tempdir().unwrap();
-        let sh = |dir: &Path, script: &str| assert!(std::process::Command::new("sh").arg("-c").arg(script).current_dir(dir).status().unwrap().success());
-        sh(project.path(), "git init -q && git config user.email t@t && git config user.name t && printf 'a - b\n' > calc.py && git add -A && git commit -qm i");
+        sh(project.path(), "git init -q && git config core.autocrlf false && git config user.email t@t && git config user.name t && printf 'a - b\n' > calc.py && git add -A && git commit -qm i");
         let root = tempfile::tempdir().unwrap();
         let copy = super::super::isolate(project.path(), &root.path().join("1")).await.unwrap();
         sh(&copy.dir, "printf 'a + b\n' > calc.py && printf 't\n' > test_calc.py");
@@ -1596,8 +1601,7 @@ mod tests {
         crate::checkpoints::set_store_root(store.path().join("store"));
         let db = pool().await;
         let project = tempfile::tempdir().unwrap();
-        let sh = |dir: &Path, script: &str| assert!(std::process::Command::new("sh").arg("-c").arg(script).current_dir(dir).status().unwrap().success());
-        sh(project.path(), "git init -q && printf 'a - b\n' > calc.py");
+        sh(project.path(), "git init -q && git config core.autocrlf false && printf 'a - b\n' > calc.py");
         let root = tempfile::tempdir().unwrap();
         let mut cands = Vec::new();
         for (k, fix) in [(1, "a + b"), (2, "b + a")] {
