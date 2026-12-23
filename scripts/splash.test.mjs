@@ -2,7 +2,7 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
-import { ANIMATIONS, STARTUP_ANIMATIONS, appOpacity, drawSplash, lengthOf, startupAnimation } from "../src/lib/splash.ts";
+import { ANIMATIONS, STARTUP_ANIMATIONS, appOpacity, drawSplash, lengthOf, playSplash, startupAnimation } from "../src/lib/splash.ts";
 
 const names = Object.keys(ANIMATIONS);
 /** A canvas that keeps what is asked of it, and how solid. */
@@ -39,4 +39,17 @@ test("every animation finishes on the same mark, holds it without moving, and fa
 test("with reduced motion the mark does not grow as it goes", () => {
   const scale = (calm) => frame("still", 0.6, calm).find(([k]) => k === "scale")[1], held = frame("still", 0.44).find(([k]) => k === "scale")[1];
   assert.equal(scale(true), held); assert.ok(scale(false) > held);
+});
+
+test("a window that gets no frames while nobody sees it still says its picture is up, once", async () => {
+  const waiting = [], { c, did } = paper();
+  globalThis.requestAnimationFrame = (f) => waiting.push(f);
+  let told = 0;
+  playSplash({ getContext: () => c }, { name: "still", from: 0.12, calm: false, light: false, W: 1600, H: 1067, dpr: 1, accent: "#4f9cf9", bg: "#0b0d10" }, () => told++);
+  await new Promise((r) => setTimeout(r, 220));
+  assert.equal(told, 1);
+  assert.ok(did.length > 1, "and it is drawn");
+  for (let i = 0; i < 3; i++) waiting.shift()(i * 16);
+  assert.equal(told, 1, "frames that come later say nothing new");
+  delete globalThis.requestAnimationFrame;
 });
