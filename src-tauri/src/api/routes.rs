@@ -4618,7 +4618,7 @@ async fn agent_row_check(st: &ApiState, value: &str) -> Result<(), ApiError> {
     agent_idle_check(whole.get(crate::chat_lock::IDLE_KEY))?;
     // A whole row without a rule field would reset it to its default, which is the loosest.
     let mut incoming = whole.as_object().cloned().unwrap_or_default();
-    for k in RULE_KEYS.into_iter().chain(SPEND_KEYS).chain(PICTURE_KEYS).chain(["shellSandbox", "reviewQueue", "planEntry", "apiBindAddress", "baseZoneId", "zoneSnapshots"]) {
+    for k in RULE_KEYS.into_iter().chain(SPEND_KEYS).chain(PICTURE_KEYS).chain(["shellSandbox", "reviewQueue", "guestTools", "planEntry", "apiBindAddress", "baseZoneId", "zoneSnapshots"]) {
         incoming.entry(k).or_insert(Value::Null);
     }
     agent_settings_check(st, &incoming).await
@@ -4693,7 +4693,7 @@ pub(crate) fn fence(zone: Option<&str>, app: Option<&str>) -> u8 {
     }
 }
 
-/// Refuse an agent's zone `toolConfig` that fences fewer runs than the zone does now (a new zone: than the app does), or makes a read-only zone able to change things.
+/// Refuse an agent's zone `toolConfig` that fences fewer runs than the zone does now (a new zone: than the app does), makes a read-only zone able to change things, or gives guests more tools.
 pub(crate) async fn agent_zone_fence_check(db: &sqlx::SqlitePool, id: &str, tool_config: Option<&str>) -> Result<(), ApiError> {
     let stored: Option<String> = sqlx::query_scalar("SELECT tool_config FROM zones WHERE id = ?1").bind(id).fetch_optional(db).await.map_err(|e| ApiError(e.into()))?;
     let app = commands::messages::app_settings_str(db, "shellSandbox").await;
@@ -4708,6 +4708,12 @@ pub(crate) async fn agent_zone_fence_check(db: &sqlx::SqlitePool, id: &str, tool
     if read_only(stored.as_deref()) && !read_only(tool_config) {
         return Err(ApiError(crate::error::AppError::Invalid(
             "nothing was saved: this zone is read-only, and letting it change things is the user's to do, in the zone's settings. A write replaces toolConfig, so send it with \"read_only\": true".into(),
+        )));
+    }
+    let app = crate::remote::share::app_guest_tools(db).await;
+    if more_for_guests((&app, stored.as_deref()), (&app, tool_config)) {
+        return Err(ApiError(crate::error::AppError::Invalid(
+            "nothing was saved: letting guests in a shared chat use more tools is the user's to do, in the zone's settings. A write replaces toolConfig, so send its \"guestTools\" as they are, or fewer".into(),
         )));
     }
     Ok(())
@@ -4770,13 +4776,22 @@ fn reach_refused(incoming: &serde_json::Map<String, Value>, current: &Value) -> 
     Ok(())
 }
 
+/// Whether guests in a shared chat could use a tool they can't now, each side as (`app_settings`, a zone's `toolConfig`).
+fn more_for_guests(now: (&Value, Option<&str>), new: (&Value, Option<&str>)) -> bool {
+    let may = |(app, zone): (&Value, Option<&str>)| crate::remote::share::guest_tool_set(app, zone.unwrap_or("{}"));
+    !may(new).is_subset(&may(now))
+}
+
 /// Which of the user's own yeses an agent's `app_settings` write would skip: holding edits for review, picking a
-/// competition's winner, starting plan mode.
+/// competition's winner, starting plan mode, what guests may use.
 fn yes_skipped(incoming: &serde_json::Map<String, Value>, current: &Value) -> Option<&'static str> {
     use crate::plans::PlanEntry;
     let is = |v: Option<&Value>| v == Some(&Value::Bool(true));
     if incoming.contains_key("reviewQueue") && !is(incoming.get("reviewQueue")) && is(current.get("reviewQueue")) {
         return Some("Holding edits for review");
+    }
+    if incoming.contains_key("guestTools") && more_for_guests((current, None), (&json!({ "guestTools": incoming["guestTools"] }), None)) {
+        return Some("What guests in a shared chat may use");
     }
     if is(incoming.get("competeAutoPick")) && !is(current.get("competeAutoPick")) {
         return Some("Picking a competition's winner");
@@ -5740,11 +5755,13 @@ mod tests {
     fn an_agent_never_skips_the_users_own_yes() {
         let skips = |new: Value, now: Value| yes_skipped(new.as_object().unwrap(), &now).is_some();
         for (loose, now) in [(json!({ "reviewQueue": false }), json!({ "reviewQueue": true })), (json!({ "reviewQueue": null }), json!({ "reviewQueue": true })), (json!({ "competeAutoPick": true }), json!({})),
-            (json!({ "planEntry": "auto" }), json!({})), (json!({ "planEntry": "ask" }), json!({ "planEntry": "manual" })), (json!({ "planEntry": null }), json!({ "planEntry": "manual" }))] {
+            (json!({ "planEntry": "auto" }), json!({})), (json!({ "planEntry": "ask" }), json!({ "planEntry": "manual" })), (json!({ "planEntry": null }), json!({ "planEntry": "manual" })),
+            (json!({ "guestTools": ["render_chart", "smart_search"] }), json!({ "guestTools": ["render_chart"] })), (json!({ "guestTools": null }), json!({ "guestTools": ["render_chart"] }))] {
             assert!(skips(loose.clone(), now), "{loose}");
         }
         for (fine, now) in [(json!({ "reviewQueue": true, "competeAutoPick": false, "planEntry": "manual" }), json!({ "competeAutoPick": true, "planEntry": "auto" })),
-            (json!({ "reviewQueue": null, "planEntry": null, "competeAutoPick": true }), json!({ "competeAutoPick": true })), (json!({ "fontSize": 15 }), json!({ "reviewQueue": true, "planEntry": "manual" }))] {
+            (json!({ "reviewQueue": null, "planEntry": null, "competeAutoPick": true }), json!({ "competeAutoPick": true })), (json!({ "fontSize": 15 }), json!({ "reviewQueue": true, "planEntry": "manual", "guestTools": [] })),
+            (json!({ "guestTools": [] }), json!({ "guestTools": ["render_chart"] })), (json!({ "guestTools": ["render_chart"] }), json!({})), (json!({ "guestTools": null }), json!({}))] {
             assert!(!skips(fine.clone(), now), "{fine}");
         }
     }
@@ -5893,6 +5910,15 @@ mod tests {
         for tc in [None, Some("{}"), Some(r#"{"read_only":false}"#)] {
             assert!(write("ro", tc).await.unwrap_err().0.to_string().contains("\"read_only\": true"), "{tc:?}");
         }
+        // Nor gives guests more tools than the user's list, the zone's or else the app's; fewer is fine.
+        sqlx::query("INSERT INTO zones (id, name, model, tool_config, created_at, updated_at) VALUES ('g', 'G', 'm', '{\"guestTools\":[\"render_chart\"]}', 0, 0)").execute(&db).await.unwrap();
+        for tc in [None, Some(r#"{"guestTools":["render_chart","smart_search"]}"#)] {
+            assert!(write("g", tc).await.unwrap_err().0.to_string().contains("guests"), "{tc:?}");
+        }
+        assert!(write("g", Some(r#"{"guestTools":["render_chart"]}"#)).await.is_ok() && write("g", Some(r#"{"guestTools":[]}"#)).await.is_ok());
+        assert!(write("new", Some(r#"{"guestTools":["smart_search"]}"#)).await.is_ok(), "the app's list is every guest tool");
+        sqlx::query("INSERT INTO settings (key, value) VALUES ('app_settings', '{\"guestTools\":[\"render_chart\"]}')").execute(&db).await.unwrap();
+        assert!(write("new", Some(r#"{"guestTools":["smart_search"]}"#)).await.is_err() && write("new", None).await.is_ok());
         assert!(write("ro", Some(r#"{"read_only":true,"edit_form":"flat"}"#)).await.is_ok());
         // Nor takes its commands out of the shell sandbox (T157).
         for id in ["z", "new"] {
