@@ -43,7 +43,7 @@ pub mod routes;
 
 use crate::commands::chats::CHAT_COLS;
 const MSG_COLS: &str =
-    "id, chat_id, role, content, tool_calls, tool_call_id, reasoning, zone_id, active_zone_id, edited, created_at, consult_id, agents_asked, author, author_id, author_icon";
+    "id, chat_id, role, content, tool_calls, tool_call_id, reasoning, zone_id, active_zone_id, edited, created_at, consult_id, agents_asked, author, author_id, author_icon, recalled_memories";
 
 /// Cheap-to-clone state shared by every request handler.
 #[derive(Clone)]
@@ -198,7 +198,7 @@ fn serve(listener: tokio::net::TcpListener, router: Router) -> ApiHandle {
 pub(crate) async fn call_in_process(
     app: AppHandle,
     ctx: &EngineCtx,
-    chat_id: &str,
+    agent: &FromAgent,
     method: &str,
     path_and_query: &str,
     body: Option<serde_json::Value>,
@@ -233,7 +233,7 @@ pub(crate) async fn call_in_process(
         .map_err(|e| AppError::Invalid(format!("could not build the request: {e}")))?;
     // Nothing on a socket can put this here, so a route can tell a model
     // from the user's own script holding the same kind of token.
-    request.extensions_mut().insert(FromAgent(chat_id.to_string()));
+    request.extensions_mut().insert(agent.clone());
 
     let response = crate::chat_lock::as_agent(build_router(state).oneshot(request))
         .await
@@ -262,8 +262,12 @@ pub(crate) async fn call_in_process(
 /// a person. The token alone cannot say: the user's own scripts use the static
 /// token too, and may do what a model may not (lengthen the chat-lock idle
 /// time, see `chat_lock::agent_may_set_idle`). It holds the chat the model is in.
-#[derive(Clone)]
-pub(crate) struct FromAgent(pub String);
+#[derive(Clone, Debug)]
+pub(crate) struct FromAgent {
+    pub chat: String,
+    /// The zone it answers as there; none: the chat's own.
+    pub zone: Option<String>,
+}
 
 /// What a guest's board save may weigh (the shared board's own limit is fixed: 8 MB).
 pub(crate) const BOARD_BODY: usize = 32 << 20;
@@ -517,6 +521,7 @@ fn build_router(state: ApiState) -> Router {
         .route("/api/goals/:id/changes", get(h::goal_changes))
         .route("/api/goals/:id/apply", post(h::apply_goal_changes))
         .route("/api/goals/:id/resume", post(h::resume_goal))
+        .route("/api/goals/:id/merge", get(h::goal_merge_preview).post(h::merge_goal))
         .route("/api/goals/:id/cancel", post(h::cancel_goal))
         .route("/api/goals/:id/checkin", post(h::check_in_goal))
         .route("/api/goals/:id/items", get(h::goal_items).post(h::set_goal_items))
@@ -1216,8 +1221,8 @@ async fn create_chat(
     agent: Option<axum::Extension<FromAgent>>,
     Json(body): Json<CreateChatBody>,
 ) -> ApiResult<Json<Chat>> {
-    if let Some(axum::Extension(FromAgent(from))) = &agent {
-        credentials::chat_made(&st.db, from, body.project_id.as_deref()).await?;
+    if let Some(axum::Extension(agent)) = &agent {
+        credentials::chat_made(&st.db, agent, body.project_id.as_deref(), body.zone_id.as_deref()).await?;
     }
     let chat = crate::commands::chats::insert_titled_chat(&st.db, body.zone_id, body.project_id, body.title.as_deref()).await?;
     Ok(Json(chat))
@@ -1231,10 +1236,14 @@ struct ZoneBody {
 
 async fn set_chat_zone(
     State(st): State<ApiState>,
+    agent: Option<axum::Extension<FromAgent>>,
     Path(chat_id): Path<String>,
     Json(body): Json<ZoneBody>,
 ) -> ApiResult<StatusCode> {
     crate::commands::messages::require_chat(&st.db, &chat_id).await?;
+    if agent.is_some() {
+        credentials::chat_rezoned(&st.db, &chat_id, &body.zone_id).await?;
+    }
     crate::commands::chats::set_zone(&st.db, &chat_id, Some(&body.zone_id)).await?;
     // Keep an open GUI in sync.
     let _ = st.app.emit("chat-zone-updated", json!({ "chatId": chat_id, "zoneId": body.zone_id }));
@@ -1243,9 +1252,13 @@ async fn set_chat_zone(
 
 async fn add_perspective(
     State(st): State<ApiState>,
+    agent: Option<axum::Extension<FromAgent>>,
     Path(chat_id): Path<String>,
     Json(body): Json<ZoneBody>,
 ) -> ApiResult<StatusCode> {
+    if agent.is_some() {
+        credentials::chat_rezoned(&st.db, &chat_id, &body.zone_id).await?;
+    }
     crate::commands::chats::add_perspective(&st.db, &chat_id, &body.zone_id).await?;
     Ok(StatusCode::NO_CONTENT)
 }

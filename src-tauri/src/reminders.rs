@@ -159,7 +159,7 @@ async fn link(db: &SqlitePool, reminder_id: &str, kind: &str, target_id: &str, n
 }
 
 /// "Make this a schedule": a scheduled run in a zone with the to-do as its prompt → `{schedule, reminder}`.
-pub async fn make_schedule(app: &AppHandle, id: &str, v: &Value, from_agent: Option<&str>) -> AppResult<Value> {
+pub async fn make_schedule(app: &AppHandle, id: &str, v: &Value, from_agent: Option<&crate::api::FromAgent>) -> AppResult<Value> {
     let db = &app.state::<AppState>().db;
     let r = get(db, id).await?;
     let run = schedule_for(&r, v)?;

@@ -1049,6 +1049,8 @@ export interface Message {
   /** That guest's id (two may share a name) and the icon they picked (lib/guestIcons.ts). */
   authorId?: string | null;
   authorIcon?: string | null;
+  /** JSON list of the ids of the memories recalled for this answer. */
+  recalledMemories?: string | null;
 }
 
 export type ContentPart =

@@ -14,6 +14,8 @@ import type { Notebook, NotebookEntry, Reminder, Trigger, Zone } from "@/lib/typ
 import { usePoll } from "@/lib/usePoll";
 
 const clock = (ms: number) => { const s = Math.floor(ms / 1000); return s >= 3600 ? `${Math.floor(s / 3600)}:${String(Math.floor(s / 60) % 60).padStart(2, "0")}:${String(s % 60).padStart(2, "0")}` : `${Math.floor(s / 60)}:${String(s % 60).padStart(2, "0")}`; };
+// `LOCAL_STT_PROVIDER`, not imported: that would pull the settings page into the board.
+const LOCAL_STT_PROVIDER = "__local__";
 const STATUS: Record<Notebook["status"], string> = { new: "Record, or bring in an audio file.", recording: "Recording", transcribing: "Transcribing", summarising: "Writing it up", ready: "Ready", failed: "Failed" };
 const busy = (s: Notebook["status"]) => s === "transcribing" || s === "summarising";
 /** A phone or a browser records in the page; the computer's window records with the computer's microphone. */
@@ -22,6 +24,16 @@ const asLocal = (ms: number) => { const d = new Date(ms - new Date(ms).getTimezo
 const CONSENT_KEY = "mz.notebook.consentShown";
 /** Nothing to transcribe with yet, rather than a failure (`transcriber` in notebook.rs). */
 export const noTranscriber = (error: string) => /speech model first|notebookSttModel/.test(error);
+/** No transcriber set up, as `transcriber()` in notebook.rs would find. When that cannot be told, say nothing. */
+async function nothingTranscribes(): Promise<boolean> {
+  const s = useApp.getState().appSettings;
+  const provider = s.notebookSttProviderId || LOCAL_STT_PROVIDER;
+  const picked = !!(s.notebookSttModel || (s.sttProviderId === provider && s.sttModel));
+  if (provider !== LOCAL_STT_PROVIDER) return !picked;
+  if (isPhoneApp()) return true; // no whisper on a phone
+  return !picked && !(await api.localSttStatus().then((x) => x.models.some((m) => m.installed), () => true));
+}
+const openVoiceSettings = () => { const s = useApp.getState(); s.setSettingsTab("voice"); s.openSettings(); };
 /** When an entry was added: its moment in the recording, else the clock time. */
 const when = (e: NotebookEntry) => (e.ms !== null ? clock(e.ms) : new Date(e.at).toTimeString().slice(0, 5));
 /** "1:05" or "1:02:05" as ms; null when it is not a time. */
@@ -201,6 +213,7 @@ function NotebookBody({ notebookId, out, only, onSee }: { /** the panel lies ove
   const [naming, setNaming] = useState<{ speaker: number; value: string } | null>(null);
   const recs = usePageRecs(), mine = recs.get(notebookId), sent = mine?.sent ?? null;
   const [consent, setConsent] = useState(false);
+  const [unheard, setUnheard] = useState(false);
   const [typed, setTyped] = useState("");
   const [editing, setEditing] = useState<{ id: string; time: string; label: string; value: string; unit: string } | null>(null);
   const [edits, setEdits] = useState<Record<string, string>>({});
@@ -269,9 +282,12 @@ function NotebookBody({ notebookId, out, only, onSee }: { /** the panel lies ove
   // A recording not transcribed yet is one to lose too.
   const holds = !!nb && (nb.hasAudio || nb.segments.length > 0);
   const replaces = async () => !nb || !holds || ask({ name: nb.title, action: "Replace", detail: `Replace this notebook's recording${nb.segments.length ? " and transcript" : ""}? Your additions stay. To keep it, press New for another recording.` });
-  const record = async () => {
+  const record = async (anyway = false) => {
     setError(null);
     try { if (!localStorage.getItem(CONSENT_KEY)) { setConsent(true); return; } } catch { /* private window */ }
+    // Said before, never in the way: "Record anyway" is beside it. A phone's computer transcribes, and can't be asked from here.
+    if (!anyway && !computer && (await nothingTranscribes())) { setUnheard(true); return; }
+    setUnheard(false);
     if (!computer && !(await replaces())) return; // a phone adds a new recording on its computer: nothing is replaced
     try {
       if (recordsHere()) setNb(await startPageRec(notebookId));
@@ -340,6 +356,15 @@ function NotebookBody({ notebookId, out, only, onSee }: { /** the panel lies ove
           </div>
         </div>
       )}
+      {unheard && !recording && (
+        <div role="alert" className="flex flex-col items-start gap-1.5 rounded-md border border-[var(--color-border)] p-2">
+          <p>Nothing here can turn speech into words yet: transcription is not set up. A recording is still kept, to transcribe later.</p>
+          <div className="flex flex-wrap gap-1.5">
+            <button type="button" onClick={openVoiceSettings} className="rounded bg-[var(--color-accent-fill)] px-2 py-1 text-[var(--color-on-accent)] coarse:min-h-11">Set up transcription</button>
+            <button type="button" onClick={() => void record(true)} className="rounded border border-[var(--color-border)] px-2 py-1 hover:border-[var(--color-accent)] coarse:min-h-11">Record anyway</button>
+          </div>
+        </div>
+      )}
       <div className="flex flex-wrap items-center gap-1.5">
         {recording
           ? <button type="button" onClick={() => void stop()} className="flex items-center gap-1 rounded bg-[var(--color-danger,#e5484d)] px-2 py-1 text-white coarse:min-h-11"><Square size={12} fill="currentColor" />Stop</button>
@@ -398,7 +423,7 @@ function NotebookBody({ notebookId, out, only, onSee }: { /** the panel lies ove
             ? <p>The recording is kept. To turn it into words, {recordsHere() ? "choose a provider in Settings (or download a speech model in the app on your computer)" : "download a speech model or choose a provider in Settings"}, then try again.</p>
             : <p className="text-[var(--color-danger-ink,#e5484d)]">{nb.error}</p>}
           <div className="flex flex-wrap gap-1.5">
-            {noTranscriber(nb.error) && <button type="button" onClick={() => { const s = useApp.getState(); s.setSettingsTab("voice"); s.openSettings(); }} className="rounded bg-[var(--color-accent-fill)] px-2 py-1 text-[var(--color-on-accent)] coarse:min-h-11">Set up transcription</button>}
+            {noTranscriber(nb.error) && <button type="button" onClick={openVoiceSettings} className="rounded bg-[var(--color-accent-fill)] px-2 py-1 text-[var(--color-on-accent)] coarse:min-h-11">Set up transcription</button>}
             {nb.hasAudio && !busy(nb.status) && !recording && <button type="button" onClick={() => void api.processNotebook(notebookId).then(setNb).catch(fail)} className="rounded border border-[var(--color-border)] px-2 py-1 hover:border-[var(--color-accent)] coarse:min-h-11">Try again</button>}
           </div>
         </div>
