@@ -1267,7 +1267,7 @@ const COPY_GONE: &str = "these files were in this chat's own copy of the project
 
 /// The start of every key inside the chat's own copy of the project, once that copy has been cleared away. Its files are
 /// missing because of that, not because anyone undid them, and putting one back would write where nobody looks.
-async fn gone_copy(db: &SqlitePool, chat_id: &str) -> AppResult<Option<String>> {
+pub(crate) async fn gone_copy(db: &SqlitePool, chat_id: &str) -> AppResult<Option<String>> {
     let dir: Option<Option<String>> = sqlx::query_scalar("SELECT work_dir FROM chats WHERE id = ?1").bind(chat_id).fetch_optional(db).await?;
     Ok(dir.flatten().filter(|d| !d.is_empty() && !Path::new(d).exists()).map(|d| key(Path::new(&d)) + "/"))
 }
@@ -1480,7 +1480,9 @@ mod tests {
             record_after(&db, "c", "t1", None, "write", &args, None).await.unwrap();
         }
         assert!(list_for_chat(&db, "c").await.unwrap()[0].files.iter().all(|f| f.unstorable.is_none()));
+        assert!(gone_copy(&db, "c").await.unwrap().is_none());
         std::fs::remove_dir_all(&dir).unwrap();
+        assert!(gone_copy(&db, "c").await.unwrap().is_some()); // the Files panel asks for nothing there
         let c = list_for_chat(&db, "c").await.unwrap().remove(0);
         assert_eq!(
             c.files.iter().map(|f| (f.change.as_str(), f.undone, f.diverged, f.unstorable.as_deref())).collect::<Vec<_>>(),

@@ -30,12 +30,16 @@ pub struct DirEntry {
     pub modified_ms: Option<u64>,
 }
 
-/// The directory the chat's file tools resolve paths against, if it has one.
+/// The directory the chat's file tools resolve paths against, if it has one. `""`: it was the chat's own copy of a
+/// project (a goal's, a competition's), cleared away since, so there is nothing to list or watch.
 #[tauri::command]
 pub async fn chat_working_dir(
     state: State<'_, AppState>,
     chat_id: String,
 ) -> AppResult<Option<String>> {
+    if crate::checkpoints::gone_copy(&state.db, &chat_id).await?.is_some() {
+        return Ok(Some(String::new()));
+    }
     crate::commands::messages::resolve_working_dir(&state.db, &chat_id).await
 }
 
