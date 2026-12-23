@@ -152,7 +152,7 @@ pub fn definitions() -> Vec<Tool> {
             tool_type: "function".into(),
             function: ToolFunction {
                 name: "board_write".into(),
-                description: "Add to a board the user sees: notes, boxes, diamonds, arrows, a Mermaid flowchart, or marks. To change what is there use `edits`, never a second copy drawn on top: each is {item:\"#n\" (its number in board_read), text?, color?, dx?, dy?, x?, y?, w?, h?, delete?}; locked items are refused. Pass `revision` (from board_read, or the one this call returned) with edits: if someone else changed the board since, they are refused. Edges name nodes of this call by id, or an item already on the board as #n (its number in board_read). Nodes without x,y go below what is there; with x,y you place them yourself, so read the board first (a box is about 110x50, a note 170x90). Give board_id, or title for a new board.".into(),
+                description: "Add to a board the user sees: notes, boxes, diamonds, arrows, a Mermaid flowchart, or marks. To change what is there use `edits`, never a second copy drawn on top; locked items are refused. Pass `revision` with edits: if someone else changed the board since, they are refused. Edges name nodes of this call by id, or an item already on the board as #n. Nodes without x,y go below what is there; to place them yourself read the board first (a box is about 110x50, a note 170x90). Give board_id, or title for a new board.".into(),
                 parameters: json!({
                     "type": "object",
                     "properties": {
@@ -184,7 +184,7 @@ pub fn definitions() -> Vec<Tool> {
                         "revision": { "type": "number", "description": "From board_read or your last board_write" },
                         "edits": {
                             "type": "array",
-                            "description": "Change items already on the board by #n: text; color (a box's fill, a note's paper, a line's ink); dx/dy move by; x/y move the top-left to; w/h resize; delete. Arrows stay on the items they join; deleting an item deletes its arrows.",
+                            "description": "Change items by #n (its number in board_read): text; color (a box's fill, a note's paper, a line's ink); dx/dy move by; x/y move the top-left to; w/h resize; delete. Arrows stay on the items they join; deleting an item deletes its arrows.",
                             "items": {
                                 "type": "object",
                                 "properties": {
@@ -217,7 +217,7 @@ pub fn definitions() -> Vec<Tool> {
                         },
                         "notebooks": {
                             "type": "array",
-                            "description": "Put a meeting notebook's card here, or change the one it has: {notebook: its id, tab?: transcript|notes|todos|readings, x?, y?, w?, h?}; 400x500 to read it",
+                            "description": "A meeting notebook's card, put here or changed: {notebook: id, tab?: transcript|notes|todos|readings, x?, y?, w?, h?}",
                             "items": { "type": "object", "properties": { "notebook": { "type": "string" } }, "required": ["notebook"] }
                         },
                         "page": { "description": "Page number or name (a new name adds one)", "type": ["number", "string"] },
