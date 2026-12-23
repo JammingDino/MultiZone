@@ -1421,6 +1421,8 @@ mod agent_tests {
             assert_eq!(z.approvals.is_some(), starter == "beside", "{starter}");
             assert_eq!(z.tool_config.contains("DEPLOY"), starter == "lead", "{starter}");
         }
+        let (quick, _) = crate::commands::messages::answering_zone(&pool, "parent", Some(crate::commands::messages::SIMPLE_ZONE_ID)).await.unwrap();
+        assert!(!quick.tools_enabled.contains("shell_exec"), "Quick chat's own tools, not the chat's zone's");
     }
 
     #[tokio::test]

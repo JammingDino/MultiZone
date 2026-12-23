@@ -1966,6 +1966,9 @@ pub(crate) async fn participant_zone(db: &SqlitePool, chat_id: &str, zone_id: &s
 
 /// The zone answering in this chat as its turn has it: the chat's own, or another (`zone`) beside it or picked for the message.
 pub(crate) async fn answering_zone(db: &SqlitePool, chat_id: &str, zone: Option<&str>) -> AppResult<(Zone, Provider)> {
+    if zone == Some(SIMPLE_ZONE_ID) {
+        return base_zone_and_provider(db).await;
+    }
     let other: Option<String> = sqlx::query_scalar("SELECT id FROM zones WHERE id = ?1 AND id IS NOT (SELECT zone_id FROM chats WHERE id = ?2)")
         .bind(zone)
         .bind(chat_id)

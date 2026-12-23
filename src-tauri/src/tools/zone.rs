@@ -39,7 +39,7 @@ fn change_definition() -> Tool {
                  configuration: model, system prompt, tools, etc.). The switch is \
                  permanent for this chat and takes effect immediately — subsequent steps \
                  in this same turn run under the new zone. Use this when the user's request \
-                 is better handled by another zone. If the requested zone cannot be found, \
+                 is better handled by another zone; one with looser rules asks the user first. If the requested zone cannot be found, \
                  the call returns an error and the conversation simply continues on the \
                  current zone."
                     .into(),
