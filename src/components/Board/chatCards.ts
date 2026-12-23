@@ -194,13 +194,14 @@ useApp.subscribe((s, p) => { if (s.chats !== p.chats) forget(); });
 useChatLocks.subscribe(forget);
 
 /** How many changes each chat has staged for review (review mode), read once for every board and again when its turn ends. */
-const staged = new Map<string, { n: number; asked: boolean }>();
+const staged = new Map<string, { n: number; asked: boolean; files?: string[] }>();
+const stagedNow = (l: Awaited<ReturnType<typeof api.listStagedEdits>>) => ({ n: l.length, asked: false, files: l.map((e) => `${e.displayPath}, +${e.diff.added} -${e.diff.removed}`) });
 const stagedWatch = new Set<() => void>();
 function stagedOf(chat: string): number {
   const e = staged.get(chat);
   if (e) return e.n;
   staged.set(chat, { n: 0, asked: true });
-  api.listStagedEdits(chat).then((l) => { staged.set(chat, { n: l.length, asked: false }); if (l.length) stagedWatch.forEach((f) => f()); }, () => staged.set(chat, { n: 0, asked: false }));
+  api.listStagedEdits(chat).then((l) => { staged.set(chat, stagedNow(l)); if (l.length) stagedWatch.forEach((f) => f()); }, () => staged.set(chat, { n: 0, asked: false }));
   return 0;
 }
 /** What waits for a yes in chat `chat` but a question: its tool approvals and its changes staged for review. */
@@ -209,7 +210,7 @@ const yesOf = (chat: string) => (chat ? (useApp.getState().pendingApprovalByChat
 export function restage(chat: string) {
   const was = staged.get(chat)?.n ?? 0;
   staged.delete(chat);
-  api.listStagedEdits(chat).then((l) => { staged.set(chat, { n: l.length, asked: false }); if (l.length !== was) stagedWatch.forEach((f) => f()); }, () => {});
+  api.listStagedEdits(chat).then((l) => { staged.set(chat, stagedNow(l)); if (l.length !== was) stagedWatch.forEach((f) => f()); }, () => {});
 }
 
 // ── Goals on boards (step 3): each goal's detail, read once for every board that shows it and again when it changes ──
@@ -1312,7 +1313,7 @@ export class ChatCards {
   private askOf(w: WidgetEl, c: WidgetChat, whole: (s: string) => boolean): Ask {
     const s = useApp.getState(), a = s.pendingApprovalByChat[c.id]?.[0], q = s.questionsByChat[c.id]?.[0], ch = staged.get(c.id)?.n ?? 0;
     const open = { text: q && !a ? "Answer it" : "Look at it", run: () => { markSeen(c.id); this.opts.open(c.id); } };
-    if (!a) return { what: q ? q.questions[0]?.question ?? "A question for you" : ch ? reviewWord("changes", ch) : c.word, from: c.title, when: "", open };
+    if (!a) return { what: q ? q.questions[0]?.question ?? "A question for you" : ch ? reviewWord("changes", ch) : c.word, from: c.title, when: "", open, lines: q ? q.questions[0]?.options : staged.get(c.id)?.files };
     const said = approvalLine(a.name, a.arguments).replace("Wants to ", ""), what = said.charAt(0).toUpperCase() + said.slice(1), d = a.diff;
     const answer = (yes: boolean) => () => {
       const now = useApp.getState().pendingApprovalByChat[c.id]?.[0];
@@ -1353,9 +1354,17 @@ export class ChatCards {
           const asks: Ask[] = [];
           for (const c of all) {
             const a = this.askOf(w, c, (t) => rows(t) <= most);
-            used += size + (Math.min(rows(a.what), most) - 1) * line + (asks.length ? rule : 0);
-            if (used + (asks.length + 1 < all.length && (asks.length || look === "chat" || look === "ledger") ? 26 : 0) > area) break;
+            const own = size + (Math.min(rows(a.what), most) - 1) * line + (asks.length ? rule : 0);
+            if (used + own + (asks.length + 1 < all.length && (asks.length || look === "chat" || look === "ledger") ? 26 : 0) > area) break;
+            used += own;
             asks.push(a);
+          }
+          // Room left over says more of each: a question's answers to pick from, the files a change is in.
+          let left = area - used - (all.length > asks.length ? 26 : 0);
+          for (const a of asks) {
+            const of = a.lines ?? [], n = Math.min(of.length, Math.floor((left - 6) / 20));
+            a.lines = n < 1 || (n < 2 && of.length > 1) ? undefined : n === of.length ? of : [...of.slice(0, n - 1), `and ${of.length - n + 1} more`];
+            if (a.lines) left -= 6 + a.lines.length * 20;
           }
           if (asks.length) face.asks = asks;
         }

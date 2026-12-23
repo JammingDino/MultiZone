@@ -1,7 +1,7 @@
 /**
  * Where a sideways strip of tabs rests so that nothing is cut at its left edge (T220): a half letter there reads as
  * a fault, beside the menu button most of all. It rests only where an item starts, and `pad` is the room to add
- * after the last item so that the far end is such a place too. The right edge may cut an item: that says "more".
+ * after the last item so that the far end is such a place too. An item the right edge would cut is hidden at rest (useStripSnap.ts).
  * `starts` are the scroll positions that put each item at the left edge, `max` the furthest the items alone scroll.
  */
 export function stripPlace(items: { start: number; width: number }[], view: number, max: number, active: number): { scroll: number; pad: number } {

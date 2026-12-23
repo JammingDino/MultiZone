@@ -76,7 +76,7 @@ export function ProvidersTab() {
         </div>
         <button
           onClick={() => { setOpenId(null); setAdding(true); }}
-          className="flex items-center gap-1 rounded border border-[var(--color-border)] px-2 py-1 coarse:min-h-10 text-xs hover:border-[var(--color-accent)] hover:text-[var(--color-accent)]"
+          className="flex shrink-0 items-center gap-1 whitespace-nowrap rounded border border-[var(--color-border)] px-2 py-1 coarse:min-h-10 text-xs hover:border-[var(--color-accent)] hover:text-[var(--color-accent)]"
         >
           <Plus size={12} /> Add provider
         </button>

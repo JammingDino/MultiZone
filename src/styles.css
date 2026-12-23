@@ -1693,6 +1693,8 @@ html[data-splash="out"] :is(#root, .mz-overlay) { transition: opacity 260ms cubi
 .mz-wg-askt:hover .mz-wg-what { text-decoration: underline; text-decoration-thickness: 1px; text-underline-offset: 3px; }
 .mz-wg-what { font-weight: 600; font-size: 14px; line-height: 19px; display: -webkit-box; -webkit-line-clamp: var(--what, 2); -webkit-box-orient: vertical; overflow: hidden; overflow-wrap: anywhere; }
 .mz-wg-from { display: flex; gap: 8px; font-size: 12px; line-height: 17px; color: var(--mute); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; } .mz-wg-from > span { min-width: 0; overflow: hidden; text-overflow: ellipsis; }
+.mz-wg-lines { display: block; margin-top: 6px; } .mz-wg-lines > span { display: block; position: relative; height: 20px; padding-left: 14px; font-size: 12.5px; line-height: 20px; color: var(--mute); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.mz-wg-lines > span::before { content: ""; position: absolute; left: 3px; top: 8px; width: 4px; height: 4px; border-radius: 9px; background: currentColor; opacity: .7; }
 .mz-wg-ask .mz-gc-btns { align-items: center; gap: 8px; margin-top: 10px; } .mz-wg-after { font-size: 12px; color: var(--mute); }
 .mz-wg .mz-gc-btn { min-height: 30px; padding: 0 13px; font-weight: 550; color: var(--on); border-color: color-mix(in srgb, var(--on) 26%, transparent); }
 .mz-wg .mz-gc-btn.yes { background: var(--color-accent-fill); border-color: var(--color-accent-fill); color: var(--color-on-accent); }
@@ -1849,6 +1851,7 @@ html[data-splash="out"] :is(#root, .mz-overlay) { transition: opacity 260ms cubi
 .mz-wn > .mz-gc-head .mz-gc-title { flex: 0 1 auto; }
 .mz-wn-sub, .mz-gc-live[data-tab] .mz-gc-live-word { flex: 1 1 0; min-width: 0; font-size: 12px; color: var(--mute); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 .mz-wn-pic { position: relative; flex: 1; min-height: 0; overflow: hidden; pointer-events: none; background: var(--color-bg); color: var(--color-text); font: 14px/1.5 var(--font-family, "Inter", system-ui, sans-serif); }
+.mz-wn:is([data-icon="goal"], [data-icon="automations"]) > .mz-wn-pic::after { content: ""; position: absolute; inset: auto 0 0; height: 28px; background: linear-gradient(transparent, var(--color-bg)); } /* a page that goes on past the card's foot */
 .mz-wn-shot { position: absolute !important; left: 0; top: 0; transform-origin: 0 0; overflow: hidden; contain: strict; display: flex; flex-direction: column; }
 .mz-wn-empty { position: absolute; inset: 0; display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 8px; padding: 12px; text-align: center; font-size: 12.5px; color: var(--color-text-muted); }
 .mz-wn-mark { display: inline-flex; opacity: .7; }
@@ -2041,7 +2044,7 @@ html.light .mz-gc[data-sub="lead"]:is([data-state="idle"], [data-state="done"]):
 .mz-ph button:active { background: var(--color-panel-hover); } .mz-ph > button:disabled { opacity: .4; } .mz-ph > button[aria-expanded="true"] { background: var(--color-panel-hover); }
 .mz-ph-hop { flex: 1; min-width: 0; display: flex; align-items: center; } .mz-ph-hop > button { min-width: 40px; }
 .mz-ph .mz-ph-name { flex: 1; min-width: 0; flex-direction: column; gap: 0; line-height: 1.25; border-radius: 12px; }
-.mz-ph-name b { max-width: 100%; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-weight: 600; } .mz-ph-name i { display: inline-flex; align-items: center; gap: 2px; font-style: normal; font-weight: 500; font-size: 12px; white-space: nowrap; color: var(--color-text-muted); } .mz-ph-name i[data-needs] { color: var(--mz-needs-word, #f0b45a); font-weight: 600; }
+.mz-ph-name b { max-width: 100%; overflow: hidden; display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 2; overflow-wrap: anywhere; font-weight: 600; font-size: 12.5px; line-height: 1.15; } .mz-ph-name i { display: inline-flex; align-items: center; gap: 2px; font-style: normal; font-weight: 500; font-size: 11.5px; white-space: nowrap; color: var(--color-text-muted); } .mz-ph-name i[data-needs] { color: var(--mz-needs-word, #f0b45a); font-weight: 600; }
 .mz-ph .mz-ph-wide { flex: 1; } .mz-ph .mz-ph-done { padding: 0 14px 0 10px; color: var(--color-on-accent); background: var(--color-accent-fill); } .mz-ph .mz-ph-add { background: var(--color-panel-hover); }
 .mz-ph-sheet { position: absolute; z-index: 35; left: 8px; right: 8px; bottom: 8px; max-width: 480px; margin: 0 auto; max-height: calc(100% - 60px); overflow-y: auto; overscroll-behavior: contain; padding: 10px; border-radius: 22px; display: flex; flex-direction: column; gap: 10px; }
 .mz-ph-zoom { display: flex; gap: 6px; } .mz-ph-zoom button { flex: 1; min-width: 44px; height: 44px; display: inline-flex; align-items: center; justify-content: center; gap: 6px; border-radius: 12px; background: var(--color-panel-hover); font-size: 14px; font-weight: 600; font-variant-numeric: tabular-nums; } .mz-ph-zoom button:last-child { flex: 0 0 44px; background: none; color: var(--color-text-muted); }
@@ -2422,7 +2425,7 @@ html.mz-editorial .mz-queue-chip {
   text-align: left;
 }
 .mz-slash-row > svg { flex: none; color: var(--color-text-muted); }
-.mz-slash-row .nm { flex: none; width: 38%; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font: 600 0.8125rem var(--mz-mono); }
+.mz-slash-row .nm { flex: none; width: min(38%, 12rem); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font: 600 0.8125rem var(--mz-mono); }
 .mz-slash-row .ds { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-size: 0.75rem; line-height: 1.35; color: var(--color-text-muted); }
 .mz-slash-row .src { flex: none; font-size: var(--text-2xs); color: var(--color-text-muted); }
 .mz-slash-row .enter { flex: none; padding: 0 0.3125rem; border-radius: 0.25rem; font: var(--text-2xs) var(--mz-mono); background: rgb(255 255 255 / 0.2); }
@@ -3058,6 +3061,32 @@ html.light [data-board-tab] {
 .mz-strip { scroll-snap-type: x mandatory; }
 .mz-phone-tabs.mz-strip > div, .mz-strip [data-nav-item] { scroll-snap-align: start; }
 nav.mz-strip { scroll-padding-left: 0.5rem; }
+.mz-strip > * { transition: opacity 0.12s; } .mz-strip > [data-cut] { opacity: 0; }
+.mz-strip[data-more]::after {
+  content: ""; position: sticky; right: 0; flex: none; align-self: center; width: 8px; height: 8px; margin: 0 2px 0 -10px; pointer-events: none;
+  border: solid var(--color-text-muted); border-width: 1.5px 1.5px 0 0; transform: translateX(-3px) rotate(45deg);
+}
 /* The Zones page's own strip: "Zones" says where you are, and only the page within it is filled in. */
 @media (max-width: 767px) { [data-nav-parent] { background: none; } }
 @container mz-settings (max-width: 40rem) { .mz-settings-tab [data-nav-parent] { background: none; } }
+
+/* A list or page that goes on past its foot fades there, so its last line is never sliced in half. The fade is the last thing
+   in it: at the end of the scroll it lies under everything, on the page's own bottom margin. */
+.mz-fade-end::after {
+  content: ""; display: block; position: sticky; bottom: 0; z-index: 1; height: 1.75rem; flex: none; pointer-events: none;
+  background: linear-gradient(transparent, var(--mz-fade, var(--color-panel)));
+}
+
+/* The command palette on a phone has the whole screen: the keyboard takes its share of the window itself, except on iOS. */
+@media (max-width: 767px) { .mz-pal { max-height: 100%; } @supports (-webkit-touch-callout: none) { .mz-pal { max-height: 64vh; } } }
+
+/* Usage's totals where the columns don't fit side by side (a phone): each name has a line of its own over its figures. */
+.mz-totals { container-type: inline-size; }
+@container (max-width: 30rem) {
+  .mz-totals :is(table, thead, tbody) { display: block; }
+  .mz-totals tr { display: grid; grid-template-columns: repeat(6, minmax(0, 1fr)); align-items: end; }
+  .mz-totals :is(th, td) { padding-inline: 0.25rem; border-bottom: 0; }
+  .mz-totals :is(th, td):is(:first-child, :nth-child(8)) { grid-column: 1 / -1; padding-inline: 0.5rem; }
+  .mz-totals :is(th, td):nth-child(7) { padding-right: 0.5rem; }
+  .mz-totals thead tr { border-bottom: 1px solid var(--color-border); }
+}

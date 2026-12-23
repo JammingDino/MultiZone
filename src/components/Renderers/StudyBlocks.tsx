@@ -249,7 +249,7 @@ export function Flashcard({
         onClick={onFlip}
         title={flipped ? "Show the front" : "Show the answer"}
         className={`relative flex w-full flex-col justify-center rounded-lg border border-[var(--color-border)] bg-[var(--color-bg)] text-left transition-colors hover:border-[var(--color-accent)] ${
-          large ? "min-h-[16.25rem] px-8 py-8" : "min-h-[7.5rem] px-4 py-4"
+          large ? "min-h-[clamp(16.25rem,58cqh,36rem)] px-8 py-8" /* most of the pane it is in */ : "min-h-[7.5rem] px-4 py-4"
         }`}
       >
         <span className="absolute right-2 top-1.5 text-2xs text-[var(--color-text-muted)]">

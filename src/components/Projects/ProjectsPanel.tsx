@@ -53,6 +53,9 @@ export function ProjectsPanel() {
   return (
     <Modal
       onClose={closeProjectsPanel}
+      // As tall as the project is, not half empty; held at the top, so it only ever grows downwards.
+      size="fit"
+      className="self-start mt-[13vh] max-h-[80vh] narrow:mt-0 short:mt-0"
       header={
         <div className="flex items-center gap-1">
           {(["projects", "tags"] as const).map((t) => (

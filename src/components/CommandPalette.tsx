@@ -433,7 +433,7 @@ function Palette() {
       onMouseDown={close}
     >
       <div
-        className="flex max-h-[64vh] w-full max-w-xl flex-col overflow-hidden rounded-xl border border-[var(--color-border)] bg-[var(--color-panel)] shadow-2xl"
+        className="mz-pal flex max-h-[64vh] w-full max-w-xl flex-col overflow-hidden rounded-xl border border-[var(--color-border)] bg-[var(--color-panel)] shadow-2xl"
         ref={panelRef}
         onMouseDown={(e) => e.stopPropagation()}
         role="dialog"
@@ -463,7 +463,7 @@ function Palette() {
             Try another word.
           </EmptyState>
         ) : (
-          <ul ref={listRef} id="palette-results" role="listbox" aria-label="Results" className="flex-1 overflow-y-auto py-1">
+          <ul ref={listRef} id="palette-results" role="listbox" aria-label="Results" className="mz-fade-end flex-1 overflow-y-auto pt-1">
             {results.map((it, i) => {
               const header = it.group !== lastGroup ? it.group : null;
               lastGroup = it.group;
@@ -492,7 +492,7 @@ function Palette() {
                     <span className="min-w-0 flex-1">
                       <span className="block truncate text-sm">{it.label}</span>
                       {it.detail && (
-                        <span className="block truncate text-2xs text-[var(--color-text-muted)]">
+                        <span className="block truncate text-2xs text-[var(--color-text-muted)] narrow:whitespace-normal">
                           {it.detail}
                         </span>
                       )}
