@@ -397,6 +397,78 @@ The other states, after (25 s a state), are as they were:
 - Fix 2 matters most there: at 120 Hz on the laptop and 240 Hz on the 4K screen. At 120 Hz the gain was only reasoned (there are at most 120 frames to save from, not 240).
 - What these save in battery life is unknown. Nothing here reads a battery, and the drawing itself (graphics card) can't be measured without an administrator's rights.
 
+## A long day (23 Dec 2026): does it get heavier the longer it is used?
+
+Until now each run lasted a few minutes. This one plays a working day in a loop, nothing reloaded: 12 chats never opened before (long ones, maths, tables, code, diagrams, pictures), answers streamed and stopped, a new chat typed, two boards opened, panned, zoomed and drawn on, side by side, Settings, search, split panes and a pop-out, themes, a goal, an automation of two steps, a terminal, and chats deleted. 400 chats and 60 boards were there at the start. After every round the page is made to collect its rubbish and is counted. Chromium 131 on the Mac mini, debug build, mock model. The scripts are `t235-*.mjs` in the test harness's `pw` folder. The machine was busy, so nothing here is a speed.
+
+**It did get heavier, and most of that is gone.** The first five rounds are warm-up; the rate is from there on (means of rounds 4 to 6 against 16 to 18, no errors in any run):
+
+| | Before: round 5 → 17 | A round | After: round 5 → 17 | A round | After: round 32 | A round, 17 → 32 |
+|---|---|---|---|---|---|---|
+| Page's own memory (JS heap) | 34.6 → 48.6 MB | +1.2 MB | 33.0 → 35.8 MB | **+0.2 MB** | 37.6 MB | +0.1 MB |
+| Page's process, all of it | 222 → 274 MB | +4.3 MB | 219, 225 → 260, 256 MB | +2.5, +3.4 MB | 269 MB | +0.6 MB |
+| Elements in the page | 6,300 → 6,200 | 0 | the same | 0 | 6,300 | 0 |
+| Of those, no longer on screen | 4,400 → 4,400 | 0 | the same | 0 | 4,400 | 0 |
+| Listeners | 4,040 → 4,020 | 0 | the same | 0 | 4,040 | 0 |
+| Canvases | 56 (9 MB) | 0 | the same | 0 | 56 | 0 |
+| Observers | 22 → 24 | +0.2 | the same | +0.2 | 26 | +0.1 |
+| Timers waiting / repeating | 1 / 2 | 0 | 2 / 2 | 0 | 2 / 2 | 0 |
+| Picture addresses held, frames (iframes) | 0 / 0 | 0 | the same | 0 | 0 / 0 | 0 |
+| Frames, requests a second when idle | 0 / 0 | 0 | the same | 0 | 0 / 0 | 0 |
+| App (Rust): memory | 74 to 108 MB | none seen | 82 to 142 MB | none seen | 92 MB | none |
+| App: threads / open files / connections | 35 / 86 / 6 | 0 | 37 / 88 / 6 | 0 | 36 / 85 / 6 | 0 |
+| Database | 65 → 78 MB | +1.1 MB | the same | +1.1 MB | 95 MB | +1.0 MB |
+
+The database grows by what is written into it. The app's own memory goes up and down by 60 MB with no direction.
+
+### Who held it, and what was done
+
+| What grew | How fast | Now |
+|---|---|---|
+| Answers kept drawn, for going back to a chat | 370 a round, 0.6 MB; the limit (1.5 million characters) was about 30 rounds away, near 25 MB | Limit 600,000 characters: the latest 16 answers of the 12 chats that keep their messages. Older chats are read again anyway. |
+| A copy of the whole skill list for every chat ever opened | 34 a round, 0.4 MB | Chats with the same skills share one list. |
+| Messages of chats answered while nobody had them open (automations, a goal's workers) | every one, until the next chat was opened | Let go 30 s after an answer ends. |
+| The speed readout of every answer, copied for every word that arrives | one an answer | The last 500. |
+| Pictures on boards, and open PDFs (a worker each) with their sharp pages (up to 190 MB a page) | every one, for the life of the page | An open board keeps its own. When it closes: PDFs go, and pictures past about 40 photos, oldest first. |
+| Notebook photos | every one | The last 40. |
+| The text of every file the agent has read (Rust, for merging edits) | every one | 32 MB, oldest first. Its fingerprint stays, so a file changed under the agent is still noticed. |
+
+The day has no PDFs or photos in it and its zone had no file tools, so the last three are counted by tests, not by the run.
+
+**Nothing got slower to go back to.** The 12 chats opened last, four of them with 300 messages: opening them the second time reads nothing from the app and parses nothing, before and after (163 and 160 pieces parsed the first time). Unsent text, the place you had scrolled to and an answer still being written came back the same in both builds, after closing the chat and opening 14 others.
+
+### Left open and out of sight, two windows, a phone
+
+An automation answering every 20 s, a chat and a board of live cards open. Requests from the page to the app, a minute:
+
+| | Before | After |
+|---|---|---|
+| In view | 55 | 39 |
+| Hidden for over 5 minutes | 54 | 38 |
+| Two windows, after one had been hidden (both together) | 169 | 94 |
+
+1. **Every return to the page left one more connection open, for good** (a phone or a browser tab; the desktop window has no such connection). The loop that reads the app's events was told to stop and start again, saw the new "running" mark and carried on beside the new one. Each event was then handled once more, too. Three returns gave four connections; a browser allows six. Now there is always one (`transport.ts`).
+2. **The context meter was read again whenever any chat anywhere started or stopped.** That walks the whole chat on screen. Now only for the chat's own session.
+3. **Each answer in a chat nobody has read asked four questions about its files.** Now they are asked when the chat is opened.
+4. **Goals and automations changed while no board was open were read again each time.** Now they are read when a board next shows them.
+5. **Clocks that ticked unseen** (time left to approve, competing candidates, the notebook's recording time, a working step's light, the automation history's re-read) stop while the window is hidden. A test lists the few that may run on.
+
+### What still grows, and why
+
+- **The page's process, by about 0.6 MB a round after round 17**, of which 0.1 MB is ours to see. The rest is inside Chromium: no element, listener or canvas goes with it. It slows down round by round, and was not traced further.
+- **Four small entries a round in the page's storage:** the view of each board opened and text not sent yet, under 100 bytes each, kept on purpose. A deleted chat's go with it.
+- **Small marks by chat, file or board** (a number or a date each) in the page and in the app, until it is closed.
+
+### Measuring this: a trap
+
+Playwright turns on the browser's network inspector, and the page then keeps a copy of every answer it fetched. That was **27 MB a round**, and looked like a leak of ours. `quiet()` in `t235-lib.mjs` turns it off. Heap snapshots also leave about 50 MB behind, so the figures above come from runs without them.
+
+### Not measured
+
+- **WebView2 and the Mac window.** Chromium stands in for the first; WebKit keeps more (see docs/PERFORMANCE_IDLE.md).
+- **A real phone.** The connection fault was found with a browser window and is tested in the same code.
+- **Real hours.** 33 rounds took 37 minutes; the hidden runs lasted 8.
+
 ## Left for later (measured, not changed)
 
 - **Canvas effects:** particles, mountains, fireflies and matrix were fixed (see Particles, and Other canvas effects above). At 60 fps they went from about 253 to 28, 558 to 26, 258 to 24 and 155 to 56 mW, with the same look. **Puzzle** (82 mW) is now the most expensive and wasn't changed. Every other effect costs 47 mW or less. Stars measured worse as sprites, so they stay as arc fills.
@@ -409,5 +481,4 @@ The other states, after (25 s a state), are as they were:
 - **Activity Monitor's "Energy Impact" score.** It isn't available from the command line, and `powermetrics` needs sudo.
 - **A Retina display.** This display is 1×, so on a 2× screen the canvas effects and layer memory would be about 4× the pixels.
 - **Windows (WebView2) and Android.**
-- **Hours-long idle growth** (leaks). Each scenario here ran for 150 s.
 - **Tauri's own overhead apart from the app.** tao/wry sit inside the 17 MB that is "ours" in the app process. The bare Swift WebView has no Rust.

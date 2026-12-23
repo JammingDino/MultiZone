@@ -154,4 +154,4 @@ Switching between chats read lately is unchanged: they keep their messages and t
 - **Windows was not measured.** WebView2 cannot run here. On the laptop, open Settings > Data > Speed report after an hour's use (it gives the app, page and drawing memory on Windows), then hide the window for six minutes and look again. The Rust give-back on hiding is macOS only: Windows' process heap was not tried, since it could not be measured.
 - **WebKit keeps more than Chromium after use** (page 425 MB against 228): its own caches, which it only lets go under pressure or when hidden.
 - Chromium's drawing process is ~400 MB for the app with nothing open, data or none, against 84 MB for a blank page; the panes are each a composited layer (`will-change: transform` in Trellis) at full size. Not changed: it is how panes move smoothly, and WebView2's own number for it is unknown.
-- Pictures on boards are kept decoded for the life of the page (`paint.ts`, a `shortcut:`); boards of many photos would want that bounded.
+- Pictures on boards: bounded since T235 (docs/RESOURCE_USAGE.md, A long day).
