@@ -24,16 +24,18 @@ export function cannotResume(messages: Message[]): boolean {
   return last?.role === "assistant" && (!last.toolCalls || last.toolCalls === "[]");
 }
 
-/** The answers Stop cut short, by id: from the chat's event log, the last thing the agent saved for the question it was answering. */
+/** The answers Stop cut short, by id: from the chat's event log, the last thing the agent saved for the question it was answering. One carried on with Continue isn't cut short. */
 export function stoppedAnswers(messages: Message[], events: { kind: string; zoneId: string | null; createdAt: number }[]): Set<string> {
   const out = new Set<string>();
   for (const e of events) {
     if (e.kind !== "cancelled" || e.zoneId) continue;
+    let carriedOn = false;
     for (let i = messages.length - 1; i >= 0; i--) {
       const m = messages[i]!;
-      if (m.createdAt > e.createdAt || m.zoneId || m.consultId) continue;
+      if (m.zoneId || m.consultId) continue;
+      if (m.createdAt > e.createdAt) { carriedOn = m.role === "assistant" || (carriedOn && m.role !== "user"); continue; }
       if (m.role === "user") break; // stopped before anything was said: nothing to mark
-      if (m.role === "assistant") { out.add(m.id); break; }
+      if (m.role === "assistant") { if (!carriedOn) out.add(m.id); break; }
     }
   }
   return out;
