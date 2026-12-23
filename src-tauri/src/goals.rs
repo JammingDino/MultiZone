@@ -1084,7 +1084,11 @@ async fn project_of(db: &SqlitePool, named: Option<&str>, folder: &Path) -> AppR
     if folder.as_os_str().is_empty() {
         return Ok(None);
     }
-    Ok(sqlx::query_scalar("SELECT id FROM projects WHERE RTRIM(directory, '/') = ?1 ORDER BY created_at LIMIT 1").bind(folder.to_string_lossy().trim_end_matches('/')).fetch_optional(db).await?)
+    // By the folder itself, not its text: git writes `C:/Work/tides` for a project kept as `C:\Work\tides`. Newest first: of two on one folder, the last wins.
+    let all: Vec<(String, String, String)> =
+        sqlx::query_as("SELECT id, name, directory FROM projects WHERE TRIM(COALESCE(directory, '')) <> '' ORDER BY created_at DESC").fetch_all(db).await?;
+    let folder = folder.canonicalize().map_or_else(|_| folder.to_path_buf(), |f| crate::grants::strip_verbatim(&f));
+    Ok(crate::grants::best_project(&folder, &all).filter(|p| p.exact).map(|p| p.project_id))
 }
 
 /// Who leads a goal that names no zone: the project's own zone, else the first one that can do the work
@@ -2510,6 +2514,18 @@ mod tests {
         assert_eq!(project_of(&db, Some("q"), at).await.unwrap().as_deref(), Some("q"));
         assert_eq!(project_of(&db, None, Path::new("")).await.unwrap(), None);
         assert!(project_of(&db, Some("gone"), at).await.is_err());
+        // The same folder by another name, and of two projects on it the older; a folder inside it is not it.
+        let tmp = tempfile::tempdir().unwrap();
+        let repo = tmp.path().join("Repo");
+        std::fs::create_dir_all(repo.join("app")).unwrap();
+        for (id, dir, at) in [("new", &repo, 6), ("old", &repo.join("app").join(".."), 5)] {
+            sqlx::query("INSERT INTO projects (id, name, directory, created_at, updated_at) VALUES (?1, ?1, ?2, ?3, 0)").bind(id).bind(dir.to_string_lossy()).bind(at).execute(&db).await.unwrap();
+        }
+        assert_eq!(project_of(&db, None, &repo.canonicalize().unwrap()).await.unwrap().as_deref(), Some("old"));
+        assert_eq!(project_of(&db, None, &repo.join("app")).await.unwrap(), None);
+        // As git names it on Windows.
+        #[cfg(windows)]
+        assert_eq!(project_of(&db, None, Path::new(&repo.to_string_lossy().replace('\\', "/"))).await.unwrap().as_deref(), Some("old"));
     }
 
     #[test]
