@@ -347,6 +347,7 @@ impl Place {
 
     /// A new chat's: one made in a project without naming a zone takes the project's.
     async fn new_chat(db: &SqlitePool, project: Option<&str>, zone: Option<&str>) -> AppResult<Self> {
+        let zone = zone.filter(|z| !z.is_empty());
         let default: Option<String> = match zone {
             None => sqlx::query_scalar::<_, Option<String>>("SELECT default_zone_id FROM projects WHERE id = ?1").bind(project).fetch_optional(db).await?.flatten(),
             _ => None,
