@@ -214,21 +214,30 @@ fn failed_error(events: &[(String, Option<String>)], last: Option<(&str, bool)>)
     }
 }
 
-/// The turn ended at the chat's own token limit (not a guests' or an automation's) before its answer was done:
-/// raising the limit goes on with it.
-fn stopped_at_limit(events: &[(String, Option<String>)], last: Option<(&str, bool)>) -> bool {
-    let Some((k, detail)) = events.iter().rev().find(|(k, _)| ENDINGS.contains(&k.as_str())) else { return false };
-    let at_limit = || serde_json::from_str::<serde_json::Value>(detail.as_deref()?).ok()?.get("spent").map(|_| ());
-    k == "spend_limit" && !matches!(last, None | Some(("assistant", false))) && at_limit().is_some()
+/// A lane whose latest turn a limit stopped: the chat's own answer (`lane` None) or one of its other zones.
+struct LaneStop {
+    lane: Option<String>,
+    turn_id: String,
+    detail: serde_json::Value,
+    at: i64,
 }
 
-/// What a limit left to say about the chat's latest turn: nothing once a later turn ran or it was resumed, a message
-/// was edited or removed, or (the token limit) the limit in force now is above what was spent.
-async fn limit_stop(db: &SqlitePool, chat_id: &str) -> (Option<SpendStop>, Option<StopNote>) {
-    let none = (None, None);
-    let turn: Option<(String, i64)> = sqlx::query_as(
-        "SELECT turn_id, created_at FROM session_events
-         WHERE chat_id = ?1 AND kind = 'turn_start' AND zone_id IS NULL AND turn_id IS NOT NULL
+impl LaneStop {
+    /// Stopped by the chat's token limit, not a guests' or an automation's.
+    fn at_token_limit(&self) -> bool {
+        self.detail.get("spent").is_some()
+    }
+
+    fn mid_turn(&self) -> bool {
+        self.detail["midTurn"].as_bool().unwrap_or(true)
+    }
+}
+
+/// The lanes still stopped at a limit in the latest round: the chat's own first, then its zones in their order.
+/// Every lane has its own turns, so each is read by its own last one.
+async fn stopped_lanes(db: &SqlitePool, chat_id: &str) -> Vec<LaneStop> {
+    let since: Option<i64> = sqlx::query_scalar(
+        "SELECT created_at FROM session_events WHERE chat_id = ?1 AND kind = 'turn_start' AND zone_id IS NULL
          ORDER BY created_at DESC, rowid DESC LIMIT 1",
     )
     .bind(chat_id)
@@ -236,35 +245,63 @@ async fn limit_stop(db: &SqlitePool, chat_id: &str) -> (Option<SpendStop>, Optio
     .await
     .ok()
     .flatten();
-    let Some((turn_id, since)) = turn else { return none };
-    if events_since(db, chat_id, since, "'messages_removed', 'message_edited'").await {
-        return none;
+    let Some(since) = since else { return Vec::new() };
+    if events_since(db, chat_id, since, "'messages_removed'").await {
+        return Vec::new();
     }
-    // By time, not turn id: in a chat with several zones any lane may be the one that reached it.
-    let row: Option<(String, i64)> = sqlx::query_as(
-        "SELECT detail, created_at FROM session_events
-         WHERE chat_id = ?1 AND kind = 'spend_limit' AND detail IS NOT NULL AND created_at >= ?2
-           AND NOT EXISTS (SELECT 1 FROM session_events WHERE turn_id = ?3 AND kind = 'resumed')
-         ORDER BY created_at DESC, rowid DESC LIMIT 1",
-    )
+    // From the message they all answer: another zone may have begun before the chat's own did.
+    let kinds = ENDINGS.iter().map(|k| format!("'{k}'")).collect::<Vec<_>>().join(",");
+    let rows: Vec<(Option<String>, Option<String>, String, Option<String>, i64)> = sqlx::query_as(&format!(
+        "SELECT zone_id, turn_id, kind, detail, created_at FROM session_events
+         WHERE chat_id = ?1 AND kind IN ('turn_start', {kinds}) AND created_at >= COALESCE(
+             (SELECT MAX(created_at) FROM messages WHERE chat_id = ?1 AND role = 'user' AND created_at <= ?2), ?2)
+         ORDER BY created_at, rowid",
+    ))
     .bind(chat_id)
     .bind(since)
-    .bind(&turn_id)
-    .fetch_optional(db)
+    .fetch_all(db)
     .await
-    .ok()
-    .flatten();
-    let Some((detail, at)) = row else { return none };
-    let Ok(d) = serde_json::from_str::<serde_json::Value>(&detail) else { return none };
-    if let Some(text) = d["note"].as_str() {
-        return (None, Some(StopNote { text: text.to_string(), at }));
+    .unwrap_or_default();
+    let mut last = std::collections::HashMap::new();
+    for row in rows {
+        last.insert(row.0.clone(), row);
     }
-    let Some(spent) = d["spent"].as_i64() else { return none };
+    let zones: Vec<String> = sqlx::query_scalar("SELECT zone_id FROM chat_zones WHERE chat_id = ?1 ORDER BY rowid")
+        .bind(chat_id)
+        .fetch_all(db)
+        .await
+        .unwrap_or_default();
+    std::iter::once(None)
+        .chain(zones.into_iter().map(Some))
+        .filter_map(|lane| {
+            let (_, turn_id, kind, detail, at) = last.remove(&lane)?;
+            if kind != "spend_limit" {
+                return None;
+            }
+            let detail = serde_json::from_str(&detail?).ok()?;
+            Some(LaneStop { lane, turn_id: turn_id?, detail, at })
+        })
+        .collect()
+}
+
+/// What a limit left to say about the latest round: nothing once a lane ran again, a message was edited or removed,
+/// or (the token limit) the limit in force now is above what was spent.
+async fn limit_stop(db: &SqlitePool, chat_id: &str) -> (Option<SpendStop>, Option<StopNote>) {
+    let stops = stopped_lanes(db, chat_id).await;
+    let Some(first) = stops.iter().map(|l| l.at).min() else { return (None, None) };
+    if edited_since(db, chat_id, first).await {
+        return (None, None);
+    }
+    let note = stops.iter().rev().find_map(|l| Some(StopNote { text: l.detail["note"].as_str()?.to_string(), at: l.at }));
     let cap = super::max_session_tokens(db, chat_id).await;
-    if cap <= 0 || spent < cap {
-        return none;
-    }
-    (Some(SpendStop { spent, cap, mid_turn: d["midTurn"].as_bool().unwrap_or(true), at }), None)
+    let held: Vec<&LaneStop> = stops.iter().filter(|l| l.at_token_limit()).collect();
+    let card = held.iter().filter_map(|l| l.detail["spent"].as_i64()).max().filter(|spent| cap > 0 && *spent >= cap).map(|spent| SpendStop {
+        spent,
+        cap,
+        mid_turn: held.iter().any(|l| l.mid_turn()),
+        at: held.iter().map(|l| l.at).max().unwrap_or_default(),
+    });
+    (card, note)
 }
 
 /// The chat's latest primary turn, if the app did not finish it.
@@ -331,7 +368,7 @@ pub async fn turn_to_resume(db: &SqlitePool, chat_id: &str, retry: bool) -> Opti
         Some(c) => c,
         None if retry && !failure_cleared(db, chat_id, at).await => match failed_error(&events, last) {
             Some(e) => ("failed", Some(e)),
-            None if stopped_at_limit(&events, last) => ("limit", None),
+            None if stopped_lanes(db, chat_id).await.iter().any(LaneStop::at_token_limit) => ("limit", None),
             None => return None,
         },
         None if retry => return None,
@@ -498,16 +535,17 @@ async fn give_back_if_not_started(db: &SqlitePool, chat_id: &str, turn_id: &str)
 
 /// [`resume_note`], with what the zone had done for this message where its request leaves that out: in a chat with
 /// several zones each is sent the round without its own part (`build_multi_model_history`).
-async fn note_for(db: &SqlitePool, chat_id: &str, i: &Interrupted) -> String {
+async fn note_for(db: &SqlitePool, chat_id: &str, i: &Interrupted, lane: Option<&str>) -> String {
     let note = resume_note(i);
     if !super::context::is_multi_model(db, chat_id).await {
         return note;
     }
     let rows: Vec<(String, String, Option<String>)> = sqlx::query_as(
-        "SELECT role, content, tool_calls FROM messages WHERE chat_id = ?1 AND zone_id IS NULL AND role != 'user'
+        "SELECT role, content, tool_calls FROM messages WHERE chat_id = ?1 AND zone_id IS ?2 AND consult_id IS NULL AND role != 'user'
             AND created_at >= (SELECT COALESCE(MAX(created_at), 0) FROM messages WHERE chat_id = ?1 AND role = 'user') ORDER BY created_at, rowid",
     )
     .bind(chat_id)
+    .bind(lane)
     .fetch_all(db)
     .await
     .unwrap_or_default();
@@ -532,14 +570,46 @@ async fn note_for(db: &SqlitePool, chat_id: &str, i: &Interrupted) -> String {
     format!("{note}\n\nYour own part so far is not among the messages above; it is this, and the user sees it:{own}")
 }
 
-async fn nothing_ran(db: &SqlitePool, chat_id: &str, since: i64) -> bool {
-    sqlx::query_scalar::<_, i64>("SELECT COUNT(*) FROM messages WHERE chat_id = ?1 AND role != 'user' AND created_at >= ?2")
-        .bind(chat_id)
-        .bind(since)
-        .fetch_one(db)
-        .await
-        .map(|n| n == 0)
-        .unwrap_or(false)
+/// The chat's own answer (`primary`) and the zones named, together or one after another as the chat is set.
+async fn run_lanes(
+    ctx: &EngineCtx,
+    sink: &StreamSink,
+    chat_id: &str,
+    primary: Option<&TurnOverride>,
+    lanes: Vec<(String, Option<String>)>,
+    cancel: Arc<AtomicBool>,
+) -> AppResult<()> {
+    let together = !lanes.is_empty() && super::resolve_perspective_mode(&ctx.db, chat_id).await == "parallel";
+    let own = async {
+        match primary {
+            Some(ov) => run_agentic_loop(ctx, sink, chat_id, ov, cancel.clone()).await,
+            None => Ok(()),
+        }
+    };
+    let others = lanes.into_iter().map(|(zone, note)| {
+        let (ctx, sink, chat_id, cancel) = (ctx.clone(), sink.clone(), chat_id.to_string(), cancel.clone());
+        // Spawned or not, `carry`: the turn's tools check locks as whoever started it.
+        crate::chat_lock::carry(async move {
+            if let Err(e) = super::run_perspective(&ctx, &sink, &chat_id, &zone, note, cancel).await {
+                tracing::warn!("perspective zone {zone} error: {e}");
+                sink.emit_persp(&chat_id, &zone, StreamPayload::Error { message: e.to_string() });
+            }
+        })
+    });
+    if together {
+        let handles: Vec<_> = others.map(tokio::spawn).collect();
+        let result = own.await;
+        for h in handles {
+            let _ = h.await;
+        }
+        result
+    } else {
+        let result = own.await;
+        for lane in others {
+            lane.await;
+        }
+        result
+    }
 }
 
 /// Resume the chat's interrupted run (window and `POST /api/chats/:id/resume`).
@@ -558,7 +628,7 @@ pub(crate) fn run_resume_owned_as(
 }
 
 /// The turn to go on with, now this caller's alone, and what Stop sets.
-async fn claim(ctx: &EngineCtx, chat_id: &str, ov: &TurnOverride) -> AppResult<(Interrupted, Arc<AtomicBool>)> {
+async fn claim(ctx: &EngineCtx, chat_id: &str, ov: &TurnOverride) -> AppResult<(Interrupted, Vec<LaneStop>, Arc<AtomicBool>)> {
     // Checked and claimed under one lock: two resumes must not both run.
     let mut streams = ctx.active_streams.write().await;
     if streams.contains_key(chat_id) {
@@ -567,15 +637,17 @@ async fn claim(ctx: &EngineCtx, chat_id: &str, ov: &TurnOverride) -> AppResult<(
     let Some(i) = turn_to_resume(&ctx.db, chat_id, true).await else {
         return Err(AppError::Invalid("Nothing to resume: this chat's last run finished.".into()));
     };
+    let mut stops = stopped_lanes(&ctx.db, chat_id).await;
+    stops.retain(LaneStop::at_token_limit);
     let cancel = Arc::new(AtomicBool::new(false));
     streams.insert(chat_id.to_string(), cancel.clone());
     super::note_watched(&ctx.db, chat_id, ov).await;
-    Ok((i, cancel))
+    Ok((i, stops, cancel))
 }
 
 async fn resume_as(ctx: &EngineCtx, sink: &StreamSink, chat_id: &str, ov: TurnOverride) -> AppResult<()> {
     crate::chat_lock::ensure_open(&ctx.db, chat_id).await?;
-    let (i, cancel) = claim(ctx, chat_id, &ov).await?;
+    let (i, mut sides, cancel) = claim(ctx, chat_id, &ov).await?;
     crate::keep_alive::sync(sink.app(), &ctx.active_streams).await;
     // A guest's question goes on as the guest's turn (and never takes up the host's plan again).
     let asked = match ov.guest {
@@ -586,32 +658,34 @@ async fn resume_as(ctx: &EngineCtx, sink: &StreamSink, chat_id: &str, ov: TurnOv
     if i.reason == "stopped" && matches!(asked, Ok(None)) {
         crate::plans::resume_latest_stopped(&ctx.db, chat_id).await?;
     }
-    crate::events::record(
-        &ctx.db,
-        chat_id,
-        Some(&i.turn_id),
-        None,
-        "resumed",
-        resumed_label(i.reason),
-        None,
-    )
-    .await;
-    // The interrupted turn's changed files died with its tracker; its checkpoint still has them.
-    crate::turn_changes::record_from_checkpoint(&ctx.db, chat_id, &i.turn_id).await;
-    // Stopped at the limit before anything ran: every zone answers, with nothing to tell them.
-    let unanswered = i.reason == "limit" && nothing_ran(&ctx.db, chat_id, i.at).await;
-    let note = if unanswered { None } else { Some(note_for(&ctx.db, chat_id, &i).await) };
+    // The chat's own answer is left alone when only other zones stopped at the limit.
+    let own = sides.iter().position(|l| l.lane.is_none()).map(|n| sides.remove(n));
+    let primary = i.reason != "limit" || own.is_some();
+    if primary {
+        crate::events::record(&ctx.db, chat_id, Some(&i.turn_id), None, "resumed", resumed_label(i.reason), None).await;
+        // The interrupted turn's changed files died with its tracker; its checkpoint still has them.
+        crate::turn_changes::record_from_checkpoint(&ctx.db, chat_id, &i.turn_id).await;
+    }
+    // Stopped before it did anything: nothing to tell it.
+    let note = if !primary || (i.reason == "limit" && own.as_ref().is_some_and(|l| !l.mid_turn())) {
+        None
+    } else {
+        Some(note_for(&ctx.db, chat_id, &i, None).await)
+    };
+    let mut lanes = Vec::new();
+    for l in sides {
+        let Some(zone) = l.lane.clone() else { continue };
+        crate::events::record(&ctx.db, chat_id, Some(&l.turn_id), Some(&zone), "resumed", resumed_label("limit"), None).await;
+        let why = Interrupted { reason: "limit", ..i.clone() };
+        let note = if l.mid_turn() { Some(note_for(&ctx.db, chat_id, &why, Some(&zone)).await) } else { None };
+        lanes.push((zone, note));
+    }
     let result = match asked {
         Err(e) => Err(e),
         Ok(guest) => {
             let ov = TurnOverride { note, guest, ..ov };
             let _guest_turn = crate::remote::share::GuestTurn::enter(chat_id, ov.guest.as_ref());
-            if unanswered {
-                super::run_turn(ctx, sink, chat_id, &ov, cancel.clone()).await;
-                Ok(())
-            } else {
-                run_agentic_loop(ctx, sink, chat_id, &ov, cancel.clone()).await
-            }
+            run_lanes(ctx, sink, chat_id, primary.then_some(&ov), lanes, cancel.clone()).await
         }
     };
     // Before `end_turn` lets go of the chat, so a second Retry can't come between.
@@ -776,6 +850,48 @@ mod tests {
         assert!(turn_to_resume(&db, "w-cap", true).await.is_none(), "an automation's limit is not raised from the chat");
     }
 
+    /// Two zones: whichever the limit stopped goes on, and one that finished is left alone.
+    #[tokio::test]
+    async fn raising_the_limit_goes_on_with_every_zone_it_stopped_and_no_other() {
+        let db = SqlitePool::connect("sqlite::memory:").await.unwrap();
+        crate::db::MIGRATOR.run(&db).await.unwrap();
+        for q in [
+            "INSERT INTO zones (id, name, model, created_at, updated_at) VALUES ('zb', 'B', 'm', 0, 0)",
+            "INSERT INTO chats (id, title, spend_limit, created_at, updated_at) VALUES ('w-two', 't', 100, 0, 0)",
+            "INSERT INTO chat_zones (chat_id, zone_id) VALUES ('w-two', 'zb')",
+            "INSERT INTO messages (id, chat_id, role, content, created_at) VALUES ('m', 'w-two', 'user', '[]', 1)",
+        ] {
+            sqlx::query(q).execute(&db).await.unwrap();
+        }
+        let ctx = EngineCtx { db, http: Default::default(), active_streams: Default::default(), tool_approvals: Default::default() };
+        let stop = serde_json::json!({ "spent": 120, "cap": 100, "midTurn": false });
+        // (the chat's own ending, the other zone's) -> which lanes go on
+        for (own, other, goes) in [
+            ("turn_end", "spend_limit", vec![Some("zb")]),
+            ("spend_limit", "turn_end", vec![None]),
+            ("spend_limit", "spend_limit", vec![None, Some("zb")]),
+        ] {
+            sqlx::query("DELETE FROM session_events").execute(&ctx.db).await.unwrap();
+            // The other zone may start first.
+            for (lane, turn, end) in [(Some("zb"), "tb", other), (None, "ta", own)] {
+                crate::events::record(&ctx.db, "w-two", Some(turn), lane, "turn_start", "", None).await;
+                crate::events::record(&ctx.db, "w-two", Some(turn), lane, end, "", (end == "spend_limit").then(|| stop.clone())).await;
+            }
+            assert!(limit_stop(&ctx.db, "w-two").await.0.is_some(), "{own} {other}");
+            let (i, stops, _) = claim(&ctx, "w-two", &TurnOverride::default()).await.unwrap();
+            assert_eq!(i.reason, "limit", "{own} {other}");
+            assert_eq!(stops.iter().map(|l| l.lane.as_deref()).collect::<Vec<_>>(), goes, "{own} {other}");
+            assert!(claim(&ctx, "w-two", &TurnOverride::default()).await.is_err(), "a second press, while it runs");
+            ctx.active_streams.write().await.clear();
+            // And after: each is marked as picked up, so nothing is offered again.
+            for l in stops {
+                crate::events::record(&ctx.db, "w-two", Some(&l.turn_id), l.lane.as_deref(), "resumed", "", None).await;
+            }
+            assert!(limit_stop(&ctx.db, "w-two").await.0.is_none(), "{own} {other}");
+            assert!(claim(&ctx, "w-two", &TurnOverride::default()).await.is_err(), "a second press, after it");
+        }
+    }
+
     #[tokio::test]
     async fn a_cut_off_answer_that_was_deleted_is_not_offered() {
         let db = SqlitePool::connect("sqlite::memory:").await.unwrap();
@@ -812,10 +928,10 @@ mod tests {
         }
         let i = Interrupted { chat_id: "c".into(), chat_title: "t".into(), turn_id: "t".into(), reason: "crash", error: None, at: 0 };
         sqlx::query("UPDATE messages SET zone_id = NULL").execute(&db).await.unwrap();
-        assert_eq!(note_for(&db, "c", &i).await, resume_note(&i), "a chat with one zone has it in the messages above");
+        assert_eq!(note_for(&db, "c", &i, None).await, resume_note(&i), "a chat with one zone has it in the messages above");
         sqlx::query("UPDATE messages SET zone_id = 'zb' WHERE id = 'b'").execute(&db).await.unwrap();
         sqlx::query("INSERT INTO chat_zones (chat_id, zone_id) VALUES ('c', 'zb')").execute(&db).await.unwrap();
-        let note = note_for(&db, "c", &i).await;
+        let note = note_for(&db, "c", &i, None).await;
         for has in ["It starts with a", "bash", "make", "built"] {
             assert!(note.contains(has), "{has}: {note}");
         }

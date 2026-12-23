@@ -1314,7 +1314,7 @@ pub async fn run_regenerate_participant_entry(
             let ov = TurnOverride { guest, ..TurnOverride::default() };
             let _guest_turn = crate::remote::share::GuestTurn::enter(chat_id, ov.guest.as_ref());
             match &zone_id {
-                Some(z) => run_perspective(ctx, sink, chat_id, z, cancel.clone()).await,
+                Some(z) => run_perspective(ctx, sink, chat_id, z, None, cancel.clone()).await,
                 None => run_agentic_loop(ctx, sink, chat_id, &ov, cancel.clone()).await,
             }
         }
@@ -2410,7 +2410,7 @@ async fn run_turn_inner(
             let chat_id = chat_id.to_string();
             let cancel = cancel.clone();
             handles.push(tokio::spawn(crate::chat_lock::carry(async move {
-                if let Err(e) = run_perspective(&ctx, &sink, &chat_id, &zone_id, cancel).await {
+                if let Err(e) = run_perspective(&ctx, &sink, &chat_id, &zone_id, None, cancel).await {
                     tracing::warn!("perspective zone {zone_id} error: {e}");
                     sink.emit_persp(
                         &chat_id,
@@ -2434,7 +2434,7 @@ async fn run_turn_inner(
             if cancel.load(Ordering::Relaxed) {
                 break;
             }
-            if let Err(e) = run_perspective(ctx, sink, chat_id, &zone_id, cancel.clone()).await {
+            if let Err(e) = run_perspective(ctx, sink, chat_id, &zone_id, None, cancel.clone()).await {
                 tracing::warn!("perspective zone {zone_id} error: {e}");
                 sink.emit_persp(
                     chat_id,
@@ -5508,6 +5508,8 @@ async fn run_perspective(
     sink: &StreamSink,
     chat_id: &str,
     zone_id: &str,
+    // What a run that goes on is told (`resume`).
+    note: Option<String>,
     cancel: Arc<AtomicBool>,
 ) -> AppResult<()> {
     if cancel.load(Ordering::Relaxed) {
@@ -5523,7 +5525,7 @@ async fn run_perspective(
         agent_driven: false,
         unattended: false,
         sandbox: Default::default(),
-        consult_note: None,
+        consult_note: note,
         journal: None,
         replay: false,
         cost_stop: None,

@@ -1905,6 +1905,8 @@ export const useApp = create<AppStore>()(batchable((set, get) => ({
         const spendLimitByChat = { ...s.spendLimitByChat };
         const msgs = messagesByChat[chatId] ?? [];
         const current = chatPersp[perspectiveZoneId];
+        // Only this zone goes on after a raised limit: no event of the chat's own takes the card away in other windows.
+        if (event.type === "assistant_start" && !s.turnByChat[chatId] && !Object.keys(chatTurns).length) delete spendLimitByChat[chatId];
 
         // A perspective never sees `user_message_saved` (that's the primary's
         // event), so its turn opens at the first event of its stream and is
