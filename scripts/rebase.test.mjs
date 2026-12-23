@@ -17,6 +17,15 @@ test("what was typed stays, inside the config too, and where both changed the sa
   assert.deepEqual(rebase(was, mine, now), { ...was, password: "typed", config: { path: "/typed", globs: ["*.pdf", "*.png"], recursive: true } });
 });
 
+test("a zone's tool settings, an object kept as text, are told apart by field too (T271)", () => {
+  const text = (o, n) => JSON.stringify(o, null, n);
+  const old = { toolConfig: text({ a: 1, list: ["x", "y"] }) };
+  const now = { toolConfig: text({ a: 1, list: ["x"] }) };
+  assert.equal(rebase(old, { toolConfig: text({ list: ["x", "y"], a: 1 }, 2) }, now).toolConfig, now.toolConfig, "only written out otherwise: nothing of the form's");
+  assert.deepEqual(JSON.parse(rebase(old, { toolConfig: text({ a: 2, list: ["x", "y"] }, 2) }, now).toolConfig), { a: 2, list: ["x"] });
+  assert.equal(rebase(old, { toolConfig: "{ half" }, now).toolConfig, "{ half", "being typed: left alone");
+});
+
 test("a field emptied in the form stays empty", () => {
   assert.equal(rebase({ zoneId: "z", n: 1 }, { zoneId: null, n: 1 }, { zoneId: "z", n: 2 }).zoneId, null);
 });

@@ -1988,6 +1988,20 @@ pub async fn delete_board(app: AppHandle, state: State<'_, AppState>, board_id: 
     Ok(())
 }
 
+/// A line is drawn every moment while `work` changes the board: what is still there when it is done, and what `work` said.
+#[cfg(test)]
+pub(crate) async fn drawn_during<T>(pool: &SqlitePool, id: &str, work: impl std::future::Future<Output = T>) -> (Vec<String>, T) {
+    let drawing = async {
+        for n in 0..40 {
+            edit(pool, id, |_, items| { items.push(json!({ "t": "note", "x": 0, "y": 0, "w": 9, "h": 9, "s": format!("line {n}"), "bg": "x", "at": n })); Ok(true) }).await.unwrap();
+            tokio::time::sleep(std::time::Duration::from_millis(1)).await;
+        }
+    };
+    let (_, out) = tokio::join!(drawing, work);
+    let items = get(pool, id).await.unwrap().items.unwrap();
+    (items.as_array().unwrap().iter().filter_map(|i| i["s"].as_str()).filter(|s| s.starts_with("line")).map(str::to_string).collect(), out)
+}
+
 #[cfg(test)]
 mod tests {
     #[test]
@@ -2415,19 +2429,6 @@ mod tests {
         assert!(bytes < 2000, "versions hold references, not pictures: {bytes}");
         let a = v["versions"].as_array().unwrap().iter().find(|x| x["label"] == "a").unwrap()["id"].as_str().unwrap().to_string();
         assert_eq!(restore_version(&pool, &b.id, &a).await.unwrap().items.unwrap()[0]["src"], json!(img));
-    }
-
-    /// A line is drawn every moment while `work` changes the board: what is still there when it is done, and what `work` said.
-    async fn drawn_during<T>(pool: &SqlitePool, id: &str, work: impl std::future::Future<Output = T>) -> (Vec<String>, T) {
-        let drawing = async {
-            for n in 0..40 {
-                edit(pool, id, |_, items| { items.push(json!({ "t": "note", "x": 0, "y": 0, "w": 9, "h": 9, "s": format!("line {n}"), "bg": "x", "at": n })); Ok(true) }).await.unwrap();
-                tokio::time::sleep(std::time::Duration::from_millis(1)).await;
-            }
-        };
-        let (_, out) = tokio::join!(drawing, work);
-        let items = get(pool, id).await.unwrap().items.unwrap();
-        (items.as_array().unwrap().iter().filter_map(|i| i["s"].as_str()).filter(|s| s.starts_with("line")).map(str::to_string).collect(), out)
     }
 
     #[tokio::test]

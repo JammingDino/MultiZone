@@ -250,12 +250,17 @@ pub async fn get_project(db: &SqlitePool, id: &str) -> AppResult<Project> {
         .ok_or_else(|| AppError::NotFound(format!("project {id}")))
 }
 
+/// Held by whatever writes more than one column of a project.
+pub(crate) static SAVING: tokio::sync::Mutex<()> = tokio::sync::Mutex::const_new(());
+
 /// Create or update a project: validate what was sent, keep what was not.
 ///
 /// Only the fields present are validated. A project whose stored directory has
 /// since been deleted must still be renamable, so the merged row is not
 /// re-checked — only what this write changes.
 pub async fn save_project(db: &SqlitePool, input: ProjectInput) -> AppResult<Project> {
+    // One at a time: each writes the whole row, with what it was not given as it read it.
+    let _one = SAVING.lock().await;
     let old = match &input.id {
         Some(id) => get_project(db, id).await.ok(),
         None => None,
@@ -906,5 +911,18 @@ mod tests {
         sqlx::query("UPDATE chats SET plan_entry = 'ask' WHERE id = 'c'").execute(&db).await.unwrap();
         assert_eq!(crate::plans::PlanEntry::load(&db, "c", zone).await, crate::plans::PlanEntry::Ask);
         assert_eq!(crate::commands::messages::max_session_tokens(&db, "c").await, 7000);
+    }
+
+    /// The editor on one device, an agent's PATCH and a phone, each changing something else of one project at once.
+    #[tokio::test]
+    async fn changes_to_a_project_at_the_same_time_all_stay() {
+        let db = db().await;
+        let p = save_project(&db, input(json!({ "name": "P" }))).await.unwrap();
+        let set = |k: &str, v: Value| save_project(&db, input(json!({ "id": p.id, k: v })));
+        let (a, b, c, d) = tokio::join!(set("name", json!("New")), set("contextSnippet", json!("Be brief.")), set("spendLimit", json!(5)), set("approvals", json!({ "planEntry": "manual" })));
+        for r in [a, b, c, d] { r.unwrap(); }
+        let q = get_project(&db, &p.id).await.unwrap();
+        assert_eq!((q.name.as_str(), q.context_snippet.as_deref(), q.spend_limit), ("New", Some("Be brief."), Some(5)));
+        assert!(q.approvals.is_some_and(|a| a.contains("manual")));
     }
 }

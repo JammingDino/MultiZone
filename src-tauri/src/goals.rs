@@ -1788,10 +1788,16 @@ pub fn files_note(files: &[(String, String)]) -> String {
     format!("\n\nFiles downloaded by the worker:\n{}", files.iter().map(|(n, p)| format!("- {n}: {p}")).collect::<Vec<_>>().join("\n"))
 }
 
-/// Put a note on the goal's board: three columns, each new note under the last in its column.
 async fn add_to_board(app: &AppHandle, db: &SqlitePool, board_id: &str, text: &str, colour: &str) {
+    if put_note(db, board_id, text, colour).await.is_ok() {
+        crate::commands::boards::announce(app, board_id, false, None);
+    }
+}
+
+/// Put a note on the goal's board: three columns, each new note under the last in its column.
+async fn put_note(db: &SqlitePool, board_id: &str, text: &str, colour: &str) -> AppResult<()> {
     const W: f64 = 360.0;
-    let put = crate::commands::boards::edit(db, board_id, |_, items| {
+    crate::commands::boards::edit(db, board_id, |_, items| {
         let notes = items.iter().filter(|i| i["t"] == "note").count();
         let x = 40.0 + (notes % 3) as f64 * (W + 30.0);
         let num = |i: &Value, k: &str| i[k].as_f64().unwrap_or(0.0);
@@ -1803,10 +1809,9 @@ async fn add_to_board(app: &AppHandle, db: &SqlitePool, board_id: &str, text: &s
             + 30.0;
         items.push(json!({ "t": "note", "id": new_id(), "x": x, "y": y, "w": W, "h": note_height(text, W), "s": text, "bg": colour }));
         Ok(true)
-    });
-    if put.await.is_ok() {
-        crate::commands::boards::announce(app, board_id, false, None);
-    }
+    })
+    .await?;
+    Ok(())
 }
 
 /// Every item of a general goal is finished: the lead judges the results against the finish line.
@@ -2075,10 +2080,11 @@ async fn new_feedback(db: &SqlitePool, id: &str) -> AppResult<Vec<GoalCard>> {
     .await?)
 }
 
+/// The lead has read these answers. One given again during its turn is not among them, and waits for the next.
 async fn fed_back(db: &SqlitePool, cards: &[GoalCard]) -> AppResult<()> {
     let now = now_ts();
     for c in cards {
-        sqlx::query("UPDATE goal_cards SET fed_back_at = ?2 WHERE id = ?1").bind(&c.id).bind(now).execute(db).await?;
+        sqlx::query("UPDATE goal_cards SET fed_back_at = ?2 WHERE id = ?1 AND answered_at IS ?3").bind(&c.id).bind(now).bind(c.answered_at).execute(db).await?;
     }
     Ok(())
 }
@@ -2477,6 +2483,33 @@ async fn unlock(dir: &Path) {
 
 #[cfg(test)]
 mod tests {
+    #[tokio::test]
+    async fn a_goals_results_leave_what_is_drawn_on_its_board_meanwhile() {
+        let db = sqlx::sqlite::SqlitePoolOptions::new().max_connections(1).connect("sqlite::memory:").await.unwrap();
+        crate::db::MIGRATOR.run(&db).await.unwrap();
+        let b = crate::commands::boards::create(&db, &json!({ "title": "G" })).await.unwrap();
+        let (lines, ()) = crate::commands::boards::drawn_during(&db, &b.id, async {
+            for n in 0..8 { put_note(&db, &b.id, &format!("Result {n}"), "#bfdbfe").await.unwrap(); }
+        }).await;
+        assert_eq!(lines.len(), 40);
+        assert_eq!(crate::commands::boards::get(&db, &b.id).await.unwrap().items.unwrap().as_array().unwrap().len(), 48);
+    }
+
+    /// The lead's turn takes minutes; a comment added to a card meanwhile is one it hasn't read.
+    #[tokio::test]
+    async fn an_answer_changed_while_the_lead_reads_it_reaches_the_next_check_in() {
+        let db = SqlitePool::connect("sqlite::memory:").await.unwrap();
+        crate::db::MIGRATOR.run(&db).await.unwrap();
+        sqlx::query("INSERT INTO goals (id, title, description, folder, base_branch, goal_branch, status, created_at, updated_at) VALUES ('g', 't', 'd', '/f', 'main', 'goal/g', 'running', 0, 0)").execute(&db).await.unwrap();
+        sqlx::query("INSERT INTO goal_cards (id, goal_id, kind, title, rating, answered_at, created_at) VALUES ('a', 'g', 'item', 'A', 8, 5, 0), ('b', 'g', 'item', 'B', 7, 5, 0)").execute(&db).await.unwrap();
+        let read = new_feedback(&db, "g").await.unwrap();
+        assert_eq!(read.len(), 2);
+        sqlx::query("UPDATE goal_cards SET comment = 'the button is too small', answered_at = 9, fed_back_at = NULL WHERE id = 'a'").execute(&db).await.unwrap();
+        fed_back(&db, &read).await.unwrap();
+        let next = new_feedback(&db, "g").await.unwrap();
+        assert_eq!(next.iter().map(|c| c.id.as_str()).collect::<Vec<_>>(), ["a"]);
+    }
+
     #[tokio::test]
     async fn a_zone_that_goes_with_its_chat_is_refused() {
         let db = SqlitePool::connect("sqlite::memory:").await.unwrap();

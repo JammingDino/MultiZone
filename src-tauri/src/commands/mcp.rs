@@ -239,9 +239,11 @@ async fn delete_server(db: &SqlitePool, id: &str) -> AppResult<bool> {
         // A list that isn't JSON is left as found rather than failing the delete.
         let Ok(list) = serde_json::from_str::<Vec<String>>(&tools) else { continue };
         let kept: Vec<&String> = list.iter().filter(|t| !t.starts_with(&prefix)).collect();
-        sqlx::query("UPDATE zones SET tools_enabled = ?1 WHERE id = ?2")
+        // `updated_at` too: by it an open zone editor takes the change in, or its next save would put the tools back.
+        sqlx::query("UPDATE zones SET tools_enabled = ?1, updated_at = MAX(?3, updated_at + 1) WHERE id = ?2")
             .bind(serde_json::to_string(&kept)?)
             .bind(&zone)
+            .bind(now_ts())
             .execute(&mut *tx)
             .await?;
     }
@@ -631,6 +633,8 @@ mod tests {
         let lists: Vec<String> = sqlx::query_scalar("SELECT tools_enabled FROM zones WHERE id IN ('z1','z2','z3') ORDER BY id").fetch_all(&db).await.unwrap();
         assert_eq!(lists, vec![r#"["web_search","mcp__s2__fetch"]"#, "[]", r#"["mcp__s2__fetch"]"#]);
         assert!(!delete_server(&db, "s1").await.unwrap(), "a second delete finds nothing");
+        let seen: i64 = sqlx::query_scalar("SELECT updated_at FROM zones WHERE id = 'z1'").fetch_one(&db).await.unwrap();
+        assert!(seen > 1, "an open editor hears of it, or its next save would put the tools back");
     }
 
     fn tool(name: &str, description: &str) -> DiscoveredTool {

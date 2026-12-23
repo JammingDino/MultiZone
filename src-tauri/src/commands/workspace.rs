@@ -398,6 +398,8 @@ pub async fn write_workspace_file(path: String, content: String, modified_ms: Op
     if !p.is_file() {
         return Err(AppError::Invalid(format!("{path} is not an existing file")));
     }
+    // The lock agents' edits take: one of theirs between the check below and the write would be lost.
+    let _lease = crate::tools::filesystem::lease(&[p.to_path_buf()]).await;
     // By name: digits in a path (an error code, to `lib/errors.ts`) had this read as a server's fault.
     let name = |p: &Path| p.file_name().unwrap_or_default().to_string_lossy().into_owned();
     let now = tokio::fs::metadata(p).await.ok().and_then(|m| saved_at(&m));

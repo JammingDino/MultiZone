@@ -1039,6 +1039,22 @@ pub async fn write_cards_check(db: &SqlitePool, chat_id: &str, args: &Value) -> 
     cards.iter().any(|c| c["chat"].as_str().filter(|c| !c.is_empty()).is_none()).then(|| "every card needs the chat's id in `chat`".into())
 }
 
+/// The page `want` names (from 0), added to the board when it is the one after the last.
+async fn open_page(db: &SqlitePool, id: &str, want: &Value) -> Result<usize, String> {
+    if want.is_null() { return Ok(0); }
+    let mut tries = 0;
+    loop {
+        let cur = boards::get(db, id).await.map_err(|e| e.to_string())?;
+        let (page, new_pages) = resolve_page(&cur.pages, want)?;
+        let Some(np) = new_pages else { return Ok(page) };
+        match boards::update(db, id, &json!({ "pages": np, "baseRev": cur.updated_at })).await {
+            Err(AppError::Conflict(_)) if tries < 12 => tries += 1, // someone drew: the page is added to what is there now
+            Err(e) => return Err(e.to_string()),
+            Ok(_) => return Ok(page),
+        }
+    }
+}
+
 pub async fn write(args: &Value, db: &SqlitePool, chat_id: &str, app: &tauri::AppHandle) -> AppResult<String> {
     let err = |m: &str| Ok(json!({ "error": m }).to_string());
     let mut g = Graph { direction: if args["direction"] == "right" { "right".into() } else { "down".into() }, ..Default::default() };
@@ -1087,20 +1103,7 @@ pub async fn write(args: &Value, db: &SqlitePool, chat_id: &str, app: &tauri::Ap
     if args.get("unit").is_some() || args.get("scale").is_some() {
         if let Err(e) = boards::update(db, &id, &json!({ "unit": args["unit"], "scale": args["scale"] })).await { return err(&e.to_string()); }
     }
-    let mut page = 0;
-    if !args["page"].is_null() {
-        for tries in 0.. {
-            let cur = match boards::get(db, &id).await { Ok(b) => b, Err(e) => return err(&e.to_string()) };
-            let (p, new_pages) = match resolve_page(&cur.pages, &args["page"]) { Ok(r) => r, Err(e) => return err(&e) };
-            page = p;
-            let Some(np) = new_pages else { break };
-            match boards::update(db, &id, &json!({ "pages": np, "baseRev": cur.updated_at })).await {
-                Err(AppError::Conflict(_)) if tries < 12 => continue, // someone drew: the page is added to what is there now
-                Err(e) => return err(&e.to_string()),
-                Ok(_) => break,
-            }
-        }
-    }
+    let page = match open_page(db, &id, &args["page"]).await { Ok(p) => p, Err(e) => return err(&e) };
     let mut revision = args["revision"].as_i64();
     if !edits.is_empty() && revision.is_none() {
         revision = last_read(chat_id, &id);
@@ -1467,5 +1470,21 @@ mod tests {
         assert_eq!((last_read("c-unit", "b-unit"), last_read("c-other", "b-unit"), last_read("c-unit", "b-other")), (Some(7), None, None));
         note_read("c-unit", "b-unit", 9);
         assert_eq!(last_read("c-unit", "b-unit"), Some(9));
+    }
+
+    #[tokio::test]
+    async fn an_agents_new_page_keeps_what_is_drawn_and_the_page_another_adds_meanwhile() {
+        let pool = sqlx::sqlite::SqlitePoolOptions::new().max_connections(1).connect("sqlite::memory:").await.unwrap();
+        crate::db::MIGRATOR.run(&pool).await.unwrap();
+        let b = boards::create(&pool, &json!({ "title": "R" })).await.unwrap();
+        let (lines, _) = boards::drawn_during(&pool, &b.id, async {
+            for n in 0..6 {
+                let (one, two) = (json!(format!("Mine {n}")), json!(format!("Theirs {n}")));
+                let (x, y) = tokio::join!(open_page(&pool, &b.id, &one), open_page(&pool, &b.id, &two));
+                assert_ne!(x.unwrap(), y.unwrap());
+            }
+        }).await;
+        assert_eq!(lines.len(), 40);
+        assert_eq!(boards::get(&pool, &b.id).await.unwrap().pages.as_array().unwrap().len(), 13);
     }
 }

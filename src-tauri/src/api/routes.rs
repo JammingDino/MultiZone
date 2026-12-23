@@ -1369,20 +1369,24 @@ pub async fn zone_sandbox_allow(State(st): State<ApiState>, Path(id): Path<Strin
     let path = required(&body, "path")?;
     let remove = body.get("remove").and_then(Value::as_bool).unwrap_or(false);
     let app = app_state(&st);
+    let mut tx = app.db.begin_with(crate::db::WRITE).await.map_err(|e| ApiError(e.into()))?;
     let row: Option<(Option<String>,)> = sqlx::query_as("SELECT tool_config FROM zones WHERE id = ?1")
         .bind(&id)
-        .fetch_optional(&app.db)
+        .fetch_optional(&mut *tx)
         .await
         .map_err(|e| ApiError(e.into()))?;
     let Some((cfg,)) = row else { return Err(bad(format!("no zone {id}"))) };
     let home = crate::secret_places::home();
     let new = crate::sandbox::edit_allowed(cfg.as_deref().unwrap_or("{}"), &path, remove, &home).map_err(bad)?;
-    sqlx::query("UPDATE zones SET tool_config = ?2 WHERE id = ?1")
+    // `updated_at` too: by it an open editor takes the change in, or its next save would put the old list back.
+    sqlx::query("UPDATE zones SET tool_config = ?2, updated_at = MAX(?3, updated_at + 1) WHERE id = ?1")
         .bind(&id)
         .bind(&new)
-        .execute(&app.db)
+        .bind(commands::now_ts())
+        .execute(&mut *tx)
         .await
         .map_err(|e| ApiError(e.into()))?;
+    tx.commit().await.map_err(|e| ApiError(e.into()))?;
     let allowed = crate::sandbox::allowed_folders(&serde_json::from_str(&new).unwrap_or_default());
     Ok(Json(serde_json::json!({ "zoneId": id, "allowed": allowed })).into_response())
 }

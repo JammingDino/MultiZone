@@ -409,6 +409,28 @@ async fn a_chat_run_once_hands_to_asks_until_you_write_to_it() {
     assert!(!asks("made").await, "yours does");
 }
 
+/// Saved while a look at the mailbox is being written down: its place in the mail is not put back, nor kept for other mail.
+#[tokio::test]
+async fn a_save_and_a_look_at_once_keep_the_place_of_the_look() {
+    std::env::set_var("MULTIZONE_SECRETS", "db");
+    // One connection: a second one to `:memory:` is another, empty database.
+    let db = sqlx::sqlite::SqlitePoolOptions::new().max_connections(1).connect("sqlite::memory:").await.unwrap();
+    crate::db::MIGRATOR.run(&db).await.unwrap();
+    let mk = |id: Option<String>, prompt: &str| TriggerInput { id, kind: "calendar".into(), prompt: prompt.into(), config: Some(json!({ "mode": "new" })), ..Default::default() };
+    let id = upsert(&db, mk(None, "p")).await.unwrap().id;
+    let mut lost = vec![];
+    for n in 1..=20 {
+        let row = get_row(&db, &id).await.unwrap().unwrap();
+        let (saved, looked) = tokio::join!(upsert(&db, mk(Some(id.clone()), "other words")), record(&db, &row, vec![], vec![], Mark::State(json!({ "lastUid": n })), false, false));
+        (saved.unwrap(), looked.unwrap());
+        if get_row(&db, &id).await.unwrap().unwrap().state()["lastUid"] != n { lost.push(n); }
+        let (paused, looked) = tokio::join!(set_enabled(&db, &id, n % 2 == 0), record(&db, &row, vec![], vec![], Mark::State(json!({ "lastUid": -n })), false, false));
+        (paused.unwrap(), looked.unwrap());
+        if n % 2 == 1 && get_row(&db, &id).await.unwrap().unwrap().state()["lastUid"] != -n { lost.push(-n); }
+    }
+    assert!(lost.is_empty(), "{lost:?}");
+}
+
 #[tokio::test]
 async fn saving_a_schedule_leaves_its_clock_alone_unless_the_times_changed() {
     let db = db().await;

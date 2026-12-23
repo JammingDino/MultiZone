@@ -2496,6 +2496,16 @@ mod tests {
     }
 
     #[tokio::test]
+    async fn what_is_drawn_while_a_share_starts_stays() {
+        let db = sqlx::sqlite::SqlitePoolOptions::new().max_connections(1).connect("sqlite::memory:").await.unwrap();
+        crate::db::MIGRATOR.run(&db).await.unwrap();
+        let b = crate::commands::boards::create(&db, &json!({ "title": "B" })).await.unwrap();
+        let (lines, share) = crate::commands::boards::drawn_during(&db, &b.id, start_board(&db, &b.id, None, None)).await;
+        assert!(share.is_ok());
+        assert_eq!(lines.len(), 40);
+    }
+
+    #[tokio::test]
     async fn a_shared_board_holds_what_an_older_app_can_keep_a_copy_of() {
         let db = board_db().await;
         let note = |mb: usize| json!([{ "t": "note", "s": "a".repeat(mb << 20) }]);

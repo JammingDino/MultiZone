@@ -205,6 +205,8 @@ mod tests {
 /// matches nothing, is the model having rewritten the plan, and that is the one
 /// thing the approval was supposed to prevent.
 async fn sync_active_plan(args: &Value, db: &SqlitePool, plan: plans::Plan) -> AppResult<String> {
+    let _one = plans::STEPS.lock().await;
+    let plan = plans::get(db, &plan.id).await?;
     let approved = plan.parsed_steps();
     let incoming = args
         .get("steps")
