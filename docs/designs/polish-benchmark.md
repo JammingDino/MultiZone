@@ -495,3 +495,57 @@ Goal frame (41), automation frame (47; one "far out" design with 45 and 46), boa
 - Board surfaces were re-shot and re-marked after my first seed put notes under the top toolbar.
 - Not pictured: docked Add panel; automation Change form on some variants.
 - Stills cannot show: motion, hover and focus order, touch and pen feel, speed, Windows, a real 4K 240 Hz screen or the Surface. The rubric's Motion and Keyboard/touch criteria were not marked.
+
+## Round 34 against round 33, marked blind (23 Dec)
+
+After T202a, b, c and T205 (calmer menus and panes, the Grid cards, plainer words). Every picture was retaken and paired with round 33, sides random; markers saw the six still-picture criteria and the sheets, not which was newer. Scores are comparable inside this table only, not with round 33's own single-picture marks. 278 pairs.
+
+| Group | Pairs | Round 33 | Round 34 | Newer / older / same better |
+|---|---|---|---|---|
+| All | 278 | 6.79 | 7.10 | 164 / 4 / 110 |
+| Laptop | 110 | 7.03 | 7.31 | 59 / 1 / 50 |
+| 4K | 76 | 6.79 | 7.00 | 38 / 2 / 36 |
+| Phone | 92 | 6.51 | 6.93 | 67 / 1 / 24 |
+| Dark | 173 | 6.71 | 7.04 | 107 / 2 / 64 |
+| Light | 105 | 6.93 | 7.21 | 57 / 2 / 46 |
+| Settings and zone editor | 74 | 6.74 | 7.09 | 59 / 0 / 15 |
+| Home, sidebar, menus, palette | 30 | 6.85 | 7.19 | 20 / 0 / 10 |
+| Chats and notices | 30 | 7.24 | 7.34 | 15 / 1 / 14 |
+| Panes, first run, help, guest | 24 | 6.71 | 7.17 | 10 / 0 / 14 |
+| Goals, automations, search, projects | 24 | 6.90 | 7.22 | 10 / 0 / 14 |
+| Boards 17-20 | 24 | 6.88 | 7.29 | 14 / 0 / 10 |
+| Grid 40-49 | 72 | 6.59 | 6.85 | 36 / 3 / 33 |
+
+By criterion (old, new, reference apps): consistency 7.13, 7.35, 8.33; hierarchy 6.39, 6.81, 8.00; states 6.94, 7.02, 7.22; wording 6.87, 7.42, 8.00; fit 5.70, 6.19, 7.33; belongs 7.70, 7.82, 8.44. Wording and hierarchy moved most; states and belongs barely moved.
+
+Biggest rises: first run 5.75 to 7.42, memory 6.00 to 7.50, usage 5.92 to 7.17, slash menu 5.78 to 7.00, automations 5.81 to 6.97. Did not move: window opened on the Grid (5.75 to 5.83), far-out cards, Everything, projects, guest, help, palette.
+
+**Against the reference apps** (9 pairs, the round 33 pictures): the reference was preferred in all 9, 7.89 against our 6.87. Widest: Linear settings 8.50 to our 6.67, Notion search against our Add menu 7.50 to 5.67.
+
+**Agreement.** 14 pairs went to three markers: same verdict on 13, a split on 1, never opposite; scores differed by 0.43 on average, 1.17 at most. The 4K Grid pairs had one marker.
+
+**Older judged better (faults to fix)**
+- A card opened on the Grid, 4K dark: the composer and "Jump to latest" cover the message and table. A real fault; the card is too small for both.
+- Add menu, phone: a description line ("Its steps and progress, in detail") sits under the "Notes, maths and paper" heading and reads as a stray item. A real fault.
+- Add menu, laptop light: the old list explained each item. The one-line list is as designed; this is a matter of taste (7.2 to 7.3 on score).
+- A chat, 4K light: the Files pane says "Open a chat to see its files" with a chat open. Seen once; the other three sizes list the files. Not reproduced or explained yet.
+
+**Twelve weakest screens now**
+1. Window opened from the Grid, phone 4.8, laptop 6.0: the window hangs off the edge, so lines start mid-word.
+2. Widgets, phone 5.3: four small tiles of unequal height in an empty screen, one title cut short.
+3. Card opened, 4K 5.7: composer and "Jump to latest" sit on the text.
+4. Tabs, phone 5.8: a stray clipped letter from the scrolled tab sits beside the menu button.
+5. Settings, Data, phone 5.8: a wall of long grey paragraphs.
+6. A card far out, phone 5.9, 4K 6.2: one tiny card lost in an empty canvas.
+7. Review cards, phone 6.0: three tiny cards, names wrapped onto two lines.
+8. A board, phone 6.0: the diagram is a small strip in a large empty screen.
+9. Goal steps, 4K 6.0: in the review card the "10" button wraps alone and text shows below the comment box.
+10. Automation frame, phone 6.2: one thin card in an empty grid.
+11. Settings, Zones, phone 6.2: the tab strip is cut at both ends and two tabs look selected.
+12. Add menu, phone 6.3: the stray line above.
+
+**How the pictures were made, and limits**
+- The first phone pictures of this round were shot without touch sizing (the harness's first browser tab loses it), and some 4K Grid pictures had the Add panel left docked by an earlier step. All were retaken and marked again; the faulty ones are in no number above.
+- Mock provider, hand-written answers, test text edited in throwaway profiles to read as a person wrote it. Some goal cards show the mock's number filler, as in round 33.
+- Not pictured: the automation's Change form, the docked Add panel outside laptop dark (not marked), the arrow chip on laptop, right-click on phone.
+- Stills cannot show motion, hover, focus order, touch and pen feel or speed.
