@@ -12,8 +12,10 @@ const held = new Map<string, Held>(), users = new Map<string, number>(), reading
 export const noteWatch = new Set<(id: string) => void>();
 const put = (id: string, h: Held) => { held.set(id, h); noteWatch.forEach((f) => f(id)); };
 export const noteOf = (id: string): Held => held.get(id) ?? NONE;
-/** What a change of it answered: shown at once, before the news of it comes round. */
-export const putNote = (nb: Notebook) => put(nb.id, { nb, full: true, gone: false, error: null });
+/** Its words are not kept for nobody. */
+const brief = (nb: Notebook): Notebook => ({ ...nb, segments: [], lines: [], timeline: [], entries: [] });
+/** What a change of it answered: shown at once, before the news of it comes round. Answered after its last card went, it isn't kept as whole: no news of it is read from then on. */
+export const putNote = (nb: Notebook) => put(nb.id, users.has(nb.id) ? { nb, full: true, gone: false, error: null } : { nb: brief(nb), full: false, gone: false, error: null });
 
 function read(id: string) {
   if (reading.has(id)) { reading.set(id, true); return; } // changed while it was being read: once more after
@@ -37,13 +39,15 @@ export function useNote(id: string): Held {
     listen();
     users.set(id, (users.get(id) ?? 0) + 1);
     if (!noteOf(id).full) read(id);
-    return () => { const n = users.get(id)! - 1; users.set(id, n); if (!n) { users.delete(id); const h = held.get(id); if (h?.nb) held.set(id, { ...h, full: false, nb: { ...h.nb, segments: [], lines: [], timeline: [], entries: [] } }); } }; // its words are not kept for nobody
+    return () => { const n = users.get(id)! - 1; users.set(id, n); if (!n) { users.delete(id); const h = held.get(id); if (h?.nb) held.set(id, { ...h, full: false, nb: brief(h.nb) }); } };
   }, [id]);
   return useSyncExternalStore(watch, () => noteOf(id));
 }
 
 /** Told which board's notebooks changed. */
-const boards = new Set<(boardId: string) => void>();
+const boards = new Set<(boardId?: string) => void>();
+/** Read again after a gap in the events: any of them may have changed in it. */
+export const rereadNotes = () => { users.forEach((_, id) => read(id)); boards.forEach((f) => f()); };
 /** The notebooks of board `boardId` (all of them without), names and states only, as they change. */
 export function watchNotes(boardId: string | undefined, got: (all: Notebook[]) => void): () => void {
   let off = false, soon = 0;
@@ -52,7 +56,7 @@ export function watchNotes(boardId: string | undefined, got: (all: Notebook[]) =
     for (const nb of l) if (!held.get(nb.id)?.full) put(nb.id, { nb, full: false, gone: false, error: null });
     got(l);
   }, () => {}); // not read (the app is away): what is shown stays, and the next change asks again
-  const hear = (b: string) => { if (boardId && b !== boardId) return; window.clearTimeout(soon); soon = window.setTimeout(ask, 150); };
+  const hear = (b?: string) => { if (boardId && b && b !== boardId) return; window.clearTimeout(soon); soon = window.setTimeout(ask, 150); };
   listen(); boards.add(hear); ask();
   return () => { off = true; window.clearTimeout(soon); boards.delete(hear); };
 }

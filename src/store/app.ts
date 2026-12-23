@@ -47,6 +47,7 @@ import {
 import { afterPaint } from "@/lib/afterPaint";
 import { phoneNow } from "@/lib/mobileLayout";
 import { rereadAutomationRuns } from "@/lib/automationRuns";
+import { rereadNotes } from "@/lib/notebooks";
 import { startupAnimation } from "@/lib/splash";
 import { SIDE_DEFAULT } from "@/lib/sideWidths";
 import { UI_PX, followsScreen, sizesFor, thisScreen } from "@/lib/uiScale";
@@ -2624,7 +2625,9 @@ export const useApp = create<AppStore>()(batchable((set, get) => ({
   },
   async resyncAfterReconnect() {
     void get().refreshChats().catch(() => {});
+    void get().loadBoards();
     rereadAutomationRuns();
+    rereadNotes();
     // The chat on screen is read again too: an answer that finished while the screen was off (or the stream was down)
     // is in the database even if no event said so. Not while a turn here is streaming into it.
     const open = get().activeChatId;

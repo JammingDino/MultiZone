@@ -3,10 +3,13 @@ import type { UsageTrends } from "./types";
 const DAY_MS = 86_400_000;
 
 /** The local `YYYY-MM-DD` of `ms`, as the server keys its days. */
-const dayKey = (ms: number) => {
+export const dayKey = (ms: number) => {
   const d = new Date(ms);
   return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, "0")}-${String(d.getDate()).padStart(2, "0")}`;
 };
+
+/** The last `n` days, oldest first. Counted from noon: 24 hours back from just after midnight skips the day the clocks went forward. */
+export const lastDays = (n: number, now = Date.now()) => Array.from({ length: n }, (_, i) => dayKey(new Date(now).setHours(12) - (n - 1 - i) * DAY_MS));
 
 /**
  * The weekly reading (in %) carried forward at the daily average (BT 6), at

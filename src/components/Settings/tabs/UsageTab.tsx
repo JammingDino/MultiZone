@@ -10,22 +10,13 @@ import { ChartBlock } from "@/components/Renderers/ChartBlock";
 import type { ChartData } from "@/lib/chart";
 import type { LifetimeUsage, ModelPrice, ProjectUsage, UsageDay, UsageHistory, UsageTrends } from "@/lib/types";
 import { UsageNudgeCard } from "../UsageNudge";
-import { projection } from "@/lib/usagePace";
+import { dayKey, lastDays, projection } from "@/lib/usagePace";
 import { reportError } from "@/lib/reportError";
 
 const CLI_LABELS: Record<string, string> = { claude: "Claude Code", codex: "Codex" };
 const DAY_MS = 86_400_000;
 const WEEKDAYS = ["Mon", "Tue", "Wed", "Thu", "Fri", "Sat", "Sun"];
 const pct = (x: number) => Math.round(x * 1000) / 10;
-
-/** The local `YYYY-MM-DD` of `ms`, as the server keys `usage_daily`. */
-function dayKey(ms: number): string {
-  const d = new Date(ms);
-  return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, "0")}-${String(d.getDate()).padStart(2, "0")}`;
-}
-
-/** The last `n` days, oldest first. */
-const lastDays = (n: number) => Array.from({ length: n }, (_, i) => dayKey(Date.now() - (n - 1 - i) * DAY_MS));
 
 /** "7 Nov": a day the axis and the table can both print. */
 const short = (day: string) => new Date(`${day}T00:00`).toLocaleDateString([], { day: "numeric", month: "short" });
