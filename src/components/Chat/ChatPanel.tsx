@@ -1,4 +1,5 @@
 import { memo, useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { focusBack } from "@/lib/keyboard";
 import { serverOfTool, withMcpToolRule } from "@/lib/mcpToolRule";
 import { closeFind, openFind } from "@/lib/chatFind";
 import { useRevealBrowser } from "@/components/Workspace/BrowserPanel";
@@ -954,6 +955,10 @@ function ToolApprovalBanner({
     () => new Set((diff?.hunks ?? []).map((h) => h.index)),
   );
 
+  // The card takes the composer's place, and the focus that was in it: someone using keys is put on
+  // the card (never on Approve, where the Enter that sent the message would answer it).
+  useEffect(() => { if (approvalKey) focusBack(`[${APPROVAL_ATTR}="${approvalKey}"]`); }, [approvalKey]);
+
   let argsDisplay = toolArguments;
   let parsedArgs: any = null;
   try {
@@ -1027,7 +1032,7 @@ function ToolApprovalBanner({
   return (
     // On a phone (a landscape one is ~390px tall) the card is compact, so the
     // conversation it asks about stays in view above it.
-    <div {...(approvalKey ? { [APPROVAL_ATTR]: approvalKey } : {})} className="rounded-xl border border-[var(--color-accent)]/40 bg-[var(--color-panel)] p-4 narrow:p-3">
+    <div {...(approvalKey ? { [APPROVAL_ATTR]: approvalKey } : {})} role="group" aria-label={`Allow ${shownTool.label}?`} tabIndex={-1} className="rounded-xl border border-[var(--color-accent)]/40 bg-[var(--color-panel)] p-4 narrow:p-3">
           <div className="mb-3 flex items-center gap-3 narrow:mb-2">
             <span className="flex h-9 w-9 shrink-0 items-center justify-center rounded-xl bg-[var(--color-accent)]/15 text-[var(--color-accent)]"><ShieldAlert size={18} /></span>
             <div className="min-w-0 flex-1 leading-snug">

@@ -580,21 +580,21 @@ const ChatRow = memo(function ChatRow({ chat, editing, regenerating, awaitingApp
           {chat.title}
         </span>
       )}
-      {regenerating && <Loader2 size={12} className="shrink-0 animate-spin text-[var(--color-accent)]" />}
+      {regenerating && <Loader2 role="img" aria-label="Working" size={12} className="shrink-0 animate-spin text-[var(--color-accent)]" />}
       {lock && (
-        <span className="shrink-0 text-[var(--color-text-muted)]" title={lock === "open" ? "Unlocked until you lock it or restart" : "Locked"}>
+        <span role="img" aria-label={lock === "open" ? "Unlocked" : "Locked"} className="shrink-0 text-[var(--color-text-muted)]" title={lock === "open" ? "Unlocked until you lock it or restart" : "Locked"}>
           {lock === "open" ? <LockOpen size={12} /> : <Lock size={12} />}
         </span>
       )}
       {/* A chat the quick assistant started (0.22.2): its tag shows as a bolt, not a dot. */}
       {!editing && tagLinks.some((t) => t.name.toLowerCase() === "quick") && (
-        <span title="Started in the quick assistant" className="shrink-0" data-testid="quick-marker">
+        <span role="img" aria-label="Started in the quick assistant" title="Started in the quick assistant" className="shrink-0" data-testid="quick-marker">
           <Zap size={11} className="text-amber-500" />
         </span>
       )}
       {/* Tags as dots, inline, so every row is the same height. */}
       {!editing && tagLinks.some((t) => t.name.toLowerCase() !== "quick") && (
-        <span className="flex shrink-0 gap-0.5" title={tagLinks.map((t) => t.name).join(", ")}>
+        <span role="img" aria-label={`Tags: ${tagLinks.filter((t) => t.name.toLowerCase() !== "quick").map((t) => t.name).join(", ")}`} className="flex shrink-0 gap-0.5" title={tagLinks.map((t) => t.name).join(", ")}>
           {tagLinks.filter((t) => t.name.toLowerCase() !== "quick").slice(0, 3).map((t) => (
             <span key={t.tagId} className="h-1.5 w-1.5 rounded-full" style={{ background: t.color ?? "var(--color-text-muted)" }} />
           ))}
@@ -604,13 +604,15 @@ const ChatRow = memo(function ChatRow({ chat, editing, regenerating, awaitingApp
           background sub-agents: without a marker here the request is
           invisible until it times out and auto-denies. */}
       {awaitingApproval && (
-        <span title="Waiting for your approval" className="shrink-0">
+        <span role="img" aria-label="Waiting for your approval" title="Waiting for your approval" className="shrink-0">
           <ShieldAlert size={13} className="animate-pulse text-amber-500" />
         </span>
       )}
       {/* A run a crash or an outage interrupted (0.22.0): open it to resume. */}
       {interrupted && (
         <span
+          role="img"
+          aria-label={interrupted === "outage" ? "Stopped on a model error" : "Cut off when MultiZone closed"}
           title={interrupted === "outage"
             ? "Stopped on a model error. Open it to carry on"
             : "Cut off when MultiZone closed. Open it to carry on"}
@@ -653,6 +655,12 @@ export function RowMore({ name, onOpen }: { name: string; onOpen: (e: React.Mous
   );
 }
 
+/** A rename finished by key: the box goes, so the focus goes back to its row. */
+export function focusRowAfter(box: Element) {
+  const row = box.closest<HTMLElement>("[data-row]");
+  setTimeout(() => row?.focus());
+}
+
 /** Renaming in place, the old name selected so typing replaces it. `onDone(null)` is Escape. */
 function TitleInput({ title, onDone }: { title: string; onDone: (title: string | null) => void }) {
   const [value, setValue] = useState(title);
@@ -663,7 +671,9 @@ function TitleInput({ title, onDone }: { title: string; onDone: (title: string |
       onFocus={(e) => e.target.select()}
       onChange={(e) => setValue(e.target.value)}
       onBlur={() => onDone(value)}
+      aria-label="Chat name"
       onKeyDown={(e) => {
+        if (e.key === "Enter" || e.key === "Escape") focusRowAfter(e.currentTarget);
         if (e.key === "Enter") onDone(value);
         if (e.key === "Escape") { e.stopPropagation(); onDone(null); }
       }}

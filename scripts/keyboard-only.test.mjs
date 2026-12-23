@@ -16,3 +16,26 @@ test("getting a new answer, or resending, leaves the focus in the composer", () 
   assert.match(src("components/Message/MessageActions.tsx"), /blur\(\);\s*backToComposer\(chatId\);/);
   assert.match(src("components/Message/Message.tsx"), /backToComposer\(chatId\)/);
 });
+
+test("renaming in the sidebar by key puts the focus back on the row, and the box has a name", () => {
+  assert.match(src("components/Sidebar/ChatList.tsx"), /aria-label="Chat name"/);
+  for (const f of ["ChatList", "BoardList"]) assert.match(src(`components/Sidebar/${f}.tsx`), /focusRowAfter\(e\.currentTarget\)/);
+});
+
+test("an approval that takes the composer's place gets the focus on its card, not on Approve", () => {
+  const s = src("components/Chat/ChatPanel.tsx");
+  assert.match(s, /role="group" aria-label=\{`Allow \$\{shownTool\.label\}\?`\} tabIndex=\{-1\}/);
+  assert.match(s, /focusBack\(`\[\$\{APPROVAL_ATTR\}="\$\{approvalKey\}"\]`\)/);
+  assert.doesNotMatch(s, /autoFocus[^>]*>\s*(<[^>]*>\s*)?Approve/);
+});
+
+test("a sidebar row says its state by name, not only by an icon", () => {
+  const s = src("components/Sidebar/ChatList.tsx");
+  for (const name of ["Waiting for your approval", "Locked", "Working", "Cut off when MultiZone closed"]) assert.match(s, new RegExp(`aria-label=.{0,60}${name}`), name);
+});
+
+test("the waiting bar: named buttons, and answering one keeps the focus", () => {
+  const s = src("components/Remote/ApprovalQueue.tsx");
+  assert.match(s, /aria-expanded=\{expanded\}/);
+  assert.match(s, /focusBack\("\[data-approval-queue\] button, textarea\[data-composer\]"\)/);
+});

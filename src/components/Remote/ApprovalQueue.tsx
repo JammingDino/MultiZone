@@ -15,6 +15,7 @@
  * indistinguishable from the model having decided not to.
  */
 
+import { focusBack } from "@/lib/keyboard";
 import { useCallback, useEffect, useState } from "react";
 import { Check, ChevronDown, ChevronUp, ShieldQuestion, X } from "lucide-react";
 import { PRIMARY_ACTION } from "@/lib/chrome";
@@ -111,6 +112,7 @@ export function ApprovalQueue() {
     // Dropped from the list immediately: the answer is final and a row that
     // lingers invites a second tap on a decision already made.
     setQueue((q) => q.filter((i) => i.key !== item.key));
+    focusBack("[data-approval-queue] button, textarea[data-composer]"); // the pressed button goes with its row
     try {
       await api.respondToolApproval(item.chatId, item.zoneId, approved);
     } catch {
@@ -123,7 +125,7 @@ export function ApprovalQueue() {
   const first = queue[0];
 
   return (
-    <div className="border-b border-[var(--color-accent)]/30 bg-[var(--color-accent)]/10">
+    <div data-approval-queue="" role="region" aria-label="Waiting for your approval" className="border-b border-[var(--color-accent)]/30 bg-[var(--color-accent)]/10">
       <div className="flex items-center gap-3 px-4 py-3 coarse:py-3.5">
         <span className="flex h-9 w-9 shrink-0 items-center justify-center rounded-xl bg-[var(--color-accent)]/15 text-[var(--color-accent)]"><ShieldQuestion size={18} /></span>
         <div className="min-w-0 flex-1 leading-snug">
@@ -138,7 +140,8 @@ export function ApprovalQueue() {
           <button
             onClick={() => setExpanded((v) => !v)}
             className="shrink-0 rounded-lg border border-[var(--color-border)] bg-[var(--color-panel)] p-2 coarse:flex coarse:size-11 coarse:items-center coarse:justify-center"
-            aria-label={expanded ? "Collapse" : "Expand"}
+            aria-label={expanded ? "Hide the waiting tool calls" : "Show the waiting tool calls"}
+            aria-expanded={expanded}
           >
             {expanded ? <ChevronUp size={16} /> : <ChevronDown size={16} />}
           </button>
