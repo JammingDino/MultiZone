@@ -3016,6 +3016,7 @@ function OpenBoard({ boardId, onGone }: { boardId: string; onGone: () => void })
   const newNote = (x: number, y: number) => api.createNotebook({ boardId, new: true, card: false }).then((n) => {
     putNote(n.id, x, y);
     if (window.matchMedia("(max-width: 640px)").matches) { sel.current = []; setSelN(0); redraw(); setNoteSheet(n.id); } // too small to record from there: it fills the screen, as when it is tapped
+    else seeNew({ x, y, w: FRESH[0], h: FRESH[1] });
   }, (e) => setNote(plainError(e)));
   /** The board's notebook button: a new recording's card in the middle, or the one here nothing was recorded in yet. */
   const openNotebook = () => {

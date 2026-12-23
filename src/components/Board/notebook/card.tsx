@@ -81,7 +81,7 @@ export function NotebookView({ id, it, w, h, tier, board, handle, sheet }: ViewP
   }, 3000, !!sent && !!computer && sent.nb?.status !== "ready" && sent.nb?.status !== "failed");
 
   // ── The strip ──
-  const low = tier === 1 && !sheet && h < 116, wide = Math.max(40, Math.floor(w) - 24 - (low && sound ? 32 : 0)), lines = nb?.lines, kept = keep?.strip;
+  const low = tier === 1 && !sheet && h < (has ? 104 : 112), /* no room for its second line */ wide = Math.max(40, Math.floor(w) - 24 - (low && sound ? 32 : 0)), lines = nb?.lines, kept = keep?.strip;
   const bars = useMemo(() => (lines?.length ? stripOf(lines, ms, barsIn(wide)) : kept ? keptStrip(kept, barsIn(wide)) : Array.from({ length: barsIn(wide) }, () => ({ who: -1, much: 0 }))), [lines, kept, ms, wide]);
   const found = useMemo(() => (q?.trim() && lines ? findLines(lines, q) : null), [q, lines]);
   const rows = useMemo(() => (nb ? rowsOf(nb, q ?? "", found ?? []) : []), [nb, q, found]);
@@ -171,7 +171,7 @@ export function NotebookView({ id, it, w, h, tier, board, handle, sheet }: ViewP
   const room = () => { if (!sheet) board.grow(...LIVE); }; // for what was added, under the buttons
   const start = <>
     <div className="nb-acts nb-start"><button type="button" className="nb-btn yes" onClick={() => void record()}><Mic size={13} />Record</button><button type="button" className="nb-btn" onClick={() => file.current?.click()} title="Bring in a recording, or drop one on the card"><FileAudio size={13} />Audio file…</button>
-      <div className="nb-acts nb-early"><button type="button" className="nb-btn" onClick={() => { room(); bench.pickPhoto(); }} aria-label="Photo" title="Take or choose a photo; you check the number read"><Camera size={13} /><span>Photo</span></button><button type="button" className="nb-btn" aria-label="Reading" aria-expanded={adding} onClick={() => { setAdding(!adding); if (!adding) room(); }} title="Type a reading or a note"><Gauge size={13} /><span>Reading</span></button></div></div>
+      {(sheet || h >= 96) && <div className="nb-acts nb-early"><button type="button" className="nb-btn" onClick={() => { room(); bench.pickPhoto(); }} title="Take or choose a photo; you check the number read"><Camera size={13} />Photo</button><button type="button" className="nb-btn" aria-expanded={adding} onClick={() => { setAdding(!adding); if (!adding) room(); }} title="Type a reading or a note"><Gauge size={13} />Reading</button></div>}</div>
     {adding && !(open && has && tab === "readings") && bench.box(true)}
   </>;
 
