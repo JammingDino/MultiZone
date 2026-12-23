@@ -9,7 +9,7 @@ import { ViewType, Workspace, useView, useViewBadge, useViewTitle, type MenuEntr
 import { Sidebar } from "@/components/Sidebar/Sidebar";
 import { SectionBody, StudySection, TABS as SECTIONS } from "@/components/Workspace/WorkspacePanel";
 import { useStudyDue } from "@/components/Workspace/StudyPanel";
-import { newBoard, newNotebook, openBoard, openTheGrid } from "@/components/Sidebar/BoardList";
+import { importWorkings, newBoard, newNotebook, openBoard, openTheGrid } from "@/components/Sidebar/BoardList";
 import { askBoard, duplicateBoard, exportBoard } from "@/components/Sidebar/BoardOptions";
 import { JOIN } from "@/components/Chat/ShareChat";
 import { phoneStandalone } from "@/lib/remote/phone";
@@ -557,6 +557,7 @@ function boardEntries(): MenuEntry[] {
           ...boards.slice(0, 10).map(open) as MenuItem[],
           ...(boards.length > 10 ? [{ label: "All boards…", run: () => useApp.getState().openCommandPalette() }] : []),
         ] },
+    ...(phoneStandalone() ? [] : [{ label: "Import a Workings board…", run: () => void importWorkings().catch(reportError("Couldn't import the board")) } as MenuEntry]),
     { label: "New notebook", run: () => void newNotebook().catch(reportError("Couldn't start the notebook")) },
     ...(phoneStandalone() ? [] : [{ label: "Join a shared board…", run: () => useApp.getState().openShare(JOIN) } as MenuEntry]),
     { label: "Goals", run: () => openGoals() },

@@ -7,7 +7,8 @@ import type { Board, BoardItem } from "@/lib/types";
 import { boardColours, boardToDraw } from "@/lib/useBoardSnapshotBridge";
 import { boardPng } from "@/components/Board/exportPng";
 import { printBox } from "@/components/Board/paint";
-import { thumbBox } from "@/lib/thumbBox";
+import { lookColours, worn, wornLook } from "@/lib/gridTheme";
+import { thumbBox, tileNote } from "@/lib/thumbBox";
 
 /** `look`: when the board was last changed, and the colours it was drawn in. `png` is null for an empty board. */
 interface Kept { look: string; png: Blob | null }
@@ -51,7 +52,8 @@ export function boardThumb(board: Board, wanted: () => boolean): Promise<string 
 
 async function draw(id: string): Promise<Blob | null> {
   const { b, pages } = await boardToDraw(id);
-  const items: BoardItem[] = pages.find((p) => p.length > 0) ?? [];
+  const c = worn && lookColours(wornLook, worn);
+  const items: BoardItem[] = (pages.find((p) => p.length > 0) ?? []).flatMap((it) => (it.t === "notebook" && c ? tileNote(it, c) : [it]));
   const box = printBox(items);
   if (!box) return null;
   const { ink, bg } = boardColours(b);

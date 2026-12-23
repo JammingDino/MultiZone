@@ -98,6 +98,18 @@ async function recoverRecs() {
   }
 }
 
+/** A notebook deleted, itself or with its board, while this page records it: the microphone is let go and nothing is kept. */
+async function letGo() {
+  for (const [id, r] of [...recs]) {
+    if (r.sent || !(await api.getNotebook(id).then(() => false, isNotFound))) continue;
+    put(id, null);
+    void r.rec?.stop();
+    void dropParts(id);
+  }
+}
+void api.onNotebooksChanged((e) => { if (e.deleted) void letGo(); });
+void api.onBoardsChanged((e) => { if (e.deleted) void letGo(); });
+
 /** One go at a time: a second press of Record or Stop waits for the first. */
 const going = new Map<string, Promise<Notebook>>();
 const once = (key: string, f: () => Promise<Notebook>) => {

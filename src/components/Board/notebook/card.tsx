@@ -9,7 +9,7 @@ import { useConfirmDelete } from "@/components/common/ConfirmDelete";
 import { plainError } from "@/lib/errors";
 import { computerNotebook } from "@/lib/computerNotebook";
 import { setSent, startPageRec, stopRec, usePageRecs } from "@/lib/notebookRec";
-import { putNote, useNote } from "@/lib/notebooks";
+import { putNote, readAgain, useNote } from "@/lib/notebooks";
 import { goTo, pause, placeOf, play, playError, playState, useAsked, usePlay } from "@/lib/notebookPlayer";
 import { LIVE, TABS, barsIn, clock, findLines, gist, keptStrip, lasts, lengthOf, stripOf, writtenUp } from "@/lib/notebookCard";
 import type { BoardNotebook, Notebook, NotebookEntry, NotebookTab } from "@/lib/types";
@@ -158,8 +158,10 @@ export function NotebookView({ id, it, w, h, tier, board, handle, sheet }: ViewP
   ) : nb?.error && !recording ? (
     <div role="alert" className="nb-ask">{noTranscriber(nb.error) ? <p>The recording is kept. To turn it into words, {recordsHere() ? "choose a provider in Settings (or download a speech model in the app on your computer)" : "download a speech model or choose a provider in Settings"}, then try again.</p> : <p className="nb-bad">{nb.error}</p>}
       <div className="nb-acts">{noTranscriber(nb.error) && <button type="button" className="nb-btn yes" onClick={openVoiceSettings}>Set up transcription</button>}{nb.hasAudio && !working && <button type="button" className="nb-btn" onClick={again}>Try again</button>}</div></div>
+  ) : unread && !full && (open || !up) ? (
+    <div role="alert" className="nb-ask"><p className="nb-bad">What was said could not be read: {unread}</p><div className="nb-acts"><button type="button" className="nb-btn" onClick={() => readAgain(id)}>Try again</button></div></div>
   ) : null;
-  const wrong = error ?? (broke || (unread && !nb ? unread : "")), line = wrong && <p role="alert" className="nb-wrong"><span>{wrong}</span>{error && <button type="button" className="nb-icon" aria-label="Dismiss" title="Dismiss" onClick={() => setError(null)}><X size={12} /></button>}</p>;
+  const wrong = error ?? broke, line = wrong && <p role="alert" className="nb-wrong"><span>{wrong}</span>{error && <button type="button" className="nb-icon" aria-label="Dismiss" title="Dismiss" onClick={() => setError(null)}><X size={12} /></button>}</p>;
   const strip = <Strip id={id} w={wide} ms={ms} bars={bars} lines={lines ?? []} entries={nb?.entries ?? []} found={found && lines ? found.map((i) => lines[i]!.start) : null} sound={sound} onPick={pick} onToggle={toggle} taken={board.taken} show={open ? null : show} />; // open, its line shows below
   const playBtn = nb && (sound || nb.audioMs > 0) && <button type="button" className="nb-play" data-live="" disabled={!sound} onClick={toggle} aria-label={state === "playing" ? "Pause" : "Play"} title={sound ? (state === "playing" ? "Pause" : "Play") : working || recording ? "It can be heard once it is written up" : "The audio was deleted; the notes stay"}>{state === "playing" || state === "loading" ? <Pause size={open ? 14 : 12} fill="currentColor" /> : <Play size={open ? 14 : 12} fill="currentColor" />}</button>;
 
@@ -176,7 +178,7 @@ export function NotebookView({ id, it, w, h, tier, board, handle, sheet }: ViewP
       {adding && bench.box(true)}
       <div className="nb-acts nb-foot"><button type="button" className="nb-btn stop" onClick={stop}><Square size={11} fill="currentColor" />Stop</button><button type="button" className="nb-btn" onClick={bench.pickPhoto} title="Take or choose a photo; you check the number read"><Camera size={13} />Photo</button><button type="button" className="nb-btn" aria-expanded={adding} onClick={() => setAdding((a) => !a)} title="Type a reading or a note, kept at this moment"><Gauge size={13} />Reading</button></div>
     </>;
-  } else if (!nb && !keep) body = <p className="nb-ask nb-quiet">{gone ? "This recording is on the device it was made on, or it was deleted." : unread ? "" : "Loading the notebook…"}</p>;
+  } else if (!nb && !keep) body = trouble ?? <p className="nb-ask nb-quiet">{gone ? "This recording is on the device it was made on, or it was deleted." : "Loading the notebook…"}</p>;
   else if (!nb || has) {
     const some = ms > 0 && (bars.some((b) => b.who >= 0) || sound), room = Math.floor((h - (some ? 84 : 50)) / 18), few = room > 5 ? up?.todos.slice(0, room - 4) ?? [] : []; // taller than its line: the summary and the first to-dos
     body = <>
@@ -188,10 +190,10 @@ export function NotebookView({ id, it, w, h, tier, board, handle, sheet }: ViewP
             : <button key={i} type="button" data-live="" disabled={!nb} title={nb ? "Name this speaker everywhere" : undefined} onClick={() => setNaming({ who: i, value: nb!.speakers[String(i)] ?? "" })}><u style={{ background: hue(i) }} />{n}</button>)}</div></div>}
         {trouble}
         {working && has && <p className="nb-ask nb-quiet">{step}</p>}
-        {!nb && <p className="nb-ask nb-quiet">{gone ? "The recording and its words are on the device it was made on. This is its write-up." : "Loading what was said…"}</p>}
+        {!nb && !unread && <p className="nb-ask nb-quiet">{gone ? "The recording and its words are on the device it was made on. This is its write-up." : "Loading what was said…"}</p>}
         {search && <div className="nb-find" data-live=""><Search size={14} aria-hidden /><input autoFocus value={q ?? ""} aria-label="Search what was said" placeholder="Search what was said" onChange={(e) => setQ(e.target.value)} onKeyDown={(e) => { if (e.key === "Escape") { e.stopPropagation(); setQ(null); } if (e.key === "Enter" && found?.length) { const t = placeOf(id) ?? -1, next = found.find((i) => lines![i]!.start > t) ?? found[0]!; goTo(id, lines![next]!.start); } }} /><span role="status">{q?.trim() ? `${found?.length ?? 0} found` : ""}</span><button type="button" className="nb-icon" aria-label="Close the search" title="Close" onClick={() => setQ(null)}><X size={13} /></button></div>}
         {!nb || tab === "notes" ? <Notes nb={nb} up={up} did={did} onDrop={drop} onPages={pages} stuck={stuck} /> : tab === "todos" ? <Todos nb={nb} all={reminders} fail={fail} /> : tab === "readings" ? <Readings nb={nb} did={did} bench={bench} stuck={stuck} sound={sound} onPick={pick} />
-          : rows.length ? <Words nb={nb} rows={rows} w={Math.round(w)} q={q ?? ""} hears={sound} onPick={pick} onDrop={drop} show={show} /> : <p className="nb-scroll nb-page nb-quiet">{!full ? "Loading what was said…" : q?.trim() ? "Nobody said that." : working ? "The words come here as soon as they are written down." : "No words yet."}</p>}
+          : rows.length ? <Words nb={nb} rows={rows} w={Math.round(w)} q={q ?? ""} hears={sound} onPick={pick} onDrop={drop} show={show} /> : <p className="nb-scroll nb-page nb-quiet">{!full ? (unread ? "" : "Loading what was said…") : q?.trim() ? "Nobody said that." : working ? "The words come here as soon as they are written down." : "No words yet."}</p>}
         {nb && <div className="nb-tabs" data-live="" role="tablist" aria-label="Notebook" onKeyDown={(e) => rovingKeyDown(e, "[role=tab]", { orientation: "horizontal", select: true })}>
           {TABS.map(([t, label]) => { const n = t === "todos" ? reminders.filter((r) => !r.done).length : t === "readings" ? nb.entries.filter((e) => e.value !== null || e.state !== "ok").length : 0, check = t === "readings" && nb.entries.some((e) => e.state === "check" || e.state === "failed"); return <button key={t} type="button" role="tab" aria-selected={t === tab} tabIndex={t === tab ? 0 : -1} data-check={check || undefined} title={check ? "A number read off a photo waits for your yes" : undefined} onClick={() => setTab(t)}>{label}{n ? ` ${n}` : ""}</button>; })}
           <span /><button type="button" className="nb-icon" aria-label="Search what was said" title="Search what was said" aria-expanded={search} onClick={() => { if (search) setQ(null); else { setTab("transcript"); setQ(""); } }}><Search size={14} /></button></div>}

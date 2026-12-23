@@ -1,8 +1,8 @@
 // What the sidebar lists: grouping, order, times, and holding still under the pointer (src/lib/sideList.ts).
 import test from "node:test";
 import assert from "node:assert/strict";
-import { thumbBox } from "../src/lib/thumbBox.ts";
-import { byProject, chatTree, holdStill, mix, projectOpen, projectSections, recentSections, shortTime } from "../src/lib/sideList.ts";
+import { thumbBox, tileNote } from "../src/lib/thumbBox.ts";
+import { byProject, chatTree, holdStill, mix, pinsFirst, projectOpen, projectSections, recentSections, shortTime } from "../src/lib/sideList.ts";
 
 const at = (d, h = 12, m = 0) => new Date(2026, 11, d, h, m).getTime(); // December 2026: the 21st is a Monday
 const NOW = at(23, 14); // Wednesday
@@ -14,6 +14,11 @@ test("Recent: chats and boards together, newest first, under Pinned, Today, This
   const rows = mix([chat("old", at(18)), chat("mon", at(21, 0, 0)), chat("sun", at(20, 23, 59)), chat("now", at(23, 9)), chat("kept", at(1), { pinnedAt: 5 })], [board("plan", at(23, 10)), board("kept2", at(2), { pinnedAt: 9 })]);
   assert.deepEqual(keys(recentSections(rows, NOW)), [["pinned", "kept2", "kept"], ["today", "plan", "now"], ["week", "mon"], ["earlier", "sun", "old"]]);
   assert.deepEqual(keys(recentSections([], NOW)), []);
+});
+
+test("Boards and each project: a pin goes to the top there too, the rest keep their order", () => {
+  const rows = pinsFirst(mix([chat("new", 9), chat("kept", 2, { pinnedAt: 5 }), chat("mid", 6)], [board("plan", 4, { pinnedAt: 7 }), board("old", 1)]));
+  assert.deepEqual(rows.map((r) => r.key.split(":")[1]), ["plan", "kept", "new", "mid", "old"]);
 });
 
 test("a week starts on Monday, and yesterday is still this week on one", () => {
@@ -76,6 +81,16 @@ test("the same order is the new list itself, and a pin or a move the user made s
   assert.equal(holdStill(before, moved), moved);
 });
 
+test("the app opens with the pointer over the list: chats, then boards, then projects show as they are read", () => {
+  const chats = [chat("a", at(23, 9)), chat("b", at(23, 8), { projectId: "p" })], boards = [board("plan", at(23, 10))];
+  const first = recentSections(mix(chats, []), NOW), both = recentSections(mix(chats, boards), NOW);
+  assert.equal(holdStill([], first), first);
+  assert.equal(holdStill(first, both), both);
+  const loose = [{ id: "", rows: mix(chats, []) }], filed = [{ id: "p", rows: mix([chats[1]], []) }, { id: "", rows: mix([chats[0]], []) }];
+  assert.equal(holdStill(loose, filed), filed);
+  assert.deepEqual(keys(holdStill(both, recentSections(mix(chats, [...boards, board("next", at(23, 11))]), NOW))), [["today", "plan", "a", "b"]], "one more board waits");
+});
+
 test("an empty project keeps its row while held, and a deleted one goes", () => {
   const before = [{ id: "p", rows: [] }, { id: "q", rows: [] }];
   assert.deepEqual(keys(holdStill(before, [{ id: "new", rows: [] }, { id: "q", rows: [] }])), [["q"]]);
@@ -91,4 +106,15 @@ test("a board's small picture: all of it in the middle, and the start of a very 
   }
   const [x0, y0, x1, y1] = thumbBox([0, 0, 400, 20000]);
   assert.ok(y0 < 0 && y1 < 5000 && x0 < 0 && x1 > 400, "its top");
+});
+
+test("a meeting notebook in a small picture: who spoke in their colours, the write-up's lines once there is one, all inside its card", () => {
+  const c = { note: "#111111", noteMute: "#999999", speakers: [{ fill: "#aa0000" }, { fill: "#00aa00" }] };
+  for (const [w, h] of [[300, 128], [400, 500], [340, 262], [300, 40]]) {
+    const it = { t: "notebook", notebook: "n", x: 10, y: 20, w, h, keep: { title: "Pump", strip: [...Array(48).fill(0), ...Array(48).fill(1)], summary: "Done." } };
+    const all = tileNote(it, c), colours = all.map((s) => s.c);
+    for (const s of all) assert.ok(s.x1 >= 10 && s.x2 <= 10 + w && s.y1 >= 20 && s.y2 <= 20 + h, `${w} by ${h}: ${JSON.stringify(s)}`);
+    assert.equal(colours.includes("#aa0000") && colours.includes("#00aa00"), h > 100);
+    assert.ok(tileNote({ ...it, keep: undefined }, c).every((s) => s.c === "#999999"), "nothing said yet: no colours");
+  }
 });

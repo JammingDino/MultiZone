@@ -3,7 +3,8 @@
 import test from "node:test";
 import assert from "node:assert/strict";
 import { accentButton, accentInk, accentInkOn, contrast } from "../src/lib/color.ts";
-import { THEME_PRESETS, presetPalette } from "../src/lib/themes.ts";
+import { THEME_PRESETS, presetPalette, presetPrefs } from "../src/lib/themes.ts";
+import { markInk, paletteOf } from "../src/lib/gridTheme.ts";
 import { readFileSync } from "node:fs";
 
 const swatches = [...readFileSync(new URL("../src/components/Settings/tabs/AppearanceTab.tsx", import.meta.url), "utf8")
@@ -45,4 +46,13 @@ test("the title bar and banners sit on the page background, a shade off the pane
     const ink = accentInkOn(pal.accent, [pal.bg, pal.panel, pal.panelHover]);
     for (const s of [pal.bg, pal.panel, pal.panelHover]) assert.ok(contrast(ink, s) >= 4.5, `${p.id} on ${s}: ${contrast(ink, s).toFixed(2)}`);
   }
+});
+
+test("a project's mark in the sidebar shows at 3:1 on a row and a hovered one, in every theme, whatever colour was picked", () => {
+  const themes = THEME_PRESETS.map((t) => paletteOf(presetPrefs(t)));
+  for (const p of themes) for (const c of [...swatches, "#4fb3f6", "#49c990", "#f5b94a", "#ffffff", "#ffff00", "#000000", "#14171c", "#808080"]) {
+    const m = markInk(c, p);
+    for (const on of [p.panel, p.panelHover]) assert.ok(contrast(m, on) >= 3, `${c} as ${m} on ${on}: ${contrast(m, on).toFixed(2)}`);
+  }
+  assert.equal(markInk("#f5b94a", themes[0]), "#f5b94a"); // already shows: untouched
 });
