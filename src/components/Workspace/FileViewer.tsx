@@ -227,7 +227,7 @@ export function FileViewer({ path }: { path: string }) {
             {saving ? <Loader2 size={12} className="animate-spin" /> : <Save size={12} />}
           </Action>
         )}
-        <Action title="Re-read from disk" onClick={async () => {
+        <Action title="Read the file again" onClick={async () => {
           if (dirty) {
             if (!(await ask({ name, action: "Re-read", detail: "Your unsaved changes to it are lost." }))) return;
             keepDraft(`file:${path}`, "");
@@ -282,7 +282,7 @@ export function FileViewer({ path }: { path: string }) {
           // default for everything precisely so a new one needs no release.
           <Notice icon={<AlertCircle size={12} />}>
             <span>
-              {name} does not look like text — it did not decode as any encoding this reads.
+              {name} doesn't look like text.
             </span>
             <button
               onClick={() => setAsText(true)}
@@ -526,12 +526,12 @@ function ImagePreview({
   if (!url) {
     return (
       <Notice icon={<AlertCircle size={12} />}>
-        Images open on desktop only. Use the arrow above to open it in its own app.
+        Pictures open on the computer only. Use the arrow above to open it in its own app.
       </Notice>
     );
   }
   if (failed) {
-    return <Notice icon={<AlertCircle size={12} />} danger>Could not decode {name}.</Notice>;
+    return <Notice icon={<AlertCircle size={12} />} danger>Couldn't show {name}.</Notice>;
   }
 
   return <ZoomableImage src={url} alt={name} zoom={zoom} checker onError={() => setFailed(true)} />;
@@ -644,7 +644,7 @@ function PdfPreview({ path, name, zoom }: { path: string; name: string; zoom: nu
   if (!url) {
     return (
       <Notice icon={<AlertCircle size={12} />}>
-        PDFs open on desktop only. Use the arrow above to open it in its own app.
+        PDFs open on the computer only. Use the arrow above to open it in its own app.
       </Notice>
     );
   }

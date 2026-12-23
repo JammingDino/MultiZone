@@ -47,8 +47,8 @@ export function ContextPanel({ chatId }: { chatId: string }) {
   const systemTokens = u.current?.systemTokens ?? Math.max(0, u.baseline - (u.current?.toolsTokens ?? 0));
   const toolsTokens = u.current?.toolsTokens ?? 0;
   const composition = [
-    { key: "system", label: "System prompt", value: systemTokens, color: "var(--viz-1)" },
-    { key: "tools", label: `Tool schemas${u.current ? ` (${u.current.toolCount})` : ""}`, value: toolsTokens, color: "var(--viz-2)" },
+    { key: "system", label: "Instructions", value: systemTokens, color: "var(--viz-1)" },
+    { key: "tools", label: `Tools${u.current ? ` (${u.current.toolCount})` : ""}`, value: toolsTokens, color: "var(--viz-2)" },
     { key: "input", label: "Input (you, files, tools)", value: u.est.inputTokens, color: "var(--viz-3)" },
     { key: "output", label: "Output (answers, thinking)", value: u.est.outputTokens, color: "var(--viz-4)" },
   ];
@@ -94,12 +94,12 @@ export function ContextPanel({ chatId }: { chatId: string }) {
               <span>{formatTokens(win.tokens)} window</span>
             </div>
             <p className="mt-1 text-2xs leading-relaxed text-[var(--color-text-muted)]" title={WINDOW_SOURCE[win.source]}>
-              {winPct >= 0.8 ? "Nearly full — compact below, or start a fresh chat." : WINDOW_SOURCE_SHORT[win.source]}
+              {winPct >= 0.8 ? "Nearly full. Shorten it below, or start a new chat." : WINDOW_SOURCE_SHORT[win.source]}
             </p>
           </>
         ) : (
           <p className="text-2xs leading-relaxed text-[var(--color-text-muted)]">
-            Unknown: neither the provider, models.dev nor the name says.
+            Not known: the provider doesn't say how much this model can hold.
           </p>
         )}
       </div>
@@ -125,13 +125,13 @@ export function ContextPanel({ chatId }: { chatId: string }) {
         {u.current && (
           <div className="mt-3 flex flex-col gap-1.5 coarse:gap-2">
             <PartRow
-              part={{ label: "System prompt", tokens: systemTokens, parts: u.current.overheadParts }}
+              part={{ label: "Instructions", tokens: systemTokens, parts: u.current.overheadParts }}
               max={u.chatTotal}
               color="var(--viz-1)"
             />
             <PartRow
               part={{
-                label: `Tool schemas · ${u.current.toolCount}`,
+                label: `Tools · ${u.current.toolCount}`,
                 tokens: toolsTokens,
                 parts: u.current.toolParts.map((g) => namedGroup(g, servers)),
               }}
@@ -142,7 +142,7 @@ export function ContextPanel({ chatId }: { chatId: string }) {
         )}
         {u.est.compacted && (
           <p className="mt-1.5 text-2xs leading-relaxed text-[var(--color-text-muted)]">
-            {u.est.compacted.messages} earlier message{u.est.compacted.messages === 1 ? "" : "s"} condensed into a{" "}
+            {u.est.compacted.messages} earlier message{u.est.compacted.messages === 1 ? "" : "s"} summed up in a{" "}
             {formatTokens(u.est.compacted.summaryTokens)} summary
             {u.est.compacted.savedTokens >= 0
               ? `, saving ${formatTokens(u.est.compacted.savedTokens)}`
@@ -189,7 +189,7 @@ export function ContextPanel({ chatId }: { chatId: string }) {
       {u.limitState && (
         <div className={CARD}>
           <Heading
-            title="Session limit"
+            title="Chat token limit"
             right={
               <span
                 className={`font-mono ${
@@ -245,7 +245,7 @@ export function ContextPanel({ chatId }: { chatId: string }) {
                 <button
                   key={a.chatId}
                   onClick={() => setActiveChat(a.chatId)}
-                  title={`${a.messages} message(s), ${formatTokens(a.overheadTokens)} baseline — open this chat`}
+                  title={`${a.messages} message(s), ${formatTokens(a.overheadTokens)} before you type. Open this chat`}
                   className="rounded text-left coarse:flex coarse:min-h-11 coarse:flex-col coarse:justify-center hover:bg-[var(--color-panel-hover)]"
                   style={{ paddingLeft: `${Math.min(a.depth, 4) * 10}px` }}
                 >
@@ -261,7 +261,7 @@ export function ContextPanel({ chatId }: { chatId: string }) {
           </div>
           {u.sessionSpent && u.sessionSpent.requests > 0 && (
             <p className="mt-1 text-2xs text-[var(--color-text-muted)]">
-              Session spend <span className="font-mono">{formatTokens(u.sessionSpent.totalTokens)}</span> over{" "}
+              Used by this chat: <span className="font-mono">{formatTokens(u.sessionSpent.totalTokens)}</span> tokens in{" "}
               {u.sessionSpent.requests} requests{hitRate(u.sessionSpent) && `, ${hitRate(u.sessionSpent).trim()} cached`}.
             </p>
           )}
@@ -275,10 +275,10 @@ export function ContextPanel({ chatId }: { chatId: string }) {
 /** Where the ceiling came from, said in the panel so a catalogue figure is
  *  not mistaken for something the server promised. */
 const WINDOW_SOURCE: Record<NonNullable<ContextUsage["contextWindow"]>["source"], string> = {
-  provider: "Reported by the provider's models endpoint.",
-  ollama: "Reported by Ollama: the Modelfile's num_ctx, else the model's limit.",
+  provider: "Reported by the provider.",
+  ollama: "Reported by Ollama: the size set for this model, or its own limit.",
   lmstudio: "Reported by LM Studio for this model.",
-  catalog: "From the models.dev catalogue; the provider itself does not say.",
+  catalog: "From the models.dev list; the provider doesn't say.",
   heuristic: "Guessed from the model's name — the usual figure for its family.",
 };
 
@@ -286,7 +286,7 @@ const WINDOW_SOURCE_SHORT: Record<NonNullable<ContextUsage["contextWindow"]>["so
   provider: "From the provider.",
   ollama: "From Ollama.",
   lmstudio: "From LM Studio.",
-  catalog: "From the models.dev catalogue.",
+  catalog: "From the models.dev list.",
   heuristic: "Guessed from the model's name.",
 };
 

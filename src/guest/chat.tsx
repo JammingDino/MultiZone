@@ -16,7 +16,7 @@ import { CODE, chatWithCode, forgetChat, fromBoard, keepChat, TOKEN } from "./ch
 import { guestTheme, MODE, readTheme, system, THEME } from "./theme";
 import { reread, thread } from "./thread";
 import { UnitView } from "./units";
-import { keepWho, recall, remember, who, type Who } from "./who";
+import { BOARD_KEY, keepWho, recall, remember, who, type Who } from "./who";
 import "@/styles.css";
 import "./guest.css";
 
@@ -110,7 +110,10 @@ function Join({ theme, why, onIn }: { theme: ReturnType<typeof useTheme>; why: s
     const r = await call("POST", "/join", { code, ...me });
     if (r.status !== 201) { setError(r.body.error ?? "Couldn't join."); return setBusy(false); }
     keepWho(me);
-    if (r.body.boardId) return location.replace(`/guest/board#${code}`); // an invite to a board, not a chat
+    if (r.body.boardId) { // an invite to a board, not a chat: its page goes on as who just joined
+      remember(BOARD_KEY, JSON.stringify({ token: r.body.token, code }));
+      return location.replace(`/guest/board#${code}`);
+    }
     token = r.body.token;
     remember(TOKEN, token);
     remember(CODE, code);

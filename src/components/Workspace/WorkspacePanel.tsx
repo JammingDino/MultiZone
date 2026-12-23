@@ -129,8 +129,8 @@ export const TABS: { id: WorkspaceSection; label: string; title: string; icon: R
   // Only shown when edits are staged or the review queue is on; see `PanelBody`.
   { id: "review", label: "Review", title: "Edits waiting for your review", icon: <ClipboardCheck size={13} /> },
   { id: "terminals", label: "Term", title: "Terminals", icon: <TerminalSquare size={13} /> },
-  { id: "files", label: "Files", title: "The chat's working directory", icon: <FolderTree size={13} /> },
-  { id: "context", label: "Ctx", title: "What is in the context window", icon: <Gauge size={13} /> },
+  { id: "files", label: "Files", title: "The folder this chat works in", icon: <FolderTree size={13} /> },
+  { id: "context", label: "Ctx", title: "What the model is given, and what it uses up", icon: <Gauge size={13} /> },
   // Only shown once the chat has researched something; see `PanelBody`.
   { id: "research", label: "Web", title: "Deep research runs: questions, progress, sources", icon: <Telescope size={13} /> },
   // The agent's browser, live, with Take over (docs/BROWSER.md). Shown while one is open or once chosen.
@@ -255,7 +255,7 @@ export function SectionBody({ chatId, section }: { chatId: string; section: Work
           </EmptyState>
         ))}
       {section === "review" && (
-        <ReviewQueue chatId={chatId} embedded empty={<EmptyState icon={<ClipboardCheck size={16} />} title="Nothing to review">Staged edits will appear here for you to apply.</EmptyState>} />
+        <ReviewQueue chatId={chatId} embedded empty={<EmptyState icon={<ClipboardCheck size={16} />} title="Nothing to review">Edits waiting for your yes show here.</EmptyState>} />
       )}
       {section === "context" && <ContextPanel chatId={chatId} />}
       {section === "research" && <ResearchSection chatId={chatId} />}

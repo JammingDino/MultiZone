@@ -30,6 +30,8 @@
 import { invoke as tauriInvoke } from "@tauri-apps/api/core";
 import { clearDrafts } from "@/lib/drafts";
 import { clearUnsent } from "@/lib/unsentStore";
+import { clearIfRevoked } from "@/lib/revoked";
+import { setWordsOwner } from "@/lib/wordsOwner";
 import { listen as tauriListen, type UnlistenFn } from "@tauri-apps/api/event";
 import { GUI_ONLY, ROUTE_MAP } from "./routeMap.generated";
 import {
@@ -243,6 +245,8 @@ async function appVersion(): Promise<string> {
   const res = await fetch(`${session?.baseUrl ?? location.origin}/api/health`);
   return ((await readBody(res)) as { version?: string } | undefined)?.version ?? "";
 }
+
+setWordsOwner(() => (localBrowser ? undefined : session?.deviceId));
 
 // A phone on its own keeps its saved computers but talks to its own backend.
 if (!localBrowser && !phoneStandalone()) session = fromSaved();
@@ -538,17 +542,17 @@ async function send<T>(command: string, args: Record<string, any>): Promise<T> {
 
   const guiOnly = GUI_ONLY[command];
   if (guiOnly && localBrowser) {
-    throw new Error(`"${command}" is only available in the app window (open it from the tray icon) — ${guiOnly}.`);
+    throw new Error(`That only works in the app window: open it from the tray icon (${command}: ${guiOnly}).`);
   }
   if (guiOnly) {
     // A better answer than a 404: the reason is already written down, and it is
     // always "this needs the machine the app is running on".
-    throw new Error(`"${command}" only works on the computer itself — ${guiOnly}.`);
+    throw new Error(`That only works on the computer itself (${command}: ${guiOnly}).`);
   }
 
   const binding = ROUTE_MAP[command];
   if (!binding) {
-    throw new Error(`"${command}" has no route, so it cannot be used from here.`);
+    throw new Error(`That can't be used from here. Use it on the computer (${command}).`);
   }
   const { method, url, body } = buildRequest(binding, command, args, session.baseUrl);
 
@@ -614,7 +618,7 @@ export async function invokeJson<T>(command: string, raw: string, path: Record<s
     return tauriInvoke<T>(raw, new Uint8Array(await json.arrayBuffer())); // read off the page's thread
   }
   const binding = ROUTE_MAP[command];
-  if (!binding) throw new Error(`"${command}" has no route, so it cannot be used from here.`);
+  if (!binding) throw new Error(`That can't be used from here. Use it on the computer (${command}).`);
   const { method, url } = buildRequest(binding, command, path, session.baseUrl);
   const res = await fetch(url, { method, headers: { Authorization: `Bearer ${session.token}`, "Content-Type": "application/json" }, body: json });
   const parsed = await readBody(res);
@@ -763,6 +767,8 @@ async function runEventStream() {
         // computer or pair again. A browser tab's session ends with the app.
         if (localBrowser) endLocal();
         else if (session) {
+          await clearIfRevoked(res, session.deviceId);
+          if (controller.signal.aborted) return; // switched computers meanwhile
           forgetConnection(session.deviceId);
           unpaired = true;
         }

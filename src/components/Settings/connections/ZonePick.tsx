@@ -45,7 +45,7 @@ export function ZonePick({ toolIds, provider }: { toolIds?: string[]; provider?:
           </button>
         )}
       </div>
-      {provider && <p className="mb-2 text-xs text-[var(--color-text-muted)]">Any zone can pick it from the model menu. Tick one to pin it.</p>}
+      {provider && <p className="mb-2 text-xs text-[var(--color-text-muted)]">Any zone can pick it from the model menu. Tick a zone to have it always use this one.</p>}
       {zones.length === 0 ? (
         <p className="text-xs text-[var(--color-text-muted)]">No zones yet. They appear once a model is connected.</p>
       ) : (

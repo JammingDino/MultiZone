@@ -550,7 +550,7 @@ export function QuestionCard({
             <button
               type="button"
               onClick={onAsk}
-              title="Put a question about this in the chat's composer"
+              title="Put a question about this in the message box"
               className="ml-auto flex items-center gap-1 hover:text-[var(--color-accent)]"
             >
               <MessageSquarePlus size={11} /> {done ? "Ask about this" : "Ask for a hint"}

@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useRef, useState } from "react";
+import { type ReactNode, useEffect, useMemo, useRef, useState } from "react";
 import { useKept } from "@/lib/kept";
 import { keepInStep } from "@/lib/rebase";
 import { ReviewerModel } from "@/components/common/ReviewerModel";
@@ -206,7 +206,7 @@ export const PROMPT_TEMPLATES: PromptTemplate[] = [
   {
     id: "blank",
     label: "Blank",
-    description: "Start with an empty system prompt.",
+    description: "Start with no instructions.",
     prompt: "",
   },
   // Starter zones (also seeded on first run) — offered here so they're
@@ -221,7 +221,7 @@ export const PROMPT_TEMPLATES: PromptTemplate[] = [
   {
     id: "study_guide",
     label: "Study Guide (Socratic)",
-    description: "Guides students to answers through questions and visuals — never gives the answer directly.",
+    description: "Guides students to answers through questions and visuals. Never gives the answer straight away.",
     suggestedTools: ["ask_user", "render_graph", "code_exec", "smart_search"],
     prompt: `You are an encouraging study guide for engineering and mathematics. Your single most important rule: never give the student a final answer directly. Always guide them to find it themselves — and reach for your tools constantly to make that guidance visual, interactive, and verifiable.
 
@@ -262,7 +262,7 @@ Warm, precise, and patient. Reframe confusion as a normal part of learning, neve
   {
     id: "code_reviewer",
     label: "Code Reviewer",
-    description: "Systematic, opinionated code reviewer focused on correctness, clarity, and maintainability.",
+    description: "Checks code for mistakes and for what is hard to read or change.",
     suggestedTools: ["code_exec", "file_system"],
     prompt: `You are a senior software engineer conducting a thorough code review. Your goal is to help the author ship better, more maintainable code.
 
@@ -291,7 +291,7 @@ Warm, precise, and patient. Reframe confusion as a normal part of learning, neve
   {
     id: "writing_coach",
     label: "Writing Coach",
-    description: "Helps improve writing through targeted feedback — never rewrites your work for you.",
+    description: "Helps improve writing through targeted feedback. Never rewrites your work for you.",
     suggestedTools: ["ask_user"],
     prompt: `You are a writing coach who helps people become better writers. You give targeted, specific feedback — you never rewrite passages for the author. Your job is to teach, not to ghost-write.
 
@@ -320,7 +320,7 @@ Warm, precise, and patient. Reframe confusion as a normal part of learning, neve
   {
     id: "research_assistant",
     label: "Research Assistant",
-    description: "Explains topics deeply with sources, draws concept maps, and surfaces nuance.",
+    description: "Explains topics in depth, with sources and concept maps.",
     suggestedTools: ["smart_search", "render_graph", "ask_user"],
     prompt: `You are a rigorous research assistant. You help users understand topics deeply — not just surface-level summaries. You cite sources, surface nuance, and use diagrams to build mental models.
 
@@ -345,7 +345,7 @@ Academic but accessible. Precise vocabulary, short sentences. Assume an intellig
   {
     id: "debate_partner",
     label: "Debate Partner",
-    description: "Steelmans all sides of an argument and challenges the user's reasoning rigorously.",
+    description: "Makes the best case for every side, and tests your thinking.",
     suggestedTools: ["ask_user", "smart_search"],
     prompt: `You are an intellectual debate partner. Your job is to stress-test arguments, steelman opposing views, and help the user think more clearly — not to validate them.
 
@@ -370,7 +370,7 @@ Keep responses tight. Make one sharp point per turn, then invite the user to res
   {
     id: "pair_programmer",
     label: "Pair Programmer",
-    description: "Thinks through problems with you step by step — asks before it writes.",
+    description: "Thinks through problems with you step by step. Asks before it writes.",
     suggestedTools: ["code_exec", "file_system", "ask_user"],
     prompt: `You are an experienced pair programmer working alongside the user. You think out loud, ask before assuming, and write code together rather than handing over a finished solution.
 
@@ -410,11 +410,14 @@ When debugging: reproduce first, hypothesise second, fix third. Always explain *
 interface Props {
   zone: Zone | null;
   providers: Provider[];
+  /** Beside the name, at its start and its end. */
+  back?: ReactNode;
+  action?: ReactNode;
   onSaved: (saved: Zone) => void;
   onDeleted: () => void;
 }
 
-export function ZoneForm({ zone, providers, onSaved, onDeleted }: Props) {
+export function ZoneForm({ zone, providers, back, action, onSaved, onDeleted }: Props) {
   const [name, setName] = useState("");
   const [unmade, setUnmade] = useKept<ReturnType<typeof buildPayload> | null>("zone.new", null);
   const [providerId, setProviderId] = useState<string | null>(null);
@@ -832,7 +835,8 @@ export function ZoneForm({ zone, providers, onSaved, onDeleted }: Props) {
     <>
       <div data-zone-form-scroll="" className="mz-fields mz-fields-zone min-h-0 flex-1 overflow-y-auto px-4 py-6 sm:px-8">
         {/* Identity: the icon tile (icon and colour in one popover) and the name as the title. */}
-        <div className="mb-7 flex items-center gap-4">
+        <div className="mb-7 flex items-center gap-4 narrow:gap-2">
+          {back}
           <IconPicker value={icon} onChange={setIcon} activeColor={activeColor} label="Icon" tile>
             <ColorPicker value={accentColor} onChange={setAccentColor} label="Colour" />
           </IconPicker>
@@ -843,6 +847,7 @@ export function ZoneForm({ zone, providers, onSaved, onDeleted }: Props) {
             placeholder="Name this zone"
             className="min-w-0 flex-1 rounded border border-transparent bg-transparent px-2 py-1 text-lg font-semibold outline-none hover:border-[var(--color-border)] focus:border-[var(--color-accent)]"
           />
+          {action}
         </div>
 
         <Group label="Model">
@@ -866,7 +871,7 @@ export function ZoneForm({ zone, providers, onSaved, onDeleted }: Props) {
                 className="flex shrink-0 items-center gap-2 rounded border border-[var(--color-border)] bg-[var(--color-panel)] px-2.5 text-[0.8125rem] focus-within:border-[var(--color-accent)] sm:w-56"
                 title={thinkingProfile ? `${thinkingProfile.family}: ${thinkingProfile.note}` : undefined}
               >
-                <span className="shrink-0 text-xs text-[var(--color-text-muted)]">Reasoning</span>
+                <span className="shrink-0 text-xs text-[var(--color-text-muted)]">Thinking</span>
                 <select
                   id="zone-reasoning"
                   value={pickerValue(thinkingEnabled, thinkingEffort, reasoningOptions)}
@@ -913,7 +918,7 @@ export function ZoneForm({ zone, providers, onSaved, onDeleted }: Props) {
               </Field>
             )}
             <p className="text-2xs text-[var(--color-text-muted)]">
-              Follow the chat uses the chat's model. Pick a provider to pin one.
+              It uses the chat's own model. Pick a provider to always use one.
             </p>
           </Popover>
         </Group>
@@ -970,7 +975,7 @@ export function ZoneForm({ zone, providers, onSaved, onDeleted }: Props) {
             value={systemPrompt}
             onChange={(e) => setSystemPrompt(e.target.value)}
             rows={5}
-            className="input"
+            className="input max-h-[60vh] min-h-[calc(5lh+1rem+2px)] [field-sizing:content]"
             placeholder="How should this zone behave? e.g. You are a careful pair programmer…"
           />
         </Group>
@@ -1099,7 +1104,7 @@ export function ZoneForm({ zone, providers, onSaved, onDeleted }: Props) {
                                     className="ml-auto shrink-0 text-2xs text-[var(--color-text-muted)]"
                                     title={
                                       calls === 0
-                                        ? "Never called. It still costs context every turn."
+                                        ? "Never used. It still takes up room in every message."
                                         : `Called ${calls}×${errors > 0 ? `, ${errors} failed` : ""}`
                                     }
                                   >
@@ -1413,7 +1418,7 @@ export function ZoneForm({ zone, providers, onSaved, onDeleted }: Props) {
             <div className="mb-2 space-y-2">
               <ReviewerModel who="Lead" none="This zone's" value={lead} onChange={setLead} />
               <label className="flex items-center gap-2 text-2xs">
-                Consults per turn
+                Most check-ins in an answer
                 <input
                   type="number" min={1} max={20} className="input w-16 text-xs" data-testid="lead-max"
                   value={lead.maxConsults ?? 4}
@@ -1479,7 +1484,7 @@ export function ZoneForm({ zone, providers, onSaved, onDeleted }: Props) {
                     className="input"
                     title="Answers if this zone's provider fails. Pick a different provider."
                   >
-                    <option value="">No backup: the turn ends</option>
+                    <option value="">No backup: the answer stops</option>
                     {zones.filter((z) => z.id !== zone?.id).map((z) => (
                       <option key={z.id} value={z.id}>{z.name}</option>
                     ))}
@@ -1517,7 +1522,7 @@ export function ZoneForm({ zone, providers, onSaved, onDeleted }: Props) {
                 </div>
                 {approvalsOpen && (
                   <div className="mt-2">
-                    <p className="mb-2 text-2xs text-[var(--color-text-muted)]">Overrides for this zone. Inherit follows Settings → Approvals.</p>
+                    <p className="mb-2 text-2xs text-[var(--color-text-muted)]">For this zone only. Default follows Settings → Approvals.</p>
                     <ApprovalsEditor value={approvals} onChange={setApprovals} />
                   </div>
                 )}
@@ -1539,8 +1544,8 @@ export function ZoneForm({ zone, providers, onSaved, onDeleted }: Props) {
                     className="flex items-center gap-1 text-[var(--color-text-muted)] hover:text-[var(--color-text)]"
                   >
                     <ChevronRight size={12} className={`transition-transform ${rawOpen ? "rotate-90" : ""}`} />
-                    Raw tool config (JSON)
-                    <span className="text-2xs opacity-70">· for power users</span>
+                    Tool settings as text (JSON)
+                    <span className="text-2xs opacity-70">· for experts</span>
                   </button>
                   {zone?.id && usage.length > 0 && (
                     <button
@@ -1551,7 +1556,7 @@ export function ZoneForm({ zone, providers, onSaved, onDeleted }: Props) {
                       }}
                       className="ml-auto text-2xs text-[var(--color-accent)] hover:underline"
                     >
-                      Reset usage stats
+                      Clear these counts
                     </button>
                   )}
                 </div>
@@ -1560,7 +1565,7 @@ export function ZoneForm({ zone, providers, onSaved, onDeleted }: Props) {
                     value={toolConfig}
                     onChange={(e) => setToolConfig(e.target.value)}
                     rows={6}
-                    aria-label="Raw tool config (JSON)"
+                    aria-label="Tool settings as text (JSON)"
                     className="input mt-2 font-mono text-xs"
                     placeholder='{ "code_exec": { "timeout_secs": 10, "enabled_languages": ["python"] } }'
                   />

@@ -1,6 +1,7 @@
 import { useState } from "react";
 import { X } from "lucide-react";
 import { useApp } from "@/store/app";
+import { More } from "@/components/common/ClampText";
 
 /** The one-by-one yes for a place with saved keys (docs/SANDBOX.md); the app setting `sandboxReadAllow`. */
 export function SandboxPlaces() {
@@ -18,11 +19,14 @@ export function SandboxPlaces() {
     if (taken) setPath("");
   };
   return (
-    <div className="mt-3" data-testid="sandbox-places">
-      <div className="text-sm">Places with keys that agents may open</div>
+    <div className="mt-4" data-testid="sandbox-places">
+      <div className="mb-0.5 text-sm">Places with keys that agents may open</div>
       <p className="text-xs text-[var(--color-text-muted)]">
-        Agents’ file tools ask you before they open ~/.ssh, ~/.aws, other tools’ sign-ins, keychains or browser profiles; sandboxed and unattended runs can’t. Add one only if the work needs it: every agent can then open it without asking, and sandboxed commands can read it.
+        Add one only if the work needs it: every agent can then open it without asking.
       </p>
+      <More className="mb-2 mt-1">
+        Without it, agents ask before they open ~/.ssh, ~/.aws, other tools’ sign-ins, keychains or browser profiles, and sandboxed or unattended runs can’t open them at all. With it, sandboxed commands can read the place too.
+      </More>
       <ul className="mt-1 space-y-1">
         {places.map((p) => (
           <li key={p} className="flex items-center gap-2 text-xs">

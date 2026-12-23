@@ -143,6 +143,12 @@ export function cardsByDay(cards: GoalCard[], now = Date.now()): { label: string
 
 /** Whether a card still wants the user: a finished item or a question nobody has answered. */
 export const cardOpen = (c: GoalCard) => c.answeredAt == null && (c.kind === "item" || c.kind === "question");
+/** What a goal's open cards are, in words: work to look over, or only questions (it may have no plan yet, let alone work). `short`: for little room. */
+export function readyWord(cards: GoalCard[], short = false): string {
+  const open = cards.filter(cardOpen), n = open.length;
+  if (!n) return "";
+  return open.every((c) => c.kind === "question") ? `${n} question${n === 1 ? "" : "s"}${short ? "" : " for you"}` : `${n} ready${short ? "" : " for your look"}`;
+}
 
 export const STATUS_LABEL: Record<GoalStatus, string> = {
   planning: "Planning", running: "Running", paused: "Paused", done: "Done", capped: "Stopped at the cap", cancelled: "Cancelled",

@@ -36,7 +36,7 @@ export function MobileTiles({ renderTab, renderBar }: {
 
   const strip = useRef<HTMLDivElement>(null);
   useEffect(() => {
-    strip.current?.querySelector('[aria-current="true"]')?.scrollIntoView({ block: "nearest", inline: "nearest" });
+    strip.current?.querySelector('[aria-current="true"]')?.parentElement?.scrollIntoView({ block: "nearest", inline: "nearest" });
   }, [active]);
 
   // Picking a chat, a search result, a new chat or a file is what a drawer

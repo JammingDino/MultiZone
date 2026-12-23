@@ -105,10 +105,19 @@ export function AutomationsTab() {
     return () => { un.then((f) => f()).catch(() => {}); };
   }, []);
 
-  function openChat(id: string | null) {
+  // A job ends without a word from the automations, so a list that names one is read again.
+  const jobs = history?.runs.some((r) => r.background?.length) ? history.id : null;
+  useEffect(() => {
+    if (!jobs) return;
+    const t = setInterval(() => api.listTriggerRuns({ triggerId: jobs, limit: 30 }).then((runs) => setHistory((cur) => (cur?.id === jobs ? { id: jobs, runs } : cur))).catch(() => {}), 5000);
+    return () => clearInterval(t);
+  }, [jobs]);
+
+  async function openChat(id: string | null, show?: "terminals") {
     if (!id) return;
     useApp.getState().closeSettings();
-    void useApp.getState().setActiveChat(id);
+    await useApp.getState().setActiveChat(id);
+    if (show) useApp.getState().focusWorkspace(show);
   }
 
   async function save() {
@@ -197,9 +206,10 @@ export function AutomationsTab() {
 
       <section data-search="webhook|folder|mail|pull request|catch up|carry on|calendar">
         <h3 className="mb-1 text-sm font-medium">Automations</h3>
-        <p className="mb-3 text-xs text-[var(--color-text-muted)]">
-          Runs that start themselves: on a file, webhook, schedule, email, calendar event or GitHub issue. They use the zone's normal tools and approvals, with the shell sandbox on, and only while MultiZone is running.
+        <p className="text-xs text-[var(--color-text-muted)]">
+          Runs that start by themselves while MultiZone is open: on a file, webhook, schedule, email, calendar event or GitHub issue.
         </p>
+        <More className="mb-3">They use the zone's normal tools and approvals, with the shell sandbox on.</More>
         {!draft && (
           <div className="flex gap-2">
             <button data-new-automation="" onClick={() => setDraft(blank())} className={BTN}><Plus size={14} /> New automation</button>
@@ -261,19 +271,19 @@ export function AutomationsTab() {
               Its {draft.steps!.length} steps go more than one way: change them on a board.{draft.id && <ShowOnBoard id={draft.id} />}
             </div>
           ) : <StepsEditor steps={draft.steps ?? []} onChange={(steps) => set({ steps })} />}
-          <Field label="Retries (0 to 5)">
+          <Field label="Try again if it fails (0 to 5 times)">
             <input type="number" min={0} max={5} className={INPUT} value={draft.retries ?? 0} onChange={(e) => set({ retries: Math.min(5, Math.max(0, Number(e.target.value) || 0)) })} />
           </Field>
           {(draft.retries ?? 0) > 0 && (
-            <Field label="First retry wait (seconds, doubles)">
+            <Field label="Wait before trying again (seconds, doubles)">
               <input type="number" min={1} className={INPUT} value={draft.backoffSeconds ?? 30} onChange={(e) => set({ backoffSeconds: Math.max(1, Number(e.target.value) || 1) })} />
             </Field>
           )}
-          <Field label="Daily spend cap ($)">
-            <input type="number" min={0} step={0.1} className={INPUT} value={draft.dailyCapUsd ?? ""} placeholder="no cap" onChange={(e) => set({ dailyCapUsd: e.target.value === "" ? null : Number(e.target.value) })} />
+          <Field label="Most to spend in a day ($)">
+            <input type="number" min={0} step={0.1} className={INPUT} value={draft.dailyCapUsd ?? ""} placeholder="no limit" onChange={(e) => set({ dailyCapUsd: e.target.value === "" ? null : Number(e.target.value) })} />
           </Field>
-          <p className="mb-2 text-2xs text-[var(--color-text-muted)]">At the cap it pauses and tells you. Counts only models whose price is set or reported by the provider.</p>
-          <Field label="Max runs per hour">
+          <p className="mb-2 text-2xs text-[var(--color-text-muted)]">At this amount it pauses and tells you. Only models with a known price are counted.</p>
+          <Field label="Most runs in an hour">
             <input type="number" min={1} className={INPUT} value={draft.maxPerHour ?? 20} onChange={(e) => set({ maxPerHour: Number(e.target.value) })} />
           </Field>
           {closed && (
@@ -281,8 +291,8 @@ export function AutomationsTab() {
               <div className="mb-1 text-xs font-medium">If MultiZone closes</div>
               <p className="mb-1 text-2xs text-[var(--color-text-muted)]">Nothing runs while MultiZone is closed. This is what happens when it starts again.</p>
               <ToggleRow
-                label="Resume cut-off runs"
-                description="Resumes from its last finished step. If it was mid-command or mid-change, it waits and asks you. Off: marked failed."
+                label="Carry on runs that were cut off"
+                description="From the last finished step. If it was in the middle of a command or a change, it asks you first. Off: they count as failed."
                 checked={draft.carryOn ?? !draft.id}
                 onChange={(v) => set({ carryOn: v })}
               />
@@ -290,7 +300,7 @@ export function AutomationsTab() {
                 <>
                   <ToggleRow label="Catch up on missed runs" description={closed.catchUp} checked={catchUp > 0} onChange={(v) => set({ catchUp: v ? 5 : 0 })} />
                   {catchUp > 0 && (
-                    <Field label="Catch up on up to (1 to 50)">
+                    <Field label="Most to catch up on (1 to 50)">
                       <input type="number" min={1} max={50} className={INPUT} value={catchUp} onChange={(e) => set({ catchUp: Math.min(50, Math.max(1, Math.round(Number(e.target.value)) || 1)) })} />
                     </Field>
                   )}
@@ -324,10 +334,10 @@ export function AutomationsTab() {
                   <div className="min-w-0 flex-1">
                     <div className="flex flex-wrap items-baseline gap-x-2 text-sm font-medium"><span className="min-w-0 [overflow-wrap:anywhere]">{t.name || "Untitled"}</span> <AutoState t={t} waiting={waiting.some((r) => r.triggerId === t.id)} running={running.has(t.id)} /></div>
                     <div className="text-2xs text-[var(--color-text-muted)]">
-                      {describe(t)}{t.nextRunAt ? ` · next ${when(t.nextRunAt)}` : ""}{t.lastFiredAt ? ` · last fired ${when(t.lastFiredAt)}` : ""}{t.dailyCapUsd ? ` · $${t.spentTodayUsd.toFixed(2)} of $${t.dailyCapUsd.toFixed(2)} today` : ""}
+                      {describe(t)}{t.nextRunAt ? ` · next ${when(t.nextRunAt)}` : ""}{t.lastFiredAt ? ` · last ran ${when(t.lastFiredAt)}` : ""}{t.dailyCapUsd ? ` · $${t.spentTodayUsd.toFixed(2)} of $${t.dailyCapUsd.toFixed(2)} today` : ""}
                     </div>
                     {t.kind === "webhook" && (
-                      <div className="mt-1 break-all font-mono text-2xs" title="POST here">
+                      <div className="mt-1 break-all font-mono text-2xs" title="Send events here">
                         {hookUrl(t, settings)}{!settings.apiEnabled && <span className="ml-1 font-sans text-amber-500">(turn the API on in Settings → API)</span>}
                       </div>
                     )}
@@ -336,7 +346,7 @@ export function AutomationsTab() {
                     {t.lastError && <div className="mt-1 text-2xs text-[var(--color-danger-ink)]">{t.lastError}</div>}
                   </div>
                   <div className="mz-fold-acts mz-fold-words">
-                  <button title="Run now" onClick={() => api.fireTrigger(t.id).catch(reportError("Couldn't start the run"))} className={ICON}><Play size={14} /></button>
+                  <button title="Run now" onClick={(e) => e.detail < 2 && api.fireTrigger(t.id).catch(reportError("Couldn't start the run"))} className={ICON}><Play size={14} /></button>
                   <button title={t.enabled ? "Pause" : "Resume"} onClick={() => api.setTriggerEnabled(t.id, !t.enabled).catch(reportError("Couldn't change it"))} className={ICON}>
                     {t.enabled ? <Pause size={14} /> : <Check size={14} />}
                   </button>
@@ -348,7 +358,7 @@ export function AutomationsTab() {
                 </div>
                 {history?.id === t.id && (
                   <ul className="mt-2 flex flex-col gap-1 border-t border-[var(--color-border)] pt-2">
-                    {history.runs.length === 0 && <li className="text-xs text-[var(--color-text-muted)]">It hasn't fired yet.</li>}
+                    {history.runs.length === 0 && <li className="text-xs text-[var(--color-text-muted)]">It hasn't run yet.</li>}
                     {history.runs.map((r) => (
                       <li key={r.id} className="flex flex-col gap-0.5 text-xs">
                         <div className="flex items-start gap-2">
@@ -356,11 +366,16 @@ export function AutomationsTab() {
                           <span className="min-w-0 flex-1">
                             <span className="text-[var(--color-text-muted)]">{when(r.firedAt)}</span> · {r.source}
                             {r.costMicros > 0 && <span className="text-[var(--color-text-muted)]"> · ${(r.costMicros / 1e6).toFixed(2)}</span>}
+                            {r.background?.map((b) => (
+                              <button key={b.chatId} className="block text-left text-[var(--color-accent)] hover:underline coarse:min-h-11" title="Opens the run's chat, where its terminal is" onClick={() => void openChat(b.chatId, "terminals")}>
+                                {b.count} background {b.count === 1 ? "job" : "jobs"} still running
+                              </button>
+                            ))}
                             {r.queuedFor && <span className="block text-amber-500">{r.queuedFor}</span>}
                             {r.error && <span className={`block break-words ${r.status === "skipped" ? "text-[var(--color-text-muted)]" : "text-[var(--color-danger-ink)]"}`}>{r.error}</span>}
                           </span>
                           {(r.status === "failed" || (r.status === "skipped" && !r.event.leftOut)) && (
-                            <button className="shrink-0 text-[var(--color-accent)] hover:underline" title={r.status === "failed" ? "Goes on from the step that failed" : "Starts it now"} onClick={() => api.retryTriggerRun(r.id).catch(reportError("Couldn't start the run"))}>
+                            <button className="shrink-0 text-[var(--color-accent)] hover:underline" title={r.status === "failed" ? "Goes on from the step that failed" : "Starts it now"} onClick={(e) => e.detail < 2 && api.retryTriggerRun(r.id).catch(reportError("Couldn't start the run"))}>
                               {r.status === "failed" ? "Try again" : "Run it"}
                             </button>
                           )}
@@ -435,7 +450,7 @@ function StepsEditor({ steps, onChange }: { steps: TriggerStep[]; onChange: (s: 
               <textarea className={`${INPUT} mt-1 min-h-[3.125rem]`} value={s.prompt} onChange={(e) => patch(i, { prompt: e.target.value })} placeholder="Its prompt" />
               {s.ask != null && <p className="mt-1 text-2xs text-[var(--color-text-muted)]">Asks you first: "{s.ask}"</p>}
               <label className="mt-1 flex items-center gap-2 text-2xs text-[var(--color-text-muted)]">
-                Retries for this step (empty: the automation's)
+                Times to try this step again (empty: as set above)
                 <input type="number" min={0} max={5} className={`${INLINE} w-16`} value={s.retries ?? ""} onChange={(e) => patch(i, { retries: e.target.value === "" ? undefined : Math.min(5, Math.max(0, Number(e.target.value) || 0)) })} />
               </label>
             </>
@@ -472,6 +487,18 @@ function Out({ href, children }: { href: string; children: React.ReactNode }) {
   return <a href={href} target="_blank" rel="noreferrer" className="text-[var(--color-accent)] hover:underline">{children}</a>;
 }
 
+/** Its children under a line to press, `when` there is a reason to put them away; `open` is how it starts. */
+function Fold({ when, open: start, label, children }: { when: boolean; open: boolean; label: string; children: React.ReactNode }) {
+  const [open, setOpen] = useState(start);
+  if (!when) return <>{children}</>;
+  return (
+    <details className="rounded border border-[var(--color-border)] px-3 py-2" open={open} onToggle={(e) => { if (e.target === e.currentTarget) setOpen(e.currentTarget.open); }}>
+      <summary className="cursor-pointer text-xs coarse:py-2">{label}</summary>
+      <div className="pt-3">{children}</div>
+    </details>
+  );
+}
+
 /** Gmail and Calendar: your own OAuth client, then one Connect (docs/GOOGLE.md). */
 export function GoogleSection({ pasted, onConnected, embedded }: { pasted?: string; onConnected?: (on: boolean) => void; /** In Connections, which has its own heading. */ embedded?: boolean } = {}) {
   const client = useApp((s) => s.appSettings.googleOAuthClient ?? "");
@@ -493,8 +520,9 @@ export function GoogleSection({ pasted, onConnected, embedded }: { pasted?: stri
       <p className="mb-2 text-xs text-[var(--color-text-muted)]">
         Starts automations on new mail or events, and lets zones read Gmail and Calendar. Nothing is ever sent.
       </p>
+      <Fold when={!embedded && !status?.connected} open={!!client} label={client ? "Your Google client, ready to connect" : "Set up Google"}>
       {!status?.connected && <>
-      <details className="mb-3 rounded border border-[var(--color-border)] px-3 py-2 text-xs" open={embedded && !!status && !status.configured && !pasted}>
+      <details className="mb-3 rounded border border-[var(--color-border)] px-3 py-2 text-xs" open={!!status && !status.configured && !pasted}>
         <summary className="cursor-pointer coarse:py-2">First, make a Google client (5 minutes, once)</summary>
         <ol className="ml-4 mt-2 list-decimal space-y-1.5 text-[var(--color-text-muted)]">
           <li><Out href="https://console.cloud.google.com/projectcreate">Create a Google project</Out>, with any name.</li>
@@ -505,14 +533,14 @@ export function GoogleSection({ pasted, onConnected, embedded }: { pasted?: stri
         </ol>
       </details>
       <div className="mb-1 flex items-center justify-between gap-2">
-        <span className="text-xs text-[var(--color-text-muted)]">Your Google client (the JSON file, or its client ID)</span>
-        <label className="mz-focus-wrap cursor-pointer rounded text-xs text-[var(--color-accent)] hover:underline focus-within:underline coarse:py-2.5">
-          Choose file
+        <span className="text-xs text-[var(--color-text-muted)]">Your Google client</span>
+        <label className={`mz-focus-wrap cursor-pointer ${BTN}`}>
+          Choose the JSON file
           <input type="file" accept=".json,application/json" className="sr-only" onChange={(e) => { void e.target.files?.[0]?.text().then(setText); e.target.value = ""; }} />
         </label>
       </div>
       <textarea aria-label="Google client" className={`${INPUT} mb-2 min-h-[3.75rem] font-mono text-xs`} value={text} onChange={(e) => setText(e.target.value)}
-        onBlur={() => text !== client && void useApp.getState().setAppSettings({ googleOAuthClient: text.trim() })} placeholder='{"installed":{"client_id":"…apps.googleusercontent.com","client_secret":"…"}}' />
+        onBlur={() => text !== client && void useApp.getState().setAppSettings({ googleOAuthClient: text.trim() })} placeholder="Or paste its text, or just the client ID" />
       </>}
       <label className="flex items-start gap-2 text-xs">
         <input type="checkbox" className="mt-0.5" checked={drafts} onChange={(e) => void useApp.getState().setAppSettings({ googleDrafts: e.target.checked })} />
@@ -521,7 +549,7 @@ export function GoogleSection({ pasted, onConnected, embedded }: { pasted?: stri
           {status?.connected && drafts !== !!status.canDraft && <b> Disconnect and connect Google again for this to take effect.</b>}
         </span>
       </label>
-      <More className="mb-3 ml-5">MultiZone never sends mail. Google has no drafts-only permission, so turning this on grants compose access, which could also send.</More>
+      <More className="mb-3 ml-5">MultiZone never sends mail. Google has no drafts-only permission, so turning this on gives MultiZone a permission that could also send.</More>
       {status?.connected ? (
         <div className="flex flex-wrap items-center gap-2 text-sm">
           <span>Connected{status.email ? ` as ${status.email}` : ""}{status.services?.length ? ` (${status.services.join(", ")})` : ""}.</span>
@@ -541,6 +569,7 @@ export function GoogleSection({ pasted, onConnected, embedded }: { pasted?: stri
           {status?.error && <span className="text-xs text-[var(--color-danger-ink)]">{status.error}</span>}
         </div>
       )}
+      </Fold>
     </section>
   );
 }
@@ -566,7 +595,7 @@ function ShowOnBoard({ id }: { id: string }) {
       <button ref={btn} title="Show on a board" aria-label="Show on a board" aria-haspopup="menu" aria-expanded={open} onClick={() => setOpen((v) => !v)} className={ICON}><LayoutDashboard size={14} /></button>
       <Popover open={open} onClose={() => setOpen(false)} anchorRef={btn} align="end" className="min-w-[13.75rem] rounded-lg bg-[var(--color-panel)] py-1 shadow-lg ring-1 ring-[var(--color-border)]">
         <div role="menu" aria-label="Show on a board">
-          <p className="px-3 pb-1 pt-1.5 text-2xs text-[var(--color-text-muted)]">Its steps as nodes, lit while it runs</p>
+          <p className="px-3 pb-1 pt-1.5 text-2xs text-[var(--color-text-muted)]">Its steps as cards that light up while it runs</p>
           {boards.filter((b) => !b.joined).slice(0, 10).map((b) => (
             <button key={b.id} type="button" role="menuitem" className="block w-full truncate px-3 py-1.5 text-left text-sm hover:bg-[var(--color-panel-hover)] coarse:py-2.5" onClick={() => show(b.id)}>{b.title || "Untitled board"}</button>
           ))}

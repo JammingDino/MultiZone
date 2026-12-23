@@ -281,7 +281,7 @@ function UserMessageImpl({ message }: { message: Message }) {
             initialAttachments={carried}
             align="end"
             saveLabel="Save & resend"
-            saveTitle="Save this message and run the turn again from here"
+            saveTitle="Save this message and get a new answer from here"
             onCancel={() => setEditing(false)}
             // Open until this message is replaced (it goes with its row), so words that could not be sent stay in it.
             onSave={async (nextText, attachments) => {
@@ -1012,7 +1012,7 @@ function ParticipantCard({
           {!isStreaming && (
             <button
               onClick={() => setCollapsed((v) => !v)}
-              title={collapsed ? "Expand response" : "Collapse response"}
+              title={collapsed ? "Show the whole answer" : "Fold the answer"}
               className="flex h-5 w-5 items-center justify-center rounded text-[var(--color-text-muted)] hover:bg-[var(--color-panel-hover)] hover:text-[var(--color-text)]"
             >
               {collapsed ? <ChevronRight size={13} /> : <ChevronDown size={13} />}
@@ -1049,7 +1049,7 @@ function ParticipantCard({
 
             {showCollapsed ? (
               <span className="text-xs italic text-[var(--color-text-muted)]">
-                Response collapsed
+                Answer folded
               </span>
             ) : editing ? (
               (() => {

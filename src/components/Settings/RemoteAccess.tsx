@@ -154,7 +154,7 @@ export function RemoteAccess({ apply, busy }: RemoteAccessProps) {
   return (
     <>
       {readOnly && !isLocalBrowser() && <ThisConnection />}
-      <section data-search="drive|another device">
+      <section data-search="drive|another device|machine|announce on the network|lan">
         <h3 className="mb-1 text-sm font-medium">Remote access</h3>
         <p className="mb-3 text-xs text-[var(--color-text-muted)]">Use this app from another device. Everything still runs here.</p>
 
@@ -163,13 +163,13 @@ export function RemoteAccess({ apply, busy }: RemoteAccessProps) {
         )}
 
         <ToggleRow
-          label="Reachable on this network"
+          label="Let other devices connect"
           description={
             !canGoLan
               ? "No network address right now, so nothing can reach it."
               : readOnly
                 ? "Change this on the computer itself."
-                : "The app listens on a network address instead of only this machine."
+                : "Devices on your network can then ask to pair with this computer."
           }
           checked={lanOn}
           onChange={(v) => {
@@ -194,10 +194,10 @@ export function RemoteAccess({ apply, busy }: RemoteAccessProps) {
           <div className="mt-2 flex items-start gap-2 rounded border border-[var(--color-accent)]/40 bg-[var(--color-accent)]/5 px-2.5 py-2 text-xs">
             <AlertTriangle size={13} className="mt-0.5 shrink-0 text-[var(--color-accent)]" />
             <span>
-              MultiZone is on your network. Anything that can reach{" "}
-              <span className="font-mono">{status?.baseUrl ?? "this machine"}</span> and holds a
-              paired token can read your chats and run your tools. Pair only devices you own, and
-              revoke ones you no longer carry.
+              Other devices can reach MultiZone. Anything that can reach{" "}
+              <span className="font-mono">{status?.baseUrl ?? "this computer"}</span> and is
+              paired can read your chats and run your tools. Pair only devices you own, and
+              sign out ones you no longer carry.
             </span>
           </div>
         )}
@@ -248,8 +248,8 @@ export function RemoteAccess({ apply, busy }: RemoteAccessProps) {
         {lanOn && (
           <div className="mt-3">
             <ToggleRow
-              label="Announce on the network"
-              description={readOnly ? "Change this on the computer itself." : "Lets devices find this computer without its address."}
+              label="Show this computer to nearby devices"
+              description={readOnly ? "Change this on the computer itself." : "They find it without typing its address."}
               checked={appSettings.apiDiscovery}
               onChange={(v) => {
                 if (readOnly) return;
@@ -259,13 +259,13 @@ export function RemoteAccess({ apply, busy }: RemoteAccessProps) {
             />
             {appSettings.apiDiscovery && status?.discoveryError && (
               <p className="mt-1 text-2xs text-[var(--color-text-muted)]">
-                Not being announced ({status.discoveryError}). Devices can still connect using the
+                Not showing nearby ({status.discoveryError}). Devices can still connect using the
                 address below — some networks block this.
               </p>
             )}
             {appSettings.apiDiscovery && status?.discovering && (
               <p className="mt-1 flex items-center gap-1.5 text-2xs text-[var(--color-text-muted)]">
-                <Radio size={11} className="text-[var(--color-accent)]" /> Announcing as{" "}
+                <Radio size={11} className="text-[var(--color-accent)]" /> Showing as{" "}
                 <span className="font-mono">_multizone._tcp</span>
               </p>
             )}
@@ -640,11 +640,11 @@ function DeviceList({
   }
 
   return (
-    <section>
+    <section data-search="revoke">
       {ask && (
         <ConfirmDelete
           name={ask.name}
-          action={ask.revoked ? "Remove" : "Revoke"}
+          action={ask.revoked ? "Remove" : "Sign out"}
           detail={ask.revoked ? "It is already signed out; this takes it off the list." : "It is signed out at once and has to be paired again to come back."}
           onConfirm={() => {
             const a = ask;
@@ -655,7 +655,7 @@ function DeviceList({
         />
       )}
       <h3 className="mb-1 text-sm font-medium">Paired devices</h3>
-      <p className="mb-3 text-xs text-[var(--color-text-muted)]">Revoking one signs out only that device.</p>
+      <p className="mb-3 text-xs text-[var(--color-text-muted)]">Signing one out leaves the others alone.</p>
 
       {devices.length === 0 ? (
         <p className="rounded border border-[var(--color-border)] px-3 py-2.5 text-xs text-[var(--color-text-muted)]">
@@ -678,7 +678,7 @@ function DeviceList({
                     <span className="truncate">{d.name}</span>
                     {revoked && (
                       <span className="shrink-0 rounded bg-[var(--color-border)] px-1.5 py-0.5 text-2xs">
-                        revoked
+                        signed out
                       </span>
                     )}
                   </div>
@@ -696,7 +696,7 @@ function DeviceList({
                   className="flex shrink-0 items-center gap-1 rounded border border-[var(--color-border)] px-2 py-1 coarse:min-h-10.5 text-xs hover:border-[var(--color-danger)] hover:text-[var(--color-danger-ink)] disabled:opacity-50"
                 >
                   {pendingId === d.id ? <Loader2 size={12} className="animate-spin" /> : <Trash2 size={12} />}
-                  {revoked ? "Remove" : "Revoke"}
+                  {revoked ? "Remove" : "Sign out"}
                 </button>
               </div>
             );

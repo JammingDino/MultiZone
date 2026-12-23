@@ -49,44 +49,65 @@ export function Onboarding() {
   // second Connect updates it instead of adding a copy.
   const [saved] = useState(() => useApp.getState().providers.find((p) => !p.defaultModel));
   const [step, setStep] = useState<"provider" | "model">("provider");
-  const [name, setName] = useState(saved?.name ?? (ALONE ? "" : "Local (Ollama)"));
-  const [baseUrl, setBaseUrl] = useState(saved?.baseUrl ?? (ALONE ? "" : "http://localhost:11434/v1"));
+  // With nothing running here, the free service with the largest allowance is the one suggested.
+  const [name, setName] = useState(saved?.name ?? FREE_TIER_PRESETS[0].name);
+  const [baseUrl, setBaseUrl] = useState(saved?.baseUrl ?? FREE_TIER_PRESETS[0].baseUrl);
   const [apiKey, setApiKey] = useState(saved?.apiKey ?? "");
   const [providerId, setProviderId] = useState<string | null>(saved?.id ?? null);
 
   const [models, setModels] = useState<string[]>([]);
-  const [model, setModel] = useState("");
+  const [model, setModel] = useState(saved ? "" : FREE_TIER_PRESETS[0].suggestedModel ?? "");
   // How zones use sub-agents (0.24). On a Claude Code or Codex plan the
   // suggestion is Only when I ask, shown chosen here; nothing is saved until Start.
   // Risky actions (4 Dec): a new install asks by default. Existing installs never
   // see this screen, so their autoApproveLevel stays as it was.
   const baseUrlRef = useRef<HTMLInputElement>(null);
   const keyRef = useRef<HTMLInputElement>(null);
+  const connectRef = useRef<HTMLButtonElement>(null);
   const [busy, setBusy] = useState(false);
   // Models already running here come first (T172); the form is folded away while there is something to start on,
   // and stays open once touched, so a server found late never takes a half-typed key away.
   const here = useOnThisComputer(!isPhoneApp());
   const [opened, setOpened] = useState(!!saved);
   const formOpen = opened || !!here.found && !here.found.some((f) => f.kind === "models" && f.models.some(chats));
-  // Four free services, the rest one press away (polish round 2): eight two-line rows pushed the form off the first screen.
-  const [allFree, setAllFree] = useState(false);
+  // One service at a time, the rest behind one button: eight free ones, eleven others and three fields at once was too much.
+  const [more, setMore] = useState(false);
+  // An address of one's own, typed: its fields stay, whatever preset it comes to match.
+  const [own, setOwn] = useState(!!saved && !presetForBaseUrl(saved.baseUrl));
   const [error, setError] = useState<string | null>(null);
   const [isDragOver, setIsDragOver] = useState(false);
   const dragDepth = useRef(0);
 
-  const selectedPreset = presetForBaseUrl(baseUrl);
+  const selectedPreset = own ? null : presetForBaseUrl(baseUrl);
+  const needsKey = !!selectedPreset?.needsKey;
+
+  const ready = !!baseUrl.trim() && (!needsKey || !!apiKey.trim());
 
   /** Fill the form from a preset, including the model hint for the next step. */
   function applyPreset(p: ProviderPreset) {
+    if (p.baseUrl !== baseUrl) setApiKey(""); // a key typed for one company never goes to another
+    setOwn(false);
     setName(p.name);
     setBaseUrl(p.baseUrl);
-    if (p.suggestedModel) setModel(p.suggestedModel);
+    setModel(p.suggestedModel ?? "");
+    setMore(false);
+    setTimeout(() => (p.needsKey ? keyRef : connectRef).current?.focus(), 0);
+  }
+
+  /** An address nobody listed. */
+  function ownAddress(called = "", url = "") {
+    if (url !== baseUrl) setApiKey("");
+    setOwn(true);
+    setName(called);
+    setBaseUrl(url);
+    setModel("");
+    setMore(false);
+    setTimeout(() => (url ? keyRef : baseUrlRef).current?.focus(), 0);
   }
 
   /** What to call a provider nobody named: its preset, else its host. */
   function nameFor() {
-    // The placeholder name of the Ollama default is wrong for any other address.
-    if (name.trim() && !(name.trim() === "Local (Ollama)" && !baseUrl.includes(":11434"))) return name.trim();
+    if (name.trim()) return name.trim();
     if (selectedPreset) return selectedPreset.name;
     try { return new URL(baseUrl.trim()).hostname; } catch { return "My model server"; }
   }
@@ -284,9 +305,9 @@ export function Onboarding() {
         {step === "provider" && !isPhoneApp() && (
           <div className="mb-5 flex flex-col gap-3">
             <OnThisComputer here={here} busy={busy} onStart={(f, m) => void onStartHere(f, m)}
-              onKey={(n, url) => { setName(n); setBaseUrl(url); setOpened(true); setTimeout(() => { keyRef.current?.scrollIntoView({ block: "center" }); keyRef.current?.focus(); }, 0); }} />
+              onKey={(n, url) => { setOpened(true); ownAddress(n, url); }} />
             {!formOpen && (
-              <button type="button" onClick={() => setOpened(true)} aria-expanded={false}
+              <button type="button" onClick={() => { setOpened(true); setMore(true); }} aria-expanded={false}
                 className="flex min-h-9 items-center justify-center gap-1.5 rounded border border-[var(--color-border)] px-3 py-2 text-xs text-[var(--color-text-muted)] hover:border-[var(--color-accent)] hover:text-[var(--color-accent)] coarse:min-h-10">
                 Use a key, or a Claude or Codex plan <ChevronDown size={12} />
               </button>
@@ -305,113 +326,106 @@ export function Onboarding() {
 
         {step === "provider" ? (
           <div className="flex flex-col gap-3" onChange={() => setOpened(true)} onClick={() => setOpened(true)}>
-            {/* The free tiers come first, and on their own, because "install a
-                local model" is not a real answer for most people — it wants a
-                capable machine and a download in gigabytes, and the result is
-                slower and weaker than these. */}
-            {/* A phone's usual model is one on the user's own network (oMLX, Ollama, LM Studio on a computer at home); its address sits below a screen of free services, so say where it is. */}
-            {ALONE && (
+            {/* The free tiers come first because "install a local model" is not a real answer for most
+                people: it wants a capable machine and a download in gigabytes. */}
+            {/* A phone's usual model is one on the user's own network (oMLX, Ollama, LM Studio on a computer at home), so that comes before any service. */}
+            {ALONE && !own && (
               <button
                 type="button"
-                onClick={() => {
-                  if (!name.trim()) setName("My model server");
-                  baseUrlRef.current?.scrollIntoView({ block: "center" });
-                  baseUrlRef.current?.focus();
-                }}
+                onClick={() => ownAddress("My model server")}
                 className="flex min-h-10 items-center justify-center gap-1.5 rounded border border-[var(--color-accent)] px-3 py-2 text-sm text-[var(--color-accent)]"
               >
                 <Server size={14} />
                 I run a model on my own network
               </button>
             )}
-            <div>
-              <div className="mb-1.5 flex items-center gap-1.5 text-2xs font-medium text-[var(--color-text)]">
-                <Gift size={12} className="text-[var(--color-accent)]" />
-                No key yet? These are free to start
+            <div className="flex items-start justify-between gap-3">
+              <div className="min-w-0">
+                <h2 className="text-sm font-medium">{own ? "Your own address" : selectedPreset?.name ?? name}</h2>
+                <p className="mt-0.5 text-xs leading-relaxed text-[var(--color-text-muted)]">
+                  {selectedPreset ? (selectedPreset.freeTier ? `Free to start: ${selectedPreset.freeTier}` : selectedPreset.blurb) : "Anything that speaks the OpenAI format."}
+                </p>
               </div>
-              <div className="flex flex-col overflow-hidden rounded-md border border-[var(--color-border)]">
-                {FREE_TIER_PRESETS.filter((p, i) => allFree || i < 4 || presetForBaseUrl(baseUrl)?.id === p.id).map((p) => (
-                  <FreeTierRow
-                    key={p.id}
-                    preset={p}
-                    selected={presetForBaseUrl(baseUrl)?.id === p.id}
-                    onPick={() => applyPreset(p)}
-                  />
-                ))}
-                {!allFree && FREE_TIER_PRESETS.length > 4 && (
-                  <button type="button" onClick={() => setAllFree(true)} className="flex min-h-8 items-center justify-center gap-1 px-2.5 py-1.5 text-2xs text-[var(--color-text-muted)] hover:text-[var(--color-accent)] coarse:min-h-10">
-                    <ChevronDown size={12} /> {FREE_TIER_PRESETS.length - 4} more free
-                  </button>
-                )}
-              </div>
-              <p className="mt-1.5 text-2xs leading-relaxed text-[var(--color-text-muted)]">
-                {FREE_TIER_CAVEAT}
-              </p>
-            </div>
-
-            <div>
-              <div className="mb-1.5 text-2xs text-[var(--color-text-muted)]">
-                Or pick another service and we'll fill in the address
-              </div>
-              <div className="flex flex-wrap gap-1.5">
-                {OTHER_PRESETS.map((p) => (
-                  <button
-                    key={p.id}
-                    type="button"
-                    title={`${p.blurb} — ${p.baseUrl}`}
-                    onClick={() => applyPreset(p)}
-                    className={`rounded-full border px-2.5 py-1 coarse:min-h-10 text-xs ${
-                      presetForBaseUrl(baseUrl)?.id === p.id
-                        ? "border-[var(--color-accent)] bg-[var(--color-panel-hover)]"
-                        : "border-[var(--color-border)] hover:border-[var(--color-accent)]"
-                    }`}
-                  >
-                    {p.name}
-                  </button>
-                ))}
-              </div>
-            </div>
-            <FieldRow label="Name">
-              <input value={name} onChange={(e) => setName(e.target.value)} className="ob-input" placeholder={ALONE ? "My model server" : "Local (Ollama)"} />
-            </FieldRow>
-            <FieldRow label="Base URL">
-              <input ref={baseUrlRef} value={baseUrl} onChange={(e) => setBaseUrl(e.target.value)} className="ob-input" inputMode="url" autoCapitalize="none" autoCorrect="off" spellCheck={false} placeholder={ALONE ? "http://192.168.1.3:8000/v1" : "http://localhost:11434/v1"} />
-            </FieldRow>
-            <FieldRow label="API key (optional)">
-              <input ref={keyRef} value={apiKey} onChange={(e) => setApiKey(e.target.value)} type="password" className="ob-input" placeholder="sk-… (leave blank for local)" />
-            </FieldRow>
-            <p className="text-2xs text-[var(--color-text-muted)]">
-              {selectedPreset?.keyUrl ? (
-                <>
-                  Get a {selectedPreset.name} key from{" "}
-                  <button
-                    type="button"
-                    onClick={() => void openPath(selectedPreset.keyUrl!)}
-                    className="text-[var(--color-accent)] hover:underline"
-                  >
-                    {selectedPreset.keyUrl}
-                  </button>
-                  , paste it above, and connect.
-                </>
-              ) : (
-                ALONE ? (
-                  <>Pick a service above, or paste an OpenAI-compatible base URL and key.</>
-                ) : (
-                <>
-                  Running a model locally? Ollama's defaults usually work, no key needed. Otherwise paste an OpenAI-compatible base URL and key.
-                </>
-                )
+              {selectedPreset?.keyUrl && (
+                <button
+                  type="button"
+                  title={`Open ${selectedPreset.keyUrl}`}
+                  onClick={() => void openPath(selectedPreset.keyUrl!)}
+                  className="flex min-h-8 shrink-0 items-center gap-1.5 rounded border border-[var(--color-border)] px-2.5 text-xs hover:border-[var(--color-accent)] hover:text-[var(--color-accent)] coarse:min-h-10"
+                >
+                  Get a key <ExternalLink size={12} />
+                </button>
               )}
-            </p>
+            </div>
+            {/* A hosted service's address is known; a server of one's own can be anywhere. */}
+            {!needsKey && !baseUrl.startsWith("cli://") && (
+              <>
+                {own && <FieldRow label="Name">
+                  <input value={name} onChange={(e) => setName(e.target.value)} className="ob-input" placeholder="My model server" />
+                </FieldRow>}
+                <FieldRow label="Address">
+                  <input ref={baseUrlRef} value={baseUrl} onChange={(e) => { setOwn(true); setBaseUrl(e.target.value); }} className="ob-input" inputMode="url" autoCapitalize="none" autoCorrect="off" spellCheck={false} placeholder={ALONE ? "http://192.168.1.3:8000/v1" : "http://localhost:11434/v1"} />
+                </FieldRow>
+              </>
+            )}
+            {!baseUrl.startsWith("cli://") && <FieldRow label={needsKey ? "API key" : "API key (if it wants one)"}>
+              <input ref={keyRef} value={apiKey} onChange={(e) => setApiKey(e.target.value)} onKeyDown={(e) => { if (e.key === "Enter" && !busy && ready) void onConnect(); }} type="password" className="ob-input" placeholder={needsKey ? "Paste it here" : ""} />
+            </FieldRow>}
             {error && <div className="rounded bg-[var(--color-danger)]/10 p-2 text-xs text-[var(--color-danger-ink)]">{error}</div>}
             <button
+              ref={connectRef}
               onClick={onConnect}
-              disabled={busy || !baseUrl.trim()}
-              className={`mt-1 flex items-center justify-center gap-1.5 rounded px-4 py-2 text-sm ${PRIMARY_ACTION}`}
+              disabled={busy || !ready}
+              className={`flex min-h-10 items-center justify-center gap-1.5 rounded px-4 py-2 text-sm ${PRIMARY_ACTION}`}
             >
               {busy ? <Loader2 size={14} className="animate-spin" /> : <ArrowRight size={14} />}
               Connect
             </button>
+            {selectedPreset?.freeTier && <p className="text-2xs leading-relaxed text-[var(--color-text-muted)]">{FREE_TIER_CAVEAT}</p>}
+            <button type="button" onClick={() => setMore(!more)} aria-expanded={more}
+              className="flex min-h-9 items-center justify-center gap-1.5 rounded border border-[var(--color-border)] px-3 py-2 text-xs text-[var(--color-text-muted)] hover:border-[var(--color-accent)] hover:text-[var(--color-accent)] coarse:min-h-10">
+              Another service, a Claude or Codex plan, or your own server <ChevronDown size={12} className={`shrink-0 ${more ? "rotate-180" : ""}`} />
+            </button>
+            {more && (
+              <>
+                <div>
+                  <h3 className="mb-1.5 flex items-center gap-1.5 text-2xs font-medium">
+                    <Gift size={12} className="text-[var(--color-accent)]" />
+                    Free to start
+                  </h3>
+                  <div className="grid grid-cols-2 gap-1.5 narrow:grid-cols-1">
+                    {FREE_TIER_PRESETS.map((p) => (
+                      <button key={p.id} type="button" aria-pressed={selectedPreset?.id === p.id} title={p.blurb} onClick={() => applyPreset(p)}
+                        className={`flex flex-col rounded-md border px-2.5 py-2 text-left ${selectedPreset?.id === p.id ? "border-[var(--color-accent)] bg-[var(--color-panel-hover)]" : "border-[var(--color-border)] hover:border-[var(--color-accent)]"}`}>
+                        <span className="block text-xs font-medium">{p.name}</span>
+                        <span className="block text-2xs text-[var(--color-text-muted)]">{p.freeTier}</span>
+                      </button>
+                    ))}
+                  </div>
+                </div>
+                <div>
+                  <h3 className="mb-1.5 text-2xs font-medium">{ALONE ? "Other services" : "Other services, your plans and local servers"}</h3>
+                  <div className="flex flex-wrap gap-1.5">
+                    {OTHER_PRESETS.map((p) => (
+                      <button
+                        key={p.id}
+                        type="button"
+                        aria-pressed={selectedPreset?.id === p.id}
+                        title={p.blurb}
+                        onClick={() => applyPreset(p)}
+                        className={PILL + (selectedPreset?.id === p.id ? "border-[var(--color-accent)] bg-[var(--color-panel-hover)]" : "border-[var(--color-border)] hover:border-[var(--color-accent)]")}
+                      >
+                        {p.name}
+                      </button>
+                    ))}
+                    <button type="button" aria-pressed={own} onClick={() => ownAddress()}
+                      className={PILL + (own ? "border-[var(--color-accent)] bg-[var(--color-panel-hover)]" : "border-[var(--color-border)] hover:border-[var(--color-accent)]")}>
+                      Another address
+                    </button>
+                  </div>
+                </div>
+              </>
+            )}
           </div>
         ) : (
           <div className="flex flex-col gap-3">
@@ -474,7 +488,7 @@ export function Onboarding() {
             so the answer to "what does it do with my data" belongs here rather
             than only in a settings tab they may never open. */}
         <div className="mt-3 flex items-center justify-between gap-3 text-2xs text-[var(--color-text-muted)]">
-          <span>{ALONE ? "Chats stay on this phone. No account or telemetry; messages go only to the model you connect." : "Everything stays on this machine. No account, no telemetry."}</span>
+          <span>{ALONE ? "Chats stay on this phone. No account or telemetry; messages go only to the model you connect." : "Chats are kept on this computer. No account, and nothing is reported back."}</span>
           <button
             onClick={() => setShowPrivacy(true)}
             className="shrink-0 coarse:min-h-10 coarse:px-2 text-[var(--color-accent)] hover:underline"
@@ -514,55 +528,9 @@ function FieldRow({ label, children }: { label: string; children: React.ReactNod
   );
 }
 
-/** Everything that is not a standing free tier — the pill row below the list. */
+/** Everything that is not a standing free tier: the pills under the free ones. */
 const OTHER_PRESETS = PROVIDER_PRESETS.filter(
   (p) => p.freeTier === undefined && !(ALONE && p.baseUrl.includes("localhost")),
 );
 
-/**
- * One free provider: what it is, what it gives away, and a link straight to the
- * key page. The link is the point — the allowance next to it is indicative and
- * these numbers move, so the user should land on the source of truth rather
- * than trust a string compiled into the binary.
- */
-function FreeTierRow({
-  preset,
-  selected,
-  onPick,
-}: {
-  preset: ProviderPreset;
-  selected: boolean;
-  onPick: () => void;
-}) {
-  return (
-    <div
-      className={`flex items-center gap-2 border-b border-[var(--color-border)] px-2.5 py-2 last:border-b-0 ${
-        selected ? "bg-[var(--color-panel-hover)]" : ""
-      }`}
-    >
-      <button type="button" onClick={onPick} className="min-w-0 flex-1 text-left">
-        <div className="flex items-center gap-1.5 text-xs font-medium">
-          {preset.name}
-          {selected && <Check size={11} className="text-[var(--color-accent)]" />}
-        </div>
-        <div className="truncate text-2xs text-[var(--color-text-muted)]" title={`${preset.freeTier} · ${preset.blurb}`}>
-          {preset.freeTier} · {preset.blurb}
-        </div>
-      </button>
-      {preset.keyUrl && (
-        <button
-          type="button"
-          title={`Open ${preset.keyUrl}`}
-          onClick={() => {
-            onPick();
-            void openPath(preset.keyUrl!);
-          }}
-          className="flex flex-shrink-0 items-center gap-1 rounded border border-[var(--color-border)] px-1.5 py-1 coarse:min-h-10 coarse:px-2.5 text-2xs text-[var(--color-text-muted)] hover:border-[var(--color-accent)] hover:text-[var(--color-accent)]"
-        >
-          Get a key <ExternalLink size={10} />
-        </button>
-      )}
-    </div>
-  );
-}
-
+const PILL = "rounded-full border px-2.5 py-1 text-xs coarse:min-h-10 ";

@@ -3,7 +3,7 @@ import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, typ
 import { useInFront } from "@/lib/paneChat";
 import katex from "katex";
 import { createPortal } from "react-dom";
-import { Flag, List, Bell, CircleDollarSign, LayoutDashboard, AppWindow, Globe, TerminalSquare, Ellipsis, SlidersHorizontal, ChevronDown, ChevronUp, Expand, PanelsTopLeft, Pointer, Users, RectangleHorizontal, Activity, Cable, ArrowBigRight, RotateCcw, Waypoints, NotebookPen, ArrowUpRight, CircleDot, Gauge, PenLine, Pipette, BringToFront, Copy, Crosshair, FlipHorizontal2, FlipVertical2, Frame, Group, SendToBack, Ungroup, History, Info, Mic, Pause, Play, Presentation, X, ChevronLeft, ChevronRight, BoxSelect, Calculator, Sigma, Circle, CornerDownRight, Diamond, DraftingCompass, Eraser, Grid3x3, Hand, Highlighter, Lasso, FileText, Maximize2, MoreHorizontal, MessageSquarePlus, MessageSquare, MoveHorizontal, Network, Pen, Redo2, Ruler, Shapes, Square, Zap, StickyNote, Trash2, Type, Undo2, Workflow, Scissors, ClipboardPaste, Lock, LockOpen, AlignStartVertical, AlignCenterVertical, AlignEndVertical, AlignStartHorizontal, AlignCenterHorizontal, AlignEndHorizontal, AlignHorizontalSpaceAround, AlignVerticalSpaceAround, Bookmark, BookmarkPlus, ZoomIn, ZoomOut, Pencil, MousePointer2, Check, Equal, Hexagon, Spline, RotateCw, Search, Link2, Link2Off, ImageDown, Triangle, Slash, MoveUpRight, Minus, Plus, Package, GripHorizontal, LayoutGrid, Folder } from "lucide-react";
+import { CircleStop, Flag, List, Bell, CircleDollarSign, LayoutDashboard, AppWindow, Globe, TerminalSquare, Ellipsis, SlidersHorizontal, ChevronDown, ChevronUp, Expand, PanelsTopLeft, Pointer, Users, RectangleHorizontal, Activity, Cable, ArrowBigRight, RotateCcw, Waypoints, NotebookPen, ArrowUpRight, CircleDot, Gauge, PenLine, Pipette, BringToFront, Copy, Crosshair, FlipHorizontal2, FlipVertical2, Frame, Group, SendToBack, Ungroup, History, Info, Mic, Pause, Play, Presentation, X, ChevronLeft, ChevronRight, BoxSelect, Calculator, Sigma, Circle, CornerDownRight, Diamond, DraftingCompass, Eraser, Grid3x3, Hand, Highlighter, Lasso, FileText, Maximize2, MoreHorizontal, MessageSquarePlus, MessageSquare, MoveHorizontal, Network, Pen, Redo2, Ruler, Shapes, Square, Zap, StickyNote, Trash2, Type, Undo2, Workflow, Scissors, ClipboardPaste, Lock, LockOpen, AlignStartVertical, AlignCenterVertical, AlignEndVertical, AlignStartHorizontal, AlignCenterHorizontal, AlignEndHorizontal, AlignHorizontalSpaceAround, AlignVerticalSpaceAround, Bookmark, BookmarkPlus, ZoomIn, ZoomOut, Pencil, MousePointer2, Check, Equal, Hexagon, Spline, RotateCw, Search, Link2, Link2Off, ImageDown, Triangle, Slash, MoveUpRight, Minus, Plus, Package, GripHorizontal, LayoutGrid, Folder } from "lucide-react";
 import { open as pickFile } from "@tauri-apps/plugin-dialog";
 import { useShallow } from "zustand/react/shallow";
 import { cardScale, useApp } from "@/store/app";
@@ -12,6 +12,7 @@ import { openPacks } from "@/lib/packs";
 import * as api from "@/lib/tauri";
 import { plainError, rawError } from "@/lib/errors";
 import { reportError } from "@/lib/reportError";
+import { isModEnter } from "@/lib/keyboard";
 import { PRESSURE_AMOUNT, withAmount, wrapText, bendPoint, bendTo, connectorPath, calibrate, inlineTex, attachDim, fmtArea, pathLen, polyArea, constrainDrag, fmtLen, rulerGeometry, bounds, bindEnds, bindable, cleanItems, undrawn, cloneItems, cornerAt, turnHandleAt, ensureId, labelPoint, mathKey, mathSizes, relink, within, fitClear, type Clear, fitView, isFlowchart, itemsText, rubAlong, hits, inBox, inLasso, moveItem, resizeBy, scaleItem, toBoard, unionBox, zoomAt, type Box, type View } from "@/lib/board";
 import { arcPoints, momentArrow } from "@/lib/boardArc";
 import { growTree, snapAt, SNAP_WORD, GRID_STEP, flipItems, frameAround, framesOf, guideTargets, insideFrames, reorder, snapGrid, snapMove, isOneGroup, toggleGroup, withGroups, type Guide, type GapMark } from "@/lib/boardArrange";
@@ -35,7 +36,7 @@ import { splitDrop } from "@/lib/dropPaths";
 import { WritingStrip, openBox, type StripBox, type StripHost } from "./WritingStrip";
 import { KNOB_R, followEdge, knobAt, paintReadout, paintSnap, paintStencil, snapTurn, stencilHit, type Stencil, type StencilHit, type StencilKind } from "@/lib/stencil";
 import { PageStrip } from "./PageStrip";
-import { LookBar, MoreMenu, MoreSheet, type More } from "./BoardMore";
+import { LookBar, MoreMenu, MoreSheet, NeedCount, useAsks, type More } from "./BoardMore";
 import { giveWay, type BoardPanels } from "@/lib/boardPanels";
 import { HistoryPanel } from "./HistoryPanel";
 import { useBoardOptions } from "@/components/Sidebar/BoardOptions";
@@ -76,7 +77,8 @@ import { FlowSheet } from "./flow/list";
 import { blankConfig } from "@/components/Settings/AutomationSource";
 import { anchor as flowAnchor, fromTrigger, needs as flowSize, places as flowPlaces } from "./flow/model";
 import type { FlowApi, FlowBoard } from "./flow/store";
-import { placesOf, placeView } from "@/lib/boardPlaces";
+import { openingView, placesOf, placeView } from "@/lib/boardPlaces";
+import { reachable } from "@/lib/approvalHere";
 import { ChatCards, autoFor, goalFor, type FlowHost, dressCard, markSeen, restage, type CardRow, type LiveCard, type ReviewCard } from "./chatCards";
 import { part } from "@/lib/part";
 import { CARD_RADIUS, WIDGET_SIZE, WINDOW_SIZE, chatsByState, freeSpot, goalSize, landingView, needsOrder, onCards, overCards, readingView, widgetTitle, windowOf } from "@/lib/gridCards";
@@ -258,7 +260,7 @@ function OpenBoard({ boardId, onGone }: { boardId: string; onGone: () => void })
     const off = api.onGoalsChanged(load);
     return () => { window.clearTimeout(t); void off.then((f) => f()); };
   }, []);
-  const needs = useMemo(() => cardRows.filter((r) => r.state === "needs"), [cardRows]);
+  const needs = useMemo(() => cardRows.filter((r) => r.state === "needs"), [cardRows]), asks = useAsks(needs.map((r) => r.chat));
   const [hop, setHop] = useState(0), [goalSheet, setGoalSheet] = useState<string | null>(null), [autoSheet, setAutoSheet] = useState<string | null>(null), [needSheet, setNeedSheet] = useState<{ chat: string; title: string } | null>(null); // a phone: where the hop bar is, the goal list, the approval screen
   const [liveCards, setLiveCards] = useState<LiveCard[]>([]); // cards whose real chat is ready (portals below)
   const [reviewCards, setReviewCards] = useState<ReviewCard[]>([]); // review cards big enough to answer on (portals below)
@@ -336,7 +338,7 @@ function OpenBoard({ boardId, onGone }: { boardId: string; onGone: () => void })
   const [drawing, setDrawing] = useState(false), looking = useRef(false); looking.current = phone && !drawing;
   const lastDraw = useRef<Tool>("pen"), [detailsAway, setDetailsAway] = useState(false); // the style details, put away by a press on a board with little room
   useEffect(() => { if (!["select", "lasso", "pan"].includes(tool)) { if (tool === "pen" || tool === "highlighter") lastDraw.current = tool; setDrawing(true); } }, [tool]); // however it was picked: a key, the menu
-  const clear = useRef<() => Clear>(() => ({ l: 0, t: 0, r: 0, b: 0 })); // what the bars and panels cover now
+  const clear = useRef<(bare?: boolean) => Clear>(() => ({ l: 0, t: 0, r: 0, b: 0 })); // what the bars and panels cover now (`bare`: were the notebook put away)
   /** The right-click menu (Settings → Boards → Open a menu), where it was opened. */
   const [ctx, setCtx] = useState<{ x: number; y: number; bx: number; by: number; locked: number; held: boolean } | null>(null);
   const [addHere, setAddHere] = useState(false), [roomy, setRoomy] = useState(false); // the Add panel over this board; whether there is room for it beside the board
@@ -1051,14 +1053,14 @@ function OpenBoard({ boardId, onGone }: { boardId: string; onGone: () => void })
     redraw();
   }, [saveSoon, redraw]);
 
-  const unpage = useRef<(id: string) => void>(() => {});
+  const pageStep = useRef<(id: string, back: boolean) => void>(() => {});
   const step = useCallback((back: boolean) => {
     if (replay.current !== null) return; // what it would change is not in view
     if (gesture.current && gesture.current !== "pinch" && gesture.current !== "pan") return; // a line or a drag under way ends first
     const [from, to] = back ? [undo, redo] : [redo, undo];
     const ch = from.current.pop();
     if (!ch) return;
-    if (ch.page) { unpage.current(ch.page); setHist({ u: undo.current.length, r: redo.current.length }); return; }
+    if (ch.page) { pageStep.current(ch.page, back); setHist({ u: undo.current.length, r: redo.current.length }); return; }
     // The step is merged onto the board as it is now, so what others, or the app, changed since stays.
     if (live.current) { to.current.push(ch); strokes.current = back ? merge3(ch.a, ch.b, strokes.current) : merge3(ch.b, ch.a, strokes.current); }
     else { const m = mergeStep(back ? ch.a : ch.b, back ? ch.b : ch.a, strokes.current); to.current.push(back ? { b: m.to, a: m.was } : { b: m.was, a: m.to }); strokes.current = m.now; }
@@ -1119,7 +1121,7 @@ function OpenBoard({ boardId, onGone }: { boardId: string; onGone: () => void })
         const onPhone = window.matchMedia("(max-width: 640px)").matches, first = placesOf(strokes.current)[0], cv = canvasRef.current;
         if (firstLoad && prefs.current.boardTool === "pen" && toolRef.current === "pen" && (first || (onPhone && strokes.current.length))) { setTool("select"); setDrawing(false); } // a board of chats, goals and widgets is there to be used first, and on a phone every board to be looked at; the pen is a press away
         if (hadView === false && cv && strokes.current.length) { // not seen on this device before: all of it, or the first thing on it where that is too small to read (a phone always)
-          const all = fitClear(strokes.current, cv.clientWidth, cv.clientHeight, clear.current(), 24, openZoom());
+          const all = openingView(strokes.current, cv.clientWidth, cv.clientHeight, clear.current(), clear.current(true), openZoom()) ?? fitClear(strokes.current, cv.clientWidth, cv.clientHeight, clear.current(), 24, openZoom());
           view.current = first && (onPhone || all.z < 0.25 * openZoom()) ? placeView(first, cv.clientWidth, cv.clientHeight, clear.current(), openZoom()) : all;
           if (view.current === all) opened.current = { v: all, at: performance.now() };
         } else if (hadView === false) view.current = { x: 0, y: 0, z: openZoom() };
@@ -1289,21 +1291,23 @@ function OpenBoard({ boardId, onGone }: { boardId: string; onGone: () => void })
     redraw();
   };
   const idx = () => pagesRef.current.map((_, i) => i);
-  const addPage = () => {
+  const addPage = (id = newPageId()) => {
     const most = prefs.current.boardMaxPages ?? 100;
     if (most > 0 && pagesRef.current.length >= most) { setNote(`This board has ${most} pages, its limit. Raise it in Settings → Boards.`); return; }
     const order = [...idx()], ps = [...pagesRef.current], at = cur.current + 1;
     order.splice(at, 0, -1);
-    const id = newPageId();
     ps.splice(at, 0, { id, name: "" });
     setPageList(ps, order, at);
     undo.current = [{ b: [], a: [], page: id }]; setHist({ u: 1, r: 0 });
   };
-  unpage.current = (id) => { // a page just added, undone: back to the one before it
+  pageStep.current = (id, back) => { // a page just added, undone: back to the one before it. Redo brings it back, and what was drawn on it after
+    const later = redo.current;
+    if (!back) { addPage(id); redo.current = later; return; }
     const i = pagesRef.current.findIndex((p) => p.id === id);
     if (i < 0 || pagesRef.current.length < 2) return;
     if (strokes.current.length) { setNote("The new page stays: something else has been put on it since."); return; }
     setPageList(pagesRef.current.filter((_, k) => k !== i), idx().filter((k) => k !== i), Math.max(0, i - 1));
+    redo.current = [...later, { b: [], a: [], page: id }];
   };
   const renamePage = (name: string) => setPageList(pagesRef.current.map((p, i) => (i === cur.current ? { ...p, name } : p)), idx(), cur.current);
   /** Page `from` moved to place `to`; the page in front stays in front, wherever it lands. */
@@ -1419,6 +1423,7 @@ function OpenBoard({ boardId, onGone }: { boardId: string; onGone: () => void })
       pane!.style.translate = `${off[0]}px ${off[1]}px`;
     };
     const finger = window.matchMedia("(pointer: coarse)");
+    let kept = 0;
     const fit = () => {
       if (asleep.current) return;
       const c = finger.matches, w0 = wrap.clientWidth / ui.current; // in the controls' own px; a finger's buttons are wider
@@ -1427,7 +1432,7 @@ function OpenBoard({ boardId, onGone }: { boardId: string; onGone: () => void })
       const dpr = window.devicePixelRatio || 1;
       onPixel();
       const w = Math.ceil(wrap.clientWidth * dpr), h = Math.ceil(wrap.clientHeight * dpr);
-      if (cv.width !== w || cv.height !== h) { cv.width = w; cv.height = h; }
+      if (cv.width !== w || cv.height !== h) { cv.width = w; cv.height = h; if (cards.current?.inKey) { window.clearTimeout(kept); kept = window.setTimeout(() => keepIn.current(), 200); } } // once it stops changing
       for (const c of [cv, inkCv.current]) if (c) { c.style.width = `${w / dpr}px`; c.style.height = `${h / dpr}px`; } // a canvas pixel is a screen pixel, at 125% and 150% too
       if (inkCv.current) (inkLine.current ??= new LiveInk(inkCv.current)).size(w, h);
       theme.current = null;
@@ -1500,7 +1505,7 @@ function OpenBoard({ boardId, onGone }: { boardId: string; onGone: () => void })
     cv.addEventListener("gesturestart", onGesture);
     cv.addEventListener("gesturechange", onGesture);
     return () => {
-      ro.disconnect();
+      ro.disconnect(); window.clearTimeout(kept);
       moved.disconnect();
       if (pane) pane.style.translate = ""; // what opens here next starts from the layout's own place
       finger.removeEventListener("change", fit); // left on, it held every board ever opened: its canvases, items and controls
@@ -1547,7 +1552,8 @@ function OpenBoard({ boardId, onGone }: { boardId: string; onGone: () => void })
         setReviewCards(l);
         const o = opened.current;
         if (!o || view.current !== o.v || performance.now() - o.at > 5000) return; // a board just opened, not moved yet: the review cards that came after it are in sight too, if they are drawn that far out
-        o.v = view.current = fitAll(24, openZoom()); redraw();
+        const cv = canvasRef.current;
+        o.v = view.current = (cv && openingView(strokes.current, cv.clientWidth, cv.clientHeight, clear.current(), clear.current(true), openZoom())) ?? fitAll(24, openZoom()); redraw();
       },
       look: (b) => { const cv = canvasRef.current, to = cv && readAt(b, cv, view.current, clear.current()); if (to) go(to, 110); },
       widget: (it, filter) => { const i = strokes.current.indexOf(it); if (i >= 0) commit(strokes.current.map((x, k) => (k === i ? { ...it, filter } : x))); },
@@ -1613,6 +1619,8 @@ function OpenBoard({ boardId, onGone }: { boardId: string; onGone: () => void })
     if (goalOf(tab)) { openGoals(goalOf(tab) === "all" ? undefined : goalOf(tab)!); return; }
     s.updateTabLayout((l) => (phone ? openTab(l, tab) : showBeside(l, tab, boardTab(boardId))));
   };
+  /** The view card or window `it` is used in, all of it in sight; null when it is already. A window is a whole page: near its own size. */
+  const toUse = (it: { t: "chat" | "window"; x: number; y: number; w: number; h: number }, cv: HTMLCanvasElement) => readAt(it, cv, view.current, clear.current(), it.t === "window" ? [it.w * 0.8, it.h * 0.8] : undefined);
   /**
    * Into a card: its real chat, in place, taking the keys. A small card first glides up to reading size (Esc glides back).
    * On a phone the chat opens full screen instead, and Back comes back to the same spot.
@@ -1630,9 +1638,17 @@ function OpenBoard({ boardId, onGone }: { boardId: string; onGone: () => void })
       if (!useApp.getState().chats.some((x) => x.id === it.chat)) { setNote(phoneStandalone() ? "This chat is on your computer" : "This chat was deleted"); return; }
       if (window.matchMedia("(max-width: 640px)").matches) { openChat(it.chat); return; }
     }
-    const to = readAt(it, cv, view.current, clear.current(), it.t === "window" ? [it.w * 0.8, it.h * 0.8] : undefined); // a window is a whole page: near its own size
+    const to = toUse(it, cv);
     if (to) { if (!c.inKey) backTo.current = view.current; go(to, 110); }
     if (c.enter(key) && sel.current.length) { sel.current = []; setSelN(0); redraw(); } // the chat is open, not picked: no handles or style panel over it
+  };
+  /** The board's room changed (a pane opened beside it, the screen turned): the card or window you are in comes whole into what is left. */
+  const keepIn = useRef(() => {});
+  keepIn.current = () => {
+    const c = cards.current, cv = canvasRef.current, it = c?.inKey && withCards().find((x) => (x.t === "chat" || x.t === "window") && c.keyOf(x) === c.inKey);
+    if (!cv || !it || (it.t !== "chat" && it.t !== "window")) return;
+    const to = toUse(it, cv);
+    if (to) go(to, 110);
   };
   /** Gives the keys back to the board; with `glide`, the view goes back to where it was before a small card was brought up. */
   const leaveCard = (glide: boolean) => {
@@ -1974,6 +1990,11 @@ function OpenBoard({ boardId, onGone }: { boardId: string; onGone: () => void })
     if (cancelled) setCtx(null);
     else if (moved && hot) hot.click();
     else if (moved && !over) setCtx(null);
+    else if (!moved) { // the browser can turn that same letting go into a click, on whatever row of the menu came up under the finger
+      const eat = (e: Event) => { e.preventDefault(); e.stopPropagation(); };
+      window.addEventListener("click", eat, true);
+      window.setTimeout(() => window.removeEventListener("click", eat, true), 60);
+    }
   };
   const stopHold = () => { window.clearTimeout(holdTimer.current); holdTimer.current = 0; };
   const startHold = () => {
@@ -2622,6 +2643,7 @@ function OpenBoard({ boardId, onGone }: { boardId: string; onGone: () => void })
       const grp = isOneGroup(items, ix), one = picked.length === 1 ? picked[0] : null, units = unitsOf(items, ix).length;
       const edit = one && (one.t === "text" || one.t === "note" || one.t === "math" || one.t === "shape" || one.t === "frame") ? one : null;
       const sizeable = picked.some((i) => hasWidth(i) || hasText(i));
+      const running = useApp.getState().streamingByChat, writing = picked.flatMap((i) => (i.t === "chat" && running[i.chat] ? [i.chat] : []));
       const main: MenuSection[] = [
         { k: "tiles", items: [A("Copy", Copy, () => { copySelection(false); setNote("Copied"); }), A("Cut", Scissors, () => copySelection(true)), A("Duplicate", Copy, duplicateSel), A("Delete", Trash2, deleteSelection, { danger: true })] },
         { k: "tiles", items: [ // in the original's order (To front, To back, Turn, Flip, Group, Lock), then ours
@@ -2637,6 +2659,7 @@ function OpenBoard({ boardId, onGone }: { boardId: string; onGone: () => void })
       if (sizeable) main.push({ k: "sizes", label: "Size", pick: (i) => applyAll((all, k) => sizeTo(all, k, i)), thinner: () => applyAll((all, k) => thicken(all, k, 0.8)), thicker: () => applyAll((all, k) => thicken(all, k, 1.25)) });
       main.push(
         { k: "rows", items: [ // the original's first rows, in its order, then ours
+          ...(writing.length ? [A(writing.length > 1 ? `Stop ${writing.length} chats` : "Stop the chat", CircleStop, () => writing.forEach((id) => void useApp.getState().stopChat(id).catch(reportError("Couldn't stop the chat"))))] : []),
           A("Paste here", ClipboardPaste, () => void pasteHere([c.bx, c.by])),
           A("Copy style", Pencil, () => { looks.held = lookOf(picked[0]); setNote("Style copied"); }),
           A("Paste style", Pencil, () => applyAll((all, k) => paintLook(all, k, looks.held!)), { off: !looks.held }),
@@ -2766,7 +2789,7 @@ function OpenBoard({ boardId, onGone }: { boardId: string; onGone: () => void })
       ] }],
       board: [{ k: "rows", items: [
         A("Search the board", Search, openFind, { hint: "Ctrl+F" }), A("Export…", ImageDown, () => setExportOn(true)), A("Save the board as PDF…", ImageDown, () => void saveBoardPdf()), A("Present", Presentation, () => startPresent(), { hint: "F5" }),
-        A(shown.clear ? "Show the panels" : "Clear the board of panels", shown.clear ? PanelsTopLeft : Expand, () => setApp({ boardClear: !shown.clear }), { hint: `${MOD}\\` }),
+        A(shown.clear ? "Show the panels" : "Hide all panels", shown.clear ? PanelsTopLeft : Expand, () => setApp({ boardClear: !shown.clear }), { hint: `${MOD}\\` }),
         A("Board history…", History, () => setPanel("history"), { hint: "Ctrl+Shift+H" }), A("Board info…", Info, () => setPanel("info")),
         A(notebookId ? "Notebook" : "Record a meeting (notebook)", Mic, () => void openNotebook()), A("Share as a pack…", Package, () => openPacks({ share: { boardIds: [boardId] } })), A(nib === "chisel" ? "Chisel nib (on)" : "Chisel nib", Pencil, () => setNib(nib === "chisel" ? "round" : "chisel"), { on: nib === "chisel" }),
       ] }] }, main: [
@@ -3849,6 +3872,15 @@ function OpenBoard({ boardId, onGone }: { boardId: string; onGone: () => void })
   const toolH = 56, rowNow = toolsOn && bottomOn && inRow && !compact;
   const barsH = bottomOn ? (compact && !narrow ? barH * 2 + 6 : barH) : 0;
   const under = EDGE + (phoneOn ? toolH + (soundOut ? cell + 16 : 0) : rowNow ? Math.max(barsH, toolH) : barsH + (toolsOn ? toolH + (barsH ? 6 : 0) : 0)), over = phone ? EDGE : EDGE + barH + (narrow && bottomOn ? barH + 4 : 0);
+  const inKey = cards.current?.inKey, inAsks = !!inKey && needs.some((r) => r.key === inKey) && inKey;
+  useEffect(() => { // the card you are in starts to ask while its buttons are out of sight: it comes whole into view, once they are drawn
+    if (!inAsks) return;
+    const id = window.setTimeout(() => {
+      const row = cardsHost.current?.querySelector('.mz-gc-live[data-in="1"] [data-approval-answer]');
+      if (cards.current?.inKey === inAsks && !(row && reachable(row))) keepIn.current();
+    }, 300);
+    return () => window.clearTimeout(id);
+  }, [inAsks]);
   const addPanel = addOpen && (
     <AddPanel key={addMode} groups={addList()} mode={addMode} focus={addByHand.current} onClose={() => showAdd(false)} onDock={dockAdd} onPick={(c, row, to) => addPicked(c.key, row?.id, to)}
       sizeOf={(c, row) => { const z = view.current.z, [w, h] = addSize(c.key, row?.id); return c.key === "page" ? null : { w: w * z, h: h * z, zoom: z }; }}
@@ -3876,7 +3908,7 @@ function OpenBoard({ boardId, onGone }: { boardId: string; onGone: () => void })
     return () => ro.disconnect();
   }, [toolsOn, bottomOn, narrow, compact]);
   // The notebook takes a side of the board; on its own side the style panel stands beside it, or, with no room for both, waits behind its handle.
-  const notebookOut = up && !!notebookId && shown.notebook, notebookTakes = notebookOut && !compact, styleOver = notebookTakes && shown.notebookSide !== "left" ? NOTEBOOK_W : 0;
+  const notebookOut = up && !!notebookId && shown.notebook, notebookTakes = notebookOut && !compact, styleOver = notebookTakes && shown.notebookSide !== "left" ? NOTEBOOK_W : 0, notebookTop = topOn ? over + 8 : EDGE + 14 /* past the top bar's handle */;
   const panelOpen = up && styles && !(styleOver && tight) && (compact ? styleHere : shown.style) && !(phone && !drawing && !picked.length);
   const detailsOn = shown.more && !detailsAway;
   const foldPanel = (open: boolean) => (open && styleOver && tight ? setApp({ boardStyleShown: true, boardNotebookShown: false }) : compact ? setStyleHere(open) : setApp({ boardStyleShown: open }));
@@ -3910,11 +3942,11 @@ function OpenBoard({ boardId, onGone }: { boardId: string; onGone: () => void })
     go.forEach((k) => shut[k]());
   }, [outKey, tight]); // eslint-disable-line react-hooks/exhaustive-deps -- when one opens or closes
   useEffect(() => { setDetailsAway(tight); }, [tight]); // set to show and little room: behind its button until asked for
-  clear.current = () => {
+  clear.current = (bare) => {
     const at = up && wrapRef.current?.getBoundingClientRect();
     if (!at) return { l: 0, t: 0, r: 0, b: 0 };
     const reach = (q: string, f: (b: DOMRect) => number) => { const b = wrapRef.current!.querySelector(q)?.getBoundingClientRect(); return b?.width ? Math.max(0, f(b)) + 8 : 0; };
-    const beside = notebookTakes ? (NOTEBOOK_W + EDGE) * uiK : 0, left = shown.notebookSide === "left" ? beside : 0;
+    const beside = notebookTakes && !bare ? (NOTEBOOK_W + EDGE) * uiK : 0, left = shown.notebookSide === "left" ? beside : 0;
     const style = (f: (b: DOMRect) => number) => reach('aside[aria-label="Style"]', f); // at the right; on a phone across the bottom
     return { l: left, t: (over + (needs.length && !narrow ? 34 : 0)) * uiK, r: Math.max(beside - left, phone ? 0 : style((b) => at.right - b.left)), b: Math.max(under * uiK, phone ? style((b) => at.bottom - b.top) : 0) };
   };
@@ -3931,7 +3963,7 @@ function OpenBoard({ boardId, onGone }: { boardId: string; onGone: () => void })
       {!line && <button type="button" className="ml-2 font-medium text-[var(--color-accent)]" onClick={() => setPanel("info")}>Board info</button>}
     </p>
   );
-  const pageStrip = (down = false) => <div className="min-w-0 max-w-full">{roomBar}<PageStrip brief={narrow || (tight && !compact)} down={down} pages={pages} cur={curN} hasItems={selN >= 0 && strokes.current.length > 0} onGo={(i) => goPage(i)} onAdd={addPage} onRename={renamePage} onMove={movePage} onReorder={reorderPage} thumb={pageThumb} onDelete={deletePage} /></div>;
+  const pageStrip = (down = false) => <div className="min-w-0 max-w-full">{roomBar}<PageStrip brief={narrow || (tight && !compact)} down={down} pages={pages} cur={curN} hasItems={selN >= 0 && strokes.current.length > 0} onGo={(i) => goPage(i)} onAdd={() => addPage()} onRename={renamePage} onMove={movePage} onReorder={reorderPage} thumb={pageThumb} onDelete={deletePage} /></div>;
   const fewActions = tight; // the top bar's less used buttons sit behind More
   const act = (label: string, Icon: More["Icon"], run: () => void, more: Partial<More> = {}): More => ({ label, Icon, run, ...more });
   const boardMore: More[] = [ // the top bar's, by name
@@ -4063,13 +4095,13 @@ function OpenBoard({ boardId, onGone }: { boardId: string; onGone: () => void })
       <canvas ref={inkCv} aria-hidden className="pointer-events-none absolute left-0 top-0" />
       <div ref={layerRef} data-board-controls className="mz-own-scale pointer-events-none absolute inset-0 z-10" style={uiK === 1 ? undefined : { zoom: uiK }}>
       {needs.length > 0 && !present && !narrow && ( // chats on the board waiting for you: each in turn, nearest first
-        <button type="button" onClick={nextNeeding} className="mz-gc-needs pointer-events-auto" title="Go to the next chat that needs you" aria-live="polite">
-          <span aria-hidden className="mz-gc-needs-dot" />{needs.length === 1 ? "1 needs you" : `${needs.length} need you`}
+        <button type="button" onClick={nextNeeding} {...asks} className="mz-gc-needs pointer-events-auto" title="Go to the next chat that needs you" aria-live="polite">
+          <span aria-hidden className="mz-gc-needs-dot" /><NeedCount n={needs.length} asks={asks} />
         </button>
       )}
       {narrow && !phone && cardRows.length > 0 && !present && ( // a phone: a corner of its own opens the list of the board's chats
-        <button type="button" onClick={() => setChatList((o) => !o)} aria-expanded={chatList} className="mz-gc-needs mz-gc-corner pointer-events-auto" style={{ visibility: underSheet }} title="The chats on this board" aria-live="polite">
-          {needs.length > 0 && <span aria-hidden className="mz-gc-needs-dot" />}{needs.length ? (needs.length === 1 ? "1 needs you" : `${needs.length} need you`) : cardRows.length === 1 ? "1 chat" : `${cardRows.length} chats`}
+        <button type="button" onClick={() => setChatList((o) => !o)} {...asks} aria-expanded={chatList} className="mz-gc-needs mz-gc-corner pointer-events-auto" style={{ visibility: underSheet }} title="The chats on this board" aria-live="polite">
+          {needs.length > 0 && <span aria-hidden className="mz-gc-needs-dot" />}{needs.length ? <NeedCount n={needs.length} asks={asks} /> : cardRows.length === 1 ? "1 chat" : `${cardRows.length} chats`}
         </button>
       )}
       {goalSheet && <GoalSheet goal={goalSheet} rows={cardRows} onClose={() => setGoalSheet(null)} onOpen={(c) => { setGoalSheet(null); openChat(c); }} />}
@@ -4120,9 +4152,9 @@ function OpenBoard({ boardId, onGone }: { boardId: string; onGone: () => void })
           )}
         </div>
       )}
-      {up && styles && !phone && !panelOpen && <EdgeTab side="right" what="style panel" open={false} onToggle={() => foldPanel(true)} style={{ right: styleOver && styleOver - EDGE }} className="top-1/2 -mt-6" />}
+      {up && styles && !phone && !panelOpen && !(notebookOut && compact) && <EdgeTab side="right" what="style panel" open={false} onToggle={() => foldPanel(true)} icon={styleOver ? <SlidersHorizontal size={13} /> : undefined} style={styleOver ? { right: styleOver - EDGE, top: notebookTop + 12 /* on the notebook's own edge, however short it is */ } : undefined} className={styleOver ? "" : "right-0 top-1/2 -mt-6"} />}
       {paperMenu && (
-        <div role="group" aria-label="Paper" style={{ left: EDGE, right: phone ? EDGE : undefined, bottom: under + 6, "--pop-from": "0 100%" } as React.CSSProperties}
+        <div role="group" aria-label="Paper" style={{ left: EDGE + (notebookTakes && shown.notebookSide === "left" ? NOTEBOOK_W : 0), right: phone ? EDGE : undefined, bottom: under + 6, "--pop-from": "0 100%" } as React.CSSProperties}
           className="mz-ink mz-ink-pop pointer-events-auto absolute z-20 flex max-w-[calc(100%-16px)] flex-col gap-1.5 rounded-2xl bg-[var(--color-panel)] p-3 text-xs">
           <div className="-mt-1 flex items-center justify-between"><p className="font-semibold text-[var(--color-text)]">Paper</p>
             <button type="button" aria-label="Close" onClick={() => setPaperMenu(false)} className="-mr-1 grid h-7 w-7 place-items-center rounded-lg text-[var(--color-text-muted)] hover:bg-[var(--color-panel-hover)] hover:text-[var(--color-text)] coarse:h-11 coarse:w-11"><X size={15} /></button></div>
@@ -4172,10 +4204,10 @@ function OpenBoard({ boardId, onGone }: { boardId: string; onGone: () => void })
         </div>
       )}
       {panelOpen && (
-        <div style={phone ? { left: EDGE, right: EDGE, bottom: under + 6 } : { top: over + (padOn ? 76 : 6), bottom: under + (padOn ? 76 : 6), right: EDGE + styleOver }} className={`absolute z-10 flex items-center${phone ? " mz-ph-style" : ""}`}>
+        <div style={phone ? { left: EDGE, right: EDGE, bottom: under + 6 } : { top: styleOver ? notebookTop /* side by side with it */ : over + (padOn ? 76 : 6), bottom: under + (padOn ? 76 : 6), right: EDGE + (styleOver || (notebookId && !notebookOut && shown.notebookSide !== "left" ? 16 : 0)) /* clear of the notebook, or of its handle at the edge */ }} className={`absolute z-10 flex items-center${phone ? " mz-ph-style" : ""}`}>
         <aside aria-label="Style" onKeyDown={(e) => e.stopPropagation()}
           onClick={(e) => { if (e.detail && (e.target as HTMLElement).matches('input[type="range"], input[type="checkbox"]')) wrapRef.current?.focus({ preventScroll: true }); }} // set by hand: the board's own keys go on working
-          className="pointer-events-none flex h-full min-h-0 items-center gap-2 text-xs">
+          className={`pointer-events-none flex h-full min-h-0 ${styleOver ? "items-start" : "items-center"} gap-2 text-xs`}>
         <div className={phone ? "contents" : "mz-ink pointer-events-auto flex max-h-full min-h-0 rounded-[26px] bg-[var(--color-panel)]"}>
         {detailsOn && (
         <div role="group" aria-label="Style details" style={{ "--pop-from": "100% 50%" } as React.CSSProperties} className={`mz-ink-pop pointer-events-auto flex max-h-full w-56 flex-col overflow-y-auto p-3 coarse:w-64 ${phone ? "mz-ink rounded-2xl bg-[var(--color-panel)]" : "border-r border-[var(--color-border)] pl-4"}`}>
@@ -4412,7 +4444,7 @@ function OpenBoard({ boardId, onGone }: { boardId: string; onGone: () => void })
               <button type="button" aria-label="Undo" disabled={!hist.u} onClick={() => step(true)}><Undo2 size={18} /></button>
               <button type="button" aria-label="More tools" aria-expanded={!!moreOpen} onClick={() => setMoreOpen((m) => (m ? false : "bottom"))}><MoreHorizontal size={20} /></button>
             </> : (
-              <LookBar at={Math.min(hop, places.length - 1)} n={places.length} name={places.length ? placeName(places[Math.min(hop, places.length - 1)]!) : ""} needs={needs.length} list={chatList} more={!!moreOpen}
+              <LookBar at={Math.min(hop, places.length - 1)} n={places.length} name={places.length ? placeName(places[Math.min(hop, places.length - 1)]!) : ""} needs={needs.length} asks={asks} list={chatList} more={!!moreOpen}
                 onHop={(d) => { setChatList(false); hopTo((hop + d + places.length) % places.length); }} onList={() => { setMoreOpen(false); setChatList((o) => !o); }} onAll={() => fitTo(false)}
                 onDraw={() => setTool(lastDraw.current)} onAdd={() => showAdd(true)} onMore={() => { setChatList(false); setMoreOpen((m) => (m ? false : "bottom")); }} />
             )}
@@ -4464,8 +4496,8 @@ function OpenBoard({ boardId, onGone }: { boardId: string; onGone: () => void })
       {notebookId && (
         <NotebookPanel notebookId={notebookId} boardId={boardId} out={notebookOut} side={shown.notebookSide === "left" ? "left" : "right"} full={compact} chrome={up} say={setNote}
           onOut={(boardNotebookShown) => setApp({ boardNotebookShown })} onSide={(boardNotebookSide) => setApp({ boardNotebookSide })}
-          top={topOn ? over  + 8 : EDGE + 14 /* past the top bar's handle */} bottom={under + (padOn && !compact && shown.notebookSide !== "left" ? 76 : 6)} edge={toolsOn && (compact || shown.notebookSide === "left") ? (compact ? 64 : 80) : EDGE /* a phone's full-width notebook stops short of the tool rail */}
-          handle={(open, onToggle, className) => (phone && !open ? null : <EdgeTab side={shown.notebookSide === "left" ? "left" : "right"} id="notebook" icon={<NotebookPen size={13} />} what="notebook" open={open} onToggle={onToggle} style={open ? undefined : { top: over + 14 }} className={`${open ? "top-3" : ""} ${className}`} />)} />
+          top={notebookTop} bottom={under + (padOn && !compact && shown.notebookSide !== "left" ? 76 : 6)} edge={EDGE}
+          handle={(open, onToggle, className) => (phone && !open ? null : <EdgeTab side={shown.notebookSide === "left" ? "left" : "right"} id="notebook" icon={open ? <X size={15} /> : <NotebookPen size={13} />} inline what="notebook" hint="Hide the notebook; a recording goes on" open={open} onToggle={onToggle} style={open ? undefined : { top: over + 14 }} className={className} />)} />
       )}
       {up && !phone && !topOn && <EdgeTab side="top" what="board actions" open={false} onToggle={() => setApp({ boardTopShown: true })} className="left-1/2 top-0 -ml-6" />}
       <div className={`pointer-events-none absolute left-2 top-2 flex w-max max-w-[calc(100%-16px)] flex-col items-start gap-1${present ? " hidden" : ""}`}>
@@ -4570,7 +4602,7 @@ function OpenBoard({ boardId, onGone }: { boardId: string; onGone: () => void })
       {flow && (
         <div role="group" aria-label="Add a flowchart" className="pointer-events-auto flex w-80 max-w-full flex-col gap-1.5 mz-ink rounded-2xl bg-[var(--color-panel)] p-2 text-xs">
           <textarea aria-label="Mermaid flowchart" value={flow.code} rows={6} spellCheck={false}
-            onChange={(e) => setFlow({ code: e.target.value })} onKeyDown={(e) => e.stopPropagation()}
+            onChange={(e) => setFlow({ code: e.target.value })} onKeyDown={(e) => { e.stopPropagation(); if (isModEnter(e)) { e.preventDefault(); void addFlowchart(flow.code); } }}
             className="resize-y rounded border border-[var(--color-border)] bg-[var(--color-bg)] p-1.5 font-mono outline-none focus:border-[var(--color-accent)]" />
           {flow.error && <p role="alert" className="text-[var(--color-danger-ink,#e5484d)]">{flow.error}</p>}
           <button type="button" onClick={() => void addFlowchart(flow.code)}
@@ -4662,7 +4694,7 @@ function OpenBoard({ boardId, onGone }: { boardId: string; onGone: () => void })
           value={edit.s}
           onChange={(e) => setEdit({ ...edit, s: e.target.value })}
           onBlur={() => finishEdit(edit)}
-          onKeyDown={(e) => { e.stopPropagation(); if (e.key === "Escape") { e.currentTarget.blur(); wrapRef.current?.focus({ preventScroll: true }); } }} // the board keeps the keys, so N or T goes on at once
+          onKeyDown={(e) => { e.stopPropagation(); if (e.key === "Escape" || isModEnter(e)) { e.preventDefault(); e.currentTarget.blur(); wrapRef.current?.focus({ preventScroll: true }); } }} // the board keeps the keys, so N or T goes on at once
           className="absolute resize-none overflow-hidden border border-dashed border-[var(--color-accent)] bg-transparent text-center outline-none"
           style={edit.kind === "label"
             ? { left: edit.x * view.current.z + view.current.x, top: edit.y * view.current.z + view.current.y, width: edit.w * view.current.z, height: edit.h * view.current.z, fontSize: 15 * view.current.z, lineHeight: 1.25, color: "var(--color-text)", background: "var(--color-bg)" }
@@ -4707,7 +4739,7 @@ function OpenBoard({ boardId, onGone }: { boardId: string; onGone: () => void })
 let fingerSeen = false; // a finger has touched a board since the app opened
 let foldKeys: { id: string; board: HTMLElement | null } | null = null; // pressed from the keyboard: the tab that comes in its place takes it on (the setting is saved first, so it comes a moment later)
 /** The handle on a panel's inner edge: folds it away, and stays at the board's edge to bring it back. */
-function EdgeTab({ side, what, open, onToggle, className, style, id = side, icon, inline }: { side: "left" | "right" | "top" | "bottom"; what: string; open: boolean; onToggle: () => void; className: string; style?: React.CSSProperties; /** a second one on a side has its own name, and a picture of what it brings */ id?: string; icon?: React.ReactNode; /** open, it is the last button of its own bar rather than a tab on the bar's edge */ inline?: boolean }) {
+function EdgeTab({ side, what, open, onToggle, className, style, id = side, icon, inline, hint }: { /** more than its name says, for its tooltip while open */ hint?: string; side: "left" | "right" | "top" | "bottom"; what: string; open: boolean; onToggle: () => void; className: string; style?: React.CSSProperties; /** a second one on a side has its own name, and a picture of what it brings */ id?: string; icon?: React.ReactNode; /** open, it is the last button of its own bar rather than a tab on the bar's edge */ inline?: boolean }) {
   const flat = side === "top" || side === "bottom", label = `${open ? "Hide" : "Show"} the ${what}`;
   const Icon = { left: open ? ChevronLeft : ChevronRight, right: open ? ChevronRight : ChevronLeft, top: open ? ChevronUp : ChevronDown, bottom: open ? ChevronDown : ChevronUp }[side];
   const shape = { left: "rounded-r-xl", right: "rounded-l-xl", top: "rounded-b-xl", bottom: "rounded-t-xl" }[side];
@@ -4719,8 +4751,8 @@ function EdgeTab({ side, what, open, onToggle, className, style, id = side, icon
     onToggle();
   };
   if (inline && open) return (
-    <button ref={me} type="button" data-edge-tab={id} style={style} aria-expanded aria-label={label} title={label} onPointerDown={(e) => e.stopPropagation()} onClick={toggle}
-      className={`shrink-0 text-[var(--color-text-muted)] opacity-70 hover:text-[var(--color-text)] hover:opacity-100 ${className}`}><Icon size={14} /></button>
+    <button ref={me} type="button" data-edge-tab={id} style={style} aria-expanded aria-label={label} title={hint ?? label} onPointerDown={(e) => e.stopPropagation()} onClick={toggle}
+      className={`shrink-0 text-[var(--color-text-muted)] opacity-70 hover:text-[var(--color-text)] hover:opacity-100 ${className}`}>{icon ?? <Icon size={14} />}</button>
   );
   return (
     <button ref={me} type="button" data-edge-tab={id} style={style} aria-expanded={open} aria-label={label} title={label} onPointerDown={(e) => e.stopPropagation()} onClick={toggle}
@@ -4903,7 +4935,7 @@ function GraphPanel({ g, onApply, onPreview, onArc, arcStep }: { g: BoardGraph; 
           className={`rounded px-2 py-0.5 ${(d === 3) === three ? "bg-[var(--color-accent-fill)] text-[var(--color-on-accent)]" : "text-[var(--color-text-muted)] hover:text-[var(--color-text)]"}`}>{l}</button>)}
       </div>
       <label className="flex flex-col gap-0.5">{three ? "z = (one function of x and y a line)" : "y = (one a line; arcs: arc(x, y, r, from°, to°))"}
-        <textarea name="fns" aria-label="Functions" defaultValue={g.fns.join("\n")} rows={Math.min(5, g.fns.length + 1)} spellCheck={false} onKeyDown={(e) => e.stopPropagation()}
+        <textarea name="fns" aria-label="Functions" defaultValue={g.fns.join("\n")} rows={Math.min(5, g.fns.length + 1)} spellCheck={false} onKeyDown={(e) => { e.stopPropagation(); if (isModEnter(e)) { e.preventDefault(); e.currentTarget.form?.requestSubmit(); } }}
           className="resize-y rounded border border-[var(--color-border)] bg-[var(--color-bg)] p-1.5 font-mono outline-none focus:border-[var(--color-accent)]" />
       </label>
       <div className="flex flex-wrap items-center gap-1.5" onKeyDown={(e) => e.stopPropagation()}>

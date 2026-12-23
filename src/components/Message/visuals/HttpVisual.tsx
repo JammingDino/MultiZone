@@ -56,7 +56,7 @@ export function HttpVisual({
 
       {result.truncated === true && (
         <div className="border-t border-[var(--color-border)] px-2 py-1 text-2xs text-[var(--color-text-muted)]">
-          Body truncated — full response on the Output tab.
+          Cut short here. All of it is on the Output tab.
         </div>
       )}
     </div>

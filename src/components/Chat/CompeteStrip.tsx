@@ -73,9 +73,9 @@ function Tests({ c }: { c: CompeteCandidate }) {
 function DiffView({ runId, k }: { runId: string; k: number }) {
   const [text, setText] = useState<string | null>(null);
   useEffect(() => {
-    api.competeDiff(runId, k).then(setText, (e) => setText(`Couldn't load the diff: ${String(e)}`));
+    api.competeDiff(runId, k).then(setText, (e) => setText(`Couldn't load its changes: ${String(e)}`));
   }, [runId, k]);
-  if (text === null) return <div className="text-[var(--color-text-muted)]">Loading the diff…</div>;
+  if (text === null) return <div className="text-[var(--color-text-muted)]">Loading its changes…</div>;
   if (!text.trim()) return <div className="text-[var(--color-text-muted)]">This candidate changed nothing.</div>;
   return (
     <pre className="max-h-72 overflow-auto rounded border border-[var(--color-border)] bg-[var(--color-bg)] p-1.5 text-2xs leading-snug" data-testid="compete-diff">
@@ -139,7 +139,7 @@ function Row({ run, c, rank, lead, now }: { run: CompeteRun; c: CompeteCandidate
       <div className="mt-0.5 flex flex-wrap items-center gap-x-2 gap-y-0.5 pl-4 text-2xs">
         <Tests c={c} />
         {c.tests && (
-          <span className="text-[var(--color-text-muted)]" title="Its repro test, and other candidates' repro tests it passes">
+          <span className="text-[var(--color-text-muted)]" title="Whether it passes its own test for the bug, and the other candidates' tests">
             repro {c.ownRepro ? "✓" : "✗"} · others {c.crossPassed}
           </span>
         )}
@@ -148,11 +148,11 @@ function Row({ run, c, rank, lead, now }: { run: CompeteRun; c: CompeteCandidate
         </span>
         <span className="hidden tabular-nums text-[var(--color-text-muted)] sm:inline">{costLine(c.tokens, c.costUsd)}</span>
         <span className="ml-auto" />
-        <button onClick={() => void setActiveChat(c.subchatId, "right")} className={`shrink-0 rounded px-1 ${CHROME_QUIET}`} title="Open this candidate's sub-chat beside">
+        <button onClick={() => void setActiveChat(c.subchatId, "right")} className={`shrink-0 rounded px-1 ${CHROME_QUIET}`} title="Open this candidate's chat beside this one">
           Open
         </button>
         <button onClick={() => setDiff((d) => !d)} aria-expanded={diff} className={`shrink-0 rounded px-1 ${CHROME_QUIET}`} title="This candidate's change">
-          {diff ? "Hide diff" : "View diff"}
+          {diff ? "Hide changes" : "See changes"}
         </button>
         {canPick && (
           <button
@@ -234,7 +234,7 @@ export function CompeteStrip({ chatId }: { chatId: string }) {
         <span className="ml-auto" />
         {open(run) && (
           <button
-            onClick={() => void api.stopCompete(run.id).catch(reportError("Couldn't stop the compete run"))}
+            onClick={() => void api.stopCompete(run.id).catch(reportError("Couldn't stop competing"))}
             className={`flex shrink-0 items-center gap-1 rounded px-1.5 py-0.5 ${CHROME_QUIET}`}
             title={run.status === "armed" ? "Don't compete on the next message" : "End the run: the copies go, and the lead can edit files again"}
           >

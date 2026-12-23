@@ -1,5 +1,6 @@
 import type { BoardItem } from "./types";
-import { fitClear, type Clear, type View } from "./board.ts";
+import { fitClear, unionBox, type Clear, type View } from "./board.ts";
+import { READ_ZOOM } from "./gridCards.ts";
 
 /** A thing on a board worth stopping at on a phone: a chat card, a goal, a widget, a window or an automation. */
 export interface Place { item: BoardItem; kind: "chat" | "goal" | "widget" | "window" | "auto"; box: { x: number; y: number; w: number; h: number } }
@@ -18,6 +19,16 @@ export function placesOf(items: BoardItem[]): Place[] {
     for (const p of row) all.splice(all.indexOf(p), 1);
   }
   return out;
+}
+
+/**
+ * Where a board opens the first time, when the notebook beside it (`clear`; `bare`: without it) is what would make all of it too
+ * small to read: at reading size from its left, the rest a pan away. `null`: all of it, as ever.
+ */
+export function openingView(items: BoardItem[], w: number, h: number, clear: Clear, bare: Clear, ui = 1): View | null {
+  const least = READ_ZOOM * ui, b = unionBox(items), all = fitClear(items, w, h, clear, 24, ui).z, was = fitClear(items, w, h, bare, 24, ui).z;
+  if (!b || all >= least || was <= all || was < least * 0.75) return null; // a big board is an overview with or without it
+  return { z: least, x: clear.l + 24 - b[0] * least, y: clear.t + 24 + Math.max(0, (h - clear.t - clear.b - 48 - (b[3] - b[1]) * least) / 2) - b[1] * least };
 }
 
 /** The view that shows the whole of place `p` as large as the bars over a w × h screen allow (never past 120%, `ui` times that where the app is so much bigger). */

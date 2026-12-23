@@ -343,7 +343,7 @@ export function ChatList({ chats, onSelect, projectId, limit, step }: Props) {
             // Rust would refuse them, and the menu should not offer a dead end.
             ...(!menuLockedNow
               ? [{
-                  label: "Regenerate title",
+                  label: "New title from the chat",
                   icon: <Sparkles size={14} />,
                   onClick: () => onRegenerate(menu.chatId),
                 }]
@@ -375,7 +375,7 @@ export function ChatList({ chats, onSelect, projectId, limit, step }: Props) {
             ...(!menuLockedNow
               ? [
                   {
-                    label: "View replay session",
+                    label: "Replay this chat",
                     icon: <History size={14} />,
                     onClick: () => {
                       const id = menu.chatId;
@@ -611,8 +611,8 @@ const ChatRow = memo(function ChatRow({ chat, editing, regenerating, awaitingApp
       {interrupted && (
         <span
           title={interrupted === "outage"
-            ? "Stopped when the provider went away — open to resume"
-            : "Interrupted when MultiZone closed — open to resume"}
+            ? "Stopped when the model couldn't be reached. Open it to carry on"
+            : "Cut off when MultiZone closed. Open it to carry on"}
           className="shrink-0"
         >
           <PauseCircle size={13} className="text-amber-500" />

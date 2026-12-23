@@ -1,5 +1,5 @@
 import { useEffect, useMemo, useState } from "react";
-import { Info, Sparkles } from "lucide-react";
+import { Sparkles } from "lucide-react";
 import { useApp } from "@/store/app";
 import * as api from "@/lib/tauri";
 import { ToggleRow } from "@/components/common/Toggle";
@@ -77,9 +77,11 @@ function planCharts(plan: UsageHistory["plans"][string] | undefined, t: UsageTre
   ];
 }
 
-/** Tokens (input + output) per day for the last 30 days, one stacked series per provider. */
+/** Tokens (input + output) per day for the last 30 days, one stacked series per provider. Days before the first use are left off, down to a week. */
 function tokensChart(daily: UsageDay[]): ChartData {
-  const days = lastDays(30);
+  const all = lastDays(30);
+  const first = all.findIndex((day) => daily.some((d) => d.day === day));
+  const days = all.slice(Math.min(first < 0 ? 0 : first, 23));
   const providers = [...new Set(daily.map((d) => d.providerName ?? d.providerId))];
   return {
     type: "bar", stacked: true, title: "Tokens per day by provider", labels: days.map(short),
@@ -100,6 +102,23 @@ function Headline({ label, value, hint }: { label: string; value: string; hint: 
       <div className="text-2xs text-[var(--color-text-muted)]">{label}</div>
       <div className="text-lg font-semibold tabular-nums">{value}</div>
       <div className="text-2xs text-[var(--color-text-muted)]">{hint}</div>
+    </div>
+  );
+}
+
+/** Today, the last week and the last 30 days, before any chart or table. */
+function Sums({ daily }: { daily: UsageDay[] }) {
+  return (
+    <div data-usage-sums className="mb-3 grid max-w-xl grid-cols-3 gap-3">
+      {([["Today", 1], ["Last 7 days", 7], ["Last 30 days", 30]] as const).map(([label, n]) => {
+        const from = lastDays(n)[0], rows = daily.filter((d) => d.day >= from);
+        const sum = (of: (d: UsageDay) => number) => rows.reduce((t, d) => t + of(d), 0);
+        const requests = sum((d) => d.requests), cost = sum((d) => d.cost ?? 0), unpriced = rows.some((d) => d.cost === null);
+        return (
+          <Headline key={label} label={label} value={formatTokens(sum((d) => d.inputTokens + d.outputTokens))}
+            hint={`tokens · ${requests} request${requests === 1 ? "" : "s"}${cost ? ` · ${money(cost)}${unpriced ? "+" : ""}` : ""}`} />
+        );
+      })}
     </div>
   );
 }
@@ -132,15 +151,16 @@ function TotalsTable({ title, rows, keyOf, priced, onPriced }: {
   const sorted = [...groups].sort((a, b) => b[1].input + b[1].output - (a[1].input + a[1].output));
   const heads = [title.replace("By ", "").replace(/^./, (c) => c.toUpperCase()), "Requests", "Input", "Cached", "Cache writes", "Output", "Cost", ...(priced ? ["Price, $ per 1M tokens"] : [])];
   return (
-    <div className="mt-4 overflow-x-auto">
+    <div className="mt-4">
       <div className="mb-1 text-xs font-medium">{title}</div>
+      <div className="overflow-x-auto rounded-md border border-[var(--color-border)]">
       <table className="w-full text-xs tabular-nums">
         <thead className="text-left text-[var(--color-text-muted)]">
           <tr>{heads.map((h, i) => <th key={h} className={`border-b border-[var(--color-border)] px-2 py-1 font-normal ${i >= 1 && i <= 6 ? "text-right" : ""}`}>{h}</th>)}</tr>
         </thead>
         <tbody>
           {sorted.map(([key, g]) => (
-            <tr key={key} className="border-b border-[var(--color-border)]/50">
+            <tr key={key} className="border-b border-[var(--color-border)]/50 last:border-b-0">
               <td className="px-2 py-1">
                 {key}
                 {priced && <ZoneLinks zones={[...new Map(rows.filter((d) => keyOf(d) === key && d.zoneId && d.zoneName).map((d) => [d.zoneId, d.zoneName!]))]} />}
@@ -160,6 +180,7 @@ function TotalsTable({ title, rows, keyOf, priced, onPriced }: {
           ))}
         </tbody>
       </table>
+      </div>
     </div>
   );
 }
@@ -320,6 +341,7 @@ function PeriodTable({ daily, plans }: { daily: UsageDay[]; plans: UsageHistory[
     </button>
   );
   const cell = "px-2 py-1.5 text-right";
+  const onPlan = Object.keys(plans).length > 0; // no plan, no column of dashes
   return (
     <div className="mt-4">
       <div className="mb-1 flex items-center justify-between">
@@ -330,7 +352,7 @@ function PeriodTable({ daily, plans }: { daily: UsageDay[]; plans: UsageHistory[
         <table className="w-full text-xs tabular-nums">
           <thead className="sticky top-0 z-[1] bg-[var(--color-panel)] text-left text-[var(--color-text-muted)]">
             <tr>
-              {["", "Plan use", "Requests", "Tokens", "Share", "Cost"].map((h, i) => (
+              {["", ...(onPlan ? ["Plan use"] : []), "Requests", "Tokens", "Share", "Cost"].map((h, i) => (
                 <th key={h || i} className={`border-b border-[var(--color-border)] px-2 py-1.5 font-normal ${i ? "text-right" : ""}`}
                   title={h === "Plan use" ? "How much the weekly plan rose this period" : undefined}>{h}</th>
               ))}
@@ -338,7 +360,7 @@ function PeriodTable({ daily, plans }: { daily: UsageDay[]; plans: UsageHistory[
           </thead>
           <tbody>
             {rows.map(({ key, rise, total, models }) => (
-              <PeriodRows key={key} label={by === "day" ? short(key) : `Week of ${short(key)}`} rise={rise} total={total} models={models} cell={cell} />
+              <PeriodRows key={key} label={by === "day" ? short(key) : `Week of ${short(key)}`} rise={rise} total={total} models={models} cell={cell} onPlan={onPlan} />
             ))}
           </tbody>
         </table>
@@ -347,14 +369,14 @@ function PeriodTable({ daily, plans }: { daily: UsageDay[]; plans: UsageHistory[
   );
 }
 
-function PeriodRows({ label, rise, total, models, cell }: { label: string; rise: Record<string, number>; total: Totals; models: Map<string, Totals>; cell: string }) {
+function PeriodRows({ label, rise, total, models, cell, onPlan }: { onPlan: boolean; label: string; rise: Record<string, number>; total: Totals; models: Map<string, Totals>; cell: string }) {
   const sorted = [...models].sort((a, b) => b[1].tokens - a[1].tokens);
   const plan = Object.entries(rise).map(([cli, r]) => `${Object.keys(rise).length > 1 ? `${CLI_LABELS[cli] ?? cli} ` : ""}+${pct(r)}%`).join(" · ");
   return (
     <>
       <tr className="bg-[var(--color-panel-hover)]/40 font-medium">
         <td className="px-2 py-1.5">{label}</td>
-        <td className={cell}>{plan || "—"}</td>
+        {onPlan && <td className={cell}>{plan || "—"}</td>}
         <td className={cell}>{total.requests}</td>
         <td className={cell}>{formatTokens(total.tokens)}</td>
         <td className={cell} />
@@ -364,8 +386,8 @@ function PeriodRows({ label, rise, total, models, cell }: { label: string; rise:
         const share = total.tokens ? (m.tokens / total.tokens) * 100 : 0;
         return (
           <tr key={name} className="border-b border-[var(--color-border)]/40 text-[var(--color-text-muted)]">
-            <td className="min-w-[10rem] py-1 pl-5 pr-2">{name}</td>
-            <td className={cell} />
+            <td className="py-1 pl-5 pr-2 [overflow-wrap:anywhere] sm:min-w-[10rem]">{name}</td>
+            {onPlan && <td className={cell} />}
             <td className={cell}>{m.requests}</td>
             <td className={cell}>{formatTokens(m.tokens)}</td>
             <td className={cell}>
@@ -384,27 +406,20 @@ function PeriodRows({ label, rise, total, models, cell }: { label: string; rise:
   );
 }
 
-/** Where the numbers come from, what "unused" means, and when the windows reset. */
-function HowItWorks({ trends }: { trends: UsageTrends | null }) {
-  const resets = Object.entries(trends ?? {})
-    .filter(([, t]) => t.weekly)
-    .map(([cli, t]) => `${CLI_LABELS[cli] ?? cli}'s week resets ${new Date(t.weekly!.resetsAt * 1000).toLocaleString([], { weekday: "short", day: "numeric", month: "short", hour: "2-digit", minute: "2-digit" })}.`);
+/** Where the numbers come from and what each word means. */
+function HowItWorks() {
   return (
-    <div className="flex gap-2 rounded-md border border-[var(--color-border)] bg-[var(--color-panel)] px-3 py-2 text-xs text-[var(--color-text-muted)]">
-      <Info size={14} className="mt-0.5 shrink-0" />
-      <div className="flex flex-col gap-1">
-        <div className="font-medium text-[var(--color-text)]">How this works</div>
-        <p>
-          Plan use is what Claude Code and Codex report each turn; the app never probes your plan. Tokens and cost count requests the app makes.{" "}
-          The <span className="text-[var(--color-text)]">daily average</span> is how much of the weekly limit a day uses,
-          weighted to recent days so it follows a change of habit; the{" "}
-          <span className="text-[var(--color-text)]">projected week</span> assumes every day to the reset is average, and{" "}
-          <span className="text-[var(--color-text)]">headroom</span> is what that leaves of 100% at the reset, which doesn't
-          carry over. A 5-hour window opens with the first message and resets 5 hours later; the week resets at
-          a fixed time. {resets.join(" ")}
-        </p>
-      </div>
-    </div>
+    <details className="rounded border border-[var(--color-border)] px-3 py-2 text-xs text-[var(--color-text-muted)]">
+      <summary className="cursor-pointer text-[var(--color-text)] coarse:py-2">What these numbers mean</summary>
+      <ul className="mt-2 flex flex-col gap-1.5">
+        <li><b className="font-medium text-[var(--color-text)]">Plan use</b> is what Claude Code and Codex report each turn; the app never probes your plan.</li>
+        <li><b className="font-medium text-[var(--color-text)]">Tokens and cost</b> count the requests the app makes.</li>
+        <li><b className="font-medium text-[var(--color-text)]">Daily average</b> is how much of the weekly limit a day uses. Recent days count most.</li>
+        <li><b className="font-medium text-[var(--color-text)]">Projected week</b> assumes every day to the reset is average.</li>
+        <li><b className="font-medium text-[var(--color-text)]">Headroom</b> is what that leaves of 100% at the reset. It doesn't carry over.</li>
+        <li><b className="font-medium text-[var(--color-text)]">A 5-hour window</b> opens with the first message and resets 5 hours later. The week resets at a fixed time.</li>
+      </ul>
+    </details>
   );
 }
 
@@ -461,52 +476,59 @@ export function UsageTab() {
   const clis = Object.entries(trends ?? {});
   const days = [...(history?.daily ?? [])].reverse();
 
+  if (!trends || !history) return null; // both are read from this computer: a frame or two, and nothing moves once drawn
+
+  // Plans lead for someone on one; for everyone else what the app used does.
+  const plans = (
+    <section>
+      <div className="mb-1 flex items-start justify-between gap-3">
+        <h3 className="text-sm font-medium">Plans</h3>
+        <ReviewButton />
+      </div>
+      <p className="mb-3 text-xs text-[var(--color-text-muted)]">
+        Claude Code's 5-hour and weekly use, kept over time{history?.since && ` since ${short(history.since)}`}.
+      </p>
+      {clis.length === 0 ? (
+        <p className="text-xs text-[var(--color-text-muted)]">No plan use seen yet: it appears after a turn on a Claude Code zone.</p>
+      ) : (
+        clis.map(([cli, t]) => (
+          <div key={cli} className="mb-3">
+            <div className="mb-1 text-xs font-medium">
+              {CLI_LABELS[cli] ?? cli}
+              {t.weekly && <span className="font-normal text-[var(--color-text-muted)]"> · week resets {new Date(t.weekly.resetsAt * 1000).toLocaleString([], { weekday: "short", day: "numeric", month: "short", hour: "2-digit", minute: "2-digit" })}</span>}
+            </div>
+            {t.dailyAvgPct !== null && t.projectedWeekPct !== null && (
+              <div className="mb-2 grid max-w-xl grid-cols-3 gap-3">
+                <Headline label="Daily average" value={`${t.dailyAvgPct}%`} hint="of the weekly limit a day; recent days count most" />
+                <Headline label="Projected week" value={`${Math.round(t.projectedWeekPct)}%`} hint="if every day to the reset is average" />
+                <Headline label="Headroom" value={`${Math.max(0, 100 - Math.round(t.projectedWeekPct))}%`} hint="left for background and scheduled runs" />
+              </div>
+            )}
+            <ul className="flex flex-col gap-1 text-xs text-[var(--color-text-muted)]">
+              {t.sentences.length === 0 ? <li>Not enough seen yet for a trend.</li> : t.sentences.map((s) => <li key={s}>{s}</li>)}
+            </ul>
+            {t.nudge && appSettings.usageNudge && (
+              <div className="mt-3"><UsageNudgeCard nudge={t.nudge} onChange={() => setNonce((n) => n + 1)} /></div>
+            )}
+            <div className="mt-2 grid gap-x-3 lg:grid-cols-2">
+              {planCharts(history?.plans[cli], t).filter(hasData).map((c) => <ChartBlock key={c.title} data={c} height={240} />)}
+            </div>
+          </div>
+        ))
+      )}
+    </section>
+  );
   return (
     <div className="flex flex-col gap-8">
-      <HowItWorks trends={trends} />
-      <section>
-        <div className="mb-1 flex items-start justify-between gap-3">
-          <h3 className="text-sm font-medium">Plans</h3>
-          <ReviewButton />
-        </div>
-        <p className="mb-3 text-xs text-[var(--color-text-muted)]">
-          Claude Code's 5-hour and weekly use, kept over time.
-          {history?.since && ` Collecting since ${history.since}.`}
-        </p>
-        {trends === null ? null : clis.length === 0 ? (
-          <p className="text-xs text-[var(--color-text-muted)]">No plan use seen yet: it appears after a turn on a Claude Code zone.</p>
-        ) : (
-          clis.map(([cli, t]) => (
-            <div key={cli} className="mb-3">
-              <div className="mb-1 text-xs font-medium">{CLI_LABELS[cli] ?? cli}</div>
-              {t.dailyAvgPct !== null && t.projectedWeekPct !== null && (
-                <div className="mb-2 grid max-w-xl grid-cols-3 gap-3">
-                  <Headline label="Daily average" value={`${t.dailyAvgPct}%`} hint="of the weekly limit a day; recent days count most" />
-                  <Headline label="Projected week" value={`${Math.round(t.projectedWeekPct)}%`} hint="if every day to the reset is average" />
-                  <Headline label="Headroom" value={`${Math.max(0, 100 - Math.round(t.projectedWeekPct))}%`} hint="left for background and scheduled runs" />
-                </div>
-              )}
-              <ul className="flex flex-col gap-1 text-xs text-[var(--color-text-muted)]">
-                {t.sentences.length === 0 ? <li>Not enough seen yet for a trend.</li> : t.sentences.map((s) => <li key={s}>{s}</li>)}
-              </ul>
-              {t.nudge && appSettings.usageNudge && (
-                <div className="mt-3"><UsageNudgeCard nudge={t.nudge} onChange={() => setNonce((n) => n + 1)} /></div>
-              )}
-              <div className="mt-2 grid gap-x-3 lg:grid-cols-2">
-                {planCharts(history?.plans[cli], t).filter(hasData).map((c) => <ChartBlock key={c.title} data={c} height={240} />)}
-              </div>
-            </div>
-          ))
-        )}
-      </section>
-
+      {clis.length > 0 && plans}
       <section data-search="openrouter|price list">
-        <h3 className="mb-1 text-sm font-medium">Tokens by day</h3>
+        <h3 className="mb-1 text-sm font-medium">Tokens and cost</h3>
         <p className="mb-3 text-xs text-[var(--color-text-muted)]">
           The last 30 days by provider, zone and model. Cost is the provider's figure, else your price.
         </p>
+        {spend && <Sums daily={history.daily} />}
         {spend && <ChartBlock data={spend} height={260} />}
-        {!history ? null : days.length === 0 ? (
+        {days.length === 0 ? (
           <p className="text-xs text-[var(--color-text-muted)]">Nothing recorded yet.</p>
         ) : (
           <>
@@ -517,6 +539,9 @@ export function UsageTab() {
           </>
         )}
       </section>
+
+      {clis.length === 0 && plans}
+      <HowItWorks />
 
       <section>
         <h3 className="mb-1 text-sm font-medium">Usage history</h3>
