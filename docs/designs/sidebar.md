@@ -14,8 +14,9 @@ layout from drawings, and a blind review of those drawings set the details below
 - **Recent.** Chats and boards in one list, newest first, under Pinned, Today, This week and Earlier.
 - **Projects.** By last use, then "New project" as a row, then "Not in a project". The project of the chat or board in
   front is open and the others are folded, unless the user folded or unfolded one by hand (`collapsedProjects`,
-  `openProjects`). A project shows its five latest, then "Show more".
-- **Boards.** Pictures of the real boards, two across, and New board as the last tile.
+  `openProjects`). A project shows its five latest, then "Show more". Pinned ones come first.
+- **Boards.** Pictures of the real boards, two across, the pinned ones first, and New board as the last tile. A Workings
+  file is imported from the command palette or a pane's menu.
 - **Foot.** Everything, Goals, Automations, Zones, Settings, each with its name. Help is in Settings and the palette.
 
 ## What the marks mean
@@ -26,7 +27,11 @@ layout from drawings, and a blind review of those drawings set the details below
 | Small rounded square | The chat's project, by colour. The name is in the row's tooltip, its menu and what a screen reader says |
 | Round dot | The chat is writing |
 | Other icons before the time | It waits for an answer or an approval, it was cut off, it is locked, or an automation writes in it |
+| Small pin by the time | It is pinned, in the lists with no Pinned heading |
 | Short bars | Its tags |
+
+The colours of squares, folders and pencils are moved until they stand 3:1 against the row (`markInk` in
+`src/lib/gridTheme.ts`), whatever colour was picked and in every theme.
 
 A square and not a folder, because a folder on a chat's row reads as "this is a folder". A dot is kept for things that
 are happening now.
@@ -40,7 +45,8 @@ are happening now.
   is listed until it is done, as on Home.
 - **Boards are not read to list them.** A tile's picture is made when the tile is on screen, one at a time, from the
   same drawing code as a board's snapshot, and kept in the browser's own store until the board or the colours change
-  (`src/lib/boardThumbs.ts`).
+  (`src/lib/boardThumbs.ts`). The board in front keeps its picture until it is left. A notebook is drawn as its card with
+  its strip (`tileNote`).
 - **Pins** have their own table (`pins`), so pinning a board doesn't send its ink to the other devices or clash with
   someone drawing on it. A pin on a locked chat stays on its device, like everything about that chat.
 - **One time style.** 9:40 today, Tue since Monday (and yesterday), 18 Dec before that, with the year when it is not this one. The
