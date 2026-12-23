@@ -5,11 +5,11 @@ use crate::state::AppState;
 use serde::Deserialize;
 use serde_json::{json, Value};
 use sqlx::SqlitePool;
-use tauri::State;
+use tauri::{AppHandle, Emitter, State};
 
 // ─── Projects ────────────────────────────────────────────────────────────────
 
-pub const PROJECT_COLS: &str = "id, name, icon, accent_color, default_zone_id, context_snippet, directory, default_context_enabled, lint_command, test_command, kb_provider_id, kb_embedding_model, kb_dimensions, kb_indexed_at, kb_default_enabled, study_mode, approvals, spend_limit, review, created_at, updated_at";
+pub const PROJECT_COLS: &str = "id, name, icon, accent_color, default_zone_id, context_snippet, directory, default_context_enabled, lint_command, test_command, kb_provider_id, kb_embedding_model, kb_dimensions, kb_indexed_at, kb_default_enabled, study_mode, approvals, spend_limit, review, created_at, updated_at, archived_at";
 
 #[tauri::command]
 pub async fn list_projects(state: State<'_, AppState>) -> AppResult<Vec<Project>> {
@@ -47,6 +47,8 @@ where
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
 pub struct ProjectInput {
     pub id: Option<String>,
+    /// Out of the lists with its chats, keeping everything; `false` brings it back.
+    pub archived: Option<bool>,
     /// Required when creating.
     pub name: Option<String>,
     /// A shipped icon id (see [`SHIPPED_ICONS`]) or `gen:<id>` of a drawn one.
@@ -399,14 +401,22 @@ pub async fn save_project(db: &SqlitePool, input: ProjectInput) -> AppResult<Pro
             .await?;
         }
     }
+    if let Some(on) = input.archived {
+        crate::archive::set_project(db, &id, on).await?;
+    }
     get_project(db, &id).await
 }
 
 #[tauri::command]
-pub async fn upsert_project(state: State<'_, AppState>, project: ProjectInput) -> AppResult<Project> {
+pub async fn upsert_project(app: AppHandle, state: State<'_, AppState>, project: ProjectInput) -> AppResult<Project> {
+    let archiving = project.archived.is_some();
     let row = save_project(&state.db, project).await?;
     // Directory may have changed — re-sync the knowledge watcher.
     crate::knowledge::watcher::resync().await;
+    if archiving {
+        crate::grid::poke(&app);
+        let _ = app.emit("chats-changed", json!({}));
+    }
     Ok(row)
 }
 
@@ -425,6 +435,7 @@ pub async fn project_schema(db: &SqlitePool) -> AppResult<Value> {
         "update": "PATCH /api/projects/:id with only the fields to change; null clears one.",
         "fields": {
             "name": "string, required on create",
+            "archived": "boolean: true takes the project and its chats out of the lists (everything is kept, its automations keep running), false brings it back",
             "icon": "one of `icons` below, or gen:<id> of a drawn icon (`drawnIcons`); POST /api/projects/:id/draw-icon draws a new one",
             "accentColor": "#rrggbb; `colors` are the picker's presets",
             "directory": "absolute path of an existing folder; the file tools are scoped to it",

@@ -1,8 +1,10 @@
 import { memo, useEffect, useMemo, useRef, useState } from "react";
 import type { Chat, ChatTagLink } from "@/lib/types";
-import { AlertCircle, MoreHorizontal, Pencil, Trash2, Sparkles, Loader2, FolderInput, FolderMinus, ChevronRight, ShieldAlert, PauseCircle, History, FileText, FileType, Columns2, SquarePlus, Replace, Download, Lock, LockOpen, LockKeyholeOpen, Zap, Layers, MessageSquarePlus, LayoutDashboard } from "lucide-react";
+import { AlertCircle, MoreHorizontal, Pencil, Trash2, Sparkles, Loader2, FolderInput, FolderMinus, ChevronRight, ShieldAlert, PauseCircle, History, FileText, FileType, Columns2, SquarePlus, Replace, Download, Lock, LockOpen, LockKeyholeOpen, Zap, Layers, MessageSquarePlus, LayoutDashboard, Archive } from "lucide-react";
 import * as api from "@/lib/tauri";
 import { useApp } from "@/store/app";
+import { liveProjects } from "@/lib/archive";
+import { archiveChat } from "@/lib/archiveActions";
 import { useAutomationRuns } from "@/lib/automationRuns";
 import { useShallow } from "zustand/react/shallow";
 import { byId } from "@/lib/byId";
@@ -177,7 +179,7 @@ export function ChatList({ chats, onSelect, projectId, limit, step }: Props) {
       ? [{ id: null as string | null, label: "Remove from project" }]
       : []),
     // All other projects
-    ...projects
+    ...liveProjects(projects)
       .filter((p) => p.id !== projectId)
       .map((p) => ({ id: p.id, label: p.name })),
   ];
@@ -423,6 +425,11 @@ export function ChatList({ chats, onSelect, projectId, limit, step }: Props) {
                     },
                   ]
                 : []),
+            {
+              label: "Archive",
+              icon: <Archive size={14} />,
+              onClick: () => { const id = menu.chatId; setMenu(null); archiveChat(id); },
+            },
             {
               label: "Delete",
               icon: <Trash2 size={14} />,

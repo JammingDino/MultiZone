@@ -3149,7 +3149,7 @@ export const useApp = create<AppStore>()(batchable((set, get) => ({
       api.listProjects(),
       api.listGeneratedIcons().catch(() => get().generatedIcons),
     ]);
-    set({ projects, generatedIcons });
+    set({ projects: reuseRows(get().projects, projects), generatedIcons });
   },
   async refreshTags() {
     const tags = await api.listTags();

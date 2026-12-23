@@ -18,6 +18,7 @@
 // what it last showed (taken when it stops being real, or once, quietly, when the board first shows it). In sight at reading
 // size once the view is still it becomes real (components/Chat/ChatPanel WindowInCard, through the same portal as a chat),
 // sharing the `gridLiveWindows` places with the chats in use; it takes the pointer and the keys only once clicked into.
+import { goneChats, liveProjects } from "@/lib/archive";
 import { cardScale, useApp, type StreamingState, type ThemePrefs } from "@/store/app";
 import { phoneNow } from "@/lib/mobileLayout";
 import { isLockedNow, useChatLocks } from "@/lib/chatLock";
@@ -1300,7 +1301,9 @@ export class ChatCards {
 
   /** The chats as a widget lists them: every chat you'd find in the sidebar (not sub-agents'), with its state in a word. */
   private widgetChats(): WidgetChat[] {
-    return useApp.getState().chats.filter((c) => !c.initiatedByZoneId).map((c) => ({ id: c.id, title: c.title || "Untitled chat", zoneId: c.zoneId, projectId: c.projectId, updatedAt: c.updatedAt, ...this.howIs(c) }));
+    const s = useApp.getState(), gone = goneChats(s.chats, s.projects);
+    // An archived chat still shows while it writes or waits for you.
+    return s.chats.filter((c) => !c.initiatedByZoneId && (!gone.has(c.id) || !!s.streamingByChat[c.id] || !!yesOf(c.id) || !!s.questionsByChat[c.id]?.length)).map((c) => ({ id: c.id, title: c.title || "Untitled chat", zoneId: c.zoneId, projectId: c.projectId, updatedAt: c.updatedAt, ...this.howIs(c) }));
   }
   private howIs(c: Chat): { state: CardState; word: string } {
     const s = useApp.getState();
@@ -1472,7 +1475,7 @@ export class ChatCards {
     const q = bar.querySelector<HTMLInputElement>(".mz-wg-q")!;
     if (document.activeElement !== q && q.value !== (f.q ?? "")) q.value = f.q ?? "";
     for (const p of bar.querySelectorAll<HTMLSelectElement>(".mz-wg-pick")) {
-      const k = p.dataset.k as "zone" | "project", list: { id: string; name: string }[] = k === "zone" ? s.zones : s.projects, any = k === "zone" ? "Any zone" : "Any project";
+      const k = p.dataset.k as "zone" | "project", list: { id: string; name: string }[] = k === "zone" ? s.zones : liveProjects(s.projects, f.project), any = k === "zone" ? "Any zone" : "Any project";
       const sig = list.map((o) => `${o.id}:${o.name}`).join("|");
       if (p.dataset.sig !== sig) { p.dataset.sig = sig; p.replaceChildren(new Option(any, ""), ...list.map((o) => new Option(o.name || "Untitled", o.id))); }
       const v = f[k] && list.some((o) => o.id === f[k]) ? f[k]! : "";

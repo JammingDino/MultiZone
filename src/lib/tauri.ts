@@ -21,6 +21,7 @@ import type {
   TurnState,
   PlanUsage,
   UsageHistory,
+  ProjectUsage,
   UsageTrends,
   ZoneSnapshot,
   DirEntry,
@@ -347,7 +348,10 @@ export const branchChat = (
 
 // Projects
 export const listProjects = () => invoke<Project[]>("list_projects");
-export const upsertProject = (project: Partial<Project> & { name: string }) =>
+export const setChatArchived = (chatId: string, archived: boolean) => invoke<void>("set_chat_archived", { chatId, archived });
+/** Tokens and cost by project over the last `days` days; null: all time. */
+export const usageByProject = (days: number | null) => invoke<ProjectUsage>("usage_by_project", { days });
+export const upsertProject = (project: Partial<Project> & { name: string; archived?: boolean }) =>
   invoke<Project>("upsert_project", { project });
 /** Delete a project. `deleteChats` false (default) moves its chats out of it; true deletes them too. */
 export const deleteProject = (id: string, deleteChats = false) =>

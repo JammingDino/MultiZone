@@ -1,3 +1,4 @@
+import { liveProjects } from "@/lib/archive";
 import { newAlso, newCatchUp, switchSource, whileClosed } from "../../../lib/triggerSwitch";
 import { useEffect, useRef, useState } from "react";
 import { useEditForm } from "@/lib/useEditForm";
@@ -247,7 +248,7 @@ export function AutomationsTab() {
           <Field label="Project">
             <SettingSelect value={draft.projectId ?? ""} onChange={(v) => set({ projectId: v || null })}>
               <option value="">— none —</option>
-              {projects.map((p) => <option key={p.id} value={p.id}>{p.name}</option>)}
+              {liveProjects(projects, draft.projectId).map((p) => <option key={p.id} value={p.id}>{p.name}</option>)}
             </SettingSelect>
           </Field>
           {(!!draft.prompt || !draft.steps?.length) && <Field label="Prompt">

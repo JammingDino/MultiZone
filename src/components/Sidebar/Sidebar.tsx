@@ -1,10 +1,12 @@
 import { useMemo, useRef, useState } from "react";
 import { EmptyState } from "@/components/common/EmptyState";
-import { CircleHelp, ChevronRight, FileDown, Flag, FolderOpen, PenLine, NotebookPen, Plus, Settings, Layers, Trash2, Tag as TagIcon, Check, Search, PanelLeftClose, PanelLeftOpen, Zap, Library, MessageSquare, SplitSquareHorizontal } from "lucide-react";
+import { CircleHelp, ChevronRight, FileDown, Flag, FolderOpen, PenLine, NotebookPen, Plus, Settings, Layers, Trash2, Tag as TagIcon, Check, Search, PanelLeftClose, PanelLeftOpen, Zap, Library, MessageSquare, SplitSquareHorizontal , Archive } from "lucide-react";
 import { startSideBySide } from "@/components/Home/SideBySide";
 import { openEverything } from "@/lib/everything";
 import { Popover, pointRect } from "@/components/common/Popover";
 import { useApp } from "@/store/app";
+import { liveChats, liveProjects } from "@/lib/archive";
+import { archiveProject } from "@/lib/archiveActions";
 import { useShallow } from "zustand/react/shallow";
 import * as api from "@/lib/tauri";
 import { ChatList, Disclosure, RowMore, SIDEBAR_ROW } from "./ChatList";
@@ -45,8 +47,8 @@ export function Sidebar({ docked = false }: { docked?: boolean } = {}) {
     setSidebarOpen,
   } = useApp(
     useShallow((s) => ({
-      chats: s.chats,
-      projects: s.projects,
+      chats: liveChats(s.chats, s.projects),
+      projects: liveProjects(s.projects),
       defaultZoneId: s.defaultZoneId,
       refreshChats: s.refreshChats,
       refreshProjects: s.refreshProjects,
@@ -441,6 +443,16 @@ export function Sidebar({ docked = false }: { docked?: boolean } = {}) {
             <div className="my-0.5 border-t border-[var(--color-border)]" />
             <button
               onClick={() => {
+                const project = projects.find((p) => p.id === projectMenu.projectId);
+                setProjectMenu(null);
+                if (project) archiveProject(project);
+              }}
+              className="flex w-full items-center gap-2 px-3 py-1.5 coarse:min-h-10 text-left text-sm hover:bg-[var(--color-panel-hover)]"
+            >
+              <Archive size={14} /> Archive project
+            </button>
+            <button
+              onClick={() => {
                 const project = projects.find((p) => p.id === projectMenu.projectId) ?? null;
                 setProjectMenu(null);
                 setDeleteConfirm(project);
@@ -457,7 +469,7 @@ export function Sidebar({ docked = false }: { docked?: boolean } = {}) {
       {deleteConfirm && (
         <DeleteProjectDialog
           project={deleteConfirm}
-          chats={chats}
+          chats={useApp.getState().chats} // deleting takes its archived chats too
           onKeepChats={() => confirmDeleteProject(false)}
           onDeleteChats={() => confirmDeleteProject(true)}
           onCancel={() => setDeleteConfirm(null)}

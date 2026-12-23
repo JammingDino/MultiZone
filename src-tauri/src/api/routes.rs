@@ -83,11 +83,11 @@ pub const ROUTES: &[RouteDef] = &[
     r("DELETE", "/api/zone-library/:id", "Delete a library entry"),
 
     // Projects & tags
-    r("GET", "/api/projects", "All projects"),
+    r("GET", "/api/projects", "All projects, archived ones included (archivedAt is set on them). ?archived=true: only those; ?archived=false: the rest"),
     r("GET", "/api/projects/schema", "What a project write accepts: every field, the allowed icons, preset colours, zones, approval keys, and an example"),
     r("POST", "/api/projects", "Create a project ({name, icon, accentColor, directory, defaultZoneId, contextSnippet, approvals, spendLimit, ...}; see /api/projects/schema), or update one by id. A body from GET /api/projects/:id is accepted as it is: its read-only fields (kb*, createdAt, updatedAt) are ignored. app_control may give a new project a spendLimit up to the limit in app_settings maxSessionTokens, and lower one, never raise or remove it"),
     r("GET", "/api/projects/:id", "One project"),
-    r("PATCH", "/api/projects/:id", "Change some of a project's fields; absent fields are kept, null clears one. `review` sets the project's reviewer ({enabled, providerId?, model?}; null follows app_settings reviewDefault) — see GET /api/chats/:id/reviews. A GET body works too: its read-only fields are ignored. app_control may lower spendLimit, never raise or remove it; a refused write saves none of its fields"),
+    r("PATCH", "/api/projects/:id", "Change some of a project's fields; absent fields are kept, null clears one. {archived: true} takes it and its chats out of the lists, keeping everything; false brings it back. `review` sets the project's reviewer ({enabled, providerId?, model?}; null follows app_settings reviewDefault) — see GET /api/chats/:id/reviews. A GET body works too: its read-only fields are ignored. app_control may lower spendLimit, never raise or remove it; a refused write saves none of its fields"),
     r("DELETE", "/api/projects/:id", "Delete a project (?deleteChats=true also deletes its chats). Not through app_control while its approval rules are stricter than the app's, or chats that would stay behind have a lower token limit from it"),
     r("GET", "/api/tags", "All tags"),
     r("POST", "/api/tags", "Create or update a tag"),
@@ -95,7 +95,7 @@ pub const ROUTES: &[RouteDef] = &[
     r("GET", "/api/chat-tags", "Every chat↔tag link, for building a sidebar"),
 
     // Chats
-    r("GET", "/api/chats", "All chats, most recently updated first"),
+    r("GET", "/api/chats", "All chats, most recently updated first, archived ones included. ?archived=true: only those out of the lists (archived themselves, by their project, or under an archived chat); ?archived=false: the rest"),
     r("GET", "/api/search", "Search every message of every chat (?q=)"),
     r("GET", "/api/brain", "Everything (the second brain): {enabled, sources: {chat|board|memory|file: {documents, chunks}}, pendingChanges (change-log rows not yet read), embedding: {providerId, model} | null, embeddingNote (why a set model is not used: Everything only embeds with a model on this computer or its network), search: \"keyword\" | \"keyword and meaning\", waitingForVectors, extract, facts: {decision, todo}, optedOut: {chats, projects}, extractOlder, olderChatsUnread (older chats not yet read)}. Set with app_settings `brain` {enabled (true), embedProviderId?, embedModel? (a local embedding model; none: keyword search), extract (true: decisions and to-dos are read out of chats quiet for quietMinutes (10), at most perHour (20) chats an hour), extractProviderId?, extractModel? (none: each chat's own provider on its side model), extractOlder (false: only chats active in the last 14 days and new ones are read; true reads older ones too, at perHour, by each chat's own model or extractModel; older chats stay searchable either way)} via PATCH /api/settings/app_settings. Indexes top-level chats, boards (title, page names, item text, the text of placed PDFs), memories, and searches project folders and the global knowledge base by keyword; locked chats never, and opted-out chats and projects not"),
     r("GET", "/api/brain/search", "Search Everything (?q=&kinds=chat,board,memory,file&from=&to= (ms)&projectId=&sort=relevance|date&limit=, default 20, max 200&entities=Sam,shed (ids or names of people and topics from /api/brain/entities; each must be in or name the passage; unknown: 400)). No q: the newest passages first (a timeline). Each hit: {kind, sourceId, title, ref (a chat's message id or a board's item id, where to open it), at, text (a line or two in plain words from the best place in it), marks (the words in title and text that matched), projectId, path (a file's)}"),
@@ -246,6 +246,7 @@ pub const ROUTES: &[RouteDef] = &[
     r("GET", "/api/chats/:id/plan-tree", "This chat's plans and every sub-agent's beneath it"),
     r("GET", "/api/chats/:id/events", "The session event log — every tool call, approval, error and plan decision in order (?limit=N for the tail; ?kind=cancelled for only that kind, limit then counting those)"),
     r("GET", "/api/chats/:id/markdown", "The chat as Markdown (text/markdown): front matter (title, zone, model, project, tags, dates), then each user and assistant turn under a heading naming who spoke and when; tool steps and sub-agent chats are left out. The same text as the mirror folder's file"),
+    r("POST", "/api/chats/:id/archive", "Archive a chat ({archived}: left out or true) or bring it back (false). An archived chat leaves the lists and keeps everything; a message posted in it brings it back"),
     r("POST", "/api/chats/:id/title", "Rename a chat ({title, ifUntitled?}); with ifUntitled: true only a chat still untitled is renamed"),
     r("POST", "/api/chats/:id/generate-title", "Have the model title the chat ({wholeConversation?}): without it, only a chat still untitled is named, from its opening; with true, the chat is retitled from the whole conversation"),
     r("POST", "/api/chats/:id/rolling-context", "This chat's rolling context limit ({tokens}: a number, 0 for off, null to inherit the global default)"),
@@ -505,6 +506,7 @@ pub const ROUTES: &[RouteDef] = &[
     r("GET", "/api/tool-usage", "Per-zone tool call counters (?zoneId= for one zone)"),
     r("DELETE", "/api/tool-usage", "Reset the counters (?zoneId= for one zone)"),
     r("GET", "/api/usage", "Lifetime token spend: {chats (every chat that ever sent a request), deletedChats (of those, since deleted: their spend stays in), spent: {requests, reportedRequests, inputTokens, cachedInputTokens, outputTokens, totalTokens}, cacheWriteTokens, cacheWrite1hTokens}. The cache writes count chats recorded since 0.23.2 (migration 082) only, and are null when none has any"),
+    r("GET", "/api/usage/projects", "Tokens and cost by project: ?days=N for the last N days (1: today), left out for all time. {since (first day counted by project, or null), projects: [{projectId (null: chats in no project, deleted ones among them), name, tokens, cost (dollars, or null when nothing says what it cost), unpriced (some of it has no cost)}]}. A chat counts under the project it is in now. All time holds only costs the provider reported"),
     r("GET", "/api/usage/history", "Usage history over the last ?days= (30): {since (first day recorded), plans: {claude: {samples: [{window: five_hour|seven_day, utilization 0–1, resetsAt (s), status, seenAt (ms)}], windows: [{window, resetsAt, peak, hitLimit}]}}, daily: [{day, providerId, providerName, zoneId, zoneName, model, requests, inputTokens, cachedInputTokens (read from the cache), cacheWriteTokens (written to the cache, both lengths; part of inputTokens), cacheWrite1hTokens (of those, the ones kept an hour), outputTokens, cost ($) | null, costSource: reported|price|null}]}. cost is what the provider reported (OpenRouter's usage.cost), else the tokens priced by app_settings modelPrices {<model>: {input, cachedInput?, cacheWrite? (5-minute or unknown cache write, default 1.25× input), cacheWrite1h? (default 2× input), output}} in $ per million tokens, so changing a price re-prices history. A plan sample is stored when a CLI's reported use changes; tokens are added per local day, provider, zone and model. app_settings usageHistory (true) turns recording on/off, usageRetentionDays (90) bounds what is kept (PATCH /api/settings/app_settings)"),
     r("GET", "/api/chats/:id/zone-snapshot", "The chat's snapshot of its zone (?zoneId= for another zone it ran on), or null: {zoneId, takenAt, stale, changed: [field], promptDiff (a FileDiff, when the prompt changed), snapshot, current}. A chat's first turn on a zone snapshots its role (systemPrompt, toolsEnabled, toolConfig, approvals, temperature, maxTokens, topP, thinking fields, isLeader, fallbackZoneId); with app_settings zoneSnapshots \"keep\" (default \"live\") later turns use the snapshot, so editing the zone leaves old chats as they were. Provider and model stay live. stale: the zone was edited since and a role field differs"),
     r("POST", "/api/chats/:id/zone-snapshot/refresh", "Re-take the chat's zone snapshot from the live zone ({zoneId?}); returns the new snapshot"),
@@ -746,6 +748,7 @@ pub const COVERAGE: &[(&str, Coverage)] = &[
     ("chat_lock::set_app_lock_password", GuiOnly("setting or changing a password is the user's; an agent that could set one could open every chat it covers")),
     ("chats::get_messages", Route("GET /api/chats/:id/messages")),
     ("chats::rename_chat", Route("POST /api/chats/:id/title")),
+    ("archive::set_chat_archived", Route("POST /api/chats/:id/archive")),
     ("chats::generate_title", Route("POST /api/chats/:id/generate-title -> title")),
     ("chats::compact_chat", Route("POST /api/chats/:id/compact")),
     ("chats::set_chat_rolling_context", Route("POST /api/chats/:id/rolling-context")),
@@ -990,6 +993,7 @@ pub const COVERAGE: &[(&str, Coverage)] = &[
     ("tool_usage::reset_tool_usage", Route("DELETE /api/tool-usage")),
     ("usage::lifetime_token_usage", Route("GET /api/usage")),
     ("usage_history::usage_history", Route("GET /api/usage/history")),
+    ("usage_history::usage_by_project", Route("GET /api/usage/projects")),
     ("usage_history::usage_trends", Route("GET /api/usage/trends")),
     ("usage_history::usage_nudge_dismiss", Route("POST /api/usage/nudge/dismiss")),
     ("usage_review::usage_review", Route("POST /api/usage/review -> chatId")),
@@ -1435,7 +1439,7 @@ pub async fn upsert_project(
     if agent.is_some() {
         agent_project_check(&st, &body).await?;
     }
-    Ok(Json(commands::projects::upsert_project(app_state(&st), body).await?).into_response())
+    Ok(Json(commands::projects::upsert_project(st.app.clone(), app_state(&st), body).await?).into_response())
 }
 
 pub async fn get_project(State(st): State<ApiState>, Path(id): Path<String>) -> ApiResult<Response> {
@@ -1464,7 +1468,7 @@ pub async fn patch_project(
     if agent.is_some() {
         agent_project_check(&st, &input).await?;
     }
-    Ok(Json(commands::projects::upsert_project(app_state(&st), input).await?).into_response())
+    Ok(Json(commands::projects::upsert_project(st.app.clone(), app_state(&st), input).await?).into_response())
 }
 
 pub async fn project_schema(State(st): State<ApiState>) -> ApiResult<Response> {
@@ -1541,6 +1545,20 @@ pub async fn rename_chat(
     Json(body): Json<Value>,
 ) -> ApiResult<StatusCode> {
     commands::chats::rename_chat(app_state(&st), id, required(&body, "title")?, body.get("ifUntitled").and_then(Value::as_bool)).await?;
+    Ok(NO_CONTENT)
+}
+
+/// `{archived}` (left out: true): out of the lists, keeping everything; false brings it back.
+pub async fn set_chat_archived(
+    State(st): State<ApiState>,
+    Path(id): Path<String>,
+    body: Option<Json<Value>>,
+) -> ApiResult<StatusCode> {
+    let archived = match body.as_ref().and_then(|b| b.get("archived")) {
+        None => true,
+        Some(v) => v.as_bool().ok_or_else(|| ApiError(crate::error::AppError::Invalid("`archived` takes true or false".into())))?,
+    };
+    crate::archive::set_chat_archived(st.app.clone(), app_state(&st), id, archived).await?;
     Ok(NO_CONTENT)
 }
 
@@ -4174,6 +4192,14 @@ pub async fn render_saved_run(
 
 pub async fn lifetime_usage(State(st): State<ApiState>) -> ApiResult<Response> {
     Ok(Json(commands::usage::lifetime_token_usage(app_state(&st)).await?).into_response())
+}
+
+pub async fn usage_by_project(
+    State(st): State<ApiState>,
+    axum::extract::Query(q): axum::extract::Query<std::collections::HashMap<String, String>>,
+) -> ApiResult<Response> {
+    let days = q.get("days").map(|d| d.parse::<i64>().map_err(|_| ApiError(crate::error::AppError::Invalid("`days` takes a number of days".into())))).transpose()?;
+    Ok(Json(crate::usage_history::by_project(&st.db, days).await?).into_response())
 }
 
 pub async fn usage_history(

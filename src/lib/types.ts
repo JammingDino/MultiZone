@@ -126,6 +126,8 @@ export interface Chat {
   lockKind?: "chat" | "app" | null;
   createdAt: number;
   updatedAt: number;
+  /** When it was archived; null: it is in the lists (lib/archive.ts). */
+  archivedAt?: number | null;
 }
 
 /** A prompt on a clock (0.18) — see `schedule.rs` and migration 048. */
@@ -502,6 +504,8 @@ export interface Project {
   review: string | null;
   createdAt: number;
   updatedAt: number;
+  /** When it was archived; null: it is in the lists (lib/archive.ts). */
+  archivedAt?: number | null;
 }
 
 /** An icon a model drew as SVG, offered in the icon picker under "Generated". */
@@ -3535,6 +3539,14 @@ export interface PlanSample {
   status: string;
   /** Unix ms. */
   seenAt: number;
+}
+
+/** `GET /api/usage/projects` (0.23.13). */
+export interface ProjectUsage {
+  /** The first day counted by project, or null. */
+  since: string | null;
+  /** Highest cost first; chats in no project (projectId null) last. `cost` is null when nothing says what it cost. */
+  projects: { projectId: string | null; name: string | null; tokens: number; cost: number | null; unpriced: boolean }[];
 }
 
 /** `GET /api/usage/history` (0.23.3). */
