@@ -6,7 +6,7 @@
 
 import test from "node:test";
 import assert from "node:assert/strict";
-import { failedAnswer, friendlyError, rawError, errorText, plainError } from "../src/lib/errors.ts";
+import { failedAnswer, friendlyError, lastRunProblem, rawError, errorText, plainError } from "../src/lib/errors.ts";
 
 const headline = (e) => friendlyError(e).headline;
 
@@ -95,4 +95,10 @@ test("the guests' limit card offers only what can work", () => {
   for (const shared of [true, false]) assert.equal(card(limit, "z1~z2.c", shared).action, null, "it belongs to the answer that asked");
   assert.doesNotMatch(card(limit, "z1~z2.c", false).hint, /Raise/);
   assert.equal(card("{oops}", undefined, false).action, "retry", "any other failure is as it was");
+});
+
+test("a schedule stopped at a spending limit is not said to have failed", () => {
+  const why = 'Paused: reached the daily spending limit of $1.00 of "Night check", which it counts towards.';
+  assert.equal(lastRunProblem(why), why);
+  assert.match(lastRunProblem("boom"), /^failed: /);
 });

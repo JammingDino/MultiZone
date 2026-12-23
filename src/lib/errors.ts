@@ -192,3 +192,7 @@ export function failedAnswer(message: string, fallback: Fallback, lane?: string,
     : `Raise it under Share, then press ${button} to go on from here.`;
   return { ...f, hint, action: "retry" };
 }
+
+/** What a schedule's row says after "Last ran …". One stopped at a spending limit ran fine: its words start "Paused:". */
+export const lastRunProblem = (error: string): string =>
+  `${error.startsWith("Paused:") ? "" : "failed: "}${friendlyError(error).headline}`;
