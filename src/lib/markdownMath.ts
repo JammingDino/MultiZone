@@ -1,4 +1,5 @@
 // Maths in Markdown, by KaTeX. On its own so a guest's page loads it only for a chat with a formula in it.
+import katex from "katex";
 import rehypeKatex from "rehype-katex";
 // Registers `\ce{…}` and `\pu{…}` on the KaTeX instance rehype-katex uses —
 // chemistry is half of what a study project is about for some people.
@@ -45,13 +46,34 @@ const KATEX_MACROS: Record<string, string> = {
  * — so a `\newcommand` reaches the rest of its message, and neither leaks into
  * other messages nor collides with itself when a streaming message re-renders.
  */
+const lenient = () => ({ strict: "ignore" as const, throwOnError: false, trust: false, macros: { ...KATEX_MACROS } });
 export function rehypeKatexLenient(this: unknown) {
-  return (rehypeKatex as (this: unknown, o: object) => unknown).call(this, {
-    strict: "ignore",
-    throwOnError: false,
-    trust: false,
-    macros: { ...KATEX_MACROS },
+  return (rehypeKatex as (this: unknown, o: object) => unknown).call(this, lenient());
+}
+
+type HNode = { type: string; tagName?: string; value?: string; properties?: Record<string, unknown>; children?: HNode[] };
+const FORMULA = /^<span class="(katex(?:-display)?)">(.*)<\/span>$/s;
+
+/**
+ * The same for the app itself: a formula stays the HTML KaTeX wrote, in one `<mz-math>` (Markdown.tsx), for the browser to
+ * read. rehype-katex reads it into a tree, and that becomes a React element for each of the 300 or so pieces of a formula:
+ * half of the wait for a chat full of maths. What KaTeX can't read at all is left to it. A guest's page keeps that way
+ * throughout: its policy allows no style in HTML.
+ */
+export function rehypeKatexHtml(this: unknown) {
+  const options = lenient();
+  const rest = (rehypeKatex as (this: unknown, o: object) => (tree: HNode, file: unknown) => void).call(this, options);
+  const walk = (node: HNode) => node.children?.forEach((child, i) => {
+    const code = child.tagName === "pre" ? child.children?.[0] : child, kind = code?.properties?.className;
+    if (code?.tagName !== "code" || !Array.isArray(kind) || !kind.includes("language-math")) return walk(child);
+    const tex = code.children?.[0]?.value ?? "";
+    try {
+      const [, className, html] = FORMULA.exec(katex.renderToString(tex, { ...options, displayMode: code !== child || kind.includes("math-display") })) ?? [];
+      // Its text is the formula as written: what a table sorts and copies.
+      if (html) node.children![i] = { type: "element", tagName: "mz-math", properties: { className: [className], html }, children: [{ type: "text", value: tex }] };
+    } catch { /* left to rehype-katex, which shows what is wrong */ }
   });
+  return (tree: HNode, file: unknown) => { walk(tree); rest(tree, file); };
 }
 
 /** `\newcommand{\R}` on a name defined above would be an error; make it a redefinition. */

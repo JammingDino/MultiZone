@@ -9,7 +9,7 @@ import { CodeBlock } from "./CodeBlock";
 import { MarkdownTable } from "./DataTable";
 import type { Citation } from "@/lib/citations";
 import { citationPlugin } from "@/lib/remarkCitations";
-import { ownMacros, rehypeKatexLenient } from "@/lib/markdownMath";
+import { ownMacros, rehypeKatexHtml } from "@/lib/markdownMath";
 import { normalizeMath } from "@/lib/normalizeMath";
 import { codeOf, plainWords, splitMarkdownBlocks } from "@/lib/markdownBlocks";
 import { textOf } from "@/lib/grouping";
@@ -52,6 +52,12 @@ function Picture({ src, alt, ...rest }: React.ImgHTMLAttributes<HTMLImageElement
   return <img src={src} alt={alt} {...rest} />;
 }
 
+/** A formula (`rehypeKatexHtml`). The object is kept: React writes the HTML again for each new one, at every word that streams in. */
+function Formula({ html, className }: { html: string; className: string }) {
+  const inner = useMemo(() => ({ __html: html }), [html]);
+  return <span className={className} dangerouslySetInnerHTML={inner} />;
+}
+
 // Defined at module level so the reference is stable across renders.
 // An inline object literal here would cause ReactMarkdown to unmount/remount
 // all code blocks (including MermaidBlock) on every parent re-render.
@@ -90,6 +96,7 @@ const MD_COMPONENTS: Components = {
   // produces.
   table: MarkdownTable,
   img: ({ node: _, ...props }) => <Picture {...props} />,
+  ["mz-math" as "span"]: Formula as unknown as Components["span"],
 };
 
 /**
@@ -131,7 +138,7 @@ function parseOnce(text: string, plainTables: boolean, passing = false): ReactEl
   let el = parsed.get(key);
   if (el) parsed.delete(key); // put back below, as the latest used
   else {
-    el = parse(text, REMARK_PLUGINS, [rehypeKatexLenient], plainTables);
+    el = parse(text, REMARK_PLUGINS, [rehypeKatexHtml], plainTables);
     if (passing) return el;
     parsedChars += key.length;
   }
@@ -230,7 +237,7 @@ export function Markdown({
     return parse(
       text,
       citations?.length ? [...REMARK_PLUGINS, citationPlugin(citations)] : REMARK_PLUGINS,
-      unit ? [rehypeKatexLenient, [rehypeReveal, { unit, seen: seen.current, whole: /\s$/.test(source) }]] : [rehypeKatexLenient],
+      unit ? [rehypeKatexHtml, [rehypeReveal, { unit, seen: seen.current, whole: /\s$/.test(source) }]] : [rehypeKatexHtml],
       plainTables,
     );
   }, [source, citations, unit, plainTables]); // not `passing`: the same text once it is done needs no other parse
