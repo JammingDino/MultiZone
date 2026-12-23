@@ -351,7 +351,7 @@ export function MemoryTab() {
             <textarea value={adding} onChange={(e) => setAdding(e.target.value)} rows={2} autoFocus aria-label="New memory" placeholder="e.g. I take my coffee black" className="w-full rounded border border-[var(--color-border)] bg-[var(--color-panel)] px-2 py-1.5 text-xs outline-none focus:border-[var(--color-accent)]" />
             <div className="flex items-center justify-end gap-1">
               <span className="mr-auto text-2xs text-[var(--color-text-muted)]">Every chat sees it, until you move it.</span>
-              <button onClick={() => add().catch(reportError("Couldn't save the memory"))} disabled={!adding.trim()} className={`${textBtn} coarse:min-h-11 text-[var(--color-accent)] disabled:opacity-50`}>Save</button>
+              <button onClick={(e) => e.detail < 2 && add().catch(reportError("Couldn't save the memory"))} disabled={!adding.trim()} className={`${textBtn} coarse:min-h-11 text-[var(--color-accent)] disabled:opacity-50`}>Save</button>
               <button onClick={() => setAdding(null)} className={`${textBtn} coarse:min-h-11 text-[var(--color-text-muted)]`}>Cancel</button>
             </div>
           </div>
