@@ -190,12 +190,15 @@ export function weekLines(s: WeekSummary): string[] {
   return out;
 }
 
-/** "The worker's turn failed: <the provider's raw reply>", with the reply in the app's own words. Its chat keeps the raw one. */
-export const plainFailure = (t: string): string => t.replace(/(turn failed: )([\s\S]*?)(?=\n\n| It tries again|$)/g, (_, start: string, raw: string) => {
+/** A provider's raw reply to a goal's turn, as a sentence in the app's own words. */
+export const plainReply = (raw: string): string => {
   const said = providerSaid(raw);
   const { headline } = friendlyError(raw, { headline: said ? `The provider said “${said}”` : "Something went wrong; its chat has the details", hint: "", action: null });
-  return `${start}${headline.replace(/\.$/, "")}.`;
-});
+  return `${headline.replace(/\.$/, "")}.`;
+};
+
+/** "The worker's turn failed: <the provider's raw reply>", with the reply in the app's own words. */
+export const plainFailure = (t: string): string => t.replace(/(turn failed: )([\s\S]*?)(?=\n\n| It tries again|$)/g, (_, start: string, raw: string) => start + plainReply(raw));
 
 /** A goal as the app shows it: every failure in plain words. */
 export const plainGoal = (g: GoalDetail): GoalDetail => ({
