@@ -43,3 +43,13 @@ test("the study project in front is the open chat's, or the one a new chat start
   assert.equal(inStudyProject({ ...s, activeChatId: null, newChatProjectId: "bio" }), false);
   assert.equal(inStudyProject(s), true);
 });
+
+test("a notebook written up while its board is open takes the place of what it had drawn", async () => {
+  const { asHeld } = await import("../src/lib/boardPages.ts"), { mergeKnown, sameList } = await import("../src/lib/boardLive.ts");
+  const pages = [{ id: "nb-summary" }, { id: "nb-transcript" }], text = (n, s, pg = "nb-summary") => ({ t: "text", id: `n-${n}`, nb: "n", pg, x: 0, y: n, s });
+  const before = asHeld([text(0, "Title"), text(1, "Lines", "nb-transcript"), text(2, "Readings")], pages);
+  const mine = asHeld(before, pages), after = asHeld([text(0, "Title"), text(1, "Lines", "nb-transcript"), text(2, "The write-up"), text(3, "Readings")], pages);
+  assert.ok(sameList(mine, before), "nothing done here: nothing to merge");
+  const drawn = [...mine, { t: "stroke", p: [0, 0, 1] }]; // and with a line drawn meanwhile
+  assert.deepEqual(mergeKnown(before, drawn, after).map((i) => i.s ?? "a line").sort(), ["Lines", "Readings", "The write-up", "Title", "a line"]);
+});

@@ -45,6 +45,8 @@ export function useStart(): [Start, (s: Start) => void] {
 export function StartTabs({ value, onChange }: { value: Start; onChange: (s: Start) => void }) {
   const refs = useRef<(HTMLButtonElement | null)[]>([]);
   const shown = TABS.filter((t) => t.id !== "goal" || !phoneStandalone());
+  // Picked from "Try one of these", its tab may be past the strip's edge.
+  useEffect(() => { refs.current.find((b) => b?.ariaSelected === "true")?.scrollIntoView({ block: "nearest", inline: "nearest" }); }, [value]);
   return (
     <div role="tablist" aria-label="Start" className="-mx-2 -mt-2 mb-1.5 flex items-stretch gap-0.5 overflow-x-auto border-b border-[var(--color-border)] px-1.5 [scrollbar-width:none]">
       {shown.map((t, i) => {
@@ -59,11 +61,11 @@ export function StartTabs({ value, onChange }: { value: Start; onChange: (s: Sta
               onChange(shown[j].id);
               refs.current[j]?.focus();
             }}
-            className={`relative flex shrink-0 items-center gap-1.5 px-2.5 pb-2 pt-2.5 text-[0.8125rem] outline-none transition-colors focus-visible:text-[var(--color-text)] coarse:min-h-11 narrow:px-1.5 narrow:text-xs ${
+            className={`relative flex shrink-0 items-center gap-1.5 px-2.5 pb-2 pt-2.5 text-[0.8125rem] outline-none transition-colors focus-visible:text-[var(--color-text)] coarse:min-h-11 narrow:px-1.5 narrow:text-xs @max-[28rem]:px-1.5 @max-[28rem]:text-xs ${
               on ? "font-medium text-[var(--color-text)]" : "text-[var(--color-text-muted)] hover:text-[var(--color-text)]"
             }`}>
-            {/* On a phone they fit one row by their words alone. */}
-            <t.Icon size={14} className={`narrow:hidden ${on ? "text-[var(--color-accent)]" : ""}`} />
+            {/* On a phone or in a narrow pane they fit one row by their words alone. */}
+            <t.Icon size={14} className={`narrow:hidden @max-[36rem]:hidden ${on ? "text-[var(--color-accent)]" : ""}`} />
             {t.label}
             <span aria-hidden className={`absolute inset-x-2 -bottom-px h-0.5 rounded-full transition-opacity ${on ? "bg-[var(--color-accent)] opacity-100" : "opacity-0"}`} />
           </button>

@@ -47,7 +47,7 @@ import { clipWords, isOurs, putClip, readClip, wrapWords } from "@/lib/boardClip
 import { NotebookPanel } from "./NotebookPanel";
 import { useConfirmDelete } from "@/components/common/ConfirmDelete";
 import { useBoardSound } from "./useBoardSound";
-import { applySteps, deltaOf, joinPages, newPageId, openLists, normPages, packBlob, packDelta, pageName, replayFrame, splitPages, type BoardPage, type RecEvent } from "@/lib/boardPages";
+import { applySteps, asHeld, deltaOf, joinPages, newPageId, openLists, normPages, packBlob, packDelta, pageName, replayFrame, splitPages, type BoardPage, type RecEvent } from "@/lib/boardPages";
 import { sharpen } from "./sharpPdf";
 import { Held, carries, muchInk, restOf, toOf, type Carry, type Mat } from "@/lib/boardHeld";
 import { LiveSync, isStale, merge3, keyOf, mergeKnown, mergePages, mergeStep, named, oneOfEach, sameList, withIds } from "@/lib/boardLive";
@@ -996,7 +996,7 @@ function OpenBoard({ boardId, onGone }: { boardId: string; onGone: () => void })
     if (b.size) setRoom(b.size);
     noteMeta(b);
     const first = !(live.current ?? agreed.current).rev, was = live.current ? { items: live.current.base, pages: live.current.basePages } : agreed.current;
-    const theirs = readItems(b.items), pages = normPages(b.pages), [base, mine] = named(was.items, allItems(), theirs);
+    const pages = normPages(b.pages), theirs = asHeld(readItems(b.items), pages), [base, mine] = named(was.items, allItems(), theirs);
     live.current = l;
     if (l) l.reset(theirs, pages, b.updatedAt); else agreed.current = { items: theirs, pages, rev: b.updatedAt, wire: b.items };
     if (sameList(mine, base) && JSON.stringify(pagesRef.current) === JSON.stringify(was.pages)) { show(theirs, pages); return; }

@@ -7,6 +7,7 @@ import { isRemote } from "@/lib/remote/transport";
 import { isPhoneApp, phoneStandalone } from "@/lib/remote/phone";
 import { activeConnection, listConnections } from "@/lib/remote/connections";
 import { computerNotebook } from "@/lib/computerNotebook";
+import { useApp } from "@/store/app";
 import { setSent, startPageRec, stopRec, usePageRecs } from "@/lib/notebookRec";
 import type { Notebook, NotebookEntry, Reminder, Trigger, Zone } from "@/lib/types";
 
@@ -17,6 +18,8 @@ const busy = (s: Notebook["status"]) => s === "transcribing" || s === "summarisi
 const recordsHere = () => isRemote() || isPhoneApp();
 const asLocal = (ms: number) => { const d = new Date(ms - new Date(ms).getTimezoneOffset() * 60000); return d.toISOString().slice(0, 16); };
 const CONSENT_KEY = "mz.notebook.consentShown";
+/** Nothing to transcribe with yet, rather than a failure (`transcriber` in notebook.rs). */
+export const noTranscriber = (error: string) => /speech model first|notebookSttModel/.test(error);
 /** When an entry was added: its moment in the recording, else the clock time. */
 const when = (e: NotebookEntry) => (e.ms !== null ? clock(e.ms) : new Date(e.at).toTimeString().slice(0, 5));
 /** "1:05" or "1:02:05" as ms; null when it is not a time. */
@@ -141,7 +144,7 @@ export function NotebookPanel({ boardId, notebookId, out, side, onOut, onSide, t
       {opened && (
         <div hidden={!out} style={{ top, bottom, ...(full ? { left: edge, right: edge } : at), transform: dx ? `translateX(${dx}px)` : undefined }} className="pointer-events-none absolute z-20" /* under the bars, so their More opens over it */>
         <div className="flex max-h-full">
-          <aside ref={box} aria-label="Notebook" onKeyDown={(e) => e.stopPropagation()}
+          <aside ref={box} aria-label="Notebook" onKeyDown={(e) => { if (e.currentTarget.contains(e.target as Node)) e.stopPropagation(); /* its "Replace?" is drawn elsewhere: Escape still reaches that */ }}
             className={`pointer-events-auto flex max-h-full min-h-0 flex-col mz-ink rounded-2xl bg-[var(--color-panel)] text-xs ${full ? "w-full" : "w-80"}`}>
             <header className={`flex shrink-0 items-center gap-1 border-b border-[var(--color-border)] py-1 pl-3 pr-1 ${full ? "" : "cursor-grab touch-none select-none active:cursor-grabbing"}`} title={full ? undefined : "Drag to the other side of the board"}
               onPointerDown={(e) => { if (full || (e.target as HTMLElement).closest("button")) return; e.currentTarget.setPointerCapture(e.pointerId); const b = box.current!; drag.current = { x: e.clientX, k: b.getBoundingClientRect().width / b.offsetWidth }; }}
@@ -165,7 +168,7 @@ export function NotebookPanel({ boardId, notebookId, out, side, onOut, onSide, t
               </div>
             )}
             {error && <p role="alert" className="px-3 pt-2 text-[var(--color-danger-ink,#e5484d)]">{error}</p>}
-            <NotebookBody key={cur} notebookId={cur} out={out} only={all.length < 2} />
+            <NotebookBody key={cur} notebookId={cur} out={out} only={all.length < 2} onSee={full ? () => onOut(false) : undefined} />
           </aside>
         </div>
         </div>
@@ -176,7 +179,7 @@ export function NotebookPanel({ boardId, notebookId, out, side, onOut, onSide, t
 const HEAD = "flex h-7 min-w-7 shrink-0 items-center justify-center gap-1 rounded-md px-1.5 text-[var(--color-text-muted)] hover:bg-[var(--color-panel-hover)] hover:text-[var(--color-text)] coarse:h-9 coarse:min-w-9";
 
 /** One recording's notebook: record or import, the transcript with speakers (tap a line to hear it), names, the to-dos as reminders, and "delete audio, keep notes". */
-function NotebookBody({ notebookId, out, only }: { notebookId: string; /** the panel is in sight */ out: boolean; /** the one recording: the list above does not name it */ only: boolean }) {
+function NotebookBody({ notebookId, out, only, onSee }: { /** the panel lies over the write-up: out of its way */ onSee?: () => void; notebookId: string; /** the panel is in sight */ out: boolean; /** the one recording: the list above does not name it */ only: boolean }) {
   const [nb, setNb] = useState<Notebook | null>(null);
   const [reminders, setReminders] = useState<Reminder[]>([]);
   const [error, setError] = useState<string | null>(null);
@@ -249,7 +252,9 @@ function NotebookBody({ notebookId, out, only }: { notebookId: string; /** the p
 
   const recording = !!nb && isRec(nb, recs);
 
-  const replaces = async () => !nb?.segments.length || ask({ name: nb.title, action: "Replace", detail: "Replace this notebook's recording and transcript? Your additions stay." });
+  // A recording not transcribed yet is one to lose too.
+  const holds = !!nb && (nb.hasAudio || nb.segments.length > 0);
+  const replaces = async () => !nb || !holds || ask({ name: nb.title, action: "Replace", detail: `Replace this notebook's recording${nb.segments.length ? " and transcript" : ""}? Your additions stay. To keep it, press New for another recording.` });
   const record = async () => {
     setError(null);
     try { if (!localStorage.getItem(CONSENT_KEY)) { setConsent(true); return; } } catch { /* private window */ }
@@ -269,6 +274,7 @@ function NotebookBody({ notebookId, out, only }: { notebookId: string; /** the p
   const addReading = () => {
     const text = typed.trim();
     if (!text) return;
+    setError(null);
     void api.addNotebookEntry(notebookId, { text }).then((n) => { setNb(n); setTyped(""); }).catch(fail);
   };
   const addPhoto = (f: File | undefined) => {
@@ -309,7 +315,7 @@ function NotebookBody({ notebookId, out, only }: { notebookId: string; /** the p
         {only && <span className="min-w-0 flex-1 truncate" title={nb.title}>{nb.title}</span>}
         {recording
           ? <span role="status" className="flex shrink-0 items-center gap-1.5 rounded-full bg-[var(--color-danger,#e5484d)] px-2 py-0.5 text-white"><Circle size={8} fill="currentColor" className="animate-pulse" />Recording <Elapsed from={nb.recStartedAt} /></span>
-          : nb.status !== "new" && <span role="status" className="shrink-0 text-[var(--color-text-muted)]">{mine?.src ? "Not saved yet" : STATUS[nb.status]}{nb.progress ? `: ${nb.progress}` : ""}{busy(nb.status) ? "…" : ""}</span>}
+          : nb.status !== "new" && <span role="status" className="shrink-0 text-[var(--color-text-muted)]">{mine?.src ? "Not saved yet" : nb.error && noTranscriber(nb.error) ? "Not transcribed" : STATUS[nb.status]}{nb.progress ? `: ${nb.progress}` : ""}{busy(nb.status) ? "…" : ""}</span>}
       </div>
       {consent && (
         <div role="alertdialog" aria-label="Ask first" className="flex flex-col gap-1.5 rounded border border-[var(--color-border)] p-2">
@@ -323,7 +329,7 @@ function NotebookBody({ notebookId, out, only }: { notebookId: string; /** the p
       <div className="flex flex-wrap items-center gap-1.5">
         {recording
           ? <button type="button" onClick={() => void stop()} className="flex items-center gap-1 rounded bg-[var(--color-danger,#e5484d)] px-2 py-1 text-white coarse:min-h-11"><Square size={12} fill="currentColor" />Stop</button>
-          : <button type="button" disabled={busy(nb.status) || !!mine?.src} onClick={() => void record()} className="flex items-center gap-1 rounded bg-[var(--color-accent-fill)] px-2 py-1 text-[var(--color-on-accent)] disabled:opacity-50 coarse:min-h-11"><Mic size={13} />Record</button>}
+          : <button type="button" disabled={busy(nb.status) || !!mine?.src} onClick={() => void record()} className={`flex items-center gap-1 rounded px-2 py-1 disabled:opacity-50 coarse:min-h-11 ${holds ? "border border-[var(--color-border)] hover:border-[var(--color-accent)]" : "bg-[var(--color-accent-fill)] text-[var(--color-on-accent)]"}`}><Mic size={13} />Record</button>}
         <button type="button" disabled={recording || busy(nb.status) || !!mine?.src} onClick={() => fileRef.current?.click()} className="flex items-center gap-1 rounded border border-[var(--color-border)] px-2 py-1 hover:border-[var(--color-accent)] disabled:opacity-50 coarse:min-h-11"><FileAudio size={13} />Audio file…</button>
         <input ref={fileRef} type="file" accept="audio/*,.wav" className="hidden" onChange={(e) => { void importFile(e.target.files?.[0]); e.target.value = ""; }} />
         {nb.hasAudio && !recording && (
@@ -372,7 +378,17 @@ function NotebookBody({ notebookId, out, only }: { notebookId: string; /** the p
         <div role="alert" className="flex items-center gap-2 text-[var(--color-danger-ink,#e5484d)]"><span className="min-w-0 flex-1">The recording is kept here but not saved yet: {mine.error}</span>
           <button type="button" onClick={() => void stop()} className="shrink-0 rounded border border-current px-2 py-1 coarse:min-h-11">Try again</button></div>
       )}
-      {nb.error && <p className="text-[var(--color-danger-ink,#e5484d)]">{nb.error}</p>}
+      {nb.error && (
+        <div role="alert" className="flex flex-col items-start gap-1.5">
+          {noTranscriber(nb.error)
+            ? <p>The recording is kept. To turn it into words, {recordsHere() ? "choose a provider in Settings (or download a speech model in the app on your computer)" : "download a speech model or choose a provider in Settings"}, then try again.</p>
+            : <p className="text-[var(--color-danger-ink,#e5484d)]">{nb.error}</p>}
+          <div className="flex flex-wrap gap-1.5">
+            {noTranscriber(nb.error) && <button type="button" onClick={() => { const s = useApp.getState(); s.setSettingsTab("voice"); s.openSettings(); }} className="rounded bg-[var(--color-accent-fill)] px-2 py-1 text-[var(--color-on-accent)] coarse:min-h-11">Set up transcription</button>}
+            {nb.hasAudio && !busy(nb.status) && !recording && <button type="button" onClick={() => void api.processNotebook(notebookId).then(setNb).catch(fail)} className="rounded border border-[var(--color-border)] px-2 py-1 hover:border-[var(--color-accent)] coarse:min-h-11">Try again</button>}
+          </div>
+        </div>
+      )}
       {sent && (
         <p role="status" aria-label="On your computer" className="rounded border border-[var(--color-border)] p-1.5">
           {sent.nb?.status === "ready" ? "Transcribed and written up on your computer. Notes arrive here on sync."
@@ -380,6 +396,7 @@ function NotebookBody({ notebookId, out, only }: { notebookId: string; /** the p
             : `Sent to your computer. ${sent.nb ? `${STATUS[sent.nb.status]}${sent.nb.progress ? `: ${sent.nb.progress}` : ""}…` : "Starting…"}`}
         </p>
       )}
+      {onSee && nb.summary && nb.status === "ready" && !recording && <button type="button" onClick={onSee} className="flex items-center justify-center gap-1 rounded bg-[var(--color-accent-fill)] px-2 py-1 text-[var(--color-on-accent)] coarse:min-h-11"><FileText size={13} />See the write-up</button>}
       {audio && <audio ref={player} controls src={audio} className="h-8 w-full" aria-label="The recording" />}
       {nb.audioMs > 0 && !nb.hasAudio && <p className="text-[var(--color-text-muted)]">The audio was deleted; the notes stay.</p>}
       {names.length > 0 && (
@@ -402,7 +419,7 @@ function NotebookBody({ notebookId, out, only }: { notebookId: string; /** the p
                 <input type="checkbox" checked={r.done} onChange={(e) => void api.updateReminder(r.id, { done: e.target.checked }).catch(fail)} className="mt-0.5" />
                 <span className="min-w-0 flex-1">
                   <span className={`block ${r.done ? "line-through text-[var(--color-text-muted)]" : ""}`}>{r.title}</span>
-                  <span className="block text-[var(--color-text-muted)]">{r.body}</span>
+                  <span className="block text-[var(--color-text-muted)]">{r.body.replace(` · ${nb.title}`, "")}</span>
                   {r.links.slice(-2).map((l, i) => <span key={i} className="block text-[var(--color-text-muted)]">{l.kind === "schedule" ? "Scheduled" : "Sent to"}: {l.name}</span>)}
                   {r.links.length > 2 && <span className="block text-[var(--color-text-muted)]">and {r.links.length - 2} earlier</span>}
                 </span>
