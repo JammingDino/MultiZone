@@ -10,7 +10,7 @@ import { Sidebar } from "@/components/Sidebar/Sidebar";
 import { SectionBody, StudySection, TABS as SECTIONS } from "@/components/Workspace/WorkspacePanel";
 import { useStudyDue } from "@/components/Workspace/StudyPanel";
 import { importWorkings, newBoard, newNotebook, openBoard, openTheGrid } from "@/components/Sidebar/BoardList";
-import { askBoard, duplicateBoard, exportBoard } from "@/components/Sidebar/BoardOptions";
+import { askBoard, askChatName, duplicateBoard, exportBoard } from "@/components/Sidebar/BoardOptions";
 import { JOIN } from "@/components/Chat/ShareChat";
 import { phoneStandalone } from "@/lib/remote/phone";
 import { openGoals } from "@/components/Goals/openGoals";
@@ -481,7 +481,7 @@ function chatMenu(view: { id: string }): MenuEntry[] {
   const s = useApp.getState();
   return [
     ...boardEntries(),
-    { label: "Rename…", run: () => renameChat(id) },
+    { label: "Rename…", run: () => askChatName(id) },
     { label: "Find in chat", shortcut: "Ctrl+F", run: () => openFind(id) },
     { label: "Share…", run: () => s.openShare(id) },
     { label: "Include in Everything", checked: !optedOut.chats.has(id), run: () => void setOptout("chat", id, !optedOut.chats.has(id)).catch(reportError("Couldn't change it")) },
@@ -517,19 +517,6 @@ function settingsEntry(): MenuEntry {
   return open
     ? { label: "Settings", checked: true, run: () => s.updateTabLayout((l) => closeTab(l, SETTINGS_TAB)) }
     : { label: "Settings", checked: false, run: () => s.showSettingsTab() };
-}
-
-function renameChat(id: string) {
-  const s = useApp.getState();
-  const old = s.chats.find((c) => c.id === id)?.title ?? "";
-  const title = window.prompt("Rename chat", old)?.trim();
-  if (!title || title === old) return;
-  api.renameChat(id, title)
-    .then(() => {
-      s.setChatTitle(id, title);
-      return s.refreshChats();
-    })
-    .catch(console.error);
 }
 
 // The file viewer's toolbar keeps what is used while reading; the rest is here.

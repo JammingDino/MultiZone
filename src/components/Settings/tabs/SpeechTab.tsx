@@ -12,6 +12,7 @@ import { errorText } from "@/lib/errors";
 import { reportError } from "@/lib/reportError";
 import { useConfirmDelete } from "@/components/common/ConfirmDelete";
 import { SettingSelect, SliderRow } from "../controls";
+import { TypedInput } from "@/components/common/Typed";
 
 const COMMON_TTS_VOICES = ["alloy", "echo", "fable", "onyx", "nova", "shimmer"];
 
@@ -100,12 +101,12 @@ function SpeechSynthesisSettings() {
               className="input"
             />
             <p className="mt-1 text-xs text-[var(--color-text-muted)]">Voice</p>
-            <input
+            <TypedInput
               type="text"
               list="tts-voice-options"
               aria-label="Voice"
               value={appSettings.ttsVoice}
-              onChange={(e) => setAppSettings({ ttsVoice: e.target.value.trim() })}
+              onSave={(v) => setAppSettings({ ttsVoice: v.trim() })}
               placeholder="e.g. alloy"
               spellCheck={false}
               className="w-full rounded border border-[var(--color-border)] bg-[var(--color-bg)] px-2 py-1.5 text-sm outline-none focus:border-[var(--color-accent)]"

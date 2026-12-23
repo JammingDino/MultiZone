@@ -49,6 +49,12 @@ export function stoppedAnswers(messages: Message[], events: { kind: string; zone
   return out;
 }
 
+/** A failure card from before the answer was stopped (a Stop, or a "Stopped: " notice) is old news: without it. */
+export function withoutStale<E extends Problem>(errors: E[], stopped: InterruptedRun | null | undefined, note: { at: number } | null | undefined): E[] {
+  const at = Math.max(stopped?.reason === "stopped" ? stopped.at : 0, note?.at ?? 0);
+  return errors.filter((e) => !!e.zoneId || !!e.kind || e.at >= at);
+}
+
 export function turnCards<E extends Problem>(errors: E[], interrupted: InterruptedRun | undefined, limited: boolean) {
   const own = (e: Problem) => !e.zoneId && !e.kind;
   const outage = interrupted?.reason === "outage";

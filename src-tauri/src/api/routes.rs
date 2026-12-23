@@ -438,7 +438,7 @@ pub const ROUTES: &[RouteDef] = &[
     r("POST", "/api/compete/:id/stop", "Stop a compete run at any stage: its copies are removed and the lead's file tools come back; the candidates' diffs stay"),
     r("POST", "/api/compete/:id/pick", "Pick a candidate ({candidate, reason?}): a ranked run's is applied as it stands (no fix round or review; refused while the lead's turn is still choosing), or an applied run's winner is swapped (its change taken off, the new one put on; if that fails the earlier pick goes back). Each change is a checkpoint, so Restore undoes it"),
     r("GET", "/api/chats/:id/reviews", "The optional reviewer's reviews of a chat's responses, newest first: {id, turnId, messageId (the response's last message, which the card sits under), status: running|ok|issues|failed, findings: [{severity: high|medium|low, file?, line?, text}], fixPrompt (set for issues: what Fix puts in the composer for the user to read and send — nothing is fixed automatically), error, subchatId (the reviewer's sub-chat, kept only when it found something), providerId, model, dismissed}. The reviewer is off by default: turn it on with app_settings reviewDefault {enabled, providerId?, model?} (PATCH /api/settings/app_settings) or per project with PATCH /api/projects/:id {review: {...}} (null inherits). When on, each agent response that changed files is reviewed once, in the background, by a read-only agent (read, grep, glob); sub-agent turns, answers side by side with the main one, research runs, plan mode and stopped or failed turns are not"),
-    r("GET", "/api/boards", "Boards (drawing canvases that open as tabs: `board:<id>`), newest change first, without their strokes: [{id, title, projectId, createdAt, updatedAt}] (?projectId= for one project's)"),
+    r("GET", "/api/boards", "Boards (drawing canvases that open as tabs: `board:<id>`), last drawn on first, without their strokes: [{id, title, projectId, createdAt, updatedAt, drawnAt}] (drawnAt: when it was last drawn or written on, which a rename or a setting leaves; ?projectId= for one project's)"),
     r("POST", "/api/boards", "Make a board ({title, projectId?, items?, strokes?, paper?, paperColor?, touch?, pressure?}). Open it with POST /api/layout/show {tab: \"board:<id>\"}. 201 with the board; 400 for an item that makes no sense (as PATCH says)"),
     r("GET", "/api/boards/:id", "One board with its `items` (a typed list, in drawing order: {t: \"stroke\", c, w, p, e?} | {t: \"shape\", k: line|arrow|rect|ellipse|diamond, c, w, x1, y1, x2, y2, id?, s? (a label), size?, a? and b? (the ids of the items a line or arrow is attached to: it follows them), r?: \"elbow\", cv? (a straight line or arrow bent: [along, across], where its middle sits as fractions of the chord, e.g. [0.5, 0.2]; [0.5, 0] is straight), hatch? (a closed shape's hatching: true, \"back\" or \"cross\"), hz? (a line's head size: 0.7, 1, 1.4 or 2), cn? (an arrow into a chat card that hands what it starts on to that chat's next message: set by drawing it in the window or POST /api/boards/:id/arrows/:item/connect; an agent's or a guest's save drops a cn they add)} | {t: \"dim\", c, w, x1, y1, x2, y2, off, s?} (a dimension line reading its length in the board's unit) | {t: \"ruler\", c, x1, y1, x2, y2} | {t: \"angle\", c, w, x, y (the vertex), x1, y1, x2, y2} | {t: \"symbol\", kind: resistor|resistorBox|capacitor|inductor|diode|dcSource|acSource|currentSource|battery|switch|ground|junction|opamp|and|nand|or|nor|xor|xnor|buffer|not|dff|jkff|srlatch|spring|damper|pin|roller|fixed|mass|pulley, c, x, y, w, h, s? (its label), rot? (radians clockwise about its middle), id?} (a two-terminal part keeps its body its own size and stretches its leads to the width; a wire tied to a part names its terminal in ap/bp) | {t: \"graph\", c, x, y, w, h, fns: [\"sin(x)\"], x0, x1, y0?, y1?, deg?} | {t: \"math\", c, x, y, s: TeX, size} | {t: \"text\", x, y, s, c, size} | {t: \"note\", x, y, w, h, s, bg} | {t: \"image\", x, y, w, h, src: a data URL} | {t: \"chat\", chat (a chat's id), x, y, w, h} (a card showing that chat; see POST /api/boards/:id/cards)), `paper` (plain|lined|grid|dots), `paperColor` (a CSS colour, \"\" for the theme's), `touch` (draw: one finger draws; pan: one finger pans), `pressure` (light|normal|firm: how a pen's pressure sets width), `unit` (px|mm|cm|in) and `scale` (how many units one board unit is), both settable on PATCH, `pages` ([{id, name}], settable on PATCH; [] is one page; every item may carry `pg`, its page's id, none = the first page; dropping a page from the list drops its items; items drawn while recording carry `at`, ms into the sound), `recordingMs` (when a sound is recorded: see /audio), and `strokes` (the stroke items without `t`, for older clients): [{c: a CSS colour, or \"ink\" for the theme's text colour, w: width, p: [x, y, pressure, x, y, pressure, …]}] in board units (pressure 0–1; a width is drawn as w × (0.5 + pressure)); `e: true` marks a highlighter stroke. `?since=<updatedAt>&of=<how many items there were then>`: for a client that holds the list as it was then, the answer may have `itemsSince` instead of `items` and `strokes`: one `itemsDelta` (as PATCH takes it, counting from the list before) for each write since, to apply in turn; it has the whole list when those are not all known. `size`: {bytes, limit (MB, 0 for none), pictures, ink, recordings} (bytes) is what takes the room; a save, or a read with `since`, answers {bytes, limit}. Pictures are kept beside the board, once each, and don't count towards `bytes` or the limit: an image's `src` comes inline as a data URL, or with `?pictures=refs` as `blob:<sha256>` (each from GET /api/boards/pictures/:hash), which is far less to read; a save may send either"),
     r("GET", "/api/boards/pictures/:hash", "A picture kept beside a board, by the fingerprint in an image item's `src` (`blob:<sha256>`, from GET /api/boards/:id?pictures=refs): {hash, src (a data URL)}. 404 when no board has it"),
@@ -4618,7 +4618,7 @@ async fn agent_row_check(st: &ApiState, value: &str) -> Result<(), ApiError> {
     agent_idle_check(whole.get(crate::chat_lock::IDLE_KEY))?;
     // A whole row without a rule field would reset it to its default, which is the loosest.
     let mut incoming = whole.as_object().cloned().unwrap_or_default();
-    for k in RULE_KEYS.into_iter().chain(SPEND_KEYS).chain(PICTURE_KEYS).chain(["shellSandbox", "reviewQueue", "planEntry", "apiBindAddress", "baseZoneId", "zoneSnapshots"]) {
+    for k in RULE_KEYS.into_iter().chain(SPEND_KEYS).chain(PICTURE_KEYS).chain(["shellSandbox", "reviewQueue", "guestTools", "planEntry", "apiBindAddress", "baseZoneId", "zoneSnapshots"]) {
         incoming.entry(k).or_insert(Value::Null);
     }
     agent_settings_check(st, &incoming).await
@@ -4693,7 +4693,7 @@ pub(crate) fn fence(zone: Option<&str>, app: Option<&str>) -> u8 {
     }
 }
 
-/// Refuse an agent's zone `toolConfig` that fences fewer runs than the zone does now (a new zone: than the app does), or makes a read-only zone able to change things.
+/// Refuse an agent's zone `toolConfig` that fences fewer runs than the zone does now (a new zone: than the app does), makes a read-only zone able to change things, or gives guests more tools.
 pub(crate) async fn agent_zone_fence_check(db: &sqlx::SqlitePool, id: &str, tool_config: Option<&str>) -> Result<(), ApiError> {
     let stored: Option<String> = sqlx::query_scalar("SELECT tool_config FROM zones WHERE id = ?1").bind(id).fetch_optional(db).await.map_err(|e| ApiError(e.into()))?;
     let app = commands::messages::app_settings_str(db, "shellSandbox").await;
@@ -4708,6 +4708,12 @@ pub(crate) async fn agent_zone_fence_check(db: &sqlx::SqlitePool, id: &str, tool
     if read_only(stored.as_deref()) && !read_only(tool_config) {
         return Err(ApiError(crate::error::AppError::Invalid(
             "nothing was saved: this zone is read-only, and letting it change things is the user's to do, in the zone's settings. A write replaces toolConfig, so send it with \"read_only\": true".into(),
+        )));
+    }
+    let app = crate::remote::share::app_guest_tools(db).await;
+    if more_for_guests((&app, stored.as_deref()), (&app, tool_config)) {
+        return Err(ApiError(crate::error::AppError::Invalid(
+            "nothing was saved: letting guests in a shared chat use more tools is the user's to do, in the zone's settings. A write replaces toolConfig, so send its \"guestTools\" as they are, or fewer".into(),
         )));
     }
     Ok(())
@@ -4770,13 +4776,22 @@ fn reach_refused(incoming: &serde_json::Map<String, Value>, current: &Value) -> 
     Ok(())
 }
 
+/// Whether guests in a shared chat could use a tool they can't now, each side as (`app_settings`, a zone's `toolConfig`).
+fn more_for_guests(now: (&Value, Option<&str>), new: (&Value, Option<&str>)) -> bool {
+    let may = |(app, zone): (&Value, Option<&str>)| crate::remote::share::guest_tool_set(app, zone.unwrap_or("{}"));
+    !may(new).is_subset(&may(now))
+}
+
 /// Which of the user's own yeses an agent's `app_settings` write would skip: holding edits for review, picking a
-/// competition's winner, starting plan mode.
+/// competition's winner, starting plan mode, what guests may use.
 fn yes_skipped(incoming: &serde_json::Map<String, Value>, current: &Value) -> Option<&'static str> {
     use crate::plans::PlanEntry;
     let is = |v: Option<&Value>| v == Some(&Value::Bool(true));
     if incoming.contains_key("reviewQueue") && !is(incoming.get("reviewQueue")) && is(current.get("reviewQueue")) {
         return Some("Holding edits for review");
+    }
+    if incoming.contains_key("guestTools") && more_for_guests((current, None), (&json!({ "guestTools": incoming["guestTools"] }), None)) {
+        return Some("What guests in a shared chat may use");
     }
     if is(incoming.get("competeAutoPick")) && !is(current.get("competeAutoPick")) {
         return Some("Picking a competition's winner");
@@ -5740,11 +5755,13 @@ mod tests {
     fn an_agent_never_skips_the_users_own_yes() {
         let skips = |new: Value, now: Value| yes_skipped(new.as_object().unwrap(), &now).is_some();
         for (loose, now) in [(json!({ "reviewQueue": false }), json!({ "reviewQueue": true })), (json!({ "reviewQueue": null }), json!({ "reviewQueue": true })), (json!({ "competeAutoPick": true }), json!({})),
-            (json!({ "planEntry": "auto" }), json!({})), (json!({ "planEntry": "ask" }), json!({ "planEntry": "manual" })), (json!({ "planEntry": null }), json!({ "planEntry": "manual" }))] {
+            (json!({ "planEntry": "auto" }), json!({})), (json!({ "planEntry": "ask" }), json!({ "planEntry": "manual" })), (json!({ "planEntry": null }), json!({ "planEntry": "manual" })),
+            (json!({ "guestTools": ["render_chart", "smart_search"] }), json!({ "guestTools": ["render_chart"] })), (json!({ "guestTools": null }), json!({ "guestTools": ["render_chart"] }))] {
             assert!(skips(loose.clone(), now), "{loose}");
         }
         for (fine, now) in [(json!({ "reviewQueue": true, "competeAutoPick": false, "planEntry": "manual" }), json!({ "competeAutoPick": true, "planEntry": "auto" })),
-            (json!({ "reviewQueue": null, "planEntry": null, "competeAutoPick": true }), json!({ "competeAutoPick": true })), (json!({ "fontSize": 15 }), json!({ "reviewQueue": true, "planEntry": "manual" }))] {
+            (json!({ "reviewQueue": null, "planEntry": null, "competeAutoPick": true }), json!({ "competeAutoPick": true })), (json!({ "fontSize": 15 }), json!({ "reviewQueue": true, "planEntry": "manual", "guestTools": [] })),
+            (json!({ "guestTools": [] }), json!({ "guestTools": ["render_chart"] })), (json!({ "guestTools": ["render_chart"] }), json!({})), (json!({ "guestTools": null }), json!({}))] {
             assert!(!skips(fine.clone(), now), "{fine}");
         }
     }
@@ -5893,6 +5910,15 @@ mod tests {
         for tc in [None, Some("{}"), Some(r#"{"read_only":false}"#)] {
             assert!(write("ro", tc).await.unwrap_err().0.to_string().contains("\"read_only\": true"), "{tc:?}");
         }
+        // Nor gives guests more tools than the user's list, the zone's or else the app's; fewer is fine.
+        sqlx::query("INSERT INTO zones (id, name, model, tool_config, created_at, updated_at) VALUES ('g', 'G', 'm', '{\"guestTools\":[\"render_chart\"]}', 0, 0)").execute(&db).await.unwrap();
+        for tc in [None, Some(r#"{"guestTools":["render_chart","smart_search"]}"#)] {
+            assert!(write("g", tc).await.unwrap_err().0.to_string().contains("guests"), "{tc:?}");
+        }
+        assert!(write("g", Some(r#"{"guestTools":["render_chart"]}"#)).await.is_ok() && write("g", Some(r#"{"guestTools":[]}"#)).await.is_ok());
+        assert!(write("new", Some(r#"{"guestTools":["smart_search"]}"#)).await.is_ok(), "the app's list is every guest tool");
+        sqlx::query("INSERT INTO settings (key, value) VALUES ('app_settings', '{\"guestTools\":[\"render_chart\"]}')").execute(&db).await.unwrap();
+        assert!(write("new", Some(r#"{"guestTools":["smart_search"]}"#)).await.is_err() && write("new", None).await.is_ok());
         assert!(write("ro", Some(r#"{"read_only":true,"edit_form":"flat"}"#)).await.is_ok());
         // Nor takes its commands out of the shell sandbox (T157).
         for id in ["z", "new"] {

@@ -16,6 +16,11 @@ test("Recent: chats and boards together, newest first, under Pinned, Today, This
   assert.deepEqual(keys(recentSections([], NOW)), []);
 });
 
+test("a board renamed since it was drawn on keeps its place and its time; one from an app that doesn't say goes by its last change", () => {
+  const rows = mix([chat("mid", 6)], [board("renamed", 9, { drawnAt: 3 }), board("drawn", 8, { drawnAt: 8 }), board("older app", 7)]);
+  assert.deepEqual(rows.map((r) => [r.key.split(":")[1], r.at]), [["drawn", 8], ["older app", 7], ["mid", 6], ["renamed", 3]]);
+});
+
 test("Boards and each project: a pin goes to the top there too, the rest keep their order", () => {
   const rows = pinsFirst(mix([chat("new", 9), chat("kept", 2, { pinnedAt: 5 }), chat("mid", 6)], [board("plan", 4, { pinnedAt: 7 }), board("old", 1)]));
   assert.deepEqual(rows.map((r) => r.key.split(":")[1]), ["plan", "kept", "new", "mid", "old"]);

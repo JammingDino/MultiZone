@@ -8,6 +8,7 @@ import { openBoardMenu } from "@/components/Sidebar/BoardOptions";
 import { openGoals } from "@/components/Goals/openGoals";
 import { relTime } from "@/lib/homeFeed";
 import { goalStatus, nothingDone, type GoalSummary } from "@/lib/goals";
+import { drawnAt } from "@/lib/sideList";
 import { chatsIn, runsIn } from "@/lib/archive";
 import { useAutomationRuns } from "@/lib/automationRuns";
 import type { Project, ScheduledRun, Trigger } from "@/lib/types";
@@ -64,8 +65,8 @@ export function ProjectWork({ project }: { project: Project }) {
 
   const chatRows = needFirst(newest(chatsIn(project.id, chats))
     .map((c): Row => ({ key: c.id, icon: <MessageSquare {...icon} />, title: c.title, need: asksIn(c.id), side: asksIn(c.id) ? "Waiting for you" : relTime(c.updatedAt, now), open: go(() => void useApp.getState().setActiveChat(c.id, "tab")) })));
-  const boardRows = newest(boards.filter((b) => b.projectId === project.id && !goalBoards.has(b.id)))
-    .map((b): Row => ({ key: b.id, icon: b.notebookId ? <AudioLines {...icon} /> : <PenLine {...icon} />, title: b.title, side: relTime(b.updatedAt, now), open: go(() => openBoard(b.id)), menu: (e) => openBoardMenu(e, b.id) }));
+  const boardRows = boards.filter((b) => b.projectId === project.id && !goalBoards.has(b.id)).sort((a, b) => drawnAt(b) - drawnAt(a))
+    .map((b): Row => ({ key: b.id, icon: b.notebookId ? <AudioLines {...icon} /> : <PenLine {...icon} />, title: b.title, side: relTime(drawnAt(b), now), open: go(() => openBoard(b.id)), menu: (e) => openBoardMenu(e, b.id) }));
   const goalRows = needFirst(newest(mine)
     .map((g): Row => ({ key: g.id, icon: <Flag {...icon} />, title: g.title, need: g.openCards > 0, side: g.openCards > 0 ? `${g.openCards} waiting for you` : nothingDone(g) || !g.itemsTotal ? goalStatus(g) : `${g.itemsMerged} of ${g.itemsTotal} done`, open: go(() => openGoals(g.id)) })));
   const autoRows: Row[] = [

@@ -1,12 +1,13 @@
-import { goneChats } from "@/lib/archive";
+import { goneChats, liveProjects } from "@/lib/archive";
 import { useEffect, useMemo, useRef, useState } from "react";
 import { EmptyState } from "@/components/common/EmptyState";
-import { Search, X, Loader2, Library, PenLine } from "lucide-react";
+import { Search, X, Loader2, Library, PenLine, Folder } from "lucide-react";
 import { openEverything } from "@/lib/everything";
 import * as api from "@/lib/tauri";
 import { byId } from "@/lib/byId";
+import { rovingKeyDown } from "@/lib/keyboard";
 import { useApp } from "@/store/app";
-import { shortTime } from "@/lib/sideList";
+import { drawnAt, shortTime } from "@/lib/sideList";
 import { phoneNow } from "@/lib/mobileLayout";
 import { openBoard } from "./BoardList";
 import { openBoardMenu } from "./BoardOptions";
@@ -20,7 +21,7 @@ import type { SearchHit } from "@/lib/types";
  * the size of the panel, and the sidebar only ever offered titles — most of
  * which the model wrote. This searches what was actually said.
  *
- * It opens in the tabs' place (0.23.13) and finds chats and boards by name too.
+ * It opens in the tabs' place (0.23.13) and finds chats, boards and projects by name too.
  * Results replace the chat list rather than opening over it: the question being
  * answered is "which chat was that in", and the answer belongs where the chats
  * normally are.
@@ -79,6 +80,7 @@ export function ChatSearch({
   // Archived chats are still found, and say so.
   const gone = useApp((s) => goneChats(s.chats, s.projects));
   const inputRef = useRef<HTMLInputElement>(null);
+  const results = useRef<HTMLDivElement>(null);
 
   const active = query.trim().length > 0;
   /** On a phone the drawer closes once what was picked is on screen. */
@@ -148,7 +150,11 @@ export function ChatSearch({
     const words = query.toLowerCase().split(/\s+/).filter(Boolean);
     return words.length ? boards.filter((b) => words.every((w) => b.title.toLowerCase().includes(w))).slice(0, 10) : [];
   }, [query, boards]);
-  const found = hits.length + named.length + drawn.length;
+  const folders = useMemo(() => {
+    const words = query.toLowerCase().split(/\s+/).filter(Boolean);
+    return words.length ? liveProjects(projects).filter((p) => words.every((w) => p.name.toLowerCase().includes(w))).slice(0, 10) : [];
+  }, [query, projects]);
+  const found = hits.length + named.length + drawn.length + folders.length;
 
   return (
     // When results are showing this becomes the sidebar's scrolling region, so
@@ -168,10 +174,13 @@ export function ChatSearch({
             if (e.key === "Escape") {
               e.stopPropagation();
               onClose();
+            } else if (e.key === "ArrowDown" && !e.nativeEvent.isComposing) {
+              const first = results.current?.querySelector("button");
+              if (first) { e.preventDefault(); first.focus(); }
             }
           }}
           placeholder="Search"
-          aria-label="Search chats and boards: their names, and every message"
+          aria-label="Search chats, boards and projects: their names, and every message"
           className={`h-[2.125rem] coarse:h-11 w-full rounded-lg border border-[var(--color-border)] bg-transparent pl-8 pr-8 coarse:pr-11 text-sm outline-none transition placeholder:text-[var(--color-text-muted)] focus:border-[var(--color-accent)]`}
         />
         {busy && <Loader2 size={13} className="absolute right-8 top-1/2 -translate-y-1/2 animate-spin text-[var(--color-text-muted)] coarse:right-11" />}
@@ -184,79 +193,93 @@ export function ChatSearch({
       </div>
 
       {active && (
+        // Arrows move among the results; Escape goes back to the box.
+        <div ref={results} className="flex min-h-0 flex-1 flex-col" onKeyDown={(e) => {
+          if (e.key === "Escape") { e.preventDefault(); e.stopPropagation(); inputRef.current?.focus(); }
+          else rovingKeyDown(e, "button", { orientation: "vertical" });
+        }}>
         <button onClick={() => openEverything(query)} className="mt-1 flex w-full items-center gap-[0.5625rem] rounded-[7px] px-[0.5625rem] py-1.5 coarse:min-h-11 text-left text-xs text-[var(--color-text-muted)] transition hover:bg-[var(--color-panel-hover)] hover:text-[var(--color-text)]">
           <Library size={14} className="w-4 shrink-0" /> <span className="truncate">Search everything for “{query.trim()}”</span>
         </button>
-      )}
 
-      {active && !busy && found === 0 && (
-        <EmptyState icon={<Search size={16} />} title={`Nothing matches “${query.trim()}”`}>
-          Try another word.
-        </EmptyState>
-      )}
+        {!busy && found === 0 && (
+          <EmptyState icon={<Search size={16} />} title={`Nothing matches “${query.trim()}”`}>
+            Try another word.
+          </EmptyState>
+        )}
 
-      {active && found > 0 && (
-        <ul className="mt-1 flex min-h-0 flex-1 flex-col gap-0.5 overflow-y-auto">
-          {/* Found by name: rows as the list has them, with the same marks. */}
-          {drawn.map((b) => (
-            <li key={b.id}>
-              <button onClick={() => { openBoard(b.id); away(); }} onContextMenu={(e) => openBoardMenu(e, b.id)} className={`${SIDEBAR_ROW} ${rowTone(false)}`}>
-                <PenLine role="img" aria-label="Board" size={15} className="w-4 shrink-0" style={{ color: marks.board(byId(projects, b.projectId)) }} />
-                <span className="min-w-0 flex-1 truncate" title={b.title}>{b.title}</span>{when(b.updatedAt)}
-              </button>
-            </li>
-          ))}
-          {named.map((c) => {
-            const project = byId(projects, c.projectId);
-            return (
-              <li key={c.id}>
-                <button onClick={() => { void useApp.getState().setActiveChat(c.id); away(); }} className={`${SIDEBAR_ROW} ${rowTone(false)}`}>
-                  <span className="flex w-4 shrink-0 justify-center">{project && <span role="img" aria-label={`In ${project.name}`} title={`In ${project.name}`} className="h-2 w-2 rounded-[2px]" style={{ background: marks.project(project) }} />}</span>
-                  <span className="min-w-0 flex-1 truncate" title={c.title}>{c.title}</span>{gone.has(c.id) && <span className="shrink-0 text-2xs text-[var(--color-text-muted)]">Archived</span>}{when(c.updatedAt)}
+        {found > 0 && (
+          <ul className="mt-1 flex min-h-0 flex-1 flex-col gap-0.5 overflow-y-auto">
+            {/* Found by name: rows as the list has them, with the same marks. */}
+            {folders.map((p) => (
+              <li key={p.id}>
+                <button onClick={() => { useApp.getState().openProjectsPanel(p.id); away(); }} className={`${SIDEBAR_ROW} ${rowTone(false)}`}>
+                  <Folder role="img" aria-label="Project" size={16} className="w-4 shrink-0" style={{ color: marks.project(p) }} />
+                  <span className="min-w-0 flex-1 truncate" title={p.name}>{p.name}</span>
                 </button>
               </li>
-            );
-          })}
-          {hits.map((hit) => {
-            const under = parentTitle(hit);
-            return (
-              <li key={hit.messageId}>
-                <button
-                  onClick={() => { void jumpToMessage(hit.chatId, hit.messageId); away(); }}
-                  className="w-full rounded-[7px] px-[0.5625rem] py-1.5 text-left transition hover:bg-[var(--color-panel-hover)]"
-                >
-                  <div className="flex items-baseline gap-1.5">
-                    <span className="truncate text-sm">{hit.chatTitle}</span>
-                    {under && (
-                      <span className="truncate text-2xs text-[var(--color-text-muted)]">
-                        in {under}
+            ))}
+            {drawn.map((b) => (
+              <li key={b.id}>
+                <button onClick={() => { openBoard(b.id); away(); }} onContextMenu={(e) => openBoardMenu(e, b.id)} className={`${SIDEBAR_ROW} ${rowTone(false)}`}>
+                  <PenLine role="img" aria-label="Board" size={15} className="w-4 shrink-0" style={{ color: marks.board(byId(projects, b.projectId)) }} />
+                  <span className="min-w-0 flex-1 truncate" title={b.title}>{b.title}</span>{when(drawnAt(b))}
+                </button>
+              </li>
+            ))}
+            {named.map((c) => {
+              const project = byId(projects, c.projectId);
+              return (
+                <li key={c.id}>
+                  <button onClick={() => { void useApp.getState().setActiveChat(c.id); away(); }} className={`${SIDEBAR_ROW} ${rowTone(false)}`}>
+                    <span className="flex w-4 shrink-0 justify-center">{project && <span role="img" aria-label={`In ${project.name}`} title={`In ${project.name}`} className="h-2 w-2 rounded-[2px]" style={{ background: marks.project(project) }} />}</span>
+                    <span className="min-w-0 flex-1 truncate" title={c.title}>{c.title}</span>{gone.has(c.id) && <span className="shrink-0 text-2xs text-[var(--color-text-muted)]">Archived</span>}{when(c.updatedAt)}
+                  </button>
+                </li>
+              );
+            })}
+            {hits.map((hit) => {
+              const under = parentTitle(hit);
+              return (
+                <li key={hit.messageId}>
+                  <button
+                    onClick={() => { void jumpToMessage(hit.chatId, hit.messageId); away(); }}
+                    className="w-full rounded-[7px] px-[0.5625rem] py-1.5 text-left transition hover:bg-[var(--color-panel-hover)]"
+                  >
+                    <div className="flex items-baseline gap-1.5">
+                      <span className="truncate text-sm">{hit.chatTitle}</span>
+                      {under && (
+                        <span className="truncate text-2xs text-[var(--color-text-muted)]">
+                          in {under}
+                        </span>
+                      )}
+                      <span className="flex-1" />
+                      {gone.has(hit.chatId) && <span className="shrink-0 text-2xs text-[var(--color-text-muted)]">Archived</span>}{when(hit.createdAt)}
+                    </div>
+                    <p className="mt-0.5 line-clamp-2 text-xs leading-snug text-[var(--color-text-muted)]">
+                      <span className="mr-1">
+                        {hit.role === "user" ? "You" : "Reply"}<span className="sr-only">: </span>
                       </span>
-                    )}
-                    <span className="flex-1" />
-                    {gone.has(hit.chatId) && <span className="shrink-0 text-2xs text-[var(--color-text-muted)]">Archived</span>}{when(hit.createdAt)}
-                  </div>
-                  <p className="mt-0.5 line-clamp-2 text-xs leading-snug text-[var(--color-text-muted)]">
-                    <span className="mr-1">
-                      {hit.role === "user" ? "You" : "Reply"}<span className="sr-only">: </span>
-                    </span>
-                    {splitSnippet(hit.snippet).map((run, i) =>
-                      run.hit ? (
-                        <mark
-                          key={i}
-                          className="rounded-sm bg-[color-mix(in_srgb,var(--color-accent)_30%,transparent)] px-0.5 text-[var(--color-text)]"
-                        >
-                          {run.text}
-                        </mark>
-                      ) : (
-                        <span key={i}>{run.text}</span>
-                      ),
-                    )}
-                  </p>
-                </button>
-              </li>
-            );
-          })}
-        </ul>
+                      {splitSnippet(hit.snippet).map((run, i) =>
+                        run.hit ? (
+                          <mark
+                            key={i}
+                            className="rounded-sm bg-[color-mix(in_srgb,var(--color-accent)_30%,transparent)] px-0.5 text-[var(--color-text)]"
+                          >
+                            {run.text}
+                          </mark>
+                        ) : (
+                          <span key={i}>{run.text}</span>
+                        ),
+                      )}
+                    </p>
+                  </button>
+                </li>
+              );
+            })}
+          </ul>
+        )}
+        </div>
       )}
     </div>
   );

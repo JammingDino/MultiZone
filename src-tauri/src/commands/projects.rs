@@ -570,6 +570,10 @@ async fn goals_ended(db: &SqlitePool, id: &str) -> AppResult<()> {
 /// automation filed in a project that is gone can't open a chat, so every run would fail.
 pub(crate) async fn remove_row(db: &SqlitePool, id: &str) -> AppResult<u64> {
     let mut tx = db.begin_with(crate::db::WRITE).await?;
+    // An archived project's chats were out of the lists through it alone: they stay out.
+    sqlx::query("UPDATE chats SET archived_at = (SELECT archived_at FROM projects WHERE id = ?1), edited_at = ?2
+                  WHERE project_id = ?1 AND archived_at IS NULL AND ?1 IN (SELECT id FROM projects WHERE archived_at IS NOT NULL)")
+        .bind(id).bind(crate::commands::now_ts()).execute(&mut *tx).await?;
     sqlx::query("UPDATE triggers SET project_id = NULL WHERE project_id = ?1").bind(id).execute(&mut *tx).await?;
     let gone = sqlx::query("DELETE FROM projects WHERE id = ?1").bind(id).execute(&mut *tx).await?;
     tx.commit().await?;
@@ -756,6 +760,22 @@ mod tests {
         let (kept,): (Option<String>,) = sqlx::query_as("SELECT project_id FROM triggers WHERE id = 't'").fetch_one(&db).await.unwrap();
         assert_eq!(kept, None);
         crate::commands::chats::insert_chat(&db, None, kept).await.unwrap();
+    }
+
+    #[tokio::test]
+    async fn an_archived_projects_kept_chats_stay_archived() {
+        let db = db().await;
+        for q in [
+            "INSERT INTO projects (id, name, archived_at, created_at, updated_at) VALUES ('p', 'P', 7, 0, 0)",
+            "INSERT INTO chats (id, title, project_id, created_at, updated_at) VALUES ('c', 'c', 'p', 0, 0)",
+            "INSERT INTO chats (id, title, project_id, archived_at, created_at, updated_at) VALUES ('own', 'o', 'p', 3, 0, 0)",
+            "INSERT INTO chats (id, title, created_at, updated_at) VALUES ('other', 'x', 0, 0)",
+        ] {
+            sqlx::query(q).execute(&db).await.unwrap();
+        }
+        remove_row(&db, "p").await.unwrap();
+        let at: Vec<(String, Option<i64>)> = sqlx::query_as("SELECT id, archived_at FROM chats ORDER BY id").fetch_all(&db).await.unwrap();
+        assert_eq!(at, [("c".into(), Some(7)), ("other".into(), None), ("own".into(), Some(3))]);
     }
 
     #[test]

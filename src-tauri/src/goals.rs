@@ -503,7 +503,8 @@ pub async fn cards(db: &SqlitePool, goal_id: &str) -> AppResult<Vec<GoalCard>> {
 pub async fn spend(db: &SqlitePool, goal: &Goal) -> (f64, i64) {
     sqlx::query_as::<_, (i64, i64)>(
         "SELECT COALESCE(SUM(reported_cost_micros), 0), COALESCE(SUM(input_tokens + output_tokens), 0) FROM chat_usage
-          WHERE chat_id = ?1 OR chat_id IN (SELECT chat_id FROM goal_items WHERE goal_id = ?2 AND chat_id IS NOT NULL)",
+          WHERE chat_id = ?1 OR chat_id IN (SELECT chat_id FROM goal_items WHERE goal_id = ?2 AND chat_id IS NOT NULL)
+             OR chat_id IN (SELECT id FROM chats WHERE parent_chat_id = ?1 AND initiated_by_zone_id IS NOT NULL)", // of an item no longer in the plan too
     )
     .bind(goal.lead_chat_id.as_deref().unwrap_or(""))
     .bind(&goal.id)
@@ -1551,15 +1552,20 @@ async fn start_worker(app: &AppHandle, goal: &Goal, it: &GoalItem) -> AppResult<
         .execute(&db)
         .await?;
     let _ = app.emit("chats-changed", json!({}));
-    let text = format!(
-        "Item {} of the goal: {}{}",
+    spawn_worker_turn(app, goal, &it.id, &chat, Some(item_text(it)));
+    Ok(())
+}
+
+/// What a worker is told to do. One held at the spending limit (`held_at_cap`) hears why its last try wasn't taken.
+fn item_text(it: &GoalItem) -> String {
+    format!(
+        "Item {} of the goal: {}{}{}",
         it.position,
         it.title,
+        it.note.as_deref().map(|n| format!("\n\nYour last try wasn't taken: {n}")).unwrap_or_default(),
         // The detail last: what the worker acts on (and where a mock's script= rides).
         it.detail.as_deref().map(|d| format!("\n\n{d}")).unwrap_or_default()
-    );
-    spawn_worker_turn(app, goal, &it.id, &chat, Some(text));
-    Ok(())
+    )
 }
 
 /// A goal's lead turn: nobody is watching, and the shell sandbox counts it as unattended
@@ -1625,12 +1631,44 @@ fn spawn_worker_turn(app: &AppHandle, goal: &Goal, item_id: &str, chat: &str, te
             Err(e) => Some(e.to_string()),
             Ok(_) => crate::events::turn_error_since(&state.db, &worker, since).await.ok().flatten(),
         };
-        if let Err(e) = finish_item(&app, &goal_id, &item_id, failed).await {
-            tracing::warn!("goal {goal_id} item {item_id}: {e}");
-            set_note(&state.db, &goal_id, Some(&format!("Stuck: {e}"))).await;
-        }
-        kick(&app, &goal_id);
+        settle_item(&app, &goal_id, &item_id, failed).await;
     });
+}
+
+/// [`finish_item`], then on with the goal. One that can't be finished says why, or it would be "working" for good.
+async fn settle_item(app: &AppHandle, goal_id: &str, item_id: &str, turn_error: Option<String>) {
+    if let Err(e) = finish_item(app, goal_id, item_id, turn_error).await {
+        tracing::warn!("goal {goal_id} item {item_id}: {e}");
+        let db = app.state::<AppState>().db.clone();
+        match give_up(&db, item_id, &e.to_string()).await {
+            Ok(Some((goal, title))) => announce(app, &db, &goal, Some((format!("{}: an item needs you", goal.title), title))).await,
+            Ok(None) => {}
+            Err(e) => tracing::warn!("goal {goal_id} item {item_id}: {e}"),
+        }
+    }
+    kick(app, goal_id);
+}
+
+/// An item whose work couldn't be taken in: failed, with a card. What it made stays where it is, for Try again.
+async fn give_up(db: &SqlitePool, item_id: &str, why: &str) -> AppResult<Option<(Goal, String)>> {
+    let it = item(db, item_id).await?;
+    let done = sqlx::query("UPDATE goal_items SET status = 'failed', note = ?2, finished_at = ?3, updated_at = ?3 WHERE id = ?1 AND status = 'working'").bind(item_id).bind(clip(why, 300)).bind(now_ts()).execute(db).await?;
+    if done.rows_affected() == 0 {
+        return Ok(None);
+    }
+    snapshot(db, item_id).await;
+    add_card(db, &it.goal_id, Some(item_id), "question", &format!("Couldn't finish: {}", it.title), &format!("Its work couldn't be taken in: {why}"), Some("Try again once that is put right, or tell the lead what to do.")).await?;
+    Ok(Some((get(db, &it.goal_id).await?, it.title)))
+}
+
+/// Is the spending limit reached, so that a worker isn't sent back? Its item then waits, and goes on in its chat and on its branch when the
+/// goal is resumed with a higher one.
+async fn held_at_cap(db: &SqlitePool, goal: &Goal, it: &GoalItem, why: &str) -> AppResult<bool> {
+    if goal.status != "capped" && pace(spend(db, goal).await.0, goal.cap_usd, 0, None, 0) != Pace::Stop {
+        return Ok(false);
+    }
+    sqlx::query("UPDATE goal_items SET status = 'pending', note = ?2, updated_at = ?3 WHERE id = ?1").bind(&it.id).bind(clip(why, 300)).bind(now_ts()).execute(db).await?;
+    Ok(true)
 }
 
 /// A worker's turn ended: commit what it left, merge with the check as the gate, or send it back.
@@ -1698,6 +1736,9 @@ async fn finish_item(app: &AppHandle, goal_id: &str, item_id: &str, turn_error: 
         }
     };
     if it.attempts < MAX_ATTEMPTS && goal.status != "cancelled" {
+        if held_at_cap(&db, &goal, &it, &why).await? {
+            return Ok(());
+        }
         sqlx::query("UPDATE goal_items SET attempts = attempts + 1, note = ?2, updated_at = ?3 WHERE id = ?1")
             .bind(&it.id)
             .bind(clip(&why, 300))
@@ -1735,6 +1776,9 @@ async fn finish_result(app: &AppHandle, goal: &Goal, it: &GoalItem, turn_error: 
             None => ("You gave no result. Do the item and reply with the result and a \"Sources:\" list.".to_string(), "The worker stopped without giving a result.".to_string()),
         };
         if it.attempts < MAX_ATTEMPTS {
+            if held_at_cap(&db, goal, it, &why).await? {
+                return Ok(());
+            }
             sqlx::query("UPDATE goal_items SET attempts = attempts + 1, note = ?2, updated_at = ?3 WHERE id = ?1").bind(&it.id).bind(clip(&why, 300)).bind(now_ts()).execute(&db).await?;
             changed(app, &goal.id, None);
             spawn_worker_turn(app, goal, &it.id, &chat, Some(back));
@@ -2284,6 +2328,17 @@ async fn cancel_now(app: &AppHandle, id: &str) -> AppResult<Goal> {
     get(&db, id).await
 }
 
+/// The goal's row, and its check-ins: a goal that is done keeps those, switched off, and one that is gone leaves none to
+/// switch on. Answers the schedule that went.
+async fn forget(db: &SqlitePool, goal: &Goal) -> AppResult<Option<String>> {
+    let checks = match &goal.schedule_id {
+        Some(sid) if crate::schedule::delete(db, sid).await? => Some(sid.clone()),
+        _ => None,
+    };
+    sqlx::query("DELETE FROM goals WHERE id = ?1").bind(&goal.id).execute(db).await?;
+    Ok(checks)
+}
+
 /// Delete a goal's record (cancelling it first if it is live, or waiting for the cancel under way). Branches and chats are kept; the results board too unless
 /// `with_board`. A general goal's copy or scratch folders are deleted, with anything not applied.
 pub async fn delete(app: &AppHandle, id: &str, with_board: bool) -> AppResult<()> {
@@ -2291,7 +2346,9 @@ pub async fn delete(app: &AppHandle, id: &str, with_board: bool) -> AppResult<()
     let goal = get(&db, id).await?;
     let board = goal.board_id.clone();
     cancel(app, id).await?;
-    sqlx::query("DELETE FROM goals WHERE id = ?1").bind(id).execute(&db).await?;
+    if let Some(sid) = forget(&db, &goal).await? {
+        let _ = app.emit("schedules-changed", json!({ "id": sid }));
+    }
     if let Ok(root) = goal_root(app, id) {
         delete_files(goal.general(), goal.has_copy(), Path::new(&goal.folder), &root).await;
     }
@@ -2376,37 +2433,44 @@ pub fn start(app: AppHandle) {
                     tracing::warn!("goal {}: {e}", g.id);
                 }
             }
-            if !matches!(g.status.as_str(), "planning" | "running" | "paused") {
-                continue;
-            }
-            for it in all.iter().filter(|i| i.status == "working") {
-                match left_at(&db, it).await {
+            for (it, left) in take_up(&db, &g, &all).await {
+                match left {
                     // Its turn was cut off: carry it on, rather than doing the item from the top again.
-                    Some(LeftAt::MidTurn(chat)) => {
+                    LeftAt::MidTurn(chat) => {
                         add_active(&db, &it.id, lost_ms(&db, &chat).await).await;
                         spawn_worker_turn(&app, &g, &it.id, &chat, None)
                     }
                     // Its turn had ended: only the merge (or the result) was left.
-                    Some(LeftAt::TurnOver(error)) => {
+                    LeftAt::TurnOver(error) => {
                         let (app, goal, item) = (app.clone(), g.id.clone(), it.id.clone());
-                        tauri::async_runtime::spawn(async move {
-                            if let Err(e) = finish_item(&app, &goal, &item, error).await {
-                                tracing::warn!("goal {goal} item {item}: {e}");
-                            }
-                            kick(&app, &goal);
-                        });
-                    }
-                    // It never got going; this start wasn't an attempt.
-                    None => {
-                        let _ = sqlx::query("UPDATE goal_items SET status = 'pending', attempts = MAX(attempts - 1, 0) WHERE id = ?1").bind(&it.id).execute(&db).await;
+                        tauri::async_runtime::spawn(async move { settle_item(&app, &goal, &item, error).await });
                     }
                 }
             }
-            if g.status != "paused" {
+            if matches!(g.status.as_str(), "planning" | "running") {
                 kick(&app, &g.id);
             }
         }
     });
+}
+
+/// The items a closed app left at work in a goal that hasn't ended, to go on with now. The others wait for a worker again: one that
+/// never got going, and, in a goal stopped at its spending limit, one with a turn still to pay for.
+async fn take_up(db: &SqlitePool, g: &Goal, all: &[GoalItem]) -> Vec<(GoalItem, LeftAt)> {
+    let mut out = vec![];
+    if matches!(g.status.as_str(), "done" | "cancelled") {
+        return out;
+    }
+    for it in all.iter().filter(|i| i.status == "working") {
+        match left_at(db, it).await.filter(|l| g.status != "capped" || !matches!(l, LeftAt::MidTurn(_))) {
+            Some(left) => out.push((it.clone(), left)),
+            // This start wasn't an attempt, and what it was waiting for then ("Waiting for …") is no reason to tell it.
+            None => {
+                let _ = sqlx::query("UPDATE goal_items SET status = 'pending', note = NULL, attempts = MAX(attempts - 1, 0) WHERE id = ?1").bind(&it.id).execute(db).await;
+            }
+        }
+    }
+    out
 }
 
 /// Where a closed app left a working item.
@@ -3104,6 +3168,84 @@ mod tests {
             .execute(&db).await.unwrap();
         apply_plan(&db, "g", &[json!("A")]).await.unwrap();
         db
+    }
+
+    /// `db_with_item` with its item at work in chat `w`, which has cost `micros`.
+    async fn at_work(micros: i64) -> (SqlitePool, String) {
+        let db = db_with_item().await;
+        let id: String = sqlx::query_scalar("SELECT id FROM goal_items").fetch_one(&db).await.unwrap();
+        sqlx::query("INSERT INTO zones (id, name, model, created_at, updated_at) VALUES ('z', 'Z', 'm', 0, 0)").execute(&db).await.unwrap();
+        sqlx::query("INSERT INTO chats (id, title, created_at, updated_at) VALUES ('lead', 'l', 0, 0)").execute(&db).await.unwrap();
+        sqlx::query("INSERT INTO chats (id, title, parent_chat_id, initiated_by_zone_id, created_at, updated_at) VALUES ('w', 't', 'lead', 'z', 0, 0)").execute(&db).await.unwrap();
+        sqlx::query("INSERT INTO chat_usage (chat_id, reported_cost_micros, updated_at) VALUES ('w', ?1, 0)").bind(micros).execute(&db).await.unwrap();
+        sqlx::query("UPDATE goals SET lead_chat_id = 'lead', cap_usd = 5").execute(&db).await.unwrap();
+        sqlx::query("UPDATE goal_items SET chat_id = 'w', status = 'working', attempts = 1").execute(&db).await.unwrap();
+        (db, id)
+    }
+
+    /// A goal that was done and then deleted left its check-ins among the automations, for a goal that is no more.
+    #[tokio::test]
+    async fn a_goal_that_is_deleted_takes_its_check_ins_with_it() {
+        let (db, _) = at_work(0).await;
+        let input = crate::schedule::ScheduleInput { name: "Goal check-in: t".into(), prompt: "p".into(), target: Some("chat".into()), chat_id: Some("lead".into()), repeat: Some("interval".into()), interval_minutes: Some(60), ..Default::default() };
+        let sid = crate::schedule::upsert(&db, input).await.unwrap().id;
+        sqlx::query("UPDATE goals SET schedule_id = ?1, status = 'done'").bind(&sid).execute(&db).await.unwrap();
+        assert_eq!(forget(&db, &get(&db, "g").await.unwrap()).await.unwrap(), Some(sid));
+        let left: i64 = sqlx::query_scalar("SELECT (SELECT COUNT(*) FROM triggers) + (SELECT COUNT(*) FROM goals)").fetch_one(&db).await.unwrap();
+        assert_eq!(left, 0);
+    }
+
+    /// Two workers, and the goal stopped at its limit while one was still at it when the app closed: after a raise it stayed "working" for good.
+    #[tokio::test]
+    async fn a_worker_left_in_a_goal_stopped_at_its_limit_goes_on_when_that_is_raised() {
+        let (db, id) = at_work(5_000_000).await;
+        sqlx::query("INSERT INTO messages (id, chat_id, role, content, created_at) VALUES ('m', 'w', 'user', '[]', 1)").execute(&db).await.unwrap();
+        crate::events::record(&db, "w", Some("t1"), None, "turn_start", "", None).await;
+        sqlx::query("UPDATE goal_items SET note = 'Waiting for Garden'").execute(&db).await.unwrap();
+        set_status(&db, "g", "capped", None).await.unwrap();
+        let g = get(&db, "g").await.unwrap();
+        assert!(take_up(&db, &g, &items(&db, "g").await.unwrap()).await.is_empty(), "nothing is spent past the limit");
+        let it = item(&db, &id).await.unwrap();
+        assert_eq!((it.status.as_str(), it.attempts, it.chat_id.as_deref()), ("pending", 0, Some("w")), "a raise starts it again, in its chat");
+        assert!(!item_text(&it).contains("Garden"), "no try of its was turned down");
+        // Paused or running, it is carried on at once; one whose turn had ended is taken in, also at the limit.
+        sqlx::query("UPDATE goal_items SET status = 'working'").execute(&db).await.unwrap();
+        set_status(&db, "g", "paused", None).await.unwrap();
+        let g = get(&db, "g").await.unwrap();
+        assert!(matches!(&take_up(&db, &g, &items(&db, "g").await.unwrap()).await[..], [(_, LeftAt::MidTurn(_))]));
+        sqlx::query("INSERT INTO messages (id, chat_id, role, content, created_at) VALUES ('m2', 'w', 'assistant', '[]', 2)").execute(&db).await.unwrap();
+        crate::events::record(&db, "w", Some("t1"), None, "turn_end", "", None).await;
+        set_status(&db, "g", "capped", None).await.unwrap();
+        let g = get(&db, "g").await.unwrap();
+        assert!(matches!(&take_up(&db, &g, &items(&db, "g").await.unwrap()).await[..], [(_, LeftAt::TurnOver(None))]));
+    }
+
+    #[tokio::test]
+    async fn a_worker_is_not_sent_back_past_the_spending_limit() {
+        let (db, id) = at_work(1_000_000).await;
+        let (g, it) = (get(&db, "g").await.unwrap(), item(&db, &id).await.unwrap());
+        assert!(!held_at_cap(&db, &g, &it, "the check failed").await.unwrap());
+        assert_eq!(item(&db, &id).await.unwrap().status, "working");
+        sqlx::query("UPDATE chat_usage SET reported_cost_micros = 5000000").execute(&db).await.unwrap();
+        assert!(held_at_cap(&db, &g, &it, "the check failed").await.unwrap());
+        let it = item(&db, &id).await.unwrap();
+        assert_eq!((it.status.as_str(), it.note.as_deref()), ("pending", Some("the check failed")));
+        assert!(item_text(&it).contains("wasn't taken: the check failed"), "it hears why once the limit is raised");
+        // The plan written anew without it: what it cost is still spent.
+        apply_plan(&db, "g", &[json!("B")]).await.unwrap();
+        assert_eq!(spend(&db, &g).await.0, 5.0);
+    }
+
+    /// Its reason was cleared by the next step of the goal, and it was "working" until the next start.
+    #[tokio::test]
+    async fn an_item_that_cannot_be_taken_in_fails_and_says_why() {
+        let (db, id) = at_work(0).await;
+        let (goal, title) = give_up(&db, &id, "the index is locked").await.unwrap().unwrap();
+        assert_eq!((goal.id.as_str(), title.as_str(), item(&db, &id).await.unwrap().status.as_str()), ("g", "A", "failed"));
+        let card = cards(&db, "g").await.unwrap().remove(0);
+        assert!(card.kind == "question" && card.body.contains("the index is locked"), "{card:?}");
+        assert!(give_up(&db, &id, "again").await.unwrap().is_none(), "said once");
+        assert!(retry_check(&db, "g", &id, None).await.is_ok(), "Try again is offered");
     }
 
     #[tokio::test]

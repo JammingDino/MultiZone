@@ -1035,7 +1035,7 @@ async fn chat_lock_mw(
 ) -> Response {
     let holder = crate::chat_lock::Holder::of(req.extensions().get::<crate::remote::DeviceAuth>());
     if let Some(id) = lock_checked_chat(req.uri().path()) {
-        match crate::chat_lock::lock_root(&db, id).await {
+        match crate::chat_lock::lock_root(&db, &id).await {
             Ok(None) => {}
             Ok(Some(root)) if crate::chat_lock::is_unlocked_for(&holder, &root) => {}
             Ok(Some(_)) => {
@@ -1051,10 +1051,10 @@ async fn chat_lock_mw(
     crate::chat_lock::as_holder(holder, next.run(req)).await
 }
 
-/// The chat a path reads or acts inside, when the lock applies to it.
-fn lock_checked_chat(path: &str) -> Option<&str> {
+/// The chat a path reads or acts inside, when the lock applies to it: its id decoded, as the handler gets it.
+fn lock_checked_chat(path: &str) -> Option<std::borrow::Cow<'_, str>> {
     let (id, rest) = path.strip_prefix("/api/chats/")?.split_once('/')?;
-    (!id.is_empty() && !rest.is_empty() && rest != "lock" && rest != "unlock").then_some(id)
+    (!id.is_empty() && !rest.is_empty() && rest != "lock" && rest != "unlock").then(|| percent_encoding::percent_decode_str(id).decode_utf8_lossy())
 }
 
 fn unauthorized() -> Response {
@@ -2124,6 +2124,10 @@ mod tests {
         assert_eq!(status(Some(DeviceAuth::Static), "/api/chats/dl/messages").await, 423, "the API token / app_control");
         assert_eq!(status(Some(DeviceAuth::LocalBrowser("tab".into())), "/api/chats/dl/messages").await, 423, "a browser tab");
         assert_eq!(status(None, "/api/chats/dl/messages").await, 423);
+        // The handler reads the id decoded, so the gate must too.
+        assert_eq!(status(Some(DeviceAuth::Static), "/api/chats/%64l/messages").await, 423, "the same chat, spelled another way");
+        assert_eq!(status(Some(device("gate-tablet")), "/api/chats/o%74her/messages").await, 423);
+        assert_eq!(status(Some(device("gate-phone")), "/api/chats/%64l/messages").await, 200, "still open to who opened it");
         // The unlock route itself is reachable while locked, or nothing could unlock.
         assert_eq!(status(Some(device("gate-tablet")), "/api/chats/other/unlock").await, 405, "past the gate (GET on a POST route)");
     }
@@ -2140,7 +2144,7 @@ mod tests {
             "/api/chats/c1/generate-title",
             "/api/chats/c1/some-route-added-later",
         ] {
-            assert_eq!(lock_checked_chat(p), Some("c1"), "{p}");
+            assert_eq!(lock_checked_chat(p).as_deref(), Some("c1"), "{p}");
         }
         for p in ["/api/chats/c1/lock", "/api/chats/c1/unlock", "/api/chats/c1", "/api/chats", "/api/search", "/api/chats/"] {
             assert_eq!(lock_checked_chat(p), None, "{p}");

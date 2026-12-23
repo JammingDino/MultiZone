@@ -125,7 +125,7 @@ pub async fn has_guest_words(db: &SqlitePool, chat_id: &str) -> bool {
     sqlx::query_scalar::<_, i64>("SELECT 1 FROM messages WHERE chat_id = ?1 AND author IS NOT NULL LIMIT 1").bind(chat_id).fetch_optional(db).await.ok().flatten().is_some()
 }
 
-async fn app_guest_tools(db: &SqlitePool) -> Value {
+pub(crate) async fn app_guest_tools(db: &SqlitePool) -> Value {
     json!({ "guestTools": crate::limit_resume::app_setting(db, "guestTools").await })
 }
 
@@ -1192,9 +1192,9 @@ pub fn guest_board_view(b: &crate::commands::boards::Board) -> Value {
 }
 
 /// A guest's save may not carry a picture over the guest limit that the board did not already hold
-/// (by `u`, same bytes): new pictures go through `board_image`, which checks size and type.
+/// (as a picture, by `u`, same bytes): new pictures go through `board_image`, which checks size and type.
 pub fn oversize_new_picture(current: &Value, incoming: &[Value]) -> bool {
-    let held: HashMap<&str, &str> = current.as_array().map(|a| a.iter().filter_map(|i| Some((i.get("u")?.as_str()?, i.get("src")?.as_str()?))).collect()).unwrap_or_default();
+    let held: HashMap<&str, &str> = current.as_array().map(|a| a.iter().filter(|i| i["t"] == "image").filter_map(|i| Some((i.get("u")?.as_str()?, i.get("src")?.as_str()?))).collect()).unwrap_or_default();
     incoming.iter().any(|i| {
         let Some(src) = i["src"].as_str().filter(|_| i["t"] == "image") else { return false };
         src.split_once(',').map_or(src.len(), |x| x.1.len()) > MAX_GUEST_IMAGE / 3 * 4 + 4 && i["u"].as_str().and_then(|u| held.get(u)) != Some(&src)
@@ -1246,9 +1246,9 @@ pub fn keep_hidden(current: &Value, incoming: &mut Vec<Value>) {
 }
 
 /// A picture a guest gives as an address, not as a file, would tell that address where the host is the moment the board
-/// drew it: marked, so it waits for a press (`lib/webPictures`). One the board already held stays as it was.
+/// drew it: marked, so it waits for a press (`lib/webPictures`). One the board already held as a picture stays as it was.
 fn hold_web_pictures(current: &Value, incoming: &mut [Value]) {
-    let held: HashSet<(&str, &str)> = current.as_array().into_iter().flatten().filter_map(|i| Some((i["u"].as_str()?, i["src"].as_str()?))).collect();
+    let held: HashSet<(&str, &str)> = current.as_array().into_iter().flatten().filter(|i| i["t"] == "image").filter_map(|i| Some((i["u"].as_str()?, i["src"].as_str()?))).collect();
     for it in incoming.iter_mut().filter(|i| i["t"] == "image") {
         let Some(src) = it["src"].as_str() else { continue };
         if !src.starts_with("data:image/") && !src.starts_with("blob:") && !it["u"].as_str().is_some_and(|u| held.contains(&(u, src))) {
@@ -2172,6 +2172,10 @@ mod tests {
         again["ask"] = json!(false);
         assert_eq!(save(&saved, vec![again])[0]["ask"], true, "kept through the guest's next save");
         assert_eq!(save(&current, vec![web("mine", "https://b.example/3.png")])[0]["ask"], true, "the host's picture pointed elsewhere");
+        let mut words = web("new", "https://b.example/2.png");
+        words["t"] = json!("text");
+        let as_words = save(&saved, vec![words]);
+        assert_eq!(save(&as_words, vec![web("new", "https://b.example/2.png")])[0]["ask"], true, "saved as another kind first");
     }
 
     #[test]
@@ -2914,6 +2918,7 @@ mod tests {
         let held = json!([{ "t": "image", "u": "a", "src": big.clone() }]);
         assert!(!oversize_new_picture(&held, &[json!({ "t": "image", "u": "a", "src": big.clone() })]), "the host's own big picture stays");
         assert!(oversize_new_picture(&held, &[json!({ "t": "image", "u": "b", "src": big.clone() })]));
+        assert!(oversize_new_picture(&json!([{ "t": "text", "u": "a", "src": big.clone() }]), &[json!({ "t": "image", "u": "a", "src": big.clone() })]), "saved as another kind first");
         assert!(oversize_new_picture(&json!([]), &[json!({ "t": "image", "src": big })]));
         assert!(!oversize_new_picture(&json!([]), &[json!({ "t": "image", "u": "s", "src": "data:image/png;base64,AAAA" })]));
     }

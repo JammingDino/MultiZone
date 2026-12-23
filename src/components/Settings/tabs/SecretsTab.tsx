@@ -4,6 +4,7 @@ import { KeyRound, Pencil, Trash2 } from "lucide-react";
 import { EmptyState } from "@/components/common/EmptyState";
 import * as api from "@/lib/tauri";
 import { errorText } from "@/lib/errors";
+import { useConfirmDelete } from "@/components/common/ConfirmDelete";
 import { KeychainNote } from "../KeychainNote";
 
 /** What `secrets::check_value` asks of a new or changed value. */
@@ -25,6 +26,7 @@ export function SecretsTab() {
   const [rename, setRename] = useState("");
   const [newValue, setNewValue] = useState("");
   const [err, setErr] = useState<string | null>(null);
+  const [ask, dialog] = useConfirmDelete();
 
   useEffect(() => {
     api.listSecrets().then(setNames).catch((e) => setErr(errorText(e)));
@@ -45,6 +47,7 @@ export function SecretsTab() {
 
   return (
     <div className="flex flex-col gap-6">
+      {dialog}
       <KeychainNote />
       <section data-testid="secrets-settings">
         <h3 className="mb-1 text-sm font-medium">Secrets</h3>
@@ -73,7 +76,7 @@ export function SecretsTab() {
                 <button type="button" aria-label={`Edit ${n}`} title="Rename or replace the value" className="p-1 coarse:p-2.5 text-[var(--color-text-muted)] hover:text-[var(--color-text)]"
                   onClick={() => { setEditing(n); setRename(n); setNewValue(""); }}><Pencil size={12} /></button>
                 <button type="button" aria-label={`Delete ${n}`} title="Delete" className="p-1 coarse:p-2.5 text-[var(--color-text-muted)] hover:text-[var(--color-danger-ink,#c44)]"
-                  onClick={() => window.confirm(`Delete the secret ${n}? Zones that use it will be refused.`) && void run(api.deleteSecret(n))}><Trash2 size={12} /></button>
+                  onClick={() => void ask({ name: n, detail: "Zones that use it will be refused. This can't be undone." }).then((yes) => { if (yes) void run(api.deleteSecret(n)); })}><Trash2 size={12} /></button>
               </li>
             ),
           )}

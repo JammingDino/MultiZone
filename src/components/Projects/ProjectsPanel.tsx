@@ -41,6 +41,7 @@ import { relTime } from "@/lib/homeFeed";
 import { useGoalDraft } from "@/components/Goals/goalDraft";
 import { openGoals } from "@/components/Goals/openGoals";
 import { Fold, ProjectWork, openFold } from "./ProjectOverview";
+import { TypedInput } from "@/components/common/Typed";
 
 export function ProjectsPanel() {
   const { zones, projects, tags, closeProjectsPanel, refreshProjects, refreshTags } = useApp(
@@ -561,10 +562,10 @@ function ProjectForm({
               <span className="mz-pj-label">Folder</span>
               {remote ? (
                 <>
-                  <input
+                  <TypedInput
                     data-first
                     value={directory ?? ""}
-                    onChange={(e) => setDirectory(e.target.value.trim() || null)}
+                    onSave={(v) => setDirectory(v.trim() || null)}
                     aria-label="Folder"
                     spellCheck={false}
                     autoCapitalize="off"

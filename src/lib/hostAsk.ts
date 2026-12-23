@@ -9,7 +9,9 @@ export interface HostMsg { id: string; role: "user" | "assistant"; who: string; 
   /** The guest who sent it: none of these is the host. */
   author?: string; authorId?: string; icon?: string;
   /** What the agent did for this answer, by tool name; the host tells a guest no more than that. */
-  steps?: string[] }
+  steps?: string[];
+  /** Being written: the stream's words are its own. */
+  live?: true }
 export interface HostAsk { busy: boolean; notice: string; msgs: HostMsg[]; canEdit: boolean; spentUsd: number; capUsd: number;
   /** The host's token limit stopped the agent. No more than that: the amounts are the host's own. */
   limited: boolean }
@@ -38,13 +40,24 @@ function msgOf(m: any): HostMsg | null {
     author: m.author ?? undefined, authorId: m.authorId ?? undefined, icon: m.authorIcon ?? undefined, steps };
 }
 /** An answer that came to nothing (stopped, failed, or only steps a guest is not told of) leaves nothing behind. */
-const settled = (msgs: HostMsg[]) => msgs.filter((m) => m.role === "user" || m.text.trim() || m.steps?.length).map((m) => (m.tool ? { ...m, tool: undefined } : m));
+const settled = (msgs: HostMsg[]) => msgs.filter((m) => m.role === "user" || m.text.trim() || m.steps?.length).map((m) => (m.tool || m.live ? { ...m, tool: undefined, live: undefined } : m));
 const put = (msgs: HostMsg[], m: HostMsg) => (msgs.some((x) => x.id === m.id) ? msgs.map((x) => (x.id === m.id ? m : x)) : [...msgs, m]);
 
 /** `GET /api/boards/:id/host-ask`. */
 export function fromChat(r: any): HostAsk {
   return { busy: !!r.busy, limited: !!r.limited, notice: "", canEdit: r.canEdit !== false, spentUsd: r.spentUsd ?? 0, capUsd: r.capUsd ?? 0,
     msgs: (r.messages ?? []).map(msgOf).filter(Boolean) as HostMsg[] };
+}
+
+/** The chat as the host has it now: `me` says whether it is answering, `messages` when they were read too. */
+export function reread(s: HostAsk, me: any, messages?: unknown): HostAsk {
+  const fresh = fromChat({ ...me, canEdit: me.me?.canEdit ?? me.canEdit, messages });
+  if (!messages) return { ...fresh, msgs: s.msgs, notice: s.notice };
+  // Mid-answer the stream can be ahead of a read: what came after the read's last message stays. A last message the
+  // page doesn't know means the page is the one behind.
+  const last = fresh.msgs[fresh.msgs.length - 1], at = s.msgs.findIndex((m) => m.id === last?.id);
+  const ahead = s.busy && me.busy && (!last || at >= 0) ? s.msgs.slice(at + 1) : [];
+  return { ...fresh, msgs: [...fresh.msgs, ...ahead], notice: s.notice };
 }
 
 /** A failed answer in plain words. The provider's own text is written for the host, who sees it in full. */
@@ -57,14 +70,14 @@ function whyNot(message: unknown): string {
 export function onStream(s: HostAsk, e: any): HostAsk {
   switch (e?.type) {
     case "user_message_saved": { const m = msgOf(e.message); return m ? { ...s, msgs: put(s.msgs, m) } : s; }
-    case "assistant_start": return { ...s, busy: true, msgs: put(s.msgs, { id: e.messageId, role: "assistant", who: "Host's agent", text: "" }) };
+    case "assistant_start": return { ...s, busy: true, msgs: put(s.msgs, { id: e.messageId, role: "assistant", who: "Host's agent", text: "", live: true }) };
     case "token": {
       const last = s.msgs[s.msgs.length - 1];
-      return last?.role === "assistant" ? { ...s, msgs: [...s.msgs.slice(0, -1), { ...last, text: last.text + (e.delta ?? "") }] } : s;
+      return last?.live ? { ...s, msgs: [...s.msgs.slice(0, -1), { ...last, text: last.text + (e.delta ?? "") }] } : s;
     }
     case "tool_call_start": {
       const last = s.msgs[s.msgs.length - 1];
-      return last?.role === "assistant" ? { ...s, msgs: [...s.msgs.slice(0, -1), { ...last, tool: String(e.name ?? "").replace(/_/g, " "), steps: [...(last.steps ?? []), String(e.name ?? "")] }] } : s;
+      return last?.live ? { ...s, msgs: [...s.msgs.slice(0, -1), { ...last, tool: String(e.name ?? "").replace(/_/g, " "), steps: [...(last.steps ?? []), String(e.name ?? "")] }] } : s;
     }
     case "assistant_saved": {
       const m = msgOf(e.message);

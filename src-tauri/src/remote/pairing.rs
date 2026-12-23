@@ -377,19 +377,21 @@ async fn record_attempt(
     reason: Option<&str>,
 ) {
     // Best-effort, like the session event log: a record that can fail the thing
-    // it observes is worse than no record.
+    // it observes is worse than no record. Anyone on the network can add to it, so
+    // names are cut short and only the newest are kept (the dialog shows up to 200).
     let _ = sqlx::query(
         "INSERT INTO pairing_attempts (id, address, device_name, ok, reason, created_at)
          VALUES (?1, ?2, ?3, ?4, ?5, ?6)",
     )
     .bind(new_id())
     .bind(address)
-    .bind(device_name)
+    .bind(device_name.map(clean_display_name))
     .bind(ok)
     .bind(reason)
     .bind(now_ts())
     .execute(db)
     .await;
+    let _ = sqlx::query("DELETE FROM pairing_attempts WHERE id NOT IN (SELECT id FROM pairing_attempts ORDER BY created_at DESC, rowid DESC LIMIT 200)").execute(db).await;
 }
 
 /// The recent attempt log, newest first — what the pairing dialog shows.
@@ -422,6 +424,17 @@ mod tests {
             assert_eq!(c.len(), 6, "{c}");
             assert!(c.chars().all(|ch| ch.is_ascii_digit()), "{c}");
         }
+    }
+
+    #[tokio::test]
+    async fn refused_attempts_cannot_fill_the_log() {
+        let db = SqlitePool::connect("sqlite::memory:").await.unwrap();
+        crate::db::MIGRATOR.run(&db).await.unwrap();
+        for _ in 0..205 {
+            record_attempt(&db, "10.0.0.9", Some(&"x\n".repeat(5000)), false, Some("no")).await;
+        }
+        let (rows, longest): (i64, i64) = sqlx::query_as("SELECT COUNT(*), MAX(LENGTH(device_name)) FROM pairing_attempts").fetch_one(&db).await.unwrap();
+        assert_eq!((rows, longest), (200, 60));
     }
 
     #[test]

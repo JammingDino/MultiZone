@@ -1189,7 +1189,7 @@ async fn claim(db: &SqlitePool, run_id: &str, capped: bool) -> AppResult<(String
         log[*at]["at"] = json!(now_ts());
     }
     let at_cap = match held.then_some(&t) {
-        Some(t) => Some(others_cap(&mut *tx, t).await?.map_or(AT_CAP.into(), |o| format!("Stopped: it counts towards the daily spending limit of \"{o}\". That was reached, so it was paused."))),
+        Some(t) => Some(others_cap(&mut *tx, t).await?.map_or(AT_CAP.into(), |o| format!("{AT_OTHERS_CAP}\"{o}\". That was reached, so it was paused."))),
         None => None,
     };
     let (status, error) = match flow::status(&log) {
@@ -1254,6 +1254,8 @@ async fn at_work(db: &SqlitePool, run_id: &str, at: usize) -> bool {
 
 /// What a run says when the cap stopped it between two steps.
 const AT_CAP: &str = "Stopped: this automation reached its daily spending limit and was paused.";
+/// The same, before the name of the one whose cap it counts towards.
+const AT_OTHERS_CAP: &str = "Stopped: it counts towards the daily spending limit of ";
 
 /// The source text of a run started by "Run now": never held by a cap.
 pub const BY_HAND: &str = "it was run by hand";
@@ -1262,7 +1264,14 @@ pub const BY_HAND: &str = "it was run by hand";
 pub const ONCE: &str = "you ran it once";
 
 fn local_midnight_ms() -> i64 {
-    Local::now().date_naive().and_hms_opt(0, 0, 0).and_then(|d| d.and_local_timezone(Local).earliest()).map_or(0, |d| d.timestamp_millis())
+    day_start_ms(&Local::now())
+}
+
+/// When the day of `now` began: an hour later where the clocks went forward at midnight, so there was no 00:00.
+fn day_start_ms<Tz: chrono::TimeZone>(now: &chrono::DateTime<Tz>) -> i64 {
+    let midnight = now.date_naive().and_time(chrono::NaiveTime::MIN);
+    let at = |t| now.timezone().from_local_datetime(&t).earliest();
+    at(midnight).or_else(|| at(midnight + chrono::Duration::hours(1))).map_or_else(|| now.timestamp_millis(), |d| d.timestamp_millis())
 }
 
 /// Millionths of a dollar spent today: by the runs this trigger started today, and by the tries older runs made
@@ -1367,6 +1376,15 @@ pub(crate) async fn is_going(db: &SqlitePool, id: &str) -> AppResult<bool> {
 
 async fn cap_reached(db: &SqlitePool, t: &Row) -> bool {
     used_up(db, &t.id, 0).await.is_some()
+}
+
+/// Did a cap, its own or the one it counts towards, stop a path of this run, and does it still hold?
+async fn still_at_cap(db: &SqlitePool, run: &RunRow) -> AppResult<bool> {
+    let stopped = run.error.as_deref().is_some_and(|e| e == AT_CAP || e.starts_with(AT_OTHERS_CAP));
+    Ok(match get_row(db, &run.trigger_id).await? {
+        Some(t) => stopped && cap_reached(db, &t).await,
+        None => false,
+    })
 }
 
 /// Does its automation's cap keep this run from starting another step?
@@ -1957,11 +1975,7 @@ pub async fn answer(app: &AppHandle, run_id: &str, approve: bool, note: Option<S
         step_on(app, run_id, at, going);
     } else {
         // A path the cap stopped meanwhile stays stopped while the cap holds.
-        let capped = match get_row(&db, &run.trigger_id).await? {
-            Some(t) => run.error.as_deref() == Some(AT_CAP) && cap_reached(&db, &t).await,
-            None => false,
-        };
-        go(app, run_id, capped).await;
+        go(app, run_id, still_at_cap(&db, &run).await?).await;
     }
     let name: Option<String> = sqlx::query_scalar("SELECT name FROM triggers WHERE id = ?1").bind(&run.trigger_id).fetch_optional(&db).await?;
     Ok(as_run(run_row(&db, run_id).await?, name.unwrap_or_default()))
@@ -2713,6 +2727,19 @@ mod tests {
     fn steps_are_numbered_from_the_triggers_own_run() {
         let e = json!({ "previous": "b", "steps": { "1": "a", "2": "b" }, "title": "T" });
         assert_eq!(render("{{steps.1}}+{{ steps.2 }}+{{previous}}+{{steps.3}}|{{title}}", &e), "a+b+b+|T");
+    }
+
+    /// Where the clocks go forward at midnight the day has no 00:00: every run there ever was counted as today's, and the cap paused it.
+    #[test]
+    fn a_day_without_a_midnight_begins_an_hour_later() {
+        let at = |tz: chrono_tz::Tz, t: &str| chrono::DateTime::parse_from_rfc3339(t).unwrap().with_timezone(&tz);
+        for (tz, now, began) in [
+            (chrono_tz::America::Santiago, "2026-09-06T12:00:00-03:00", "2026-09-06T01:00:00-03:00"),
+            (chrono_tz::America::Santiago, "2026-09-07T12:00:00-03:00", "2026-09-07T00:00:00-03:00"),
+            (chrono_tz::Africa::Cairo, "2026-04-24T09:00:00+03:00", "2026-04-24T01:00:00+03:00"),
+        ] {
+            assert_eq!(day_start_ms(&at(tz, now)), at(tz, began).timestamp_millis(), "{tz} {now}");
+        }
     }
 
     #[tokio::test]

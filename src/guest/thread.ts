@@ -1,6 +1,6 @@
 // A shared chat's messages as the guest's page draws them: what one person said, or one answer of the agent's with its
 // text and steps in the order they came.
-import { fromChat, stripThink, type HostAsk, type HostMsg } from "../lib/hostAsk.ts";
+import { stripThink, type HostMsg } from "../lib/hostAsk.ts";
 
 export type Block = { kind: "text"; id: string; text: string } | { kind: "steps"; id: string; names: string[] };
 export type Unit = { kind: "person"; msg: HostMsg } | { kind: "agent"; id: string; at?: number; blocks: Block[]; thinking: boolean; running: boolean };
@@ -36,10 +36,3 @@ export const sameUnit = (a: Unit, b: Unit): boolean =>
     ? a.id === b.id && a.at === b.at && a.thinking === b.thinking && a.running === b.running && a.blocks.length === b.blocks.length &&
       a.blocks.every((x, i) => { const y = b.blocks[i]; return x.id === y.id && (x.kind === "text" ? y.kind === "text" && x.text === y.text : y.kind === "steps" && x.names.join() === y.names.join()); })
     : a.kind === "person" && b.kind === "person" && a.msg === b.msg;
-
-/** The chat as the host has it now: `GET /api/guest/me`, and `messages` when they were read too. */
-export function reread(s: HostAsk, me: any, messages?: unknown): HostAsk {
-  const fresh = fromChat({ ...me, canEdit: me.me?.canEdit, messages });
-  // Mid-answer the stream is ahead of a read; otherwise the host's word frees a page that missed the turn's end.
-  return { ...fresh, msgs: messages && !(s.busy && me.busy && s.msgs.length) ? fresh.msgs : s.msgs, notice: s.notice };
-}

@@ -6,6 +6,7 @@
 
 import { goalStatus } from "./goals.ts";
 import type { RunNews } from "./runNews.ts";
+import { drawnAt } from "./sideList.ts";
 
 export type HomeKind = "chat" | "board" | "notebook" | "goal" | "automation" | "study";
 export type NeedWhat = "approval" | "question" | "stopped" | "limit" | "review" | "capped" | "run";
@@ -30,7 +31,7 @@ export interface FeedChat {
   id: string; title: string; zoneId: string | null; projectId: string | null;
   initiatedByZoneId: string | null; updatedAt: number;
 }
-export interface FeedBoard { id: string; title: string; projectId: string | null; createdAt: number; updatedAt: number; notebookId?: string }
+export interface FeedBoard { id: string; title: string; projectId: string | null; createdAt: number; updatedAt: number; drawnAt?: number; notebookId?: string }
 export interface FeedGoal {
   id: string; title: string; status: string; itemsTotal: number; itemsMerged: number; openCards: number;
   updatedAt: number; leadChatId: string | null; boardId: string | null; kind: string;
@@ -115,10 +116,10 @@ export function homeRows(f: FeedInput): { needs: HomeRow[]; rest: HomeRow[] } {
   for (const b of f.boards) {
     if (goalBoards.has(b.id)) continue;
     // An untitled board nobody drew on is not work to carry on with.
-    if (!b.notebookId && UNTITLED_BOARD.test(b.title.trim()) && b.updatedAt <= b.createdAt) continue;
+    if (!b.notebookId && UNTITLED_BOARD.test(b.title.trim()) && drawnAt(b) <= b.createdAt) continue;
     const where = f.projectName(b.projectId);
     rows.push({
-      key: `board:${b.id}`, kind: b.notebookId ? "notebook" : "board", id: b.id, title: b.title, at: b.updatedAt,
+      key: `board:${b.id}`, kind: b.notebookId ? "notebook" : "board", id: b.id, title: b.title, at: drawnAt(b),
       detail: b.notebookId ? (where ? `Meeting notebook in ${where}` : "Meeting notebook") : where ? `Board in ${where}` : "Board",
     });
   }

@@ -2,6 +2,7 @@ import { useEffect, useState, type ReactNode } from "react";
 import { ChevronDown, Search } from "lucide-react";
 import type { ApprovalCategory, ApprovalPolicy } from "@/lib/types";
 import { rovingKeyDown, rovingTab } from "@/lib/keyboard";
+import { TypedLines, useTyped } from "@/components/common/Typed";
 
 /**
  * A radio group from the keyboard (0.21): one Tab stop, the arrows move the
@@ -324,16 +325,9 @@ export function PrefixList({
   return (
     <label className="block">
       <span className="mb-1 block text-xs font-medium">{label}</span>
-      <textarea
-        value={value.join("\n")}
-        onChange={(e) =>
-          onChange(
-            e.target.value
-              .split("\n")
-              .map((s) => s.trim())
-              .filter(Boolean),
-          )
-        }
+      <TypedLines
+        value={value}
+        onSave={onChange}
         rows={4}
         spellCheck={false}
         placeholder={placeholder}
@@ -354,23 +348,16 @@ export function NumberField({
   onCommit: (v: number) => void;
   width?: string;
 }) {
-  const [draft, setDraft] = useState(String(value));
-  useEffect(() => { setDraft(String(value)); }, [value]);
-
-  const n = parseInt(draft, 10);
-  const invalid = !Number.isFinite(n) || n < min || (max !== undefined && n > max);
+  const ok = (v: number) => Number.isFinite(v) && v >= min && (max === undefined || v <= max);
+  const field = useTyped(String(value), (text) => { const v = parseInt(text, 10); if (ok(v)) onCommit(v); });
+  const invalid = !ok(parseInt(field.value, 10));
 
   return (
     <div>
       <input
-        value={draft}
+        {...field}
+        onBlur={() => { if (!invalid) field.onBlur(); }}
         inputMode="numeric"
-        onChange={(e) => {
-          const next = e.target.value;
-          setDraft(next);
-          const v = parseInt(next, 10);
-          if (Number.isFinite(v) && v >= min && (max === undefined || v <= max)) onCommit(v);
-        }}
         className={`${width} rounded border bg-[var(--color-panel)] px-2 py-1.5 text-sm outline-none ${
           invalid ? "border-[var(--color-danger)]" : "border-[var(--color-border)] focus:border-[var(--color-accent)]"
         }`}

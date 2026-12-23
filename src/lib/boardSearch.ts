@@ -24,6 +24,19 @@ export function findText(pages: BoardItem[][], q: string): Hit[] {
   return out;
 }
 
+/** What was found, as the board is now; words inside a PDF page's picture are kept as they were found. */
+export const hitsNow = (was: Hit[], pages: BoardItem[][], q: string): Hit[] => [...findText(pages, q), ...was.filter((h) => h.rects && pages[h.page]?.[h.i]?.t === "image")];
+
+/** Which of `now` comes after (`d` 1) or before (-1) the one shown, `was[n]`; -1 with none left. */
+export function nextHit(was: Hit[], n: number, d: number, now: Hit[]): number {
+  const at = was[n];
+  if (!now.length || !at) return now.length ? 0 : -1;
+  let from = at.rects ? now.indexOf(at) : now.findIndex((h) => h.rects || h.page > at.page || (h.page === at.page && h.i >= at.i));
+  if (from < 0) from = now.length;
+  const gone = d > 0 && now.length < was.length; // the one shown was deleted: the next is in its place
+  return (from + (gone ? 0 : d) + now.length) % now.length;
+}
+
 /** Where a passage found elsewhere is on the board: the item that holds the most of `words`, the first of them from item `id` on; without words, that item. */
 export function placeOf(pages: BoardItem[][], id: string, words: string[] = []): Hit | null {
   const all = pages.flatMap((items, page) => items.map((it, i) => ({ page, i, it }))), from = all.findIndex(({ it }) => "id" in it && it.id === id);

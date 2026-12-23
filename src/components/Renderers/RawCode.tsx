@@ -3,27 +3,14 @@ import { Copy, Check } from "lucide-react";
 import SyntaxHighlighter from "react-syntax-highlighter/dist/esm/prism-async-light";
 import "./codeTokens.css";
 import { CHROME_QUIET } from "@/lib/chrome";
-
-/** Copies text. A page on a plain http address, as a shared chat's is on the network, has no `navigator.clipboard`. */
-async function copyText(text: string): Promise<boolean> {
-  if (navigator.clipboard) return navigator.clipboard.writeText(text).then(() => true, () => false);
-  const box = document.createElement("textarea");
-  box.value = text;
-  box.style.position = "fixed";
-  box.style.opacity = "0";
-  document.body.append(box);
-  box.select();
-  const ok = document.execCommand("copy");
-  box.remove();
-  return ok;
-}
+import "@/lib/plainHttp"; // a guest's page has no boot.ts
 
 /** A block of code with its language, its colours and a copy button. No store, so a guest's page can use it. */
 export function RawCode({ language, code }: { language: string; code: string }) {
   const [copied, setCopied] = useState(false);
 
   async function onCopy() {
-    if (!(await copyText(code))) return;
+    if (!(await navigator.clipboard.writeText(code).then(() => true, () => false))) return;
     setCopied(true);
     setTimeout(() => setCopied(false), 1500);
   }

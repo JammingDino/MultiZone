@@ -21,7 +21,8 @@ import { PRESSURE_AMOUNT, withAmount, wrapText, bendPoint, bendTo, connectorPath
 import { arcPoints, momentArrow } from "@/lib/boardArc";
 import { growTree, snapAt, SNAP_WORD, GRID_STEP, flipItems, frameAround, framesOf, guideTargets, insideFrames, reorder, snapGrid, snapMove, isOneGroup, toggleGroup, withGroups, type Guide, type GapMark } from "@/lib/boardArrange";
 import { restyle, cropImages, uncrop, repeatItems, rotateAbout, turnItems, HIGHLIGHT, MARKER_O, SIZES, alignItems, lookOf, paintLook, type Look, hasInk, hasText, hasWidth, lockItems, recolour, scaleBy, sharedInk, sizeTo, thicken, unitsOf, type Align } from "@/lib/boardStyle";
-import { findText, placeOf, type Hit } from "@/lib/boardSearch";
+import { findText, hitsNow, nextHit, placeOf, type Hit } from "@/lib/boardSearch";
+import { oneAtATime } from "@/lib/oneAtATime";
 import { findInBoardPdfs } from "./pdfFind";
 import { closeTab, isShowing, openBeside } from "@/lib/tabLayout";
 import { isNotFound } from "@/lib/goneIsDone";
@@ -210,6 +211,8 @@ const META: Meta = { paper: "plain", paperColor: "", touch: "draw", pressure: "n
  */
 type Kept = { items: BoardItem[]; pages: BoardPage[]; base: BoardItem[]; basePages: BoardPage[]; rev: number };
 
+const ENDED = "The share has ended: this copy is read-only.";
+
 /** A board in its tab; or, when there is no board of that id, words that say so. */
 export function BoardTab({ boardId }: { boardId: string }) {
   const [gone, setGone] = useState(false);
@@ -222,6 +225,8 @@ export function BoardTab({ boardId }: { boardId: string }) {
   return <EmptyState className="min-h-0 flex-1" icon={<Pencil size={17} />} title="This board isn't here"
     action={<button type="button" className="rounded-md border border-[var(--color-border)] px-3 py-1.5 text-xs hover:bg-[var(--color-panel-hover)] coarse:min-h-11" onClick={() => useApp.getState().updateTabLayout((l) => closeTab(l, boardTab(boardId)))}>Close this tab</button>}>It was deleted, or the link to it is wrong.</EmptyState>;
 }
+
+const NOT_OPENED = "Not opened: it is a big board for this device.";
 
 function OpenBoard({ boardId, onGone }: { boardId: string; onGone: () => void }) {
   const wrapRef = useRef<HTMLDivElement>(null);
@@ -417,7 +422,7 @@ function OpenBoard({ boardId, onGone }: { boardId: string; onGone: () => void })
   const [grabbing, setGrabbing] = useSame(false); // a pan under way: the closed hand, as the original's
   // A board opened with nothing else focused takes the keys, as the original's page does: R, P, V… work before a click.
   useEffect(() => { const t = window.setTimeout(() => { const a = document.activeElement; if (!a || a === document.body) wrapRef.current?.focus({ preventScroll: true }); }, 0); return () => window.clearTimeout(t); }, [boardId]);
-  const graphBase = useRef<BoardItem[] | null>(null); // the items before a 3D graph's view was turned live; one undo step when let go
+  const trial = useRef<BoardItem[] | null>(null), trialEnds = useRef(0); // the page before a change being tried out on it (`tryOut`)
   const [measured, setMeasured] = useState<[number, number, number, number] | null>(null); // the measure tool's last reading, kept on the board until cleared
   const [exportOn, setExportOn] = useState(false);
   const exportAsked = useBoardOptions((s) => s.exportId === boardId); // from the board's menu in a list
@@ -873,7 +878,7 @@ function OpenBoard({ boardId, onGone }: { boardId: string; onGone: () => void })
   /** The board as the app last had it, and its revision: what a save is made from, and what others' changes are told by. */
   const agreed = useRef<{ items: BoardItem[]; pages: BoardPage[]; rev: number; /** the items as the app sent or was sent them, in its order: what a save counts from. None: the next save sends everything */ wire?: BoardItem[] }>({ items: [], pages: normPages(), rev: 0 });
   const saving = useRef<Promise<void>>(Promise.resolve()), saveMs = useRef<number[]>([]), wanted = useRef(0);
-  const idle = () => !gesture.current && !pointers.current.size && editIdx.current < 0 && !editing.current;
+  const idle = () => !gesture.current && !pointers.current.size && editIdx.current < 0 && !editing.current && !trial.current;
   /** The hand is off the board (and no words are being typed): what is on it may be swapped for a merged list. */
   const handsOff = async () => { while (!idle()) await new Promise((ok) => window.setTimeout(ok, 100)); };
   /** What could not be saved, kept on this device under this tab's own key (lib/boardUnsaved.ts); and the copies other tabs left that are on the board here now. */
@@ -1046,12 +1051,16 @@ function OpenBoard({ boardId, onGone }: { boardId: string; onGone: () => void })
     metaRef.current = { paper: b.paper, paperColor: b.paperColor, touch: b.touch, pressure: b.pressure, unit: b.unit ?? "px", scale: b.scale ?? 1 };
     setMeta(metaRef.current);
   };
-  const [askSound, soundDialog] = useConfirmDelete();
+  const [askFirst, askDialog] = useConfirmDelete();
+  const unopened = useRef(false); // a big board on a small screen, not said yes to
   const sound = useBoardSound({ boardId, source: SOURCE, replay, recAt, events: recEvents, redraw: () => redraw(), save: () => save(), say: (m) => setNote(m) });
 
   const commit = useCallback((to: BoardItem[]) => {
     let next = relink(to); // a connector follows what it is attached to, and lets go of what was deleted
-    if (next === strokes.current) return;
+    const was = trial.current ?? strokes.current; // what was being tried out is part of this step
+    trial.current = null;
+    if (readOnly.current) { strokes.current = was; setNote(ENDED); redraw(); return; }
+    if (next === was) return;
     if (live.current) next = withIds(next); // every item its own u, which the guests' edits merge by
     if (recAt.current !== null && next.length > strokes.current.length) {
       const t = Math.round(performance.now() - recAt.current), n = strokes.current.length; // what was added is at the end
@@ -1059,7 +1068,7 @@ function OpenBoard({ boardId, onGone }: { boardId: string; onGone: () => void })
     }
     sel.current = [];
     setSelN(0);
-    { const keep = prefs.current.boardUndo ?? 200; undo.current = [...(keep > 0 ? undo.current.slice(1 - keep) : undo.current), { b: strokes.current, a: next }]; } // 200 steps as the original, or Settings → Boards
+    { const keep = prefs.current.boardUndo ?? 200; undo.current = [...(keep > 0 ? undo.current.slice(1 - keep) : undo.current), { b: was, a: next }]; } // 200 steps as the original, or Settings → Boards
     redo.current = [];
     strokes.current = next;
     setHist({ u: undo.current.length, r: 0 });
@@ -1067,10 +1076,31 @@ function OpenBoard({ boardId, onGone }: { boardId: string; onGone: () => void })
     redraw();
   }, [saveSoon, redraw]);
 
+  /** Show a change while a slider (or a colour) is still being moved. It is kept as one undo step by `endTrial`: as it is let go, or once it has been still a second, which the keyboard, a lost pointer and a control taken off the page all come to. */
+  const tryOut = (next: BoardItem[]) => {
+    trial.current ??= strokes.current;
+    strokes.current = next;
+    setHist((h) => ({ ...h })); // drawn again: the control shows what is on the board
+    const end = () => { if (document.querySelector("input[type=range]:active")) trialEnds.current = window.setTimeout(end, 1000); else endTrialRef.current(); };
+    window.clearTimeout(trialEnds.current);
+    trialEnds.current = window.setTimeout(end, 1000);
+    redraw();
+  };
+  const endTrial = () => {
+    window.clearTimeout(trialEnds.current);
+    if (!trial.current) return;
+    const keep = sel.current;
+    commit(strokes.current);
+    sel.current = keep;
+    setSelN(keep.length);
+  };
+  const endTrialRef = useRef(endTrial);
+  endTrialRef.current = endTrial;
   const pageStep = useRef<(id: string, back: boolean) => void>(() => {});
   const step = useCallback((back: boolean) => {
-    if (replay.current !== null) return; // what it would change is not in view
+    if (replay.current !== null || readOnly.current) return; // what it would change is not in view, or can't be changed
     if (gesture.current && gesture.current !== "pinch" && gesture.current !== "pan") return; // a line or a drag under way ends first
+    endTrialRef.current();
     const [from, to] = back ? [undo, redo] : [redo, undo];
     const ch = from.current.pop();
     if (!ch) return;
@@ -1094,13 +1124,19 @@ function OpenBoard({ boardId, onGone }: { boardId: string; onGone: () => void })
   useEffect(() => {
     let alive = true, again = 0;
     closed.current = false;
+    let openBig = false; // yes was said to a big board on a small screen
     let hadView: boolean | null = null; // whether this device kept a view of the board: a phone's first look starts at the first thing on it
     const load = (): Promise<void> =>
       (takeAhead(boardId) ?? api.getBoard(boardId)).then(async (b) => {
         if (!alive) return;
-        if ((b.size?.bytes ?? 0) > PHONE_OPENS_BYTES && (window.matchMedia("(pointer: coarse)").matches || window.innerWidth < 640) && !window.confirm(`This board is ${mb(b.size!.bytes)} MB; open it anyway? It may be slow on this device.`)) {
-          setState("Not opened: it is a big board for this device. Open the tab again to try.");
-          return;
+        if (!openBig && !viewRestored.current && (b.size?.bytes ?? 0) > PHONE_OPENS_BYTES && (window.matchMedia("(pointer: coarse)").matches || window.innerWidth < 640)) {
+          unopened.current = true; // nothing else reads it in meanwhile
+          // Not window.confirm: in the app window that asks nothing and is always yes.
+          openBig = await askFirst({ action: "Open", button: "Open it", name: b.title, detail: `This board is ${mb(b.size!.bytes)} MB. It may be slow on this device.` });
+          if (!alive) return;
+          if (!openBig) return setState(NOT_OPENED);
+          unopened.current = false;
+          return load(); // afresh: it may have changed, or gone, while the question showed
         }
         do { await handsOff(); await saving.current; } while (!idle()); // a line or words under way end first, and a save on its way lands
         if (!alive) return;
@@ -1159,6 +1195,7 @@ function OpenBoard({ boardId, onGone }: { boardId: string; onGone: () => void })
     const un = api.onBoardsChanged(({ id, deleted: gone, source }) => {
       if (id === boardId && gone) deleted.current = true; // nothing of it is kept any more
       if (id !== boardId || gone || source === SOURCE) return;
+      if (unopened.current) return;
       if (live.current) live.current.pull(); // shared: merge theirs with ours, keep undo
       else void takeRef.current().catch((e) => alive && setState(plainError(e)));
     });
@@ -1177,7 +1214,7 @@ function OpenBoard({ boardId, onGone }: { boardId: string; onGone: () => void })
   // landed or given up, it lets go and says so: the board may be open again by then, here or in another window.
   useEffect(() => {
     const channel = new BroadcastChannel("mz-board-closed");
-    channel.onmessage = (e) => { if (e.data === boardId && !closed.current) void takeRef.current().then(() => bringBack()).catch(() => {}); };
+    channel.onmessage = (e) => { if (e.data === boardId && !closed.current && !unopened.current) void takeRef.current().then(() => bringBack()).catch(() => {}); };
     let free = () => {};
     const held = new Promise<void>((ok) => (free = ok)), lock = navigator.locks?.request(keepKey, () => held).catch(() => {});
     return () => void (async () => { // runs after the clean-up above, which sends the last save
@@ -1201,7 +1238,7 @@ function OpenBoard({ boardId, onGone }: { boardId: string; onGone: () => void })
     for (const id of cursors.current.keys()) if (!on || !here.has(id)) cursors.current.delete(id);
     const l = live.current;
     if (on === !!(l ?? soon.current)) { redraw(); return; }
-    if (!on) { if (l) agreed.current = { items: l.base, pages: l.basePages, rev: l.rev }; live.current = soon.current = null; redraw(); return; }
+    if (!on) { if (l) agreed.current = { items: l.base, pages: l.basePages, rev: l.rev }; live.current = soon.current = null; if (l && !readOnly.current && !sameList(allItems(), l.base)) saveSoon(); /* drawn since the last save that went through */ redraw(); return; }
     soon.current = new LiveSync({
       get: () => api.getBoard(boardId).then((b) => { noteJoined(b.joined); return { items: readItems(b.items), pages: normPages(b.pages), rev: b.updatedAt }; }),
       put: (items, pages, baseRev) => { const landed = sending(items, pages); return api.updateBoard(boardId, { items: withOdd(items), pages, baseRev }, SOURCE).then((b) => { landed(); return b.updatedAt; }); },
@@ -1562,7 +1599,7 @@ function OpenBoard({ boardId, onGone }: { boardId: string; onGone: () => void })
     everyItem().forEach((it) => { if (it.t === "notebook") pauseNote(it.notebook); });
     addNotes.current.forEach((n) => { if (n.boardId === boardId) pauseNote(n.id); });
   };
-  useEffect(() => (inView ? boardUp(boardId) : hush()), [inView, boardId]); // what records here shows here; nothing plays on behind another tab
+  useEffect(() => { if (inView) return boardUp(boardId); hush(); if (sound.mode === "playing") sound.pause(); }, [inView, boardId]); // eslint-disable-line react-hooks/exhaustive-deps -- as it is when the tab goes behind // what records here shows here; nothing plays on behind another tab
   useEffect(() => hush, []); // eslint-disable-line react-hooks/exhaustive-deps -- it reads refs
   useEffect(() => watchNotes(undefined, (all) => {
     addNotes.current = all;
@@ -1643,9 +1680,12 @@ function OpenBoard({ boardId, onGone }: { boardId: string; onGone: () => void })
     const now = out[i];
     if (from?.t === "auto" && now?.t === "shape" && now.cn && !was && cards.current?.autoOn(from.trigger)) {
       const into = useApp.getState().chats.find((c) => c.id === (out.find((it) => it.t === "chat" && it.id === now.b) as BoardChat | undefined)?.chat)?.title || "this chat";
-      if (!window.confirm(`This automation is on. With every run, ${hands ? `${hands}'s` : "its"} answer will go into "${into}" and that chat will answer it, which spends. Connect it?`)) {
-        const { cn: _c, ...rest } = now; out = [...out]; out[i] = rest;
-      }
+      // It stays a plain line until the yes. (window.confirm can't ask in the app window: it is always yes there.)
+      const { cn: _c, ...rest } = now; out = [...out]; out[i] = rest;
+      void askFirst({ action: "Connect to", button: "Connect", name: into, detail: `This automation is on. With every run, ${hands ? `${hands}'s` : "its"} answer goes into this chat, which answers it, and that spends.` }).then((yes) => {
+        const at = yes ? strokes.current.findIndex((it) => "id" in it && it.id === now.id) : -1;
+        if (at >= 0) commit(ownArrow(strokes.current, at));
+      });
     }
     return out;
   };
@@ -2198,6 +2238,7 @@ function OpenBoard({ boardId, onGone }: { boardId: string; onGone: () => void })
     const ctx = canvasRef.current?.getContext("2d");
     let item: BoardItem | null = null;
     const old = ed.i >= 0 ? strokes.current[ed.i] : null;
+    if (old && ((old as { s?: string }).s ?? "") === ed.s) { redraw(); return; } // opened and left as it was: nothing to undo
     if (ed.kind === "label") {
       if (old?.t === "shape" || old?.t === "frame" || old?.t === "symbol") {
         const { s: _gone, ...rest } = old;
@@ -2214,7 +2255,8 @@ function OpenBoard({ boardId, onGone }: { boardId: string; onGone: () => void })
       else {
         if (ctx) ctx.font = `${NOTE_FONT}px sans-serif`;
         const lines = ctx ? wrap(ctx, ed.s, ed.w - 2 * NOTE_PAD).length : 1;
-        item = { t: "note", x: ed.x, y: ed.y, w: ed.w, h: Math.max(ed.h, lines * NOTE_LINE + 2 * NOTE_PAD), s: ed.s, bg: old?.t === "note" ? old.bg : noteBg.current };
+        const h = Math.max(ed.h, lines * NOTE_LINE + 2 * NOTE_PAD);
+        item = old?.t === "note" ? { ...old, h, s: ed.s } : { t: "note", x: ed.x, y: ed.y, w: ed.w, h, s: ed.s, bg: noteBg.current };
       }
     }
     const next = [...strokes.current];
@@ -2226,7 +2268,9 @@ function OpenBoard({ boardId, onGone }: { boardId: string; onGone: () => void })
   };
 
   const addImage = (src: string, where?: [number, number]) => {
-    const img = new Image();
+    const img = new Image(), page = pagesRef.current[cur.current]?.id, shown = canvasRef.current!;
+    const [cx, cy] = where ?? board({ x: shown.clientWidth / 2, y: shown.clientHeight / 2 }); // where it was put, whatever is done while it is read and kept
+    img.onerror = () => setNote("That picture can't be read here.");
     img.onload = () => {
       const k = Math.min(1, IMAGE_MAX / Math.max(img.naturalWidth, img.naturalHeight));
       let out = src;
@@ -2238,11 +2282,12 @@ function OpenBoard({ boardId, onGone }: { boardId: string; onGone: () => void })
         out = c.toDataURL(/^data:image\/jpe?g/.test(src) ? "image/jpeg" : "image/png", 0.9);
       }
       const w = Math.min(img.naturalWidth, IMAGE_SHOWN) , h = (w * img.naturalHeight) / img.naturalWidth;
-      const cv = canvasRef.current!;
-      const [cx, cy] = where ?? board({ x: cv.clientWidth / 2, y: cv.clientHeight / 2 });
       // Kept beside the board first, so the item holds only its fingerprint; inline when that fails (or the board is a friend's).
-      void (joined ? Promise.resolve(out) : api.putBoardPicture(boardId, out).then((p) => { knownPicture(p.src, out); return p.src; }, () => out)).then((at) => {
-        commit([...strokes.current, { t: "image", x: cx - w / 2, y: cy - h / 2, w, h, src: at }]);
+      void (joined ? Promise.resolve(out) : api.putBoardPicture(boardId, out).then((p) => { knownPicture(p.src, out); return p.src; }, () => out)).then(async (at) => {
+        await handsOff(); // a drag under way puts back the list it began with
+        const it: BoardItem = { t: "image", x: cx - w / 2, y: cy - h / 2, w, h, src: at }, i = pagesRef.current.findIndex((p) => p.id === page);
+        if (i >= 0 && i !== cur.current) { lists.current[i] = [...(lists.current[i] ?? []), ...(live.current ? withIds([it]) : [it])]; saveSoon(); return; } // another page was opened meanwhile
+        commit([...strokes.current, it]);
         sel.current = [strokes.current.length - 1];
         setSelN(1);
         setTool("select");
@@ -2252,28 +2297,29 @@ function OpenBoard({ boardId, onGone }: { boardId: string; onGone: () => void })
     img.src = src;
   };
   /** A Mermaid flowchart becomes boxes and arrows below what is there; the board reloads from the change. */
-  const addFlowchart = async (code: string) => {
+  const [one] = useState(oneAtATime);
+  const addFlowchart = (code: string) => one(async () => {
     try {
       if (saveTimer.current) await save();
-      const r = await api.addFlowchart(boardId, code, cur.current + 1);
-      take(r.board);
+      const page = cur.current, r = await api.addFlowchart(boardId, code, page + 1);
+      await takeRef.current().catch(() => {}); // once the hand is off the board; it is on the board even if this read fails
       setFlow(null);
       lastFlow.current = NEW_FLOW;
       setNote(r.notCarriedOver.length ? `Left out of the flowchart: ${r.notCarriedOver.join("; ")}` : null);
-      view.current = fitView(strokes.current, canvasRef.current?.clientWidth ?? 0, canvasRef.current?.clientHeight ?? 0);
+      if (cur.current === page) view.current = fitView(strokes.current, canvasRef.current?.clientWidth ?? 0, canvasRef.current?.clientHeight ?? 0);
       redraw();
     } catch (e) { setFlow((f) => ({ code: f?.code ?? code, error: plainError(e) })); }
-  };
+  });
   /** Pages of a PDF as pictures on the board to write over; the board reloads from the change. */
   const placePdf = async () => {
     if (!pdf?.path) return;
     setPdf({ ...pdf, busy: true, error: undefined });
     try {
       if (saveTimer.current) await save();
-      const r = await api.addPdfPages(boardId, pdf.path, pdf.pages || "1", cur.current + 1);
-      take(await api.getBoard(boardId).catch(() => r.board)); // read again with the pages beside the board, as the tab holds every other picture
+      const page = cur.current, r = await api.addPdfPages(boardId, pdf.path, pdf.pages || "1", page + 1);
+      await takeRef.current().catch(() => {}); // once the hand is off the board; not read now, the news of the change reads it
       const added = strokes.current.filter((i) => i.t === "image").slice(-r.placed.length);
-      view.current = fitView(added, canvasRef.current?.clientWidth ?? 0, canvasRef.current?.clientHeight ?? 0);
+      if (cur.current === page && added.length) view.current = fitView(added, canvasRef.current?.clientWidth ?? 0, canvasRef.current?.clientHeight ?? 0);
       redraw();
       setPdf(null);
       toast(`Placed page${r.placed.length === 1 ? "" : "s"} ${r.placed.join(", ")} of ${r.pageCount}${r.truncated ? " (the rest were over the limit)" : ""}.`);
@@ -2397,7 +2443,7 @@ function OpenBoard({ boardId, onGone }: { boardId: string; onGone: () => void })
       strokes.current = items;
       await save();
       const r = await api.layoutTree(boardId, id);
-      take(r.board);
+      await takeRef.current();
       sel.current = [];
       setSelN(0);
       toast(r.moved ? `Laid out ${r.moved} item${r.moved === 1 ? "" : "s"} as a tree.` : "Nothing is connected below that item.");
@@ -2499,8 +2545,9 @@ function OpenBoard({ boardId, onGone }: { boardId: string; onGone: () => void })
     size: () => [canvasRef.current?.clientWidth ?? 0, canvasRef.current?.clientHeight ?? 0],
     stroke: () => newStroke(tool === "highlighter"),
     touchWrites: () => !fingerPans(),
+    resting: (e) => resting(e),
     rubs: (e) => tool === "eraser" || isEraserEnd(e),
-    rubAt: (x, y, px) => { eraseBase.current = strokes.current; eraseLast.current = null; rubTo(x, y, ERASER_PX * px); },
+    rubAt: (x, y, px) => { endTrial(); eraseBase.current = trial.current = strokes.current; /* nothing is merged in under the rub */ eraseLast.current = null; rubTo(x, y, ERASER_PX * px); },
     rubTo: (x, y, px) => rubTo(x, y, ERASER_PX * px),
     rubEnd: () => rubEnd(),
     pressure: (e) => (tool === "highlighter" ? 0.5 : pressOf(e.pointerType, e.pressure)),
@@ -2535,8 +2582,9 @@ function OpenBoard({ boardId, onGone }: { boardId: string; onGone: () => void })
     const gone = new Set(sel.current), off = chosen(), kept = off.filter((it) => it.t === "notebook" && noteOf(it.notebook).nb?.audioMs);
     noteErased(strokes.current, strokes.current.filter((_, i) => !gone.has(i)));
     commit(strokes.current.filter((_, i) => !gone.has(i)));
-    const did = undo.current[undo.current.length - 1];
+    const did = undo.current[undo.current.length - 1], from = pagesRef.current[cur.current]?.id;
     if (kept.length) toast(`Off the board. The recording${kept.length > 1 ? "s are" : " is"} kept: Undo, or Add, puts ${kept.length > 1 ? "them" : "it"} back.`, { label: "Undo", run: () => { // this, even if something was drawn since
+      goPage(pagesRef.current.findIndex((p) => p.id === from)); // back on the page it left; a page deleted since is -1, which stays here
       if (undo.current[undo.current.length - 1] === did) step(true);
       else commit([...strokes.current, ...off.filter((it) => !strokes.current.includes(it))]);
     } });
@@ -2581,7 +2629,7 @@ function OpenBoard({ boardId, onGone }: { boardId: string; onGone: () => void })
     draft.current = snap.current = null;
     marquee.current = null;
     stopHold();
-    if (gesture.current === "erase" || gesture.current === "move" || gesture.current === "resize") strokes.current = eraseBase.current;
+    if (gesture.current === "erase" || gesture.current === "move" || gesture.current === "resize" || gesture.current === "crop") strokes.current = eraseBase.current;
     gesture.current = null;
     pointers.current.clear();
     guides.current = []; gaps.current = [];
@@ -2701,9 +2749,10 @@ function OpenBoard({ boardId, onGone }: { boardId: string; onGone: () => void })
   /** The next hit (or the one before). */
   const stepFind = (d: number) => {
     if (!find?.hits.length) return;
-    const k = (((find.n + d) % find.hits.length) + find.hits.length) % find.hits.length;
-    setFind({ ...find, n: k });
-    goHit(find.hits[k]);
+    lists.current[cur.current] = strokes.current;
+    const hits = hitsNow(find.hits, lists.current, find.q), k = nextHit(find.hits, find.n, d, hits);
+    setFind({ ...find, hits, n: Math.max(0, k) }); // looked for again: what was deleted or added since moved the rest
+    if (k >= 0) goHit(hits[k]!);
   };
   const openFind = () => setFind((f) => f ?? { q: "", n: 0, hits: [] });
   const closeFind = () => { setFind(null); wrapRef.current?.focus({ preventScroll: true }); };
@@ -3096,8 +3145,15 @@ function OpenBoard({ boardId, onGone }: { boardId: string; onGone: () => void })
   const panSpeed = (t: number) => letGoSpeed(panWay.current, t);
 
   /** Whether one finger moves the board now: the setting, live; on "auto" once a pen has been used here, or the board was set to. */
-  const fingerPans = () => { const t = prefs.current.boardTouch; return looking.current || t === "pan" || (t !== "draw" && (metaRef.current.touch === "pan" || penSeen())); };
+  const fingerPans = () => { const t = prefs.current.boardTouch; return looking.current || readOnly.current || t === "pan" || (t !== "draw" && (metaRef.current.touch === "pan" || penSeen())); };
   const isPalm = (e: { width: number; height: number }) => Math.max(e.width, e.height) > 120; // css px: a palm is 30 mm and more; a pressed fingertip or thumb on a Surface at 150% is 70 to 100 px
+  /** Whether this press or move is the hand resting; a pen's says a pen is here. */
+  const resting = (e: ReactPointerEvent) => {
+    if (e.pointerType !== "pen") return e.pointerType === "touch" && (performance.now() - (fingerPans() ? penOnAt : penAt).current < 1000 || isPalm(e));
+    penAt.current = performance.now();
+    if (e.buttons) { penOnAt.current = penAt.current; penSeen(true); }
+    return false;
+  };
   /** The fingers down have moved the board: a hand panning or zooming, not one resting. */
   const handMoved = () => { const g = gesture.current, v = view.current, f = touchFrom.current; return (g === "pan" || g === "pinch") && (Math.hypot(v.x - f.x, v.y - f.y) > 6 || Math.abs(Math.log(v.z / f.z)) > 0.02); };
   const touchFrom = useRef<View>({ x: 0, y: 0, z: 1 }); // the view before the fingers now down moved it
@@ -3162,6 +3218,7 @@ function OpenBoard({ boardId, onGone }: { boardId: string; onGone: () => void })
   letGoRef.current = letGo;
   /** Before another page, presenting, the playback or the tab's end takes the board: whatever is half done is done here, on the page it was begun on. */
   const wrapUp = () => {
+    endTrial();
     letGo();
     finishEdit(editNow.current);
     if (polyPend.current) finishPoly();
@@ -3179,20 +3236,21 @@ function OpenBoard({ boardId, onGone }: { boardId: string; onGone: () => void })
   const onDown = (e: ReactPointerEvent<HTMLCanvasElement>) => {
     if (e.pointerType !== "touch" && pointers.current.has(e.pointerId) && (e.buttons & (e.buttons - 1)) === 0) letGo(); // pressed again with no lift between
     if (slide.current) return; // another finger while one slides on the menu
+    endTrial();
     setCtx(null);
     if (cards.current?.exit()) backTo.current = null; // a press on the board gives the keys back from the chat in a card
     if (starter) setStarter(null);
     view.current = view.current; // a press catches a board still gliding
     panWay.current = [];
     if (e.button === 3 || e.button === 4) { e.preventDefault(); step(e.button === 3); return; } // a mouse's side buttons step back and forward through the history
-    if (e.pointerType === "pen") { penAt.current = penOnAt.current = performance.now(); palmDown(); penSeen(true); }
-    if (e.pointerType === "touch" && (performance.now() - (fingerPans() ? penOnAt : penAt).current < 1000 || isPalm(e))) { palms.current.add(e.pointerId); return; } // the original's palm rule: a touch within 1 s of the pen, or a wide one, is the hand resting
+    if (e.pointerType === "pen") palmDown();
+    if (resting(e)) { palms.current.add(e.pointerId); return; } // the original's palm rule: a touch within 1 s of the pen, or a wide one, is the hand resting
     if (e.pointerType === "touch") { if (!pointers.current.size) { touchFrom.current = view.current; pickedFrom.current = { sel: sel.current, on: strokes.current }; } touchIds.current.add(e.pointerId); if (touchIds.current.size > 12) touchIds.current = new Set([e.pointerId]); }
     tapDown(e);
     oneTap.current = pointers.current.size === 0 && e.button === 0 ? { id: e.pointerId, kind: e.pointerType, ...at(e), t0: performance.now(), t1: 0, moved: false } : null;
     if (presenting.current) { presentPointer(e, "down"); return; }
     if (replay.current !== null) return; // the drawing is being replayed: look, do not touch
-    if (readOnly.current && e.button === 0) { setNote("The share has ended: this copy is read-only."); return; } // pan and zoom still work
+    if (readOnly.current && e.button === 0 && e.pointerType !== "touch" && tool !== "pan" && !spaceRef.current) { setNote(ENDED); return; } // pan and zoom still work
     if (e.button === 0) { // a link's badge takes the tap before the tool does
       const p = at(e), it = linkedOf(strokes.current).find((it) => { const q = badgeAt(it, view.current); return q && Math.hypot(p.x - q[0], p.y - q[1]) <= BADGE_R + 5; });
       if (it?.ln) { followLink(it.ln); return; }
@@ -3251,7 +3309,7 @@ function OpenBoard({ boardId, onGone }: { boardId: string; onGone: () => void })
       draft.current = snap.current = null;
       marquee.current = null;
       stopHold();
-      if (gesture.current === "erase" || gesture.current === "move" || gesture.current === "resize") strokes.current = eraseBase.current;
+      if (gesture.current === "erase" || gesture.current === "move" || gesture.current === "resize" || gesture.current === "crop") strokes.current = eraseBase.current;
       if (gesture.current !== "pinch") { if (pickedFrom.current.on === strokes.current) sel.current = pickedFrom.current.sel; /* else an agent changed the board in between, and the numbers mean other items */ setSelN(sel.current.length); }
       gesture.current = "pinch";
       redraw();
@@ -3939,7 +3997,7 @@ function OpenBoard({ boardId, onGone }: { boardId: string; onGone: () => void })
       if (k === "'") { e.preventDefault(); setBoard({ paper: PAPERS[(PAPERS.indexOf(metaRef.current.paper) + 1) % PAPERS.length] }); return; }
       if (k === "\\") { e.preventDefault(); setApp({ boardClear: chrome }); return; }
       if (k === "z" || k === "y") { e.preventDefault(); step(k === "z" && !e.shiftKey); }
-      if (k === "s") { e.preventDefault(); void save().then(() => toast("Saved")); } // as the original; a board saves itself anyway
+      if (k === "s") { e.preventDefault(); void save().then(() => { if (!saveTimer.current && !live.current?.offline) toast("Saved"); }); } // as the original; a board saves itself anyway. One that could not be saved is waiting to try again, and says so itself
       return;
     }
     // Alt+1 to 8: pen setups
@@ -4150,7 +4208,7 @@ function OpenBoard({ boardId, onGone }: { boardId: string; onGone: () => void })
               </>
             )}
             <span className="text-xs tabular-nums text-[var(--color-text-muted)]">{clock(sound.mode === "idle" ? sound.ms : sound.pos)}</span>
-            <button type="button" aria-label="Delete the recording" title="Delete the recording (the strokes stay)" onClick={async () => { if (await askSound({ name: "Recording", detail: "The sound can't be brought back. What you drew stays." })) void sound.remove(); }} className="rounded text-[var(--color-text-muted)] hover:text-[var(--color-text)]"><Trash2 /></button>
+            <button type="button" aria-label="Delete the recording" title="Delete the recording (the strokes stay)" onClick={async () => { if (await askFirst({ name: "Recording", detail: "The sound can't be brought back. What you drew stays." })) void sound.remove(); }} className="rounded text-[var(--color-text-muted)] hover:text-[var(--color-text)]"><Trash2 /></button>
           </span>
         );
   const foldTop = <EdgeTab inline side="top" what="board actions" open onToggle={() => setApp({ boardTopShown: false })} className="" />;
@@ -4216,16 +4274,15 @@ function OpenBoard({ boardId, onGone }: { boardId: string; onGone: () => void })
   );
   const fingerWords = !narrow && (compact || !tight || !coarse);
   const head = (t: string) => <h4 className="mb-1.5 mt-3 text-2xs font-semibold text-[var(--color-text-muted)] first:mt-0">{t}</h4>;
-  /** A slider as the original's: its name, its value, the track. One that changes what is chosen (`held`) is a single undo step, taken as it is let go. */
-  const slider = (label: string, shows: string, r: { min: number; max: number; step: number; value: number }, set: (v: number) => void, held = false) => (
+  /** A slider as the original's: its name, its value, the track. One that changes what is chosen is a single undo step, taken as it is let go. */
+  const slider = (label: string, shows: string, r: { min: number; max: number; step: number; value: number }, set: (v: number) => void) => (
     <label className="mt-3 flex flex-col gap-1 text-[var(--color-text-muted)]">
       <span className="flex justify-between">{label}<span className="tabular-nums">{shows}</span></span>
       <input type="range" aria-label={label} aria-valuetext={shows} {...r} onChange={(e) => set(Number(e.target.value))}
-        onPointerDown={() => { if (held && picked.length) eraseBase.current = strokes.current; }}
-        onPointerUp={() => { if (held && picked.length) { const now = strokes.current; strokes.current = eraseBase.current; const keep = sel.current; commit(now); sel.current = keep; setSelN(keep.length); redraw(); } }} />
+        onPointerUp={endTrial} />
     </label>
   );
-  const tryLook = (p: Look) => { strokes.current = restyle(strokes.current, pickedIx, p); redraw(); };
+  const tryLook = (p: Look) => tryOut(restyle(strokes.current, pickedIx, p));
   const check = (label: string, on: boolean, set: (on: boolean) => void) => (
     <label className="flex cursor-pointer items-center gap-2 py-1 coarse:min-h-9"><input type="checkbox" checked={on} onChange={(e) => set(e.target.checked)} />{label}</label>
   );
@@ -4280,7 +4337,9 @@ function OpenBoard({ boardId, onGone }: { boardId: string; onGone: () => void })
         if (sound && onto) { cards.current?.noteOn(onto)?.take(sound); return; }
         if (sound) { setNote("To keep a recording here, drop it on a notebook's card: Add, New notebook puts one on the board."); return; }
         files.filter((f) => f.type.startsWith("image/")).forEach((f, k) => { const r = new FileReader(); r.onload = () => addImage(String(r.result), [x + k * 24, y + k * 24]); r.readAsDataURL(f); });
-        if (files.some((f) => f.type === "application/pdf" || /\.pdf$/i.test(f.name))) void paths.then(({ paths: ps }) => { // a PDF: the pages panel opens with it, to pick which pages
+        const pdfs = files.some((f) => f.type === "application/pdf" || /\.pdf$/i.test(f.name));
+        if (!pdfs && !files.some((f) => f.type.startsWith("image/"))) setNote("A board takes pictures and PDF files.");
+        if (pdfs) void paths.then(({ paths: ps }) => { // a PDF: the pages panel opens with it, to pick which pages
           const p = ps.find((q) => /\.pdf$/i.test(q.path))?.path;
           if (p && !phoneStandalone()) setPdf({ path: p, pages: "1" }); else setNote("This window can't read where a dropped PDF lives: use the PDF button.");
         });
@@ -4305,7 +4364,7 @@ function OpenBoard({ boardId, onGone }: { boardId: string; onGone: () => void })
       />
       <div aria-hidden className="pointer-events-none absolute inset-0 overflow-hidden"><div ref={mathLayer} className="absolute left-0 top-0 origin-top-left" /></div>
       <div ref={cardsHost} className="mz-gc-host" onFocus={focusSeen} />
-      {soundDialog}
+      {askDialog}
       <div ref={emptyHost} aria-hidden className="pointer-events-none absolute left-0 top-0" />
       <canvas ref={overCv} aria-hidden className="pointer-events-none absolute left-0 top-0" width={0} height={0} />
       {liveCards.map((l) => createPortal( // the real chat in each card that has one ready; Esc gives the keys back (and glides back)
@@ -4454,7 +4513,7 @@ function OpenBoard({ boardId, onGone }: { boardId: string; onGone: () => void })
             {head("Fill")}
             <div className={FIVE}>{FILLS.map((f) => swatch(f, (picked.length ? firstShape?.f ?? "" : fillIn) === f, f ? (f === "ink" ? "Fill with ink" : f === "paper" ? "Fill with the paper" : `Fill ${f}`) : "No fill", () => { setFillIn(f); onLook({ f }); }))}</div>
           </>)}
-          {sizeCtx && slider("Opacity", `${Math.round(opacityNow * 100)}%`, { min: 0.1, max: 1, step: 0.05, value: opacityNow }, (v) => { (markerCtx ? setMarkerO : setOpacity)(v); if (picked.length) tryLook({ o: v }); }, true)}
+          {sizeCtx && slider("Opacity", `${Math.round(opacityNow * 100)}%`, { min: 0.1, max: 1, step: 0.05, value: opacityNow }, (v) => { (markerCtx ? setMarkerO : setOpacity)(v); if (picked.length) tryLook({ o: v }); })}
           {penCtx && (<>
             {tool === "pen" && slider("Pressure", percentOr(shown.pressure, "Off"), { min: 0, max: 0.95, step: 0.05, value: shown.pressure }, (v) => setApp(pressurePatch(v)))}
             {tool === "pen" && shown.pressure > 0 && (
@@ -4503,7 +4562,7 @@ function OpenBoard({ boardId, onGone }: { boardId: string; onGone: () => void })
             <button type="button" className="mt-3 w-full rounded-lg bg-[var(--color-bg)] px-2 py-1 text-[var(--color-text-muted)] hover:text-[var(--color-text)]"
               onClick={() => applyAll((all, ix) => all.map((it, i) => (ix.includes(i) && it.t === "shape" && it.cv ? { ...it, cv: undefined } : it)))}>Straighten</button>
           )}
-          {(picked.length ? firstShape?.k === "rect" : tool === "rect") && (() => { const v = picked.length ? firstShape?.rr ?? 0 : corners; return slider("Corners", `${v}`, { min: 0, max: 40, step: 1, value: v }, (rr) => { setCorners(rr); if (picked.length) tryLook({ rr }); }, true); })()}
+          {(picked.length ? firstShape?.k === "rect" : tool === "rect") && (() => { const v = picked.length ? firstShape?.rr ?? 0 : corners; return slider("Corners", `${v}`, { min: 0, max: 40, step: 1, value: v }, (rr) => { setCorners(rr); if (picked.length) tryLook({ rr }); }); })()}
           {textCtx && (<>
             {head("Text size")}
             <div className="flex rounded-lg bg-[var(--color-bg)] p-0.5">
@@ -4639,7 +4698,7 @@ function OpenBoard({ boardId, onGone }: { boardId: string; onGone: () => void })
             {palette.map((c) => inkDot(c, colourNow === c, c === "ink" ? "Ink colour" : `Colour ${c}`, () => onColour(c)))}
             <label title="Any colour" className="mz-focus-wrap relative grid h-8 w-10 shrink-0 cursor-pointer place-items-center coarse:h-9">
               <span aria-hidden className="block h-[22px] w-[22px] rounded-full coarse:h-[26px] coarse:w-[26px]" style={{ background: "conic-gradient(red, yellow, lime, cyan, blue, magenta, red)" }} />
-              <input type="color" aria-label="Any colour" value={/^#[0-9a-f]{6}$/i.test(colourNow ?? "") ? colourNow! : "#4f6bff"} onChange={(e) => onColour(e.target.value, true)} className="absolute inset-0 cursor-pointer opacity-0" />
+              <input type="color" aria-label="Any colour" value={/^#[0-9a-f]{6}$/i.test(colourNow ?? "") ? colourNow! : "#4f6bff"} ref={(el) => { if (el) el.onchange = () => { endTrial(); pickColour(el.value, true); }; /* the picker closed: this is the one */ }} onChange={(e) => { if (picked.length) tryOut(recolour(strokes.current, pickedIx, e.target.value)); pickColour(e.target.value); }} className="absolute inset-0 cursor-pointer opacity-0" />
             </label>
             <button type="button" aria-label="Pick a colour from the board" title="Pick a colour from the board" aria-pressed={dropper} onClick={() => setDropper((d) => !d)}
               className={`grid h-8 w-8 shrink-0 place-items-center rounded-full coarse:h-10 coarse:w-10 ${dropper ? "mz-ink-on" : "text-[var(--color-text-muted)] hover:bg-[var(--color-panel-hover)] hover:text-[var(--color-text)]"}`}><Pipette size={15} /></button>
@@ -4788,10 +4847,10 @@ function OpenBoard({ boardId, onGone }: { boardId: string; onGone: () => void })
             onPointerMove={(e) => { if (e.buttons) { winOff.current = { dx: winOff.current.dx + e.movementX, dy: winOff.current.dy + e.movementY }; redraw(); } }}>
             <GripHorizontal size={16} aria-hidden />
           </div>
-          <GraphPanel key={JSON.stringify(chosen()[0])} g={chosen()[0] as BoardGraph} arcStep={arcStep}
+          <GraphPanel key={JSON.stringify({ ...chosen()[0], az: 0, el: 0 })} /* its view is turned in place: made anew, the slider would leave the hand */ g={chosen()[0] as BoardGraph} arcStep={arcStep}
             onArc={() => { arcPts.current = []; const on = arcStep === 0; setArcStep(on ? 1 : 0); setNote(on ? "Tap where the arc starts, on the graph" : null); }}
-            onPreview={(g) => { const next = [...strokes.current]; graphBase.current ??= strokes.current; next[sel.current[0]!] = g; strokes.current = next; redraw(); }}
-            onApply={(g) => { if (graphBase.current) { strokes.current = graphBase.current; graphBase.current = null; } const i = sel.current[0]!, keep = sel.current; const next = [...strokes.current]; next[i] = g; commit(next); sel.current = keep; setSelN(1); redraw(); }} />
+            onPreview={(g) => { const next = [...strokes.current]; next[sel.current[0]!] = g; tryOut(next); }} onLetGo={endTrial}
+            onApply={(g) => { const i = sel.current[0]!, keep = sel.current; const next = [...strokes.current]; next[i] = g; commit(next); sel.current = keep; setSelN(1); redraw(); }} />
         </div>
       , layerRef.current)}
       {regionPick && canvasRef.current && wrapRef.current && createPortal(<RegionPick canvas={canvasRef.current} view={view} redraw={redraw} done={regionPick} />, wrapRef.current)}
@@ -4949,7 +5008,12 @@ function OpenBoard({ boardId, onGone }: { boardId: string; onGone: () => void })
           </div>
         </div>
       )}
-      {state !== "ready" && (
+      {state === NOT_OPENED ? ( // over the whole board: nothing is drawn on one that isn't open
+        <div role="alert" className="absolute inset-0 z-20 flex flex-col items-center justify-center gap-3 bg-[var(--color-bg)] p-6 text-center text-sm text-[var(--color-text)]">
+          <p>{state}</p>
+          <button type="button" className="rounded-md border border-[var(--color-border)] px-3 py-1.5 text-xs hover:bg-[var(--color-panel-hover)] coarse:min-h-11" onClick={() => { setState("loading"); void loadRef.current(); }}>Try again</button>
+        </div>
+      ) : state !== "ready" && (
         state === "loading" ? <p className="absolute inset-x-0 top-14 text-center text-xs text-[var(--color-text-muted)]">Loading the board…</p>
           : <p role="alert" className="pointer-events-none absolute left-1/2 top-16 z-20 max-w-[min(512px,90%)] -translate-x-1/2 rounded-lg border border-[var(--color-danger)] bg-[var(--color-panel)] px-3 py-2 text-sm text-[var(--color-text)] shadow-md">{state}</p>
       )}
@@ -5130,7 +5194,7 @@ function CalcPanel({ text, onText, onPlace, onClose }: { text: string; onText: (
 }
 
 /** What a selected graph plots: its functions, one a line, and its ranges (a blank y range follows the curves). */
-function GraphPanel({ g, onApply, onPreview, onArc, arcStep }: { g: BoardGraph; onApply: (g: BoardGraph) => void; onPreview: (g: BoardGraph) => void; onArc: () => void; arcStep: number }) {
+function GraphPanel({ g, onApply, onPreview, onLetGo, onArc, arcStep }: { g: BoardGraph; onApply: (g: BoardGraph) => void; onPreview: (g: BoardGraph) => void; onLetGo: () => void; onArc: () => void; arcStep: number }) {
   const three = g.dim === 3, rad = Math.PI / 180;
   // The original's 2D / 3D switch: a 3D graph starts on a square floor, with z following the surface.
   const setDim = (d: 2 | 3) => {
@@ -5140,13 +5204,10 @@ function GraphPanel({ g, onApply, onPreview, onArc, arcStep }: { g: BoardGraph; 
     onApply({ ...g, dim: 3, x0: +x0.toFixed(4), x1: +x1.toFixed(4), y0: +x0.toFixed(4), y1: +x1.toFixed(4), fns: g.fns.length === 1 && /^\s*sin\(x\)\s*$/.test(g.fns[0]!) ? ["sin(x)*cos(y)"] : g.fns });
   };
   const turn = (k: "az" | "el", label: string, min: number, max: number) => {
-    const now = Math.round(((g[k] ?? VIEW3[k]) / rad));
-    let v = now;
     return (
       <label className="flex items-center gap-1.5">{label}
-        <input type="range" aria-label={label} min={min} max={max} step={1} defaultValue={now} className="flex-1"
-          onInput={(e) => { v = +e.currentTarget.value; onPreview({ ...g, [k]: v * rad }); }}
-          onPointerUp={() => v !== now && onApply({ ...g, [k]: v * rad })} onKeyUp={() => v !== now && onApply({ ...g, [k]: v * rad })} />
+        <input type="range" aria-label={label} min={min} max={max} step={1} value={Math.round((g[k] ?? VIEW3[k]) / rad)} className="flex-1"
+          onChange={(e) => onPreview({ ...g, [k]: +e.target.value * rad })} onPointerUp={onLetGo} />
       </label>
     );
   };

@@ -18,7 +18,9 @@ const asked = <T>(r: IDBRequest<T>) => new Promise<T>((ok, bad) => { r.onsuccess
 const store = async (mode: IDBTransactionMode) => {
   const open = indexedDB.open("mz-board-thumbs", 1);
   open.onupgradeneeded = () => open.result.createObjectStore("thumbs");
-  return (await asked(open)).transaction("thumbs", mode).objectStore("thumbs");
+  const db = await asked(open);
+  db.onversionchange = () => db.close(); // forgetConnection deletes it, and an open one would hold that up
+  return db.transaction("thumbs", mode).objectStore("thumbs");
 };
 
 const lookOf = (b: Board) => { const { ink, bg } = boardColours(b); return `${b.updatedAt} ${ink} ${bg}`; };

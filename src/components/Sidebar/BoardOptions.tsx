@@ -16,7 +16,8 @@ import { ContextMenu, MenuHead } from "./rows";
 
 interface Ask {
   id: string;
-  mode: "menu" | "rename" | "delete";
+  /** "chat": a new name for the chat `id`. */
+  mode: "menu" | "rename" | "delete" | "chat";
   x?: number;
   y?: number;
   /** Rename in the row itself, where the list has an input for it. */
@@ -31,6 +32,9 @@ export function openBoardMenu(e: React.MouseEvent, id: string, rename?: () => vo
   e.preventDefault();
   useBoardOptions.setState({ ask: { id, mode: "menu", ...menuPoint(e), rename } });
 }
+
+/** Its own dialog: the Mac app's window has no `window.prompt`. */
+export const askChatName = (id: string) => useBoardOptions.setState({ ask: { id, mode: "chat" } });
 
 export const askBoard = (id: string, mode: "rename" | "delete") => useBoardOptions.setState({ ask: { id, mode } });
 
@@ -57,14 +61,19 @@ export const whatGoes = (b: Pick<Board, "joined">) => b.joined
 export function BoardOptionsHost() {
   const ask = useBoardOptions((s) => s.ask);
   const board = useApp((s) => s.boards.find((b) => b.id === ask?.id));
-  if (!ask || !board) return null;
   const close = () => useBoardOptions.setState({ ask: null });
+  if (ask?.mode === "chat") {
+    const app = useApp.getState();
+    return <Rename key={ask.id} what="chat" title={app.chats.find((c) => c.id === ask.id)?.title ?? ""} onClose={close}
+      save={(next) => api.renameChat(ask.id, next).then(() => { app.setChatTitle(ask.id, next); return app.refreshChats(); })} />;
+  }
+  if (!ask || !board) return null;
   const { id, title } = board;
   if (ask.mode === "delete") {
     return <ConfirmDelete name={title} detail={whatGoes(board)} onCancel={close}
       onConfirm={() => { close(); void api.deleteBoard(id).catch(reportError("Couldn't delete the board")); }} />;
   }
-  if (ask.mode === "rename") return <RenameBoard key={id} id={id} title={title} onClose={close} />;
+  if (ask.mode === "rename") return <Rename key={id} what="board" title={title} onClose={close} save={(next) => api.updateBoard(id, { title: next })} />;
   const item = (label: string, icon: React.ReactNode, run: () => void, danger = false) => ({ label, icon, danger, onClick: () => { close(); run(); } });
   const opens = (run: () => void) => () => { run(); if (phoneNow()) useApp.getState().setSidebarOpen(false); };
   const app = useApp.getState();
@@ -84,17 +93,17 @@ export function BoardOptionsHost() {
   );
 }
 
-function RenameBoard({ id, title, onClose }: { id: string; title: string; onClose: () => void }) {
+function Rename({ what, title, save, onClose }: { what: "board" | "chat"; title: string; save: (title: string) => Promise<unknown>; onClose: () => void }) {
   const [value, setValue] = useState(title);
   return (
-    <Modal onClose={onClose} header={<ModalTitle>Rename board</ModalTitle>} size="dialog" className="w-[23.75rem]">
+    <Modal onClose={onClose} header={<ModalTitle>Rename {what}</ModalTitle>} size="dialog" className="w-[23.75rem]">
       <form className="flex gap-2 p-4" onSubmit={(e) => {
         e.preventDefault();
         onClose();
         const next = value.trim();
-        if (next && next !== title) void api.updateBoard(id, { title: next }).catch(reportError("Couldn't rename the board"));
+        if (next && next !== title) void save(next).catch(reportError(`Couldn't rename the ${what}`));
       }}>
-        <input autoFocus aria-label="Board name" value={value} onChange={(e) => setValue(e.target.value)} onFocus={(e) => e.target.select()} className="input min-w-0 flex-1" />
+        <input autoFocus aria-label={what === "board" ? "Board name" : "Chat name"} value={value} onChange={(e) => setValue(e.target.value)} onFocus={(e) => e.target.select()} className="input min-w-0 flex-1" />
         <button type="submit" disabled={!value.trim()} className="rounded border border-[var(--color-border)] px-3 py-1.5 text-xs hover:bg-[var(--color-panel-hover)] disabled:opacity-50">Rename</button>
       </form>
     </Modal>

@@ -35,6 +35,7 @@ export function useBoardSound(o: Opts) {
   const raf = useRef(0);
   const lastPos = useRef(0);
   const stopRef = useRef(() => {});
+  const asking = useRef(false), gone = useRef(false); // the microphone or the sound is on its way; the tab is closed
   const { replay, recAt, events, redraw, save, say, boardId, source } = o;
 
   const halt = useCallback(() => {
@@ -53,7 +54,7 @@ export function useBoardSound(o: Opts) {
   // A new or removed recording means the cached audio is stale.
   useEffect(() => { audio.current = null; }, [ms, boardId]);
   // The tab closed while it records: the sound so far is kept (the recorder's own stop saves it and lets the microphone go).
-  useEffect(() => () => { halt(); stopRef.current(); replay.current = null; }, [halt, replay]);
+  useEffect(() => { gone.current = false; return () => { gone.current = true; halt(); stopRef.current(); replay.current = null; }; }, [halt, replay]);
 
   // One not saved yet outlives the tab: say so when the board is opened again, and when it lands.
   const heard = useRef(say);
@@ -65,15 +66,20 @@ export function useBoardSound(o: Opts) {
   }, [boardId]);
 
   const start = async () => {
+    if (asking.current || rec.current) return; // pressed again while the microphone is asked for: a second one would never be let go
     let full = false;
     const waits = heldSound(boardId);
     if (waits) { say(waits); void trySound(boardId); return; }
+    asking.current = true;
     try {
       if (!navigator.mediaDevices?.getUserMedia || typeof MediaRecorder === "undefined") throw new Error("This window cannot record sound.");
       const stream = await navigator.mediaDevices.getUserMedia({ audio: true });
+      if (gone.current) { stream.getTracks().forEach((t) => t.stop()); return; }
       const r = recordSound(stream, () => { full = true; stopRef.current(); }, (sound) => {
-        const len = Math.max(1, rec.current?.len ?? 1);
-        rec.current = null;
+        const lost = recAt.current; // it stopped by itself: the microphone was unplugged, or taken away
+        const len = Math.max(1, lost !== null ? Math.round(performance.now() - lost) : rec.current?.len ?? 1);
+        rec.current = recAt.current = null;
+        setMode("idle");
         const marks = events.current;
         const src = new Promise<string>((ok, no) => {
           const fr = new FileReader();
@@ -83,13 +89,13 @@ export function useBoardSound(o: Opts) {
         });
         save();
         void keepSound(boardId, async () => api.setBoardAudio(boardId, await src, len, source, marks), len,
-          full ? "The recording reached the most a board holds, so it stopped there and was saved." : "The sound is saved with the board. Press play to hear it with the drawing.");
+          lost !== null ? "The microphone went away, so the recording stopped there and was saved." : full ? "The recording reached the most a board holds, so it stopped there and was saved." : "The sound is saved with the board. Press play to hear it with the drawing.");
       });
       events.current = [];
       rec.current = { r, stream, len: 0 };
       recAt.current = performance.now();
       setMode("recording");
-    } catch (e) { say(plainError(e)); }
+    } catch (e) { say(plainError(e)); } finally { asking.current = false; }
   };
   const stop = () => {
     if (!rec.current || recAt.current === null) return;
@@ -109,9 +115,12 @@ export function useBoardSound(o: Opts) {
   }, [redraw, replay]);
   /** Play from the start, from where it was paused, or from `from` ms in (the original's Play from here). */
   const play = async (from?: number) => {
+    if (asking.current) return;
+    asking.current = true;
     try {
       if (!audio.current) {
         const got = await api.getBoardAudio(boardId);
+        if (gone.current) return;
         events.current = got.events ?? [];
         const a = new Audio(got.src);
         a.onended = finish;
@@ -123,8 +132,9 @@ export function useBoardSound(o: Opts) {
       replay.current = a.currentTime * 1000;
       await a.play();
       setMode("playing");
+      cancelAnimationFrame(raf.current);
       raf.current = requestAnimationFrame(tick);
-    } catch (e) { say(plainError(e)); }
+    } catch (e) { say(plainError(e)); } finally { asking.current = false; }
   };
   const pause = () => { halt(); setMode("paused"); };
   const seek = (t: number) => { if (audio.current) { audio.current.currentTime = t / 1000; replay.current = t; setPos(t); redraw(); } };

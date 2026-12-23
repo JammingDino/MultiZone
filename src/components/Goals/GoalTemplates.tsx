@@ -6,6 +6,7 @@ import { reportError } from "@/lib/reportError";
 import { plainError } from "@/lib/errors";
 import { templateHistory, type GoalTemplate } from "@/lib/goals";
 import * as api from "@/lib/tauri";
+import { oneAtATime } from "@/lib/oneAtATime";
 
 const BTN = "inline-flex items-center gap-1.5 rounded-md border border-[var(--color-border)] px-2.5 py-1 text-xs coarse:min-h-11 coarse:py-2 hover:border-[var(--color-accent)] hover:text-[var(--color-accent)] disabled:opacity-50";
 
@@ -67,16 +68,17 @@ export function SaveAsTemplate({ goalId, title, hasFolder, open, setOpen }: { go
   const [error, setError] = useState<string | null>(null);
   const [saved, setSaved] = useState<string | null>(null);
   useEffect(() => { if (open) { setName(title); setSaved(null); } }, [open]); // each time it opens
+  const [one] = useState(oneAtATime);
   const save = () => {
     setError(null);
-    api.saveGoalTemplate(goalId, name.trim(), keep).then((t) => { setOpen(false); setSaved(t.name); }, (e) => setError(plainError(e)));
+    return api.saveGoalTemplate(goalId, name.trim(), keep).then((t) => { setOpen(false); setSaved(t.name); }, (e) => setError(plainError(e)));
   };
   return (
     <>
       {saved && <span role="status" className="self-center text-xs text-[var(--color-text-muted)]">Saved “{saved}”. Find it under New goal, From a template.</span>}
       {open && (
         <Modal onClose={() => setOpen(false)} header={<ModalTitle>Save as template</ModalTitle>} size="dialog" className="w-[25rem]">
-          <form className="space-y-3 p-4" onSubmit={(e) => { e.preventDefault(); if (name.trim()) save(); }}>
+          <form className="space-y-3 p-4" onSubmit={(e) => { e.preventDefault(); if (name.trim()) void one(save); }}>
             <label className="block text-xs text-[var(--color-text-muted)]">Name
               <input autoFocus className="mt-1 w-full rounded border border-[var(--color-border)] bg-[var(--color-bg)] px-2 py-1.5 text-sm text-[var(--color-text)] outline-none focus:border-[var(--color-accent)]" value={name} onChange={(e) => setName(e.target.value)} />
             </label>

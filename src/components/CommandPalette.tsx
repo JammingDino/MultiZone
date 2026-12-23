@@ -1,3 +1,4 @@
+import { ask as askYesNo } from "@tauri-apps/plugin-dialog";
 import { archiveChat, bringBack } from "@/lib/archiveActions";
 import { goneChats, liveChats } from "@/lib/archive";
 import { openEverything } from "@/lib/everything";
@@ -198,7 +199,8 @@ function Palette() {
             id: `act:graphics:${id}`, label: `Graphics: ${name}`, detail: "Which chip draws the app, from the next start", group: "Actions" as const, icon: <SettingsIcon size={14} />,
             run: go(() => {
               s.setAppSettings({ graphics: id });
-              if (window.confirm(`MultiZone will draw with the ${name} from the next start. Restart now?`)) void restartApp().catch(reportError("Couldn't restart"));
+              // Not window.confirm: in the app window that asks nothing and is always yes.
+              void askYesNo(`MultiZone will draw with the ${name} from the next start. Restart now?`).then((yes) => (yes ? restartApp() : undefined)).catch(reportError("Couldn't restart"));
             }),
           }))
         : []),

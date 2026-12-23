@@ -273,7 +273,7 @@ export function Sidebar() {
               </button>
             ))}
           </div>
-          <button ref={searchBtn} type="button" onClick={() => setSearchOpen(true)} title="Search chats and boards" aria-label="Search" className={`${SQUARE} border-transparent text-[var(--color-text-muted)]`}>
+          <button ref={searchBtn} type="button" onClick={() => setSearchOpen(true)} title="Search chats, boards and projects" aria-label="Search" className={`${SQUARE} border-transparent text-[var(--color-text-muted)]`}>
             <Search size={17} />
           </button>
         </div>

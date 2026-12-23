@@ -9,7 +9,9 @@ export type SideRow = { key: string; at: number; projectId: string | null; pinne
 export interface SideSection { id: string; rows: SideRow[] }
 
 export const chatRow = (chat: Chat): SideRow => ({ key: `chat:${chat.id}`, at: chat.updatedAt, projectId: chat.projectId, pinned: chat.pinnedAt ?? null, chat });
-export const boardRow = (board: Board): SideRow => ({ key: `board:${board.id}`, at: board.updatedAt, projectId: board.projectId, pinned: board.pinnedAt ?? null, board });
+/** When a board was last drawn or written on: its time in every list. A rename or a setting is not that. */
+export const drawnAt = (b: { drawnAt?: number; updatedAt: number }) => b.drawnAt ?? b.updatedAt;
+export const boardRow = (board: Board): SideRow => ({ key: `board:${board.id}`, at: drawnAt(board), projectId: board.projectId, pinned: board.pinnedAt ?? null, board });
 
 /**
  * The chats that stand by themselves, and the branches and sub-agents under each. A chat whose parent is not among

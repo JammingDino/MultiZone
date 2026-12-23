@@ -640,7 +640,18 @@ Fit was the weakest criterion, so every marker's note about it was read (323 mar
 
 **Left alone:** small words at 4K, the empty Files pane and how a board opens on a phone (questions for the user, above); a code block still scrolls sideways on a phone, since wrapping breaks drawings made of letters. A view the notebook moved is remembered as it is if the app is closed with the notebook open. Stills only, Chromium only, made-up data.
 
-**A full board moves as quickly as before** (24 cards, 8 writing, laptop size, production builds, old and new in turn, 2 to 3 runs each): 95 of 100 frames take 0.3 to 1.1 ms in both while panning, zooming and pinching. Processor share while cards write averaged 9.0% of one core before (6.8 to 11.8) and 10.8% after (8.6 to 12.6), 8 runs each. The page does the same number of layouts and style passes, and taking the new watcher off the cards changed nothing, so no cause was found; it may be this Mac's noise, but a rise of about 2 points is not ruled out.
+**A full board moves as quickly as before** (24 cards, 8 writing, laptop size, production builds, old and new in turn, 2 to 3 runs each): 95 of 100 frames take 0.3 to 1.1 ms in both while panning, zooming and pinching. Processor share was measured again on its own (T277, below).
+
+**Processor share, settled (T277, 24 Dec):** no rise in processor time could be shown, busy or quiet. Same made-up board and mock, each version's own app and production page, in turn; runs with other heavy work on the Mac left out by a limit set beforehand. Page and drawing together, % of one core, median (range):
+
+| State | 0.23.11 | This version | Runs | Could be chance |
+|---|---|---|---|---|
+| 24 cards, 8 writing, panes as they open | 10.4 (7.5 to 12.0) | 11.5 (7.9 to 15.5) | 13 / 14 | 24% |
+| The same, board over the whole window | 10.7 (8.5 to 12.7) | 10.8 (9.1 to 12.2) | 14 / 14 | 85% |
+| That board, nothing writing, 60 s | 0.5 (0.4 to 0.7) | 0.4 (0.3 to 0.5) | 6 / 6 | 29% |
+| Home, untouched, 60 s | 2.4 (2.1 to 2.5) | 2.3 (2.0 to 2.5) | 5 / 4 | 98% |
+
+The spread is this Mac's: the same work takes about twice as long on its slow cores, and each run gets another mix of cores. The kernel's count of instructions doesn't depend on that, and shows a small real rise in the page while cards write: 3% with equal board widths, 5% as the panes open (the board is also 3% wider there), so 0.2 to 0.4 points; the drawing process and both quiet states are level. It is spread thin. The watcher that hides a cut question runs once for each new piece of text, but a page without it did as much work (6 runs each), so the page was left alone. The app itself woke the computer 27 times a second more with 8 chats writing (87 to 114). About half of that was the new check that lets a stopped chat go, ten looks a second for each chat; all chats now look at the same moment (98). Processor time didn't change. Not measured: Windows, battery, one chat writing alone. The app part ran as a debug build.
 
 ## Round 36 against 0.23.11, marked blind (24 Dec)
 

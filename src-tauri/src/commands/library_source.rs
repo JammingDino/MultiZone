@@ -20,7 +20,7 @@ use crate::error::{AppError, AppResult};
 use crate::state::AppState;
 
 pub const INDEX_KIND: &str = "multizone.library";
-const SOURCE_KEY: &str = "library_source";
+pub(crate) const SOURCE_KEY: &str = "library_source";
 /// A pack bigger than this is refused: a library is text.
 const MAX_BYTES: usize = 8 * 1024 * 1024;
 

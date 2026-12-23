@@ -803,6 +803,8 @@ async function runEventStream() {
       void refreshMac();
       delay = 1000;
       await consumeEventStream(res.body);
+      // Ended politely (the API restarted, a proxy closed it): events are missed all the same, so it is a drop too.
+      throw new Error("events: ended");
     } catch {
       // Includes the ordinary case of the connection being closed by a router,
       // a sleeping laptop, or a Wi-Fi handover.

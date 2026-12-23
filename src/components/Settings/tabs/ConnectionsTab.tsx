@@ -257,12 +257,19 @@ function ProviderStep({ id, done }: { id: string; done: () => void }) {
   }, [id]); // eslint-disable-line react-hooks/exhaustive-deps
   useEffect(() => { if (exists) void test(); }, [test, exists]);
 
-  async function choose(now: Provider, model: string) {
-    // Read again: what this page last heard of may be older than what is stored, and all of it is saved.
-    await api.listProviders()
-      .then((all) => { const p = all.find((x) => x.id === now.id); return p && api.upsertProvider({ ...p, defaultModel: model || null }, p.updatedAt); })
-      .catch(reportError("Couldn't save the model"));
-    await refreshProviders();
+  // Every letter typed is a save: one at a time, and only the newest, or they turned each other down.
+  const wanted = useRef(""), saving = useRef<Promise<void>>(Promise.resolve());
+  function choose(now: Provider, model: string) {
+    wanted.current = model;
+    saving.current = saving.current.then(async () => {
+      if (wanted.current !== model) return;
+      // Read again: what this page last heard of may be older than what is stored, and all of it is saved.
+      await api.listProviders()
+        .then((all) => { const p = all.find((x) => x.id === now.id); return p && api.upsertProvider({ ...p, defaultModel: model || null }, p.updatedAt); })
+        .catch(reportError("Couldn't save the model"));
+      await refreshProviders().catch(() => {});
+    });
+    return saving.current;
   }
 
   if (!p) return <p className={`text-sm ${MUTED}`}>That service is gone.</p>;

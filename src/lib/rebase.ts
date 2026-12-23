@@ -41,6 +41,24 @@ export const keepKeys = <P extends object>(keys: (keyof P)[], where: (keyof P)[]
 
 type Stored = { id: string; updatedAt: number };
 
+export type ProviderForm = { name: string; baseUrl: string; apiKey: string | null; defaultModel: string | null };
+
+/**
+ * First-run setup's write. It hears of no change made elsewhere, so it reads the provider first: what wasn't typed here
+ * stays as stored, and a key typed here goes to the address it was typed for. `was`: what the form last agreed on.
+ */
+export async function setupWrite<P extends ProviderForm & Stored>(
+  api: { list: () => Promise<P[]>; write: (p: ProviderForm & { id?: string }, readAt?: number) => Promise<P> },
+  id: string | null | undefined,
+  was: ProviderForm | null | undefined,
+  mine: ProviderForm,
+): Promise<P> {
+  const only = ({ name, baseUrl, apiKey, defaultModel }: ProviderForm) => ({ name, baseUrl, apiKey, defaultModel });
+  const now = id ? (await api.list()).find((p) => p.id === id) : undefined;
+  if (!now || !was) return api.write(only(mine)); // none yet, or deleted elsewhere: the press asks for one
+  return api.write({ id: now.id, ...keepKeys<ProviderForm>(["apiKey"], ["baseUrl"], () => {})(only(was), only(mine), only(now)) }, now.updatedAt);
+}
+
 /**
  * Keeps an editor that saves itself in step with the stored item (the zone and skill editors): a change made elsewhere
  * is taken into the form, or the next save would write the old values back over it.
