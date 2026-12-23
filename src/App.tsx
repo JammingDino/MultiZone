@@ -37,8 +37,6 @@ import { useBackDismiss } from "./lib/useBackDismiss";
 import { dropTaps } from "./lib/mobileLayout";
 import { useLaunchPath } from "./lib/useLaunchPath";
 import { useAppData } from "./lib/useAppData";
-import { usePairLink } from "./lib/usePairLink";
-import { isPhoneApp, setPhoneMode } from "./lib/remote/phone";
 
 const Onboarding = part(() => import("./components/Onboarding/Onboarding").then((m) => m.Onboarding));
 const ImportSettingsDialog = part(() => import("./components/Settings/ImportSettingsDialog").then((m) => m.ImportSettingsDialog));
@@ -54,7 +52,8 @@ const PairingScreen = part(() => import("@/components/Remote/PairingScreen").the
  */
 /** The app's lists and settings, loaded only once there is a backend to ask. */
 function AppData() {
-  return useAppData();
+  useAppData();
+  return null;
 }
 
 function SidebarSlot() {
@@ -101,7 +100,6 @@ export default function App() {
   // Pairing ends on its own screen (naming the device, then a reload): the
   // session lands a step earlier, and without this the app took over there.
   const [pairingOpen, setPairingOpen] = useState(false);
-  const [pairLink, setPairLink] = usePairLink();
   useEffect(() => {
     if (remote.needsPairing) setPairingOpen(true);
   }, [remote.needsPairing]);
@@ -292,18 +290,12 @@ export default function App() {
     );
   }
 
-  if (remote.needsPairing || pairingOpen || pairLink) {
+  if (remote.needsPairing || pairingOpen) {
     return (
       <div className="h-full w-full overflow-hidden text-[var(--color-text)]">
         <BackgroundEffect />
         <div className="relative z-10 h-full w-full">
-          {/* A link's pairing goes on to work from that computer, also from a phone that was on its own. */}
-          <PairingScreen
-            key={pairLink ?? ""}
-            link={pairLink ?? undefined}
-            onCancel={() => setPairLink(null)}
-            onPaired={() => (pairLink && isPhoneApp() ? void setPhoneMode("computer") : window.location.reload())}
-          />
+          <PairingScreen onPaired={() => window.location.reload()} />
         </div>
       </div>
     );

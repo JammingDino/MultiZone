@@ -42,7 +42,7 @@ export interface FeedInput {
   /** The first question a chat's turn is paused on. */
   questions: Record<string, string>;
   /** Runs that stopped and wait for you: closed mid-run, provider gone, spending limit. */
-  stopped: Record<string, "closed" | "outage" | "paused" | "limit">;
+  stopped: Record<string, "closed" | "outage" | "limit">;
   goals: FeedGoal[];
   boards: FeedBoard[];
   projectName: (id: string | null) => string | undefined;
@@ -84,7 +84,7 @@ export function homeRows(f: FeedInput): { needs: HomeRow[]; rest: HomeRow[] } {
       ? { what: "question", text: locked ? "Asks you something" : `Asks: ${q}`, action: "Answer" }
       : stop === "limit"
       ? { what: "limit", text: "Stopped at its spending limit", action: "Open" }
-      : { what: "stopped", text: stop === "outage" ? "The model stopped answering" : stop === "paused" ? "Paused by Android" : "Stopped when MultiZone closed", action: "Resume" };
+      : { what: "stopped", text: stop === "outage" ? "The model stopped answering" : "Stopped when MultiZone closed", action: "Resume" };
     rows.push(row);
     seen.add(id);
   }

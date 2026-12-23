@@ -4,9 +4,6 @@
 //! start and end (`active_streams`), so it tells a small Kotlin plugin (`KeepAlivePlugin.kt`) how many are active: one
 //! or more holds a foreground service and a wake lock, none lets go. The page cannot do this: its JavaScript is paused
 //! with the screen off, so a run that ended then would never release them. Everywhere but Android this is nothing.
-//!
-//! Android 15 allows this kind of service 6 hours a day in the background. When they run out the service stops
-//! itself, says so in a notification, and tells [`pause_all`] here to stop every run so that it can be resumed.
 use std::collections::HashMap;
 use std::sync::atomic::AtomicBool;
 use std::sync::Arc;
@@ -64,45 +61,11 @@ pub fn plugin() -> tauri::plugin::TauriPlugin<tauri::Wry> {
         .setup(|_app, _api| {
             #[cfg(target_os = "android")]
             {
-                let h = _api.register_android_plugin("com.multizone.desktop", "KeepAlivePlugin")?;
-                // Straight from the service to here: the page may be asleep.
-                let app = _app.clone();
-                let out_of_time = tauri::ipc::Channel::<serde_json::Value>::new(move |_| {
-                    let app = app.clone();
-                    tauri::async_runtime::spawn(async move { pause_all(app).await });
-                    Ok(())
-                });
-                if let Err(e) = h.run_mobile_plugin::<serde_json::Value>("watch", serde_json::json!({ "channel": out_of_time })) {
-                    eprintln!("keep_alive: watch failed: {e}");
-                }
-                let _ = HANDLE.set(h);
+                let _ = HANDLE.set(_api.register_android_plugin("com.multizone.desktop", "KeepAlivePlugin")?);
             }
             Ok(())
         })
         .build()
-}
-
-/// Stop every run, the way Stop does (what is written is saved), but marked so it offers Resume.
-#[cfg(target_os = "android")]
-async fn pause_all(app: tauri::AppHandle) {
-    use tauri::Manager;
-    if app.try_state::<crate::state::AppState>().is_none() { return }
-    crate::goals::hold_for_android(&app).await;
-    stop_all(&app, true).await;
-}
-
-/// Stop every run on this phone; `paused` marks each so it offers Resume.
-#[cfg(target_os = "android")]
-pub(crate) async fn stop_all(app: &tauri::AppHandle, paused: bool) {
-    use tauri::Manager;
-    let Some(state) = app.try_state::<crate::state::AppState>() else { return };
-    let ids: Vec<String> = state.active_streams.read().await.keys().cloned().collect();
-    for id in ids {
-        if paused {
-            crate::commands::messages::resume::mark_paused(&state.db, &id).await;
-        }
-        crate::commands::messages::cancel_chat(app, &state.active_streams, &state.tool_approvals, &id).await;
-    }
 }
 
 /// Tell the shell how many runs are active now (the size of `active_streams`). Only a change is sent.

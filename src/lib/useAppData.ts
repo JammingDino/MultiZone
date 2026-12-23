@@ -2,7 +2,6 @@ import { useEffect } from "react";
 import { useApp } from "@/store/app";
 import * as api from "@/lib/tauri";
 import { openPacks } from "@/lib/packs";
-import { useConfirmDelete } from "@/components/common/ConfirmDelete";
 import { loadUiRow } from "@/lib/uiState";
 import { createResumeGate } from "@/lib/resumeGate";
 import { planIntake, type ShareIntake } from "@/lib/shareIntake";
@@ -42,7 +41,6 @@ function loadAppData(): Promise<unknown> {
  * and starting with it hidden left every zone chat unable to send.
  */
 export function useAppData() {
-  const [ask, dialog] = useConfirmDelete();
   useEffect(() => {
     if (primed) primed = false;
     else void loadAppData();
@@ -77,12 +75,7 @@ export function useAppData() {
           if (plan.note) reportError("Share to MultiZone")(new Error(plan.note));
         } else s.triggerNewChat(null);
         void s.setActiveChat(null);
-      } else if (plan.kind === "install") {
-        // Any app or web page can send this link: say where it points before anything connects there.
-        void ask({ name: plan.from.host, action: "Download", detail: `A link asks to fetch a pack from ${plan.from.href}. You'll see what is in it first; nothing is installed yet.` })
-          .then((ok) => (ok ? api.openInstallLink(plan.link).then((r) => openPacks({ install: r.pack })) : undefined))
-          .catch(reportError("Couldn't open the pack link"));
-      }
+      } else if (plan.kind === "install") void api.openInstallLink(plan.link).then((r) => openPacks({ install: r.pack })).catch(reportError("Couldn't open the pack link"));
       else if (plan.kind === "board") void newBoard().catch(reportError("Couldn't make the board"));
     };
     const take = () => void import("@tauri-apps/api/core").then((m) => m.invoke<ShareIntake>("take_share_intake")).then(run).catch(reportError("Couldn't open what was shared"));
@@ -165,6 +158,4 @@ export function useAppData() {
     });
     return () => { unlisten.then((fn) => fn()); };
   }, []);
-
-  return dialog;
 }

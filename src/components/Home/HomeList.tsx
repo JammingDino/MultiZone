@@ -64,8 +64,8 @@ export function useHomeFeed(on: boolean) {
       if (list?.length) questions[id] = list[0].questions[0]?.question ?? "";
       else delete questions[id];
     }
-    const stopped: Record<string, "closed" | "outage" | "paused" | "limit"> = {};
-    for (const [id, r] of Object.entries(interrupted)) if (r.reason !== "stopped") stopped[id] = r.reason === "outage" || r.reason === "paused" ? r.reason : "closed";
+    const stopped: Record<string, "closed" | "outage" | "limit"> = {};
+    for (const [id, r] of Object.entries(interrupted)) if (r.reason !== "stopped") stopped[id] = r.reason === "outage" ? "outage" : "closed";
     for (const id of Object.keys(spend)) stopped[id] = "limit";
     const names = new Map(projects.map((p) => [p.id, p.name]));
     return homeRows({

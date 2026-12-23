@@ -19,20 +19,17 @@ class MainActivity : TauriActivity() {
     web = webView
   }
 
-  // A share, a multizone:// link, a launcher shortcut or the notification's Stop is kept for the page to take (ShareIntakePlugin); a running page
-  // is told to look. Stop too: an activity Android made anew for it has no page yet, and that page knows of no runs.
+  // A share or a launcher shortcut is kept for the page to take (ShareIntakePlugin); a running page is told to look.
   private fun stash(i: Intent?) {
     if (i != null && (i.action == Intent.ACTION_SEND || i.action == Intent.ACTION_SEND_MULTIPLE ||
-        (i.action == Intent.ACTION_VIEW && i.data?.scheme == "multizone") ||
-        i.action == ShareIntakePlugin.ACTION_NEW_CHAT || i.action == ShareIntakePlugin.ACTION_NEW_BOARD ||
-        i.getBooleanExtra(KeepAliveService.EXTRA_STOP_ALL, false))) pending = i
+        i.action == ShareIntakePlugin.ACTION_NEW_CHAT || i.action == ShareIntakePlugin.ACTION_NEW_BOARD)) pending = i
   }
 
   // The notification's Stop: the page owns the runs, so it is asked to stop them all.
   override fun onNewIntent(intent: Intent) {
     super.onNewIntent(intent)
     stash(intent)
-    web?.evaluateJavascript("window.__mzShareIntake && window.__mzShareIntake(); window.__mzPairIntake && window.__mzPairIntake()", null)
+    web?.evaluateJavascript("window.__mzShareIntake && window.__mzShareIntake()", null)
     if (intent.getBooleanExtra(KeepAliveService.EXTRA_STOP_ALL, false)) {
       web?.evaluateJavascript("window.__mzStopAll && window.__mzStopAll()", null)
     }

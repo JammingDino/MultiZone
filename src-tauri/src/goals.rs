@@ -1322,10 +1322,6 @@ async fn plan_turn(app: &AppHandle, goal: &Goal) -> AppResult<()> {
     let start = now_ts();
     run_send_entry(&EngineCtx::from_state(&state), &StreamSink::tauri(app.clone()), &lead, parts, goal_turn(&goal)).await?;
     if items(&db, &goal.id).await?.is_empty() {
-        // Android cut the lead off: resuming writes the plan again.
-        if cut_by_android(&db, &lead).await {
-            return Ok(());
-        }
         let failed = crate::events::turn_error_since(&db, &lead, start).await.ok().flatten();
         let why = failed.map_or_else(|| "The lead wrote no plan.".to_string(), |e| format!("The lead's turn failed: {e}"));
         set_note(&db, &goal.id, Some(&format!("{why} It tries again at the next check-in; or add items yourself."))).await;
@@ -1540,12 +1536,6 @@ async fn finish_item(app: &AppHandle, goal_id: &str, item_id: &str, turn_error: 
     let it = item(&db, item_id).await?;
     if goal.status == "cancelled" || it.status != "working" {
         return Ok(());
-    }
-    // It stays "working" until the goal is resumed.
-    if let Some(chat) = &it.chat_id {
-        if cut_by_android(&db, chat).await {
-            return Ok(());
-        }
     }
     if goal.general() {
         return finish_result(app, &goal, &it, turn_error).await;
@@ -1950,23 +1940,6 @@ pub async fn pause(app: &AppHandle, id: &str) -> AppResult<Goal> {
     get(&db, id).await
 }
 
-/// Android's background time ran out: nothing new starts until the user resumes. Call before the runs are cancelled.
-#[cfg_attr(not(target_os = "android"), allow(dead_code))]
-pub async fn hold_for_android(app: &AppHandle) {
-    let db = app.state::<AppState>().db.clone();
-    for g in list(&db).await.unwrap_or_default() {
-        // `pause` refuses a goal that isn't planning or running.
-        if pause(app, &g.id).await.is_ok() {
-            set_note(&db, &g.id, Some("Paused: Android stopped its background work. Resume the goal to carry on.")).await;
-        }
-    }
-}
-
-/// Android cut the chat's latest turn off: what it wrote is not an answer to judge.
-async fn cut_by_android(db: &SqlitePool, chat: &str) -> bool {
-    crate::commands::messages::resume::interrupted_turn(db, chat).await.is_some_and(|i| i.reason == "paused")
-}
-
 /// Resume a paused goal, or one stopped at its cap (optionally with a new cap).
 pub async fn resume(app: &AppHandle, id: &str, cap_usd: Option<f64>) -> AppResult<Goal> {
     let db = app.state::<AppState>().db.clone();
@@ -1983,15 +1956,6 @@ pub async fn resume(app: &AppHandle, id: &str, cap_usd: Option<f64>) -> AppResul
     let status = if items(&db, id).await?.is_empty() { "planning" } else { "running" };
     set_status(&db, id, status, None).await?;
     enable_schedule(app, &goal, true).await;
-    // Workers Android cut off carry on where they stopped.
-    // shortcut: a worker the user resumes by hand from its chat is only judged at the next app start.
-    for it in items(&db, id).await?.iter().filter(|i| i.status == "working") {
-        if let Some(chat) = &it.chat_id {
-            if cut_by_android(&db, chat).await {
-                spawn_worker_turn(app, &goal, &it.id, chat, None);
-            }
-        }
-    }
     changed(app, id, None);
     kick(app, id);
     get(&db, id).await
@@ -2266,7 +2230,7 @@ async fn left_at(db: &SqlitePool, it: &GoalItem) -> Option<LeftAt> {
         return None;
     }
     Some(match crate::commands::messages::resume::interrupted_turn(db, &chat).await {
-        Some(i) if matches!(i.reason, "crash" | "paused") => LeftAt::MidTurn(chat),
+        Some(i) if i.reason == "crash" => LeftAt::MidTurn(chat),
         _ => LeftAt::TurnOver(crate::events::turn_error_since(db, &chat, it.updated_at).await.ok().flatten()),
     })
 }
@@ -2788,13 +2752,6 @@ mod tests {
         assert_eq!(left_at(&db, &it).await, Some(LeftAt::TurnOver(None)));
         it.updated_at = now_ts() + 60_000;
         assert_eq!(left_at(&db, &it).await, None, "sent back for a fix round that never began");
-        // Cut off by Android: carried on, never judged as it stands.
-        it.updated_at = 0;
-        crate::events::record(&db, "w", Some("t2"), None, "turn_start", "", None).await;
-        crate::commands::messages::resume::mark_paused(&db, "w").await;
-        crate::events::record(&db, "w", Some("t2"), None, "cancelled", "", None).await;
-        assert!(cut_by_android(&db, "w").await);
-        assert_eq!(left_at(&db, &it).await, Some(LeftAt::MidTurn("w".into())));
     }
 
     async fn db_with_item() -> SqlitePool {

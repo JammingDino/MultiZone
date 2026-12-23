@@ -8,15 +8,8 @@ import android.os.Build
 import app.tauri.annotation.Command
 import app.tauri.annotation.InvokeArg
 import app.tauri.annotation.TauriPlugin
-import app.tauri.plugin.Channel
 import app.tauri.plugin.Invoke
-import app.tauri.plugin.JSObject
 import app.tauri.plugin.Plugin
-
-@InvokeArg
-class WatchArgs {
-  lateinit var channel: Channel
-}
 
 @InvokeArg
 class KeepAliveArgs {
@@ -27,14 +20,6 @@ class KeepAliveArgs {
 @TauriPlugin
 class KeepAlivePlugin(private val activity: Activity) : Plugin(activity) {
   private var asked = false
-
-  /** Called once by the backend: where to say that the background time ran out. */
-  @Command
-  fun watch(invoke: Invoke) {
-    val channel = invoke.parseArgs(WatchArgs::class.java).channel
-    KeepAliveService.outOfTime = { channel.send(JSObject()) }
-    invoke.resolve()
-  }
 
   @Command
   fun set(invoke: Invoke) {

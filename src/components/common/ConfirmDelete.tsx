@@ -24,7 +24,7 @@ export function ConfirmDelete({
   return (
     <Modal onClose={onCancel} header={<ModalTitle>{action} “{name}”?</ModalTitle>} size="dialog" className="w-[23.75rem]">
       <div className="p-4">
-        <p className="mb-4 text-xs text-[var(--color-text-muted)] [overflow-wrap:anywhere]">{detail ?? "This can't be undone."}</p>
+        <p className="mb-4 text-xs text-[var(--color-text-muted)]">{detail ?? "This can't be undone."}</p>
         <div className="flex justify-end gap-2">
           <button
             onClick={onCancel}
