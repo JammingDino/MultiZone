@@ -137,8 +137,10 @@ export function Sidebar() {
     const known = projectSections(projects, rows).filter((p) => !filtering || p.rows.length > 0); // a tag filter hides projects with no matching chats
     return { live: [...known, { id: "", rows: loose }], kids };
   }, [tab, listed, boards, projects, filtering, now]);
-  // The project of what is in front, or the one it was last: opening a chat that is in none folds nothing away.
+  // The project of what is in front, or the one it was last: opening a chat that is in none folds nothing away. Asked only
+  // where it shows, so opening a chat from Recent doesn't go through the whole list again.
   const inFront = useApp((s) => {
+    if (tab !== "projects") return null;
     const front = focusedGroup(s.tabLayout).active, chat = chatOf(front), board = boardOf(front);
     return (chat ? byId(s.chats, chat) : board ? s.boards.find((b) => b.id === board) : undefined)?.projectId ?? null;
   });

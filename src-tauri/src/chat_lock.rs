@@ -1301,7 +1301,7 @@ mod tests {
         sqlx::query("UPDATE chats SET lock_kind = 'app' WHERE id = 'a'").execute(&db).await.unwrap();
         let list = |db: SqlitePool| async move {
             let mut rows: Vec<crate::db::models::Chat> =
-                sqlx::query_as("SELECT * FROM chats ORDER BY id").fetch_all(&db).await.unwrap();
+                sqlx::query_as(&format!("SELECT {} FROM chats ORDER BY id", crate::commands::chats::CHAT_COLS)).fetch_all(&db).await.unwrap();
             redact(&db, &mut rows, false).await.unwrap();
             rows.into_iter().map(|c| (c.id, c.title)).collect::<Vec<_>>()
         };

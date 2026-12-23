@@ -1,5 +1,5 @@
 import { useState } from "react";
-import { ChevronRight, MoreHorizontal } from "lucide-react";
+import { ChevronRight } from "lucide-react";
 import { Popover, pointRect } from "@/components/common/Popover";
 import { byId } from "@/lib/byId";
 import { useApp } from "@/store/app";
@@ -33,16 +33,17 @@ export function Disclosure({ open }: { open: boolean }) {
  * A sidebar row's menu, for whoever doesn't try the right button: there under the pointer, always there on a
  * touchscreen, which has no right button (and a long press is not something anyone finds).
  */
-export function RowMore({ name, onOpen }: { name: string; onOpen: (e: React.MouseEvent<HTMLButtonElement>) => void }) {
+export function RowMore({ name, onOpen, place = "" }: { name: string; place?: string; onOpen: (e: React.MouseEvent<HTMLButtonElement>) => void }) {
   return (
     <button
       type="button"
       title="More"
       aria-label={`More for ${name}`}
       onClick={(e) => { e.stopPropagation(); onOpen(e); }}
-      className="hidden h-8 w-8 shrink-0 items-center justify-center rounded text-[var(--color-text-muted)] hover:text-[var(--color-text)] group-hover:flex group-focus-within:flex coarse:flex coarse:h-11 coarse:w-11"
+      className={`hidden h-8 w-8 shrink-0 items-center justify-center rounded text-[var(--color-text-muted)] hover:text-[var(--color-text)] group-hover:flex group-focus-within:flex coarse:flex coarse:h-11 coarse:w-11 ${place}`}
     >
-      <MoreHorizontal size={15} />
+      {/* Three dots drawn by one element: every row has them, and an icon is four. */}
+      <span aria-hidden className="h-[3px] w-[13.5px] bg-[radial-gradient(circle,currentColor_1.05px,transparent_1.45px)] bg-[length:4.5px_3px]" />
     </button>
   );
 }
@@ -52,7 +53,7 @@ export function RowEnd({ when, name, onOpen }: { when: string; name: string; onO
   return (
     <span className="relative -mr-1 flex h-full min-w-8 shrink-0 items-center justify-end coarse:-mr-2">
       <time className="pr-1 text-[0.71875rem] tabular-nums text-[var(--color-text-muted)] group-hover:invisible group-focus-within:invisible coarse:visible! coarse:pr-0">{when}</time>
-      <span className="absolute right-0 flex coarse:static"><RowMore name={name} onOpen={onOpen} /></span>
+      <RowMore name={name} onOpen={onOpen} place="absolute right-0 coarse:static" />
     </span>
   );
 }
