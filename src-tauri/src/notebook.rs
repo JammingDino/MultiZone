@@ -310,6 +310,8 @@ pub struct Entry {
 impl Entry {
     /// In the readings table, the chart and the write-up: confirmed, with a number.
     pub fn is_reading(&self) -> bool { self.state == "ok" && self.value.is_some() }
+    /// Typed words with no number: in the timeline and the write-up, never the table.
+    pub fn is_note(&self) -> bool { self.state == "ok" && self.value.is_none() && !self.photo && !self.text.is_empty() }
     /// "Voltage 12.3 V"
     pub fn reading(&self) -> String {
         [self.label.clone(), self.value.map(|v| v.to_string()).unwrap_or_default(), self.unit.clone()].into_iter().filter(|s| !s.is_empty()).collect::<Vec<_>>().join(" ")
@@ -525,6 +527,18 @@ pub fn board_items(id: &str, tag: &str, title: &str, created_at: i64, segs: &[Se
             y += 26.0;
         }
     }
+    let noted: Vec<&Entry> = timeline(&[], entries).into_iter().filter_map(|m| match m { Moment::Entry(e) if e.is_note() => Some(e), _ => None }).collect();
+    if !noted.is_empty() {
+        text(sp, 0.0, y, "Notes".into(), 22.0);
+        y += 40.0;
+        for e in noted {
+            let line = wrap(&format!("{} {}", when_added(e), e.text), 90);
+            let n = line.lines().count() as f64;
+            text(sp, 0.0, y, line, 16.0);
+            y += n * 22.0 + 4.0;
+        }
+        y += 24.0;
+    }
     let mut ty = 0.0;
     text(tp, 0.0, ty, format!("Transcript · {title}"), 24.0);
     ty += 50.0;
@@ -540,6 +554,7 @@ pub fn board_items(id: &str, tag: &str, title: &str, created_at: i64, segs: &[Se
             Moment::Entry(e) => {
                 let what = match (e.photo, e.is_reading()) {
                     (true, true) => format!("Photo: {}", e.reading()),
+                    (false, _) if e.is_note() => format!("Note: {}", e.text),
                     (false, _) => format!("Reading: {}", e.reading()),
                     (true, false) => "Photo".into(),
                 };
@@ -950,10 +965,14 @@ Answer with ONLY a JSON object: {\"label\": \"what it measures, e.g. Voltage, Cu
 \"unit\": \"its unit as shown, e.g. V, mA, °C, or empty\"}. If the display shows several numbers, answer a JSON list of those objects, one for each. \
 If the display shows no number you can read, answer {\"value\": null}. [notebook-vision]";
 
-/// The confirmed readings for the write-up, one a line, at their moment.
+/// The confirmed readings and the typed notes for the write-up, one a line, at their moment.
 fn readings_for_prompt(entries: &[Entry]) -> String {
-    let rows: Vec<String> = timeline(&[], entries).into_iter().filter_map(|m| match m { Moment::Entry(e) if e.is_reading() => Some(format!("[{}] {}", when_added(e), e.reading())), _ => None }).collect();
-    if rows.is_empty() { String::new() } else { format!("\n\nReadings (time into the recording, or the clock time):\n{}", rows.join("\n")) }
+    let list = |heading: &str, keep: fn(&Entry) -> bool, say: fn(&Entry) -> String| {
+        let rows: Vec<String> = timeline(&[], entries).into_iter().filter_map(|m| match m { Moment::Entry(e) if keep(e) => Some(format!("[{}] {}", when_added(e), say(e))), _ => None }).collect();
+        if rows.is_empty() { String::new() } else { format!("\n\n{heading}:\n{}", rows.join("\n")) }
+    };
+    list("Readings (time into the recording, or the clock time)", Entry::is_reading, Entry::reading)
+        + &list("Notes typed during the meeting", Entry::is_note, |e| e.text.clone())
 }
 
 /// A photo's width and height, from its data URL; none when it is not a picture this app reads.
@@ -1063,8 +1082,7 @@ pub async fn add_entry(app: &AppHandle, id: &str, v: &Value) -> AppResult<Notebo
     if !text.is_empty() {
         match parse_reading(&text) {
             Some((l, n, u)) => { e.label = l; e.value = Some(n); e.unit = u; }
-            None if photo.is_none() && v["value"].as_f64().is_none() => return Err(AppError::Invalid(format!("no number in \"{text}\": write a reading like \"pH 7.2\" or \"14.3 V\""))),
-            None => {}
+            None => {} // a plain note (or a photo's caption)
         }
     }
     set_fields(&mut e, v);
@@ -1102,7 +1120,9 @@ fn apply_edit(e: &mut Entry, v: &Value) -> AppResult<()> {
         return Ok(());
     }
     if e.id.starts_with("say-") && e.said.is_none() { e.said = Some(e.text.clone()); }
-    if let Some(t) = v["text"].as_str() {
+    if let Some(t) = v["text"].as_str().filter(|t| e.is_note() && !t.trim().is_empty() && parse_reading(t).is_none()) {
+        e.text = t.trim().chars().take(200).collect();
+    } else if let Some(t) = v["text"].as_str() {
         let (l, n, u) = parse_reading(t).ok_or_else(|| AppError::Invalid(format!("no number in \"{}\": write a reading like \"pH 7.2\" or \"14.3 V\"", t.trim())))?;
         (e.text, e.label, e.value, e.unit) = (t.trim().chars().take(200).collect(), l, Some(n), u);
     }
@@ -1113,7 +1133,7 @@ fn apply_edit(e: &mut Entry, v: &Value) -> AppResult<()> {
     if moved.is_some() && e.note.as_deref() == Some("said aloud") { e.note = Some("said aloud, moved".into()); } // moved by hand: a new transcript keeps it
     let edited = ["text", "label", "value", "unit"].iter().any(|k| v.get(*k).is_some());
     if edited || v["confirm"].as_bool() == Some(true) {
-        if e.value.is_none() && !e.photo { return Err(AppError::Invalid("a reading needs a number".into())); }
+        if e.value.is_none() && !e.photo && !e.is_note() { return Err(AppError::Invalid("a reading needs a number".into())); }
         e.state = "ok".into();
         e.note = None;
     }
@@ -1349,7 +1369,7 @@ static RUNNING: Mutex<Option<HashSet<String>>> = Mutex::new(None);
 pub async fn start_processing(app: &AppHandle, id: &str, write_up_only: bool) -> AppResult<Notebook> {
     let st = app.state::<AppState>();
     let nb = get(&st.db, id).await?;
-    if write_up_only && nb.segments.is_empty() && !nb.entries.iter().any(Entry::is_reading) {
+    if write_up_only && nb.segments.is_empty() && !nb.entries.iter().any(|e| e.is_reading() || e.is_note()) {
         return Err(AppError::Invalid("there is nothing to write up yet: record, or add a reading".into()));
     }
     if !write_up_only && !nb.has_audio { return Err(AppError::Invalid("there is no audio to transcribe: record or import some first".into())); }
@@ -1466,7 +1486,7 @@ async fn write_up(app: &AppHandle, id: &str) -> AppResult<()> {
     let db = &st.db;
     let nb = get(db, id).await?;
     let segs = nb.segments.clone();
-    if segs.is_empty() && !nb.entries.iter().any(Entry::is_reading) {
+    if segs.is_empty() && !nb.entries.iter().any(|e| e.is_reading() || e.is_note()) {
         set_status(app, id, "ready", "", Some("no speech was heard")).await?;
         return Ok(());
     }
@@ -1662,6 +1682,16 @@ mod tests {
     }
 
     /// What the recorder writes down as it goes reads back as the recording, in order.
+    #[test]
+    fn a_line_with_no_number_is_a_note_in_the_write_up_not_the_table() {
+        let e: Entry = serde_json::from_value(serde_json::json!({ "id": "n", "at": 0, "ms": 5000, "text": "Ask Sam for the lab slides", "state": "ok" })).unwrap();
+        assert!(e.is_note() && !e.is_reading());
+        let got = readings_for_prompt(std::slice::from_ref(&e));
+        assert!(got.contains("Notes typed") && got.contains("Ask Sam") && !got.contains("Readings ("));
+        let page = serde_json::to_string(&board_items("nb", "", "t", 0, &[], None, &serde_json::json!({}), &[e], &HashMap::new(), &[])).unwrap();
+        assert!(page.contains("Notes") && page.contains("Note: Ask Sam") && !page.contains("Readings"));
+    }
+
     #[test]
     fn a_recording_is_on_disk_as_it_is_made() {
         let dir = tempfile::tempdir().unwrap();

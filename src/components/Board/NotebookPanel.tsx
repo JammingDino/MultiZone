@@ -29,6 +29,8 @@ export const parseClock = (t: string): number | null => {
   return m ? (Number(m[1] ?? 0) * 3600 + Number(m[2]) * 60 + Number(m[3])) * 1000 : null;
 };
 const reading = (e: NotebookEntry) => [e.label, e.value ?? "", e.unit].filter((x) => x !== "").join(" ");
+/** Typed words with no number. */
+const isNote = (e: NotebookEntry) => e.state === "ok" && e.value === null && !e.photo && !!e.text;
 
 /** A photo from the camera or a file, at most 1600 px across, as a JPEG data URL. */
 function shrink(f: File): Promise<string> {
@@ -353,9 +355,9 @@ function NotebookBody({ notebookId, out, only, onSee }: { /** the panel lies ove
       ) : null}
       <div className="flex items-stretch gap-1.5" aria-label="Bench">
         <input value={typed} onChange={(e) => setTyped(e.target.value)} onKeyDown={(e) => { e.stopPropagation(); if (e.key === "Enter") addReading(); }}
-          placeholder="A reading, e.g. pH 7.2" aria-label="A reading" maxLength={200}
+          placeholder="A reading (pH 7.2) or a note" aria-label="A reading or a note" maxLength={200}
           className="min-w-0 flex-1 rounded border border-[var(--color-border)] bg-[var(--color-bg)] px-1.5 py-1 outline-none focus:border-[var(--color-accent)] coarse:min-h-11" />
-        <button type="button" disabled={!typed.trim()} onClick={addReading} title="Add the reading at this moment" className="flex items-center gap-1 rounded border border-[var(--color-border)] px-2 py-1 hover:border-[var(--color-accent)] disabled:opacity-50 coarse:min-h-11"><Plus size={13} />Add</button>
+        <button type="button" disabled={!typed.trim()} onClick={addReading} title="Add it at this moment" className="flex items-center gap-1 rounded border border-[var(--color-border)] px-2 py-1 hover:border-[var(--color-accent)] disabled:opacity-50 coarse:min-h-11"><Plus size={13} />Add</button>
         <button type="button" onClick={() => photoRef.current?.click()} title="Take or choose a photo; you check the number read" className="flex items-center gap-1 rounded border border-[var(--color-border)] px-2 py-1 hover:border-[var(--color-accent)] coarse:min-h-11"><Camera size={13} />Photo</button>
         <input ref={photoRef} type="file" accept="image/*" capture="environment" className="hidden" onChange={(e) => { addPhoto(e.target.files?.[0]); e.target.value = ""; }} />
       </div>
@@ -509,11 +511,11 @@ function NotebookBody({ notebookId, out, only, onSee }: { /** the panel lies ove
               <div key={e.id} className="group flex items-center gap-1.5 rounded px-1 py-0.5 hover:bg-[var(--color-panel-hover)]">
                 <button type="button" disabled={!playable} onClick={() => hear(e.ms ?? 0)} title={playable ? "Hear this moment" : undefined} className="flex min-w-0 flex-1 items-center gap-1.5 text-left disabled:cursor-default">
                   <span className="shrink-0 tabular-nums text-[var(--color-text-muted)]">{when(e)}</span>
-                  <span className="shrink-0 rounded bg-[var(--color-panel-hover)] px-1">{e.photo ? "Photo" : "Reading"}</span>
-                  <span className={`min-w-0 truncate ${e.state === "ok" ? "font-medium" : "text-[var(--color-text-muted)]"}`}>{e.state === "ok" ? reading(e) : e.state === "reading" ? "reading the photo…" : "to check"}</span>
+                  <span className="shrink-0 rounded bg-[var(--color-panel-hover)] px-1">{e.photo ? "Photo" : isNote(e) ? "Note" : "Reading"}</span>
+                  <span className={`min-w-0 truncate ${e.state === "ok" ? "font-medium" : "text-[var(--color-text-muted)]"}`}>{isNote(e) ? e.text : e.state === "ok" ? reading(e) : e.state === "reading" ? "reading the photo…" : "to check"}</span>
                 </button>
                 {e.photo && <Photo notebookId={notebookId} entryId={e.id} className="h-10 w-14 rounded object-cover" />}
-                <button type="button" onClick={() => void ask({ name: reading(e) || "this reading", detail: `It comes out of the table${e.photo ? ", with its photo" : ""}. This can't be undone.` }).then((yes) => { if (yes) dropEntry(e); })} title="Remove" aria-label="Remove" className="rounded p-0.5 text-[var(--color-text-muted)] opacity-0 hover:text-[var(--color-danger-ink,#e5484d)] group-hover:opacity-100 focus:opacity-100"><X size={11} /></button>
+                <button type="button" onClick={() => void ask({ name: (isNote(e) ? e.text : reading(e)) || "this reading", detail: `It comes out of the ${isNote(e) ? "notes" : "table"}${e.photo ? ", with its photo" : ""}. This can't be undone.` }).then((yes) => { if (yes) dropEntry(e); })} title="Remove" aria-label="Remove" className="rounded p-0.5 text-[var(--color-text-muted)] opacity-0 hover:text-[var(--color-danger-ink,#e5484d)] group-hover:opacity-100 focus:opacity-100"><X size={11} /></button>
               </div>
             );
           })}
