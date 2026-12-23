@@ -337,7 +337,7 @@ export function Sidebar({ docked = false }: { docked?: boolean } = {}) {
             <div key={project.id}>
               <ProjectFolderHeader
                 project={project}
-                chatCount={projectChats.length}
+                chatCount={projectChats.filter((c) => !c.initiatedByZoneId).length /* as its page counts them */}
                 isOpen={isOpen}
                 onToggle={() => collapsed.toggle(project.id)}
                 onNewChat={() => onNewChat(project.id)}
