@@ -1,5 +1,5 @@
 import { useEffect, useState } from "react";
-import { BookmarkPlus, Copy, LayoutTemplate, Trash2 } from "lucide-react";
+import { Copy, LayoutTemplate, Trash2 } from "lucide-react";
 import { Modal, ModalTitle } from "@/components/common/Modal";
 import { useConfirmDelete } from "@/components/common/ConfirmDelete";
 import { reportError } from "@/lib/reportError";
@@ -61,19 +61,18 @@ export function TemplateToggle({ open, onClick }: { open: boolean; onClick: () =
 }
 
 /** "Save as template" on a goal's page. */
-export function SaveAsTemplate({ goalId, title, hasFolder }: { goalId: string; title: string; hasFolder: boolean }) {
-  const [open, setOpen] = useState(false);
+export function SaveAsTemplate({ goalId, title, hasFolder, open, setOpen }: { goalId: string; title: string; hasFolder: boolean; open: boolean; setOpen: (open: boolean) => void }) {
   const [name, setName] = useState(title);
   const [keep, setKeep] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [saved, setSaved] = useState<string | null>(null);
+  useEffect(() => { if (open) { setName(title); setSaved(null); } }, [open]); // each time it opens
   const save = () => {
     setError(null);
     api.saveGoalTemplate(goalId, name.trim(), keep).then((t) => { setOpen(false); setSaved(t.name); }, (e) => setError(plainError(e)));
   };
   return (
     <>
-      <button type="button" className={BTN} onClick={() => { setName(title); setSaved(null); setOpen(true); }}><BookmarkPlus size={13} /> Save as template</button>
       {saved && <span role="status" className="self-center text-xs text-[var(--color-text-muted)]">Saved “{saved}”. Find it under New goal, From a template.</span>}
       {open && (
         <Modal onClose={() => setOpen(false)} header={<ModalTitle>Save as template</ModalTitle>} size="dialog" className="w-[25rem]">

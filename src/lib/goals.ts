@@ -1,6 +1,6 @@
 /** Goals (docs/GOALS.md), code or general: the shapes `GET /api/goals/:id` returns, and the review page's grouping. */
 
-import { friendlyError } from "./errors.ts";
+import { friendlyError, providerSaid } from "./errors.ts";
 
 export type GoalStatus = "planning" | "running" | "paused" | "done" | "capped" | "cancelled";
 
@@ -192,7 +192,7 @@ export function weekLines(s: WeekSummary): string[] {
 
 /** "The worker's turn failed: <the provider's raw reply>", with the reply in the app's own words. Its chat keeps the raw one. */
 export const plainFailure = (t: string): string => t.replace(/(turn failed: )([\s\S]*?)(?=\n\n| It tries again|$)/g, (_, start: string, raw: string) => {
-  const said = /"message"\s*:\s*"((?:[^"\\]|\\.)*)"/.exec(raw)?.[1];
+  const said = providerSaid(raw);
   const { headline } = friendlyError(raw, { headline: said ? `The provider said “${said}”` : "Something went wrong; its chat has the details", hint: "", action: null });
   return `${start}${headline.replace(/\.$/, "")}.`;
 });

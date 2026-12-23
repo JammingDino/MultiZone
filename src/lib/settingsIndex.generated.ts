@@ -1410,7 +1410,7 @@ export const SETTINGS_INDEX: SettingsEntry[] = [
     "tab": "voice",
     "tabLabel": "Dictation",
     "heading": "Dictation provider",
-    "description": "Any provider with an OpenAI-compatible /audio/transcriptions address, including a whisper server on this computer, which keeps recordings here.",
+    "description": "Any OpenAI-compatible provider that turns speech into words. A whisper server on this computer keeps recordings here.",
     "keywords": [
       "Using this computer (see above).",
       "Use a provider instead",
@@ -1977,9 +1977,9 @@ export const SETTINGS_INDEX: SettingsEntry[] = [
       "reachable on this network",
       "this machine",
       "announcing as",
-      "Change this on the computer itself.",
       "Let other devices connect",
       "No network address right now, so nothing can reach it.",
+      "Change this on the computer itself.",
       "Devices on your network can then ask to pair with this computer.",
       "Other devices can reach MultiZone. Anything that can reach",
       "this computer",
@@ -2015,10 +2015,11 @@ export const SETTINGS_INDEX: SettingsEntry[] = [
     "tab": "remote",
     "tabLabel": "Phone & remote",
     "heading": "Pair a device",
-    "description": "Tap below, then pick this computer on the device.",
+    "description": "",
     "keywords": [
       "one-time code",
       "phone",
+      "Tap below, then pick this computer on the device.",
       "Turn on remote access first.",
       "Waiting for a device…",
       "On your phone, choose this computer. A code appears here.",
@@ -2039,13 +2040,14 @@ export const SETTINGS_INDEX: SettingsEntry[] = [
     "tab": "remote",
     "tabLabel": "Phone & remote",
     "heading": "Paired devices",
-    "description": "Signing one out leaves the others alone.",
+    "description": "",
     "keywords": [
       "revoke",
       "Remove",
       "Sign out",
       "It is already signed out; this takes it off the list.",
       "It is signed out at once and has to be paired again to come back.",
+      "Signing one out leaves the others alone.",
       "No devices paired yet."
     ]
   },

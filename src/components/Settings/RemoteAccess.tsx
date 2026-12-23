@@ -158,10 +158,6 @@ export function RemoteAccess({ apply, busy }: RemoteAccessProps) {
         <h3 className="mb-1 text-sm font-medium">Remote access</h3>
         <p className="mb-3 text-xs text-[var(--color-text-muted)]">Use this app from another device. Everything still runs here.</p>
 
-        {readOnly && (
-          <p className="mb-3 rounded border border-[var(--color-border)] px-3 py-2.5 text-xs text-[var(--color-text-muted)]">Change this on the computer itself.</p>
-        )}
-
         <ToggleRow
           label="Let other devices connect"
           description={
@@ -459,11 +455,7 @@ function PairingSection({
   return (
     <section data-search="one-time code|phone">
       <h3 className="mb-1 text-sm font-medium">Pair a device</h3>
-      <p className="mb-3 text-xs text-[var(--color-text-muted)]">Tap below, then pick this computer on the device.</p>
-
-      {!canPair && (
-        <p className="rounded border border-[var(--color-border)] px-3 py-2.5 text-xs text-[var(--color-text-muted)]">Turn on remote access first.</p>
-      )}
+      <p className="mb-3 last:mb-0 text-xs text-[var(--color-text-muted)]">{canPair ? "Tap below, then pick this computer on the device." : "Turn on remote access first."}</p>
 
       {canPair && !offer && (
         <button
@@ -655,13 +647,9 @@ function DeviceList({
         />
       )}
       <h3 className="mb-1 text-sm font-medium">Paired devices</h3>
-      <p className="mb-3 text-xs text-[var(--color-text-muted)]">Signing one out leaves the others alone.</p>
+      <p className="mb-3 last:mb-0 text-xs text-[var(--color-text-muted)]">{devices.length ? "Signing one out leaves the others alone." : "No devices paired yet."}</p>
 
-      {devices.length === 0 ? (
-        <p className="rounded border border-[var(--color-border)] px-3 py-2.5 text-xs text-[var(--color-text-muted)]">
-          No devices paired yet.
-        </p>
-      ) : (
+      {devices.length > 0 && (
         <div className="flex flex-col gap-1.5">
           {devices.map((d) => {
             const revoked = d.revokedAt !== null;
