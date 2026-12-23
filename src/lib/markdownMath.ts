@@ -47,18 +47,23 @@ const KATEX_MACROS: Record<string, string> = {
  * other messages nor collides with itself when a streaming message re-renders.
  */
 const lenient = () => ({ strict: "ignore" as const, throwOnError: false, trust: false, macros: { ...KATEX_MACROS } });
+type HNode = { type: string; tagName?: string; value?: string; properties?: Record<string, unknown>; children?: HNode[] };
+const FORMULA = /^<span class="(katex(?:-display)?)">(.*)<\/span>$/s;
+
+/** rehype-katex as it comes, with our settings: what `rehypeKatexHtml` is held to (scripts/markdown-math.test.mjs). */
 export function rehypeKatexLenient(this: unknown) {
   return (rehypeKatex as (this: unknown, o: object) => unknown).call(this, lenient());
 }
 
-type HNode = { type: string; tagName?: string; value?: string; properties?: Record<string, unknown>; children?: HNode[] };
-const FORMULA = /^<span class="(katex(?:-display)?)">(.*)<\/span>$/s;
+/** KaTeX's HTML with each style under another name, for a page whose policy refuses a style written in HTML (a guest's):
+ *  the page sets them through the elements. Words have their quotes escaped, so only attributes match. */
+export const stylesLater = (html: string) => html.replaceAll(' style="', ' data-css="');
 
 /**
- * The same for the app itself: a formula stays the HTML KaTeX wrote, in one `<mz-math>` (Markdown.tsx), for the browser to
+ * A formula stays the HTML KaTeX wrote, in one `<mz-math>` (Markdown.tsx, GuestMarkdown.tsx), for the browser to
  * read. rehype-katex reads it into a tree, and that becomes a React element for each of the 300 or so pieces of a formula:
- * half of the wait for a chat full of maths. What KaTeX can't read at all is left to it. A guest's page keeps that way
- * throughout: its policy allows no style in HTML.
+ * half of the wait for a chat full of maths. It reads it with a DOMParser, too, which a guest page's policy logs a refusal
+ * for at every style. What KaTeX can't read at all is left to it.
  */
 export function rehypeKatexHtml(this: unknown) {
   const options = lenient();

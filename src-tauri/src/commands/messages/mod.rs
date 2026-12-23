@@ -4667,6 +4667,14 @@ async fn run_participant_turn_inner(
             } else {
                 None
             };
+            // Don't ask the user about a call that can only be refused, whatever they press.
+            let refused = match refused {
+                None if tc.function.name == "app_control" => {
+                    let asker = crate::api::FromAgent { chat: chat_id.into(), zone: Some(zone.id.clone()) };
+                    crate::tools::app_control::foreseen(&tc.function.arguments, ctx, sink.app(), &asker, crate::key_guard::alone(&zone_config)).await
+                }
+                refused => refused,
+            };
             if let Some(refusal) = refused {
                 sink.emit_for(
                     chat_id,

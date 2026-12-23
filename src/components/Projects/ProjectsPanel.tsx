@@ -478,7 +478,7 @@ function ProjectForm({
                   closeProjectsPanel();
                   // Over the form as it stands: words already typed there are not thrown away.
                   useGoalDraft.setState({ projectId: project.id, folder: project.directory ?? "", testCommand: project.testCommand ?? "", kind: project.directory ? "code" : "general" });
-                  openGoals();
+                  openGoals(undefined, true);
                 }}><Flag size={14} /> New goal</button>
               <button type="button" onClick={() => { closeProjectsPanel(); useApp.getState().triggerNewChat(project.id); void useApp.getState().setActiveChat(null); }} className={`new ${PRIMARY_ACTION}`}><Plus size={14} /> New chat</button>
             </div>

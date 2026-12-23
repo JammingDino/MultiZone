@@ -7,6 +7,7 @@ export const NEW_GOAL = {
   kind: "code" as GoalKind, description: "", finishLine: "", folder: "", copyFolder: "", testCommand: "", cap: "10",
   checkin: 60, leadZone: "", workerZone: "", workers: 1, projectId: null as string | null,
   template: null as GoalTemplate | null, blanks: {} as Record<string, string>,
+  first: false, // asked for by name ("New goal"): the form is shown above the list, ready to type in
 };
 
 export const useGoalDraft = create(() => NEW_GOAL);

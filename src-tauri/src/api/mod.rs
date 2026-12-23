@@ -195,13 +195,27 @@ fn serve(listener: tokio::net::TcpListener, router: Router) -> ApiHandle {
 ///
 /// Auth is satisfied with a token minted for this one call: the bearer token
 /// exists to keep strangers off the socket, and there is no socket here.
-pub(crate) async fn call_in_process(
+pub(crate) async fn call_in_process(app: AppHandle, ctx: &EngineCtx, agent: &FromAgent, method: &str, path_and_query: &str, body: Option<serde_json::Value>) -> crate::error::AppResult<(u16, String)> {
+    in_process(app, ctx, agent, method, path_and_query, body, false).await
+}
+
+/// On a request that only asks whether the route would refuse it: the route's own checks run (`h::dry_run`), its handler never does.
+#[derive(Clone, Copy)]
+pub(crate) struct DryRun;
+
+/// [`call_in_process`], writing nothing: what the route would answer a refusal with, or 304 when its checks let it through.
+pub(crate) async fn ask_in_process(app: AppHandle, ctx: &EngineCtx, agent: &FromAgent, method: &str, path_and_query: &str, body: Option<serde_json::Value>) -> crate::error::AppResult<(u16, String)> {
+    in_process(app, ctx, agent, method, path_and_query, body, true).await
+}
+
+async fn in_process(
     app: AppHandle,
     ctx: &EngineCtx,
     agent: &FromAgent,
     method: &str,
     path_and_query: &str,
     body: Option<serde_json::Value>,
+    dry: bool,
 ) -> crate::error::AppResult<(u16, String)> {
     use tower::ServiceExt;
 
@@ -234,6 +248,9 @@ pub(crate) async fn call_in_process(
     // Nothing on a socket can put this here, so a route can tell a model
     // from the user's own script holding the same kind of token.
     request.extensions_mut().insert(agent.clone());
+    if dry {
+        request.extensions_mut().insert(DryRun);
+    }
 
     let response = crate::chat_lock::as_agent(build_router(state).oneshot(request))
         .await
@@ -775,6 +792,8 @@ fn build_router(state: ApiState) -> Router {
         None => protected,
     };
     let protected = protected
+        // Innermost, so a dry run passes the same doors (auth, chat locks) as the call it asks about.
+        .route_layer(middleware::from_fn_with_state(state.clone(), h::dry_run))
         // Inside auth (route layers wrap outward), so a stranger is told
         // "unauthorized" rather than which chats are locked.
         .route_layer(middleware::from_fn_with_state(state.db.clone(), chat_lock_mw))

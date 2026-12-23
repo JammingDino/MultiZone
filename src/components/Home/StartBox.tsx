@@ -177,7 +177,7 @@ export function GoalFields({ text, project, onLeaveProject, onStarted, planRef }
         <button type="button" onClick={() => {
             // The words go with it, so they are in one place and can't be planned twice.
             if (text.trim()) { draftGoal({ text, folder, check, cap, projectId: project?.id ?? null }); onStarted(); }
-            openGoals();
+            openGoals(undefined, true);
           }} title="Every option: zones, check-ins, workers"
           className="flex shrink-0 items-center gap-1 rounded-full px-2 py-1 text-xs text-[var(--color-text-muted)] hover:text-[var(--color-text)] coarse:py-2">
           <SlidersHorizontal size={12} /> More

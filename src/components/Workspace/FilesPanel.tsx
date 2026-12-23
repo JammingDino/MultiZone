@@ -174,7 +174,9 @@ export function FilesPanel({ chatId }: { chatId: string }) {
         </>
       ) : (
         <p className="px-2.5 py-2.5 text-2xs leading-relaxed text-[var(--color-text-muted)]">
-          This chat has no folder. Give it a project folder, or set a default folder in Settings → Chat.
+          {root === ""
+            ? "The copy of the project this chat worked in has been cleared away."
+            : "This chat has no folder. Give it a project folder, or set a default folder in Settings → Chat."}
         </p>
       )}
     </div>

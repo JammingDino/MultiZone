@@ -175,7 +175,7 @@ function Palette() {
       { id: "act:grid", label: "The Grid", detail: "A board of your chats: what's running, each goal and each project, kept up to date", group: "Actions", icon: <LayoutGrid size={14} />,
         run: go(() => void openTheGrid().catch(reportError("Couldn't make The Grid"))) },
       { id: "act:goal", label: "New goal…", detail: "A multi-day goal: a lead plans, workers do it, you review cards", group: "Actions", icon: <Flag size={14} />,
-        run: go(() => openGoals()) },
+        run: go(() => openGoals(undefined, true)) },
       { id: "act:goal-template", label: "New goal from template…", detail: "Fix the failing tests, research a topic, or one of your own saved goals", group: "Actions", icon: <Flag size={14} />,
         run: go(() => { openGoals(); askForTemplates(); }) },
       { id: "act:notebook", label: "New notebook", detail: "Record a meeting: transcript with speakers, decisions and to-dos on a board", group: "Actions", icon: <NotebookPen size={14} />,

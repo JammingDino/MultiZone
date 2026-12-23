@@ -274,6 +274,7 @@ function FileRow({
   const [diff, setDiff] = useState<FileDiff | null>(null);
   const [showDiff, setShowDiff] = useState(false);
   const [diffError, setDiffError] = useState<string | null>(null);
+  const [why, setWhy] = useState(false); // a finger has no hover: a press shows the reason
 
   async function toggleDiff() {
     if (!turnId) return;
@@ -334,9 +335,10 @@ function FileRow({
           )}
           {checkpoint && onRevert && onArm && (
             checkpoint.unstorable ? (
-              <span className="text-[var(--color-text-muted)]" title={checkpoint.unstorable}>
+              <button type="button" onClick={() => setWhy((v) => !v)} aria-expanded={why} title={checkpoint.unstorable}
+                className="rounded px-1.5 py-0.5 text-[var(--color-text-muted)] underline decoration-dotted underline-offset-2 hover:text-[var(--color-text)] coarse:min-h-11">
                 can't be undone
-              </span>
+              </button>
             ) : checkpoint.undone ? (
               <span className="px-1.5 py-0.5 text-[var(--color-text-muted)]">Undone</span>
             ) : checkpoint.diverged && !forced ? (
@@ -363,6 +365,7 @@ function FileRow({
           )}
         </div>
       </div>
+      {why && checkpoint?.unstorable && <p className="px-3 pb-2 text-[var(--color-text-muted)]">{checkpoint.unstorable}</p>}
       {showDiff && turnId && (
         <div className="px-3 pb-2">
           {diff ? (
