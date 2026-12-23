@@ -36,6 +36,9 @@ const thisWeek = (days: number, now: number) => days === 1 || days <= (new Date(
 
 export const HEADINGS: Record<string, string> = { pinned: "Pinned", today: "Today", week: "This week", earlier: "Earlier" };
 
+/** The same rows with the pinned ones on top, the latest pinned first; the rest as they were. */
+export const pinsFirst = (rows: SideRow[]): SideRow[] => [...rows.filter((r) => r.pinned).sort((a, b) => b.pinned! - a.pinned!), ...rows.filter((r) => !r.pinned)];
+
 /** Recent: pins first, the latest pinned on top (they stay put while work goes on), then the rest by when. `rows` are newest first. */
 export function recentSections(rows: SideRow[], now: number): SideSection[] {
   const by: Record<string, SideRow[]> = { pinned: [], today: [], week: [], earlier: [] };
@@ -43,7 +46,7 @@ export function recentSections(rows: SideRow[], now: number): SideSection[] {
     const days = daysAgo(r.at, now);
     by[r.pinned ? "pinned" : days === 0 ? "today" : thisWeek(days, now) ? "week" : "earlier"].push(r);
   }
-  by.pinned.sort((a, b) => b.pinned! - a.pinned!);
+  by.pinned = pinsFirst(by.pinned);
   return Object.entries(by).flatMap(([id, rs]) => (rs.length ? [{ id, rows: rs }] : []));
 }
 

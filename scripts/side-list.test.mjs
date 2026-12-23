@@ -2,7 +2,7 @@
 import test from "node:test";
 import assert from "node:assert/strict";
 import { thumbBox } from "../src/lib/thumbBox.ts";
-import { byProject, chatTree, holdStill, mix, projectOpen, projectSections, recentSections, shortTime } from "../src/lib/sideList.ts";
+import { byProject, chatTree, holdStill, mix, pinsFirst, projectOpen, projectSections, recentSections, shortTime } from "../src/lib/sideList.ts";
 
 const at = (d, h = 12, m = 0) => new Date(2026, 11, d, h, m).getTime(); // December 2026: the 21st is a Monday
 const NOW = at(23, 14); // Wednesday
@@ -14,6 +14,11 @@ test("Recent: chats and boards together, newest first, under Pinned, Today, This
   const rows = mix([chat("old", at(18)), chat("mon", at(21, 0, 0)), chat("sun", at(20, 23, 59)), chat("now", at(23, 9)), chat("kept", at(1), { pinnedAt: 5 })], [board("plan", at(23, 10)), board("kept2", at(2), { pinnedAt: 9 })]);
   assert.deepEqual(keys(recentSections(rows, NOW)), [["pinned", "kept2", "kept"], ["today", "plan", "now"], ["week", "mon"], ["earlier", "sun", "old"]]);
   assert.deepEqual(keys(recentSections([], NOW)), []);
+});
+
+test("Boards and each project: a pin goes to the top there too, the rest keep their order", () => {
+  const rows = pinsFirst(mix([chat("new", 9), chat("kept", 2, { pinnedAt: 5 }), chat("mid", 6)], [board("plan", 4, { pinnedAt: 7 }), board("old", 1)]));
+  assert.deepEqual(rows.map((r) => r.key.split(":")[1]), ["plan", "kept", "new", "mid", "old"]);
 });
 
 test("a week starts on Monday, and yesterday is still this week on one", () => {

@@ -10,7 +10,7 @@ import { dragIntoTiles } from "@/components/Chat/Tiles";
 import { openBoard } from "./BoardList";
 import { openBoardMenu } from "./BoardOptions";
 import { openOnPress, openedByPress, undoPress } from "./press";
-import { RowEnd, SIDEBAR_ROW, TitleInput, rowTone } from "./rows";
+import { PinMark, RowEnd, SIDEBAR_ROW, TitleInput, rowTone } from "./rows";
 
 /** What opens a board from the list, in a row or a tile: as a chat's row does, with the same drag into the tiles. */
 export function useBoardPress(id: string, off: boolean) {
@@ -41,9 +41,11 @@ export async function renameBoard(board: Board, title: string | null) {
 export const useBoardOpen = (id: string) => useApp((s) => focusedGroup(s.tabLayout).active === boardTab(id));
 
 /** A board among the chats. */
-export const BoardRow = memo(function BoardRow({ board, when, tint, project, editing, setEditing }: {
+export const BoardRow = memo(function BoardRow({ board, when, pinned, tint, project, editing, setEditing }: {
   board: Board;
   when: string;
+  /** Pinned, in a list with no Pinned heading. */
+  pinned: boolean;
   /** Its pencil's colour. */
   tint: string;
   project: string | null;
@@ -65,6 +67,7 @@ export const BoardRow = memo(function BoardRow({ board, when, tint, project, edi
         {editing
           ? <TitleInput title={board.title} label="Board name" onDone={(t) => { setEditing(null); void renameBoard(board, t); }} />
           : <span className="min-w-0 flex-1 truncate" title={board.title}>{board.title}</span>}
+        {pinned && <PinMark />}
       </div>
       {!editing && <RowEnd when={when} name={board.title} onOpen={menu} />}
     </div>

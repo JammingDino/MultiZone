@@ -20,7 +20,7 @@ import { reportError } from "@/lib/reportError";
 import { phoneNow } from "@/lib/mobileLayout";
 import { onPress } from "@/lib/onPress";
 import { setUi, usePersistentChoice, usePersistentSet } from "@/lib/uiState";
-import { HEADINGS, boardRow, byProject, chatTree, holdStill, mix, projectOpen, projectSections, recentSections, type SideRow, type SideSection } from "@/lib/sideList";
+import { HEADINGS, boardRow, byProject, chatTree, holdStill, mix, pinsFirst, projectOpen, projectSections, recentSections, type SideRow, type SideSection } from "@/lib/sideList";
 import { boardOf, chatOf, focusedGroup } from "@/lib/tabLayout";
 import { byId } from "@/lib/byId";
 import { usePoll } from "@/lib/usePoll";
@@ -122,7 +122,7 @@ export function Sidebar() {
     [chats, filtering, tagFilter, tagIdsByChat],
   );
   const { live, kids } = useMemo((): { live: SideSection[]; kids: Record<string, Chat[]> } => {
-    if (tab === "boards") return { live: [{ id: "boards", rows: boards.map(boardRow) }], kids: {} };
+    if (tab === "boards") return { live: [{ id: "boards", rows: pinsFirst(boards.map(boardRow)) }], kids: {} };
     if (tab === "recent") {
       const { roots, kids } = chatTree(listed, true);
       return { live: recentSections(mix(roots, boards), now), kids };
@@ -135,7 +135,7 @@ export function Sidebar() {
     // An archived project has no row here, so what shows of it (a chat still writing, a board) stands with the rest.
     const loose = all.filter((r) => !r.projectId || !there.has(r.projectId));
     const known = projectSections(projects, rows).filter((p) => !filtering || p.rows.length > 0); // a tag filter hides projects with no matching chats
-    return { live: [...known, { id: "", rows: loose }], kids };
+    return { live: [...known, { id: "", rows: loose }].map((s) => ({ ...s, rows: pinsFirst(s.rows) })), kids };
   }, [tab, listed, boards, projects, filtering, now]);
   // The project of what is in front, or the one it was last: opening a chat that is in none folds nothing away. Asked only
   // where it shows, so opening a chat from Recent doesn't go through the whole list again.

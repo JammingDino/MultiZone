@@ -1,5 +1,5 @@
 import { useMemo, useState } from "react";
-import { ChevronRight } from "lucide-react";
+import { ChevronRight, Pin } from "lucide-react";
 import { Popover, pointRect } from "@/components/common/Popover";
 import { byId } from "@/lib/byId";
 import { markInk, mix, paletteOf } from "@/lib/gridTheme";
@@ -56,6 +56,9 @@ export function RowMore({ name, onOpen, place = "" }: { name: string; place?: st
     </button>
   );
 }
+
+/** On a pinned row, in a list that has no Pinned heading to say so. */
+export const PinMark = () => <Pin role="img" aria-label="Pinned" size={12} className="shrink-0 text-[var(--color-text-muted)]" />;
 
 /** A row's end: when it was last used, and its menu, which takes the time's place under the pointer so the name keeps its room. */
 export function RowEnd({ when, name, onOpen }: { when: string; name: string; onOpen: (e: React.MouseEvent<HTMLButtonElement>) => void }) {

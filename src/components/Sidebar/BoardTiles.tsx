@@ -7,9 +7,9 @@ import { boardThumb, thumbNow } from "@/lib/boardThumbs";
 import { shortTime, type SideRow } from "@/lib/sideList";
 import { renameBoard, useBoardOpen, useBoardPress } from "./BoardRow";
 import { openBoardMenu } from "./BoardOptions";
-import { RowMore, TitleInput } from "./rows";
+import { PinMark, RowMore, TitleInput } from "./rows";
 
-/** The Boards tab: every board as a small picture of itself, newest first, and a new one last. */
+/** The Boards tab: every board as a small picture of itself, the pinned ones then the newest first, and a new one last. */
 export function BoardTiles({ rows, now, onNew }: { rows: SideRow[]; now: number; onNew: () => void }) {
   const [editing, setEditing] = useState<string | null>(null);
   return (
@@ -42,7 +42,7 @@ function Tile({ board, when, editing, setEditing }: { board: Board; when: string
         {editing
           ? <span className="flex h-[1.0625rem]"><TitleInput title={board.title} label="Board name" onDone={(t) => { setEditing(null); void renameBoard(board, t); }} /></span>
           : <span className="block truncate leading-[1.0625rem] coarse:pr-8" title={board.title}>{board.title}</span>}
-        <time className="block truncate text-2xs leading-4 text-[var(--color-text-muted)]">{when}</time>
+        <span className="flex items-center gap-1 text-2xs leading-4 text-[var(--color-text-muted)]"><time className="truncate">{when}</time>{board.pinnedAt && <PinMark />}</span>
       </div>
       {!editing && <span className="absolute bottom-0.5 right-0.5 flex rounded bg-[var(--color-panel)] coarse:bg-transparent"><RowMore name={board.title} onOpen={menu} /></span>}
     </div>

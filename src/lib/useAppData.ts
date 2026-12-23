@@ -10,6 +10,7 @@ import { reportError } from "@/lib/reportError";
 import { newBoard } from "@/components/Sidebar/BoardList";
 import { clearChatNotices, notifyWaiting } from "@/lib/notify";
 import { afterPaint } from "@/lib/afterPaint";
+import { readAskedBefore } from "@/lib/askedBefore";
 import { whenSeen } from "@/lib/appActivity";
 
 let primed = false;
@@ -26,6 +27,8 @@ function loadAppData(): Promise<unknown> {
   const s = useApp.getState();
   // Runs a crash or an outage interrupted, marked in the list (0.22.0).
   void s.loadInterruptedRuns();
+  // A chat that waits for an answer is marked in the lists, though it asked before this window was there.
+  void readAskedBefore();
   void s.refreshSkills();
   // Tool calls and the context panel name MCP servers, so the list is needed
   // from the start rather than only once Settings → MCP has been opened.
@@ -54,7 +57,7 @@ export function useAppData() {
     const gate = createResumeGate();
     const resume = () => {
       if (document.visibilityState === "hidden") { gate.hidden(); return; }
-      if (gate.visible()) void gate.run(() => useApp.getState().resyncAfterReconnect());
+      if (gate.visible()) void gate.run(() => { void readAskedBefore(); return useApp.getState().resyncAfterReconnect(); });
     };
     document.addEventListener("visibilitychange", resume);
     // The Android notification's Stop (MainActivity.onNewIntent) stops every run.
