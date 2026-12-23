@@ -121,6 +121,7 @@ export const FAMILY: Record<string, Family> = {
   make_flashcards: "existing",
   make_quiz: "existing",
   make_cheatsheet: "existing",
+  scratchpad_write: "existing",
   ask_user: "existing",
 };
 

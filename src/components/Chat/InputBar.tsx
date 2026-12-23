@@ -147,6 +147,7 @@ export function InputBar({ chatId, disabled, ref, notice }: InputBarProps) {
   const refreshChats = useApp((s) => s.refreshChats);
   const sendKey = useApp((s) => s.appSettings.sendKey);
   const chat = useApp((s) => byId(s.chats, chatId) ?? null);
+  const studying = useApp((s) => !!s.projects.find((p) => p.id === chat?.projectId)?.studyMode);
   const zones = useApp((s) => s.zones), zoneOf = useZoneById();
   const providers = useApp((s) => s.providers);
   const baseZoneId = useApp((s) => s.appSettings.baseZoneId);
@@ -629,7 +630,7 @@ export function InputBar({ chatId, disabled, ref, notice }: InputBarProps) {
         <AttachmentRow tray={tray} />
         <HandoverRow h={handover.h} onTakeOff={handover.takeOff} />
         <GrantedStrip chatId={chatId} notice={dropNotice} onDismissNotice={() => setDropNotice(null)}>
-          {chat && !chat.zoneId && !chat.smartRouting && !chat.initiatedByZoneId && chat.zoneLayout !== "columns" && (
+          {chat && !chat.zoneId && !chat.smartRouting && !chat.initiatedByZoneId && chat.zoneLayout !== "columns" && !studying && (
             <FilesNeedZone quick={resolveBaseZone(zones, baseZoneId)} onUse={(id) => void setChatZone(chatId, id).catch(reportError("Couldn't change the zone"))} />
           )}
         </GrantedStrip>

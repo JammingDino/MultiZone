@@ -24,7 +24,7 @@ import { toChartData } from "@/lib/chart";
 import { MermaidBlock, type MermaidAutoFix } from "@/components/Renderers/MermaidBlock";
 import { SavedFileChip } from "@/components/Renderers/SavedFileChip";
 import { PlanBlock, PlanCard, toPlanData, toPlanProposal } from "@/components/Renderers/PlanBlock";
-import { CheatsheetBlock, FlashcardDeckBlock, ProbeBlock, QuizBlock, toDeckData, toQuizData, toSheetData } from "@/components/Renderers/StudyBlocks";
+import { CheatsheetBlock, FlashcardDeckBlock, OnScratchpad, ProbeBlock, QuizBlock, toDeckData, toQuizData, toSheetData } from "@/components/Renderers/StudyBlocks";
 import { ToolVisual, hasToolVisual } from "./visuals/ToolVisual";
 import { BrowserVisual } from "./visuals/BrowserVisual";
 import { RememberedLine } from "./visuals/StateVisual";
@@ -547,6 +547,9 @@ function renderToolOutput(
   if (name === "make_cheatsheet") {
     const sheet = toSheetData(parsed);
     return sheet ? <CheatsheetBlock {...sheet} /> : null;
+  }
+  if (name === "scratchpad_write") {
+    return typeof parsed.set_id === "string" ? <OnScratchpad setId={parsed.set_id} title={typeof args?.title === "string" ? args.title : ""} /> : null;
   }
   if (name === "save_memory") {
     return <RememberedLine result={parsed} />;

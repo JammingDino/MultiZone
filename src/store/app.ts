@@ -273,8 +273,13 @@ whenAway(() => {
 });
 
 export function inStudyProject(s: Pick<AppStore, "chats" | "projects" | "activeChatId">): boolean {
-  const pid = s.chats.find((c) => c.id === s.activeChatId)?.projectId;
-  return !!pid && !!s.projects.find((p) => p.id === pid)?.studyMode;
+  return !!s.activeChatId && !!studyInFront({ chats: s.chats, projects: s.projects, activeChatId: s.activeChatId, newChatProjectId: null });
+}
+
+/** The study project in front: the open chat's, or with none open the one a new chat is about to start in. */
+export function studyInFront(s: Pick<AppStore, "chats" | "projects" | "activeChatId" | "newChatProjectId">): string | null {
+  const pid = s.activeChatId ? s.chats.find((c) => c.id === s.activeChatId)?.projectId : s.newChatProjectId;
+  return pid && s.projects.find((p) => p.id === pid)?.studyMode ? pid : null;
 }
 
 export function freshTurn(startedAt = Date.now()): TurnAggregate {

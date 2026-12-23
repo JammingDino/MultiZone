@@ -1,6 +1,7 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
+import { build } from "esbuild";
 
 const read = (p) => readFileSync(new URL(`../src/${p}`, import.meta.url), "utf8");
 
@@ -9,4 +10,36 @@ const read = (p) => readFileSync(new URL(`../src/${p}`, import.meta.url), "utf8"
 test("a cheat sheet's page does not share its class with the phone's full-screen sheets", () => {
   assert.match(read("styles.css"), /\.mz-sheet \{ position: absolute/);
   assert.doesNotMatch(read("components/Study/StudyTab.tsx"), /className="mz-sheet\b/);
+});
+
+// A review open in the side pane heard the whole window: "1" in the quiz beside it graded the card that was turned.
+test("a review hears its own keys, not the window's", () => {
+  const panel = read("components/Workspace/StudyPanel.tsx");
+  assert.match(panel, /\(keyScope \?\? own\)\.current;\s+target\?\.addEventListener\("keydown"/);
+});
+
+test("the study project in front is the open chat's, or the one a new chat starts in", async () => {
+  const src = new URL("../src", import.meta.url).pathname;
+  const { outputFiles } = await build({
+    stdin: { contents: `export { studyInFront, inStudyProject } from "@/store/app";`, resolveDir: src, loader: "ts" },
+    bundle: true, write: false, format: "esm", alias: { "@": src }, define: { "import.meta.env": "{}" }, loader: { ".css": "empty" }, logLevel: "silent",
+  });
+  globalThis.localStorage ??= { getItem: () => null, setItem() {}, removeItem() {}, key: () => null, length: 0 };
+  globalThis.window = globalThis;
+  globalThis.location = new URL("http://localhost/");
+  globalThis.document = { visibilityState: "visible", hasFocus: () => true, addEventListener() {}, documentElement: { toggleAttribute() {}, setAttribute() {}, style: {} } };
+  globalThis.addEventListener ??= () => {}; globalThis.removeEventListener ??= () => {};
+  globalThis.matchMedia = () => ({ matches: false, addEventListener() {}, removeEventListener() {} });
+  const { studyInFront, inStudyProject } = await import("data:text/javascript;base64," + Buffer.from(outputFiles[0].text).toString("base64"));
+  const s = {
+    projects: [{ id: "bio", studyMode: true }, { id: "work", studyMode: false }],
+    chats: [{ id: "a", projectId: "bio" }, { id: "b", projectId: "work" }, { id: "c", projectId: null }],
+    activeChatId: "a", newChatProjectId: null,
+  };
+  assert.equal(studyInFront(s), "bio");
+  assert.equal(studyInFront({ ...s, activeChatId: "b", newChatProjectId: "bio" }), null); // the open chat decides
+  assert.equal(studyInFront({ ...s, activeChatId: null, newChatProjectId: "bio" }), "bio");
+  assert.equal(studyInFront({ ...s, activeChatId: null, newChatProjectId: "work" }), null);
+  assert.equal(inStudyProject({ ...s, activeChatId: null, newChatProjectId: "bio" }), false);
+  assert.equal(inStudyProject(s), true);
 });

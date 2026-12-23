@@ -23,6 +23,7 @@ const VISUAL_TOOLS = new Set([
   "make_flashcards",
   "make_quiz",
   "make_cheatsheet",
+  "scratchpad_write",
   "save_memory",
   // The window is open and waits for you: Hand back must not be folded away.
   "browser_show",
