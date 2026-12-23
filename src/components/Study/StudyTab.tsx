@@ -98,7 +98,7 @@ function Frame({
         <div className="ml-auto flex shrink-0 items-center gap-1">{actions}</div>
       </div>
       <div className="min-h-0 flex-1 overflow-y-auto overscroll-contain [container-type:size]">
-        <div className={`mx-auto w-full px-4 py-5 ${wide ? "max-w-6xl" : "max-w-[var(--mz-page,48rem)]"}`}>{children}</div>
+        <div className={`mx-auto w-full px-4 py-5 ${wide ? "max-w-6xl" : "max-w-3xl"}`}>{children}</div>
       </div>
     </div>
   );

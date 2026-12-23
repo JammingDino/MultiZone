@@ -585,7 +585,7 @@ function LibraryView(props: {
       {/* header */}
       <div className="relative z-10 flex flex-shrink-0 flex-wrap items-center justify-between gap-x-4 gap-y-2 px-5 pb-1 pt-4">
         <h3 className="text-sm font-medium">Library</h3>
-        <div className="relative flex min-w-0 flex-wrap items-center gap-2">
+        <div className="relative flex min-w-0 flex-wrap items-center gap-2 narrow:gap-1">
           {/* Save a zone */}
           <div className="relative">
             <button
