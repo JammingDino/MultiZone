@@ -1245,6 +1245,7 @@ export const SETTINGS_INDEX: SettingsEntry[] = [
     "heading": "Scheduled runs",
     "description": "Prompts sent at set times. They run only while MultiZone is open.",
     "keywords": [
+      "This is a goal's check-in. The goal goes on without them, so its lead won't read your answers. To stop the goal, pause or cancel it on its page.",
       "The chats it made stay. This can't be undone.",
       "enabled",
       "(the tray counts)",

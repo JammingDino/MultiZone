@@ -17,6 +17,8 @@ import { rawError } from "@/lib/errors";
 import { ProblemNote } from "../ProblemNote";
 import { KeychainNote } from "../KeychainNote";
 import { BTN, DAYS, INPUT, SourceFields, hookUrl, blankConfig } from "../AutomationSource";
+import { RunAsks } from "@/components/Automations/WaitingRun";
+import { useAutomationRuns } from "@/lib/automationRuns";
 import type { GoogleStatus, StepCondition, Trigger, TriggerInput, TriggerKind, TriggerRun, TriggerStep } from "@/lib/types";
 import { ChangedNote, GoneNote, Field, SettingSelect, radioKeys } from "../controls";
 import { usePoll } from "@/lib/usePoll";
@@ -89,6 +91,8 @@ export function AutomationsTab() {
   const zones = useApp((s) => s.zones);
   const projects = useApp((s) => s.projects);
   const settings = useApp((s) => s.appSettings);
+  const { news } = useAutomationRuns();
+  const failed = (id: string) => news.find((n) => n.triggerId === id && n.what === "failed");
 
   useEffect(() => {
     const load = () => {
@@ -182,23 +186,7 @@ export function AutomationsTab() {
               <li key={r.id} className="rounded border border-[var(--color-border)] p-2">
                 <div className="text-sm font-medium">{r.triggerName}</div>
                 <div className="text-2xs text-[var(--color-text-muted)]">{when(r.firedAt)} · {r.source}</div>
-                {(r.waiting ?? []).map((w) => ( // two paths can wait at once, each for its own answer
-                  <div key={w.step} data-waiting-step={w.step}>
-                    <div className="mt-1 max-h-40 overflow-auto whitespace-pre-wrap text-xs">{w.message}</div>
-                    <div className="mt-2 flex flex-wrap gap-2">
-                      {w.cutOff ? (
-                        <>
-                          <button className="flex items-center gap-1 rounded bg-[var(--color-accent-fill)] px-3 py-1 text-sm text-[var(--color-on-accent)]" onClick={() => api.answerTriggerApproval(r.id, true, undefined, false, w.step).catch(reportError("Couldn't carry on"))}><Play size={14} /> {w.canRepeat ? "Carry on without repeating it" : "Carry on"}</button>
-                          {w.canRepeat && <button className={BTN} onClick={() => api.answerTriggerApproval(r.id, true, undefined, true, w.step).catch(reportError("Couldn't run it again"))}><RotateCcw size={14} /> Run it again</button>}
-                        </>
-                      ) : (
-                        <button className="flex items-center gap-1 rounded bg-[var(--color-accent-fill)] px-3 py-1 text-sm text-[var(--color-on-accent)]" onClick={() => api.answerTriggerApproval(r.id, true, undefined, false, w.step).catch(reportError("Couldn't approve"))}><Check size={14} /> Approve</button>
-                      )}
-                      <button className={BTN} onClick={() => api.answerTriggerApproval(r.id, false, undefined, false, w.step).catch(reportError("Couldn't stop the run"))}><X size={14} /> Stop here</button>
-                      {(r.steps[w.step - 1]?.chatId ?? r.chatId) && <button className={BTN} onClick={() => openChat(r.steps[w.step - 1]?.chatId ?? r.chatId)}><ExternalLink size={14} /> Open the chat</button>}
-                    </div>
-                  </div>
-                ))}
+                <RunAsks run={r} openChat={(id) => void openChat(id)} />
               </li>
             ))}
           </ul>
@@ -335,9 +323,9 @@ export function AutomationsTab() {
               <li key={t.id} className="mz-fold rounded border border-[var(--color-border)] p-2.5">
                 <div className="mz-fold-line">
                   <div className="min-w-0 flex-1">
-                    <div className="flex flex-wrap items-baseline gap-x-2 text-sm font-medium"><span className="min-w-0 [overflow-wrap:anywhere]">{t.name || "Untitled"}</span> <AutoState t={t} waiting={waiting.some((r) => r.triggerId === t.id)} running={running.has(t.id)} /></div>
+                    <div className="flex flex-wrap items-baseline gap-x-2 text-sm font-medium"><span className="min-w-0 [overflow-wrap:anywhere]">{t.name || "Untitled"}</span> <AutoState t={t} waiting={waiting.some((r) => r.triggerId === t.id)} running={running.has(t.id)} failed={!!failed(t.id)} /></div>
                     <div className="text-2xs text-[var(--color-text-muted)]">
-                      {describe(t)}{t.nextRunAt ? ` · next ${when(t.nextRunAt)}` : ""}{t.lastFiredAt ? ` · last ran ${when(t.lastFiredAt)}` : ""}{t.dailyCapUsd ? ` · $${t.spentTodayUsd.toFixed(2)} of $${t.dailyCapUsd.toFixed(2)} today` : ""}
+                      {t.projectId && projects.some((p) => p.id === t.projectId) ? `In ${projects.find((p) => p.id === t.projectId)!.name} · ` : ""}{describe(t)}{t.nextRunAt ? ` · next ${when(t.nextRunAt)}` : ""}{t.lastFiredAt ? ` · last ran ${when(t.lastFiredAt)}` : ""}{t.dailyCapUsd ? ` · $${t.spentTodayUsd.toFixed(2)} of $${t.dailyCapUsd.toFixed(2)} today` : ""}
                     </div>
                     {t.kind === "webhook" && (
                       <div className="mt-1 break-all font-mono text-2xs" title="Send events here">
@@ -346,7 +334,7 @@ export function AutomationsTab() {
                     )}
                     <div className="mt-1 line-clamp-2 text-xs text-[var(--color-text-muted)]">{t.prompt || t.steps.map((s) => s.name || (s.type === "run" ? s.prompt : s.type === "split" ? "Yes or no?" : "Ask you")).join(", ")}</div>
                     {t.missing && <div className="mt-1 text-2xs text-amber-500">Not finished: {t.missing}</div>}
-                    {t.lastError && <div className="mt-1 text-2xs text-[var(--color-danger-ink)]">{t.lastError}</div>}
+                    {(t.lastError || failed(t.id)) && <div className="mt-1 text-2xs text-[var(--color-danger-ink)]">{t.lastError || failed(t.id)!.text}</div>}
                   </div>
                   <div className="mz-fold-acts mz-fold-words">
                   <button title="Run now" onClick={(e) => e.detail < 2 && api.fireTrigger(t.id).then(() => { if (history?.id !== t.id) void showHistory(t.id); }).catch(reportError("Couldn't start the run"))} className={ICON}><Play size={14} /></button>
@@ -578,8 +566,8 @@ export function GoogleSection({ pasted, onConnected, embedded }: { pasted?: stri
 }
 
 /** What an automation is doing, in a word beside its name. */
-function AutoState({ t, waiting, running }: { t: Trigger; waiting: boolean; running: boolean }) {
-  const [dot, word] = waiting ? ["bg-amber-500", "Waiting for you"] : running ? ["bg-[var(--color-accent)] animate-pulse motion-reduce:animate-none", "Running"] : t.enabled ? ["bg-green-500", "On"] : ["bg-[var(--color-text-muted)] opacity-60", "Paused"];
+function AutoState({ t, waiting, running, failed }: { t: Trigger; waiting: boolean; running: boolean; failed: boolean }) {
+  const [dot, word] = waiting ? ["bg-amber-500", "Waiting for you"] : running ? ["bg-[var(--color-accent)] animate-pulse motion-reduce:animate-none", "Running"] : t.enabled ? [failed ? "bg-[var(--color-danger)]" : "bg-green-500", "On"] : ["bg-[var(--color-text-muted)] opacity-60", "Paused"];
   return <span className="flex shrink-0 items-center gap-1.5 text-2xs font-normal text-[var(--color-text-muted)]"><span aria-hidden className={`size-1.5 rounded-full ${dot}`} />{word}</span>;
 }
 

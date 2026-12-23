@@ -10,12 +10,16 @@ import { RemotePictures } from "@/components/Renderers/Markdown";
 import { ActionsReady } from "@/components/Message/MessageActions";
 import { AsksFirstLine, TurnErrorNotice } from "./TurnErrorNotice";
 import { SpendLimitNotice } from "./SpendLimitNotice";
+import { WaitingRun } from "@/components/Automations/WaitingRun";
+import * as api from "@/lib/tauri";
+import { openGoals } from "@/components/Goals/openGoals";
+import { reportError } from "@/lib/reportError";
 import { groupThread, textOf, type RenderUnit } from "@/lib/grouping";
 import { closeFind, findHits, openFind, rangesIn, stepHit, useFind } from "@/lib/chatFind";
 import { FromAnswer, useFrontNow, useInFront } from "@/lib/paneChat";
 import { afterPaint } from "@/lib/afterPaint";
 import { watchChat } from "@/lib/streamDrain";
-import { systemTurnNotice } from "@/lib/systemTurn";
+import { goalTurnNotice, systemTurnNotice } from "@/lib/systemTurn";
 import type { ContentPart } from "@/lib/types";
 import { afterRelease, afterScroll, afterUpIntent, followNewUserMessage, showJump, takeLocalSend, type ScrollGeom } from "@/lib/stickToBottom";
 import { KeptScope } from "@/lib/kept";
@@ -689,6 +693,7 @@ export function MessageThread({ chatId, bottomInset = 0 }: {
               actions rather than a report, so it sits below the transcript it
               stopped and stays until it is answered. */}
           <SpendLimitNotice chatId={chatId} />
+          <WaitingRun chatId={chatId} />
           <div ref={endRef} />
         </div>
       </div>
@@ -758,7 +763,7 @@ function WatchWhileInFront({ chatId }: { chatId: string }) {
 /** What one turn draws. Memoized: settled turns are the same objects from one token to the next (groupThread). */
 export const Row = memo(function Row({ unit, isLatest }: { unit: RenderUnit; isLatest: boolean }) {
   const notice = unit.type === "user" ? noticeFor(unit.message) : null;
-  return unit.type === "bot" ? <BotTurnView turn={unit} isLatest={isLatest} /> : notice ? <SystemNotice text={notice} /> : <UserMessage message={unit.message} />;
+  return unit.type === "bot" ? <BotTurnView turn={unit} isLatest={isLatest} /> : notice ? <SystemNotice {...notice} chatId={unit.message.chatId} /> : <UserMessage message={unit.message} />;
 });
 
 /** A turn's key: its message, or its place for a bot turn (turns are only ever added at the end). */
@@ -771,19 +776,24 @@ const unitKey = (u: RenderUnit, i: number) => (u.type === "user" ? u.message.id 
  * message bubble at all: it has no author, nothing to copy, and nothing to edit
  * or resend.
  */
-function noticeFor(message: Message): string | null {
+function noticeFor(message: Message): { text: string; goal?: boolean } | null {
   try {
-    return systemTurnNotice(JSON.parse(message.content) as ContentPart[]);
+    const parts = JSON.parse(message.content) as ContentPart[];
+    const text = systemTurnNotice(parts);
+    if (text) return { text };
+    const goal = goalTurnNotice(parts);
+    return goal ? { text: goal, goal: true } : null;
   } catch {
     return null;
   }
 }
 
-function SystemNotice({ text }: { text: string }) {
+function SystemNotice({ text, goal, chatId }: { text: string; goal?: boolean; chatId: string }) {
   return (
     <div className="flex items-center gap-2 py-0.5 text-xs text-[var(--color-text-muted)]">
       <span className="h-px flex-1 bg-[var(--color-border)]" />
       <span className="shrink-0">{text}</span>
+      {goal && <button type="button" className="shrink-0 underline hover:text-[var(--color-text)] coarse:min-h-11" onClick={() => void api.listGoals().then((l) => openGoals(l.find((g) => g.leadChatId === chatId)?.id)).catch(reportError("Couldn't open the goal"))}>Open the goal</button>}
       <span className="h-px flex-1 bg-[var(--color-border)]" />
     </div>
   );
