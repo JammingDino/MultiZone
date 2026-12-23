@@ -2278,8 +2278,9 @@ mod tests {
         assert_eq!(strip(&[], 1000, 2), [-1, -1]);
     }
 
+    /// One connection: two at once would each open a memory database of their own.
     async fn with_board() -> SqlitePool {
-        let db = SqlitePool::connect("sqlite::memory:").await.unwrap();
+        let db = sqlx::sqlite::SqlitePoolOptions::new().max_connections(1).connect("sqlite::memory:").await.unwrap();
         crate::db::MIGRATOR.run(&db).await.unwrap();
         sqlx::query("INSERT INTO boards (id, title, items, pages, created_at, updated_at) VALUES ('b', 'B', '[{\"t\":\"text\",\"x\":0,\"y\":0,\"s\":\"mine\",\"c\":\"ink\",\"size\":16}]', '[{\"id\":\"p1\",\"name\":\"\"}]', 0, 0)").execute(&db).await.unwrap();
         let segs = serde_json::to_string(&[seg(0, 4000, 0, "The seals leak."), seg(6000, 9000, 1, "Friday then.")]).unwrap();
@@ -2315,6 +2316,33 @@ mod tests {
         // An app from before this kind saves the board without it: kept.
         boards::update(&db, "b", &json!({ "items": [all[0]], "knows": ["chat", "goal", "widget", "window", "auto"] })).await.unwrap();
         assert_eq!(items(&db).await[1]["notebook"], "nbook");
+    }
+
+    #[tokio::test]
+    async fn what_is_drawn_while_a_notebook_writes_to_the_board_stays() {
+        let db = with_board().await;
+        card_in(&db, "nbook", &json!({})).await.unwrap();
+        draw(&db, "nbook", true).await.unwrap();
+        let drawing = async {
+            for n in 0..40 {
+                boards::edit(&db, "b", |_, items| { items.push(json!({ "t": "note", "x": 0, "y": 0, "w": 9, "h": 9, "s": format!("line {n}"), "bg": "x" })); Ok(true) }).await.unwrap();
+                tokio::time::sleep(std::time::Duration::from_millis(1)).await;
+            }
+        };
+        let writing = async {
+            for n in 0..8 {
+                sqlx::query("UPDATE notebooks SET title = 'Take ' || ?1 WHERE id = 'nbook'").bind(n).execute(&db).await.unwrap();
+                draw(&db, "nbook", false).await.unwrap();
+                card_in(&db, "nbook", &json!({ "x": n })).await.unwrap();
+            }
+            off_boards(&db, &get(&db, "nbook").await.unwrap()).await.unwrap()
+        };
+        let (_, off) = tokio::join!(drawing, writing);
+        assert_eq!(off, ["b"]);
+        let all = items(&db).await;
+        assert_eq!(all.iter().filter(|i| i["s"].as_str().is_some_and(|s| s.starts_with("line"))).count(), 40);
+        assert!(all[0]["s"] == "mine" && !all.iter().any(|i| i["t"] == "notebook" || i["nb"] == "nbook"), "and nothing of the notebook");
+        assert!(off_boards(&db, &get(&db, "nbook").await.unwrap()).await.unwrap().is_empty(), "nothing to take off: nothing written");
     }
 
     #[tokio::test]

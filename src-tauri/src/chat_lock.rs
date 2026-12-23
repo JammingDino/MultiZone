@@ -1561,6 +1561,34 @@ mod tests {
 
     const SECRET_WORD: &str = "colorsteel";
 
+    /// Synced with a phone, locked, written in while open, and the lock taken off: the phone hears nothing in between, and all of it after.
+    #[tokio::test]
+    async fn a_lock_keeps_a_chat_on_its_device_until_it_is_taken_off() {
+        use crate::sync::{sync_with, Peer, SyncState};
+        let (db, dir) = enc_pool("synclock").await;
+        let phone = pool().await;
+        let mut st = SyncState::default();
+        let words = "SELECT COALESCE(group_concat(id || content, ' '), '') FROM (SELECT id, content FROM messages UNION ALL SELECT id, content FROM memories ORDER BY id)";
+        let said = |db: SqlitePool| async move { sqlx::query_scalar::<_, String>(words).fetch_one(&db).await.unwrap() };
+        set_app_password(&db, None, Some("app-pw".into())).await.unwrap();
+        lock_with_app_password(&db, "synclock").await.unwrap();
+        // Open here: readable in the database, and still nobody else's.
+        sync_with(&phone, &Peer::Db(db.clone()), "ph", &mut st).await.unwrap();
+        assert!(!said(phone.clone()).await.contains(SECRET_WORD));
+        seal_closed(&db, &HashSet::new()).await;
+        sync_with(&phone, &Peer::Db(db.clone()), "ph", &mut st).await.unwrap();
+        assert_eq!(said(phone.clone()).await, "mem-freethe user likes tea", "nor what it is encrypted to");
+        assert!(unlock_as(&db, &Holder::Window, "synclock", "app-pw").await.unwrap());
+        sqlx::query("INSERT INTO messages (id, chat_id, role, content, created_at) VALUES ('m-late', 'synclock-branch', 'user', 'while open', 5)").execute(&db).await.unwrap();
+        sync_with(&phone, &Peer::Db(db.clone()), "ph", &mut st).await.unwrap();
+        assert_eq!(said(phone.clone()).await, "mem-freethe user likes tea");
+        assert!(remove_lock(&db, "synclock", "app-pw").await.unwrap());
+        sync_with(&phone, &Peer::Db(db.clone()), "ph", &mut st).await.unwrap();
+        assert!(said(phone.clone()).await.contains("while open"));
+        assert_eq!(said(phone.clone()).await, said(db.clone()).await);
+        let _ = std::fs::remove_dir_all(dir);
+    }
+
     /// A lock root `root` with a branch and a sub-agent under it, each with a
     /// message (text, reasoning, tool calls) that says the secret word, a
     /// title and summary that do, and a text attachment and a PDF's page on

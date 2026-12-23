@@ -2291,8 +2291,9 @@ mod tests {
         assert!(delta_between("x", "[]").is_none());
     }
 
+    /// One connection: two at once would each open a memory database of their own.
     async fn pool() -> SqlitePool {
-        let pool = SqlitePool::connect("sqlite::memory:").await.unwrap();
+        let pool = sqlx::sqlite::SqlitePoolOptions::new().max_connections(1).connect("sqlite::memory:").await.unwrap();
         sqlx::migrate!("./migrations").run(&pool).await.unwrap();
         pool
     }
@@ -2413,6 +2414,49 @@ mod tests {
         assert!(bytes < 2000, "versions hold references, not pictures: {bytes}");
         let a = v["versions"].as_array().unwrap().iter().find(|x| x["label"] == "a").unwrap()["id"].as_str().unwrap().to_string();
         assert_eq!(restore_version(&pool, &b.id, &a).await.unwrap().items.unwrap()[0]["src"], json!(img));
+    }
+
+    /// A line is drawn every moment while `work` changes the board: what is still there when it is done, and what `work` said.
+    async fn drawn_during<T>(pool: &SqlitePool, id: &str, work: impl std::future::Future<Output = T>) -> (Vec<String>, T) {
+        let drawing = async {
+            for n in 0..40 {
+                edit(pool, id, |_, items| { items.push(json!({ "t": "note", "x": 0, "y": 0, "w": 9, "h": 9, "s": format!("line {n}"), "bg": "x", "at": n })); Ok(true) }).await.unwrap();
+                tokio::time::sleep(std::time::Duration::from_millis(1)).await;
+            }
+        };
+        let (_, out) = tokio::join!(drawing, work);
+        let items = get(pool, id).await.unwrap().items.unwrap();
+        (items.as_array().unwrap().iter().filter_map(|i| i["s"].as_str()).filter(|s| s.starts_with("line")).map(str::to_string).collect(), out)
+    }
+
+    #[tokio::test]
+    async fn nothing_drawn_is_lost_to_what_else_writes_on_the_board() {
+        let pool = pool().await;
+        let b = create(&pool, &json!({ "title": "R", "items": [{ "t": "shape", "id": "root", "k": "rect", "c": "ink", "w": 1, "x1": 0, "y1": 0, "x2": 9, "y2": 9 }] })).await.unwrap();
+        set_audio(&pool, &b.id, &json!({ "src": "data:audio/webm;base64,AAAA", "ms": 4000 })).await.unwrap();
+        let got = vec![(1, ("data:image/jpeg;base64,AA".to_string(), 600.0, 800.0)), (2, ("data:image/jpeg;base64,AB".to_string(), 600.0, 800.0))];
+        let (lines, ()) = drawn_during(&pool, &b.id, async {
+            for _ in 0..6 {
+                put_pages(&pool, &b.id, "/tmp/a.pdf", 0, &got).await.unwrap();
+                layout_tree(&pool, &b.id, "root", "down").await.unwrap();
+                delete_audio(&pool, &b.id).await.unwrap();
+            }
+        }).await;
+        assert_eq!(lines.len(), 40, "{lines:?}");
+        let items = get(&pool, &b.id).await.unwrap().items.unwrap();
+        assert_eq!(items.as_array().unwrap().iter().filter(|i| i["pdf"] == "/tmp/a.pdf").count(), 12);
+        // Put back to an earlier version meanwhile: what was drawn is on the board, or in the copy kept before.
+        save_version(&pool, &b.id, "then").await.unwrap();
+        let v = list_versions(&pool, &b.id).await.unwrap()[0]["id"].as_str().unwrap().to_string();
+        edit(&pool, &b.id, |_, items| { items.retain(|i| i["t"] != "note"); Ok(true) }).await.unwrap();
+        save_version(&pool, &b.id, "empty").await.unwrap();
+        let v = [list_versions(&pool, &b.id).await.unwrap()[0]["id"].as_str().unwrap().to_string(), v];
+        let (lines, ()) = drawn_during(&pool, &b.id, async { for _ in 0..5 { restore_version(&pool, &b.id, &v[0]).await.unwrap(); tokio::time::sleep(std::time::Duration::from_millis(3)).await; } }).await;
+        let kept: Vec<String> = sqlx::query_scalar("SELECT items FROM board_versions WHERE label = 'Before a restore'").fetch_all(&pool).await.unwrap();
+        for n in 0..40 {
+            let s = format!("line {n}");
+            assert!(lines.contains(&s) || kept.iter().any(|k| k.contains(&format!("\"{s}\""))), "{s} is nowhere");
+        }
     }
 
     #[tokio::test]
