@@ -51,7 +51,7 @@ function Tile({ board, when, editing, setEditing }: { board: Board; when: string
         className="block px-2 pb-1.5 pt-1 text-xs">
         {editing
           ? <span className="flex h-[1.0625rem]"><TitleInput title={board.title} label="Board name" onDone={(t) => { setEditing(null); void renameBoard(board, t); }} /></span>
-          : <span className="block truncate leading-[1.0625rem]" title={board.title}>{board.title}</span>}
+          : <span className="block truncate leading-[1.0625rem] coarse:pr-8" title={board.title}>{board.title}</span>}
         <time className="block truncate text-2xs leading-4 text-[var(--color-text-muted)]">{when}</time>
       </div>
       {!editing && <span className="absolute bottom-0.5 right-0.5 flex rounded bg-[var(--color-panel)] coarse:bg-transparent"><RowMore name={board.title} onOpen={menu} /></span>}

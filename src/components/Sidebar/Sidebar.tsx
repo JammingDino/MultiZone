@@ -172,7 +172,7 @@ export function Sidebar() {
 
   const foot = (icon: React.ReactNode, label: string, run: () => void) => (
     <button {...onPress(run)} title={label}
-      className="flex min-w-0 flex-col items-center gap-[3px] rounded-lg px-0.5 py-1.5 text-2xs text-[var(--color-text-muted)] transition-colors hover:bg-[var(--color-panel-hover)] hover:text-[var(--color-text)] coarse:min-h-11 coarse:flex-auto">
+      className="flex min-w-0 flex-col items-center gap-[3px] rounded-lg px-0.5 py-1.5 text-[0.625rem] text-[var(--color-text-muted)] @[17rem]:text-2xs transition-colors hover:bg-[var(--color-panel-hover)] hover:text-[var(--color-text)] coarse:min-h-11 coarse:flex-auto">
       {icon}
       {label}
     </button>
@@ -254,7 +254,7 @@ export function Sidebar() {
             className="flex min-w-0 flex-1 gap-0.5 rounded-[9px] bg-[color-mix(in_srgb,var(--color-bg)_70%,var(--color-panel))] p-[3px]">
             {TABS.map((t) => (
               <button key={t} type="button" role="tab" aria-selected={t === tab} aria-controls="mz-side-list" tabIndex={t === tab ? 0 : -1} {...onPress(() => { letGo(); setTab(t); })}
-                className={`h-7 min-w-0 flex-1 truncate rounded-[7px] px-1 text-[0.8125rem] transition-colors coarse:h-[2.375rem] ${t === tab ? "bg-[var(--color-panel-hover)] font-semibold text-[var(--color-text)]" : "text-[var(--color-text-muted)] hover:text-[var(--color-text)]"}`}>
+                className={`h-7 min-w-0 flex-auto truncate rounded-[7px] px-1 text-[0.8125rem] transition-colors coarse:h-[2.375rem] ${t === tab ? "bg-[var(--color-panel-hover)] font-semibold text-[var(--color-text)]" : "text-[var(--color-text-muted)] hover:text-[var(--color-text)]"}`}>
                 {TAB_NAMES[t]}
               </button>
             ))}
@@ -472,7 +472,7 @@ function useStill(tab: string, live: SideSection[], inFront: string | null) {
   const sections = holding ? holdStill(was.sections, live) : live;
   const current = holding ? was.current : inFront ?? was?.current ?? null;
   // Nothing has been in front yet: the project used last.
-  const shown = current ?? (tab === "projects" ? sections.find((s) => s.id !== "")?.id ?? null : null);
+  const shown = current ?? (tab === "projects" ? (sections.find((s) => s.id && s.rows.length > 0) ?? sections.find((s) => s.id))?.id ?? null : null);
   useEffect(() => { last.current = { tab, sections, current }; });
   const behind = useRef(false);
   behind.current = sections !== live || current !== (inFront ?? current);
@@ -515,10 +515,10 @@ function ProjectRow({ project, count, isOpen, onToggle, onNewChat, onContextMenu
         <RowMore name={project.name} onOpen={onContextMenu} />
         {isOpen
           ? <button type="button" onClick={(e) => { e.stopPropagation(); onNewChat(); }} title="New chat in this project" aria-label={`New chat in ${project.name}`}
-              className="flex h-8 w-8 items-center justify-center rounded-md text-[var(--color-text-muted)] transition-colors hover:text-[var(--color-accent)] coarse:h-11 coarse:w-11">
+              className="flex h-8 w-8 items-center justify-center rounded-md text-[var(--color-text-muted)] transition-colors hover:text-[var(--color-accent)] coarse:order-first coarse:h-11 coarse:w-11">
               <Plus size={15} />
             </button>
-          : count > 0 && <span className="px-1 text-[0.71875rem] font-normal tabular-nums text-[var(--color-text-muted)]">{count}</span>}
+          : count > 0 && <span className="order-first px-1 text-[0.71875rem] font-normal tabular-nums text-[var(--color-text-muted)]">{count}</span>}
         <ChevronRight size={14} aria-hidden className={`mx-[0.5625rem] shrink-0 text-[var(--color-text-muted)] transition-transform duration-150 ${isOpen ? "rotate-90" : ""}`} />
       </span>
     </div>
