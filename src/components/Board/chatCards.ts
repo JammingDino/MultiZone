@@ -103,9 +103,7 @@ export interface ReviewCard { key: string; kind: ReviewKind; chat: string; goal:
 /** A widget over the board (step 7): its kind and filter are the item's; what it lists is drawn from the app, by `drawn`.
  * `more`: its words, zone and project boxes are out; `asked`: when what it asks you last changed. */
 interface WidgetEl extends WidgetFace { key: string; it: BoardWidget; z: number; bar: HTMLDivElement | null; more: boolean; L: Layer | null; lv: -1 | 0 | 1 | 2; sw: number; sh: number; drawn: string; asked: number }
-interface Live { key: string; chat: string; tab?: string; el: HTMLDivElement; title: HTMLSpanElement; word: HTMLSpanElement; body: HTMLDivElement; lw: number; lh: number; shown: boolean; state: string; mounted: boolean; snap?: boolean; /** the box last typed in */ typed?: HTMLInputElement | HTMLTextAreaElement }
-/** A window with words typed in it that are not sent: it stays real out of sight, or they would be gone. */
-const holdsWords = (l: Live) => !!l.tab && !!l.typed?.isConnected && !!l.typed.value.trim();
+interface Live { key: string; chat: string; tab?: string; el: HTMLDivElement; title: HTMLSpanElement; word: HTMLSpanElement; body: HTMLDivElement; lw: number; lh: number; shown: boolean; state: string; mounted: boolean; snap?: boolean }
 /** A window over the board (step 7): still, its name and a picture of what it last showed; real, a Live over it. */
 interface WinEl { key: string; it: BoardWindow; z: number; el: HTMLDivElement; title: HTMLSpanElement; sub: HTMLSpanElement; pic: HTMLDivElement; L: Layer | null; lv: -1 | 0 | 1; sw: number; sh: number; covered: boolean; drawn: string; shot: number }
 
@@ -1734,7 +1732,7 @@ export class ChatCards {
     const { add, drop } = ripen(this.live, this.entered, want.sort((a, b) => a.d - b.d).map((x) => x.key), this.maxLive());
     if (!add.length) return;
     if (this.camera && add.includes(this.camera.l.key)) this.stopCamera(); // it is about to be the real thing
-    for (const l of drop) if (!holdsWords(l)) this.dropLive(l);
+    for (const l of drop) this.dropLive(l);
     for (const key of add) { const w = this.wins.get(key)!, l = this.makeLive(key, w.it.chat ?? "", w.it.tab, w.title.textContent || "Window", w.sub.textContent || "", "idle"); this.live.splice(this.entered ? 1 : 0, 0, l); }
     this.liveMoved = true; this.placeLive(true); this.emitLive();
   }
@@ -1937,7 +1935,7 @@ export class ChatCards {
     if (!l) l = c ? this.makeLive(key, c.it.chat, undefined, c.title.textContent || "Chat", c.chip.textContent || "", c.state) : this.makeLive(key, w!.it.chat ?? "", w!.it.tab, w!.title.textContent || "Window", w!.sub.textContent || "", "idle");
     if (c) l.el.querySelector<HTMLElement>(".mz-gc-dot")!.style.background = c.dot.style.background;
     this.live = [l, ...this.live.filter((x) => x !== l)];
-    for (const old of this.live.slice(this.maxLive())) if (!holdsWords(old)) this.dropLive(old);
+    for (const old of this.live.slice(this.maxLive())) this.dropLive(old);
     this.setIn(l);
     if (c) markSeen(c.it.chat);
     this.emitLive();
@@ -2021,7 +2019,7 @@ export class ChatCards {
     e.setAttribute("role", "region");
     e.addEventListener("focusin", () => { if (this.entered !== l) this.setIn(l); }); // Tab into it: the keys follow
     const l: Live = { key, chat, tab, el: e, title, word, body, lw: 0, lh: 0, shown: false, state: "", mounted: false };
-    if (tab) { e.dataset.tab = "1"; e.tabIndex = -1; e.addEventListener("input", (ev) => { if (ev.target instanceof HTMLTextAreaElement || (ev.target instanceof HTMLInputElement && !/^(checkbox|radio|range|file|color)$/.test(ev.target.type))) l.typed = ev.target; }); }
+    if (tab) { e.dataset.tab = "1"; e.tabIndex = -1; }
     this.headLive(l, title0, word0, state0);
     this.liveHost.append(e);
     return l;
@@ -2072,7 +2070,7 @@ export class ChatCards {
         if (!show) {
           if (l === this.entered) { this.setIn(null); left = true; } // zoomed out of reading size: the keys go back
           if (c) { c.want = true; this.dirty.add(c); this.kick(); }
-          else if (!holdsWords(l)) { this.dropLive(l); dropped = true; continue; } // a window out of sight is its picture: its place goes to another
+          else { this.dropLive(l); dropped = true; continue; } // a window out of sight is its picture: its place goes to another
         }
       }
       if (!show) continue; // (a card just clicked into may still be gliding up to reading size)
