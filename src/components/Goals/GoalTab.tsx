@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useRef, useState } from "react";
 import { open as pickDialog } from "@tauri-apps/plugin-dialog";
-import { Check, Flag, LayoutDashboard, MessageSquare, Pause, PenLine, Play, RefreshCw, Square, Trash2, TriangleAlert } from "lucide-react";
+import { Check, Flag, GitMerge, LayoutDashboard, MessageSquare, Pause, PenLine, Play, RefreshCw, Square, Trash2, TriangleAlert } from "lucide-react";
 import { Popover } from "@/components/common/Popover";
 import { useApp } from "@/store/app";
 import * as api from "@/lib/tauri";
@@ -300,6 +300,35 @@ function ChangesPanel({ id, folder, stamp, onApplied }: { id: string; folder: st
   );
 }
 
+/** A finished code goal's branch, merged into the one it started from in one press (and a confirmation). */
+function MergeButton({ goal, onDone }: { goal: GoalDetail; onDone: () => void }) {
+  const [plan, setPlan] = useState<api.GoalMerge | null>(null);
+  const [busy, setBusy] = useState(false);
+  const [error, setError] = useState<string | null>(null);
+  const [ask, askDialog] = useConfirmDelete();
+  const load = useCallback(() => api.goalMergePreview(goal.id).then(setPlan, () => setPlan(null)), [goal.id]);
+  useEffect(() => { void load(); }, [load, goal.updatedAt]);
+  if (!plan || plan.merged) return null;
+  const merge = async () => {
+    setError(null);
+    const now = await api.goalMergePreview(goal.id).catch(() => plan);
+    const files = `${now.files} changed file${now.files === 1 ? "" : "s"}`;
+    if (!(await ask({ name: now.into, action: "Merge into", button: "Merge", detail: `Merges ${now.from} into ${now.into} in ${goal.folder}: ${files}. Nothing is pushed.` }))) return;
+    setBusy(true);
+    await api.mergeGoal(goal.id).then(() => { onDone(); return load(); }, (e) => setError(plainError(e)));
+    setBusy(false);
+  };
+  return (
+    <>
+      <button type="button" className={`${BTN} max-w-full border-transparent bg-[var(--color-accent-fill)] text-[var(--color-on-accent)] hover:text-[var(--color-on-accent)] hover:brightness-110`} disabled={busy} onClick={() => void merge()}>
+        <GitMerge size={13} className="shrink-0" /> <span className="truncate">{busy ? "Merging…" : `Merge into ${plan.into}`}</span>
+      </button>
+      {askDialog}
+      {error && <p role="alert" className="order-last w-full break-words text-xs text-[var(--color-danger-ink,#c33)]">{error}</p>}
+    </>
+  );
+}
+
 const ITEM_BADGE: Record<GoalItem["status"], string> = {
   pending: "Waiting", working: "Working", merged: "Merged", done: "Done", failed: "Couldn't finish", skipped: "Skipped",
 };
@@ -312,6 +341,8 @@ function GoalView({ id }: { id: string }) {
   const [lost, setLost] = useState<number | null>(null);
   const [ask, askDialog] = useConfirmDelete();
   const [raise, setRaise] = useState<string | null>(null); // the new cap being typed, when a capped goal is resumed
+  const [retrying, setRetrying] = useState<string | null>(null); // the item waiting for that cap, when Try again meets the limit
+  const [allGood, setAllGood] = useState<string[]>([]); // what "Looks good to all" just marked, for Undo
   const [boarding, setBoarding] = useState(false);
   const boardBtn = useRef<HTMLButtonElement>(null);
   // "Show on a board": the goal in detail on a board (its lead and each sub-agent a card), then that board opened.
@@ -335,6 +366,14 @@ function GoalView({ id }: { id: string }) {
   const live = goal.status === "planning" || goal.status === "running";
   const openChat = (chatId: string) => void useApp.getState().setActiveChat(chatId, "tab");
   const open = goal.cards.filter(cardOpen).length;
+  const results = goal.cards.filter((c) => c.kind === "item" && cardOpen(c));
+  const answerAll = (ids: string[], a: { ticked?: boolean; waiting?: boolean }) => Promise.all(ids.map((c) => api.answerGoalCard(c, a))).then(reload, reportError("Couldn't save your answer"));
+  const markAll = () => { const ids = results.map((c) => c.id); void answerAll(ids, { ticked: true }).then(() => setAllGood(ids)); };
+  const undoAll = () => { const ids = allGood; setAllGood([]); void answerAll(ids, { waiting: true }); };
+  const atLimit = goal.capUsd != null && goal.spentUsd >= goal.capUsd * 0.95; // goals.rs STOP_AT
+  const tryAgain = (itemId: string) => () => {
+    if (atLimit) { setRetrying(itemId); setRaise(String(Math.ceil((goal.capUsd ?? 0) * 2))); } else act(() => api.retryGoalItem(id, itemId), "Couldn't try it again")();
+  };
   const review = phoneStandalone(); // away from the computer: progress and cards only, no controls
   return (
     <div className="space-y-5">
@@ -364,6 +403,7 @@ function GoalView({ id }: { id: string }) {
           {(live || goal.status === "paused" || goal.status === "capped") && (
             <button type="button" className={BTN} onClick={() => void ask({ name: goal.title, action: "Cancel", detail: cancelDetail(goal) }).then((ok) => ok && act(() => api.cancelGoal(id), "Couldn't cancel")())}><Square size={13} /> Cancel</button>
           )}
+          {goal.status === "done" && goal.kind !== "general" && <MergeButton goal={goal} onDone={reload} />}
           {goal.boardId && <button type="button" className={BTN} onClick={() => useApp.getState().updateTabLayout((l) => openTab(l, boardTab(goal.boardId!)))}><PenLine size={13} /> Results board</button>}
           {goal.leadChatId && <button type="button" className={BTN} onClick={() => openChat(goal.leadChatId!)}><MessageSquare size={13} /> Lead's chat</button>}
           <button ref={boardBtn} type="button" className={BTN} aria-haspopup="menu" aria-expanded={boarding} onClick={() => setBoarding((v) => !v)}><LayoutDashboard size={13} /> Show on a board</button>
@@ -384,14 +424,15 @@ function GoalView({ id }: { id: string }) {
       </header>
       {askDialog}
       {raise !== null && (
-        <Modal onClose={() => setRaise(null)} header={<ModalTitle>Raise the limit</ModalTitle>} size="dialog" className="w-[23.75rem]">
-          <form className="p-4" onSubmit={(e) => { e.preventDefault(); const n = Number(raise); if (!(n > (goal.capUsd ?? 0))) return; setRaise(null); act(() => api.resumeGoal(id, n), "Couldn't resume")(); }}>
+        <Modal onClose={() => { setRaise(null); setRetrying(null); }} header={<ModalTitle>Raise the limit</ModalTitle>} size="dialog" className="w-[23.75rem]">
+          <form className="p-4" onSubmit={(e) => { e.preventDefault(); const n = Number(raise); if (!(n > (goal.capUsd ?? 0))) return; setRaise(null); setRetrying(null); act(() => (retrying ? api.retryGoalItem(id, retrying, n) : api.resumeGoal(id, n)), retrying ? "Couldn't try it again" : "Couldn't resume")(); }}>
+            {retrying && <p className="mb-3 text-xs">The goal's spending limit is in the way: {money(goal.spentUsd)} spent of {money(goal.capUsd ?? 0)}. Raise it to try again.</p>}
             <label className="mb-4 flex flex-col gap-1 text-xs text-[var(--color-text-muted)]">New limit in $ (more than {money(goal.capUsd ?? 0)})
               <input autoFocus type="number" min="0" step="any" value={raise} onChange={(e) => setRaise(e.target.value)} aria-label="New limit in dollars" className="rounded border border-[var(--color-border)] bg-[var(--color-bg)] px-2 py-1.5 text-sm text-[var(--color-text)] outline-none focus:border-[var(--color-accent)]" />
             </label>
             <div className="flex justify-end gap-2">
-              <button type="button" onClick={() => setRaise(null)} className="rounded px-3 py-1.5 text-xs text-[var(--color-text-muted)] hover:bg-[var(--color-panel-hover)] hover:text-[var(--color-text)]">Cancel</button>
-              <button type="submit" disabled={!(Number(raise) > (goal.capUsd ?? 0))} className="rounded border border-[var(--color-border)] px-3 py-1.5 text-xs hover:border-[var(--color-accent)] disabled:opacity-50">Resume</button>
+              <button type="button" onClick={() => { setRaise(null); setRetrying(null); }} className="rounded px-3 py-1.5 text-xs text-[var(--color-text-muted)] hover:bg-[var(--color-panel-hover)] hover:text-[var(--color-text)]">Cancel</button>
+              <button type="submit" disabled={!(Number(raise) > (goal.capUsd ?? 0))} className="rounded border border-[var(--color-border)] px-3 py-1.5 text-xs hover:border-[var(--color-accent)] disabled:opacity-50">{retrying ? "Try again" : "Resume"}</button>
             </div>
           </form>
         </Modal>
@@ -446,7 +487,7 @@ function GoalView({ id }: { id: string }) {
                   <div className="mt-1 flex flex-wrap items-center gap-2 pl-7 text-2xs text-[var(--color-text-muted)]">
                     {it.note && <span className="min-w-0 break-words">{it.note}</span>}
                     {it.chatId && !review && <button type="button" className="underline hover:text-[var(--color-text)]" onClick={() => openChat(it.chatId!)}>worker's chat</button>}
-                    {it.status === "failed" && !review && !ended && <button type="button" className="underline hover:text-[var(--color-text)]" onClick={act(() => api.retryGoalItem(id, it.id), "Couldn't try it again")}>Try again</button>}
+                    {it.status === "failed" && !review && goal.status !== "cancelled" && <button type="button" className={BTN} onClick={tryAgain(it.id)}><RefreshCw size={13} /> Try again</button>}
                   </div>
                 )}
               </li>
@@ -457,6 +498,10 @@ function GoalView({ id }: { id: string }) {
 
       <section aria-labelledby="goal-review">
         <h2 id="goal-review" className="mb-2 text-sm font-semibold">Review {open > 0 && <span className="font-normal text-[var(--color-text-muted)]">· {open} waiting for you</span>}</h2>
+        {results.length >= 2 && <button type="button" className={`${BTN} mb-3`} onClick={markAll}><Check size={13} /> Looks good to all</button>}
+        {allGood.length > 0 && results.length === 0 && (
+          <p role="status" className="mb-3 flex items-center gap-2 text-xs text-[var(--color-text-muted)]">Marked {allGood.length} cards as looking good. <button type="button" className={BTN} onClick={undoAll}>Undo</button></p>
+        )}
         {goal.cards.length === 0 && <p className="text-sm text-[var(--color-text-muted)]">Cards appear here as items finish and the lead checks in.</p>}
         {cardsByDay(goal.cards).map((g) => (
           <div key={g.label} className="mb-4">
