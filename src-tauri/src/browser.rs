@@ -178,9 +178,9 @@ struct Cdp {
     tx: mpsc::UnboundedSender<Message>,
     pending: Pending,
     next: AtomicU64,
-    /// The last alert/confirm/prompt the page raised; accepted so the page goes on.
-    /// What the page last asked or said, and whether it was told yes.
+    /// The last alert, confirm or prompt the page raised, and whether it was told yes.
     dialog: Arc<std::sync::Mutex<Option<(bool, String)>>>,
+    /// Which of the page's questions the step under way may answer yes to.
     yes: Arc<std::sync::Mutex<Yes>>,
     /// Iframes that run in another process (cross-site), as `(sessionId, frameId)`.
     attached: Arc<std::sync::Mutex<Vec<(String, String)>>>,
