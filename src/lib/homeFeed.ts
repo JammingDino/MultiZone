@@ -7,7 +7,7 @@
 import { STATUS_LABEL, type GoalStatus } from "./goals.ts";
 import type { RunNews } from "./runNews.ts";
 
-export type HomeKind = "chat" | "board" | "notebook" | "goal" | "automation";
+export type HomeKind = "chat" | "board" | "notebook" | "goal" | "automation" | "study";
 export type NeedWhat = "approval" | "question" | "stopped" | "limit" | "review" | "capped" | "run";
 
 export interface HomeRow {
@@ -52,6 +52,8 @@ export interface FeedInput {
   boards: FeedBoard[];
   /** Automations' runs that failed or wait for you. */
   runs?: RunNews[];
+  /** Study projects' cards due now, and when that was read. */
+  study?: { projectId: string; due: number; at: number }[];
   projectName: (id: string | null) => string | undefined;
   lastLines: boolean;
 }
@@ -126,6 +128,10 @@ export function homeRows(f: FeedInput): { needs: HomeRow[]; rest: HomeRow[] } {
     if (g.openCards > 0) row.need = { what: "review", text: `${g.openCards} waiting for you`, action: "Review" };
     else if (g.status === "capped") row.need = { what: "capped", text: "Stopped at its spending limit", action: "Open" };
     rows.push(row);
+  }
+  for (const s of f.study ?? []) {
+    if (s.due <= 0) continue;
+    rows.push({ key: `study:${s.projectId}`, kind: "study", id: s.projectId, title: `${s.due} card${s.due === 1 ? "" : "s"} due`, detail: f.projectName(s.projectId) ?? null, at: s.at });
   }
   const newest = (a: HomeRow, b: HomeRow) => b.at - a.at;
   return { needs: rows.filter((r) => r.need).sort(newest), rest: rows.filter((r) => !r.need).sort(newest) };

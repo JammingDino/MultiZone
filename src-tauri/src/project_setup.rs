@@ -571,13 +571,13 @@ async fn source_dir(db: &SqlitePool, app: &tauri::AppHandle, project_id: &str) -
     Ok(dir)
 }
 
-/// Index the folder, giving a project with no embedding model the default one.
+/// Index the folder, giving a project with no embedding model the default one
+/// when there is one; without, the files are indexed for search by words.
 /// A file just `added` that the index could not take is an error, so the
 /// caller is not told it was indexed.
 async fn index_sources(db: &SqlitePool, http: &reqwest::Client, project_id: &str, added: &[String]) -> AppResult<()> {
     let project = load_project(db, project_id).await?;
-    // Embedding needs a provider and model; a project made before one was set
-    // up globally has neither, and inherits them now if they exist.
+    // A project made before a model was set up globally inherits it now.
     if project.kb_provider_id.is_none() || project.kb_embedding_model.is_none() {
         let (provider, model) = crate::knowledge::default_embedding_config(db).await;
         if provider.is_some() && model.is_some() {
@@ -587,10 +587,6 @@ async fn index_sources(db: &SqlitePool, http: &reqwest::Client, project_id: &str
                 .bind(project_id)
                 .execute(db)
                 .await?;
-        } else {
-            return Err(AppError::Invalid(
-                "Added, but not indexed: choose an embedding model in Settings → Knowledge first.".into(),
-            ));
         }
     }
     let summary = crate::knowledge::index_project(db, http, project_id).await?;

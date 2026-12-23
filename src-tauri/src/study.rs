@@ -121,8 +121,8 @@ pub fn preamble(indexed: bool, has_diagrams: bool) -> String {
          know — and read a file directly when a passage needs its surroundings."
     } else {
         "This project's sources are not indexed yet, so you cannot search them. Say so, and \
-         tell the user to set up Knowledge in the project's settings (a directory and an \
-         embedding model, then Index). Until then read the files in the project directory \
+         tell the user to read the files (the Study tab, or Knowledge in the project's \
+         settings). Until then read the files in the project directory \
          (`glob`, `grep`, `read`) when you have those tools; you may not answer from memory."
     };
     let mind_map = if has_diagrams {

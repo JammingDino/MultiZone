@@ -664,7 +664,6 @@ function KnowledgeSection({ project }: { project: Project }) {
   const savedProvider = project.kbProviderId;
   const savedModel = project.kbEmbeddingModel ?? "";
   const dirty = (providerId ?? null) !== (savedProvider ?? null) || model.trim() !== savedModel;
-  const configured = !!savedProvider && !!savedModel;
   const hasDir = !!project.directory?.trim();
 
   async function reload() {
@@ -765,7 +764,7 @@ function KnowledgeSection({ project }: { project: Project }) {
   return (
     <div>
       {askDialog}
-      <p className="mb-3 text-xs text-[var(--color-text-muted)]">Reads the folder's files once so chats can search them by meaning. It needs an embedding model; to keep it on this computer, add Ollama and pick <code className="rounded bg-[var(--color-bg)] px-1">nomic-embed-text</code>.</p>
+      <p className="mb-3 text-xs text-[var(--color-text-muted)]">Reads the folder's files once so chats can search them by words. With an embedding model they search by meaning too; to keep it on this computer, add Ollama and pick <code className="rounded bg-[var(--color-bg)] px-1">nomic-embed-text</code>.</p>
 
       {/* Embedding provider + model */}
       <div className="mb-2 grid grid-cols-2 gap-2">
@@ -819,10 +818,9 @@ function KnowledgeSection({ project }: { project: Project }) {
         )}
         <button
           onClick={runIndex}
-          disabled={indexing || !configured || dirty || !hasDir}
+          disabled={indexing || dirty || !hasDir}
           title={
             !hasDir ? "Choose the project's folder first."
-              : !configured ? "Pick a provider and model above first."
               : dirty ? "Apply the model change above first."
               : "Read the folder's files again."
           }
