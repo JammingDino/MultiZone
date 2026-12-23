@@ -10,9 +10,13 @@ fn device(name: &str) -> bool {
 }
 
 /// `name` as the name of one file and nothing else on every system: no folder, no stream (`a:b`), nothing Windows drops from the end
-/// (a dot, a space), no device. Unchanged when it already is one.
+/// (a dot, a space), no device; on Windows also none of the signs only it refuses (`what?.md`). Unchanged when it already is one.
 pub fn plain(name: &str) -> Cow<'_, str> {
-    let odd = |c: char| matches!(c, '/' | '\\' | ':') || c.is_control();
+    plain_on(name, cfg!(windows))
+}
+
+fn plain_on(name: &str, windows: bool) -> Cow<'_, str> {
+    let odd = |c: char| matches!(c, '/' | '\\' | ':') || c.is_control() || windows && matches!(c, '?' | '*' | '"' | '<' | '>' | '|');
     let end = name.trim_end_matches(['.', ' ']);
     let name = if end.contains(odd) { Cow::Owned(end.replace(odd, "-")) } else { Cow::Borrowed(end) };
     match &*name {
@@ -33,9 +37,11 @@ mod tests {
 
     #[test]
     fn a_name_from_outside_is_one_file_on_every_system() {
-        for good in ["SKILL.md", ".env", "a b.txt", "ünï.md", "console.md", "com10.txt", "common", "auxiliary.py", "v1.2..3", "what?.md", "_con"] {
+        for good in ["SKILL.md", ".env", "a b.txt", "ünï.md", "console.md", "com10.txt", "common", "auxiliary.py", "v1.2..3", "_con"] {
             assert_eq!(plain(good), good);
         }
+        assert_eq!((plain_on("what?.md", false), plain_on("what?.md", true)), ("what?.md".into(), "what-.md".into()));
+        assert_eq!(plain_on(r#"a<b>"c"|*.txt"#, true), "a-b--c---.txt");
         for (odd, is) in [
             ("a:b.txt", "a-b.txt"), ("a.md::$DATA", "a.md--$DATA"), (r"x\y", "x-y"), ("x/y", "x-y"), ("run.bat.", "run.bat"), ("run.bat . ", "run.bat"), ("a\nb", "a-b"),
             ("", "file"), ("..", "file"), (".", "file"), ("CON", "_CON"), ("nul.txt", "_nul.txt"), ("aux .md", "_aux .md"), ("Com1.tar.gz", "_Com1.tar.gz"), ("lpt².md", "_lpt².md"), ("CONIN$", "_CONIN$"),
