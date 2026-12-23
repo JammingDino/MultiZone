@@ -309,6 +309,8 @@ fn board_ranges(fields: &serde_json::Map<String, serde_json::Value>) -> Vec<Stri
     for (k, most) in [("boardMaxMb", 4096.0), ("boardMaxPages", 10000.0), ("boardUndo", 100000.0)] {
         if num(k).is_some_and(|n| n.fract() != 0.0 || !(0.0..=most).contains(&n)) { bad.push(format!("{k} is a whole number from 0 to {most}; 0 is no limit")); }
     }
+    if num("unattendedSilenceMinutes").is_some_and(|n| !(0.0..=240.0).contains(&n)) { bad.push("unattendedSilenceMinutes is between 0 and 240; 0 never gives up".into()); }
+    if num("maxSessionTokens").is_some_and(|n| n.fract() != 0.0 || n < 0.0) { bad.push("maxSessionTokens is a whole number of tokens; 0 is no limit".into()); }
     if num("gridCardUpdatesPerSecond").is_some_and(|n| !(1.0..=60.0).contains(&n)) { bad.push("gridCardUpdatesPerSecond is between 1 and 60".into()); }
     if num("goalMaxWorkers").is_some_and(|n| n.fract() != 0.0 || !(1.0..=12.0).contains(&n)) { bad.push("goalMaxWorkers is a whole number from 1 to 12".into()); }
     if fields.get("goalWeeklyAt").and_then(|v| v.as_str()).is_some_and(|t| chrono::NaiveTime::parse_from_str(t, "%H:%M").is_err()) { bad.push("goalWeeklyAt is a time as HH:MM".into()); }
@@ -509,6 +511,10 @@ mod merge_tests {
         assert!(check_kinds("app_settings", &m(json!({"quickShortcut": "CmdOrCtrl+Alt+Shift+J"}))).is_ok());
         assert!(check_kinds("app_settings", &m(json!({"quickShortcut": ""}))).is_ok(), "blank: the default");
         assert!(check_kinds("app_settings", &m(json!({"planUsagePauseAt": 80, "baseZoneId": null}))).is_ok());
+        for bad in [json!({"unattendedSilenceMinutes": -1}), json!({"unattendedSilenceMinutes": 241}), json!({"maxSessionTokens": -5})] {
+            assert!(check_kinds("app_settings", &m(bad.clone())).is_err(), "{bad}");
+        }
+        assert!(check_kinds("app_settings", &m(json!({"unattendedSilenceMinutes": 2.5, "maxSessionTokens": 0}))).is_ok());
     }
 
     async fn pool() -> SqlitePool {
