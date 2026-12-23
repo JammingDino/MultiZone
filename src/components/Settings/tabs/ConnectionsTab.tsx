@@ -258,7 +258,10 @@ function ProviderStep({ id, done }: { id: string; done: () => void }) {
   useEffect(() => { if (exists) void test(); }, [test, exists]);
 
   async function choose(now: Provider, model: string) {
-    await api.upsertProvider({ id: now.id, name: now.name, baseUrl: now.baseUrl, apiKey: now.apiKey, defaultModel: model || null }).catch(reportError("Couldn't save the model"));
+    // Read again: what this page last heard of may be older than what is stored, and all of it is saved.
+    await api.listProviders()
+      .then((all) => { const p = all.find((x) => x.id === now.id); return p && api.upsertProvider({ ...p, defaultModel: model || null }, p.updatedAt); })
+      .catch(reportError("Couldn't save the model"));
     await refreshProviders();
   }
 
