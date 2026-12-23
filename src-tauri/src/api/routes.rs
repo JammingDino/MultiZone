@@ -228,7 +228,7 @@ pub const ROUTES: &[RouteDef] = &[
     r("DELETE", "/api/chats/:id/participant-messages", "Delete one participant's latest-round messages ({zoneId})"),
     r("POST", "/api/chats/:id/zone", "Set the chat's primary zone"),
     r("POST", "/api/chats/:id/smart", "Turn Smart chat routing on or off ({smart})"),
-    r("POST", "/api/chats/:id/spend-limit", "This session's token ceiling ({limit}: a number, 0 for unmetered, null to inherit the project's or the global default). Raising it is the user's to do, an agent's is refused; lowering it is fine"),
+    r("POST", "/api/chats/:id/spend-limit", "This session's token ceiling ({limit}: a whole number of tokens, 0 for unmetered, null to inherit the project's or app_settings maxSessionTokens; anything else is 400). Raising it is the user's to do, an agent's is refused; lowering it is fine. After the limit stopped a turn (turn-state `spendStop`), set a higher one and POST /api/chats/:id/resume"),
     r("POST", "/api/chats/:id/plan-mode", "Turn plan mode on or off for a chat ({on: bool})"),
     r("POST", "/api/chats/:id/plan-entry", "How the model may enter plan mode in this chat ({entry: \"auto\"|\"ask\"|\"manual\"|null}; null inherits the zone's approvals.planEntry, then the project's, then Settings → Runs → Plan mode)"),
     r("GET", "/api/chats/:id/plans", "Every plan this chat has proposed, approved or run. status: drafting, draft (waiting on the user), approved, executing, paused or stopped (a turn ended with steps left: paused by itself or a failure, read as \"Paused at n/m\"; stopped by Stop, read as \"Stopped at n/m\"), done, rejected, discarded, superseded"),
@@ -530,7 +530,7 @@ pub const ROUTES: &[RouteDef] = &[
     r("GET", "/api/settings/:key", "Read one settings row. app_settings comes without apiToken for a paired device or an agent"),
     r("PUT", "/api/settings/:key", "Write one settings row ({value}: the row's JSON as a string). On app_settings a field of the wrong kind or outside its choices is refused, as with PATCH, and a paired device or an agent never changes apiToken (the stored one is kept). On the phone app, phone_mode (\"standalone\" | \"computer\") is \"Connect to my computer\", adopted at the app's next start"),
     r("DELETE", "/api/settings/:key", "Delete one settings row, so it reads as its defaults again; 404 if there was none. app_control may not delete app_settings"),
-    r("PATCH", "/api/settings/:key", "Merge fields into a JSON settings row. On `app_settings` a field of the wrong kind for its default (fontSize: \"huge\"), or a value outside a field's fixed choices (sendKey is \"enter\" or \"ctrl_enter\"; the 400 names them), is refused with 400 and nothing is saved; null puts a field back to its default (e.g. {\"mode\":\"dark\"} on `theme`; on `app_settings`, {\"chatClickOpens\":\"tab\"|\"replace\"} sets whether clicking a chat opens a new tab, the default, or replaces the one on screen; {\"uiSizeAuto\":false} uses the sizes you set, uiFontSize (12 to 28 px; 16 is 100%) and fontSize for message text (10 to 32), in place of one that suits the screen each window is on (100% to 150%, the default); sending a size without uiSizeAuto sets it to false; {\"sideColumns\":\"share\"} lets the sidebar and the workspace grow with a very wide window, where by default (\"steady\") they stop growing at 1920 px of it (at 100%): GET /api/layout still gives their share of an ordinary one; {\"protectGit\":false} lets file edits reach inside .git folders, which are refused by default; {\"rescueTextCalls\":true} runs a tool call the model wrote out as text, off by default because text it only quotes looks the same; {\"sandboxReadAllow\":[\"~/.ssh/id_ed25519\"]} is the places with saved keys that sandboxed commands may read all the same (the whole list; each entry is one of the places they are kept out of, such as ~/.aws, or something in one, never wider; a sandboxed result that was refused names it as `sandbox_allow_place`), app_control may shorten it but not add to it, nor turn shellSandbox down, reviewQueue off, competeAutoPick on or planEntry looser, nor switch on apiEnabled, apiLan, apiServeUi or apiTailnetHttps or change apiBindAddress; {\"restoreWindow\":false} opens the main window at its default size and place instead of where it was last (on by default; read at launch); {\"searchJumpOpens\":\"tab\"|\"click\"} sets whether jumping to a message search result always opens a new tab, the default, or does what clicking a chat does; {\"changedFilesShow\":\"dropdown\"|\"tool\"} sets whether a turn's changed files are one collapsed dropdown at the end of the turn, the default, or listed under the tool call that made each change; {\"quickAssistant\":true|false, \"quickShortcut\":\"CmdOrCtrl+Shift+Space\"} switches the quick assistant's system-wide shortcut on (the default) or off and sets it, applied at once (GET /api/quick says whether it registered); {\"settingsOpenIn\":\"dialog\"|\"tab\"} sets whether Settings opens as a dialog, the default, or as a tab in the main column (a phone always gets the dialog; POST /api/layout/show {\"tab\":\"@settings\"} opens the tab once); {\"openIn\":\"window\"|\"browser\"} sets whether MultiZone opens in its own window, the default, or starts hidden in the tray and opens a tab in the default browser — applies from the next launch; {\"apiServeUi\":true|false} also serves the app itself on the network address while remote access (apiLan) is on, so a browser on another machine can open http://<this machine's IP>:<apiPort> and pair like a phone (default false; applies at once); {\"apiTailnetHttps\":true|false} serves the app to your own devices on Tailscale at https://<this computer>.<tailnet>.ts.net (a secure address, so the microphone, copy buttons and install-as-an-app work), through `tailscale serve` on port 443: your tailnet only, never Funnel, and only when nothing else is served on 443. Default false; applied at once while the API server is listening (it points at the API's address and follows it); GET /api/remote gives the address (tailnetUrl) or why not (tailnetError). Each browser still pairs, and one unused for 30 days is signed out. Off, the API stopping, or quitting removes only the serve config the app added. app_control may switch it off but not on; {\"chatLockIdleMinutes\": 0-1440} is how many minutes without activity before unlocked chats lock again, everywhere they are open (default 15; 0 never, which also keeps them open when the window goes to the tray). app_control may only make it shorter or switch it on from 0 — lengthening it or setting 0 is refused, here and through PUT, because loosening a lock is the user's, in Settings → Data → Chat locks). {\"homeWork\":false} leaves only the box on the home screen (default true: what needs you and your latest work under it); {\"homeLastLines\":false} lists chats there by name only (default true: the opening line of each one's newest message; never for a locked chat); {\"homeRows\":n} is how many rows that list has (default 0: 3 to 8, to fit the pane). The API server's own fields (apiEnabled, apiPort, apiToken, apiLan, apiBindAddress, apiDiscovery) are stored but take effect on the next start, and apiToken is refused from a paired device or an agent; rebinding the running server is window-only; on `ui`, the window's view state, followed live — collapsedProjects and collapsedBranches (id lists), sidebarTagFilter (tag ids: the sidebar lists only chats with any of them; [] or left out shows all), sidebarWidth and workspaceWidth (px), workspace.tab, terminalPanel.collapsed, planReviewList, forkScope, forkStandalone, study.quizMode (focus|list), study.deckMode (study|browse), study.padCols, study.sheetCols, study.sheetDensity (comfortable|compact), home.start (chat|side|research|goal|board|meeting: which start the home screen's box has picked; side is Side by side; it goes back to chat once one is made), home.models ([{\"providerId\":\"…\",\"model\":\"…\"}]: the models Side by side asks, in place of the two it would pick); a key left out is at its default"),
+    r("PATCH", "/api/settings/:key", "Merge fields into a JSON settings row. On `app_settings` a field of the wrong kind for its default (fontSize: \"huge\"), or a value outside a field's fixed choices (sendKey is \"enter\" or \"ctrl_enter\"; the 400 names them), is refused with 400 and nothing is saved; null puts a field back to its default (e.g. {\"mode\":\"dark\"} on `theme`; on `app_settings`, {\"chatClickOpens\":\"tab\"|\"replace\"} sets whether clicking a chat opens a new tab, the default, or replaces the one on screen; {\"uiSizeAuto\":false} uses the sizes you set, uiFontSize (12 to 28 px; 16 is 100%) and fontSize for message text (10 to 32), in place of one that suits the screen each window is on (100% to 150%, the default); sending a size without uiSizeAuto sets it to false; {\"sideColumns\":\"share\"} lets the sidebar and the workspace grow with a very wide window, where by default (\"steady\") they stop growing at 1920 px of it (at 100%): GET /api/layout still gives their share of an ordinary one; {\"protectGit\":false} lets file edits reach inside .git folders, which are refused by default; {\"rescueTextCalls\":true} runs a tool call the model wrote out as text, off by default because text it only quotes looks the same; {\"maxSessionTokens\":n} is the token limit a chat or project without its own gets (default 0: none); {\"unattendedSilenceMinutes\":0-240} is how long a model may send nothing before an automation, scheduled run or goal gives up on it (default 10; 0 never; it is then asked once more, and chats wait on); {\"sandboxReadAllow\":[\"~/.ssh/id_ed25519\"]} is the places with saved keys that sandboxed commands may read all the same (the whole list; each entry is one of the places they are kept out of, such as ~/.aws, or something in one, never wider; a sandboxed result that was refused names it as `sandbox_allow_place`), app_control may shorten it but not add to it, nor turn shellSandbox down, reviewQueue off, competeAutoPick on or planEntry looser, nor switch on apiEnabled, apiLan, apiServeUi or apiTailnetHttps or change apiBindAddress; {\"restoreWindow\":false} opens the main window at its default size and place instead of where it was last (on by default; read at launch); {\"searchJumpOpens\":\"tab\"|\"click\"} sets whether jumping to a message search result always opens a new tab, the default, or does what clicking a chat does; {\"changedFilesShow\":\"dropdown\"|\"tool\"} sets whether a turn's changed files are one collapsed dropdown at the end of the turn, the default, or listed under the tool call that made each change; {\"quickAssistant\":true|false, \"quickShortcut\":\"CmdOrCtrl+Shift+Space\"} switches the quick assistant's system-wide shortcut on (the default) or off and sets it, applied at once (GET /api/quick says whether it registered); {\"settingsOpenIn\":\"dialog\"|\"tab\"} sets whether Settings opens as a dialog, the default, or as a tab in the main column (a phone always gets the dialog; POST /api/layout/show {\"tab\":\"@settings\"} opens the tab once); {\"openIn\":\"window\"|\"browser\"} sets whether MultiZone opens in its own window, the default, or starts hidden in the tray and opens a tab in the default browser — applies from the next launch; {\"apiServeUi\":true|false} also serves the app itself on the network address while remote access (apiLan) is on, so a browser on another machine can open http://<this machine's IP>:<apiPort> and pair like a phone (default false; applies at once); {\"apiTailnetHttps\":true|false} serves the app to your own devices on Tailscale at https://<this computer>.<tailnet>.ts.net (a secure address, so the microphone, copy buttons and install-as-an-app work), through `tailscale serve` on port 443: your tailnet only, never Funnel, and only when nothing else is served on 443. Default false; applied at once while the API server is listening (it points at the API's address and follows it); GET /api/remote gives the address (tailnetUrl) or why not (tailnetError). Each browser still pairs, and one unused for 30 days is signed out. Off, the API stopping, or quitting removes only the serve config the app added. app_control may switch it off but not on; {\"chatLockIdleMinutes\": 0-1440} is how many minutes without activity before unlocked chats lock again, everywhere they are open (default 15; 0 never, which also keeps them open when the window goes to the tray). app_control may only make it shorter or switch it on from 0 — lengthening it or setting 0 is refused, here and through PUT, because loosening a lock is the user's, in Settings → Data → Chat locks). {\"homeWork\":false} leaves only the box on the home screen (default true: what needs you and your latest work under it); {\"homeLastLines\":false} lists chats there by name only (default true: the opening line of each one's newest message; never for a locked chat); {\"homeRows\":n} is how many rows that list has (default 0: 3 to 8, to fit the pane). The API server's own fields (apiEnabled, apiPort, apiToken, apiLan, apiBindAddress, apiDiscovery) are stored but take effect on the next start, and apiToken is refused from a paired device or an agent; rebinding the running server is window-only; on `ui`, the window's view state, followed live — collapsedProjects and collapsedBranches (id lists), sidebarTagFilter (tag ids: the sidebar lists only chats with any of them; [] or left out shows all), sidebarWidth and workspaceWidth (px), workspace.tab, terminalPanel.collapsed, planReviewList, forkScope, forkStandalone, study.quizMode (focus|list), study.deckMode (study|browse), study.padCols, study.sheetCols, study.sheetDensity (comfortable|compact), home.start (chat|side|research|goal|board|meeting: which start the home screen's box has picked; side is Side by side; it goes back to chat once one is made), home.models ([{\"providerId\":\"…\",\"model\":\"…\"}]: the models Side by side asks, in place of the two it would pick); a key left out is at its default"),
     // Remote access (0.17.0)
     r("GET", "/api/remote", "Whether the app is reachable from the network, on which address, and whether it is being advertised; tailnetUrl is the web app's https://<name>.ts.net address while Tailscale serves it (app_settings apiTailnetHttps), tailnetError why not"),
     r("GET", "/api/network-interfaces", "The addresses this machine could bind"),
@@ -1130,6 +1130,11 @@ fn s(v: &Value, key: &str) -> Option<String> {
 fn b(v: &Value, key: &str) -> Option<bool> {
     v.get(key).and_then(|x| x.as_bool())
 }
+/// A field that may be left out or null; of another kind it is refused, not dropped: what is left out has a meaning.
+fn typed<T: serde::de::DeserializeOwned>(v: &Value, key: &str, what: &str) -> Result<Option<T>, ApiError> {
+    serde_json::from_value(v.get(key).cloned().unwrap_or(Value::Null))
+        .map_err(|_| ApiError(crate::error::AppError::Invalid(format!("nothing was changed: {key} is {what}"))))
+}
 fn required(v: &Value, key: &str) -> Result<String, ApiError> {
     s(v, key).ok_or_else(|| {
         ApiError(crate::error::AppError::Invalid(format!("'{key}' is required")))
@@ -1621,6 +1626,11 @@ fn num(v: &Value, key: &str) -> Option<f64> {
     v.get(key).and_then(Value::as_f64)
 }
 
+type ShareFields = (Option<f64>, Option<i64>, Option<bool>);
+fn share_fields(b: &Value) -> Result<ShareFields, ApiError> {
+    Ok((typed(b, "capUsd", "a number of dollars")?, typed(b, "hours", "a whole number of hours")?, typed(b, "public", "true or false")?))
+}
+
 pub async fn get_chat_share(State(st): State<ApiState>, Path(id): Path<String>) -> ApiResult<Response> {
     Ok(Json(commands::share::get_chat_share(app_state(&st), id).await?).into_response())
 }
@@ -1651,17 +1661,17 @@ pub async fn start_chat_share(State(st): State<ApiState>, agent: Option<axum::Ex
     if agent.is_some() {
         agent_share_check(&st.db, &id, &b).await?;
     }
-    let hours = b.get("hours").and_then(Value::as_i64);
-    Ok(Json(commands::share::start_chat_share(st.app.clone(), app_state(&st), id, num(&b, "capUsd"), hours, b.get("public").and_then(Value::as_bool)).await?).into_response())
+    let (cap, hours, public) = share_fields(&b)?;
+    Ok(Json(commands::share::start_chat_share(st.app.clone(), app_state(&st), id, cap, hours, public).await?).into_response())
 }
 
 pub async fn update_chat_share(State(st): State<ApiState>, agent: Option<axum::Extension<crate::api::FromAgent>>, Path(id): Path<String>, Json(b): Json<Value>) -> ApiResult<Response> {
     if agent.is_some() {
         agent_share_check(&st.db, &id, &b).await?;
     }
-    let hours = b.get("hours").and_then(Value::as_i64);
-    let new_code = b.get("newCode").and_then(Value::as_bool);
-    Ok(Json(commands::share::update_chat_share(st.app.clone(), app_state(&st), id, num(&b, "capUsd"), hours, new_code, b.get("public").and_then(Value::as_bool)).await?).into_response())
+    let (cap, hours, public) = share_fields(&b)?;
+    let new_code = typed(&b, "newCode", "true or false")?;
+    Ok(Json(commands::share::update_chat_share(st.app.clone(), app_state(&st), id, cap, hours, new_code, public).await?).into_response())
 }
 
 pub async fn end_chat_share(State(st): State<ApiState>, Path(id): Path<String>) -> ApiResult<StatusCode> {
@@ -1686,8 +1696,8 @@ pub async fn start_board_share(State(st): State<ApiState>, agent: Option<axum::E
     if agent.is_some() {
         agent_share_check(&st.db, &id, &b).await?;
     }
-    let hours = b.get("hours").and_then(Value::as_i64);
-    Ok(Json(commands::share::start_board_share(st.app.clone(), app_state(&st), id, num(&b, "capUsd"), hours, b.get("public").and_then(Value::as_bool)).await?).into_response())
+    let (cap, hours, public) = share_fields(&b)?;
+    Ok(Json(commands::share::start_board_share(st.app.clone(), app_state(&st), id, cap, hours, public).await?).into_response())
 }
 
 pub async fn end_board_share(State(st): State<ApiState>, Path(id): Path<String>) -> ApiResult<StatusCode> {
@@ -1791,7 +1801,7 @@ pub async fn goal_changes(State(st): State<ApiState>, Path(id): Path<String>) ->
 }
 
 pub async fn apply_goal_changes(State(st): State<ApiState>, Path(id): Path<String>, body: Option<Json<Value>>) -> ApiResult<Response> {
-    let tree = body.and_then(|Json(b)| b.get("tree").and_then(Value::as_str).map(str::to_string));
+    let tree = typed(&body.map(|Json(b)| b).unwrap_or_default(), "tree", "the string GET /api/goals/:id/changes gave")?;
     Ok(Json(commands::goals::apply_goal_changes(st.app.clone(), id, tree).await?).into_response())
 }
 
@@ -1800,7 +1810,7 @@ pub async fn pause_goal(State(st): State<ApiState>, Path(id): Path<String>) -> A
 }
 
 pub async fn resume_goal(State(st): State<ApiState>, agent: Option<axum::Extension<crate::api::FromAgent>>, Path(id): Path<String>, body: Option<Json<Value>>) -> ApiResult<Response> {
-    let cap = body.and_then(|Json(b)| b.get("capUsd").and_then(Value::as_f64));
+    let cap = typed(&body.map(|Json(b)| b).unwrap_or_default(), "capUsd", "a number of dollars")?;
     if agent.is_some() {
         crate::api::credentials::goal_cap(false, cap)?;
     }
@@ -2198,7 +2208,7 @@ pub async fn set_chat_spend_limit(
     Path(id): Path<String>,
     Json(body): Json<Value>,
 ) -> ApiResult<StatusCode> {
-    let limit = body.get("limit").and_then(Value::as_i64);
+    let limit = typed::<u64>(&body, "limit", "a whole number of tokens (0: no limit), or null for the default")?.map(|n| n.min(i64::MAX as u64) as i64);
     if agent.is_some() {
         crate::api::credentials::chat_limit(&st.db, &id, limit).await?;
     }
@@ -5298,6 +5308,19 @@ pub async fn remove_local_stt_gpu_engine(State(st): State<ApiState>) -> ApiResul
 #[cfg(test)]
 mod tests {
     #[test]
+    fn a_value_of_the_wrong_kind_is_refused_not_read_as_left_out() {
+        let body = serde_json::json!({ "limit": "5", "n": -1, "ok": 5, "no": null });
+        for key in ["limit", "n"] {
+            assert!(super::typed::<u64>(&body, key, "a number").is_err(), "{key}");
+        }
+        for (key, want) in [("ok", Some(5)), ("no", None), ("missing", None)] {
+            assert_eq!(super::typed::<u64>(&body, key, "a number").ok(), Some(want), "{key}");
+        }
+        assert!(crate::triggers::check_retries(Some(5), Some(3600)).is_ok() && crate::triggers::check_retries(None, None).is_ok());
+        assert!(crate::triggers::check_retries(Some(6), None).is_err() && crate::triggers::check_retries(None, Some(0)).is_err());
+    }
+
+    #[test]
     fn an_agent_may_turn_claudes_mcp_check_off_never_on() {
         use serde_json::json;
         let w = |new: Value, now: Value| super::review_loosened(new.as_object().unwrap(), &now);
@@ -5906,6 +5929,7 @@ pub async fn upsert_trigger(
         crate::api::credentials::known_fields(&body, "the automation", crate::api::credentials::TRIGGER_FIELDS, crate::api::credentials::TRIGGER_ECHOED)?;
     }
     let mut t: crate::triggers::TriggerInput = serde_json::from_value(body).map_err(|e| invalid(format!("not a trigger: {e}")))?;
+    crate::triggers::check_retries(t.retries, t.backoff_seconds)?;
     if agent.is_some() {
         crate::api::credentials::trigger_input(&st.db, &t).await?;
         // Turning an automation on is the user's (it spends while it runs): an agent's new one is saved off, and its write never turns one on.

@@ -502,6 +502,18 @@ pub fn zones_of(t: &Value) -> Vec<String> {
 
 /// What of `config` is its user's own: where it looks, who it signs in as, who may call it. A pack's update leaves these be.
 const OWN_CONFIG: [&str; 10] = ["host", "port", "tls", "username", "icsUrl", "folder", "path", "repo", "calendarId", "public"];
+
+/// The API says when a number is out of range; a save of what is stored or imported clamps it.
+pub fn check_retries(retries: Option<i64>, backoff_seconds: Option<i64>) -> AppResult<()> {
+    if retries.is_some_and(|n| !(0..=chain::MAX_RETRIES).contains(&n)) {
+        return Err(AppError::Invalid(format!("nothing was saved: retries is 0 to {}", chain::MAX_RETRIES)));
+    }
+    if backoff_seconds.is_some_and(|n| !(1..=3600).contains(&n)) {
+        return Err(AppError::Invalid("nothing was saved: backoffSeconds is 1 to 3600".into()));
+    }
+    Ok(())
+}
+
 const STEP_KEYS: [&str; 10] = ["type", "id", "name", "message", "prompt", "zoneId", "retries", "ask", "if", "after"];
 
 /// The steps of a pack's automation: only what a step is made of (the update preview shows all of that).
