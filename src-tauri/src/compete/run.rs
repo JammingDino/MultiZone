@@ -312,6 +312,47 @@ pub async fn stop(db: &SqlitePool, id: &str) -> AppResult<Run> {
     get(db, id).await
 }
 
+async fn is(db: &SqlitePool, id: &str, status: &str) -> bool {
+    sqlx::query_scalar("SELECT EXISTS(SELECT 1 FROM compete_runs WHERE id = ?1 AND status = ?2)").bind(id).bind(status).fetch_one(db).await.unwrap_or(true)
+}
+
+/// Returns once the run is no longer `status`: stopped, or gone with its chat.
+async fn left(db: &SqlitePool, id: &str, status: &str) {
+    while is(db, id, status).await {
+        tokio::time::sleep(Duration::from_millis(500)).await;
+    }
+}
+
+/// `work` for a run that is `status`; `None`, with the work dropped (and what it started stopped) or never begun, once the run has left it.
+async fn while_it_is<T>(db: &SqlitePool, id: &str, status: &str, work: impl std::future::Future<Output = T>) -> Option<T> {
+    if !is(db, id, status).await {
+        return None;
+    }
+    tokio::select! {
+        _ = left(db, id, status) => None,
+        out = work => Some(out),
+    }
+}
+
+/// A candidate's turn, for a run that is `status`: not begun once the run has left it, and stopped if it leaves it
+/// meanwhile (a Stop can come before the turn is there to be stopped). It is waited for all the same, for what it spent.
+async fn candidate_turn(ctx: &EngineCtx, sink: &StreamSink, run_id: &str, status: &str, sub: &str, text: String) -> AppResult<()> {
+    if !is(&ctx.db, run_id, status).await {
+        return Err(AppError::Other("the run was stopped".into()));
+    }
+    let mut turn = std::pin::pin!(crate::tools::subchat::run_turn_boxed(ctx, sink, sub, vec![InputPart::Text { text }]));
+    tokio::select! {
+        out = &mut turn => out,
+        _ = left(&ctx.db, run_id, status) => {
+            crate::commands::messages::cancel_chat(sink.app(), &ctx.active_streams, &ctx.tool_approvals, sub).await;
+            turn.await
+        }
+    }
+}
+
+/// Held while a pick is applied: of two at once, the second finds the first applied, and not both changes go in.
+static PICKING: Mutex<()> = Mutex::const_new(());
+
 /// Stop from the window or the API: the run ends and candidates still at work are stopped.
 pub async fn stop_by_user(app: &tauri::AppHandle, id: &str) -> AppResult<Run> {
     let st = tauri::Manager::state::<crate::state::AppState>(app);
@@ -345,8 +386,25 @@ pub async fn delete_orphaned_chats(db: &SqlitePool) -> Vec<String> {
     .unwrap_or_default()
 }
 
+/// At start: a run the last close cut off has nothing working on it any more. It ends, so the chat's
+/// file tools come back; a ranked one still waits for its pick. Its copies go with [`sweep_orphans`].
+pub async fn end_cut_off(db: &SqlitePool) {
+    let ids: Vec<String> = sqlx::query_scalar("UPDATE compete_runs SET status = 'stopped', updated_at = ?1 WHERE status IN ('armed', 'running') RETURNING id")
+        .bind(now_ts())
+        .fetch_all(db)
+        .await
+        .unwrap_or_default();
+    for id in ids {
+        let Ok(mut run) = get(db, &id).await else { continue };
+        for c in &mut run.candidates {
+            (c.tokens, c.cost_usd) = usage_of(db, &c.subchat_id).await;
+        }
+        save(db, &id, &run.candidates).await;
+    }
+}
+
 /// Copies no open run owns: a run whose chat was deleted, or one a quit cut off.
-async fn sweep_orphans(db: &SqlitePool, all: &Path) {
+pub async fn sweep_orphans(db: &SqlitePool, all: &Path) {
     let Ok(entries) = std::fs::read_dir(all) else { return };
     for e in entries.flatten() {
         let id = e.file_name().to_string_lossy().into_owned();
@@ -602,7 +660,7 @@ fn refuse(why: &str) -> AppResult<String> {
 /// Serve the lead's `compete` call.
 pub async fn run_tool(args: &Value, ctx: &EngineCtx, sink: &StreamSink, caller_zone_id: Option<&str>, chat_id: &str) -> AppResult<String> {
     let db = &ctx.db;
-    let Some(run) = open(db, chat_id).await.filter(|r| r.status == "armed") else {
+    let Some(mut run) = open(db, chat_id).await.filter(|r| r.status == "armed") else {
         return refuse("No compete run is armed in this chat. The user starts one with /agents compete.");
     };
     let ds = diagnoses(args);
@@ -632,6 +690,7 @@ pub async fn run_tool(args: &Value, ctx: &EngineCtx, sink: &StreamSink, caller_z
         .bind(limit.as_secs() as i64)
         .execute(db)
         .await?;
+    (run.project_dir, run.root) = (Some(project.clone()), Some(root.to_string_lossy().into_owned()));
     announce_id(sink.app(), db, &run.id).await;
     // The run goes on by itself, so the lead can hear about stragglers while it does (BZ 6).
     let (tx, rx) = tokio::sync::watch::channel(None);
@@ -639,10 +698,22 @@ pub async fn run_tool(args: &Value, ctx: &EngineCtx, sink: &StreamSink, caller_z
     let (ctx, sink, zone, id) = (ctx.clone(), sink.clone(), caller_zone_id.map(String::from), run.id.clone());
     tokio::spawn(async move {
         let db = &ctx.db;
-        let out = match compete(&ctx, &sink, zone.as_deref(), &run, &ds, n, &test_command, Path::new(&project), &root, limit).await {
+        let out = compete(&ctx, &sink, zone.as_deref(), &run, &ds, n, &test_command, Path::new(&project), &root, limit).await;
+        let stopped = !get(db, &run.id).await.is_ok_and(|r| r.status != "stopped");
+        let out = match out {
+            // Stopped before it was ranked: what was measured is not a result, and a copy made or written to since the Stop goes too.
+            _ if stopped => {
+                discard_copies(&run).await;
+                // Marked as a Stop, which the step summary shows as stopped, not failed.
+                json!({
+                    "error": "The compete run was stopped before it was ranked, so there is nothing to pick. Tell the user, and don't change the project's files.",
+                    "error_kind": "stopped",
+                })
+                .to_string()
+            }
             Ok(out) => out,
             Err(e) => {
-                let _ = sqlx::query("UPDATE compete_runs SET status = 'failed', error = ?2, updated_at = ?3 WHERE id = ?1")
+                let _ = sqlx::query("UPDATE compete_runs SET status = 'failed', error = ?2, updated_at = ?3 WHERE id = ?1 AND status = 'running'")
                     .bind(&run.id)
                     .bind(e.to_string())
                     .bind(now_ts())
@@ -872,11 +943,20 @@ async fn compete(
     limit: Duration,
 ) -> AppResult<String> {
     let db = &ctx.db;
+    // What a stopped run says is `run_tool`'s.
+    let stopped = || Err(AppError::Other("the run was stopped".into()));
     // One at a time: worktrees of one repository lock it while they're added.
     let base = super::isolate(project, &root.join("base")).await?;
     let mut copies = Vec::new();
     for k in 1..=n {
+        // A big project takes a while to copy: Stop in that time makes no more, and starts nobody.
+        if !is(db, &run.id, "running").await {
+            return stopped();
+        }
         copies.push(super::isolate(project, &root.join(k.to_string())).await?);
+    }
+    if !is(db, &run.id, "running").await {
+        return stopped();
     }
 
     // The candidates' sub-chats: one-off specs on the zone that started them, each in its copy.
@@ -911,10 +991,7 @@ async fn compete(
         let state = state.clone();
         let (sub, copy, k, task) = (c.subchat_id.clone(), c.copy.clone().expect("made above"), c.k, run.task.clone());
         async move {
-            let parts = vec![InputPart::Text { text: format!("Fix this issue in your copy of the project:\n\n{task}") }];
-            let turn = crate::tools::subchat::run_turn_boxed(ctx, sink, &sub, parts).await;
-            // A turn that ended with the run already stopped was cut off by the Stop, not finished.
-            let cut = get(db, &run.id).await.is_ok_and(|r| r.status == "stopped");
+            let turn = candidate_turn(ctx, sink, &run.id, "running", &sub, format!("Fix this issue in your copy of the project:\n\n{task}")).await;
             let act = activity(db, &sub).await;
             set(sink.app(), db, &run.id, &state, k, |c| {
                 c.status = "testing".into();
@@ -924,7 +1001,9 @@ async fn compete(
             })
             .await;
             let diff = super::diff(&copy).await.unwrap_or_default();
-            let tests = super::run_tests(&copy.dir, test_command, limit, cfg).await;
+            let tests = while_it_is(db, &run.id, "running", super::run_tests(&copy.dir, test_command, limit, cfg)).await.unwrap_or_default();
+            // With the run already stopped, the turn or its tests were cut off by the Stop, not finished.
+            let cut = !is(db, &run.id, "running").await;
             let reply = crate::tools::subchat::last_response(db, &sub).await.unwrap_or_default();
             let (tokens, cost) = usage_of(db, &sub).await;
             set(sink.app(), db, &run.id, &state, k, |c| {
@@ -946,7 +1025,7 @@ async fn compete(
             tests
         }
     });
-    let baseline = async { super::run_tests(&base.dir, test_command, limit, cfg).await };
+    let baseline = async { while_it_is(db, &run.id, "running", super::run_tests(&base.dir, test_command, limit, cfg)).await.unwrap_or_default() };
     // Where each candidate still at work is, every few seconds, for the strip and the lead (BZ 6).
     let ticker = async {
         loop {
@@ -989,7 +1068,7 @@ async fn compete(
         async move {
             let mut passed = Vec::new();
             for (j, patch, cmd) in repros {
-                if super::cross_check(c.copy.as_ref()?, patch, cmd, limit, cfg).await.unwrap_or(false) {
+                if while_it_is(db, &run.id, "running", super::cross_check(c.copy.as_ref()?, patch, cmd, limit, cfg)).await?.unwrap_or(false) {
                     passed.push(*j);
                 }
             }
@@ -1014,14 +1093,8 @@ async fn compete(
         })
         .collect();
     let ranking: Vec<usize> = super::rank(&scores).into_iter().map(|i| cands[i].k).collect();
-    // Stopped while the candidates worked: their copies are gone, so what was measured here is not a result.
-    if get(db, &run.id).await?.status != "running" {
-        // Marked as a Stop, which the step summary shows as stopped, not failed.
-        return Ok(json!({
-            "error": "The compete run was stopped before it was ranked, so there is nothing to pick. Tell the user, and don't change the project's files.",
-            "error_kind": "stopped",
-        })
-        .to_string());
+    if !is(db, &run.id, "running").await {
+        return stopped();
     }
     save(db, &run.id, &cands).await;
     sqlx::query("UPDATE compete_runs SET status = 'ranked', baseline = ?2, ranking = ?3, updated_at = ?4 WHERE id = ?1 AND status = 'running'")
@@ -1148,6 +1221,8 @@ pub async fn pick_tool(args: &Value, ctx: &EngineCtx, sink: &StreamSink, zone_id
         return refuse("Say why in `reason`: it goes on the run's record.");
     }
     let limit = Duration::from_secs(run.test_timeout_secs.map_or(DEFAULT_TEST_SECS, |s| s.max(10) as u64));
+    // A fix round and the review take minutes; a Stop in that time has already removed the copies.
+    let stopped = || refuse("The compete run was stopped while you were choosing, so nothing was applied. Tell the user.");
     let mut rounds: Vec<&str> = Vec::new();
     if let Some(idea) = args.get("fix_round").and_then(Value::as_str).map(str::trim).filter(|s| !s.is_empty()) {
         let text = format!(
@@ -1157,6 +1232,9 @@ pub async fn pick_tool(args: &Value, ctx: &EngineCtx, sink: &StreamSink, zone_id
         fix_round(ctx, sink, &run.id, k, &text, limit).await?;
         rounds.push("fix_round");
     }
+    if !is(db, &run.id, "ranked").await {
+        return stopped();
+    }
     if get(db, &run.id).await?.candidates.iter().any(|c| c.k == k && c.diff.trim().is_empty()) {
         return refuse(&format!("Candidate {k} changed nothing, so there is nothing to apply. The run is still open: pick another, or stop."));
     }
@@ -1165,7 +1243,10 @@ pub async fn pick_tool(args: &Value, ctx: &EngineCtx, sink: &StreamSink, zone_id
         let now = get(db, &run.id).await?;
         let c = now.candidates.iter().find(|c| c.k == k).cloned().unwrap_or_default();
         let dir = c.copy.as_ref().map(|c| c.dir.to_string_lossy().into_owned()).unwrap_or_default();
-        review = Some(match crate::reviewer::review_patch(ctx, sink, chat_id, &dir, &run.task, &c.summary, &c.diff).await {
+        let Some(said) = while_it_is(db, &run.id, "ranked", crate::reviewer::review_patch(ctx, sink, chat_id, &dir, &run.task, &c.summary, &c.diff)).await else {
+            return stopped();
+        };
+        review = Some(match said {
             Ok((_, Ok((issues, findings)))) => {
                 if issues {
                     fix_round(ctx, sink, &run.id, k, &crate::reviewer::fix_prompt(&findings), limit).await?;
@@ -1177,10 +1258,10 @@ pub async fn pick_tool(args: &Value, ctx: &EngineCtx, sink: &StreamSink, zone_id
             Err(e) => json!({ "error": e.to_string() }),
         });
     }
+    let _one = PICKING.lock().await;
     let run = get(db, &run.id).await?;
-    // A fix round and the review take minutes; a Stop in that time has already removed the copies.
     if run.status != "ranked" {
-        return refuse("The compete run was stopped while you were choosing, so nothing was applied. Tell the user.");
+        return stopped();
     }
     let c = run.candidates.iter().find(|c| c.k == k).cloned().unwrap_or_default();
     let project = run.project_dir.clone().unwrap_or_default();
@@ -1218,6 +1299,7 @@ pub async fn pick_tool(args: &Value, ctx: &EngineCtx, sink: &StreamSink, zone_id
 /// does not apply, the old one goes back). Each change is checkpointed, so
 /// Restore undoes it. `turn_live`: the lead's turn is going, and choosing.
 pub async fn repick(db: &SqlitePool, id: &str, k: usize, reason: Option<&str>, turn_live: bool) -> AppResult<Run> {
+    let _one = PICKING.lock().await;
     let run = get(db, id).await?;
     let pick = run.candidates.iter().find(|c| c.k == k).ok_or_else(|| AppError::Invalid(format!("the run has no candidate {k}")))?;
     if pick.diff.trim().is_empty() && matches!(run.status.as_str(), "ranked" | "applied") {
@@ -1269,26 +1351,34 @@ async fn fix_round(ctx: &EngineCtx, sink: &StreamSink, run_id: &str, k: usize, t
     let run = get(db, run_id).await?;
     let Some(mut c) = run.candidates.iter().find(|c| c.k == k).cloned() else { return Ok(()) };
     let Some(copy) = c.copy.clone() else { return Ok(()) };
-    let turn = crate::tools::subchat::run_turn_boxed(ctx, sink, &c.subchat_id, vec![InputPart::Text { text: text.into() }]).await;
-    let diff = super::diff(&copy).await.unwrap_or_default();
-    let cfg = &fence(db, &run.chat_id, &c.subchat_id).await;
-    let tests = super::run_tests(&copy.dir, run.test_command.as_deref().unwrap_or("true"), limit, cfg).await;
-    let reply = crate::tools::subchat::last_response(db, &c.subchat_id).await.unwrap_or_default();
-    c.diff_stat = super::diff_stat(&diff);
-    c.repro_files = test_files(&c.diff_stat);
-    c.diff = diff;
-    c.repro_command = repro_line(&reply).or(c.repro_command);
-    c.summary = clip(&reply, SUMMARY_CHARS);
-    c.test_tail = tests.tail.clone();
-    if let Some(b) = &run.baseline {
-        c.tests = Some(super::verdict(b, &tests));
-    }
-    c.own_repro = match &c.repro_command {
-        Some(cmd) => super::cross_check(&copy, &super::only_files(&c.diff, &c.repro_files), cmd, limit, cfg).await.unwrap_or(false),
-        None => false,
-    };
+    let turn = candidate_turn(ctx, sink, run_id, "ranked", &c.subchat_id, text.into()).await;
     (c.tokens, c.cost_usd) = usage_of(db, &c.subchat_id).await;
-    c.error = turn.err().map(|e| e.to_string());
+    let work = async {
+        let mut c = c.clone();
+        let diff = super::diff(&copy).await?;
+        let cfg = &fence(db, &run.chat_id, &c.subchat_id).await;
+        let tests = super::run_tests(&copy.dir, run.test_command.as_deref().unwrap_or("true"), limit, cfg).await;
+        let reply = crate::tools::subchat::last_response(db, &c.subchat_id).await.unwrap_or_default();
+        c.diff_stat = super::diff_stat(&diff);
+        c.repro_files = test_files(&c.diff_stat);
+        c.diff = diff;
+        c.repro_command = repro_line(&reply).or(c.repro_command);
+        c.summary = clip(&reply, SUMMARY_CHARS);
+        c.test_tail = tests.tail.clone();
+        if let Some(b) = &run.baseline {
+            c.tests = Some(super::verdict(b, &tests));
+        }
+        c.own_repro = match &c.repro_command {
+            Some(cmd) => super::cross_check(&copy, &super::only_files(&c.diff, &c.repro_files), cmd, limit, cfg).await.unwrap_or(false),
+            None => false,
+        };
+        c.error = turn.err().map(|e| e.to_string());
+        AppResult::Ok(c)
+    };
+    // Stopped meanwhile: its copy is gone, so its change stays as it was ranked.
+    if let Some(again) = while_it_is(db, run_id, "ranked", work).await {
+        c = again?;
+    }
     let mut all = run.candidates.clone();
     if let Some(slot) = all.iter_mut().find(|x| x.k == k) {
         *slot = c;
@@ -1563,6 +1653,38 @@ mod tests {
         assert!(left.contains(&"agent".into()) && left.contains(&"mine".into()) && left.contains(&"lead".into()));
     }
     #[tokio::test]
+    async fn a_run_the_app_closed_on_ends_at_the_next_start_and_its_copies_go() {
+        let db = pool().await;
+        let all = tempfile::tempdir().unwrap();
+        let mut ids = Vec::new();
+        for (chat, status) in [("lead", "running"), ("b", "armed"), ("c", "ranked")] {
+            let _ = sqlx::query("INSERT OR IGNORE INTO chats (id, title, created_at, updated_at) VALUES (?1,'t',0,0)").bind(chat).execute(&db).await;
+            let run = arm(&db, chat, "x").await.unwrap();
+            let root = all.path().join(&run.id);
+            std::fs::create_dir_all(root.join("1")).unwrap();
+            sqlx::query("UPDATE compete_runs SET status = ?2, root = ?3 WHERE id = ?1").bind(&run.id).bind(status).bind(root.to_string_lossy().as_ref()).execute(&db).await.unwrap();
+            ids.push(run.id);
+        }
+        save(&db, &ids[0], &[Candidate { k: 1, status: "working".into(), ..Default::default() }]).await;
+        assert!(refusal(&db, "lead", "write").await.is_some());
+
+        end_cut_off(&db).await;
+        sweep_orphans(&db, all.path()).await;
+        assert!(refusal(&db, "lead", "write").await.is_none(), "the chat's file tools are back");
+        assert_eq!(get(&db, &ids[0]).await.unwrap().candidates[0].status, "stopped");
+        assert!(refusal(&db, "c", "write").await.is_some(), "a ranked run still waits for its pick");
+        assert_eq!([0, 1, 2].map(|i| all.path().join(&ids[i]).exists()), [false, false, true]);
+    }
+    #[tokio::test]
+    async fn work_for_a_run_ends_with_it_and_is_not_begun_after() {
+        let db = pool().await;
+        let run = arm(&db, "lead", "x").await.unwrap();
+        assert_eq!(while_it_is(&db, &run.id, "armed", async { 1 }).await, Some(1));
+        let (long, _) = tokio::join!(while_it_is(&db, &run.id, "armed", tokio::time::sleep(Duration::from_secs(60))), stop(&db, &run.id));
+        assert!(long.is_none(), "a Stop cuts it short");
+        assert_eq!(while_it_is(&db, &run.id, "armed", async { unreachable!("not begun") as i32 }).await, None);
+    }
+    #[tokio::test]
     async fn a_stopped_run_still_counts_what_its_candidates_spent() {
         let db = pool().await;
         let run = arm(&db, "lead", "x").await.unwrap();
@@ -1632,6 +1754,17 @@ mod tests {
         std::fs::write(project.path().join("calc.py"), "edited\n").unwrap();
         assert!(repick(&db, &run.id, 1, None, false).await.is_err());
         assert_eq!((get(&db, &run.id).await.unwrap().winner, read().as_str()), (Some(2), "edited\n"));
+
+        // Two picks at once (two windows, a second click), of changes to different files: one of them is in, as the run says.
+        let mut two = cands[..2].to_vec();
+        for c in &mut two {
+            c.diff = format!("diff --git a/new{0} b/new{0}\nnew file mode 100644\n--- /dev/null\n+++ b/new{0}\n@@ -0,0 +1 @@\n+x\n", c.k);
+        }
+        sqlx::query("UPDATE compete_runs SET status = 'ranked', winner = NULL, candidates = ?2 WHERE id = ?1")
+            .bind(&run.id).bind(serde_json::to_string(&two).unwrap()).execute(&db).await.unwrap();
+        let _ = tokio::join!(repick(&db, &run.id, 1, None, false), repick(&db, &run.id, 2, None, false));
+        let won = get(&db, &run.id).await.unwrap().winner.unwrap();
+        assert_eq!([1, 2].map(|k| project.path().join(format!("new{k}")).exists()), [won == 1, won == 2]);
 
         let v = view(&get(&db, &run.id).await.unwrap());
         assert!(v["candidates"][0].get("diff").is_none() && v["candidates"][0]["k"] == 1, "the view leaves the diff text to its route");

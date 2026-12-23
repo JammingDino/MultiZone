@@ -218,6 +218,9 @@ pub async fn on_turn_error(
     let Some(resets_at) = reset_of(error, info.as_ref(), now_ts()) else {
         return;
     };
+    // A compete candidate's turn is part of its run, which goes on without it: continued later, it would work, and
+    // spend, for a run that is over.
+    let candidate = crate::compete::run::copy_of(&ctx.db, chat_id).await.is_some();
     // A fallback zone takes over now: the main zone stands down until its
     // probe finds the limit lifted, and the fallback carries on from the
     // partial answer (0.23.0).
@@ -244,6 +247,9 @@ pub async fn on_turn_error(
             Some(json!({ "from": zone.name, "to": fz.name, "error": error, "limit": true })),
         )
         .await;
+        if candidate {
+            return;
+        }
         let (app, chat_id) = (sink.app().clone(), chat_id.to_string());
         let streams = ctx.active_streams.clone();
         // Carried: as whoever ran this turn, so a locked chat a phone has open is still open to it.
@@ -262,7 +268,7 @@ pub async fn on_turn_error(
         }));
         return;
     }
-    if app_setting(&ctx.db, "autoResumeOnLimit").await.as_bool() == Some(false) {
+    if candidate || app_setting(&ctx.db, "autoResumeOnLimit").await.as_bool() == Some(false) {
         return;
     }
     let zone = (!zone_id.is_empty()).then_some(zone_id);
