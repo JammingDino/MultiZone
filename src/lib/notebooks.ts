@@ -20,14 +20,17 @@ export const putNote = (nb: Notebook) => put(nb.id, users.has(nb.id) ? { nb, ful
 function read(id: string) {
   if (reading.has(id)) { reading.set(id, true); return; } // changed while it was being read: once more after
   reading.set(id, false);
-  void api.getNotebook(id).then(putNote, (e) => put(id, isNotFound(e) ? { ...noteOf(id), nb: null, gone: true } : { ...noteOf(id), error: plainError(e) }))
+  void api.getNotebook(id).then(putNote, (e) => put(id, isNotFound(e) ? { ...noteOf(id), nb: null, gone: true, error: null } : { ...noteOf(id), error: plainError(e) }))
     .then(() => { const again = reading.get(id); reading.delete(id); if (again) read(id); });
 }
+/** Read it once more, after a try that failed. */
+export const readAgain = (id: string) => { put(id, { ...noteOf(id), error: null }); read(id); };
 let hears = false;
 function listen() {
   if (hears) return;
   hears = true;
   void api.onNotebooksChanged((e) => { if (users.get(e.id)) read(e.id); boards.forEach((f) => f(e.boardId)); });
+  void api.onBoardsChanged((e) => { if (e.deleted) boards.forEach((f) => f(e.id)); }); // its notebooks went with it
 }
 const watch = (f: () => void) => { const g = () => f(); noteWatch.add(g); return () => void noteWatch.delete(g); };
 /** Notebook `id` with all that was said, for as long as something shows it. */

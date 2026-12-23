@@ -12,6 +12,7 @@ test("a notebook read as its card went is read again by the next one, and after 
     getNotebook: (id) => new Promise((r) => asked.push((words) => r({ id, title: words, lines: [words], segments: [], timeline: [], entries: [] }))),
     listNotebooks: async () => [],
     onNotebooksChanged: async () => () => {},
+    onBoardsChanged: async () => () => {},
   };
   const stubs = { react: "export const useEffect = (f) => globalThis.effect(f), useSyncExternalStore = (_, get) => get();", "./tauri": "module.exports = globalThis.noteApi;" };
   const { outputFiles } = await build({

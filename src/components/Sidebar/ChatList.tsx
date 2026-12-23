@@ -22,7 +22,7 @@ import { DeleteLockedDialog, LockDialog, RemoveLockDialog, closeLock, keptGoes }
 import { useZoneById } from "@/lib/zoneById";
 import { BoardRow } from "./BoardRow";
 import { openOnPress, openedByPress, undoPress } from "./press";
-import { ContextMenu, Disclosure, MenuHead, RowEnd, SIDEBAR_ROW, ShowMore, TitleInput, rowHeight, rowTone } from "./rows";
+import { ContextMenu, Disclosure, MenuHead, PinMark, RowEnd, SIDEBAR_ROW, ShowMore, TitleInput, rowHeight, rowTone, useMarks } from "./rows";
 const openBoard = (id: string) => useApp.getState().updateTabLayout((l) => openTab(l, boardTab(id)));
 
 interface Props {
@@ -64,6 +64,7 @@ export function ChatList({ rows, kids: childrenByParent, onSelect, mark, now, li
     })),
   );
   const zoneOf = useZoneById();
+  const marks = useMarks();
   const regenerating = useApp((s) => s.regeneratingTitles);
   const pendingApprovalByChat = useApp((s) => s.pendingApprovalByChat);
   const interruptedByChat = useApp((s) => s.interruptedByChat);
@@ -197,9 +198,10 @@ export function ChatList({ rows, kids: childrenByParent, onSelect, mark, now, li
         running={runningIds.has(chat.id)}
         asked={(questionsByChat[chat.id]?.length ?? 0) > 0}
         when={shortTime(chat.updatedAt, now)}
+        pinned={mark !== "project" && !!chat.pinnedAt}
         mark={depth > 0 ? "none" : mark === "project" && !project ? "board" : mark}
         project={mark === "project" ? project?.name ?? null : null}
-        tint={mark === "project" && project ? project.accentColor ?? "var(--color-accent)" : null}
+        tint={mark === "project" && project ? marks.project(project) : null}
         kids={kids.length}
         branchesOpen={branchesOpen}
         subchatZone={subchatZone?.name ?? null}
@@ -210,7 +212,8 @@ export function ChatList({ rows, kids: childrenByParent, onSelect, mark, now, li
       />
     );
     return (
-      <div key={chat.id}>
+      // A branch's bar says where it hangs, so only the first row of a tree is moved in.
+      <div key={chat.id} className={depth > 0 ? "[--row-in:0rem]" : undefined}>
         {depth > 0 ? (
           <div
             className="border-l-2 pl-1"
@@ -224,7 +227,7 @@ export function ChatList({ rows, kids: childrenByParent, onSelect, mark, now, li
         {kids.length > 0 && branchesOpen && (
           // Indent is capped (#12): a deep sub-agent tree otherwise walked the
           // title off the right-hand edge one level at a time.
-          <div className={depth < 4 ? "ml-3" : ""}>{kids.map((k) => renderChat(k, depth + 1))}</div>
+          <div className={depth < 4 ? "ml-[calc(0.75rem+var(--row-in,0rem))]" : ""}>{kids.map((k) => renderChat(k, depth + 1))}</div>
         )}
       </div>
     );
@@ -233,7 +236,7 @@ export function ChatList({ rows, kids: childrenByParent, onSelect, mark, now, li
   const renderRow = (r: SideRow) => {
     if (r.chat) return renderChat(r.chat, 0);
     const project = byId(projects, r.projectId);
-    return <BoardRow key={r.key} board={r.board} when={shortTime(r.at, now)} tint={project ? project.accentColor ?? "var(--color-accent)" : null} project={project?.name ?? null}
+    return <BoardRow key={r.key} board={r.board} when={shortTime(r.at, now)} pinned={mark !== "project" && !!r.pinned} tint={marks.board(project)} project={project?.name ?? null}
       editing={editingId === r.key} setEditing={setEditingId} />;
   };
 
@@ -489,7 +492,7 @@ interface RowActions {
 }
 
 /** One chat. Memoized on what it shows: a list of hundreds redraws only the rows that changed. */
-const ChatRow = memo(function ChatRow({ chat, editing, regenerating, awaitingApproval, interrupted, running, asked, when, mark, project, tint, kids, branchesOpen, subchatZone, tagLinks, lock, on, dragged }: {
+const ChatRow = memo(function ChatRow({ chat, editing, regenerating, awaitingApproval, interrupted, running, asked, when, pinned, mark, project, tint, kids, branchesOpen, subchatZone, tagLinks, lock, on, dragged }: {
   chat: Chat;
   editing: boolean;
   regenerating: boolean;
@@ -500,6 +503,8 @@ const ChatRow = memo(function ChatRow({ chat, editing, regenerating, awaitingApp
   /** It asked something and waits for the answer. */
   asked: boolean;
   when: string;
+  /** Pinned, in a list with no Pinned heading. */
+  pinned: boolean;
   mark: Props["mark"];
   /** The project it is in and its colour, where the list shows that. */
   project: string | null;
@@ -576,6 +581,7 @@ const ChatRow = memo(function ChatRow({ chat, editing, regenerating, awaitingApp
           {lock === "open" ? <LockOpen size={12} /> : <Lock size={12} />}
         </span>
       )}
+      {pinned && <PinMark />}
       {/* A chat the quick assistant started (0.22.2): its tag shows as a bolt, not a dot. */}
       {!editing && tagLinks.some((t) => t.name.toLowerCase() === "quick") && (
         <span role="img" aria-label="Started in the quick assistant" title="Started in the quick assistant" className="shrink-0" data-testid="quick-marker">

@@ -10,7 +10,7 @@ import { archiveProject } from "@/lib/archiveActions";
 import { useShallow } from "zustand/react/shallow";
 import * as api from "@/lib/tauri";
 import { ChatList } from "./ChatList";
-import { ContextMenu, RowMore, SIDEBAR_ROW, ShowMore } from "./rows";
+import { ContextMenu, RowMore, SIDEBAR_ROW, ShowMore, useMarks } from "./rows";
 import { BoardTiles } from "./BoardTiles";
 import { ChatSearch } from "./ChatSearch";
 import { phoneStandalone } from "@/lib/remote/phone";
@@ -20,7 +20,7 @@ import { reportError } from "@/lib/reportError";
 import { phoneNow } from "@/lib/mobileLayout";
 import { onPress } from "@/lib/onPress";
 import { setUi, usePersistentChoice, usePersistentSet } from "@/lib/uiState";
-import { HEADINGS, boardRow, byProject, chatTree, holdStill, mix, projectOpen, projectSections, recentSections, type SideRow, type SideSection } from "@/lib/sideList";
+import { HEADINGS, boardRow, byProject, chatTree, holdStill, mix, pinsFirst, projectOpen, projectSections, recentSections, type SideRow, type SideSection } from "@/lib/sideList";
 import { boardOf, chatOf, focusedGroup } from "@/lib/tabLayout";
 import { byId } from "@/lib/byId";
 import { usePoll } from "@/lib/usePoll";
@@ -122,7 +122,7 @@ export function Sidebar() {
     [chats, filtering, tagFilter, tagIdsByChat],
   );
   const { live, kids } = useMemo((): { live: SideSection[]; kids: Record<string, Chat[]> } => {
-    if (tab === "boards") return { live: [{ id: "boards", rows: boards.map(boardRow) }], kids: {} };
+    if (tab === "boards") return { live: [{ id: "boards", rows: pinsFirst(boards.map(boardRow)) }], kids: {} };
     if (tab === "recent") {
       const { roots, kids } = chatTree(listed, true);
       return { live: recentSections(mix(roots, boards), now), kids };
@@ -135,7 +135,7 @@ export function Sidebar() {
     // An archived project has no row here, so what shows of it (a chat still writing, a board) stands with the rest.
     const loose = all.filter((r) => !r.projectId || !there.has(r.projectId));
     const known = projectSections(projects, rows).filter((p) => !filtering || p.rows.length > 0); // a tag filter hides projects with no matching chats
-    return { live: [...known, { id: "", rows: loose }], kids };
+    return { live: [...known, { id: "", rows: loose }].map((s) => ({ ...s, rows: pinsFirst(s.rows) })), kids };
   }, [tab, listed, boards, projects, filtering, now]);
   // The project of what is in front, or the one it was last: opening a chat that is in none folds nothing away. Asked only
   // where it shows, so opening a chat from Recent doesn't go through the whole list again.
@@ -336,7 +336,7 @@ export function Sidebar() {
                     onContextMenu={(e) => openProjectMenu(e, s.id)}
                   />
                   {/* A project shows its five latest; the rest are a click away, so a busy one doesn't push the others off the screen. */}
-                  {isOpen && s.rows.length > 0 && <div className="pl-[1.0625rem]">{list(s.rows, "board", filtering ? undefined : 5)}</div>}
+                  {isOpen && s.rows.length > 0 && <div className="[--row-in:1.0625rem]">{list(s.rows, "board", filtering ? undefined : 5)}</div>}
                   {isOpen && s.rows.length === 0 && (
                     <div className="pl-[1.6875rem]"><EmptyLine text="Nothing in it yet." action="New chat" onClick={() => newChat(s.id)} /></div>
                   )}
@@ -489,7 +489,7 @@ function ProjectRow({ project, count, isOpen, onToggle, onNewChat, onContextMenu
       className={`${SIDEBAR_ROW} mt-1 select-none pr-0! font-semibold text-[var(--color-text)] hover:bg-[var(--color-panel-hover)]`}>
       <div role="button" tabIndex={-1} data-row="" aria-expanded={isOpen} className="flex min-w-0 flex-1 items-center gap-[0.5625rem] self-stretch">
         <span className="flex w-4 shrink-0 justify-center">
-          <Folder size={16} style={{ color: project.accentColor ?? "var(--color-accent)" }} />
+          <Folder size={16} style={{ color: useMarks().project(project) }} />
         </span>
         <span className="min-w-0 flex-1 truncate" title={project.name}>{project.name}</span>
       </div>
