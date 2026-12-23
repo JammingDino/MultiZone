@@ -2096,9 +2096,11 @@ export const useApp = create<AppStore>()(batchable((set, get) => ({
       const current = streaming[chatId] ?? (joinsStep(event.type) ? joinedStreaming(chatId) : undefined);
 
       // A new turn (started here or in another window) ends what the last one stopped on.
+      // The chat's own failure card too: another window or device may have carried it on.
       if (!turnByChat[chatId] && (event.type === "user_message_saved" || event.type === "assistant_start")) {
         delete spendLimitByChat[chatId];
-        if (errorsByChat[chatId]?.some((e) => e.fromLog)) errorsByChat[chatId] = errorsByChat[chatId].filter((e) => !e.fromLog);
+        const over = (e: ChatError) => e.fromLog || (!e.zoneId && !e.kind);
+        if (errorsByChat[chatId]?.some(over)) errorsByChat[chatId] = errorsByChat[chatId].filter((e) => !over(e));
       }
 
       /** Drop queued-message chips the backend says are no longer pending. */
@@ -2672,8 +2674,8 @@ export const useApp = create<AppStore>()(batchable((set, get) => ({
     set((s) => {
       const interruptedByChat = { ...s.interruptedByChat };
       delete interruptedByChat[chatId];
-      // This goes on with the chat's own answer only: a side answer the guests' limit stopped keeps its card and its Retry.
-      const errorsByChat = { ...s.errorsByChat, [chatId]: (s.errorsByChat[chatId] ?? []).filter((e) => e.zoneId && isGuestsLimit(e.message)) };
+      // This goes on with the chat's own answer only: a side answer that failed keeps its card.
+      const errorsByChat = { ...s.errorsByChat, [chatId]: (s.errorsByChat[chatId] ?? []).filter((e) => e.zoneId && !e.kind) };
       return { interruptedByChat, errorsByChat };
     });
     try {
@@ -2694,7 +2696,7 @@ export const useApp = create<AppStore>()(batchable((set, get) => ({
     const own = cards(get()).filter((e) => e.zoneId === zoneId);
     set((s) => ({ errorsByChat: { ...s.errorsByChat, [chatId]: cards(s).filter((e) => e.zoneId !== zoneId) } }));
     try {
-      await api.regenerateParticipant(chatId, zoneId);
+      await api.regenerateParticipant(chatId, zoneId, true);
     } catch (e) {
       // It ran and failed: its own card says so. Refused before it began (the chat is working): the old card stays.
       if (cards(get()).some((c) => c.zoneId === zoneId)) return;

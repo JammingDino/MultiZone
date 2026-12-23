@@ -6,7 +6,7 @@ import { ArrowDown, ArrowLeft, ArrowUp, ChevronDown, Moon, Sun } from "lucide-re
 import { PersonAvatar } from "@/components/Message/PersonAvatar";
 import { CHROME_QUIET, PRIMARY_ACTION } from "@/lib/chrome";
 import { GUEST_ICONS } from "@/lib/guestIcons";
-import { emptyAsk, onStream, refused, sent, type HostAsk } from "@/lib/hostAsk";
+import { emptyAsk, onStream, refused, sent, type HostAsk, HOST_LIMIT } from "@/lib/hostAsk";
 import { plainError } from "@/lib/errors";
 import { imeEnter } from "@/lib/keyboard";
 import { paintTheme } from "@/lib/themeDom";
@@ -327,7 +327,7 @@ function Room({ first, theme, onOut }: { first: Room; theme: ReturnType<typeof u
     : ask.notice ? ask.notice.replace("The host's agent", "The agent")
     : capped && !ownKey ? `This chat has reached today's limit of $${capUsd.toFixed(2)} for all its guests together, so the agent can't answer you until tomorrow. You can still read along, and the host can raise the limit.`
     // Says no more than that: the amounts and the limit are the host's own.
-    : limited && !ask.busy ? "The agent stopped at the host's limit. The host can continue it." : "";
+    : limited && !ask.busy ? HOST_LIMIT : "";
   const units = thread(ask.msgs, ask.busy && !ended);
   return (
     <main id="room" className="mz-guest-page flex h-dvh flex-col">

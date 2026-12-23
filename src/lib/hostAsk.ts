@@ -10,8 +10,13 @@ export interface HostMsg { id: string; role: "user" | "assistant"; who: string; 
   author?: string; authorId?: string; icon?: string;
   /** What the agent did for this answer, by tool name; the host tells a guest no more than that. */
   steps?: string[] }
-export interface HostAsk { busy: boolean; notice: string; msgs: HostMsg[]; canEdit: boolean; spentUsd: number; capUsd: number }
-export const emptyAsk: HostAsk = { busy: false, notice: "", msgs: [], canEdit: true, spentUsd: 0, capUsd: 0 };
+export interface HostAsk { busy: boolean; notice: string; msgs: HostMsg[]; canEdit: boolean; spentUsd: number; capUsd: number;
+  /** The host's token limit stopped the agent. No more than that: the amounts are the host's own. */
+  limited: boolean }
+export const emptyAsk: HostAsk = { busy: false, notice: "", msgs: [], canEdit: true, spentUsd: 0, capUsd: 0, limited: false };
+
+/** Said on the guest's page and on a joined board's panel. */
+export const HOST_LIMIT = "The agent stopped at the host's limit. The host can continue it.";
 
 /** Some models think aloud in their answer; that is never shown. Words still arriving may not have closed it yet. */
 export const stripThink = (t: string) => t.replace(/<think>[\s\S]*?(<\/think>|$)/g, "").trim();
@@ -38,7 +43,7 @@ const put = (msgs: HostMsg[], m: HostMsg) => (msgs.some((x) => x.id === m.id) ? 
 
 /** `GET /api/boards/:id/host-ask`. */
 export function fromChat(r: any): HostAsk {
-  return { busy: !!r.busy, notice: "", canEdit: r.canEdit !== false, spentUsd: r.spentUsd ?? 0, capUsd: r.capUsd ?? 0,
+  return { busy: !!r.busy, limited: !!r.limited, notice: "", canEdit: r.canEdit !== false, spentUsd: r.spentUsd ?? 0, capUsd: r.capUsd ?? 0,
     msgs: (r.messages ?? []).map(msgOf).filter(Boolean) as HostMsg[] };
 }
 
@@ -73,7 +78,7 @@ export function onStream(s: HostAsk, e: any): HostAsk {
 }
 
 /** A question went out: busy until the stream ends the turn. */
-export const sent = (s: HostAsk): HostAsk => ({ ...s, busy: true, notice: "" });
+export const sent = (s: HostAsk): HostAsk => ({ ...s, busy: true, notice: "", limited: false });
 
 /** The host refused (daily cap, view-only, still answering, a /command): its own words, and the panel is free to try again. */
 export const refused = (s: HostAsk, why: string): HostAsk => ({ ...s, busy: false, notice: why });

@@ -972,8 +972,9 @@ export const refreshZoneSnapshot = (chatId: string) => invoke<ZoneSnapshot>("ref
 /** Pick the chat's interrupted run up from its last completed step; streams like a send. */
 export const resumeRun = (chatId: string) => invoke<void>("resume_run", { chatId });
 /** Re-run a single participant for the latest round: null = primary, otherwise a perspective zone. */
-export const regenerateParticipant = (chatId: string, zoneId: string | null) =>
-  invoke<void>("regenerate_participant", { chatId, zoneId });
+/** `resume` (a side zone's failed answer): what it did stays and it goes on, instead of being made again. */
+export const regenerateParticipant = (chatId: string, zoneId: string | null, resume = false) =>
+  invoke<void>("regenerate_participant", { chatId, zoneId, resume });
 /** Compact a chat's context (0.18): `smart` is free, `summary` is a model call. */
 export const compactChat = (chatId: string, method: "smart" | "summary") =>
   invoke<{ method: string; messages: number; note?: string }>("compact_chat", { chatId, method });

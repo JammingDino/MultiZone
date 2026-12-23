@@ -87,7 +87,7 @@ test("the guests' limit card offers only what can work", () => {
   const card = (message, lane, shared) => failedAnswer(message, fallback, lane, shared);
   assert.equal(card(limit, undefined, true).action, "retry");
   assert.match(card(limit, undefined, undefined).hint, /go on from here/, "not known yet reads as shared");
-  assert.match(card(limit, "z1", true).hint, /run this answer again/);
+  assert.match(card(limit, "z1", true).hint, /Retry to go on from here/);
   for (const lane of [undefined, "z1"]) {
     assert.equal(card(limit, lane, false).action, "retry", "sharing stopped");
     assert.match(card(limit, lane, false).hint, /Sharing has stopped.*still answers the guest, with only the tools guests get/);
