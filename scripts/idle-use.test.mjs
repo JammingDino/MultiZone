@@ -63,3 +63,9 @@ test("nothing in a panel ticks while the window can't be seen", () => {
     "Workspace/StudyPanel.tsx": 2, // once a minute
   });
 });
+
+// Reading a chat's use walks the whole chat: an automation answering every minute had the chat on screen read six times a run.
+test("the context meter is read again for its own session's chats only", () => {
+  const text = readFileSync(new URL("../src/lib/useContextUsage.ts", import.meta.url), "utf8");
+  assert.match(text, /anyLive = useApp\(\(s\) => Object\.keys\(s\.streamingByChat\)\.some\(\(id\) => team\.has\(id\)\)\)/);
+});
