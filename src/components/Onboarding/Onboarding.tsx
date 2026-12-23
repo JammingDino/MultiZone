@@ -20,7 +20,7 @@ import { samePlace, withScheme } from "@/lib/connect";
 import { ProblemNote } from "@/components/Settings/ProblemNote";
 import { isPhoneApp, phoneStandalone } from "@/lib/remote/phone";
 import { PRIMARY_ACTION } from "@/lib/chrome";
-import { errorText } from "@/lib/errors";
+import { errorText, rawError } from "@/lib/errors";
 import { isPlanProvider, type AgentsMode } from "@/lib/agentsMode";
 
 /**
@@ -148,7 +148,7 @@ export function Onboarding() {
           return;
         }
       } catch (e: any) {
-        setProblem(errorText(e));
+        setProblem(rawError(e));
         return;
       }
       setStep("model");
