@@ -33,6 +33,9 @@ export function forgetChat(token: string) {
 /** The chat this tab is on, or in a new tab the last one. */
 export const chatHere = () => ({ token: recallHere(TOKEN) ?? recall(TOKEN) ?? "", code: recallHere(CODE) ?? recall(CODE) ?? "" });
 export function beOn(token: string, code: string) { for (const keep of [remember, rememberHere]) { keep(TOKEN, token); keep(CODE, code); } }
+/** What is typed in a shared chat or board and not sent, in this tab: `of` is the chat, or who this guest is on the board. */
+export const draftOf = (of: string) => recallHere(`mzGuestDraft ${of}`) ?? "";
+export const keepDraft = (of: string, text: string) => rememberHere(`mzGuestDraft ${of}`, text || null);
 const plain = (code: string) => code.toUpperCase().replace(/[^A-Z0-9]/g, "");
 export const chatWithCode = (code: string) => joinedChats().find((c) => c.code && plain(c.code) === plain(code)) ?? null;
 

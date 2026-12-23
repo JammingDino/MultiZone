@@ -13,7 +13,7 @@ import type { BoardCursor, BoardItem, BoardPaper } from "@/lib/types";
 import { plainError } from "@/lib/errors";
 import { emptyAsk, onStream, reread, stripThink, type HostAsk } from "@/lib/hostAsk";
 import type { GuestCards } from "./cards";
-import { beOn, CHATS, codeIn, forgetChat, fromBoard, joinedChats, keepChat, leaveBoard, linkCode } from "./chats";
+import { beOn, CHATS, codeIn, draftOf, forgetChat, fromBoard, joinedChats, keepChat, keepDraft, leaveBoard, linkCode } from "./chats";
 import { BOARD_KEY as KEY, keepWho, recall, recallHere, remember, rememberHere, who } from "./who";
 
 // For a dev page served by Vite: ?api=http://127.0.0.1:port. Served by the app, the API is this page's own origin.
@@ -454,6 +454,7 @@ function wear(b: { title: string; paper: BoardPaper; paperColor: string } & Unit
 const UNSENT = "mzGuestUnsent";
 function keepUnsent() {
   if (!token || !me.id) return; // not open yet: what is kept waits to be put back
+  keepDraft(me.id, $<HTMLTextAreaElement>("text").value);
   const sent = !me.canEdit || (sameList(items, sync.base) && JSON.stringify(pages) === JSON.stringify(sync.basePages));
   rememberHere(UNSENT, sent ? null : JSON.stringify({ me: me.id, items: withIds(items), pages, base: sync.base, basePages: sync.basePages }));
 }
@@ -478,7 +479,7 @@ async function loadBoard(first = false) {
   sync.reset(fresh, ps, v.board.updatedAt);
   items = fresh;
   pages = ps;
-  if (first) { bringBack(); const c = cv(); view = fitView(pageItems(), c.clientWidth, c.clientHeight, 60, 1); standAgain(); }
+  if (first) { bringBack(); $<HTMLTextAreaElement>("text").value ||= draftOf(me.id); const c = cv(); view = fitView(pageItems(), c.clientWidth, c.clientHeight, 60, 1); standAgain(); }
   renderPeople(v.people);
   renderTools();
   redraw();

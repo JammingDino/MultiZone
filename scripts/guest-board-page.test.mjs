@@ -184,3 +184,17 @@ test("two tabs on two boards each come back to their own", async () => {
   p.es().send("ended");
   assert.equal(local.getItem("mz-guest-board"), kept("B"), "the other tab's invite is kept");
 });
+
+test("a question typed and not sent is there after a reload, until it is sent", async () => {
+  const h = host(), p = await open(h);
+  p.$("text").value = "how wide is it?";
+  p.page.fire("pagehide");
+  const again = await open(h, p);
+  await until(() => again.$("text").value === "how wide is it?", "the question is gone");
+  again.$("text").value = "";
+  again.page.fire("pagehide");
+  await sleep(50);
+  const third = await open(h, again);
+  await sleep(50);
+  assert.equal(third.$("text").value, "");
+});

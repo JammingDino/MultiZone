@@ -12,7 +12,7 @@ import { imeEnter } from "@/lib/keyboard";
 import { paintTheme } from "@/lib/themeDom";
 import type { SharePerson } from "@/lib/types";
 import type { ThemePrefs } from "@/store/app";
-import { beOn, chatHere, chatWithCode, forgetChat, fromBoard, keepChat, linkCode } from "./chats";
+import { beOn, chatHere, chatWithCode, draftOf, forgetChat, fromBoard, keepChat, keepDraft, linkCode } from "./chats";
 import { guestTheme, MODE, readTheme, system, THEME } from "./theme";
 import { thread } from "./thread";
 import { UnitView } from "./units";
@@ -217,7 +217,8 @@ function Room({ first, theme, onOut }: { first: Room; theme: ReturnType<typeof u
   const [ended, setEnded] = useState(false);
   const [away, setAway] = useState(false);
   const [tries, setTries] = useState(0);
-  const [text, setText] = useState("");
+  const [text, setText] = useState(() => draftOf(first.chat.id));
+  useEffect(() => keepDraft(first.chat.id, text), [first.chat.id, text]);
   const log = useRef<HTMLDivElement>(null);
   const box = useRef<HTMLTextAreaElement>(null);
   const pinned = useRef(true);
@@ -361,13 +362,14 @@ function Room({ first, theme, onOut }: { first: Room; theme: ReturnType<typeof u
       <footer className="mx-auto w-full max-w-[49.5rem] px-3 pb-[max(0.75rem,env(safe-area-inset-bottom))]">
         <div className="flex h-6 items-center text-xs text-[var(--color-text-muted)]" aria-live="polite">{writing.length > 0 && `${writing.join(", ")} ${writing.length > 1 ? "are" : "is"} typing…`}</div>
         {notice && <p id="notice" role="status" className="mz-guest-note mb-2 text-pretty rounded-lg px-3 py-2 text-sm">{notice}</p>}
-        {ended ? <button type="button" onClick={onOut} className="mb-2 text-sm underline underline-offset-2">I have a new code</button> : me.canEdit && (
+        {ended && <button type="button" onClick={onOut} className="mb-2 text-sm underline underline-offset-2">I have a new code</button>}
+        {(ended ? text.trim() : me.canEdit) && (
           <form id="say" onSubmit={send} className="mz-composer flex items-end gap-2 border p-1.5">
-            <textarea id="text" ref={box} rows={1} value={text} placeholder="Message everyone and the agent" aria-label="Message" enterKeyHint="send"
+            <textarea id="text" ref={box} rows={1} value={text} readOnly={ended} placeholder="Message everyone and the agent" aria-label="Message" enterKeyHint="send"
               className="max-h-[38vh] min-h-9 flex-1 resize-none bg-transparent px-2 py-1.5 text-base leading-6 outline-none"
               onChange={(e) => { setText(e.target.value); if (e.target.value.trim()) typing(true); }} onBlur={() => typing(false)}
               onKeyDown={(e) => { if (e.key === "Enter" && !e.shiftKey && !imeEnter(e.nativeEvent)) { e.preventDefault(); void send(); } }} />
-            <button id="sendBtn" type="submit" aria-label="Send" title={ask.busy ? "The agent is answering" : "Send"} disabled={ask.busy || !text.trim()} className={`flex h-9 w-9 shrink-0 items-center justify-center rounded-lg ${PRIMARY_ACTION}`}><ArrowUp size={18} /></button>
+            <button id="sendBtn" type="submit" aria-label="Send" title={ask.busy ? "The agent is answering" : "Send"} disabled={ended || ask.busy || !text.trim()} className={`flex h-9 w-9 shrink-0 items-center justify-center rounded-lg ${PRIMARY_ACTION}`}><ArrowUp size={18} /></button>
           </form>
         )}
       </footer>
