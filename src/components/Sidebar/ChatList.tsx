@@ -3,6 +3,7 @@ import type { Chat, ChatTagLink } from "@/lib/types";
 import { AlertCircle, MoreHorizontal, Pencil, Trash2, Sparkles, Loader2, FolderInput, FolderMinus, ChevronRight, ShieldAlert, PauseCircle, History, FileText, FileType, Columns2, SquarePlus, Replace, Download, Lock, LockOpen, LockKeyholeOpen, Zap, Layers, MessageSquarePlus, LayoutDashboard } from "lucide-react";
 import * as api from "@/lib/tauri";
 import { useApp } from "@/store/app";
+import { useAutomationRuns } from "@/lib/automationRuns";
 import { useShallow } from "zustand/react/shallow";
 import { byId } from "@/lib/byId";
 import { usePersistentSet } from "@/lib/uiState";
@@ -181,13 +182,14 @@ export function ChatList({ chats, onSelect, projectId, limit, step }: Props) {
       .map((p) => ({ id: p.id, label: p.name })),
   ];
 
+  const { news: runNews } = useAutomationRuns();
   const on = useRef<RowActions>({ onSelect, openMenu, startRename, commitRename, toggleBranches });
   useEffect(() => { on.current = { onSelect, openMenu, startRename, commitRename, toggleBranches }; });
 
   const renderChat = (chat: Chat, depth: number): React.ReactNode => {
     const editing = chat.id === editingId;
     const isRegenerating = regenerating.has(chat.id);
-    const awaitingApproval = (pendingApprovalByChat[chat.id]?.length ?? 0) > 0;
+    const awaitingApproval = (pendingApprovalByChat[chat.id]?.length ?? 0) > 0 || runNews.some((n) => n.what === "waiting" && n.chatId === chat.id);
     const kids = childrenByParent[chat.id] ?? [];
     const branchesOpen = !collapsedBranches.has(chat.id);
     // A nested child is a subchat when a zone owns it, otherwise a branch. No

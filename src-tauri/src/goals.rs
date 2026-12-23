@@ -189,6 +189,8 @@ pub struct GoalInput {
     #[serde(default)]
     pub folder: String,
     pub base_branch: Option<String>,
+    /// The project its chats are filed in; left out, the project whose folder is the goal's.
+    pub project_id: Option<String>,
     pub lead_zone_id: Option<String>,
     pub worker_zone_id: Option<String>,
     pub worker_model: Option<String>,
@@ -1027,6 +1029,46 @@ async fn check_zones(db: &SqlitePool, lead: &str, worker: Option<&str>) -> AppRe
     Ok(())
 }
 
+/// The project a goal belongs to: the one named, else the one that works in the goal's folder.
+async fn project_of(db: &SqlitePool, named: Option<&str>, folder: &Path) -> AppResult<Option<String>> {
+    if let Some(p) = named.filter(|p| !p.is_empty()) {
+        let found: Option<String> = sqlx::query_scalar("SELECT id FROM projects WHERE id = ?1").bind(p).fetch_optional(db).await?;
+        return found.map(Some).ok_or_else(|| AppError::NotFound(format!("project {p}")));
+    }
+    if folder.as_os_str().is_empty() {
+        return Ok(None);
+    }
+    Ok(sqlx::query_scalar("SELECT id FROM projects WHERE RTRIM(directory, '/') = ?1 ORDER BY created_at LIMIT 1").bind(folder.to_string_lossy().trim_end_matches('/')).fetch_optional(db).await?)
+}
+
+/// Who leads a goal that names no zone: the project's own zone, else the first one that can do the work
+/// (a goal with a folder needs the file tools: a zone without them can only fail every item).
+async fn default_lead(db: &SqlitePool, project: Option<&str>, files: bool) -> AppResult<Option<String>> {
+    Ok(sqlx::query_scalar(
+        "SELECT id FROM zones WHERE chat_id IS NULL
+          ORDER BY id = COALESCE((SELECT default_zone_id FROM projects WHERE id = ?1), '') DESC,
+                   (?2 AND COALESCE(tools_enabled, '') LIKE '%\"file\\_system\"%' ESCAPE '\\') DESC, created_at
+          LIMIT 1",
+    )
+    .bind(project)
+    .bind(files)
+    .fetch_optional(db)
+    .await?)
+}
+
+/// git's `--shortstat` line the way the app shows changes: "2 files changed (+5 −1)".
+fn plain_stat(stat: &str) -> String {
+    let n = |word: &str| stat.split(", ").find(|p| p.contains(word)).and_then(|p| p.trim().split(' ').next()).unwrap_or("0").to_string();
+    match stat.split(", ").next().map(str::trim) {
+        Some(files) if !files.is_empty() => format!("{files} (+{} −{})", n("insertion"), n("deletion")),
+        _ => "no file changes".into(),
+    }
+}
+
+fn count(n: i64, one: &str) -> String {
+    format!("{n} {one}{}", if n == 1 { "" } else { "s" })
+}
+
 pub async fn create(app: &AppHandle, mut input: GoalInput) -> AppResult<Goal> {
     let db = &app.state::<AppState>().db.clone();
     let bad = |m: &str| AppError::Invalid(m.to_string());
@@ -1090,10 +1132,10 @@ pub async fn create(app: &AppHandle, mut input: GoalInput) -> AppResult<Goal> {
         .filter(|t| !t.is_empty())
         .map(String::from)
         .unwrap_or_else(|| clip(description.lines().next().unwrap_or("Goal"), 60));
+    let project = project_of(db, input.project_id.as_deref().map(str::trim), &folder).await?;
     let lead_zone = match input.lead_zone_id.clone().filter(|z| !z.is_empty()) {
         Some(z) => z,
-        None => sqlx::query_scalar("SELECT id FROM zones WHERE chat_id IS NULL ORDER BY created_at LIMIT 1")
-            .fetch_optional(db)
+        None => default_lead(db, project.as_deref(), !folder.as_os_str().is_empty())
             .await?
             .ok_or_else(|| bad("there is no zone to lead the goal; make one first"))?,
     };
@@ -1125,7 +1167,7 @@ pub async fn create(app: &AppHandle, mut input: GoalInput) -> AppResult<Goal> {
         }
         (goal_branch, None)
     };
-    let chat = crate::commands::chats::insert_titled_chat(db, Some(lead_zone.clone()), None, Some(&format!("Goal: {title}"))).await?;
+    let chat = crate::commands::chats::insert_titled_chat(db, Some(lead_zone.clone()), project, Some(&format!("Goal: {title}"))).await?;
     sqlx::query("UPDATE chats SET work_dir = ?1 WHERE id = ?2").bind(dir.to_string_lossy().as_ref()).bind(&chat.id).execute(db).await?;
     let now = now_ts();
     let schedule = crate::schedule::upsert(
@@ -1228,7 +1270,7 @@ async fn advance(app: &AppHandle, id: &str) -> AppResult<()> {
         .fetch_one(&db)
         .await?;
         if waiting > 0 {
-            let note = format!("Waiting for you: {waiting} item(s) couldn't finish. Answer their cards; the lead reads them at the next check-in.");
+            let note = format!("Waiting for you: {} couldn't finish. Answer {}; the lead reads your {} at the next check-in.", count(waiting, "item"), if waiting == 1 { "its card" } else { "their cards" }, if waiting == 1 { "answer" } else { "answers" });
             set_note(&db, id, Some(&note)).await;
             changed(app, id, None);
             return Ok(());
@@ -1420,9 +1462,11 @@ async fn start_worker(app: &AppHandle, goal: &Goal, it: &GoalItem) -> AppResult<
         None => {
             let sub = new_id();
             let now = now_ts();
+            // Filed as the lead's chat is, so the project's instructions reach the worker too.
             sqlx::query(
-                "INSERT INTO chats (id, title, zone_id, parent_chat_id, initiated_by_zone_id, created_at, updated_at, agent_spec, work_dir)
-                 VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?6, ?7, ?8)",
+                "INSERT INTO chats (id, title, zone_id, parent_chat_id, initiated_by_zone_id, created_at, updated_at, agent_spec, work_dir, project_id, project_context_enabled)
+                 VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?6, ?7, ?8, (SELECT project_id FROM chats WHERE id = ?4),
+                         COALESCE((SELECT project_context_enabled FROM chats WHERE id = ?4), 0))",
             )
             .bind(&sub)
             .bind(format!("↳ Goal item {}: {}", it.position, clip(&it.title, 40)))
@@ -1514,12 +1558,19 @@ fn spawn_worker_turn(app: &AppHandle, goal: &Goal, item_id: &str, chat: &str, te
             return;
         }
         begin_turn(&state.db, &item_id).await;
+        let worker = chat.clone();
+        let since = now_ts();
         let turn = match text {
             Some(text) => crate::tools::subchat::run_turn_boxed_as(&ctx, &sink, &chat, vec![InputPart::Text { text }], ov).await,
             None => crate::commands::messages::resume::run_resume_owned_as(ctx, sink, chat, ov).await,
         };
         add_active(&state.db, &item_id, began.elapsed().as_millis() as i64).await;
-        if let Err(e) = finish_item(&app, &goal_id, &item_id, turn.err().map(|e| e.to_string())).await {
+        // A model's refusal is an event, not an error returned: without it the user is told only that nothing was done.
+        let failed = match turn {
+            Err(e) => Some(e.to_string()),
+            Ok(_) => crate::events::turn_error_since(&state.db, &worker, since).await.ok().flatten(),
+        };
+        if let Err(e) = finish_item(&app, &goal_id, &item_id, failed).await {
             tracing::warn!("goal {goal_id} item {item_id}: {e}");
             set_note(&state.db, &goal_id, Some(&format!("Stuck: {e}"))).await;
         }
@@ -1554,8 +1605,10 @@ async fn finish_item(app: &AppHandle, goal_id: &str, item_id: &str, turn_error: 
     let run = crate::sandbox::Run { explicit: ov.sandbox, unattended: ov.unattended, ..Default::default() };
     let fence = crate::sandbox::own_run(&db, goal.lead_chat_id.as_deref().unwrap_or(""), run).await;
     let outcome = merge_item(&gdir, &branch, goal.test_command.as_deref(), TEST_LIMIT, &fence).await?;
-    let back = match outcome {
+    // `back` goes to the worker, `why` to the user.
+    let (back, why) = match outcome {
         Merge::Merged(stat) => {
+            let stat = plain_stat(&stat);
             let now = now_ts();
             sqlx::query("UPDATE goal_items SET status = 'merged', note = ?2, finished_at = ?3, updated_at = ?3 WHERE id = ?1")
                 .bind(&it.id)
@@ -1564,30 +1617,35 @@ async fn finish_item(app: &AppHandle, goal_id: &str, item_id: &str, turn_error: 
                 .execute(&db)
                 .await?;
             snapshot(&db, &it.id).await;
-            let body = format!("{}{}\n\n{} · merged into {}", reply.trim(), files_note(&downloads(&db, &chat).await), if stat.is_empty() { "no file changes" } else { &stat }, goal.goal_branch);
+            let body = format!("{}{}\n\n{} · merged into {}", reply.trim(), files_note(&downloads(&db, &chat).await), stat, goal.goal_branch);
             let body = if retire_worktree(Path::new(&goal.folder), &dir, &branch, &leftovers).await { body } else { format!("{body}\n\nSome work there couldn't be committed; it is left in {}.", dir.display()) };
             add_card(&db, goal_id, Some(&it.id), "item", &format!("Done: {}", it.title), &body, None).await?;
             changed(app, goal_id, None);
             return Ok(());
         }
         Merge::NoChange => match turn_error {
-            Some(e) => format!("Your turn failed ({e}) before you committed anything. Do the item and commit it."),
-            None => "You made no commit on your branch. Do the item, then commit it.".to_string(),
+            Some(e) => (format!("Your turn failed ({e}) before you committed anything. Do the item and commit it."), format!("The worker's turn failed: {e}")),
+            None => ("You made no commit on your branch. Do the item, then commit it.".to_string(), "The worker stopped without changing any files.".to_string()),
         },
-        Merge::Conflict(files) => format!(
-            "Merging your branch into {} conflicted ({files}). Run `git merge {}` in your worktree, resolve the conflicts, and commit.",
-            goal.goal_branch, goal.goal_branch
+        Merge::Conflict(files) => (
+            format!(
+                "Merging your branch into {} conflicted ({files}). Run `git merge {}` in your worktree, resolve the conflicts, and commit.",
+                goal.goal_branch, goal.goal_branch
+            ),
+            format!("Its work clashes with what is already merged, in {files}."),
         ),
-        Merge::TestsFailed(tail) => format!(
-            "The project's check `{}` failed after merging your branch, so it was not merged:\n\n{}\n\nFix it in your worktree and commit.",
-            goal.test_command.as_deref().unwrap_or_default(),
-            clip(&tail, 3000)
-        ),
+        Merge::TestsFailed(tail) => {
+            let (cmd, tail) = (goal.test_command.as_deref().unwrap_or_default(), clip(&tail, 3000));
+            (
+                format!("The project's check `{cmd}` failed after merging your branch, so it was not merged:\n\n{tail}\n\nFix it in your worktree and commit."),
+                format!("The check `{cmd}` failed with its work in, so it was not merged:\n\n{tail}"),
+            )
+        }
     };
     if it.attempts < MAX_ATTEMPTS && goal.status != "cancelled" {
         sqlx::query("UPDATE goal_items SET attempts = attempts + 1, note = ?2, updated_at = ?3 WHERE id = ?1")
             .bind(&it.id)
-            .bind(clip(&back, 300))
+            .bind(clip(&why, 300))
             .bind(now_ts())
             .execute(&db)
             .await?;
@@ -1597,12 +1655,12 @@ async fn finish_item(app: &AppHandle, goal_id: &str, item_id: &str, turn_error: 
     }
     sqlx::query("UPDATE goal_items SET status = 'failed', note = ?2, finished_at = ?3, updated_at = ?3 WHERE id = ?1")
         .bind(&it.id)
-        .bind(clip(&back, 300))
+        .bind(clip(&why, 300))
         .bind(now_ts())
         .execute(&db)
         .await?;
     snapshot(&db, &it.id).await;
-    let body = format!("{back}\n\nIts branch {branch} is kept. The worker said:\n{}", reply.trim());
+    let body = format!("{why}\n\nIts branch {branch} is kept. The worker said:\n{}", reply.trim());
     let body = if retire_worktree(Path::new(&goal.folder), &dir, &branch, &leftovers).await { body } else { format!("{body}\n\nSome work there couldn't be committed; it is left in {}.", dir.display()) };
     add_card(&db, goal_id, Some(&it.id), "question", &format!("Couldn't finish: {}", it.title), &body, Some("Tell the lead what to do: retry it another way, drop it, or leave it to you.")).await?;
     announce(app, &db, &goal, Some((format!("{}: an item needs you", goal.title), it.title.clone()))).await;
@@ -1617,19 +1675,19 @@ async fn finish_result(app: &AppHandle, goal: &Goal, it: &GoalItem, turn_error: 
     let reply = crate::tools::subchat::last_response(&db, &chat).await.unwrap_or_default();
     let reply = reply.trim();
     if turn_error.is_some() || reply.is_empty() {
-        let back = match &turn_error {
-            Some(e) => format!("Your turn failed ({e}). Do the item again and reply with the result and its sources."),
-            None => "You gave no result. Do the item and reply with the result and a \"Sources:\" list.".to_string(),
+        let (back, why) = match &turn_error {
+            Some(e) => (format!("Your turn failed ({e}). Do the item again and reply with the result and its sources."), format!("The worker's turn failed: {e}")),
+            None => ("You gave no result. Do the item and reply with the result and a \"Sources:\" list.".to_string(), "The worker stopped without giving a result.".to_string()),
         };
         if it.attempts < MAX_ATTEMPTS {
-            sqlx::query("UPDATE goal_items SET attempts = attempts + 1, note = ?2, updated_at = ?3 WHERE id = ?1").bind(&it.id).bind(clip(&back, 300)).bind(now_ts()).execute(&db).await?;
+            sqlx::query("UPDATE goal_items SET attempts = attempts + 1, note = ?2, updated_at = ?3 WHERE id = ?1").bind(&it.id).bind(clip(&why, 300)).bind(now_ts()).execute(&db).await?;
             changed(app, &goal.id, None);
             spawn_worker_turn(app, goal, &it.id, &chat, Some(back));
             return Ok(());
         }
-        sqlx::query("UPDATE goal_items SET status = 'failed', note = ?2, finished_at = ?3, updated_at = ?3 WHERE id = ?1").bind(&it.id).bind(clip(&back, 300)).bind(now_ts()).execute(&db).await?;
+        sqlx::query("UPDATE goal_items SET status = 'failed', note = ?2, finished_at = ?3, updated_at = ?3 WHERE id = ?1").bind(&it.id).bind(clip(&why, 300)).bind(now_ts()).execute(&db).await?;
         snapshot(&db, &it.id).await;
-        add_card(&db, &goal.id, Some(&it.id), "question", &format!("Couldn't finish: {}", it.title), &back, Some("Tell the lead what to do: retry it another way, drop it, or leave it to you.")).await?;
+        add_card(&db, &goal.id, Some(&it.id), "question", &format!("Couldn't finish: {}", it.title), &why, Some("Tell the lead what to do: retry it another way, drop it, or leave it to you.")).await?;
         announce(app, &db, goal, Some((format!("{}: an item needs you", goal.title), it.title.clone()))).await;
         return Ok(());
     }
@@ -1759,7 +1817,9 @@ async fn finish_goal(app: &AppHandle, goal: &Goal, summary: Option<&str>) -> App
     let db = app.state::<AppState>().db.clone();
     let all = items(&db, &goal.id).await?;
     let merged = all.iter().filter(|i| matches!(i.status.as_str(), "merged" | "done")).count();
-    let why = if goal.general() {
+    let why = if merged == 0 {
+        format!("None of its {} could be finished{}", count(all.len() as i64, "item"), if goal.general() { "." } else { ", so there is nothing to merge." })
+    } else if goal.general() {
         format!("{merged} of {} items done. The results and their sources are on the goal's board.", all.len())
     } else {
         format!(
@@ -1815,8 +1875,8 @@ pub async fn changes(app: &AppHandle, id: &str) -> AppResult<Value> {
 async fn copy_summary(app: &AppHandle, goal: &Goal) -> String {
     match changes(app, &goal.id).await {
         Ok(c) if c["files"].as_array().is_some_and(|f| !f.is_empty()) => format!(
-            "{} file(s) changed in the copy (+{} -{}). Your folder {} is untouched: review the changes on this page, then Apply.",
-            c["files"].as_array().map_or(0, Vec::len),
+            "{} changed in the copy (+{} −{}). Your folder {} is untouched: review the changes on this page, then Apply.",
+            count(c["files"].as_array().map_or(0, Vec::len) as i64, "file"),
             c["added"],
             c["removed"],
             goal.folder
@@ -1841,7 +1901,7 @@ pub async fn apply_changes(app: &AppHandle, id: &str, seen: Option<&str>) -> App
     let files = apply_copy(&db, &goal, &mut copy, seen).await?;
     if !files.is_empty() {
         std::fs::write(goal_root(app, id)?.join("copy.json"), serde_json::to_string(&copy)?)?;
-        add_card(&db, id, None, "note", "Changes applied", &format!("{} file(s) written to {}: {}", files.len(), goal.folder, files.join(", ")), None).await?;
+        add_card(&db, id, None, "note", "Changes applied", &format!("{} written to {}: {}", count(files.len() as i64, "file"), goal.folder, files.join(", ")), None).await?;
         changed(app, id, None);
     }
     Ok(json!({ "applied": files }))
@@ -2282,6 +2342,36 @@ mod tests {
         }
         crate::commands::zones::keep(&db, "its").await.unwrap();
         assert!(check_zones(&db, "its", None).await.is_ok(), "kept, it is the user's own");
+    }
+
+    #[tokio::test]
+    async fn a_goal_is_led_by_a_zone_that_can_do_it_and_filed_in_its_project() {
+        let db = SqlitePool::connect("sqlite::memory:").await.unwrap();
+        crate::db::MIGRATOR.run(&db).await.unwrap();
+        sqlx::query(
+            "INSERT INTO zones (id, name, model, tools_enabled, created_at, updated_at) VALUES
+             ('talk', 'Talk', 'm', '[\"web_search\"]', 0, 0), ('code', 'Code', 'm', '[\"file_system\"]', 1, 1), ('own', 'Own', 'm', '[]', 2, 2)",
+        ).execute(&db).await.unwrap();
+        sqlx::query(
+            "INSERT INTO projects (id, name, directory, default_zone_id, created_at, updated_at) VALUES
+             ('p', 'P', '/work/tides/', NULL, 0, 0), ('q', 'Q', NULL, 'own', 0, 0)",
+        ).execute(&db).await.unwrap();
+        let lead = |p: Option<&'static str>, files| { let db = db.clone(); async move { default_lead(&db, p, files).await.unwrap().unwrap() } };
+        assert_eq!(lead(None, false).await, "talk");
+        assert_eq!(lead(Some("p"), true).await, "code");
+        assert_eq!(lead(Some("q"), true).await, "own", "the project's own zone wins");
+        let at = Path::new("/work/tides");
+        assert_eq!(project_of(&db, None, at).await.unwrap().as_deref(), Some("p"));
+        assert_eq!(project_of(&db, Some("q"), at).await.unwrap().as_deref(), Some("q"));
+        assert_eq!(project_of(&db, None, Path::new("")).await.unwrap(), None);
+        assert!(project_of(&db, Some("gone"), at).await.is_err());
+    }
+
+    #[test]
+    fn what_an_item_changed_reads_as_the_app_says_it() {
+        assert_eq!(plain_stat("2 files changed, 5 insertions(+), 1 deletion(-)"), "2 files changed (+5 −1)");
+        assert_eq!(plain_stat("1 file changed, 1 insertion(+)"), "1 file changed (+1 −0)");
+        assert_eq!(plain_stat(""), "no file changes");
     }
 
     #[test]

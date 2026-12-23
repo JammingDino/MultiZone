@@ -24,6 +24,19 @@ test("approvals, questions, stopped runs and goal cards wait for you; the rest i
   assert.equal(rest[0].detail, "line d");
 });
 
+test("an automation's run is one row by its own name: asking is a need, failed is news", () => {
+  const { needs, rest } = homeRows(base({
+    chats: [chat("w", 3), chat("f", 2), chat("l", 1)], homeChats: ["w", "f", "l"].map((id, i) => ({ id, line: "the prompt", at: 3 - i })), locked: (id) => id === "l",
+    runs: [
+      { runId: "1", triggerId: "t", name: "Notice", at: 3, chatId: "w", what: "waiting", text: "Asks: Send it?" },
+      { runId: "2", triggerId: "u", name: "Site", at: 2, chatId: "f", what: "failed", text: "Last run failed: x" },
+      { runId: "3", triggerId: "v", name: "Private", at: 1, chatId: "l", what: "failed", text: "Last run failed: secret" },
+    ],
+  }));
+  assert.deepEqual(needs.map((r) => [r.title, r.need.text, r.need.action, r.chatId]), [["Notice", "Asks: Send it?", "Answer", "w"]]);
+  assert.deepEqual(rest.map((r) => [r.kind, r.title, r.detail]), [["automation", "Site", "Last run failed: x"], ["automation", "Private", "Last run failed"]]);
+});
+
 test("locked chats show a name at most: no line, no question", () => {
   const { needs, rest } = homeRows(base({
     chats: [chat("l", 9), chat("q", 8)], homeChats: [{ id: "l", line: "secret", at: 9 }, { id: "q", line: "secret too", at: 8 }],

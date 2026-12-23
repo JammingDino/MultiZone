@@ -1,6 +1,6 @@
 import { useEffect, useRef, useState } from "react";
 import { open as pickDialog } from "@tauri-apps/plugin-dialog";
-import { ArrowRight, AudioLines, CircleCheck, CircleDollarSign, Flag, Folder, LayoutGrid, Loader2, MessageSquare, PenLine, SlidersHorizontal, SplitSquareHorizontal, Telescope, Users } from "lucide-react";
+import { ArrowRight, AudioLines, CircleCheck, CircleDollarSign, Flag, Folder, LayoutGrid, Loader2, MessageSquare, PenLine, SlidersHorizontal, SplitSquareHorizontal, Telescope, Users, X } from "lucide-react";
 import { useApp } from "@/store/app";
 import * as api from "@/lib/tauri";
 import { capWarning } from "@/lib/goals";
@@ -11,6 +11,9 @@ import { usePersistentChoice } from "@/lib/uiState";
 import { Popover } from "@/components/common/Popover";
 import { JOIN } from "@/components/Chat/ShareChat";
 import { openGoals } from "@/components/Goals/openGoals";
+import { draftGoal } from "@/components/Goals/goalDraft";
+import { getZoneIcon } from "@/lib/zoneIcons";
+import type { Project } from "@/lib/types";
 import { openTheGrid } from "@/components/Sidebar/BoardList";
 import { reportError } from "@/lib/reportError";
 import { CHROME_OUTLINED, PRIMARY_ACTION } from "@/lib/chrome";
@@ -76,15 +79,31 @@ export function StartTabs({ value, onChange }: { value: Start; onChange: (s: Sta
 const CHIP = `flex shrink-0 items-center gap-1.5 rounded-full px-2.5 py-1 text-xs coarse:py-2 ${CHROME_OUTLINED}`;
 const FIELD = "w-full rounded-md border border-[var(--color-border)] bg-[var(--color-bg)] px-2 py-1.5 text-sm text-[var(--color-text)] outline-none focus:border-[var(--color-accent)]";
 
+/** The project what is started here goes in, with a way out of it: the chat's own picker isn't in this row. */
+function InProject({ project, onLeave }: { project: Project | null; onLeave: () => void }) {
+  if (!project) return null;
+  const Icon = getZoneIcon(project.icon);
+  return (
+    <button type="button" onClick={onLeave} title={`Goes in the project ${project.name}. Click to leave it out`} aria-label={`Project: ${project.name}. Leave it out`} className={CHIP}>
+      <Icon size={12} style={{ color: project.accentColor ?? "var(--color-accent)" }} /> <b className="max-w-40 truncate font-medium">{project.name}</b> <X size={11} />
+    </button>
+  );
+}
+
 /**
  * Goal picked: the box's own row becomes the goal's few settings — a folder
  * (with one it is a code goal; without, research or writing), the check that
  * must pass, and where spending stops — and "Plan it". The rest is on the
  * Goals page.
  */
-export function GoalFields({ text, onStarted, planRef }: { text: string; onStarted: () => void; planRef: React.MutableRefObject<() => void> }) {
-  const [folder, setFolder] = useState("");
-  const [check, setCheck] = useState("");
+export function GoalFields({ text, project, onLeaveProject, onStarted, planRef }: {
+  text: string; project: Project | null; onLeaveProject: () => void; onStarted: () => void; planRef: React.MutableRefObject<() => void>;
+}) {
+  // Until one is picked here, a project's own folder and check are the goal's.
+  const [ownFolder, setFolder] = useState<string | null>(null);
+  const [ownCheck, setCheck] = useState<string | null>(null);
+  const folder = ownFolder ?? project?.directory ?? "";
+  const check = ownCheck ?? project?.testCommand ?? "";
   const [cap, setCap] = useState("10");
   const [open, setOpen] = useState<null | "folder" | "check" | "cap">(null);
   const [recent, setRecent] = useState<string[]>([]);
@@ -115,7 +134,7 @@ export function GoalFields({ text, onStarted, planRef }: { text: string; onStart
     setError(null);
     try {
       const g = await api.createGoal({
-        kind: folder ? "code" : "general", description: text.trim(), folder,
+        kind: folder ? "code" : "general", description: text.trim(), folder, projectId: project?.id,
         testCommand: (folder && check.trim()) || undefined, capUsd: cap.trim() ? Number(cap) : undefined,
       });
       onStarted();
@@ -140,6 +159,7 @@ export function GoalFields({ text, onStarted, planRef }: { text: string; onStart
       {error && <p role="alert" className="px-1 pb-1 text-xs text-red-600 dark:text-red-400">{error}</p>}
       {guess && <p role="status" className="px-1 pb-1 text-xs text-[var(--color-warning,#b7791f)]">{guess}</p>}
       <div className="flex flex-wrap items-center gap-1.5 px-1 pt-1">
+        <InProject project={project} onLeave={onLeaveProject} />
         <button ref={refs.folder} type="button" className={CHIP} onClick={() => setOpen(open === "folder" ? null : "folder")}
           title={folder || "Without a folder it is research, writing or planning; with a git folder, code"}>
           <Folder size={12} /> {name ? <b className="font-medium">{name}</b> : "No folder"}
@@ -152,7 +172,11 @@ export function GoalFields({ text, onStarted, planRef }: { text: string; onStart
         <button ref={refs.cap} type="button" className={CHIP} onClick={() => setOpen(open === "cap" ? null : "cap")} title="Where spending stops">
           <CircleDollarSign size={12} /> Stop at <b className="font-medium">{cap.trim() ? `$${cap.trim()}` : "no limit"}</b>
         </button>
-        <button type="button" onClick={() => openGoals()} title="Every option: zones, check-ins, workers"
+        <button type="button" onClick={() => {
+            // The words go with it, so they are in one place and can't be planned twice.
+            if (text.trim()) { draftGoal({ text, folder, check, cap, projectId: project?.id ?? null }); onStarted(); }
+            openGoals();
+          }} title="Every option: zones, check-ins, workers"
           className="flex shrink-0 items-center gap-1 rounded-full px-2 py-1 text-xs text-[var(--color-text-muted)] hover:text-[var(--color-text)] coarse:py-2">
           <SlidersHorizontal size={12} /> More
         </button>
@@ -182,13 +206,13 @@ export function GoalFields({ text, onStarted, planRef }: { text: string; onStart
       {pop("check", <>
         <label className="block text-xs text-[var(--color-text-muted)]">Tests to pass before merging
           <input className={`${FIELD} mt-1 font-mono`} value={check} onChange={(e) => setCheck(e.target.value)} placeholder="npm test" autoFocus
-            onKeyDown={(e) => { if (e.key === "Enter") setOpen(null); }} />
+            onKeyDown={(e) => { if (e.key === "Enter") { e.preventDefault(); setOpen(null); } }} />
         </label>
       </>)}
       {pop("cap", <>
         <label className="block text-xs text-[var(--color-text-muted)]">Stop spending at, $ (empty: no limit)
           <input className={`${FIELD} mt-1`} inputMode="decimal" value={cap} onChange={(e) => setCap(e.target.value)} aria-invalid={capBad} autoFocus
-            onKeyDown={(e) => { if (e.key === "Enter") setOpen(null); }} />
+            onKeyDown={(e) => { if (e.key === "Enter") { e.preventDefault(); setOpen(null); } }} />
         </label>
       </>)}
     </>
@@ -196,9 +220,10 @@ export function GoalFields({ text, onStarted, planRef }: { text: string; onStart
 }
 
 /** Board or Meeting picked: the words name it, one button makes it. */
-export function MakeFields({ start, busy, onMake }: { start: "board" | "meeting"; busy: boolean; onMake: () => void }) {
+export function MakeFields({ start, project, onLeaveProject, busy, onMake }: { start: "board" | "meeting"; project: Project | null; onLeaveProject: () => void; busy: boolean; onMake: () => void }) {
   return (
     <div className="flex flex-wrap items-center gap-1.5 px-1 pt-1">
+      <InProject project={project} onLeave={onLeaveProject} />
       {start === "board" && !phoneStandalone() && (
         <button type="button" onClick={() => useApp.getState().openShare(JOIN)} title="Paste a share link from someone's MultiZone: draw on their board live" className={CHIP}>
           <Users size={12} /> Join with a link

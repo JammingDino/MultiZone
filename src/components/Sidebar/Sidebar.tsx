@@ -337,7 +337,7 @@ export function Sidebar({ docked = false }: { docked?: boolean } = {}) {
             <div key={project.id}>
               <ProjectFolderHeader
                 project={project}
-                chatCount={projectChats.length}
+                chatCount={projectChats.filter((c) => !c.initiatedByZoneId).length /* as its page counts them */}
                 isOpen={isOpen}
                 onToggle={() => collapsed.toggle(project.id)}
                 onNewChat={() => onNewChat(project.id)}
@@ -453,11 +453,11 @@ export function Sidebar({ docked = false }: { docked?: boolean } = {}) {
         </Popover>
       )}
 
-      {/* Delete-project confirmation: keep chats (move to Ungrouped) or delete all */}
+      {/* Delete-project confirmation: keep chats (out of the project) or delete all */}
       {deleteConfirm && (
         <DeleteProjectDialog
           project={deleteConfirm}
-          chatCount={chats.filter((c) => c.projectId === deleteConfirm.id).length}
+          chats={chats}
           onKeepChats={() => confirmDeleteProject(false)}
           onDeleteChats={() => confirmDeleteProject(true)}
           onCancel={() => setDeleteConfirm(null)}

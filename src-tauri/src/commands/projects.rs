@@ -437,6 +437,7 @@ pub async fn delete_project(
     delete_chats: Option<bool>,
 ) -> AppResult<()> {
     if delete_chats.unwrap_or(false) {
+        goals_ended(&state.db, &id).await?;
         let ids: Vec<String> = sqlx::query_scalar("SELECT id FROM chats WHERE project_id = ?1").bind(&id).fetch_all(&state.db).await?;
         // A locked chat needs its own password to be deleted, so a project
         // can't take one with it while it is closed.
@@ -460,15 +461,36 @@ pub async fn delete_project(
             crate::commands::chats::after_delete(&state.db, &chat).await;
         }
     }
-    let gone = sqlx::query("DELETE FROM projects WHERE id = ?1")
-        .bind(&id)
-        .execute(&state.db)
-        .await?;
-    if gone.rows_affected() == 0 {
+    if remove_row(&state.db, &id).await? == 0 {
         return Err(AppError::NotFound(format!("project {id}")));
     }
     crate::knowledge::watcher::resync().await;
     Ok(())
+}
+
+/// A goal still going can't lose its chats: its lead and workers live in them.
+async fn goals_ended(db: &SqlitePool, id: &str) -> AppResult<()> {
+    let live: Vec<String> = sqlx::query_scalar(
+        "SELECT g.title FROM goals g JOIN chats c ON c.id = g.lead_chat_id WHERE c.project_id = ?1 AND g.status NOT IN ('done', 'cancelled') ORDER BY g.created_at",
+    )
+    .bind(id)
+    .fetch_all(db)
+    .await?;
+    if live.is_empty() {
+        return Ok(());
+    }
+    let (is, it) = if live.len() == 1 { ("is", "it") } else { ("are", "them") };
+    Err(AppError::Invalid(format!("the goal{} “{}” {is} still going: cancel {it} first, or keep the chats", if live.len() == 1 { "" } else { "s" }, live.join("”, “"))))
+}
+
+/// The project's row, and its automations' link to it: that one has no foreign key, and an
+/// automation filed in a project that is gone can't open a chat, so every run would fail.
+async fn remove_row(db: &SqlitePool, id: &str) -> AppResult<u64> {
+    let mut tx = db.begin().await?;
+    sqlx::query("UPDATE triggers SET project_id = NULL WHERE project_id = ?1").bind(id).execute(&mut *tx).await?;
+    let gone = sqlx::query("DELETE FROM projects WHERE id = ?1").bind(id).execute(&mut *tx).await?;
+    tx.commit().await?;
+    Ok(gone.rows_affected())
 }
 
 // ─── Projects the model sets up (see `project_setup`) ─────────────────────────
@@ -621,6 +643,26 @@ mod tests {
 
     fn input(v: Value) -> ProjectInput {
         serde_json::from_value(v).unwrap()
+    }
+
+    #[tokio::test]
+    async fn deleting_a_project_leaves_its_automations_able_to_run() {
+        let db = db().await;
+        for q in [
+            "INSERT INTO projects (id, name, created_at, updated_at) VALUES ('p', 'P', 0, 0)",
+            "INSERT INTO triggers (id, name, kind, prompt, project_id, created_at, updated_at) VALUES ('t', 'T', 'schedule', 'x', 'p', 0, 0)",
+            "INSERT INTO chats (id, title, project_id, created_at, updated_at) VALUES ('c', 'Goal: x', 'p', 0, 0)",
+            "INSERT INTO goals (id, title, description, folder, base_branch, goal_branch, lead_chat_id, status, created_at, updated_at) VALUES ('g', 'x', 'x', '', '', '', 'c', 'running', 0, 0)",
+        ] {
+            sqlx::query(q).execute(&db).await.unwrap();
+        }
+        assert!(goals_ended(&db, "p").await.unwrap_err().to_string().contains("“x” is still going"));
+        sqlx::query("UPDATE goals SET status = 'done'").execute(&db).await.unwrap();
+        goals_ended(&db, "p").await.unwrap();
+        assert_eq!(remove_row(&db, "p").await.unwrap(), 1);
+        let (kept,): (Option<String>,) = sqlx::query_as("SELECT project_id FROM triggers WHERE id = 't'").fetch_one(&db).await.unwrap();
+        assert_eq!(kept, None);
+        crate::commands::chats::insert_chat(&db, None, kept).await.unwrap();
     }
 
     #[test]

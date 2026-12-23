@@ -880,8 +880,8 @@ export function HomeScreen() {
           </div>
           {/* Wraps on a phone (0.21): the row is wider than a handset, and
               unwrapped its chips ran under the project and tag buttons. */}
-          {startKind === "goal" && <GoalFields text={text} onStarted={made} planRef={planRef} />}
-          {(startKind === "board" || startKind === "meeting") && <MakeFields start={startKind} busy={sending} onMake={() => void make()} />}
+          {startKind === "goal" && <GoalFields text={text} project={selectedProject} onLeaveProject={() => setSelectedProjectId(null)} onStarted={made} planRef={planRef} />}
+          {(startKind === "board" || startKind === "meeting") && <MakeFields start={startKind} project={selectedProject} onLeaveProject={() => setSelectedProjectId(null)} busy={sending} onMake={() => void make()} />}
           <div className={`flex items-center gap-2 px-1 pt-1 narrow:flex-wrap ${chatLike ? "" : "hidden"}`}>
             {/* Attach */}
             <button
@@ -1335,7 +1335,7 @@ export function HomeScreen() {
           </div>
         )}
         {mode.type === "quick" && chatLike && !sideOn && !quickSelectedButUnavailable && (selectedProject?.directory || pendingPaths.length > 0) && (
-          <FilesNeedZone quick={baseZone} onUse={(id) => setMode({ type: "zone", id })} />
+          <FilesNeedZone quick={baseZone} project={selectedProject} onUse={(id) => setMode({ type: "zone", id })} />
         )}
         {smartWithNoZones && !sideOn && (
           <div className="mt-2 flex items-center justify-center gap-1 text-xs text-[var(--color-text-muted)]">

@@ -33,6 +33,14 @@ export function systemTurnNotice(parts: ContentPart[]): string | null {
   return only.text.slice(PREFIX.length);
 }
 
+/** The line for a prompt a goal sent its lead (goals.rs words them), or null: read back as yours, they say things you never typed. */
+export function goalTurnNotice(parts: ContentPart[]): string | null {
+  const note = parts[0]?.type === "hidden_text" ? parts[0].text : "";
+  if (note.startsWith("This message was sent by the check-in clock of the goal ")) return "Goal check-in";
+  if (!note.startsWith("This message was sent by the goal ")) return null;
+  return note.includes("\nThe results:\n") ? "The lead checks the results" : "The lead plans the goal";
+}
+
 /** What the plan-approval turn tells the model to do. */
 export const PLAN_APPROVED = "Approved — carry out the plan.";
 

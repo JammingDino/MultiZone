@@ -1,5 +1,5 @@
 import { useEffect, useMemo, useRef, useState } from "react";
-import { ArrowRight, AudioLines, Columns2, Flag, MessageSquare, MoreHorizontal, Paperclip, PenLine, Plug, SplitSquareHorizontal, SquarePlus, Telescope } from "lucide-react";
+import { ArrowRight, AudioLines, Columns2, Flag, MessageSquare, MoreHorizontal, Paperclip, PenLine, Plug, SplitSquareHorizontal, SquarePlus, Telescope, Zap } from "lucide-react";
 import { useApp } from "@/store/app";
 import { phoneNow } from "@/lib/mobileLayout";
 import * as api from "@/lib/tauri";
@@ -16,6 +16,7 @@ import { ContextMenu } from "@/components/Sidebar/ChatList";
 import { reportError } from "@/lib/reportError";
 import { cardOpen, type GoalSummary } from "@/lib/goals";
 import { dayLog, homeRows, relTime, type DayEvent, type HomeRow, type TryKind } from "@/lib/homeFeed";
+import { useAutomationRuns } from "@/lib/automationRuns";
 import type { PendingQuestion } from "@/lib/types";
 
 /** Everything the list is made from, kept current by events (never a timer). */
@@ -32,6 +33,7 @@ export function useHomeFeed(on: boolean) {
   const [goals, setGoals] = useState<GoalSummary[]>([]);
   const [asked, setAsked] = useState<PendingQuestion[]>([]);
   const [ready, setReady] = useState(false);
+  const { news: runs } = useAutomationRuns();
 
   // A turn ending, a rename or a new chat replaces the store's list: read the lines again, once it settles.
   const first = useRef(true);
@@ -69,11 +71,11 @@ export function useHomeFeed(on: boolean) {
     for (const id of Object.keys(spend)) stopped[id] = "limit";
     const names = new Map(projects.map((p) => [p.id, p.name]));
     return homeRows({
-      chats, homeChats, approvals, questions, stopped, goals, boards, lastLines,
+      chats, homeChats, approvals, questions, stopped, goals, boards, runs, lastLines,
       locked: (id) => lockRoot(chats, id) !== null,
       projectName: (id) => (id ? names.get(id) : undefined),
     });
-  }, [chats, homeChats, approvalsBy, questionsBy, asked, interrupted, spend, goals, boards, projects, lastLines]);
+  }, [chats, homeChats, approvalsBy, questionsBy, asked, interrupted, spend, goals, boards, runs, projects, lastLines]);
 
   return { all, goals, ready };
 }
@@ -93,6 +95,10 @@ export function openRow(r: HomeRow, where: "here" | "right" | "tab" = "here") {
     if (r.need?.what === "stopped") void s.resumeRun(r.id).catch(reportError("Couldn't resume the run"));
     void s.setActiveChat(r.id, where);
   } else if (r.kind === "goal") openGoals(r.id);
+  else if (r.kind === "automation") {
+    if (r.chatId) void s.setActiveChat(r.chatId, where);
+    else { s.setSettingsTab("automations"); s.openSettings(); }
+  }
   else openBoard(r.id);
 }
 
@@ -184,7 +190,7 @@ export function HomeList({ rows, tries, noModel, typing, onTry, onLeave }: {
                       <Columns2 size={14} />
                     </button>
                   )}
-                  {r.kind !== "goal" && (
+                  {r.kind !== "goal" && r.kind !== "automation" && (
                     <button type="button" tabIndex={-1} title="More" aria-label="More" onClick={(e) => onMenu(e, r)}
                       className="rounded-md p-1.5 text-[var(--color-text-muted)] hover:bg-[var(--color-border)] hover:text-[var(--color-text)]">
                       <MoreHorizontal size={14} />
@@ -256,6 +262,7 @@ function RowIcon({ row }: { row: HomeRow }) {
   const zoneOf = useZoneById();
   if (row.kind === "goal") return <Tile>{row.progress?.[1] ? <Ring done={row.progress[0]} total={row.progress[1]} /> : <Flag size={17} className="text-[var(--color-accent)]" />}</Tile>;
   if (row.kind === "board") return <Tile><PenLine size={17} className="text-[var(--color-accent)]" /></Tile>;
+  if (row.kind === "automation") return <Tile><Zap size={17} className="text-[var(--color-accent)]" /></Tile>;
   if (row.kind === "notebook") return <Tile><AudioLines size={18} className="text-[var(--color-accent)]" /></Tile>;
   const z = zoneOf(row.zoneId);
   if (!z) return <Tile><MessageSquare size={16} className="text-[var(--color-text-muted)]" /></Tile>;
@@ -295,7 +302,7 @@ export function DaySoFar({ all, goals }: { all: { needs: HomeRow[]; rest: HomeRo
     });
     return () => { live = false; };
   }, [goals, now]);
-  // A goal's cards say more than its "2 cards to look at" row.
+  // A goal's cards say more than its "2 waiting for you" row.
   const rows = useMemo(() => [...all.needs, ...all.rest].filter((r) => !(r.kind === "goal" && cards.some((c) => c.goalId === r.id))), [all, cards]);
   const groups = useMemo(() => dayLog(rows, cards, now), [rows, cards, now]);
   const waiting = all.needs.filter((n) => !(n.kind === "goal" && cards.some((c) => c.goalId === n.id))).length + cards.filter((c) => c.open).length;
@@ -336,8 +343,8 @@ function DayItem({ e, now }: { e: DayEvent; now: number }) {
   if (e.card) {
     const c = { ...e.card, goalTitle: short(e.card.goalTitle) };
     body = c.kind === "question" ? <><b className="font-medium">{c.goalTitle}</b> asks: {c.question ?? c.title}</>
-      : c.kind === "item" ? <><b className="font-medium">{c.goalTitle}</b> finished: {c.title}</>
-      : <><b className="font-medium">{c.goalTitle}</b> checked in: {c.title}</>;
+      : c.kind === "item" ? <><b className="font-medium">{c.goalTitle}</b> finished: {c.title.replace(/^Done: /, "")}</>
+      : <><b className="font-medium">{c.goalTitle}</b> checked in</>;
     action = c.open ? (c.kind === "question" ? "Answer" : "Review") : null;
   } else if (e.row) {
     const r = e.row;

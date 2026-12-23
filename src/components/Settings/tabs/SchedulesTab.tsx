@@ -118,7 +118,7 @@ export function SchedulesTab() {
       {askDelete && (
         <ConfirmDelete
           name={askDelete.name}
-          detail="The chats it made stay. This can't be undone."
+          detail={/^Goal check-in: /.test(askDelete.name) && askDelete.target === "chat" ? "This is a goal's check-in. The goal goes on without them, so its lead won't read your answers. To stop the goal, pause or cancel it on its page." : "The chats it made stay. This can't be undone."}
           onConfirm={() => { const r = askDelete; setAskDelete(null); void api.deleteScheduledRun(r.id).catch(reportError("Couldn't delete the run")); }}
           onCancel={() => setAskDelete(null)}
         />
