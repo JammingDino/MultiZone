@@ -63,3 +63,17 @@ export const notched = (e: { deltaMode: number; wheelDeltaY?: number; wheelDelta
   const d = Math.abs(e.wheelDeltaY || e.wheelDeltaX || 0);
   return e.deltaMode === 1 || (d >= 120 && d % 120 === 0);
 };
+
+type Place = [x: number, y: number, t: number];
+/** Adds where a hand is to its last 70 ms. Two fingers report one after the other with the same time: between them their middle is out by
+ * half a step, and a quick pinch that kept it slid off sideways (hundreds of px on a busy page) as it was let go. */
+export const keepTrail = (way: Place[], x: number, y: number, t: number) => {
+  if (way[way.length - 1]?.[2] === t) way.pop();
+  way.push([x, y, t]);
+  while (way.length > 2 && t - way[0][2] > 70) way.shift();
+};
+/** The speed, px a ms, the hand had as it left; none when it had stopped first. */
+export const letGoSpeed = (way: Place[], t: number): [number, number] => {
+  const a = way[0], b = way[way.length - 1];
+  return !b || b[2] - a[2] < 8 || t - b[2] > 45 ? [0, 0] : [(b[0] - a[0]) / (b[2] - a[2]), (b[1] - a[1]) / (b[2] - a[2])];
+};

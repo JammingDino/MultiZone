@@ -115,6 +115,15 @@ async fn is_old(db: &SqlitePool, (_, chat, turn, zone, _, _, _, at): &Row) -> Ap
     .await?)
 }
 
+/// A stopped turn that was left before it could save its answer: what is kept of it becomes the message.
+pub async fn keep_stopped(db: &SqlitePool, turn_id: &str) -> AppResult<()> {
+    let rows: Vec<Row> = sqlx::query_as("SELECT message_id, chat_id, turn_id, zone_id, active_zone_id, content, reasoning, at FROM partial_answers WHERE turn_id = ?1").bind(turn_id).fetch_all(db).await?;
+    for row in rows {
+        insert(db, &row, row.3.as_deref()).await?;
+    }
+    Ok(())
+}
+
 async fn put_back(db: &SqlitePool, row: Row) -> AppResult<()> {
     if is_old(db, &row).await? {
         done(db, &row.0).await;
@@ -208,6 +217,17 @@ mod tests {
         assert_eq!(kept.len(), 2, "{kept:?}");
         assert!(kept[0].0.contains("Panel half") && kept[0].1.is_none(), "its zone is gone, its words are not");
         assert_eq!(count(&db, "partial_answers").await, 0, "nothing stays readable outside the chat");
+    }
+
+    #[tokio::test]
+    async fn a_stopped_turn_that_was_left_keeps_what_it_had_said() {
+        let db = db().await;
+        save(&db, &half("a", "t1", None), "Said so far", "").await.unwrap();
+        save(&db, &half("b", "t2", None), "Another turn's", "").await.unwrap();
+        keep_stopped(&db, "t1").await.unwrap();
+        let kept: Vec<String> = sqlx::query_scalar("SELECT content FROM messages").fetch_all(&db).await.unwrap();
+        assert!(kept.len() == 1 && kept[0].contains("Said so far"), "{kept:?}");
+        assert_eq!(count(&db, "partial_answers").await, 1);
     }
 
     /// The last save of an answer failed (a full disk), or the turn broke: its half stays behind, and the chat goes on.

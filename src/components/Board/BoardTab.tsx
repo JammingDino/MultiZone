@@ -1,6 +1,7 @@
 import { mayAsk, pictureRules, showOnce, webSite } from "@/lib/webPictures";
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, type PointerEvent as ReactPointerEvent } from "react";
 import { useInFront } from "@/lib/paneChat";
+import { useSame } from "@/lib/useSame";
 import katex from "katex";
 import { createPortal } from "react-dom";
 import { CircleStop, Flag, List, Bell, CircleDollarSign, LayoutDashboard, AppWindow, Globe, TerminalSquare, Ellipsis, SlidersHorizontal, ChevronDown, ChevronUp, Expand, PanelsTopLeft, Pointer, Users, RectangleHorizontal, Activity, Cable, ArrowBigRight, RotateCcw, Waypoints, NotebookPen, ArrowUpRight, CircleDot, Gauge, PenLine, Pipette, BringToFront, Copy, Crosshair, FlipHorizontal2, FlipVertical2, Frame, Group, SendToBack, Ungroup, History, Info, Mic, Pause, Play, Presentation, X, ChevronLeft, ChevronRight, BoxSelect, Calculator, Sigma, Circle, CornerDownRight, Diamond, DraftingCompass, Eraser, Grid3x3, Hand, Highlighter, Lasso, FileText, Maximize2, MoreHorizontal, MessageSquarePlus, MessageSquare, MoveHorizontal, Network, Pen, Redo2, Ruler, Shapes, Square, Zap, StickyNote, Trash2, Type, Undo2, Workflow, Scissors, ClipboardPaste, Lock, LockOpen, AlignStartVertical, AlignCenterVertical, AlignEndVertical, AlignStartHorizontal, AlignCenterHorizontal, AlignEndHorizontal, AlignHorizontalSpaceAround, AlignVerticalSpaceAround, Bookmark, BookmarkPlus, ZoomIn, ZoomOut, Pencil, MousePointer2, Check, Equal, Hexagon, Spline, RotateCw, Search, Link2, Link2Off, ImageDown, Triangle, Slash, MoveUpRight, Minus, Plus, Package, GripHorizontal, LayoutGrid, Folder } from "lucide-react";
@@ -59,7 +60,7 @@ import { HAND_FONT, NOTE_FONT, NOTE_LINE, NOTE_PAD, oldInk, paintGrid, paintItem
 import { Scene, boxOf, itemBox, mathsIn } from "./scene";
 import { LiveInk } from "./liveInk";
 import { paintSelection, type Theme } from "./overlay";
-import { Camera, notched } from "@/lib/boardCamera";
+import { Camera, keepTrail, letGoSpeed, notched } from "@/lib/boardCamera";
 import { HIGHLIGHTER_COLOURS, PEN_COLOURS, PEN_COLOURS_DARK, PAPERS, PAPER_COLOURS, PRESSURES, densify, isLight, isScribble, liveAmount, pressureCurve, recognise, relaxPx, settle, smoothStep, xyOf } from "@/lib/ink";
 import { GROUPS as SYM_GROUPS, ORDER, STRIP, SYMBOLS, defOf, labelAt, makeSymbol, nextName, pinsOf, spanning, squareUp, swapKind, type Group as SymGroup, type Part } from "@/lib/symbols";
 import { calcLines, latexOf, walkLines } from "@/lib/calc";
@@ -324,11 +325,11 @@ function OpenBoard({ boardId, onGone }: { boardId: string; onGone: () => void })
   editing.current = !!edit;
   const editNow = useRef<Edit | null>(null); // the words being typed, until they are on the board
   editNow.current = edit;
-  const [selN, setSelN] = useState(0);
+  const [selN, setSelN] = useSame(0);
   const [paperMenu, setPaperMenu] = useState(false);
   const cardsLook = useApp((s) => cardLook(s.theme.gridCards));
   /** A phone-width pane: the tools beyond the pen, eraser, pan, select and undo sit behind "More". */
-  const [narrow, setNarrow] = useState(false), [tight, setTight] = useState(false), [compact, setCompact] = useState(false), [inRow, setInRow] = useState(true); // phone width; the zoom bar and the page strip share a line only cut short; each has a line of its own
+  const [narrow, setNarrow] = useState(false), [tight, setTight] = useState(false), [compact, setCompact] = useState(false), [inRow, setInRow] = useSame(true); // phone width; the zoom bar and the page strip share a line only cut short; each has a line of its own
   /** No mouse or trackpad: a tablet, a phone, or a laptop with its keyboard folded away, which changes while a board is open. */
   const [coarse, setCoarse] = useState(false), [touched, setTouched] = useState(fingerSeen);
   const places = narrow && window.matchMedia("(max-width: 640px)").matches ? placesOf(strokes.current) : []; // a phone, not a narrow pane on a computer
@@ -340,7 +341,7 @@ function OpenBoard({ boardId, onGone }: { boardId: string; onGone: () => void })
   useEffect(() => { if (!["select", "lasso", "pan"].includes(tool)) { if (tool === "pen" || tool === "highlighter") lastDraw.current = tool; setDrawing(true); } }, [tool]); // however it was picked: a key, the menu
   const clear = useRef<(bare?: boolean) => Clear>(() => ({ l: 0, t: 0, r: 0, b: 0 })); // what the bars and panels cover now (`bare`: were the notebook put away)
   /** The right-click menu (Settings → Boards → Open a menu), where it was opened. */
-  const [ctx, setCtx] = useState<{ x: number; y: number; bx: number; by: number; locked: number; held: boolean } | null>(null);
+  const [ctx, setCtx] = useSame<{ x: number; y: number; bx: number; by: number; locked: number; held: boolean } | null>(null);
   const [addHere, setAddHere] = useState(false), [roomy, setRoomy] = useState(false); // the Add panel over this board; whether there is room for it beside the board
   const edge = useRef<[number, number, number, number] | null>(null); // the ruler edge a stroke is running along
   const [cropOn, setCropOn] = useState(false); // dragging a picture's edges trims it
@@ -401,7 +402,7 @@ function OpenBoard({ boardId, onGone }: { boardId: string; onGone: () => void })
   const hoverAt = useRef<(Pt & { rub: boolean }) | null>(null);
   const noteBg = useRef(NOTE_BG);
   const [note, setNote] = useState<string | null>(null);
-  const [grabbing, setGrabbing] = useState(false); // a pan under way: the closed hand, as the original's
+  const [grabbing, setGrabbing] = useSame(false); // a pan under way: the closed hand, as the original's
   // A board opened with nothing else focused takes the keys, as the original's page does: R, P, V… work before a click.
   useEffect(() => { const t = window.setTimeout(() => { const a = document.activeElement; if (!a || a === document.body) wrapRef.current?.focus({ preventScroll: true }); }, 0); return () => window.clearTimeout(t); }, [boardId]);
   const graphBase = useRef<BoardItem[] | null>(null); // the items before a 3D graph's view was turned live; one undo step when let go
@@ -1443,7 +1444,7 @@ function OpenBoard({ boardId, onGone }: { boardId: string; onGone: () => void })
     wake.current = () => { asleep.current = false; fit(); };
     refit.current = fit;
     finger.addEventListener("change", fit);
-    wrap.addEventListener("pointerup", (e) => { if (e.pointerType === "touch" && !fingerSeen) { fingerSeen = true; window.setTimeout(fit, 350); } }, true); // a touch laptop: its mouse is what it says it has, so a finger is noticed when it comes, and the bars grow once that press is over
+    wrap.addEventListener("pointerup", (e) => { if (e.pointerType === "touch" && !fingerSeen) { fingerSeen = true; const grow = () => { if (pointers.current.size) window.setTimeout(grow, 350); else fit(); }; window.setTimeout(grow, 350); } }, true); // a touch laptop: its mouse is what it says it has, so a finger is noticed when it comes, and the bars grow once that press is over, never in the middle of the next
     const ro = new ResizeObserver(fit);
     ro.observe(wrap);
     const moved = new MutationObserver(onPixel); // the layout moves a pane by its style
@@ -2918,9 +2919,8 @@ function OpenBoard({ boardId, onGone }: { boardId: string; onGone: () => void })
   };
 
   const panWay = useRef<[number, number, number][]>([]), coast = useRef<[number, number, number]>([0, 0, 0]); // a finger's last places while it pans; the speed it was let go at, and when
-  const panned = (x: number, y: number, t: number) => { const w = panWay.current; w.push([x, y, t]); while (w.length > 2 && t - w[0][2] > 70) w.shift(); };
-  /** The speed, px a ms, the hand had as it left; none when it had stopped first. */
-  const panSpeed = (t: number): [number, number] => { const w = panWay.current, a = w[0], b = w[w.length - 1]; return !b || b[2] - a[2] < 8 || t - b[2] > 45 ? [0, 0] : [(b[0] - a[0]) / (b[2] - a[2]), (b[1] - a[1]) / (b[2] - a[2])]; };
+  const panned = (x: number, y: number, t: number) => keepTrail(panWay.current, x, y, t);
+  const panSpeed = (t: number) => letGoSpeed(panWay.current, t);
 
   /** Whether one finger moves the board now: the setting, live; on "auto" once a pen has been used here, or the board was set to. */
   const fingerPans = () => { const t = prefs.current.boardTouch; return looking.current || t === "pan" || (t !== "draw" && (metaRef.current.touch === "pan" || penSeen())); };
@@ -2928,6 +2928,7 @@ function OpenBoard({ boardId, onGone }: { boardId: string; onGone: () => void })
   /** The fingers down have moved the board: a hand panning or zooming, not one resting. */
   const handMoved = () => { const g = gesture.current, v = view.current, f = touchFrom.current; return (g === "pan" || g === "pinch") && (Math.hypot(v.x - f.x, v.y - f.y) > 6 || Math.abs(Math.log(v.z / f.z)) > 0.02); };
   const touchFrom = useRef<View>({ x: 0, y: 0, z: 1 }); // the view before the fingers now down moved it
+  const pickedFrom = useRef<{ sel: number[]; on: BoardItem[] }>({ sel: [], on: [] }); // and what was chosen, on which items: a pinch that begins on a card or a note doesn't pick it
   /** A pen has come, or a contact has spread: the touches down are the hand that holds it. What they had begun is undone. */
   const palmDown = (hover = false) => {
     if (hover && (gesture.current === "pan" || gesture.current === "pinch")) { clearHoldMenu(); return; } // pen in hand, a finger pans: a resting palm is taken when the pen touches down
@@ -3013,7 +3014,7 @@ function OpenBoard({ boardId, onGone }: { boardId: string; onGone: () => void })
     if (e.button === 3 || e.button === 4) { e.preventDefault(); step(e.button === 3); return; } // a mouse's side buttons step back and forward through the history
     if (e.pointerType === "pen") { penAt.current = penOnAt.current = performance.now(); palmDown(); penSeen(true); }
     if (e.pointerType === "touch" && (performance.now() - (fingerPans() ? penOnAt : penAt).current < 1000 || isPalm(e))) { palms.current.add(e.pointerId); return; } // the original's palm rule: a touch within 1 s of the pen, or a wide one, is the hand resting
-    if (e.pointerType === "touch") { if (!pointers.current.size) touchFrom.current = view.current; touchIds.current.add(e.pointerId); if (touchIds.current.size > 12) touchIds.current = new Set([e.pointerId]); }
+    if (e.pointerType === "touch") { if (!pointers.current.size) { touchFrom.current = view.current; pickedFrom.current = { sel: sel.current, on: strokes.current }; } touchIds.current.add(e.pointerId); if (touchIds.current.size > 12) touchIds.current = new Set([e.pointerId]); }
     tapDown(e);
     oneTap.current = pointers.current.size === 0 && e.button === 0 ? { id: e.pointerId, kind: e.pointerType, ...at(e), t0: performance.now(), t1: 0, moved: false } : null;
     if (presenting.current) { presentPointer(e, "down"); return; }
@@ -3078,11 +3079,14 @@ function OpenBoard({ boardId, onGone }: { boardId: string; onGone: () => void })
       marquee.current = null;
       stopHold();
       if (gesture.current === "erase" || gesture.current === "move" || gesture.current === "resize") strokes.current = eraseBase.current;
+      if (gesture.current !== "pinch") { if (pickedFrom.current.on === strokes.current) sel.current = pickedFrom.current.sel; /* else an agent changed the board in between, and the numbers mean other items */ setSelN(sel.current.length); }
       gesture.current = "pinch";
       redraw();
       return;
     }
     if (pointers.current.size > 1) { clearHoldMenu(); return; }
+    // The bars follow what is chosen; for a finger a moment later, for it may be the first of two, and drawing them held up a pinch's first frame.
+    const chose = () => { if (e.pointerType === "touch") window.setTimeout(() => setSelN(sel.current.length), 80); else setSelN(sel.current.length); };
     const holdable = (e.pointerType === "touch" || (e.pointerType === "pen" && prefs.current.boardHoldPen !== false)) && prefs.current.boardHoldMenu !== false;
     const pans = e.pointerType === "touch" && fingerPans();
     if (holdable && e.button === 0 && !spaceRef.current && (pans || (tool !== "eraser" && tool !== "pan")) && (e.buttons & 32) === 0) armHoldMenu(e);
@@ -3113,7 +3117,7 @@ function OpenBoard({ boardId, onGone }: { boardId: string; onGone: () => void })
       const sb = unionBox(chosen()), z = view.current.z, th = sb && turnHandleAt(sb, z / ui.current, coarseNow());
       grab = !!sb && (cornerAt(sb, bx, by, handlePx("touch") * ui.current / z) >= 0 || (!!th && Math.hypot(bx - th[0], by - th[1]) <= turnPx("touch") * ui.current / z) || sel.current.includes(pickAt(bx, by)));
     }
-    if (e.button === 1 || tl === "pan" || spaceRef.current || (pans && !grab)) { gesture.current = "pan"; setGrabbing(true); } // Workings' way: a finger pans, a pen draws
+    if (e.button === 1 || tl === "pan" || spaceRef.current || (pans && !grab)) { gesture.current = "pan"; if (e.pointerType !== "touch") setGrabbing(true); /* only the cursor: a finger has none */ } // Workings' way: a finger pans, a pen draws
     else if (tl === "select" && cropRef.current && sel.current.length === 1 && (() => {
       const [x0, y0, x1, y1] = bounds(strokes.current[sel.current[0]]), r = 16 / view.current.z, inY = by >= y0 - r && by <= y1 + r, inX = bx >= x0 - r && bx <= x1 + r;
       const side = inY && Math.abs(bx - x0) <= r ? 0 : inX && Math.abs(by - y0) <= r ? 1 : inY && Math.abs(bx - x1) <= r ? 2 : inX && Math.abs(by - y1) <= r ? 3 : -1;
@@ -3140,7 +3144,7 @@ function OpenBoard({ boardId, onGone }: { boardId: string; onGone: () => void })
         if (hit && hit.t !== "image" && !hit.lk) {
           const g = withGroups(strokes.current, [hi]);
           sel.current = !e.shiftKey ? g : sel.current.includes(hi) ? sel.current.filter((i) => !g.includes(i)) : [...sel.current, ...g];
-          setSelN(sel.current.length);
+          chose();
           sb = unionBox(chosen());
           took = true;
           if (!sb) { redraw(); return; } // Shift dropped the last one
@@ -3165,7 +3169,7 @@ function OpenBoard({ boardId, onGone }: { boardId: string; onGone: () => void })
         gesture.current = "marquee";
         marquee.current = { from: [bx, by], pts: [[bx, by]], lasso: tl === "lasso", ...(e.shiftKey && sel.current.length ? { keep: sel.current } : {}) }; // Shift adds to what is chosen
         sel.current = [];
-        setSelN(0);
+        chose();
         // A picture or PDF page is what you write on: a quick drag over it gathers the ink, and holding still 300 ms picks the page up to move (the original's PICKUP_MS).
         const i = pickAt(bx, by), page = strokes.current[i], m0 = marquee.current, p0 = at(e), ev = e;
         if (page?.t === "image" && !page.lk) {
@@ -3186,7 +3190,7 @@ function OpenBoard({ boardId, onGone }: { boardId: string; onGone: () => void })
       redraw();
     } else if ((SHAPE_TOOLS as readonly string[]).includes(tl)) {
       sel.current = [];
-      setSelN(0);
+      chose();
       if (tl === "arc" && arcPend.current) {
         const ap = arcPend.current, arc = arcThrough(ap.a, ap.b, [bx, by]);
         arcPend.current = shapeDraft.current = null;
@@ -3239,20 +3243,20 @@ function OpenBoard({ boardId, onGone }: { boardId: string; onGone: () => void })
       redraw();
     } else if (tl === "text" || tl === "note" || tl === "math") {
       sel.current = [];
-      setSelN(0);
+      chose();
       // The box opens when the pointer lifts: opening it now, the click's own focus change would close it at once.
       gesture.current = "place";
       drag.current = { box: [0, 0, 0, 0], corner: -1, from: [bx, by], moved: false };
     } else if (tl === "eraser") {
       sel.current = [];
-      setSelN(0);
+      chose();
       gesture.current = "erase";
       eraseLast.current = null;
       eraseBase.current = strokes.current;
       onMove(e);
     } else {
       sel.current = [];
-      setSelN(0);
+      chose();
       gesture.current = "draw";
       const hl = tl === "highlighter";
       draft.current = newStroke(hl);
