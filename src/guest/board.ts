@@ -528,6 +528,8 @@ async function enter() {
   });
   $("join").classList.add("hidden");
   $("room").classList.remove("hidden");
+  $("cv").style.pointerEvents = "none"; // the second tap of a double tap on Join draws no dot
+  setTimeout(() => { $("cv").style.pointerEvents = ""; }, 400);
   await loadBoard(true);
   void call("GET", "/api/guest/me").then(keyBox).catch(() => {});
   listen();
