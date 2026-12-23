@@ -827,7 +827,7 @@ mod tests {
     /// A home folder of its own for a test, in the temp folder but with nothing round it writable. `sh` runs a script under the profile
     /// a turn in `proj` has, with `granted` allowed too.
     #[cfg(target_os = "macos")]
-    struct Home(tempfile::TempDir, PathBuf);
+    struct Home(#[allow(dead_code)] tempfile::TempDir, PathBuf); // the folder lasts as long as this does
 
     #[cfg(target_os = "macos")]
     impl Home {

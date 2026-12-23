@@ -358,6 +358,7 @@ pub fn parse_vision_all(reply: &str) -> Vec<(String, f64, String)> {
 }
 
 /// The first number the vision model read (see `parse_vision_all`).
+#[cfg(test)]
 pub fn parse_vision(reply: &str) -> Option<(String, f64, String)> { parse_vision_all(reply).into_iter().next() }
 
 /// Units said as words become their symbols, with what they measure when nothing else says.

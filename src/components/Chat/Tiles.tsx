@@ -34,7 +34,7 @@ import { Popover } from "@/components/common/Popover";
 import { EmptyState } from "@/components/common/EmptyState";
 import { CHROME_ACTIVE, CHROME_QUIET } from "@/lib/chrome";
 import * as api from "@/lib/tauri";
-import { getUi, setUi } from "@/lib/uiState";
+import { getUi, setUi, useUiRowRead } from "@/lib/uiState";
 import { isRemote } from "@/lib/remote/transport";
 import { iconFor } from "@/components/Workspace/FilesPanel";
 import { windowOf } from "@/lib/gridCards";
@@ -195,12 +195,14 @@ export function Tiles({ renderTab, renderBar }: {
   }, [paneGap, paneRadius, uiPx, coarse, steady, sidebar, workspace]);
   // A study project's Study tab opens by itself the first time you are in it; closed, it stays closed.
   const studyId = useApp(studyInFront);
+  const rowRead = useUiRowRead();
   useEffect(() => {
+    if (!rowRead) return;
     const seen = getUi("study.shown"), ids = Array.isArray(seen) ? seen : [];
     if (!studyId || narrow || api.WINDOW !== "main" || ids.includes(studyId)) return;
     setUi("study.shown", [...ids, studyId]);
     change((l) => revealSection(l, "study"));
-  }, [studyId, narrow, change]);
+  }, [studyId, narrow, change, rowRead]);
   const shown = useMemo(() => (narrow ? withoutPanels(layout) : layout), [narrow, layout]);
   const narrowRef = useRef(narrow);
   narrowRef.current = narrow;

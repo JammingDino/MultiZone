@@ -314,8 +314,10 @@ mod tests {
             self.0.path().join(p)
         }
 
+        /// `autocrlf` off whatever the computer says: a submodule is cloned before it has settings of its own, and a file that
+        /// came out with other line ends differs in length, so git never reads it and its filter never runs.
         fn plain(&self, dir: &str, args: &[&str]) {
-            let o = Command::new("git").arg("-C").arg(self.at(dir)).args(["-c", "user.name=t", "-c", "user.email=t@t", "-c", "protocol.file.allow=always"]).args(args).output().unwrap();
+            let o = Command::new("git").arg("-C").arg(self.at(dir)).args(["-c", "user.name=t", "-c", "user.email=t@t", "-c", "protocol.file.allow=always", "-c", "core.autocrlf=false"]).args(args).output().unwrap();
             assert!(o.status.success(), "{args:?}: {}", String::from_utf8_lossy(&o.stderr));
         }
 
@@ -453,6 +455,9 @@ mod tests {
         }
         std::fs::write(t.at("global"), "[filter \"own\"]\n clean = echo mine\n required = true\n").unwrap();
         std::fs::write(t.at("repo/.gitattributes"), "*.bin filter=lfs\n*.own filter=own\n").unwrap();
+        // Changed in length, so `add` reads them again however long ago they were committed: a filter runs only on what is read.
+        std::fs::write(t.at("repo/a.bin"), "bigger\n").unwrap();
+        std::fs::write(t.at("repo/a.own"), "owned\n").unwrap();
         let path = format!("{}:{}", t.at("bin").display(), std::env::var("PATH").unwrap());
         let run = |args: &[String]| {
             let o = Command::new("git").arg("-C").arg(t.at("repo")).args(args).env("PATH", &path).env("GIT_CONFIG_GLOBAL", t.at("global")).output().unwrap();

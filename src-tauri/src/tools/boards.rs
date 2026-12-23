@@ -325,11 +325,12 @@ fn r0(r: &[f64; 4]) -> String {
 
 /// A board as compact text. Items are numbered `#n` in drawing order; an arrow
 /// says which items its ends land on.
+#[cfg(test)]
 pub fn read_text(b: &boards::Board) -> String {
     read_text_named(b, &HashMap::new())
 }
 
-/// `read_text` with chat cards named: `cards` holds, for each chat a card shows, its name and state. A card whose chat
+/// A board as compact text, items numbered `#n`, with chat cards named: `cards` holds, for each chat a card shows, its name and state. A card whose chat
 /// isn't in it reads as a private chat (all of them, for the board's shared chat and its guests). Never the chat's words.
 pub fn read_text_named(b: &boards::Board, cards: &HashMap<String, String>) -> String {
     let items: Vec<Value> = b.items.as_ref().and_then(|v| v.as_array().cloned()).unwrap_or_default();

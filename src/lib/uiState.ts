@@ -68,6 +68,11 @@ let save: ((patch: Row) => void) | null = null;
 // defaults), not "not moved up yet".
 let moved = cached("rowMoved") === true;
 
+// False until this window has read the row itself: the cache can be older than a change made on another device.
+let rowRead = false;
+export const uiRowRead = () => rowRead;
+export const useUiRowRead = () => useSyncExternalStore(subscribe, uiRowRead);
+
 const emit = () => listeners.forEach((l) => l());
 const subscribe = (l: () => void) => {
   listeners.add(l);
@@ -120,8 +125,9 @@ export async function loadUiRow(api: SettingsApi) {
     if (p && typeof p === "object" && !Array.isArray(p)) stored = p;
   } catch { /* unreadable: rewritten from the cache */ }
   if (stored === null && moved && raw === null) stored = {};
+  rowRead = true;
   const up = applyUiRow(stored);
-  if (up) save(up);
+  if (up) { save(up); emit(); }
   moved = true;
   cache("rowMoved", true);
 }
