@@ -2198,6 +2198,29 @@ export const SETTINGS_INDEX: SettingsEntry[] = [
   {
     "tab": "data",
     "tabLabel": "Data",
+    "heading": "Updates",
+    "description": "",
+    "keywords": [
+      "Version",
+      "is available",
+      "Downloading",
+      "is installed. Restart to finish. Words in a chat’s box or in a file are kept. A message you are editing, words in a locked chat, files attached to an unsent message and a board’s recording that isn’t saved yet are not, and answers still being written stop.",
+      "Couldn't restart:",
+      "You are on the latest version.",
+      "Couldn't check for updates:",
+      "Restart now",
+      "Download & install",
+      "Checking…",
+      "Check for updates",
+      "Checks GitHub shortly after launch. Sends nothing about you.",
+      "Show what's new",
+      "Shows the release notes after an update.",
+      "What's new in"
+    ]
+  },
+  {
+    "tab": "data",
+    "tabLabel": "Data",
     "heading": "Speed report",
     "description": "How fast MultiZone runs here, as text to copy. Nothing is sent.",
     "keywords": [
