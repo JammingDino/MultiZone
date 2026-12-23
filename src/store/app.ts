@@ -121,6 +121,7 @@ const seededRunaway = new Set<string>();
 const dismissedInterrupted = new Set<string>();
 /** Failed turns this window has already put on screen (or had dismissed), so a dismissed card is not brought back by the next refresh. */
 const seededFailed = new Set<string>();
+const seededNotes = new Set<string>();
 
 // Sidebar open/closed persists across sessions under the same `ui.sidebarOpen`
 // localStorage key the sidebar used before this moved into the store, so an
@@ -2624,8 +2625,11 @@ export const useApp = create<AppStore>()(batchable((set, get) => ({
       const hasFailureCard = (s.errorsByChat[chatId] ?? []).some((e) => e.zoneId === undefined && !e.kind);
       const failedErrors: ChatError[] = failed && !hasFailureCard ? [{ message: failed.error ?? "", at: failed.at, fromLog: true }] : [];
       const note = st.stopNote;
-      if (note && !st.running && !(s.errorsByChat[chatId] ?? []).some((e) => e.message === note.text))
+      // Once per window too: put away, it stays away.
+      const noteKey = note && !st.running ? `${chatId} ${note.at}` : "";
+      if (note && noteKey && !seededNotes.has(noteKey) && !(s.errorsByChat[chatId] ?? []).some((e) => e.message === note.text))
         failedErrors.push({ message: note.text, at: note.at, fromLog: true, kind: "notice" });
+      if (noteKey) seededNotes.add(noteKey);
       // The token-limit card likewise: back after a reload, gone once the limit no longer stops the chat.
       // Not if the turn ended here since asking: the answer is older than the card.
       let spendLimitByChat = s.spendLimitByChat;

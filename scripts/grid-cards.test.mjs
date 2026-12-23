@@ -322,3 +322,8 @@ test("however much of the board the bars and panels cover, the view it goes to i
     for (const to of [landingView(b, W, H, v, clear, true, 1.5), landingView(b, W, H, v, clear, false), readingView(b, W, H, v, clear)]) if (to) assert.ok(to.z > 0 && [to.x, to.y, to.z].every(Number.isFinite), JSON.stringify([W, H, clear, z, to]));
   }
 });
+
+test("a far-out goal's steps are laid out in the rows the plan gave them", () => {
+  const src = readFileSync(new URL("../src/components/Board/cardFace.ts", import.meta.url), "utf8");
+  assert.match(src, /^\s*list\.style\.gridTemplateRows = /m, "a statement of its own, not the tail of a comment");
+});
