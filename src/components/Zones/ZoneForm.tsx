@@ -33,6 +33,7 @@ import { pastYourRules } from "@/lib/settingsBundleFile";
 import { approvalsSummary, moreOptionsSummary } from "@/lib/zoneMoreOptions";
 import { ErrorNote } from "@/components/common/ErrorNote";
 import { reportError } from "@/lib/reportError";
+import { rovingKeyDown } from "@/lib/keyboard";
 
 const SAFETY_BADGE: Record<number, { label: string; cls: string }> = {
   0: { label: "Safe",      cls: "border-green-600/40  bg-green-600/10  text-green-500" },
@@ -984,7 +985,7 @@ export function ZoneForm({ zone, providers, back, action, onSaved, onDeleted }: 
               The dividers are borders on the segments, not a gap over a filled box: under glass the
               panel colour goes transparent and the fill showed through every segment.
               shortcut: assumes four presets (five segments); revisit the narrow grid if that changes. */}
-          <div role="radiogroup" aria-label="Tool preset" className="grid grid-cols-3 overflow-hidden rounded border border-[var(--color-border)] sm:flex">
+          <div role="radiogroup" aria-label="Tool preset" data-ring-in="" onKeyDown={(e) => rovingKeyDown(e, "[role=radio]") /* Enter picks: a preset replaces the tools chosen one by one */} className="grid grid-cols-3 overflow-hidden rounded border border-[var(--color-border)] sm:flex">
             {[...presets.map((p) => ({ id: p.id, label: p.label, title: p.description, pick: () => applyPreset(p) })),
               { id: "", label: tools.length ? "Custom" : "None", title: "Pick the tools one by one", pick: () => setToolsOpen(true) },
             ].map((o) => {
@@ -995,6 +996,7 @@ export function ZoneForm({ zone, providers, back, action, onSaved, onDeleted }: 
                   type="button"
                   role="radio"
                   aria-checked={on}
+                  tabIndex={on ? 0 : -1}
                   onClick={o.pick}
                   title={o.title}
                   className={`min-w-0 flex-1 truncate border-[var(--color-border)] px-2 py-2 text-xs transition last:col-span-2 [&:nth-child(-n+3)]:border-b [&:not(:nth-child(3n)):not(:last-child)]:border-r sm:border-b-0 sm:border-r sm:last:border-r-0 ${

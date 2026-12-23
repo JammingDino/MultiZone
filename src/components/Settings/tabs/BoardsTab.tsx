@@ -5,6 +5,7 @@ import { mb } from "@/lib/boardRoom";
 import { ToggleRow } from "@/components/common/Toggle";
 import { ChoiceRow, OptionCards, SliderRow } from "../controls";
 import { PEN_COLOURS } from "@/lib/ink";
+import { rovingKeyDown, rovingTab } from "@/lib/keyboard";
 import { cleanPens } from "@/lib/boardPens";
 import { percentOr, pressureAmount, pressurePatch } from "@/lib/boardFeel";
 
@@ -77,13 +78,14 @@ export function BoardsTab() {
           />
           <div className="flex flex-wrap items-center justify-between gap-3 py-1.5">
           <div className="text-sm">Colour</div>
-          <div className="flex items-center gap-2" role="radiogroup" aria-label="Pen colour">
-            {PEN_COLOURS.map((c) => (
+          <div className="flex items-center gap-2" role="radiogroup" aria-label="Pen colour" onKeyDown={(e) => rovingKeyDown(e, "[role=radio]", { select: true })}>
+            {PEN_COLOURS.map((c, i) => (
               <button
                 key={c}
                 type="button"
                 role="radio"
                 aria-checked={s.boardColour === c}
+                tabIndex={rovingTab(s.boardColour === c, i, PEN_COLOURS.some((x) => x === s.boardColour))}
                 aria-label={c === "ink" ? "Ink (follows the theme)" : c}
                 onClick={() => set({ boardColour: c })}
                 className={`h-6 w-6 rounded-full border ${s.boardColour === c ? "ring-2 ring-[var(--color-accent)] ring-offset-1 ring-offset-[var(--color-bg)]" : "border-[var(--color-border)]"}`}

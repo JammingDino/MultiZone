@@ -16,7 +16,7 @@ import { whenSeen } from "@/lib/appActivity";
 import * as api from "@/lib/tauri";
 import { plainError, rawError } from "@/lib/errors";
 import { reportError } from "@/lib/reportError";
-import { isModEnter, lastPress, rovingKeyDown, tabbables, wrapTab } from "@/lib/keyboard";
+import { isModEnter, lastPress, rovingKeyDown, rovingTab, tabbables, wrapTab } from "@/lib/keyboard";
 import { PRESSURE_AMOUNT, withAmount, wrapText, bendPoint, bendTo, connectorPath, calibrate, inlineTex, attachDim, fmtArea, pathLen, polyArea, constrainDrag, fmtLen, rulerGeometry, bounds, bindEnds, bindable, cleanItems, undrawn, cloneItems, cornerAt, turnHandleAt, ensureId, labelPoint, mathKey, mathSizes, relink, within, fitClear, type Clear, fitView, isFlowchart, itemsText, itemWords, rubAlong, hits, inBox, inLasso, moveItem, resizeBy, scaleItem, toBoard, unionBox, zoomAt, type Box, type View } from "@/lib/board";
 import { arcPoints, momentArrow } from "@/lib/boardArc";
 import { growTree, snapAt, SNAP_WORD, GRID_STEP, flipItems, frameAround, framesOf, guideTargets, insideFrames, reorder, snapGrid, snapMove, isOneGroup, toggleGroup, withGroups, type Guide, type GapMark } from "@/lib/boardArrange";
@@ -4349,9 +4349,9 @@ function OpenBoard({ boardId, onGone }: { boardId: string; onGone: () => void })
           </>)}
           {picked.length > 0 && firstShape && firstShape.k !== "line" && firstShape.k !== "arrow" && (<>
             {head("Hatching")}
-            <div role="radiogroup" aria-label="Hatching" className="flex rounded-lg bg-[var(--color-bg)] p-0.5">
+            <div role="radiogroup" aria-label="Hatching" onKeyDown={(e) => rovingKeyDown(e, "[role=radio]", { select: true })} className="flex rounded-lg bg-[var(--color-bg)] p-0.5">
               {([[false, "No hatching", ""], [true, "Hatched", "M4 12l8-8M4 20L20 4M12 20l8-8"], ["back", "Hatched the other way", "M12 4l8 8M4 4l16 16M4 12l8 8"], ["cross", "Cross-hatched", "M4 12l8-8M4 20L20 4M12 20l8-8M12 4l8 8M4 4l16 16M4 12l8 8"]] as const).map(([v, label, d]) => (
-                <button key={String(v)} type="button" role="radio" aria-label={label} title={label} aria-checked={(firstShape.hatch ?? false) === v} onClick={() => onLook({ hatch: v })} className={segCls((firstShape.hatch ?? false) === v)}>
+                <button key={String(v)} type="button" role="radio" aria-label={label} title={label} aria-checked={(firstShape.hatch ?? false) === v} tabIndex={(firstShape.hatch ?? false) === v ? 0 : -1} onClick={() => onLook({ hatch: v })} className={segCls((firstShape.hatch ?? false) === v)}>
                   <svg viewBox="0 0 24 24" className="mx-auto h-4 w-4" fill="none" stroke="currentColor" aria-hidden><rect x="4" y="4" width="16" height="16" rx="1.5" strokeWidth="1.6" />{d && <path d={d} strokeWidth="1.3" />}</svg>
                 </button>
               ))}
@@ -4359,9 +4359,9 @@ function OpenBoard({ boardId, onGone }: { boardId: string; onGone: () => void })
           </>)}
           {picked.length > 0 && firstShape && (firstShape.k === "line" || firstShape.k === "arrow") && (firstShape.k === "arrow" ? firstShape.he !== "none" || (firstShape.hs ?? "none") !== "none" : (firstShape.he ?? "none") !== "none" || (firstShape.hs ?? "none") !== "none") && (<>
             {head("Head size")}
-            <div role="radiogroup" aria-label="Head size" className="flex rounded-lg bg-[var(--color-bg)] p-0.5">
-              {([[0.7, "S"], [1, "M"], [1.4, "L"], [2, "XL"]] as const).map(([v, label]) => (
-                <button key={v} type="button" role="radio" aria-label={`Head size ${label}`} aria-checked={(firstShape.hz ?? 1) === v} onClick={() => onLook({ hz: v })} className={segCls((firstShape.hz ?? 1) === v)}>{label}</button>
+            <div role="radiogroup" aria-label="Head size" onKeyDown={(e) => rovingKeyDown(e, "[role=radio]", { select: true })} className="flex rounded-lg bg-[var(--color-bg)] p-0.5">
+              {([[0.7, "S"], [1, "M"], [1.4, "L"], [2, "XL"]] as const).map(([v, label], i, all) => (
+                <button key={v} type="button" role="radio" aria-label={`Head size ${label}`} aria-checked={(firstShape.hz ?? 1) === v} tabIndex={rovingTab((firstShape.hz ?? 1) === v, i, all.some(([x]) => x === (firstShape.hz ?? 1)))} onClick={() => onLook({ hz: v })} className={segCls((firstShape.hz ?? 1) === v)}>{label}</button>
               ))}
             </div>
           </>)}
@@ -5034,8 +5034,8 @@ function GraphPanel({ g, onApply, onPreview, onArc, arcStep }: { g: BoardGraph; 
         const { y0: _a, y1: _b, deg: _c, z0: _d, z1: _e, ...rest } = g;
         onApply({ ...rest, fns: fns.length ? fns : g.fns, x0: x0 ?? g.x0, x1: x1 !== undefined && x1 > (x0 ?? g.x0) ? x1 : g.x1, ...(y0 !== undefined && y1 !== undefined && y1 > y0 ? { y0, y1 } : {}), ...(three && z0 !== undefined && z1 !== undefined && z1 > z0 ? { z0, z1 } : {}), ...(f.get("deg") ? { deg: true } : {}) });
       }}>
-      <div role="radiogroup" aria-label="Dimensions" className="flex gap-1">
-        {([[2, "2D", "y = f(x), a curve"], [3, "3D", "z = f(x, y), a surface"]] as const).map(([d, l, t]) => <button key={d} type="button" role="radio" aria-checked={(d === 3) === three} title={t} onClick={() => setDim(d)}
+      <div role="radiogroup" aria-label="Dimensions" onKeyDown={(e) => rovingKeyDown(e, "[role=radio]", { select: true })} className="flex gap-1">
+        {([[2, "2D", "y = f(x), a curve"], [3, "3D", "z = f(x, y), a surface"]] as const).map(([d, l, t]) => <button key={d} type="button" role="radio" aria-checked={(d === 3) === three} tabIndex={(d === 3) === three ? 0 : -1} title={t} onClick={() => setDim(d)}
           className={`rounded px-2 py-0.5 ${(d === 3) === three ? "bg-[var(--color-accent-fill)] text-[var(--color-on-accent)]" : "text-[var(--color-text-muted)] hover:text-[var(--color-text)]"}`}>{l}</button>)}
       </div>
       <label className="flex flex-col gap-0.5">{three ? "z = (one function of x and y a line)" : "y = (one a line; arcs: arc(x, y, r, from°, to°))"}
