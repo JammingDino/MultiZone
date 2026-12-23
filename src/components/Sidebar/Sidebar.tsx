@@ -1,79 +1,87 @@
-import { useMemo, useRef, useState } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { EmptyState } from "@/components/common/EmptyState";
-import { CircleHelp, ChevronRight, FileDown, Flag, FolderOpen, PenLine, NotebookPen, Plus, Settings, Layers, Trash2, Tag as TagIcon, Check, Search, PanelLeftClose, PanelLeftOpen, Zap, Library, MessageSquare, SplitSquareHorizontal } from "lucide-react";
+import { ChevronRight, Flag, Folder, FolderOpen, PenLine, NotebookPen, Plus, Settings, Layers, Trash2, Tag as TagIcon, Check, Search, X, Zap, Library, MessageSquare, SplitSquareHorizontal } from "lucide-react";
 import { startSideBySide } from "@/components/Home/SideBySide";
 import { openEverything } from "@/lib/everything";
 import { Popover, menuPoint, pointRect } from "@/components/common/Popover";
 import { useApp } from "@/store/app";
 import { useShallow } from "zustand/react/shallow";
 import * as api from "@/lib/tauri";
-import { ChatList, Disclosure, RowMore, SIDEBAR_ROW } from "./ChatList";
+import { ChatList } from "./ChatList";
+import { RowMore, SIDEBAR_ROW, ShowMore } from "./rows";
+import { BoardTiles } from "./BoardTiles";
 import { ChatSearch } from "./ChatSearch";
 import { phoneStandalone } from "@/lib/remote/phone";
-import { BoardList, importWorkings, newBoard, newNotebook } from "./BoardList";
+import { newBoard, newNotebook } from "./BoardList";
 import { openGoals } from "@/components/Goals/openGoals";
 import { reportError } from "@/lib/reportError";
 import { phoneNow } from "@/lib/mobileLayout";
 import { onPress } from "@/lib/onPress";
-import { getZoneIcon } from "@/lib/zoneIcons";
-import { setUi, usePersistentSet } from "@/lib/uiState";
-import type { Chat, Project } from "@/lib/types";
-import { CHROME_ACTIVE, CHROME_OUTLINED, CHROME_QUIET } from "@/lib/chrome";
-import { ResizeHandle, usePanelWidth } from "@/components/common/ResizeHandle";
-import { useIsNarrow } from "@/lib/useIsNarrow";
+import { setUi, usePersistentChoice, usePersistentSet } from "@/lib/uiState";
+import { HEADINGS, boardRow, byProject, chatTree, holdStill, mix, projectOpen, projectSections, recentSections, type SideRow, type SideSection } from "@/lib/sideList";
+import { boardOf, chatOf, focusedGroup } from "@/lib/tabLayout";
+import { byId } from "@/lib/byId";
+import { usePoll } from "@/lib/usePoll";
+import type { Board, Chat, Project } from "@/lib/types";
 import { DeleteProjectDialog } from "@/components/common/ConfirmDelete";
 
-const NO_CHATS: Chat[] = [];
+const NO_ROWS: SideRow[] = [];
+const NO_BOARDS: Board[] = [];
+const TABS = ["recent", "projects", "boards"] as const;
+type SideTab = (typeof TABS)[number];
+const TAB_NAMES: Record<SideTab, string> = { recent: "Recent", projects: "Projects", boards: "Boards" };
+/** A press on a tab opens it and nothing else, so what was asked for before this sidebar was there is told by this. */
+let searchAsked = 0;
 
 /**
- * `docked`: drawn as a pane of the window's layout (0.21.0), which sizes it and
- * moves it — so it fills its pane, has no handle of its own, and collapsing it
- * closes the pane.
+ * The sidebar (docs/designs/sidebar.md): what you make at the top, then your work in one of three lists, then the app's
+ * places along the foot. It fills its pane, or the phone's drawer, which size and move it.
  */
-export function Sidebar({ docked = false }: { docked?: boolean } = {}) {
+export function Sidebar() {
   const {
     chats,
     projects,
-    defaultZoneId,
     refreshChats,
     refreshProjects,
     setActiveChat,
     openSettings,
     openZoneLibrary,
     openProjectsPanel,
-    sidebarOpen,
     setSidebarOpen,
   } = useApp(
     useShallow((s) => ({
       chats: s.chats,
       projects: s.projects,
-      defaultZoneId: s.defaultZoneId,
       refreshChats: s.refreshChats,
       refreshProjects: s.refreshProjects,
       setActiveChat: s.setActiveChat,
       openSettings: s.openSettings,
       openZoneLibrary: s.openZoneLibrary,
       openProjectsPanel: s.openProjectsPanel,
-      sidebarOpen: s.sidebarOpen,
       setSidebarOpen: s.setSidebarOpen,
     })),
   );
   const triggerNewChat = useApp((s) => s.triggerNewChat);
-  const focusChatSearch = useApp((s) => s.focusChatSearch);
   const tagBtnRef = useRef<HTMLButtonElement>(null);
   const [tagMenuOpen, setTagMenuOpen] = useState(false);
-  const [editingBoard, setEditingBoard] = useState<string | null>(null);
 
-  // Which project folders are collapsed persists across sessions (ui.* key) so
-  // the layout is restored. Sidebar open/closed now lives in the store (so a
-  // global shortcut can toggle it) but persists under the same key.
-  const collapsed = usePersistentSet("collapsedProjects");
+  // The tab, and what the user folded and unfolded, are in the `ui` row: they come back after a restart, and the API sets them.
+  const [tab, setTab] = usePersistentChoice<SideTab>("sidebarTab", "recent", TABS);
+  const folded = usePersistentSet("collapsedProjects");
+  const opened = usePersistentSet("openProjects");
   const [projectMenu, setProjectMenu] = useState<{ projectId: string; x: number; y: number } | null>(null);
   const [deleteConfirm, setDeleteConfirm] = useState<Project | null>(null);
-  // While a message search is running its results take the chat list's place —
-  // the question is "which chat was that in", so the answer belongs where the
-  // chats normally are (0.15.0).
+  // The search field takes the tabs' place while it is open; once there are words in it, its results take the list's (0.15.0).
+  const [searchOpen, setSearchOpen] = useState(false);
   const [searching, setSearching] = useState(false);
+  const searchNonce = useApp((s) => s.focusChatSearchNonce);
+  useEffect(() => {
+    if (searchNonce === searchAsked) return;
+    searchAsked = searchNonce;
+    setSearchOpen(true);
+  }, [searchNonce]);
+  const searchBtn = useRef<HTMLButtonElement>(null);
+  const closeSearch = useCallback(() => { setSearchOpen(false); setSearching(false); requestAnimationFrame(() => searchBtn.current?.focus()); }, []);
 
   // Tag filtering: a chat matches when no filter is set, or it carries any of
   // the selected tags (union). Built from the flat chat↔tag link list.
@@ -90,18 +98,34 @@ export function Sidebar({ docked = false }: { docked?: boolean } = {}) {
     for (const l of chatTagLinks) (m[l.chatId] ??= new Set()).add(l.tagId);
     return m;
   }, [chatTagLinks]);
-  // Every list in one pass over the chats ("" holds the ungrouped), and only when they change: a pass per project on each
-  // click was most of a frame with 10,000 chats, and a new array each time redrew every row.
-  const chatsByProject = useMemo(() => {
-    const m = new Map<string, Chat[]>();
-    for (const c of chats) {
-      if (tagFilter.size > 0 && ![...tagFilter].some((tid) => tagIdsByChat[c.id]?.has(tid))) continue;
-      const list = m.get(c.projectId ?? "");
-      if (list) list.push(c);
-      else m.set(c.projectId ?? "", [c]);
+  const filtering = tagFilter.size > 0;
+  const boards = useApp((s) => (filtering ? NO_BOARDS : s.boards)); // a board has no tags
+  const now = useToday();
+  // One pass over the chats, and only when they change: a pass per project on each click was most of a frame with 10,000 chats.
+  const listed = useMemo(
+    () => (filtering ? chats.filter((c) => [...tagFilter].some((tid) => tagIdsByChat[c.id]?.has(tid))) : chats),
+    [chats, filtering, tagFilter, tagIdsByChat],
+  );
+  const { live, kids } = useMemo((): { live: SideSection[]; kids: Record<string, Chat[]> } => {
+    if (tab === "boards") return { live: [{ id: "boards", rows: boards.map(boardRow) }], kids: {} };
+    if (tab === "recent") {
+      const { roots, kids } = chatTree(listed, true);
+      return { live: recentSections(mix(roots, boards), now), kids };
     }
-    return m;
-  }, [chats, tagFilter, tagIdsByChat]);
+    // In its project, a branch hangs under its chat only when both are in it.
+    const parts = new Map<string, Chat[]>(), roots: Chat[] = [], kids: Record<string, Chat[]> = {};
+    for (const c of listed) (parts.get(c.projectId ?? "") ?? parts.set(c.projectId ?? "", []).get(c.projectId ?? "")!).push(c);
+    for (const part of parts.values()) { const t = chatTree(part); roots.push(...t.roots); Object.assign(kids, t.kids); }
+    const rows = byProject(mix(roots, boards));
+    const known = projectSections(projects, rows).filter((p) => !filtering || p.rows.length > 0); // a tag filter hides projects with no matching chats
+    return { live: [...known, { id: "", rows: rows.get("") ?? NO_ROWS }], kids };
+  }, [tab, listed, boards, projects, filtering, now]);
+  // The project of what is in front, or the one it was last: opening a chat that is in none folds nothing away.
+  const inFront = useApp((s) => {
+    const front = focusedGroup(s.tabLayout).active, chat = chatOf(front), board = boardOf(front);
+    return (chat ? byId(s.chats, chat) : board ? s.boards.find((b) => b.id === board) : undefined)?.projectId ?? null;
+  });
+  const { sections, current, over, letGo } = useStill(tab, live, inFront ?? null);
   const toggleTagFilter = tagFilterSet.toggle;
 
   async function onNewChat(projectId?: string) {
@@ -126,59 +150,17 @@ export function Sidebar({ docked = false }: { docked?: boolean } = {}) {
   }
 
   const chatLimit = useApp((s) => s.appSettings.sidebarChatLimit);
-  const ungroupedChats = chatsByProject.get("") ?? NO_CHATS;
-  const filtering = tagFilter.size > 0;
+  const [extra, setExtra] = useState(0);
+  const cap = chatLimit > 0 && !filtering ? Math.floor(chatLimit) + extra : Infinity;
 
-  // The expanded width is the user's (0.17.10). On a phone the sidebar is a
-  // drawer capped by the viewport, so the handle is left out there.
-  const narrow = useIsNarrow();
-  const size = usePanelWidth("sidebarWidth", 288, 200);
-
-  // One footer for both states, so the collapsed rail and the open sidebar put
-  // Zones and Settings in exactly the same place (0.18.1): collapsing hides
-  // the labels and moves nothing.
-  const footer = (
-    <div className="mt-auto flex shrink-0 flex-col gap-0.5 border-t border-[var(--color-border)] p-2">
-      {/* Everything you have made, searched and asked across (moved here from the home screen's links); then work that runs on its own; then the app's own places. */}
-      <RailButton icon={<Library size={16} />} label="Everything" open={sidebarOpen} onClick={() => { if (phoneNow()) setSidebarOpen(false); openEverything(); }} />
-      <RailButton icon={<Flag size={16} />} label="Goals" open={sidebarOpen} onClick={() => openGoals()} />
-      {!phoneStandalone() && <RailButton icon={<Zap size={16} />} label="Automations" open={sidebarOpen} onClick={() => { useApp.setState({ settingsTab: "automations" }); openSettings(); }} />}
-      <RailButton icon={<Layers size={16} />} label="Zones" open={sidebarOpen} onClick={() => openZoneLibrary()} />
-      <RailButton icon={<Settings size={16} />} label="Settings" open={sidebarOpen} onClick={openSettings} />
-      <RailButton icon={<CircleHelp size={16} />} label="Help" open={sidebarOpen} onClick={() => { if (phoneNow()) setSidebarOpen(false); useApp.getState().openHelp(); }} />
-    </div>
+  const foot = (icon: React.ReactNode, label: string, run: () => void) => (
+    <button {...onPress(run)} title={label}
+      className="flex min-w-0 flex-col items-center gap-[3px] rounded-lg px-0.5 py-1.5 text-2xs text-[var(--color-text-muted)] transition-colors hover:bg-[var(--color-panel-hover)] hover:text-[var(--color-text)] coarse:min-h-11 coarse:flex-1">
+      {icon}
+      {label}
+    </button>
   );
-
-  // Both states render this same <aside>, so React keeps one element and its
-  // width animates each way (0.18.1). Closing used to snap: the rail dropped
-  // the transition class, and a width change without one does not animate.
-  const asideClass = `relative flex h-full flex-shrink-0 flex-col overflow-hidden border-r border-[var(--color-border)] bg-[var(--color-panel)] ${
-    size.dragging ? "" : "transition-[width] duration-200 ease-in-out"
-  }`;
-
-  if (!sidebarOpen && !docked) {
-    return (
-      <aside className={asideClass} style={{ width: "3rem" }}>
-        <div className="flex h-12 w-full shrink-0 items-center border-b border-[var(--color-border)] pl-[0.5625rem]">
-          <button onClick={() => setSidebarOpen(true)} title="Expand sidebar" className={`rounded-md p-1.5 ${CHROME_QUIET}`}>
-            <PanelLeftOpen size={16} />
-          </button>
-        </div>
-        <div className="flex flex-col gap-2 p-2">
-          <RailButton
-            icon={<Plus size={16} />}
-            label="New chat"
-            open={false}
-              onClick={() => onNewChat()}
-          />
-          <RailButton icon={<SplitSquareHorizontal size={16} />} label="Side by side: ask two models the same thing" open={false} onClick={startSideBySide} />
-          <RailButton icon={<PenLine size={16} />} label="New board" open={false} makes onClick={() => void newBoard()} />
-          <RailButton icon={<Search size={16} />} label="Search chats" open={false} onClick={focusChatSearch} />
-        </div>
-        {footer}
-      </aside>
-    );
-  }
+  const away = () => { if (phoneNow()) setSidebarOpen(false); };
 
   // Every tag in one list, from a button beside the search box. The strip it
   // replaces scrolled sideways under a hidden scrollbar, so past the fourth tag
@@ -189,11 +171,9 @@ export function Sidebar({ docked = false }: { docked?: boolean } = {}) {
         ref={tagBtnRef}
         onClick={() => setTagMenuOpen((v) => !v)}
         title={filtering ? `Filtering by ${tagFilter.size} tag${tagFilter.size === 1 ? "" : "s"}` : "Filter by tag"}
-        className={`relative flex h-8 w-8 coarse:h-10 coarse:w-10 shrink-0 items-center justify-center rounded-md ${
-          filtering || tagMenuOpen ? CHROME_ACTIVE : CHROME_OUTLINED
-        }`}
+        className={`relative ${SQUARE} ${filtering || tagMenuOpen ? "border-[var(--color-accent)] text-[var(--color-accent)]" : "border-[var(--color-border)] text-[var(--color-text-muted)]"}`}
       >
-        <TagIcon size={14} />
+        <TagIcon size={15} />
         {filtering && (
           <span className="absolute -right-1 -top-1 flex h-4 min-w-4 items-center justify-center rounded-full bg-[var(--color-accent-fill)] px-0.5 text-2xs text-[var(--color-on-accent)]">
             {tagFilter.size}
@@ -230,191 +210,145 @@ export function Sidebar({ docked = false }: { docked?: boolean } = {}) {
     </>
   );
 
+  const newChat = (projectId?: string) => { void onNewChat(projectId); };
+  const list = (rows: SideRow[], mark: "project" | "board" | "none", limit?: number) => (
+    <ChatList rows={rows} kids={kids} mark={mark} now={now} limit={limit} onSelect={setActiveChat} />
+  );
+  let left = cap;
+
   return (
-    <aside
-      className={docked ? "relative flex h-full w-full flex-col overflow-hidden bg-[var(--color-panel)]" : asideClass}
-      style={docked ? undefined : { width: narrow ? 288 : size.width }}
-    >
-      {!narrow && !docked && (
-        <ResizeHandle
-          side="right"
-          width={size.width}
-          onResize={size.set}
-          onDragging={size.setDragging}
-          onReset={size.reset}
-          label="Resize sidebar"
-        />
-      )}
-      {/* Docked, the pane's tab names it and its menu closes it, and the
-          title bar already says MultiZone (0.21.0): no header of its own. */}
-      {!docked && (
-        <div className="flex h-12 shrink-0 items-center justify-between border-b border-[var(--color-border)] pl-4 pr-2">
-          <div className="flex items-center gap-2 text-sm font-semibold">
-            <Layers size={16} className="text-[var(--color-accent)]" />
-            MultiZone
+    <aside className="@container relative flex h-full w-full flex-col overflow-hidden bg-[var(--color-panel)]">
+      <div className="grid shrink-0 grid-cols-[1fr_auto_auto_auto] gap-1.5 px-2 pb-2 pt-2.5">
+        <button {...onPress(() => newChat())} aria-label="New chat"
+          className="flex h-[2.125rem] min-w-0 items-center justify-center gap-[7px] rounded-lg bg-[var(--color-accent-fill)] px-2 text-sm font-semibold text-[var(--color-on-accent)] transition hover:bg-[var(--color-accent-fill-hover)] coarse:h-11">
+          <Plus size={16} className="shrink-0" />
+          <span className="truncate">New chat</span>
+        </button>
+        <Named name="New board" about="draw, sketch, mark up PDFs" run={() => void newBoard().then(away, reportError("Couldn't make the board"))}><PenLine size={16} /></Named>
+        <Named name="Side by side" about="ask two models the same thing" run={() => { startSideBySide(); away(); }}><SplitSquareHorizontal size={16} /></Named>
+        <Named name="New notebook" about="record a meeting, get a transcript and write-up on a board" run={() => void newNotebook().then(away, reportError("Couldn't start the notebook"))}><NotebookPen size={16} /></Named>
+      </div>
+
+      {searchOpen ? (
+        <ChatSearch onActiveChange={setSearching} onClose={closeSearch} trailing={tagButton || undefined} />
+      ) : (
+        <div className="mx-2 flex shrink-0 items-center gap-1.5">
+          <div role="tablist" aria-label="What the sidebar lists" onKeyDown={tabKeys}
+            className="flex min-w-0 flex-1 gap-0.5 rounded-[9px] bg-[color-mix(in_srgb,var(--color-bg)_70%,var(--color-panel))] p-[3px]">
+            {TABS.map((t) => (
+              <button key={t} type="button" role="tab" aria-selected={t === tab} aria-controls="mz-side-list" tabIndex={t === tab ? 0 : -1} {...onPress(() => { letGo(); setTab(t); })}
+                className={`h-7 min-w-0 flex-1 truncate rounded-[7px] px-1 text-[0.8125rem] transition-colors coarse:h-[2.375rem] ${t === tab ? "bg-[var(--color-panel-hover)] font-semibold text-[var(--color-text)]" : "text-[var(--color-text-muted)] hover:text-[var(--color-text)]"}`}>
+                {TAB_NAMES[t]}
+              </button>
+            ))}
           </div>
-          <button onClick={() => setSidebarOpen(false)} className={`rounded-md p-1.5 ${CHROME_QUIET}`} title="Collapse sidebar">
-            <PanelLeftClose size={16} />
+          <button ref={searchBtn} type="button" onClick={() => setSearchOpen(true)} title="Search chats and boards" aria-label="Search" className={`${SQUARE} border-transparent text-[var(--color-text-muted)]`}>
+            <Search size={17} />
           </button>
         </div>
       )}
+      {filtering && !searching && (
+        <button type="button" onClick={() => setUi("sidebarTagFilter", [])} title="Show everything again"
+          className="mx-2 mt-1.5 flex h-7 shrink-0 items-center gap-1.5 rounded-md px-2 text-left text-xs text-[var(--color-text-muted)] hover:bg-[var(--color-panel-hover)] hover:text-[var(--color-text)] coarse:h-11">
+          <TagIcon size={12} className="shrink-0" />
+          <span className="min-w-0 flex-1 truncate">Only {tags.filter((t) => tagFilter.has(t.id)).map((t) => t.name).join(", ")}</span>
+          <X size={13} className="shrink-0" />
+        </button>
+      )}
 
-      {/* New chat and Search: the same height, the same outline, one above the
-          other — the rail's two buttons in the same order. */}
-      <div className="@container grid shrink-0 grid-cols-[1fr_1fr_auto_auto] gap-1.5 p-2 pb-2">
-        <button
-          {...onPress(() => void onNewChat())}
-          className="flex h-8 coarse:h-10 min-w-0 w-full items-center justify-center gap-1 whitespace-nowrap @[12rem]:justify-start rounded-md border border-[var(--color-border)] px-1.5 text-sm text-[var(--color-text)] transition hover:border-[var(--color-accent)] hover:text-[var(--color-accent)]"
-          title="New chat"
-          aria-label="New chat"
-        >
-          <Plus size={15} className="shrink-0" />
-          <span className="hidden min-w-0 truncate @[12rem]:inline"><span className="@[17rem]:hidden">Chat</span><span className="hidden @[17rem]:inline">New chat</span></span>
-        </button>
-        <button
-          onClick={() => void newBoard().then(() => { if (phoneNow()) setSidebarOpen(false); }, reportError("Couldn't make the board"))}
-          className="flex h-8 coarse:h-10 min-w-0 w-full items-center justify-center gap-1 whitespace-nowrap @[12rem]:justify-start rounded-md border border-[var(--color-border)] px-1.5 text-sm text-[var(--color-text)] transition hover:border-[var(--color-accent)] hover:text-[var(--color-accent)]"
-          title="New board: draw, sketch, mark up PDFs"
-          aria-label="New board"
-        >
-          <PenLine size={15} className="shrink-0" />
-          <span className="hidden min-w-0 truncate @[12rem]:inline"><span className="@[17rem]:hidden">Board</span><span className="hidden @[17rem]:inline">New board</span></span>
-        </button>
-        <button
-          onClick={() => { startSideBySide(); if (phoneNow()) setSidebarOpen(false); }}
-          className="flex h-8 coarse:h-10 coarse:min-w-10 items-center justify-center rounded-md border border-[var(--color-border)] px-1.5 text-sm text-[var(--color-text)] transition hover:border-[var(--color-accent)] hover:text-[var(--color-accent)]"
-          title="Side by side: ask two models the same thing"
-          aria-label="Side by side"
-        >
-          <SplitSquareHorizontal size={15} className="shrink-0" />
-        </button>
-        <button
-          onClick={() => void newNotebook().then(() => { if (phoneNow()) setSidebarOpen(false); }, reportError("Couldn't start the notebook"))}
-          className="flex h-8 coarse:h-10 items-center gap-1.5 whitespace-nowrap rounded-md border border-[var(--color-border)] px-1.5 text-sm text-[var(--color-text)] transition hover:border-[var(--color-accent)] hover:text-[var(--color-accent)]"
-          title="New notebook: record a meeting, get a transcript and write-up on a board"
-          aria-label="New notebook"
-        >
-          <NotebookPen size={15} className="shrink-0" />
-          <span className="hidden @[20rem]:inline">Notebook</span>
-        </button>
-      </div>
-
-      <ChatSearch onActiveChange={setSearching} trailing={tagButton || undefined} />
-
-      {/* Chat list with project folders. Hidden outright while a search is
-          running — the results took its place rather than filtering it. */}
+      {/* Hidden outright while a search is running: the results take its place rather than filter it. */}
       <div
-        className={`flex-1 overflow-y-auto px-2 pb-2 ${searching ? "hidden" : ""}`}
+        key={tab} // each tab starts at its top
+        id="mz-side-list"
+        role="tabpanel"
+        className={`min-h-0 flex-1 overflow-y-auto px-2 pb-2 ${searching ? "hidden" : ""}`}
         // One Tab stop for the whole list, landing on the open chat.
         tabIndex={0}
-        aria-label="Projects and chats"
+        aria-label={TAB_NAMES[tab]}
         onFocus={(e) => {
           if (e.target !== e.currentTarget || e.currentTarget.contains(e.relatedTarget as Node | null)) return;
           const rows = e.currentTarget.querySelectorAll<HTMLElement>("[data-row]");
           (e.currentTarget.querySelector<HTMLElement>("[data-row][aria-current]") ?? rows[0])?.focus();
         }}
         onKeyDown={listKeys}
+        {...over}
       >
-        <SectionLabel
-          label="Projects"
-          action={
-            <button onClick={() => openProjectsPanel("__new__")} title="New project" className={`rounded p-0.5 coarse:p-3 ${CHROME_QUIET}`}>
-              <Plus size={13} />
-            </button>
-          }
-        />
-        {projects.length === 0 && !filtering && (
-          <EmptyLine text="Chats that share a folder and what they know." action="New project" onClick={() => openProjectsPanel("__new__")} />
-        )}
-        {projects.map((project) => {
-          const projectChats = chatsByProject.get(project.id) ?? NO_CHATS;
-          // While a tag filter is active, hide projects with no matching chats.
-          if (filtering && projectChats.length === 0) return null;
-          const isOpen = !collapsed.has(project.id) || filtering;
-          const color = project.accentColor ?? "var(--color-accent)";
-          const ProjectIcon = getZoneIcon(project.icon);
-          return (
-            <div key={project.id}>
-              <ProjectFolderHeader
-                project={project}
-                chatCount={projectChats.filter((c) => !c.initiatedByZoneId).length /* as its page counts them */}
-                isOpen={isOpen}
-                onToggle={() => collapsed.toggle(project.id)}
-                onNewChat={() => onNewChat(project.id)}
-                onContextMenu={(e) => openProjectMenu(e, project.id)}
-                color={color}
-                ProjectIcon={ProjectIcon}
-              />
-              {/* A project shows its five latest chats; the rest are a click
-                  away, so a busy project no longer pushes every other one off
-                  the screen. */}
-              {isOpen && projectChats.length > 0 && (
-                <div className="pl-6">
-                  <ChatList
-                    chats={projectChats}
-                    onSelect={(id) => setActiveChat(id)}
-                    projectId={project.id}
-                    limit={filtering ? undefined : 5}
-                  />
-                </div>
-              )}
-              {isOpen && projectChats.length === 0 && (
-                <div className="pl-6"><EmptyLine text="No chats yet." action="New chat" onClick={() => void onNewChat(project.id)} /></div>
-              )}
-            </div>
+        {tab === "boards" && !filtering && <BoardTiles rows={sections[0].rows} now={now} onNew={() => { letGo(); void newBoard().then(away, reportError("Couldn't make the board")); }} />}
+
+        {tab === "recent" && sections.map((s) => {
+          const rows = s.id === "pinned" ? s.rows : s.rows.slice(0, Math.max(0, left));
+          if (s.id !== "pinned") left -= s.rows.length;
+          return rows.length > 0 && (
+            <section key={s.id} aria-label={HEADINGS[s.id]}>
+              <Heading>{HEADINGS[s.id]}</Heading>
+              {list(rows, "project")}
+            </section>
           );
         })}
+        {tab === "recent" && left < 0 && <ShowMore hidden={-left} onClick={() => setExtra(extra + 500)} />}
 
-        {!filtering && (
+        {tab === "projects" && (
           <>
-            <SectionLabel
-              label="Boards"
-              open={!collapsed.has("__boards")}
-              onToggle={() => collapsed.toggle("__boards")}
-              action={
-                <span className="flex items-center gap-0.5">
-                {!phoneStandalone() && <button onClick={() => void importWorkings().catch(reportError("Couldn't import the board"))} title="Import a Workings board (.dpo)" aria-label="Import a Workings board" className={`rounded p-0.5 coarse:p-3 ${CHROME_QUIET}`}>
-                  <FileDown size={13} />
-                </button>}
-                <button onClick={() => void newBoard().then(setEditingBoard, () => undefined)} title="New board" aria-label="New board" className={`rounded p-0.5 coarse:p-3 ${CHROME_QUIET}`}>
-                  <Plus size={13} />
-                </button>
-                </span>
-              }
-            />
-            {!collapsed.has("__boards") && <BoardList editingId={editingBoard} setEditingId={setEditingBoard} limit={5} />}
+            <div className="h-2" />
+            {sections.map((s) => {
+              const project = byId(projects, s.id);
+              if (!project) return null;
+              const isOpen = filtering || projectOpen(s.id, current, opened.ids, folded.ids);
+              return (
+                <section key={s.id} aria-label={project.name}>
+                  <ProjectRow
+                    project={project}
+                    count={s.rows.length}
+                    isOpen={isOpen}
+                    onToggle={() => { opened.set(s.id, !isOpen); folded.set(s.id, isOpen); }}
+                    onNewChat={() => newChat(s.id)}
+                    onContextMenu={(e) => openProjectMenu(e, s.id)}
+                  />
+                  {/* A project shows its five latest; the rest are a click away, so a busy one doesn't push the others off the screen. */}
+                  {isOpen && s.rows.length > 0 && <div className="pl-[1.0625rem]">{list(s.rows, "board", filtering ? undefined : 5)}</div>}
+                  {isOpen && s.rows.length === 0 && (
+                    <div className="pl-[1.6875rem]"><EmptyLine text="Nothing in it yet." action="New chat" onClick={() => newChat(s.id)} /></div>
+                  )}
+                </section>
+              );
+            })}
+            {!filtering && (
+              <button type="button" data-row="" tabIndex={-1} onClick={() => openProjectsPanel("__new__")} title="Chats that share a folder and what they know"
+                className={`${SIDEBAR_ROW} mt-1 text-[var(--color-text-muted)] hover:bg-[var(--color-panel-hover)] hover:text-[var(--color-text)]`}>
+                <span className="flex w-4 shrink-0 justify-center"><Plus size={16} /></span>
+                New project
+              </button>
+            )}
+            {sections.filter((s) => s.id === "" && s.rows.length > 0).map((s) => (
+              <section key="none" aria-label="Not in a project">
+                <Heading>Not in a project</Heading>
+                {list(s.rows.slice(0, cap), s.rows.some((r) => r.board) ? "board" : "none")}
+                {s.rows.length > cap && <ShowMore hidden={s.rows.length - cap} onClick={() => setExtra(extra + 500)} />}
+              </section>
+            ))}
           </>
         )}
 
-        {ungroupedChats.length > 0 && (
-          <>
-            {/* Always labelled: the Projects heading is always there, so an
-                unlabelled list reads as the projects' own. */}
-            <SectionLabel label="Chats" />
-            <ChatList
-              chats={ungroupedChats}
-              onSelect={(id) => setActiveChat(id)}
-              projectId={null}
-              limit={filtering || !(chatLimit > 0) ? undefined : Math.floor(chatLimit)}
-              step={500}
-            />
-          </>
-        )}
-
-        {chats.length === 0 && projects.length === 0 && (
-          <EmptyState icon={<MessageSquare size={16} />} title="No chats yet">
-            Start one with New chat.
+        {tab === "recent" && sections.length === 0 && !filtering && (
+          <EmptyState icon={<MessageSquare size={16} />} title="Nothing here yet">
+            Your chats and boards show here, newest first.
           </EmptyState>
         )}
-
-        {filtering && chatsByProject.size === 0 && (
-          <EmptyState icon={<Search size={16} />} title="No chats match">
-            Try another tag.
+        {filtering && (tab === "boards" || listed.length === 0) && (
+          <EmptyState icon={<Search size={16} />} title={tab === "boards" ? "Boards have no tags" : "No chats match"}>
+            {tab === "boards" ? "Clear the tag to see them." : "Try another tag."}
           </EmptyState>
         )}
       </div>
 
-      {footer}
+      {/* Everything you have made; work that runs on its own; the app's own places. Named, always: icons alone had to be learned. */}
+      <nav aria-label="Places" className="flex shrink-0 justify-between border-t border-[var(--color-border)] px-1 py-1 @[17rem]:px-2">
+        {foot(<Library size={18} />, "Everything", () => { away(); openEverything(); })}
+        {foot(<Flag size={18} />, "Goals", () => openGoals())}
+        {!phoneStandalone() && foot(<Zap size={18} />, "Automations", () => { useApp.setState({ settingsTab: "automations" }); openSettings(); })}
+        {foot(<Layers size={18} />, "Zones", () => openZoneLibrary())}
+        {foot(<Settings size={18} />, "Settings", openSettings)}
+      </nav>
 
       {/* Project right-click menu */}
       {projectMenu && (
@@ -468,61 +402,111 @@ export function Sidebar({ docked = false }: { docked?: boolean } = {}) {
   );
 }
 
-function ProjectFolderHeader({
-  project,
-  chatCount,
-  isOpen,
-  onToggle,
-  onNewChat,
-  onContextMenu,
-  color,
-  ProjectIcon,
-}: {
+/** A quiet square button: 34 px, a finger's 44. */
+const SQUARE = "flex h-[2.125rem] w-[2.125rem] shrink-0 items-center justify-center rounded-lg border transition-colors hover:border-[var(--color-accent)] hover:text-[var(--color-accent)] coarse:h-11 coarse:w-11";
+
+/** A button that is only an icon: named by its tooltip, and by a card for a finger or pen that holds it. */
+function Named({ name, about, run, children }: { name: string; about: string; run: () => void; children: React.ReactNode }) {
+  const [told, setTold] = useState(false);
+  const el = useRef<HTMLButtonElement>(null);
+  useEffect(() => {
+    if (!told) return;
+    const t = setTimeout(() => setTold(false), 2500);
+    return () => clearTimeout(t);
+  }, [told]);
+  return (
+    <>
+      <button ref={el} type="button" onClick={run} onContextMenu={(e) => { e.preventDefault(); setTold(true); }} title={`${name}: ${about}`} aria-label={name}
+        className={`${SQUARE} border-[var(--color-border)] text-[var(--color-text)]`}>
+        {children}
+      </button>
+      <Popover open={told} onClose={() => setTold(false)} anchorRef={el} zIndex={40} className="pointer-events-none max-w-60 rounded-md border border-[var(--color-border)] bg-[var(--color-panel)] px-2.5 py-1.5 text-xs shadow-lg">
+        <span className="font-semibold">{name}</span>: {about}
+      </Popover>
+    </>
+  );
+}
+
+/** Now, as far as the list's headings and times go: it changes when the day does. */
+function useToday(): number {
+  const [now, setNow] = useState(() => Date.now());
+  usePoll(() => setNow((was) => (new Date(was).toDateString() === new Date().toDateString() ? was : Date.now())), 60_000);
+  return now;
+}
+
+/**
+ * The list as it is shown: it keeps its order, and the project that is open by itself, while the pointer is over it or a
+ * finger is on it, and catches up once that leaves (lib/sideList.ts, holdStill). `letGo` is for a press that asks for the change.
+ */
+function useStill(tab: string, live: SideSection[], inFront: string | null) {
+  const held = useRef(false), last = useRef<{ tab: string; sections: SideSection[]; current: string | null } | null>(null);
+  const [, again] = useState(0);
+  const was = last.current, holding = held.current && was?.tab === tab;
+  const sections = holding ? holdStill(was.sections, live) : live;
+  const current = holding ? was.current : inFront ?? was?.current ?? null;
+  // Nothing has been in front yet: the project used last.
+  const shown = current ?? (tab === "projects" ? sections.find((s) => s.id !== "")?.id ?? null : null);
+  useEffect(() => { last.current = { tab, sections, current }; });
+  const behind = useRef(false);
+  behind.current = sections !== live || current !== (inFront ?? current);
+  const letGo = useCallback(() => { held.current = false; if (behind.current) again((n) => n + 1); }, []);
+  const lift = useRef(0);
+  const over = useMemo(() => {
+    const hold = () => { clearTimeout(lift.current); held.current = true; };
+    // After the lift, so the tap that ends it lands on the row it was aimed at.
+    const lifted = (e: React.TouchEvent) => { if (e.touches.length === 0) { clearTimeout(lift.current); lift.current = window.setTimeout(letGo, 400); } };
+    return {
+      onPointerEnter: (e: React.PointerEvent) => { if (e.pointerType !== "touch") hold(); },
+      onPointerLeave: (e: React.PointerEvent) => { if (e.pointerType !== "touch") letGo(); },
+      onTouchStart: hold, onTouchEnd: lifted, onTouchCancel: lifted,
+    };
+  }, [letGo]);
+  useEffect(() => () => clearTimeout(lift.current), []);
+  return { sections, current: shown, over, letGo };
+}
+
+function ProjectRow({ project, count, isOpen, onToggle, onNewChat, onContextMenu }: {
   project: Project;
-  chatCount: number;
+  count: number;
   isOpen: boolean;
   onToggle: () => void;
   onNewChat: () => void;
   onContextMenu: (e: React.MouseEvent) => void;
-  color: string;
-  ProjectIcon: React.ComponentType<{ size?: number; color?: string }>;
 }) {
-  // The same row as a chat (0.18.1) — height, size, trailing chevron — with
-  // the project's swatch where a chat has nothing. `min-w-0` on the name so a
-  // long one truncates instead of pushing the controls off the edge (#12).
   return (
     // The box takes the pointer; the button inside is what the keyboard reaches,
     // so "New chat in this project" sits beside it, not in it (5 Dec).
-    <div
-      data-row-box=""
-      {...onPress(onToggle)}
-      onContextMenu={onContextMenu}
-      className={`${SIDEBAR_ROW} font-medium text-[var(--color-text)] hover:bg-[var(--color-panel-hover)]`}
-    >
-      <div role="button" tabIndex={-1} data-row="" aria-expanded={isOpen} className="flex min-w-0 flex-1 items-center gap-2 self-stretch">
-        <span className="flex h-4 w-4 shrink-0 items-center justify-center rounded" style={{ background: color }}>
-          <ProjectIcon size={10} color="white" />
+    <div data-row-box="" {...onPress(onToggle)} onContextMenu={onContextMenu}
+      className={`${SIDEBAR_ROW} mt-1 select-none pr-0! font-semibold text-[var(--color-text)] hover:bg-[var(--color-panel-hover)]`}>
+      <div role="button" tabIndex={-1} data-row="" aria-expanded={isOpen} className="flex min-w-0 flex-1 items-center gap-[0.5625rem] self-stretch">
+        <span className="flex w-4 shrink-0 justify-center">
+          <Folder size={16} style={{ color: project.accentColor ?? "var(--color-accent)" }} />
         </span>
-        <span className="min-w-0 flex-1 truncate" title={project.name}>
-          {project.name}
-        </span>
-        {chatCount > 0 && (
-          <span className="shrink-0 text-2xs font-normal text-[var(--color-text-muted)] group-hover:hidden group-focus-within:hidden">{chatCount}</span>
-        )}
+        <span className="min-w-0 flex-1 truncate" title={project.name}>{project.name}</span>
       </div>
-      <button
-        onClick={(e) => { e.stopPropagation(); onNewChat(); }}
-        title="New chat in this project"
-        className={`hidden shrink-0 rounded p-0.5 group-hover:block group-focus-within:block coarse:block coarse:p-3 ${CHROME_QUIET}`}
-      >
-        <Plus size={13} />
-      </button>
-      <RowMore name={project.name} onOpen={onContextMenu} />
-      <span className="text-[var(--color-text-muted)]">
-        <Disclosure open={isOpen} />
+      <span className="flex shrink-0 items-center">
+        <RowMore name={project.name} onOpen={onContextMenu} />
+        {isOpen
+          ? <button type="button" onClick={(e) => { e.stopPropagation(); onNewChat(); }} title="New chat in this project" aria-label={`New chat in ${project.name}`}
+              className="flex h-8 w-8 items-center justify-center rounded-md text-[var(--color-text-muted)] transition-colors hover:text-[var(--color-accent)] coarse:h-11 coarse:w-11">
+              <Plus size={15} />
+            </button>
+          : count > 0 && <span className="px-1 text-[0.71875rem] font-normal tabular-nums text-[var(--color-text-muted)]">{count}</span>}
+        <ChevronRight size={14} aria-hidden className={`mx-[0.5625rem] shrink-0 text-[var(--color-text-muted)] transition-transform duration-150 ${isOpen ? "rotate-90" : ""}`} />
       </span>
     </div>
   );
+}
+
+/** Left and right along the tabs, as a tab list goes. */
+function tabKeys(e: React.KeyboardEvent<HTMLElement>) {
+  const by = e.key === "ArrowRight" ? 1 : e.key === "ArrowLeft" ? -1 : 0;
+  if (!by) return;
+  e.preventDefault();
+  const tabs = [...e.currentTarget.querySelectorAll<HTMLElement>("[role=tab]")];
+  const next = tabs[(tabs.indexOf(document.activeElement as HTMLElement) + by + tabs.length) % tabs.length];
+  next.click();
+  next.focus();
 }
 
 /**
@@ -541,6 +525,11 @@ function listKeys(e: React.KeyboardEvent<HTMLElement>) {
   };
   const i = rows.indexOf(row);
   const expanded = row.getAttribute("aria-expanded");
+  // Two tiles to a line: up and down by lines, left and right along one.
+  if ("tile" in row.dataset) {
+    const by = { ArrowDown: 2, ArrowUp: -2, ArrowRight: 1, ArrowLeft: -1 }[e.key];
+    if (by) return go(i + by);
+  }
   if (e.key === "ArrowDown") return go(i + 1);
   if (e.key === "ArrowUp") return go(i - 1);
   if (e.key === "Home") return go(0);
@@ -566,43 +555,7 @@ function EmptyLine({ text, action, onClick }: { text: string; action: string; on
   );
 }
 
-/** A quiet heading over a part of the list, with an optional action on the right. */
-function SectionLabel({ label, action, open, onToggle }: { label: string; action?: React.ReactNode; open?: boolean; onToggle?: () => void }) {
-  return (
-    <div className="flex h-7 coarse:h-10 items-center justify-between px-2 pt-1 text-2xs font-medium text-[var(--color-text-muted)]">
-      {onToggle ? (
-        <button type="button" onClick={onToggle} aria-expanded={open} className="flex items-center gap-0.5 hover:text-[var(--color-text)] coarse:h-10">
-          <ChevronRight size={11} className={open ? "rotate-90" : ""} />
-          {label}
-        </button>
-      ) : label}
-      {action}
-    </div>
-  );
-}
-
-/**
- * A rail or footer control. Open, it is an icon and a label; collapsed, the
- * same icon in the same place, with the label as its tooltip.
- */
-function RailButton({
-  icon, label, open, onClick, makes,
-}: {
-  icon: React.ReactNode; label: string; open: boolean; onClick: () => void;
-  /** It makes something, so it waits for the whole click: a press can still be slid off. */
-  makes?: boolean;
-}) {
-  return (
-    <button
-      {...(makes ? { onClick } : onPress(onClick))}
-      title={label}
-      className={`flex h-8 coarse:h-10 shrink-0 items-center gap-2 rounded-md text-sm ${CHROME_QUIET} ${
-        open ? "w-full px-2" : "w-8 justify-center"
-      }`}
-    >
-      {icon}
-      {open && label}
-    </button>
-  );
-}
-
+/** A quiet heading over a part of the list. */
+const Heading = ({ children }: { children: string }) => (
+  <h3 className="mt-3.5 flex h-[1.625rem] items-center px-[0.5625rem] text-xs font-semibold text-[var(--color-text-muted)]">{children}</h3>
+);

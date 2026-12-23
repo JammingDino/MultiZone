@@ -831,7 +831,7 @@ const TileBody = memo(function TileBody({ tab, render, drawn }: { tab: string; r
   const section = sectionOf(tab);
   return (
     <div className="flex h-full min-h-0 flex-col overflow-hidden">
-      {!drawn ? null : tab === SIDEBAR_TAB ? <Sidebar docked />
+      {!drawn ? null : tab === SIDEBAR_TAB ? <Sidebar />
         : tab === SETTINGS_TAB ? <SettingsView />
         : tab === EVERYTHING_TAB ? <EverythingView />
         : section ? <SectionView section={section} />

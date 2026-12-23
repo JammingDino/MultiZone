@@ -148,6 +148,8 @@ pub struct Chat {
     pub lock_kind: Option<String>,
     pub created_at: i64,
     pub updated_at: i64,
+    /// When it was pinned to the top of the sidebar's Recent list; null: it isn't.
+    pub pinned_at: Option<i64>,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize, sqlx::FromRow)]

@@ -85,7 +85,7 @@ function SidebarSlot() {
         // through reads as two screens on top of each other.
         style={{ background: "var(--color-panel)" }}
       >
-        <Sidebar docked />
+        <Sidebar />
       </div>
     </>
   );

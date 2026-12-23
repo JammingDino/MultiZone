@@ -1,17 +1,10 @@
-import { useEffect, useState } from "react";
 import { open as pickFile } from "@tauri-apps/plugin-dialog";
-import { PenLine } from "lucide-react";
 import { useApp } from "@/store/app";
 import * as api from "@/lib/tauri";
-import { plainError } from "@/lib/errors";
-import { boardTab, focusedGroup, groupOf, openTab } from "@/lib/tabLayout";
+import { boardTab, groupOf, openTab } from "@/lib/tabLayout";
 import { placeWanted } from "@/lib/boardPages";
 import { readAhead } from "@/lib/boardAhead";
-import { phoneNow } from "@/lib/mobileLayout";
-import { onPress } from "@/lib/onPress";
 import { isEmptyNotebook } from "@/lib/notebookEmpty";
-import { RowMore, SIDEBAR_ROW, focusRowAfter } from "./ChatList";
-import { openBoardMenu } from "./BoardOptions";
 
 /** Open a board's tab in the focused pane; `item` (its id): there, or where `words` are, on whichever page it is. */
 export const openBoard = (id: string, item?: string | null, words?: string[]) => {
@@ -76,78 +69,4 @@ export async function importWorkings(projectId?: string): Promise<void> {
   const r = await api.importDpoBoard(path, projectId);
   await useApp.getState().loadBoards();
   openBoard(r.board.id);
-}
-
-/** The sidebar's boards (Workings phase 1): open, rename (F2) and the board's menu. */
-export function BoardList({ editingId, setEditingId, limit }: { editingId: string | null; setEditingId: (id: string | null) => void; limit?: number }) {
-  const all = useApp((s) => s.boards);
-  const [more, setMore] = useState(false);
-  // The renamed board stays listed even past the cap.
-  const boards = limit && !more && all.length > limit + 1 ? all.slice(0, limit) : all;
-  const active = useApp((s) => focusedGroup(s.tabLayout).active);
-  const [value, setValue] = useState("");
-  const [error, setError] = useState<string | null>(null);
-  // Only when a rename starts: a list reload while typing must not reset the input.
-  useEffect(() => setValue(boards.find((b) => b.id === editingId)?.title ?? ""), [editingId]);
-
-  const done = async (id: string, save: boolean) => {
-    const title = value.trim();
-    setEditingId(null);
-    if (!save || !title || title === boards.find((b) => b.id === id)?.title) return;
-    try {
-      await api.updateBoard(id, { title });
-    } catch (e) {
-      setError(plainError(e));
-    }
-  };
-
-  return (
-    <>
-      {all.length === 0 && (
-        <button type="button" onClick={() => void newBoard().then(() => undefined, () => undefined)}
-          className="w-full px-2 py-1 coarse:min-h-11 text-left text-xs text-[var(--color-text-muted)] hover:text-[var(--color-text)]">
-          Draw, sketch flowcharts, mark up PDFs. <span className="text-[var(--color-accent)]">New board</span>
-        </button>
-      )}
-      {boards.map((b) => {
-        const on = active === boardTab(b.id);
-        return (
-          <div key={b.id} data-row-box=""
-            className={`${SIDEBAR_ROW} select-none ${on ? "bg-[color-mix(in_srgb,var(--color-accent)_14%,transparent)] text-[var(--color-text)]" : "text-[var(--color-text-muted)] hover:bg-[var(--color-panel-hover)] hover:text-[var(--color-text)]"}`}
-            {...onPress(() => {
-              if (editingId === b.id) return;
-              openBoard(b.id);
-              if (phoneNow()) useApp.getState().setSidebarOpen(false);
-            })}
-            onContextMenu={(e) => { if (editingId !== b.id) openBoardMenu(e, b.id, () => setEditingId(b.id)); }}>
-            <div role={editingId === b.id ? undefined : "button"} tabIndex={-1} data-row="" aria-current={on || undefined}
-              onKeyDown={(e) => { if (e.key === "F2" && e.target === e.currentTarget) { e.preventDefault(); setEditingId(b.id); } }}
-              className="flex min-w-0 flex-1 items-center gap-2 self-stretch">
-              <PenLine size={13} className="shrink-0 text-[var(--color-accent)]" />
-              {editingId === b.id ? (
-                <input autoFocus aria-label="Board name" defaultValue={b.title} onFocus={(e) => e.target.select()} onChange={(e) => setValue(e.target.value)}
-                  onBlur={() => void done(b.id, true)}
-                  onKeyDown={(e) => {
-                    if (e.key === "Enter" || e.key === "Escape") focusRowAfter(e.currentTarget);
-                    if (e.key === "Enter") void done(b.id, true);
-                    if (e.key === "Escape") { e.stopPropagation(); void done(b.id, false); }
-                  }}
-                  onClick={(e) => e.stopPropagation()}
-                  className="min-w-0 flex-1 rounded bg-[var(--color-bg)] px-1 text-sm ring-1 ring-[var(--color-accent)]" />
-              ) : (
-                <span className="min-w-0 flex-1 truncate" title={b.title}>{b.title}</span>
-              )}
-            </div>
-            {editingId !== b.id && <RowMore name={b.title} onOpen={(e) => openBoardMenu(e, b.id, () => setEditingId(b.id))} />}
-          </div>
-        );
-      })}
-      {boards.length < all.length && (
-        <button type="button" onClick={() => setMore(true)} className="px-2 py-0.5 text-xs text-[var(--color-text-muted)] hover:text-[var(--color-text)]">
-          Show {all.length - boards.length} more
-        </button>
-      )}
-      {error && <p role="alert" className="px-2 text-2xs text-[var(--color-danger-ink)]">{error}</p>}
-    </>
-  );
 }

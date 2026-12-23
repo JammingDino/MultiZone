@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useRef, useState } from "react";
 import { KeptScope } from "@/lib/kept";
-import { PenLine, Bell, Bot, ShieldCheck, Server, Smartphone, Palette, MessageSquare, Database, Globe, Brain, Sparkles, Plug, Library, Layers, Mic, Volume2, CalendarClock, Zap, SquareArrowOutUpRight, Bookmark, Cable, ChartColumn, KeyRound } from "lucide-react";
+import { CircleHelp, PenLine, Bell, Bot, ShieldCheck, Server, Smartphone, Palette, MessageSquare, Database, Globe, Brain, Sparkles, Plug, Library, Layers, Mic, Volume2, CalendarClock, Zap, SquareArrowOutUpRight, Bookmark, Cable, ChartColumn, KeyRound } from "lucide-react";
 import { useApp } from "@/store/app";
 import { useIsNarrow } from "@/lib/useIsNarrow";
 import { layerOpen } from "@/lib/useDismissOnEscape";
@@ -208,6 +208,7 @@ function SettingsBody({ search }: { search: ReturnType<typeof useSettingsSearch>
       <NavItem active={tab === "api"} icon={<Globe size={14} />} label="API" onClick={() => setTab("api")} />
       <NavItem active={tab === "usage"} icon={<ChartColumn size={14} />} label="Usage" onClick={() => setTab("usage")} />
       <NavItem active={tab === "data"} icon={<Database size={14} />} label="Data" onClick={() => setTab("data")} />
+      <NavItem active={false} icon={<CircleHelp size={14} />} label="Help" onClick={() => useApp.getState().openHelp()} />
     </NavRail>
   );
 

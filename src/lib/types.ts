@@ -126,6 +126,8 @@ export interface Chat {
   lockKind?: "chat" | "app" | null;
   createdAt: number;
   updatedAt: number;
+  /** When it was pinned to the top of the sidebar's Recent list; null: it isn't. */
+  pinnedAt?: number | null;
 }
 
 /** A prompt on a clock (0.18) — see `schedule.rs` and migration 048. */
@@ -3733,6 +3735,8 @@ export interface Board {
   projectId: string | null;
   createdAt: number;
   updatedAt: number;
+  /** When it was pinned to the top of the sidebar's Recent list, if it is. */
+  pinnedAt?: number;
   paper: BoardPaper;
   /** A CSS colour, or empty for the theme's own. */
   paperColor: string;

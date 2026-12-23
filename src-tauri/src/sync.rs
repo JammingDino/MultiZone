@@ -35,7 +35,7 @@ use std::collections::{HashMap, HashSet};
 use std::sync::atomic::{AtomicBool, Ordering};
 
 /// Synced tables, in the order rows are applied (parents first).
-pub const TABLES: &[&str] = &["tags", "chats", "messages", "chat_tags", "memories", "plans", "boards", "reminders", "goals", "goal_items", "goal_cards", "goal_templates"];
+pub const TABLES: &[&str] = &["tags", "chats", "messages", "chat_tags", "memories", "plans", "boards", "pins", "reminders", "goals", "goal_items", "goal_cards", "goal_templates"];
 /// A board row bigger than this (its items, with any pasted images) stays on its device.
 fn board_max() -> usize { crate::commands::boards::max_bytes().saturating_mul(2).saturating_add(8 << 20) } // a row is JSON in JSON, so its quotes double: any board that saves also syncs
 /// On the phone, the origin of rows written from the computer.
@@ -278,10 +278,11 @@ async fn apply_since(db: &SqlitePool, changes: &[Change], origin: Option<&str>, 
                 continue;
             }
         };
-        // A plan or chat memory whose chat is not here (deleted, or locked) stays out.
+        // A plan, pin or chat memory whose chat is not here (deleted, or locked) stays out.
         let owner = match tbl.as_str() {
             "plans" => row.get("chat_id").and_then(Value::as_str),
             "memories" if row.get("scope").and_then(Value::as_str) == Some("chat") => row.get("scope_id").and_then(Value::as_str),
+            "pins" if row.get("kind").and_then(Value::as_str) == Some("chat") => row.get("id").and_then(Value::as_str),
             _ => None,
         };
         if let Some(o) = owner {
@@ -1038,6 +1039,22 @@ mod tests {
     }
     async fn run(phone: &SqlitePool, computer: &SqlitePool, st: &mut SyncState) {
         sync_with(phone, &Peer::Db(computer.clone()), "phone1", st).await.unwrap();
+    }
+
+    #[tokio::test]
+    async fn a_pin_reaches_the_other_device_and_so_does_unpinning() {
+        let (p, c) = (pool().await, pool().await);
+        let mut st = SyncState::default();
+        chat(&c, "cc", 1).await;
+        crate::pins::set(&c, "chat", "cc", true).await.unwrap();
+        run(&p, &c, &mut st).await;
+        assert_eq!(ids(&p, "SELECT kind || '|' || id FROM pins").await, vec!["chat|cc"]);
+        crate::pins::set(&p, "chat", "cc", false).await.unwrap();
+        run(&p, &c, &mut st).await;
+        assert!(ids(&c, "SELECT id FROM pins").await.is_empty());
+        assert_eq!(ids(&c, "SELECT id FROM chats").await, vec!["cc"], "only the pin went");
+        run(&p, &c, &mut st).await;
+        assert_eq!(st.pulled + st.pushed + st.branched, 0, "nothing echoes back");
     }
 
     #[tokio::test]
