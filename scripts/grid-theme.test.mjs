@@ -2,7 +2,7 @@
 import test from "node:test";
 import assert from "node:assert/strict";
 import { contrast } from "../src/lib/color.ts";
-import { GRID_LOOKS, chipOn, gridTone, hueOf, lookColours, lookCss, lookOf, mix, paletteOf, toneCss } from "../src/lib/gridTheme.ts";
+import { GRID_LOOKS, chipOn, gridTone, hueOf, lookColours, lookCss, lookOf, mix, paletteOf, toneCss, wearTheme } from "../src/lib/gridTheme.ts";
 import { THEME_PRESETS, presetPalette, presetPrefs } from "../src/lib/themes.ts";
 
 const STATES = ["needs", "working", "done", "idle", "finished", "failed", "gone", "locked", "private"];
@@ -74,4 +74,18 @@ test("a look this app does not know is Chat, and the page gets the look's own co
   assert.ok(css.includes(`--gl-card:${lookColours("colour", p).card};`) && css.includes('[data-tone="needs"]:not(.mz-gc-chat)'), "chat cards keep their own");
   // Ember's own orange never fills a card: only what needs you is that loud.
   assert.notEqual(lookColours("colour", p).solid, p.accent);
+});
+
+test("the cards' colours are written once for a theme: writing them restyles the whole page (T222)", () => {
+  const els = {}; let writes = 0, text = "";
+  const style = { get textContent() { return text; }, set textContent(v) { writes++; text = v; } };
+  globalThis.document = { getElementById: (id) => els[id] ?? null, createElement: () => style, head: { append: (e) => { els[e.id] = e; } } };
+  const [a, b] = THEME_PRESETS.map(palOf);
+  wearTheme(a); wearTheme(a); // the app at its start, then its first board
+  assert.equal(writes, 1);
+  wearTheme(b);
+  assert.equal(writes, 2);
+  wearTheme(b, "glance");
+  assert.equal(writes, 3);
+  delete globalThis.document;
 });

@@ -233,11 +233,41 @@ To settled (the last change on screen): a new chat 310 to 494 before, **50 to 36
 - *Guessing the first frame's turns from their lines, not their characters.* One turn less in a table chat, none in code and maths, more with pictures.
 - *Drawing the screen above a chat in quarters.* Halved one stretch in maths chats (105 to 50 ms at 4x) that comes after the chat is up; the longest is the first frame.
 
-**What stops the rest.** The longest stretch of work did not move: a new maths chat holds the page for about 170 ms at full speed at 4K (about 370 at 4x), nearly all of it the browser styling and laying out KaTeX's elements. A code or picture chat takes about 60 ms. A big board seen for the first time is its first drawing. The project page saves itself 0.6 s after it opens though nothing was changed ("Saving…" shows for a moment); harmless, not touched here.
+**What stops the rest.** The longest stretch of work did not move: a new maths chat holds the page for about 170 ms at full speed at 4K (about 370 at 4x), nearly all of it the browser styling and laying out KaTeX's elements. A code or picture chat takes about 60 ms. A big board seen for the first time is its first drawing. (All three, and the project page that said "Saving…": next section.)
 
 **The start-up rows** came out empty in the real window whenever it was behind another: the app marks `<html data-behind>` then, which the driver took for a tab behind another. Repaired, with the "page created" row, which read a time that was never kept. This Mac, 3 starts: page made 176, shell, message box and chat 438 ms.
 
 **Not measured:** Windows, and moving around in the real window (Chromium stands in for WebView2). Checked in the page with real mouse and touch input: drafts and the scroll place are kept, a press and its click open once, a locked chat shows none of its text, and at 390 px a tap opens on the way up without bringing the keyboard up.
+
+## The last slow openings: maths, the first board, a project's page (T222, 23 December)
+
+Branch `work/w7-last-slow` against `d8d5065c`, the same steps as above, built pages before and after in turns on one release binary: 7 rounds a side and screen, behind the build lock, load 3 to 10. Three maths chats and four short ones a round, one project page and one first board. ms from the button going down, median (worst); *block* is the median of each opening's longest single stretch of work.
+
+| | 4K, before | after | block | laptop, 4x slower, before | after | block |
+|---|---|---|---|---|---|---|
+| First board since the start (a big one) | 441 (469) | **128** (149) | 245 → 57 | 825 (851) | **284** (322) | 461 → 120 |
+| Next big board, new | 113 (116) | **101** (119) | 34 → 33 | 242 (265) | **194** (226) | 107 → 83 |
+| Small board, new | 54 (79) | 48 (53) | 33 → 32 | 104 (145) | 93 (137) | 63 → 54 |
+| Chat full of maths, new | 176 (250) | **124** (242) | 148 → 98 | 351 (426) | **246** (301) | 297 → 202 |
+| Project page | 135 (216) | **36** (40) | 32 → 33 | 156 (195) | **63** (71) | 40 → 59 |
+| Short chat: new, seen | 48, 29 | 44, 32 | 37 → 34, 32 → 32 | 88, 46 | 84, 40 | 70 → 66, 40 → 30 |
+| Seen: maths chat, board | 46, 30 | 41, 23 | 43 → 33, 32 → 32 | 58, 44 | 57, 39 | 54 → 54, 40 → 35 |
+| A key: in a short chat, in a maths chat | 4.5, 5.4 | 3.2, 4.1 | | 9.6, 10.3 | 5.1, 7.5 | |
+
+The slowest of a run's 24 keys went both ways (4K: 9.8 → 13.3 and 9.4 → 14.6; laptop: 14.0 → 11.6 and 14.9 → 17.5): one key a run, so mostly noise, but not shown to be better.
+
+**The causes**
+- **The first board restyled every open chat.** It put the cards' colours on the page (`wearTheme`, a `<style>` with `:root` colours), which marks every element there. Hidden tabs put that off, until the browser's autofill looked for form fields 100 ms later and had them all done at once: 17,400 elements with three maths chats behind, just before the board could be drawn. The colours go on with the theme at the start now. So the cost of a first board grew with what else was open; a trace of a board alone does not show it.
+- **A board was asked for only once its tab was drawn.** It is asked for as the mouse goes down (`lib/boardAhead.ts`), and again if it changes before the tab takes it. `syncMath` also laid the page out once for each formula; it measures the canvas once.
+- **A formula was 300 React elements.** KaTeX's HTML was parsed and built again as elements, 9,000 in a first screen of maths. It is set as the HTML it is (`rehypeKatexHtml`); the guest page keeps the old way, as its rules forbid styles in HTML.
+- **85 selectors were tried on every element.** One ending in a list, `:is(.a, .b)`, can't be filed by the browser under a class. The build writes them out as separate selectors of the same weight (`scripts/css-buckets.ts`). These were about a third of the styling time of a maths chat.
+- **The project page waited for the button to come up** (80 ms here), as its menu row opened on the click. The page itself takes 16 to 40 ms; the 135 → 191 in the table above was one sample a side. It never saved itself: the form was filled after it was drawn, which looked like an edit, so it said "Saving…" and read the lists again. A tag's form did write itself.
+
+**What is left.** A new maths chat is one stretch of about 100 ms at 4K: KaTeX, then styling and laying out some 9,000 elements that are all in view. Drawing them in parts would show an answer with holes in it, or make it jump. The MathML half, a tenth to a fifth of it, is what a screen reader reads.
+
+**The same once open:** every element's computed style and box, before and after, in the dark, see-through and light looks, on short, maths, table and code chats, two boards, Settings and home (glass was compared before the last two board changes). At 390 px the maths chat looks the same.
+
+**Not measured:** Windows, and the Mac's own window (WebKit).
 
 ## How it is measured
 

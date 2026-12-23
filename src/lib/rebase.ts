@@ -34,15 +34,19 @@ export function keepInStep<P extends object>() {
       held = { id: item.id, form: item };
       return was ? rebase(was.form, mine(), item) : item;
     },
-    /** Saves the form of item `id`, unless it holds nothing new: two windows on one item would go on answering each other. */
-    async save(id: string, form: P, write: (form: P) => Promise<Stored>) {
+    /**
+     * Saves the form of item `id`, unless it holds nothing new: two windows on one item would go on answering each other.
+     * False when there was nothing to write, as when an editor is only opened: nothing to say or to read again then.
+     */
+    async save(id: string, form: P, write: (form: P) => Promise<Stored>): Promise<boolean> {
       const was = held;
-      if (was?.id !== id) { await write(form); return; } // moved on to another item: the last edit still goes
-      if ((Object.keys(form) as (keyof P)[]).every((k) => keyOf(form[k]) === keyOf(was.form[k]))) return;
+      if (was?.id !== id) { await write(form); return true; } // moved on to another item: the last edit still goes
+      if ((Object.keys(form) as (keyof P)[]).every((k) => keyOf(form[k]) === keyOf(was.form[k]))) return false;
       const mine = held = { id, form };
       try {
         const { updatedAt } = await write(form);
         if (held?.id === id) seen.add(updatedAt);
+        return true;
       } catch (e) {
         if (held === mine) held = was;
         throw e;

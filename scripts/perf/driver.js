@@ -313,7 +313,7 @@
     for (let r = 0; r < 4; r++) {
       const b = folder().getBoundingClientRect();
       folder().dispatchEvent(new MouseEvent("contextmenu", { bubbles: true, cancelable: true, clientX: b.left + 24, clientY: b.bottom }));
-      const item = await until(() => $$("button").find((x) => x.textContent.trim() === "Edit project" && shown(x)));
+      const item = await until(() => $$("button").find((x) => x.textContent.trim() === "Open project" && shown(x)));
       await sleep(300);
       await move(`project page, ${r ? "seen" : "new"}`, item, () => a.dialog() && [...a.dialog().querySelectorAll("input")].some((i) => i.value === cfg.move.project)); await sleep(400);
       await closed("project page closed"); await sleep(300);
