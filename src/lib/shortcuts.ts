@@ -15,6 +15,8 @@ export const IS_MAC =
 
 /** Display glyph for the primary modifier (⌘ on macOS, Ctrl elsewhere). */
 export const MOD = IS_MAC ? "⌘" : "Ctrl";
+/** The same in front of its key, in a menu or a sentence: ⌘C, Ctrl+C. */
+export const MOD_KEY = IS_MAC ? "⌘" : "Ctrl+";
 
 /** Actions the global handler can dispatch. */
 export type ShortcutAction =

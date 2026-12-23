@@ -1356,7 +1356,7 @@ export const SETTINGS_INDEX: SettingsEntry[] = [
     "tab": "savedRuns",
     "tabLabel": "Saved runs",
     "heading": "Saved runs",
-    "description": "A prompt with blanks to fill. Write {{name}} where a value goes and give it a default; open the run from ⌘K or by typing / in a chat.",
+    "description": "A prompt with blanks to fill. Write {{name}} where a value goes and give it a default; open the run from the command palette or by typing / in a chat.",
     "keywords": [
       "parameters",
       "New saved run",

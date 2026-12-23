@@ -15,6 +15,7 @@ import { JOIN } from "@/components/Chat/ShareChat";
 import { phoneStandalone } from "@/lib/remote/phone";
 import { openGoals } from "@/components/Goals/openGoals";
 import { reportError } from "@/lib/reportError";
+import { IS_MAC } from "@/lib/shortcuts";
 import { useIsNarrow } from "@/lib/useIsNarrow";
 import { phoneNow } from "@/lib/mobileLayout";
 import { useSettledChatId } from "@/lib/paneChat";
@@ -535,7 +536,7 @@ function boardEntries(): MenuEntry[] {
   const open = (b: { id: string; title: string }): MenuEntry => ({ label: b.title || "Untitled board", run: () => openBoard(b.id) });
   return [
     { label: "Side by side", run: startSideBySide },
-    { label: "New board", shortcut: "⌘⇧B", run: () => void newBoard().catch(reportError("Couldn't make the board")) },
+    { label: "New board", shortcut: IS_MAC ? "⌘⇧B" : "Ctrl+Shift+B", run: () => void newBoard().catch(reportError("Couldn't make the board")) },
     { label: "The Grid", run: () => void openTheGrid().catch(reportError("Couldn't make The Grid")) },
     boards.length === 0
       ? { label: "Open board", disabled: true }

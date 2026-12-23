@@ -3,7 +3,7 @@ import { ClipboardPaste, Command, Copy, Link, Plus, Scissors, Settings, TextSele
 import { Popover, pointRect } from "@/components/common/Popover";
 import { contextItems, type ContextItem } from "@/lib/contextMenu";
 import { installLongPress } from "@/lib/longPress";
-import { MOD } from "@/lib/shortcuts";
+import { MOD_KEY } from "@/lib/shortcuts";
 import { useApp } from "@/store/app";
 
 type Field = HTMLInputElement | HTMLTextAreaElement;
@@ -11,14 +11,14 @@ type Field = HTMLInputElement | HTMLTextAreaElement;
 const TEXT_INPUTS = new Set(["text", "search", "url", "email", "tel", "password", ""]);
 
 const LABELS: Record<ContextItem, [string, React.ReactNode, string?]> = {
-  cut: ["Cut", <Scissors size={14} />, `${MOD}X`],
-  copy: ["Copy", <Copy size={14} />, `${MOD}C`],
-  paste: ["Paste", <ClipboardPaste size={14} />, `${MOD}V`],
-  selectAll: ["Select all", <TextSelect size={14} />, `${MOD}A`],
+  cut: ["Cut", <Scissors size={14} />, `${MOD_KEY}X`],
+  copy: ["Copy", <Copy size={14} />, `${MOD_KEY}C`],
+  paste: ["Paste", <ClipboardPaste size={14} />, `${MOD_KEY}V`],
+  selectAll: ["Select all", <TextSelect size={14} />, `${MOD_KEY}A`],
   copyLink: ["Copy link", <Link size={14} />],
-  newChat: ["New chat", <Plus size={14} />, `${MOD}N`],
-  palette: ["Command palette", <Command size={14} />, `${MOD}K`],
-  settings: ["Settings", <Settings size={14} />, `${MOD},`],
+  newChat: ["New chat", <Plus size={14} />, `${MOD_KEY}N`],
+  palette: ["Command palette", <Command size={14} />, `${MOD_KEY}K`],
+  settings: ["Settings", <Settings size={14} />, `${MOD_KEY},`],
 };
 
 interface Open {
