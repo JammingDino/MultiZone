@@ -21,6 +21,7 @@ import { ProblemNote } from "@/components/Settings/ProblemNote";
 import { isPhoneApp, phoneStandalone } from "@/lib/remote/phone";
 import { PRIMARY_ACTION } from "@/lib/chrome";
 import { errorText, rawError } from "@/lib/errors";
+import { setupWrite, type ProviderForm } from "@/lib/rebase";
 import { isPlanProvider, type AgentsMode } from "@/lib/agentsMode";
 
 /**
@@ -55,6 +56,8 @@ export function Onboarding() {
   const [baseUrl, setBaseUrl] = useState(saved?.baseUrl ?? FREE_TIER_PRESETS[0].baseUrl);
   const [apiKey, setApiKey] = useState(saved?.apiKey ?? "");
   const [providerId, setProviderId] = useState<string | null>(saved?.id ?? null);
+  // What the form and the app last agreed on: a change made elsewhere since is not undone.
+  const agreed = useRef<ProviderForm | null>(saved ?? null);
 
   const [models, setModels] = useState<string[]>([]);
   const [model, setModel] = useState(saved ? "" : FREE_TIER_PRESETS[0].suggestedModel ?? "");
@@ -118,6 +121,16 @@ export function Onboarding() {
     try { return new URL(address).hostname; } catch { return "My model server"; }
   }
 
+  /** Save the form, and show what was stored: it can hold a change made elsewhere. */
+  async function store(id: string | null, defaultModel: string | null) {
+    const p = await setupWrite({ list: api.listProviders, write: api.upsertProvider }, id, agreed.current, { name: nameFor(), baseUrl: address, apiKey: apiKey.trim() || null, defaultModel });
+    agreed.current = p;
+    setName(p.name);
+    setBaseUrl(p.baseUrl);
+    setApiKey(p.apiKey ?? "");
+    return p;
+  }
+
   async function onConnect() {
     if (!ready || busy) return;
     setBusy(true);
@@ -125,13 +138,7 @@ export function Onboarding() {
     setProblem(null);
     try {
       // Save the provider first so we can query its model list.
-      const saved = await api.upsertProvider({
-        id: providerId ?? undefined,
-        name: nameFor(),
-        baseUrl: address,
-        apiKey: apiKey.trim() || null,
-        defaultModel: null,
-      });
+      const saved = await store(providerId, null);
       setProviderId(saved.id);
       void setAppSettings({ onboardingStarted: true });
       // A wrong key or address is put right where it was typed; a server that
@@ -141,10 +148,10 @@ export function Onboarding() {
         setModels(list);
         // A list with a usable model is the whole setup: no second screen, no
         // questions. Everything else it asked is in Settings, with the same defaults.
-        const pick = model && list.includes(model) ? model : pickModel(list, selectedPreset?.suggestedModel);
+        const pick = saved.defaultModel || (model && list.includes(model) ? model : pickModel(list, selectedPreset?.suggestedModel)); // one set elsewhere stays
         if (pick) {
           setModel(pick);
-          await finish(saved.id, pick, isPlanProvider(address) ? "on_request" : "auto");
+          await finish(saved.id, pick, isPlanProvider(saved.baseUrl) ? "on_request" : "auto");
           return;
         }
       } catch (e: any) {
@@ -164,10 +171,10 @@ export function Onboarding() {
     setBusy(true);
     setError(null);
     try {
-      const had = useApp.getState().providers;
+      const had = await api.listProviders(); // as stored now: a key changed elsewhere stays
       for (const f of servers) {
         const old = had.find((p) => samePlace(p.baseUrl, f.url));
-        await api.upsertProvider({ id: old?.id, name: old?.name ?? f.name, baseUrl: f.url, apiKey: old?.apiKey ?? null, defaultModel: f === servers[0] ? chosen : pickModel(f.models) });
+        await api.upsertProvider({ id: old?.id, name: old?.name ?? f.name, baseUrl: f.url, apiKey: old?.apiKey ?? null, defaultModel: f === servers[0] ? chosen : old?.defaultModel || pickModel(f.models) }, old?.updatedAt);
       }
       await settle("auto");
     } catch (e: any) {
@@ -185,13 +192,8 @@ export function Onboarding() {
 
   async function finish(id: string, chosen: string, agentsMode: AgentsMode) {
     try {
-      await api.upsertProvider({
-        id,
-        name: nameFor(),
-        baseUrl: address,
-        apiKey: apiKey.trim() || null,
-        defaultModel: chosen,
-      });
+      // What was last stored, not the fields: from Connect they are a render old.
+      agreed.current = await setupWrite({ list: api.listProviders, write: api.upsertProvider }, id, agreed.current, { ...agreed.current!, defaultModel: chosen });
       // Curated zones are no longer auto-created; they're seeded into the Zone
       // Library (by the app-level one-time seeder) for the user to install. The
       // home screen starts on Quick chat, so the user is productive immediately.

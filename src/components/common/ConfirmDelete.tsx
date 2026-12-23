@@ -67,6 +67,7 @@ export function DeleteProjectDialog({
   const chatCount = all.filter((c) => !c.initiatedByZoneId).length || all.length;
   const chatLabel = `${chatCount} chat${chatCount === 1 ? "" : "s"}`;
   const them = chatCount === 1 ? "it" : "them";
+  const stay = project.archivedAt ? ` Kept chats stay archived.` : "";
   return (
     // The shared dialog (0.21), for Escape, focus kept inside it and given back.
     <Modal onClose={onCancel} header={<ModalTitle>Delete “{project.name}”?</ModalTitle>} size="dialog" className="w-[23.75rem]">

@@ -223,6 +223,8 @@ export function BoardTab({ boardId }: { boardId: string }) {
     action={<button type="button" className="rounded-md border border-[var(--color-border)] px-3 py-1.5 text-xs hover:bg-[var(--color-panel-hover)] coarse:min-h-11" onClick={() => useApp.getState().updateTabLayout((l) => closeTab(l, boardTab(boardId)))}>Close this tab</button>}>It was deleted, or the link to it is wrong.</EmptyState>;
 }
 
+const NOT_OPENED = "Not opened: it is a big board for this device.";
+
 function OpenBoard({ boardId, onGone }: { boardId: string; onGone: () => void }) {
   const wrapRef = useRef<HTMLDivElement>(null);
   const canvasRef = useRef<HTMLCanvasElement>(null);
@@ -1047,6 +1049,7 @@ function OpenBoard({ boardId, onGone }: { boardId: string; onGone: () => void })
     setMeta(metaRef.current);
   };
   const [askFirst, askDialog] = useConfirmDelete();
+  const unopened = useRef(false); // a big board on a small screen, not said yes to
   const sound = useBoardSound({ boardId, source: SOURCE, replay, recAt, events: recEvents, redraw: () => redraw(), save: () => save(), say: (m) => setNote(m) });
 
   const commit = useCallback((to: BoardItem[]) => {
@@ -1094,13 +1097,19 @@ function OpenBoard({ boardId, onGone }: { boardId: string; onGone: () => void })
   useEffect(() => {
     let alive = true, again = 0;
     closed.current = false;
+    let openBig = false; // yes was said to a big board on a small screen
     let hadView: boolean | null = null; // whether this device kept a view of the board: a phone's first look starts at the first thing on it
     const load = (): Promise<void> =>
       (takeAhead(boardId) ?? api.getBoard(boardId)).then(async (b) => {
         if (!alive) return;
-        if ((b.size?.bytes ?? 0) > PHONE_OPENS_BYTES && (window.matchMedia("(pointer: coarse)").matches || window.innerWidth < 640) && !window.confirm(`This board is ${mb(b.size!.bytes)} MB; open it anyway? It may be slow on this device.`)) {
-          setState("Not opened: it is a big board for this device. Open the tab again to try.");
-          return;
+        if (!openBig && !viewRestored.current && (b.size?.bytes ?? 0) > PHONE_OPENS_BYTES && (window.matchMedia("(pointer: coarse)").matches || window.innerWidth < 640)) {
+          unopened.current = true; // nothing else reads it in meanwhile
+          // Not window.confirm: in the app window that asks nothing and is always yes.
+          openBig = await askFirst({ action: "Open", button: "Open it", name: b.title, detail: `This board is ${mb(b.size!.bytes)} MB. It may be slow on this device.` });
+          if (!alive) return;
+          if (!openBig) return setState(NOT_OPENED);
+          unopened.current = false;
+          return load(); // afresh: it may have changed, or gone, while the question showed
         }
         do { await handsOff(); await saving.current; } while (!idle()); // a line or words under way end first, and a save on its way lands
         if (!alive) return;
@@ -1159,6 +1168,7 @@ function OpenBoard({ boardId, onGone }: { boardId: string; onGone: () => void })
     const un = api.onBoardsChanged(({ id, deleted: gone, source }) => {
       if (id === boardId && gone) deleted.current = true; // nothing of it is kept any more
       if (id !== boardId || gone || source === SOURCE) return;
+      if (unopened.current) return;
       if (live.current) live.current.pull(); // shared: merge theirs with ours, keep undo
       else void takeRef.current().catch((e) => alive && setState(plainError(e)));
     });
@@ -1177,7 +1187,7 @@ function OpenBoard({ boardId, onGone }: { boardId: string; onGone: () => void })
   // landed or given up, it lets go and says so: the board may be open again by then, here or in another window.
   useEffect(() => {
     const channel = new BroadcastChannel("mz-board-closed");
-    channel.onmessage = (e) => { if (e.data === boardId && !closed.current) void takeRef.current().then(() => bringBack()).catch(() => {}); };
+    channel.onmessage = (e) => { if (e.data === boardId && !closed.current && !unopened.current) void takeRef.current().then(() => bringBack()).catch(() => {}); };
     let free = () => {};
     const held = new Promise<void>((ok) => (free = ok)), lock = navigator.locks?.request(keepKey, () => held).catch(() => {});
     return () => void (async () => { // runs after the clean-up above, which sends the last save
@@ -4953,7 +4963,12 @@ function OpenBoard({ boardId, onGone }: { boardId: string; onGone: () => void })
           </div>
         </div>
       )}
-      {state !== "ready" && (
+      {state === NOT_OPENED ? ( // over the whole board: nothing is drawn on one that isn't open
+        <div role="alert" className="absolute inset-0 z-20 flex flex-col items-center justify-center gap-3 bg-[var(--color-bg)] p-6 text-center text-sm text-[var(--color-text)]">
+          <p>{state}</p>
+          <button type="button" className="rounded-md border border-[var(--color-border)] px-3 py-1.5 text-xs hover:bg-[var(--color-panel-hover)] coarse:min-h-11" onClick={() => { setState("loading"); void loadRef.current(); }}>Try again</button>
+        </div>
+      ) : state !== "ready" && (
         state === "loading" ? <p className="absolute inset-x-0 top-14 text-center text-xs text-[var(--color-text-muted)]">Loading the board…</p>
           : <p role="alert" className="pointer-events-none absolute left-1/2 top-16 z-20 max-w-[min(512px,90%)] -translate-x-1/2 rounded-lg border border-[var(--color-danger)] bg-[var(--color-panel)] px-3 py-2 text-sm text-[var(--color-text)] shadow-md">{state}</p>
       )}
