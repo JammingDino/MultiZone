@@ -153,6 +153,22 @@ for (const [how, shut] of [
   assert.ok(!body.all.includes("walrus"));
 });
 
+test("a tab nobody is looking at asks no chat how it is, every five seconds, for as long as it is open", async (t) => {
+  const { over } = page(), { GuestCards } = await vite.ssrLoadModule("/src/guest/cards.ts"), real = [globalThis.setInterval, globalThis.fetch];
+  let tick, asked = 0;
+  globalThis.setInterval = (f) => { tick = f; return 0; };
+  globalThis.fetch = (url, { signal } = {}) => { if (url.endsWith("/me")) asked++; return new Promise((_, no) => signal?.addEventListener("abort", () => no(new Error("stopped")))); };
+  const cards = new GuestCards("http://h", over, { open() {}, changed() {}, ended() {} });
+  t.after(() => { cards.drop(); [globalThis.setInterval, globalThis.fetch] = real; });
+  const chats = [..."1234"].map((c) => ({ chat: c, token: T(c), code: "" })); // three are followed live, the fourth is asked
+  cards.show(chats.map(({ chat }, i) => ({ t: "chat", u: `b${chat}`, chat: "", x: i * 200, y: 0, w: 180, h: 100 })), Object.fromEntries(chats.map(({ chat }) => [`b${chat}`, chat])), chats, { x: 0, y: 0, z: 1 });
+  asked = 0;
+  document.hidden = true; tick();
+  assert.equal(asked, 0);
+  document.hidden = false; tick();
+  assert.equal(asked, 1);
+});
+
 test("a stream that drops while the chat is still shared opens again", async (t) => {
   const h = await host(), stop = new AbortController();
   let ready = 0, shut = 0;
