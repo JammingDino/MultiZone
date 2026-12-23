@@ -577,13 +577,14 @@ mod tests {
         assert!(!in_automation(&db, "other").await);
         // The run knows its chats itself, a try before this one's too, whatever is in them.
         for q in [
-            "INSERT INTO triggers (id, name, kind, prompt, config, daily_cap_micros, as_schedule, created_at, updated_at) VALUES ('t', 'T', 'folder', 'p', '{}', NULL, 0, 0, 0), ('s', 'S', 'schedule', 'p', '{}', NULL, 1, 0, 0), ('c', 'C', 'schedule', 'p', '{}', 5, 1, 0, 0)",
-            "INSERT INTO chats (id, title, created_at, updated_at) VALUES ('first', 't', 0, 0), ('again', 't', 0, 0), ('timed', 't', 0, 0), ('capped', 't', 0, 0)",
-            r#"INSERT INTO trigger_runs (id, trigger_id, fired_at, source, event, status, steps_log) VALUES ('r', 't', 0, 'x', '{}', 'running', '[{"chatId":"again","attempts":[{"chatId":"first"}]}]'), ('r2', 's', 0, 'x', '{}', 'running', '[{"chatId":"timed"}]'), ('r3', 'c', 0, 'x', '{}', 'running', '[{"chatId":"capped"}]')"#,
+            "INSERT INTO triggers (id, name, kind, prompt, config, daily_cap_micros, as_schedule, created_at, updated_at) VALUES ('t', 'T', 'folder', 'p', '{}', NULL, 0, 0, 0), ('s', 'S', 'schedule', 'p', '{}', NULL, 1, 0, 0), ('c', 'C', 'schedule', 'p', '{}', 5, 1, 0, 0), ('m', 'M', 'schedule', 'p', '{}', NULL, 1, 0, 0)",
+            "UPDATE triggers SET made_by = 't' WHERE id = 'm'",
+            "INSERT INTO chats (id, title, created_at, updated_at) VALUES ('first', 't', 0, 0), ('again', 't', 0, 0), ('timed', 't', 0, 0), ('capped', 't', 0, 0), ('made', 't', 0, 0)",
+            r#"INSERT INTO trigger_runs (id, trigger_id, fired_at, source, event, status, steps_log) VALUES ('r', 't', 0, 'x', '{}', 'running', '[{"chatId":"again","attempts":[{"chatId":"first"}]}]'), ('r2', 's', 0, 'x', '{}', 'running', '[{"chatId":"timed"}]'), ('r3', 'c', 0, 'x', '{}', 'running', '[{"chatId":"capped"}]'), ('r4', 'm', 0, 'x', '{}', 'running', '[{"chatId":"made"}]')"#,
         ] {
             sqlx::query(q).execute(&db).await.unwrap();
         }
-        for (chat, found) in [("first", true), ("again", true), ("timed", false), ("capped", true), ("other", false)] {
+        for (chat, found) in [("first", true), ("again", true), ("timed", false), ("capped", true), ("made", true), ("other", false)] {
             assert_eq!(in_automation(&db, chat).await, found, "{chat}");
         }
     }

@@ -217,6 +217,7 @@ async fn an_agents_changes_stay_inside_the_cap() {
     use crate::api::{credentials as rules, FromAgent};
     let db = db().await;
     made(&db, "a", Some("night")).await;
+    ran(&db, "a", "done", 0).await;
     let by = |chat: &str| FromAgent { chat: chat.into(), zone: None };
     let edit = |id: &str, on: Option<bool>| ScheduleInput { id: Some(id.into()), prompt: "more".into(), enabled: on, ..Default::default() };
     let e = rules::run_filed(&db, &by("night"), &edit("mine", None)).await.unwrap_err().to_string();
