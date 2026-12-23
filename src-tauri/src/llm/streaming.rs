@@ -240,9 +240,12 @@ pub fn silence_limit(minutes: Option<f64>, local: bool, prompt_tokens: u64) -> O
 /// Resolves once `cancel` is set. Polled rather than notified because the flag
 /// is a plain `AtomicBool` shared with every caller that already holds one;
 /// a tenth of a second is below what anyone pressing Stop can notice.
+/// Every wait looks at the same tenths, so many chats writing at once wake the computer ten times a second, not ten each.
 pub async fn until_cancelled(cancel: &AtomicBool) {
+    static START: std::sync::LazyLock<std::time::Instant> = std::sync::LazyLock::new(std::time::Instant::now);
     while !cancel.load(Ordering::Relaxed) {
-        tokio::time::sleep(std::time::Duration::from_millis(100)).await;
+        let past = START.elapsed().as_millis() as u64 % 100;
+        tokio::time::sleep(std::time::Duration::from_millis(100 - past)).await;
     }
 }
 
