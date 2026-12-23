@@ -32,6 +32,7 @@ export const UI_KEYS = [
   "study.sheetDensity", // "comfortable" | "compact"
   "home.start", // the home screen's start: "chat" | "side" (side by side) | "research" | "goal" | "board" | "meeting"
   "home.models", // the models Side by side asks: [{providerId, model}]
+  "putAwayNotes", // stop notices dismissed: "<chat id> <when it stopped>"
 ] as const;
 const synced = new Set<string>(UI_KEYS);
 
