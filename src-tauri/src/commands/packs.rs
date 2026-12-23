@@ -702,6 +702,7 @@ pub async fn install_seeded(app: &AppHandle, pack: &Value, seed: HashMap<String,
             headers: super::settings_bundle::blank_values(s.get("headers").and_then(Value::as_str)),
             catalog_id: s.get("catalogId").and_then(Value::as_str).map(str::to_string),
             enabled: Some(true),
+            updated_at: None,
         };
         match super::mcp::upsert_mcp_server(app.clone(), app.state(), input).await {
             Ok(_) => {

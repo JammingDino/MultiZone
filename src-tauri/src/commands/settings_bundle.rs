@@ -586,7 +586,8 @@ pub async fn apply(app: &AppHandle, bundle: &Value) -> AppResult<ImportResult> {
             }
         }
         let out = match from(p) {
-            Ok(input) => crate::commands::providers::upsert_provider(app.state(), input).await,
+            // The file's `updatedAt` says nothing about the one here; nor does a server's, below.
+            Ok(input) => crate::commands::providers::upsert_provider(app.state(), crate::commands::providers::ProviderInput { updated_at: None, ..input }).await,
             Err(e) => Err(e),
         };
         match out {
@@ -646,7 +647,7 @@ pub async fn apply(app: &AppHandle, bundle: &Value) -> AppResult<ImportResult> {
             }
         }
         let out = match from(s) {
-            Ok(input) => crate::commands::mcp::upsert_mcp_server(app.clone(), app.state(), input).await.map(|_| ()),
+            Ok(input) => crate::commands::mcp::upsert_mcp_server(app.clone(), app.state(), crate::commands::mcp::McpServerInput { updated_at: None, ..input }).await.map(|_| ()),
             Err(e) => Err(e),
         };
         match out {

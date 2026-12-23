@@ -722,7 +722,7 @@ mod tests {
         });
         let dir = std::env::temp_dir().join(format!("mz-windows-once-{}", std::process::id()));
         std::fs::create_dir_all(&dir).unwrap();
-        let p = Provider { id: "p".into(), name: "p".into(), base_url: base, api_key: None, default_model: None, created_at: 0, max_parallel: None };
+        let p = Provider { id: "p".into(), name: "p".into(), base_url: base, api_key: None, default_model: None, created_at: 0, max_parallel: None, updated_at: 0 };
         let http = reqwest::Client::new();
         let ask = |m| lookup(&http, &dir, &p, m);
         let (a, b, c, d, e) = tokio::join!(ask("a"), ask("a"), ask("b"), ask("c"), ask("d"));

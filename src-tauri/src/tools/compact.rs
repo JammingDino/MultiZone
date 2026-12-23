@@ -397,7 +397,7 @@ mod tests {
         let pool = pool_with_chat().await;
         sqlx::query("INSERT INTO chats (id, title, created_at, updated_at) VALUES ('c-pays','t',0,0)").execute(&pool).await.unwrap();
         // Nothing listens at the provider's address: asking it for a summary would be an error.
-        let provider = crate::db::models::Provider { id: "p".into(), name: "P".into(), base_url: "http://127.0.0.1:1/v1".into(), api_key: Some("host-key".into()), default_model: None, created_at: 0, max_parallel: None };
+        let provider = crate::db::models::Provider { id: "p".into(), name: "P".into(), base_url: "http://127.0.0.1:1/v1".into(), api_key: Some("host-key".into()), default_model: None, created_at: 0, max_parallel: None, updated_at: 0 };
         let zone = crate::commands::messages::quick_zone(&provider, "m".into());
         let _turn = GuestTurn::enter("c-pays", Some(&GuestRef { id: "g".into(), name: "Gina".into(), icon: None, own_key: Some("p".into()) }));
         let done = condense(&pool, &reqwest::Client::new(), "c-pays", &zone, &provider, 99_000, Some(100_000)).await;

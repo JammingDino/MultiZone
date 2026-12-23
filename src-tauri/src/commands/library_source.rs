@@ -1153,6 +1153,7 @@ async fn put_server(db: &SqlitePool, id: &str, item: &Value, from_agent: bool) -
         headers: keep_values(cur.headers.as_deref(), str_of(item, "headers")),
         catalog_id: cur.catalog_id,
         enabled: Some(cur.enabled),
+        updated_at: None,
     };
     // The window shows the new command or address before the user presses Update; an agent's call doesn't.
     let moved = server_moved(&json!({ "transport": cur.transport, "command": cur.command, "url": cur.url }), item);

@@ -66,7 +66,7 @@ pub const ROUTES: &[RouteDef] = &[
 
     // Providers & zones
     r("GET", "/api/providers", "Configured model providers. An agent reads a set apiKey as \"(hidden: set)\""),
-    r("POST", "/api/providers", "Create or update a provider: {id?, name, baseUrl, apiKey?, defaultModel?, maxParallel?}. From an agent, apiKey left out or \"(hidden: set)\" keeps the stored key (\"\" clears it), and a new baseUrl needs its own apiKey. maxParallel is how many model requests unattended runs (schedules, triggers, goal workers) may have open on it at once, the rest wait (\"Waiting for <provider>\" in the run's events and the goal item's note): absent keeps it, null = by address (1 for a local or private address, else no limit), 0 = no limit, n = n. Your own chats are never queued"),
+    r("POST", "/api/providers", "Create or update a provider: {id?, name, baseUrl, apiKey?, defaultModel?, maxParallel?}. From an agent, apiKey left out or \"(hidden: set)\" keeps the stored key (\"\" clears it), and a new baseUrl needs its own apiKey. maxParallel is how many model requests unattended runs (schedules, triggers, goal workers) may have open on it at once, the rest wait (\"Waiting for <provider>\" in the run's events and the goal item's note): absent keeps it, null = by address (1 for a local or private address, else no limit), 0 = no limit, n = n. Your own chats are never queued. `updatedAt` (optional): the one you read; 409 \"stale: …\" and nothing saved when it was changed or deleted since. Left out, it is written over"),
     r("DELETE", "/api/providers/:id", "Delete a provider"),
     r("GET", "/api/providers/:id/models", "Models the provider advertises; 502 when it can't be reached or answers an error"),
     r("GET", "/api/zones", "Your zones. ?all=true adds those that belong to one chat ({chatId}; see POST /api/chats/:id/models)"),
@@ -358,7 +358,7 @@ pub const ROUTES: &[RouteDef] = &[
     r("POST", "/api/memories/:id/pin", "Pin a memory so every turn carries it, or unpin it so it is recalled only when relevant ({pinned})"),
     r("GET", "/api/chats/:id/memories/recall", "What the next turn in this chat carries from memory: pinned and recalled entries with their token cost, within memoryBudgetTokens; ?q= ranks against that text instead of the latest user message"),
     r("GET", "/api/mcp/servers", "MCP servers with their tools, live status and `trust.state`: trusted, pending (waits for approval), notNeeded (hosted), or needsComputer (it starts a program and this is the phone app on its own, which never starts it or offers its tools). An agent reads env and header values, and keys in a url or command, as \"(hidden: set)\""),
-    r("POST", "/api/mcp/servers", "Create or update an MCP server. A stdio one starts only once the user approves its command in Settings > MCP, and again after any change to it. From an agent, a value left as \"(hidden: set)\", or env or headers left out, keeps what is stored, and a new command or url needs its own env and headers (\"{}\" for none)"),
+    r("POST", "/api/mcp/servers", "Create or update an MCP server. A stdio one starts only once the user approves its command in Settings > MCP, and again after any change to it. From an agent, a value left as \"(hidden: set)\", or env or headers left out, keeps what is stored, and a new command or url needs its own env and headers (\"{}\" for none). `updatedAt` (optional): the one you read; 409 \"stale: …\" and nothing saved when it was changed or deleted since. Left out, it is written over"),
     r("DELETE", "/api/mcp/servers/:id", "Delete an MCP server"),
     r("POST", "/api/mcp/servers/:id/connect", "Connect and re-read the server's tool list"),
     r("GET", "/api/mcp/servers/:id/resources", "Every resource the server offers"),
@@ -5510,6 +5510,7 @@ pub async fn claude_code_import(State(st): State<ApiState>, Json(body): Json<Val
             headers: s.headers,
             catalog_id: None,
             enabled: Some(true),
+            updated_at: None,
         };
         match commands::mcp::upsert_mcp_server(st.app.clone(), app_state(&st), input).await {
             Ok(saved) => {

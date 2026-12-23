@@ -154,6 +154,7 @@ pub async fn install_connector(
             headers: collect(&entry.headers),
             catalog_id: Some(entry.id.clone()),
             enabled: Some(true),
+            updated_at: None,
         },
     )
     .await

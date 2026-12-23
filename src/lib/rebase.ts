@@ -27,13 +27,25 @@ export function rebase<T>(was: T, mine: T, now: T): T {
   return out as T;
 }
 
+/**
+ * `rebase` for a form with a key in it: one typed here goes only where the form said it would. When `where` was changed
+ * elsewhere meanwhile, what the form says stays, and `kept` is called to say so.
+ */
+export const keepKeys = <P extends object>(keys: (keyof P)[], where: (keyof P)[], kept: () => void) => (was: P, mine: P, now: P): P => {
+  const out = rebase(was, mine, now);
+  const differ = (a: P, b: P) => (k: keyof P) => keyOf(plain(a[k])) !== keyOf(plain(b[k]));
+  if (!keys.some(differ(was, mine)) || !where.some(differ(mine, out))) return out;
+  kept();
+  return { ...out, ...Object.fromEntries(where.map((k) => [k, mine[k]])) };
+};
+
 type Stored = { id: string; updatedAt: number };
 
 /**
  * Keeps an editor that saves itself in step with the stored item (the zone and skill editors): a change made elsewhere
  * is taken into the form, or the next save would write the old values back over it.
  */
-export function keepInStep<P extends object>() {
+export function keepInStep<P extends object>(merge: (was: P, mine: P, now: P) => P = rebase) {
   type Held = { id: string; form: P; at: number }; // what the form and the app last agreed on, and the version that was
   let held: Held | null = null;
   let left: Held | null = null; // the item shown before this one: its last edit is saved after it is left
@@ -48,7 +60,7 @@ export function keepInStep<P extends object>() {
       if (!was) seen = new Set();
       seen.add(item.updatedAt);
       held = { id: item.id, form: item, at: item.updatedAt };
-      return was ? rebase(was.form, mine(), item) : item;
+      return was ? merge(was.form, mine(), item) : item;
     },
     /**
      * Saves the form of item `id`, unless it holds nothing new: two windows on one item would go on answering each other.
@@ -74,7 +86,7 @@ export function keepInStep<P extends object>() {
           try {
             const now = await read();
             if (!now) break; // deleted: a save would bring it back
-            await write(rebase(only(was), form, only(now)), now.updatedAt);
+            await write(merge(only(was), form, only(now)), now.updatedAt);
             return true; // not `seen`: it holds changes the form has yet to take in
           } catch (again) { why = again; }
         }
