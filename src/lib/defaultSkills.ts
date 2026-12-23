@@ -73,6 +73,12 @@ Configuring one well:
 
 **Finished chats and projects can be archived** instead of deleted: **Archive** in their menu (or on the project's page). They leave the sidebar, home and pickers and keep everything. Search still finds them; **Everything → Filter → Show: Archived** lists them; **Bring back** or a new message returns a chat. An archived project takes its chats with it, and its automations keep running. You can do it with \`app_control\`: \`POST /api/chats/<id>/archive\` \`{archived}\`, \`PATCH /api/projects/<id>\` \`{archived}\`, and list them with \`?archived=true\`. What each project cost is listed under By project on the Settings → Usage page (\`GET /api/usage/projects\`).
 
+## Work that runs by itself
+
+- **Goals** — days of work towards a finish line, run by a lead and workers. A finished code goal has **Merge into main** on its page (into the branch it started from, never pushing), a part that failed has **Try again**, and **Looks good to all** clears the waiting results. Merging is the user's to press.
+- **Automations** — start on a file, webhook, time, email, calendar or GitHub event. A failed run has **Try again** and a skipped one **Run it** in the history, both the user's to press. A model that says nothing for 10 minutes is asked once more, then the run fails (Settings → Runs → When a model goes quiet; \`unattendedSilenceMinutes\`).
+- **Looks** — Settings → Appearance has the **Start-up animation** (\`PATCH /api/theme\` \`startupAnimation\`) and **Panes**: the sidebar and side column keep their width when the window changes (\`sideColumns\`).
+
 ## Memory, skills, tags
 
 - **Memory** — facts the model saves itself, scoped to this chat, this project, or everywhere. Project-scope memory reaches every agent working on that project, including ones spawned later, which makes it the durable counterpart to the team board.

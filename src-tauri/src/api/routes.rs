@@ -530,7 +530,7 @@ pub const ROUTES: &[RouteDef] = &[
     r("POST", "/api/library/preview", "What installing a library pack would do, written nowhere: {packId} → the same preview as POST /api/packs/preview, plus `hash` to send with the install"),
     r("POST", "/api/library/install", "Install a library pack ({packId, hash?}: the preview's hash, and nothing is installed (409) if the library's pack changed since) as POST /api/packs/install does, and remember its source and version → {installed, renamed, failures}. app_control may not install a pack whose zones carry approval rules"),
     r("POST", "/api/library/update/preview", "What updating an installed library pack changes ({packId}) → {name, fromVersion, toVersion, upToDate, items: [{kind, packId, name, status: added|removed|changed, lines (plain sentences: prompt changed, tools added or removed, MCP command or variables; for a board or an automation, what would change against the one here now), edited (you changed it here too: you choose), unsure (a board or automation installed before MultiZone kept track: it can't tell whether you changed it, so it counts as edited), canKeepBoth, beside (an automation set off in another way now: added beside yours), deletedHere}], runsCode, seen (hand it to the update)}"),
-    r("POST", "/api/library/update", "Update an installed library pack ({packId, choices?: {\"kind:packId\": \"theirs\"|\"both\"}, seen? (the preview's: 409 \"stale: …\" when the pack or what is here changed since)}): unedited items take the new version, new items install, an item you edited keeps your version unless choices says \"theirs\" (or \"both\", a board or automation: the new one is added beside yours, and later updates go to it), items the pack dropped stay → {version, updated, kept, added, removedFromPack, skipped, failures (still on offer: the pack keeps its old version until they go through)}. Your provider and model, the zone's approval rules and sandbox (the pack can only add stricter ones, and none where you set your own), MCP values you filled in, names and on/off are kept; an MCP server with another command waits for approval again, one with another address is switched off. Boards and automations are updated in place, same id: a board's version before is in GET /api/boards/:id/versions, and an automation keeps its switch, zones, project, folder, sign-ins, limits and history. A run that is going or waiting for an answer finishes on the steps it had. app_control may not update a pack that changes an automation that is on, or a zone it runs in"),
+    r("POST", "/api/library/update", "Update an installed library pack ({packId, choices?: {\"kind:packId\": \"mine\"|\"theirs\"|\"both\"}, seen? (the preview's: 409 \"stale: …\" when the pack or what is here changed since)}): unedited items take the new version, new items install, an item you edited keeps your version unless choices says \"theirs\" (or \"both\", a board or automation: the new one is added beside yours, and later updates go to it), items the pack dropped stay → {version, updated, kept, added, removedFromPack, skipped, failures (still on offer: the pack keeps its old version until they go through)}. Your provider and model, the zone's approval rules and sandbox (the pack can only add stricter ones, and none where you set your own), MCP values you filled in, names and on/off are kept; an MCP server with another command waits for approval again, one with another address is switched off. Boards and automations are updated in place, same id: a board's version before is in GET /api/boards/:id/versions, and an automation keeps its switch, zones, project, folder, sign-ins, limits and history. A run that is going or waiting for an answer finishes on the steps it had. app_control may not update a pack that changes an automation that is on, or a zone it runs in"),
     r("POST", "/api/packs/export", "A pack (docs/PACKS.md): one JSON file of zones, skills, folder skills, MCP servers, saved runs, automations and boards to share. {selection: {name?, description?, zoneIds, skillIds, skillFolders (names), mcpServerIds, savedRunIds, triggerIds, boardIds}} (or the selection itself); a zone brings the MCP servers its tools use and a saved run its zone. Never carries keys, tokens, secrets or home-folder paths: MCP env/header values are blanked (names kept), a zone's provider and model are left out, and secret-looking strings are removed"),
     r("POST", "/api/packs/preview", "What installing a pack would do, written nowhere: {pack} (or the pack itself) → items [{kind, name, installAs, detail, needs, scripts}] where installAs is renamed \"Name (2)\" (a skill \"name-2\") when the name is taken here, runsCode (plain sentences on MCP servers that start a program, skill scripts, zones with tools that run commands or change files, and the approval rules and sandbox settings of its zones that are looser than the user's: an install leaves those out) and renamed (how many). 400 for a file that isn't a pack or is from a newer format"),
     r("POST", "/api/packs/link", "Open an install link as the OS does (docs/PACKS.md): {link: \"multizone://install?url=https://…/name.mzpack.json\"} fetches the pack (https only, 8 MB at most) and shows the usual install preview in the window; it installs nothing → {url, preview (as POST /api/packs/preview), pack}. 400 for a link that isn't an install link or an address that isn't https or a pack"),
@@ -1660,15 +1660,24 @@ pub async fn pin_board(State(st): State<ApiState>, Path(id): Path<String>, body:
 }
 
 /// `{archived}` (left out: true): out of the lists, keeping everything; false brings it back.
+/// No body, or `{}`, archives. A misspelled field would too, so it is refused.
+fn archived_body(body: Option<&Value>) -> Result<bool, ApiError> {
+    let bad = || ApiError(crate::error::AppError::Invalid("the body is {\"archived\": true} or {\"archived\": false}".into()));
+    let Some(body) = body else { return Ok(true) };
+    let map = body.as_object().ok_or_else(bad)?;
+    match map.get("archived") {
+        None if map.is_empty() => Ok(true),
+        Some(v) if map.len() == 1 => v.as_bool().ok_or_else(bad),
+        _ => Err(bad()),
+    }
+}
+
 pub async fn set_chat_archived(
     State(st): State<ApiState>,
     Path(id): Path<String>,
     body: Option<Json<Value>>,
 ) -> ApiResult<StatusCode> {
-    let archived = match body.as_ref().and_then(|b| b.get("archived")) {
-        None => true,
-        Some(v) => v.as_bool().ok_or_else(|| ApiError(crate::error::AppError::Invalid("`archived` takes true or false".into())))?,
-    };
+    let archived = archived_body(body.as_ref().map(|Json(b)| b))?;
     crate::archive::set_chat_archived(st.app.clone(), app_state(&st), id, archived).await?;
     Ok(NO_CONTENT)
 }
@@ -3350,6 +3359,15 @@ pub async fn revoke_mcp_server(State(st): State<ApiState>, Path(id): Path<String
     Ok(Json(commands::mcp::revoke_mcp_server(app_state(&st), id).await?).into_response())
 }
 
+/// A field that may be left out or null; anything but a string is refused.
+fn optional_text(body: Option<&Value>, key: &str) -> Result<Option<String>, ApiError> {
+    match body.and_then(|b| b.get(key)) {
+        None | Some(Value::Null) => Ok(None),
+        Some(Value::String(s)) => Ok(Some(s.clone())),
+        Some(_) => Err(ApiError(crate::error::AppError::Invalid(format!("`{key}` takes a string")))),
+    }
+}
+
 pub async fn keep_mcp_tools(
     State(st): State<ApiState>,
     Path(id): Path<String>,
@@ -3359,8 +3377,9 @@ pub async fn keep_mcp_tools(
     if agent.is_some() {
         return Err(agent_rules_refused("Agreeing to what a tool says now"));
     }
-    let given = |k| body.as_ref().and_then(|Json(b)| s(b, k));
-    Ok(Json(commands::mcp::keep_mcp_tools(app_state(&st), id, given("fingerprint"), given("tool")).await?).into_response())
+    // A wrong kind must not read as "left out": that agrees to every tool.
+    let given = |k| optional_text(body.as_ref().map(|Json(b)| b), k);
+    Ok(Json(commands::mcp::keep_mcp_tools(app_state(&st), id, given("fingerprint")?, given("tool")?).await?).into_response())
 }
 
 pub async fn disconnect_mcp_server(
@@ -4334,11 +4353,17 @@ pub async fn lifetime_usage(State(st): State<ApiState>) -> ApiResult<Response> {
     Ok(Json(commands::usage::lifetime_token_usage(app_state(&st)).await?).into_response())
 }
 
+fn days_param(given: Option<&String>) -> Result<Option<i64>, ApiError> {
+    given
+        .map(|d| d.parse().ok().filter(|n| (1..=366).contains(n)).ok_or_else(|| ApiError(crate::error::AppError::Invalid("`days` takes 1 to 366 (1: today), or leave it out for all time".into()))))
+        .transpose()
+}
+
 pub async fn usage_by_project(
     State(st): State<ApiState>,
     axum::extract::Query(q): axum::extract::Query<std::collections::HashMap<String, String>>,
 ) -> ApiResult<Response> {
-    let days = q.get("days").map(|d| d.parse::<i64>().map_err(|_| ApiError(crate::error::AppError::Invalid("`days` takes a number of days".into())))).transpose()?;
+    let days = days_param(q.get("days"))?;
     Ok(Json(crate::usage_history::by_project(&st.db, days).await?).into_response())
 }
 
@@ -4855,12 +4880,22 @@ pub async fn library_update_preview(
     Ok(Json(commands::library_source::update_preview(&st.app, &pack_id(&body)?, agent.is_some()).await?).into_response())
 }
 
+fn pack_choices(given: Option<&Value>) -> Result<std::collections::HashMap<String, String>, ApiError> {
+    let choices: Option<std::collections::HashMap<String, String>> = match given {
+        None | Some(Value::Null) => return Ok(Default::default()),
+        Some(v) => serde_json::from_value(v.clone()).ok(),
+    };
+    choices.filter(|c| c.values().all(|v| matches!(v.as_str(), "mine" | "theirs" | "both"))).ok_or_else(|| {
+        ApiError(crate::error::AppError::Invalid("`choices` is {\"kind:packId\": \"mine\" | \"theirs\" | \"both\"}; nothing was updated".into()))
+    })
+}
+
 pub async fn library_update(
     State(st): State<ApiState>,
     agent: Option<axum::Extension<crate::api::FromAgent>>,
     Json(body): Json<Value>,
 ) -> ApiResult<Response> {
-    let choices = serde_json::from_value(body.get("choices").cloned().unwrap_or_default()).unwrap_or_default();
+    let choices = pack_choices(body.get("choices"))?;
     Ok(Json(commands::library_source::update(&st.app, &pack_id(&body)?, &choices, body["seen"].as_str(), agent.is_some()).await?).into_response())
 }
 
@@ -6400,4 +6435,26 @@ pub async fn webhook(
     let body = axum::body::to_bytes(req.into_body(), 1 << 20).await.map_err(|_| invalid("the body is over 1 MB".into()))?;
     let run_id = crate::triggers::webhook(&st.app, &id, &token, &from, &body, &content_type, &delivery).await?;
     Ok((StatusCode::ACCEPTED, Json(json!({ "runId": run_id }))).into_response())
+}
+
+#[cfg(test)]
+mod wrong_value_tests {
+    use super::*;
+    use serde_json::json;
+
+    /// T263: what used to be read as "left out" is refused.
+    #[test]
+    fn values_of_the_wrong_kind_are_refused_not_ignored() {
+        assert!(matches!(archived_body(None), Ok(true)) && matches!(archived_body(Some(&json!({}))), Ok(true)));
+        assert!(matches!(archived_body(Some(&json!({"archived": false}))), Ok(false)));
+        for bad in [json!({"archive": false}), json!({"archived": "no"}), json!(false)] {
+            assert!(archived_body(Some(&bad)).is_err(), "{bad}");
+        }
+        assert!(matches!(days_param(Some(&"7".into())), Ok(Some(7))));
+        assert!(["0", "-3", "367", "x"].iter().all(|d| days_param(Some(&d.to_string())).is_err()));
+        assert!(matches!(optional_text(Some(&json!({"tool": null})), "tool"), Ok(None)));
+        assert!(optional_text(Some(&json!({"tool": 5})), "tool").is_err());
+        assert!(matches!(pack_choices(Some(&json!({"zone:a": "mine"}))), Ok(c) if c.len() == 1));
+        assert!(pack_choices(Some(&json!({"zone:a": "yours"}))).is_err() && pack_choices(Some(&json!(["theirs"]))).is_err());
+    }
 }

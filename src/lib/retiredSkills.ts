@@ -27,6 +27,7 @@ export const OUTDATED_SKILLS: Record<string, string[]> = {
     "b949364e3a4bc8c1ed48bd21c47cb925829b089e79b3fadebc11209af0a6da75",
     "e058878350dbe06c13bddb8a09b6d036efafd6fc865d95326890c65a01d5b125",
     "3a7ee13316294228859e0993d16b63911fe5f96deca6ab50a8363ade3e4d644f",
+    "06ce561d91cc56acd60f5aabc7d8704d0d8c85a70253117225dcc1ad66d723a9",
   ],
 };
 
