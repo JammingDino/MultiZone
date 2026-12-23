@@ -93,3 +93,20 @@ test("the pacing never stops inside an emoji sequence, by character or adaptive"
     }
   }
 });
+
+test("adaptive: a word that lands whole is one span, one seen half written keeps its letters, and neither changes after", () => {
+  const seen = new Map();
+  const draw = (source) => {
+    const tree = { type: "root", children: [{ type: "element", tagName: "p", children: [{ type: "text", value: source.trimEnd() }] }] };
+    rehypeReveal({ unit: "adaptive", seen, whole: /\s$/.test(source) })(tree);
+    return tree.children[0].children.flatMap((run) => run.children).filter((n) => n.tagName).map((n) => n.children[0].tagName ? "letters" : "one").join(" ");
+  };
+  assert.equal(draw("alpha beta "), "one one");
+  assert.equal(draw("alpha beta"), "one one", "trimmed as its part ends, the last word is still the one it was");
+  assert.equal(draw("alpha beta gam"), "one one letters");
+  assert.equal(draw("alpha beta gamma delta "), "one one letters one");
+  // Bold at the very end is still the end.
+  const bold = { type: "root", children: [{ type: "element", tagName: "p", children: [{ type: "text", value: "so " }, { type: "element", tagName: "strong", children: [{ type: "text", value: "bo" }] }] }, { type: "text", value: "\n" }] };
+  rehypeReveal({ unit: "adaptive", seen: new Map(), whole: false })(bold);
+  assert.equal(bold.children[0].children[1].children[0].children[0].children[0].tagName, "span");
+});

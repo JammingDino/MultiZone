@@ -2,7 +2,7 @@ import { createContext, useContext, useLayoutEffect, useMemo, useRef, type React
 import ReactMarkdown from "react-markdown";
 import remarkGfm from "remark-gfm";
 import remarkMath from "remark-math";
-import { appActivity } from "@/lib/appActivity";
+import { motionStep } from "@/lib/streamTick";
 import { fadeSteps, rehypeReveal, type RevealUnit } from "@/lib/streamReveal";
 import type { Components } from "react-markdown";
 import { CodeBlock } from "./CodeBlock";
@@ -220,14 +220,17 @@ export function Markdown({
   // renders correctly, so display equations become centered blocks instead of
   // being squeezed inline. Memoized so streaming re-renders don't repeat the work.
   // Reveal spans exist only while streaming, and citations belong to one message: only plain text is worth keeping.
-  const unit = reveal?.unit;
+  // Letters that grow do it each from its own place, so there a whole word is not one.
+  const unit = reveal?.unit === "adaptive" && reveal.animation === "grow" ? "char" : reveal?.unit;
+  const seen = useRef(new Map<string, boolean>());
   const body = useMemo(() => {
+    if (!unit) seen.current.clear();
     const text = normalizeMath(ownMacros(source));
     if (!unit && !citations?.length) return passing && plainWords(text) ? <Words text={text} /> : parseOnce(text, plainTables, passing);
     return parse(
       text,
       citations?.length ? [...REMARK_PLUGINS, citationPlugin(citations)] : REMARK_PLUGINS,
-      unit ? [rehypeKatexLenient, [rehypeReveal, { unit }]] : [rehypeKatexLenient],
+      unit ? [rehypeKatexLenient, [rehypeReveal, { unit, seen: seen.current, whole: /\s$/.test(source) }]] : [rehypeKatexLenient],
       plainTables,
     );
   }, [source, citations, unit, plainTables]); // not `passing`: the same text once it is done needs no other parse
@@ -248,7 +251,7 @@ export function Markdown({
       className={`${part ? `markdown markdown-part${part === true ? "" : ` markdown-${part}`}` : "markdown"}${className ? ` ${className}` : ""}`}
       style={{
         fontSize: fontSize ?? "var(--font-size-message, 14px)",
-        ...(reveal ? { ["--mz-tok-ms" as string]: `${reveal.ms}ms`, ["--mz-tok-ease" as string]: fadeSteps(reveal.ms, appActivity().focused ? 16.5 : 49.5) } : {}),
+        ...(reveal ? { ["--mz-tok-ms" as string]: `${reveal.ms}ms`, ["--mz-tok-ease" as string]: fadeSteps(reveal.ms, motionStep()) } : {}),
       }}
       data-reveal={reveal?.animation}
       onClick={onClick}
