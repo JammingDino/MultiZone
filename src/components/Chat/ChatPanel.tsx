@@ -194,7 +194,8 @@ export function ChatPanel() {
     });
     api.onChatTitleUpdated(({ chatId, title }) => {
       actionsRef.current.setChatTitle(chatId, title);
-      actionsRef.current.refreshChats();
+      // The title is all that changed. Only a chat the list doesn't have yet needs the list read.
+      if (!useApp.getState().chats.some((c) => c.id === chatId)) actionsRef.current.refreshChats();
     }).then((u) => {
       if (cancelled) u();
       else unlistenTitle = u;

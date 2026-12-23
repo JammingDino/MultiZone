@@ -124,7 +124,8 @@ export function useAppData() {
       else if (path.startsWith("/api/mcp")) s.refreshMcpServers().catch(() => {});
       // A chat route can move a chat between projects or retag it, so the chat
       // list and its tag links both have to come back.
-      else if (path.startsWith("/api/chats")) {
+      // A generated title arrives as `chat-title-updated`, which puts it in the list without reading it.
+      else if (path.startsWith("/api/chats") && !path.endsWith("/generate-title")) {
         s.refreshChats();
         s.refreshTags();
         // Zones that answer side by side added, removed or promoted to primary; models bring zones of their own.
