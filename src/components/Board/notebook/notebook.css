@@ -118,7 +118,7 @@ ul.nb-few { margin: 6px 12px 0 46px; color: var(--nb-mute); padding: 0; list-sty
 
 .nb-grip { position: absolute; right: 0; bottom: 0; width: 18px; height: 18px; pointer-events: auto; cursor: nwse-resize; touch-action: none; }
 .nb-grip::after { content: ""; position: absolute; right: 4px; bottom: 4px; width: 6px; height: 6px; border: solid var(--nb-mute); border-width: 0 2px 2px 0; border-bottom-right-radius: 4px; opacity: .7; }
-.nb-in[data-sheet] :is(.nb-top, .nb-tabs) { height: 48px; } .nb-in[data-sheet] .nb-tabs { padding-right: 8px; }
+.nb-in[data-sheet] :is(.nb-top, .nb-tabs) { height: 48px; } .nb-in[data-sheet] .nb-play { min-height: 0; } .nb-in[data-sheet] .nb-tabs { padding-right: 8px; }
 
 /* The four looks of the Grid (Settings > Appearance): Glance and Colour have no lines, Ledger no roundings. */
 [data-cards="glance"] .mz-nb:not([data-rec]), [data-cards="colour"] .mz-nb:not([data-rec]) { border-color: var(--edge); }

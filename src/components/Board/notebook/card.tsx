@@ -101,7 +101,7 @@ export function NotebookView({ id, it, w, h, tier, board, handle, sheet }: ViewP
     if (asking !== "unheard" && !computer && (await nothingTranscribes())) { setAsking("unheard"); if (!sheet) board.grow(...LIVE); return; }
     setAsking("");
     if (!computer && !(await replaces())) return; // a phone adds a new recording on its computer: nothing is replaced
-    pause(id); goTo(id, null);
+    pause(); goTo(id, null); // whatever plays would be recorded
     try { set(recordsHere() ? await startPageRec(id) : await api.startNotebookRecording(id)); if (!sheet) board.grow(...LIVE); } catch (e) { fail(e); }
   };
   const agree = () => { try { localStorage.setItem(CONSENT_KEY, "1"); } catch { /* private window */ } void record(true); };

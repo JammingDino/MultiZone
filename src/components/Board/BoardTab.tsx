@@ -51,6 +51,7 @@ import { NotebookNow } from "./notebook/now";
 import { FRESH, LIVE, OPEN, cardOf, cardless, tierOf } from "@/lib/notebookCard";
 import { boardUp, noteOf, watchNotes } from "@/lib/notebooks";
 import { askFor, pause as pauseNote } from "@/lib/notebookPlayer";
+import { pageRecs } from "@/lib/notebookRec";
 import { isEmptyNotebook } from "@/lib/notebookEmpty";
 import { useConfirmDelete } from "@/components/common/ConfirmDelete";
 import { useBoardSound } from "./useBoardSound";
@@ -1780,7 +1781,7 @@ function OpenBoard({ boardId, onGone }: { boardId: string; onGone: () => void })
     const change = (p: Partial<BoardNotebook>) => { const a = noteAt(key); if (!a || readOnly.current || replay.current !== null) return; strokes.current = relink(strokes.current.map((s, k) => (k === a[0] ? { ...a[1], ...p } : s))); saveSoon(); redraw(); }; // no step of undo
     return {
       say: (m) => toast(m),
-      grow: (w, h) => { const it = noteAt(key)?.[1]; if (it && (it.w < w || it.h < h)) change({ w: Math.max(w, it.w), h: Math.max(h, it.h) }); },
+      grow: (w, h) => { const it = noteAt(key)?.[1]; if (it && window.matchMedia("(max-width: 640px)").matches) { if (pageRecs().has(it.notebook)) setNoteSheet(it.notebook); return; } if (it && (it.w < w || it.h < h)) change({ w: Math.max(w, it.w), h: Math.max(h, it.h) }); },
       open: () => {
         const a = noteAt(key), cv = canvasRef.current;
         if (!a || !cv) return;
@@ -4290,7 +4291,7 @@ function OpenBoard({ boardId, onGone }: { boardId: string; onGone: () => void })
       {goalSheet && <GoalSheet goal={goalSheet} rows={cardRows} onClose={() => setGoalSheet(null)} onOpen={(c) => { setGoalSheet(null); openChat(c); }} />}
       {autoSheet && <FlowSheet key={autoSheet} id={autoSheet} renewed={(from, to) => { renewAuto(from, to); setAutoSheet(to.id); }} onClose={() => setAutoSheet(null)} onOpen={(c) => { setAutoSheet(null); openChat(c); }} />}
       {needSheet && <NeedsSheet chat={needSheet.chat} title={needSheet.title} onClose={() => setNeedSheet(null)} onOpen={() => { const c = needSheet.chat; setNeedSheet(null); openChat(c); }} />}
-      {noteSheet && <Sheet title="Notebook" onClose={() => { setNoteSheet(null); wrapRef.current?.focus({ preventScroll: true }); }}><NotebookView id={noteSheet} it={strokes.current.find((it): it is BoardNotebook => it.t === "notebook" && it.notebook === noteSheet)} w={(wrapRef.current?.clientWidth ?? 390) / uiK} h={(wrapRef.current?.clientHeight ?? 800) / uiK - 60} tier={2} board={noteBoard(noteHosts.find((h) => h.it.notebook === noteSheet)?.key ?? "")} sheet /></Sheet>}
+      {noteSheet && <Sheet title="Notebook" onClose={() => { setNoteSheet(null); wrapRef.current?.focus({ preventScroll: true }); }}><NotebookView id={noteSheet} it={strokes.current.find((it): it is BoardNotebook => it.t === "notebook" && it.notebook === noteSheet)} w={(wrapRef.current?.clientWidth ?? 390) / uiK - 16} h={(wrapRef.current?.clientHeight ?? 800) / uiK - 60} tier={2} board={noteBoard(noteHosts.find((h) => h.it.notebook === noteSheet)?.key ?? "")} sheet /></Sheet>}
       {noteMenu && <BoardMenu key={`${noteMenu.x},${noteMenu.y}`} x={noteMenu.x} y={noteMenu.y} model={noteMenu.model} big={coarseNow()} onClose={() => setNoteMenu(null)} />}
       <NotebookNow notes={notes} style={{ top: topOn || phone ? over + 8 : EDGE + 14, right: EDGE }} onGo={toNote} say={setNote} />
       {chatList && narrow && (() => { // needs you, working, the rest; a tap opens the chat full screen, Back comes back here
