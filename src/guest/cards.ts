@@ -6,14 +6,14 @@ import { drawFace, el, makeFace, mark, type Face } from "@/components/Board/card
 import type { View } from "@/lib/board";
 import { CARD_RADIUS, charsFor, levelOf, stateOf, tailOf } from "@/lib/gridCards";
 import { paletteOf, wearTheme } from "@/lib/gridTheme";
-import { emptyAsk, onStream, type HostAsk } from "@/lib/hostAsk";
+import { emptyAsk, onStream, reread, type HostAsk } from "@/lib/hostAsk";
 import { paintTheme } from "@/lib/themeDom";
 import type { BoardChat, BoardItem } from "@/lib/types";
 import type { ThemePrefs } from "@/store/app";
 import { forgetChat, type JoinedChat } from "./chats";
 import { follow } from "./stream";
 import { guestTheme, MODE, readTheme, THEME } from "./theme";
-import { reread, thread } from "./thread";
+import { thread } from "./thread";
 import type { Author } from "./units";
 import { recall, remember } from "./who";
 import "@/styles.css";
