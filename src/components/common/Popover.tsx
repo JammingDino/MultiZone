@@ -7,6 +7,7 @@ import {
   type ReactNode,
   type RefObject,
 } from "react";
+import { menuOpeners } from "@/lib/useDialogFocus";
 import { createPortal } from "react-dom";
 import { useDismissOnEscape } from "@/lib/useDismissOnEscape";
 import { rovingIndex, typeaheadIndex } from "@/lib/keyboard";
@@ -243,6 +244,8 @@ export function Popover({
     const opener = document.activeElement as HTMLElement | null;
     if (opener?.matches("input, textarea, [contenteditable='true']")) return;
     // A picker opens on what is picked, so the arrows start from there.
+    // A dialog opened from a row of this menu hands the focus back here, the row being gone by then.
+    if (surfaceRef.current && opener) menuOpeners.set(surfaceRef.current, opener);
     const raf = requestAnimationFrame(() => {
       const s = surfaceRef.current;
       const items = s ? [...s.querySelectorAll<HTMLElement>(FOCUSABLE)] : [];

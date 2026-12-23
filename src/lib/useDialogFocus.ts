@@ -11,12 +11,18 @@ import { tabbables } from "@/lib/keyboard";
  * already took focus (an `autoFocus` field). A menu portalled out of the
  * dialog keeps its own keys: only Tab from inside the panel is wrapped.
  */
+/** What had the focus before each open menu (Popover writes it). */
+export const menuOpeners = new WeakMap<Element, HTMLElement>();
+
 export function useDialogFocus(ref: RefObject<HTMLElement | null>, active = true) {
   // Where focus was, read while rendering: by the time an effect runs, an
   // `autoFocus` field inside the dialog has already taken it.
   const openerRef = useRef<HTMLElement | null>(null);
   const wasActive = useRef(false);
-  if (active && !wasActive.current) openerRef.current = document.activeElement as HTMLElement | null;
+  if (active && !wasActive.current) {
+    const at = document.activeElement as HTMLElement | null, menu = at?.closest("[data-mz-popover]");
+    openerRef.current = (menu && menuOpeners.get(menu)) || at;
+  }
   wasActive.current = active;
 
   useEffect(() => {

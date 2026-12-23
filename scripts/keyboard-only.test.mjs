@@ -62,3 +62,8 @@ test("goal folder boxes are named by their label, not by the Choose button besid
   const s = src("components/Goals/GoalTab.tsx");
   for (const n of ["Git folder", "Folder to work on (optional)"]) assert.ok(s.includes(`aria-label="${n}"`), n);
 });
+
+test("a dialog opened from a menu gives the focus back to what opened the menu", () => {
+  assert.match(src("lib/useDialogFocus.ts"), /menuOpeners\.get\(menu\)/);
+  assert.match(src("components/common/Popover.tsx"), /menuOpeners\.set\(surfaceRef\.current, opener\)/);
+});
