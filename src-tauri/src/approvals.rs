@@ -2274,9 +2274,10 @@ mod tests {
     }
 
     /// …and on a case-sensitive filesystem they are two directories, so the
-    /// rule must not quietly cover both.
+    /// rule must not quietly cover both. (A Mac's drive is not one: see
+    /// `a_path_rule_sees_one_file_however_the_path_is_written`.)
     #[test]
-    #[cfg(not(windows))]
+    #[cfg(not(any(windows, target_os = "macos")))]
     fn unix_paths_keep_their_case() {
         let p = path_policy(&[("edit", true)], &[], &["/work/Secrets"]);
         assert_eq!(p.decide("edit", &edit("/work/secrets/key.pem"), 1, None), Decision::Auto);
