@@ -2900,7 +2900,6 @@ mod tests {
         assert_eq!(std::fs::read_to_string(d.join("b")).unwrap(), "keep\n");
         assert!(merge_into(d, "main", "goal/x").await.unwrap_err().to_string().contains("already"));
     }
-    }
 
     #[tokio::test]
     async fn a_new_plan_replaces_pending_items_and_keeps_finished_ones() {
