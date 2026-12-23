@@ -94,7 +94,8 @@ export function unreachableText(u: Unreachable): { headline: string; hint: strin
     hint: u.local === false
       ? "Check your internet connection. Your message is saved and retries when you're back online, or tap Retry."
       : u.local
-        ? "Check the server is running. Your message is saved: tap Retry when it is."
+        // The headline has already asked about a named server.
+        ? u.name && !u.tailscale ? "Your message is saved: tap Retry when it is." : "Check the server is running. Your message is saved: tap Retry when it is."
         : "Your message is saved. It retries when the network is back, or tap Retry.",
   };
 }

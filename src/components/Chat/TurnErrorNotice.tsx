@@ -267,7 +267,7 @@ function InterruptedCard({ chatId, reason, error }: { chatId: string; reason: In
           <div className="text-[0.9375rem] font-semibold leading-snug text-[var(--color-text)]">
             {reason === "stopped"
               ? "You stopped this run"
-              : reason === "outage" ? "The answer stopped when the model couldn't be reached" : "This run was interrupted when MultiZone closed"}
+              : reason === "outage" ? "The answer stopped on a model error" : "This run was interrupted when MultiZone closed"}
           </div>
           <div className="mt-0.5 text-[0.8125rem] leading-snug text-[var(--color-text-muted)]">
             {reason === "stopped"
