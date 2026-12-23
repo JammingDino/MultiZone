@@ -8,6 +8,7 @@ export interface Provider {
   createdAt: number;
   /** Requests at once for unattended runs: null = by address (1 when local), 0 = no limit. */
   maxParallel?: number | null;
+  updatedAt: number;
 }
 
 export interface Zone {

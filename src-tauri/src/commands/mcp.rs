@@ -131,6 +131,9 @@ pub struct McpServerInput {
     /// The catalog entry this came from, when it was installed rather than typed.
     pub catalog_id: Option<String>,
     pub enabled: Option<bool>,
+    /// The one it was read with: refused with "stale: …" when it was changed since. Left out: written over.
+    #[serde(default)]
+    pub updated_at: Option<i64>,
 }
 
 #[tauri::command]
@@ -152,6 +155,8 @@ pub(super) async fn store(db: &SqlitePool, server: McpServerInput) -> AppResult<
     let id = crate::commands::id_or_new(server.id);
     let now = now_ts();
     let enabled = server.enabled.unwrap_or(true);
+    let mut tx = db.begin_with(crate::db::WRITE).await?;
+    crate::commands::unchanged_since(&mut tx, "mcp_servers", "MCP server", &id, server.updated_at).await?;
     sqlx::query(
         "INSERT INTO mcp_servers (id, name, transport, command, url, env, headers, catalog_id, enabled, created_at, updated_at)
          VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?10)
@@ -166,7 +171,7 @@ pub(super) async fn store(db: &SqlitePool, server: McpServerInput) -> AppResult<
            enabled = excluded.enabled,
            -- 'legacy' approves the command it had, not this one
            trusted_fp = CASE WHEN trusted_fp = 'legacy' AND (command IS NOT excluded.command OR env IS NOT excluded.env OR transport IS NOT excluded.transport) THEN NULL ELSE trusted_fp END,
-           updated_at = excluded.updated_at",
+           updated_at = MAX(excluded.updated_at, mcp_servers.updated_at + 1)",
     )
     .bind(&id)
     .bind(&server.name)
@@ -178,8 +183,9 @@ pub(super) async fn store(db: &SqlitePool, server: McpServerInput) -> AppResult<
     .bind(&server.catalog_id)
     .bind(enabled)
     .bind(now)
-    .execute(db)
+    .execute(&mut *tx)
     .await?;
+    tx.commit().await?;
     Ok(sqlx::query_as::<_, McpServer>(&format!(
         "SELECT {SERVER_COLS} FROM mcp_servers WHERE id = ?1"
     ))
@@ -597,7 +603,7 @@ mod tests {
             let stdio = e.transport == "stdio";
             let input = |claims: bool, command: Option<String>, url: Option<String>, env: Option<&str>| McpServerInput {
                 id: None, name: "S".into(), transport: e.transport.clone(), command, url, env: env.map(Into::into), headers: None,
-                catalog_id: claims.then(|| e.id.clone()), enabled: None,
+                catalog_id: claims.then(|| e.id.clone()), enabled: None, updated_at: None,
             };
             for claims in [true, false] {
                 let kept = |i: McpServerInput| { let (db, dir) = (db.clone(), dir.path().to_path_buf()); async move { catalog_id(&db, &dir, "s1", &i).await.unwrap() } };
@@ -609,9 +615,31 @@ mod tests {
                 }
             }
         }
-        let new = McpServerInput { id: None, name: "S".into(), transport: "sse".into(), command: None, url: Some("https://x.example".into()), env: None, headers: None, catalog_id: Some("nope".into()), enabled: None };
+        let new = McpServerInput { id: None, name: "S".into(), transport: "sse".into(), command: None, url: Some("https://x.example".into()), env: None, headers: None, catalog_id: Some("nope".into()), enabled: None, updated_at: None };
         assert_eq!(catalog_id(&db, dir.path(), "new", &new).await.unwrap(), None);
         assert!(include_str!("mcp.rs").contains("server.catalog_id = catalog_id(&state.db, &state.app_data_dir, &id, &server).await?;\n    server.id = Some(id);\n    let row = store("), "and that is what is saved");
+    }
+
+    /// A form read before someone else's change names the version it was read with: it doesn't write over a newer one, nor
+    /// bring back a deleted one. Left out, all is as it was.
+    #[tokio::test]
+    async fn a_server_read_before_a_change_is_not_saved_over_it() {
+        let db = fixture().await;
+        let save = |v: serde_json::Value| store(&db, serde_json::from_value(v).unwrap());
+        let stdio = |name: &str, command: &str, at: Option<i64>| serde_json::json!({ "id": "s1", "name": name, "transport": "stdio", "command": command, "updatedAt": at });
+        let read = save(stdio("files", "npx -y @scope/files", Some(1))).await.unwrap();
+        mcp::trust::approve(&db, &read).await.unwrap(); // approved with the form open: no newer version
+        let second = save(stdio("files 2", "npx -y @scope/files", Some(read.updated_at))).await.unwrap();
+        assert!(second.updated_at > read.updated_at, "never the same version twice");
+        assert!(mcp::trust::is_trusted(&db, &second).await, "a rename keeps the approval");
+        let e = save(stdio("files", "npx -y old", Some(read.updated_at))).await.unwrap_err();
+        assert!(matches!(&e, AppError::Conflict(m) if m.starts_with("stale: ")), "{e}");
+        assert_eq!(sqlx::query_as::<_, (String, String)>("SELECT name, command FROM mcp_servers").fetch_one(&db).await.unwrap(), ("files 2".into(), "npx -y @scope/files".into()));
+        let third = save(stdio("files", "npx -y other", None)).await.unwrap();
+        assert!(!mcp::trust::is_trusted(&db, &third).await, "another command waits for approval as before");
+        sqlx::query("DELETE FROM mcp_servers").execute(&db).await.unwrap();
+        assert!(save(stdio("files", "npx -y other", Some(third.updated_at))).await.is_err());
+        assert_eq!(sqlx::query_scalar::<_, i64>("SELECT COUNT(*) FROM mcp_servers").fetch_one(&db).await.unwrap(), 0);
     }
 
     /// Deleting a server takes its tools out of every zone's tool list, and

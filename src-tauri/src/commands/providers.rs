@@ -4,12 +4,13 @@ use crate::error::{AppError, AppResult};
 use crate::llm::client::LlmClient;
 use crate::state::AppState;
 use serde::Deserialize;
+use sqlx::SqlitePool;
 use tauri::State;
 
 #[tauri::command]
 pub async fn list_providers(state: State<'_, AppState>) -> AppResult<Vec<Provider>> {
     let rows = sqlx::query_as::<_, Provider>(
-        "SELECT id, name, base_url, api_key, default_model, created_at, max_parallel FROM providers ORDER BY name",
+        "SELECT id, name, base_url, api_key, default_model, created_at, max_parallel, updated_at FROM providers ORDER BY name",
     )
     .fetch_all(&state.db)
     .await?;
@@ -27,6 +28,9 @@ pub struct ProviderInput {
     /// Absent keeps the saved value; see `Provider::max_parallel`.
     #[serde(default, deserialize_with = "crate::provider_queue::some_or_null")]
     pub max_parallel: Option<Option<i64>>,
+    /// The one it was read with: refused with "stale: …" when it was changed since. Left out: written over.
+    #[serde(default)]
+    pub updated_at: Option<i64>,
 }
 
 #[tauri::command]
@@ -40,18 +44,25 @@ pub async fn upsert_provider(
             "a CLI provider (Claude Code, Codex) runs on a computer: on the phone, add an API-key provider".into(),
         ));
     }
+    save_provider(&state.db, provider).await
+}
+
+async fn save_provider(db: &SqlitePool, provider: ProviderInput) -> AppResult<Provider> {
     let id = crate::commands::id_or_new(provider.id);
     let now = now_ts();
 
+    let mut tx = db.begin_with(crate::db::WRITE).await?;
+    crate::commands::unchanged_since(&mut tx, "providers", "provider", &id, provider.updated_at).await?;
     sqlx::query(
-        "INSERT INTO providers (id, name, base_url, api_key, default_model, created_at, max_parallel)
-         VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7)
+        "INSERT INTO providers (id, name, base_url, api_key, default_model, created_at, max_parallel, updated_at)
+         VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?6)
          ON CONFLICT(id) DO UPDATE SET
            name = excluded.name,
            base_url = excluded.base_url,
            api_key = excluded.api_key,
            default_model = excluded.default_model,
-           max_parallel = CASE WHEN ?8 THEN excluded.max_parallel ELSE providers.max_parallel END",
+           max_parallel = CASE WHEN ?8 THEN excluded.max_parallel ELSE providers.max_parallel END,
+           updated_at = MAX(excluded.updated_at, providers.updated_at + 1)",
     )
     .bind(&id)
     .bind(&provider.name)
@@ -61,14 +72,15 @@ pub async fn upsert_provider(
     .bind(now)
     .bind(provider.max_parallel.flatten().map(|n| n.max(0)))
     .bind(provider.max_parallel.is_some())
-    .execute(&state.db)
+    .execute(&mut *tx)
     .await?;
+    tx.commit().await?;
 
     let row = sqlx::query_as::<_, Provider>(
-        "SELECT id, name, base_url, api_key, default_model, created_at, max_parallel FROM providers WHERE id = ?1",
+        "SELECT id, name, base_url, api_key, default_model, created_at, max_parallel, updated_at FROM providers WHERE id = ?1",
     )
     .bind(&id)
-    .fetch_one(&state.db)
+    .fetch_one(db)
     .await?;
     Ok(row)
 }
@@ -106,4 +118,30 @@ pub async fn fetch_models(
     let _ = crate::commands::settings::merge_bool_map(&state.db, "vision_detected", &seen).await;
     crate::llm::context_window::listed(&state.app_data_dir, &row.base_url, &models);
     Ok(models.into_iter().map(|m| m.id).collect())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// A form read before someone else's change names the version it was read with: it doesn't write over a newer one, nor
+    /// bring back a deleted one. Left out, all is as it was.
+    #[tokio::test]
+    async fn a_provider_read_before_a_change_is_not_saved_over_it() {
+        let db = SqlitePool::connect("sqlite::memory:").await.unwrap();
+        crate::db::MIGRATOR.run(&db).await.unwrap();
+        // One from before the column came.
+        sqlx::query("INSERT INTO providers (id, name, base_url, api_key, created_at) VALUES ('p', 'A', 'http://x', 'k1', 5)").execute(&db).await.unwrap();
+        let save = |v: serde_json::Value| save_provider(&db, serde_json::from_value(v).unwrap());
+        let second = save(serde_json::json!({ "id": "p", "name": "B", "baseUrl": "http://x", "apiKey": "k2", "updatedAt": 0 })).await.unwrap();
+        let third = save(serde_json::json!({ "id": "p", "name": "B", "baseUrl": "http://x", "apiKey": "k3", "updatedAt": second.updated_at })).await.unwrap();
+        assert!(second.updated_at > 0 && third.updated_at > second.updated_at, "never the same version twice");
+        let e = save(serde_json::json!({ "id": "p", "name": "C", "baseUrl": "http://x", "apiKey": "k2", "updatedAt": second.updated_at })).await.unwrap_err();
+        assert!(matches!(&e, AppError::Conflict(m) if m.starts_with("stale: ") && !m.contains("k2") && !m.contains("k3")), "{e}");
+        assert_eq!(sqlx::query_as::<_, (String, String)>("SELECT name, api_key FROM providers").fetch_one(&db).await.unwrap(), ("B".into(), "k3".into()));
+        assert_eq!(save(serde_json::json!({ "id": "p", "name": "D", "baseUrl": "http://x" })).await.unwrap().name, "D");
+        sqlx::query("DELETE FROM providers").execute(&db).await.unwrap();
+        assert!(save(serde_json::json!({ "id": "p", "name": "E", "baseUrl": "http://x", "updatedAt": third.updated_at })).await.is_err());
+        assert_eq!(sqlx::query_scalar::<_, i64>("SELECT COUNT(*) FROM providers").fetch_one(&db).await.unwrap(), 0);
+    }
 }

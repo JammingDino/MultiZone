@@ -15,6 +15,9 @@ pub struct Provider {
     /// (1 for a local or private one, else no limit), 0 = no limit, n = n. See `provider_queue`.
     #[sqlx(default)]
     pub max_parallel: Option<i64>,
+    /// 0: not saved since the column came, or read by a query that leaves it out.
+    #[sqlx(default)]
+    pub updated_at: i64,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize, sqlx::FromRow)]

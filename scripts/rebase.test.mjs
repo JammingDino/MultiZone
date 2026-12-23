@@ -1,7 +1,7 @@
 // A form left open never writes old values over a newer change, nor drops what was typed (T164).
 import test from "node:test";
 import assert from "node:assert/strict";
-import { keepInStep, meetStored, rebase, toSave } from "../src/lib/rebase.ts";
+import { keepInStep, keepKeys, meetStored, rebase, toSave } from "../src/lib/rebase.ts";
 
 const was = { id: "a", name: "Scans", prompt: "File it", enabled: true, config: { path: "/in", globs: ["*.pdf"] }, steps: [] };
 
@@ -117,4 +117,24 @@ test("the last edit of an item just left goes on top too, and one of a deleted i
   db.now = undefined;
   await assert.rejects(s.save("z", { ...form, prompt: "More" }, write, read), /stale/);
   assert.equal(db.now, undefined);
+});
+
+test("a key typed in a provider's form is saved with the address it was typed for, and the form says so (T275)", async () => {
+  let kept = 0;
+  const s = keepInStep(keepKeys(["apiKey"], ["baseUrl"], () => kept++));
+  const { db, change, write, read } = server({ id: "p", name: "Mine", baseUrl: "https://a", apiKey: "k1", defaultModel: "m1" });
+  let form = { name: "Mine", baseUrl: "https://a", apiKey: "k1", defaultModel: "m1" };
+  s.arrived({ ...db.now }, () => form);
+  change({ defaultModel: "m2" }); // not heard of here
+  form = { ...form, apiKey: "k2" };
+  await s.save("p", form, write, read);
+  assert.deepEqual([db.now.apiKey, db.now.defaultModel, kept], ["k2", "m2", 0], "both kept: nothing to say");
+  form = { ...form, ...s.arrived({ ...db.now }, () => form) };
+  change({ baseUrl: "https://b", name: "Theirs" });
+  form = { ...form, apiKey: "k3" };
+  await s.save("p", form, write, read);
+  assert.deepEqual([db.now.apiKey, db.now.baseUrl, db.now.name, kept], ["k3", "https://a", "Theirs", 1]);
+  form = { ...form, ...s.arrived({ ...db.now }, () => form) };
+  const news = s.arrived(change({ baseUrl: "https://c", apiKey: "k4" }), () => form);
+  assert.deepEqual([news.baseUrl, news.apiKey, kept], ["https://c", "k4", 1], "no key typed here: taken in");
 });
