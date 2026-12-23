@@ -3763,7 +3763,10 @@ export interface Board {
   title: string;
   projectId: string | null;
   createdAt: number;
+  /** The board's revision too: any change moves it on, a rename as well. */
   updatedAt: number;
+  /** When it was last drawn or written on, for lists (`drawnAt` in src/lib/sideList.ts). An app from before 0.23.13 leaves it out. */
+  drawnAt?: number;
   /** When it was pinned to the top of the sidebar's Recent list, if it is. */
   pinnedAt?: number;
   paper: BoardPaper;

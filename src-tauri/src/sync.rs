@@ -19,7 +19,8 @@
 //!   `edited_at` on the other side, the chat goes by whole rows.
 //! - A board changed (differently) on both sides keeps both: the computer's version stays the
 //!   board, the phone's becomes a copy "… (this phone)" on both devices. Board versions and
-//!   board audio stay on their device; a board over 32 MB is not sent.
+//!   board audio stay on their device; a board over 32 MB is not sent. Its place in the lists (`drawn_at`) moves here
+//!   only when what is on it changes, so an app from before that column can't move or reset it.
 //! - Reminders sync, so a phone notifies too; which ones a device has shown (`reminders_fired`)
 //!   stays on it.
 //! - Locked chats, providers, keys, zones and projects stay on their device;
@@ -425,11 +426,15 @@ async fn apply_since(db: &SqlitePool, changes: &[Change], origin: Option<&str>, 
         if skip || names.is_empty() {
             continue;
         }
-        let set: Vec<String> = names
+        let mut set: Vec<String> = names
             .iter()
-            .filter(|c| !pk.iter().any(|p| p == *c))
+            .filter(|c| !pk.iter().any(|p| p == *c) && !(tbl == "boards" && **c == "drawn_at"))
             .map(|c| format!("\"{c}\" = excluded.\"{c}\""))
             .collect();
+        if tbl == "boards" {
+            // Nothing new on it: it keeps its place here. Left out by an older app, `excluded.drawn_at` is NULL: `updated_at`.
+            set.push("drawn_at = CASE WHEN boards.items = excluded.items AND boards.pages = excluded.pages THEN COALESCE(boards.drawn_at, boards.updated_at) ELSE excluded.drawn_at END".into());
+        }
         let conflict = if set.is_empty() { "DO NOTHING".to_string() } else { format!("DO UPDATE SET {}", set.join(", ")) };
         let sql = format!(
             "INSERT INTO {tbl} ({}) VALUES ({}) ON CONFLICT({}) {conflict}",
@@ -630,6 +635,7 @@ fn copy_of(mut row: serde_json::Map<String, Value>, id: String, from: &str) -> C
     row.insert("id".into(), json!(id));
     row.insert("title".into(), json!(format!("{title} ({from})")));
     row.insert("updated_at".into(), json!(crate::commands::now_ts()));
+    row.insert("drawn_at".into(), Value::Null);
     Change { seq: 0, tbl: "boards".into(), id, chat_id: None, deleted: false, row: Some(row) }
 }
 
@@ -1958,6 +1964,106 @@ mod tests {
             assert_eq!(ids(db, "SELECT items FROM boards WHERE id = 'cb'").await, vec!["[5]"]);
         }
         assert_eq!(st.pulled + st.pushed + st.branched, 0, "nothing echoes back");
+    }
+
+    /// Board `b`: its name, what is on it, its revision and its time in the lists.
+    async fn listed(db: &SqlitePool) -> (String, String, i64, i64) {
+        sqlx::query_as("SELECT title, items, updated_at, COALESCE(drawn_at, updated_at) FROM boards WHERE id = 'b'").fetch_one(db).await.unwrap()
+    }
+    async fn edit_board(db: &SqlitePool, body: Value) -> i64 {
+        crate::commands::boards::update(db, "b", &body).await.unwrap().updated_at
+    }
+    fn note() -> Value { json!([{ "t": "note", "x": 0, "y": 0, "w": 9, "h": 9, "s": "hi", "bg": "#fff" }]) }
+
+    #[tokio::test]
+    async fn a_board_renamed_on_either_device_has_its_new_name_and_its_place_on_both() {
+        for on_the_phone in [false, true] {
+            let (p, c) = (pool().await, pool().await);
+            let mut st = SyncState::default();
+            board(&c, "b", "[]", 5).await;
+            run(&p, &c, &mut st).await;
+            let here = if on_the_phone { &p } else { &c };
+            let rev = edit_board(here, json!({ "title": "new" })).await;
+            run(&p, &c, &mut st).await;
+            for db in [&p, &c] { assert_eq!(listed(db).await, ("new".into(), "[]".into(), rev, 5)); }
+            // Drawn on, then renamed before the next sync: up it goes, to when it was drawn on.
+            let drawn = edit_board(here, json!({ "items": note() })).await;
+            let rev = edit_board(here, json!({ "title": "newer" })).await;
+            run(&p, &c, &mut st).await;
+            for db in [&p, &c] { assert_eq!(listed(db).await, ("newer".into(), note().to_string(), rev, drawn)); }
+            run(&p, &c, &mut st).await;
+            run(&p, &c, &mut st).await;
+            assert_eq!(st.pulled + st.pushed + st.branched, 0, "nothing echoes back");
+        }
+    }
+
+    /// Both kept, as two drawings are: the computer's stays the board and the phone's is a new one beside it.
+    #[tokio::test]
+    async fn a_board_renamed_on_one_device_and_drawn_on_at_the_other_keeps_both() {
+        for renamed_on_the_phone in [false, true] {
+            let (p, c) = (pool().await, pool().await);
+            let mut st = SyncState::default();
+            board(&c, "b", "[]", 5).await;
+            run(&p, &c, &mut st).await;
+            let (renamer, drawer) = if renamed_on_the_phone { (&p, &c) } else { (&c, &p) };
+            edit_board(renamer, json!({ "title": "new" })).await;
+            let drawn = edit_board(drawer, json!({ "items": note() })).await;
+            run(&p, &c, &mut st).await;
+            run(&p, &c, &mut st).await;
+            let (kept, copy) = if renamed_on_the_phone { (("b", note().to_string(), drawn), "new (this phone)[]".to_string()) } else { (("new", "[]".to_string(), 5), format!("b (this phone){}", note())) };
+            for db in [&p, &c] {
+                let (title, items, _, at) = listed(db).await;
+                assert_eq!((title.as_str(), items, at), kept, "renamed on the phone: {renamed_on_the_phone}");
+                assert_eq!(ids(db, "SELECT title || items FROM boards WHERE id != 'b' AND drawn_at IS NULL").await, vec![copy.clone()]);
+            }
+            assert_eq!(st.pulled + st.pushed + st.branched, 0, "nothing echoes back");
+        }
+    }
+
+    /// A sync with a phone on 0.23.11: what it sends has no `drawn_at`, and it keeps none of what it gets.
+    async fn run_older(p: &SqlitePool, c: &SqlitePool, st: &mut SyncState) {
+        let mut sent = changes(p, st.local_seq, Some(COMPUTER), i64::MAX).await.unwrap().changes;
+        for r in sent.iter_mut().filter_map(|c| c.row.as_mut()) { r.remove("drawn_at"); }
+        apply_push(c, sent, "phone1", Some(st.remote_seq), 0).await.unwrap();
+        st.local_seq = head(p).await.unwrap();
+        run(p, c, st).await;
+        sqlx::raw_sql("UPDATE sync_meta SET origin = 'computer'; UPDATE boards SET drawn_at = NULL; UPDATE sync_meta SET origin = NULL").execute(p).await.unwrap();
+    }
+
+    /// 0.23.11 doesn't know `drawn_at`: it leaves it out of what it sends and skips it in what it gets.
+    #[tokio::test]
+    async fn a_phone_from_before_drawn_at_neither_resets_nor_moves_a_board() {
+        let (p, c) = (pool().await, pool().await);
+        let mut st = SyncState::default();
+        board(&c, "b", "[]", 5).await;
+        run_older(&p, &c, &mut st).await;
+        edit_board(&c, json!({ "title": "computer's" })).await;
+        run_older(&p, &c, &mut st).await;
+        assert_eq!(ids(&p, "SELECT title FROM boards").await, vec!["computer's"], "the older phone gets the name");
+        let mut now = crate::commands::now_ts() + 1000;
+        for (set, moves) in [("title = 'phone''s'", false), ("paper = 'grid'", false), ("items = '[1]'", true), ("title = 'again'", false)] {
+            now += 1000;
+            let was = listed(&c).await.3;
+            sqlx::query(&format!("UPDATE boards SET {set}, updated_at = ?1")).bind(now).execute(&p).await.unwrap();
+            run_older(&p, &c, &mut st).await;
+            let is = listed(&c).await;
+            assert_eq!((is.2, is.3), (now, if moves { now } else { was }), "{set}");
+            run_older(&p, &c, &mut st).await;
+            assert_eq!(st.pulled + st.pushed + st.branched, 0, "nothing echoes back: {set}");
+        }
+        assert_eq!((listed(&c).await.0, listed(&c).await.1), ("again".into(), "[1]".into()));
+        // Updated, it has each board where it stood there. A rename on either side then moves it on neither.
+        let there = now;
+        let here = listed(&c).await.3;
+        for on in [&p, &c] {
+            edit_board(on, json!({ "title": "last" })).await;
+            run(&p, &c, &mut st).await;
+            assert_eq!((listed(&p).await.3, listed(&c).await.3), (there, here));
+        }
+        // Drawn on, they agree again.
+        edit_board(&p, json!({ "items": note() })).await;
+        run(&p, &c, &mut st).await;
+        assert_eq!(listed(&p).await, listed(&c).await);
     }
 
     #[tokio::test]
