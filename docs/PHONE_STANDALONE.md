@@ -41,7 +41,7 @@
 - **A message brings an archived chat back**, also when it was written on the other device; so does one in a chat of an archived project. A chat the computer archived after that message stays archived.
 - **A chat deleted on one device** takes its event log, checkpoints and terminals with it on the other.
 - **Two versions:** a table or column the older app doesn't know is skipped, and an older app's row never clears what it left out. Each page of changes says which database version it comes from (`schema`). When either side's has changed since the last sync, both send their archived chats and pins once more (`GET /api/sync/changes?marks=1`), because the older app had skipped them. A notebook's card on a board lasts through an app that can't draw it.
-- **A lock taken off** sends the whole chat again, with what was written while it was locked.
+- **A lock taken off** sends the whole chat again, with what was written while it was locked. A lock taken off on the computer also tells the phone (a row `unlocked` in `sync_log`, never sent while the chat is locked), which then sends again what it wrote in its own copy and the computer refused. Only messages the other side doesn't have count as written: on one side, they go into the chat; on both, the phone's become a "(this phone)" branch. A phone from before 0.23.13 skips that row.
 
 **When it runs:** at the app's start, when the phone comes back online or back to the foreground, and after each of its own turns, in the background (the window never waits on it). **Settings → Phone & remote → Sync with my computer** shows "Last synced …" or why not (off, connected to the computer, no paired computer, or the error), with a Sync now button.
 

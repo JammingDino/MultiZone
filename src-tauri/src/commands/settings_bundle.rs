@@ -624,7 +624,7 @@ pub async fn apply(app: &AppHandle, bundle: &Value) -> AppResult<ImportResult> {
     }
     for row in plan.skills.iter().filter(|r| r.disposition != "skip") {
         let out = match from(row.item.clone()) {
-            Ok(input) => crate::commands::skills::upsert_skill(app.state(), input).await.map(|_| ()),
+            Ok(input) => crate::commands::skills::upsert_skill_in(&db, input).await.map(|_| ()),
             Err(e) => Err(e),
         };
         match out {

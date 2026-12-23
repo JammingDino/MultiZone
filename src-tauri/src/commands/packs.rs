@@ -647,6 +647,7 @@ pub(super) fn zone_input(z: &Value, name: String, mcp_map: &HashMap<String, Stri
     let rules = zone_rules(z, settings, here);
     let text = |k: &str| z.get(k).and_then(Value::as_str).map(|s| remap_mcp(s, mcp_map));
     super::zones::ZoneInput {
+        updated_at: None,
         id: None,
         name,
         provider_id: None,
@@ -729,6 +730,7 @@ pub async fn install_seeded(app: &AppHandle, pack: &Value, seed: HashMap<String,
             description: s.get("description").and_then(Value::as_str).map(str::to_string),
             content: s.get("content").and_then(Value::as_str).map(str::to_string),
             enabled: Some(true),
+            updated_at: None,
         };
         match super::skills::upsert_skill(app.state(), input).await {
             Ok(skill) => out.installed.push(Installed { pack_id: pid(&s), kind: "skill", id: skill.id, name }),

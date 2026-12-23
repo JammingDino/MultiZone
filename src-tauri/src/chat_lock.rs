@@ -1119,15 +1119,18 @@ async fn remove_lock(db: &SqlitePool, chat_id: &str, password: &str) -> AppResul
         seal::unseal_root(db, chat_id, &key).await?;
     }
     ensure_rekeyable(db, chat_id).await?;
+    let mut tx = db.begin_with(crate::db::WRITE).await?;
     sqlx::query(
         "UPDATE chats SET lock_kind = NULL, lock_hash = NULL, lock_public = NULL, lock_secret = NULL, lock_secret_app = NULL
           WHERE id = ?1",
     )
     .bind(chat_id)
-    .execute(db)
+    .execute(&mut *tx)
     .await?;
+    // Together, or a phone's old copy of a message could come in before the log says this one is newer.
+    crate::sync::unlocked(&mut tx, chat_id).await?;
+    tx.commit().await?;
     close_everywhere(chat_id);
-    crate::sync::unlocked(db, chat_id).await?;
     Ok(true)
 }
 
