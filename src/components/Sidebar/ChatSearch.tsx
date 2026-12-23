@@ -4,6 +4,7 @@ import { Search, X, Loader2, Library } from "lucide-react";
 import { openEverything } from "@/lib/everything";
 import * as api from "@/lib/tauri";
 import { useApp } from "@/store/app";
+import { relTime } from "@/lib/homeFeed";
 import type { SearchHit } from "@/lib/types";
 import { CHROME_QUIET } from "@/lib/chrome";
 
@@ -18,6 +19,9 @@ import { CHROME_QUIET } from "@/lib/chrome";
  * answered is "which chat was that in", and the answer belongs where the chats
  * normally are.
  */
+
+/** When it was: chats on one subject share their names. */
+const when = (at: number) => <time className="shrink-0 text-2xs font-normal text-[var(--color-text-muted)]">{relTime(at, Date.now())}</time>;
 
 /** The backend marks hits with STX/ETX; see `search.rs`. */
 const OPEN = "\u0002";
@@ -191,8 +195,8 @@ export function ChatSearch({
         <ul className="mt-1 flex min-h-0 flex-1 flex-col gap-0.5 overflow-y-auto">
           {named.map((c) => (
             <li key={c.id}>
-              <button onClick={() => void useApp.getState().setActiveChat(c.id)} className="w-full truncate rounded-md px-2 py-1.5 text-left text-xs font-medium transition hover:bg-[var(--color-panel-hover)] coarse:min-h-10">
-                {c.title}
+              <button onClick={() => void useApp.getState().setActiveChat(c.id)} className="flex w-full items-baseline gap-1.5 rounded-md px-2 py-1.5 text-left text-xs font-medium transition hover:bg-[var(--color-panel-hover)] coarse:min-h-10">
+                <span className="min-w-0 flex-1 truncate">{c.title}</span>{when(c.updatedAt)}
               </button>
             </li>
           ))}
@@ -211,6 +215,7 @@ export function ChatSearch({
                         in {under}
                       </span>
                     )}
+                    <span className="flex-1" />{when(hit.createdAt)}
                   </div>
                   <p className="mt-0.5 line-clamp-2 text-2xs leading-snug text-[var(--color-text-muted)]">
                     <span className="mr-1 opacity-70">
