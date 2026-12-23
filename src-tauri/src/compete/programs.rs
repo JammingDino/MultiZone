@@ -453,6 +453,9 @@ mod tests {
         }
         std::fs::write(t.at("global"), "[filter \"own\"]\n clean = echo mine\n required = true\n").unwrap();
         std::fs::write(t.at("repo/.gitattributes"), "*.bin filter=lfs\n*.own filter=own\n").unwrap();
+        // Changed in length, so `add` reads them again however long ago they were committed: a filter runs only on what is read.
+        std::fs::write(t.at("repo/a.bin"), "bigger\n").unwrap();
+        std::fs::write(t.at("repo/a.own"), "owned\n").unwrap();
         let path = format!("{}:{}", t.at("bin").display(), std::env::var("PATH").unwrap());
         let run = |args: &[String]| {
             let o = Command::new("git").arg("-C").arg(t.at("repo")).args(args).env("PATH", &path).env("GIT_CONFIG_GLOBAL", t.at("global")).output().unwrap();
