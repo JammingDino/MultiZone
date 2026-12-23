@@ -203,3 +203,11 @@ test("half an emoji in what a save sends goes as the unknown-letter sign, and no
   const fine = { items: [n("👍")] };
   assert.equal(wellFormed(fine), fine, "nothing is copied when nothing is wrong");
 });
+
+test("a big save's text holds no half emoji either: the app's web route refuses it as written", async () => {
+  const { packBlob } = await import("../src/lib/boardPages.ts");
+  const n = (s) => ({ t: "note", x: 0, y: 0, w: 9, h: 9, s, bg: "#fff" });
+  const text = await (await packBlob([[0, 2], n("cut \ud83d here"), n("whole 👍 \\ud83d")], async () => {})).text();
+  assert.deepEqual(JSON.parse(text), [[0, 2], n("cut \ufffd here"), n("whole 👍 \\ud83d")]);
+  assert.ok(!/[^\\]\\ud[89a-f]/.test(text));
+});
