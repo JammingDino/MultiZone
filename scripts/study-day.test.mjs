@@ -53,3 +53,11 @@ test("a notebook written up while its board is open takes the place of what it h
   const drawn = [...mine, { t: "stroke", p: [0, 0, 1] }]; // and with a line drawn meanwhile
   assert.deepEqual(mergeKnown(before, drawn, after).map((i) => i.s ?? "a line").sort(), ["Lines", "Readings", "The write-up", "Title", "a line"]);
 });
+
+test("a line found in Everything opens its board at that line", async () => {
+  const { placeOf } = await import("../src/lib/boardSearch.ts"), t = (id, s) => ({ t: "text", id, x: 0, y: 0, s });
+  const pages = [[t("n-0", "Study group"), { t: "stroke", p: [] }], [t("n-1", "Thanks for coming to the room"), t("n-2", "Tuesday at five in\nroom four")]];
+  assert.deepEqual(placeOf(pages, "n-0", ["Room", "four"]), { page: 1, i: 1 }, "the passage starts at the title: the words say where");
+  assert.deepEqual(placeOf(pages, "n-1"), { page: 1, i: 0 });
+  assert.equal(placeOf(pages, "gone"), null);
+});

@@ -5,14 +5,19 @@ import { useApp } from "@/store/app";
 import * as api from "@/lib/tauri";
 import { plainError } from "@/lib/errors";
 import { boardTab, focusedGroup, openTab } from "@/lib/tabLayout";
+import { placeWanted } from "@/lib/boardPages";
 import { phoneNow } from "@/lib/mobileLayout";
 import { onPress } from "@/lib/onPress";
 import { isEmptyNotebook } from "@/lib/notebookEmpty";
 import { RowMore, SIDEBAR_ROW } from "./ChatList";
 import { openBoardMenu } from "./BoardOptions";
 
-/** Open a board's tab in the focused pane. */
-export const openBoard = (id: string) => useApp.getState().updateTabLayout((l) => openTab(l, boardTab(id)));
+/** Open a board's tab in the focused pane; `item` (its id): there, or where `words` are, on whichever page it is. */
+export const openBoard = (id: string, item?: string | null, words?: string[]) => {
+  if (item) placeWanted.set(id, { item, words });
+  useApp.getState().updateTabLayout((l) => openTab(l, boardTab(id)));
+  if (item) window.dispatchEvent(new Event("mz-board-show"));
+};
 
 /** The second press of a double click gives what the first one makes, not another. */
 export function onePress<A extends unknown[]>(make: (...a: A) => Promise<string>) {

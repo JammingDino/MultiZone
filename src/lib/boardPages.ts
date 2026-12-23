@@ -79,6 +79,9 @@ export function applySteps(was: BoardItem[], steps: ([number, number] | BoardIte
   return l;
 }
 
+/** The item each board is to open at (its id, and the words looked for near it), until its tab has gone there; "mz-board-show" tells a tab already open. */
+export const placeWanted = new Map<string, { item: string; words?: string[] }>();
+
 /** The boards open in a tab, each with the list it has from the app and that list's revision (none while shared). */
 export const openLists = new Map<string, () => { rev: number; wire: BoardItem[] } | null>();
 

@@ -2,6 +2,7 @@ import { useCallback, useEffect, useRef, useState, type ReactNode } from "react"
 import { Camera, Check, Circle, FileAudio, FileText, Mic, PanelLeft, PanelRight, Pencil, Plus, RotateCw, Send, Square, Trash2, X } from "lucide-react";
 import * as api from "@/lib/tauri";
 import { useConfirmDelete } from "@/components/common/ConfirmDelete";
+import { Modal, ModalTitle } from "@/components/common/Modal";
 import { plainError } from "@/lib/errors";
 import { isRemote } from "@/lib/remote/transport";
 import { isPhoneApp, phoneStandalone } from "@/lib/remote/phone";
@@ -46,9 +47,9 @@ function shrink(f: File): Promise<string> {
 }
 
 const photos = new Map<string, Promise<string>>();
-/** An entry's photo, fetched once. */
+/** An entry's photo, fetched once; a press shows it large, to check the number by. */
 function Photo({ notebookId, entryId, className }: { notebookId: string; entryId: string; className: string }) {
-  const [src, setSrc] = useState<string | null>(null);
+  const [src, setSrc] = useState<string | null>(null), [large, setLarge] = useState(false);
   useEffect(() => {
     let p = photos.get(entryId);
     if (!p) { p = api.getNotebookPhoto(notebookId, entryId).then((r) => r.src); photos.set(entryId, p); p.catch(() => photos.delete(entryId)); }
@@ -56,7 +57,13 @@ function Photo({ notebookId, entryId, className }: { notebookId: string; entryId
     p.then((s) => { if (on) setSrc(s); }).catch(() => {});
     return () => { on = false; };
   }, [notebookId, entryId]);
-  return src ? <img src={src} alt="Bench photo" className={className} /> : <span className={`${className} bg-[var(--color-panel-hover)]`} />;
+  if (!src) return <span className={`${className} bg-[var(--color-panel-hover)]`} />;
+  return (
+    <>
+      <button type="button" onClick={() => setLarge(true)} title="See it large" aria-label="See the photo large" className="shrink-0 cursor-zoom-in"><img src={src} alt="Bench photo" className={className} /></button>
+      {large && <Modal onClose={() => setLarge(false)} header={<ModalTitle>Photo</ModalTitle>} size="dialog" className="max-w-[92vw] overflow-hidden"><img src={src} alt="Bench photo" className="m-auto max-h-[78vh] max-w-full object-contain" /></Modal>}
+    </>
+  );
 }
 
 const COMPUTER = () => (phoneStandalone() ? (activeConnection() ?? listConnections()[0] ?? null) : null);
@@ -204,7 +211,7 @@ function NotebookBody({ notebookId, out, only, onSee }: { /** the panel lies ove
   useEffect(() => {
     void load(); void loadReminders();
     const offs = [
-      api.onNotebooksChanged((e) => { if (e.id === notebookId) void load(); }),
+      api.onNotebooksChanged((e) => { if (e.id === notebookId) { void load(); void loadReminders(); } }), // a speaker's new name is in the to-dos too
       api.onRemindersChanged(() => void loadReminders()),
     ];
     return () => { offs.forEach((p) => void p.then((off) => off())); };
@@ -397,7 +404,7 @@ function NotebookBody({ notebookId, out, only, onSee }: { /** the panel lies ove
         </p>
       )}
       {onSee && nb.summary && nb.status === "ready" && !recording && <button type="button" onClick={onSee} className="flex items-center justify-center gap-1 rounded bg-[var(--color-accent-fill)] px-2 py-1 text-[var(--color-on-accent)] coarse:min-h-11"><FileText size={13} />See the write-up</button>}
-      {audio && <audio ref={player} controls src={audio} className="h-8 w-full" aria-label="The recording" />}
+      {audio && <audio ref={player} controls src={audio} className="h-8 w-full shrink-0" aria-label="The recording" />}
       {nb.audioMs > 0 && !nb.hasAudio && <p className="text-[var(--color-text-muted)]">The audio was deleted; the notes stay.</p>}
       {names.length > 0 && (
         <div className="flex flex-wrap items-center gap-1" aria-label="Speakers">
@@ -422,10 +429,10 @@ function NotebookBody({ notebookId, out, only, onSee }: { /** the panel lies ove
                   <span className="block text-[var(--color-text-muted)]">{r.body.replace(` · ${nb.title}`, "")}</span>
                   {r.links.slice(-2).map((l, i) => <span key={i} className="block text-[var(--color-text-muted)]">{l.kind === "schedule" ? "Scheduled" : "Sent to"}: {l.name}</span>)}
                   {r.links.length > 2 && <span className="block text-[var(--color-text-muted)]">and {r.links.length - 2} earlier</span>}
-                </span>
-                <input type="datetime-local" aria-label={`When to remind: ${r.title}`} value={asLocal(r.dueAt)} onKeyDown={(e) => e.stopPropagation()}
+                  <input type="datetime-local" aria-label={`When to remind: ${r.title}`} value={asLocal(r.dueAt)} onKeyDown={(e) => e.stopPropagation()}
                   onChange={(e) => { const t = new Date(e.target.value).getTime(); if (t) void api.updateReminder(r.id, { dueAt: t }).catch(fail); }}
-                  className="w-36 shrink-0 rounded border border-[var(--color-border)] bg-[var(--color-bg)] px-1 py-0.5 coarse:min-h-11" />
+                  className="mt-1 max-w-full rounded border border-[var(--color-border)] bg-[var(--color-bg)] px-1 py-0.5 coarse:min-h-11" />
+                </span>
                 <button type="button" onClick={(e) => { e.preventDefault(); void openSendOn(r); }} title="Make this a schedule, or run an automation" aria-label={`Send on: ${r.title}`} aria-expanded={sendOn?.id === r.id}
                   className="shrink-0 rounded p-1 text-[var(--color-text-muted)] hover:text-[var(--color-accent)] coarse:min-h-11 coarse:min-w-11"><Send size={12} /></button>
               </label>
@@ -502,9 +509,10 @@ function NotebookBody({ notebookId, out, only, onSee }: { /** the panel lies ove
               <div key={e.id} className="group flex items-center gap-1.5 rounded px-1 py-0.5 hover:bg-[var(--color-panel-hover)]">
                 <button type="button" disabled={!playable} onClick={() => hear(e.ms ?? 0)} title={playable ? "Hear this moment" : undefined} className="flex min-w-0 flex-1 items-center gap-1.5 text-left disabled:cursor-default">
                   <span className="shrink-0 tabular-nums text-[var(--color-text-muted)]">{when(e)}</span>
-                  {e.photo ? <Photo notebookId={notebookId} entryId={e.id} className="h-10 w-14 shrink-0 rounded object-cover" /> : <span className="shrink-0 rounded bg-[var(--color-panel-hover)] px-1">Reading</span>}
+                  <span className="shrink-0 rounded bg-[var(--color-panel-hover)] px-1">{e.photo ? "Photo" : "Reading"}</span>
                   <span className={`min-w-0 truncate ${e.state === "ok" ? "font-medium" : "text-[var(--color-text-muted)]"}`}>{e.state === "ok" ? reading(e) : e.state === "reading" ? "reading the photo…" : "to check"}</span>
                 </button>
+                {e.photo && <Photo notebookId={notebookId} entryId={e.id} className="h-10 w-14 rounded object-cover" />}
                 <button type="button" onClick={() => void ask({ name: reading(e) || "this reading", detail: `It comes out of the table${e.photo ? ", with its photo" : ""}. This can't be undone.` }).then((yes) => { if (yes) dropEntry(e); })} title="Remove" aria-label="Remove" className="rounded p-0.5 text-[var(--color-text-muted)] opacity-0 hover:text-[var(--color-danger-ink,#e5484d)] group-hover:opacity-100 focus:opacity-100"><X size={11} /></button>
               </div>
             );
