@@ -521,6 +521,7 @@ fn build_router(state: ApiState) -> Router {
         .route("/api/goals/:id/changes", get(h::goal_changes))
         .route("/api/goals/:id/apply", post(h::apply_goal_changes))
         .route("/api/goals/:id/resume", post(h::resume_goal))
+        .route("/api/goals/:id/merge", get(h::goal_merge_preview).post(h::merge_goal))
         .route("/api/goals/:id/cancel", post(h::cancel_goal))
         .route("/api/goals/:id/checkin", post(h::check_in_goal))
         .route("/api/goals/:id/items", get(h::goal_items).post(h::set_goal_items))

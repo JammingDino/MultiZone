@@ -186,13 +186,15 @@ pub const ROUTES: &[RouteDef] = &[
     r("POST", "/api/goals/:id/apply", "Apply a folder-copy goal's changes to the user's folder, all or none (a file the user changed since it was copied, which the workers also changed, makes it refuse and write nothing); checkpointed on the lead's chat. {tree?}: the `tree` that /changes gave; if the workers changed the copy since, 409 (\"stale: …\") and nothing is applied. Without it, what is in the copy now is applied. The user's own yes: an agent's is refused. {applied: [files]}"),
     r("POST", "/api/goals/:id/pause", "Pause: workers finish the item in hand, nothing new starts, check-ins stop"),
     r("POST", "/api/goals/:id/resume", "Resume a paused goal, or one stopped at its cap ({capUsd?} sets a new cap; an agent may lower it, raising it is the user's)"),
+    r("GET", "/api/goals/:id/merge", "A finished code goal: what Merge would do, {into (the branch it started from), from (the goal branch), files (how many change), merged (nothing left to merge)}"),
+    r("POST", "/api/goals/:id/merge", "Merge a finished code goal's branch into the branch it started from, in the user's folder → {into, from, files}. Refused, leaving the folder as it was, when another branch is checked out, a merge is under way, uncommitted changes are in the way, or it conflicts. Never pushes. The user's own yes: an agent's is refused"),
     r("POST", "/api/goals/:id/cancel", "Cancel: workers stop. Code goals: uncommitted work is committed on each item's branch, then worktrees go (one that can't be committed stays). A general goal's copy or scratch folders are kept, and apply still works"),
     r("POST", "/api/goals/:id/checkin", "Check in now: the lead reads the board and the user's new card answers, may re-plan or ask, and writes a check-in card"),
     r("GET", "/api/goals/:id/items", "The goal's sub-agents: its plan's items, each with status (pending|working|merged|done|failed|skipped), chatId (the worker's chat, once started), attempts (its tries), note and spentUsd (what its worker has cost)"),
-    r("POST", "/api/goals/:id/items/:itemId/retry", "Retry an item that couldn't finish (status failed): it goes back to pending and starts again, one more try, when a worker is free; its \"couldn't finish\" question is closed. 400 for an item in any other state or a goal that is done or cancelled"),
+    r("POST", "/api/goals/:id/items/:itemId/retry", "Retry an item that couldn't finish (status failed): it goes back to pending and starts again, one more try, when a worker is free; its \"couldn't finish\" question is closed. 400 for an item in any other state or a goal that is cancelled, or when the spending limit is in the way. A finished goal, or one stopped at its limit, goes on again. {capUsd?}: a new spending limit when the old one is in the way (the user's to give: an agent may only lower it)"),
     r("POST", "/api/goals/:id/board", "Show the goal on a board, in detail: {board? (its id, or \"new\" for a new board named after the goal; none: the goal's own results board, else a new board), x?, y?, w?, h? (sized to its sub-agents), page? (1-based)}. Puts the board item {t: \"goal\", goal, x, y, w, h}: a frame with the lead's chat on the left and a card for each sub-agent on the goal's line, showing what it is doing now, its spend and its tries; the line into one that works is lit, a finished one is grey and small with a tick, a failed one amber with Retry. Only the goal's id is stored; guests, public links, live sharing and the board's shared chat get it as an empty {t: \"chat\", chat: \"\"} box, and a guest's save can't add one or point one at a goal. POST /api/boards/:id/cards/open {chat} goes into a sub-agent's card as into any chat card. 201 {board, item, made (a new board)}; 404 for a goal or board that isn't there"),
     r("POST", "/api/goals/:id/items", "Replace the items not yet started ({items: [{title|step, detail?, acceptance?, model? (this item's own model; default the worker zone's)}]}); finished and working items stay"),
-    r("POST", "/api/goal-cards/:id", "Answer a card: {rating? 1-10, ticked?, comment?}. It reaches the lead at the next check-in. The user's own review: an agent's is refused"),
+    r("POST", "/api/goal-cards/:id", "Answer a card: {rating? 1-10, ticked?, comment?}, or {waiting: true} to put it back to waiting (undo of a tick; a rated or commented card keeps its answer). It reaches the lead at the next check-in. The user's own review: an agent's is refused"),
 
     // Projects the model sets up, and the icons it draws
     r("POST", "/api/projects/:id/setup", "Name a new project, pick its icon and colour, and make its folder, from its opening message ({chatId, prompt, iconIds, colors})"),
@@ -705,6 +707,8 @@ pub const COVERAGE: &[(&str, Coverage)] = &[
     ("goals::goal_changes", Route("GET /api/goals/:id/changes")),
     ("goals::apply_goal_changes", Route("POST /api/goals/:id/apply")),
     ("goals::resume_goal", Route("POST /api/goals/:id/resume")),
+    ("goals::goal_merge_preview", Route("GET /api/goals/:id/merge")),
+    ("goals::merge_goal", Route("POST /api/goals/:id/merge")),
     ("goals::cancel_goal", Route("POST /api/goals/:id/cancel")),
     ("goals::check_in_goal", Route("POST /api/goals/:id/checkin")),
     ("goals::set_goal_items", Route("POST /api/goals/:id/items")),
@@ -1838,6 +1842,14 @@ pub async fn apply_goal_changes(State(st): State<ApiState>, Path(id): Path<Strin
     Ok(Json(commands::goals::apply_goal_changes(st.app.clone(), id, tree).await?).into_response())
 }
 
+pub async fn goal_merge_preview(State(st): State<ApiState>, Path(id): Path<String>) -> ApiResult<Response> {
+    Ok(Json(commands::goals::goal_merge_preview(st.app.clone(), id).await?).into_response())
+}
+
+pub async fn merge_goal(State(st): State<ApiState>, Path(id): Path<String>) -> ApiResult<Response> {
+    Ok(Json(commands::goals::merge_goal(st.app.clone(), id).await?).into_response())
+}
+
 pub async fn pause_goal(State(st): State<ApiState>, Path(id): Path<String>) -> ApiResult<Response> {
     Ok(Json(commands::goals::pause_goal(st.app.clone(), id).await?).into_response())
 }
@@ -1868,7 +1880,8 @@ pub async fn answer_goal_card(State(st): State<ApiState>, Path(id): Path<String>
     let rating = body.get("rating").and_then(Value::as_i64);
     let ticked = body.get("ticked").and_then(Value::as_bool);
     let comment = body.get("comment").and_then(Value::as_str).map(str::to_string);
-    Ok(Json(commands::goals::answer_goal_card(st.app.clone(), id, rating, ticked, comment).await?).into_response())
+    let waiting = body.get("waiting").and_then(Value::as_bool);
+    Ok(Json(commands::goals::answer_goal_card(st.app.clone(), id, rating, ticked, comment, waiting).await?).into_response())
 }
 
 pub async fn setup_new_project(
@@ -3639,8 +3652,12 @@ pub async fn goal_items(State(st): State<ApiState>, Path(id): Path<String>) -> A
     Ok(Json(crate::goals::items_with_spend(&st.db, &g).await?).into_response())
 }
 
-pub async fn retry_goal_item(State(st): State<ApiState>, Path((id, item)): Path<(String, String)>) -> ApiResult<Response> {
-    Ok(Json(commands::goals::retry_goal_item(st.app.clone(), id, item).await?).into_response())
+pub async fn retry_goal_item(State(st): State<ApiState>, agent: Option<axum::Extension<crate::api::FromAgent>>, Path((id, item)): Path<(String, String)>, body: Option<Json<Value>>) -> ApiResult<Response> {
+    let cap = typed(&body.map(|Json(b)| b).unwrap_or_default(), "capUsd", "a number of dollars")?;
+    if agent.is_some() {
+        crate::api::credentials::goal_resumed(&st.db, &id, cap).await?;
+    }
+    Ok(Json(commands::goals::retry_goal_item(st.app.clone(), id, item, cap).await?).into_response())
 }
 
 pub async fn goal_to_board(State(st): State<ApiState>, Path(id): Path<String>, body: Option<Json<Value>>) -> ApiResult<Response> {
@@ -5585,7 +5602,7 @@ mod tests {
             ("quick_chat", "agent_makes_chat(&st, &agent, None, None).await?"), ("import_chats", "agent_makes_chat(&st, &agent,"),
             ("import_chats_upload", "agent_makes_chat(&st, &agent,"), ("import_markdown", "agent_makes_chat(&st, &agent,"), ("agent_settings_check", "spending_loosened(incoming, &current)"),
             ("agent_zone_check", "credentials::zone_limit(db, id, body.max_tokens).await?"), ("import_settings", "credentials::zone_limit(&st.db, &row.target_id,"), ("update_goal_template", "credentials::template_cap(&st.db, &id, &body).await?"),
-            ("upsert_scheduled_run", "credentials::run_filed(&st.db, agent, &run).await?"), ("schedule_reminder", "agent.as_ref().map("), ("create_goal", "goal.from_agent = agent"), ("resume_goal", "credentials::goal_resumed(&st.db, &id, cap).await?"), ("create_goal", "credentials::goal_cap(body"), ("upsert_trigger", "credentials::trigger_input(&st.db, agent, &t).await?"),
+            ("upsert_scheduled_run", "credentials::run_filed(&st.db, agent, &run).await?"), ("schedule_reminder", "agent.as_ref().map("), ("create_goal", "goal.from_agent = agent"), ("resume_goal", "credentials::goal_resumed(&st.db, &id, cap).await?"), ("retry_goal_item", "credentials::goal_resumed(&st.db, &id, cap).await?"), ("create_goal", "credentials::goal_cap(body"), ("upsert_trigger", "credentials::trigger_input(&st.db, agent, &t).await?"),
             ("set_chat_smart", "credentials::chat_smart(&st.db, &id).await?"), ("set_chat_models", "credentials::chat_models(&st.db, &id).await?"), ("refresh_zone_snapshot", "credentials::snapshot_retaken(&st.db, &id,"), ("delete_zone", "credentials::zone_deleted(&st.db, &id).await?"),
             ("agent_zone_check", "credentials::fallback_kept(db, id,"), ("import_settings", "credentials::fallback_kept(&st.db, &row.target_id,"), ("agent_project_check", "credentials::project_zone_kept(&st.db,"), ("agent_settings_check", "credentials::base_zone_kept(&st.db,"),
             ("path_context", "agent_place_check(&st.db, &agent, &path).await?"), ("read_workspace_file", "agent_place_check(&st.db, &agent, &path).await?"),

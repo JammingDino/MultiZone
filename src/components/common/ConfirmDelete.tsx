@@ -11,6 +11,7 @@ export function ConfirmDelete({
   name,
   detail,
   action = "Delete",
+  button = action,
   onConfirm,
   onCancel,
 }: {
@@ -18,6 +19,8 @@ export function ConfirmDelete({
   detail?: string;
   /** The verb, when it isn't a delete: "Revoke". */
   action?: string;
+  /** The button's word, when the title's verb reads badly on it. */
+  button?: string;
   onConfirm: () => void;
   onCancel: () => void;
 }) {
@@ -37,7 +40,7 @@ export function ConfirmDelete({
             onClick={onConfirm}
             className="rounded border border-[var(--color-danger)]/50 px-3 py-1.5 text-xs coarse:min-h-11 coarse:px-4 focus-visible:outline focus-visible:outline-2 focus-visible:outline-[var(--color-accent)] text-[var(--color-danger-ink)] transition hover:bg-[var(--color-danger)]/10"
           >
-            {action}
+            {button}
           </button>
         </div>
       </div>
@@ -115,7 +118,7 @@ export function DeleteProjectDialog({
 /** What deleting a zone does to what used it. */
 export const ZONE_GOES = "Chats that used it stay, on no zone. Scheduled runs go on with the default zone, and automations that use it need another. This can't be undone.";
 
-type Ask = { name: string; detail?: string; action?: string };
+type Ask = { name: string; detail?: string; action?: string; button?: string };
 
 /**
  * `confirm()` in the page instead of the browser's: `await ask({name})` is true
@@ -125,6 +128,6 @@ export function useConfirmDelete(): [(a: Ask) => Promise<boolean>, ReactNode] {
   const [req, setReq] = useState<(Ask & { resolve: (ok: boolean) => void }) | null>(null);
   const ask = useCallback((a: Ask) => new Promise<boolean>((resolve) => setReq({ ...a, resolve })), []);
   const done = (ok: boolean) => { setReq(null); req?.resolve(ok); };
-  const dialog = req && <ConfirmDelete name={req.name} detail={req.detail} action={req.action} onConfirm={() => done(true)} onCancel={() => done(false)} />;
+  const dialog = req && <ConfirmDelete name={req.name} detail={req.detail} action={req.action} button={req.button} onConfirm={() => done(true)} onCancel={() => done(false)} />;
   return [ask, dialog];
 }
