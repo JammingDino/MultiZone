@@ -450,7 +450,7 @@ mod tests {
             let _asked = ask("c4");
             assert!(!held(&pool, "c4", &z).await);
             assert_eq!(names(&pool, "c4", &z).await.len(), tools().len());
-            assert!(held(&pool, "c1", &z).await, "another chat is not asked");
+            assert!(held(&pool, "c-unasked", &z).await, "another chat is not asked");
         }
         assert!(held(&pool, "c4", &z).await);
     }
