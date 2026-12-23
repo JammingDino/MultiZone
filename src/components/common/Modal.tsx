@@ -4,6 +4,7 @@ import { createPortal } from "react-dom";
 import { useDismissOnEscape } from "@/lib/useDismissOnEscape";
 import { useDialogFocus } from "@/lib/useDialogFocus";
 import { useBackDismiss } from "@/lib/useBackDismiss";
+import { useReported } from "@/lib/reportError";
 import { CHROME_QUIET } from "@/lib/chrome";
 
 /**
@@ -77,6 +78,11 @@ export function Modal({
   // modal in the app goes through this component, so this one line is what
   // makes back work in Settings, the zone editor and the rest of them.
   useBackDismiss(true, onClose);
+  useLayoutEffect(() => {
+    const count = (by: number) => useReported.setState((s) => ({ dialogs: s.dialogs + by }));
+    count(1);
+    return () => count(-1);
+  }, []);
   const panelRef = useRef<HTMLDivElement>(null);
   useDialogFocus(panelRef);
   const headerId = useId();

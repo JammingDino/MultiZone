@@ -26,6 +26,7 @@ import { byId } from "@/lib/byId";
 import { usePoll } from "@/lib/usePoll";
 import type { Board, Chat, Project } from "@/lib/types";
 import { DeleteProjectDialog } from "@/components/common/ConfirmDelete";
+import { ErrorToasts } from "@/components/common/ErrorToasts";
 
 const NO_BOARDS: Board[] = [];
 const TABS = ["recent", "projects", "boards"] as const;
@@ -372,6 +373,7 @@ export function Sidebar() {
         )}
       </div>
 
+      <ErrorToasts drawer />
       {/* Everything you have made; work that runs on its own; the app's own places. Named, always: icons alone had to be learned. */}
       <nav aria-label="Places" className="flex shrink-0 justify-between border-t border-[var(--color-border)] px-1 py-1 @[17rem]:px-2">
         {foot(<Library size={18} />, "Everything", () => { away(); openEverything(); })}

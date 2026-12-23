@@ -17,8 +17,10 @@ export interface Reported {
   undo?: () => void;
 }
 
-export const useReported = create<{ items: Reported[]; dismiss: (id: number) => void }>((set) => ({
+/** `dialogs`: how many are open (each `Modal` counts itself): a notice stands above them, never in what they cover. */
+export const useReported = create<{ items: Reported[]; dialogs: number; dismiss: (id: number) => void }>((set) => ({
   items: [],
+  dialogs: 0,
   dismiss: (id) => set((s) => ({ items: s.items.filter((i) => i.id !== id) })),
 }));
 

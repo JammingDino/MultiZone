@@ -59,7 +59,7 @@ function GoalsHome() {
   const form = !phoneStandalone() && <NewGoal />;
   return (
     <div className="space-y-6">
-      <div>
+      <div className="mz-goals-head">
         <h1 className="flex items-center gap-2 text-lg font-semibold"><Flag size={18} style={{ color: "var(--color-accent)" }} /> Goals</h1>
         <p className="mt-1 text-sm text-[var(--color-text-muted)]">
           Hand over work that takes days. A lead plans it, workers do it, and you comment on the cards as they go.

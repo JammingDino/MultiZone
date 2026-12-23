@@ -702,3 +702,16 @@ The 2 judged worse than before are the four-pane screen at laptop size, where th
 - A reading or a photo could be added before recording in 0.23.11; the notebook card offers them once there is a recording.
 
 **Limits.** Stills only: no motion, hover, pen or speed. Chromium, a mock model and made-up data. The guest page comes from an app built on 23 December. The Automations and Schedules pages were left out. The last small changes to the notebook were marked by one marker.
+
+**Follow-ups, marked again (T276, 24 Dec).** Only the changed screens, against this branch before the change, two fresh markers, 16 pairs each marked twice: 6.12 to 6.29, newer better 18, older 4, same 10. The older ones were all the notebook card on a laptop, which had two bare icons beside its buttons; they became named buttons, and one more marker preferred the new card in 4 of 4 pairs, at the same score (6.92). Scores compare only inside each marking.
+
+| Screen | Before | After | Newer / older / same | What changed |
+|---|---|---|---|---|
+| Archived notice, phone sidebar | 6.17 | 6.67 | 2 / 0 / 0 | it stands at the foot of the sidebar, not on New chat |
+| Archived notices, phone | 5.33 | 5.92 | 2 / 0 / 0 | under the tabs, not on them |
+| Archived notices, laptop | 5.75 | 6.00 | 2 / 0 / 0 | higher up, off Send; the markers judged the board behind, not the notice |
+| Goals window opened on the Grid | 6.00 | 6.44 | 6 / 0 / 0 | "Goals" and its introduction are not said twice |
+| A meeting's board | 6.15 | 6.38 | 6 / 0 / 2 | the card stands above its write-up, its left edge in line |
+| Four panes at once | 5.71 | 5.71 | 0 / 0 / 4 | only the edge of cut code in dark |
+
+Two of the three low marks were partly the pictures' fault. The script had zoomed the Grid by itself, where a real click brings the whole window into view, and the browser had kept a board's view from another screen size, so a meeting's board looked half empty. These pictures use a real click and a first opening. Four panes at once need a decision: on a laptop four columns are too narrow for a chat and a board, whatever is polished inside them.
