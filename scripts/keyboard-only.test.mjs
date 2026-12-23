@@ -50,3 +50,10 @@ test("a board item picked with . or , is said by kind and words", async () => {
   assert.match(tab, /e\.key === "\." \|\| e\.key === ","/);
   assert.match(tab, /role="status" className="sr-only" data-board-said/);
 });
+
+test("automations: Run now is said, history says it is open, the folder box has its own name", () => {
+  const s = src("components/Settings/tabs/AutomationsTab.tsx");
+  assert.match(s, /role="status" className="sr-only">\{started\}/);
+  assert.match(s, /title="Run history" aria-expanded=/);
+  assert.match(src("components/Settings/AutomationSource.tsx"), /aria-label="Folder"/);
+});

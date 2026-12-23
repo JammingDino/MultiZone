@@ -57,7 +57,7 @@ export function SourceFields({ draft, set, setConfig }: { draft: Pick<TriggerInp
         <>
           <Field label="Folder">
             <div className="flex gap-2">
-              <input className={INPUT} value={draft.config.path ?? ""} onChange={(e) => setConfig({ path: e.target.value })} placeholder="/Users/me/Scans" />
+              <input aria-label="Folder" className={INPUT} value={draft.config.path ?? ""} onChange={(e) => setConfig({ path: e.target.value })} placeholder="/Users/me/Scans" />
               {/* A phone or another computer has no picker for this one's folders. */}
               {onComputer() && !phoneStandalone() && (
                 <button type="button" className={`${BTN} shrink-0`} onClick={() => { open({ directory: true, multiple: false }).then((p) => { if (typeof p === "string") setConfig({ path: p }); }).catch(reportError("Couldn't open the folder picker")); }}>Choose…</button>
