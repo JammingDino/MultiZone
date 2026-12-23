@@ -461,6 +461,24 @@ Measured 17 December 2026 (w3), branch `work/w3-boardagent` against the commit i
 
 The same lists are saved: the board checks below pass, and `scripts/board-held.test.mjs` and `board-live.test.mjs` check the steps and the merge (2,000 random rounds against the merge by contents).
 
+### Two fingers on a board (T217, 23 December)
+
+The long frames of a pinch, 62 to 335 ms, were the app's, not the script's: the first touch after the page loads makes the bars grow to finger size 350 ms after the finger lifts, and their size (`--cell`) was passed on to every word in every chat card, whose style was all worked out again. It happens once a page load, and hardly shows on a board without cards, which is why the older numbers above are small. The size now stops at the cards, and the bars wait while a finger is down.
+
+A production build of each side in one app, Chromium on an M4 Pro, in turn, 3 rounds each, through the lock. 24 chat cards, 6 of them writing; *both* adds 40 notes and a window card. The longest frame of the first pinch and the 0.9 s after it, ms, median (worst):
+
+| First pinch | 4K, full speed | Surface, full speed | 4K, slowed 4x | Surface, slowed 4x |
+|---|---|---|---|---|
+| Chat cards | 72 (84) → **7** (48) | 53 (64) → **9** (10) | 131 (359) → **23** (24) | 185 (185) → **59** (97) |
+| Both | 59 (65) → **9** (16) | 98 (98) → **7** (105) | 130 (166) → **32** (75) | 93 (106) → **15** (17) |
+| 40 notes | 10 (13) → 12 (36) | 4 (10) → 4 (6) | 15 (18) → 15 (17) | 18 (19) → 14 (18) |
+
+The Mac was busy (load 9 to 22), so single frames of 10 to 50 ms come and go on both sides. Not different beyond that: later pinches, the first 250 ms of a pinch, one finger panning and drawing, wheel zoom, wheel pan and a trackpad's pinch (a p95 of 2 ms or less after, at 4K and full speed).
+
+**The slide on letting go.** Two fingers report one after the other, and the middle between them was kept between the two reports. When the page ran behind, a quick pinch then left at that false speed: with the page slowed 6 and 12x, 24 of 32 quick pinches slid more than 30 px (median 132, worst 1,965). Now 32 of 32 stay within 2 px.
+
+**Left:** letting go of a pinch over writing cards still has a frame of 25 to 60 ms when slowed 4x, as before.
+
 ### What is left
 
 | Over the goal | Now | What stops it |

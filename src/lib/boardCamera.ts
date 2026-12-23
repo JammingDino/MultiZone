@@ -66,7 +66,7 @@ export const notched = (e: { deltaMode: number; wheelDeltaY?: number; wheelDelta
 
 type Place = [x: number, y: number, t: number];
 /** Adds where a hand is to its last 70 ms. Two fingers report one after the other with the same time: between them their middle is out by
- * half a step, and a quick pinch that kept it slid off sideways (300 px at worst) as it was let go. */
+ * half a step, and a quick pinch that kept it slid off sideways (hundreds of px on a busy page) as it was let go. */
 export const keepTrail = (way: Place[], x: number, y: number, t: number) => {
   if (way[way.length - 1]?.[2] === t) way.pop();
   way.push([x, y, t]);
