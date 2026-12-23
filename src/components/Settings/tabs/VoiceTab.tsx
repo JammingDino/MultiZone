@@ -10,6 +10,7 @@ import type { Provider } from "@/lib/types";
 import { reportError } from "@/lib/reportError";
 import { OptionCards, SettingSelect, SliderRow } from "../controls";
 import { LocalDictation, LOCAL_STT_PROVIDER } from "../LocalDictation";
+import { TypedInput } from "@/components/common/Typed";
 
 // The phone app (0.24) records in its window too, and has no local engine.
 const recordsHere = () => isRemote() || isPhoneApp();
@@ -233,11 +234,11 @@ export function VoiceTab() {
       <section>
         <h3 className="mb-1 text-sm font-medium">Language</h3>
         <p className="mb-3 text-xs text-[var(--color-text-muted)]">e.g. <span className="font-mono">en</span>. Empty: found out by itself.</p>
-        <input
+        <TypedInput
           type="text"
           aria-label="Dictation language"
           value={appSettings.sttLanguage}
-          onChange={(e) => setAppSettings({ sttLanguage: e.target.value.trim() })}
+          onSave={(v) => setAppSettings({ sttLanguage: v.trim() })}
           placeholder="automatic"
           spellCheck={false}
           className="w-32 rounded border border-[var(--color-border)] bg-[var(--color-bg)] px-2 py-1.5 text-sm outline-none focus:border-[var(--color-accent)]"

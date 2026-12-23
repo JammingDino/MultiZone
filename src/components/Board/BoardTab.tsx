@@ -1046,7 +1046,7 @@ function OpenBoard({ boardId, onGone }: { boardId: string; onGone: () => void })
     metaRef.current = { paper: b.paper, paperColor: b.paperColor, touch: b.touch, pressure: b.pressure, unit: b.unit ?? "px", scale: b.scale ?? 1 };
     setMeta(metaRef.current);
   };
-  const [askSound, soundDialog] = useConfirmDelete();
+  const [askFirst, askDialog] = useConfirmDelete();
   const sound = useBoardSound({ boardId, source: SOURCE, replay, recAt, events: recEvents, redraw: () => redraw(), save: () => save(), say: (m) => setNote(m) });
 
   const commit = useCallback((to: BoardItem[]) => {
@@ -1643,9 +1643,12 @@ function OpenBoard({ boardId, onGone }: { boardId: string; onGone: () => void })
     const now = out[i];
     if (from?.t === "auto" && now?.t === "shape" && now.cn && !was && cards.current?.autoOn(from.trigger)) {
       const into = useApp.getState().chats.find((c) => c.id === (out.find((it) => it.t === "chat" && it.id === now.b) as BoardChat | undefined)?.chat)?.title || "this chat";
-      if (!window.confirm(`This automation is on. With every run, ${hands ? `${hands}'s` : "its"} answer will go into "${into}" and that chat will answer it, which spends. Connect it?`)) {
-        const { cn: _c, ...rest } = now; out = [...out]; out[i] = rest;
-      }
+      // It stays a plain line until the yes. (window.confirm can't ask in the app window: it is always yes there.)
+      const { cn: _c, ...rest } = now; out = [...out]; out[i] = rest;
+      void askFirst({ action: "Connect to", button: "Connect", name: into, detail: `This automation is on. With every run, ${hands ? `${hands}'s` : "its"} answer goes into this chat, which answers it, and that spends.` }).then((yes) => {
+        const at = yes ? strokes.current.findIndex((it) => "id" in it && it.id === now.id) : -1;
+        if (at >= 0) commit(ownArrow(strokes.current, at));
+      });
     }
     return out;
   };
@@ -4151,7 +4154,7 @@ function OpenBoard({ boardId, onGone }: { boardId: string; onGone: () => void })
               </>
             )}
             <span className="text-xs tabular-nums text-[var(--color-text-muted)]">{clock(sound.mode === "idle" ? sound.ms : sound.pos)}</span>
-            <button type="button" aria-label="Delete the recording" title="Delete the recording (the strokes stay)" onClick={async () => { if (await askSound({ name: "Recording", detail: "The sound can't be brought back. What you drew stays." })) void sound.remove(); }} className="rounded text-[var(--color-text-muted)] hover:text-[var(--color-text)]"><Trash2 /></button>
+            <button type="button" aria-label="Delete the recording" title="Delete the recording (the strokes stay)" onClick={async () => { if (await askFirst({ name: "Recording", detail: "The sound can't be brought back. What you drew stays." })) void sound.remove(); }} className="rounded text-[var(--color-text-muted)] hover:text-[var(--color-text)]"><Trash2 /></button>
           </span>
         );
   const foldTop = <EdgeTab inline side="top" what="board actions" open onToggle={() => setApp({ boardTopShown: false })} className="" />;
@@ -4306,7 +4309,7 @@ function OpenBoard({ boardId, onGone }: { boardId: string; onGone: () => void })
       />
       <div aria-hidden className="pointer-events-none absolute inset-0 overflow-hidden"><div ref={mathLayer} className="absolute left-0 top-0 origin-top-left" /></div>
       <div ref={cardsHost} className="mz-gc-host" onFocus={focusSeen} />
-      {soundDialog}
+      {askDialog}
       <div ref={emptyHost} aria-hidden className="pointer-events-none absolute left-0 top-0" />
       <canvas ref={overCv} aria-hidden className="pointer-events-none absolute left-0 top-0" width={0} height={0} />
       {liveCards.map((l) => createPortal( // the real chat in each card that has one ready; Esc gives the keys back (and glides back)

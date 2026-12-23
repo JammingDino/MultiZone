@@ -118,7 +118,7 @@ export function ModelCombobox({ value, onChange, options, placeholder, className
       <input
         ref={inputRef}
         id={id}
-        value={value}
+        value={filter ?? value} // as typed: a saved value comes back a moment later
         placeholder={placeholder}
         aria-label={label}
         className={className}

@@ -16,6 +16,7 @@ import { QuickAssistantSection } from "../QuickAssistant";
 import { isPhoneApp } from "@/lib/remote/phone";
 import { IS_MAC } from "@/lib/shortcuts";
 import { ReviewerModel } from "@/components/common/ReviewerModel";
+import { TypedInput } from "@/components/common/Typed";
 
 /** A setting that is one number: its name and line on the left, the field on the right; stacked on a phone. */
 const ONE_NUMBER = "grid grid-cols-[minmax(0,1fr)_auto] items-center gap-x-6 narrow:block [&>p]:mb-0 narrow:[&>p]:mb-3 [&>:last-child]:col-start-2 [&>:last-child]:row-span-2 [&>:last-child]:row-start-1 [&>:last-child]:w-64";
@@ -281,11 +282,11 @@ export function ChatTab() {
       <section data-search="ocr|images|recognition|ocr fallback">
         <h3 className="mb-1 text-sm font-medium">Reading text in pictures</h3>
         <p className="mb-3 text-xs text-[var(--color-text-muted)]">For models that can't see pictures. The language of the text, as a three-letter code: eng for English.</p>
-        <input
+        <TypedInput
           type="text"
           aria-label="Text recognition language"
           value={appSettings.ocrLanguage}
-          onChange={(e) => setAppSettings({ ocrLanguage: e.target.value.trim() })}
+          onSave={(v) => setAppSettings({ ocrLanguage: v.trim() })}
           placeholder="eng"
           spellCheck={false}
           className="w-32 rounded border border-[var(--color-border)] bg-[var(--color-bg)] px-2 py-1.5 text-sm outline-none focus:border-[var(--color-accent)]"
@@ -517,7 +518,7 @@ export function AgentsTab() {
         <p className="mb-3 text-xs text-[var(--color-text-muted)]">
           Your own SearXNG server, tried first (needs “json” in search.formats). Empty: built-in engines.
         </p>
-        <input
+        <TypedInput
           type="text"
           inputMode="url"
           aria-label="SearXNG address"
@@ -525,7 +526,7 @@ export function AgentsTab() {
           autoCapitalize="off"
           value={appSettings.searxngUrl ?? ""}
           placeholder="http://192.168.1.9:8080"
-          onChange={(e) => setAppSettings({ searxngUrl: e.target.value })}
+          onSave={(searxngUrl) => setAppSettings({ searxngUrl })}
           className="w-full rounded border border-[var(--color-border)] bg-[var(--color-panel)] px-2 py-1.5 font-mono text-xs"
         />
       </section>
@@ -535,13 +536,13 @@ export function AgentsTab() {
           For zones with browser tools. Empty: Chrome, Edge, Chromium or Brave.
         </p>
         <More className="mb-3 mt-1">It runs in a throwaway profile with none of your logins, deleted when it closes. Submitting a form, signing in or paying follows the Submit approval rule.</More>
-        <input
+        <TypedInput
           type="text"
           aria-label="Browser program"
           spellCheck={false}
           value={appSettings.browserPath ?? ""}
           placeholder={IS_MAC ? "/Applications/Google Chrome.app/Contents/MacOS/Google Chrome" : "Found automatically"}
-          onChange={(e) => setAppSettings({ browserPath: e.target.value })}
+          onSave={(browserPath) => setAppSettings({ browserPath })}
           className="w-full rounded border border-[var(--color-border)] bg-[var(--color-panel)] px-2 py-1.5 font-mono text-xs"
         />
         <KeptBrowserProfiles />

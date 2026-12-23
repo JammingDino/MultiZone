@@ -10,6 +10,7 @@ import { runFileName, runFromFile, runToFile, templateGaps, type RunInput } from
 import { ChangedNote, GoneNote, Field, SettingSelect } from "../controls";
 import { EmptyState } from "@/components/common/EmptyState";
 import { useConfirmDelete } from "@/components/common/ConfirmDelete";
+import { oneAtATime } from "@/lib/oneAtATime";
 
 const INPUT = "w-full rounded border border-[var(--color-border)] bg-[var(--color-panel)] px-2 py-1.5 text-sm outline-none focus:border-[var(--color-accent)]";
 const SMALL = "min-w-0 rounded border border-[var(--color-border)] bg-[var(--color-panel)] px-2 py-1 text-xs outline-none focus:border-[var(--color-accent)]";
@@ -47,6 +48,7 @@ export function SavedRunsTab() {
     setDraft(asInput(r));
   }
 
+  const [one] = useState(oneAtATime);
   async function save() {
     if (!draft) return;
     try {
@@ -195,7 +197,7 @@ export function SavedRunsTab() {
           <GoneNote show={gone} />
           <div className="mt-3 flex gap-2">
             <button
-              onClick={save}
+              onClick={() => void one(save)}
               disabled={!draft.name.trim() || !draft.template.trim()}
               className="rounded bg-[var(--color-accent-fill)] px-3 py-1.5 text-sm text-[var(--color-on-accent)] disabled:opacity-50"
             >
