@@ -446,7 +446,7 @@ export const saveGoalTemplate = (id: string, name: string, keepFolder?: boolean)
 export const goalsWeek = (week?: string, id?: string) =>
   id ? invoke<import("./goals").WeekSummary>("goal_summary", { id, week }) : invoke<import("./goals").WeekSummary>("goals_summary", { week });
 export const goalChanges = (id: string) => invoke<import("./goals").GoalChanges>("goal_changes", { id });
-export const applyGoalChanges = (id: string) => invoke<{ applied: string[] }>("apply_goal_changes", { id });
+export const applyGoalChanges = (id: string, tree?: string) => invoke<{ applied: string[] }>("apply_goal_changes", { id, tree });
 export const pauseGoal = (id: string) => invoke<import("./goals").Goal>("pause_goal", { id });
 export const resumeGoal = (id: string, capUsd?: number) => invoke<import("./goals").Goal>("resume_goal", { id, capUsd });
 export const cancelGoal = (id: string) => invoke<import("./goals").Goal>("cancel_goal", { id });

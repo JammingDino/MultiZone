@@ -1807,9 +1807,9 @@ pub async fn changes(app: &AppHandle, id: &str) -> AppResult<Value> {
         let root = goal_root(app, id)?;
         return Ok(json!({ "folder": root, "files": files_in(&root), "added": 0, "removed": 0, "patch": "", "scratch": true }));
     }
-    let patch = crate::compete::diff(&load_copy(app, &goal).await?).await?;
+    let (patch, tree) = crate::compete::diff_now(&load_copy(app, &goal).await?).await?;
     let stat = crate::compete::diff_stat(&patch);
-    Ok(json!({ "folder": goal.folder, "files": stat.files, "added": stat.added, "removed": stat.removed, "patch": clip(&patch, 200_000) }))
+    Ok(json!({ "folder": goal.folder, "files": stat.files, "added": stat.added, "removed": stat.removed, "patch": clip(&patch, 200_000), "tree": tree }))
 }
 
 async fn copy_summary(app: &AppHandle, goal: &Goal) -> String {
@@ -1827,8 +1827,9 @@ async fn copy_summary(app: &AppHandle, goal: &Goal) -> String {
 }
 
 /// The user's yes: put the copy's changes into their folder, all or none (`git apply` checks every hunk first),
-/// as checkpointed changes of the lead's chat. The copy then counts as the new starting point.
-pub async fn apply_changes(app: &AppHandle, id: &str) -> AppResult<Value> {
+/// as checkpointed changes of the lead's chat. What was applied is then the new starting point. `seen`: the `tree` of the
+/// [`changes`] they read; nothing is applied when the workers changed the copy since.
+pub async fn apply_changes(app: &AppHandle, id: &str, seen: Option<&str>) -> AppResult<Value> {
     let db = app.state::<AppState>().db.clone();
     let lock = lock_for(id);
     let _guard = lock.lock().await;
@@ -1837,18 +1838,27 @@ pub async fn apply_changes(app: &AppHandle, id: &str) -> AppResult<Value> {
     if !Path::new(&goal.folder).is_dir() {
         return Err(AppError::Invalid(format!("{} isn't a folder any more", goal.folder)));
     }
-    let patch = crate::compete::diff(&copy).await?;
-    let lead = goal.lead_chat_id.clone().unwrap_or_default();
-    let files = crate::compete::run::apply_diff(&db, &lead, &new_id(), goal.lead_zone_id.as_deref(), &goal.folder, &patch, false)
-        .await
-        .map_err(|e| AppError::Invalid(format!("nothing was applied: {e} (your folder changed since it was copied, in a file the workers also changed)")))?;
+    let files = apply_copy(&db, &goal, &mut copy, seen).await?;
     if !files.is_empty() {
-        copy.base = crate::compete::snapshot(&copy.dir).await?;
         std::fs::write(goal_root(app, id)?.join("copy.json"), serde_json::to_string(&copy)?)?;
         add_card(&db, id, None, "note", "Changes applied", &format!("{} file(s) written to {}: {}", files.len(), goal.folder, files.join(", ")), None).await?;
         changed(app, id, None);
     }
     Ok(json!({ "applied": files }))
+}
+
+/// The copy is looked at once, for the patch and for its new starting point: what is written meanwhile stays a change.
+async fn apply_copy(db: &SqlitePool, goal: &Goal, copy: &mut crate::compete::Copy, seen: Option<&str>) -> AppResult<Vec<String>> {
+    let (patch, tree) = crate::compete::diff_now(copy).await?;
+    if seen.is_some_and(|s| s != tree) {
+        return Err(AppError::Conflict("stale: the workers changed the copy since you read its changes, so nothing was applied. Read them again, then apply.".into()));
+    }
+    let lead = goal.lead_chat_id.as_deref().unwrap_or_default();
+    let files = crate::compete::run::apply_diff(db, lead, &new_id(), goal.lead_zone_id.as_deref(), &goal.folder, &patch, false)
+        .await
+        .map_err(|e| AppError::Invalid(format!("nothing was applied: {e} (your folder changed since it was copied, in a file the workers also changed)")))?;
+    copy.base = tree;
+    Ok(files)
 }
 
 async fn enable_schedule(app: &AppHandle, goal: &Goal, on: bool) {
@@ -2398,9 +2408,40 @@ mod tests {
         assert_eq!(files.len(), 2);
         assert_eq!(std::fs::read_to_string(src.join("a.txt")).unwrap(), "one\nTWO\nthree\n");
         assert_eq!(std::fs::read_to_string(src.join("b.txt")).unwrap(), "new\n");
-        // After applying, the copy's new starting point shows no change.
-        let mut copy = copy;
-        copy.base = crate::compete::snapshot(&copy.dir).await.unwrap();
+    }
+
+    #[tokio::test]
+    async fn apply_takes_what_was_read_and_what_comes_meanwhile_stays_a_change() {
+        let t = tempfile::tempdir().unwrap();
+        let (src, dest) = (t.path().join("notes"), t.path().join("copy"));
+        std::fs::create_dir_all(&src).unwrap();
+        std::fs::write(src.join("a.txt"), "one\n").unwrap();
+        let mut copy = crate::compete::isolate(&src, &dest).await.unwrap();
+        let db = SqlitePool::connect("sqlite::memory:").await.unwrap();
+        crate::db::MIGRATOR.run(&db).await.unwrap();
+        let goal = Goal { folder: src.to_string_lossy().into_owned(), kind: "general".into(), ..goal() };
+        std::fs::write(dest.join("b.txt"), "read\n").unwrap();
+        let read = crate::compete::diff_now(&copy).await.unwrap().1;
+        std::fs::write(dest.join("né.txt"), "not read\n").unwrap();
+        let e = apply_copy(&db, &goal, &mut copy, Some(&read)).await.unwrap_err();
+        assert!(matches!(&e, AppError::Conflict(m) if m.starts_with("stale:")), "{e}");
+        assert!(!src.join("b.txt").exists() && !src.join("né.txt").exists());
+
+        // A worker writes as soon as the first of it is in the folder: it isn't there, so it is still offered.
+        let (seen, late) = (src.join("b.txt"), dest.join("late.txt"));
+        let worker = std::thread::spawn(move || {
+            while !seen.exists() {
+                std::thread::yield_now();
+            }
+            std::fs::write(late, "late\n").unwrap();
+        });
+        let read = crate::compete::diff_now(&copy).await.unwrap().1;
+        assert_eq!(apply_copy(&db, &goal, &mut copy, Some(&read)).await.unwrap(), ["b.txt", "né.txt"]);
+        worker.join().unwrap();
+        assert!(!src.join("late.txt").exists());
+        assert_eq!(crate::compete::diff_stat(&crate::compete::diff(&copy).await.unwrap()).files, ["late.txt"]);
+        // A script names no tree: what is there now is applied.
+        assert_eq!(apply_copy(&db, &goal, &mut copy, None).await.unwrap(), ["late.txt"]);
         assert!(crate::compete::diff(&copy).await.unwrap().trim().is_empty());
     }
 

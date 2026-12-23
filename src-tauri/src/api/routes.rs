@@ -182,8 +182,8 @@ pub const ROUTES: &[RouteDef] = &[
     r("GET", "/api/goals/:id/summary", "The same week summary for one goal (?week=)"),
     r("GET", "/api/goals/:id", "One goal: its fields (status planning|running|paused|done|capped|cancelled, goalBranch, note), items (the plan; each with status pending|working|merged|failed|skipped, branch, workDir, chatId (the worker's chat), attempts, note), cards (newest first) and spentUsd/tokens"),
     r("DELETE", "/api/goals/:id", "Cancel a goal if it is live and delete its record. Branches and chats are kept. A general goal's copy or scratch folders are deleted, with changes never applied (GET /api/goals/:id/changes lists them). Its results board is kept unless ?deleteBoard=true"),
-    r("GET", "/api/goals/:id/changes", "A goal that works on a copy of a folder (`folderCopy` true; started as {kind: \"general\", folder}): what its workers changed in the copy against the folder as it was copied: {folder, files, added, removed, patch}. The user's own folder is not touched. A general goal without a folder: the files in its scratch folders, {folder, files, scratch: true}"),
-    r("POST", "/api/goals/:id/apply", "Apply a folder-copy goal's changes to the user's folder, all or none (a file the user changed since it was copied, which the workers also changed, makes it refuse and write nothing); checkpointed on the lead's chat. The user's own yes: an agent's is refused. {applied: [files]}"),
+    r("GET", "/api/goals/:id/changes", "A goal that works on a copy of a folder (`folderCopy` true; started as {kind: \"general\", folder}): what its workers changed in the copy against the folder as it was copied: {folder, files, added, removed, patch, tree (names the copy as it was read, for apply)}. The user's own folder is not touched. A general goal without a folder: the files in its scratch folders, {folder, files, scratch: true}"),
+    r("POST", "/api/goals/:id/apply", "Apply a folder-copy goal's changes to the user's folder, all or none (a file the user changed since it was copied, which the workers also changed, makes it refuse and write nothing); checkpointed on the lead's chat. {tree?}: the `tree` that /changes gave; if the workers changed the copy since, 409 (\"stale: …\") and nothing is applied. Without it, what is in the copy now is applied. The user's own yes: an agent's is refused. {applied: [files]}"),
     r("POST", "/api/goals/:id/pause", "Pause: workers finish the item in hand, nothing new starts, check-ins stop"),
     r("POST", "/api/goals/:id/resume", "Resume a paused goal, or one stopped at its cap ({capUsd?} raises the cap; the user's to do, an agent's is refused)"),
     r("POST", "/api/goals/:id/cancel", "Cancel: workers stop. Code goals: uncommitted work is committed on each item's branch, then worktrees go (one that can't be committed stays). A general goal's copy or scratch folders are kept, and apply still works"),
@@ -1789,8 +1789,9 @@ pub async fn goal_changes(State(st): State<ApiState>, Path(id): Path<String>) ->
     Ok(Json(commands::goals::goal_changes(st.app.clone(), id).await?).into_response())
 }
 
-pub async fn apply_goal_changes(State(st): State<ApiState>, Path(id): Path<String>) -> ApiResult<Response> {
-    Ok(Json(commands::goals::apply_goal_changes(st.app.clone(), id).await?).into_response())
+pub async fn apply_goal_changes(State(st): State<ApiState>, Path(id): Path<String>, body: Option<Json<Value>>) -> ApiResult<Response> {
+    let tree = body.and_then(|Json(b)| b.get("tree").and_then(Value::as_str).map(str::to_string));
+    Ok(Json(commands::goals::apply_goal_changes(st.app.clone(), id, tree).await?).into_response())
 }
 
 pub async fn pause_goal(State(st): State<ApiState>, Path(id): Path<String>) -> ApiResult<Response> {
