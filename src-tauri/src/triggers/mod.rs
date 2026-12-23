@@ -23,6 +23,8 @@ pub mod ics;
 pub mod imap;
 pub mod mail;
 #[cfg(test)]
+mod cap_tests;
+#[cfg(test)]
 mod path_tests;
 #[cfg(test)]
 mod schedule_tests;
@@ -73,11 +75,14 @@ pub struct Row {
     pub created_by_chat_id: Option<String>,
     /// Made and kept by `crate::schedule`: its prompt is sent as written, and /api/schedules lists it.
     pub as_schedule: bool,
+    /// The automation whose agent made this schedule: what this spends counts towards that one's daily cap too ([`caps`]).
+    /// Always the first of the line. None: the user made it, or gave it a cap of its own.
+    pub made_by: Option<String>,
 }
 
 const COLS: &str = "id, name, kind, zone_id, project_id, prompt, config, steps, enabled, secret, max_per_hour, carry_on, catch_up, \
                     retries, backoff_seconds, daily_cap_micros, state, last_fired_at, last_error, created_at, updated_at, run_name, \
-                    chat_id, watch_chat_id, notice, created_by_chat_id, as_schedule";
+                    chat_id, watch_chat_id, notice, created_by_chat_id, as_schedule, made_by";
 
 impl Row {
     pub fn config(&self) -> Value {
@@ -130,7 +135,11 @@ pub struct Trigger {
     pub backoff_seconds: i64,
     /// Dollars a day this trigger may spend before it is paused; None for no cap.
     pub daily_cap_usd: Option<f64>,
+    /// With what the schedules its agents made have spent.
     pub spent_today_usd: f64,
+    /// The automation whose daily cap what it spends counts towards: {id, name, dailyCapUsd, spentTodayUsd}.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub counts_towards: Option<Value>,
     /// Webhooks: the path to POST to, token included (add the API's address).
     #[serde(skip_serializing_if = "Option::is_none")]
     pub hook_path: Option<String>,
@@ -189,6 +198,7 @@ async fn present(db: &SqlitePool, r: Row) -> Trigger {
         backoff_seconds: r.backoff_seconds,
         daily_cap_usd: r.daily_cap_micros.map(|m| m as f64 / 1e6),
         spent_today_usd: spent_today(db, &r.id).await as f64 / 1e6,
+        counts_towards: counts_towards(db, &r.id).await,
         id: r.id,
         name: r.name,
         kind: r.kind,
@@ -249,6 +259,9 @@ pub struct TriggerInput {
     /// Unlike a change the user makes, it isn't one they made with that run in mind.
     #[serde(skip)]
     pub keep_runs: bool,
+    /// An agent's write: a cap it gives a schedule is held as well as the one that schedule counts towards, not instead of it.
+    #[serde(skip)]
+    pub by_agent: bool,
 }
 
 /// The most a trigger may catch up on at once.
@@ -481,6 +494,9 @@ pub async fn upsert(db: &SqlitePool, input: TriggerInput) -> AppResult<Trigger> 
         "" => prompt.clone(),
         n => n.to_string(),
     };
+    let cap = input.daily_cap_usd.filter(|c| *c > 0.0).map(|c| (c * 1e6).round() as i64);
+    // The user's own word on what it may spend: from here on that is its limit, and no other's.
+    let own_cap = !input.by_agent && cap.is_some() && old.as_ref().is_some_and(|o| o.daily_cap_micros != cap);
     let ts = now_ts().max(old.as_ref().map_or(0, |o| o.updated_at + 1)); // never the same as the version it replaces
     let mut tx = db.begin_with(crate::db::WRITE).await?;
     if let Some(o) = old.as_ref().filter(|_| input.keep_runs) {
@@ -496,7 +512,8 @@ pub async fn upsert(db: &SqlitePool, input: TriggerInput) -> AppResult<Trigger> 
             prompt = excluded.prompt, config = excluded.config, steps = excluded.steps, enabled = excluded.enabled,
             secret = excluded.secret, max_per_hour = excluded.max_per_hour, state = excluded.state,
             retries = excluded.retries, backoff_seconds = excluded.backoff_seconds, daily_cap_micros = excluded.daily_cap_micros,
-            carry_on = excluded.carry_on, catch_up = excluded.catch_up, run_name = excluded.run_name, chat_id = excluded.chat_id, watch_chat_id = excluded.watch_chat_id, notice = NULL, last_error = NULL, updated_at = excluded.updated_at
+            carry_on = excluded.carry_on, catch_up = excluded.catch_up, run_name = excluded.run_name, chat_id = excluded.chat_id, watch_chat_id = excluded.watch_chat_id, notice = NULL, last_error = NULL, updated_at = excluded.updated_at,
+            made_by = CASE WHEN ?23 THEN NULL ELSE triggers.made_by END
             WHERE ?20 IS NULL OR triggers.updated_at = ?20",
     )
     .bind(&id)
@@ -514,13 +531,14 @@ pub async fn upsert(db: &SqlitePool, input: TriggerInput) -> AppResult<Trigger> 
     .bind(ts)
     .bind(input.retries.unwrap_or(0).clamp(0, chain::MAX_RETRIES))
     .bind(input.backoff_seconds.unwrap_or(30).clamp(1, 3600))
-    .bind(input.daily_cap_usd.filter(|c| *c > 0.0).map(|c| (c * 1e6).round() as i64))
+    .bind(cap)
     .bind(input.carry_on.unwrap_or_else(|| old.as_ref().map_or(true, |o| o.carry_on)))
     .bind(input.catch_up.unwrap_or_else(|| old.as_ref().map_or_else(|| new_catch_up(&kind), |o| o.catch_up)).clamp(0, MAX_CATCH_UP))
     .bind(input.run_name.clone().or_else(|| old.as_ref().and_then(|o| o.run_name.clone())).map(|n| n.trim().chars().take(80).collect::<String>()).filter(|n| !n.is_empty()))
     .bind(input.updated_at)
     .bind(&chat_id)
     .bind(&watch_chat_id)
+    .bind(own_cap)
     .execute(&mut *tx)
     .await?;
     if done.rows_affected() == 0 {
@@ -659,6 +677,7 @@ pub fn pack_update(cur: &Row, v: &Value, zones: &std::collections::HashMap<Strin
         unfinished: !cur.enabled,
         updated_at: Some(cur.updated_at),
         keep_runs: true,
+        by_agent: false,
     }
 }
 
@@ -723,8 +742,8 @@ pub async fn list(db: &SqlitePool, all: bool) -> AppResult<Vec<Trigger>> {
 /// Delete an automation with its runs. Gives the chats of the runs it cut short, for the caller to stop; None: there is no such one.
 pub async fn delete(db: &SqlitePool, id: &str) -> AppResult<Option<Vec<String>>> {
     let mut tx = db.begin_with(crate::db::WRITE).await?;
-    // Its runs first: they go with it by themselves, and then say nothing of what they were on.
-    let runs: Vec<(String, String)> = sqlx::query_as("DELETE FROM trigger_runs WHERE trigger_id = ?1 RETURNING status, steps_log").bind(id).fetch_all(&mut *tx).await?;
+    // They go with it by themselves, once what they spent today is written down where it still counts (migration 600).
+    let runs: Vec<(String, String)> = sqlx::query_as("SELECT status, steps_log FROM trigger_runs WHERE trigger_id = ?1").bind(id).fetch_all(&mut *tx).await?;
     let r = sqlx::query("DELETE FROM triggers WHERE id = ?1").bind(id).execute(&mut *tx).await?;
     tx.commit().await?;
     ENDED.notify_waiters();
@@ -1065,9 +1084,10 @@ async fn record(db: &SqlitePool, t: &Row, happened: Vec<Happened>, skipped: Vec<
     let now = now_ts();
     let mut rows = vec![];
     let fired = !happened.is_empty();
+    let others = if broke { others_cap(&mut *tx, t).await? } else { None };
     for what in happened {
         let why = match (broke, room <= 0) {
-            (true, _) => Some("Skipped: it reached today's spending limit.".to_string()),
+            (true, _) => Some(others.as_ref().map_or("Skipped: it reached today's spending limit.".into(), |o| format!("Skipped: it counts towards the daily spending limit of \"{o}\", and that was reached."))),
             (_, true) => Some(format!("Skipped: over its cap of {} runs an hour.", t.max_per_hour)),
             _ => None,
         };
@@ -1154,9 +1174,13 @@ async fn claim(db: &SqlitePool, run_id: &str, capped: bool) -> AppResult<(String
         log[*at]["status"] = json!("running");
         log[*at]["at"] = json!(now_ts());
     }
+    let at_cap = match held.then_some(&t) {
+        Some(t) => Some(others_cap(&mut *tx, t).await?.map_or(AT_CAP.into(), |o| format!("Stopped: it counts towards the daily spending limit of \"{o}\". That was reached, so it was paused."))),
+        None => None,
+    };
     let (status, error) = match flow::status(&log) {
-        s @ ("running" | "waiting") => (s, held.then_some(AT_CAP)),
-        _ if held => ("failed", Some(AT_CAP)),
+        s @ ("running" | "waiting") => (s, at_cap),
+        _ if held => ("failed", at_cap),
         s => (s, None),
     };
     sqlx::query("UPDATE trigger_runs SET status = ?1, step = ?2, steps_log = ?3, error = COALESCE(?4, error), finished_at = ?5 WHERE id = ?6")
@@ -1228,12 +1252,13 @@ fn local_midnight_ms() -> i64 {
 }
 
 /// Millionths of a dollar spent today: by the runs this trigger started today, and by the tries older runs made
-/// today (one that waited for an answer, or was picked up after a restart).
+/// today (one that waited for an answer, or was picked up after a restart). With those of the schedules that count towards it.
 async fn spent_today(db: &SqlitePool, trigger_id: &str) -> i64 {
     sqlx::query_scalar(
-        "SELECT (SELECT COALESCE(SUM(cost_micros), 0) FROM trigger_runs WHERE trigger_id = ?1 AND fired_at >= ?2)
+        "WITH family(id) AS (SELECT ?1 UNION SELECT id FROM triggers WHERE made_by = ?1)
+         SELECT (SELECT COALESCE(SUM(cost_micros), 0) FROM trigger_runs WHERE trigger_id IN family AND fired_at >= ?2)
               + (SELECT COALESCE(SUM(json_extract(a.value, '$.costMicros')), 0) FROM trigger_runs r, json_each(r.steps_log) s, json_each(s.value, '$.attempts') a
-                  WHERE r.trigger_id = ?1 AND r.fired_at < ?2 AND r.fired_at > ?2 - 2592000000 AND json_extract(a.value, '$.at') >= ?2)",
+                  WHERE r.trigger_id IN family AND r.fired_at < ?2 AND r.fired_at > ?2 - 2592000000 AND json_extract(a.value, '$.at') >= ?2)",
     )
         .bind(trigger_id)
         .bind(local_midnight_ms())
@@ -1253,11 +1278,81 @@ async fn not_booked(db: &SqlitePool, run_id: &str) -> i64 {
     log.iter().filter(|e| flow::working(e)).map(|e| e["attempts"].as_array().into_iter().flatten().filter_map(|a| a["costMicros"].as_i64()).sum::<i64>() - e["charged"].as_i64().unwrap_or(0)).sum()
 }
 
-async fn cap_reached(db: &SqlitePool, t: &Row) -> bool {
-    match t.daily_cap_micros {
-        Some(cap) => spent_today(db, &t.id).await >= cap,
-        None => false,
+/// A daily cap, whose it is, and what was spent towards it today.
+pub(crate) struct Cap {
+    pub id: String,
+    pub name: String,
+    pub micros: i64,
+    pub spent: i64,
+}
+
+/// The daily caps that hold an automation: its own, and for a schedule that an automation's agent made, that automation's.
+pub(crate) async fn caps(db: &SqlitePool, id: &str) -> AppResult<Vec<Cap>> {
+    let rows: Vec<(String, String, i64)> = sqlx::query_as(
+        "SELECT p.id, p.name, p.daily_cap_micros FROM triggers t JOIN triggers p ON p.id IN (t.id, t.made_by)
+          WHERE t.id = ?1 AND p.daily_cap_micros IS NOT NULL ORDER BY p.id != t.id",
+    )
+    .bind(id)
+    .fetch_all(db)
+    .await?;
+    let mut out = vec![];
+    for (id, name, micros) in rows {
+        let spent = spent_today(db, &id).await;
+        out.push(Cap { id, name, micros, spent });
     }
+    Ok(out)
+}
+
+/// Which of them is used up, with `more` that is spent and not booked yet.
+async fn used_up(db: &SqlitePool, id: &str, more: i64) -> Option<Cap> {
+    caps(db, id).await.unwrap_or_default().into_iter().find(|c| c.spent + more >= c.micros)
+}
+
+/// The other automation whose daily cap this one counts towards, as the API shows it.
+pub(crate) async fn counts_towards(db: &SqlitePool, id: &str) -> Option<Value> {
+    let c = caps(db, id).await.unwrap_or_default().into_iter().find(|c| c.id != id)?;
+    Some(json!({ "id": c.id, "name": c.name, "dailyCapUsd": c.micros as f64 / 1e6, "spentTodayUsd": c.spent as f64 / 1e6 }))
+}
+
+/// The name of the automation whose cap stopped this one, when it has none of its own.
+async fn others_cap(db: impl sqlx::SqliteExecutor<'_>, t: &Row) -> AppResult<Option<String>> {
+    Ok(sqlx::query_scalar("SELECT name FROM triggers WHERE id = ?1 AND ?2 IS NULL").bind(&t.made_by).bind(t.daily_cap_micros).fetch_optional(db).await?)
+}
+
+/// The chats that work on an answer handed over from an automation now, and that automation (`hand_on`).
+fn handed() -> &'static std::sync::Mutex<std::collections::HashMap<String, String>> {
+    static MAP: std::sync::OnceLock<std::sync::Mutex<std::collections::HashMap<String, String>>> = std::sync::OnceLock::new();
+    MAP.get_or_init(Default::default)
+}
+
+/// The automation (or schedule) this chat works for, or the chat it is a sub-agent of: the first of the line that made it. A
+/// chat that was there before, which a run only adds to, does so while that run is going; after it, it is the user's again.
+pub(crate) async fn works_for(db: &SqlitePool, chat_id: &str) -> AppResult<Option<String>> {
+    const UP: &str = "WITH RECURSIVE up(id) AS (SELECT ?1 UNION SELECT c.parent_chat_id FROM chats c JOIN up ON c.id = up.id WHERE c.parent_chat_id IS NOT NULL)";
+    let up: Vec<String> = sqlx::query_scalar(&format!("{UP} SELECT id FROM up")).bind(chat_id).fetch_all(db).await?;
+    let given = handed().lock().ok().and_then(|h| up.iter().find_map(|c| h.get(c).cloned()));
+    if let Some(id) = given {
+        return Ok(sqlx::query_scalar("SELECT COALESCE(made_by, id) FROM triggers WHERE id = ?1").bind(id).fetch_optional(db).await?);
+    }
+    Ok(sqlx::query_scalar(&format!(
+        "{UP} SELECT COALESCE(t.made_by, t.id) FROM trigger_runs r JOIN triggers t ON t.id = r.trigger_id
+          WHERE (r.status IN ('running', 'waiting') OR t.chat_id IS NULL OR t.chat_id NOT IN (SELECT id FROM up))
+            AND (r.chat_id IN (SELECT id FROM up) OR EXISTS (
+               SELECT 1 FROM json_tree(CASE WHEN json_valid(r.steps_log) THEN r.steps_log ELSE '[]' END) j WHERE j.key = 'chatId' AND j.value IN (SELECT id FROM up)))
+          ORDER BY r.status IN ('running', 'waiting') DESC, r.fired_at DESC LIMIT 1"
+    ))
+    .bind(chat_id)
+    .fetch_optional(db)
+    .await?)
+}
+
+/// Is a run of it going, or waiting for the user? What that costs is counted when its step ends.
+pub(crate) async fn is_going(db: &SqlitePool, id: &str) -> AppResult<bool> {
+    Ok(sqlx::query_scalar("SELECT EXISTS (SELECT 1 FROM trigger_runs WHERE trigger_id = ?1 AND status IN ('running', 'waiting'))").bind(id).fetch_one(db).await?)
+}
+
+async fn cap_reached(db: &SqlitePool, t: &Row) -> bool {
+    used_up(db, &t.id, 0).await.is_some()
 }
 
 /// Does its automation's cap keep this run from starting another step?
@@ -1310,14 +1405,14 @@ async fn one_chat_cost_micros(db: &SqlitePool, chat_id: &str) -> i64 {
     crate::tools::lead::priced(&prices, &zone.model, input, cached, (writes, writes_1h), output).map_or(0, |d| (d * 1e6).round() as i64)
 }
 
-/// Pause a trigger that reached its daily cap, say so, and tell the user.
+/// Pause a trigger that reached its daily cap, or the one it counts towards, say so, and tell the user.
 async fn pause_at_cap(app: &AppHandle, t: &Row, run_id: &str, chat_id: Option<&str>) {
     let db = app.state::<AppState>().db.clone();
-    let cap = t.daily_cap_micros.unwrap_or(0) as f64 / 1e6;
-    let spent = spent_today(&db, &t.id).await as f64 / 1e6;
-    let message = format!("It has spent ${spent:.2} today, its cap is ${cap:.2}. Resume it to carry on (raise the cap first, or wait for tomorrow).");
+    let Some(c) = used_up(&db, &t.id, 0).await else { return }; // raised meanwhile, or a new day
+    let (cap, spent) = (c.micros as f64 / 1e6, c.spent as f64 / 1e6);
+    let (title, message, why) = said_at_cap(t, &c, cap, spent, counted_with(&db, &t.id).await);
     let _ = sqlx::query("UPDATE triggers SET enabled = 0, last_error = ?1, updated_at = MAX(?2, updated_at + 1) WHERE id = ?3")
-        .bind(format!("Paused: reached its daily spending limit of ${cap:.2}."))
+        .bind(why)
         .bind(now_ts())
         .bind(&t.id)
         .execute(&db)
@@ -1325,11 +1420,32 @@ async fn pause_at_cap(app: &AppHandle, t: &Row, run_id: &str, chat_id: Option<&s
     // Its folder is no longer watched. Not awaited: the folder watch itself may be what came here.
     let folders = app.clone();
     tauri::async_runtime::spawn(async move { folder::sync(&folders).await });
-    let title = format!("\"{}\" was paused at its spending limit", t.name);
     changed(app, json!({ "id": t.id, "runId": run_id, "approval": { "title": title, "message": message } }));
     if let Some(chat) = chat_id {
         crate::phone_notify::notify(app, &db, chat, crate::phone_notify::Kind::Waiting, &title, &message).await;
     }
+}
+
+/// Do any schedules count towards this one's cap?
+async fn counted_with(db: &SqlitePool, id: &str) -> bool {
+    sqlx::query_scalar("SELECT EXISTS (SELECT 1 FROM triggers WHERE made_by = ?1)").bind(id).fetch_one(db).await.unwrap_or(false)
+}
+
+/// What the user is told when `t` is paused at the cap `c`: the notice's title and text, and what stays on it.
+fn said_at_cap(t: &Row, c: &Cap, cap: f64, spent: f64, with_others: bool) -> (String, String, String) {
+    if c.id == t.id {
+        let who = if with_others { "It and the schedules it made have" } else { "It has" };
+        return (
+            format!("\"{}\" was paused at its spending limit", t.name),
+            format!("{who} spent ${spent:.2} today, its cap is ${cap:.2}. Resume it to carry on (raise the cap first, or wait for tomorrow)."),
+            format!("Paused: reached its daily spending limit of ${cap:.2}."),
+        );
+    }
+    (
+        format!("\"{}\" was paused at the spending limit of \"{}\"", t.name, c.name),
+        format!("What it spends counts towards the daily cap of \"{}\": ${spent:.2} was spent today, that cap is ${cap:.2}. Resume it to carry on (raise that cap first, or wait for tomorrow).", c.name),
+        format!("Paused: reached the daily spending limit of ${cap:.2} of \"{}\", which it counts towards.", c.name),
+    )
 }
 
 /// Does a step's condition hold? Returns the verdict and what to show for it.
@@ -1363,7 +1479,10 @@ async fn one_step(app: &AppHandle, run_id: &str, at: usize) -> AppResult<bool> {
     let begun = !left["chatId"].is_null() || !left["attempts"].is_null();
     if !manual && (begun || !left["carried"].is_null()) && restart::has_more(&db, Some(&left)).await? && cap_reached(&db, t).await {
         pause_at_cap(app, t, &run.id, run.chat_id.as_deref()).await;
-        return Err(AppError::Other("Not carried on after MultiZone closed: this automation reached its daily spending limit and was paused.".into()));
+        return Err(AppError::Other(others_cap(&db, t).await?.map_or(
+            "Not carried on after MultiZone closed: this automation reached its daily spending limit and was paused.".into(),
+            |o| format!("Not carried on after MultiZone closed: it counts towards the daily spending limit of \"{o}\". That was reached, so it was paused."),
+        )));
     }
     // What each step before this one answered (empty when it skipped or only asked), and the last answer there was.
     // Only those before it: what another path has or hasn't said yet must not decide what this one does.
@@ -1512,10 +1631,7 @@ async fn one_step(app: &AppHandle, run_id: &str, at: usize) -> AppResult<bool> {
             return Ok(false);
         }
         // Retries cost money too: a failing step can't spend past the cap, nor can two paths together.
-        let broke = !manual && match t.daily_cap_micros {
-            Some(cap) => spent_today(&db, &t.id).await + not_booked(&db, &run.id).await >= cap,
-            None => false,
-        };
+        let broke = !manual && used_up(&db, &t.id, not_booked(&db, &run.id).await).await.is_some();
         if broke {
             break (chat, answer, failed);
         }
@@ -1610,10 +1726,7 @@ async fn hand_on(app: &AppHandle, t: &Row, run_id: &str, once: bool, over: bool,
         return;
     }
     // What the cap leaves now; each turn stops between its steps once it has spent that (parallel turns each get the whole room).
-    let room = match t.daily_cap_micros {
-        Some(cap) => Some(((cap - spent_today(&db, &t.id).await).max(0), cap)),
-        None => None,
-    };
+    let room = caps(&db, &t.id).await.unwrap_or_default().iter().map(|c| ((c.micros - c.spent).max(0), c.micros)).min();
     for (chat, key) in targets {
         let (app, db, run_id, trigger, name, which, text) = (app.clone(), db.clone(), run_id.to_string(), t.id.clone(), t.name.clone(), which.clone(), answer.to_string());
         tauri::async_runtime::spawn(async move {
@@ -1624,9 +1737,11 @@ async fn hand_on(app: &AppHandle, t: &Row, run_id: &str, once: bool, over: bool,
             ];
             let state = app.state::<AppState>();
             let ov = TurnOverride { unattended: true, autonomous: true, cost_stop: room.map(|(r, cap)| (before, r, cap)), asks_first: once, ..Default::default() };
+            let _ = handed().lock().map(|mut h| h.insert(chat.clone(), trigger.clone()));
             if let Err(e) = run_send_entry(&EngineCtx::from_state(&state), &StreamSink::tauri(app.clone()), &chat, parts, ov).await {
                 tracing::warn!("automation {trigger}: handing {which} to chat {chat} failed: {e}");
             }
+            let _ = handed().lock().map(|mut h| h.remove(&chat));
             let spent = (chat_cost_micros(&db, &chat).await - before).max(0);
             let _ = sqlx::query("UPDATE trigger_runs SET cost_micros = cost_micros + ?1 WHERE id = ?2").bind(spent).bind(&run_id).execute(&db).await;
             // It went: it doesn't go again with the chat's next message unless it changes.
@@ -2001,7 +2116,8 @@ pub async fn retry(app: &AppHandle, run_id: &str) -> AppResult<TriggerRun> {
         return Err(bad(format!("Not yet: {m}"))); // it never began, so it does what the automation says now
     }
     if cap_reached(&db, &t).await {
-        return Err(bad("This automation reached today's spending limit, so nothing was retried. Raise the limit in Settings → Automations, or retry tomorrow."));
+        let whose = others_cap(&db, &t).await?.map_or("This automation reached today's spending limit".into(), |o| format!("This counts towards the daily spending limit of \"{o}\", and that was reached"));
+        return Err(bad(format!("{whose}, so nothing was retried. Raise the limit in Settings → Automations, or retry tomorrow.")));
     }
     begin_again(&db, run_id).await?;
     let _going = Going::new(&run.trigger_id);
