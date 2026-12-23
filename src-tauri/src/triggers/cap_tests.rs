@@ -1,0 +1,253 @@
+//! A schedule that an automation's agent made counts towards that automation's daily cap (migration 600).
+use super::*;
+use crate::schedule::{self, ScheduleInput};
+
+/// Three automations: `night` with a cap of $2, `free` with none, `mine` a schedule the user made. A run of each, in a chat of its name.
+async fn db() -> SqlitePool {
+    std::env::set_var("MULTIZONE_SECRETS", "db");
+    let db = SqlitePool::connect("sqlite::memory:").await.unwrap();
+    crate::db::MIGRATOR.run(&db).await.unwrap();
+    for (id, cap) in [("night", Some(2.0)), ("free", None)] {
+        upsert(&db, TriggerInput { id: Some(id.into()), name: id.into(), kind: "webhook".into(), prompt: "p".into(), daily_cap_usd: cap, ..Default::default() }).await.unwrap();
+    }
+    made(&db, "mine", None).await;
+    for id in ["night", "free", "mine"] {
+        ran(&db, id, "done", 0).await;
+    }
+    sqlx::query("INSERT INTO chats (id, title, parent_chat_id, created_at, updated_at) VALUES ('helper', 'h', 'night', 0, 0), ('other', 'o', NULL, 0, 0)").execute(&db).await.unwrap();
+    db
+}
+async fn made(db: &SqlitePool, id: &str, chat: Option<&str>) {
+    let run = ScheduleInput { id: Some(id.into()), name: id.into(), prompt: "p".into(), repeat: Some("interval".into()), interval_minutes: Some(5), created_by_chat_id: chat.map(String::from), ..Default::default() };
+    schedule::upsert(db, run).await.unwrap();
+    // The order they were made in, also when that was in the same millisecond.
+    sqlx::query("UPDATE triggers SET created_at = (SELECT MAX(created_at) + 1 FROM triggers) WHERE id = ?1").bind(id).execute(db).await.unwrap();
+}
+/// A run of it in the chat of its name, which cost this much.
+async fn ran(db: &SqlitePool, id: &str, status: &str, micros: i64) {
+    sqlx::query("INSERT OR IGNORE INTO chats (id, title, created_at, updated_at) VALUES (?1, ?1, 0, 0)").bind(id).execute(db).await.unwrap();
+    sqlx::query("INSERT INTO trigger_runs (id, trigger_id, fired_at, source, status, cost_micros, chat_id, steps_log) VALUES (?1, ?2, ?3, 's', ?4, ?5, ?2, json_array(json_object('type', 'run', 'status', 'done', 'chatId', ?2)))")
+        .bind(crate::commands::new_id()).bind(id).bind(now_ts()).bind(status).bind(micros).execute(db).await.unwrap();
+}
+async fn row(db: &SqlitePool, id: &str) -> Row {
+    get_row(db, id).await.unwrap().unwrap()
+}
+async fn held(db: &SqlitePool, id: &str) -> bool {
+    cap_reached(db, &row(db, id).await).await
+}
+/// The user's (or an agent's) save of it with this cap.
+async fn save(db: &SqlitePool, id: &str, cap: Option<f64>, by_agent: bool) {
+    let r = row(db, id).await;
+    upsert(db, TriggerInput { id: Some(id.into()), name: r.name.clone(), kind: r.kind.clone(), prompt: "q".into(), config: Some(r.config()), daily_cap_usd: cap, by_agent, ..Default::default() }).await.unwrap();
+}
+
+#[tokio::test]
+async fn a_schedule_an_agent_made_and_its_automation_spend_from_one_cap() {
+    let db = db().await;
+    made(&db, "a", Some("night")).await;
+    made(&db, "b", Some("helper")).await;
+    ran(&db, "a", "done", 700_000).await;
+    made(&db, "c", Some("a")).await; // by the agent of a schedule that was made so
+    for id in ["a", "b", "c"] {
+        assert_eq!(row(&db, id).await.made_by.as_deref(), Some("night"), "{id}");
+    }
+    ran(&db, "b", "done", 700_000).await;
+    ran(&db, "night", "done", 500_000).await;
+    assert!(!held(&db, "night").await && !held(&db, "c").await, "$1.90 of $2");
+    ran(&db, "c", "done", 100_000).await;
+    for id in ["night", "a", "b", "c"] {
+        assert!(held(&db, id).await, "{id}: together $2");
+    }
+    assert_eq!(get(&db, "night").await.unwrap().unwrap().spent_today_usd, 2.0);
+    let towards = json!({ "id": "night", "name": "night", "dailyCapUsd": 2.0, "spentTodayUsd": 2.0 });
+    assert_eq!(get(&db, "a").await.unwrap().unwrap().counts_towards, Some(towards.clone()));
+    assert_eq!(schedule::get(&db, "a").await.unwrap().unwrap().counts_towards, Some(towards.clone()));
+    assert_eq!(schedule::list(&db).await.unwrap().iter().filter(|r| r.counts_towards.as_ref() == Some(&towards)).count(), 3);
+    // Yesterday's is not today's.
+    sqlx::query("UPDATE trigger_runs SET fired_at = fired_at - 2 * 86400000").execute(&db).await.unwrap();
+    assert!(!held(&db, "a").await && !held(&db, "night").await);
+}
+
+#[tokio::test]
+async fn what_the_user_made_or_what_was_there_before_is_never_held() {
+    let db = db().await;
+    made(&db, "asked", Some("other")).await; // an agent's, in a chat of the user's
+    made(&db, "a", Some("night")).await;
+    sqlx::query("UPDATE triggers SET made_by = NULL WHERE id = 'a'").execute(&db).await.unwrap(); // as migration 600 leaves one from before
+    ran(&db, "night", "done", 9_000_000).await;
+    for id in ["mine", "asked", "a"] {
+        assert!(!held(&db, id).await, "{id}");
+        assert!(schedule::get(&db, id).await.unwrap().unwrap().counts_towards.is_none(), "{id}");
+    }
+    // An agent's later change of one doesn't take it in.
+    made(&db, "mine", Some("night")).await;
+    assert_eq!(row(&db, "mine").await.made_by, None);
+}
+
+#[tokio::test]
+async fn a_chat_that_was_there_before_is_the_automations_only_while_it_runs() {
+    let db = db().await;
+    sqlx::query("UPDATE triggers SET chat_id = 'other' WHERE id = 'night'").execute(&db).await.unwrap();
+    sqlx::query("INSERT INTO trigger_runs (id, trigger_id, fired_at, source, status, chat_id) VALUES ('r', 'night', ?1, 's', 'running', 'other')").bind(now_ts()).execute(&db).await.unwrap();
+    assert_eq!(works_for(&db, "other").await.unwrap().as_deref(), Some("night"));
+    sqlx::query("UPDATE trigger_runs SET status = 'done' WHERE id = 'r'").execute(&db).await.unwrap();
+    assert_eq!(works_for(&db, "other").await.unwrap(), None);
+    // The same for a chat that works on an answer handed to it.
+    handed().lock().unwrap().insert("cap-tests-handed".into(), "night".into());
+    assert_eq!(works_for(&db, "cap-tests-handed").await.unwrap().as_deref(), Some("night"));
+    handed().lock().unwrap().remove("cap-tests-handed");
+    assert_eq!(works_for(&db, "cap-tests-handed").await.unwrap(), None);
+}
+
+#[tokio::test]
+async fn the_cap_as_it_is_now_holds() {
+    let db = db().await;
+    made(&db, "a", Some("night")).await;
+    made(&db, "b", Some("free")).await;
+    ran(&db, "a", "done", 1_000_000).await;
+    ran(&db, "b", "done", 1_000_000).await;
+    // (night's cap, is its schedule held?)
+    for (cap, is_held) in [(Some(2.0), false), (Some(0.5), true), (Some(3.0), false), (None, false), (Some(1.0), true)] {
+        save(&db, "night", cap, false).await;
+        assert_eq!((held(&db, "a").await, held(&db, "night").await), (is_held, is_held), "{cap:?}");
+        assert_eq!(get(&db, "a").await.unwrap().unwrap().counts_towards.is_some(), cap.is_some());
+    }
+    // One given later holds what was made before it was given, too.
+    assert!(!held(&db, "b").await);
+    save(&db, "free", Some(1.0), false).await;
+    assert!(held(&db, "b").await);
+}
+
+#[tokio::test]
+async fn a_cap_the_user_gives_a_schedule_is_its_own() {
+    let db = db().await;
+    made(&db, "a", Some("night")).await;
+    ran(&db, "a", "done", 1_500_000).await;
+    ran(&db, "night", "done", 600_000).await;
+    // An agent's is held as well, not instead.
+    save(&db, "a", Some(50.0), true).await;
+    assert!(held(&db, "a").await && held(&db, "night").await);
+    // The user's save that leaves the cap as it is changes nothing of that.
+    save(&db, "a", Some(50.0), false).await;
+    assert_eq!(row(&db, "a").await.made_by.as_deref(), Some("night"));
+    save(&db, "a", Some(5.0), false).await;
+    assert!(!held(&db, "a").await && !held(&db, "night").await, "each has its own now: $1.50 of $5, $0.60 of $2");
+    assert!(get(&db, "a").await.unwrap().unwrap().counts_towards.is_none());
+    ran(&db, "a", "done", 3_500_000).await;
+    assert!(held(&db, "a").await && !held(&db, "night").await);
+}
+
+#[tokio::test]
+async fn deleting_the_automation_leaves_its_schedules_its_cap() {
+    let db = db().await;
+    for id in ["a", "b", "c"] {
+        made(&db, id, Some("night")).await;
+    }
+    made(&db, "x", Some("free")).await;
+    ran(&db, "night", "done", 1_200_000).await;
+    let before = row(&db, "a").await.updated_at;
+    delete(&db, "night").await.unwrap().unwrap();
+    let a = row(&db, "a").await;
+    assert_eq!((a.daily_cap_micros, a.made_by.clone(), a.updated_at > before), (Some(2_000_000), None, true));
+    assert_eq!(a.notice.as_deref(), Some("\"night\" was deleted. Its limit of $2.00 a day is this one's now."));
+    assert_eq!((row(&db, "b").await.made_by.as_deref(), row(&db, "c").await.made_by.as_deref()), (Some("a"), Some("a")), "one cap for all of them");
+    assert!(!held(&db, "a").await);
+    ran(&db, "c", "done", 800_000).await;
+    assert!(held(&db, "a").await && held(&db, "b").await && held(&db, "c").await, "with what night spent today");
+    // Nothing to hand on: none is held by another.
+    delete(&db, "free").await.unwrap().unwrap();
+    let x = row(&db, "x").await;
+    assert_eq!((x.daily_cap_micros, x.made_by, x.notice), (None, None, None));
+}
+
+#[tokio::test]
+async fn what_a_deleted_schedule_spent_today_still_counts() {
+    let db = db().await;
+    for id in ["a", "b", "c"] {
+        made(&db, id, Some("night")).await;
+        ran(&db, id, "done", 700_000).await;
+    }
+    sqlx::query("UPDATE triggers SET chat_id = 'other' WHERE id = 'c'").execute(&db).await.unwrap();
+    assert!(schedule::delete(&db, "a").await.unwrap());
+    assert!(delete(&db, "b").await.unwrap().is_some());
+    sqlx::query("DELETE FROM chats WHERE id = 'other'").execute(&db).await.unwrap(); // and the schedule that adds to it
+    assert!(get_row(&db, "c").await.unwrap().is_none());
+    assert_eq!(spent_today(&db, "night").await, 2_100_000);
+    let said = runs(&db, Some("night"), Some("skipped"), 10, true).await.unwrap();
+    assert_eq!(said.len(), 3);
+    assert!(said.iter().any(|r| r.row.error.as_deref() == Some("\"a\" was deleted. What it spent today still counts towards the daily limit.")));
+    assert_eq!(last_hour(&db, "night").await.unwrap(), 1, "they are no runs");
+    // The user's own leaves nothing behind.
+    ran(&db, "mine", "done", 700_000).await;
+    schedule::delete(&db, "mine").await.unwrap();
+    assert_eq!(sqlx::query_scalar::<_, i64>("SELECT COUNT(*) FROM trigger_runs WHERE source LIKE 'one that shared%'").fetch_one(&db).await.unwrap(), 3);
+}
+
+#[tokio::test]
+async fn a_schedule_the_cap_stops_says_whose_it_is() {
+    let db = db().await;
+    made(&db, "a", Some("night")).await;
+    ran(&db, "night", "done", 2_000_000).await;
+    let t = row(&db, "a").await;
+    let c = used_up(&db, "a", 0).await.unwrap();
+    let (title, message, why) = said_at_cap(&t, &c, 2.0, 2.0, false);
+    assert_eq!(title, "\"a\" was paused at the spending limit of \"night\"");
+    assert!(message.contains("daily cap of \"night\": $2.00 was spent today, that cap is $2.00"), "{message}");
+    assert_eq!(why, "Paused: reached the daily spending limit of $2.00 of \"night\", which it counts towards.");
+    let (ids, start) = record(&db, &t, vec![("s".into(), json!({}))], vec![], Mark::None, true, false).await.unwrap();
+    assert!(start.is_empty());
+    assert_eq!(run_row(&db, &ids[0]).await.unwrap().error.as_deref(), Some("Skipped: it counts towards the daily spending limit of \"night\", and that was reached."));
+    // Between two steps, for one that was given some.
+    let (ids, _) = record(&db, &t, vec![("s".into(), json!({}))], vec![], Mark::None, false, false).await.unwrap();
+    assert!(claim(&db, &ids[0], true).await.unwrap().1.is_empty());
+    let e = run_row(&db, &ids[0]).await.unwrap().error.unwrap();
+    assert!(e.starts_with("Stopped: it counts towards the daily spending limit of \"night\""), "{e}");
+    // The automation's own words stay as they were, and say when others spent from it.
+    let night = row(&db, "night").await;
+    let c = used_up(&db, "night", 0).await.unwrap();
+    for (others, who) in [(false, "It has spent $2.00 today, its cap is $2.00."), (true, "It and the schedules it made have spent $2.00 today, its cap is $2.00.")] {
+        let (title, message, why) = said_at_cap(&night, &c, 2.0, 2.0, others);
+        assert!(title == "\"night\" was paused at its spending limit" && message.starts_with(who) && why == "Paused: reached its daily spending limit of $2.00.", "{message}");
+    }
+    assert!(counted_with(&db, "night").await && !counted_with(&db, "a").await);
+}
+
+#[tokio::test]
+async fn an_agents_changes_stay_inside_the_cap() {
+    use crate::api::{credentials as rules, FromAgent};
+    let db = db().await;
+    made(&db, "a", Some("night")).await;
+    let by = |chat: &str| FromAgent { chat: chat.into(), zone: None };
+    let edit = |id: &str, on: Option<bool>| ScheduleInput { id: Some(id.into()), prompt: "more".into(), enabled: on, ..Default::default() };
+    let e = rules::run_filed(&db, &by("night"), &edit("mine", None)).await.unwrap_err().to_string();
+    assert!(e.contains("works for \"night\"") && e.contains("\"mine\" is outside it") && e.contains("Make a new schedule"), "{e}");
+    for (chat, id, on) in [("night", "mine", Some(false)), ("night", "a", None), ("a", "a", None), ("a", "night", None), ("free", "mine", None), ("other", "mine", None), ("night", "new", None)] {
+        rules::run_filed(&db, &by(chat), &edit(id, on)).await.unwrap_or_else(|e| panic!("{chat} changes {id}: {e}"));
+    }
+    let other = |on| TriggerInput { id: Some("free".into()), kind: "webhook".into(), prompt: "more".into(), enabled: on, ..Default::default() };
+    assert!(rules::trigger_input(&db, &by("a"), &other(None)).await.is_err());
+    assert!(rules::trigger_input(&db, &by("a"), &other(Some(false))).await.is_ok() && rules::trigger_input(&db, &by("other"), &other(None)).await.is_ok());
+
+    // Not deleted while it runs; the tool turns it off instead.
+    ran(&db, "a", "running", 0).await;
+    ran(&db, "mine", "running", 0).await;
+    let e = rules::capped_deleted(&db, "a").await.unwrap_err().to_string();
+    assert!(e.contains("nothing was deleted") && e.contains("turn it off"), "{e}");
+    assert!(rules::capped_deleted(&db, "mine").await.is_ok() && rules::capped_deleted(&db, "night").await.is_ok());
+    let told = crate::tools::schedule::cancel(&json!({ "id": "a" }), &db).await.unwrap();
+    assert!(told.contains("Turned off") && !row(&db, "a").await.enabled, "{told}");
+    sqlx::query("UPDATE trigger_runs SET status = 'done'").execute(&db).await.unwrap();
+    crate::tools::schedule::cancel(&json!({ "id": "a" }), &db).await.unwrap();
+    assert!(get_row(&db, "a").await.unwrap().is_none());
+}
+
+/// The tool an agent has: what it makes is held from the start.
+#[tokio::test]
+async fn the_schedule_tool_counts_what_it_makes() {
+    let db = db().await;
+    let args = json!({ "prompt": "p", "repeat": "every", "every_minutes": 5, "target": "new_chat" });
+    for (chat, by) in [("night", Some("night")), ("helper", Some("night")), ("other", None)] {
+        let told: Value = serde_json::from_str(&crate::tools::schedule::schedule(&args, &db, chat, None).await.unwrap()).unwrap();
+        assert_eq!(row(&db, told["id"].as_str().unwrap()).await.made_by.as_deref(), by, "{chat}");
+    }
+}

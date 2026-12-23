@@ -46,6 +46,10 @@ pub struct ScheduledRun {
     /// Shown on the run, not an error: a skipped firing, or a deleted zone it now runs without.
     pub notice: Option<String>,
     pub created_by_chat_id: Option<String>,
+    /// The automation whose daily cap what it spends counts towards: {id, name, dailyCapUsd, spentTodayUsd}.
+    #[sqlx(skip)]
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub counts_towards: Option<serde_json::Value>,
     pub created_at: i64,
     pub updated_at: i64,
 }
@@ -75,6 +79,7 @@ pub struct ScheduleInput {
     pub weekdays: Option<Vec<u32>>,
     pub run_at: Option<i64>,
     pub enabled: Option<bool>,
+    /// The chat of the agent that makes it; a new one is then held to the daily cap of the automation that chat works for.
     pub created_by_chat_id: Option<String>,
 }
 
@@ -183,11 +188,15 @@ pub async fn upsert(db: &SqlitePool, input: ScheduleInput) -> AppResult<Schedule
     let run_at = input.run_at.filter(|_| matches!(repeat.as_str(), "once" | "interval"));
     // A null takes the key out: what else its settings hold (`waitForPlan`) stays.
     let clock = json!({ "repeat": repeat, "intervalMinutes": input.interval_minutes, "timeOfDay": input.time_of_day, "weekdays": Some(&weekdays).filter(|w| !w.is_empty()), "runAt": run_at });
+    let made_by = match &input.created_by_chat_id {
+        Some(chat) => crate::triggers::works_for(db, chat).await?,
+        None => None,
+    };
     // Only what a schedule has: steps, a cap or retries it was given as an automation stay.
     let saved = sqlx::query(
         "INSERT INTO triggers (id, name, kind, prompt, chat_id, zone_id, project_id, watch_chat_id, config, state, enabled, created_by_chat_id,
-            created_at, updated_at, max_per_hour, as_schedule)
-         VALUES (?1, ?2, 'schedule', ?3, ?4, ?5, ?6, ?7, json_patch('{\"waitForPlan\":true}', ?8), json_object('nextRunAt', ?9), ?10, ?11, ?12, ?12, 1000, 1)
+            created_at, updated_at, max_per_hour, as_schedule, made_by)
+         VALUES (?1, ?2, 'schedule', ?3, ?4, ?5, ?6, ?7, json_patch('{\"waitForPlan\":true}', ?8), json_object('nextRunAt', ?9), ?10, ?11, ?12, ?12, 1000, 1, ?13)
          ON CONFLICT(id) DO UPDATE SET
             name = excluded.name, prompt = excluded.prompt, chat_id = excluded.chat_id, zone_id = excluded.zone_id,
             project_id = excluded.project_id, watch_chat_id = excluded.watch_chat_id, config = json_patch(triggers.config, ?8),
@@ -207,6 +216,7 @@ pub async fn upsert(db: &SqlitePool, input: ScheduleInput) -> AppResult<Schedule
     .bind(input.enabled.unwrap_or(true))
     .bind(&input.created_by_chat_id)
     .bind(now_ts())
+    .bind(made_by)
     .execute(db)
     .await?;
     if saved.rows_affected() == 0 {
@@ -216,18 +226,23 @@ pub async fn upsert(db: &SqlitePool, input: ScheduleInput) -> AppResult<Schedule
 }
 
 pub async fn get(db: &SqlitePool, id: &str) -> AppResult<Option<ScheduledRun>> {
-    Ok(sqlx::query_as(&format!("SELECT {COLS} FROM scheduled_runs WHERE id = ?1"))
-        .bind(id)
-        .fetch_optional(db)
-        .await?)
+    let mut run: Option<ScheduledRun> = sqlx::query_as(&format!("SELECT {COLS} FROM scheduled_runs WHERE id = ?1")).bind(id).fetch_optional(db).await?;
+    if let Some(r) = &mut run {
+        r.counts_towards = crate::triggers::counts_towards(db, id).await;
+    }
+    Ok(run)
 }
 
 pub async fn list(db: &SqlitePool) -> AppResult<Vec<ScheduledRun>> {
-    Ok(sqlx::query_as(&format!(
+    let mut runs: Vec<ScheduledRun> = sqlx::query_as(&format!(
         "SELECT {COLS} FROM scheduled_runs ORDER BY enabled DESC, next_run_at IS NULL, next_run_at, name"
     ))
     .fetch_all(db)
-    .await?)
+    .await?;
+    for r in &mut runs {
+        r.counts_towards = crate::triggers::counts_towards(db, &r.id).await;
+    }
+    Ok(runs)
 }
 
 impl ScheduledRun {

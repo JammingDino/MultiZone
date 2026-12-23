@@ -171,6 +171,8 @@ export interface Trigger {
   /** How many of the things that happened while MultiZone was closed it runs for, newest first. 0: off. */
   catchUp: number;
   spentTodayUsd: number;
+  /** The automation whose daily cap what it spends counts towards, because that one's agent made it. Read-only. */
+  countsTowards?: SharedCap;
   /** Webhooks: the path to POST to, token included. */
   hookPath?: string;
   hasPassword: boolean;
@@ -190,6 +192,13 @@ export interface Trigger {
   goalId?: string;
   createdAt: number;
   updatedAt: number;
+}
+/** An automation's daily cap, and what was spent towards it today by all it holds. */
+export interface SharedCap {
+  id: string;
+  name: string;
+  dailyCapUsd: number;
+  spentTodayUsd: number;
 }
 export interface TriggerInput {
   id?: string;
@@ -306,6 +315,8 @@ export interface ScheduledRun {
   /** Not an error: a firing skipped because the last was still going (until the next firing), or a deleted zone (until edited). */
   notice: string | null;
   createdByChatId: string | null;
+  /** The automation whose daily cap what it spends counts towards, because that one's agent made it. */
+  countsTowards?: SharedCap;
   createdAt: number;
   updatedAt: number;
 }

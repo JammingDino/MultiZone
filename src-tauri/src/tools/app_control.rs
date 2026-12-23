@@ -305,7 +305,7 @@ fn runs_unfenced(path: &str) -> bool {
     matches!(path.split('/').filter(|s| !s.is_empty()).collect::<Vec<_>>()[..], ["api", "chats", _, "terminals"] | ["api", "chats", _, "terminals", _, "input"])
 }
 
-/// Whether this chat is an automation step's chat (or a schedule's, where it has a daily cap), or a sub-agent under one: by
+/// Whether this chat is an automation step's chat (or a schedule's, where it has a daily cap or an automation made it), or a sub-agent under one: by
 /// the run's own log, and by the note every step's chat opens with (`triggers::run_step`), which stays when the run is gone.
 async fn in_automation(db: &sqlx::SqlitePool, chat_id: &str) -> bool {
     sqlx::query_scalar::<_, i64>(
@@ -313,7 +313,7 @@ async fn in_automation(db: &sqlx::SqlitePool, chat_id: &str) -> bool {
          SELECT EXISTS (SELECT 1 FROM messages WHERE role = 'user' AND chat_id IN (SELECT id FROM up)
             AND content LIKE '%\"hidden_text\"%This message was sent by the trigger %')
          OR EXISTS (SELECT 1 FROM trigger_runs r JOIN triggers t ON t.id = r.trigger_id
-            WHERE (NOT t.as_schedule OR t.daily_cap_micros IS NOT NULL) AND (r.chat_id IN (SELECT id FROM up) OR EXISTS (
+            WHERE (NOT t.as_schedule OR t.daily_cap_micros IS NOT NULL OR t.made_by IN (SELECT id FROM triggers WHERE NOT as_schedule OR daily_cap_micros IS NOT NULL)) AND (r.chat_id IN (SELECT id FROM up) OR EXISTS (
                SELECT 1 FROM json_tree(CASE WHEN json_valid(r.steps_log) THEN r.steps_log ELSE '[]' END) j WHERE j.key = 'chatId' AND j.value IN (SELECT id FROM up))))",
     )
     .bind(chat_id)
