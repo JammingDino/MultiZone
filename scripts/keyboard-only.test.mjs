@@ -57,3 +57,8 @@ test("automations: Run now is said, history says it is open, the folder box has 
   assert.match(s, /title="Run history" aria-expanded=/);
   assert.match(src("components/Settings/AutomationSource.tsx"), /aria-label="Folder"/);
 });
+
+test("goal folder boxes are named by their label, not by the Choose button beside them", () => {
+  const s = src("components/Goals/GoalTab.tsx");
+  for (const n of ["Git folder", "Folder to work on (optional)"]) assert.ok(s.includes(`aria-label="${n}"`), n);
+});
