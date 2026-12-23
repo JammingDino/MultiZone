@@ -307,6 +307,7 @@ pub const ROUTES: &[RouteDef] = &[
     r("GET", "/api/home/chats", "The home screen's latest chats with words in them, newest first, sub-agents left out: {id, line, at}; `line` (the opening line of the newest message) is null for locked chats, chats kept out of Everything, and with `homeLastLines` off (`limit`?, default 12)"),
     r("GET", "/api/fs/recent-folders", "Folders handed to chats lately, newest first, that still exist (`limit`?, default 6)"),
     r("GET", "/api/fs/list", "One directory's children (`path`), folders first"),
+    r("POST", "/api/fs/watch", "Send `files-changed` events for a folder (`root`, under the caller's own `id`; `null` stops). Lasts 150 s unless asked again"),
     r("GET", "/api/fs/file", "One file's text (`path`), for the workspace viewer. An agent gets it only inside a folder a chat was given or a project's, and a file in a place with saved keys only with the user's yes"),
     r("GET", "/api/claude-code/scan", "What Claude Code has set up on this machine that could be brought over: its sub-agents (home folder and each project's `.claude/agents`) and MCP servers (`~/.claude.json`, each project's `.mcp.json`), as {agents, mcpServers}. Env and header values are blank; only their names show"),
     r("POST", "/api/claude-code/import", "Import from Claude Code as the window's Settings import does ({agents?, mcpServers?}: names from the scan; naming neither brings everything): agents become zones, MCP servers are added without their env and header values → {zones, mcpServers, skipped (a name already here), toFill (server → the env/header names to fill in), failed, notFound (a name asked for that the scan has not)}; a non-list agents or mcpServers is a 400"),
@@ -911,7 +912,7 @@ pub const COVERAGE: &[(&str, Coverage)] = &[
     ("workspace::path_context", Route("GET /api/fs/context")),
     ("workspace::list_dir", Route("GET /api/fs/list")),
     ("workspace::recent_folders", Route("GET /api/fs/recent-folders")),
-    ("workspace::watch_dir", GuiOnly("the window watching the folder its explorer shows; the API lists with GET /api/fs/list")),
+    ("workspace::watch_dir", Route("POST /api/fs/watch")),
     ("workspace::read_workspace_file", Route("GET /api/fs/file")),
     ("workspace::write_workspace_file", Route("PUT /api/fs/file")),
     ("diagram::fix_diagram", Route("POST /api/chats/:id/fix-diagram")),
@@ -2620,6 +2621,24 @@ pub async fn list_dir(
     let path = q.get("path").cloned().unwrap_or_default();
     agent_place_check(&st.db, &agent, &path).await?;
     Ok(Json(commands::workspace::list_dir(path).await?).into_response())
+}
+
+#[derive(Deserialize)]
+pub struct WatchBody {
+    id: String,
+    root: Option<String>,
+}
+
+pub async fn watch_dir(
+    State(st): State<ApiState>,
+    agent: Option<axum::Extension<crate::api::FromAgent>>,
+    Json(body): Json<WatchBody>,
+) -> ApiResult<Response> {
+    if let Some(root) = &body.root {
+        agent_place_check(&st.db, &agent, root).await?;
+    }
+    commands::workspace::watch_dir(st.app.clone(), body.id, body.root)?;
+    Ok(Json(serde_json::Value::Null).into_response())
 }
 
 pub async fn home_chats(

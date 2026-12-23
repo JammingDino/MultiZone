@@ -88,13 +88,18 @@ export function FilesPanel({ chatId }: { chatId: string }) {
   // shares, some WSL mounts) where the watcher hears nothing.
   useEffect(() => {
     if (!treeRoot) return;
-    // Refused over the remote transport; the focus re-read still covers it.
-    api.watchDir(treeRoot).catch(() => {});
+    // This panel's own watch, asked again while it is open so a closed tab's runs out.
+    // (Not randomUUID: a phone on plain http has none.) The focus re-read covers a refusal.
+    const id = Math.random().toString(36).slice(2);
+    const watch = () => void api.watchDir(id, treeRoot).catch(() => {});
+    watch();
+    const beat = window.setInterval(watch, 30_000);
     const off = api.onFilesChanged((dirs) => refresh(new Set(dirs.map(norm))));
     const onFocus = () => refresh("all");
     window.addEventListener("focus", onFocus);
     return () => {
-      api.watchDir(null).catch(() => {});
+      window.clearInterval(beat);
+      api.watchDir(id, null).catch(() => {});
       off.then((f) => f());
       window.removeEventListener("focus", onFocus);
     };

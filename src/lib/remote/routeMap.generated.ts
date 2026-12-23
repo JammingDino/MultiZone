@@ -436,6 +436,7 @@ export const ROUTE_MAP: Record<string, RouteBinding> = {
   usage_trends: { method: "GET", path: "/api/usage/trends" },
   vacuum_database: { method: "POST", path: "/api/data/vacuum" },
   wake_computer: { method: "POST", path: "/api/wake", unwrap: "sent" },
+  watch_dir: { method: "POST", path: "/api/fs/watch" },
   write_study_scratchpad: { method: "PUT", path: "/api/projects/:id/scratchpad" },
   write_terminal: { method: "POST", path: "/api/chats/:id/terminals/:terminalId/input" },
   write_workspace_file: { method: "PUT", path: "/api/fs/file" },
@@ -489,7 +490,6 @@ export const GUI_ONLY: Record<string, string> = {
   transcribe_audio_file: "transcribes a file chosen in a native file dialog",
   updater_retry_authorization: "hands the window the built-in read token for one retry; a remote caller must never receive it",
   upload_attachment: "moves bytes the window already holds into app storage",
-  watch_dir: "the window watching the folder its explorer shows; the API lists with GET /api/fs/list",
   write_export_bytes: "writes a picture or PDF to a path the user picked in a native save dialog",
   write_export_file: "writes to a path the user picked in a native save dialog",
 };
