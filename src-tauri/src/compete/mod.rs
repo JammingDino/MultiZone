@@ -116,7 +116,7 @@ pub(crate) async fn snapshot(dir: &Path) -> AppResult<String> {
 }
 
 /// Is `dir` the top of a repository? Both as the system names them: git on Windows says `C:/x`, which is `\\?\C:\x` there.
-async fn is_repo(dir: &Path) -> bool {
+pub(crate) async fn is_repo(dir: &Path) -> bool {
     let Ok(top) = git(dir, &["rev-parse", "--show-toplevel"]).await else { return false };
     matches!((Path::new(top.trim()).canonicalize(), dir.canonicalize()), (Ok(a), Ok(b)) if a == b)
 }
@@ -159,7 +159,8 @@ async fn isolate_with(src: &Path, dest: &Path, try_clone: bool) -> AppResult<Cop
         "clone"
     } else {
         let _ = std::fs::remove_dir_all(dest); // a clone that failed part-way
-        if is_repo(src).await {
+        // A worktree needs a commit to stand on: a repository without one is copied as it is.
+        if is_repo(src).await && git(src, &["rev-parse", "-q", "--verify", "HEAD"]).await.is_ok() {
             add_worktree(src, dest, &["--detach", &d, "HEAD"]).await?;
             worktree_of = Some(src.to_path_buf());
             // The work not yet committed comes along: the tracked changes, then the untracked files.
@@ -208,6 +209,8 @@ async fn isolate_with(src: &Path, dest: &Path, try_clone: bool) -> AppResult<Cop
     }
     if !is_repo(dest).await {
         git(dest, &["init", "-q"]).await?;
+        // Git for Windows makes every line end CRLF: files that aren't in git go back as they were written.
+        git(dest, &["config", "core.autocrlf", "false"]).await?;
     }
     let base = snapshot(dest).await?;
     Ok(Copy { dir: dest.to_path_buf(), method: method.into(), base, worktree_of })
@@ -457,18 +460,14 @@ pub fn rank(scores: &[Score]) -> Vec<usize> {
 mod tests {
     use super::programs::{no_hooks, own_program};
     use super::*;
-
-    fn sh(dir: &Path, script: &str) {
-        let ok = std::process::Command::new("sh").arg("-c").arg(script).current_dir(dir).status().unwrap().success();
-        assert!(ok, "{script}");
-    }
+    use crate::util::program::sh;
 
     /// A repo with one commit, an uncommitted change, an untracked file and an ignored one.
     fn repo() -> tempfile::TempDir {
         let t = tempfile::tempdir().unwrap();
         sh(
             t.path(),
-            "git init -q && git config user.email t@t && git config user.name t && \
+            "git init -q && git config core.autocrlf false && git config user.email t@t && git config user.name t && \
              printf 'def add(a, b):\\n    return a - b\\n' > calc.py && printf 'venv/\\n' > .gitignore && \
              git add -A && git commit -qm init && \
              printf '# note\\n' >> calc.py && printf 'scratch\\n' > notes.txt && mkdir venv && printf 'lib\\n' > venv/lib.py",
@@ -535,7 +534,7 @@ mod tests {
         let src = repo();
         let root = tempfile::tempdir().unwrap();
         let wt = root.path().join("wt");
-        sh(src.path(), &format!("git worktree add -q -b side {} && printf 'dirty\\n' >> {}/calc.py", wt.display(), wt.display()));
+        sh(src.path(), &format!("git worktree add -q -b side '{}' && printf 'dirty\\n' >> '{}/calc.py'", wt.display(), wt.display()));
         let head = || std::process::Command::new("git").args(["rev-parse", "HEAD"]).current_dir(&wt).output().unwrap().stdout;
         let before = head();
         let copy = isolate(&wt, &root.path().join("1")).await.unwrap();
@@ -560,6 +559,15 @@ mod tests {
         remove(&copy).await;
         assert!(!copy.dir.exists());
         assert!(!git(src.path(), &["worktree", "list"]).await.unwrap().contains("/2"), "the worktree entry is gone");
+    }
+
+    #[tokio::test]
+    async fn a_repository_with_nothing_committed_is_copied_too() {
+        let (src, root) = (tempfile::tempdir().unwrap(), tempfile::tempdir().unwrap());
+        sh(src.path(), "git init -q && echo x > a.txt");
+        let copy = isolate_with(src.path(), &root.path().join("1"), false).await.unwrap();
+        assert_eq!((copy.method.as_str(), diff(&copy).await.unwrap()), ("copy", String::new()));
+        assert!(copy.dir.join("a.txt").exists());
     }
 
     #[test]
@@ -636,13 +644,13 @@ collected 12 items";
         let root = tempfile::tempdir().unwrap();
         let (a, b) = (isolate(src.path(), &root.path().join("a")).await.unwrap(), isolate(src.path(), &root.path().join("b")).await.unwrap());
         // a fixes the bug and writes a repro test; b changes nothing.
-        sh(&a.dir, "sed -i.bak 's/a - b/a + b/' calc.py && rm calc.py.bak && printf 'from calc import add\\nassert add(2, 2) == 4\\n' > test_add.py");
-        let repro = only_files(&diff(&a).await.unwrap(), &["test_add.py".into()]);
-        let cmd = "python3 test_add.py";
+        sh(&a.dir, "sed -i.bak 's/a - b/a + b/' calc.py && rm calc.py.bak && printf 'a + b\\n' > wanted.txt");
+        let repro = only_files(&diff(&a).await.unwrap(), &["wanted.txt".into()]);
+        let cmd = "git grep --no-index -q -f wanted.txt calc.py"; // the same in sh and cmd
         let limit = Duration::from_secs(30);
         assert!(cross_check(&a, &repro, cmd, limit, &Value::Null).await.unwrap(), "its own fix passes its test");
         assert!(!cross_check(&b, &repro, cmd, limit, &Value::Null).await.unwrap(), "the unfixed copy fails it");
-        assert!(!b.dir.join("test_add.py").exists(), "and the test is taken off again");
+        assert!(!b.dir.join("wanted.txt").exists(), "and the test is taken off again");
         assert_eq!(diff(&b).await.unwrap(), "");
         for c in [&a, &b] {
             remove(c).await;
@@ -692,10 +700,11 @@ collected 12 items";
     async fn a_test_command_past_its_limit_is_stopped() {
         let t = tempfile::tempdir().unwrap();
         let started = std::time::Instant::now();
-        let r = run_tests(t.path(), "sleep 30", Duration::from_millis(300), &Value::Null).await;
+        let (slow, fails) = if cfg!(windows) { ("ping -n 31 127.0.0.1", "echo --- FAIL: TestX (0.1s)& exit 1") } else { ("sleep 30", "echo '--- FAIL: TestX (0.1s)'; exit 1") };
+        let r = run_tests(t.path(), slow, Duration::from_millis(300), &Value::Null).await;
         assert!(started.elapsed() < Duration::from_secs(5));
         assert_eq!(r.exit_code, None);
-        let ok = run_tests(t.path(), "echo '--- FAIL: TestX (0.1s)'; exit 1", Duration::from_secs(10), &Value::Null).await;
+        let ok = run_tests(t.path(), fails, Duration::from_secs(10), &Value::Null).await;
         assert_eq!((ok.exit_code, ok.failing.into_iter().collect::<Vec<_>>()), (Some(1), vec!["TestX".to_string()]));
     }
 

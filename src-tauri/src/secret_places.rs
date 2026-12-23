@@ -378,7 +378,7 @@ pub fn sign_in_hint(text: &str) -> Option<(&'static str, &'static str)> {
 pub fn test_home() -> PathBuf {
     static DIR: std::sync::OnceLock<PathBuf> = std::sync::OnceLock::new();
     DIR.get_or_init(|| {
-        let home = tempfile::tempdir().unwrap().keep().canonicalize().unwrap().join("Some One (1)+");
+        let home = crate::grants::strip_verbatim(&tempfile::tempdir().unwrap().keep().canonicalize().unwrap()).join("Some One (1)+");
         fill(&home);
         home
     })
@@ -416,7 +416,7 @@ mod tests {
 
     fn fresh() -> (tempfile::TempDir, PathBuf) {
         let t = tempfile::tempdir().unwrap();
-        let home = t.path().canonicalize().unwrap().join("me");
+        let home = crate::grants::strip_verbatim(&t.path().canonicalize().unwrap()).join("me");
         fill(&home);
         (t, home)
     }
@@ -455,6 +455,8 @@ mod tests {
         }
     }
 
+    /// What the macOS sandbox answers: Windows has none.
+    #[cfg(unix)]
     #[test]
     fn a_refused_read_names_the_place_to_allow() {
         let home = test_home();

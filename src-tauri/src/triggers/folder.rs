@@ -1913,7 +1913,7 @@ mod tests {
         assert!(w.next_look.lock().unwrap().is_none() && w.compared().0.is_empty());
         std::fs::rename(other.path().join("batch"), dir.path().join("batch")).unwrap();
         let (run, ..) = sort_out(&db, "t", &w, files(w.compared().0)).await;
-        assert!(run.len() == 1 && run[0].0.ends_with("batch/a.txt"), "{run:?}");
+        assert!(run.len() == 1 && Path::new(&run[0].0).ends_with("batch/a.txt"), "{run:?}");
         assert!(w.compared().0.is_empty() && w.next_look.lock().unwrap().is_some());
     }
 

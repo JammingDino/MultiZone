@@ -379,7 +379,7 @@ mod tests {
             std::fs::write(&p, "x").unwrap();
         }
         let page_path = root.join("proj/site/index.html");
-        let page = format!("mzfile://localhost{}", page_path.to_string_lossy().replace('\\', "/"));
+        let page = format!("mzfile://localhost/{}", page_path.to_string_lossy().replace('\\', "/").trim_start_matches("//?/").trim_start_matches('/'));
         assert!(!allowed(&page, &root.join("proj/shared/style.css")), "not before it is opened from the project");
         allow_preview(page_path.to_string_lossy().into(), Some(root.join("proj").to_string_lossy().into()));
         assert!(allowed(&page, &root.join("proj/shared/style.css")), "../shared/style.css");

@@ -1520,7 +1520,7 @@ mod tests {
         sqlx::migrate!("./migrations").run(&db).await.unwrap();
         let dir = std::env::temp_dir().join(format!("mz-term-cwd-{}", std::process::id()));
         std::fs::create_dir_all(&dir).unwrap();
-        let dir = dir.canonicalize().unwrap();
+        let dir = crate::grants::strip_verbatim(&dir.canonicalize().unwrap());
         sqlx::query("INSERT INTO projects (id, name, directory, created_at, updated_at) VALUES ('p', 'P', ?1, 0, 0)")
             .bind(dir.to_string_lossy().to_string())
             .execute(&db)
@@ -1530,7 +1530,8 @@ mod tests {
             .execute(&db)
             .await
             .unwrap();
-        let t = ui_start(&db, "c", Some("pwd".into()), None, None, None).await.unwrap();
+        // PowerShell's `pwd` alone prints a table.
+        let t = ui_start(&db, "c", Some(if cfg!(windows) { "(pwd).Path" } else { "pwd" }.into()), None, None, None).await.unwrap();
         let r = ui_read(&db, "c", &t.id, Some(0), Some(10_000)).await.unwrap();
         let _ = ui_stop(&db, "c", &t.id).await;
         std::fs::remove_dir_all(&dir).ok();
