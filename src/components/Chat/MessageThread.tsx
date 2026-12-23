@@ -37,6 +37,7 @@ const geomOf = (c: HTMLElement): ScrollGeom => ({
 // per-chat selectors below from reporting a "change" (and re-rendering the
 // whole thread) on every unrelated store update when a chat has no
 // messages/perspectives yet.
+const NONE_STOPPED: ReadonlySet<string> = new Set();
 const EMPTY_MESSAGES: Message[] = [];
 const EMPTY_PERSPECTIVE_STREAMS: Record<string, StreamingState> = {};
 
@@ -79,24 +80,30 @@ export function MessageThread({ chatId, bottomInset = 0, inCard = false }: {
     () => groupThread(messages, streaming, perspectiveStreams, zoneOrder),
     [messages, streaming, perspectiveStreams, zoneOrder],
   );
-  // Which answers Stop cut short. Read when the chat opens and when a turn ends, never while words arrive.
-  // shortcut: the chat's whole log each time; give turn_state the stop times if long chats make it show.
+  // Which answers Stop cut short. Read after the chat is on screen and when a turn ends, never while words arrive.
   const busy = !!streaming;
-  const [events, setEvents] = useState<SessionEvent[]>([]);
+  const [stops, setStops] = useState<{ chatId: string; events: SessionEvent[] } | null>(null);
+  const stopsRef = useRef(stops);
+  stopsRef.current = stops;
   useEffect(() => {
     if (busy || !messagesLoaded) return;
     let live = true;
-    void api.listSessionEvents(chatId).then((e) => live && setEvents(e.filter((x) => x.kind === "cancelled")), () => {});
-    return () => { live = false; };
+    const cancel = afterPaint(() => void api.listSessionEvents(chatId, undefined, "cancelled").then((events) => {
+      // Nothing stopped and nothing marked: set nothing, so the thread is not drawn again.
+      if (live && (events.length || stopsRef.current?.events.length)) setStops({ chatId, events });
+    }, () => {}));
+    return () => { live = false; cancel(); };
   }, [chatId, busy, messagesLoaded]);
   // While the "You stopped this run" card is under the last answer, that one needs no second word for it.
   const cardShown = useApp((s) => s.interruptedByChat[chatId]?.reason === "stopped");
   const stopped = useMemo(() => {
-    const ids = stoppedAnswers(messages, events);
+    // The same empty set each time: a new one would draw every turn again for each new message.
+    if (stops?.chatId !== chatId || !stops.events.length) return NONE_STOPPED;
+    const ids = stoppedAnswers(messages, stops.events);
     const last = cardShown ? [...messages].reverse().find((m) => m.role === "assistant" && !m.zoneId) : undefined;
     if (last) ids.delete(last.id);
     return ids;
-  }, [messages, events, cardShown]);
+  }, [chatId, messages, stops, cardShown]);
   // Index of the most recent bot turn — regenerate is only offered there so
   // re-running a participant always appends cleanly at the end of the chat.
   let lastBotIdx = -1;

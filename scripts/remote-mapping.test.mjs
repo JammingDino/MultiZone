@@ -87,6 +87,7 @@ test("a GET puts what is left in the query string", () => {
 test("a null argument is left out rather than sent as the string 'null'", () => {
   const req = request("list_session_events", { chatId: "c1", limit: null });
   assert.equal(req.url, `${BASE}/api/chats/c1/events`);
+  assert.equal(request("list_session_events", { chatId: "c1", limit: null, kind: "cancelled" }).url, `${BASE}/api/chats/c1/events?kind=cancelled`);
 });
 
 test("a POST puts what is left in the body", () => {

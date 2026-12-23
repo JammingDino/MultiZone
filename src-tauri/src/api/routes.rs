@@ -242,7 +242,7 @@ pub const ROUTES: &[RouteDef] = &[
     r("POST", "/api/plans/:id/steps/:stepId/skip", "Skip one step of a plan, or bring it back ({skip: bool}): a skipped step is shown as skipped and not run. A reply such as \"only do steps 1 and 2\" or \"skip step 3\" to a waiting plan approves it with the other steps skipped"),
     r("POST", "/api/plans/:id/stop", "Ask the run to finish the current step and stop"),
     r("GET", "/api/chats/:id/plan-tree", "This chat's plans and every sub-agent's beneath it"),
-    r("GET", "/api/chats/:id/events", "The session event log — every tool call, approval, error and plan decision in order (?limit=N for the tail)"),
+    r("GET", "/api/chats/:id/events", "The session event log — every tool call, approval, error and plan decision in order (?limit=N for the tail; ?kind=cancelled for only that kind, limit then counting those)"),
     r("GET", "/api/chats/:id/markdown", "The chat as Markdown (text/markdown): front matter (title, zone, model, project, tags, dates), then each user and assistant turn under a heading naming who spoke and when; tool steps and sub-agent chats are left out. The same text as the mirror folder's file"),
     r("POST", "/api/chats/:id/title", "Rename a chat ({title, ifUntitled?}); with ifUntitled: true only a chat still untitled is renamed"),
     r("POST", "/api/chats/:id/generate-title", "Have the model title the chat ({wholeConversation?}): without it, only a chat still untitled is named, from its opening; with true, the chat is retitled from the whole conversation"),
@@ -2176,7 +2176,7 @@ pub async fn list_session_events(
     axum::extract::Query(q): axum::extract::Query<std::collections::HashMap<String, String>>,
 ) -> ApiResult<Response> {
     let limit = q.get("limit").and_then(|v| v.parse::<i64>().ok());
-    let events = commands::plans::list_session_events(app_state(&st), id, limit).await?;
+    let events = commands::plans::list_session_events(app_state(&st), id, limit, q.get("kind").cloned()).await?;
     Ok(Json(events).into_response())
 }
 
