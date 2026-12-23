@@ -210,3 +210,17 @@ test("a picture that can't be sent says so plainly, and the end of the share end
   await send();
   assert.ok(!p.$("ended").classes.has("hidden"));
 });
+
+test("the answers already in the Ask panel stay put while a new one is written", async () => {
+  const p = await open(host()), msg = (id, content) => ({ type: "assistant_saved", message: { id, role: "assistant", content } });
+  p.es().send("stream", { event: msg("one", "first words") });
+  await until(() => p.$("log").children.length === 1, "never drawn");
+  const first = p.$("log").children[0];
+  p.es().send("stream", { event: { type: "assistant_start" } });
+  p.es().send("stream", { event: { type: "token", delta: "more" } });
+  await until(() => p.$("log").children.length === 2, "never drawn");
+  assert.equal(p.$("log").children[0], first);
+  assert.equal(p.$("log").attrs["aria-busy"], "true");
+  p.es().send("stream", { event: { type: "done" } });
+  await until(() => p.$("log").attrs["aria-busy"] === "false", "still busy");
+});

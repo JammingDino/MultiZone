@@ -526,17 +526,22 @@ async function loadMessages() {
 }
 function drawAsk(toEnd = false) {
   const log = $("log"), follow = toEnd || log.scrollHeight - log.scrollTop - log.clientHeight < 40;
-  log.replaceChildren(...ask.msgs.map((m) => {
-    const d = document.createElement("div");
-    const who = document.createElement("div");
-    who.className = "who";
-    who.textContent = m.role === "assistant" ? "Agent" : m.author ?? "Host";
-    const body = document.createElement("div");
-    body.className = "body";
-    body.textContent = stripThink(m.text) || "…";
-    d.append(who, body);
-    return d;
-  }));
+  log.setAttribute("aria-busy", String(ask.busy)); // read out once an answer is whole
+  // Only what changed is touched: words someone has selected stay selected while an answer is written.
+  ask.msgs.forEach((m, i) => {
+    if (!log.children[i]) {
+      const d = document.createElement("div"), who = document.createElement("div"), body = document.createElement("div");
+      who.className = "who";
+      body.className = "body";
+      d.append(who, body);
+      log.append(d);
+    }
+    [m.role === "assistant" ? "Agent" : m.author ?? "Host", stripThink(m.text) || "…"].forEach((text, n) => {
+      const el = log.children[i].children[n];
+      if (el.textContent !== text) el.textContent = text;
+    });
+  });
+  [...log.children].slice(ask.msgs.length).forEach((d) => d.remove());
   if (follow) log.scrollTop = log.scrollHeight;
 }
 
