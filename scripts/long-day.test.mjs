@@ -54,6 +54,14 @@ test("a chat answered while nobody has it open lets its messages go; one on scre
   off();
 });
 
+test("an answer in a chat nobody has read asks for nothing to revert; one on screen, or read before, does", async () => {
+  const done = async (chat) => { const n = asked.list_checkpoints ?? 0; useApp.getState().applyStreamEvent(chat, { type: "done" }); await wait(); return (asked.list_checkpoints ?? 0) - n; };
+  useApp.setState({ turnChangesByChat: { before: [] } });
+  const off = watchChat("seen");
+  assert.deepEqual([await done("unread"), await done("seen"), await done("before")], [0, 1, 1]);
+  off();
+});
+
 test("the speed of the last 500 answers is kept, not of every one", () => {
   for (let i = 0; i < 510; i++) {
     useApp.getState().applyStreamEvent("a", { type: "assistant_start", messageId: `s${i}` });

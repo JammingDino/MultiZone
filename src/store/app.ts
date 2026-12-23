@@ -2372,7 +2372,8 @@ export const useApp = create<AppStore>()(batchable((set, get) => ({
     // A finished turn may have changed files. Re-read what is revertible
     // rather than inferring it: whether a path has diverged is a fact about
     // the disk, and the tool results alone don't say.
-    if (event.type === "done" || event.type === "files_changed") {
+    // A chat nobody has read since the window opened is read when it is opened: an automation's answer asks nothing.
+    if ((event.type === "done" || event.type === "files_changed") && (get().turnChangesByChat[chatId] || get().activeChatId === chatId || watchedChats().includes(chatId))) {
       get().loadCheckpoints(chatId).catch(console.error);
     }
     if (event.type === "review") putReview(set, event.review);
