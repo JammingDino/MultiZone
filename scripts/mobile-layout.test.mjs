@@ -2,7 +2,7 @@
 
 import test from "node:test";
 import assert from "node:assert/strict";
-import { isPhone, phonePane, foldedPanels, NARROW_QUERY } from "../src/lib/mobileLayout.ts";
+import { dropTaps, isPhone, phonePane, foldedPanels, NARROW_QUERY } from "../src/lib/mobileLayout.ts";
 import {
   HOME_TAB, SIDEBAR_TAB, SETTINGS_TAB, DEFAULT_SECTIONS, chatTab, dockPanel, initialLayout, navigate, openTab, sectionTab, activate, groupOf,
 } from "../src/lib/tabLayout.ts";
@@ -64,4 +64,16 @@ test("at phone width a docked panel is folded unless its drawer is out; wide, no
   assert.deepEqual(foldedPanels(both, true, { sidebarOpen: false, workspaceOpen: true }), ["sidebar"]);
   // A panel the layout doesn't hold is closed, not folded.
   assert.deepEqual(foldedPanels(initialLayout(), true, none), []);
+});
+
+test("the second tap of a double tap presses nothing under a drawer that just went", async () => {
+  const on = new EventTarget();
+  let pressed = 0;
+  dropTaps(20, on);
+  on.addEventListener("click", (e) => { if (!e.defaultPrevented) pressed++; });
+  const click = () => on.dispatchEvent(new Event("click", { cancelable: true }));
+  click();
+  await new Promise((r) => setTimeout(r, 40));
+  click();
+  assert.equal(pressed, 1);
 });
