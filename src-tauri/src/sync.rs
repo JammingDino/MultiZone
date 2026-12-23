@@ -12,9 +12,11 @@
 //! - A chat whose messages changed on both sides keeps both: the computer's
 //!   version stays the chat, and the phone's version becomes a branch of it
 //!   ("… (this phone)") on both devices.
-//! - Any other row changed on both sides: the later `updated_at` (or a chat's `edited_at`) wins, with the
-//!   computer's clock corrected by the measured skew; a tie goes to the computer. Whichever won, a chat's
-//!   `updated_at` (its place in the list) is then at least its newest message's time.
+//! - Any other row changed on both sides: the later `updated_at` wins, with the computer's clock corrected by the
+//!   measured skew; a tie goes to the computer. A chat is two halves, each from the side where it is later: its name
+//!   and settings (`edited_at`), and the rest (`updated_at`), so one renamed here and written in there keeps both.
+//!   Its `updated_at` (its place in the list) is then at least its newest message's time. With an app from before
+//!   `edited_at` on the other side, the chat goes by whole rows.
 //! - A board changed (differently) on both sides keeps both: the computer's version stays the
 //!   board, the phone's becomes a copy "… (this phone)" on both devices. Board versions and
 //!   board audio stay on their device; a board over 32 MB is not sent.
@@ -387,6 +389,7 @@ async fn apply_since(db: &SqlitePool, changes: &[Change], origin: Option<&str>, 
 /// later `updated_at` wins (the phone's stamp corrected by `skew_ms`, computer
 /// minus phone), and a tie, or a row with no `updated_at`, stays the computer's.
 /// The phone drops its copy and takes the computer's at its next pull.
+/// A chat with a later half on each side is put together here ([`computers_halves`]).
 /// A chat from an app without `edited_at` is held to it as well: that phone saw a rename here as no change at all.
 pub async fn drop_stale(db: &SqlitePool, changes: Vec<Change>, since: i64, origin: &str, skew_ms: i64) -> AppResult<Vec<Change>> {
     let gone: HashSet<String> = sqlx::query_scalar(
@@ -415,6 +418,24 @@ pub async fn drop_stale(db: &SqlitePool, changes: Vec<Change>, since: i64, origi
             .bind(origin)
             .fetch_optional(db)
             .await?;
+        if c.tbl == "chats" && ours != Some(true) {
+            let mine = row_json(db, "chats", &columns(db, "chats").await?, &c.id).await?.filter(|m| m.get("lock_kind").is_none_or(Value::is_null));
+            if let (Some(mine), Some(theirs)) = (mine, c.row.as_ref()) {
+                match computers_halves(&mine, theirs, skew_ms) {
+                    None => {}
+                    Some((false, false)) => {
+                        out.push(c);
+                        continue;
+                    }
+                    // Logged as this computer's: the phone gets it at its next pull.
+                    Some(which) => {
+                        let row = join_chat(&mine, theirs, which);
+                        apply(db, &[Change { row: Some(row), ..c }], None).await?;
+                        continue;
+                    }
+                }
+            }
+        }
         let keep = match ours {
             None if c.tbl == "chats" && c.row.as_ref().is_some_and(|r| !r.contains_key("edited_at")) => {
                 let edited: Option<i64> = sqlx::query_scalar("SELECT edited_at FROM chats WHERE id = ?1").bind(&c.id).fetch_optional(db).await?.flatten();
@@ -532,6 +553,41 @@ fn stamp(row: &Map<String, Value>) -> Option<i64> {
     Some(row.get("edited_at").and_then(Value::as_i64).map_or(at, |e| e.max(at)))
 }
 
+/// What a chat's `edited_at` speaks for. The rest of its row goes by `updated_at`.
+const CHAT_EDITS: [&str; 13] = [
+    "title", "zone_id", "project_id", "project_context_enabled", "knowledge_enabled", "perspective_mode", "zone_layout", "smart_routing", "plan_mode",
+    "plan_entry", "spend_limit", "rolling_context_tokens", "edited_at",
+];
+
+/// Whether the computer's name and settings of a chat are the later ones, and whether the rest of its row is (`skew_ms`: its
+/// clock minus the phone's; a tie goes to the computer). A half no one changed goes with the other. None when neither
+/// did, or a side is an app from before `edited_at`: then the later row wins whole.
+fn computers_halves(computer: &Map<String, Value>, phone: &Map<String, Value>, skew_ms: i64) -> Option<(bool, bool)> {
+    if !computer.contains_key("edited_at") || !phone.contains_key("edited_at") {
+        return None;
+    }
+    let later = |k: &str| match (computer.get(k).and_then(Value::as_i64), phone.get(k).and_then(Value::as_i64)) {
+        (c, p) if c == p => None,
+        (Some(c), Some(p)) => Some(c - skew_ms >= p),
+        (c, _) => Some(c.is_some()),
+    };
+    match (later("edited_at"), later("updated_at")) {
+        (None, None) => None,
+        (edits, rest) => Some((edits.or(rest)?, rest.or(edits)?)),
+    }
+}
+
+/// A chat's row put together from both sides' ([`computers_halves`]).
+fn join_chat(computer: &Map<String, Value>, phone: &Map<String, Value>, (edits, rest): (bool, bool)) -> Map<String, Value> {
+    let side = |computers: bool| if computers { computer } else { phone };
+    let mut row = side(rest).clone();
+    row.extend(CHAT_EDITS.iter().filter_map(|k| Some((k.to_string(), side(edits).get(*k)?.clone()))));
+    if [computer, phone].iter().any(|r| r.get("asks_first").and_then(Value::as_i64) == Some(1)) {
+        row.insert("asks_first".into(), json!(1));
+    }
+    row
+}
+
 /// The goal a change belongs to, for the "goals-changed" event.
 pub fn goal_of(c: &Change) -> Option<String> {
     match c.tbl.as_str() {
@@ -575,6 +631,28 @@ fn chat_of(c: &Change) -> Option<&str> {
     if c.tbl == "chats" { Some(&c.id) } else { c.chat_id.as_deref() }
 }
 
+/// [`computers_halves`] of a chat changed on both sides.
+fn halves(remote: &Change, local: &Change, skew_ms: i64) -> Option<(bool, bool)> {
+    if remote.tbl != "chats" {
+        return None;
+    }
+    computers_halves(remote.row.as_ref()?, local.row.as_ref()?, skew_ms)
+}
+
+/// The chats where each side has the later half, put together. `both` are left out: those become a branch.
+fn joined(remote: &[Change], local: &[Change], both: &[String], skew_ms: i64) -> Vec<Change> {
+    let mine: HashMap<&str, &Change> = local.iter().filter(|c| c.tbl == "chats").map(|c| (c.id.as_str(), c)).collect();
+    remote
+        .iter()
+        .filter(|r| r.tbl == "chats" && !both.contains(&r.id))
+        .filter_map(|r| {
+            let l = mine.get(r.id.as_str())?;
+            let which = halves(r, l, skew_ms).filter(|(edits, rest)| edits != rest)?;
+            Some(Change { row: Some(join_chat(r.row.as_ref()?, l.row.as_ref()?, which)), ..r.clone() })
+        })
+        .collect()
+}
+
 /// Which of the computer's changes the phone takes, given its own unsynced
 /// ones; and the chats whose messages changed on both sides. `skew_ms` is the
 /// computer's clock minus the phone's.
@@ -611,8 +689,9 @@ pub fn resolve(remote: Vec<Change>, local: &[Change], skew_ms: i64) -> (Vec<Chan
                     (None, Some(_)) => false,
                     (Some(ra), Some(la)) => ra - skew_ms > la,
                 },
-                Some(l) => match (updated(r), updated(l)) {
-                    (Some(ru), Some(lu)) => ru - skew_ms >= lu,
+                Some(l) => match (halves(r, l, skew_ms), updated(r), updated(l)) {
+                    (Some((edits, rest)), ..) => edits && rest, // one of each is put together by `joined`
+                    (None, Some(ru), Some(lu)) => ru - skew_ms >= lu,
                     _ => true,
                 },
                 None => true,
@@ -764,7 +843,10 @@ pub async fn sync_with(db: &SqlitePool, peer: &Peer, me: &str, st: &mut SyncStat
         let theirs = peer.pull(0, me, Some(chat)).await?.changes;
         branch(db, chat, &theirs, me).await?;
     }
+    let joined = joined(&remote, &mine, &both, skew);
     st.pulled = apply_since(db, &take, Some(COMPUTER), Some(seen)).await?;
+    // Logged as ours: the computer gets them too.
+    st.pulled += apply(db, &joined, None).await?;
     st.branched = both.len() + clashes.len();
     st.remote_seq = since;
 
@@ -1114,6 +1196,75 @@ mod tests {
             run(&p, &c, &mut st).await;
             assert_eq!(st.pulled + st.pushed + st.branched, 0, "nothing echoes back");
         }
+    }
+
+    /// Renamed first on one side, written in later on the other: both the name and the writing stay, on both, whatever the
+    /// clocks say, and also when the phone is an app that sends its own row whole or the rename comes in after its pull.
+    #[tokio::test]
+    async fn a_rename_stays_beside_a_later_message_on_the_other_device() {
+        let all = || async {
+            let (p, c) = (pool().await, pool().await);
+            let mut st = SyncState::default();
+            chat(&c, "t", 1).await;
+            run(&p, &c, &mut st).await;
+            (p, c, st)
+        };
+        let rename = "UPDATE chats SET title = 'new', spend_limit = 70, edited_at = 2000 WHERE id = 't'";
+        let write = |db: SqlitePool| async move {
+            msg(&db, "m", "t", 3000).await;
+            sqlx::query("UPDATE chats SET updated_at = 3000, context_summary = 'so far' WHERE id = 't'").execute(&db).await.unwrap();
+        };
+        let is = |db: SqlitePool| async move { sqlx::query_as::<_, (String, i64, Option<i64>, Option<String>)>("SELECT title, updated_at, spend_limit, context_summary FROM chats WHERE id = 't'").fetch_one(&db).await.unwrap() };
+        let want = ("new".to_string(), 3000, Some(70), Some("so far".to_string()));
+
+        for renamed_on_the_phone in [false, true] {
+            let (p, c, mut st) = all().await;
+            let (renamer, writer) = if renamed_on_the_phone { (&p, &c) } else { (&c, &p) };
+            write(writer.clone()).await;
+            sqlx::query(rename).execute(renamer).await.unwrap();
+            run(&p, &c, &mut st).await;
+            for db in [&p, &c] {
+                assert_eq!(is(db.clone()).await, want, "phone renamed: {renamed_on_the_phone}");
+                assert_eq!(ids(db, "SELECT id FROM messages").await, ["m"]);
+            }
+            run(&p, &c, &mut st).await;
+            run(&p, &c, &mut st).await;
+            assert_eq!(st.pulled + st.pushed + st.branched, 0, "nothing echoes back");
+        }
+
+        // The computer puts it together itself: its rename is before the phone's pull (that phone sends its row whole), or after it.
+        for after_the_pull in [false, true] {
+            let (p, c, mut st) = all().await;
+            write(p.clone()).await;
+            let mut pulled = st.remote_seq;
+            sqlx::query(rename).execute(&c).await.unwrap();
+            if !after_the_pull {
+                pulled = head(&c).await.unwrap();
+            }
+            let sent = changes(&p, st.local_seq, Some(COMPUTER), i64::MAX).await.unwrap();
+            apply_push(&c, sent.changes, "phone1", Some(pulled), 0).await.unwrap();
+            assert_eq!(is(c.clone()).await, want, "after the pull: {after_the_pull}");
+            (st.remote_seq, st.local_seq) = (pulled, sent.next);
+            run(&p, &c, &mut st).await;
+            assert_eq!(is(p.clone()).await, want, "after the pull: {after_the_pull}");
+        }
+    }
+
+    /// Changed on both sides, each half is the later one; the phone's clock is corrected, and an app from before `edited_at` goes by whole rows.
+    #[test]
+    fn a_chats_halves_go_by_their_own_times() {
+        let row = |edited: Option<i64>, updated: i64| json!({ "edited_at": edited, "updated_at": updated }).as_object().unwrap().clone();
+        let of = |c: (Option<i64>, i64), p: (Option<i64>, i64), skew| computers_halves(&row(c.0, c.1), &row(p.0, p.1), skew);
+        assert_eq!(of((Some(5), 1), (None, 9), 0), Some((true, false)));
+        assert_eq!(of((None, 9), (Some(5), 1), 0), Some((false, true)));
+        assert_eq!(of((Some(5), 9), (Some(5), 9), 3), None, "as they were");
+        assert_eq!(of((Some(5), 9), (Some(5), 8), 0), Some((true, true)), "a half no one changed goes with the other");
+        assert_eq!(of((Some(7), 9), (Some(5), 9), 0), Some((true, true)));
+        assert_eq!(of((Some(105), 1), (Some(6), 9), 100), Some((false, false)), "the computer's clock is 100 ahead");
+        assert_eq!(of((Some(106), 1), (Some(6), 9), 100), Some((true, false)), "a tie is the computer's");
+        let mut old = row(None, 1);
+        old.remove("edited_at");
+        assert_eq!(computers_halves(&row(Some(5), 1), &old, 0), None);
     }
 
     /// A phone on an app from before `edited_at` compares `updated_at` alone, so it keeps and sends its own row.
