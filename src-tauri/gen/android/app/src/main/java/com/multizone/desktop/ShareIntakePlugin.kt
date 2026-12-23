@@ -22,8 +22,10 @@ class ShareIntakePlugin(private val activity: Activity) : Plugin(activity) {
   @Command
   fun take(invoke: Invoke) {
     val i = MainActivity.pending
+    // A pairing link is taken by its own asker (the page may be on the pairing screen), everything else by the app.
+    val pair = i?.action == Intent.ACTION_VIEW && i.data?.host == "pair"
+    if (i == null || pair != invoke.getArgs().optBoolean("pairOnly", false)) { invoke.resolve(JSObject()); return }
     MainActivity.pending = null
-    if (i == null) { invoke.resolve(JSObject()); return }
     // Reading the shared files is disk work; keep it off the caller's thread.
     Thread {
       try {
@@ -36,11 +38,13 @@ class ShareIntakePlugin(private val activity: Activity) : Plugin(activity) {
 
   private fun describe(i: Intent): JSObject {
     val out = JSObject()
+    // The notification's Stop: share_intake.rs stops the runs itself, as this new page has none listed.
+    if (i.getBooleanExtra(KeepAliveService.EXTRA_STOP_ALL, false)) { out.put("action", "stop"); return out }
     when (i.action) {
       ACTION_NEW_CHAT -> out.put("action", "chat")
       ACTION_NEW_BOARD -> out.put("action", "board")
-      // multizone://install?url=… (the page checks it and shows the pack's preview); the pairing link is not this.
-      Intent.ACTION_VIEW -> if (i.data?.host == "install") { out.put("action", "install"); out.put("text", i.dataString ?: "") }
+      // multizone://install?url=… or multizone://pair?…: the page checks the link and asks before acting on it.
+      Intent.ACTION_VIEW -> { val host = i.data?.host; if (host == "install" || host == "pair") { out.put("action", host); out.put("text", i.dataString ?: "") } }
       else -> {
         out.put("action", "share")
         out.put("text", i.getCharSequenceExtra(Intent.EXTRA_TEXT)?.toString() ?: "")

@@ -18,6 +18,8 @@
 //!   provider being down or busy, not a bad key or an unknown model.
 //! - **Stopped** (0.23.3): the user pressed Stop. Offered in its own chat only
 //!   (Continue), never in the launch list: a stop is on purpose.
+//! - **Paused**: the phone ran out of background time and the app stopped the run
+//!   itself (`keep_alive::pause_all`). Offered like a crash, in the launch list too.
 //!
 //! Resume runs the primary again with a note saying what happened. A tool call
 //! that never got its result is answered by the history builder with a
@@ -40,6 +42,26 @@ const ENDINGS: &[&str] = &["turn_end", "cancelled", "spend_limit", "turn_error",
 
 /// Noted on a turn whose half-written answer was kept when the app closed (`partial`).
 pub const CUT_OFF: &str = "answer_cut_off";
+
+/// Noted on a turn the app is about to stop because Android's background time ran out: its `cancelled` ending is not the user's Stop.
+const PAUSED: &str = "paused";
+
+/// Call before cancelling the chat's run.
+#[cfg_attr(not(target_os = "android"), allow(dead_code))]
+pub async fn mark_paused(db: &SqlitePool, chat_id: &str) {
+    let turn: Option<String> = sqlx::query_scalar(
+        "SELECT turn_id FROM session_events WHERE chat_id = ?1 AND kind = 'turn_start' AND zone_id IS NULL AND turn_id IS NOT NULL
+         ORDER BY created_at DESC, rowid DESC LIMIT 1",
+    )
+    .bind(chat_id)
+    .fetch_optional(db)
+    .await
+    .ok()
+    .flatten();
+    if let Some(turn) = turn {
+        crate::events::record(db, chat_id, Some(&turn), None, PAUSED, "Android paused it: its background time ran out", None).await;
+    }
+}
 
 /// How far back the startup scan looks. A run interrupted last month is not
 /// one anybody is waiting on; it can still be resumed from its own chat.
@@ -192,7 +214,7 @@ fn classify(events: &[(String, Option<String>)], last: Option<(&str, bool)>) -> 
             }
             Some(("outage", d.get("error").and_then(|e| e.as_str()).map(str::to_string)))
         }
-        Some((k, _)) if k == "cancelled" => Some(("stopped", None)),
+        Some((k, _)) if k == "cancelled" => Some((if events.iter().any(|(k, _)| k == PAUSED) { "paused" } else { "stopped" }, None)),
         Some(_) => None,
     }
 }
@@ -495,6 +517,7 @@ fn resume_note(i: &Interrupted) -> String {
         ("outage", None) => "the provider could not be reached".to_string(),
         ("limit", _) => "it reached the chat's token limit, which the user has now raised".to_string(),
         ("failed", e) => format!("the last attempt failed ({})", crate::llm::repair::clip(first_line(e.as_deref().unwrap_or("no reason given")), 200)),
+        ("paused", _) => "Android paused MultiZone in the background (if the last thing you wrote is an answer, it stops part-way: go on from its last word)".to_string(),
         _ => "MultiZone closed while it was running (if the last thing you wrote is an answer, it stops part-way: go on from its last word)".to_string(),
     };
     format!(
@@ -512,6 +535,7 @@ fn resumed_label(reason: &str) -> &'static str {
         "stopped" => "Continued the run you stopped",
         "failed" => "Retried the answer that failed",
         "limit" => "Carried on past the token limit",
+        "paused" => "Resumed the run Android paused",
         _ => "Resumed the run that was interrupted when MultiZone closed",
     }
 }
@@ -655,7 +679,7 @@ async fn resume_as(ctx: &EngineCtx, sink: &StreamSink, chat_id: &str, ov: TurnOv
         None => crate::remote::share::asked_again(&ctx.db, chat_id).await,
     };
     // Continuing a run the user stopped continues the plan that Stop stopped.
-    if i.reason == "stopped" && matches!(asked, Ok(None)) {
+    if matches!(i.reason, "stopped" | "paused") && matches!(asked, Ok(None)) {
         crate::plans::resume_latest_stopped(&ctx.db, chat_id).await?;
     }
     // The chat's own answer is left alone when only other zones stopped at the limit.
@@ -770,6 +794,18 @@ mod tests {
             let e = ev(&[("turn_start", None), (k, None)]);
             assert_eq!(classify(&e, Some(("tool", false))), None, "{k}");
         }
+    }
+
+    #[tokio::test]
+    async fn a_run_android_paused_is_offered_to_resume_not_as_the_users_stop() {
+        let db = SqlitePool::connect("sqlite::memory:").await.unwrap();
+        crate::db::MIGRATOR.run(&db).await.unwrap();
+        sqlx::query("INSERT INTO chats (id, title, created_at, updated_at) VALUES ('c', 't', 0, 0)").execute(&db).await.unwrap();
+        crate::events::record(&db, "c", Some("t1"), None, "turn_start", "Turn started", None).await;
+        mark_paused(&db, "c").await;
+        // What the cancelled run then writes.
+        crate::events::record(&db, "c", Some("t1"), None, "cancelled", "You stopped the turn", None).await;
+        assert_eq!(interrupted_turn(&db, "c").await.map(|i| i.reason), Some("paused"));
     }
 
     #[test]

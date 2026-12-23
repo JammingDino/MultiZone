@@ -31,6 +31,9 @@ val hasReleaseKey = keystoreProperties.getProperty("storeFile") != null
 
 android {
     compileSdk = 36
+    // The NDK that compiled the libraries also strips them. Without this Gradle looks for its own default version and,
+    // not finding it (the release runner has another), ships every debug symbol.
+    System.getenv("NDK_HOME")?.let { ndkVersion = file(it).name }
     namespace = "com.multizone.desktop"
     defaultConfig {
         manifestPlaceholders["usesCleartextTraffic"] = "false"
@@ -64,11 +67,6 @@ android {
             isDebuggable = true
             isJniDebuggable = true
             isMinifyEnabled = false
-            packaging {                jniLibs.keepDebugSymbols.add("*/arm64-v8a/*.so")
-                jniLibs.keepDebugSymbols.add("*/armeabi-v7a/*.so")
-                jniLibs.keepDebugSymbols.add("*/x86/*.so")
-                jniLibs.keepDebugSymbols.add("*/x86_64/*.so")
-            }
         }
         getByName("release") {
             if (hasReleaseKey) signingConfig = signingConfigs.getByName("release")
@@ -88,6 +86,12 @@ android {
     buildFeatures {
         buildConfig = true
     }
+}
+
+// Debug builds keep their symbols. Set per variant: a `packaging` block inside a build type is the whole app's, and kept
+// them in the release too.
+androidComponents {
+    onVariants(selector().withBuildType("debug")) { it.packaging.jniLibs.keepDebugSymbols.add("**/*.so") }
 }
 
 rust {

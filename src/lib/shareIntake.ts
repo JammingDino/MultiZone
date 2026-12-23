@@ -5,7 +5,7 @@
  */
 export interface SharedFile { name: string; mime: string; b64: string }
 export interface ShareIntake {
-  action?: "chat" | "board" | "share" | "install" | null;
+  action?: "chat" | "board" | "share" | "install" | "pair" | null;
   text?: string;
   subject?: string;
   files?: SharedFile[];
@@ -15,7 +15,7 @@ export type IntakePlan =
   | { kind: "none" }
   | { kind: "chat" }
   | { kind: "board" }
-  | { kind: "install"; link: string }
+  | { kind: "install"; link: string; from: URL }
   | { kind: "share"; text: string; files: File[]; note: string };
 
 function toFile(f: SharedFile): File {
@@ -25,10 +25,25 @@ function toFile(f: SharedFile): File {
   return new File([bytes], f.name || "shared", { type: f.mime });
 }
 
+/** The https address a `multizone://install?url=` link names (the same rules as install_link.rs); null for any other. */
+function installTarget(link: string): URL | null {
+  if (link.length > 6100 || !/^multizone:\/\/install\/?\?/.test(link)) return null;
+  const target = new URLSearchParams(link.slice(link.indexOf("?") + 1)).get("url") ?? "";
+  try {
+    const u = new URL(target);
+    return target.length <= 2000 && u.protocol === "https:" && !u.username && !u.password ? u : null;
+  } catch {
+    return null;
+  }
+}
+
 export function planIntake(p: ShareIntake | null | undefined): IntakePlan {
   if (!p?.action) return { kind: "none" };
   if (p.action === "chat" || p.action === "board") return { kind: p.action };
-  if (p.action === "install") return p.text ? { kind: "install", link: p.text } : { kind: "none" }; // a multizone://install?url= link
+  if (p.action === "install") {
+    const from = installTarget(p.text ?? "");
+    return from ? { kind: "install", link: p.text!, from } : { kind: "none" };
+  }
   const text = p.text?.trim() ?? "";
   const subject = p.subject?.trim() ?? "";
   // A link shared from a browser comes with the page's title as the subject.
