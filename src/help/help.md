@@ -72,4 +72,4 @@ Heavy tools (the browser, terminals, charts, boards, schedules, Google, site cra
 A zone with many MCP tools lists them by name and loads the ones the agent searches for, once their descriptions get large. Change it per zone under the zone's tools: Load MCP tools on demand (Automatic, Always or Off).
 
 ## Search and shortcuts
-Search messages finds words across every chat. The command palette (Ctrl or Cmd + K) runs any action by typing its name. Keyboard shortcuts lists the keys.
+Search chats finds a chat by its name or by any words in it. The command palette (Ctrl or Cmd + K) runs any action by typing its name. Keyboard shortcuts lists the keys.

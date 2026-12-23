@@ -8,7 +8,8 @@ import { reportError } from "@/lib/reportError";
 import { isLocalBrowser, isRemote } from "@/lib/remote/transport";
 import { findPaths } from "@/lib/pathText";
 import type { DropPathResult } from "@/lib/dropPaths";
-import type { ChatPath, ChatPathSource, PathContext } from "@/lib/types";
+import { parseTools } from "@/lib/zoneTools";
+import type { ChatPath, ChatPathSource, PathContext, Zone } from "@/lib/types";
 import { CHROME_QUIET } from "@/lib/chrome";
 
 /**
@@ -58,15 +59,18 @@ const CHIP_ACCENT = `${CHIP} border-[var(--color-accent)]/40 bg-[var(--color-acc
  * the Files panel; ✕ takes the grant back (not offered for an inherited one,
  * which is revoked on the chat that made it).
  */
-export function GrantedStrip({ chatId, notice, onDismissNotice }: {
+export function GrantedStrip({ chatId, notice, onDismissNotice, children }: {
   chatId: string;
   notice?: string | null;
   onDismissNotice?: () => void;
+  /** Said under the paths, when there are any. */
+  children?: React.ReactNode;
 }) {
   const { paths } = useChatPaths(chatId);
   const focusWorkspace = useApp((s) => s.focusWorkspace);
   if (paths.length === 0 && !notice) return null;
   return (
+    <>
     <div className="mb-2 flex flex-wrap items-center gap-1.5">
       {paths.length > 0 && (
         <span className="text-2xs text-[var(--color-text-muted)]" title="Agents in this chat can read and edit these.">
@@ -105,6 +109,28 @@ export function GrantedStrip({ chatId, notice, onDismissNotice }: {
           )}
         </span>
       )}
+    </div>
+    {paths.length > 0 && children}
+    </>
+  );
+}
+
+/**
+ * A folder and nobody to open it: Quick chat has no file tools, so a chat that has a folder would be asked to read it
+ * and couldn't. Says so, with the zone that can one press away. `quick` is the zone behind Quick chat, null for none.
+ */
+export function FilesNeedZone({ quick, onUse }: { quick: Zone | null; onUse: (zoneId: string) => void }) {
+  const zones = useApp((s) => s.zones);
+  const openZoneEditor = useApp((s) => s.openZoneEditor);
+  const reads = (z: Zone) => parseTools(z.toolsEnabled).includes("file_system");
+  if (quick && reads(quick)) return null;
+  const able = zones.find((z) => reads(z) && parseTools(z.toolsEnabled).includes("file_manage")) ?? zones.find(reads);
+  return (
+    <div className="my-2 flex flex-wrap items-center justify-center gap-1 text-xs text-[var(--color-text-muted)]">
+      Quick chat can't open the files in this folder.
+      <button type="button" onClick={() => (able ? onUse(able.id) : openZoneEditor(null))} className="text-[var(--color-accent)] hover:underline coarse:min-h-10 coarse:px-2">
+        {able ? `Use ${able.name}` : "Make a zone that can"}
+      </button>
     </div>
   );
 }

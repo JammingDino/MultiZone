@@ -3,7 +3,7 @@ import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, typ
 import { useInFront } from "@/lib/paneChat";
 import katex from "katex";
 import { createPortal } from "react-dom";
-import { Flag, List, Bell, CircleDollarSign, LayoutDashboard, AppWindow, Globe, TerminalSquare, Ellipsis, SlidersHorizontal, ChevronDown, ChevronUp, Expand, PanelsTopLeft, Pointer, Users, RectangleHorizontal, Activity, Cable, ArrowBigRight, RotateCcw, Waypoints, NotebookPen, ArrowUpRight, CircleDot, Gauge, PenLine, Pipette, BringToFront, Copy, Crosshair, FlipHorizontal2, FlipVertical2, Frame, Group, SendToBack, Ungroup, History, Info, Mic, Pause, Play, Presentation, X, ChevronLeft, ChevronRight, BoxSelect, Calculator, Sigma, Circle, CornerDownRight, Diamond, DraftingCompass, Eraser, Grid3x3, Hand, Highlighter, Lasso, FileText, Maximize2, MoreHorizontal, MessageSquarePlus, MessageSquare, MoveHorizontal, Network, Pen, Redo2, Ruler, Shapes, Square, Zap, StickyNote, Trash2, Type, Undo2, Workflow, Scissors, ClipboardPaste, Lock, LockOpen, AlignStartVertical, AlignCenterVertical, AlignEndVertical, AlignStartHorizontal, AlignCenterHorizontal, AlignEndHorizontal, AlignHorizontalSpaceAround, AlignVerticalSpaceAround, Bookmark, BookmarkPlus, ZoomIn, ZoomOut, Pencil, MousePointer2, Check, Equal, Hexagon, Spline, RotateCw, Search, Link2, Link2Off, ImageDown, Triangle, Slash, MoveUpRight, Minus, Plus, Package, GripHorizontal, LayoutGrid, Folder } from "lucide-react";
+import { CircleStop, Flag, List, Bell, CircleDollarSign, LayoutDashboard, AppWindow, Globe, TerminalSquare, Ellipsis, SlidersHorizontal, ChevronDown, ChevronUp, Expand, PanelsTopLeft, Pointer, Users, RectangleHorizontal, Activity, Cable, ArrowBigRight, RotateCcw, Waypoints, NotebookPen, ArrowUpRight, CircleDot, Gauge, PenLine, Pipette, BringToFront, Copy, Crosshair, FlipHorizontal2, FlipVertical2, Frame, Group, SendToBack, Ungroup, History, Info, Mic, Pause, Play, Presentation, X, ChevronLeft, ChevronRight, BoxSelect, Calculator, Sigma, Circle, CornerDownRight, Diamond, DraftingCompass, Eraser, Grid3x3, Hand, Highlighter, Lasso, FileText, Maximize2, MoreHorizontal, MessageSquarePlus, MessageSquare, MoveHorizontal, Network, Pen, Redo2, Ruler, Shapes, Square, Zap, StickyNote, Trash2, Type, Undo2, Workflow, Scissors, ClipboardPaste, Lock, LockOpen, AlignStartVertical, AlignCenterVertical, AlignEndVertical, AlignStartHorizontal, AlignCenterHorizontal, AlignEndHorizontal, AlignHorizontalSpaceAround, AlignVerticalSpaceAround, Bookmark, BookmarkPlus, ZoomIn, ZoomOut, Pencil, MousePointer2, Check, Equal, Hexagon, Spline, RotateCw, Search, Link2, Link2Off, ImageDown, Triangle, Slash, MoveUpRight, Minus, Plus, Package, GripHorizontal, LayoutGrid, Folder } from "lucide-react";
 import { open as pickFile } from "@tauri-apps/plugin-dialog";
 import { useShallow } from "zustand/react/shallow";
 import { cardScale, useApp } from "@/store/app";
@@ -12,6 +12,7 @@ import { openPacks } from "@/lib/packs";
 import * as api from "@/lib/tauri";
 import { plainError, rawError } from "@/lib/errors";
 import { reportError } from "@/lib/reportError";
+import { isModEnter } from "@/lib/keyboard";
 import { PRESSURE_AMOUNT, withAmount, wrapText, bendPoint, bendTo, connectorPath, calibrate, inlineTex, attachDim, fmtArea, pathLen, polyArea, constrainDrag, fmtLen, rulerGeometry, bounds, bindEnds, bindable, cleanItems, undrawn, cloneItems, cornerAt, turnHandleAt, ensureId, labelPoint, mathKey, mathSizes, relink, within, fitClear, type Clear, fitView, isFlowchart, itemsText, rubAlong, hits, inBox, inLasso, moveItem, resizeBy, scaleItem, toBoard, unionBox, zoomAt, type Box, type View } from "@/lib/board";
 import { arcPoints, momentArrow } from "@/lib/boardArc";
 import { growTree, snapAt, SNAP_WORD, GRID_STEP, flipItems, frameAround, framesOf, guideTargets, insideFrames, reorder, snapGrid, snapMove, isOneGroup, toggleGroup, withGroups, type Guide, type GapMark } from "@/lib/boardArrange";
@@ -76,7 +77,8 @@ import { FlowSheet } from "./flow/list";
 import { blankConfig } from "@/components/Settings/AutomationSource";
 import { anchor as flowAnchor, fromTrigger, needs as flowSize, places as flowPlaces } from "./flow/model";
 import type { FlowApi, FlowBoard } from "./flow/store";
-import { placesOf, placeView } from "@/lib/boardPlaces";
+import { openingView, placesOf, placeView } from "@/lib/boardPlaces";
+import { reachable } from "@/lib/approvalHere";
 import { ChatCards, autoFor, goalFor, type FlowHost, dressCard, markSeen, restage, type CardRow, type LiveCard, type ReviewCard } from "./chatCards";
 import { part } from "@/lib/part";
 import { CARD_RADIUS, WIDGET_SIZE, WINDOW_SIZE, chatsByState, freeSpot, goalSize, landingView, needsOrder, onCards, overCards, readingView, widgetTitle, windowOf } from "@/lib/gridCards";
@@ -336,7 +338,7 @@ function OpenBoard({ boardId, onGone }: { boardId: string; onGone: () => void })
   const [drawing, setDrawing] = useState(false), looking = useRef(false); looking.current = phone && !drawing;
   const lastDraw = useRef<Tool>("pen"), [detailsAway, setDetailsAway] = useState(false); // the style details, put away by a press on a board with little room
   useEffect(() => { if (!["select", "lasso", "pan"].includes(tool)) { if (tool === "pen" || tool === "highlighter") lastDraw.current = tool; setDrawing(true); } }, [tool]); // however it was picked: a key, the menu
-  const clear = useRef<() => Clear>(() => ({ l: 0, t: 0, r: 0, b: 0 })); // what the bars and panels cover now
+  const clear = useRef<(bare?: boolean) => Clear>(() => ({ l: 0, t: 0, r: 0, b: 0 })); // what the bars and panels cover now (`bare`: were the notebook put away)
   /** The right-click menu (Settings → Boards → Open a menu), where it was opened. */
   const [ctx, setCtx] = useState<{ x: number; y: number; bx: number; by: number; locked: number; held: boolean } | null>(null);
   const [addHere, setAddHere] = useState(false), [roomy, setRoomy] = useState(false); // the Add panel over this board; whether there is room for it beside the board
@@ -1119,7 +1121,7 @@ function OpenBoard({ boardId, onGone }: { boardId: string; onGone: () => void })
         const onPhone = window.matchMedia("(max-width: 640px)").matches, first = placesOf(strokes.current)[0], cv = canvasRef.current;
         if (firstLoad && prefs.current.boardTool === "pen" && toolRef.current === "pen" && (first || (onPhone && strokes.current.length))) { setTool("select"); setDrawing(false); } // a board of chats, goals and widgets is there to be used first, and on a phone every board to be looked at; the pen is a press away
         if (hadView === false && cv && strokes.current.length) { // not seen on this device before: all of it, or the first thing on it where that is too small to read (a phone always)
-          const all = fitClear(strokes.current, cv.clientWidth, cv.clientHeight, clear.current(), 24, openZoom());
+          const all = openingView(strokes.current, cv.clientWidth, cv.clientHeight, clear.current(), clear.current(true), openZoom()) ?? fitClear(strokes.current, cv.clientWidth, cv.clientHeight, clear.current(), 24, openZoom());
           view.current = first && (onPhone || all.z < 0.25 * openZoom()) ? placeView(first, cv.clientWidth, cv.clientHeight, clear.current(), openZoom()) : all;
           if (view.current === all) opened.current = { v: all, at: performance.now() };
         } else if (hadView === false) view.current = { x: 0, y: 0, z: openZoom() };
@@ -1550,7 +1552,8 @@ function OpenBoard({ boardId, onGone }: { boardId: string; onGone: () => void })
         setReviewCards(l);
         const o = opened.current;
         if (!o || view.current !== o.v || performance.now() - o.at > 5000) return; // a board just opened, not moved yet: the review cards that came after it are in sight too, if they are drawn that far out
-        o.v = view.current = fitAll(24, openZoom()); redraw();
+        const cv = canvasRef.current;
+        o.v = view.current = (cv && openingView(strokes.current, cv.clientWidth, cv.clientHeight, clear.current(), clear.current(true), openZoom())) ?? fitAll(24, openZoom()); redraw();
       },
       look: (b) => { const cv = canvasRef.current, to = cv && readAt(b, cv, view.current, clear.current()); if (to) go(to, 110); },
       widget: (it, filter) => { const i = strokes.current.indexOf(it); if (i >= 0) commit(strokes.current.map((x, k) => (k === i ? { ...it, filter } : x))); },
@@ -1804,14 +1807,15 @@ function OpenBoard({ boardId, onGone }: { boardId: string; onGone: () => void })
     const i = sel.current[0], [items] = on ? ensureId(strokes.current, i) : [strokes.current];
     commit(items.map((it, k) => { if (k !== i || it.t !== "shape") return it; if (on) return { ...it, cn: true }; const { cn: _c, ...rest } = it; return rest; }));
     sel.current = [i]; setSelN(1); redraw();
-    setNote(on ? "Connected: it goes with the chat's next message" : "Disconnected: it is just a line now");
+    toast(on ? "Connected: it goes with the chat's next message" : "Disconnected: it is just a line now");
   };
   /** Puts chat `chat` on the board as a card with its top-left at (x, y). */
   const putChat = (chat: string, x: number, y: number) => {
     const card: BoardItem = { t: "chat", chat, x: Math.round(x), y: Math.round(y), w: 440, h: 320 };
     commit([...strokes.current, card]);
     sel.current = [strokes.current.length - 1]; setSelN(1); setTool("select"); redraw();
-    setNote(`Put "${useApp.getState().chats.find((c) => c.id === chat)?.title || "the chat"}" on the board`);
+    const title = useApp.getState().chats.find((c) => c.id === chat)?.title;
+    toast(title && title !== "New Chat" ? `Put "${title}" on the board` : "Put the chat on the board");
   };
   dropRef.current = (e) => {
     const d = (e as CustomEvent<{ chat: string; x: number; y: number }>).detail, [x, y] = board(at({ clientX: d.x, clientY: d.y }));
@@ -1823,19 +1827,19 @@ function OpenBoard({ boardId, onGone }: { boardId: string; onGone: () => void })
     const [w, h] = goalSize(g.itemsTotal);
     commit([...strokes.current, { t: "goal", goal: g.id, x: Math.round(x), y: Math.round(y), w, h }]);
     sel.current = [strokes.current.length - 1]; setSelN(1); setTool("select"); redraw();
-    setNote(`Put "${g.title}" on the board`);
+    toast(`Put "${g.title}" on the board`);
   };
   /** Puts automation `t` on the board with its top-left at (x, y): a frame of its nodes, read left to right. */
   const putAuto = (t: Trigger, x: number, y: number) => {
     const [w, h] = autoSize(t);
     commit([...strokes.current, { t: "auto", trigger: t.id, x: Math.round(x), y: Math.round(y), w, h }]);
     sel.current = [strokes.current.length - 1]; setSelN(1); setTool("select"); redraw();
-    setNote(`Put "${t.name}" on the board`);
+    toast(`Put "${t.name}" on the board`);
   };
   /** A deleted automation was saved as a new one: that is what its frame shows now. */
   const renewAuto = (from: string, t: Trigger) => {
     commit(strokes.current.map((it) => (it.t === "auto" && it.trigger === from ? { ...it, trigger: t.id } : it)));
-    setNote("Saved as a new automation, switched off");
+    toast("Saved as a new automation, switched off");
   };
   /** Puts a widget on the board with its top-left at (x, y): a list of chats, what needs you, today's spend or a goal's progress. */
   const putWidget = (kind: WidgetKind, filter: WidgetFilter | undefined, x: number, y: number) => {
@@ -1849,7 +1853,7 @@ function OpenBoard({ boardId, onGone }: { boardId: string; onGone: () => void })
     const [w, h] = WINDOW_SIZE;
     commit([...strokes.current, { t: "window", tab, ...(chat && sectionOf(tab) ? { chat } : {}), x: Math.round(x), y: Math.round(y), w, h }]);
     sel.current = [strokes.current.length - 1]; setSelN(1); setTool("select"); redraw();
-    setNote(`Put ${windowOf(tab)?.name ?? "the window"} on the board: zoom in or click it to use it`);
+    toast(`Put ${windowOf(tab)?.name ?? "the window"} on the board: zoom in or click it to use it`);
   };
   /** A frame here that fills itself (The Grid, step 6): the server places it and its cards, and keeps them up to date. */
   const fillHere = (rule: "project" | "running", id: string | null, x: number, y: number, chosen: boolean) => {
@@ -1865,7 +1869,7 @@ function OpenBoard({ boardId, onGone }: { boardId: string; onGone: () => void })
         seeNew(r.item, chosen);
         return r;
       })
-      .then((r) => setNote(r.made ? `"${r.item.t === "frame" ? r.item.s : ""}" fills itself` : "That frame is on the board already"), (e) => setNote(plainError(e)));
+      .then((r) => toast(r.made ? `"${r.item.t === "frame" ? r.item.s : ""}" fills itself` : "That frame is on the board already"), (e) => setNote(plainError(e)));
   };
   /** "N need you": the next card waiting for you, brought into view at reading size, its first button ready for the keyboard. */
   const needAt = useRef(0);
@@ -1987,6 +1991,11 @@ function OpenBoard({ boardId, onGone }: { boardId: string; onGone: () => void })
     if (cancelled) setCtx(null);
     else if (moved && hot) hot.click();
     else if (moved && !over) setCtx(null);
+    else if (!moved) { // the browser can turn that same letting go into a click, on whatever row of the menu came up under the finger
+      const eat = (e: Event) => { e.preventDefault(); e.stopPropagation(); };
+      window.addEventListener("click", eat, true);
+      window.setTimeout(() => window.removeEventListener("click", eat, true), 60);
+    }
   };
   const stopHold = () => { window.clearTimeout(holdTimer.current); holdTimer.current = 0; };
   const startHold = () => {
@@ -2139,7 +2148,7 @@ function OpenBoard({ boardId, onGone }: { boardId: string; onGone: () => void })
       view.current = fitView(added, canvasRef.current?.clientWidth ?? 0, canvasRef.current?.clientHeight ?? 0);
       redraw();
       setPdf(null);
-      setNote(`Placed page${r.placed.length === 1 ? "" : "s"} ${r.placed.join(", ")} of ${r.pageCount}${r.truncated ? " (the rest were over the limit)" : ""}.`);
+      toast(`Placed page${r.placed.length === 1 ? "" : "s"} ${r.placed.join(", ")} of ${r.pageCount}${r.truncated ? " (the rest were over the limit)" : ""}.`);
     } catch (e) { setPdf((p) => p && { ...p, busy: false, error: plainError(e) }); }
   };
   /** A picture of the selection (or the whole board) and what it says, into the chat being written. */
@@ -2165,7 +2174,7 @@ function OpenBoard({ boardId, onGone }: { boardId: string; onGone: () => void })
       app.triggerNewChat(undefined, { attachments: [att] });
       app.updateTabLayout((l) => showBeside(l, HOME_TAB, boardTab(boardId)));
     }
-    setNote(sel.current.length ? "The selection is in your message." : "The board is in your message.");
+    toast(sel.current.length ? "The selection is in your message." : "The board is in your message.");
   };
   const pasteSpot = useRef<[number, number] | null>(null); // where Paste here was asked for, when only a Ctrl+V may read the clipboard
   const onPaste = (e: React.ClipboardEvent) => {
@@ -2204,8 +2213,8 @@ function OpenBoard({ boardId, onGone }: { boardId: string; onGone: () => void })
     // A keyboard's paste may always read it. What was copied on a board could be older than the screenshot, so it isn't pasted as if it were.
     if (got.blocked && !phoneNow()) { pasteSpot.current = where; setNote(`The menu can't read the clipboard here. Press ${MOD}V and it goes in this spot.`); return; }
     const pasted = pasteClip(where);
-    if (got.blocked) setNote(pasted ? "The clipboard can't be read here, so this is what you last copied on a board." : "This phone won't let the menu read the clipboard. Paste into a text box.");
-    else if (!pasted) setNote("The clipboard is empty.");
+    if (got.blocked) toast(pasted ? "The clipboard can't be read here, so this is what you last copied on a board." : "This phone won't let the menu read the clipboard. Paste into a text box.");
+    else if (!pasted) toast("The clipboard is empty.");
   };
 
   const copySelection = (cut: boolean) => {
@@ -2263,7 +2272,7 @@ function OpenBoard({ boardId, onGone }: { boardId: string; onGone: () => void })
       take(r.board);
       sel.current = [];
       setSelN(0);
-      setNote(r.moved ? `Laid out ${r.moved} item${r.moved === 1 ? "" : "s"} as a tree.` : "Nothing is connected below that item.");
+      toast(r.moved ? `Laid out ${r.moved} item${r.moved === 1 ? "" : "s"} as a tree.` : "Nothing is connected below that item.");
       redraw();
     } catch (e) { setNote(plainError(e)); }
   };
@@ -2458,14 +2467,14 @@ function OpenBoard({ boardId, onGone }: { boardId: string; onGone: () => void })
     if (pen.smoothing !== undefined) patch.boardSmoothing = pen.smoothing;
     if (pen.holdMs !== undefined) patch.boardHoldMs = pen.holdMs;
     if (Object.keys(patch).length) void useApp.getState().setAppSettings(patch);
-    setNote(`Pen: ${pen.name}`);
+    toast(`Pen: ${pen.name}`);
   };
   /** Keep the pen in hand as a setup. */
   const keepPen = () => {
     const pr = prefs.current, t = tool === "highlighter" ? "highlighter" : "pen", sz = Math.max(0, SIZES.indexOf(size)) as BoardPen["size"];
-    if (pens.some((q) => isPen(q, t, colour, sz))) { setNote("That pen is kept already."); return; }
+    if (pens.some((q) => isPen(q, t, colour, sz))) { toast("That pen is kept already."); return; }
     void useApp.getState().setAppSettings({ boardPens: savePen(pens, { name: `${t === "pen" ? "Pen" : "Highlighter"} ${pens.length + 1}`, tool: t, colour, size: sz, nib, pressure: pressureAmount(pr), opacity: t === "highlighter" ? markerO : opacity, smoothing: pr.boardSmoothing, holdMs: pr.boardHoldMs }) });
-    setNote(pens.length >= MAX_PENS ? "Kept; the oldest setup went to make room." : "Pen kept. Rename it in Settings → Boards.");
+    toast(pens.length >= MAX_PENS ? "Kept; the oldest setup went to make room." : "Pen kept. Rename it in Settings → Boards.");
   };
 
 
@@ -2545,7 +2554,7 @@ function OpenBoard({ boardId, onGone }: { boardId: string; onGone: () => void })
       const pic = await pictureOf();
       if (!pic) { setNote("There is nothing to copy."); return; }
       await navigator.clipboard.write([new ClipboardItem({ "image/png": pic.png })]);
-      setNote("Copied as a picture");
+      toast("Copied as a picture");
     } catch (e) { setNote(`Could not copy the picture: ${plainError(e)}`); }
   };
   /** The whole board as a PDF: a page for each of its pages, each as big as its drawing. */
@@ -2565,7 +2574,7 @@ function OpenBoard({ boardId, onGone }: { boardId: string; onGone: () => void })
       const pic = await pictureOf();
       if (!pic) { setNote("There is nothing to save."); return; }
       const base = pic.name.replace(/[^\w\- ]+/g, "").trim() || "board";
-      if (kind === "png") { if (await saveBytesFile(`${base}.png`, new Uint8Array(await pic.png.arrayBuffer()), [{ name: "PNG", extensions: ["png"] }])) setNote("Saved"); return; }
+      if (kind === "png") { if (await saveBytesFile(`${base}.png`, new Uint8Array(await pic.png.arrayBuffer()), [{ name: "PNG", extensions: ["png"] }])) toast("Saved"); return; }
       const bmp = await createImageBitmap(pic.png), c = document.createElement("canvas");
       c.width = bmp.width; c.height = bmp.height;
       const g = c.getContext("2d")!;
@@ -2573,7 +2582,7 @@ function OpenBoard({ boardId, onGone }: { boardId: string; onGone: () => void })
       const jpg = await new Promise<Blob | null>((r) => c.toBlob(r, "image/jpeg", 0.92));
       if (!jpg) throw new Error("could not make the page");
       const pdf = pdfWithJpeg(new Uint8Array(await jpg.arrayBuffer()), c.width, c.height, +(pic.w * 0.75).toFixed(2), +(pic.h * 0.75).toFixed(2));
-      if (await saveBytesFile(`${base}.pdf`, pdf, [{ name: "PDF", extensions: ["pdf"] }])) setNote("Saved");
+      if (await saveBytesFile(`${base}.pdf`, pdf, [{ name: "PDF", extensions: ["pdf"] }])) toast("Saved");
     } catch (e) { reportError("Couldn't save the board")(e); }
   };
 
@@ -2605,7 +2614,7 @@ function OpenBoard({ boardId, onGone }: { boardId: string; onGone: () => void })
     else if (key === "chat") putChat(row!, x, y);
     else if (key === "goal") { const g = goalRows.current.find((q) => q.id === row); if (g) putGoal(g, x, y); }
     else if (key === "new-auto") void api.upsertTrigger({ name: "New automation", kind: row as TriggerKind, prompt: "", config: blankConfig(row as TriggerKind), steps: [], enabled: false, maxPerHour: 20, unfinished: true })
-      .then((t) => { autoRows.current = [t, ...autoRows.current]; putAuto(t, x, y); setNote("A new automation, switched off: press a step to change it"); if (window.matchMedia("(max-width: 640px)").matches) setAutoSheet(t.id); }, reportError("Couldn't make the automation"));
+      .then((t) => { autoRows.current = [t, ...autoRows.current]; putAuto(t, x, y); toast("A new automation, switched off: press a step to change it"); if (window.matchMedia("(max-width: 640px)").matches) setAutoSheet(t.id); }, reportError("Couldn't make the automation"));
     else if (key === "auto") { const t = autoRows.current.find((q) => q.id === row); if (t) putAuto(t, x, y); }
     else if (key === "fill") fillHere(row ? "project" : "running", row || null, x, y, how !== "middle");
     else if (key === "window") putWindow(row!, sectionOf(row!) ? useApp.getState().activeChatId : null, x, y);
@@ -2628,15 +2637,16 @@ function OpenBoard({ boardId, onGone }: { boardId: string; onGone: () => void })
     if (c.locked >= 0) {
       return { title: "Locked", main: [
         { k: "title", text: "Locked in place" },
-        { k: "rows", items: [A("Unlock this", LockOpen, () => commit(lockItems(items, [c.locked], false))), ...unlockAll.slice(lockedAll > 1 ? 0 : 1), A("Copy", Copy, () => { holdItems([items[c.locked]]); setNote("Copied"); })] },
+        { k: "rows", items: [A("Unlock this", LockOpen, () => commit(lockItems(items, [c.locked], false))), ...unlockAll.slice(lockedAll > 1 ? 0 : 1), A("Copy", Copy, () => { holdItems([items[c.locked]]); toast("Copied"); })] },
       ] };
     }
     if (picked.length) {
       const grp = isOneGroup(items, ix), one = picked.length === 1 ? picked[0] : null, units = unitsOf(items, ix).length;
       const edit = one && (one.t === "text" || one.t === "note" || one.t === "math" || one.t === "shape" || one.t === "frame") ? one : null;
       const sizeable = picked.some((i) => hasWidth(i) || hasText(i));
+      const running = useApp.getState().streamingByChat, writing = picked.flatMap((i) => (i.t === "chat" && running[i.chat] ? [i.chat] : []));
       const main: MenuSection[] = [
-        { k: "tiles", items: [A("Copy", Copy, () => { copySelection(false); setNote("Copied"); }), A("Cut", Scissors, () => copySelection(true)), A("Duplicate", Copy, duplicateSel), A("Delete", Trash2, deleteSelection, { danger: true })] },
+        { k: "tiles", items: [A("Copy", Copy, () => { copySelection(false); toast("Copied"); }), A("Cut", Scissors, () => copySelection(true)), A("Duplicate", Copy, duplicateSel), A("Delete", Trash2, deleteSelection, { danger: true })] },
         { k: "tiles", items: [ // in the original's order (To front, To back, Turn, Flip, Group, Lock), then ours
           A("To front", BringToFront, () => arrangeSel("front")), A("To back", SendToBack, () => arrangeSel("back")),
           A("Turn 90°", RotateCw, () => applyAll((all, k) => turnItems(all, k)), { hint: "Shift+R" }),
@@ -2650,12 +2660,13 @@ function OpenBoard({ boardId, onGone }: { boardId: string; onGone: () => void })
       if (sizeable) main.push({ k: "sizes", label: "Size", pick: (i) => applyAll((all, k) => sizeTo(all, k, i)), thinner: () => applyAll((all, k) => thicken(all, k, 0.8)), thicker: () => applyAll((all, k) => thicken(all, k, 1.25)) });
       main.push(
         { k: "rows", items: [ // the original's first rows, in its order, then ours
+          ...(writing.length ? [A(writing.length > 1 ? `Stop ${writing.length} chats` : "Stop the chat", CircleStop, () => writing.forEach((id) => void useApp.getState().stopChat(id).catch(reportError("Couldn't stop the chat"))))] : []),
           A("Paste here", ClipboardPaste, () => void pasteHere([c.bx, c.by])),
-          A("Copy style", Pencil, () => { looks.held = lookOf(picked[0]); setNote("Style copied"); }),
+          A("Copy style", Pencil, () => { looks.held = lookOf(picked[0]); toast("Style copied"); }),
           A("Paste style", Pencil, () => applyAll((all, k) => paintLook(all, k, looks.held!)), { off: !looks.held }),
           { label: "Repeat…", Icon: Copy, sub: "repeat" } as MenuItem,
           ...(one ? [{ label: one.ln ? "Link: change…" : "Link to…", Icon: Link2, sub: "link" } as MenuItem] : []),
-          ...(one && latexOf(one) ? [A("Copy as LaTeX", Sigma, () => { void navigator.clipboard.writeText(latexOf(one)!).then(() => setNote("Copied as LaTeX"), () => setNote("Could not reach the clipboard")); }),
+          ...(one && latexOf(one) ? [A("Copy as LaTeX", Sigma, () => { void navigator.clipboard.writeText(latexOf(one)!).then(() => toast("Copied as LaTeX"), () => setNote("Could not reach the clipboard")); }),
             A("Typeset beside it", Sigma, () => { const b = bounds(one); commit([...strokes.current, { t: "text", x: b[2] + 30, y: b[1], s: `$$${latexOf(one)!.replace(/\n/g, " ")}$$`, c: "ink", size: one.t === "text" ? one.size : 18 }]); sel.current = [strokes.current.length - 1]; setSelN(1); redraw(); })] : []),
           ...(one && one.at !== undefined && sound.ms !== null ? [A("Play from here", Play, () => playSound(Math.max(0, one.at! - 2000)))] : []), // as the original's: the sound from a little before this was written
           ...(one?.t === "text" ? [A(one.calc ? "Stop calculating" : "Calculate each line", Calculator, () => applyAll((all, k) => all.map((it, i) => (k.includes(i) && it.t === "text" ? { ...it, calc: !it.calc } : it))))] : []),
@@ -3690,7 +3701,7 @@ function OpenBoard({ boardId, onGone }: { boardId: string; onGone: () => void })
     if (e.ctrlKey || e.metaKey) {
       if (e.altKey && (k === "c" || k === "v")) { // copy and paste style
         e.preventDefault();
-        if (k === "c" && sel.current.length) { looks.held = lookOf(chosen()[0]); setNote("Style copied"); }
+        if (k === "c" && sel.current.length) { looks.held = lookOf(chosen()[0]); toast("Style copied"); }
         else if (k === "v" && looks.held && sel.current.length) applyAll((all, ks) => paintLook(all, ks, looks.held!));
         return;
       }
@@ -3862,6 +3873,15 @@ function OpenBoard({ boardId, onGone }: { boardId: string; onGone: () => void })
   const toolH = 56, rowNow = toolsOn && bottomOn && inRow && !compact;
   const barsH = bottomOn ? (compact && !narrow ? barH * 2 + 6 : barH) : 0;
   const under = EDGE + (phoneOn ? toolH + (soundOut ? cell + 16 : 0) : rowNow ? Math.max(barsH, toolH) : barsH + (toolsOn ? toolH + (barsH ? 6 : 0) : 0)), over = phone ? EDGE : EDGE + barH + (narrow && bottomOn ? barH + 4 : 0);
+  const inKey = cards.current?.inKey, inAsks = !!inKey && needs.some((r) => r.key === inKey) && inKey;
+  useEffect(() => { // the card you are in starts to ask while its buttons are out of sight: it comes whole into view, once they are drawn
+    if (!inAsks) return;
+    const id = window.setTimeout(() => {
+      const row = cardsHost.current?.querySelector('.mz-gc-live[data-in="1"] [data-approval-answer]');
+      if (cards.current?.inKey === inAsks && !(row && reachable(row))) keepIn.current();
+    }, 300);
+    return () => window.clearTimeout(id);
+  }, [inAsks]);
   const addPanel = addOpen && (
     <AddPanel key={addMode} groups={addList()} mode={addMode} focus={addByHand.current} onClose={() => showAdd(false)} onDock={dockAdd} onPick={(c, row, to) => addPicked(c.key, row?.id, to)}
       sizeOf={(c, row) => { const z = view.current.z, [w, h] = addSize(c.key, row?.id); return c.key === "page" ? null : { w: w * z, h: h * z, zoom: z }; }}
@@ -3923,11 +3943,11 @@ function OpenBoard({ boardId, onGone }: { boardId: string; onGone: () => void })
     go.forEach((k) => shut[k]());
   }, [outKey, tight]); // eslint-disable-line react-hooks/exhaustive-deps -- when one opens or closes
   useEffect(() => { setDetailsAway(tight); }, [tight]); // set to show and little room: behind its button until asked for
-  clear.current = () => {
+  clear.current = (bare) => {
     const at = up && wrapRef.current?.getBoundingClientRect();
     if (!at) return { l: 0, t: 0, r: 0, b: 0 };
     const reach = (q: string, f: (b: DOMRect) => number) => { const b = wrapRef.current!.querySelector(q)?.getBoundingClientRect(); return b?.width ? Math.max(0, f(b)) + 8 : 0; };
-    const beside = notebookTakes ? (NOTEBOOK_W + EDGE) * uiK : 0, left = shown.notebookSide === "left" ? beside : 0;
+    const beside = notebookTakes && !bare ? (NOTEBOOK_W + EDGE) * uiK : 0, left = shown.notebookSide === "left" ? beside : 0;
     const style = (f: (b: DOMRect) => number) => reach('aside[aria-label="Style"]', f); // at the right; on a phone across the bottom
     return { l: left, t: (over + (needs.length && !narrow ? 34 : 0)) * uiK, r: Math.max(beside - left, phone ? 0 : style((b) => at.right - b.left)), b: Math.max(under * uiK, phone ? style((b) => at.bottom - b.top) : 0) };
   };
@@ -4583,7 +4603,7 @@ function OpenBoard({ boardId, onGone }: { boardId: string; onGone: () => void })
       {flow && (
         <div role="group" aria-label="Add a flowchart" className="pointer-events-auto flex w-80 max-w-full flex-col gap-1.5 mz-ink rounded-2xl bg-[var(--color-panel)] p-2 text-xs">
           <textarea aria-label="Mermaid flowchart" value={flow.code} rows={6} spellCheck={false}
-            onChange={(e) => setFlow({ code: e.target.value })} onKeyDown={(e) => e.stopPropagation()}
+            onChange={(e) => setFlow({ code: e.target.value })} onKeyDown={(e) => { e.stopPropagation(); if (isModEnter(e)) { e.preventDefault(); void addFlowchart(flow.code); } }}
             className="resize-y rounded border border-[var(--color-border)] bg-[var(--color-bg)] p-1.5 font-mono outline-none focus:border-[var(--color-accent)]" />
           {flow.error && <p role="alert" className="text-[var(--color-danger-ink,#e5484d)]">{flow.error}</p>}
           <button type="button" onClick={() => void addFlowchart(flow.code)}
@@ -4612,7 +4632,7 @@ function OpenBoard({ boardId, onGone }: { boardId: string; onGone: () => void })
         <div ref={(el) => { barRef.current = el; if (el) requestAnimationFrame(() => draw()); }} role="toolbar" aria-label="Selection actions" style={{ position: "absolute", left: 0, top: 0, visibility: "hidden" }}
           className="mz-ink pointer-events-auto z-20 flex max-w-[calc(100%-16px)] items-center gap-0.5 overflow-x-auto rounded-full bg-[var(--color-panel)] p-1 [scrollbar-width:none]">
           {([
-            ["Copy", Copy, () => { copySelection(false); setNote("Copied"); }],
+            ["Copy", Copy, () => { copySelection(false); toast("Copied"); }],
             ["Cut", Scissors, () => copySelection(true)],
             ["Duplicate", Copy, duplicateSel],
             ["Delete", Trash2, deleteSelection],
@@ -4675,14 +4695,14 @@ function OpenBoard({ boardId, onGone }: { boardId: string; onGone: () => void })
           value={edit.s}
           onChange={(e) => setEdit({ ...edit, s: e.target.value })}
           onBlur={() => finishEdit(edit)}
-          onKeyDown={(e) => { e.stopPropagation(); if (e.key === "Escape") { e.currentTarget.blur(); wrapRef.current?.focus({ preventScroll: true }); } }} // the board keeps the keys, so N or T goes on at once
+          onKeyDown={(e) => { e.stopPropagation(); if (e.key === "Escape" || isModEnter(e)) { e.preventDefault(); e.currentTarget.blur(); wrapRef.current?.focus({ preventScroll: true }); } }} // the board keeps the keys, so N or T goes on at once
           className="absolute resize-none overflow-hidden border border-dashed border-[var(--color-accent)] bg-transparent text-center outline-none"
           style={edit.kind === "label"
             ? { left: edit.x * view.current.z + view.current.x, top: edit.y * view.current.z + view.current.y, width: edit.w * view.current.z, height: edit.h * view.current.z, fontSize: 15 * view.current.z, lineHeight: 1.25, color: "var(--color-text)", background: "var(--color-bg)" }
             : edit.kind === "math"
             ? { left: edit.x * view.current.z + view.current.x, top: edit.y * view.current.z + view.current.y, width: 300 * view.current.z, height: 90 * view.current.z, fontSize: 14 * view.current.z, fontFamily: "monospace", textAlign: "left", color: "var(--color-text)", background: "var(--color-bg)" }
             : edit.kind === "note"
-            ? { left: edit.x * view.current.z + view.current.x, top: edit.y * view.current.z + view.current.y, width: edit.w * view.current.z, height: edit.h * view.current.z, background: (strokes.current[edit.i] as { bg?: string } | undefined)?.bg ?? noteBg.current, color: "#1f2937", padding: NOTE_PAD * view.current.z, fontSize: NOTE_FONT * view.current.z, lineHeight: `${NOTE_LINE * view.current.z}px` }
+            ? { left: edit.x * view.current.z + view.current.x, top: edit.y * view.current.z + view.current.y, width: edit.w * view.current.z, height: edit.h * view.current.z, textAlign: "left", background: (strokes.current[edit.i] as { bg?: string } | undefined)?.bg ?? noteBg.current, color: "#1f2937", padding: NOTE_PAD * view.current.z, fontSize: NOTE_FONT * view.current.z, lineHeight: `${NOTE_LINE * view.current.z}px` }
             : (() => { // the text's own size, font and alignment (a new one: the panel's)
                 const t = strokes.current[edit.i] as { t?: string; size?: number; font?: string; al?: string; w?: number } | undefined, own = t?.t === "text" ? t : undefined, fs = own?.size ?? textSize, al = own ? own.al : textAl, fw = own ? own.w : edit.fw;
                 const rows = fw ? wrapText(edit.s, fw, (q) => q.length * fs * 0.6).length : edit.s.split("\n").length; // a set width wraps the words, as on the board
@@ -4916,7 +4936,7 @@ function GraphPanel({ g, onApply, onPreview, onArc, arcStep }: { g: BoardGraph; 
           className={`rounded px-2 py-0.5 ${(d === 3) === three ? "bg-[var(--color-accent-fill)] text-[var(--color-on-accent)]" : "text-[var(--color-text-muted)] hover:text-[var(--color-text)]"}`}>{l}</button>)}
       </div>
       <label className="flex flex-col gap-0.5">{three ? "z = (one function of x and y a line)" : "y = (one a line; arcs: arc(x, y, r, from°, to°))"}
-        <textarea name="fns" aria-label="Functions" defaultValue={g.fns.join("\n")} rows={Math.min(5, g.fns.length + 1)} spellCheck={false} onKeyDown={(e) => e.stopPropagation()}
+        <textarea name="fns" aria-label="Functions" defaultValue={g.fns.join("\n")} rows={Math.min(5, g.fns.length + 1)} spellCheck={false} onKeyDown={(e) => { e.stopPropagation(); if (isModEnter(e)) { e.preventDefault(); e.currentTarget.form?.requestSubmit(); } }}
           className="resize-y rounded border border-[var(--color-border)] bg-[var(--color-bg)] p-1.5 font-mono outline-none focus:border-[var(--color-accent)]" />
       </label>
       <div className="flex flex-wrap items-center gap-1.5" onKeyDown={(e) => e.stopPropagation()}>

@@ -32,11 +32,12 @@ import {
 } from "@/components/Chat/Attachments";
 import { resolveVisionCapable } from "@/lib/vision";
 import { useVisionDetected } from "@/lib/useVisionDetected";
-import { resolveBaseModel, resolveBaseProvider, resolveZoneRun } from "@/lib/baseZone";
+import { resolveBaseModel, resolveBaseProvider, resolveBaseZone, resolveZoneRun } from "@/lib/baseZone";
 import { useDismissOnEscape } from "@/lib/useDismissOnEscape";
 import { HandoverRow, handoverParts, useHandover } from "./Handover";
 import {
   AddFolderButton,
+  FilesNeedZone,
   GrantedStrip,
   PathOffers,
   grantAll,
@@ -149,6 +150,7 @@ export function InputBar({ chatId, disabled, ref, notice }: InputBarProps) {
   const zones = useApp((s) => s.zones), zoneOf = useZoneById();
   const providers = useApp((s) => s.providers);
   const baseZoneId = useApp((s) => s.appSettings.baseZoneId);
+  const setChatZone = useApp((s) => s.setChatZone);
   const visionOverrides = useApp((s) => s.appSettings.visionOverrides);
   const visionDetected = useVisionDetected();
   const audioOverrides = useApp((s) => s.appSettings.audioOverrides);
@@ -626,7 +628,11 @@ export function InputBar({ chatId, disabled, ref, notice }: InputBarProps) {
         <AudioModeRow tray={tray} />
         <AttachmentRow tray={tray} />
         <HandoverRow h={handover.h} onTakeOff={handover.takeOff} />
-        <GrantedStrip chatId={chatId} notice={dropNotice} onDismissNotice={() => setDropNotice(null)} />
+        <GrantedStrip chatId={chatId} notice={dropNotice} onDismissNotice={() => setDropNotice(null)}>
+          {chat && !chat.zoneId && !chat.smartRouting && !chat.initiatedByZoneId && chat.zoneLayout !== "columns" && (
+            <FilesNeedZone quick={resolveBaseZone(zones, baseZoneId)} onUse={(id) => void setChatZone(chatId, id).catch(reportError("Couldn't change the zone"))} />
+          )}
+        </GrantedStrip>
         <PathOffers offers={pasteOffers.offers} actions={offerActions} onDismiss={pasteOffers.dismiss} />
         {ocrFallback && hasVisualAttachment && (
           <div

@@ -173,7 +173,7 @@ export function finishedNotice(
       return null;
     case "error":
       endings.set(chatId, null);
-      return { title: "Run failed", body: event.message.slice(0, 160) };
+      return { title: "Couldn't finish the answer", body: event.message.slice(0, 160) };
     case "done": {
       const known = endings.get(chatId);
       endings.delete(chatId);

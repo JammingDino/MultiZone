@@ -1242,11 +1242,11 @@ async fn advance(app: &AppHandle, id: &str) -> AppResult<()> {
     let (spent, _) = spend(&db, &goal).await;
     match pace(spent, goal.cap_usd, goal.created_at, goal.deadline_at, now_ts()) {
         Pace::Stop => {
-            let why = format!("Stopped at the cap: ${spent:.2} spent of ${:.2}.", goal.cap_usd.unwrap_or_default());
+            let why = format!("Stopped at the spending limit: ${spent:.2} spent of ${:.2}.", goal.cap_usd.unwrap_or_default());
             set_status(&db, id, "capped", Some(&why)).await?;
             enable_schedule(app, &goal, false).await;
-            add_card(&db, id, None, "note", "Stopped at the spending cap", &format!("{why} Raise the cap and resume to go on."), None).await?;
-            announce(app, &db, &goal, Some((format!("{}: stopped at the cap", goal.title), why))).await;
+            add_card(&db, id, None, "note", "Stopped at the spending limit", &format!("{why} Raise the limit and resume to go on."), None).await?;
+            announce(app, &db, &goal, Some((format!("{}: stopped at the spending limit", goal.title), why))).await;
             return Ok(());
         }
         Pace::Wait => {

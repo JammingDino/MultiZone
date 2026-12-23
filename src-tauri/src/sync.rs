@@ -187,9 +187,9 @@ fn error_text(e: &str) -> String {
     if e.contains("401") || e.contains("403") {
         "The computer no longer accepts this phone. Pair it again (Settings → Phone & remote).".into()
     } else if e.contains("couldn't connect") || e.contains("timed out") || e.contains("error sending request") {
-        "Could not reach the computer. Check you are on the same network or Tailscale.".into()
+        "Couldn't reach the computer. Check you're on the same network or Tailscale.".into()
     } else {
-        format!("Could not sync with the computer: {e}")
+        format!("Couldn't sync with the computer: {e}")
     }
 }
 

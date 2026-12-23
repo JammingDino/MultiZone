@@ -87,6 +87,7 @@ export const SETTINGS_INDEX: SettingsEntry[] = [
     "heading": "Theme",
     "description": "",
     "keywords": [
+      "custom — pick one to start over",
       "Custom: pick one to start over"
     ]
   },
@@ -245,6 +246,7 @@ export const SETTINGS_INDEX: SettingsEntry[] = [
       "streaming text",
       "smoothing",
       "reveal by",
+      "words when it is fast",
       "Animation",
       "None",
       "Fade in",
@@ -294,6 +296,8 @@ export const SETTINGS_INDEX: SettingsEntry[] = [
     "keywords": [
       "session log",
       "append the session log",
+      "reasoning block",
+      "every turn and tool",
       "Every step",
       "A card for each tool used and each bit of thinking.",
       "Condensed",
@@ -317,6 +321,7 @@ export const SETTINGS_INDEX: SettingsEntry[] = [
     "heading": "Base zone",
     "description": "Answers Quick chats.",
     "keywords": [
+      "configure zones",
       "— none",
       "No zones yet. Make one in Zones, above."
     ]
@@ -398,6 +403,8 @@ export const SETTINGS_INDEX: SettingsEntry[] = [
       "tool steps",
       "auto-generate chat titles",
       "expand reasoning",
+      "first response",
+      "collapsed once the answer is done",
       "Name chats automatically",
       "From the first answer.",
       "Compact steps",
@@ -440,6 +447,8 @@ export const SETTINGS_INDEX: SettingsEntry[] = [
     "heading": "Goals",
     "description": "Workers at once in a goal that isn't code (a code goal has two). With less disk space free than this, no new worker starts.",
     "keywords": [
+      "keep free",
+      "no guard",
       "Most workers at once",
       "Disk space to keep free, GB (0: none)",
       "Monday notice of last week"
@@ -530,6 +539,11 @@ export const SETTINGS_INDEX: SettingsEntry[] = [
       "phone",
       "control size",
       "clear the board",
+      "only the board",
+      "notebook on the right",
+      "notebook on the left",
+      "control size: automatic",
+      "same size as the rest",
       "Hide all panels",
       "Only the board, and one button to bring them back.",
       "Tools",
@@ -562,6 +576,7 @@ export const SETTINGS_INDEX: SettingsEntry[] = [
       "long press",
       "eraser",
       "hold",
+      "rub it out",
       "Open a menu",
       "Click for a menu; drag to select.",
       "Erase",
@@ -598,6 +613,10 @@ export const SETTINGS_INDEX: SettingsEntry[] = [
     "heading": "Pen",
     "description": "The tool a board opens with, and how a line is drawn.",
     "keywords": [
+      "round nib",
+      "chisel nib",
+      "fast ink",
+      "scrub over a drawing",
       "Opens with",
       "Highlighter",
       "Eraser",
@@ -632,6 +651,7 @@ export const SETTINGS_INDEX: SettingsEntry[] = [
     "heading": "Eraser",
     "description": "",
     "keywords": [
+      "rubs out only what it touches",
       "Takes the whole stroke",
       "Erases only what it touches"
     ]
@@ -650,6 +670,10 @@ export const SETTINGS_INDEX: SettingsEntry[] = [
       "ruler",
       "protractor",
       "smart guides",
+      "action bar on touch",
+      "action bar always",
+      "no action bar",
+      "lines up with nearby edges",
       "Line things up",
       "Shows when an edge or middle meets a nearby one.",
       "Action bar",
@@ -682,6 +706,16 @@ export const SETTINGS_INDEX: SettingsEntry[] = [
       "png 4×",
       "pdf at actual size",
       "pdf pictures",
+      "transparent background",
+      "png 2×",
+      "192 dpi",
+      "no margin",
+      "margin s",
+      "margin m",
+      "margin l",
+      "fitted to letter",
+      "pdf pictures 150 dpi",
+      "ink and paper",
       "Look",
       "Match the app: ink and paper as you see them.",
       "Match the app",
@@ -711,6 +745,11 @@ export const SETTINGS_INDEX: SettingsEntry[] = [
     "heading": "Moving around",
     "description": "",
     "keywords": [
+      "zoom pad on touch",
+      "zoom pad always",
+      "no zoom pad",
+      "wheel pans",
+      "wheel zooms",
       "Wheel",
       "Ctrl with the wheel, or a pinch, always zooms.",
       "Pans",
@@ -778,6 +817,7 @@ export const SETTINGS_INDEX: SettingsEntry[] = [
     "description": "Only while you're looking at another window. On a phone, Android may close the app, and then nothing arrives.",
     "keywords": [
       "a run finishes",
+      "a run needs my input",
       "Something needs me",
       "An approval, a question, a plan to read or a winner to pick.",
       "Something finishes",
@@ -832,6 +872,8 @@ export const SETTINGS_INDEX: SettingsEntry[] = [
       "passwords",
       "credentials",
       "keychain",
+      "every agent command runs sandboxed",
+      "normal rights",
       "Commands write only in the project, added folders, temp and tool caches. They can use the network and read files, but not places with saved keys and passwords.",
       "Not on this computer's system yet: commands run with your normal rights.",
       "Unattended runs",
@@ -889,6 +931,7 @@ export const SETTINGS_INDEX: SettingsEntry[] = [
       "cat -n",
       "line_numbers",
       "tool config",
+      "number read lines",
       "Number the lines",
       "Helps smaller models point at the right line when editing."
     ]
@@ -902,6 +945,7 @@ export const SETTINGS_INDEX: SettingsEntry[] = [
       "tools_on_demand",
       "tool config",
       "heavy tools",
+      "heavy tools on demand",
       "Send big tools only when needed",
       "The model gets one line about each until it asks. Uses fewer tokens."
     ]
@@ -919,6 +963,7 @@ export const SETTINGS_INDEX: SettingsEntry[] = [
       "repair tool calls",
       "looping reply",
       "stop a looping reply",
+      "run text tool calls",
       "Fix broken tool calls",
       "Such as a misspelled tool name or a missing bracket.",
       "Run tool calls written as text",
@@ -947,6 +992,8 @@ export const SETTINGS_INDEX: SettingsEntry[] = [
       "smart compaction",
       "compact",
       "strip",
+      "drop results of repeated calls",
+      "strip old thinking",
       "Keep",
       "characters of each old tool result",
       "Hide tool inputs over",
@@ -964,6 +1011,7 @@ export const SETTINGS_INDEX: SettingsEntry[] = [
     "keywords": [
       "session",
       "spend",
+      "session token limit",
       "no limit"
     ]
   },
@@ -1002,6 +1050,8 @@ export const SETTINGS_INDEX: SettingsEntry[] = [
       "automatic",
       "skip approval",
       "full planning prompt",
+      "approve plan by reply",
+      "skip approval when asked",
       "Automatic",
       "It plans first when it thinks the work needs it.",
       "Ask first",
@@ -1022,6 +1072,7 @@ export const SETTINGS_INDEX: SettingsEntry[] = [
     "heading": "Repository map",
     "description": "The project's key definitions, for zones with file tools.",
     "keywords": [
+      "0 is off",
       "tokens (0 is off)"
     ]
   },
@@ -1063,6 +1114,7 @@ export const SETTINGS_INDEX: SettingsEntry[] = [
       "never edit",
       "automatic",
       "spawn",
+      "automatic compete runs",
       "Automatic",
       "Zones start sub-agents and ask other zones when they judge it useful.",
       "Only when a message asks (/agents or “use sub-agents”).",
@@ -1092,6 +1144,7 @@ export const SETTINGS_INDEX: SettingsEntry[] = [
       "depth limit",
       "team context",
       "subagent depth limit",
+      "show team context",
       "Count sub-agents in the context meter"
     ]
   },
@@ -1107,6 +1160,7 @@ export const SETTINGS_INDEX: SettingsEntry[] = [
       "tool auto-approval",
       "no approval prompts",
       "safe + moderate",
+      "every tool call asks first",
       "Everything",
       "Nothing asks first.",
       "Safe and moderate",
@@ -1174,6 +1228,9 @@ export const SETTINGS_INDEX: SettingsEntry[] = [
       "hold",
       "review file edits",
       "staged edits",
+      "stage file edits for review",
+      "writes queue as a diff",
+      "before they land",
       "Hold edits until you apply them",
       "Each one waits in Review, showing what would change."
     ]
@@ -1184,6 +1241,7 @@ export const SETTINGS_INDEX: SettingsEntry[] = [
     "heading": "Scheduled runs",
     "description": "Prompts sent at set times. They run only while MultiZone is open.",
     "keywords": [
+      "enabled",
       "(the tray counts)",
       "New scheduled run",
       "Name",
@@ -1385,6 +1443,8 @@ export const SETTINGS_INDEX: SettingsEntry[] = [
     "heading": "Audio uploads",
     "description": "Writes out audio you attach, for models that can't hear.",
     "keywords": [
+      "correct it on the chip",
+      "reads it as context",
       "Set up the dictation provider above first.",
       "When a transcript is ready",
       "Use it",
@@ -1418,6 +1478,7 @@ export const SETTINGS_INDEX: SettingsEntry[] = [
     "description": "Recorded on this phone and sent to the provider above.",
     "keywords": [
       "input device",
+      "microphone used for dictation",
       "Recorded here, converted on your computer (needs ffmpeg).",
       "Used for dictation.",
       "System default"
@@ -1445,6 +1506,9 @@ export const SETTINGS_INDEX: SettingsEntry[] = [
     "keywords": [
       "insertion mode",
       "replace field",
+      "at cursor",
+      "insert the transcript",
+      "replace the entire input field",
       "At the cursor",
       "Added to what you typed",
       "Replace what you typed",
@@ -1514,6 +1578,7 @@ export const SETTINGS_INDEX: SettingsEntry[] = [
     "keywords": [
       "summarize long responses",
       "summarize before speaking",
+      "summarize above",
       "Speak a summary of long answers",
       "Longer than"
     ]
@@ -1536,6 +1601,7 @@ export const SETTINGS_INDEX: SettingsEntry[] = [
     "keywords": [
       "prefetch",
       "sequential",
+      "1 (sequential)",
       "Sentences ahead",
       "1 (one at a time)"
     ]
@@ -1570,7 +1636,8 @@ export const SETTINGS_INDEX: SettingsEntry[] = [
     "description": "The mic reopens after each answer. Needs dictation and speech.",
     "keywords": [
       "conversation mode",
-      "enable conversation mode"
+      "enable conversation mode",
+      "conversation mode (hands-free)"
     ]
   },
   {
@@ -1579,6 +1646,7 @@ export const SETTINGS_INDEX: SettingsEntry[] = [
     "heading": "Skills",
     "description": "Instructions a zone with the Skills tool loads when the description matches.",
     "keywords": [
+      "disabled until you enable",
       "New skill",
       "Import.md",
       "1 skill written by a zone is waiting for your review",
@@ -1595,6 +1663,7 @@ export const SETTINGS_INDEX: SettingsEntry[] = [
       "rescan",
       ".claude/skills",
       ".agents/skills",
+      "rescan the folders below",
       "Look in the folders below again",
       "Look again",
       "Hide setup",
@@ -1635,6 +1704,7 @@ export const SETTINGS_INDEX: SettingsEntry[] = [
     "description": "Installing connects it. If it needs a key, add one under Edit.",
     "keywords": [
       "connector catalog",
+      "import entries from a url",
       "← Back",
       "Loading…",
       "Add servers from a web address",
@@ -1650,6 +1720,8 @@ export const SETTINGS_INDEX: SettingsEntry[] = [
     "heading": "MCP servers",
     "description": "",
     "keywords": [
+      "from claude code",
+      "local commands or remote endpoints",
       "Hosted servers (web addresses) run on this phone. Ones that start a program need a computer.",
       "Tools from other programs and services. Tick them for each zone that may use them.",
       "Browse catalog",
@@ -1700,6 +1772,11 @@ export const SETTINGS_INDEX: SettingsEntry[] = [
       "clear index",
       "rebuild",
       "chunks",
+      "index folder",
+      "not indexed yet",
+      "keep the index up to date",
+      "apply & rebuild",
+      "embedding provider",
       "re-index",
       "documents",
       "Your files",
@@ -1749,6 +1826,9 @@ export const SETTINGS_INDEX: SettingsEntry[] = [
       "lm studio",
       "embedding",
       "topics",
+      "index chats and boards",
+      "local embedding provider",
+      "search by words",
       "Read new chats and boards",
       "Off: nothing new is added. What it already read can still be found.",
       "Search by meaning with",
@@ -1787,6 +1867,10 @@ export const SETTINGS_INDEX: SettingsEntry[] = [
       "max entries",
       "max topics",
       "scope",
+      "topic map in prompt",
+      "token budget per message",
+      "max entries per scope",
+      "max topics per scope",
       "Only zones with the Memory tool save them. Each is kept for the whole app (every chat), a project (its chats) or one chat. The model picks; move one to change who sees it. The model can file facts under topics. What a locked chat remembered stays hidden until the chat is opened.",
       "Model can save memories",
       "Off, it can still read and forget them, and only you add new ones.",
@@ -1873,6 +1957,9 @@ export const SETTINGS_INDEX: SettingsEntry[] = [
       "machine",
       "announce on the network",
       "lan",
+      "reachable on this network",
+      "this machine",
+      "announcing as",
       "Change this on the computer itself.",
       "Let other devices connect",
       "No network address right now, so nothing can reach it.",
@@ -1972,6 +2059,7 @@ export const SETTINGS_INDEX: SettingsEntry[] = [
       "server",
       "enable",
       "local http api",
+      "enable api server",
       "Change this on the computer itself.",
       "Turn on the API",
       "The API is on but couldn't start on",
@@ -1985,6 +2073,7 @@ export const SETTINGS_INDEX: SettingsEntry[] = [
     "description": "Open MultiZone in a browser on another machine and pair it like a phone.",
     "keywords": [
       "address",
+      "serve the app to browsers",
       "Open MultiZone in other devices' browsers",
       "Browsers can open",
       ". Each one still has to be paired before it sees anything.",
@@ -2148,6 +2237,7 @@ export const SETTINGS_INDEX: SettingsEntry[] = [
     "heading": "Token usage, all time",
     "description": "",
     "keywords": [
+      "input served from cache",
       "See usage",
       "Input",
       "Output",
@@ -2172,6 +2262,9 @@ export const SETTINGS_INDEX: SettingsEntry[] = [
       "mirror",
       "mirroring",
       "output folder",
+      "choose an output folder",
+      "stop mirroring",
+      "mirror all chats now",
       "Keep each chat as a Markdown file",
       "Files are written again as each chat changes.",
       "Choose a folder below to start.",
@@ -2198,6 +2291,7 @@ export const SETTINGS_INDEX: SettingsEntry[] = [
       "file checkpoints",
       "turns kept",
       "limits",
+      "apply limits now",
       "Answers covered",
       "Files",
       "On disk",

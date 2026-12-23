@@ -414,7 +414,12 @@ pub async fn upsert(db: &SqlitePool, input: TriggerInput) -> AppResult<Trigger> 
     }
     let name = match input.name.trim() {
         "" if prompt.is_empty() => "New automation".to_string(),
-        "" => prompt.chars().take(40).collect(),
+        // A name of whole words, never half a one.
+        "" if prompt.chars().count() > 40 => {
+            let short: String = prompt.chars().take(40).collect();
+            format!("{}…", short.rsplit_once(char::is_whitespace).map_or(&*short, |(words, _)| words).trim_end())
+        }
+        "" => prompt.clone(),
         n => n.to_string(),
     };
     let ts = now_ts().max(old.as_ref().map_or(0, |o| o.updated_at + 1)); // never the same as the version it replaces
@@ -1092,7 +1097,7 @@ fn step_on(app: &AppHandle, run_id: &str, at: usize, going: Going) {
     tauri::async_runtime::spawn(async move {
         let db = app.state::<AppState>().db.clone();
         let result = futures_util::FutureExt::catch_unwind(std::panic::AssertUnwindSafe(one_step(&app, &run_id, at))).await;
-        let capped = match result.unwrap_or_else(|_| Err(AppError::Other("the run failed unexpectedly (a bug in MultiZone)".into()))) {
+        let capped = match result.unwrap_or_else(|_| Err(AppError::Other("the run stopped unexpectedly (a bug in MultiZone)".into()))) {
             Ok(capped) => capped,
             Err(e) => {
                 let _ = sqlx::query("UPDATE trigger_runs SET error = ?1, steps_log = json_set(steps_log, ?2 || '.status', 'failed', ?2 || '.error', ?1) WHERE id = ?3 AND json_extract(steps_log, ?2 || '.status') IS NOT 'stopped'")
@@ -1514,7 +1519,7 @@ async fn hand_on(app: &AppHandle, t: &Row, run_id: &str, once: bool, n: usize, a
     }
     // What the cap leaves now; each turn stops between its steps once it has spent that (parallel turns each get the whole room).
     let room = match t.daily_cap_micros {
-        Some(cap) => Some((cap - spent_today(&db, &t.id).await).max(0)),
+        Some(cap) => Some(((cap - spent_today(&db, &t.id).await).max(0), cap)),
         None => None,
     };
     for (chat, key) in targets {
@@ -1526,7 +1531,7 @@ async fn hand_on(app: &AppHandle, t: &Row, run_id: &str, once: bool, n: usize, a
                 InputPart::Text { text: format!("\"{name}\" handed over {which}'s answer.") },
             ];
             let state = app.state::<AppState>();
-            let ov = TurnOverride { unattended: true, autonomous: true, cost_stop: room.map(|r| (before, r)), asks_first: once, ..Default::default() };
+            let ov = TurnOverride { unattended: true, autonomous: true, cost_stop: room.map(|(r, cap)| (before, r, cap)), asks_first: once, ..Default::default() };
             if let Err(e) = run_send_entry(&EngineCtx::from_state(&state), &StreamSink::tauri(app.clone()), &chat, parts, ov).await {
                 tracing::warn!("automation {trigger}: handing {which} to chat {chat} failed: {e}");
             }

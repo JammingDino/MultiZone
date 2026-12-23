@@ -142,7 +142,7 @@ function SpeechSynthesisSettings() {
         />
       </section>
 
-      <section data-search="summarize long responses|summarize before speaking">
+      <section data-search="summarize long responses|summarize before speaking|summarize above">
         <h3 className="mb-1 text-sm font-medium">Sum up long answers</h3>
         <p className="mb-3 text-xs text-[var(--color-text-muted)]">Speaks a short summary instead of the whole answer.</p>
         <ToggleRow
@@ -175,7 +175,7 @@ function SpeechSynthesisSettings() {
         />
       </section>
 
-      <section data-search="prefetch|sequential">
+      <section data-search="prefetch|sequential|1 (sequential)">
         <h3 className="mb-1 text-sm font-medium">Prepare ahead</h3>
         <p className="mb-3 text-xs text-[var(--color-text-muted)]">Sentences made ready in advance. More means fewer gaps.</p>
         <SliderRow
@@ -386,7 +386,7 @@ function ConversationModeSettings() {
   const appSettings = useApp((s) => s.appSettings);
   const setAppSettings = useApp((s) => s.setAppSettings);
   return (
-    <section data-search="conversation mode|enable conversation mode">
+    <section data-search="conversation mode|enable conversation mode|conversation mode (hands-free)">
       <h3 className="mb-1 text-sm font-medium">Hands-free conversation</h3>
       <p className="mb-3 text-xs text-[var(--color-text-muted)]">The mic reopens after each answer. Needs dictation and speech.</p>
       <ToggleRow

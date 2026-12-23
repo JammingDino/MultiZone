@@ -759,21 +759,22 @@ function ChatPane({ chatId }: { chatId: string }) {
           only what blocks the turn — approvals, ask_user — stays with
           the composer. */}
       {pendingApprovals.length > 0 ? (
-        <div className="border-t border-[var(--color-border)] bg-[var(--color-bg)] px-4 py-3 narrow:px-2 narrow:py-2">
+        // In a low pane, or a card on a board, it scrolls: its buttons stay at the foot.
+        <div className="min-h-0 shrink overflow-y-auto border-t border-[var(--color-border)] bg-[var(--color-bg)] px-4 py-3 narrow:px-2 narrow:py-2">
           <div className="mx-auto flex max-w-3xl flex-col gap-2">
             {subchatNotice}
             <ChatApprovals chatId={chatId} inChat />
           </div>
         </div>
       ) : liveQuestion ? (
-        <div className="border-t border-[var(--color-border)] bg-[var(--color-bg)] px-4 py-3" data-testid="live-question">
+        <div className="min-h-0 shrink overflow-y-auto border-t border-[var(--color-border)] bg-[var(--color-bg)] px-4 py-3" data-testid="live-question">
           <div className="mx-auto max-w-3xl">
             {subchatNotice}
             <AskUserCard key={liveQuestion.id} chatId={liveQuestion.chatId} questionId={liveQuestion.id} questions={liveQuestion.questions} />
           </div>
         </div>
       ) : pendingAskUser ? (
-        <div className="border-t border-[var(--color-border)] bg-[var(--color-bg)] px-4 py-3">
+        <div className="min-h-0 shrink overflow-y-auto border-t border-[var(--color-border)] bg-[var(--color-bg)] px-4 py-3">
           <div className="mx-auto max-w-3xl">
             {subchatNotice}
             <AskUserCard
@@ -1080,7 +1081,7 @@ function ToolApprovalBanner({
               {argsDisplay}
             </pre>
           )}
-          <div className="flex items-center gap-2">
+          <div data-approval-answer className="sticky bottom-0 z-10 -my-1 flex items-center gap-2 bg-[var(--color-panel)] py-1">
             <button
               // A narrowed approval sends the selection; an untouched one sends
               // nothing, so the call runs exactly as the model wrote it.

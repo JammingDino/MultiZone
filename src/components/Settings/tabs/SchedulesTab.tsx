@@ -123,7 +123,7 @@ export function SchedulesTab() {
         />
       )}
       <SchedulesNudge />
-      <section>
+      <section data-search="enabled">
         <h3 className="mb-1 text-sm font-medium">Scheduled runs <HelpLink topic="schedules" openHelp={(t) => useApp.getState().openHelp(t)} /></h3>
         <p className="mb-3 text-xs text-[var(--color-text-muted)]">Prompts sent at set times. They run only while MultiZone is open{closeToTray ? " (the tray counts)" : ""}.</p>
         {!draft && (

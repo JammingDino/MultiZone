@@ -120,7 +120,7 @@ export function KnowledgeTab() {
   return (
     <div className="flex flex-col gap-4">
       {askDialog}
-      <section data-search="index|indexing|indexed documents|clear index|rebuild|chunks">
+      <section data-search="index|indexing|indexed documents|clear index|rebuild|chunks|index folder|not indexed yet|keep the index up to date|apply & rebuild|embedding provider">
         <h3 className="mb-1 text-sm font-medium">Knowledge</h3>
         <p className="text-xs text-[var(--color-text-muted)]">Let chats search your own files.</p>
       </section>

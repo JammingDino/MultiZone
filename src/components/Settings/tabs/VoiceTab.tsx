@@ -160,7 +160,7 @@ export function VoiceTab() {
         </div>
       </section>
 
-      <section>
+      <section data-search="correct it on the chip|reads it as context">
         <h3 className="mb-1 text-sm font-medium">Audio uploads</h3>
         <p className="mb-3 text-xs text-[var(--color-text-muted)]">Writes out audio you attach, for models that can't hear.</p>
         {(!appSettings.sttProviderId || !appSettings.sttModel) && (
@@ -239,7 +239,7 @@ export function VoiceTab() {
         />
       </section>
 
-      <section data-search="input device">
+      <section data-search="input device|microphone used for dictation">
         <h3 className="mb-1 text-sm font-medium">Microphone</h3>
         {isPhoneApp() && !isRemote() ? (
           <p className="text-xs text-[var(--color-text-muted)]">Recorded on this phone and sent to the provider above.</p>
@@ -280,7 +280,7 @@ export function VoiceTab() {
         />
       </section>
 
-      <section data-search="insertion mode|replace field">
+      <section data-search="insertion mode|replace field|at cursor|insert the transcript|replace the entire input field">
         <h3 className="mb-3 text-sm font-medium">Where the words go</h3>
         <OptionCards
           value={appSettings.sttInsertionMode}

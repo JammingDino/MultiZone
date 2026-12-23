@@ -183,7 +183,7 @@ function Palette() {
       { id: "act:research", label: "Deep research…", detail: "Search the web on a budget and answer with sources", group: "Actions",
         icon: <Telescope size={14} />, run: go(() => { s.setResearchArmed(true); s.focusComposer(); }) },
       { id: "act:everything", label: "Everything", detail: "Search and ask across chats, boards, memories and files; decisions and to-dos", group: "Actions", icon: <Library size={14} />, run: go(openEverything) },
-      { id: "act:search", label: "Search messages", detail: "Find where something was said", group: "Actions", icon: <Search size={14} />,
+      { id: "act:search", label: "Search chats", detail: "Find a chat by its name, or by what was said", group: "Actions", icon: <Search size={14} />,
         run: go(s.focusChatSearch) },
       { id: "act:settings", label: "Settings", group: "Actions", icon: <SettingsIcon size={14} />, run: go(s.openSettings) },
       ...(/Windows/.test(navigator.userAgent) && isTauri() && !isRemote()

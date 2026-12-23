@@ -65,7 +65,7 @@ export function ActivityRail({
   const label = active
     ? stepLabel(current)
     : steps.length === 1
-      ? pastTense(stepLabel(current))
+      ? errors ? stepLabel(current) : pastTense(stepLabel(current)) // "Edited file" says it was done
       : `Worked through ${steps.length} steps`;
 
   /**
@@ -82,10 +82,10 @@ export function ActivityRail({
   const allFailed = toolCount > 0 && errors === toolCount;
   const issueText =
     errors > 0
-      ? `${errors}/${steps.length} steps failed`
+      ? steps.length === 1 ? "Failed" : `${errors}/${steps.length} steps failed`
       : unanswered.length > 0
         ? `${unanswered[0]} waited for approval and didn't run`
-        : `${warnings}/${steps.length} steps needed setup`;
+        : steps.length === 1 ? "Needs setup" : `${warnings}/${steps.length} steps needed setup`;
 
   const icon = active ? (
     <Loader2 size={14} className="animate-spin text-[var(--color-accent)]" />

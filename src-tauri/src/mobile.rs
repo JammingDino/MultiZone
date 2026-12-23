@@ -71,7 +71,7 @@ const CONCURRENCY: usize = 48;
 pub async fn discover_desktops(port: Option<u16>) -> Result<Vec<FoundDesktop>, String> {
     let port = port.unwrap_or(8765);
     let Some(local) = local_ipv4() else {
-        return Err("this device is not on a network".into());
+        return Err("this phone isn't on a network. Join the same Wi-Fi as your computer".into());
     };
     let octets = local.octets();
 

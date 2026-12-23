@@ -15,7 +15,7 @@ const MAX_PREVIEW_BYTES: u64 = 10 * 1024 * 1024;
 pub async fn read_output_file(path: String) -> AppResult<String> {
     let meta = tokio::fs::metadata(&path)
         .await
-        .map_err(|e| AppError::Other(format!("could not stat file: {e}")))?;
+        .map_err(|e| AppError::Other(format!("couldn't read the file's details: {e}")))?;
     if meta.len() > MAX_PREVIEW_BYTES {
         return Err(AppError::Other(format!(
             "file is too large to preview ({} MB; max {} MB)",
@@ -25,7 +25,7 @@ pub async fn read_output_file(path: String) -> AppResult<String> {
     }
     let bytes = tokio::fs::read(&path)
         .await
-        .map_err(|e| AppError::Other(format!("could not read file: {e}")))?;
+        .map_err(|e| AppError::Other(format!("couldn't read the file: {e}")))?;
     Ok(String::from_utf8_lossy(&bytes).into_owned())
 }
 
@@ -34,7 +34,7 @@ pub async fn read_output_file(path: String) -> AppResult<String> {
 /// report preview.
 #[tauri::command]
 pub async fn open_path(path: String) -> AppResult<()> {
-    opener::open(&path).map_err(|e| AppError::Other(format!("could not open '{path}': {e}")))?;
+    opener::open(&path).map_err(|e| AppError::Other(format!("couldn't open '{path}': {e}")))?;
     Ok(())
 }
 
@@ -51,6 +51,6 @@ pub async fn open_path(path: String) -> AppResult<()> {
 #[tauri::command]
 pub async fn reveal_path(path: String) -> AppResult<()> {
     opener::reveal(&path)
-        .map_err(|e| AppError::Other(format!("could not reveal '{path}': {e}")))?;
+        .map_err(|e| AppError::Other(format!("couldn't show '{path}' in its folder: {e}")))?;
     Ok(())
 }

@@ -41,10 +41,10 @@ export function NoProviderBanner() {
         <div className="font-medium">No model connected</div>
         <div className="mt-0.5 text-[var(--color-text-muted)]">
           {error ??
-            "Messages won't send until you connect a provider or import settings from another install."}
+            "Messages won't send until you connect a model or import settings from another install."}
         </div>
         {/* Named here too, because the banner is what someone who skipped setup
-            actually reads — and "connect a provider" is only actionable if you
+            actually reads — and "connect a model" is only actionable if you
             already know one you can use for nothing. */}
         {!error && (
           <div className="mt-0.5 text-[var(--color-text-muted)]">
@@ -65,7 +65,7 @@ export function NoProviderBanner() {
             className={`flex items-center gap-1.5 rounded px-2.5 py-1 ${PRIMARY_ACTION}`}
           >
             <Server size={12} />
-            Connect a provider
+            Connect a model
           </button>
           {!phoneStandalone() && <button
             onClick={onImport}

@@ -28,7 +28,7 @@ test("a question is not announced again as finished", () => {
 
 test("an error is announced once, and its done stays quiet", () => {
   finishedNotice("c", { type: "user_message_saved" }, []);
-  assert.equal(finishedNotice("c", { type: "error", message: "boom" }, []).title, "Run failed");
+  assert.equal(finishedNotice("c", { type: "error", message: "boom" }, []).title, "Couldn't finish the answer");
   assert.equal(finishedNotice("c", { type: "done" }, []), null);
 });
 

@@ -2,6 +2,7 @@ import { useApp } from "@/store/app";
 import { CHROME_ACTIVE, CHROME_QUIET } from "@/lib/chrome";
 import { formatTokens } from "@/lib/format";
 import { useContextUsage } from "@/lib/useContextUsage";
+import { isShowing, sectionTab } from "@/lib/tabLayout";
 import { planUseLines, usePlanUse } from "./planUse";
 
 /**
@@ -20,7 +21,7 @@ import { planUseLines, usePlanUse } from "./planUse";
  * tooltip, and beside the numbers in amber only once one reaches 90%.
  */
 export function ContextMeter({ chatId }: { chatId: string }) {
-  const workspaceOpen = useApp((s) => s.workspaceOpen);
+  const shown = useApp((s) => s.workspaceOpen && isShowing(s.tabLayout, sectionTab("context")));
   const focusWorkspace = useApp((s) => s.focusWorkspace);
   const u = useContextUsage(chatId, false);
   const plan = usePlanUse(chatId);
@@ -43,7 +44,7 @@ export function ContextMeter({ chatId }: { chatId: string }) {
     <div className="mz-meter shrink-0">
       <button
         onClick={() => focusWorkspace("context")}
-        className={`flex items-center gap-1.5 rounded px-1.5 py-0.5 text-xs ${workspaceOpen ? CHROME_ACTIVE : CHROME_QUIET}`}
+        className={`flex items-center gap-1.5 rounded px-1.5 py-0.5 text-xs ${shown ? CHROME_ACTIVE : CHROME_QUIET}`}
         data-testid="context-meter"
         aria-label={u.empty ? "Context: nothing sent yet" : window ? `Context: ${formatTokens(u.chatTotal)} of ${formatTokens(window)} tokens used. Opens the breakdown.` : `Context: ${formatTokens(u.chatTotal)} ${u.chatTotal === 1 ? "token" : "tokens"} so far, window unknown. Opens the breakdown.`}
         title={[

@@ -2592,6 +2592,8 @@ export interface CheckpointFile {
   /** The file has been edited since the assistant left it — restoring would
    *  discard that edit, so the UI says so before offering the button. */
   diverged: boolean;
+  /** Back as it was before the turn: nothing left to undo. */
+  undone: boolean;
 }
 
 /** The reviewer's setting (0.24). No provider: the answering zone's, on its
@@ -3452,6 +3454,10 @@ export interface TurnState {
   /** The last turn failed outright and nothing has happened since: the red card and its Retry, kept across a reload (reason "failed"). */
   failed: InterruptedRun | null;
   runaway: { id: string; label: string; zoneId: string | null; at: number }[];
+  /** The token limit stopped the latest turn and is still in force: its card, kept across a reload. */
+  spendStop?: { spent: number; cap: number; midTurn: boolean; at: number } | null;
+  /** Why an automation's daily limit stopped the latest turn. */
+  stopNote?: { text: string; at: number } | null;
   /** Waiting for the plan's usage limit to reset (0.23.0). */
   limitResume: LimitResume | null;
   /** The provider an unattended run is waiting on for a free slot, when this is asked mid-wait. */

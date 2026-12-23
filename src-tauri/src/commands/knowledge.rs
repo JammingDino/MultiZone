@@ -322,7 +322,7 @@ pub async fn set_global_kb_config(
 async fn sync_global_directory(state: &AppState) -> AppResult<()> {
     let dir = default_directory(state)
         .await
-        .ok_or_else(|| AppError::Provider("no default directory set in Settings".into()))?;
+        .ok_or_else(|| AppError::Provider("no default folder is set. Pick one in Settings → Chat".into()))?;
     sqlx::query("UPDATE projects SET directory = ?1, updated_at = ?2 WHERE id = ?3")
         .bind(&dir)
         .bind(now_ts())

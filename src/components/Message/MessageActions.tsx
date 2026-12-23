@@ -814,7 +814,8 @@ function ActionButton({
       aria-label={label}
     >
       {children}
-      {readout && <span>{readout}</span>}
+      {/* On a phone the icon alone: the six before it leave no room for one line of words. */}
+      {readout && <span className="narrow:hidden">{readout}</span>}
     </button>
   );
 }

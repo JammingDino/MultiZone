@@ -221,8 +221,8 @@ html.backdrop-motion body::before {
   animation: mz-backdrop-drift 48s steps(45) infinite alternate;
 }
 html.backdrop-motion[data-behind] body::before { animation-timing-function: steps(15); }
-html[data-behind] .animate-spin { animation-timing-function: steps(12); }
-html[data-behind] .animate-pulse { animation-timing-function: steps(2); }
+html[data-behind] .animate-spin { animation-timing-function: steps(24); }
+html[data-behind] .animate-pulse { animation-timing-function: steps(4); } /* both 24 steps a second: `motionStep` in lib/streamTick.ts */
 html[data-unseen] :is(.animate-spin, .animate-pulse), html.backdrop-motion[data-unseen] body::before { animation-play-state: paused; }
 @keyframes mz-backdrop-drift {
   0% { transform: translate(-9.03e-36%, 6.77e-36%) rotate(9.03e-36deg) scale(1); }
@@ -289,8 +289,11 @@ textarea,
 select {
   font-family: inherit;
   background: transparent;
-  color: inherit;
   outline: none;
+}
+/* In a layer, so a field's own text colour wins: under a grey label, what you typed was as grey as the hint. */
+@layer base {
+  input, textarea, select { color: inherit; }
 }
 
 /* Native <select> dropdown popups are rendered by the OS/engine, not the DOM,
@@ -575,6 +578,10 @@ input[type="color"]:hover { border-color: var(--color-accent); }
 .msg-row .msg-actions:hover {
   opacity: 1;
   pointer-events: auto;
+}
+/* A finger can't hover: the newest turn shows its buttons, which is how anyone learns that a tap on an older one does too. */
+@media (hover: none) {
+  .mz-thread [data-msg]:last-child .msg-actions { opacity: 1; pointer-events: auto; }
 }
 
 /* ===== Turn gutters =====
@@ -929,6 +936,7 @@ input[type="color"]:hover { border-color: var(--color-accent); }
  */
 [data-reveal] .mz-tok {
   animation-duration: var(--mz-tok-ms, 250ms);
+  animation-delay: -2ms; /* AHEAD_MS in lib/streamTick.ts */
   animation-timing-function: ease-out;
   /* Not `both`: the base style is already each animation's end state, and a
      finished animation that fills forwards stays live, so a long paragraph's
@@ -2075,6 +2083,13 @@ html.light .mz-gc[data-sub="lead"]:is([data-state="idle"], [data-state="done"]):
 .mz-gc-live-head .mz-gc-open { margin: 0; }
 .mz-gc-live-body { position: relative; flex: 1; min-height: 0; display: flex; flex-direction: column; overscroll-behavior: contain; touch-action: pan-x pan-y; }
 .mz-gc-live[data-in="1"] .mz-gc-live-body { pointer-events: auto; }
+.mz-gc-live-body { container: mz-live / size; }
+@container mz-live (max-height: 260px) { /* in a low card an approval gives its room to what it would do, over its buttons */
+  :has(> * > [data-approval-key]) { padding-block: 4px; }
+  [data-approval-key] { padding: 6px 12px; }
+  [data-approval-key] > :first-child { margin-bottom: 4px; } [data-approval-key] > :first-child > span { display: none; }
+  [data-approval-key] > :first-child > div { display: flex; align-items: baseline; gap: 8px; }
+}
 .mz-gc-live-in { display: flex; flex: 1; min-height: 0; flex-direction: column; }
 @media (pointer: coarse) { .mz-gc-live-head { height: 44px; } }
 /* A review card (The Grid, step 5): what waits for your yes, beside its chat's card or goal's frame, with the chat's own buttons. */

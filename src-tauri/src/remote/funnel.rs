@@ -481,7 +481,7 @@ mod tests {
         }
         for p in ["/", "/index.html", "/api", "/api/health", "/api/routes", "/api/local/invoke", "/api/local/login", "/api/pair",
             "/api/pair/request", "/api/hooks/abc", "/api/chats", "/api/settings", "/guest/", "/guest/../api/chats",
-            "/assets/../index.html", "/assets/%2e%2e/index.html", "//api/chats", "/api/guest", "/api/guest/join/x"]
+            "/assets/../index.html", "/assets/%2e%2e/index.html", "//api/chats", "/api/chats/c/turn-state", "/api/guest", "/api/guest/join/x"]
         {
             for m in [Method::GET, Method::POST, Method::PUT, Method::PATCH, Method::DELETE] {
                 assert!(!public_allowed(&m, p), "{m} {p}");

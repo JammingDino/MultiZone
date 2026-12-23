@@ -20,6 +20,7 @@ import {
 import { canReadDropPaths, splitDrop } from "@/lib/dropPaths";
 import {
   AddFolderButton,
+  FilesNeedZone,
   PathOffers,
   PendingPaths,
   addPending,
@@ -197,6 +198,7 @@ export function HomeScreen() {
   const setChatSmart = useApp((s) => s.setChatSmart);
   const addChatTag = useApp((s) => s.addChatTag);
   const openSettings = useApp((s) => s.openSettings);
+  const setAppSettings = useApp((s) => s.setAppSettings);
   const stageImport = useApp((s) => s.stageImport);
   const globalPerspectiveMode = useApp((s) => s.appSettings.perspectiveMode);
   const openZoneEditor = useApp((s) => s.openZoneEditor);
@@ -453,6 +455,8 @@ export function HomeScreen() {
     (mode.type === "quick" || mode.type === "smart") && !quickAvailable;
   const multizoneSelectedButUnavailable = mode.type === "multizone" && !multizoneAvailable;
   const smartWithNoZones = mode.type === "smart" && zones.length === 0 && quickAvailable;
+  // No model at all: Send opens setup, with the words kept, rather than doing nothing.
+  const sendConnects = noModel && !sideOn && text.trim().length > 0;
   const canSend =
     // Nothing typed is still something to send while the mic is live — the
     // words are in the air, not in the box yet.
@@ -483,7 +487,9 @@ export function HomeScreen() {
 
   // One of the phrases for this hour, chosen per mount — so it changes when you
   // come back to the landing view, not while you sit reading it.
-  const greeting = useMemo(() => pickGreeting(new Date()), []);
+  const hourly = useMemo(() => pickGreeting(new Date()), []);
+  // "Back at it" is nothing to say to someone who has never been here.
+  const greeting = feed.ready && !feed.all.needs.length && !feed.all.rest.length ? "Welcome to MultiZone" : hourly;
 
   // Drag-and-drop onto the new-chat composer, mirroring ChatPanel's in-chat
   // handling. ChatPanel's own handlers bail when no chat is open, so these are
@@ -549,6 +555,7 @@ export function HomeScreen() {
   }
 
   async function start() {
+    if (sendConnects) return void setAppSettings({ onboardingSkipped: false });
     if (!canSend) return;
     // Send pressed mid-dictation means "send what I am saying": stop the mic
     // and wait for the transcript, rather than sending the partial and letting
@@ -1130,8 +1137,8 @@ export function HomeScreen() {
                     uses for the same thing — this is the one control that named
                     its own empty state ("No project"), which is the least
                     interesting thing the composer could be saying. A chosen
-                    project shows its own icon and colour, exactly as it does in
-                    the header. */}
+                    project shows its own icon, colour and name: the first chat
+                    of a new project has nothing else to say where it goes. */}
                 <button
                   ref={projectMenuBtnRef}
                   onClick={() => setProjectMenuOpen((v) => !v)}
@@ -1147,7 +1154,7 @@ export function HomeScreen() {
                       ? newProjectKind === "study" ? "New study project" : "New project"
                       : selectedProject ? `Project: ${selectedProject.name}` : "No project"
                   }
-                  className={`flex items-center gap-1 rounded-full ${newProjectKind ? "px-2 py-1" : "p-1.5"} ${
+                  className={`flex items-center gap-1 rounded-full ${newProjectKind || selectedProject ? "px-2 py-1" : "p-1.5"} ${
                     projectMenuOpen || newProjectKind ? CHROME_ACTIVE : CHROME_QUIET
                   }`}
                 >
@@ -1160,12 +1167,15 @@ export function HomeScreen() {
                       {drawIcon && <PenTool size={11} className="opacity-70" />}
                     </>
                   ) : selectedProject ? (
-                    <span
-                      className="flex h-[0.9375rem] w-[0.9375rem] items-center justify-center rounded"
-                      style={{ background: selectedProject.accentColor ?? "var(--color-accent)" }}
-                    >
-                      <SelectedProjectIcon size={10} color="white" />
-                    </span>
+                    <>
+                      <span
+                        className="flex h-[0.9375rem] w-[0.9375rem] shrink-0 items-center justify-center rounded"
+                        style={{ background: selectedProject.accentColor ?? "var(--color-accent)" }}
+                      >
+                        <SelectedProjectIcon size={10} color="white" />
+                      </span>
+                      <span className="max-w-32 truncate text-xs">{selectedProject.name}</span>
+                    </>
                   ) : (
                     <Folder size={15} />
                   )}
@@ -1306,9 +1316,9 @@ export function HomeScreen() {
                 the accent fill is what marks this as the one action here. */}
             <button
               onClick={start}
-              disabled={!canSend}
+              disabled={!canSend && !sendConnects}
               className={`flex shrink-0 items-center justify-center rounded-full p-2 ${PRIMARY_ACTION}`}
-              title={sideOn && side.models.length < 2 ? "Connect a second model first" : quickSelectedButUnavailable && !sideOn ? "Set a default model first" : "Send"}
+              title={sideOn && side.models.length < 2 ? "Connect a second model first" : quickSelectedButUnavailable && !sideOn ? (noModel ? "Connect a model first" : "Set a default model first") : "Send"}
               aria-label="Send"
             >
               {sending ? <Loader2 size={15} className="animate-spin" /> : <Send size={15} />}
@@ -1326,6 +1336,9 @@ export function HomeScreen() {
               <SettingsIcon size={11} /> Open settings
             </button>
           </div>
+        )}
+        {mode.type === "quick" && chatLike && !sideOn && !quickSelectedButUnavailable && (selectedProject?.directory || pendingPaths.length > 0) && (
+          <FilesNeedZone quick={baseZone} onUse={(id) => setMode({ type: "zone", id })} />
         )}
         {smartWithNoZones && !sideOn && (
           <div className="mt-2 flex items-center justify-center gap-1 text-xs text-[var(--color-text-muted)]">

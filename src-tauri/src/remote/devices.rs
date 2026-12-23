@@ -268,7 +268,7 @@ pub async fn forget(db: &SqlitePool, id: &str) -> AppResult<()> {
         None => return Err(AppError::NotFound(format!("no paired device {id}"))),
         Some(None) => {
             return Err(AppError::Invalid(
-                "revoke the device before forgetting it — otherwise its token keeps working with nothing left to revoke".into(),
+                "sign the device out before removing it — otherwise it stays signed in with nothing left to sign out".into(),
             ))
         }
         Some(Some(_)) => {}

@@ -3,7 +3,7 @@
 
 import test from "node:test";
 import assert from "node:assert/strict";
-import { acceleratorOf, rovingIndex, rovingTab, shortcutFires, typeaheadIndex, imeEnter } from "../src/lib/keyboard.ts";
+import { acceleratorOf, rovingIndex, rovingTab, shortcutFires, typeaheadIndex, imeEnter, isModEnter } from "../src/lib/keyboard.ts";
 
 const none = { settings: false, zones: false, projects: false, palette: false, help: false };
 
@@ -86,4 +86,9 @@ test("the Enter that ends an IME composition is the input method's, not the app'
   assert.ok(imeEnter({ key: "Enter", isComposing: false, keyCode: 229 }), "Safari, just after the composition ends");
   assert.ok(!imeEnter({ key: "Enter", isComposing: false, keyCode: 13 }), "a plain Enter still sends");
   assert.ok(!imeEnter({ key: "a", isComposing: true }), "typing during a composition is not touched");
+});
+
+test("Ctrl+Enter or Cmd+Enter is a box's own; with Shift it is the pane's", () => {
+  const k = (o) => isModEnter({ key: "Enter", ctrlKey: false, metaKey: false, shiftKey: false, altKey: false, ...o });
+  assert.deepEqual([k({ ctrlKey: true }), k({ metaKey: true }), k({}), k({ ctrlKey: true, shiftKey: true }), k({ ctrlKey: true, key: "a" })], [true, true, false, false, false]);
 });

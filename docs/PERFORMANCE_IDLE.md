@@ -92,7 +92,7 @@ Memory was not worked on: 320 to 690 MB for both processes, depending on the sta
 
 ## What it was, and what was done
 
-- **The drift, spinners, pulsing dots and the grid followed the screen.** They now move in steps: drift 15 a second, 5 behind another window; spinners 60 and 12; dots 30 and 12. Same speed and easing.
+- **The drift, spinners, pulsing dots and the grid followed the screen.** They now move in steps: drift 15 a second, 5 behind another window; spinners 60 and 12; dots 30 and 12. Same speed and easing. (Since 23 Dec 2026 spinners and dots turn at 24 behind another window, in the frames the text is drawn in: `docs/RESOURCE_USAGE.md`, State by state.)
 - **Effects** are drawn 30 times a second, 60 while the pointer moves over them or something quick is alive (a meteor, boids, fish), 10 behind another window, at the speeds they had. Between frames they sleep.
 - **Text was sent, stored and drawn as three clocks.** The app sent an event a token; now more of the same text goes out at most 30 times a second (`messages/hold.rs`). The page stores it on the tick that draws it (`streamDrain.ts`, `streamTick.ts`). The fade of new text takes 15 steps, not one a refresh. Behind another window it is drawn 10 times a second, and twice a second when nobody can see it; a chat nobody has open is stored twice a second. The first token, a tool call, a question or the end never waits.
 - **Nobody told the page it was covered.** macOS does; WebView2 doesn't. On Windows, while the window is not the one in use, the app looks once a second whether other windows cover all of it (`background.rs`), and the page then stops as if it were hidden.

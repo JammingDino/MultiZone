@@ -406,6 +406,8 @@ pub struct CheckpointFile {
     /// True when what is on disk now is not what the assistant left — someone
     /// has edited it since, so restoring would discard that edit.
     pub diverged: bool,
+    /// True when the file is back as it was before the turn, so there is nothing left to undo.
+    pub undone: bool,
 }
 
 /// A turn's worth of file changes, addressed by the message it belongs to.
@@ -457,11 +459,16 @@ pub async fn list_for_chat(db: &SqlitePool, chat_id: &str) -> AppResult<Vec<Chec
                     (true, false) => "deleted",
                     (true, true) => "changed",
                 };
+                let undone = now == before_hash
+                    && after_hash != before_hash
+                    && (existed == 0 || before_hash.is_some())
+                    && (after_hash.is_some() || restored_at.is_some());
                 CheckpointFile {
                     path,
                     display_path,
                     change: change.to_string(),
                     unstorable,
+                    undone,
                     // Back as it was before the turn (a revert did that) is not a
                     // divergence: restoring again loses nothing.
                     diverged: after_hash.is_some_and(|a| !still_as_left(&a, now.as_deref()))
@@ -1561,12 +1568,14 @@ mod tests {
         assert!(!by_name("calm.txt").diverged);
         assert!(by_name("touched.txt").diverged);
         assert_eq!(by_name("calm.txt").change, "changed");
+        assert!(!files.iter().any(|f| f.undone));
 
         // Put back the way it was before the turn: nothing to lose, so not
         // flagged — the transcript otherwise warns about the revert itself.
         std::fs::write(&touched, "before").unwrap();
         let list = list_for_chat(&db, "c").await.unwrap();
         assert!(!list[0].files.iter().any(|f| f.diverged));
+        assert_eq!(list[0].files.iter().map(|f| (f.display_path.ends_with("touched.txt"), f.undone)).collect::<Vec<_>>(), [(false, false), (true, true)]);
     }
 
     /// Insert a message row, since a rewind is addressed by message and the

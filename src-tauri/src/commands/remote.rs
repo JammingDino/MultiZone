@@ -333,7 +333,7 @@ mod tests {
 pub async fn browser_login_url(app: AppHandle, open: Option<bool>) -> AppResult<String> {
     let url = crate::remote::local::login_url(&app).await?;
     if open.unwrap_or(true) {
-        opener::open_browser(&url).map_err(|e| AppError::Other(format!("could not open the browser: {e}")))?;
+        opener::open_browser(&url).map_err(|e| AppError::Other(format!("couldn't open the browser: {e}")))?;
     }
     Ok(url)
 }

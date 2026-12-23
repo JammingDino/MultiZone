@@ -54,12 +54,10 @@ function basename(path: string): string {
   return parts[parts.length - 1] || path;
 }
 
-function outcomeSummary(report: RestoreReport): string {
-  const counts = new Map<string, number>();
-  for (const f of report.files) counts.set(f.outcome, (counts.get(f.outcome) ?? 0) + 1);
-  return [...counts]
-    .map(([outcome, n]) => `${n} ${outcome}`)
-    .join(", ");
+/** What an undo left as it was, and why. The files it put back say so on their own rows. */
+function notUndone(report: RestoreReport): string | null {
+  const left = report.files.filter((f) => !["restored", "deleted", "unchanged"].includes(f.outcome));
+  return left.map((f) => `${basename(f.path)}: ${f.detail ?? f.outcome}`).join("\n") || null;
 }
 
 /** A row: the diff's view of a file, with the checkpoint's when it has one. */
@@ -123,7 +121,7 @@ export function TurnChanges({ chatId, messageIds }: { chatId: string; messageIds
     setResult(null);
     try {
       const report = await revert(chatId, checkpoint.id, paths, force);
-      setResult(outcomeSummary(report));
+      setResult(notUndone(report));
       // A path that came back as a conflict is re-offered with the warning; one
       // that succeeded should not stay armed for a forced retry.
       setForced(new Set());
@@ -136,6 +134,7 @@ export function TurnChanges({ chatId, messageIds }: { chatId: string; messageIds
 
   const diverged = (checkpoint?.files ?? []).filter((f) => f.diverged);
   const restorable = (checkpoint?.files ?? []).filter((f) => !f.unstorable);
+  const allUndone = restorable.length > 0 && restorable.every((f) => f.undone);
   const total = counts(shown.map((r) => r.file));
 
   return (
@@ -162,10 +161,7 @@ export function TurnChanges({ chatId, messageIds }: { chatId: string; messageIds
             </span>
           )}
         </button>
-        {checkpoint?.restoredAt != null && (
-          <span className="text-[var(--color-text-muted)]">· reverted</span>
-        )}
-        {checkpoint && (
+        {allUndone ? <span className="ml-auto px-1.5 py-0.5 text-[var(--color-text-muted)]">Undone</span> : checkpoint && (
           <button
             onClick={() => run("all", undefined, diverged.length === 0 ? undefined : false)}
             disabled={busy !== null || restorable.length === 0}
@@ -184,7 +180,7 @@ export function TurnChanges({ chatId, messageIds }: { chatId: string; messageIds
             <FileRow
               key={row.file.path}
               chatId={chatId}
-              turnId={changeSet?.turnId}
+              turnId={row.checkpoint?.undone ? undefined : changeSet?.turnId /* undone: no changes left to show */}
               row={row}
               busy={busy}
               forced={forced.has(row.file.path)}
@@ -196,7 +192,7 @@ export function TurnChanges({ chatId, messageIds }: { chatId: string; messageIds
       )}
 
       {result && (
-        <div className="border-t border-[var(--color-border)] px-3 py-1.5 text-[var(--color-text-muted)]">
+        <div role="status" className="whitespace-pre-wrap border-t border-[var(--color-border)] px-3 py-1.5 text-[var(--color-text-muted)]">
           {result}
         </div>
       )}
@@ -299,18 +295,20 @@ function FileRow({
         <button
           onClick={() => void toggleDiff()}
           disabled={!turnId}
-          className="truncate text-left font-mono coarse:min-h-11 hover:underline disabled:no-underline"
+          aria-expanded={turnId ? showDiff : undefined}
+          className="group flex min-w-0 items-center gap-2 text-left coarse:min-h-11"
           title={turnId ? `${file.path} : show what changed` : file.path}
         >
-          {file.displayPath || basename(file.path)}
+          {turnId && (showDiff ? <ChevronDown size={12} className="-mr-1 shrink-0 text-[var(--color-text-muted)]" /> : <ChevronRight size={12} className="-mr-1 shrink-0 text-[var(--color-text-muted)]" />)}
+          <span className="truncate font-mono group-hover:underline group-disabled:no-underline">{file.displayPath || basename(file.path)}</span>
+          <span className="shrink-0 text-[var(--color-text-muted)]">{CHANGE_LABEL[file.change]}</span>
+          {file.added !== undefined && (
+            <span className="shrink-0 tabular-nums">
+              <span className="text-emerald-500">+{file.added}</span>{" "}
+              <span className="text-red-500">−{file.removed ?? 0}</span>
+            </span>
+          )}
         </button>
-        <span className="shrink-0 text-[var(--color-text-muted)]">{CHANGE_LABEL[file.change]}</span>
-        {file.added !== undefined && (
-          <span className="shrink-0 tabular-nums">
-            <span className="text-emerald-500">+{file.added}</span>{" "}
-            <span className="text-red-500">−{file.removed ?? 0}</span>
-          </span>
-        )}
 
         {checkpoint?.diverged && (
           <span
@@ -338,6 +336,8 @@ function FileRow({
               <span className="text-[var(--color-text-muted)]" title={checkpoint.unstorable}>
                 can't be undone
               </span>
+            ) : checkpoint.undone ? (
+              <span className="px-1.5 py-0.5 text-[var(--color-text-muted)]">Undone</span>
             ) : checkpoint.diverged && !forced ? (
               <button
                 onClick={onArm}
@@ -362,7 +362,7 @@ function FileRow({
           )}
         </div>
       </div>
-      {showDiff && (
+      {showDiff && turnId && (
         <div className="px-3 pb-2">
           {diff ? (
             // The file was edited after this turn: the diff runs to how it is now, so its counts can differ from the row's.
