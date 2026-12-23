@@ -317,7 +317,7 @@ export function ChatPanel() {
       // An external edit to a mirrored `.md` was synced into the DB (0.7.2) —
       // refresh the sidebar (title) and reload this chat's messages.
       actionsRef.current.refreshChats();
-      actionsRef.current.loadMessages(chatId);
+      if (useApp.getState().messagesByChat[chatId]) actionsRef.current.loadMessages(chatId); // one that isn't held is read when it is opened
     }).then((u) => {
       if (cancelled) u();
       else unlistenFileSync = u;
@@ -907,11 +907,9 @@ function ApprovalWait({ clockKey, zoneName }: { clockKey: string; zoneName: stri
   const deadline = useDeadline(clockKey);
   const [now, setNow] = useState(Date.now);
   useEffect(() => {
-    if (typeof deadline !== "number") return;
-    setNow(Date.now());
-    const t = window.setInterval(() => setNow(Date.now()), 1000);
-    return () => window.clearInterval(t);
+    if (typeof deadline === "number") setNow(Date.now());
   }, [deadline]);
+  usePoll(() => setNow(Date.now()), 1000, typeof deadline === "number");
   const wait = waitText(deadline, now);
   if (zoneName) return <>{wait && typeof deadline === "number" ? `${zoneName} is waiting for your answer · ${wait}` : `${zoneName} is waiting for your answer.`}</>;
   return <>{wait}</>;

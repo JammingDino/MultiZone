@@ -18,6 +18,7 @@ import { setUi, getUi } from "@/lib/uiState";
 import { whenAway } from "@/lib/appActivity";
 import { chatsToForget, KEEP_READ, keepUnchangedMaps, pruneChatMaps, REREAD_ON_OPEN } from "@/lib/chatMaps";
 import { forgetKept } from "@/lib/kept";
+import { watchedChats } from "@/lib/streamDrain";
 // Dictation goes through its own seam: the microphone is on this device, and
 // on a phone that means the WebView rather than the machine running the app.
 import * as dictation from "@/lib/dictation";
@@ -270,11 +271,23 @@ export const LIVE_RATE_WINDOW_MS = 5_000;
 /** The chats opened last, newest first (`chatsToForget`). */
 let readLately: string[] = [];
 // Out of sight for a while: only the chats a tab shows keep their messages.
-whenAway(() => {
-  readLately = [];
-  const s = useApp.getState(), gone = chatsToForget(s, allGroups(s.tabLayout).flatMap((g) => g.tabs), []);
+whenAway(() => { readLately = []; forgetClosed(); });
+/** Lets go of what is read again on opening, for every chat that is neither open nor read lately. */
+function forgetClosed() {
+  const s = useApp.getState(), gone = chatsToForget(s, allGroups(s.tabLayout).flatMap((g) => g.tabs), [...readLately, ...watchedChats(), s.activeChatId ?? ""]);
   if (gone.size) { forgetKept(gone); useApp.setState(pruneChatMaps(s, gone, REREAD_ON_OPEN)); }
-});
+}
+let forgetSoon: ReturnType<typeof setTimeout> | undefined;
+/** An answer ended. One in a chat nobody opened (an automation, a goal's worker) was gathered here as it came; it goes once a board's card has read it. */
+const answerEnded = () => { forgetSoon ??= setTimeout(() => { forgetSoon = undefined; forgetClosed(); }, FORGET_AFTER_MS); };
+const FORGET_AFTER_MS = 30_000;
+
+/** How many answers keep their speed readout: each word that comes copies the list. */
+const STATS_KEPT = 500;
+function keepStats(all: Record<string, MessageStats>, id: string, stats: MessageStats) {
+  all[id] = stats;
+  for (const old of Object.keys(all).slice(0, -STATS_KEPT)) delete all[old];
+}
 
 export function inStudyProject(s: Pick<AppStore, "chats" | "projects" | "activeChatId">): boolean {
   return !!s.activeChatId && !!studyInFront({ chats: s.chats, projects: s.projects, activeChatId: s.activeChatId, newChatProjectId: null });
@@ -1678,8 +1691,7 @@ export const useApp = create<AppStore>()(batchable((set, get) => ({
       else if (!get().messagesByChat[id]) await get().loadMessages(id);
       speed.finish(timed);
       readLately = [id, ...readLately.filter((c) => c !== id)].slice(0, KEEP_READ);
-      const s = get(), gone = chatsToForget(s, allGroups(s.tabLayout).flatMap((g) => g.tabs), readLately);
-      if (gone.size) { forgetKept(gone); set(pruneChatMaps(s, gone, REREAD_ON_OPEN)); }
+      forgetClosed();
       if (!get().tagsByChat[id]) await get().loadChatTags(id);
       await get().loadChatZones(id);
     }
@@ -1795,6 +1807,7 @@ export const useApp = create<AppStore>()(batchable((set, get) => ({
   },
 
   applyStreamEvent(chatId, event, perspectiveZoneId) {
+    if (event.type === "done" || event.type === "cancelled" || event.type === "error") answerEnded();
     // A failed turn may be resumable (a provider outage): ask once it has
     // been recorded, which is before this event is sent.
     if (event.type === "error" && !perspectiveZoneId) void get().refreshTurnState(chatId);
@@ -2016,11 +2029,11 @@ export const useApp = create<AppStore>()(batchable((set, get) => ({
             // shows the same timing/token readout as the primary answer — read
             // off this zone's turn aggregate, not the last loop iteration.
             if (current) {
-              statsByMessage[event.message.id] = statsFromTurn(
+              keepStats(statsByMessage, event.message.id, statsFromTurn(
                 chatTurns[perspectiveZoneId],
                 current,
                 now,
-              );
+              ));
             }
             // Same rule as the primary: a step that called tools keeps the
             // perspective live until its tools have answered.
@@ -2257,7 +2270,7 @@ export const useApp = create<AppStore>()(batchable((set, get) => ({
           // the agentic loop), not just this last assistant message —
           // otherwise a multi-step turn only counts the final step.
           if (current) {
-            statsByMessage[event.message.id] = statsFromTurn(turnByChat[chatId], current, now);
+            keepStats(statsByMessage, event.message.id, statsFromTurn(turnByChat[chatId], current, now));
           }
           // An assistant message that asked for tools is a step, not the end
           // of the turn: the tools run next, and the transcript is not in a
@@ -2370,7 +2383,8 @@ export const useApp = create<AppStore>()(batchable((set, get) => ({
     // A finished turn may have changed files. Re-read what is revertible
     // rather than inferring it: whether a path has diverged is a fact about
     // the disk, and the tool results alone don't say.
-    if (event.type === "done" || event.type === "files_changed") {
+    // A chat nobody has read since the window opened is read when it is opened: an automation's answer asks nothing.
+    if ((event.type === "done" || event.type === "files_changed") && (get().turnChangesByChat[chatId] || get().activeChatId === chatId || watchedChats().includes(chatId))) {
       get().loadCheckpoints(chatId).catch(console.error);
     }
     if (event.type === "review") putReview(set, event.review);

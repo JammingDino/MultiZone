@@ -11,6 +11,7 @@ import { computerNotebook } from "@/lib/computerNotebook";
 import { useApp } from "@/store/app";
 import { setSent, startPageRec, stopRec, usePageRecs } from "@/lib/notebookRec";
 import type { Notebook, NotebookEntry, Reminder, Trigger, Zone } from "@/lib/types";
+import { usePoll } from "@/lib/usePoll";
 
 const clock = (ms: number) => { const s = Math.floor(ms / 1000); return s >= 3600 ? `${Math.floor(s / 3600)}:${String(Math.floor(s / 60) % 60).padStart(2, "0")}:${String(s % 60).padStart(2, "0")}` : `${Math.floor(s / 60)}:${String(s % 60).padStart(2, "0")}`; };
 const STATUS: Record<Notebook["status"], string> = { new: "Record, or bring in an audio file.", recording: "Recording", transcribing: "Transcribing", summarising: "Writing it up", ready: "Ready", failed: "Failed" };
@@ -49,14 +50,18 @@ function shrink(f: File): Promise<string> {
 }
 
 const photos = new Map<string, Promise<string>>();
-/** An entry's photo, fetched once; a press shows it large, to check the number by. */
+/** An entry's photo, fetched once and kept while among the last 40. */
+export function photoOf(notebookId: string, entryId: string): Promise<string> {
+  let p = photos.get(entryId);
+  if (!p) { p = api.getNotebookPhoto(notebookId, entryId).then((r) => r.src); photos.set(entryId, p); p.catch(() => photos.delete(entryId)); if (photos.size > 40) photos.delete(photos.keys().next().value!); }
+  return p;
+}
+/** A photo; a press shows it large, to check the number by. */
 function Photo({ notebookId, entryId, className }: { notebookId: string; entryId: string; className: string }) {
   const [src, setSrc] = useState<string | null>(null), [large, setLarge] = useState(false);
   useEffect(() => {
-    let p = photos.get(entryId);
-    if (!p) { p = api.getNotebookPhoto(notebookId, entryId).then((r) => r.src); photos.set(entryId, p); p.catch(() => photos.delete(entryId)); }
     let on = true;
-    p.then((s) => { if (on) setSrc(s); }).catch(() => {});
+    photoOf(notebookId, entryId).then((s) => { if (on) setSrc(s); }).catch(() => {});
     return () => { on = false; };
   }, [notebookId, entryId]);
   if (!src) return <span className={`${className} bg-[var(--color-panel-hover)]`} />;
@@ -75,7 +80,7 @@ const isRec = (n: Notebook, recs: ReturnType<typeof usePageRecs>) => !!recs.get(
 /** How long it has recorded, a tick at a time. */
 function Elapsed({ from }: { from: number | null }) {
   const [t0] = useState(() => from ?? Date.now()), [now, setNow] = useState(Date.now);
-  useEffect(() => { const t = window.setInterval(() => setNow(Date.now()), 500); return () => window.clearInterval(t); }, []);
+  usePoll(() => setNow(Date.now()), 500);
   return <span className="tabular-nums">{clock(Math.max(0, now - (from ?? t0)))}</span>;
 }
 

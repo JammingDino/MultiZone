@@ -78,15 +78,15 @@ export function ApprovalQueue() {
     void refresh();
   }, [refresh]);
 
+  const look = useCallback(() => setHere([...reachableApprovals()].sort().join("\n")), []);
   // Checked against the page itself (hidden tab, covered or collapsed pane, a full-screen view): the layout can change with no event of ours.
   useEffect(() => {
     if (all.length === 0) return setHere("");
-    const look = () => setHere([...reachableApprovals()].sort().join("\n"));
     look();
-    const t = window.setInterval(look, 400);
     window.addEventListener("resize", look);
-    return () => { window.clearInterval(t); window.removeEventListener("resize", look); };
-  }, [all]);
+    return () => window.removeEventListener("resize", look);
+  }, [all, look]);
+  usePoll(look, 400, all.length > 0);
 
   // An answer given in a chat shows here at once, rather than at the next poll (else the bar flashes the stale row once the chat's card is gone).
   const asked = useApp((s) => Object.entries(s.pendingApprovalByChat).map(([c, l]) => `${c}:${l?.length ?? 0}`).join());

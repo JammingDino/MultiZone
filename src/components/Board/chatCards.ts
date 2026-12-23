@@ -213,7 +213,8 @@ export function restage(chat: string) {
 }
 
 // ── Goals on boards (step 3): each goal's detail, read once for every board that shows it and again when it changes ──
-const goals = new Map<string, { g: GoalDetail | null; gone: boolean; failed?: boolean; asked: boolean }>();
+/** `old`: it changed while no board was open, so it is read when one next shows it, not each time it changes. */
+const goals = new Map<string, { g: GoalDetail | null; gone: boolean; failed?: boolean; asked: boolean; old?: boolean }>();
 const goalWatch = new Set<() => void>();
 /** Goes up whenever a goal shown on a board changes: the frames' cards are laid out again. */
 let goalVer = 0;
@@ -224,6 +225,7 @@ function readGoal(id: string) {
   goals.set(id, e);
   if (e.asked) return;
   e.asked = true;
+  e.old = false;
   api.getGoal(id).then((g) => { goals.set(id, { g, gone: false, asked: false }); }, (x) => {
     const gone = isNotFound(x);
     goals.set(id, { g: gone ? null : e.g, gone, failed: !gone && !e.g, asked: false });
@@ -235,16 +237,18 @@ function readGoal(id: string) {
 /** Goal `id` as last read (null while it is first read, or if it is gone); reads it if it hasn't been. */
 export function goalFor(id: string): { g: GoalDetail | null; gone: boolean; failed?: boolean } {
   goalOff ??= api.onGoalsChanged((e) => {
-    if (!goals.has(e.id) || goalSoon.has(e.id)) return;
+    const had = goals.get(e.id);
+    if (!had || goalSoon.has(e.id)) return;
+    if (!goalWatch.size) { had.old = true; return; }
     goalSoon.set(e.id, window.setTimeout(() => { goalSoon.delete(e.id); readGoal(e.id); }, 150)); // a burst of changes reads it once
   });
   const e = goals.get(id);
-  if (!e) readGoal(id);
+  if (!e || e.old) readGoal(id);
   return e ?? { g: null, gone: false };
 }
 
 // ── The week's goal numbers on boards: read once for every widget that shows them, again when a goal changes ──
-const weeks = new Map<string, { s: WeekSummary | null; asked: boolean }>();
+const weeks = new Map<string, { s: WeekSummary | null; asked: boolean; old?: boolean }>();
 const weekWatch = new Set<() => void>();
 let weekOff: Promise<() => void> | null = null, weekSoon = 0;
 function readWeek(goal: string) {
@@ -252,11 +256,12 @@ function readWeek(goal: string) {
   weeks.set(goal, e);
   if (e.asked) return;
   e.asked = true;
+  e.old = false;
   api.goalsWeek(undefined, goal || undefined).then((s) => { weeks.set(goal, { s, asked: false }); }, () => { weeks.set(goal, { s: e.s, asked: false }); }).finally(() => weekWatch.forEach((f) => f()));
 }
 function weekFor(goal: string): WeekSummary | null {
-  weekOff ??= api.onGoalsChanged(() => { window.clearTimeout(weekSoon); weekSoon = window.setTimeout(() => [...weeks.keys()].forEach(readWeek), 300); });
-  if (!weeks.has(goal)) readWeek(goal);
+  weekOff ??= api.onGoalsChanged(() => { window.clearTimeout(weekSoon); weekSoon = window.setTimeout(() => { if (weekWatch.size) [...weeks.keys()].forEach(readWeek); else weeks.forEach((e) => { e.old = true; }); }, 300); });
+  if (!weeks.has(goal) || weeks.get(goal)!.old) readWeek(goal);
   return weeks.get(goal)?.s ?? null;
 }
 
@@ -268,15 +273,16 @@ const autos: { list: Trigger[] | null; runs: Map<string, TriggerRun[]> } = { lis
 export const autoWatch = new Set<() => void>();
 /** Goes up whenever an automation shown on a board (or one of its runs) changes: the frames are drawn again. */
 let autoVer = 0;
-let autoOff: Promise<() => void> | null = null, autoSoon = 0;
+let autoOff: Promise<() => void> | null = null, autoSoon = 0, autosOld = false;
 export function readAutos(ids: string[]) {
   void Promise.all([api.listTriggers().then((l) => { autos.list = l; }), ...ids.map((id) => api.listTriggerRuns({ triggerId: id, limit: 8 }).then((r) => { autos.runs.set(id, r); }))])
     .catch(() => {}).finally(() => { autoVer++; autoWatch.forEach((f) => f()); });
 }
-const watchAutos = () => { autoOff ??= api.onTriggersChanged(() => { window.clearTimeout(autoSoon); autoSoon = window.setTimeout(() => readAutos([...autos.runs.keys()]), 150); }); }; // a burst of changes reads once
+const watchAutos = () => { autoOff ??= api.onTriggersChanged(() => { window.clearTimeout(autoSoon); autoSoon = window.setTimeout(() => { if (autoWatch.size) readAutos([...autos.runs.keys()]); else autosOld = true; }, 150); }); }; // a burst of changes reads once
 /** Automation `id` as last read (null while it is first read, or if it is gone), with its last runs, newest first. */
 export function autoFor(id: string): { t: Trigger | null; gone: boolean; runs: TriggerRun[] } {
   watchAutos();
+  if (autosOld) { autosOld = false; readAutos([...autos.runs.keys()]); }
   if (!autos.runs.has(id)) { autos.runs.set(id, []); readAutos([id]); }
   const t = autos.list?.find((x) => x.id === id) ?? null;
   return { t, gone: !!autos.list && !t, runs: autos.runs.get(id) ?? [] };
@@ -1541,7 +1547,7 @@ export class ChatCards {
   private inside(kind?: string): Pick<FarWords, "tone" | "word" | "big" | "of"> | null {
     if (kind === "goals") { const v = weekFor(""); return v && { tone: v.cardsWaiting ? "needs" : v.open ? "working" : "idle", word: v.cardsWaiting ? `${v.cardsWaiting} ready for you` : undefined, big: String(v.open), of: "open" }; }
     if (kind !== "automations") return null;
-    if (!autoOff) { watchAutos(); readAutos([]); }
+    if (!autoOff || autosOld) { watchAutos(); autosOld = false; readAutos([...autos.runs.keys()]); }
     if (!autos.list) return null;
     return { tone: "idle", big: String(autos.list.filter((t) => t.enabled).length), of: `of ${autos.list.length} on` };
   }

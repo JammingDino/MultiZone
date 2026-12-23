@@ -112,11 +112,7 @@ export function AutomationsTab() {
 
   // A job ends without a word from the automations, so a list that names one is read again.
   const jobs = history?.runs.some((r) => r.background?.length) ? history.id : null;
-  useEffect(() => {
-    if (!jobs) return;
-    const t = setInterval(() => api.listTriggerRuns({ triggerId: jobs, limit: 30 }).then((runs) => setHistory((cur) => (cur?.id === jobs ? { id: jobs, runs } : cur))).catch(() => {}), 5000);
-    return () => clearInterval(t);
-  }, [jobs]);
+  usePoll(() => void api.listTriggerRuns({ triggerId: jobs!, limit: 30 }).then((runs) => setHistory((cur) => (cur?.id === jobs ? { id: jobs, runs } : cur))).catch(() => {}), 5000, !!jobs);
 
   async function openChat(id: string | null, show?: "terminals") {
     if (!id) return;

@@ -5,6 +5,7 @@ import { APPROVAL_ATTR } from "@/lib/approvalHere";
 import { useBackDismiss } from "@/lib/useBackDismiss";
 import { useApp } from "@/store/app";
 import type { BoardPanels } from "@/lib/boardPanels";
+import { usePoll } from "@/lib/usePoll";
 
 /** Something the bars have no room for: its name in words, never a mark alone. `on`: it is out now. */
 export interface More { label: string; Icon: LucideIcon; run: () => void; on?: boolean; hint?: string; disabled?: boolean }
@@ -21,11 +22,9 @@ export function useAsks(chats: string[]): Record<string, string> {
 export function NeedCount({ n, asks, short }: { n: number; asks: Record<string, string>; short?: boolean }) {
   const at = useDeadline(asks[APPROVAL_ATTR] ?? ""), [now, setNow] = useState(Date.now);
   useEffect(() => {
-    if (typeof at !== "number") return;
-    setNow(Date.now());
-    const t = window.setInterval(() => setNow(Date.now()), 1000);
-    return () => window.clearInterval(t);
+    if (typeof at === "number") setNow(Date.now());
   }, [at]);
+  usePoll(() => setNow(Date.now()), 1000, typeof at === "number");
   const left = typeof at === "number" ? waitText(at, now) : "";
   return <>{n === 1 ? "1 needs you" : `${n} need you`}{left && <span aria-hidden className="mz-gc-left">{short ? left.replace(/( \d+s)? left$/, "") : left}</span>}</>;
 }
