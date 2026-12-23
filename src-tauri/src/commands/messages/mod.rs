@@ -3688,11 +3688,17 @@ async fn run_participant_turn_inner(
             _ = crate::llm::streaming::until_cancelled(&cancel) => None,
         };
         quiet.heard();
-        let sent = if slot.is_none() { None } else { tokio::select! {
-            r = client.chat_stream(&req, &on_retry) => Some(r.map(|s| crate::llm::client::LlmStream { quiet: quiet.clone(), ..s })),
-            _ = quiet.too_long() => Some(Err(AppError::Provider(format!("{} {}.", provider.name, quiet.message())))),
-            _ = crate::llm::streaming::until_cancelled(&cancel) => None,
-        } };
+        let mut asked_again = false;
+        let sent = if slot.is_none() { None } else { loop { tokio::select! {
+            r = client.chat_stream(&req, &on_retry) => break Some(r.map(|s| crate::llm::client::LlmStream { quiet: quiet.clone(), ..s })),
+            // Nothing of an answer has come, so asking once more does nothing twice, whatever the run's own retries are.
+            _ = quiet.too_long(), if !asked_again => {
+                asked_again = true;
+                quiet.heard();
+            }
+            _ = quiet.too_long(), if asked_again => break Some(Err(AppError::Provider(format!("{} {}, twice.", provider.name, quiet.message())))),
+            _ = crate::llm::streaming::until_cancelled(&cancel) => break None,
+        } } };
         let Some(sent) = sent else {
             crate::provider_queue::clear_note(&ctx.db, chat_id, &format!("Waiting for {}", provider.name)).await;
             sink.emit_for(chat_id, persp, StreamPayload::Queued { provider: None });
