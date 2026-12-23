@@ -13,7 +13,8 @@
 //!   version stays the chat, and the phone's version becomes a branch of it
 //!   ("… (this phone)") on both devices.
 //! - Any other row changed on both sides: the later `updated_at` (or a chat's `edited_at`) wins, with the
-//!   computer's clock corrected by the measured skew; a tie goes to the computer.
+//!   computer's clock corrected by the measured skew; a tie goes to the computer. Whichever won, a chat's
+//!   `updated_at` (its place in the list) is then at least its newest message's time.
 //! - A board changed (differently) on both sides keeps both: the computer's version stays the
 //!   board, the phone's becomes a copy "… (this phone)" on both devices. Board versions and
 //!   board audio stay on their device; a board over 32 MB is not sent.
@@ -248,6 +249,7 @@ async fn apply_since(db: &SqlitePool, changes: &[Change], origin: Option<&str>, 
         }
     }
     let mut n = 0;
+    let touched: HashSet<&str> = sorted.iter().copied().filter(|c| !c.deleted && matches!(c.tbl.as_str(), "chats" | "messages")).filter_map(chat_of).collect();
     for c in sorted {
         let (cols, fks) = &info[&c.tbl];
         let pk = pk_cols(cols);
@@ -368,6 +370,14 @@ async fn apply_since(db: &SqlitePool, changes: &[Change], origin: Option<&str>, 
         }
     }
     sqlx::query("UPDATE sync_meta SET origin = NULL WHERE id = 1").execute(&mut *tx).await?;
+    // Renamed on one side and written in on the other, the row that won is older than the newest message. Logged as this
+    // device's own change: the other side gets it too, and a rename here that is still to be sent stays ours to send.
+    for chat in touched {
+        sqlx::query("UPDATE chats SET updated_at = m.at FROM (SELECT MAX(created_at) AS at FROM messages WHERE chat_id = ?1) AS m WHERE id = ?1 AND m.at > updated_at")
+            .bind(chat)
+            .execute(&mut *tx)
+            .await?;
+    }
     tx.commit().await?;
     Ok(n)
 }
@@ -377,6 +387,7 @@ async fn apply_since(db: &SqlitePool, changes: &[Change], origin: Option<&str>, 
 /// later `updated_at` wins (the phone's stamp corrected by `skew_ms`, computer
 /// minus phone), and a tie, or a row with no `updated_at`, stays the computer's.
 /// The phone drops its copy and takes the computer's at its next pull.
+/// A chat from an app without `edited_at` is held to it as well: that phone saw a rename here as no change at all.
 pub async fn drop_stale(db: &SqlitePool, changes: Vec<Change>, since: i64, origin: &str, skew_ms: i64) -> AppResult<Vec<Change>> {
     let gone: HashSet<String> = sqlx::query_scalar(
         "SELECT row_id FROM sync_log WHERE tbl = 'chats' AND deleted = 1 AND seq > ?1 AND origin IS NOT ?2",
@@ -405,6 +416,18 @@ pub async fn drop_stale(db: &SqlitePool, changes: Vec<Change>, since: i64, origi
             .fetch_optional(db)
             .await?;
         let keep = match ours {
+            None if c.tbl == "chats" && c.row.as_ref().is_some_and(|r| !r.contains_key("edited_at")) => {
+                let edited: Option<i64> = sqlx::query_scalar("SELECT edited_at FROM chats WHERE id = ?1").bind(&c.id).fetch_optional(db).await?.flatten();
+                let keep = edited.is_none_or(|e| updated(&c).is_some_and(|p| p + skew_ms > e));
+                if !keep {
+                    if c.row.as_ref().and_then(|r| r.get("asks_first")).and_then(Value::as_i64) == Some(1) {
+                        crate::triggers::restart::mark(db, &c.id, true).await?;
+                    }
+                    // Its pull is past the rename already: logged again, so the next one brings it.
+                    sqlx::query("UPDATE chats SET edited_at = edited_at WHERE id = ?1").bind(&c.id).execute(db).await?;
+                }
+                keep
+            }
             None => true,
             Some(true) => false,
             Some(false) => {
@@ -1060,6 +1083,63 @@ mod tests {
         for db in [&p, &c] {
             assert_eq!(ids(db, "SELECT title FROM chats").await, vec!["phone"]);
             assert_eq!(ids(db, "SELECT CAST(updated_at AS TEXT) FROM chats").await, vec!["1"]);
+        }
+    }
+
+    async fn place(db: &SqlitePool) -> (String, i64) {
+        sqlx::query_as("SELECT title, updated_at FROM chats WHERE id = 't'").fetch_one(db).await.unwrap()
+    }
+
+    /// Renamed on one side, written in on the other: the name is kept and the chat stands where its newest message puts it, on both.
+    #[tokio::test]
+    async fn a_renamed_chat_takes_the_place_of_its_newest_message() {
+        for renamed_on_the_phone in [false, true] {
+            let (p, c) = (pool().await, pool().await);
+            let mut st = SyncState::default();
+            chat(&c, "t", 1).await;
+            run(&p, &c, &mut st).await;
+            let (renamer, writer) = if renamed_on_the_phone { (&p, &c) } else { (&c, &p) };
+            msg(writer, "m", "t", 2000).await;
+            sqlx::query("UPDATE chats SET updated_at = 2000 WHERE id = 't'").execute(writer).await.unwrap();
+            sqlx::query("UPDATE chats SET title = 'new', edited_at = 3000 WHERE id = 't'").execute(renamer).await.unwrap();
+            run(&p, &c, &mut st).await;
+            for db in [&p, &c] {
+                assert_eq!(place(db).await, ("new".into(), 2000), "phone renamed: {renamed_on_the_phone}");
+            }
+            // The row the phone sends says so itself: a computer from before this writes it as it is.
+            let sent = changes(&p, 0, Some(COMPUTER), i64::MAX).await.unwrap().changes;
+            let row = sent.iter().find(|c| c.tbl == "chats").unwrap().row.clone().unwrap();
+            assert_eq!((row["title"].clone(), row["updated_at"].clone()), (json!("new"), json!(2000)));
+            run(&p, &c, &mut st).await;
+            run(&p, &c, &mut st).await;
+            assert_eq!(st.pulled + st.pushed + st.branched, 0, "nothing echoes back");
+        }
+    }
+
+    /// A phone on an app from before `edited_at` compares `updated_at` alone, so it keeps and sends its own row.
+    #[tokio::test]
+    async fn an_older_phone_keeps_the_computers_later_rename() {
+        for (wrote, skew, want) in [(true, 0, ("computer", 2000)), (false, 0, ("computer", 1)), (true, 1500, ("phone", 2000))] {
+            let (p, c) = (pool().await, pool().await);
+            let mut st = SyncState::default();
+            chat(&c, "t", 1).await;
+            run(&p, &c, &mut st).await;
+            sqlx::query("UPDATE chats SET title = 'phone', updated_at = 2000 WHERE id = 't'").execute(&p).await.unwrap();
+            if wrote {
+                msg(&p, "m", "t", 2000).await;
+            }
+            sqlx::query("UPDATE chats SET title = 'computer', edited_at = 3000 WHERE id = 't'").execute(&c).await.unwrap();
+            let pulled = head(&c).await.unwrap();
+            let mut sent = changes(&p, st.local_seq, Some(COMPUTER), i64::MAX).await.unwrap().changes;
+            for r in sent.iter_mut().filter(|c| c.tbl == "chats").filter_map(|c| c.row.as_mut()) {
+                r.remove("edited_at");
+                r.insert("asks_first".into(), json!(1));
+            }
+            apply_push(&c, sent, "phone1", Some(pulled), skew).await.unwrap();
+            assert_eq!(place(&c).await, (want.0.to_string(), want.1), "{wrote} {skew}");
+            assert_eq!(crate::triggers::restart::asks_how(&c, "t").await, Some("always"));
+            let back = changes(&c, pulled, Some("phone1"), i64::MAX).await.unwrap().changes;
+            assert_eq!(back.iter().any(|c| c.tbl == "chats"), want.0 == "computer", "the phone hears the name at its next pull");
         }
     }
 

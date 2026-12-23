@@ -35,7 +35,8 @@
 
 - **A delete wins** over an edit on the other side, and a deleted chat never comes back (a message added on the other side to a deleted chat is dropped with it).
 - **A chat whose messages changed on both sides keeps both:** the computer's version stays the chat; the phone's version becomes a branch of it, "<title> (this phone)", on both devices, forked at the last message both had.
-- **Any other row changed on both sides** (a chat's title, a memory, a plan): the later `updated_at` wins, with the computer's clock corrected by the skew measured during the sync; a tie goes to the computer.
+- **Any other row changed on both sides** (a chat's title, a memory, a plan): the later `updated_at` wins (for a chat, the later of `updated_at` and `edited_at`, which a rename or a setting stamps), with the computer's clock corrected by the skew measured during the sync; a tie goes to the computer. An app from before `edited_at` (0.23.11 and older) doesn't send it; the computer holds its row to its own `edited_at`, and sends its name back at that phone's next pull.
+- **A chat's place:** after a sync its `updated_at` is at least its newest message's time, on both devices, whichever row won.
 - **Re-syncing is idempotent:** applying the same rows again changes nothing, and nothing echoes.
 
 **When it runs:** at the app's start, when the phone comes back online or back to the foreground, and after each of its own turns, in the background (the window never waits on it). **Settings → Phone & remote → Sync with my computer** shows "Last synced …" or why not (off, connected to the computer, no paired computer, or the error), with a Sync now button.
