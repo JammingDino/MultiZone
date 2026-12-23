@@ -3,6 +3,7 @@ import { open as pickDialog } from "@tauri-apps/plugin-dialog";
 import { Check, Flag, GitMerge, LayoutDashboard, MessageSquare, Pause, PenLine, Play, RefreshCw, Square, Trash2, TriangleAlert } from "lucide-react";
 import { Popover } from "@/components/common/Popover";
 import { useApp } from "@/store/app";
+import { whenSeen } from "@/lib/appActivity";
 import * as api from "@/lib/tauri";
 import { onComputer } from "@/lib/remote/transport";
 import { phoneStandalone } from "@/lib/remote/phone";
@@ -40,7 +41,7 @@ export function GoalTab({ tab }: { tab: string }) {
 function useGoalsChanged(reload: () => void, id?: string) {
   useEffect(() => {
     reload();
-    const off = api.onGoalsChanged((e) => { if (!id || e.id === id) reload(); });
+    const again = whenSeen(reload), off = api.onGoalsChanged((e) => { if (!id || e.id === id) again(); });
     return () => { void off.then((f) => f()); };
   }, [reload, id]);
 }

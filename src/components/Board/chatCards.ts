@@ -31,7 +31,7 @@ import { LOOK_RADIUS, lookOf, paletteOf, wearTheme, wornLook } from "@/lib/gridT
 import { reportError } from "@/lib/reportError";
 import { reuseRows } from "@/lib/byId";
 import { textOf } from "@/lib/grouping";
-import { appActivity, onAppActivity } from "@/lib/appActivity";
+import { appActivity, onAppActivity, whenSeen } from "@/lib/appActivity";
 import { WIDGET_ICON, drawChip, drawFace, drawFar, drawWidgetFace, el, makeFace, makeWidgetFace, mark, type Act, type Ask, type Face, type FarWords, type WidgetFace, type WidgetWords } from "./cardFace";
 import { threadIn } from "./CardThread";
 import { HEAD as FLOW_HEAD, NODE, anchor, fromTrigger, nameOf, places } from "./flow/model";
@@ -234,12 +234,14 @@ function readGoal(id: string) {
   })
     .finally(() => { goalVer++; goalWatch.forEach((f) => f()); });
 }
+/** The goals that changed while nobody could see the window. */
+const goalsBack = whenSeen(() => { if (goalWatch.size) goals.forEach((e, id) => { if (e.old) readGoal(id); }); });
 /** Goal `id` as last read (null while it is first read, or if it is gone); reads it if it hasn't been. */
 export function goalFor(id: string): { g: GoalDetail | null; gone: boolean; failed?: boolean } {
   goalOff ??= api.onGoalsChanged((e) => {
     const had = goals.get(e.id);
     if (!had || goalSoon.has(e.id)) return;
-    if (!goalWatch.size) { had.old = true; return; }
+    if (!goalWatch.size || appActivity().hidden) { had.old = true; goalsBack(); return; }
     goalSoon.set(e.id, window.setTimeout(() => { goalSoon.delete(e.id); readGoal(e.id); }, 150)); // a burst of changes reads it once
   });
   const e = goals.get(id);
@@ -260,7 +262,7 @@ function readWeek(goal: string) {
   api.goalsWeek(undefined, goal || undefined).then((s) => { weeks.set(goal, { s, asked: false }); }, () => { weeks.set(goal, { s: e.s, asked: false }); }).finally(() => weekWatch.forEach((f) => f()));
 }
 function weekFor(goal: string): WeekSummary | null {
-  weekOff ??= api.onGoalsChanged(() => { window.clearTimeout(weekSoon); weekSoon = window.setTimeout(() => { if (weekWatch.size) [...weeks.keys()].forEach(readWeek); else weeks.forEach((e) => { e.old = true; }); }, 300); });
+  weekOff ??= api.onGoalsChanged(whenSeen(() => { window.clearTimeout(weekSoon); weekSoon = window.setTimeout(() => { if (weekWatch.size) [...weeks.keys()].forEach(readWeek); else weeks.forEach((e) => { e.old = true; }); }, 300); }));
   if (!weeks.has(goal) || weeks.get(goal)!.old) readWeek(goal);
   return weeks.get(goal)?.s ?? null;
 }
@@ -278,7 +280,7 @@ export function readAutos(ids: string[]) {
   void Promise.all([api.listTriggers().then((l) => { autos.list = l; }), ...ids.map((id) => api.listTriggerRuns({ triggerId: id, limit: 8 }).then((r) => { autos.runs.set(id, r); }))])
     .catch(() => {}).finally(() => { autoVer++; autoWatch.forEach((f) => f()); });
 }
-const watchAutos = () => { autoOff ??= api.onTriggersChanged(() => { window.clearTimeout(autoSoon); autoSoon = window.setTimeout(() => { if (autoWatch.size) readAutos([...autos.runs.keys()]); else autosOld = true; }, 150); }); }; // a burst of changes reads once
+const watchAutos = () => { autoOff ??= api.onTriggersChanged(whenSeen(() => { window.clearTimeout(autoSoon); autoSoon = window.setTimeout(() => { if (autoWatch.size) readAutos([...autos.runs.keys()]); else autosOld = true; }, 150); })); }; // a burst of changes reads once
 /** Automation `id` as last read (null while it is first read, or if it is gone), with its last runs, newest first. */
 export function autoFor(id: string): { t: Trigger | null; gone: boolean; runs: TriggerRun[] } {
   watchAutos();

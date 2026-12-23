@@ -16,7 +16,7 @@ import { keepUnsent, readUnsent, watchUnsent } from "@/lib/unsentStore";
 import { classifyUnreachable, unreachableText } from "@/lib/unreachable";
 import { connection, onConnectionChange } from "@/lib/remote/transport";
 import { setUi, getUi } from "@/lib/uiState";
-import { whenAway } from "@/lib/appActivity";
+import { whenAway, whenSeen } from "@/lib/appActivity";
 import { chatsToForget, KEEP_READ, keepUnchangedMaps, pruneChatMaps, REREAD_ON_OPEN } from "@/lib/chatMaps";
 import { forgetKept } from "@/lib/kept";
 import { watchedChats } from "@/lib/streamDrain";
@@ -1495,6 +1495,8 @@ const heldSender = createSender(
 /** How many times its laptop size what lies on a board is shown at: as big as the rest of the app, never smaller than itself. */
 export const cardScale = () => Math.max(1, useApp.getState().uiPx / UI_PX);
 
+const planUseSoon = whenSeen(() => useApp.getState().refreshPlanUsage());
+
 /** For events, of which several come at once when an answer ends: one read between them. What the user does reads at once. */
 export const refreshChatsSoon = coalesce(() => useApp.getState().refreshChats());
 
@@ -1831,7 +1833,7 @@ export const useApp = create<AppStore>()(batchable((set, get) => ({
       });
     }
     // Every Claude Code turn reports the plan's use (0.23.0).
-    if ((event.type === "done" || event.type === "error") && !perspectiveZoneId) void get().refreshPlanUsage();
+    if ((event.type === "done" || event.type === "error") && !perspectiveZoneId) planUseSoon();
     // Tell the user when a run is blocked on *them* (0.14.3, 0.18.1): it needs
     // an answer, or it has ended. Done before the reducers and outside them,
     // because a notification is a side effect and the reducers must stay pure.

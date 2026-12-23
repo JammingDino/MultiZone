@@ -2,6 +2,7 @@
 // a project's page and a run's own chat all say from here what failed and what waits for you.
 import { useEffect, useMemo } from "react";
 import { create } from "zustand";
+import { whenSeen } from "@/lib/appActivity";
 import * as api from "@/lib/tauri";
 import { runNews } from "@/lib/runNews";
 import type { TriggerRun } from "@/lib/types";
@@ -24,7 +25,7 @@ export function useAutomationRuns() {
     if (started) return;
     started = true;
     load();
-    void api.onTriggersChanged(load);
+    void api.onTriggersChanged(whenSeen(load));
   }, []);
   const runs = useRuns((s) => s.runs);
   return { runs, news: useMemo(() => runNews(runs), [runs]) };

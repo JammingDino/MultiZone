@@ -66,6 +66,25 @@ export function onAppActivity(fn: Listener): () => void {
   return () => listeners.delete(fn);
 }
 
+/**
+ * `read` for something only a person looking needs, asked for by an event: at once while the window can be seen, otherwise
+ * once, when it is seen again. An automation answering in the background had a hidden window read its lists 14 times a run.
+ */
+export function whenSeen(read: () => unknown): () => void {
+  let owed = false;
+  return () => {
+    if (!current.hidden) return void read();
+    if (owed) return;
+    owed = true;
+    const off = onAppActivity((a) => {
+      if (a.hidden) return;
+      off();
+      owed = false;
+      read();
+    });
+  };
+}
+
 /** How long nobody can see the window before what is kept only to make the next step quick is let go. */
 export const AWAY_MS = 5 * 60_000;
 let awayTimer = 0;
