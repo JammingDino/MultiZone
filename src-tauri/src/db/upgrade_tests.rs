@@ -209,7 +209,7 @@ async fn a_delete_takes_what_is_its_own_and_nothing_else() {
     sqlx::query("DELETE FROM chats WHERE id = 'c'").execute(&db).await.unwrap();
     crate::commands::chats::after_delete(&db, "c").await;
     let is = dump(&db, Some(&was)).await;
-    assert_eq!(lost(&was, &is), ["chat_tags 1", "chats 1", "context_pins 1", "messages 2", "pins 1", "plans 1", "scheduled_runs 1", "session_events 1", "triggers 1"]);
+    assert_eq!(lost(&was, &is), ["chat_tags 1", "chats 1", "context_pins 1", "messages 2", "messages_fts 2", "pins 1", "plans 1", "scheduled_runs 1", "session_events 1", "triggers 1"]);
     assert_eq!(count(&db, "SELECT COUNT(*) FROM chats WHERE id = 'branch' AND parent_chat_id IS NULL").await, 1);
     let cost = crate::usage_history::by_project(&db, Some(1)).await.unwrap();
     assert_eq!((cost["projects"][0]["projectId"].clone(), cost["projects"][0]["tokens"].clone()), (json!(null), json!(50)), "still counted, in no project");

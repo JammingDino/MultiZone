@@ -684,7 +684,8 @@ pub async fn create(db: &SqlitePool, body: &Value) -> AppResult<Board> {
         .bind(now)
         .execute(db)
         .await?;
-    if let Err(e) = keep_pictures(&mut *db.acquire().await?, &id, &items, &found).await {
+    let kept = keep_pictures(&mut *db.acquire().await?, &id, &items, &found).await; // lets its connection go first
+    if let Err(e) = kept {
         sqlx::query("DELETE FROM boards WHERE id = ?").bind(&id).execute(db).await?; // nothing half made
         return Err(e);
     }
