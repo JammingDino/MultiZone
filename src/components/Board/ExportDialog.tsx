@@ -174,7 +174,7 @@ export function ExportDialog({ host, onClose, say }: { host: ExportHost; onClose
     <div role="radiogroup" aria-label={label} onKeyDown={radioKeys} className={`gap-0.5 rounded-lg bg-[var(--color-bg)] p-0.5 ${opts.length > 5 ? "grid grid-cols-3" : "flex flex-wrap"} ${across ? "" : "w-fit"}`}>
       {opts.map(([k, l, off]) => (
         <button key={k} type="button" role="radio" aria-checked={v === k} tabIndex={v === k ? 0 : -1} disabled={!!off} title={off || undefined} onClick={() => pickOne(k)}
-          className={`whitespace-nowrap rounded-md py-1 coarse:min-h-11 ${opts.length > 4 ? "flex-auto px-1" : across ? "flex-1 px-2" : "px-3"} ${v === k ? "bg-[color-mix(in_srgb,var(--color-accent)_18%,transparent)] font-medium text-[var(--color-accent)]" : "text-[var(--color-text-muted)] hover:bg-[var(--color-panel-hover)] hover:text-[var(--color-text)]"} disabled:pointer-events-none disabled:opacity-40`}>{l}</button>
+          className={`whitespace-nowrap rounded-md py-1 coarse:min-h-11 ${opts.length > 4 ? "flex-auto px-0.5" : across ? "flex-1 px-2" : "px-3"} ${v === k ? "bg-[color-mix(in_srgb,var(--color-accent)_18%,transparent)] font-medium text-[var(--color-accent)]" : "text-[var(--color-text-muted)] hover:bg-[var(--color-panel-hover)] hover:text-[var(--color-text)]"} disabled:pointer-events-none disabled:opacity-40`}>{l}</button>
       ))}
     </div>
   );
