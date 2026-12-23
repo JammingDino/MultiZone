@@ -172,12 +172,12 @@ export const imeEnter = (e: { key: string; isComposing?: boolean; keyCode?: numb
 export const lastPress = { key: false };
 
 /** After a press that removes its own button, focus falls to the page. For someone at the keyboard,
- * put it back on the first of these that shows. */
-export function focusBack(selector: string) {
+ * put it back on the first of these that shows; with `move`, also from where it is now. */
+export function focusBack(selector: string, move = false) {
   if (typeof document === "undefined" || !lastPress.key) return;
   // What takes the focus may still be on its way (a chat being opened): it is looked for a few times.
   const look = (more: number) => setTimeout(() => {
-    if (document.activeElement !== document.body) return;
+    if (!move && document.activeElement !== document.body) return;
     const el = [...document.querySelectorAll<HTMLElement>(selector)].find((el) => el.getClientRects().length && el.checkVisibility?.() !== false);
     if (el) el.focus();
     else if (more) look(more - 1);
@@ -186,7 +186,7 @@ export function focusBack(selector: string) {
 }
 
 /** After stopping, answering or stepping to a chat: that chat's composer, or the approval card in its place. */
-export const backToComposer = (chatId: string) => focusBack(`[data-composer="${chatId}"], [data-approval-key^="${chatId}"][tabindex]`);
+export const backToComposer = (chatId: string, move = false) => focusBack(`[data-composer="${chatId}"], [data-approval-key^="${chatId}"][tabindex]`, move);
 
 /** Ctrl+Enter (Cmd on a Mac) in a box it sends or finishes. Elsewhere it maximizes the pane, so a box that uses it takes it. */
 export const isModEnter = (e: { key: string; ctrlKey: boolean; metaKey: boolean; shiftKey: boolean; altKey: boolean }) =>

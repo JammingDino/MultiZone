@@ -1,4 +1,4 @@
-import { drawn, FOCUSABLE, lastPress, tabbable } from "./keyboard.ts";
+import { drawn, FOCUSABLE, lastPress, tabbable, tabbables } from "./keyboard.ts";
 
 /**
  * A press on a key can take away the control it was made on: a row is archived, a card put away, a button is off while it
@@ -54,6 +54,13 @@ const page: Page<HTMLElement> = {
   inside: (el, from) => [...el.querySelectorAll<HTMLElement>(FOCUSABLE)].filter((x) => usable(x, from)),
 };
 
+/** The pane in front, when what the focus was on is behind a tab the press opened: its composer, else its first control. */
+function front() {
+  const pane = document.querySelector('[data-trellis-part="panel"][data-focused]'), shown = document.getElementById(pane?.getAttribute("aria-owns") ?? "");
+  const all = shown ? tabbables(shown) : [];
+  return all.find((x) => x.matches("[data-composer]")) ?? all[0] ?? null;
+}
+
 export function keepFocus() {
   let trail: Spot<HTMLElement>[] = [];
   let timer = 0;
@@ -78,7 +85,7 @@ export function keepFocus() {
       if (lost && usable(el) && waits.length === 3) return;
       // Off while it works: it is likely back on in a moment, and then it is the place to be.
       if (lost && !(waits.length && (el as HTMLButtonElement).disabled && el.isConnected)) {
-        const to = nextFocus(trail, page);
+        const to = nextFocus(trail, page) ?? front();
         // By touch, a text box would bring up the on-screen keyboard.
         if (to && !(to.matches("input, textarea") && matchMedia("(pointer: coarse)").matches)) return to.focus({ preventScroll: el.isConnected });
       }
