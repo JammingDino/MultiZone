@@ -50,7 +50,7 @@ import { boardTime } from "@/lib/speed";
 import { clipWords, isOurs, putClip, readClip, wrapWords } from "@/lib/boardClip";
 import { NotebookCard, NotebookView, type NoteBoard } from "./notebook/card";
 import { NotebookNow } from "./notebook/now";
-import { FRESH, LIVE, OPEN, cardOf, cardless, tierOf } from "@/lib/notebookCard";
+import { FRESH, LIVE, OPEN, cardOf, cardless, saidAt, tierOf } from "@/lib/notebookCard";
 import { boardUp, noteOf, watchNotes } from "@/lib/notebooks";
 import { askFor, pause as pauseNote } from "@/lib/notebookPlayer";
 import { pageRecs } from "@/lib/notebookRec";
@@ -2630,7 +2630,12 @@ function OpenBoard({ boardId, onGone }: { boardId: string; onGone: () => void })
     if (!at || state !== "ready" || !canvasRef.current?.clientWidth) return;
     placeWanted.delete(boardId);
     const said = /^nb:([^:]+):(\d*)$/.exec(at.item);
-    if (said) { toNote(said[1]!, said[2] ? Number(said[2]) : undefined); return; } // a line of a recording: in its card
+    if (said) { // a line of a recording: in its card, at the line that says what was looked for
+      const [, id, start] = said as unknown as [string, string, string], ms = start ? Number(start) : undefined, words = at.words;
+      if (words?.length) void api.getNotebook(id).then((n) => toNote(id, saidAt(n.lines, words, ms)), () => toNote(id, ms));
+      else toNote(id, ms);
+      return;
+    }
     lists.current[cur.current] = strokes.current;
     const h = placeOf(lists.current, at.item, at.words);
     if (!h) return; // gone since

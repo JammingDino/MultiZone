@@ -20,7 +20,7 @@ export function ReminderToasts() {
   if (!items.length) return null;
   const drop = (id: string) => setItems((l) => l.filter((x) => x.id !== id));
   return (
-    <div className="pointer-events-none fixed bottom-4 left-4 narrow:bottom-auto narrow:top-12 z-[60] flex w-[21.25rem] max-w-[calc(100vw-32px)] flex-col gap-2">
+    <div className="pointer-events-none fixed bottom-[4.5rem] left-4 narrow:bottom-auto narrow:top-12 z-[60] flex w-[21.25rem] max-w-[calc(100vw-32px)] flex-col gap-2">
       {items.map((r) => (
         <div key={r.id} role="alert" aria-label={`Reminder: ${r.title}`} className="pointer-events-auto flex gap-2 rounded-lg border border-[var(--color-border)] bg-[var(--color-panel)] p-3 text-sm shadow-lg">
           <Bell size={16} className="mt-0.5 shrink-0 text-[var(--color-accent)]" />

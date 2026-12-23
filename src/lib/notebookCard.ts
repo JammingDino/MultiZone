@@ -69,6 +69,13 @@ export function findLines(lines: readonly { text: string }[], q: string): number
   const re = looks(q);
   return lines.flatMap((l, i) => (l.text.search(re) >= 0 ? [i] : []));
 }
+/** Where a passage found elsewhere was said: the line with the most of `words`, the first of them from `ms` on (a passage is several lines, known by its first); `ms` where none has any. */
+export function saidAt(lines: readonly { start: number; text: string }[], words: readonly string[], ms?: number): number | undefined {
+  const w = words.map((x) => x.toLowerCase()), from = lines.findIndex((l) => l.start >= (ms ?? 0));
+  let at = ms, most = 0;
+  for (const l of [...lines.slice(Math.max(0, from)), ...lines.slice(0, Math.max(0, from))]) { const t = l.text.toLowerCase(), k = w.filter((x) => t.includes(x)).length; if (k > most) { at = l.start; most = k; } }
+  return at;
+}
 /** `text` cut at each `q`: every second piece is one. */
 export const splitFound = (text: string, q: string): string[] => (q.trim() ? text.split(looks(q)) : [text]);
 
