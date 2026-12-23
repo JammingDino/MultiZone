@@ -150,8 +150,12 @@ function Foot({ s }: { s: Step }) {
     </div>
   </>;
 }
+/** A password typed and not saved yet, for when its box goes while the step is still open (the board moved away from it). */
+const typedPw = new WeakMap<object, string>();
 function OnEditor() {
-  const F = useF(), t = useFlow((x) => x.t)!, f = useFlow((x) => x.flow), api = useApp((s) => s.appSettings), [pw, setPw] = useState("");
+  const F = useF(), t = useFlow((x) => x.t)!, f = useFlow((x) => x.flow), api = useApp((s) => s.appSettings), [pw, setPw] = useState(typedPw.get(F) ?? "");
+  const last = useRef(pw); last.current = pw;
+  useEffect(() => { typedPw.delete(F); return () => { if (last.current && F.get().open === "on") typedPw.set(F, last.current); else if (last.current) void F.save({ password: last.current }); }; }, [F]); // Done and Escape keep it, as they keep every other field
   const draft: Pick<TriggerInput, "id" | "kind" | "config" | "password" | "newToken"> = { id: t.hasPassword || f.on === "webhook" ? t.id : undefined, kind: f.on, config: f.config, password: pw };
   return (
     <>
