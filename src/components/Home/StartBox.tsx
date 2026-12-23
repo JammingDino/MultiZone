@@ -4,7 +4,7 @@ import { ArrowRight, AudioLines, CircleCheck, CircleDollarSign, Flag, Folder, La
 import { useApp } from "@/store/app";
 import * as api from "@/lib/tauri";
 import { capWarning } from "@/lib/goals";
-import { isRemote } from "@/lib/remote/transport";
+import { onComputer } from "@/lib/remote/transport";
 import { phoneStandalone } from "@/lib/remote/phone";
 import { plainError } from "@/lib/errors";
 import { usePersistentChoice } from "@/lib/uiState";
@@ -166,7 +166,7 @@ export function GoalFields({ text, onStarted, planRef }: { text: string; onStart
         <div className="mb-1.5 text-xs text-[var(--color-text-muted)]">A git folder makes it a code goal: it ends with a branch for you to merge.</div>
         <div className="flex gap-1.5">
           <input className={FIELD} value={folder} onChange={(e) => setFolder(e.target.value)} placeholder="/path/to/repo" aria-label="Git folder" />
-          {!isRemote() && <button type="button" className={CHIP} onClick={() => void choose()}>Choose…</button>}
+          {onComputer() && <button type="button" className={CHIP} onClick={() => void choose()}>Choose…</button>}
         </div>
         {recent.length > 0 && (
           <div className="mt-1.5 flex flex-wrap gap-1">

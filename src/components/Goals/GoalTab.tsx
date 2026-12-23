@@ -4,7 +4,7 @@ import { Check, Flag, LayoutDashboard, MessageSquare, Pause, PenLine, Play, Refr
 import { Popover } from "@/components/common/Popover";
 import { useApp } from "@/store/app";
 import * as api from "@/lib/tauri";
-import { isRemote } from "@/lib/remote/transport";
+import { onComputer } from "@/lib/remote/transport";
 import { phoneStandalone } from "@/lib/remote/phone";
 import { plainError } from "@/lib/errors";
 import { reportError } from "@/lib/reportError";
@@ -134,6 +134,7 @@ function NewGoal() {
         leadZoneId: leadZone || undefined, workerZoneId: workerZone || undefined, maxWorkers: code ? Math.min(workers, 2) : Math.min(workers, maxWorkers),
         finishLine: (!code && (template ? fillBlanks(finishLine, blanks) : finishLine).trim()) || undefined,
       });
+      setDescription(""); setFinishLine(""); setTemplate(null); // the form is for the next one: a second press never starts this one twice
       openGoals(g.id);
     } catch (e) {
       setError(plainError(e));
@@ -184,7 +185,7 @@ function NewGoal() {
         <label className="block text-xs text-[var(--color-text-muted)]">Folder to work on (optional)
           <span className="mt-1 flex gap-1.5">
             <input className={INPUT} value={copyFolder} onChange={(e) => setCopyFolder(e.target.value)} placeholder="Empty: results go on a board only" />
-            {!isRemote() && <button type="button" className={BTN} onClick={() => void pickCopy()}>Choose…</button>}
+            {onComputer() && <button type="button" className={BTN} onClick={() => void pickCopy()}>Choose…</button>}
           </span>
           <span className="mt-1 block text-2xs">The workers get a copy. Your folder changes only when you review and apply.</span>
         </label>
@@ -193,7 +194,7 @@ function NewGoal() {
       <label className="block text-xs text-[var(--color-text-muted)]">Git folder
         <span className="mt-1 flex gap-1.5">
           <input className={INPUT} value={folder} onChange={(e) => setFolder(e.target.value)} placeholder="/Users/you/code/project" />
-          {!isRemote() && <button type="button" className={BTN} onClick={() => void choose()}>Choose…</button>}
+          {onComputer() && <button type="button" className={BTN} onClick={() => void choose()}>Choose…</button>}
         </span>
       </label>
       {recent.length > 0 && (
@@ -206,7 +207,7 @@ function NewGoal() {
         </div>
       )}
       </>}
-      <div className="grid gap-3 sm:grid-cols-2">
+      <div className="grid items-end gap-3 sm:grid-cols-2">
         {code && (
           <label className="block text-xs text-[var(--color-text-muted)]">Tests to pass before merging
             <input className={`${INPUT} mt-1`} value={testCommand} onChange={(e) => setTestCommand(e.target.value)} placeholder="npm test" />

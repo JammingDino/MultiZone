@@ -3,7 +3,7 @@ import { useEffect, useState } from "react";
 import { open } from "@tauri-apps/plugin-dialog";
 import * as api from "@/lib/tauri";
 import { reportError } from "@/lib/reportError";
-import { isLocalBrowser, isRemote } from "@/lib/remote/transport";
+import { onComputer } from "@/lib/remote/transport";
 import { phoneStandalone } from "@/lib/remote/phone";
 import { rawError } from "@/lib/errors";
 import { ToggleRow } from "@/components/common/Toggle";
@@ -59,7 +59,7 @@ export function SourceFields({ draft, set, setConfig }: { draft: Pick<TriggerInp
             <div className="flex gap-2">
               <input className={INPUT} value={draft.config.path ?? ""} onChange={(e) => setConfig({ path: e.target.value })} placeholder="/Users/me/Scans" />
               {/* A phone or another computer has no picker for this one's folders. */}
-              {!((isRemote() && !isLocalBrowser()) || phoneStandalone()) && (
+              {onComputer() && !phoneStandalone() && (
                 <button type="button" className={`${BTN} shrink-0`} onClick={() => { open({ directory: true, multiple: false }).then((p) => { if (typeof p === "string") setConfig({ path: p }); }).catch(reportError("Couldn't open the folder picker")); }}>Choose…</button>
               )}
             </div>
