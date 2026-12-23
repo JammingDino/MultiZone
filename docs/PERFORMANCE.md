@@ -199,6 +199,46 @@ Branch `work/w2-start-speed` against `2dbc0b72`. Release builds in the real wind
 
 **Only reasoned about: Windows.** Not measured there: that an update skips the quit steps is read from the updater's code (`std::process::exit` after starting the installer), and how long WebView2 takes to start is not known; the speed report has it from the real machine.
 
+## Moving around: chats, boards, Settings, projects, home (T203, 23 December)
+
+Branch `work/w1-switch-speed` against `efdfb5bc`. `perf.mjs <release binary> --steps move --runs 4 --use 1 --dist <built page>`: one binary showing each side's page, before and after in turns, small seed plus chats made for it (three each of 2 turns, 200 turns, and 6 to 8 turns of code, tables, pictures and maths). Three moves of each new chat a side, one for Settings, the project page and home when new, three to twelve for the rest. Load 5 to 17 from other workers, so single worst cases are noise. ms.
+
+**Timed from the button going down** (the driver holds it 80 ms, 100 to 120 when slowed) to the first frame with the right thing in place **at full strength**: a chat that is on the page but still fading in can't be read yet. Median (worst).
+
+| | 4K, full speed, before | after | laptop, 4x slower, before | after |
+|---|---|---|---|---|
+| New short chat | 223 (314) | **28** (30) | 273 (281) | **57** (66) |
+| New long chat (200 turns) | 252 (387) | **61** (62) | 305 (329) | **182** (228) |
+| New chat with code | 297 (311) | **92** (98) | 389 (452) | **208** (297) |
+| with tables | 274 (292) | **68** (74) | 367 (463) | **218** (646) |
+| with pictures | 308 (336) | **89** (97) | 381 (424) | **182** (182) |
+| with maths | 468 (542) | **205** (239) | 730 (780) | **448** (1,357) |
+| Back to a seen chat: short, long | 12, 18 | 17, 27 | 30, 46 | 26, 50 |
+| code, tables, pictures, maths | 40, 34, 20, 59 | 27, 28, 29, 56 | 110, 50, 50, 136 | 72, 59, 59, 103 |
+| New board | 229 (675) | **147** (560) | 385 (1,475) | 266 (1,247) |
+| Board seen before | 169 (197) | **35** (49) | 149 (199) | **70** (457) |
+| Settings | 107 (114) | **50** (100) | 138 (150) | **56** (129) |
+| Project folded or unfolded | 99, 110 | **16, 15** | 117, 113 | **26, 27** |
+| New chat (home), first time, again | 350, 177 | **57, 43** | 422, 178 | **105, 119** |
+| Project page | 135, 235 | 191, 140 | 292, 201 | 160, 173 |
+
+To settled (the last change on screen): a new chat 310 to 494 before, **50 to 365** after at 4K. What jumps while it settles is 0.001 or less for chats and 0.014 at most, as before. Start-up is unchanged.
+
+**What was slow, and what changed**
+- **Everything new rose from invisible over 240 to 300 ms** (`mz-view-in`, `mz-fade-in`): the chat was drawn and could not be read. The entrances are gone from chats, home, the lock screen, plan, study and goal tabs; the start-up screen keeps its fade.
+- **Boards, folders, New chat and Settings waited for the button to come up.** They open as it goes down (`lib/onPress.ts`), as chats and tabs did since R17. With a mouse only: a finger, a pen and the keyboard open them on the click.
+- **The message box was often not ready.** The tiles gave the focus to the first control in a pane, a code block's Copy or home's Chat, so typing after New chat or a chat with code went nowhere; they now pick the message box, and leave a pane that has the focus alone (`scripts/trellis-patch.ts`; not where a finger is the pointer, or the keyboard would cover the chat). A chat picked again left the focus on its row or tab: a letter typed there now goes to its box, and the arrows still walk the list.
+
+**Tried and taken out**
+- *Guessing the first frame's turns from their lines, not their characters.* One turn less in a table chat, none in code and maths, more with pictures.
+- *Drawing the screen above a chat in quarters.* Halved one stretch in maths chats (105 to 50 ms at 4x) that comes after the chat is up; the longest is the first frame.
+
+**What stops the rest.** The longest stretch of work did not move: a new maths chat holds the page for about 170 ms at full speed at 4K (about 370 at 4x), nearly all of it the browser styling and laying out KaTeX's elements. A code or picture chat takes about 60 ms. A big board seen for the first time is its first drawing. The project page saves itself 0.6 s after it opens though nothing was changed ("Saving…" shows for a moment); harmless, not touched here.
+
+**The start-up rows** came out empty in the real window whenever it was behind another: the app marks `<html data-behind>` then, which the driver took for a tab behind another. Repaired, with the "page created" row, which read a time that was never kept. This Mac, 3 starts: page made 176, shell, message box and chat 438 ms.
+
+**Not measured:** Windows, and moving around in the real window (Chromium stands in for WebView2). Checked in the page with real mouse and touch input: drafts and the scroll place are kept, a press and its click open once, a locked chat shows none of its text, and at 390 px a tap opens on the way up without bringing the keyboard up.
+
 ## How it is measured
 
 `node scripts/perf/perf.mjs <release binary> --seed heavy --screen 4k --cpu 3` plays the same steps every time (`scripts/perf/driver.js`) on a release build, on a test profile of its own:
