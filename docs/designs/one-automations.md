@@ -9,7 +9,7 @@ Every saved schedule is now a row of `triggers`, kind `schedule`, with `as_sched
 | Schedule field | Schedule before | Automation before | What happens |
 |---|---|---|---|
 | `id`, `name`, `prompt`, `zoneId`, `projectId`, `enabled`, `createdAt`, `updatedAt` | yes | yes | same column |
-| `target`, `chatId` | new chat, or into one chat | always a new chat | new `chatId` on every automation: its own run (step 1) goes into that chat; later steps keep chats of their own |
+| `target`, `chatId` | new chat, or into one chat | always a new chat | new `chatId` for a clock or a folder (one started from outside always opens a new chat): its own run (step 1) goes into that chat; later steps keep chats of their own |
 | `watchChatId` | the run is given the end of that chat | no | new `watchChatId` on every automation |
 | `repeat: once`, `runAt` | yes | no | new `config.repeat: "once"` with `config.runAt`; it switches itself off as it fires |
 | `runAt` with `interval` (start time) | first run then | first run one interval from now | new `config.runAt` on an interval |

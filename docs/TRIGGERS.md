@@ -102,7 +102,7 @@ Around a sleep or a close (T163): one check of a mailbox, calendar or repository
 
 A schedule (Settings, Schedules; `/api/schedules`; an agent's `schedule_run`) is an automation of kind `schedule` with `asSchedule`. It has the same clock and the same run history. The two settings pages still list each its own. What schedules had, every automation now has, over the API:
 
-- **Into a chat**: `chatId`. Its own run (step 1) goes into that chat; later steps have chats of their own. Such a run is not carried on by itself after a close, and only what it spends itself counts towards the cap. When that chat is deleted, the automation is switched off and says so.
+- **Into a chat**: `chatId`, for a clock or a folder. An automation started from outside (`webhook`, `imap`, `gmail`, `calendar`, `github`) opens a new chat each time, so `chatId` is refused for those, and a run of one that has it fails with the same words. Its own run (step 1) goes into that chat; later steps have chats of their own. Such a run is not carried on by itself after a close, and only what it spends itself counts towards the cap. When that chat is deleted, the automation is switched off and says so.
 - **Report on a chat**: `watchChatId`. Each run is given the end of that chat.
 - **Once, and from a time on**: `config: {repeat: "once", runAt}` (it switches itself off as it fires), and `runAt` with `interval` for the first run.
 - **Wait for the plan**: `config.waitForPlan`, for kind `schedule`. It waits while the plan's weekly use is over the limit you set. On for schedules, off for others.

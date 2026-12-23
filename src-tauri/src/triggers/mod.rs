@@ -377,6 +377,13 @@ fn check_steps(steps: &[Value]) -> AppResult<()> {
     chain::check_steps(steps).map_err(bad)
 }
 
+/// Started by something from outside: an email, a web request, an invitation or a GitHub issue.
+fn from_outside(kind: &str) -> bool {
+    matches!(kind, "imap" | "gmail" | "webhook" | "calendar" | "github")
+}
+
+const NEW_CHAT_ONLY: &str = "An automation started from outside opens a new chat each time, so what it brings can't use what you allowed in an existing chat.";
+
 pub async fn upsert(db: &SqlitePool, input: TriggerInput) -> AppResult<Trigger> {
     let kind = input.kind.trim().to_string();
     let config = match check_config(&kind, input.config.as_ref().unwrap_or(&json!({}))) {
@@ -424,6 +431,9 @@ pub async fn upsert(db: &SqlitePool, input: TriggerInput) -> AppResult<Trigger> 
     }
     let old_chat = |f: fn(&Row) -> &Option<String>| old.as_ref().and_then(|o| f(o).clone());
     let chat_id = input.chat_id.clone().map_or_else(|| old_chat(|o| &o.chat_id), |c| Some(c).filter(|c| !c.is_empty()));
+    if chat_id.is_some() && from_outside(&kind) {
+        return Err(bad(NEW_CHAT_ONLY));
+    }
     let watch_chat_id = input.watch_chat_id.clone().map_or_else(|| old_chat(|o| &o.watch_chat_id), |c| Some(c).filter(|c| !c.is_empty()));
     for (id, was, what) in [(&chat_id, old_chat(|o| &o.chat_id), "chat"), (&watch_chat_id, old_chat(|o| &o.watch_chat_id), "chat to report on")] {
         let Some(id) = id.as_ref().filter(|c| **c != was.unwrap_or_default()) else { continue };
@@ -1414,10 +1424,7 @@ async fn one_step(app: &AppHandle, run_id: &str, at: usize) -> AppResult<bool> {
 
     // A deleted zone fails at once with a plain reason, not five retries of a database error.
     let into = t.chat_id.clone().filter(|_| at == 0);
-    let gone = match &zone {
-        Some(z) if into.is_none() => sqlx::query_scalar::<_, i64>("SELECT COUNT(*) FROM zones WHERE id = ?1").bind(z).fetch_one(&db).await? == 0,
-        _ => false,
-    };
+    let cannot = cannot_run(&db, &t.kind, into.as_deref(), zone.as_deref()).await?;
     entry["status"] = json!("running");
     if !put_entry(&db, &run.id, at, &entry).await? {
         return Ok(false);
@@ -1446,9 +1453,9 @@ async fn one_step(app: &AppHandle, run_id: &str, at: usize) -> AppResult<bool> {
                 return Ok(false);
             }
         }
-        let (chat, answer, failed) = match gone {
-            true => (None, String::new(), Some(ZONE_GONE.to_string())),
-            false => {
+        let (chat, answer, failed) = match cannot {
+            Some(why) => (None, String::new(), Some(why.to_string())),
+            None => {
                 let ran = match carry.take() {
                     Some(chat) => carry_on(app, t, &run, chat, zone.clone(), &prompt, &event, at, nth).await,
                     None => run_step(app, t, &run, zone.clone(), &prompt, &event, at, nth).await,
@@ -1489,7 +1496,7 @@ async fn one_step(app: &AppHandle, run_id: &str, at: usize) -> AppResult<bool> {
         };
         cost += spent;
         attempts.push(json!({ "chatId": chat, "error": failed, "costMicros": spent, "at": now_ts() }));
-        let again = !gone && tries_again(&entry, failed.as_deref(), nth as i64, retries);
+        let again = cannot.is_none() && tries_again(&entry, failed.as_deref(), nth as i64, retries);
         if !again {
             break (chat, answer, failed);
         }
@@ -1735,7 +1742,7 @@ async fn run_step(app: &AppHandle, t: &Row, run: &RunRow, zone: Option<String>, 
         let s = serde_json::to_string_pretty(event).unwrap_or_default();
         s.chars().take(24_000).collect()
     };
-    let outside = matches!(t.kind.as_str(), "imap" | "gmail" | "webhook" | "calendar" | "github");
+    let outside = from_outside(&t.kind);
     let mut note = format!(
         "This message was sent by the trigger \"{}\" ({}) at {}, because {}. It was not typed by the user just now — \
          they may not be watching. Do the task and report what you found or did.{}{}{}\n\nThe event:\n{fields}",
@@ -1773,6 +1780,15 @@ async fn run_step(app: &AppHandle, t: &Row, run: &RunRow, zone: Option<String>, 
         return Ok((chat_id, String::new(), Some(e.to_string())));
     }
     outcome(&state.db, chat_id, start, if into.is_some() { start } else { 0 }).await
+}
+
+/// Why a step can't run at all, however often it is tried.
+async fn cannot_run(db: &SqlitePool, kind: &str, into: Option<&str>, zone: Option<&str>) -> AppResult<Option<&'static str>> {
+    Ok(match (into, zone) {
+        (Some(_), _) if from_outside(kind) => Some(NEW_CHAT_ONLY),
+        (None, Some(z)) if sqlx::query_scalar::<_, i64>("SELECT COUNT(*) FROM zones WHERE id = ?1").bind(z).fetch_one(db).await? == 0 => Some(ZONE_GONE),
+        _ => None,
+    })
 }
 
 /// How a step's turn ended: its chat, the zone's answer (of those from `from` on), and the error if it failed.

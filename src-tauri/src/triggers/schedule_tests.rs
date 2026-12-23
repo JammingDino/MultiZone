@@ -250,6 +250,30 @@ async fn an_automation_runs_once_and_into_a_chat() {
 }
 
 #[tokio::test]
+async fn one_started_from_outside_never_goes_into_a_chat() {
+    let db = db().await;
+    let of = |kind: &str, chat: Option<&str>| TriggerInput { kind: kind.into(), prompt: "p".into(), unfinished: true, chat_id: chat.map(String::from), ..Default::default() };
+    for kind in KINDS {
+        let may = matches!(*kind, "schedule" | "folder");
+        let made = upsert(&db, of(kind, Some("c"))).await;
+        assert_eq!(made.is_ok(), may, "{kind}");
+        assert_eq!(cannot_run(&db, kind, Some("c"), None).await.unwrap().is_none(), may, "{kind}, saved before");
+        assert_eq!(cannot_run(&db, kind, None, Some("deleted")).await.unwrap(), Some(ZONE_GONE));
+        if let Err(e) = made {
+            assert!(e.to_string().contains(NEW_CHAT_ONLY), "{e}");
+        }
+        assert!(upsert(&db, TriggerInput { watch_chat_id: Some("c".into()), ..of(kind, None) }).await.unwrap().watch_chat_id.is_some());
+    }
+    // One that has a chat never becomes of such a kind, its chat named or left out; nor does one of such a kind get one.
+    let clock = upsert(&db, of("schedule", Some("c"))).await.unwrap().id;
+    let hook = upsert(&db, of("webhook", None)).await.unwrap().id;
+    for (id, chat) in [(&clock, None), (&clock, Some("c")), (&hook, Some("c"))] {
+        let e = upsert(&db, TriggerInput { id: Some(id.clone()), ..of("webhook", chat) }).await.unwrap_err().to_string();
+        assert!(e.contains(NEW_CHAT_ONLY), "{e}");
+    }
+}
+
+#[tokio::test]
 async fn the_schedules_routes_touch_only_schedules_and_only_what_they_show() {
     let db = db().await;
     let auto = upsert(&db, TriggerInput { id: Some("a".into()), kind: "schedule".into(), prompt: "keep".into(), config: Some(json!({ "repeat": "interval", "intervalMinutes": 5 })), ..Default::default() }).await.unwrap();
