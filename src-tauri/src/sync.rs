@@ -555,9 +555,9 @@ fn stamp(row: &Map<String, Value>) -> Option<i64> {
 }
 
 /// What a chat's `edited_at` speaks for. The rest of its row goes by `updated_at`.
-const CHAT_EDITS: [&str; 13] = [
+const CHAT_EDITS: [&str; 14] = [
     "title", "zone_id", "project_id", "project_context_enabled", "knowledge_enabled", "perspective_mode", "zone_layout", "smart_routing", "plan_mode",
-    "plan_entry", "spend_limit", "rolling_context_tokens", "edited_at",
+    "plan_entry", "spend_limit", "rolling_context_tokens", "edited_at", "archived_at",
 ];
 
 /// Whether the computer's name and settings of a chat are the later ones, and whether the rest of its row is (`skew_ms`: its

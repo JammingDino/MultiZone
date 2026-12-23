@@ -1,3 +1,4 @@
+import { liveProjects } from "@/lib/archive";
 import { useRef, useState } from "react";
 import {
   ChevronDown,
@@ -131,7 +132,7 @@ export function ChatSection({ chatId }: { chatId: string }) {
               {projects.length === 0 && (
                 <div className="px-3 py-1.5 text-xs text-[var(--color-text-muted)]">No projects yet.</div>
               )}
-              {projects.map((p) => {
+              {liveProjects(projects).map((p) => {
                 const Icon = getZoneIcon(p.icon);
                 return (
                   <MenuItem

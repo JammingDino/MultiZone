@@ -83,11 +83,11 @@ pub const ROUTES: &[RouteDef] = &[
     r("DELETE", "/api/zone-library/:id", "Delete a library entry"),
 
     // Projects & tags
-    r("GET", "/api/projects", "All projects"),
+    r("GET", "/api/projects", "All projects, archived ones included (archivedAt is set on them). ?archived=true: only those; ?archived=false: the rest"),
     r("GET", "/api/projects/schema", "What a project write accepts: every field, the allowed icons, preset colours, zones, approval keys, and an example"),
-    r("POST", "/api/projects", "Create a project ({name, icon, accentColor, directory, defaultZoneId, contextSnippet, approvals, spendLimit, ...}; see /api/projects/schema), or update one by id. A body from GET /api/projects/:id is accepted as it is: its read-only fields (kb*, createdAt, updatedAt) are ignored. app_control may give a new project a spendLimit up to the limit in app_settings maxSessionTokens, and lower one, never raise or remove it"),
+    r("POST", "/api/projects", "Create a project ({name, icon, accentColor, directory, defaultZoneId, contextSnippet, approvals, spendLimit, ...}; see /api/projects/schema), or update one by id. A body from GET /api/projects/:id is accepted as it is: its read-only fields (kb*, archivedAt, createdAt, updatedAt) are ignored; send `archived` to archive. app_control may give a new project a spendLimit up to the limit in app_settings maxSessionTokens, and lower one, never raise or remove it"),
     r("GET", "/api/projects/:id", "One project"),
-    r("PATCH", "/api/projects/:id", "Change some of a project's fields; absent fields are kept, null clears one. `review` sets the project's reviewer ({enabled, providerId?, model?}; null follows app_settings reviewDefault) — see GET /api/chats/:id/reviews. A GET body works too: its read-only fields are ignored. app_control may lower spendLimit, never raise or remove it; a refused write saves none of its fields. app_control: a defaultZoneId with rules as strict as the one it replaces"),
+    r("PATCH", "/api/projects/:id", "Change some of a project's fields; absent fields are kept, null clears one. {archived: true} takes it and its chats out of the lists, keeping everything; false brings it back. `review` sets the project's reviewer ({enabled, providerId?, model?}; null follows app_settings reviewDefault) — see GET /api/chats/:id/reviews. A GET body works too: its read-only fields are ignored. app_control may lower spendLimit, never raise or remove it; a refused write saves none of its fields. app_control: a defaultZoneId with rules as strict as the one it replaces"),
     r("DELETE", "/api/projects/:id", "Delete a project (?deleteChats=true also deletes its chats). Not through app_control while its approval rules are stricter than the app's, or chats that would stay behind have a lower token limit from it"),
     r("GET", "/api/tags", "All tags"),
     r("POST", "/api/tags", "Create or update a tag"),
@@ -95,7 +95,7 @@ pub const ROUTES: &[RouteDef] = &[
     r("GET", "/api/chat-tags", "Every chat↔tag link, for building a sidebar"),
 
     // Chats
-    r("GET", "/api/chats", "All chats, most recently updated first"),
+    r("GET", "/api/chats", "All chats, most recently updated first, archived ones included. ?archived=true: only those out of the lists (archived themselves, by their project, or under an archived chat); ?archived=false: the rest"),
     r("GET", "/api/search", "Search every message of every chat (?q=)"),
     r("GET", "/api/brain", "Everything (the second brain): {enabled, sources: {chat|board|memory|file: {documents, chunks}}, pendingChanges (change-log rows not yet read), embedding: {providerId, model} | null, embeddingNote (why a set model is not used: Everything only embeds with a model on this computer or its network), search: \"keyword\" | \"keyword and meaning\", waitingForVectors, extract, facts: {decision, todo}, optedOut: {chats, projects}, extractOlder, olderChatsUnread (older chats not yet read)}. Set with app_settings `brain` {enabled (true), embedProviderId?, embedModel? (a local embedding model; none: keyword search), extract (true: decisions and to-dos are read out of chats quiet for quietMinutes (10), at most perHour (20) chats an hour), extractProviderId?, extractModel? (none: each chat's own provider on its side model), extractOlder (false: only chats active in the last 14 days and new ones are read; true reads older ones too, at perHour, by each chat's own model or extractModel; older chats stay searchable either way)} via PATCH /api/settings/app_settings. Indexes top-level chats, boards (title, page names, item text, the text of placed PDFs), memories, and searches project folders and the global knowledge base by keyword; locked chats never, and opted-out chats and projects not"),
     r("GET", "/api/brain/search", "Search Everything (?q=&kinds=chat,board,memory,file&from=&to= (ms)&projectId=&sort=relevance|date&limit=, default 20, max 200&entities=Sam,shed (ids or names of people and topics from /api/brain/entities; each must be in or name the passage; unknown: 400)). No q: the newest passages first (a timeline). Each hit: {kind, sourceId, title, ref (a chat's message id or a board's item id, where to open it), at, text (a line or two in plain words from the best place in it), marks (the words in title and text that matched), projectId, path (a file's)}"),
@@ -247,6 +247,7 @@ pub const ROUTES: &[RouteDef] = &[
     r("GET", "/api/chats/:id/events", "The session event log — every tool call, approval, error and plan decision in order (?limit=N for the tail; ?kind=cancelled for only that kind, limit then counting those)"),
     r("GET", "/api/chats/:id/markdown", "The chat as Markdown (text/markdown): front matter (title, zone, model, project, tags, dates), then each user and assistant turn under a heading naming who spoke and when; tool steps and sub-agent chats are left out. The same text as the mirror folder's file"),
     r("POST", "/api/chats/:id/pin", "Pin a chat to the top of the sidebar's Recent list ({pinned}: left out or true), or unpin it (false). `pinnedAt` on GET /api/chats says which are; it is not activity, so `updatedAt` stays. 204"),
+    r("POST", "/api/chats/:id/archive", "Archive a chat ({archived}: left out or true) or bring it back (false). An archived chat leaves the lists and keeps everything; a message posted in it brings it back"),
     r("POST", "/api/chats/:id/title", "Rename a chat ({title, ifUntitled?}); with ifUntitled: true only a chat still untitled is renamed"),
     r("POST", "/api/chats/:id/generate-title", "Have the model title the chat ({wholeConversation?}): without it, only a chat still untitled is named, from its opening; with true, the chat is retitled from the whole conversation"),
     r("POST", "/api/chats/:id/rolling-context", "This chat's rolling context limit ({tokens}: a number, 0 for off, null to inherit the global default)"),
@@ -301,7 +302,7 @@ pub const ROUTES: &[RouteDef] = &[
     r("GET", "/api/browser/profiles", "The browser profiles zones keep between runs (tool_config browser_profile: true; docs/BROWSER.md): [{zoneId, zoneName, path, bytes, inUse}]"),
     r("DELETE", "/api/browser/profiles/:zoneId", "Wipe a zone's kept browser profile (its cookies and logins): closes that zone's browser if open, deletes the folder; {wiped}"),
     r("DELETE", "/api/chats/:id/browser", "Close the chat's browser and delete its throwaway profile: {closed, profileDeleted}"),
-    r("GET", "/api/chats/:id/working-dir", "The directory the chat's file tools are scoped to"),
+    r("GET", "/api/chats/:id/working-dir", "The directory the chat's file tools are scoped to; \"\" when it was a goal's or a competition's own copy, since cleared"),
     r("GET", "/api/chats/:id/paths", "Folders and files handed to the chat beyond its working directory, inherited ones marked"),
     r("POST", "/api/chats/:id/paths", "Give the chat a folder or file (`path`, `source`?); applies from its next turn. From an agent it needs the user's yes on a card, and is refused in a sandboxed or unattended run"),
     r("DELETE", "/api/chats/:id/paths", "Take a granted path back (`path`)"),
@@ -507,6 +508,7 @@ pub const ROUTES: &[RouteDef] = &[
     r("GET", "/api/tool-usage", "Per-zone tool call counters (?zoneId= for one zone)"),
     r("DELETE", "/api/tool-usage", "Reset the counters (?zoneId= for one zone)"),
     r("GET", "/api/usage", "Lifetime token spend: {chats (every chat that ever sent a request), deletedChats (of those, since deleted: their spend stays in), spent: {requests, reportedRequests, inputTokens, cachedInputTokens, outputTokens, totalTokens}, cacheWriteTokens, cacheWrite1hTokens}. The cache writes count chats recorded since 0.23.2 (migration 082) only, and are null when none has any"),
+    r("GET", "/api/usage/projects", "Tokens and cost by project: ?days=N for the last N days (1: today), left out for all time. {since (first day counted by project, or null), projects: [{projectId (null: chats in no project, deleted ones among them), name, tokens, cost (dollars, or null when nothing says what it cost), unpriced (some of it has no cost)}]}. A chat counts under the project it is in now. All time holds only costs the provider reported"),
     r("GET", "/api/usage/history", "Usage history over the last ?days= (30): {since (first day recorded), plans: {claude: {samples: [{window: five_hour|seven_day, utilization 0–1, resetsAt (s), status, seenAt (ms)}], windows: [{window, resetsAt, peak, hitLimit}]}}, daily: [{day, providerId, providerName, zoneId, zoneName, model, requests, inputTokens, cachedInputTokens (read from the cache), cacheWriteTokens (written to the cache, both lengths; part of inputTokens), cacheWrite1hTokens (of those, the ones kept an hour), outputTokens, cost ($) | null, costSource: reported|price|null}]}. cost is what the provider reported (OpenRouter's usage.cost), else the tokens priced by app_settings modelPrices {<model>: {input, cachedInput?, cacheWrite? (5-minute or unknown cache write, default 1.25× input), cacheWrite1h? (default 2× input), output}} in $ per million tokens, so changing a price re-prices history. A plan sample is stored when a CLI's reported use changes; tokens are added per local day, provider, zone and model. app_settings usageHistory (true) turns recording on/off, usageRetentionDays (90) bounds what is kept (PATCH /api/settings/app_settings)"),
     r("GET", "/api/chats/:id/zone-snapshot", "The chat's snapshot of its zone (?zoneId= for another zone it ran on), or null: {zoneId, takenAt, stale, changed: [field], promptDiff (a FileDiff, when the prompt changed), snapshot, current}. A chat's first turn on a zone snapshots its role (systemPrompt, toolsEnabled, toolConfig, approvals, temperature, maxTokens, topP, thinking fields, isLeader, fallbackZoneId); with app_settings zoneSnapshots \"keep\" (default \"live\") later turns use the snapshot, so editing the zone leaves old chats as they were. Provider and model stay live. stale: the zone was edited since and a role field differs"),
     r("POST", "/api/chats/:id/zone-snapshot/refresh", "Re-take the chat's zone snapshot from the live zone ({zoneId?}); returns the new snapshot. Not through app_control where the zone's rules are looser now (it asks the user less, refuses less, isn't read-only, or may use more saved secrets or write longer answers)"),
@@ -750,6 +752,7 @@ pub const COVERAGE: &[(&str, Coverage)] = &[
     ("pins::set_chat_pinned", Route("POST /api/chats/:id/pin")),
     ("pins::set_board_pinned", Route("POST /api/boards/:id/pin")),
     ("chats::rename_chat", Route("POST /api/chats/:id/title")),
+    ("archive::set_chat_archived", Route("POST /api/chats/:id/archive")),
     ("chats::generate_title", Route("POST /api/chats/:id/generate-title -> title")),
     ("chats::compact_chat", Route("POST /api/chats/:id/compact")),
     ("chats::set_chat_rolling_context", Route("POST /api/chats/:id/rolling-context")),
@@ -994,6 +997,7 @@ pub const COVERAGE: &[(&str, Coverage)] = &[
     ("tool_usage::reset_tool_usage", Route("DELETE /api/tool-usage")),
     ("usage::lifetime_token_usage", Route("GET /api/usage")),
     ("usage_history::usage_history", Route("GET /api/usage/history")),
+    ("usage_history::usage_by_project", Route("GET /api/usage/projects")),
     ("usage_history::usage_trends", Route("GET /api/usage/trends")),
     ("usage_history::usage_nudge_dismiss", Route("POST /api/usage/nudge/dismiss")),
     ("usage_review::usage_review", Route("POST /api/usage/review -> chatId")),
@@ -1410,6 +1414,71 @@ pub async fn delete_library(
     Ok(NO_CONTENT)
 }
 
+// ── Asked before an approval card ────────────────────────────────────────────
+
+/// A dry run (`api::ask_in_process`) stops here: the checks the handler would make, by the same functions, and never the handler.
+pub(crate) async fn dry_run(State(st): State<ApiState>, path: axum::extract::MatchedPath, params: axum::extract::RawPathParams, req: axum::extract::Request, next: axum::middleware::Next) -> Response {
+    if req.extensions().get::<crate::api::DryRun>().is_none() {
+        return next.run(req).await;
+    }
+    let (parts, body) = req.into_parts();
+    let id = params.iter().next().map(|(_, v)| v.to_string()).unwrap_or_default();
+    let body = axum::body::to_bytes(body, usize::MAX).await.ok().and_then(|b| serde_json::from_slice(&b).ok()).unwrap_or(Value::Null);
+    let Some(agent) = parts.extensions.get::<crate::api::FromAgent>() else { return StatusCode::NOT_MODIFIED.into_response() };
+    match refused_early(&st, agent, parts.method.as_str(), path.as_str(), id, parts.uri.query().unwrap_or(""), body).await {
+        Err(e) => e.into_response(),
+        Ok(()) => StatusCode::NOT_MODIFIED.into_response(),
+    }
+}
+
+/// The writes whose refusal can be known before they are made: limits, caps, and the rules that hold them. A body that
+/// doesn't read passes here and is answered by its route, as is every write not listed.
+async fn refused_early(st: &ApiState, agent: &crate::api::FromAgent, method: &str, route: &str, id: String, query: &str, mut body: Value) -> Result<(), ApiError> {
+    use crate::api::credentials as rules;
+    fn read<T: serde::de::DeserializeOwned>(v: &Value) -> Option<T> {
+        serde_json::from_value(v.clone()).ok()
+    }
+    match (method, route) {
+        ("PATCH", "/api/settings/:key") if id == "app_settings" => {
+            if let Value::Object(patch) = &mut body {
+                commands::settings::check_kinds(&id, patch)?;
+                agent_patch_check(st, patch).await?;
+            }
+        }
+        ("PUT", "/api/settings/:key") if id == "app_settings" => {
+            if let Some(value) = body["value"].as_str() {
+                agent_row_check(st, value).await?;
+            }
+        }
+        ("POST", "/api/zones") => {
+            if let Some(mut zone) = read::<commands::zones::ZoneInput>(&body) {
+                agent_zone_check(&st.db, &mut zone).await?;
+            }
+        }
+        ("DELETE", "/api/zones/:id") => rules::zone_deleted(&st.db, &id).await?,
+        ("POST", "/api/projects") => {
+            if let Some(input) = read::<commands::projects::ProjectInput>(&body) {
+                agent_project_check(st, &input).await?;
+            }
+        }
+        ("PATCH", "/api/projects/:id") => agent_project_check(st, &project_of(id, &mut body)?).await?,
+        ("DELETE", "/api/projects/:id") => rules::project_deleted(&st.db, &id, query.split('&').any(|p| p == "deleteChats=true")).await?,
+        ("POST", "/api/chats/:id/spend-limit") => {
+            let limit = typed::<u64>(&body, "limit", "a whole number of tokens (0: no limit), or null for the default")?.map(|n| n.min(i64::MAX as u64) as i64);
+            rules::chat_limit(&st.db, &id, limit).await?;
+        }
+        ("DELETE", "/api/chats/:id") => rules::chat_deleted(&st.db, &id).await?,
+        ("POST", "/api/goals") => agent_goal_check(&body)?,
+        ("POST", "/api/goals/:id/resume" | "/api/goals/:id/items/:itemId/retry") => {
+            rules::goal_resumed(&st.db, &id, typed(&body, "capUsd", "a number of dollars")?).await?
+        }
+        ("PATCH", "/api/goal-templates/:id") => rules::template_cap(&st.db, &id, &body).await?,
+        ("POST", "/api/triggers") => drop(trigger_of(st, Some(agent), body).await?),
+        _ => {}
+    }
+    Ok(())
+}
+
 // ── Projects & tags ──────────────────────────────────────────────────────────
 
 /// Refuse an agent's project write that raises its token limit or changes its approval rules.
@@ -1445,7 +1514,7 @@ pub async fn upsert_project(
     if agent.is_some() {
         agent_project_check(&st, &body).await?;
     }
-    Ok(Json(commands::projects::upsert_project(app_state(&st), body).await?).into_response())
+    Ok(Json(commands::projects::upsert_project(st.app.clone(), app_state(&st), body).await?).into_response())
 }
 
 pub async fn get_project(State(st): State<ApiState>, Path(id): Path<String>) -> ApiResult<Response> {
@@ -1462,19 +1531,24 @@ pub async fn patch_project(
     Json(mut body): Json<Value>,
 ) -> ApiResult<Response> {
     commands::projects::get_project(&st.db, &id).await?;
+    let input = project_of(id, &mut body)?;
+    if agent.is_some() {
+        agent_project_check(&st, &input).await?;
+    }
+    Ok(Json(commands::projects::upsert_project(st.app.clone(), app_state(&st), input).await?).into_response())
+}
+
+/// The upsert a PATCH of `id` asks for.
+fn project_of(id: String, body: &mut Value) -> Result<commands::projects::ProjectInput, ApiError> {
     let obj = body.as_object_mut().ok_or_else(|| {
         ApiError(crate::error::AppError::Invalid("the body must be a JSON object".into()))
     })?;
     obj.insert("id".into(), json!(id));
-    let input: commands::projects::ProjectInput = serde_json::from_value(body).map_err(|e| {
+    serde_json::from_value(body.take()).map_err(|e| {
         ApiError(crate::error::AppError::Invalid(format!(
             "{e} (GET /api/projects/schema lists the fields)"
         )))
-    })?;
-    if agent.is_some() {
-        agent_project_check(&st, &input).await?;
-    }
-    Ok(Json(commands::projects::upsert_project(app_state(&st), input).await?).into_response())
+    })
 }
 
 pub async fn project_schema(State(st): State<ApiState>) -> ApiResult<Response> {
@@ -1569,6 +1643,20 @@ pub async fn pin_chat(State(st): State<ApiState>, Path(id): Path<String>, body: 
 
 pub async fn pin_board(State(st): State<ApiState>, Path(id): Path<String>, body: Option<Json<Value>>) -> ApiResult<StatusCode> {
     crate::pins::set_board_pinned(st.app.clone(), app_state(&st), id, pinned_arg(body)?).await?;
+    Ok(NO_CONTENT)
+}
+
+/// `{archived}` (left out: true): out of the lists, keeping everything; false brings it back.
+pub async fn set_chat_archived(
+    State(st): State<ApiState>,
+    Path(id): Path<String>,
+    body: Option<Json<Value>>,
+) -> ApiResult<StatusCode> {
+    let archived = match body.as_ref().and_then(|b| b.get("archived")) {
+        None => true,
+        Some(v) => v.as_bool().ok_or_else(|| ApiError(crate::error::AppError::Invalid("`archived` takes true or false".into())))?,
+    };
+    crate::archive::set_chat_archived(st.app.clone(), app_state(&st), id, archived).await?;
     Ok(NO_CONTENT)
 }
 
@@ -1795,13 +1883,18 @@ pub async fn list_goals(State(st): State<ApiState>) -> ApiResult<Response> {
     Ok(Json(commands::goals::list_goals(app_state(&st)).await?).into_response())
 }
 
+fn agent_goal_check(body: &Value) -> Result<(), ApiError> {
+    crate::api::credentials::known_fields(body, "the goal", crate::api::credentials::GOAL_FIELDS, &[])?;
+    crate::api::credentials::goal_cap(body.get("capUsd").and_then(Value::as_f64))?;
+    if body.get("sandboxed").and_then(Value::as_bool) == Some(false) {
+        return Err(sandbox_refused("starting a goal outside the shell sandbox"));
+    }
+    Ok(())
+}
+
 pub async fn create_goal(State(st): State<ApiState>, agent: Option<axum::Extension<crate::api::FromAgent>>, Json(body): Json<Value>) -> ApiResult<Response> {
     if agent.is_some() {
-        crate::api::credentials::known_fields(&body, "the goal", crate::api::credentials::GOAL_FIELDS, &[])?;
-        crate::api::credentials::goal_cap(body.get("capUsd").and_then(Value::as_f64))?;
-        if body.get("sandboxed").and_then(Value::as_bool) == Some(false) {
-            return Err(sandbox_refused("starting a goal outside the shell sandbox"));
-        }
+        agent_goal_check(&body)?;
     }
     let mut goal: crate::goals::GoalInput = serde_json::from_value(body).map_err(|e| ApiError(crate::error::AppError::Invalid(format!("not a goal: {e}"))))?;
     goal.from_agent = agent.map(|a| a.0);
@@ -4211,6 +4304,14 @@ pub async fn lifetime_usage(State(st): State<ApiState>) -> ApiResult<Response> {
     Ok(Json(commands::usage::lifetime_token_usage(app_state(&st)).await?).into_response())
 }
 
+pub async fn usage_by_project(
+    State(st): State<ApiState>,
+    axum::extract::Query(q): axum::extract::Query<std::collections::HashMap<String, String>>,
+) -> ApiResult<Response> {
+    let days = q.get("days").map(|d| d.parse::<i64>().map_err(|_| ApiError(crate::error::AppError::Invalid("`days` takes a number of days".into())))).transpose()?;
+    Ok(Json(crate::usage_history::by_project(&st.db, days).await?).into_response())
+}
+
 pub async fn usage_history(
     State(st): State<ApiState>,
     axum::extract::Query(q): axum::extract::Query<std::collections::HashMap<String, String>>,
@@ -4383,14 +4484,7 @@ pub async fn set_setting(
         _ => {}
     }
     if agent.is_some() && key == "app_settings" {
-        let whole: Value = serde_json::from_str(&value).unwrap_or(Value::Null);
-        agent_idle_check(whole.get(crate::chat_lock::IDLE_KEY))?;
-        // A whole row without a rule field would reset it to its default, which is the loosest.
-        let mut incoming = whole.as_object().cloned().unwrap_or_default();
-        for k in RULE_KEYS.into_iter().chain(SPEND_KEYS).chain(PICTURE_KEYS).chain(["shellSandbox", "reviewQueue", "planEntry", "apiBindAddress", "baseZoneId", "zoneSnapshots"]) {
-            incoming.entry(k).or_insert(Value::Null);
-        }
-        agent_settings_check(&st, &incoming).await?;
+        agent_row_check(&st, &value).await?;
     }
     commands::settings::set_setting(st.app.clone(), app_state(&st), key, value).await?;
     Ok(NO_CONTENT)
@@ -4439,6 +4533,28 @@ fn agent_rules_refused(what: &str) -> ApiError {
     ApiError(crate::error::AppError::Invalid(format!(
         "{what} are the user's to change, in Settings → Approvals; app_control leaves them as they are"
     )))
+}
+
+/// An agent's write of the whole `app_settings` row.
+async fn agent_row_check(st: &ApiState, value: &str) -> Result<(), ApiError> {
+    let whole: Value = serde_json::from_str(value).unwrap_or(Value::Null);
+    agent_idle_check(whole.get(crate::chat_lock::IDLE_KEY))?;
+    // A whole row without a rule field would reset it to its default, which is the loosest.
+    let mut incoming = whole.as_object().cloned().unwrap_or_default();
+    for k in RULE_KEYS.into_iter().chain(SPEND_KEYS).chain(PICTURE_KEYS).chain(["shellSandbox", "reviewQueue", "planEntry", "apiBindAddress", "baseZoneId", "zoneSnapshots"]) {
+        incoming.entry(k).or_insert(Value::Null);
+    }
+    agent_settings_check(st, &incoming).await
+}
+
+/// An agent's merge into `app_settings`.
+async fn agent_patch_check(st: &ApiState, patch: &mut serde_json::Map<String, Value>) -> Result<(), ApiError> {
+    // Left out of the patch, a stored value stays.
+    crate::api::credentials::google_client_kept(patch, None);
+    if let Some(v) = patch.get(crate::chat_lock::IDLE_KEY) {
+        agent_idle_check(Some(v))?;
+    }
+    agent_settings_check(st, patch).await
 }
 
 /// Refuse an agent's `app_settings` write that changes a rule field.
@@ -4779,12 +4895,7 @@ pub async fn patch_setting(
     };
     commands::settings::check_kinds(&key, &patch)?;
     if agent.is_some() && key == "app_settings" {
-        // Left out of the patch, a stored value stays.
-        crate::api::credentials::google_client_kept(&mut patch, None);
-        if let Some(v) = patch.get(crate::chat_lock::IDLE_KEY) {
-            agent_idle_check(Some(v))?;
-        }
-        agent_settings_check(&st, &patch).await?;
+        agent_patch_check(&st, &mut patch).await?;
     }
     let mut value =
         commands::settings::patch_setting(st.app.clone(), app_state(&st), key.clone(), patch)
@@ -5622,8 +5733,8 @@ mod tests {
         let src = include_str!("routes.rs");
         for (handler, call) in [
             ("import_settings", "agent_settings_check(&st, &prefs).await?"), ("import_settings", "agent_zone_fence_check(&st.db, &row.target_id,"), ("install_pack", "agent_zone_fence_check(&st.db, \"\","),
-            ("patch_setting", "agent_settings_check(&st, &patch).await?"), ("set_setting", "agent_settings_check(&st, &incoming).await?"), ("upsert_zone", "agent_zone_check(&st.db, &mut body).await?"),
-            ("create_goal", "return Err(sandbox_refused("), ("agent_settings_check", "return Err(sandbox_refused(what))"), ("agent_settings_check", "reach_refused(incoming, &current)?"), ("agent_settings_check", "yes_skipped(incoming, &current)"),
+            ("patch_setting", "agent_patch_check(&st, &mut patch).await?"), ("agent_patch_check", "agent_settings_check(st, patch).await"), ("set_setting", "agent_row_check(&st, &value).await?"), ("agent_row_check", "agent_settings_check(st, &incoming).await"), ("upsert_zone", "agent_zone_check(&st.db, &mut body).await?"),
+            ("agent_goal_check", "return Err(sandbox_refused("), ("agent_settings_check", "return Err(sandbox_refused(what))"), ("agent_settings_check", "reach_refused(incoming, &current)?"), ("agent_settings_check", "yes_skipped(incoming, &current)"),
             ("list_dir", "agent_place_check(&st.db, &agent, &path).await?"), ("stat_path", "agent_place_check(&st.db, &agent, &path).await?"),
             ("upsert_library", "(entry.saved_here, entry.curated) = (false, false)"), ("start_chat_share", "agent_share_check(&st.db, &id, &b).await?"), ("update_chat_share", "agent_share_check(&st.db, &id, &b).await?"),
             ("start_board_share", "agent_share_check(&st.db, &id, &b).await?"), ("set_chat_guest_access", "if can_edit && agent.is_some()"),
@@ -5633,12 +5744,12 @@ mod tests {
             ("quick_chat", "agent_makes_chat(&st, &agent, None, None).await?"), ("import_chats", "agent_makes_chat(&st, &agent,"),
             ("import_chats_upload", "agent_makes_chat(&st, &agent,"), ("import_markdown", "agent_makes_chat(&st, &agent,"), ("agent_settings_check", "spending_loosened(incoming, &current)"),
             ("agent_zone_check", "credentials::zone_limit(db, id, body.max_tokens).await?"), ("import_settings", "credentials::zone_limit(&st.db, &row.target_id,"), ("update_goal_template", "credentials::template_cap(&st.db, &id, &body).await?"),
-            ("upsert_scheduled_run", "credentials::run_filed(&st.db, agent, &run).await?"), ("schedule_reminder", "agent.as_ref().map("), ("create_goal", "goal.from_agent = agent"), ("resume_goal", "credentials::goal_resumed(&st.db, &id, cap).await?"), ("retry_goal_item", "credentials::goal_resumed(&st.db, &id, cap).await?"), ("create_goal", "credentials::goal_cap(body"), ("upsert_trigger", "credentials::trigger_input(&st.db, agent, &t).await?"),
+            ("upsert_scheduled_run", "credentials::run_filed(&st.db, agent, &run).await?"), ("schedule_reminder", "agent.as_ref().map("), ("create_goal", "goal.from_agent = agent"), ("resume_goal", "credentials::goal_resumed(&st.db, &id, cap).await?"), ("retry_goal_item", "credentials::goal_resumed(&st.db, &id, cap).await?"), ("create_goal", "agent_goal_check(&body)?"), ("agent_goal_check", "credentials::goal_cap(body"), ("upsert_trigger", "trigger_of(&st, agent.as_ref().map(|a| &a.0), body).await?"), ("trigger_of", "credentials::trigger_input(&st.db, agent, &t).await?"),
             ("set_chat_smart", "credentials::chat_smart(&st.db, &id).await?"), ("set_chat_models", "credentials::chat_models(&st.db, &id).await?"), ("refresh_zone_snapshot", "credentials::snapshot_retaken(&st.db, &id,"), ("delete_zone", "credentials::zone_deleted(&st.db, &id).await?"),
-            ("agent_zone_check", "credentials::fallback_kept(db, id,"), ("import_settings", "credentials::fallback_kept(&st.db, &row.target_id,"), ("agent_project_check", "credentials::project_zone_kept(&st.db,"), ("agent_settings_check", "credentials::base_zone_kept(&st.db,"), ("agent_settings_check", "credentials::snapshots_switched(&st.db,"), ("set_setting", "\"zoneSnapshots\""),
+            ("agent_zone_check", "credentials::fallback_kept(db, id,"), ("import_settings", "credentials::fallback_kept(&st.db, &row.target_id,"), ("agent_project_check", "credentials::project_zone_kept(&st.db,"), ("agent_settings_check", "credentials::base_zone_kept(&st.db,"), ("agent_settings_check", "credentials::snapshots_switched(&st.db,"), ("agent_row_check", "\"zoneSnapshots\""),
             ("path_context", "agent_place_check(&st.db, &agent, &path).await?"), ("read_workspace_file", "agent_place_check(&st.db, &agent, &path).await?"),
         ] {
-            let at = src.find(&format!("async fn {handler}(")).unwrap_or_else(|| panic!("no {handler}"));
+            let at = src.find(&format!("fn {handler}(")).unwrap_or_else(|| panic!("no {handler}"));
             let body = &src[at..at + src[at..].find("\n}\n").unwrap()];
             assert!(body.contains(call), "{handler}: {call}");
         }
@@ -6081,18 +6192,24 @@ pub async fn upsert_trigger(
     agent: Option<axum::Extension<crate::api::FromAgent>>,
     Json(body): Json<Value>,
 ) -> ApiResult<Response> {
+    let t = trigger_of(&st, agent.as_ref().map(|a| &a.0), body).await?;
+    Ok(Json(commands::triggers::upsert_trigger(st.app.clone(), app_state(&st), t).await?).into_response())
+}
+
+/// The automation a write asks for, with an agent's checked.
+async fn trigger_of(st: &ApiState, agent: Option<&crate::api::FromAgent>, body: Value) -> Result<crate::triggers::TriggerInput, ApiError> {
     if agent.is_some() {
         crate::api::credentials::known_fields(&body, "the automation", crate::api::credentials::TRIGGER_FIELDS, crate::api::credentials::TRIGGER_ECHOED)?;
     }
     let mut t: crate::triggers::TriggerInput = serde_json::from_value(body).map_err(|e| invalid(format!("not a trigger: {e}")))?;
     crate::triggers::check_retries(t.retries, t.backoff_seconds)?;
-    if let Some(axum::Extension(agent)) = &agent {
+    if let Some(agent) = agent {
         // Turning an automation on is the user's (it spends while it runs): an agent's new one is saved off, and its write never turns one on.
         let old = crate::triggers::get_row(&st.db, t.id.as_deref().unwrap_or("")).await?.map(|o| o.enabled);
         t.enabled = agent_enabled(old, t.enabled).map_err(|e| invalid(e.into()))?;
         crate::api::credentials::trigger_input(&st.db, agent, &t).await?;
     }
-    Ok(Json(commands::triggers::upsert_trigger(st.app.clone(), app_state(&st), t).await?).into_response())
+    Ok(t)
 }
 
 pub async fn delete_trigger(State(st): State<ApiState>, Path(id): Path<String>) -> ApiResult<StatusCode> {

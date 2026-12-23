@@ -1,10 +1,12 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { EmptyState } from "@/components/common/EmptyState";
-import { ChevronRight, Flag, Folder, FolderOpen, PenLine, NotebookPen, Plus, Settings, Layers, Trash2, Tag as TagIcon, Check, Search, X, Zap, Library, MessageSquare, SplitSquareHorizontal } from "lucide-react";
+import { ChevronRight, Flag, Folder, FolderOpen, PenLine, NotebookPen, Plus, Settings, Layers, Trash2, Tag as TagIcon, Check, Search, X, Zap, Library, MessageSquare, SplitSquareHorizontal, Archive } from "lucide-react";
 import { startSideBySide } from "@/components/Home/SideBySide";
 import { openEverything } from "@/lib/everything";
 import { Popover, menuPoint, pointRect } from "@/components/common/Popover";
 import { useApp } from "@/store/app";
+import { goneChats, liveChats, liveProjects } from "@/lib/archive";
+import { archiveProject } from "@/lib/archiveActions";
 import { useShallow } from "zustand/react/shallow";
 import * as api from "@/lib/tauri";
 import { ChatList } from "./ChatList";
@@ -25,7 +27,6 @@ import { usePoll } from "@/lib/usePoll";
 import type { Board, Chat, Project } from "@/lib/types";
 import { DeleteProjectDialog } from "@/components/common/ConfirmDelete";
 
-const NO_ROWS: SideRow[] = [];
 const NO_BOARDS: Board[] = [];
 const TABS = ["recent", "projects", "boards"] as const;
 type SideTab = (typeof TABS)[number];
@@ -39,8 +40,8 @@ let searchAsked = 0;
  */
 export function Sidebar() {
   const {
-    chats,
-    projects,
+    allChats,
+    allProjects,
     refreshChats,
     refreshProjects,
     setActiveChat,
@@ -50,8 +51,8 @@ export function Sidebar() {
     setSidebarOpen,
   } = useApp(
     useShallow((s) => ({
-      chats: s.chats,
-      projects: s.projects,
+      allChats: s.chats,
+      allProjects: s.projects,
       refreshChats: s.refreshChats,
       refreshProjects: s.refreshProjects,
       setActiveChat: s.setActiveChat,
@@ -62,6 +63,20 @@ export function Sidebar() {
     })),
   );
   const triggerNewChat = useApp((s) => s.triggerNewChat);
+  // Archived ones are out of the lists, except while one is writing or waits for the user: that must not go unseen (as on Home).
+  const busyGone = useApp((s) => {
+    const gone = goneChats(s.chats, s.projects);
+    if (!gone.size) return "";
+    const busy = [...Object.keys(s.streamingByChat), ...Object.keys(s.pendingApprovalByChat).filter((id) => s.pendingApprovalByChat[id]?.length), ...Object.keys(s.questionsByChat).filter((id) => s.questionsByChat[id]?.length)];
+    return [...new Set(busy.filter((id) => gone.has(id)))].sort().join("\n");
+  });
+  const projects = liveProjects(allProjects);
+  const chats = useMemo(() => {
+    const live = liveChats(allChats, allProjects), busy = new Set(busyGone.split("\n"));
+    if (!busyGone) return live;
+    const gone = goneChats(allChats, allProjects);
+    return allChats.filter((c) => !gone.has(c.id) || busy.has(c.id));
+  }, [allChats, allProjects, busyGone]);
   const tagBtnRef = useRef<HTMLButtonElement>(null);
   const [tagMenuOpen, setTagMenuOpen] = useState(false);
 
@@ -116,9 +131,11 @@ export function Sidebar() {
     const parts = new Map<string, Chat[]>(), roots: Chat[] = [], kids: Record<string, Chat[]> = {};
     for (const c of listed) (parts.get(c.projectId ?? "") ?? parts.set(c.projectId ?? "", []).get(c.projectId ?? "")!).push(c);
     for (const part of parts.values()) { const t = chatTree(part); roots.push(...t.roots); Object.assign(kids, t.kids); }
-    const rows = byProject(mix(roots, boards));
+    const all = mix(roots, boards), rows = byProject(all), there = new Set(projects.map((p) => p.id));
+    // An archived project has no row here, so what shows of it (a chat still writing, a board) stands with the rest.
+    const loose = all.filter((r) => !r.projectId || !there.has(r.projectId));
     const known = projectSections(projects, rows).filter((p) => !filtering || p.rows.length > 0); // a tag filter hides projects with no matching chats
-    return { live: [...known, { id: "", rows: rows.get("") ?? NO_ROWS }], kids };
+    return { live: [...known, { id: "", rows: loose }], kids };
   }, [tab, listed, boards, projects, filtering, now]);
   // The project of what is in front, or the one it was last: opening a chat that is in none folds nothing away.
   const inFront = useApp((s) => {
@@ -155,7 +172,7 @@ export function Sidebar() {
 
   const foot = (icon: React.ReactNode, label: string, run: () => void) => (
     <button {...onPress(run)} title={label}
-      className="flex min-w-0 flex-col items-center gap-[3px] rounded-lg px-0.5 py-1.5 text-2xs text-[var(--color-text-muted)] transition-colors hover:bg-[var(--color-panel-hover)] hover:text-[var(--color-text)] coarse:min-h-11 coarse:flex-1">
+      className="flex min-w-0 flex-col items-center gap-[3px] rounded-lg px-0.5 py-1.5 text-2xs text-[var(--color-text-muted)] transition-colors hover:bg-[var(--color-panel-hover)] hover:text-[var(--color-text)] coarse:min-h-11 coarse:flex-auto">
       {icon}
       {label}
     </button>
@@ -375,6 +392,16 @@ export function Sidebar() {
             <div className="my-0.5 border-t border-[var(--color-border)]" />
             <button
               onClick={() => {
+                const project = projects.find((p) => p.id === projectMenu.projectId);
+                setProjectMenu(null);
+                if (project) archiveProject(project);
+              }}
+              className="flex w-full items-center gap-2 px-3 py-1.5 coarse:min-h-10 text-left text-sm hover:bg-[var(--color-panel-hover)]"
+            >
+              <Archive size={14} /> Archive project
+            </button>
+            <button
+              onClick={() => {
                 const project = projects.find((p) => p.id === projectMenu.projectId) ?? null;
                 setProjectMenu(null);
                 setDeleteConfirm(project);
@@ -391,7 +418,7 @@ export function Sidebar() {
       {deleteConfirm && (
         <DeleteProjectDialog
           project={deleteConfirm}
-          chats={chats}
+          chats={useApp.getState().chats} // deleting takes its archived chats too
           onKeepChats={() => confirmDeleteProject(false)}
           onDeleteChats={() => confirmDeleteProject(true)}
           onCancel={() => setDeleteConfirm(null)}

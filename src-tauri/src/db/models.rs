@@ -150,6 +150,8 @@ pub struct Chat {
     pub updated_at: i64,
     /// When it was pinned to the top of the sidebar's Recent list; null: it isn't.
     pub pinned_at: Option<i64>,
+    /// When it was archived; null: it is in the lists.
+    pub archived_at: Option<i64>,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize, sqlx::FromRow)]
@@ -198,6 +200,8 @@ pub struct Project {
     pub review: Option<String>,
     pub created_at: i64,
     pub updated_at: i64,
+    /// When it was archived; null: it is in the lists.
+    pub archived_at: Option<i64>,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize, sqlx::FromRow)]

@@ -195,13 +195,27 @@ fn serve(listener: tokio::net::TcpListener, router: Router) -> ApiHandle {
 ///
 /// Auth is satisfied with a token minted for this one call: the bearer token
 /// exists to keep strangers off the socket, and there is no socket here.
-pub(crate) async fn call_in_process(
+pub(crate) async fn call_in_process(app: AppHandle, ctx: &EngineCtx, agent: &FromAgent, method: &str, path_and_query: &str, body: Option<serde_json::Value>) -> crate::error::AppResult<(u16, String)> {
+    in_process(app, ctx, agent, method, path_and_query, body, false).await
+}
+
+/// On a request that only asks whether the route would refuse it: the route's own checks run (`h::dry_run`), its handler never does.
+#[derive(Clone, Copy)]
+pub(crate) struct DryRun;
+
+/// [`call_in_process`], writing nothing: what the route would answer a refusal with, or 304 when its checks let it through.
+pub(crate) async fn ask_in_process(app: AppHandle, ctx: &EngineCtx, agent: &FromAgent, method: &str, path_and_query: &str, body: Option<serde_json::Value>) -> crate::error::AppResult<(u16, String)> {
+    in_process(app, ctx, agent, method, path_and_query, body, true).await
+}
+
+async fn in_process(
     app: AppHandle,
     ctx: &EngineCtx,
     agent: &FromAgent,
     method: &str,
     path_and_query: &str,
     body: Option<serde_json::Value>,
+    dry: bool,
 ) -> crate::error::AppResult<(u16, String)> {
     use tower::ServiceExt;
 
@@ -234,6 +248,9 @@ pub(crate) async fn call_in_process(
     // Nothing on a socket can put this here, so a route can tell a model
     // from the user's own script holding the same kind of token.
     request.extensions_mut().insert(agent.clone());
+    if dry {
+        request.extensions_mut().insert(DryRun);
+    }
 
     let response = crate::chat_lock::as_agent(build_router(state).oneshot(request))
         .await
@@ -392,6 +409,7 @@ fn build_router(state: ApiState) -> Router {
         .route("/api/runs/:id", axum::routing::delete(h::delete_saved_run))
         .route("/api/runs/:id/render", post(h::render_saved_run))
         .route("/api/chats/:id", axum::routing::delete(h::delete_chat))
+        .route("/api/chats/:id/archive", post(h::set_chat_archived))
         .route("/api/chats/:id/lock", post(h::lock_chat))
         .route("/api/chats/:id/unlock", post(h::unlock_chat))
         .route("/api/chat-locks", get(h::chat_lock_status))
@@ -725,6 +743,7 @@ fn build_router(state: ApiState) -> Router {
         .route("/api/quick/open-in-main", post(h::quick_open_in_main))
         .route("/api/tool-usage", get(h::tool_usage).delete(h::reset_tool_usage))
         .route("/api/usage", get(h::lifetime_usage))
+        .route("/api/usage/projects", get(h::usage_by_project))
         .route("/api/usage/history", get(h::usage_history))
         .route("/api/usage/trends", get(h::usage_trends))
         .route("/api/usage/nudge/dismiss", post(h::usage_nudge_dismiss))
@@ -777,6 +796,8 @@ fn build_router(state: ApiState) -> Router {
         None => protected,
     };
     let protected = protected
+        // Innermost, so a dry run passes the same doors (auth, chat locks) as the call it asks about.
+        .route_layer(middleware::from_fn_with_state(state.clone(), h::dry_run))
         // Inside auth (route layers wrap outward), so a stranger is told
         // "unauthorized" rather than which chats are locked.
         .route_layer(middleware::from_fn_with_state(state.db.clone(), chat_lock_mw))
@@ -1142,7 +1163,18 @@ async fn list_zones(State(st): State<ApiState>, Query(q): Query<std::collections
     Ok(Json(crate::commands::zones::zones_in(&st.db, all).await?))
 }
 
-async fn list_projects(State(st): State<ApiState>) -> ApiResult<Json<Vec<Project>>> {
+/// `?archived=true|false`; left out: every row, archived ones among them.
+fn archived_query(q: &std::collections::HashMap<String, String>) -> Result<Option<bool>, ApiError> {
+    q.get("archived")
+        .map(|v| v.parse::<bool>().map_err(|_| ApiError(AppError::Invalid("`archived` takes true or false".into()))))
+        .transpose()
+}
+
+async fn list_projects(
+    State(st): State<ApiState>,
+    Query(q): Query<std::collections::HashMap<String, String>>,
+) -> ApiResult<Json<Vec<Project>>> {
+    let archived = archived_query(&q)?;
     // The command's own column list, so a column added to `Project` cannot
     // leave this route failing to decode rows — which it did, from the 0.14.5
     // check commands until study mode noticed.
@@ -1155,6 +1187,8 @@ async fn list_projects(State(st): State<ApiState>) -> ApiResult<Json<Vec<Project
     .fetch_all(&st.db)
     .await
     .map_err(AppError::from)?;
+    let mut rows = rows;
+    rows.retain(|p| archived.is_none_or(|a| p.archived_at.is_some() == a));
     Ok(Json(rows))
 }
 
@@ -1168,7 +1202,11 @@ async fn list_tags(State(st): State<ApiState>) -> ApiResult<Json<Vec<Tag>>> {
     Ok(Json(rows))
 }
 
-async fn list_chats(State(st): State<ApiState>) -> ApiResult<Json<Vec<Chat>>> {
+async fn list_chats(
+    State(st): State<ApiState>,
+    Query(q): Query<std::collections::HashMap<String, String>>,
+) -> ApiResult<Json<Vec<Chat>>> {
+    let archived = archived_query(&q)?;
     let rows = sqlx::query_as::<_, Chat>(&format!(
         "SELECT {CHAT_COLS} FROM chats ORDER BY updated_at DESC"
     ))
@@ -1176,6 +1214,15 @@ async fn list_chats(State(st): State<ApiState>) -> ApiResult<Json<Vec<Chat>>> {
     .await
     .map_err(AppError::from)?;
     let mut rows = rows;
+    if let Some(a) = archived {
+        let gone: std::collections::HashSet<String> = sqlx::query_scalar(&format!("{}SELECT id FROM gone", crate::archive::GONE))
+            .fetch_all(&st.db)
+            .await
+            .map_err(AppError::from)?
+            .into_iter()
+            .collect();
+        rows.retain(|c| gone.contains(&c.id) == a);
+    }
     // A tab or device that unlocked a chat sees its title; the token never holds an unlock.
     crate::chat_lock::redact(&st.db, &mut rows, true).await?;
     Ok(Json(rows))

@@ -1,3 +1,4 @@
+import { liveChats } from "@/lib/archive";
 import { createContext, useCallback, useContext, useEffect, useState } from "react";
 import {
   ChevronDown,
@@ -174,7 +175,9 @@ export function FilesPanel({ chatId }: { chatId: string }) {
         </>
       ) : (
         <p className="px-2.5 py-2.5 text-2xs leading-relaxed text-[var(--color-text-muted)]">
-          This chat has no folder. Give it a project folder, or set a default folder in Settings → Chat.
+          {root === ""
+            ? "The copy of the project this chat worked in has been cleared away."
+            : "This chat has no folder. Give it a project folder, or set a default folder in Settings → Chat."}
         </p>
       )}
     </div>
@@ -390,7 +393,7 @@ function FileMenu({ path, x, y, onClose }: { path: string; x: number; y: number;
   const here = useContext(PanelChat);
   const allChats = useApp((s) => s.chats);
   const [giving, setGiving] = useState(false);
-  const recent = allChats
+  const recent = liveChats(allChats, useApp.getState().projects)
     .filter((c) => c.id !== here && !c.initiatedByZoneId)
     .sort((a, b) => b.updatedAt - a.updatedAt)
     .slice(0, 8);

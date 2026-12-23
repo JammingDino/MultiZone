@@ -12,7 +12,7 @@ use tauri::{AppHandle, Emitter, State};
 /// `commands::messages` — `query_as::<Chat>` fails to decode if the list and the
 /// struct drift, so there must only ever be one of these.
 pub const CHAT_COLS: &str =
-    "id, title, zone_id, project_id, project_context_enabled, knowledge_enabled, perspective_mode, zone_layout, smart_routing, parent_chat_id, branched_from_message_id, initiated_by_zone_id, context_summary, context_summary_through, plan_mode, plan_entry, spend_limit, rolling_context_tokens, lock_kind, created_at, updated_at, (SELECT pinned_at FROM pins WHERE kind = 'chat' AND pins.id = chats.id) AS pinned_at";
+    "id, title, zone_id, project_id, project_context_enabled, knowledge_enabled, perspective_mode, zone_layout, smart_routing, parent_chat_id, branched_from_message_id, initiated_by_zone_id, context_summary, context_summary_through, plan_mode, plan_entry, spend_limit, rolling_context_tokens, lock_kind, created_at, updated_at, archived_at, (SELECT pinned_at FROM pins WHERE kind = 'chat' AND pins.id = chats.id) AS pinned_at";
 
 /// The global default for whether new chats start with knowledge enabled, read
 /// from the `knowledgeDefaultEnabled` field of the `app_settings` JSON blob.
@@ -1692,11 +1692,12 @@ pub async fn home_chats(state: State<'_, AppState>, limit: Option<i64>) -> AppRe
 
 pub async fn home_chats_in(db: &SqlitePool, limit: i64) -> AppResult<Vec<HomeChat>> {
     // Sub-agents' chats are their leader's work, not a place to carry on from.
-    let rows: Vec<(String, i64, Option<String>)> = sqlx::query_as(
-        "SELECT c.id, c.updated_at, c.project_id FROM chats c
-          WHERE c.initiated_by_zone_id IS NULL AND EXISTS (SELECT 1 FROM messages m WHERE m.chat_id = c.id)
+    let rows: Vec<(String, i64, Option<String>)> = sqlx::query_as(&format!(
+        "{}SELECT c.id, c.updated_at, c.project_id FROM chats c
+          WHERE c.initiated_by_zone_id IS NULL AND c.id NOT IN gone AND EXISTS (SELECT 1 FROM messages m WHERE m.chat_id = c.id)
           ORDER BY c.updated_at DESC LIMIT ?1",
-    )
+        crate::archive::GONE
+    ))
     .bind(limit)
     .fetch_all(db)
     .await?;

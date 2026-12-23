@@ -7,6 +7,9 @@ export interface McpGap {
   fix: "retry" | "approve" | null;
 }
 
+/** The servers whose command waits for the user's yes, for the notice over the app: one turned off asks for nothing. */
+export const awaitingApproval = (servers: McpServerView[]) => servers.filter((s) => s.enabled && s.trust?.state === "pending");
+
 export interface ZoneMcpGroup {
   server: McpServerView;
   /** Null when its tools can be ticked. */

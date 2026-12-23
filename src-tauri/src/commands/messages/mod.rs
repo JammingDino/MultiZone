@@ -1804,6 +1804,12 @@ async fn run_send(
     // Only now, with nothing left that can refuse the message: one that isn't sent changes nothing.
     crate::triggers::restart::begin_turn(&ctx.db, chat_id, ov, shown).await?;
     let removed = save_sent(&ctx.db, chat_id, ov, &user_msg_id, user_now, &content_json, agents_asked).await?;
+    // A message in an archived chat brings it back. A sub-agent's own chat is left to the chat it works for.
+    // `autonomous` marks what a schedule, automation or goal sends; `continues` the app's own carry-on after a limit.
+    let by_a_person = !ov.autonomous && !ov.continues && ov.guest.is_none();
+    if !ov.agent_driven && crate::archive::posted(&ctx.db, chat_id, by_a_person).await? {
+        let _ = sink.app().emit("chats-changed", serde_json::json!({}));
+    }
     if let Some((from, ids)) = removed {
         crate::commands::chats::note_removed(&ctx.db, chat_id, from, ids.len()).await;
         sink.emit(chat_id, StreamPayload::AnswerRemoved { ids });
@@ -4666,6 +4672,14 @@ async fn run_participant_turn_inner(
                 }
             } else {
                 None
+            };
+            // Don't ask the user about a call that can only be refused, whatever they press.
+            let refused = match refused {
+                None if tc.function.name == "app_control" => {
+                    let asker = crate::api::FromAgent { chat: chat_id.into(), zone: Some(zone.id.clone()) };
+                    crate::tools::app_control::foreseen(&tc.function.arguments, ctx, sink.app(), &asker, crate::key_guard::alone(&zone_config)).await
+                }
+                refused => refused,
             };
             if let Some(refusal) = refused {
                 sink.emit_for(

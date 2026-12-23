@@ -1,3 +1,4 @@
+import { liveChats, liveProjects } from "@/lib/archive";
 import { mayAsk, pictureRules, showOnce, webSite } from "@/lib/webPictures";
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, type PointerEvent as ReactPointerEvent } from "react";
 import { useInFront } from "@/lib/paneChat";
@@ -2660,11 +2661,11 @@ function OpenBoard({ boardId, onGone }: { boardId: string; onGone: () => void })
     const st = useApp.getState(), front = st.chats.find((x) => x.id === st.activeChatId);
     const tabs = [...new Set(allGroups(st.tabLayout).flatMap((g) => g.tabs))].filter((t) => windowOf(t) && !sectionOf(t) && t !== "goal:all" && t !== "@settings:automations");
     const name = (t: string) => { const g = goalOf(t); return g && g !== "all" ? goalRows.current.find((x) => x.id === g)?.title || "A goal" : windowOf(t)!.name; };
-    return addGroups({ chats: st.chats, goals: goalRows.current, autos: autoRows.current, projects: st.projects, tabs: tabs.map((id) => ({ id, label: name(id) })), front: st.activeChatId ? { title: front?.title || "Untitled chat" } : null, joined: !!joined, standalone: phoneStandalone() });
+    return addGroups({ chats: liveChats(st.chats, st.projects), goals: goalRows.current, autos: autoRows.current, projects: liveProjects(st.projects), tabs: tabs.map((id) => ({ id, label: name(id) })), front: st.activeChatId ? { title: front?.title || "Untitled chat" } : null, joined: !!joined, standalone: phoneStandalone() });
   };
   /** How big one lands, in board units. */
   const addSize = (key: string, row?: string): [number, number] => {
-    const auto = autoRows.current.find((t) => t.id === row), fills = key === "fill" && row ? Math.min(24, useApp.getState().chats.filter((c) => c.projectId === row && !c.parentChatId).length) : 0; // two across, as the app fills it (src-tauri/src/grid.rs)
+    const auto = autoRows.current.find((t) => t.id === row), fills = key === "fill" && row ? Math.min(24, liveChats(useApp.getState().chats, useApp.getState().projects).filter((c) => c.projectId === row && !c.parentChatId).length) : 0; // two across, as the app fills it (src-tauri/src/grid.rs)
     return key === "note" ? [190, 190] : key === "graph" ? [320, 220] : key === "frame" ? [400, 280] : key === "calc" ? [140, 80] : key === "new-chat" ? [440, 320]
       : key === "window" && !row?.startsWith("chat:") ? WINDOW_SIZE : key === "goal" ? goalSize(goalRows.current.find((g) => g.id === row)?.itemsTotal ?? 0)
       : key === "auto" && auto ? autoSize(auto) : key === "new-auto" ? [620, 230] : key === "fill" ? [952, 24 + 344 * Math.max(1, Math.ceil(fills / 2))] : key.startsWith("w-") ? WIDGET_SIZE[key.slice(2)] ?? [380, 320] : [440, 320];

@@ -281,8 +281,9 @@ async fn projects(db: &SqlitePool, now: i64) -> AppResult<Vec<ProjectActivity>> 
                 (SELECT COUNT(*) FROM chats c WHERE c.project_id = p.id AND c.parent_chat_id IS NULL AND c.updated_at >= ?1) AS recent_chats,
                 (SELECT MAX(c.updated_at) FROM chats c WHERE c.project_id = p.id AND c.parent_chat_id IS NULL) AS last_active,
                 (SELECT group_concat(title, ' | ') FROM
-                   (SELECT c.title FROM chats c WHERE c.project_id = p.id AND c.parent_chat_id IS NULL ORDER BY c.updated_at DESC LIMIT 5)) AS titles
+                   (SELECT c.title FROM chats c WHERE c.project_id = p.id AND c.parent_chat_id IS NULL AND c.archived_at IS NULL ORDER BY c.updated_at DESC LIMIT 5)) AS titles
            FROM projects p
+          WHERE p.archived_at IS NULL
           ORDER BY last_active IS NULL, last_active DESC
           LIMIT 30",
     )

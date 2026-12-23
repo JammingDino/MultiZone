@@ -13,5 +13,6 @@ export const CURATED_LIBRARY_VERSION = 13;
  * 1 — `about-this-app` (0.9.11).
  * 2 — `frontend-design` retired (0.23.3); see `RETIRED_SKILLS` in retiredSkills.ts.
  * 3 — `about-this-app` names the settings as they are now; see `OUTDATED_SKILLS` in retiredSkills.ts.
+ * 4 — `about-this-app` tells of Archive and usage by project.
  */
-export const SKILL_SEED_VERSION = 3;
+export const SKILL_SEED_VERSION = 4;

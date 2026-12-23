@@ -1,3 +1,4 @@
+import { liveProjects } from "@/lib/archive";
 import { useEffect, useImperativeHandle, useLayoutEffect, useRef, useState, type Ref } from "react";
 import { noteHostTyping } from "@/components/Chat/ShareChat";
 import { Paperclip, Send, X, Loader2, Square, SlidersHorizontal, Maximize2, Minimize2, Zap, Brain, ScanText, AudioLines, Clock, CornerDownRight, ClipboardList, Telescope } from "lucide-react";
@@ -366,7 +367,7 @@ export function InputBar({ chatId, disabled, ref, notice }: InputBarProps) {
       });
     }
     const target = o.project;
-    if (target && target.projectId !== chatProjectId && projects.some((p) => p.id === target.projectId)) {
+    if (target && target.projectId !== chatProjectId && liveProjects(projects).some((p) => p.id === target.projectId)) {
       out.push({
         label: `Move chat to ${target.name}`,
         title: "It then uses the project's folder, notes and files",
