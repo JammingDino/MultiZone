@@ -56,6 +56,8 @@ export interface FarWords {
   icon?: string; zone?: string | null; title: string; tone: CardState; word?: string;
   /** Its number and what that is of; `first`: the number is the point of it (a widget). */
   big?: string; of?: string; first?: boolean; steps?: WidgetWords["steps"];
+  /** Who spoke when, in equal parts (-1: nobody): a notebook's strip. */
+  strip?: number[];
   /** What waits for you, to press. */
   need?: Act; now?: string; sub?: string;
   /** Its steps, in order, each with how it went. */
@@ -66,6 +68,13 @@ function marks(rows: NonNullable<FarWords["rows"]>): HTMLElement {
   const list = el("div", "mz-far-marks");
   for (const r of rows) { const c = el("span", "mz-gc-chip"); drawChip(c, r.state, `${r.title}: ${r.word}`); list.append(c); }
   return list;
+}
+/** Who spoke when, as bands of their colours: told apart even a few pixels high. */
+function farStrip(strip: readonly number[]): HTMLElement {
+  const e = el("div", "mz-far-strip"); let i = 0;
+  while (i < strip.length) { let k = i; while (k < strip.length && strip[k] === strip[i]) k++; const b = el("i", ""); b.style.flexGrow = String(k - i); if (strip[i]! >= 0) b.style.background = `var(--sp${strip[i]! % 6})`; e.append(b); i = k; }
+  e.setAttribute("aria-hidden", "true");
+  return e;
 }
 const fars = new WeakMap<HTMLElement, HTMLElement>(); // the summary each thing has on now
 /** Puts summary `w` on `host`, `sw` by `sh` px on screen, over what it shows close up; `null` takes it off. Its ground is there at once and its words come up on it, and going, only the ground fades: never an empty box, or two sets of words. */
@@ -78,7 +87,7 @@ export function drawFar(host: HTMLElement, w: FarWords | null, sw = 0, sh = 0): 
     return;
   }
   const total = w.of?.match(/^of (\d+)/)?.[1], short = total && `${w.big}/${total}`;
-  const p = farPlan(sw, sh, { title: w.title, big: w.big?.length, of: w.of?.length, short: short?.length, first: w.first, word: w.word?.length, need: !!w.need, bar: !!w.steps?.of, now: w.now?.length, asks: w.tone === "needs", sub: !!w.sub, rows: w.rows?.length });
+  const p = farPlan(sw, sh, { title: w.title, big: w.big?.length, of: w.of?.length, short: short?.length, first: w.first, word: w.word?.length, need: !!w.need, bar: !!w.steps?.of || !!w.strip, now: w.now?.length, asks: w.tone === "needs", sub: !!w.sub, rows: w.rows?.length });
   const e = was ?? el("div", "mz-far"), sig = JSON.stringify([w, p]);
   if (e.dataset.sig === sig) return;
   e.dataset.sig = sig; e.dataset.tone = w.tone; e.dataset.first = w.first ? "1" : ""; e.dataset.lines = String(p.lines); e.dataset.word = p.word;
@@ -94,7 +103,7 @@ export function drawFar(host: HTMLElement, w: FarWords | null, sw = 0, sh = 0): 
   if (p.word && !only) { const say = p.marks === "beside" ? el("div", "mz-far-say") : top; if (say !== top) top.append(say); say.append(chip); if (p.marks === "beside") say.append(marks(w.rows!)); }
   if (p.big) { const b = el("div", "mz-far-big", p.of || !short ? w.big : short); if (w.of && p.of) b.append(el("small", "", ` ${w.of}`)); foot.append(b); }
   if (p.marks === "under") foot.append(marks(w.rows!));
-  if (p.bar) foot.append(stepBar(w.steps!));
+  if (p.bar) foot.append(w.strip ? farStrip(w.strip) : stepBar(w.steps!));
   if (p.now) { const now = el("div", "mz-far-now", w.now); now.style.webkitLineClamp = String(p.now); foot.append(now); }
   if (p.sub) foot.append(el("div", "mz-far-sub", w.sub));
   if (p.rows) {

@@ -501,10 +501,10 @@ mod merge_tests {
         assert!(err.contains("sendKey is one of enter, ctrl_enter, not \"s27\""), "{err}");
         assert!(check_kinds("app_settings", &m(json!({"sendKey": "ctrl_enter", "autoApproveLevel": null}))).is_ok());
         assert!(check_kinds("app_settings", &m(json!({"planUsagePauseAt": "x"}))).is_err());
-        for bad in [json!({"boardSize": -5}), json!({"boardSize": 5}), json!({"boardSmoothing": 7}), json!({"boardPressureAmount": 1}), json!({"boardOpacity": 0}), json!({"boardHighlighterOpacity": 2}), json!({"boardNotebookSide": "top"}), json!({"boardHoldMs": -1}), json!({"boardMaxMb": -1}), json!({"boardMaxMb": 1.5}), json!({"boardMaxMb": "big"}), json!({"boardMaxPages": 99999}), json!({"boardUndo": -2}), json!({"boardHoldDelay": 50}), json!({"boardControlSize": 0.5}), json!({"boardColour": "zzz"}), json!({"boardPaperColor": "red;}"})] {
+        for bad in [json!({"boardSize": -5}), json!({"boardSize": 5}), json!({"boardSmoothing": 7}), json!({"boardPressureAmount": 1}), json!({"boardOpacity": 0}), json!({"boardHighlighterOpacity": 2}), json!({"notebookPages": "yes"}), json!({"boardHoldMs": -1}), json!({"boardMaxMb": -1}), json!({"boardMaxMb": 1.5}), json!({"boardMaxMb": "big"}), json!({"boardMaxPages": 99999}), json!({"boardUndo": -2}), json!({"boardHoldDelay": 50}), json!({"boardControlSize": 0.5}), json!({"boardColour": "zzz"}), json!({"boardPaperColor": "red;}"})] {
             assert!(check_kinds("app_settings", &m(bad.clone())).is_err(), "{bad}");
         }
-        assert!(check_kinds("app_settings", &m(json!({"boardSize": 2, "boardSmoothing": 0.5, "boardPressureAmount": 0.8, "boardOpacity": 0.5, "boardNotebookSide": "left", "boardHoldMs": 0, "boardMaxMb": 0, "boardMaxPages": 500, "boardUndo": 1000, "boardColour": "ink", "boardPaperColor": "", "boardPaper": "grid"}))).is_ok());
+        assert!(check_kinds("app_settings", &m(json!({"boardSize": 2, "boardSmoothing": 0.5, "boardPressureAmount": 0.8, "boardOpacity": 0.5, "notebookPages": true, "boardHoldMs": 0, "boardMaxMb": 0, "boardMaxPages": 500, "boardUndo": 1000, "boardColour": "ink", "boardPaperColor": "", "boardPaper": "grid"}))).is_ok());
         assert!(check_kinds("app_settings", &m(json!({"boardColour": "#2563eb", "boardPaperColor": "#fff"}))).is_ok());
         let err = check_kinds("app_settings", &m(json!({"quickShortcut": "Alt+Nope"}))).unwrap_err().to_string();
         assert!(err.contains("quickShortcut \"Alt+Nope\" is not a shortcut") && !err.contains("report"), "{err}");

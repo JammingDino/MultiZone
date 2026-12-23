@@ -473,7 +473,7 @@ export const putBoardPicture = (boardId: string, src: string) => invoke<{ hash: 
 export const createBoard = (title: string, projectId?: string) => invoke<Board>("create_board", { title, projectId });
 /** The item kinds past the first twelve this app draws, sent with every save: a save that leaves one of them out deletes it,
  * where an older app's (which can't draw it, so never sends it) keeps it. */
-export const BOARD_KNOWS = ["chat", "goal", "widget", "window", "auto"];
+export const BOARD_KNOWS = ["chat", "goal", "widget", "window", "auto", "notebook"];
 /** Put a chat on a board as a live card: at x, y (board units), else in the next free place of a grid of cards. */
 /** Shows goal `goalId` on a board in detail: on `boardId`, else its own results board, else a new board named after it. */
 export const addBoardGoal = (goalId: string, boardId: string | null, at: { x?: number; y?: number; w?: number; h?: number; page?: number } = {}) =>
@@ -534,19 +534,27 @@ export const deleteBoardAudio = (boardId: string) => invoke<Board>("delete_board
 export const importDpoBoard = (path: string, projectId?: string) =>
   invoke<{ board: Board; imported: number; dropped: Record<string, number> }>("import_dpo_board", { path, projectId });
 /** The API asked to go into a chat card on a board (its real chat, in place), or to give the keys back to the board. */
-export function onBoardCard(handler: (e: { id: string; chat: string | null; tab?: string | null; on: boolean }) => void) {
-  return listen<{ id: string; chat: string | null; tab?: string | null; on: boolean }>("board-card", (e) => handler(e.payload));
+type CardEvent = { id: string; chat: string | null; tab?: string | null; notebook?: string; ms?: number | null; on: boolean };
+export function onBoardCard(handler: (e: CardEvent) => void) {
+  return listen<CardEvent>("board-card", (e) => handler(e.payload));
 }
 /** The API asked for a board to go into, or out of, Present mode. */
 export function onBoardPresent(handler: (e: { id: string; on: boolean; page: number | null }) => void) {
   return listen<{ id: string; on: boolean; page: number | null }>("board-present", (e) => handler(e.payload));
 }
 // Meeting notebooks (docs/NOTEBOOK.md) and the reminders their to-dos become.
-export const listNotebooks = (boardId?: string) => invoke<Notebook[]>("list_notebooks", { boardId });
+/** `brief`: without what was said and added at the bench (`segments`, `lines`, `entries` and `timeline` are empty). */
+export const listNotebooks = (boardId?: string, brief?: boolean) => invoke<Notebook[]>("list_notebooks", { boardId, brief });
 export const getNotebook = (notebookId: string) => invoke<Notebook>("get_notebook", { notebookId });
 /** `new`: another recording on the board (pages of its own); without it the board's first is answered. */
-export const createNotebook = (opts: { title?: string; boardId?: string; projectId?: string; new?: boolean }) => invoke<Notebook>("create_notebook", opts);
+/** `card`: where its card goes on the board (left out: the next free place); `false`: the caller puts it there. */
+export const createNotebook = (opts: { title?: string; boardId?: string; projectId?: string; new?: boolean; card?: false | { x?: number; y?: number; w?: number; h?: number; page?: number } }) => invoke<Notebook>("create_notebook", opts);
 export const updateNotebook = (notebookId: string, patch: { title?: string; speakers?: Record<string, string> }) => invoke<Notebook>("update_notebook", { notebookId, ...patch });
+/** Puts the notebook's card on a board, or changes the one it has there. `once`: only if it never had one (both null then). */
+export const placeNotebookCard = (notebookId: string, at: { boardId?: string; x?: number; y?: number; w?: number; h?: number; page?: number; tab?: import("./types").NotebookTab; once?: boolean } = {}) =>
+  invoke<{ board: Board | null; item: import("./types").BoardNotebook | null }>("place_notebook_card", { notebookId, ...at });
+/** Lays the write-up and transcript out on two pages of its board. */
+export const layOutNotebook = (notebookId: string) => invoke<Notebook>("lay_out_notebook", { notebookId });
 export const deleteNotebook = (notebookId: string) => invoke<void>("delete_notebook", { notebookId });
 /** `path` (a file on this computer) or `src` (a data URL) with the file's `name`. */
 export const setNotebookAudio = (notebookId: string, audio: { path?: string; src?: string; name?: string }) => invoke<Notebook>("set_notebook_audio", { notebookId, ...audio });

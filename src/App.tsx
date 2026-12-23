@@ -37,6 +37,7 @@ import { dropTaps } from "./lib/mobileLayout";
 import { useLaunchPath } from "./lib/useLaunchPath";
 import { useAppData } from "./lib/useAppData";
 
+const NotebookElsewhere = part(() => import("./components/Board/notebook/now").then((m) => m.NotebookElsewhere)); // a recording with its board out of view
 const Onboarding = part(() => import("./components/Onboarding/Onboarding").then((m) => m.Onboarding));
 const ImportSettingsDialog = part(() => import("./components/Settings/ImportSettingsDialog").then((m) => m.ImportSettingsDialog));
 const ShortcutsHelpModal = part(() => import("./components/common/ShortcutsHelpModal").then((m) => m.ShortcutsHelpModal));
@@ -349,6 +350,7 @@ export default function App() {
       <ErrorToasts />
       <Announcer />
       <ReminderToasts />
+      <NotebookElsewhere />
     </div>
   );
 }

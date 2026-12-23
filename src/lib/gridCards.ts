@@ -43,7 +43,7 @@ export function farPlan(w: number, h: number, has: FarHas): FarPlan {
   plan.need = take(has.need, s * 1.75);
   if (!has.first) plan.big = take(has.big, b * 1.05);
   for (const need = letters * t + (iw < 72 ? 0 : 20); plan.lines && plan.lines < (has.first || has.asks ? 2 : 3) && need > plan.lines * iw * 0.92 && left >= line && !(has.first && !plan.big); ) { plan.lines++; left -= line; }
-  plan.bar = take(has.bar && plan.big, 7);
+  plan.bar = take(has.bar && (plan.big || !has.big), 7);
   if (has.rows) { // its steps, each with its name: as many side by side as it takes to show them all, while a name still reads
     const tall = Math.floor((left - gap) / (s * 1.7)), across = clamp(1, Math.floor(iw / (has.now ? 140 : 88)), 6);
     if (tall > 0 && (!has.now || tall * across >= has.rows)) { // where they would be cut, what it is at now says more
@@ -64,7 +64,7 @@ export const farTall = (w: number) => Math.min(w * 1.28, Math.max(96, Math.min(w
 export function roomUnder(items: readonly BoardItem[]): number {
   const boxes = items.map(bounds);
   let room = Infinity;
-  for (const [k, c] of items.entries()) if ((c.t === "chat" && !c.sub) || c.t === "widget" || c.t === "window" || c.t === "auto") { // a goal's own cards stay as its frame lays them out
+  for (const [k, c] of items.entries()) if ((c.t === "chat" && !c.sub) || c.t === "widget" || c.t === "window" || c.t === "auto" || c.t === "notebook") { // a goal's own cards stay as its frame lays them out
     const foot = c.y + c.h;
     for (let i = 0; i < boxes.length; i++) {
       if (i === k) continue;
@@ -264,10 +264,10 @@ export function needsOrder<T extends { x: number; y: number; w: number; h: numbe
  * chat card an empty "Private chat" box, unless it was given its name to show (an export that includes the chats).
  */
 export function pictureItems(items: BoardItem[]): BoardItem[] {
-  if (!items.some((it) => it.t === "chat" || it.t === "goal" || it.t === "widget" || it.t === "window" || it.t === "auto" || (it.t === "image" && it.from))) return items;
+  if (!items.some((it) => it.t === "chat" || it.t === "goal" || it.t === "widget" || it.t === "window" || it.t === "auto" || it.t === "notebook" || (it.t === "image" && it.from))) return items;
   // shortcut: a goal frame is always a private box in a picture, even when the chats are included; draw its cards once asked
   const shown = new Set(items.flatMap((it) => (it.t === "chat" && it.title !== undefined ? [it.chat] : []))); // an agent's picture shows when its chat does
-  return items.map((it) => ((it.t === "chat" && it.title === undefined) || it.t === "goal" || it.t === "widget" || it.t === "window" || it.t === "auto" || (it.t === "image" && it.from && !shown.has(it.from)) ? { t: "chat", chat: "", x: it.x, y: it.y, w: it.w, h: it.h, ...(it.pg ? { pg: it.pg } : {}) } : it));
+  return items.map((it) => ((it.t === "chat" && it.title === undefined) || it.t === "goal" || it.t === "widget" || it.t === "window" || it.t === "auto" || it.t === "notebook" || (it.t === "image" && it.from && !shown.has(it.from)) ? { t: "chat", chat: "", x: it.x, y: it.y, w: it.w, h: it.h, ...(it.pg ? { pg: it.pg } : {}) } : it));
 }
 
 // ── Step 2: cards you use (the real chat inside a card) ──
@@ -326,7 +326,7 @@ export function landingView(b: Box, W: number, H: number, v: View, { l, t: top, 
 export function overCards(items: BoardItem[]): { items: number[]; cards: number[] } {
   const cards: number[] = [], out: number[] = [];
   items.forEach((it, i) => {
-    if (it.t === "chat" || it.t === "widget" || it.t === "window") { cards.push(i); return; }
+    if (it.t === "chat" || it.t === "widget" || it.t === "window" || it.t === "notebook") { cards.push(i); return; }
     if (!cards.length || it.t === "frame" || it.t === "goal" || it.t === "auto") return;
     const b = bounds(it);
     if (cards.some((k) => { const c = items[k] as BoardChat; return b[0] < c.x + c.w && b[2] > c.x && b[1] < c.y + c.h && b[3] > c.y; })) out.push(i);

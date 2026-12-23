@@ -370,7 +370,7 @@ export function erasePart(items: BoardItem[], x: number, y: number, r: number): 
   let changed = false;
   const out: BoardItem[] = [];
   for (const s of items) {
-    if (s.lk || s.t === "chat" || s.t === "goal" || s.t === "widget" || s.t === "window" || s.t === "auto" || !hits(s, x, y, r)) { out.push(s); continue; } // what is locked is not rubbed out, nor a chat card (Delete takes one off)
+    if (s.lk || s.t === "chat" || s.t === "goal" || s.t === "widget" || s.t === "window" || s.t === "auto" || s.t === "notebook" || !hits(s, x, y, r)) { out.push(s); continue; } // what is locked is not rubbed out, nor a chat card (Delete takes one off)
     changed = true;
     if (s.t !== "stroke" || s.p.length < 6) continue;
     const gap = Math.max(0.2, r * 0.4), reach = r + s.w / 2;
@@ -393,7 +393,7 @@ export function erasePart(items: BoardItem[], x: number, y: number, r: number): 
 
 /** The items left after erasing at (x, y); the same array when none was touched, so nothing saves. */
 export function eraseAt(items: BoardItem[], x: number, y: number, r: number): BoardItem[] {
-  const left = items.filter((s) => s.lk || s.t === "chat" || s.t === "goal" || s.t === "widget" || s.t === "window" || s.t === "auto" || !hits(s, x, y, r));
+  const left = items.filter((s) => s.lk || s.t === "chat" || s.t === "goal" || s.t === "widget" || s.t === "window" || s.t === "auto" || s.t === "notebook" || !hits(s, x, y, r));
   return left.length === items.length ? items : left;
 }
 
@@ -536,6 +536,7 @@ function drawable(i: any): i is BoardItem {
     case "goal": return str(i.goal) && [i.x, i.y, i.w, i.h].every(num) && i.w > 0 && i.h > 0;
     case "auto": return str(i.trigger) && [i.x, i.y, i.w, i.h].every(num) && i.w > 0 && i.h > 0 && (i.np === undefined || (!!i.np && typeof i.np === "object" && !Array.isArray(i.np)));
     case "widget": return validWidget(i);
+    case "notebook": return str(i.notebook) && [i.x, i.y, i.w, i.h].every(num) && i.w > 0 && i.h > 0;
     case "window": return str(i.tab) && (i.chat === undefined || str(i.chat)) && [i.x, i.y, i.w, i.h].every(num) && i.w > 0 && i.h > 0; // a tab this app can't show says so (chatCards.ts)
     default: return false;
   }
@@ -607,6 +608,7 @@ export function itemsText(items: BoardItem[], units: Units = PX): string {
     else if (it.t === "auto") lines.push(`- automation frame at ${r(bounds(it))}`); // nor what an automation does
     else if (it.t === "goal") lines.push(`- goal frame at ${r(bounds(it))}`); // nor a goal's: its name and work are the owner's
     else if (it.t === "widget") lines.push(`- widget at ${r(bounds(it))}`); // nor what a widget lists: the owner's chats
+    else if (it.t === "notebook") lines.push(`- meeting notebook at ${r(bounds(it))}`); // nor what was said in it
     else if (it.t === "window") lines.push(`- window at ${r(bounds(it))}`); // nor which tab: a file's path, a chat's terminal
     else lines.push(`- picture at ${r(bounds(it))}`);
   });
@@ -623,7 +625,7 @@ const eq = (a: number, b: number) => Math.abs(a - b) < 1e-6;
 
 /** Items a connector can attach to: closed shapes, words, notes and pictures, not strokes or lines. */
 export const bindable = (it: BoardItem): boolean =>
-  it.t === "note" || it.t === "text" || it.t === "image" || it.t === "chat" || it.t === "auto" || it.t === "graph" || it.t === "math" || it.t === "symbol" || (it.t === "shape" && it.k !== "line" && it.k !== "arrow");
+  it.t === "note" || it.t === "text" || it.t === "image" || it.t === "chat" || it.t === "auto" || it.t === "notebook" || it.t === "graph" || it.t === "math" || it.t === "symbol" || (it.t === "shape" && it.k !== "line" && it.k !== "arrow");
 
 /** The box an item's outline runs along: a shape without its line width. */
 const geom = (it: BoardItem): Box => it.t === "shape" ? [Math.min(it.x1, it.x2), Math.min(it.y1, it.y2), Math.max(it.x1, it.x2), Math.max(it.y1, it.y2)] : it.t === "symbol" ? [it.x, it.y, it.x + it.w, it.y + it.h] : bounds(it);
@@ -904,7 +906,7 @@ export function junctions(items: BoardItem[]): [number, number][] {
 }
 
 
-const ITEM_NAMES: Record<string, string> = { stroke: "drawing", shape: "shape", text: "text", note: "sticky note", image: "picture", chat: "chat card", goal: "goal card", auto: "automation", widget: "widget", window: "window", frame: "frame", graph: "graph", math: "formula", symbol: "symbol", dim: "dimension", ruler: "ruler", angle: "angle" };
+const ITEM_NAMES: Record<string, string> = { stroke: "drawing", shape: "shape", text: "text", note: "sticky note", image: "picture", chat: "chat card", goal: "goal card", auto: "automation", widget: "widget", window: "window", notebook: "notebook", frame: "frame", graph: "graph", math: "formula", symbol: "symbol", dim: "dimension", ruler: "ruler", angle: "angle" };
 /** What a screen reader hears for an item picked with . or , : its kind, and its words when it has some. */
 export function itemWords(it: { t: string; s?: unknown; title?: unknown; kind?: unknown; k?: unknown }, chatTitle?: string): string {
   const name = (it.t === "shape" && typeof it.k === "string" ? it.k : ITEM_NAMES[it.t]) ?? "item";

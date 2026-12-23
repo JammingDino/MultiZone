@@ -615,8 +615,13 @@ pub async fn get(db: &SqlitePool, id: &str) -> AppResult<Notebook> {
     r.map(view).ok_or_else(|| AppError::NotFound(format!("notebook {id}")))
 }
 
-pub async fn list(db: &SqlitePool, board_id: Option<&str>) -> AppResult<Vec<Notebook>> {
-    let rows: Vec<Row> = sqlx::query_as(&format!("SELECT {COLS} FROM notebooks WHERE ?1 IS NULL OR board_id = ?1 ORDER BY created_at DESC, id")).bind(board_id).fetch_all(db).await?;
+pub async fn list(db: &SqlitePool, board_id: Option<&str>) -> AppResult<Vec<Notebook>> { listed(db, board_id, COLS).await }
+/// The same without the words said and what was added at the bench (`brief`): a list of names and states, not of transcripts.
+pub async fn list_brief(db: &SqlitePool, board_id: Option<&str>) -> AppResult<Vec<Notebook>> {
+    listed(db, board_id, &COLS.replace("segments", "'[]' AS segments").replace("entries", "'[]' AS entries")).await
+}
+async fn listed(db: &SqlitePool, board_id: Option<&str>, cols: &str) -> AppResult<Vec<Notebook>> {
+    let rows: Vec<Row> = sqlx::query_as(&format!("SELECT {cols} FROM notebooks WHERE ?1 IS NULL OR board_id = ?1 ORDER BY created_at DESC, id")).bind(board_id).fetch_all(db).await?;
     Ok(rows.into_iter().map(view).collect())
 }
 
@@ -1712,7 +1717,8 @@ fn obj(pairs: &[(&str, Value)]) -> Value {
 }
 
 #[tauri::command]
-pub async fn list_notebooks(state: tauri::State<'_, AppState>, board_id: Option<String>) -> AppResult<Vec<Notebook>> {
+pub async fn list_notebooks(state: tauri::State<'_, AppState>, board_id: Option<String>, brief: Option<bool>) -> AppResult<Vec<Notebook>> {
+    if brief == Some(true) { return list_brief(&state.db, board_id.as_deref()).await; }
     list(&state.db, board_id.as_deref()).await
 }
 
@@ -2294,6 +2300,8 @@ mod tests {
         boards::update(&db, "b", &json!({ "items": [all[0]], "knows": boards::GRID_KINDS })).await.unwrap();
         assert!(card_in(&db, "nbook", &once).await.unwrap()["item"].is_null());
         assert_eq!(get(&db, "nbook").await.unwrap().lines.len(), 2);
+        let brief = list_brief(&db, Some("b")).await.unwrap();
+        assert!(brief[0].title == "Pump" && brief[0].segments.is_empty() && brief[0].summary.is_some());
         card_in(&db, "nbook", &json!({})).await.unwrap();
         assert_eq!(items(&db).await.len(), 2);
         // An app from before this kind saves the board without it: kept.

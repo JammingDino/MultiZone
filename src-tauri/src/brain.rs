@@ -1789,7 +1789,7 @@ mod tests {
         assert_eq!(a["sources"][0]["text"], "Build the shed in May");
         assert!(ask(&db, &http, "x", &["Nobody".into()]).await.is_err());
         let hits = search(&db, &http, &Query { q: "shed".into(), entities: vec!["Sam".into()], ..Default::default() }).await.unwrap();
-        assert!(hits.iter().all(|h| h.source_id == "a" || h.source_id == "g"), "{hits:?}");
+        assert!(hits.iter().all(|h| ["a", "g", "bd"].contains(&h.source_id.as_str())), "with the recording Sam speaks in: {hits:?}");
     }
 
     #[tokio::test]

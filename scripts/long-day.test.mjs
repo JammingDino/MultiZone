@@ -8,7 +8,7 @@ import { build } from "esbuild";
 const root = new URL("..", import.meta.url).pathname, src = root + "src";
 const pdfs = (globalThis.__pdfs = { open: 0 });
 const { outputFiles } = await build({
-  stdin: { contents: `export { useApp } from "@/store/app"; export { watchChat } from "@/lib/streamDrain"; export { holdPictures, pdfDoc } from "@/components/Board/sharpPdf"; export { knownPicture, hires } from "@/components/Board/paint"; export { goalFor, autoFor } from "@/components/Board/chatCards"; export { photoOf } from "@/components/Board/NotebookPanel"; export { load, cached } from "@/components/Chat/PromptHighlight";`, resolveDir: src, loader: "ts" },
+  stdin: { contents: `export { useApp } from "@/store/app"; export { watchChat } from "@/lib/streamDrain"; export { holdPictures, pdfDoc } from "@/components/Board/sharpPdf"; export { knownPicture, hires } from "@/components/Board/paint"; export { goalFor, autoFor } from "@/components/Board/chatCards"; export { photoOf } from "@/components/Board/notebook/shared"; export { load, cached } from "@/components/Chat/PromptHighlight";`, resolveDir: src, loader: "ts" },
   bundle: true, write: false, format: "esm", alias: { "@": src }, define: { "import.meta.env": "{}" }, loader: { ".css": "empty", ".md": "text" }, external: ["mermaid", "function-plot"], logLevel: "silent",
   plugins: [{ name: "pdf", setup: (b) => { b.onResolve({ filter: /^(pdfjs-dist|react-dom\/server)$/ }, () => ({ path: "pdf", namespace: "fake" })); b.onLoad({ filter: /./, namespace: "fake" }, () => ({ contents: `export const renderToStaticMarkup = 0, GlobalWorkerOptions = {}, getDocument = () => (__pdfs.open++, { promise: Promise.resolve({ destroy: async () => { __pdfs.open--; } }) });` })); } }],
 });

@@ -135,13 +135,14 @@ export function mergeKnown(base: BoardItem[], mine: BoardItem[], theirs: BoardIt
   return out;
 }
 
-/** What the app itself sizes, moves or fills after the step that put it there: automation frames (flow/canvas.tsx), frames
+/** What the app itself sizes, moves or fills after the step that put it there: automation frames (flow/canvas.tsx), a
+ * notebook's card (grown to record in, and what it carries of the write-up), frames
  * that fill themselves (grid.rs), and the lines tied to an automation. The name says which one it is, whatever its size now. */
 function selfName(l: BoardItem[]) {
   const autos = new Set(l.flatMap((it) => (it.t === "auto" && it.id ? [it.id] : []))), on = (id?: string) => !!id && autos.has(id);
   const none = { x1: 0, y1: 0, x2: 0, y2: 0, pts: 0, af: 0, bf: 0, pg: 0 };
   return (it: BoardItem): string | null =>
-    it.t === "auto" ? `auto ${it.trigger}` : it.t === "frame" && it.fill ? `frame ${it.id}`
+    it.t === "auto" ? `auto ${it.trigger}` : it.t === "notebook" ? `notebook ${it.notebook}` : it.t === "frame" && it.fill ? `frame ${it.id}`
     : it.t === "shape" && (on(it.a) || on(it.b)) ? (it.id ? `line ${it.id}` : keyOf({ ...it, ...none }))
     : it.t === "dim" && (on(it.ar?.[0]) || on(it.br?.[0])) ? keyOf({ ...it, ...none }) : null;
 }

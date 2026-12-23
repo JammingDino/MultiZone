@@ -49,11 +49,10 @@ export async function openTheGrid(): Promise<string> {
   return board.id;
 }
 
-const showNotebook = () => useApp.getState().setAppSettings({ boardNotebookShown: true });
-/** Start a meeting notebook on a board of its own and open it, with its panel out. */
+/** Start a meeting notebook: its card, on a board of its own, open. */
 export const newNotebook = onePress(async (projectId?: string, title?: string) => {
   const nb = await api.createNotebook({ projectId, title });
-  await Promise.all([useApp.getState().loadBoards(), showNotebook()]);
+  await useApp.getState().loadBoards();
   openBoard(nb.boardId);
   return nb.id;
 });
@@ -62,8 +61,7 @@ export const newNotebook = onePress(async (projectId?: string, title?: string) =
 export async function tryNotebook(): Promise<string> {
   const empty = (await api.listNotebooks().catch(() => [])).filter(isEmptyNotebook).sort((a, b) => b.createdAt - a.createdAt)[0];
   if (empty) {
-    void showNotebook();
-    openBoard(empty.boardId);
+    openBoard(empty.boardId, `nb:${empty.id}:`);
     return empty.id;
   }
   return newNotebook();

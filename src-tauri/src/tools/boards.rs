@@ -991,7 +991,7 @@ pub async fn add_graph_edits(db: &SqlitePool, board_id: &str, g: &Graph, marks: 
         // An edge may end at an item already on the board ("#3"): joined to it by id, the item given one if it had none.
         let nodes_at = |k: &str| g.nodes.iter().position(|n| n.id == k);
         for e in &g.edges {
-            let mut end = |k: &str, all: &mut Vec<Value>, added: &[Value]| -> Option<([f64; 4], String, String)> {
+            let end = |k: &str, all: &mut Vec<Value>, added: &[Value]| -> Option<([f64; 4], String, String)> {
                 if let Some(i) = nodes_at(k) { let it = &added[i]; return Some((rect_of(it)?, it["k"].as_str().unwrap_or("").into(), it["id"].as_str()?.into())); }
                 let it = all.get_mut(item_ref(k)?)?;
                 let r = rect_of(it)?;

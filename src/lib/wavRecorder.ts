@@ -11,6 +11,8 @@ export interface WavRecording {
   since: (from: number) => Promise<{ src: string; end: number; seconds: number }>;
   /** The raw chunks after `from`, to keep safe while recording. */
   chunks: (from: number) => { chunks: Float32Array[]; rate: number };
+  /** How loud it was in the last quarter second, 0 to 1. */
+  level: () => number;
 }
 
 export const dataUrl = (chunks: Float32Array[], rate: number) =>
@@ -60,6 +62,7 @@ export async function recordWav(): Promise<WavRecording> {
       return { src: await dataUrl(part, ctx.sampleRate), end, seconds: part.reduce((a, c) => a + c.length, 0) / ctx.sampleRate };
     },
     chunks: (from) => ({ chunks: chunks.slice(from), rate: ctx.sampleRate }),
+    level: () => chunks.at(-1)?.reduce((m, v) => Math.max(m, Math.abs(v)), 0) ?? 0,
     stop: async () => {
       proc.disconnect(); source.disconnect();
       stream.getTracks().forEach((t) => t.stop());

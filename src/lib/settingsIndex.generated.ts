@@ -562,13 +562,8 @@ export const SETTINGS_INDEX: SettingsEntry[] = [
       "Actions",
       "Undo, share, export and more, along the top.",
       "Zoom and pages",
-      "Notebook",
-      "For boards with a recording.",
       "Add panel at the side",
       "Everything you can put on a board, beside it to drag from. Off, the Add button opens it over the tools.",
-      "Notebook side",
-      "Left",
-      "Right",
       "Button size",
       "Automatic: the same as the rest of the app.",
       "Automatic"
@@ -1435,6 +1430,8 @@ export const SETTINGS_INDEX: SettingsEntry[] = [
       "Model, e.g. whisper-1",
       "Live words while recording",
       "Shows words as they are spoken. A preview: the transcript after Stop replaces it. Uses some processor while recording.",
+      "Also lay the write-up out on its own pages",
+      "Off, the write-up stays in the notebook's card; Put on the board in its menu lays out one.",
       "Use provider speaker labels",
       "Uses the provider's speaker labels. Otherwise voices are told apart here."
     ]

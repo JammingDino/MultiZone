@@ -51,7 +51,6 @@ test("nothing in a panel ticks while the window can't be seen", () => {
   const src = new URL("../src/components/", import.meta.url), own = {};
   for (const f of readdirSync(src, { recursive: true })) if (/\.tsx?$/.test(f)) { const n = readFileSync(new URL(f.replaceAll("\\", "/"), src), "utf8").split("setInterval(").length - 1; if (n) own[f.replaceAll("\\", "/")] = n; }
   assert.deepEqual(own, {
-    "Board/NotebookPanel.tsx": 1, // a phone waiting for its computer to write a recording up
     "Board/chatCards.ts": 2, // the beat stops itself when hidden; an ask's time left, while one waits on a widget
     "Board/flow/link.tsx": 1, // while a line is being dragged
     "Chat/LockGate.tsx": 1, // locks a chat again though nobody looks

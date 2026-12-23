@@ -34,6 +34,8 @@ export function usePageRecs(): ReadonlyMap<string, PageRec> {
   useSyncExternalStore(hear, () => version);
   return recs;
 }
+/** The same for what is not a component. */
+export const pageRecs = (): ReadonlyMap<string, PageRec> => recs;
 export const setSent = (id: string, sent: PageRec["sent"]) => put(id, { rec: null, sent });
 
 /** The words as they are spoken, from the newest audio every few seconds, sent to the speech model dictation uses. A preview only; Stop's transcript is the truth. Off unless `notebookLiveWords`; with no speech model it says so once, quietly. */

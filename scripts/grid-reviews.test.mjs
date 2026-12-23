@@ -13,6 +13,8 @@ const stubs = { // what draws or asks the app
   "@/lib/appActivity": "export const appActivity = () => ({}), onAppActivity = () => () => {};",
   "@/lib/reportError": "export const reportError = () => () => {};",
   "@/lib/remote/phone": "export const phoneStandalone = () => false;",
+  "@/lib/notebooks": "export const noteOf = () => ({}), noteWatch = new Set(), seenNote = () => {};",
+  "@/lib/notebookRec": "export const pageRecs = () => new Map();",
   "@/components/Goals/openGoals": "export const openGoals = () => {};",
   "./CardThread": "export const threadIn = () => null;",
 };

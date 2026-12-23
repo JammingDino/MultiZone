@@ -3775,7 +3775,9 @@ pub async fn delete_board(State(st): State<ApiState>, Path(id): Path<String>) ->
 // ─── Notebooks and reminders (docs/NOTEBOOK.md) ──────────────────────────────
 
 pub async fn list_notebooks(State(st): State<ApiState>, Query(q): Query<std::collections::HashMap<String, String>>) -> ApiResult<Response> {
-    Ok(Json(crate::notebook::list(&st.db, q.get("boardId").map(String::as_str)).await?).into_response())
+    let board = q.get("boardId").map(String::as_str);
+    let brief = q.get("brief").is_some_and(|b| b != "false");
+    Ok(Json(if brief { crate::notebook::list_brief(&st.db, board).await? } else { crate::notebook::list(&st.db, board).await? }).into_response())
 }
 
 pub async fn create_notebook(State(st): State<ApiState>, body: Option<Json<Value>>) -> ApiResult<Response> {
