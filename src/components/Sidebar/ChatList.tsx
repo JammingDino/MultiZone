@@ -312,11 +312,11 @@ export function ChatList({ chats, onSelect, projectId, limit, step }: Props) {
                   icon: <Replace size={14} />,
                   onClick: () => { const id = menu.chatId; setMenu(null); void setActiveChat(id, "here"); },
                 },
-            {
+            ...(phoneNow() ? [] : [{
               label: "Open to the side",
               icon: <Columns2 size={14} />,
               onClick: () => { const id = menu.chatId; setMenu(null); void setActiveChat(id, "right"); },
-            },
+            }]),
             ...(menuZone
               ? [
                   {

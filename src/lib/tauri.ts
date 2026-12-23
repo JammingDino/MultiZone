@@ -1639,8 +1639,8 @@ export const transcribeAudioUpload = (
   language: string | null,
 ) => invoke<Transcription>("transcribe_audio_upload", { fileName, audioB64, withMetadata, language });
 
-/** Watch the explorer's root (or stop, with `null`); one watch per window. */
-export const watchDir = (root: string | null) => invoke<void>("watch_dir", { root });
+/** Watch a Files panel's root (or stop, with `null`); `id` is the panel's own. Ask again while it is open. */
+export const watchDir = (id: string, root: string | null) => invoke<void>("watch_dir", { id, root });
 /** Folders under the watched root whose listing changed, deduped. */
 export function onFilesChanged(handler: (dirs: string[]) => void): Promise<UnlistenFn> {
   return listen<{ dirs: string[] }>("files-changed", (e) => handler(e.payload.dirs));

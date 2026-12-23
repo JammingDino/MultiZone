@@ -191,7 +191,7 @@ pub async fn set_chat_spend_limit(
     limit: Option<i64>,
 ) -> AppResult<()> {
     let root = crate::tools::teamwork::session_root(&state.db, &chat_id).await?;
-    sqlx::query("UPDATE chats SET spend_limit = ?1, updated_at = ?2 WHERE id = ?3")
+    sqlx::query("UPDATE chats SET spend_limit = ?1, edited_at = ?2 WHERE id = ?3")
         .bind(limit.map(|n| n.max(0)))
         .bind(now_ts())
         .bind(&root)

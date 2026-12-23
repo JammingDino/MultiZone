@@ -70,7 +70,7 @@ export function BoardOptionsHost() {
   return (
     <ContextMenu x={ask.x ?? 0} y={ask.y ?? 0} onClose={close} items={[
       item("Open in new tab", <SquarePlus size={14} />, opens(() => app.updateTabLayout((l) => openTab(l, boardTab(id))))),
-      item("Open to the side", <Columns2 size={14} />, opens(() => app.updateTabLayout((l) => navigate(l, boardTab(id), "right")))),
+      ...(phoneNow() ? [] : [item("Open to the side", <Columns2 size={14} />, () => app.updateTabLayout((l) => navigate(l, boardTab(id), "right")))]),
       item("Rename", <Pencil size={14} />, ask.rename ?? (() => askBoard(id, "rename"))),
       // A joined board is its host's: its own tab offers the copy once the share has ended.
       ...(board.joined ? [] : [item("Duplicate", <Copy size={14} />, opens(() => void duplicateBoard(id).catch(reportError("Couldn't duplicate the board"))))]),

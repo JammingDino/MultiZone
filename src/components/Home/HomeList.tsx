@@ -1,6 +1,7 @@
 import { useEffect, useMemo, useRef, useState } from "react";
 import { ArrowRight, AudioLines, Columns2, Flag, MessageSquare, MoreHorizontal, Paperclip, PenLine, Plug, SplitSquareHorizontal, SquarePlus, Telescope } from "lucide-react";
 import { useApp } from "@/store/app";
+import { phoneNow } from "@/lib/mobileLayout";
 import * as api from "@/lib/tauri";
 import { lockRoot } from "@/lib/chatLock";
 import { getZoneIcon } from "@/lib/zoneIcons";
@@ -177,7 +178,7 @@ export function HomeList({ rows, tries, noModel, typing, onTry, onLeave }: {
               {/* On hover the time gives way to "open beside" and the row's menu (not on touch: long press is the menu). */}
               {!r.need && (
                 <span className="pointer-events-none absolute inset-y-0 right-1.5 flex items-center gap-0.5 opacity-0 group-hover/row:pointer-events-auto group-hover/row:opacity-100 coarse:hidden">
-                  {r.kind === "chat" && (
+                  {r.kind === "chat" && !phoneNow() && (
                     <button type="button" tabIndex={-1} title="Open beside" aria-label="Open beside" onClick={() => openRow(r, "right")}
                       className="rounded-md p-1.5 text-[var(--color-text-muted)] hover:bg-[var(--color-border)] hover:text-[var(--color-text)]">
                       <Columns2 size={14} />
@@ -209,7 +210,7 @@ export function HomeList({ rows, tries, noModel, typing, onTry, onLeave }: {
       </ul>
       {menu && (
         <ContextMenu x={menu.x} y={menu.y} onClose={() => setMenu(null)} items={[
-          { label: "Open beside", icon: <Columns2 size={14} />, onClick: () => { setMenu(null); openRow(menu.row, "right"); } },
+          ...(phoneNow() ? [] : [{ label: "Open beside", icon: <Columns2 size={14} />, onClick: () => { setMenu(null); openRow(menu.row, "right"); } }]),
           { label: "Open in new tab", icon: <SquarePlus size={14} />, onClick: () => { setMenu(null); openRow(menu.row, "tab"); } },
         ]} />
       )}

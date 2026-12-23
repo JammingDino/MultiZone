@@ -12,7 +12,7 @@
 //! - A chat whose messages changed on both sides keeps both: the computer's
 //!   version stays the chat, and the phone's version becomes a branch of it
 //!   ("… (this phone)") on both devices.
-//! - Any other row changed on both sides: the later `updated_at` wins, with the
+//! - Any other row changed on both sides: the later `updated_at` (or a chat's `edited_at`) wins, with the
 //!   computer's clock corrected by the measured skew; a tie goes to the computer.
 //! - A board changed (differently) on both sides keeps both: the computer's version stays the
 //!   board, the phone's becomes a copy "… (this phone)" on both devices. Board versions and
@@ -412,7 +412,7 @@ pub async fn drop_stale(db: &SqlitePool, changes: Vec<Change>, since: i64, origi
                     cols.insert(c.tbl.clone(), columns(db, &c.tbl).await?);
                 }
                 let mine = row_json(db, &c.tbl, &cols[&c.tbl], &c.id).await?;
-                let mine = mine.and_then(|r| r.get("updated_at")?.as_i64());
+                let mine = mine.and_then(|r| stamp(&r));
                 matches!((updated(&c), mine), (Some(p), Some(m)) if p + skew_ms > m)
             }
         };
@@ -500,7 +500,13 @@ fn batches(out: &[Change], max: usize) -> Vec<Vec<Change>> {
 }
 
 fn updated(c: &Change) -> Option<i64> {
-    c.row.as_ref()?.get("updated_at")?.as_i64()
+    stamp(c.row.as_ref()?)
+}
+
+/// When a row last changed: a chat's rename or setting stamps `edited_at` and leaves `updated_at`.
+fn stamp(row: &Map<String, Value>) -> Option<i64> {
+    let at = row.get("updated_at")?.as_i64()?;
+    Some(row.get("edited_at").and_then(Value::as_i64).map_or(at, |e| e.max(at)))
 }
 
 /// The goal a change belongs to, for the "goals-changed" event.
@@ -1038,6 +1044,22 @@ mod tests {
         run(&p, &c, &mut st).await;
         for db in [&p, &c] {
             assert_eq!(ids(db, "SELECT title FROM chats").await, vec!["computer"]);
+        }
+    }
+
+    /// A rename stamps `edited_at` only, and still beats an older change on the other side.
+    #[tokio::test]
+    async fn a_later_rename_wins_without_moving_the_chat() {
+        let (p, c) = (pool().await, pool().await);
+        let mut st = SyncState::default();
+        chat(&c, "t", 1).await;
+        run(&p, &c, &mut st).await;
+        sqlx::query("UPDATE chats SET title = 'computer', edited_at = 2000 WHERE id = 't'").execute(&c).await.unwrap();
+        sqlx::query("UPDATE chats SET title = 'phone', edited_at = 3000 WHERE id = 't'").execute(&p).await.unwrap();
+        run(&p, &c, &mut st).await;
+        for db in [&p, &c] {
+            assert_eq!(ids(db, "SELECT title FROM chats").await, vec!["phone"]);
+            assert_eq!(ids(db, "SELECT CAST(updated_at AS TEXT) FROM chats").await, vec!["1"]);
         }
     }
 
