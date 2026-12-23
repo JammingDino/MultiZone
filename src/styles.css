@@ -3173,3 +3173,6 @@ html.light [data-board-tab] {
 .mz-strip { scroll-snap-type: x mandatory; }
 .mz-phone-tabs.mz-strip > div, .mz-strip [data-nav-item] { scroll-snap-align: start; }
 nav.mz-strip { scroll-padding-left: 0.5rem; }
+/* The Zones page's own strip: "Zones" says where you are, and only the page within it is filled in. */
+@media (max-width: 767px) { [data-nav-parent] { background: none; } }
+@container mz-settings (max-width: 40rem) { .mz-settings-tab [data-nav-parent] { background: none; } }
