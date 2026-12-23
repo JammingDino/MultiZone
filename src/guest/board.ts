@@ -13,8 +13,8 @@ import type { BoardCursor, BoardItem, BoardPaper } from "@/lib/types";
 import { plainError } from "@/lib/errors";
 import { emptyAsk, onStream, reread, stripThink, type HostAsk } from "@/lib/hostAsk";
 import type { GuestCards } from "./cards";
-import { CHATS, CODE, codeIn, forgetChat, fromBoard, joinedChats, keepChat, leaveBoard, linkCode, TOKEN } from "./chats";
-import { BOARD_KEY as KEY, keepWho, remember, who } from "./who";
+import { beOn, CHATS, codeIn, forgetChat, fromBoard, joinedChats, keepChat, leaveBoard, linkCode } from "./chats";
+import { BOARD_KEY as KEY, keepWho, recall, recallHere, remember, rememberHere, who } from "./who";
 
 // For a dev page served by Vite: ?api=http://127.0.0.1:port. Served by the app, the API is this page's own origin.
 const API = (import.meta.env.DEV && new URLSearchParams(location.search).get("api")) || "";
@@ -47,8 +47,12 @@ let pinch: { v: View; d: number; mx: number; my: number } | null = null;
 const fingers = new Map<number, [number, number]>();
 let tap: { id: number; sx: number; sy: number; at: number; box: Box; was: boolean; start: BoardItem[] } | null = null;
 
-const stored = () => { try { return JSON.parse(localStorage.getItem(KEY) ?? "null") as { token: string; code: string } | null; } catch { return null; } };
-const store = (v: { token: string; code: string } | null) => { try { if (v) localStorage.setItem(KEY, JSON.stringify(v)); else localStorage.removeItem(KEY); } catch { /* private window */ } };
+type Kept = { token: string; code: string };
+/** The board this tab is on, else the last one here; with a code in the address, the one of that code. */
+const stored = (code: string) => [recallHere(KEY), recall(KEY)].map((k) => { try { return JSON.parse(k ?? "null") as Kept | null; } catch { return null; } }).find((k) => k && (!code || k.code === code)) ?? null;
+const store = (v: Kept) => { for (const keep of [remember, rememberHere]) keep(KEY, JSON.stringify(v)); };
+/** The invite of `token` has ended: another tab's board stays. */
+const forget = (token: string) => { if (!token) return; if (recall(KEY)?.includes(token)) remember(KEY, null); if (recallHere(KEY)?.includes(token)) rememberHere(KEY, null); };
 
 /** The words `isUnreachable` (boardLive.ts) knows: an edit then waits for the host. */
 const AWAY = "Couldn't reach the host just now. Try again in a moment.";
@@ -80,8 +84,7 @@ const say = (text: string) => { const n = $("notice"); n.textContent = text; n.c
 function openChat(chat: string) {
   const c = joinedChats().find((x) => x.chat === chat);
   if (!c) return;
-  remember(TOKEN, c.token);
-  remember(CODE, c.code);
+  beOn(c.token, c.code);
   leaveBoard({ view, page, me: me.id });
   window.clearTimeout(saveTimer);
   if (me.canEdit) sync.save();
@@ -452,12 +455,12 @@ const UNSENT = "mzGuestUnsent";
 function keepUnsent() {
   if (!token || !me.id) return; // not open yet: what is kept waits to be put back
   const sent = !me.canEdit || (sameList(items, sync.base) && JSON.stringify(pages) === JSON.stringify(sync.basePages));
-  try { if (sent) sessionStorage.removeItem(UNSENT); else sessionStorage.setItem(UNSENT, JSON.stringify({ me: me.id, items: withIds(items), pages, base: sync.base, basePages: sync.basePages })); } catch { /* too big, or a private window */ }
+  rememberHere(UNSENT, sent ? null : JSON.stringify({ me: me.id, items: withIds(items), pages, base: sync.base, basePages: sync.basePages }));
 }
 /** Put back what `keepUnsent` kept, merged like any save. */
 function bringBack() {
   try {
-    const k = JSON.parse(sessionStorage.getItem(UNSENT) ?? "null");
+    const k = JSON.parse(recallHere(UNSENT) ?? "null");
     if (k?.me !== me.id || !me.canEdit) return;
     items = merge3(k.base, k.items, items);
     pages = mergePages(k.basePages, k.pages, pages);
@@ -543,9 +546,9 @@ function ended() {
   cards = null;
   open = {};
   closeOffer();
+  forget(token);
   token = "";
-  store(null);
-  try { sessionStorage.removeItem(UNSENT); } catch { /* none kept */ }
+  rememberHere(UNSENT, null);
   $("room").classList.add("hidden");
   $("join").classList.add("hidden");
   $("ended").classList.remove("hidden");
@@ -662,23 +665,21 @@ function setup() {
     try {
       const r = await call("POST", "/api/guest/join", { code, name, icon: who().icon });
       keepWho({ ...who(), name });
-      if (!r.boardId) { remember(TOKEN, r.token); remember(CODE, code); location.replace(`/guest#${code}`); return; } // an invite to a chat, not a board: its page goes on as who just joined
+      if (!r.boardId) { beOn(r.token, code); location.replace(`/guest#${code}`); return; } // an invite to a chat, not a board: its page goes on as who just joined
       token = r.token;
       store({ token, code });
       await enter();
     } catch (err) { $("joinErr").textContent = err instanceof Error ? err.message : String(err); } finally { joining = false; }
   };
   ($<HTMLInputElement>("name")).value = who().name; // from last time
-  const code = linkCode(), kept = stored();
+  const code = linkCode(), kept = stored(code);
   const again = () => void enter().catch((e) => {
     // Only the host's "you are out" (`ended`, which drops the token) ends an invite: away, locked or in trouble, it is kept.
     if (token) { say(isUnreachable(e) ? LOST : `${e.message} This page keeps trying.`); window.setTimeout(again, 4000); return; }
-    token = "";
-    store(null);
     $("ended").classList.add("hidden");
     $("join").classList.remove("hidden");
   });
-  if (kept && (!code || kept.code === code)) { token = kept.token; again(); }
+  if (kept) { token = kept.token; rememberHere(KEY, JSON.stringify(kept)); again(); }
   else { ($<HTMLInputElement>("code")).value = code; $("join").classList.remove("hidden"); }
 }
 

@@ -1,7 +1,7 @@
 // The shared chats this browser has joined at this address: for each its guest token, so a shared board can show the ones
 // on it (docs/LIVE_SHARING.md, "Chats on a shared board"). A token goes to its own host in a header and nowhere else:
 // never in an address, a saved board, or anything the board's other guests get.
-import { recall, remember } from "./who.ts";
+import { recall, recallHere, remember, rememberHere } from "./who.ts";
 
 export interface JoinedChat { chat: string; token: string; code: string }
 /** The chat the shared-chat page is on, and the list of every chat joined here. */
@@ -28,7 +28,11 @@ export const keepChat = (c: JoinedChat) => save([c, ...joinedChats().filter((x) 
 export function forgetChat(token: string) {
   save(joinedChats().filter((c) => c.token !== token));
   if (recall(TOKEN) === token) remember(TOKEN, null);
+  if (recallHere(TOKEN) === token) rememberHere(TOKEN, ""); // not null: another tab's chat is not this one's
 }
+/** The chat this tab is on, or in a new tab the last one. */
+export const chatHere = () => ({ token: recallHere(TOKEN) ?? recall(TOKEN) ?? "", code: recallHere(CODE) ?? recall(CODE) ?? "" });
+export function beOn(token: string, code: string) { for (const keep of [remember, rememberHere]) { keep(TOKEN, token); keep(CODE, code); } }
 const plain = (code: string) => code.toUpperCase().replace(/[^A-Z0-9]/g, "");
 export const chatWithCode = (code: string) => joinedChats().find((c) => c.code && plain(c.code) === plain(code)) ?? null;
 

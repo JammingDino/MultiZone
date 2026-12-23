@@ -12,7 +12,7 @@ import { imeEnter } from "@/lib/keyboard";
 import { paintTheme } from "@/lib/themeDom";
 import type { SharePerson } from "@/lib/types";
 import type { ThemePrefs } from "@/store/app";
-import { CODE, chatWithCode, forgetChat, fromBoard, keepChat, linkCode, TOKEN } from "./chats";
+import { beOn, chatHere, chatWithCode, forgetChat, fromBoard, keepChat, linkCode } from "./chats";
 import { guestTheme, MODE, readTheme, system, THEME } from "./theme";
 import { thread } from "./thread";
 import { UnitView } from "./units";
@@ -115,8 +115,7 @@ function Join({ theme, why, onIn }: { theme: ReturnType<typeof useTheme>; why: s
       return location.replace(`/guest/board#${code}`);
     }
     token = r.body.token;
-    remember(TOKEN, token);
-    remember(CODE, code);
+    beOn(token, code);
     history.replaceState(null, "", location.pathname + location.search);
     await onIn();
   };
@@ -384,7 +383,7 @@ function Page() {
   const enter = useCallback(async () => {
     const r = await call<Room>("GET", "/me");
     if (r.status === 200 || r.status === 401) setAway("");
-    if (r.status === 200) { if (r.body.theme) theme.wear(r.body.theme); keepChat({ chat: r.body.chat.id, token, code: recall(CODE) ?? "" }); setRoom(r.body); return; }
+    if (r.status === 200) { if (r.body.theme) theme.wear(r.body.theme); keepChat({ chat: r.body.chat.id, token, code: chatHere().code }); setRoom(r.body); return; }
     if (r.status === 401) { forgetChat(token); token = ""; setWhy("Your invite has ended. Ask the host for a new link."); return; }
     // Out of reach is not the end of it: the invite is kept, and the host asked again.
     setAway(r.body.error ?? "Couldn't open the chat.");
@@ -395,8 +394,8 @@ function Page() {
     // Someone who joined before comes straight back in as themselves, unless the link is for another chat.
     const code = linkCode();
     const known = code ? chatWithCode(code) : null;
-    if (known) { remember(TOKEN, known.token); remember(CODE, known.code); }
-    token = known?.token ?? (code && code !== recall(CODE) ? "" : recall(TOKEN) ?? "");
+    if (known) beOn(known.token, known.code);
+    token = known?.token ?? (code && code !== chatHere().code ? "" : chatHere().token);
     if (token) void enter(); else setWhy("");
   }, [enter]);
   if (room) return <Room first={room} theme={theme} onOut={() => { token = ""; history.replaceState(null, "", location.pathname + location.search); setRoom(null); setWhy(""); }} />;

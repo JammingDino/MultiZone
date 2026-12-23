@@ -4,7 +4,7 @@ import test, { after } from "node:test";
 import assert from "node:assert/strict";
 import { createServer as http } from "node:http";
 import { createServer } from "vite";
-import { chatWithCode, codeIn, CHATS, forgetChat, joinedChats, keepChat, linkCode, parseChats, TOKEN } from "../src/guest/chats.ts";
+import { beOn, chatHere, chatWithCode, codeIn, CHATS, forgetChat, joinedChats, keepChat, linkCode, parseChats, TOKEN } from "../src/guest/chats.ts";
 import { events, follow } from "../src/guest/stream.ts";
 
 const T = (c) => c.repeat(64);
@@ -31,6 +31,18 @@ test("a chat that ended is forgotten here and on its own page, and no other is",
   forgetChat(T("2"));
   assert.equal(storage.getItem(TOKEN), T("9"));
   assert.equal(storage.getItem(CHATS), null, "nothing left: nothing kept");
+});
+
+test("two tabs on two chats each come back to their own", () => {
+  const tab = () => { const m = new Map(); return { getItem: (k) => m.get(k) ?? null, setItem: (k, v) => void m.set(k, String(v)), removeItem: (k) => void m.delete(k) }; };
+  const one = tab(), two = tab(), on = (t) => { globalThis.sessionStorage = t; };
+  on(one); beOn(T("1"), "AAAA-BBBB-CCCC");
+  on(two); beOn(T("2"), "DDDD-EEEE-FFFF");
+  on(one); assert.deepEqual(chatHere(), { token: T("1"), code: "AAAA-BBBB-CCCC" });
+  forgetChat(T("1"));
+  assert.equal(chatHere().token, "", "a chat that ended is not followed by the other tab's");
+  on(tab()); assert.equal(chatHere().token, T("2"), "a new tab: the last chat");
+  storage.removeItem(TOKEN);
 });
 
 test("what is stored may be nonsense, and nothing in it can break the header", () => {
@@ -156,7 +168,7 @@ test("a code opened on the wrong page (a board's on the chat page, or the other 
   const { readFileSync } = await import("node:fs");
   const src = (f) => readFileSync(new URL(`../src/guest/${f}`, import.meta.url), "utf8");
   assert.match(src("chat.tsx"), /remember\(BOARD_KEY, JSON\.stringify\(\{ token: r\.body\.token, code \}\)\);\s*return location\.replace\(`\/guest\/board#/);
-  assert.match(src("board.ts"), /remember\(TOKEN, r\.token\); remember\(CODE, code\); location\.replace\(`\/guest#/);
+  assert.match(src("board.ts"), /beOn\(r\.token, code\); location\.replace\(`\/guest#/);
 });
 
 test("an address whose code can't be read opens the page with an empty code, never a blank page", () => {

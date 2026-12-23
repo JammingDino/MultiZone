@@ -42,7 +42,8 @@ async function open(h, { local = store(), session = store(), joined = true } = {
   Object.assign(globalThis, {
     document: doc, localStorage: local, sessionStorage: session, EventSource: Stream, devicePixelRatio: 1, location: { search: "", hash: "", pathname: "/guest/board", replace() {}, assign: () => page.fire("pagehide"), reload() {} },
     matchMedia: () => page, addEventListener: (n, f) => page.addEventListener(n, f), removeEventListener() {}, requestAnimationFrame: (f) => setTimeout(f, 0), prompt: () => page.typed,
-    fetch: async (url, { method = "GET", body } = {}) => {
+    fetch: async (url, { method = "GET", body, headers = {} } = {}) => {
+      h.last = headers.Authorization;
       await sleep(1);
       if (h.down) throw new TypeError("Failed to fetch");
       const path = url.replace("/api/guest", ""), sent = typeof body === "string" ? JSON.parse(body) : body;
@@ -173,4 +174,13 @@ test("the ink follows the device from light to dark", async () => {
   p.page.fire("change");
   await sleep(50);
   assert.ok(p.$("cv").painted.length);
+});
+
+test("two tabs on two boards each come back to their own", async () => {
+  const kept = (c) => JSON.stringify({ token: c.repeat(32), code: `${c.repeat(4)}-EFGH-JKMN` }), local = store(), one = store();
+  one.setItem("mz-guest-board", kept("A")); local.setItem("mz-guest-board", kept("B"));
+  const h = host(), p = await open(h, { local, session: one });
+  assert.equal(h.last, `Bearer ${"A".repeat(32)}`);
+  p.es().send("ended");
+  assert.equal(local.getItem("mz-guest-board"), kept("B"), "the other tab's invite is kept");
 });
