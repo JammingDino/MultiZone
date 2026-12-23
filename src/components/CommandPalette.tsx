@@ -32,6 +32,7 @@ import {
   LayoutGrid,
   SplitSquareHorizontal,
   Archive,
+  FileDown,
 } from "lucide-react";
 import { startSideBySide } from "@/components/Home/SideBySide";
 import { openGoals } from "@/components/Goals/openGoals";
@@ -52,7 +53,7 @@ import { EmptyState } from "@/components/common/EmptyState";
 import { openSettingAt } from "@/components/Settings/SettingsSearch";
 import { SETTINGS_INDEX } from "@/lib/settingsIndex.generated";
 import { fuzzyMatch, scoreSetting } from "@/lib/settingsSearch";
-import { newBoard, newNotebook, openBoard, openTheGrid } from "@/components/Sidebar/BoardList";
+import { importWorkings, newBoard, newNotebook, openBoard, openTheGrid } from "@/components/Sidebar/BoardList";
 import { openBoardMenu } from "@/components/Sidebar/BoardOptions";
 import { reportError } from "@/lib/reportError";
 import { isTauri } from "@tauri-apps/api/core";
@@ -176,6 +177,8 @@ function Palette() {
       { id: "act:side", label: "Side by side", detail: "Ask two models the same thing and read both answers", group: "Actions", icon: <SplitSquareHorizontal size={14} />, run: go(startSideBySide) },
       { id: "act:board", label: "New board", detail: "Draw, sketch flowcharts, mark up PDFs", group: "Actions", icon: <PenLine size={14} />,
         run: go(() => void newBoard().catch(reportError("Couldn't make the board"))) },
+      ...(phoneStandalone() ? [] : [{ id: "act:workings", label: "Import a Workings board…", detail: "Open a .dpo or .board file as a new board", group: "Actions" as const, icon: <FileDown size={14} />,
+        run: go(() => void importWorkings().catch(reportError("Couldn't import the board"))) }]),
       { id: "act:grid", label: "The Grid", detail: "A board of your chats: what's running, each goal and each project, kept up to date", group: "Actions", icon: <LayoutGrid size={14} />,
         run: go(() => void openTheGrid().catch(reportError("Couldn't make The Grid"))) },
       { id: "act:goal", label: "New goal…", detail: "A multi-day goal: a lead plans, workers do it, you review cards", group: "Actions", icon: <Flag size={14} />,

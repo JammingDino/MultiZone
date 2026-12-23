@@ -1,16 +1,13 @@
 import { useEffect, useRef, useState } from "react";
-import { FileDown, PenLine, Plus } from "lucide-react";
+import { PenLine, Plus } from "lucide-react";
 import { useApp } from "@/store/app";
 import type { Board } from "@/lib/types";
 import { boardTab } from "@/lib/tabLayout";
 import { boardThumb, thumbNow } from "@/lib/boardThumbs";
 import { shortTime, type SideRow } from "@/lib/sideList";
-import { phoneStandalone } from "@/lib/remote/phone";
-import { reportError } from "@/lib/reportError";
-import { importWorkings } from "./BoardList";
 import { renameBoard, useBoardOpen, useBoardPress } from "./BoardRow";
 import { openBoardMenu } from "./BoardOptions";
-import { RowMore, SIDEBAR_ROW, TitleInput } from "./rows";
+import { RowMore, TitleInput } from "./rows";
 
 /** The Boards tab: every board as a small picture of itself, newest first, and a new one last. */
 export function BoardTiles({ rows, now, onNew }: { rows: SideRow[]; now: number; onNew: () => void }) {
@@ -26,13 +23,6 @@ export function BoardTiles({ rows, now, onNew }: { rows: SideRow[]; now: number;
         </div>
       </div>
       {rows.length === 0 && <p className="px-1 pt-3 text-xs text-[var(--color-text-muted)]">Draw, sketch flowcharts and mark up PDFs. Every board shows here as a picture of itself.</p>}
-      {!phoneStandalone() && (
-        <button type="button" data-row="" tabIndex={-1} onClick={() => void importWorkings().catch(reportError("Couldn't import the board"))}
-          className={`${SIDEBAR_ROW} mt-2 text-xs text-[var(--color-text-muted)] hover:bg-[var(--color-panel-hover)] hover:text-[var(--color-text)]`}>
-          <FileDown size={15} className="shrink-0" />
-          Import a Workings board
-        </button>
-      )}
     </>
   );
 }

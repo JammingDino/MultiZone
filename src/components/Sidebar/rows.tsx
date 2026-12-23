@@ -1,23 +1,32 @@
-import { useState } from "react";
+import { useMemo, useState } from "react";
 import { ChevronRight } from "lucide-react";
 import { Popover, pointRect } from "@/components/common/Popover";
 import { byId } from "@/lib/byId";
+import { markInk, mix, paletteOf } from "@/lib/gridTheme";
 import { useApp } from "@/store/app";
 
 /**
  * The sidebar's one row shape (0.18.1): projects, chats, boards, branches and the
  * "show more" line are all this height and size, so the list reads as one
- * list rather than a stack of differently-sized ones.
+ * list rather than a stack of differently-sized ones. `--row-in` moves what is in a row to the right and leaves its box
+ * the full width, so the chosen row is marked from the same edge in every list.
  */
-export const SIDEBAR_ROW = "group flex h-9 coarse:h-11 w-full shrink-0 cursor-pointer items-center gap-[0.5625rem] rounded-[7px] px-[0.5625rem] text-left text-sm transition-colors";
+export const SIDEBAR_ROW = "group flex h-9 coarse:h-11 w-full shrink-0 cursor-pointer items-center gap-[0.5625rem] rounded-[7px] pl-[calc(0.5625rem+var(--row-in,0rem))] pr-[0.5625rem] text-left text-sm transition-colors";
 /** That height in rem, for the empty box that stands for rows out of view. */
 export const rowHeight = () => (matchMedia("(pointer: coarse)").matches ? 2.75 : 2.25);
 /** A name in the list: near the full text colour, and all of it when it is the one open. */
 export const rowTone = (active: boolean) => active
   ? "bg-[color-mix(in_srgb,var(--color-accent)_16%,transparent)] text-[var(--color-text)]"
   : "text-[color-mix(in_srgb,var(--color-text)_86%,var(--color-text-muted))] hover:bg-[var(--color-panel-hover)] hover:text-[var(--color-text)]";
-/** A board's pencil: its project's colour, else the accent lifted towards the text so it reads on every theme. */
-export const boardTint = (project: string | null | undefined) => project ?? "color-mix(in srgb, var(--color-accent) 75%, var(--color-text))";
+/** The colours of the list's small marks, clear on every theme whatever colour was picked: a project's, and a board's pencil. */
+export function useMarks() {
+  const theme = useApp((s) => s.theme);
+  return useMemo(() => {
+    const p = paletteOf(theme);
+    const project = (x: { accentColor: string | null }) => markInk(x.accentColor ?? p.accent, p);
+    return { project, board: (x: { accentColor: string | null } | null | undefined) => (x ? project(x) : markInk(mix(p.accent, p.text, 0.25), p)) };
+  }, [theme]);
+}
 
 /** The sidebar's one disclosure glyph: points right when closed, down when open. */
 export function Disclosure({ open }: { open: boolean }) {
@@ -167,10 +176,11 @@ export function ContextMenu({
 /** The project a chat or board is in, at the top of its menu: in the list only a colour says it, and a finger can't hover. */
 export function MenuHead({ projectId }: { projectId: string | null | undefined }) {
   const project = useApp((s) => byId(s.projects, projectId));
+  const marks = useMarks();
   if (!project) return null;
   return (
     <p className="mb-1 flex items-center gap-2 border-b border-[var(--color-border)] px-3 pb-1.5 pt-0.5 text-xs text-[var(--color-text-muted)]">
-      <span className="h-2 w-2 shrink-0 rounded-[2px]" style={{ background: project.accentColor ?? "var(--color-accent)" }} />
+      <span className="h-2 w-2 shrink-0 rounded-[2px]" style={{ background: marks.project(project) }} />
       <span className="min-w-0 max-w-[14rem] truncate">In {project.name}</span>
     </p>
   );

@@ -22,7 +22,7 @@ import { DeleteLockedDialog, LockDialog, RemoveLockDialog, closeLock, keptGoes }
 import { useZoneById } from "@/lib/zoneById";
 import { BoardRow } from "./BoardRow";
 import { openOnPress, openedByPress, undoPress } from "./press";
-import { ContextMenu, Disclosure, MenuHead, RowEnd, SIDEBAR_ROW, ShowMore, TitleInput, rowHeight, rowTone } from "./rows";
+import { ContextMenu, Disclosure, MenuHead, RowEnd, SIDEBAR_ROW, ShowMore, TitleInput, rowHeight, rowTone, useMarks } from "./rows";
 const openBoard = (id: string) => useApp.getState().updateTabLayout((l) => openTab(l, boardTab(id)));
 
 interface Props {
@@ -64,6 +64,7 @@ export function ChatList({ rows, kids: childrenByParent, onSelect, mark, now, li
     })),
   );
   const zoneOf = useZoneById();
+  const marks = useMarks();
   const regenerating = useApp((s) => s.regeneratingTitles);
   const pendingApprovalByChat = useApp((s) => s.pendingApprovalByChat);
   const interruptedByChat = useApp((s) => s.interruptedByChat);
@@ -199,7 +200,7 @@ export function ChatList({ rows, kids: childrenByParent, onSelect, mark, now, li
         when={shortTime(chat.updatedAt, now)}
         mark={depth > 0 ? "none" : mark === "project" && !project ? "board" : mark}
         project={mark === "project" ? project?.name ?? null : null}
-        tint={mark === "project" && project ? project.accentColor ?? "var(--color-accent)" : null}
+        tint={mark === "project" && project ? marks.project(project) : null}
         kids={kids.length}
         branchesOpen={branchesOpen}
         subchatZone={subchatZone?.name ?? null}
@@ -210,7 +211,8 @@ export function ChatList({ rows, kids: childrenByParent, onSelect, mark, now, li
       />
     );
     return (
-      <div key={chat.id}>
+      // A branch's bar says where it hangs, so only the first row of a tree is moved in.
+      <div key={chat.id} className={depth > 0 ? "[--row-in:0rem]" : undefined}>
         {depth > 0 ? (
           <div
             className="border-l-2 pl-1"
@@ -224,7 +226,7 @@ export function ChatList({ rows, kids: childrenByParent, onSelect, mark, now, li
         {kids.length > 0 && branchesOpen && (
           // Indent is capped (#12): a deep sub-agent tree otherwise walked the
           // title off the right-hand edge one level at a time.
-          <div className={depth < 4 ? "ml-3" : ""}>{kids.map((k) => renderChat(k, depth + 1))}</div>
+          <div className={depth < 4 ? "ml-[calc(0.75rem+var(--row-in,0rem))]" : ""}>{kids.map((k) => renderChat(k, depth + 1))}</div>
         )}
       </div>
     );
@@ -233,7 +235,7 @@ export function ChatList({ rows, kids: childrenByParent, onSelect, mark, now, li
   const renderRow = (r: SideRow) => {
     if (r.chat) return renderChat(r.chat, 0);
     const project = byId(projects, r.projectId);
-    return <BoardRow key={r.key} board={r.board} when={shortTime(r.at, now)} tint={project ? project.accentColor ?? "var(--color-accent)" : null} project={project?.name ?? null}
+    return <BoardRow key={r.key} board={r.board} when={shortTime(r.at, now)} tint={marks.board(project)} project={project?.name ?? null}
       editing={editingId === r.key} setEditing={setEditingId} />;
   };
 

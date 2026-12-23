@@ -10,7 +10,7 @@ import { archiveProject } from "@/lib/archiveActions";
 import { useShallow } from "zustand/react/shallow";
 import * as api from "@/lib/tauri";
 import { ChatList } from "./ChatList";
-import { ContextMenu, RowMore, SIDEBAR_ROW, ShowMore } from "./rows";
+import { ContextMenu, RowMore, SIDEBAR_ROW, ShowMore, useMarks } from "./rows";
 import { BoardTiles } from "./BoardTiles";
 import { ChatSearch } from "./ChatSearch";
 import { phoneStandalone } from "@/lib/remote/phone";
@@ -336,7 +336,7 @@ export function Sidebar() {
                     onContextMenu={(e) => openProjectMenu(e, s.id)}
                   />
                   {/* A project shows its five latest; the rest are a click away, so a busy one doesn't push the others off the screen. */}
-                  {isOpen && s.rows.length > 0 && <div className="pl-[1.0625rem]">{list(s.rows, "board", filtering ? undefined : 5)}</div>}
+                  {isOpen && s.rows.length > 0 && <div className="[--row-in:1.0625rem]">{list(s.rows, "board", filtering ? undefined : 5)}</div>}
                   {isOpen && s.rows.length === 0 && (
                     <div className="pl-[1.6875rem]"><EmptyLine text="Nothing in it yet." action="New chat" onClick={() => newChat(s.id)} /></div>
                   )}
@@ -489,7 +489,7 @@ function ProjectRow({ project, count, isOpen, onToggle, onNewChat, onContextMenu
       className={`${SIDEBAR_ROW} mt-1 select-none pr-0! font-semibold text-[var(--color-text)] hover:bg-[var(--color-panel-hover)]`}>
       <div role="button" tabIndex={-1} data-row="" aria-expanded={isOpen} className="flex min-w-0 flex-1 items-center gap-[0.5625rem] self-stretch">
         <span className="flex w-4 shrink-0 justify-center">
-          <Folder size={16} style={{ color: project.accentColor ?? "var(--color-accent)" }} />
+          <Folder size={16} style={{ color: useMarks().project(project) }} />
         </span>
         <span className="min-w-0 flex-1 truncate" title={project.name}>{project.name}</span>
       </div>

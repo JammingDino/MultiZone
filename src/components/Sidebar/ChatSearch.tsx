@@ -9,7 +9,7 @@ import { shortTime } from "@/lib/sideList";
 import { phoneNow } from "@/lib/mobileLayout";
 import { openBoard } from "./BoardList";
 import { openBoardMenu } from "./BoardOptions";
-import { boardTint } from "./rows";
+import { useMarks } from "./rows";
 import type { SearchHit } from "@/lib/types";
 
 /**
@@ -140,6 +140,7 @@ export function ChatSearch({
 
   const boards = useApp((s) => s.boards);
   const projects = useApp((s) => s.projects);
+  const marks = useMarks();
   const drawn = useMemo(() => {
     const words = query.toLowerCase().split(/\s+/).filter(Boolean);
     return words.length ? boards.filter((b) => words.every((w) => b.title.toLowerCase().includes(w))).slice(0, 10) : [];
@@ -196,7 +197,7 @@ export function ChatSearch({
           {drawn.map((b) => (
             <li key={b.id}>
               <button onClick={() => { openBoard(b.id); if (phoneNow()) useApp.getState().setSidebarOpen(false); }} onContextMenu={(e) => openBoardMenu(e, b.id)} className="flex w-full items-center gap-1.5 rounded-md px-2 py-1.5 text-left text-xs font-medium transition hover:bg-[var(--color-panel-hover)] coarse:min-h-10">
-                <PenLine role="img" aria-label="Board" size={13} className="shrink-0" style={{ color: boardTint(projects.find((p) => p.id === b.projectId)?.accentColor) }} />
+                <PenLine role="img" aria-label="Board" size={13} className="shrink-0" style={{ color: marks.board(projects.find((p) => p.id === b.projectId)) }} />
                 <span className="min-w-0 flex-1 truncate">{b.title}</span>{when(b.updatedAt)}
               </button>
             </li>

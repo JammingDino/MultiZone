@@ -95,7 +95,7 @@ export interface LookColours {
 /** Who speaks, in the order they are first heard: as the bars of a notebook's strip and, dark or deep enough to read, their names. */
 export const SPEAKERS = ["#4fb3f6", "#f5b94a", "#49c990", "#dd86ee", "#f4808f", "#9a9bf7"];
 /** `c` taken towards black or white, whichever reads on every one of `on`, until it does at `least` to 1. */
-function strong(c: string, on: string[], least: number): string {
+export function strong(c: string, on: string[], least: number): string {
   const to = contrast("#000000", on[0]!) > contrast("#ffffff", on[0]!) ? "#000000" : "#ffffff";
   for (let k = 0; k < 1; k += 0.04) { const x = mix(c, to, k); if (on.every((b) => contrast(x, b) >= least)) return x; }
   return to;
@@ -115,6 +115,10 @@ export function lookColours(look: GridLook, p: GridPalette): LookColours {
     tint: look === "colour" ? p.accent : look === "glance" ? p.panel : p.bg, a: look === "colour" ? 0.11 : look === "glance" ? 0.62 : 0,
     note, noteRow, noteMute: strong(p.textMuted, [note, noteRow], 4.5), speakers };
 }
+
+/** A colour someone picked as a small mark in a list (a project's square, folder or pen): itself where it shows at 3 to 1 on a row
+ *  and on one under the pointer, else darkened (lightened on a dark theme) until it does. The colour itself is kept everywhere else. */
+export const markInk = (colour: string, p: GridPalette) => strong(colour, [p.panel, p.panelHover], 3);
 
 /**
  * Every state's colours as CSS: an element says its state (`data-tone`) and wears `--gc-…`. One small style sheet for all
