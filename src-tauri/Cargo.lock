@@ -3516,6 +3516,7 @@ dependencies = [
  "ignore",
  "image",
  "libc",
+ "libsqlite3-sys",
  "mdns-sd",
  "notify",
  "notify-debouncer-mini",

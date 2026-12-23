@@ -228,6 +228,8 @@ windows = { version = "0.61", features = ["Win32_Foundation", "Win32_Graphics_Dw
 # Checkpoint tests write real files and restore them — the behaviour under test
 # is filesystem behaviour, so a mock of it would prove nothing.
 tempfile = "3"
+# For `test_sqlite.rs` only; the version sqlx already builds.
+libsqlite3-sys = "0.30"
 
 [features]
 default = ["custom-protocol"]
@@ -244,6 +246,14 @@ custom-protocol = ["tauri/custom-protocol"]
 [profile.dev.package.sha2]
 opt-level = 3
 [profile.dev.package.hmac]
+opt-level = 3
+# SQLite and sqlx too: most tests make a database by running every migration, which took about
+# 4 s each with SQLite unoptimised. They are built once and then cached, so a rebuild pays nothing.
+[profile.dev.package.libsqlite3-sys]
+opt-level = 3
+[profile.dev.package.sqlx-core]
+opt-level = 3
+[profile.dev.package.sqlx-sqlite]
 opt-level = 3
 
 [profile.release]
