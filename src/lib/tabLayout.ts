@@ -125,6 +125,17 @@ export function focusedGroup(layout: TabLayout): TabGroup {
   return all.find((g) => g.id === layout.focused && holdsContent(g)) ?? all.find(holdsContent) ?? all[0];
 }
 
+/**
+ * The chat the app is about, which the side panes follow: the one in front of the focused pane. A board, file or
+ * Settings there keeps the chat it was reached from (`kept`); with none kept, the chat on screen beside it, or the
+ * Files pane said "Open a chat" next to an open one (T220).
+ */
+export function activeChat(layout: TabLayout, kept: string | null): string | null {
+  const front = focusedGroup(layout).active;
+  if (!isAuxTab(front)) return chatOf(front);
+  return kept ?? allGroups(layout).map((g) => chatOf(g.active)).find(Boolean) ?? null;
+}
+
 /** The focused group if it is tiled, else the first tiled one: what a split splits. */
 function tiledFocus(layout: TabLayout): TabGroup {
   const tiled = groups(layout.root);
