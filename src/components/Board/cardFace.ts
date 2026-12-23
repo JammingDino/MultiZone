@@ -105,7 +105,7 @@ export function drawFar(host: HTMLElement, w: FarWords | null, sw = 0, sh = 0): 
   if (p.marks === "under") foot.append(marks(w.rows!));
   if (p.bar) foot.append(w.strip ? farStrip(w.strip) : stepBar(w.steps!));
   if (p.now) { const now = el("div", "mz-far-now", w.now); now.style.webkitLineClamp = String(p.now); foot.append(now); }
-  if (p.sub) foot.append(el("div", "mz-far-sub", w.sub));
+  if (p.sub) foot.append(el("div", "mz-far-sub", w.now && w.tone === "needs" && !p.now && only ? w.word : w.sub)); // no room for what it asks: that it asks, not since when
   if (p.rows) {
     const all = w.rows!, room = p.rows * p.cols, list = el("div", "mz-far-rows"), at = all.findIndex((r) => r.state !== "finished"), from = Math.max(0, Math.min(room > 2 ? at - 1 : at, all.length - room)), cut = all.length > room && room > 2, shown = all.slice(from, from + room - (cut ? 1 : 0)); // from the last one finished on, or only the one it is at
     list.style.gridTemplateColumns = cut && p.rows === 1 && p.cols > 1 ? `repeat(${p.cols - 1}, minmax(0, auto)) auto` : `repeat(${p.cols}, minmax(0, 1fr))`; // each as wide as its words, so a short name leaves room for a long one

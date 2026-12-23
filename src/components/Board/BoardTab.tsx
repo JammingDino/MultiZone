@@ -3010,7 +3010,10 @@ function OpenBoard({ boardId, onGone }: { boardId: string; onGone: () => void })
     commit([...strokes.current, { t: "notebook", notebook: id, x: Math.round(x), y: Math.round(y), w: FRESH[0], h: FRESH[1] }]);
     sel.current = [strokes.current.length - 1]; setSelN(1); setTool("select"); redraw();
   };
-  const newNote = (x: number, y: number) => api.createNotebook({ boardId, new: true, card: false }).then((n) => putNote(n.id, x, y), (e) => setNote(plainError(e)));
+  const newNote = (x: number, y: number) => api.createNotebook({ boardId, new: true, card: false }).then((n) => {
+    putNote(n.id, x, y);
+    if (window.matchMedia("(max-width: 640px)").matches) { sel.current = []; setSelN(0); redraw(); setNoteSheet(n.id); } // too small to record from there: it fills the screen, as when it is tapped
+  }, (e) => setNote(plainError(e)));
   /** The board's notebook button: a new recording's card in the middle, or the one here nothing was recorded in yet. */
   const openNotebook = () => {
     setMoreOpen(false);

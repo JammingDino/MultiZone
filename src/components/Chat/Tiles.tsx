@@ -918,8 +918,10 @@ function TabOverflow({ ws }: { ws: WorkspaceHandle }) {
     const strip = ref.current?.closest('[data-trellis-part="tabbar"]')?.querySelector<HTMLElement>('[data-trellis-part="tabs"]');
     if (!strip) return;
     const measure = () => {
-      const tabs = [...strip.querySelectorAll<HTMLElement>('[data-trellis-part="tab"]')];
-      const ids = clippedTabs(strip.getBoundingClientRect(), tabs.map((t) => t.getBoundingClientRect())).map((i) => tabs[i].dataset.view ?? "");
+      const tabs = [...strip.querySelectorAll<HTMLElement>('[data-trellis-part="tab"]')], box = strip.getBoundingClientRect(), rects = tabs.map((t) => t.getBoundingClientRect());
+      const ids = clippedTabs(box, rects).map((i) => tabs[i].dataset.view ?? "");
+      // Less than an icon of it in sight: it is in the list, and half a mark beside the tab in front only looks broken.
+      tabs.forEach((t, i) => t.toggleAttribute("data-sliver", clippedTabs(box, [rects[i]]).length > 0 && Math.min(rects[i].right, box.right) - Math.max(rects[i].left, box.left) < 24));
       setCut((was) => (was.join("\n") === ids.join("\n") ? was : ids));
     };
     // Never in the middle of a change: reading sizes there made the page lay itself out an extra time on every chat switch.

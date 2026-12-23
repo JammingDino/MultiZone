@@ -505,19 +505,19 @@ function ProjectForm({
               <button type="button" onClick={() => openFold("chats")} title="Change what it says about this project" className={contextSnippet.trim() ? "about" : ""}>
                 {contextSnippet.trim() || "Say what this project is"}
               </button>
+              <div className="flex max-w-full flex-wrap items-center gap-x-4 gap-y-1">
               {!ALONE && (directory && !remote ? (
                 <button type="button" onClick={() => void api.openPath(directory).catch(reportError("Couldn't open the folder"))} title={`Open ${directory}`} className="folder"><Folder size={13} aria-hidden /> <span>{shortDir(directory)}</span></button>
               ) : (
                 <button type="button" onClick={() => openFold("folder")} title={directory ?? undefined} className="folder"><Folder size={13} aria-hidden /> <span>{directory ? shortDir(directory) : "Add a folder"}</span></button>
               ))}
               <ProjectCost projectId={project.id} />
+              </div>
+              {project.archivedAt && <ArchivedLine className="mt-1" onBack={() => void setProjectArchived(project, false).catch(reportError("Couldn't bring it back"))} />}
             </div>
           )}
         </header>
 
-        {project?.archivedAt && (
-          <div className="mt-4"><ArchivedLine onBack={() => void setProjectArchived(project, false).catch(reportError("Couldn't bring it back"))} /></div>
-        )}
         {project && <ProjectWork project={project} />}
 
         <div className="mz-pj-set">

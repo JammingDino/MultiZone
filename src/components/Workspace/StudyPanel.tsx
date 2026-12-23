@@ -180,37 +180,39 @@ export function StudyPanel({ projectId }: { projectId: string }) {
   const sheets = overview.sets.filter((s) => s.kind === "cheatsheet");
   const scratchpad = overview.sets.filter((s) => s.kind === "scratchpad");
 
+  const start = (!overview.indexed || byWords) && (
+    <div className="rounded-lg border border-[var(--color-border)] bg-[var(--color-bg)] p-3" data-study-start={step}>
+      <div className="text-sm font-medium text-[var(--color-text)]">
+        {step === "add" ? "Add what you're studying" : step === "model" ? "Your files are in" : "Your files can't be searched yet"}
+      </div>
+      <p className="mt-0.5 text-[var(--color-text-muted)]">
+        {step === "add"
+          ? `Notes, slides, a chapter. Chats here answer only from these, and say which one.${onThisComputer ? "" : phoneStandalone() ? " Paste a link to a page below." : " Add files on your computer, or paste a link below."}`
+          : step === "model"
+            ? "Chats search them by words and show where an answer came from. With an embedding model they also find passages that put it another way."
+            : `Chats can open them one at a time. ${onThisComputer ? "Read them once, and chats can" : "Read them on your computer, and chats can"} search them all and show where an answer came from.`}
+      </p>
+      {(step === "model" || onThisComputer) && (
+        <button
+          type="button"
+          disabled={adding}
+          onClick={() => {
+            if (step === "add") void addSources();
+            else if (step === "read") void read([]);
+            else { setSettingsTab("knowledge"); openSettings(); }
+          }}
+          className={`mt-2 flex w-full items-center justify-center gap-1.5 rounded border px-3 py-1.5 text-xs coarse:min-h-11 coarse:text-sm font-medium disabled:opacity-60 ${overview.dueCount ? "border-[var(--color-border)] hover:border-[var(--color-accent)]" : "border-transparent bg-[var(--color-accent-fill)] text-[var(--color-on-accent)]"}`}
+        >
+          {adding ? <Loader2 size={12} className="animate-spin" /> : step === "add" ? <FilePlus size={12} /> : null}
+          {adding ? "Reading…" : step === "add" ? "Add files" : step === "model" ? "Choose the model" : "Read them now"}
+        </button>
+      )}
+    </div>
+  );
+
   return (
     <div className="flex flex-col gap-3">
-      {(!overview.indexed || byWords) && (
-        <div className="rounded-lg border border-[var(--color-border)] bg-[var(--color-bg)] p-3" data-study-start={step}>
-          <div className="text-sm font-medium text-[var(--color-text)]">
-            {step === "add" ? "Add what you're studying" : step === "model" ? "Your files are in" : "Your files can't be searched yet"}
-          </div>
-          <p className="mt-0.5 text-[var(--color-text-muted)]">
-            {step === "add"
-              ? `Notes, slides, a chapter. Chats here answer only from these, and say which one.${onThisComputer ? "" : phoneStandalone() ? " Paste a link to a page below." : " Add files on your computer, or paste a link below."}`
-              : step === "model"
-                ? "Chats search them by words and show where an answer came from. With an embedding model they also find passages that put it another way."
-                : `Chats can open them one at a time. ${onThisComputer ? "Read them once, and chats can" : "Read them on your computer, and chats can"} search them all and show where an answer came from.`}
-          </p>
-          {(step === "model" || onThisComputer) && (
-            <button
-              type="button"
-              disabled={adding}
-              onClick={() => {
-                if (step === "add") void addSources();
-                else if (step === "read") void read([]);
-                else { setSettingsTab("knowledge"); openSettings(); }
-              }}
-              className={`mt-2 flex w-full items-center justify-center gap-1.5 rounded border px-3 py-1.5 text-xs coarse:min-h-11 coarse:text-sm font-medium disabled:opacity-60 ${overview.dueCount ? "border-[var(--color-border)] hover:border-[var(--color-accent)]" : "border-transparent bg-[var(--color-accent-fill)] text-[var(--color-on-accent)]"}`}
-            >
-              {adding ? <Loader2 size={12} className="animate-spin" /> : step === "add" ? <FilePlus size={12} /> : null}
-              {adding ? "Reading…" : step === "add" ? "Add files" : step === "model" ? "Choose the model" : "Read them now"}
-            </button>
-          )}
-        </div>
-      )}
+      {!overview.dueCount && start}
 
       {/* What is due — the number that matters. */}
       {overview.cardCount > 0 && (
@@ -249,6 +251,8 @@ export function StudyPanel({ projectId }: { projectId: string }) {
         )}
       </div>
       )}
+
+      {!!overview.dueCount && start}
 
       {overview.reviews.length > 0 && <TopicReviews reviews={overview.reviews} />}
 
