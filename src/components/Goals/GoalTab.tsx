@@ -170,7 +170,7 @@ function NewGoal() {
           ))}
         </div>
       )}
-      <div aria-label="Kind of goal" role="group"><OptionCards value={kind} onChange={setKind} options={[["code", "Code (a git folder)"], ["general", "Research, writing or planning"]]} /></div>
+      <div aria-label="Kind of goal" role="group"><OptionCards value={kind} onChange={setKind} options={[["code", "Code"], ["general", "Research, writing or planning"]]} /></div>
       <label className="block text-xs text-[var(--color-text-muted)]">{code ? "What should be true when it's done?" : "What's the goal?"}
         <textarea className={`${INPUT} mt-1 min-h-[5.625rem]`} value={description} onChange={(e) => setDescription(e.target.value)}
           placeholder={code ? "Give the phone app every settings page the computer has" : "Find the best mirrorless camera under $1500 for travel"} />
