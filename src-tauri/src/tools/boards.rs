@@ -1027,7 +1027,7 @@ pub async fn add_graph_edits(db: &SqlitePool, board_id: &str, g: &Graph, marks: 
         all.extend(added);
         if !edits.is_empty() { drop_items(&mut all, &gone); } // after the edges above named items by number; relinks moved items' arrows
         crate::handover::gate(b.items.as_ref().unwrap_or(&Value::Null), &mut all); // an agent's arrow is a line until the owner connects it
-        match boards::update(db, board_id, &json!({ "items": all, "baseRev": b.updated_at, "knows": ["chat"] })).await {
+        match boards::update(db, board_id, &json!({ "items": all, "baseRev": b.updated_at, "knows": boards::GRID_KINDS })).await {
             Err(AppError::Conflict(_)) => continue,
             r => return Ok((r?, n, edits.len(), b.updated_at)),
         }
@@ -1493,6 +1493,17 @@ mod tests {
         let e = say(&pool, "c-num", json!({ "board_id": b.id, "edges": [{ "from": "#0", "to": "#1" }] })).await;
         assert!(e.is_err(), "nor does an arrow join by them: {e:?}");
         assert_eq!(words(&pool, &b.id).await, ["Box 2", "Box 3", "Note"]);
+    }
+
+    #[tokio::test]
+    async fn a_card_an_agent_deletes_is_gone_whatever_kind_it_is() {
+        let pool = SqlitePool::connect("sqlite::memory:").await.unwrap();
+        sqlx::migrate!("./migrations").run(&pool).await.unwrap();
+        for (t, key, of) in [("chat", "chat", "c"), ("goal", "goal", "g"), ("widget", "kind", "needs"), ("window", "tab", "goal:all"), ("auto", "trigger", "t"), ("notebook", "notebook", "n")] {
+            let b = boards::create(&pool, &json!({ "title": t, "items": [{ "t": t, "id": "x", key: of, "x": 0, "y": 0, "w": 90, "h": 90 }] })).await.unwrap();
+            let (a, ..) = edit(&pool, &b.id, json!([{ "item": "#0", "delete": true }])).await.unwrap();
+            assert_eq!(a.items.unwrap(), json!([]), "{t}");
+        }
     }
 
     #[tokio::test]
