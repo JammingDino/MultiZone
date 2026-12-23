@@ -805,7 +805,7 @@ export const SETTINGS_INDEX: SettingsEntry[] = [
       "ready",
       "real chat",
       "Updates a second",
-      "How often a chat on a board shows its new words. Fewer saves battery. The chat you are in is always live.",
+      "New words on a board chat. Fewer saves battery.",
       "Live at once",
       "Cards and windows. The rest are still pictures, which use almost nothing."
     ]
@@ -874,8 +874,9 @@ export const SETTINGS_INDEX: SettingsEntry[] = [
       "keychain",
       "every agent command runs sandboxed",
       "normal rights",
-      "Commands write only in the project, added folders, temp and tool caches. They can use the network and read files, but not places with saved keys and passwords.",
+      "Commands write only in the project and a few safe folders.",
       "Not on this computer's system yet: commands run with your normal rights.",
+      "Those are the project, added folders, temp and tool caches. Commands can use the network and read files, but not places with saved keys and passwords.",
       "Unattended runs",
       "On for scheduled runs, compete and their sub-agents. Off in ordinary chats.",
       "Always",
@@ -888,7 +889,7 @@ export const SETTINGS_INDEX: SettingsEntry[] = [
     "tab": "agents",
     "tabLabel": "Runs",
     "heading": "When a model goes quiet",
-    "description": "A run nobody is watching gives up after this long, then tries again or fails. Local models get longer for long prompts. Your own chats keep waiting.",
+    "description": "A run nobody is watching gives up after this long.",
     "keywords": [
       "timeout",
       "hang",
@@ -896,6 +897,7 @@ export const SETTINGS_INDEX: SettingsEntry[] = [
       "no answer",
       "unattended",
       "silent provider",
+      "It then tries again or fails. Local models get longer for long prompts. Your own chats keep waiting.",
       "minutes (0 waits for ever)"
     ]
   },
@@ -913,11 +915,13 @@ export const SETTINGS_INDEX: SettingsEntry[] = [
     "tab": "agents",
     "tabLabel": "Runs",
     "heading": "Agent browser",
-    "description": "Used by zones with browser tools, in a throwaway profile with none of your logins, deleted when it closes. Empty: Chrome, Edge, Chromium or Brave. Submitting a form, signing in or paying follows the Submit approval rule.",
+    "description": "For zones with browser tools. Empty: Chrome, Edge, Chromium or Brave.",
     "keywords": [
       "chrome",
       "brave",
       "edge",
+      "logins",
+      "It runs in a throwaway profile with none of your logins, deleted when it closes. Submitting a form, signing in or paying follows the Submit approval rule.",
       "/Applications/Google Chrome.app/Contents/MacOS/Google Chrome",
       "Found automatically"
     ]
@@ -2151,24 +2155,28 @@ export const SETTINGS_INDEX: SettingsEntry[] = [
     "tab": "data",
     "tabLabel": "Data",
     "heading": "Privacy",
-    "description": "No account, telemetry or cloud sync. Apart from the update check, data leaves when you message a cloud model, search the web or connect a service; the statement lists every case.",
+    "description": "No account, telemetry or cloud sync.",
     "keywords": [
       "analytics",
       "keychain",
       "encrypted",
       "plain text",
+      "Apart from the update check, data leaves when you message a cloud model, search the web or connect a service; the privacy statement lists every case.",
       "Provider API keys are stored in plain text",
-      "in the database below, not encrypted and not in your system's keychain. Anyone who can open your user folder can read them."
+      ", readable by anyone who can open your user folder.",
+      "They are in the database below, not encrypted and not in your system's keychain."
     ]
   },
   {
     "tab": "data",
     "tabLabel": "Data",
     "heading": "Chat locks",
-    "description": "Lock a chat from its right-click menu. The app password opens every chat locked since you set it, even one with its own password. A locked chat is encrypted on disk, so a forgotten password loses it. Agents can lock a chat, never unlock one or set a password.",
+    "description": "Lock a chat from its menu. A forgotten password loses the chat.",
     "keywords": [
+      "encrypted",
       "idle",
       "tray",
+      "The app password opens every chat locked since you set it, even one with its own password. A locked chat is encrypted on disk. Agents can lock a chat, never unlock one or set a password.",
       "Lock again after",
       "Idle means no input on that screen, or the window is in the tray.",
       "minutes",
@@ -2188,8 +2196,9 @@ export const SETTINGS_INDEX: SettingsEntry[] = [
     "tab": "data",
     "tabLabel": "Data",
     "heading": "Speed report",
-    "description": "How fast MultiZone runs on this computer, and what it uses, as text to copy. It scrolls the open chat for two seconds. It holds no chats, names or file paths, and nothing is sent anywhere.",
+    "description": "How fast MultiZone runs here, as text to copy. Nothing is sent.",
     "keywords": [
+      "It also says what the app uses, and scrolls the open chat for two seconds. It holds no chats, names or file paths.",
       "Measuring…",
       "Make a speed report",
       "Copied",
@@ -2255,7 +2264,7 @@ export const SETTINGS_INDEX: SettingsEntry[] = [
     "tab": "data",
     "tabLabel": "Data",
     "heading": "Chats as files",
-    "description": "Every chat as an editable.md file. Change the title or a message there while MultiZone is open and the chat follows. Any other change is kept beside the file as \"your edit\".",
+    "description": "Every chat as an editable.md file.",
     "keywords": [
       "plaintext markdown storage",
       "store chats as markdown",
@@ -2265,6 +2274,7 @@ export const SETTINGS_INDEX: SettingsEntry[] = [
       "choose an output folder",
       "stop mirroring",
       "mirror all chats now",
+      "Change the title or a message there while MultiZone is open and the chat follows. Any other change is kept beside the file as \"your edit\".",
       "Keep each chat as a Markdown file",
       "Files are written again as each chat changes.",
       "Choose a folder below to start.",

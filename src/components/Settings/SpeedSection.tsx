@@ -2,6 +2,7 @@ import { useState } from "react";
 import { Copy, Gauge, Loader2 } from "lucide-react";
 import * as api from "@/lib/tauri";
 import { reportError } from "@/lib/reportError";
+import { More } from "@/components/common/ClampText";
 
 /** The speed report (lib/speed.ts), to read and to copy. */
 export function SpeedSection() {
@@ -26,9 +27,10 @@ export function SpeedSection() {
     <section>
       <h3 className="mb-3 text-sm font-medium">Speed report</h3>
       <div className="flex flex-col gap-3 rounded border border-[var(--color-border)] px-3 py-3">
-        <p className="text-xs text-[var(--color-text-muted)]">
-          How fast MultiZone runs on this computer, and what it uses, as text to copy. It scrolls the open chat for two seconds. It holds no chats, names or file paths, and nothing is sent anywhere.
-        </p>
+        <div>
+          <p className="text-xs text-[var(--color-text-muted)]">How fast MultiZone runs here, as text to copy. Nothing is sent.</p>
+          <More className="mt-0.5">It also says what the app uses, and scrolls the open chat for two seconds. It holds no chats, names or file paths.</More>
+        </div>
         <div className="flex gap-2">
           <button onClick={() => void run()} disabled={busy} className={button}>
             {busy ? <Loader2 size={13} className="animate-spin" /> : <Gauge size={13} />}

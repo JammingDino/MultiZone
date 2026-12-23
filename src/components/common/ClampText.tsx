@@ -32,7 +32,7 @@ export function ClampText({ text, className = "" }: { text: string; className?: 
 export function More({ children, className = "" }: { children: React.ReactNode; className?: string }) {
   return (
     <details className={`group text-xs text-[var(--color-text-muted)] ${className}`}>
-      <summary className="w-fit cursor-pointer list-none rounded-sm text-2xs font-medium text-[var(--color-accent-ink)] hover:underline focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--color-accent)] [&::-webkit-details-marker]:hidden">
+      <summary className="w-fit cursor-pointer list-none coarse:flex coarse:min-h-11 coarse:min-w-11 coarse:items-center coarse:-my-2.5 rounded-sm text-2xs font-medium text-[var(--color-accent-ink)] hover:underline focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--color-accent)] [&::-webkit-details-marker]:hidden">
         <span className="group-open:hidden">More</span><span className="hidden group-open:inline">Less</span>
       </summary>
       <div className="mt-1">{children}</div>

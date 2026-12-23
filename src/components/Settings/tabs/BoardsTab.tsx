@@ -163,7 +163,7 @@ export function BoardsTab() {
       <Limits />
       <section data-search="chat cards|grid|live|updates a second|battery|ready|real chat">
         <h3 className="mb-1 text-sm font-medium">Chat cards</h3>
-        <ChoiceRow label="Updates a second" description="How often a chat on a board shows its new words. Fewer saves battery. The chat you are in is always live." value={s.gridCardUpdatesPerSecond} onChange={(gridCardUpdatesPerSecond) => set({ gridCardUpdatesPerSecond })} options={[2, 4, 10].concat([2, 4, 10].includes(s.gridCardUpdatesPerSecond) ? [] : [s.gridCardUpdatesPerSecond]).map((n): [number, string] => [n, `${n}${n === 4 ? " (usual)" : ""}`])} />
+        <ChoiceRow label="Updates a second" description="New words on a board chat. Fewer saves battery." value={s.gridCardUpdatesPerSecond} onChange={(gridCardUpdatesPerSecond) => set({ gridCardUpdatesPerSecond })} options={[2, 4, 10].concat([2, 4, 10].includes(s.gridCardUpdatesPerSecond) ? [] : [s.gridCardUpdatesPerSecond]).map((n): [number, string] => [n, `${n}${n === 4 ? " (usual)" : ""}`])} />
         <ChoiceRow label="Live at once" description="Cards and windows. The rest are still pictures, which use almost nothing." value={s.gridLiveWindows ?? 4} onChange={(gridLiveWindows) => set({ gridLiveWindows })} options={[2, 4, 8].concat([2, 4, 8].includes(s.gridLiveWindows ?? 4) ? [] : [s.gridLiveWindows]).map((n): [number, string] => [n, `${n}${n === 4 ? " (usual)" : ""}`])} />
       </section>
     </div>
