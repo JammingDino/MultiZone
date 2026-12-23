@@ -9,7 +9,7 @@ test("Tailscale range is 100.64.0.0/10", () => {
 
 test("a refused model names the host and Tailscale", () => {
   const u = classifyUnreachable("http error: couldn't connect to http://100.67.198.76:8000/v1/chat/completions: tcp connect error: Connection refused (os error 61)");
-  assert.deepEqual(u, { kind: "model", host: "100.67.198.76", tailscale: true });
+  assert.deepEqual(u, { kind: "model", host: "100.67.198.76", tailscale: true, local: true });
   assert.equal(unreachableText(u).headline, "Can't reach your model at 100.67.198.76. Is Tailscale on?");
 });
 
@@ -53,4 +53,27 @@ test("a stream that dropped part-way is a cut-off answer, not an unreachable mod
   }
   const before = classifyUnreachable("The connection to Coder dropped before it sent anything (error sending request for url (http://localhost:8801/v1))");
   assert.ok(!before.cutOff, "nothing arrived: the true unreachable case stays");
+});
+
+import { knowProviders } from "../src/lib/unreachable.ts";
+import { errorText } from "../src/lib/errors.ts";
+
+test("a failed provider is called by its name, with advice for where it runs", () => {
+  knowProviders([
+    { name: "OpenAI", baseUrl: "https://api.openai.com/v1" },
+    { name: "Attic box", baseUrl: "http://192.168.1.9:8000/v1/" },
+    { name: "Twin A", baseUrl: "http://localhost:9/v1" },
+    { name: "Twin B", baseUrl: "http://localhost:9/v1" },
+  ]);
+  const say = (url) => unreachableText(classifyUnreachable(`http error: couldn't connect to ${url}: dns error`));
+  const cloud = say("https://api.openai.com/v1/chat/completions");
+  assert.equal(cloud.headline, "Can't reach OpenAI.");
+  assert.match(cloud.hint, /internet/);
+  const local = say("http://192.168.1.9:8000/v1/chat/completions");
+  assert.equal(local.headline, "Can't reach Attic box. Is the server running?");
+  assert.doesNotMatch(local.hint, /internet/);
+  assert.equal(say("http://localhost:9/v1/chat/completions").headline, "Can't reach your model at localhost.");
+  assert.equal(errorText("http error: couldn't connect to https://api.openai.com/v1/models: dns error"), "Couldn't connect to OpenAI. Check your internet connection, and the provider's address.");
+  assert.doesNotMatch(errorText("connection refused"), /Ollama|LM Studio/);
+  knowProviders([]);
 });

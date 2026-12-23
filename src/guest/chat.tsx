@@ -30,7 +30,7 @@ let token = "";
 interface Me { id: string; name: string; icon: string | null; canEdit: boolean }
 interface Room {
   chat: { id: string; title: string }; me: Me; people: SharePerson[]; theme?: ThemePrefs; busy: boolean;
-  spentUsd: number; togetherUsd: number; capUsd: number; capped: boolean; ownKey: boolean; keyFor?: { provider: string; host: string };
+  spentUsd: number; togetherUsd: number; capUsd: number; capped: boolean; limited: boolean; ownKey: boolean; keyFor?: { provider: string; host: string };
 }
 
 async function call<T = any>(method: string, path: string, body?: unknown): Promise<{ status: number; body: T & { error?: string } }> {
@@ -312,12 +312,14 @@ function Room({ first, theme, onOut }: { first: Room; theme: ReturnType<typeof u
     window.setTimeout(() => void reload(), 6000);
   };
 
-  const { me, capped, ownKey, capUsd } = room;
+  const { me, capped, limited, ownKey, capUsd } = room;
   const writing = room.people.filter((p) => p.typing && p.id !== me.id).map((p) => p.name);
   const notice = ended ? GONE
     : !me.canEdit ? "The host made you view-only: you can read along, but not write."
     : ask.notice ? ask.notice.replace("The host's agent", "The agent")
-    : capped && !ownKey ? `This chat has reached today's limit of $${capUsd.toFixed(2)} for all its guests together, so the agent can't answer you until tomorrow. You can still read along, and the host can raise the limit.` : "";
+    : capped && !ownKey ? `This chat has reached today's limit of $${capUsd.toFixed(2)} for all its guests together, so the agent can't answer you until tomorrow. You can still read along, and the host can raise the limit.`
+    // Says no more than that: the amounts and the limit are the host's own.
+    : limited && !ask.busy ? "The agent stopped at the host's limit. The host can continue it." : "";
   const units = thread(ask.msgs, ask.busy && !ended);
   return (
     <main id="room" className="mz-guest-page flex h-dvh flex-col">

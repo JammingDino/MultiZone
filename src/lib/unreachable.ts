@@ -16,6 +16,33 @@ export interface Unreachable {
   tailscale: boolean;
   /** kind "model": the answer had started and the stream dropped part-way, so the model WAS reachable. */
   cutOff?: true;
+  /** kind "model": the provider's name in the app, when the address in the error is one of them. */
+  name?: string;
+  /** kind "model": it runs on this computer or a network of the user's own. */
+  local?: boolean;
+}
+
+type Known = { name: string; baseUrl: string };
+let known: Known[] = [];
+/** The store's providers, so a failed address can be called by its name. */
+export const knowProviders = (providers: Known[]) => { known = providers; };
+
+function isLocalHost(host: string): boolean {
+  return isTailscaleHost(host) || /^(localhost|\[::1\]|0\.0\.0\.0|127\.|10\.|192\.168\.|172\.(1[6-9]|2\d|3[01])\.)|\.local$|^[^.\[]+$/i.test(host);
+}
+
+/** The provider an address belongs to: the longest base URL it starts under, none if two names tie. */
+function providerAt(url: URL): string | undefined {
+  let best: string[] = [], longest = -1;
+  for (const p of known) {
+    let base: URL;
+    try { base = new URL(p.baseUrl); } catch { continue; }
+    const path = base.pathname.replace(/\/+$/, "");
+    if (base.host !== url.host || !`${url.pathname}/`.startsWith(`${path}/`)) continue;
+    if (path.length > longest) { longest = path.length; best = [p.name]; }
+    else if (path.length === longest) best.push(p.name);
+  }
+  return new Set(best).size === 1 ? best[0] : undefined;
 }
 
 /** 100.64.0.0/10 is 100.64.x.x through 100.127.x.x. */
@@ -39,9 +66,12 @@ export function classifyUnreachable(e: unknown): Unreachable | null {
   const m = MODEL_DOWN.exec(raw);
   if (m) {
     const url = m[1] ?? m[2] ?? m[3] ?? "";
-    let host: string | null = null;
-    try { host = new URL(url).hostname || null; } catch { /* no URL in the text */ }
-    return { kind: "model", host, tailscale: !!host && isTailscaleHost(host) };
+    let at: URL | null = null;
+    // A sentence may follow the address: "…/completions: why" or "…/completions.".
+    try { at = new URL(url.replace(/[:.,;]+$/, "")); } catch { /* no URL in the text */ }
+    const host = at?.hostname || null;
+    const name = at ? providerAt(at) : undefined;
+    return { kind: "model", host, tailscale: !!host && isTailscaleHost(host), ...(host && { local: isLocalHost(host) }), ...(name && { name }) };
   }
   if (FETCH_DOWN.test(raw)) return { kind: "computer", host: null, tailscale: false };
   return null;
@@ -57,9 +87,14 @@ export function unreachableText(u: Unreachable): { headline: string; hint: strin
   if (u.cutOff) {
     return { headline: "The answer was cut off.", hint: "What arrived is kept above. Tap Continue to pick it up from there." };
   }
-  const at = u.host ? ` at ${u.host}` : "";
+  const who = u.name ?? (u.host ? `your model at ${u.host}` : "your model");
+  const ask = u.tailscale ? " Is Tailscale on?" : u.name && u.local ? " Is the server running?" : "";
   return {
-    headline: `Can't reach your model${at}${u.tailscale ? ". Is Tailscale on?" : "."}`,
-    hint: "Your message is saved. It retries when the network is back, or tap Retry.",
+    headline: `Can't reach ${who}.${ask}`,
+    hint: u.local === false
+      ? "Check your internet connection. Your message is saved and retries when you're back online, or tap Retry."
+      : u.local
+        ? "Check the server is running. Your message is saved: tap Retry when it is."
+        : "Your message is saved. It retries when the network is back, or tap Retry.",
   };
 }

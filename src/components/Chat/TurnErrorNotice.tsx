@@ -272,7 +272,7 @@ function InterruptedCard({ chatId, reason, error }: { chatId: string; reason: In
           <div className="mt-0.5 text-[0.8125rem] leading-snug text-[var(--color-text-muted)]">
             {reason === "stopped"
               ? "Continue picks up from above, including a stopped command's output."
-              : `Every step that finished is above. Resume carries on from the last one${reason === "outage" && error ? ` (${friendlyError(error, TURN_FAILED).headline.toLowerCase()})` : ""}.`}
+              : `Every step that finished is above. Resume carries on from the last one${reason === "outage" && error ? ` (${friendlyError(error, TURN_FAILED).headline.replace(/^./, (c) => c.toLowerCase())})` : ""}.`}
           </div>
           <div className="mt-3">
             <button

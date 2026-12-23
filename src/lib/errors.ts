@@ -9,8 +9,10 @@
  * the backend's own are) passes through; anything else gets a generic headline.
  * The raw text is always kept, because it is what goes in a bug report.
  *
- * Pure and dependency-free so `scripts/errors.test.mjs` can import it directly.
+ * Pure, with one pure import, so `scripts/errors.test.mjs` can import it directly.
  */
+
+import { classifyUnreachable } from "./unreachable.ts";
 
 export type ErrorAction = "settings" | "retry" | null;
 
@@ -104,8 +106,18 @@ function classifyRest(s: string, body: string): Fallback | null {
     return rule("The database is busy", "Try again in a moment.", "retry");
 
   // Reaching a server.
-  if (/connection refused|os error 10061|dns|timed out|timeout|unreachable|error sending request|tcp connect|network|failed to fetch/.test(s))
-    return rule("Couldn't connect", "Check the address and your connection. If it's a local server like Ollama or LM Studio, make sure it's running.", "retry");
+  if (/connection refused|os error 10061|dns|timed out|timeout|unreachable|error sending request|tcp connect|network|failed to fetch/.test(s)) {
+    const at = classifyUnreachable(body);
+    return rule(
+      at?.name ? `Couldn't connect to ${at.name}` : "Couldn't connect",
+      at?.local === false
+        ? "Check your internet connection, and the provider's address."
+        : at?.local
+          ? "Check the server is running, and the address."
+          : "Check the address and your connection. If it's a server on your own computer or network, make sure it's running.",
+      "retry",
+    );
+  }
   if (/no provider|no default model|zone has no provider/.test(s))
     return rule("No model is picked", "Pick a provider and model in Settings.", "settings");
   if (/\b50[0-4]\b|overloaded|bad gateway|service unavailable/.test(s))
