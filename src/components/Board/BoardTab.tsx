@@ -2891,7 +2891,7 @@ function OpenBoard({ boardId, onGone }: { boardId: string; onGone: () => void })
   /** The fingers down have moved the board: a hand panning or zooming, not one resting. */
   const handMoved = () => { const g = gesture.current, v = view.current, f = touchFrom.current; return (g === "pan" || g === "pinch") && (Math.hypot(v.x - f.x, v.y - f.y) > 6 || Math.abs(Math.log(v.z / f.z)) > 0.02); };
   const touchFrom = useRef<View>({ x: 0, y: 0, z: 1 }); // the view before the fingers now down moved it
-  const pickedFrom = useRef<number[]>([]); // and what was chosen: a pinch that begins on a card or a note doesn't pick it
+  const pickedFrom = useRef<{ sel: number[]; on: BoardItem[] }>({ sel: [], on: [] }); // and what was chosen, on which items: a pinch that begins on a card or a note doesn't pick it
   /** A pen has come, or a contact has spread: the touches down are the hand that holds it. What they had begun is undone. */
   const palmDown = (hover = false) => {
     if (hover && (gesture.current === "pan" || gesture.current === "pinch")) { clearHoldMenu(); return; } // pen in hand, a finger pans: a resting palm is taken when the pen touches down
@@ -2977,7 +2977,7 @@ function OpenBoard({ boardId, onGone }: { boardId: string; onGone: () => void })
     if (e.button === 3 || e.button === 4) { e.preventDefault(); step(e.button === 3); return; } // a mouse's side buttons step back and forward through the history
     if (e.pointerType === "pen") { penAt.current = penOnAt.current = performance.now(); palmDown(); penSeen(true); }
     if (e.pointerType === "touch" && (performance.now() - (fingerPans() ? penOnAt : penAt).current < 1000 || isPalm(e))) { palms.current.add(e.pointerId); return; } // the original's palm rule: a touch within 1 s of the pen, or a wide one, is the hand resting
-    if (e.pointerType === "touch") { if (!pointers.current.size) { touchFrom.current = view.current; pickedFrom.current = sel.current; } touchIds.current.add(e.pointerId); if (touchIds.current.size > 12) touchIds.current = new Set([e.pointerId]); }
+    if (e.pointerType === "touch") { if (!pointers.current.size) { touchFrom.current = view.current; pickedFrom.current = { sel: sel.current, on: strokes.current }; } touchIds.current.add(e.pointerId); if (touchIds.current.size > 12) touchIds.current = new Set([e.pointerId]); }
     tapDown(e);
     oneTap.current = pointers.current.size === 0 && e.button === 0 ? { id: e.pointerId, kind: e.pointerType, ...at(e), t0: performance.now(), t1: 0, moved: false } : null;
     if (presenting.current) { presentPointer(e, "down"); return; }
@@ -3042,7 +3042,7 @@ function OpenBoard({ boardId, onGone }: { boardId: string; onGone: () => void })
       marquee.current = null;
       stopHold();
       if (gesture.current === "erase" || gesture.current === "move" || gesture.current === "resize") strokes.current = eraseBase.current;
-      if (gesture.current !== "pinch") { sel.current = pickedFrom.current; setSelN(sel.current.length); }
+      if (gesture.current !== "pinch") { if (pickedFrom.current.on === strokes.current) sel.current = pickedFrom.current.sel; /* else an agent changed the board in between, and the numbers mean other items */ setSelN(sel.current.length); }
       gesture.current = "pinch";
       redraw();
       return;
