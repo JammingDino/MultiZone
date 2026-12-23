@@ -7,6 +7,7 @@ import { createOutbox, createSender } from "@/lib/outbox";
 import { pickedFontHref } from "@/lib/fontHref";
 import type { InputPart } from "@/lib/types";
 import { putIfNew, reuseRows } from "@/lib/byId";
+import { coalesce } from "@/lib/coalesce";
 import * as speed from "@/lib/speed";
 import { backToComposer } from "@/lib/keyboard";
 import { isLockedNow, keepable, lockRoot, rememberLocked, useChatLocks } from "@/lib/chatLock";
@@ -1632,7 +1633,8 @@ export const useApp = create<AppStore>()(batchable((set, get) => ({
     // Reload after cleanup so the store reflects cleaned zones.
     set({ zones: await api.listZones() });
   },
-  async refreshChats() {
+  // Several events ask at once when an answer ends: one read between them.
+  refreshChats: coalesce(async () => {
     const read = await api.listChats();
     const chats = reuseRows(get().chats, read);
     const ids = new Set(chats.map((c) => c.id));
@@ -1648,7 +1650,7 @@ export const useApp = create<AppStore>()(batchable((set, get) => ({
     // And so does its tab, wherever it was.
     // A chat's plan tab too (sweep 10).
     get().updateTabLayout((l) => closeWhere(l, (t) => { const c = chatOf(t) ?? planOf(t); return c !== null && !ids.has(c); }));
-  },
+  }),
   pendingJump: null,
   async jumpToMessage(chatId, messageId) {
     // Order matters: the flag is set before the switch so a thread that is
