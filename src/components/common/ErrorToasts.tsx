@@ -2,16 +2,19 @@ import { useEffect, useState } from "react";
 import { AlertCircle, X } from "lucide-react";
 import { useReported, type Reported } from "@/lib/reportError";
 import { lastPress } from "@/lib/keyboard";
+import { useIsNarrow } from "@/lib/useIsNarrow";
+import { useApp } from "@/store/app";
 import { ErrorNote } from "@/components/common/ErrorNote";
 import { CHROME_QUIET } from "@/lib/chrome";
 
-/** Where `reportError` failures appear: bottom right, above modals. On a phone,
- *  at the top: at the bottom three of them covered the whole composer. */
-export function ErrorToasts() {
-  const items = useReported((s) => s.items);
-  if (items.length === 0) return null;
+/** Where `reportError` failures appear: at the right, above modals, high enough to leave a chat's Send and a board's bars
+ *  alone. On a phone, under the tabs. With a phone's `drawer` out they stand in it, above its places: its list gives way,
+ *  and New chat stays in reach. */
+export function ErrorToasts({ drawer = false }: { drawer?: boolean }) {
+  const items = useReported((s) => s.items), out = useApp((s) => s.sidebarOpen), narrow = useIsNarrow();
+  if (items.length === 0 || (narrow && out) !== drawer) return null;
   return (
-    <div className="pointer-events-none fixed bottom-4 right-4 narrow:bottom-auto narrow:top-12 z-[60] flex w-[22.5rem] max-w-[calc(100vw-32px)] flex-col gap-2">
+    <div className={drawer ? "flex shrink-0 flex-col gap-2 p-2" : "pointer-events-none fixed bottom-32 right-4 narrow:bottom-auto narrow:top-[5.25rem] z-[60] flex w-[22.5rem] max-w-[calc(100vw-32px)] flex-col gap-2"}>
       {items.map((item) => <Toast key={item.id} item={item} />)}
     </div>
   );

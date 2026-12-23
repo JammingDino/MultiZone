@@ -1851,6 +1851,7 @@ html[data-splash="out"] :is(#root, .mz-overlay) { transition: opacity 260ms cubi
 [data-cards="ledger"] :is(.mz-wn > .mz-gc-head, .mz-gc-live[data-tab] > .mz-gc-live-head) { background: var(--gl-card); border-color: var(--rule); }
 [data-cards="colour"] :is(.mz-wn > .mz-gc-head, .mz-gc-live[data-tab] > .mz-gc-live-head) { height: 40px; padding: 0 9px 0 13px; background: var(--gl-card); border: 0; }
 .mz-wn > .mz-gc-head .mz-gc-title { flex: 0 1 auto; }
+:is(.mz-wn, .mz-gc-live) .mz-goals-head { display: none; } /* the window's own head says Goals */
 .mz-wn-sub, .mz-gc-live[data-tab] .mz-gc-live-word { flex: 1 1 0; min-width: 0; font-size: 12px; color: var(--mute); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 .mz-wn-pic { position: relative; flex: 1; min-height: 0; overflow: hidden; pointer-events: none; background: var(--color-bg); color: var(--color-text); font: 14px/1.5 var(--font-family, "Inter", system-ui, sans-serif); }
 .mz-wn:is([data-icon="goal"], [data-icon="automations"]) > .mz-wn-pic::after { content: ""; position: absolute; inset: auto 0 0; height: 28px; background: linear-gradient(transparent, var(--color-bg)); } /* a page that goes on past the card's foot */

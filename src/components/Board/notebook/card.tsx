@@ -68,6 +68,7 @@ export function NotebookView({ id, it, w, h, tier, board, handle, sheet }: ViewP
 
   const recording = !!nb && isRec(nb, recs), working = !!nb && busy(nb.status) && !recording, stuck = recording || working || !!mine?.src, computer = COMPUTER();
   const holds = !!nb && (nb.hasAudio || nb.lines.length > 0 || nb.audioMs > 0); // a recording not transcribed yet is one to lose too
+  const fresh = !!nb && !holds && !nb.summary && !recording && !working; // nothing recorded or written up yet: Record stays, whatever was added
   const up = writtenUp(nb, keep), ms = nb ? (full ? lengthOf(nb) : Math.max(nb.audioMs, keep?.ms ?? 0)) : (keep?.ms ?? 0), sound = !!nb?.hasAudio && !working && !recording;
   const has = !!nb && (nb.lines.length > 0 || nb.entries.length > 0 || !!nb.summary || (holds && !full));
   const reminders = useReminders(id, !!nb && (tier === 2 || !!sheet) && has, fail);
@@ -131,6 +132,7 @@ export function NotebookView({ id, it, w, h, tier, board, handle, sheet }: ViewP
     ...(up && !recording ? [{ label: "Put on the board", Icon: FileText, hint: "Its own pages", run: pages }] : []),
     ...(has && !recording ? [{ label: up ? "Write up again" : "Write up", Icon: RotateCw, off: stuck, run: () => void api.processNotebook(id, true).then(set).catch(fail) }] : []),
     ...(nb.hasAudio && !recording ? [{ label: "Transcribe again", Icon: RotateCw, off: stuck, run: again }] : []),
+    ...(has && !holds && !fresh && !recording ? [{ label: "Record", Icon: Mic, off: stuck, run: () => void record() }, { label: "Audio file…", Icon: FileAudio, off: stuck, run: () => file.current?.click() }] : []),
     ...(holds && !recording ? [{ label: "Record over it…", Icon: Mic, off: stuck, run: () => void record() }, { label: "Replace with an audio file…", Icon: FileAudio, off: stuck, run: () => file.current?.click() }] : []),
     ...(nb.hasAudio && !recording ? [{ label: "Delete the audio…", Icon: Eraser, off: stuck, run: () => void ask({ name: "the audio", detail: "The transcript, write-up, board and reminders stay." }).then((yes) => { if (yes) { pause(id); void api.deleteNotebookAudio(id).then(set).catch(fail); } }) }] : []),
     { label: "Delete the recording and notes…", Icon: Trash2, danger: true, off: recording, run: () => void ask({ name: nb.title, detail: "Its audio, transcript, write-up, readings and photos go, from every board. This can't be undone. To only take the card off the board, press Delete with it chosen: the recording is then kept." }).then((yes) => { if (yes) { pause(id); void api.deleteNotebook(id).catch(fail); } }) },
@@ -165,6 +167,14 @@ export function NotebookView({ id, it, w, h, tier, board, handle, sheet }: ViewP
   const strip = <Strip id={id} w={wide} ms={ms} bars={bars} lines={lines ?? []} entries={nb?.entries ?? []} found={found && lines ? found.map((i) => lines[i]!.start) : null} sound={sound} onPick={pick} onToggle={toggle} taken={board.taken} show={open ? null : show} />; // open, its line shows below
   const playBtn = nb && (sound || nb.audioMs > 0) && <button type="button" className="nb-play" data-live="" disabled={!sound} onClick={toggle} aria-label={state === "playing" ? "Pause" : "Play"} title={sound ? (state === "playing" ? "Pause" : "Play") : working || recording ? "It can be heard once it is written up" : "The audio was deleted; the notes stay"}>{state === "playing" || state === "loading" ? <Pause size={open ? 14 : 12} fill="currentColor" /> : <Play size={open ? 14 : 12} fill="currentColor" />}</button>;
 
+  /** Record first; quieter, what can be added before anything is recorded. */
+  const room = () => { if (!sheet) board.grow(...LIVE); }; // for what was added, under the buttons
+  const start = <>
+    <div className="nb-acts nb-start"><button type="button" className="nb-btn yes" onClick={() => void record()}><Mic size={13} />Record</button><button type="button" className="nb-btn" onClick={() => file.current?.click()} title="Bring in a recording, or drop one on the card"><FileAudio size={13} />Audio file…</button>
+      <div className="nb-acts nb-early"><button type="button" className="nb-btn" onClick={() => { room(); bench.pickPhoto(); }} aria-label="Photo" title="Take or choose a photo; you check the number read"><Camera size={13} /><span>Photo</span></button><button type="button" className="nb-btn" aria-label="Reading" aria-expanded={adding} onClick={() => { setAdding(!adding); if (!adding) room(); }} title="Type a reading or a note"><Gauge size={13} /><span>Reading</span></button></div></div>
+    {adding && !(open && has && tab === "readings") && bench.box(true)}
+  </>;
+
   let body: ReactNode;
   if (recording) {
     const said = nb.liveWords || mine?.live || "", note = nb.liveNote || mine?.liveNote, cut = Math.max(0, said.lastIndexOf(". ", said.length - 40) + 1), added = nb.entries.filter((e) => e.state === "ok" && nb.recStartedAt !== null && e.at >= nb.recStartedAt).slice(-3);
@@ -178,10 +188,18 @@ export function NotebookView({ id, it, w, h, tier, board, handle, sheet }: ViewP
       {adding && bench.box(true)}
       <div className="nb-acts nb-foot"><button type="button" className="nb-btn stop" onClick={stop}><Square size={11} fill="currentColor" />Stop</button><button type="button" className="nb-btn" onClick={bench.pickPhoto} title="Take or choose a photo; you check the number read"><Camera size={13} />Photo</button><button type="button" className="nb-btn" aria-expanded={adding} onClick={() => setAdding((a) => !a)} title="Type a reading or a note, kept at this moment"><Gauge size={13} />Reading</button></div>
     </>;
+  } else if (fresh && !(open && has)) {
+    const added = nb.entries.filter((e) => e.state === "ok").slice(-3);
+    body = trouble ?? <>
+      {start}
+      {nb.entries.length > 0 && <div className="nb-scroll nb-live-words" data-live=""><Checks nb={nb} did={did} />{added.map((e) => <p key={e.id} className="nb-quiet">{isNote(e) ? `Note: ${e.text}` : `${reading(e) || "Photo"}, added`}</p>)}</div>}
+      {sheet && <p className="nb-quiet nb-hint">What was said, a summary and the to-dos come here afterwards.</p>}
+    </>;
   } else if (!nb && !keep) body = trouble ?? <p className="nb-ask nb-quiet">{gone ? "This recording is on the device it was made on, or it was deleted." : "Loading the notebook…"}</p>;
   else if (!nb || has) {
     const some = ms > 0 && (bars.some((b) => b.who >= 0) || sound), room = Math.floor((h - (some ? 84 : 50)) / 18), few = room > 5 ? up?.todos.slice(0, room - 4) ?? [] : []; // taller than its line: the summary and the first to-dos
     body = <>
+      {fresh && !trouble && start}
       {some && (low && sound ? <div className="nb-low">{playBtn}{strip}</div> : strip)}
       {!open ? (low && some && !trouble && !working ? null : trouble ?? (working ? <p className="nb-one nb-quiet">{step}</p> : <><div className="nb-one">{playBtn}<span style={{ WebkitLineClamp: few.length ? Math.max(1, room - few.length - 1) : Math.max(1, room) }}>{(room > 5 ? up?.summary : gist(up?.summary, up?.todos.length ?? 0)) || (nb?.lines[0]?.text ?? "No write-up yet.")}</span></div>{few.length > 0 && <ul className="nb-few" aria-label="To-dos">{few.map((t, i) => <li key={i}>{t.text}</li>)}</ul>}</>)) : <>
         {(some || names.length > 0) && <div className="nb-bar">{playBtn}{ms > 0 && <span className="nb-time">{clock(Math.max(0, at) * 1000)} <i>/ {clock(ms)}</i></span>}
@@ -199,10 +217,7 @@ export function NotebookView({ id, it, w, h, tier, board, handle, sheet }: ViewP
           <span /><button type="button" className="nb-icon" aria-label="Search what was said" title="Search what was said" aria-expanded={search} onClick={() => { if (search) setQ(null); else { setTab("transcript"); setQ(""); } }}><Search size={14} /></button></div>}
       </>}
     </>;
-  } else body = trouble ?? (working || holds ? <>{strip}<p className="nb-one nb-quiet">{working ? step : "Nothing was said in it."}</p></> : <>
-    <div className="nb-acts nb-start"><button type="button" className="nb-btn yes" onClick={() => void record()}><Mic size={13} />Record</button><button type="button" className="nb-btn" onClick={() => file.current?.click()}><FileAudio size={13} />Audio file…</button></div>
-    {!low && <p className="nb-quiet nb-hint">{sheet ? "What was said, a summary and the to-dos come here afterwards." : "Or drop a recording on it."}</p>}
-  </>);
+  } else body = trouble ?? <>{strip}<p className="nb-one nb-quiet">{working ? step : "Nothing was said in it."}</p></>;
 
   return (
     <div ref={root} className="nb-in" data-tier={open ? 2 : tier} data-sheet={sheet || undefined} data-rec={recording || undefined} data-low={low || undefined}

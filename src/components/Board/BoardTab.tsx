@@ -1570,7 +1570,7 @@ function OpenBoard({ boardId, onGone }: { boardId: string; onGone: () => void })
     setNotes((was) => (said(was) === said(mine) ? was : mine));
     if (addOn.current) setAddRows((n) => n + 1);
   }), [boardId]);
-  // Notebooks from before they were cards: each gets its card, once, in free space near what is in view. The app puts it there
+  // Notebooks from before they were cards: each gets its card, once, over its write-up where that is on this page, else in free space near what is in view. The app puts it there
   // (`once`), so another window or device doing the same makes no second one, and it is no step of this board's undo.
   const carding = useRef(new Set<string>());
   useEffect(() => {
@@ -1582,9 +1582,12 @@ function OpenBoard({ boardId, onGone }: { boardId: string; onGone: () => void })
     void (async () => {
       for (const n of due) {
         carding.current.add(n.id);
-        const [fx, fy] = freeSpot({ x, y, w: FRESH[0], h: FRESH[1] }, there);
+        const own = boxOf(there.filter((it) => (it as { nb?: string }).nb === n.id));
+        const [fx, fy] = freeSpot({ x: own ? own[0] : x, y: own ? own[1] - FRESH[1] - 24 : y, w: FRESH[0], h: FRESH[1] }, there);
         there.push({ t: "notebook", notebook: n.id, x: fx, y: fy, w: FRESH[0], h: FRESH[1] });
-        await api.placeNotebookCard(n.id, { boardId, x: Math.round(fx), y: Math.round(fy), page, once: true }).catch((e) => { carding.current.delete(n.id); setNote(plainError(e)); });
+        await api.placeNotebookCard(n.id, { boardId, x: Math.round(fx), y: Math.round(fy), page, once: true })
+          .then(() => { if (cur.current + 1 === page && view.current !== opened.current?.v) seeNew({ x: fx, y: fy, w: FRESH[0], h: FRESH[1] }); }) // a board just opened for the first time is fitted again by itself
+          .catch((e) => { carding.current.delete(n.id); setNote(plainError(e)); });
       }
     })();
   }, [notes, state, inView, joined]); // eslint-disable-line react-hooks/exhaustive-deps -- what is on the board is read when it runs
