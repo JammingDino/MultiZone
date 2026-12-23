@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useRef, useState } from "react";
 import { open as pickDialog } from "@tauri-apps/plugin-dialog";
-import { Check, Flag, LayoutDashboard, MessageSquare, Pause, PenLine, Play, RefreshCw, Square, Trash2, TriangleAlert } from "lucide-react";
+import { BookmarkPlus, Check, Ellipsis, Flag, LayoutDashboard, MessageSquare, Pause, PenLine, Play, RefreshCw, Square, Trash2, TriangleAlert } from "lucide-react";
 import { Popover } from "@/components/common/Popover";
 import { useApp } from "@/store/app";
 import * as api from "@/lib/tauri";
@@ -22,6 +22,9 @@ import { Modal, ModalTitle } from "@/components/common/Modal";
 import { useConfirmDelete } from "@/components/common/ConfirmDelete";
 
 const BTN = "inline-flex items-center gap-1.5 rounded-md border border-[var(--color-border)] px-2.5 py-1 text-xs coarse:py-2 hover:border-[var(--color-accent)] hover:text-[var(--color-accent)] disabled:opacity-50";
+const BTN_MAIN = "inline-flex items-center gap-1.5 rounded-md border border-transparent bg-[var(--color-accent-fill)] px-2.5 py-1 text-xs font-medium text-[var(--color-on-accent)] coarse:py-2 hover:opacity-90";
+const MENU = "min-w-[13.75rem] rounded-lg bg-[var(--color-panel)] py-1 shadow-lg ring-1 ring-[var(--color-border)]";
+const ROW = "flex w-full items-center gap-2 px-3 py-1.5 text-left text-sm hover:bg-[var(--color-panel-hover)] coarse:py-2.5";
 import { GoalWeek } from "./GoalWeek";
 const INPUT = "w-full rounded-md border border-[var(--color-border)] bg-[var(--color-bg)] px-2 py-1.5 text-sm text-[var(--color-text)] coarse:min-h-11 focus:border-[var(--color-accent)] focus:outline-none";
 const money = (n: number) => `$${n.toFixed(2)}`;
@@ -312,11 +315,12 @@ function GoalView({ id }: { id: string }) {
   const [lost, setLost] = useState<number | null>(null);
   const [ask, askDialog] = useConfirmDelete();
   const [raise, setRaise] = useState<string | null>(null); // the new cap being typed, when a capped goal is resumed
-  const [boarding, setBoarding] = useState(false);
-  const boardBtn = useRef<HTMLButtonElement>(null);
+  const [menu, setMenu] = useState<"more" | "board" | null>(null);
+  const [templating, setTemplating] = useState(false);
+  const moreBtn = useRef<HTMLButtonElement>(null);
   // "Show on a board": the goal in detail on a board (its lead and each sub-agent a card), then that board opened.
   const showOn = (board: string | null) => {
-    setBoarding(false);
+    setMenu(null);
     void api.addBoardGoal(id, board).then((r) => { void useApp.getState().loadBoards(); useApp.getState().updateTabLayout((l) => openTab(l, boardTab(r.board.id))); }, reportError("Couldn't put the goal on a board"));
   };
   const reload = useCallback(() => { api.getGoal(id).then((g) => { setGoal(g); setMissing(false); }, () => setMissing(true)); }, [id]);
@@ -332,7 +336,7 @@ function GoalView({ id }: { id: string }) {
   const act = (fn: () => Promise<unknown>, what: string) => () => void fn().then(reload, reportError(what));
   const remove = (withBoard: boolean) => { const board = withBoard ? goal.boardId : null; setAsking(false); setDeleting(true); void api.deleteGoal(id, !!board).then(() => { useApp.getState().updateTabLayout((l) => closeTab(board ? closeTab(l, boardTab(board)) : l, goalTab(id))); openGoals(); }, reportError("Couldn't delete")).finally(() => setDeleting(false)); };
   const ended = goal.status === "done" || goal.status === "cancelled";
-  const live = goal.status === "planning" || goal.status === "running";
+  const live = goal.status === "planning" || goal.status === "running", stopped = goal.status === "paused" || goal.status === "capped";
   const openChat = (chatId: string) => void useApp.getState().setActiveChat(chatId, "tab");
   const open = goal.cards.filter(cardOpen).length;
   const review = phoneStandalone(); // away from the computer: progress and cards only, no controls
@@ -358,16 +362,21 @@ function GoalView({ id }: { id: string }) {
         {!review && <div className="flex flex-wrap gap-1.5">
           {live && <button type="button" className={BTN} onClick={act(() => api.checkInGoal(id), "Couldn't check in")}><RefreshCw size={13} /> Check in now</button>}
           {live && <button type="button" className={BTN} onClick={act(() => api.pauseGoal(id), "Couldn't pause")}><Pause size={13} /> Pause</button>}
-          {(goal.status === "paused" || goal.status === "capped") && (
-            <button type="button" className={BTN} onClick={() => (goal.status === "capped" ? setRaise(String(Math.ceil((goal.capUsd ?? 0) * 2))) : act(() => api.resumeGoal(id), "Couldn't resume")())}><Play size={13} /> Resume</button>
-          )}
-          {(live || goal.status === "paused" || goal.status === "capped") && (
-            <button type="button" className={BTN} onClick={() => void ask({ name: goal.title, action: "Cancel", detail: cancelDetail(goal) }).then((ok) => ok && act(() => api.cancelGoal(id), "Couldn't cancel")())}><Square size={13} /> Cancel</button>
+          {stopped && (
+            <button type="button" className={BTN_MAIN} onClick={() => (goal.status === "capped" ? setRaise(String(Math.ceil((goal.capUsd ?? 0) * 2))) : act(() => api.resumeGoal(id), "Couldn't resume")())}><Play size={13} /> Resume</button>
           )}
           {goal.boardId && <button type="button" className={BTN} onClick={() => useApp.getState().updateTabLayout((l) => openTab(l, boardTab(goal.boardId!)))}><PenLine size={13} /> Results board</button>}
           {goal.leadChatId && <button type="button" className={BTN} onClick={() => openChat(goal.leadChatId!)}><MessageSquare size={13} /> Lead's chat</button>}
-          <button ref={boardBtn} type="button" className={BTN} aria-haspopup="menu" aria-expanded={boarding} onClick={() => setBoarding((v) => !v)}><LayoutDashboard size={13} /> Show on a board</button>
-          <Popover open={boarding} onClose={() => setBoarding(false)} anchorRef={boardBtn} align="start" className="min-w-[13.75rem] rounded-lg bg-[var(--color-panel)] py-1 shadow-lg ring-1 ring-[var(--color-border)]">
+          <button ref={moreBtn} type="button" className={BTN} aria-haspopup="menu" aria-expanded={menu !== null} disabled={deleting} aria-busy={deleting} onClick={() => setMenu("more")}><Ellipsis size={13} /> {deleting ? "Deleting…" : "More"}</button>
+          <Popover open={menu === "more"} onClose={() => setMenu(null)} anchorRef={moreBtn} align="start" className={MENU}>
+            <div role="menu" aria-label="More">
+              <button type="button" role="menuitem" className={ROW} onClick={() => setMenu("board")}><LayoutDashboard size={13} /> Show on a board…</button>
+              <button type="button" role="menuitem" className={ROW} onClick={() => { setMenu(null); setTemplating(true); }}><BookmarkPlus size={13} /> Save as template…</button>
+              {(live || stopped) && <button type="button" role="menuitem" className={ROW} onClick={() => { setMenu(null); void ask({ name: goal.title, action: "Cancel", detail: cancelDetail(goal) }).then((ok) => ok && act(() => api.cancelGoal(id), "Couldn't cancel")()); }}><Square size={13} /> Cancel the goal…</button>}
+              {!live && goal.status !== "paused" && <button type="button" role="menuitem" className={`${ROW} text-[var(--color-danger-ink,#c33)]`} onClick={() => { setMenu(null); askDelete(); }}><Trash2 size={13} /> Delete…</button>}
+            </div>
+          </Popover>
+          <Popover open={menu === "board"} onClose={() => setMenu(null)} anchorRef={moreBtn} align="start" className={MENU}>
             <div role="menu" aria-label="Show on a board">
               <p className="px-3 pb-1 pt-1.5 text-2xs text-[var(--color-text-muted)]">Its sub-agents as cards, lit while they work</p>
               {[...(goal.boardId ? [{ id: goal.boardId, title: "Its results board" }] : []), ...useApp.getState().boards.filter((b) => !b.joined && b.id !== goal.boardId).slice(0, 10)].map((b) => (
@@ -376,10 +385,7 @@ function GoalView({ id }: { id: string }) {
               <button type="button" role="menuitem" className="block w-full px-3 py-1.5 text-left text-sm font-medium text-[var(--color-accent)] hover:bg-[var(--color-panel-hover)] coarse:py-2.5" onClick={() => showOn("new")}>A new board</button>
             </div>
           </Popover>
-          <SaveAsTemplate goalId={id} title={goal.title} hasFolder={!!goal.folder} />
-          {!live && goal.status !== "paused" && (
-            <button type="button" className={BTN} disabled={deleting} aria-busy={deleting} onClick={askDelete}><Trash2 size={13} /> {deleting ? "Deleting…" : "Delete"}</button>
-          )}
+          <SaveAsTemplate goalId={id} title={goal.title} hasFolder={!!goal.folder} open={templating} setOpen={setTemplating} />
         </div>}
       </header>
       {askDialog}

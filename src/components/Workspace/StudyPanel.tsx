@@ -203,7 +203,7 @@ export function StudyPanel({ projectId }: { projectId: string }) {
                 else if (step === "read") void read([]);
                 else { setSettingsTab("knowledge"); openSettings(); }
               }}
-              className="mt-2 flex w-full items-center justify-center gap-1.5 rounded bg-[var(--color-accent-fill)] px-3 py-1.5 text-xs coarse:min-h-11 coarse:text-sm font-medium text-[var(--color-on-accent)] disabled:opacity-60"
+              className={`mt-2 flex w-full items-center justify-center gap-1.5 rounded border px-3 py-1.5 text-xs coarse:min-h-11 coarse:text-sm font-medium disabled:opacity-60 ${overview.dueCount ? "border-[var(--color-border)] hover:border-[var(--color-accent)]" : "border-transparent bg-[var(--color-accent-fill)] text-[var(--color-on-accent)]"}`}
             >
               {adding ? <Loader2 size={12} className="animate-spin" /> : step === "add" ? <FilePlus size={12} /> : null}
               {adding ? "Reading…" : step === "add" ? "Add files" : step === "model" ? "Choose the model" : "Read them now"}
@@ -380,6 +380,7 @@ function StudyTools({ projectId }: { projectId: string }) {
   useEffect(() => {
     api.listStudyTools().then(setTools).catch(() => setTools([]));
   }, []);
+  const [all, setAll] = useState(false);
   const triggerNewChat = useApp((s) => s.triggerNewChat);
   // Before the first chat: the ones that need no instructions, put in the new chat's box.
   const run = (t: { ask: string; instructions?: string }) => !chatId ? triggerNewChat(projectId, { draft: [useApp.getState().homeScreenDraft.trim(), t.ask.replace("{topic}", "these sources")].filter(Boolean).join("\n") }) :
@@ -395,7 +396,7 @@ function StudyTools({ projectId }: { projectId: string }) {
         <Sparkles size={12} /> From the sources
       </div>
       <div className="flex flex-wrap gap-1 coarse:gap-2">
-        {[...KEPT, ...(chatId ? tools : [])].map((t) => (
+        {[...KEPT, ...(chatId && all ? tools : [])].map((t) => (
           <button
             key={t.kind}
             type="button"
@@ -406,6 +407,11 @@ function StudyTools({ projectId }: { projectId: string }) {
             {t.label}
           </button>
         ))}
+        {chatId && tools.length > 0 && (
+          <button type="button" aria-expanded={all} onClick={() => setAll(!all)} className="px-2 py-1 text-2xs coarse:min-h-11 coarse:px-3 coarse:text-xs text-[var(--color-text-muted)] hover:text-[var(--color-text)]">
+            {all ? "Fewer" : `${tools.length} more`}
+          </button>
+        )}
       </div>
     </div>
   );

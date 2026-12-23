@@ -46,8 +46,7 @@ export function VoiceTab() {
       <section>
         <h3 className="mb-1 text-sm font-medium">Dictation provider</h3>
         <p className="mb-3 text-xs text-[var(--color-text-muted)]">
-          Any provider with an OpenAI-compatible <span className="font-mono">/audio/transcriptions</span>{" "}
-          address, including a whisper server on this computer, which keeps recordings here.
+          Any OpenAI-compatible provider that turns speech into words. A whisper server on this computer keeps recordings here.
         </p>
         {local ? (
           <p className="text-xs text-[var(--color-text-muted)]">

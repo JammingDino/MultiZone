@@ -1545,7 +1545,7 @@ export class ChatCards {
 
   /** What a window on every goal or every automation holds, for its summary: how many, and what waits for you. */
   private inside(kind?: string): Pick<FarWords, "tone" | "word" | "big" | "of"> | null {
-    if (kind === "goals") { const v = weekFor(""); return v && { tone: v.cardsWaiting ? "needs" : v.open ? "working" : "idle", word: v.cardsWaiting ? `${v.cardsWaiting} waiting for you` : undefined, big: String(v.open), of: "open" }; }
+    if (kind === "goals") { const v = weekFor(""); return v && { tone: v.cardsWaiting ? "needs" : v.open ? "working" : "idle", word: v.cardsWaiting ? `${v.cardsWaiting} waiting` : undefined, big: String(v.open), of: "open" }; }
     if (kind !== "automations") return null;
     if (!autoOff || autosOld) { watchAutos(); autosOld = false; readAutos([...autos.runs.keys()]); }
     if (!autos.list) return null;

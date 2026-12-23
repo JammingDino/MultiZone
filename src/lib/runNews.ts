@@ -1,5 +1,5 @@
 /** What automations want told: the runs that wait for you, and each automation whose newest run failed. Pure (scripts/run-news.test.mjs). */
-import { friendlyError } from "./errors.ts";
+import { failureLine } from "./errors.ts";
 import type { TriggerRun } from "@/lib/types";
 
 export interface RunNews { runId: string; triggerId: string; name: string; at: number; chatId: string | null; what: "waiting" | "failed"; text: string }
@@ -31,7 +31,7 @@ export function runNews(runs: TriggerRun[]): RunNews[] {
       news.push({ ...base, chatId: w ? waitingChat(r, w.step) : r.chatId, what: "waiting", text: w?.cutOff ? "Cut off when MultiZone closed" : line ? `Asks: ${line}` : "Waiting for you" });
     } else if (r.status === "failed" && newest) {
       const chat = r.steps.map((s) => s.chatId).filter(Boolean).pop() ?? r.chatId;
-      news.push({ ...base, chatId: chat, what: "failed", text: `Last run failed: ${friendlyError(r.error ?? "").headline}` });
+      news.push({ ...base, chatId: chat, what: "failed", text: `Last run failed: ${failureLine(r.error ?? "")}` });
     }
   }
   return news;

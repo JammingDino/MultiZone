@@ -374,7 +374,7 @@ function NotebookBody({ notebookId, out, only, onSee }: { /** the panel lies ove
         {nb.hasAudio && !recording && (
           <>
             <button type="button" disabled={busy(nb.status)} onClick={() => void api.processNotebook(notebookId).then(setNb).catch(fail)} title="Transcribe and write up again" className="rounded p-1 text-[var(--color-text-muted)] hover:text-[var(--color-text)] disabled:opacity-50 coarse:min-h-11 coarse:min-w-11"><RotateCw size={13} /></button>
-            <button type="button" onClick={dropAudio} title="The transcript and notes stay" className="ml-auto flex items-center gap-1 rounded px-1.5 py-1 text-[var(--color-text-muted)] hover:text-[var(--color-danger-ink,#e5484d)] coarse:min-h-11"><Trash2 size={12} />Delete audio</button>
+            <button type="button" onClick={dropAudio} aria-label="Delete audio" title="Delete the audio; the transcript and notes stay" className="ml-auto flex items-center justify-center rounded p-1 text-[var(--color-text-muted)] hover:text-[var(--color-danger-ink,#e5484d)] coarse:min-h-11 coarse:min-w-11"><Trash2 size={13} /></button>
           </>
         )}
       </div>
@@ -385,7 +385,7 @@ function NotebookBody({ notebookId, out, only, onSee }: { /** the panel lies ove
       ) : null}
       <div className="flex items-stretch gap-1.5" aria-label="Bench">
         <input value={typed} onChange={(e) => setTyped(e.target.value)} onKeyDown={(e) => { e.stopPropagation(); if (e.key === "Enter") addReading(); }}
-          placeholder="A reading (pH 7.2) or a note" aria-label="A reading or a note" maxLength={200}
+          placeholder="Reading or note" aria-label="A reading or a note" title="A reading, like pH 7.2, or a note" maxLength={200}
           className="min-w-0 flex-1 rounded border border-[var(--color-border)] bg-[var(--color-bg)] px-1.5 py-1 outline-none focus:border-[var(--color-accent)] coarse:min-h-11" />
         <button type="button" disabled={!typed.trim()} onClick={addReading} title="Add it at this moment" className="flex items-center gap-1 rounded border border-[var(--color-border)] px-2 py-1 hover:border-[var(--color-accent)] disabled:opacity-50 coarse:min-h-11"><Plus size={13} />Add</button>
         <button type="button" onClick={() => photoRef.current?.click()} title="Take or choose a photo; you check the number read" className="flex items-center gap-1 rounded border border-[var(--color-border)] px-2 py-1 hover:border-[var(--color-accent)] coarse:min-h-11"><Camera size={13} />Photo</button>

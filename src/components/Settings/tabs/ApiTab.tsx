@@ -134,7 +134,7 @@ export function ApiTab() {
         <p className="mb-3 text-xs text-[var(--color-text-muted)]">Everything the app does, over HTTP. Only this computer can use it unless remote access is on.</p>
         {/* Rebinding is window-only (it could cut off the tab asking), as on Phone & remote. */}
         {inBrowser && (
-          <p className="mb-3 rounded border border-[var(--color-border)] px-3 py-2.5 text-xs text-[var(--color-text-muted)]">Change this on the computer itself.</p>
+          <p className="mb-3 text-xs text-[var(--color-text-muted)]">Change this on the computer itself.</p>
         )}
         <div
           onClick={() => !busy && !inBrowser && apply({ apiEnabled: !appSettings.apiEnabled })}
