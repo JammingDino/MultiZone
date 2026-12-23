@@ -694,9 +694,19 @@ async fn project_named(db: &SqlitePool, name: Option<&str>) -> AppResult<Option<
     Ok(sqlx::query_scalar("SELECT id FROM projects WHERE name = ?1 LIMIT 1").bind(name).fetch_optional(db).await?)
 }
 
-/// The project here that [`import_chat_from_markdown`] would put this file's chat in.
-pub(crate) async fn project_of_markdown(db: &SqlitePool, path: &str) -> AppResult<Option<String>> {
-    project_named(db, read_markdown(path)?.project.as_deref()).await
+/// A chat read from a file, with the zone and the project here that it names.
+pub(crate) struct Found {
+    parsed: ParsedChat,
+    pub zone: Option<String>,
+    pub project: Option<String>,
+}
+
+/// Read once, so what is checked is what [`put`] saves.
+pub(crate) async fn find(db: &SqlitePool, path: &str) -> AppResult<Found> {
+    let parsed = read_markdown(path)?;
+    let zone = sqlx::query_scalar("SELECT id FROM zones WHERE name = ?1 AND chat_id IS NULL LIMIT 1").bind(&parsed.zone).fetch_optional(db).await?;
+    let project = project_named(db, parsed.project.as_deref()).await?;
+    Ok(Found { parsed, zone, project })
 }
 
 /// Read a mirrored `.md` file from disk and insert it as a new chat (new id, so
@@ -707,17 +717,11 @@ pub async fn import_chat_from_markdown(
     state: State<'_, AppState>,
     path: String,
 ) -> AppResult<Chat> {
-    let parsed = read_markdown(&path)?;
+    put(&state.db, find(&state.db, &path).await?).await
+}
 
-    let zone_id: Option<String> = match &parsed.zone {
-        Some(name) => sqlx::query_scalar("SELECT id FROM zones WHERE name = ?1 AND chat_id IS NULL LIMIT 1")
-            .bind(name)
-            .fetch_optional(&state.db)
-            .await?,
-        None => None,
-    };
-    let project_id = project_named(&state.db, parsed.project.as_deref()).await?;
-
+pub(crate) async fn put(db: &SqlitePool, found: Found) -> AppResult<Chat> {
+    let Found { parsed, zone: zone_id, project: project_id } = found;
     let chat_id = new_id();
     let now = now_ts();
     sqlx::query(
@@ -729,11 +733,11 @@ pub async fn import_chat_from_markdown(
     .bind(&zone_id)
     .bind(&project_id)
     .bind(now)
-    .execute(&state.db)
+    .execute(db)
     .await?;
 
     if parsed.asks_first {
-        crate::triggers::restart::ask_always(&state.db, &chat_id).await?;
+        crate::triggers::restart::ask_always(db, &chat_id).await?;
     }
 
     // Recreate messages in order, with monotonically increasing timestamps so
@@ -752,17 +756,17 @@ pub async fn import_chat_from_markdown(
         .bind(&content)
         .bind(active_zone)
         .bind(ts)
-        .execute(&state.db)
+        .execute(db)
         .await?;
     }
 
     let chat = sqlx::query_as::<_, Chat>(&format!("SELECT {CHAT_COLS} FROM chats WHERE id = ?1"))
         .bind(&chat_id)
-        .fetch_one(&state.db)
+        .fetch_one(db)
         .await?;
 
     // Reflect the freshly-imported chat into the mirror dir too (best-effort).
-    mirror_chat_best_effort(&state.db, &chat_id).await;
+    mirror_chat_best_effort(db, &chat_id).await;
     Ok(chat)
 }
 
@@ -1080,6 +1084,23 @@ mod tests {
         crate::triggers::restart::ask_always(&db, "c1").await.unwrap();
         assert!(super::parse_markdown(&super::chat_markdown(&db, "c1").await.unwrap().unwrap()).asks_first, "made from its file again, it still asks");
         assert!(super::chat_markdown(&db, "nope").await.unwrap().is_none());
+    }
+
+    #[tokio::test]
+    async fn a_file_is_saved_on_the_zone_and_in_the_project_found_for_it() {
+        let db = sqlx::SqlitePool::connect("sqlite::memory:").await.unwrap();
+        crate::db::MIGRATOR.run(&db).await.unwrap();
+        sqlx::query("INSERT INTO zones (id, name, model, created_at, updated_at) VALUES ('z1', 'Writer', 'm-1', 0, 0)").execute(&db).await.unwrap();
+        sqlx::query("INSERT INTO projects (id, name, created_at, updated_at) VALUES ('p1', 'Tea', 0, 0)").execute(&db).await.unwrap();
+        let file = tempfile::NamedTempFile::new().unwrap();
+        for (zone, project, want) in [("Writer", "Tea", (Some("z1"), Some("p1"))), ("Nobody", "Tea", (None, Some("p1"))), ("Writer", "None such", (Some("z1"), None))] {
+            std::fs::write(file.path(), format!("---\ntitle: T\nzone: {zone}\nproject: {project}\n---\n\n## User · x\n\nHello\n")).unwrap();
+            let found = super::find(&db, file.path().to_str().unwrap()).await.unwrap();
+            assert_eq!((found.zone.as_deref(), found.project.as_deref()), want);
+            std::fs::write(file.path(), "changed since").unwrap();
+            let chat = super::put(&db, found).await.unwrap();
+            assert_eq!((chat.zone_id.as_deref(), chat.project_id.as_deref(), chat.title.as_str()), (want.0, want.1, "T"));
+        }
     }
 
     /// A write in place cuts the file first: with the disk full the cut copy stayed, and the watcher read it back into the chat.
