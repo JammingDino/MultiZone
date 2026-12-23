@@ -38,6 +38,9 @@ use std::sync::atomic::{AtomicBool, Ordering};
 pub const TABLES: &[&str] = &["tags", "chats", "messages", "chat_tags", "memories", "plans", "boards", "pins", "reminders", "goals", "goal_items", "goal_cards", "goal_templates"];
 /// A board row bigger than this (its items, with any pasted images) stays on its device.
 fn board_max() -> usize { crate::commands::boards::max_bytes().saturating_mul(2).saturating_add(8 << 20) } // a row is JSON in JSON, so its quotes double: any board that saves also syncs
+/// Not a table: a row of the log that says a chat's lock was taken off here, so the other side sends what was refused
+/// while it was on. An app that doesn't know it skips it.
+const UNLOCKED: &str = "unlocked";
 /// On the phone, the origin of rows written from the computer.
 pub const COMPUTER: &str = "computer";
 const PAGE: i64 = 500;
@@ -134,6 +137,10 @@ async fn to_changes(db: &SqlitePool, log: Vec<(i64, String, String, Option<Strin
     }
     let mut out = Vec::new();
     for (seq, tbl, id, chat_id, deleted) in log {
+        if tbl == UNLOCKED && !locked.contains(&id) {
+            out.push(Change { seq, tbl, id, chat_id, deleted, row: None });
+            continue;
+        }
         let Some(c) = cols.get(tbl.as_str()) else { continue };
         let row = if deleted { None } else { row_json(db, &tbl, c, &id).await? };
         // A chat's own memory (scope 'chat') belongs to that chat: it is deleted with it.
@@ -235,16 +242,24 @@ fn error_text(e: &str) -> String {
 
 /// The lock on chat `root` is gone: log it, its branches and what came of them again. What was written while it was locked
 /// was passed over by every sync since.
-pub async fn unlocked(db: &SqlitePool, root: &str) -> AppResult<()> {
-    sqlx::query(&format!(
+pub async fn unlocked(tx: &mut sqlx::SqliteConnection, root: &str) -> AppResult<()> {
+    log_again(tx, root, false).await?;
+    sqlx::query("INSERT OR REPLACE INTO sync_log (tbl, row_id) VALUES (?1, ?2)").bind(UNLOCKED).bind(root).execute(tx).await?;
+    Ok(())
+}
+
+/// Logs chat `root` and what hangs under it again; `own`: only what was written on this device. Answers how many rows.
+async fn log_again(tx: &mut sqlx::SqliteConnection, root: &str, own: bool) -> AppResult<u64> {
+    let done = sqlx::query(&format!(
         "{} INSERT OR REPLACE INTO sync_log (tbl, row_id, chat_id) SELECT tbl, row_id, chat_id FROM sync_log
-          WHERE deleted = 0 AND (chat_id IN t OR (tbl = 'memories' AND row_id IN (SELECT id FROM memories WHERE (scope = 'chat' AND scope_id IN t) OR origin_chat_id IN t)))",
+          WHERE deleted = 0 AND (origin IS NULL OR NOT ?2) AND (chat_id IN t OR (tbl = 'memories' AND row_id IN (SELECT id FROM memories WHERE (scope = 'chat' AND scope_id IN t) OR origin_chat_id IN t)))",
         crate::chat_lock::seal::MEMBERS
     ))
     .bind(root)
-    .execute(db)
+    .bind(own)
+    .execute(tx)
     .await?;
-    Ok(())
+    Ok(done.rows_affected())
 }
 
 async fn head(db: &SqlitePool) -> AppResult<i64> {
@@ -271,12 +286,13 @@ fn bind_json<'a>(q: Q<'a>, v: &Value) -> Q<'a> {
 /// rows changed. Unknown tables and columns (a peer on another version) are
 /// skipped.
 pub async fn apply(db: &SqlitePool, changes: &[Change], origin: Option<&str>) -> AppResult<usize> {
-    apply_since(db, changes, origin, None).await
+    apply_since(db, changes, origin, None, &mut Default::default()).await
 }
 
 /// `apply`, refused whole when a board it would write was changed here after `seen` (the log's head
-/// when the write was decided on): drawing done while a sync was running is not written over.
-async fn apply_since(db: &SqlitePool, changes: &[Change], origin: Option<&str>, seen: Option<i64>) -> AppResult<usize> {
+/// when the write was decided on): drawing done while a sync was running is not written over. `missed`: each locked chat it
+/// passed changes over for, and the first one's `seq`.
+async fn apply_since(db: &SqlitePool, changes: &[Change], origin: Option<&str>, seen: Option<i64>, missed: &mut HashMap<String, i64>) -> AppResult<usize> {
     let mut sorted: Vec<&Change> = changes.iter().filter(|c| TABLES.contains(&c.tbl.as_str())).collect();
     sorted.sort_by_key(|c| (TABLES.iter().position(|t| *t == c.tbl), c.seq));
     let mut info: HashMap<String, (Vec<(String, i64, bool)>, Vec<(String, String)>)> = HashMap::new();
@@ -286,7 +302,8 @@ async fn apply_since(db: &SqlitePool, changes: &[Change], origin: Option<&str>, 
         info.insert(t.to_string(), (columns(db, t).await?, fks));
     }
     let mut tx = db.begin_with(crate::db::WRITE).await?;
-    let mut shut = locked_chats(&mut *tx).await?;
+    // Each with the chat here whose lock it is under.
+    let mut shut: HashMap<String, String> = locked_chats(&mut *tx).await?.into_iter().map(|c| (c.clone(), c)).collect();
     // The triggers read this; inside our write transaction no other writer sees it.
     sqlx::query("UPDATE sync_meta SET origin = ?1 WHERE id = 1").bind(origin).execute(&mut *tx).await?;
     if let Some(seen) = seen {
@@ -322,11 +339,14 @@ async fn apply_since(db: &SqlitePool, changes: &[Change], origin: Option<&str>, 
                 "memories" => sqlx::query_as("SELECT scope_id, origin_chat_id FROM memories WHERE id = ?1").bind(c.id.as_str()).fetch_optional(&mut *tx).await?,
                 _ => None,
             };
-            let mine = mine.into_iter().flat_map(|(a, b)| [a, b]).flatten();
-            if mine.into_iter().any(|m| shut.contains(&m)) || chats_in(tbl, &c.id, c.chat_id.as_deref(), c.row.as_ref()).into_iter().any(|k| shut.contains(k)) {
+            let mine: Vec<String> = mine.into_iter().flat_map(|(a, b)| [a, b]).flatten().collect();
+            let under = mine.iter().map(String::as_str).chain(chats_in(tbl, &c.id, c.chat_id.as_deref(), c.row.as_ref())).find_map(|k| shut.get(k)).cloned();
+            if let Some(lock) = under {
                 if tbl == "chats" {
-                    shut.insert(c.id.clone()); // a branch of it: its messages stay out too
+                    shut.insert(c.id.clone(), lock.clone()); // a branch of it: its messages stay out too
                 }
+                let first = missed.entry(lock).or_insert(c.seq);
+                *first = c.seq.min(*first);
                 continue;
             }
         }
@@ -906,6 +926,9 @@ pub struct SyncState {
     pub branched: usize,
     /// This phone's and the computer's [`schema`] at the last sync: after an update of either, both send their [`marks`] again.
     pub schemas: (i64, i64),
+    /// Chats locked on this phone that the computer has changed since, and the `seq` of the first change passed over: they
+    /// are asked for again once the lock is gone. None: a phone from before 0.23.13, which kept no count.
+    pub missed: Option<HashMap<String, i64>>,
     /// Boards the last pull wrote or deleted here, so open windows reload them.
     #[serde(skip)]
     pub boards: Vec<(String, bool)>,
@@ -916,9 +939,13 @@ pub struct SyncState {
 
 /// One sync. `me` is this phone's id on the computer. Updates `st` in place.
 pub async fn sync_with(db: &SqlitePool, peer: &Peer, me: &str, st: &mut SyncState) -> AppResult<()> {
+    let locked = locked_chats(&mut *db.acquire().await?).await?;
+    let mut missed = st.missed.clone().unwrap_or_else(|| locked.iter().map(|c| (c.clone(), 1)).collect());
+    let open: HashMap<String, i64> = missed.iter().filter(|(c, _)| !locked.contains(*c)).map(|(c, s)| (c.clone(), *s)).collect();
+    missed.retain(|c, _| locked.contains(c));
     // Pull everything first: a chat row can sort after its messages across pages.
     let mut remote = Vec::new();
-    let mut since = st.remote_seq;
+    let mut since = open.values().map(|s| s - 1).fold(st.remote_seq, i64::min);
     let (mut skew, mut theirs);
     loop {
         let sent = crate::commands::now_ts();
@@ -931,6 +958,15 @@ pub async fn sync_with(db: &SqlitePool, peer: &Peer, me: &str, st: &mut SyncStat
             break;
         }
     }
+    let mut open: HashSet<String> = open.into_keys().collect();
+    for c in remote.iter().filter(|c| c.tbl == UNLOCKED) {
+        // The computer refused what was written here while it was locked there: it is sent again.
+        if log_again(&mut *db.acquire().await?, &c.id, true).await? > 0 {
+            open.insert(c.id.clone());
+        }
+    }
+    let opened = with_branches(open, &remote);
+    only_missed(&mut remote, &opened, st.remote_seq);
     let schemas = (schema(), theirs);
     if st.schemas != schemas && theirs > 0 {
         mark_again(db).await?;
@@ -938,7 +974,19 @@ pub async fn sync_with(db: &SqlitePool, peer: &Peer, me: &str, st: &mut SyncStat
         remote.extend(peer.marks().await?.into_iter().filter(|c| !had.contains(&(c.tbl.clone(), c.id.clone()))));
     }
     let seen = head(db).await?;
-    let mine = changes(db, st.local_seq, Some(COMPUTER), i64::MAX).await?.changes;
+    let mut mine = changes(db, st.local_seq, Some(COMPUTER), i64::MAX).await?.changes;
+    for chat in &opened {
+        // Taking a lock off logs the whole chat again. Written here or there since is only what the other side doesn't have.
+        // shortcut: a message of this phone's that only the computer changed while locked looks like both wrote, and makes a copy; to
+        // tell them apart a push has to answer what it refused.
+        if remote.iter().any(|c| c.tbl == "messages" && c.chat_id.as_ref() == Some(chat)) {
+            let (theirs, here) = (peer.pull(0, me, Some(chat)).await?.changes, chat_rows(db, chat).await?);
+            let gone: HashSet<String> = remote.iter().filter(|c| c.deleted && c.tbl == "messages").map(|c| c.id.clone()).collect();
+            let old = |m: &Change, side: &[Change]| m.tbl == "messages" && !m.deleted && m.chat_id.as_ref() == Some(chat) && side.iter().any(|c| c.id == m.id && c.tbl == m.tbl && same(c, m));
+            mine.retain(|m| !old(m, &theirs) && (m.deleted || !gone.contains(&m.id)));
+            remote.retain(|m| !old(m, &here));
+        }
+    }
     let clashes = board_clashes(&remote, &mine);
     let (rest, forced): (Vec<Change>, Vec<Change>) = remote.iter().cloned().partition(|c| !(c.tbl == "boards" && clashes.contains(&c.id)));
     let (mut take, both) = resolve(rest, &mine, skew);
@@ -955,9 +1003,10 @@ pub async fn sync_with(db: &SqlitePool, peer: &Peer, me: &str, st: &mut SyncStat
     }
     // Logged as ours: the computer gets them too. First, as a message that comes in below can bring one of them back.
     st.pulled = apply(db, &joined(&remote, &mine, &both, skew), None).await?;
-    st.pulled += apply_since(db, &take, Some(COMPUTER), Some(seen)).await?;
+    st.pulled += apply_since(db, &take, Some(COMPUTER), Some(seen), &mut missed).await?;
     st.branched = both.len() + clashes.len();
     st.remote_seq = since;
+    st.missed = Some(missed);
 
     let page = changes(db, st.local_seq, Some(COMPUTER), i64::MAX).await?;
     let mut out = page.changes;
@@ -970,6 +1019,33 @@ pub async fn sync_with(db: &SqlitePool, peer: &Peer, me: &str, st: &mut SyncStat
     st.local_seq = page.next;
     st.schemas = schemas;
     Ok(())
+}
+
+/// These chats and the branches of them that came along.
+fn with_branches(mut chats: HashSet<String>, remote: &[Change]) -> HashSet<String> {
+    loop {
+        let more: Vec<String> = remote.iter().filter(|c| c.tbl == "chats" && !chats.contains(&c.id) && !chats.is_disjoint(&hangs(c))).map(|c| c.id.clone()).collect();
+        if more.is_empty() {
+            return chats;
+        }
+        chats.extend(more);
+    }
+}
+
+fn hangs(c: &Change) -> HashSet<String> {
+    chats_in(&c.tbl, &c.id, c.chat_id.as_deref(), c.row.as_ref()).into_iter().map(str::to_string).collect()
+}
+
+/// Of what was pulled before (up to `had`), only what belongs to the chats that were locked then. One the computer deleted
+/// meanwhile is left as it is here: a locked chat is deleted on its own device alone.
+fn only_missed(remote: &mut Vec<Change>, opened: &HashSet<String>, had: i64) {
+    let gone: HashSet<String> = remote.iter().filter(|c| c.tbl == "chats" && c.deleted).map(|c| c.id.clone()).collect();
+    remote.retain(|c| c.seq > had || { let of = hangs(c); !of.is_disjoint(opened) && of.is_disjoint(&gone) });
+}
+
+/// The same row, by the columns both sides know.
+fn same(a: &Change, b: &Change) -> bool {
+    matches!((&a.row, &b.row), (Some(a), Some(b)) if a.iter().all(|(k, v)| b.get(k).is_none_or(|w| w == v)))
 }
 
 /// A chat changed on both sides: copy this device's version into a branch
@@ -1304,7 +1380,7 @@ mod tests {
 
         // The lock is gone: all of it goes over, also what was written meanwhile.
         sqlx::query("UPDATE chats SET lock_kind = NULL, lock_hash = NULL, lock_public = NULL, lock_secret = NULL, sealed_title = NULL WHERE id = 'root'").execute(&c).await.unwrap();
-        unlocked(&c, "root").await.unwrap();
+        unlocked(&mut *c.acquire().await.unwrap(), "root").await.unwrap();
         run(&p, &c, &mut st).await;
         for (sql, want) in [("SELECT id FROM chats", vec!["branch", "free", "root"]), ("SELECT id FROM memories", vec!["chats", "from"]), ("SELECT id FROM pins", vec!["branch", "free", "root"])] {
             assert_eq!(ids(&p, sql).await, want);
@@ -1312,6 +1388,135 @@ mod tests {
         assert_eq!(ids(&p, "SELECT id FROM messages").await, ["m0", "m1"]);
         run(&p, &c, &mut st).await;
         assert_eq!(st.pulled + st.pushed + st.branched, 0, "nothing echoes back");
+    }
+
+    #[tokio::test]
+    async fn what_the_computer_wrote_in_a_chat_locked_on_the_phone_arrives_once_it_is_unlocked() {
+        let (p, c) = (pool().await, pool().await);
+        let mut st = SyncState::default();
+        chat(&c, "root", 1).await;
+        chat(&c, "free", 1).await;
+        msg(&c, "m0", "root", 1).await;
+        msg(&c, "old", "root", 1).await;
+        run(&p, &c, &mut st).await;
+        let lock = |on: bool| if on { "UPDATE chats SET lock_kind = 'chat', lock_hash = 'h', lock_public = 'pub', lock_secret = 'sec' WHERE id = 'root'" } else { "UPDATE chats SET lock_kind = NULL, lock_hash = NULL, lock_public = NULL, lock_secret = NULL WHERE id = 'root'" };
+        sqlx::query(lock(true)).execute(&p).await.unwrap();
+        msg(&c, "m1", "root", 5).await;
+        sqlx::raw_sql("DELETE FROM messages WHERE id = 'old'; INSERT INTO chats (id, title, parent_chat_id, created_at, updated_at) VALUES ('branch', 'b', 'root', 6, 6)").execute(&c).await.unwrap();
+        msg(&c, "mb", "branch", 6).await;
+        run(&p, &c, &mut st).await;
+        msg(&c, "m2", "root", 7).await;
+        msg(&c, "f", "free", 7).await;
+        run(&p, &c, &mut st).await;
+        assert_eq!(ids(&p, "SELECT id FROM messages").await, ["f", "m0", "old"], "locked: left as it was");
+        assert_eq!(ids(&p, "SELECT id FROM chats").await, ["free", "root"]);
+
+        sqlx::query(lock(false)).execute(&p).await.unwrap();
+        unlocked(&mut *p.acquire().await.unwrap(), "root").await.unwrap();
+        run(&p, &c, &mut st).await;
+        for db in [&p, &c] {
+            assert_eq!(ids(db, "SELECT id FROM messages").await, ["f", "m0", "m1", "m2", "mb"]);
+            assert_eq!(ids(db, "SELECT id FROM chats").await, ["branch", "free", "root"], "and no copy: nothing was written here meanwhile");
+        }
+        run(&p, &c, &mut st).await;
+        run(&p, &c, &mut st).await;
+        assert_eq!(st.pulled + st.pushed + st.branched, 0, "nothing echoes back");
+
+        // Written in on both while it was locked: the phone's own is kept beside it, as ever.
+        sqlx::query(lock(true)).execute(&p).await.unwrap();
+        msg(&c, "m3", "root", 8).await;
+        msg(&p, "mine", "root", 8).await;
+        run(&p, &c, &mut st).await;
+        sqlx::query(lock(false)).execute(&p).await.unwrap();
+        unlocked(&mut *p.acquire().await.unwrap(), "root").await.unwrap();
+        run(&p, &c, &mut st).await;
+        for db in [&p, &c] {
+            assert_eq!(ids(db, "SELECT id FROM messages WHERE chat_id = 'root'").await, ["m0", "m1", "m2", "m3"]);
+            assert_eq!(ids(db, "SELECT content FROM messages WHERE chat_id IN (SELECT id FROM chats WHERE title LIKE '%(this phone)')").await, ["m0", "m1", "m2", "mine"]);
+        }
+
+        // Deleted on the computer while it was locked here: the one here is not taken away by its unlocking.
+        sqlx::query(lock(true)).execute(&p).await.unwrap();
+        sqlx::query("DELETE FROM chats WHERE id = 'root'").execute(&c).await.unwrap();
+        run(&p, &c, &mut st).await;
+        sqlx::query(lock(false)).execute(&p).await.unwrap();
+        unlocked(&mut *p.acquire().await.unwrap(), "root").await.unwrap();
+        run(&p, &c, &mut st).await;
+        assert_eq!(ids(&p, "SELECT id FROM messages WHERE chat_id = 'root'").await, ["m0", "m1", "m2", "m3"]);
+    }
+
+    #[tokio::test]
+    async fn what_the_phone_wrote_in_a_chat_locked_on_the_computer_arrives_once_it_is_unlocked() {
+        let (p, c) = (pool().await, pool().await);
+        let mut st = SyncState::default();
+        chat(&c, "root", 1).await;
+        msg(&c, "m0", "root", 1).await;
+        run(&p, &c, &mut st).await;
+        async fn lock(c: &SqlitePool, on: bool) {
+            let mut c = c.acquire().await.unwrap();
+            let v = if on { "'chat'" } else { "NULL" };
+            sqlx::query(&format!("UPDATE chats SET lock_kind = {v}, lock_hash = {v} WHERE id = 'root'")).execute(&mut *c).await.unwrap();
+            if !on { unlocked(&mut c, "root").await.unwrap(); }
+        }
+        const HERE: &str = "SELECT id || content FROM messages WHERE chat_id = 'root'";
+        const COPY: &str = "SELECT content FROM messages WHERE chat_id IN (SELECT id FROM chats WHERE title LIKE '%(this phone)')";
+        lock(&c, true).await;
+        msg(&p, "mine", "root", 5).await;
+        sqlx::raw_sql("INSERT INTO chats (id, title, parent_chat_id, created_at, updated_at) VALUES ('branch', 'b', 'root', 6, 6)").execute(&p).await.unwrap();
+        msg(&p, "mb", "branch", 6).await;
+        run(&p, &c, &mut st).await;
+        run(&p, &c, &mut st).await;
+        assert_eq!((ids(&c, "SELECT id || content FROM messages").await, ids(&c, "SELECT id FROM chats").await), (vec!["m0m0".into()], vec!["root".into()]), "locked: nothing of the phone's comes in");
+
+        // Written in on the phone alone: into the chat itself.
+        lock(&c, false).await;
+        run(&p, &c, &mut st).await;
+        for db in [&p, &c] {
+            assert_eq!(ids(db, "SELECT id FROM messages").await, ["m0", "mb", "mine"]);
+            assert_eq!(ids(db, "SELECT id FROM chats").await, ["branch", "root"], "and no copy");
+        }
+        run(&p, &c, &mut st).await;
+        run(&p, &c, &mut st).await;
+        assert_eq!(st.pulled + st.pushed + st.branched, 0, "nothing echoes back");
+
+        // On the computer alone: no copy either, also of a message it changed.
+        lock(&c, true).await;
+        msg(&c, "m1", "root", 7).await;
+        sqlx::query("UPDATE messages SET content = 'said better' WHERE id = 'm0'").execute(&c).await.unwrap();
+        run(&p, &c, &mut st).await;
+        assert_eq!(ids(&p, HERE).await, ["m0m0", "minemine"], "locked: nothing of it leaves");
+        lock(&c, false).await;
+        run(&p, &c, &mut st).await;
+        for db in [&p, &c] {
+            assert_eq!(ids(db, HERE).await, ["m0said better", "m1m1", "minemine"]);
+            assert!(ids(db, COPY).await.is_empty());
+        }
+
+        // On both: the phone's is kept beside it.
+        lock(&c, true).await;
+        msg(&c, "m2", "root", 8).await;
+        msg(&p, "mine2", "root", 8).await;
+        sqlx::query("UPDATE messages SET content = 'changed' WHERE id = 'm0'").execute(&p).await.unwrap();
+        run(&p, &c, &mut st).await;
+        assert_eq!(ids(&c, HERE).await, ["m0said better", "m1m1", "m2m2", "minemine"], "locked: nothing of it changes");
+        lock(&c, false).await;
+        run(&p, &c, &mut st).await;
+        for db in [&p, &c] {
+            assert_eq!(ids(db, HERE).await, ["m0said better", "m1m1", "m2m2", "minemine"]);
+            assert_eq!(ids(db, COPY).await, ["changed", "m1", "mine", "mine2"]);
+        }
+
+        // Deleted on the phone while it is locked: it stays, then and after. Locked again before the phone heard: it hears nothing.
+        lock(&c, true).await;
+        sqlx::query("DELETE FROM chats WHERE id = 'root'").execute(&p).await.unwrap();
+        run(&p, &c, &mut st).await;
+        lock(&c, false).await;
+        lock(&c, true).await;
+        let heard = changes(&c, st.remote_seq, Some("phone1"), 100).await.unwrap().changes;
+        assert!(!heard.iter().any(|c| c.id == "root" || c.chat_id.as_deref() == Some("root")), "{heard:?}");
+        lock(&c, false).await;
+        run(&p, &c, &mut st).await;
+        assert_eq!(ids(&c, HERE).await.len(), 4);
     }
 
     #[tokio::test]
@@ -1784,9 +1989,9 @@ mod tests {
         sqlx::query("UPDATE boards SET items = '[\"drawn meanwhile\"]', updated_at = 5").execute(&p).await.unwrap();
         let row = json!({ "id": "b", "title": "b", "items": "[\"computer\"]", "pages": "[]", "created_at": 1, "updated_at": 9 });
         let take = vec![Change { seq: 1, tbl: "boards".into(), id: "b".into(), chat_id: None, deleted: false, row: row.as_object().cloned() }];
-        assert!(apply_since(&p, &take, Some(COMPUTER), Some(seen)).await.is_err());
+        assert!(apply_since(&p, &take, Some(COMPUTER), Some(seen), &mut Default::default()).await.is_err());
         assert_eq!(ids(&p, "SELECT items FROM boards").await, vec!["[\"drawn meanwhile\"]"]);
-        apply_since(&p, &take, Some(COMPUTER), Some(head(&p).await.unwrap())).await.unwrap();
+        apply_since(&p, &take, Some(COMPUTER), Some(head(&p).await.unwrap()), &mut Default::default()).await.unwrap();
         assert_eq!(ids(&p, "SELECT items FROM boards").await, vec!["[\"computer\"]"]);
     }
 

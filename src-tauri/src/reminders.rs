@@ -162,8 +162,9 @@ async fn link(db: &SqlitePool, reminder_id: &str, kind: &str, target_id: &str, n
 pub async fn make_schedule(app: &AppHandle, id: &str, v: &Value, from_agent: Option<&crate::api::FromAgent>) -> AppResult<Value> {
     let db = &app.state::<AppState>().db;
     let r = get(db, id).await?;
-    let run = schedule_for(&r, v)?;
+    let mut run = schedule_for(&r, v)?;
     if let Some(from) = from_agent {
+        run.created_by_chat_id = Some(from.chat.clone());
         crate::api::credentials::run_filed(db, from, &run).await?;
     }
     let run = crate::schedule::upsert(db, run).await?;

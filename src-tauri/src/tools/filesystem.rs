@@ -304,7 +304,7 @@ static LEASES: std::sync::OnceLock<
     std::sync::Mutex<std::collections::HashMap<String, std::sync::Arc<tokio::sync::Mutex<()>>>>,
 > = std::sync::OnceLock::new();
 
-async fn lease(paths: &[PathBuf]) -> Vec<tokio::sync::OwnedMutexGuard<()>> {
+pub(crate) async fn lease(paths: &[PathBuf]) -> Vec<tokio::sync::OwnedMutexGuard<()>> {
     let mut keys: Vec<String> = paths.iter().map(|p| lease_key(p)).collect();
     keys.sort();
     keys.dedup();

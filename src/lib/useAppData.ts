@@ -143,6 +143,8 @@ export function useAppData() {
       }
       // A turn's files put back: the route names the checkpoint, not its chat.
       else if (path.startsWith("/api/checkpoints/")) Object.keys(s.checkpointsByChat).forEach((id) => void s.loadCheckpoints(id).catch(() => {}));
+      // The stream fell behind and dropped some: whatever they were about is read again.
+      else if (path === "/api/events") void s.resyncAfterReconnect();
       // A settings import writes every kind at once.
       else if (path === "/api/settings/import") { s.refreshZones(); s.refreshProviders(); s.refreshSkills(); s.refreshMcpServers().catch(() => {}); }
     });

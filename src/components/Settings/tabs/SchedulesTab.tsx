@@ -281,14 +281,15 @@ export function SchedulesTab() {
                       {describe(r)} · {r.enabled ? `next ${when(r.nextRunAt)}` : "Off"} ·{" "}
                       {r.target === "chat" ? `adds to “${chatTitle(r.chatId)}”` : "new chat"}
                       {r.watchChatId && ` · reports on “${chatTitle(r.watchChatId)}”`}
+                      {r.countsTowards && ` · counts towards the daily limit of “${r.countsTowards.name}”: $${r.countsTowards.spentTodayUsd.toFixed(2)} of $${r.countsTowards.dailyCapUsd.toFixed(2)} today`}
                     </div>
                     <div className="mt-1 line-clamp-2 text-xs text-[var(--color-text-muted)]">{r.prompt}</div>
-                    {r.lastRunAt && (
+                    {(r.lastRunAt || r.lastError) && (
                       <div
                         className={`mt-1 text-2xs ${r.lastError ? "text-[var(--color-danger-ink)]" : "text-[var(--color-text-muted)]"}`}
                         title={r.lastError ?? undefined}
                       >
-                        Last ran {when(r.lastRunAt)}{r.lastError ? ` — failed: ${friendlyError(r.lastError).headline}` : ""}
+                        {r.lastRunAt ? `Last ran ${when(r.lastRunAt)}${r.lastError ? ` — failed: ${friendlyError(r.lastError).headline}` : ""}` : friendlyError(r.lastError!).headline}
                       </div>
                     )}
                     {r.notice && <div className="mt-1 text-2xs text-amber-500">{r.notice}</div>}

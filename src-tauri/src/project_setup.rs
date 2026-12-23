@@ -258,27 +258,42 @@ pub async fn setup(
             Identity::default()
         }
     };
-    let name = identity.name.unwrap_or_else(|| fallback_name(prompt, project.study_mode));
+    let name = identity.name.clone().unwrap_or_else(|| fallback_name(prompt, project.study_mode));
 
-    let root = projects_root(db, app).await?;
-    let dir = unique_dir(&root, &name);
-    std::fs::create_dir_all(&dir)
-        .map_err(|e| AppError::Invalid(format!("couldn't create {}: {e}", dir.display())))?;
-
-    sqlx::query(
-        "UPDATE projects SET name = ?1, icon = COALESCE(?2, icon), accent_color = COALESCE(?3, accent_color),
-           directory = ?4, updated_at = ?5 WHERE id = ?6",
-    )
-    .bind(&name)
-    .bind(&identity.icon)
-    .bind(&identity.color)
-    .bind(dir.to_string_lossy().to_string())
-    .bind(now_ts())
-    .bind(project_id)
-    .execute(db)
-    .await?;
+    // Under the name and in the folder the user gave it while the model was asked, if they did.
+    let _one = crate::commands::projects::SAVING.lock().await;
+    let now = load_project(db, project_id).await?;
+    if now.directory == project.directory {
+        let root = projects_root(db, app).await?;
+        let dir = unique_dir(&root, if now.name == project.name { &name } else { &now.name });
+        std::fs::create_dir_all(&dir)
+            .map_err(|e| AppError::Invalid(format!("couldn't create {}: {e}", dir.display())))?;
+        sqlx::query("UPDATE projects SET directory = ?1 WHERE id = ?2").bind(dir.to_string_lossy().to_string()).bind(project_id).execute(db).await?;
+    }
+    store_identity(db, &project, &name, &identity).await?;
     crate::knowledge::watcher::resync().await;
     load_project(db, project_id).await
+}
+
+/// The model's name, icon and colour, each only where the user has not changed it since `was` was read.
+async fn store_identity(db: &SqlitePool, was: &Project, name: &str, identity: &Identity) -> AppResult<()> {
+    sqlx::query(
+        "UPDATE projects SET name = CASE WHEN name IS ?5 THEN ?1 ELSE name END,
+           icon = CASE WHEN icon IS ?6 THEN COALESCE(?2, icon) ELSE icon END,
+           accent_color = CASE WHEN accent_color IS ?7 THEN COALESCE(?3, accent_color) ELSE accent_color END,
+           updated_at = MAX(?4, updated_at + 1) WHERE id = ?8",
+    )
+    .bind(name)
+    .bind(&identity.icon)
+    .bind(&identity.color)
+    .bind(now_ts())
+    .bind(&was.name)
+    .bind(&was.icon)
+    .bind(&was.accent_color)
+    .bind(&was.id)
+    .execute(db)
+    .await?;
+    Ok(())
 }
 
 // ─── Drawing ─────────────────────────────────────────────────────────────────
@@ -391,8 +406,8 @@ pub async fn list_icons(db: &SqlitePool) -> AppResult<Vec<GeneratedIcon>> {
 /// than pointing at nothing.
 pub async fn delete_icon(db: &SqlitePool, id: &str) -> AppResult<()> {
     let stored = format!("{GENERATED_PREFIX}{id}");
-    sqlx::query("UPDATE projects SET icon = NULL WHERE icon = ?1").bind(&stored).execute(db).await?;
-    sqlx::query("UPDATE zones SET icon = NULL WHERE icon = ?1").bind(&stored).execute(db).await?;
+    sqlx::query("UPDATE projects SET icon = NULL, updated_at = updated_at + 1 WHERE icon = ?1").bind(&stored).execute(db).await?;
+    sqlx::query("UPDATE zones SET icon = NULL, updated_at = updated_at + 1 WHERE icon = ?1").bind(&stored).execute(db).await?;
     if sqlx::query("DELETE FROM generated_icons WHERE id = ?1").bind(id).execute(db).await?.rows_affected() == 0 {
         return Err(AppError::NotFound(format!("icon {id}")));
     }
@@ -847,5 +862,22 @@ mod tests {
         assert!(remove_source(&db, "study", "study-b").await.unwrap());
         assert!(!dir.path().join("notes.txt").exists());
         assert_eq!(list_sources(&db, "study").await.unwrap().len(), 1);
+    }
+
+    /// Naming a project takes a model's turn; what the user calls it meanwhile stays.
+    #[tokio::test]
+    async fn a_project_keeps_what_the_user_chose_while_it_was_being_named() {
+        let db = SqlitePool::connect("sqlite::memory:").await.unwrap();
+        crate::db::MIGRATOR.run(&db).await.unwrap();
+        sqlx::query("INSERT INTO projects (id, name, created_at, updated_at) VALUES ('p', 'New project', 1, 1)").execute(&db).await.unwrap();
+        let was = load_project(&db, "p").await.unwrap();
+        sqlx::query("UPDATE projects SET name = 'Mine', accent_color = '#112233' WHERE id = 'p'").execute(&db).await.unwrap();
+        let model = Identity { name: None, icon: Some("Code".into()), color: Some("#445566".into()) };
+        store_identity(&db, &was, "Garden Planner", &model).await.unwrap();
+        let now = load_project(&db, "p").await.unwrap();
+        assert_eq!((now.name.as_str(), now.icon.as_deref(), now.accent_color.as_deref()), ("Mine", Some("Code"), Some("#112233")));
+        store_identity(&db, &now, "Garden Planner", &model).await.unwrap();
+        let now = load_project(&db, "p").await.unwrap();
+        assert_eq!((now.name.as_str(), now.accent_color.as_deref()), ("Garden Planner", Some("#445566")));
     }
 }

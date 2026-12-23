@@ -87,7 +87,7 @@ pub struct ProjectInput {
     #[serde(default, deserialize_with = "present")]
     pub review: Option<Option<Value>>,
     /// Fields `GET /api/projects/:id` returns that a write doesn't set (the
-    /// knowledge index is set by `/knowledge/config`, the times by the app), taken
+    /// knowledge index is set by `/knowledge/config`, its times by the app), taken
     /// and ignored so a read-modify-write of a GET body works. Typos still fail.
     #[serde(default, rename = "kbProviderId")]
     _kb_provider_id: Option<serde::de::IgnoredAny>,
@@ -101,8 +101,9 @@ pub struct ProjectInput {
     _archived_at: Option<serde::de::IgnoredAny>,
     #[serde(default, rename = "createdAt")]
     _created_at: Option<serde::de::IgnoredAny>,
-    #[serde(default, rename = "updatedAt")]
-    _updated_at: Option<serde::de::IgnoredAny>,
+    /// The one it was read with: refused with "stale: …" when it was changed since. Left out: written over.
+    #[serde(default)]
+    pub updated_at: Option<i64>,
 }
 
 /// The icon ids the picker offers, read out of the frontend's own icon table
@@ -250,12 +251,17 @@ pub async fn get_project(db: &SqlitePool, id: &str) -> AppResult<Project> {
         .ok_or_else(|| AppError::NotFound(format!("project {id}")))
 }
 
+/// Held by whatever writes more than one column of a project.
+pub(crate) static SAVING: tokio::sync::Mutex<()> = tokio::sync::Mutex::const_new(());
+
 /// Create or update a project: validate what was sent, keep what was not.
 ///
 /// Only the fields present are validated. A project whose stored directory has
 /// since been deleted must still be renamable, so the merged row is not
 /// re-checked — only what this write changes.
 pub async fn save_project(db: &SqlitePool, input: ProjectInput) -> AppResult<Project> {
+    // One at a time: each writes the whole row, with what it was not given as it read it.
+    let _one = SAVING.lock().await;
     let old = match &input.id {
         Some(id) => get_project(db, id).await.ok(),
         None => None,
@@ -370,6 +376,8 @@ pub async fn save_project(db: &SqlitePool, input: ProjectInput) -> AppResult<Pro
         Some(v) => v,
     };
 
+    let mut tx = db.begin_with(crate::db::WRITE).await?;
+    crate::commands::unchanged_since(&mut tx, "projects", "project", &id, input.updated_at).await?;
     sqlx::query(
         "INSERT INTO projects (id, name, icon, accent_color, default_zone_id, context_snippet, directory,
            default_context_enabled, lint_command, test_command, study_mode, kb_default_enabled,
@@ -390,7 +398,7 @@ pub async fn save_project(db: &SqlitePool, input: ProjectInput) -> AppResult<Pro
            approvals = excluded.approvals,
            spend_limit = excluded.spend_limit,
            review = excluded.review,
-           updated_at = excluded.updated_at",
+           updated_at = MAX(excluded.updated_at, projects.updated_at + 1)",
     )
     .bind(&id)
     .bind(&name)
@@ -408,8 +416,9 @@ pub async fn save_project(db: &SqlitePool, input: ProjectInput) -> AppResult<Pro
     .bind(spend_limit)
     .bind(now_ts())
     .bind(&review)
-    .execute(db)
+    .execute(&mut *tx)
     .await?;
+    tx.commit().await?;
 
     // New projects inherit the global default embedding provider+model so the
     // user doesn't reconfigure it per project (they can still override it).
@@ -657,12 +666,21 @@ pub struct TagInput {
     pub name: String,
     pub color: Option<String>,
     pub context_snippet: Option<String>,
+    /// The one it was read with: refused with "stale: …" when it was changed since. Left out: written over.
+    #[serde(default)]
+    pub updated_at: Option<i64>,
 }
 
 #[tauri::command]
 pub async fn upsert_tag(state: State<'_, AppState>, tag: TagInput) -> AppResult<Tag> {
+    save_tag(&state.db, tag).await
+}
+
+async fn save_tag(db: &SqlitePool, tag: TagInput) -> AppResult<Tag> {
     let id = crate::commands::id_or_new(tag.id);
     let now = now_ts();
+    let mut tx = db.begin_with(crate::db::WRITE).await?;
+    crate::commands::unchanged_since(&mut tx, "tags", "tag", &id, tag.updated_at).await?;
     sqlx::query(
         "INSERT INTO tags (id, name, color, context_snippet, created_at, updated_at)
          VALUES (?1, ?2, ?3, ?4, ?5, ?5)
@@ -670,21 +688,22 @@ pub async fn upsert_tag(state: State<'_, AppState>, tag: TagInput) -> AppResult<
            name = excluded.name,
            color = excluded.color,
            context_snippet = excluded.context_snippet,
-           updated_at = excluded.updated_at",
+           updated_at = MAX(excluded.updated_at, tags.updated_at + 1)",
     )
     .bind(&id)
     .bind(&tag.name)
     .bind(&tag.color)
     .bind(&tag.context_snippet)
     .bind(now)
-    .execute(&state.db)
+    .execute(&mut *tx)
     .await?;
+    tx.commit().await?;
 
     let row = sqlx::query_as::<_, Tag>(
         "SELECT id, name, color, context_snippet, created_at, updated_at FROM tags WHERE id = ?1",
     )
     .bind(&id)
-    .fetch_one(&state.db)
+    .fetch_one(db)
     .await?;
     Ok(row)
 }
@@ -906,5 +925,52 @@ mod tests {
         sqlx::query("UPDATE chats SET plan_entry = 'ask' WHERE id = 'c'").execute(&db).await.unwrap();
         assert_eq!(crate::plans::PlanEntry::load(&db, "c", zone).await, crate::plans::PlanEntry::Ask);
         assert_eq!(crate::commands::messages::max_session_tokens(&db, "c").await, 7000);
+    }
+
+    /// The editor on one device, an agent's PATCH and a phone, each changing something else of one project at once.
+    #[tokio::test]
+    async fn changes_to_a_project_at_the_same_time_all_stay() {
+        let db = db().await;
+        let p = save_project(&db, input(json!({ "name": "P" }))).await.unwrap();
+        let set = |k: &str, v: Value| save_project(&db, input(json!({ "id": p.id, k: v })));
+        let (a, b, c, d) = tokio::join!(set("name", json!("New")), set("contextSnippet", json!("Be brief.")), set("spendLimit", json!(5)), set("approvals", json!({ "planEntry": "manual" })));
+        for r in [a, b, c, d] { r.unwrap(); }
+        let q = get_project(&db, &p.id).await.unwrap();
+        assert_eq!((q.name.as_str(), q.context_snippet.as_deref(), q.spend_limit), ("New", Some("Be brief."), Some(5)));
+        assert!(q.approvals.is_some_and(|a| a.contains("manual")));
+    }
+
+    /// An editor back from no connection names the version its form was read with: it doesn't write over a newer one, nor
+    /// bring back a deleted one. Left out, all is as it was.
+    #[tokio::test]
+    async fn a_project_read_before_a_change_is_not_saved_over_it() {
+        let db = SqlitePool::connect("sqlite::memory:").await.unwrap();
+        crate::db::MIGRATOR.run(&db).await.unwrap();
+        let input = |v: serde_json::Value| serde_json::from_value::<ProjectInput>(v).unwrap();
+        let read = save_project(&db, input(serde_json::json!({ "name": "A" }))).await.unwrap();
+        let second = save_project(&db, input(serde_json::json!({ "id": read.id, "name": "B", "updatedAt": read.updated_at }))).await.unwrap();
+        assert!(second.updated_at > read.updated_at, "never the same version twice");
+        let e = save_project(&db, input(serde_json::json!({ "id": read.id, "name": "C", "updatedAt": read.updated_at }))).await.unwrap_err();
+        assert!(matches!(&e, AppError::Conflict(m) if m.starts_with("stale: ")), "{e}");
+        assert_eq!(sqlx::query_scalar::<_, String>("SELECT name FROM projects WHERE id = ?1").bind(&read.id).fetch_one(&db).await.unwrap(), "B");
+        assert_eq!(save_project(&db, input(serde_json::json!({ "id": read.id, "name": "D" }))).await.unwrap().name, "D");
+        sqlx::query("DELETE FROM projects").execute(&db).await.unwrap();
+        assert!(save_project(&db, input(serde_json::json!({ "id": read.id, "name": "E", "updatedAt": second.updated_at }))).await.is_err());
+    }
+
+    #[tokio::test]
+    async fn a_tag_read_before_a_change_is_not_saved_over_it() {
+        let db = SqlitePool::connect("sqlite::memory:").await.unwrap();
+        crate::db::MIGRATOR.run(&db).await.unwrap();
+        let input = |v: serde_json::Value| serde_json::from_value::<TagInput>(v).unwrap();
+        let read = save_tag(&db, input(serde_json::json!({ "name": "A" }))).await.unwrap();
+        let second = save_tag(&db, input(serde_json::json!({ "id": read.id, "name": "B", "updatedAt": read.updated_at }))).await.unwrap();
+        assert!(second.updated_at > read.updated_at, "never the same version twice");
+        let e = save_tag(&db, input(serde_json::json!({ "id": read.id, "name": "C", "updatedAt": read.updated_at }))).await.unwrap_err();
+        assert!(matches!(&e, AppError::Conflict(m) if m.starts_with("stale: ")), "{e}");
+        assert_eq!(sqlx::query_scalar::<_, String>("SELECT name FROM tags WHERE id = ?1").bind(&read.id).fetch_one(&db).await.unwrap(), "B");
+        assert_eq!(save_tag(&db, input(serde_json::json!({ "id": read.id, "name": "D" }))).await.unwrap().name, "D");
+        sqlx::query("DELETE FROM tags").execute(&db).await.unwrap();
+        assert!(save_tag(&db, input(serde_json::json!({ "id": read.id, "name": "E", "updatedAt": second.updated_at }))).await.is_err());
     }
 }

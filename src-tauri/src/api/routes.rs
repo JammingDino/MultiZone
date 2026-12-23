@@ -70,7 +70,7 @@ pub const ROUTES: &[RouteDef] = &[
     r("DELETE", "/api/providers/:id", "Delete a provider"),
     r("GET", "/api/providers/:id/models", "Models the provider advertises; 502 when it can't be reached or answers an error"),
     r("GET", "/api/zones", "Your zones. ?all=true adds those that belong to one chat ({chatId}; see POST /api/chats/:id/models)"),
-    r("POST", "/api/zones", "Create or update a zone. Its `toolsEnabled` (a JSON array as a string) lists tool group ids (file_system, shell_exec, …) and MCP tool ids; a name that is neither is refused with 400, listing the groups. Its `toolConfig` (a JSON string) takes `{\"file_system\": {\"line_numbers\": true}}` (the `read` tool numbers its lines like `cat -n`; absent follows the app setting `readLineNumbers`, on) and `\"edit_form\": \"flat\" | \"multi\" | \"auto\"` (multi, the default, offers `edit` with its `edits` array; flat offers only one path/old_text/new_text change per call; auto is flat for a Haiku model), `\"research\": \"always\"` to make every message to the zone a deep research run, as `/research` does for one message, and `\"agents\": \"auto\" | \"on_request\"`: on_request offers no sub-agent, teamwork or ask_zone tools and no Leader prompt section unless a message asks (`/agents`, or words like \"use sub-agents\"); leader zones and chats with a Multizone roster are exempt. A zone without the key follows app_settings `agentsDefault` (\"auto\" by default; PATCH /api/settings/app_settings). `\"lead\": {\"providerId\"?, \"model\"?, \"maxConsults\"?}` (leader and worker, off without the key) gives the zone a `consult_lead` tool: a lead on that provider and model (default the zone's provider, then that provider's default model) answers in a few lines after its plan, before its final answer, and by itself when the loop guard warns, at most maxConsults (default 4) times a turn. Each consult is a `consult_lead` tool call in GET /api/chats/:id/messages, its result `{lead, point, question, answer, usage: {promptTokens, completionTokens, costUsd}}`. `\"shell_sandbox\": \"unattended\" | \"always\" | \"off\"` runs bash, execute_code and terminal_* under the macOS shell sandbox (writes only in the project, chat folders, temp and tool caches; no reading of places with saved keys): unattended is on for scheduled runs, compete and their sub-agents; no key follows app_settings `shellSandbox` (\"unattended\" by default). A sandboxed result has `\"sandbox\": \"on\"`, and `sandbox_blocked` when a write was refused. `\"nudge_ask\": \"unattended\" | \"always\" | \"off\"`: when a reply with no tool call only asks leave (\"Shall I go ahead and edit the file?\") or describes what it would do, the run sends it back once to do it, in unattended runs (scheduled, goal, compete, sub-agents, API waits) by default; \"always\" also does so when the user's message was an instruction; \"off\" never. `\"tools_on_demand\": false` sends every tool group in full; true (or no key, following app_settings `toolsOnDemand`, on) sends the browser, terminal, render_graph, boards, schedule, google, app_control and smart_crawl groups as one line each in a `load_tools` function until the model loads one for the chat (docs/TOOLS_ON_DEMAND.md); CLI zones always get every tool. `\"mcp_tool_search\": \"off\" | \"auto\" | \"always\"` (default auto): when the zone's MCP tool definitions pass min(5% of the model's window, 8k tokens) (auto) or always, they go out as names by server plus one `tool_search` function (words, or `select:a,b`); found tools are loaded for the chat, and a call to a held-back one runs at once if its arguments are valid, else returns its schema. `\"secrets\": [names]` is which saved secrets the zone may use; app_control may not change that list or the zone's approval rules: leave them out and they stay. app_control may lower a zone's maxTokens, never raise or remove it (a write replaces the whole zone, so send it along). app_control may not take `\"read_only\": true` off a zone; send it along. app_control: a fallbackZoneId with rules as strict as the zone's own (a zone's rules are looser than another's where it asks the user less, refuses less, isn't read-only, or may use more saved secrets or write longer answers; which tools it has doesn't count)"),
+    r("POST", "/api/zones", "Create or update a zone. Its `toolsEnabled` (a JSON array as a string) lists tool group ids (file_system, shell_exec, …) and MCP tool ids; a name that is neither is refused with 400, listing the groups. Its `toolConfig` (a JSON string) takes `{\"file_system\": {\"line_numbers\": true}}` (the `read` tool numbers its lines like `cat -n`; absent follows the app setting `readLineNumbers`, on) and `\"edit_form\": \"flat\" | \"multi\" | \"auto\"` (multi, the default, offers `edit` with its `edits` array; flat offers only one path/old_text/new_text change per call; auto is flat for a Haiku model), `\"research\": \"always\"` to make every message to the zone a deep research run, as `/research` does for one message, and `\"agents\": \"auto\" | \"on_request\"`: on_request offers no sub-agent, teamwork or ask_zone tools and no Leader prompt section unless a message asks (`/agents`, or words like \"use sub-agents\"); leader zones and chats with a Multizone roster are exempt. A zone without the key follows app_settings `agentsDefault` (\"auto\" by default; PATCH /api/settings/app_settings). `\"lead\": {\"providerId\"?, \"model\"?, \"maxConsults\"?}` (leader and worker, off without the key) gives the zone a `consult_lead` tool: a lead on that provider and model (default the zone's provider, then that provider's default model) answers in a few lines after its plan, before its final answer, and by itself when the loop guard warns, at most maxConsults (default 4) times a turn. Each consult is a `consult_lead` tool call in GET /api/chats/:id/messages, its result `{lead, point, question, answer, usage: {promptTokens, completionTokens, costUsd}}`. `\"shell_sandbox\": \"unattended\" | \"always\" | \"off\"` runs bash, execute_code and terminal_* under the macOS shell sandbox (writes only in the project, chat folders, temp and tool caches; no reading of places with saved keys): unattended is on for scheduled runs, compete and their sub-agents; no key follows app_settings `shellSandbox` (\"unattended\" by default). A sandboxed result has `\"sandbox\": \"on\"`, and `sandbox_blocked` when a write was refused. `\"nudge_ask\": \"unattended\" | \"always\" | \"off\"`: when a reply with no tool call only asks leave (\"Shall I go ahead and edit the file?\") or describes what it would do, the run sends it back once to do it, in unattended runs (scheduled, goal, compete, sub-agents, API waits) by default; \"always\" also does so when the user's message was an instruction; \"off\" never. `\"tools_on_demand\": false` sends every tool group in full; true (or no key, following app_settings `toolsOnDemand`, on) sends the browser, terminal, render_graph, boards, schedule, google, app_control and smart_crawl groups as one line each in a `load_tools` function until the model loads one for the chat (docs/TOOLS_ON_DEMAND.md); CLI zones always get every tool. `\"mcp_tool_search\": \"off\" | \"auto\" | \"always\"` (default auto): when the zone's MCP tool definitions pass min(5% of the model's window, 8k tokens) (auto) or always, they go out as names by server plus one `tool_search` function (words, or `select:a,b`); found tools are loaded for the chat, and a call to a held-back one runs at once if its arguments are valid, else returns its schema. `\"secrets\": [names]` is which saved secrets the zone may use; app_control may not change that list or the zone's approval rules: leave them out and they stay. app_control may lower a zone's maxTokens, never raise or remove it (a write replaces the whole zone, so send it along). app_control may not take `\"read_only\": true` off a zone; send it along. app_control: a fallbackZoneId with rules as strict as the zone's own (a zone's rules are looser than another's where it asks the user less, refuses less, isn't read-only, or may use more saved secrets or write longer answers; which tools it has doesn't count). `updatedAt` (optional): the one you read; 409 \"stale: …\" and nothing saved when it was changed or deleted since. Left out, it is written over"),
     r("GET", "/api/thinking-profile", "How `model` (on `providerId`) is asked to think: control, levels, a note"),
     r("DELETE", "/api/zones/:id", "Delete a zone. Not through app_control where what uses it would go on under looser rules (it asks the user less, refuses less, isn't read-only, or may use more saved secrets or write longer answers)"),
     r("POST", "/api/zones/:id/keep", "Keep a zone that belongs to one chat (a model asked side by side): it joins your zones, and still answers there"),
@@ -85,12 +85,12 @@ pub const ROUTES: &[RouteDef] = &[
     // Projects & tags
     r("GET", "/api/projects", "All projects, archived ones included (archivedAt is set on them). ?archived=true: only those; ?archived=false: the rest"),
     r("GET", "/api/projects/schema", "What a project write accepts: every field, the allowed icons, preset colours, zones, approval keys, and an example"),
-    r("POST", "/api/projects", "Create a project ({name, icon, accentColor, directory, defaultZoneId, contextSnippet, approvals, spendLimit, ...}; see /api/projects/schema), or update one by id. A body from GET /api/projects/:id is accepted as it is: its read-only fields (kb*, archivedAt, createdAt, updatedAt) are ignored; send `archived` to archive. app_control may give a new project a spendLimit up to the limit in app_settings maxSessionTokens, and lower one, never raise or remove it"),
+    r("POST", "/api/projects", "Create a project ({name, icon, accentColor, directory, defaultZoneId, contextSnippet, approvals, spendLimit, ...}; see /api/projects/schema), or update one by id. A body from GET /api/projects/:id is accepted as it is: its read-only fields (kb*, archivedAt, createdAt) are ignored; send `archived` to archive. `updatedAt` (optional): the one you read; 409 \"stale: …\" and nothing saved when it was changed or deleted since. Left out, it is written over. app_control may give a new project a spendLimit up to the limit in app_settings maxSessionTokens, and lower one, never raise or remove it"),
     r("GET", "/api/projects/:id", "One project"),
-    r("PATCH", "/api/projects/:id", "Change some of a project's fields; absent fields are kept, null clears one. {archived: true} takes it and its chats out of the lists, keeping everything; false brings it back. `review` sets the project's reviewer ({enabled, providerId?, model?}; null follows app_settings reviewDefault) — see GET /api/chats/:id/reviews. A GET body works too: its read-only fields are ignored. app_control may lower spendLimit, never raise or remove it; a refused write saves none of its fields. app_control: a defaultZoneId with rules as strict as the one it replaces"),
+    r("PATCH", "/api/projects/:id", "Change some of a project's fields; absent fields are kept, null clears one. {archived: true} takes it and its chats out of the lists, keeping everything; false brings it back. `review` sets the project's reviewer ({enabled, providerId?, model?}; null follows app_settings reviewDefault) — see GET /api/chats/:id/reviews. A GET body works too: its read-only fields are ignored, and its `updatedAt` holds as in POST. app_control may lower spendLimit, never raise or remove it; a refused write saves none of its fields. app_control: a defaultZoneId with rules as strict as the one it replaces"),
     r("DELETE", "/api/projects/:id", "Delete a project (?deleteChats=true also deletes its chats). Not through app_control while its approval rules are stricter than the app's, or chats that would stay behind have a lower token limit from it"),
     r("GET", "/api/tags", "All tags"),
-    r("POST", "/api/tags", "Create or update a tag"),
+    r("POST", "/api/tags", "Create or update a tag ({id?, name, color?, contextSnippet?}). `updatedAt` (optional): the one you read; 409 \"stale: …\" and nothing saved when it was changed or deleted since. Left out, it is written over"),
     r("DELETE", "/api/tags/:id", "Delete a tag"),
     r("GET", "/api/chat-tags", "Every chat↔tag link, for building a sidebar"),
 
@@ -114,13 +114,13 @@ pub const ROUTES: &[RouteDef] = &[
     r("GET", "/api/runs", "Every saved parameterised run"),
     r("POST", "/api/runs", "Create or update a saved run; every {{blank}} in the template not already a parameter is added as a required one"),
     r("DELETE", "/api/runs/:id", "Delete a saved run"),
-    r("GET", "/api/schedules", "Every scheduled run"),
+    r("GET", "/api/schedules", "Every scheduled run. countsTowards {id, name, dailyCapUsd, spentTodayUsd}: the automation whose daily cap what it spends counts towards, because that one's agent made it. A dailyCapUsd the user gives it (POST /api/triggers) is its own instead"),
     r("POST", "/api/schedules", "Create or update a scheduled run. app_control: not in a project (or outside every one) or on a zone with looser rules (it asks the user less, refuses less, isn't read-only, or may use more saved secrets or write longer answers), or a higher token limit, than the chat it is asked from"),
-    r("DELETE", "/api/schedules/:id", "Delete a scheduled run"),
+    r("DELETE", "/api/schedules/:id", "Delete a scheduled run. app_control: not while a run of it is going, where a daily cap holds it"),
     r("POST", "/api/schedules/:id/run", "Fire a scheduled run now"),
-    r("GET", "/api/triggers", "Every trigger (docs/TRIGGERS.md): {id, name, kind: folder|webhook|schedule|imap|gmail|calendar|github, zoneId, projectId, prompt, runName, config, steps, missing (what it still needs before it can be turned on or run; null: nothing), enabled, maxPerHour, retries, backoffSeconds, carryOn, catchUp, dailyCapUsd (null: no cap), spentTodayUsd, hookPath (webhooks: POST there, token included), hasPassword (imap, github), nextRunAt (schedule), lastFiredAt, lastError}"),
+    r("GET", "/api/triggers", "Every trigger (docs/TRIGGERS.md): {id, name, kind: folder|webhook|schedule|imap|gmail|calendar|github, zoneId, projectId, prompt, runName, config, steps, missing (what it still needs before it can be turned on or run; null: nothing), enabled, maxPerHour, retries, backoffSeconds, carryOn, catchUp, dailyCapUsd (null: no cap), spentTodayUsd (with the schedules its agents made), countsTowards (a schedule with ?all=true: {id, name, dailyCapUsd, spentTodayUsd} of the automation whose daily cap it counts towards), hookPath (webhooks: POST there, token included), hasPassword (imap, github), nextRunAt (schedule), lastFiredAt, lastError}"),
     r("POST", "/api/triggers", "Create or update a trigger: {id?, name, kind, zoneId?, projectId?, prompt (a template: {{field}} or {{a.b}} from the event, {{event}} for all of it, {{previous}} in a step; empty with steps: no run of its own, the first step comes straight after what sets it off), runName? (a short name for that run), unfinished? (true: save it although something is still missing, switched off; `missing` in the answer says what), config (a key its kind does not read, like intervalMinute, is refused with 400 naming it and the closest valid one; one an automation already stores is kept, and listed in configWarnings), steps?, chatId? (kind schedule or folder: its own run goes into this chat, on that chat's zones; any other kind is started from outside and opens a new chat each time, so chatId is refused; left out of an update: kept, empty: a new chat), watchChatId? (each run is given the end of this chat; left out: kept, empty: none), enabled?, maxPerHour? (20), retries? (0–5, a failed step is run again after backoffSeconds? (30), doubling each time), dailyCapUsd? (the trigger is paused and you are told once the day's runs have cost this; 0 or none: no cap), carryOn? (a new automation: true when left out; an update left out keeps it; false: a run that a quit, crash or restart cuts off is failed; true: it goes on from its last finished step when MultiZone starts again, and waits and asks first where something with an effect was half done), catchUp? (a new folder, imap, gmail or github automation: 5 when left out, else 0: off; an update left out keeps it; n, at most 50: when MultiZone starts again it runs for the newest n of what came while it was closed, the rest is one skipped line in the history; what came within 20 seconds of a close or a crash always counts; for folder, imap, gmail, github and calendar new; a schedule whose time passed always runs once, and webhook calls are never caught up; a new automation's first look only notes what is already there), password? (imap app password or github token, kept in the keychain; empty keeps it), newToken? (webhook: a new URL), updatedAt? (the one you read: refused with 409 \"stale: …\" when it was changed since)}. config by kind: folder {path, globs: [\"*.pdf\"], events: [created, changed], debounceMs: 2000, recursive}; webhook {public: false — true lets calls from outside this computer, the network and Tailscale in, e.g. through a tunnel}; schedule {repeat: interval|daily|weekly|once, intervalMinutes, timeOfDay HH:MM, weekdays [0=Sun], runAt (ms: when once runs, or interval first does), waitForPlan (true: waits while the plan's weekly use is over the user's limit)}; imap {host, port (993), tls (true), username, folder (INBOX), from, subject, pollMinutes (5)}; gmail {query, pollMinutes}; calendar {mode: soon|new, minutesBefore (15), calendarId (primary), pollMinutes; or icsUrl: an https link or full file path of an .ics feed, no sign-in: always mode soon, a run starts minutesBefore each event, once per event or repeat; checked at least every minutesBefore; fields {{title}} {{start}} {{end}} {{location}} {{description}} {{minutesAway}} {{allDay}}}; github {repo: owner/name, event: issue|pr|label|comment, label (event label), word (event comment), pollMinutes; needs password = a token; the first check only notes what is there; fields {{kind}} {{number}} {{title}} {{body}} {{url}} {{author}} {{labels}} {{label}} {{repo}}}. steps (at most 8, and 8 splits, after the run, which is step 1): {type: approval, message} waits for POST /api/trigger-runs/:id/answer and tells the phone; {type: run, zoneId?, prompt, retries?} runs another zone with {{previous}} = the last answer that ran and {{steps.N}} = step N's answer. Any step may carry if: {type: contains|notContains, text, step?} (the answer of step N, default the previous one, is searched case-insensitively) or {type: model, question, step?} (the cheapest model says yes or no): a step whose condition fails is skipped and the run goes on. In `if`, step: 0 looks in what set it off. {type: split, if: {…}} asks its `if` and sends the run one of two ways. Any step may carry name (at most 80 characters), id (its lasting name: letters, numbers, - and _, its own; made for you once one step has one; run history, places and arrows on a board hold on to it) and, a run step, ask: a message; the run waits for the user's yes before that step. after: [{step, answer?: yes|no}] says what a step follows: earlier steps by number (0: what set it off), of a split with the answer it follows; left out, the step before it. Two steps after the same one run at the same time; a step after several waits until each of those paths is over and runs if at least one came through: a way the run didn't take is not waited for and gives nothing, and {{previous}} is the answers of the paths that came, one after the other. A step that fails or is turned down ends its own path; what follows it doesn't run, another path finishes. Runs are unattended and autonomous: the zone's own tools and approval rules, the shell sandbox on by default. An agent's write names only these fields, and may lower a daily cap but never raise or remove one, nor open a webhook to the internet (config.public). Example: {\"name\":\"New scans\",\"kind\":\"folder\",\"zoneId\":\"<zone id>\",\"prompt\":\"Summarise {{name}}\",\"config\":{\"path\":\"/abs/folder\",\"globs\":[\"*.pdf\"]},\"dailyCapUsd\":2,\"steps\":[{\"type\":\"approval\",\"message\":\"Carry on?\"}]}. app_control does not move one that is on to a project or zone with looser rules (it asks the user less, refuses less, isn't read-only, or may use more saved secrets or write longer answers), or a higher token limit, nor change what it does where the rules are looser than in the chat it is asked from"),
-    r("DELETE", "/api/triggers/:id", "Delete a trigger, its history and its stored password; the chats of a run that is going are stopped"),
+    r("DELETE", "/api/triggers/:id", "Delete a trigger, its history and its stored password; the chats of a run that is going are stopped. The schedules its agents made keep its daily cap, one for all of them. app_control: not while a run of it is going, where a daily cap holds it"),
     r("POST", "/api/triggers/:id/enabled", "Pause ({enabled: false}) or resume ({enabled: true}) a trigger. Turning one on is the user's: app_control may pause one, never turn one on"),
     r("POST", "/api/triggers/:id/board", "Show an automation on a board (The Grid, step 8): {board? (its id; \"new\" or none: a new board named after it), x?, y?, page? (1-based)}. Puts the board item {t: \"auto\", trigger, x, y, w, h, np?}: a frame of nodes read left to right (what sets it off, the first run, each step as its zone and prompt, splits, approvals), what follows what as wires. Only the trigger's id is stored, and once a node is moved its place in `np` ({node: [x, y]} inside the frame; nodes are on, s1 (the first run) and each step's id (s2, s3… where it has none)): the trigger stays what it does, so this board and the Automations list never disagree. The latest run shows on it: the working node teal with the line into it lit, done ones grey, a failed one amber with Retry (POST /api/trigger-runs/:id/retry); the last runs are dots. An arrow from a step node (`a` the frame's id, `ap` the node) into a chat card, connected, hands that step's latest answer to the chat's next message; while the automation is on, each run sends that step's answer into the chat as it finishes, inside the automation's daily cap. Guests, public links, live sharing, joined apps and the board's own chat get the frame as an empty {t: \"chat\", chat: \"\"} box. 201 {board, item, made (a new board)}; 404 for an automation or board that isn't there"),
     r("POST", "/api/triggers/:id/fire", "Run an automation now, never capped: {event? (fills the prompt's fields), ask? (true: Run once, as in the flow editor: it acts for real, and asks the user before every tool call that sends, writes or runs a command, whatever its zones may do unasked)} → {runId}. 400 while something is `missing`. Not for agents: running one is the user's"),
@@ -342,7 +342,7 @@ pub const ROUTES: &[RouteDef] = &[
 
     // Skills, memory, MCP
     r("GET", "/api/skills", "All skills"),
-    r("POST", "/api/skills", "Create or update a skill ({id?, name, description?, content?, enabled?}); the name is trimmed, a blank one is refused with 400, and one that another skill has up to case (\"Review\" and \"review\") with 409 naming it; skills that already share a name keep saving under it"),
+    r("POST", "/api/skills", "Create or update a skill ({id?, name, description?, content?, enabled?}); the name is trimmed, a blank one is refused with 400, and one that another skill has up to case (\"Review\" and \"review\") with 409 naming it; skills that already share a name keep saving under it. `updatedAt` (optional): the one you read; 409 \"stale: …\" and nothing saved when it was changed or deleted since. Left out, it is written over"),
     r("DELETE", "/api/skills/:id", "Delete a skill"),
     r("POST", "/api/skills/:id/enabled", "Enable or disable a skill ({enabled}); 404 if there is no such skill"),
     r("GET", "/api/skill-packs", "Folder-backed skill packs found on disk"),
@@ -1369,20 +1369,24 @@ pub async fn zone_sandbox_allow(State(st): State<ApiState>, Path(id): Path<Strin
     let path = required(&body, "path")?;
     let remove = body.get("remove").and_then(Value::as_bool).unwrap_or(false);
     let app = app_state(&st);
+    let mut tx = app.db.begin_with(crate::db::WRITE).await.map_err(|e| ApiError(e.into()))?;
     let row: Option<(Option<String>,)> = sqlx::query_as("SELECT tool_config FROM zones WHERE id = ?1")
         .bind(&id)
-        .fetch_optional(&app.db)
+        .fetch_optional(&mut *tx)
         .await
         .map_err(|e| ApiError(e.into()))?;
     let Some((cfg,)) = row else { return Err(bad(format!("no zone {id}"))) };
     let home = crate::secret_places::home();
     let new = crate::sandbox::edit_allowed(cfg.as_deref().unwrap_or("{}"), &path, remove, &home).map_err(bad)?;
-    sqlx::query("UPDATE zones SET tool_config = ?2 WHERE id = ?1")
+    // `updated_at` too: by it an open editor takes the change in, or its next save would put the old list back.
+    sqlx::query("UPDATE zones SET tool_config = ?2, updated_at = MAX(?3, updated_at + 1) WHERE id = ?1")
         .bind(&id)
         .bind(&new)
-        .execute(&app.db)
+        .bind(commands::now_ts())
+        .execute(&mut *tx)
         .await
         .map_err(|e| ApiError(e.into()))?;
+    tx.commit().await.map_err(|e| ApiError(e.into()))?;
     let allowed = crate::sandbox::allowed_folders(&serde_json::from_str(&new).unwrap_or_default());
     Ok(Json(serde_json::json!({ "zoneId": id, "allowed": allowed })).into_response())
 }
@@ -1485,6 +1489,7 @@ async fn refused_early(st: &ApiState, agent: &crate::api::FromAgent, method: &st
         }
         ("PATCH", "/api/goal-templates/:id") => rules::template_cap(&st.db, &id, &body).await?,
         ("POST", "/api/triggers") => drop(trigger_of(st, Some(agent), body).await?),
+        ("DELETE", "/api/triggers/:id" | "/api/schedules/:id") => rules::capped_deleted(&st.db, &id).await?,
         ("POST", "/api/triggers/:id/enabled") if body["enabled"] == true => return Err(invalid(AGENT_TURNS_ON.into())),
         ("POST", "/api/schedules") => {
             if let Some(run) = read::<crate::schedule::ScheduleInput>(&body) {
@@ -1774,9 +1779,10 @@ pub async fn upsert_scheduled_run(
     agent: Option<axum::Extension<crate::api::FromAgent>>,
     Json(body): Json<Value>,
 ) -> ApiResult<Response> {
-    let run = serde_json::from_value(body)
+    let mut run: crate::schedule::ScheduleInput = serde_json::from_value(body)
         .map_err(|e| ApiError(crate::error::AppError::Invalid(format!("not a scheduled run: {e}"))))?;
     if let Some(axum::Extension(agent)) = &agent {
+        run.created_by_chat_id = Some(agent.chat.clone());
         crate::api::credentials::run_filed(&st.db, agent, &run).await?;
     }
     let out = commands::schedules::upsert_scheduled_run(st.app.clone(), app_state(&st), run).await?;
@@ -1785,8 +1791,12 @@ pub async fn upsert_scheduled_run(
 
 pub async fn delete_scheduled_run(
     State(st): State<ApiState>,
+    agent: Option<axum::Extension<crate::api::FromAgent>>,
     Path(id): Path<String>,
 ) -> ApiResult<StatusCode> {
+    if agent.is_some() {
+        crate::api::credentials::capped_deleted(&st.db, &id).await?;
+    }
     commands::schedules::delete_scheduled_run(st.app.clone(), app_state(&st), id).await?;
     Ok(NO_CONTENT)
 }
@@ -5453,6 +5463,7 @@ pub async fn claude_code_import(State(st): State<ApiState>, Json(body): Json<Val
         }
         let pin = claude.is_some() && !a.model.is_empty() && a.model != "inherit";
         let zone = commands::zones::ZoneInput {
+            updated_at: None,
             id: None,
             name: a.name.clone(),
             provider_id: if pin { claude.clone() } else { None },
@@ -5827,7 +5838,8 @@ mod tests {
             ("set_chat_smart", "credentials::chat_smart(&st.db, &id).await?"), ("set_chat_models", "credentials::chat_models(&st.db, &id).await?"), ("refresh_zone_snapshot", "credentials::snapshot_retaken(&st.db, &id,"), ("delete_zone", "credentials::zone_deleted(&st.db, &id).await?"),
             ("agent_zone_check", "credentials::fallback_kept(db, id,"), ("import_settings", "credentials::fallback_kept(&st.db, &row.target_id,"), ("agent_project_check", "credentials::project_zone_kept(&st.db,"), ("agent_settings_check", "credentials::base_zone_kept(&st.db,"), ("agent_settings_check", "credentials::snapshots_switched(&st.db,"), ("agent_row_check", "\"zoneSnapshots\""),
             // What is refused before a card is what the route itself refuses, by the same check and in the same order.
-            ("set_trigger_enabled", "AGENT_TURNS_ON"), ("refused_early", "AGENT_TURNS_ON"), ("refused_early", "rules::run_filed(&st.db, agent, &run).await?"),
+            ("set_trigger_enabled", "AGENT_TURNS_ON"), ("delete_trigger", "credentials::capped_deleted(&st.db, &id).await?"), ("delete_scheduled_run", "credentials::capped_deleted(&st.db, &id).await?"), ("trigger_of", "t.by_agent = true"),
+            ("upsert_scheduled_run", "run.created_by_chat_id = Some(agent.chat.clone())"), ("refused_early", "AGENT_TURNS_ON"), ("refused_early", "rules::run_filed(&st.db, agent, &run).await?"),
             ("refused_early", "token_patch_check(true, &body)?"), ("refused_early", "check_kinds(&id, &whole)?;\n                agent_row_check(st, value).await?"),
             ("path_context", "agent_place_check(&st.db, &agent, &path).await?"), ("read_workspace_file", "agent_place_check(&st.db, &agent, &path).await?"),
         ] {
@@ -5866,6 +5878,12 @@ mod tests {
         assert_eq!(write("z", Some(r#"{"secrets":["MINE"]}"#)).await.ok().unwrap().0, json!({"secrets": ["MINE"]}), "sent back as read");
         assert_eq!(write("z", None).await.ok().unwrap().0, json!({"secrets": ["MINE"]}));
         assert_eq!(write("new", None).await.ok().unwrap().0, json!({}));
+        // Naming the version it read, the stored one or an old one, opens nothing (T274).
+        for at in [0, -1] {
+            let body = |more: Value| { let mut b = json!({ "id": "z", "name": "Z", "model": "m", "updatedAt": at }); b.as_object_mut().unwrap().extend(more.as_object().unwrap().clone()); serde_json::from_value::<commands::zones::ZoneInput>(b).unwrap() };
+            assert!(agent_zone_check(&db, &mut body(json!({ "approvals": "{\"a\":2}" }))).await.is_err());
+            assert!(agent_zone_check(&db, &mut body(json!({ "toolConfig": "{\"secrets\":[]}" }))).await.is_err());
+        }
         // Nor lets its own unattended runs put a browser window on the user's screen.
         assert!(write("z", Some(r#"{"browser_show_unattended":true}"#)).await.unwrap_err().0.to_string().contains("theirs to switch on"));
         assert!(write("z", Some(r#"{"browser_show_unattended":false}"#)).await.is_ok());
@@ -6292,12 +6310,16 @@ async fn trigger_of(st: &ApiState, agent: Option<&crate::api::FromAgent>, body: 
         // Turning an automation on is the user's (it spends while it runs): an agent's new one is saved off, and its write never turns one on.
         let old = crate::triggers::get_row(&st.db, t.id.as_deref().unwrap_or("")).await?.map(|o| o.enabled);
         t.enabled = agent_enabled(old, t.enabled).map_err(|e| invalid(e.into()))?;
+        t.by_agent = true;
         crate::api::credentials::trigger_input(&st.db, agent, &t).await?;
     }
     Ok(t)
 }
 
-pub async fn delete_trigger(State(st): State<ApiState>, Path(id): Path<String>) -> ApiResult<StatusCode> {
+pub async fn delete_trigger(State(st): State<ApiState>, agent: Option<axum::Extension<crate::api::FromAgent>>, Path(id): Path<String>) -> ApiResult<StatusCode> {
+    if agent.is_some() {
+        crate::api::credentials::capped_deleted(&st.db, &id).await?;
+    }
     commands::triggers::delete_trigger(st.app.clone(), app_state(&st), id).await?;
     Ok(NO_CONTENT)
 }

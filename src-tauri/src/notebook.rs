@@ -964,7 +964,10 @@ pub async fn update(app: &AppHandle, id: &str, v: &Value) -> AppResult<Notebook>
     }
     if let Some(given) = v.get("speakers").filter(|s| !s.is_null()) {
         let given = given.as_object().ok_or_else(|| AppError::Invalid("speakers must be {\"0\": \"a name\"}, by speaker number from 0".into()))?;
-        let mut names = before.speakers.as_object().cloned().unwrap_or_default();
+        // As they are now: two people may be naming different speakers.
+        let _one = EDITING.lock().await;
+        let was = get(db, id).await?.speakers;
+        let mut names = was.as_object().cloned().unwrap_or_default();
         for (k, n) in given {
             if k.parse::<usize>().is_err() { return Err(AppError::Invalid(format!("speaker {k} is not a number (0 is Speaker 1)"))); }
             match n.as_str().map(str::trim) {
@@ -977,7 +980,7 @@ pub async fn update(app: &AppHandle, id: &str, v: &Value) -> AppResult<Notebook>
         // Reminders carry the name in their words: swap the old one for the new.
         for (k, _) in given {
             let i: usize = k.parse().unwrap_or(0);
-            let (old, new) = (label(i, &before.speakers), label(i, &names));
+            let (old, new) = (label(i, &was), label(i, &names));
             if old == new { continue; }
             for r in crate::reminders::list(db, Some(id), false).await? {
                 let (t, b) = (r.title.replace(&old, &new), r.body.replace(&old, &new));
@@ -1220,6 +1223,7 @@ pub fn merge_said(es: &mut Vec<Entry>, said: Vec<Entry>) {
     }
 }
 
+/// Held from reading a notebook's entries or speakers to writing them back.
 static EDITING: tokio::sync::Mutex<()> = tokio::sync::Mutex::const_new(());
 
 /// Change a notebook's entries in one step (the vision model answers while the user edits).
@@ -1681,7 +1685,8 @@ async fn write_up(app: &AppHandle, id: &str) -> AppResult<()> {
                 // The board it made carries the same name until someone renames it.
                 if boards::get(db, &nb.board_id).await?.title == current { boards::update(db, &nb.board_id, &json!({ "title": t })).await?; }
             }
-            nb.title = get(db, id).await?.title;
+            // The speakers too: they may have been named while it was written.
+            (nb.title, nb.speakers) = { let now = get(db, id).await?; (now.title, now.speakers) };
             let todos: Vec<Value> = named_value(&s, &nb.speakers)["todos"].as_array().cloned().unwrap_or_default();
             crate::reminders::from_todos(db, id, &nb.board_id, &nb.title, &todos).await?;
             let _ = app.emit("reminders-changed", json!({ "id": id })); // the open panel lists them without a reload

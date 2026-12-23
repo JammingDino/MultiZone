@@ -418,6 +418,10 @@ interface Props {
   onDeleted: () => void;
 }
 
+/** The zone as the form would send it unedited, or a space at an end counts as typed. */
+const asSent = (z: Zone): Zone => ({ ...z, name: z.name.trim(), systemPrompt: z.systemPrompt?.trim() || null });
+const stored = async (id: string) => (await api.listZones(true)).filter((z) => z.id === id).map(asSent)[0];
+
 export function ZoneForm({ zone, providers, back, action, onSaved, onDeleted }: Props) {
   const [name, setName] = useState("");
   const [unmade, setUnmade] = useKept<ReturnType<typeof buildPayload> | null>("zone.new", null);
@@ -525,7 +529,7 @@ export function ZoneForm({ zone, providers, back, action, onSaved, onDeleted }: 
   const shown = useRef<string | undefined>(undefined);
   // eslint-disable-next-line react-hooks/exhaustive-deps
   useEffect(() => {
-    const news = step.arrived(zone, buildPayload);
+    const news = step.arrived(zone && asSent(zone), buildPayload);
     if (zone && !news) return;
     // A new zone not made yet comes back as it was left.
     const from = news ?? unmade;
@@ -690,7 +694,7 @@ export function ZoneForm({ zone, providers, back, action, onSaved, onDeleted }: 
    */
   const dropSave = useAutosave(zone?.id, zone?.id && name.trim() ? async () => {
     try {
-      if (await step.save(zone.id, buildPayload(), (f) => { setSaving(true); return api.upsertZone(f); })) await refreshZones();
+      if (await step.save(zone.id, buildPayload(), (f, at) => { setSaving(true); return api.upsertZone(f, at); }, () => stored(zone.id))) await refreshZones();
       setSaveError(null);
     } catch (e) {
       setSaveError(e);

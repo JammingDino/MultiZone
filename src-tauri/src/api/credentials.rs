@@ -283,7 +283,7 @@ pub fn known_fields(body: &Value, what: &str, accepted: &[&str], echoed: &[&str]
 }
 
 pub const TRIGGER_FIELDS: &[&str] = &["id", "name", "kind", "zoneId", "projectId", "prompt", "runName", "config", "steps", "unfinished", "enabled", "maxPerHour", "retries", "backoffSeconds", "dailyCapUsd", "carryOn", "catchUp", "password", "newToken", "updatedAt", "chatId", "watchChatId"];
-pub const TRIGGER_ECHOED: &[&str] = &["notice", "createdByChatId", "asSchedule", "goalId", "configWarnings", "missing", "spentTodayUsd", "hookPath", "hasPassword", "nextRunAt", "lastFiredAt", "lastError", "createdAt"];
+pub const TRIGGER_ECHOED: &[&str] = &["notice", "countsTowards", "createdByChatId", "asSchedule", "goalId", "configWarnings", "missing", "spentTodayUsd", "hookPath", "hasPassword", "nextRunAt", "lastFiredAt", "lastError", "createdAt"];
 pub const GOAL_FIELDS: &[&str] = &["title", "description", "folder", "baseBranch", "leadZoneId", "workerZoneId", "workerModel", "testCommand", "capUsd", "deadlineAt", "checkinMinutes", "maxWorkers", "sandboxed", "kind", "finishLine", "templateId", "params", "projectId"];
 
 /// An agent's new goal names its cap: a goal without one spends without limit.
@@ -525,10 +525,36 @@ async fn runs_at(db: &SqlitePool, project: Option<&str>, zone: Option<&str>, cha
     Ok(places)
 }
 
+/// An agent of an automation with a daily cap changes `old` and leaves it on: only what that cap, or one of its own, holds.
+async fn inside_cap(db: &SqlitePool, agent: &FromAgent, old: &crate::triggers::Row) -> AppResult<()> {
+    let Some(mine) = crate::triggers::works_for(db, &agent.chat).await? else { return Ok(()) };
+    if mine == old.id || !crate::triggers::caps(db, &old.id).await?.is_empty() {
+        return Ok(());
+    }
+    match crate::triggers::caps(db, &mine).await?.first() {
+        Some(c) => bad(format!(
+            "nothing was saved: this chat works for \"{}\", which has a daily spend cap, and \"{}\" is outside it. Make a new schedule for this (it counts towards that cap), send enabled false, or leave the change to the user",
+            c.name, old.name
+        )),
+        None => Ok(()),
+    }
+}
+
+/// An agent deletes an automation or a schedule that a daily cap holds: not while it runs, as a run is counted at its steps' end.
+pub async fn capped_deleted(db: &SqlitePool, id: &str) -> AppResult<()> {
+    if !crate::triggers::caps(db, id).await?.is_empty() && crate::triggers::is_going(db, id).await? {
+        return bad("nothing was deleted: a run of it is going, and what that spends counts towards a daily spend cap. Delete it once that is over, or turn it off now with POST /api/triggers/:id/enabled {enabled: false}".into());
+    }
+    Ok(())
+}
+
 /// As [`work_filed`], for a scheduled run: one that goes into a chat works in that chat, and any steps it was given count too.
 pub async fn run_filed(db: &SqlitePool, agent: &FromAgent, run: &crate::schedule::ScheduleInput) -> AppResult<()> {
     let old = crate::triggers::get_row(db, run.id.as_deref().unwrap_or("")).await?;
     let steps = old.as_ref().map(|o| o.steps()).unwrap_or_default();
+    if let Some(o) = old.as_ref().filter(|_| run.enabled != Some(false)) {
+        inside_cap(db, agent, o).await?;
+    }
     // Turning an automation on is the user's, and one with steps is more than what this shows and changes of it.
     if old.is_some_and(|o| !o.enabled) && !steps.is_empty() && run.enabled != Some(false) {
         return bad("nothing was saved: this one was given steps and is turned off, and turning it on is the user's, in Settings → Automations. Send enabled false to change it as it is".into());
@@ -806,6 +832,7 @@ pub async fn trigger_input(db: &SqlitePool, agent: &FromAgent, t: &TriggerInput)
             }
         }
         if old.enabled && t.enabled != Some(false) {
+            inside_cap(db, agent, &old).await?;
             // It would be on with more than what `run_filed` lets an agent turn on.
             if old.as_schedule && old.steps().is_empty() && !steps.is_empty() {
                 return bad(format!("nothing was saved: \"{}\" is turned on and has no steps yet. Send enabled false with them; turning it on again is the user's, in Settings → Automations", old.name));

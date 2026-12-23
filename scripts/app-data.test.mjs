@@ -17,3 +17,9 @@ test("the sidebar no longer owns loading", () => {
     assert.ok(!sidebar.includes(call), `Sidebar still calls ${call}`);
   }
 });
+
+test("a phone that was asleep, or missed some of the stream, reads again what has an editor (T271)", () => {
+  const resync = read("src/store/app.ts").split("async resyncAfterReconnect() {")[1].split("\n  },")[0];
+  for (const call of ["refreshZones", "refreshProjects", "refreshTags", "refreshSkills", "refreshProviders", "refreshMcpServers"]) assert.ok(resync.includes(call), call);
+  assert.match(read("src/lib/useAppData.ts"), /path === "\/api\/events"\) void s\.resyncAfterReconnect\(\)/);
+});
