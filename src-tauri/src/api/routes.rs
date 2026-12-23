@@ -548,7 +548,7 @@ pub const ROUTES: &[RouteDef] = &[
     r("GET", "/api/events", "SSE: every app event a window would receive — the turn, the sidebar, settings, devices"),
 
     r("GET", "/api/theme", "The appearance settings in force, with every field's type, range, default and meaning — and the CSS variables custom CSS should target"),
-    r("PATCH", "/api/theme", "Change appearance: mode, accent, the palette colours (background · panels · hover · borders · text · muted text), background effect, glass, the gap between panes and their corner radius (paneGap 0–24, paneRadius 0–20, px), and custom CSS. Validated, and says what is wrong with a patch it rejects. On macOS with windowBlur none, windowOpacity is raised to at least 0.72 (here and in the slider), so muted text stays at 4.5:1 over any desktop"),
+    r("PATCH", "/api/theme", "Change appearance: mode, accent, the palette colours (background · panels · hover · borders · text · muted text), background effect, glass, the gap between panes and their corner radius (paneGap 0–24, paneRadius 0–20, px), the start-up animation (startupAnimation), and custom CSS. Validated, and says what is wrong with a patch it rejects. On macOS with windowBlur none, windowOpacity is raised to at least 0.72 (here and in the slider), so muted text stays at 4.5:1 over any desktop"),
     r("POST", "/api/mirror", "Re-write every chat to the markdown mirror folder"),
     r("POST", "/api/import/chats", "Import conversations from another app as chats: {path (a ChatGPT or Claude.ai export .zip or its conversations.json, or a Claude Code / Codex session .jsonl on this machine), zoneId?, projectId?, dryRun?}. Pictures in the export come along; a conversation already imported is skipped, so the same file twice adds nothing. → {found, imported, skipped, source, chatIds}. Not through app_control into a project (or outside one) where the approval rules are looser, or the token limit higher, than in the chat the agent is in"),
     r("POST", "/api/import/chats/upload", "The same, for a file you hold rather than one on this machine: {name (the file name, so .zip/.json/.jsonl is known), data (its bytes, base64), zoneId?, projectId?, dryRun?}. Up to 256 MB. Not through app_control where POST /api/import/chats is not"),
@@ -1043,6 +1043,7 @@ pub const COVERAGE: &[(&str, Coverage)] = &[
     ("speed::resolve_speed_report", Route("POST /api/speed-report/:id")),
     ("speed::app_usage", GuiOnly("the desktop window adding up what it uses while open; read it with GET /api/speed-report")),
     ("speed::speed_launch", GuiOnly("the desktop window reporting how long its own launch took; read it with GET /api/speed-report")),
+    ("reveal::window_drawn", GuiOnly("a window saying its page has drawn, so it can be seen; an agent shows the window with PATCH /api/window")),
     ("dropbridge::drop_paths", GuiOnly("reads the paths of a drop on this machine's window from its drag pasteboard; a remote client's drops never reach it")),
     ("launch::take_pending_launch", GuiOnly("hands the desktop window the path this machine launched it on")),
     ("updater_access::updater_retry_authorization", GuiOnly("hands the window the built-in read token for one retry; a remote caller must never receive it")),

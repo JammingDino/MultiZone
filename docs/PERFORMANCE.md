@@ -12,6 +12,8 @@ Measured 15 and 16 December 2026 (w3), branch `work/w3-fast` against the commit 
 
 **19 December (R28):** the start draws the tab in focus first and the rest after: its long tasks fell from about 250 to 80 ms slowed 4 times, and the chat shows 16% sooner. Frames over 50 ms remain. See [Frames over 50 ms](#frames-over-50-ms-r28-19-december).
 
+**23 December (T241):** the window no longer stands empty for 0.15 s at the start: it appears with its first picture. The app is ready when it was before. See [No blank window at the start](#no-blank-window-at-the-start-t241-23-december).
+
 **23 December (T196):** an ordinary start has no wait left to take out: window after 0.2 s, first pixels after 0.4. A start that first had to take down a left-over Tailscale address waited up to 5 s for it, and no longer does. See [From launch to the window](#from-launch-to-the-window-t196-23-december).
 
 **17 December:** a second try took a new chat from 64 to 57 ms and fixed a search hit that jumped; a seen chat stayed at 14 to 18 ms. See [the second try](#switching-chats-second-try-17-december).
@@ -199,6 +201,29 @@ Branch `work/w2-start-speed` against `2dbc0b72`. Release builds in the real wind
 
 **Only reasoned about: Windows.** Not measured there: that an update skips the quit steps is read from the updater's code (`std::process::exit` after starting the installer), and how long WebView2 takes to start is not known; the speed report has it from the real machine.
 
+## No blank window at the start (T241, 23 December)
+
+Branch `work/w4-startup`. Debug builds in the real window on this Mac, a test profile with 200 chats, opened as an app, old and new in turns, 12 starts a side, load 3.5 to 7. Medians, ms from opening. "Before" is a build with the page of 22 December.
+
+| | before | Still (the default) | None |
+|---|---|---|---|
+| Window told to show | 243 | 455 | 531 |
+| First picture in it | 497 | with the window | with the window |
+| **Empty window on screen, filmed** | **150** | **0** | **0** |
+| Message box is there | 494 | 503 | 504 |
+| App starts to show | 497 | 775 | with the window |
+| App shows fully | 497 | 1,075 | with the window |
+
+**The window waits for its page, not the page for the window.** The window opens when it always did, but can't be seen (alpha 0 on macOS, cloaked by the window manager on Windows) until the page says it has a picture up. A hidden window would not do: WebKit gives its page no frames and a ninth of its timers. If the page never says so, the window is shown after 3 s (tried with a page broken on purpose: shown 3.0 s after opening).
+
+**What it costs.** With None the app is seen about 35 ms later than before: the page waits one more frame before it asks for the window, because at the end of the frame that draws the app the window doesn't have it yet, which films showed as one empty frame. Still covers an app that is ready for about 0.3 s, then fades for 0.3; a click or a key ends it.
+
+**The animation doesn't wait for the app, or the app for it.** It is drawn in a worker, so it moves while the page's own thread is busy starting: with that thread blocked for 600 ms, a canvas in a worker kept moving and one on the page stood still for 616.
+
+**Filmed:** all five and None, a see-through window, a light one, a maximised one, an extra window and the quick window, at 60 frames a second. The first frame that shows the window has something in it every time. In the old build it stayed empty for 9 frames in each of six films. That is less than the 254 ms between its two marks: macOS puts a window up about a tenth of a second after it is told to, while one that is open already and only made visible shows at once.
+
+**Only reasoned about: Windows.** Cloaking is a documented use of `DwmSetWindowAttribute` and the call compiles for Windows, but it was not run there: whether WebView2 draws at full speed while its window is cloaked, that the taskbar button and the focus come as usual, and that a maximised window no longer flashes. If the page got no frames there, its clock would show the window after a tenth of a second, or 1.5 s with an animation.
+
 ## Moving around: chats, boards, Settings, projects, home (T203, 23 December)
 
 Branch `work/w1-switch-speed` against `efdfb5bc`. `perf.mjs <release binary> --steps move --runs 4 --use 1 --dist <built page>`: one binary showing each side's page, before and after in turns, small seed plus chats made for it (three each of 2 turns, 200 turns, and 6 to 8 turns of code, tables, pictures and maths). Three moves of each new chat a side, one for Settings, the project page and home when new, three to twelve for the rest. Load 5 to 17 from other workers, so single worst cases are noise. ms.
@@ -376,7 +401,7 @@ Three rows are not what they seem. *Scroll the sidebar* at p95 on the small prof
 | **Only what changed is redrawn** | Opening a chat redraws two sidebar rows, not the list. A streamed word regroups the last round, not the chat. Answers drawn once are not parsed again. |
 | **The app asks for its data first** | A 55 KB script asks for the lists and the last chat while the main script (1.6 MB) is still loading; the app is then drawn once, complete, rather than empty and again for each of some twenty answers. |
 | **Less to load, less to wait for** | Boards, goals, study and files load after the app is up (main script 2.19 to 1.64 MB). The window no longer waits for MCP servers, file watchers and sweeps. |
-| **The launch cover leaves when the app is ready** | It used to stay 620 ms whatever happened. A launch that is ready in 200 ms shows no cover at all. **This is the one visible change:** on a fast start the animated "M" is not seen. |
+| **The launch cover leaves when the app is ready** | It used to stay 620 ms whatever happened. A launch that is ready in 200 ms shows no cover at all. **This is the one visible change:** on a fast start the animated "M" is not seen. Since 23 December what is shown is a setting: [No blank window at the start](#no-blank-window-at-the-start-t241-23-december). |
 | **The Mac window no longer restyles the app for a dialog or a drag** | Three habits of WebKit: it restyled everything when a dialog was added after the app's root, when Settings took its own style sheet away with it, and at each new width of a chat (a CSS container). Settings and the palette went from about 100 to 30 ms, dragging an edge from 155 to 17 ms a frame. Chromium was not affected. |
 | **Search answers as you type** | It waited 140 ms after each key; it now waits about twice what the last search took. |
 
