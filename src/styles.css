@@ -2049,7 +2049,7 @@ html.light .mz-gc[data-sub="lead"]:is([data-state="idle"], [data-state="done"]):
 .mz-gc-live[data-in="1"] .mz-gc-live-body { pointer-events: auto; }
 .mz-gc-live-body { container: mz-live / size; }
 @container mz-live (max-height: 260px) { /* in a low card an approval gives its room to what it would do, over its buttons */
-  :has(> * > [data-approval-key]) { padding-block: 4px; }
+  .mz-gc-live-body :has(> * > [data-approval-key]) { padding-block: 4px; }
   [data-approval-key] { padding: 6px 12px; }
   [data-approval-key] > :first-child { margin-bottom: 4px; } [data-approval-key] > :first-child > span { display: none; }
   [data-approval-key] > :first-child > div { display: flex; align-items: baseline; gap: 8px; }
