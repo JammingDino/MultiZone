@@ -1645,7 +1645,7 @@ function OpenBoard({ boardId, onGone }: { boardId: string; onGone: () => void })
       const into = useApp.getState().chats.find((c) => c.id === (out.find((it) => it.t === "chat" && it.id === now.b) as BoardChat | undefined)?.chat)?.title || "this chat";
       // It stays a plain line until the yes. (window.confirm can't ask in the app window: it is always yes there.)
       const { cn: _c, ...rest } = now; out = [...out]; out[i] = rest;
-      void askFirst({ action: "Connect this automation to", button: "Connect", name: into, detail: `It is on. With every run, ${hands ? `${hands}'s` : "its"} answer goes into this chat, which answers it, and that spends.` }).then((yes) => {
+      void askFirst({ action: "Connect to", button: "Connect", name: into, detail: `This automation is on. With every run, ${hands ? `${hands}'s` : "its"} answer goes into this chat, which answers it, and that spends.` }).then((yes) => {
         const at = yes ? strokes.current.findIndex((it) => "id" in it && it.id === now.id) : -1;
         if (at >= 0) commit(ownArrow(strokes.current, at));
       });
