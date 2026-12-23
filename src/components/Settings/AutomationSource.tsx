@@ -1,6 +1,10 @@
 // What sets an automation off, as fields: in Settings → Automations and on the step it opens as on a board (Board/flow).
 import { useEffect, useState } from "react";
+import { open } from "@tauri-apps/plugin-dialog";
 import * as api from "@/lib/tauri";
+import { reportError } from "@/lib/reportError";
+import { isLocalBrowser, isRemote } from "@/lib/remote/transport";
+import { phoneStandalone } from "@/lib/remote/phone";
 import { rawError } from "@/lib/errors";
 import { ToggleRow } from "@/components/common/Toggle";
 import type { Trigger, TriggerInput, TriggerKind } from "@/lib/types";
@@ -52,7 +56,13 @@ export function SourceFields({ draft, set, setConfig }: { draft: Pick<TriggerInp
       {draft.kind === "folder" && (
         <>
           <Field label="Folder">
-            <input className={INPUT} value={draft.config.path ?? ""} onChange={(e) => setConfig({ path: e.target.value })} placeholder="/Users/me/Scans" />
+            <div className="flex gap-2">
+              <input className={INPUT} value={draft.config.path ?? ""} onChange={(e) => setConfig({ path: e.target.value })} placeholder="/Users/me/Scans" />
+              {/* A phone or another computer has no picker for this one's folders. */}
+              {!((isRemote() && !isLocalBrowser()) || phoneStandalone()) && (
+                <button type="button" className={`${BTN} shrink-0`} onClick={() => { open({ directory: true, multiple: false }).then((p) => { if (typeof p === "string") setConfig({ path: p }); }).catch(reportError("Couldn't open the folder picker")); }}>Choose…</button>
+              )}
+            </div>
           </Field>
           <Field label="Which files (separate with commas)">
             <input className={INPUT} value={(draft.config.globs ?? []).join(", ")} onChange={(e) => setConfig({ globs: e.target.value.split(",").map((g) => g.trim()).filter(Boolean) })} placeholder="*.pdf, *.png" />
@@ -64,8 +74,8 @@ export function SourceFields({ draft, set, setConfig }: { draft: Pick<TriggerInp
               <option value="created,changed">New or changed</option>
             </SettingSelect>
           </Field>
-          <Field label="Wait until the file stops changing (ms)">
-            <input type="number" min={200} className={INPUT} value={draft.config.debounceMs ?? 2000} onChange={(e) => setConfig({ debounceMs: Number(e.target.value) })} />
+          <Field label="Wait until the file stops changing (seconds)">
+            <input type="number" min={0.2} step="any" className={INPUT} value={(draft.config.debounceMs ?? 2000) / 1000} onChange={(e) => setConfig({ debounceMs: Math.round(Number(e.target.value) * 1000) })} />
           </Field>
           <ToggleRow label="Include subfolders" checked={!!draft.config.recursive} onChange={(v) => setConfig({ recursive: v })} />
         </>

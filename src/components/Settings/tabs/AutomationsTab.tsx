@@ -30,14 +30,14 @@ const ICON = "rounded p-1 hover:bg-[var(--color-panel-hover)] coarse:flex coarse
 
 const CHIP: Record<string, string> = { folder: "File", webhook: "Webhook", schedule: "Schedule", imap: "Email (IMAP)", gmail: "Gmail", github: "GitHub", calendar: "Calendar" };
 
-const KINDS: { id: TriggerKind; label: string; fields: string; example: string }[] = [
-  { id: "folder", label: "A file lands in a folder", fields: "{{name}} {{path}} {{change}}", example: "Read {{path}}, OCR it if it is a scan, and file it under Documents by type." },
-  { id: "webhook", label: "A webhook is called", fields: "{{body}} {{json.field}}", example: "A form was submitted: {{body}}. Draft a reply." },
-  { id: "schedule", label: "On a schedule", fields: "{{time}}", example: "Summarise what changed in the project today." },
-  { id: "imap", label: "New email (IMAP)", fields: "{{from}} {{subject}} {{body}} {{date}}", example: "Summarise this email from {{from}} in two lines: {{subject}}\n\n{{body}}" },
-  { id: "gmail", label: "New Gmail message", fields: "{{from}} {{subject}} {{body}} {{snippet}}", example: "Summarise this email from {{from}}: {{subject}}\n\n{{body}}" },
-  { id: "github", label: "GitHub issue, PR, label or comment", fields: "{{kind}} {{number}} {{title}} {{body}} {{url}} {{author}} {{labels}}", example: "A GitHub {{kind}} #{{number}} was opened: {{title}}\n\n{{body}}\n\nDraft a plan to fix it." },
-  { id: "calendar", label: "Calendar event", fields: "{{title}} {{start}} {{end}} {{location}} {{description}} (Google also {{attendees}})", example: "Brief me for \"{{summary}}\" at {{start}}: who is coming and what to prepare." },
+const KINDS: { id: TriggerKind; label: string; name: string; fields: string; example: string }[] = [
+  { id: "folder", label: "A file lands in a folder", name: "File new scans", fields: "{{name}} {{path}} {{change}}", example: "Read {{path}}, OCR it if it is a scan, and file it under Documents by type." },
+  { id: "webhook", label: "A webhook is called", name: "Answer the contact form", fields: "{{body}} {{json.field}}", example: "A form was submitted: {{body}}. Draft a reply." },
+  { id: "schedule", label: "On a schedule", name: "Daily summary", fields: "", example: "Summarise what changed in the project today." },
+  { id: "imap", label: "New email (IMAP)", name: "Sum up new mail", fields: "{{from}} {{subject}} {{body}} {{date}}", example: "Summarise this email from {{from}} in two lines: {{subject}}\n\n{{body}}" },
+  { id: "gmail", label: "New Gmail message", name: "Sum up new mail", fields: "{{from}} {{subject}} {{body}} {{snippet}}", example: "Summarise this email from {{from}}: {{subject}}\n\n{{body}}" },
+  { id: "github", label: "GitHub issue, PR, label or comment", name: "Plan new issues", fields: "{{kind}} {{number}} {{title}} {{body}} {{url}} {{author}} {{labels}}", example: "A GitHub {{kind}} #{{number}} was opened: {{title}}\n\n{{body}}\n\nDraft a plan to fix it." },
+  { id: "calendar", label: "Calendar event", name: "Brief me before meetings", fields: "{{title}} {{start}} {{end}} {{location}} {{description}} (Google also {{attendees}})", example: "Brief me for \"{{summary}}\" at {{start}}: who is coming and what to prepare." },
 ];
 
 function when(ms: number | null | undefined): string {
@@ -220,7 +220,9 @@ export function AutomationsTab() {
 
       {draft && kind && (
         <section className="rounded border border-[var(--color-border)] p-3">
-          <Field label="When">
+          {/* Not a Field: its label would press the first of these buttons for a click anywhere near them. */}
+          <div className="mb-2">
+            <div className="mb-1 text-xs text-[var(--color-text-muted)]">When</div>
             <div role="radiogroup" aria-label="When" onKeyDown={radioKeys} className="flex flex-wrap gap-1.5">
               {KINDS.map((k, i) => (
                 <button
@@ -240,14 +242,14 @@ export function AutomationsTab() {
               ))}
             </div>
             <p className="mt-1 text-xs text-[var(--color-text-muted)]">{kind.label}</p>
-          </Field>
+          </div>
           <SourceFields draft={draft} set={set} setConfig={setConfig} />
           {triggers.find((t) => t.id === draft.id)?.configWarnings?.map((w) => (
             <p key={w} role="alert" className="text-xs text-amber-600 dark:text-amber-400">{w}. It is ignored; saving keeps it.</p>
           ))}
 
           <Field label="Name">
-            <input className={INPUT} value={draft.name} onChange={(e) => set({ name: e.target.value })} placeholder="File new scans" />
+            <input className={INPUT} value={draft.name} onChange={(e) => set({ name: e.target.value })} placeholder={kind.name} />
           </Field>
           <Field label="Zone">
             <SettingSelect value={draft.zoneId ?? ""} onChange={(v) => set({ zoneId: v || null })}>
@@ -264,7 +266,7 @@ export function AutomationsTab() {
           {(!!draft.prompt || !draft.steps?.length) && <Field label="Prompt">
             <textarea className={`${INPUT} min-h-[5.625rem]`} value={draft.prompt} onChange={(e) => set({ prompt: e.target.value })} />
           </Field>}
-          <p className="mb-2 text-2xs text-[var(--color-text-muted)]">Fields: {kind.fields} {"{{time}}"} {"{{event}}"}. The run also sees the whole event.</p>
+          <p className="mb-2 text-2xs text-[var(--color-text-muted)]">Fields: {kind.fields && `${kind.fields} `}{"{{time}}"} {"{{event}}"}. The run also sees the whole event.</p>
 
           {branched(draft) ? (
             <div className="mb-2 rounded border border-[var(--color-border)] p-2 text-xs text-[var(--color-text-muted)]">
@@ -346,7 +348,7 @@ export function AutomationsTab() {
                     {t.lastError && <div className="mt-1 text-2xs text-[var(--color-danger-ink)]">{t.lastError}</div>}
                   </div>
                   <div className="mz-fold-acts mz-fold-words">
-                  <button title="Run now" onClick={(e) => e.detail < 2 && api.fireTrigger(t.id).catch(reportError("Couldn't start the run"))} className={ICON}><Play size={14} /></button>
+                  <button title="Run now" onClick={(e) => e.detail < 2 && api.fireTrigger(t.id).then(() => { if (history?.id !== t.id) void showHistory(t.id); }).catch(reportError("Couldn't start the run"))} className={ICON}><Play size={14} /></button>
                   <button title={t.enabled ? "Pause" : "Resume"} onClick={() => api.setTriggerEnabled(t.id, !t.enabled).catch(reportError("Couldn't change it"))} className={ICON}>
                     {t.enabled ? <Pause size={14} /> : <Check size={14} />}
                   </button>
@@ -379,7 +381,7 @@ export function AutomationsTab() {
                               {r.status === "failed" ? "Try again" : "Run it"}
                             </button>
                           )}
-                          {r.status === "running" && r.chatId && <button className="shrink-0 text-[var(--color-accent)] hover:underline" onClick={() => openChat(r.chatId)}>chat</button>}
+                          {r.status === "running" && r.chatId && <button className="shrink-0 text-[var(--color-accent)] hover:underline" onClick={() => openChat(r.chatId)}>Open chat</button>}
                         </div>
                         <ul className="ml-[4.5rem] flex flex-col gap-0.5">
                           {r.steps.map((st, i) => st.status !== "later" && st.status !== "none" && ( // not come to, or not there
@@ -393,7 +395,7 @@ export function AutomationsTab() {
                                 {(st.attempts?.length ?? 0) > 1 || st.status === "retrying" ? <span>{st.condition ? " · " : ""}{st.attempts?.length} {st.attempts?.length === 1 ? "try" : "tries"}{st.status === "retrying" && st.retryAt ? `, next ${when(st.retryAt)}` : ""}</span> : null}
                                 {st.costMicros ? <span>{st.condition || (st.attempts?.length ?? 0) > 1 ? " · " : ""}${(st.costMicros / 1e6).toFixed(2)}</span> : null}
                               </span>
-                              {st.chatId && <button className="shrink-0 text-[var(--color-accent)] hover:underline" onClick={() => openChat(st.chatId ?? null)}>chat</button>}
+                              {st.chatId && <button className="shrink-0 text-[var(--color-accent)] hover:underline" onClick={() => openChat(st.chatId ?? null)}>Open chat</button>}
                             </li>
                           ))}
                         </ul>
