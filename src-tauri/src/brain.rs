@@ -432,7 +432,7 @@ async fn index_one(db: &SqlitePool, emb: &Embedder<'_>, kind: &str, id: &str) ->
     let stored_hash = if emb.is_some() && vectors.is_none() { format!("{hash}~") } else { hash };
     let (doc_id, was) = existing.map_or_else(|| (new_id(), None), |(id, hash)| (id, Some(hash)));
     let now = now_ts();
-    let mut tx = db.begin().await?;
+    let mut tx = db.begin_with(crate::db::WRITE).await?;
     // Opted out or in while its words were embedded: what that wrote stands.
     if let Some(was) = was {
         let now: Option<String> = sqlx::query_scalar("SELECT hash FROM kb_documents WHERE id = ?1").bind(&doc_id).fetch_optional(&mut *tx).await?;
@@ -1468,6 +1468,30 @@ mod tests {
                 .await
                 .unwrap();
         }
+    }
+
+    /// Something else is writing when a changed chat is indexed: it waits its turn, and the new words are found.
+    #[tokio::test]
+    async fn a_chat_is_indexed_while_another_one_is_written() {
+        let dir = tempfile::tempdir().unwrap();
+        let how = sqlx::sqlite::SqliteConnectOptions::new().filename(dir.path().join("t.db")).create_if_missing(true).journal_mode(sqlx::sqlite::SqliteJournalMode::Wal);
+        let db = SqlitePool::connect_with(how).await.unwrap();
+        crate::db::MIGRATOR.run(&db).await.unwrap();
+        ensure_project(&db).await.unwrap();
+        chat(&db, "c", "Garden", None, &[("user", "tomatoes")]).await;
+        assert!(index_one(&db, &None, "chat", "c").await.unwrap());
+        sqlx::query("UPDATE chats SET title = 'Orchard' WHERE id = 'c'").execute(&db).await.unwrap();
+        let busy = db.begin_with(crate::db::WRITE).await.unwrap();
+        let indexing = {
+            let db = db.clone();
+            tokio::spawn(async move { index_one(&db, &None, "chat", "c").await })
+        };
+        tokio::time::sleep(std::time::Duration::from_millis(300)).await;
+        busy.commit().await.unwrap();
+        assert!(indexing.await.unwrap().unwrap());
+        let title: String = sqlx::query_scalar("SELECT title FROM kb_documents WHERE source_id = 'c'").fetch_one(&db).await.unwrap();
+        assert_eq!(title, "Orchard");
+        db.close().await;
     }
 
     #[tokio::test]
