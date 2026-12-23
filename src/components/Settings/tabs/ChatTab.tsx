@@ -491,10 +491,10 @@ export function AgentsTab() {
       </section>
       <section className={ONE_NUMBER} data-search="timeout|hang|stuck|no answer|unattended|silent provider">
         <h3 className="mb-1 text-sm font-medium">When a model goes quiet</h3>
-        <p className="text-xs text-[var(--color-text-muted)]">
-          A run nobody is watching gives up after this long.
-        </p>
-        <More className="mb-3 mt-1">It then tries again or fails. Local models get longer for long prompts. Your own chats keep waiting.</More>
+        <div className="narrow:mb-3">
+          <p className="text-xs text-[var(--color-text-muted)]">A run nobody is watching gives up after this long.</p>
+          <More className="mt-1">It then tries again or fails. Local models get longer for long prompts. Your own chats keep waiting.</More>
+        </div>
         <div className="flex items-center gap-3">
           <input
             type="number"
