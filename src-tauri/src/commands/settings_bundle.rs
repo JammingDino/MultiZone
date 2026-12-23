@@ -528,6 +528,12 @@ pub fn plan_against(bundle: &Value, local: &Local) -> ImportPlan {
     }
 }
 
+/// The zone here that a file's `baseZoneId` becomes; none when the file doesn't bring it.
+pub fn base_zone(plan: &ImportPlan, asked: &str) -> Option<String> {
+    let mapped = plan.zone_id_map.get(asked).map_or(asked, String::as_str);
+    plan.zones.iter().any(|r| r.target_id == mapped).then(|| mapped.to_string())
+}
+
 #[derive(Debug, Default, Serialize)]
 #[serde(rename_all = "camelCase")]
 pub struct ImportResult {
@@ -677,9 +683,7 @@ pub async fn apply(app: &AppHandle, bundle: &Value) -> AppResult<ImportResult> {
         let mut s = without_local(bundle.get("appSettings"));
         // A dangling base zone silently turns Quick chat off, so one that doesn't resolve is dropped.
         if let Some(z) = s.get("baseZoneId").and_then(Value::as_str).map(str::to_string) {
-            let mapped = plan.zone_id_map.get(&z).cloned().unwrap_or(z);
-            let here = plan.zones.iter().any(|r| r.target_id == mapped);
-            s.insert("baseZoneId".into(), if here { json!(mapped) } else { Value::Null });
+            s.insert("baseZoneId".into(), json!(base_zone(&plan, &z)));
         }
         for (k, what) in [("sttProviderId", "dictation provider"), ("ttsProviderId", "speech provider")] {
             if let Some(id) = s.get(k).and_then(Value::as_str).map(str::to_string) {
