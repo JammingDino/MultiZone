@@ -3115,7 +3115,7 @@ nav.mz-strip { scroll-padding-left: 0.5rem; }
   background: linear-gradient(transparent, var(--mz-fade, var(--color-panel)) 80%);
 }
 
-nav.mz-fade-end { --mz-fade-in: 0.5rem; } @media (max-width: 767px) { nav.mz-fade-end::after { display: none; } } /* there it is a row */
+nav.mz-fade-end::after { height: 1rem; } @media (max-width: 767px) { nav.mz-fade-end::after { display: none; } } /* there it is a row */
 .mz-slash { --mz-fade-in: 0.3125rem; } [data-settings-content] { --mz-fade-in: 1.25rem; } .mz-settings-tab [data-settings-content] { --mz-fade-in: 1rem; } /* the scroller's own padding, which would hold the fade off its edge */
 
 /* The command palette on a phone has the whole screen: the keyboard takes its share of the window itself, except on iOS. */
