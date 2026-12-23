@@ -4802,13 +4802,13 @@ pub async fn regenerate_participant(
     Path(id): Path<String>,
     Json(body): Json<Value>,
 ) -> ApiResult<StatusCode> {
-    commands::messages::regenerate_participant(
-        st.app.clone(),
-        app_state(&st),
-        id,
-        s(&body, "zoneId"),
-    )
-    .await?;
+    // Spawned, then awaited: a page reloaded meanwhile hangs up, and in place that dropped the turn halfway.
+    let (ctx, sink, zone) = (st.engine(), commands::messages::StreamSink::tauri(st.app.clone()), s(&body, "zoneId"));
+    tokio::spawn(crate::chat_lock::carry(async move {
+        commands::messages::run_regenerate_participant_entry(&ctx, &sink, &id, zone).await
+    }))
+    .await
+    .map_err(|e| crate::error::AppError::Other(format!("the answer stopped unexpectedly: {e}")))??;
     Ok(NO_CONTENT)
 }
 
