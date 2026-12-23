@@ -1,5 +1,6 @@
 import type { LayoutDocument, LayoutNode, PanelNode, SplitNode } from "@danfessler/trellis";
 import { HOME_TAB, SETTINGS_TAB, EVERYTHING_TAB, SIDEBAR_TAB, chatOf, initialLayout, isPanelTab, isStudyTab, planOf, boardOf, goalOf, sectionOf, type DropZone, type TabGroup, type TabLayout, type TabNode } from "./tabLayout.ts";
+import { sideKinds } from "./sideWidths.ts";
 
 /**
  * The main column's layout as Trellis draws it (0.21.0), and back.
@@ -83,8 +84,9 @@ export function fromDocument(doc: LayoutDocument, focused: string): TabLayout {
   return l;
 }
 
-/** A share scaled there and back (`scaleSides`) is off in its last digit, which is not a change. */
-const rounded = (k: string, v: unknown) => (k === "sizes" ? (v as number[]).map((x) => Math.round(x * 1e4)) : v);
+/** A share worked out from pixels and back is off in its last digit, which is not a change. */
+const rounded = (k: string, v: unknown) =>
+  k === "sizes" ? (v as number[]).map((x) => Math.round(x * 1e4)) : k === "sidebar" || k === "workspace" ? Math.round((v as number) * 100) : v;
 
 /**
  * Whether two layouts have the same panes in the same places, whatever their tabs. Trellis animates every document it is
@@ -96,29 +98,9 @@ export function samePanes(a: TabLayout, b: TabLayout): boolean {
   return bare(a) === bare(b);
 }
 
-/**
- * How much of its share a side column (the sidebar, the workspace sections) keeps in a window this wide (T179). Its
- * share is what it takes of a window up to 120 rem; past that it grows no wider, and the chats and boards have the rest: an
- * empty Files pane was 1000 px of a 4K screen.
- */
-export const sideFactor = (windowPx: number, rootPx: number): number => Math.min(1, (120 * (rootPx || 16)) / windowPx);
-
-/** The layout with its side columns' shares times `by`: `sideFactor` to draw it, one over that to keep what was drawn. */
-export function scaleSides(l: TabLayout, by: number): TabLayout {
-  const r = l.root;
-  if (by === 1 || r.kind !== "split" || r.dir !== "row") return l;
-  const side = r.children.map((c) => tabsOf(c).length > 0 && tabsOf(c).every(isPanelTab));
-  if (!side.includes(true) || !side.includes(false)) return l;
-  const sum = (w: number[], sides: boolean) => w.reduce((a, x, i) => (side[i] === sides ? a + x : a), 0);
-  const total = r.sizes.reduce((a, b) => a + b, 0);
-  const was = sum(r.sizes, true) / total;
-  const now = Math.min(was * by, Math.max(0.8, was)); // the chats keep a fifth
-  const sizes = r.sizes.map((x, i) => (x / total) * (side[i] ? now / was : (1 - now) / (1 - was)));
-  return { ...l, root: { ...r, sizes } };
-}
-
 /** Two layouts that differ only by the rounding of their shares, or not at all. */
-export const sameLayout = (a: TabLayout, b: TabLayout): boolean => JSON.stringify(a, rounded) === JSON.stringify(b, rounded);
+export const sameLayout = (a: TabLayout, b: TabLayout): boolean => whole(a) === whole(b);
+const whole = (l: TabLayout) => JSON.stringify({ root: l.root, focused: l.focused, floating: l.floating, sides: l.sides }, rounded);
 
 const tabsGroups = (n: TabNode): string[] => (n.kind === "group" ? [n.id] : n.children.flatMap(tabsGroups));
 
@@ -140,8 +122,9 @@ function swap(n: LayoutNode, s: SplitNode): LayoutNode {
 /**
  * Grow (delta > 0) or shrink a docked panel from the keyboard (0.21.0), by
  * `delta` of the innermost row it is in — width is what a pane is usually
- * short of — or of the innermost column when it is in no row. Its siblings
- * give or take in proportion, so their balance with each other stays.
+ * short of — or of the innermost column when it is in no row. The chats and
+ * files beside it give or take in proportion, so their balance with each other
+ * stays; with none beside it the workspace does, and the sidebar last (T259).
  */
 export function resizePanel(root: LayoutNode | null, panelId: string, delta: number): LayoutNode | null {
   const path: { split: SplitNode; i: number }[] = [];
@@ -160,9 +143,13 @@ export function resizePanel(root: LayoutNode | null, panelId: string, delta: num
   if (!at) return root;
   const { split, i } = at;
   const w = normalised(split.weights);
-  const own = Math.min(Math.max(w[i] + delta, MIN_SHARE), 1 - MIN_SHARE * (w.length - 1));
-  if (Math.abs(own - w[i]) < 1e-6 || w[i] >= 1) return root;
-  const weights = w.map((x, j) => (j === i ? own : (x / (1 - w[i])) * (1 - own)));
+  const kinds = split.axis === "x" ? sideKinds(split.children) : w.map(() => null);
+  const others = ([null, "workspace", "sidebar"] as const).map((k) => w.map((_, j) => j).filter((j) => j !== i && kinds[j] === k)).find((g) => g.length);
+  if (!others) return root;
+  const room = others.reduce((a, j) => a + w[j], 0);
+  const own = Math.min(Math.max(w[i] + delta, MIN_SHARE), w[i] + Math.max(0, room - MIN_SHARE * others.length));
+  if (Math.abs(own - w[i]) < 1e-6) return root;
+  const weights = w.map((x, j) => (j === i ? own : others.includes(j) ? (x / room) * (room + w[i] - own) : x));
   return swap(root, { ...split, weights });
 }
 

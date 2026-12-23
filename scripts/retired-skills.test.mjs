@@ -2,7 +2,7 @@
 import test from "node:test";
 import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
-import { retireDefaultSkills, skillHash, RETIRED_SKILLS } from "../src/lib/retiredSkills.ts";
+import { refreshDefaultSkills, retireDefaultSkills, skillHash, RETIRED_SKILLS } from "../src/lib/retiredSkills.ts";
 
 test("only a copy matching a shipped version is removed", async () => {
   const shipped = { id: "a", name: "old-skill", description: "Use when x.", content: "# Body" };
@@ -19,5 +19,14 @@ test("frontend-design is retired and no longer seeded", () => {
   assert.equal(RETIRED_SKILLS["frontend-design"].length, 1);
   const src = readFileSync(new URL("../src/lib/defaultSkills.ts", import.meta.url), "utf8");
   assert.doesNotMatch(src, /name: "frontend-design"/);
-  assert.match(readFileSync(new URL("../src/lib/seedVersions.ts", import.meta.url), "utf8"), /SKILL_SEED_VERSION = 2/);
+  assert.match(readFileSync(new URL("../src/lib/seedVersions.ts", import.meta.url), "utf8"), /SKILL_SEED_VERSION = 5/);
+});
+
+test("an unedited older copy gets the new text and keeps its switch; an edited one stays", async () => {
+  const old = { id: "a", name: "s", description: "d", content: "# Old", enabled: false };
+  const table = { s: [await skillHash("d", "# Old")] };
+  const saved = [];
+  const n = await refreshDefaultSkills([old, { ...old, id: "b", content: "# Mine" }], [{ name: "s", description: "d2", content: "# New" }], async (s) => saved.push(s), table);
+  assert.equal(n, 1);
+  assert.deepEqual(saved, [{ ...old, description: "d2", content: "# New" }]);
 });

@@ -1,9 +1,10 @@
-import { useEffect, useState, type ReactNode } from "react";
+import { useEffect, useRef, useState, type ReactNode } from "react";
 import { ChevronsLeft } from "lucide-react";
+import { whenSeen } from "@/lib/appActivity";
 import * as api from "@/lib/tauri";
 import { useApp } from "@/store/app";
 import { useBackDismiss } from "@/lib/useBackDismiss";
-import { cardOpen, readyWord, STATUS_LABEL, type GoalDetail } from "@/lib/goals";
+import { cardOpen, readyWord, goalStatus, type GoalDetail } from "@/lib/goals";
 import { finishedStatus, subState, type ItemStatus } from "@/lib/gridCards";
 import { CardView } from "@/components/Goals/GoalTab";
 import { ReviewBody } from "./ReviewCards";
@@ -12,8 +13,11 @@ import type { CardRow } from "./chatCards";
 /** A screen over the board with a clear way back. */
 export function Sheet({ title, sub, onClose, children }: { title: string; sub?: string; onClose: () => void; children: ReactNode }) {
   useBackDismiss(true, onClose);
+  const pressed = useRef(false); // the tap that opened this ends in a click on whatever is under the finger now: not ours
+  const box = useRef<HTMLDivElement>(null);
+  useEffect(() => { if (!box.current?.contains(document.activeElement)) box.current?.focus({ preventScroll: true }); }, []); // so Escape is heard
   return (
-    <div role="dialog" aria-label={title} className="mz-sheet pointer-events-auto" onKeyDown={(e) => { e.stopPropagation(); if (e.key === "Escape") onClose(); }}>
+    <div ref={box} tabIndex={-1} role="dialog" aria-label={title} className="mz-sheet pointer-events-auto outline-none" onPointerDownCapture={() => { pressed.current = true; }} onClickCapture={(e) => { if (e.detail && !pressed.current) { e.stopPropagation(); e.preventDefault(); } }} onKeyDown={(e) => { e.stopPropagation(); if (e.key === "Escape") onClose(); }}>
       <header>
         <button type="button" onClick={onClose} aria-label="Back to the board"><ChevronsLeft size={18} />Board</button>
         <div><b>{title}</b>{sub && <i>{sub}</i>}</div>
@@ -29,7 +33,7 @@ export function GoalSheet({ goal, rows, onOpen, onClose }: { goal: string; rows:
   useEffect(() => {
     const read = () => void api.getGoal(goal).then((d) => { setG(d); setGone(false); }, () => setGone(true));
     read();
-    const un = api.onGoalsChanged((e) => { if (e.id === goal) read(); });
+    const again = whenSeen(read), un = api.onGoalsChanged((e) => { if (e.id === goal) again(); });
     return () => void un.then((f) => f());
   }, [goal]);
   const stateOf = (chat: string | null) => rows.find((r) => r.chat === chat);
@@ -44,7 +48,7 @@ export function GoalSheet({ goal, rows, onOpen, onClose }: { goal: string; rows:
     );
   };
   return (
-    <Sheet title={g?.title ?? "Goal"} sub={g ? STATUS_LABEL[g.status] : gone ? "Can't open this goal here" : "Reading the goal"} onClose={onClose}>
+    <Sheet title={g?.title ?? "Goal"} sub={g ? goalStatus(g) : gone ? "Can't open this goal here" : "Reading the goal"} onClose={onClose}>
       {g && <>
         {ready.length > 0 && (
           <button type="button" className="mz-gc-row mz-sheet-ready" data-state="needs" aria-expanded={look} onClick={() => setLook((o) => !o)}>

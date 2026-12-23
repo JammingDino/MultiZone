@@ -181,7 +181,7 @@ pub(crate) fn command(cli: Cli) -> tokio::process::Command {
     {
         // `codex` from npm is `codex.cmd`, which a bare name does not find;
         // std escapes a `.cmd` path's arguments safely when spawning it.
-        let path = crate::mcp::Manager::resolve_program_windows(cli.program());
+        let path = crate::util::program::resolve(cli.program());
         let mut cmd = tokio::process::Command::new(
             path.map(|p| p.into_os_string()).unwrap_or_else(|| cli.program().into()),
         );
@@ -638,6 +638,9 @@ struct Run {
     cli: Cli,
     model: String,
     tools_sig: u64,
+    /// On Windows, where a CLI from npm is `cmd` running node: ending `child` alone leaves it writing its answer. Before
+    /// `child`, so that it goes first.
+    _tree: Option<crate::util::children::Tree>,
     child: tokio::process::Child,
     /// Claude's stdin, held open for the next turn. Codex reads one prompt.
     stdin: Option<tokio::process::ChildStdin>,
@@ -1151,6 +1154,7 @@ async fn spawn(cli: Cli, req: &ChatRequest, workdir: Option<&str>) -> AppResult<
         cli,
         model: req.model.clone(),
         tools_sig: tools_sig(req),
+        _tree: cfg!(windows).then(|| crate::util::children::Tree(child.id())),
         child,
         stdin,
         lines,
@@ -1747,6 +1751,7 @@ mod tests {
 
     /// A fake Claude Code run parked on the app's `bash` call `toolu_1`, its
     /// stdout written by `script`; with the request that brings the result.
+    #[cfg(unix)]
     async fn parked(session: &str, script: &str) -> (String, ChatRequest, u32) {
         let req = |m: Vec<ChatMessage>| ChatRequest {
             model: "m".into(), messages: m, temperature: None, max_tokens: None, top_p: None, tools: None,
@@ -1779,25 +1784,28 @@ mod tests {
         let run = Run {
             cli: Cli::Claude, model: "m".into(), tools_sig: tools_sig(&next),
             stdin: child.stdin.take(), lines: BufReader::new(child.stdout.take().unwrap()).lines(), stderr: child.stderr.take(),
-            child, calls, users: Vec::new(), sent: (0, 0), gen: 0, _server: None, _files: (None, None),
+            _tree: None, child, calls, users: Vec::new(), sent: (0, 0), gen: 0, _server: None, _files: (None, None),
         };
         let key = run_key(session, Cli::Claude, &next, None);
         park(key.clone(), run, &req(base));
         (key, next, pid)
     }
 
+    #[cfg(unix)]
     fn req_without_result(r: &ChatRequest) -> ChatRequest {
         let mut r = r.clone();
         r.messages.retain(|m| m.role != "tool");
         r
     }
 
+    #[cfg(unix)]
     fn alive(pid: u32) -> bool {
         let out = std::process::Command::new("ps").args(["-o", "stat=", "-p", &pid.to_string()]).output().unwrap();
         let stat = String::from_utf8_lossy(&out.stdout);
         !stat.trim().is_empty() && !stat.trim().starts_with('Z')
     }
 
+    #[cfg(unix)]
     async fn until(f: impl Fn() -> bool) {
         for _ in 0..100 {
             if f() {

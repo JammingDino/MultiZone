@@ -1,5 +1,6 @@
 import { useCallback, useEffect, useState } from "react";
 import { ChevronLeft, ChevronRight } from "lucide-react";
+import { whenSeen } from "../../lib/appActivity";
 import * as api from "../../lib/tauri";
 import { weekLines, type WeekSummary } from "../../lib/goals";
 
@@ -12,7 +13,7 @@ export function GoalWeek({ goal }: { goal?: string }) {
   const load = useCallback(() => { api.goalsWeek(week, goal).then(setS, () => setS(null)); }, [week, goal]);
   useEffect(() => {
     load();
-    const off = api.onGoalsChanged(load);
+    const off = api.onGoalsChanged(whenSeen(load));
     return () => { void off.then((f) => f()); };
   }, [load]);
   if (!s) return null;

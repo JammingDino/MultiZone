@@ -17,7 +17,7 @@ export function HistoryPanel({ boardId, onBefore, onRestored, onCopied }: { boar
   return (
     <div role="group" aria-label="Board history" className="pointer-events-auto flex max-h-72 w-80 max-w-full flex-col gap-1.5 overflow-y-auto mz-ink rounded-2xl bg-[var(--color-panel)] p-2 text-xs">
       <div className="flex gap-1.5">
-        <input aria-label="Name this version" value={label} placeholder="Name this version (optional)" maxLength={100} onChange={(e) => setLabel(e.target.value)} onKeyDown={(e) => { e.stopPropagation(); if (e.key === "Enter") void keep(); }}
+        <input aria-label="Name this version" value={label} placeholder="Name this version (optional)" maxLength={100} onChange={(e) => setLabel(e.target.value)} onKeyDown={(e) => { if (e.key !== "Escape") e.stopPropagation(); if (e.key === "Enter") void keep(); }}
           className="min-w-0 flex-1 rounded border border-[var(--color-border)] bg-[var(--color-bg)] px-1.5 py-0.5 outline-none focus:border-[var(--color-accent)]" />
         <button type="button" onClick={() => void keep()} className="shrink-0 rounded bg-[var(--color-accent-fill)] px-2 py-0.5 text-[var(--color-on-accent)]">Keep this</button>
       </div>

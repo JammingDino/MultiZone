@@ -2,11 +2,13 @@ import React from "react";
 import ReactDOM from "react-dom/client";
 import App from "./App";
 import { QuickApp, isQuickWindow } from "@/components/Quick/QuickApp";
+import { BootSplash } from "@/components/BootSplash";
 import { ErrorBoundary } from "@/components/common/ErrorBoundary";
 import "./styles.css";
 import "katex/dist/katex.min.css";
 import { mark } from "./lib/perf";
 import { imeEnter } from "./lib/keyboard";
+import { keepFocus } from "./lib/focusKeep";
 import { phoneStandalone, syncPhoneMode } from "./lib/remote/phone";
 import { needsPairing } from "./lib/remote/transport";
 import { primeAppData } from "./lib/useAppData";
@@ -19,19 +21,10 @@ addEventListener("focusin", (e) => { const el = e.target as HTMLElement; if ("ke
 addEventListener("focusout", (e) => { (e.target as HTMLElement).removeAttribute("data-kbring"); }, true);
 addEventListener("pointerdown", () => { delete document.documentElement.dataset.keys; document.activeElement?.removeAttribute("data-kbring"); }, true);
 
+keepFocus();
+
 // Kept from every handler in the app (composer, palette, menus), so ending a composition never sends or picks.
 window.addEventListener("keydown", (e) => { if (imeEnter(e)) e.stopPropagation(); }, true);
-
-// A covered or hidden window's animations don't advance (WebKit pauses them), so an entrance
-// started then sat on its first, transparent frame: a chat opened behind another window was
-// blank until uncovered. While hidden, entrances are off; the ones mounted meanwhile don't replay.
-const entrances = () => {
-  const root = document.documentElement;
-  if (!document.hidden) root.querySelectorAll(".mz-view-in, .mz-drop-in, .mz-fade-in").forEach((e) => e.setAttribute("data-entered", ""));
-  root.toggleAttribute("data-page-hidden", document.hidden);
-};
-document.addEventListener("visibilitychange", entrances);
-entrances();
 
 // The phone's "Connect to my computer" mode, as its HTTP API may have set it.
 void syncPhoneMode();
@@ -47,11 +40,13 @@ if (phoneStandalone() && "__TAURI_INTERNALS__" in window) {
 // First mark of the launch: the bundle has parsed and React is about to mount.
 mark("bundle parsed");
 
-/** The app waits this long for what it draws (asked for since boot.ts, so mostly here already) and is drawn once, not again for each list that arrives; past it, it mounts and the launch cover takes over. */
+/** The app waits this long for what it draws (asked for since boot.ts, so mostly here already) and is drawn once, not again for each list that arrives; past it, it mounts and what covers it waits (BootSplash.tsx). */
 const WAIT_MS = 250;
 
 const mount = () => ReactDOM.createRoot(document.getElementById("root") as HTMLElement).render(
   <React.StrictMode>
+    {/* Outside the boundary: a start that fails must not stay behind the start-up animation. */}
+    <BootSplash bare={isQuickWindow() || needsPairing()} />
     {/* The last resort. A throw that reaches here used to leave a blank
         window with nothing to go on; now it leaves the error and a retry. */}
     <ErrorBoundary label="MultiZone">

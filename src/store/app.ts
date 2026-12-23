@@ -1,4 +1,5 @@
 import { setPictureRules } from "@/lib/webPictures";
+import { knowProviders } from "@/lib/unreachable";
 import { create } from "zustand";
 import { DEFAULT_APP_SETTINGS, type AppSettings, type Board, type Chat, type Checkpoint, type TurnChangeSet, type Review, type PlanEntry, type RestoreReport, type RewindReport, type RewindStatus, type ChatTagEntry, type ChatTagLink, type ChatZone, type McpServerView, type Memory, type Message, type PendingMessage, type PendingQuestion, type PendingMode, type Plan, type PlanStep, type Project, type GeneratedIcon, type Provider, type Skill, type SkillPack, type Tag, type Zone } from "@/lib/types";
 import * as api from "@/lib/tauri";
@@ -6,6 +7,7 @@ import { createOutbox, createSender } from "@/lib/outbox";
 import { pickedFontHref } from "@/lib/fontHref";
 import type { InputPart } from "@/lib/types";
 import { putIfNew, reuseRows } from "@/lib/byId";
+import { coalesce } from "@/lib/coalesce";
 import * as speed from "@/lib/speed";
 import { backToComposer } from "@/lib/keyboard";
 import { isLockedNow, keepable, lockRoot, rememberLocked, useChatLocks } from "@/lib/chatLock";
@@ -13,10 +15,11 @@ import { draftOf, keepDraft, pruneDrafts, watchDraft } from "@/lib/drafts";
 import { keepUnsent, readUnsent, watchUnsent } from "@/lib/unsentStore";
 import { classifyUnreachable, unreachableText } from "@/lib/unreachable";
 import { connection, onConnectionChange } from "@/lib/remote/transport";
-import { setUi } from "@/lib/uiState";
-import { whenAway } from "@/lib/appActivity";
+import { setUi, getUi } from "@/lib/uiState";
+import { whenAway, whenSeen } from "@/lib/appActivity";
 import { chatsToForget, KEEP_READ, keepUnchangedMaps, pruneChatMaps, REREAD_ON_OPEN } from "@/lib/chatMaps";
 import { forgetKept } from "@/lib/kept";
+import { watchedChats } from "@/lib/streamDrain";
 // Dictation goes through its own seam: the microphone is on this device, and
 // on a phone that means the WebView rather than the machine running the app.
 import * as dictation from "@/lib/dictation";
@@ -28,6 +31,7 @@ import { IS_MAC } from "@/lib/shortcuts";
 import { batchable, batchUpdates } from "@/lib/batchStore";
 import { PANE_GAP_DEFAULT, PANE_RADIUS_DEFAULT, windowAlpha, type BackdropId, type WindowBlur } from "@/lib/themes";
 import { paintTheme, THEME_COLOR_KEYS } from "@/lib/themeDom";
+import { lookOf, paletteOf, wearTheme } from "@/lib/gridTheme";
 import { normalizeApprovals } from "@/lib/approvals";
 import { sameKindAsDefault } from "@/lib/settingKinds";
 import SETTING_KINDS from "../../src-tauri/src/commands/setting_kinds.json";
@@ -35,13 +39,17 @@ import type { PendingAttachment } from "@/lib/attachFiles";
 import { errorText, isGuestsLimit } from "@/lib/errors";
 import { reportError } from "@/lib/reportError";
 import {
-  HOME_TAB, chatOf, chatTab, planOf, closeTab, closeWhere, floatTab, focusedGroup, initialLayout, isAuxTab, navigate, openBeside, openTab,
+  HOME_TAB, activeChat, restoredChat, chatOf, chatTab, planOf, closeTab, closeWhere, floatTab, focusedGroup, initialLayout, navigate, openBeside, openTab,
   SIDEBAR_TAB, DEFAULT_SECTIONS, allGroups, dockPanel, ensureHome, isPanelTab, revealSection, sectionOf, sectionTab,
   isShowing, parseLayout, type TabLayout, SETTINGS_TAB, settingsOpensIn,
   TAB_LAYOUT_KEY,
 } from "@/lib/tabLayout";
 import { afterPaint } from "@/lib/afterPaint";
 import { phoneNow } from "@/lib/mobileLayout";
+import { rereadAutomationRuns } from "@/lib/automationRuns";
+import { rereadNotes } from "@/lib/notebooks";
+import { startupAnimation } from "@/lib/splash";
+import { SIDE_DEFAULT } from "@/lib/sideWidths";
 import { UI_PX, followsScreen, sizesFor, thisScreen } from "@/lib/uiScale";
 import { joinsFromTurnState, joinsStep } from "@/lib/joinTurn";
 
@@ -66,12 +74,14 @@ function panelFlags(l: TabLayout) {
 }
 function readTabLayout(): TabLayout {
   // An extra window's layout is the backend's (ChatPanel loads it): it starts empty.
-  if (api.WINDOW !== "main") return navigate(initialLayout(), HOME_TAB, "tab");
+  if (api.WINDOW !== "main") return { ...navigate(initialLayout(), HOME_TAB, "tab"), sides: SIDE_DEFAULT };
   const stored = readStoredLayout();
   // Nothing usable stored (a new profile, cleared site data, a layout that no
   // longer parses): start with both panels docked. The migration above runs
   // once, so without this a lost layout came back with no sidebar at all.
-  const l = ensureHome(stored ? withPanels(stored) : withBothPanels(initialLayout()));
+  // The widths the side columns keep: a new layout has the usual ones, one from before 0.23.13 those it shows (Tiles).
+  const home = ensureHome(stored ? withPanels(stored) : withBothPanels(initialLayout()));
+  const l = home.sides ? home : stored ? (stored.sides ? { ...home, sides: stored.sides } : home) : { ...home, sides: SIDE_DEFAULT };
   if (l !== stored) writeTabLayout(l);
   return l;
 }
@@ -86,6 +96,11 @@ function readStoredLayout(): TabLayout | null {
   } catch {
     return null;
   }
+}
+// The chat the side panes were about, for the next start (`restoredChat`).
+const LAST_CHAT_KEY = "ui.lastChat";
+function readLastChat(): string | null {
+  try { return localStorage.getItem(LAST_CHAT_KEY); } catch { return null; }
 }
 function writeTabLayout(l: TabLayout) {
   if (api.WINDOW !== "main") return;
@@ -120,6 +135,10 @@ const seededRunaway = new Set<string>();
 const dismissedInterrupted = new Set<string>();
 /** Failed turns this window has already put on screen (or had dismissed), so a dismissed card is not brought back by the next refresh. */
 const seededFailed = new Set<string>();
+const seededNotes = new Set<string>();
+/** The stop note each chat's turn state last carried, so dismissing its card can be remembered past a reload. */
+const latestNote = new Map<string, { key: string; text: string }>();
+const putAwayNotes = (): string[] => { const v = getUi("putAwayNotes"); return Array.isArray(v) ? v : []; };
 
 // Sidebar open/closed persists across sessions under the same `ui.sidebarOpen`
 // localStorage key the sidebar used before this moved into the store, so an
@@ -265,15 +284,32 @@ export const LIVE_RATE_WINDOW_MS = 5_000;
 /** The chats opened last, newest first (`chatsToForget`). */
 let readLately: string[] = [];
 // Out of sight for a while: only the chats a tab shows keep their messages.
-whenAway(() => {
-  readLately = [];
-  const s = useApp.getState(), gone = chatsToForget(s, allGroups(s.tabLayout).flatMap((g) => g.tabs), []);
+whenAway(() => { readLately = []; forgetClosed(); });
+/** Lets go of what is read again on opening, for every chat that is neither open nor read lately. */
+function forgetClosed() {
+  const s = useApp.getState(), gone = chatsToForget(s, allGroups(s.tabLayout).flatMap((g) => g.tabs), [...readLately, ...watchedChats(), s.activeChatId ?? ""]);
   if (gone.size) { forgetKept(gone); useApp.setState(pruneChatMaps(s, gone, REREAD_ON_OPEN)); }
-});
+}
+let forgetSoon: ReturnType<typeof setTimeout> | undefined;
+/** An answer ended. One in a chat nobody opened (an automation, a goal's worker) was gathered here as it came; it goes once a board's card has read it. */
+const answerEnded = () => { forgetSoon ??= setTimeout(() => { forgetSoon = undefined; forgetClosed(); }, FORGET_AFTER_MS); };
+const FORGET_AFTER_MS = 30_000;
+
+/** How many answers keep their speed readout: each word that comes copies the list. */
+const STATS_KEPT = 500;
+function keepStats(all: Record<string, MessageStats>, id: string, stats: MessageStats) {
+  all[id] = stats;
+  for (const old of Object.keys(all).slice(0, -STATS_KEPT)) delete all[old];
+}
 
 export function inStudyProject(s: Pick<AppStore, "chats" | "projects" | "activeChatId">): boolean {
-  const pid = s.chats.find((c) => c.id === s.activeChatId)?.projectId;
-  return !!pid && !!s.projects.find((p) => p.id === pid)?.studyMode;
+  return !!s.activeChatId && !!studyInFront({ chats: s.chats, projects: s.projects, activeChatId: s.activeChatId, newChatProjectId: null });
+}
+
+/** The study project in front: the open chat's, or with none open the one a new chat is about to start in. */
+export function studyInFront(s: Pick<AppStore, "chats" | "projects" | "activeChatId" | "newChatProjectId">): string | null {
+  const pid = s.activeChatId ? s.chats.find((c) => c.id === s.activeChatId)?.projectId : s.newChatProjectId;
+  return pid && s.projects.find((p) => p.id === pid)?.studyMode ? pid : null;
 }
 
 export function freshTurn(startedAt = Date.now()): TurnAggregate {
@@ -1158,6 +1194,8 @@ export interface ThemePrefs {
    * `ledger` thin lines and columns, `colour` a fill of the theme's colour.
    */
   gridCards?: import("@/lib/gridTheme").GridLook;
+  /** What plays while the app opens (lib/splash.ts); unset is "still". */
+  startupAnimation?: import("@/lib/splash").StartupAnimation;
 }
 
 /**
@@ -1240,11 +1278,12 @@ const BOOT_SNAPSHOT_KEY = "mz.boot.v1";
  * Deliberately dumb: it copies the element's own `style` and `class` rather than
  * the preferences behind them, so it cannot fall out of step with the two
  * functions that write them, and adding a new theme toggle needs nothing here.
+ * The start-up animation is not on the element, so it is kept beside them.
  * The user's custom stylesheet is *not* carried — it has to be the last sheet in
  * the document to win, and at boot the app's own stylesheet has not been injected
  * yet, so restoring it early would quietly change which rules apply.
  */
-function saveBootSnapshot() {
+function saveBootSnapshot(theme = useApp.getState().theme) {
   try {
     localStorage.setItem(
       BOOT_SNAPSHOT_KEY,
@@ -1252,6 +1291,7 @@ function saveBootSnapshot() {
         cls: document.documentElement.className,
         style: document.documentElement.getAttribute("style") ?? "",
         fontHref: fontLinkEl()?.href ?? "",
+        anim: startupAnimation(theme.startupAnimation),
       }),
     );
   } catch {
@@ -1333,9 +1373,10 @@ function applyAppSettingsToDom(settings: AppSettings) {
 
 function applyThemeToDom(theme: ThemePrefs) {
   paintTheme(theme);
+  wearTheme(paletteOf(theme), lookOf(theme.gridCards)); // now, while little is on the page: the first board used to, with every open chat behind it
   applyWindowBlur(theme);
   applyCustomCss(theme);
-  saveBootSnapshot();
+  saveBootSnapshot(theme);
 }
 
 /** The window effect last asked for, so a theme write that did not change it
@@ -1464,6 +1505,11 @@ const heldSender = createSender(
 /** How many times its laptop size what lies on a board is shown at: as big as the rest of the app, never smaller than itself. */
 export const cardScale = () => Math.max(1, useApp.getState().uiPx / UI_PX);
 
+const planUseSoon = whenSeen(() => useApp.getState().refreshPlanUsage());
+
+/** For events, of which several come at once when an answer ends: one read between them. What the user does reads at once. */
+export const refreshChatsSoon = coalesce(() => useApp.getState().refreshChats());
+
 export const useApp = create<AppStore>()(batchable((set, get) => ({
   providers: [],
   providersLoaded: false,
@@ -1483,8 +1529,8 @@ export const useApp = create<AppStore>()(batchable((set, get) => ({
   chatTagLinks: [],
   chatZonesByChat: {},
 
-  // A file or Settings left in front still has a chat behind it in its pane.
-  activeChatId: chatOf(focusedGroup(INITIAL_LAYOUT).active) ?? focusedGroup(INITIAL_LAYOUT).tabs.map(chatOf).find(Boolean) ?? null,
+  // A file or Settings left in front still has a chat behind it.
+  activeChatId: restoredChat(INITIAL_LAYOUT, readLastChat()),
   messagesByChat: {},
   streamingByChat: {},
   perspectiveStreamsByChat: {},
@@ -1563,6 +1609,9 @@ export const useApp = create<AppStore>()(batchable((set, get) => ({
   dismissChatErrors(chatId) {
     set((s) => {
       if (!s.errorsByChat[chatId]) return {};
+      const note = latestNote.get(chatId);
+      if (note && s.errorsByChat[chatId].some((e) => e.message === note.text))
+        setUi("putAwayNotes", [...putAwayNotes().filter((k) => !k.startsWith(`${chatId} `)), note.key].slice(-100));
       const errorsByChat = { ...s.errorsByChat };
       delete errorsByChat[chatId];
       return { errorsByChat };
@@ -1578,6 +1627,7 @@ export const useApp = create<AppStore>()(batchable((set, get) => ({
 
   async refreshProviders() {
     const providers = await api.listProviders();
+    knowProviders(providers);
     set({ providers, providersLoaded: true });
   },
   async refreshZones() {
@@ -1635,7 +1685,8 @@ export const useApp = create<AppStore>()(batchable((set, get) => ({
   },
   async setActiveChat(id, where = get().appSettings.chatClickOpens === "replace" ? "here" : "tab") {
     if (id && get().chatsLoaded && !get().chats.some((c) => c.id === id)) { // new, or an old link: a goal's or a run's chat deleted since
-      const read = await get().refreshChats().then(() => true, () => false);
+      const from = get().activeChatId, read = await get().refreshChats().then(() => true, () => false);
+      if (get().activeChatId !== from) return; // on to another while it was looked for
       if (read && !get().chats.some((c) => c.id === id)) return reportError("Couldn't open it")("This chat was deleted.");
     }
     const timed = !id ? "Open the new-chat screen" : get().messagesByChat[id] ? "Open a chat again" : "Open a chat";
@@ -1664,8 +1715,7 @@ export const useApp = create<AppStore>()(batchable((set, get) => ({
       else if (!get().messagesByChat[id]) await get().loadMessages(id);
       speed.finish(timed);
       readLately = [id, ...readLately.filter((c) => c !== id)].slice(0, KEEP_READ);
-      const s = get(), gone = chatsToForget(s, allGroups(s.tabLayout).flatMap((g) => g.tabs), readLately);
-      if (gone.size) { forgetKept(gone); set(pruneChatMaps(s, gone, REREAD_ON_OPEN)); }
+      forgetClosed();
       if (!get().tagsByChat[id]) await get().loadChatTags(id);
       await get().loadChatZones(id);
     }
@@ -1781,6 +1831,7 @@ export const useApp = create<AppStore>()(batchable((set, get) => ({
   },
 
   applyStreamEvent(chatId, event, perspectiveZoneId) {
+    if (event.type === "done" || event.type === "cancelled" || event.type === "error") answerEnded();
     // A failed turn may be resumable (a provider outage): ask once it has
     // been recorded, which is before this event is sent.
     if (event.type === "error" && !perspectiveZoneId) void get().refreshTurnState(chatId);
@@ -1793,7 +1844,7 @@ export const useApp = create<AppStore>()(batchable((set, get) => ({
       });
     }
     // Every Claude Code turn reports the plan's use (0.23.0).
-    if ((event.type === "done" || event.type === "error") && !perspectiveZoneId) void get().refreshPlanUsage();
+    if ((event.type === "done" || event.type === "error") && !perspectiveZoneId) planUseSoon();
     // Tell the user when a run is blocked on *them* (0.14.3, 0.18.1): it needs
     // an answer, or it has ended. Done before the reducers and outside them,
     // because a notification is a side effect and the reducers must stay pure.
@@ -2002,11 +2053,11 @@ export const useApp = create<AppStore>()(batchable((set, get) => ({
             // shows the same timing/token readout as the primary answer — read
             // off this zone's turn aggregate, not the last loop iteration.
             if (current) {
-              statsByMessage[event.message.id] = statsFromTurn(
+              keepStats(statsByMessage, event.message.id, statsFromTurn(
                 chatTurns[perspectiveZoneId],
                 current,
                 now,
-              );
+              ));
             }
             // Same rule as the primary: a step that called tools keeps the
             // perspective live until its tools have answered.
@@ -2093,9 +2144,11 @@ export const useApp = create<AppStore>()(batchable((set, get) => ({
       const current = streaming[chatId] ?? (joinsStep(event.type) ? joinedStreaming(chatId) : undefined);
 
       // A new turn (started here or in another window) ends what the last one stopped on.
+      // The chat's own failure card too: another window or device may have carried it on.
       if (!turnByChat[chatId] && (event.type === "user_message_saved" || event.type === "assistant_start")) {
         delete spendLimitByChat[chatId];
-        if (errorsByChat[chatId]?.some((e) => e.fromLog)) errorsByChat[chatId] = errorsByChat[chatId].filter((e) => !e.fromLog);
+        const over = (e: ChatError) => e.fromLog || (!e.zoneId && !e.kind);
+        if (errorsByChat[chatId]?.some(over)) errorsByChat[chatId] = errorsByChat[chatId].filter((e) => !over(e));
       }
 
       /** Drop queued-message chips the backend says are no longer pending. */
@@ -2241,7 +2294,7 @@ export const useApp = create<AppStore>()(batchable((set, get) => ({
           // the agentic loop), not just this last assistant message —
           // otherwise a multi-step turn only counts the final step.
           if (current) {
-            statsByMessage[event.message.id] = statsFromTurn(turnByChat[chatId], current, now);
+            keepStats(statsByMessage, event.message.id, statsFromTurn(turnByChat[chatId], current, now));
           }
           // An assistant message that asked for tools is a step, not the end
           // of the turn: the tools run next, and the transcript is not in a
@@ -2354,7 +2407,8 @@ export const useApp = create<AppStore>()(batchable((set, get) => ({
     // A finished turn may have changed files. Re-read what is revertible
     // rather than inferring it: whether a path has diverged is a fact about
     // the disk, and the tool results alone don't say.
-    if (event.type === "done" || event.type === "files_changed") {
+    // A chat nobody has read since the window opened is read when it is opened: an automation's answer asks nothing.
+    if ((event.type === "done" || event.type === "files_changed") && (get().turnChangesByChat[chatId] || get().activeChatId === chatId || watchedChats().includes(chatId))) {
       get().loadCheckpoints(chatId).catch(console.error);
     }
     if (event.type === "review") putReview(set, event.review);
@@ -2407,7 +2461,7 @@ export const useApp = create<AppStore>()(batchable((set, get) => ({
           // Only over "New Chat": a name set before the first message (an
           // agent's, through the API) stays. The list shows what was stored.
           if (title) {
-            api.renameChat(chatId, title, true).then(() => get().refreshChats()).catch(console.error);
+            api.renameChat(chatId, title, true).then(refreshChatsSoon).catch(console.error);
           }
         } catch { /* ignore parse errors */ }
       }
@@ -2571,6 +2625,12 @@ export const useApp = create<AppStore>()(batchable((set, get) => ({
   },
   async resyncAfterReconnect() {
     void get().refreshChats().catch(() => {});
+    void get().loadBoards();
+    rereadAutomationRuns();
+    rereadNotes();
+    // What has an editor that saves itself: one still open on the copy from before the gap would write it all back.
+    const s = get();
+    void Promise.allSettled([s.refreshZones(), s.refreshProjects(), s.refreshTags(), s.refreshSkills(), s.refreshProviders(), s.refreshMcpServers()]);
     // The chat on screen is read again too: an answer that finished while the screen was off (or the stream was down)
     // is in the database even if no event said so. Not while a turn here is streaming into it.
     const open = get().activeChatId;
@@ -2622,8 +2682,12 @@ export const useApp = create<AppStore>()(batchable((set, get) => ({
       const hasFailureCard = (s.errorsByChat[chatId] ?? []).some((e) => e.zoneId === undefined && !e.kind);
       const failedErrors: ChatError[] = failed && !hasFailureCard ? [{ message: failed.error ?? "", at: failed.at, fromLog: true }] : [];
       const note = st.stopNote;
-      if (note && !st.running && !(s.errorsByChat[chatId] ?? []).some((e) => e.message === note.text))
+      // Once per window too: put away, it stays away.
+      const noteKey = note && !st.running ? `${chatId} ${note.at}` : "";
+      if (noteKey) latestNote.set(chatId, { key: noteKey, text: note!.text });
+      if (note && noteKey && !seededNotes.has(noteKey) && !putAwayNotes().includes(noteKey) && !(s.errorsByChat[chatId] ?? []).some((e) => e.message === note.text))
         failedErrors.push({ message: note.text, at: note.at, fromLog: true, kind: "notice" });
+      if (noteKey) seededNotes.add(noteKey);
       // The token-limit card likewise: back after a reload, gone once the limit no longer stops the chat.
       // Not if the turn ended here since asking: the answer is older than the card.
       let spendLimitByChat = s.spendLimitByChat;
@@ -2666,8 +2730,8 @@ export const useApp = create<AppStore>()(batchable((set, get) => ({
     set((s) => {
       const interruptedByChat = { ...s.interruptedByChat };
       delete interruptedByChat[chatId];
-      // This goes on with the chat's own answer only: a side answer the guests' limit stopped keeps its card and its Retry.
-      const errorsByChat = { ...s.errorsByChat, [chatId]: (s.errorsByChat[chatId] ?? []).filter((e) => e.zoneId && isGuestsLimit(e.message)) };
+      // This goes on with the chat's own answer only: a side answer that failed keeps its card.
+      const errorsByChat = { ...s.errorsByChat, [chatId]: (s.errorsByChat[chatId] ?? []).filter((e) => e.zoneId && !e.kind) };
       return { interruptedByChat, errorsByChat };
     });
     try {
@@ -2688,7 +2752,7 @@ export const useApp = create<AppStore>()(batchable((set, get) => ({
     const own = cards(get()).filter((e) => e.zoneId === zoneId);
     set((s) => ({ errorsByChat: { ...s.errorsByChat, [chatId]: cards(s).filter((e) => e.zoneId !== zoneId) } }));
     try {
-      await api.regenerateParticipant(chatId, zoneId);
+      await api.regenerateParticipant(chatId, zoneId, true);
     } catch (e) {
       // It ran and failed: its own card says so. Refused before it began (the chat is working): the old card stays.
       if (cards(get()).some((c) => c.zoneId === zoneId)) return;
@@ -2791,8 +2855,8 @@ export const useApp = create<AppStore>()(batchable((set, get) => ({
         return;
       }
       // No row yet — the defaults on screen are the truth, and writing them is
-      // safe from here on.
-      set({ themeLoaded: true });
+      // safe from here on. A row deleted over the API reads as this too.
+      set({ theme: DEFAULT_THEME, themeLoaded: true });
     } catch (e) {
       // Left *unloaded* on purpose: a read that failed says nothing about what
       // is stored, and `setTheme` refuses rather than overwriting it blind.
@@ -2825,6 +2889,7 @@ export const useApp = create<AppStore>()(batchable((set, get) => ({
         // Nothing saved yet. The defaults still have to be written to the DOM:
         // a stale boot snapshot from a previous install (or a reset) would
         // otherwise keep sizing the interface until the first settings write.
+        set({ appSettings: DEFAULT_APP_SETTINGS }); // a row deleted over the API
         applyAppSettingsToDom(DEFAULT_APP_SETTINGS);
       }
       set({ appSettingsLoaded: true });
@@ -2979,7 +3044,7 @@ export const useApp = create<AppStore>()(batchable((set, get) => ({
       const open = allGroups(l).flatMap((g) => g.tabs).filter((t) => sectionOf(t) !== null);
       const sections = [...open, ...DEFAULT_SECTIONS.map(sectionTab).filter((t) => !open.includes(t))];
       const base = closeWhere(l, isPanelTab);
-      return dockPanel(dockPanel(base, [SIDEBAR_TAB], "left", 0.2), sections, "right", 0.26);
+      return { ...dockPanel(dockPanel(base, [SIDEBAR_TAB], "left", 0.2), sections, "right", 0.26), sides: SIDE_DEFAULT };
     });
   },
   setWorkspaceOpen: (open) => {
@@ -3041,12 +3106,12 @@ export const useApp = create<AppStore>()(batchable((set, get) => ({
     const real = (l: TabLayout) => allGroups(l).some((g) => g.tabs.some((t) => t !== HOME_TAB));
     const empty = api.WINDOW !== "main" && real(cur) && !real(fresh);
     if (empty) void api.closeWindow(api.WINDOW).catch(() => {});
-    const next = empty ? navigate(initialLayout(), HOME_TAB, "tab") : ensureHome(fresh);
+    const homed = empty ? navigate(initialLayout(), HOME_TAB, "tab") : ensureHome(fresh);
+    // Opening, closing and moving panes says nothing about the side columns' widths: they stay.
+    const sides = fresh.sides ?? cur.sides;
+    const next = sides && homed.sides !== sides ? { ...homed, sides } : homed;
     writeTabLayout(next);
-    // A file or study set in front keeps the chat it was opened from as the
-    // active one.
-    const front = focusedGroup(next).active;
-    const chatId = isAuxTab(front) ? get().activeChatId : chatOf(front);
+    const chatId = activeChat(next, get().activeChatId);
     set({ tabLayout: next, ...(phoneNow() ? {} : panelFlags(next)), ...(chatId !== get().activeChatId ? { activeChatId: chatId } : {}) });
   },
   toggleSidebar: () => get().setSidebarOpen(!get().sidebarOpen),
@@ -3078,7 +3143,7 @@ export const useApp = create<AppStore>()(batchable((set, get) => ({
   async loadDefaultZone() {
     try {
       const raw = await api.getSetting("default_zone_id");
-      if (raw) set({ defaultZoneId: raw });
+      set({ defaultZoneId: raw || null }); // cleared elsewhere is cleared here
     } catch (e) {
       console.warn("failed to load default zone", e);
     }
@@ -3107,7 +3172,7 @@ export const useApp = create<AppStore>()(batchable((set, get) => ({
       api.listProjects(),
       api.listGeneratedIcons().catch(() => get().generatedIcons),
     ]);
-    set({ projects, generatedIcons });
+    set({ projects: reuseRows(get().projects, projects), generatedIcons });
   },
   async refreshTags() {
     const tags = await api.listTags();
@@ -3271,3 +3336,7 @@ if (typeof window !== "undefined") {
     useApp.setState(wasPhone ? { sidebarOpen: false, workspaceOpen: false } : panelFlags(useApp.getState().tabLayout));
   });
 }
+
+if (api.WINDOW === "main") useApp.subscribe((s, was) => {
+  if (s.activeChatId && s.activeChatId !== was.activeChatId) try { localStorage.setItem(LAST_CHAT_KEY, s.activeChatId); } catch { /* storage off */ }
+});

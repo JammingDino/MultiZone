@@ -123,6 +123,14 @@ export function SettingSelect({
 const SEG_ON = "bg-[var(--color-panel-hover)] font-medium text-[var(--color-text)]";
 const SEG_OFF = "text-[var(--color-text-muted)] hover:bg-[var(--color-panel-hover)] hover:text-[var(--color-text)]";
 
+/** Its name for a screen reader: the row it is the choice of, else the nearest heading above it. */
+const nameChoice = (el: HTMLElement | null) => {
+  let at = el?.parentElement;
+  while (at && !at.matches('[role="group"][aria-label]') && !at.querySelector("h3")) at = at.parentElement;
+  const name = at?.getAttribute("aria-label") ?? at?.querySelector("h3")?.textContent;
+  if (name) el!.setAttribute("aria-label", name);
+};
+
 export function OptionCards<T extends string | number>({
   value,
   onChange,
@@ -142,7 +150,7 @@ export function OptionCards<T extends string | number>({
   // Ctrl+Enter" the heaviest thing on its page.
   if (options.every((o) => o.length === 2)) {
     return (
-      <div role="radiogroup" onKeyDown={radioKeys} className="inline-flex flex-wrap overflow-hidden rounded border border-[var(--color-border)] text-sm">
+      <div ref={nameChoice} role="radiogroup" onKeyDown={radioKeys} className="inline-flex flex-wrap overflow-hidden rounded border border-[var(--color-border)] text-sm">
         {options.map(([val, label], i) => (
           <button
             key={val}
@@ -160,7 +168,7 @@ export function OptionCards<T extends string | number>({
   }
   if (options.every((o) => o.length === 4)) {
     return (
-      <div role="radiogroup" onKeyDown={radioKeys} className="grid grid-cols-4 narrow:grid-cols-2 gap-3">
+      <div ref={nameChoice} role="radiogroup" onKeyDown={radioKeys} className={`grid ${options.length === 6 ? "grid-cols-3" : "grid-cols-4"} narrow:grid-cols-2 gap-3`}>
         {options.map(([val, label, description, picture], i) => (
           <button
             key={val}
@@ -183,7 +191,7 @@ export function OptionCards<T extends string | number>({
   // Described options are a radio list: a dot, the label, the line of
   // explanation beside it — no box around each.
   return (
-    <div role="radiogroup" onKeyDown={radioKeys} className="flex flex-col">
+    <div ref={nameChoice} role="radiogroup" onKeyDown={radioKeys} className="flex flex-col">
       {options.map(([val, label, description], i) => (
         <button
           key={val}

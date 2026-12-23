@@ -378,14 +378,14 @@ async fn discard_copies(run: &Run) {
             for e in entries.flatten() {
                 if let Some(dir) = e.path().to_str() {
                     if let Some(p) = &run.project_dir {
-                        let _ = tokio::process::Command::new("git").args(super::plain_git(&["-C", p, "worktree", "remove", "--force", dir])).output().await;
+                        let _ = super::git(Path::new(p), &["worktree", "remove", "--force", dir]).await;
                     }
                 }
             }
         }
         let _ = std::fs::remove_dir_all(root);
         if let Some(p) = &run.project_dir {
-            let _ = tokio::process::Command::new("git").args(super::plain_git(&["-C", p, "worktree", "prune"])).output().await;
+            let _ = super::git(Path::new(p), &["worktree", "prune"]).await;
         }
     }
 }
@@ -872,7 +872,6 @@ async fn compete(
     limit: Duration,
 ) -> AppResult<String> {
     let db = &ctx.db;
-    let cfg = &fence(db, &run.chat_id).await;
     // One at a time: worktrees of one repository lock it while they're added.
     let base = super::isolate(project, &root.join("base")).await?;
     let mut copies = Vec::new();
@@ -880,22 +879,13 @@ async fn compete(
         copies.push(super::isolate(project, &root.join(k.to_string())).await?);
     }
 
-    // The candidates' sub-chats: one-off specs on the lead's zone, each in its copy.
-    let (zone, _) = crate::commands::messages::effective_zone_and_provider(db, &run.chat_id).await?;
+    // The candidates' sub-chats: one-off specs on the zone that started them, each in its copy.
+    let (zone, _) = crate::commands::messages::answering_zone(db, &run.chat_id, caller_zone_id).await?;
     let tools: Vec<String> = serde_json::from_str::<Vec<String>>(&zone.tools_enabled)
         .unwrap_or_default()
         .into_iter()
         .filter(|t| !matches!(t.as_str(), "subchat" | "teamwork"))
         .collect();
-    let (chat_zone, project_id): (Option<String>, Option<String>) =
-        sqlx::query_as("SELECT zone_id, project_id FROM chats WHERE id = ?1").bind(&run.chat_id).fetch_one(db).await?;
-    let owner = match caller_zone_id.map(String::from).or(chat_zone.clone()) {
-        Some(z) => z,
-        None => sqlx::query_scalar("SELECT id FROM zones WHERE chat_id IS NULL ORDER BY created_at LIMIT 1")
-            .fetch_optional(db)
-            .await?
-            .ok_or_else(|| AppError::Invalid("there is no zone to run the candidates on".into()))?,
-    };
     let mut cands = Vec::new();
     for (i, copy) in copies.into_iter().enumerate() {
         let k = i + 1;
@@ -906,25 +896,11 @@ async fn compete(
             "instructions": brief(run, k, n, own, ds, &copy.dir, test_command),
             "tools": tools,
         });
-        let sub = new_id();
         let now = now_ts();
-        sqlx::query(
-            "INSERT INTO chats (id, title, zone_id, project_id, parent_chat_id, initiated_by_zone_id, created_at, updated_at, agent_spec, work_dir)
-             VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?7, ?8, ?9)",
-        )
-        .bind(&sub)
-        .bind(format!("↳ Candidate {k}: {title}"))
-        .bind(chat_zone.as_deref().unwrap_or(&owner))
-        .bind(&project_id)
-        .bind(&run.chat_id)
-        .bind(&owner)
-        .bind(now)
-        .bind(spec.to_string())
-        .bind(copy.dir.to_string_lossy().as_ref())
-        .execute(db)
-        .await?;
+        let sub = crate::tools::subchat::helper_chat(db, &run.chat_id, caller_zone_id, &format!("Candidate {k}: {title}"), &spec, Some(&copy.dir.to_string_lossy())).await?;
         cands.push(Candidate { k, diagnosis: own.cloned(), subchat_id: sub, copy: Some(copy), status: "working".into(), started_at: now, ..Default::default() });
     }
+    let cfg = &fence(db, &run.chat_id, &cands[0].subchat_id).await;
     save(db, &run.id, &cands).await;
     announce_id(sink.app(), db, &run.id).await;
     sink.notify_chats_changed();
@@ -1283,8 +1259,8 @@ pub async fn repick(db: &SqlitePool, id: &str, k: usize, reason: Option<&str>, t
 }
 
 /// How the tests are sandboxed: as the candidates themselves are (a sub-agent in its own copy, `sandbox::inherited`).
-async fn fence(db: &SqlitePool, lead_chat: &str) -> Value {
-    crate::sandbox::own_run(db, lead_chat, crate::sandbox::Run { unattended: true, ..crate::sandbox::following(lead_chat) }).await
+async fn fence(db: &SqlitePool, lead_chat: &str, candidate: &str) -> Value {
+    crate::sandbox::own_run(db, candidate, crate::sandbox::Run { unattended: true, ..crate::sandbox::following(lead_chat) }).await
 }
 
 /// One more turn for candidate `k` in its copy, then its diff and tests read again.
@@ -1295,7 +1271,7 @@ async fn fix_round(ctx: &EngineCtx, sink: &StreamSink, run_id: &str, k: usize, t
     let Some(copy) = c.copy.clone() else { return Ok(()) };
     let turn = crate::tools::subchat::run_turn_boxed(ctx, sink, &c.subchat_id, vec![InputPart::Text { text: text.into() }]).await;
     let diff = super::diff(&copy).await.unwrap_or_default();
-    let cfg = &fence(db, &run.chat_id).await;
+    let cfg = &fence(db, &run.chat_id, &c.subchat_id).await;
     let tests = super::run_tests(&copy.dir, run.test_command.as_deref().unwrap_or("true"), limit, cfg).await;
     let reply = crate::tools::subchat::last_response(db, &c.subchat_id).await.unwrap_or_default();
     c.diff_stat = super::diff_stat(&diff);
@@ -1336,16 +1312,23 @@ pub async fn apply_diff(db: &SqlitePool, chat_id: &str, turn_id: &str, zone_id: 
             tracing::warn!("checkpoint before applying {f}: {e}");
         }
     }
+    let call = ["apply", "--binary", "--whitespace=nowarn"];
+    let off = super::look(Path::new(project), &call).await?;
     let file = std::env::temp_dir().join(format!("multizone-compete-{}.patch", new_id()));
     std::fs::write(&file, patch)?;
-    let mut cmd = tokio::process::Command::new("git");
-    cmd.args(super::plain_git(&["apply", "--binary", "--whitespace=nowarn"]));
-    if reverse {
-        cmd.arg("-R");
-    }
     // Paths are the project's own: a repository above it must not make them the repository's.
     let ceiling = Path::new(project).parent().map(|p| p.to_string_lossy().into_owned()).unwrap_or_default();
-    let out = cmd.arg(&file).current_dir(project).env("GIT_CEILING_DIRECTORIES", ceiling).output().await;
+    let apply = |ends: &[&str]| {
+        let mut cmd = crate::util::program::quiet("git");
+        cmd.args(ends).args(off.args(&call, true)).args(reverse.then_some("-R")).arg(&file).current_dir(project).env("GIT_CEILING_DIRECTORIES", &ceiling);
+        cmd.output()
+    };
+    // Outside git the files go in as they were written, without the line ends Git for Windows would give them.
+    let outside = !super::is_repo(Path::new(project)).await;
+    let mut out = apply(if outside { &["-c", "core.autocrlf=false"] } else { &[] }).await;
+    if outside && !out.as_ref().is_ok_and(|o| o.status.success()) {
+        out = apply(&[]).await; // a copy from before 0.23.13 has git's line ends
+    }
     let _ = std::fs::remove_file(&file);
     let out = out.map_err(|e| AppError::Other(format!("git apply: {e}")))?;
     if !out.status.success() {
@@ -1363,6 +1346,7 @@ pub async fn apply_diff(db: &SqlitePool, chat_id: &str, turn_id: &str, zone_id: 
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::util::program::sh;
 
     async fn pool() -> SqlitePool {
         let pool = SqlitePool::connect("sqlite::memory:").await.unwrap();
@@ -1517,8 +1501,7 @@ mod tests {
         crate::checkpoints::set_store_root(store.path().join("store"));
         let db = pool().await;
         let project = tempfile::tempdir().unwrap();
-        let sh = |dir: &Path, script: &str| assert!(std::process::Command::new("sh").arg("-c").arg(script).current_dir(dir).status().unwrap().success());
-        sh(project.path(), "git init -q && git config user.email t@t && git config user.name t && printf 'a - b\n' > calc.py && git add -A && git commit -qm i");
+        sh(project.path(), "git init -q && git config core.autocrlf false && git config user.email t@t && git config user.name t && printf 'a - b\n' > calc.py && git add -A && git commit -qm i");
         let root = tempfile::tempdir().unwrap();
         let copy = super::super::isolate(project.path(), &root.path().join("1")).await.unwrap();
         sh(&copy.dir, "printf 'a + b\n' > calc.py && printf 't\n' > test_calc.py");
@@ -1618,8 +1601,7 @@ mod tests {
         crate::checkpoints::set_store_root(store.path().join("store"));
         let db = pool().await;
         let project = tempfile::tempdir().unwrap();
-        let sh = |dir: &Path, script: &str| assert!(std::process::Command::new("sh").arg("-c").arg(script).current_dir(dir).status().unwrap().success());
-        sh(project.path(), "git init -q && printf 'a - b\n' > calc.py");
+        sh(project.path(), "git init -q && git config core.autocrlf false && printf 'a - b\n' > calc.py");
         let root = tempfile::tempdir().unwrap();
         let mut cands = Vec::new();
         for (k, fix) in [(1, "a + b"), (2, "b + a")] {

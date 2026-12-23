@@ -8,6 +8,7 @@ import { UpdateSection } from "@/components/Settings/UpdateSection";
 import { GraphicsSection } from "@/components/Settings/GraphicsSection";
 import { SpeedSection } from "@/components/Settings/SpeedSection";
 import { ToggleRow } from "@/components/common/Toggle";
+import { More } from "@/components/common/ClampText";
 import { PrivacyStatementLink } from "@/components/common/PrivacyStatement";
 import { saveTextFile } from "@/lib/saveFile";
 import { DEFAULT_EXPORT_SELECTION, type ExportSelection, buildSettingsBundle, bundleCounts, describeCounts, serializeSettingsBundle } from "@/lib/settingsBundle";
@@ -146,13 +147,14 @@ export function DataTab() {
       <section data-search="telemetry|analytics|cloud sync|keychain|encrypted|plain text">
         <h3 className="mb-3 text-sm font-medium">Privacy</h3>
         <div className="flex flex-col gap-2.5 rounded border border-[var(--color-border)] px-3 py-3 text-xs text-[var(--color-text-muted)]">
-          <p>
-            No account, telemetry or cloud sync. Apart from the update check, data leaves when you message a cloud model, search the web or connect a service; the statement lists every case.
-          </p>
-          <p>
-            <span className="text-[var(--color-text)]">Provider API keys are stored in plain text</span>{" "}
-            in the database below, not encrypted and not in your system's keychain. Anyone who can open your user folder can read them.
-          </p>
+          <div>
+            <p>No account, telemetry or cloud sync.</p>
+            <More className="mt-0.5">Apart from the update check, data leaves when you message a cloud model, search the web or connect a service; the privacy statement lists every case.</More>
+          </div>
+          <div>
+            <p><span className="text-[var(--color-text)]">Provider API keys are stored in plain text</span>, readable by anyone who can open your user folder.</p>
+            <More className="mt-0.5">They are in the database below, not encrypted and not in your system's keychain.</More>
+          </div>
           <PrivacyStatementLink className="self-start" />
         </div>
       </section>
@@ -251,7 +253,8 @@ export function DataTab() {
       {/* Markdown two-way sync (0.7.2) */}
       <section data-search="plaintext markdown storage|store chats as markdown|mirror|mirroring|output folder|choose an output folder|stop mirroring|mirror all chats now">
         <h3 className="mb-1 text-sm font-medium">Chats as files</h3>
-        <p className="mb-3 text-xs text-[var(--color-text-muted)]">Every chat as an editable <span className="font-mono">.md</span> file. Change the title or a message there while MultiZone is open and the chat follows. Any other change is kept beside the file as "your edit".</p>
+        <p className="text-xs text-[var(--color-text-muted)]">Every chat as an editable <span className="font-mono">.md</span> file.</p>
+        <More className="mb-3 mt-1">Change the title or a message there while MultiZone is open and the chat follows. Any other change is kept beside the file as "your edit".</More>
 
         <ToggleRow
           label="Keep each chat as a Markdown file"
@@ -726,9 +729,10 @@ function ChatLocksSection() {
   return (
     <section data-search="password|encrypted|idle|tray">
       <h3 className="mb-1 text-sm font-medium">Chat locks</h3>
-      <p className="mb-3 text-xs text-[var(--color-text-muted)]">
-        Lock a chat from its right-click menu. The app password opens every chat locked since you set it, even one with its own password. A locked chat is encrypted on disk, so a forgotten password loses it. Agents can lock a chat, never unlock one or set a password.
+      <p className="text-xs text-[var(--color-text-muted)]">
+        Lock a chat from its menu. A forgotten password loses the chat.
       </p>
+      <More className="mb-3 mt-1">The app password opens every chat locked since you set it, even one with its own password. A locked chat is encrypted on disk. Agents can lock a chat, never unlock one or set a password.</More>
       <label className="mb-3 flex max-w-sm items-center justify-between gap-3 text-xs">
         <span>
           Lock again after

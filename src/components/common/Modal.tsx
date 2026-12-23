@@ -1,9 +1,10 @@
 import { X } from "lucide-react";
-import { useId, useRef, type ReactNode } from "react";
+import { useId, useLayoutEffect, useRef, type ReactNode } from "react";
 import { createPortal } from "react-dom";
 import { useDismissOnEscape } from "@/lib/useDismissOnEscape";
 import { useDialogFocus } from "@/lib/useDialogFocus";
 import { useBackDismiss } from "@/lib/useBackDismiss";
+import { useReported } from "@/lib/reportError";
 import { CHROME_QUIET } from "@/lib/chrome";
 
 /**
@@ -77,9 +78,21 @@ export function Modal({
   // modal in the app goes through this component, so this one line is what
   // makes back work in Settings, the zone editor and the rest of them.
   useBackDismiss(true, onClose);
+  useLayoutEffect(() => {
+    const count = (by: number) => useReported.setState((s) => ({ dialogs: s.dialogs + by }));
+    count(1);
+    return () => count(-1);
+  }, []);
   const panelRef = useRef<HTMLDivElement>(null);
   useDialogFocus(panelRef);
   const headerId = useId();
+  // Named by its title alone: a search box or tabs beside it are not part of the name.
+  useLayoutEffect(() => {
+    const title = document.getElementById(headerId)?.querySelector("h2");
+    if (!title) return;
+    title.id ||= `${headerId}-title`;
+    panelRef.current?.setAttribute("aria-labelledby", title.id);
+  }, [headerId]);
 
   // Portalled to the body (0.21): a modal opened from inside a pane (the
   // first-request viewer, a lock prompt) was inside the workspace's tiles,

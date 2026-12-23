@@ -1,3 +1,4 @@
+import { liveProjects, pickableChats } from "@/lib/archive";
 import { HelpLink } from "@/components/common/HelpModal";
 import { useEffect, useState } from "react";
 import { useEditForm } from "@/lib/useEditForm";
@@ -7,7 +8,7 @@ import { CalendarClock, Play, Pencil, Trash2, Plus } from "lucide-react";
 import { useApp } from "@/store/app";
 import * as api from "@/lib/tauri";
 import { reportError } from "@/lib/reportError";
-import { friendlyError } from "@/lib/errors";
+import { friendlyError, lastRunProblem } from "@/lib/errors";
 import type { ScheduleInput, ScheduledRun } from "@/lib/types";
 import { ChangedNote, GoneNote, Field, SettingSelect } from "../controls";
 import { ToggleRow } from "@/components/common/Toggle";
@@ -118,6 +119,7 @@ export function SchedulesTab() {
       {askDelete && (
         <ConfirmDelete
           name={askDelete.name}
+          detail={/^Goal check-in: /.test(askDelete.name) && askDelete.target === "chat" ? "This is a goal's check-in. The goal goes on without them, so its lead won't read your answers. To stop the goal, pause or cancel it on its page." : "The chats it made stay. This can't be undone."}
           onConfirm={() => { const r = askDelete; setAskDelete(null); void api.deleteScheduledRun(r.id).catch(reportError("Couldn't delete the run")); }}
           onCancel={() => setAskDelete(null)}
         />
@@ -211,7 +213,7 @@ export function SchedulesTab() {
             <Field label="Chat">
               <SettingSelect value={draft.chatId ?? ""} onChange={(v) => set({ chatId: v || null })}>
                 <option value="">— choose a chat —</option>
-                {chats.filter((c) => !c.initiatedByZoneId).map((c) => <option key={c.id} value={c.id}>{c.title}</option>)}
+                {pickableChats(chats, projects, draft.chatId).filter((c) => !c.initiatedByZoneId).map((c) => <option key={c.id} value={c.id}>{c.title}</option>)}
               </SettingSelect>
             </Field>
           ) : (
@@ -225,13 +227,13 @@ export function SchedulesTab() {
               <Field label="Project">
                 <SettingSelect value={draft.projectId ?? ""} onChange={(v) => set({ projectId: v || null })}>
                   <option value="">— none —</option>
-                  {projects.map((p) => <option key={p.id} value={p.id}>{p.name}</option>)}
+                  {liveProjects(projects, draft.projectId).map((p) => <option key={p.id} value={p.id}>{p.name}</option>)}
                 </SettingSelect>
               </Field>
               <Field label="Report to a chat (optional)">
                 <SettingSelect value={draft.watchChatId ?? ""} onChange={(v) => set({ watchChatId: v || null })}>
                   <option value="">— none —</option>
-                  {chats.filter((c) => !c.initiatedByZoneId).map((c) => <option key={c.id} value={c.id}>{c.title}</option>)}
+                  {pickableChats(chats, projects, draft.watchChatId).filter((c) => !c.initiatedByZoneId).map((c) => <option key={c.id} value={c.id}>{c.title}</option>)}
                 </SettingSelect>
               </Field>
               <p className="mb-2 text-2xs text-[var(--color-text-muted)]">Each run sees that chat's latest messages.</p>
@@ -279,14 +281,15 @@ export function SchedulesTab() {
                       {describe(r)} · {r.enabled ? `next ${when(r.nextRunAt)}` : "Off"} ·{" "}
                       {r.target === "chat" ? `adds to “${chatTitle(r.chatId)}”` : "new chat"}
                       {r.watchChatId && ` · reports on “${chatTitle(r.watchChatId)}”`}
+                      {r.countsTowards && ` · counts towards the daily limit of “${r.countsTowards.name}”: $${r.countsTowards.spentTodayUsd.toFixed(2)} of $${r.countsTowards.dailyCapUsd.toFixed(2)} today`}
                     </div>
                     <div className="mt-1 line-clamp-2 text-xs text-[var(--color-text-muted)]">{r.prompt}</div>
-                    {r.lastRunAt && (
+                    {(r.lastRunAt || r.lastError) && (
                       <div
                         className={`mt-1 text-2xs ${r.lastError ? "text-[var(--color-danger-ink)]" : "text-[var(--color-text-muted)]"}`}
                         title={r.lastError ?? undefined}
                       >
-                        Last ran {when(r.lastRunAt)}{r.lastError ? ` — failed: ${friendlyError(r.lastError).headline}` : ""}
+                        {r.lastRunAt ? `Last ran ${when(r.lastRunAt)}${r.lastError ? ` — ${lastRunProblem(r.lastError)}` : ""}` : friendlyError(r.lastError!).headline}
                       </div>
                     )}
                     {r.notice && <div className="mt-1 text-2xs text-amber-500">{r.notice}</div>}

@@ -5,6 +5,7 @@ import { mb } from "@/lib/boardRoom";
 import { ToggleRow } from "@/components/common/Toggle";
 import { ChoiceRow, OptionCards, SliderRow } from "../controls";
 import { PEN_COLOURS } from "@/lib/ink";
+import { rovingKeyDown, rovingTab } from "@/lib/keyboard";
 import { cleanPens } from "@/lib/boardPens";
 import { percentOr, pressureAmount, pressurePatch } from "@/lib/boardFeel";
 
@@ -35,9 +36,7 @@ export function BoardsTab() {
         <ToggleRow label="Style details" description="Opacity, pressure, fill, arrange and the rest, beside the colours." checked={s.boardStyleMore} onChange={(boardStyleMore) => set({ boardStyleMore })} />
         <ToggleRow label="Actions" description="Undo, share, export and more, along the top." checked={s.boardTopShown} onChange={(boardTopShown) => set({ boardTopShown })} />
         <ToggleRow label="Zoom and pages" description="Along the bottom." checked={s.boardBottomShown} onChange={(boardBottomShown) => set({ boardBottomShown })} />
-        <ToggleRow label="Notebook" description="For boards with a recording." checked={s.boardNotebookShown} onChange={(boardNotebookShown) => set({ boardNotebookShown })} />
         <ToggleRow label="Add panel at the side" description="Everything you can put on a board, beside it to drag from. Off, the Add button opens it over the tools." checked={s.boardAddDocked} onChange={(boardAddDocked) => set({ boardAddDocked, boardAddShown: boardAddDocked })} />
-        <ChoiceRow label="Notebook side" value={s.boardNotebookSide} onChange={(boardNotebookSide) => set({ boardNotebookSide })} options={[["left", "Left"], ["right", "Right"]]} />
         <ChoiceRow label="Button size" description="Automatic: the same as the rest of the app." value={s.boardControlSize} onChange={(boardControlSize) => set({ boardControlSize })} options={[[0, "Automatic"], [1, "100%"], [1.25, "125%"], [1.5, "150%"], [2, "200%"]]} />
       </section>
       <section data-search="long press|barrel button|eraser|hold|rub it out">
@@ -77,13 +76,14 @@ export function BoardsTab() {
           />
           <div className="flex flex-wrap items-center justify-between gap-3 py-1.5">
           <div className="text-sm">Colour</div>
-          <div className="flex items-center gap-2" role="radiogroup" aria-label="Pen colour">
-            {PEN_COLOURS.map((c) => (
+          <div className="flex items-center gap-2" role="radiogroup" aria-label="Pen colour" onKeyDown={(e) => rovingKeyDown(e, "[role=radio]", { select: true })}>
+            {PEN_COLOURS.map((c, i) => (
               <button
                 key={c}
                 type="button"
                 role="radio"
                 aria-checked={s.boardColour === c}
+                tabIndex={rovingTab(s.boardColour === c, i, PEN_COLOURS.some((x) => x === s.boardColour))}
                 aria-label={c === "ink" ? "Ink (follows the theme)" : c}
                 onClick={() => set({ boardColour: c })}
                 className={`h-6 w-6 rounded-full border ${s.boardColour === c ? "ring-2 ring-[var(--color-accent)] ring-offset-1 ring-offset-[var(--color-bg)]" : "border-[var(--color-border)]"}`}
@@ -163,7 +163,7 @@ export function BoardsTab() {
       <Limits />
       <section data-search="chat cards|grid|live|updates a second|battery|ready|real chat">
         <h3 className="mb-1 text-sm font-medium">Chat cards</h3>
-        <ChoiceRow label="Updates a second" description="How often a chat on a board shows its new words. Fewer saves battery. The chat you are in is always live." value={s.gridCardUpdatesPerSecond} onChange={(gridCardUpdatesPerSecond) => set({ gridCardUpdatesPerSecond })} options={[2, 4, 10].concat([2, 4, 10].includes(s.gridCardUpdatesPerSecond) ? [] : [s.gridCardUpdatesPerSecond]).map((n): [number, string] => [n, `${n}${n === 4 ? " (usual)" : ""}`])} />
+        <ChoiceRow label="Updates a second" description="New words on a board chat. Fewer saves battery." value={s.gridCardUpdatesPerSecond} onChange={(gridCardUpdatesPerSecond) => set({ gridCardUpdatesPerSecond })} options={[2, 4, 10].concat([2, 4, 10].includes(s.gridCardUpdatesPerSecond) ? [] : [s.gridCardUpdatesPerSecond]).map((n): [number, string] => [n, `${n}${n === 4 ? " (usual)" : ""}`])} />
         <ChoiceRow label="Live at once" description="Cards and windows. The rest are still pictures, which use almost nothing." value={s.gridLiveWindows ?? 4} onChange={(gridLiveWindows) => set({ gridLiveWindows })} options={[2, 4, 8].concat([2, 4, 8].includes(s.gridLiveWindows ?? 4) ? [] : [s.gridLiveWindows]).map((n): [number, string] => [n, `${n}${n === 4 ? " (usual)" : ""}`])} />
       </section>
     </div>

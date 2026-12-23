@@ -245,8 +245,16 @@ export const NOTE_INK = "#1f2937"; // a note's colour is a pastel in both themes
 /** `s` broken into lines no wider than `width`, at the context's current font. */
 export const wrap = (ctx: CanvasRenderingContext2D, s: string, width: number): string[] => wrapText(s, width, (t) => ctx.measureText(t).width);
 
-/** shortcut: pictures are decoded once and kept for the life of the page; a board of many large photos would want eviction. */
+/** Pictures are decoded once and kept while a board that has them is open, and the latest after that (`trimPictures`). */
 const images = new Map<string, HTMLImageElement>();
+/** Pixels of pictures kept for going back to a board: about 40 photos as the app sends them. */
+const KEEP_PIXELS = 48e6;
+/** A board closed: `own` are its pictures, `used` those of the boards still open. The ones seen longest ago go, past what is kept. */
+export function trimPictures(own: Iterable<string>, used: ReadonlySet<string>) {
+  for (const src of own) { const im = images.get(src); if (im) { images.delete(src); images.set(src, im); } }
+  let px = 0;
+  for (const [src, im] of [...images].reverse()) if (!used.has(src) && (px += im.naturalWidth * im.naturalHeight) > KEEP_PIXELS) images.delete(src);
+}
 const watching = new Set<(src: string) => void>();
 /** Told of each picture as it comes in, by its address; answers how to stop. Every open board listens: the picture may be on any of them. */
 export const onImageLoaded = (f: (src: string) => void) => { watching.add(f); return () => void watching.delete(f); };
@@ -706,7 +714,7 @@ function paintOne(ctx: CanvasRenderingContext2D, it: BoardItem, ink: string, uni
   else if (it.t === "graph") paintGraph(ctx, it, ink);
   else if (it.t === "chat") paintChat(ctx, it, ink);
   else if (it.t === "goal" || it.t === "auto") paintGoal(ctx, it, ink);
-  else if (it.t === "widget" || it.t === "window") paintUnder(ctx, it, ink); // the window lays the widget or window over it
+  else if (it.t === "widget" || it.t === "window" || it.t === "notebook") paintUnder(ctx, it, ink); // the window lays the widget, window or notebook over it
   else if (it.t === "math") { ctx.fillStyle = colourOf(it.c, ink); ctx.font = `italic ${it.size}px serif`; ctx.textBaseline = "top"; it.s.split("\n").forEach((l, i) => ctx.fillText(l, it.x, it.y + i * it.size * 1.25)); } // the page typesets it over the canvas; a picture of the board shows its TeX
   else paintImage(ctx, it, isLight(ink) === true);
 }

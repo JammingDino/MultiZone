@@ -1,6 +1,7 @@
 // Find in a chat (Ctrl+F): the thread draws only the turns near the view (lib/threadWindow.ts), so the browser's own
 // find sees only those. This searches every turn's text in the store and the thread draws and centres each hit.
 import { create } from "zustand";
+import { backToComposer } from "./keyboard.ts";
 
 /** The chat the find bar is open on (one at a time), what it looks for, and which hit is current. */
 export const useFind = create<{ chatId: string | null; query: string; at: number; opened: number }>(() => ({ chatId: null, query: "", at: 0, opened: 0 }));
@@ -9,7 +10,11 @@ export const useFind = create<{ chatId: string | null; query: string; at: number
 export function openFind(chatId: string, query?: string): void {
   useFind.setState((s) => ({ chatId, query: query ?? (s.chatId === chatId ? s.query : ""), at: 0, opened: s.opened + 1 }));
 }
-export const closeFind = () => useFind.setState({ chatId: null });
+export function closeFind(): void {
+  const { chatId } = useFind.getState();
+  useFind.setState({ chatId: null });
+  if (chatId) backToComposer(chatId);
+}
 
 export type FindHit = { unit: number; k: number };
 

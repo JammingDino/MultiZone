@@ -85,7 +85,9 @@ export type TabNode = TabGroup | TabSplit;
  * in fractions of the column; `z` orders overlapping windows.
  */
 export type TabFloat = { group: TabGroup; rect: Rect; z: number; layer: "stage" | "overlay" };
-export type TabLayout = { root: TabNode; focused: string; floating?: TabFloat[] };
+/** The widths the sidebar and the workspace's column keep as the window changes, in rem (lib/sideWidths.ts). */
+export type SideWidths = { sidebar?: number; workspace?: number };
+export type TabLayout = { root: TabNode; focused: string; floating?: TabFloat[]; sides?: SideWidths };
 export type DropZone = "center" | "left" | "right" | "top" | "bottom";
 export type Rect = { x: number; y: number; w: number; h: number };
 
@@ -123,6 +125,27 @@ const holdsContent = (g: TabGroup) => g.tabs.length === 0 || g.tabs.some((t) => 
 export function focusedGroup(layout: TabLayout): TabGroup {
   const all = allGroups(layout);
   return all.find((g) => g.id === layout.focused && holdsContent(g)) ?? all.find(holdsContent) ?? all[0];
+}
+
+/**
+ * The chat the app is about, which the side panes follow: the one in front of the focused pane. A board, file or
+ * Settings there keeps the chat it was reached from (`kept`); with none kept, the chat on screen beside it, or the
+ * Files pane said "Open a chat" next to an open one (T220).
+ */
+export function activeChat(layout: TabLayout, kept: string | null): string | null {
+  const front = focusedGroup(layout).active;
+  if (!isAuxTab(front)) return chatOf(front);
+  return kept ?? allGroups(layout).map((g) => chatOf(g.active)).find(Boolean) ?? null;
+}
+
+/**
+ * The same as the app starts again, `last` being the chat it was about when it closed. A file, board or goal left in
+ * front keeps that one while it still has a tab; failing that, a chat in its pane, then one on screen.
+ */
+export function restoredChat(layout: TabLayout, last: string | null): string | null {
+  const g = focusedGroup(layout);
+  const kept = isAuxTab(g.active) && last && allGroups(layout).some((x) => x.tabs.includes(chatTab(last))) ? last : null;
+  return kept ?? chatOf(g.active) ?? g.tabs.map(chatOf).find(Boolean) ?? activeChat(layout, null);
 }
 
 /** The focused group if it is tiled, else the first tiled one: what a split splits. */
@@ -264,9 +287,15 @@ export function parseLayout(raw: unknown): TabLayout | null {
   const float = (f: any): boolean =>
     f?.group?.kind === "group" && node(f.group) && num(f.z) && (f.layer === "stage" || f.layer === "overlay") &&
     num(f.rect?.x) && num(f.rect?.y) && num(f.rect?.w) && num(f.rect?.h);
-  const l = raw as TabLayout;
+  let l = raw as TabLayout;
   if (!(l && typeof l.focused === "string" && node(l.root) && (l.floating === undefined || (Array.isArray(l.floating) && l.floating.every(float))))) {
     return null;
+  }
+  if (l.sides !== undefined) {
+    const { sides, ...rest } = l;
+    const w = (x: unknown) => (num(x) && (x as number) > 0 ? Math.min(x as number, 200) : undefined);
+    const s = { sidebar: w(sides?.sidebar), workspace: w(sides?.workspace) };
+    l = s.sidebar || s.workspace ? { ...rest, sides: s } : rest;
   }
   if (allGroups(l).every((g) => g.tabs.every(isTabId))) return l;
   // A bare chat id (stored by 0.22's API) is that chat's tab; a chat that is gone
@@ -277,7 +306,8 @@ export function parseLayout(raw: unknown): TabLayout | null {
     tabs: g.tabs.map(fix).filter((t, i, all) => all.indexOf(t) === i),
     active: fix(g.active),
   }));
-  return closeWhere(named, (t) => !isTabId(t));
+  const kept = closeWhere(named, (t) => !isTabId(t));
+  return l.sides ? { ...kept, sides: l.sides } : kept;
 }
 
 const CHAT_ID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;

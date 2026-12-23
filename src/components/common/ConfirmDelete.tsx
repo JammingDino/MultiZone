@@ -1,6 +1,6 @@
 import { useCallback, useState, type ReactNode } from "react";
 import { Modal, ModalTitle } from "@/components/common/Modal";
-import type { Project } from "@/lib/types";
+import type { Chat, Project } from "@/lib/types";
 
 /**
  * "Delete “Name”?" before a delete that can't be undone (sweep 15): a zone,
@@ -11,6 +11,7 @@ export function ConfirmDelete({
   name,
   detail,
   action = "Delete",
+  button = action,
   onConfirm,
   onCancel,
 }: {
@@ -18,6 +19,8 @@ export function ConfirmDelete({
   detail?: string;
   /** The verb, when it isn't a delete: "Revoke". */
   action?: string;
+  /** The button's word, when the title's verb reads badly on it. */
+  button?: string;
   onConfirm: () => void;
   onCancel: () => void;
 }) {
@@ -37,7 +40,7 @@ export function ConfirmDelete({
             onClick={onConfirm}
             className="rounded border border-[var(--color-danger)]/50 px-3 py-1.5 text-xs coarse:min-h-11 coarse:px-4 focus-visible:outline focus-visible:outline-2 focus-visible:outline-[var(--color-accent)] text-[var(--color-danger-ink)] transition hover:bg-[var(--color-danger)]/10"
           >
-            {action}
+            {button}
           </button>
         </div>
       </div>
@@ -47,17 +50,21 @@ export function ConfirmDelete({
 
 export function DeleteProjectDialog({
   project,
-  chatCount,
+  chats,
   onKeepChats,
   onDeleteChats,
   onCancel,
 }: {
   project: Project;
-  chatCount: number;
+  /** Every chat; the dialog picks the project's. */
+  chats: Chat[];
   onKeepChats: () => void;
   onDeleteChats: () => void;
   onCancel: () => void;
 }) {
+  const all = chats.filter((c) => c.projectId === project.id);
+  // Counted as the project's page counts them; agents' chats left without their lead still count as chats to lose.
+  const chatCount = all.filter((c) => !c.initiatedByZoneId).length || all.length;
   const chatLabel = `${chatCount} chat${chatCount === 1 ? "" : "s"}`;
   const them = chatCount === 1 ? "it" : "them";
   return (
@@ -68,6 +75,7 @@ export function DeleteProjectDialog({
           {chatCount === 0
             ? "This project has no chats."
             : `This project has ${chatLabel}. Choose what to do with ${them}.`}
+          {" Its instructions, sources and settings go; the files in its folder, its boards, goals and automations stay."}
           {` Any study sets in it are deleted ${chatCount > 0 ? "either way" : "with it"}: their cards, notes and your answers.`}
         </p>
         <div className="flex flex-col gap-2">
@@ -77,7 +85,7 @@ export function DeleteProjectDialog({
               className="flex flex-col items-start rounded border border-[var(--color-border)] px-3 py-2 text-left transition hover:border-[var(--color-accent)]"
             >
               <span className="text-sm">Keep {chatLabel}</span>
-              <span className="text-xs text-[var(--color-text-muted)]">Move {them} to Ungrouped</span>
+              <span className="text-xs text-[var(--color-text-muted)]">Move {them} to Chats, outside any project</span>
             </button>
           )}
           <button
@@ -88,7 +96,7 @@ export function DeleteProjectDialog({
               {chatCount > 0 ? `Delete project and ${chatLabel}` : "Delete project"}
             </span>
             {chatCount > 0 && (
-              <span className="text-xs opacity-80">Permanently removes the chats and their messages</span>
+              <span className="text-xs opacity-80">Permanently removes the chats and their messages{all.length > chatCount && ", and their agents' chats"}</span>
             )}
           </button>
         </div>
@@ -107,7 +115,10 @@ export function DeleteProjectDialog({
   );
 }
 
-type Ask = { name: string; detail?: string; action?: string };
+/** What deleting a zone does to what used it. */
+export const ZONE_GOES = "Chats that used it stay, on no zone. Scheduled runs go on with the default zone, and automations that use it need another. This can't be undone.";
+
+type Ask = { name: string; detail?: string; action?: string; button?: string };
 
 /**
  * `confirm()` in the page instead of the browser's: `await ask({name})` is true
@@ -117,6 +128,6 @@ export function useConfirmDelete(): [(a: Ask) => Promise<boolean>, ReactNode] {
   const [req, setReq] = useState<(Ask & { resolve: (ok: boolean) => void }) | null>(null);
   const ask = useCallback((a: Ask) => new Promise<boolean>((resolve) => setReq({ ...a, resolve })), []);
   const done = (ok: boolean) => { setReq(null); req?.resolve(ok); };
-  const dialog = req && <ConfirmDelete name={req.name} detail={req.detail} action={req.action} onConfirm={() => done(true)} onCancel={() => done(false)} />;
+  const dialog = req && <ConfirmDelete name={req.name} detail={req.detail} action={req.action} button={req.button} onConfirm={() => done(true)} onCancel={() => done(false)} />;
   return [ask, dialog];
 }

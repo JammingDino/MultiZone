@@ -1,6 +1,6 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import { Camera, notched } from "../src/lib/boardCamera.ts";
+import { Camera, letGoSpeed, notched, keepTrail } from "../src/lib/boardCamera.ts";
 import { toBoard, zoomAt } from "../src/lib/board.ts";
 
 const run = (c, ms = 4) => { const at = []; let t = 1000; while (c.step((t += ms)) && at.length < 2000) at.push({ ...c.current }); return at; };
@@ -52,4 +52,17 @@ test("a mouse's notches are told from a trackpad", () => {
   assert.equal(notched({ deltaMode: 1, wheelDeltaY: 0 }), true);
   assert.equal(notched({ deltaMode: 0, wheelDeltaY: 12 }), false);
   assert.equal(notched({ deltaMode: 0, wheelDeltaY: 0, wheelDeltaX: 240 }), true);
+});
+
+test("a pinch let go at speed stays under the hand; a pan goes on", () => {
+  const way0 = [], fingers = [[100, 100], [300, 200]];
+  for (let i = 0; i < 5; i++) for (const k of [0, 1]) { // each finger's report, one after the other, 12 px further apart
+    fingers[k] = [fingers[k][0] + (k ? 12 : -12), fingers[k][1] + (k ? 6 : -6)];
+    keepTrail(way0, (fingers[0][0] + fingers[1][0]) / 2, (fingers[0][1] + fingers[1][1]) / 2, 1000 + i * 8);
+  }
+  assert.deepEqual(letGoSpeed(way0, 1036), [0, 0]);
+  const way = [];
+  for (let i = 0; i < 12; i++) keepTrail(way, i * 8, i * 4, 1000 + i * 8);
+  assert.deepEqual(letGoSpeed(way, 1092), [1, 0.5]);
+  assert.deepEqual(letGoSpeed(way, 1200), [0, 0]); // it had stopped first
 });

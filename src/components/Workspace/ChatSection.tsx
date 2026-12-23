@@ -1,3 +1,4 @@
+import { liveProjects } from "@/lib/archive";
 import { useRef, useState } from "react";
 import {
   ChevronDown,
@@ -131,7 +132,7 @@ export function ChatSection({ chatId }: { chatId: string }) {
               {projects.length === 0 && (
                 <div className="px-3 py-1.5 text-xs text-[var(--color-text-muted)]">No projects yet.</div>
               )}
-              {projects.map((p) => {
+              {liveProjects(projects).map((p) => {
                 const Icon = getZoneIcon(p.icon);
                 return (
                   <MenuItem
@@ -313,7 +314,7 @@ export function ChatSection({ chatId }: { chatId: string }) {
         <div className="flex flex-wrap items-center gap-1.5">
           {perspectiveZones.map((pz) => {
             const zone = zoneOf(pz.zoneId);
-            return <ZoneChip key={pz.zoneId} zone={zone} fallback={pz.zoneId} onOpen={() => zone && openZoneEditor(zone.id)} onRemove={() => void removePerspectiveZone(chatId, pz.zoneId)} />;
+            return <ZoneChip key={pz.zoneId} zone={zone} fallback={pz.zoneId} onOpen={() => zone && openZoneEditor(zone.id)} onRemove={() => void removePerspectiveZone(chatId, pz.zoneId).catch(reportError("Couldn't take that zone out"))} />;
           })}
           {addableZones.length > 0 && (
             <>
@@ -396,6 +397,7 @@ function MenuItem({ onClick, active, children }: { onClick: () => void; active?:
   return (
     <button
       onClick={onClick}
+      aria-current={active || undefined}
       className={`flex w-full items-center gap-2 px-3 py-1.5 coarse:min-h-10 text-left text-sm hover:bg-[var(--color-panel-hover)] ${
         active ? "text-[var(--color-accent)]" : ""
       }`}

@@ -112,7 +112,7 @@ async fn apply_kb_config(
     let changed = current.kb_provider_id != provider || current.kb_embedding_model != model;
     // One transaction: a run on the old model checks the model in its own
     // write (`still_current`), so none can land between the clear and the switch.
-    let mut tx = state.db.begin().await?;
+    let mut tx = state.db.begin_with(crate::db::WRITE).await?;
     if changed {
         // Different vector space — discard the old index (chunks cascade).
         sqlx::query("DELETE FROM kb_documents WHERE project_id = ?1")
@@ -249,7 +249,7 @@ pub async fn set_chat_knowledge(
     chat_id: String,
     enabled: bool,
 ) -> AppResult<()> {
-    sqlx::query("UPDATE chats SET knowledge_enabled = ?1, updated_at = ?2 WHERE id = ?3")
+    sqlx::query("UPDATE chats SET knowledge_enabled = ?1, edited_at = ?2 WHERE id = ?3")
         .bind(enabled)
         .bind(now_ts())
         .bind(&chat_id)

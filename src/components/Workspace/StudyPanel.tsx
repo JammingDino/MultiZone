@@ -1,6 +1,5 @@
-import { Fragment, useCallback, useEffect, useState, type RefObject } from "react";
+import { Fragment, useCallback, useEffect, useRef, useState, type RefObject } from "react";
 import {
-  AlertTriangle,
   CheckCircle2,
   Circle,
   FileText,
@@ -20,9 +19,10 @@ import {
 } from "lucide-react";
 import { open } from "@tauri-apps/plugin-dialog";
 import { phoneStandalone } from "@/lib/remote/phone";
-import { isLocalBrowser, isRemote } from "@/lib/remote/transport";
+import { onComputer } from "@/lib/remote/transport";
 import * as api from "@/lib/tauri";
 import { plainError } from "@/lib/errors";
+import { reportError } from "@/lib/reportError";
 import { useApp } from "@/store/app";
 import type { SourceCoverage, StudyCard, StudyGrade, StudyOverview, StudySet, StudySetDetail } from "@/lib/types";
 import { boardTab, deskLayout, studyReviewTab, studySetTab } from "@/lib/tabLayout";
@@ -75,30 +75,40 @@ export function StudyPanel({ projectId }: { projectId: string }) {
   const [overview, setOverview] = useState<StudyOverview | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [reviewing, setReviewing] = useState(false);
-  const openProjectsPanel = useApp((s) => s.openProjectsPanel);
+  const openSettings = useApp((s) => s.openSettings);
+  const setSettingsTab = useApp((s) => s.setSettingsTab);
   const openStudyTab = useApp((s) => s.openStudyTab);
   const refreshProjects = useApp((s) => s.refreshProjects);
   const [adding, setAdding] = useState(false);
   const [addNote, setAddNote] = useState<string | null>(null);
+  const project = useApp((s) => s.projects.find((p) => p.id === projectId));
+  const settingsOpen = useApp((s) => s.settingsOpen);
+  // Whether there is an embedding model to read the files with: the project's own, else the default one.
+  const [canRead, setCanRead] = useState(true);
+  // The paths are this machine's, picked in its file dialog.
+  const onThisComputer = !phoneStandalone() && onComputer();
 
   // Files in, indexed: all a study project made from the composer needs before
-  // it can answer anything. Desktop only — the paths are this machine's.
-  async function addSources() {
-    const picked = await open({ multiple: true, directory: false });
-    const paths = Array.isArray(picked) ? picked : typeof picked === "string" ? [picked] : [];
-    if (paths.length === 0) return;
+  // it can answer anything. With no paths it reads what is in the folder.
+  async function read(paths: string[]) {
     setAdding(true);
     setAddNote(null);
     try {
       const n = await api.addProjectSources(projectId, paths);
-      setAddNote(`Added ${n} file${n === 1 ? "" : "s"} and read it.`);
-      await refreshProjects();
-      load();
+      if (n > 0) setAddNote(n === 1 ? "Added the file and read it." : `Added ${n} files and read them.`);
     } catch (e) {
       setAddNote(plainError(e));
     } finally {
+      // Also when it could not read them: the files are in the folder now.
+      await refreshProjects().catch(() => {});
+      load();
       setAdding(false);
     }
+  }
+  async function addSources() {
+    const picked = await open({ multiple: true, directory: false });
+    const paths = Array.isArray(picked) ? picked : typeof picked === "string" ? [picked] : [];
+    if (paths.length > 0) await read(paths);
   }
 
   // A web page in, as a Markdown file in the folder: works from a phone too, no path needed.
@@ -128,19 +138,22 @@ export function StudyPanel({ projectId }: { projectId: string }) {
         setError(null);
       })
       .catch((e) => setError(String(e)));
+    api.getGlobalKb().then((kb) => setCanRead(!!kb.providerId && !!kb.embeddingModel)).catch(() => {});
   }, [projectId]);
 
   useEffect(() => {
     load();
     const un = api.onStudyChanged(load);
+    const unread = api.onKnowledgeUpdated(load); // read from somewhere else: the project's settings, a changed file
     // Cards come due on a clock, not on an event: re-read once a minute so the
     // count is right for someone who leaves the tab open.
     const t = window.setInterval(load, 60_000);
     return () => {
       un.then((f) => f());
+      unread.then((f) => f());
       window.clearInterval(t);
     };
-  }, [load]);
+  }, [load, settingsOpen]); // and back from Settings, where the embedding model is chosen
 
   if (error) return <p className="text-2xs text-[var(--color-danger-ink)]">{error}</p>;
   if (!overview) return <p className="text-2xs text-[var(--color-text-muted)]">Loading…</p>;
@@ -157,36 +170,52 @@ export function StudyPanel({ projectId }: { projectId: string }) {
     );
   }
 
+  const started = overview.indexed || !!project?.directory;
+  // Read by words with no model to read by meaning: the card says what one would add.
+  const byWords = overview.indexed && !canRead && !project?.kbEmbeddingModel;
+  const step = !started ? "add" : byWords ? "model" : "read";
   const decks = overview.sets.filter((s) => s.kind === "flashcards");
   const quizzes = overview.sets.filter((s) => s.kind === "quiz");
   const probes = overview.sets.filter((s) => s.kind === "probe");
   const sheets = overview.sets.filter((s) => s.kind === "cheatsheet");
   const scratchpad = overview.sets.filter((s) => s.kind === "scratchpad");
 
+  const start = (!overview.indexed || byWords) && (
+    <div className="rounded-lg border border-[var(--color-border)] bg-[var(--color-bg)] p-3" data-study-start={step}>
+      <div className="text-sm font-medium text-[var(--color-text)]">
+        {step === "add" ? "Add what you're studying" : step === "model" ? "Your files are in" : "Your files can't be searched yet"}
+      </div>
+      <p className="mt-0.5 text-[var(--color-text-muted)]">
+        {step === "add"
+          ? `Notes, slides, a chapter. Chats here answer only from these, and say which one.${onThisComputer ? "" : phoneStandalone() ? " Paste a link to a page below." : " Add files on your computer, or paste a link below."}`
+          : step === "model"
+            ? "Chats search them by words and show where an answer came from. With an embedding model they also find passages that put it another way."
+            : `Chats can open them one at a time. ${onThisComputer ? "Read them once, and chats can" : "Read them on your computer, and chats can"} search them all and show where an answer came from.`}
+      </p>
+      {(step === "model" || onThisComputer) && (
+        <button
+          type="button"
+          disabled={adding}
+          onClick={() => {
+            if (step === "add") void addSources();
+            else if (step === "read") void read([]);
+            else { setSettingsTab("knowledge"); openSettings(); }
+          }}
+          className={`mt-2 flex w-full items-center justify-center gap-1.5 rounded border px-3 py-1.5 text-xs coarse:min-h-11 coarse:text-sm font-medium disabled:opacity-60 ${overview.dueCount ? "border-[var(--color-border)] hover:border-[var(--color-accent)]" : "border-transparent bg-[var(--color-accent-fill)] text-[var(--color-on-accent)]"}`}
+        >
+          {adding ? <Loader2 size={12} className="animate-spin" /> : step === "add" ? <FilePlus size={12} /> : null}
+          {adding ? "Reading…" : step === "add" ? "Add files" : step === "model" ? "Choose the model" : "Read them now"}
+        </button>
+      )}
+    </div>
+  );
+
   return (
     <div className="flex flex-col gap-3">
-      {!overview.indexed && (
-        <div className="flex items-start gap-2 rounded border border-amber-500/40 bg-amber-500/5 p-2.5 text-2xs">
-          <AlertTriangle size={13} className="mt-px shrink-0 text-amber-500" />
-          <div>
-            <div className="font-medium text-[var(--color-text)]">The sources haven't been read yet</div>
-            <div className="mt-0.5 text-[var(--color-text-muted)]">
-              Study chats answer only from this project's indexed files.{" "}
-              {isRemote() ? "Add them on the computer, or" : "Add some below, or"} set up Knowledge in{" "}
-              <button
-                type="button"
-                onClick={() => openProjectsPanel(projectId)}
-                className="underline hover:text-[var(--color-text)]"
-              >
-                the project's settings
-              </button>
-              .
-            </div>
-          </div>
-        </div>
-      )}
+      {!overview.dueCount && start}
 
       {/* What is due — the number that matters. */}
+      {overview.cardCount > 0 && (
       <div className="rounded-lg border border-[var(--color-border)] bg-[var(--color-bg)] p-3">
         <div className="flex items-baseline gap-2">
           <span className="text-2xl font-semibold tabular-nums text-[var(--color-text)]">
@@ -217,16 +246,17 @@ export function StudyPanel({ projectId }: { projectId: string }) {
         </div>
         {overview.dueCount === 0 && (
           <div className="mt-1.5 text-center text-2xs text-[var(--color-text-muted)]">
-            {overview.nextDueAt
-              ? `Nothing due. Next card in ${formatInterval(overview.nextDueAt - Date.now())}.`
-              : "No cards yet. Ask for flashcards on a topic in the chat."}
+            Nothing due.{overview.nextDueAt ? ` Next card in ${formatInterval(overview.nextDueAt - Date.now())}.` : ""}
           </div>
         )}
       </div>
+      )}
+
+      {!!overview.dueCount && start}
 
       {overview.reviews.length > 0 && <TopicReviews reviews={overview.reviews} />}
 
-      {!phoneStandalone() && (!isRemote() || isLocalBrowser()) && (
+      {onThisComputer && started && (
         <div>
           <button
             type="button"
@@ -236,11 +266,11 @@ export function StudyPanel({ projectId }: { projectId: string }) {
             className="flex w-full items-center justify-center gap-1.5 rounded border border-dashed border-[var(--color-border)] px-3 py-1.5 text-2xs coarse:min-h-11 coarse:text-xs text-[var(--color-text-muted)] hover:border-[var(--color-accent)] hover:text-[var(--color-accent)] disabled:opacity-60"
           >
             {adding ? <Loader2 size={12} className="animate-spin" /> : <FilePlus size={12} />}
-            {adding ? "Copying and reading…" : "Add sources"}
+            {adding ? "Copying and reading…" : "Add files"}
           </button>
         </div>
       )}
-      <form onSubmit={addLink} className="-mt-2 flex gap-1.5">
+      <form onSubmit={addLink} className={`flex gap-1.5 ${started ? "-mt-2" : ""}`}>
         <input
           value={link}
           onChange={(e) => setLink(e.target.value)}
@@ -256,11 +286,13 @@ export function StudyPanel({ projectId }: { projectId: string }) {
           Add
         </button>
       </form>
-      {addNote && <p className="-mt-2 text-2xs text-[var(--color-text-muted)]">{addNote}</p>}
+      {/* The card above already says that a model is needed. */}
+      {addNote && step !== "model" && <p className="-mt-2 text-2xs text-[var(--color-text-muted)]">{addNote}</p>}
 
-      <StudyTools />
+      {started && <StudyTools projectId={projectId} />}
 
       <SourceList sources={overview.sources} projectId={projectId} />
+      {started || overview.sets.length > 0 ? (<>
       {probes.length > 0 && <SetList title="Level checks" icon={<GraduationCap size={12} />} sets={probes} empty="" />}
       <SetList title="Decks" icon={<Layers size={12} />} sets={decks} empty="Ask for flashcards to make one." />
       <SetList title="Quizzes" icon={<GraduationCap size={12} />} sets={quizzes} empty="Ask to be quizzed to make one." />
@@ -276,6 +308,9 @@ export function StudyPanel({ projectId }: { projectId: string }) {
         sets={scratchpad}
         empty="Mind maps and timelines are drawn here."
       />
+      </>) : (
+        <p className="text-2xs text-[var(--color-text-muted)]">Then ask for flashcards, a quiz, a cheat sheet or a mind map. They are kept here.</p>
+      )}
     </div>
   );
 }
@@ -331,32 +366,41 @@ function TopicReviews({ reviews }: { reviews: StudyOverview["reviews"] }) {
 
 const SHOWN_REVIEWS = 3;
 
+/** The three that keep what they make. The model has a tool for each, so the ask is all it needs. */
+const KEPT = [
+  { kind: "flashcards", label: "Flashcards", ask: "Make flashcards from {topic}." },
+  { kind: "quiz", label: "Quiz", ask: "Quiz me on {topic}." },
+  { kind: "cheatsheet", label: "Cheat sheet", ask: "Make a cheat sheet from {topic}." },
+];
+
 /**
- * Mind map, study guide, briefing, FAQ and timeline. Each sends a short ask to
+ * Flashcards, a quiz, a cheat sheet; mind map, study guide, briefing, FAQ and timeline. Each sends a short ask to
  * the chat, with the instructions that hold it to the sources sent unseen,
  * as `POST /api/chats/:id/study-tools` does.
  */
-function StudyTools() {
+function StudyTools({ projectId }: { projectId: string }) {
   const chatId = useApp((s) => s.activeChatId);
   const [tools, setTools] = useState<Awaited<ReturnType<typeof api.listStudyTools>>>([]);
   useEffect(() => {
     api.listStudyTools().then(setTools).catch(() => setTools([]));
   }, []);
-  if (!chatId || tools.length === 0) return null;
-  const run = (t: (typeof tools)[number]) =>
+  const [all, setAll] = useState(false);
+  const triggerNewChat = useApp((s) => s.triggerNewChat);
+  // Before the first chat: the ones that need no instructions, put in the new chat's box.
+  const run = (t: { ask: string; instructions?: string }) => !chatId ? triggerNewChat(projectId, { draft: [useApp.getState().homeScreenDraft.trim(), t.ask.replace("{topic}", "these sources")].filter(Boolean).join("\n") }) :
     api
       .sendMessage(chatId, [
         { type: "text", text: t.ask.replace("{topic}", "these sources") },
-        { type: "hidden_text", text: t.instructions },
+        ...(t.instructions ? [{ type: "hidden_text" as const, text: t.instructions }] : []),
       ])
-      .catch(console.error);
+      .catch(reportError("Couldn't ask"));
   return (
     <div>
       <div className="mb-1 flex items-center gap-1.5 text-2xs coarse:mb-1.5 coarse:text-xs text-[var(--color-text-muted)]">
         <Sparkles size={12} /> From the sources
       </div>
       <div className="flex flex-wrap gap-1 coarse:gap-2">
-        {tools.map((t) => (
+        {[...KEPT, ...(chatId && all ? tools : [])].map((t) => (
           <button
             key={t.kind}
             type="button"
@@ -367,6 +411,11 @@ function StudyTools() {
             {t.label}
           </button>
         ))}
+        {chatId && tools.length > 0 && (
+          <button type="button" aria-expanded={all} onClick={() => setAll(!all)} className="px-2 py-1 text-2xs coarse:min-h-11 coarse:px-3 coarse:text-xs text-[var(--color-text-muted)] hover:text-[var(--color-text)]">
+            {all ? "Fewer" : `${tools.length} more`}
+          </button>
+        )}
       </div>
     </div>
   );
@@ -445,7 +494,7 @@ function SourceList({ sources, projectId }: { sources: SourceCoverage[]; project
                 <input id="desk-pages" value={placing.pages} onChange={(e) => setPlacing({ ...placing, pages: e.target.value })}
                   placeholder="1, 2-4 or all" className="w-24 rounded border border-[var(--color-border)] bg-[var(--color-bg)] px-1.5 py-0.5 outline-none focus:border-[var(--color-accent)]" />
                 <button type="button" onClick={() => { setError(null); openOnDesk(projectId, s.path, placing.pages || "1").then(() => setPlacing(null)).catch((e) => setError(plainError(e))); }}
-                  className="rounded bg-[var(--color-accent)] px-2 py-0.5 text-[var(--color-accent-text,#fff)]">Place and open</button>
+                  className="rounded bg-[var(--color-accent-fill)] px-2 py-0.5 text-[var(--color-on-accent)]">Place and open</button>
               </li>
             )}
             </Fragment>
@@ -599,8 +648,8 @@ export function ReviewSession({
 }: {
   projectId: string;
   onDone: () => void;
-  /** Listen for keys on this element rather than the window — in a tab, so
-   *  Space typed elsewhere never flips a card. */
+  /** Where its keys are heard: a tab's whole pane. Without it, the session itself, never
+   *  the window, so a quiz answered beside it does not grade its card too. */
   keyScope?: RefObject<HTMLElement | null>;
   large?: boolean;
 }) {
@@ -614,10 +663,19 @@ export function ReviewSession({
     api.dueStudyCards(projectId).then((cards) => {
       setQueue(cards);
       setTotal(cards.length);
+    }).catch((e) => {
+      reportError("Couldn't read the cards")(e);
+      onDone();
     });
   }, [projectId]);
 
+  const own = useRef<HTMLDivElement>(null);
   const card = queue?.[0] ?? null;
+  const ready = !!queue;
+  // Heard from the start, and again after a grade is clicked: that button goes, and the focus with it.
+  useEffect(() => {
+    if (ready && (!reviewed || document.activeElement === document.body)) (keyScope ?? own).current?.focus({ preventScroll: true });
+  }, [ready, reviewed, keyScope]);
 
   const grade = useCallback(
     async (g: StudyGrade) => {
@@ -631,6 +689,8 @@ export function ReviewSession({
           return g === "again" ? [...rest, next] : rest;
         });
         setFlipped(false);
+      } catch (e) {
+        reportError("Couldn't save the grade")(e);
       } finally {
         setBusy(false);
       }
@@ -643,6 +703,7 @@ export function ReviewSession({
       const t = e.target as HTMLElement | null;
       if (t && (t.tagName === "INPUT" || t.tagName === "TEXTAREA" || t.isContentEditable)) return;
       if (e.key === " " || e.key === "Enter") {
+        if (t?.closest("button")) return; // its own press: the card turns, a grade grades
         e.preventDefault();
         setFlipped((f) => !f);
       } else if (flipped && ["1", "2", "3", "4"].includes(e.key)) {
@@ -652,17 +713,17 @@ export function ReviewSession({
         onDone();
       }
     };
-    const target: HTMLElement | Window = keyScope?.current ?? window;
-    target.addEventListener("keydown", onKey as EventListener);
-    return () => target.removeEventListener("keydown", onKey as EventListener);
-  }, [flipped, grade, onDone, keyScope]);
+    const target = (keyScope ?? own).current;
+    target?.addEventListener("keydown", onKey);
+    return () => target?.removeEventListener("keydown", onKey);
+  }, [flipped, grade, onDone, keyScope, ready]);
 
   if (!queue) return <p className="text-2xs text-[var(--color-text-muted)]">Loading…</p>;
 
   const pct = total > 0 ? Math.min(100, Math.round(((total - queue.length) / total) * 100)) : 100;
 
   return (
-    <div className="flex flex-col gap-3">
+    <div ref={own} tabIndex={-1} className="flex flex-col gap-3 outline-none">
       <div className="flex items-center gap-2 text-xs text-[var(--color-text-muted)]">
         <span className="font-medium text-[var(--color-text)]">Review</span>
         <span>{queue.length} left</span>

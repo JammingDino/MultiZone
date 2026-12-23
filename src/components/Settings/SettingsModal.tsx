@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useRef, useState } from "react";
 import { KeptScope } from "@/lib/kept";
-import { PenLine, Bell, Bot, ShieldCheck, Server, Smartphone, Palette, MessageSquare, Database, Globe, Brain, Sparkles, Plug, Library, Layers, Mic, Volume2, CalendarClock, Zap, SquareArrowOutUpRight, Bookmark, Cable, ChartColumn, KeyRound } from "lucide-react";
+import { CircleHelp, PenLine, Bell, Bot, ShieldCheck, Server, Smartphone, Palette, MessageSquare, Database, Globe, Brain, Sparkles, Plug, Library, Layers, Mic, Volume2, CalendarClock, Zap, SquareArrowOutUpRight, Bookmark, Cable, ChartColumn, KeyRound } from "lucide-react";
 import { useApp } from "@/store/app";
 import { useIsNarrow } from "@/lib/useIsNarrow";
 import { layerOpen } from "@/lib/useDismissOnEscape";
@@ -176,7 +176,7 @@ function SettingsBody({ search }: { search: ReturnType<typeof useSettingsSearch>
       <NavItem active={tab === "connections"} icon={<Cable size={14} />} label="Connections" onClick={() => setTab("connections")} />
       <NavGroup label="Models" />
       <NavItem active={tab === "providers"} icon={<Server size={14} />} label="Providers" onClick={() => setTab("providers")} />
-      <NavItem active={tab === "zones"} icon={<Layers size={14} />} label="Zones" onClick={() => setTab("zones")} />
+      <NavItem active={tab === "zones"} icon={<Layers size={14} />} label="Zones" parent={!!zoneItems} onClick={() => setTab("zones")} />
       {zoneItems}
 
       <NavGroup label="Interface" />
@@ -208,6 +208,7 @@ function SettingsBody({ search }: { search: ReturnType<typeof useSettingsSearch>
       <NavItem active={tab === "api"} icon={<Globe size={14} />} label="API" onClick={() => setTab("api")} />
       <NavItem active={tab === "usage"} icon={<ChartColumn size={14} />} label="Usage" onClick={() => setTab("usage")} />
       <NavItem active={tab === "data"} icon={<Database size={14} />} label="Data" onClick={() => setTab("data")} />
+      <NavItem active={false} icon={<CircleHelp size={14} />} label="Help" onClick={() => useApp.getState().openHelp()} />
     </NavRail>
   );
 
@@ -244,7 +245,7 @@ function SettingsBody({ search }: { search: ReturnType<typeof useSettingsSearch>
             <ErrorBoundary label={`${TAB_LABELS[tab]} settings`} resetKey={tab}>
               {/* Capped: a wide pane does not stretch a row of controls
                   across the screen. A big screen's cap is wider. */}
-              <div className="min-w-0 max-w-[max(48rem,min(100%-14rem,var(--mz-page,48rem)))] flex-1 pb-10">
+              <div className="min-w-0 max-w-[max(48rem,min(100%-14rem,var(--mz-page,48rem)))] mz-fade-end flex-1">
                 {HOOKS_UP.has(tab) && (
                   <button type="button" onClick={() => setTab("connections")} className="mb-3 flex items-center gap-1.5 text-xs text-[var(--color-text-muted)] hover:text-[var(--color-accent)] coarse:min-h-10">
                     <Cable size={13} /> All connections

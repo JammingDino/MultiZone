@@ -29,8 +29,8 @@ compiled cleanly first."
 
 **Where those checks run changed in 0.14.0.** They were a CI job on every push
 and PR; they are now git hooks on the development machine
-([.githooks/](../.githooks/)) — `npm run check` (typecheck + script tests, ~1s)
-on commit, `npm run check:push` (+ `cargo test --lib`, ~5s) on
+([.githooks/](../.githooks/)) — `npm run check` (typecheck + script tests, ~15s)
+on commit, `npm run check:push` (+ `cargo test --lib`, about 1 min once built) on
 push. [ci.yml](../.github/workflows/ci.yml) still holds the same two jobs but
 only runs on `workflow_dispatch`.
 
@@ -220,6 +220,17 @@ platforms yet. When there is, the split is:
 
 Windows 11 is the only one testable today, and its manual pass is what
 TEST_CHECKLIST.md already describes.
+
+**`npm run check:windows`** (23 December 2026) type-checks the whole Rust crate for Windows on
+any computer: the app, its program and its tests, with every `#[cfg(windows)]` line in. It needs
+only the Rust target (`rustup target add x86_64-pc-windows-msvc`) and says so where that is
+missing. Small stand-ins in `scripts/c-stub/` take the place of Microsoft's compiler, because
+`cargo check` never links. So it finds a Windows line that doesn't compile, a result nobody
+looks at and code nobody calls there. It does **not** prove that the C code compiles, that the
+app links, or how anything behaves: a `/` in a compared path, a file still open when it is
+removed, or a PowerShell answer only shows when `cargo test --lib` runs on a Windows computer.
+Some of that can be seen here: Git for Windows writes CRLF, and so does git on any computer when
+`GIT_CONFIG_SYSTEM` names a file that says `[core] autocrlf = true` as `cargo test --lib` runs.
 
 ---
 

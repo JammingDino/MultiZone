@@ -21,6 +21,7 @@ use crate::db::models::Project;
 use crate::error::{AppError, AppResult};
 use crate::llm::client::LlmClient;
 use crate::llm::types::{ChatMessage, ChatRequest, ContentPart, MessageContent};
+use crate::util::names::plain;
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
 use sqlx::SqlitePool;
@@ -177,7 +178,7 @@ fn folder_name(name: &str) -> String {
         .collect();
     let s = s.split_whitespace().collect::<Vec<_>>().join(" ");
     let s = s.trim_end_matches(['.', ' ']).to_string();
-    if s.is_empty() { "Project".into() } else { s }
+    if s.is_empty() { "Project".into() } else { plain(&s).into_owned() }
 }
 
 /// Where new projects go: the save directory (the app's default directory)
@@ -257,27 +258,42 @@ pub async fn setup(
             Identity::default()
         }
     };
-    let name = identity.name.unwrap_or_else(|| fallback_name(prompt, project.study_mode));
+    let name = identity.name.clone().unwrap_or_else(|| fallback_name(prompt, project.study_mode));
 
-    let root = projects_root(db, app).await?;
-    let dir = unique_dir(&root, &name);
-    std::fs::create_dir_all(&dir)
-        .map_err(|e| AppError::Invalid(format!("couldn't create {}: {e}", dir.display())))?;
-
-    sqlx::query(
-        "UPDATE projects SET name = ?1, icon = COALESCE(?2, icon), accent_color = COALESCE(?3, accent_color),
-           directory = ?4, updated_at = ?5 WHERE id = ?6",
-    )
-    .bind(&name)
-    .bind(&identity.icon)
-    .bind(&identity.color)
-    .bind(dir.to_string_lossy().to_string())
-    .bind(now_ts())
-    .bind(project_id)
-    .execute(db)
-    .await?;
+    // Under the name and in the folder the user gave it while the model was asked, if they did.
+    let _one = crate::commands::projects::SAVING.lock().await;
+    let now = load_project(db, project_id).await?;
+    if now.directory == project.directory {
+        let root = projects_root(db, app).await?;
+        let dir = unique_dir(&root, if now.name == project.name { &name } else { &now.name });
+        std::fs::create_dir_all(&dir)
+            .map_err(|e| AppError::Invalid(format!("couldn't create {}: {e}", dir.display())))?;
+        sqlx::query("UPDATE projects SET directory = ?1 WHERE id = ?2").bind(dir.to_string_lossy().to_string()).bind(project_id).execute(db).await?;
+    }
+    store_identity(db, &project, &name, &identity).await?;
     crate::knowledge::watcher::resync().await;
     load_project(db, project_id).await
+}
+
+/// The model's name, icon and colour, each only where the user has not changed it since `was` was read.
+async fn store_identity(db: &SqlitePool, was: &Project, name: &str, identity: &Identity) -> AppResult<()> {
+    sqlx::query(
+        "UPDATE projects SET name = CASE WHEN name IS ?5 THEN ?1 ELSE name END,
+           icon = CASE WHEN icon IS ?6 THEN COALESCE(?2, icon) ELSE icon END,
+           accent_color = CASE WHEN accent_color IS ?7 THEN COALESCE(?3, accent_color) ELSE accent_color END,
+           updated_at = MAX(?4, updated_at + 1) WHERE id = ?8",
+    )
+    .bind(name)
+    .bind(&identity.icon)
+    .bind(&identity.color)
+    .bind(now_ts())
+    .bind(&was.name)
+    .bind(&was.icon)
+    .bind(&was.accent_color)
+    .bind(&was.id)
+    .execute(db)
+    .await?;
+    Ok(())
 }
 
 // ─── Drawing ─────────────────────────────────────────────────────────────────
@@ -390,8 +406,8 @@ pub async fn list_icons(db: &SqlitePool) -> AppResult<Vec<GeneratedIcon>> {
 /// than pointing at nothing.
 pub async fn delete_icon(db: &SqlitePool, id: &str) -> AppResult<()> {
     let stored = format!("{GENERATED_PREFIX}{id}");
-    sqlx::query("UPDATE projects SET icon = NULL WHERE icon = ?1").bind(&stored).execute(db).await?;
-    sqlx::query("UPDATE zones SET icon = NULL WHERE icon = ?1").bind(&stored).execute(db).await?;
+    sqlx::query("UPDATE projects SET icon = NULL, updated_at = updated_at + 1 WHERE icon = ?1").bind(&stored).execute(db).await?;
+    sqlx::query("UPDATE zones SET icon = NULL, updated_at = updated_at + 1 WHERE icon = ?1").bind(&stored).execute(db).await?;
     if sqlx::query("DELETE FROM generated_icons WHERE id = ?1").bind(id).execute(db).await?.rows_affected() == 0 {
         return Err(AppError::NotFound(format!("icon {id}")));
     }
@@ -530,7 +546,7 @@ fn slug(s: &str) -> String {
         }
         out.push_str(&w);
     }
-    if out.is_empty() { "page".into() } else { out }
+    if out.is_empty() { "page".into() } else { plain(&out).into_owned() }
 }
 
 /// `name` in `dir`, or "name (2).ext" and on if it is taken: nothing is overwritten.
@@ -570,13 +586,13 @@ async fn source_dir(db: &SqlitePool, app: &tauri::AppHandle, project_id: &str) -
     Ok(dir)
 }
 
-/// Index the folder, giving a project with no embedding model the default one.
+/// Index the folder, giving a project with no embedding model the default one
+/// when there is one; without, the files are indexed for search by words.
 /// A file just `added` that the index could not take is an error, so the
 /// caller is not told it was indexed.
 async fn index_sources(db: &SqlitePool, http: &reqwest::Client, project_id: &str, added: &[String]) -> AppResult<()> {
     let project = load_project(db, project_id).await?;
-    // Embedding needs a provider and model; a project made before one was set
-    // up globally has neither, and inherits them now if they exist.
+    // A project made before a model was set up globally inherits it now.
     if project.kb_provider_id.is_none() || project.kb_embedding_model.is_none() {
         let (provider, model) = crate::knowledge::default_embedding_config(db).await;
         if provider.is_some() && model.is_some() {
@@ -586,10 +602,6 @@ async fn index_sources(db: &SqlitePool, http: &reqwest::Client, project_id: &str
                 .bind(project_id)
                 .execute(db)
                 .await?;
-        } else {
-            return Err(AppError::Invalid(
-                "Added, but not indexed: choose an embedding model in Settings → Knowledge first.".into(),
-            ));
         }
     }
     let summary = crate::knowledge::index_project(db, http, project_id).await?;
@@ -630,7 +642,7 @@ pub async fn add_uploaded_sources(
 ) -> AppResult<Vec<String>> {
     let mut named = Vec::new();
     for f in files {
-        let name = Path::new(&f.name).file_name().map(|n| n.to_os_string()).filter(|n| !n.is_empty());
+        let name = Path::new(&f.name).file_name().map(|n| std::ffi::OsString::from(&*plain(&n.to_string_lossy())));
         let Some(name) = name else {
             return Err(AppError::Invalid(format!("\"{}\" is not a file name", f.name)));
         };
@@ -753,7 +765,7 @@ mod tests {
     #[test]
     fn a_page_is_saved_under_its_title_without_overwriting() {
         assert_eq!(slug("Tides — Why the Bay of Fundy's are 16 m!"), "tides-why-the-bay-of-fundy-s-are-16-m");
-        assert_eq!(slug("…"), "page");
+        assert_eq!((slug("…"), slug("Con")), ("page".to_string(), "_con".to_string()));
         assert!(slug(&"word ".repeat(40)).len() <= 60);
         let dir = tempfile::tempdir().unwrap();
         std::fs::write(dir.path().join("tides.md"), "x").unwrap();
@@ -850,5 +862,22 @@ mod tests {
         assert!(remove_source(&db, "study", "study-b").await.unwrap());
         assert!(!dir.path().join("notes.txt").exists());
         assert_eq!(list_sources(&db, "study").await.unwrap().len(), 1);
+    }
+
+    /// Naming a project takes a model's turn; what the user calls it meanwhile stays.
+    #[tokio::test]
+    async fn a_project_keeps_what_the_user_chose_while_it_was_being_named() {
+        let db = SqlitePool::connect("sqlite::memory:").await.unwrap();
+        crate::db::MIGRATOR.run(&db).await.unwrap();
+        sqlx::query("INSERT INTO projects (id, name, created_at, updated_at) VALUES ('p', 'New project', 1, 1)").execute(&db).await.unwrap();
+        let was = load_project(&db, "p").await.unwrap();
+        sqlx::query("UPDATE projects SET name = 'Mine', accent_color = '#112233' WHERE id = 'p'").execute(&db).await.unwrap();
+        let model = Identity { name: None, icon: Some("Code".into()), color: Some("#445566".into()) };
+        store_identity(&db, &was, "Garden Planner", &model).await.unwrap();
+        let now = load_project(&db, "p").await.unwrap();
+        assert_eq!((now.name.as_str(), now.icon.as_deref(), now.accent_color.as_deref()), ("Mine", Some("Code"), Some("#112233")));
+        store_identity(&db, &now, "Garden Planner", &model).await.unwrap();
+        let now = load_project(&db, "p").await.unwrap();
+        assert_eq!((now.name.as_str(), now.accent_color.as_deref()), ("Garden Planner", Some("#445566")));
     }
 }

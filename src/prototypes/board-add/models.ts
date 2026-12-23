@@ -19,7 +19,7 @@ export const ADD_GROUPS = addGroups({
   goals: [["Workings parity", 7, 12], ["Faster start-up", 4, 5], ["Phone polish", 2, 9]].map(([title, itemsMerged, itemsTotal], i) => ({ id: `g${i}`, title: String(title), itemsMerged: Number(itemsMerged), itemsTotal: Number(itemsTotal) })),
   autos: [["Morning summary", true], ["Back up boards", true], ["Watch the release", false]].map(([name, enabled], i) => ({ id: `a${i}`, name: String(name), enabled: !!enabled })),
   projects: ["MultiZone", "House plans", "Electronics bench"].map((name, i) => ({ id: `p${i}`, name, updatedAt: -i })),
-  tabs: [], front: { title: CHATS[0]! },
+  tabs: [], notes: [], front: { title: CHATS[0]! },
 });
 const cardOf = (k: string) => ADD_GROUPS.flatMap((g) => g.cards).find((c) => c.key === k)!;
 

@@ -128,6 +128,13 @@ export const SETTINGS_INDEX: SettingsEntry[] = [
   {
     "tab": "appearance",
     "tabLabel": "Appearance",
+    "heading": "Start-up animation",
+    "description": "Plays each time you open MultiZone, while it loads. A click or a key skips it.",
+    "keywords": []
+  },
+  {
+    "tab": "appearance",
+    "tabLabel": "Appearance",
     "heading": "Background",
     "description": "Shows between the panes, and through them with glass on.",
     "keywords": [
@@ -160,9 +167,9 @@ export const SETTINGS_INDEX: SettingsEntry[] = [
       "Reset",
       "Gap between panes",
       "Corner roundness",
-      "Side columns stay narrow",
-      "In a very wide window, chats and boards get the room.",
-      "Side columns grow",
+      "Side columns keep their width",
+      "When the window changes size, chats and boards give or take the room.",
+      "Side columns grow and shrink",
       "They take the same share of any window."
     ]
   },
@@ -555,13 +562,8 @@ export const SETTINGS_INDEX: SettingsEntry[] = [
       "Actions",
       "Undo, share, export and more, along the top.",
       "Zoom and pages",
-      "Notebook",
-      "For boards with a recording.",
       "Add panel at the side",
       "Everything you can put on a board, beside it to drag from. Off, the Add button opens it over the tools.",
-      "Notebook side",
-      "Left",
-      "Right",
       "Button size",
       "Automatic: the same as the rest of the app.",
       "Automatic"
@@ -805,7 +807,7 @@ export const SETTINGS_INDEX: SettingsEntry[] = [
       "ready",
       "real chat",
       "Updates a second",
-      "How often a chat on a board shows its new words. Fewer saves battery. The chat you are in is always live.",
+      "New words on a board chat. Fewer saves battery.",
       "Live at once",
       "Cards and windows. The rest are still pictures, which use almost nothing."
     ]
@@ -874,8 +876,9 @@ export const SETTINGS_INDEX: SettingsEntry[] = [
       "keychain",
       "every agent command runs sandboxed",
       "normal rights",
-      "Commands write only in the project, added folders, temp and tool caches. They can use the network and read files, but not places with saved keys and passwords.",
+      "Commands write only in the project and a few safe folders.",
       "Not on this computer's system yet: commands run with your normal rights.",
+      "Those are the project, added folders, temp and tool caches. Commands can use the network and read files, but not places with saved keys and passwords.",
       "Unattended runs",
       "On for scheduled runs, compete and their sub-agents. Off in ordinary chats.",
       "Always",
@@ -888,7 +891,7 @@ export const SETTINGS_INDEX: SettingsEntry[] = [
     "tab": "agents",
     "tabLabel": "Runs",
     "heading": "When a model goes quiet",
-    "description": "A run nobody is watching gives up after this long, then tries again or fails. Local models get longer for long prompts. Your own chats keep waiting.",
+    "description": "A run nobody is watching gives up after this long.",
     "keywords": [
       "timeout",
       "hang",
@@ -896,6 +899,7 @@ export const SETTINGS_INDEX: SettingsEntry[] = [
       "no answer",
       "unattended",
       "silent provider",
+      "It then tries again or fails. Local models get longer for long prompts. Your own chats keep waiting.",
       "minutes (0 waits for ever)"
     ]
   },
@@ -913,11 +917,13 @@ export const SETTINGS_INDEX: SettingsEntry[] = [
     "tab": "agents",
     "tabLabel": "Runs",
     "heading": "Agent browser",
-    "description": "Used by zones with browser tools, in a throwaway profile with none of your logins, deleted when it closes. Empty: Chrome, Edge, Chromium or Brave. Submitting a form, signing in or paying follows the Submit approval rule.",
+    "description": "For zones with browser tools. Empty: Chrome, Edge, Chromium or Brave.",
     "keywords": [
       "chrome",
       "brave",
       "edge",
+      "logins",
+      "It runs in a throwaway profile with none of your logins, deleted when it closes. Submitting a form, signing in or paying follows the Submit approval rule.",
       "/Applications/Google Chrome.app/Contents/MacOS/Google Chrome",
       "Found automatically"
     ]
@@ -1241,6 +1247,8 @@ export const SETTINGS_INDEX: SettingsEntry[] = [
     "heading": "Scheduled runs",
     "description": "Prompts sent at set times. They run only while MultiZone is open.",
     "keywords": [
+      "This is a goal's check-in. The goal goes on without them, so its lead won't read your answers. To stop the goal, pause or cancel it on its page.",
+      "The chats it made stay. This can't be undone.",
       "enabled",
       "(the tray counts)",
       "New scheduled run",
@@ -1343,7 +1351,7 @@ export const SETTINGS_INDEX: SettingsEntry[] = [
     "tab": "savedRuns",
     "tabLabel": "Saved runs",
     "heading": "Saved runs",
-    "description": "A prompt with blanks to fill. Write {{name}} where a value goes and give it a default; open the run from ⌘K or by typing / in a chat.",
+    "description": "A prompt with blanks to fill. Write {{name}} where a value goes and give it a default; open the run from the command palette or by typing / in a chat.",
     "keywords": [
       "parameters",
       "New saved run",
@@ -1397,7 +1405,7 @@ export const SETTINGS_INDEX: SettingsEntry[] = [
     "tab": "voice",
     "tabLabel": "Dictation",
     "heading": "Dictation provider",
-    "description": "Any provider with an OpenAI-compatible /audio/transcriptions address, including a whisper server on this computer, which keeps recordings here.",
+    "description": "Any OpenAI-compatible provider that turns speech into words. A whisper server on this computer keeps recordings here.",
     "keywords": [
       "Using this computer (see above).",
       "Use a provider instead",
@@ -1422,6 +1430,8 @@ export const SETTINGS_INDEX: SettingsEntry[] = [
       "Model, e.g. whisper-1",
       "Live words while recording",
       "Shows words as they are spoken. A preview: the transcript after Stop replaces it. Uses some processor while recording.",
+      "Also lay the write-up out on its own pages",
+      "Off, the write-up stays in the notebook's card; Put on the board in its menu lays out one.",
       "Use provider speaker labels",
       "Uses the provider's speaker labels. Otherwise voices are told apart here."
     ]
@@ -1646,6 +1656,7 @@ export const SETTINGS_INDEX: SettingsEntry[] = [
     "heading": "Skills",
     "description": "Instructions a zone with the Skills tool loads when the description matches.",
     "keywords": [
+      "Zones and chats that use it lose it. This can't be undone.",
       "disabled until you enable",
       "New skill",
       "Import.md",
@@ -1780,12 +1791,11 @@ export const SETTINGS_INDEX: SettingsEntry[] = [
       "re-index",
       "documents",
       "Your files",
-      "Chats search this folder with the model below.",
+      "Chats search this folder by words, and by meaning too with the model below.",
       "No folder chosen yet.",
       "Change",
       "Choose",
       "Choose a folder first.",
-      "Pick a provider and model below first.",
       "Apply the model change below first.",
       "Read the folder's files so chats can search them.",
       "Reading…",
@@ -1888,13 +1898,17 @@ export const SETTINGS_INDEX: SettingsEntry[] = [
     "heading": "Stored memories",
     "description": "",
     "keywords": [
+      "Add a memory",
       "Search memories",
-      "Save as new",
+      "e.g. I take my coffee black",
+      "Every chat sees it, until you move it.",
+      "Save",
       "Cancel",
+      "Save as new",
       "No memory mentions that",
       "No memories yet",
       "Try another word.",
-      "Zones that remember things save them here, for you to read, pin or delete."
+      "Zones that remember things save them here, for you to read, pin or delete. You can add your own too."
     ]
   },
   {
@@ -1960,9 +1974,9 @@ export const SETTINGS_INDEX: SettingsEntry[] = [
       "reachable on this network",
       "this machine",
       "announcing as",
-      "Change this on the computer itself.",
       "Let other devices connect",
       "No network address right now, so nothing can reach it.",
+      "Change this on the computer itself.",
       "Devices on your network can then ask to pair with this computer.",
       "Other devices can reach MultiZone. Anything that can reach",
       "this computer",
@@ -1998,10 +2012,11 @@ export const SETTINGS_INDEX: SettingsEntry[] = [
     "tab": "remote",
     "tabLabel": "Phone & remote",
     "heading": "Pair a device",
-    "description": "Tap below, then pick this computer on the device.",
+    "description": "",
     "keywords": [
       "one-time code",
       "phone",
+      "Tap below, then pick this computer on the device.",
       "Turn on remote access first.",
       "Waiting for a device…",
       "On your phone, choose this computer. A code appears here.",
@@ -2022,13 +2037,14 @@ export const SETTINGS_INDEX: SettingsEntry[] = [
     "tab": "remote",
     "tabLabel": "Phone & remote",
     "heading": "Paired devices",
-    "description": "Signing one out leaves the others alone.",
+    "description": "",
     "keywords": [
       "revoke",
       "Remove",
       "Sign out",
       "It is already signed out; this takes it off the list.",
       "It is signed out at once and has to be paired again to come back.",
+      "Signing one out leaves the others alone.",
       "No devices paired yet."
     ]
   },
@@ -2151,24 +2167,28 @@ export const SETTINGS_INDEX: SettingsEntry[] = [
     "tab": "data",
     "tabLabel": "Data",
     "heading": "Privacy",
-    "description": "No account, telemetry or cloud sync. Apart from the update check, data leaves when you message a cloud model, search the web or connect a service; the statement lists every case.",
+    "description": "No account, telemetry or cloud sync.",
     "keywords": [
       "analytics",
       "keychain",
       "encrypted",
       "plain text",
+      "Apart from the update check, data leaves when you message a cloud model, search the web or connect a service; the privacy statement lists every case.",
       "Provider API keys are stored in plain text",
-      "in the database below, not encrypted and not in your system's keychain. Anyone who can open your user folder can read them."
+      ", readable by anyone who can open your user folder.",
+      "They are in the database below, not encrypted and not in your system's keychain."
     ]
   },
   {
     "tab": "data",
     "tabLabel": "Data",
     "heading": "Chat locks",
-    "description": "Lock a chat from its right-click menu. The app password opens every chat locked since you set it, even one with its own password. A locked chat is encrypted on disk, so a forgotten password loses it. Agents can lock a chat, never unlock one or set a password.",
+    "description": "Lock a chat from its menu. A forgotten password loses the chat.",
     "keywords": [
+      "encrypted",
       "idle",
       "tray",
+      "The app password opens every chat locked since you set it, even one with its own password. A locked chat is encrypted on disk. Agents can lock a chat, never unlock one or set a password.",
       "Lock again after",
       "Idle means no input on that screen, or the window is in the tray.",
       "minutes",
@@ -2187,9 +2207,33 @@ export const SETTINGS_INDEX: SettingsEntry[] = [
   {
     "tab": "data",
     "tabLabel": "Data",
-    "heading": "Speed report",
-    "description": "How fast MultiZone runs on this computer, and what it uses, as text to copy. It scrolls the open chat for two seconds. It holds no chats, names or file paths, and nothing is sent anywhere.",
+    "heading": "Updates",
+    "description": "",
     "keywords": [
+      "Version",
+      "is available",
+      "Downloading",
+      "is installed. Restart to finish. Words in a chat’s box or in a file are kept. A message you are editing, words in a locked chat, files attached to an unsent message and a board’s recording that isn’t saved yet are not, and answers still being written stop.",
+      "Couldn't restart:",
+      "You are on the latest version.",
+      "Couldn't check for updates:",
+      "Restart now",
+      "Download & install",
+      "Checking…",
+      "Check for updates",
+      "Checks GitHub shortly after launch. Sends nothing about you.",
+      "Show what's new",
+      "Shows the release notes after an update.",
+      "What's new in"
+    ]
+  },
+  {
+    "tab": "data",
+    "tabLabel": "Data",
+    "heading": "Speed report",
+    "description": "How fast MultiZone runs here, as text to copy. Nothing is sent.",
+    "keywords": [
+      "It also says what the app uses, and scrolls the open chat for two seconds. It holds no chats, names or file paths.",
       "Measuring…",
       "Make a speed report",
       "Copied",
@@ -2255,7 +2299,7 @@ export const SETTINGS_INDEX: SettingsEntry[] = [
     "tab": "data",
     "tabLabel": "Data",
     "heading": "Chats as files",
-    "description": "Every chat as an editable.md file. Change the title or a message there while MultiZone is open and the chat follows. Any other change is kept beside the file as \"your edit\".",
+    "description": "Every chat as an editable.md file.",
     "keywords": [
       "plaintext markdown storage",
       "store chats as markdown",
@@ -2265,6 +2309,7 @@ export const SETTINGS_INDEX: SettingsEntry[] = [
       "choose an output folder",
       "stop mirroring",
       "mirror all chats now",
+      "Change the title or a message there while MultiZone is open and the chat follows. Any other change is kept beside the file as \"your edit\".",
       "Keep each chat as a Markdown file",
       "Files are written again as each chat changes.",
       "Choose a folder below to start.",

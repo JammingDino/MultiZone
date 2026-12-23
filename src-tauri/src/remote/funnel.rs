@@ -111,7 +111,7 @@ pub(crate) fn cli_path() -> Option<PathBuf> {
 /// [`CLI_TIMEOUT`] and what it printed so far is the error.
 pub(crate) async fn run<S: AsRef<std::ffi::OsStr>>(cli: &Path, args: &[S]) -> Result<String, String> {
     use tokio::io::AsyncReadExt;
-    let mut child = tokio::process::Command::new(cli)
+    let mut child = crate::util::program::quiet(cli)
         .args(args)
         .stdin(std::process::Stdio::null())
         .stdout(std::process::Stdio::piped())
@@ -322,7 +322,7 @@ pub fn clean_up_after_crash(app_data_dir: &Path) {
 
 fn off_blocking() {
     let Some(cli) = cli_path() else { return };
-    let Ok(mut child) = std::process::Command::new(cli)
+    let Ok(mut child) = crate::util::program::no_window(&mut std::process::Command::new(cli))
         .args(["funnel", &format!("--https={FUNNEL_PORT}"), "off"])
         .stdin(std::process::Stdio::null())
         .stdout(std::process::Stdio::null())

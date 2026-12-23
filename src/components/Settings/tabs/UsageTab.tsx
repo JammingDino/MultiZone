@@ -1,3 +1,4 @@
+import { usageMoney } from "@/lib/format";
 import { useEffect, useMemo, useState } from "react";
 import { Sparkles } from "lucide-react";
 import { useApp } from "@/store/app";
@@ -7,24 +8,15 @@ import { NumberField } from "../controls";
 import { formatTokens } from "@/lib/format";
 import { ChartBlock } from "@/components/Renderers/ChartBlock";
 import type { ChartData } from "@/lib/chart";
-import type { LifetimeUsage, ModelPrice, UsageDay, UsageHistory, UsageTrends } from "@/lib/types";
+import type { LifetimeUsage, ModelPrice, ProjectUsage, UsageDay, UsageHistory, UsageTrends } from "@/lib/types";
 import { UsageNudgeCard } from "../UsageNudge";
-import { projection } from "@/lib/usagePace";
+import { dayKey, lastDays, projection } from "@/lib/usagePace";
 import { reportError } from "@/lib/reportError";
 
 const CLI_LABELS: Record<string, string> = { claude: "Claude Code", codex: "Codex" };
 const DAY_MS = 86_400_000;
 const WEEKDAYS = ["Mon", "Tue", "Wed", "Thu", "Fri", "Sat", "Sun"];
 const pct = (x: number) => Math.round(x * 1000) / 10;
-
-/** The local `YYYY-MM-DD` of `ms`, as the server keys `usage_daily`. */
-function dayKey(ms: number): string {
-  const d = new Date(ms);
-  return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, "0")}-${String(d.getDate()).padStart(2, "0")}`;
-}
-
-/** The last `n` days, oldest first. */
-const lastDays = (n: number) => Array.from({ length: n }, (_, i) => dayKey(Date.now() - (n - 1 - i) * DAY_MS));
 
 /** "7 Nov": a day the axis and the table can both print. */
 const short = (day: string) => new Date(`${day}T00:00`).toLocaleDateString([], { day: "numeric", month: "short" });
@@ -94,7 +86,6 @@ function tokensChart(daily: UsageDay[]): ChartData {
   };
 }
 
-const money = (n: number) => (n === 0 ? "$0" : n >= 100 ? `$${Math.round(n).toLocaleString("en-US")}` : n >= 1 ? `$${n.toFixed(2)}` : `$${n.toFixed(4)}`);
 
 function Headline({ label, value, hint }: { label: string; value: string; hint: string }) {
   return (
@@ -116,7 +107,7 @@ function Sums({ daily }: { daily: UsageDay[] }) {
         const requests = sum((d) => d.requests), cost = sum((d) => d.cost ?? 0), unpriced = rows.some((d) => d.cost === null);
         return (
           <Headline key={label} label={label} value={formatTokens(sum((d) => d.inputTokens + d.outputTokens))}
-            hint={`tokens · ${requests} request${requests === 1 ? "" : "s"}${cost ? ` · ${money(cost)}${unpriced ? "+" : ""}` : ""}`} />
+            hint={`tokens · ${requests} request${requests === 1 ? "" : "s"}${cost ? ` · ${usageMoney(cost)}${unpriced ? "+" : ""}` : ""}`} />
         );
       })}
     </div>
@@ -125,6 +116,9 @@ function Sums({ daily }: { daily: UsageDay[] }) {
 
 /** A chart with nothing in it yet (no windows this week, a CLI that reports no limits) isn't drawn. */
 const hasData = (c: ChartData) => c.series.some((s) => s.values.some((v) => v !== null && v > 0));
+
+/** Marks the row of a zone that is gone: one each, told apart by its id. */
+const DELETED = "deleted:";
 
 /** Tokens and cost over the 30 days, one row per zone or model, busiest first. */
 function TotalsTable({ title, rows, keyOf, priced, onPriced }: {
@@ -153,7 +147,7 @@ function TotalsTable({ title, rows, keyOf, priced, onPriced }: {
   return (
     <div className="mt-4">
       <div className="mb-1 text-xs font-medium">{title}</div>
-      <div className="overflow-x-auto rounded-md border border-[var(--color-border)]">
+      <div className="mz-totals overflow-x-auto rounded-md border border-[var(--color-border)]">
       <table className="w-full text-xs tabular-nums">
         <thead className="text-left text-[var(--color-text-muted)]">
           <tr>{heads.map((h, i) => <th key={h} className={`border-b border-[var(--color-border)] px-2 py-1 font-normal ${i >= 1 && i <= 6 ? "text-right" : ""}`}>{h}</th>)}</tr>
@@ -162,7 +156,7 @@ function TotalsTable({ title, rows, keyOf, priced, onPriced }: {
           {sorted.map(([key, g]) => (
             <tr key={key} className="border-b border-[var(--color-border)]/50 last:border-b-0">
               <td className="px-2 py-1">
-                {key}
+                {key.startsWith(DELETED) ? <span title={key.slice(DELETED.length)}>Deleted zone</span> : key}
                 {priced && <ZoneLinks zones={[...new Map(rows.filter((d) => keyOf(d) === key && d.zoneId && d.zoneName).map((d) => [d.zoneId, d.zoneName!]))]} />}
               </td>
               <td className="px-2 py-1 text-right">{g.requests}</td>
@@ -173,7 +167,7 @@ function TotalsTable({ title, rows, keyOf, priced, onPriced }: {
               </td>
               <td className="px-2 py-1 text-right">{formatTokens(g.output)}</td>
               <td className="px-2 py-1 text-right" title={g.unpriced && g.cost ? "Some days have no price or reported cost" : undefined}>
-                {g.unpriced && !g.cost ? "—" : `${money(g.cost)}${g.unpriced ? "+" : ""}`}
+                {g.unpriced && !g.cost ? "—" : `${usageMoney(g.cost)}${g.unpriced ? "+" : ""}`}
               </td>
               {priced && <td className="px-2 py-1"><PriceCell model={key} onSaved={onPriced} /></td>}
             </tr>
@@ -298,7 +292,7 @@ function AllTime({ lifetime: l }: { lifetime: LifetimeUsage }) {
 }
 
 interface Totals { requests: number; tokens: number; cost: number; unpriced: boolean }
-const costText = (t: Totals) => (t.unpriced && !t.cost ? "—" : `${money(t.cost)}${t.unpriced ? "+" : ""}`);
+const costText = (t: Totals) => (t.unpriced && !t.cost ? "—" : `${usageMoney(t.cost)}${t.unpriced ? "+" : ""}`);
 
 /**
  * Per day or week: the plan use it took, then each provider and model with
@@ -403,6 +397,61 @@ function PeriodRows({ label, rise, total, models, cell, onPlan }: { onPlan: bool
         );
       })}
     </>
+  );
+}
+
+const RANGES = [["Today", 1], ["7 days", 7], ["30 days", 30], ["All time", null]] as const;
+
+/** What each project's chats used, highest cost first; the rest under "No project". */
+function ByProject({ nonce }: { nonce: number }) {
+  const [days, setDays] = useState<number | null>(30);
+  const [usage, setUsage] = useState<ProjectUsage | null>(null);
+  useEffect(() => {
+    let live = true;
+    api.usageByProject(days).then((u) => { if (live) setUsage(u); }, reportError("Couldn't read the usage by project"));
+    return () => { live = false; };
+  }, [days, nonce]);
+  const short_of = days !== null && usage?.since && usage.since > lastDays(days)[0] ? usage.since : null;
+  return (
+    <div className="mt-4" data-testid="usage-by-project">
+      <div className="mb-1 flex flex-wrap items-center justify-between gap-1">
+        <div className="text-xs font-medium">By project</div>
+        <div className="flex gap-0.5 rounded-md border border-[var(--color-border)] p-0.5 text-xs">
+          {RANGES.map(([label, n]) => (
+            <button key={label} onClick={() => setDays(n)} aria-pressed={days === n}
+              className={`rounded px-2 py-0.5 coarse:min-h-10 ${days === n ? "bg-[var(--color-panel-hover)] text-[var(--color-text)]" : "text-[var(--color-text-muted)] hover:text-[var(--color-text)]"}`}>
+              {label}
+            </button>
+          ))}
+        </div>
+      </div>
+      {usage && !usage.projects.length ? (
+        <p className="text-xs text-[var(--color-text-muted)]">Nothing recorded yet.</p>
+      ) : usage && (
+        <div className="max-h-96 overflow-auto rounded-md border border-[var(--color-border)]">
+          <table className="w-full text-xs tabular-nums">
+            <thead className="sticky top-0 bg-[var(--color-panel)] text-left text-[var(--color-text-muted)]">
+              <tr>{["Project", "Cost", "Tokens"].map((h, i) => <th key={h} className={`border-b border-[var(--color-border)] px-2 py-1 font-normal ${i ? "text-right" : ""}`}>{h}</th>)}</tr>
+            </thead>
+            <tbody>
+              {usage.projects.map((p) => (
+                <tr key={p.projectId ?? ""} className="border-b border-[var(--color-border)]/50 last:border-b-0">
+                  <td className="px-2 py-1 [overflow-wrap:anywhere]">{p.name ?? "No project"}</td>
+                  <td className="px-2 py-1 text-right" title={p.unpriced && p.cost !== null ? "Some of it has no cost" : undefined}>
+                    {p.cost === null ? "—" : `${usageMoney(p.cost)}${p.unpriced ? "+" : ""}`}
+                  </td>
+                  <td className="px-2 py-1 text-right">{formatTokens(p.tokens)}</td>
+                </tr>
+              ))}
+            </tbody>
+          </table>
+        </div>
+      )}
+      <p className="mt-1 text-2xs text-[var(--color-text-muted)]">
+        A chat counts under the project it is in now; deleted chats count under No project.
+        {days === null ? " All time shows only costs the provider reported." : short_of ? ` Counted by project since ${short(short_of)}.` : ""}
+      </p>
+    </div>
   );
 }
 
@@ -533,11 +582,12 @@ export function UsageTab() {
         ) : (
           <>
             <PeriodTable daily={history.daily} plans={history.plans} />
-            <TotalsTable title="By zone" rows={days} keyOf={(d) => d.zoneName ?? (d.zoneId || "Quick chat (no zone)")} />
+            <TotalsTable title="By zone" rows={days} keyOf={(d) => d.zoneName ?? (d.zoneId ? DELETED + d.zoneId : "Quick chat (no zone)")} />
             <TotalsTable title="By model" rows={days} keyOf={(d) => d.model} priced onPriced={() => setNonce((n) => n + 1)} />
             {lifetime && <AllTime lifetime={lifetime} />}
           </>
         )}
+        <ByProject nonce={nonce} />
       </section>
 
       {clis.length === 0 && plans}

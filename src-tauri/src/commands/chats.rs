@@ -12,7 +12,7 @@ use tauri::{AppHandle, Emitter, State};
 /// `commands::messages` — `query_as::<Chat>` fails to decode if the list and the
 /// struct drift, so there must only ever be one of these.
 pub const CHAT_COLS: &str =
-    "id, title, zone_id, project_id, project_context_enabled, knowledge_enabled, perspective_mode, zone_layout, smart_routing, parent_chat_id, branched_from_message_id, initiated_by_zone_id, context_summary, context_summary_through, plan_mode, plan_entry, spend_limit, rolling_context_tokens, lock_kind, created_at, updated_at";
+    "id, title, zone_id, project_id, project_context_enabled, knowledge_enabled, perspective_mode, zone_layout, smart_routing, parent_chat_id, branched_from_message_id, initiated_by_zone_id, context_summary, context_summary_through, plan_mode, plan_entry, spend_limit, rolling_context_tokens, lock_kind, created_at, updated_at, archived_at, (SELECT pinned_at FROM pins WHERE kind = 'chat' AND pins.id = chats.id) AS pinned_at";
 
 /// The global default for whether new chats start with knowledge enabled, read
 /// from the `knowledgeDefaultEnabled` field of the `app_settings` JSON blob.
@@ -138,7 +138,7 @@ pub const UNTITLED: &str = "New Chat";
 /// Store a chat's title; with `only_if_untitled`, only over [`UNTITLED`].
 /// Whether it was written.
 async fn set_title(db: &sqlx::SqlitePool, id: &str, title: &str, only_if_untitled: bool) -> AppResult<bool> {
-    let done = sqlx::query(&format!("UPDATE chats SET title = ?1, updated_at = ?2 WHERE id = ?3 AND (?4 = 0 OR title = '{UNTITLED}')"))
+    let done = sqlx::query(&format!("UPDATE chats SET title = ?1, edited_at = ?2 WHERE id = ?3 AND (?4 = 0 OR title = '{UNTITLED}')"))
         .bind(title)
         .bind(now_ts())
         .bind(id)
@@ -161,7 +161,7 @@ pub async fn set_chat_zone(
 /// NULL) turns off smart routing, and a perspective promoted to primary stops
 /// being a perspective, or it would answer every message twice.
 pub async fn set_zone(db: &sqlx::SqlitePool, chat_id: &str, zone_id: Option<&str>) -> AppResult<()> {
-    sqlx::query("UPDATE chats SET zone_id = ?1, smart_routing = 0, updated_at = ?2 WHERE id = ?3")
+    sqlx::query("UPDATE chats SET zone_id = ?1, smart_routing = 0, edited_at = ?2 WHERE id = ?3")
         .bind(zone_id)
         .bind(now_ts())
         .bind(chat_id)
@@ -201,13 +201,13 @@ pub async fn set_chat_smart(
     smart: bool,
 ) -> AppResult<()> {
     if smart {
-        sqlx::query("UPDATE chats SET smart_routing = 1, zone_id = NULL, updated_at = ?1 WHERE id = ?2")
+        sqlx::query("UPDATE chats SET smart_routing = 1, zone_id = NULL, edited_at = ?1 WHERE id = ?2")
             .bind(now_ts())
             .bind(&id)
             .execute(&state.db)
             .await?;
     } else {
-        sqlx::query("UPDATE chats SET smart_routing = 0, updated_at = ?1 WHERE id = ?2")
+        sqlx::query("UPDATE chats SET smart_routing = 0, edited_at = ?1 WHERE id = ?2")
             .bind(now_ts())
             .bind(&id)
             .execute(&state.db)
@@ -223,7 +223,7 @@ pub async fn set_chat_project(
     chat_id: String,
     project_id: Option<String>,
 ) -> AppResult<()> {
-    let moved = sqlx::query("UPDATE chats SET project_id = ?1, updated_at = ?2 WHERE id = ?3")
+    let moved = sqlx::query("UPDATE chats SET project_id = ?1, edited_at = ?2 WHERE id = ?3")
         .bind(&project_id)
         .bind(now_ts())
         .bind(&chat_id)
@@ -243,7 +243,7 @@ pub async fn set_chat_project_context(
     enabled: bool,
 ) -> AppResult<()> {
     sqlx::query(
-        "UPDATE chats SET project_context_enabled = ?1, updated_at = ?2 WHERE id = ?3",
+        "UPDATE chats SET project_context_enabled = ?1, edited_at = ?2 WHERE id = ?3",
     )
     .bind(enabled)
     .bind(now_ts())
@@ -372,7 +372,7 @@ pub async fn set_chat_perspective_mode(
     crate::commands::messages::require_chat(&state.db, &chat_id).await?;
     // Only persist recognised values; treat anything else as "inherit".
     let mode = mode.filter(|m| m == "sequential" || m == "parallel");
-    sqlx::query("UPDATE chats SET perspective_mode = ?1, updated_at = ?2 WHERE id = ?3")
+    sqlx::query("UPDATE chats SET perspective_mode = ?1, edited_at = ?2 WHERE id = ?3")
         .bind(&mode)
         .bind(now_ts())
         .bind(&chat_id)
@@ -480,7 +480,7 @@ pub async fn set_models(db: &sqlx::SqlitePool, chat_id: &str, models: Vec<ModelR
         .await?;
         out.push(z);
     }
-    sqlx::query("UPDATE chats SET zone_id = ?1, smart_routing = 0, zone_layout = 'columns', updated_at = ?2 WHERE id = ?3")
+    sqlx::query("UPDATE chats SET zone_id = ?1, smart_routing = 0, zone_layout = 'columns', edited_at = ?2 WHERE id = ?3")
         .bind(&out[0].id)
         .bind(now)
         .bind(chat_id)
@@ -522,7 +522,7 @@ pub async fn set_chat_subagents(
     chat_id: String,
     zone_ids: Vec<String>,
 ) -> AppResult<()> {
-    let mut tx = state.db.begin().await?;
+    let mut tx = state.db.begin_with(crate::db::WRITE).await?;
     sqlx::query("DELETE FROM chat_subagents WHERE chat_id = ?1")
         .bind(&chat_id)
         .execute(&mut *tx)
@@ -535,7 +535,7 @@ pub async fn set_chat_subagents(
             .await?;
     }
     tx.commit().await?;
-    sqlx::query("UPDATE chats SET updated_at = ?1 WHERE id = ?2")
+    sqlx::query("UPDATE chats SET edited_at = ?1 WHERE id = ?2")
         .bind(now_ts())
         .bind(&chat_id)
         .execute(&state.db)
@@ -637,7 +637,7 @@ impl ForkScope {
     }
 
     /// Does this scope carry the source's child chats?
-    fn carries_children(self) -> bool {
+    pub(crate) fn carries_children(self) -> bool {
         matches!(self, Self::WithBranches | Self::All)
     }
 }
@@ -828,7 +828,7 @@ async fn copy_messages_and_attachments(
     // tool_call_id is the model-supplied id (not a row PK) so copying it verbatim
     // keeps tool calls matched within the branch. Map old→new ids for attachments.
     let msgs = sqlx::query_as::<_, Message>(
-        "SELECT id, chat_id, role, content, tool_calls, tool_call_id, reasoning, zone_id, active_zone_id, edited, created_at, consult_id, agents_asked, author, author_id, author_icon
+        "SELECT id, chat_id, role, content, tool_calls, tool_call_id, reasoning, zone_id, active_zone_id, edited, created_at, consult_id, agents_asked, author, author_id, author_icon, recalled_memories
          FROM messages WHERE chat_id = ?1 AND created_at <= ?2 ORDER BY created_at ASC",
     )
     .bind(src)
@@ -842,8 +842,8 @@ async fn copy_messages_and_attachments(
         id_map.insert(m.id.clone(), nid.clone());
         sqlx::query(
             "INSERT INTO messages
-               (id, chat_id, role, content, tool_calls, tool_call_id, reasoning, zone_id, active_zone_id, edited, created_at, consult_id, agents_asked, author, author_id, author_icon)
-             VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13, ?14, ?15, ?16)",
+               (id, chat_id, role, content, tool_calls, tool_call_id, reasoning, zone_id, active_zone_id, edited, created_at, consult_id, agents_asked, author, author_id, author_icon, recalled_memories)
+             VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13, ?14, ?15, ?16, ?17)",
         )
         .bind(&nid)
         .bind(dst)
@@ -861,6 +861,7 @@ async fn copy_messages_and_attachments(
         .bind(&m.author)
         .bind(&m.author_id)
         .bind(&m.author_icon)
+        .bind(&m.recalled_memories)
         .execute(db)
         .await?;
     }
@@ -1086,6 +1087,7 @@ pub async fn remove_answer(db: &sqlx::SqlitePool, chat_id: &str, zone_id: Option
 pub async fn delete_chat(app: AppHandle, state: State<'_, AppState>, id: String, password: Option<String>) -> AppResult<()> {
     crate::chat_lock::ensure_may_delete(&state.db, &id, password.as_deref()).await?;
     crate::chat_lock::hand_down(&state.db, &id).await?;
+    crate::archive::hand_down(&state.db, &id).await?;
     // A running turn would otherwise keep waiting on an approval no window can show any more.
     crate::commands::messages::cancel_chat(&app, &state.active_streams, &state.tool_approvals, &id).await;
     crate::browser::close(&id).await;
@@ -1141,7 +1143,7 @@ pub async fn get_messages(
 /// A chat's messages, oldest first: all of them, or the newest `last`.
 pub async fn read_messages(db: &sqlx::SqlitePool, chat_id: &str, last: Option<i64>) -> Result<Vec<Message>, sqlx::Error> {
     let mut rows = sqlx::query_as::<_, Message>(
-        "SELECT id, chat_id, role, content, tool_calls, tool_call_id, reasoning, zone_id, active_zone_id, edited, created_at, consult_id, agents_asked, author, author_id, author_icon
+        "SELECT id, chat_id, role, content, tool_calls, tool_call_id, reasoning, zone_id, active_zone_id, edited, created_at, consult_id, agents_asked, author, author_id, author_icon, recalled_memories
          FROM messages WHERE chat_id = ?1 ORDER BY created_at DESC, rowid DESC LIMIT ?2",
     )
     .bind(chat_id)
@@ -1691,11 +1693,12 @@ pub async fn home_chats(state: State<'_, AppState>, limit: Option<i64>) -> AppRe
 
 pub async fn home_chats_in(db: &SqlitePool, limit: i64) -> AppResult<Vec<HomeChat>> {
     // Sub-agents' chats are their leader's work, not a place to carry on from.
-    let rows: Vec<(String, i64, Option<String>)> = sqlx::query_as(
-        "SELECT c.id, c.updated_at, c.project_id FROM chats c
-          WHERE c.initiated_by_zone_id IS NULL AND EXISTS (SELECT 1 FROM messages m WHERE m.chat_id = c.id)
+    let rows: Vec<(String, i64, Option<String>)> = sqlx::query_as(&format!(
+        "{}SELECT c.id, c.updated_at, c.project_id FROM chats c
+          WHERE c.initiated_by_zone_id IS NULL AND c.id NOT IN gone AND EXISTS (SELECT 1 FROM messages m WHERE m.chat_id = c.id)
           ORDER BY c.updated_at DESC LIMIT ?1",
-    )
+        crate::archive::GONE
+    ))
     .bind(limit)
     .fetch_all(db)
     .await?;
@@ -1966,6 +1969,19 @@ mod fork_tests {
     use super::*;
     use serde_json::json;
 
+    /// A rename or a zone change is not activity: the chat keeps its place in the sidebar.
+    #[tokio::test]
+    async fn renaming_a_chat_leaves_its_place() {
+        let db = pool().await;
+        sqlx::query("INSERT INTO chats (id, title, created_at, updated_at) VALUES ('c', 'New Chat', 1, 1)").execute(&db).await.unwrap();
+        assert!(set_title(&db, "c", "Named", false).await.unwrap());
+        set_zone(&db, "c", None).await.unwrap();
+        let (title, moved, edited): (String, i64, Option<i64>) =
+            sqlx::query_as("SELECT title, updated_at, edited_at FROM chats WHERE id = 'c'").fetch_one(&db).await.unwrap();
+        assert_eq!((title.as_str(), moved), ("Named", 1));
+        assert!(edited.is_some_and(|e| e > 1));
+    }
+
     async fn pool() -> SqlitePool {
         let pool = SqlitePool::connect("sqlite::memory:").await.unwrap();
         crate::db::MIGRATOR.run(&pool).await.unwrap();
@@ -1996,7 +2012,7 @@ mod fork_tests {
         chat(&pool, "a", None, None).await;
         for (id, ts) in [("m1", 1), ("m2", 2), ("m3", 3)] { msg(&pool, id, "a", ts).await; }
         let left = || async { sqlx::query_scalar::<_, String>("SELECT id FROM messages ORDER BY id").fetch_all(&pool).await.unwrap() };
-        let mut tx = pool.begin().await.unwrap();
+        let mut tx = pool.begin_with(crate::db::WRITE).await.unwrap();
         assert!(remove_from(&mut tx, "other", "m2").await.is_err(), "another chat's message");
         let (from, mut ids) = remove_from(&mut tx, "a", "m2").await.unwrap();
         ids.sort();
@@ -2294,7 +2310,7 @@ pub async fn set_chat_rolling_context(
     chat_id: String,
     tokens: Option<i64>,
 ) -> AppResult<()> {
-    sqlx::query("UPDATE chats SET rolling_context_tokens = ?1, updated_at = ?2 WHERE id = ?3")
+    sqlx::query("UPDATE chats SET rolling_context_tokens = ?1, edited_at = ?2 WHERE id = ?3")
         .bind(tokens.map(|n| n.max(0)))
         .bind(now_ts())
         .bind(&chat_id)

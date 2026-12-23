@@ -14,6 +14,7 @@
 //   --panes   chats open side by side, plus a board at 4 (default 1)
 //   --rep     how many times each in-use step is repeated in a round (5)
 //   --runs    how many launches to time (after two unmeasured ones that warm the disk cache and set the last screen)
+//   --anim    the start-up animation (none: the numbers are the app's own); without --screen
 //   --use     how many times to play the in-use steps (driver.js)
 //   --dist    a built page (a dist folder) to show instead of the binary's own: one binary can then time many versions of the
 //             page. Only with --screen, and only for the steps in use: its start-up is slowed by being handed over.
@@ -27,6 +28,8 @@
 //             long: the steps a speed report showed frames over 50 ms in (R28): start-up on three panes with tabs behind and two
 //             boards of 1,500 strokes, pictures and PDF pages, opening chats and boards, switching tabs, home, Settings, palette.
 //             Each step's row says its frames over 50 ms; run it at --screen laptop --cpu 4 and --screen 4k, with --capped
+//             move: from the press to the right thing on screen, to the last change, the longest stretch of work and what jumped, for short, long,
+//             code, table, picture and maths chats, boards, Settings, a project and home, each new and seen (T203)
 //   --capped  frames at the screen's pace (vsync), as a person sees them, instead of flat out: a frame's length is then what
 //             the speed report counts. Flat out, frames that only wait for the compositor are counted long too
 //   --profile adds a CPU profile to the traced round (slower; for finding causes, not for numbers)
@@ -38,7 +41,8 @@ import { existsSync, mkdirSync, readFileSync, writeFileSync, chmodSync, rmSync, 
 import { homedir, tmpdir, loadavg } from "node:os";
 import { basename, join } from "node:path";
 import { createInterface } from "node:readline";
-import { mixedAnswer, userTurn } from "../seed-content.mjs";
+import { crc32, deflateSync } from "node:zlib";
+import { mixedAnswer, prose, rng, userTurn } from "../seed-content.mjs";
 import { BOARDS, CANVASES, playBoard, seedBoards } from "./board.mjs";
 import { breakdown, browser, perFrame, SCREENS } from "./chromium.mjs";
 
@@ -119,7 +123,7 @@ UPDATE settings SET value=json_set(value,'$.openIn','window','$.apiEnabled',json
 }
 
 // ── Run ──
-const LONG = opt("steps", "") === "long", CAPPED = argv.includes("--capped");
+const LONG = opt("steps", "") === "long", MOVE = opt("steps", "") === "move", CAPPED = argv.includes("--capped");
 /** A small PDF of `n` pages, so the busy boards' PDF pages have a file behind them to sharpen from. */
 const pdfFile = (n) => {
   const objs = ["<< /Type /Catalog /Pages 2 0 R >>", `<< /Type /Pages /Kids [${Array.from({ length: n }, (_, i) => `${3 + 2 * i} 0 R`).join(" ")}] /Count ${n} >>`];
@@ -140,6 +144,43 @@ function seedBusy() {
   const v = q(JSON.stringify(items).replaceAll("PICTURE", pic));
   sql(["PRAGMA trusted_schema=ON;", "BEGIN;", ...[1, 2, 3].map((i) => `INSERT OR REPLACE INTO boards(id,title,items,paper,pages,created_at,updated_at) VALUES('pb-busy-${i}','Busy board ${i}',${v},'dots','[]',${T0 + 100 + i},${T0 + 100 + i});`), "COMMIT;"].join("\n"));
 }
+/** A photo-like picture as the app sends one (1280 px on its long side, about 360 KB), so it costs what one does to read, decode and draw. */
+const photo = (seed) => {
+  const w = 1280, h = 960, raw = Buffer.alloc((w * 3 + 1) * h);
+  for (let y = 0; y < h; y++) for (let x = 0; x < w; x++) { const i = y * (w * 3 + 1) + 1 + x * 3, n = x % 8 || y % 8 ? 0 : ((x * 7 + y * 13 + seed * 31) ^ (x * y)) & 15; raw[i] = (x >> 3) + n; raw[i + 1] = (y >> 3) + n + seed * 9; raw[i + 2] = ((x + y) >> 4) + n; }
+  const chunk = (type, data) => { const b = Buffer.concat([Buffer.from(type), data]), len = Buffer.alloc(4), crc = Buffer.alloc(4); len.writeUInt32BE(data.length); crc.writeUInt32BE(crc32(b)); return Buffer.concat([len, b, crc]); };
+  const head = Buffer.alloc(13); head.writeUInt32BE(w, 0); head.writeUInt32BE(h, 4); head.set([8, 2, 0, 0, 0], 8);
+  return "data:image/png;base64," + Buffer.concat([Buffer.from([137, 80, 78, 71, 13, 10, 26, 10]), chunk("IHDR", head), chunk("IDAT", deflateSync(raw)), chunk("IEND", Buffer.alloc(0))]).toString("base64");
+};
+/** What each kind of chat for `--steps move` holds, as [user, answer] for turn i. */
+const KINDS = {
+  short: { turns: 2, of: (i) => [userTurn(i), prose(rng(i), 40)] },
+  long: { turns: 200, of: (i) => [userTurn(i), mixedAnswer(i) + (i % 6 === 0 ? MATHS : "")] },
+  code: { turns: 8, of: (i) => [userTurn(i), `${prose(rng(i), 30)}\n\n\`\`\`${i % 2 ? "ts" : "python"}\n${Array.from({ length: 50 }, (_, k) => (i % 2 ? `export const step${k} = async (input: string[], limit = ${k}) => input.filter((s) => s.length > limit).map((s) => \`\${s}-${k}\`); // ${prose(rng(i * k), 4)}` : `def step_${k}(rows: list[str], limit: int = ${k}) -> dict:\n    return {"n": len(rows), "s": [r for r in rows if len(r) > limit]}  # ${prose(rng(i * k), 4)}`)).join("\n")}\n\`\`\`\n\n${prose(rng(i + 9), 25)}`] },
+  table: { turns: 8, of: (i) => [userTurn(i), `${prose(rng(i), 30)}\n\n| Item | Count | Share | Owner | Note |\n| --- | ---: | ---: | --- | --- |\n${Array.from({ length: 20 }, (_, k) => `| row ${k} | ${(k * 7919 * i) % 1000} | ${(k * 31) % 100}% | team ${k % 5} | ${prose(rng(i * 100 + k), 6)} |`).join("\n")}\n`] },
+  picture: { turns: 6, of: (i) => [userTurn(i), prose(rng(i), 60)], pics: true },
+  maths: { turns: 8, of: (i) => [userTurn(i), Array.from({ length: 5 }, (_, k) => `${prose(rng(i * 10 + k), 12)} With $x_{${k}} = \\frac{-b \\pm \\sqrt{b^2 - 4ac}}{2a}$ and $\\lambda_{${i}} \\in \\mathbb{R}$:\n\n$$\\int_0^{\\infty} \\frac{x^{${k + 2}} e^{-x}}{1 + \\sum_{j=1}^{n} \\alpha_j x^j}\\,dx = \\begin{pmatrix} a_{11} & a_{12} \\\\ a_{21} & a_{22} \\end{pmatrix} \\prod_{k=1}^{${i + 2}} \\Gamma(k)$$`).join("\n\n")] },
+};
+const EACH = 3, MOVE_PROJECT = "Move project";
+/** Chats of each kind, newest in the list, and a project with chats of its own. */
+function seedMoves() {
+  const zone = sql("select id from zones where name='Perf zone'").trim(), at0 = T0 + (CHATS + 50) * 60000;
+  const out = ["PRAGMA trusted_schema=ON;", "BEGIN;", "DELETE FROM messages WHERE chat_id LIKE 'mv-%';", "DELETE FROM chats WHERE id LIKE 'mv-%';", `INSERT OR IGNORE INTO projects(id,name,created_at,updated_at) VALUES('mv-project','${MOVE_PROJECT}',${T0},${T0});`];
+  let c = 0;
+  const chat = (id, name, k, project) => {
+    const at = at0 + ++c * 60000;
+    out.push(`INSERT INTO chats(id,title,zone_id,project_id,created_at,updated_at) VALUES('${id}',${q(name)},${q(zone)},${project ? q(project) : "NULL"},${at},${at});`);
+    for (let i = 1; i <= k.turns; i++) {
+      const [u, a] = k.of(i + c * 211);
+      const ask = JSON.stringify([{ type: "text", text: u }, ...(k.pics ? [{ type: "image_url", image_url: { url: photo(i + c * 7) } }] : [])]);
+      out.push(`INSERT INTO messages(id,chat_id,role,content,created_at) VALUES('${id}-${2 * i - 1}','${id}','user',${q(ask)},${at + 2 * i - 1}),('${id}-${2 * i}','${id}','assistant',${text(a)},${at + 2 * i});`);
+    }
+  };
+  for (const [name, k] of Object.entries(KINDS)) for (let n = 1; n <= EACH; n++) chat(`mv-${name}-${n}`, `Move ${name} chat ${n}`, k);
+  for (let n = 1; n <= 12; n++) chat(`mv-in-${n}`, `Project chat ${n}`, KINDS.short, "mv-project");
+  chat("mv-base", "Move base chat", KINDS.short); // last, so the newest: at the top of the list
+  sql([...out, "COMMIT;"].join("\n"));
+}
 const recent = (n) => title(CHATS - n);
 const CFG = {
   rep: +opt("rep", 5), panes: PANES,
@@ -152,6 +193,8 @@ const CFG = {
   boards: ["Perf board 20", "Perf board 19", "Perf board 18"],
   busy: ["Busy board 1", "Busy board 3"],
   queries: ["quick", "lazy", "panel"],
+  move: { base: { title: "Move base chat", last: `mv-base-${2 * KINDS.short.turns}` }, project: MOVE_PROJECT, boards: ["Busy board 1", "Busy board 3", "Perf board 20"],
+    kinds: Object.fromEntries(Object.entries(KINDS).map(([name, k]) => [name, Array.from({ length: EACH }, (_, n) => ({ title: `Move ${name} chat ${n + 1}`, last: `mv-${name}-${n + 1}-${2 * k.turns}` }))])) },
   stream: "mix=12 maths=1 tokens=1500 delay=8 go",
 };
 const webkit = () => { try { return execFileSync("pgrep", ["-f", "WebKit.framework/Versions/A/XPCServices"]).toString().trim().split("\n"); } catch { return []; } };
@@ -166,7 +209,7 @@ async function run(cfg, after) {
   if (how) console.error(`  run ended early: ${how}\n${a.err()}`);
   if (after) got.push(await after(a, before));
   await a.stop(); await sleep(600);
-  for (const s of got.filter((o) => o.k === "startup")) for (const k of Object.keys(s.at)) s.at[k] += s.origin - a.t0;
+  for (const s of got.filter((o) => o.k === "startup")) { s.page = s.origin - a.t0; for (const k of Object.keys(s.at)) s.at[k] += s.page; }
   return got;
 }
 /** The app, and a Chromium signed in to the page it serves; `js` runs before the app's own code. */
@@ -196,7 +239,7 @@ async function openPage(js) {
 async function surface(cfg) {
   const got = [], js = `window.__MZ_PERF=${JSON.stringify({ ...cfg, sink: "console" })};\n` + readFileSync(join(HERE, "driver.js"), "utf8");
   const { a, b, origin, before, ident } = await openPage(js.replace(`"what":"${cfg.what}"`, '"what":"startup"'));
-  let end; b.on("Runtime.consoleAPICalled", (e) => { const t = String(e.args[0]?.value ?? ""); if (t.startsWith("[mzperf] ")) { const o = JSON.parse(decodeURIComponent(t.slice(9))); got.push(o); if (o.k === "end") end?.(); } });
+  let end; b.on("Runtime.consoleAPICalled", (e) => { const t = String(e.args[0]?.value ?? ""); if (t.startsWith("[mzperf] ")) { const o = JSON.parse(decodeURIComponent(t.slice(9))); got.push(o); if (o.k === "fail" || process.env.MZ_PERF_SAY) console.log(`  ${JSON.stringify(o).slice(0, 300)}`); if (o.k === "end") end?.(); } });
   const visit = async (trace) => {
     const done = new Promise((r) => (end = r)), stop = trace ? await b.trace(PROFILE_JS) : null;
     await b.cdp("Page.navigate", { url: origin + "/" });
@@ -245,6 +288,10 @@ function report(all) {
   const over = all.filter((o) => o.k === "step").flatMap((o) => (o.loafs ?? []).map(([d, w]) => [d, o.name, w])).sort((x, y) => y[0] - x[0]);
   if (over.length) console.log(`frames over 50 ms in the steps: ${over.length}, longest:\n${over.slice(0, 8).map(([d, n, w]) => `  ${d} ms  ${n}  (${w})`).join("\n")}`);
   for (const n of by("keys")) { const s = all.filter((o) => o.k === "keys" && o.name === n); row(`${n}: work`, s.flatMap((o) => o.work)); row(`${n}: to paint`, s.flatMap((o) => o.paint)); }
+  for (const n of by("move")) {
+    const s = all.filter((o) => o.k === "move" && o.name === n);
+    for (const [k, what] of [["seen", "press to shown"], ["full", "press to full strength"], ["settled", "press to settled"], ["busy", "longest stretch of work"], ["ready", "press to typing"]]) row(`${n}: ${what}`, s.map((o) => o[k]).filter(Number.isFinite), k === "settled" ? `jumps ${pct(s.map((o) => o.shift), 50)}, worst ${Math.max(...s.map((o) => o.shift))}` : "");
+  }
   const budget = SCREENS[SCREEN]?.budget ?? 17.5;
   for (const n of by("frames")) { const s = all.filter((o) => o.k === "frames" && o.name === n), g = s.flatMap((o) => o.gaps); row(`${n}: frame`, g, `over budget ${Math.round(100 * g.filter((x) => x > budget).length / g.length)}%, ${s[0].nodes} nodes`); }
   row("memory after use, MB", all.filter((o) => o.k === "memory").map((o) => o.total));
@@ -261,7 +308,8 @@ function finish() {
 const mock = spawn("node", [join(HERE, "../mock-provider.mjs"), "--port", String(MOCK)], { stdio: "ignore" }); children.add(mock);
 if (opt("fresh") !== undefined || argv.includes("--fresh")) rmSync(DATA, { recursive: true, force: true });
 if (!existsSync(DB) || sql("select count(*) from chats where id like 'pc-%'").trim() === "0") { console.log(`seeding ${PROFILE}…`); await seed(); }
-if (LONG) seedBusy();
+if (LONG || MOVE) seedBusy();
+if (MOVE) seedMoves();
 
 // What the last run's streamed answers added, so every run times the same chats.
 sql("PRAGMA trusted_schema=ON; DELETE FROM messages WHERE chat_id LIKE 'pc-%' AND id NOT LIKE 'pm-%';");
@@ -337,6 +385,7 @@ if (SCREEN) {
 
 // The last screen: the chat the next launch opens on. The window keeps its layout in its own storage.
 sql("UPDATE settings SET value=json_set(value,'$.openIn','window') WHERE key='app_settings';");
+sql(`INSERT INTO settings(key,value) VALUES('theme',json_object('startupAnimation',${q(opt("anim", "none"))})) ON CONFLICT(key) DO UPDATE SET value=json_set(value,'$.startupAnimation',${q(opt("anim", "none"))});`);
 {
   const a = launch(null); await apiUp(); await sleep(2500);
   await api("/layout/show", "POST", { tab: BIG ? "chat:pc-big" : `chat:pc-${CHATS - 1}`, show: "tab" });
@@ -346,8 +395,8 @@ await run({ ...CFG, what: "startup" });
 console.log(`${LABEL} (${SEED}), load ${loadavg()[0].toFixed(1)}`);
 for (let i = 0; i < RUNS; i++) raw.startup.push(await run({ ...CFG, what: "startup" }));
 const col = (f) => raw.startup.map(f).filter(Number.isFinite);
-for (const m of ["main", "setup", "state", "shown", "setup done"]) row(`start: rust ${m}`, col((g) => g.find((o) => o.k === "rust" && o.name === m)?.at));
-row("start: page created", col((g) => { const s = g.find((o) => o.k === "startup"); return s && s.at.shell !== undefined ? s.origin - 0 : NaN; }).map((v, i) => v - raw.startup[i].t0).filter(Number.isFinite));
+for (const m of ["main", "setup", "state", "opened", "shown", "setup done"]) row(`start: rust ${m}`, col((g) => g.find((o) => o.k === "rust" && o.name === m)?.at));
+row("start: page created", col((g) => g.find((o) => o.k === "startup")?.page));
 for (const m of ["fcp", "shell", "shell seen", "sidebar", "sidebar seen", "type", "type seen", "chat", "chat seen"]) row(`start: ${m}`, col((g) => g.find((o) => o.k === "startup")?.at[m]));
 
 for (let i = 0; i < USE; i++) raw.use.push(await run({ ...CFG, what: "use" }, async (a, before) => {

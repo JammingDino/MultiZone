@@ -874,27 +874,27 @@ input[type="color"]:hover { border-color: var(--color-accent); }
  * A sheet flows across columns; a heading stays with what follows it, and
  * nothing small is split across a column break. Headings are tighter than in a
  * message, because a cheat sheet is dense on purpose. */
-.mz-sheet h1,
-.mz-sheet h2,
-.mz-sheet h3,
-.mz-sheet h4 {
+.mz-cheatsheet h1,
+.mz-cheatsheet h2,
+.mz-cheatsheet h3,
+.mz-cheatsheet h4 {
   break-after: avoid;
 }
-.mz-sheet .markdown > h2 {
+.mz-cheatsheet .markdown > h2 {
   margin-top: 1em;
   padding-bottom: 0.15em;
   border-bottom: 1px solid var(--color-border);
   color: var(--color-accent);
 }
-.mz-sheet .markdown > h2:first-child {
+.mz-cheatsheet .markdown > h2:first-child {
   margin-top: 0;
 }
-.mz-sheet li,
-.mz-sheet table,
-.mz-sheet .mz-datatable,
-.mz-sheet pre,
-.mz-sheet blockquote,
-.mz-sheet .katex-display {
+.mz-cheatsheet li,
+.mz-cheatsheet table,
+.mz-cheatsheet .mz-datatable,
+.mz-cheatsheet pre,
+.mz-cheatsheet blockquote,
+.mz-cheatsheet .katex-display {
   break-inside: avoid;
 }
 
@@ -1377,138 +1377,22 @@ html.shadows .mz-chrome-cluster {
   .mz-indeterminate { animation-duration: 2.4s; }
 }
 
-/* ===== View transitions =====
-   Opening the first chat used to swap the landing view for the conversation in
-   one frame: a header, a meta strip and a thread all appeared at once where a
-   moment ago there had been a greeting and a single box. The panels are the same
-   panels either way, so the change is announced rather than explained — these
-   are short entrance animations that let the eye follow what moved where.
-   Everything here is decoration, so it is dropped entirely for anyone who has
-   asked their system for less motion. */
-@keyframes mz-view-in {
-  from { opacity: 0; transform: translateY(6px); }
-  to   { opacity: 1; transform: none; }
-}
-@keyframes mz-drop-in {
-  from { opacity: 0; transform: translateY(-8px); }
-  to   { opacity: 1; transform: none; }
-}
+/* A chat, the home screen and every other tab show at full strength in their first frame: the 240 ms rise from nothing
+   they had was most of the wait for a new chat (T203). Only the start-up screen still fades. */
 @keyframes mz-fade-in {
   from { opacity: 0; }
   to   { opacity: 1; }
 }
-/* The conversation arriving: the thread rises into place, the header drops from
-   under the title bar, and the composer follows a beat later so the eye lands on
-   it last — it is where the user is about to type.
+.mz-fade-in    { animation: mz-fade-in 200ms 120ms ease-out backwards; }
+@media (prefers-reduced-motion: reduce) { .mz-fade-in { animation: none; } }
 
-   `backwards`, never `forwards`/`both`. A *filling* animation on opacity or
-   transform keeps applying after it ends, and an element with an animation on
-   either is a stacking context for as long as that lasts — which in 0.12.3 trapped
-   every header dropdown inside the un-positioned header, where the `position:
-   relative` message thread painted over the top of it. Menus appeared under the
-   transcript and could not be clicked. The final keyframe is the element's natural
-   state (opaque, untransformed), so filling forwards bought nothing: ending the
-   animation cleanly leaves the same pixels and no stacking context. */
-.mz-view-in    { animation: mz-view-in 240ms cubic-bezier(0.22, 0.61, 0.36, 1) backwards; }
-.mz-drop-in    { animation: mz-drop-in 220ms cubic-bezier(0.22, 0.61, 0.36, 1) backwards; }
-.mz-fade-in    { animation: mz-fade-in 200ms ease-out backwards; }
-.mz-delay-60   { animation-delay: 60ms; }
-.mz-delay-120  { animation-delay: 120ms; }
-
-@media (prefers-reduced-motion: reduce) {
-  .mz-view-in, .mz-drop-in, .mz-fade-in { animation: none; }
-}
-/* Not while the page is hidden, and not again for those mounted then (main.tsx). */
-:root[data-page-hidden] :is(.mz-view-in, .mz-drop-in, .mz-fade-in),
-:is(.mz-view-in, .mz-drop-in, .mz-fade-in)[data-entered] { animation: none; }
-
-/* ===== Boot splash =====
-   The window paints before the store has read the theme, so a light-mode install
-   used to flash a dark panel on every launch (see `index.html`'s pre-paint
-   restore, which fixes the palette itself). This covers the rest of the gap —
-   the chat list, the background canvas, fonts — with the app's own mark being
-   drawn, and gets out of the way inside a second.
-
-   It is drawn on the user's own appearance by painting no background at all:
-   while it is up, everything else in the app is invisible, so the window's
-   backdrop (body::before: colour, gradient, drift, see-through alpha) is what
-   shows behind the mark. When it leaves, the app fades in over that same
-   backdrop and the mark fades out — no colour can change, because the
-   background never does. Opacity rather than visibility, so a field that
-   focuses itself on mount still gets the focus; `!important` because the
-   background effect sets its own opacity inline, and it arriving mid-splash
-   is exactly the assembling the splash is there to hide.
-   A sibling selector, not :has(): a :has() whose subject could be any element
-   made every DOM insertion re-check the whole page, ~100ms in a long chat. And a
-   class on its right, not `*`: with that, anything put in before the end of any
-   element, for as long as the app ran, restyled all of that element. */
-.mz-splash[data-state="in"] ~ .mz-behind-splash { opacity: 0 !important; }
-/* A launch that is ready within 200 ms (BootSplash's MARK_AFTER_MS) shows no mark at all. */
-.mz-splash[data-state="in"] { animation: mz-fade-in 120ms 200ms ease-out both; }
-.mz-splash[data-state="out"] ~ .mz-behind-splash { animation: mz-fade-in 260ms ease-out both; }
-.mz-splash[data-state="out"] { animation: mz-fade-in 260ms ease-out reverse both; }
-
-/* A soft pool of the accent behind the mark, so it reads as lit rather than
-   printed on the background. */
-.mz-splash-halo {
-  position: absolute;
-  width: 22rem;
-  height: 22rem;
-  border-radius: 50%;
-  background: radial-gradient(closest-side, color-mix(in srgb, var(--color-accent) 26%, transparent), transparent);
-  animation: mz-splash-halo 700ms 200ms cubic-bezier(0.22, 0.61, 0.36, 1) both;
-}
-@keyframes mz-splash-halo { from { opacity: 0; transform: scale(0.7); } }
-
-/* With glass on, the mark sits on a pane of the same glass the panes use. It
-   rises in with the halo, so a launch whose first frames stall shows the
-   backdrop alone rather than an empty tile. */
-.mz-splash-tile {
-  padding: 1.25rem;
-  border-radius: 1.75rem;
-  animation: mz-splash-rise 420ms 200ms cubic-bezier(0.22, 0.61, 0.36, 1) both;
-}
-@keyframes mz-splash-rise { from { opacity: 0; transform: scale(0.92); } }
-html.glass .mz-splash-tile {
-  background: color-mix(in srgb, var(--mz-pane-tint, var(--color-bg)) var(--mz-pane-alpha), transparent);
-  backdrop-filter: blur(var(--mz-blur)) saturate(var(--mz-saturate));
-  -webkit-backdrop-filter: blur(var(--mz-blur)) saturate(var(--mz-saturate));
-  box-shadow: var(--mz-glass-edge);
-}
-
-.mz-splash-mark {
-  overflow: visible;
-  filter: drop-shadow(0 0 10px color-mix(in srgb, var(--color-accent) 55%, transparent));
-}
-.mz-splash-mark path {
-  fill: none;
-  stroke: var(--color-accent);
-  stroke-linecap: round;
-  stroke-linejoin: round;
-  stroke-dasharray: 100 101;
-  animation: mz-splash-draw 480ms 200ms cubic-bezier(0.4, 0, 0.2, 1) both;
-}
-@keyframes mz-splash-draw { from { stroke-dashoffset: 100; } to { stroke-dashoffset: 0; } }
-
-/* A glint that runs along the finished stroke once. */
-.mz-splash-mark path.mz-splash-sheen {
-  stroke: color-mix(in srgb, white 75%, var(--color-accent));
-  stroke-dasharray: 12 200;
-  animation: mz-splash-sheen 420ms 500ms ease-in-out both;
-}
-@keyframes mz-splash-sheen {
-  0%   { stroke-dashoffset: 12; opacity: 0; }
-  25%  { opacity: 0.9; }
-  75%  { opacity: 0.9; }
-  100% { stroke-dashoffset: -100; opacity: 0; }
-}
-
-/* Reduced motion: the finished mark, no glint, and only the fades. */
-@media (prefers-reduced-motion: reduce) {
-  .mz-splash-mark path, .mz-splash-halo, .mz-splash-tile { animation: none; }
-  .mz-splash-mark path { stroke-dashoffset: 0; }
-  .mz-splash-mark path.mz-splash-sheen { display: none; }
-}
+/* ===== Start-up =====
+   While the start-up animation plays (lib/bootSplash.ts, on a canvas of its own) the app is on the page but clear, so what
+   shows behind the mark is the window's backdrop (body::before: colour, gradient, drift, see-through alpha), and when the mark
+   goes no colour can change. Opacity rather than visibility, so a field that focuses itself on mount still gets the focus. The
+   curve is the canvas's own (lib/splash.ts appOpacity). `.mz-overlay`: a dialog that opens at launch is outside #root. */
+html[data-splash="in"] :is(#root, .mz-overlay) { opacity: 0; }
+html[data-splash="out"] :is(#root, .mz-overlay) { transition: opacity 260ms cubic-bezier(0.333, 1, 0.667, 1); }
 
 /* ===== Plan prose =====
    A step's specification (0.14.6) is Markdown rendered inside a bounded panel,
@@ -1640,7 +1524,7 @@ html.glass .mz-splash-tile {
    (`data-tone`) and wears that state's colours of the theme (lib/gridTheme.ts toneCss: --gc-fill, -edge, -text, -word, -chip,
    -ring). No blur: each card is a still layer of its own, cheap to slide and stack. */
 /* clip, not hidden: a control in a card that takes the focus must not scroll the cards away from their boxes on the canvas. */
-.mz-gc-host { position: absolute; inset: 0; overflow: hidden; overflow: clip; pointer-events: none; contain: strict; }
+.mz-gc-host { position: absolute; inset: 0; overflow: hidden; overflow: clip; pointer-events: none; contain: strict; --cell: initial; /* the bars' size stops here: with it passed on, the bars growing for a finger worked out the style of every word in every card again */ }
 .mz-gc-layer { position: absolute; left: 0; top: 0; width: 100%; height: 100%; transform-origin: 0 0; will-change: transform; }
 .mz-gc {
   position: absolute; left: 0; top: 0; box-sizing: border-box; overflow: hidden; contain: strict; will-change: transform; transform-origin: 0 0;
@@ -1809,6 +1693,9 @@ html.glass .mz-splash-tile {
 .mz-wg-askt:hover .mz-wg-what { text-decoration: underline; text-decoration-thickness: 1px; text-underline-offset: 3px; }
 .mz-wg-what { font-weight: 600; font-size: 14px; line-height: 19px; display: -webkit-box; -webkit-line-clamp: var(--what, 2); -webkit-box-orient: vertical; overflow: hidden; overflow-wrap: anywhere; }
 .mz-wg-from { display: flex; gap: 8px; font-size: 12px; line-height: 17px; color: var(--mute); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; } .mz-wg-from > span { min-width: 0; overflow: hidden; text-overflow: ellipsis; }
+.mz-wg-lines { display: block; margin-top: 6px; } .mz-wg-lines > span { display: block; position: relative; height: 20px; padding-left: 14px; font-size: 12.5px; line-height: 20px; color: var(--mute); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.mz-wg-lines > span::before { content: ""; position: absolute; left: 3px; top: 8px; width: 4px; height: 4px; border-radius: 9px; background: currentColor; opacity: .7; }
+.mz-wg-lines > [data-diff] { padding-left: 3px; font: 11.5px/20px var(--mz-mono, ui-monospace, monospace); } .mz-wg-lines > [data-diff]::before { content: none; }
 .mz-wg-ask .mz-gc-btns { align-items: center; gap: 8px; margin-top: 10px; } .mz-wg-after { font-size: 12px; color: var(--mute); }
 .mz-wg .mz-gc-btn { min-height: 30px; padding: 0 13px; font-weight: 550; color: var(--on); border-color: color-mix(in srgb, var(--on) 26%, transparent); }
 .mz-wg .mz-gc-btn.yes { background: var(--color-accent-fill); border-color: var(--color-accent-fill); color: var(--color-on-accent); }
@@ -1856,6 +1743,7 @@ html.glass .mz-splash-tile {
 .mz-gc-run, .mz-gc-chat::after { z-index: 2; }
 :is([data-cards="chat"] *, .mz-gc-chat) > .mz-far { --on: var(--gc-text); --mute: color-mix(in srgb, var(--gc-text) 80%, var(--gc-fill)); --ground: var(--gc-fill); }
 [data-cards="chat"] .mz-auto > .mz-far { --on: var(--color-text); } /* one that ran well is not over */
+.mz-far-strip { display: flex; height: max(7px, .7em); border-radius: 3px; overflow: hidden; background: color-mix(in srgb, var(--on) 12%, transparent); } .mz-far-strip i { flex: 1 1 0; min-width: 0; } /* who spoke when, in a notebook too far out for its card */
 .mz-far-top, .mz-far-foot { display: flex; flex-direction: column; gap: var(--fgap); min-width: 0; } .mz-far-foot:empty { display: none; }
 .mz-far[data-lines="0"] { justify-content: center; }
 .mz-far-top > .mz-gc-chip { align-self: flex-start; box-sizing: border-box; max-width: 100%; height: 1.5em; padding: 0 .4em 0 .3em; font-size: var(--fs); }
@@ -1963,8 +1851,10 @@ html.glass .mz-splash-tile {
 [data-cards="ledger"] :is(.mz-wn > .mz-gc-head, .mz-gc-live[data-tab] > .mz-gc-live-head) { background: var(--gl-card); border-color: var(--rule); }
 [data-cards="colour"] :is(.mz-wn > .mz-gc-head, .mz-gc-live[data-tab] > .mz-gc-live-head) { height: 40px; padding: 0 9px 0 13px; background: var(--gl-card); border: 0; }
 .mz-wn > .mz-gc-head .mz-gc-title { flex: 0 1 auto; }
+:is(.mz-wn, .mz-gc-live) .mz-goals-head { display: none; } /* the window's own head says Goals */
 .mz-wn-sub, .mz-gc-live[data-tab] .mz-gc-live-word { flex: 1 1 0; min-width: 0; font-size: 12px; color: var(--mute); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 .mz-wn-pic { position: relative; flex: 1; min-height: 0; overflow: hidden; pointer-events: none; background: var(--color-bg); color: var(--color-text); font: 14px/1.5 var(--font-family, "Inter", system-ui, sans-serif); }
+.mz-wn:is([data-icon="goal"], [data-icon="automations"]) > .mz-wn-pic::after { content: ""; position: absolute; inset: auto 0 0; height: 28px; background: linear-gradient(transparent, var(--color-bg)); } /* a page that goes on past the card's foot */
 .mz-wn-shot { position: absolute !important; left: 0; top: 0; transform-origin: 0 0; overflow: hidden; contain: strict; display: flex; flex-direction: column; }
 .mz-wn-empty { position: absolute; inset: 0; display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 8px; padding: 12px; text-align: center; font-size: 12.5px; color: var(--color-text-muted); }
 .mz-wn-mark { display: inline-flex; opacity: .7; }
@@ -2085,7 +1975,7 @@ html.light .mz-gc[data-sub="lead"]:is([data-state="idle"], [data-state="done"]):
 .mz-gc-live[data-in="1"] .mz-gc-live-body { pointer-events: auto; }
 .mz-gc-live-body { container: mz-live / size; }
 @container mz-live (max-height: 260px) { /* in a low card an approval gives its room to what it would do, over its buttons */
-  :has(> * > [data-approval-key]) { padding-block: 4px; }
+  .mz-gc-live-body :has(> * > [data-approval-key]) { padding-block: 4px; }
   [data-approval-key] { padding: 6px 12px; }
   [data-approval-key] > :first-child { margin-bottom: 4px; } [data-approval-key] > :first-child > span { display: none; }
   [data-approval-key] > :first-child > div { display: flex; align-items: baseline; gap: 8px; }
@@ -2104,9 +1994,10 @@ html.light .mz-gc[data-sub="lead"]:is([data-state="idle"], [data-state="done"]):
   font: 13px/1.3 var(--font-family, "Inter", system-ui, sans-serif); user-select: none;
 }
 .mz-rc-head .mz-gc-title { flex: 1 1 auto; } .mz-rc-head > :is(.mz-gc-chip, .mz-gc-open) { flex-shrink: 0; margin: 0; }
+.mz-rc-in { --side: 12px; --foot: 10px; } .mz-gc-host.mz-own-scale .mz-rc-in { --side: calc(12px * var(--mz-ui)); --foot: calc(10px * var(--mz-ui)); } /* the room round it (.mz-rc-body), in its own px */
 .mz-rc-in > article { border: 0; padding: 0; } /* a goal's own card: this is its frame */
-@media (pointer: fine) { /* its question comes before them, and is never under them */ .mz-rc-in > article:not(:has(> p)) > :last-child { position: sticky; bottom: -10px; margin: 8px -12px 0; padding: 8px 12px 10px; background: var(--rc, var(--color-bg)); border-top: 1px solid var(--color-border); } } /* a long result scrolls under its answer, which stays in reach */
-[data-cards="glance"] .mz-rc { --rc: var(--gl-card); background: var(--rc); } [data-cards="glance"] .mz-rc-head { min-height: 44px; padding: 8px 10px 0 18px; background: none; border: 0; color: var(--gc-word); } [data-cards="glance"] .mz-rc-head .mz-gc-dot { display: none; } [data-cards="glance"] .mz-rc-body { padding: 6px 18px 16px; }
+@media (pointer: fine) { /* its question comes before them, and is never under them */ .mz-rc-in > article:not(:has(> p)) > :last-child { position: sticky; bottom: calc(-1 * var(--foot)); margin: 8px calc(-1 * var(--side)) calc(-1 * var(--foot)); padding: 8px var(--side) var(--foot); background: var(--rc, var(--color-bg)); border-top: 1px solid var(--color-border); } } /* a long result scrolls under its answer, which stays in reach */
+[data-cards="glance"] .mz-rc { --rc: var(--gl-card); background: var(--rc); } [data-cards="glance"] .mz-rc-head { min-height: 44px; padding: 8px 10px 0 18px; background: none; border: 0; color: var(--gc-word); } [data-cards="glance"] .mz-rc-head .mz-gc-dot { display: none; } [data-cards="glance"] .mz-rc-body { padding: 6px 18px 16px; } [data-cards="glance"] .mz-rc-in { --side: 18px; --foot: 16px; } [data-cards="glance"].mz-own-scale .mz-rc-in, [data-cards="glance"] .mz-own-scale .mz-rc-in { --side: calc(18px * var(--mz-ui)); --foot: calc(16px * var(--mz-ui)); }
 [data-cards="ledger"] .mz-rc-head { min-height: 34px; background: none; border-color: var(--rule); color: var(--on); }
 [data-cards="colour"] .mz-rc[data-tone] { --rc: var(--color-panel); background: var(--rc); border: 1.5px solid var(--gl-needs); } [data-cards="colour"] .mz-rc-head { --mute: var(--gl-on-needs); min-height: 40px; background: var(--gl-needs); border: 0; color: var(--gl-on-needs); } [data-cards="colour"] .mz-rc-head .mz-gc-dot { background: currentColor; }
 .mz-rc-body { flex: 1; min-height: 0; overflow: auto; overscroll-behavior: contain; touch-action: pan-y; padding: 10px 12px; }
@@ -2156,7 +2047,7 @@ html.light .mz-gc[data-sub="lead"]:is([data-state="idle"], [data-state="done"]):
 .mz-ph button:active { background: var(--color-panel-hover); } .mz-ph > button:disabled { opacity: .4; } .mz-ph > button[aria-expanded="true"] { background: var(--color-panel-hover); }
 .mz-ph-hop { flex: 1; min-width: 0; display: flex; align-items: center; } .mz-ph-hop > button { min-width: 40px; }
 .mz-ph .mz-ph-name { flex: 1; min-width: 0; flex-direction: column; gap: 0; line-height: 1.25; border-radius: 12px; }
-.mz-ph-name b { max-width: 100%; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-weight: 600; } .mz-ph-name i { display: inline-flex; align-items: center; gap: 2px; font-style: normal; font-weight: 500; font-size: 12px; white-space: nowrap; color: var(--color-text-muted); } .mz-ph-name i[data-needs] { color: var(--mz-needs-word, #f0b45a); font-weight: 600; }
+.mz-ph-name b { max-width: 100%; overflow: hidden; display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 2; overflow-wrap: anywhere; font-weight: 600; font-size: 12.5px; line-height: 1.15; } .mz-ph-name i { display: inline-flex; align-items: center; gap: 2px; font-style: normal; font-weight: 500; font-size: 11.5px; white-space: nowrap; color: var(--color-text-muted); } .mz-ph-name i[data-needs] { color: var(--mz-needs-word, #f0b45a); font-weight: 600; }
 .mz-ph .mz-ph-wide { flex: 1; } .mz-ph .mz-ph-done { padding: 0 14px 0 10px; color: var(--color-on-accent); background: var(--color-accent-fill); } .mz-ph .mz-ph-add { background: var(--color-panel-hover); }
 .mz-ph-sheet { position: absolute; z-index: 35; left: 8px; right: 8px; bottom: 8px; max-width: 480px; margin: 0 auto; max-height: calc(100% - 60px); overflow-y: auto; overscroll-behavior: contain; padding: 10px; border-radius: 22px; display: flex; flex-direction: column; gap: 10px; }
 .mz-ph-zoom { display: flex; gap: 6px; } .mz-ph-zoom button { flex: 1; min-width: 44px; height: 44px; display: inline-flex; align-items: center; justify-content: center; gap: 6px; border-radius: 12px; background: var(--color-panel-hover); font-size: 14px; font-weight: 600; font-variant-numeric: tabular-nums; } .mz-ph-zoom button:last-child { flex: 0 0 44px; background: none; color: var(--color-text-muted); }
@@ -2537,7 +2428,7 @@ html.mz-editorial .mz-queue-chip {
   text-align: left;
 }
 .mz-slash-row > svg { flex: none; color: var(--color-text-muted); }
-.mz-slash-row .nm { flex: none; width: 38%; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font: 600 0.8125rem var(--mz-mono); }
+.mz-slash-row .nm { flex: none; width: min(38%, 12rem); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font: 600 0.8125rem var(--mz-mono); }
 .mz-slash-row .ds { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-size: 0.75rem; line-height: 1.35; color: var(--color-text-muted); }
 .mz-slash-row .src { flex: none; font-size: var(--text-2xs); color: var(--color-text-muted); }
 .mz-slash-row .enter { flex: none; padding: 0 0.3125rem; border-radius: 0.25rem; font: var(--text-2xs) var(--mz-mono); background: rgb(255 255 255 / 0.2); }
@@ -2850,16 +2741,16 @@ html.backdrop:not(.glass) .mz-guest-page { background: color-mix(in srgb, var(--
 .mz-pj-name:hover { border-color: var(--color-border); }
 .mz-pj-name:focus { border-color: var(--color-accent); }
 .mz-pj-acts { display: flex; gap: 0.5rem; }
-.mz-pj-acts > button, .mz-pj-btn { display: flex; flex: none; align-items: center; justify-content: center; gap: 0.375rem; height: 2rem; padding: 0 0.75rem; border-radius: 0.375rem; font-size: 0.8125rem; }
+.mz-pj-acts > button, .mz-pj-btn { display: flex; flex: none; align-items: center; justify-content: center; gap: 0.375rem; height: 2rem; padding: 0 0.75rem; border-radius: 0.375rem; font-size: 0.8125rem; white-space: nowrap; }
 .mz-pj-acts > button:not(.new), .mz-pj-btn:not(.quiet) { border: 1px solid var(--color-border); }
 .mz-pj-acts > button:not(.new):hover, .mz-pj-btn:hover { background: var(--color-panel-hover); }
 .mz-pj-btn.quiet { padding: 0 0.5rem; color: var(--color-text-muted); }
 .mz-pj-is { grid-column: 2 / -1; display: flex; flex-direction: column; align-items: flex-start; gap: 0.25rem; min-width: 0; font-size: 0.8125rem; color: var(--color-text-muted); }
-.mz-pj-is > button { max-width: 100%; border-radius: 0.25rem; text-align: left; }
-.mz-pj-is > button:hover { color: var(--color-text); }
+.mz-pj-is > button, .mz-pj-is .folder { max-width: 100%; border-radius: 0.25rem; text-align: left; }
+.mz-pj-is > button:hover, .mz-pj-is .folder:hover { color: var(--color-text); }
 .mz-pj-is > .about { display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 3; overflow: hidden; max-width: 72ch; line-height: 1.5; color: var(--color-text); }
-.mz-pj-is > .folder { display: flex; align-items: center; gap: 0.375rem; }
-.mz-pj-is > .folder > span { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.mz-pj-is .folder { display: flex; align-items: center; gap: 0.375rem; }
+.mz-pj-is .folder > span { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 
 .mz-pj h3 { display: flex; align-items: baseline; gap: 0.5rem; padding-bottom: 0.375rem; font-size: 0.8125rem; font-weight: 600; }
 .mz-pj h3 .n { font-size: 0.75rem; font-weight: 400; color: var(--color-text-muted); font-variant-numeric: tabular-nums; }
@@ -2887,21 +2778,23 @@ html.backdrop:not(.glass) .mz-guest-page { background: color-mix(in srgb, var(--
 .mz-pj-fold > .in { display: flex; flex-direction: column; gap: 1.125rem; max-width: 46rem; padding: 0.25rem 0 1.5rem 1.375rem; }
 .mz-pj-fold p { margin-top: 0.375rem; }
 .mz-pj-label { display: block; margin-bottom: 0.375rem; font-size: 0.8125rem; }
+.mz-pj-arch { display: flex; align-items: center; gap: 0.5rem; width: 100%; min-height: 2.5rem; border-top: 1px solid var(--color-border); font-size: 0.8125rem; color: var(--color-text-muted); }
+.mz-pj-arch:hover { color: var(--color-text); }
 .mz-pj-del { display: flex; align-items: center; gap: 0.5rem; width: 100%; min-height: 2.5rem; border-top: 1px solid var(--color-border); font-size: 0.8125rem; color: var(--color-text-muted); }
 .mz-pj-del:hover { color: var(--color-danger); }
-.mz-pj :is(.mz-pj-row, summary, .mz-pj-is > button):focus-visible { outline: 2px solid var(--color-accent); outline-offset: -2px; }
+.mz-pj :is(.mz-pj-row, summary, .mz-pj-is > button, .mz-pj-is .folder):focus-visible { outline: 2px solid var(--color-accent); outline-offset: -2px; }
 
 @container mz-pj (max-width: 34rem) {
   .mz-pj-is { grid-column: 1 / -1; margin-top: 0.5rem; }
   .mz-pj-acts { grid-column: 1 / -1; grid-row: 3; margin-top: 0.75rem; }
-  .mz-pj-acts > button { flex: 1; height: 2.5rem; }
+  .mz-pj-acts > button { flex: 1 0 auto; padding: 0 0.5rem; height: 2.5rem; }
   .mz-pj-fold > .in { padding-left: 0; }
   .mz-pj-fold > summary { flex-wrap: wrap; row-gap: 0; padding-block: 0.5rem; }
   .mz-pj-fold > summary > .now { flex: 1 0 calc(100% - 1.375rem); margin-left: 1.375rem; }
   .mz-pj-fold[open] > summary > .now { display: none; }
 }
 @media (pointer: coarse) {
-  .mz-pj-row, .mz-pj-fold > summary, .mz-pj-del, .mz-pj-btn, .mz-pj-acts > button, .mz-pj-all, .mz-pj-is > .folder { min-height: 2.75rem; }
+  .mz-pj-row, .mz-pj-fold > summary, .mz-pj-arch, .mz-pj-del, .mz-pj-btn, .mz-pj-acts > button, .mz-pj-all, .mz-pj-is .folder { min-height: 2.75rem; }
   .mz-pj-btn.quiet { min-width: 2.75rem; }
 }
 @media (prefers-reduced-motion: reduce) { .mz-pj-fold > summary > svg { transition: none; } }
@@ -2954,6 +2847,12 @@ input[type="range"]:focus-visible::-webkit-slider-thumb {
 }
 input[type="range"]:focus-visible::-moz-range-thumb {
   box-shadow: 0 0 0 2px var(--color-bg), 0 0 0 4px var(--color-accent);
+}
+/* A pane's bar, the title bar and strips that scroll (data-ring-in) are as tall as their buttons, and clip a ring outside them. */
+[data-trellis-part="tabbar"] button:focus-visible,
+[data-ring-in] button:focus-visible,
+button[data-ring-in]:focus-visible {
+  outline-offset: -2px;
 }
 /* A segmented control clips its corners, and a ring outside a segment with it. */
 [role="radiogroup"].overflow-hidden > [role="radio"]:focus-visible {
@@ -3167,4 +3066,70 @@ html.light [data-board-tab] {
 /* A finger: every button on a card, widget or automation frame is at least 44 px (the board's units are screen pixels at 100%). */
 @media (pointer: coarse) {
   .mz-gc-btn, .mz-goal-open { min-height: 44px; }
+}
+
+/* A sideways strip of tabs rests on whole items, so nothing is cut at its left edge (lib/stripSnap.ts). */
+.mz-strip { scroll-snap-type: x mandatory; }
+.mz-phone-tabs.mz-strip > div, .mz-strip [data-nav-item] { scroll-snap-align: start; }
+nav.mz-strip { scroll-padding-left: 0.5rem; }
+.mz-strip :is([data-nav-item], [data-cut]) { transition: opacity 0.12s; } .mz-strip [data-cut] { opacity: 0; }
+[data-trellis-part="tab"][data-sliver] { opacity: 0; }
+.mz-strip[data-more] { /* a small arrow at its right end, which stays there as the tabs go by */
+  background:
+    linear-gradient(45deg, transparent calc(50% - 0.75px), var(--color-text-muted) calc(50% - 0.75px) calc(50% + 0.75px), transparent calc(50% + 0.75px)) right 6px top calc(50% - 2.5px) / 5px 5px no-repeat,
+    linear-gradient(135deg, transparent calc(50% - 0.75px), var(--color-text-muted) calc(50% - 0.75px) calc(50% + 0.75px), transparent calc(50% + 0.75px)) right 6px top calc(50% + 2.5px) / 5px 5px no-repeat;
+}
+/* The Zones page's own strip: "Zones" says where you are, and only the page within it is filled in. */
+@media (max-width: 767px) { [data-nav-parent] { background: none; } }
+@container mz-settings (max-width: 40rem) { .mz-settings-tab [data-nav-parent] { background: none; } }
+
+/* Windows' contrast themes (forced colours) take away fills and shadows, which is how a chosen row, a pressed tool, a
+   switch, a status dot and a board's bars are told. They come back here, in the theme's own colours. */
+@media (forced-colors: active) {
+  /* A sidebar row is marked on the button inside it, and filled as a whole. */
+  [data-row-box]:has(> [data-row][aria-current="true"]),
+  :is([aria-selected="true"], [aria-checked="true"], [aria-pressed="true"], [aria-current]:not([aria-current="false"])):not([role="switch"], [data-trellis-part], [data-row], :has(> :empty[style*="background"])) {
+    forced-color-adjust: none;
+    background: Highlight !important;
+    &, & * { color: HighlightText !important; border-color: HighlightText !important; }
+    &:focus-visible { outline: 2px solid HighlightText !important; outline-offset: -4px !important; }
+  }
+  [aria-pressed="true"]:has(> :empty[style*="background"]) { outline: 1px solid CanvasText; }
+  :empty:is([style*="background"], [class*="rounded-full"][class*="bg-"], [class*="-dot"]) { forced-color-adjust: none; }
+  [role="switch"] {
+    forced-color-adjust: none;
+    background: ButtonFace !important;
+    box-shadow: inset 0 0 0 1px ButtonText;
+    & > * { background: ButtonText !important; }
+    &[aria-checked="true"] { background: Highlight !important; & > * { background: HighlightText !important; } }
+  }
+  .mz-ink { outline: 1px solid CanvasText; outline-offset: -1px; }
+}
+
+/* Help is read over the page it was opened from, not over a second dialog; that one is back, as it was, once Help closes. */
+.mz-overlay:has(~ .mz-overlay > .mz-help) { opacity: 0; }
+
+/* A list or page that goes on past its foot fades there, so its last line is never sliced in half. The fade is the last thing
+   in it: at the end of the scroll it lies under everything, on the page's own bottom margin. */
+.mz-fade-end::after {
+  content: ""; display: block; position: sticky; bottom: calc(-1 * var(--mz-fade-in, 0px)); z-index: 1; height: 1.75rem; flex: none; pointer-events: none;
+  background: linear-gradient(transparent, var(--mz-fade, var(--color-panel)) 80%);
+}
+
+nav.mz-fade-end::after { height: 1rem; } @media (max-width: 767px) { nav.mz-fade-end::after { display: none; } } /* there it is a row */
+.mz-slash { --mz-fade-in: 0.3125rem; } [data-settings-content] { --mz-fade-in: 1.25rem; } .mz-settings-tab [data-settings-content] { --mz-fade-in: 1rem; } /* the scroller's own padding, which would hold the fade off its edge */
+
+/* The command palette on a phone has the whole screen: the keyboard takes its share of the window itself, except on iOS. */
+@media (max-width: 767px) { .mz-pal { max-height: 100%; } @supports (-webkit-touch-callout: none) { .mz-pal { max-height: 64vh; } } }
+
+/* Usage's totals where the columns don't fit side by side (a phone): each name has a line of its own over its figures. */
+.mz-totals { container-type: inline-size; }
+@container (max-width: 30rem) {
+  .mz-totals :is(table, thead, tbody) { display: block; }
+  .mz-totals tr { display: grid; grid-template-columns: repeat(6, minmax(0, 1fr)); align-items: end; }
+  .mz-totals :is(th, td) { padding-inline: 0.25rem; border-bottom: 0; }
+  .mz-totals :is(th, td):is(:first-child, :nth-child(8)) { grid-column: 1 / -1; padding-inline: 0.5rem; }
+  .mz-totals :is(th, td):nth-child(7) { padding-right: 0.5rem; }
+  .mz-totals th:is(:first-child, :nth-child(8)) { display: none; } /* the heading over the table and the price itself say it */
+  .mz-totals thead tr { border-bottom: 1px solid var(--color-border); }
 }

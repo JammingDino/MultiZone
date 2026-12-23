@@ -5,7 +5,6 @@ import { Sidebar } from "./components/Sidebar/Sidebar";
 import { ChatPanel } from "./components/Chat/ChatPanel";
 import { WorkspacePanel } from "@/components/Workspace/WorkspacePanel";
 import { BackgroundEffect } from "./components/BackgroundEffect";
-import { BootSplash } from "./components/BootSplash";
 import { TitleBar } from "./components/TitleBar";
 import { McpApprovalBanner } from "./components/Onboarding/McpApprovalBanner";
 import { NoProviderBanner } from "./components/Onboarding/NoProviderBanner";
@@ -34,9 +33,11 @@ import { installPerfHandle, mark, markInteractive } from "./lib/perf";
 import { serveSpeedReports, watchSpeed, watchUse } from "./lib/speed";
 import { setCovered } from "./lib/appActivity";
 import { useBackDismiss } from "./lib/useBackDismiss";
+import { dropTaps } from "./lib/mobileLayout";
 import { useLaunchPath } from "./lib/useLaunchPath";
 import { useAppData } from "./lib/useAppData";
 
+const NotebookElsewhere = part(() => import("./components/Board/notebook/now").then((m) => m.NotebookElsewhere)); // a recording with its board out of view
 const Onboarding = part(() => import("./components/Onboarding/Onboarding").then((m) => m.Onboarding));
 const ImportSettingsDialog = part(() => import("./components/Settings/ImportSettingsDialog").then((m) => m.ImportSettingsDialog));
 const ShortcutsHelpModal = part(() => import("./components/common/ShortcutsHelpModal").then((m) => m.ShortcutsHelpModal));
@@ -63,6 +64,7 @@ function SidebarSlot() {
   // Back closes the drawer before it does anything else — the same expectation
   // as tapping the backdrop, on the control people reach for first.
   useBackDismiss(narrow && sidebarOpen, () => setSidebarOpen(false));
+  useEffect(() => (narrow && sidebarOpen ? () => dropTaps() : undefined), [narrow, sidebarOpen]);
 
   // No collapsed rail on a phone (0.21): the menu button in the tab strip
   // opens the drawer, and a 48px strip is an eighth of the screen. Closed, it
@@ -84,7 +86,7 @@ function SidebarSlot() {
         // through reads as two screens on top of each other.
         style={{ background: "var(--color-panel)" }}
       >
-        <Sidebar docked />
+        <Sidebar />
       </div>
     </>
   );
@@ -249,10 +251,11 @@ export default function App() {
         // later top-up is a different matter: the install has accepted the
         // built-ins before, so the ones added since are filled in by name.
         const theirs = !seededSkills && existing.length > 0;
-        const [{ seedDefaultSkills }, { retireDefaultSkills }] = await Promise.all([import("./lib/defaultSkills"), import("./lib/retiredSkills")]);
+        const [{ seedDefaultSkills, DEFAULT_SKILLS }, { retireDefaultSkills, refreshDefaultSkills }] = await Promise.all([import("./lib/defaultSkills"), import("./lib/retiredSkills")]);
         const retired = await retireDefaultSkills(existing, api.deleteSkill);
         const seeded = theirs ? 0 : await seedDefaultSkills(existing.map((s) => s.name));
-        if (retired + seeded > 0) await refreshSkills();
+        const updated = await refreshDefaultSkills(existing, DEFAULT_SKILLS, api.upsertSkill);
+        if (retired + seeded + updated > 0) await refreshSkills();
         await setAppSettings({ seededSkills: true, seededSkillsVersion: SKILL_SEED_VERSION });
       } finally {
         skillsRef.current = false;
@@ -301,13 +304,9 @@ export default function App() {
 
   return (
     <div className="h-full w-full overflow-hidden text-[var(--color-text)]">
-      {/* First child, so the rest (`mz-behind-splash`) can be hidden behind it
-          with a sibling selector (styles.css, "Boot splash"); z-index keeps it
-          on top. It covers the window while the first frame settles. */}
-      <BootSplash />
       <AppData />
-      <div className="mz-behind-splash"><BackgroundEffect /></div>
-      <div className="mz-behind-splash relative z-10 flex h-full w-full flex-col">
+      <BackgroundEffect />
+      <div className="relative z-10 flex h-full w-full flex-col">
         {/* The window chrome is the desktop's; a phone has the system's. */}
         {!remote.shell && <TitleBar />}
         {remote.session && <ConnectionBanner state={remote.connection} />}
@@ -338,7 +337,6 @@ export default function App() {
           <CommandPalette />
         </div>
       </div>
-      <div className="mz-behind-splash">
       {/* App-wide so the confirmation can sit above onboarding as well as the
           chat — a settings file may be dropped or picked from either. */}
       <ImportSettingsDialog />
@@ -352,7 +350,7 @@ export default function App() {
       <ErrorToasts />
       <Announcer />
       <ReminderToasts />
-      </div>
+      <NotebookElsewhere />
     </div>
   );
 }

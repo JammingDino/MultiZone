@@ -1,8 +1,9 @@
 import { useEffect } from "react";
-import { useApp } from "@/store/app";
+import { refreshChatsSoon, useApp } from "@/store/app";
 import * as api from "@/lib/tauri";
 import { openPacks } from "@/lib/packs";
 import { loadUiRow } from "@/lib/uiState";
+import { coalesce } from "@/lib/coalesce";
 import { createResumeGate } from "@/lib/resumeGate";
 import { planIntake, type ShareIntake } from "@/lib/shareIntake";
 import { browserRemoteOrigin, isLocalBrowser } from "@/lib/remote/transport";
@@ -10,8 +11,18 @@ import { reportError } from "@/lib/reportError";
 import { newBoard } from "@/components/Sidebar/BoardList";
 import { clearChatNotices, notifyWaiting } from "@/lib/notify";
 import { afterPaint } from "@/lib/afterPaint";
+import { readAskedBefore } from "@/lib/askedBefore";
+import { whenSeen } from "@/lib/appActivity";
 
 let primed = false;
+const tagsSoon = whenSeen(() => useApp.getState().refreshTags());
+/** A settings row to what reads it again; a burst of writes (a slider) is read once or twice. */
+const ROWS = new Map(Object.entries({
+  theme: coalesce(() => useApp.getState().loadThemeFromBackend()),
+  app_settings: coalesce(() => useApp.getState().loadAppSettings()),
+  default_zone_id: coalesce(() => useApp.getState().loadDefaultZone()),
+  ui: coalesce(() => loadUiRow(api)),
+}));
 
 /** `main.tsx` asks before the app is mounted, so the first mount doesn't. Every later one does: pairing with another computer mounts it again. */
 export function primeAppData(): Promise<unknown> {
@@ -24,6 +35,8 @@ function loadAppData(): Promise<unknown> {
   const s = useApp.getState();
   // Runs a crash or an outage interrupted, marked in the list (0.22.0).
   void s.loadInterruptedRuns();
+  // A chat that waits for an answer is marked in the lists, though it asked before this window was there.
+  void readAskedBefore();
   void s.refreshSkills();
   // Tool calls and the context panel name MCP servers, so the list is needed
   // from the start rather than only once Settings → MCP has been opened.
@@ -52,7 +65,7 @@ export function useAppData() {
     const gate = createResumeGate();
     const resume = () => {
       if (document.visibilityState === "hidden") { gate.hidden(); return; }
-      if (gate.visible()) void gate.run(() => useApp.getState().resyncAfterReconnect());
+      if (gate.visible()) void gate.run(() => { void readAskedBefore(); return useApp.getState().resyncAfterReconnect(); });
     };
     document.addEventListener("visibilitychange", resume);
     // The Android notification's Stop (MainActivity.onNewIntent) stops every run.
@@ -99,14 +112,7 @@ export function useAppData() {
   // "switch to dark mode" is a thing that happens rather than a row in the
   // database the window learns about on its next restart.
   useEffect(() => {
-    const unlisten = api.onSettingsUpdated(({ key }) => {
-      if (api.isOwnSettingsEcho(key)) return;
-      const s = useApp.getState();
-      if (key === "theme") s.loadThemeFromBackend();
-      else if (key === "app_settings") s.loadAppSettings();
-      else if (key === "default_zone_id") s.loadDefaultZone();
-      else if (key === "ui") void loadUiRow(api);
-    });
+    const unlisten = api.onSettingsUpdated(({ key }) => void ROWS.get(key)?.());
     return () => { unlisten.then((fn) => fn()); };
   }, []);
 
@@ -124,14 +130,21 @@ export function useAppData() {
       else if (path.startsWith("/api/mcp")) s.refreshMcpServers().catch(() => {});
       // A chat route can move a chat between projects or retag it, so the chat
       // list and its tag links both have to come back.
-      else if (path.startsWith("/api/chats")) {
-        s.refreshChats();
-        s.refreshTags();
+      // A generated title arrives as `chat-title-updated`, which puts it in the list without reading it.
+      else if (path.startsWith("/api/chats") && !path.endsWith("/generate-title")) {
+        void refreshChatsSoon();
+        tagsSoon();
         // Zones that answer side by side added, removed or promoted to primary; models bring zones of their own.
         const zones = /^\/api\/chats\/([^/]+)\/(perspectives|zone|models)$/.exec(path);
         if (zones) void s.loadChatZones(zones[1]);
         if (zones?.[2] === "models") void s.refreshZones();
+        const rewound = /^\/api\/chats\/([^/]+)\/(restore-to|rewind)/.exec(path);
+        if (rewound) void s.loadCheckpoints(rewound[1]).catch(() => {});
       }
+      // A turn's files put back: the route names the checkpoint, not its chat.
+      else if (path.startsWith("/api/checkpoints/")) Object.keys(s.checkpointsByChat).forEach((id) => void s.loadCheckpoints(id).catch(() => {}));
+      // The stream fell behind and dropped some: whatever they were about is read again.
+      else if (path === "/api/events") void s.resyncAfterReconnect();
       // A settings import writes every kind at once.
       else if (path === "/api/settings/import") { s.refreshZones(); s.refreshProviders(); s.refreshSkills(); s.refreshMcpServers().catch(() => {}); }
     });

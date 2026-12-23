@@ -220,7 +220,8 @@ pub async fn waiting_refusal(db: &SqlitePool, tool: &str) -> Option<String> {
     })
 }
 
-/// How many stdio servers wait for approval (the startup banner).
+/// How many stdio servers wait for approval.
+#[cfg(test)]
 pub async fn pending_count(db: &SqlitePool) -> usize {
     let rows: Vec<McpServer> = sqlx::query_as(&format!("SELECT {} FROM mcp_servers WHERE transport = 'stdio'", super::SERVER_COLS))
         .fetch_all(db)

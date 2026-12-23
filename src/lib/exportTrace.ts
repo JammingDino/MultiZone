@@ -250,7 +250,7 @@ function applyResult(item: TraceToolItem, m: Message): void {
   item.resultText = text || null;
   item.result = text ? parseJson(text) : null;
   const body = asRecord(item.result);
-  item.status = resultStatus(body);
+  item.status = resultStatus(body, item.call.function.name);
   const elapsed = m.createdAt - item.timestamp;
   // Clock skew and resumed sessions produce nonsense; only report a plausible one.
   item.durationMs = elapsed >= 0 && elapsed < 60 * 60 * 1000 ? elapsed : null;

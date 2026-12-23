@@ -62,7 +62,9 @@ export function useContextUsage(chatId: string, live: boolean) {
   );
 
   // Sub-agents stream in chats of their own, and their figures show here too.
-  const anyLive = useApp((s) => Object.keys(s.streamingByChat).length > 0);
+  // Only theirs: this used to be read again whenever any chat anywhere started or ended a step, which walks the whole chat.
+  const team = useMemo(() => sessionMemberIds(chats, chatId), [chats, chatId]);
+  const anyLive = useApp((s) => Object.keys(s.streamingByChat).some((id) => team.has(id)));
   const again = useRef(() => {});
   const [usage, setUsage] = useState<SessionUsage | null>(null);
   // Only a change of chat invalidates what we're holding. Clearing it whenever
@@ -106,10 +108,7 @@ export function useContextUsage(chatId: string, live: boolean) {
   const spendIsMeasured =
     !!chatSpent && chatSpent.requests > 0 && chatSpent.reportedRequests >= chatSpent.requests;
 
-  const hasTeam = useMemo(
-    () => sessionMemberIds(chats, chatId).size > 1,
-    [chats, chatId],
-  );
+  const hasTeam = team.size > 1;
   const showTeam = teamMeterEnabled && hasTeam && !!usage && usage.agents.length > 1;
   // The backend counted this chat's messages a moment ago; the local estimate is
   // current. Swapping one for the other keeps the session total consistent with

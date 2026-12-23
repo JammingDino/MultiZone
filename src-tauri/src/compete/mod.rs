@@ -19,10 +19,10 @@ use std::time::Duration;
 
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
-use tokio::process::Command;
 
 use crate::error::{AppError, AppResult};
 
+pub(crate) mod programs;
 pub mod run;
 
 /// One candidate's copy of the project.
@@ -40,7 +40,7 @@ pub struct Copy {
 }
 
 async fn run(dir: &Path, prog: &str, args: &[&str], env: &[(&str, &str)]) -> AppResult<String> {
-    let out = Command::new(prog)
+    let out = crate::util::program::quiet(prog)
         .args(args)
         .current_dir(dir)
         .envs(env.iter().copied())
@@ -51,27 +51,40 @@ async fn run(dir: &Path, prog: &str, args: &[&str], env: &[(&str, &str)]) -> App
     if !out.status.success() {
         return Err(AppError::Other(format!(
             "{prog} {}: {}",
-            args.join(" "),
+            args[programs::settings_end(args)..].join(" "),
             String::from_utf8_lossy(&out.stderr).trim()
         )));
     }
     Ok(String::from_utf8_lossy(&out.stdout).into_owned())
 }
 
-/// The arguments for a git call the app makes itself. Agents can write a repository's config and hooks, and this call isn't
-/// sandboxed: what they left there must not run. So the user's own hooks don't run for the app's bookkeeping either.
-pub(crate) fn plain_git<'a>(args: &[&'a str]) -> Vec<&'a str> {
-    let mut all = vec!["-c", "core.fsmonitor=false", "-c", "core.hooksPath=/dev/null"];
-    all.extend(args);
-    let sub = (0..all.len()).step_by(2).find(|i| !["-c", "-C"].contains(&all[*i])).filter(|i| all[*i] == "diff");
-    if let Some(i) = sub {
-        all.splice(i + 1..i + 1, ["--no-ext-diff", "--no-textconv"]);
-    }
-    all
+/// [`programs::look`], off the async threads.
+pub(crate) async fn look(dir: &Path, args: &[&str]) -> AppResult<programs::Off> {
+    let (dir, args) = (dir.to_path_buf(), args.iter().map(|a| a.to_string()).collect::<Vec<_>>());
+    tokio::task::spawn_blocking(move || programs::look(&dir, &args.iter().map(String::as_str).collect::<Vec<_>>())).await.map_err(|e| AppError::Other(e.to_string()))?.map_err(AppError::Invalid)
 }
 
+/// A git call the app makes itself. It isn't sandboxed, and agents can write a repository's config and hooks: nothing they left there
+/// runs ([`programs`]), nor do the user's own hooks for the app's bookkeeping.
 pub(crate) async fn git(dir: &Path, args: &[&str]) -> AppResult<String> {
-    run(dir, "git", &plain_git(args), &[]).await
+    let off = look(dir, args).await?;
+    run_git(dir, &off, args, true, &[]).await
+}
+
+async fn run_git(dir: &Path, off: &programs::Off, args: &[&str], keeps: bool, env: &[(&str, &str)]) -> AppResult<String> {
+    let all = off.args(args, keeps);
+    let all: Vec<&str> = all.iter().map(String::as_str).collect();
+    run(dir, "git", &all, env).await.map_err(|e| off.explain(&e.to_string()).unwrap_or(e))
+}
+
+/// `git worktree add` in two calls: a setting that holds only in the new folder (`includeIf`) is seen before its files are written.
+pub(crate) async fn add_worktree(repo: &Path, dir: &Path, args: &[&str]) -> AppResult<()> {
+    git(repo, &[&["worktree", "add", "--no-checkout", "-q"], args].concat()).await?;
+    if let Err(e) = git(dir, &["reset", "-q", "--hard"]).await {
+        let _ = git(repo, &["worktree", "remove", "--force", &dir.to_string_lossy()]).await;
+        return Err(e);
+    }
+    Ok(())
 }
 
 /// The copy's own index, so recording a tree never touches the index a
@@ -90,14 +103,39 @@ const ARTEFACTS: [&str; 4] = [":(exclude,glob)**/__pycache__/**", ":(exclude,glo
 pub(crate) async fn snapshot(dir: &Path) -> AppResult<String> {
     let index = index_env(dir).await?;
     let env = [("GIT_INDEX_FILE", index.as_str())];
-    let mut args = plain_git(&["add", "-A", "--", "."]);
-    args.extend(ARTEFACTS);
-    run(dir, "git", &args, &env).await?;
-    Ok(run(dir, "git", &plain_git(&["write-tree"]), &env).await?.trim().to_string())
+    // One at a time per copy: two reads at once (two windows, a refresh after Apply) fight over git's index.lock.
+    static TURNS: std::sync::LazyLock<std::sync::Mutex<std::collections::HashMap<String, std::sync::Arc<tokio::sync::Mutex<()>>>>> = std::sync::LazyLock::new(Default::default);
+    let turn = TURNS.lock().unwrap_or_else(|e| e.into_inner()).entry(index.clone()).or_default().clone();
+    let _turn = turn.lock().await;
+    // With the turn ours no live call holds this private index's lock: one left there is from a killed app.
+    let _ = std::fs::remove_file(format!("{index}.lock"));
+    let add = [&["add", "-A", "--", "."][..], &ARTEFACTS].concat();
+    let off = look(dir, &add).await?;
+    run_git(dir, &off, &add, false, &env).await?;
+    Ok(run_git(dir, &off, &["write-tree"], false, &env).await?.trim().to_string())
 }
 
-async fn is_repo(dir: &Path) -> bool {
-    git(dir, &["rev-parse", "--show-toplevel"]).await.is_ok_and(|top| Path::new(top.trim()) == dir.canonicalize().unwrap_or(dir.to_path_buf()))
+/// Is `dir` the top of a repository? Both as the system names them: git on Windows says `C:/x`, which is `\\?\C:\x` there.
+pub(crate) async fn is_repo(dir: &Path) -> bool {
+    let Ok(top) = git(dir, &["rev-parse", "--show-toplevel"]).await else { return false };
+    matches!((Path::new(top.trim()).canonicalize(), dir.canonicalize()), (Ok(a), Ok(b)) if a == b)
+}
+
+/// `cp -R` for Windows, which has no `cp`.
+/// shortcut: links are left out, follow or remake them if a project without git needs them.
+#[cfg(any(windows, test))]
+fn copy_folder(src: &Path, dest: &Path) -> std::io::Result<()> {
+    std::fs::create_dir(dest)?;
+    for e in std::fs::read_dir(src)? {
+        let e = e?;
+        let (kind, to) = (e.file_type()?, dest.join(e.file_name()));
+        if kind.is_dir() {
+            copy_folder(&e.path(), &to)?;
+        } else if kind.is_file() {
+            std::fs::copy(e.path(), to)?;
+        }
+    }
+    Ok(())
 }
 
 /// Copy `src` (a project folder) to `dest`, which must not exist yet.
@@ -121,8 +159,9 @@ async fn isolate_with(src: &Path, dest: &Path, try_clone: bool) -> AppResult<Cop
         "clone"
     } else {
         let _ = std::fs::remove_dir_all(dest); // a clone that failed part-way
-        if is_repo(src).await {
-            git(src, &["worktree", "add", "--detach", "-q", &d, "HEAD"]).await?;
+        // A worktree needs a commit to stand on: a repository without one is copied as it is.
+        if is_repo(src).await && git(src, &["rev-parse", "-q", "--verify", "HEAD"]).await.is_ok() {
+            add_worktree(src, dest, &["--detach", &d, "HEAD"]).await?;
             worktree_of = Some(src.to_path_buf());
             // The work not yet committed comes along: the tracked changes, then the untracked files.
             let dirty = git(src, &["diff", "HEAD", "--binary"]).await?;
@@ -145,6 +184,12 @@ async fn isolate_with(src: &Path, dest: &Path, try_clone: bool) -> AppResult<Cop
             }
             "worktree"
         } else {
+            #[cfg(windows)]
+            {
+                let (src, dest) = (src.to_path_buf(), dest.to_path_buf());
+                tokio::task::spawn_blocking(move || copy_folder(&src, &dest)).await.map_err(|e| AppError::Other(e.to_string()))??;
+            }
+            #[cfg(not(windows))]
             run(Path::new("/"), "cp", &["-R", &s, &d], &[]).await?;
             "copy"
         }
@@ -164,6 +209,8 @@ async fn isolate_with(src: &Path, dest: &Path, try_clone: bool) -> AppResult<Cop
     }
     if !is_repo(dest).await {
         git(dest, &["init", "-q"]).await?;
+        // Git for Windows makes every line end CRLF: files that aren't in git go back as they were written.
+        git(dest, &["config", "core.autocrlf", "false"]).await?;
     }
     let base = snapshot(dest).await?;
     Ok(Copy { dir: dest.to_path_buf(), method: method.into(), base, worktree_of })
@@ -171,9 +218,14 @@ async fn isolate_with(src: &Path, dest: &Path, try_clone: bool) -> AppResult<Cop
 
 /// What the candidate changed in its copy, as a patch `git apply` takes.
 pub async fn diff(copy: &Copy) -> AppResult<String> {
+    Ok(diff_now(copy).await?.0)
+}
+
+/// [`diff`], and the tree it reads: the copy as it was at that moment.
+pub async fn diff_now(copy: &Copy) -> AppResult<(String, String)> {
     let now = snapshot(&copy.dir).await?;
-    // No rename detection: every path the patch touches is named, for the checkpoints that cover applying it.
-    git(&copy.dir, &["diff", "--binary", "--no-renames", &copy.base, &now]).await
+    // No rename detection, and names as they are: every path the patch touches is named, for the checkpoints that cover applying it.
+    Ok((git(&copy.dir, &["-c", "core.quotepath=off", "diff", "--binary", "--no-renames", &copy.base, &now]).await?, now))
 }
 
 /// `+added -removed` and the files a patch touches.
@@ -256,9 +308,9 @@ pub async fn run_tests(dir: &Path, command: &str, limit: Duration, zone_config: 
             Err(why) => return TestRun { exit_code: Some(-1), tail: why, ..Default::default() },
         }
     }
-    let mut cmd = Command::new(prog);
-    cmd.args(args)
-        .current_dir(dir)
+    let mut cmd = crate::util::program::quiet(&prog);
+    crate::util::program::shell_args(cmd.as_std_mut(), &prog, &args);
+    cmd.current_dir(dir)
         .stdin(Stdio::null())
         .stdout(Stdio::piped())
         .stderr(Stdio::piped())
@@ -272,8 +324,11 @@ pub async fn run_tests(dir: &Path, command: &str, limit: Duration, zone_config: 
     let pid = child.id();
     #[cfg(unix)]
     crate::util::children::track(pid);
-    match tokio::time::timeout(limit, child.wait_with_output()).await {
+    let output = std::pin::pin!(child.wait_with_output());
+    let mut tree = crate::util::children::Tree(pid);
+    match tokio::time::timeout(limit, output).await {
         Ok(Ok(out)) => {
+            tree.0 = None;
             let text = format!("{}{}", String::from_utf8_lossy(&out.stdout), String::from_utf8_lossy(&out.stderr));
             let code = out.status.code().unwrap_or(-1);
             let mut said = tail(&text, 40);
@@ -288,13 +343,7 @@ pub async fn run_tests(dir: &Path, command: &str, limit: Duration, zone_config: 
             TestRun { exit_code: Some(code), failing: failing_tests(&text), tail: said }
         }
         Ok(Err(e)) => TestRun { exit_code: Some(-1), tail: e.to_string(), ..Default::default() },
-        Err(_) => {
-            #[cfg(unix)]
-            if let Some(pid) = pid {
-                let _ = std::process::Command::new("kill").args(["-KILL", &format!("-{pid}")]).status();
-            }
-            TestRun { exit_code: None, tail: format!("stopped after {} s", limit.as_secs()), ..Default::default() }
-        }
+        Err(_) => TestRun { exit_code: None, tail: format!("stopped after {} s", limit.as_secs()), ..Default::default() },
     }
 }
 
@@ -409,24 +458,39 @@ pub fn rank(scores: &[Score]) -> Vec<usize> {
 
 #[cfg(test)]
 mod tests {
+    use super::programs::{no_hooks, own_program};
     use super::*;
-
-    fn sh(dir: &Path, script: &str) {
-        let ok = std::process::Command::new("sh").arg("-c").arg(script).current_dir(dir).status().unwrap().success();
-        assert!(ok, "{script}");
-    }
+    use crate::util::program::sh;
 
     /// A repo with one commit, an uncommitted change, an untracked file and an ignored one.
     fn repo() -> tempfile::TempDir {
         let t = tempfile::tempdir().unwrap();
         sh(
             t.path(),
-            "git init -q && git config user.email t@t && git config user.name t && \
+            "git init -q && git config core.autocrlf false && git config user.email t@t && git config user.name t && \
              printf 'def add(a, b):\\n    return a - b\\n' > calc.py && printf 'venv/\\n' > .gitignore && \
              git add -A && git commit -qm init && \
              printf '# note\\n' >> calc.py && printf 'scratch\\n' > notes.txt && mkdir venv && printf 'lib\\n' > venv/lib.py",
         );
         t
+    }
+
+    #[tokio::test]
+    async fn snapshots_of_one_copy_at_once_all_succeed() {
+        let t = repo();
+        let all = futures_util::future::join_all((0..8).map(|_| snapshot(t.path()))).await;
+        let trees: Vec<String> = all.into_iter().map(|r| r.unwrap()).collect();
+        assert!(trees.windows(2).all(|w| w[0] == w[1]));
+    }
+
+    #[tokio::test]
+    async fn a_lock_left_by_a_killed_app_does_not_block_the_next_snapshot() {
+        let t = repo();
+        let before = snapshot(t.path()).await.unwrap();
+        std::fs::write(format!("{}.lock", index_env(t.path()).await.unwrap()), "").unwrap();
+        std::fs::write(t.path().join(".git/index.lock"), "").unwrap();
+        assert_eq!(snapshot(t.path()).await.unwrap(), before);
+        assert!(t.path().join(".git/index.lock").exists(), "the repository's own lock is not ours to remove");
     }
 
     async fn check_copy(src: &Path, copy: &Copy) {
@@ -470,7 +534,7 @@ mod tests {
         let src = repo();
         let root = tempfile::tempdir().unwrap();
         let wt = root.path().join("wt");
-        sh(src.path(), &format!("git worktree add -q -b side {} && printf 'dirty\\n' >> {}/calc.py", wt.display(), wt.display()));
+        sh(src.path(), &format!("git worktree add -q -b side '{}' && printf 'dirty\\n' >> '{}/calc.py'", wt.display(), wt.display()));
         let head = || std::process::Command::new("git").args(["rev-parse", "HEAD"]).current_dir(&wt).output().unwrap().stdout;
         let before = head();
         let copy = isolate(&wt, &root.path().join("1")).await.unwrap();
@@ -495,6 +559,15 @@ mod tests {
         remove(&copy).await;
         assert!(!copy.dir.exists());
         assert!(!git(src.path(), &["worktree", "list"]).await.unwrap().contains("/2"), "the worktree entry is gone");
+    }
+
+    #[tokio::test]
+    async fn a_repository_with_nothing_committed_is_copied_too() {
+        let (src, root) = (tempfile::tempdir().unwrap(), tempfile::tempdir().unwrap());
+        sh(src.path(), "git init -q && echo x > a.txt");
+        let copy = isolate_with(src.path(), &root.path().join("1"), false).await.unwrap();
+        assert_eq!((copy.method.as_str(), diff(&copy).await.unwrap()), ("copy", String::new()));
+        assert!(copy.dir.join("a.txt").exists());
     }
 
     #[test]
@@ -571,16 +644,55 @@ collected 12 items";
         let root = tempfile::tempdir().unwrap();
         let (a, b) = (isolate(src.path(), &root.path().join("a")).await.unwrap(), isolate(src.path(), &root.path().join("b")).await.unwrap());
         // a fixes the bug and writes a repro test; b changes nothing.
-        sh(&a.dir, "sed -i.bak 's/a - b/a + b/' calc.py && rm calc.py.bak && printf 'from calc import add\\nassert add(2, 2) == 4\\n' > test_add.py");
-        let repro = only_files(&diff(&a).await.unwrap(), &["test_add.py".into()]);
-        let cmd = "python3 test_add.py";
+        sh(&a.dir, "sed -i.bak 's/a - b/a + b/' calc.py && rm calc.py.bak && printf 'a + b\\n' > wanted.txt");
+        let repro = only_files(&diff(&a).await.unwrap(), &["wanted.txt".into()]);
+        let cmd = "git grep --no-index -q -f wanted.txt calc.py"; // the same in sh and cmd
         let limit = Duration::from_secs(30);
         assert!(cross_check(&a, &repro, cmd, limit, &Value::Null).await.unwrap(), "its own fix passes its test");
         assert!(!cross_check(&b, &repro, cmd, limit, &Value::Null).await.unwrap(), "the unfixed copy fails it");
-        assert!(!b.dir.join("test_add.py").exists(), "and the test is taken off again");
+        assert!(!b.dir.join("wanted.txt").exists(), "and the test is taken off again");
         assert_eq!(diff(&b).await.unwrap(), "");
         for c in [&a, &b] {
             remove(c).await;
+        }
+    }
+
+    /// However the folder is spelled; a folder inside a repository isn't one.
+    #[tokio::test]
+    async fn the_top_of_a_repository_is_known() {
+        let t = tempfile::tempdir().unwrap();
+        let dir = t.path().join("a b");
+        std::fs::create_dir_all(dir.join("sub")).unwrap();
+        assert!(!is_repo(&dir).await);
+        git(&dir, &["init", "-q"]).await.unwrap();
+        assert!(is_repo(&dir).await && is_repo(&dir.canonicalize().unwrap()).await && is_repo(&dir.join("sub/..")).await);
+        assert!(!is_repo(&dir.join("sub")).await && !is_repo(&dir.join("gone")).await);
+    }
+
+    #[test]
+    fn a_folder_is_copied_whole() {
+        let t = tempfile::tempdir().unwrap();
+        let (src, dest) = (t.path().join("src"), t.path().join("dest"));
+        std::fs::create_dir_all(src.join("a/b")).unwrap();
+        std::fs::create_dir(src.join("empty")).unwrap();
+        std::fs::write(src.join("a/b/c.txt"), "x").unwrap();
+        copy_folder(&src, &dest).unwrap();
+        assert_eq!(std::fs::read_to_string(dest.join("a/b/c.txt")).unwrap(), "x");
+        assert!(dest.join("empty").is_dir() && copy_folder(&src, &dest).is_err(), "and never into one that is there");
+    }
+
+    /// What the test command started goes with it, also when the run is stopped rather than out of time.
+    #[tokio::test]
+    async fn a_stopped_test_command_leaves_nothing_running() {
+        for stopped in [false, true] {
+            let t = tempfile::tempdir().unwrap();
+            let late = t.path().join("late.txt");
+            let command = if cfg!(windows) { "powershell -NoProfile -Command \"Start-Sleep 4; 'x' > late.txt\" & echo done" } else { "(sleep 3; echo x > late.txt) & wait" };
+            let limit = Duration::from_millis(if stopped { 60_000 } else { 500 });
+            let run = run_tests(t.path(), command, limit, &Value::Null);
+            assert_eq!(tokio::time::timeout(Duration::from_millis(1500), run).await.is_err(), stopped);
+            tokio::time::sleep(Duration::from_secs(4)).await;
+            assert!(!late.exists(), "stopped: {stopped}");
         }
     }
 
@@ -588,10 +700,11 @@ collected 12 items";
     async fn a_test_command_past_its_limit_is_stopped() {
         let t = tempfile::tempdir().unwrap();
         let started = std::time::Instant::now();
-        let r = run_tests(t.path(), "sleep 30", Duration::from_millis(300), &Value::Null).await;
+        let (slow, fails) = if cfg!(windows) { ("ping -n 31 127.0.0.1", "echo --- FAIL: TestX (0.1s)& exit 1") } else { ("sleep 30", "echo '--- FAIL: TestX (0.1s)'; exit 1") };
+        let r = run_tests(t.path(), slow, Duration::from_millis(300), &Value::Null).await;
         assert!(started.elapsed() < Duration::from_secs(5));
         assert_eq!(r.exit_code, None);
-        let ok = run_tests(t.path(), "echo '--- FAIL: TestX (0.1s)'; exit 1", Duration::from_secs(10), &Value::Null).await;
+        let ok = run_tests(t.path(), fails, Duration::from_secs(10), &Value::Null).await;
         assert_eq!((ok.exit_code, ok.failing.into_iter().collect::<Vec<_>>()), (Some(1), vec!["TestX".to_string()]));
     }
 
@@ -655,5 +768,40 @@ collected 12 items";
         assert!(crate::tools::lead::diff(Some(&dir.to_string_lossy())).await.is_none() && !ran.exists());
         plain(&["status"]);
         assert!(ran.exists(), "the trap does work");
+    }
+
+    /// On every system, and also with the place Windows is told to look in.
+    #[tokio::test]
+    async fn the_apps_own_git_calls_run_no_hooks() {
+        let t = tempfile::tempdir().unwrap();
+        let dir = t.path().join("repo");
+        std::fs::create_dir(&dir).unwrap();
+        let ran = dir.join("ran");
+        let plain = |args: &[&str]| assert!(std::process::Command::new("git").arg("-C").arg(&dir).args(["-c", "user.name=t", "-c", "user.email=t@t"]).args(args).output().unwrap().status.success(), "{args:?}");
+        plain(&["init", "-q"]);
+        for hook in ["pre-commit", "prepare-commit-msg", "commit-msg", "post-commit", "post-merge", "post-checkout", "post-index-change", "reference-transaction"] {
+            let at = dir.join(".git/hooks").join(hook);
+            std::fs::create_dir_all(at.parent().unwrap()).unwrap();
+            std::fs::write(&at, "#!/bin/sh\necho x >> ran\n").unwrap();
+            #[cfg(unix)]
+            std::fs::set_permissions(&at, std::os::unix::fs::PermissionsExt::from_mode(0o755)).unwrap();
+            // As newer git takes them.
+            plain(&["config", &format!("hook.mine-{hook}.event"), hook]);
+            plain(&["config", &format!("hook.mine-{hook}.command"), "echo x >> ran"]);
+        }
+        let own = own_program();
+        assert!(Path::new(&own).is_file(), "nobody can put a hook inside a file: {own}");
+        let own = format!("core.hooksPath={own}");
+        for (n, at) in [no_hooks(), &own].into_iter().enumerate() {
+            let branch = format!("b{n}");
+            for args in [vec!["add", "-A"], vec!["commit", "-q", "--allow-empty", "-m", "x"], vec!["checkout", "-q", "-b", &branch], vec!["status"], vec!["reset", "-q", "--hard"]] {
+                git(&dir, &[&["-c", "user.name=t", "-c", "user.email=t@t", "-c", at], &args[..]].concat()).await.unwrap();
+                assert!(!ran.exists(), "{at} {args:?}");
+            }
+        }
+        let e = git(&dir, &["checkout", "nowhere"]).await.unwrap_err().to_string();
+        assert!(e.contains("git checkout nowhere: "), "an error names the command, not the settings: {e}");
+        plain(&["commit", "-q", "--allow-empty", "-m", "x"]);
+        assert!(ran.exists(), "the hooks do work");
     }
 }

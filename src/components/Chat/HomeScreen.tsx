@@ -1,3 +1,4 @@
+import { liveProjects } from "@/lib/archive";
 import { useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import { Send, ChevronDown, Zap, Check, Layers, Settings as SettingsIcon, Loader2, Brain, Paperclip, Tag, X, SplitSquareHorizontal, Crown, Users, Upload, ScanText, Folder, FolderPlus, GraduationCap, PenTool } from "lucide-react";
 import { useApp } from "@/store/app";
@@ -277,7 +278,8 @@ export function HomeScreen() {
   // Focus-the-composer shortcut (Ctrl/Cmd+K).
   const focusComposerNonce = useApp((s) => s.focusComposerNonce);
   useEffect(() => {
-    if (focusComposerNonce > 0) taRef.current?.focus();
+    // Not from beside a chat: that chat's box is the one asked for.
+    if (focusComposerNonce > 0 && !useApp.getState().activeChatId) taRef.current?.focus();
   }, [focusComposerNonce]);
   // Grow with the prompt up to the CSS max-height, then scroll — as InputBar does.
   useLayoutEffect(() => {
@@ -789,22 +791,18 @@ export function HomeScreen() {
         </div>
       )}
       <div data-mz-column className="w-full max-w-3xl @[87rem]:max-w-[61.25rem]">
-        {/* The greeting fades and the composer rises under it, so arriving here —
-            on launch, or on coming back from a conversation — is a movement rather
-            than a cut. Both are pure decoration and both are dropped under
-            `prefers-reduced-motion` (see styles.css). */}
         {/* Greeting only. The line under it ("Ask anything to start, or pick a
             zone…") was onboarding text on a screen the user sees every day, and
             everything it pointed at — the composer, the zone chip — is directly
             below it and labelled. */}
-        <div className="mz-fade-in mb-6 px-1 @[87rem]:mb-8">
+        <div className="mb-6 px-1 @[87rem]:mb-8">
           <h1 className="text-[1.6875rem] font-semibold leading-tight tracking-tight text-[var(--color-text)] narrow:text-2xl @[87rem]:text-[2rem]">
             {startKind === "goal" ? "What should it get done?" : greeting}
           </h1>
         </div>
 
         {/* Composer */}
-        <div className="mz-view-in mz-delay-60 rounded-xl border border-[var(--color-border)] bg-[var(--color-panel)] p-2 shadow-sm focus-within:border-[var(--color-accent)]">
+        <div className="rounded-xl border border-[var(--color-border)] bg-[var(--color-panel)] p-2 shadow-sm focus-within:border-[var(--color-accent)]">
           <StartTabs value={startKind} onChange={(k) => { setStart(k); taRef.current?.focus(); }} />
           <AttachError tray={tray} />
           <AudioModeRow tray={tray} />
@@ -866,6 +864,7 @@ export function HomeScreen() {
           <textarea
             ref={taRef}
             data-composer=""
+            aria-label="Message"
             value={text}
             onChange={(e) => {
               setText(e.target.value);
@@ -881,11 +880,11 @@ export function HomeScreen() {
             style={{ scrollbarGutter: "stable" }}
           />
           </div>
-          {/* Wraps on a phone (0.21): the row is wider than a handset, and
+          {/* Wraps on a phone (0.21) and in a narrow pane: the row is wider than a handset, and
               unwrapped its chips ran under the project and tag buttons. */}
-          {startKind === "goal" && <GoalFields text={text} onStarted={made} planRef={planRef} />}
-          {(startKind === "board" || startKind === "meeting") && <MakeFields start={startKind} busy={sending} onMake={() => void make()} />}
-          <div className={`flex items-center gap-2 px-1 pt-1 narrow:flex-wrap ${chatLike ? "" : "hidden"}`}>
+          {startKind === "goal" && <GoalFields text={text} project={selectedProject} onLeaveProject={() => setSelectedProjectId(null)} onStarted={made} planRef={planRef} />}
+          {(startKind === "board" || startKind === "meeting") && <MakeFields start={startKind} project={selectedProject} onLeaveProject={() => setSelectedProjectId(null)} busy={sending} onMake={() => void make()} />}
+          <div className={`flex items-center gap-2 px-1 pt-1 narrow:flex-wrap @max-[36rem]:flex-wrap ${chatLike ? "" : "hidden"}`}>
             {/* Attach */}
             <button
               onClick={() => fileRef.current?.click()}
@@ -910,7 +909,7 @@ export function HomeScreen() {
                 left to right from the attach and mic buttons it follows. */}
             {/* On a phone the chips take a row of their own, under the buttons (polish round 1): squeezed
                 between them they broke onto two lines in the middle of the box, or lay under the folder button. */}
-            <div className="flex min-w-0 flex-1 items-center gap-2 narrow:order-last narrow:basis-full">
+            <div className="flex min-w-0 flex-1 items-center gap-2 narrow:order-last narrow:basis-full @max-[36rem]:order-last @max-[36rem]:basis-full">
 
             {sideOn && <SideFields side={side} />}
             {/* Mode */}
@@ -1126,7 +1125,7 @@ export function HomeScreen() {
                 where this chat goes rather than what it is, so they belong with
                 the button that sends it, not spread across the bar — and at a
                 tighter gap than the rest of the row, to read as one cluster. */}
-            <div className="flex shrink-0 items-center gap-1 narrow:ml-auto">
+            <div className="flex shrink-0 items-center gap-1 narrow:ml-auto @max-[36rem]:ml-auto">
 
             {/* Project — custom dropdown. Always shown: "New project" and "New
                 study project" live in it, and they are how a first project
@@ -1141,7 +1140,7 @@ export function HomeScreen() {
                     of a new project has nothing else to say where it goes. */}
                 <button
                   ref={projectMenuBtnRef}
-                  onClick={() => setProjectMenuOpen((v) => !v)}
+                  aria-haspopup="dialog" aria-expanded={projectMenuOpen} onClick={() => setProjectMenuOpen((v) => !v)}
                   title={
                     newProjectKind
                       ? `A new ${newProjectKind === "study" ? "study " : ""}project, named from your message — click to change`
@@ -1226,7 +1225,7 @@ export function HomeScreen() {
                         </button>
                       )}
                       {projects.length > 0 && <div className="my-1 border-t border-[var(--color-border)]" />}
-                      {projects.map((p) => {
+                      {liveProjects(projects).map((p) => {
                         // Same swatch the in-chat project picker uses, so a
                         // project is recognisable by its colour in both menus.
                         const Icon = getZoneIcon(p.icon);
@@ -1273,7 +1272,7 @@ export function HomeScreen() {
                 })}
                 <button
                   ref={tagMenuBtnRef}
-                  onClick={() => setTagMenuOpen((v) => !v)}
+                  aria-haspopup="dialog" aria-expanded={tagMenuOpen} onClick={() => setTagMenuOpen((v) => !v)}
                   title="Tag this chat"
                   aria-label="Tag this chat"
                   className={`flex items-center rounded-full p-1.5 ${
@@ -1337,8 +1336,8 @@ export function HomeScreen() {
             </button>
           </div>
         )}
-        {mode.type === "quick" && chatLike && !sideOn && !quickSelectedButUnavailable && (selectedProject?.directory || pendingPaths.length > 0) && (
-          <FilesNeedZone quick={baseZone} onUse={(id) => setMode({ type: "zone", id })} />
+        {mode.type === "quick" && chatLike && !sideOn && !quickSelectedButUnavailable && ((selectedProject?.directory && !selectedProject.studyMode) || pendingPaths.length > 0) && (
+          <FilesNeedZone quick={baseZone} project={selectedProject} onUse={(id) => setMode({ type: "zone", id })} />
         )}
         {smartWithNoZones && !sideOn && (
           <div className="mt-2 flex items-center justify-center gap-1 text-xs text-[var(--color-text-muted)]">
@@ -1411,7 +1410,7 @@ function PerspectivePicker({
     <div className="shrink-0">
       <button
         ref={openBtnRef}
-        onClick={() => setOpen((v) => !v)}
+        aria-haspopup="dialog" aria-expanded={open} onClick={() => setOpen((v) => !v)}
         title="Side by side: more zones answer in the same chat, and can ask each other"
         className={`flex items-center gap-1.5 rounded-full px-2.5 py-1 text-xs ${
           count > 0 || open ? CHROME_ACTIVE : CHROME_OUTLINED
@@ -1499,7 +1498,7 @@ function LeaderPicker({
         className="flex items-center gap-1.5 rounded-full border border-amber-500 px-2.5 py-1 text-xs text-amber-500 transition hover:opacity-90"
       >
         <Crown size={12} />
-        Leader
+        Lead zone
         <ChevronDown size={12} />
       </button>
       <Popover

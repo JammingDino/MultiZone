@@ -94,10 +94,11 @@ pub struct ChangedFile {
 // ── Scanning (blocking) ─────────────────────────────────────────────────────
 
 fn git(dir: &Path, args: &[&str]) -> Option<Vec<u8>> {
+    let off = crate::compete::programs::look(dir, args).ok()?;
     let mut cmd = Command::new("git");
     cmd.arg("-C")
         .arg(dir)
-        .args(crate::compete::plain_git(args))
+        .args(off.args(args, false))
         // Never take index.lock: the user's own git must not trip on us.
         .env("GIT_OPTIONAL_LOCKS", "0")
         .stdin(Stdio::null())
@@ -111,19 +112,23 @@ fn git(dir: &Path, args: &[&str]) -> Option<Vec<u8>> {
 }
 
 /// Run `cmd`, killing it if it takes longer than `limit`; `None` then, or on failure.
-fn run_within(mut cmd: Command, limit: Duration) -> Option<Vec<u8>> {
+pub(crate) fn run_within(mut cmd: Command, limit: Duration) -> Option<Vec<u8>> {
     let mut child = cmd.stdout(Stdio::piped()).spawn().ok()?;
     let mut stdout = child.stdout.take()?;
+    let deadline = Instant::now() + limit;
+    let (read, done) = std::sync::mpsc::channel();
     let reader = std::thread::spawn(move || {
         let mut buf = Vec::new();
         let _ = std::io::Read::read_to_end(&mut stdout, &mut buf);
+        let _ = read.send(());
         buf
     });
-    let deadline = Instant::now() + limit;
+    // Its output ends as it does: waited for, not asked after every few milliseconds.
+    let _ = done.recv_timeout(limit);
     let status = loop {
         match child.try_wait() {
             Ok(Some(s)) => break s,
-            Ok(None) if Instant::now() < deadline => std::thread::sleep(Duration::from_millis(5)),
+            Ok(None) if Instant::now() < deadline => std::thread::sleep(Duration::from_millis(1)),
             _ => {
                 let _ = child.kill();
                 let _ = child.wait();
@@ -304,7 +309,7 @@ fn text_lines(bytes: &[u8]) -> Option<usize> {
     (!bytes.contains(&0)).then(|| String::from_utf8_lossy(bytes).lines().count())
 }
 
-fn slash(p: &Path) -> String {
+pub(crate) fn slash(p: &Path) -> String {
     p.to_string_lossy().replace('\\', "/")
 }
 
@@ -1038,7 +1043,7 @@ mod tests {
         let db = SqlitePool::connect("sqlite::memory:").await.unwrap();
         crate::db::MIGRATOR.run(&db).await.unwrap();
         let tmp = tempfile::tempdir().unwrap();
-        let d = tmp.path().canonicalize().unwrap();
+        let d = crate::grants::strip_verbatim(&tmp.path().canonicalize().unwrap());
         let file = d.join("both.txt");
         let args = serde_json::json!({ "path": file.to_string_lossy() });
 
@@ -1078,7 +1083,7 @@ mod tests {
         let db = SqlitePool::connect("sqlite::memory:").await.unwrap();
         crate::db::MIGRATOR.run(&db).await.unwrap();
         let tmp = tempfile::tempdir().unwrap();
-        let d = tmp.path().canonicalize().unwrap();
+        let d = crate::grants::strip_verbatim(&tmp.path().canonicalize().unwrap());
         write(&d, "old.txt", "theirs\n");
         crate::tools::filesystem::note_written("other-chat-4", &d.join("old.txt"), b"theirs\n");
         write(&d, "old.txt", "edited by hand\n");
@@ -1110,7 +1115,7 @@ mod tests {
         .await
         .unwrap();
         let tmp = tempfile::tempdir().unwrap();
-        let d = tmp.path().canonicalize().unwrap();
+        let d = crate::grants::strip_verbatim(&tmp.path().canonicalize().unwrap());
         let file = d.join("both.txt");
 
         begin("t5", vec![slash(&d)]);
@@ -1166,13 +1171,16 @@ mod tests {
     /// A command past its limit is killed and gives `None` at once.
     #[test]
     fn a_slow_command_is_killed_at_its_limit() {
-        let mut cmd = Command::new("sleep");
-        cmd.arg("30");
+        // Windows has neither `sleep` nor an `echo` of its own.
+        let (slow, says): (&[&str], &[&str]) = if cfg!(windows) { (&["ping", "-n", "31", "127.0.0.1"], &["cmd", "/C", "echo hi"]) } else { (&["sleep", "30"], &["echo", "hi"]) };
+        let command = |a: &[&str]| {
+            let mut c = Command::new(a[0]);
+            c.args(&a[1..]);
+            c
+        };
         let t = Instant::now();
-        assert!(run_within(cmd, Duration::from_millis(200)).is_none());
+        assert!(run_within(command(slow), Duration::from_millis(200)).is_none());
         assert!(t.elapsed() < Duration::from_secs(3));
-        let mut ok = Command::new("echo");
-        ok.arg("hi");
-        assert_eq!(run_within(ok, Duration::from_secs(5)).unwrap(), b"hi\n");
+        assert_eq!(run_within(command(says), Duration::from_secs(5)).unwrap().trim_ascii_end(), b"hi");
     }
 }

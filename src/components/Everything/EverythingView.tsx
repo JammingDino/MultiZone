@@ -1,8 +1,11 @@
 import { useCallback, useEffect, useRef, useState } from "react";
-import { Search, Sparkles, Loader2, MessageSquare, PenLine, Brain, FileText, CheckCircle2, ListTodo, Trash2, RefreshCw, Settings2, Mail, ArrowLeft, Paperclip, Smartphone, SlidersHorizontal, Library, X, type LucideIcon } from "lucide-react";
+import { Search, Sparkles, Loader2, MessageSquare, PenLine, Brain, FileText, CheckCircle2, ListTodo, Trash2, RefreshCw, Settings2, Mail, ArrowLeft, Paperclip, Smartphone, SlidersHorizontal, Library, X, Archive, ArchiveRestore, Folder, type LucideIcon } from "lucide-react";
 import * as api from "@/lib/tauri";
 import { useApp } from "@/store/app";
+import { goneChats, liveProjects } from "@/lib/archive";
+import { bringBack, setProjectArchived } from "@/lib/archiveActions";
 import { openBoard } from "@/components/Sidebar/BoardList";
+import { openSource as openFile } from "@/lib/openSource";
 import { openBoardMenu } from "@/components/Sidebar/BoardOptions";
 import { takePendingQuery, takePendingMail, openMail } from "@/lib/everything";
 import { phoneStandalone, setPhoneMode } from "@/lib/remote/phone";
@@ -36,14 +39,14 @@ const RANGES = [
 ];
 const DAY = 86_400_000;
 
-/** Open a source where it lives: a chat at its message, a board, Settings → Memory, a file. */
-export function openSource(kind: BrainKind, id: string, ref: string | null, path?: string | null) {
+/** Open a source where it lives: a chat at its message, a board, Settings → Memory, a file beside it. */
+export function openSource(kind: BrainKind, id: string, ref: string | null, path?: string | null, words?: string[]) {
   const s = useApp.getState();
   if (kind === "chat") void (ref ? s.jumpToMessage(id, ref) : s.setActiveChat(id, "tab"));
-  else if (kind === "board") openBoard(id);
-  else if (kind === "memory") { s.setSettingsTab("memory"); s.openSettings(); }
+  else if (kind === "board") openBoard(id, ref, words);
+  else if (kind === "memory") void import("@/components/Settings/SettingsSearch").then((m) => m.openMemory(id));
   else if (kind === "email") openMail(id);
-  else if (path) void api.openPath(path).catch(reportError("Couldn't open the file"));
+  else if (path) openFile(path);
 }
 
 /** Where a row's time is said in full. */
@@ -115,6 +118,9 @@ function EverythingBody() {
   const [range, setRange] = useState("any");
   const [sort, setSort] = useState<"relevance" | "date">("relevance");
   const [projectId, setProjectId] = useState("");
+  const chats = useApp((s) => s.chats);
+  const gone = goneChats(chats, projects);
+  const [onlyArchived, setOnlyArchived] = useState(false);
   const [tab, setTab] = useState<"results" | "decision" | "todo" | "people">("results");
   const [hits, setHits] = useState<BrainHit[]>([]);
   const [facts, setFacts] = useState<BrainFact[]>([]);
@@ -204,15 +210,33 @@ function EverythingBody() {
     else if (query.trim()) same.more.push(h); // browsing, the newest place says enough
   }
   const project = projects.find((p) => p.id === projectId);
+  // The archived list is read from the app's own chats, so it is whole: one not yet read, or left out of Everything, is in it too.
+  const words = query.toLowerCase().split(/\s+/).filter(Boolean);
+  const from = now - (RANGES.find((r) => r.id === range)?.days || Infinity) * DAY;
+  const fits = (title: string, at: number, inProject: string | null, found: boolean) =>
+    (!projectId || inProject === projectId) && at >= from && (found || words.every((w) => title.toLowerCase().includes(w)));
+  const said = new Set(query.trim() ? hits.filter((h) => h.kind === "chat").map((h) => h.sourceId) : []);
+  const archived = !onlyArchived ? [] : [
+    ...(kinds.length ? [] : projects.filter((p) => p.archivedAt && fits(p.name, p.archivedAt, p.id, false))
+      .map((p) => ({ id: p.id, kind: "project" as const, title: p.name, at: p.archivedAt!, from: "", own: true }))),
+    ...(kinds.length && !kinds.includes("chat") ? [] : chats.filter((c) => gone.has(c.id) && !c.initiatedByZoneId && fits(c.title, c.updatedAt, c.projectId, said.has(c.id)))
+      .sort((a, b) => b.updatedAt - a.updatedAt)
+      .map((c) => ({ id: c.id, kind: "chat" as const, title: c.title || "Untitled chat", at: c.updatedAt, from: projects.find((p) => p.id === c.projectId)?.name ?? "", own: !!c.archivedAt }))),
+  ];
+  const restore = (row: (typeof archived)[number]) => {
+    const p = projects.find((x) => x.id === row.id);
+    void (row.kind === "project" ? setProjectArchived(p!, false) : bringBack(row.id)).catch(reportError("Couldn't bring it back"));
+  };
   // What narrows the list, each shown as a chip that takes it off.
   const narrowed: { key: string; label: string; off: () => void }[] = [
     ...KINDS.filter((k) => kinds.includes(k.id)).map((k) => ({ key: k.id, label: k.label, off: () => setKinds(kinds.filter((x) => x !== k.id)) })),
     ...(range !== "any" ? [{ key: "range", label: RANGES.find((r) => r.id === range)!.label, off: () => setRange("any") }] : []),
     ...who.map((e) => ({ key: e.id, label: e.name, off: () => setWho(who.filter((x) => x.id !== e.id)) })),
+    ...(onlyArchived ? [{ key: "archived", label: "Archived", off: () => setOnlyArchived(false) }] : []),
     ...(project ? [{ key: "project", label: project.name, off: () => setProjectId("") }] : []),
     ...(sort === "date" && query.trim() ? [{ key: "sort", label: "Newest first", off: () => setSort("relevance") }] : []),
   ];
-  const clear = () => { setKinds([]); setRange("any"); setWho([]); setProjectId(""); setSort("relevance"); };
+  const clear = () => { setKinds([]); setRange("any"); setWho([]); setProjectId(""); setSort("relevance"); setOnlyArchived(false); };
 
   if (mailId) return <MailView id={mailId} onBack={() => setMailId("")} />;
   if (showSettings) return (
@@ -287,11 +311,19 @@ function EverythingBody() {
               <option value="date">Newest first</option>
             </SettingSelect>
           </label>
+          {(onlyArchived || gone.size > 0 || projects.some((p) => p.archivedAt)) && (
+            <label><span>Show</span>
+              <SettingSelect value={onlyArchived ? "archived" : ""} onChange={(v) => { setOnlyArchived(v === "archived"); setAnswer(null); }} label="Show">
+                <option value="">Everything</option>
+                <option value="archived">Archived</option>
+              </SettingSelect>
+            </label>
+          )}
           {projects.length > 0 && (
             <label><span>Project</span>
               <SettingSelect value={projectId} onChange={setProjectId} label="Project">
                 <option value="">All projects</option>
-                {projects.map((p) => <option key={p.id} value={p.id}>{p.name}</option>)}
+                {(onlyArchived ? projects : liveProjects(projects, projectId)).map((p) => <option key={p.id} value={p.id}>{p.name}</option>)}
               </SettingSelect>
             </label>
           )}
@@ -329,7 +361,31 @@ function EverythingBody() {
           </section>
         )}
 
-        {tab === "results" ? (
+        {tab === "results" && onlyArchived ? (
+          archived.length === 0 ? (
+            <EmptyState icon={<Archive size={16} />} title={query.trim() ? `Nothing archived matches “${query.trim()}”` : "Nothing archived"} action={<button type="button" onClick={clear} className="rounded-md border border-[var(--color-border)] px-3 py-1.5 text-sm hover:border-[var(--color-accent)] coarse:min-h-11">Clear the filters</button>}>
+              Archive a chat or a project from its menu to put it away here.
+            </EmptyState>
+          ) : (
+            <ul data-testid="everything-archived">
+              {/* shortcut: the newest 200 are drawn; search and the filters reach the rest. */}
+              {archived.slice(0, 200).map((r) => (
+                <li key={r.id} className="mz-ev-fact">
+                  <button data-row onClick={() => (r.kind === "project" ? useApp.getState().openProjectsPanel(r.id) : openSource("chat", r.id, null))} className="mz-ev-row">
+                    {r.kind === "project" ? <Folder size={15} aria-hidden className="mz-ev-icon" /> : <KindIcon kind="chat" />}
+                    <span className="mz-ev-title">{r.title}</span>
+                    <span className="mz-ev-meta" title={fullTime(r.at)}>{r.from && <span className="from">{r.from}</span>}<span className="kind">{r.kind === "project" ? "Project" : "Chat"}</span><time>{relTime(r.at, now)}</time></span>
+                  </button>
+                  {r.own && (
+                    <button title="Bring back" aria-label={`Bring back ${r.title}`} onClick={() => restore(r)} className="mz-ev-del">
+                      <ArchiveRestore size={14} />
+                    </button>
+                  )}
+                </li>
+              ))}
+            </ul>
+          )
+        ) : tab === "results" ? (
           rows.length === 0 ? (!loaded ? null
             : query.trim() || narrowed.length ? (
               <EmptyState icon={<Search size={16} />} title={query.trim() ? `Nothing matches “${query.trim()}”` : "Nothing here"} action={narrowed.length > 0 && <button type="button" onClick={clear} className="rounded-md border border-[var(--color-border)] px-3 py-1.5 text-sm hover:border-[var(--color-accent)] coarse:min-h-11">Clear the filters</button>}>
@@ -348,17 +404,17 @@ function EverythingBody() {
                 return (
                   <li key={`${h.kind}:${h.sourceId}`}>
                     {group && (i === 0 || timeGroup(rows[i - 1].hit.at, now) !== group) && <h3>{group}</h3>}
-                    <button data-row onClick={() => openSource(h.kind, h.sourceId, h.ref, h.path)} onContextMenu={(e) => { if (h.kind === "board") openBoardMenu(e, h.sourceId); }} className="mz-ev-row">
+                    <button data-row onClick={() => openSource(h.kind, h.sourceId, h.ref, h.path, h.marks)} onContextMenu={(e) => { if (h.kind === "board") openBoardMenu(e, h.sourceId); }} className="mz-ev-row">
                       <KindIcon kind={h.kind} />
                       <span className="mz-ev-title"><Marked text={whole ? h.text : h.title} marks={h.marks} /></span>
-                      <span className="mz-ev-meta" title={fullTime(h.at)}>{from && <span className="from">{from}</span>}<span className="kind">{kind}</span><time>{relTime(h.at, now)}</time></span>
+                      <span className="mz-ev-meta" title={fullTime(h.at)}>{from && <span className="from">{from}</span>}<span className="kind">{kind}</span>{h.kind === "chat" && gone.has(h.sourceId) && <span>Archived</span>}<time>{relTime(h.at, now)}</time></span>
                       {!whole && <Snippet text={h.text} marks={h.marks} className="mz-ev-text" />}
                     </button>
                     {more.length > 0 && !all && (
                       <button type="button" data-row className="mz-ev-more" onClick={() => setOpened(new Set(opened).add(`${h.kind}:${h.sourceId}`))}>{more.length} more {more.length === 1 ? "place" : "places"} in this {kind?.toLowerCase()}</button>
                     )}
                     {all && more.map((m) => (
-                      <button key={`${m.ref}:${m.text}`} data-row onClick={() => openSource(m.kind, m.sourceId, m.ref, m.path)} className="mz-ev-row also">
+                      <button key={`${m.ref}:${m.text}`} data-row onClick={() => openSource(m.kind, m.sourceId, m.ref, m.path, m.marks)} className="mz-ev-row also">
                         <Snippet text={m.text} marks={m.marks} className="mz-ev-text" />
                       </button>
                     ))}

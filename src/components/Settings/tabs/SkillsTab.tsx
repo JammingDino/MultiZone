@@ -74,6 +74,7 @@ export function SkillsTab() {
       {askDelete && (
         <ConfirmDelete
           name={askDelete.name}
+          detail="Zones and chats that use it lose it. This can't be undone."
           onConfirm={() => { const s = askDelete; setAskDelete(null); void remove(s).catch(reportError("Couldn't delete the skill")); }}
           onCancel={() => setAskDelete(null)}
         />
@@ -430,10 +431,8 @@ function SkillEditor({
   // An existing skill saves itself: this is a page of prose you scroll, and a
   // Save button at the bottom of one is a Save button you leave without pressing.
   useAutosave(skill?.id, skill?.id && name.trim() ? async () => {
-    setSaving(true);
     try {
-      await step.save(skill.id, form(), (p) => api.upsertSkill({ id: skill.id, ...p }));
-      await refreshSkills();
+      if (await step.save(skill.id, form(), (p, at) => { setSaving(true); return api.upsertSkill({ id: skill.id, ...p }, at); }, async () => (await api.listSkills()).find((s) => s.id === skill.id))) await refreshSkills();
       setSaveError(null);
     } catch (e) {
       setSaveError(e);

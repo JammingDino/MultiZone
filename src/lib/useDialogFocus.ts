@@ -1,5 +1,8 @@
 import { useEffect, useRef, type RefObject } from "react";
-import { tabbables } from "@/lib/keyboard";
+import { tabbables, wrapTab } from "@/lib/keyboard";
+
+/** What had the focus before each open menu (Popover writes it). */
+export const menuOpeners = new WeakMap<Element, HTMLElement>();
 
 /**
  * A modal's hold on focus (0.21): it takes focus when it opens, Tab and
@@ -16,7 +19,10 @@ export function useDialogFocus(ref: RefObject<HTMLElement | null>, active = true
   // `autoFocus` field inside the dialog has already taken it.
   const openerRef = useRef<HTMLElement | null>(null);
   const wasActive = useRef(false);
-  if (active && !wasActive.current) openerRef.current = document.activeElement as HTMLElement | null;
+  if (active && !wasActive.current) {
+    const at = document.activeElement as HTMLElement | null, menu = at?.closest("[data-mz-popover]");
+    openerRef.current = (menu && menuOpeners.get(menu)) || at;
+  }
   wasActive.current = active;
 
   useEffect(() => {
@@ -30,26 +36,7 @@ export function useDialogFocus(ref: RefObject<HTMLElement | null>, active = true
       const first = tabbables(panel).find((el) => !el.closest("[data-dialog-close]") && !(touch && el.matches("input, textarea")));
       (first ?? panel).focus({ preventScroll: true });
     });
-    const onKey = (e: KeyboardEvent) => {
-      if (e.key !== "Tab" || e.defaultPrevented || e.ctrlKey || e.metaKey || e.altKey) return;
-      if (!panel.contains(e.target as Node)) return;
-      const items = tabbables(panel);
-      if (!items.length) {
-        e.preventDefault();
-        return;
-      }
-      // By position, not index: focus can sit on something Tab skips (a
-      // radio that is not the group's stop, the panel itself).
-      const a = document.activeElement ?? panel;
-      const after = (el: Element) => !!(a.compareDocumentPosition(el) & Node.DOCUMENT_POSITION_FOLLOWING);
-      const wrap = e.shiftKey
-        ? !items.some((el) => el !== a && !after(el)) && items[items.length - 1]
-        : !items.some((el) => el !== a && after(el)) && items[0];
-      if (wrap) {
-        e.preventDefault();
-        wrap.focus();
-      }
-    };
+    const onKey = (e: KeyboardEvent) => wrapTab(e, panel);
     panel.addEventListener("keydown", onKey);
     return () => {
       cancelAnimationFrame(raf);

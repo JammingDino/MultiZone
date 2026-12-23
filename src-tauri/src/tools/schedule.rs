@@ -169,6 +169,10 @@ pub async fn list(db: &SqlitePool) -> AppResult<String> {
 
 pub async fn cancel(args: &Value, db: &SqlitePool) -> AppResult<String> {
     let id = args.get("id").and_then(Value::as_str).unwrap_or("");
+    if schedule::get(db, id).await?.is_some() && crate::api::credentials::capped_deleted(db, id).await.is_err() {
+        crate::triggers::set_enabled(db, id, false).await?;
+        return Ok(json!({ "ok": true, "note": "Turned off, so it won't run again. Not deleted: a run of it is still going, and that counts towards a daily spend cap." }).to_string());
+    }
     Ok(if schedule::delete(db, id).await? {
         json!({ "ok": true }).to_string()
     } else {

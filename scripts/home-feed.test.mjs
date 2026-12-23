@@ -24,6 +24,19 @@ test("approvals, questions, stopped runs and goal cards wait for you; the rest i
   assert.equal(rest[0].detail, "line d");
 });
 
+test("an automation's run is one row by its own name: asking is a need, failed is news", () => {
+  const { needs, rest } = homeRows(base({
+    chats: [chat("w", 3), chat("f", 2), chat("l", 1)], homeChats: ["w", "f", "l"].map((id, i) => ({ id, line: "the prompt", at: 3 - i })), locked: (id) => id === "l",
+    runs: [
+      { runId: "1", triggerId: "t", name: "Notice", at: 3, chatId: "w", what: "waiting", text: "Asks: Send it?" },
+      { runId: "2", triggerId: "u", name: "Site", at: 2, chatId: "f", what: "failed", text: "Last run failed: x" },
+      { runId: "3", triggerId: "v", name: "Private", at: 1, chatId: "l", what: "failed", text: "Last run failed: secret" },
+    ],
+  }));
+  assert.deepEqual(needs.map((r) => [r.title, r.need.text, r.need.action, r.chatId]), [["Notice", "Asks: Send it?", "Answer", "w"]]);
+  assert.deepEqual(rest.map((r) => [r.kind, r.title, r.detail]), [["automation", "Site", "Last run failed: x"], ["automation", "Private", "Last run failed"]]);
+});
+
 test("locked chats show a name at most: no line, no question", () => {
   const { needs, rest } = homeRows(base({
     chats: [chat("l", 9), chat("q", 8)], homeChats: [{ id: "l", line: "secret", at: 9 }, { id: "q", line: "secret too", at: 8 }],
@@ -52,7 +65,7 @@ test("sub-agents, empty untitled boards and a goal's board are left out", () => 
   }));
   assert.deepEqual(rest.map((r) => [r.id, r.kind]), [["drawn", "board"], ["n", "notebook"], ["g", "goal"]]);
   assert.equal(rest[1].detail, "Meeting notebook in Weather station");
-  assert.equal(rest[2].detail, "Done");
+  assert.equal(rest[2].detail, "Nothing finished");
 });
 
 test("three that need you go first, then the newest, to the limit", () => {
@@ -96,4 +109,15 @@ test("the day so far groups by day, newest first, and keeps open cards", () => {
   assert.deepEqual(groups[0].events.map((e) => e.key), ["a", "card:c1"]);
   assert.ok(groups.flatMap((g) => g.events).some((e) => e.key === "card:c3"), "an open card stays however old");
   assert.ok(!groups.flatMap((g) => g.events).some((e) => e.key === "old"));
+});
+
+test("due study cards are a quiet row with the project's name; none due, no row", () => {
+  const { needs, rest } = homeRows(base({ study: [{ projectId: "p", due: 5, at: 9 }, { projectId: "q", due: 0, at: 9 }], projectName: () => "Biology" }));
+  assert.equal(needs.length, 0);
+  assert.deepEqual(rest.map((r) => [r.key, r.title, r.detail]), [["study:p", "5 cards due", "Biology"]]);
+});
+
+test("a stopped chat with nothing back offers Try again, not Resume", () => {
+  const { needs } = homeRows(base({ chats: [chat("a", 2), chat("b", 1)], stopped: { a: "closed", b: "outage" }, unanswered: new Set(["b"]) }));
+  assert.deepEqual(needs.map((r) => r.need.action), ["Resume", "Try again"]);
 });

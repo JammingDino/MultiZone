@@ -46,8 +46,7 @@ export function VoiceTab() {
       <section>
         <h3 className="mb-1 text-sm font-medium">Dictation provider</h3>
         <p className="mb-3 text-xs text-[var(--color-text-muted)]">
-          Any provider with an OpenAI-compatible <span className="font-mono">/audio/transcriptions</span>{" "}
-          address, including a whisper server on this computer, which keeps recordings here.
+          Any OpenAI-compatible provider that turns speech into words. A whisper server on this computer keeps recordings here.
         </p>
         {local ? (
           <p className="text-xs text-[var(--color-text-muted)]">
@@ -120,6 +119,12 @@ export function VoiceTab() {
             description="Shows words as they are spoken. A preview: the transcript after Stop replaces it. Uses some processor while recording."
             checked={appSettings.notebookLiveWords === true}
             onChange={(notebookLiveWords) => setAppSettings({ notebookLiveWords })}
+          />
+          <ToggleRow
+            label="Also lay the write-up out on its own pages"
+            description="Off, the write-up stays in the notebook's card; Put on the board in its menu lays out one."
+            checked={appSettings.notebookPages === true}
+            onChange={(notebookPages) => setAppSettings({ notebookPages })}
           />
           {appSettings.notebookSttProviderId && (
             <ToggleRow

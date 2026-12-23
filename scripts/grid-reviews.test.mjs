@@ -10,9 +10,11 @@ const stubs = { // what draws or asks the app
   "@/lib/chatLock": "export const isLockedNow = () => false; export const useChatLocks = { getState: () => ({ unlocked: {} }), subscribe: () => () => {} };",
   "@/lib/tauri": "module.exports = { pendingQuestions: async () => [] };",
   "@/lib/gridTheme": "export const LOOK_RADIUS = {}, wornLook = 'chat', lookOf = () => 'chat', paletteOf = () => ({}), wearTheme = () => {};",
-  "@/lib/appActivity": "export const appActivity = () => ({}), onAppActivity = () => () => {};",
+  "@/lib/appActivity": "export const appActivity = () => ({}), onAppActivity = () => () => {}, whenSeen = (read) => read;",
   "@/lib/reportError": "export const reportError = () => () => {};",
   "@/lib/remote/phone": "export const phoneStandalone = () => false;",
+  "@/lib/notebooks": "export const noteOf = () => ({}), noteWatch = new Set(), seenNote = () => {};",
+  "@/lib/notebookRec": "export const pageRecs = () => new Map();",
   "@/components/Goals/openGoals": "export const openGoals = () => {};",
   "./CardThread": "export const threadIn = () => null;",
 };

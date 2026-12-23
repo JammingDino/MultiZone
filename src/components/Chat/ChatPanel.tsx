@@ -1,4 +1,8 @@
 import { memo, useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { ArchivedLine } from "@/components/common/ArchivedLine";
+import { bringBack } from "@/lib/archiveActions";
+import { goneChats } from "@/lib/archive";
+import { focusBack } from "@/lib/keyboard";
 import { serverOfTool, withMcpToolRule } from "@/lib/mcpToolRule";
 import { closeFind, openFind } from "@/lib/chatFind";
 import { useRevealBrowser } from "@/components/Workspace/BrowserPanel";
@@ -8,11 +12,12 @@ import { streamDrain } from "@/lib/streamDrain";
 import { Upload, ShieldAlert, Eye } from "lucide-react";
 import { APPROVAL_ATTR } from "@/lib/approvalHere";
 import { useDeadline, waitText } from "@/lib/approvalClock";
-import { useApp } from "@/store/app";
+import { refreshChatsSoon, useApp } from "@/store/app";
 import { byId } from "@/lib/byId";
 import type { PendingApproval } from "@/store/app";
 import { useShallow } from "zustand/react/shallow";
 import { forgetUnsaved } from "@/lib/boardUnsaved";
+import { dropAhead } from "@/lib/boardAhead";
 import * as api from "@/lib/tauri";
 import { reportError } from "@/lib/reportError";
 import { notifyWaiting } from "@/lib/notify";
@@ -21,6 +26,7 @@ import { LockGate, refreshLockStatus, watchIdle } from "./LockGate";
 import { Tiles, maximizeTab } from "./Tiles";
 import { afterPaint } from "@/lib/afterPaint";
 import { MobileTiles } from "./MobileTiles";
+import { widthsAsked } from "@/lib/sideWidths";
 import { chatOf, chatTab, closeTab, closeWhere, deskLayout, floatTab, focusGroup, isFileTab, isShowing, isStudyTab, navigate, parseLayout, planOf, boardOf, goalOf, revealSection, sectionOf, SIDEBAR_TAB } from "@/lib/tabLayout";
 import { part } from "@/lib/part";
 import { FromAnswer, PaneChat } from "@/lib/paneChat";
@@ -122,7 +128,7 @@ const renderTab = (tab: string) => {
   if (goalOf(tab)) return <GoalTab key={tab} tab={tab} />;
   if (isFileTab(tab) && tab) return <FileViewer key={tab} path={tab} />;
   return (
-    <div className="mz-view-in flex min-h-0 flex-1 flex-col">
+    <div className="flex min-h-0 flex-1 flex-col">
       <HomeScreen />
     </div>
   );
@@ -136,7 +142,6 @@ export function ChatPanel() {
     projectsPanelOpen,
     applyStreamEvent,
     setChatTitle,
-    refreshChats,
     loadMessages,
     refreshTags,
     loadChatTags,
@@ -146,7 +151,6 @@ export function ChatPanel() {
       projectsPanelOpen: s.projectsPanelOpen,
       applyStreamEvent: s.applyStreamEvent,
       setChatTitle: s.setChatTitle,
-      refreshChats: s.refreshChats,
       loadMessages: s.loadMessages,
       refreshTags: s.refreshTags,
       loadChatTags: s.loadChatTags,
@@ -163,10 +167,10 @@ export function ChatPanel() {
   // window between the old unlisten() and the new listen() resolving where any
   // in-flight token would be silently dropped.
   const actionsRef = useRef({
-    applyStreamEvent, setChatTitle, refreshChats, refreshTags, loadChatTags, loadMessages,
+    applyStreamEvent, setChatTitle, refreshTags, loadChatTags, loadMessages,
   });
   actionsRef.current = {
-    applyStreamEvent, setChatTitle, refreshChats, refreshTags, loadChatTags, loadMessages,
+    applyStreamEvent, setChatTitle, refreshTags, loadChatTags, loadMessages,
   };
 
   useEffect(() => {
@@ -192,7 +196,8 @@ export function ChatPanel() {
     });
     api.onChatTitleUpdated(({ chatId, title }) => {
       actionsRef.current.setChatTitle(chatId, title);
-      actionsRef.current.refreshChats();
+      // The title is all that changed. Only a chat the list doesn't have yet needs the list read.
+      if (!useApp.getState().chats.some((c) => c.id === chatId)) refreshChatsSoon();
     }).then((u) => {
       if (cancelled) u();
       else unlistenTitle = u;
@@ -209,7 +214,7 @@ export function ChatPanel() {
     api.onChatZoneUpdated(() => {
       // The model switched the chat's primary zone mid-turn — re-pull chats so
       // the zone picker reflects the new zone live.
-      actionsRef.current.refreshChats();
+      refreshChatsSoon();
     }).then((u) => {
       if (cancelled) u();
       else unlistenZone = u;
@@ -228,6 +233,7 @@ export function ChatPanel() {
       if (ok) s.updateTabLayout((l) => closeWhere(l, (t) => !!boardOf(t) && !s.boards.some((b) => b.id === boardOf(t))));
     });
     api.onBoardsChanged(({ id, deleted }) => {
+      dropAhead(id);
       void useApp.getState().loadBoards();
       if (!deleted) return;
       forgetUnsaved(id);
@@ -242,7 +248,7 @@ export function ChatPanel() {
     api.onChatsChanged(() => {
       // A subchat was spawned (or the chat list otherwise changed) — refresh so
       // the sidebar shows it nested under its parent live.
-      actionsRef.current.refreshChats();
+      refreshChatsSoon();
       // Or a chat was locked over the API, which closes it here too.
       refreshLockStatus();
     }).then((u) => {
@@ -307,7 +313,7 @@ export function ChatPanel() {
     });
     api.onLayoutSet((raw) => {
       const next = parseLayout(raw);
-      if (next) useApp.getState().updateTabLayout(() => next);
+      if (next) useApp.getState().updateTabLayout((l) => ({ ...next, sides: widthsAsked(next, l, window.innerWidth, useApp.getState().uiPx) }));
     }).then((u) => {
       if (cancelled) u();
       else unlistenLayout = u;
@@ -315,8 +321,8 @@ export function ChatPanel() {
     api.onChatFileSynced(({ chatId }) => {
       // An external edit to a mirrored `.md` was synced into the DB (0.7.2) —
       // refresh the sidebar (title) and reload this chat's messages.
-      actionsRef.current.refreshChats();
-      actionsRef.current.loadMessages(chatId);
+      refreshChatsSoon();
+      if (useApp.getState().messagesByChat[chatId]) actionsRef.current.loadMessages(chatId); // one that isn't held is read when it is opened
     }).then((u) => {
       if (cancelled) u();
       else unlistenFileSync = u;
@@ -398,7 +404,7 @@ const ChatBar = memo(function ChatBar({ chatId }: { chatId: string }) {
 
 /** The real chat, inside a card on a board (The Grid, step 2): the same pane a tab shows, behind the same lock. */
 export function ChatInCard({ chatId }: { chatId: string }) {
-  return <FromAnswer.Provider value><LockGate chatId={chatId}><ChatPane chatId={chatId} /></LockGate></FromAnswer.Provider>;
+  return <FromAnswer.Provider value><LockGate chatId={chatId}><ChatPane chatId={chatId} inCard /></LockGate></FromAnswer.Provider>;
 }
 
 /**
@@ -420,7 +426,7 @@ export function WindowInCard({ tab, chat }: { tab: string; chat: string }) {
  * composer. Everything here is about `chatId`, not "the active chat", so two
  * of these side by side each run their own conversation.
  */
-function ChatPane({ chatId }: { chatId: string }) {
+function ChatPane({ chatId, inCard = false }: { chatId: string; inCard?: boolean }) {
   const { zones, loadMessages, loadChatTags, loadChatZones } = useApp(
     useShallow((s) => ({
       zones: s.zones,
@@ -547,10 +553,11 @@ function ChatPane({ chatId }: { chatId: string }) {
   // instead of stopping at a line above it. The thread is padded by the
   // composer's measured height so its last message can still scroll clear.
   // Anything else in that slot — an approval, a question, a banner — keeps
-  // the old stacked layout, where nothing sits on top of it.
+  // the old stacked layout, where nothing sits on top of it. So does a card on
+  // a board: it is too low for words to go behind the box and be read again above it.
   const showElsewhere = elsewhereApprovals.length > 0;
   const floatComposer =
-    !showElsewhere && pendingApprovals.length === 0 && !pendingAskUser && !liveQuestion;
+    !inCard && !showElsewhere && pendingApprovals.length === 0 && !pendingAskUser && !liveQuestion;
   const [composerEl, setComposerEl] = useState<HTMLDivElement | null>(null);
   const [composerHeight, setComposerHeight] = useState(0);
   useEffect(() => {
@@ -647,7 +654,14 @@ function ChatPane({ chatId }: { chatId: string }) {
 
   // Rendered inside whichever composer-row is showing (input, approval, or
   // ask-user) rather than as a strip of its own above them — see SubchatBanner.
-  const subchatNotice = isSubchat ? <SubchatBanner zone={subchatZone} /> : null;
+  // Out of the lists by itself, by its project or by the chat it hangs under.
+  const archived = useApp((s) => !!chatId && goneChats(s.chats, s.projects).has(chatId));
+  const subchatNotice = archived || isSubchat ? (
+    <>
+      {archived && <ArchivedLine onBack={() => void bringBack(chatId!).catch(reportError("Couldn't bring it back"))} />}
+      {isSubchat && <SubchatBanner zone={subchatZone} />}
+    </>
+  ) : null;
 
   function hasFiles(e: React.DragEvent) {
     return Array.from(e.dataTransfer?.types ?? []).includes("Files");
@@ -714,7 +728,7 @@ function ChatPane({ chatId }: { chatId: string }) {
          defaults to min-width:auto — its content's width — so a run of
          controls that cannot shrink used to make the whole panel wider than
          the window. Zero lets the pane be its tile's width. */
-      className="mz-view-in relative flex min-h-0 min-w-0 flex-1 flex-col"
+      className="relative flex min-h-0 min-w-0 flex-1 flex-col"
       onDragEnter={onDragEnter}
       onDragOver={onDragOver}
       onDragLeave={onDragLeave}
@@ -730,7 +744,7 @@ function ChatPane({ chatId }: { chatId: string }) {
           and (before the `useThrottledStreaming` fix) the old answer text. */}
       <FallbackNotice zoneId={activeChat.zoneId} />
       <ZoneSnapshotNotice chatId={activeChat.id} zoneId={activeChat.zoneId} />
-      <MessageThread key={activeChat.id} chatId={activeChat.id} bottomInset={composerHeight} />
+      <MessageThread key={activeChat.id} chatId={activeChat.id} bottomInset={composerHeight} inCard={inCard} />
       {showElsewhere && (
         <div className="border-t border-amber-500/40 bg-amber-500/10 px-4 py-2">
           <div className="mx-auto flex max-w-3xl flex-col gap-1.5">
@@ -797,11 +811,9 @@ function ChatPane({ chatId }: { chatId: string }) {
           </div>
         </div>
       ) : (
-        // The composer arrives a beat after the thread it belongs to, so the
-        // eye finishes on the thing the user is about to type into.
         <div
           ref={setComposerEl}
-          className={`mz-view-in mz-delay-60 ${floatComposer ? "absolute inset-x-0 bottom-0 z-10" : "shrink-0"}`}
+          className={floatComposer ? "absolute inset-x-0 bottom-0 z-10" : "shrink-0"}
         >
           <InputBar
             key={activeChat.id}
@@ -907,11 +919,9 @@ function ApprovalWait({ clockKey, zoneName }: { clockKey: string; zoneName: stri
   const deadline = useDeadline(clockKey);
   const [now, setNow] = useState(Date.now);
   useEffect(() => {
-    if (typeof deadline !== "number") return;
-    setNow(Date.now());
-    const t = window.setInterval(() => setNow(Date.now()), 1000);
-    return () => window.clearInterval(t);
+    if (typeof deadline === "number") setNow(Date.now());
   }, [deadline]);
+  usePoll(() => setNow(Date.now()), 1000, typeof deadline === "number");
   const wait = waitText(deadline, now);
   if (zoneName) return <>{wait && typeof deadline === "number" ? `${zoneName} is waiting for your answer · ${wait}` : `${zoneName} is waiting for your answer.`}</>;
   return <>{wait}</>;
@@ -955,6 +965,10 @@ function ToolApprovalBanner({
   const [taken, setTaken] = useState<Set<number>>(
     () => new Set((diff?.hunks ?? []).map((h) => h.index)),
   );
+
+  // The card takes the composer's place, and the focus that was in it: someone using keys is put on
+  // the card (never on Approve, where the Enter that sent the message would answer it).
+  useEffect(() => { if (approvalKey) focusBack(`[${APPROVAL_ATTR}="${approvalKey}"]`); }, [approvalKey]);
 
   let argsDisplay = toolArguments;
   let parsedArgs: any = null;
@@ -1029,7 +1043,7 @@ function ToolApprovalBanner({
   return (
     // On a phone (a landscape one is ~390px tall) the card is compact, so the
     // conversation it asks about stays in view above it.
-    <div {...(approvalKey ? { [APPROVAL_ATTR]: approvalKey } : {})} className="rounded-xl border border-[var(--color-accent)]/40 bg-[var(--color-panel)] p-4 narrow:p-3">
+    <div {...(approvalKey ? { [APPROVAL_ATTR]: approvalKey } : {})} role="group" aria-label={`Allow ${shownTool.label}?`} tabIndex={-1} className="rounded-xl border border-[var(--color-accent)]/40 bg-[var(--color-panel)] p-4 narrow:p-3">
           <div className="mb-3 flex items-center gap-3 narrow:mb-2">
             <span className="flex h-9 w-9 shrink-0 items-center justify-center rounded-xl bg-[var(--color-accent)]/15 text-[var(--color-accent)]"><ShieldAlert size={18} /></span>
             <div className="min-w-0 flex-1 leading-snug">

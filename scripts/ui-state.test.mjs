@@ -54,3 +54,11 @@ test("the route docs name every ui key, so an agent can find them", () => {
   const routes = readFileSync("src-tauri/src/api/routes.rs", "utf8");
   for (const k of UI_KEYS) assert.ok(routes.includes(k), `${k} is missing from PATCH /api/settings/:key's docs`);
 });
+
+test("the row counts as read only once it has been, so a stale cache decides nothing", async () => {
+  const fresh = await import("../src/lib/uiState.ts?fresh"); // the flag is per window and never goes back
+  await fresh.loadUiRow({ getSetting: async () => { throw new Error("away"); }, patchSetting: async () => {} });
+  assert.equal(fresh.uiRowRead(), false);
+  await fresh.loadUiRow({ getSetting: async () => "{}", patchSetting: async () => {} });
+  assert.equal(fresh.uiRowRead(), true);
+});

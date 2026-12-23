@@ -285,7 +285,7 @@ pub async fn ask(db: &SqlitePool, j: &Joined, text: &str) -> AppResult<()> {
 pub async fn host_chat(db: &SqlitePool, j: &Joined) -> AppResult<Value> {
     let me = call(db, j, reqwest::Method::GET, "/api/guest/me", None).await?;
     let msgs = call(db, j, reqwest::Method::GET, "/api/guest/messages", None).await?;
-    Ok(json!({ "busy": me["busy"], "spentUsd": me["spentUsd"], "capUsd": me["capUsd"], "capped": me["capped"], "canEdit": me["me"]["canEdit"], "messages": msgs }))
+    Ok(json!({ "busy": me["busy"], "spentUsd": me["spentUsd"], "capUsd": me["capUsd"], "capped": me["capped"], "limited": me["limited"], "canEdit": me["me"]["canEdit"], "messages": msgs }))
 }
 
 /// Join a shared board from its link: a guest of the host, a local copy, and a local chat

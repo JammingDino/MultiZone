@@ -32,7 +32,7 @@ While a leader is driving them, sub-agents can't reach you — their `ask_user` 
 
 Sub-agents don't have to run one at a time. `spawn_subagent`/`send_subchat_message` take `background: true`, which returns the subchat id immediately and runs that sub-agent on its own task — so a leader can put five specialists to work in a single message, keep reading code while they think, and pick every reply up with `collect_subagents`. `list_subchats` shows the sub-agents a conversation already has, and the leader is told to continue one rather than re-brief a fresh copy. Stopping the chat stops its background sub-agents with it.
 
-Turn any zone into one with the **Response Leader** toggle in the zone editor (it auto-enables the subchat tools), or start from the curated "Response Leader" zone in the library.
+Turn any zone into one with **Lead a team** in the zone editor (it turns the sub-agent tools on), or start from the curated "Response Leader" zone in the library.
 
 ### Working one codebase together
 
@@ -53,7 +53,7 @@ The shipped **Code Team** is a general codebase collaboration: talk to **Code Te
 
 Seven zones on one model at seven temperatures: the value comes from independent attempts and adversarial review, not from a bigger model.
 
-Every member is equipped like an agent you'd actually want on the job — web search and full page reads (an unfamiliar library's real API beats a half-remembered one), skills, the code runner, and shared memory at project scope, which is the durable counterpart to the board: how this repo's tests are run, or a trap someone hit, is injected into every agent on the project, including the ones spawned next week. Before a long run, raise **Task length** to 60 or more and deal with approvals — a sub-agent cannot show you a prompt, so anything it must ask about will simply stall. Since 0.14.0 that no longer means turning the safety off wholesale: under **Settings → Chat → By kind of work**, set *read*, *web* and *sub-agents* to **Auto** and leave *shell* on **Ask**, and add the commands you are happy to see run (`npm run test`, `git status`) to the allow list beside it. The zone editor has the same controls per zone, which is how a scout that only reads and an implementer that may edit stop being the same policy. **Where edits may land** is the same idea over paths (0.14.5): put `{project}` in the allow list and edits inside whichever project the chat is in stop prompting, while anything outside it still asks — a list here is a boundary rather than a shortcut, because being asked about exactly those is the reason to draw one.
+Every member is equipped like an agent you'd actually want on the job — web search and full page reads (an unfamiliar library's real API beats a half-remembered one), skills, the code runner, and shared memory at project scope, which is the durable counterpart to the board: how this repo's tests are run, or a trap someone hit, is injected into every agent on the project, including the ones spawned next week. Before a long run, raise **Most steps in an answer** (Settings → Runs) to 60 or more and deal with approvals — a sub-agent cannot show you a prompt, so anything it must ask about will simply stall. Since 0.14.0 that no longer means turning the safety off wholesale: under **Settings → Approvals → By kind of work**, set *read*, *web* and *sub-agents* to **Auto** and leave *shell* on **Ask**, and add the commands you are happy to see run (`npm run test`, `git status`) to the allow list beside it. The zone editor has the same controls per zone, which is how a scout that only reads and an implementer that may edit stop being the same policy. **Where edits may land** is the same idea over paths (0.14.5): put `{project}` in the allow list and edits inside whichever project the chat is in stop prompting, while anything outside it still asks — a list here is a boundary rather than a shortcut, because being asked about exactly those is the reason to draw one.
 
 ## Web tools
 
@@ -69,17 +69,9 @@ All three run entirely from your machine, through a browser-emulating HTTP clien
 
 Enable them per-zone in the zone editor; they are on by default in the curated research zones.
 
-### Legacy `web_search` / `extract_url`
+### Your own search server
 
-The original single-engine tools are still available, mainly for the key-based providers. Configure under **Settings → Web search provider** (applies to every zone with the tool enabled):
-
-| Provider | Requires | Notes |
-|----------|----------|-------|
-| `duckduckgo` | nothing | **Default.** Single-engine HTML scraping — prone to anti-bot challenges; prefer `smart_search`. |
-| `searxng` | `endpoint` | Self-hosted SearXNG instance URL. |
-| `brave` | `api_key` | [Brave Search API](https://api.search.brave.com/). |
-| `tavily` | `api_key` | [Tavily](https://tavily.com/). |
-| `serper` | `api_key` | [Serper](https://serper.dev/) (Google via API). |
+To search through your own SearXNG first, put its address in **Settings → Runs → Web search**. Paid search services can be added as MCP servers. The old `web_search` and `extract_url` tools are gone; a zone that still names them gets the new ones.
 
 ## Terminals that stay open
 
@@ -111,7 +103,7 @@ From 0.12.3 it carries the conversation too, woven into the same timeline: what 
 
 *0.18.* Closing the window hides it to the **notification-area tray** instead of quitting. Nothing that runs a turn lives in the window, so agents keep streaming, running tools and spawning sub-agents while it is hidden, and scheduled runs keep firing. Click the tray icon to bring the window back; quit from the icon's menu. Launching MultiZone again while it is in the tray shows the running copy rather than starting a second one.
 
-Prefer the close button to quit? **Settings → Chat → Closing the window**.
+Prefer the close button to quit? **Settings → Chat → The window → Close to the tray**.
 
 **Stop means stop, right away.** The stop button releases the composer the moment you press it — including while a local server is still prefilling a long prompt, or a provider has not answered at all. The request is dropped on the app's side (which also tells llama.cpp-style servers to abandon the prefill), and anything you send before the old turn has finished unwinding is queued behind it and delivered, not lost.
 
@@ -135,9 +127,9 @@ Three ways to shrink what the model re-reads, none of which change what you see 
 | **Summary** (0.9.3) | One request the size of the chat | The model writes a summary that stands in for the earlier turns. |
 | **Rolling context** (0.18) | Nothing | Past a token limit, the oldest messages are forgotten — except what the model **marked important**. |
 
-The **compact button** under the composer (the folding-arrows icon) runs either compaction on demand and holds the chat's rolling-context setting. Automatic compaction, which kicks in as a chat nears its model's window, now trims first and only pays for a summary when trimming was not enough. The model can do either itself with `smart_compact` and `compact_context` (the *Condense a long chat* tool group). Tune the trimming under **Settings → Chat → Smart compaction**.
+The **Context** panel has **Trim** and **Summarise** to run either one on demand, and holds the chat's rolling-context setting. Automatic compaction, which kicks in as a chat nears its model's window, now trims first and only pays for a summary when trimming was not enough. The model can do either itself with `smart_compact` and `compact_context` (the *Condense a long chat* tool group). Tune the trimming under **Settings → Runs → Trimming old tool output**.
 
-**Rolling context** suits long unattended runs. Set a default under **Settings → Chat → Rolling context** (0 is off) or per chat from the compact button. While a chat is rolling, the model gets `mark_important` and `forget_important`, and its notes are shown at the top of what it can still see, whatever has been forgotten — a note can carry the exact text of a tool result too. Its system prompt is mostly about using that well: record what is decided, found and **verified**, check the notes before exploring or testing, and do not re-verify what a note says is done. That is the loop a forgetting agent otherwise falls into — explore, test, forget, explore again. The latest message you sent is never forgotten; in a long agentic turn, it is the task.
+**Rolling context** suits long unattended runs. Set a default under **Settings → Runs → Rolling context** (0 is off) or per chat from the Context panel. While a chat is rolling, the model gets `mark_important` and `forget_important`, and its notes are shown at the top of what it can still see, whatever has been forgotten — a note can carry the exact text of a tool result too. Its system prompt is mostly about using that well: record what is decided, found and **verified**, check the notes before exploring or testing, and do not re-verify what a note says is done. That is the loop a forgetting agent otherwise falls into — explore, test, forget, explore again. The latest message you sent is never forgotten; in a long agentic turn, it is the task.
 
 ## Editing a message
 
@@ -151,7 +143,7 @@ Dictate instead of typing (0.8.0+). Transcription goes to a provider you configu
 
 **On the GPU.** With an NVIDIA graphics card on Windows, the section offers *Use the GPU*: a one-time 670 MB download of whisper.cpp's CUDA build, which brings its own CUDA libraries, so only the ordinary NVIDIA driver is needed. On an RTX 4070 Ti SUPER, Large v3 Turbo transcribed an 11-second clip in 0.13 s against about 16 s on the CPU. The same download runs on the CPU when the toggle is off, or by itself if the GPU cannot be used (an old driver, say), so it never leaves dictation broken. AMD and Intel GPUs, and Linux GPUs, are not offered: whisper.cpp publishes no ready-made build for them.
 
-Dictation behaves like typing: start a recording with text selected and what you say **replaces the selection**, leaving the caret after it. With nothing selected, the transcript is inserted at the cursor — unless **Settings → Dictation → Insertion mode** is set to *Replace field*, which always overwrites the whole composer.
+Dictation behaves like typing: start a recording with text selected and what you say **replaces the selection**, leaving the caret after it. With nothing selected, the transcript is inserted at the cursor — unless **Settings → Dictation → Where the words go** is set to *Replace what you typed*, which always overwrites the whole composer.
 
 **From a phone, too** (0.17.4+). This is the one input where being a remote is an *advantage* — a good microphone in your hand, a transcription provider on the machine at home — so the phone records and your computer transcribes. It is not a relay: your computer converts the recording to 16 kHz mono WAV with **ffmpeg** before handing it on, which is the same format its own microphone produces, so a local whisper or MLX server accepts audio from either device. Without ffmpeg installed the recording is passed through as recorded, and if the provider refuses that format the error says which piece is missing. Set `MULTIZONE_FFMPEG` if yours is not on `PATH`.
 
@@ -204,7 +196,7 @@ Whatever you choose is on screen from the first frame of the next launch (0.12.3
 
 ### Custom CSS
 
-**Settings → Appearance → Custom CSS** (0.11.3) takes a stylesheet of your own, loaded after the app's — so an equally specific rule wins and you don't have to reach for `!important`. It has its own on/off switch, which matters more than it sounds: a rule that hides the wrong thing can be switched off without first finding it in the text.
+**Custom CSS** (0.11.3; Settings → Appearance, under Advanced) takes a stylesheet of your own, loaded after the app's — so an equally specific rule wins and you don't have to reach for `!important`. It has its own on/off switch, which matters more than it sounds: a rule that hides the wrong thing can be switched off without first finding it in the text.
 
 Write colours as the theme's variables (`--color-bg`, `--color-panel`, `--color-panel-hover`, `--color-border`, `--color-text`, `--color-text-muted`, `--color-accent`) rather than as literals, or the sheet breaks the moment you switch between light and dark.
 
@@ -217,7 +209,7 @@ Everything in this section — the palette, the effects and the custom sheet —
 
 ## Connectors (MCP)
 
-**Settings → MCP → Browse catalog.** A catalog entry carries everything about a Model Context
+**Settings → MCP → MCP server catalog.** A catalog entry carries everything about a Model Context
 Protocol server except the part only you have: the command or URL, the environment variables or
 headers it needs, what has to be installed first, and a link to the page each credential comes
 from. Installing one writes the server and stops — nothing is launched or contacted until you
@@ -334,7 +326,7 @@ That shape is deliberate, and the alternative is the tempting one. A phone canno
 
 **Getting the app.** Every release carries an `.apk` alongside the desktop installers, built and signed by CI from the same commit as the Windows installer. There is no store listing; sideload it, and the in-app updater does not apply to it — a new version means downloading the new APK.
 
-Android identifies an app by its signing key, so an install signed with a *different* key (a local debug build, say) has to be uninstalled before a release APK will replace it. Uninstalling clears the phone's saved computers and its pairing token; the desktop still lists the old device, which you can revoke under **Settings → Phone & remote**.
+Android identifies an app by its signing key, so an install signed with a *different* key (a local debug build, say) has to be uninstalled before a release APK will replace it. Uninstalling clears the phone's saved computers and its pairing token; the desktop still lists the old device, which you can sign out under **Settings → Phone & remote**.
 
 **Setting it up.** Under **Settings → Phone & remote** on the computer:
 
@@ -385,7 +377,7 @@ It also does a few things without being asked:
 
 **Provider API keys are stored in plain text** in the app's database, not encrypted and not in the system's keychain.
 
-The full statement, with how to turn each thing off, is [docs/PRIVACY.md](docs/PRIVACY.md). The app shows it too (Settings → Data → Read the privacy statement), without a network connection.
+The full statement, with how to turn each thing off, is [docs/PRIVACY.md](docs/PRIVACY.md). The app shows it too (Settings → Data → Privacy → Read the privacy statement), without a network connection.
 
 ## Contributing
 

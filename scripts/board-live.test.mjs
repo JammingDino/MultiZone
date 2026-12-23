@@ -103,7 +103,7 @@ test("two editors saving at once: the second is refused as stale, merges, and bo
   host.sync.pull();
   await new Promise((r) => setTimeout(r, 20));
   assert.deepEqual(host.items, server.items);
-  assert.ok(isStale("Error: stale: x") && !isStale("not found"));
+  assert.ok(isStale("Error: stale: x") && isStale(new Error("Stale: x")) && !isStale("not found"));
 });
 
 const pg = (id, name = id) => ({ id, name });
@@ -426,4 +426,13 @@ test("undo on page 2 after a change from elsewhere takes back the step, though t
   d.edit([d.now[0], { ...d.now[1], x: 50 }]);
   d.app((l) => read([...l, box(2)]));
   d.back(); assert.deepEqual(d.now.map((i) => i.x), [0, 1, 2]);
+});
+
+test("a notebook's card: undo keeps what the app wrote on it since, undoes the move, and brings a deleted one back as it was", () => {
+  const card = { t: "notebook", id: "c1", notebook: "n", x: 0, y: 0, w: 300, h: 128 }, line = { t: "note", id: "l", x: 0, y: 400, w: 10, h: 10, s: "", bg: "#fff" };
+  const moved = { ...card, x: 500 }, kept = { title: "Pump sync", summary: "Seal kit." }, now = [{ ...moved, w: 340, h: 262, keep: kept }, line]; // it grew to record in and was written up, after the move
+  const r = mergeStep([moved, line], [card, line], now).now;
+  assert.deepEqual(r.find((it) => it.t === "notebook"), { ...card, w: 340, h: 262, keep: kept });
+  const gone = mergeStep([line], now, [line]).now;
+  assert.deepEqual(gone.find((it) => it.t === "notebook"), now[0], "with what it carried");
 });

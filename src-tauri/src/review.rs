@@ -21,7 +21,7 @@
 use crate::commands::{new_id, now_ts};
 use crate::diffs::{self, FileDiff};
 use crate::error::{AppError, AppResult};
-use crate::tools::filesystem::resolve_path;
+use crate::tools::filesystem::{checked_path, resolve_path, shown};
 use serde::Serialize;
 use serde_json::{json, Value};
 use sha2::{Digest, Sha256};
@@ -118,8 +118,9 @@ async fn one_proposal(
     project_dir: Option<&str>,
 ) -> Result<Proposal, String> {
     // The path the tool itself would open, or its refusal: `key_guard` leaves one outside the chat's folders to that.
-    let path = crate::tools::filesystem::checked_path(&display, zone_config, project_dir)
+    let path = checked_path(&display, zone_config, project_dir)
         .map_err(|e| serde_json::from_str::<Value>(&e).ok().and_then(|v| Some(v["error"].as_str()?.to_string())).unwrap_or(e))?;
+    let display = shown(&display, &path, project_dir);
     let base = match staged_content(db, chat_id, &path).await {
         Some(text) => Current::Text(text),
         None => read_current(&path),
@@ -167,7 +168,7 @@ pub async fn preview(
         return Ok(None);
     };
     let display = args.get("path").and_then(|v| v.as_str()).unwrap_or("").to_string();
-    let path = resolve_path(&display, project_dir).to_string_lossy().to_string();
+    let path = checked_path(&display, zone_config, project_dir).unwrap_or_else(|_| resolve_path(&display, project_dir)).to_string_lossy().to_string();
 
     Ok(Some(match result {
         Err(why) if why == "binary" => diffs::binary_diff(&path, &display, "modify"),
@@ -619,7 +620,8 @@ async fn apply_row(
     // checkpoint of its own — the transcript's "revert" is per turn, and a batch
     // the user applied by hand deserves the same way back.
     let turn = format!("review-{id}");
-    let args = json!({ "path": path });
+    let to = crate::checkpoints::named(&path, &display_path);
+    let args = json!({ "path": to.to_string_lossy() });
     if let Err(e) = crate::checkpoints::capture(
         db, &chat_id, &turn, zone_id.as_deref(), "write", &args, None,
     )
@@ -628,10 +630,10 @@ async fn apply_row(
         tracing::warn!("checkpoint before applying staged edit failed: {e}");
     }
 
-    if let Some(parent) = Path::new(&path).parent() {
+    if let Some(parent) = to.parent() {
         let _ = std::fs::create_dir_all(parent);
     }
-    if let Err(e) = crate::util::atomic::write(Path::new(&path), final_content.as_bytes()) {
+    if let Err(e) = crate::util::atomic::write(&to, final_content.as_bytes()) {
         return Ok(ApplyOutcome {
             id: id.to_string(),
             display_path,
@@ -931,6 +933,30 @@ mod tests {
             assert_eq!(std::fs::read_to_string(kept.join("a.txt")).ok().as_deref(), there.then_some("the user's\n"), "{tag}");
             let shown = list(&db, "c").await.unwrap();
             assert!(shown[0].diverged && !format!("{:?}", shown[0].diff).contains("the user's"), "{tag}: {:?}", shown[0].diff);
+        }
+    }
+
+    /// However the model spells it, the queue holds the file itself, says where it is, and applying it can be undone.
+    #[tokio::test]
+    async fn a_file_named_another_way_is_queued_applied_and_undone() {
+        let (db, dir) = (pool().await, workspace("spelled").join("proj"));
+        std::fs::create_dir_all(&dir).unwrap();
+        crate::checkpoints::set_store_root(dir.with_file_name("store"));
+        let (project, file) = (dir.to_str(), dir.join("a.txt"));
+        for path in ["~/a.txt", "/a.txt", "proj/a.txt", "a.txt"] {
+            for (name, args) in [("write", json!({ "path": path, "content": "two\n" })), ("edit", json!({ "path": path, "old_text": "one", "new_text": "two" }))] {
+                std::fs::write(&file, "one\n").unwrap();
+                let shown = preview(&db, "c", name, &args.to_string(), &json!({}), project).await.unwrap().unwrap();
+                assert_eq!((shown.display_path.as_str(), Path::new(&shown.path)), ("a.txt", file.as_path()));
+                stage_call(&db, "c", None, name, &args, &json!({}), project).await.unwrap();
+                let queued = list(&db, "c").await.unwrap();
+                assert_eq!((queued.len(), queued[0].path.as_str(), queued[0].display_path.as_str()), (1, key(&file).as_str(), "a.txt"), "{name} {path}");
+                assert_eq!(apply(&db, &queued[0].id, None, false).await.unwrap().outcome, "applied");
+                assert_eq!(std::fs::read_to_string(&file).unwrap(), "two\n");
+                let done = crate::checkpoints::list_for_chat(&db, "c").await.unwrap().into_iter().find(|c| c.files.iter().any(|f| !f.undone)).unwrap();
+                crate::checkpoints::restore(&db, &done.id, None, false).await.unwrap();
+                assert_eq!(std::fs::read_to_string(&file).unwrap(), "one\n", "{name} {path}");
+            }
         }
     }
 

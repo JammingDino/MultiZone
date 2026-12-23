@@ -7,7 +7,7 @@ import { reportError } from "@/lib/reportError";
 import { PRIMARY_ACTION } from "@/lib/chrome";
 import { problemOf, recognise, samePlace, type McpDraft, type Pasted } from "@/lib/connect";
 import type { ConnectTarget } from "@/lib/connections";
-import { PROVIDER_PRESETS } from "@/lib/providerPresets";
+import { PROVIDER_PRESETS, presetForBaseUrl } from "@/lib/providerPresets";
 import { phoneStandalone } from "@/lib/remote/phone";
 import { mcpToolEnableId, type GoogleStatus, type McpServerView, type PairedDevice, type Provider, type Trigger } from "@/lib/types";
 import { usePoll } from "@/lib/usePoll";
@@ -248,7 +248,7 @@ function ProviderStep({ id, done }: { id: string; done: () => void }) {
       setModels(list);
       // A service with no model chosen can't answer, so it starts on one that chats.
       const now = useApp.getState().providers.find((x) => x.id === id);
-      const first = pickModel(list, PROVIDER_PRESETS.find((x) => x.baseUrl === now?.baseUrl)?.suggestedModel);
+      const first = pickModel(list, presetForBaseUrl(now?.baseUrl)?.suggestedModel);
       if (now && !now.defaultModel && first) await choose(now, first);
       if (now) checks.set(providerKey(now), { at: Date.now(), n: list.length });
     } catch (e) {
@@ -258,7 +258,10 @@ function ProviderStep({ id, done }: { id: string; done: () => void }) {
   useEffect(() => { if (exists) void test(); }, [test, exists]);
 
   async function choose(now: Provider, model: string) {
-    await api.upsertProvider({ id: now.id, name: now.name, baseUrl: now.baseUrl, apiKey: now.apiKey, defaultModel: model || null }).catch(reportError("Couldn't save the model"));
+    // Read again: what this page last heard of may be older than what is stored, and all of it is saved.
+    await api.listProviders()
+      .then((all) => { const p = all.find((x) => x.id === now.id); return p && api.upsertProvider({ ...p, defaultModel: model || null }, p.updatedAt); })
+      .catch(reportError("Couldn't save the model"));
     await refreshProviders();
   }
 

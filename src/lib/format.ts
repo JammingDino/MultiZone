@@ -47,3 +47,6 @@ export function formatBytes(n: number): string {
 function trimDecimal(v: number): string {
   return v.toFixed(1).replace(/\.0$/, "");
 }
+
+/** A cost as the Usage page writes it: small ones keep their digits. */
+export const usageMoney = (n: number) => (n === 0 ? "$0" : n >= 100 ? `$${Math.round(n).toLocaleString("en-US")}` : n >= 0.1 ? `$${n.toFixed(2)}` : `$${n.toFixed(4)}`);

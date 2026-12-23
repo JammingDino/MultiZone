@@ -482,8 +482,14 @@ impl PlanEntry {
     }
 }
 
+/// False when there is no such chat. Stamped, so that syncing with another device keeps it (`sync::CHAT_EDITS`).
+pub async fn set_plan_entry(db: &SqlitePool, chat_id: &str, entry: Option<&str>) -> AppResult<bool> {
+    let done = sqlx::query("UPDATE chats SET plan_entry = ?1, edited_at = ?2 WHERE id = ?3").bind(entry).bind(now_ts()).bind(chat_id).execute(db).await?;
+    Ok(done.rows_affected() > 0)
+}
+
 pub async fn set_plan_mode(db: &SqlitePool, chat_id: &str, on: bool) -> AppResult<()> {
-    sqlx::query("UPDATE chats SET plan_mode = ?1, updated_at = ?2 WHERE id = ?3")
+    sqlx::query("UPDATE chats SET plan_mode = ?1, edited_at = ?2 WHERE id = ?3")
         .bind(on)
         .bind(now_ts())
         .bind(chat_id)
@@ -835,6 +841,9 @@ pub async fn set_status(db: &SqlitePool, id: &str, status: &str) -> AppResult<()
     Ok(())
 }
 
+/// Held from reading a running plan's steps to writing them back: the user edits them while the run reports on them.
+pub(crate) static STEPS: tokio::sync::Mutex<()> = tokio::sync::Mutex::const_new(());
+
 /// Replace a plan's steps — the user's edit before approving, and the executing
 /// turn's status updates afterwards.
 pub async fn write_steps(db: &SqlitePool, id: &str, steps: &[PlanStep]) -> AppResult<()> {
@@ -907,13 +916,25 @@ fn ensure_live(plan: &Plan) -> AppResult<()> {
     Err(crate::error::AppError::Invalid(format!("that plan is {}, so its steps can't change", plan.status)))
 }
 
-/// The user's edit of a plan's steps: only a live plan, and never down to no steps.
+/// The user's edit of a plan's steps: only a live plan, and never down to no steps. The list they edited may be older than
+/// the run: a step it has begun or finished since is not put back to how it was drawn.
 pub async fn rewrite_steps(db: &SqlitePool, id: &str, steps: &[PlanStep]) -> AppResult<()> {
-    ensure_live(&get(db, id).await?)?;
+    let _one = STEPS.lock().await;
+    let plan = get(db, id).await?;
+    ensure_live(&plan)?;
     if steps.is_empty() {
         return Err(crate::error::AppError::Invalid("a plan needs at least one step; discard it instead".into()));
     }
-    write_steps(db, id, steps).await
+    let mut steps = steps.to_vec();
+    if matches!(plan.status.as_str(), "approved" | "executing") {
+        let begun = |s: &str| matches!(s, "in_progress" | "done" | "failed");
+        for now in plan.parsed_steps().into_iter().filter(|s| begun(&s.status)) {
+            if let Some(s) = steps.iter_mut().find(|s| s.id == now.id && matches!(s.status.as_str(), "pending" | "in_progress")) {
+                (s.status, s.note, s.error) = (now.status, now.note, now.error);
+            }
+        }
+    }
+    write_steps(db, id, &steps).await
 }
 
 /// Turn the waiting plan down and keep planning. A second turn-down is a
@@ -942,6 +963,7 @@ pub async fn reject(db: &SqlitePool, id: &str) -> AppResult<Plan> {
 /// → whether it changed a plan.
 pub async fn settle_after_turn(db: &SqlitePool, chat_id: &str, stopped: bool) -> AppResult<bool> {
     let mut changed = false;
+    let _one = STEPS.lock().await;
     for plan in list_for_chat(db, chat_id).await? {
         if !matches!(plan.status.as_str(), "approved" | "executing") {
             continue;
@@ -991,6 +1013,7 @@ pub async fn resume_latest_stopped(db: &SqlitePool, chat_id: &str) -> AppResult<
 /// Skip one step of a plan, or bring it back (BU 1). A skipped step is not run: the task list marks it
 /// `[-]` and the turn is told to leave it. Only a step not yet started or already skipped changes.
 pub async fn set_step_skipped(db: &SqlitePool, plan_id: &str, step_id: &str, skip: bool) -> AppResult<Plan> {
+    let _one = STEPS.lock().await;
     let plan = get(db, plan_id).await?;
     ensure_live(&plan)?;
     let mut steps = plan.parsed_steps();
@@ -2229,6 +2252,25 @@ mod tests {
         assert!(reject(&db, &run.id).await.is_err());
         assert_eq!(get(&db, &run.id).await.unwrap().status, "approved");
         rewrite_steps(&db, &run.id, &[step("a", "aa"), step("more", "mm")]).await.unwrap();
+    }
+
+    /// The task list saves every step it shows; the run may have finished some since it was drawn.
+    #[tokio::test]
+    async fn a_step_added_while_the_plan_runs_does_not_undo_what_got_done() {
+        let db = pool().await;
+        let plan = save_draft(&db, "c1", None, "P", None, None, &[step("a", "aa"), step("b", "bb"), step("c", "cc")]).await.unwrap();
+        let mut shown = approve(&db, &plan.id, None, false).await.unwrap().parsed_steps();
+        let mut now = shown.clone();
+        now[0].status = "done".into();
+        now[0].note = Some("in lib.rs".into());
+        now[1].status = "in_progress".into();
+        write_steps(&db, &plan.id, &now).await.unwrap();
+        shown[2].status = "skipped".into();
+        shown.push(step("d", "dd"));
+        rewrite_steps(&db, &plan.id, &shown).await.unwrap();
+        let got = get(&db, &plan.id).await.unwrap().parsed_steps();
+        assert_eq!(got.iter().map(|s| s.status.as_str()).collect::<Vec<_>>(), ["done", "in_progress", "skipped", "pending"]);
+        assert_eq!(got[0].note.as_deref(), Some("in lib.rs"));
     }
 
     /// The record of an approval names the steps left out.

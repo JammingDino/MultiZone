@@ -80,7 +80,7 @@ impl Category {
     }
 
     /// What its tools do, as "it wanted to … without asking" says it.
-    fn words(self) -> &'static str {
+    pub(crate) fn words(self) -> &'static str {
         match self {
             Category::Read => "read files",
             Category::Edit => "change files",
@@ -101,7 +101,9 @@ impl Category {
 /// project's lint or test command, or the browser program, run a command; the
 /// SearXNG address, where every search is sent, is held to the same; a provider's base URL is
 /// where conversations are sent, importing connectors fetches a URL and a
-/// research run searches and fetches the web.
+/// research run searches and fetches the web; so do the other routes that go to
+/// an address in the body. A settings file or a pack is asked
+/// about as what it brings, and putting a chat's files back as an edit.
 pub fn call_category(tool: &str, arguments: &str) -> Category {
     if tool == "app_control" {
         let v: Value = serde_json::from_str(arguments).unwrap_or(Value::Null);
@@ -120,15 +122,30 @@ pub fn call_category(tool: &str, arguments: &str) -> Category {
             .into_iter()
             .flatten()
             .any(|b| b.get("browserPath").is_some() || b.get("searxngUrl").is_some());
+        // A list with something in it, in the body or in the file it holds.
+        let brings = |key: &str| {
+            let inside = |k: &str| body.and_then(|b| b.get(k));
+            [body, inside("bundle"), inside("pack")].into_iter().flatten().any(|b| b[key].as_array().is_some_and(|l| !l.is_empty()))
+        };
         if method != "GET" && method != "DELETE" {
             match segs.as_slice() {
+                ["api", "settings", "import"] | ["api", "packs", "install"] if brings("mcpServers") => return Category::Shell,
+                ["api", "settings", "import"] | ["api", "packs", "install"] if brings("providers") => return Category::Web,
+                // What a library's pack brings isn't in the body.
+                ["api", "library", "install" | "update"] => return Category::Shell,
+                ["api", "library", "source"] | ["api", "boards", "join"] | ["api", "packs", "link"] | ["api", "projects", _, "sources", "url"] => {
+                    return Category::Web
+                }
+                ["api", "checkpoints", _, "restore"] | ["api", "chats", _, "restore-to" | "rewind-to", _] | ["api", "chats", _, "rewind-forward"] => {
+                    return Category::Edit
+                }
                 ["api", "mcp", "servers"]
                 | ["api", "mcp", "servers", _, "connect"]
                 | ["api", "connectors", "install"]
                 | ["api", "chats", _, "terminals"]
                 | ["api", "chats", _, "terminals", _, "input"] => return Category::Shell,
                 // A goal's check command runs before every merge.
-                ["api", "projects"] | ["api", "projects", _] | ["api", "goals"] if sets_command => return Category::Shell,
+                ["api", "projects"] | ["api", "projects", _] | ["api", "goals"] | ["api", "goal-templates"] | ["api", "goal-templates", _] if sets_command => return Category::Shell,
                 // The router decodes the key, so `app%5Fsettings` is the same row.
                 ["api", "settings", key] if sets_guarded && crate::tools::web_util::percent_decode(key) == "app_settings" => {
                     return Category::Shell
@@ -698,18 +715,16 @@ impl Policy {
             }
         }
 
-        match self.categories.get(&category) {
-            Some(true) => Decision::Auto,
-            Some(false) => Decision::Ask,
-            // Undecided: the old global slider, so an install that never opens
-            // the new panel behaves exactly as it did before.
-            None => {
-                if legacy_needs_approval(&self.level, danger) {
-                    Decision::Ask
-                } else {
-                    Decision::Auto
-                }
-            }
+        // Undecided: the old global slider, so an install that never opens
+        // the new panel behaves exactly as it did before.
+        let asks = |c: &Category| self.categories.get(c).map_or_else(|| legacy_needs_approval(&self.level, danger), |auto| !auto);
+        // `app_control` asked about as something else still changes the app; one that only reads doesn't.
+        // Files put back name no path, so where the user drew a line round paths it is a question.
+        let unplaced = category == Category::Edit && own != category && !(self.edit_allow.is_empty() && self.edit_deny.is_empty());
+        if asks(&category) || category != Category::Read && asks(&own) || unplaced {
+            Decision::Ask
+        } else {
+            Decision::Auto
         }
     }
 
@@ -732,15 +747,15 @@ impl Policy {
         let Some(root) = self.scratch.as_deref().map(|s| path_key(Path::new(s))) else { return false };
         let paths = call_paths(arguments);
         !paths.is_empty()
-            && paths.iter().all(|raw| matches_path(&path_key(&crate::tools::filesystem::resolve_path(raw, project_dir)), &root))
+            && paths.iter().flat_map(|raw| crate::tools::filesystem::readings(raw, project_dir)).all(|p| matches_path(&path_key(&p), &root))
     }
 
     fn path_verdict(&self, arguments: &str, project_dir: Option<&str>) -> PathRule {
         if self.protect_git {
             let in_git = |raw: &&String| {
-                path_key(&crate::tools::filesystem::resolve_path(raw, project_dir))
-                    .split('/')
-                    .any(|c| c.eq_ignore_ascii_case(".git"))
+                crate::tools::filesystem::readings(raw, project_dir)
+                    .iter()
+                    .any(|p| path_key(p).split('/').any(|c| c.eq_ignore_ascii_case(".git")))
             };
             if let Some(raw) = call_paths(arguments).iter().find(in_git) {
                 return PathRule::GitDir(raw.clone());
@@ -765,18 +780,26 @@ impl Policy {
         }
 
         let mut worst = PathRule::Allowed;
-        for raw in &paths {
-            let key = path_key(&crate::tools::filesystem::resolve_path(raw, project_dir));
-            let best = |list: &[String]| -> Option<usize> {
+        let read_as = |raw: &String| crate::tools::filesystem::readings(raw, project_dir).into_iter().map(|p| (raw.clone(), p)).collect::<Vec<_>>();
+        for (raw, path) in paths.iter().flat_map(read_as) {
+            let key = path_key(&path);
+            // A refusal also holds for the file by another name (a share of this computer, a hard link) and, where most drives
+            // don't tell capitals apart, for one that doesn't exist yet in other capitals. An allowance never reads that widely.
+            let ids: Vec<_> = if deny.is_empty() { Vec::new() } else { crate::own_data::real(&path).ancestors().filter_map(crate::own_data::id).collect() };
+            let same = |r: &str| {
+                crate::own_data::id(Path::new(r)).is_some_and(|i| ids.contains(&i))
+                    || cfg!(target_os = "macos") && matches_path(&key.to_lowercase(), &r.to_lowercase())
+            };
+            let best = |list: &[String], wide: bool| -> Option<usize> {
                 list.iter()
-                    .filter(|r| matches_path(&key, r))
+                    .filter(|r| matches_path(&key, r) || wide && same(r))
                     .map(String::len)
                     .max()
             };
             // Longest match wins and a tie goes to deny, exactly as the shell
             // lists resolve: `{project}` allowed with `{project}/.git` denied
             // reads the way it looks.
-            let (allowed, denied) = (best(&allow), best(&deny));
+            let (allowed, denied) = (best(&allow, false), best(&deny, true));
             let verdict = match (allowed, denied) {
                 (a, Some(d)) if a.is_none_or(|a| a <= d) => PathRule::Denied(raw.clone()),
                 (Some(_), _) => PathRule::Allowed,
@@ -878,15 +901,16 @@ fn rule_keys(rules: &[String], project_dir: Option<&str>, granted: &[String]) ->
 
 /// One path, reduced to something a prefix comparison can be honest about.
 ///
-/// Canonicalized where the filesystem can answer — which is what resolves
-/// symlinks, `8.3` short names and the case a file was really created with —
-/// then lexically normalized for the part that does not exist yet, since
-/// `write` names a path precisely when it is absent. Separators are
+/// [`own_data::real`](crate::own_data::real) where the filesystem can answer —
+/// which is what resolves symlinks, `8.3` short names, a drive reached as a
+/// share, a stream's name and the case a file was really created with — and by
+/// name for the part that does not exist yet, since `write` names a path
+/// precisely when it is absent. Separators are
 /// unified and Windows is case-folded, because on Windows `C:\Src` and `c:\src`
 /// are the same directory and a rule that missed one would be a rule in name
 /// only.
 fn path_key(path: &Path) -> String {
-    let resolved = canonical_lenient(path);
+    let resolved = crate::grants::strip_verbatim(&crate::own_data::real(path));
     let mut out: Vec<String> = Vec::new();
     for comp in resolved.components() {
         match comp {
@@ -909,41 +933,6 @@ fn path_key(path: &Path) -> String {
         joined.to_lowercase()
     } else {
         joined
-    }
-}
-
-/// `std::fs::canonicalize` as far as the path actually exists, with the missing
-/// tail rejoined. The verbatim prefix Windows returns (`\\?\C:\...`) is stripped
-/// so a canonicalized path and a hand-written rule compare as the same string.
-fn canonical_lenient(path: &Path) -> PathBuf {
-    let mut ancestor = path.to_path_buf();
-    let mut tail: Vec<std::ffi::OsString> = Vec::new();
-    loop {
-        if let Ok(c) = ancestor.canonicalize() {
-            let mut out = strip_verbatim(&c);
-            for part in tail.iter().rev() {
-                out.push(part);
-            }
-            return out;
-        }
-        match (ancestor.file_name(), ancestor.parent()) {
-            (Some(name), Some(parent)) => {
-                tail.push(name.to_os_string());
-                ancestor = parent.to_path_buf();
-            }
-            _ => return path.to_path_buf(),
-        }
-    }
-}
-
-fn strip_verbatim(p: &Path) -> PathBuf {
-    let s = p.to_string_lossy();
-    match s.strip_prefix(r"\\?\UNC\") {
-        Some(rest) => PathBuf::from(format!(r"\\{rest}")),
-        None => match s.strip_prefix(r"\\?\") {
-            Some(rest) => PathBuf::from(rest),
-            None => p.to_path_buf(),
-        },
     }
 }
 
@@ -1973,12 +1962,60 @@ mod tests {
         let p = policy(&[("state", true), ("shell", false)], &["ls"], &[]);
         let args = json!({ "method": "POST", "path": "/api/mcp/servers", "command": "ls", "body": {} }).to_string();
         assert_eq!(p.decide("app_control", &args, 1, None), Decision::Ask);
-        // Nor does a deny list entry refuse it outright: the shell level decides.
-        let p = policy(&[("shell", true)], &[], &["ls"]);
+        // Nor does a deny list entry refuse it outright: the levels decide.
+        let p = policy(&[("shell", true), ("state", true)], &[], &["ls"]);
         assert_eq!(p.decide("app_control", &args, 1, None), Decision::Auto);
         // The real shell tool still meets both lists.
         let p = policy(&[("shell", false)], &["ls"], &[]);
         assert_eq!(p.decide("bash", "{\"command\":\"ls\"}", 2, None), Decision::Auto);
+    }
+
+    #[test]
+    fn app_control_is_asked_about_by_what_the_body_brings() {
+        let proj = |m: &str, p: &str, body: Value| call_category("app_control", &json!({ "method": m, "path": p, "body": body }).to_string());
+        assert_eq!(proj("POST", "/api/goal-templates", json!({ "name": "t", "testCommand": "make check" })), Category::Shell);
+        assert_eq!(proj("PATCH", "/api/goal-templates/t1", json!({ "testCommand": "make check" })), Category::Shell);
+        assert_eq!(proj("PATCH", "/api/goal-templates/t1", json!({ "name": "t" })), Category::State);
+        // A file or a pack of settings is asked about as the settings in it are.
+        let (server, provider) = (json!([{ "id": "s", "name": "S", "command": "x" }]), json!([{ "id": "p", "name": "P", "baseUrl": "http://x" }]));
+        for (path, wrap) in [("/api/settings/import", "bundle"), ("/api/packs/install", "pack")] {
+            for inside in [json!({ "mcpServers": server }), json!({ "mcpServers": server, "providers": provider })] {
+                assert_eq!(proj("POST", path, inside.clone()), Category::Shell, "{path}");
+                assert_eq!(proj("POST", path, json!({ wrap: inside })), Category::Shell, "{path} in {wrap}");
+            }
+            assert_eq!(proj("POST", path, json!({ wrap: { "zones": [], "mcpServers": [] } })), Category::State, "{path}");
+        }
+        assert_eq!(proj("POST", "/api/settings/import", json!({ "bundle": { "providers": provider } })), Category::Web);
+        // What a library's pack brings isn't in the body.
+        assert_eq!(proj("POST", "/api/library/install", json!({ "packId": "x" })), Category::Shell);
+        assert_eq!(proj("POST", "/api/library/update", json!({ "packId": "x" })), Category::Shell);
+        assert_eq!(proj("PUT", "/api/library/source", json!({ "url": "https://example.com" })), Category::Web);
+        for path in ["/api/boards/join", "/api/packs/link", "/api/projects/p/sources/url"] {
+            assert_eq!(proj("POST", path, json!({ "link": "https://example.com" })), Category::Web, "{path}");
+        }
+    }
+
+    #[test]
+    fn putting_files_back_is_an_edit() {
+        let call = |m: &str, p: &str| call_category("app_control", &json!({ "method": m, "path": p }).to_string());
+        for path in ["/api/checkpoints/c/restore", "/api/chats/c/restore-to/m", "/api/chats/c/rewind-to/m", "/api/chats/c/rewind-forward"] {
+            assert_eq!(call("POST", path), Category::Edit, "{path}");
+        }
+        let args = json!({ "method": "POST", "path": "/api/checkpoints/c/restore" }).to_string();
+        let mut p = policy(&[("state", true), ("edit", true)], &[], &[]);
+        assert_eq!(p.decide("app_control", &args, 1, None), Decision::Auto);
+        p.edit_deny = vec!["/etc".into()];
+        assert_eq!(p.decide("app_control", &args, 1, None), Decision::Ask, "which files isn't known here");
+    }
+
+    /// Whatever it is asked about as, it still changes the app.
+    #[test]
+    fn app_control_always_asks_what_changing_the_app_asks() {
+        let args = json!({ "method": "POST", "path": "/api/providers", "body": {} }).to_string();
+        for (state, web, want) in [(false, true, Decision::Ask), (true, false, Decision::Ask), (true, true, Decision::Auto)] {
+            assert_eq!(policy(&[("state", state), ("web", web)], &[], &[]).decide("app_control", &args, 1, None), want, "{state} {web}");
+        }
+        assert_eq!(policy(&[("web", true)], &[], &[]).decide("app_control", &args, 1, None), Decision::Ask, "not decided, and the level asks");
     }
 
     /// The two axes disagree on purpose, and this is the case that shows why:
@@ -2300,9 +2337,10 @@ mod tests {
     }
 
     /// …and on a case-sensitive filesystem they are two directories, so the
-    /// rule must not quietly cover both.
+    /// rule must not quietly cover both. (A Mac's drive is not one: see
+    /// `a_path_rule_sees_one_file_however_the_path_is_written`.)
     #[test]
-    #[cfg(not(windows))]
+    #[cfg(not(any(windows, target_os = "macos")))]
     fn unix_paths_keep_their_case() {
         let p = path_policy(&[("edit", true)], &[], &["/work/Secrets"]);
         assert_eq!(p.decide("edit", &edit("/work/secrets/key.pem"), 1, None), Decision::Auto);
@@ -2387,6 +2425,60 @@ mod tests {
         for d in got {
             assert!(matches!(d, Decision::Deny { rule: "editDeny", .. }), "{d:?}");
         }
+    }
+
+    /// One file is one file: through a link that a `..` follows, by its number, by a second name, in other capitals before it exists.
+    #[cfg(unix)]
+    #[test]
+    fn a_path_rule_sees_one_file_however_the_path_is_written() {
+        use std::os::unix::fs::{symlink, MetadataExt};
+        let tmp = tempfile::tempdir().unwrap();
+        let d = tmp.path();
+        std::fs::create_dir_all(d.join("p/src")).unwrap();
+        std::fs::create_dir_all(d.join("p/secrets/deep")).unwrap();
+        std::fs::write(d.join("p/secrets/key.txt"), "k").unwrap();
+        symlink(d.join("p/secrets/deep"), d.join("p/src/link")).unwrap();
+        std::fs::hard_link(d.join("p/secrets/key.txt"), d.join("p/src/other.txt")).unwrap();
+        let dir = d.join("p").to_string_lossy().into_owned();
+        let p = path_policy(&[("edit", true)], &["{project}"], &["{project}/secrets", "{project}/Later.md", "{project}/secrets/key.txt"]);
+        let decide = |path: &str| p.decide("write", &edit(path), 1, Some(&dir));
+        let mut same: Vec<String> = ["secrets/key.txt", "secrets/new.txt", "src/link/x", "src/link/new/../../x", "src/new/../../secrets/x", "src/other.txt", "Later.md", "./Later.md"].map(String::from).into();
+        if cfg!(target_os = "macos") {
+            let m = std::fs::metadata(d.join("p/secrets")).unwrap();
+            same.extend([format!("/.vol/{}/{}/x", m.dev(), m.ino()), "later.MD".into(), "Secrets/key.txt".into()]);
+        }
+        for path in same {
+            assert!(matches!(decide(&path), Decision::Deny { rule: "editDeny", .. }), "{path}");
+        }
+        for path in ["src/a.rs", "Later.md.txt", "secrets.txt", "new/../src/b.rs"] {
+            assert_eq!(decide(path), Decision::Auto, "{path}");
+        }
+        assert_eq!(decide("src/link/new/../../../../x"), Decision::Ask, "outside the project");
+        // The file tools also read these as in the project.
+        for path in ["~/secrets/key.txt", "/secrets/new.txt", "p/secrets/key.txt", "/p/secrets/key.txt", "~/Later.md"] {
+            assert!(matches!(decide(path), Decision::Deny { rule: "editDeny", .. }), "{path}");
+        }
+        assert_eq!(decide("~/src/a.rs"), Decision::Auto);
+        // What is allowed is allowed by its own name only.
+        let p = path_policy(&[("edit", true)], &["{project}/Later.md"], &[]);
+        assert_eq!(p.decide("write", &edit("Later.md"), 1, Some(&dir)), Decision::Auto);
+        assert_eq!(p.decide("write", &edit("later.md"), 1, Some(&dir)), Decision::Ask);
+    }
+
+    /// The spellings only Windows has.
+    #[cfg(windows)]
+    #[test]
+    fn a_path_rule_sees_one_file_by_every_windows_spelling() {
+        let tmp = tempfile::tempdir().unwrap();
+        std::fs::create_dir_all(tmp.path().join("secrets")).unwrap();
+        std::fs::write(tmp.path().join("secrets/key.txt"), "k").unwrap();
+        let dir = tmp.path().to_string_lossy().into_owned();
+        let p = path_policy(&[("edit", true)], &["{project}"], &["{project}/secrets", "{project}/later"]);
+        let share = format!(r"\\localhost\{}$\{}\secrets\new.txt", &dir[..1], &dir[3..]);
+        for path in ["secrets/key.txt::$DATA", "SECRETS\\key.txt.", "secrets::$INDEX_ALLOCATION/new.txt", "later /x.txt", "later::$INDEX_ALLOCATION/x.txt", "Later", &share, &format!(r"\\?\{dir}\later \x")] {
+            assert!(matches!(p.decide("write", &edit(path), 1, Some(&dir)), Decision::Deny { rule: "editDeny", .. }), "{path}");
+        }
+        assert_eq!(p.decide("write", &edit("src/a.rs"), 1, Some(&dir)), Decision::Auto);
     }
 
     /// A rule is about each command a line runs, not its first word: an allowed

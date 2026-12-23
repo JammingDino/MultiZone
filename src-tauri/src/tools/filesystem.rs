@@ -145,12 +145,15 @@ fn window_note(w: &LineWindow, path: &str) -> Option<String> {
 struct Seen {
     hash: [u8; 32],
     base: Option<std::sync::Arc<Vec<u8>>>,
+    at: Instant,
 }
 
 const MAX_BASE_BYTES: usize = 256 * 1024;
+/// All the kept text together: every file every chat reads would otherwise stay until the app quits. Past it the text read
+/// longest ago goes, its hash stays: an edit to that file still needs no new read, and only one made stale asks for it.
+const MAX_BASES_BYTES: usize = 32 << 20;
 
 type SeenMap = std::collections::HashMap<String, std::collections::HashMap<PathBuf, Seen>>;
-// shortcut: every chat's base text stays until restart; add an LRU if long sessions grow memory.
 static SEEN: std::sync::OnceLock<std::sync::Mutex<SeenMap>> = std::sync::OnceLock::new();
 
 /// The chats that last changed each file through `write`/`edit`, and when,
@@ -177,10 +180,26 @@ fn sha(bytes: &[u8]) -> [u8; 32] {
 /// Record that `chat_id` has seen `bytes` as the contents of `path`.
 fn remember(chat_id: &str, path: &Path, bytes: &[u8]) {
     let base = (bytes.len() <= MAX_BASE_BYTES).then(|| std::sync::Arc::new(bytes.to_vec()));
-    seen_map()
-        .entry(chat_id.to_string())
-        .or_default()
-        .insert(seen_key(path), Seen { hash: sha(bytes), base });
+    let key = seen_key(path);
+    let mut map = seen_map();
+    map.entry(chat_id.to_string()).or_default().insert(key, Seen { hash: sha(bytes), base, at: Instant::now() });
+    trim_bases(&mut map, MAX_BASES_BYTES);
+}
+
+/// Lets go of the text read longest ago until what is kept fits well inside `most`.
+fn trim_bases(map: &mut SeenMap, most: usize) {
+    let mut kept: usize = map.values().flat_map(|m| m.values()).filter_map(|s| s.base.as_ref()).map(|b| b.len()).sum();
+    if kept <= most {
+        return;
+    }
+    let mut old: Vec<&mut Seen> = map.values_mut().flat_map(|m| m.values_mut()).filter(|s| s.base.is_some()).collect();
+    old.sort_unstable_by_key(|s| s.at);
+    for s in old {
+        if kept <= most / 4 * 3 {
+            break;
+        }
+        kept -= s.base.take().map_or(0, |b| b.len());
+    }
 }
 
 /// The key a file is remembered under: its real path when it exists, so a
@@ -285,7 +304,7 @@ static LEASES: std::sync::OnceLock<
     std::sync::Mutex<std::collections::HashMap<String, std::sync::Arc<tokio::sync::Mutex<()>>>>,
 > = std::sync::OnceLock::new();
 
-async fn lease(paths: &[PathBuf]) -> Vec<tokio::sync::OwnedMutexGuard<()>> {
+pub(crate) async fn lease(paths: &[PathBuf]) -> Vec<tokio::sync::OwnedMutexGuard<()>> {
     let mut keys: Vec<String> = paths.iter().map(|p| lease_key(p)).collect();
     keys.sort();
     keys.dedup();
@@ -841,6 +860,22 @@ fn path_candidates(path: &str, project_dir: Option<&str>) -> Vec<Candidate> {
     out
 }
 
+/// The places a path may stand for as the disk is now, best first: a file tool
+/// takes the first inside its roots, so a rule about paths judges them all.
+pub(crate) fn readings(path: &str, project_dir: Option<&str>) -> Vec<PathBuf> {
+    let literal_exists = resolve_path(path, project_dir).exists();
+    let real = |c: &Candidate| !c.guess || (!literal_exists && c.path.exists());
+    path_candidates(path, project_dir).into_iter().filter(real).map(|c| c.path).collect()
+}
+
+/// How to name a resolved path to the user: as the model wrote it, or, when it was read as a file of the project
+/// (`~/x`, `/x`, `project-name/x`), by its place in there.
+pub(crate) fn shown(raw: &str, path: &Path, project_dir: Option<&str>) -> String {
+    let inside = project_dir.and_then(|d| path.strip_prefix(d.trim()).ok()).filter(|_| resolve_path(raw, project_dir) != path);
+    let slashed = |rel: &Path| if cfg!(windows) { rel.to_string_lossy().replace('\\', "/") } else { rel.to_string_lossy().into_owned() };
+    inside.map_or_else(|| raw.trim().to_string(), slashed)
+}
+
 /// Resolve a model-supplied path and accept the first reading that lands inside
 /// the allowed roots. `Err` is the JSON error string the tools return verbatim:
 /// it names what was tried, what the roots are, and how to write the path —
@@ -850,13 +885,8 @@ fn resolve_in_roots(
     roots: &[PathBuf],
     project_dir: Option<&str>,
 ) -> Result<PathBuf, String> {
-    let candidates = path_candidates(path, project_dir);
-    let literal_exists = resolve_path(path, project_dir).exists();
-    let hit = candidates.iter().find(|c| {
-        (!c.guess || (!literal_exists && c.path.exists())) && is_within_roots(&c.path, roots)
-    });
-    if let Some(c) = hit {
-        return Ok(c.path.clone());
+    if let Some(p) = readings(path, project_dir).into_iter().find(|p| is_within_roots(p, roots)) {
+        return Ok(p);
     }
     Err(json!({
         "error": format!("path is outside the project directory and allowed_roots: {path:?}"),
@@ -3654,6 +3684,23 @@ mod tests {
     /// Three agents read one file. A changes line 5; B's edit at line 80 lands
     /// on top (rebased); C's edit at line 6 is refused with A's change, and C's
     /// redo then lands with no read in between.
+    #[test]
+    fn the_text_read_longest_ago_goes_and_its_hash_stays() {
+        let mut map = SeenMap::new();
+        let t = Instant::now();
+        for i in 0..40u64 {
+            let seen = Seen { hash: [i as u8; 32], base: Some(std::sync::Arc::new(vec![0; 100])), at: t + std::time::Duration::from_secs(i) };
+            map.entry(format!("chat {}", i % 4)).or_default().insert(PathBuf::from(format!("{i}.rs")), seen);
+            trim_bases(&mut map, 1000);
+        }
+        let mut all: Vec<_> = map.values().flat_map(|m| m.values()).collect();
+        all.sort_by_key(|s| s.at);
+        let kept: Vec<bool> = all.iter().map(|s| s.base.is_some()).collect();
+        assert_eq!(all.len(), 40, "every file still counts as read");
+        assert!((7..=10).contains(&kept.iter().filter(|k| **k).count()), "{kept:?}");
+        assert!(kept[33..].iter().all(|k| *k), "the newest are the ones kept");
+    }
+
     #[tokio::test]
     async fn far_edits_rebase_and_near_ones_conflict_with_the_diff() {
         let sb = Sandbox::new("rebase");

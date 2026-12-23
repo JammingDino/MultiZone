@@ -3,7 +3,9 @@ import { AlertCircle, AlertTriangle, ChevronDown, ChevronRight, Hourglass, Pause
 import { openConnections } from "@/lib/connections";
 import { HELD_TOO_LONG_MS, useApp } from "@/store/app";
 import { CHROME_QUIET, PRIMARY_ACTION } from "@/lib/chrome";
-import { failedAnswer, friendlyError } from "@/lib/errors";
+import { backToComposer } from "@/lib/keyboard";
+import { failedAnswer } from "@/lib/errors";
+import { cannotResume, goOnWords, keptSteps, turnCards } from "@/lib/errorCards";
 import { reportError } from "@/lib/reportError";
 import { laneZone } from "@/lib/grouping";
 import type { InterruptedRun } from "@/lib/types";
@@ -39,8 +41,9 @@ function useWhenBackOnline(fn: () => void) {
  * slept). The user's message is already in the chat, so Retry resumes the run
  * rather than sending it again, and so does the automatic retry.
  */
-function ModelDownCard({ chatId, message, onDismiss }: { chatId: string; message: string; onDismiss: () => void }) {
+function ModelDownCard({ chatId, message, lane, kept, onDismiss }: { chatId: string; message: string; lane?: string; kept: boolean; onDismiss: () => void }) {
   const resume = useApp((s) => s.resumeRun);
+  const retryAnswer = useApp((s) => s.retryAnswer);
   const [busy, setBusy] = useState(false);
   const busyRef = useRef(false);
   const u = classifyUnreachable(message)!;
@@ -49,7 +52,7 @@ function ModelDownCard({ chatId, message, onDismiss }: { chatId: string; message
     if (busyRef.current) return;
     busyRef.current = true;
     setBusy(true);
-    void resume(chatId).finally(() => { busyRef.current = false; setBusy(false); });
+    void (lane ? retryAnswer(chatId, lane) : resume(chatId)).finally(() => { busyRef.current = false; setBusy(false); });
   };
   useWhenBackOnline(retry);
   return (
@@ -58,9 +61,9 @@ function ModelDownCard({ chatId, message, onDismiss }: { chatId: string; message
         <Tile tone="danger"><AlertCircle size={18} /></Tile>
         <div className="min-w-0 flex-1">
           <div className="text-[0.9375rem] font-semibold leading-snug text-[var(--color-text)]">{headline}</div>
-          <div className="mt-0.5 text-[0.8125rem] leading-snug text-[var(--color-text-muted)]">{hint}</div>
+          <div className="mt-0.5 text-[0.8125rem] leading-snug text-[var(--color-text-muted)]">{kept ? hint.replace(/\bRetry\b/, "Resume") : hint}</div>
           <div className="mt-3">
-            <button disabled={busy} onClick={retry} className={CARD_PRIMARY}><RotateCw size={12} />{busy ? (u.cutOff ? "Continuing…" : "Retrying…") : u.cutOff ? "Continue" : "Retry"}</button>
+            <button disabled={busy} onClick={retry} className={CARD_PRIMARY}><RotateCw size={12} />{busy ? (u.cutOff ? "Continuing…" : kept ? "Resuming…" : "Retrying…") : u.cutOff ? "Continue" : kept ? "Resume" : "Retry"}</button>
           </div>
         </div>
         <button onClick={onDismiss} aria-label="Dismiss" className={`shrink-0 rounded p-1 coarse:p-3 ${CHROME_QUIET}`}><X size={13} /></button>
@@ -118,7 +121,7 @@ function UnsentCard({ chatId }: { chatId: string }) {
 }
 
 /** A provider error nothing recognised: say what failed rather than "something". */
-const TURN_FAILED = {
+export const TURN_FAILED = {
   headline: "No answer came back",
   hint: "The provider sent an error instead. Try again; if it happens again, try another model.",
   action: "retry" as const,
@@ -141,38 +144,36 @@ const TURN_FAILED = {
 export function TurnErrorNotice({ chatId }: { chatId: string }) {
   const errors = useApp((s) => s.errorsByChat[chatId]);
   const zoneOf = useZoneById();
-  const dismiss = useApp((s) => s.dismissChatErrors);
   const interrupted = useApp((s) => s.interruptedByChat[chatId]);
   const limit = useApp((s) => s.limitResumeByChat[chatId]);
   const unsent = useApp((s) => s.unsentByChat[chatId]);
+  const messages = useApp((s) => s.messagesByChat[chatId]) ?? [];
 
   if ((!errors || errors.length === 0) && !interrupted && !limit && !unsent) return null;
-  // The live error, or (after a reload, or coming back to the phone) the outage the run stopped on.
-  const outageDown = interrupted?.reason === "outage" && interrupted.error && classifyUnreachable(interrupted.error)?.kind === "model";
-  const modelDown = (errors ?? []).some((e) => !e.kind && classifyUnreachable(e.message)?.kind === "model") || !!outageDown;
+  const cards = turnCards(errors ?? [], interrupted, !!limit);
+  // Both, or the stored outage draws the card again as soon as the live one is gone. A run you stopped has a card, and a ✕, of its own.
+  const dismiss = () => { useApp.getState().dismissChatErrors(chatId); if (cards.outage) useApp.getState().dismissInterrupted(chatId); };
 
   return (
-    <div className="flex flex-col gap-2">
+    // Its buttons take the card away: someone moving by keyboard goes on in the message box.
+    <div className="flex flex-col gap-2" onClick={() => backToComposer(chatId)}>
       {unsent && <UnsentCard chatId={chatId} />}
-      {outageDown && !(errors ?? []).some((e) => classifyUnreachable(e.message)?.kind === "model") && (
-        <ModelDownCard chatId={chatId} message={interrupted!.error!} onDismiss={() => useApp.getState().dismissInterrupted(chatId)} />
-      )}
-      {(errors ?? []).map((e, i) =>
+      {cards.errors.map((e, i) =>
         e.kind === "notice" ? (
           <div key={i} className="flex items-center gap-2 text-xs text-[var(--color-text-muted)]">
             <span className="min-w-0 flex-1">{e.message}.</span>
-            <button onClick={() => dismiss(chatId)} aria-label="Dismiss" className={`shrink-0 rounded p-1 coarse:p-3 ${CHROME_QUIET}`}>
+            <button onClick={dismiss} aria-label="Dismiss" className={`shrink-0 rounded p-1 coarse:p-3 ${CHROME_QUIET}`}>
               <X size={12} />
             </button>
           </div>
         ) : e.kind !== "runaway" && classifyUnreachable(e.message)?.kind === "model" ? (
-          <ModelDownCard key={i} chatId={chatId} message={e.message} onDismiss={() => dismiss(chatId)} />
+          <ModelDownCard key={i} chatId={chatId} message={e.message} lane={e.zoneId} kept={keptSteps(messages, e.zoneId)} onDismiss={dismiss} />
         ) : e.kind === "runaway" ? (
           <RunawayCard
             key={i}
             message={e.message}
             zoneName={e.zoneId ? zoneOf(laneZone(e.zoneId!))?.name ?? "A zone" : null}
-            onDismiss={() => dismiss(chatId)}
+            onDismiss={dismiss}
           />
         ) : (
           <ErrorCard
@@ -181,15 +182,40 @@ export function TurnErrorNotice({ chatId }: { chatId: string }) {
             message={e.message}
             lane={e.zoneId}
             zoneName={e.zoneId ? zoneOf(laneZone(e.zoneId!))?.name ?? "A zone" : null}
-            onDismiss={() => dismiss(chatId)}
+            kept={keptSteps(messages, e.zoneId)}
+            stuck={!e.zoneId && !cards.outage && cannotResume(messages)}
+            resumable={!e.zoneId && cards.outage}
+            onDismiss={dismiss}
             onOpenSettings={() => openConnections()}
           />
         ),
       )}
-      {interrupted && !(modelDown && interrupted.reason === "outage") && <InterruptedCard chatId={chatId} reason={interrupted.reason} error={interrupted.error} />}
-      {limit && <LimitResumeCard chatId={chatId} at={limit.resetsAt + 60_000} attempts={limit.attempts} />}
+      {cards.paused && interrupted && <InterruptedCard chatId={chatId} reason={interrupted.reason} kept={keptSteps(messages)} />}
+      {limit && <LimitResumeCard chatId={chatId} at={limit.resetsAt + 60_000} attempts={limit.attempts} error={errors?.find((e) => !e.zoneId && !e.kind)?.message} />}
     </div>
   );
+}
+
+/** The provider's own words, one click away. */
+function useDetails(message: string | undefined) {
+  const [open, setOpen] = useState(false);
+  if (!message) return { toggle: null, text: null };
+  return {
+    toggle: (
+      <button
+        onClick={() => setOpen((v) => !v)}
+        className="mz-tap flex items-center gap-1 text-xs coarse:-ml-2 coarse:min-h-10 coarse:px-2 text-[var(--color-text-muted)] hover:text-[var(--color-text)]"
+      >
+        {open ? <ChevronDown size={12} /> : <ChevronRight size={12} />}
+        {open ? "Hide details" : "Show details"}
+      </button>
+    ),
+    text: open && (
+      <pre className="mt-3 max-h-48 overflow-auto whitespace-pre-wrap break-all rounded-lg border border-[var(--color-border)] bg-[var(--color-bg)] p-2.5 text-2xs text-[var(--color-text-muted)]">
+        {message}
+      </pre>
+    ),
+  };
 }
 
 /** Why this chat asks though its zone allows it: an automation you ran once set it going (docs/TRIGGERS.md, Run once). */
@@ -215,7 +241,8 @@ function whenLocal(ms: number): string {
  * A turn refused at the plan's usage limit (0.23.0). At the reset the app
  * sends a continue message, so the model carries on from what is above.
  */
-function LimitResumeCard({ chatId, at, attempts }: { chatId: string; at: number; attempts: number }) {
+function LimitResumeCard({ chatId, at, attempts, error }: { chatId: string; at: number; attempts: number; error?: string }) {
+  const details = useDetails(error);
   const runNow = useApp((s) => s.runLimitResumeNow);
   const cancel = useApp((s) => s.cancelLimitResume);
   const [busy, setBusy] = useState(false);
@@ -243,7 +270,9 @@ function LimitResumeCard({ chatId, at, attempts }: { chatId: string; at: number;
               <X size={12} />
               Cancel
             </button>
+            {details.toggle}
           </div>
+          {details.text}
         </div>
       </div>
     </div>
@@ -251,28 +280,25 @@ function LimitResumeCard({ chatId, at, attempts }: { chatId: string; at: number;
 }
 
 /**
- * A run the app did not finish (0.22.0): MultiZone closed while it ran, or
- * the provider stopped answering. Every step that completed is in the
+ * A run that stopped without an error (0.22.0): MultiZone closed while it
+ * ran, or the user stopped it. Every step that completed is in the
  * transcript above; Resume carries on from there.
  */
-function InterruptedCard({ chatId, reason, error }: { chatId: string; reason: InterruptedRun["reason"]; error: string | null }) {
+function InterruptedCard({ chatId, reason, kept }: { chatId: string; reason: InterruptedRun["reason"]; kept: boolean }) {
   const resume = useApp((s) => s.resumeRun);
   const dismiss = useApp((s) => s.dismissInterrupted);
   const [busy, setBusy] = useState(false);
+  const words = goOnWords(reason, kept);
   return (
     <div className="rounded-xl border border-amber-400/40 bg-amber-400/5 p-3.5" data-testid="interrupted-run">
       <div className="flex items-start gap-3">
         <Tile tone="amber"><PauseCircle size={18} /></Tile>
         <div className="min-w-0 flex-1">
           <div className="text-[0.9375rem] font-semibold leading-snug text-[var(--color-text)]">
-            {reason === "stopped"
-              ? "You stopped this run"
-              : reason === "outage" ? "The answer stopped when the model couldn't be reached" : "This run was interrupted when MultiZone closed"}
+            {reason === "stopped" ? "You stopped this run" : "This run was interrupted when MultiZone closed"}
           </div>
           <div className="mt-0.5 text-[0.8125rem] leading-snug text-[var(--color-text-muted)]">
-            {reason === "stopped"
-              ? "Continue picks up from above, including a stopped command's output."
-              : `Every step that finished is above. Resume carries on from the last one${reason === "outage" && error ? ` (${friendlyError(error, TURN_FAILED).headline.toLowerCase()})` : ""}.`}
+            {words.text}
           </div>
           <div className="mt-3">
             <button
@@ -284,7 +310,7 @@ function InterruptedCard({ chatId, reason, error }: { chatId: string; reason: In
               className={CARD_PRIMARY}
             >
               <Play size={12} />
-              {reason === "stopped" ? "Continue" : "Resume"}
+              {words.button}
             </button>
           </div>
         </div>
@@ -338,23 +364,32 @@ function RunawayCard({
 }
 
 function ErrorCard({
-  chatId, message, lane, zoneName, onDismiss, onOpenSettings,
+  chatId, message, lane, zoneName, kept, stuck, resumable, onDismiss, onOpenSettings,
 }: {
   chatId: string;
   message: string;
   /** The side answer it is about; none for the chat's own. */
   lane?: string;
   zoneName: string | null;
+  /** Part of this answer is saved: the button goes on from it. */
+  kept: boolean;
+  /** The host has nothing it would resume (`cannotResume`). */
+  stuck: boolean;
+  /** The run stopped on an outage: it can go on, whatever else the error asks for. */
+  resumable: boolean;
   onDismiss: () => void;
   onOpenSettings: () => void;
 }) {
-  const [showRaw, setShowRaw] = useState(false);
+  const details = useDetails(message);
   const resume = useApp((s) => s.resumeRun);
   const retryAnswer = useApp((s) => s.retryAnswer);
   const [share] = useShare(chatId);
   const [busy, setBusy] = useState(false);
   const retry = () => { setBusy(true); void (lane ? retryAnswer(chatId, lane) : resume(chatId)).finally(() => setBusy(false)); };
-  const { headline, hint, action } = failedAnswer(message, TURN_FAILED, lane, share?.active);
+  const f = failedAnswer(message, TURN_FAILED, lane, share?.active, kept);
+  const { headline, action } = f;
+  const go = !stuck && (resumable || action === "retry");
+  const hint = stuck ? "What had arrived is kept above. Send a message to carry on." : kept && go ? `${f.hint} What's above is kept.` : f.hint;
 
   return (
     <div className="rounded-xl border border-[var(--color-danger)]/40 bg-[var(--color-danger)]/5 p-3.5">
@@ -367,6 +402,12 @@ function ErrorCard({
           <div className="mt-0.5 text-[0.8125rem] leading-snug text-[var(--color-text-muted)]">{hint}</div>
 
           <div className="mt-3 flex flex-wrap items-center gap-3">
+            {go && (
+              <button disabled={busy} onClick={retry} className={CARD_PRIMARY}>
+                <RotateCw size={12} />
+                {busy ? (kept ? "Resuming…" : "Retrying…") : kept ? "Resume" : "Retry"}
+              </button>
+            )}
             {action === "settings" && (
               <button
                 onClick={onOpenSettings}
@@ -376,26 +417,10 @@ function ErrorCard({
                 Open Connections
               </button>
             )}
-            {action === "retry" && (
-              <button disabled={busy} onClick={retry} className={CARD_PRIMARY}>
-                <RotateCw size={12} />
-                {busy ? "Retrying…" : "Retry"}
-              </button>
-            )}
-            <button
-              onClick={() => setShowRaw((v) => !v)}
-              className="mz-tap flex items-center gap-1 text-xs coarse:-ml-2 coarse:min-h-10 coarse:px-2 text-[var(--color-text-muted)] hover:text-[var(--color-text)]"
-            >
-              {showRaw ? <ChevronDown size={12} /> : <ChevronRight size={12} />}
-              {showRaw ? "Hide details" : "Show details"}
-            </button>
+            {details.toggle}
           </div>
 
-          {showRaw && (
-            <pre className="mt-3 max-h-48 overflow-auto whitespace-pre-wrap break-all rounded-lg border border-[var(--color-border)] bg-[var(--color-bg)] p-2.5 text-2xs text-[var(--color-text-muted)]">
-              {message}
-            </pre>
-          )}
+          {details.text}
         </div>
         <button
           onClick={onDismiss}

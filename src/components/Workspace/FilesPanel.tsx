@@ -1,3 +1,4 @@
+import { liveChats } from "@/lib/archive";
 import { createContext, useCallback, useContext, useEffect, useState } from "react";
 import {
   ChevronDown,
@@ -26,6 +27,7 @@ import { phoneStandalone } from "@/lib/remote/phone";
 import { grantAll, pickFolders, useChatPaths } from "@/components/Chat/GrantChip";
 import { isLocalBrowser, isRemote } from "@/lib/remote/transport";
 import { reportError } from "@/lib/reportError";
+import { rovingKeyDown } from "@/lib/keyboard";
 import { Copy, Lock, MessageSquareShare, X } from "lucide-react";
 import { EmptyState } from "@/components/common/EmptyState";
 import { Popover, pointRect } from "@/components/common/Popover";
@@ -88,13 +90,18 @@ export function FilesPanel({ chatId }: { chatId: string }) {
   // shares, some WSL mounts) where the watcher hears nothing.
   useEffect(() => {
     if (!treeRoot) return;
-    // Refused over the remote transport; the focus re-read still covers it.
-    api.watchDir(treeRoot).catch(() => {});
+    // This panel's own watch, asked again while it is open so a closed tab's runs out.
+    // (Not randomUUID: a phone on plain http has none.) The focus re-read covers a refusal.
+    const id = Math.random().toString(36).slice(2);
+    const watch = () => void api.watchDir(id, treeRoot).catch(() => {});
+    watch();
+    const beat = window.setInterval(watch, 30_000);
     const off = api.onFilesChanged((dirs) => refresh(new Set(dirs.map(norm))));
     const onFocus = () => refresh("all");
     window.addEventListener("focus", onFocus);
     return () => {
-      api.watchDir(null).catch(() => {});
+      window.clearInterval(beat);
+      api.watchDir(id, null).catch(() => {});
       off.then((f) => f());
       window.removeEventListener("focus", onFocus);
     };
@@ -169,7 +176,9 @@ export function FilesPanel({ chatId }: { chatId: string }) {
         </>
       ) : (
         <p className="px-2.5 py-2.5 text-2xs leading-relaxed text-[var(--color-text-muted)]">
-          This chat has no folder. Give it a project folder, or set a default folder in Settings → Chat.
+          {root === ""
+            ? "The copy of the project this chat worked in has been cleared away."
+            : "This chat has no folder. Give it a project folder, or set a default folder in Settings → Chat."}
         </p>
       )}
     </div>
@@ -179,16 +188,18 @@ export function FilesPanel({ chatId }: { chatId: string }) {
 /**
  * The chat's folder was moved or deleted (a finished bench run, a compete copy).
  * Said plainly, with the way to another folder this chat already has: a project
- * chat changes its project's folder, any other gets a folder of its own.
+ * chat changes its project's folder (when that is the one gone), any other gets a folder of its own.
  */
-function FolderGone() {
+function FolderGone({ path }: { path: string }) {
   const chatId = useContext(PanelChat);
   const projectId = useApp((s) => byId(s.chats, chatId)?.projectId ?? null);
   const own = useApp((s) => !!byId(s.chats, chatId)?.parentChatId);
+  // A goal's chat works in a copy of its project's folder: the project's own is fine.
+  const copy = useApp((s) => { const dir = byId(s.projects, projectId)?.directory; return !!dir && norm(dir) !== norm(path); });
   return (
     <div className="px-2.5 py-1.5 text-2xs leading-relaxed text-[var(--color-text-muted)]">
       <p>This chat's folder no longer exists.</p>
-      {projectId ? (
+      {copy ? <p>It was a copy made for this chat, not its project's folder.</p> : projectId ? (
         <button onClick={() => useApp.getState().openProjectsPanel(projectId)} className="mt-1 underline hover:text-[var(--color-text)]">
           Choose another folder for its project
         </button>
@@ -265,14 +276,15 @@ function Dir({ path, depth, open }: { path: string; depth: number; open: boolean
   if (!open) return null;
   const pad = { paddingLeft: `${depth * 14 + 26}px` };
   if (waiting) return <div style={pad} className="py-0.5 text-2xs text-[var(--color-text-muted)]">Waiting for macOS permission…</div>;
-  if (error && depth === 0 && error.includes("not found: folder")) return <FolderGone />;
+  if (error && depth === 0 && error.includes("not found: folder")) return <FolderGone path={path} />;
   if (error) return <div style={pad}><ErrorNote error={error} className="py-0.5 text-2xs text-[var(--color-danger-ink)]" /></div>;
   if (entries === null) return <div style={pad} className="py-0.5 text-2xs text-[var(--color-text-muted)]">…</div>;
   if (entries.length === 0 && depth === 0) return <EmptyState icon={<FolderOpen size={16} />} title="No files yet">Files you or the agent add to this folder show up here.</EmptyState>;
   if (entries.length === 0) return <div style={pad} className="py-0.5 text-2xs italic text-[var(--color-text-muted)]">empty</div>;
 
   return (
-    <ul>
+    // From the top one, over all the rows that show.
+    <ul onKeyDown={depth ? undefined : (e) => rovingKeyDown(e, "button", { orientation: "vertical" })}>
       {entries.map((e) => (
         <Row key={e.path} entry={e} depth={depth} />
       ))}
@@ -310,6 +322,7 @@ function Row({ entry, depth }: { entry: DirEntry; depth: number }) {
     return (
       <li>
         <button
+          aria-expanded={open}
           onClick={() => setOpen((v) => !v)}
           onContextMenu={onContextMenu}
           className={`relative flex h-[1.375rem] coarse:h-11 w-full items-center gap-1 pr-2 text-left hover:bg-[var(--color-panel-hover)] ${hidden ? "opacity-60" : ""}`}
@@ -335,6 +348,7 @@ function Row({ entry, depth }: { entry: DirEntry; depth: number }) {
   return (
     <li>
       <button
+        aria-current={selected || undefined}
         onClick={() => openFile(entry.path)}
         // Middle-click opens the file without leaving the tab you are on, the
         // way it does in a browser. `onMouseDown` only to stop Windows from
@@ -383,7 +397,7 @@ function FileMenu({ path, x, y, onClose }: { path: string; x: number; y: number;
   const here = useContext(PanelChat);
   const allChats = useApp((s) => s.chats);
   const [giving, setGiving] = useState(false);
-  const recent = allChats
+  const recent = liveChats(allChats, useApp.getState().projects)
     .filter((c) => c.id !== here && !c.initiatedByZoneId)
     .sort((a, b) => b.updatedAt - a.updatedAt)
     .slice(0, 8);

@@ -8,6 +8,7 @@ export interface Provider {
   createdAt: number;
   /** Requests at once for unattended runs: null = by address (1 when local), 0 = no limit. */
   maxParallel?: number | null;
+  updatedAt: number;
 }
 
 export interface Zone {
@@ -126,6 +127,10 @@ export interface Chat {
   lockKind?: "chat" | "app" | null;
   createdAt: number;
   updatedAt: number;
+  /** When it was pinned to the top of the sidebar's Recent list; null: it isn't. */
+  pinnedAt?: number | null;
+  /** When it was archived; null: it is in the lists (lib/archive.ts). */
+  archivedAt?: number | null;
 }
 
 /** A prompt on a clock (0.18) — see `schedule.rs` and migration 048. */
@@ -167,14 +172,34 @@ export interface Trigger {
   /** How many of the things that happened while MultiZone was closed it runs for, newest first. 0: off. */
   catchUp: number;
   spentTodayUsd: number;
+  /** The automation whose daily cap what it spends counts towards, because that one's agent made it. Read-only. */
+  countsTowards?: SharedCap;
   /** Webhooks: the path to POST to, token included. */
   hookPath?: string;
   hasPassword: boolean;
   nextRunAt: number | null;
   lastFiredAt: number | null;
   lastError: string | null;
+  /** Its own run (step 1) goes into this chat; none: a new chat each time. */
+  chatId?: string;
+  /** Each run is given the end of this chat. */
+  watchChatId?: string;
+  /** Not an error: a time it skipped or waits at, a zone or chat that was deleted. Read-only, as are the next three. */
+  notice?: string;
+  createdByChatId?: string;
+  /** It is one of `/api/schedules`: its prompt is sent as written. */
+  asSchedule?: boolean;
+  /** The goal whose check-ins it is. */
+  goalId?: string;
   createdAt: number;
   updatedAt: number;
+}
+/** An automation's daily cap, and what was spent towards it today by all it holds. */
+export interface SharedCap {
+  id: string;
+  name: string;
+  dailyCapUsd: number;
+  spentTodayUsd: number;
 }
 export interface TriggerInput {
   id?: string;
@@ -195,6 +220,9 @@ export interface TriggerInput {
   dailyCapUsd?: number | null;
   carryOn?: boolean;
   catchUp?: number;
+  /** Left out: kept; empty: none. */
+  chatId?: string;
+  watchChatId?: string;
   password?: string;
   newToken?: boolean;
   /** The one it was read with: refused ("stale: …") when it was changed since. */
@@ -288,6 +316,8 @@ export interface ScheduledRun {
   /** Not an error: a firing skipped because the last was still going (until the next firing), or a deleted zone (until edited). */
   notice: string | null;
   createdByChatId: string | null;
+  /** The automation whose daily cap what it spends counts towards, because that one's agent made it. */
+  countsTowards?: SharedCap;
   createdAt: number;
   updatedAt: number;
 }
@@ -502,6 +532,8 @@ export interface Project {
   review: string | null;
   createdAt: number;
   updatedAt: number;
+  /** When it was archived; null: it is in the lists (lib/archive.ts). */
+  archivedAt?: number | null;
 }
 
 /** An icon a model drew as SVG, offered in the icon picker under "Generated". */
@@ -1035,6 +1067,8 @@ export interface Message {
   /** That guest's id (two may share a name) and the icon they picked (lib/guestIcons.ts). */
   authorId?: string | null;
   authorIcon?: string | null;
+  /** JSON list of the ids of the memories recalled for this answer. */
+  recalledMemories?: string | null;
 }
 
 export type ContentPart =
@@ -1350,7 +1384,7 @@ export interface AppSettings {
    * dialog. Anything else reads as "dialog".
    */
   settingsOpenIn: "dialog" | "tab";
-  /** In a very wide window the sidebar and the workspace stop growing ("steady"), or keep their share of it ("share"). */
+  /** As the window changes size the sidebar and the workspace keep their width ("steady"), or their share of it ("share"). */
   sideColumns: "steady" | "share";
   /**
    * Where a turn's changed files are listed (0.22.1): one collapsed dropdown
@@ -1595,9 +1629,6 @@ export interface AppSettings {
   boardStyleMore: boolean;
   boardTopShown: boolean;
   boardBottomShown: boolean;
-  /** The notebook's panel: out or put away, and the side of the board it is on. */
-  boardNotebookShown: boolean;
-  boardNotebookSide: "left" | "right";
   /** The Add panel: docked beside the board (false: a pop-up over the tools), and out or put away. */
   boardAddDocked: boolean;
   boardAddShown: boolean;
@@ -1770,7 +1801,7 @@ export interface AppSettings {
    * (0.23.3), with a one-click night run. Never a notification.
    */
   usageNudge: boolean;
-  /** Chats the sidebar's Chats list draws before "Show more" (a very long history is slow to draw); 0 = all. */
+  /** Chats and boards the sidebar's Recent list draws before "Show more" (a very long history is slow to draw); 0 = all. */
   sidebarChatLimit: number;
   /** The home screen lists what needs you and your latest work under the box (docs/designs/home-screen.md). Off: just the box. */
   homeWork: boolean;
@@ -2133,6 +2164,8 @@ export interface AppSettings {
   notebookProviderSpeakers: boolean;
   /** Show the words as they are spoken while a notebook records (a preview; the transcript after Stop replaces it). Off: it costs processor while recording. */
   notebookLiveWords: boolean;
+  /** Also lay a notebook's write-up and transcript out on two pages of its board. Off: they are read on its card, whose menu puts them on the board when asked. */
+  notebookPages: boolean;
   /** The notebook's transcription model; "" = dictation's when it uses the same provider, else the first local model downloaded. */
   notebookSttModel: string;
   /** The provider that reads numbers off bench photos (docs/NOTEBOOK.md); null = the base zone's. */
@@ -2353,8 +2386,6 @@ export const DEFAULT_APP_SETTINGS: AppSettings = {
   boardStyleMore: false,
   boardTopShown: true,
   boardBottomShown: true,
-  boardNotebookShown: false,
-  boardNotebookSide: "right",
   boardAddDocked: false,
   boardAddShown: false,
   boardClear: false,
@@ -2468,6 +2499,7 @@ export const DEFAULT_APP_SETTINGS: AppSettings = {
   notebookSttModel: "",
   notebookProviderSpeakers: true,
   notebookLiveWords: false,
+  notebookPages: false,
   notebookVisionProviderId: null,
   notebookVisionModel: "",
   sttLanguage: "",
@@ -3535,6 +3567,14 @@ export interface PlanSample {
   seenAt: number;
 }
 
+/** `GET /api/usage/projects` (0.23.13). */
+export interface ProjectUsage {
+  /** The first day counted by project, or null. */
+  since: string | null;
+  /** Highest cost first; chats in no project (projectId null) last. `cost` is null when nothing says what it cost. */
+  projects: { projectId: string | null; name: string | null; tokens: number; cost: number | null; unpriced: boolean }[];
+}
+
 /** `GET /api/usage/history` (0.23.3). */
 export interface UsageHistory {
   since: string | null;
@@ -3704,8 +3744,15 @@ export interface BoardWindow { t: "window"; id?: string; tab: string; chat?: str
  * moved by hand ({node: [x, y]} inside the frame; on, s1, s2…, if2…). What it does stays in the automation, so the board and
  * the Automations list never disagree. A guest, a public link, a joined app or a picture of the board gets an empty box. */
 export interface BoardAuto { t: "auto"; id?: string; trigger: string; x: number; y: number; w: number; h: number; np?: Record<string, [number, number]> }
+/** A meeting notebook on the board as a card (docs/NOTEBOOK.md): `notebook` is its id, `tab` what is open in it. A copied card
+ * is a second view of the same recording. `keep` is what the server last wrote of it here, for where the recording is not
+ * (another device); the words said are never in it. A guest, a public link or a joined app gets an empty private box. */
+export interface BoardNotebook { t: "notebook"; id?: string; notebook: string; tab?: NotebookTab; keep?: NotebookKeep; x: number; y: number; w: number; h: number }
+export type NotebookTab = "transcript" | "notes" | "todos" | "readings";
+/** `at` when it was made, `ms` how long it is, `strip` who spoke most in each equal part (-1: nobody), `names` theirs. */
+export interface NotebookKeep { title: string; at?: number; ms?: number; strip?: number[]; names?: string[]; summary?: string; decisions?: string[]; todos?: NotebookTodo[] }
 /** Any item: `g` names the group it is in, `pg` is its page's id (none: the first page); `at` is when it was drawn, in ms into the board's recording, and `d` how long a stroke took. */
-export type BoardItem = ((BoardStroke & { t: "stroke" }) | BoardShape | BoardText | BoardNote | BoardImage | BoardDim | BoardRuler | BoardAngle | BoardSymbol | BoardGraph | BoardMath | BoardFrame | BoardChat | BoardGoal | BoardWidget | BoardWindow | BoardAuto) & { g?: string; pg?: string; at?: number; d?: number; /** locked in place: not picked, moved or erased until unlocked */ lk?: boolean; /** a link to another board (its id), followed from the right-click menu */ ln?: string; /** the item's own id on a shared board, which edits merge by (src/lib/boardLive.ts) */ u?: string };
+export type BoardItem = ((BoardStroke & { t: "stroke" }) | BoardShape | BoardText | BoardNote | BoardImage | BoardDim | BoardRuler | BoardAngle | BoardSymbol | BoardGraph | BoardMath | BoardFrame | BoardChat | BoardGoal | BoardWidget | BoardWindow | BoardAuto | BoardNotebook) & { g?: string; pg?: string; at?: number; d?: number; /** locked in place: not picked, moved or erased until unlocked */ lk?: boolean; /** a link to another board (its id), followed from the right-click menu */ ln?: string; /** the item's own id on a shared board, which edits merge by (src/lib/boardLive.ts) */ u?: string };
 /** A saved pen: what it draws with, and optionally how the line is steadied (applied to Settings → Boards when it is picked). */
 export interface BoardPen { id: string; name: string; tool: "pen" | "highlighter"; colour: string; /** 0 thinnest to 4 thickest (the first three were thin, medium, thick) */ size: 0 | 1 | 2 | 3 | 4; /** An amount, 0 to 0.95; true is 0.6 and false none (pens kept before it was one). */ pressure?: boolean | number; opacity?: number; smoothing?: number; holdMs?: number; nib?: "round" | "chisel" }
 export type BoardUnit = "px" | "mm" | "cm" | "in";
@@ -3717,6 +3764,8 @@ export interface Board {
   projectId: string | null;
   createdAt: number;
   updatedAt: number;
+  /** When it was pinned to the top of the sidebar's Recent list, if it is. */
+  pinnedAt?: number;
   paper: BoardPaper;
   /** A CSS colour, or empty for the theme's own. */
   paperColor: string;
@@ -3776,7 +3825,9 @@ export interface Notebook {
   liveWords: string;
   /** Why there are none, said quietly. */
   liveNote: string | null;
-  /** Its pages on the board are `nb-summary{pageTag}` and `nb-transcript{pageTag}`: a board's second recording has its own. */
+  /** It has had its card on the board once (it may have been taken off since). */
+  carded: boolean;
+  /** Its pages on the board, when it has them, are `nb-summary{pageTag}` and `nb-transcript{pageTag}`: a board's second recording has its own. */
   pageTag: string;
   createdAt: number;
   updatedAt: number;

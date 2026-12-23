@@ -26,6 +26,8 @@
 //! also why a collected result survives an app that was busy elsewhere — the
 //! transcript, not the channel, is the source of truth.
 
+use crate::api::credentials::Freer;
+use crate::approvals::Decision;
 use crate::commands::messages::{run_send_entry, EngineCtx, InputPart, StreamSink, TurnOverride};
 use crate::commands::{new_id, now_ts};
 use crate::error::AppResult;
@@ -308,6 +310,34 @@ fn read_definition() -> Tool {
 
 // ─── Execution ────────────────────────────────────────────────────────────────
 
+pub const SPAWN: &str = "spawn_subagent";
+
+/// The zone a `spawn_subagent` call hands work to, or a `change_zone` call the chat, when it is freer than the zone the agent answers as.
+pub async fn freer_helper(db: &SqlitePool, agent: &crate::api::FromAgent, tool: &str, args: &Value) -> AppResult<Option<(String, Freer)>> {
+    let named = match tool {
+        SPAWN if !args["agent"].is_object() => "zone_id",
+        super::zone::CHANGE => "zone",
+        _ => return Ok(None),
+    };
+    let Some((zone, _)) = resolve_zone(db, &str_arg(args, named)).await? else { return Ok(None) };
+    Ok(crate::api::credentials::helper_named(db, agent, &zone).await?.map(|f| (zone, f)))
+}
+
+/// Handing work to a freer zone is the user's yes, whatever the categories say. In a goal, where every question is answered
+/// yes and refusals hold, one that refuses less is refused; so is any on a guest's turn.
+pub fn handed(decision: Decision, freer: &Freer, guest: bool, autonomous: bool) -> Decision {
+    match decision {
+        d @ Decision::Deny { .. } => d,
+        _ if guest || autonomous && freer.refuses_less => Decision::Deny { reason: not_handed(freer), rule: "helperZone" },
+        d if autonomous => d,
+        _ => Decision::Ask,
+    }
+}
+
+fn not_handed(freer: &Freer) -> String {
+    json!({ "error": format!("Nothing was started or switched: this hands work to {}. That needs the user's yes, and it has none here. Use a zone as strict as yours, or tell the user", freer.why), "error_kind": "denied" }).to_string()
+}
+
 /// `spawn_subagent` — resolve the target zone, enforce the depth limit, create a
 /// subchat owned by the caller, send the first message, and return the new id +
 /// the subagent's response (or, in background mode, just the id).
@@ -333,7 +363,7 @@ pub async fn spawn(
     // A one-off helper runs on its caller's zone row with a spec laid over it
     // (see `apply_agent_spec`), narrowed to the tools the caller has now.
     let spec = match agent {
-        Some(a) => match agent_spec(&ctx.db, parent_chat_id, a).await? {
+        Some(a) => match agent_spec(&ctx.db, parent_chat_id, caller_zone_id, a).await? {
             Ok(spec) => Some(spec),
             Err(message) => return Ok(err(&message)),
         },
@@ -353,6 +383,16 @@ pub async fn spawn(
             ))),
         },
     };
+
+    if spec.is_none() {
+        let agent = crate::api::FromAgent { chat: parent_chat_id.into(), zone: caller_zone_id.map(String::from) };
+        // The turn loop asked the user (`handed`); without their yes to this zone it goes no further.
+        if let Some(freer) = crate::api::credentials::helper_named(&ctx.db, &agent, &target_zone_id).await? {
+            if !super::take_approval(parent_chat_id, SPAWN, &json!(target_zone_id)) {
+                return Ok(not_handed(&freer));
+            }
+        }
+    }
 
     // Enforce the configured subchat nesting depth to prevent runaway recursion.
     let depth = subchat_depth(&ctx.db, parent_chat_id).await?;
@@ -391,6 +431,10 @@ pub async fn spawn(
     let spec_json = spec.as_ref().map(|s| s.to_string());
     insert_subchat(&ctx.db, &subchat_id, parent_chat_id, &target_zone_name, &target_zone_id,
         parent_project_id.as_deref(), owner_zone_id, now, spec_json.as_deref()).await?;
+    if spec.is_some() {
+        // On its caller's zone, as the caller's chat keeps it.
+        crate::zone_snapshot::copy(&ctx.db, parent_chat_id, &subchat_id).await?;
+    }
 
     // Tell any open GUI a new chat exists so the sidebar shows the subchat live.
     sink.notify_chats_changed();
@@ -432,6 +476,35 @@ pub async fn spawn(
     let mut out = with_outcome(&ctx.db, &subchat_id, out).await;
     with_conflicts(&ctx.db, parent_chat_id, &mut out).await;
     Ok(out.to_string())
+}
+
+/// Make the chat of a one-off helper the app starts for `starter`, the zone answering in `parent` (compete, team research). It runs on
+/// that zone, as `parent` keeps it, whichever zone is the chat's own; for Quick chat, on none.
+pub async fn helper_chat(db: &SqlitePool, parent: &str, starter: Option<&str>, name: &str, spec: &Value, work_dir: Option<&str>) -> AppResult<String> {
+    let zone_id: Option<String> = sqlx::query_scalar("SELECT id FROM zones WHERE id = ?1").bind(starter).fetch_optional(db).await?;
+    // What makes it a sub-agent's chat: any zone will do.
+    let owner: Option<String> = match &zone_id {
+        Some(z) => Some(z.clone()),
+        None => sqlx::query_scalar("SELECT id FROM zones WHERE chat_id IS NULL ORDER BY created_at LIMIT 1").fetch_optional(db).await?,
+    };
+    let owner = owner.ok_or_else(|| crate::error::AppError::Invalid("there is no zone to run this on; make one first".into()))?;
+    let (id, now) = (new_id(), now_ts());
+    sqlx::query(
+        "INSERT INTO chats (id, title, zone_id, project_id, parent_chat_id, initiated_by_zone_id, created_at, updated_at, agent_spec, work_dir)
+         VALUES (?1, ?2, ?3, (SELECT project_id FROM chats WHERE id = ?4), ?4, ?5, ?6, ?6, ?7, ?8)",
+    )
+    .bind(&id)
+    .bind(format!("↳ {name}"))
+    .bind(&zone_id)
+    .bind(parent)
+    .bind(&owner)
+    .bind(now)
+    .bind(spec.to_string())
+    .bind(work_dir)
+    .execute(db)
+    .await?;
+    crate::zone_snapshot::copy(db, parent, &id).await?;
+    Ok(id)
 }
 
 /// Held from naming a sub-agent to inserting its chat. One process owns the database.
@@ -959,10 +1032,10 @@ pub fn in_flight_summary(parent_chat_id: &str) -> Option<String> {
 // ─── Helpers ──────────────────────────────────────────────────────────────────
 
 /// Build a one-off agent's spec from the `agent` argument: its tools are the
-/// preset's (or the given list), kept only where the caller has them itself, so
+/// preset's (or the given list), kept only where the `caller` (the zone calling, in that chat) has them itself, so
 /// a helper never reaches further than whoever made it. `Err` is a message for
 /// the model.
-async fn agent_spec(db: &SqlitePool, parent_chat_id: &str, agent: &Value) -> AppResult<Result<Value, String>> {
+async fn agent_spec(db: &SqlitePool, parent_chat_id: &str, caller: Option<&str>, agent: &Value) -> AppResult<Result<Value, String>> {
     let name = agent.get("name").and_then(Value::as_str).map(str::trim).unwrap_or("");
     if name.is_empty() {
         return Ok(Err("agent.name is required".into()));
@@ -981,7 +1054,7 @@ async fn agent_spec(db: &SqlitePool, parent_chat_id: &str, agent: &Value) -> App
             false,
         ),
     };
-    let (caller, _) = crate::commands::messages::effective_zone_and_provider(db, parent_chat_id).await?;
+    let (caller, _) = crate::commands::messages::answering_zone(db, parent_chat_id, caller).await?;
     let mine: Vec<String> = serde_json::from_str(&caller.tools_enabled).unwrap_or_default();
     let tools: Vec<String> = wanted.into_iter().filter(|t| mine.contains(t)).collect();
     Ok(Ok(json!({
@@ -1309,7 +1382,7 @@ mod agent_tests {
     #[tokio::test]
     async fn a_helper_gets_only_tools_its_caller_has() {
         let pool = pool_with_caller(r#"["file_system","grep_never_a_tool","subchat","smart_search"]"#, "{}").await;
-        let spec = agent_spec(&pool, "parent", &json!({ "name": "Explorer", "preset": "read_only" }))
+        let spec = agent_spec(&pool, "parent", None, &json!({ "name": "Explorer", "preset": "read_only" }))
             .await.unwrap().unwrap();
         assert_eq!(spec["tools"], json!(["file_system", "smart_search"]));
         assert_eq!(spec["read_only"], json!(true));
@@ -1318,9 +1391,38 @@ mod agent_tests {
     #[tokio::test]
     async fn a_read_only_caller_only_makes_read_only_helpers() {
         let pool = pool_with_caller(r#"["file_system","shell_exec"]"#, r#"{"read_only":true}"#).await;
-        let spec = agent_spec(&pool, "parent", &json!({ "name": "Coder", "preset": "code" }))
+        let spec = agent_spec(&pool, "parent", None, &json!({ "name": "Coder", "preset": "code" }))
             .await.unwrap().unwrap();
         assert_eq!(spec["read_only"], json!(true));
+    }
+
+    /// Side by side, a helper is its starter's: that zone's tools, rules and keys, as the chat keeps them, not those of the chat's own zone.
+    #[tokio::test]
+    async fn a_helper_runs_as_the_zone_that_started_it() {
+        let pool = pool_with_caller(r#"["file_system","shell_exec"]"#, r#"{"secrets":["DEPLOY"]}"#).await;
+        for q in [
+            r#"INSERT INTO zones (id, name, provider_id, model, tools_enabled, tool_config, approvals, created_at, updated_at)
+               VALUES ('beside', 'Beside', 'p', 'm', '["file_system"]', '{"read_only":true}', '{"categories":{"edit":false}}', 0, 0)"#,
+            "INSERT INTO chat_zones (chat_id, zone_id) VALUES ('parent', 'beside')",
+            r#"INSERT INTO settings (key, value) VALUES ('app_settings', '{"zoneSnapshots":"keep"}')"#,
+        ] {
+            sqlx::query(q).execute(&pool).await.unwrap();
+        }
+        let spec = agent_spec(&pool, "parent", Some("beside"), &json!({ "name": "Coder", "preset": "code" })).await.unwrap().unwrap();
+        assert_eq!((&spec["tools"], &spec["read_only"]), (&json!(["file_system"]), &json!(true)));
+        // The zone is loosened after the chat began; the chat, and so its helper, keeps it as it was.
+        crate::commands::messages::participant_zone(&pool, "parent", "beside").await.unwrap();
+        sqlx::query("UPDATE zones SET approvals = NULL WHERE id = 'beside'").execute(&pool).await.unwrap();
+        for (starter, zone, owner) in [("beside", Some("beside"), "beside"), ("lead", Some("lead"), "lead"), (crate::commands::messages::SIMPLE_ZONE_ID, None, "lead")] {
+            let sub = helper_chat(&pool, "parent", Some(starter), "Part", &spec, None).await.unwrap();
+            let row: (Option<String>, String) = sqlx::query_as("SELECT zone_id, initiated_by_zone_id FROM chats WHERE id = ?1").bind(&sub).fetch_one(&pool).await.unwrap();
+            assert_eq!((row.0.as_deref(), &row.1[..]), (zone, owner), "{starter}");
+            let (z, _) = crate::commands::messages::effective_zone_and_provider(&pool, &sub).await.unwrap();
+            assert_eq!(z.approvals.is_some(), starter == "beside", "{starter}");
+            assert_eq!(z.tool_config.contains("DEPLOY"), starter == "lead", "{starter}");
+        }
+        let (quick, _) = crate::commands::messages::answering_zone(&pool, "parent", Some(crate::commands::messages::SIMPLE_ZONE_ID)).await.unwrap();
+        assert!(!quick.tools_enabled.contains("shell_exec"), "Quick chat's own tools, not the chat's zone's");
     }
 
     #[tokio::test]
@@ -1421,7 +1523,7 @@ mod agent_tests {
     #[tokio::test]
     async fn an_unknown_preset_is_explained() {
         let pool = pool_with_caller("[]", "{}").await;
-        let out = agent_spec(&pool, "parent", &json!({ "name": "X", "preset": "wizard" })).await.unwrap();
+        let out = agent_spec(&pool, "parent", None, &json!({ "name": "X", "preset": "wizard" })).await.unwrap();
         assert!(out.unwrap_err().contains("read_only"));
     }
 }
@@ -1429,6 +1531,44 @@ mod agent_tests {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// A freer helper is asked about whatever the categories say, refused on a guest's turn, and in a goal goes ahead only where nothing refused here is let through.
+    #[tokio::test]
+    async fn work_goes_to_a_freer_helper_only_with_a_yes() {
+        let db = sqlx::sqlite::SqlitePoolOptions::new().max_connections(1).connect("sqlite::memory:").await.unwrap();
+        crate::db::MIGRATOR.run(&db).await.unwrap();
+        for q in [
+            r#"INSERT INTO zones (id, name, model, approvals, created_at, updated_at) VALUES
+               ('lead', 'Lead', 'm', '{"categories":{"web":false,"spawn":true},"shellDeny":["git push"]}', 0, 0), ('same', 'Same', 'm', '{"categories":{"web":false},"shellDeny":["git push"]}', 0, 0),
+               ('asks-less', 'Helper', 'm', '{"shellDeny":["git push"]}', 0, 0), ('refuses-less', 'Loose', 'm', '{"categories":{"web":false}}', 0, 0)"#,
+            "INSERT INTO chats (id, title, zone_id, created_at, updated_at) VALUES ('c', 'c', 'lead', 0, 0)",
+        ] {
+            sqlx::query(q).execute(&db).await.unwrap();
+        }
+        let agent = crate::api::FromAgent { chat: "c".into(), zone: Some("lead".into()) };
+        let find = |args: Value| { let (db, agent) = (&db, &agent); async move { freer_helper(db, agent, SPAWN, &args).await.unwrap() } };
+        for args in [json!({ "zone_id": "Same" }), json!({ "zone_id": "lead" }), json!({ "agent": { "name": "x" } }), json!({ "zone_id": "nobody" })] {
+            assert!(find(args.clone()).await.is_none(), "{args}");
+        }
+        assert!(freer_helper(&db, &agent, "read_subchat", &json!({ "zone_id": "Helper" })).await.unwrap().is_none());
+
+        let (zone, helper) = find(json!({ "zone_id": "helper" })).await.unwrap();
+        assert_eq!((&zone[..], &helper.why[..]), ("asks-less", "“Helper”, which may do more than “Lead”: it asks less before it may use the web"));
+        let (_, loose) = find(json!({ "zone_id": "refuses-less" })).await.unwrap();
+        assert!(loose.why.ends_with("it doesn't refuse commands starting with “git push”"), "{}", loose.why);
+        let no = |d: Decision| matches!(d, Decision::Deny { rule: "helperZone", .. });
+        for freer in [&helper, &loose] {
+            assert_eq!(handed(Decision::Auto, freer, false, false), Decision::Ask, "whatever the category says");
+            assert!(no(handed(Decision::Auto, freer, true, false)) && no(handed(Decision::Ask, freer, true, true)), "a guest's turn");
+        }
+        assert_eq!(handed(Decision::Auto, &helper, false, true), Decision::Auto, "a goal's questions are answered yes");
+        assert!(no(handed(Decision::Auto, &loose, false, true)), "its refusals hold");
+
+        // One yes is to one zone, once.
+        crate::tools::approve_call("c", SPAWN, &json!("asks-less").to_string());
+        assert!(!crate::tools::take_approval("c", SPAWN, &json!("refuses-less")));
+        assert!(crate::tools::take_approval("c", SPAWN, &json!("asks-less")) && !crate::tools::take_approval("c", SPAWN, &json!("asks-less")));
+    }
 
     /// Small models write `"true"` and `1` as often as `true`.
     #[test]

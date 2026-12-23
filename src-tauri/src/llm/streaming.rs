@@ -246,6 +246,41 @@ pub async fn until_cancelled(cancel: &AtomicBool) {
     }
 }
 
+/// `wait`, or `None` once `cancel` is set. Set already: `wait` isn't started.
+pub async fn or_stopped<T>(cancel: &AtomicBool, wait: impl std::future::Future<Output = T>) -> Option<T> {
+    tokio::select! {
+        biased;
+        _ = until_cancelled(cancel) => None,
+        r = wait => Some(r),
+    }
+}
+
+/// How long a stopped turn has to save what it wrote and end by itself.
+pub const STOP_GRACE: std::time::Duration = std::time::Duration::from_secs(1);
+
+/// Run a turn to its end; once stopped, for [`STOP_GRACE`] more at most. `None`: it was still waiting on something then,
+/// and was left. In a task of its own, because a read the disk never answers holds its whole task, a check for Stop in it
+/// included.
+pub async fn end_when_stopped<T: Send + 'static>(
+    cancel: &AtomicBool,
+    turn: impl std::future::Future<Output = T> + Send + 'static,
+) -> Option<Result<T, tokio::task::JoinError>> {
+    let mut task = tokio::task::JoinSet::new(); // ends its task when dropped
+    task.spawn(turn);
+    let left = async {
+        until_cancelled(cancel).await;
+        tokio::time::sleep(STOP_GRACE).await;
+    };
+    tokio::select! {
+        r = task.join_next() => return r,
+        _ = left => {}
+    }
+    task.abort_all();
+    // Its child processes end with it; one that holds its thread can't be waited for.
+    let _ = tokio::time::timeout(std::time::Duration::from_millis(100), task.join_next()).await;
+    None
+}
+
 pub async fn consume_stream<F>(
     stream: LlmStream,
     cancel: Arc<AtomicBool>,
@@ -632,9 +667,11 @@ mod tests {
         });
         let r = axum::http::Response::builder().header("content-type", "text/event-stream").body(reqwest::Body::wrap_stream(parts)).unwrap();
         let s = LlmStream { response: reqwest::Response::from(r), dialect: Dialect::ChatCompletions, quiet: Quiet::new(Some(ms(200))) };
+        let quiet = s.quiet.clone();
         let agg = consume_stream(s, Arc::default(), false, true, |_| {}).await.unwrap();
         assert_eq!(agg.content, "Half");
-        assert!(agg.error.unwrap().contains("timed out") && !agg.cancelled);
+        // These very words are how a turn knows to ask once more.
+        assert!(agg.error == Some(quiet.message()) && quiet.message().contains("timed out") && !agg.cancelled);
     }
 
     #[tokio::test]
@@ -724,5 +761,38 @@ mod tests {
             .count();
         assert_eq!(starts, 1);
         assert_eq!(acc[&0].function.name, "write_file");
+    }
+
+    /// Whatever a turn waits on, Stop ends the wait: a request, and a read the disk never answers (it holds the thread, so
+    /// nothing inside the turn can look at Stop). One that is saving gets the time for it.
+    #[cfg(unix)]
+    #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+    async fn a_stopped_turn_ends_whatever_it_waits_on() {
+        let dir = tempfile::tempdir().unwrap();
+        let fifo = dir.path().join("never-answers");
+        assert!(std::process::Command::new("mkfifo").arg(&fifo).status().unwrap().success());
+        let read = fifo.clone();
+        let turns: Vec<(std::pin::Pin<Box<dyn std::future::Future<Output = &'static str> + Send>>, bool)> = vec![
+            (Box::pin(std::future::pending()), false),
+            (Box::pin(async move { let _ = std::fs::read(read); "read" }), false),
+            (Box::pin(async { tokio::time::sleep(std::time::Duration::from_millis(500)).await; "saved" }), true),
+        ];
+        for (turn, ends) in turns {
+            let cancel = Arc::new(AtomicBool::new(false));
+            let stop = cancel.clone();
+            tokio::spawn(async move {
+                tokio::time::sleep(std::time::Duration::from_millis(100)).await;
+                stop.store(true, Ordering::Relaxed);
+            });
+            let t = std::time::Instant::now();
+            let r = end_when_stopped(&cancel, turn).await;
+            assert_eq!(r.map(|r| r.unwrap()), ends.then_some("saved"));
+            assert!(t.elapsed() < STOP_GRACE + std::time::Duration::from_millis(700), "{:?}", t.elapsed());
+        }
+        drop(std::fs::OpenOptions::new().write(true).open(&fifo)); // let the thread go
+        assert!(end_when_stopped(&AtomicBool::new(false), async { panic!("a bug") }).await.unwrap().is_err_and(|e| e.is_panic()));
+        let ran = AtomicBool::new(false);
+        assert!(or_stopped(&AtomicBool::new(true), async { ran.store(true, Ordering::Relaxed) }).await.is_none());
+        assert!(!ran.load(Ordering::Relaxed), "nothing begins after Stop");
     }
 }

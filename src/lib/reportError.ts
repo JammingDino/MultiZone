@@ -13,10 +13,14 @@ export interface Reported {
   id: number;
   context: string;
   error: unknown;
+  /** Set on a notice that is no failure: what it offers to take back. */
+  undo?: () => void;
 }
 
-export const useReported = create<{ items: Reported[]; dismiss: (id: number) => void }>((set) => ({
+/** `dialogs`: how many are open (each `Modal` counts itself): a notice stands above them, never in what they cover. */
+export const useReported = create<{ items: Reported[]; dialogs: number; dismiss: (id: number) => void }>((set) => ({
   items: [],
+  dialogs: 0,
   dismiss: (id) => set((s) => ({ items: s.items.filter((i) => i.id !== id) })),
 }));
 
@@ -30,4 +34,10 @@ export function reportError(context: string) {
     // Three at most: a burst of the same failure is one problem, not a wall.
     useReported.setState((s) => ({ items: [...s.items.slice(-2), { id, context, error: e }] }));
   };
+}
+
+/** A short notice with Undo, in the same corner. */
+export function undoNotice(context: string, undo: () => void) {
+  const id = ++nextId;
+  useReported.setState((s) => ({ items: [...s.items.slice(-2), { id, context, error: null, undo }] }));
 }

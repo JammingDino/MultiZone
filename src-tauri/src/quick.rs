@@ -153,16 +153,20 @@ fn is_visible(app: &AppHandle) -> bool {
 pub fn show(app: &AppHandle) -> tauri::Result<()> {
     let w = match app.get_webview_window(LABEL) {
         Some(w) => w,
-        None => WebviewWindowBuilder::new(app, LABEL, WebviewUrl::App("index.html".into()))
-            .title("MultiZone Quick")
-            .inner_size(640.0, 440.0)
-            .min_inner_size(420.0, 220.0)
-            .decorations(false)
-            .always_on_top(true)
-            .skip_taskbar(true)
-            .center()
-            .visible(false)
-            .build()?,
+        None => {
+            let w = WebviewWindowBuilder::new(app, LABEL, WebviewUrl::App("index.html".into()))
+                .title("MultiZone Quick")
+                .inner_size(640.0, 440.0)
+                .min_inner_size(420.0, 220.0)
+                .decorations(false)
+                .always_on_top(true)
+                .skip_taskbar(true)
+                .center()
+                .visible(false)
+                .build()?;
+            crate::reveal::veil(&w);
+            w
+        }
     };
     w.show()?;
     let _ = w.unminimize();

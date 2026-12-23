@@ -383,7 +383,7 @@ impl Terminal {
     /// reach, still serving.
     async fn kill(&self) {
         if let Some(pid) = self.pid {
-            kill_tree(pid).await;
+            let _ = tokio::task::spawn_blocking(move || crate::util::children::kill_tree(pid)).await;
         }
         // Then let the supervisor reap, so `exit` is recorded either way — and so
         // a terminal with no pid still stops.
@@ -598,36 +598,6 @@ struct Launch {
     label: String,
 }
 
-/// Kill a process and its descendants, best effort.
-///
-/// Windows has no process groups, but `taskkill /T` walks the live parent-pid
-/// links and takes the tree with it. On Unix the children are in the process
-/// group the terminal was spawned into (see `process_group` in
-/// [`spawn_terminal`]), and a negative pid signals the whole group — done via
-/// `kill(1)` rather than adding a libc dependency for one call.
-async fn kill_tree(pid: u32) {
-    #[cfg(windows)]
-    {
-        let mut cmd = Command::new("taskkill");
-        cmd.args(["/PID", &pid.to_string(), "/T", "/F"])
-            .stdin(Stdio::null())
-            .stdout(Stdio::null())
-            .stderr(Stdio::null());
-        const CREATE_NO_WINDOW: u32 = 0x0800_0000;
-        cmd.creation_flags(CREATE_NO_WINDOW);
-        let _ = cmd.status().await;
-    }
-    #[cfg(not(windows))]
-    {
-        let mut cmd = Command::new("kill");
-        cmd.args(["-KILL", &format!("-{pid}")])
-            .stdin(Stdio::null())
-            .stdout(Stdio::null())
-            .stderr(Stdio::null());
-        let _ = cmd.status().await;
-    }
-}
-
 /// PowerShell's `-EncodedCommand` payload: UTF-16LE, base64.
 fn encode_command(command: &str) -> String {
     use base64::Engine;
@@ -806,8 +776,8 @@ async fn spawn_terminal(
             (launch.prog, launch.args) = crate::sandbox::wrap(&launch.prog, &launch.args, profile);
         }
         let mut cmd = Command::new(&launch.prog);
-        cmd.args(&launch.args)
-            .stdin(Stdio::piped())
+        crate::util::program::shell_args(cmd.as_std_mut(), &launch.prog, &launch.args);
+        cmd.stdin(Stdio::piped())
             .stdout(Stdio::piped())
             .stderr(Stdio::piped())
             .kill_on_drop(true)
@@ -825,7 +795,7 @@ async fn spawn_terminal(
             cmd.creation_flags(CREATE_NO_WINDOW);
         }
         // Its own process group, so stopping the terminal can signal everything
-        // it started rather than just the shell. See `kill_tree`.
+        // it started rather than just the shell. See `children::kill_tree`.
         #[cfg(unix)]
         cmd.process_group(0);
 
@@ -1389,6 +1359,11 @@ fn ui_err(v: Value) -> crate::error::AppError {
     crate::error::AppError::Other(msg)
 }
 
+/// When each terminal of every chat was started.
+pub async fn all_since() -> Vec<u64> {
+    registry().lock().await.values().map(|t| t.created_at).collect()
+}
+
 pub async fn ui_list(db: &SqlitePool, chat_id: &str) -> AppResult<Vec<TerminalInfo>> {
     let session = crate::tools::teamwork::session_root(db, chat_id).await?;
     let mut rows = Vec::new();
@@ -1550,7 +1525,7 @@ mod tests {
         sqlx::migrate!("./migrations").run(&db).await.unwrap();
         let dir = std::env::temp_dir().join(format!("mz-term-cwd-{}", std::process::id()));
         std::fs::create_dir_all(&dir).unwrap();
-        let dir = dir.canonicalize().unwrap();
+        let dir = crate::grants::strip_verbatim(&dir.canonicalize().unwrap());
         sqlx::query("INSERT INTO projects (id, name, directory, created_at, updated_at) VALUES ('p', 'P', ?1, 0, 0)")
             .bind(dir.to_string_lossy().to_string())
             .execute(&db)
@@ -1560,7 +1535,8 @@ mod tests {
             .execute(&db)
             .await
             .unwrap();
-        let t = ui_start(&db, "c", Some("pwd".into()), None, None, None).await.unwrap();
+        // PowerShell's `pwd` alone prints a table.
+        let t = ui_start(&db, "c", Some(if cfg!(windows) { "(pwd).Path" } else { "pwd" }.into()), None, None, None).await.unwrap();
         let r = ui_read(&db, "c", &t.id, Some(0), Some(10_000)).await.unwrap();
         let _ = ui_stop(&db, "c", &t.id).await;
         std::fs::remove_dir_all(&dir).ok();

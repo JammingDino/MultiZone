@@ -288,7 +288,7 @@ async fn move_to(
     }
     // A topic's whole subtree lives in one scope, so it all goes.
     let ids = if is_topic(node) { subtree(&raw, id) } else { vec![id.to_string()] };
-    let mut tx = db.begin().await?;
+    let mut tx = db.begin_with(crate::db::WRITE).await?;
     // Out of a chat, that chat becomes its origin if it had none (one the user
     // typed in): it keeps that chat's lock, and can be moved back to it.
     sqlx::query(

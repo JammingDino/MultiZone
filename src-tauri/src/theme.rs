@@ -65,6 +65,9 @@ pub const MESSAGE_STYLES: &[&str] = &["bubble", "editorial"];
 /// Mirrors `ThemePrefs.gridCards` in the frontend store (`GRID_LOOKS` in src/lib/gridTheme.ts).
 pub const GRID_CARDS: &[&str] = &["chat", "glance", "ledger", "colour"];
 
+/// Mirrors `ThemePrefs.startupAnimation` in the frontend store (`STARTUP_ANIMATIONS` in src/lib/splash.ts).
+pub const STARTUP_ANIMATIONS: &[&str] = &["none", "still", "swarm", "meet", "unfold", "tiles"];
+
 /// Matches `MAX_CUSTOM_CSS` in the frontend store. Not a security boundary — the
 /// stylesheet is the user's own and runs in their own window either way — but a
 /// sheet this long is a mistake rather than a preference, and refusing it here
@@ -145,6 +148,8 @@ fn fields() -> Vec<Field> {
             doc: "How the user's own messages look. bubble: a deep accent bubble on the right, with the skills it ran in a drawer under it · editorial: large prose with a label row, commands as keycaps and each skill as a timeline step. The composer's command tokens and the / menu follow it." },
         Field { name: "gridCards", kind: Enum(GRID_CARDS), default: json!("chat"),
             doc: "How a board's cards that are not chats look: goals, widgets, automations, windows and what waits for an answer. chat: the chat card's frame and header · glance: one big thing on each, no outlines · ledger: thin lines and columns, the most on each · colour: filled with the theme's colour, amber for what needs you. Chat cards stay as they are." },
+        Field { name: "startupAnimation", kind: Enum(STARTUP_ANIMATIONS), default: json!("still"),
+            doc: "What plays each time the app is opened, while it loads behind. none: straight to the app · still: the M icon, then the app · swarm: dots fly in and melt into it · meet: its two strokes meet in the middle · unfold: a folded strip opens into it · tiles: it is laid in small tiles. A click or a key skips it; with reduced motion on it is always still. Seen from the next launch." },
         Field { name: "glassEnabled", kind: Bool, default: json!(false),
             doc: "Panels, menus and dialogs let the background through. Worth little with backgroundEffect \"none\" — there is nothing behind them to see." },
         Field { name: "glassStyle", kind: Enum(GLASS_STYLES), default: json!("frosted"),
@@ -398,7 +403,7 @@ mod tests {
             vec![
                 "mode", "accent", "colorsDark", "colorsLight", "backgroundEffect", "effectColor",
                 "effectSpeed", "effectDensity", "effectOpacity", "effectHue", "shadowsEnabled",
-                "messageStyle", "gridCards", "glassEnabled", "glassStyle", "glassStrength", "glassBlur", "followSystem",
+                "messageStyle", "gridCards", "startupAnimation", "glassEnabled", "glassStyle", "glassStrength", "glassBlur", "followSystem",
                 "backdrop",
                 "backdropFrom", "backdropTo", "backdropAngle", "backdropMotion",
                 "windowTransparent", "windowOpacity", "windowBlur", "titleBar",
@@ -418,6 +423,7 @@ mod tests {
         assert!(validate_patch(&patch(r#"{"glassBlur":0,"glassStrength":1.5}"#)).is_ok());
         assert!(validate_patch(&patch(r#"{"titleBar":"autohide"}"#)).is_ok());
         assert!(validate_patch(&patch(r#"{"gridCards":"ledger"}"#)).is_ok());
+        assert!(validate_patch(&patch(r#"{"startupAnimation":"tiles"}"#)).is_ok());
         assert!(validate_patch(&patch(r#"{"paneGap":0,"paneRadius":20}"#)).is_ok());
         assert!(validate_patch(
             &patch(r#"{"customCss":".sidebar{width:220px}","customCssEnabled":true}"#)
@@ -443,6 +449,7 @@ mod tests {
             (r#"{"shadowsEnabled":"yes"}"#, "true or false"),
             (r#"{"messageStyle":"compact"}"#, "one of: bubble, editorial"),
             (r#"{"gridCards":"today"}"#, "one of: chat, glance, ledger, colour"),
+            (r#"{"startupAnimation":"through"}"#, "one of: none, still, swarm, meet, unfold, tiles"),
             (r#"{"customCss":42}"#, "must be a string"),
             (r#"{"glassBlur":3}"#, "outside 0–2"),
             (r#"{"titleBar":"auto"}"#, "one of: shown, autohide, hidden"),

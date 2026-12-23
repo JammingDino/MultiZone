@@ -1,5 +1,6 @@
-import { useEffect, useRef, type ReactNode } from "react";
+import { useRef, type ReactNode } from "react";
 import { rovingKeyDown } from "@/lib/keyboard";
+import { useStripSnap } from "@/lib/useStripSnap";
 
 /**
  * The left rail of a workspace panel — Settings and Configure Zones (0.18.1).
@@ -18,10 +19,14 @@ import { rovingKeyDown } from "@/lib/keyboard";
  * the way tabs do. Rows that are not `NavItem`s keep their own keys.
  */
 export function NavRail({ children }: { children: ReactNode }) {
+  const ref = useRef<HTMLElement>(null);
+  // In the narrow strip the page on screen may be past the edge: it is brought near the middle.
+  useStripSnap(ref, "[data-nav-item]", "[aria-current]:not([data-nav-parent])");
   return (
     <nav
+      ref={ref}
       onKeyDown={(e) => rovingKeyDown(e, "[data-nav-item]", { select: true })}
-      className="flex w-48 shrink-0 flex-col gap-px overflow-y-auto border-r border-[var(--color-border)] p-2 text-sm narrow:w-full narrow:flex-none narrow:flex-row narrow:overflow-x-auto narrow:[mask-image:linear-gradient(to_right,black_88%,transparent)] narrow:overflow-y-hidden narrow:border-r-0 narrow:border-b">
+      className="mz-strip mz-fade-end flex w-48 shrink-0 flex-col gap-px overflow-y-auto border-r border-[var(--color-border)] p-2 pb-0 text-sm narrow:w-full narrow:pb-2 narrow:flex-none narrow:flex-row narrow:overflow-x-auto narrow:overflow-y-hidden narrow:border-r-0 narrow:border-b">
       {children}
     </nav>
   );
@@ -30,7 +35,7 @@ export function NavRail({ children }: { children: ReactNode }) {
 /** A heading in the rail. Hidden in the narrow strip, where it would read as another tab. */
 export function NavGroup({ label }: { label: string }) {
   return (
-    <div className="mt-2 px-2 pb-1 pt-1 text-2xs font-semibold text-[var(--color-text-muted)] first:mt-0 narrow:hidden">
+    <div className="mt-1 px-2 pb-0.5 pt-1 text-2xs font-semibold text-[var(--color-text-muted)] first:mt-0 narrow:hidden">
       {label}
     </div>
   );
@@ -46,19 +51,15 @@ export function navItemClass(active: boolean): string {
 }
 
 export function NavItem({
-  active, icon, label, onClick,
+  active, icon, label, onClick, parent,
 }: {
   active: boolean; icon: ReactNode; label: string; onClick: () => void;
+  /** Its own items are listed after it: in the narrow strip only the one of those in front is filled in. */
+  parent?: boolean;
 }) {
-  const ref = useRef<HTMLButtonElement>(null);
-  // In the narrow strip the page on screen may be past the edge: bring it to the middle.
-  useEffect(() => {
-    const el = ref.current, strip = el?.parentElement;
-    if (active && el && strip && strip.scrollWidth > strip.clientWidth) strip.scrollLeft = el.offsetLeft - strip.offsetLeft - (strip.clientWidth - el.offsetWidth) / 2;
-  }, [active]);
   return (
     <button
-      ref={ref}
+      data-nav-parent={(active && parent) || undefined}
       onClick={() => {
         onClick();
         // Zones draws the rail itself, so moving to or from it remounts the

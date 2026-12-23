@@ -1,7 +1,7 @@
 // A form left open never writes old values over a newer change, nor drops what was typed (T164).
 import test from "node:test";
 import assert from "node:assert/strict";
-import { keepInStep, meetStored, rebase, toSave } from "../src/lib/rebase.ts";
+import { keepInStep, keepKeys, meetStored, rebase, toSave } from "../src/lib/rebase.ts";
 
 const was = { id: "a", name: "Scans", prompt: "File it", enabled: true, config: { path: "/in", globs: ["*.pdf"] }, steps: [] };
 
@@ -17,6 +17,15 @@ test("what was typed stays, inside the config too, and where both changed the sa
   assert.deepEqual(rebase(was, mine, now), { ...was, password: "typed", config: { path: "/typed", globs: ["*.pdf", "*.png"], recursive: true } });
 });
 
+test("a zone's tool settings, an object kept as text, are told apart by field too (T271)", () => {
+  const text = (o, n) => JSON.stringify(o, null, n);
+  const old = { toolConfig: text({ a: 1, list: ["x", "y"] }) };
+  const now = { toolConfig: text({ a: 1, list: ["x"] }) };
+  assert.equal(rebase(old, { toolConfig: text({ list: ["x", "y"], a: 1 }, 2) }, now).toolConfig, now.toolConfig, "only written out otherwise: nothing of the form's");
+  assert.deepEqual(JSON.parse(rebase(old, { toolConfig: text({ a: 2, list: ["x", "y"] }, 2) }, now).toolConfig), { a: 2, list: ["x"] });
+  assert.equal(rebase(old, { toolConfig: "{ half" }, now).toolConfig, "{ half", "being typed: left alone");
+});
+
 test("a field emptied in the form stays empty", () => {
   assert.equal(rebase({ zoneId: "z", n: 1 }, { zoneId: null, n: 1 }, { zoneId: "z", n: 2 }).zoneId, null);
 });
@@ -27,9 +36,9 @@ test("an editor that saves itself takes in a change made elsewhere, and keeps wh
   const write = async (p) => { Object.assign(db, p, { updatedAt: db.updatedAt + 1 }); return { ...db }; };
   const read = () => { const f = s.arrived({ ...db }, () => form); if (f) form = { name: f.name, prompt: f.prompt }; return !!f; };
   assert.equal(read(), true, "opened");
-  await s.save("z", form, () => assert.fail("nothing to save"));
+  assert.equal(await s.save("z", form, () => assert.fail("nothing to save")), false, "an editor only opened writes nothing, and says so");
   form = { ...form, name: "Coder 2" };
-  await s.save("z", form, write);
+  assert.equal(await s.save("z", form, write), true);
   assert.equal(read(), false, "its own save is not news");
   Object.assign(db, { prompt: "New", updatedAt: 9 }); // an agent
   form = { ...form, name: "Coder 3" }; // typed, not saved yet
@@ -60,4 +69,72 @@ test("an item deleted elsewhere: the form keeps what was typed and holds the fir
   assert.deepEqual(toSave({ ...first.form, draft: { ...first.form.draft, updatedAt: 3 } }), { ...was, prompt: "Typed", id: undefined, updatedAt: undefined }, "a new one, which no version of the old one can refuse");
   const back = meetStored(first.form, was); // there again
   assert.deepEqual([back.news, back.form.gone, back.form.draft.prompt], [true, undefined, "Typed"]);
+});
+
+/** A zone as the app keeps it: a save that names an older version than what is stored is refused. */
+function server(first) {
+  const db = { now: { ...first, updatedAt: 1 }, saves: 0 };
+  const change = (p) => { db.now = { ...db.now, ...p, updatedAt: db.now.updatedAt + 1 }; return { ...db.now }; };
+  const write = async (p, readAt) => {
+    if (readAt !== undefined && readAt !== db.now?.updatedAt) throw new Error("stale: this zone was changed meanwhile");
+    db.saves++;
+    return change(p);
+  };
+  return { db, change, write, read: async () => db.now && { ...db.now } };
+}
+
+test("an editor back from no connection saves on top of what was changed meanwhile, not over it (T274)", async () => {
+  const s = keepInStep(), { db, change, write, read } = server({ id: "z", name: "Coder", prompt: "Old", tools: '["a","b"]' });
+  let form = { name: "Coder", prompt: "Old", tools: '["a","b"]' };
+  const news = () => { const f = s.arrived({ ...db.now }, () => form); if (f) form = { name: f.name, prompt: f.prompt, tools: f.tools }; return !!f; };
+  news();
+  change({ prompt: "An agent's", tools: '[ "a" ]' }); // not heard of here
+  form = { ...form, name: "Mine" };
+  assert.equal(await s.save("z", form, write, read), true);
+  assert.deepEqual([db.now.name, db.now.prompt, db.now.tools], ["Mine", "An agent's", '[ "a" ]']);
+  form = { ...form, name: "Mine 2" }; // typed before the change got here: refused and put on top again
+  await s.save("z", form, write, read);
+  assert.deepEqual([db.now.name, db.now.prompt], ["Mine 2", "An agent's"]);
+  assert.equal(news(), true, "and then the form takes the change in");
+  assert.deepEqual(form, { name: "Mine 2", prompt: "An agent's", tools: '[ "a" ]' });
+  form = { ...form, prompt: "Better" };
+  await s.save("z", form, write, () => assert.fail("up to date: goes through the first time"));
+  assert.equal(news(), false);
+  form = { ...form, prompt: "Best" };
+  await s.save("z", form, write, () => assert.fail("its own save is no change made elsewhere"));
+  assert.equal(db.saves, 4);
+});
+
+test("the last edit of an item just left goes on top too, and one of a deleted item doesn't bring it back (T274)", async () => {
+  const s = keepInStep(), { db, change, write, read } = server({ id: "z", name: "Coder", prompt: "Old" });
+  const form = { name: "Mine", prompt: "Old" };
+  s.arrived({ ...db.now }, () => form);
+  change({ prompt: "An agent's" });
+  s.arrived({ id: "other", name: "O", prompt: "", updatedAt: 7 }, () => form);
+  await s.save("z", form, write, read);
+  assert.deepEqual([db.now.name, db.now.prompt], ["Mine", "An agent's"]);
+  s.arrived({ ...db.now }, () => form);
+  db.now = undefined;
+  await assert.rejects(s.save("z", { ...form, prompt: "More" }, write, read), /stale/);
+  assert.equal(db.now, undefined);
+});
+
+test("a key typed in a provider's form is saved with the address it was typed for, and the form says so (T275)", async () => {
+  let kept = 0;
+  const s = keepInStep(keepKeys(["apiKey"], ["baseUrl"], () => kept++));
+  const { db, change, write, read } = server({ id: "p", name: "Mine", baseUrl: "https://a", apiKey: "k1", defaultModel: "m1" });
+  let form = { name: "Mine", baseUrl: "https://a", apiKey: "k1", defaultModel: "m1" };
+  s.arrived({ ...db.now }, () => form);
+  change({ defaultModel: "m2" }); // not heard of here
+  form = { ...form, apiKey: "k2" };
+  await s.save("p", form, write, read);
+  assert.deepEqual([db.now.apiKey, db.now.defaultModel, kept], ["k2", "m2", 0], "both kept: nothing to say");
+  form = { ...form, ...s.arrived({ ...db.now }, () => form) };
+  change({ baseUrl: "https://b", name: "Theirs" });
+  form = { ...form, apiKey: "k3" };
+  await s.save("p", form, write, read);
+  assert.deepEqual([db.now.apiKey, db.now.baseUrl, db.now.name, kept], ["k3", "https://a", "Theirs", 1]);
+  form = { ...form, ...s.arrived({ ...db.now }, () => form) };
+  const news = s.arrived(change({ baseUrl: "https://c", apiKey: "k4" }), () => form);
+  assert.deepEqual([news.baseUrl, news.apiKey, kept], ["https://c", "k4", 1], "no key typed here: taken in");
 });

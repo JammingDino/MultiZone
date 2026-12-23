@@ -46,9 +46,7 @@ test("a scripted reading can be a list: several numbers on one display", () => {
 });
 
 test("the editor's time reads as minutes and seconds", async () => {
-  const src = (await import("node:fs")).readFileSync(new URL("../src/components/Board/NotebookPanel.tsx", import.meta.url), "utf8");
-  const body = /export const parseClock = \(t: string\): number \| null => \{([\s\S]*?)\n\};/.exec(src)[1].replace(/: string|: number \| null/g, "");
-  const parseClock = new Function("t", body);
+  const { parseClock } = await import("../src/lib/notebookCard.ts");
   assert.equal(parseClock("1:05"), 65000);
   assert.equal(parseClock("1:02:05"), 3725000);
   assert.equal(parseClock("abc"), null);

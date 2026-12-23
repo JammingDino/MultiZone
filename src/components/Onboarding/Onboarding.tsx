@@ -373,7 +373,7 @@ export function Onboarding() {
                   <input value={name} onChange={(e) => setName(e.target.value)} className="ob-input" placeholder="My model server" />
                 </FieldRow>}
                 <FieldRow label="Address">
-                  <input ref={baseUrlRef} value={baseUrl} onChange={(e) => { setOwn(true); setBaseUrl(e.target.value); }} className="ob-input" inputMode="url" autoCapitalize="none" autoCorrect="off" spellCheck={false} placeholder={ALONE ? "http://192.168.1.3:8000/v1" : "http://localhost:11434/v1"} />
+                  <input ref={baseUrlRef} value={baseUrl} onChange={(e) => { setOwn(true); setBaseUrl(e.target.value); }} className="ob-input" inputMode="url" autoCapitalize="none" autoCorrect="off" spellCheck={false} placeholder={ALONE ? "http://192.168.1.3:8000/v1" : "http://127.0.0.1:11434/v1"} />
                 </FieldRow>
               </>
             )}
@@ -547,7 +547,7 @@ function FieldRow({ label, children }: { label: string; children: React.ReactNod
 
 /** Everything that is not a standing free tier: the pills under the free ones. */
 const OTHER_PRESETS = PROVIDER_PRESETS.filter(
-  (p) => p.freeTier === undefined && !(ALONE && p.baseUrl.includes("localhost")),
+  (p) => p.freeTier === undefined && !(ALONE && p.baseUrl.includes("127.0.0.1")),
 );
 
 const PILL = "rounded-full border px-2.5 py-1 text-xs coarse:min-h-10 ";

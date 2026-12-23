@@ -1,4 +1,4 @@
-import { keepInStep } from "@/lib/rebase";
+import { keepInStep, keepKeys } from "@/lib/rebase";
 import { useEffect, useRef, useState } from "react";
 import { useConfirmDelete } from "@/components/common/ConfirmDelete";
 import { Toggle } from "@/components/common/Toggle";
@@ -1052,9 +1052,11 @@ export function McpServerEditor({
   }
 
   // A change made elsewhere comes into the form, under what is typed and not saved yet (the next save would undo it).
-  const [step] = useState(() => keepInStep<ReturnType<typeof toForm>>());
+  const [kept, setKept] = useState(false);
+  const [step] = useState(() => keepInStep<ReturnType<typeof toForm>>(keepKeys(["env", "headers"], ["transport", "command", "url"], () => setKept(true))));
+  const stored = (s: McpServerView) => ({ ...toForm(s), id: s.id, updatedAt: s.updatedAt });
   useEffect(() => {
-    const now = step.arrived(server && { ...toForm(server), id: server.id, updatedAt: server.updatedAt }, form);
+    const now = step.arrived(server && stored(server), form);
     if (!now) return;
     setName(now.name); setTransport(now.transport); setCommand(now.command); setUrl(now.url);
     setEnv(now.env); setHeaders(now.headers); setEnabled(now.enabled);
@@ -1079,10 +1081,8 @@ export function McpServerEditor({
   const problem = server?.id ? invalid() : null;
   useEffect(() => { if (server?.id) setError(problem ?? ""); }, [server?.id, problem]);
   useAutosave(server?.id, server?.id && !problem ? async () => {
-    setSaving(true);
     try {
-      await step.save(server.id, form(), (f) => api.upsertMcpServer(payload(f)));
-      await refreshMcpServers();
+      if (await step.save(server.id, form(), (f, at) => { setSaving(true); return api.upsertMcpServer(payload(f), at); }, async () => (await api.listMcpServers()).filter((s) => s.id === server.id).map(stored)[0])) await refreshMcpServers();
     } catch (e) {
       setError(String(e));
       throw e;
@@ -1139,6 +1139,7 @@ export function McpServerEditor({
         <span>On: zones can be given its tools</span>
       </label>
 
+      {kept && <p className="text-2xs text-[var(--color-text-muted)]">Its command or address was also changed somewhere else. The one here was kept, as the values you typed are for it.</p>}
       {error && (
         <ErrorNote error={error} className="rounded border border-red-600/40 bg-red-600/10 p-2 text-2xs text-red-500" />
       )}

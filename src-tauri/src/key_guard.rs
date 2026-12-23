@@ -524,7 +524,9 @@ mod tests {
         let code = home.join("code/app").to_string_lossy().to_string();
         let post = |path: &str, body: Value| json!({ "method": "POST", "path": path, "body": body });
         let run = |args: Value, cfg: Value| { let code = code.clone(); async move { needs("app_control", &args, &cfg, Some(&code), &db().await).await } };
-        for wide in [h.clone(), "~".into(), "~/".into(), "/".into(), format!("\"{h}\""), format!("{h}/code/.."), "~/.ssh".into(), "~/.config".into(), "~/.aws/credentials".into(), home.parent().unwrap().display().to_string()] {
+        // On Windows a lone `/` is the drive the tests run on, which may not be the home folder's.
+        let disk = home.ancestors().last().unwrap().display().to_string();
+        for wide in [h.clone(), "~".into(), "~/".into(), disk, format!("\"{h}\""), format!("{h}/code/.."), "~/.ssh".into(), "~/.config".into(), "~/.aws/credentials".into(), home.parent().unwrap().display().to_string()] {
             for args in [
                 post("/api/chats/c/paths", json!({ "path": wide })), post("/api/projects", json!({ "name": "p", "directory": wide })), post("/api/goals", json!({ "folder": wide })),
                 json!({ "method": "PATCH", "path": "/api/settings/app_settings", "body": { "defaultDirectory": wide } }), json!({ "method": "PUT", "path": "/api/settings/app_settings", "body": { "value": json!({ "skillPackDirs": [wide] }).to_string() } }),
@@ -574,24 +576,33 @@ mod tests {
     }
 
     /// Each route in the app's own list, with a path in the body and any field a model might add: none of them says yes.
-    #[tokio::test]
+    // Threads, one per field name: 13,000 calls that each look real folders up took a minute one after another.
+    #[tokio::test(flavor = "multi_thread")]
     async fn no_extra_field_switches_the_check_off_on_any_route() {
         let (home, pool) = (test_home(), db().await);
         let (key, wide) = (home.join(".aws/credentials"), home.clone());
         let extra = ["remove", "force", "approved", "approve", "confirm", "confirmed", "dryRun", "delete", "user", "allow", APPROVED_KEY, "sandboxReadAllow"];
-        let mut seen = 0;
-        for r in crate::api::routes::ROUTES.iter().filter(|r| !matches!(r.method, "GET" | "DELETE")) {
-            let path: String = r.path.split('/').map(|s| if s.starts_with(':') { "x" } else { s }).collect::<Vec<_>>().join("/");
-            for (f, p) in extra.iter().flat_map(|f| [(*f, &key), (*f, &wide)]) {
-                let mut args = json!({ "method": r.method, "path": path, "body": { "path": p } });
-                args["body"][f] = json!(true);
-                args[f] = json!(true);
-                let n = needs("app_control", &args, &json!({}), None, &pool).await;
-                let taken_back = f == "remove" && r.path == "/api/zones/:id/sandbox-allow";
-                assert_eq!(n.is_empty(), taken_back, "{} {args}", r.method);
-                seen += 1;
-            }
+        let mut each = tokio::task::JoinSet::new();
+        for f in extra {
+            let (key, wide, pool) = (key.clone(), wide.clone(), pool.clone());
+            each.spawn(async move {
+                let mut seen = 0;
+                for r in crate::api::routes::ROUTES.iter().filter(|r| !matches!(r.method, "GET" | "DELETE")) {
+                    let path: String = r.path.split('/').map(|s| if s.starts_with(':') { "x" } else { s }).collect::<Vec<_>>().join("/");
+                    for p in [&key, &wide] {
+                        let mut args = json!({ "method": r.method, "path": path, "body": { "path": p } });
+                        args["body"][f] = json!(true);
+                        args[f] = json!(true);
+                        let n = needs("app_control", &args, &json!({}), None, &pool).await;
+                        let taken_back = f == "remove" && r.path == "/api/zones/:id/sandbox-allow";
+                        assert_eq!(n.is_empty(), taken_back, "{} {args}", r.method);
+                        seen += 1;
+                    }
+                }
+                seen
+            });
         }
+        let seen: usize = each.join_all().await.into_iter().sum();
         assert!(seen > 1000, "{seen}");
         for args in [json!({ "path": "/api/fs/file?path=~/.aws/credentials&remove=true" }), json!({ "path": "/api/fs/file?path=~/.aws/credentials", "body": { "remove": true }, "method": "DELETE" })] {
             assert!(!needs("app_read", &args, &json!({}), None, &pool).await.is_empty(), "{args}");
@@ -673,6 +684,6 @@ mod tests {
     async fn a_lone_slash_among_words_is_no_folder() {
         let ask = |field: &'static str, s: &'static str| async move { needs("app_control", &json!({ "method": "POST", "path": "/api/runs", "body": { field: s } }), &json!({ NOBODY_KEY: true }), None, &db().await).await.is_empty() };
         assert!(ask("text", "/").await && ask("separator", " / ").await && ask("title", "~").await);
-        assert!(!ask("text", "~/.aws/credentials").await && !ask("dir", "/").await && !ask("anything", "~").await);
+        assert!(!ask("text", "~/.aws/credentials").await && !ask("dir", test_home().ancestors().last().unwrap().display().to_string().leak()).await && !ask("anything", "~").await);
     }
 }

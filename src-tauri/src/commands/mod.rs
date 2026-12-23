@@ -57,6 +57,18 @@ pub fn new_id() -> String {
     uuid::Uuid::new_v4().to_string()
 }
 
+/// A save that names the version it was read with (`updatedAt`) is refused when `what` was changed or deleted since, as an
+/// automation's is. Called in the save's write transaction; None: whatever is there is written over.
+pub(crate) async fn unchanged_since(tx: &mut sqlx::SqliteConnection, table: &str, what: &str, id: &str, read: Option<i64>) -> crate::error::AppResult<()> {
+    let Some(read) = read else { return Ok(()) };
+    let now: Option<i64> = sqlx::query_scalar(&format!("SELECT updated_at FROM {table} WHERE id = ?1")).bind(id).fetch_optional(tx).await?;
+    match now {
+        Some(now) if now == read => Ok(()),
+        Some(_) => Err(crate::error::AppError::Conflict(format!("stale: this {what} was changed meanwhile, so nothing was saved. Read it again first."))),
+        None => Err(crate::error::AppError::Conflict(format!("stale: this {what} was deleted meanwhile, so nothing was saved."))),
+    }
+}
+
 /// The id an upsert saves under: the caller's, or a new one when it sent none.
 /// A blank id counts as none: an API caller sending `"id": ""` means "new",
 /// and storing it verbatim made a row no route can address.
@@ -68,8 +80,8 @@ pub fn id_or_new(id: Option<String>) -> String {
 /// names (the zone library, the mirror's `zones/<id>.json`), and one from an
 /// imported file or the API must not name a path.
 pub fn plain_id(id: &str, what: &str) -> crate::error::AppResult<()> {
-    if id.is_empty() || !id.chars().all(|c| c.is_ascii_alphanumeric() || c == '-' || c == '_') {
-        return Err(crate::error::AppError::Invalid(format!("{what} id '{id}' may only contain letters, digits, - and _")));
+    if id.is_empty() || !id.chars().all(|c| c.is_ascii_alphanumeric() || c == '-' || c == '_') || crate::util::names::plain(id) != id {
+        return Err(crate::error::AppError::Invalid(format!("{what} id '{id}' may only contain letters, digits, - and _, and not be a name Windows keeps")));
     }
     Ok(())
 }
@@ -81,7 +93,7 @@ mod id_tests {
     #[test]
     fn an_id_that_names_a_path_is_refused() {
         assert!(plain_id("6f1c2d3e-aaaa-bbbb-cccc-0123456789ab", "zone").is_ok());
-        for bad in ["", "../../../escape-zone", "a/b", "a\\b", ".."] {
+        for bad in ["", "../../../escape-zone", "a/b", "a\\b", "..", "con"] {
             assert!(plain_id(bad, "zone").is_err(), "{bad}");
         }
     }

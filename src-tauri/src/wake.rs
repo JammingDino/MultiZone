@@ -68,7 +68,7 @@ fn mac_of(name: &str) -> Option<String> {
         s.lines().find_map(|l| l.trim().strip_prefix("ether ").map(|m| m.trim().to_string()))?
     } else {
         // shortcut: Windows has no per-name lookup here; the first adapter `getmac` lists, upgrade if a machine has several.
-        let out = std::process::Command::new("getmac").args(["/fo", "csv", "/nh"]).output().ok()?;
+        let out = crate::util::program::no_window(&mut std::process::Command::new("getmac")).args(["/fo", "csv", "/nh"]).output().ok()?;
         let s = String::from_utf8_lossy(&out.stdout).to_string();
         s.lines().next()?.split(',').next()?.trim_matches('"').to_string()
     };

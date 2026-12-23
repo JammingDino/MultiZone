@@ -13,6 +13,8 @@ import { resolveBaseProvider } from "@/lib/baseZone";
 import { PROVIDER_PRESETS, presetForBaseUrl, type ProviderPreset } from "@/lib/providerPresets";
 import type { Provider } from "@/lib/types";
 import { errorText, rawError } from "@/lib/errors";
+import { reportError } from "@/lib/reportError";
+import { keepInStep, keepKeys } from "@/lib/rebase";
 import { ProblemNote } from "../ProblemNote";
 import { withScheme } from "@/lib/connect";
 import { PRIMARY_ACTION } from "@/lib/chrome";
@@ -76,7 +78,7 @@ export function ProvidersTab() {
         </div>
         <button
           onClick={() => { setOpenId(null); setAdding(true); }}
-          className="flex items-center gap-1 rounded border border-[var(--color-border)] px-2 py-1 coarse:min-h-10 text-xs hover:border-[var(--color-accent)] hover:text-[var(--color-accent)]"
+          className="flex shrink-0 items-center gap-1 whitespace-nowrap rounded border border-[var(--color-border)] px-2 py-1 coarse:min-h-10 text-xs hover:border-[var(--color-accent)] hover:text-[var(--color-accent)]"
         >
           <Plus size={12} /> Add provider
         </button>
@@ -132,7 +134,7 @@ export function ProvidersTab() {
               }`}
             >
               <button
-                onClick={() => setOpenId(open ? null : p.id)}
+                aria-expanded={open} onClick={() => setOpenId(open ? null : p.id)}
                 className="flex w-full items-center gap-2 px-3 py-2 coarse:min-h-10 text-left text-sm hover:text-[var(--color-accent)]"
               >
                 <ChevronRight
@@ -180,6 +182,16 @@ export function ProvidersTab() {
 }
 
 // ─── Appearance ───────────────────────────────────────────────────────────────
+
+/** A provider as the form would send it unedited, or a space at an end counts as typed. */
+const asSent = (p: Partial<Provider>) => ({
+  name: (p.name ?? "").trim(),
+  baseUrl: withScheme(p.baseUrl ?? ""),
+  apiKey: p.apiKey?.trim() || null,
+  defaultModel: p.defaultModel?.trim() || null,
+  maxParallel: p.maxParallel ?? null,
+});
+const stored = (p: Provider) => ({ ...asSent(p), id: p.id, updatedAt: p.updatedAt });
 
 /**
  * The provider editor, which saves itself.
@@ -229,43 +241,68 @@ export function ProviderForm({ value, onClose, onDeleted, onConnected }: {
     return () => { cancelled = true; };
   }, [value.id]);
 
+  const form = () => asSent({ name, baseUrl, apiKey, defaultModel, maxParallel: /^\d+$/.test(maxParallel.trim()) ? Number(maxParallel) : null });
+  // A change made elsewhere comes into the form, under what is typed and not saved yet (the next save would undo it).
+  const [kept, setKept] = useState(false);
+  const [step] = useState(() => keepInStep<ReturnType<typeof asSent>>(keepKeys(["apiKey"], ["baseUrl"], () => setKept(true))));
+  const saved = useApp((s) => s.providers.find((p) => p.id === id));
+  useEffect(() => {
+    const mine = form(), now = step.arrived(saved ? stored(saved) : null, form);
+    if (!now) return;
+    // Only what is new: the rest may be half typed.
+    if (now.name !== mine.name) setName(now.name);
+    if (now.baseUrl !== mine.baseUrl) setBaseUrl(now.baseUrl);
+    if (now.apiKey !== mine.apiKey) setApiKey(now.apiKey ?? "");
+    if (now.defaultModel !== mine.defaultModel) setDefaultModel(now.defaultModel ?? "");
+    if (now.maxParallel !== mine.maxParallel) setMaxParallel(now.maxParallel == null ? "" : String(now.maxParallel));
+  }, [saved?.id, saved?.updatedAt]); // eslint-disable-line react-hooks/exhaustive-deps
+
   // Autosave, debounced past a burst of typing. Saves run one after another, each
   // starting from the id the last one came back with, so the first write creates
   // the provider and a Test pressed mid-debounce can't create a second one.
   const saves = useRef<Promise<string | null>>(Promise.resolve(value.id ?? null));
   const timer = useRef<ReturnType<typeof setTimeout> | undefined>(undefined);
+  const latest = useRef(form);
+  latest.current = form;
+  const closed = useRef(false);
   function save(): Promise<string | null> {
-    const fields = {
-      name: name.trim(),
-      baseUrl: withScheme(baseUrl.trim()),
-      apiKey: apiKey.trim() || null,
-      defaultModel: defaultModel.trim() || null,
-      maxParallel: /^\d+$/.test(maxParallel.trim()) ? Number(maxParallel) : null,
-    };
     saves.current = saves.current.then(async (known) => {
+      // The form as it is now: while this waited, the save before it may have brought a change from elsewhere into it.
+      const f = latest.current();
+      if (!f.name || !f.baseUrl) return known;
       try {
-        const saved = await api.upsertProvider({ id: known ?? undefined, ...fields });
-        setId(saved.id);
+        let id = known;
+        if (!id) {
+          const made = await api.upsertProvider(f);
+          id = made.id;
+          step.arrived({ ...f, id, updatedAt: made.updatedAt }, form);
+          setId(id);
+        } else if (!(await step.save(id, f, (p, at) => api.upsertProvider({ id: known!, ...p }, at), async () => (await api.listProviders()).filter((p) => p.id === known).map(stored)[0]))) {
+          setSaveError(null);
+          return id;
+        }
         await refreshProviders();
         setSaveError(null);
-        return saved.id;
+        return id;
       } catch (e) {
         console.error("provider autosave failed", e);
         setSaveError(e);
+        if (closed.current) reportError("Your last change wasn't saved")(e);
         return known;
       }
     });
     return saves.current;
   }
-  const latestSave = useRef(save);
-  latestSave.current = save;
   useEffect(() => {
     if (onConnected || !name.trim() || !baseUrl.trim()) return;
     timer.current = setTimeout(() => { timer.current = undefined; void save(); }, 500);
     return () => clearTimeout(timer.current);
   }, [name, baseUrl, apiKey, defaultModel, maxParallel]);
   // Done within the debounce would otherwise drop the last edit with the timer.
-  useEffect(() => () => { if (timer.current) void latestSave.current(); }, []);
+  useEffect(() => {
+    closed.current = false;
+    return () => { closed.current = true; if (timer.current) void save(); };
+  }, []); // eslint-disable-line react-hooks/exhaustive-deps
 
   const [askDelete, setAskDelete] = useState(false);
   async function onDelete() {
@@ -364,7 +401,7 @@ export function ProviderForm({ value, onClose, onDeleted, onConnected }: {
           onChange={(e) => { setPresetId(null); setBaseUrl(e.target.value); }}
           onBlur={() => setBaseUrl(withScheme(baseUrl))}
           className="input"
-          placeholder="http://localhost:11434/v1"
+          placeholder="http://127.0.0.1:11434/v1"
         />
       </Field>
       <Field label={preset && !preset.needsKey ? (preset.baseUrl.startsWith("cli://") ? "API key (not needed: the program signs in itself)" : "API key (not needed for a local server)") : "API key (optional)"}>
@@ -411,6 +448,7 @@ export function ProviderForm({ value, onClose, onDeleted, onConnected }: {
         </div>
       )}
       </>}
+      {kept && <p className="my-2 text-2xs text-[var(--color-text-muted)]">Its address was also changed somewhere else. The one here was kept, as the key you typed is for it.</p>}
       {testResult && onConnected && <ProblemNote raw={testResult} />}
       {testResult && !onConnected && (
         <div className="my-2 rounded bg-[var(--color-panel)] p-2 text-xs text-[var(--color-text-muted)]">{testResult}</div>

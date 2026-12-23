@@ -1,0 +1,65 @@
+import { test } from "node:test";
+import assert from "node:assert/strict";
+import { cannotResume, keptSteps, turnCards, stoppedAnswers, goOnWords, turnEnd } from "../src/lib/errorCards.ts";
+
+const msg = (role, zoneId = null, toolCalls = null) => ({ role, zoneId, toolCalls });
+const err = (message, zoneId) => ({ message, at: 1, zoneId });
+const stopped = (reason) => ({ reason, error: "429 Rate limit", at: 1 });
+
+test("an outage is one card, live or after a reload", () => {
+  for (const errors of [[err("429 Rate limit")], []]) {
+    const c = turnCards(errors, stopped("outage"), false);
+    assert.equal(c.errors.length, 1);
+    assert.equal(c.paused, false);
+    assert.equal(c.outage, true);
+  }
+});
+
+test("a stop or a close keeps the amber card; a side zone's error does not hide an outage", () => {
+  assert.equal(turnCards([], stopped("stopped"), false).paused, true);
+  assert.equal(turnCards([], stopped("crash"), false).errors.length, 0);
+  assert.equal(turnCards([err("500", "z")], stopped("outage"), false).errors.length, 2);
+});
+
+test("waiting for the usage limit, only its own card speaks for the chat's answer", () => {
+  assert.deepEqual(turnCards([err("429"), err("500", "z")], undefined, true).errors, [err("500", "z")]);
+});
+
+test("Resume once something is saved, per lane", () => {
+  const said = [msg("user"), msg("assistant", "z", "[{}]"), msg("tool", "z")];
+  assert.equal(keptSteps(said), false);
+  assert.equal(keptSteps(said, "z"), true);
+  assert.equal(keptSteps([msg("assistant"), msg("user")]), false);
+});
+
+test("no button where a saved part of the answer counts as answered", () => {
+  assert.equal(cannotResume([msg("user"), msg("assistant")]), true);
+  assert.equal(cannotResume([msg("user"), msg("assistant", null, "[{}]"), msg("tool")]), false);
+  assert.equal(cannotResume([msg("user")]), false);
+});
+
+test("the answer Stop cut short is marked, and only that one", () => {
+  const m = (id, role, createdAt, more) => ({ id, role, createdAt, ...more });
+  const msgs = [m("u1", "user", 1), m("a1", "assistant", 2), m("u2", "user", 3), m("a2", "assistant", 4), m("t", "tool", 5), m("u3", "user", 7), m("z", "assistant", 9, { zoneId: "side" })];
+  const ev = (createdAt, more) => ({ kind: "cancelled", zoneId: null, createdAt, ...more });
+  assert.deepEqual([...stoppedAnswers(msgs, [ev(6)])], ["a2"]);
+  assert.deepEqual([...stoppedAnswers(msgs, [ev(10)])], [], "stopped before anything was said: the answer before it is not marked");
+  assert.deepEqual([...stoppedAnswers(msgs, [ev(6, { zoneId: "side" }), ev(6, { kind: "turn_end" })])], []);
+  const on = [m("u1", "user", 1), m("a1", "assistant", 2), m("a2", "assistant", 5), m("u2", "user", 6), m("a3", "assistant", 7)];
+  assert.deepEqual([...stoppedAnswers(on, [ev(3)])], [], "carried on with Continue, and finished");
+  assert.deepEqual([...stoppedAnswers(on.slice(0, 3), [ev(3), ev(5)])], ["a2"], "carried on, and stopped again: said once");
+});
+
+test("a chat stopped before a word came offers Try again, whoever stopped it", () => {
+  for (const reason of ["stopped", "crash"]) assert.equal(goOnWords(reason, false).button, "Try again");
+  assert.deepEqual(["stopped", "crash"].map((r) => goOnWords(r, true).button), ["Continue", "Resume"]);
+});
+
+test("a screen reader hears how an answer ended", () => {
+  const end = (errors, run) => turnEnd("Garden", errors, run, (m) => m.toUpperCase());
+  assert.equal(end([], undefined), "Reply finished in Garden");
+  assert.equal(end([], stopped("stopped")), "Stopped in Garden");
+  assert.equal(end([err("no model")], undefined), "No full answer in Garden: NO MODEL");
+  assert.equal(end([], stopped("outage")), "No full answer in Garden: 429 RATE LIMIT");
+  assert.equal(end([{ ...err("used another model"), kind: "notice" }], undefined), "Reply finished in Garden");
+});

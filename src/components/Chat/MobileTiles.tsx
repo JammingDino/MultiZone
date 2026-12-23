@@ -4,6 +4,7 @@ import { useApp } from "@/store/app";
 import { useBoardBack, setBoardBack } from "@/lib/boardBack";
 import { EVERYTHING_TAB, HOME_TAB, activate, boardOf, boardTab, goalOf, chatOf, closeTab, groupOf, studyOf } from "@/lib/tabLayout";
 import { phonePane } from "@/lib/mobileLayout";
+import { useStripSnap } from "@/lib/useStripSnap";
 import { iconFor } from "@/components/Workspace/FilesPanel";
 import { CHROME_QUIET } from "@/lib/chrome";
 import { nameOf } from "./Tiles";
@@ -35,9 +36,7 @@ export function MobileTiles({ renderTab, renderBar }: {
   useEffect(() => { if (backTab && (active === backTab || !groupOf(layout, backTab))) setBoardBack(null); }, [active, backTab, layout]);
 
   const strip = useRef<HTMLDivElement>(null);
-  useEffect(() => {
-    strip.current?.querySelector('[aria-current="true"]')?.parentElement?.scrollIntoView({ block: "nearest", inline: "nearest" });
-  }, [active]);
+  useStripSnap(strip, ":scope > div", ':has(> [aria-current="true"])');
 
   // Picking a chat, a search result, a new chat or a file is what a drawer
   // was opened for: it goes once something new is on screen.
@@ -70,7 +69,7 @@ export function MobileTiles({ renderTab, renderBar }: {
               <ChevronLeft size={18} />Board
             </button>
           )}
-          <div ref={strip} role="group" aria-label="Open tabs" className="mz-phone-tabs flex min-w-0 flex-1 overflow-x-auto">
+          <div ref={strip} role="group" aria-label="Open tabs" className="mz-phone-tabs mz-strip flex min-w-0 flex-1 overflow-x-auto">
             {(tabs.length ? tabs : [HOME_TAB]).map((tab) => (
               <PhoneTab
                 key={tab}

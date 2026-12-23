@@ -121,8 +121,8 @@ pub fn preamble(indexed: bool, has_diagrams: bool) -> String {
          know — and read a file directly when a passage needs its surroundings."
     } else {
         "This project's sources are not indexed yet, so you cannot search them. Say so, and \
-         tell the user to set up Knowledge in the project's settings (a directory and an \
-         embedding model, then Index). Until then read the files in the project directory \
+         tell the user to read the files (the Study tab, or Knowledge in the project's \
+         settings). Until then read the files in the project directory \
          (`glob`, `grep`, `read`) when you have those tools; you may not answer from memory."
     };
     let mind_map = if has_diagrams {
@@ -1155,7 +1155,7 @@ pub async fn create_deck(
     if cards.is_empty() {
         return Err(AppError::Invalid("a deck needs at least one card with a front and a back".into()));
     }
-    let mut tx = db.begin().await?;
+    let mut tx = db.begin_with(crate::db::WRITE).await?;
     let set_id = insert_set(&mut *tx, project_id, chat_id, "flashcards", title).await?;
     let now = now_ts();
     for (i, c) in cards.iter().enumerate() {
@@ -1392,7 +1392,7 @@ pub async fn create_cheatsheet(
     body: &str,
 ) -> AppResult<StudySetDetail> {
     let body = sheet_body(body)?;
-    let mut tx = db.begin().await?;
+    let mut tx = db.begin_with(crate::db::WRITE).await?;
     let set_id = insert_set(&mut *tx, project_id, chat_id, "cheatsheet", title).await?;
     sqlx::query("UPDATE study_sets SET body = ?1, updated_at = created_at WHERE id = ?2")
         .bind(&body)
@@ -1532,7 +1532,7 @@ pub async fn write_scratchpad(
             set_detail(db, &d.set.id).await
         }
         None => {
-            let mut tx = db.begin().await?;
+            let mut tx = db.begin_with(crate::db::WRITE).await?;
             let set_id = insert_set(&mut *tx, project_id, chat_id, "scratchpad", "Scratchpad").await?;
             sqlx::query("UPDATE study_sets SET body = ?1, updated_at = created_at WHERE id = ?2")
                 .bind(&body)

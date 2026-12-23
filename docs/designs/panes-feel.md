@@ -42,7 +42,7 @@ run against production builds of the commit before this work and of this branch.
 | Reorder in a narrow pane | landed wrong | lands where the pointer is (widths read every move) |
 | A drop on a pane's edge | grey slot, no words | accent outline, "Open beside" |
 
-Kept as they were, because they already worked: splits keep their ratios when the window is resized (checked by
+Kept as they were, because they already worked: splits keep their ratios when the window is resized (since 23 Dec all but the side columns, below; checked by
 widening the window by 30% and narrowing it back: same ratios to 0.001), double-clicking a divider evens the split,
 arrow keys move a focused divider, and the phone layout (390 px) has no tiled panes, so none of this applies there.
 
@@ -84,6 +84,44 @@ width changes) took anywhere from 0.1 ms to 94 ms over the same drag, depending 
 did that on both builds at the same gap. The rest is the browser laying out and painting the chats as they rewrap
 (about 1.5 ms layout and 1 ms paint a frame at laptop speed). Making divider drags fit 240 Hz is follow-up work
 (freeze a chat's turn layout while a divider moves, or debounce that scroll handler), not something this change did.
+
+## The side columns keep their width (23 Dec, T259)
+
+The user: the sidebar "feels like it is getting cramped, and when you resize windows it is often given lower priority and
+ends up shrinking". It had a fifth of the row, so 318 px in a 1600 px window was 198 px in a 1000 px one.
+
+- **The sidebar and the workspace have widths of their own**, `sides` in the layout: `{sidebar, workspace}` in rem, so they
+  follow the interface size. A new layout has 18 and 26. The chats, boards and files share the rest as before. Only a drag
+  of a side column's own divider, Ctrl+plus / minus, or the API changes a width.
+- **When room runs out**, in this order: the workspace gives way once the chats have less than 30 rem, down to a pane's
+  smallest (180 px at 100%), though never below the share of that room it was last dragged to; then the chats go to their
+  smallest; then the sidebar, down to 15 rem (or narrower, if that's where it was dragged). Below that Trellis draws the
+  whole row a little smaller, and from 767 px the phone layout takes over with the sidebar as a drawer. The widths kept
+  don't change, so a bigger window has them back.
+- **Where:** the rule is `sideRow` in `src/lib/sideWidths.ts`, and `scripts/trellis-patch.ts` makes Trellis lay out every
+  row with it (nested ones too), so it holds on each frame of a resize. `Tiles.tsx` hands over the widths in `--mz-sides`.
+- **What counts as a side column:** a pane, or a column of panes, with nothing but panels in it. The sidebar in one pane
+  with a chat, or above one, is part of that pane and shares as chats do. Two workspace columns share the one width.
+- **Dividers:** a double-click on a side column's divider gives its usual width. A divider between two other panes stops
+  at a side column instead of pushing it. Ctrl+plus on a chat takes from the other chats, then the workspace, then the sidebar.
+- **Over the API:** `GET /api/layout` has `layout.sides`, and `PUT` takes it back changed. `PUT` still takes shares: a
+  changed share of a side column in the outermost row becomes its width. `sizes` are the shares a row was last given.
+- **Layouts from before** get the width they show, at least 15 rem, and at least the usual 18 if the sidebar still had its
+  first fifth or more (a small window had squeezed it, not the user).
+- `sideColumns: "share"` (Settings > Appearance > Panes, "Side columns grow and shrink") is the old way.
+- **Frames while the window is resized** (production builds, Chromium on the Mac mini, 60 sizes in a row, old and new in turn):
+
+  | Work in a frame | Before | After |
+  |---|---|---|
+  | Laptop, 1600 to 1000 wide, slowed twice, median (5 runs) | 5.3–5.5 ms | 2.6–3.4 ms |
+  | The same, 95 of 100 frames | 6.8–7.1 ms | 5.4–5.8 ms |
+  | 4K, 3840 to 2400 wide, median (4 runs) | 3.0–3.1 ms | 2.1 ms |
+  | The same, 95 of 100 frames | 3.7–4.1 ms | 2.4–2.5 ms |
+  | The same, worst frame | 7.6–9.9 ms | 3.7–7.0 ms |
+
+  The sidebar no longer wraps its rows again at each size (61 widths before, one now).
+
+
 
 ## Not checked
 

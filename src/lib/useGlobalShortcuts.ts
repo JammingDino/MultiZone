@@ -1,11 +1,12 @@
+import { liveChats } from "@/lib/archive";
 import { useEffect } from "react";
 import { useApp } from "@/store/app";
 import { GLOBAL_SHORTCUTS, type GlobalShortcut, type ShortcutAction } from "@/lib/shortcuts";
-import { shortcutFires } from "@/lib/keyboard";
+import { backToComposer, shortcutFires } from "@/lib/keyboard";
 import { layerOpen } from "@/lib/useDismissOnEscape";
 import { newBoard } from "@/components/Sidebar/BoardList";
 import { reportError } from "@/lib/reportError";
-import { chatOf, focusedGroup } from "@/lib/tabLayout";
+import { boardOf, chatOf, focusedGroup } from "@/lib/tabLayout";
 
 /** True when focus is in a text-entry surface, where plain keys are content. */
 function isTyping(target: EventTarget | null): boolean {
@@ -80,7 +81,7 @@ export function useGlobalShortcuts() {
         case "nextChat": {
           // Navigate the flat, top-level chat list (subchats excluded — they're
           // read-only). From the home screen, step onto the nearest end.
-          const list = s.chats.filter((c) => !c.parentChatId);
+          const list = liveChats(s.chats, s.projects).filter((c) => !c.parentChatId);
           if (list.length === 0) break;
           const idx = list.findIndex((c) => c.id === s.activeChatId);
           let next: number;
@@ -93,6 +94,7 @@ export function useGlobalShortcuts() {
           // Stepping moves the one view along whatever "Clicking a chat" is
           // set to: a tab per keypress would bury the tabs the user opened.
           void s.setActiveChat(list[next].id, "here");
+          backToComposer(list[next].id); // the box the focus was in went with the chat before
           break;
         }
         case "toggleShortcutsHelp":
@@ -129,6 +131,20 @@ export function useGlobalShortcuts() {
           e.preventDefault();
           run(s.action);
           return;
+        }
+      }
+      // A chat or board just picked with the mouse leaves the focus on its row or tab: typing goes to that chat's box
+      // (T203), a board's letters to the board (T229).
+      if (e.key.length === 1 && e.key !== " " && !e.metaKey && !e.ctrlKey && !e.altKey && !e.defaultPrevented && !layerOpen()
+        && (e.target as Element).matches?.('[data-row], [data-trellis-part="tab"]')) {
+        const front = focusedGroup(useApp.getState().tabLayout).active, id = boardOf(front);
+        // The key itself is left alone, so it lands in the box that now has the focus.
+        if (chatOf(front)) useApp.getState().focusComposer();
+        const board = id && document.querySelector<HTMLElement>(`[data-board-tab="${id}"]`);
+        if (board) { // the board hears keys on itself, and this one is already on its way to the row: send it again
+          e.preventDefault();
+          board.focus({ preventScroll: true });
+          board.dispatchEvent(new KeyboardEvent("keydown", e));
         }
       }
     }

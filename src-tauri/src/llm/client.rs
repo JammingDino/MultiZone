@@ -240,10 +240,6 @@ impl<'a> LlmClient<'a> {
         crate::llm::cli::Cli::from_base_url(&self.base_url)
     }
 
-    pub async fn list_models(&self) -> AppResult<Vec<String>> {
-        Ok(self.list_models_detailed().await?.into_iter().map(|m| m.id).collect())
-    }
-
     /// The model list with what the server says about each model (a CLI provider's list has only ids).
     pub async fn list_models_detailed(&self) -> AppResult<Vec<crate::llm::types::ModelEntry>> {
         if let Some(cli) = self.cli() {

@@ -254,7 +254,7 @@ pub async fn agent_cap(db: &SqlitePool, id: &str, cap_usd: Option<f64>) -> AppRe
         Some(s) => s.daily_cap_micros,
         None => default_cap_micros(db).await,
     };
-    if usd_to_micros(cap)? > most {
+    if crate::api::credentials::raises(Some(most), Some(usd_to_micros(cap)?)) {
         return Err(AppError::Invalid(format!("nothing was changed: a guest may spend up to ${} a day here, and raising that is the user's to do. Send that or less, or leave capUsd out", most as f64 / 1e6)));
     }
     Ok(())
@@ -1054,7 +1054,7 @@ pub async fn start_board(db: &SqlitePool, board_id: &str, cap_usd: Option<f64>, 
         return update(db, &s.chat_id, cap_usd, hours, false).await;
     }
     let mut items: Vec<Value> = board.items.and_then(|v| serde_json::from_value(v).ok()).unwrap_or_default();
-    let named = with_ids(&mut items);
+    with_ids(&mut items);
     let items = Value::Array(items).to_string();
     crate::commands::boards::fits_shared(items.len())?;
     let room: Option<String> = sqlx::query_scalar(
@@ -1073,16 +1073,7 @@ pub async fn start_board(db: &SqlitePool, board_id: &str, cap_usd: Option<f64>, 
     };
     let share = start(db, &chat_id, cap_usd, hours).await?;
     sqlx::query("UPDATE chat_shares SET board_id = ?2 WHERE id = ?1").bind(&share.id).bind(board_id).execute(db).await?;
-    if named {
-        let (items, found) = crate::commands::boards::shelve_text(items); // its pictures stay beside it
-        crate::commands::boards::keep_pictures(&mut *db.acquire().await?, board_id, &items, &found).await?;
-        sqlx::query("UPDATE boards SET items = ?2, updated_at = MAX(?3, updated_at + 1) WHERE id = ?1")
-            .bind(board_id)
-            .bind(items)
-            .bind(now_ts())
-            .execute(db)
-            .await?;
-    }
+    crate::commands::boards::edit(db, board_id, |_, items| Ok(with_ids(items))).await?;
     active(db, &chat_id).await?.ok_or_else(|| AppError::NotFound("share".into()))
 }
 
@@ -1133,8 +1124,9 @@ fn not_a_board() -> Response {
 /// A card of the owner's own: a chat card, a goal frame (its lead and sub-agents' chats), a picture an agent made in a
 /// chat, put beside its card (`from`, The Grid step 5), or a widget (step 7: a list of the owner's chats, what needs them,
 /// their spend, a goal's progress; its filter can name a project or words), or a window (a tab of the owner's: a terminal, a
-/// browser, files, a goal, a file's path), or an automation frame (step 8: its steps, prompts and runs): what it shows is the owner's.
-pub fn is_card(i: &Value) -> bool { i["t"] == "chat" || i["t"] == "goal" || i["t"] == "widget" || i["t"] == "window" || i["t"] == "auto" || (i["t"] == "image" && i.get("from").is_some_and(|f| !f.is_null())) }
+/// browser, files, a goal, a file's path), or an automation frame (step 8: its steps, prompts and runs), or a meeting notebook's card (a recording, its transcript and
+/// its write-up): what it shows is the owner's.
+pub fn is_card(i: &Value) -> bool { i["t"] == "chat" || i["t"] == "goal" || i["t"] == "widget" || i["t"] == "window" || i["t"] == "auto" || i["t"] == "notebook" || (i["t"] == "image" && i.get("from").is_some_and(|f| !f.is_null())) }
 
 /// A chat card a frame's rule placed (The Grid, step 6, crate::grid): anyone but the owner gets none of these, not even a
 /// box, since boxes coming and going in a "running now" frame would say when the owner's chats run.
@@ -1178,7 +1170,7 @@ pub fn private_card(i: &Value) -> Value {
     }
     // The board's own short name for it, which arrows tie to (so a guest's save keeps them tied); never one that could say which chat.
     let named = |c: &str| !c.is_empty() && i["id"].as_str().is_some_and(|id| id.contains(c));
-    if let Some(id) = i["id"].as_str().filter(|id| id.len() <= 16 && !named(i["chat"].as_str().unwrap_or("")) && !named(i["goal"].as_str().unwrap_or("")) && !named(i["trigger"].as_str().unwrap_or(""))) {
+    if let Some(id) = i["id"].as_str().filter(|id| id.len() <= 16 && !named(i["chat"].as_str().unwrap_or("")) && !named(i["goal"].as_str().unwrap_or("")) && !named(i["trigger"].as_str().unwrap_or("")) && !named(i["notebook"].as_str().unwrap_or(""))) {
         o.insert("id".into(), json!(id));
     }
     Value::Object(o)
@@ -1228,7 +1220,7 @@ pub fn keep_hidden(current: &Value, incoming: &mut Vec<Value>) {
         if held["t"] == "goal" {
             if let Some(o) = kept.as_object_mut() { o.remove("chat"); o.insert("t".into(), json!("goal")); }
             kept["goal"] = held["goal"].clone();
-        } else if held["t"] == "image" || held["t"] == "widget" || held["t"] == "window" || held["t"] == "auto" { // an agent's picture, a widget or a window: the host's, where the guest put the box
+        } else if held["t"] == "image" || held["t"] == "widget" || held["t"] == "window" || held["t"] == "auto" || held["t"] == "notebook" { // an agent's picture, a widget, a window or a notebook: the host's, where the guest put the box
             let mut pic = held.clone();
             for k in ["x", "y", "w", "h", "pg", "g", "lk"] {
                 match kept.get(k) { Some(v) => pic[k] = v.clone(), None => { if let Some(o) = pic.as_object_mut() { o.remove(k); } } }
@@ -1516,6 +1508,8 @@ pub async fn me(State(db): State<SqlitePool>, State(running): State<ActiveStream
     v["ownKey"] = json!(own_key_now(&db, &ctx.chat_id, &ctx.guest.id).await.is_some());
     // The page re-reads this after a dropped stream: a missed "done" must not leave it believing the agent is still answering.
     v["busy"] = json!(running.read().await.contains_key(&ctx.chat_id));
+    // Only that the chat's token limit stopped it: no count and no limit, which are the host's.
+    v["limited"] = json!(crate::commands::messages::resume::limit_stop(&db, &ctx.chat_id).await.0.is_some());
     match key_target(&db, &ctx.chat_id).await {
         Ok((_, name, host)) => v["keyFor"] = json!({ "provider": name, "host": host }),
         Err(why) => v["keyWhy"] = json!(why),
@@ -1598,6 +1592,10 @@ fn guest_message(m: &mut Value, shown: &HashSet<String>) {
     m["steps"] = calls.iter().filter_map(|c| c.pointer("/function/name")?.as_str()).filter(|n| shown.contains(*n)).collect();
     m["toolCalls"] = Value::Null;
     m["reasoning"] = Value::Null;
+    // What the host's memory holds is nobody else's: not even how many were used.
+    if let Some(o) = m.as_object_mut() {
+        o.remove("recalledMemories");
+    }
     let answer = m["role"] == "assistant";
     if let Some(Value::Array(mut parts)) = m["content"].as_str().and_then(|c| serde_json::from_str(c).ok()) {
         // Plain text that happens to be a JSON list is no list of parts.
@@ -2089,6 +2087,20 @@ mod tests {
         assert_eq!(spent().await, 300_000 + 10_000 + 100_000);
     }
 
+    /// Recalled before the chat was shared, say: a guest reading it, or the board's chat, is not told.
+    #[tokio::test]
+    async fn a_guest_reading_a_chat_is_not_told_which_memories_an_answer_used() {
+        let db = db().await;
+        sqlx::query("INSERT INTO messages (id, chat_id, role, content, created_at, recalled_memories) VALUES ('a', 'c', 'assistant', '[]', 1, '[\"mem1\"]')").execute(&db).await.unwrap();
+        let share = start(&db, "c", Some(1.0), None).await.unwrap();
+        let (token, _, _) = join(&db, &share.code, "Ana", None, false).await.unwrap();
+        let ctx = authenticate(&db, &token).await.unwrap();
+        let got = messages(State(db.clone()), Extension(ctx)).await.unwrap_or_else(|_| panic!("read"));
+        let body = axum::body::to_bytes(got.into_body(), 100_000).await.unwrap();
+        let body = String::from_utf8_lossy(&body);
+        assert!(body.contains("\"id\":\"a\"") && !body.contains("mem1") && !body.contains("recalledMemories"), "{body}");
+    }
+
     #[tokio::test]
     async fn what_the_host_adds_to_a_guests_answer_leaves_the_question_the_guests() {
         let db = db().await;
@@ -2332,9 +2344,10 @@ mod tests {
         let call = |name: &str, args: &str| json!({ "id": "t", "type": "function", "function": { "name": name, "arguments": args } });
         let calls = json!([call("smart_search", "{\"q\":\"private question\"}"), call("read", "{\"path\":\"/Users/me/.env\"}"), call("mcp__3f9a01bc__payroll", "{}")]).to_string();
         let sent = json!({ "chatId": "c", "event": { "type": "assistant_saved", "message": {
-            "id": "m", "role": "assistant", "content": content, "toolCalls": calls, "reasoning": "thinking it over" } } });
+            "id": "m", "role": "assistant", "content": content, "toolCalls": calls, "reasoning": "thinking it over", "recalledMemories": "[\"mem1\"]" } } });
         let got: Value = serde_json::from_str(&guest_payload(sent.to_string(), &shown).unwrap()).unwrap();
         let m = &got["event"]["message"];
+        assert!(m.get("recalledMemories").is_none(), "what was recalled is the host's: {m}");
         assert_eq!(serde_json::from_str::<Value>(m["content"].as_str().unwrap()).unwrap(), json!([{ "type": "text", "text": "Hi" }]));
         assert!(m["toolCalls"].is_null() && m["reasoning"].is_null() && m["id"] == "m", "{m}");
         // The steps the share lets the agent take are named, and only named; the host's own tools are not even that.
@@ -2483,6 +2496,16 @@ mod tests {
     }
 
     #[tokio::test]
+    async fn what_is_drawn_while_a_share_starts_stays() {
+        let db = sqlx::sqlite::SqlitePoolOptions::new().max_connections(1).connect("sqlite::memory:").await.unwrap();
+        crate::db::MIGRATOR.run(&db).await.unwrap();
+        let b = crate::commands::boards::create(&db, &json!({ "title": "B" })).await.unwrap();
+        let (lines, share) = crate::commands::boards::drawn_during(&db, &b.id, start_board(&db, &b.id, None, None)).await;
+        assert!(share.is_ok());
+        assert_eq!(lines.len(), 40);
+    }
+
+    #[tokio::test]
     async fn a_shared_board_holds_what_an_older_app_can_keep_a_copy_of() {
         let db = board_db().await;
         let note = |mb: usize| json!([{ "t": "note", "s": "a".repeat(mb << 20) }]);
@@ -2561,6 +2584,19 @@ mod tests {
         a.push(json!({ "t": "widget", "kind": "chats", "x": 0, "y": 90, "w": 380, "h": 320, "filter": { "q": "SECRETWORDS" } }));
         sqlx::query("UPDATE boards SET items = ? WHERE id = 'b'").bind(items.to_string()).execute(db).await.unwrap();
         crate::commands::boards::get(db, "b").await.unwrap()
+    }
+
+    #[test]
+    fn a_notebooks_card_is_a_private_box_to_guests_and_a_guests_save_keeps_it() {
+        let held = json!([{ "t": "notebook", "u": "n1", "id": "abc123", "notebook": "SECRETBOOK", "tab": "notes", "keep": { "title": "SECRETTITLE", "summary": "SECRETWORDS" }, "x": 5, "y": 6, "w": 300, "h": 128 }]);
+        let mut seen: Vec<Value> = held.as_array().unwrap().iter().filter_map(for_others).collect();
+        assert!(seen.len() == 1 && seen[0]["t"] == "chat" && !json!(seen).to_string().contains("SECRET"), "{seen:?}");
+        seen[0]["x"] = json!(80);
+        seen.push(json!({ "t": "notebook", "u": "zz", "notebook": "SECRETBOOK", "x": 0, "y": 0, "w": 9, "h": 9 }));
+        keep_hidden(&held, &mut seen);
+        let mut want = held[0].clone();
+        want["x"] = json!(80);
+        assert_eq!(seen, [want], "moved, whole, and none of the guest's own");
     }
 
     #[tokio::test]
@@ -3090,6 +3126,19 @@ mod tests {
 
     fn box_of(items: &Value, x: f64) -> String {
         items.as_array().unwrap().iter().find(|i| i["x"].as_f64() == Some(x)).unwrap()["u"].as_str().unwrap().to_string()
+    }
+
+    #[tokio::test]
+    async fn a_guest_is_told_the_token_limit_stopped_the_chat_and_none_of_its_numbers() {
+        let (srv, _) = board_with_cards().await;
+        let (token, _) = chat_guest(&srv, ID, "Bo").await;
+        assert!(srv.raw(false, "/api/guest/me", &token, "").await.contains(r#""limited":false"#));
+        sqlx::query("UPDATE chats SET spend_limit = 7321 WHERE id = ?1").bind(ID).execute(&srv.db).await.unwrap();
+        crate::events::record(&srv.db, ID, Some("t"), None, "turn_start", "x", None).await;
+        crate::events::record(&srv.db, ID, Some("t"), None, "spend_limit", "x", Some(json!({ "spent": 8642, "cap": 7321, "midTurn": false }))).await;
+        let me = srv.raw(false, "/api/guest/me", &token, "").await;
+        assert!(me.contains(r#""limited":true"#), "{me}");
+        holds_none(&me, &["7321", "8642"]);
     }
 
     #[tokio::test]

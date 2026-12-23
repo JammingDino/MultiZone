@@ -4,18 +4,24 @@ import { ArrowDown, ChevronDown, ChevronUp, Search, VolumeX, X } from "lucide-re
 import { useApp, type StreamingState } from "@/store/app";
 import { byId } from "@/lib/byId";
 import { useTts, zoneVoice } from "@/store/tts";
-import type { Message } from "@/lib/types";
-import { UserMessage, BotTurnView } from "@/components/Message/Message";
+import type { Message, SessionEvent } from "@/lib/types";
+import { stoppedAnswers } from "@/lib/errorCards";
+import { UserMessage, BotTurnView, StoppedAnswers } from "@/components/Message/Message";
 import { RemotePictures } from "@/components/Renderers/Markdown";
 import { ActionsReady } from "@/components/Message/MessageActions";
 import { AsksFirstLine, TurnErrorNotice } from "./TurnErrorNotice";
 import { SpendLimitNotice } from "./SpendLimitNotice";
+import { WaitingRun } from "@/components/Automations/WaitingRun";
+import * as api from "@/lib/tauri";
+import { openGoals } from "@/components/Goals/openGoals";
+import { reportError } from "@/lib/reportError";
 import { groupThread, textOf, type RenderUnit } from "@/lib/grouping";
 import { closeFind, findHits, openFind, rangesIn, stepHit, useFind } from "@/lib/chatFind";
 import { FromAnswer, useFrontNow, useInFront } from "@/lib/paneChat";
 import { afterPaint } from "@/lib/afterPaint";
 import { watchChat } from "@/lib/streamDrain";
-import { systemTurnNotice } from "@/lib/systemTurn";
+import { plainReply } from "@/lib/goals";
+import { goalRetryError, goalTurnNotice, systemTurnNotice } from "@/lib/systemTurn";
 import type { ContentPart } from "@/lib/types";
 import { afterRelease, afterScroll, afterUpIntent, followNewUserMessage, showJump, takeLocalSend, type ScrollGeom } from "@/lib/stickToBottom";
 import { KeptScope } from "@/lib/kept";
@@ -32,17 +38,20 @@ const geomOf = (c: HTMLElement): ScrollGeom => ({
 // per-chat selectors below from reporting a "change" (and re-rendering the
 // whole thread) on every unrelated store update when a chat has no
 // messages/perspectives yet.
+const NONE_STOPPED: ReadonlySet<string> = new Set();
 const EMPTY_MESSAGES: Message[] = [];
 const EMPTY_PERSPECTIVE_STREAMS: Record<string, StreamingState> = {};
 
 /** A measured turn's stand-in size: `contain-intrinsic-size` is the content box, so the row's `pb-5` (20 px) comes off. */
 const standIn = (h: number) => `auto ${Math.max(0, h - 20)}px`;
 
-export function MessageThread({ chatId, bottomInset = 0 }: {
+export function MessageThread({ chatId, bottomInset = 0, inCard = false }: {
   chatId: string;
   /** Height of whatever floats over the bottom of the thread — the composer
    *  (0.18.1). The transcript is padded by it so nothing ends up beneath. */
   bottomInset?: number;
+  /** In a card on a board, where the words are few: what floats over them in a tab has a line of its own under them. */
+  inCard?: boolean;
 }) {
   // Selected per-chat (rather than destructuring the whole store) so a token
   // streaming into a different chat, or any unrelated store update, doesn't
@@ -72,6 +81,32 @@ export function MessageThread({ chatId, bottomInset = 0 }: {
     () => groupThread(messages, streaming, perspectiveStreams, zoneOrder),
     [messages, streaming, perspectiveStreams, zoneOrder],
   );
+  // Which answers Stop cut short. Read once the chat is on screen and when a turn ends, never while words arrive.
+  const busy = !!streaming;
+  const [stops, setStops] = useState<{ chatId: string; events: SessionEvent[] } | null>(null);
+  const stopsRef = useRef(stops);
+  stopsRef.current = stops;
+  const stopsRead = useRef("");
+  useEffect(() => {
+    if (!messagesLoaded || (busy && stopsRead.current === chatId)) return;
+    let live = true;
+    const cancel = afterPaint(() => void api.listSessionEvents(chatId, undefined, "cancelled").then((events) => {
+      if (live) stopsRead.current = chatId;
+      // Nothing stopped and nothing marked: set nothing, so the thread is not drawn again.
+      if (live && (events.length || stopsRef.current?.events.length)) setStops({ chatId, events });
+    }, () => {}));
+    return () => { live = false; cancel(); };
+  }, [chatId, busy, messagesLoaded]);
+  // While the "You stopped this run" card is under the last answer, that one needs no second word for it.
+  const cardShown = useApp((s) => s.interruptedByChat[chatId]?.reason === "stopped");
+  const stopped = useMemo(() => {
+    // The same empty set each time: a new one would draw every turn again for each new message.
+    if (stops?.chatId !== chatId || !stops.events.length) return NONE_STOPPED;
+    const ids = stoppedAnswers(messages, stops.events);
+    const last = cardShown ? [...messages].reverse().find((m) => m.role === "assistant" && !m.zoneId) : undefined;
+    if (last) ids.delete(last.id);
+    return ids;
+  }, [chatId, messages, stops, cardShown]);
   // Index of the most recent bot turn — regenerate is only offered there so
   // re-running a participant always appends cleanly at the end of the chat.
   let lastBotIdx = -1;
@@ -646,8 +681,9 @@ export function MessageThread({ chatId, bottomInset = 0 }: {
         >
           <RemotePictures value={!guests}>
           <ActionsReady value={pageMounted}>
+          <StoppedAnswers value={stopped}>
             {n > 0 && (
-              <div ref={rowsRef} data-wait={heightsRef.current.size ? undefined : ""} role="feed" aria-busy={!!streaming} className="-mb-5" style={{ paddingTop: pad.above, paddingBottom: pad.below }}>
+              <div ref={rowsRef} data-wait={heightsRef.current.size ? undefined : ""} role="feed" aria-label="Messages" aria-busy={!!streaming} className="-mb-5" style={{ paddingTop: pad.above, paddingBottom: pad.below }}>
                 {units.slice(start, end).map((unit, j) => {
                   const i = start + j;
                   const spansFull = columnsMode && unit.type === "bot" && unit.perspectives.length > 0;
@@ -663,6 +699,7 @@ export function MessageThread({ chatId, bottomInset = 0 }: {
                       data-i={i}
                       data-msg={unit.type === "user" ? unit.message.id : unit.messageIds.join(" ")}
                       role="article"
+                      aria-label={unit.type === "user" ? "Your message" : "Answer"}
                       aria-posinset={i + 1}
                       aria-setsize={n}
                       className={`pb-5 ${spansFull ? "" : columnsMode ? "mx-auto w-full max-w-3xl" : "flex flex-col gap-5"}`}
@@ -675,6 +712,7 @@ export function MessageThread({ chatId, bottomInset = 0 }: {
                 })}
               </div>
             )}
+          </StoppedAnswers>
           </ActionsReady>
           </RemotePictures>
           {/* Each participant's live status renders inside its own response
@@ -689,6 +727,7 @@ export function MessageThread({ chatId, bottomInset = 0 }: {
               actions rather than a report, so it sits below the transcript it
               stopped and stays until it is answered. */}
           <SpendLimitNotice chatId={chatId} />
+          <WaitingRun chatId={chatId} />
           <div ref={endRef} />
         </div>
       </div>
@@ -696,8 +735,8 @@ export function MessageThread({ chatId, bottomInset = 0 }: {
       {ttsStatus !== "idle" && (
         <button
           onClick={() => useTts.getState().stop()}
-          style={{ bottom: bottomInset + 56 }}
-          className="absolute left-1/2 z-20 flex -translate-x-1/2 items-center gap-1.5 rounded-full border border-[var(--color-border)] bg-[var(--color-panel)] px-3 py-1.5 text-xs text-[var(--color-text)] shadow-lg"
+          style={inCard ? undefined : { bottom: bottomInset + 56 }}
+          className={`${inCard ? "my-1 self-center" : "absolute left-1/2 z-20 -translate-x-1/2 shadow-lg"} flex items-center gap-1.5 rounded-full border border-[var(--color-border)] bg-[var(--color-panel)] px-3 py-1.5 text-xs text-[var(--color-text)]`}
           title="Stop speaking"
         >
           <VolumeX size={12} className="text-[var(--color-accent)]" />
@@ -708,8 +747,8 @@ export function MessageThread({ chatId, bottomInset = 0 }: {
       {jumpShown && (
         <button
           onClick={scrollToBottom}
-          style={{ bottom: bottomInset + 16 }}
-          className="absolute left-1/2 z-20 flex -translate-x-1/2 items-center gap-1.5 rounded-full border border-[var(--color-border)] bg-[var(--color-panel)] px-3 py-1.5 text-xs text-[var(--color-text)] shadow-lg"
+          style={inCard ? undefined : { bottom: bottomInset + 16 }}
+          className={`${inCard ? "my-1 self-center" : "absolute left-1/2 z-20 -translate-x-1/2 shadow-lg"} flex items-center gap-1.5 rounded-full border border-[var(--color-border)] bg-[var(--color-panel)] px-3 py-1.5 text-xs text-[var(--color-text)]`}
           title="Jump to latest"
         >
           <ArrowDown size={12} className="text-[var(--color-accent)]" />
@@ -758,7 +797,7 @@ function WatchWhileInFront({ chatId }: { chatId: string }) {
 /** What one turn draws. Memoized: settled turns are the same objects from one token to the next (groupThread). */
 export const Row = memo(function Row({ unit, isLatest }: { unit: RenderUnit; isLatest: boolean }) {
   const notice = unit.type === "user" ? noticeFor(unit.message) : null;
-  return unit.type === "bot" ? <BotTurnView turn={unit} isLatest={isLatest} /> : notice ? <SystemNotice text={notice} /> : <UserMessage message={unit.message} />;
+  return unit.type === "bot" ? <BotTurnView turn={unit} isLatest={isLatest} /> : notice ? <SystemNotice {...notice} chatId={unit.message.chatId} /> : <UserMessage message={unit.message} />;
 });
 
 /** A turn's key: its message, or its place for a bot turn (turns are only ever added at the end). */
@@ -771,19 +810,33 @@ const unitKey = (u: RenderUnit, i: number) => (u.type === "user" ? u.message.id 
  * message bubble at all: it has no author, nothing to copy, and nothing to edit
  * or resend.
  */
-function noticeFor(message: Message): string | null {
+function noticeFor(message: Message): { text: string; goal?: boolean; raw?: string } | null {
   try {
-    return systemTurnNotice(JSON.parse(message.content) as ContentPart[]);
+    const parts = JSON.parse(message.content) as ContentPart[];
+    const text = systemTurnNotice(parts);
+    if (text) return { text };
+    const raw = goalRetryError(parts);
+    // The reply itself is one click away; "its chat has the details" would point at this very line.
+    if (raw) return { text: `The goal asked again. The last try failed: ${plainReply(raw).replace("; its chat has the details", "")}`, raw };
+    const goal = goalTurnNotice(parts);
+    return goal ? { text: goal, goal: true } : null;
   } catch {
     return null;
   }
 }
 
-function SystemNotice({ text }: { text: string }) {
+function SystemNotice({ text, goal, raw, chatId }: { text: string; goal?: boolean; raw?: string; chatId: string }) {
+  if (raw) return (
+    <details className="py-0.5 text-center text-xs text-[var(--color-text-muted)]">
+      <summary className="cursor-pointer hover:text-[var(--color-text)] coarse:min-h-11">{text} <span className="underline">Details</span></summary>
+      <pre className="mt-2 max-h-48 overflow-auto whitespace-pre-wrap break-all rounded-lg border border-[var(--color-border)] bg-[var(--color-bg)] p-2.5 text-left text-2xs">{raw}</pre>
+    </details>
+  );
   return (
     <div className="flex items-center gap-2 py-0.5 text-xs text-[var(--color-text-muted)]">
       <span className="h-px flex-1 bg-[var(--color-border)]" />
       <span className="shrink-0">{text}</span>
+      {goal && <button type="button" className="shrink-0 underline hover:text-[var(--color-text)] coarse:min-h-11" onClick={() => void api.listGoals().then((l) => openGoals(l.find((g) => g.leadChatId === chatId)?.id)).catch(reportError("Couldn't open the goal"))}>Open the goal</button>}
       <span className="h-px flex-1 bg-[var(--color-border)]" />
     </div>
   );

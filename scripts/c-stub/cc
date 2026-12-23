@@ -1,0 +1,12 @@
+#!/bin/sh
+# Stand-in C compiler for `check:android` and `check:windows` on a computer
+# without the NDK or Microsoft's compiler: writes an empty object wherever `-o`
+# (or Microsoft's `-Fo`) points. `cargo check` never links, so the Rust is fully
+# checked; the C itself is compiled for real by the release's own jobs.
+out=""
+while [ $# -gt 0 ]; do
+  case "$1" in -o) out="$2"; shift ;; -o*) out="${1#-o}" ;; [-/]Fo*) out="${1#?Fo}" ;; esac
+  shift
+done
+[ -n "$out" ] && : > "$out"
+exit 0

@@ -6,6 +6,7 @@ import { useInFront } from "@/lib/paneChat";
 import { useApp } from "@/store/app";
 import type { TerminalInfo } from "@/lib/types";
 import { usePersistentBool } from "@/lib/uiState";
+import { focusBack } from "@/lib/keyboard";
 import { errorText } from "@/lib/errors";
 import { ErrorNote } from "@/components/common/ErrorNote";
 
@@ -76,6 +77,7 @@ export function TerminalPanel({ chatId, embedded }: { chatId: string; embedded?:
       await refresh();
       setSelected(t.id);
       setCollapsed(false);
+      focusBack(`[data-terminal="${t.id}"]`, true);
     } catch (e) {
       setError(String(e));
     }
@@ -118,11 +120,11 @@ export function TerminalPanel({ chatId, embedded }: { chatId: string; embedded?:
         <span className="shrink-0 text-[var(--color-text-muted)]">
           {terms.length === 0 ? "none open" : `${live} running${terms.length > live ? ` · ${terms.length - live} exited` : ""}`}
         </span>
-        <div className="ml-1 flex min-w-0 flex-1 items-center gap-1 overflow-x-auto">
+        <div data-ring-in="" className="ml-1 flex min-w-0 flex-1 items-center gap-1 overflow-x-auto">
           {terms.map((t) => (
             <button
               key={t.id}
-              onClick={() => {
+              aria-pressed={t.id === selected} onClick={() => {
                 setSelected(t.id);
                 setCollapsed(false);
               }}
@@ -331,6 +333,8 @@ function TerminalView({
       >
         <span className="font-mono text-xs text-[var(--color-text-muted)]">›</span>
         <input
+          data-terminal={term.id}
+          aria-label="Type into the terminal"
           value={input}
           onChange={(e) => setInput(e.target.value)}
           disabled={!running}

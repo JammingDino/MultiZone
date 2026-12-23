@@ -78,16 +78,17 @@ pub async fn record(
 }
 
 /// A chat's log, oldest first. `limit` caps it from the *end* — a replay of a
-/// long session wants the whole thing, but a preview wants the tail.
-pub async fn list(db: &SqlitePool, chat_id: &str, limit: Option<i64>) -> AppResult<Vec<SessionEvent>> {
+/// long session wants the whole thing, but a preview wants the tail. `kind` keeps only that kind.
+pub async fn list(db: &SqlitePool, chat_id: &str, limit: Option<i64>, kind: Option<&str>) -> AppResult<Vec<SessionEvent>> {
     let rows = match limit {
         Some(n) => {
             let mut rows = sqlx::query_as::<_, SessionEvent>(&format!(
-                "SELECT {EVENT_COLS} FROM session_events WHERE chat_id = ?1
+                "SELECT {EVENT_COLS} FROM session_events WHERE chat_id = ?1 AND (?3 IS NULL OR kind = ?3)
                  ORDER BY created_at DESC, rowid DESC LIMIT ?2"
             ))
             .bind(chat_id)
             .bind(n)
+            .bind(kind)
             .fetch_all(db)
             .await?;
             rows.reverse();
@@ -95,10 +96,11 @@ pub async fn list(db: &SqlitePool, chat_id: &str, limit: Option<i64>) -> AppResu
         }
         None => {
             sqlx::query_as::<_, SessionEvent>(&format!(
-                "SELECT {EVENT_COLS} FROM session_events WHERE chat_id = ?1
+                "SELECT {EVENT_COLS} FROM session_events WHERE chat_id = ?1 AND (?2 IS NULL OR kind = ?2)
                  ORDER BY created_at ASC, rowid ASC"
             ))
             .bind(chat_id)
+            .bind(kind)
             .fetch_all(db)
             .await?
         }
@@ -200,6 +202,20 @@ mod tests {
         record(&db, "c", Some("t1"), None, "turn_error", "x", Some(json!({ "error": "provider error: 401" }))).await;
         assert_eq!(turn_error_since(&db, "c", since).await.unwrap().as_deref(), Some("provider error: 401"));
         assert_eq!(turn_error_since(&db, "c", now_ts() + 1000).await.unwrap(), None, "an older failure isn't this turn's");
+    }
+
+    #[tokio::test]
+    async fn the_log_can_be_read_for_one_kind() {
+        let db = SqlitePool::connect("sqlite::memory:").await.unwrap();
+        crate::db::MIGRATOR.run(&db).await.unwrap();
+        sqlx::query("INSERT INTO chats (id, title, created_at, updated_at) VALUES ('c', 't', 1, 1)").execute(&db).await.unwrap();
+        for k in ["cancelled", "turn_end", "cancelled", "turn_end"] {
+            record(&db, "c", Some("t"), None, k, k, None).await;
+        }
+        let kinds = |l: Vec<SessionEvent>| l.into_iter().map(|e| e.kind).collect::<Vec<_>>();
+        assert_eq!(kinds(list(&db, "c", None, Some("cancelled")).await.unwrap()), ["cancelled", "cancelled"]);
+        assert_eq!(kinds(list(&db, "c", Some(1), Some("cancelled")).await.unwrap()), ["cancelled"], "the limit counts the kind asked for");
+        assert_eq!(list(&db, "c", None, None).await.unwrap().len(), 4);
     }
 
     #[test]

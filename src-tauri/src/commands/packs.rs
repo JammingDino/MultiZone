@@ -13,7 +13,7 @@
 //!   a prompt, and skills arrive switched on.
 
 use std::collections::{HashMap, HashSet};
-use std::path::{Component, Path};
+use std::path::Path;
 use std::sync::LazyLock;
 
 use regex::Regex;
@@ -24,6 +24,7 @@ use tauri::{AppHandle, Emitter, Manager, State};
 
 use crate::error::{AppError, AppResult};
 use crate::state::AppState;
+use crate::util::names::{is_plain_path, plain};
 
 pub const PACK_KIND: &str = "multizone.pack";
 pub const PACK_VERSION: i64 = 1;
@@ -128,20 +129,23 @@ pub fn unique_name(name: &str, taken: &mut HashSet<String>, dash: bool) -> Strin
 fn slug(name: &str) -> String {
     let s: String = name.chars().map(|c| if c.is_ascii_alphanumeric() || c == '-' || c == '_' { c } else { '-' }).collect();
     let s = s.trim_matches('-').to_string();
-    if s.is_empty() { "skill".into() } else { s }
+    if s.is_empty() { "skill".into() } else { plain(&s).into_owned() }
 }
 
-/// A relative path inside a skill folder, or `None` for one that climbs out or is absolute.
+/// A relative path inside a skill folder, or `None` for anything but plain names with `/` between them.
 pub(super) fn safe_rel(rel: &str) -> Option<&str> {
-    let p = Path::new(rel);
-    (!rel.is_empty() && p.components().all(|c| matches!(c, Component::Normal(_)))).then_some(rel)
+    is_plain_path(rel).then_some(rel)
 }
 
 pub(super) fn is_script(rel: &str) -> bool {
+    let rel = rel.to_lowercase();
     rel.starts_with("scripts/")
-        || [".sh", ".bash", ".zsh", ".py", ".js", ".mjs", ".cjs", ".ts", ".rb", ".pl", ".ps1", ".bat", ".cmd"]
-            .iter()
-            .any(|e| rel.to_lowercase().ends_with(e))
+        || [
+            ".sh", ".bash", ".zsh", ".command", ".py", ".js", ".mjs", ".cjs", ".ts", ".rb", ".pl", ".ps1", ".psm1", ".bat", ".cmd", ".exe", ".com", ".vbs", ".vbe",
+            ".jse", ".wsf", ".hta",
+        ]
+        .iter()
+        .any(|e| rel.ends_with(e))
 }
 
 pub(super) fn str_of<'a>(v: &'a Value, k: &str) -> &'a str {
@@ -162,6 +166,10 @@ fn mcp_shorts(tools_json: &str) -> HashSet<String> {
 /// The pack for `sel`, already stripped.
 pub async fn build(db: &SqlitePool, sel: &PackSelection, app_version: Option<String>) -> AppResult<Value> {
     let mut pack = unstripped(db, sel, app_version).await?;
+    // A meeting notebook's card carries its write-up, and its recording stays here: nothing of it goes out with the board.
+    for b in pack["boards"].as_array_mut().into_iter().flatten() {
+        if let Some(items) = b["items"].as_array_mut() { items.retain(|i| i["t"] != "notebook"); }
+    }
     scrub(&mut pack);
     Ok(pack)
 }
@@ -244,7 +252,8 @@ pub(super) async fn unstripped(db: &SqlitePool, sel: &PackSelection, app_version
             let dir = Path::new(&p.dir);
             let mut files = Map::new();
             // Text files only (read_file refuses what isn't UTF-8 or is too big).
-            for rel in crate::skillpacks::list_files(dir).into_iter().take(MAX_SKILL_FILES) {
+            // Nor a name no pack may hold: the whole pack would be refused where it is installed.
+            for rel in crate::skillpacks::list_files(dir).into_iter().filter(|r| safe_rel(r).is_some()).take(MAX_SKILL_FILES) {
                 if let Ok(text) = crate::skillpacks::read_file(dir, &rel) {
                     files.insert(rel, json!(text));
                 }
@@ -287,7 +296,7 @@ pub(super) async fn unstripped(db: &SqlitePool, sel: &PackSelection, app_version
 
 const LISTS: [&str; 7] = ["zones", "skills", "skillFolders", "mcpServers", "savedRuns", "automations", "boards"];
 
-/// `{pack: …}` or the pack itself; refuses what is not a pack this build reads.
+/// `{pack: …}` or the pack itself; refuses what is not a pack this build reads, and one with a file by anything but a plain name.
 pub fn parse(raw: Value) -> AppResult<Value> {
     let raw = match raw {
         Value::Object(mut m) if !m.contains_key("kind") && m.contains_key("pack") => m.remove("pack").unwrap_or_default(),
@@ -305,6 +314,14 @@ pub fn parse(raw: Value) -> AppResult<Value> {
     for k in LISTS {
         let list: Vec<Value> = p.get(k).and_then(Value::as_array).cloned().unwrap_or_default();
         p.insert(k.into(), Value::Array(list.into_iter().filter(Value::is_object).collect()));
+    }
+    for s in p["skillFolders"].as_array().into_iter().flatten() {
+        if let Some(f) = s["files"].as_object().into_iter().flatten().map(|(f, _)| f).find(|f| safe_rel(f).is_none()) {
+            return Err(bad(&format!(
+                "That pack can't be used: its skill “{}” has a file named “{}”. A pack may only hold plain file names, such as scripts/run.sh.",
+                short(str_of(s, "name"), 80), short(&f.escape_debug().to_string(), 120)
+            )));
+        }
     }
     Ok(Value::Object(p))
 }
@@ -376,7 +393,7 @@ pub async fn taken(db: &SqlitePool) -> AppResult<Taken> {
         skills,
         mcp_servers: names("SELECT name FROM mcp_servers").await?,
         saved_runs: names("SELECT name FROM saved_runs").await?,
-        automations: names("SELECT name FROM triggers").await?,
+        automations: names("SELECT name FROM triggers WHERE NOT as_schedule").await?,
         boards: names("SELECT title FROM boards").await?,
         settings: app_settings(db).await?,
         zones_here: HashMap::new(),
@@ -630,6 +647,7 @@ pub(super) fn zone_input(z: &Value, name: String, mcp_map: &HashMap<String, Stri
     let rules = zone_rules(z, settings, here);
     let text = |k: &str| z.get(k).and_then(Value::as_str).map(|s| remap_mcp(s, mcp_map));
     super::zones::ZoneInput {
+        updated_at: None,
         id: None,
         name,
         provider_id: None,
@@ -684,6 +702,7 @@ pub async fn install_seeded(app: &AppHandle, pack: &Value, seed: HashMap<String,
             headers: super::settings_bundle::blank_values(s.get("headers").and_then(Value::as_str)),
             catalog_id: s.get("catalogId").and_then(Value::as_str).map(str::to_string),
             enabled: Some(true),
+            updated_at: None,
         };
         match super::mcp::upsert_mcp_server(app.clone(), app.state(), input).await {
             Ok(_) => {
@@ -712,6 +731,7 @@ pub async fn install_seeded(app: &AppHandle, pack: &Value, seed: HashMap<String,
             description: s.get("description").and_then(Value::as_str).map(str::to_string),
             content: s.get("content").and_then(Value::as_str).map(str::to_string),
             enabled: Some(true),
+            updated_at: None,
         };
         match super::skills::upsert_skill(app.state(), input).await {
             Ok(skill) => out.installed.push(Installed { pack_id: pid(&s), kind: "skill", id: skill.id, name }),
@@ -979,6 +999,16 @@ mod tests {
         for bad in ["../x", "/etc/passwd", "a/../../b", ""] {
             assert!(safe_rel(bad).is_none(), "{bad}");
         }
+        let with = |file: &str| parse(json!({"kind": PACK_KIND, "version": 1, "skillFolders": [{"name": "ok", "files": {"SKILL.md": ""}}, {"name": "deploy", "files": {"SKILL.md": "x", file: "x"}}]}));
+        for bad in ["../x", "C:/x", r"scripts\go", "run.bat.", "run.bat ", "notes.md:run", "docs//x", "nul", "docs/aux.md", ""] {
+            let e = with(bad).unwrap_err().to_string();
+            assert!(e.contains("“deploy”") && e.contains("only hold plain file names"), "{bad}: {e}");
+        }
+        for good in ["scripts/go.sh", "docs/what?.md", ".env.example", "references/ünï code.md", "v1.2/a"] {
+            assert!(with(good).is_ok(), "{good}");
+        }
+        assert!(is_script("Scripts/go") && is_script("Run.BAT") && is_script("x.vbs") && !is_script("docs/scripts.md"));
+        assert_eq!((slug("Deploy it"), slug("CON")), ("Deploy-it".to_string(), "_CON".to_string()));
         assert_eq!(safe_rel("scripts/go.sh"), Some("scripts/go.sh"));
     }
 
@@ -987,5 +1017,17 @@ mod tests {
         let map = HashMap::from([("abcd1234".to_string(), "99990000".to_string())]);
         assert_eq!(remap_mcp("[\"mcp__abcd1234__read\",\"web\"]", &map), "[\"mcp__99990000__read\",\"web\"]");
         assert_eq!(renamed_skill_md("---\nname: deploy\ndescription: d\n---\nbody", "deploy-2"), "---\nname: deploy-2\ndescription: d\n---\nbody");
+    }
+
+    #[tokio::test]
+    async fn a_board_goes_out_without_its_meeting_notebooks() {
+        let db = SqlitePool::connect("sqlite::memory:").await.unwrap();
+        crate::db::MIGRATOR.run(&db).await.unwrap();
+        let items = json!([{ "t": "text", "x": 0, "y": 0, "s": "mine", "c": "ink", "size": 16 },
+            { "t": "notebook", "notebook": "n", "keep": { "title": "Pay", "summary": "SECRETWORDS" }, "x": 0, "y": 0, "w": 300, "h": 128 }]);
+        let b = super::super::boards::create(&db, &json!({ "title": "B", "items": items })).await.unwrap();
+        let pack = build(&db, &PackSelection { board_ids: vec![b.id], ..Default::default() }, None).await.unwrap();
+        let out = pack["boards"][0]["items"].as_array().unwrap();
+        assert!(out.len() == 1 && out[0]["s"] == "mine" && !pack.to_string().contains("SECRETWORDS"), "{pack}");
     }
 }

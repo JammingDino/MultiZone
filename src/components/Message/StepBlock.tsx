@@ -24,7 +24,7 @@ import { toChartData } from "@/lib/chart";
 import { MermaidBlock, type MermaidAutoFix } from "@/components/Renderers/MermaidBlock";
 import { SavedFileChip } from "@/components/Renderers/SavedFileChip";
 import { PlanBlock, PlanCard, toPlanData, toPlanProposal } from "@/components/Renderers/PlanBlock";
-import { CheatsheetBlock, FlashcardDeckBlock, ProbeBlock, QuizBlock, toDeckData, toQuizData, toSheetData } from "@/components/Renderers/StudyBlocks";
+import { CheatsheetBlock, FlashcardDeckBlock, OnScratchpad, ProbeBlock, QuizBlock, toDeckData, toQuizData, toSheetData } from "@/components/Renderers/StudyBlocks";
 import { ToolVisual, hasToolVisual } from "./visuals/ToolVisual";
 import { BrowserVisual } from "./visuals/BrowserVisual";
 import { RememberedLine } from "./visuals/StateVisual";
@@ -548,6 +548,9 @@ function renderToolOutput(
     const sheet = toSheetData(parsed);
     return sheet ? <CheatsheetBlock {...sheet} /> : null;
   }
+  if (name === "scratchpad_write") {
+    return typeof parsed.set_id === "string" ? <OnScratchpad setId={parsed.set_id} title={typeof args?.title === "string" ? args.title : ""} /> : null;
+  }
   if (name === "save_memory") {
     return <RememberedLine result={parsed} />;
   }
@@ -732,7 +735,7 @@ export function AskUserCard({
   }
 
   return (
-    <div className="my-1 rounded-md border border-[var(--color-accent)] bg-[var(--color-panel)] p-3">
+    <div className="my-1 wrap-anywhere rounded-md border border-[var(--color-accent)] bg-[var(--color-panel)] p-3">
       {/* Header */}
       <div className="mb-3 flex items-center justify-between text-xs text-[var(--color-text-muted)]">
         <div className="flex items-center gap-2">

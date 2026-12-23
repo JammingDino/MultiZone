@@ -495,3 +495,223 @@ Goal frame (41), automation frame (47; one "far out" design with 45 and 46), boa
 - Board surfaces were re-shot and re-marked after my first seed put notes under the top toolbar.
 - Not pictured: docked Add panel; automation Change form on some variants.
 - Stills cannot show: motion, hover and focus order, touch and pen feel, speed, Windows, a real 4K 240 Hz screen or the Surface. The rubric's Motion and Keyboard/touch criteria were not marked.
+
+## Round 34 against round 33, marked blind (23 Dec)
+
+After T202a, b, c and T205 (calmer menus and panes, the Grid cards, plainer words). Every picture was retaken and paired with round 33, sides random; markers saw the six still-picture criteria and the sheets, not which was newer. Scores are comparable inside this table only, not with round 33's own single-picture marks. 278 pairs.
+
+| Group | Pairs | Round 33 | Round 34 | Newer / older / same better |
+|---|---|---|---|---|
+| All | 278 | 6.79 | 7.10 | 164 / 4 / 110 |
+| Laptop | 110 | 7.03 | 7.31 | 59 / 1 / 50 |
+| 4K | 76 | 6.79 | 7.00 | 38 / 2 / 36 |
+| Phone | 92 | 6.51 | 6.93 | 67 / 1 / 24 |
+| Dark | 173 | 6.71 | 7.04 | 107 / 2 / 64 |
+| Light | 105 | 6.93 | 7.21 | 57 / 2 / 46 |
+| Settings and zone editor | 74 | 6.74 | 7.09 | 59 / 0 / 15 |
+| Home, sidebar, menus, palette | 30 | 6.85 | 7.19 | 20 / 0 / 10 |
+| Chats and notices | 30 | 7.24 | 7.34 | 15 / 1 / 14 |
+| Panes, first run, help, guest | 24 | 6.71 | 7.17 | 10 / 0 / 14 |
+| Goals, automations, search, projects | 24 | 6.90 | 7.22 | 10 / 0 / 14 |
+| Boards 17-20 | 24 | 6.88 | 7.29 | 14 / 0 / 10 |
+| Grid 40-49 | 72 | 6.59 | 6.85 | 36 / 3 / 33 |
+
+By criterion (old, new, reference apps): consistency 7.13, 7.35, 8.33; hierarchy 6.39, 6.81, 8.00; states 6.94, 7.02, 7.22; wording 6.87, 7.42, 8.00; fit 5.70, 6.19, 7.33; belongs 7.70, 7.82, 8.44. Wording and hierarchy moved most; states and belongs barely moved.
+
+Biggest rises: first run 5.75 to 7.42, memory 6.00 to 7.50, usage 5.92 to 7.17, slash menu 5.78 to 7.00, automations 5.81 to 6.97. Did not move: window opened on the Grid (5.75 to 5.83), far-out cards, Everything, projects, guest, help, palette.
+
+**Against the reference apps** (9 pairs, the round 33 pictures): the reference was preferred in all 9, 7.89 against our 6.87. Widest: Linear settings 8.50 to our 6.67, Notion search against our Add menu 7.50 to 5.67.
+
+**Agreement.** 14 pairs went to three markers: same verdict on 13, a split on 1, never opposite; scores differed by 0.43 on average, 1.17 at most. The 4K Grid pairs had one marker.
+
+**Older judged better (faults to fix)**
+- A card opened on the Grid, 4K dark: the composer and "Jump to latest" cover the message and table. A real fault; the card is too small for both.
+- Add menu, phone: a description line ("Its steps and progress, in detail") sits under the "Notes, maths and paper" heading and reads as a stray item. A real fault.
+- Add menu, laptop light: the old list explained each item. The one-line list is as designed; this is a matter of taste (7.2 to 7.3 on score).
+- A chat, 4K light: the Files pane says "Open a chat to see its files" with a chat open. Seen once; the other three sizes list the files. Not reproduced or explained yet.
+
+**Twelve weakest screens now**
+1. Window opened from the Grid, phone 4.8, laptop 6.0: the window hangs off the edge, so lines start mid-word.
+2. Widgets, phone 5.3: four small tiles of unequal height in an empty screen, one title cut short.
+3. Card opened, 4K 5.7: composer and "Jump to latest" sit on the text.
+4. Tabs, phone 5.8: a stray clipped letter from the scrolled tab sits beside the menu button.
+5. Settings, Data, phone 5.8: a wall of long grey paragraphs.
+6. A card far out, phone 5.9, 4K 6.2: one tiny card lost in an empty canvas.
+7. Review cards, phone 6.0: three tiny cards, names wrapped onto two lines.
+8. A board, phone 6.0: the diagram is a small strip in a large empty screen.
+9. Goal steps, 4K 6.0: in the review card the "10" button wraps alone and text shows below the comment box.
+10. Automation frame, phone 6.2: one thin card in an empty grid.
+11. Settings, Zones, phone 6.2: the tab strip is cut at both ends and two tabs look selected.
+12. Add menu, phone 6.3: the stray line above.
+
+**How the pictures were made, and limits**
+- The first phone pictures of this round were shot without touch sizing (the harness's first browser tab loses it), and some 4K Grid pictures had the Add panel left docked by an earlier step. All were retaken and marked again; the faulty ones are in no number above.
+- Mock provider, hand-written answers, test text edited in throwaway profiles to read as a person wrote it. Some goal cards show the mock's number filler, as in round 33.
+- Not pictured: the automation's Change form, the docked Add panel outside laptop dark (not marked), the arrow chip on laptop, right-click on phone.
+- Stills cannot show motion, hover, focus order, touch and pen feel or speed.
+
+## Round 35 against 0.23.11, marked blind (23 Dec)
+
+The branch after T191 to T245, against the released 0.23.11 with the same made-up data, sides random, the same six criteria. **Scores compare only inside this round.** 289 pairs, four markers; new this time are home with cards due and a failed automation, error cards, the meeting board and notebook, goals that ended or stopped, the study panel, review and quiz, a study project, and Usage.
+
+| Group | Pairs | 0.23.11 | Round 35 | Newer / older / same better |
+|---|---|---|---|---|
+| All | 289 | 6.85 | 7.19 | 164 / 9 / 116 |
+| Laptop | 117 | 6.95 | 7.27 | 65 / 4 / 48 |
+| 4K | 61 | 6.70 | 6.96 | 28 / 3 / 30 |
+| Phone | 111 | 6.82 | 7.23 | 71 / 2 / 38 |
+| Dark | 203 | 6.81 | 7.15 | 115 / 7 / 81 |
+| Light | 86 | 6.92 | 7.26 | 49 / 2 / 35 |
+| Settings and zone editor | 58 | 6.76 | 7.24 | 44 / 0 / 14 |
+| Home, sidebar, menus, palette | 26 | 6.88 | 7.31 | 16 / 2 / 8 |
+| Chats and notices | 26 | 7.33 | 7.47 | 10 / 0 / 16 |
+| Panes, first run, help, guest | 21 | 6.63 | 7.31 | 10 / 0 / 11 |
+| Goals, automations, search, projects | 20 | 6.97 | 7.26 | 13 / 0 / 7 |
+| Boards 17-20 | 21 | 7.01 | 7.12 | 6 / 3 / 12 |
+| Built since round 34 | 57 | 6.84 | 7.08 | 39 / 0 / 18 |
+| Grid | 60 | 6.68 | 7.02 | 26 / 4 / 30 |
+
+By criterion (old, new, reference apps): consistency 7.21, 7.46, 8.6; hierarchy 6.51, 6.96, 8.0; states 6.99, 7.15, 7.6; wording 6.96, 7.59, 7.9; fit 5.67, 6.06, 7.6; belongs 7.74, 7.90, 8.7. Fit is still the weakest by far.
+
+Biggest rises: first run 5.44 to 7.47, memory 5.92 to 7.50, slash menu 5.83 to 7.23, usage 5.93 to 7.27. Against the reference apps (10 pairs) the reference was preferred in all 10, 8.07 to our 6.93; closest is a board on a phone against Excalidraw, 7.0 to 7.5. Eight pairs went to all four markers: 7 of 8 the same verdict, scores 0.39 apart on average.
+
+**Older judged better, 9 pairs.** Board notebook, 3 (the note field's words were cut off); home, 2 ("Something went wrong" for a failed automation); a Goals window far out on a phone, 1 (a bare "!"); all fixed below. Not fixed: a raw provider reply in a worker's own chat, on a self-filling frame, 4K (the Rust side writes it, and the worker needs it); The Grid on a phone, a "Needs you" card with empty room; the right-click menu, 4K, with fewer tools, as designed.
+
+**Fixed, and marked again** by one fresh marker against its own before, 72 pairs: 6.45 to 6.88, newer better 58, older 4, same 10 (phone 6.40 to 7.18, laptop 6.59 to 6.90, 4K 6.35 to 6.56).
+
+| Screen (6 pictures each) | Before | After | What changed |
+|---|---|---|---|
+| Phone & remote | 5.44 | 6.56 | plain lines were boxed like text fields; each thing is said once |
+| Goal stopped at its limit | 6.00 | 7.06 | one main button, two beside it, the rest behind ⋯; one row on a phone, not three |
+| Goal done | 6.36 | 6.97 | the same row |
+| Goal cancelled | 6.39 | 6.94 | the same row |
+| Study panel | 6.69 | 7.19 | one main button while cards are due; three makers, "6 more" for the rest |
+| Goals window far out | 6.61 | 6.89 | "7 waiting" in place of a bare "!" on a phone |
+| Home | 7.11 | 7.33 | a failed automation says why, in the provider's own words |
+| Board notebook | 6.67 | 6.89 | the note field's words fit |
+| Meeting notebook | 6.00 | 6.22 | the same, and Delete audio no longer takes a row |
+| Dictation | 6.75 | 6.97 | no web address in the help |
+| API | 6.19 | 6.39 | no boxed line |
+| Secrets | 7.17 | 7.17 | the shorter words were judged worse on wide screens, so they went back and the field gets its own row on a phone; that last form was not marked |
+
+**Weakest now:** a window opened on the Grid 6.22, a meeting notebook (its panel covers the board on a laptop), a card far out 6.61, a card close up 6.61 (the message above the answer is cut by the card's top), a board 6.83 (cut at the right on a phone).
+
+**Questions of taste, not built** (pictures in `~/.local/share/multizone/polish/round35/new/pics`)
+- On a 4K screen at 100% almost every held-back note is "tiny text". Should MultiZone start larger on a screen like that? (`03-chat--4k-light.png`) Suggested: yes, only at first start, and Interface size still decides.
+- A board on a phone can open with notes cut at the right (the size it had elsewhere is not checked as the cause). Open it fitted to the width instead? (`17-board--phone-light.png`) Suggested: yes, the first time on that phone.
+- The Files pane is an empty column when no chat is open. Fold it away until there is one? (`01-home--4k-light.png`) Suggested: leave it; panes moving by themselves is worse.
+
+**How the pictures were made, and limits**
+- "A window opened" on a phone (5.17) is a fault of the picture, not the app: the script zooms the board. A real tap opens the window as a full tab with "Board" to go back; checked by tapping.
+- Before and after were shot on the same data an hour apart. The board behind the phone's notebook sat at another zoom, and the meeting's player had loaded in one of the two, so those two rows carry a little of that.
+- "What's new" and a leftover pen panel covered some first pictures; those were retaken on both versions before marking.
+- The new start-up part of Appearance has no older version and was only marked against Linear. The Schedules and Automations settings pages were marked, not fixed: they are being replaced.
+- Mock provider and made-up data. Stills cannot show motion, hover, focus order, touch and pen feel or speed. Chromium only, not the Windows or Mac window.
+
+## Fit, after round 35 (T255, 23 Dec)
+
+Fit was the weakest criterion, so every marker's note about it was read (323 marks) and grouped by cause. The causes were fixed in shared code, largest group first, and one fresh marker marked the changed screens blind against their own before.
+
+| Cause | Fix |
+|---|---|
+| Rows of tabs on a phone ending in half a tab | At rest the tab the edge would cut is hidden and an arrow shows there is more; while you swipe everything shows. The workspace's tabs put the icon over the name, so all fit |
+| Lists and dialogs cut through a line at the foot | One fade (`.mz-fade-end`), shared by Settings, Help, the palette, the slash menu and the library |
+| Dialogs and study cards half empty | Projects is as tall as its content; a study card takes over half its page's height, with larger words |
+| Choices and labels wrapping unevenly, words cut with room beside them | Export's choices in one row; slash commands, the palette on a phone, a goal's status and the phone bar's name wrap or get the room |
+| Usage tables cut at the right on a phone | Each name on its own line over its six numbers |
+| A card's top edge cutting the message above the answer | A message with under 40 px showing is hidden until the card is opened |
+| "Needs you" with empty room | It lists the question's choices, or the changed files, as far as the room goes |
+| A narrow column at 4K | Goals and a card review use the page width the rest of the app has on a large screen |
+
+**Marked blind, 86 pairs** (70 other pictures of the same screens had not changed and were left out): 6.85 to 7.01, newer better 66, older 8, same 12. By criterion: fit 5.64 to 6.47; the others within 0.1. Laptop 6.85 to 7.06, phone 6.89 to 7.07, 4K 6.77 to 6.88. Scores compare only inside this round.
+
+| Fit alone | Before | After |
+|---|---|---|
+| Browser in the workspace, phone | 5.0 | 8.0 |
+| Projects | 5.0 | 7.0 |
+| Providers, phone | 5.0 | 7.0 |
+| Help | 5.7 | 7.3 |
+| Study review | 5.0 | 6.7 |
+| Palette | 6.0 | 7.2 |
+| Export | 6.3 | 7.0 |
+| Usage tables, phone (second look) | 4.0 | 7.0 |
+
+**The 8 judged worse.** The zone library's buttons wrapped on a phone (2): one row again, then marked better. A quiz at 4K lost its side margins (2): put back, not marked again. Usage on a phone (2): the picture stopped between a name and its numbers; with the whole table in the picture the new one was better in both. The meeting notebook at 4K (2): the picture had kept the zoom of the laptop run before it; opened by hand at 4K nothing moves.
+
+**Left alone:** small words at 4K, the empty Files pane and how a board opens on a phone (questions for the user, above); a code block still scrolls sideways on a phone, since wrapping breaks drawings made of letters. A view the notebook moved is remembered as it is if the app is closed with the notebook open. Stills only, Chromium only, made-up data.
+
+**A full board moves as quickly as before** (24 cards, 8 writing, laptop size, production builds, old and new in turn, 2 to 3 runs each): 95 of 100 frames take 0.3 to 1.1 ms in both while panning, zooming and pinching. Processor share while cards write averaged 9.0% of one core before (6.8 to 11.8) and 10.8% after (8.6 to 12.6), 8 runs each. The page does the same number of layouts and style passes, and taking the new watcher off the cards changed nothing, so no cause was found; it may be this Mac's noise, but a rise of about 2 points is not ruled out.
+
+## Round 36 against 0.23.11, marked blind (24 Dec)
+
+The joined 0.23.13 candidate against the released 0.23.11, by round 35's method: the same made-up data, sides random, the same six criteria. New this time: a window about 1000 px wide, the sidebar's three lists, keyboard focus, start-up, and the archived and usage screens. **Scores compare only inside this round.** 343 pairs, five markers and one stronger one as a check.
+
+| Group | Pairs | 0.23.11 | Round 36 | Newer / older / same better |
+|---|---|---|---|---|
+| All | 343 | 6.53 | 7.13 | 270 / 14 / 59 |
+| Laptop | 130 | 6.63 | 7.26 | 107 / 2 / 21 |
+| About 1000 px wide | 30 | 6.17 | 6.83 | 21 / 6 / 3 |
+| 4K | 66 | 6.20 | 6.90 | 58 / 1 / 7 |
+| Phone | 117 | 6.70 | 7.18 | 84 / 5 / 28 |
+| Dark | 235 | 6.51 | 7.08 | 182 / 9 / 44 |
+| Light | 108 | 6.58 | 7.24 | 88 / 5 / 15 |
+| Sidebar, three lists | 24 | 6.12 | 7.27 | 24 / 0 / 0 |
+| Start-up | 3 | 6.33 | 7.39 | 3 / 0 / 0 |
+| Notebook on a board | 20 | 5.96 | 6.72 | 15 / 4 / 1 |
+| Home, menus, palette | 29 | 6.62 | 7.26 | 23 / 0 / 6 |
+| Grid | 60 | 6.40 | 7.01 | 49 / 1 / 10 |
+| Goals, search, projects | 34 | 6.59 | 7.18 | 28 / 0 / 6 |
+| Panes, first run, help, guest | 23 | 6.33 | 6.86 | 10 / 5 / 8 |
+| Settings and zone editor | 58 | 6.69 | 7.20 | 40 / 0 / 18 |
+| Boards 17, 18, 20 | 18 | 6.76 | 7.26 | 16 / 2 / 0 |
+| Keyboard focus | 13 | 6.74 | 7.23 | 9 / 1 / 3 |
+| Chats and notices | 38 | 6.81 | 7.28 | 35 / 0 / 3 |
+| Study | 23 | 6.67 | 7.03 | 18 / 1 / 4 |
+
+By criterion (old, new, reference apps): consistency 6.76, 7.41, 8.0; hierarchy 5.89, 6.87, 7.2; states 6.80, 7.07, 7.1; wording 6.78, 7.41, 7.6; fit 5.63, 6.28, 7.2; belongs 7.33, 7.72, 7.9. Against the reference apps (9 pairs): 6.96 to their 7.50; ours was preferred in 1, theirs in 6, same 2. The check marked 60 sheets with the sides swapped: the same verdict in 52 of 55 pairs, never the opposite, scores 0.36 apart on average.
+
+Biggest rises: meeting notebook 5.29 to 7.15, first run 5.33 to 7.22, memory 5.83 to 7.42, Boards in the sidebar 5.96 to 7.46. With nothing older to compare: an archived project 7.39, an archived chat 7.22, the archived list 7.11, its notice 7.06, usage by project 6.72.
+
+**Older judged better, 14 pairs.** Boards about 1000 px wide with a note cut at the right, 6; Help lying over Settings, 3; a new notebook on a phone, 2; a meeting's board on a phone, 1; a study project on a phone, 1; small "Needs you" cards on a phone that gave only a time, 1.
+
+**Fixed, and marked again by fresh markers.** Against its own before, 41 pairs: 6.64 to 6.89, newer better 24, older 2, same 15. The table is against 0.23.11, marked apart from that (one marker, 12 pairs; the notebook a second time after a second fix).
+
+| Screen | 0.23.11 | Now | What changed |
+|---|---|---|---|
+| Help from Settings (3) | 5.94 | 6.61 | Settings steps aside while Help is open, and comes back with the focus where it was |
+| A new notebook, phone (2) | 6.00 | 7.33 | it opens filling the screen with Record in the middle; it was a selected card under nine icons. The first try, with Record at the top of a blank page, lost both pairs (6.83 to 6.33) |
+| Study panel (2) | 6.08 | 7.08 | "Your files can't be searched yet" comes after the cards due today |
+| "Needs you" cards far out, phone (2) | 6.00 | 7.00 | a card too small for its question says "Needs you" |
+| Study project, phone (2) | 7.33 | 7.33 | the folder and the tokens share one line |
+| Projects, laptop (1) | 7.00 | 7.50 | the same |
+
+An archived project, against its own before: 6.44 to 7.00 (Archived and Bring back sit in the page's head). In a crowded pane, tabs with under 24 px showing are hidden (they are in the » list, and come into view when the keyboard reaches them). The Settings list fades at its foot; that fade first covered Help on a laptop, so its headings are tighter and every row fits there.
+
+**Of the 14:** Help, the notebook, the study project and "Needs you" (7) are settled: the newer now wins or ties. The meeting's board on a phone (1) is not. The 6 at about 1000 px were partly the picture's fault: they kept the zoom of the laptop run before them. Taken again on a fresh start, 8 pairs: 6.04 to 6.42, newer 6, older 0, same 2; but the check marker preferred the older in 2 of them, since a third note is still cut.
+
+The 2 judged worse than before are the four-pane screen at laptop size, where the board behind happened to be at another zoom; nothing there changed but the hidden tabs.
+
+**Weakest now:** a window opened on the Grid 6.11, a meeting's board 6.26, four panes at once 6.31, windows far out 6.61, a card close up 6.67, skills 6.75, usage by project 6.72.
+
+**Needs a decision, not built**
+- How a board opens in a narrow pane is the same question as on a phone (round 35): at a readable size with its right side cut, or fitted. A board with a meeting on it opens on the meeting's card.
+- Recent lists a goal's chat, its three workers and its board as five rows with nearly the same name. Fold the workers under the goal?
+- A notebook opened on a board covers the words of the page under it.
+- On a phone the "Archived … Undo" notice covers New chat in the drawer.
+- In a 1000 px window the sidebar keeps its 320 px, as okayed, so a chat and a board beside it get little.
+- A reading or a photo could be added before recording in 0.23.11; the notebook card offers them once there is a recording.
+
+**Limits.** Stills only: no motion, hover, pen or speed. Chromium, a mock model and made-up data. The guest page comes from an app built on 23 December. The Automations and Schedules pages were left out. The last small changes to the notebook were marked by one marker.
+
+**Follow-ups, marked again (T276, 24 Dec).** Only the changed screens, against this branch before the change, two fresh markers, 16 pairs each marked twice: 6.12 to 6.29, newer better 18, older 4, same 10. The older ones were all the notebook card on a laptop, which had two bare icons beside its buttons; they became named buttons, and one more marker preferred the new card in 4 of 4 pairs, at the same score (6.92). Scores compare only inside each marking.
+
+| Screen | Before | After | Newer / older / same | What changed |
+|---|---|---|---|---|
+| Archived notice, phone sidebar | 6.17 | 6.67 | 2 / 0 / 0 | it stands at the foot of the sidebar, not on New chat |
+| Archived notices, phone | 5.33 | 5.92 | 2 / 0 / 0 | under the tabs, not on them |
+| Archived notices, laptop | 5.75 | 6.00 | 2 / 0 / 0 | higher up, off Send; the markers judged the board behind, not the notice |
+| Goals window opened on the Grid | 6.00 | 6.44 | 6 / 0 / 0 | "Goals" and its introduction are not said twice |
+| A meeting's board | 6.15 | 6.38 | 6 / 0 / 2 | the card stands above its write-up, its left edge in line |
+| Four panes at once | 5.71 | 5.71 | 0 / 0 / 4 | only the edge of cut code in dark |
+
+Two of the three low marks were partly the pictures' fault. The script had zoomed the Grid by itself, where a real click brings the whole window into view, and the browser had kept a board's view from another screen size, so a meeting's board looked half empty. These pictures use a real click and a first opening. Four panes at once need a decision: on a laptop four columns are too narrow for a chat and a board, whatever is polished inside them.

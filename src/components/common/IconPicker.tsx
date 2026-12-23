@@ -214,7 +214,7 @@ function IconSwatch({
   return (
     <button
       type="button"
-      onClick={onClick}
+      aria-pressed={selected} onClick={onClick}
       title={label}
       className={`flex items-center justify-center rounded p-1.5 transition ${
         selected ? "" : "hover:bg-[var(--color-panel-hover)]"

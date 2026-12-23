@@ -15,7 +15,9 @@ const PREFIX = "ui.";
 
 /** What the `ui` row holds. A key not in the row is at its default. */
 export const UI_KEYS = [
-  "collapsedProjects", // project ids folded in the sidebar
+  "sidebarTab", // "recent" (default) | "projects" | "boards"
+  "openProjects", // project ids the user unfolded in the sidebar; with neither, only the current project is open
+  "collapsedProjects", // project ids the user folded
   "collapsedBranches", // chat ids whose branches are folded
   "sidebarTagFilter", // tag ids the sidebar's chat list is filtered by (any of)
   "sidebarWidth", // px, default 288
@@ -30,8 +32,10 @@ export const UI_KEYS = [
   "study.padCols", // "1" | "2" | …
   "study.sheetCols",
   "study.sheetDensity", // "comfortable" | "compact"
+  "study.shown", // study projects whose Study tab has been opened for the user once
   "home.start", // the home screen's start: "chat" | "side" (side by side) | "research" | "goal" | "board" | "meeting"
   "home.models", // the models Side by side asks: [{providerId, model}]
+  "putAwayNotes", // stop notices dismissed: "<chat id> <when it stopped>"
 ] as const;
 const synced = new Set<string>(UI_KEYS);
 
@@ -63,6 +67,11 @@ let save: ((patch: Row) => void) | null = null;
 // Once a row has been seen or written, a missing one means deleted (back to
 // defaults), not "not moved up yet".
 let moved = cached("rowMoved") === true;
+
+// False until this window has read the row itself: the cache can be older than a change made on another device.
+let rowRead = false;
+export const uiRowRead = () => rowRead;
+export const useUiRowRead = () => useSyncExternalStore(subscribe, uiRowRead);
 
 const emit = () => listeners.forEach((l) => l());
 const subscribe = (l: () => void) => {
@@ -116,8 +125,9 @@ export async function loadUiRow(api: SettingsApi) {
     if (p && typeof p === "object" && !Array.isArray(p)) stored = p;
   } catch { /* unreadable: rewritten from the cache */ }
   if (stored === null && moved && raw === null) stored = {};
+  rowRead = true;
   const up = applyUiRow(stored);
-  if (up) save(up);
+  if (up) { save(up); emit(); }
   moved = true;
   cache("rowMoved", true);
 }

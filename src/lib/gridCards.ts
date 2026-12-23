@@ -14,8 +14,8 @@ export const levelOf = (screenW: number, screenH = Infinity): 0 | 1 | 2 => (scre
 /** A goal's or automation's frame shows its summary (farPlan) while one of its cards, `cardW` wide on the board, is too narrow on screen for its name (one narrow on the board too, till it is as big as it gets). */
 export const FAR_CARD = 116;
 export const isFar = (cardW: number, z: number) => Math.max(cardW, 150) * z < FAR_CARD;
-/** What a summary has to say, for how much of it fits. `big`: how many figures wide its number is, `of`: how many letters say what it is of; `first`: its number before its name (a widget); `word`: how many letters say how it is. */
-export interface FarHas { title: string; big?: number; of?: number; first?: boolean; word?: number; need?: boolean; bar?: boolean; /** How many letters its line has, and whether that is a question for you: that is never cut to a few words. */ now?: number; asks?: boolean; sub?: boolean; rows?: number }
+/** What a summary has to say, for how much of it fits. `big`: how many figures wide its number is, `of`: how many letters say what it is of; `short`: how many figures wide the two are as "1/5"; `first`: its number before its name (a widget); `word`: how many letters say how it is. */
+export interface FarHas { title: string; big?: number; of?: number; short?: number; first?: boolean; word?: number; need?: boolean; bar?: boolean; /** How many letters its line has, and whether that is a question for you: that is never cut to a few words. */ now?: number; asks?: boolean; sub?: boolean; rows?: number }
 export interface FarPlan { pad: number; gap: number; /** Sizes in px: its name, its number, the rest. */ t: number; b: number; s: number; lines: number; /** How it is: under its name, beside it, or only its mark (in its name, or `below` it). */ word: "" | "under" | "beside" | "mark" | "below"; big: boolean; of: boolean; need: boolean; bar: boolean; /** How many lines of what it is at. */ now: number; sub: boolean; rows: number; cols: number; /** Its steps, each only by how it went: beside how it is, or on a line of their own. */ marks: "" | "beside" | "under" }
 /**
  * What a goal, automation, widget or window says from far out, and how big, in `w` by `h` px on screen: a page of its own, laid out
@@ -28,8 +28,9 @@ export function farPlan(w: number, h: number, has: FarHas): FarPlan {
   const s = clamp(12, Math.min(iw / 20, ih / 11), 16), most = clamp(12, Math.min(iw / 9.5, ih / (has.first ? 6 : has.rows ? 5.6 : 4.6)), 26), t = Math.min(most, Math.max(14, iw / (letters + 1.5))) /* a long name is a little smaller before it is cut */, line = t * 1.22;
   const wide = (digits: number) => iw / (Math.max(2, digits) * 0.64), n = has.big || 1, said = has.of ?? 0, small = (iw - 5 - said * 6.6) / (n * 0.64); // its number with what that is of in words of 12 px
   const all = small < 26 ? small : Math.max(26, wide(n + 1 + said * 0.45)), of = said > 0 && all >= 15; // the words go before the number gets small
-  let b = has.big ? clamp(13, Math.min(of ? all : wide(n), ih * (has.first ? 0.62 : 0.3)), has.first ? 84 : 58) : 0;
-  if (has.first && ih - line - gap >= 13) b = Math.min(b, (ih - line - gap) / 1.05); // the number never pushes its own name out
+  let b = has.big ? clamp(13, Math.min(of ? all : wide(has.short ?? n), ih * (has.first ? 0.62 : 0.3)), has.first ? 84 : 58) : 0;
+  const two = letters * t > iw * 0.92 && ih - 2 * line - gap >= 26 ? 2 : 1;
+  if (has.first && ih - line - gap >= 13) b = Math.min(b, (ih - two * line - gap) / 1.05); // the number never pushes its own name out, nor a long one's second line
   let left = ih + gap; // each line brings the gap before it, the first has none
   const take = (want: unknown, tall: number) => { const ok = !!want && left >= tall + gap; if (ok) left -= tall + gap; return ok; };
   const plan: FarPlan = { pad, gap, t, b, s, lines: 1, word: "", big: false, of, need: false, bar: false, now: 0, sub: false, rows: 0, cols: 1, marks: "" };
@@ -42,7 +43,7 @@ export function farPlan(w: number, h: number, has: FarHas): FarPlan {
   plan.need = take(has.need, s * 1.75);
   if (!has.first) plan.big = take(has.big, b * 1.05);
   for (const need = letters * t + (iw < 72 ? 0 : 20); plan.lines && plan.lines < (has.first || has.asks ? 2 : 3) && need > plan.lines * iw * 0.92 && left >= line && !(has.first && !plan.big); ) { plan.lines++; left -= line; }
-  plan.bar = take(has.bar && plan.big, 7);
+  plan.bar = take(has.bar && (plan.big || !has.big), 7);
   if (has.rows) { // its steps, each with its name: as many side by side as it takes to show them all, while a name still reads
     const tall = Math.floor((left - gap) / (s * 1.7)), across = clamp(1, Math.floor(iw / (has.now ? 140 : 88)), 6);
     if (tall > 0 && (!has.now || tall * across >= has.rows)) { // where they would be cut, what it is at now says more
@@ -57,6 +58,25 @@ export function farPlan(w: number, h: number, has: FarHas): FarPlan {
   plan.sub = take(has.sub, s * 1.4);
   return plan;
 }
+/** How tall a summary `w` px wide is drawn where the board is empty under it: a tile its words fit on, not the thin strip its place has shrunk to. */
+export const farTall = (w: number) => Math.min(w * 1.28, Math.max(96, Math.min(w * 0.6, 220)));
+/** How far below its foot (board units) every card, widget, window and automation of a board could go and touch nothing: the least of them all, so a row stays even. A frame or ink right round one ends it too. */
+export function roomUnder(items: readonly BoardItem[]): number {
+  const boxes = items.map(bounds);
+  let room = Infinity;
+  for (const [k, c] of items.entries()) if ((c.t === "chat" && !c.sub) || c.t === "widget" || c.t === "window" || c.t === "auto" || c.t === "notebook") { // a goal's own cards stay as its frame lays them out
+    const foot = c.y + c.h;
+    for (let i = 0; i < boxes.length; i++) {
+      if (i === k) continue;
+      const [x, y, X, Y] = boxes[i];
+      if (X <= c.x + 4 || x >= c.x + c.w - 4 || Y <= foot) continue; // beside it, over it or on it
+      room = Math.min(room, y >= foot ? y - foot : y <= c.y ? Y - foot : 0);
+    }
+    if (room <= ROOM_LEFT) return 0;
+  }
+  return room - ROOM_LEFT;
+}
+const ROOM_LEFT = 12; // kept free, board units
 /** However far out, a card that needs you stays this tall on screen, and this wide. */
 export const NEEDS_MIN: [number, number] = [64, 40];
 /** How big on screen, at zoom `z`, waiting card `it` is drawn: that much at least, but only as far as halfway to the other waiting
@@ -244,16 +264,20 @@ export function needsOrder<T extends { x: number; y: number; w: number; h: numbe
  * chat card an empty "Private chat" box, unless it was given its name to show (an export that includes the chats).
  */
 export function pictureItems(items: BoardItem[]): BoardItem[] {
-  if (!items.some((it) => it.t === "chat" || it.t === "goal" || it.t === "widget" || it.t === "window" || it.t === "auto" || (it.t === "image" && it.from))) return items;
+  if (!items.some((it) => it.t === "chat" || it.t === "goal" || it.t === "widget" || it.t === "window" || it.t === "auto" || it.t === "notebook" || (it.t === "image" && it.from))) return items;
   // shortcut: a goal frame is always a private box in a picture, even when the chats are included; draw its cards once asked
   const shown = new Set(items.flatMap((it) => (it.t === "chat" && it.title !== undefined ? [it.chat] : []))); // an agent's picture shows when its chat does
-  return items.map((it) => ((it.t === "chat" && it.title === undefined) || it.t === "goal" || it.t === "widget" || it.t === "window" || it.t === "auto" || (it.t === "image" && it.from && !shown.has(it.from)) ? { t: "chat", chat: "", x: it.x, y: it.y, w: it.w, h: it.h, ...(it.pg ? { pg: it.pg } : {}) } : it));
+  return items.map((it) => ((it.t === "chat" && it.title === undefined) || it.t === "goal" || it.t === "widget" || it.t === "window" || it.t === "auto" || it.t === "notebook" || (it.t === "image" && it.from && !shown.has(it.from)) ? { t: "chat", chat: "", x: it.x, y: it.y, w: it.w, h: it.h, ...(it.pg ? { pg: it.pg } : {}) } : it));
 }
 
 // ── Step 2: cards you use (the real chat inside a card) ──
 
 /** Under this size on screen a card shows its still words, not the real chat (it is too small to read or type in). */
 export const READ_MIN: [number, number] = [300, 220];
+/** The size on screen a chat card is brought to when you go into it, as far as the board has room: its words and its message box both have a place. */
+export const USE_MIN: [number, number] = [400, 290];
+/** The box card `c` takes while you are in it: a low one (a goal's finished step is one line) grows down to where a chat fits. */
+export const usedBox = <T extends { w: number; h: number }>(c: T): T => (c.h >= c.w * 0.7 ? c : { ...c, h: c.w * 0.725 });
 /** How many cards keep their real chat ready at once (the last you used); the rest go back to still cards. */
 export const LIVE_DEFAULT = 4;
 
@@ -268,8 +292,8 @@ export function readingView(c: { x: number; y: number; w: number; h: number }, W
   const big = sw >= min[0] && sh >= min[1], L = clear.l, T = clear.t, w = W - L - clear.r, h = H - T - clear.b, inSight = sx >= L && sy >= T && sx + sw <= L + w && sy + sh <= T + h;
   if (big && inSight) return null;
   const m = Math.min(pad, w / 16, h / 16), fit = Math.min((w - 2 * m) / c.w, (h - 2 * m) / c.h);
-  const least = Math.max(READ_MIN[0] / c.w, READ_MIN[1] / c.h) * 1.001; // a hair over: a rounding under it and the chat would not show
-  const z = Math.max(least, big ? Math.min(v.z, fit) : Math.min(fit, Math.max(1, v.z)));
+  const least = Math.max(min[0] / c.w, min[1] / c.h) * 1.001; // a hair over: a rounding under it and the chat would not show
+  const z = Math.max(least, big ? Math.min(v.z, fit) : Math.min(fit, Math.max(1, v.z, min[0] / c.w, min[1] / c.h)));
   return { x: L + Math.max(0, (w - c.w * z) / 2) - c.x * z, y: T + Math.min(h - c.h * z, (h - c.h * z) / 2) - c.y * z, z };
 }
 
@@ -302,7 +326,7 @@ export function landingView(b: Box, W: number, H: number, v: View, { l, t: top, 
 export function overCards(items: BoardItem[]): { items: number[]; cards: number[] } {
   const cards: number[] = [], out: number[] = [];
   items.forEach((it, i) => {
-    if (it.t === "chat" || it.t === "widget" || it.t === "window") { cards.push(i); return; }
+    if (it.t === "chat" || it.t === "widget" || it.t === "window" || it.t === "notebook") { cards.push(i); return; }
     if (!cards.length || it.t === "frame" || it.t === "goal" || it.t === "auto") return;
     const b = bounds(it);
     if (cards.some((k) => { const c = items[k] as BoardChat; return b[0] < c.x + c.w && b[2] > c.x && b[1] < c.y + c.h && b[3] > c.y; })) out.push(i);
@@ -414,7 +438,7 @@ export function goalSize(n: number): [number, number] {
 }
 
 // ── Step 5: review cards ──
-// What waits for your yes (a tool approval, an agent's question, changes staged for review, a goal's card ready for your
+// What waits for your yes (a tool approval, an agent's question, changes staged for review, a goal's card waiting for you
 // look) is a card beside what it belongs to: the chat's card, or the goal's frame. Laid out here; nothing of it is stored.
 
 export type ReviewKind = "approval" | "question" | "changes" | "goal";
@@ -438,7 +462,7 @@ export function reviewWord(kind: ReviewKind, n = 1): string {
     case "approval": return n > 1 ? `${n} tools wait for your yes` : "A tool waits for your yes";
     case "question": return "A question for you";
     case "changes": return n === 1 ? "1 change to look over" : `${n} changes to look over`;
-    case "goal": return "Ready for your look";
+    case "goal": return "Waiting for you";
   }
 }
 

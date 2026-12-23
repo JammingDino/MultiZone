@@ -9,9 +9,9 @@
 use notify::{RecommendedWatcher, RecursiveMode};
 use notify_debouncer_mini::{new_debouncer, DebounceEventResult, Debouncer};
 use serde::Serialize;
-use std::collections::BTreeSet;
+use std::collections::{BTreeMap, BTreeSet};
 use std::path::{Path, PathBuf};
-use std::time::Duration;
+use std::time::{Duration, Instant};
 use tauri::{AppHandle, Emitter, State};
 
 use crate::error::{AppError, AppResult};
@@ -30,12 +30,16 @@ pub struct DirEntry {
     pub modified_ms: Option<u64>,
 }
 
-/// The directory the chat's file tools resolve paths against, if it has one.
+/// The directory the chat's file tools resolve paths against, if it has one. `""`: it was the chat's own copy of a
+/// project (a goal's, a competition's), cleared away since, so there is nothing to list or watch.
 #[tauri::command]
 pub async fn chat_working_dir(
     state: State<'_, AppState>,
     chat_id: String,
 ) -> AppResult<Option<String>> {
+    if crate::checkpoints::gone_copy(&state.db, &chat_id).await?.is_some() {
+        return Ok(Some(String::new()));
+    }
     crate::commands::messages::resolve_working_dir(&state.db, &chat_id).await
 }
 
@@ -167,9 +171,49 @@ fn list_dir_now(path: String) -> AppResult<Vec<DirEntry>> {
 /// still reported; only what happens inside it is not.
 const QUIET_DIRS: &[&str] = &[".git", "node_modules", "target", "dist", "__pycache__", ".venv"];
 
-// ponytail: one watch for the one window; key it by window label if there are ever several.
-static EXPLORER_WATCH: std::sync::Mutex<Option<Debouncer<RecommendedWatcher>>> =
-    std::sync::Mutex::new(None);
+/// A panel that has not asked again for this long is gone (its tab closed, or its device left).
+/// Over two beats of a throttled background tab (FilesPanel asks every 30 s).
+const PANEL_LEASE: Duration = Duration::from_secs(150);
+
+/// Who is watching what: one watch per folder, however many Files panels (this window's, a
+/// browser tab's, a phone's) show it, and none once no panel does.
+struct Leases<W> {
+    panels: BTreeMap<String, (PathBuf, Instant)>,
+    watches: BTreeMap<PathBuf, W>,
+    sweeping: bool,
+}
+
+impl<W> Leases<W> {
+    const fn new() -> Self {
+        Leases { panels: BTreeMap::new(), watches: BTreeMap::new(), sweeping: false }
+    }
+
+    /// Point `panel` at `root` (`None`: it closed). A folder that can't be watched changes nothing.
+    fn set(&mut self, panel: &str, root: Option<PathBuf>, now: Instant, watch: impl FnOnce(&Path) -> AppResult<W>) -> AppResult<()> {
+        match root {
+            Some(root) => {
+                if !self.watches.contains_key(&root) {
+                    let w = watch(&root)?;
+                    self.watches.insert(root.clone(), w);
+                }
+                self.panels.insert(panel.to_string(), (root, now));
+            }
+            None => {
+                self.panels.remove(panel);
+            }
+        }
+        self.sweep(now);
+        Ok(())
+    }
+
+    fn sweep(&mut self, now: Instant) {
+        self.panels.retain(|_, (_, seen)| now.duration_since(*seen) < PANEL_LEASE);
+        let panels = &self.panels;
+        self.watches.retain(|root, _| panels.values().any(|(r, _)| r == root));
+    }
+}
+
+static EXPLORER: std::sync::Mutex<Leases<Debouncer<RecommendedWatcher>>> = std::sync::Mutex::new(Leases::new());
 
 /// The folders whose listing changed, for a batch of changed paths: each
 /// path's parent, deduped, skipping any inside a quiet folder below `root`.
@@ -186,22 +230,38 @@ fn changed_dirs(root: &Path, paths: impl IntoIterator<Item = PathBuf>) -> Vec<St
     out.into_iter().collect()
 }
 
-/// Watch the explorer's root recursively and emit `files-changed` with the
-/// folders whose listing changed. Replaces the last watch; `None` stops it.
+/// Watch a Files panel's root recursively and emit `files-changed` with the
+/// folders whose listing changed. `panel` is the caller's own id; `None` for
+/// the root drops it. A panel asks again every 30 s while it is open.
 ///
 /// Sync on purpose: sync commands run in the order they arrive, so the stop a
-/// closing tree sends cannot land after the watch the next one starts.
+/// closing tree sends cannot land before the watch it started.
 #[tauri::command]
-pub fn watch_dir(app: AppHandle, root: Option<String>) -> AppResult<()> {
-    let Some(root) = root else {
-        *EXPLORER_WATCH.lock().unwrap() = None;
-        return Ok(());
-    };
-    let root = PathBuf::from(root);
-    if !root.is_dir() {
-        return Err(AppError::Invalid(format!("{} isn't a folder", root.display())));
+pub fn watch_dir(app: AppHandle, id: String, root: Option<String>) -> AppResult<()> {
+    let root = root.map(PathBuf::from);
+    if let Some(r) = root.as_ref().filter(|r| !r.is_dir()) {
+        return Err(AppError::Invalid(format!("{} isn't a folder", r.display())));
     }
-    let base = root.clone();
+    let mut leases = EXPLORER.lock().unwrap();
+    leases.set(&id, root, Instant::now(), |root| watch(app, root))?;
+    // A tab that closes says nothing, so something has to notice its lease running out.
+    if !leases.sweeping && !leases.panels.is_empty() {
+        leases.sweeping = true;
+        std::thread::spawn(|| loop {
+            std::thread::sleep(PANEL_LEASE / 2);
+            let mut leases = EXPLORER.lock().unwrap();
+            leases.sweep(Instant::now());
+            if leases.panels.is_empty() {
+                leases.sweeping = false;
+                break;
+            }
+        });
+    }
+    Ok(())
+}
+
+fn watch(app: AppHandle, root: &Path) -> AppResult<Debouncer<RecommendedWatcher>> {
+    let base = root.to_path_buf();
     let mut debouncer = new_debouncer(Duration::from_millis(300), move |res: DebounceEventResult| {
         let Ok(events) = res else { return };
         let dirs = changed_dirs(&base, events.into_iter().map(|e| e.path));
@@ -212,11 +272,9 @@ pub fn watch_dir(app: AppHandle, root: Option<String>) -> AppResult<()> {
     .map_err(|e| AppError::Other(format!("watching {}: {e}", root.display())))?;
     debouncer
         .watcher()
-        .watch(&root, RecursiveMode::Recursive)
+        .watch(root, RecursiveMode::Recursive)
         .map_err(|e| AppError::Other(format!("watching {}: {e}", root.display())))?;
-    // Swapped in only once it is watching, so a bad root leaves the last watch alone.
-    *EXPLORER_WATCH.lock().unwrap() = Some(debouncer);
-    Ok(())
+    Ok(debouncer)
 }
 
 /// What the panel's viewer gets for a file (0.17.9).
@@ -340,6 +398,8 @@ pub async fn write_workspace_file(path: String, content: String, modified_ms: Op
     if !p.is_file() {
         return Err(AppError::Invalid(format!("{path} is not an existing file")));
     }
+    // The lock agents' edits take: one of theirs between the check below and the write would be lost.
+    let _lease = crate::tools::filesystem::lease(&[p.to_path_buf()]).await;
     // By name: digits in a path (an error code, to `lib/errors.ts`) had this read as a server's fault.
     let name = |p: &Path| p.file_name().unwrap_or_default().to_string_lossy().into_owned();
     let now = tokio::fs::metadata(p).await.ok().and_then(|m| saved_at(&m));
@@ -467,6 +527,24 @@ mod tests {
         let (content, binary) = decode_text(&png);
         assert!(binary, "a PNG header is not text");
         assert!(!content.is_empty(), "and the viewer still gets something to show");
+    }
+
+    /// Two panels on two folders are both watched; a folder's watch goes with its last panel,
+    /// whether it closed or just went quiet.
+    #[test]
+    fn every_open_panel_keeps_its_watch() {
+        let mut l: Leases<()> = Leases::new();
+        let t = Instant::now();
+        let root = |p: &str| Some(PathBuf::from(p));
+        let watched = |l: &Leases<()>| l.watches.keys().map(|p| p.display().to_string()).collect::<Vec<_>>();
+        l.set("desk", root("/a"), t, |_| Ok(())).unwrap();
+        l.set("phone", root("/b"), t, |_| Ok(())).unwrap();
+        l.set("tab", root("/b"), t, |_| panic!("already watched")).unwrap();
+        assert_eq!(watched(&l), ["/a", "/b"]);
+        l.set("phone", None, t, |_| Ok(())).unwrap();
+        assert_eq!(watched(&l), ["/a", "/b"]);
+        l.set("desk", root("/a"), t + PANEL_LEASE, |_| Ok(())).unwrap(); // the tab never said goodbye
+        assert_eq!(watched(&l), ["/a"]);
     }
 
     /// A new `node_modules` shows up in its parent; what an install writes

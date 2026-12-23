@@ -86,7 +86,7 @@ mod tests {
     use super::*;
 
     fn prov(url: &str, max: Option<i64>) -> Provider {
-        Provider { id: url.into(), name: "P".into(), base_url: url.into(), api_key: None, default_model: None, created_at: 0, max_parallel: max }
+        Provider { id: url.into(), name: "P".into(), base_url: url.into(), api_key: None, default_model: None, created_at: 0, max_parallel: max, updated_at: 0 }
     }
 
     #[test]

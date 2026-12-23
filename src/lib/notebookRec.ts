@@ -34,6 +34,8 @@ export function usePageRecs(): ReadonlyMap<string, PageRec> {
   useSyncExternalStore(hear, () => version);
   return recs;
 }
+/** The same for what is not a component. */
+export const pageRecs = (): ReadonlyMap<string, PageRec> => recs;
 export const setSent = (id: string, sent: PageRec["sent"]) => put(id, { rec: null, sent });
 
 /** The words as they are spoken, from the newest audio every few seconds, sent to the speech model dictation uses. A preview only; Stop's transcript is the truth. Off unless `notebookLiveWords`; with no speech model it says so once, quietly. */
@@ -95,6 +97,18 @@ async function recoverRecs() {
     });
   }
 }
+
+/** A notebook deleted, itself or with its board, while this page records it: the microphone is let go and nothing is kept. */
+async function letGo() {
+  for (const [id, r] of [...recs]) {
+    if (r.sent || !(await api.getNotebook(id).then(() => false, isNotFound))) continue;
+    put(id, null);
+    void r.rec?.stop();
+    void dropParts(id);
+  }
+}
+void api.onNotebooksChanged((e) => { if (e.deleted) void letGo(); });
+void api.onBoardsChanged((e) => { if (e.deleted) void letGo(); });
 
 /** One go at a time: a second press of Record or Stop waits for the first. */
 const going = new Map<string, Promise<Notebook>>();

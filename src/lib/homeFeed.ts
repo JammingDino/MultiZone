@@ -4,8 +4,11 @@
  * the choosing and ordering are tested (scripts/home-feed.test.mjs).
  */
 
-export type HomeKind = "chat" | "board" | "notebook" | "goal";
-export type NeedWhat = "approval" | "question" | "stopped" | "limit" | "review" | "capped";
+import { goalStatus } from "./goals.ts";
+import type { RunNews } from "./runNews.ts";
+
+export type HomeKind = "chat" | "board" | "notebook" | "goal" | "automation" | "study";
+export type NeedWhat = "approval" | "question" | "stopped" | "limit" | "review" | "capped" | "run";
 
 export interface HomeRow {
   key: string;
@@ -19,6 +22,8 @@ export interface HomeRow {
   zoneId?: string | null;
   /** A goal's items done and in all. */
   progress?: [number, number];
+  /** The chat an automation's run is in; none opens Automations. */
+  chatId?: string | null;
 }
 
 export interface FeedChat {
@@ -44,15 +49,18 @@ export interface FeedInput {
   /** Runs that stopped and wait for you: closed mid-run, provider gone, spending limit. */
   stopped: Record<string, "closed" | "outage" | "limit">;
   goals: FeedGoal[];
+  /** Stopped chats whose last message had nothing back: there is nothing to resume. */
+  unanswered?: Set<string>;
   boards: FeedBoard[];
+  /** Automations' runs that failed or wait for you. */
+  runs?: RunNews[];
+  /** Study projects' cards due now, and when that was read. */
+  study?: { projectId: string; due: number; at: number }[];
   projectName: (id: string | null) => string | undefined;
   lastLines: boolean;
 }
 
 const UNTITLED_BOARD = /^untitled( board)?$/i;
-const GOAL_STATUS: Record<string, string> = {
-  planning: "Planning", running: "Working", paused: "Paused", done: "Done", capped: "Stopped at its limit", cancelled: "Cancelled",
-};
 
 /** Every row the list could show, needs first (newest first), then the rest newest first. */
 export function homeRows(f: FeedInput): { needs: HomeRow[]; rest: HomeRow[] } {
@@ -83,10 +91,21 @@ export function homeRows(f: FeedInput): { needs: HomeRow[]; rest: HomeRow[] } {
       : q !== undefined
       ? { what: "question", text: locked ? "Asks you something" : `Asks: ${q}`, action: "Answer" }
       : stop === "limit"
-      ? { what: "limit", text: "Stopped at its spending limit", action: "Open" }
-      : { what: "stopped", text: stop === "outage" ? "The model stopped answering" : "Stopped when MultiZone closed", action: "Resume" };
+      ? { what: "limit", text: "Stopped at its token limit", action: "Open" }
+      : { what: "stopped", text: stop === "outage" ? "The model stopped answering" : "Stopped when MultiZone closed", action: f.unanswered?.has(id) ? "Try again" : "Resume" };
     rows.push(row);
     seen.add(id);
+  }
+  // An automation's run by the automation's name: its chat's own line is the prompt, which says nothing of how it went.
+  for (const n of f.runs ?? []) {
+    if (n.chatId && seen.has(n.chatId)) continue;
+    const locked = !!n.chatId && f.locked(n.chatId);
+    const text = !locked ? n.text : n.what === "waiting" ? "Waiting for you" : "Last run failed";
+    rows.push({
+      key: `run:${n.runId}`, kind: "automation", id: n.triggerId, title: n.name, detail: text, at: n.at, chatId: n.chatId,
+      ...(n.what === "waiting" && { need: { what: "run" as const, text, action: "Answer" } }),
+    });
+    if (n.chatId) seen.add(n.chatId);
   }
   for (const h of recent) {
     const c = byId.get(h.id);
@@ -106,11 +125,15 @@ export function homeRows(f: FeedInput): { needs: HomeRow[]; rest: HomeRow[] } {
   for (const g of f.goals) {
     const row: HomeRow = {
       key: `goal:${g.id}`, kind: "goal", id: g.id, title: g.title, at: g.updatedAt, progress: [g.itemsMerged, g.itemsTotal],
-      detail: `${GOAL_STATUS[g.status] ?? g.status}${g.itemsTotal ? ` · ${g.itemsMerged} of ${g.itemsTotal} ${g.kind === "general" ? "done" : "merged"}` : ""}`,
+      detail: `${goalStatus(g)}${g.itemsTotal ? ` · ${g.itemsMerged} of ${g.itemsTotal} ${g.kind === "general" ? "done" : "merged"}` : ""}`,
     };
-    if (g.openCards > 0) row.need = { what: "review", text: `${g.openCards} ${g.openCards === 1 ? "card" : "cards"} to look at`, action: "Review" };
+    if (g.openCards > 0) row.need = { what: "review", text: `${g.openCards} waiting for you`, action: "Review" };
     else if (g.status === "capped") row.need = { what: "capped", text: "Stopped at its spending limit", action: "Open" };
     rows.push(row);
+  }
+  for (const s of f.study ?? []) {
+    if (s.due <= 0) continue;
+    rows.push({ key: `study:${s.projectId}`, kind: "study", id: s.projectId, title: `${s.due} card${s.due === 1 ? "" : "s"} due`, detail: f.projectName(s.projectId) ?? null, at: s.at });
   }
   const newest = (a: HomeRow, b: HomeRow) => b.at - a.at;
   return { needs: rows.filter((r) => r.need).sort(newest), rest: rows.filter((r) => !r.need).sort(newest) };

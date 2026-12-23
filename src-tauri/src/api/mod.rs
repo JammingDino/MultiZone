@@ -43,7 +43,7 @@ pub mod routes;
 
 use crate::commands::chats::CHAT_COLS;
 const MSG_COLS: &str =
-    "id, chat_id, role, content, tool_calls, tool_call_id, reasoning, zone_id, active_zone_id, edited, created_at, consult_id, agents_asked, author, author_id, author_icon";
+    "id, chat_id, role, content, tool_calls, tool_call_id, reasoning, zone_id, active_zone_id, edited, created_at, consult_id, agents_asked, author, author_id, author_icon, recalled_memories";
 
 /// Cheap-to-clone state shared by every request handler.
 #[derive(Clone)]
@@ -195,12 +195,27 @@ fn serve(listener: tokio::net::TcpListener, router: Router) -> ApiHandle {
 ///
 /// Auth is satisfied with a token minted for this one call: the bearer token
 /// exists to keep strangers off the socket, and there is no socket here.
-pub(crate) async fn call_in_process(
+pub(crate) async fn call_in_process(app: AppHandle, ctx: &EngineCtx, agent: &FromAgent, method: &str, path_and_query: &str, body: Option<serde_json::Value>) -> crate::error::AppResult<(u16, String)> {
+    in_process(app, ctx, agent, method, path_and_query, body, false).await
+}
+
+/// On a request that only asks whether the route would refuse it: the route's own checks run (`h::dry_run`), its handler never does.
+#[derive(Clone, Copy)]
+pub(crate) struct DryRun;
+
+/// [`call_in_process`], writing nothing: what the route would answer a refusal with, or 304 when its checks let it through.
+pub(crate) async fn ask_in_process(app: AppHandle, ctx: &EngineCtx, agent: &FromAgent, method: &str, path_and_query: &str, body: Option<serde_json::Value>) -> crate::error::AppResult<(u16, String)> {
+    in_process(app, ctx, agent, method, path_and_query, body, true).await
+}
+
+async fn in_process(
     app: AppHandle,
     ctx: &EngineCtx,
+    agent: &FromAgent,
     method: &str,
     path_and_query: &str,
     body: Option<serde_json::Value>,
+    dry: bool,
 ) -> crate::error::AppResult<(u16, String)> {
     use tower::ServiceExt;
 
@@ -232,7 +247,10 @@ pub(crate) async fn call_in_process(
         .map_err(|e| AppError::Invalid(format!("could not build the request: {e}")))?;
     // Nothing on a socket can put this here, so a route can tell a model
     // from the user's own script holding the same kind of token.
-    request.extensions_mut().insert(FromAgent);
+    request.extensions_mut().insert(agent.clone());
+    if dry {
+        request.extensions_mut().insert(DryRun);
+    }
 
     let response = crate::chat_lock::as_agent(build_router(state).oneshot(request))
         .await
@@ -260,9 +278,13 @@ pub(crate) async fn call_in_process(
 /// Set on a request [`call_in_process`] makes for `app_control` — a model, not
 /// a person. The token alone cannot say: the user's own scripts use the static
 /// token too, and may do what a model may not (lengthen the chat-lock idle
-/// time, see `chat_lock::agent_may_set_idle`).
-#[derive(Clone, Copy)]
-pub(crate) struct FromAgent;
+/// time, see `chat_lock::agent_may_set_idle`). It holds the chat the model is in.
+#[derive(Clone, Debug)]
+pub(crate) struct FromAgent {
+    pub chat: String,
+    /// The zone it answers as there; none: the chat's own.
+    pub zone: Option<String>,
+}
 
 /// What a guest's board save may weigh (the shared board's own limit is fixed: 8 MB).
 pub(crate) const BOARD_BODY: usize = 32 << 20;
@@ -387,6 +409,7 @@ fn build_router(state: ApiState) -> Router {
         .route("/api/runs/:id", axum::routing::delete(h::delete_saved_run))
         .route("/api/runs/:id/render", post(h::render_saved_run))
         .route("/api/chats/:id", axum::routing::delete(h::delete_chat))
+        .route("/api/chats/:id/archive", post(h::set_chat_archived))
         .route("/api/chats/:id/lock", post(h::lock_chat))
         .route("/api/chats/:id/unlock", post(h::unlock_chat))
         .route("/api/chat-locks", get(h::chat_lock_status))
@@ -409,6 +432,8 @@ fn build_router(state: ApiState) -> Router {
         .route("/api/notebooks/:id", get(h::get_notebook).patch(h::update_notebook).delete(h::delete_notebook))
         .route("/api/notebooks/:id/audio", get(h::get_notebook_audio).put(h::set_notebook_audio).delete(h::delete_notebook_audio).layer(axum::extract::DefaultBodyLimit::max(560 * 1024 * 1024)))
         .route("/api/notebooks/:id/process", post(h::process_notebook))
+        .route("/api/notebooks/:id/card", post(h::place_notebook_card))
+        .route("/api/notebooks/:id/pages", post(h::lay_out_notebook))
         .route("/api/notebooks/:id/record", post(h::start_notebook_recording))
         .route("/api/notebooks/:id/record/stop", post(h::stop_notebook_recording))
         .route("/api/notebooks/:id/record/level", get(h::notebook_recording_level))
@@ -419,6 +444,7 @@ fn build_router(state: ApiState) -> Router {
         .route("/api/reminders/:id", axum::routing::patch(h::update_reminder).delete(h::delete_reminder))
         .route("/api/reminders/:id/schedule", post(h::schedule_reminder))
         .route("/api/reminders/:id/automation", post(h::run_reminder_automation))
+        .route("/api/boards/:id/pin", post(h::pin_board))
         .route("/api/boards/:id/desk", post(h::board_desk))
         .route("/api/boards/:id/cards", post(h::board_add_card))
         .route("/api/boards/:id/grid", post(h::board_fill))
@@ -474,6 +500,7 @@ fn build_router(state: ApiState) -> Router {
         .route("/api/chats/:id/plan-tree", get(h::plan_tree))
         .route("/api/chats/:id/events", get(h::list_session_events))
         .route("/api/chats/:id/title", post(h::rename_chat))
+        .route("/api/chats/:id/pin", post(h::pin_chat))
         .route("/api/chats/:id/generate-title", post(h::generate_title))
         .route("/api/chats/:id/compact", post(h::compact_chat))
         .route("/api/schedules", get(h::list_scheduled_runs).post(h::upsert_scheduled_run))
@@ -516,6 +543,7 @@ fn build_router(state: ApiState) -> Router {
         .route("/api/goals/:id/changes", get(h::goal_changes))
         .route("/api/goals/:id/apply", post(h::apply_goal_changes))
         .route("/api/goals/:id/resume", post(h::resume_goal))
+        .route("/api/goals/:id/merge", get(h::goal_merge_preview).post(h::merge_goal))
         .route("/api/goals/:id/cancel", post(h::cancel_goal))
         .route("/api/goals/:id/checkin", post(h::check_in_goal))
         .route("/api/goals/:id/items", get(h::goal_items).post(h::set_goal_items))
@@ -599,6 +627,7 @@ fn build_router(state: ApiState) -> Router {
         .route("/api/fs/stat", get(h::stat_path))
         .route("/api/fs/context", get(h::path_context))
         .route("/api/fs/list", get(h::list_dir))
+        .route("/api/fs/watch", post(h::watch_dir))
         .route("/api/fs/recent-folders", get(h::recent_folders))
         .route("/api/home/chats", get(h::home_chats))
         .route("/api/fs/file", get(h::read_workspace_file).put(h::write_workspace_file))
@@ -716,6 +745,7 @@ fn build_router(state: ApiState) -> Router {
         .route("/api/quick/open-in-main", post(h::quick_open_in_main))
         .route("/api/tool-usage", get(h::tool_usage).delete(h::reset_tool_usage))
         .route("/api/usage", get(h::lifetime_usage))
+        .route("/api/usage/projects", get(h::usage_by_project))
         .route("/api/usage/history", get(h::usage_history))
         .route("/api/usage/trends", get(h::usage_trends))
         .route("/api/usage/nudge/dismiss", post(h::usage_nudge_dismiss))
@@ -768,6 +798,8 @@ fn build_router(state: ApiState) -> Router {
         None => protected,
     };
     let protected = protected
+        // Innermost, so a dry run passes the same doors (auth, chat locks) as the call it asks about.
+        .route_layer(middleware::from_fn_with_state(state.clone(), h::dry_run))
         // Inside auth (route layers wrap outward), so a stranger is told
         // "unauthorized" rather than which chats are locked.
         .route_layer(middleware::from_fn_with_state(state.db.clone(), chat_lock_mw))
@@ -805,6 +837,7 @@ fn build_router(state: ApiState) -> Router {
         .route("/guest/board", get(crate::remote::share::board_page))
         .route("/api/guest/join", post(crate::remote::share::join_route).route_layer(middleware::from_fn(crate::remote::funnel::join_limit)))
         .merge(guest)
+        .layer(middleware::from_fn(never_on_a_dry_run))
         .merge(protected)
         .layer(middleware::from_fn_with_state(state.clone(), notify_gui_mw))
         .layer(middleware::from_fn(json_errors_mw))
@@ -816,6 +849,14 @@ fn build_router(state: ApiState) -> Router {
         None => router.layer(middleware::from_fn(crate::remote::local::lan_host_check)),
     };
     router.with_state(state)
+}
+
+/// The routes with no `h::dry_run` in front of them: a dry run stops here, before their handlers.
+async fn never_on_a_dry_run(req: axum::extract::Request, next: Next) -> Response {
+    if req.extensions().get::<DryRun>().is_some() {
+        return StatusCode::NOT_MODIFIED.into_response();
+    }
+    next.run(req).await
 }
 
 /// The routes that ask for no token answer our own pages only: the phone app, a page this address served, and a page
@@ -1133,7 +1174,18 @@ async fn list_zones(State(st): State<ApiState>, Query(q): Query<std::collections
     Ok(Json(crate::commands::zones::zones_in(&st.db, all).await?))
 }
 
-async fn list_projects(State(st): State<ApiState>) -> ApiResult<Json<Vec<Project>>> {
+/// `?archived=true|false`; left out: every row, archived ones among them.
+fn archived_query(q: &std::collections::HashMap<String, String>) -> Result<Option<bool>, ApiError> {
+    q.get("archived")
+        .map(|v| v.parse::<bool>().map_err(|_| ApiError(AppError::Invalid("`archived` takes true or false".into()))))
+        .transpose()
+}
+
+async fn list_projects(
+    State(st): State<ApiState>,
+    Query(q): Query<std::collections::HashMap<String, String>>,
+) -> ApiResult<Json<Vec<Project>>> {
+    let archived = archived_query(&q)?;
     // The command's own column list, so a column added to `Project` cannot
     // leave this route failing to decode rows — which it did, from the 0.14.5
     // check commands until study mode noticed.
@@ -1146,6 +1198,8 @@ async fn list_projects(State(st): State<ApiState>) -> ApiResult<Json<Vec<Project
     .fetch_all(&st.db)
     .await
     .map_err(AppError::from)?;
+    let mut rows = rows;
+    rows.retain(|p| archived.is_none_or(|a| p.archived_at.is_some() == a));
     Ok(Json(rows))
 }
 
@@ -1159,7 +1213,11 @@ async fn list_tags(State(st): State<ApiState>) -> ApiResult<Json<Vec<Tag>>> {
     Ok(Json(rows))
 }
 
-async fn list_chats(State(st): State<ApiState>) -> ApiResult<Json<Vec<Chat>>> {
+async fn list_chats(
+    State(st): State<ApiState>,
+    Query(q): Query<std::collections::HashMap<String, String>>,
+) -> ApiResult<Json<Vec<Chat>>> {
+    let archived = archived_query(&q)?;
     let rows = sqlx::query_as::<_, Chat>(&format!(
         "SELECT {CHAT_COLS} FROM chats ORDER BY updated_at DESC"
     ))
@@ -1167,6 +1225,15 @@ async fn list_chats(State(st): State<ApiState>) -> ApiResult<Json<Vec<Chat>>> {
     .await
     .map_err(AppError::from)?;
     let mut rows = rows;
+    if let Some(a) = archived {
+        let gone: std::collections::HashSet<String> = sqlx::query_scalar(&format!("{}SELECT id FROM gone", crate::archive::GONE))
+            .fetch_all(&st.db)
+            .await
+            .map_err(AppError::from)?
+            .into_iter()
+            .collect();
+        rows.retain(|c| gone.contains(&c.id) == a);
+    }
     // A tab or device that unlocked a chat sees its title; the token never holds an unlock.
     crate::chat_lock::redact(&st.db, &mut rows, true).await?;
     Ok(Json(rows))
@@ -1211,8 +1278,12 @@ struct CreateChatBody {
 /// The window's chat (project defaults, the knowledge default), titled when asked.
 async fn create_chat(
     State(st): State<ApiState>,
+    agent: Option<axum::Extension<FromAgent>>,
     Json(body): Json<CreateChatBody>,
 ) -> ApiResult<Json<Chat>> {
+    if let Some(axum::Extension(agent)) = &agent {
+        credentials::chat_made(&st.db, agent, body.project_id.as_deref(), body.zone_id.as_deref()).await?;
+    }
     let chat = crate::commands::chats::insert_titled_chat(&st.db, body.zone_id, body.project_id, body.title.as_deref()).await?;
     Ok(Json(chat))
 }
@@ -1225,10 +1296,14 @@ struct ZoneBody {
 
 async fn set_chat_zone(
     State(st): State<ApiState>,
+    agent: Option<axum::Extension<FromAgent>>,
     Path(chat_id): Path<String>,
     Json(body): Json<ZoneBody>,
 ) -> ApiResult<StatusCode> {
     crate::commands::messages::require_chat(&st.db, &chat_id).await?;
+    if agent.is_some() {
+        credentials::chat_rezoned(&st.db, &chat_id, &body.zone_id).await?;
+    }
     crate::commands::chats::set_zone(&st.db, &chat_id, Some(&body.zone_id)).await?;
     // Keep an open GUI in sync.
     let _ = st.app.emit("chat-zone-updated", json!({ "chatId": chat_id, "zoneId": body.zone_id }));
@@ -1237,9 +1312,13 @@ async fn set_chat_zone(
 
 async fn add_perspective(
     State(st): State<ApiState>,
+    agent: Option<axum::Extension<FromAgent>>,
     Path(chat_id): Path<String>,
     Json(body): Json<ZoneBody>,
 ) -> ApiResult<StatusCode> {
+    if agent.is_some() {
+        credentials::chat_rezoned(&st.db, &chat_id, &body.zone_id).await?;
+    }
     crate::commands::chats::add_perspective(&st.db, &chat_id, &body.zone_id).await?;
     Ok(StatusCode::NO_CONTENT)
 }
@@ -1778,9 +1857,7 @@ async fn resume(
     let ctx = st.engine();
     // Refused before the stream opens, so a caller hears why rather than
     // reading an empty event stream.
-    if crate::commands::messages::resume::turn_to_resume(&st.db, &chat_id, true).await.is_none() {
-        return Err(ApiError(AppError::Invalid("Nothing to resume: this chat's last run finished.".into())));
-    }
+    crate::commands::messages::resume::resumable(&st.db, &chat_id).await?;
 
     if q.wait {
         let start = now_ts();
@@ -2101,6 +2178,20 @@ mod open_route_tests {
             assert_eq!(app.clone().oneshot(req.body(Body::empty()).unwrap()).await.unwrap().status().as_u16(), status, "{origin:?}");
         }
         assert_eq!(include_str!("mod.rs").matches(".route_layer(middleware::from_fn(own_pages_only))").count(), 5, "health, pair, pair/request, and twice in this test");
+    }
+
+    /// A dry run asks what a call would answer and must not make it: every route has `h::dry_run` or this in front of it.
+    #[tokio::test]
+    async fn a_dry_run_reaches_no_handler() {
+        let app = Router::new().route("/api/pair/request", post(|| async { "made" })).layer(middleware::from_fn(never_on_a_dry_run));
+        let ask = || Request::post("/api/pair/request").body(Body::empty()).unwrap();
+        assert_eq!(app.clone().oneshot(ask()).await.unwrap().status(), 200);
+        let mut dry = ask();
+        dry.extensions_mut().insert(DryRun);
+        assert_eq!(app.oneshot(dry).await.unwrap().status(), 304);
+        let src = include_str!("mod.rs");
+        let open = src.find(".layer(middleware::from_fn(never_on_a_dry_run))\n        .merge(protected)").expect("the open routes and the guests' stand behind it");
+        assert!(src[..open].contains(".merge(guest)") && !src[open + 60..].split("fn never_on_a_dry_run").next().unwrap().contains(".route("), "none is added after it");
     }
 
     #[test]

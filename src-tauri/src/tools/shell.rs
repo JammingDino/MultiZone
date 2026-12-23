@@ -202,8 +202,8 @@ pub async fn run(args: &Value, zone_config: &Value, project_dir: Option<&str>, c
 
     for cand in &candidates {
         let mut cmd = Command::new(&cand.prog);
-        cmd.args(&cand.args)
-            .stdin(if cand.stdin.is_some() { Stdio::piped() } else { Stdio::null() })
+        crate::util::program::shell_args(cmd.as_std_mut(), &cand.prog, &cand.args);
+        cmd.stdin(if cand.stdin.is_some() { Stdio::piped() } else { Stdio::null() })
             .stdout(Stdio::piped())
             .stderr(Stdio::piped())
             // Kill the child if we drop it (e.g. on timeout) so it doesn't orphan.
@@ -216,7 +216,7 @@ pub async fn run(args: &Value, zone_config: &Value, project_dir: Option<&str>, c
             cmd.envs(env.iter().filter_map(|(k, v)| v.as_str().map(|v| (k, v))));
         }
         // Its own process group, so a timeout or Stop ends what the shell
-        // started too, not only the shell (see `Group`).
+        // started too, not only the shell (see `children::Tree`).
         #[cfg(unix)]
         cmd.process_group(0);
 
@@ -254,7 +254,7 @@ pub async fn run(args: &Value, zone_config: &Value, project_dir: Option<&str>, c
 
     #[cfg(unix)] // on Windows the job would also end, at a plain quit, what a finished command left running
     crate::util::children::track(child.id());
-    let mut group = Group(child.id());
+    let mut group = crate::util::children::Tree(child.id());
     // Read the pipes as the command runs, so a timeout still returns what it
     // printed (a test runner's last lines say how far it got).
     let deadline = Instant::now() + Duration::from_secs(timeout_secs);
@@ -281,6 +281,7 @@ pub async fn run(args: &Value, zone_config: &Value, project_dir: Option<&str>, c
         }
         Ok(Err(e)) => Ok(json!({ "error": e.to_string(), "error_kind": "runtime" }).to_string()),
         Err(_) => {
+            drop(group); // before the shell: with that gone, what it started can't be found on Windows
             let _ = child.kill().await;
             let _ = timeout(Duration::from_millis(500), readers).await;
             let mut v = json!({
@@ -298,23 +299,6 @@ pub async fn run(args: &Value, zone_config: &Value, project_dir: Option<&str>, c
     };
     unfinished.chat = None;
     result
-}
-
-/// Kills a command's process group unless disarmed: on a timeout, and when
-/// the call is dropped (Stop, 0.23.2), whatever the shell started goes too.
-/// `kill(1)` with a negative pid, as `terminal::kill_tree`, from a Drop.
-struct Group(Option<u32>);
-impl Drop for Group {
-    fn drop(&mut self) {
-        #[cfg(unix)]
-        if let Some(pid) = self.0 {
-            let _ = std::process::Command::new("kill")
-                .args(["-KILL", &format!("-{pid}")])
-                .stdout(Stdio::null())
-                .stderr(Stdio::null())
-                .status();
-        }
-    }
 }
 
 /// The call's `timeout`, else the zone's, else the default. A call may go up to

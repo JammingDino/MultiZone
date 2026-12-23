@@ -9,8 +9,10 @@
  * the backend's own are) passes through; anything else gets a generic headline.
  * The raw text is always kept, because it is what goes in a bug report.
  *
- * Pure and dependency-free so `scripts/errors.test.mjs` can import it directly.
+ * Pure, with one pure import, so `scripts/errors.test.mjs` can import it directly.
  */
+
+import { classifyUnreachable } from "./unreachable.ts";
 
 export type ErrorAction = "settings" | "retry" | null;
 
@@ -104,8 +106,18 @@ function classifyRest(s: string, body: string): Fallback | null {
     return rule("The database is busy", "Try again in a moment.", "retry");
 
   // Reaching a server.
-  if (/connection refused|os error 10061|dns|timed out|timeout|unreachable|error sending request|tcp connect|network|failed to fetch/.test(s))
-    return rule("Couldn't connect", "Check the address and your connection. If it's a local server like Ollama or LM Studio, make sure it's running.", "retry");
+  if (/connection refused|os error 10061|dns|timed out|timeout|unreachable|error sending request|tcp connect|network|failed to fetch/.test(s)) {
+    const at = classifyUnreachable(body);
+    return rule(
+      at?.name ? `Couldn't connect to ${at.name}` : "Couldn't connect",
+      at?.local === false
+        ? "Check your internet connection, and the provider's address."
+        : at?.local
+          ? "Check the server is running, and the address."
+          : "Check the address and your connection. If it's a server on your own computer or network, make sure it's running.",
+      "retry",
+    );
+  }
   if (/no provider|no default model|zone has no provider/.test(s))
     return rule("No model is picked", "Pick a provider and model in Settings.", "settings");
   if (/\b50[0-4]\b|overloaded|bad gateway|service unavailable/.test(s))
@@ -138,6 +150,9 @@ export function friendlyError(e: unknown, fallback: Fallback = GENERIC): Friendl
   return { ...fallback, raw };
 }
 
+/** The message inside a provider's raw reply, for a line about a failure told outside its own chat. */
+export const providerSaid = (raw: string): string | undefined => /"message"\s*:\s*"((?:[^"\\]|\\.)*)"/.exec(raw)?.[1];
+
 /**
  * The error's own words without `AppError`'s prefix, as a sentence, however
  * long: for messages the backend wrote for the user that may list several
@@ -164,15 +179,20 @@ export const isGuestsLimit = (message: string) => message.includes("for all its 
  * What a failed answer's card says and offers. `lane` is the side answer it is about, none for the chat's own;
  * `shared` is false once the chat is known not to be.
  */
-export function failedAnswer(message: string, fallback: Fallback, lane?: string, shared?: boolean): FriendlyError {
+export function failedAnswer(message: string, fallback: Fallback, lane?: string, shared?: boolean, kept?: boolean): FriendlyError {
   const f = friendlyError(message, fallback);
   const limit = isGuestsLimit(message);
   const stopped = shared === false;
+  const button = kept ? "Resume" : "Retry";
   // What a zone says to another's `ask_zone` belongs to the answer that asked: there is nothing to restart by itself.
   if (lane?.includes("~")) return { ...f, hint: limit ? `${stopped ? "Sharing has stopped. Retry" : "Raise it under Share, then retry"} the answer that asked for this one.` : f.hint, action: f.action === "retry" ? null : f.action };
   if (!limit) return f;
   const hint = stopped
-    ? "Sharing has stopped, so there is no limit now. Retry still answers the guest, with only the tools guests get."
-    : `Raise it under Share, then press Retry to ${lane ? "run this answer again" : "go on from here"}.`;
+    ? `Sharing has stopped, so there is no limit now. ${button} still answers the guest, with only the tools guests get.`
+    : `Raise it under Share, then press ${button} to go on from here.`;
   return { ...f, hint, action: "retry" };
 }
+
+/** What a schedule's row says after "Last ran …". One stopped at a spending limit ran fine: its words start "Paused:". */
+export const lastRunProblem = (error: string): string =>
+  `${error.startsWith("Paused:") ? "" : "failed: "}${friendlyError(error).headline}`;

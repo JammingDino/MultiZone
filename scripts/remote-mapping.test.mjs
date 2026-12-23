@@ -12,6 +12,7 @@ import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 import {
   buildRequest,
+  changesList,
   BODY_IS_ARGUMENT,
   errorMessage,
   fillPath,
@@ -87,6 +88,7 @@ test("a GET puts what is left in the query string", () => {
 test("a null argument is left out rather than sent as the string 'null'", () => {
   const req = request("list_session_events", { chatId: "c1", limit: null });
   assert.equal(req.url, `${BASE}/api/chats/c1/events`);
+  assert.equal(request("list_session_events", { chatId: "c1", limit: null, kind: "cancelled" }).url, `${BASE}/api/chats/c1/events?kind=cancelled`);
 });
 
 test("a POST puts what is left in the body", () => {
@@ -329,4 +331,10 @@ test("a browser names itself by browser and address", () => {
   assert.equal(browserDeviceName("Mozilla/5.0 (Macintosh) Gecko/20100101 Firefox/131.0"), "Firefox");
   assert.equal(browserDeviceName("Mozilla/5.0 (Macintosh) AppleWebKit/605.1.15 Version/18.0 Safari/605.1.15"), "Safari");
   assert.equal(browserDeviceName("curl/8", null), "Browser");
+});
+
+test("a change made in the computer's own window is told to phones and other windows, a look is not (T271)", () => {
+  for (const c of ["upsert_zone", "delete_zone", "upsert_project", "upsert_tag", "upsert_skill", "set_skill_enabled", "upsert_provider", "upsert_mcp_server", "delete_mcp_server"])
+    assert.ok(changesList(ROUTE_MAP[c]), c);
+  for (const c of ["list_zones", "list_projects", "list_mcp_servers", "send_message", "no_such_command"]) assert.equal(changesList(ROUTE_MAP[c]), null, c);
 });

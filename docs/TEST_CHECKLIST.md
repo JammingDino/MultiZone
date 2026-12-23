@@ -76,7 +76,7 @@ Test on a machine (or VM/fresh user profile) that has never run MultiZone.
 - [ ] `glob` and `grep` (once `find_files` and `search_file_text`) return correct paths and line numbers
 - [ ] 🔁 **Search consolidation**: the zone editor's Web category lists *only* `smart_search`, `smart_fetch`, `smart_crawl`, `http_request` — no "legacy" search entry, no separate "Read a web page"
 - [ ] 🔁 A zone saved before the change (one whose `tools_enabled` still contains `web_search` or `extract`) still has working search and page-reading after upgrade
-- [ ] 🔁 Settings → Search shows no provider dropdown, endpoint, or API key field
+- [ ] 🔁 Settings → Runs → Web search shows no provider dropdown or API key field
 - [ ] `smart_search` returns results; blocking one engine does not produce a false empty
 - [ ] `smart_fetch` reads an HTML page and a PDF; a JS-only page reports *why* rather than returning blank
 - [ ] Terminals: start a long-running process, write to it, read incrementally, stop it — and confirm what it *spawned* also dies
@@ -173,15 +173,16 @@ Needs two builds: install version N, then publish N+1.
 - [ ] The zone control shows the zone name only; the model id is on its tooltip and on every menu row
 - [ ] No project/tag bar or header chip (gone with the header in 34c2841): the project (with its colour) and tags are set in Workspace → Chat
 - [ ] Opening the first chat animates rather than cuts; returning to the landing view animates too
-- [ ] With the OS set to reduce motion, every one of those animations is off — including the splash's stroke draw
+- [ ] With the OS set to reduce motion, every one of those animations is off; the start-up animation is then the still mark, whichever is picked
 - [ ] 🖥️ **Launch in light mode shows no dark flash**, and no panel changes colour after the window appears
 - [ ] 🔁 **Interface font size is correct on the first frame** — set it to 22px, restart, and confirm without opening Settings → Appearance (this used to appear to need that visit)
 - [ ] A custom font is the first text drawn, not Inter replaced by it a beat later
 - [ ] 🔁 **Opening Settings → Appearance changes nothing on screen.** Compare the section headers before and after: the app used to run on Segoe UI until that tab's preset previews happened to pull Inter down, and every glyph in the app then changed
 - [ ] The landing greeting varies between visits and suits the hour — check the small hours, the morning and late evening
 - [ ] 🖥️ **Touch/stylus: the window drags by its title bar**, follows the contact without lag, and a maximized window restores and then follows. Double-tap still maximizes/restores, a tap does not leave the bar stuck, and mouse dragging is unchanged
-- [ ] The boot splash draws the accent-coloured mark and is gone inside a second; a click, tap or keypress skips it immediately
-- [ ] The splash does not reappear when the window is reloaded mid-session, and never appears twice
+- [ ] 🖥️ 🔁 **Opening the app never shows a window of plain colour**: with a start-up animation the window comes with its first frame, with None it comes with the app in it; maximised too, and the extra windows of a second screen
+- [ ] Each start-up animation (Settings → Appearance) plays on the theme's own background in the accent colour and ends on the same M as the app fades in; a click, tap or keypress skips it immediately
+- [ ] It does not reappear when the window is reloaded mid-session, and never appears twice
 - [ ] ⚙️ Clearing the webview's localStorage (or a fresh install) launches on the defaults with no stale palette or size
 
 ## 11d. Tool visuals & editing (0.13.0)
@@ -214,12 +215,10 @@ so what needs eyes is the rendering and the approval path.
 - [ ] The same against a **non-vision** model: a title still appears rather than a blank
 - [ ] A message with both an image and text still titles from the text
 
-**Session log in the PDF (0.13.4)**
+**PDF export detail**
 
-- [ ] Settings → Appearance → Chat export carries **Append the session log**, and it is **off** on a fresh install and on an existing one that has never seen it
-- [ ] With it off, a PDF export ends at the conversation — no "Session log" table
-- [ ] With it on, the log is appended, timed from the first event
-- [ ] The Markdown export still carries its own log section either way — the setting is PDF-only
+- [ ] Settings → Appearance → Chat export offers *Every step*, *Condensed* and *Text only*, and the PDF follows the choice
+- [ ] The Markdown export still carries its own log section
 
 **The rest of the families, and export (0.13.3)**
 
@@ -269,16 +268,16 @@ cut, smart-compaction rules); none of it has been seen in the Tauri shell.
 
 **Compaction and rolling context**
 
-- [ ] The compact button → *Smart compact* moves the context meter down, with the transcript unchanged on screen
-- [ ] *Summarize* still works from the same popover
+- [ ] The Context panel → *Trim* moves the context meter down, with the transcript unchanged on screen
+- [ ] *Summarise* still works from the same panel
 - [ ] After a smart compaction the next turn's request (Replay → a tool call's input) shows trimmed output and hidden inputs for old calls only
-- [ ] Set a chat's rolling context to ~8k and run a long tool-heavy task: old messages drop out, the model calls `mark_important`, and the notes appear in the popover
+- [ ] Set a chat's rolling context to ~8k and run a long tool-heavy task: old messages drop out, the model calls `mark_important`, and the notes appear in the Context panel
 - [ ] 🔁 A rolling chat never fails with "tool must follow tool_calls" — the cut never splits a call from its result
 - [ ] The task you sent survives even after everything around it is forgotten
 
 **Dictation on this computer**
 
-- [ ] Settings → Dictation → *Download and use* with Base (English): progress shows, then *In use for dictation*
+- [ ] Settings → Dictation → Dictation on this computer → *Download and use* with Base (English): progress shows, then *In use for dictation*
 - [ ] The mic button transcribes with no provider configured anywhere, and no console window flashes up
 - [ ] Live partials appear while speaking, and the first dictation after launch starts only one `whisper-server` (Task Manager)
 - [ ] Cancel mid-download leaves no half file; a second attempt succeeds

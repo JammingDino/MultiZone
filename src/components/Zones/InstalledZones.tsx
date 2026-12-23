@@ -8,6 +8,7 @@ import type { Zone } from "@/lib/types";
 import { getZoneIcon } from "@/lib/zoneIcons";
 import { exportZoneJson, zoneTeamName } from "@/lib/zoneLibrary";
 import { reportError } from "@/lib/reportError";
+import { ZONE_GOES, useConfirmDelete } from "@/components/common/ConfirmDelete";
 import { NavGroup, navItemClass } from "@/components/common/NavRail";
 import { useZoneModel } from "@/lib/useZoneModel";
 
@@ -74,6 +75,7 @@ export function useZoneActions({
   const [menu, setMenu] = useState<{ zone: Zone; x: number; y: number } | null>(null);
   const [renamingId, setRenamingId] = useState<string | null>(null);
   const [renameValue, setRenameValue] = useState("");
+  const [ask, dialog] = useConfirmDelete();
 
   function openMenu(zone: Zone, ev: React.MouseEvent) {
     ev.preventDefault();
@@ -101,6 +103,7 @@ export function useZoneActions({
 
   async function onDelete(zone: Zone) {
     setMenu(null);
+    if (!(await ask({ name: zone.name, detail: ZONE_GOES }))) return;
     try {
       await api.deleteZone(zone.id);
       await refreshZones();
@@ -132,7 +135,7 @@ export function useZoneActions({
       onShare={() => { const z = menu.zone; setMenu(null); openPacks({ share: { zoneIds: [z.id], name: z.name } }); }}
       onDelete={() => onDelete(menu.zone)}
     />
-  ) : null;
+  ) : dialog;
 
   return {
     openMenu,
@@ -247,7 +250,7 @@ export function InstalledZones({
             return (
               <button
                 key={z.id}
-                onClick={() => onOpen(z.id)}
+                aria-current={activeZoneId === z.id || undefined} onClick={() => onOpen(z.id)}
                 onContextMenu={(e) => actions.openMenu(z, e)}
                 className={`flex w-full items-center gap-2.5 rounded-lg px-2 py-1.5 text-left hover:bg-[var(--color-panel-hover)] ${
                   activeZoneId === z.id ? "bg-[var(--color-panel-hover)]" : ""
@@ -301,8 +304,6 @@ export function ZoneContextMenu({
   x: number; y: number; onClose: () => void;
   onEdit: () => void; onRename: () => void; onExport: () => void; onShare?: () => void; onDelete: () => void;
 }) {
-  // Deleting a zone can't be undone, so the first click only arms it.
-  const [armed, setArmed] = useState(false);
   return (
     <Popover
       open
@@ -319,8 +320,8 @@ export function ZoneContextMenu({
         <div className="my-1 border-t border-[var(--color-border)]" />
         <MenuItem
           icon={<Trash2 size={13} />}
-          label={armed ? "Click again to delete" : "Delete…"}
-          onClick={armed ? onDelete : () => setArmed(true)}
+          label="Delete…"
+          onClick={onDelete}
           danger
         />
       </div>

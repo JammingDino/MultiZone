@@ -15,6 +15,9 @@ pub struct Provider {
     /// (1 for a local or private one, else no limit), 0 = no limit, n = n. See `provider_queue`.
     #[sqlx(default)]
     pub max_parallel: Option<i64>,
+    /// 0: not saved since the column came, or read by a query that leaves it out.
+    #[sqlx(default)]
+    pub updated_at: i64,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize, sqlx::FromRow)]
@@ -148,6 +151,10 @@ pub struct Chat {
     pub lock_kind: Option<String>,
     pub created_at: i64,
     pub updated_at: i64,
+    /// When it was pinned to the top of the sidebar's Recent list; null: it isn't.
+    pub pinned_at: Option<i64>,
+    /// When it was archived; null: it is in the lists.
+    pub archived_at: Option<i64>,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize, sqlx::FromRow)]
@@ -196,6 +203,8 @@ pub struct Project {
     pub review: Option<String>,
     pub created_at: i64,
     pub updated_at: i64,
+    /// When it was archived; null: it is in the lists.
+    pub archived_at: Option<i64>,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize, sqlx::FromRow)]
@@ -410,6 +419,10 @@ pub struct Message {
     pub author_id: Option<String>,
     #[sqlx(default)]
     pub author_icon: Option<String>,
+    /// JSON list of the ids of the memories recalled for this answer's turn. The owner's alone.
+    #[sqlx(default)]
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub recalled_memories: Option<String>,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize, sqlx::FromRow)]

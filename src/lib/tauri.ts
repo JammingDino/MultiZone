@@ -2,10 +2,12 @@
 // directly; they are now the transport, which is those two functions on the
 // desktop and HTTP + SSE when this window is a remote for one. Every binding
 // below is unchanged — that was the point of there being a single seam.
-import { invoke, invokeJson, listen, isRemote, type UnlistenFn } from "@/lib/remote/transport";
+import { invoke, invokeJson, listen, isRemote, THIS_WINDOW, type UnlistenFn } from "@/lib/remote/transport";
 import { convertFileSrc, invoke as shellInvoke, isTauri } from "@tauri-apps/api/core";
 import { noteLocalSend } from "@/lib/stickToBottom";
+import { plainGoal } from "@/lib/goals";
 import { goneIsDone, settledIsDone } from "@/lib/goneIsDone";
+import { ownWrites } from "@/lib/ownWrites";
 import type { ProcessUse } from "@/lib/idleUse";
 import type { PdfReadPage } from "@/lib/pdf";
 import type { RecEvent } from "@/lib/boardPages";
@@ -20,6 +22,7 @@ import type {
   TurnState,
   PlanUsage,
   UsageHistory,
+  ProjectUsage,
   UsageTrends,
   ZoneSnapshot,
   DirEntry,
@@ -120,8 +123,11 @@ import type {
 
 // Providers
 export const listProviders = () => invoke<Provider[]>("list_providers");
-export const upsertProvider = (provider: Partial<Provider> & { name: string; baseUrl: string }) =>
-  invoke<Provider>("upsert_provider", { provider });
+/** `readAt` as for `upsertZone`. */
+export const upsertProvider = (provider: Partial<Provider> & { name: string; baseUrl: string }, readAt?: number) => {
+  provider = { ...provider, updatedAt: readAt };
+  return invoke<Provider>("upsert_provider", { provider });
+};
 export const deleteProvider = (id: string) => goneIsDone(invoke<void>("delete_provider", { id }));
 export const fetchModels = (providerId: string) =>
   invoke<string[]>("fetch_models", { providerId });
@@ -131,8 +137,14 @@ export const fetchModels = (providerId: string) =>
 export const listZones = (all = false) => invoke<Zone[]>("list_zones", { all });
 /** Makes a zone that belongs to one chat one of the user's own. */
 export const keepZone = (id: string) => invoke<void>("keep_zone", { id });
-export const upsertZone = (zone: Partial<Zone> & { name: string; model: string }) =>
-  invoke<Zone>("upsert_zone", { zone });
+/**
+ * With `readAt`, the `updatedAt` it was read with, a zone changed since is not written over ("stale: …"). Without it, it is:
+ * the one in `zone` is only what a caller that spreads a stored zone happens to carry. The same for projects, tags, skills, providers and MCP servers.
+ */
+export const upsertZone = (zone: Partial<Zone> & { name: string; model: string }, readAt?: number) => {
+  zone = { ...zone, updatedAt: readAt };
+  return invoke<Zone>("upsert_zone", { zone });
+};
 export const deleteZone = (id: string) => goneIsDone(invoke<void>("delete_zone", { id }));
 /** Zones standing down behind their fallback, and their probes (0.22). */
 export const listZoneFallbacks = () => invoke<ZoneFallback[]>("list_zone_fallbacks");
@@ -168,7 +180,8 @@ export const deleteScheduledRun = (id: string) => goneIsDone(invoke<void>("delet
 export const runScheduledNow = (id: string) => invoke<void>("run_scheduled_now", { id });
 
 // Triggers and Google (docs/TRIGGERS.md)
-export const listTriggers = () => invoke<import("./types").Trigger[]>("list_triggers");
+/** `all`: the schedules too (kind "schedule", `asSchedule`). */
+export const listTriggers = (all = false) => invoke<import("./types").Trigger[]>("list_triggers", { all });
 export const upsertTrigger = (trigger: import("./types").TriggerInput) =>
   invoke<import("./types").Trigger>("upsert_trigger", { trigger });
 export const deleteTrigger = (id: string) => goneIsDone(invoke<void>("delete_trigger", { id }));
@@ -177,8 +190,8 @@ export const setTriggerEnabled = (id: string, enabled: boolean) =>
 /** `ask`: Run once, which asks before anything that sends, writes or runs a command. */
 export const fireTrigger = (id: string, event?: Record<string, unknown>, ask = false) =>
   invoke<{ runId: string }>("fire_trigger", { id, event: event ?? null, ask });
-export const listTriggerRuns = (opts: { triggerId?: string; status?: string; limit?: number } = {}) =>
-  invoke<import("./types").TriggerRun[]>("list_trigger_runs", { triggerId: opts.triggerId ?? null, status: opts.status ?? null, limit: opts.limit ?? null });
+export const listTriggerRuns = (opts: { triggerId?: string; status?: string; limit?: number; all?: boolean } = {}) =>
+  invoke<import("./types").TriggerRun[]>("list_trigger_runs", { triggerId: opts.triggerId ?? null, status: opts.status ?? null, limit: opts.limit ?? null, all: opts.all ?? false });
 /** `step`: which one this answers, by its number, when two paths wait at once. */
 export const answerTriggerApproval = (id: string, approve: boolean, note?: string, again?: boolean, step?: number) =>
   invoke<import("./types").TriggerRun>("answer_trigger_approval", { id, approve, note: note ?? null, again: again ?? false, step: step ?? null });
@@ -244,6 +257,8 @@ export const brainSetOptout = (kind: "chat" | "project", id: string, excluded: b
 export const createChat = (zoneId: string | null, projectId?: string | null) =>
   invoke<Chat>("create_chat", { zoneId, projectId: projectId ?? null });
 /** `ifUntitled`: only while the chat still has its "New Chat" title (automatic names). */
+/** Pinned to the top of the sidebar's Recent list, or not. */
+export const setChatPinned = (chatId: string, pinned: boolean) => invoke<void>("set_chat_pinned", { chatId, pinned });
 export const renameChat = (id: string, title: string, ifUntitled?: boolean) =>
   invoke<void>("rename_chat", { id, title, ifUntitled: ifUntitled ?? null });
 export const setChatZone = (id: string, zoneId: string | null) =>
@@ -289,8 +304,8 @@ export const requestPlanStop = (planId: string) =>
   invoke<void>("request_plan_stop", { planId });
 export const planTree = (chatId: string) =>
   invoke<Plan[]>("plan_tree", { chatId });
-export const listSessionEvents = (chatId: string, limit?: number) =>
-  invoke<SessionEvent[]>("list_session_events", { chatId, limit: limit ?? null });
+export const listSessionEvents = (chatId: string, limit?: number, kind?: string) =>
+  invoke<SessionEvent[]>("list_session_events", { chatId, limit: limit ?? null, kind: kind ?? null });
 
 export const setChatProject = (chatId: string, projectId: string | null) =>
   invoke<void>("set_chat_project", { chatId, projectId });
@@ -346,9 +361,14 @@ export const branchChat = (
 
 // Projects
 export const listProjects = () => invoke<Project[]>("list_projects");
-export const upsertProject = (project: Partial<Project> & { name: string }) =>
-  invoke<Project>("upsert_project", { project });
-/** Delete a project. `deleteChats` false (default) moves its chats to Ungrouped; true deletes them too. */
+export const setChatArchived = (chatId: string, archived: boolean) => invoke<void>("set_chat_archived", { chatId, archived });
+/** Tokens and cost by project over the last `days` days; null: all time. */
+export const usageByProject = (days: number | null) => invoke<ProjectUsage>("usage_by_project", { days });
+export const upsertProject = (project: Partial<Project> & { name: string; archived?: boolean }, readAt?: number) => {
+  project = { ...project, updatedAt: readAt };
+  return invoke<Project>("upsert_project", { project });
+};
+/** Delete a project. `deleteChats` false (default) moves its chats out of it; true deletes them too. */
 export const deleteProject = (id: string, deleteChats = false) =>
   goneIsDone(invoke<void>("delete_project", { id, deleteChats }));
 
@@ -431,7 +451,7 @@ export function onSharePresence(handler: (e: { chatId: string; people: import(".
 
 // Goals (docs/GOALS.md): multi-day code goals; a lead plans, workers build in git worktrees.
 export const listGoals = () => invoke<import("./goals").GoalSummary[]>("list_goals");
-export const getGoal = (id: string) => invoke<import("./goals").GoalDetail>("get_goal", { id });
+export const getGoal = (id: string) => invoke<import("./goals").GoalDetail>("get_goal", { id }).then(plainGoal);
 export const createGoal = (goal: import("./goals").GoalInput) => invoke<import("./goals").GoalDetail>("create_goal", { goal });
 /** Estimate a plan before it starts, from finished items like each one: ranges once 3 are alike, else just how many. */
 export const estimateGoal = (plan: { kind?: string; items: { title: string; detail?: string }[]; model?: string; maxWorkers?: number; capUsd?: number }) =>
@@ -446,7 +466,7 @@ export const saveGoalTemplate = (id: string, name: string, keepFolder?: boolean)
 export const goalsWeek = (week?: string, id?: string) =>
   id ? invoke<import("./goals").WeekSummary>("goal_summary", { id, week }) : invoke<import("./goals").WeekSummary>("goals_summary", { week });
 export const goalChanges = (id: string) => invoke<import("./goals").GoalChanges>("goal_changes", { id });
-export const applyGoalChanges = (id: string) => invoke<{ applied: string[] }>("apply_goal_changes", { id });
+export const applyGoalChanges = (id: string, tree?: string) => invoke<{ applied: string[] }>("apply_goal_changes", { id, tree });
 export const pauseGoal = (id: string) => invoke<import("./goals").Goal>("pause_goal", { id });
 export const resumeGoal = (id: string, capUsd?: number) => invoke<import("./goals").Goal>("resume_goal", { id, capUsd });
 export const cancelGoal = (id: string) => invoke<import("./goals").Goal>("cancel_goal", { id });
@@ -454,7 +474,7 @@ export const cancelGoal = (id: string) => invoke<import("./goals").Goal>("cancel
 export const deleteGoal = (id: string, deleteBoard = false) => goneIsDone(invoke<void>("delete_goal", { id, deleteBoard }));
 export const checkInGoal = (id: string) => invoke<void>("check_in_goal", { id });
 export const setGoalItems = (id: string, items: { title: string; detail?: string; model?: string }[]) => invoke<import("./goals").GoalItem[]>("set_goal_items", { id, items });
-export const answerGoalCard = (id: string, answer: { rating?: number; ticked?: boolean; comment?: string }) =>
+export const answerGoalCard = (id: string, answer: { rating?: number; ticked?: boolean; comment?: string; waiting?: boolean }) =>
   invoke<import("./goals").GoalCard>("answer_goal_card", { id, ...answer });
 /** A goal changed; `notify` is a notice for the user (something needs them, or a check-in). */
 export function onGoalsChanged(handler: (e: { id: string; notify?: { title: string; body: string } }) => void): Promise<UnlistenFn> {
@@ -469,10 +489,12 @@ export const getBoard = (boardId: string, since?: { rev: number; of: number }) =
 export const getBoardPicture = (hash: string) => invoke<{ hash: string; src: string }>("get_board_picture", { hash });
 /** A pasted picture put beside the board first: its item's `src` is then the `blob:<hash>` this answers, so no save carries it. */
 export const putBoardPicture = (boardId: string, src: string) => invoke<{ hash: string; src: string }>("put_board_picture", { boardId, src });
+/** Pinned to the top of the sidebar's Recent list, or not. */
+export const setBoardPinned = (boardId: string, pinned: boolean) => invoke<void>("set_board_pinned", { boardId, pinned });
 export const createBoard = (title: string, projectId?: string) => invoke<Board>("create_board", { title, projectId });
 /** The item kinds past the first twelve this app draws, sent with every save: a save that leaves one of them out deletes it,
  * where an older app's (which can't draw it, so never sends it) keeps it. */
-export const BOARD_KNOWS = ["chat", "goal", "widget", "window", "auto"];
+export const BOARD_KNOWS = ["chat", "goal", "widget", "window", "auto", "notebook"];
 /** Put a chat on a board as a live card: at x, y (board units), else in the next free place of a grid of cards. */
 /** Shows goal `goalId` on a board in detail: on `boardId`, else its own results board, else a new board named after it. */
 export const addBoardGoal = (goalId: string, boardId: string | null, at: { x?: number; y?: number; w?: number; h?: number; page?: number } = {}) =>
@@ -490,7 +512,10 @@ export const addBoardAuto = (triggerId: string, boardId: string | null, at: { x?
 export const stopTriggerRun = (id: string) => invoke<import("./types").TriggerRun>("stop_trigger_run", { id });
 /** Retry a run that failed, from the step that failed, or start one that was skipped. */
 export const retryTriggerRun = (id: string) => invoke<import("./types").TriggerRun>("retry_trigger_run", { id });
-export const retryGoalItem = (id: string, itemId: string) => invoke<import("./goals").GoalItem>("retry_goal_item", { id, itemId });
+export const retryGoalItem = (id: string, itemId: string, capUsd?: number) => invoke<import("./goals").GoalItem>("retry_goal_item", { id, itemId, capUsd });
+export type GoalMerge = { into: string; from: string; files: number; merged: boolean };
+export const goalMergePreview = (id: string) => invoke<GoalMerge>("goal_merge_preview", { id });
+export const mergeGoal = (id: string) => invoke<Omit<GoalMerge, "merged">>("merge_goal", { id });
 export const addBoardCard = (boardId: string, chatId: string, at: { x?: number; y?: number; w?: number; h?: number; page?: number } = {}) =>
   invoke<{ board: Board; item: import("./types").BoardChat }>("add_board_card", { boardId, chatId, tab: null, x: at.x ?? null, y: at.y ?? null, w: at.w ?? null, h: at.h ?? null, page: at.page ?? null });
 /** Put tab `tab` on a board as a window (The Grid, step 7): `chatId` is the chat a workspace section is about, else "". */
@@ -530,19 +555,27 @@ export const deleteBoardAudio = (boardId: string) => invoke<Board>("delete_board
 export const importDpoBoard = (path: string, projectId?: string) =>
   invoke<{ board: Board; imported: number; dropped: Record<string, number> }>("import_dpo_board", { path, projectId });
 /** The API asked to go into a chat card on a board (its real chat, in place), or to give the keys back to the board. */
-export function onBoardCard(handler: (e: { id: string; chat: string | null; tab?: string | null; on: boolean }) => void) {
-  return listen<{ id: string; chat: string | null; tab?: string | null; on: boolean }>("board-card", (e) => handler(e.payload));
+type CardEvent = { id: string; chat: string | null; tab?: string | null; notebook?: string; ms?: number | null; on: boolean };
+export function onBoardCard(handler: (e: CardEvent) => void) {
+  return listen<CardEvent>("board-card", (e) => handler(e.payload));
 }
 /** The API asked for a board to go into, or out of, Present mode. */
 export function onBoardPresent(handler: (e: { id: string; on: boolean; page: number | null }) => void) {
   return listen<{ id: string; on: boolean; page: number | null }>("board-present", (e) => handler(e.payload));
 }
 // Meeting notebooks (docs/NOTEBOOK.md) and the reminders their to-dos become.
-export const listNotebooks = (boardId?: string) => invoke<Notebook[]>("list_notebooks", { boardId });
+/** `brief`: without what was said and added at the bench (`segments`, `lines`, `entries` and `timeline` are empty). */
+export const listNotebooks = (boardId?: string, brief?: boolean) => invoke<Notebook[]>("list_notebooks", { boardId, brief });
 export const getNotebook = (notebookId: string) => invoke<Notebook>("get_notebook", { notebookId });
 /** `new`: another recording on the board (pages of its own); without it the board's first is answered. */
-export const createNotebook = (opts: { title?: string; boardId?: string; projectId?: string; new?: boolean }) => invoke<Notebook>("create_notebook", opts);
+/** `card`: where its card goes on the board (left out: the next free place); `false`: the caller puts it there. */
+export const createNotebook = (opts: { title?: string; boardId?: string; projectId?: string; new?: boolean; card?: false | { x?: number; y?: number; w?: number; h?: number; page?: number } }) => invoke<Notebook>("create_notebook", opts);
 export const updateNotebook = (notebookId: string, patch: { title?: string; speakers?: Record<string, string> }) => invoke<Notebook>("update_notebook", { notebookId, ...patch });
+/** Puts the notebook's card on a board, or changes the one it has there. `once`: only if it never had one (both null then). */
+export const placeNotebookCard = (notebookId: string, at: { boardId?: string; x?: number; y?: number; w?: number; h?: number; page?: number; tab?: import("./types").NotebookTab; once?: boolean } = {}) =>
+  invoke<{ board: Board | null; item: import("./types").BoardNotebook | null }>("place_notebook_card", { notebookId, ...at });
+/** Lays the write-up and transcript out on two pages of its board. */
+export const layOutNotebook = (notebookId: string) => invoke<Notebook>("lay_out_notebook", { notebookId });
 export const deleteNotebook = (notebookId: string) => invoke<void>("delete_notebook", { notebookId });
 /** `path` (a file on this computer) or `src` (a data URL) with the file's `name`. */
 export const setNotebookAudio = (notebookId: string, audio: { path?: string; src?: string; name?: string }) => invoke<Notebook>("set_notebook_audio", { notebookId, ...audio });
@@ -620,8 +653,10 @@ export const clearGlobalKnowledge = () => invoke<void>("clear_global_knowledge")
 
 // Tags
 export const listTags = () => invoke<Tag[]>("list_tags");
-export const upsertTag = (tag: Partial<Tag> & { name: string }) =>
-  invoke<Tag>("upsert_tag", { tag });
+export const upsertTag = (tag: Partial<Tag> & { name: string }, readAt?: number) => {
+  tag = { ...tag, updatedAt: readAt };
+  return invoke<Tag>("upsert_tag", { tag });
+};
 export const deleteTag = (id: string) => goneIsDone(invoke<void>("delete_tag", { id }));
 
 /**
@@ -739,8 +774,10 @@ export const lifetimeTokenUsage = () => invoke<LifetimeUsage>("lifetime_token_us
 
 // Skills (global, on-demand catalog)
 export const listSkills = () => invoke<Skill[]>("list_skills");
-export const upsertSkill = (skill: Partial<Skill> & { name: string }) =>
-  invoke<Skill>("upsert_skill", { skill });
+export const upsertSkill = (skill: Partial<Skill> & { name: string }, readAt?: number) => {
+  skill = { ...skill, updatedAt: readAt };
+  return invoke<Skill>("upsert_skill", { skill });
+};
 export const setSkillEnabled = (id: string, enabled: boolean) =>
   invoke<void>("set_skill_enabled", { id, enabled });
 export const deleteSkill = (id: string) => goneIsDone(invoke<void>("delete_skill", { id }));
@@ -768,7 +805,11 @@ export const upsertMcpServer = (server: {
   headers?: string | null;
   catalogId?: string | null;
   enabled?: boolean;
-}) => invoke<McpServer>("upsert_mcp_server", { server });
+  updatedAt?: number;
+}, readAt?: number) => {
+  server = { ...server, updatedAt: readAt };
+  return invoke<McpServer>("upsert_mcp_server", { server });
+};
 export const deleteMcpServer = (id: string) => goneIsDone(invoke<void>("delete_mcp_server", { id }));
 /** Agree to what a server's tools say now; `fingerprint` pins it to what was on screen. */
 /** With `tool` (its own name), only that one is agreed to. */
@@ -972,8 +1013,9 @@ export const refreshZoneSnapshot = (chatId: string) => invoke<ZoneSnapshot>("ref
 /** Pick the chat's interrupted run up from its last completed step; streams like a send. */
 export const resumeRun = (chatId: string) => invoke<void>("resume_run", { chatId });
 /** Re-run a single participant for the latest round: null = primary, otherwise a perspective zone. */
-export const regenerateParticipant = (chatId: string, zoneId: string | null) =>
-  invoke<void>("regenerate_participant", { chatId, zoneId });
+/** `resume` (a side zone's failed answer): what it did stays and it goes on, instead of being made again. */
+export const regenerateParticipant = (chatId: string, zoneId: string | null, resume = false) =>
+  invoke<void>("regenerate_participant", { chatId, zoneId, resume });
 /** Compact a chat's context (0.18): `smart` is free, `summary` is a model call. */
 export const compactChat = (chatId: string, method: "smart" | "summary") =>
   invoke<{ method: string; messages: number; note?: string }>("compact_chat", { chatId, method });
@@ -1192,33 +1234,12 @@ export const onSpeedReportRequest = (handler: (req: { id: string; check: boolean
   listen<{ id: string; check: boolean }>("speed-report-request", (e) => handler(e.payload));
 
 // Settings
-export const getSetting = (key: string) =>
-  invoke<string | null>("get_setting", { key });
-/**
- * When this window last wrote each key. The `settings-updated` event fires for
- * every write including our own, and re-reading the row behind a write the user
- * is still making (dragging a slider, typing in a field) would fight them with
- * a value one keystroke old. An echo of our own write within [`ECHO_MS`] is
- * therefore ignored — the state it would restore is the state we already have.
- */
-const lastLocalWrite = new Map<string, number>();
-const ECHO_MS = 1500;
-
-/** True when this event is this window hearing its own recent write back. */
-export function isOwnSettingsEcho(key: string): boolean {
-  const at = lastLocalWrite.get(key);
-  return at !== undefined && Date.now() - at < ECHO_MS;
-}
-
-export const setSetting = (key: string, value: string) => {
-  lastLocalWrite.set(key, Date.now());
-  return invoke<void>("set_setting", { key, value });
-};
+const rows = ownWrites();
+export const getSetting = (key: string) => rows.read(key, () => invoke<string | null>("get_setting", { key }));
+export const setSetting = (key: string, value: string) => rows.write(key, invoke<void>("set_setting", { key, value }));
 /** Merge fields into a JSON settings row (top level), returning the row as stored. */
-export const patchSetting = <T extends object>(key: string, patch: Partial<T>) => {
-  lastLocalWrite.set(key, Date.now());
-  return invoke<T>("patch_setting", { key, patch });
-};
+export const patchSetting = <T extends object>(key: string, patch: Partial<T>) =>
+  rows.write(key, invoke<T>("patch_setting", { key, patch }));
 /**
  * Emitted after any settings row is written — including by the HTTP API or the
  * `app_control` tool, which is the case this exists for. Without it a model
@@ -1238,7 +1259,7 @@ export function onSettingsUpdated(
 export function onAppDataChanged(
   handler: (e: { method: string; path: string }) => void,
 ): Promise<UnlistenFn> {
-  return listen<{ method: string; path: string }>("app-data-changed", (e) => handler(e.payload));
+  return listen<{ method: string; path: string; from?: string }>("app-data-changed", (e) => { if (e.payload.from !== THIS_WINDOW) handler(e.payload); });
 }
 /** Phone sync (phase B): when it last synced with the paired computer, or why not. */
 export interface SyncStatus {
@@ -1639,8 +1660,8 @@ export const transcribeAudioUpload = (
   language: string | null,
 ) => invoke<Transcription>("transcribe_audio_upload", { fileName, audioB64, withMetadata, language });
 
-/** Watch the explorer's root (or stop, with `null`); one watch per window. */
-export const watchDir = (root: string | null) => invoke<void>("watch_dir", { root });
+/** Watch a Files panel's root (or stop, with `null`); `id` is the panel's own. Ask again while it is open. */
+export const watchDir = (id: string, root: string | null) => invoke<void>("watch_dir", { id, root });
 /** Folders under the watched root whose listing changed, deduped. */
 export function onFilesChanged(handler: (dirs: string[]) => void): Promise<UnlistenFn> {
   return listen<{ dirs: string[] }>("files-changed", (e) => handler(e.payload.dirs));

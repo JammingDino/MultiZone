@@ -13,7 +13,7 @@
 //! - **The merge** is the engine's, not a model's: a finished item's branch is merged into the goal
 //!   branch in the goal worktree, and the project's test command is the gate (`compete::run_tests`).
 //!   A conflict or a failed check goes back to the same worker as a fix round, twice at most.
-//! - **Check-ins** are a `scheduled_runs` row aimed at the lead chat; `schedule::fire_inner` hands
+//! - **Check-ins** are a schedule aimed at the lead chat; `triggers::run_step` hands
 //!   it to [`check_in`], which tells the lead the board and the user's new card answers.
 //!   The scheduler's weekly-plan hold (`limit_resume::plan_pause`) holds them like any run.
 //! - **Pacing**: spend (reported cost of every goal chat) against an optional cap, linearly to an
@@ -26,7 +26,7 @@
 
 use crate::commands::messages::{run_send_entry, EngineCtx, InputPart, StreamSink, TurnOverride};
 use crate::commands::{new_id, now_ts};
-use crate::compete::git;
+use crate::compete::{add_worktree, git};
 use crate::error::{AppError, AppResult};
 use crate::llm::types::{Tool, ToolFunction};
 use crate::state::AppState;
@@ -189,6 +189,8 @@ pub struct GoalInput {
     #[serde(default)]
     pub folder: String,
     pub base_branch: Option<String>,
+    /// The project its chats are filed in; left out, the project whose folder is the goal's.
+    pub project_id: Option<String>,
     pub lead_zone_id: Option<String>,
     pub worker_zone_id: Option<String>,
     pub worker_model: Option<String>,
@@ -204,6 +206,9 @@ pub struct GoalInput {
     /// Start from a template (`GET /api/goal-templates`); what is given beside it wins. Its `{{blanks}}` come from `params`.
     pub template_id: Option<String>,
     pub params: Option<Value>,
+    /// The chat an agent asked from: its goal keeps to rules and limits no looser than there.
+    #[serde(skip)]
+    pub from_agent: Option<crate::api::FromAgent>,
 }
 
 // ── Pure parts ───────────────────────────────────────────────────────────────
@@ -550,19 +555,31 @@ async fn items_and_total(db: &SqlitePool, goal: &Goal, goal_spent: f64) -> AppRe
 }
 
 /// Retry: a failed item goes back to pending, to start again (on its own branch, as one more try) when a worker is free.
-/// Its "couldn't finish" question is closed, as the retry is the answer.
-pub async fn retry_item(app: &AppHandle, goal_id: &str, item_id: &str) -> AppResult<GoalItem> {
+/// Its "couldn't finish" question is closed, as the retry is the answer. A finished goal, or one stopped at its limit,
+/// goes on again. `cap_usd`: a new spending limit, when the old one is in the way.
+pub async fn retry_item(app: &AppHandle, goal_id: &str, item_id: &str, cap_usd: Option<f64>) -> AppResult<GoalItem> {
     let db = app.state::<AppState>().db.clone();
-    retry_in(&db, goal_id, item_id).await?;
+    let lock = lock_for(goal_id);
+    let guard = lock.lock().await;
+    let goal = retry_check(&db, goal_id, item_id, cap_usd).await?;
+    // A finished code goal gave up its worktree: if it can't be made again, say so before anything changes.
+    if goal.status == "done" && !goal.general() {
+        goal_dir(app, &goal).await.map_err(|e| AppError::Invalid(format!("the goal's branch {} can't be opened again (deleted, or checked out in your folder?): {e}", goal.goal_branch)))?;
+    }
+    retry_in(&db, goal_id, item_id, cap_usd).await?;
+    if matches!(goal.status.as_str(), "done" | "capped") {
+        enable_schedule(app, &goal, true).await;
+    }
+    drop(guard);
     changed(app, goal_id, None);
     kick(app, goal_id);
     item(&db, item_id).await
 }
 
-async fn retry_in(db: &SqlitePool, goal_id: &str, item_id: &str) -> AppResult<()> {
+async fn retry_check(db: &SqlitePool, goal_id: &str, item_id: &str, cap_usd: Option<f64>) -> AppResult<Goal> {
     let goal = get(db, goal_id).await?;
-    if matches!(goal.status.as_str(), "done" | "cancelled") {
-        return Err(AppError::Invalid(format!("the goal is {}, so its items can't run again", goal.status)));
+    if goal.status == "cancelled" {
+        return Err(AppError::Invalid("the goal is cancelled, so its items can't run again".into()));
     }
     let it = item(db, item_id).await?;
     if it.goal_id != goal_id {
@@ -571,8 +588,30 @@ async fn retry_in(db: &SqlitePool, goal_id: &str, item_id: &str) -> AppResult<()
     if it.status != "failed" {
         return Err(AppError::Invalid(format!("only an item that couldn't finish can be retried; this one is {}", it.status)));
     }
+    if cap_usd.is_some_and(|c| !(c.is_finite() && c > 0.0)) {
+        return Err(AppError::Invalid("`capUsd` must be more than 0".into()));
+    }
+    let cap = cap_usd.or(goal.cap_usd);
+    let (spent, _) = spend(db, &goal).await;
+    if pace(spent, cap, 0, None, 0) == Pace::Stop {
+        return Err(AppError::Invalid(format!(
+            "the goal's spending limit is in the way: ${spent:.2} spent of ${:.2}. Raise it: Try again on the goal's page asks for a new one (`capUsd` here, the user's to give)",
+            cap.unwrap_or_default()
+        )));
+    }
+    Ok(goal)
+}
+
+async fn retry_in(db: &SqlitePool, goal_id: &str, item_id: &str, cap_usd: Option<f64>) -> AppResult<()> {
+    let goal = retry_check(db, goal_id, item_id, cap_usd).await?;
+    if let Some(c) = cap_usd {
+        sqlx::query("UPDATE goals SET cap_usd = ?2 WHERE id = ?1").bind(goal_id).bind(c).execute(db).await?;
+    }
     sqlx::query("UPDATE goal_items SET status = 'pending', note = NULL, finished_at = NULL, updated_at = ?2 WHERE id = ?1").bind(item_id).bind(now_ts()).execute(db).await?;
     sqlx::query("UPDATE goal_cards SET answered_at = ?2, fed_back_at = COALESCE(fed_back_at, ?2) WHERE item_id = ?1 AND kind = 'question' AND answered_at IS NULL").bind(item_id).bind(now_ts()).execute(db).await?;
+    if matches!(goal.status.as_str(), "done" | "capped") {
+        set_status(db, goal_id, "running", None).await?;
+    }
     Ok(())
 }
 
@@ -920,9 +959,12 @@ pub async fn merge_item(goal_dir: &Path, branch: &str, test_command: Option<&str
     }
     let stat = git(goal_dir, &["diff", "--shortstat", &format!("HEAD...{branch}")]).await.unwrap_or_default();
     // Committed only once the check has passed: a crash during it must not leave an unchecked merge on the goal branch.
-    if git_id(goal_dir, &["merge", "--no-ff", "--no-commit", "-q", branch]).await.is_err() {
+    if let Err(e) = git_id(goal_dir, &["merge", "--no-ff", "--no-commit", "-q", branch]).await {
         let files = git(goal_dir, &["diff", "--name-only", "--diff-filter=U"]).await.unwrap_or_default();
         let _ = git(goal_dir, &["merge", "--abort"]).await;
+        if matches!(e, AppError::Invalid(_)) {
+            return Err(e); // the project's git settings, not a clash of two changes
+        }
         return Ok(Merge::Conflict(files.split_whitespace().collect::<Vec<_>>().join(", ")));
     }
     if let Some(cmd) = test_command.map(str::trim).filter(|c| !c.is_empty()) {
@@ -944,28 +986,34 @@ async fn remove_worktree(folder: &Path, dir: &Path) {
 
 /// Commit on `branch` what a worker left uncommitted in `dir` (no hooks, ignored files left out). True when removing the
 /// worktree now loses nothing; false when the commit failed, the work isn't on a branch, or it holds a repository of its own.
-async fn commit_left(dir: &Path, branch: &str, message: &str) -> bool {
+/// Err: the project's git settings stand in the way, said for the user.
+async fn commit_left(dir: &Path, branch: &str, message: &str) -> AppResult<bool> {
     if !dir.join(".git").exists() {
-        return !dir.exists() || std::fs::read_dir(dir).is_ok_and(|mut d| d.next().is_none());
+        return Ok(!dir.exists() || std::fs::read_dir(dir).is_ok_and(|mut d| d.next().is_none()));
     }
-    let Ok(head) = git(dir, &["symbolic-ref", "-q", "HEAD"]).await else { return false }; // detached: a commit would go with the worktree
+    let Ok(head) = git(dir, &["symbolic-ref", "-q", "HEAD"]).await else { return Ok(false) }; // detached: a commit would go with the worktree
     let status = ["status", "--porcelain", "--untracked-files=normal"]; // said, or a user's config can hide the new files
     let clean = |s: AppResult<String>| s.is_ok_and(|s| s.trim().is_empty());
     if !clean(git(dir, &status).await) {
-        if head.trim() != format!("refs/heads/{branch}") || git(dir, &["add", "-A"]).await.is_err() || git_id(dir, &["commit", "-q", "-m", message]).await.is_err() {
-            return false;
+        if head.trim() != format!("refs/heads/{branch}") {
+            return Ok(false);
         }
-        if !clean(git(dir, &status).await) {
-            return false;
+        match git(dir, &["add", "-A"]).await {
+            Err(e @ AppError::Invalid(_)) => return Err(e),
+            Err(_) => return Ok(false),
+            Ok(_) => {}
+        }
+        if git_id(dir, &["commit", "-q", "-m", message]).await.is_err() || !clean(git(dir, &status).await) {
+            return Ok(false);
         }
     }
     // A repository made inside is committed as a pointer only: its files are nowhere else.
-    git(dir, &["ls-files", "-s", "-z"]).await.is_ok_and(|l| !l.split('\0').any(|e| e.starts_with("160000 ") && e.split_once('\t').is_some_and(|(_, p)| dir.join(p).join(".git").exists())))
+    Ok(git(dir, &["ls-files", "-s", "-z"]).await.is_ok_and(|l| !l.split('\0').any(|e| e.starts_with("160000 ") && e.split_once('\t').is_some_and(|(_, p)| dir.join(p).join(".git").exists()))))
 }
 
 /// An item's worktree goes once its work is on its branch; else it stays where it is.
 async fn retire_worktree(folder: &Path, dir: &Path, branch: &str, message: &str) -> bool {
-    let safe = commit_left(dir, branch, message).await;
+    let safe = commit_left(dir, branch, message).await.unwrap_or(false);
     if safe {
         remove_worktree(folder, dir).await;
     }
@@ -980,7 +1028,7 @@ fn files_in(root: &Path) -> Vec<String> {
             if e.file_type().is_ok_and(|t| t.is_dir()) {
                 dirs.push(e.path());
             } else if let Ok(rel) = e.path().strip_prefix(root) {
-                out.push(rel.to_string_lossy().into_owned());
+                out.push(crate::turn_changes::slash(rel));
             }
         }
     }
@@ -1002,7 +1050,7 @@ async fn goal_dir(app: &AppHandle, goal: &Goal) -> AppResult<PathBuf> {
     let dir = goal_root(app, &goal.id)?.join("goal");
     if !dir.join(".git").exists() {
         let _ = git(Path::new(&goal.folder), &["worktree", "prune"]).await;
-        git(Path::new(&goal.folder), &["worktree", "add", "-q", &dir.to_string_lossy(), &goal.goal_branch]).await?;
+        add_worktree(Path::new(&goal.folder), &dir, &[&dir.to_string_lossy(), &goal.goal_branch]).await?;
     }
     Ok(dir)
 }
@@ -1025,6 +1073,50 @@ async fn check_zones(db: &SqlitePool, lead: &str, worker: Option<&str>) -> AppRe
         crate::commands::zones::none_of_a_chat(db, &[z]).await?;
     }
     Ok(())
+}
+
+/// The project a goal belongs to: the one named, else the one that works in the goal's folder.
+async fn project_of(db: &SqlitePool, named: Option<&str>, folder: &Path) -> AppResult<Option<String>> {
+    if let Some(p) = named.filter(|p| !p.is_empty()) {
+        let found: Option<String> = sqlx::query_scalar("SELECT id FROM projects WHERE id = ?1").bind(p).fetch_optional(db).await?;
+        return found.map(Some).ok_or_else(|| AppError::NotFound(format!("project {p}")));
+    }
+    if folder.as_os_str().is_empty() {
+        return Ok(None);
+    }
+    // By the folder itself, not its text: git writes `C:/Work/tides` for a project kept as `C:\Work\tides`. Of two on one folder the last here wins: one that isn't archived, then the oldest.
+    let all: Vec<(String, String, String)> =
+        sqlx::query_as("SELECT id, name, directory FROM projects WHERE TRIM(COALESCE(directory, '')) <> '' ORDER BY archived_at IS NULL, created_at DESC").fetch_all(db).await?;
+    let folder = folder.canonicalize().map_or_else(|_| folder.to_path_buf(), |f| crate::grants::strip_verbatim(&f));
+    Ok(crate::grants::best_project(&folder, &all).filter(|p| p.exact).map(|p| p.project_id))
+}
+
+/// Who leads a goal that names no zone: the project's own zone, else the first one that can do the work
+/// (a goal with a folder needs the file tools: a zone without them can only fail every item).
+async fn default_lead(db: &SqlitePool, project: Option<&str>, files: bool) -> AppResult<Option<String>> {
+    Ok(sqlx::query_scalar(
+        "SELECT id FROM zones WHERE chat_id IS NULL
+          ORDER BY id = COALESCE((SELECT default_zone_id FROM projects WHERE id = ?1), '') DESC,
+                   (?2 AND COALESCE(tools_enabled, '') LIKE '%\"file\\_system\"%' ESCAPE '\\') DESC, created_at
+          LIMIT 1",
+    )
+    .bind(project)
+    .bind(files)
+    .fetch_optional(db)
+    .await?)
+}
+
+/// git's `--shortstat` line the way the app shows changes: "2 files changed (+5 −1)".
+fn plain_stat(stat: &str) -> String {
+    let n = |word: &str| stat.split(", ").find(|p| p.contains(word)).and_then(|p| p.trim().split(' ').next()).unwrap_or("0").to_string();
+    match stat.split(", ").next().map(str::trim) {
+        Some(files) if !files.is_empty() => format!("{files} (+{} −{})", n("insertion"), n("deletion")),
+        _ => "no file changes".into(),
+    }
+}
+
+fn count(n: i64, one: &str) -> String {
+    format!("{n} {one}{}", if n == 1 { "" } else { "s" })
 }
 
 pub async fn create(app: &AppHandle, mut input: GoalInput) -> AppResult<Goal> {
@@ -1090,14 +1182,19 @@ pub async fn create(app: &AppHandle, mut input: GoalInput) -> AppResult<Goal> {
         .filter(|t| !t.is_empty())
         .map(String::from)
         .unwrap_or_else(|| clip(description.lines().next().unwrap_or("Goal"), 60));
+    let project = project_of(db, input.project_id.as_deref().map(str::trim), &folder).await?;
     let lead_zone = match input.lead_zone_id.clone().filter(|z| !z.is_empty()) {
         Some(z) => z,
-        None => sqlx::query_scalar("SELECT id FROM zones WHERE chat_id IS NULL ORDER BY created_at LIMIT 1")
-            .fetch_optional(db)
+        None => default_lead(db, project.as_deref(), !folder.as_os_str().is_empty())
             .await?
             .ok_or_else(|| bad("there is no zone to lead the goal; make one first"))?,
     };
     check_zones(db, &lead_zone, input.worker_zone_id.as_deref()).await?;
+    if let Some(agent) = &input.from_agent {
+        for zone in std::iter::once(&lead_zone).chain(input.worker_zone_id.as_ref().filter(|z| !z.is_empty())) {
+            crate::api::credentials::work_filed(db, agent, project.as_deref(), Some(zone)).await?;
+        }
+    }
 
     let id = new_id();
     let dir = goal_root(app, &id)?.join("goal");
@@ -1119,13 +1216,13 @@ pub async fn create(app: &AppHandle, mut input: GoalInput) -> AppResult<Goal> {
     } else {
         let goal_branch = format!("goal/{}-{}", slug(&title, 30), &id.replace('-', "")[..6]);
         git(&folder, &["branch", &goal_branch, &base]).await?;
-        if let Err(e) = git(&folder, &["worktree", "add", "-q", &dir.to_string_lossy(), &goal_branch]).await {
+        if let Err(e) = add_worktree(&folder, &dir, &[&dir.to_string_lossy(), &goal_branch]).await {
             let _ = git(&folder, &["branch", "-D", &goal_branch]).await;
             return Err(e);
         }
         (goal_branch, None)
     };
-    let chat = crate::commands::chats::insert_titled_chat(db, Some(lead_zone.clone()), None, Some(&format!("Goal: {title}"))).await?;
+    let chat = crate::commands::chats::insert_titled_chat(db, Some(lead_zone.clone()), project, Some(&format!("Goal: {title}"))).await?;
     sqlx::query("UPDATE chats SET work_dir = ?1 WHERE id = ?2").bind(dir.to_string_lossy().as_ref()).bind(&chat.id).execute(db).await?;
     let now = now_ts();
     let schedule = crate::schedule::upsert(
@@ -1228,7 +1325,7 @@ async fn advance(app: &AppHandle, id: &str) -> AppResult<()> {
         .fetch_one(&db)
         .await?;
         if waiting > 0 {
-            let note = format!("Waiting for you: {waiting} item(s) couldn't finish. Answer their cards; the lead reads them at the next check-in.");
+            let note = format!("Waiting for you: {} couldn't finish. Answer {}; the lead reads your {} at the next check-in.", count(waiting, "item"), if waiting == 1 { "its card" } else { "their cards" }, if waiting == 1 { "answer" } else { "answers" });
             set_note(&db, id, Some(&note)).await;
             changed(app, id, None);
             return Ok(());
@@ -1385,9 +1482,9 @@ async fn start_worker(app: &AppHandle, goal: &Goal, it: &GoalItem) -> AppResult<
         let _ = git(folder, &["worktree", "prune"]).await;
         let path = dir.to_string_lossy().into_owned();
         if git(folder, &["rev-parse", "--verify", "-q", &format!("refs/heads/{branch}")]).await.is_ok() {
-            git(folder, &["worktree", "add", "-q", &path, &branch]).await?;
+            add_worktree(folder, &dir, &[&path, &branch]).await?;
         } else {
-            git(folder, &["worktree", "add", "-q", "-b", &branch, &path, &goal.goal_branch]).await?;
+            add_worktree(folder, &dir, &["-b", &branch, &path, &goal.goal_branch]).await?;
         }
     }
     let lead_zone: Option<String> = match &goal.lead_zone_id {
@@ -1420,9 +1517,11 @@ async fn start_worker(app: &AppHandle, goal: &Goal, it: &GoalItem) -> AppResult<
         None => {
             let sub = new_id();
             let now = now_ts();
+            // Filed as the lead's chat is, so the project's instructions reach the worker too.
             sqlx::query(
-                "INSERT INTO chats (id, title, zone_id, parent_chat_id, initiated_by_zone_id, created_at, updated_at, agent_spec, work_dir)
-                 VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?6, ?7, ?8)",
+                "INSERT INTO chats (id, title, zone_id, parent_chat_id, initiated_by_zone_id, created_at, updated_at, agent_spec, work_dir, project_id, project_context_enabled)
+                 VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?6, ?7, ?8, (SELECT project_id FROM chats WHERE id = ?4),
+                         COALESCE((SELECT project_context_enabled FROM chats WHERE id = ?4), 0))",
             )
             .bind(&sub)
             .bind(format!("↳ Goal item {}: {}", it.position, clip(&it.title, 40)))
@@ -1514,12 +1613,19 @@ fn spawn_worker_turn(app: &AppHandle, goal: &Goal, item_id: &str, chat: &str, te
             return;
         }
         begin_turn(&state.db, &item_id).await;
+        let worker = chat.clone();
+        let since = now_ts();
         let turn = match text {
             Some(text) => crate::tools::subchat::run_turn_boxed_as(&ctx, &sink, &chat, vec![InputPart::Text { text }], ov).await,
             None => crate::commands::messages::resume::run_resume_owned_as(ctx, sink, chat, ov).await,
         };
         add_active(&state.db, &item_id, began.elapsed().as_millis() as i64).await;
-        if let Err(e) = finish_item(&app, &goal_id, &item_id, turn.err().map(|e| e.to_string())).await {
+        // A model's refusal is an event, not an error returned: without it the user is told only that nothing was done.
+        let failed = match turn {
+            Err(e) => Some(e.to_string()),
+            Ok(_) => crate::events::turn_error_since(&state.db, &worker, since).await.ok().flatten(),
+        };
+        if let Err(e) = finish_item(&app, &goal_id, &item_id, failed).await {
             tracing::warn!("goal {goal_id} item {item_id}: {e}");
             set_note(&state.db, &goal_id, Some(&format!("Stuck: {e}"))).await;
         }
@@ -1546,7 +1652,7 @@ async fn finish_item(app: &AppHandle, goal_id: &str, item_id: &str, turn_error: 
     let dir = PathBuf::from(dir);
     // Work the worker left uncommitted is still its work.
     let leftovers = format!("goal: {} (left uncommitted by the worker)", it.title);
-    commit_left(&dir, &branch, &leftovers).await;
+    commit_left(&dir, &branch, &leftovers).await?;
     let reply = crate::tools::subchat::last_response(&db, &chat).await.unwrap_or_default();
     let gdir = goal_dir(app, &goal).await?;
     // The tests are code the workers wrote: sandboxed as the goal's turns are.
@@ -1554,8 +1660,10 @@ async fn finish_item(app: &AppHandle, goal_id: &str, item_id: &str, turn_error: 
     let run = crate::sandbox::Run { explicit: ov.sandbox, unattended: ov.unattended, ..Default::default() };
     let fence = crate::sandbox::own_run(&db, goal.lead_chat_id.as_deref().unwrap_or(""), run).await;
     let outcome = merge_item(&gdir, &branch, goal.test_command.as_deref(), TEST_LIMIT, &fence).await?;
-    let back = match outcome {
+    // `back` goes to the worker, `why` to the user.
+    let (back, why) = match outcome {
         Merge::Merged(stat) => {
+            let stat = plain_stat(&stat);
             let now = now_ts();
             sqlx::query("UPDATE goal_items SET status = 'merged', note = ?2, finished_at = ?3, updated_at = ?3 WHERE id = ?1")
                 .bind(&it.id)
@@ -1564,30 +1672,35 @@ async fn finish_item(app: &AppHandle, goal_id: &str, item_id: &str, turn_error: 
                 .execute(&db)
                 .await?;
             snapshot(&db, &it.id).await;
-            let body = format!("{}{}\n\n{} · merged into {}", reply.trim(), files_note(&downloads(&db, &chat).await), if stat.is_empty() { "no file changes" } else { &stat }, goal.goal_branch);
+            let body = format!("{}{}\n\n{} · merged into {}", reply.trim(), files_note(&downloads(&db, &chat).await), stat, goal.goal_branch);
             let body = if retire_worktree(Path::new(&goal.folder), &dir, &branch, &leftovers).await { body } else { format!("{body}\n\nSome work there couldn't be committed; it is left in {}.", dir.display()) };
             add_card(&db, goal_id, Some(&it.id), "item", &format!("Done: {}", it.title), &body, None).await?;
             changed(app, goal_id, None);
             return Ok(());
         }
         Merge::NoChange => match turn_error {
-            Some(e) => format!("Your turn failed ({e}) before you committed anything. Do the item and commit it."),
-            None => "You made no commit on your branch. Do the item, then commit it.".to_string(),
+            Some(e) => (format!("Your turn failed ({e}) before you committed anything. Do the item and commit it."), format!("The worker's turn failed: {e}")),
+            None => ("You made no commit on your branch. Do the item, then commit it.".to_string(), "The worker stopped without changing any files.".to_string()),
         },
-        Merge::Conflict(files) => format!(
-            "Merging your branch into {} conflicted ({files}). Run `git merge {}` in your worktree, resolve the conflicts, and commit.",
-            goal.goal_branch, goal.goal_branch
+        Merge::Conflict(files) => (
+            format!(
+                "Merging your branch into {} conflicted ({files}). Run `git merge {}` in your worktree, resolve the conflicts, and commit.",
+                goal.goal_branch, goal.goal_branch
+            ),
+            format!("Its work clashes with what is already merged, in {files}."),
         ),
-        Merge::TestsFailed(tail) => format!(
-            "The project's check `{}` failed after merging your branch, so it was not merged:\n\n{}\n\nFix it in your worktree and commit.",
-            goal.test_command.as_deref().unwrap_or_default(),
-            clip(&tail, 3000)
-        ),
+        Merge::TestsFailed(tail) => {
+            let (cmd, tail) = (goal.test_command.as_deref().unwrap_or_default(), clip(&tail, 3000));
+            (
+                format!("The project's check `{cmd}` failed after merging your branch, so it was not merged:\n\n{tail}\n\nFix it in your worktree and commit."),
+                format!("The check `{cmd}` failed with its work in, so it was not merged:\n\n{tail}"),
+            )
+        }
     };
     if it.attempts < MAX_ATTEMPTS && goal.status != "cancelled" {
         sqlx::query("UPDATE goal_items SET attempts = attempts + 1, note = ?2, updated_at = ?3 WHERE id = ?1")
             .bind(&it.id)
-            .bind(clip(&back, 300))
+            .bind(clip(&why, 300))
             .bind(now_ts())
             .execute(&db)
             .await?;
@@ -1597,12 +1710,12 @@ async fn finish_item(app: &AppHandle, goal_id: &str, item_id: &str, turn_error: 
     }
     sqlx::query("UPDATE goal_items SET status = 'failed', note = ?2, finished_at = ?3, updated_at = ?3 WHERE id = ?1")
         .bind(&it.id)
-        .bind(clip(&back, 300))
+        .bind(clip(&why, 300))
         .bind(now_ts())
         .execute(&db)
         .await?;
     snapshot(&db, &it.id).await;
-    let body = format!("{back}\n\nIts branch {branch} is kept. The worker said:\n{}", reply.trim());
+    let body = format!("{why}\n\nIts branch {branch} is kept. The worker said:\n{}", reply.trim());
     let body = if retire_worktree(Path::new(&goal.folder), &dir, &branch, &leftovers).await { body } else { format!("{body}\n\nSome work there couldn't be committed; it is left in {}.", dir.display()) };
     add_card(&db, goal_id, Some(&it.id), "question", &format!("Couldn't finish: {}", it.title), &body, Some("Tell the lead what to do: retry it another way, drop it, or leave it to you.")).await?;
     announce(app, &db, &goal, Some((format!("{}: an item needs you", goal.title), it.title.clone()))).await;
@@ -1617,19 +1730,19 @@ async fn finish_result(app: &AppHandle, goal: &Goal, it: &GoalItem, turn_error: 
     let reply = crate::tools::subchat::last_response(&db, &chat).await.unwrap_or_default();
     let reply = reply.trim();
     if turn_error.is_some() || reply.is_empty() {
-        let back = match &turn_error {
-            Some(e) => format!("Your turn failed ({e}). Do the item again and reply with the result and its sources."),
-            None => "You gave no result. Do the item and reply with the result and a \"Sources:\" list.".to_string(),
+        let (back, why) = match &turn_error {
+            Some(e) => (format!("Your turn failed ({e}). Do the item again and reply with the result and its sources."), format!("The worker's turn failed: {e}")),
+            None => ("You gave no result. Do the item and reply with the result and a \"Sources:\" list.".to_string(), "The worker stopped without giving a result.".to_string()),
         };
         if it.attempts < MAX_ATTEMPTS {
-            sqlx::query("UPDATE goal_items SET attempts = attempts + 1, note = ?2, updated_at = ?3 WHERE id = ?1").bind(&it.id).bind(clip(&back, 300)).bind(now_ts()).execute(&db).await?;
+            sqlx::query("UPDATE goal_items SET attempts = attempts + 1, note = ?2, updated_at = ?3 WHERE id = ?1").bind(&it.id).bind(clip(&why, 300)).bind(now_ts()).execute(&db).await?;
             changed(app, &goal.id, None);
             spawn_worker_turn(app, goal, &it.id, &chat, Some(back));
             return Ok(());
         }
-        sqlx::query("UPDATE goal_items SET status = 'failed', note = ?2, finished_at = ?3, updated_at = ?3 WHERE id = ?1").bind(&it.id).bind(clip(&back, 300)).bind(now_ts()).execute(&db).await?;
+        sqlx::query("UPDATE goal_items SET status = 'failed', note = ?2, finished_at = ?3, updated_at = ?3 WHERE id = ?1").bind(&it.id).bind(clip(&why, 300)).bind(now_ts()).execute(&db).await?;
         snapshot(&db, &it.id).await;
-        add_card(&db, &goal.id, Some(&it.id), "question", &format!("Couldn't finish: {}", it.title), &back, Some("Tell the lead what to do: retry it another way, drop it, or leave it to you.")).await?;
+        add_card(&db, &goal.id, Some(&it.id), "question", &format!("Couldn't finish: {}", it.title), &why, Some("Tell the lead what to do: retry it another way, drop it, or leave it to you.")).await?;
         announce(app, &db, goal, Some((format!("{}: an item needs you", goal.title), it.title.clone()))).await;
         return Ok(());
     }
@@ -1675,26 +1788,30 @@ pub fn files_note(files: &[(String, String)]) -> String {
     format!("\n\nFiles downloaded by the worker:\n{}", files.iter().map(|(n, p)| format!("- {n}: {p}")).collect::<Vec<_>>().join("\n"))
 }
 
-/// Put a note on the goal's board: three columns, each new note under the last in its column.
 async fn add_to_board(app: &AppHandle, db: &SqlitePool, board_id: &str, text: &str, colour: &str) {
-    const W: f64 = 360.0;
-    let Ok(board) = crate::commands::boards::get(db, board_id).await else { return };
-    let items: Vec<Value> = board.items.and_then(|v| v.as_array().cloned()).unwrap_or_default();
-    let notes = items.iter().filter(|i| i["t"] == "note").count();
-    let x = 40.0 + (notes % 3) as f64 * (W + 30.0);
-    let num = |i: &Value, k: &str| i[k].as_f64().unwrap_or(0.0);
-    let y = items
-        .iter()
-        .filter(|i| i["t"] != "note" || (num(i, "x") - x).abs() < 1.0)
-        .map(|i| if matches!(i["t"].as_str(), Some("note" | "goal" | "frame" | "chat")) { num(i, "y") + num(i, "h") } else { num(i, "y") + 80.0 }) // a goal frame shown here: below it, never on it
-        .fold(40.0f64, f64::max)
-        + 30.0;
-    let h = note_height(text, W);
-    let mut all = items;
-    all.push(json!({ "t": "note", "id": new_id(), "x": x, "y": y, "w": W, "h": h, "s": text, "bg": colour }));
-    if crate::commands::boards::update(db, board_id, &json!({ "items": all })).await.is_ok() {
+    if put_note(db, board_id, text, colour).await.is_ok() {
         crate::commands::boards::announce(app, board_id, false, None);
     }
+}
+
+/// Put a note on the goal's board: three columns, each new note under the last in its column.
+async fn put_note(db: &SqlitePool, board_id: &str, text: &str, colour: &str) -> AppResult<()> {
+    const W: f64 = 360.0;
+    crate::commands::boards::edit(db, board_id, |_, items| {
+        let notes = items.iter().filter(|i| i["t"] == "note").count();
+        let x = 40.0 + (notes % 3) as f64 * (W + 30.0);
+        let num = |i: &Value, k: &str| i[k].as_f64().unwrap_or(0.0);
+        let y = items
+            .iter()
+            .filter(|i| i["t"] != "note" || (num(i, "x") - x).abs() < 1.0)
+            .map(|i| if matches!(i["t"].as_str(), Some("note" | "goal" | "frame" | "chat")) { num(i, "y") + num(i, "h") } else { num(i, "y") + 80.0 }) // a goal frame shown here: below it, never on it
+            .fold(40.0f64, f64::max)
+            + 30.0;
+        items.push(json!({ "t": "note", "id": new_id(), "x": x, "y": y, "w": W, "h": note_height(text, W), "s": text, "bg": colour }));
+        Ok(true)
+    })
+    .await?;
+    Ok(())
 }
 
 /// Every item of a general goal is finished: the lead judges the results against the finish line.
@@ -1759,13 +1876,16 @@ async fn finish_goal(app: &AppHandle, goal: &Goal, summary: Option<&str>) -> App
     let db = app.state::<AppState>().db.clone();
     let all = items(&db, &goal.id).await?;
     let merged = all.iter().filter(|i| matches!(i.status.as_str(), "merged" | "done")).count();
-    let why = if goal.general() {
+    let why = if merged == 0 {
+        format!("None of its {} could be finished{}", count(all.len() as i64, "item"), if goal.general() { "." } else { ", so there is nothing to merge." })
+    } else if goal.general() {
         format!("{merged} of {} items done. The results and their sources are on the goal's board.", all.len())
     } else {
         format!(
-            "{merged} of {} items merged into {}. Merge it when you're happy: `git merge {}` in {}.",
+            "{merged} of {} items merged into {}. When you're happy, press Merge into {} on the goal's page (or `git merge {}` in {}).",
             all.len(),
             goal.goal_branch,
+            goal.base_branch,
             goal.goal_branch,
             goal.folder
         )
@@ -1807,16 +1927,16 @@ pub async fn changes(app: &AppHandle, id: &str) -> AppResult<Value> {
         let root = goal_root(app, id)?;
         return Ok(json!({ "folder": root, "files": files_in(&root), "added": 0, "removed": 0, "patch": "", "scratch": true }));
     }
-    let patch = crate::compete::diff(&load_copy(app, &goal).await?).await?;
+    let (patch, tree) = crate::compete::diff_now(&load_copy(app, &goal).await?).await?;
     let stat = crate::compete::diff_stat(&patch);
-    Ok(json!({ "folder": goal.folder, "files": stat.files, "added": stat.added, "removed": stat.removed, "patch": clip(&patch, 200_000) }))
+    Ok(json!({ "folder": goal.folder, "files": stat.files, "added": stat.added, "removed": stat.removed, "patch": clip(&patch, 200_000), "tree": tree }))
 }
 
 async fn copy_summary(app: &AppHandle, goal: &Goal) -> String {
     match changes(app, &goal.id).await {
         Ok(c) if c["files"].as_array().is_some_and(|f| !f.is_empty()) => format!(
-            "{} file(s) changed in the copy (+{} -{}). Your folder {} is untouched: review the changes on this page, then Apply.",
-            c["files"].as_array().map_or(0, Vec::len),
+            "{} changed in the copy (+{} −{}). Your folder {} is untouched: review the changes on this page, then Apply.",
+            count(c["files"].as_array().map_or(0, Vec::len) as i64, "file"),
             c["added"],
             c["removed"],
             goal.folder
@@ -1827,8 +1947,9 @@ async fn copy_summary(app: &AppHandle, goal: &Goal) -> String {
 }
 
 /// The user's yes: put the copy's changes into their folder, all or none (`git apply` checks every hunk first),
-/// as checkpointed changes of the lead's chat. The copy then counts as the new starting point.
-pub async fn apply_changes(app: &AppHandle, id: &str) -> AppResult<Value> {
+/// as checkpointed changes of the lead's chat. What was applied is then the new starting point. `seen`: the `tree` of the
+/// [`changes`] they read; nothing is applied when the workers changed the copy since.
+pub async fn apply_changes(app: &AppHandle, id: &str, seen: Option<&str>) -> AppResult<Value> {
     let db = app.state::<AppState>().db.clone();
     let lock = lock_for(id);
     let _guard = lock.lock().await;
@@ -1837,25 +1958,113 @@ pub async fn apply_changes(app: &AppHandle, id: &str) -> AppResult<Value> {
     if !Path::new(&goal.folder).is_dir() {
         return Err(AppError::Invalid(format!("{} isn't a folder any more", goal.folder)));
     }
-    let patch = crate::compete::diff(&copy).await?;
-    let lead = goal.lead_chat_id.clone().unwrap_or_default();
-    let files = crate::compete::run::apply_diff(&db, &lead, &new_id(), goal.lead_zone_id.as_deref(), &goal.folder, &patch, false)
-        .await
-        .map_err(|e| AppError::Invalid(format!("nothing was applied: {e} (your folder changed since it was copied, in a file the workers also changed)")))?;
+    let files = apply_copy(&db, &goal, &mut copy, seen).await?;
     if !files.is_empty() {
-        copy.base = crate::compete::snapshot(&copy.dir).await?;
         std::fs::write(goal_root(app, id)?.join("copy.json"), serde_json::to_string(&copy)?)?;
-        add_card(&db, id, None, "note", "Changes applied", &format!("{} file(s) written to {}: {}", files.len(), goal.folder, files.join(", ")), None).await?;
+        add_card(&db, id, None, "note", "Changes applied", &format!("{} written to {}: {}", count(files.len() as i64, "file"), goal.folder, files.join(", ")), None).await?;
         changed(app, id, None);
     }
     Ok(json!({ "applied": files }))
+}
+
+/// The copy is looked at once, for the patch and for its new starting point: what is written meanwhile stays a change.
+async fn apply_copy(db: &SqlitePool, goal: &Goal, copy: &mut crate::compete::Copy, seen: Option<&str>) -> AppResult<Vec<String>> {
+    let (patch, tree) = crate::compete::diff_now(copy).await?;
+    if seen.is_some_and(|s| s != tree) {
+        return Err(AppError::Conflict("stale: the workers changed the copy since you read its changes, so nothing was applied. Read them again, then apply.".into()));
+    }
+    let lead = goal.lead_chat_id.as_deref().unwrap_or_default();
+    let files = crate::compete::run::apply_diff(db, lead, &new_id(), goal.lead_zone_id.as_deref(), &goal.folder, &patch, false)
+        .await
+        .map_err(|e| AppError::Invalid(format!("nothing was applied: {e} (your folder changed since it was copied, in a file the workers also changed)")))?;
+    copy.base = tree;
+    Ok(files)
+}
+
+/// The user's own git, for the two calls below: what a merge of the goal's branch into the base would bring.
+async fn merge_files(folder: &Path, base: &str, branch: &str) -> AppResult<(bool, Vec<String>)> {
+    let ahead = git(folder, &["rev-list", "--count", &format!("{base}..{branch}")]).await?;
+    let files = git(folder, &["diff", "--name-only", "--no-renames", "-z", &format!("{base}...{branch}")]).await?;
+    Ok((ahead.trim() == "0", files.split('\0').filter(|f| !f.is_empty()).map(str::to_string).collect()))
+}
+
+/// Merge `branch` into `base` in the user's own folder; the number of files it changed. Refuses, leaving the folder
+/// as it was, when `base` isn't checked out, a merge is under way, uncommitted work is in the way, or it conflicts.
+/// Never pushes.
+pub async fn merge_into(folder: &Path, base: &str, branch: &str) -> AppResult<usize> {
+    let no = |m: String| Err(AppError::Invalid(m));
+    if git(folder, &["rev-parse", "--verify", "-q", "MERGE_HEAD"]).await.is_ok() {
+        return no("Your folder is in the middle of a merge. Finish or abort that one first. Nothing changed.".into());
+    }
+    let on = git(folder, &["symbolic-ref", "-q", "--short", "HEAD"]).await.unwrap_or_default();
+    let on = on.trim();
+    if on != base {
+        let on = if on.is_empty() { "no branch" } else { on };
+        return no(format!("Your folder is on {on}, not {base}. Switch it to {base}, then merge. Nothing changed."));
+    }
+    let (merged, files) = merge_files(folder, base, branch).await?;
+    if merged {
+        return no(format!("{branch} is already in {base}. Nothing to merge."));
+    }
+    let status = git(folder, &["status", "--porcelain", "-z", "--no-renames", "--untracked-files=all"]).await?;
+    // A staged change anywhere stops git's merge; an unstaged or new file only where the merge writes.
+    let mine: Vec<&str> = status
+        .split('\0')
+        .filter(|e| e.len() > 3)
+        .filter(|e| !matches!(e.as_bytes()[0], b' ' | b'?') || files.iter().any(|f| f == &e[3..]))
+        .map(|e| &e[3..])
+        .collect();
+    if !mine.is_empty() {
+        let more = if mine.len() > 5 { format!(" and {} more", mine.len() - 5) } else { String::new() };
+        return no(format!("You have uncommitted changes the merge would touch: {}{more}. Commit or set them aside, then merge. Nothing changed.", mine[..mine.len().min(5)].join(", ")));
+    }
+    if let Err(e) = git_id(folder, &["merge", "--no-ff", "-q", "-m", &format!("Merge {branch}"), branch]).await {
+        let clash = git(folder, &["diff", "--name-only", "--diff-filter=U"]).await.unwrap_or_default();
+        if git(folder, &["rev-parse", "--verify", "-q", "MERGE_HEAD"]).await.is_ok() {
+            git(folder, &["merge", "--abort"]).await?;
+        }
+        let clash = clash.split_whitespace().collect::<Vec<_>>().join(", ");
+        return no(if clash.is_empty() {
+            format!("git couldn't merge, and nothing changed: {e}")
+        } else {
+            format!("The merge conflicts in {clash}, so it was undone: your folder is as it was. Merge it by hand with `git merge {branch}`.")
+        });
+    }
+    Ok(files.len())
+}
+
+async fn mergeable(db: &SqlitePool, id: &str) -> AppResult<Goal> {
+    let goal = get(db, id).await?;
+    if goal.general() || goal.status != "done" {
+        return Err(AppError::Invalid("only a finished code goal has a branch to merge".into()));
+    }
+    Ok(goal)
+}
+
+/// What Merge would do: `{into, from, files, merged}`.
+pub async fn merge_preview(app: &AppHandle, id: &str) -> AppResult<Value> {
+    let goal = mergeable(&app.state::<AppState>().db, id).await?;
+    let (merged, files) = merge_files(Path::new(&goal.folder), &goal.base_branch, &goal.goal_branch).await?;
+    Ok(json!({ "into": goal.base_branch, "from": goal.goal_branch, "files": files.len(), "merged": merged }))
+}
+
+/// The user's yes: the finished goal's branch into the branch it started from.
+pub async fn merge_goal(app: &AppHandle, id: &str) -> AppResult<Value> {
+    let db = app.state::<AppState>().db.clone();
+    let lock = lock_for(id);
+    let _guard = lock.lock().await;
+    let goal = mergeable(&db, id).await?;
+    let files = merge_into(Path::new(&goal.folder), &goal.base_branch, &goal.goal_branch).await?;
+    set_note(&db, id, Some(&format!("Merged into {} ({}). Nothing was pushed.", goal.base_branch, count(files as i64, "file")))).await;
+    changed(app, id, None);
+    Ok(json!({ "into": goal.base_branch, "from": goal.goal_branch, "files": files }))
 }
 
 async fn enable_schedule(app: &AppHandle, goal: &Goal, on: bool) {
     let Some(sid) = &goal.schedule_id else { return };
     let db = app.state::<AppState>().db.clone();
     let next = on.then(|| now_ts() + goal.checkin_minutes * 60_000);
-    let _ = sqlx::query("UPDATE scheduled_runs SET enabled = ?2, next_run_at = ?3 WHERE id = ?1").bind(sid).bind(on).bind(next).execute(&db).await;
+    let _ = crate::schedule::set_clock(&db, sid, next).await;
     let _ = app.emit("schedules-changed", json!({ "id": sid }));
 }
 
@@ -1871,17 +2080,18 @@ async fn new_feedback(db: &SqlitePool, id: &str) -> AppResult<Vec<GoalCard>> {
     .await?)
 }
 
+/// The lead has read these answers. One given again during its turn is not among them, and waits for the next.
 async fn fed_back(db: &SqlitePool, cards: &[GoalCard]) -> AppResult<()> {
     let now = now_ts();
     for c in cards {
-        sqlx::query("UPDATE goal_cards SET fed_back_at = ?2 WHERE id = ?1").bind(&c.id).bind(now).execute(db).await?;
+        sqlx::query("UPDATE goal_cards SET fed_back_at = ?2 WHERE id = ?1 AND answered_at IS ?3").bind(&c.id).bind(now).bind(c.answered_at).execute(db).await?;
     }
     Ok(())
 }
 
 /// A check-in: the lead reads the board and the user's new answers, may change the plan or ask,
 /// and writes a short update that becomes a card (and a phone notice). Then the goal advances.
-/// → the lead chat, and the turn's error if it failed (what `schedule::fire` records).
+/// → the lead chat, and the turn's error if it failed (what `triggers::one_step` records).
 pub async fn check_in(app: &AppHandle, id: &str) -> AppResult<(String, Option<String>)> {
     let state = app.state::<AppState>();
     let db = state.db.clone();
@@ -2000,13 +2210,26 @@ async fn stop_turns(app: &AppHandle, chats: &[String]) -> HashSet<String> {
     chats.iter().filter(|c| map.contains_key(*c)).cloned().collect()
 }
 
+/// The goal, for the one that ends it: waits for a cancel still saving its work. No guard: it has ended, and nothing is left
+/// to save. An item still "working" in a cancelled goal is one that a cancel cut short (the app closed) never got to.
+async fn to_end(db: &SqlitePool, id: &str) -> AppResult<(Goal, Option<tokio::sync::OwnedMutexGuard<()>>)> {
+    let guard = lock_for(&format!("end {id}")).lock_owned().await;
+    let goal = get(db, id).await?;
+    let ended = goal.status == "done" || (goal.status == "cancelled" && !items(db, id).await?.iter().any(|i| i.status == "working"));
+    Ok((goal, (!ended).then_some(guard)))
+}
+
+/// Cancel a goal, or wait for the cancel under way. In a task of its own: whoever asked may go before the work is saved (the
+/// lead's own turn, which this stops, or a phone that loses its connection).
 pub async fn cancel(app: &AppHandle, id: &str) -> AppResult<Goal> {
+    let (app, id) = (app.clone(), id.to_string());
+    tauri::async_runtime::spawn(async move { cancel_now(&app, &id).await }).await.map_err(|e| AppError::Other(e.to_string()))?
+}
+
+async fn cancel_now(app: &AppHandle, id: &str) -> AppResult<Goal> {
     let state = app.state::<AppState>();
     let db = state.db.clone();
-    let goal = get(&db, id).await?;
-    if matches!(goal.status.as_str(), "cancelled" | "done") {
-        return Ok(goal);
-    }
+    let (goal, Some(_ending)) = to_end(&db, id).await? else { return get(&db, id).await };
     let kept = if goal.has_copy() { "its copy is" } else if goal.general() { "its files are" } else { "its branches are" };
     set_status(&db, id, "cancelled", Some(&format!("Cancelled: {kept} kept."))).await?;
     if let Some(sid) = &goal.schedule_id {
@@ -2029,11 +2252,6 @@ pub async fn cancel(app: &AppHandle, id: &str) -> AppResult<Goal> {
     let mut trees = vec![];
     let mut left = vec![];
     for it in &all {
-        if it.status == "working" {
-            // It spent money before the cancel; the status goes back to pending, so no estimate learns from it.
-            snapshot(&db, &it.id).await;
-            sqlx::query("UPDATE goal_items SET status = 'pending', updated_at = ?2 WHERE id = ?1").bind(&it.id).bind(now_ts()).execute(&db).await?;
-        }
         if let (Some(d), Some(b)) = (&it.work_dir, &it.branch) {
             if it.chat_id.as_ref().is_some_and(|c| running.contains(c)) {
                 left.push(PathBuf::from(d));
@@ -2044,6 +2262,12 @@ pub async fn cancel(app: &AppHandle, id: &str) -> AppResult<Goal> {
     }
     let root = goal_root(app, id)?;
     left.extend(cancel_files(goal.general(), Path::new(&goal.folder), &root, &trees).await);
+    // Last: until then `to_end` knows that this isn't finished.
+    for it in all.iter().filter(|i| i.status == "working") {
+        // It spent money before the cancel; the status goes back to pending, so no estimate learns from it.
+        snapshot(&db, &it.id).await;
+        sqlx::query("UPDATE goal_items SET status = 'pending', updated_at = ?2 WHERE id = ?1").bind(&it.id).bind(now_ts()).execute(&db).await?;
+    }
     let mut body = if goal.has_copy() {
         format!("Nothing more runs. The copy is kept until you delete the goal. {}", copy_summary(app, &goal).await)
     } else if goal.general() {
@@ -2060,7 +2284,7 @@ pub async fn cancel(app: &AppHandle, id: &str) -> AppResult<Goal> {
     get(&db, id).await
 }
 
-/// Delete a goal's record (cancelling it first if it is live). Branches and chats are kept; the results board too unless
+/// Delete a goal's record (cancelling it first if it is live, or waiting for the cancel under way). Branches and chats are kept; the results board too unless
 /// `with_board`. A general goal's copy or scratch folders are deleted, with anything not applied.
 pub async fn delete(app: &AppHandle, id: &str, with_board: bool) -> AppResult<()> {
     let db = app.state::<AppState>().db.clone();
@@ -2083,7 +2307,7 @@ pub async fn delete(app: &AppHandle, id: &str, with_board: bool) -> AppResult<()
 
 /// The user's answer on a card: a 1-10 rating, the "looks good" tick, a comment. It reaches the lead
 /// at the next check-in (answering again sends it again).
-pub async fn answer_card(app: &AppHandle, card_id: &str, rating: Option<i64>, ticked: Option<bool>, comment: Option<String>) -> AppResult<GoalCard> {
+pub async fn answer_card(app: &AppHandle, card_id: &str, rating: Option<i64>, ticked: Option<bool>, comment: Option<String>, waiting: bool) -> AppResult<GoalCard> {
     let db = app.state::<AppState>().db.clone();
     if rating.is_some_and(|r| !(1..=10).contains(&r)) {
         return Err(AppError::Invalid("`rating` is 1 to 10".into()));
@@ -2093,6 +2317,11 @@ pub async fn answer_card(app: &AppHandle, card_id: &str, rating: Option<i64>, ti
         .fetch_optional(&db)
         .await?
         .ok_or_else(|| AppError::NotFound(format!("goal card {card_id}")))?;
+    if waiting {
+        unanswer(&db, card_id).await?;
+        changed(app, &card.goal_id, None);
+        return Ok(sqlx::query_as(&format!("SELECT {CARD_COLS} FROM goal_cards WHERE id = ?1")).bind(card_id).fetch_one(&db).await?);
+    }
     let comment = comment.map(|c| c.trim().to_string());
     sqlx::query(
         "UPDATE goal_cards SET rating = COALESCE(?2, rating), ticked = COALESCE(?3, ticked),
@@ -2123,6 +2352,15 @@ pub async fn set_items(app: &AppHandle, id: &str, raw: &[Value]) -> AppResult<Ve
     Ok(out)
 }
 
+/// Undo of "Looks good": the card waits for a look again. A card rated or commented since keeps its answer.
+async fn unanswer(db: &SqlitePool, card_id: &str) -> AppResult<()> {
+    sqlx::query("UPDATE goal_cards SET ticked = 0, answered_at = NULL, fed_back_at = NULL WHERE id = ?1 AND rating IS NULL AND comment IS NULL")
+        .bind(card_id)
+        .execute(db)
+        .await?;
+    Ok(())
+}
+
 /// At start: workers that were mid-item when the app closed carry on from where they were (their turn,
 /// or the merge after it), and live goals advance.
 pub fn start(app: AppHandle) {
@@ -2132,6 +2370,12 @@ pub fn start(app: AppHandle) {
         for g in list(&db).await.unwrap_or_default() {
             let all = items(&db, &g.id).await.unwrap_or_default();
             clear_leftovers(&app, &g, &all).await;
+            if g.status == "cancelled" && all.iter().any(|i| i.status == "working") {
+                // The app closed before its cancel had saved the work.
+                if let Err(e) = cancel(&app, &g.id).await {
+                    tracing::warn!("goal {}: {e}", g.id);
+                }
+            }
             if !matches!(g.status.as_str(), "planning" | "running" | "paused") {
                 continue;
             }
@@ -2240,6 +2484,33 @@ async fn unlock(dir: &Path) {
 #[cfg(test)]
 mod tests {
     #[tokio::test]
+    async fn a_goals_results_leave_what_is_drawn_on_its_board_meanwhile() {
+        let db = sqlx::sqlite::SqlitePoolOptions::new().max_connections(1).connect("sqlite::memory:").await.unwrap();
+        crate::db::MIGRATOR.run(&db).await.unwrap();
+        let b = crate::commands::boards::create(&db, &json!({ "title": "G" })).await.unwrap();
+        let (lines, ()) = crate::commands::boards::drawn_during(&db, &b.id, async {
+            for n in 0..8 { put_note(&db, &b.id, &format!("Result {n}"), "#bfdbfe").await.unwrap(); }
+        }).await;
+        assert_eq!(lines.len(), 40);
+        assert_eq!(crate::commands::boards::get(&db, &b.id).await.unwrap().items.unwrap().as_array().unwrap().len(), 48);
+    }
+
+    /// The lead's turn takes minutes; a comment added to a card meanwhile is one it hasn't read.
+    #[tokio::test]
+    async fn an_answer_changed_while_the_lead_reads_it_reaches_the_next_check_in() {
+        let db = SqlitePool::connect("sqlite::memory:").await.unwrap();
+        crate::db::MIGRATOR.run(&db).await.unwrap();
+        sqlx::query("INSERT INTO goals (id, title, description, folder, base_branch, goal_branch, status, created_at, updated_at) VALUES ('g', 't', 'd', '/f', 'main', 'goal/g', 'running', 0, 0)").execute(&db).await.unwrap();
+        sqlx::query("INSERT INTO goal_cards (id, goal_id, kind, title, rating, answered_at, created_at) VALUES ('a', 'g', 'item', 'A', 8, 5, 0), ('b', 'g', 'item', 'B', 7, 5, 0)").execute(&db).await.unwrap();
+        let read = new_feedback(&db, "g").await.unwrap();
+        assert_eq!(read.len(), 2);
+        sqlx::query("UPDATE goal_cards SET comment = 'the button is too small', answered_at = 9, fed_back_at = NULL WHERE id = 'a'").execute(&db).await.unwrap();
+        fed_back(&db, &read).await.unwrap();
+        let next = new_feedback(&db, "g").await.unwrap();
+        assert_eq!(next.iter().map(|c| c.id.as_str()).collect::<Vec<_>>(), ["a"]);
+    }
+
+    #[tokio::test]
     async fn a_zone_that_goes_with_its_chat_is_refused() {
         let db = SqlitePool::connect("sqlite::memory:").await.unwrap();
         crate::db::MIGRATOR.run(&db).await.unwrap();
@@ -2252,6 +2523,54 @@ mod tests {
         }
         crate::commands::zones::keep(&db, "its").await.unwrap();
         assert!(check_zones(&db, "its", None).await.is_ok(), "kept, it is the user's own");
+    }
+
+    #[tokio::test]
+    async fn a_goal_is_led_by_a_zone_that_can_do_it_and_filed_in_its_project() {
+        let db = SqlitePool::connect("sqlite::memory:").await.unwrap();
+        crate::db::MIGRATOR.run(&db).await.unwrap();
+        sqlx::query(
+            "INSERT INTO zones (id, name, model, tools_enabled, created_at, updated_at) VALUES
+             ('talk', 'Talk', 'm', '[\"web_search\"]', 0, 0), ('code', 'Code', 'm', '[\"file_system\"]', 1, 1), ('own', 'Own', 'm', '[]', 2, 2)",
+        ).execute(&db).await.unwrap();
+        sqlx::query(
+            "INSERT INTO projects (id, name, directory, default_zone_id, created_at, updated_at) VALUES
+             ('p', 'P', '/work/tides/', NULL, 0, 0), ('q', 'Q', NULL, 'own', 0, 0)",
+        ).execute(&db).await.unwrap();
+        let lead = |p: Option<&'static str>, files| { let db = db.clone(); async move { default_lead(&db, p, files).await.unwrap().unwrap() } };
+        assert_eq!(lead(None, false).await, "talk");
+        assert_eq!(lead(Some("p"), true).await, "code");
+        assert_eq!(lead(Some("q"), true).await, "own", "the project's own zone wins");
+        let at = Path::new("/work/tides");
+        assert_eq!(project_of(&db, None, at).await.unwrap().as_deref(), Some("p"));
+        assert_eq!(project_of(&db, Some("q"), at).await.unwrap().as_deref(), Some("q"));
+        assert_eq!(project_of(&db, None, Path::new("")).await.unwrap(), None);
+        assert!(project_of(&db, Some("gone"), at).await.is_err());
+        // The same folder by another name, and of two projects on it the older; a folder inside it is not it.
+        let tmp = tempfile::tempdir().unwrap();
+        let repo = tmp.path().join("Repo");
+        std::fs::create_dir_all(repo.join("app")).unwrap();
+        for (id, dir, at) in [("new", &repo, 6), ("old", &repo.join("app").join(".."), 5)] {
+            sqlx::query("INSERT INTO projects (id, name, directory, created_at, updated_at) VALUES (?1, ?1, ?2, ?3, 0)").bind(id).bind(dir.to_string_lossy()).bind(at).execute(&db).await.unwrap();
+        }
+        assert_eq!(project_of(&db, None, &repo.canonicalize().unwrap()).await.unwrap().as_deref(), Some("old"));
+        assert_eq!(project_of(&db, None, &repo.join("app")).await.unwrap(), None);
+        // One that is archived only when no other is on the folder.
+        sqlx::query("UPDATE projects SET archived_at = 9 WHERE id = 'old'").execute(&db).await.unwrap();
+        assert_eq!(project_of(&db, None, &repo.canonicalize().unwrap()).await.unwrap().as_deref(), Some("new"));
+        assert_eq!(crate::grants::path_context(&db, &repo.to_string_lossy()).await.unwrap().project.unwrap().project_id, "new");
+        sqlx::query("UPDATE projects SET archived_at = 9 WHERE id = 'new'").execute(&db).await.unwrap();
+        assert_eq!(project_of(&db, None, &repo.canonicalize().unwrap()).await.unwrap().as_deref(), Some("old"));
+        // As git names it on Windows.
+        #[cfg(windows)]
+        assert_eq!(project_of(&db, None, Path::new(&repo.to_string_lossy().replace('\\', "/"))).await.unwrap().as_deref(), Some("old"));
+    }
+
+    #[test]
+    fn what_an_item_changed_reads_as_the_app_says_it() {
+        assert_eq!(plain_stat("2 files changed, 5 insertions(+), 1 deletion(-)"), "2 files changed (+5 −1)");
+        assert_eq!(plain_stat("1 file changed, 1 insertion(+)"), "1 file changed (+1 −0)");
+        assert_eq!(plain_stat(""), "no file changes");
     }
 
     #[test]
@@ -2349,11 +2668,7 @@ mod tests {
     }
 
     use super::*;
-
-    fn sh(dir: &Path, script: &str) {
-        let ok = std::process::Command::new("sh").arg("-c").arg(script).current_dir(dir).status().unwrap().success();
-        assert!(ok, "{script}");
-    }
+    use crate::util::program::sh;
 
     #[test]
     fn workers_follow_the_ceiling_and_a_low_disk_holds_new_ones() {
@@ -2398,10 +2713,61 @@ mod tests {
         assert_eq!(files.len(), 2);
         assert_eq!(std::fs::read_to_string(src.join("a.txt")).unwrap(), "one\nTWO\nthree\n");
         assert_eq!(std::fs::read_to_string(src.join("b.txt")).unwrap(), "new\n");
-        // After applying, the copy's new starting point shows no change.
-        let mut copy = copy;
-        copy.base = crate::compete::snapshot(&copy.dir).await.unwrap();
+    }
+
+    #[tokio::test]
+    async fn apply_takes_what_was_read_and_what_comes_meanwhile_stays_a_change() {
+        let t = tempfile::tempdir().unwrap();
+        let (src, dest) = (t.path().join("notes"), t.path().join("copy"));
+        std::fs::create_dir_all(&src).unwrap();
+        std::fs::write(src.join("a.txt"), "one\n").unwrap();
+        let mut copy = crate::compete::isolate(&src, &dest).await.unwrap();
+        let db = SqlitePool::connect("sqlite::memory:").await.unwrap();
+        crate::db::MIGRATOR.run(&db).await.unwrap();
+        let goal = Goal { folder: src.to_string_lossy().into_owned(), kind: "general".into(), ..goal() };
+        std::fs::write(dest.join("b.txt"), "read\n").unwrap();
+        let read = crate::compete::diff_now(&copy).await.unwrap().1;
+        std::fs::write(dest.join("né.txt"), "not read\n").unwrap();
+        let e = apply_copy(&db, &goal, &mut copy, Some(&read)).await.unwrap_err();
+        assert!(matches!(&e, AppError::Conflict(m) if m.starts_with("stale:")), "{e}");
+        assert!(!src.join("b.txt").exists() && !src.join("né.txt").exists());
+
+        // A worker writes as soon as the first of it is in the folder: it isn't there, so it is still offered.
+        let (seen, late) = (src.join("b.txt"), dest.join("late.txt"));
+        let worker = std::thread::spawn(move || {
+            while !seen.exists() {
+                std::thread::yield_now();
+            }
+            std::fs::write(late, "late\n").unwrap();
+        });
+        let read = crate::compete::diff_now(&copy).await.unwrap().1;
+        assert_eq!(apply_copy(&db, &goal, &mut copy, Some(&read)).await.unwrap(), ["b.txt", "né.txt"]);
+        worker.join().unwrap();
+        assert!(!src.join("late.txt").exists());
+        assert_eq!(crate::compete::diff_stat(&crate::compete::diff(&copy).await.unwrap()).files, ["late.txt"]);
+        // A script names no tree: what is there now is applied.
+        assert_eq!(apply_copy(&db, &goal, &mut copy, None).await.unwrap(), ["late.txt"]);
         assert!(crate::compete::diff(&copy).await.unwrap().trim().is_empty());
+    }
+
+    #[tokio::test]
+    async fn a_delete_waits_for_the_cancel_that_is_saving_the_work() {
+        let db = SqlitePool::connect("sqlite::memory:").await.unwrap();
+        crate::db::MIGRATOR.run(&db).await.unwrap();
+        let id = new_id();
+        sqlx::query("INSERT INTO goals (id, title, description, folder, base_branch, goal_branch, status, created_at, updated_at) VALUES (?1, 'T', 'd', '/f', 'main', 'goal/t', 'running', 0, 0)").bind(&id).execute(&db).await.unwrap();
+        sqlx::query("INSERT INTO goal_items (id, goal_id, position, title, status, created_at, updated_at) VALUES ('i', ?1, 1, 'I', 'working', 0, 0)").bind(&id).execute(&db).await.unwrap();
+        let cancel = to_end(&db, &id).await.unwrap().1;
+        assert!(cancel.is_some());
+        set_status(&db, &id, "cancelled", None).await.unwrap();
+        let mut delete = Box::pin(to_end(&db, &id));
+        assert!(tokio::time::timeout(Duration::from_millis(100), &mut delete).await.is_err(), "it went on while the work was being saved");
+        sqlx::query("UPDATE goal_items SET status = 'pending'").execute(&db).await.unwrap();
+        drop(cancel);
+        assert!(delete.await.unwrap().1.is_none(), "saved: nothing left to do");
+        // A cancel the app closed on is finished by the next one to ask.
+        sqlx::query("UPDATE goal_items SET status = 'working'").execute(&db).await.unwrap();
+        assert!(to_end(&db, &id).await.unwrap().1.is_some());
     }
 
     #[test]
@@ -2531,9 +2897,9 @@ mod tests {
         let its = apply_plan(&db, "g", &[json!("A"), json!("B")]).await.unwrap();
         sqlx::query("UPDATE goal_items SET status = 'failed', note = 'tests failed', attempts = 1 WHERE id = ?1").bind(&its[0].id).execute(&db).await.unwrap();
         add_card(&db, "g", Some(&its[0].id), "question", "Couldn't finish: A", "", Some("?")).await.unwrap();
-        assert!(retry_in(&db, "g", &its[1].id).await.is_err(), "a pending item is not retried");
-        assert!(retry_in(&db, "other", &its[0].id).await.is_err(), "nor through another goal");
-        retry_in(&db, "g", &its[0].id).await.unwrap();
+        assert!(retry_in(&db, "g", &its[1].id, None).await.is_err(), "a pending item is not retried");
+        assert!(retry_in(&db, "other", &its[0].id, None).await.is_err(), "nor through another goal");
+        retry_in(&db, "g", &its[0].id, None).await.unwrap();
         let a = item(&db, &its[0].id).await.unwrap();
         assert_eq!((a.status.as_str(), a.note.as_deref(), a.attempts), ("pending", None, 1), "back to pending; its tries are kept");
         assert!(cards(&db, "g").await.unwrap().iter().all(|c| c.answered_at.is_some()), "its question is closed");
@@ -2542,7 +2908,65 @@ mod tests {
         assert_eq!(v[0]["spentUsd"], json!(0.0));
         sqlx::query("UPDATE goals SET status = 'done' WHERE id = 'g'").execute(&db).await.unwrap();
         sqlx::query("UPDATE goal_items SET status = 'failed' WHERE id = ?1").bind(&its[0].id).execute(&db).await.unwrap();
-        assert!(retry_in(&db, "g", &its[0].id).await.is_err(), "a finished goal's items stay as they are");
+        // A finished goal opens again, unless its spending limit is in the way.
+        sqlx::query("UPDATE goals SET lead_chat_id = 'lead', cap_usd = 1 WHERE id = 'g'").execute(&db).await.unwrap();
+        sqlx::query("INSERT INTO chats (id, title, created_at, updated_at) VALUES ('lead', 'L', 0, 0)").execute(&db).await.unwrap();
+        sqlx::query("INSERT INTO chat_usage (chat_id, reported_cost_micros, updated_at) VALUES ('lead', 2000000, 0)").execute(&db).await.unwrap();
+        let why = retry_in(&db, "g", &its[0].id, None).await.unwrap_err().to_string();
+        assert!(why.contains("spending limit") && why.contains("$2.00 spent of $1.00"), "{why}");
+        assert_eq!(get(&db, "g").await.unwrap().status, "done", "nothing changed");
+        retry_in(&db, "g", &its[0].id, Some(5.0)).await.unwrap();
+        let g = get(&db, "g").await.unwrap();
+        assert_eq!((g.status.as_str(), g.cap_usd), ("running", Some(5.0)));
+        sqlx::query("UPDATE goals SET status = 'cancelled' WHERE id = 'g'").execute(&db).await.unwrap();
+        sqlx::query("UPDATE goal_items SET status = 'failed' WHERE id = ?1").bind(&its[0].id).execute(&db).await.unwrap();
+        assert!(retry_in(&db, "g", &its[0].id, None).await.is_err(), "a cancelled goal's items stay as they are");
+    }
+
+    #[tokio::test]
+    async fn a_card_marked_good_can_wait_again() {
+        let db = SqlitePool::connect("sqlite::memory:").await.unwrap();
+        crate::db::MIGRATOR.run(&db).await.unwrap();
+        sqlx::query("INSERT INTO goals (id, title, description, folder, base_branch, goal_branch, created_at, updated_at) VALUES ('g', 't', 'd', '/f', 'main', 'goal/t', 0, 0)").execute(&db).await.unwrap();
+        let id = add_card(&db, "g", None, "item", "Done: A", "", None).await.unwrap();
+        sqlx::query("UPDATE goal_cards SET ticked = 1, answered_at = 1").execute(&db).await.unwrap();
+        unanswer(&db, &id).await.unwrap();
+        let c = &cards(&db, "g").await.unwrap()[0];
+        assert!(!c.ticked && c.answered_at.is_none());
+        sqlx::query("UPDATE goal_cards SET rating = 3, answered_at = 1").execute(&db).await.unwrap();
+        unanswer(&db, &id).await.unwrap();
+        assert!(cards(&db, "g").await.unwrap()[0].answered_at.is_some(), "a rated card keeps its answer");
+    }
+
+    #[tokio::test]
+    async fn merge_into_the_users_branch_or_leaves_the_folder_as_it_was() {
+        let t = tempfile::tempdir().unwrap();
+        let d = t.path();
+        sh(d, "git init -q -b main && git config core.autocrlf false && git config user.email t@t && git config user.name t && echo one > a && echo two > b && git add -A && git commit -qm i && git checkout -q -b goal/x && echo goal > a && echo new > c && git add -A && git commit -qm g && git checkout -q main");
+        let state = || async { (git(d, &["rev-parse", "HEAD"]).await.unwrap(), git(d, &["status", "--porcelain"]).await.unwrap(), std::fs::read_to_string(d.join("a")).unwrap()) };
+        // A dirty file the merge would touch, a staged one, a file in the way, another branch.
+        for spoil in ["echo mine > a", "echo mine > b && git add b", "echo mine > c", "git checkout -q -b other"] {
+            sh(d, spoil);
+            let before = state().await;
+            let why = merge_into(d, "main", "goal/x").await.unwrap_err().to_string();
+            assert!(why.contains("Nothing changed"), "{spoil}: {why}");
+            assert_eq!(state().await, before, "{spoil}");
+            sh(d, "git reset -q --hard && git clean -qfd && git checkout -q main");
+        }
+        // A conflict is undone.
+        sh(d, "git checkout -q -b clash && echo theirs > a && git commit -qam c && git checkout -q main && echo keep > b");
+        sh(d, "git merge -q clash");
+        let before = state().await;
+        let why = merge_into(d, "main", "goal/x").await.unwrap_err().to_string();
+        assert!(why.contains("conflicts in a"), "{why}");
+        assert_eq!(state().await, before);
+        assert!(git(d, &["rev-parse", "--verify", "-q", "MERGE_HEAD"]).await.is_err());
+        // Clean, with an unrelated edit left alone.
+        sh(d, "git reset -q --hard HEAD~1 && echo keep > b");
+        assert_eq!(merge_into(d, "main", "goal/x").await.unwrap(), 2);
+        assert_eq!(std::fs::read_to_string(d.join("a")).unwrap(), "goal\n");
+        assert_eq!(std::fs::read_to_string(d.join("b")).unwrap(), "keep\n");
+        assert!(merge_into(d, "main", "goal/x").await.unwrap_err().to_string().contains("already"));
     }
 
     #[tokio::test]
@@ -2575,14 +2999,14 @@ mod tests {
         let t = tempfile::tempdir().unwrap();
         let repo = t.path().join("repo");
         std::fs::create_dir(&repo).unwrap();
-        sh(&repo, "git init -q -b main && git config user.email t@t && git config user.name t && \
+        sh(&repo, "git init -q -b main && git config core.autocrlf false && git config user.email t@t && git config user.name t && \
                    printf 'a\\n' > a.txt && git add -A && git commit -qm init && git branch goal/x");
         let gdir = t.path().join("goal");
-        sh(&repo, &format!("git worktree add -q {} goal/x", gdir.display()));
+        sh(&repo, &format!("git worktree add -q '{}' goal/x", gdir.display()));
         let item = |name: &str, file: &str, text: &str| {
             sh(&repo, &format!("git checkout -q -b {name} goal/x && printf '{text}' > {file} && git add -A && git commit -qm {name} && git checkout -q main"));
         };
-        let check = Some("grep -q ok a.txt");
+        let check = Some("git grep --no-index -q ok a.txt"); // the same in sh and cmd
         let limit = Duration::from_secs(30);
 
         sh(&gdir, "touch $(git rev-parse --git-path index.lock) && ! git commit -q --allow-empty -m locked 2>/dev/null");
@@ -2610,7 +3034,7 @@ mod tests {
 
         // The check sees the merge before the goal branch does, so a crash during it leaves the branch alone, …
         item("slow", "c.txt", "c\\n");
-        let unmoved = format!("test -f c.txt && test \"$(git rev-parse HEAD)\" = {}", head(&gdir).trim());
+        let unmoved = format!("git ls-files --error-unmatch c.txt && git merge-base --is-ancestor HEAD {}", head(&gdir).trim());
         sh(&gdir, "git merge -q --no-ff --no-commit slow"); // as a kill mid-check leaves it
         let Merge::Merged(stat) = merge_item(&gdir, "slow", Some(&unmoved), limit, &Value::Null).await.unwrap() else { panic!("picked up again") };
         // … and one merged just before the close is known as merged, not as a worker that did nothing.

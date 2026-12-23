@@ -1,6 +1,6 @@
 import { useState } from "react";
 import { create } from "zustand";
-import { Columns2, Copy, ImageDown, Package, Pencil, SquarePlus, Trash2, Users } from "lucide-react";
+import { Columns2, Copy, ImageDown, Package, Pencil, Pin, PinOff, SquarePlus, Trash2, Users } from "lucide-react";
 import { useApp } from "@/store/app";
 import * as api from "@/lib/tauri";
 import type { Board } from "@/lib/types";
@@ -11,7 +11,8 @@ import { phoneStandalone } from "@/lib/remote/phone";
 import { reportError } from "@/lib/reportError";
 import { ConfirmDelete } from "@/components/common/ConfirmDelete";
 import { Modal, ModalTitle } from "@/components/common/Modal";
-import { ContextMenu } from "./ChatList";
+import { menuPoint } from "@/components/common/Popover";
+import { ContextMenu, MenuHead } from "./rows";
 
 interface Ask {
   id: string;
@@ -28,7 +29,7 @@ export const useBoardOptions = create<{ ask: Ask | null; exportId: string | null
 /** A right click (or a hold) on a board, wherever it is listed. */
 export function openBoardMenu(e: React.MouseEvent, id: string, rename?: () => void) {
   e.preventDefault();
-  useBoardOptions.setState({ ask: { id, mode: "menu", x: e.clientX, y: e.clientY, rename } });
+  useBoardOptions.setState({ ask: { id, mode: "menu", ...menuPoint(e), rename } });
 }
 
 export const askBoard = (id: string, mode: "rename" | "delete") => useBoardOptions.setState({ ask: { id, mode } });
@@ -68,9 +69,10 @@ export function BoardOptionsHost() {
   const opens = (run: () => void) => () => { run(); if (phoneNow()) useApp.getState().setSidebarOpen(false); };
   const app = useApp.getState();
   return (
-    <ContextMenu x={ask.x ?? 0} y={ask.y ?? 0} onClose={close} items={[
+    <ContextMenu x={ask.x ?? 0} y={ask.y ?? 0} onClose={close} head={<MenuHead projectId={board.projectId} />} items={[
       item("Open in new tab", <SquarePlus size={14} />, opens(() => app.updateTabLayout((l) => openTab(l, boardTab(id))))),
-      item("Open to the side", <Columns2 size={14} />, opens(() => app.updateTabLayout((l) => navigate(l, boardTab(id), "right")))),
+      ...(phoneNow() ? [] : [item("Open to the side", <Columns2 size={14} />, () => app.updateTabLayout((l) => navigate(l, boardTab(id), "right")))]),
+      item(board.pinnedAt ? "Unpin" : "Pin to the top", board.pinnedAt ? <PinOff size={14} /> : <Pin size={14} />, () => void api.setBoardPinned(id, !board.pinnedAt).then(() => app.loadBoards(), reportError("Couldn't pin the board"))),
       item("Rename", <Pencil size={14} />, ask.rename ?? (() => askBoard(id, "rename"))),
       // A joined board is its host's: its own tab offers the copy once the share has ended.
       ...(board.joined ? [] : [item("Duplicate", <Copy size={14} />, opens(() => void duplicateBoard(id).catch(reportError("Couldn't duplicate the board"))))]),

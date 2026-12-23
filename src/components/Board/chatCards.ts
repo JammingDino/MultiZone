@@ -18,26 +18,33 @@
 // what it last showed (taken when it stops being real, or once, quietly, when the board first shows it). In sight at reading
 // size once the view is still it becomes real (components/Chat/ChatPanel WindowInCard, through the same portal as a chat),
 // sharing the `gridLiveWindows` places with the chats in use; it takes the pointer and the keys only once clicked into.
+import { readAskedBefore } from "@/lib/askedBefore";
+import { goneChats, liveProjects } from "@/lib/archive";
 import { cardScale, useApp, type StreamingState, type ThemePrefs } from "@/store/app";
+import { phoneNow } from "@/lib/mobileLayout";
 import { isLockedNow, useChatLocks } from "@/lib/chatLock";
 import * as api from "@/lib/tauri";
 import { isNotFound } from "@/lib/goneIsDone";
 import { bounds, rowsOf, type View } from "@/lib/board";
-import type { BoardAuto, BoardChat, BoardGoal, BoardItem, BoardWidget, BoardWindow, Chat, Message, Trigger, TriggerInput, TriggerRun, WidgetFilter } from "@/lib/types";
-import { ChatReads, askReach, CARD_RADIUS, GOAL_HEAD, LIVE_DEFAULT, NEEDS_MIN, READ_MIN, reviewPlaces, reviewReads, reviewWord, through, type ReviewKind, charsFor, chipWord, finishedStatus, gistOf, goalLayout, goalLines, inSight, isFar, joinRows, levelOf, localDay, money, spendDays, spendToday, stateOf, subState, tailOf, toolWord, waitingSize, whenWord, widgetRows, widgetTitle, windowChat, windowOf, ripen, type CardState, type ItemStatus, type WidgetChat } from "@/lib/gridCards";
+import type { BoardAuto, BoardChat, BoardGoal, BoardItem, BoardNotebook, BoardWidget, BoardWindow, Chat, Message, StagedEdit, Trigger, TriggerInput, TriggerRun, WidgetFilter } from "@/lib/types";
+import { ChatReads, askReach, usedBox, CARD_RADIUS, GOAL_HEAD, LIVE_DEFAULT, NEEDS_MIN, READ_MIN, reviewPlaces, reviewReads, reviewWord, roomUnder, through, type ReviewKind, charsFor, chipWord, finishedStatus, gistOf, farTall, goalLayout, goalLines, inSight, isFar, joinRows, levelOf, localDay, money, spendDays, spendToday, stateOf, subState, tailOf, toolWord, waitingSize, whenWord, widgetRows, widgetTitle, windowChat, windowOf, ripen, type CardState, type ItemStatus, type WidgetChat } from "@/lib/gridCards";
 import { askedOf, onePress } from "@/components/Message/visuals/families";
 import { LOOK_RADIUS, lookOf, paletteOf, wearTheme, wornLook } from "@/lib/gridTheme";
 import { reportError } from "@/lib/reportError";
 import { reuseRows } from "@/lib/byId";
 import { textOf } from "@/lib/grouping";
-import { appActivity, onAppActivity } from "@/lib/appActivity";
+import { appActivity, onAppActivity, whenSeen } from "@/lib/appActivity";
 import { WIDGET_ICON, drawChip, drawFace, drawFar, drawWidgetFace, el, makeFace, makeWidgetFace, mark, type Act, type Ask, type Face, type FarWords, type WidgetFace, type WidgetWords } from "./cardFace";
 import { threadIn } from "./CardThread";
+import { STATUS, busy, gist, isRec, lasts, lengthOf, noTranscriber, tierOf, writtenUp } from "@/lib/notebookCard";
+import { noteOf, noteWatch, seenNote } from "@/lib/notebooks";
+import { pageRecs } from "@/lib/notebookRec";
+import type { NoteHandle } from "./notebook/card";
 import { HEAD as FLOW_HEAD, NODE, anchor, fromTrigger, nameOf, places } from "./flow/model";
 import { didOf } from "./flow/run";
 import { APPROVAL_ATTR } from "@/lib/approvalHere";
 import { leftOf } from "@/lib/approvalClock";
-import { STATUS_LABEL, cardOpen, readyWord, weekLines, type GoalCard, type GoalDetail, type WeekSummary } from "@/lib/goals";
+import { cardOpen, goalStatus, nothingDone, readyWord, weekLines, type GoalCard, type GoalDetail, type WeekSummary } from "@/lib/goals";
 import { phoneStandalone } from "@/lib/remote/phone";
 import { openGoals } from "@/components/Goals/openGoals";
 import { zoneById } from "@/lib/zoneById";
@@ -83,6 +90,10 @@ type Box = { x: number; y: number; w: number; h: number };
  * into `body`, which is scaled by `zoom.z` (told as the frame is laid out, never on the way there). */
 export interface FlowHost { key: string; it: BoardAuto; body: HTMLDivElement; zoom: { z: number; sub: (f: () => void) => () => void } }
 interface AutoEl { key: string; it: BoardAuto; z: number; el: HTMLDivElement; head: HTMLDivElement; L: Layer | null; drawn: string; on: boolean; host: FlowHost; told: Set<() => void> }
+/** A meeting notebook over the board (docs/NOTEBOOK.md): its name and strip far out; nearer, the board puts the notebook itself
+ * (notebook/card.tsx) into `body`, told how big it is on screen as it is laid out, never on the way there. */
+export interface NoteHost { key: string; it: BoardNotebook; body: HTMLDivElement; size: { now: { w: number; h: number; tier: 0 | 1 | 2 }; sub: (f: () => void) => () => void }; has: { current: NoteHandle | null } }
+interface NoteEl { key: string; it: BoardNotebook; z: number; el: HTMLDivElement; L: Layer | null; drawn: string; on: boolean; host: NoteHost; told: Set<() => void>; hidden: boolean }
 /** A review card (step 5): what waits for your yes, beside the chat card or goal frame it belongs to (`of`), at `x, y, w, h`
  * on the board. Nothing of it is stored; it goes when it is answered. Drawn (`on`) only near the view and big enough on screen
  * to read; its body then holds the chat's own buttons (put in by the board through a portal). */
@@ -132,6 +143,7 @@ const windowIcon = (tab: string): string => {
 const stepState = (s: ItemStatus): { word: string; state: CardState } => (s === "working" ? { word: "Working", state: "working" } : s === "failed" ? { word: "Couldn't finish", state: "failed" } : s === "pending" || s === "skipped" ? { word: s === "skipped" ? "Skipped" : "Waiting", state: "idle" } : { word: "Done", state: "finished" });
 
 const SETTLE_MS = 140;
+const TILE_W = 170; // under this width on screen a card is only its summary, whatever it is
 /** How often what moves in the cards moves on (ChatCards.beat). */
 const BEAT_MS = 125;
 /** How many cards hold their chat's own messages at once. More than this in sight at reading size (a 4K screen of small cards):
@@ -192,13 +204,19 @@ useApp.subscribe((s, p) => { if (s.chats !== p.chats) forget(); });
 useChatLocks.subscribe(forget);
 
 /** How many changes each chat has staged for review (review mode), read once for every board and again when its turn ends. */
-const staged = new Map<string, { n: number; asked: boolean }>();
+const staged = new Map<string, { n: number; asked: boolean; files?: string[] }>();
+/** Which files, or for a change to one file what changes in it too: what a card with room to spare says before you open it. */
+const stagedNow = (l: StagedEdit[]) => ({
+  n: l.length, asked: false,
+  files: [...l.map((e) => `${e.displayPath.split(/[\\/]/).slice(-2).join("/")}, +${e.diff.added} -${e.diff.removed}`),
+    ...(l.length === 1 ? l[0]!.diff.hunks.flatMap((h) => h.lines).filter((d) => d.kind !== "context" && d.text.trim()).slice(0, 12).map((d) => `${d.kind === "add" ? "+" : "-"} ${d.text.trim()}`) : [])],
+});
 const stagedWatch = new Set<() => void>();
 function stagedOf(chat: string): number {
   const e = staged.get(chat);
   if (e) return e.n;
   staged.set(chat, { n: 0, asked: true });
-  api.listStagedEdits(chat).then((l) => { staged.set(chat, { n: l.length, asked: false }); if (l.length) stagedWatch.forEach((f) => f()); }, () => staged.set(chat, { n: 0, asked: false }));
+  api.listStagedEdits(chat).then((l) => { staged.set(chat, stagedNow(l)); if (l.length) stagedWatch.forEach((f) => f()); }, () => staged.set(chat, { n: 0, asked: false }));
   return 0;
 }
 /** What waits for a yes in chat `chat` but a question: its tool approvals and its changes staged for review. */
@@ -207,11 +225,12 @@ const yesOf = (chat: string) => (chat ? (useApp.getState().pendingApprovalByChat
 export function restage(chat: string) {
   const was = staged.get(chat)?.n ?? 0;
   staged.delete(chat);
-  api.listStagedEdits(chat).then((l) => { staged.set(chat, { n: l.length, asked: false }); if (l.length !== was) stagedWatch.forEach((f) => f()); }, () => {});
+  api.listStagedEdits(chat).then((l) => { staged.set(chat, stagedNow(l)); if (l.length !== was) stagedWatch.forEach((f) => f()); }, () => {});
 }
 
 // ── Goals on boards (step 3): each goal's detail, read once for every board that shows it and again when it changes ──
-const goals = new Map<string, { g: GoalDetail | null; gone: boolean; failed?: boolean; asked: boolean }>();
+/** `old`: it changed while no board was open, so it is read when one next shows it, not each time it changes. */
+const goals = new Map<string, { g: GoalDetail | null; gone: boolean; failed?: boolean; asked: boolean; old?: boolean; again?: boolean }>();
 const goalWatch = new Set<() => void>();
 /** Goes up whenever a goal shown on a board changes: the frames' cards are laid out again. */
 let goalVer = 0;
@@ -220,41 +239,55 @@ const goalSoon = new Map<string, number>();
 function readGoal(id: string) {
   const e = goals.get(id) ?? { g: null, gone: false, asked: false };
   goals.set(id, e);
-  if (e.asked) return;
+  if (e.asked) { e.again = true; return; } // the answer on its way may be from before the change
   e.asked = true;
+  e.old = false;
   api.getGoal(id).then((g) => { goals.set(id, { g, gone: false, asked: false }); }, (x) => {
     const gone = isNotFound(x);
     goals.set(id, { g: gone ? null : e.g, gone, failed: !gone && !e.g, asked: false });
     // Couldn't read it: try again by itself, or, with no board open, when one next shows it.
     if (!gone && !goalSoon.has(id)) goalSoon.set(id, window.setTimeout(() => { goalSoon.delete(id); if (goalWatch.size) readGoal(id); else goals.delete(id); }, 4000));
   })
-    .finally(() => { goalVer++; goalWatch.forEach((f) => f()); });
+    .finally(() => {
+      if (e.old) goals.get(id)!.old = true; // changed, while out, with nobody looking
+      goalVer++; goalWatch.forEach((f) => f());
+      if (e.again) readGoal(id);
+    });
 }
+/** The goals that changed while nobody could see the window. */
+const goalsBack = whenSeen(() => { if (goalWatch.size) goals.forEach((e, id) => { if (e.old) readGoal(id); }); });
 /** Goal `id` as last read (null while it is first read, or if it is gone); reads it if it hasn't been. */
 export function goalFor(id: string): { g: GoalDetail | null; gone: boolean; failed?: boolean } {
   goalOff ??= api.onGoalsChanged((e) => {
-    if (!goals.has(e.id) || goalSoon.has(e.id)) return;
+    const had = goals.get(e.id);
+    if (!had || goalSoon.has(e.id)) return;
+    if (!goalWatch.size || appActivity().hidden) { had.old = true; goalsBack(); return; }
     goalSoon.set(e.id, window.setTimeout(() => { goalSoon.delete(e.id); readGoal(e.id); }, 150)); // a burst of changes reads it once
   });
   const e = goals.get(id);
-  if (!e) readGoal(id);
+  if (!e || e.old) readGoal(id);
   return e ?? { g: null, gone: false };
 }
 
 // ── The week's goal numbers on boards: read once for every widget that shows them, again when a goal changes ──
-const weeks = new Map<string, { s: WeekSummary | null; asked: boolean }>();
+const weeks = new Map<string, { s: WeekSummary | null; asked: boolean; old?: boolean; again?: boolean }>();
 const weekWatch = new Set<() => void>();
 let weekOff: Promise<() => void> | null = null, weekSoon = 0;
 function readWeek(goal: string) {
   const e = weeks.get(goal) ?? { s: null, asked: false };
   weeks.set(goal, e);
-  if (e.asked) return;
+  if (e.asked) { e.again = true; return; }
   e.asked = true;
-  api.goalsWeek(undefined, goal || undefined).then((s) => { weeks.set(goal, { s, asked: false }); }, () => { weeks.set(goal, { s: e.s, asked: false }); }).finally(() => weekWatch.forEach((f) => f()));
+  e.old = false;
+  api.goalsWeek(undefined, goal || undefined).then((s) => { weeks.set(goal, { s, asked: false }); }, () => { weeks.set(goal, { s: e.s, asked: false }); }).finally(() => {
+    if (e.old) weeks.get(goal)!.old = true;
+    weekWatch.forEach((f) => f());
+    if (e.again) readWeek(goal);
+  });
 }
 function weekFor(goal: string): WeekSummary | null {
-  weekOff ??= api.onGoalsChanged(() => { window.clearTimeout(weekSoon); weekSoon = window.setTimeout(() => [...weeks.keys()].forEach(readWeek), 300); });
-  if (!weeks.has(goal)) readWeek(goal);
+  weekOff ??= api.onGoalsChanged(whenSeen(() => { window.clearTimeout(weekSoon); weekSoon = window.setTimeout(() => { if (weekWatch.size) [...weeks.keys()].forEach(readWeek); else weeks.forEach((e) => { e.old = true; }); }, 300); }));
+  if (!weeks.has(goal) || weeks.get(goal)!.old) readWeek(goal);
   return weeks.get(goal)?.s ?? null;
 }
 
@@ -266,15 +299,16 @@ const autos: { list: Trigger[] | null; runs: Map<string, TriggerRun[]> } = { lis
 export const autoWatch = new Set<() => void>();
 /** Goes up whenever an automation shown on a board (or one of its runs) changes: the frames are drawn again. */
 let autoVer = 0;
-let autoOff: Promise<() => void> | null = null, autoSoon = 0;
+let autoOff: Promise<() => void> | null = null, autoSoon = 0, autosOld = false;
 export function readAutos(ids: string[]) {
   void Promise.all([api.listTriggers().then((l) => { autos.list = l; }), ...ids.map((id) => api.listTriggerRuns({ triggerId: id, limit: 8 }).then((r) => { autos.runs.set(id, r); }))])
     .catch(() => {}).finally(() => { autoVer++; autoWatch.forEach((f) => f()); });
 }
-const watchAutos = () => { autoOff ??= api.onTriggersChanged(() => { window.clearTimeout(autoSoon); autoSoon = window.setTimeout(() => readAutos([...autos.runs.keys()]), 150); }); }; // a burst of changes reads once
+const watchAutos = () => { autoOff ??= api.onTriggersChanged(whenSeen(() => { window.clearTimeout(autoSoon); autoSoon = window.setTimeout(() => { if (autoWatch.size) readAutos([...autos.runs.keys()]); else autosOld = true; }, 150); })); }; // a burst of changes reads once
 /** Automation `id` as last read (null while it is first read, or if it is gone), with its last runs, newest first. */
 export function autoFor(id: string): { t: Trigger | null; gone: boolean; runs: TriggerRun[] } {
   watchAutos();
+  if (autosOld) { autosOld = false; readAutos([...autos.runs.keys()]); }
   if (!autos.runs.has(id)) { autos.runs.set(id, []); readAutos([id]); }
   const t = autos.list?.find((x) => x.id === id) ?? null;
   return { t, gone: !!autos.list && !t, runs: autos.runs.get(id) ?? [] };
@@ -287,6 +321,7 @@ function autoFar(t: Trigger): FarWords {
   return { icon: AUTO_ICON, title: t.name || "Untitled automation", tone: t.enabled || live ? tone : "idle", word: `${t.enabled ? "On" : "Off"}, ${run ? (RUN_WORD[run.status] ?? run.status).toLowerCase() : "not run yet"}`,
     rows: f.steps.map((s) => { const d = did[s.id]; return { title: nameOf(f, s), state: STEP[d?.state ?? ""] ?? "idle", word: d?.word ?? "Not run yet" }; }) };
 }
+const NOTE_ICON = '<path d="M4 2.5h8.5v11H4z"/><path d="M2.5 5h2M2.5 8h2M2.5 11h2M7 5.5h3M7 8h3"/>';
 const AUTO_ICON = '<path d="M9 1.8 3.5 9h4l-.8 5.2L12.5 7h-4z"/>';
 /** The automation as a write to it: the same, so a change on the board changes only what it names. */
 export const inputOf = (t: Trigger): TriggerInput => ({ id: t.id, name: t.name, kind: t.kind, zoneId: t.zoneId, projectId: t.projectId, prompt: t.prompt, runName: t.runName, config: t.config, steps: t.steps, enabled: t.enabled,
@@ -323,6 +358,14 @@ function scrolls(t: EventTarget | null, stop: HTMLElement, dy: number): boolean 
     if (dy > 0 ? n.scrollTop + n.clientHeight < n.scrollHeight - 1 : n.scrollTop > 0) return true;
   }
   return false;
+}
+
+/** The wheel over a notebook's list: a spin that began there stays there past the list's end, or a fling to it would throw the board away. */
+let spun = -Infinity;
+function spins(ev: WheelEvent, stop: HTMLElement): boolean {
+  const own = scrolls(ev.target, stop, ev.deltaY) || (ev.timeStamp - spun < 200 && scrolls(ev.target, stop, -ev.deltaY)); // still the same spin, over a list
+  if (own) spun = ev.timeStamp;
+  return own;
 }
 
 let ruler: CanvasRenderingContext2D | null = null;
@@ -371,6 +414,9 @@ export class ChatCards {
   private autoEls = new Map<string, AutoEl>();
   private autoHeld = false;
   private onAuto = () => { for (const a of this.autoEls.values()) a.drawn = ""; if (this.autoEls.size) this.placeAutos(); };
+  private noteEls = new Map<string, NoteEl>();
+  private noteHeld = false; private noteTold: NoteEl[] = []; private noteRaf = 0;
+  private onNote = (id: string) => { for (const n of this.noteEls.values()) if (n.it.notebook === id && !n.hidden) this.noteFar(n); };
   private expanded = new WeakMap<BoardItem[], { v: number; out: BoardItem[] }>();
   private subs = new WeakMap<BoardGoal, { v: number; cards: BoardChat[] }>();
   private onGoal = () => { this.opts.redraw?.(); if (this.widgets.size) { this.wDirty = true; this.kick(); } if (this.wins.size) this.winsChanged(); };
@@ -402,12 +448,14 @@ export class ChatCards {
     redraw?: () => void;
     /** The review cards big enough to answer on: the board renders the chat's own buttons into each body. */
     reviews?: (cards: ReviewCard[]) => void;
-    /** A goal's "ready for your look" was pressed: bring box `b` (board units, its review card) up to reading size. */
+    /** A goal's "waiting for you" was pressed: bring box `b` (board units, its review card) up to reading size. */
     look?: (b: Box) => void;
     /** A widget's filter was changed on it: the board saves `filter` into item `it`. */
     widget?: (it: BoardWidget, filter: WidgetFilter) => void;
     /** The automation frames that have been near the view: the board puts a flow editor into each body. */
     flows?: (hosts: FlowHost[]) => void;
+    /** The notebooks that have been near the view: the board puts each one's card into its body. */
+    notes?: (hosts: NoteHost[]) => void;
     /** A window's "open beside the board": its tab in a pane (a workspace section about chat `chat`). */
     openTab?: (tab: string, chat: string) => void;
   }) {
@@ -420,6 +468,8 @@ export class ChatCards {
     this.unsub.push(() => weekWatch.delete(onWeek));
     autoWatch.add(this.onAuto);
     this.unsub.push(() => autoWatch.delete(this.onAuto));
+    noteWatch.add(this.onNote);
+    this.unsub.push(() => noteWatch.delete(this.onNote));
     const onSpend = () => { if (this.widgets.size) { this.wDirty = true; this.kick(); } };
     spendWatch.add(onSpend);
     this.unsub.push(() => spendWatch.delete(onSpend));
@@ -506,9 +556,9 @@ export class ChatCards {
     this.scale();
     const v = this.own(view), W = cw / this.ui, H = ch / this.ui;
     if (W !== this.W || H !== this.H) { this.W = W; this.H = H; this.moved = performance.now(); this.kick(); }
-    if (!this.L && items !== this.items && items.some((it) => it.t === "goal" || it.t === "widget" || it.t === "window" || it.t === "auto")) { this.V = { ...v }; this.L = this.layer(v); } // a frame to lay out before any card
+    if (!this.L && items !== this.items && items.some((it) => it.t === "goal" || it.t === "widget" || it.t === "window" || it.t === "auto" || it.t === "notebook")) { this.V = { ...v }; this.L = this.layer(v); } // a frame to lay out before any card
     if (items !== this.items) this.setItems(items);
-    if (!this.cards.size && !this.goalEls.size && !this.widgets.size && !this.wins.size && !this.autoEls.size) return;
+    if (!this.cards.size && !this.goalEls.size && !this.widgets.size && !this.wins.size && !this.autoEls.size && !this.noteEls.size) return;
     if (!same(this.V, v)) {
       this.V = { ...v };
       this.moved = performance.now();
@@ -523,6 +573,7 @@ export class ChatCards {
     }
     if (this.goalEls.size && (where || this.goalHeld)) { this.goalHeld = !!where; this.placeGoals(where); }
     if (this.autoEls.size && (where || this.autoHeld)) { this.autoHeld = !!where; this.placeAutos(where); }
+    if (this.noteEls.size && (where || this.noteHeld)) { this.noteHeld = !!where; this.placeNotes(where); }
     if (this.revs.size && (where || this.revHeld)) { this.revHeld = !!where; this.placeReviews(where); }
     if (this.widgets.size && (where || this.wHeld)) { this.wHeld = !!where; this.placeWidgets(where); }
     if (this.wins.size && (where || this.winHeld)) {
@@ -535,6 +586,7 @@ export class ChatCards {
   /** Behind another tab: nothing is drawn or updated until it is back. */
   sleep(on: boolean) {
     this.asleep = on;
+    for (const n of this.noteEls.values()) seenNote(n, on || n.hidden ? null : n.it.notebook);
     if (on) { cancelAnimationFrame(this.raf); window.clearTimeout(this.timer); this.raf = this.timer = 0; this.hush(); this.stopCamera(); }
     else { for (const c of this.cards.values()) c.want = true; this.V = null; }
   }
@@ -544,6 +596,8 @@ export class ChatCards {
     this.unsub.forEach((u) => u());
     this.goalEls.clear();
     this.autoEls.clear();
+    for (const n of this.noteEls.values()) seenNote(n, null);
+    this.noteEls.clear(); cancelAnimationFrame(this.noteRaf);
     this.widgets.clear();
     this.stopCamera();
     this.wins.clear();
@@ -567,6 +621,20 @@ export class ChatCards {
     const c = this.cards.get(key);
     return c ? askReach(c.it, [...this.revs.values()].filter((r) => r.chat === c.it.chat), this.W, this.H) : null;
   }
+  private under: { of: BoardItem[]; room: number } | null = null;
+  private phone = window.matchMedia("(max-width: 640px)");
+  /** How tall something `w` by `h` px on screen at zoom `z` is drawn: far out on a phone as tall as its summary needs, as far as the board is empty under it. (Elsewhere things are picked and sized by hand, and their handles are on their own place.) */
+  private tall(w: number, h: number, z: number): number {
+    const want = farTall(w);
+    if (h >= want || !this.items || !this.phone.matches) return h;
+    if (this.under?.of !== this.items) this.under = { of: this.items, room: roomUnder(this.items) }; // found once for each change of the board, and only when it is far out
+    return Math.min(want, h + this.under.room * z);
+  }
+  /** The item drawn at board point (x, y) below its own place there. */
+  grownAt(x: number, y: number): BoardItem | undefined {
+    const z = this.V?.z ?? 1;
+    return this.items?.find((it) => (it.t === "auto" ? isFar(NODE.w, z) : ((it.t === "chat" && !it.sub) || it.t === "widget" || it.t === "window" || it.t === "notebook") && it.w * z < TILE_W) && x >= (it as Box).x && x <= (it as Box).x + (it as Box).w && y > (it as Box).y + (it as Box).h && y <= (it as Box).y + this.tall((it as Box).w * z, (it as Box).h * z, z) / z);
+  }
   /** The waiting card drawn at screen point (x, y), where it is bigger than its place on the board. */
   waitingAt(px: number, py: number): BoardChat | undefined {
     const V = this.V, x = px / this.ui, y = py / this.ui;
@@ -577,8 +645,8 @@ export class ChatCards {
     this.items = items;
     const nth = new Map<string, number>(), keep = new Set<string>(), fresh: string[] = [];
     let moved = 0;
-    const keepG = new Set<string>(), keepW = new Set<string>(), keepN = new Set<string>(), keepA = new Set<string>();
-    let flows = false;
+    const keepG = new Set<string>(), keepW = new Set<string>(), keepN = new Set<string>(), keepA = new Set<string>(), keepB = new Set<string>();
+    let flows = false, notes = false;
     items.forEach((it, z) => {
       if (it.t === "auto") {
         const n = nth.get("a:" + it.trigger) ?? 0; nth.set("a:" + it.trigger, n + 1);
@@ -588,6 +656,16 @@ export class ChatCards {
         if (ae.it !== it) { ae.it = it; ae.drawn = ""; ae.host = { ...ae.host, it }; flows ||= ae.on; }
         ae.z = z; ae.el.style.zIndex = String(z);
         this.autoEls.set(key, ae);
+        return;
+      }
+      if (it.t === "notebook") {
+        const n = nth.get("b:" + it.notebook) ?? 0; nth.set("b:" + it.notebook, n + 1);
+        const key = `b:${it.notebook}|${n}`;
+        keepB.add(key);
+        const ne = this.noteEls.get(key) ?? this.makeNote(key, it, z);
+        if (ne.it !== it) { ne.it = it; ne.host = { ...ne.host, it }; notes ||= ne.on; }
+        if (ne.z !== z) { ne.z = z; ne.el.style.zIndex = String(z); }
+        this.noteEls.set(key, ne);
         return;
       }
       if (it.t === "window") {
@@ -604,7 +682,7 @@ export class ChatCards {
       if (it.t === "widget") {
         const key = `w|${keepW.size}`;
         keepW.add(key);
-        if (!this.widgets.size) this.askedBefore();
+        if (!this.widgets.size) void readAskedBefore();
         const w = this.widgets.get(key) ?? this.makeWidget(key, it, z);
         if (w.it !== it) { w.it = it; w.drawn = ""; this.wDirty = true; this.wAt = -1e9; } // its filter changed: shown at once
         if (w.z !== z) { w.z = z; w.el.style.zIndex = String(z); }
@@ -640,30 +718,24 @@ export class ChatCards {
     for (const [k, g] of this.goalEls) if (!keepG.has(k)) { g.el.remove(); this.goalEls.delete(k); }
     for (const [k, a] of this.autoEls) if (!keepA.has(k)) { a.el.remove(); this.autoEls.delete(k); flows ||= a.on; }
     if (flows) this.emitFlows();
+    for (const [k, n] of this.noteEls) if (!keepB.has(k)) { n.el.remove(); seenNote(n, null); this.noteEls.delete(k); notes ||= n.on; }
+    if (notes) this.emitNotes();
     for (const [k, w] of this.widgets) if (!keepW.has(k)) { w.el.remove(); this.widgets.delete(k); }
     for (const [k, w] of this.wins) if (!keepN.has(k)) { w.el.remove(); this.wins.delete(k); if (this.camera?.l.key === k) this.stopCamera(); }
     if (this.goalEls.size) this.placeGoals();
     if (this.autoEls.size) this.placeAutos();
+    if (this.noteEls.size) this.placeNotes();
     if (this.widgets.size) this.placeWidgets();
     if (this.wins.size) { this.placeWins(); this.wantRipe = true; }
     if (this.live.some((l) => !keep.has(l.key))) { for (const l of this.live.filter((l) => !keep.has(l.key))) this.dropLive(l); this.emitLive(); }
     if (this.live.length) this.liveMoved = true;
     this.todo = this.todo.filter((c) => this.cards.get(c.key) === c);
-    if (fresh.length) this.askedBefore(fresh);
+    if (fresh.length) void readAskedBefore(fresh);
     if (moved || this.cards.size !== this.listN) this.spread();
     this.revSig = null; // whatever moved may lie where a review card was
     this.listN = -1; // moved, added or taken off: the list is made again
     this.changed();
     this.kick();
-  }
-
-  /** A question asked before this window loaded arrives as no event: read it back once for the new cards' chats, or for every chat a widget lists. */
-  private askedBefore(chats?: string[]) {
-    void api.pendingQuestions().then((list) => {
-      const cur = useApp.getState().questionsByChat, add: typeof cur = {};
-      for (const q of list) if ((!chats || chats.includes(q.chatId)) && !cur[q.chatId]?.some((x) => x.id === q.id)) (add[q.chatId] ??= [...(cur[q.chatId] ?? [])]).push(q);
-      if (Object.keys(add).length) useApp.setState({ questionsByChat: { ...cur, ...add } });
-    }).catch(() => {});
   }
 
   private make(key: string, it: BoardChat, z: number): Card {
@@ -737,7 +809,7 @@ export class ChatCards {
     return { ...b, S, near: b.near || early, at: (x: number, y: number) => (S === L ? `translate(${Math.round(x)}px,${Math.round(y)}px)` : `translate(${p.x + x * p.k}px,${p.y + y * p.k}px) scale(${p.k})`) };
   }
   /** Everything but the chat cards, in the current layer: frames, review cards, widgets and windows. */
-  private placeFrames() { this.placeGoals(); this.placeAutos(); this.placeReviews(); this.placeWidgets(); this.placeWins(); }
+  private placeFrames() { this.placeGoals(); this.placeAutos(); this.placeNotes(); this.placeReviews(); this.placeWidgets(); this.placeWins(); }
 
   /** Lays card `c` out in the current layer (as `into` when it is a moved copy, in the hand). */
   private place(c: Card, into: Card = c) {
@@ -754,6 +826,7 @@ export class ChatCards {
       const [w, h] = waitingSize(c.it, this.needsList().filter((o) => o.key !== c.key), b.S.z);
       sx -= (w - sw) / 2; sy -= (h - sh) / 2; sw = w; sh = h;
     }
+    if (sw < TILE_W && !c.it.sub) sh = this.tall(sw, sh, b.S.z);
     s.display = ""; if (small !== (t.el.dataset.up === "1")) t.el.dataset.up = small ? "1" : ""; // drawn bigger than its place: over the card beside it, not under
     t.S = b.S; t.px = Math.round(sx); t.py = Math.round(sy);
     s.transform = b.at(t.px, t.py);
@@ -998,8 +1071,8 @@ export class ChatCards {
   private drawAsk(c: Card, what: string) {
     const sub = c.it.sub;
     if (c.state === "failed" && sub?.item && c.lv >= 1) {
-      const b = el("button", "mz-gc-btn yes", "Retry"); b.type = "button";
-      b.addEventListener("click", (ev) => { ev.stopPropagation(); b.disabled = true; api.retryGoalItem(sub.goal, sub.item!).catch((e) => { b.disabled = false; b.title = String(e instanceof Error ? e.message : e); }); });
+      const b = el("button", "mz-gc-btn yes", "Try again"); b.type = "button";
+      b.addEventListener("click", (ev) => { ev.stopPropagation(); b.disabled = true; api.retryGoalItem(sub.goal, sub.item!).catch((e) => { b.disabled = false; reportError("Couldn't try it again")(e); }); });
       const row = el("div", "mz-gc-btns"); row.append(b);
       c.ask.replaceChildren(...(sub.note ? [el("div", "mz-gc-what", sub.note.split("\n")[0]!)] : []), row);
     } else c.ask.replaceChildren(...(what ? [el("div", "mz-gc-what", what)] : []));
@@ -1024,6 +1097,7 @@ export class ChatCards {
   /** Whether goal, automation or widget `it` shows only its summary from here, or card `it` is one of such a goal's, which stands for it. */
   summed(it: BoardItem): boolean {
     if (it.t === "widget") return [...this.widgets.values()].some((w) => w.it === it && !w.lv);
+    if (it.t === "notebook") return [...this.noteEls.values()].some((n) => n.it === it && !n.host.size.now.tier);
     const f = it.t === "chat" ? it.sub?.of : it;
     return !!f && (f.t === "goal" ? [...this.goalEls.values()].some((g) => g.far && g.it === f) : f.t === "auto" && [...this.autoEls.values()].some((a) => a.it === f && !!a.el.dataset.far));
   }
@@ -1090,19 +1164,19 @@ export class ChatCards {
       return;
     }
     const n = g.items.length, inn = g.items.filter((i) => i.status === "merged" || i.status === "done").length, working = g.status === "running" ? g.items.filter((i) => i.status === "working").length : 0, ready = g.cards.filter(cardOpen).length;
-    const state = working ? `${working} working` : STATUS_LABEL[g.status] ?? g.status, spent = `${money(g.spentUsd)}${g.capUsd != null ? ` of ${money(g.capUsd)}` : ""}`;
+    const state = working ? `${working} working` : goalStatus(g), spent = `${money(g.spentUsd)}${g.capUsd != null ? ` of ${money(g.capUsd)}` : ""}`;
     e.dataset.tone = working ? "working" : ready || g.status === "capped" ? "needs" : "idle";
     if (ge.far) {
       const wants = ask.length ? { text: `${ask.length} need${ask.length > 1 ? "" : "s"} you`, run: () => { const c = this.askingIn(ge)[0]; if (c) this.opts.look?.(c.it); } /* as it is when pressed: the button stays while its words do */ } : ready ? { text: readyWord(g.cards), run: () => this.lookAtGoal(f.goal) } : undefined;
       if (wants) e.dataset.tone = "needs";
-      const tone: CardState = working ? "working" : g.status === "capped" || g.status === "paused" ? "needs" : g.status === "done" ? "finished" : "idle";
+      const tone: CardState = working ? "working" : g.status === "capped" || g.status === "paused" ? "needs" : g.status === "done" && inn ? "finished" : "idle";
       drawFar(e, { icon: WINDOW_ICON.goal!, title: g.title, tone, word: state, big: n ? String(inn) : undefined, of: `of ${n} done`, steps: { done: inn, working, of: n }, need: wants,
         now: working ? `Now: ${g.items.filter((i) => i.status === "working").map((i) => i.title).join(", ")}` : n ? undefined : "No steps planned yet", sub: `${spent} spent`,
         rows: g.items.map((i) => ({ title: i.title, ...stepState(i.status) })) }, ...size);
       return;
     }
     // What the band says first is the look's: how it is going, how far it is, a row of figures, or the name on the theme's colour.
-    const chip = el("span", "mz-gc-chip mz-goal-chip"), tone: CardState = working ? "working" : g.status === "capped" || g.status === "paused" ? "needs" : g.status === "done" ? "finished" : "idle";
+    const chip = el("span", "mz-gc-chip mz-goal-chip"), tone: CardState = working ? "working" : g.status === "capped" || g.status === "paused" ? "needs" : g.status === "done" && inn ? "finished" : "idle";
     chip.dataset.tone = tone; drawChip(chip, tone, state);
     const meta = (t: string) => el("span", "mz-goal-meta", t), far = el("b", "mz-goal-far", n ? `${inn} ` : ""); if (n) far.append(el("small", "", `of ${n}`));
     if (look === "chat") head.append(chip, meta(`${n ? `${inn} of ${n} done` : "No plan yet"}, ${spent}`));
@@ -1130,12 +1204,12 @@ export class ChatCards {
     svg.setAttribute("aria-hidden", "true");
     const path = (d: string, cls: string) => { if (!d) return; const p = document.createElementNS(NS, "path"); p.setAttribute("d", d); p.setAttribute("class", cls); p.setAttribute("vector-effect", "non-scaling-stroke"); svg.append(p); };
     // The line runs to the end; what is done or being worked on has filled it, up to the furthest of them.
-    const reach = s.slots.reduce((m, t) => ((finishedStatus(t.status) && t.status !== "skipped") || t.status === "working" ? Math.max(m, t.jx) : m), g.status === "done" ? s.end[0] : s.x0);
+    const reach = s.slots.reduce((m, t) => ((finishedStatus(t.status) && t.status !== "skipped") || t.status === "working" ? Math.max(m, t.jx) : m), g.status === "done" && inn ? s.end[0] : s.x0);
     path(`M${s.x0} ${s.trunkY}H${s.end[0]}`, "trunk");
     L.stems.forEach((t, i) => { const c = s.slots[i]!; path(t.kind === "lit" ? `M${c.jx} ${s.trunkY}V${c.above ? c.y + c.h : c.y}` : t.d, t.kind); });
     if (reach > s.x0) path(`M${s.x0} ${s.trunkY}H${reach}`, "done");
     const end = el("div", "mz-goal-end"), k = Math.min(1, Math.max(0.3, z * 1.6));
-    end.dataset.on = g.status === "done" ? "1" : "";
+    end.dataset.on = g.status === "done" && inn ? "1" : "";
     e.style.setProperty("--k", k.toFixed(2));
     Object.assign(end.style, { left: `${(s.end[0] - f.x) * z}px`, top: `${(s.trunkY - f.y) * z}px`, fontSize: `${k.toFixed(2)}px` }); // its size is in em (styles.css)
     end.innerHTML = mark(WINDOW_ICON.goal!);
@@ -1153,7 +1227,7 @@ export class ChatCards {
       box.append(el("span", "mz-goal-n", String(t.i + 1)), el("span", "mz-goal-wt", t.title), el("span", "mz-goal-ww", t.status === "pending" && (g.status === "running" || g.status === "paused" || g.status === "planning") ? "Waiting to start" : this.away ? "On your computer" : t.status === "skipped" ? "Skipped" : "Not started"));
       e.append(box);
     }
-    const endN = el("div", "mz-goal-endw", g.status === "done" ? "Done" : n ? `${inn} of ${n}` : "");
+    const endN = el("div", "mz-goal-endw", nothingDone(g) ? goalStatus(g) : g.status === "done" ? "Done" : n ? `${inn} of ${n}` : "");
     Object.assign(endN.style, { left: `${(s.end[0] - f.x) * z}px`, top: `${(s.trunkY - f.y) * z + Math.max(8, 14 * k)}px`, fontSize: `${Math.max(smallest(), Math.min(15, 15 * z * 1.2)).toFixed(1)}px` });
     if (z * 30 >= 8) e.append(endN);
     if (!n && f.w * z >= 120) { // no plan yet: say so, at a size that reads at any zoom (screen px, like the line's width)
@@ -1179,9 +1253,10 @@ export class ChatCards {
     let fresh = false;
     for (const ae of this.autoEls.values()) {
       if (ae.L !== L) { L.el.append(ae.el); ae.L = L; }
-      const st = ae.el.style, f = (where ? where(ae.it) : ae.it) as BoardAuto, { sx, sy, sw, sh, near, S, at } = this.spot(ae.el, f, !ae.drawn || st.display === "none");
+      const st = ae.el.style, f = (where ? where(ae.it) : ae.it) as BoardAuto, { sx, sy, sw, sh: own, near, S, at } = this.spot(ae.el, f, !ae.drawn || st.display === "none");
       st.display = near ? "" : "none";
       if (!near) continue;
+      const sh = isFar(NODE.w, S.z) ? this.tall(sw, own, S.z) : own;
       st.transform = at(sx, sy);
       st.width = `${Math.round(sw)}px`; st.height = `${Math.round(sh)}px`;
       st.borderRadius = `${(Math.min(LOOK_RADIUS[wornLook] * 1.5, f.w / 6, f.h / 6) * S.z).toFixed(1)}px`;
@@ -1189,14 +1264,14 @@ export class ChatCards {
       if (t && !ae.on) ae.on = fresh = true;
       const zoom = ae.host.zoom;
       if (zoom.z !== S.z) { zoom.z = S.z; st.setProperty("--z", String(S.z)); ae.told.forEach((g) => g()); }
-      const sig = `${t ? `${autoVer}${t.name}` : gone}|${S.z}|${f.w}|${f.h}`;
-      if (sig !== ae.drawn) { ae.drawn = sig; this.autoHead(ae, t, gone, S.z); }
+      const sig = `${t ? `${autoVer}${t.name}` : gone}|${S.z}|${f.w}|${Math.round(sh)}`;
+      if (sig !== ae.drawn) { ae.drawn = sig; this.autoHead(ae, t, gone, S.z, sh); }
       this.probe.changed = true;
     }
     if (fresh) this.emitFlows();
   }
 
-  private autoHead(ae: AutoEl, t: Trigger | null, gone: boolean, z: number) {
+  private autoHead(ae: AutoEl, t: Trigger | null, gone: boolean, z: number, sh: number) {
     const far = isFar(NODE.w, z), why = gone ? (this.away ? "On your computer" : "This automation was deleted") : "Reading the automation…";
     const hh = FLOW_HEAD * z, title = el("span", "mz-goal-title", t?.name || (t ? "Untitled automation" : gone ? (this.away ? "An automation" : "Deleted automation") : "Automation")), mark = el("span", "mz-goal-flag"), h = ae.head;
     ae.el.setAttribute("aria-label", `Automation: ${title.textContent}`);
@@ -1205,7 +1280,7 @@ export class ChatCards {
     mark.innerHTML = `<svg viewBox="0 0 16 16" width="1em" height="1em" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linejoin="round" aria-hidden="true">${AUTO_ICON}</svg>`;
     h.replaceChildren(mark, title);
     if (!t) h.append(el("span", "mz-goal-meta", why));
-    drawFar(ae.el, !far ? null : t ? autoFar(t) : { icon: AUTO_ICON, title: title.textContent!, tone: gone ? "gone" : "idle", sub: why }, ...ChatCards.box(ae.it, z));
+    drawFar(ae.el, !far ? null : t ? autoFar(t) : { icon: AUTO_ICON, title: title.textContent!, tone: gone ? "gone" : "idle", sub: why }, Math.round(ae.it.w * z), Math.round(sh));
   }
 
   /** The step of automation frame `it` whose answer an arrow from board point (x, y) hands on: the one there, or the nearest
@@ -1224,6 +1299,60 @@ export class ChatCards {
   }
   /** Whether automation `id` is on, as last read. */
   autoOn(id: string): boolean { return !!autoFor(id).t?.enabled; }
+
+  // ── Meeting notebooks ──
+
+  private makeNote(key: string, it: BoardNotebook, z: number): NoteEl {
+    const e = el("div", "mz-gc mz-wg mz-nb"), body = el("div", "nb-host"), told = new Set<() => void>();
+    e.append(body); e.style.zIndex = String(z); e.setAttribute("role", "group"); e.dataset.tone = "idle";
+    body.addEventListener("wheel", (ev) => { if (!ev.ctrlKey && !ev.metaKey && spins(ev, body)) return; ev.preventDefault(); this.opts.wheel?.(ev); }, { passive: false });
+    for (const t of ["touchstart", "touchmove", "touchend", "touchcancel"] as const) body.addEventListener(t, this.twoFingers, { passive: false });
+    return { key, it, z, el: e, L: null, drawn: "", on: false, told, hidden: true, host: { key, it, body, size: { now: { w: 0, h: 0, tier: 0 }, sub: (f) => { told.add(f); return () => void told.delete(f); } }, has: { current: null } } };
+  }
+  private emitNotes() { this.opts.notes?.([...this.noteEls.values()].filter((n) => n.on).map((n) => n.host)); }
+  /** What the board can ask of card `it` (its menu, a file dropped on it). */
+  noteOn(it: BoardItem) { return [...this.noteEls.values()].find((n) => n.it === it)?.host.has.current ?? null; }
+
+  /** Each notebook over the board in the current layer: its box, and how big it is, told to its card one a frame. */
+  private placeNotes(where?: (it: BoardItem) => BoardItem) {
+    const L = this.L;
+    if (!L) return;
+    let fresh = false;
+    for (const n of this.noteEls.values()) {
+      if (n.L !== L) { L.el.append(n.el); n.L = L; }
+      const st = n.el.style, { sx, sy, sw, sh: own, near, seen, S, at } = this.spot(n.el, (where ? where(n.it) : n.it) as BoardNotebook, n.hidden);
+      seenNote(n, seen ? n.it.notebook : null);
+      st.display = near ? "" : "none"; n.hidden = !near;
+      if (!near) continue;
+      const tier = tierOf(sw, own), sh = tier ? own : this.tall(sw, own, S.z);
+      st.transform = at(sx, sy);
+      st.width = `${Math.round(sw)}px`; st.height = `${Math.round(sh)}px`;
+      st.borderRadius = `${Math.min(LOOK_RADIUS[wornLook] * S.z, sw / 4, sh / 4, LOOK_RADIUS[wornLook] + 2).toFixed(1)}px`;
+      if (tier && !n.on) n.on = fresh = true;
+      const was = n.host.size.now;
+      if (was.tier !== tier || Math.abs(was.w - sw) > (where ? 8 : 0.5) || Math.abs(was.h - sh) > (where ? 8 : 0.5)) {
+        n.host.size.now = { w: sw, h: sh, tier };
+        if (!this.noteTold.includes(n)) this.noteTold.push(n);
+      }
+      this.noteFar(n);
+      this.probe.changed = true;
+    }
+    if (fresh) this.emitNotes();
+    if (this.noteTold.length) this.tellNotes();
+  }
+  private tellNotes = () => { cancelAnimationFrame(this.noteRaf); this.noteTold.shift()?.told.forEach((f) => f()); if (this.noteTold.length) this.noteRaf = requestAnimationFrame(this.tellNotes); };
+
+  /** Too far out for its card: its name, how it is and its strip. And what a screen reader hears of it at any size. */
+  private noteFar(n: NoteEl) {
+    const { nb, full, gone } = noteOf(n.it.notebook), keep = n.it.keep, { w, h, tier } = n.host.size.now, title = nb?.title ?? keep?.title ?? "Notebook";
+    const ms = nb ? (full ? lengthOf(nb) : Math.max(nb.audioMs, keep?.ms ?? 0)) : keep?.ms ?? 0, up = writtenUp(nb, keep), rec = !!nb && isRec(nb, pageRecs()), unsaved = !!pageRecs().get(n.it.notebook)?.src;
+    const tone: CardState = rec || (nb && busy(nb.status)) ? "working" : unsaved || nb?.status === "failed" ? "failed" : "idle";
+    const word = rec ? "Recording" : unsaved ? "Not saved yet" : nb?.error && noTranscriber(nb.error) ? "Not transcribed" : nb ? STATUS[nb.status] : "";
+    n.el.setAttribute("aria-label", `Meeting notebook: ${title}${word ? `, ${word.toLowerCase()}` : ms ? `, ${lasts(ms)}` : ""}`);
+    n.el.dataset.tone = tone; if (rec) n.el.dataset.rec = ""; else delete n.el.dataset.rec;
+    const far: FarWords | null = tier ? null : { icon: NOTE_ICON, title, tone, word: word || undefined, strip: keep?.strip, now: gist(up?.summary, up?.todos.length ?? 0) || (word ? undefined : ms || gone ? undefined : "Nothing recorded yet"), sub: ms ? lasts(ms) : undefined };
+    drawFar(n.el, far, Math.round(w), Math.round(h));
+  }
 
   // ── Widgets (step 7) ──
 
@@ -1261,9 +1390,10 @@ export class ChatCards {
     if (!L) return;
     for (const w of this.widgets.values()) {
       if (w.L !== L) { L.el.append(w.el); w.L = L; }
-      const st = w.el.style, { sx, sy, sw, sh, near, S, at } = this.spot(w.el, (where ? where(w.it) : w.it) as BoardWidget, w.lv === -1);
+      const st = w.el.style, { sx, sy, sw, sh: own, near, S, at } = this.spot(w.el, (where ? where(w.it) : w.it) as BoardWidget, w.lv === -1);
       if (!near) { if (w.lv !== -1) { st.display = "none"; w.lv = -1; } continue; }
       st.display = "";
+      const sh = sw < TILE_W ? this.tall(sw, own, S.z) : own;
       st.transform = at(sx, sy);
       st.width = `${Math.round(sw)}px`; st.height = `${Math.round(sh)}px`;
       st.borderRadius = `${Math.min(LOOK_RADIUS[wornLook] * S.z, sw / 4, sh / 4).toFixed(1)}px`;
@@ -1275,7 +1405,9 @@ export class ChatCards {
 
   /** The chats as a widget lists them: every chat you'd find in the sidebar (not sub-agents'), with its state in a word. */
   private widgetChats(): WidgetChat[] {
-    return useApp.getState().chats.filter((c) => !c.initiatedByZoneId).map((c) => ({ id: c.id, title: c.title || "Untitled chat", zoneId: c.zoneId, projectId: c.projectId, updatedAt: c.updatedAt, ...this.howIs(c) }));
+    const s = useApp.getState(), gone = goneChats(s.chats, s.projects);
+    // An archived chat still shows while it writes or waits for you.
+    return s.chats.filter((c) => !c.initiatedByZoneId && (!gone.has(c.id) || !!s.streamingByChat[c.id] || !!yesOf(c.id) || !!s.questionsByChat[c.id]?.length)).map((c) => ({ id: c.id, title: c.title || "Untitled chat", zoneId: c.zoneId, projectId: c.projectId, updatedAt: c.updatedAt, ...this.howIs(c) }));
   }
   private howIs(c: Chat): { state: CardState; word: string } {
     const s = useApp.getState();
@@ -1287,7 +1419,7 @@ export class ChatCards {
   private askOf(w: WidgetEl, c: WidgetChat, whole: (s: string) => boolean): Ask {
     const s = useApp.getState(), a = s.pendingApprovalByChat[c.id]?.[0], q = s.questionsByChat[c.id]?.[0], ch = staged.get(c.id)?.n ?? 0;
     const open = { text: q && !a ? "Answer it" : "Look at it", run: () => { markSeen(c.id); this.opts.open(c.id); } };
-    if (!a) return { what: q ? q.questions[0]?.question ?? "A question for you" : ch ? reviewWord("changes", ch) : c.word, from: c.title, when: "", open };
+    if (!a) return { what: q ? q.questions[0]?.question ?? "A question for you" : ch ? reviewWord("changes", ch) : c.word, from: c.title, when: "", open, lines: q ? q.questions[0]?.options : staged.get(c.id)?.files };
     const said = approvalLine(a.name, a.arguments).replace("Wants to ", ""), what = said.charAt(0).toUpperCase() + said.slice(1), d = a.diff;
     const answer = (yes: boolean) => () => {
       const now = useApp.getState().pendingApprovalByChat[c.id]?.[0];
@@ -1328,9 +1460,17 @@ export class ChatCards {
           const asks: Ask[] = [];
           for (const c of all) {
             const a = this.askOf(w, c, (t) => rows(t) <= most);
-            used += size + (Math.min(rows(a.what), most) - 1) * line + (asks.length ? rule : 0);
-            if (used + (asks.length + 1 < all.length && (asks.length || look === "chat" || look === "ledger") ? 26 : 0) > area) break;
+            const own = size + (Math.min(rows(a.what), most) - 1) * line + (asks.length ? rule : 0);
+            if (used + own + (asks.length + 1 < all.length && (asks.length || look === "chat" || look === "ledger") ? 26 : 0) > area) break;
+            used += own;
             asks.push(a);
+          }
+          // Room left over says more of each: a question's answers to pick from, the files a change is in.
+          let left = area - used - (all.length > asks.length ? 26 : 0);
+          for (const a of asks) {
+            const of = a.lines ?? [], n = Math.min(of.length, Math.floor((left - 6) / 20));
+            a.lines = n < 1 || (n < 2 && of.length > 1) ? undefined : n === of.length ? of : [...of.slice(0, n - 1), `and ${of.length - n + 1} more`];
+            if (a.lines) left -= 6 + a.lines.length * 20;
           }
           if (asks.length) face.asks = asks;
         }
@@ -1354,7 +1494,7 @@ export class ChatCards {
       if (!v) empty = "Reading the week…";
       else {
         if (look === "ledger") count = String(v.finished + v.failed + v.open);
-        face.facts = [{ name: "Finished", n: v.finished, s: "done" }, { name: "Still open", n: v.open, s: "working" }, ...(v.failed ? [{ name: "Failed", n: v.failed, s: "failed" }] : []), { name: "Ready for you", n: v.cardsWaiting, s: "needs" }];
+        face.facts = [{ name: "Finished", n: v.finished, s: "done" }, { name: "Still open", n: v.open, s: "working" }, ...(v.failed ? [{ name: "Failed", n: v.failed, s: "failed" }] : []), { name: "Waiting for you", n: v.cardsWaiting, s: "needs" }];
         if (plain) { // little room: what is waiting for you, then what is done, then the rest of what there is
           const best = face.facts.filter((x) => x.n || x.s === "done").sort((a, b) => WEEK_FIRST.indexOf(a.s) - WEEK_FIRST.indexOf(b.s)).slice(0, Math.max(1, Math.floor(area / (look === "ledger" ? 30 : 28))));
           face.facts = face.facts.filter((x) => best.includes(x));
@@ -1369,18 +1509,18 @@ export class ChatCards {
       else {
         const n = g.items.length, inn = g.items.filter((i) => i.status === "merged" || i.status === "done").length, busy = g.status === "running" ? g.items.filter((i) => i.status === "working") : [], ready = g.cards.filter(cardOpen).length;
         tone = busy.length ? "working" : ready ? "needs" : "idle";
-        face.chip = busy.length ? { state: "working", word: `${busy.length} working` } : ready ? { state: "needs", word: readyWord(g.cards, true) } : { state: g.status === "done" ? "finished" : "idle", word: STATUS_LABEL[g.status] ?? g.status };
+        face.chip = busy.length ? { state: "working", word: `${busy.length} working` } : ready ? { state: "needs", word: readyWord(g.cards, true) } : { state: g.status === "done" && inn ? "finished" : "idle", word: goalStatus(g) };
         const spent = `${money(g.spentUsd)}${g.capUsd != null ? ` of ${money(g.capUsd)}` : ""} spent`, look2 = readyWord(g.cards);
         if (n) {
           face.big = String(inn); face.of = `of ${n} done`; face.steps = { done: inn, working: busy.length, of: n };
-          face.sub = busy.length ? `Now: ${busy.map((i) => i.title).join(", ")}` : look2 || (STATUS_LABEL[g.status] ?? g.status);
+          face.sub = busy.length ? `Now: ${busy.map((i) => i.title).join(", ")}` : look2 || goalStatus(g);
           if (look === "ledger") { // the steps themselves, from the last one finished on
             count = `${inn} / ${n}`;
             const room = Math.max(1, Math.floor((area - (plain ? 0 : 60)) / 31)), from = Math.max(0, Math.min(g.items.findIndex((i) => !finishedStatus(i.status)) - 1, n - room));
             face.items = g.items.slice(from, from + room).map((i, k) => ({ n: from + k + 1, title: i.title, ...stepState(i.status) }));
-            if (busy.length) face.sub = look2; else if (!look2) face.sub = STATUS_LABEL[g.status] ?? g.status;
+            if (busy.length) face.sub = look2; else if (!look2) face.sub = goalStatus(g);
           } else if (busy.length && look2) lines.push(look2);
-        } else { face.big = "No plan yet"; face.sub = look2 || (STATUS_LABEL[g.status] ?? g.status); }
+        } else { face.big = "No plan yet"; face.sub = look2 || goalStatus(g); }
         if (!plain) lines.push(spent);
       }
     } else empty = "This widget needs a newer app";
@@ -1403,7 +1543,7 @@ export class ChatCards {
     drawWidgetFace(w, w.lv, words, look);
     if (words.asks?.some((a) => a.key)) { this.askTick(); this.asking ||= window.setInterval(this.askTick, 1000); }
     const done = face.facts?.[0], left = face.facts?.slice(1).filter((x) => x.n).map((x) => `${x.n} ${x.name.toLowerCase()}`).join(", "); // the week's goals
-    drawFar(w.el, w.lv ? null : { icon: WIDGET_ICON[kind] ?? WIDGET_ICON.chats!, title: kind === "spend" && w.sw < 130 ? "Spend" : title, tone, first: true, big: (face.big ?? (done ? String(done.n) : count)) || undefined, of: face.of ?? (done && "finished"), steps: face.steps, now: (all.length ? all[0]!.title : empty) || (done ? left : face.sub) || undefined }, w.sw, w.sh);
+    drawFar(w.el, w.lv ? null : { icon: WIDGET_ICON[kind] ?? WIDGET_ICON.chats!, title: kind === "spend" && w.sw < 130 ? "Spend" : title, tone, first: true, big: (face.big ?? (done ? String(done.n) : count)) || undefined, of: face.of ?? (done && "finished"), steps: face.steps, now: (all.length ? all[0]!.title : empty) || (done ? left : kind === "spend" ? face.sub?.replace(/ today.*/, "") : face.sub) || undefined }, w.sw, w.sh);
     if (at >= 0) { const now = [...w.list.querySelectorAll("button")]; now[Math.min(at, now.length - 1)]?.focus({ preventScroll: true }); }
     this.probe.changed = true; this.probe.updates++;
   }
@@ -1447,7 +1587,7 @@ export class ChatCards {
     const q = bar.querySelector<HTMLInputElement>(".mz-wg-q")!;
     if (document.activeElement !== q && q.value !== (f.q ?? "")) q.value = f.q ?? "";
     for (const p of bar.querySelectorAll<HTMLSelectElement>(".mz-wg-pick")) {
-      const k = p.dataset.k as "zone" | "project", list: { id: string; name: string }[] = k === "zone" ? s.zones : s.projects, any = k === "zone" ? "Any zone" : "Any project";
+      const k = p.dataset.k as "zone" | "project", list: { id: string; name: string }[] = k === "zone" ? s.zones : liveProjects(s.projects, f.project), any = k === "zone" ? "Any zone" : "Any project";
       const sig = list.map((o) => `${o.id}:${o.name}`).join("|");
       if (p.dataset.sig !== sig) { p.dataset.sig = sig; p.replaceChildren(new Option(any, ""), ...list.map((o) => new Option(o.name || "Untitled", o.id))); }
       const v = f[k] && list.some((o) => o.id === f[k]) ? f[k]! : "";
@@ -1469,7 +1609,7 @@ export class ChatCards {
   private makeWin(key: string, it: BoardWindow, z: number): WinEl {
     const e = el("div", "mz-gc mz-wn"), head = el("div", "mz-gc-head"), icon = el("span", "mz-wg-icon"), title = el("span", "mz-gc-title"), sub = el("span", "mz-wn-sub"), pic = el("div", "mz-wn-pic");
     icon.setAttribute("aria-hidden", "true");
-    const open = el("button", "mz-gc-open"); open.type = "button"; open.title = "Open beside the board"; open.setAttribute("aria-label", "Open beside the board");
+    const open = el("button", "mz-gc-open"); open.type = "button"; open.title = phoneNow() ? "Open the chat" : "Open beside the board"; open.setAttribute("aria-label", open.title);
     open.innerHTML = OPEN_ICON;
     const w: WinEl = { key, it, z, el: e, title, sub, pic, L: null, lv: -1, sw: 0, sh: 0, covered: false, drawn: "", shot: -1 };
     open.addEventListener("click", (ev) => { ev.stopPropagation(); if (this.canShow(w.it)) this.opts.openTab?.(w.it.tab, w.it.chat ?? ""); });
@@ -1501,9 +1641,10 @@ export class ChatCards {
     if (!L) return;
     for (const w of this.wins.values()) {
       if (w.L !== L) { L.el.append(w.el); w.L = L; }
-      const st = w.el.style, { sx, sy, sw, sh, near, S, at } = this.spot(w.el, (where ? where(w.it) : w.it) as BoardWindow, w.lv === -1);
+      const st = w.el.style, { sx, sy, sw, sh: own, near, S, at } = this.spot(w.el, (where ? where(w.it) : w.it) as BoardWindow, w.lv === -1);
       if (!near) { if (w.lv !== -1) { st.display = "none"; w.lv = -1; } continue; }
       st.display = "";
+      const sh = sw < TILE_W ? this.tall(sw, own, S.z) : own;
       st.transform = at(sx, sy);
       st.width = `${Math.round(sw)}px`; st.height = `${Math.round(sh)}px`;
       st.borderRadius = `${Math.min(LOOK_RADIUS[wornLook] * S.z, sw / 4, sh / 4).toFixed(1)}px`;
@@ -1519,9 +1660,9 @@ export class ChatCards {
 
   /** What a window on every goal or every automation holds, for its summary: how many, and what waits for you. */
   private inside(kind?: string): Pick<FarWords, "tone" | "word" | "big" | "of"> | null {
-    if (kind === "goals") { const v = weekFor(""); return v && { tone: v.cardsWaiting ? "needs" : v.open ? "working" : "idle", word: v.cardsWaiting ? `${v.cardsWaiting} ready for you` : undefined, big: String(v.open), of: "open" }; }
+    if (kind === "goals") { const v = weekFor(""); return v && { tone: v.cardsWaiting ? "needs" : v.open ? "working" : "idle", word: v.cardsWaiting ? `${v.cardsWaiting} waiting` : undefined, big: String(v.open), of: "open" }; }
     if (kind !== "automations") return null;
-    if (!autoOff) { watchAutos(); readAutos([]); }
+    if (!autoOff || autosOld) { watchAutos(); autosOld = false; readAutos([...autos.runs.keys()]); }
     if (!autos.list) return null;
     return { tone: "idle", big: String(autos.list.filter((t) => t.enabled).length), of: `of ${autos.list.length} on` };
   }
@@ -1537,7 +1678,7 @@ export class ChatCards {
     // From far out: what is inside, whose it is, and how that chat or goal is getting on.
     const own = !block && !goal && chat ? s.chats.find((c) => c.id === chat) : undefined, at = own && this.howIs(own), steps = goal?.items ?? [], inn = steps.filter((i) => i.status === "merged" || i.status === "done").length, busy = goal?.status === "running" && steps.some((i) => i.status === "working");
     const all = !w.lv && !block ? this.inside(kind?.kind) : null;
-    const far: FarWords | null = w.lv ? null : { icon: WINDOW_ICON[icon]!, title, ...(all ?? { tone: block === "Locked chat" ? "locked" : block ? "gone" : goal ? (busy ? "working" : goal.cards.some(cardOpen) ? "needs" : goal.status === "done" ? "finished" : "idle") : at?.state ?? "idle", word: block || (goal ? STATUS_LABEL[goal.status] ?? goal.status : at ? chipWord(at.state, at.word) : undefined) }), sub: sub || undefined,
+    const far: FarWords | null = w.lv ? null : { icon: WINDOW_ICON[icon]!, title, ...(all ?? { tone: block === "Locked chat" ? "locked" : block ? "gone" : goal ? (busy ? "working" : goal.cards.some(cardOpen) ? "needs" : goal.status === "done" && inn ? "finished" : "idle") : at?.state ?? "idle", word: block || (goal ? goalStatus(goal) : at ? chipWord(at.state, at.word) : undefined) }), sub: sub || undefined,
       ...(goal && steps.length ? { big: String(inn), of: `of ${steps.length} done`, steps: { done: inn, working: busy ? steps.filter((i) => i.status === "working").length : 0, of: steps.length } } : {}) };
     const sig = JSON.stringify([w.lv, title, sub, icon, block, pic?.at ?? 0, far, far && [w.sw, w.sh]]);
     if (sig !== w.drawn) {
@@ -1800,7 +1941,7 @@ export class ChatCards {
   /** The card of chat `chat` is about to be put on the board: go into it once it is there (`opts.into`). */
   enterSoon(chat: string) { this.soon = chat; }
   /** Gives the keys back to the board; its chat stays ready. True if you were in one. */
-  exit(): boolean { if (!this.entered) return false; this.setIn(null); return true; }
+  exit(): boolean { if (!this.entered) return false; this.setIn(null); this.placeLive(true); return true; } // a low card is its own height again
   /** The key of the card you are in, if any. */
   get inKey(): string | null { return this.entered?.key ?? null; }
   /** The board items whose real chat is showing now (ink over them is drawn faded). */
@@ -1914,7 +2055,7 @@ export class ChatCards {
       const c = this.cards.get(l.key), win = c ? null : this.wins.get(l.key);
       if (!c && !win) continue;
       const it = this.held.get(l.key) ?? (c ?? win!).it, held = this.held.has(l.key);
-      let sx = V.x + it.x * V.z, sy = V.y + it.y * V.z, sw = it.w * V.z, sh = it.h * V.z;
+      let sx = V.x + it.x * V.z, sy = V.y + it.y * V.z, sw = it.w * V.z, sh = (c && l === this.entered ? usedBox(it) : it).h * V.z;
       const show = sw >= READ_MIN[0] && sh >= READ_MIN[1] && sx < this.W && sy < this.H && sx + sw > 0 && sy + sh > 0;
       if (show !== l.shown) {
         if (!show && win) this.keepPicture(l); // the picture it leaves behind is what it showed just now

@@ -8,7 +8,7 @@ const read = (p) => readFileSync(new URL("../" + p, import.meta.url), "utf8");
 
 test("the shell mounts the data loader outside any sidebar", () => {
   const app = read("src/App.tsx");
-  assert.match(app, /<BootSplash \/>\s*<AppData \/>/);
+  assert.match(app, /<AppData \/>\s*<BackgroundEffect \/>/);
 });
 
 test("the sidebar no longer owns loading", () => {
@@ -16,4 +16,10 @@ test("the sidebar no longer owns loading", () => {
   for (const call of ["refreshZones", "refreshProviders", "loadAppSettings", "onAppDataChanged"]) {
     assert.ok(!sidebar.includes(call), `Sidebar still calls ${call}`);
   }
+});
+
+test("a phone that was asleep, or missed some of the stream, reads again what has an editor (T271)", () => {
+  const resync = read("src/store/app.ts").split("async resyncAfterReconnect() {")[1].split("\n  },")[0];
+  for (const call of ["refreshZones", "refreshProjects", "refreshTags", "refreshSkills", "refreshProviders", "refreshMcpServers"]) assert.ok(resync.includes(call), call);
+  assert.match(read("src/lib/useAppData.ts"), /path === "\/api\/events"\) void s\.resyncAfterReconnect\(\)/);
 });

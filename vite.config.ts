@@ -4,6 +4,7 @@ import tailwindcss from "@tailwindcss/vite";
 import { viteStaticCopy } from "vite-plugin-static-copy";
 import path from "path";
 import { patchTrellis } from "./scripts/trellis-patch";
+import { cssBuckets } from "./scripts/css-buckets";
 
 const host = process.env.TAURI_DEV_HOST;
 
@@ -38,6 +39,7 @@ export default defineConfig(async () => ({
       ],
     }),
   ],
+  css: { postcss: { plugins: [cssBuckets] } },
   resolve: {
     alias: {
       "@": path.resolve(__dirname, "./src"),

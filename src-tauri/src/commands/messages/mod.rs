@@ -3,7 +3,7 @@ use crate::db::models::{Chat, Message, Provider, Zone};
 use sqlx::SqlitePool;
 use crate::error::{AppError, AppResult};
 use crate::llm::client::LlmClient;
-use crate::llm::streaming::{consume_stream, StreamEvent};
+use crate::llm::streaming::{consume_stream, or_stopped, StreamEvent};
 use crate::llm::types::{
     ChatMessage, ChatRequest, ContentPart, ImageUrl, MessageContent, Tool, ToolCall,
 };
@@ -149,34 +149,32 @@ async fn repo_map_tokens(db: &SqlitePool) -> usize {
 /// whoever is paying. Loop detection, which is on for everyone, is what catches
 /// the runaway *shape*.
 pub(crate) async fn max_session_tokens(db: &SqlitePool, chat_id: &str) -> i64 {
-    // `Some(0)` is a real answer — "this session runs unmetered" — so it has to
-    // beat the global default rather than read as unset.
-    if let Ok(root) = crate::tools::teamwork::session_root(db, chat_id).await {
-        // The chat's own limit, else its project's (0.20.0), else the global.
-        let own: Option<Option<i64>> = sqlx::query_scalar(
-            "SELECT COALESCE(c.spend_limit, p.spend_limit) FROM chats c
-             LEFT JOIN projects p ON p.id = c.project_id WHERE c.id = ?1",
-        )
-        .bind(&root)
-        .fetch_optional(db)
-        .await
-        .ok()
-        .flatten();
-        if let Some(limit) = own.flatten() {
-            return limit.max(0);
-        }
-    }
+    let (own, project) = limit_from(db, chat_id).await;
+    limit_in(db, own, project.as_deref()).await
+}
 
-    let raw: Option<String> = sqlx::query_scalar("SELECT value FROM settings WHERE key = 'app_settings'")
-        .fetch_optional(db)
-        .await
-        .ok()
-        .flatten()
-        .flatten();
-    raw.and_then(|s| serde_json::from_str::<Value>(&s).ok())
-        .and_then(|v| v.get("maxSessionTokens").and_then(|n| n.as_i64()))
-        .filter(|n| *n > 0)
-        .unwrap_or(0)
+/// What decides a chat's limit: its session root's own one, and the project that chat is in.
+pub(crate) async fn limit_from(db: &SqlitePool, chat_id: &str) -> (Option<i64>, Option<String>) {
+    let Ok(root) = crate::tools::teamwork::session_root(db, chat_id).await else { return (None, None) };
+    sqlx::query_as("SELECT spend_limit, project_id FROM chats WHERE id = ?1").bind(&root).fetch_optional(db).await.ok().flatten().unwrap_or_default()
+}
+
+/// The limit a chat runs under: its own, else its project's (0.20.0), else the app's. 0 is no limit, and a real
+/// answer: a chat or project set to it runs unmetered whatever the app says.
+pub(crate) async fn limit_in(db: &SqlitePool, own: Option<i64>, project: Option<&str>) -> i64 {
+    let of_project = match (own, project) {
+        (None, Some(p)) => sqlx::query_scalar::<_, Option<i64>>("SELECT spend_limit FROM projects WHERE id = ?1").bind(p).fetch_optional(db).await.ok().flatten().flatten(),
+        _ => None,
+    };
+    match own.or(of_project) {
+        Some(limit) => limit.max(0),
+        None => app_limit(&app_settings_value(db, "maxSessionTokens").await),
+    }
+}
+
+/// `maxSessionTokens` as it is stored, 0 for none.
+pub(crate) fn app_limit(stored: &Value) -> i64 {
+    stored.as_i64().unwrap_or(0).max(0)
 }
 
 /// Set (or clear, with `None`) a session's own spend limit (0.14.4).
@@ -191,7 +189,7 @@ pub async fn set_chat_spend_limit(
     limit: Option<i64>,
 ) -> AppResult<()> {
     let root = crate::tools::teamwork::session_root(&state.db, &chat_id).await?;
-    sqlx::query("UPDATE chats SET spend_limit = ?1, updated_at = ?2 WHERE id = ?3")
+    sqlx::query("UPDATE chats SET spend_limit = ?1, edited_at = ?2 WHERE id = ?3")
         .bind(limit.map(|n| n.max(0)))
         .bind(now_ts())
         .bind(&root)
@@ -284,7 +282,7 @@ use crate::db::models::ZONE_COLS;
 // then failed to decode a Chat row and the send silently did nothing.
 use crate::commands::chats::CHAT_COLS;
 const MSG_COLS: &str =
-    "id, chat_id, role, content, tool_calls, tool_call_id, reasoning, zone_id, active_zone_id, edited, created_at, consult_id, agents_asked, author, author_id, author_icon";
+    "id, chat_id, role, content, tool_calls, tool_call_id, reasoning, zone_id, active_zone_id, edited, created_at, consult_id, agents_asked, author, author_id, author_icon, recalled_memories";
 
 #[derive(Debug, Clone, Deserialize)]
 #[serde(tag = "type", rename_all = "snake_case")]
@@ -807,6 +805,11 @@ fn approval_key(chat_id: &str, persp_zone_id: Option<&str>) -> String {
 /// rather than paused (see `plans::settle_after_turn`).
 pub(crate) async fn end_turn(ctx: &EngineCtx, sink: &StreamSink, chat_id: &str, stopped: bool) {
     ctx.active_streams.write().await.remove(chat_id);
+    after_turn(ctx, sink, chat_id, stopped).await;
+}
+
+/// The rest of [`end_turn`], once the chat is free.
+async fn after_turn(ctx: &EngineCtx, sink: &StreamSink, chat_id: &str, stopped: bool) {
     crate::keep_alive::sync(sink.app(), &ctx.active_streams).await;
     ctx.tool_approvals.lock().await.retain(|k, _| !approval_key_belongs_to_chat(k, chat_id));
     match crate::plans::settle_after_turn(&ctx.db, chat_id, stopped).await {
@@ -1184,15 +1187,75 @@ pub(crate) async fn require_chat(db: &SqlitePool, chat_id: &str) -> AppResult<()
 
 pub(crate) const BUSY: &str = "This chat is still working: stop it, or wait for it to finish, then try again.";
 
-/// Claim the chat for a new turn; None when one is running. Looked at and taken under one lock, so two can't both begin.
-async fn take_turn(streams: &RwLock<HashMap<String, Arc<AtomicBool>>>, chat_id: &str) -> Option<Arc<AtomicBool>> {
-    let mut held = streams.write().await;
-    if held.contains_key(chat_id) {
-        return None;
+type Streams = Arc<RwLock<HashMap<String, Arc<AtomicBool>>>>;
+
+/// A chat claimed for one turn. Dropped before [`Held::end`] (the turn panicked, or whoever ran it went away), the chat is
+/// let go all the same: it would say "Working…" until a restart, with nothing left to hear Stop.
+struct Held {
+    streams: Streams,
+    chat_id: String,
+    cancel: Arc<AtomicBool>,
+    /// What else a turn cut off like that needs, once the chat is free.
+    lost: Option<Box<dyn FnOnce() + Send>>,
+}
+
+impl Held {
+    /// If the turn is cut off, have the chat's windows told, and its approvals, plan and queue settled.
+    fn tells(&mut self, ctx: &EngineCtx, sink: &StreamSink) {
+        let (ctx, sink, chat_id, cancel) = (ctx.clone(), sink.clone(), self.chat_id.clone(), self.cancel.clone());
+        self.lost = Some(Box::new(move || {
+            tauri::async_runtime::spawn(async move {
+                // A quit is no such end: the next start finds the turn as a crash leaves it.
+                crate::util::children::hold_if_quitting().await;
+                tracing::error!("the turn in {chat_id} was cut off before its end");
+                after_turn(&ctx, &sink, &chat_id, cancel.load(Ordering::SeqCst)).await;
+                sink.emit(&chat_id, StreamPayload::Error { message: "The answer stopped unexpectedly (a bug in MultiZone)".into() });
+                // What was queued behind it is held, as after any failure: nothing is left to send it.
+                let queued = crate::commands::pending::take_all(&chat_id);
+                if !queued.is_empty() {
+                    hold_after_failure(&ctx, &sink, &chat_id, queued).await;
+                }
+            });
+        }));
     }
+
+    /// The turn is over. Returns whether Stop ended it.
+    async fn end(self, ctx: &EngineCtx, sink: &StreamSink) -> bool {
+        let stopped = self.cancel.load(Ordering::SeqCst);
+        end_turn(ctx, sink, &self.chat_id, stopped).await;
+        stopped
+    }
+}
+
+impl Drop for Held {
+    fn drop(&mut self) {
+        let (streams, chat_id, cancel, lost) = (self.streams.clone(), std::mem::take(&mut self.chat_id), self.cancel.clone(), self.lost.take());
+        tauri::async_runtime::spawn(async move {
+            let mut held = streams.write().await;
+            // Ended as it should, or another turn has the chat by now.
+            if !held.get(&chat_id).is_some_and(|c| Arc::ptr_eq(c, &cancel)) {
+                return;
+            }
+            held.remove(&chat_id);
+            drop(held);
+            if let Some(lost) = lost {
+                lost();
+            }
+        });
+    }
+}
+
+/// Claim the chat for a new turn; None when one is running. Looked at and taken under one lock, so two can't both begin.
+async fn take_turn(streams: &Streams, chat_id: &str) -> Option<Held> {
+    let mut held = streams.write().await;
+    (!held.contains_key(chat_id)).then(|| hold(streams, &mut held, chat_id))
+}
+
+/// Claim a chat seen to be free under the same lock, `held` being `streams` locked.
+fn hold(streams: &Streams, held: &mut HashMap<String, Arc<AtomicBool>>, chat_id: &str) -> Held {
     let cancel = Arc::new(AtomicBool::new(false));
     held.insert(chat_id.to_string(), cancel.clone());
-    Some(cancel)
+    Held { streams: streams.clone(), chat_id: chat_id.to_string(), cancel, lost: None }
 }
 
 pub async fn run_regenerate_entry(
@@ -1204,12 +1267,13 @@ pub async fn run_regenerate_entry(
     // Every turn reads the transcript into a model, so a locked chat runs none
     // until the user opens it — whoever asks (window, API, scheduler).
     crate::chat_lock::ensure_open(&ctx.db, chat_id).await?;
-    let cancel = take_turn(&ctx.active_streams, chat_id).await.ok_or_else(|| AppError::Conflict(BUSY.into()))?;
+    let mut held = take_turn(&ctx.active_streams, chat_id).await.ok_or_else(|| AppError::Conflict(BUSY.into()))?;
+    held.tells(ctx, sink);
     crate::keep_alive::sync(sink.app(), &ctx.active_streams).await;
 
-    let result = run_regenerate(ctx, sink, chat_id, cancel.clone()).await;
+    let result = run_regenerate(ctx, sink, chat_id, held.cancel.clone()).await;
 
-    end_turn(ctx, sink, chat_id, cancel.load(Ordering::SeqCst)).await;
+    held.end(ctx, sink).await;
 
     if let Err(e) = &result {
         sink.emit(chat_id, StreamPayload::Error { message: e.to_string() });
@@ -1240,10 +1304,11 @@ pub async fn regenerate_participant(
     state: State<'_, AppState>,
     chat_id: String,
     zone_id: Option<String>,
+    resume: Option<bool>,
 ) -> AppResult<()> {
     let ctx = EngineCtx::from_state(&state);
     let sink = StreamSink::tauri(app);
-    run_regenerate_participant_entry(&ctx, &sink, &chat_id, zone_id).await
+    run_regenerate_participant_entry(&ctx, &sink, &chat_id, zone_id, resume == Some(true)).await
 }
 
 /// Shared entry for per-participant regenerate (Tauri + HTTP API): registers a
@@ -1281,13 +1346,14 @@ type Again = (Vec<String>, Option<crate::remote::share::GuestRef>);
 
 /// Claim the turn, then take out the answer it replaces, in that order: refused, nothing is gone. With the turn come
 /// the ids taken out, or why that failed (the turn is claimed, so the caller ends it).
-async fn begin_again(ctx: &EngineCtx, chat_id: &str, zone_id: Option<&str>) -> AppResult<(Arc<AtomicBool>, AppResult<Again>)> {
-    let cancel = take_turn(&ctx.active_streams, chat_id).await.ok_or_else(|| AppError::Conflict(BUSY.into()))?;
+async fn begin_again(ctx: &EngineCtx, chat_id: &str, zone_id: Option<&str>, keep: bool) -> AppResult<(Held, AppResult<Again>)> {
+    let held = take_turn(&ctx.active_streams, chat_id).await.ok_or_else(|| AppError::Conflict(BUSY.into()))?;
     let removed = async {
         let guest = crate::remote::share::asked_again(&ctx.db, chat_id).await?;
-        Ok((crate::commands::chats::remove_answer(&ctx.db, chat_id, zone_id).await?, guest))
+        let gone = if keep { Vec::new() } else { crate::commands::chats::remove_answer(&ctx.db, chat_id, zone_id).await? };
+        Ok((gone, guest))
     };
-    Ok((cancel, removed.await))
+    Ok((held, removed.await))
 }
 
 pub async fn run_regenerate_participant_entry(
@@ -1295,13 +1361,16 @@ pub async fn run_regenerate_participant_entry(
     sink: &StreamSink,
     chat_id: &str,
     zone_id: Option<String>,
+    // A side zone's failed answer goes on: what it did stays, so no tool runs twice.
+    resume: bool,
 ) -> AppResult<()> {
     require_chat(&ctx.db, chat_id).await?;
     if let Some(z) = &zone_id {
         require_participant(&ctx.db, chat_id, z).await?;
     }
     crate::chat_lock::ensure_open(&ctx.db, chat_id).await?;
-    let (cancel, removed) = begin_again(ctx, chat_id, zone_id.as_deref()).await?;
+    let (mut held, removed) = begin_again(ctx, chat_id, zone_id.as_deref(), resume).await?;
+    held.tells(ctx, sink);
     crate::keep_alive::sync(sink.app(), &ctx.active_streams).await;
     note_watched(&ctx.db, chat_id, &TurnOverride::default()).await;
 
@@ -1314,13 +1383,16 @@ pub async fn run_regenerate_participant_entry(
             let ov = TurnOverride { guest, ..TurnOverride::default() };
             let _guest_turn = crate::remote::share::GuestTurn::enter(chat_id, ov.guest.as_ref());
             match &zone_id {
-                Some(z) => run_perspective(ctx, sink, chat_id, z, None, cancel.clone()).await,
-                None => run_agentic_loop(ctx, sink, chat_id, &ov, cancel.clone()).await,
+                Some(z) => {
+                    let note = if resume { Some(resume::lane_note(&ctx.db, chat_id, z).await) } else { None };
+                    run_perspective(ctx, sink, chat_id, z, note, held.cancel.clone()).await
+                }
+                None => run_agentic_loop(ctx, sink, chat_id, &ov, held.cancel.clone()).await,
             }
         }
     };
 
-    end_turn(ctx, sink, chat_id, cancel.load(Ordering::SeqCst)).await;
+    held.end(ctx, sink).await;
 
     if let Err(e) = &result {
         sink.emit_for(chat_id, zone_id.as_deref(), StreamPayload::Error { message: e.to_string() });
@@ -1404,16 +1476,7 @@ pub async fn run_send_entry(
     // The one-shot zone/model override belongs to the message it was set for.
     // A queued follow-up is a plain user turn against the chat's own zone.
     let mut ov = ov.from_caller();
-    // The room chat of a board joined from another app: the agent reads the board as it is now, as a host's room does
-    // (it has no board_read there: the board's text is someone else's).
-    if ov.guest.is_none() {
-        if let Some(bid) = crate::remote::joined::room(&ctx.db, chat_id).await {
-            if let Some(j) = crate::remote::joined::get(&ctx.db, &bid).await { let _ = crate::remote::joined::fetch(&ctx.db, &j).await; }
-            if let Ok(board) = crate::commands::boards::get(&ctx.db, &bid).await {
-                parts.insert(0, InputPart::HiddenText { text: format!("[The shared board this was asked from]\n{}", crate::tools::boards::read_text_for(chat_id, &board)) });
-            }
-        }
-    }
+    let mut first = true;
     loop {
         // One turn per chat at a time — enforced here, where every sender
         // (GUI, HTTP API, sub-agents) passes, rather than trusted to the
@@ -1428,8 +1491,8 @@ pub async fn run_send_entry(
         // — the same thing the composer does on purpose — and delivered when
         // the turn ends. Only text can be held (the queue carries text and hidden
         // text), so a send with attachments is refused with a reason instead.
-        let cancel = match take_turn(&ctx.active_streams, chat_id).await {
-            Some(cancel) => cancel,
+        let mut held = match take_turn(&ctx.active_streams, chat_id).await {
+            Some(held) => held,
             None => {
                 // A shared chat's guest message is not queued: it would run later as the host's own (no guest name, no
                 // cost to the guest) after the guest page was told "sent". Say so on the stream; the page shows it and frees Send.
@@ -1440,6 +1503,9 @@ pub async fn run_send_entry(
                 }
                 let mut text = Vec::new();
                 let mut hidden = Vec::new();
+                if first {
+                    hidden.extend(joined_board(ctx, chat_id, &ov).await);
+                }
                 let mut has_media = false;
                 for p in &parts {
                     match p {
@@ -1481,7 +1547,15 @@ pub async fn run_send_entry(
                 return Ok(());
             }
         };
+        held.tells(ctx, sink);
+        let cancel = held.cancel.clone();
         crate::keep_alive::sync(sink.app(), &ctx.active_streams).await;
+        // With the chat claimed: the board's host may take long to answer, and only a claimed chat hears Stop.
+        if std::mem::take(&mut first) {
+            if let Some(Some(text)) = or_stopped(&cancel, joined_board(ctx, chat_id, &ov)).await {
+                parts.insert(0, InputPart::HiddenText { text });
+            }
+        }
 
         // Held for this one turn: what it costs is the guest's (`share::charge`).
         let guest_turn = crate::remote::share::GuestTurn::enter(chat_id, ov.guest.as_ref());
@@ -1491,8 +1565,7 @@ pub async fn run_send_entry(
         // A provider error is reported on the stream and the turn still returns Ok, so `result` alone misses it.
         let failed = turn_failed(chat_id, &result);
 
-        let stopped = cancel.load(Ordering::SeqCst);
-        end_turn(ctx, sink, chat_id, stopped).await;
+        let stopped = held.end(ctx, sink).await;
         if !stopped && !ov.agent_driven && !ov.unattended {
             match &result {
                 Ok(()) => crate::phone_notify::notify(sink.app(), &ctx.db, chat_id, crate::phone_notify::Kind::Finished, "Finished", "").await,
@@ -1524,6 +1597,20 @@ pub async fn run_send_entry(
         parts = crate::commands::pending::as_parts(&queued);
         ov = crate::commands::pending::turn_of(&queued);
     }
+}
+
+/// The room chat of a board joined from another app: the agent reads the board as it is now, as a host's room does
+/// (it has no board_read there: the board's text is someone else's).
+async fn joined_board(ctx: &EngineCtx, chat_id: &str, ov: &TurnOverride) -> Option<String> {
+    if ov.guest.is_some() {
+        return None;
+    }
+    let bid = crate::remote::joined::room(&ctx.db, chat_id).await?;
+    if let Some(j) = crate::remote::joined::get(&ctx.db, &bid).await {
+        let _ = crate::remote::joined::fetch(&ctx.db, &j).await;
+    }
+    let board = crate::commands::boards::get(&ctx.db, &bid).await.ok()?;
+    Some(format!("[The shared board this was asked from]\n{}", crate::tools::boards::read_text_for(chat_id, &board)))
 }
 
 /// Chats whose running turn's main loop ended in an error (reported on the stream, not returned).
@@ -1717,6 +1804,12 @@ async fn run_send(
     // Only now, with nothing left that can refuse the message: one that isn't sent changes nothing.
     crate::triggers::restart::begin_turn(&ctx.db, chat_id, ov, shown).await?;
     let removed = save_sent(&ctx.db, chat_id, ov, &user_msg_id, user_now, &content_json, agents_asked).await?;
+    // A message in an archived chat brings it back. A sub-agent's own chat is left to the chat it works for.
+    // `autonomous` marks what a schedule, automation or goal sends; `continues` the app's own carry-on after a limit.
+    let by_a_person = !ov.autonomous && !ov.continues && ov.guest.is_none();
+    if !ov.agent_driven && crate::archive::posted(&ctx.db, chat_id, by_a_person).await? {
+        let _ = sink.app().emit("chats-changed", serde_json::json!({}));
+    }
     if let Some((from, ids)) = removed {
         crate::commands::chats::note_removed(&ctx.db, chat_id, from, ids.len()).await;
         sink.emit(chat_id, StreamPayload::AnswerRemoved { ids });
@@ -1875,6 +1968,22 @@ pub(crate) async fn participant_zone(db: &SqlitePool, chat_id: &str, zone_id: &s
     let (mut zone, provider) = load_zone_and_provider(db, zone_id).await?;
     crate::zone_snapshot::apply(db, chat_id, &mut zone, true).await;
     Ok((zone, provider))
+}
+
+/// The zone answering in this chat as its turn has it: the chat's own, or another (`zone`) beside it or picked for the message.
+pub(crate) async fn answering_zone(db: &SqlitePool, chat_id: &str, zone: Option<&str>) -> AppResult<(Zone, Provider)> {
+    if zone == Some(SIMPLE_ZONE_ID) {
+        return base_zone_and_provider(db).await;
+    }
+    let other: Option<String> = sqlx::query_scalar("SELECT id FROM zones WHERE id = ?1 AND id IS NOT (SELECT zone_id FROM chats WHERE id = ?2)")
+        .bind(zone)
+        .bind(chat_id)
+        .fetch_optional(db)
+        .await?;
+    match other {
+        Some(z) => participant_zone(db, chat_id, &z).await,
+        None => effective_zone_and_provider(db, chat_id).await,
+    }
 }
 
 /// Fill in what a zone leaves to the chat (0.20.0). A zone is a role first:
@@ -2553,7 +2662,10 @@ async fn run_agentic_loop(
     let result = run_participant_turn(ctx, sink, chat_id, participant, cancel.clone()).await;
     // An unattended run's browser goes with it, profile and all (docs/BROWSER.md).
     if ov.autonomous {
-        crate::browser::run_ended(chat_id).await;
+        // It may take ten seconds to quit, which nothing here waits for.
+        let id = chat_id.to_string();
+        let closing = tokio::spawn(async move { crate::browser::run_ended(&id).await });
+        let _ = tokio::time::timeout(std::time::Duration::from_secs(1), closing).await;
     }
     // Refused on the plan's usage limit: wait for the reset and continue (0.23.0).
     if let Err(e) = &result {
@@ -3006,11 +3118,23 @@ async fn run_participant_turn(
         }
         crate::compete::run::begin(&ctx.db, chat_id, &turn_id).await;
     }
-    // A panic fails the turn like any error: past here it would leave the chat "running" for good, Stop included.
-    let turn = std::panic::AssertUnwindSafe(run_participant_turn_inner(ctx, sink, chat_id, participant, cancel.clone(), &turn_id));
-    let result = futures_util::FutureExt::catch_unwind(turn)
-        .await
-        .unwrap_or_else(|_| Err(AppError::Other("the answer stopped unexpectedly (a bug in MultiZone)".into())));
+    let turn = {
+        let (ctx, sink, chat_id, cancel, turn_id) = (ctx.clone(), sink.clone(), chat_id.to_string(), cancel.clone(), turn_id.clone());
+        crate::chat_lock::carry(async move { run_participant_turn_inner(&ctx, &sink, &chat_id, participant, cancel, &turn_id).await })
+    };
+    let result = match crate::llm::streaming::end_when_stopped(&cancel, turn).await {
+        Some(Ok(r)) => r,
+        // A panic fails the turn like any error.
+        Some(Err(_)) => Err(AppError::Other("the answer stopped unexpectedly (a bug in MultiZone)".into())),
+        None => {
+            tracing::warn!("the turn in {chat_id} did not end within a second of Stop; it was left");
+            if let Err(e) = partial::keep_stopped(&ctx.db, &turn_id).await {
+                tracing::warn!("what a stopped turn had said was not kept: {e}");
+            }
+            sink.emit_for(chat_id, persp.as_deref(), StreamPayload::Cancelled);
+            Ok(())
+        }
+    };
     // What a quit broke off has not ended: the next start finds it as a crash leaves it.
     crate::util::children::hold_if_quitting().await;
     // Every ending, a stop or an error included, gets its changed files (0.22.1).
@@ -3291,6 +3415,8 @@ async fn run_participant_turn_inner(
     let asked_for_plan = user_asked_for_plan(agent_driven, latest.as_deref())
         && app_flag(&ctx.db, "planAskedSkipsApproval", true).await;
     let for_guest = crate::remote::share::is_guest_turn(chat_id);
+    // What was recalled, kept on each answer row of this turn ("Used 2 memories").
+    let mut recalled: Option<String> = None;
     // Memories relevant to this message, within `memoryBudgetTokens` (pinned
     // ones are already in the system prompt and count first). A note, not a
     // snippet: it changes with every message, and in the system prompt that
@@ -3309,6 +3435,7 @@ async fn run_participant_turn_inner(
                 push_system_note(&mut api_messages, note);
                 let n = api_messages.len();
                 api_messages.swap(n - 1, n - 2);
+                recalled = serde_json::to_string(&r.recalled.iter().map(|(m, _)| &m.id).collect::<Vec<_>>()).ok();
             }
         }
     }
@@ -3457,6 +3584,8 @@ async fn run_participant_turn_inner(
     // compacted and retried once per turn, whatever the configured window says.
     let mut compacted_for_overflow = false;
     let mut trimmed_for_overflow = false;
+    // Whether a model that went silent has been asked this step once more.
+    let mut asked_again = false;
     // What the history was built against. A compaction mid-turn — the model's
     // own tool call, or the user's button while the turn runs — moves one of
     // these, and the next step rebuilds from the database so it takes effect
@@ -3691,11 +3820,16 @@ async fn run_participant_turn_inner(
             _ = crate::llm::streaming::until_cancelled(&cancel) => None,
         };
         quiet.heard();
-        let sent = if slot.is_none() { None } else { tokio::select! {
-            r = client.chat_stream(&req, &on_retry) => Some(r.map(|s| crate::llm::client::LlmStream { quiet: quiet.clone(), ..s })),
-            _ = quiet.too_long() => Some(Err(AppError::Provider(format!("{} {}.", provider.name, quiet.message())))),
-            _ = crate::llm::streaming::until_cancelled(&cancel) => None,
-        } };
+        let sent = if slot.is_none() { None } else { loop { tokio::select! {
+            r = client.chat_stream(&req, &on_retry) => break Some(r.map(|s| crate::llm::client::LlmStream { quiet: quiet.clone(), ..s })),
+            // Nothing of an answer has run, so asking once more does nothing twice, whatever the run's own retries are.
+            _ = quiet.too_long(), if !asked_again => {
+                asked_again = true;
+                quiet.heard();
+            }
+            _ = quiet.too_long(), if asked_again => break Some(Err(AppError::Provider(format!("{} {}, twice.", provider.name, quiet.message())))),
+            _ = crate::llm::streaming::until_cancelled(&cancel) => break None,
+        } } };
         let Some(sent) = sent else {
             crate::provider_queue::clear_note(&ctx.db, chat_id, &format!("Waiting for {}", provider.name)).await;
             sink.emit_for(chat_id, persp, StreamPayload::Queued { provider: None });
@@ -3899,6 +4033,12 @@ async fn run_participant_turn_inner(
         })
         .await?;
         drop(slot);
+        // Silent after it had begun: the same, and the half that came is dropped. The last step has no turn of the loop left.
+        if !asked_again && step + 1 < max_steps && agg.error.as_ref() == Some(&quiet.message()) {
+            asked_again = true;
+            continue;
+        }
+        asked_again = false;
         agg
         };
         // A reply cut off by the reply guard may hold a call whose arguments
@@ -4137,8 +4277,8 @@ async fn run_participant_turn_inner(
             let active_zone_col: Option<&str> =
                 if persp.is_some() { None } else { Some(zone.id.as_str()) };
             sqlx::query(
-                "INSERT INTO messages (id, chat_id, role, content, tool_calls, tool_call_id, reasoning, zone_id, active_zone_id, created_at, consult_id)
-                 VALUES (?1, ?2, 'assistant', ?3, ?4, NULL, ?5, ?6, ?7, ?8, ?9)",
+                "INSERT INTO messages (id, chat_id, role, content, tool_calls, tool_call_id, reasoning, zone_id, active_zone_id, created_at, consult_id, recalled_memories)
+                 VALUES (?1, ?2, 'assistant', ?3, ?4, NULL, ?5, ?6, ?7, ?8, ?9, ?10)",
             )
             .bind(&assistant_msg_id)
             .bind(chat_id)
@@ -4149,6 +4289,7 @@ async fn run_participant_turn_inner(
             .bind(active_zone_col)
             .bind(now)
             .bind(consult_id)
+            .bind(&recalled)
             .execute(&ctx.db)
             .await?;
             sqlx::query("UPDATE chats SET updated_at = ?1 WHERE id = ?2")
@@ -4532,6 +4673,14 @@ async fn run_participant_turn_inner(
             } else {
                 None
             };
+            // Don't ask the user about a call that can only be refused, whatever they press.
+            let refused = match refused {
+                None if tc.function.name == "app_control" => {
+                    let asker = crate::api::FromAgent { chat: chat_id.into(), zone: Some(zone.id.clone()) };
+                    crate::tools::app_control::foreseen(&tc.function.arguments, ctx, sink.app(), &asker, crate::key_guard::alone(&zone_config)).await
+                }
+                refused => refused,
+            };
             if let Some(refusal) = refused {
                 sink.emit_for(
                     chat_id,
@@ -4612,6 +4761,13 @@ async fn run_participant_turn_inner(
                 _ if policy.autonomous || crate::key_guard::alone(&zone_config) => crate::approvals::Decision::Deny { reason: crate::key_guard::refusal(&needs, &zone_config), rule: "savedKeys" },
                 _ => crate::approvals::Decision::Ask,
             };
+            // Work, or this chat, going to a zone that is freer than this one.
+            let asker = crate::api::FromAgent { chat: chat_id.into(), zone: Some(zone.id.clone()) };
+            let helper = tools::subchat::freer_helper(&ctx.db, &asker, &tc.function.name, &call_args).await?;
+            let decision = match &helper {
+                Some((_, freer)) => tools::subchat::handed(decision, freer, for_guest, policy.autonomous),
+                None => decision,
+            };
             // What the card says about the call in the app's own words.
             let reason = match &submit {
                 Some(why) => {
@@ -4623,6 +4779,7 @@ async fn run_participant_turn_inner(
                     Some("Opens its browser window on your computer".into())
                 }
                 None if !needs.is_empty() => Some(crate::key_guard::question(&tc.function.name, &needs)),
+                None if helper.is_some() => helper.as_ref().map(|(_, freer)| format!("{} {}", if tc.function.name == tools::zone::CHANGE { "Switches this chat to" } else { "Hands work to" }, freer.why)),
                 None => None,
             };
             let schema = tools.iter().chain(req.tools.iter().flatten()).find(|t| t.function.name == tc.function.name).map(|t| &t.function.parameters);
@@ -4646,6 +4803,7 @@ async fn run_participant_turn_inner(
                             "editDeny" => "a path rule",
                             "planEntry" => "the plan mode setting",
                             "savedKeys" => "the guard on places with saved keys",
+                            "helperZone" => "the rules of the zone it works on",
                             "mcpChanged" => "a change in the tool the user hasn't agreed to",
                             _ => "a command rule",
                         }
@@ -4772,6 +4930,9 @@ async fn run_participant_turn_inner(
             if approved && needs_approval && tools::always_asks(&tc.function.name) {
                 tools::approve_call(chat_id, &tc.function.name, &tc.function.arguments);
             }
+            if let Some((zone, _)) = helper.as_ref().filter(|_| approved) {
+                tools::approve_call(chat_id, &tc.function.name, &serde_json::json!(zone).to_string());
+            }
             // Their yes is to these paths in this call, no longer.
             let allowed_once = (approved && !needs.is_empty()).then(|| crate::key_guard::approve(&zone_config, &needs));
 
@@ -4818,7 +4979,7 @@ async fn run_participant_turn_inner(
                 // and is credited with what it changed (0.22.1).
                 let may_write = !crate::plans::allowed_in_plan_mode(&tc.function.name);
                 if may_write {
-                    crate::turn_changes::before_tool(&turn_id).await;
+                    or_stopped(&cancel, crate::turn_changes::before_tool(&turn_id)).await;
                     crate::util::children::hold_if_quitting().await;
                     if let Some(run) = &journal {
                         crate::triggers::restart::begin_call(&ctx.db, run, chat_id, &assistant_msg_id, tc).await?;
@@ -4829,13 +4990,18 @@ async fn run_participant_turn_inner(
                 // they skip the turn-wide renumbering below.
                 let served = if researching {
                     let args: Value = serde_json::from_str(&call_arguments).unwrap_or(Value::Null);
-                    if tc.function.name == crate::research::SPLIT {
-                        crate::research_team::split(ctx, sink, chat_id, &args).await
-                    } else if crate::mcp::is_mcp_tool(&tc.function.name) {
-                        crate::research::refuse_server_search(&ctx.db, chat_id).await
-                    } else {
-                        crate::research::handle(&ctx.db, chat_id, &tc.function.name, &args).await
-                    }
+                    // Stopped: the same call below is answered as stopped, and not run.
+                    or_stopped(&cancel, async {
+                        if tc.function.name == crate::research::SPLIT {
+                            crate::research_team::split(ctx, sink, chat_id, &zone.id, &args).await
+                        } else if crate::mcp::is_mcp_tool(&tc.function.name) {
+                            crate::research::refuse_server_search(&ctx.db, chat_id).await
+                        } else {
+                            crate::research::handle(&ctx.db, chat_id, &tc.function.name, &args).await
+                        }
+                    })
+                    .await
+                    .flatten()
                 } else {
                     None
                 };
@@ -4847,14 +5013,16 @@ async fn run_participant_turn_inner(
                     ask_call(&ctx.db, sink, chat_id, persp, &call_arguments, nobody, &cancel).await
                 } else if tc.function.name == crate::tools::lead::NAME {
                     // Served here: it reads the turn's messages and counts against the turn's cap.
-                    lead_call(ctx, chat_id, &zone, project_dir.as_deref(), &api_messages, &call_arguments, None, &mut lead_consults).await
+                    let out = or_stopped(&cancel, lead_call(ctx, chat_id, &zone, project_dir.as_deref(), &api_messages, &call_arguments, None, &mut lead_consults)).await;
+                    stopped_mid_call = out.is_none();
+                    out.unwrap_or_else(|| stopped_result(None))
                 } else if let Err(refusal) = &exec_arguments {
                     // A secret this call may not have: refused in plain words, nothing ran.
                     refusal.clone()
                 } else {
                 // A panicking tool fails as that call, not the turn: unwinding past
                 // here would skip the turn's ending and leave the chat "running" for good.
-                let run = futures_util::FutureExt::catch_unwind(std::panic::AssertUnwindSafe(crate::secrets::scope(secrets.clone(), tools::dispatch(
+                let mut run = Box::pin(futures_util::FutureExt::catch_unwind(std::panic::AssertUnwindSafe(crate::secrets::scope(secrets.clone(), tools::dispatch(
                     &tc.function.name,
                     exec_arguments.as_deref().unwrap_or(&call_arguments),
                     allowed_once.as_ref().unwrap_or(&zone_config),
@@ -4866,21 +5034,21 @@ async fn run_participant_turn_inner(
                     ctx,
                     sink,
                     Some(zone.id.as_str()),
-                ))));
+                )))));
                 // Stop ends a running tool too (0.23.2): dropping it kills a
                 // shell's process rather than waiting out its timeout. The call
                 // is answered as stopped, with what a shell had printed (0.23.3),
                 // so Continue picks up with it in view; the turn ends below.
-                let out = tokio::select! {
-                    r = run => r,
-                    _ = crate::llm::streaming::until_cancelled(&cancel) => {
-                        stopped_mid_call = true;
-                        Ok(Ok(String::new()))
-                    }
+                // A file being changed is changed whole first: cut between two steps, a move would leave the old one aside.
+                let already = cancel.load(Ordering::Relaxed);
+                let out = match or_stopped(&cancel, &mut run).await {
+                    None if !already && crate::events::is_file_mutation(&tc.function.name) => tokio::time::timeout(std::time::Duration::from_millis(500), &mut run).await.ok(),
+                    out => out,
                 };
-                // After the select: the dropped call has parked its output by now.
-                let out = if stopped_mid_call { Ok(Ok(stopped_result(tools::shell::take_stopped_for(chat_id, &tc.function.name)))) } else { out };
+                drop(run); // it has parked its output by now
+                stopped_mid_call = out.is_none();
                 let out = out
+                .unwrap_or_else(|| Ok(Ok(stopped_result(tools::shell::take_stopped_for(chat_id, &tc.function.name)))))
                 .unwrap_or_else(|_| Err(AppError::Other(format!("{} failed unexpectedly (a bug in MultiZone)", tc.function.name))))
                 .unwrap_or_else(|e| {
                     serde_json::json!({ "error": e.to_string() }).to_string()
@@ -4888,7 +5056,13 @@ async fn run_participant_turn_inner(
                 // A quit kills what a call runs; that is not the call's own result.
                 crate::util::children::hold_if_quitting().await;
                 if may_write {
-                    crate::turn_changes::after_tool(&turn_id, &tc.id).await;
+                    let scan = crate::turn_changes::after_tool(&turn_id, &tc.id);
+                    // Stopped: a big folder's scan is not waited for. The turn's own diff still lists the file.
+                    if cancel.load(Ordering::Relaxed) {
+                        let _ = tokio::time::timeout(std::time::Duration::from_millis(200), scan).await;
+                    } else {
+                        or_stopped(&cancel, scan).await;
+                    }
                 }
                 let out = if researching && !stopped_mid_call && crate::mcp::is_mcp_tool(&tc.function.name) {
                     let args = serde_json::from_str(&call_arguments).unwrap_or(Value::Null);
@@ -5129,26 +5303,30 @@ async fn run_participant_turn_inner(
             // directory-specific rule up front is context spent on folders the
             // turn never visits.
             if approved && !failed && project_instructions && !for_guest {
-                if let Some(note) = crate::instructions::triggered(
-                    &tc.function.name,
-                    &call_arguments,
-                    project_dir.as_deref(),
-                    &mut instructions_seen,
-                ) {
-                    crate::events::record(
-                        &ctx.db,
-                        chat_id,
-                        Some(&turn_id),
-                        persp,
-                        "instructions",
-                        "Read this directory's own instructions".to_string(),
-                        Some(serde_json::json!({
-                            "tool": tc.function.name,
-                            "arguments": crate::events::summarize_args(&call_arguments),
-                        })),
-                    )
-                    .await;
-                    push_system_note(&mut api_messages, note);
+                // Read off the runtime, on the folder's time budget.
+                let found = {
+                    let (name, args, dir, mut seen) = (tc.function.name.clone(), call_arguments.clone(), project_dir.clone(), instructions_seen.clone());
+                    let folder = std::path::PathBuf::from(project_dir.as_deref().unwrap_or("."));
+                    crate::util::folder_read::read(&folder, move || (crate::instructions::triggered(&name, &args, dir.as_deref(), &mut seen), seen)).await
+                };
+                if let Some((note, seen)) = found {
+                    instructions_seen = seen;
+                    if let Some(note) = note {
+                        crate::events::record(
+                            &ctx.db,
+                            chat_id,
+                            Some(&turn_id),
+                            persp,
+                            "instructions",
+                            "Read this directory's own instructions".to_string(),
+                            Some(serde_json::json!({
+                                "tool": tc.function.name,
+                                "arguments": crate::events::summarize_args(&call_arguments),
+                            })),
+                        )
+                        .await;
+                        push_system_note(&mut api_messages, note);
+                    }
                 }
             }
 
@@ -5196,7 +5374,8 @@ async fn run_participant_turn_inner(
             // A worker with a lead asks it here itself rather than hoping the model does.
             if asks_lead_itself(chat_id, &zone) {
                 let args = serde_json::json!({ "point": "stuck", "question": "The loop guard says I am repeating myself. What should I do instead?" }).to_string();
-                let result = lead_call(ctx, chat_id, &zone, project_dir.as_deref(), &api_messages, &args, Some(&note), &mut lead_consults).await;
+                let result = or_stopped(&cancel, lead_call(ctx, chat_id, &zone, project_dir.as_deref(), &api_messages, &args, Some(&note), &mut lead_consults)).await;
+                let result = result.unwrap_or_else(|| stopped_result(None));
                 let call = crate::llm::types::ToolCall {
                     id: format!("lead_{}", new_id()),
                     call_type: "function".into(),
@@ -5970,19 +6149,21 @@ mod tests {
         let ctx = EngineCtx { db: db.clone(), http: reqwest::Client::new(), active_streams: Default::default(), tool_approvals: Default::default() };
         let left = || async { sqlx::query_scalar::<_, String>("SELECT id FROM messages ORDER BY created_at, id").fetch_all(&db).await.unwrap() };
 
-        let (_, gone) = begin_again(&ctx, "c", None).await.unwrap();
+        let (_held, gone) = begin_again(&ctx, "c", None, false).await.unwrap();
         assert_eq!(gone.unwrap().0, ["a1"]);
-        assert!(matches!(begin_again(&ctx, "c", Some("z")).await, Err(AppError::Conflict(m)) if m == BUSY));
+        assert!(matches!(begin_again(&ctx, "c", Some("z"), false).await, Err(AppError::Conflict(m)) if m == BUSY));
         assert_eq!(left().await, ["a0", "z0", "u1", "z1"].iter().fold(vec!["u0".to_string()], |mut v, s| { v.push(s.to_string()); v }));
 
         ctx.active_streams.write().await.clear();
-        assert_eq!(begin_again(&ctx, "c", Some("z")).await.unwrap().1.unwrap().0, ["z1"]);
+        assert!(begin_again(&ctx, "c", Some("z"), true).await.unwrap().1.unwrap().0.is_empty(), "going on keeps what it did");
+        ctx.active_streams.write().await.clear();
+        assert_eq!(begin_again(&ctx, "c", Some("z"), false).await.unwrap().1.unwrap().0, ["z1"]);
 
         // A delete that fails: the turn is handed over with the error, for the caller to end.
         ctx.active_streams.write().await.clear();
         sqlx::query("INSERT INTO messages (id, chat_id, role, content, created_at) VALUES ('a2', 'c', 'assistant', '[]', 5)").execute(&db).await.unwrap();
         sqlx::query("CREATE TRIGGER no BEFORE DELETE ON messages BEGIN SELECT RAISE(ABORT, 'disk'); END").execute(&db).await.unwrap();
-        assert!(begin_again(&ctx, "c", None).await.unwrap().1.is_err());
+        assert!(begin_again(&ctx, "c", None, false).await.unwrap().1.is_err());
         assert!(left().await.contains(&"a2".to_string()));
 
         // A guest's question once the guests' day is spent: refused, and its answer is still there.
@@ -5990,11 +6171,11 @@ mod tests {
         sqlx::query("INSERT INTO messages (id, chat_id, role, content, author, author_id, created_at) VALUES ('u2', 'c', 'user', '[]', 'Ana', 'g', 6), ('a3', 'c', 'assistant', '[]', NULL, NULL, 7)").execute(&db).await.unwrap();
         crate::remote::share::start(&db, "c", Some(0.0), None).await.unwrap();
         ctx.active_streams.write().await.clear();
-        assert!(begin_again(&ctx, "c", None).await.unwrap().1.unwrap_err().to_string().contains("today's limit"));
+        assert!(begin_again(&ctx, "c", None, false).await.unwrap().1.unwrap_err().to_string().contains("today's limit"));
         assert!(left().await.contains(&"a3".to_string()));
         crate::remote::share::update(&db, "c", Some(1.0), None, false).await.unwrap();
         ctx.active_streams.write().await.clear();
-        let (gone, guest) = begin_again(&ctx, "c", None).await.unwrap().1.unwrap();
+        let (gone, guest) = begin_again(&ctx, "c", None, false).await.unwrap().1.unwrap();
         assert_eq!((gone, guest.unwrap().id.as_str()), (vec!["a3".to_string()], "g"));
     }
 
@@ -6015,6 +6196,7 @@ mod tests {
             author: None,
             author_id: None,
             author_icon: None,
+            recalled_memories: None,
             created_at: 0,
         }
     }
@@ -6680,7 +6862,7 @@ mod guest_busy_tests {
     #[test]
     fn a_turn_on_a_guests_own_key_is_never_handed_to_the_fallback_zone() {
         use crate::remote::share::{own_key_refused, GuestRef, GuestTurn};
-        let host = Provider { id: "p".into(), name: "P".into(), base_url: "http://127.0.0.1:1/v1".into(), api_key: None, default_model: None, created_at: 0, max_parallel: None };
+        let host = Provider { id: "p".into(), name: "P".into(), base_url: "http://127.0.0.1:1/v1".into(), api_key: None, default_model: None, created_at: 0, max_parallel: None, updated_at: 0 };
         let zone = Zone { fallback_zone_id: Some("spare".into()), ..quick_zone(&host, "m".into()) };
         let refused = "provider error: chat/completions 401 Unauthorized: bad key";
         let mut g = GuestRef { id: "g".into(), name: "Gina".into(), icon: None, own_key: None };
@@ -6703,7 +6885,7 @@ mod guest_busy_tests {
         crate::db::MIGRATOR.run(&db).await.unwrap();
         sqlx::query("INSERT INTO chats (id, title, created_at, updated_at) VALUES ('c-mid', 't', 0, 0)").execute(&db).await.unwrap();
         sqlx::query("INSERT INTO plans (id, chat_id, zone_id, title, goal, context, steps, status, created_at, updated_at) VALUES ('p', 'c-mid', 'z', 't', 'g', '', '[]', 'approved', 0, 0)").execute(&db).await.unwrap();
-        let host = Provider { id: "p".into(), name: "P".into(), base_url: "http://127.0.0.1:1/v1".into(), api_key: None, default_model: None, created_at: 0, max_parallel: None };
+        let host = Provider { id: "p".into(), name: "P".into(), base_url: "http://127.0.0.1:1/v1".into(), api_key: None, default_model: None, created_at: 0, max_parallel: None, updated_at: 0 };
         let zone = Zone { tool_config: r#"{"lead": {}}"#.into(), ..quick_zone(&host, "m".into()) };
         let steer = crate::commands::pending::Pending { id: "s".into(), text: "Shorter, please.".into(), hidden: vec!["SKILL".into()], mode: crate::commands::pending::Mode::Steer, held: false, asks_first: false };
         assert!(asks_lead_itself("c-mid", &zone) && turns_plan(&db, "c-mid", "z").await.is_some());
@@ -6724,8 +6906,45 @@ mod guest_busy_tests {
     #[tokio::test]
     async fn of_many_turns_that_begin_at_once_in_a_chat_one_does() {
         let streams = Arc::new(RwLock::new(HashMap::new()));
-        let all = (0..32).map(|_| { let s = streams.clone(); tokio::spawn(async move { take_turn(&s, "c").await.is_some() }) });
-        assert_eq!(futures_util::future::join_all(all).await.into_iter().filter(|r| *r.as_ref().unwrap()).count(), 1);
+        let all = (0..32).map(|_| { let s = streams.clone(); tokio::spawn(async move { take_turn(&s, "c").await }) });
+        let begun: Vec<Held> = futures_util::future::join_all(all).await.into_iter().filter_map(|r| r.unwrap()).collect();
+        assert_eq!(begun.len(), 1);
         assert!(take_turn(&streams, "c").await.is_none() && take_turn(&streams, "d").await.is_some());
+    }
+
+    /// A page reloaded during a new answer: the server drops the request, and the turn in it. The chat said "Working…" for
+    /// good, and Stop set a flag nobody read.
+    #[tokio::test]
+    async fn a_turn_that_dies_or_is_dropped_lets_its_chat_go() {
+        let streams: Streams = Default::default();
+        let (told, tells) = std::sync::mpsc::channel();
+        let free = || async {
+            for _ in 0..200 {
+                if streams.read().await.is_empty() { return true }
+                tokio::time::sleep(std::time::Duration::from_millis(10)).await;
+            }
+            false
+        };
+        for panics in [false, true] {
+            let (s, told) = (streams.clone(), told.clone());
+            let turn = tokio::spawn(async move {
+                let mut held = take_turn(&s, "c").await.unwrap();
+                held.lost = Some(Box::new(move || told.send(()).unwrap()));
+                assert!(!panics, "a panic in the turn");
+                std::future::pending::<()>().await;
+            });
+            tokio::time::sleep(std::time::Duration::from_millis(50)).await;
+            turn.abort();
+            assert!(free().await, "still running (panics: {panics})");
+            assert!(tells.recv_timeout(std::time::Duration::from_secs(1)).is_ok(), "and its windows are told");
+        }
+
+        // One that ended as it should leaves the chat's next turn alone.
+        let ended = take_turn(&streams, "c").await.unwrap();
+        streams.write().await.clear();
+        let _next = take_turn(&streams, "c").await.unwrap();
+        drop(ended);
+        tokio::time::sleep(std::time::Duration::from_millis(100)).await;
+        assert!(streams.read().await.contains_key("c"));
     }
 }

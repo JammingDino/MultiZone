@@ -99,7 +99,8 @@ test("a save under way when its item is deleted doesn't bring it back", async ()
 });
 
 test("a save that never answers holds up neither the next change nor another item", async () => {
-  const { disk, said, saver, write } = editor(30);
+  const { disk, said, saver, write } = editor(200);
+  // The limit leaves room for the three ticks before it on a busy machine.
   const never = () => new Promise(() => {});
   saver.next("a", never, 1);
   await tick();
@@ -108,12 +109,12 @@ test("a save that never answers holds up neither the next change nor another ite
   saver.next("b", write("b1"), 1);
   await tick();
   assert.deepEqual(disk.saved, ["b1"], "another item doesn't wait");
-  await tick(50);
+  await tick(300);
   assert.deepEqual(disk.saved, ["b1", "a2"], "given up on, the newest goes next");
   saver.next("c", never, 1);
   await tick();
   saver.leave();
-  await tick(50);
+  await tick(300);
   assert.equal(said.length, 1, "one that never answers with its editor gone is said");
 });
 

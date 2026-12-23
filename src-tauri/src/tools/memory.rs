@@ -539,7 +539,7 @@ pub async fn parent_ok(
 /// Delete one memory. A topic's children (hidden ones too) move up to its
 /// parent in the same transaction, so nothing goes with it. Returns their ids.
 pub async fn delete_node(db: &SqlitePool, id: &str) -> AppResult<Vec<String>> {
-    let mut tx = db.begin().await?;
+    let mut tx = db.begin_with(crate::db::WRITE).await?;
     let kids: Vec<String> = sqlx::query_scalar(
         "UPDATE memories SET parent_id = (SELECT parent_id FROM memories WHERE id = ?1)
          WHERE parent_id = ?1 RETURNING id",
@@ -1159,21 +1159,21 @@ async fn update(
     let changed = how == Overlap::Replaces && !content.is_empty() && m.content.trim() != content;
     let renamed = name.is_some_and(|n| Some(n) != m.title.as_deref());
     let relabelled = short_title.is_some_and(|l| Some(l) != m.label.as_deref());
-    let source = if user_stated || is_user(&m) { "user" } else { "model" };
     let new_content = if changed { content } else { m.content.as_str() };
     // New wording learnt here is this chat's: it locks with it.
     let origin = if changed || renamed || relabelled { Some(chat_id) } else { m.origin_chat_id.as_deref() };
     // `parent_id` is written only on a move: the one read here is lifted past
     // what a locked chat hides, and writing it back would unfile it from there.
+    // The words and whose they are likewise: the user may be rewriting them in Settings.
     sqlx::query(
-        "UPDATE memories SET content = ?2, source = ?3, updated_at = ?4, origin_chat_id = ?5,
+        "UPDATE memories SET content = COALESCE(?2, content), source = CASE WHEN ?3 OR source = 'user' THEN 'user' ELSE 'model' END, updated_at = ?4, origin_chat_id = ?5,
            title = COALESCE(?6, title), parent_id = CASE WHEN ?7 THEN ?8 ELSE parent_id END,
            label = COALESCE(?9, label)
          WHERE id = ?1",
     )
     .bind(&m.id)
-    .bind(new_content)
-    .bind(source)
+    .bind(changed.then_some(content))
+    .bind(user_stated)
     .bind(now)
     .bind(origin)
     .bind(name)
@@ -1927,5 +1927,17 @@ mod tests {
         assert_eq!(one["memory"]["content"], "The user drinks green tea every morning");
         let re = save_json(&db, "a", json!({"id": tea["short_id"], "label": "Green tea"})).await;
         assert_eq!((re["action"].as_str(), re["label"].as_str(), re["previous_label"].as_str()), (Some("renamed"), Some("Green tea"), Some("Morning tea")));
+    }
+
+    /// The model files a memory while the user rewrites it in Settings.
+    #[tokio::test]
+    async fn a_memory_only_filed_or_labelled_keeps_words_the_user_wrote_meanwhile() {
+        let db = pool().await;
+        let id = new_row(&db, ("global", None), "ships on Friday", (None, None), None, false, "a", 1).await.unwrap();
+        let read = sqlx::query_as::<_, Memory>(&format!("SELECT {MEMORY_COLS} FROM memories WHERE id = ?1")).bind(&id).fetch_one(&db).await.unwrap();
+        sqlx::query("UPDATE memories SET content = 'ships on Monday', source = 'user' WHERE id = ?1").bind(&id).execute(&db).await.unwrap();
+        update(&db, "a", read, "", (None, Some("Ship day")), None, false, 2, Overlap::Replaces).await.unwrap();
+        let now: (String, String, String) = sqlx::query_as("SELECT content, source, label FROM memories WHERE id = ?1").bind(&id).fetch_one(&db).await.unwrap();
+        assert_eq!(now, ("ships on Monday".into(), "user".into(), "Ship day".into()));
     }
 }

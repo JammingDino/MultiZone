@@ -7,18 +7,20 @@ import { ChevronsRight, ClipboardList, Flag, GraduationCap, Library, Maximize2, 
 import { loadOptouts, openEverything, optedOut, setOptout } from "@/lib/everything";
 import { ViewType, Workspace, useView, useViewBadge, useViewTitle, type MenuEntry, type MenuItem, type WorkspaceHandle } from "@danfessler/trellis-react";
 import { Sidebar } from "@/components/Sidebar/Sidebar";
-import { SectionBody, TABS as SECTIONS } from "@/components/Workspace/WorkspacePanel";
-import { newBoard, newNotebook, openBoard, openTheGrid } from "@/components/Sidebar/BoardList";
+import { SectionBody, StudySection, TABS as SECTIONS } from "@/components/Workspace/WorkspacePanel";
+import { useStudyDue } from "@/components/Workspace/StudyPanel";
+import { importWorkings, newBoard, newNotebook, openBoard, openTheGrid } from "@/components/Sidebar/BoardList";
 import { askBoard, duplicateBoard, exportBoard } from "@/components/Sidebar/BoardOptions";
 import { JOIN } from "@/components/Chat/ShareChat";
 import { phoneStandalone } from "@/lib/remote/phone";
 import { openGoals } from "@/components/Goals/openGoals";
 import { reportError } from "@/lib/reportError";
+import { IS_MAC } from "@/lib/shortcuts";
 import { useIsNarrow } from "@/lib/useIsNarrow";
 import { phoneNow } from "@/lib/mobileLayout";
 import { useSettledChatId } from "@/lib/paneChat";
 import { layerOpen } from "@/lib/useDismissOnEscape";
-import { inStudyProject, useApp } from "@/store/app";
+import { inStudyProject, studyInFront, useApp } from "@/store/app";
 import { useStagedEdits } from "@/components/Chat/ReviewQueue";
 
 /** A dot on the Review tab while edits wait. */
@@ -32,17 +34,24 @@ import { Popover } from "@/components/common/Popover";
 import { EmptyState } from "@/components/common/EmptyState";
 import { CHROME_ACTIVE, CHROME_QUIET } from "@/lib/chrome";
 import * as api from "@/lib/tauri";
+import { getUi, setUi, useUiRowRead } from "@/lib/uiState";
 import { isRemote } from "@/lib/remote/transport";
 import { iconFor } from "@/components/Workspace/FilesPanel";
 import { windowOf } from "@/lib/gridCards";
 import { followDrag, type DragPhase } from "@/lib/followDrag";
 import {
-  DEFAULT_SECTIONS, HOME_TAB, activate, SETTINGS_TAB, EVERYTHING_TAB, SIDEBAR_TAB, allGroups, chatOf, closeTab, closeWhere, sectionTab, focusGroup, focusedGroup, groupOf,
+  DEFAULT_SECTIONS, HOME_TAB, activate, SETTINGS_TAB, EVERYTHING_TAB, SIDEBAR_TAB, allGroups, chatOf, closeTab, closeWhere, sectionTab, focusGroup, focusedGroup, groupOf, revealSection,
   isPanelTab, moveTab, sectionOf, studyOf, planOf, boardOf, goalOf, type DropZone, type Section, type TabLayout,
 } from "@/lib/tabLayout";
-import { clippedTabs, dropZone, evenPanels, fromDocument, nearDivider, onScreen, paneMinimums, resizePanel, sameLayout, samePanes, scaleSides, sideFactor, tabBarMetrics, toDocument } from "@/lib/trellisLayout";
+import { clippedTabs, dropZone, evenPanels, fromDocument, nearDivider, onScreen, paneMinimums, resizePanel, sameLayout, samePanes, tabBarMetrics, toDocument } from "@/lib/trellisLayout";
+import { nextInPanes } from "@/lib/paneTab";
+import { widthsShown } from "@/lib/sideWidths";
 import { startSideBySide } from "@/components/Home/SideBySide";
-import { formatCombo, type Command, type LayoutNode, type PanelNode } from "@danfessler/trellis";
+import { formatCombo, type Command, type LayoutDocument, type LayoutNode, type PanelNode } from "@danfessler/trellis";
+
+/** What scripts/trellis-patch.ts adds: the side columns' widths in a document, and a resize that starts from what is on screen. */
+type Patched = LayoutDocument & { mzSides?: TabLayout["sides"] };
+type Trellis = WorkspaceHandle & { mzResize: (change: (root: LayoutNode | null) => LayoutNode | null) => void };
 
 const EverythingView = part(() => import("@/components/Everything/EverythingView").then((m) => m.default));
 const SettingsView = part(() => import("@/components/Settings/SettingsModal").then((m) => m.SettingsView));
@@ -101,6 +110,19 @@ const SECTION_NAMES: Record<Section, string> = {
   files: "Files", plan: "Plan", chat: "This chat", terminals: "Terminals", context: "Context", study: "Study", research: "Research", review: "Review", browser: "Browser",
 };
 
+/** What a section's pane says while no chat is in front (only a board, say). */
+const NO_CHAT: Record<Section, string> = {
+  files: "Open a chat to see the files it works with.",
+  plan: "Open a chat to see its plan.",
+  chat: "Open a chat to see its project, tags and instructions.",
+  terminals: "Open a chat to use its terminals.",
+  context: "Open a chat to see what fills its context.",
+  study: "Open a chat in a study project to see its sources and cards.",
+  research: "Open a chat to see its research.",
+  review: "Open a chat to see the edits waiting for your yes.",
+  browser: "Open a chat to use its browser.",
+};
+
 /**
  * On a phone the sidebar and the workspace stay drawers over the chat — two
  * panes beside it would leave it no width — so Trellis is not shown them.
@@ -149,25 +171,39 @@ export function Tiles({ renderTab, renderBar }: {
   const coarse = useSyncExternalStore(onCoarse, coarseNow);
   // Tokens rather than a stylesheet rule: Trellis re-reads its gap, bar height and minimums for the layout maths only when
   // they change. In px: it reads them with parseFloat, so a rem would be taken for pixels.
+  const narrow = useIsNarrow();
+  // The side columns' own widths (lib/sideWidths.ts), which Trellis lays every row out with; "share" is the old way.
+  const steady = useApp((s) => s.appSettings.sideColumns !== "share");
+  const [windowPx, setWindowPx] = useState(() => window.innerWidth);
+  const kept = layout.sides;
+  const was = widthsShown(layout, windowPx, uiPx);
+  const sidebar = kept?.sidebar ?? was.sidebar, workspace = kept?.workspace ?? was.workspace;
+  // A layout from before 0.23.13 has only shares: it keeps the widths they come to once the window, which starts at a
+  // default size, has been its own size for a second.
+  useEffect(() => {
+    if (kept || narrow) return;
+    const size = () => setWindowPx(window.innerWidth);
+    window.addEventListener("resize", size);
+    const t = window.setTimeout(() => change((l) => (l.sides ? l : { ...l, sides: widthsShown(l, window.innerWidth, uiPx) })), 1000);
+    return () => { clearTimeout(t); window.removeEventListener("resize", size); };
+  }, [kept, narrow, windowPx, uiPx, change]);
   const tokens = useMemo(() => {
     const min = paneMinimums(uiPx), bar = tabBarMetrics(uiPx, coarse);
     return { ...TOKENS, ...paneTokens({ paneGap, paneRadius }), "--mz-pane-min-w": `${min.w}px`, "--mz-pane-min-h": `${min.h}px`,
+      "--mz-sides": steady ? `${sidebar} ${workspace} ${uiPx}` : "",
       "--trellis-tabbar-height": `${bar.bar}px`, "--trellis-font-size": `${bar.font}px`, "--trellis-tab-max-width": `${bar.tabMax}px` };
-  }, [paneGap, paneRadius, uiPx, coarse]);
-  const narrow = useIsNarrow();
-  // The side columns' share of a very wide window. Settled once the window stops changing size, not at every step of it.
-  const steady = useApp((s) => s.appSettings.sideColumns !== "share");
-  const [windowPx, setWindowPx] = useState(() => window.innerWidth);
+  }, [paneGap, paneRadius, uiPx, coarse, steady, sidebar, workspace]);
+  // A study project's Study tab opens by itself the first time you are in it; closed, it stays closed.
+  const studyId = useApp(studyInFront);
+  const rowRead = useUiRowRead();
   useEffect(() => {
-    let t = 0;
-    const settle = () => { clearTimeout(t); t = window.setTimeout(() => setWindowPx(window.innerWidth), 150); };
-    window.addEventListener("resize", settle);
-    return () => { clearTimeout(t); window.removeEventListener("resize", settle); };
-  }, []);
-  const factor = steady && !narrow ? sideFactor(windowPx, uiPx) : 1;
-  const factorRef = useRef(factor);
-  factorRef.current = factor;
-  const shown = useMemo(() => (narrow ? withoutPanels(layout) : scaleSides(layout, factor)), [narrow, layout, factor]);
+    if (!rowRead) return;
+    const seen = getUi("study.shown"), ids = Array.isArray(seen) ? seen : [];
+    if (!studyId || narrow || api.WINDOW !== "main" || ids.includes(studyId)) return;
+    setUi("study.shown", [...ids, studyId]);
+    change((l) => revealSection(l, "study"));
+  }, [studyId, narrow, change, rowRead]);
+  const shown = useMemo(() => (narrow ? withoutPanels(layout) : layout), [narrow, layout]);
   const narrowRef = useRef(narrow);
   narrowRef.current = narrow;
   // The phone's drawer runs its own (WorkspacePanel).
@@ -195,7 +231,7 @@ export function Tiles({ renderTab, renderBar }: {
     // Compared, not assumed: what Trellis shows can differ from the store's
     // layout without the layout changing — a window widened past the phone
     // breakpoint now has panes to show.
-    const drawn = fromDocument(ws.getDocument(), shown.focused);
+    const drawn = { ...fromDocument(ws.getDocument(), shown.focused), sides: shown.sides };
     if (!sameLayout(drawn, shown)) {
       // Something opened in the maximized pane leaves it maximized; opened in another, all the panes come back.
       const kept = ws.navigation.framed === focusedGroup(shown).id ? ws.getDocument().navigation : undefined;
@@ -312,7 +348,7 @@ export function Tiles({ renderTab, renderBar }: {
   // Moving around the panes from the keyboard (0.21.0).
   useEffect(() => {
     if (!ws) return;
-    const onKey = (e: KeyboardEvent) => paneKeys(e, ws);
+    const onKey = (e: KeyboardEvent) => { paneKeys(e, ws); paneTab(e, ws); };
     window.addEventListener("keydown", onKey);
     return () => window.removeEventListener("keydown", onKey);
   }, [ws]);
@@ -386,7 +422,8 @@ export function Tiles({ renderTab, renderBar }: {
           // Trellis floats a pane where it sat, which can be partly off the tiles: put it back inside.
           const off = doc.floating.some((f) => JSON.stringify(onScreen(f.rect)) !== JSON.stringify(f.rect));
           if (off) ws?.setDocument({ ...doc, floating: doc.floating.map((f) => ({ ...f, rect: onScreen(f.rect) })) });
-          take(scaleSides(fromDocument(doc, useApp.getState().tabLayout.focused), 1 / factorRef.current));
+          const cur = useApp.getState().tabLayout;
+          take({ ...fromDocument(doc, cur.focused), sides: (cur.sides && (doc as Patched).mzSides) ?? cur.sides });
         }}
         onFocus={(viewId) => {
           const l = useApp.getState().tabLayout;
@@ -512,7 +549,7 @@ function boardEntries(): MenuEntry[] {
   const open = (b: { id: string; title: string }): MenuEntry => ({ label: b.title || "Untitled board", run: () => openBoard(b.id) });
   return [
     { label: "Side by side", run: startSideBySide },
-    { label: "New board", shortcut: "⌘⇧B", run: () => void newBoard().catch(reportError("Couldn't make the board")) },
+    { label: "New board", shortcut: IS_MAC ? "⌘⇧B" : "Ctrl+Shift+B", run: () => void newBoard().catch(reportError("Couldn't make the board")) },
     { label: "The Grid", run: () => void openTheGrid().catch(reportError("Couldn't make The Grid")) },
     boards.length === 0
       ? { label: "Open board", disabled: true }
@@ -520,6 +557,7 @@ function boardEntries(): MenuEntry[] {
           ...boards.slice(0, 10).map(open) as MenuItem[],
           ...(boards.length > 10 ? [{ label: "All boards…", run: () => useApp.getState().openCommandPalette() }] : []),
         ] },
+    ...(phoneStandalone() ? [] : [{ label: "Import a Workings board…", run: () => void importWorkings().catch(reportError("Couldn't import the board")) } as MenuEntry]),
     { label: "New notebook", run: () => void newNotebook().catch(reportError("Couldn't start the notebook")) },
     ...(phoneStandalone() ? [] : [{ label: "Join a shared board…", run: () => useApp.getState().openShare(JOIN) } as MenuEntry]),
     { label: "Goals", run: () => openGoals() },
@@ -658,6 +696,9 @@ function paneKeys(e: KeyboardEvent, ws: WorkspaceHandle) {
   const command = commandFor(e);
   if (command) {
     e.preventDefault();
+    // Undo goes by itself after a while, and is past everything else by Tab.
+    const undo = command === "panel.next" && [...document.querySelectorAll<HTMLElement>("[data-notice]")].at(-1);
+    if (undo && !undo.contains(document.activeElement)) return undo.querySelector("button")?.focus();
     ws.run(command);
     return;
   }
@@ -679,7 +720,8 @@ function paneKeys(e: KeyboardEvent, ws: WorkspaceHandle) {
     e.preventDefault();
     // Zoomed in, the pane has the window and nothing beside it to trade with.
     if (!focused || ws.navigation.framed) return;
-    const root = grow ? resizePanel(doc.root, focused, grow * RESIZE_STEP) : evenPanels(doc.root);
+    if (grow) return (ws as Trellis).mzResize((root) => resizePanel(root, focused, grow * RESIZE_STEP));
+    const root = evenPanels(doc.root);
     if (root !== doc.root) ws.setDocument({ ...doc, root });
     return;
   }
@@ -714,6 +756,22 @@ function paneKeys(e: KeyboardEvent, ws: WorkspaceHandle) {
     surface?.querySelector<HTMLTextAreaElement>("textarea")?.focus();
   });
 }
+
+/** Tab goes along the panes as they are seen (nextInPanes). */
+function paneTab(e: KeyboardEvent, ws: WorkspaceHandle) {
+  if (e.key !== "Tab" || e.defaultPrevented || e.ctrlKey || e.metaKey || e.altKey || layerOpen()) return;
+  const layer = document.querySelector<HTMLElement>(".trellis-layer"), doc = ws.getDocument();
+  if (!layer) return;
+  const parts = [...layer.children] as HTMLElement[];
+  const boxes = [...panelsIn(doc.root), ...(doc.floating ?? []).map((f) => f.panel)].flatMap((p) => parts.filter((b) => b.dataset.panel === p.id || b.dataset.view === p.selected));
+  const next = nextInPanes(document.activeElement ?? document.body, e.shiftKey, layer, boxes);
+  if (!next) return;
+  e.preventDefault();
+  next.focus();
+}
+
+const panelsIn = (n: LayoutNode | null | undefined): PanelNode[] =>
+  !n ? [] : n.kind === "panel" ? [n] : n.kind === "stage" ? panelsIn(n.child) : n.children.flatMap(panelsIn);
 
 /** The nearest pane on one side of another, by the edges they face. */
 function neighbour(panelId: string, dir: "left" | "right" | "top" | "bottom"): string | null {
@@ -796,7 +854,7 @@ const TileBody = memo(function TileBody({ tab, render, drawn }: { tab: string; r
   const section = sectionOf(tab);
   return (
     <div className="flex h-full min-h-0 flex-col overflow-hidden">
-      {!drawn ? null : tab === SIDEBAR_TAB ? <Sidebar docked />
+      {!drawn ? null : tab === SIDEBAR_TAB ? <Sidebar />
         : tab === SETTINGS_TAB ? <SettingsView />
         : tab === EVERYTHING_TAB ? <EverythingView />
         : section ? <SectionView section={section} />
@@ -809,15 +867,19 @@ const TileBody = memo(function TileBody({ tab, render, drawn }: { tab: string; r
 function SectionView({ section }: { section: Section }) {
   const chatId = useSettledChatId();
   const pendingPlan = useApp((s) => (chatId ? !!s.pendingPlanByChat[chatId] : false));
-  useViewBadge(section === "plan" && pendingPlan ? true : null);
+  const studyId = useApp((s) => (section === "study" ? studyInFront(s) : null));
+  const due = useStudyDue(studyId);
+  useViewBadge((section === "plan" && pendingPlan) || due ? true : null);
   // Behind another tab Context only polls (every 5 s) and re-reads everything when shown. Terminals stays
   // mounted to keep its selection and unsent input, and pauses its own polling.
   const visible = useView().visible;
   if (!visible && section === "context") return null;
+  // A study project is set up before its first chat: its sources go in here.
+  if (studyId && !chatId) return <div className="flex min-h-0 flex-1 flex-col bg-[var(--color-panel)]"><StudySection projectId={studyId} /></div>;
   if (!chatId) {
     return (
       <EmptyState icon={SECTIONS.find((t) => t.id === section)?.icon} title={SECTION_NAMES[section]} className="flex-1">
-        Open a chat to see its {SECTION_NAMES[section].toLowerCase()}.
+        {NO_CHAT[section]}
       </EmptyState>
     );
   }
@@ -856,8 +918,10 @@ function TabOverflow({ ws }: { ws: WorkspaceHandle }) {
     const strip = ref.current?.closest('[data-trellis-part="tabbar"]')?.querySelector<HTMLElement>('[data-trellis-part="tabs"]');
     if (!strip) return;
     const measure = () => {
-      const tabs = [...strip.querySelectorAll<HTMLElement>('[data-trellis-part="tab"]')];
-      const ids = clippedTabs(strip.getBoundingClientRect(), tabs.map((t) => t.getBoundingClientRect())).map((i) => tabs[i].dataset.view ?? "");
+      const tabs = [...strip.querySelectorAll<HTMLElement>('[data-trellis-part="tab"]')], box = strip.getBoundingClientRect(), rects = tabs.map((t) => t.getBoundingClientRect());
+      const ids = clippedTabs(box, rects).map((i) => tabs[i].dataset.view ?? "");
+      // Less than an icon of it in sight: it is in the list, and half a mark beside the tab in front only looks broken.
+      tabs.forEach((t, i) => t.toggleAttribute("data-sliver", clippedTabs(box, [rects[i]]).length > 0 && Math.min(rects[i].right, box.right) - Math.max(rects[i].left, box.left) < 24));
       setCut((was) => (was.join("\n") === ids.join("\n") ? was : ids));
     };
     // Never in the middle of a change: reading sizes there made the page lay itself out an extra time on every chat switch.

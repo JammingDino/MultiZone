@@ -309,7 +309,7 @@ export function MarkdownTable({ node, children, ...rest }: any) {
                 {CHART_CHOICES.map((t) => (
                   <button
                     key={t}
-                    onClick={() => setChartType(t)}
+                    aria-pressed={t === chartType} onClick={() => setChartType(t)}
                     className={`rounded px-1.5 py-0.5 ${CHROME_QUIET} ${
                       t === chartType ? "!text-[var(--color-accent)]" : ""
                     }`}

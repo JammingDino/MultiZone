@@ -2,10 +2,11 @@
 // button as cards with a search (AddPanel.tsx). The design page (src/prototypes/board-add) uses the same code with sample names.
 import type { LucideIcon } from "lucide-react";
 import {
-  Activity, AppWindow, Bell, Calculator, CircleDollarSign, FileText, Flag, Folder, Frame, Globe, LayoutGrid, List, MessageSquare, MessageSquarePlus, StickyNote, Target, TerminalSquare, Zap,
+  Activity, AppWindow, Bell, Calculator, CircleDollarSign, FileText, Flag, Folder, Frame, Globe, LayoutGrid, List, MessageSquare, MessageSquarePlus, NotebookPen, StickyNote, Target, TerminalSquare, Zap,
 } from "lucide-react";
 import type { MenuSection } from "./BoardMenu";
 import { freeSpot } from "../../lib/gridCards.ts";
+import { lasts } from "../../lib/notebookCard.ts";
 import type { BoardItem } from "../../lib/types.ts";
 import { ON } from "./flow/model.ts";
 
@@ -21,6 +22,8 @@ export interface AddData {
   projects: { id: string; name: string; updatedAt: number }[];
   /** Open tabs that can be a window. */
   tabs: { id: string; label: string }[];
+  /** The meeting recordings, on any board. */
+  notes: { id: string; title: string; audioMs: number; createdAt: number }[];
   /** The chat in front, whose terminal, browser and files a window can show. */
   front: { title: string } | null;
   /** A friend's board: it takes ink, notes and maths, none of this app's own things. */
@@ -47,6 +50,8 @@ export function addGroups(d: AddData): AddGroup[] {
       { key: "goal", label: "A goal", Icon: Flag, blurb: "Its steps and progress, in detail", pick: { title: "Which goal", none: "No goals yet", rows: goals } },
       ...(d.standalone ? [] : [{ key: "new-auto", label: "New automation", Icon: Zap, blurb: "Say what sets it off, then add steps", pick: { title: "What sets it off", none: "", note: "It starts switched off", rows: Object.entries(ON).map(([id, k]): AddRow => ({ id, label: k.name, hint: k.says })) } }]),
       { key: "auto", label: "An automation", Icon: Zap, blurb: "Its steps; turn it on or off", pick: { title: "Which automation", none: "No automations yet", rows: d.autos.map((t) => ({ id: t.id, label: t.name || "Untitled automation", hint: t.enabled ? "On" : "Off" })) } },
+      { key: "new-notebook", label: "New notebook", Icon: NotebookPen, blurb: "Record a meeting, written up here" },
+      { key: "notebook", label: "A notebook", Icon: NotebookPen, blurb: "A recording you already have", pick: { title: "Which recording", none: "No recordings yet", rows: [...d.notes].sort((a, b) => b.createdAt - a.createdAt).map((n) => ({ id: n.id, label: n.title, hint: n.audioMs ? lasts(n.audioMs) : undefined })) } },
       { key: "fill", label: "A self-filling frame", Icon: LayoutGrid, blurb: "Fills itself with a project's chats", pick: { title: "Fill it with", none: "", note: "New chats join it; cards you move or remove stay as you left them", rows: [{ id: "", label: "What's running now", Icon: Activity }, ...newest(d.projects).map((p) => ({ id: p.id, label: p.name || "Untitled project", Icon: Folder }))] } },
       { key: "window", label: "A window", Icon: AppWindow, blurb: "Terminal, browser, files, a tab", pick: { title: "Which window", none: "", note: d.front ? `The terminal, browser and files are those of "${d.front.title}". Zoomed in, a window works as the real thing` : "Open a chat to add its terminal, browser and files", rows: [
         ...(d.front ? [{ id: "@ws:terminals", label: "Terminal", Icon: TerminalSquare }, { id: "@ws:browser", label: "Browser", Icon: Globe }, { id: "@ws:files", label: "Files", Icon: Folder }] : []),

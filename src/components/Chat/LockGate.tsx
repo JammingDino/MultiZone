@@ -140,7 +140,7 @@ function UnlockScreen({ root, chatId }: { root: string; chatId: string }) {
   }
 
   return (
-    <div className="mz-view-in flex min-h-0 flex-1 flex-col items-center justify-center p-6">
+    <div className="flex min-h-0 flex-1 flex-col items-center justify-center p-6">
       <form onSubmit={submit} className="flex w-full max-w-xs flex-col items-center gap-3 text-center">
         <Lock size={28} className="text-[var(--color-text-muted)]" />
         <div className="text-sm font-medium">

@@ -9,12 +9,14 @@ use tauri::{AppHandle, Emitter, State};
 
 pub(super) async fn changed(app: &AppHandle) {
     triggers::folder::sync(app).await;
+    let _ = app.emit("schedules-changed", json!({}));
     let _ = app.emit("triggers-changed", json!({}));
 }
 
+/// The automations; with `all` the schedules too (kind `schedule`, `asSchedule`).
 #[tauri::command]
-pub async fn list_triggers(state: State<'_, AppState>) -> AppResult<Vec<Trigger>> {
-    triggers::list(&state.db).await
+pub async fn list_triggers(state: State<'_, AppState>, all: Option<bool>) -> AppResult<Vec<Trigger>> {
+    triggers::list(&state.db, all.unwrap_or(false)).await
 }
 
 #[tauri::command]
@@ -57,15 +59,16 @@ pub async fn fire_trigger(app: AppHandle, state: State<'_, AppState>, id: String
 }
 
 /// The run history: one trigger's (`triggerId`), or all; `status: "waiting"`
-/// for the approvals waiting on the user.
+/// for the approvals waiting on the user; `all`: the schedules' runs too.
 #[tauri::command]
 pub async fn list_trigger_runs(
     state: State<'_, AppState>,
     trigger_id: Option<String>,
     status: Option<String>,
     limit: Option<i64>,
+    all: Option<bool>,
 ) -> AppResult<Vec<TriggerRun>> {
-    triggers::runs(&state.db, trigger_id.as_deref(), status.as_deref(), limit.unwrap_or(50)).await
+    triggers::runs(&state.db, trigger_id.as_deref(), status.as_deref(), limit.unwrap_or(50), all.unwrap_or(false)).await
 }
 
 #[tauri::command]

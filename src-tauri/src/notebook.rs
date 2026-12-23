@@ -66,6 +66,7 @@ struct Row {
     entries: String,
     rec_started_at: Option<i64>,
     page_tag: String,
+    carded: bool,
     created_at: i64,
     updated_at: i64,
 }
@@ -100,6 +101,8 @@ pub struct Notebook {
     pub rec_started_at: Option<i64>,
     /// The ids of its two pages on the board: `nb-summary{tag}` and `nb-transcript{tag}`.
     pub page_tag: String,
+    /// It has had its card on the board once (the user may have taken it off since).
+    pub carded: bool,
     /// Words heard so far while recording on this computer: a preview the transcript after Stop replaces.
     pub live_words: String,
     /// Why there are none (no speech model yet), said quietly.
@@ -139,6 +142,7 @@ fn view(r: Row) -> Notebook {
         entries,
         rec_started_at: r.rec_started_at,
         page_tag: r.page_tag,
+        carded: r.carded,
         live_words,
         live_note,
         created_at: r.created_at,
@@ -310,6 +314,8 @@ pub struct Entry {
 impl Entry {
     /// In the readings table, the chart and the write-up: confirmed, with a number.
     pub fn is_reading(&self) -> bool { self.state == "ok" && self.value.is_some() }
+    /// Typed words with no number: in the timeline and the write-up, never the table.
+    pub fn is_note(&self) -> bool { self.state == "ok" && self.value.is_none() && !self.photo && !self.text.is_empty() }
     /// "Voltage 12.3 V"
     pub fn reading(&self) -> String {
         [self.label.clone(), self.value.map(|v| v.to_string()).unwrap_or_default(), self.unit.clone()].into_iter().filter(|s| !s.is_empty()).collect::<Vec<_>>().join(" ")
@@ -352,6 +358,7 @@ pub fn parse_vision_all(reply: &str) -> Vec<(String, f64, String)> {
 }
 
 /// The first number the vision model read (see `parse_vision_all`).
+#[cfg(test)]
 pub fn parse_vision(reply: &str) -> Option<(String, f64, String)> { parse_vision_all(reply).into_iter().next() }
 
 /// Units said as words become their symbols, with what they measure when nothing else says.
@@ -525,6 +532,17 @@ pub fn board_items(id: &str, tag: &str, title: &str, created_at: i64, segs: &[Se
             y += 26.0;
         }
     }
+    let noted: Vec<&Entry> = timeline(&[], entries).into_iter().filter_map(|m| match m { Moment::Entry(e) if e.is_note() => Some(e), _ => None }).collect();
+    if !noted.is_empty() {
+        text(sp, 0.0, y, "Notes".into(), 22.0);
+        y += 40.0;
+        for e in noted {
+            let line = wrap(&format!("{} {}", when_added(e), e.text), 90);
+            let n = line.lines().count() as f64;
+            text(sp, 0.0, y, line, 16.0);
+            y += n * 22.0 + 4.0;
+        }
+    }
     let mut ty = 0.0;
     text(tp, 0.0, ty, format!("Transcript · {title}"), 24.0);
     ty += 50.0;
@@ -540,6 +558,7 @@ pub fn board_items(id: &str, tag: &str, title: &str, created_at: i64, segs: &[Se
             Moment::Entry(e) => {
                 let what = match (e.photo, e.is_reading()) {
                     (true, true) => format!("Photo: {}", e.reading()),
+                    (false, _) if e.is_note() => format!("Note: {}", e.text),
                     (false, _) => format!("Reading: {}", e.reading()),
                     (true, false) => "Photo".into(),
                 };
@@ -589,15 +608,20 @@ const ORIGIN: (f64, f64) = (80.0, 180.0);
 
 // ─── Store ───────────────────────────────────────────────────────────────────
 
-const COLS: &str = "id, board_id, title, status, progress, error, has_audio, audio_ms, segments, speakers, summary, entries, rec_started_at, page_tag, created_at, updated_at";
+const COLS: &str = "id, board_id, title, status, progress, error, has_audio, audio_ms, segments, speakers, summary, entries, rec_started_at, page_tag, carded, created_at, updated_at";
 
 pub async fn get(db: &SqlitePool, id: &str) -> AppResult<Notebook> {
     let r: Option<Row> = sqlx::query_as(&format!("SELECT {COLS} FROM notebooks WHERE id = ?")).bind(id).fetch_optional(db).await?;
     r.map(view).ok_or_else(|| AppError::NotFound(format!("notebook {id}")))
 }
 
-pub async fn list(db: &SqlitePool, board_id: Option<&str>) -> AppResult<Vec<Notebook>> {
-    let rows: Vec<Row> = sqlx::query_as(&format!("SELECT {COLS} FROM notebooks WHERE ?1 IS NULL OR board_id = ?1 ORDER BY created_at DESC, id")).bind(board_id).fetch_all(db).await?;
+pub async fn list(db: &SqlitePool, board_id: Option<&str>) -> AppResult<Vec<Notebook>> { listed(db, board_id, COLS).await }
+/// The same without the words said and what was added at the bench (`brief`): a list of names and states, not of transcripts.
+pub async fn list_brief(db: &SqlitePool, board_id: Option<&str>) -> AppResult<Vec<Notebook>> {
+    listed(db, board_id, &COLS.replace("segments", "'[]' AS segments").replace("entries", "'[]' AS entries")).await
+}
+async fn listed(db: &SqlitePool, board_id: Option<&str>, cols: &str) -> AppResult<Vec<Notebook>> {
+    let rows: Vec<Row> = sqlx::query_as(&format!("SELECT {cols} FROM notebooks WHERE ?1 IS NULL OR board_id = ?1 ORDER BY created_at DESC, id")).bind(board_id).fetch_all(db).await?;
     Ok(rows.into_iter().map(view).collect())
 }
 
@@ -713,32 +737,159 @@ fn with_pages(pages: &Value, tag: &str, title: &str) -> Value {
     Value::Array(p)
 }
 
-/// `{title?, boardId?, projectId?, new?}`: a notebook on that board (asking again answers the one it has, unless
-/// `new: true`, which adds another recording with pages of its own), or on a new board of its own whose first page
-/// is the write-up.
+/// Whether a write-up is also laid out on two pages of the board (`notebookPages`, off unless the user turns it on).
+async fn wants_pages(db: &SqlitePool) -> bool {
+    crate::limit_resume::app_setting(db, "notebookPages").await.as_bool().unwrap_or(false)
+}
+
+/// `{title?, boardId?, projectId?, new?, card?}`: a notebook on that board (asking again answers the one it has, unless
+/// `new: true`, which adds another recording), or on a new board of its own. It gets a card on the board, in the next
+/// free place or where `card` ({x, y, w, h, page, tab}) says; `card: false` leaves that to the caller.
 pub async fn create(app: &AppHandle, v: &Value) -> AppResult<Notebook> {
     let db = &app.state::<AppState>().db;
     let title = v["title"].as_str().map(str::trim).filter(|t| !t.is_empty()).map(str::to_string)
         .unwrap_or_else(|| format!("Notebook {}", chrono::Local::now().format("%-d %b %H:%M")));
     let id = new_id();
+    let mut at = v["card"].clone();
     let (board, tag) = match v["boardId"].as_str().filter(|b| !b.is_empty()) {
         Some(b) => {
             let have = list(db, Some(b)).await?;
             if v["new"].as_bool() != Some(true) { if let Some(nb) = have.last() { return Ok(nb.clone()); } } // the earliest
             // The first recording's pages are the plain ones; a later one's carry its id.
             let tag = if have.iter().any(|n| n.page_tag.is_empty()) { format!("-{}", &id[..8.min(id.len())]) } else { String::new() };
-            let board = boards::get(db, b).await?;
-            (boards::update(db, b, &json!({ "pages": with_pages(&board.pages, &tag, &title) })).await?, tag)
+            (boards::get(db, b).await?, tag)
         }
-        None => (boards::create(db, &json!({ "title": title, "projectId": v["projectId"], "pages": [{ "id": SUMMARY_PAGE, "name": "Summary" }, { "id": TRANSCRIPT_PAGE, "name": "Transcript" }] })).await?, String::new()),
+        None => {
+            let pages = if wants_pages(db).await { json!([{ "id": SUMMARY_PAGE, "name": "Summary" }, { "id": TRANSCRIPT_PAGE, "name": "Transcript" }]) } else { json!([{ "id": "p1", "name": "" }]) };
+            if !at.is_object() && at != false { at = json!({ "x": 80, "y": 140 }); } // clear of the board's own buttons
+            (boards::create(db, &json!({ "title": title, "projectId": v["projectId"], "pages": pages })).await?, String::new())
+        }
     };
     let now = now_ts();
-    sqlx::query("INSERT INTO notebooks (id, board_id, title, page_tag, created_at, updated_at) VALUES (?1, ?2, ?3, ?4, ?5, ?5)").bind(&id).bind(&board.id).bind(&title).bind(&tag).bind(now).execute(db).await?;
+    sqlx::query("INSERT INTO notebooks (id, board_id, title, page_tag, carded, created_at, updated_at) VALUES (?1, ?2, ?3, ?4, 1, ?5, ?5)").bind(&id).bind(&board.id).bind(&title).bind(&tag).bind(now).execute(db).await?;
+    if at != false {
+        put_card(db, &get(db, &id).await?, &at).await?;
+        boards::announce(app, &board.id, false, None);
+    }
     render(app, &id).await?;
     render_others(app, &board.id, &id).await;
     let nb = get(db, &id).await?;
     announce(app, &nb);
     Ok(nb)
+}
+
+// ─── The card on the board ({t: "notebook", notebook, tab?, keep, x, y, w, h}) ──
+
+/// What a card can have open.
+pub const TABS: &[&str] = &["transcript", "notes", "todos", "readings"];
+/// A new card's size (src/lib/notebookCard.ts FRESH).
+const CARD: (f64, f64) = (300.0, 128.0);
+/// How finely `keep` says who spoke when.
+const STRIP: usize = 96;
+
+/// Who spoke in each of `n` equal parts of the recording (-1: nobody).
+pub fn strip(lines: &[(i64, i64, usize)], ms: i64, n: usize) -> Vec<i64> {
+    let mut heard: Vec<HashMap<usize, i64>> = vec![HashMap::new(); n];
+    let part = (ms.max(1) as f64 / n as f64).max(1.0);
+    for &(a, b, who) in lines {
+        let (from, to) = ((a as f64 / part) as usize, (b as f64 / part) as usize);
+        for i in from..=to.min(n - 1) {
+            let (lo, hi) = ((i as f64 * part) as i64, ((i + 1) as f64 * part) as i64);
+            *heard[i].entry(who).or_default() += (b.min(hi) - a.max(lo)).max(1);
+        }
+    }
+    heard.iter().map(|h| h.iter().max_by_key(|(who, t)| (**t, std::cmp::Reverse(**who))).map_or(-1, |(who, _)| *who as i64)).collect()
+}
+
+/// What the card itself carries: enough to show the write-up where the notebook is not (another device: boards sync,
+/// recordings stay on theirs), and for a board's text. The words said stay in the notebook.
+fn keep(nb: &Notebook) -> Value {
+    let clip = |s: &str, n: usize| s.chars().take(n).collect::<String>();
+    let ms = nb.segments.iter().map(|s| s.end).max().unwrap_or(0).max(nb.audio_ms);
+    let mut k = json!({ "title": nb.title, "at": nb.created_at });
+    if ms > 0 { k["ms"] = json!(ms); }
+    if !nb.segments.is_empty() {
+        k["strip"] = json!(strip(&nb.segments.iter().map(|s| (s.start, s.end, s.speaker)).collect::<Vec<_>>(), ms, STRIP));
+        k["names"] = (0..nb.speaker_count).map(|i| label(i, &nb.speakers)).collect();
+    }
+    if let Some(s) = &nb.summary {
+        k["summary"] = json!(clip(s["summary"].as_str().unwrap_or(""), 2000));
+        for key in ["decisions", "todos"] { k[key] = s[key].as_array().into_iter().flatten().take(20).cloned().collect(); }
+    }
+    k
+}
+
+/// What its card says to an agent of the owner's (`board_read`).
+pub fn in_words(nb: &Notebook) -> String {
+    let k = keep(nb);
+    let list = |key: &str, name: &str| {
+        let l: Vec<String> = k[key].as_array().into_iter().flatten().filter_map(|x| x.as_str().map(str::to_string).or_else(|| {
+            let who: Vec<&str> = [x["who"].as_str(), x["due"].as_str()].into_iter().flatten().collect();
+            Some(format!("{}{}", x["text"].as_str()?, if who.is_empty() { String::new() } else { format!(" ({})", who.join(", ")) }))
+        })).collect();
+        if l.is_empty() { String::new() } else { format!(" {name}: {}.", l.join("; ")) }
+    };
+    let words = k["summary"].as_str().unwrap_or("").replace('\n', " ");
+    format!("{:?} (id {}, {}, {}) {words}{}{} Its transcript: GET /api/notebooks/{}", nb.title, nb.id, k["ms"].as_i64().map_or_else(|| "nothing recorded".into(), clock), nb.status, list("decisions", "Decisions"), list("todos", "To-dos"), nb.id)
+}
+
+fn is_card_of(i: &Value, id: &str) -> bool { i["t"] == "notebook" && i["notebook"] == id }
+
+/// Puts the notebook's card on its board (or `boardId`), or changes the one it has there: `{x?, y?, w?, h?, tab?, page?}`.
+/// Answers {board, item}.
+async fn put_card(db: &SqlitePool, nb: &Notebook, v: &Value) -> AppResult<Value> {
+    if let Some(t) = v["tab"].as_str().filter(|t| !TABS.contains(t)) { return Err(AppError::Invalid(format!("{t} is not one of a notebook's tabs: {}", TABS.join(", ")))); }
+    let board = v["boardId"].as_str().filter(|b| !b.is_empty()).unwrap_or(&nb.board_id);
+    for _ in 0..12 {
+        let b = boards::get(db, board).await?;
+        let mut items: Vec<Value> = b.items.clone().and_then(|i| i.as_array().cloned()).unwrap_or_default();
+        let Some(it) = items.iter_mut().find(|i| is_card_of(i, &nb.id)) else {
+            let mut item = json!({ "t": "notebook", "id": crate::tools::boards::new_id(), "notebook": nb.id, "keep": keep(nb) });
+            if v["tab"].is_string() { item["tab"] = v["tab"].clone(); }
+            return boards::add_box(db, board, item, v, CARD).await;
+        };
+        for k in ["x", "y", "w", "h"] {
+            if let Some(n) = v[k].as_f64().filter(|n| n.is_finite() && n.abs() <= 1e7 && (matches!(k, "x" | "y") || (40.0..=10_000.0).contains(n))) { it[k] = json!(n); }
+        }
+        if v["tab"].is_string() { it["tab"] = v["tab"].clone(); }
+        let item = it.clone();
+        if b.items.as_ref().and_then(Value::as_array).is_some_and(|was| *was == items) { return Ok(json!({ "board": b, "item": item })); }
+        match boards::update(db, board, &json!({ "items": items, "baseRev": b.updated_at, "knows": boards::GRID_KINDS })).await {
+            Err(AppError::Conflict(_)) => continue,
+            r => return Ok(json!({ "board": r?, "item": item })),
+        }
+    }
+    Err(AppError::Conflict(boards::STALE.into()))
+}
+
+/// The notebook's card: put on the board, moved, sized, or given a tab (see `put_card`). With `once`, only if it never had
+/// one (a notebook from before cards): a card the user took off stays off. Answers {board, item}, both null when not done.
+pub async fn card(app: &AppHandle, id: &str, v: &Value) -> AppResult<Value> {
+    let out = card_in(&app.state::<AppState>().db, id, v).await?;
+    if let Some(b) = out["board"]["id"].as_str() { boards::announce(app, b, false, None); }
+    Ok(out)
+}
+
+pub async fn card_in(db: &SqlitePool, id: &str, v: &Value) -> AppResult<Value> {
+    let nb = get(db, id).await?;
+    let first = sqlx::query("UPDATE notebooks SET carded = 1 WHERE id = ? AND carded = 0").bind(id).execute(db).await?.rows_affected() > 0;
+    if v["once"] == true && !first { return Ok(json!({ "board": null, "item": null })); }
+    let r = put_card(db, &nb, v).await;
+    if r.is_err() && first { sqlx::query("UPDATE notebooks SET carded = 0 WHERE id = ?").bind(id).execute(db).await?; } // the next opening tries again
+    r
+}
+
+/// Lays the write-up and transcript out on two pages of the board, which are kept up to date from then on.
+pub async fn lay_out(app: &AppHandle, id: &str) -> AppResult<Notebook> {
+    for b in draw(&app.state::<AppState>().db, id, true).await? { boards::announce(app, &b, false, None); }
+    let nb = get(&app.state::<AppState>().db, id).await?;
+    announce(app, &nb);
+    Ok(nb)
+}
+
+/// The boards that may hold something of this notebook: its own, and any its card was copied to.
+async fn boards_of(db: &SqlitePool, id: &str) -> AppResult<Vec<String>> {
+    Ok(sqlx::query_scalar("SELECT id FROM boards WHERE (id = (SELECT board_id FROM notebooks WHERE id = ?1) OR instr(items, ?1) > 0) AND id NOT IN (SELECT board_id FROM joined_boards)").bind(id).fetch_all(db).await?)
 }
 
 /// Redraw the board's other notebooks (their lists of the recordings on it changed).
@@ -749,23 +900,56 @@ async fn render_others(app: &AppHandle, board_id: &str, except: &str) {
     }
 }
 
-/// Redraw the notebook's items on its board, keeping everything else there.
+/// Bring what boards show of the notebook up to date: what its cards carry, and its pages where it has them.
 async fn render(app: &AppHandle, id: &str) -> AppResult<()> {
     let db = &app.state::<AppState>().db;
+    for b in draw(db, id, wants_pages(db).await).await? { boards::announce(app, &b, false, None); }
+    Ok(())
+}
+
+/// `lay_out`: give it its pages; without, only pages it has already are redrawn. Everything else on the boards stays.
+/// Answers the boards it changed.
+async fn draw(db: &SqlitePool, id: &str, lay_out: bool) -> AppResult<Vec<String>> {
     let nb = get(db, id).await?;
-    let raw: Option<String> = sqlx::query_scalar("SELECT summary FROM notebooks WHERE id = ?").bind(id).fetch_one(db).await?;
+    let kept = keep(&nb);
+    let mut changed = vec![];
+    for b in boards_of(db, id).await? {
+        let mut tries = 0;
+        loop {
+            let board = boards::get(db, &b).await?;
+            let had: Vec<Value> = board.items.and_then(|i| i.as_array().cloned()).unwrap_or_default();
+            let mut items = had.clone();
+            for i in items.iter_mut().filter(|i| is_card_of(i, id)) { i["keep"] = kept.clone(); }
+            let mut pages = board.pages.clone();
+            if b == nb.board_id && (lay_out || has_pages(&board.pages, &had, &nb)) {
+                items.retain(|i| !drawn_by(i, id));
+                items.extend(page_items(db, &nb).await?);
+                pages = with_pages(&board.pages, &nb.page_tag, &nb.title);
+            }
+            if items == had && pages == board.pages { break; }
+            match boards::update(db, &b, &json!({ "items": items, "pages": pages, "baseRev": board.updated_at, "knows": boards::GRID_KINDS })).await {
+                Err(AppError::Conflict(_)) if tries < 12 => tries += 1, // someone is drawing: again, on what they drew
+                r => { r?; changed.push(b); break; }
+            }
+        }
+    }
+    Ok(changed)
+}
+
+/// The notebook has pages of its own on the board: from before cards, or put there.
+fn has_pages(pages: &Value, items: &[Value], nb: &Notebook) -> bool {
+    let own = [format!("{SUMMARY_PAGE}{}", nb.page_tag), format!("{TRANSCRIPT_PAGE}{}", nb.page_tag)];
+    pages.as_array().into_iter().flatten().any(|p| own.iter().any(|o| p["id"] == o.as_str())) || items.iter().any(|i| drawn_by(i, &nb.id))
+}
+
+async fn page_items(db: &SqlitePool, nb: &Notebook) -> AppResult<Vec<Value>> {
+    let raw: Option<String> = sqlx::query_scalar("SELECT summary FROM notebooks WHERE id = ?").bind(&nb.id).fetch_one(db).await?;
     let summary = raw.and_then(|s| serde_json::from_str::<Value>(&s).ok());
-    let board = boards::get(db, &nb.board_id).await?;
-    let mut items: Vec<Value> = board.items.and_then(|i| i.as_array().cloned()).unwrap_or_default();
-    items.retain(|i| !drawn_by(i, id));
-    let rows: Vec<(String, String)> = sqlx::query_as("SELECT id, src FROM notebook_photos WHERE notebook_id = ?").bind(id).fetch_all(db).await?;
+    let rows: Vec<(String, String)> = sqlx::query_as("SELECT id, src FROM notebook_photos WHERE notebook_id = ?").bind(&nb.id).fetch_all(db).await?;
     let photos = rows.into_iter().filter_map(|(e, src)| photo_size(&src).map(|(w, h)| (e, (board_picture(&src), w, h)))).collect();
     let mut recs: Vec<Recording> = list(db, Some(&nb.board_id)).await?.into_iter().map(|n| Recording { id: n.id, title: n.title, created_at: n.created_at, audio_ms: n.audio_ms }).collect();
     recs.sort_by_key(|r| r.created_at);
-    items.extend(board_items(id, &nb.page_tag, &nb.title, nb.created_at, &nb.segments, summary.as_ref(), &nb.speakers, &nb.entries, &photos, &recs));
-    boards::update(db, &nb.board_id, &json!({ "items": items, "pages": with_pages(&board.pages, &nb.page_tag, &nb.title) })).await?;
-    boards::announce(app, &nb.board_id, false, None);
-    Ok(())
+    Ok(board_items(&nb.id, &nb.page_tag, &nb.title, nb.created_at, &nb.segments, summary.as_ref(), &nb.speakers, &nb.entries, &photos, &recs))
 }
 
 /// Any of `{title, speakers: {"0": "Ana"}}`. A name applies to every line, the write-up, the
@@ -780,7 +964,10 @@ pub async fn update(app: &AppHandle, id: &str, v: &Value) -> AppResult<Notebook>
     }
     if let Some(given) = v.get("speakers").filter(|s| !s.is_null()) {
         let given = given.as_object().ok_or_else(|| AppError::Invalid("speakers must be {\"0\": \"a name\"}, by speaker number from 0".into()))?;
-        let mut names = before.speakers.as_object().cloned().unwrap_or_default();
+        // As they are now: two people may be naming different speakers.
+        let _one = EDITING.lock().await;
+        let was = get(db, id).await?.speakers;
+        let mut names = was.as_object().cloned().unwrap_or_default();
         for (k, n) in given {
             if k.parse::<usize>().is_err() { return Err(AppError::Invalid(format!("speaker {k} is not a number (0 is Speaker 1)"))); }
             match n.as_str().map(str::trim) {
@@ -793,7 +980,7 @@ pub async fn update(app: &AppHandle, id: &str, v: &Value) -> AppResult<Notebook>
         // Reminders carry the name in their words: swap the old one for the new.
         for (k, _) in given {
             let i: usize = k.parse().unwrap_or(0);
-            let (old, new) = (label(i, &before.speakers), label(i, &names));
+            let (old, new) = (label(i, &was), label(i, &names));
             if old == new { continue; }
             for r in crate::reminders::list(db, Some(id), false).await? {
                 let (t, b) = (r.title.replace(&old, &new), r.body.replace(&old, &new));
@@ -811,22 +998,32 @@ pub async fn update(app: &AppHandle, id: &str, v: &Value) -> AppResult<Notebook>
     Ok(nb)
 }
 
+/// What boards show of the notebook goes: its cards (with the write-up they carry), and what was drawn on its pages. Everything
+/// else stays, also what is drawn meanwhile. Answers the boards it changed.
+async fn off_boards(db: &SqlitePool, nb: &Notebook) -> AppResult<Vec<String>> {
+    let mut changed = vec![];
+    for b in boards_of(db, &nb.id).await? {
+        let own = b == nb.board_id;
+        let done = boards::edit(db, &b, |_, items| {
+            let n = items.len();
+            items.retain(|i| !is_card_of(i, &nb.id) && !(own && i["nb"] == *nb.id));
+            Ok(items.len() < n)
+        }).await?;
+        if done.is_some() { changed.push(b); }
+    }
+    Ok(changed)
+}
+
 /// The notebook and its audio go; its board (with the notes) and done reminders stay.
 pub async fn delete(app: &AppHandle, id: &str) -> AppResult<()> {
     let st = app.state::<AppState>();
     let nb = get(&st.db, id).await?;
+    for b in off_boards(&st.db, &nb).await? { boards::announce(app, &b, false, None); }
+    sqlx::query("DELETE FROM reminders WHERE notebook_id = ? AND done = 0").bind(id).execute(&st.db).await?;
+    sqlx::query("DELETE FROM notebooks WHERE id = ?").bind(id).execute(&st.db).await?;
+    // Last: a delete that stops before this has lost no recording.
     let _ = std::fs::remove_file(audio_path(&st.app_data_dir, id));
     UNSAVED.lock().unwrap().remove(id);
-    sqlx::query("DELETE FROM reminders WHERE notebook_id = ? AND done = 0").bind(id).execute(&st.db).await?;
-    // Its pages on the board go too: the transcript and the bench photos are drawn there.
-    let board = boards::get(&st.db, &nb.board_id).await?;
-    let items: Vec<Value> = board.items.and_then(|i| i.as_array().cloned()).unwrap_or_default();
-    let kept: Vec<&Value> = items.iter().filter(|i| i["nb"] != id).collect();
-    if kept.len() < items.len() {
-        boards::update(&st.db, &nb.board_id, &json!({ "items": kept })).await?;
-        boards::announce(app, &nb.board_id, false, None);
-    }
-    sqlx::query("DELETE FROM notebooks WHERE id = ?").bind(id).execute(&st.db).await?;
     let _ = app.emit("notebooks-changed", json!({ "id": id, "boardId": nb.board_id, "deleted": true }));
     render_others(app, &nb.board_id, id).await;
     Ok(())
@@ -950,10 +1147,14 @@ Answer with ONLY a JSON object: {\"label\": \"what it measures, e.g. Voltage, Cu
 \"unit\": \"its unit as shown, e.g. V, mA, °C, or empty\"}. If the display shows several numbers, answer a JSON list of those objects, one for each. \
 If the display shows no number you can read, answer {\"value\": null}. [notebook-vision]";
 
-/// The confirmed readings for the write-up, one a line, at their moment.
+/// The confirmed readings and the typed notes for the write-up, one a line, at their moment.
 fn readings_for_prompt(entries: &[Entry]) -> String {
-    let rows: Vec<String> = timeline(&[], entries).into_iter().filter_map(|m| match m { Moment::Entry(e) if e.is_reading() => Some(format!("[{}] {}", when_added(e), e.reading())), _ => None }).collect();
-    if rows.is_empty() { String::new() } else { format!("\n\nReadings (time into the recording, or the clock time):\n{}", rows.join("\n")) }
+    let list = |heading: &str, keep: fn(&Entry) -> bool, say: fn(&Entry) -> String| {
+        let rows: Vec<String> = timeline(&[], entries).into_iter().filter_map(|m| match m { Moment::Entry(e) if keep(e) => Some(format!("[{}] {}", when_added(e), say(e))), _ => None }).collect();
+        if rows.is_empty() { String::new() } else { format!("\n\n{heading}:\n{}", rows.join("\n")) }
+    };
+    list("Readings (time into the recording, or the clock time)", Entry::is_reading, Entry::reading)
+        + &list("Notes typed during the meeting", Entry::is_note, |e| e.text.clone())
 }
 
 /// A photo's width and height, from its data URL; none when it is not a picture this app reads.
@@ -1022,6 +1223,7 @@ pub fn merge_said(es: &mut Vec<Entry>, said: Vec<Entry>) {
     }
 }
 
+/// Held from reading a notebook's entries or speakers to writing them back.
 static EDITING: tokio::sync::Mutex<()> = tokio::sync::Mutex::const_new(());
 
 /// Change a notebook's entries in one step (the vision model answers while the user edits).
@@ -1063,8 +1265,7 @@ pub async fn add_entry(app: &AppHandle, id: &str, v: &Value) -> AppResult<Notebo
     if !text.is_empty() {
         match parse_reading(&text) {
             Some((l, n, u)) => { e.label = l; e.value = Some(n); e.unit = u; }
-            None if photo.is_none() && v["value"].as_f64().is_none() => return Err(AppError::Invalid(format!("no number in \"{text}\": write a reading like \"pH 7.2\" or \"14.3 V\""))),
-            None => {}
+            None => {} // a plain note (or a photo's caption)
         }
     }
     set_fields(&mut e, v);
@@ -1102,7 +1303,9 @@ fn apply_edit(e: &mut Entry, v: &Value) -> AppResult<()> {
         return Ok(());
     }
     if e.id.starts_with("say-") && e.said.is_none() { e.said = Some(e.text.clone()); }
-    if let Some(t) = v["text"].as_str() {
+    if let Some(t) = v["text"].as_str().filter(|t| e.is_note() && !t.trim().is_empty() && parse_reading(t).is_none()) {
+        e.text = t.trim().chars().take(200).collect();
+    } else if let Some(t) = v["text"].as_str() {
         let (l, n, u) = parse_reading(t).ok_or_else(|| AppError::Invalid(format!("no number in \"{}\": write a reading like \"pH 7.2\" or \"14.3 V\"", t.trim())))?;
         (e.text, e.label, e.value, e.unit) = (t.trim().chars().take(200).collect(), l, Some(n), u);
     }
@@ -1113,7 +1316,7 @@ fn apply_edit(e: &mut Entry, v: &Value) -> AppResult<()> {
     if moved.is_some() && e.note.as_deref() == Some("said aloud") { e.note = Some("said aloud, moved".into()); } // moved by hand: a new transcript keeps it
     let edited = ["text", "label", "value", "unit"].iter().any(|k| v.get(*k).is_some());
     if edited || v["confirm"].as_bool() == Some(true) {
-        if e.value.is_none() && !e.photo { return Err(AppError::Invalid("a reading needs a number".into())); }
+        if e.value.is_none() && !e.photo && !e.is_note() { return Err(AppError::Invalid("a reading needs a number".into())); }
         e.state = "ok".into();
         e.note = None;
     }
@@ -1349,7 +1552,7 @@ static RUNNING: Mutex<Option<HashSet<String>>> = Mutex::new(None);
 pub async fn start_processing(app: &AppHandle, id: &str, write_up_only: bool) -> AppResult<Notebook> {
     let st = app.state::<AppState>();
     let nb = get(&st.db, id).await?;
-    if write_up_only && nb.segments.is_empty() && !nb.entries.iter().any(Entry::is_reading) {
+    if write_up_only && nb.segments.is_empty() && !nb.entries.iter().any(|e| e.is_reading() || e.is_note()) {
         return Err(AppError::Invalid("there is nothing to write up yet: record, or add a reading".into()));
     }
     if !write_up_only && !nb.has_audio { return Err(AppError::Invalid("there is no audio to transcribe: record or import some first".into())); }
@@ -1387,7 +1590,7 @@ async fn transcriber(st: &AppState) -> AppResult<(String, Option<String>, String
         model = crate::local_stt::MODELS.iter().find(|m| crate::local_stt::installed(&st.app_data_dir, m.id)).map(|m| m.id.to_string());
     }
     let model = model.ok_or_else(|| AppError::Invalid(if local {
-        "download a speech model first: Settings → Dictation → On this computer".into()
+        "download a speech model first: Settings → Dictation → Dictation on this computer".into()
     } else {
         "pick the model the notebook transcribes with (notebookSttModel)".into()
     }))?;
@@ -1466,7 +1669,7 @@ async fn write_up(app: &AppHandle, id: &str) -> AppResult<()> {
     let db = &st.db;
     let nb = get(db, id).await?;
     let segs = nb.segments.clone();
-    if segs.is_empty() && !nb.entries.iter().any(Entry::is_reading) {
+    if segs.is_empty() && !nb.entries.iter().any(|e| e.is_reading() || e.is_note()) {
         set_status(app, id, "ready", "", Some("no speech was heard")).await?;
         return Ok(());
     }
@@ -1482,7 +1685,8 @@ async fn write_up(app: &AppHandle, id: &str) -> AppResult<()> {
                 // The board it made carries the same name until someone renames it.
                 if boards::get(db, &nb.board_id).await?.title == current { boards::update(db, &nb.board_id, &json!({ "title": t })).await?; }
             }
-            nb.title = get(db, id).await?.title;
+            // The speakers too: they may have been named while it was written.
+            (nb.title, nb.speakers) = { let now = get(db, id).await?; (now.title, now.speakers) };
             let todos: Vec<Value> = named_value(&s, &nb.speakers)["todos"].as_array().cloned().unwrap_or_default();
             crate::reminders::from_todos(db, id, &nb.board_id, &nb.title, &todos).await?;
             let _ = app.emit("reminders-changed", json!({ "id": id })); // the open panel lists them without a reload
@@ -1526,7 +1730,8 @@ fn obj(pairs: &[(&str, Value)]) -> Value {
 }
 
 #[tauri::command]
-pub async fn list_notebooks(state: tauri::State<'_, AppState>, board_id: Option<String>) -> AppResult<Vec<Notebook>> {
+pub async fn list_notebooks(state: tauri::State<'_, AppState>, board_id: Option<String>, brief: Option<bool>) -> AppResult<Vec<Notebook>> {
+    if brief == Some(true) { return list_brief(&state.db, board_id.as_deref()).await; }
     list(&state.db, board_id.as_deref()).await
 }
 
@@ -1536,8 +1741,18 @@ pub async fn get_notebook(state: tauri::State<'_, AppState>, notebook_id: String
 }
 
 #[tauri::command]
-pub async fn create_notebook(app: AppHandle, title: Option<String>, board_id: Option<String>, project_id: Option<String>, new: Option<bool>) -> AppResult<Notebook> {
-    create(&app, &obj(&[("title", json!(title)), ("boardId", json!(board_id)), ("projectId", json!(project_id)), ("new", json!(new))])).await
+pub async fn create_notebook(app: AppHandle, title: Option<String>, board_id: Option<String>, project_id: Option<String>, new: Option<bool>, card: Option<Value>) -> AppResult<Notebook> {
+    create(&app, &obj(&[("title", json!(title)), ("boardId", json!(board_id)), ("projectId", json!(project_id)), ("new", json!(new)), ("card", card.unwrap_or(Value::Null))])).await
+}
+
+#[tauri::command]
+pub async fn place_notebook_card(app: AppHandle, notebook_id: String, board_id: Option<String>, x: Option<f64>, y: Option<f64>, w: Option<f64>, h: Option<f64>, page: Option<u64>, tab: Option<String>, once: Option<bool>) -> AppResult<Value> {
+    card(&app, &notebook_id, &json!({ "boardId": board_id, "x": x, "y": y, "w": w, "h": h, "page": page, "tab": tab, "once": once })).await
+}
+
+#[tauri::command]
+pub async fn lay_out_notebook(app: AppHandle, notebook_id: String) -> AppResult<Notebook> {
+    lay_out(&app, &notebook_id).await
 }
 
 #[tauri::command]
@@ -1631,7 +1846,7 @@ pub async fn update_reminder(app: AppHandle, state: tauri::State<'_, AppState>, 
 #[tauri::command]
 #[allow(clippy::too_many_arguments)]
 pub async fn schedule_reminder(app: AppHandle, reminder_id: String, zone_id: Option<String>, project_id: Option<String>, name: Option<String>, repeat: Option<String>, run_at: Option<i64>, interval_minutes: Option<i64>, time_of_day: Option<String>, weekdays: Option<Vec<u32>>) -> AppResult<Value> {
-    crate::reminders::make_schedule(&app, &reminder_id, &obj(&[("zoneId", json!(zone_id)), ("projectId", json!(project_id)), ("name", json!(name)), ("repeat", json!(repeat)), ("runAt", json!(run_at)), ("intervalMinutes", json!(interval_minutes)), ("timeOfDay", json!(time_of_day)), ("weekdays", json!(weekdays))])).await
+    crate::reminders::make_schedule(&app, &reminder_id, &obj(&[("zoneId", json!(zone_id)), ("projectId", json!(project_id)), ("name", json!(name)), ("repeat", json!(repeat)), ("runAt", json!(run_at)), ("intervalMinutes", json!(interval_minutes)), ("timeOfDay", json!(time_of_day)), ("weekdays", json!(weekdays))]), None).await
 }
 
 /// "Run an automation": `{automationId, event?}`.
@@ -1662,6 +1877,16 @@ mod tests {
     }
 
     /// What the recorder writes down as it goes reads back as the recording, in order.
+    #[test]
+    fn a_line_with_no_number_is_a_note_in_the_write_up_not_the_table() {
+        let e: Entry = serde_json::from_value(serde_json::json!({ "id": "n", "at": 0, "ms": 5000, "text": "Ask Sam for the lab slides", "state": "ok" })).unwrap();
+        assert!(e.is_note() && !e.is_reading());
+        let got = readings_for_prompt(std::slice::from_ref(&e));
+        assert!(got.contains("Notes typed") && got.contains("Ask Sam") && !got.contains("Readings ("));
+        let page = serde_json::to_string(&board_items("nb", "", "t", 0, &[], None, &serde_json::json!({}), &[e], &HashMap::new(), &[])).unwrap();
+        assert!(page.contains("Notes") && page.contains("Note: Ask Sam") && !page.contains("Readings"));
+    }
+
     #[test]
     fn a_recording_is_on_disk_as_it_is_made() {
         let dir = tempfile::tempdir().unwrap();
@@ -2049,6 +2274,100 @@ mod tests {
         assert!(gone(&db, "n").await, "its board was deleted");
         db.close().await;
         assert!(!gone(&db, "n").await, "not readable is not gone");
+    }
+
+    #[test]
+    fn the_strip_says_who_spoke_most_in_each_part() {
+        assert_eq!(strip(&[(0, 4000, 0), (4000, 5000, 1), (8000, 10_000, 1)], 10_000, 5), [0, 0, 1, -1, 1]);
+        assert_eq!(strip(&[(0, 9000, 2)], 0, 3), [2, 2, 2], "a length nobody knows breaks nothing");
+        assert_eq!(strip(&[], 1000, 2), [-1, -1]);
+    }
+
+    /// One connection: two at once would each open a memory database of their own.
+    async fn with_board() -> SqlitePool {
+        let db = sqlx::sqlite::SqlitePoolOptions::new().max_connections(1).connect("sqlite::memory:").await.unwrap();
+        crate::db::MIGRATOR.run(&db).await.unwrap();
+        sqlx::query("INSERT INTO boards (id, title, items, pages, created_at, updated_at) VALUES ('b', 'B', '[{\"t\":\"text\",\"x\":0,\"y\":0,\"s\":\"mine\",\"c\":\"ink\",\"size\":16}]', '[{\"id\":\"p1\",\"name\":\"\"}]', 0, 0)").execute(&db).await.unwrap();
+        let segs = serde_json::to_string(&[seg(0, 4000, 0, "The seals leak."), seg(6000, 9000, 1, "Friday then.")]).unwrap();
+        let sum = json!({ "summary": "The seals.", "decisions": [], "todos": [{ "text": "Order", "who": "Speaker 2", "due": null }] }).to_string();
+        sqlx::query("INSERT INTO notebooks (id, board_id, title, segments, speakers, summary, created_at, updated_at) VALUES ('nbook', 'b', 'Pump', ?1, '{\"1\":\"Ana\"}', ?2, 0, 0)").bind(segs).bind(sum).execute(&db).await.unwrap();
+        db
+    }
+    async fn items(db: &SqlitePool) -> Vec<Value> { boards::get(db, "b").await.unwrap().items.unwrap().as_array().unwrap().clone() }
+
+    #[tokio::test]
+    async fn an_older_notebook_gets_its_card_once_and_one_taken_off_stays_off() {
+        let db = with_board().await;
+        let once = json!({ "once": true, "x": 500, "y": 40 });
+        let out = card_in(&db, "nbook", &once).await.unwrap();
+        assert_eq!((out["item"]["x"].as_f64(), out["item"]["w"].as_f64()), (Some(500.0), Some(CARD.0)));
+        assert_eq!(out["item"]["keep"]["todos"][0]["who"], "Ana");
+        assert!(card_in(&db, "nbook", &once).await.unwrap()["item"].is_null(), "a second window opening the board adds none");
+        let kinds: Vec<Value> = items(&db).await.iter().map(|i| i["t"].clone()).collect();
+        assert_eq!(kinds, ["text", "notebook"]);
+        // Moved and given a tab, not added again.
+        card_in(&db, "nbook", &json!({ "x": 9, "tab": "todos" })).await.unwrap();
+        assert!(card_in(&db, "nbook", &json!({ "tab": "songs" })).await.is_err());
+        let all = items(&db).await;
+        assert_eq!((all.len(), all[1]["x"].as_f64(), all[1]["y"].as_f64(), all[1]["tab"].as_str()), (2, Some(9.0), Some(40.0), Some("todos")));
+        // Off the board by hand: the recording stays, and only being asked puts it back.
+        boards::update(&db, "b", &json!({ "items": [all[0]], "knows": boards::GRID_KINDS })).await.unwrap();
+        assert!(card_in(&db, "nbook", &once).await.unwrap()["item"].is_null());
+        assert_eq!(get(&db, "nbook").await.unwrap().lines.len(), 2);
+        let brief = list_brief(&db, Some("b")).await.unwrap();
+        assert!(brief[0].title == "Pump" && brief[0].segments.is_empty() && brief[0].summary.is_some());
+        card_in(&db, "nbook", &json!({})).await.unwrap();
+        assert_eq!(items(&db).await.len(), 2);
+        // An app from before this kind saves the board without it: kept.
+        boards::update(&db, "b", &json!({ "items": [all[0]], "knows": ["chat", "goal", "widget", "window", "auto"] })).await.unwrap();
+        assert_eq!(items(&db).await[1]["notebook"], "nbook");
+    }
+
+    #[tokio::test]
+    async fn what_is_drawn_while_a_notebook_writes_to_the_board_stays() {
+        let db = with_board().await;
+        card_in(&db, "nbook", &json!({})).await.unwrap();
+        draw(&db, "nbook", true).await.unwrap();
+        let drawing = async {
+            for n in 0..40 {
+                boards::edit(&db, "b", |_, items| { items.push(json!({ "t": "note", "x": 0, "y": 0, "w": 9, "h": 9, "s": format!("line {n}"), "bg": "x" })); Ok(true) }).await.unwrap();
+                tokio::time::sleep(std::time::Duration::from_millis(1)).await;
+            }
+        };
+        let writing = async {
+            for n in 0..8 {
+                sqlx::query("UPDATE notebooks SET title = 'Take ' || ?1 WHERE id = 'nbook'").bind(n).execute(&db).await.unwrap();
+                draw(&db, "nbook", false).await.unwrap();
+                card_in(&db, "nbook", &json!({ "x": n })).await.unwrap();
+            }
+            off_boards(&db, &get(&db, "nbook").await.unwrap()).await.unwrap()
+        };
+        let (_, off) = tokio::join!(drawing, writing);
+        assert_eq!(off, ["b"]);
+        let all = items(&db).await;
+        assert_eq!(all.iter().filter(|i| i["s"].as_str().is_some_and(|s| s.starts_with("line"))).count(), 40);
+        assert!(all[0]["s"] == "mine" && !all.iter().any(|i| i["t"] == "notebook" || i["nb"] == "nbook"), "and nothing of the notebook");
+        assert!(off_boards(&db, &get(&db, "nbook").await.unwrap()).await.unwrap().is_empty(), "nothing to take off: nothing written");
+    }
+
+    #[tokio::test]
+    async fn pages_are_drawn_when_asked_for_and_then_kept_up_to_date() {
+        let db = with_board().await;
+        card_in(&db, "nbook", &json!({})).await.unwrap();
+        assert!(draw(&db, "nbook", false).await.unwrap().is_empty(), "nothing new to say, nothing written");
+        sqlx::query("UPDATE notebooks SET title = 'Pumps' WHERE id = 'nbook'").execute(&db).await.unwrap();
+        assert_eq!(draw(&db, "nbook", false).await.unwrap(), ["b"]);
+        let all = items(&db).await;
+        assert_eq!((all.len(), all[1]["keep"]["title"].as_str()), (2, Some("Pumps")), "the card alone");
+        // Asked for: laid out, and from then on redrawn without asking.
+        draw(&db, "nbook", true).await.unwrap();
+        let n = items(&db).await.len();
+        assert!(n > 5);
+        sqlx::query("UPDATE notebooks SET title = 'Seals' WHERE id = 'nbook'").execute(&db).await.unwrap();
+        draw(&db, "nbook", false).await.unwrap();
+        let all = items(&db).await;
+        assert!(all.len() == n && all.iter().any(|i| i["nb"] == "nbook" && i["s"] == "Seals") && all[0]["s"] == "mine");
+        assert_eq!(boards::get(&db, "b").await.unwrap().pages.as_array().unwrap().len(), 3);
     }
 
     #[test]

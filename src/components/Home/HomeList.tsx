@@ -1,6 +1,9 @@
-import { useEffect, useMemo, useRef, useState } from "react";
-import { ArrowRight, AudioLines, Columns2, Flag, MessageSquare, MoreHorizontal, Paperclip, PenLine, Plug, SplitSquareHorizontal, SquarePlus, Telescope } from "lucide-react";
+import { goneChats, liveProjects } from "@/lib/archive";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { ArrowRight, AudioLines, Columns2, Flag, GraduationCap, MessageSquare, MoreHorizontal, Paperclip, PenLine, Plug, SplitSquareHorizontal, SquarePlus, Telescope, Zap } from "lucide-react";
 import { useApp } from "@/store/app";
+import { phoneNow } from "@/lib/mobileLayout";
+import { whenSeen } from "@/lib/appActivity";
 import * as api from "@/lib/tauri";
 import { lockRoot } from "@/lib/chatLock";
 import { getZoneIcon } from "@/lib/zoneIcons";
@@ -11,19 +14,27 @@ import { openConnections } from "@/lib/connections";
 import { openGoals } from "@/components/Goals/openGoals";
 import { openBoard } from "@/components/Sidebar/BoardList";
 import { openBoardMenu } from "@/components/Sidebar/BoardOptions";
-import { ContextMenu } from "@/components/Sidebar/ChatList";
+import { ContextMenu } from "@/components/Sidebar/rows";
 import { reportError } from "@/lib/reportError";
 import { cardOpen, type GoalSummary } from "@/lib/goals";
+import { keptSteps } from "@/lib/errorCards";
 import { dayLog, homeRows, relTime, type DayEvent, type HomeRow, type TryKind } from "@/lib/homeFeed";
+import { useAutomationRuns } from "@/lib/automationRuns";
+import { studyReviewTab } from "@/lib/tabLayout";
 import type { PendingQuestion } from "@/lib/types";
 
 /** Everything the list is made from, kept current by events (never a timer). */
 export function useHomeFeed(on: boolean) {
-  const chats = useApp((s) => s.chats);
+  const allChats = useApp((s) => s.chats);
   const boards = useApp((s) => s.boards);
   const projects = useApp((s) => s.projects);
   const approvalsBy = useApp((s) => s.pendingApprovalByChat);
   const questionsBy = useApp((s) => s.questionsByChat);
+  // Archived chats leave home, except one that waits for you.
+  const chats = useMemo(() => {
+    const gone = goneChats(allChats, projects);
+    return gone.size ? allChats.filter((c) => !gone.has(c.id) || !!approvalsBy[c.id]?.length || !!questionsBy[c.id]?.length) : allChats;
+  }, [allChats, projects, approvalsBy, questionsBy]);
   const interrupted = useApp((s) => s.interruptedByChat);
   const spend = useApp((s) => s.spendLimitByChat);
   const lastLines = useApp((s) => s.appSettings.homeLastLines) !== false;
@@ -31,26 +42,50 @@ export function useHomeFeed(on: boolean) {
   const [goals, setGoals] = useState<GoalSummary[]>([]);
   const [asked, setAsked] = useState<PendingQuestion[]>([]);
   const [ready, setReady] = useState(false);
-
-  // A turn ending, a rename or a new chat replaces the store's list: read the lines again, once it settles.
-  const first = useRef(true);
+  const { news: runs } = useAutomationRuns();
+  const [study, setStudy] = useState<{ projectId: string; due: number; at: number }[]>([]);
+  // Cards come due on a clock: read on each visit and when a card or deck changes, never on a timer.
   useEffect(() => {
     if (!on) return;
-    const t = setTimeout(() => {
-      api.homeChats(24).then(setHomeChats, () => setHomeChats(null)).finally(() => setReady(true));
-    }, first.current ? 0 : 300);
+    let live = true;
+    const load = () => {
+      void Promise.all(liveProjects(projects).filter((p) => p.studyMode).map((p) =>
+        api.studyOverview(p.id).then((o) => ({ projectId: p.id, due: o.dueCount, at: Date.now() }), () => null),
+      )).then((l) => { if (live) setStudy(l.filter((x) => x !== null)); });
+    };
+    load();
+    const off = api.onStudyChanged(whenSeen(load));
+    return () => { live = false; void off.then((f) => f()); };
+  }, [on, projects]);
+
+  // A turn ending, a rename or a new chat replaces the store's list: read the lines again, once it settles.
+  const first = useRef(true), readLines = useCallback(() => { api.homeChats(24).then(setHomeChats, () => setHomeChats(null)).finally(() => setReady(true)); }, []), again = useMemo(() => whenSeen(readLines), [readLines]);
+  useEffect(() => {
+    if (!on) return;
+    const t = first.current ? setTimeout(readLines) : setTimeout(again, 300);
     first.current = false;
     return () => clearTimeout(t);
-  }, [on, chats, lastLines]);
+  }, [on, chats, lastLines, readLines, again]);
   useEffect(() => {
     if (!on) return;
     const load = () => { api.listGoals().then(setGoals, () => setGoals([])); };
     load();
-    const off = api.onGoalsChanged(load);
+    const off = api.onGoalsChanged(whenSeen(load));
     // Questions asked before this window loaded; the store has the ones asked since.
     api.pendingQuestions().then(setAsked, () => setAsked([]));
     return () => { void off.then((f) => f()); };
   }, [on]);
+
+  // Whether a stopped chat had anything back yet, as its card decides it (keptSteps).
+  const [unanswered, setUnanswered] = useState<Set<string>>(new Set());
+  useEffect(() => {
+    if (!on) return;
+    let live = true;
+    const ids = Object.entries(interrupted).filter(([, r]) => r.reason !== "stopped").map(([id]) => id);
+    void Promise.all(ids.map(async (id) => (keptSteps(useApp.getState().messagesByChat[id] ?? await api.getMessages(id)) ? null : id)).map((p) => p.catch(() => null)))
+      .then((r) => live && setUnanswered(new Set(r.filter((id): id is string => !!id))));
+    return () => { live = false; };
+  }, [on, interrupted]);
 
   const all = useMemo(() => {
     const approvals: Record<string, string[]> = {};
@@ -68,11 +103,11 @@ export function useHomeFeed(on: boolean) {
     for (const id of Object.keys(spend)) stopped[id] = "limit";
     const names = new Map(projects.map((p) => [p.id, p.name]));
     return homeRows({
-      chats, homeChats, approvals, questions, stopped, goals, boards, lastLines,
+      chats, homeChats, approvals, questions, stopped, unanswered, goals, boards, runs, study, lastLines,
       locked: (id) => lockRoot(chats, id) !== null,
       projectName: (id) => (id ? names.get(id) : undefined),
     });
-  }, [chats, homeChats, approvalsBy, questionsBy, asked, interrupted, spend, goals, boards, projects, lastLines]);
+  }, [chats, homeChats, approvalsBy, questionsBy, asked, interrupted, unanswered, spend, goals, boards, runs, study, projects, lastLines]);
 
   return { all, goals, ready };
 }
@@ -92,6 +127,11 @@ export function openRow(r: HomeRow, where: "here" | "right" | "tab" = "here") {
     if (r.need?.what === "stopped") void s.resumeRun(r.id).catch(reportError("Couldn't resume the run"));
     void s.setActiveChat(r.id, where);
   } else if (r.kind === "goal") openGoals(r.id);
+  else if (r.kind === "study") s.openStudyTab(studyReviewTab(r.id), "Review");
+  else if (r.kind === "automation") {
+    if (r.chatId) void s.setActiveChat(r.chatId, where);
+    else { s.setSettingsTab("automations"); s.openSettings(); }
+  }
   else openBoard(r.id);
 }
 
@@ -147,7 +187,7 @@ export function HomeList({ rows, tries, noModel, typing, onTry, onLeave }: {
 
   const own = rows.length > 0;
   return (
-    <div className="mz-fade-in mt-7 @[87rem]:mt-9" onKeyDown={onKey}>
+    <div className="mt-7 @[87rem]:mt-9" onKeyDown={onKey}>
       <ul ref={listRef} data-home-list="" aria-label={own ? "Carry on" : noModel ? "Connect a model" : "Try one of these"} className="flex flex-col">
         {own && <Header label="Carry on" />}
         {noModel && (
@@ -168,22 +208,22 @@ export function HomeList({ rows, tries, noModel, typing, onTry, onLeave }: {
                 <Text title={r.title} detail={r.need?.text ?? r.detail} need={!!r.need} />
                 {r.need ? (
                   <span className={NEED_BTN}>{r.need.action}</span>
-                ) : (
+                ) : r.kind === "study" ? null : (
                   <span className="shrink-0 text-xs tabular-nums text-[var(--color-text-muted)] group-hover/row:invisible coarse:!visible">
                     {relTime(r.at, now)}
                   </span>
                 )}
               </button>
               {/* On hover the time gives way to "open beside" and the row's menu (not on touch: long press is the menu). */}
-              {!r.need && (
+              {!r.need && r.kind !== "study" && (
                 <span className="pointer-events-none absolute inset-y-0 right-1.5 flex items-center gap-0.5 opacity-0 group-hover/row:pointer-events-auto group-hover/row:opacity-100 coarse:hidden">
-                  {r.kind === "chat" && (
+                  {r.kind === "chat" && !phoneNow() && (
                     <button type="button" tabIndex={-1} title="Open beside" aria-label="Open beside" onClick={() => openRow(r, "right")}
                       className="rounded-md p-1.5 text-[var(--color-text-muted)] hover:bg-[var(--color-border)] hover:text-[var(--color-text)]">
                       <Columns2 size={14} />
                     </button>
                   )}
-                  {r.kind !== "goal" && (
+                  {r.kind !== "goal" && r.kind !== "automation" && (
                     <button type="button" tabIndex={-1} title="More" aria-label="More" onClick={(e) => onMenu(e, r)}
                       className="rounded-md p-1.5 text-[var(--color-text-muted)] hover:bg-[var(--color-border)] hover:text-[var(--color-text)]">
                       <MoreHorizontal size={14} />
@@ -209,7 +249,7 @@ export function HomeList({ rows, tries, noModel, typing, onTry, onLeave }: {
       </ul>
       {menu && (
         <ContextMenu x={menu.x} y={menu.y} onClose={() => setMenu(null)} items={[
-          { label: "Open beside", icon: <Columns2 size={14} />, onClick: () => { setMenu(null); openRow(menu.row, "right"); } },
+          ...(phoneNow() ? [] : [{ label: "Open beside", icon: <Columns2 size={14} />, onClick: () => { setMenu(null); openRow(menu.row, "right"); } }]),
           { label: "Open in new tab", icon: <SquarePlus size={14} />, onClick: () => { setMenu(null); openRow(menu.row, "tab"); } },
         ]} />
       )}
@@ -253,8 +293,10 @@ function Text({ title, detail, need }: { title: string; detail: string | null; n
 
 function RowIcon({ row }: { row: HomeRow }) {
   const zoneOf = useZoneById();
+  if (row.kind === "study") return <Tile><GraduationCap size={17} className="text-[var(--color-accent)]" /></Tile>;
   if (row.kind === "goal") return <Tile>{row.progress?.[1] ? <Ring done={row.progress[0]} total={row.progress[1]} /> : <Flag size={17} className="text-[var(--color-accent)]" />}</Tile>;
   if (row.kind === "board") return <Tile><PenLine size={17} className="text-[var(--color-accent)]" /></Tile>;
+  if (row.kind === "automation") return <Tile><Zap size={17} className="text-[var(--color-accent)]" /></Tile>;
   if (row.kind === "notebook") return <Tile><AudioLines size={18} className="text-[var(--color-accent)]" /></Tile>;
   const z = zoneOf(row.zoneId);
   if (!z) return <Tile><MessageSquare size={16} className="text-[var(--color-text-muted)]" /></Tile>;
@@ -294,8 +336,8 @@ export function DaySoFar({ all, goals }: { all: { needs: HomeRow[]; rest: HomeRo
     });
     return () => { live = false; };
   }, [goals, now]);
-  // A goal's cards say more than its "2 cards to look at" row.
-  const rows = useMemo(() => [...all.needs, ...all.rest].filter((r) => !(r.kind === "goal" && cards.some((c) => c.goalId === r.id))), [all, cards]);
+  // A goal's cards say more than its "2 waiting for you" row.
+  const rows = useMemo(() => [...all.needs, ...all.rest].filter((r) => r.kind !== "study" && !(r.kind === "goal" && cards.some((c) => c.goalId === r.id))), [all, cards]);
   const groups = useMemo(() => dayLog(rows, cards, now), [rows, cards, now]);
   const waiting = all.needs.filter((n) => !(n.kind === "goal" && cards.some((c) => c.goalId === n.id))).length + cards.filter((c) => c.open).length;
   const working = goals.filter((g) => g.status === "running" || g.status === "planning").length;
@@ -304,7 +346,7 @@ export function DaySoFar({ all, goals }: { all: { needs: HomeRow[]; rest: HomeRo
     working ? `${working} ${working === 1 ? "goal is" : "goals are"} working` : null,
   ].filter(Boolean).join(" · ");
   return (
-    <section aria-label="The day so far" className="mz-fade-in mt-7">
+    <section aria-label="The day so far" className="mt-7">
       <div className="flex items-baseline gap-2 px-2.5 pb-2">
         <h2 className="text-sm font-semibold text-[var(--color-text)]">The day so far</h2>
         <span className="text-xs text-[var(--color-text-muted)]">{summary}</span>
@@ -335,8 +377,8 @@ function DayItem({ e, now }: { e: DayEvent; now: number }) {
   if (e.card) {
     const c = { ...e.card, goalTitle: short(e.card.goalTitle) };
     body = c.kind === "question" ? <><b className="font-medium">{c.goalTitle}</b> asks: {c.question ?? c.title}</>
-      : c.kind === "item" ? <><b className="font-medium">{c.goalTitle}</b> finished: {c.title}</>
-      : <><b className="font-medium">{c.goalTitle}</b> checked in: {c.title}</>;
+      : c.kind === "item" ? <><b className="font-medium">{c.goalTitle}</b> finished: {c.title.replace(/^Done: /, "")}</>
+      : <><b className="font-medium">{c.goalTitle}</b> checked in</>;
     action = c.open ? (c.kind === "question" ? "Answer" : "Review") : null;
   } else if (e.row) {
     const r = e.row;

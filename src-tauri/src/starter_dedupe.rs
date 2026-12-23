@@ -38,7 +38,7 @@ const REFERENCES: [(&str, &str); 20] = [
     ("plans", "zone_id"),
     ("session_events", "zone_id"),
     ("saved_runs", "zone_id"),
-    ("scheduled_runs", "zone_id"),
+    ("triggers", "zone_id"),
     ("limit_resumes", "zone_id"),
     ("usage_daily", "zone_id"),
     ("chat_zone_snapshots", "zone_id"),
@@ -152,7 +152,7 @@ async fn dedupe(db: &SqlitePool, presets: &HashMap<String, LibraryEntry>) -> App
         }
         // Rows are oldest first: the first one pointed at, else the oldest.
         let keep = same.iter().zip(&pointed).find(|(_, p)| **p).map(|(z, _)| *z).unwrap_or(same[0]);
-        let mut tx = db.begin().await?;
+        let mut tx = db.begin_with(crate::db::WRITE).await?;
         for z in same.iter().filter(|z| z.id != keep.id) {
             for (table, col) in REFERENCES {
                 sqlx::query(&format!("UPDATE OR IGNORE {table} SET {col} = ?1 WHERE {col} = ?2"))

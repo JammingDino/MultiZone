@@ -12,8 +12,11 @@
 
 #[cfg(mobile)]
 mod mobile;
+#[cfg(test)]
+mod test_sqlite;
 
 mod api;
+mod pins;
 mod install_link;
 mod approvals;
 mod questions;
@@ -111,9 +114,12 @@ mod background;
 mod tray;
 #[cfg(target_os = "macos")]
 mod app_menu;
+mod archive;
 mod quick;
 #[cfg(desktop)]
 mod window_bounds;
+#[cfg(desktop)]
+mod reveal;
 // Starter zones that 0.23.1's browser-mode setup made twice (5 Dec).
 mod starter_dedupe;
 mod tts_api;
@@ -380,27 +386,30 @@ pub fn run() {
                         false
                     }
                 };
-                let restore = limit_resume::app_setting(&handle.state::<AppState>().db, "restoreWindow").await;
-                window_bounds::restore(&handle, restore.as_bool().unwrap_or(true));
                 // The window is created hidden (tauri.conf.json) so that browser
                 // mode (0.21) never flashes it. Without a tray icon there would be
                 // no way back to the window, so then it shows regardless.
+                let window = !(browser && tray_ok);
+                if window {
+                    tray::veil_main(&handle);
+                }
+                let restore = limit_resume::app_setting(&handle.state::<AppState>().db, "restoreWindow").await;
+                window_bounds::restore(&handle, restore.as_bool().unwrap_or(true));
                 // The extra windows open at the last quit, where they were (desktop).
                 commands::layout::windows::restore(&handle);
-                if browser && tray_ok {
-                    remote::local::open_in_browser(&handle);
+                if window {
+                    // Open, but seen only once its page has drawn (`reveal`, which marks "shown").
+                    tray::raise_main(&handle);
                 } else {
-                    tray::show_main(&handle);
+                    remote::local::open_in_browser(&handle);
                 }
-                perf::mark("shown");
+                perf::mark("opened");
                 graphics::started_ok(&handle.state::<AppState>().db, &handle.state::<AppState>().app_data_dir).await;
                 // Nothing below is needed to draw the window, and the page cannot load while this thread is busy (its
                 // own files are served from here), so the rest starts alongside it.
                 tauri::async_runtime::spawn(async move {
-                    // Scheduled runs (0.18). Started after the state is managed,
-                    // since a firing needs the database and the engine.
-                    schedule::start(handle.clone());
-                    // Triggers (docs/TRIGGERS.md): folder watches, the clock and the mail pollers.
+                    // Triggers (docs/TRIGGERS.md): folder watches, the clock (schedules too) and the mail pollers. Started
+                    // after the state is managed, since a firing needs the database and the engine.
                     triggers::start(handle.clone());
                     // The goal engine runs on the computer; a phone only shows goals it was synced.
                     #[cfg(desktop)]
@@ -594,6 +603,7 @@ fn invoke_handler() -> impl Fn(tauri::ipc::Invoke) -> bool + Send + Sync + 'stat
         commands::zones::return_zone,
         commands::zones::thinking_profile,
         commands::chats::list_chats,
+        archive::set_chat_archived,
         commands::chats::home_chats,
         commands::search::search_messages,
         commands::brain::brain_search,
@@ -661,6 +671,8 @@ fn invoke_handler() -> impl Fn(tauri::ipc::Invoke) -> bool + Send + Sync + 'stat
         commands::mcp::get_mcp_prompt,
         commands::chats::create_chat,
         commands::chats::rename_chat,
+        pins::set_chat_pinned,
+        pins::set_board_pinned,
         commands::chats::set_chat_zone,
         commands::chats::set_chat_smart,
         commands::messages::set_chat_spend_limit,
@@ -831,6 +843,8 @@ fn invoke_handler() -> impl Fn(tauri::ipc::Invoke) -> bool + Send + Sync + 'stat
         commands::goals::set_goal_items,
         commands::goals::answer_goal_card,
         commands::goals::retry_goal_item,
+        commands::goals::goal_merge_preview,
+        commands::goals::merge_goal,
         commands::boards::list_boards,
         commands::boards::get_board,
         commands::boards::create_board,
@@ -864,6 +878,8 @@ fn invoke_handler() -> impl Fn(tauri::ipc::Invoke) -> bool + Send + Sync + 'stat
         notebook::get_notebook,
         notebook::create_notebook,
         notebook::update_notebook,
+        notebook::place_notebook_card,
+        notebook::lay_out_notebook,
         notebook::delete_notebook,
         notebook::set_notebook_audio,
         notebook::get_notebook_audio,
@@ -904,6 +920,7 @@ fn invoke_handler() -> impl Fn(tauri::ipc::Invoke) -> bool + Send + Sync + 'stat
         commands::checkpoints::prune_checkpoints,
         commands::usage::session_context_usage,
         commands::usage::lifetime_token_usage,
+        usage_history::usage_by_project,
         commands::messages::send_message,
         commands::messages::regenerate_response,
         commands::messages::chat_turn_state,
@@ -964,6 +981,8 @@ fn invoke_handler() -> impl Fn(tauri::ipc::Invoke) -> bool + Send + Sync + 'stat
         speed::speed_report,
         graphics::graphics_status,
         speed::resolve_speed_report,
+        #[cfg(desktop)]
+        reveal::window_drawn,
         #[cfg(desktop)]
         dropbridge::drop_paths,
         commands::messages::update_message,

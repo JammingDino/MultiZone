@@ -1,7 +1,12 @@
+import type { ProjectUsage } from "@/lib/types";
+import { formatTokens, usageMoney } from "@/lib/format";
+import { ArchivedLine } from "@/components/common/ArchivedLine";
+import { archiveProject, setProjectArchived } from "@/lib/archiveActions";
+import { chatsIn, liveProjects } from "@/lib/archive";
 import { keepInStep } from "@/lib/rebase";
 import { useEffect, useState, type ReactNode } from "react";
 import { DeleteProjectDialog, useConfirmDelete } from "@/components/common/ConfirmDelete";
-import { X, Plus, Trash2, Folder, FolderOpen, RefreshCw, FileText, Loader2, AlertTriangle, ChevronLeft, PenTool, PenLine } from "lucide-react";
+import { X, Plus, Trash2, Folder, FolderOpen, RefreshCw, FileText, Loader2, AlertTriangle, ChevronLeft, PenTool, PenLine, Flag, Archive } from "lucide-react";
 import { open } from "@tauri-apps/plugin-dialog";
 import { useApp } from "@/store/app";
 import { useShallow } from "zustand/react/shallow";
@@ -24,6 +29,7 @@ import { Modal } from "@/components/common/Modal";
 import { PRIMARY_ACTION } from "@/lib/chrome";
 import { useIsNarrow } from "@/lib/useIsNarrow";
 import { useBackDismiss } from "@/lib/useBackDismiss";
+import { KeptScope, forgetKept, useKept } from "@/lib/kept";
 import { ErrorNote } from "@/components/common/ErrorNote";
 import { EmptyState } from "@/components/common/EmptyState";
 import { reportError } from "@/lib/reportError";
@@ -32,6 +38,8 @@ import { ToggleRow } from "@/components/common/Toggle";
 import { SettingSelect } from "@/components/Settings/controls";
 import { newBoard } from "@/components/Sidebar/BoardList";
 import { relTime } from "@/lib/homeFeed";
+import { useGoalDraft } from "@/components/Goals/goalDraft";
+import { openGoals } from "@/components/Goals/openGoals";
 import { Fold, ProjectWork, openFold } from "./ProjectOverview";
 
 export function ProjectsPanel() {
@@ -50,11 +58,19 @@ export function ProjectsPanel() {
   return (
     <Modal
       onClose={closeProjectsPanel}
+      // As tall as the project is, not half empty; held at the top, so it only ever grows downwards.
+      size="fit"
+      className="self-start mt-[13vh] !max-h-[80vh] narrow:mt-0 narrow:!max-h-full short:mt-0 short:!max-h-full"
       header={
-        <div className="flex items-center gap-1">
+        <>
+        <h2 className="sr-only">Projects and tags</h2>
+        <div role="tablist" aria-label="Projects and tags" onKeyDown={(e) => rovingKeyDown(e, "[role=tab]", { select: true })} className="flex items-center gap-1">
           {(["projects", "tags"] as const).map((t) => (
             <button
               key={t}
+              role="tab"
+              aria-selected={tab === t}
+              tabIndex={tab === t ? 0 : -1}
               onClick={() => setTab(t)}
               className={`rounded px-3 py-1.5 text-sm capitalize transition ${
                 tab === t
@@ -66,6 +82,7 @@ export function ProjectsPanel() {
             </button>
           ))}
         </div>
+        </>
       }
     >
       {/* Body */}
@@ -161,18 +178,21 @@ function ProjectsTab({
   const initNew = initId === "__new__";
   const narrow = useIsNarrow();
   // With one project there is nothing to pick on a phone either: it opens on it, and Back shows the list.
-  const [selectedId, setSelectedId] = useState<string | null>(initNew ? null : initId ?? (narrow && projects.length === 1 ? projects[0].id : null));
+  const [selectedId, setSelectedId] = useState<string | null>(initNew ? null : initId ?? (narrow && liveProjects(projects).length === 1 ? liveProjects(projects)[0].id : null));
   const [isNew, setIsNew] = useState(initNew);
   const chats = useApp((s) => s.chats);
   /** "12 chats · 3 d": how much is in it, and when it was last used. */
   const since = (p: Project) => {
-    const own = chats.filter((c) => c.projectId === p.id && !c.initiatedByZoneId);
+    const own = chatsIn(p.id, chats);
     return own.length ? `${own.length} ${own.length === 1 ? "chat" : "chats"} · ${relTime(Math.max(...own.map((c) => c.updatedAt)), Date.now())}` : "No chats yet";
   };
   // A wide pane opens on the first project rather than an empty "pick one"; the phone keeps the list first.
   // Picked for real: the list is by name, so renaming it would put another first, and the typing in that one.
-  useEffect(() => { if (!narrow && !isNew && !selectedId && projects[0]) setSelectedId(projects[0].id); }, [narrow, isNew, selectedId, projects]);
-  const shownId = selectedId ?? (narrow || isNew ? null : projects[0]?.id ?? null);
+  const first = liveProjects(projects)[0]?.id;
+  useEffect(() => { if (!narrow && !isNew && !selectedId && first) setSelectedId(first); }, [narrow, isNew, selectedId, first]);
+  const shownId = selectedId ?? (narrow || isNew ? null : first ?? null);
+  // An archived project is listed only while it is the one open (reached from Everything).
+  const listed = liveProjects(projects, shownId);
   const selected = projects.find((p) => p.id === shownId) ?? null;
   const showForm = isNew || shownId !== null;
 
@@ -211,7 +231,7 @@ function ProjectsTab({
           {/* One Tab stop, the arrows opening each project as they go, as the Settings rail does:
               as Tab stops, fifty projects stood between the list and the one opened. */}
           <div className="flex-1 overflow-y-auto py-1" onKeyDown={(e) => rovingKeyDown(e, "[data-project-row]", { orientation: "vertical", select: true })}>
-            {projects.map((p, i) => {
+            {listed.map((p, i) => {
               const isSelected = p.id === shownId && !isNew;
               const Icon = getZoneIcon(p.icon);
               const color = p.accentColor ?? "var(--color-accent)";
@@ -222,7 +242,7 @@ function ProjectsTab({
                   onClick={() => { setSelectedId(p.id); setIsNew(false); }}
                   aria-current={isSelected || undefined}
                   data-project-row
-                  tabIndex={rovingTab(isSelected, i, projects.some((q) => q.id === shownId) && !isNew)}
+                  tabIndex={rovingTab(isSelected, i, listed.some((q) => q.id === shownId) && !isNew)}
                   className={`flex w-full cursor-pointer items-center gap-3 px-3 py-2 text-left transition coarse:py-3 ${
                     isSelected ? "bg-[var(--color-panel-hover)]" : "hover:bg-[var(--color-panel-hover)]"
                   }`}
@@ -242,12 +262,14 @@ function ProjectsTab({
       }
       detail={
         showForm ? (
-          <ProjectForm
-            project={isNew ? null : selected}
-            zones={zones}
-            onSaved={onSaveProject}
-            onDeleted={onDeleteProject}
-          />
+          <KeptScope key={isNew ? "new" : "made"} chat={isNew ? NEW_PROJECT : undefined} id="form">
+            <ProjectForm
+              project={isNew ? null : selected}
+              zones={zones}
+              onSaved={onSaveProject}
+              onDeleted={onDeleteProject}
+            />
+          </KeptScope>
         ) : (
           <EmptyState icon={<FolderOpen size={16} />} title="No projects yet" className="flex-1"
             action={<button onClick={() => { setSelectedId(null); setIsNew(true); }} className={`flex items-center gap-1.5 rounded-md px-3 py-1.5 text-xs ${PRIMARY_ACTION}`}><Plus size={12} /> New project</button>}>
@@ -290,6 +312,9 @@ const toForm = (p: Project | null) => ({
   review: p ? parseReview(p.review) : null,
 });
 
+/** Where a new project's form is kept until it is made. */
+const NEW_PROJECT = "@new-project";
+
 function ProjectForm({
   project,
   zones,
@@ -303,20 +328,21 @@ function ProjectForm({
 }) {
   const zoneModel = useZoneModel();
   const appReview = useApp((s) => s.appSettings.reviewDefault);
-  const [name, setName] = useState("");
-  const [icon, setIcon] = useState<string | null>(null);
-  const [accentColor, setAccentColor] = useState<string | null>(null);
-  const [defaultZoneId, setDefaultZoneId] = useState<string | null>(null);
-  const [contextSnippet, setContextSnippet] = useState("");
-  const [directory, setDirectory] = useState<string | null>(null);
-  const [defaultContextEnabled, setDefaultContextEnabled] = useState(false);
-  const [lintCommand, setLintCommand] = useState("");
-  const [testCommand, setTestCommand] = useState("");
-  const [studyMode, setStudyMode] = useState(false);
-  const [approvals, setApprovals] = useState<ApprovalPolicy>(EMPTY_APPROVALS);
-  const [spendLimit, setSpendLimit] = useState("");
+  // Kept while it is a new project (see `NEW_PROJECT`): closing the panel is not a way to lose what was typed.
+  const [name, setName] = useKept("name", "");
+  const [icon, setIcon] = useKept<string | null>("icon", null);
+  const [accentColor, setAccentColor] = useKept<string | null>("accentColor", null);
+  const [defaultZoneId, setDefaultZoneId] = useKept<string | null>("defaultZoneId", null);
+  const [contextSnippet, setContextSnippet] = useKept("contextSnippet", "");
+  const [directory, setDirectory] = useKept<string | null>("directory", null);
+  const [defaultContextEnabled, setDefaultContextEnabled] = useKept("defaultContextEnabled", true);
+  const [lintCommand, setLintCommand] = useKept("lintCommand", "");
+  const [testCommand, setTestCommand] = useKept("testCommand", "");
+  const [studyMode, setStudyMode] = useKept("studyMode", false);
+  const [approvals, setApprovals] = useKept<ApprovalPolicy>("approvals", EMPTY_APPROVALS);
+  const [spendLimit, setSpendLimit] = useKept("spendLimit", "");
   // The reviewer (0.24): null follows Settings → Runs → Reviewer.
-  const [review, setReview] = useState<ReviewSetting | null>(null);
+  const [review, setReview] = useKept<ReviewSetting | null>("review", null);
   const [drawing, setDrawing] = useState(false);
   const [drawError, setDrawError] = useState<unknown>(null);
   const [saving, setSaving] = useState(false);
@@ -325,12 +351,12 @@ function ProjectForm({
   // A change made elsewhere (an agent's app_control call, another window) comes into the form under what is typed
   // here and not saved yet, or the next autosave would put the old values back over it.
   const [step] = useState(() => keepInStep<ReturnType<typeof toForm>>());
+  const stored = (p: Project) => ({ ...toForm(p), id: p.id, updatedAt: p.updatedAt });
   const form = () => ({ name, icon, accentColor, defaultZoneId, contextSnippet, directory, defaultContextEnabled, lintCommand, testCommand, studyMode, approvals, spendLimit, review });
 
   useEffect(() => {
-    const news = step.arrived(project && { ...toForm(project), id: project.id, updatedAt: project.updatedAt }, form);
-    if (project && !news) return;
-    const f = news ?? toForm(null);
+    const f = step.arrived(project && stored(project), form);
+    if (!f) return;
     setName(f.name); setIcon(f.icon); setAccentColor(f.accentColor);
     setDefaultZoneId(f.defaultZoneId); setContextSnippet(f.contextSnippet); setDirectory(f.directory);
     setDefaultContextEnabled(f.defaultContextEnabled);
@@ -383,7 +409,9 @@ function ProjectForm({
     if (!name.trim()) return;
     setSaving(true);
     try {
-      onSaved(await api.upsertProject(payload()));
+      const made = await api.upsertProject(payload());
+      forgetKept([NEW_PROJECT]);
+      onSaved(made);
       setSaveError(null);
     } catch (e) {
       setSaveError(e);
@@ -393,10 +421,8 @@ function ProjectForm({
   // An existing project saves itself, like the zone and provider editors. The
   // debounce is what makes switching projects safe — see ZoneForm.
   const dropSave = useAutosave(project?.id, project?.id && name.trim() ? async () => {
-    setSaving(true);
     try {
-      await step.save(project!.id, form(), (f) => api.upsertProject(payload(f)));
-      await refreshProjects();
+      if (await step.save(project!.id, form(), (f, at) => { setSaving(true); return api.upsertProject(payload(f), at); }, async () => (await api.listProjects()).filter((p) => p.id === project!.id).map(stored)[0])) await refreshProjects();
       setSaveError(null);
     } catch (e) {
       setSaveError(e);
@@ -423,7 +449,7 @@ function ProjectForm({
       {askDelete && project && (
         <DeleteProjectDialog
           project={project}
-          chatCount={chats.filter((c) => c.projectId === project.id).length}
+          chats={chats}
           onKeepChats={() => void onDelete(false).catch(reportError("Couldn't delete the project"))}
           onDeleteChats={() => void onDelete(true).catch(reportError("Couldn't delete the project"))}
           onCancel={() => setAskDelete(false)}
@@ -466,6 +492,12 @@ function ProjectForm({
           {project && (
             <div className="mz-pj-acts">
               <button type="button" onClick={() => { closeProjectsPanel(); void newBoard(undefined, project.id).catch(reportError("Couldn't make a board")); }}><PenLine size={14} /> New board</button>
+              <button type="button" onClick={() => {
+                  closeProjectsPanel();
+                  // Over the form as it stands: words already typed there are not thrown away.
+                  useGoalDraft.setState({ projectId: project.id, folder: project.directory ?? "", testCommand: project.testCommand ?? "", kind: project.directory ? "code" : "general" });
+                  openGoals(undefined, true);
+                }}><Flag size={14} /> New goal</button>
               <button type="button" onClick={() => { closeProjectsPanel(); useApp.getState().triggerNewChat(project.id); void useApp.getState().setActiveChat(null); }} className={`new ${PRIMARY_ACTION}`}><Plus size={14} /> New chat</button>
             </div>
           )}
@@ -474,11 +506,15 @@ function ProjectForm({
               <button type="button" onClick={() => openFold("chats")} title="Change what it says about this project" className={contextSnippet.trim() ? "about" : ""}>
                 {contextSnippet.trim() || "Say what this project is"}
               </button>
+              <div className="flex max-w-full flex-wrap items-center gap-x-4 gap-y-1">
               {!ALONE && (directory && !remote ? (
                 <button type="button" onClick={() => void api.openPath(directory).catch(reportError("Couldn't open the folder"))} title={`Open ${directory}`} className="folder"><Folder size={13} aria-hidden /> <span>{shortDir(directory)}</span></button>
               ) : (
                 <button type="button" onClick={() => openFold("folder")} title={directory ?? undefined} className="folder"><Folder size={13} aria-hidden /> <span>{directory ? shortDir(directory) : "Add a folder"}</span></button>
               ))}
+              <ProjectCost projectId={project.id} />
+              </div>
+              {project.archivedAt && <ArchivedLine className="mt-1" onBack={() => void setProjectArchived(project, false).catch(reportError("Couldn't bring it back"))} />}
             </div>
           )}
         </header>
@@ -616,6 +652,7 @@ function ProjectForm({
               <KnowledgeSection project={project} />
             </Fold>
           )}
+          {project && !project.archivedAt && <button type="button" onClick={() => archiveProject(project)} className="mz-pj-arch"><Archive size={14} /> Archive project</button>}
           {project && <button type="button" onClick={() => setAskDelete(true)} className="mz-pj-del"><Trash2 size={14} /> Delete project…</button>}
         </div>
       </div>
@@ -632,6 +669,19 @@ function ProjectForm({
       )}
     </>
   );
+}
+
+/** What the project's chats have cost in all, as Settings → Usage counts it. Nothing is said before there is any. */
+function ProjectCost({ projectId }: { projectId: string }) {
+  const [used, setUsed] = useState<ProjectUsage["projects"][number] | null>(null);
+  useEffect(() => {
+    let live = true;
+    api.usageByProject(null).then((u) => { if (live) setUsed(u.projects.find((x) => x.projectId === projectId) ?? null); }, () => {});
+    return () => { live = false; };
+  }, [projectId]);
+  if (!used?.tokens) return null;
+  const cost = used.cost === null ? "" : ` · ${usageMoney(used.cost)}${used.unpriced ? "+" : ""}`;
+  return <span data-testid="project-cost" title={used.cost !== null && used.unpriced ? "Some of it has no cost, so this is the least it cost" : undefined}>{formatTokens(used.tokens)} tokens{cost} in all</span>;
 }
 
 // ─── Knowledge (RAG) section ───────────────────────────────────────────────────
@@ -656,7 +706,6 @@ function KnowledgeSection({ project }: { project: Project }) {
   const savedProvider = project.kbProviderId;
   const savedModel = project.kbEmbeddingModel ?? "";
   const dirty = (providerId ?? null) !== (savedProvider ?? null) || model.trim() !== savedModel;
-  const configured = !!savedProvider && !!savedModel;
   const hasDir = !!project.directory?.trim();
 
   async function reload() {
@@ -757,7 +806,7 @@ function KnowledgeSection({ project }: { project: Project }) {
   return (
     <div>
       {askDialog}
-      <p className="mb-3 text-xs text-[var(--color-text-muted)]">Reads the folder's files once so chats can search them by meaning. It needs an embedding model; to keep it on this computer, add Ollama and pick <code className="rounded bg-[var(--color-bg)] px-1">nomic-embed-text</code>.</p>
+      <p className="mb-3 text-xs text-[var(--color-text-muted)]">Reads the folder's files once so chats can search them by words. With an embedding model they search by meaning too; to keep it on this computer, add Ollama and pick <code className="rounded bg-[var(--color-bg)] px-1">nomic-embed-text</code>.</p>
 
       {/* Embedding provider + model */}
       <div className="mb-2 grid grid-cols-2 gap-2">
@@ -811,10 +860,9 @@ function KnowledgeSection({ project }: { project: Project }) {
         )}
         <button
           onClick={runIndex}
-          disabled={indexing || !configured || dirty || !hasDir}
+          disabled={indexing || dirty || !hasDir}
           title={
             !hasDir ? "Choose the project's folder first."
-              : !configured ? "Pick a provider and model above first."
               : dirty ? "Apply the model change above first."
               : "Read the folder's files again."
           }
@@ -1017,10 +1065,15 @@ function TagForm({
   const [saveError, setSaveError] = useState<unknown>(null);
   const refreshTags = useApp((s) => s.refreshTags);
 
+  const [step] = useState(() => keepInStep<{ name: string; color: string | null; contextSnippet: string }>());
+  const stored = (t: Tag) => ({ ...t, contextSnippet: t.contextSnippet ?? "" });
+  const form = () => ({ name, color, contextSnippet });
+
   useEffect(() => {
-    if (tag) { setName(tag.name); setColor(tag.color ?? null); setContextSnippet(tag.contextSnippet ?? ""); }
-    else { setName(""); setColor(null); setContextSnippet(""); }
-  }, [tag?.id]);
+    const f = step.arrived(tag && stored(tag), form);
+    if (tag && !f) return;
+    setName(f?.name ?? ""); setColor(f?.color ?? null); setContextSnippet(f?.contextSnippet ?? "");
+  }, [tag?.id, tag?.updatedAt]);
 
   async function onCreate() {
     if (!name.trim()) return;
@@ -1036,10 +1089,8 @@ function TagForm({
 
   // An existing tag saves itself; see ProjectEditor.
   const dropSave = useAutosave(tag?.id, tag?.id && name.trim() ? async () => {
-    setSaving(true);
     try {
-      await api.upsertTag({ id: tag.id, name: name.trim(), color, contextSnippet: contextSnippet.trim() || null });
-      await refreshTags();
+      if (await step.save(tag.id, form(), (f, at) => { setSaving(true); return api.upsertTag({ id: tag.id, name: f.name.trim(), color: f.color, contextSnippet: f.contextSnippet.trim() || null }, at); }, async () => (await api.listTags()).filter((t) => t.id === tag.id).map(stored)[0])) await refreshTags();
       setSaveError(null);
     } catch (e) {
       setSaveError(e);

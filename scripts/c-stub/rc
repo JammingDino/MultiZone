@@ -1,0 +1,10 @@
+#!/bin/sh
+# Stand-in for Windows' resource compiler (the program's icon and version):
+# answers to the name of the one the build script knows how to call, and writes
+# an empty file. See ./cc.
+[ "$1" = "-V" ] && echo "GNU windres"
+while [ $# -gt 0 ]; do
+  [ "$1" = "--output" ] && : > "$2"
+  shift
+done
+exit 0

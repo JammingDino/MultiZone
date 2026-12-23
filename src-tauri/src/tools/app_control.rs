@@ -14,6 +14,7 @@
 //! is ~180 routes, and pasting it into a tool schema would bill every request
 //! for a list that is already one call away.
 
+use crate::api::FromAgent;
 use crate::commands::messages::{EngineCtx, StreamSink};
 use crate::error::AppResult;
 use crate::llm::types::{Tool, ToolFunction};
@@ -135,12 +136,18 @@ fn refusal(method: &str, path: &str) -> Option<&'static str> {
     if p.starts_with("/api/connections/") {
         return Some("looking for servers on this computer and trying a sign-in are the user's buttons, in Settings → Connections; tell them what to connect there");
     }
+    if p.starts_with("/api/boards/") && p.trim_end_matches('/').ends_with("/host-ask") && !method.eq_ignore_ascii_case("GET") {
+        return Some("this starts a turn on the host's computer, at their cost and in the user's name, so it is the user's to send: give them the question, and they press Ask the host's agent on that board. GET it to read what was said");
+    }
     // An agent's arrow stays a line until the owner's Connect (The Grid, step 4).
     if p.starts_with("/api/boards/") && p.contains("/arrows/") && p.ends_with("/connect") {
         return Some("connecting an arrow into a chat is the user's yes: ask them to right-click it and pick Connect");
     }
     if p.starts_with("/api/goals/") && p.ends_with("/apply") && method.eq_ignore_ascii_case("POST") {
         return Some("applying a goal's changes to the user's folder is their yes: ask them to review and Apply on the goal's page");
+    }
+    if p.starts_with("/api/goals/") && p.ends_with("/merge") && method.eq_ignore_ascii_case("POST") {
+        return Some("merging a goal's branch into the user's branch is their yes: ask them to press Merge on the goal's page");
     }
     // A phone's sync push carries card answers: it is the user's phone, not a model.
     if p.starts_with("/api/sync/") && !method.eq_ignore_ascii_case("GET") {
@@ -182,6 +189,11 @@ fn refusal(method: &str, path: &str) -> Option<&'static str> {
             "running a turn from inside a turn is what the `subchat` tool is for — \
              it runs under the user's supervision and streams where they can see it",
         ),
+        "resume" | "now" if p.starts_with("/api/chats/") => Some("carrying on a stopped answer is the user's to say: tell them it stopped, and they press Continue in that chat"),
+        "review" if p == "/api/usage/review" => Some("a usage review is a turn of its own, which is the user's to start (Usage, Review); GET /api/usage/review gives you its facts to answer from"),
+        "automation" if p.starts_with("/api/reminders/") => {
+            Some("running an automation spends and may send or write, which is the user's to say: tell them it is ready, and they run it from the to-do")
+        }
         "approval" => {
             Some("a tool approval is the user's answer to give, not the model's")
         }
@@ -191,7 +203,7 @@ fn refusal(method: &str, path: &str) -> Option<&'static str> {
         "stop" if p.starts_with("/api/trigger-runs/") => {
             Some("stopping an automation's run is the user's to say: tell them it is going, and they press Stop on it")
         }
-        "fire" if p.starts_with("/api/triggers/") => {
+        _ if p.starts_with("/api/triggers/") && last == "fire" || p.starts_with("/api/hooks/") => {
             Some("running an automation spends and may send or write, which is the user's to say: tell them it is ready, and they press Run once on its board or Run now in Settings → Automations")
         }
         "answer" if p.starts_with("/api/trigger-runs/") => {
@@ -236,32 +248,55 @@ pub async fn read(args: &Value, ctx: &EngineCtx, sink: &StreamSink) -> AppResult
     if path.is_empty() {
         return Ok(json!({ "error": "app_read requires a 'path', e.g. /api/routes" }).to_string());
     }
-    call(ctx, sink, "GET", &normalize(path), None).await
+    call(ctx, sink, &FromAgent { chat: String::new(), zone: None }, "GET", &normalize(path), None).await
 }
 
-pub async fn control(args: &Value, ctx: &EngineCtx, sink: &StreamSink, chat_id: &str, alone: bool) -> AppResult<String> {
+pub async fn control(args: &Value, ctx: &EngineCtx, sink: &StreamSink, agent: &FromAgent, alone: bool) -> AppResult<String> {
+    match prepare(args, ctx, agent, alone).await {
+        Ok((method, path, body)) => call(ctx, sink, agent, &method, &path, body).await,
+        Err(refused) => Ok(refused),
+    }
+}
+
+/// The result of an `app_control` call that can only be refused, whatever the user presses: asked before its approval
+/// card, by the same code that would refuse it after. None: it may go through, so ask.
+pub async fn foreseen(args: &str, ctx: &EngineCtx, app: &tauri::AppHandle, agent: &FromAgent, alone: bool) -> Option<String> {
+    let args: Value = serde_json::from_str(args).ok()?;
+    let (method, path, body) = match prepare(&args, ctx, agent, alone).await {
+        Ok(call) => call,
+        Err(refused) => return Some(refused),
+    };
+    if let Some(refused) = barred(&method, &path, &body) {
+        return Some(refused);
+    }
+    let (status, raw) = crate::api::ask_in_process(app.clone(), ctx, agent, &method, &path, body).await.ok()?;
+    matches!(status, 400 | 403).then(|| answer(status, raw))
+}
+
+/// An `app_control` call as it goes to the API, or what it is told instead.
+async fn prepare(args: &Value, ctx: &EngineCtx, agent: &FromAgent, alone: bool) -> Result<(String, String, Option<Value>), String> {
     let method = args.get("method").and_then(|v| v.as_str()).unwrap_or("").trim().to_uppercase();
     let path = args.get("path").and_then(|v| v.as_str()).unwrap_or("").trim();
     if path.is_empty() {
-        return Ok(json!({ "error": "app_control requires a 'path'" }).to_string());
+        return Err(json!({ "error": "app_control requires a 'path'" }).to_string());
     }
     if method.is_empty() {
-        return Ok(json!({ "error": "app_control requires a 'method'" }).to_string());
+        return Err(json!({ "error": "app_control requires a 'method'" }).to_string());
     }
     if method == "GET" {
-        return Ok(json!({ "error": "use app_read for GET requests" }).to_string());
+        return Err(json!({ "error": "use app_read for GET requests" }).to_string());
     }
     let body = args.get("body").filter(|b| b.is_object()).cloned();
     let path = normalize(path);
     // A goal runs for days on its own chats, outside the automation's daily cap, so an automation
     // step may not start one (counting it would mean linking the goal's chats to the run).
-    if method == "POST" && path.split(['?', '#']).next() == Some("/api/goals") && in_automation(&ctx.db, chat_id).await {
-        return Ok(json!({ "error": "an automation step can't start a goal: a goal's spend would sit outside the automation's daily cap" }).to_string());
+    if method == "POST" && path.split(['?', '#']).next() == Some("/api/goals") && in_automation(&ctx.db, &agent.chat).await {
+        return Err(json!({ "error": "an automation step can't start a goal: a goal's spend would sit outside the automation's daily cap" }).to_string());
     }
     if alone && runs_unfenced(&path) {
-        return Ok(json!({ "error": "a terminal opened this way runs outside the shell sandbox, so a sandboxed or unattended run can't start one or type into one; use `terminal_start` and `terminal_write`", "error_kind": "denied" }).to_string());
+        return Err(json!({ "error": "a terminal opened this way runs outside the shell sandbox, so a sandboxed or unattended run can't start one or type into one; use `terminal_start` and `terminal_write`", "error_kind": "denied" }).to_string());
     }
-    call(ctx, sink, &method, &path, body).await
+    Ok((method, path, body))
 }
 
 /// The user's own terminals: what runs in one is never sandboxed.
@@ -270,47 +305,58 @@ fn runs_unfenced(path: &str) -> bool {
     matches!(path.split('/').filter(|s| !s.is_empty()).collect::<Vec<_>>()[..], ["api", "chats", _, "terminals"] | ["api", "chats", _, "terminals", _, "input"])
 }
 
-/// Whether this chat is an automation step's chat, or a sub-agent under one. The run row learns its chat only
-/// when the step ends, so this reads the note every step's chat opens with (`triggers::run_step`).
-// shortcut: matches that note's wording; give chats an origin column if more things need to ask this.
+/// Whether this chat is an automation step's chat (or a schedule's, where it has a daily cap or an automation made it), or a sub-agent under one: by
+/// the run's own log, and by the note every step's chat opens with (`triggers::run_step`), which stays when the run is gone.
 async fn in_automation(db: &sqlx::SqlitePool, chat_id: &str) -> bool {
     sqlx::query_scalar::<_, i64>(
         "WITH RECURSIVE up(id) AS (SELECT ?1 UNION SELECT c.parent_chat_id FROM chats c JOIN up ON c.id = up.id WHERE c.parent_chat_id IS NOT NULL)
-         SELECT COUNT(*) FROM messages WHERE role = 'user' AND chat_id IN (SELECT id FROM up)
-            AND content LIKE '%\"hidden_text\"%This message was sent by the trigger %'",
+         SELECT EXISTS (SELECT 1 FROM messages WHERE role = 'user' AND chat_id IN (SELECT id FROM up)
+            AND content LIKE '%\"hidden_text\"%This message was sent by the trigger %')
+         OR EXISTS (SELECT 1 FROM trigger_runs r JOIN triggers t ON t.id = r.trigger_id
+            WHERE (NOT t.as_schedule OR t.daily_cap_micros IS NOT NULL OR t.made_by IN (SELECT id FROM triggers WHERE NOT as_schedule OR daily_cap_micros IS NOT NULL)) AND (r.chat_id IN (SELECT id FROM up) OR EXISTS (
+               SELECT 1 FROM json_tree(CASE WHEN json_valid(r.steps_log) THEN r.steps_log ELSE '[]' END) j WHERE j.key = 'chatId' AND j.value IN (SELECT id FROM up))))",
     )
     .bind(chat_id)
     .fetch_one(db)
     .await
-    .is_ok_and(|n| n > 0)
+    .map_or(true, |n| n > 0) // not known: then it is held to the cap
 }
 
 async fn call(
     ctx: &EngineCtx,
     sink: &StreamSink,
+    agent: &FromAgent,
     method: &str,
     path: &str,
     body: Option<Value>,
 ) -> AppResult<String> {
-    if let Some(reason) = refusal(method, path) {
-        return Ok(json!({ "error": format!("{method} {path} is not available here: {reason}") })
-            .to_string());
-    }
-
-    // A path in the query or the body that names one of the app's own files with keys in it, whatever the route does with it.
-    let query = reqwest::Url::parse(&format!("http://app{path}"))
-        .map(|u| u.query_pairs().map(|(_, v)| Value::String(v.into_owned())).collect())
-        .unwrap_or_default();
-    if let Some(why) = crate::own_data::named_in(&json!([Value::Array(query), &body])) {
-        return Ok(json!({ "error": why }).to_string());
+    if let Some(refused) = barred(method, path, &body) {
+        return Ok(refused);
     }
 
     let (status, raw) =
-        match crate::api::call_in_process(sink.app().clone(), ctx, method, path, body).await {
+        match crate::api::call_in_process(sink.app().clone(), ctx, agent, method, path, body).await {
             Ok(out) => out,
             Err(e) => return Ok(json!({ "error": e.to_string() }).to_string()),
         };
 
+    Ok(answer(status, raw))
+}
+
+/// What a call is told before it reaches the router.
+fn barred(method: &str, path: &str, body: &Option<Value>) -> Option<String> {
+    if let Some(reason) = refusal(method, path) {
+        return Some(json!({ "error": format!("{method} {path} is not available here: {reason}") }).to_string());
+    }
+    // A path in the query or the body that names one of the app's own files with keys in it, whatever the route does with it.
+    let query = reqwest::Url::parse(&format!("http://app{path}"))
+        .map(|u| u.query_pairs().map(|(_, v)| Value::String(v.into_owned())).collect())
+        .unwrap_or_default();
+    crate::own_data::named_in(&json!([Value::Array(query), body])).map(|why| json!({ "error": why }).to_string())
+}
+
+/// The route's answer as the model reads it.
+fn answer(status: u16, raw: String) -> String {
     // Hand back parsed JSON where the route returns JSON, so the model reads a
     // structure rather than a string of one. 204 and friends carry no body.
     let parsed: Option<Value> = serde_json::from_str(&raw).ok();
@@ -325,7 +371,7 @@ async fn call(
         out["note"] =
             Value::String("call app_read \"/api/routes\" for the paths this build serves".into());
     }
-    Ok(out.to_string())
+    out.to_string()
 }
 
 #[cfg(test)]
@@ -338,6 +384,86 @@ mod tests {
         assert_eq!(normalize("/api/zones"), "/api/zones");
         assert_eq!(normalize("api/zones"), "/api/zones");
         assert_eq!(normalize("  /api/settings/theme  "), "/api/settings/theme");
+    }
+
+    /// Every route whose handler can reach the start of a turn, found by following the calls in the source: refused here, or let through only
+    /// where nothing is sent, or a goal's, which runs under its cap.
+    #[test]
+    fn a_route_that_starts_a_turn_is_the_users() {
+        use std::collections::{HashMap, HashSet};
+        fn read(dir: &std::path::Path, out: &mut Vec<(String, String)>) {
+            for e in std::fs::read_dir(dir).unwrap() {
+                let p = e.unwrap().path();
+                if p.is_dir() {
+                    read(&p, out);
+                } else if p.extension().is_some_and(|x| x == "rs") {
+                    let of = if p.ends_with("mod.rs") { dir } else { &p };
+                    out.push((of.file_stem().unwrap().to_string_lossy().into(), std::fs::read_to_string(&p).unwrap()));
+                }
+            }
+        }
+        let mut files = vec![];
+        read(&std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("src"), &mut files);
+        let re = |r: &str| regex::Regex::new(r).unwrap();
+        let (func, import, group, call) = (
+            re(r"(?m)^( *)(?:pub(?:\([a-z]+\))? )?(?:async )?fn (\w+)"),
+            re(r"(?m)^\s*(?:pub )?use ([^;]+);"),
+            re(r"(\w+)::\{([^{}]*)\}|(\w+)::(\w+)$"),
+            re(r"(\.?)(?:(\w+)::)?(\w+)\("),
+        );
+        // (file, function) → what it calls, as (file, function), and its text.
+        let mut fns: Vec<((String, String), HashSet<(String, String)>, &str)> = vec![];
+        for (stem, src) in &files {
+            let mut from: HashMap<&str, &str> = HashMap::new();
+            for u in import.captures_iter(src) {
+                for g in group.captures_iter(u.get(1).unwrap().as_str().trim()) {
+                    match g.get(1) {
+                        Some(q) => from.extend(g.get(2).unwrap().as_str().split(',').map(|n| (n.trim(), q.as_str()))),
+                        None => drop(from.insert(g.get(4).unwrap().as_str(), g.get(3).unwrap().as_str())),
+                    }
+                }
+            }
+            for f in func.captures_iter(src) {
+                let start = f.get(0).unwrap().end();
+                let body = &src[start..src[start..].find(&format!("\n{}}}\n", &f[1])).map_or(src.len(), |e| start + e)];
+                let calls = call.captures_iter(body).filter(|c| c[1].is_empty()).map(|c| {
+                    let file = c.get(2).map(|q| q.as_str()).filter(|q| !matches!(*q, "self" | "super" | "crate"));
+                    (file.or(from.get(&c[3]).copied()).unwrap_or(stem).to_string(), c[3].to_string())
+                });
+                fns.push(((stem.clone(), f[2].to_string()), calls.collect(), body));
+            }
+        }
+        let mut starts: HashSet<(String, String)> = [
+            ("messages", "run_send_entry"), ("messages", "run_regenerate_entry"), ("messages", "run_regenerate_participant_entry"), ("resume", "run_resume_entry"), ("resume", "run_resume_owned_as"),
+        ].map(|(f, n)| (f.to_string(), n.to_string())).into();
+        assert!(starts.iter().all(|s| fns.iter().any(|(f, ..)| f == s)), "one of them was renamed");
+        loop {
+            let more: Vec<_> = fns.iter().filter(|(f, calls, _)| !starts.contains(f) && !calls.is_disjoint(&starts)).map(|(f, ..)| f.clone()).collect();
+            if more.is_empty() {
+                break;
+            }
+            starts.extend(more);
+        }
+
+        let (path, verb) = (re(r#"^\s*"([^"]+)""#), re(r"\b(get|post|put|patch|delete)\((?:(\w+)::)?(\w+)\)"));
+        let mut found = vec![];
+        for part in include_str!("../api/mod.rs").split(".route(").skip(1) {
+            let Some(p) = path.captures(part) else { continue };
+            for v in verb.captures_iter(part) {
+                let file = if v.get(2).is_some() { "routes" } else { "api" };
+                let handler = (file.to_string(), v[3].to_string());
+                if !starts.contains(&handler) {
+                    continue;
+                }
+                let sends_none = fns.iter().any(|(f, _, body)| *f == handler && body.contains("agent_sends_no_turn("));
+                let capped = p[1].starts_with("/api/goals");
+                assert!(capped || sends_none || refusal(&v[1], &p[1]).is_some(), "{} {} starts a turn", &v[1], &p[1]);
+                found.push(p[1].to_string());
+            }
+        }
+        for known in ["/api/chats/:id/messages", "/api/chats/:id/resume/now", "/api/usage/review", "/api/schedules/:id/run", "/api/reminders/:id/automation", "/api/triggers/:id/fire", "/api/goals"] {
+            assert!(found.iter().any(|f| f == known), "{known} not among {found:?}");
+        }
     }
 
     /// The two refusals are the tool's whole safety story beyond the approval
@@ -405,6 +531,11 @@ mod tests {
         assert!(refusal("POST", "/api/chats/abc/pending/p1/send").is_some());
         // Locking itself is allowed.
         assert!(refusal("POST", "/api/chats/abc/lock").is_none());
+        // The host's agent answers on the host's computer, at their cost, to the user's name; what it said may be read.
+        for p in ["/api/boards/b1/host-ask", "/api/boards/b1/host-ask/?x=1#y"] {
+            assert!(refusal("POST", p).unwrap().contains("Ask the host's agent"), "{p}");
+        }
+        assert!(refusal("GET", "/api/boards/b1/host-ask").is_none() && refusal("POST", "/api/boards/b1/items").is_none());
         // Everything else is the API's business, not this file's.
         assert!(refusal("POST", "/api/settings/theme").is_none());
         assert!(refusal("POST", "/api/zones").is_none());
@@ -415,6 +546,7 @@ mod tests {
         assert!(refusal("POST", "/api/goal-cards/c1").unwrap().contains("cards"));
         assert!(refusal("POST", "/api/sync/apply").is_some() && refusal("GET", "/api/sync/changes").is_none());
         assert!(refusal("POST", "/api/goals/g1/apply").unwrap().contains("Apply") && refusal("GET", "/api/goals/g1/changes").is_none());
+        assert!(refusal("POST", "/api/goals/g1/merge?x=1").unwrap().contains("Merge") && refusal("GET", "/api/goals/g1/merge").is_none());
         assert!(refusal("GET", "/api/google").is_none());
         for p in ["/api/connections/find", "/api/connections/check", "/api/connections/check?x=1#y"] {
             assert!(refusal("POST", p).unwrap().contains("Settings → Connections"), "{p}");
@@ -443,5 +575,17 @@ mod tests {
         assert!(in_automation(&db, "run").await);
         assert!(in_automation(&db, "sub").await, "a sub-agent of the step counts");
         assert!(!in_automation(&db, "other").await);
+        // The run knows its chats itself, a try before this one's too, whatever is in them.
+        for q in [
+            "INSERT INTO triggers (id, name, kind, prompt, config, daily_cap_micros, as_schedule, created_at, updated_at) VALUES ('t', 'T', 'folder', 'p', '{}', NULL, 0, 0, 0), ('s', 'S', 'schedule', 'p', '{}', NULL, 1, 0, 0), ('c', 'C', 'schedule', 'p', '{}', 5, 1, 0, 0), ('m', 'M', 'schedule', 'p', '{}', NULL, 1, 0, 0)",
+            "UPDATE triggers SET made_by = 't' WHERE id = 'm'",
+            "INSERT INTO chats (id, title, created_at, updated_at) VALUES ('first', 't', 0, 0), ('again', 't', 0, 0), ('timed', 't', 0, 0), ('capped', 't', 0, 0), ('made', 't', 0, 0)",
+            r#"INSERT INTO trigger_runs (id, trigger_id, fired_at, source, event, status, steps_log) VALUES ('r', 't', 0, 'x', '{}', 'running', '[{"chatId":"again","attempts":[{"chatId":"first"}]}]'), ('r2', 's', 0, 'x', '{}', 'running', '[{"chatId":"timed"}]'), ('r3', 'c', 0, 'x', '{}', 'running', '[{"chatId":"capped"}]'), ('r4', 'm', 0, 'x', '{}', 'running', '[{"chatId":"made"}]')"#,
+        ] {
+            sqlx::query(q).execute(&db).await.unwrap();
+        }
+        for (chat, found) in [("first", true), ("again", true), ("timed", false), ("capped", true), ("made", true), ("other", false)] {
+            assert_eq!(in_automation(&db, chat).await, found, "{chat}");
+        }
     }
 }

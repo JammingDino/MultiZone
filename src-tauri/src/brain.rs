@@ -59,11 +59,6 @@ pub struct Setting {
 /// Chats read for decisions by default: those active this recently, and every new one.
 pub const RECENT_DAYS: i64 = 14;
 
-/// Whether a chat last active at `source_at` is read for decisions.
-pub fn reads_for_facts(source_at: i64, now: i64, older: bool) -> bool {
-    older || source_at >= now - RECENT_DAYS * 86_400_000
-}
-
 impl Default for Setting {
     fn default() -> Self {
         Setting {
@@ -288,7 +283,30 @@ async fn load_board(db: &SqlitePool, id: &str) -> AppResult<Option<Doc>> {
     if opted_out(db, "project", project_id.as_deref()).await? {
         return Ok(None);
     }
-    Ok(Some(Doc { pieces: board_pieces(&title, &items, &pages, at), title, at, project_id }))
+    let mut pieces = board_pieces(&title, &items, &pages, at);
+    for nb in crate::notebook::list(db, Some(id)).await? {
+        // With pages of its own on the board, its words are among the items above.
+        if !items.contains(&format!("\"nb\":\"{}\"", nb.id)) { pieces.extend(notebook_pieces(&nb, at)); }
+    }
+    Ok(Some(Doc { pieces, title, at, project_id }))
+}
+
+/// A recording's words where only its card is on the board: each found at `nb:{notebook}:{ms}`, which opens the card at
+/// that line (its write-up has no `ms`).
+fn notebook_pieces(nb: &crate::notebook::Notebook, at: i64) -> Vec<Piece> {
+    let head = format!("nb:{}:", nb.id);
+    let mut out = vec![Piece { reference: head.clone(), at, text: format!("Notebook: {}", nb.title) }];
+    let s = nb.summary.clone().unwrap_or(Value::Null);
+    let mut say = |name: &str, text: Option<&str>| { if let Some(t) = text.map(str::trim).filter(|t| !t.is_empty()) { out.push(Piece { reference: head.clone(), at, text: format!("{name}{t}") }); } };
+    say("", s["summary"].as_str());
+    for d in s["decisions"].as_array().into_iter().flatten() { say("Decision: ", d.as_str()); }
+    for t in s["todos"].as_array().into_iter().flatten() { say("To-do: ", t["text"].as_str()); }
+    for e in &nb.entries { if e.is_reading() || e.is_note() { let r = e.reading(); say("", Some(if e.is_note() { &e.text } else { &r })); } }
+    for l in &nb.lines {
+        let ms = l["start"].as_i64().unwrap_or(0);
+        out.push(Piece { reference: format!("{head}{ms}"), at, text: format!("{} {}: {}", crate::notebook::clock(ms), l["name"].as_str().unwrap_or(""), l["text"].as_str().unwrap_or("")) });
+    }
+    out
 }
 
 /// A board's words: its title, page names, every item's text (notes, text,
@@ -432,7 +450,7 @@ async fn index_one(db: &SqlitePool, emb: &Embedder<'_>, kind: &str, id: &str) ->
     let stored_hash = if emb.is_some() && vectors.is_none() { format!("{hash}~") } else { hash };
     let (doc_id, was) = existing.map_or_else(|| (new_id(), None), |(id, hash)| (id, Some(hash)));
     let now = now_ts();
-    let mut tx = db.begin().await?;
+    let mut tx = db.begin_with(crate::db::WRITE).await?;
     // Opted out or in while its words were embedded: what that wrote stands.
     if let Some(was) = was {
         let now: Option<String> = sqlx::query_scalar("SELECT hash FROM kb_documents WHERE id = ?1").bind(&doc_id).fetch_optional(&mut *tx).await?;
@@ -800,6 +818,11 @@ fn src_sql() -> String {
               AND NOT (kind = 'chat' AND (source_id IN (SELECT id FROM locked)
                                           OR source_id IN (SELECT id FROM brain_optout WHERE kind = 'chat')))
               AND (project_id IS NULL OR project_id NOT IN (SELECT id FROM brain_optout WHERE kind = 'project'))
+              -- The folder of the whole app may hold a project's: left out there too.
+              AND NOT (index_id = '{global}' AND EXISTS (
+                    SELECT 1 FROM projects o JOIN brain_optout b ON b.kind = 'project' AND b.id = o.id
+                     WHERE COALESCE(o.directory, '') <> ''
+                       AND instr(lower(replace(path, '\\', '/')), RTRIM(lower(replace(o.directory, '\\', '/')), '/') || '/') = 1))
          )",
         locked = crate::chat_lock::LOCKED_CTE,
         brain = BRAIN_ID,
@@ -838,7 +861,23 @@ pub async fn search(db: &SqlitePool, http: &reqwest::Client, q: &Query) -> AppRe
             None => Vec::new(),
         };
         let semantic = semantic_order(db, http, words, &kinds, q, &project).await;
-        if semantic.is_empty() { keyword } else { knowledge::fuse(&semantic, &keyword) }
+        let found = if semantic.is_empty() { keyword } else { knowledge::fuse(&semantic, &keyword) };
+        // A chat's title is in no passage: one that holds every word comes first, as the sidebar's search finds it.
+        let stems = stems(words);
+        let mut named: Vec<i64> = if stems.is_empty() {
+            Vec::new()
+        } else {
+            let sql = format!(
+                "{} SELECT MIN(rid) FROM shown WHERE kind = 'chat'
+                    AND NOT EXISTS (SELECT 1 FROM json_each(?5) WHERE instr(lower(title), value) = 0)
+                  GROUP BY source_id ORDER BY MAX(at) DESC LIMIT ?6",
+                src_sql()
+            );
+            sqlx::query_scalar(&sql).bind(&kinds).bind(q.from).bind(q.to).bind(&project).bind(serde_json::to_string(&stems).unwrap_or_default()).bind(DEPTH).fetch_all(db).await?
+        };
+        let first: std::collections::HashSet<i64> = named.iter().copied().collect();
+        named.extend(found.into_iter().filter(|r| !first.contains(r)));
+        named
     };
     let top: Vec<i64> = order.into_iter().take(take).collect();
     if top.is_empty() {
@@ -862,7 +901,15 @@ pub async fn search(db: &SqlitePool, http: &reqwest::Client, q: &Query) -> AppRe
             (rid, Hit { kind, source_id, title, reference, at, text: s.text, marks: s.marks, raw: text, project_id, path })
         })
         .collect();
-    let mut hits: Vec<Hit> = top.iter().filter_map(|id| by_id.remove(id)).take(limit).collect();
+    // A project's file is also read with the folder of the whole app when that folder holds the project's: one file, not two.
+    let (mut files, mut read) = (std::collections::HashMap::new(), std::collections::HashSet::new());
+    let mut hits: Vec<Hit> = top.iter().filter_map(|id| by_id.remove(id)).filter_map(|mut h| {
+        if let Some(p) = &h.path {
+            h.source_id = files.entry(p.clone()).or_insert_with(|| h.source_id.clone()).clone();
+            if !read.insert((p.clone(), h.raw.clone())) { return None; }
+        }
+        Some(h)
+    }).take(limit).collect();
     if q.sort.as_deref() == Some("date") {
         hits.sort_by(|a, b| b.at.cmp(&a.at));
     }
@@ -1172,7 +1219,7 @@ pub async fn extract_chat(db: &SqlitePool, http: &reqwest::Client, s: &Setting, 
     let answer = complete(db, http, &pid, &model, EXTRACT_PROMPT, transcript).await?;
     let all = parse_answer(&answer, shown.len());
     let found = all.facts;
-    let mut tx = db.begin().await?;
+    let mut tx = db.begin_with(crate::db::WRITE).await?;
     sqlx::query("DELETE FROM brain_facts WHERE chat_id = ?1").bind(chat_id).execute(&mut *tx).await?;
     for (kind, text, r) in &found {
         let m = r.map(|i| &shown[i]).unwrap_or(&shown[shown.len() - 1]);
@@ -1396,15 +1443,6 @@ mod tests {
     }
 
     #[test]
-    fn only_recent_chats_are_read_for_facts_unless_older_ones_are_asked_for() {
-        let now = 100 * 86_400_000;
-        assert!(reads_for_facts(now - 13 * 86_400_000, now, false));
-        assert!(reads_for_facts(now, now, false), "a new chat");
-        assert!(!reads_for_facts(now - 15 * 86_400_000, now, false));
-        assert!(reads_for_facts(now - 400 * 86_400_000, now, true));
-    }
-
-    #[test]
     fn short_pieces_share_a_chunk_that_points_at_the_first() {
         let c = chunk_pieces(&[p("m1", 1, "You: hello"), p("m2", 2, "Assistant: hi"), p("m3", 3, "  ")]);
         assert_eq!(c, vec![p("m1", 1, "You: hello\nAssistant: hi")]);
@@ -1468,6 +1506,62 @@ mod tests {
                 .await
                 .unwrap();
         }
+    }
+
+    #[tokio::test]
+    async fn only_recent_chats_are_read_for_facts_unless_older_ones_are_asked_for() {
+        let db = db().await;
+        ensure_project(&db).await.unwrap();
+        let day = 86_400_000;
+        for (id, age) in [("new", 0), ("recent", 13), ("old", 15)] {
+            chat(&db, id, "t", None, &[]).await;
+            sqlx::query("INSERT INTO kb_documents (id, project_id, path, title, hash, indexed_at, kind, source_id, source_at) VALUES (?1, ?2, ?1, 't', 'h', 0, 'chat', ?1, ?3)")
+                .bind(id).bind(BRAIN_ID).bind(now_ts() - age * day).execute(&db).await.unwrap();
+        }
+        let read = || async { sqlx::query_scalar::<_, String>("SELECT chat_id FROM brain_extracted ORDER BY chat_id").fetch_all(&db).await.unwrap() };
+        let mut s = Setting { quiet_minutes: 0, per_hour: 10, ..Default::default() };
+        extract_due(&db, &reqwest::Client::new(), &s).await.unwrap();
+        assert_eq!(read().await, ["new", "recent"]);
+        s.extract_older = true;
+        extract_due(&db, &reqwest::Client::new(), &s).await.unwrap();
+        assert_eq!(read().await, ["new", "old", "recent"]);
+    }
+
+    #[tokio::test]
+    async fn a_chat_is_found_by_its_title_alone() {
+        let db = db().await;
+        chat(&db, "a", "Orchard irrigation", None, &[("user", "when should the pumps run")]).await;
+        chat(&db, "b", "Orchard", None, &[("user", "apples")]).await;
+        chat(&db, "l", "Orchard irrigation accounts", None, &[("user", "private")]).await;
+        pass(&db, &reqwest::Client::new()).await.unwrap();
+        sqlx::query("UPDATE chats SET lock_kind = 'chat' WHERE id = 'l'").execute(&db).await.unwrap();
+        let hits = find(&db, "orchard irrigating").await;
+        assert_eq!(hits.iter().map(|h| h.source_id.as_str()).collect::<Vec<_>>()[0], "a", "every word in the title comes first: {hits:?}");
+        assert!(hits.iter().all(|h| h.source_id != "l"), "a locked chat's title finds nothing: {hits:?}");
+    }
+
+    /// Something else is writing when a changed chat is indexed: it waits its turn, and the new words are found.
+    #[tokio::test]
+    async fn a_chat_is_indexed_while_another_one_is_written() {
+        let dir = tempfile::tempdir().unwrap();
+        let how = sqlx::sqlite::SqliteConnectOptions::new().filename(dir.path().join("t.db")).create_if_missing(true).journal_mode(sqlx::sqlite::SqliteJournalMode::Wal);
+        let db = SqlitePool::connect_with(how).await.unwrap();
+        crate::db::MIGRATOR.run(&db).await.unwrap();
+        ensure_project(&db).await.unwrap();
+        chat(&db, "c", "Garden", None, &[("user", "tomatoes")]).await;
+        assert!(index_one(&db, &None, "chat", "c").await.unwrap());
+        sqlx::query("UPDATE chats SET title = 'Orchard' WHERE id = 'c'").execute(&db).await.unwrap();
+        let busy = db.begin_with(crate::db::WRITE).await.unwrap();
+        let indexing = {
+            let db = db.clone();
+            tokio::spawn(async move { index_one(&db, &None, "chat", "c").await })
+        };
+        tokio::time::sleep(std::time::Duration::from_millis(300)).await;
+        busy.commit().await.unwrap();
+        assert!(indexing.await.unwrap().unwrap());
+        let title: String = sqlx::query_scalar("SELECT title FROM kb_documents WHERE source_id = 'c'").fetch_one(&db).await.unwrap();
+        assert_eq!(title, "Orchard");
+        db.close().await;
     }
 
     #[tokio::test]
@@ -1670,6 +1764,20 @@ mod tests {
     }
 
     #[tokio::test]
+    async fn a_recordings_words_are_found_with_only_its_card_on_the_board() {
+        let db = SqlitePool::connect("sqlite::memory:").await.unwrap();
+        crate::db::MIGRATOR.run(&db).await.unwrap();
+        sqlx::query("INSERT INTO boards (id, title, created_at, updated_at) VALUES ('bd', 'Site', 0, 0)").execute(&db).await.unwrap();
+        sqlx::query("INSERT INTO notebooks (id, board_id, title, segments, summary, created_at, updated_at) VALUES ('nbk', 'bd', 'Visit', '[{\"start\":65000,\"end\":70000,\"speaker\":0,\"text\":\"The seals are worn.\"}]', '{\"summary\":\"Worn seals.\",\"decisions\":[],\"todos\":[]}', 0, 0)").execute(&db).await.unwrap();
+        let find = |d: Doc, w: &str| d.pieces.into_iter().filter(|p| p.text.contains(w)).map(|p| p.reference).collect::<Vec<_>>();
+        assert_eq!(find(load_board(&db, "bd").await.unwrap().unwrap(), "seals are worn"), ["nb:nbk:65000"]);
+        assert_eq!(find(load_board(&db, "bd").await.unwrap().unwrap(), "Worn seals"), ["nb:nbk:"]);
+        // Laid out on pages too: once, at the item.
+        sqlx::query("UPDATE boards SET items = '[{\"t\":\"text\",\"id\":\"nbk-1\",\"nb\":\"nbk\",\"s\":\"1:05 Speaker 1: The seals are worn.\"}]'").execute(&db).await.unwrap();
+        assert_eq!(find(load_board(&db, "bd").await.unwrap().unwrap(), "seals are worn"), ["nbk-1"]);
+    }
+
+    #[tokio::test]
     async fn sam_is_found_in_a_chat_a_guest_message_and_a_notebook_and_asks_can_be_narrowed_to_him() {
         let db = db().await;
         let app = axum::Router::new().route(
@@ -1715,7 +1823,7 @@ mod tests {
         assert_eq!(a["sources"][0]["text"], "Build the shed in May");
         assert!(ask(&db, &http, "x", &["Nobody".into()]).await.is_err());
         let hits = search(&db, &http, &Query { q: "shed".into(), entities: vec!["Sam".into()], ..Default::default() }).await.unwrap();
-        assert!(hits.iter().all(|h| h.source_id == "a" || h.source_id == "g"), "{hits:?}");
+        assert!(hits.iter().all(|h| ["a", "g", "bd"].contains(&h.source_id.as_str())), "with the recording Sam speaks in: {hits:?}");
     }
 
     #[tokio::test]
@@ -1762,7 +1870,16 @@ mod tests {
         assert_eq!(hits.len(), 1);
         let h = &hits[0];
         assert_eq!((h.kind.as_str(), h.project_id.as_deref(), h.path.as_deref(), h.at), ("file", Some("p"), Some("/lab/notes/zeolite.md"), 9));
+        // The folder of the whole app holds the project's, so the same file is read there too: still one result.
+        sqlx::query("INSERT OR REPLACE INTO projects (id, name, directory, created_at, updated_at) VALUES (?1, 'All', '', 0, 0)").bind(knowledge::GLOBAL_KB_ID).execute(&db).await.unwrap();
+        sqlx::query("INSERT INTO kb_documents (id, project_id, path, title, hash, indexed_at) VALUES ('g', ?1, 'lab/notes/zeolite.md', 'zeolite.md', 'h', 9)").bind(knowledge::GLOBAL_KB_ID).execute(&db).await.unwrap();
+        for (id, text) in [("g1", "zeolite calcined at 550 C"), ("g2", "zeolite washed twice")] {
+            sqlx::query("INSERT INTO kb_chunks (id, project_id, document_id, ordinal, text, embedding, created_at) VALUES (?1, ?2, 'g', 0, ?3, x'', 0)").bind(id).bind(knowledge::GLOBAL_KB_ID).bind(text).execute(&db).await.unwrap();
+        }
+        let hits = find(&db, "zeolite").await;
+        assert_eq!(hits.len(), 2, "each passage once");
+        assert_eq!(hits[0].source_id, hits[1].source_id, "as one file");
         set_optout(&db, "project", "p", true).await.unwrap();
-        assert!(find(&db, "zeolite").await.is_empty());
+        assert!(find(&db, "zeolite").await.is_empty(), "left out where the folder of the whole app reads it too");
     }
 }

@@ -1,5 +1,7 @@
 /** Goals (docs/GOALS.md), code or general: the shapes `GET /api/goals/:id` returns, and the review page's grouping. */
 
+import { friendlyError, providerSaid } from "./errors.ts";
+
 export type GoalStatus = "planning" | "running" | "paused" | "done" | "capped" | "cancelled";
 
 export type GoalItem = {
@@ -11,6 +13,8 @@ export type GoalItem = {
   model: string | null;
   /** What its worker has cost so far (USD). */
   spentUsd?: number;
+  /** The model that ran it, once a worker has begun. */
+  modelUsed?: string | null;
   /** Not yet finished items only: a range from similar finished items, or just `basis` when fewer than 3 are like it. */
   estimate?: ItemEstimate;
 };
@@ -88,7 +92,7 @@ export type Goal = {
 };
 
 /** What a folder-copy goal's workers changed in the copy, against the folder as it was copied. */
-export type GoalChanges = { folder: string; files: string[]; added: number; removed: number; patch: string };
+export type GoalChanges = { folder: string; files: string[]; added: number; removed: number; patch: string; /** Names the copy as it was read: apply refuses when it changed since. */ tree?: string };
 
 export type GoalKind = "code" | "general";
 
@@ -96,7 +100,7 @@ export type GoalSummary = Goal & { itemsTotal: number; itemsMerged: number; open
 export type GoalDetail = Goal & { estimate?: GoalEstimate | null; folderCopy?: boolean; tokens: number; items: GoalItem[]; cards: GoalCard[]; leadSpentUsd?: number };
 
 export type GoalInput = {
-  description: string; folder: string; title?: string; baseBranch?: string; leadZoneId?: string; workerZoneId?: string;
+  description: string; folder: string; title?: string; baseBranch?: string; projectId?: string; leadZoneId?: string; workerZoneId?: string;
   workerModel?: string; testCommand?: string; capUsd?: number; deadlineAt?: number; checkinMinutes?: number;
   maxWorkers?: number; sandboxed?: boolean; kind?: GoalKind; finishLine?: string;
   /** Start from a template: its blanks come from `params`; what is given beside it wins. */
@@ -147,12 +151,19 @@ export const cardOpen = (c: GoalCard) => c.answeredAt == null && (c.kind === "it
 export function readyWord(cards: GoalCard[], short = false): string {
   const open = cards.filter(cardOpen), n = open.length;
   if (!n) return "";
-  return open.every((c) => c.kind === "question") ? `${n} question${n === 1 ? "" : "s"}${short ? "" : " for you"}` : `${n} ready${short ? "" : " for your look"}`;
+  return open.every((c) => c.kind === "question") ? `${n} question${n === 1 ? "" : "s"}${short ? "" : " for you"}` : `${n} waiting${short ? "" : " for you"}`;
 }
 
 export const STATUS_LABEL: Record<GoalStatus, string> = {
   planning: "Planning", running: "Running", paused: "Paused", done: "Done", capped: "Stopped at its limit", cancelled: "Cancelled",
 };
+
+/** How many items got finished: the list's count, or the detail's items. */
+export const finishedItems = (g: { itemsMerged?: number; items?: { status: string }[] }) => g.itemsMerged ?? g.items?.filter((i) => i.status === "merged" || i.status === "done").length ?? 0;
+/** Over, with nothing merged or done. The stored status stays "done". */
+export const nothingDone = (g: { status: string; itemsMerged?: number; items?: { status: string }[] }) => g.status === "done" && !finishedItems(g);
+/** A goal's status as the app says it. */
+export const goalStatus = (g: { status: string; itemsMerged?: number; items?: { status: string }[] }): string => (nothingDone(g) ? "Nothing finished" : STATUS_LABEL[g.status as GoalStatus] ?? g.status);
 
 /** `GET /api/goals/summary`: one week (Monday to Sunday, local time) of finished work, numbers only. */
 export type WeekSummary = {
@@ -175,6 +186,23 @@ export function weekLines(s: WeekSummary): string[] {
   }
   if (s.fixRounds || s.hitTryLimit) out.push(`${s.fixRounds} fix round${s.fixRounds === 1 ? "" : "s"}${s.hitTryLimit ? `, ${s.hitTryLimit} hit the try limit` : ""}`);
   if (s.priciest) out.push(`Dearest: ${s.priciest.title} ($${s.priciest.usd.toFixed(2)})`);
-  if (s.cardsWaiting) out.push(`${s.cardsWaiting} card${s.cardsWaiting === 1 ? "" : "s"} waiting for you`);
+  if (s.cardsWaiting) out.push(`${s.cardsWaiting} waiting for you`);
   return out;
 }
+
+/** A provider's raw reply to a goal's turn, as a sentence in the app's own words. */
+export const plainReply = (raw: string): string => {
+  const said = providerSaid(raw);
+  const { headline } = friendlyError(raw, { headline: said ? `The provider said “${said}”` : "Something went wrong; its chat has the details", hint: "", action: null });
+  return `${headline.replace(/\.$/, "")}.`;
+};
+
+/** "The worker's turn failed: <the provider's raw reply>", with the reply in the app's own words. */
+export const plainFailure = (t: string): string => t.replace(/(turn failed: )([\s\S]*?)(?=\n\n| It tries again|$)/g, (_, start: string, raw: string) => start + plainReply(raw));
+
+/** A goal as the app shows it: every failure in plain words. */
+export const plainGoal = (g: GoalDetail): GoalDetail => ({
+  ...g, note: g.note && plainFailure(g.note),
+  items: g.items.map((i) => ({ ...i, note: i.note && plainFailure(i.note) })),
+  cards: g.cards.map((c) => ({ ...c, body: c.body && plainFailure(c.body) })),
+});

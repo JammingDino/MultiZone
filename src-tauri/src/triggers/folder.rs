@@ -210,6 +210,11 @@ fn list_files(root: &Path, recursive: bool, set: &GlobSet) -> std::io::Result<Ve
     Ok(out)
 }
 
+/// A path as people write it: the watch works with the system's own form, `\\?\C:\x` on Windows.
+fn shown(path: &Path) -> String {
+    crate::grants::strip_verbatim(path).to_string_lossy().into_owned()
+}
+
 fn name_of(path: &Path) -> String {
     path.file_name().map(|n| n.to_string_lossy().into_owned()).unwrap_or_default()
 }
@@ -223,6 +228,11 @@ fn look(path: &Path) -> Option<String> {
     asks(path);
     let m = std::fs::metadata(path).ok().filter(|m| m.is_file())?;
     Some(format!("{}:{}", m.len(), nanos(m.modified())))
+}
+
+/// Not there any more. Any other error is a disk or network that didn't answer for a moment.
+fn surely_gone(path: &Path) -> bool {
+    matches!(std::fs::symlink_metadata(path), Err(e) if e.kind() == std::io::ErrorKind::NotFound)
 }
 
 /// Does something have it open to write? A copy on Windows has its full size from the start, so its look says nothing.
@@ -360,8 +370,9 @@ impl Taken {
     /// `gap`: said after it when it came while nothing was watching.
     fn happened(&self, root: &Path, gap: &str) -> super::Happened {
         let what = if self.created { "created" } else { "changed" };
-        let event = json!({ "path": self.path.to_string_lossy(), "name": name_of(&self.path), "folder": root.to_string_lossy(), "change": what });
-        (format!("a file was {what}{gap}: {}", self.path.display()), event)
+        let path = shown(&self.path);
+        let event = json!({ "path": path, "name": name_of(&self.path), "folder": shown(root), "change": what });
+        (format!("a file was {what}{gap}: {path}"), event)
     }
 }
 
@@ -562,7 +573,7 @@ impl Watch {
         let long = waiting.iter_mut().filter(|(p, g)| !g.said && g.began.elapsed() >= LONG && if self.knows(p) { self.on_change } else { self.on_create });
         long.map(|(p, g)| {
             g.said = true;
-            let what = (format!("a file is still changing: {}", p.display()), json!({ "leftOut": 1, "names": [p.to_string_lossy()] }));
+            let what = (format!("a file is still changing: {}", shown(p)), json!({ "leftOut": 1, "names": [shown(p)] }));
             (what, format!("{} is still being written. It runs once it is quiet.", name_of(p)))
         })
         .collect()
@@ -571,7 +582,7 @@ impl Watch {
     /// Note every file there as dealt with; those that were still waited for stay as the list had them.
     fn start_list(&self) -> Result<Vec<Seen>, String> {
         let mut known = HashMap::new();
-        for p in list_files(&self.root, self.recursive, &self.set).map_err(|e| format!("can't watch {}: {e}", self.root.display()))? {
+        for p in list_files(&self.root, self.recursive, &self.set).map_err(|e| format!("can't watch {}: {e}", shown(&self.root)))? {
             if self.own_disk && (self.asked_for + 1..=crate::commands::now_ts()).contains(&touched(&p)) {
                 continue;
             }
@@ -580,7 +591,7 @@ impl Watch {
             known.extend(k.map(|k| (key, k)));
         }
         if !self.there() {
-            return Err(format!("can't watch {}: it went away", self.root.display()));
+            return Err(format!("can't watch {}: it went away", shown(&self.root)));
         }
         let seen = known.iter().map(|(p, k)| Seen { path: p.clone(), sig: Some(k.sig.clone()), missed: k.missed }).collect();
         if let Ok(mut k) = self.known.lock() {
@@ -598,7 +609,7 @@ impl Watch {
         let mut known = self.known.lock().ok()?;
         let gone: Vec<String> = known.keys().filter(|p| !there.contains(*p)).cloned().collect();
         // Only what is surely gone: a folder that can't be read for a moment loses nothing.
-        let gone: Vec<String> = gone.into_iter().filter(|p| matches!(std::fs::symlink_metadata(p), Err(e) if e.kind() == std::io::ErrorKind::NotFound)).collect();
+        let gone: Vec<String> = gone.into_iter().filter(|p| surely_gone(Path::new(p))).collect();
         // Its disk went while this looked, and left an empty folder: nothing seen here is so.
         if !self.there() {
             return None;
@@ -730,8 +741,9 @@ fn follow(rows: Vec<(String, String, i64)>) -> Vec<(String, Arc<Keeper>)> {
 pub async fn keep_trying(app: &AppHandle) {
     let all = || keepers().map(|m| m.iter().map(|(id, k)| (id.clone(), k.clone())).collect::<Vec<_>>()).unwrap_or_default();
     loop {
-        for _ in 0..4 {
-            tokio::time::sleep(LOOKS.0 / 4).await;
+        let parts = if all().is_empty() { 1 } else { 4 }; // no folder to hear from: the computer isn't woken to ask
+        for _ in 0..parts {
+            tokio::time::sleep(LOOKS.0 / parts).await;
             for (id, k) in all() {
                 say_if_silent(app, &id, &k).await;
             }
@@ -914,7 +926,7 @@ async fn start(app: &AppHandle, id: &str, k: &Arc<Keeper>, gap: Option<Gap>) -> 
         debouncer
             .watcher()
             .watch(&w.root, if w.recursive { RecursiveMode::Recursive } else { RecursiveMode::NonRecursive })
-            .map_err(|e| format!("can't watch {}: {e}", w.root.display()))?;
+            .map_err(|e| format!("can't watch {}: {e}", shown(&w.root)))?;
         Ok::<_, String>(On { watch: w, _debouncer: debouncer })
     });
     let (on, _turn) = on.await.ok_or("can't watch its folder")?;
@@ -990,7 +1002,7 @@ fn came(app: &AppHandle, id: &str, w: &Arc<Watch>, mut paths: Vec<PathBuf>) {
         let asked = w.clone();
         let Some(((files, gone), turn)) = ask(&w.line, move || {
             let files: HashMap<PathBuf, String> = paths.iter().filter_map(|p| look(p).map(|sig| (p.clone(), sig))).collect();
-            paths.retain(|p| !files.contains_key(p) && !p.exists());
+            paths.retain(|p| !files.contains_key(p) && surely_gone(p));
             // Its disk is away, and its files with it.
             if !paths.is_empty() && !asked.there() {
                 paths.clear();
@@ -1237,7 +1249,7 @@ async fn sort_out(db: &SqlitePool, id: &str, w: &Watch, files: Vec<(PathBuf, (i6
                 run.push(what);
             }
             // With catching up off, what came while the app was closed is let go; that a folder was away is news.
-            Whose::Theirs if w.most > 0 || w.gap.why == Gap::AWAY => names.push(f.path.display().to_string()),
+            Whose::Theirs if w.most > 0 || w.gap.why == Gap::AWAY => names.push(shown(&f.path)),
             _ => {}
         }
         if missed {
@@ -1256,6 +1268,14 @@ mod tests {
     use super::*;
 
     #[test]
+    fn a_file_is_named_as_people_write_it() {
+        let f = Taken { path: PathBuf::from(r"\\?\C:\Scans\a.pdf"), sig: String::new(), at: 0, around: 0, before: vec![], heard: None, created: true, missed: false, fires: true };
+        let (said, event) = f.happened(Path::new(r"\\?\UNC\nas\Scans"), "");
+        assert_eq!(said, r"a file was created: C:\Scans\a.pdf");
+        assert_eq!((event["path"].as_str(), event["folder"].as_str()), (Some(r"C:\Scans\a.pdf"), Some(r"\\nas\Scans")));
+    }
+
+    #[test]
     fn patterns_match_names_and_skip_hidden_files() {
         let root = Path::new("/scans");
         let set = globs(&["*.pdf".into(), "in/**/*.png".into()]);
@@ -1263,6 +1283,24 @@ mod tests {
         assert!(wanted(&set, root, Path::new("/scans/in/x/b.png")));
         assert!(!wanted(&set, root, Path::new("/scans/a.txt")));
         assert!(!wanted(&set, root, Path::new("/scans/.a.pdf")), "editor temp files");
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn a_file_that_cannot_be_read_for_a_moment_is_not_gone() {
+        use std::os::unix::fs::PermissionsExt;
+        let dir = tempfile::tempdir().unwrap();
+        let (sub, file) = (dir.path().join("in"), dir.path().join("in/a.txt"));
+        std::fs::create_dir(&sub).unwrap();
+        std::fs::write(&file, "x").unwrap();
+        std::fs::set_permissions(&sub, std::fs::Permissions::from_mode(0o000)).unwrap();
+        let shut = surely_gone(&file);
+        std::fs::set_permissions(&sub, std::fs::Permissions::from_mode(0o700)).unwrap();
+        assert!(!shut && !surely_gone(&file));
+        std::fs::remove_file(&file).unwrap();
+        assert!(surely_gone(&file));
+        let me = include_str!("folder.rs");
+        assert!(!me[..me.find("mod tests").unwrap()].contains("!p.exists()"), "what the watch says goes through it too");
     }
 
     async fn db() -> SqlitePool {
@@ -1289,7 +1327,7 @@ mod tests {
     }
 
     async fn keep(db: &SqlitePool, seen: &[Seen]) {
-        let mut tx = db.begin().await.unwrap();
+        let mut tx = db.begin_with(crate::db::WRITE).await.unwrap();
         save(&mut tx, "t", seen).await.unwrap();
         tx.commit().await.unwrap();
     }
@@ -1876,7 +1914,7 @@ mod tests {
         assert!(w.next_look.lock().unwrap().is_none() && w.compared().0.is_empty());
         std::fs::rename(other.path().join("batch"), dir.path().join("batch")).unwrap();
         let (run, ..) = sort_out(&db, "t", &w, files(w.compared().0)).await;
-        assert!(run.len() == 1 && run[0].0.ends_with("batch/a.txt"), "{run:?}");
+        assert!(run.len() == 1 && Path::new(&run[0].0).ends_with("batch/a.txt"), "{run:?}");
         assert!(w.compared().0.is_empty() && w.next_look.lock().unwrap().is_some());
     }
 

@@ -51,12 +51,7 @@ pub async fn set_chat_plan_entry(
             ));
         }
     }
-    let done = sqlx::query("UPDATE chats SET plan_entry = ?1 WHERE id = ?2")
-        .bind(&entry)
-        .bind(&chat_id)
-        .execute(&state.db)
-        .await?;
-    if done.rows_affected() == 0 {
+    if !plans::set_plan_entry(&state.db, &chat_id, entry.as_deref()).await? {
         return Err(crate::error::AppError::NotFound(format!("chat {chat_id}")));
     }
     Ok(())
@@ -269,7 +264,8 @@ pub async fn list_session_events(
     state: State<'_, AppState>,
     chat_id: String,
     limit: Option<i64>,
+    kind: Option<String>,
 ) -> AppResult<Vec<crate::events::SessionEvent>> {
     crate::chat_lock::ensure_open(&state.db, &chat_id).await?;
-    crate::events::list(&state.db, &chat_id, limit).await
+    crate::events::list(&state.db, &chat_id, limit, kind.as_deref()).await
 }

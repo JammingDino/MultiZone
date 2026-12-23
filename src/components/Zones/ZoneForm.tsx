@@ -3,7 +3,7 @@ import { useKept } from "@/lib/kept";
 import { keepInStep } from "@/lib/rebase";
 import { ReviewerModel } from "@/components/common/ReviewerModel";
 
-import { ConfirmDelete } from "@/components/common/ConfirmDelete";
+import { ConfirmDelete, ZONE_GOES } from "@/components/common/ConfirmDelete";
 import { RefreshCw, Trash2, BookOpen, Cable, ChevronDown, ChevronRight, Crown } from "lucide-react";
 import { Popover } from "@/components/common/Popover";
 import * as api from "@/lib/tauri";
@@ -33,6 +33,7 @@ import { pastYourRules } from "@/lib/settingsBundleFile";
 import { approvalsSummary, moreOptionsSummary } from "@/lib/zoneMoreOptions";
 import { ErrorNote } from "@/components/common/ErrorNote";
 import { reportError } from "@/lib/reportError";
+import { rovingKeyDown } from "@/lib/keyboard";
 
 const SAFETY_BADGE: Record<number, { label: string; cls: string }> = {
   0: { label: "Safe",      cls: "border-green-600/40  bg-green-600/10  text-green-500" },
@@ -417,6 +418,10 @@ interface Props {
   onDeleted: () => void;
 }
 
+/** The zone as the form would send it unedited, or a space at an end counts as typed. */
+const asSent = (z: Zone): Zone => ({ ...z, name: z.name.trim(), systemPrompt: z.systemPrompt?.trim() || null });
+const stored = async (id: string) => (await api.listZones(true)).filter((z) => z.id === id).map(asSent)[0];
+
 export function ZoneForm({ zone, providers, back, action, onSaved, onDeleted }: Props) {
   const [name, setName] = useState("");
   const [unmade, setUnmade] = useKept<ReturnType<typeof buildPayload> | null>("zone.new", null);
@@ -524,7 +529,7 @@ export function ZoneForm({ zone, providers, back, action, onSaved, onDeleted }: 
   const shown = useRef<string | undefined>(undefined);
   // eslint-disable-next-line react-hooks/exhaustive-deps
   useEffect(() => {
-    const news = step.arrived(zone, buildPayload);
+    const news = step.arrived(zone && asSent(zone), buildPayload);
     if (zone && !news) return;
     // A new zone not made yet comes back as it was left.
     const from = news ?? unmade;
@@ -688,10 +693,8 @@ export function ZoneForm({ zone, providers, back, action, onSaved, onDeleted }: 
    * in the same commit cycle, which cancels that timer long before it fires.
    */
   const dropSave = useAutosave(zone?.id, zone?.id && name.trim() ? async () => {
-    setSaving(true);
     try {
-      await step.save(zone.id, buildPayload(), api.upsertZone);
-      await refreshZones();
+      if (await step.save(zone.id, buildPayload(), (f, at) => { setSaving(true); return api.upsertZone(f, at); }, () => stored(zone.id))) await refreshZones();
       setSaveError(null);
     } catch (e) {
       setSaveError(e);
@@ -986,7 +989,7 @@ export function ZoneForm({ zone, providers, back, action, onSaved, onDeleted }: 
               The dividers are borders on the segments, not a gap over a filled box: under glass the
               panel colour goes transparent and the fill showed through every segment.
               shortcut: assumes four presets (five segments); revisit the narrow grid if that changes. */}
-          <div role="radiogroup" aria-label="Tool preset" className="grid grid-cols-3 overflow-hidden rounded border border-[var(--color-border)] sm:flex">
+          <div role="radiogroup" aria-label="Tool preset" data-ring-in="" onKeyDown={(e) => rovingKeyDown(e, "[role=radio]") /* Enter picks: a preset replaces the tools chosen one by one */} className="grid grid-cols-3 overflow-hidden rounded border border-[var(--color-border)] sm:flex">
             {[...presets.map((p) => ({ id: p.id, label: p.label, title: p.description, pick: () => applyPreset(p) })),
               { id: "", label: tools.length ? "Custom" : "None", title: "Pick the tools one by one", pick: () => setToolsOpen(true) },
             ].map((o) => {
@@ -997,6 +1000,7 @@ export function ZoneForm({ zone, providers, back, action, onSaved, onDeleted }: 
                   type="button"
                   role="radio"
                   aria-checked={on}
+                  tabIndex={on ? 0 : -1}
                   onClick={o.pick}
                   title={o.title}
                   className={`min-w-0 flex-1 truncate border-[var(--color-border)] px-2 py-2 text-xs transition last:col-span-2 [&:nth-child(-n+3)]:border-b [&:not(:nth-child(3n)):not(:last-child)]:border-r sm:border-b-0 sm:border-r sm:last:border-r-0 ${
@@ -1585,7 +1589,7 @@ export function ZoneForm({ zone, providers, back, action, onSaved, onDeleted }: 
           </span>
         ))}
         {askDelete && zone && (
-          <ConfirmDelete name={zone.name} onConfirm={() => { setAskDelete(false); void handleDelete(); }} onCancel={() => setAskDelete(false)} />
+          <ConfirmDelete name={zone.name} detail={ZONE_GOES} onConfirm={() => { setAskDelete(false); void handleDelete(); }} onCancel={() => setAskDelete(false)} />
         )}
         {zone && (
           <button

@@ -14,6 +14,9 @@ const UNDER_WAY: &str = "multizone.db-upgrading";
 /// There when the last upgrade made no copy: one that is there is from an earlier upgrade.
 const NOT_COPIED: &str = "multizone.db-upgrade-not-copied";
 
+/// Kept this long: by then nobody goes back, and what was deleted since must not stay readable in it.
+const KEEP: std::time::Duration = std::time::Duration::from_secs(7 * 24 * 60 * 60);
+
 /// Room for the copy, for what the upgrade itself writes, and 5 GB besides.
 fn room_for(size: u64, free: Option<u64>) -> bool {
     free.is_some_and(|f| f >= size.saturating_mul(2) + 5_000_000_000)
@@ -23,7 +26,11 @@ fn room_for(size: u64, free: Option<u64>) -> bool {
 pub async fn make(pool: &SqlitePool, db: &Path) {
     // No table: a new database.
     let Ok(done) = sqlx::query_scalar::<_, i64>("SELECT version FROM _sqlx_migrations").fetch_all(pool).await else { return };
-    if done.is_empty() || MIGRATOR.iter().all(|m| done.contains(&m.version)) {
+    if done.is_empty() {
+        return;
+    }
+    if MIGRATOR.iter().all(|m| done.contains(&m.version)) {
+        forget_if_old(&db.with_file_name(COPY)).await;
         return;
     }
     let (copy, under_way) = (db.with_file_name(COPY), db.with_file_name(UNDER_WAY));
@@ -52,7 +59,11 @@ pub async fn make(pool: &SqlitePool, db: &Path) {
         tokio::fs::copy(db, &part).await?;
         // On the disk before it has its name, or a power cut could leave a copy with nothing in it. Windows wants a file
         // that is open to write for that.
-        std::fs::File::options().write(true).open(&part)?.sync_all()?;
+        let f = std::fs::File::options().write(true).open(&part)?;
+        // A copied file can keep the date of the first one: its age counts from now.
+        f.set_modified(std::time::SystemTime::now())?;
+        f.sync_all()?;
+        drop(f);
         std::fs::rename(&part, &copy)?;
         std::fs::write(&under_way, "")?;
         let _ = std::fs::remove_file(db.with_file_name(NOT_COPIED));
@@ -74,6 +85,14 @@ pub fn finished(db: &Path) {
 pub fn remove(folder: &Path) {
     for f in [COPY.to_string(), format!("{COPY}.part"), UNDER_WAY.to_string(), NOT_COPIED.to_string()] {
         let _ = std::fs::remove_file(folder.join(f));
+    }
+}
+
+/// An ordinary start. shortcut: only at a start, so an app left open for weeks keeps it until the next one.
+async fn forget_if_old(copy: &Path) {
+    let age = std::fs::metadata(copy).ok().filter(|m| m.len() > 0).and_then(|m| m.modified().ok()?.elapsed().ok());
+    if age.is_some_and(|a| a > KEEP) {
+        delete(copy).await;
     }
 }
 
@@ -178,6 +197,31 @@ mod tests {
     }
 
     #[tokio::test]
+    async fn the_copy_goes_after_a_week() {
+        let dir = tempfile::tempdir().unwrap();
+        let (file, copy) = (dir.path().join("multizone.db"), dir.path().join(COPY));
+        let aged = |file: &Path, days: u64| {
+            let then = std::time::SystemTime::now() - std::time::Duration::from_secs(days * 24 * 60 * 60);
+            std::fs::File::options().write(true).open(file).unwrap().set_modified(then).unwrap();
+        };
+        let db = older(dir.path()).await;
+        aged(&file, 8);
+        make(&db, &file).await;
+        assert!(std::fs::metadata(&copy).unwrap().modified().unwrap().elapsed().unwrap() < KEEP, "its age counts from the upgrade");
+        db.close().await;
+
+        // Ordinary starts, with nothing to upgrade.
+        let other = tempfile::tempdir().unwrap();
+        let db = crate::db::init(other.path()).await.unwrap();
+        aged(&copy, 6);
+        make(&db, &file).await;
+        assert!(copy.exists(), "still a way back");
+        aged(&copy, 8);
+        make(&db, &file).await;
+        assert!(!copy.exists());
+    }
+
+    #[tokio::test]
     async fn an_older_copy_is_not_called_the_last_ones() {
         let dir = tempfile::tempdir().unwrap();
         let (file, copy) = (dir.path().join("multizone.db"), dir.path().join(COPY));
@@ -204,7 +248,10 @@ mod tests {
         sqlx::query("BEGIN").execute(&mut other).await.unwrap();
         sqlx::query("SELECT COUNT(*) FROM chats").execute(&mut other).await.unwrap();
         sqlx::query("INSERT INTO chats (id, title, created_at, updated_at) VALUES ('d', 'Late', 0, 0)").execute(&db).await.unwrap();
-        make(&db, &file).await;
+        // The reader never lets go, so the app's ten seconds of patience end the same way as a moment's.
+        let brief = SqliteConnectOptions::new().filename(&file).busy_timeout(std::time::Duration::from_millis(100));
+        let brief = sqlx::sqlite::SqlitePoolOptions::new().max_connections(1).connect_with(brief).await.unwrap();
+        make(&brief, &file).await;
         assert!(!dir.path().join(COPY).exists() && how_to_go_back(dir.path()).is_none());
     }
 

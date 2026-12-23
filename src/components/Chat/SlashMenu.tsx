@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useRef, useState } from "react";
+import { useEffect, useMemo, useRef, useState, useId } from "react";
 import { Terminal, FileText, Loader2, Sparkles, ClipboardList, Play } from "lucide-react";
 import { useSkillCommands } from "./PromptHighlight";
 import * as api from "@/lib/tauri";
@@ -144,6 +144,16 @@ export function SlashMenu({
   // The arrow keys walk past what is in sight: the list follows.
   const list = useRef<HTMLDivElement>(null);
   useEffect(() => { list.current?.querySelector("[data-selected]")?.scrollIntoView({ block: "nearest" }); }, [cursor]);
+  // The focus stays in the message box, which says which row is picked.
+  const id = useId();
+  const open = !form && results.length > 0;
+  useEffect(() => {
+    const box = document.activeElement;
+    if (!open || !(box instanceof HTMLTextAreaElement)) return;
+    box.setAttribute("aria-controls", id);
+    box.setAttribute("aria-activedescendant", `${id}-${cursor}`);
+    return () => { box.removeAttribute("aria-controls"); box.removeAttribute("aria-activedescendant"); };
+  }, [open, cursor, id]);
 
   async function choose(e: Entry, args?: Record<string, string>) {
     if (e.kind === "builtin" || e.kind === "skill") {
@@ -266,6 +276,7 @@ export function SlashMenu({
   const row = (e: Entry, i: number, className: string, children: React.ReactNode) => (
     <button
       key={entryKey(e)}
+      id={`${id}-${i}`}
       role="option"
       aria-selected={i === cursor}
       title={entryDetail(e) ?? undefined}
@@ -287,7 +298,7 @@ export function SlashMenu({
           /{query}
           <span>{results.length} {results.length === 1 ? "match" : "matches"}</span>
         </div>
-        <div ref={list} role="listbox" aria-label="Commands and skills" className="min-h-0 overflow-y-auto">
+        <div ref={list} id={id} role="listbox" aria-label="Commands and skills" className="min-h-0 overflow-y-auto">
           {asking || results.map((e, i) => row(e, i, "mz-palette-row", (
             <>
               <span className="car" aria-hidden>›</span>
@@ -308,7 +319,7 @@ export function SlashMenu({
 
   // Bubble: the selected row takes the message bubble's gradient.
   return (
-    <div ref={list} role="listbox" aria-label="Commands and skills" className="mz-slash absolute bottom-full left-0 z-50 mb-2 max-h-72 w-full overflow-y-auto">
+    <div ref={list} id={id} role="listbox" aria-label="Commands and skills" className="mz-slash mz-fade-end absolute bottom-full left-0 z-50 mb-2 max-h-72 w-full overflow-y-auto">
       {asking || results.map((e, i) => row(e, i, "mz-slash-row", (
         <>
           {e.kind === "builtin" ? <ClipboardList size={14} /> : e.kind === "skill" ? <Sparkles size={14} /> : e.kind === "run" ? <Play size={14} /> : e.kind === "prompt" ? <Terminal size={14} /> : <FileText size={14} />}

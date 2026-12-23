@@ -120,14 +120,14 @@ pub async fn set_goal_items(app: AppHandle, id: String, items: Vec<Value>) -> Ap
 
 /// Rate (1-10), tick or comment on a card; it reaches the lead at the next check-in.
 #[tauri::command]
-pub async fn answer_goal_card(app: AppHandle, id: String, rating: Option<i64>, ticked: Option<bool>, comment: Option<String>) -> AppResult<GoalCard> {
-    goals::answer_card(&app, &id, rating, ticked, comment).await
+pub async fn answer_goal_card(app: AppHandle, id: String, rating: Option<i64>, ticked: Option<bool>, comment: Option<String>, waiting: Option<bool>) -> AppResult<GoalCard> {
+    goals::answer_card(&app, &id, rating, ticked, comment, waiting.unwrap_or(false)).await
 }
 
 /// A failed item back to pending, to start again when a worker is free (Retry on its card).
 #[tauri::command]
-pub async fn retry_goal_item(app: AppHandle, id: String, item_id: String) -> AppResult<GoalItem> {
-    goals::retry_item(&app, &id, &item_id).await
+pub async fn retry_goal_item(app: AppHandle, id: String, item_id: String, cap_usd: Option<f64>) -> AppResult<GoalItem> {
+    goals::retry_item(&app, &id, &item_id, cap_usd).await
 }
 
 /// What a goal's workers changed in its copy of the user's folder (files, lines, the patch).
@@ -136,8 +136,20 @@ pub async fn goal_changes(app: AppHandle, id: String) -> AppResult<Value> {
     goals::changes(&app, &id).await
 }
 
-/// Apply those changes to the user's folder: the user's own yes.
+/// Apply those changes to the user's folder: the user's own yes. `tree`: the one `goal_changes` gave, refused when the copy changed since.
 #[tauri::command]
-pub async fn apply_goal_changes(app: AppHandle, id: String) -> AppResult<Value> {
-    goals::apply_changes(&app, &id).await
+pub async fn apply_goal_changes(app: AppHandle, id: String, tree: Option<String>) -> AppResult<Value> {
+    goals::apply_changes(&app, &id, tree.as_deref()).await
+}
+
+/// What Merge would do for a finished code goal: `{into, from, files, merged}`.
+#[tauri::command]
+pub async fn goal_merge_preview(app: AppHandle, id: String) -> AppResult<Value> {
+    goals::merge_preview(&app, &id).await
+}
+
+/// Merge a finished code goal's branch into the branch it started from, in the user's folder: the user's own yes.
+#[tauri::command]
+pub async fn merge_goal(app: AppHandle, id: String) -> AppResult<Value> {
+    goals::merge_goal(&app, &id).await
 }

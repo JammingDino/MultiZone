@@ -15,6 +15,8 @@ export const IS_MAC =
 
 /** Display glyph for the primary modifier (⌘ on macOS, Ctrl elsewhere). */
 export const MOD = IS_MAC ? "⌘" : "Ctrl";
+/** The same in front of its key, in a menu or a sentence: ⌘C, Ctrl+C. */
+export const MOD_KEY = IS_MAC ? "⌘" : "Ctrl+";
 
 /** Actions the global handler can dispatch. */
 export type ShortcutAction =
@@ -91,7 +93,7 @@ export const CONTEXTUAL_GROUPS: ShortcutGroup[] = [
       { keys: [MOD, "+"], description: "Make the pane bigger (wider, or taller when it is in a column of its own)" },
       { keys: [MOD, "−"], description: "Make the pane smaller" },
       { keys: [MOD, "0"], description: "Even out the panes (the sidebar and workspace keep their width)" },
-      { keys: ["F6"], description: "Go to the next pane; Shift+F6 the previous one" },
+      { keys: ["F6"], description: "Go to the next pane, or to a notice with Undo while there is one; Shift+F6 the previous pane" },
     ],
   },
   {
@@ -113,6 +115,9 @@ export const CONTEXTUAL_GROUPS: ShortcutGroup[] = [
     items: [
       { keys: ["V", "P", "H", "E", "T", "K", "G", "F"], description: "Select, pen, highlighter, eraser, text, note, lasso, frame" },
       { keys: ["Space", "drag"], description: "Pan the board" },
+      { keys: [".", ","], description: "Pick the next or previous item on the board" },
+      { keys: ["Shift", ".", ","], description: "Add the next or previous item to what is picked; with Alt instead, move on from the last one added" },
+      { keys: ["C"], description: "With two items picked: join them with an arrow, from the first to the second" },
       { keys: ["←", "→", "↑", "↓"], description: "Nudge the selection one unit; with Shift, ten" },
       { keys: ["]", "["], description: "Bring the selection to the front, or send it to the back" },
       { keys: [MOD, "D"], description: "Duplicate the selection" },

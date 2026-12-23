@@ -4,12 +4,14 @@ import {
   useLayoutEffect,
   useRef,
   useState,
+  type MouseEvent,
   type ReactNode,
   type RefObject,
 } from "react";
+import { menuOpeners } from "@/lib/useDialogFocus";
 import { createPortal } from "react-dom";
 import { useDismissOnEscape } from "@/lib/useDismissOnEscape";
-import { rovingIndex, typeaheadIndex } from "@/lib/keyboard";
+import { rovingIndex, typeahead, wrapTab } from "@/lib/keyboard";
 
 /**
  * Every floating surface in the app — dropdowns, pickers, right-click menus.
@@ -118,6 +120,13 @@ export function pointRect(x: number, y: number): Rect {
   return { left: x, top: y, right: x, bottom: y, width: 0, height: 0 };
 }
 
+/** Where a menu opens: at the pointer, or under the button when it was pressed with a key, which has no place (0, 0). */
+export function menuPoint(e: MouseEvent): { x: number; y: number } {
+  if (e.type !== "click" || e.detail > 0) return { x: e.clientX, y: e.clientY };
+  const r = e.currentTarget.getBoundingClientRect();
+  return { x: r.left, y: r.bottom };
+}
+
 interface PopoverProps {
   open: boolean;
   onClose: () => void;
@@ -140,10 +149,6 @@ interface PopoverProps {
 
 const FOCUSABLE = "button:not(:disabled), [href], input:not(:disabled), select, textarea, [tabindex]:not([tabindex='-1'])";
 
-/** Letters typed in a menu within this long of each other make one word. */
-const TYPEAHEAD_MS = 700;
-let typed = { text: "", at: 0 };
-
 /**
  * Up and down the surface's controls, the way a menu goes: arrows, Home and
  * End, and typing a name jumps to it. A text field keeps its keys.
@@ -154,12 +159,7 @@ function moveFocus(e: React.KeyboardEvent<HTMLElement>) {
   const items = [...e.currentTarget.querySelectorAll<HTMLElement>(FOCUSABLE)];
   if (!items.length) return;
   const i = items.indexOf(e.target as HTMLElement);
-  let next = rovingIndex(e.key, i, items.length, "vertical");
-  if (next === null && e.key.length === 1 && e.key !== " ") {
-    typed = { text: (e.timeStamp - typed.at < TYPEAHEAD_MS ? typed.text : "") + e.key, at: e.timeStamp };
-    const hit = typeaheadIndex(items.map((el) => el.textContent ?? ""), i, typed.text);
-    next = hit === -1 ? null : hit;
-  }
+  const next = rovingIndex(e.key, i, items.length, "vertical") ?? typeahead(e, items, i);
   if (next === null) return;
   e.preventDefault();
   e.stopPropagation();
@@ -242,6 +242,8 @@ export function Popover({
     if (!open) return;
     const opener = document.activeElement as HTMLElement | null;
     if (opener?.matches("input, textarea, [contenteditable='true']")) return;
+    // A dialog opened from a row of this menu hands the focus back here, the row being gone by then.
+    if (surfaceRef.current && opener) menuOpeners.set(surfaceRef.current, opener);
     // A picker opens on what is picked, so the arrows start from there.
     const raf = requestAnimationFrame(() => {
       const s = surfaceRef.current;
@@ -283,7 +285,7 @@ export function Popover({
         // portalled contents are not inside the trigger's subtree, so a plain
         // `contains` test reads a click on a menu row as a click outside.
         data-mz-popover=""
-        onKeyDown={moveFocus}
+        onKeyDown={(e) => { wrapTab(e, e.currentTarget); moveFocus(e); }}
         className={`fixed overflow-y-auto overscroll-contain ${className}`}
         style={{
           zIndex: zIndex + 1,

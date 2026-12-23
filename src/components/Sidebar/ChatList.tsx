@@ -1,50 +1,47 @@
 import { memo, useEffect, useMemo, useRef, useState } from "react";
 import type { Chat, ChatTagLink } from "@/lib/types";
-import { MoreHorizontal, Pencil, Trash2, Sparkles, Loader2, FolderInput, FolderMinus, ChevronRight, ShieldAlert, PauseCircle, History, FileText, FileType, Columns2, SquarePlus, Replace, Download, Lock, LockOpen, LockKeyholeOpen, Zap, Layers, MessageSquarePlus, LayoutDashboard } from "lucide-react";
+import { AlertCircle, Pencil, Trash2, Sparkles, Loader2, FolderInput, FolderMinus, ShieldAlert, Pin, PinOff, CircleHelp, PauseCircle, History, FileText, FileType, Columns2, SquarePlus, Replace, Download, Lock, LockOpen, LockKeyholeOpen, Zap, Layers, MessageSquarePlus, LayoutDashboard, Archive } from "lucide-react";
 import * as api from "@/lib/tauri";
 import { useApp } from "@/store/app";
+import { liveProjects } from "@/lib/archive";
+import { archiveChat } from "@/lib/archiveActions";
+import { useAutomationRuns } from "@/lib/automationRuns";
 import { useShallow } from "zustand/react/shallow";
 import { byId } from "@/lib/byId";
 import { usePersistentSet } from "@/lib/uiState";
-import { Popover, pointRect } from "@/components/common/Popover";
 import { useChatExport } from "@/lib/useChatExport";
 import { reportError } from "@/lib/reportError";
 import { dragIntoTiles } from "@/components/Chat/Tiles";
-import { boardOf, boardTab, chatTab, focusedGroup, openTab, type TabLayout } from "@/lib/tabLayout";
+import { boardOf, boardTab, chatTab, focusedGroup, openTab } from "@/lib/tabLayout";
+import { shortTime, type SideRow } from "@/lib/sideList";
 import { phoneNow } from "@/lib/mobileLayout";
 import { lockRoot, useChatLocks } from "@/lib/chatLock";
 import { warmMarkdown } from "@/components/Renderers/Markdown";
 import { useConfirmDelete } from "@/components/common/ConfirmDelete";
 import { DeleteLockedDialog, LockDialog, RemoveLockDialog, closeLock, keptGoes } from "@/components/Chat/LockGate";
 import { useZoneById } from "@/lib/zoneById";
+import { BoardRow } from "./BoardRow";
+import { openOnPress, openedByPress, undoPress } from "./press";
+import { ContextMenu, Disclosure, MenuHead, PinMark, RowEnd, SIDEBAR_ROW, ShowMore, TitleInput, rowHeight, rowTone, useMarks } from "./rows";
 const openBoard = (id: string) => useApp.getState().updateTabLayout((l) => openTab(l, boardTab(id)));
 
 interface Props {
-  chats: Chat[];
+  /** What the list holds, in order: chats that stand by themselves, and boards. */
+  rows: SideRow[];
+  /** The branches and sub-agents under each chat. */
+  kids: Record<string, Chat[]>;
   onSelect: (id: string) => void;
-  /** Which project this list lives inside (null = ungrouped section). */
-  projectId: string | null;
-  /** Show this many top-level chats, then a "Show N more" row. */
+  /**
+   * What goes in the space before a name: "project", the colour of the project it is in; "board", a board's pencil, chats
+   * keeping the same space clear; "none", for a list with no boards in it.
+   */
+  mark: "project" | "board" | "none";
+  /** The time the rows' own are told against; changes when the day does. */
+  now: number;
+  /** Show this many rows, then a "Show N more" one. */
   limit?: number;
   /** With a limit: each "Show more" adds this many rows instead of all of them. */
   step?: number;
-}
-
-/**
- * The sidebar's one row shape (0.18.1): projects, chats, branches and the
- * "show more" line are all this height and size, so the list reads as one
- * list rather than a stack of differently-sized ones.
- */
-export const SIDEBAR_ROW = "group flex h-8 coarse:h-10 w-full cursor-pointer items-center gap-2 rounded-md px-2 text-left text-sm transition-colors";
-
-/** The sidebar's one disclosure glyph: points right when closed, down when open. */
-export function Disclosure({ open }: { open: boolean }) {
-  return (
-    <ChevronRight
-      size={13}
-      className={`shrink-0 transition-transform duration-150 ${open ? "rotate-90" : ""}`}
-    />
-  );
 }
 
 interface MenuState {
@@ -53,7 +50,7 @@ interface MenuState {
   y: number;
 }
 
-export function ChatList({ chats, onSelect, projectId, limit, step }: Props) {
+export function ChatList({ rows, kids: childrenByParent, onSelect, mark, now, limit, step }: Props) {
   const [menu, setMenu] = useState<MenuState | null>(null);
   const [extra, setExtra] = useState(0);
   const [editingId, setEditingId] = useState<string | null>(null);
@@ -67,9 +64,14 @@ export function ChatList({ chats, onSelect, projectId, limit, step }: Props) {
     })),
   );
   const zoneOf = useZoneById();
+  const marks = useMarks();
   const regenerating = useApp((s) => s.regeneratingTitles);
   const pendingApprovalByChat = useApp((s) => s.pendingApprovalByChat);
   const interruptedByChat = useApp((s) => s.interruptedByChat);
+  const questionsByChat = useApp((s) => s.questionsByChat);
+  // One string, not a row's own question: it says the same while an answer streams, so no row is asked again per word.
+  const running = useApp((s) => [...new Set([...Object.keys(s.streamingByChat), ...Object.keys(s.perspectiveStreamsByChat).filter((id) => Object.keys(s.perspectiveStreamsByChat[id]).length > 0)])].sort().join("\n"));
+  const runningIds = useMemo(() => new Set(running.split("\n")), [running]);
   const chatTagLinks = useApp((s) => s.chatTagLinks);
   const [movingTo, setMovingTo] = useState(false);
   const [boarding, setBoarding] = useState(false);
@@ -103,23 +105,6 @@ export function ChatList({ chats, onSelect, projectId, limit, step }: Props) {
     for (const l of chatTagLinks) (m[l.chatId] ??= []).push(l);
     return m;
   }, [chatTagLinks]);
-
-  // Nest branched chats under their parent. A chat is a root here if it has no
-  // parent, or its parent isn't in this list (e.g. a different project section).
-  const idSet = useMemo(() => new Set(chats.map((c) => c.id)), [chats]);
-  const childrenByParent = useMemo(() => {
-    const m: Record<string, Chat[]> = {};
-    for (const c of chats) {
-      if (c.parentChatId && idSet.has(c.parentChatId)) {
-        (m[c.parentChatId] ??= []).push(c);
-      }
-    }
-    return m;
-  }, [chats, idSet]);
-  const roots = useMemo(
-    () => chats.filter((c) => !c.parentChatId || !idSet.has(c.parentChatId)),
-    [chats, idSet],
-  );
 
   function toggleBranches(chatId: string) {
     collapsedBranches.toggle(chatId);
@@ -170,24 +155,26 @@ export function ChatList({ chats, onSelect, projectId, limit, step }: Props) {
     setMenu(null);
   }
 
+  const projectId = (menu && allChats.find((c) => c.id === menu.chatId)?.projectId) ?? null;
   const moveItems = [
     // If in a project, offer "Remove from project"
     ...(projectId !== null
       ? [{ id: null as string | null, label: "Remove from project" }]
       : []),
     // All other projects
-    ...projects
+    ...liveProjects(projects)
       .filter((p) => p.id !== projectId)
       .map((p) => ({ id: p.id, label: p.name })),
   ];
 
+  const { news: runNews } = useAutomationRuns();
   const on = useRef<RowActions>({ onSelect, openMenu, startRename, commitRename, toggleBranches });
   useEffect(() => { on.current = { onSelect, openMenu, startRename, commitRename, toggleBranches }; });
 
   const renderChat = (chat: Chat, depth: number): React.ReactNode => {
     const editing = chat.id === editingId;
     const isRegenerating = regenerating.has(chat.id);
-    const awaitingApproval = (pendingApprovalByChat[chat.id]?.length ?? 0) > 0;
+    const awaitingApproval = (pendingApprovalByChat[chat.id]?.length ?? 0) > 0 || runNews.some((n) => n.what === "waiting" && n.chatId === chat.id);
     const kids = childrenByParent[chat.id] ?? [];
     const branchesOpen = !collapsedBranches.has(chat.id);
     // A nested child is a subchat when a zone owns it, otherwise a branch. No
@@ -200,6 +187,7 @@ export function ChatList({ chats, onSelect, projectId, limit, step }: Props) {
     const lockedBy = lockRoot(allChats, chat.id);
     const lockOpen = lockedBy !== null && unlockedLocks.includes(lockedBy);
     const interrupted = interruptedByChat[chat.id];
+    const project = byId(projects, chat.projectId);
     const row = (
       <ChatRow
         chat={chat}
@@ -207,6 +195,13 @@ export function ChatList({ chats, onSelect, projectId, limit, step }: Props) {
         regenerating={isRegenerating}
         awaitingApproval={awaitingApproval}
         interrupted={interrupted && interrupted.reason !== "stopped" && !awaitingApproval ? (interrupted.reason === "outage" ? "outage" : "closed") : null}
+        running={runningIds.has(chat.id)}
+        asked={(questionsByChat[chat.id]?.length ?? 0) > 0}
+        when={shortTime(chat.updatedAt, now)}
+        pinned={mark !== "project" && !!chat.pinnedAt}
+        mark={depth > 0 ? "none" : mark === "project" && !project ? "board" : mark}
+        project={mark === "project" ? project?.name ?? null : null}
+        tint={mark === "project" && project ? marks.project(project) : null}
         kids={kids.length}
         branchesOpen={branchesOpen}
         subchatZone={subchatZone?.name ?? null}
@@ -217,7 +212,8 @@ export function ChatList({ chats, onSelect, projectId, limit, step }: Props) {
       />
     );
     return (
-      <div key={chat.id}>
+      // A branch's bar says where it hangs, so only the first row of a tree is moved in.
+      <div key={chat.id} className={depth > 0 ? "[--row-in:0rem]" : undefined}>
         {depth > 0 ? (
           <div
             className="border-l-2 pl-1"
@@ -231,28 +227,36 @@ export function ChatList({ chats, onSelect, projectId, limit, step }: Props) {
         {kids.length > 0 && branchesOpen && (
           // Indent is capped (#12): a deep sub-agent tree otherwise walked the
           // title off the right-hand edge one level at a time.
-          <div className={depth < 4 ? "ml-3" : ""}>{kids.map((k) => renderChat(k, depth + 1))}</div>
+          <div className={depth < 4 ? "ml-[calc(0.75rem+var(--row-in,0rem))]" : ""}>{kids.map((k) => renderChat(k, depth + 1))}</div>
         )}
       </div>
     );
   };
 
+  const renderRow = (r: SideRow) => {
+    if (r.chat) return renderChat(r.chat, 0);
+    const project = byId(projects, r.projectId);
+    return <BoardRow key={r.key} board={r.board} when={shortTime(r.at, now)} pinned={mark !== "project" && !!r.pinned} tint={marks.board(project)} project={project?.name ?? null}
+      editing={editingId === r.key} setEditing={setEditingId} />;
+  };
+
   const cap = (limit ?? 0) + extra;
-  const shown = useMemo(() => (limit && roots.length > cap + 1 ? roots.slice(0, cap) : roots), [limit, roots, cap]);
+  const shown = useMemo(() => (limit && rows.length > cap + 1 ? rows.slice(0, cap) : rows), [limit, rows, cap]);
   // Kept from one render to the next: a click redraws this list, and walking thousands of chats each time was a tenth of it.
   const blocks = useMemo(() => {
     /** The rows a chat takes up: itself and its open branches. */
     const openRows = (c: Chat): number =>
       1 + (collapsedBranches.ids.has(c.id) ? 0 : (childrenByParent[c.id] ?? []).reduce((n, k) => n + openRows(k), 0));
-    return blocksOf(shown).map((chats) => ({ chats, rows: chats.reduce((n, c) => n + openRows(c), 0), ids: new Set(chats.map((c) => c.id)) }));
+    return blocksOf(shown).map((rows) => ({ rows, high: rows.reduce((n, r) => n + (r.chat ? openRows(r.chat) : 1), 0), keys: new Set(rows.map((r) => r.key)) }));
   }, [shown, collapsedBranches.ids, childrenByParent]);
-  /** The chat a branch hangs under in this list. */
-  const rootOf = (id: string | null): string | null => {
-    for (let c = id ? byId(chats, id) : undefined, n = 0; c && n < 1000; c = byId(chats, c.parentChatId!), n++) if (!c.parentChatId || !idSet.has(c.parentChatId)) return c.id;
+  /** The row a chat (or a branch of it) is in here. */
+  const rootOf = (id: string): string | null => {
+    for (let c = byId(allChats, id), n = 0; c && n < 1000; c = byId(allChats, c.parentChatId), n++) if (here.has(`chat:${c.id}`)) return `chat:${c.id}`;
     return null;
   };
+  const here = useMemo(() => new Set(shown.map((r) => r.key)), [shown]);
   // The open chat (where Tab lands) and one being renamed are there wherever the list is scrolled.
-  const holds = (ids: Set<string>, id: string | null) => { const root = rootOf(id); return root !== null && ids.has(root); };
+  const holds = (keys: Set<string>, id: string | null) => { if (!id) return false; if (keys.has(id)) return true; const root = rootOf(id); return root !== null && keys.has(root); };
 
   const menuLockRoot = menu ? lockRoot(allChats, menu.chatId) : null;
   const menuLockedNow = menuLockRoot !== null && !unlockedLocks.includes(menuLockRoot);
@@ -261,31 +265,23 @@ export function ChatList({ chats, onSelect, projectId, limit, step }: Props) {
   const menuChat = menu ? allChats.find((c) => c.id === menu.chatId) : undefined;
   const menuZone = menuChat ? zoneOf(menuChat.zoneId ?? menuChat.initiatedByZoneId) : undefined;
 
-  const hidden = roots.length - shown.length;
+  const hidden = rows.length - shown.length;
 
   return (
-    <div className="flex flex-col gap-px">
+    <div className="flex flex-col">
       {blocks.map((block, i) => (
         <Block
           key={i}
-          rows={block.rows}
-          roots={block.chats.length}
+          rows={block.high}
           first={i * BLOCK * rowHeight() * useApp.getState().uiPx < window.innerHeight}
-          keep={i === Math.ceil(shown.length / BLOCK) - 1 || holds(block.ids, editingId)}
-          holds={(id) => holds(block.ids, id)}
+          keep={i === blocks.length - 1 || holds(block.keys, editingId)}
+          holds={(id) => holds(block.keys, id)}
         >
-          {() => block.chats.map((chat) => renderChat(chat, 0))}
+          {() => block.rows.map(renderRow)}
         </Block>
       ))}
-      {(hidden > 0 || (extra > 0 && limit && roots.length > limit + 1)) && (
-        <button
-          data-row=""
-          tabIndex={-1}
-          onClick={() => setExtra(hidden > 0 ? (step ? extra + step : Infinity) : 0)}
-          className={`${SIDEBAR_ROW} text-xs text-[var(--color-text-muted)] hover:bg-[var(--color-panel-hover)] hover:text-[var(--color-text)]`}
-        >
-          {hidden > 0 ? `Show ${hidden} more` : "Show less"}
-        </button>
+      {(hidden > 0 || (extra > 0 && limit && rows.length > limit + 1)) && (
+        <ShowMore hidden={hidden} onClick={() => setExtra(hidden > 0 ? (step ? extra + step : Infinity) : 0)} />
       )}
 
       {lockDialog && (lockDialog.remove
@@ -299,6 +295,7 @@ export function ChatList({ chats, onSelect, projectId, limit, step }: Props) {
           x={menu.x}
           y={menu.y}
           onClose={() => setMenu(null)}
+          head={<MenuHead projectId={projectId} />}
           items={[
             // The menu offers whichever of the two a plain click does not.
             clickReplaces
@@ -312,11 +309,11 @@ export function ChatList({ chats, onSelect, projectId, limit, step }: Props) {
                   icon: <Replace size={14} />,
                   onClick: () => { const id = menu.chatId; setMenu(null); void setActiveChat(id, "here"); },
                 },
-            {
+            ...(phoneNow() ? [] : [{
               label: "Open to the side",
               icon: <Columns2 size={14} />,
               onClick: () => { const id = menu.chatId; setMenu(null); void setActiveChat(id, "right"); },
-            },
+            }]),
             ...(menuZone
               ? [
                   {
@@ -332,10 +329,18 @@ export function ChatList({ chats, onSelect, projectId, limit, step }: Props) {
                 ]
               : []),
             {
+              label: menuChat?.pinnedAt ? "Unpin" : "Pin to the top",
+              icon: menuChat?.pinnedAt ? <PinOff size={14} /> : <Pin size={14} />,
+              onClick: () => {
+                setMenu(null);
+                void api.setChatPinned(menu.chatId, !menuChat?.pinnedAt).then(refreshChats, reportError("Couldn't pin the chat"));
+              },
+            },
+            {
               label: "Rename",
               icon: <Pencil size={14} />,
               onClick: () => {
-                const chat = chats.find((c) => c.id === menu.chatId);
+                const chat = allChats.find((c) => c.id === menu.chatId);
                 if (chat) startRename(chat);
               },
             },
@@ -422,6 +427,11 @@ export function ChatList({ chats, onSelect, projectId, limit, step }: Props) {
                   ]
                 : []),
             {
+              label: "Archive",
+              icon: <Archive size={14} />,
+              onClick: () => { const id = menu.chatId; setMenu(null); archiveChat(id); },
+            },
+            {
               label: "Delete",
               icon: <Trash2 size={14} />,
               onClick: () => (menuLockedNow ? (setDeleteLocked(menu.chatId), setMenu(null)) : onDelete(menu.chatId)),
@@ -435,17 +445,15 @@ export function ChatList({ chats, onSelect, projectId, limit, step }: Props) {
   );
 }
 
-/** Chats per block. A list of thousands only holds the blocks near the view; see `Block`. */
+/** Rows per block. A list of thousands only holds the blocks near the view; see `Block`. */
 const BLOCK = 40;
-const blocksOf = (chats: Chat[]) => Array.from({ length: Math.ceil(chats.length / BLOCK) }, (_, i) => chats.slice(i * BLOCK, (i + 1) * BLOCK));
-/** SIDEBAR_ROW's h-8, or h-10 under a finger. */
-const rowHeight = () => (matchMedia("(pointer: coarse)").matches ? 2.5 : 2); // rem
+const blocksOf = (rows: SideRow[]) => Array.from({ length: Math.ceil(rows.length / BLOCK) }, (_, i) => rows.slice(i * BLOCK, (i + 1) * BLOCK));
 
 /**
  * A block of rows that exists while it is within a screen of the view, and is an empty box of the same height otherwise.
  * 10,000 chats were 97,000 elements, which made everything from start-up to opening Settings pay for them.
  */
-function Block({ rows, roots, first, keep, holds, children }: { rows: number; roots: number; first: boolean; keep: boolean; holds: (id: string | null) => boolean; children: () => React.ReactNode }) {
+function Block({ rows, first, keep, holds, children }: { rows: number; first: boolean; keep: boolean; holds: (id: string | null) => boolean; children: () => React.ReactNode }) {
   const el = useRef<HTMLDivElement>(null);
   const [near, setNear] = useState(first);
   useEffect(() => {
@@ -466,7 +474,7 @@ function Block({ rows, roots, first, keep, holds, children }: { rows: number; ro
   const open = useApp((s) => holds(s.activeChatId));
   const there = near || keep || open;
   return (
-    <div ref={el} className="flex flex-col gap-px" style={there ? undefined : { height: `calc(${rows * rowHeight()}rem + ${roots - 1}px)` }}>
+    <div ref={el} className="flex flex-col" style={there ? undefined : { height: `${rows * rowHeight()}rem` }}>
       {there && children()}
     </div>
   );
@@ -483,39 +491,24 @@ interface RowActions {
   toggleBranches: (chatId: string) => void;
 }
 
-/**
- * A mouse press opens the chat as the button goes down, not when it comes up (R17): a click holds the button about
- * 80 ms, so the chat is on screen by the time it would have started drawing. A chat not read yet opens once its
- * messages are in, so it never shows empty first. A press that becomes a drag puts the tiles back as they were.
- */
-type Press = { id: string; layout: TabLayout; active: string | null; done?: TabLayout };
-let pressed: Press | null = null;
-function openOnPress(id: string, open: (id: string) => void) {
-  const s = useApp.getState(), p: Press = (pressed = { id, layout: s.tabLayout, active: s.activeChatId });
-  const go = () => { if (pressed !== p) return; open(id); p.done = useApp.getState().tabLayout; };
-  // Forgotten once the click that ends this press has run (it comes in the same task as the button going up).
-  const end = () => { removeEventListener("pointerup", end, true); removeEventListener("pointercancel", end, true); setTimeout(() => { if (pressed === p) pressed = null; }); };
-  addEventListener("pointerup", end, true); addEventListener("pointercancel", end, true);
-  if (s.messagesByChat[id]) go();
-  else void s.loadMessages(id).then(go, () => {});
-}
-function undoPress() {
-  const p = pressed;
-  pressed = null;
-  // Unless something else has moved the tiles since.
-  if (p?.done && useApp.getState().tabLayout === p.done) {
-    useApp.getState().updateTabLayout(() => p.layout);
-    useApp.setState({ activeChatId: p.active });
-  }
-}
-
 /** One chat. Memoized on what it shows: a list of hundreds redraws only the rows that changed. */
-const ChatRow = memo(function ChatRow({ chat, editing, regenerating, awaitingApproval, interrupted, kids, branchesOpen, subchatZone, tagLinks, lock, on, dragged }: {
+const ChatRow = memo(function ChatRow({ chat, editing, regenerating, awaitingApproval, interrupted, running, asked, when, pinned, mark, project, tint, kids, branchesOpen, subchatZone, tagLinks, lock, on, dragged }: {
   chat: Chat;
   editing: boolean;
   regenerating: boolean;
   awaitingApproval: boolean;
   interrupted: "outage" | "closed" | null;
+  /** It is answering now. */
+  running: boolean;
+  /** It asked something and waits for the answer. */
+  asked: boolean;
+  when: string;
+  /** Pinned, in a list with no Pinned heading. */
+  pinned: boolean;
+  mark: Props["mark"];
+  /** The project it is in and its colour, where the list shows that. */
+  project: string | null;
+  tint: string | null;
   kids: number;
   branchesOpen: boolean;
   subchatZone: string | null;
@@ -538,13 +531,13 @@ const ChatRow = memo(function ChatRow({ chat, editing, regenerating, awaitingApp
         dragIntoTiles(e, chatTab(chat.id), dragged, undoPress);
         // Read while the button is still going down, so the click has the messages to draw. Not under a finger: that may be a scroll.
         const s = useApp.getState();
-        if (e.pointerType === "mouse" && !e.ctrlKey && !e.metaKey && !(e.target as Element).closest("button")) openOnPress(chat.id, on.current.onSelect);
+        if (e.pointerType === "mouse" && !e.ctrlKey && !e.metaKey && !(e.target as Element).closest("button")) openOnPress(chatTab(chat.id), () => on.current.onSelect(chat.id), s.messagesByChat[chat.id] ? undefined : s.loadMessages(chat.id));
         else if (e.pointerType !== "touch" && !s.messagesByChat[chat.id]) void s.loadMessages(chat.id).then(() => warmMarkdown(useApp.getState().messagesByChat[chat.id] ?? []), () => {});
       }}
       onClick={(e) => {
         if (dragged.current) { dragged.current = false; return; }
         if (e.ctrlKey || e.metaKey) void useApp.getState().setActiveChat(chat.id, "right");
-        else if (!(pressed?.id === chat.id && pressed.done)) on.current.onSelect(chat.id);
+        else if (!openedByPress(chatTab(chat.id))) on.current.onSelect(chat.id);
         // On a phone the drawer closes once the picked chat is on screen; the chat already there changes nothing to close it on.
         if (phoneNow()) useApp.getState().setSidebarOpen(false);
       }}
@@ -557,11 +550,7 @@ const ChatRow = memo(function ChatRow({ chat, editing, regenerating, awaitingApp
       data-row-box=""
       title={chat.initiatedByZoneId ? `Sub-agent${subchatZone ? ` · ${subchatZone}` : ""}` : undefined}
       // A finger: up and down scrolls the list, sideways picks the chat up (lib/followDrag.ts).
-      className={`${SIDEBAR_ROW} select-none touch-pan-y narrow:touch-auto ${
-        active
-          ? "bg-[color-mix(in_srgb,var(--color-accent)_14%,transparent)] text-[var(--color-text)]"
-          : "text-[var(--color-text-muted)] hover:bg-[var(--color-panel-hover)] hover:text-[var(--color-text)]"
-      }`}
+      className={`${SIDEBAR_ROW} select-none touch-pan-y narrow:touch-auto ${rowTone(active)}`}
     >
       <div
         // Arrows, Enter and the menu key are the list's (Sidebar's listKeys); a
@@ -571,32 +560,39 @@ const ChatRow = memo(function ChatRow({ chat, editing, regenerating, awaitingApp
         data-row=""
         aria-current={active || undefined}
         onKeyDown={(e) => { if (e.key === "F2" && e.target === e.currentTarget) { e.preventDefault(); on.current.startRename(chat); } }}
-        className="flex min-w-0 flex-1 items-center gap-2 self-stretch"
+        className="flex min-w-0 flex-1 items-center gap-[0.5625rem] self-stretch"
       >
+      {mark !== "none" && (
+        // The project is a colour here and a name on a hover, in the row's menu and to a screen reader: a folder on every other row read as a list of folders.
+        <span role={project ? "img" : undefined} aria-label={project ? `In ${project}` : undefined} title={project ? `In ${project}` : undefined} className="flex w-4 shrink-0 items-center justify-center self-stretch">
+          {tint && <span className="h-2 w-2 rounded-[2px]" style={{ background: tint }} />}
+        </span>
+      )}
       {editing ? (
-        <TitleInput title={chat.title} onDone={(title) => on.current.commitRename(chat, title)} />
+        <TitleInput title={chat.title} label="Chat name" onDone={(title) => on.current.commitRename(chat, title)} />
       ) : (
-        <span className="min-w-0 flex-1 truncate" title={chat.title}>
+        <span className="min-w-0 flex-1 truncate" title={project ? `${chat.title}\nIn ${project}` : chat.title}>
           {chat.title}
         </span>
       )}
-      {regenerating && <Loader2 size={12} className="shrink-0 animate-spin text-[var(--color-accent)]" />}
+      {regenerating && <Loader2 role="img" aria-label="Making a new title" size={12} className="shrink-0 animate-spin text-[var(--color-accent)]" />}
       {lock && (
-        <span className="shrink-0 text-[var(--color-text-muted)]" title={lock === "open" ? "Unlocked until you lock it or restart" : "Locked"}>
+        <span role="img" aria-label={lock === "open" ? "Unlocked" : "Locked"} className="shrink-0 text-[var(--color-text-muted)]" title={lock === "open" ? "Unlocked until you lock it or restart" : "Locked"}>
           {lock === "open" ? <LockOpen size={12} /> : <Lock size={12} />}
         </span>
       )}
+      {pinned && <PinMark />}
       {/* A chat the quick assistant started (0.22.2): its tag shows as a bolt, not a dot. */}
       {!editing && tagLinks.some((t) => t.name.toLowerCase() === "quick") && (
-        <span title="Started in the quick assistant" className="shrink-0" data-testid="quick-marker">
+        <span role="img" aria-label="Started in the quick assistant" title="Started in the quick assistant" className="shrink-0" data-testid="quick-marker">
           <Zap size={11} className="text-amber-500" />
         </span>
       )}
-      {/* Tags as dots, inline, so every row is the same height. */}
+      {/* Tags as short bars, inline, so every row is the same height. Not dots: a dot says it is running. */}
       {!editing && tagLinks.some((t) => t.name.toLowerCase() !== "quick") && (
-        <span className="flex shrink-0 gap-0.5" title={tagLinks.map((t) => t.name).join(", ")}>
+        <span role="img" aria-label={`Tags: ${tagLinks.filter((t) => t.name.toLowerCase() !== "quick").map((t) => t.name).join(", ")}`} className="flex shrink-0 gap-[3px]" title={tagLinks.map((t) => t.name).join(", ")}>
           {tagLinks.filter((t) => t.name.toLowerCase() !== "quick").slice(0, 3).map((t) => (
-            <span key={t.tagId} className="h-1.5 w-1.5 rounded-full" style={{ background: t.color ?? "var(--color-text-muted)" }} />
+            <span key={t.tagId} className="h-2.5 w-[3px] rounded-full" style={{ background: t.color ?? "var(--color-text-muted)" }} />
           ))}
         </span>
       )}
@@ -604,19 +600,30 @@ const ChatRow = memo(function ChatRow({ chat, editing, regenerating, awaitingApp
           background sub-agents: without a marker here the request is
           invisible until it times out and auto-denies. */}
       {awaitingApproval && (
-        <span title="Waiting for your approval" className="shrink-0">
+        <span role="img" aria-label="Waiting for your approval" title="Waiting for your approval" className="shrink-0">
           <ShieldAlert size={13} className="animate-pulse text-amber-500" />
         </span>
+      )}
+      {asked && !awaitingApproval && (
+        <span role="img" aria-label="Waiting for your answer" title="Waiting for your answer" className="shrink-0">
+          <CircleHelp size={13} className="text-amber-500" />
+        </span>
+      )}
+      {running && !awaitingApproval && !asked && (
+        <span role="img" aria-label="Working on an answer" title="Working on an answer" className="h-[7px] w-[7px] shrink-0 rounded-full bg-[var(--color-accent)]" />
       )}
       {/* A run a crash or an outage interrupted (0.22.0): open it to resume. */}
       {interrupted && (
         <span
+          role="img"
+          aria-label={interrupted === "outage" ? "Stopped on a model error" : "Cut off when MultiZone closed"}
           title={interrupted === "outage"
-            ? "Stopped when the model couldn't be reached. Open it to carry on"
+            ? "Stopped on a model error. Open it to carry on"
             : "Cut off when MultiZone closed. Open it to carry on"}
           className="shrink-0"
         >
-          <PauseCircle size={13} className="text-amber-500" />
+          {/* As the card inside: red for a model error, amber for a pause. */}
+          {interrupted === "outage" ? <AlertCircle size={13} className="text-[var(--color-danger-ink)]" /> : <PauseCircle size={13} className="text-amber-500" />}
         </span>
       )}
       </div>
@@ -624,110 +631,14 @@ const ChatRow = memo(function ChatRow({ chat, editing, regenerating, awaitingApp
         <button
           onClick={(e) => { e.stopPropagation(); on.current.toggleBranches(chat.id); }}
           title={branchesOpen ? "Hide branches and sub-agents" : "Show branches and sub-agents"}
-          className="flex shrink-0 items-center gap-0.5 rounded px-0.5 text-2xs text-[var(--color-text-muted)] hover:text-[var(--color-text)] coarse:h-10 coarse:px-2"
+          className="flex shrink-0 items-center gap-0.5 rounded px-0.5 text-2xs text-[var(--color-text-muted)] hover:text-[var(--color-text)] h-8 min-w-8 justify-center coarse:h-11 coarse:min-w-11"
         >
           {kids}
           <Disclosure open={branchesOpen} />
         </button>
       )}
-      {!editing && <RowMore name={chat.title} onOpen={(e) => on.current.openMenu(e, chat.id, e.currentTarget)} />}
+      {!editing && <RowEnd when={when} name={chat.title} onOpen={(e) => on.current.openMenu(e, chat.id, e.currentTarget)} />}
     </div>
   );
 });
 
-/**
- * A sidebar row's menu, for whoever doesn't try the right button: there under the pointer, always there on a
- * touchscreen, which has no right button (and a long press is not something anyone finds).
- */
-export function RowMore({ name, onOpen }: { name: string; onOpen: (e: React.MouseEvent<HTMLButtonElement>) => void }) {
-  return (
-    <button
-      type="button"
-      title="More"
-      aria-label={`More for ${name}`}
-      onClick={(e) => { e.stopPropagation(); onOpen(e); }}
-      className="hidden h-5 w-5 shrink-0 items-center justify-center rounded text-[var(--color-text-muted)] hover:text-[var(--color-text)] group-hover:flex group-focus-within:flex coarse:flex coarse:h-10 coarse:w-10"
-    >
-      <MoreHorizontal size={15} />
-    </button>
-  );
-}
-
-/** Renaming in place, the old name selected so typing replaces it. `onDone(null)` is Escape. */
-function TitleInput({ title, onDone }: { title: string; onDone: (title: string | null) => void }) {
-  const [value, setValue] = useState(title);
-  return (
-    <input
-      autoFocus
-      value={value}
-      onFocus={(e) => e.target.select()}
-      onChange={(e) => setValue(e.target.value)}
-      onBlur={() => onDone(value)}
-      onKeyDown={(e) => {
-        if (e.key === "Enter") onDone(value);
-        if (e.key === "Escape") { e.stopPropagation(); onDone(null); }
-      }}
-      onClick={(e) => e.stopPropagation()}
-      className="min-w-0 flex-1 rounded bg-[var(--color-bg)] px-1 text-sm ring-1 ring-[var(--color-accent)]"
-    />
-  );
-}
-
-/** The sidebar's right-click menu, for chats and boards. */
-export function ContextMenu({
-  x,
-  y,
-  onClose,
-  items,
-  moveRef,
-}: {
-  x: number;
-  y: number;
-  onClose: () => void;
-  items: {
-    label: string;
-    icon?: React.ReactNode;
-    onClick: () => void;
-    danger?: boolean;
-    submenu?: { label: string; icon?: React.ReactNode; onClick: () => void }[];
-  }[];
-  moveRef?: React.RefObject<HTMLDivElement | null>;
-}) {
-  // Anchored on the click point and clamped to the window (#12): a right-click
-  // near the bottom of a full sidebar used to open a menu whose last entries —
-  // Delete among them — were off-screen with no way to scroll to them.
-  return (
-    <Popover open onClose={onClose} anchorRect={pointRect(x, y)} zIndex={40}
-      className="min-w-[11.25rem] rounded-md border border-[var(--color-border)] bg-[var(--color-panel)] py-1 shadow-lg">
-      <div>
-        {items.map((item, i) => (
-          <div key={i}>
-            <button
-              onClick={item.onClick}
-              className={`flex w-full items-center gap-2 px-3 py-1.5 coarse:min-h-10 text-left text-sm hover:bg-[var(--color-panel-hover)] ${
-                item.danger ? "text-[var(--color-danger-ink)]" : ""
-              }`}
-            >
-              {item.icon}
-              {item.label}
-            </button>
-            {item.submenu && (
-              <div ref={moveRef} className="border-t border-[var(--color-border)] py-0.5">
-                {item.submenu.map((sub, j) => (
-                  <button
-                    key={j}
-                    onClick={sub.onClick}
-                    className="flex w-full items-center gap-2 px-5 py-1.5 text-left text-sm text-[var(--color-text-muted)] hover:bg-[var(--color-panel-hover)] hover:text-[var(--color-text)]"
-                  >
-                    {sub.icon}
-                    {sub.label}
-                  </button>
-                ))}
-              </div>
-            )}
-          </div>
-        ))}
-      </div>
-    </Popover>
-  );
-}

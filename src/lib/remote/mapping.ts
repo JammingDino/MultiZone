@@ -238,6 +238,13 @@ export function errorMessage(body: unknown, status: number): string {
   return `Your computer answered ${status}.`;
 }
 
+const LISTS = /^\/api\/(zones|zone-library|providers|projects|tags|skills|mcp)\b/;
+
+/** What a command changed, if it is a list other windows and phones keep a copy of and edit (`useAppData` reads it again). */
+export function changesList(b: RouteBinding | undefined): { method: string; path: string } | null {
+  return b && b.method !== "GET" && LISTS.test(b.path) ? { method: b.method, path: b.path } : null;
+}
+
 /** Build the request one command becomes. Exported whole so a test can assert
  *  the URL and body a call produces without a server to send it to. */
 export function buildRequest(

@@ -473,13 +473,18 @@ pub struct Manager {
     status: Mutex<HashMap<String, ServerStatus>>,
     /// One lazy connect per server at a time (see `ensure_connected`).
     connecting: Mutex<HashMap<String, Arc<Mutex<()>>>>,
+    /// Where `npx` and the like keep the servers they download, on a system with a shell sandbox: their usual caches are writable from it.
+    caches: Option<std::path::PathBuf>,
 }
+
+/// The setting that moves each downloader's cache, and its folder in ours.
+const DOWNLOADERS: [(&str, &str); 4] = [("npm_config_cache", "npm"), ("UV_CACHE_DIR", "uv"), ("COREPACK_HOME", "corepack"), ("DENO_DIR", "deno")];
 
 static MANAGER: OnceLock<Manager> = OnceLock::new();
 
 /// Initialise the global manager. Called once at startup.
-pub fn init(db: SqlitePool, http: reqwest::Client) {
-    let _ = MANAGER.set(Manager::new(db, http));
+pub fn init(db: SqlitePool, http: reqwest::Client, data_dir: &std::path::Path) {
+    let _ = MANAGER.set(Manager { caches: crate::sandbox::AVAILABLE.then(|| data_dir.join("mcp-cache")), ..Manager::new(db, http) });
 }
 
 pub fn manager() -> &'static Manager {
@@ -492,7 +497,7 @@ impl Manager {
         // hangs until it times out. So none is kept, and nothing stays open between calls.
         let fresh = || reqwest::Client::builder().user_agent("MultiZone/0.1.0").connect_timeout(Duration::from_secs(10)).pool_max_idle_per_host(0).build();
         let http = if crate::util::on_phone() { fresh().unwrap_or(http) } else { http };
-        Manager { db, http, conns: Mutex::default(), status: Mutex::default(), connecting: Mutex::default() }
+        Manager { db, http, conns: Mutex::default(), status: Mutex::default(), connecting: Mutex::default(), caches: None }
     }
 
     #[cfg(test)]
@@ -608,54 +613,6 @@ impl Manager {
         }
     }
 
-    /// Resolve a bare program name to a concrete executable on Windows.
-    ///
-    /// `CreateProcess` (what `Command::new` ends up calling) does not do the
-    /// PATHEXT lookup a shell does, so `Command::new("npx")` fails with "program
-    /// not found" even when npx is installed — the real file is `npx.cmd`, a
-    /// batch shim, and only a literal `npx.exe` would ever be found. Node-based
-    /// MCP servers (`npx @playwright/mcp@latest`, `npx -y …`) hit this every
-    /// time. We walk PATH × PATHEXT ourselves and hand back the full path.
-    ///
-    /// Returns `None` when nothing matches, so the caller can fall through to
-    /// the original name and produce the normal spawn error.
-    #[cfg(windows)]
-    pub(crate) fn resolve_program_windows(program: &str) -> Option<std::path::PathBuf> {
-        use std::path::Path;
-
-        // An explicit path or an already-extensioned name needs no lookup.
-        if program.contains('/') || program.contains('\\') {
-            let p = Path::new(program);
-            return p.is_file().then(|| p.to_path_buf());
-        }
-
-        let exts: Vec<String> = std::env::var("PATHEXT")
-            .unwrap_or_else(|_| ".COM;.EXE;.BAT;.CMD".into())
-            .split(';')
-            .map(|e| e.trim().to_ascii_lowercase())
-            .filter(|e| !e.is_empty())
-            .collect();
-
-        if Path::new(program).extension().is_some() {
-            for dir in std::env::split_paths(&std::env::var_os("PATH")?) {
-                let cand = dir.join(program);
-                if cand.is_file() {
-                    return Some(cand);
-                }
-            }
-        }
-
-        for dir in std::env::split_paths(&std::env::var_os("PATH")?) {
-            for ext in &exts {
-                let cand = dir.join(format!("{program}{ext}"));
-                if cand.is_file() {
-                    return Some(cand);
-                }
-            }
-        }
-        None
-    }
-
     fn open_stdio(&self, server: &McpServer) -> AppResult<Connection> {
         let command = server
             .command
@@ -668,35 +625,7 @@ impl Manager {
             .split_first()
             .ok_or_else(|| AppError::Invalid("empty MCP command".into()))?;
 
-        // On Windows resolve through PATHEXT, then route batch shims (.cmd/.bat,
-        // which is what npx/npm/yarn actually are) through cmd.exe — CreateProcess
-        // cannot execute a batch file directly.
-        #[cfg(windows)]
-        let mut cmd = {
-            match Self::resolve_program_windows(program) {
-                Some(path) => {
-                    let is_batch = path
-                        .extension()
-                        .and_then(|e| e.to_str())
-                        .map(|e| {
-                            let e = e.to_ascii_lowercase();
-                            e == "cmd" || e == "bat"
-                        })
-                        .unwrap_or(false);
-                    if is_batch {
-                        let mut c = tokio::process::Command::new("cmd.exe");
-                        c.arg("/C").arg(&path);
-                        c
-                    } else {
-                        tokio::process::Command::new(&path)
-                    }
-                }
-                None => tokio::process::Command::new(program),
-            }
-        };
-        #[cfg(not(windows))]
-        let mut cmd = tokio::process::Command::new(program);
-
+        let mut cmd = crate::util::program::command(program);
         cmd.args(args)
             .stdin(std::process::Stdio::piped())
             .stdout(std::process::Stdio::piped())
@@ -707,6 +636,9 @@ impl Manager {
             .stderr(std::process::Stdio::piped())
             .kill_on_drop(true);
 
+        if let Some(caches) = &self.caches {
+            cmd.envs(DOWNLOADERS.map(|(var, folder)| (var, caches.join(folder))));
+        }
         // Optional env overrides (JSON object).
         for (k, v) in filled(server.env.as_deref()) {
             cmd.env(k, v);
@@ -729,7 +661,8 @@ impl Manager {
                      restart of the app (or of your session) to be visible."
                 ))
             } else {
-                AppError::Other(format!("failed to start MCP server '{program}': {e}"))
+                let why = Some(()).filter(|_| e.kind() == std::io::ErrorKind::InvalidInput).and_then(|_| line_break(program, args)).unwrap_or_else(|| e.to_string());
+                AppError::Other(format!("failed to start MCP server '{program}': {why}"))
             }
         })?;
         crate::util::children::track(child.id());
@@ -1316,6 +1249,22 @@ pub const TOOL_COLS: &str =
 /// A very small shell-style splitter: whitespace-separated, honouring single and
 /// double quotes. Enough for MCP command lines like
 /// `npx -y @scope/server --root "C:\\Program Files"`.
+/// Windows can't hand a `.cmd` or `.bat` file (npx is one) an argument with a line break in it, and its error doesn't say which it was.
+fn line_break(program: &str, args: &[String]) -> Option<String> {
+    let at = args.iter().position(|a| a.contains(['\r', '\n']))?;
+    // By its option, never by its value: that may be a key.
+    let option = match args[at].split_once('=') {
+        Some((name, _)) if name.starts_with('-') && !name.contains(['\r', '\n']) => Some(name),
+        _ => at.checked_sub(1).map(|i| args[i].as_str()).filter(|a| a.starts_with('-') && !a.contains('=')),
+    };
+    let named = option.map(|o| format!(" ({o})")).unwrap_or_default();
+    Some(format!(
+        "argument {}{named} has a line break in it. On Windows `{program}` starts through a .cmd file, which can't be given one. \
+         Put that argument on one line in the server's command, or start the program itself instead: `node` and the path of its .js file, or its .exe.",
+        at + 1
+    ))
+}
+
 pub(crate) fn shell_split(input: &str) -> Vec<String> {
     let mut out = Vec::new();
     let mut cur = String::new();
@@ -1425,6 +1374,29 @@ mod tests {
         let _ = std::fs::remove_file(&script);
     }
 
+    /// What `npx` and `uvx` download is kept where no sandboxed command writes, unless the server's own settings say where.
+    #[cfg(unix)]
+    #[tokio::test]
+    async fn a_server_is_downloaded_into_the_apps_own_cache() {
+        let db = sqlx::sqlite::SqlitePoolOptions::new().max_connections(1).connect("sqlite::memory:").await.unwrap();
+        let t = tempfile::tempdir().unwrap();
+        let script = t.path().join("s.sh");
+        std::fs::write(&script, "echo \"$npm_config_cache $UV_CACHE_DIR\" > \"$1.part\"; mv \"$1.part\" \"$1\"\n").unwrap();
+        let m = Manager { caches: Some(t.path().join("mcp-cache")), ..Manager::for_test(db) };
+        for (out, env, uv) in [("a", None, t.path().join("mcp-cache/uv").display().to_string()), ("b", Some(r#"{"UV_CACHE_DIR":"/mine"}"#), "/mine".into())] {
+            let out = t.path().join(out);
+            let server: McpServer = serde_json::from_value(json!({ "id": "s", "name": "s", "transport": "stdio", "command": format!("sh {} {}", script.display(), out.display()), "env": env, "enabled": true, "createdAt": 1, "updatedAt": 1 })).unwrap();
+            let _running = m.open_stdio(&server).unwrap();
+            for _ in 0..100 {
+                if out.exists() {
+                    break;
+                }
+                tokio::time::sleep(Duration::from_millis(50)).await;
+            }
+            assert_eq!(std::fs::read_to_string(&out).unwrap().trim(), format!("{} {uv}", t.path().join("mcp-cache/npm").display()));
+        }
+    }
+
     /// A stdio server that announces a changed tool list: the saved tools follow
     /// without a restart, and it counts as started before afterwards.
     #[cfg(unix)]
@@ -1432,7 +1404,7 @@ mod tests {
     async fn a_tools_list_changed_notice_refreshes_the_saved_tools() {
         let db = sqlx::sqlite::SqlitePoolOptions::new().max_connections(1).connect("sqlite::memory:").await.unwrap();
         crate::db::MIGRATOR.run(&db).await.unwrap();
-        init(db.clone(), reqwest::Client::new());
+        init(db.clone(), reqwest::Client::new(), &std::env::temp_dir());
         let script = std::env::temp_dir().join(format!("mz-mcp-changed-{}.sh", std::process::id()));
         std::fs::write(
             &script,
@@ -1502,6 +1474,27 @@ mod tests {
         assert!(parse_qualified("web_search").is_none());
         assert!(!is_mcp_tool("web_search"));
         assert!(is_mcp_tool("mcp__abcd1234__x"));
+    }
+
+    #[test]
+    fn a_line_break_is_named_by_its_argument_and_not_by_its_value() {
+        let said = |c: &str| line_break("npx", &shell_split(c));
+        assert!(said("-y server --key 'sk-1\n'").unwrap().starts_with("argument 4 (--key) has a line break"));
+        assert!(said("-y --json='{\r\n}' x").unwrap().starts_with("argument 2 (--json) has"));
+        assert!(said("server 'a\nb'").unwrap().starts_with("argument 2 has"));
+        assert!(!said("--key 'sk-1\n'").unwrap().contains("sk-1"));
+        assert_eq!(said("-y server"), None);
+    }
+
+    /// The real thing: what std refuses, and that it is told apart from other failures.
+    #[cfg(windows)]
+    #[tokio::test]
+    async fn a_batch_file_given_a_line_break_says_which_argument() {
+        let dir = tempfile::tempdir().unwrap();
+        let shim = dir.path().join("srv.cmd");
+        std::fs::write(&shim, "@echo off\r\n").unwrap();
+        let e = crate::util::program::command(shim.to_str().unwrap()).args(["a", "b\nc"]).spawn().unwrap_err();
+        assert_eq!(e.kind(), std::io::ErrorKind::InvalidInput);
     }
 
     #[test]

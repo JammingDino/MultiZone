@@ -2560,6 +2560,7 @@ mod section_tests {
         // A draft with a section off and short descriptions is smaller, and
         // says what it switched off.
         let draft = crate::commands::zones::ZoneInput {
+            updated_at: None,
             id: Some("z1".into()),
             name: "Z".into(),
             provider_id: Some("p1".into()),
@@ -2603,6 +2604,7 @@ mod section_tests {
             .execute(&pool).await.unwrap();
         sqlx::query("INSERT INTO chat_zones (chat_id, zone_id) VALUES ('c1', 'z2')").execute(&pool).await.unwrap();
         let draft = |tools: &str, agents: &str, leader: bool| crate::commands::zones::ZoneInput {
+            updated_at: None,
             id: Some("z1".into()),
             name: "Z".into(),
             provider_id: Some("p1".into()),

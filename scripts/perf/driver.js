@@ -20,7 +20,8 @@
   const $ = (s, el = document) => el.querySelector(s);
   const $$ = (s, el = document) => [...el.querySelectorAll(s)];
   // Not one in a tab behind another: those are skipped but still laid out, and can't be typed in.
-  const shown = (el) => !!el && el.getClientRects().length > 0 && !el.closest("[inert], [data-behind]");
+  // Within the page only: the app marks <html> the same way while its window is behind another program's.
+  const shown = (el) => !!el && el.getClientRects().length > 0 && !el.closest("[inert], body [data-behind]");
   const until = async (fn, ms = 20000) => { const end = now() + ms; for (;;) { const v = fn(); if (v) return v; if (now() > end) throw new Error("timed out: " + fn); await raf(); } };
 
   // Long tasks exist only in Chromium; everywhere, frames over the screen's budget count what they overran by.
@@ -62,7 +63,7 @@
   const begin = (name) => { performance.mark("mz:" + name + ":start"); return frames(); };
 
   // ── Where things are in each app. A prototype sets `window.__mzPerfAdapter` with the same members. ──
-  const covered = () => { const s = $(".mz-splash"); return !!s && s.dataset.state === "in"; };
+  const covered = () => document.documentElement.dataset.splash === "in";
   const app = {
     shell: () => shown($("main")) && $("main").childElementCount > 0,
     covered,
@@ -95,7 +96,7 @@
       const rows = a.sidebar(); note("sidebar", rows); note("sidebar seen", rows && open);
       const c = a.composer(), ready = !!c && !c.disabled; note("type", ready); note("type seen", ready && open);
       const m = !cfg.wantChat || a.anyMsg(); note("chat", m); note("chat seen", m && open);
-      note("splash gone", a.shell() && !$(".mz-splash"));
+      note("splash gone", a.shell() && document.documentElement.dataset.splash === undefined);
       if (at["chat seen"] !== undefined && at["type seen"] !== undefined && at["sidebar seen"] !== undefined) break;
     }
     for (let i = 0; i < 40 && !performance.getEntriesByName("first-contentful-paint").length; i++) await sleep(50); // reported once the pixels are out, which can be after all of the above
@@ -190,7 +191,8 @@
     const p = (type, buttons) => el.dispatchEvent(new PointerEvent(type, { bubbles: true, cancelable: true, pointerId: 1, pointerType: "mouse", button: 0, buttons }));
     const m = (type, buttons) => el.dispatchEvent(new MouseEvent(type, { bubbles: true, cancelable: true, button: 0, buttons }));
     p("pointerdown", 1); m("mousedown", 1); await sleep(80);
-    return () => { p("pointerup", 0); m("mouseup", 0); el.click(); };
+    // `detail` 1, as a mouse's click has: 0 would be the keyboard's, and open it a second time.
+    return () => { p("pointerup", 0); m("mouseup", 0); el.dispatchEvent(new PointerEvent("click", { bubbles: true, cancelable: true, pointerType: "mouse", detail: 1 })); };
   };
   const boardShown = (title) => $$("[data-board-tab]").some((b) => shown(b) && b.getAttribute("aria-label")?.startsWith(`Board ${title}.`) && shown(b.querySelector("canvas")));
   const tabs = () => $$('[data-trellis-part="tab"]').filter((t) => t.getClientRects().length > 0);
@@ -229,8 +231,103 @@
     send({ k: "heap", used: performance.memory?.usedJSHeapSize ?? null, nodes: $$("*").length, loafs: loafs.map(([s, d, w]) => [Math.round(s), Math.round(d), w]) });
   }
 
+  /** The longest the page could not answer: `pulse` ticks every 4 ms, so a longer wait between two ticks is work. Frames that only wait for
+   *  the compositor (which slows down by itself after a quarter of a second here) are not counted, as they are in `frames`. */
+  const busiest = () => { let worst = 0; const f = (gap) => { worst = Math.max(worst, gap - 4); }; ticks.add(f); return () => { ticks.delete(f); return worst; }; };
+  /** Everything a person can see change, for the steps of `move`: a visible element added or changed, a layout shift, an animation (not a colour fading) or a
+   *  picture coming in. Read once a frame is out, when asking where things are costs no layout. */
+  const changes = () => {
+    let stop = false, last = 0, shift = 0; const seen = new Set();
+    const mo = new MutationObserver((l) => l.forEach((m) => { for (const n of m.addedNodes.length ? m.addedNodes : [m.target]) seen.add(n.nodeType === 1 ? n : n.parentElement); }));
+    mo.observe(document.body, { childList: true, characterData: true, attributes: true, subtree: true });
+    const late = () => (last = now()), kinds = ["animationend", "load"];
+    kinds.forEach((k) => document.addEventListener(k, late, true));
+    const inView = (el) => { if (!el?.isConnected || el.closest("[inert], [data-behind]")) return false; const b = el.getBoundingClientRect(); return b.width > 0 && b.height > 0 && b.bottom > 0 && b.top < innerHeight && b.right > 0 && b.left < innerWidth; };
+    const po = new PerformanceObserver((l) => l.getEntries().forEach((e) => { shift += e.value; last = Math.max(last, e.startTime); }));
+    try { po.observe({ type: "layout-shift" }); } catch { /* WebKit */ }
+    void (async () => { while (!stop) { const t = await painted(); if ([...seen].some(inView)) last = Math.max(last, t); seen.clear(); } })();
+    return () => { stop = true; mo.disconnect(); po.disconnect(); kinds.forEach((k) => document.removeEventListener(k, late, true)); return { last, shift }; };
+  };
+  /** How strongly an element shows, with everything it stands in: a pane still fading in can't be read yet. */
+  const strength = (el) => { let o = 1; for (let e = el; e; e = e.parentElement) o *= +getComputedStyle(e).opacity; return o; };
+  /** One move, as a hand makes it: from the button going down (for 80 ms) to the first frame with the right thing on it (`seen`), to that
+   *  thing at full strength (`full`), to the last thing that changes on screen, with the longest stretch of work between. `ready`: when the
+   *  message box has the keyboard. */
+  async function move(name, el, done, chat = false) {
+    if (!el) return void send({ k: "fail", name, why: "nothing to press" });
+    el.scrollIntoView({ block: "nearest" }); await sleep(50);
+    const watch = changes(), a = A();
+    await raf(); await raf();
+    const busy = busiest(), t0 = now(); let seen = 0, full = 0, ready = 0, up = 0;
+    const whole = () => [a.thread(), a.composer(), a.dialog(), ...$$("h1")].every((e) => !e || !shown(e) || strength(e) >= 0.95);
+    performance.mark("mz:" + name + ":start");
+    const looking = (async () => {
+      while (now() - t0 < 8000 && !(full && (ready || !chat || now() - t0 > 1000))) {
+        await raf();
+        const there = !!seen || done(), solid = !full && there && whole(), typing = chat && !ready && document.activeElement === a.composer() && !document.activeElement.disabled;
+        const t = await drawn();
+        if (there && !seen) { seen = t; performance.mark("mz:" + name + ":end"); }
+        if (solid) full = t;
+        if (typing) ready = t;
+      }
+    })();
+    const release = await press(el); up = now(); release();
+    await looking;
+    if (!full) { watch(); busy(); return void send({ k: "fail", name, why: "never shown" }); }
+    await sleep(700);
+    const { last, shift } = watch();
+    send({ k: "move", name, held: +(up - t0).toFixed(1), seen: +(seen - t0).toFixed(1), full: +(full - t0).toFixed(1), up: +(seen - up).toFixed(1), settled: +(Math.max(last, full) - t0).toFixed(1), busy: +busy().toFixed(1), shift: +shift.toFixed(4), ready: ready ? +(ready - t0).toFixed(1) : null });
+  }
+
+  /** T203's steps (perf.mjs --steps move): short, long and heavy chats, a project, boards, Settings and home, each new and seen, and back. */
+  async function moves() {
+    const a = A(), base = cfg.move.base;
+    await until(() => a.sidebar() && a.composer() && !a.covered());
+    await sleep(2500);
+    // The chat's last turn is drawn, in the view and at the bottom of it: a chat shown at the wrong place is not shown yet.
+    const chatShown = (c) => () => { const t = a.thread(); return !!t && a.msg(c.last) && t.scrollHeight - t.scrollTop - t.clientHeight < 4; };
+    const go = (name, c) => move(name, a.row(c.title), chatShown(c), true);
+    await go("first: short chat, new", base); await sleep(400);
+    for (const [kind, list] of Object.entries(cfg.move.kinds)) for (const c of list) {
+      await go(`${kind} chat, new`, c); await sleep(300);
+      await go("back to a short chat", base); await sleep(300);
+      await go(`${kind} chat, seen`, c); await sleep(300);
+      await go("back to a short chat", base); await sleep(300);
+    }
+    for (const seen of [0, 1, 1, 1]) for (const b of cfg.move.boards) {
+      await move(`board, ${seen ? "seen" : "new"}`, a.row(b), () => boardShown(b)); await sleep(800);
+      await go("board to a chat", base); await sleep(400);
+    }
+    const esc = () => a.dialog().dispatchEvent(new KeyboardEvent("keydown", { key: "Escape", bubbles: true, cancelable: true }));
+    const closed = async (name) => { const s = changes(); await raf(); const f = busiest(); const t0 = now(); esc(); let t = 0; while (now() - t0 < 5000) { await raf(); const ok = !a.dialog(); t = await drawn(); if (ok) break; } await sleep(600); const { last, shift } = s(); send({ k: "move", name, held: 0, up: +(t - t0).toFixed(1), seen: +(t - t0).toFixed(1), settled: +(Math.max(last, t) - t0).toFixed(1), busy: +f().toFixed(1), shift: +shift.toFixed(4), ready: null }); };
+    for (let r = 0; r < 4; r++) {
+      await move(`Settings, ${r ? "seen" : "new"}`, a.button("Settings"), () => a.dialog()?.querySelector("button, input")); await sleep(400);
+      await closed("Settings closed"); await sleep(300);
+    }
+    const folder = () => $$('[data-row][aria-expanded]').find((r) => r.textContent.trim().startsWith(cfg.move.project));
+    for (let r = 0; r < 4; r++) {
+      const f = folder(); if (!f) { send({ k: "fail", name: "project", why: "no folder" }); break; }
+      const was = f.getAttribute("aria-expanded");
+      await move(`project ${was === "true" ? "folded" : "unfolded"} in the sidebar`, f, () => folder().getAttribute("aria-expanded") !== was); await sleep(300);
+    }
+    for (let r = 0; r < 4; r++) {
+      const b = folder().getBoundingClientRect();
+      folder().dispatchEvent(new MouseEvent("contextmenu", { bubbles: true, cancelable: true, clientX: b.left + 24, clientY: b.bottom }));
+      const item = await until(() => $$("button").find((x) => x.textContent.trim() === "Open project" && shown(x)));
+      await sleep(300);
+      await move(`project page, ${r ? "seen" : "new"}`, item, () => a.dialog() && [...a.dialog().querySelectorAll("input")].some((i) => i.value === cfg.move.project)); await sleep(400);
+      await closed("project page closed"); await sleep(300);
+    }
+    for (let r = 0; r < 4; r++) {
+      await move(`home, ${r ? "seen" : "new"}`, $$('button[aria-label="New chat"]').find(shown), () => $$("h1").some(shown)); await sleep(400);
+      await go("home to a chat", base); await sleep(400);
+    }
+    send({ k: "heap", used: performance.memory?.usedJSHeapSize ?? null, nodes: $$("*").length });
+  }
+
   async function use() {
     const a = A();
+    if (cfg.steps === "move") return moves();
     if (cfg.steps === "long") return long();
     await until(() => a.sidebar() && a.composer() && !a.covered());
     await sleep(2500);
@@ -299,11 +396,13 @@
 
   // One pixel that always moves. With nothing to draw the browser stops making frames and takes up to 80 ms to start again, which is
   // its power saving, not the app: without this a key read 12 to 55 ms for 4 ms of work.
+  const ticks = new Set();
   const pulse = () => {
     const e = document.createElement("i"); let n = 0;
     e.style.cssText = "position:fixed;left:0;top:0;width:1px;height:1px;background:#888;will-change:transform";
     document.documentElement.append(e);
-    const tick = () => { e.style.transform = (n ^= 1) ? "translateX(1px)" : "none"; setTimeout(tick, 4); };
+    let last = now();
+    const tick = () => { const t = now(); ticks.forEach((f) => f(t - last)); last = t; e.style.transform = (n ^= 1) ? "translateX(1px)" : "none"; setTimeout(tick, 4); };
     tick();
   };
 

@@ -211,7 +211,7 @@ tauri-plugin-window-state = "~2.4"
 security-framework = "3"
 # F_GETPATH (`own_data`). In the tree under nearly everything.
 libc = "0.2"
-objc2-app-kit = { version = "0.3", default-features = false, features = ["std", "NSPasteboard"] }
+objc2-app-kit = { version = "0.3", default-features = false, features = ["std", "NSPasteboard", "NSWindow", "NSResponder", "objc2-core-foundation"] }
 objc2-foundation = { version = "0.3", default-features = false, features = ["std", "NSArray", "NSString"] }
 # Already in the build through tauri: its 2.11 clears window effects on Windows only.
 window-vibrancy = "0.6"
@@ -222,12 +222,14 @@ webview2-com = "0.38"
 winapi-util = "0.1.11"
 windows-core = "0.61"
 # What the window's processes use (speed.rs) and whether anything of it shows (background.rs). In the tree under Tauri.
-windows = { version = "0.61", features = ["Win32_Foundation", "Win32_System_ProcessStatus", "Win32_System_Threading", "Win32_UI_WindowsAndMessaging", "Data_Xml_Dom", "UI_Notifications", "Win32_System_Power", "Win32_System_Com", "Win32_UI_Shell", "Win32_UI_Shell_Common", "Win32_UI_Shell_PropertiesSystem", "Win32_Storage_EnhancedStorage", "Win32_Storage_FileSystem", "Win32_System_Com_StructuredStorage", "Win32_System_Variant"] }
+windows = { version = "0.61", features = ["Win32_Foundation", "Win32_Graphics_Dwm", "Win32_System_ProcessStatus", "Win32_System_Threading", "Win32_UI_WindowsAndMessaging", "Data_Xml_Dom", "UI_Notifications", "Win32_System_Power", "Win32_System_Com", "Win32_UI_Shell", "Win32_UI_Shell_Common", "Win32_UI_Shell_PropertiesSystem", "Win32_Storage_EnhancedStorage", "Win32_Storage_FileSystem", "Win32_System_Com_StructuredStorage", "Win32_System_Variant"] }
 
 [dev-dependencies]
 # Checkpoint tests write real files and restore them — the behaviour under test
 # is filesystem behaviour, so a mock of it would prove nothing.
 tempfile = "3"
+# For `test_sqlite.rs` only; the version sqlx already builds.
+libsqlite3-sys = "0.30"
 
 [features]
 default = ["custom-protocol"]
@@ -244,6 +246,14 @@ custom-protocol = ["tauri/custom-protocol"]
 [profile.dev.package.sha2]
 opt-level = 3
 [profile.dev.package.hmac]
+opt-level = 3
+# SQLite and sqlx too: most tests make a database by running every migration, which took about
+# 4 s each with SQLite unoptimised. They are built once and then cached, so a rebuild pays nothing.
+[profile.dev.package.libsqlite3-sys]
+opt-level = 3
+[profile.dev.package.sqlx-core]
+opt-level = 3
+[profile.dev.package.sqlx-sqlite]
 opt-level = 3
 
 [profile.release]

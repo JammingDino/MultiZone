@@ -3,15 +3,16 @@
 // notes and text, moves and erases items, and sees everyone's cursors. Saves merge with everyone else's
 // (src/lib/boardLive.ts); undo takes back only the guest's own edits. A guest's token works on
 // /api/guest/… only.
-import { bounds, cleanItems, undrawn, eraseAt, fitView, hits, moveItem, toBoard, zoomAt, type View } from "@/lib/board";
-import { LiveSync, merge3, personColour, withIds } from "@/lib/boardLive";
+import { bounds, cleanItems, undrawn, eraseAt, fitView, hits, inlineTex, moveItem, toBoard, zoomAt, type View } from "@/lib/board";
+import { isUnreachable, LiveSync, merge3, personColour, withIds } from "@/lib/boardLive";
 import { joinPages, newPageId, normPages, splitPages, type BoardPage } from "@/lib/boardPages";
 import { paintItem, paintPaper } from "@/components/Board/paint";
 import { paintCursors, throttleLast, type SeenCursor } from "@/components/Board/livePaint";
 import type { BoardCursor, BoardItem, BoardPaper } from "@/lib/types";
+import { plainError } from "@/lib/errors";
 import { emptyAsk, onStream, stripThink, type HostAsk } from "@/lib/hostAsk";
 import type { GuestCards } from "./cards";
-import { CHATS, CODE, codeIn, forgetChat, fromBoard, joinedChats, keepChat, leaveBoard, TOKEN } from "./chats";
+import { CHATS, CODE, codeIn, forgetChat, fromBoard, joinedChats, keepChat, leaveBoard, linkCode, TOKEN } from "./chats";
 import { reread } from "./thread";
 import { BOARD_KEY as KEY, keepWho, remember, who } from "./who";
 
@@ -49,11 +50,15 @@ let tap: { id: number; sx: number; sy: number; at: number; box: Box; was: boolea
 const stored = () => { try { return JSON.parse(localStorage.getItem(KEY) ?? "null") as { token: string; code: string } | null; } catch { return null; } };
 const store = (v: { token: string; code: string } | null) => { try { if (v) localStorage.setItem(KEY, JSON.stringify(v)); else localStorage.removeItem(KEY); } catch { /* private window */ } };
 
+/** The words `isUnreachable` (boardLive.ts) knows: an edit then waits for the host. */
+const AWAY = "Couldn't reach the host just now. Try again in a moment.";
+
 async function call(method: string, path: string, body?: unknown, chats?: string) {
-  const r = await fetch(API + path, { method, headers: { "Content-Type": "application/json", ...(token ? { Authorization: `Bearer ${token}` } : {}), ...(chats ? { "X-Guest-Chats": chats } : {}) }, body: body === undefined ? undefined : JSON.stringify(body) });
+  const r = await fetch(API + path, { method, headers: { "Content-Type": "application/json", ...(token ? { Authorization: `Bearer ${token}` } : {}), ...(chats ? { "X-Guest-Chats": chats } : {}) }, body: body === undefined ? undefined : JSON.stringify(body) }).catch(() => { throw new Error(AWAY); });
   const j = r.status === 204 ? {} : await r.json().catch(() => ({}));
   if (r.status === 401) { ended(); throw new Error("ended"); }
-  if (!r.ok) throw new Error(j.error ?? `HTTP ${r.status}`);
+  if (r.status === 502 || r.status === 504) throw new Error(AWAY); // something in between, answering for a host that is away
+  if (!r.ok) throw new Error(j.error ? plainError(j.error) : `HTTP ${r.status}`);
   return j;
 }
 
@@ -97,11 +102,25 @@ function draw() {
   ctx.lineCap = ctx.lineJoin = "round";
   paintPaper(ctx, paper, view, c.clientWidth, c.clientHeight, ink());
   const shown = pageItems();
-  for (const it of shown) paintItem(ctx, it, ink());
+  for (const it of shown) if (!isTypeset(it)) paintItem(ctx, it, ink());
+  typeset(shown);
   cards?.show(shown, open, joinedChats(), view);
   const top = overCards(shown, dpr) ?? ctx;
   marks(top, dpr, shown);
   (window as unknown as { __guestBoard?: unknown }).__guestBoard = { items, cursors: [...cursors.values()].map((x) => x.name), cursorSel: [...cursors.values()].flatMap((x) => x.sel), me, sel, view }; // read by the test scripts
+}
+let maths: typeof import("./maths") | null = null, fetching = false;
+/** Its words are the typeset layer's, as the board's own page has it (a note's paper is still painted). */
+const isTypeset = (it: BoardItem) => !!maths && it.t !== "note" && (it.t === "math" || !!inlineTex(it));
+function typeset(shown: BoardItem[]) {
+  if (!maths) {
+    if (fetching || !shown.some((it) => it.t === "math" || inlineTex(it))) return;
+    fetching = true;
+    void import("./maths").then((m) => { maths = m; redraw(); }, () => { fetching = false; });
+    return;
+  }
+  if (maths.showMaths($("maths"), shown, view, ink())) redraw();
+  if (document.fonts.status === "loading") void document.fonts.ready.then(redraw); // measured again in KaTeX's own letters
 }
 /** With chats open: a canvas above them, with what was drawn on them. */
 function overCards(shown: BoardItem[], dpr: number): CanvasRenderingContext2D | null {
@@ -126,7 +145,7 @@ function overCards(shown: BoardItem[], dpr: number): CanvasRenderingContext2D | 
     ctx.beginPath();
     for (const k of on) ctx.roundRect(k.x, k.y, k.w, k.h, Math.min(12, k.w / 4, k.h / 4));
     ctx.clip();
-    for (const it of over) paintItem(ctx, it, ink());
+    for (const it of over) if (!isTypeset(it)) paintItem(ctx, it, ink());
     ctx.restore();
   }
   return ctx;
@@ -347,7 +366,7 @@ async function useLink(e: Event) {
     if (asked !== box) return;
     if (box?.u && open[box.u] === r.chatId) closeOffer();
     else { f.value = ""; err.textContent = Object.values(open).includes(r.chatId) ? "That chat is in another box here. It's open now." : "You're in that chat now, but it isn't on this board."; }
-  } catch (x) { err.textContent = (x instanceof Error ? x.message : String(x)).replace(/^not found: t/, "T"); }
+  } catch (x) { err.textContent = (x instanceof Error ? x.message : String(x)); }
 }
 function letGo() {
   if (!drag) return;
@@ -467,8 +486,8 @@ async function loadMessages() {
   const got = await Promise.all([call("GET", "/api/guest/me"), call("GET", "/api/guest/messages")]).catch(() => null);
   if (got) { ask = reread(ask, ...got); drawAsk(); }
 }
-function drawAsk() {
-  const log = $("log"), follow = log.scrollHeight - log.scrollTop - log.clientHeight < 40;
+function drawAsk(toEnd = false) {
+  const log = $("log"), follow = toEnd || log.scrollHeight - log.scrollTop - log.clientHeight < 40;
   log.replaceChildren(...ask.msgs.map((m) => {
     const d = document.createElement("div");
     const who = document.createElement("div");
@@ -489,6 +508,7 @@ function ended() {
   cards = null;
   open = {};
   closeOffer();
+  token = "";
   store(null);
   $("room").classList.add("hidden");
   $("join").classList.add("hidden");
@@ -513,8 +533,10 @@ function listen() {
     askTimer ||= window.setTimeout(() => { askTimer = 0; drawAsk(); }, 100);
   });
   // On every (re)connect, and when the page fell behind: what was missed may be a whole answer.
-  for (const name of ["ready", "lagged"]) es.addEventListener(name, () => void loadMessages());
+  for (const name of ["ready", "lagged"]) es.addEventListener(name, () => { if ($("notice").textContent === AWAY) $("notice").classList.add("hidden"); void loadMessages(); sync.pull(); });
   es.addEventListener("ended", ended);
+  // The browser tries again by itself, but gives up when something in between answers for the host.
+  es.onerror = (e) => { if ((e.target as EventSource).readyState === EventSource.CLOSED && token) window.setTimeout(listen, 5000); };
 }
 
 async function enter() {
@@ -524,10 +546,13 @@ async function enter() {
     local: () => ({ items, pages }),
     apply: (list, ps) => { items = list; pages = ps; page = Math.min(page, pages.length - 1); const here = new Set(pageItems().map((i) => i.u)); sel = sel.filter((u) => here.has(u)); redraw(); },
     idle: () => !drag,
+    offline: (on) => { if (on) say("Can't reach the host just now. Keep this page open: what you draw is saved when it answers."); else $("notice").classList.add("hidden"); },
     error: (e) => { const n = $("notice"); n.textContent = String(e instanceof Error ? e.message : e); n.classList.remove("hidden"); },
   });
   $("join").classList.add("hidden");
   $("room").classList.remove("hidden");
+  $("cv").style.pointerEvents = "none"; // the second tap of a double tap on Join draws no dot
+  setTimeout(() => { $("cv").style.pointerEvents = ""; }, 400);
   await loadBoard(true);
   void call("GET", "/api/guest/me").then(keyBox).catch(() => {});
   listen();
@@ -570,15 +595,15 @@ function setup() {
     if (key) call("POST", "/api/guest/key", { key }).then(keyBox).catch((err) => { const n = $("notice"); n.textContent = err.message; n.classList.remove("hidden"); });
   };
   $("keyOff").onclick = () => void call("DELETE", "/api/guest/key").then(() => call("GET", "/api/guest/me")).then(keyBox).catch(() => {});
-  $("askBtn").onclick = () => { const a = $("ask"); a.classList.toggle("hidden"); $("askBtn").setAttribute("aria-pressed", String(!a.classList.contains("hidden"))); };
+  $("askBtn").onclick = () => { const a = $("ask"); a.classList.toggle("hidden"); $("askBtn").setAttribute("aria-pressed", String(!a.classList.contains("hidden"))); drawAsk(true); /* hidden, it could not scroll: it opens at the latest */ };
   $("say").onsubmit = (e) => {
     e.preventDefault();
-    const t = $<HTMLTextAreaElement>("text"), text = t.value.trim();
+    const t = $<HTMLTextAreaElement>("text"), sent = t.value, text = sent.trim();
     if (!text) return;
     if (asking) return; // a double click asks once
     asking = true;
     $("notice").classList.add("hidden");
-    call("POST", "/api/guest/messages", { text }).then(() => { t.value = ""; }).catch((err) => say(err.message)).finally(() => { asking = false; });
+    call("POST", "/api/guest/messages", { text }).then(() => { if (t.value.startsWith(sent)) t.value = t.value.slice(sent.length); drawAsk(true); }).catch((err) => say(err.message)).finally(() => { asking = false; });
   };
   $("joinForm").onsubmit = async (e) => {
     e.preventDefault();
@@ -593,9 +618,15 @@ function setup() {
     } catch (err) { $("joinErr").textContent = err instanceof Error ? err.message : String(err); }
   };
   ($<HTMLInputElement>("name")).value = who().name; // from last time
-  const code = decodeURIComponent(location.hash.slice(1));
-  const kept = stored();
-  if (kept && (!code || kept.code === code)) { token = kept.token; void enter().catch(() => { token = ""; store(null); $("ended").classList.add("hidden"); $("join").classList.remove("hidden"); }); }
+  const code = linkCode(), kept = stored();
+  const again = () => void enter().catch((e) => {
+    if (token && isUnreachable(e)) { say("Can't reach the host just now. This page keeps trying."); window.setTimeout(again, 4000); return; } // the invite is kept
+    token = "";
+    store(null);
+    $("ended").classList.add("hidden");
+    $("join").classList.remove("hidden");
+  });
+  if (kept && (!code || kept.code === code)) { token = kept.token; again(); }
   else { ($<HTMLInputElement>("code")).value = code; $("join").classList.remove("hidden"); }
 }
 

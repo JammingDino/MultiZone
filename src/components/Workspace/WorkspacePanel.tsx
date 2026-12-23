@@ -7,6 +7,7 @@ import { useIsNarrow } from "@/lib/useIsNarrow";
 import { EmptyState } from "@/components/common/EmptyState";
 import { ResizeHandle, usePanelWidth } from "@/components/common/ResizeHandle";
 import { useBackDismiss } from "@/lib/useBackDismiss";
+import { dropTaps } from "@/lib/mobileLayout";
 import { usePersistentChoice } from "@/lib/uiState";
 import { reportError } from "@/lib/reportError";
 import { Toggle } from "@/components/common/Toggle";
@@ -51,6 +52,7 @@ export function WorkspacePanel() {
   const setOpen = useApp((s) => s.setWorkspaceOpen);
   const narrow = useIsNarrow();
   useBackDismiss(narrow && open, () => setOpen(false));
+  useEffect(() => (narrow && open ? () => dropTaps() : undefined), [narrow, open]);
   // The column's width is the user's (0.17.10); a file open in the viewer wants
   // more than the 340px it started at.
   const size = usePanelWidth("workspaceWidth", 360, 260);
@@ -206,7 +208,7 @@ function PanelBody({ chatId, onClose }: { chatId: string; onClose: () => void })
             onClick={() => setTab(t.id)}
             aria-pressed={tab === t.id}
             title={t.title}
-            className={`relative flex h-9 coarse:h-11 flex-1 items-center justify-center gap-1.5 border-b-2 text-2xs ${
+            className={`relative flex h-9 coarse:h-11 min-w-0 flex-1 items-center justify-center gap-1.5 border-b-2 text-2xs narrow:flex-col narrow:gap-0.5 ${
               tab === t.id
                 ? "border-[var(--color-accent)] font-medium text-[var(--color-text)]"
                 : "border-transparent text-[var(--color-text-muted)] hover:bg-[var(--color-panel-hover)] hover:text-[var(--color-text)]"
@@ -223,6 +225,13 @@ function PanelBody({ chatId, onClose }: { chatId: string; onClose: () => void })
       <SectionBody chatId={chatId} section={tab} />
     </>
   );
+}
+
+const SCROLLER = "min-h-0 flex-1 overflow-y-auto overscroll-contain px-2.5 py-2.5 text-xs";
+
+/** Study, about a project rather than a chat: the one section with something to show before the first chat. */
+export function StudySection({ projectId }: { projectId: string }) {
+  return <div className={SCROLLER}><StudyPanel key={projectId} projectId={projectId} /></div>;
 }
 
 /**
@@ -242,18 +251,16 @@ export function SectionBody({ chatId, section }: { chatId: string; section: Work
         <TerminalPanel key={chatId} chatId={chatId} embedded />
       </div>
     );
+  if (section === "study" && studyProjectId) return <StudySection projectId={studyProjectId} />;
   return (
-    <div className="min-h-0 flex-1 overflow-y-auto overscroll-contain px-2.5 py-2.5 text-xs">
+    <div className={SCROLLER}>
       {section === "chat" && <ChatSection chatId={chatId} />}
       {section === "plan" && <PlanSection chatId={chatId} />}
-      {section === "study" &&
-        (studyProjectId ? (
-          <StudyPanel projectId={studyProjectId} />
-        ) : (
-          <EmptyState icon={<GraduationCap size={16} />} title="Not in a study project">
-            Study shows a project's notes and reading list. Put this chat in a study project to see them.
-          </EmptyState>
-        ))}
+      {section === "study" && (
+        <EmptyState icon={<GraduationCap size={16} />} title="Not in a study project">
+          Study shows a project's sources, flashcards, quizzes and cheat sheets. Put this chat in a study project to see them.
+        </EmptyState>
+      )}
       {section === "review" && (
         <ReviewQueue chatId={chatId} embedded empty={<EmptyState icon={<ClipboardCheck size={16} />} title="Nothing to review">Edits waiting for your yes show here.</EmptyState>} />
       )}

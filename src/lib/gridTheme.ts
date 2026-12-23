@@ -89,6 +89,16 @@ export interface LookColours {
   node: string;
   /** A goal's or automation's frame: `a` of `tint` over the board's paper. */
   tint: string; a: number;
+  /** A notebook's ground, the line being played on it, the quieter words there, and each speaker's colour with the same as words. */
+  note: string; noteRow: string; noteMute: string; speakers: { fill: string; ink: string }[];
+}
+/** Who speaks, in the order they are first heard: as the bars of a notebook's strip and, dark or deep enough to read, their names. */
+export const SPEAKERS = ["#4fb3f6", "#f5b94a", "#49c990", "#dd86ee", "#f4808f", "#9a9bf7"];
+/** `c` taken towards black or white, whichever reads on every one of `on`, until it does at `least` to 1. */
+export function strong(c: string, on: string[], least: number): string {
+  const to = contrast("#000000", on[0]!) > contrast("#ffffff", on[0]!) ? "#000000" : "#ffffff";
+  for (let k = 0; k < 1; k += 0.04) { const x = mix(c, to, k); if (on.every((b) => contrast(x, b) >= least)) return x; }
+  return to;
 }
 export function lookColours(look: GridLook, p: GridPalette): LookColours {
   const dark = p.mode === "dark", ask = gridTone("needs", p), work = gridTone("working", p).edge;
@@ -99,10 +109,16 @@ export function lookColours(look: GridLook, p: GridPalette): LookColours {
   const reads = (want: string, on: string[]) => { const c = accentInkOn(want, on); return on.every((b) => contrast(c, b) >= 4.5) ? c : p.text; };
   // An accent near the "needs you" amber (Ember, Paper, High contrast) fills nothing with itself, as on the chat cards: the filled cards stay for what needs you.
   const { fill, ink } = accentButton(work);
+  const note = look === "chat" ? mix(p.panel, p.accent, 0.09) : card, noteRow = mix(note, p.accent, 0.24), speakers = SPEAKERS.map((c) => ({ fill: strong(c, [note], 3), ink: strong(c, [note, noteRow], 4.5) }));
   const needs = dark ? { fill: ask.edge, ink: "#1b1303" } : accentButton(ask.edge); // on light, deep enough for white
   return { card, text: reads(p.text, [card]), mute: reads(p.textMuted, look === "colour" ? [card, node, row("idle")] : look === "glance" ? [card] : [card, ...STATES.map((s) => gridTone(s, p).fill)]), word: (s) => reads(gridTone(s, p).word, under(s)), under, solid: fill, onSolid: ink, needs: needs.fill, onNeeds: needs.ink, node,
-    tint: look === "colour" ? p.accent : look === "glance" ? p.panel : p.bg, a: look === "colour" ? 0.11 : look === "glance" ? 0.62 : 0 };
+    tint: look === "colour" ? p.accent : look === "glance" ? p.panel : p.bg, a: look === "colour" ? 0.11 : look === "glance" ? 0.62 : 0,
+    note, noteRow, noteMute: strong(p.textMuted, [note, noteRow], 4.5), speakers };
 }
+
+/** A colour someone picked as a small mark in a list (a project's square, folder or pen): itself where it shows at 3 to 1 on a row
+ *  and on one under the pointer, else darkened (lightened on a dark theme) until it does. The colour itself is kept everywhere else. */
+export const markInk = (colour: string, p: GridPalette) => strong(colour, [p.panel, p.panelHover], 3);
 
 /**
  * Every state's colours as CSS: an element says its state (`data-tone`) and wears `--gc-…`. One small style sheet for all
@@ -122,7 +138,7 @@ const OTHERS = ":is(.mz-wg,.mz-wn,.mz-rc,.mz-goal,.mz-gc-live[data-tab])";
 /** The look's own colours as CSS: `--gl-…`, and each state's word and chip on this look's grounds, on every card that is not a chat. */
 export function lookCss(look: GridLook, p: GridPalette): string {
   const c = lookColours(look, p), dark = p.mode === "dark";
-  return `:root{--gl-card:${c.card};--gl-text:${c.text};--gl-mute:${c.mute};--gl-solid:${c.solid};--gl-on-solid:${c.onSolid};--gl-needs:${c.needs};--gl-on-needs:${c.onNeeds};--gl-node:${c.node}}
+  return `:root{--gl-card:${c.card};--gl-text:${c.text};--gl-mute:${c.mute};--gl-solid:${c.solid};--gl-on-solid:${c.onSolid};--gl-needs:${c.needs};--gl-on-needs:${c.onNeeds};--gl-node:${c.node};--nb:${c.note};--nb-row:${c.noteRow};--nb-mute:${c.noteMute};${c.speakers.map((s, i) => `--sp${i}:${s.fill};--sp${i}-ink:${s.ink}`).join(";")}}
 ` + STATES.map((s) => { const w = c.word(s), row = c.under(s).at(-1)!; return `${OTHERS}[data-tone="${s}"],${OTHERS} [data-tone="${s}"]:not(.mz-gc-chat){--gc-word:${w};--gc-chip:${chipOn(w, row, dark)};--gl-row:${row}}`; }).join("\n");
 }
 
@@ -134,5 +150,6 @@ export function wearTheme(p: GridPalette, look: GridLook = "chat"): void {
   worn = p; wornLook = look;
   let el = document.getElementById("mz-grid-tones");
   if (!el) { el = document.createElement("style"); el.id = "mz-grid-tones"; document.head.append(el); }
-  el.textContent = `${toneCss(p)}\n${lookCss(look, p)}`;
+  const css = `${toneCss(p)}\n${lookCss(look, p)}`;
+  if (el.textContent !== css) el.textContent = css; // its :root colours restyle every element on the page, hidden chats too
 }

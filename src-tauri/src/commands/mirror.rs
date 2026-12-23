@@ -29,7 +29,7 @@ use crate::state::AppState;
 
 use crate::commands::chats::CHAT_COLS;
 const MSG_COLS: &str =
-    "id, chat_id, role, content, tool_calls, tool_call_id, reasoning, zone_id, active_zone_id, edited, created_at, consult_id";
+    "id, chat_id, role, content, tool_calls, tool_call_id, reasoning, zone_id, active_zone_id, edited, created_at, consult_id, recalled_memories";
 use crate::db::models::ZONE_COLS;
 
 /// Resolved mirror configuration. Present only when the feature is on and an
@@ -270,6 +270,11 @@ async fn chat_markdown_of(db: &SqlitePool, chat: &Chat) -> AppResult<String> {
 /// blocks the message engine.
 pub async fn mirror_chat_best_effort(db: &SqlitePool, chat_id: &str) {
     let Some(cfg) = read_config(db).await else { return };
+    // A turn waits for this: a folder that doesn't answer (macOS asking, a network disk gone) must not hold it.
+    if !crate::util::folder_read::probe(&cfg.dir).await {
+        tracing::warn!("markdown mirror skipped for chat {chat_id}: {} is not answering", cfg.dir.display());
+        return;
+    }
     let recreated = !cfg.dir.is_dir();
     let done = match mirror_chat(db, &cfg.dir, chat_id).await {
         Ok(true) => mirror_zones(db, &cfg.dir).await,
@@ -278,6 +283,7 @@ pub async fn mirror_chat_best_effort(db: &SqlitePool, chat_id: &str) {
     if let Err(e) = done {
         tracing::warn!("markdown mirror failed for chat {chat_id}: {e}");
     }
+    drop_locked(db, &cfg.dir).await;
     // A folder deleted while the app runs is made again by this write, but the
     // watch went with the old one: watch the new one too, so edits there sync.
     if recreated && cfg.dir.is_dir() {
@@ -407,6 +413,20 @@ pub async fn unmirror_chat_best_effort(db: &SqlitePool, chat_id: &str) {
 pub async fn unmirror_chat(db: &SqlitePool, chat_id: &str) -> Vec<String> {
     let Some(cfg) = read_config(db).await else { return Vec::new() };
     remove_chat_files(&cfg.dir, chat_id)
+}
+
+/// Remove the files of chats that were locked while the folder was away (a disk unplugged, say).
+async fn drop_locked(db: &SqlitePool, dir: &Path) {
+    let locked = crate::chat_lock::locked_chats(db).await.unwrap_or_default();
+    if locked.is_empty() {
+        return;
+    }
+    let names: Vec<String> = std::fs::read_dir(dir).into_iter().flatten().flatten().map(|e| e.file_name().to_string_lossy().into_owned()).collect();
+    for (id, _) in locked.iter().filter(|(id, _)| names.iter().any(|n| n.contains(id.as_str()))) {
+        for stuck in remove_chat_files(dir, id) {
+            tracing::warn!("a locked chat's file could not be removed: {stuck}");
+        }
+    }
 }
 
 /// How many of the user's own versions of a chat's file (and with `branches` of its branches') are kept in the mirror
@@ -665,6 +685,30 @@ fn parse_markdown(src: &str) -> ParsedChat {
     ParsedChat { title, zone, project, messages, asks_first }
 }
 
+fn read_markdown(path: &str) -> AppResult<ParsedChat> {
+    let src = std::fs::read_to_string(path).map_err(|e| crate::error::AppError::Invalid(format!("read {path}: {e}")))?;
+    Ok(parse_markdown(&src))
+}
+
+async fn project_named(db: &SqlitePool, name: Option<&str>) -> AppResult<Option<String>> {
+    Ok(sqlx::query_scalar("SELECT id FROM projects WHERE name = ?1 LIMIT 1").bind(name).fetch_optional(db).await?)
+}
+
+/// A chat read from a file, with the zone and the project here that it names.
+pub(crate) struct Found {
+    parsed: ParsedChat,
+    pub zone: Option<String>,
+    pub project: Option<String>,
+}
+
+/// Read once, so what is checked is what [`put`] saves.
+pub(crate) async fn find(db: &SqlitePool, path: &str) -> AppResult<Found> {
+    let parsed = read_markdown(path)?;
+    let zone = sqlx::query_scalar("SELECT id FROM zones WHERE name = ?1 AND chat_id IS NULL LIMIT 1").bind(&parsed.zone).fetch_optional(db).await?;
+    let project = project_named(db, parsed.project.as_deref()).await?;
+    Ok(Found { parsed, zone, project })
+}
+
 /// Read a mirrored `.md` file from disk and insert it as a new chat (new id, so
 /// it never clobbers an existing chat). The zone/project are matched by name
 /// when present; messages are recreated as user/assistant text turns.
@@ -673,25 +717,11 @@ pub async fn import_chat_from_markdown(
     state: State<'_, AppState>,
     path: String,
 ) -> AppResult<Chat> {
-    let src = std::fs::read_to_string(&path)
-        .map_err(|e| crate::error::AppError::Invalid(format!("read {path}: {e}")))?;
-    let parsed = parse_markdown(&src);
+    put(&state.db, find(&state.db, &path).await?).await
+}
 
-    let zone_id: Option<String> = match &parsed.zone {
-        Some(name) => sqlx::query_scalar("SELECT id FROM zones WHERE name = ?1 AND chat_id IS NULL LIMIT 1")
-            .bind(name)
-            .fetch_optional(&state.db)
-            .await?,
-        None => None,
-    };
-    let project_id: Option<String> = match &parsed.project {
-        Some(name) => sqlx::query_scalar("SELECT id FROM projects WHERE name = ?1 LIMIT 1")
-            .bind(name)
-            .fetch_optional(&state.db)
-            .await?,
-        None => None,
-    };
-
+pub(crate) async fn put(db: &SqlitePool, found: Found) -> AppResult<Chat> {
+    let Found { parsed, zone: zone_id, project: project_id } = found;
     let chat_id = new_id();
     let now = now_ts();
     sqlx::query(
@@ -703,11 +733,11 @@ pub async fn import_chat_from_markdown(
     .bind(&zone_id)
     .bind(&project_id)
     .bind(now)
-    .execute(&state.db)
+    .execute(db)
     .await?;
 
     if parsed.asks_first {
-        crate::triggers::restart::ask_always(&state.db, &chat_id).await?;
+        crate::triggers::restart::ask_always(db, &chat_id).await?;
     }
 
     // Recreate messages in order, with monotonically increasing timestamps so
@@ -726,17 +756,17 @@ pub async fn import_chat_from_markdown(
         .bind(&content)
         .bind(active_zone)
         .bind(ts)
-        .execute(&state.db)
+        .execute(db)
         .await?;
     }
 
     let chat = sqlx::query_as::<_, Chat>(&format!("SELECT {CHAT_COLS} FROM chats WHERE id = ?1"))
         .bind(&chat_id)
-        .fetch_one(&state.db)
+        .fetch_one(db)
         .await?;
 
     // Reflect the freshly-imported chat into the mirror dir too (best-effort).
-    mirror_chat_best_effort(&state.db, &chat_id).await;
+    mirror_chat_best_effort(db, &chat_id).await;
     Ok(chat)
 }
 
@@ -814,6 +844,7 @@ impl MirrorWatcher {
         if std::fs::create_dir_all(&cfg.dir).is_err() {
             return;
         }
+        drop_locked(&self.db, &cfg.dir).await;
 
         let db = self.db.clone();
         let app = self.app.clone();
@@ -1055,6 +1086,23 @@ mod tests {
         assert!(super::chat_markdown(&db, "nope").await.unwrap().is_none());
     }
 
+    #[tokio::test]
+    async fn a_file_is_saved_on_the_zone_and_in_the_project_found_for_it() {
+        let db = sqlx::SqlitePool::connect("sqlite::memory:").await.unwrap();
+        crate::db::MIGRATOR.run(&db).await.unwrap();
+        sqlx::query("INSERT INTO zones (id, name, model, created_at, updated_at) VALUES ('z1', 'Writer', 'm-1', 0, 0)").execute(&db).await.unwrap();
+        sqlx::query("INSERT INTO projects (id, name, created_at, updated_at) VALUES ('p1', 'Tea', 0, 0)").execute(&db).await.unwrap();
+        let file = tempfile::NamedTempFile::new().unwrap();
+        for (zone, project, want) in [("Writer", "Tea", (Some("z1"), Some("p1"))), ("Nobody", "Tea", (None, Some("p1"))), ("Writer", "None such", (Some("z1"), None))] {
+            std::fs::write(file.path(), format!("---\ntitle: T\nzone: {zone}\nproject: {project}\n---\n\n## User · x\n\nHello\n")).unwrap();
+            let found = super::find(&db, file.path().to_str().unwrap()).await.unwrap();
+            assert_eq!((found.zone.as_deref(), found.project.as_deref()), want);
+            std::fs::write(file.path(), "changed since").unwrap();
+            let chat = super::put(&db, found).await.unwrap();
+            assert_eq!((chat.zone_id.as_deref(), chat.project_id.as_deref(), chat.title.as_str()), (want.0, want.1, "T"));
+        }
+    }
+
     /// A write in place cuts the file first: with the disk full the cut copy stayed, and the watcher read it back into the chat.
     #[test]
     fn a_mirror_file_is_replaced_whole() {
@@ -1232,6 +1280,12 @@ mod tests {
         sqlx::query("UPDATE chats SET lock_kind = 'pin' WHERE id = 'c1'").execute(&db).await.unwrap();
         assert_eq!(sync_file(&db, &p).await, None);
         assert!(message(&db, "m0").await.contains("mine"));
+        // Its file came back with a disk that was away when it was locked.
+        std::fs::copy(&p, d.path().join("other--c9.md")).unwrap();
+        let back = std::fs::read(&p).unwrap();
+        drop_locked(&db, d.path()).await;
+        assert!(!p.exists() && d.path().join("other--c9.md").exists() && d.path().join("my notes.md").exists());
+        std::fs::write(&p, back).unwrap();
         sqlx::query("UPDATE chats SET lock_kind = NULL WHERE id = 'c1'").execute(&db).await.unwrap();
         assert_eq!(sync_file(&db, &p).await.as_deref(), Some("c1"));
     }
@@ -1329,5 +1383,29 @@ mod tests {
         assert!(out.contains("\"hidden_text\"") && out.contains("FILE"));
         assert_eq!(image_count(&out), 1);
         assert!(out.find("please").unwrap() < out.find("FILE").unwrap(), "the text stays first");
+    }
+
+    /// A turn ends after its mirror is written: a mirror folder that doesn't answer held the chat on "Working…".
+    #[tokio::test]
+    async fn a_mirror_folder_that_does_not_answer_is_skipped() {
+        let db = SqlitePool::connect("sqlite::memory:").await.unwrap();
+        crate::db::MIGRATOR.run(&db).await.unwrap();
+        sqlx::query("INSERT INTO chats (id, title, created_at, updated_at) VALUES ('c', 't', 0, 0)").execute(&db).await.unwrap();
+        let dir = tempfile::tempdir().unwrap();
+        let cfg = serde_json::json!({ "markdownMirrorEnabled": true, "markdownMirrorDir": dir.path() }).to_string();
+        sqlx::query("INSERT INTO settings (key, value) VALUES ('app_settings', ?1)").bind(cfg).execute(&db).await.unwrap();
+        let written = || std::fs::read_dir(dir.path()).unwrap().count();
+
+        crate::util::folder_read::seam::block(dir.path());
+        let t = std::time::Instant::now();
+        mirror_chat_best_effort(&db, "c").await;
+        assert!(t.elapsed() < crate::util::folder_read::LIMIT + std::time::Duration::from_secs(1) && written() == 0);
+        crate::util::folder_read::seam::release(dir.path());
+        for _ in 0..200 {
+            if !crate::util::folder_read::stuck(dir.path()) { break }
+            tokio::time::sleep(std::time::Duration::from_millis(10)).await;
+        }
+        mirror_chat_best_effort(&db, "c").await;
+        assert!(written() > 0, "written again once it answers");
     }
 }

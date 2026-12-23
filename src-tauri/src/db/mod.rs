@@ -1,5 +1,7 @@
 pub mod models;
 pub mod upgrade_copy;
+#[cfg(test)]
+mod upgrade_tests;
 
 use crate::error::{AppError, AppResult};
 use sha2::{Digest, Sha384};
@@ -9,7 +11,7 @@ use sqlx::SqlitePool;
 use std::path::Path;
 use std::time::Duration;
 
-/// How a transaction that reads before it writes begins. A plain one takes the write lock only at its first
+/// How every transaction here begins (a test below keeps it so). A plain one takes the write lock only at its first
 /// write, and SQLite refuses that at once ("database is locked", no busy timeout) if anything else wrote since
 /// the read; this one waits its turn up front.
 pub const WRITE: &str = "BEGIN IMMEDIATE";
@@ -166,6 +168,25 @@ pub async fn init(app_data_dir: &Path) -> AppResult<SqlitePool> {
 mod tests {
     use crate::db::models::Chat;
     use sqlx::sqlite::SqlitePoolOptions;
+
+    /// Every transaction in this app writes, so each takes its turn up front, whatever its first statement is ([`super::WRITE`]).
+    #[test]
+    fn every_transaction_waits_its_turn_up_front() {
+        fn plain(dir: &std::path::Path, found: &mut Vec<String>) {
+            for e in std::fs::read_dir(dir).unwrap() {
+                let path = e.unwrap().path();
+                if path.is_dir() {
+                    plain(&path, found);
+                } else if path.extension().is_some_and(|x| x == "rs") {
+                    let src = std::fs::read_to_string(&path).unwrap();
+                    found.extend(src.lines().zip(1..).filter(|(l, _)| l.contains(concat!(".begin", "()"))).map(|(_, n)| format!("{}:{n}", path.display())));
+                }
+            }
+        }
+        let mut found = vec![];
+        plain(std::path::Path::new(concat!(env!("CARGO_MANIFEST_DIR"), "/src")), &mut found);
+        assert!(found.is_empty(), "begin these with `begin_with(crate::db::WRITE)`: {found:?}");
+    }
 
     /// Regression guard for the send-breaking bug: every `SELECT ... FROM chats`
     /// that maps into the `Chat` struct must list ALL of the struct's columns,

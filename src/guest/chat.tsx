@@ -6,13 +6,13 @@ import { ArrowDown, ArrowLeft, ArrowUp, ChevronDown, Moon, Sun } from "lucide-re
 import { PersonAvatar } from "@/components/Message/PersonAvatar";
 import { CHROME_QUIET, PRIMARY_ACTION } from "@/lib/chrome";
 import { GUEST_ICONS } from "@/lib/guestIcons";
-import { emptyAsk, onStream, refused, sent, type HostAsk } from "@/lib/hostAsk";
+import { emptyAsk, onStream, refused, sent, type HostAsk, HOST_LIMIT } from "@/lib/hostAsk";
 import { plainError } from "@/lib/errors";
 import { imeEnter } from "@/lib/keyboard";
 import { paintTheme } from "@/lib/themeDom";
 import type { SharePerson } from "@/lib/types";
 import type { ThemePrefs } from "@/store/app";
-import { CODE, chatWithCode, forgetChat, fromBoard, keepChat, TOKEN } from "./chats";
+import { CODE, chatWithCode, forgetChat, fromBoard, keepChat, linkCode, TOKEN } from "./chats";
 import { guestTheme, MODE, readTheme, system, THEME } from "./theme";
 import { reread, thread } from "./thread";
 import { UnitView } from "./units";
@@ -30,7 +30,7 @@ let token = "";
 interface Me { id: string; name: string; icon: string | null; canEdit: boolean }
 interface Room {
   chat: { id: string; title: string }; me: Me; people: SharePerson[]; theme?: ThemePrefs; busy: boolean;
-  spentUsd: number; togetherUsd: number; capUsd: number; capped: boolean; ownKey: boolean; keyFor?: { provider: string; host: string };
+  spentUsd: number; togetherUsd: number; capUsd: number; capped: boolean; limited: boolean; ownKey: boolean; keyFor?: { provider: string; host: string };
 }
 
 async function call<T = any>(method: string, path: string, body?: unknown): Promise<{ status: number; body: T & { error?: string } }> {
@@ -97,7 +97,7 @@ function WhoFields({ value, onChange, focus }: { value: Who; onChange: (w: Who) 
 }
 
 function Join({ theme, why, onIn }: { theme: ReturnType<typeof useTheme>; why: string; onIn: () => Promise<void> }) {
-  const linked = decodeURIComponent(location.hash.slice(1));
+  const linked = linkCode();
   const [me, setMe] = useState(who);
   const [code, setCode] = useState(linked);
   const [error, setError] = useState(why);
@@ -128,7 +128,7 @@ function Join({ theme, why, onIn }: { theme: ReturnType<typeof useTheme>; why: s
         <h1 className="text-balance text-2xl font-semibold tracking-tight">{known ? `Welcome back, ${me.name}` : "Join the chat"}</h1>
         <p className="mb-6 mt-1.5 text-pretty text-[0.95rem] text-[var(--color-text-muted)]">You'll see this one chat live and can ask its agent. The others see your name and icon.</p>
         <WhoFields value={me} onChange={setMe} focus={!known} />
-        {!linked && (
+        {(!linked || error) && (
           <label className="mt-4 block">
             <span className={LABEL}>Invite code</span>
             <input id="code" className={FIELD} value={code} onChange={(e) => setCode(e.target.value)} autoComplete="off" autoCapitalize="characters" placeholder="ABCD-EFGH-JKMN" required />
@@ -241,7 +241,9 @@ function Room({ first, theme, onOut }: { first: Room; theme: ReturnType<typeof u
     on("stream", (env) => {
       if (env.perspectiveZoneId) return;
       setAsk((s) => onStream(s, env.event)); // words come in steps of 33 ms (messages/hold.rs): one draw each
-      if (["done", "cancelled", "error"].includes(env.event?.type)) void reload();
+      if (["done", "cancelled"].includes(env.event?.type)) void reload();
+      // The host is still winding a failed turn up, and would say it is answering.
+      if (env.event?.type === "error") window.setTimeout(() => void reload(), 1500);
     });
     on("share-presence", (d) => { setRoom((r) => ({ ...r, people: d.people })); if (d.changed) void reload(); });
     on("chat-title-updated", (d) => d.title && setRoom((r) => ({ ...r, chat: { ...r.chat, title: d.title } })));
@@ -263,6 +265,12 @@ function Room({ first, theme, onOut }: { first: Room; theme: ReturnType<typeof u
   }, [end, reload, wear, tries]);
 
   useEffect(() => { document.title = `${room.chat.title || "Shared chat"} · shared`; }, [room.chat.title]);
+  // Quiet for a while in the middle of an answer: is there one still? Its end may have been missed.
+  useEffect(() => {
+    if (!ask.busy || ended) return;
+    const t = window.setTimeout(() => void reload(), 8000);
+    return () => clearTimeout(t);
+  }, [ask, ended, reload]);
   // "Typing" lapses with no event to say so.
   useEffect(() => {
     if (!room.people.some((p) => p.typing)) return;
@@ -306,18 +314,20 @@ function Room({ first, theme, onOut }: { first: Room; theme: ReturnType<typeof u
     const r = await call("POST", "/messages", { text: say });
     if (r.status === 401) return end();
     if (r.status !== 202) { setAsk((s) => refused(s, r.body.error ?? "Couldn't send that.")); return; }
-    setText("");
+    setText((t) => (t.startsWith(text) ? t.slice(text.length) : t)); // what was typed while it went stays
     typingAt.current = 0;
     // A turn that fails before it starts says nothing on the stream: ask the host after a moment.
     window.setTimeout(() => void reload(), 6000);
   };
 
-  const { me, capped, ownKey, capUsd } = room;
+  const { me, capped, limited, ownKey, capUsd } = room;
   const writing = room.people.filter((p) => p.typing && p.id !== me.id).map((p) => p.name);
   const notice = ended ? GONE
     : !me.canEdit ? "The host made you view-only: you can read along, but not write."
     : ask.notice ? ask.notice.replace("The host's agent", "The agent")
-    : capped && !ownKey ? `This chat has reached today's limit of $${capUsd.toFixed(2)} for all its guests together, so the agent can't answer you until tomorrow. You can still read along, and the host can raise the limit.` : "";
+    : capped && !ownKey ? `This chat has reached today's limit of $${capUsd.toFixed(2)} for all its guests together, so the agent can't answer you until tomorrow. You can still read along, and the host can raise the limit.`
+    // Says no more than that: the amounts and the limit are the host's own.
+    : limited && !ask.busy ? HOST_LIMIT : "";
   const units = thread(ask.msgs, ask.busy && !ended);
   return (
     <main id="room" className="mz-guest-page flex h-dvh flex-col">
@@ -363,22 +373,27 @@ function Page() {
   const theme = useTheme();
   const [room, setRoom] = useState<Room | null>(null);
   const [why, setWhy] = useState<string | null>(null);
+  const [away, setAway] = useState("");
   const enter = useCallback(async () => {
     const r = await call<Room>("GET", "/me");
+    if (r.status === 200 || r.status === 401) setAway("");
     if (r.status === 200) { if (r.body.theme) theme.wear(r.body.theme); keepChat({ chat: r.body.chat.id, token, code: recall(CODE) ?? "" }); setRoom(r.body); return; }
     if (r.status === 401) { forgetChat(token); token = ""; setWhy("Your invite has ended. Ask the host for a new link."); return; }
-    setWhy(r.body.error ?? "Couldn't open the chat.");
+    // Out of reach is not the end of it: the invite is kept, and the host asked again.
+    setAway(r.body.error ?? "Couldn't open the chat.");
+    window.setTimeout(() => void enter(), 4000);
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);
   useEffect(() => {
     // Someone who joined before comes straight back in as themselves, unless the link is for another chat.
-    const code = decodeURIComponent(location.hash.slice(1));
+    const code = linkCode();
     const known = code ? chatWithCode(code) : null;
     if (known) { remember(TOKEN, known.token); remember(CODE, known.code); }
     token = known?.token ?? (code && code !== recall(CODE) ? "" : recall(TOKEN) ?? "");
     if (token) void enter(); else setWhy("");
   }, [enter]);
-  if (room) return <Room first={room} theme={theme} onOut={() => { token = ""; setRoom(null); setWhy(""); }} />;
+  if (room) return <Room first={room} theme={theme} onOut={() => { token = ""; history.replaceState(null, "", location.pathname + location.search); setRoom(null); setWhy(""); }} />;
+  if (away) return <p role="status" className="mx-auto max-w-sm px-5 pt-[30vh] text-pretty text-center text-[0.95rem] text-[var(--color-text-muted)]">{away} This page keeps trying.</p>;
   return why === null ? null : <Join theme={theme} why={why} onIn={enter} />;
 }
 

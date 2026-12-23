@@ -1,3 +1,4 @@
+import { readFileSync } from "node:fs";
 // Keyboard control (0.21): which shortcuts a dialog lets through, and where
 // arrows and typing move focus in a group.
 
@@ -91,4 +92,16 @@ test("the Enter that ends an IME composition is the input method's, not the app'
 test("Ctrl+Enter or Cmd+Enter is a box's own; with Shift it is the pane's", () => {
   const k = (o) => isModEnter({ key: "Enter", ctrlKey: false, metaKey: false, shiftKey: false, altKey: false, ...o });
   assert.deepEqual([k({ ctrlKey: true }), k({ metaKey: true }), k({}), k({ ctrlKey: true, shiftKey: true }), k({ ctrlKey: true, key: "a" })], [true, true, false, false, false]);
+});
+
+test("a letter typed with the focus still on a board's row or tab goes to the board", () => {
+  const src = readFileSync(new URL("../src/lib/useGlobalShortcuts.ts", import.meta.url), "utf8");
+  assert.match(src, /board\.focus\(\{ preventScroll: true \}\);\s*board\.dispatchEvent\(new KeyboardEvent\("keydown", e\)\)/);
+});
+
+test("a dismissed stop notice is remembered past a reload, in the synced ui row", () => {
+  const src = (f) => readFileSync(new URL(`../src/${f}`, import.meta.url), "utf8");
+  assert.match(src("lib/uiState.ts"), /"putAwayNotes"/);
+  assert.match(src("store/app.ts"), /!putAwayNotes\(\)\.includes\(noteKey\)/);
+  assert.match(src("store/app.ts"), /setUi\("putAwayNotes"/);
 });

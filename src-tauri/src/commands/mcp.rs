@@ -88,10 +88,13 @@ pub async fn keep_mcp_tools(state: State<'_, AppState>, id: String, fingerprint:
 }
 
 async fn keep_tools(db: &SqlitePool, id: &str, fingerprint: Option<&str>, tool: Option<&str>) -> AppResult<()> {
-    let mut tx = db.begin().await?;
+    let mut tx = db.begin_with(crate::db::WRITE).await?;
     let tools: Vec<McpTool> = sqlx::query_as(&format!("SELECT {TOOL_COLS} FROM mcp_tools WHERE server_id = ?1 ORDER BY name")).bind(id).fetch_all(&mut *tx).await?;
     if fingerprint.is_some_and(|f| f != tools_fingerprint(&tools)) {
         return Err(AppError::Invalid("this server's tools changed since you looked at them; look again".into()));
+    }
+    if let Some(t) = tool.filter(|t| !tools.iter().any(|x| x.name == *t)) {
+        return Err(AppError::Invalid(format!("this server has no tool `{t}`; its tools: {}", tools.iter().map(|x| x.name.as_str()).collect::<Vec<_>>().join(", "))));
     }
     sqlx::query("INSERT OR REPLACE INTO mcp_tool_seen SELECT server_id, name, description, input_schema FROM mcp_tools WHERE server_id = ?1 AND (?2 IS NULL OR name = ?2)").bind(id).bind(tool).execute(&mut *tx).await?;
     tx.commit().await?;
@@ -128,6 +131,9 @@ pub struct McpServerInput {
     /// The catalog entry this came from, when it was installed rather than typed.
     pub catalog_id: Option<String>,
     pub enabled: Option<bool>,
+    /// The one it was read with: refused with "stale: …" when it was changed since. Left out: written over.
+    #[serde(default)]
+    pub updated_at: Option<i64>,
 }
 
 #[tauri::command]
@@ -149,6 +155,8 @@ pub(super) async fn store(db: &SqlitePool, server: McpServerInput) -> AppResult<
     let id = crate::commands::id_or_new(server.id);
     let now = now_ts();
     let enabled = server.enabled.unwrap_or(true);
+    let mut tx = db.begin_with(crate::db::WRITE).await?;
+    crate::commands::unchanged_since(&mut tx, "mcp_servers", "MCP server", &id, server.updated_at).await?;
     sqlx::query(
         "INSERT INTO mcp_servers (id, name, transport, command, url, env, headers, catalog_id, enabled, created_at, updated_at)
          VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?10)
@@ -163,7 +171,7 @@ pub(super) async fn store(db: &SqlitePool, server: McpServerInput) -> AppResult<
            enabled = excluded.enabled,
            -- 'legacy' approves the command it had, not this one
            trusted_fp = CASE WHEN trusted_fp = 'legacy' AND (command IS NOT excluded.command OR env IS NOT excluded.env OR transport IS NOT excluded.transport) THEN NULL ELSE trusted_fp END,
-           updated_at = excluded.updated_at",
+           updated_at = MAX(excluded.updated_at, mcp_servers.updated_at + 1)",
     )
     .bind(&id)
     .bind(&server.name)
@@ -175,8 +183,9 @@ pub(super) async fn store(db: &SqlitePool, server: McpServerInput) -> AppResult<
     .bind(&server.catalog_id)
     .bind(enabled)
     .bind(now)
-    .execute(db)
+    .execute(&mut *tx)
     .await?;
+    tx.commit().await?;
     Ok(sqlx::query_as::<_, McpServer>(&format!(
         "SELECT {SERVER_COLS} FROM mcp_servers WHERE id = ?1"
     ))
@@ -223,7 +232,7 @@ pub async fn delete_mcp_server(state: State<'_, AppState>, id: String) -> AppRes
 /// tool list: a zone kept them enabled for a server that can never come back.
 /// Its `mcp_tools` rows cascade-delete via the FK. False when there was no such server.
 async fn delete_server(db: &SqlitePool, id: &str) -> AppResult<bool> {
-    let mut tx = db.begin().await?;
+    let mut tx = db.begin_with(crate::db::WRITE).await?;
     if sqlx::query("DELETE FROM mcp_servers WHERE id = ?1").bind(id).execute(&mut *tx).await?.rows_affected() == 0 {
         return Ok(false);
     }
@@ -236,9 +245,11 @@ async fn delete_server(db: &SqlitePool, id: &str) -> AppResult<bool> {
         // A list that isn't JSON is left as found rather than failing the delete.
         let Ok(list) = serde_json::from_str::<Vec<String>>(&tools) else { continue };
         let kept: Vec<&String> = list.iter().filter(|t| !t.starts_with(&prefix)).collect();
-        sqlx::query("UPDATE zones SET tools_enabled = ?1 WHERE id = ?2")
+        // `updated_at` too: by it an open zone editor takes the change in, or its next save would put the tools back.
+        sqlx::query("UPDATE zones SET tools_enabled = ?1, updated_at = MAX(?3, updated_at + 1) WHERE id = ?2")
             .bind(serde_json::to_string(&kept)?)
             .bind(&zone)
+            .bind(now_ts())
             .execute(&mut *tx)
             .await?;
     }
@@ -592,7 +603,7 @@ mod tests {
             let stdio = e.transport == "stdio";
             let input = |claims: bool, command: Option<String>, url: Option<String>, env: Option<&str>| McpServerInput {
                 id: None, name: "S".into(), transport: e.transport.clone(), command, url, env: env.map(Into::into), headers: None,
-                catalog_id: claims.then(|| e.id.clone()), enabled: None,
+                catalog_id: claims.then(|| e.id.clone()), enabled: None, updated_at: None,
             };
             for claims in [true, false] {
                 let kept = |i: McpServerInput| { let (db, dir) = (db.clone(), dir.path().to_path_buf()); async move { catalog_id(&db, &dir, "s1", &i).await.unwrap() } };
@@ -604,9 +615,31 @@ mod tests {
                 }
             }
         }
-        let new = McpServerInput { id: None, name: "S".into(), transport: "sse".into(), command: None, url: Some("https://x.example".into()), env: None, headers: None, catalog_id: Some("nope".into()), enabled: None };
+        let new = McpServerInput { id: None, name: "S".into(), transport: "sse".into(), command: None, url: Some("https://x.example".into()), env: None, headers: None, catalog_id: Some("nope".into()), enabled: None, updated_at: None };
         assert_eq!(catalog_id(&db, dir.path(), "new", &new).await.unwrap(), None);
         assert!(include_str!("mcp.rs").contains("server.catalog_id = catalog_id(&state.db, &state.app_data_dir, &id, &server).await?;\n    server.id = Some(id);\n    let row = store("), "and that is what is saved");
+    }
+
+    /// A form read before someone else's change names the version it was read with: it doesn't write over a newer one, nor
+    /// bring back a deleted one. Left out, all is as it was.
+    #[tokio::test]
+    async fn a_server_read_before_a_change_is_not_saved_over_it() {
+        let db = fixture().await;
+        let save = |v: serde_json::Value| store(&db, serde_json::from_value(v).unwrap());
+        let stdio = |name: &str, command: &str, at: Option<i64>| serde_json::json!({ "id": "s1", "name": name, "transport": "stdio", "command": command, "updatedAt": at });
+        let read = save(stdio("files", "npx -y @scope/files", Some(1))).await.unwrap();
+        mcp::trust::approve(&db, &read).await.unwrap(); // approved with the form open: no newer version
+        let second = save(stdio("files 2", "npx -y @scope/files", Some(read.updated_at))).await.unwrap();
+        assert!(second.updated_at > read.updated_at, "never the same version twice");
+        assert!(mcp::trust::is_trusted(&db, &second).await, "a rename keeps the approval");
+        let e = save(stdio("files", "npx -y old", Some(read.updated_at))).await.unwrap_err();
+        assert!(matches!(&e, AppError::Conflict(m) if m.starts_with("stale: ")), "{e}");
+        assert_eq!(sqlx::query_as::<_, (String, String)>("SELECT name, command FROM mcp_servers").fetch_one(&db).await.unwrap(), ("files 2".into(), "npx -y @scope/files".into()));
+        let third = save(stdio("files", "npx -y other", None)).await.unwrap();
+        assert!(!mcp::trust::is_trusted(&db, &third).await, "another command waits for approval as before");
+        sqlx::query("DELETE FROM mcp_servers").execute(&db).await.unwrap();
+        assert!(save(stdio("files", "npx -y other", Some(third.updated_at))).await.is_err());
+        assert_eq!(sqlx::query_scalar::<_, i64>("SELECT COUNT(*) FROM mcp_servers").fetch_one(&db).await.unwrap(), 0);
     }
 
     /// Deleting a server takes its tools out of every zone's tool list, and
@@ -628,6 +661,8 @@ mod tests {
         let lists: Vec<String> = sqlx::query_scalar("SELECT tools_enabled FROM zones WHERE id IN ('z1','z2','z3') ORDER BY id").fetch_all(&db).await.unwrap();
         assert_eq!(lists, vec![r#"["web_search","mcp__s2__fetch"]"#, "[]", r#"["mcp__s2__fetch"]"#]);
         assert!(!delete_server(&db, "s1").await.unwrap(), "a second delete finds nothing");
+        let seen: i64 = sqlx::query_scalar("SELECT updated_at FROM zones WHERE id = 'z1'").fetch_one(&db).await.unwrap();
+        assert!(seen > 1, "an open editor hears of it, or its next save would put the tools back");
     }
 
     fn tool(name: &str, description: &str) -> DiscoveredTool {
@@ -692,6 +727,28 @@ mod tests {
         assert_eq!(tool_names(&db).await, vec!["read"]);
     }
 
+    /// The user agrees to a server's tools while something else is being saved: it waits its turn, and is kept.
+    #[tokio::test]
+    async fn agreeing_to_tools_waits_for_another_write() {
+        let dir = tempfile::tempdir().unwrap();
+        let how = sqlx::sqlite::SqliteConnectOptions::new().filename(dir.path().join("t.db")).create_if_missing(true).journal_mode(sqlx::sqlite::SqliteJournalMode::Wal);
+        let db = SqlitePool::connect_with(how).await.unwrap();
+        crate::db::MIGRATOR.run(&db).await.unwrap();
+        sqlx::query("INSERT INTO mcp_servers (id, name, transport, command, enabled, created_at, updated_at) VALUES ('s1', 'files', 'stdio', 'npx x', 1, 1, 1)").execute(&db).await.unwrap();
+        sync_tools(&db, "s1", &[tool("read", "reads")]).await.unwrap();
+        sync_tools(&db, "s1", &[tool("read", "reads, and more")]).await.unwrap();
+        let busy = db.begin_with(crate::db::WRITE).await.unwrap();
+        let agreeing = {
+            let db = db.clone();
+            tokio::spawn(async move { keep_tools(&db, "s1", None, None).await })
+        };
+        tokio::time::sleep(std::time::Duration::from_millis(300)).await;
+        busy.commit().await.unwrap();
+        agreeing.await.unwrap().unwrap();
+        assert!(changed_tools(&db, Some("s1")).await.unwrap().is_empty());
+        db.close().await;
+    }
+
     /// A tool that says something else asks again, even one the server took away in between, until the user agrees to
     /// what it says now, and only to what they were shown.
     #[tokio::test]
@@ -711,6 +768,7 @@ mod tests {
         let now: Vec<McpTool> = sqlx::query_as(&format!("SELECT {TOOL_COLS} FROM mcp_tools ORDER BY name")).fetch_all(&db).await.unwrap();
         keep_tools(&db, "s1", Some(&tools_fingerprint(&now)), None).await.unwrap();
         assert!(changed().await.is_empty());
+        assert!(keep_tools(&db, "s1", None, Some("nope")).await.unwrap_err().to_string().contains("read, write"));
 
         // From one tool's card, only that tool is agreed to.
         sync_tools(&db, "s1", &[tool("read", "reads, and more"), tool("write", "writes, and more")]).await.unwrap();

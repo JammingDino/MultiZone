@@ -23,6 +23,7 @@ const VISUAL_TOOLS = new Set([
   "make_flashcards",
   "make_quiz",
   "make_cheatsheet",
+  "scratchpad_write",
   "save_memory",
   // The window is open and waits for you: Hand back must not be folded away.
   "browser_show",
@@ -174,6 +175,11 @@ export function parseJson(s: string | null): any {
   }
 }
 
+/** `app_read` and `app_control` answer a refusal as `{ status, ok: false, result }`, with no `error` of their own. */
+function appRefused(name: string, body: any): boolean {
+  return (name === "app_read" || name === "app_control") && body?.ok === false;
+}
+
 export function analyzeToolStep(step: ToolStep): ToolAnalysis {
   const { toolCall, toolResult, pending } = step;
   // A pending block can open before the provider has named the function (some
@@ -198,6 +204,8 @@ export function analyzeToolStep(step: ToolStep): ToolAnalysis {
   if (pending) status = "pending";
   else if (!toolResult) status = "running";
   else if (isError) status = errorKind === "stopped" ? "stopped" : isSetupIssue ? "warning" : "error";
+  // The app's own API said no (a limit an agent can't raise): the call ran, what it asked for didn't happen.
+  else if (appRefused(name, parsed)) status = "error";
   else status = "done";
 
   const hasVisual =
@@ -304,9 +312,11 @@ function editedPaths(a: ToolAnalysis): string[] {
  * An edit refused because the file moved under it (`conflict`, `stale`) that a
  * later step redid on the same file: the redo is the outcome, so the refusal is
  * neither a failure nor a warning. One never redone still counts as failed.
+ * The same for a call that only loaded its tool (`loaded`) and was then made again.
  */
 function wasRedone(analyses: ToolAnalysis[], i: number): boolean {
   const a = analyses[i];
+  if (a.errorKind === "loaded") return analyses.slice(i + 1).some((b) => b.name === a.name);
   if (a.status !== "error" || (a.errorKind !== "conflict" && a.errorKind !== "stale")) return false;
   const paths = editedPaths(a);
   return analyses
@@ -371,7 +381,8 @@ export function summarizeRun(steps: Step[]): RunSummary {
 }
 
 /** How a stored tool result reads in the trace export: a declined approval is declined, a Stop stopped, other errors failed. */
-export function resultStatus(body: Record<string, unknown> | null): "ok" | "error" | "declined" | "stopped" {
+export function resultStatus(body: Record<string, unknown> | null, name: string): "ok" | "error" | "declined" | "stopped" {
+  if (appRefused(name, body)) return "error";
   if (!body || !("error" in body)) return "ok";
   if (body.error_kind === "denied" || body.error_kind === "unanswered") return "declined";
   return body.error_kind === "stopped" ? "stopped" : "error";

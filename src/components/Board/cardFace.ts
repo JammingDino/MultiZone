@@ -56,6 +56,8 @@ export interface FarWords {
   icon?: string; zone?: string | null; title: string; tone: CardState; word?: string;
   /** Its number and what that is of; `first`: the number is the point of it (a widget). */
   big?: string; of?: string; first?: boolean; steps?: WidgetWords["steps"];
+  /** Who spoke when, in equal parts (-1: nobody): a notebook's strip. */
+  strip?: number[];
   /** What waits for you, to press. */
   need?: Act; now?: string; sub?: string;
   /** Its steps, in order, each with how it went. */
@@ -67,6 +69,13 @@ function marks(rows: NonNullable<FarWords["rows"]>): HTMLElement {
   for (const r of rows) { const c = el("span", "mz-gc-chip"); drawChip(c, r.state, `${r.title}: ${r.word}`); list.append(c); }
   return list;
 }
+/** Who spoke when, as bands of their colours: told apart even a few pixels high. */
+function farStrip(strip: readonly number[]): HTMLElement {
+  const e = el("div", "mz-far-strip"); let i = 0;
+  while (i < strip.length) { let k = i; while (k < strip.length && strip[k] === strip[i]) k++; const b = el("i", ""); b.style.flexGrow = String(k - i); if (strip[i]! >= 0) b.style.background = `var(--sp${strip[i]! % 6})`; e.append(b); i = k; }
+  e.setAttribute("aria-hidden", "true");
+  return e;
+}
 const fars = new WeakMap<HTMLElement, HTMLElement>(); // the summary each thing has on now
 /** Puts summary `w` on `host`, `sw` by `sh` px on screen, over what it shows close up; `null` takes it off. Its ground is there at once and its words come up on it, and going, only the ground fades: never an empty box, or two sets of words. */
 export function drawFar(host: HTMLElement, w: FarWords | null, sw = 0, sh = 0): void {
@@ -77,7 +86,8 @@ export function drawFar(host: HTMLElement, w: FarWords | null, sw = 0, sh = 0): 
     if (calm() || !was.isConnected) was.remove(); else { was.replaceChildren(); was.animate({ opacity: [0.6, 0] }, { duration: 160, easing: "ease-out" }).finished.then(() => was.remove(), () => was.remove()); }
     return;
   }
-  const p = farPlan(sw, sh, { title: w.title, big: w.big?.length, of: w.of?.length, first: w.first, word: w.word?.length, need: !!w.need, bar: !!w.steps?.of, now: w.now?.length, asks: w.tone === "needs", sub: !!w.sub, rows: w.rows?.length });
+  const total = w.of?.match(/^of (\d+)/)?.[1], short = total && `${w.big}/${total}`;
+  const p = farPlan(sw, sh, { title: w.title, big: w.big?.length, of: w.of?.length, short: short?.length, first: w.first, word: w.word?.length, need: !!w.need, bar: !!w.steps?.of || !!w.strip, now: w.now?.length, asks: w.tone === "needs", sub: !!w.sub, rows: w.rows?.length });
   const e = was ?? el("div", "mz-far"), sig = JSON.stringify([w, p]);
   if (e.dataset.sig === sig) return;
   e.dataset.sig = sig; e.dataset.tone = w.tone; e.dataset.first = w.first ? "1" : ""; e.dataset.lines = String(p.lines); e.dataset.word = p.word;
@@ -91,14 +101,15 @@ export function drawFar(host: HTMLElement, w: FarWords | null, sw = 0, sh = 0): 
   else if ((w.icon || w.zone) && !(w.first && sw < 110)) { if (!w.icon) icon.className = "mz-far-dot"; name.prepend(icon); }
   if (p.lines) top.append(name);
   if (p.word && !only) { const say = p.marks === "beside" ? el("div", "mz-far-say") : top; if (say !== top) top.append(say); say.append(chip); if (p.marks === "beside") say.append(marks(w.rows!)); }
-  if (p.big) { const of = w.of?.match(/^of (\d+)/)?.[1], b = el("div", "mz-far-big", p.of || !of ? w.big : `${w.big}/${of}`); if (w.of && p.of) b.append(el("small", "", ` ${w.of}`)); foot.append(b); }
+  if (p.big) { const b = el("div", "mz-far-big", p.of || !short ? w.big : short); if (w.of && p.of) b.append(el("small", "", ` ${w.of}`)); foot.append(b); }
   if (p.marks === "under") foot.append(marks(w.rows!));
-  if (p.bar) foot.append(stepBar(w.steps!));
+  if (p.bar) foot.append(w.strip ? farStrip(w.strip) : stepBar(w.steps!));
   if (p.now) { const now = el("div", "mz-far-now", w.now); now.style.webkitLineClamp = String(p.now); foot.append(now); }
-  if (p.sub) foot.append(el("div", "mz-far-sub", w.sub));
+  if (p.sub) foot.append(el("div", "mz-far-sub", w.now && w.tone === "needs" && !p.now && only ? w.word : w.sub)); // no room for what it asks: that it asks, not since when
   if (p.rows) {
     const all = w.rows!, room = p.rows * p.cols, list = el("div", "mz-far-rows"), at = all.findIndex((r) => r.state !== "finished"), from = Math.max(0, Math.min(room > 2 ? at - 1 : at, all.length - room)), cut = all.length > room && room > 2, shown = all.slice(from, from + room - (cut ? 1 : 0)); // from the last one finished on, or only the one it is at
-    list.style.gridTemplateColumns = cut && p.rows === 1 && p.cols > 1 ? `repeat(${p.cols - 1}, minmax(0, auto)) auto` : `repeat(${p.cols}, minmax(0, 1fr))`; // each as wide as its words, so a short name leaves room for a long one list.style.gridTemplateRows = `repeat(${p.rows}, auto)`;
+    list.style.gridTemplateColumns = cut && p.rows === 1 && p.cols > 1 ? `repeat(${p.cols - 1}, minmax(0, auto)) auto` : `repeat(${p.cols}, minmax(0, 1fr))`; // each as wide as its words, so a short name leaves room for a long one
+    list.style.gridTemplateRows = `repeat(${p.rows}, auto)`;
     for (const r of shown) { const x = el("div", "mz-far-row"), c = el("span", "mz-gc-chip"); x.dataset.tone = r.state; x.title = `${r.title}: ${r.word}`; drawChip(c, r.state, r.word); x.append(c, el("span", "", r.title)); list.append(x); }
     if (cut) list.append(el("div", "mz-far-row more", `${all.length - shown.length} more`));
     foot.append(list);
@@ -130,7 +141,7 @@ export function makeWidgetFace(): WidgetFace {
 /** Something a widget's button does; `text` is its words, or its name when it is only a mark. */
 export interface Act { text: string; run: () => void }
 /** What waits for you, answered on the widget: `yes` and `no` answer it, `open` shows it where it is. */
-export interface Ask { what: string; from: string; when: string; /** Shown whole, with its answers: the approval it is, so the top bar leaves it to this (approvalHere.ts). */ key?: string; yes?: Act; no?: Act; open: Act }
+export interface Ask { what: string; from: string; when: string; /** More of it where there is room: a line each. */ lines?: string[]; /** Shown whole, with its answers: the approval it is, so the top bar leaves it to this (approvalHere.ts). */ key?: string; yes?: Act; no?: Act; open: Act }
 export interface WidgetWords {
   kind: string; title: string; tone: CardState;
   /** How many, beside its name. */
@@ -191,6 +202,7 @@ function askBlock(a: Ask): HTMLElement {
   if (a.when || a.key) from.append(el("time", "", a.when));
   if (a.key) e.setAttribute(APPROVAL_ATTR, a.key);
   t.addEventListener("click", (ev) => { ev.stopPropagation(); a.open.run(); });
+  if (a.lines?.length) { const more = el("span", "mz-wg-lines"); more.append(...a.lines.map((l) => { const s = el("span", "", l); if (/^[+-] /.test(l)) s.dataset.diff = ""; return s; })); t.append(more); }
   if (a.yes) btns.append(button("mz-gc-btn yes", a.yes)); else btns.append(button("mz-gc-btn yes", a.open));
   if (a.no) btns.append(button("mz-gc-btn", a.no));
   for (const b of btns.querySelectorAll("button")) b.setAttribute("aria-label", `${b.textContent}: ${a.what} (${a.from})`);

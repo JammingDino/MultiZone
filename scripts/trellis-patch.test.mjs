@@ -49,17 +49,22 @@ test("what is laid out once, held at its larger size, or laid out as it goes whi
 
 test("a chat and the start page take the caret in their message box when they open, not in the first button", () => {
   const out = patchTrellis(read("dist/index.js"));
-  const from = out.indexOf("  function moveFocusInto(viewId)"), body = out.slice(from, out.indexOf("  function selectAndFocus", from));
-  const opened = (id, has, touch = false) => {
-    let got = null; const el = (name) => ({ focus: () => { got = name; } });
-    const content = { querySelector: (q) => (q === "textarea[data-composer]" ? has && el("message box") : el("first control")) };
-    new Function("focusedView", "records", "panelDoms", "panelOfView", "doc", "matchMedia", `${body}; moveFocusInto(focusedView);`)(id, new Map([[id, { content }]]), new Map(), () => null, {}, () => ({ matches: touch }));
-    return got;
+  const from = out.indexOf("  function moveFocusInto(viewId"), body = out.slice(from, out.indexOf("  function selectAndFocus", from));
+  // `off`: the first control is hidden, so it doesn't take the focus.
+  const opened = (id, has, { touch = false, inside = false, off = false } = {}) => {
+    const document = { activeElement: "it" }, el = (name, takes = true) => ({ name, focus() { if (takes) document.activeElement = this; } });
+    const content = { isConnected: true, contains: (e) => inside && e === "it", querySelectorAll: (q) => (q.startsWith("textarea[data-composer]") ? (has ? [el("message box")] : []) : off === "all" ? [el("first control", false)] : [el("first control", !off), el("second control")]) };
+    const tabs = new Map([[id, { el: el("its tab") }]]);
+    new Function("focusedView", "records", "panelDoms", "panelOfView", "doc", "matchMedia", "document", "lifetime", `${body}; moveFocusInto(focusedView);`)(id, new Map([[id, { content }]]), new Map([["p", { tabs }]]), () => ({ id: "p" }), {}, () => ({ matches: touch }), document, { frame: (f) => f() });
+    return document.activeElement.name ?? null;
   };
   assert.equal(opened("@home", true), "message box");
   assert.equal(opened("chat:1", true), "message box");
-  assert.equal(opened("chat:1", true, true), "first control"); // by touch the keyboard stays down
+  assert.equal(opened("chat:1", true, { touch: true }), "first control"); // by touch the keyboard stays down
   assert.equal(opened("chat:1", false), "first control");
   assert.equal(opened("board:1", true), "first control"); // a chat card's box doesn't take the board's keys
+  assert.equal(opened("chat:1", true, { inside: true }), null); // the caret is in it already: it stays there
+  assert.equal(opened("@ws:files", false, { off: true }), "second control");
+  assert.equal(opened("@ws:plan", false, { off: "all" }), "its tab"); // nothing in it takes the focus: never the page itself
   assert.match(readFileSync(new URL("../src/components/Chat/HomeScreen.tsx", import.meta.url), "utf8"), /<textarea\s+ref=\{taRef\}\s+data-composer/);
 });

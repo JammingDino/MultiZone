@@ -287,7 +287,7 @@ fn off_blocking(target: &str) {
 /// timeout; serve status is a few hundred bytes.
 fn run_blocking<S: AsRef<std::ffi::OsStr>>(cli: &Path, args: &[S]) -> Result<String, String> {
     use std::io::Read;
-    let mut child = std::process::Command::new(cli)
+    let mut child = crate::util::program::no_window(&mut std::process::Command::new(cli))
         .args(args)
         .stdin(std::process::Stdio::null())
         .stdout(std::process::Stdio::piped())
