@@ -257,7 +257,7 @@ pub fn read_file(path: &Path) -> AppResult<Imported> {
         }
         let mime = v["assets"].as_array().and_then(|l| l.iter().find(|a| a["id"] == id)).map(|a| s(a, "type")).unwrap_or_default();
         let safe = !id.is_empty() && id.chars().all(|c| c.is_ascii_alphanumeric() || c == '-' || c == '_');
-        let bytes = std::fs::read(dir.as_ref()?.join(format!("{id}.bin"))).ok().filter(|_| safe)?;
+        let bytes = std::fs::read(dir.as_ref().filter(|_| safe)?.join(format!("{id}.bin"))).ok()?;
         Some((mime, bytes))
     };
     Ok(convert(doc, &title, &find))

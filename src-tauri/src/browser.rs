@@ -1870,11 +1870,12 @@ pub async fn act(db: &SqlitePool, chat_id: &str, tool: &str, args: &Value, env: 
             let mut files = vec![];
             for (i, (name, path)) in names.iter().zip(&paths).enumerate() {
                 if rows.iter().any(|(n, _)| n == name) {
-                    let leaf = Path::new(name).file_name().map(|n| n.to_owned()).unwrap_or_else(|| "file".into());
+                    let leaf = Path::new(name).file_name().unwrap_or_default().to_string_lossy();
+                    let leaf = &*crate::util::names::plain(&leaf);
                     let dir = s.profile.join("mz-uploads").join(i.to_string());
                     let _ = std::fs::remove_dir_all(&dir);
                     std::fs::create_dir_all(&dir).map_err(|e| e.to_string())?;
-                    std::fs::copy(path, dir.join(&leaf)).map_err(|e| e.to_string())?;
+                    std::fs::copy(path, dir.join(leaf)).map_err(|e| e.to_string())?;
                     files.push(dir.join(leaf).display().to_string());
                 } else {
                     files.push(path.display().to_string());

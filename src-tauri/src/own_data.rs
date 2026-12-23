@@ -75,7 +75,7 @@ pub(crate) fn on_windows(p: &Path) -> Option<winapi_util::file::Information> {
 pub(crate) type Id = (u64, u64);
 
 /// A Windows path by its plain name: a drive reached as a share of this same computer (`\\localhost\C$\…`, `\\?\UNC\127.0.0.1\C$\…`)
-/// by its letter, and a file without the name of a stream (`key::$DATA` opens `key`).
+/// by its letter, and each name without a stream's (`key::$DATA` opens `key`) and without the dots and spaces Windows drops from its end.
 #[cfg(any(windows, test))]
 fn plain_windows(path: &str, computer: &str) -> String {
     let p = path.replace('/', r"\");
@@ -98,7 +98,7 @@ fn plain_windows(path: &str, computer: &str) -> String {
     });
     let p = local.unwrap_or(p);
     let (drive, rest) = if p.get(1..2) == Some(":") { p.split_at(2) } else { ("", p.as_str()) };
-    drive.to_string() + &rest.split('\\').map(|c| c.split(':').next().unwrap_or(c)).collect::<Vec<_>>().join(r"\")
+    drive.to_string() + &rest.split('\\').map(|c| c.split(':').next().unwrap_or(c)).map(|c| Some(c.trim_end_matches(['.', ' '])).filter(|t| !t.is_empty()).unwrap_or(c)).collect::<Vec<_>>().join(r"\")
 }
 
 /// The files as they are on disk now. Take one for a whole walk.
@@ -489,11 +489,12 @@ mod tests {
             key, r"\\?\C:\Users\me\.ssh\id_ed25519", r"\\.\C:\Users\me\.ssh\id_ed25519", r"\\127.0.0.1\C$\Users\me\.ssh\id_ed25519", r"\\localhost\C$\Users\me\.ssh\id_ed25519",
             r"\\LOCALHOST\C$\Users\me\.ssh\id_ed25519", r"\\?\UNC\localhost\C$\Users\me\.ssh\id_ed25519", r"\\?\unc\127.0.0.1\C$\Users\me\.ssh\id_ed25519", r"\\desk\C$\Users\me\.ssh\id_ed25519",
             "//localhost/C$/Users/me/.ssh/id_ed25519", r"C:\Users\me\.ssh\id_ed25519::$DATA", r"C:\Users\me\.ssh::$INDEX_ALLOCATION\id_ed25519:x", r"\\localhost\C$\Users\me\.ssh\id_ed25519::$DATA",
+            r"C:\Users\me\.ssh \id_ed25519.", r"\\?\C:\Users\me.\.ssh\id_ed25519. .",
         ] {
             assert_eq!(plain_windows(p, "DESK"), key, "{p}");
         }
         assert_eq!(plain_windows(r"\\localhost\C$", ""), "C:\\");
-        for p in [r"\\server\C$\x", r"\\server\share\x", r"\\localhost\Users\me", r"D:\x y\ü.txt", r"\\127.0.0.1.example\share\x", r"\\?\Volume{1a}\x", r"\\.\pipe\x"] {
+        for p in [r"\\server\C$\x", r"\\server\share\x", r"\\localhost\Users\me", r"D:\x y\ü.txt", r"\\127.0.0.1.example\share\x", r"\\?\Volume{1a}\x", r"\\.\pipe\x", r"C:\a\..\b\.\c"] {
             assert_eq!(plain_windows(p, ""), p);
         }
     }

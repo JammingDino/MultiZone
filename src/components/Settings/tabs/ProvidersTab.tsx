@@ -364,7 +364,7 @@ export function ProviderForm({ value, onClose, onDeleted, onConnected }: {
           onChange={(e) => { setPresetId(null); setBaseUrl(e.target.value); }}
           onBlur={() => setBaseUrl(withScheme(baseUrl))}
           className="input"
-          placeholder="http://localhost:11434/v1"
+          placeholder="http://127.0.0.1:11434/v1"
         />
       </Field>
       <Field label={preset && !preset.needsKey ? (preset.baseUrl.startsWith("cli://") ? "API key (not needed: the program signs in itself)" : "API key (not needed for a local server)") : "API key (optional)"}>

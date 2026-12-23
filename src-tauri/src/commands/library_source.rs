@@ -116,7 +116,7 @@ pub fn parse_index(v: &Value) -> AppResult<Index> {
         .flatten()
         .filter_map(|p| {
             let (id, version, path) = (str_of(p, "id").trim(), str_of(p, "version").trim(), str_of(p, "path").trim());
-            if id.is_empty() || version.is_empty() || path.contains(':') || safe_rel(path).is_none() || !seen.insert(id.to_string()) {
+            if id.is_empty() || version.is_empty() || safe_rel(path).is_none() || !seen.insert(id.to_string()) {
                 return None;
             }
             let opt = |k: &str| Some(str_of(p, k).trim().to_string()).filter(|s| !s.is_empty());

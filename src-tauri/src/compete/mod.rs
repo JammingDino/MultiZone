@@ -50,21 +50,46 @@ async fn run(dir: &Path, prog: &str, args: &[&str], env: &[(&str, &str)]) -> App
     if !out.status.success() {
         return Err(AppError::Other(format!(
             "{prog} {}: {}",
-            args.join(" "),
+            args[settings_end(args)..].join(" "),
             String::from_utf8_lossy(&out.stderr).trim()
         )));
     }
     Ok(String::from_utf8_lossy(&out.stdout).into_owned())
 }
 
+/// Where git is told to look for hooks: inside something that is a file on this system, so there are none. (An empty value means the
+/// root of the drive.)
+fn no_hooks() -> &'static str {
+    static AT: std::sync::OnceLock<String> = std::sync::OnceLock::new();
+    AT.get_or_init(|| format!("core.hooksPath={}", if cfg!(windows) { own_program() } else { "/dev/null".into() }))
+}
+
+fn own_program() -> String {
+    std::env::current_exe().map(|p| p.to_string_lossy().into_owned()).unwrap_or_else(|_| "/dev/null".into())
+}
+
+/// The hooks the app's calls could set off. Newer git also takes hooks from a repository's config, which `core.hooksPath` says nothing
+/// about; an older one ignores these.
+const HOOKS_OFF: [&str; 10] = [
+    "hook.pre-commit.enabled=false", "hook.prepare-commit-msg.enabled=false", "hook.commit-msg.enabled=false", "hook.post-commit.enabled=false",
+    "hook.pre-merge-commit.enabled=false", "hook.post-merge.enabled=false", "hook.post-checkout.enabled=false", "hook.post-index-change.enabled=false",
+    "hook.reference-transaction.enabled=false", "hook.pre-auto-gc.enabled=false",
+];
+
+/// Where a git call's own words start, after its `-c x` and `-C x`.
+fn settings_end(args: &[&str]) -> usize {
+    (0..args.len()).step_by(2).find(|i| !["-c", "-C"].contains(&args[*i])).unwrap_or(0)
+}
+
 /// The arguments for a git call the app makes itself. Agents can write a repository's config and hooks, and this call isn't
 /// sandboxed: what they left there must not run. So the user's own hooks don't run for the app's bookkeeping either.
 /// Long paths: a copy lies deep in the app's folder, and git on Windows stops at 260 characters unless told not to.
 pub(crate) fn plain_git<'a>(args: &[&'a str]) -> Vec<&'a str> {
-    let mut all = vec!["-c", "core.fsmonitor=false", "-c", "core.hooksPath=/dev/null", "-c", "core.longpaths=true"];
+    let mut all = vec!["-c", "core.fsmonitor=false", "-c", no_hooks(), "-c", "core.longpaths=true"];
+    all.extend(HOOKS_OFF.iter().flat_map(|h| ["-c", h]));
     all.extend(args);
-    let sub = (0..all.len()).step_by(2).find(|i| !["-c", "-C"].contains(&all[*i])).filter(|i| all[*i] == "diff");
-    if let Some(i) = sub {
+    let i = settings_end(&all);
+    if all[i] == "diff" {
         all.splice(i + 1..i + 1, ["--no-ext-diff", "--no-textconv"]);
     }
     all
@@ -733,5 +758,40 @@ collected 12 items";
         assert!(crate::tools::lead::diff(Some(&dir.to_string_lossy())).await.is_none() && !ran.exists());
         plain(&["status"]);
         assert!(ran.exists(), "the trap does work");
+    }
+
+    /// On every system, and also with the place Windows is told to look in.
+    #[tokio::test]
+    async fn the_apps_own_git_calls_run_no_hooks() {
+        let t = tempfile::tempdir().unwrap();
+        let dir = t.path().join("repo");
+        std::fs::create_dir(&dir).unwrap();
+        let ran = dir.join("ran");
+        let plain = |args: &[&str]| assert!(std::process::Command::new("git").arg("-C").arg(&dir).args(["-c", "user.name=t", "-c", "user.email=t@t"]).args(args).output().unwrap().status.success(), "{args:?}");
+        plain(&["init", "-q"]);
+        for hook in ["pre-commit", "prepare-commit-msg", "commit-msg", "post-commit", "post-merge", "post-checkout", "post-index-change", "reference-transaction"] {
+            let at = dir.join(".git/hooks").join(hook);
+            std::fs::create_dir_all(at.parent().unwrap()).unwrap();
+            std::fs::write(&at, "#!/bin/sh\necho x >> ran\n").unwrap();
+            #[cfg(unix)]
+            std::fs::set_permissions(&at, std::os::unix::fs::PermissionsExt::from_mode(0o755)).unwrap();
+            // As newer git takes them.
+            plain(&["config", &format!("hook.mine-{hook}.event"), hook]);
+            plain(&["config", &format!("hook.mine-{hook}.command"), "echo x >> ran"]);
+        }
+        let own = own_program();
+        assert!(Path::new(&own).is_file(), "nobody can put a hook inside a file: {own}");
+        let own = format!("core.hooksPath={own}");
+        for (n, at) in [no_hooks(), &own].into_iter().enumerate() {
+            let branch = format!("b{n}");
+            for args in [vec!["add", "-A"], vec!["commit", "-q", "--allow-empty", "-m", "x"], vec!["checkout", "-q", "-b", &branch], vec!["status"], vec!["reset", "-q", "--hard"]] {
+                git(&dir, &[&["-c", "user.name=t", "-c", "user.email=t@t", "-c", at], &args[..]].concat()).await.unwrap();
+                assert!(!ran.exists(), "{at} {args:?}");
+            }
+        }
+        let e = git(&dir, &["checkout", "nowhere"]).await.unwrap_err().to_string();
+        assert!(e.contains("git checkout nowhere: "), "an error names the command, not the settings: {e}");
+        plain(&["commit", "-q", "--allow-empty", "-m", "x"]);
+        assert!(ran.exists(), "the hooks do work");
     }
 }

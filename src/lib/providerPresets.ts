@@ -11,6 +11,7 @@
  * model list can't be fetched without a key, and the user can always override.
  */
 
+import { samePlace } from "@/lib/connect";
 import { phoneStandalone } from "@/lib/remote/phone";
 
 export type ProviderPreset = {
@@ -159,28 +160,28 @@ const ALL_PRESETS: ProviderPreset[] = [
   {
     id: "ollama",
     name: "Ollama",
-    baseUrl: "http://localhost:11434/v1",
+    baseUrl: "http://127.0.0.1:11434/v1",
     needsKey: false,
     blurb: "Models on this computer",
   },
   {
     id: "lmstudio",
     name: "LM Studio",
-    baseUrl: "http://localhost:1234/v1",
+    baseUrl: "http://127.0.0.1:1234/v1",
     needsKey: false,
     blurb: "Local server from the LM Studio app",
   },
   {
     id: "llamacpp",
     name: "llama.cpp",
-    baseUrl: "http://localhost:8080/v1",
+    baseUrl: "http://127.0.0.1:8080/v1",
     needsKey: false,
     blurb: "Local llama-server",
   },
   {
     id: "vllm",
     name: "vLLM",
-    baseUrl: "http://localhost:8000/v1",
+    baseUrl: "http://127.0.0.1:8000/v1",
     needsKey: false,
     blurb: "Self-hosted vLLM server",
   },
@@ -268,9 +269,6 @@ export const FREE_TIER_CAVEAT =
 
 /** The preset a base URL belongs to, if any — used to label an existing row. */
 export function presetForBaseUrl(baseUrl: string | null | undefined): ProviderPreset | null {
-  const url = baseUrl?.trim().replace(/\/+$/, "").toLowerCase();
-  if (!url) return null;
-  return (
-    ALL_PRESETS.find((p) => p.baseUrl.replace(/\/+$/, "").toLowerCase() === url) ?? null
-  );
+  if (!baseUrl?.trim()) return null;
+  return ALL_PRESETS.find((p) => samePlace(p.baseUrl, baseUrl)) ?? null;
 }
