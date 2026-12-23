@@ -1552,15 +1552,20 @@ async fn start_worker(app: &AppHandle, goal: &Goal, it: &GoalItem) -> AppResult<
         .execute(&db)
         .await?;
     let _ = app.emit("chats-changed", json!({}));
-    let text = format!(
-        "Item {} of the goal: {}{}",
+    spawn_worker_turn(app, goal, &it.id, &chat, Some(item_text(it)));
+    Ok(())
+}
+
+/// What a worker is told to do. One held at the spending limit (`held_at_cap`) hears why its last try wasn't taken.
+fn item_text(it: &GoalItem) -> String {
+    format!(
+        "Item {} of the goal: {}{}{}",
         it.position,
         it.title,
+        it.note.as_deref().map(|n| format!("\n\nYour last try wasn't taken: {n}")).unwrap_or_default(),
         // The detail last: what the worker acts on (and where a mock's script= rides).
         it.detail.as_deref().map(|d| format!("\n\n{d}")).unwrap_or_default()
-    );
-    spawn_worker_turn(app, goal, &it.id, &chat, Some(text));
-    Ok(())
+    )
 }
 
 /// A goal's lead turn: nobody is watching, and the shell sandbox counts it as unattended
@@ -3223,6 +3228,7 @@ mod tests {
         assert!(held_at_cap(&db, &g, &it, "the check failed").await.unwrap());
         let it = item(&db, &id).await.unwrap();
         assert_eq!((it.status.as_str(), it.note.as_deref()), ("pending", Some("the check failed")));
+        assert!(item_text(&it).contains("wasn't taken: the check failed"), "it hears why once the limit is raised");
         // The plan written anew without it: what it cost is still spent.
         apply_plan(&db, "g", &[json!("B")]).await.unwrap();
         assert_eq!(spend(&db, &g).await.0, 5.0);
