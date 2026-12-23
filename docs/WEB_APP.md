@@ -7,12 +7,12 @@ Use MultiZone from a browser on another device (a work laptop, a tablet) on your
 ## Turn it on (on the computer)
 
 1. **Settings → Phone & remote**: switch on remote access and pick the address: your network (`192.168.…`) or **Tailscale (utunN)** (`100.…`). Loopback is the default, so nothing is on the network until you choose.
-2. **Settings → API → Serve the app to browsers**. It shows the address to open, e.g. `http://192.168.1.3:8765`.
+2. **Settings → API → Network access → Open MultiZone in other devices' browsers**. It shows the address to open, e.g. `http://192.168.1.3:8765`.
 3. In **Phone & remote**, tap **Pair a device**.
 
 ## Sign in (on the other device)
 
-Open the address. The page asks for a name and **Request code**; the computer shows a six-digit code with that name beside it; type it in. The browser gets its own device token, listed with your phones in Phone & remote, and revoked there on its own.
+Open the address. The page asks for a name and **Get a code**; the computer shows a six-digit code with that name beside it; type it in. The browser gets its own device token, listed with your phones in Phone & remote, and revoked there on its own.
 
 - A wrong code is refused, and five wrong guesses burn the code. No token, a wrong one or a revoked one gets `401` and the page goes back to pairing.
 - Never on the internet by default: the server binds only the address you picked; a Tailscale address counts as private, a public one is flagged in the picker. There is no relay and no password-only login.

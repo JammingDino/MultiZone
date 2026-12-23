@@ -3,7 +3,7 @@
 
 import test from "node:test";
 import assert from "node:assert/strict";
-import { readFileSync } from "node:fs";
+import { readFileSync, readdirSync } from "node:fs";
 import { OUTPUT, generate } from "./gen-settings-index.mjs";
 import { SETTINGS_INDEX } from "../src/lib/settingsIndex.generated.ts";
 import { fuzzyMatch, groupByTab, headingMatch, markRuns, scoreSetting, searchSettings, wordPrefixAt } from "../src/lib/settingsSearch.ts";
@@ -111,4 +111,39 @@ test("old names still find their section after the rewording", () => {
     ["max task length", "agents"], ["session token limit", "agents"], ["silent provider", "agents"], ["connector catalog", "mcp"],
     ["fast ink", "boards"], ["no zoom pad", "boards"], ["stop mirroring", "data"], ["replace the entire input field", "voice"],
   ]) assert.ok(finds(q, tab), `"${q}" finds nothing under ${tab}`);
+});
+
+// A "Settings → Page → Section" written anywhere a person or a model reads it must exist.
+const root = new URL("../", import.meta.url);
+const read = (f) => readFileSync(new URL(f, root), "utf8");
+const under = (dir, ext) => readdirSync(new URL(dir, root), { recursive: true }).filter((f) => ext.test(f)).map((f) => `${dir}/${f}`);
+const GUIDES = ["README.md", ..."TRIGGERS GOALS SANDBOX LIVE_SHARING NOTEBOOK PRIVACY WEB_APP GOOGLE PACKS CONNECTIVITY PHONE_STANDALONE RELEASE_TESTS TEST_CHECKLIST".split(" ").map((n) => `docs/${n}.md`)];
+const TEXTS = [...GUIDES, ...under("src", /\.(tsx?|md)$/).filter((f) => !f.endsWith(".generated.ts")), ...under("src-tauri/src", /\.rs$/)];
+const PAGES = Object.fromEntries([...read("src/components/Settings/SettingsModal.tsx").match(/const TAB_LABELS[^{]*\{([^}]*)\}/)[1].matchAll(/(\w+): "([^"]+)"/g)].map((m) => [m[2], m[1]]));
+const ARROW = String.raw`(?:\s*(?:→|▸|›|->)\s*| > )`; // a bare ">" is a type, not a path
+
+const startsWithName = (text, names) => names.find((n) => text.startsWith(n) && !/^\w/.test(text.slice(n.length)));
+
+test("every Settings path in the app and the guides exists", () => {
+  const wrong = [];
+  for (const file of TEXTS) {
+    read(file).replaceAll("&amp;", "&").split("\n").forEach((own, i, lines) => {
+      const line = `${own} ${lines[i + 1]?.trimStart() ?? ""}`; // a path may wrap
+      if (/^\s*(\/\/|\/\*|\*(?!\*)|\{\/\*)/.test(line) && !file.endsWith(".md")) return; // comments
+      for (const m of line.matchAll(new RegExp(`Settings\\*{0,2}${ARROW}\\*{0,2}`, "g"))) {
+        if (m.index >= own.length) continue;
+        let rest = line.slice(m.index + m[0].length);
+        if (/^[$<{(…]/.test(rest) || line.slice(0, m.index).endsWith("Windows ")) continue; // built from the real names, or Windows' own Settings
+        const page = startsWithName(rest, Object.keys(PAGES));
+        const at = `${file}:${i + 1}: ${line.slice(m.index, m.index + 70)}`;
+        if (!page) { wrong.push(at); continue; }
+        const next = rest.slice(page.length).match(new RegExp(`^\\*{0,2}${ARROW}\\*{0,2}(?=[A-Z])`)); // "→ add one" is an action
+        if (!next) continue;
+        rest = rest.slice(page.length + next[0].length);
+        const headings = SETTINGS_INDEX.filter((e) => e.tab === PAGES[page]).flatMap((e) => [e.heading, e.heading.replace(/ \(.*\)$/, "")]);
+        if (headings.length && !startsWithName(rest, headings)) wrong.push(at);
+      }
+    });
+  }
+  assert.deepEqual(wrong, []);
 });

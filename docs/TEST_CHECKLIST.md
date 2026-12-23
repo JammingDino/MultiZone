@@ -76,7 +76,7 @@ Test on a machine (or VM/fresh user profile) that has never run MultiZone.
 - [ ] `glob` and `grep` (once `find_files` and `search_file_text`) return correct paths and line numbers
 - [ ] 🔁 **Search consolidation**: the zone editor's Web category lists *only* `smart_search`, `smart_fetch`, `smart_crawl`, `http_request` — no "legacy" search entry, no separate "Read a web page"
 - [ ] 🔁 A zone saved before the change (one whose `tools_enabled` still contains `web_search` or `extract`) still has working search and page-reading after upgrade
-- [ ] 🔁 Settings → Search shows no provider dropdown, endpoint, or API key field
+- [ ] 🔁 Settings → Runs → Web search shows no provider dropdown or API key field
 - [ ] `smart_search` returns results; blocking one engine does not produce a false empty
 - [ ] `smart_fetch` reads an HTML page and a PDF; a JS-only page reports *why* rather than returning blank
 - [ ] Terminals: start a long-running process, write to it, read incrementally, stop it — and confirm what it *spawned* also dies
@@ -214,12 +214,10 @@ so what needs eyes is the rendering and the approval path.
 - [ ] The same against a **non-vision** model: a title still appears rather than a blank
 - [ ] A message with both an image and text still titles from the text
 
-**Session log in the PDF (0.13.4)**
+**PDF export detail**
 
-- [ ] Settings → Appearance → Chat export carries **Append the session log**, and it is **off** on a fresh install and on an existing one that has never seen it
-- [ ] With it off, a PDF export ends at the conversation — no "Session log" table
-- [ ] With it on, the log is appended, timed from the first event
-- [ ] The Markdown export still carries its own log section either way — the setting is PDF-only
+- [ ] Settings → Appearance → Chat export offers *Every step*, *Condensed* and *Text only*, and the PDF follows the choice
+- [ ] The Markdown export still carries its own log section
 
 **The rest of the families, and export (0.13.3)**
 
@@ -269,16 +267,16 @@ cut, smart-compaction rules); none of it has been seen in the Tauri shell.
 
 **Compaction and rolling context**
 
-- [ ] The compact button → *Smart compact* moves the context meter down, with the transcript unchanged on screen
-- [ ] *Summarize* still works from the same popover
+- [ ] The Context panel → *Trim* moves the context meter down, with the transcript unchanged on screen
+- [ ] *Summarise* still works from the same panel
 - [ ] After a smart compaction the next turn's request (Replay → a tool call's input) shows trimmed output and hidden inputs for old calls only
-- [ ] Set a chat's rolling context to ~8k and run a long tool-heavy task: old messages drop out, the model calls `mark_important`, and the notes appear in the popover
+- [ ] Set a chat's rolling context to ~8k and run a long tool-heavy task: old messages drop out, the model calls `mark_important`, and the notes appear in the Context panel
 - [ ] 🔁 A rolling chat never fails with "tool must follow tool_calls" — the cut never splits a call from its result
 - [ ] The task you sent survives even after everything around it is forgotten
 
 **Dictation on this computer**
 
-- [ ] Settings → Dictation → *Download and use* with Base (English): progress shows, then *In use for dictation*
+- [ ] Settings → Dictation → Dictation on this computer → *Download and use* with Base (English): progress shows, then *In use for dictation*
 - [ ] The mic button transcribes with no provider configured anywhere, and no console window flashes up
 - [ ] Live partials appear while speaking, and the first dictation after launch starts only one `whisper-server` (Task Manager)
 - [ ] Cancel mid-download leaves no half file; a second attempt succeeds
