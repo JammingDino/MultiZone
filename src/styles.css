@@ -1604,7 +1604,7 @@ html.glass .mz-splash-tile {
    (`data-tone`) and wears that state's colours of the theme (lib/gridTheme.ts toneCss: --gc-fill, -edge, -text, -word, -chip,
    -ring). No blur: each card is a still layer of its own, cheap to slide and stack. */
 /* clip, not hidden: a control in a card that takes the focus must not scroll the cards away from their boxes on the canvas. */
-.mz-gc-host { position: absolute; inset: 0; overflow: hidden; overflow: clip; pointer-events: none; contain: strict; }
+.mz-gc-host { position: absolute; inset: 0; overflow: hidden; overflow: clip; pointer-events: none; contain: strict; --cell: initial; /* the bars' size stops here: with it passed on, the bars growing for a finger worked out the style of every word in every card again */ }
 .mz-gc-layer { position: absolute; left: 0; top: 0; width: 100%; height: 100%; transform-origin: 0 0; will-change: transform; }
 .mz-gc {
   position: absolute; left: 0; top: 0; box-sizing: border-box; overflow: hidden; contain: strict; will-change: transform; transform-origin: 0 0;
