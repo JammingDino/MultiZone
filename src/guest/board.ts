@@ -3,7 +3,7 @@
 // notes and text, moves and erases items, and sees everyone's cursors. Saves merge with everyone else's
 // (src/lib/boardLive.ts); undo takes back only the guest's own edits. A guest's token works on
 // /api/guest/… only.
-import { bounds, cleanItems, undrawn, eraseAt, fitView, hits, moveItem, toBoard, zoomAt, type View } from "@/lib/board";
+import { bounds, cleanItems, undrawn, eraseAt, fitView, hits, inlineTex, moveItem, toBoard, zoomAt, type View } from "@/lib/board";
 import { isUnreachable, LiveSync, merge3, personColour, withIds } from "@/lib/boardLive";
 import { joinPages, newPageId, normPages, splitPages, type BoardPage } from "@/lib/boardPages";
 import { paintItem, paintPaper } from "@/components/Board/paint";
@@ -102,11 +102,23 @@ function draw() {
   ctx.lineCap = ctx.lineJoin = "round";
   paintPaper(ctx, paper, view, c.clientWidth, c.clientHeight, ink());
   const shown = pageItems();
-  for (const it of shown) paintItem(ctx, it, ink());
+  for (const it of shown) if (it.t !== "math") paintItem(ctx, it, ink()); // the painter would write its TeX
+  typeset(shown);
   cards?.show(shown, open, joinedChats(), view);
   const top = overCards(shown, dpr) ?? ctx;
   marks(top, dpr, shown);
   (window as unknown as { __guestBoard?: unknown }).__guestBoard = { items, cursors: [...cursors.values()].map((x) => x.name), cursorSel: [...cursors.values()].flatMap((x) => x.sel), me, sel, view }; // read by the test scripts
+}
+let maths: typeof import("./maths") | null = null, fetching = false;
+function typeset(shown: BoardItem[]) {
+  if (!maths) {
+    if (fetching || !shown.some((it) => it.t === "math" || inlineTex(it))) return;
+    fetching = true;
+    void import("./maths").then((m) => { maths = m; redraw(); }, () => { fetching = false; });
+    return;
+  }
+  if (maths.showMaths($("maths"), shown, view, ink())) redraw();
+  if (document.fonts.status === "loading") void document.fonts.ready.then(redraw); // measured again in KaTeX's own letters
 }
 /** With chats open: a canvas above them, with what was drawn on them. */
 function overCards(shown: BoardItem[], dpr: number): CanvasRenderingContext2D | null {
@@ -131,7 +143,7 @@ function overCards(shown: BoardItem[], dpr: number): CanvasRenderingContext2D | 
     ctx.beginPath();
     for (const k of on) ctx.roundRect(k.x, k.y, k.w, k.h, Math.min(12, k.w / 4, k.h / 4));
     ctx.clip();
-    for (const it of over) paintItem(ctx, it, ink());
+    for (const it of over) if (it.t !== "math") paintItem(ctx, it, ink());
     ctx.restore();
   }
   return ctx;

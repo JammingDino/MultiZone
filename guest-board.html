@@ -46,7 +46,9 @@
     #cards .mz-gc-dots i:nth-child(2) { animation-delay: .15s !important; } #cards .mz-gc-dots i:nth-child(3) { animation-delay: .3s !important; }
   }
   @keyframes mz-guest-run { from { transform: translateX(-100%); } to { transform: translateX(250%); } }
-  #over { pointer-events: none; }
+  #over, div:has(> #maths) { pointer-events: none; }
+  div:has(> #maths) { position: absolute; inset: 0; overflow: hidden; }
+  #maths { position: absolute; left: 0; top: 0; transform-origin: 0 0; }
   #room .markdown { font-size: .9375rem; } #room .mz-code pre { font-size: .8125rem !important; }
   #offer { position: absolute; z-index: 1; width: min(300px, calc(100% - 16px)); padding: 12px; background: var(--panel); border: 1px solid var(--line); border-radius: 12px; box-shadow: 0 8px 24px -8px #0006; }
   #offer label { margin: 0 28px 8px 0; font-size: 14px; font-weight: 600; color: var(--text); }
@@ -91,6 +93,7 @@
   <div id="stage">
     <div id="sheet">
       <canvas id="cv" aria-label="The shared board"></canvas>
+      <div aria-hidden="true"><div id="maths"></div></div>
       <canvas id="over" class="hidden" aria-hidden="true"></canvas>
       <form id="offer" class="hidden" role="dialog" aria-labelledby="offerFor">
         <label for="link" id="offerFor">Have a link to this chat?</label>
