@@ -127,6 +127,48 @@ async fn every_shape_of_schedule_reads_the_same_after_the_move() {
     assert_eq!(kept().await, 17);
 }
 
+/// Every row of every table, by the columns it has now or by those given.
+async fn rows_of(db: &SqlitePool, cols: Option<&Dump>) -> Dump {
+    let tables: Vec<String> = sqlx::query_scalar("SELECT name FROM sqlite_master WHERE type = 'table' AND name NOT LIKE 'sqlite%' AND name NOT LIKE '%\\_fts%' ESCAPE '\\' AND name <> '_sqlx_migrations' ORDER BY name").fetch_all(db).await.unwrap();
+    let mut out = Dump::new();
+    for t in tables {
+        let had = match cols {
+            Some(d) => match d.get(t.trim_end_matches("_old")) { Some((c, _)) => c.clone(), None => continue },
+            None => sqlx::query_scalar(&format!("SELECT name FROM pragma_table_info('{t}')")).fetch_all(db).await.unwrap(),
+        };
+        let row = had.iter().map(|c| format!("quote(\"{c}\")")).collect::<Vec<_>>().join(" || ',' || ");
+        let mut rows: Vec<String> = sqlx::query_scalar(&format!("SELECT {row} FROM \"{t}\"")).fetch_all(db).await.unwrap();
+        rows.sort();
+        out.insert(t.trim_end_matches("_old").to_string(), (had, rows));
+    }
+    out
+}
+type Dump = std::collections::BTreeMap<String, (Vec<String>, Vec<String>)>;
+
+#[tokio::test]
+async fn an_update_from_before_both_moves_loses_no_row_of_any_table() {
+    let db = before(now_ts()).await;
+    for q in [
+        "INSERT INTO trigger_runs (id, trigger_id, fired_at, finished_at, source, status, step, chat_id) VALUES ('r1', 'auto', 5, 6, 'a call', 'done', 1, 'ran')",
+        "INSERT INTO chats (id, title, project_id, created_at, updated_at) VALUES ('filed', 'In P', 'p', 0, 0)",
+        "INSERT INTO usage_daily (day, provider_id, model, requests, input_tokens) VALUES ('2026-12-01', 'x', 'm', 3, 70)",
+    ] {
+        sqlx::query(q).execute(&db).await.unwrap();
+    }
+    let was = rows_of(&db, None).await;
+    crate::db::MIGRATOR.run(&db).await.unwrap();
+    let is = rows_of(&db, Some(&was)).await;
+    assert!(was.len() > 30 && was["scheduled_runs"].1.len() == 18 && was["triggers"].1.len() == 2, "{:?}", was.keys());
+    for (table, (_, rows)) in &was {
+        let now = &is[table].1;
+        assert!(rows.iter().all(|r| now.contains(r)), "{table} lost a row or changed one");
+        // Only these two are given any: the schedules, and the last run of each.
+        assert!(now.len() == rows.len() || matches!(table.as_str(), "triggers" | "trigger_runs"), "{table}");
+    }
+    let put_away: i64 = sqlx::query_scalar("SELECT (SELECT COUNT(archived_at) FROM chats) + (SELECT COUNT(archived_at) FROM projects)").fetch_one(&db).await.unwrap();
+    assert_eq!(put_away, 0, "nothing is archived by it");
+}
+
 #[tokio::test]
 async fn no_run_is_doubled_or_missed_across_the_move() {
     let now = now_ts();

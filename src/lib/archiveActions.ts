@@ -2,6 +2,7 @@
 import * as api from "@/lib/tauri";
 import { useApp } from "@/store/app";
 import { reportError, undoNotice } from "@/lib/reportError";
+import { runsIn } from "@/lib/archive";
 import type { Project } from "@/lib/types";
 
 const title = (name: string | undefined) => `“${name?.trim() || "Untitled chat"}”`;
@@ -39,7 +40,7 @@ export async function setProjectArchived(project: Project, archived: boolean) {
 async function hasAutomations(projectId: string): Promise<boolean> {
   const chats = new Set(useApp.getState().chats.filter((c) => c.projectId === projectId).map((c) => c.id));
   const [triggers, runs] = await Promise.all([api.listTriggers().catch(() => []), api.listScheduledRuns().catch(() => [])]);
-  return [...triggers, ...runs].some((r) => r.enabled && (r.projectId === projectId || ("chatId" in r && !!r.chatId && chats.has(r.chatId))));
+  return [...triggers, ...runs].some((r) => r.enabled && runsIn(r, projectId, chats));
 }
 
 export function archiveProject(project: Project) {

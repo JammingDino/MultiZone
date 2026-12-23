@@ -387,7 +387,7 @@ pub async fn path_context(db: &SqlitePool, raw: &str) -> AppResult<PathContext> 
     let (path, is_dir) = normalize(raw).map_err(AppError::Invalid)?;
     let projects: Vec<(String, String, String)> = sqlx::query_as(
         "SELECT id, name, directory FROM projects
-         WHERE directory IS NOT NULL AND TRIM(directory) != ''",
+         WHERE directory IS NOT NULL AND TRIM(directory) != '' ORDER BY archived_at IS NULL",
     )
     .fetch_all(db)
     .await?;
