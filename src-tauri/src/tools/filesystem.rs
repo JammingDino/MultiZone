@@ -841,6 +841,14 @@ fn path_candidates(path: &str, project_dir: Option<&str>) -> Vec<Candidate> {
     out
 }
 
+/// The places a path may stand for as the disk is now, best first: a file tool
+/// takes the first inside its roots, so a rule about paths judges them all.
+pub(crate) fn readings(path: &str, project_dir: Option<&str>) -> Vec<PathBuf> {
+    let literal_exists = resolve_path(path, project_dir).exists();
+    let real = |c: &Candidate| !c.guess || (!literal_exists && c.path.exists());
+    path_candidates(path, project_dir).into_iter().filter(real).map(|c| c.path).collect()
+}
+
 /// Resolve a model-supplied path and accept the first reading that lands inside
 /// the allowed roots. `Err` is the JSON error string the tools return verbatim:
 /// it names what was tried, what the roots are, and how to write the path —
@@ -850,13 +858,8 @@ fn resolve_in_roots(
     roots: &[PathBuf],
     project_dir: Option<&str>,
 ) -> Result<PathBuf, String> {
-    let candidates = path_candidates(path, project_dir);
-    let literal_exists = resolve_path(path, project_dir).exists();
-    let hit = candidates.iter().find(|c| {
-        (!c.guess || (!literal_exists && c.path.exists())) && is_within_roots(&c.path, roots)
-    });
-    if let Some(c) = hit {
-        return Ok(c.path.clone());
+    if let Some(p) = readings(path, project_dir).into_iter().find(|p| is_within_roots(p, roots)) {
+        return Ok(p);
     }
     Err(json!({
         "error": format!("path is outside the project directory and allowed_roots: {path:?}"),

@@ -732,15 +732,15 @@ impl Policy {
         let Some(root) = self.scratch.as_deref().map(|s| path_key(Path::new(s))) else { return false };
         let paths = call_paths(arguments);
         !paths.is_empty()
-            && paths.iter().all(|raw| matches_path(&path_key(&crate::tools::filesystem::resolve_path(raw, project_dir)), &root))
+            && paths.iter().flat_map(|raw| crate::tools::filesystem::readings(raw, project_dir)).all(|p| matches_path(&path_key(&p), &root))
     }
 
     fn path_verdict(&self, arguments: &str, project_dir: Option<&str>) -> PathRule {
         if self.protect_git {
             let in_git = |raw: &&String| {
-                path_key(&crate::tools::filesystem::resolve_path(raw, project_dir))
-                    .split('/')
-                    .any(|c| c.eq_ignore_ascii_case(".git"))
+                crate::tools::filesystem::readings(raw, project_dir)
+                    .iter()
+                    .any(|p| path_key(p).split('/').any(|c| c.eq_ignore_ascii_case(".git")))
             };
             if let Some(raw) = call_paths(arguments).iter().find(in_git) {
                 return PathRule::GitDir(raw.clone());
@@ -765,8 +765,8 @@ impl Policy {
         }
 
         let mut worst = PathRule::Allowed;
-        for raw in &paths {
-            let path = crate::tools::filesystem::resolve_path(raw, project_dir);
+        let read_as = |raw: &String| crate::tools::filesystem::readings(raw, project_dir).into_iter().map(|p| (raw.clone(), p)).collect::<Vec<_>>();
+        for (raw, path) in paths.iter().flat_map(read_as) {
             let key = path_key(&path);
             // A refusal also holds for the file by another name (a share of this computer, a hard link) and, where most drives
             // don't tell capitals apart, for one that doesn't exist yet in other capitals. An allowance never reads that widely.
@@ -2390,6 +2390,11 @@ mod tests {
             assert_eq!(decide(path), Decision::Auto, "{path}");
         }
         assert_eq!(decide("src/link/new/../../../../x"), Decision::Ask, "outside the project");
+        // The file tools also read these as in the project.
+        for path in ["~/secrets/key.txt", "/secrets/new.txt", "p/secrets/key.txt", "/p/secrets/key.txt", "~/Later.md"] {
+            assert!(matches!(decide(path), Decision::Deny { rule: "editDeny", .. }), "{path}");
+        }
+        assert_eq!(decide("~/src/a.rs"), Decision::Auto);
         // What is allowed is allowed by its own name only.
         let p = path_policy(&[("edit", true)], &["{project}/Later.md"], &[]);
         assert_eq!(p.decide("write", &edit("Later.md"), 1, Some(&dir)), Decision::Auto);
