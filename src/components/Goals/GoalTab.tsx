@@ -475,13 +475,16 @@ export function CardView({ card, onSaved }: { card: GoalCard; onSaved: () => voi
       {card.question && <p className="mt-2 text-sm font-medium">Your call: {card.question}</p>}
       {answerable && (
         <div className="mt-2 space-y-2">
-          <div className="flex flex-wrap items-center gap-1" role="group" aria-label="Rating, 1 to 10">
+          <div className="flex flex-wrap items-center gap-x-2 gap-y-1.5">
+            {/* all ten on one line (two of five under a finger), however narrow the card: they share its width */}
+            <div className="grid min-w-0 max-w-[19rem] flex-[1_1_16rem] grid-cols-10 gap-1 coarse:max-w-[20rem] coarse:grid-cols-5" role="group" aria-label="Rating, 1 to 10">
             {Array.from({ length: 10 }, (_, i) => i + 1).map((n) => (
               <button key={n} type="button" aria-pressed={card.rating === n} onClick={() => answer({ rating: n })}
-                className={`h-7 w-7 rounded-md border text-xs coarse:h-11 coarse:w-11 ${card.rating === n ? "border-[var(--color-accent)] bg-[var(--color-accent-fill)] text-[var(--color-on-accent)]" : "border-[var(--color-border)] hover:border-[var(--color-accent)]"}`}>{n}</button>
+                className={`h-7 rounded-md border text-xs coarse:h-11 ${card.rating === n ? "border-[var(--color-accent)] bg-[var(--color-accent-fill)] text-[var(--color-on-accent)]" : "border-[var(--color-border)] hover:border-[var(--color-accent)]"}`}>{n}</button>
             ))}
+            </div>
             <button type="button" aria-pressed={card.ticked} onClick={() => answer({ ticked: !card.ticked })}
-              className={`ml-1 ${BTN} ${card.ticked ? "border-[var(--color-accent)] text-[var(--color-accent)]" : ""}`}><Check size={13} /> Looks good</button>
+              className={`${BTN} ${card.ticked ? "border-[var(--color-accent)] text-[var(--color-accent)]" : ""}`}><Check size={13} /> Looks good</button>
           </div>
           <div className="flex gap-1.5">
             <textarea className={`${INPUT} min-h-[2.25rem]`} rows={1} value={comment} onChange={(e) => setComment(e.target.value)} placeholder="A comment for the lead" aria-label="Comment"
