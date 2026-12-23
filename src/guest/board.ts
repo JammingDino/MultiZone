@@ -6,7 +6,7 @@
 import { bounds, cleanItems, undrawn, eraseAt, fitView, hits, inlineTex, moveItem, toBoard, zoomAt, type View } from "@/lib/board";
 import { isUnreachable, LiveSync, merge3, mergePages, personColour, sameList, withIds } from "@/lib/boardLive";
 import { joinPages, newPageId, normPages, splitPages, type BoardPage } from "@/lib/boardPages";
-import { paintItem, paintPaper } from "@/components/Board/paint";
+import { onImageLoaded, paintItem, paintPaper } from "@/components/Board/paint";
 import { paintCursors, throttleLast, type SeenCursor } from "@/components/Board/livePaint";
 import type { BoardCursor, BoardItem, BoardPaper } from "@/lib/types";
 import { plainError } from "@/lib/errors";
@@ -622,6 +622,7 @@ function setup() {
     redraw();
   }, { passive: false });
   addEventListener("resize", redraw);
+  onImageLoaded(redraw);
   addEventListener("keydown", (e) => {
     if ((e.target as HTMLElement).closest("input, textarea") || !me.canEdit) return;
     if ((e.metaKey || e.ctrlKey) && e.key.toLowerCase() === "z") { e.preventDefault(); letGo(); step(!e.shiftKey); }

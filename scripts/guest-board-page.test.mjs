@@ -121,3 +121,14 @@ test("what was drawn while the host was away is there after a reload, and goes w
   await sleep(300);
   assert.equal(strokes(h.board.items), 3);
 });
+
+test("a picture shows as soon as it has come, not at the next touch", async () => {
+  const pics = [];
+  globalThis.Image = class { complete = false; naturalWidth = 0; naturalHeight = 0; constructor() { pics.push(this); } };
+  const h = host({ items: [{ t: "image", u: "i", x: 0, y: 0, w: 50, h: 50, src: "data:image/png;base64,AAAA" }] }), p = await open(h);
+  await sleep(100);
+  p.$("cv").painted.length = 0;
+  Object.assign(pics[0], { complete: true, naturalWidth: 2, naturalHeight: 2 }).onload();
+  await sleep(50);
+  assert.ok(p.$("cv").painted.some(([k]) => k === "drawImage"), "still an empty box");
+});
