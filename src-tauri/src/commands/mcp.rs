@@ -93,6 +93,9 @@ async fn keep_tools(db: &SqlitePool, id: &str, fingerprint: Option<&str>, tool: 
     if fingerprint.is_some_and(|f| f != tools_fingerprint(&tools)) {
         return Err(AppError::Invalid("this server's tools changed since you looked at them; look again".into()));
     }
+    if let Some(t) = tool.filter(|t| !tools.iter().any(|x| x.name == *t)) {
+        return Err(AppError::Invalid(format!("this server has no tool `{t}`; its tools: {}", tools.iter().map(|x| x.name.as_str()).collect::<Vec<_>>().join(", "))));
+    }
     sqlx::query("INSERT OR REPLACE INTO mcp_tool_seen SELECT server_id, name, description, input_schema FROM mcp_tools WHERE server_id = ?1 AND (?2 IS NULL OR name = ?2)").bind(id).bind(tool).execute(&mut *tx).await?;
     tx.commit().await?;
     Ok(())
@@ -733,6 +736,7 @@ mod tests {
         let now: Vec<McpTool> = sqlx::query_as(&format!("SELECT {TOOL_COLS} FROM mcp_tools ORDER BY name")).fetch_all(&db).await.unwrap();
         keep_tools(&db, "s1", Some(&tools_fingerprint(&now)), None).await.unwrap();
         assert!(changed().await.is_empty());
+        assert!(keep_tools(&db, "s1", None, Some("nope")).await.unwrap_err().to_string().contains("read, write"));
 
         // From one tool's card, only that tool is agreed to.
         sync_tools(&db, "s1", &[tool("read", "reads, and more"), tool("write", "writes, and more")]).await.unwrap();
