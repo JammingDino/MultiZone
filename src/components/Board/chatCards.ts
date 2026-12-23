@@ -569,10 +569,11 @@ export class ChatCards {
     return c ? askReach(c.it, [...this.revs.values()].filter((r) => r.chat === c.it.chat), this.W, this.H) : null;
   }
   private under: { of: BoardItem[]; room: number } | null = null;
-  /** How tall something `w` by `h` px on screen at zoom `z` is drawn: far out as tall as its summary needs, as far as the board is empty under it. */
+  private phone = window.matchMedia("(max-width: 640px)");
+  /** How tall something `w` by `h` px on screen at zoom `z` is drawn: far out on a phone as tall as its summary needs, as far as the board is empty under it. (Elsewhere things are picked and sized by hand, and their handles are on their own place.) */
   private tall(w: number, h: number, z: number): number {
     const want = farTall(w);
-    if (h >= want || !this.items) return h;
+    if (h >= want || !this.items || !this.phone.matches) return h;
     if (this.under?.of !== this.items) this.under = { of: this.items, room: roomUnder(this.items) }; // found once for each change of the board, and only when it is far out
     return Math.min(want, h + this.under.room * z);
   }
