@@ -204,6 +204,20 @@ fn list(dir: &Path) -> Result<Vec<Set>, String> {
     }
 }
 
+/// A repository can say its files are in another folder (`core.worktree`), where the app would then write and delete. Only the folder its
+/// `.git` is in will do; a submodule's settings name that one.
+fn stays_home(dir: &Path, all: &[Set]) -> Result<(), String> {
+    if !all.iter().any(|s| s.own && s.key == "core.worktree") {
+        return Ok(());
+    }
+    let home = dir.canonicalize().ok().and_then(|d| d.ancestors().find(|a| a.join(".git").exists()).map(Path::to_path_buf));
+    let top = read(dir, &Off::default(), &["rev-parse", "--show-toplevel"]).map(|o| String::from_utf8_lossy(&o).trim_end_matches(['\r', '\n']).to_string()).unwrap_or_default();
+    if home.is_some() && Path::new(&top).canonicalize().ok() == home {
+        return Ok(());
+    }
+    Err(format!("This project's git settings say its files are in another folder ({top}), so MultiZone doesn't use git here. If that is not meant, take it out: git config --unset core.worktree"))
+}
+
 fn read(dir: &Path, off: &Off, call: &[&str]) -> Option<Vec<u8>> {
     let mut cmd = Command::new("git");
     crate::util::program::no_window(&mut cmd).arg("-C").arg(dir).args(off.args(call, false)).stdin(std::process::Stdio::null()).stderr(std::process::Stdio::null());
@@ -233,6 +247,7 @@ pub(crate) fn look(dir: &Path, call: &[&str]) -> Result<Off, String> {
         return Ok(Off::default());
     }
     let all = list(dir)?;
+    stays_home(dir, &all)?;
     let mut off = Off::of(&all)?;
     // Two that ask inside a submodule whether it has changed, whatever they are told. Its settings are read there, under these.
     if matches!(word, "add" | "merge") {
@@ -416,6 +431,38 @@ mod tests {
         let _ = Command::new("git").arg("-C").arg(&repo).args(ID).args(["-c", "gpg.program=true", "commit", "-qam", "z"]).output();
         let ran = t.ran();
         assert!(ran.contains(&"filter.f.clean".into()) && ran.iter().any(|r| r.starts_with("filter.sub.")), "{ran:?}");
+    }
+
+    /// A repository's settings can say its files are in another folder (`core.worktree`): the app would write and delete there.
+    #[cfg(unix)]
+    #[tokio::test]
+    async fn the_apps_own_calls_stay_in_the_projects_folder() {
+        let t = Trap::new();
+        t.repo("repo", &[("a.txt", "one\n")]);
+        t.plain("repo", &["worktree", "add", "-q", "--detach", "../goal", "HEAD"]);
+        t.plain("repo", &["branch", "side"]);
+        std::fs::create_dir_all(t.at("outside")).unwrap();
+        std::fs::write(t.at("outside/mine.txt"), "mine\n").unwrap();
+        let outside = t.at("outside").display().to_string();
+        let kept = || std::fs::read_dir(t.at("outside")).unwrap().flatten().map(|e| e.file_name().into_string().unwrap()).collect::<Vec<_>>();
+        t.plain("repo", &["config", "extensions.worktreeConfig", "true"]);
+        t.plain("goal", &["config", "--worktree", "core.worktree", &outside]);
+        let merged = crate::goals::merge_item(&t.at("goal"), "side", None, LIMIT, &serde_json::Value::Null).await;
+        assert_eq!(kept(), ["mine.txt"], "a goal's copy");
+        assert!(merged.is_err_and(|e| e.to_string().contains("core.worktree")));
+        t.plain("repo", &["config", "core.worktree", &outside]);
+        for args in [&["reset", "-q", "--hard"][..], &["clean", "-fdq"], &["checkout", "-q", "side"]] {
+            assert!(git(&t.at("repo"), args).await.is_err(), "{args:?}");
+            assert_eq!(kept(), ["mine.txt"], "{args:?}");
+        }
+        // A submodule's settings name its folder too, and that one is right; a folder inside a project is in it.
+        t.repo("lib", &[("l.txt", "1\n")]);
+        t.repo("whole", &[("b.txt", "1\n")]);
+        t.plain("whole", &["submodule", "add", "-q", "../lib", "sub"]);
+        std::fs::create_dir(t.at("whole/sub/in")).unwrap();
+        for dir in ["whole", "whole/sub", "whole/sub/in"] {
+            git(&t.at(dir), &["status", "--porcelain"]).await.unwrap();
+        }
     }
 
     /// A repository cloned in part fetches what it lacks in the middle of a call, by a program its settings may name.

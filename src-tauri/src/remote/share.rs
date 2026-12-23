@@ -125,7 +125,7 @@ pub async fn has_guest_words(db: &SqlitePool, chat_id: &str) -> bool {
     sqlx::query_scalar::<_, i64>("SELECT 1 FROM messages WHERE chat_id = ?1 AND author IS NOT NULL LIMIT 1").bind(chat_id).fetch_optional(db).await.ok().flatten().is_some()
 }
 
-async fn app_guest_tools(db: &SqlitePool) -> Value {
+pub(crate) async fn app_guest_tools(db: &SqlitePool) -> Value {
     json!({ "guestTools": crate::limit_resume::app_setting(db, "guestTools").await })
 }
 

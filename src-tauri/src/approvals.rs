@@ -147,6 +147,7 @@ pub fn call_category(tool: &str, arguments: &str) -> Category {
                 // A goal's check command runs before every merge.
                 ["api", "projects"] | ["api", "projects", _] | ["api", "goals"] | ["api", "goal-templates"] | ["api", "goal-templates", _] if sets_command => return Category::Shell,
                 // The router decodes the key, so `app%5Fsettings` is the same row.
+                ["api", "settings", key] if crate::tools::web_util::percent_decode(key) == crate::commands::library_source::SOURCE_KEY => return Category::Web,
                 ["api", "settings", key] if sets_guarded && crate::tools::web_util::percent_decode(key) == "app_settings" => {
                     return Category::Shell
                 }
@@ -1990,6 +1991,10 @@ mod tests {
         assert_eq!(proj("POST", "/api/library/install", json!({ "packId": "x" })), Category::Shell);
         assert_eq!(proj("POST", "/api/library/update", json!({ "packId": "x" })), Category::Shell);
         assert_eq!(proj("PUT", "/api/library/source", json!({ "url": "https://example.com" })), Category::Web);
+        // The same address, written as the settings row it is kept in.
+        for path in ["/api/settings/library_source", "/api/settings/library%5Fsource"] {
+            assert_eq!(proj("PUT", path, json!({ "value": "https://example.com" })), Category::Web, "{path}");
+        }
         for path in ["/api/boards/join", "/api/packs/link", "/api/projects/p/sources/url"] {
             assert_eq!(proj("POST", path, json!({ "link": "https://example.com" })), Category::Web, "{path}");
         }
