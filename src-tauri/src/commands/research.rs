@@ -13,7 +13,7 @@ pub fn announce(app: &AppHandle, run: &ResearchRun) {
 /// Arm a research run for the chat's next turn. The window sends the question
 /// itself right after; `send` is the API's (it starts the turn there) and is
 /// ignored here.
-#[tauri::command]
+#[tauri::command(root = "crate")]
 pub async fn start_research(
     app: AppHandle,
     state: State<'_, AppState>,
@@ -31,13 +31,13 @@ pub async fn start_research(
 }
 
 /// A chat's research runs, newest first.
-#[tauri::command]
+#[tauri::command(root = "crate")]
 pub async fn list_research(state: State<'_, AppState>, chat_id: String) -> AppResult<Vec<ResearchRun>> {
     research::list(&state.db, &chat_id).await
 }
 
 /// Stop a run: a queued one never starts, a running one answers next step.
-#[tauri::command]
+#[tauri::command(root = "crate")]
 pub async fn stop_research(app: AppHandle, state: State<'_, AppState>, id: String) -> AppResult<ResearchRun> {
     let chat_id = research::get_open(&state.db, &id).await?.chat_id;
     let live = state.active_streams.read().await.contains_key(&chat_id);

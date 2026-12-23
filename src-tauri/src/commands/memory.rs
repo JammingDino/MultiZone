@@ -13,7 +13,7 @@ use tauri::State;
 /// then what the user stated, then newest. With `query`, only entries sharing
 /// a word with it, best match first. Scope/owner names are resolved
 /// client-side from existing collections.
-#[tauri::command]
+#[tauri::command(root = "crate")]
 pub async fn list_memories(state: State<'_, AppState>, query: Option<String>) -> AppResult<Vec<Memory>> {
     list(&state.db, query.as_deref()).await
 }
@@ -90,7 +90,7 @@ async fn fetch(state: &AppState, id: &str) -> AppResult<Memory> {
 /// Create or edit a memory entry from the viewer or the API. Anything written
 /// here is the user's own word, so it is `source = 'user'`. Tools use the
 /// dedicated `save_memory` handler instead (dedupe and the per-scope cap).
-#[tauri::command]
+#[tauri::command(root = "crate")]
 pub async fn upsert_memory(state: State<'_, AppState>, memory: MemoryInput) -> AppResult<Memory> {
     upsert(&state.db, memory).await
 }
@@ -185,7 +185,7 @@ pub(crate) async fn upsert(db: &SqlitePool, memory: MemoryInput) -> AppResult<Me
 /// top level. A topic takes everything under it along. Where each was
 /// remembered stays recorded, so a fact from a locked chat stays behind that
 /// chat's lock wherever it goes.
-#[tauri::command]
+#[tauri::command(root = "crate")]
 pub async fn move_memory(
     state: State<'_, AppState>,
     id: String,
@@ -321,7 +321,7 @@ async fn move_to(
 
 /// Pin a memory (shown every turn, in the system prompt) or unpin it (recalled
 /// only when a message is about it).
-#[tauri::command]
+#[tauri::command(root = "crate")]
 pub async fn pin_memory(state: State<'_, AppState>, id: String, pinned: bool) -> AppResult<Memory> {
     ensure_visible(&state.db, &id).await?;
     sqlx::query("UPDATE memories SET pinned = ?2, updated_at = ?3 WHERE id = ?1")
@@ -334,7 +334,7 @@ pub async fn pin_memory(state: State<'_, AppState>, id: String, pinned: bool) ->
 }
 
 /// Delete a memory. A topic's contents move up to where it sat.
-#[tauri::command]
+#[tauri::command(root = "crate")]
 pub async fn delete_memory(state: State<'_, AppState>, id: String) -> AppResult<()> {
     ensure_visible(&state.db, &id).await?;
     let found: bool = sqlx::query_scalar("SELECT EXISTS(SELECT 1 FROM memories WHERE id = ?1)").bind(&id).fetch_one(&state.db).await?;
@@ -427,7 +427,7 @@ pub struct MemoryRecall {
 
 /// Run recall for a chat — the same selection the next turn makes, so the
 /// caller can see what would be included and what it costs.
-#[tauri::command]
+#[tauri::command(root = "crate")]
 pub async fn recall_memories(
     state: State<'_, AppState>,
     chat_id: String,

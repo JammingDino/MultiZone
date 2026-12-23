@@ -928,7 +928,7 @@ pub struct LockStatus {
     pub unlocked: Vec<String>,
 }
 
-#[tauri::command]
+#[tauri::command(root = "crate")]
 pub async fn chat_lock_status(state: State<'_, AppState>) -> AppResult<LockStatus> {
     let h = current_holder();
     let unlocked = sessions(|s| s.roots(&h, Instant::now(), backstop()));
@@ -939,7 +939,7 @@ pub async fn chat_lock_status(state: State<'_, AppState>) -> AppResult<LockStatu
 /// or its idle time ran out (`idle` true), closing them all. Only ever the
 /// caller's own: the static token's are always none, so a model calling this
 /// keeps nothing open.
-#[tauri::command]
+#[tauri::command(root = "crate")]
 pub async fn chat_lock_activity(idle: Option<bool>) -> AppResult<()> {
     let h = current_holder();
     sessions(|s| {
@@ -1029,7 +1029,7 @@ pub async fn ensure_may_delete(db: &SqlitePool, chat_id: &str, password: Option<
 
 /// Lock a chat: with its own `password`, or with the app password when none is
 /// given. Changing an existing lock needs the chat open first.
-#[tauri::command]
+#[tauri::command(root = "crate")]
 pub async fn lock_chat(
     app: AppHandle,
     state: State<'_, AppState>,
@@ -1078,14 +1078,14 @@ async fn lock_as_asked(db: &SqlitePool, chat_id: &str, password: Option<String>)
 
 /// Open a locked chat for the caller — the window over IPC, or the device or
 /// tab whose request this is. `false` for a wrong password.
-#[tauri::command]
+#[tauri::command(root = "crate")]
 pub async fn unlock_chat(state: State<'_, AppState>, chat_id: String, password: String) -> AppResult<bool> {
     unlock_as(&state.db, &current_holder(), &chat_id, &password).await
 }
 
 /// "Lock now": close the chat early, everywhere it is open, which encrypts it
 /// again.
-#[tauri::command]
+#[tauri::command(root = "crate")]
 pub async fn relock_chat(app: AppHandle, chat_id: String) -> AppResult<()> {
     close_everywhere(&chat_id);
     // So a phone that had it open drops what it is showing.
@@ -1095,7 +1095,7 @@ pub async fn relock_chat(app: AppHandle, chat_id: String) -> AppResult<()> {
 
 /// Remove a chat's lock for good. Needs the password again, not just an open
 /// session, so a window left unlocked cannot be stripped of its lock.
-#[tauri::command]
+#[tauri::command(root = "crate")]
 pub async fn remove_chat_lock(
     app: AppHandle,
     state: State<'_, AppState>,
@@ -1138,7 +1138,7 @@ async fn remove_lock(db: &SqlitePool, chat_id: &str, password: &str) -> AppResul
 /// Removing it is refused while chats still use it — they would be unopenable.
 /// Changing it re-wraps the app key under the new password: every chat sealed
 /// to that key opens with the new password, and nothing is re-encrypted.
-#[tauri::command]
+#[tauri::command(root = "crate")]
 pub async fn set_app_lock_password(
     state: State<'_, AppState>,
     current: Option<String>,

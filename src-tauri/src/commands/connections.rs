@@ -102,7 +102,7 @@ async fn probe(http: &reqwest::Client, port: u16, name: String) -> Option<LocalS
 }
 
 /// Model servers and SearXNG on this computer's usual ports. Asks 127.0.0.1 and nothing else.
-#[tauri::command]
+#[tauri::command(root = "crate")]
 pub async fn find_local_services() -> AppResult<Vec<LocalService>> {
     if crate::util::on_phone() {
         return Ok(vec![]);
@@ -123,7 +123,7 @@ pub enum Check {
 }
 
 /// Try it for real and say what came back, in a sentence.
-#[tauri::command]
+#[tauri::command(root = "crate")]
 pub async fn check_connection(state: State<'_, AppState>, check: Check) -> AppResult<String> {
     match check {
         Check::Search { url } => {

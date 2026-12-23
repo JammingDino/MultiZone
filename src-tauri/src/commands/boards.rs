@@ -1291,17 +1291,17 @@ pub fn announce(app: &AppHandle, id: &str, deleted: bool, source: Option<&str>) 
     }
 }
 
-#[tauri::command]
+#[tauri::command(root = "crate")]
 pub async fn list_boards(state: State<'_, AppState>, project_id: Option<String>) -> AppResult<Vec<Board>> {
     list(&state.db, project_id.as_deref()).await
 }
 
-#[tauri::command]
+#[tauri::command(root = "crate")]
 pub async fn get_board(state: State<'_, AppState>, board_id: String, since: Option<i64>, of: Option<u64>, pictures: Option<String>) -> AppResult<BoardRead> {
     read(&state.db, &board_id, since, of, false, pictures.as_deref() == Some("refs")).await // the window reads items, never strokes
 }
 
-#[tauri::command]
+#[tauri::command(root = "crate")]
 pub async fn create_board(
     app: AppHandle,
     state: State<'_, AppState>,
@@ -1313,7 +1313,7 @@ pub async fn create_board(
     Ok(b)
 }
 
-#[tauri::command]
+#[tauri::command(root = "crate")]
 pub async fn update_board(
     app: AppHandle,
     state: State<'_, AppState>,
@@ -1343,7 +1343,7 @@ pub async fn update_board(
 
 /// `update_board` with its arguments as one JSON body, written out by the window beforehand (src/lib/tauri.ts
 /// updateBoardWritten): a save of many changed items, which the window would otherwise write out again in one go.
-#[tauri::command]
+#[tauri::command(root = "crate")]
 pub async fn update_board_json(app: AppHandle, state: State<'_, AppState>, request: tauri::ipc::Request<'_>) -> AppResult<Board> {
     let tauri::ipc::InvokeBody::Raw(bytes) = request.body() else { return Err(AppError::Invalid("send the save as JSON bytes".into())) };
     let mut body: Value = serde_json::from_slice(bytes).map_err(|e| AppError::Invalid(format!("the save is not JSON: {e}")))?;
@@ -1356,61 +1356,61 @@ pub async fn update_board_json(app: AppHandle, state: State<'_, AppState>, reque
 }
 
 /// A picture beside a board, by its fingerprint (an item's `src` is `blob:<hash>` when the board is read with `pictures=refs`).
-#[tauri::command]
+#[tauri::command(root = "crate")]
 pub async fn get_board_picture(state: State<'_, AppState>, hash: String) -> AppResult<Value> {
     picture(&state.db, &hash).await
 }
 
 /// Put a picture beside a board before an item refers to it: `{hash, src: "blob:<hash>"}`.
-#[tauri::command]
+#[tauri::command(root = "crate")]
 pub async fn put_board_picture(state: State<'_, AppState>, board_id: String, src: String) -> AppResult<Value> {
     put_picture(&state.db, &board_id, &src).await
 }
 
-#[tauri::command]
+#[tauri::command(root = "crate")]
 pub async fn list_board_versions(state: State<'_, AppState>, board_id: String) -> AppResult<Vec<Value>> {
     list_versions(&state.db, &board_id).await
 }
 
-#[tauri::command]
+#[tauri::command(root = "crate")]
 pub async fn save_board_version(state: State<'_, AppState>, board_id: String, label: Option<String>) -> AppResult<Value> {
     save_version(&state.db, &board_id, label.as_deref().unwrap_or("")).await
 }
 
-#[tauri::command]
+#[tauri::command(root = "crate")]
 pub async fn restore_board_version(app: AppHandle, state: State<'_, AppState>, board_id: String, version_id: String) -> AppResult<Board> {
     let b = restore_version(&state.db, &board_id, &version_id).await?;
     announce(&app, &board_id, false, None);
     Ok(b)
 }
 
-#[tauri::command]
+#[tauri::command(root = "crate")]
 pub async fn copy_joined_board(app: AppHandle, state: State<'_, AppState>, board_id: String) -> AppResult<Board> {
     let b = copy_joined(&state.db, &board_id).await?;
     announce(&app, &b.id, false, None);
     Ok(b)
 }
 
-#[tauri::command]
+#[tauri::command(root = "crate")]
 pub async fn copy_board_version(app: AppHandle, state: State<'_, AppState>, board_id: String, version_id: String, title: Option<String>) -> AppResult<Board> {
     let b = copy_version(&state.db, &board_id, &version_id, title.as_deref()).await?;
     announce(&app, &b.id, false, None);
     Ok(b)
 }
 
-#[tauri::command]
+#[tauri::command(root = "crate")]
 pub async fn get_board_audio(state: State<'_, AppState>, board_id: String) -> AppResult<Value> {
     get_audio(&state.db, &board_id).await
 }
 
-#[tauri::command]
+#[tauri::command(root = "crate")]
 pub async fn set_board_audio(app: AppHandle, state: State<'_, AppState>, board_id: String, src: String, ms: i64, events: Option<Value>, source: Option<String>) -> AppResult<Board> {
     let b = set_audio(&state.db, &board_id, &json!({ "src": src, "ms": ms, "events": events })).await?;
     announce(&app, &board_id, false, source.as_deref());
     Ok(b)
 }
 
-#[tauri::command]
+#[tauri::command(root = "crate")]
 pub async fn delete_board_audio(app: AppHandle, state: State<'_, AppState>, board_id: String) -> AppResult<Board> {
     let b = delete_audio(&state.db, &board_id).await?;
     announce(&app, &board_id, false, None);
@@ -1544,21 +1544,21 @@ pub async fn import_dpo(db: &SqlitePool, path: &str, project_id: Option<&str>) -
     Ok(json!({ "board": b, "imported": imported, "dropped": r.dropped }))
 }
 
-#[tauri::command]
+#[tauri::command(root = "crate")]
 pub async fn import_dpo_board(app: AppHandle, state: State<'_, AppState>, path: String, project_id: Option<String>) -> AppResult<Value> {
     let out = import_dpo(&state.db, &path, project_id.as_deref()).await?;
     announce(&app, out["board"]["id"].as_str().unwrap_or(""), false, None);
     Ok(out)
 }
 
-#[tauri::command]
+#[tauri::command(root = "crate")]
 pub async fn add_pdf_pages(app: AppHandle, state: State<'_, AppState>, board_id: String, path: String, pages: Option<String>, page: Option<usize>) -> AppResult<Value> {
     let out = place_pdf(&app, &state.db, &board_id, &path, pages.as_deref().unwrap_or("1"), page.unwrap_or(0)).await?;
     announce(&app, &board_id, false, None);
     Ok(out)
 }
 
-#[tauri::command]
+#[tauri::command(root = "crate")]
 pub async fn add_flowchart(app: AppHandle, state: State<'_, AppState>, board_id: String, mermaid: String, page: Option<usize>) -> AppResult<Value> {
     let out = flowchart(&state.db, &board_id, &mermaid, page.unwrap_or(0)).await?;
     announce(&app, &board_id, false, None);
@@ -1566,12 +1566,12 @@ pub async fn add_flowchart(app: AppHandle, state: State<'_, AppState>, board_id:
 }
 
 /// The units calculator: `text` is a worksheet, a sum a line; answers `{lines: [{src, out, err?}]}`.
-#[tauri::command]
+#[tauri::command(root = "crate")]
 pub async fn calc_text(text: String) -> AppResult<Value> {
     Ok(json!({ "lines": crate::calc::lines(&text) }))
 }
 
-#[tauri::command]
+#[tauri::command(root = "crate")]
 pub async fn layout_board_tree(app: AppHandle, state: State<'_, AppState>, board_id: String, root: String, direction: Option<String>) -> AppResult<Value> {
     let out = layout_tree(&state.db, &board_id, &root, direction.as_deref().unwrap_or("down")).await?;
     announce(&app, &board_id, false, None);
@@ -1854,7 +1854,7 @@ pub async fn show_auto(db: &SqlitePool, trigger: &str, board: Option<&str>, at: 
     Ok((add_auto(db, &id, trigger, at).await?, made))
 }
 
-#[tauri::command]
+#[tauri::command(root = "crate")]
 pub async fn add_board_auto(app: AppHandle, state: State<'_, AppState>, trigger_id: String, board_id: Option<String>, x: Option<f64>, y: Option<f64>, page: Option<u64>) -> AppResult<Value> {
     let (out, _) = show_auto(&state.db, &trigger_id, board_id.as_deref(), &json!({ "x": x, "y": y, "page": page })).await?;
     announce(&app, out["board"]["id"].as_str().unwrap_or(""), false, None);
@@ -1903,7 +1903,7 @@ pub async fn show_goal(db: &SqlitePool, goal: &str, board: Option<&str>, at: &Va
     Ok((add_goal(db, &id, goal, at).await?, made))
 }
 
-#[tauri::command]
+#[tauri::command(root = "crate")]
 pub async fn add_board_goal(app: AppHandle, state: State<'_, AppState>, goal_id: String, board_id: Option<String>, x: Option<f64>, y: Option<f64>, w: Option<f64>, h: Option<f64>, page: Option<u64>) -> AppResult<Value> {
     let (out, _) = show_goal(&state.db, &goal_id, board_id.as_deref(), &json!({ "x": x, "y": y, "w": w, "h": h, "page": page })).await?;
     announce(&app, out["board"]["id"].as_str().unwrap_or(""), false, None);
@@ -1912,7 +1912,7 @@ pub async fn add_board_goal(app: AppHandle, state: State<'_, AppState>, goal_id:
 
 /// A frame on the board that fills itself by a rule (The Grid, step 6): `rule` "project" | "running" | "goal", `id` the
 /// project or goal (its id or name). See crate::grid::fill.
-#[tauri::command]
+#[tauri::command(root = "crate")]
 pub async fn fill_board_frame(app: AppHandle, state: State<'_, AppState>, board_id: String, rule: String, id: Option<String>, x: Option<f64>, y: Option<f64>, page: Option<u64>) -> AppResult<Value> {
     let running = crate::grid::running(&app).await;
     let out = crate::grid::fill(&state.db, &running, &board_id, &json!({ "rule": rule, "id": id, "x": x, "y": y, "page": page })).await?;
@@ -1921,7 +1921,7 @@ pub async fn fill_board_frame(app: AppHandle, state: State<'_, AppState>, board_
 }
 
 /// The Grid: one board with a frame for what is running, each goal under way and each project (crate::grid::make).
-#[tauri::command]
+#[tauri::command(root = "crate")]
 pub async fn make_the_grid(app: AppHandle, state: State<'_, AppState>) -> AppResult<Value> {
     let running = crate::grid::running(&app).await;
     let out = crate::grid::make(&state.db, &running).await?;
@@ -1951,7 +1951,7 @@ pub async fn chat_tail(db: &SqlitePool, chat: &str, chars: usize) -> AppResult<V
     Ok(json!({ "title": title, "updatedAt": updated, "messages": out }))
 }
 
-#[tauri::command]
+#[tauri::command(root = "crate")]
 pub async fn add_board_card(app: AppHandle, state: State<'_, AppState>, board_id: String, chat_id: String, tab: Option<String>, x: Option<f64>, y: Option<f64>, w: Option<f64>, h: Option<f64>, page: Option<u64>) -> AppResult<Value> {
     let at = json!({ "x": x, "y": y, "w": w, "h": h, "page": page });
     // With `tab`, a window card of that tab (`chat_id` the chat a workspace section is about, else "").
@@ -1960,38 +1960,38 @@ pub async fn add_board_card(app: AppHandle, state: State<'_, AppState>, board_id
     Ok(out)
 }
 
-#[tauri::command]
+#[tauri::command(root = "crate")]
 pub async fn get_chat_tail(state: State<'_, AppState>, chat_id: String, chars: Option<usize>) -> AppResult<Value> {
     chat_tail(&state.db, &chat_id, chars.unwrap_or(2000)).await
 }
 
 /// What arrows into this chat's cards hand it with its next message (src-tauri/src/handover.rs).
-#[tauri::command]
+#[tauri::command(root = "crate")]
 pub async fn get_chat_handover(state: State<'_, AppState>, chat_id: String) -> AppResult<Value> {
     crate::handover::list(&state.db, &chat_id).await
 }
 
 /// What went with a message the window sent: each `{key, hash}` as the list gave it, so it goes again only once it changed.
-#[tauri::command]
+#[tauri::command(root = "crate")]
 pub async fn mark_chat_handover_sent(state: State<'_, AppState>, chat_id: String, items: Vec<Value>) -> AppResult<()> {
     crate::handover::mark(&state.db, &chat_id, &items, "sent").await
 }
 
 /// Takes one off the next message, as it is now (it comes back when it changes); answers the list.
-#[tauri::command]
+#[tauri::command(root = "crate")]
 pub async fn take_off_chat_handover(state: State<'_, AppState>, chat_id: String, key: String) -> AppResult<Value> {
     crate::handover::take_off(&state.db, &chat_id, &key).await
 }
 
 /// The owner's Connect on an arrow into a chat card (or `on: false` to make it a line again).
-#[tauri::command]
+#[tauri::command(root = "crate")]
 pub async fn connect_board_arrow(app: AppHandle, state: State<'_, AppState>, board_id: String, item: String, on: Option<bool>) -> AppResult<Value> {
     let out = crate::handover::connect(&state.db, &board_id, &item, on.unwrap_or(true)).await?;
     announce(&app, &board_id, false, None);
     Ok(out)
 }
 
-#[tauri::command]
+#[tauri::command(root = "crate")]
 pub async fn delete_board(app: AppHandle, state: State<'_, AppState>, board_id: String) -> AppResult<()> {
     delete(&state.db, &board_id).await?;
     announce(&app, &board_id, true, None);

@@ -166,12 +166,12 @@ pub async fn refresh(db: &SqlitePool, chat_id: &str, zone_id: Option<String>) ->
     get(db, chat_id, Some(zone_id)).await
 }
 
-#[tauri::command]
+#[tauri::command(root = "crate")]
 pub async fn get_zone_snapshot(state: State<'_, AppState>, chat_id: String, zone_id: Option<String>) -> AppResult<Value> {
     get(&state.db, &chat_id, zone_id).await
 }
 
-#[tauri::command]
+#[tauri::command(root = "crate")]
 pub async fn refresh_zone_snapshot(state: State<'_, AppState>, chat_id: String, zone_id: Option<String>) -> AppResult<Value> {
     refresh(&state.db, &chat_id, zone_id).await
 }

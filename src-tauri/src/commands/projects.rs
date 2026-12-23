@@ -11,7 +11,7 @@ use tauri::{AppHandle, Emitter, State};
 
 pub const PROJECT_COLS: &str = "id, name, icon, accent_color, default_zone_id, context_snippet, directory, default_context_enabled, lint_command, test_command, kb_provider_id, kb_embedding_model, kb_dimensions, kb_indexed_at, kb_default_enabled, study_mode, approvals, spend_limit, review, created_at, updated_at, archived_at";
 
-#[tauri::command]
+#[tauri::command(root = "crate")]
 pub async fn list_projects(state: State<'_, AppState>) -> AppResult<Vec<Project>> {
     // The reserved global-KB project is hidden — it backs the default-directory
     // knowledge base, not a user-facing project.
@@ -441,7 +441,7 @@ pub async fn save_project(db: &SqlitePool, input: ProjectInput) -> AppResult<Pro
     get_project(db, &id).await
 }
 
-#[tauri::command]
+#[tauri::command(root = "crate")]
 pub async fn upsert_project(app: AppHandle, state: State<'_, AppState>, project: ProjectInput) -> AppResult<Project> {
     let archiving = project.archived.is_some();
     let row = save_project(&state.db, project).await?;
@@ -512,7 +512,7 @@ pub async fn project_schema(db: &SqlitePool) -> AppResult<Value> {
 /// (the `chats.project_id` FK is `ON DELETE SET NULL`). Pass `delete_chats =
 /// true` to also delete every chat in the project (and, via cascade, their
 /// messages) before removing the project.
-#[tauri::command]
+#[tauri::command(root = "crate")]
 pub async fn delete_project(
     state: State<'_, AppState>,
     id: String,
@@ -588,7 +588,7 @@ pub(crate) async fn remove_row(db: &SqlitePool, id: &str) -> AppResult<u64> {
 /// the icon set, so the two cannot disagree about which ids exist. Drawing an
 /// icon is `draw_project_icon`, called separately because nothing should wait
 /// on it.
-#[tauri::command]
+#[tauri::command(root = "crate")]
 pub async fn setup_new_project(
     app: tauri::AppHandle,
     state: State<'_, AppState>,
@@ -606,7 +606,7 @@ pub async fn setup_new_project(
 
 /// Have a model draw an SVG icon for the project and make it the project's
 /// icon. It is kept, and offered in the icon picker under "Generated".
-#[tauri::command]
+#[tauri::command(root = "crate")]
 pub async fn draw_project_icon(
     state: State<'_, AppState>,
     project_id: String,
@@ -615,21 +615,21 @@ pub async fn draw_project_icon(
     crate::project_setup::draw_icon(&state.db, &state.http, &project_id, chat_id.as_deref()).await
 }
 
-#[tauri::command]
+#[tauri::command(root = "crate")]
 pub async fn list_generated_icons(
     state: State<'_, AppState>,
 ) -> AppResult<Vec<crate::project_setup::GeneratedIcon>> {
     crate::project_setup::list_icons(&state.db).await
 }
 
-#[tauri::command]
+#[tauri::command(root = "crate")]
 pub async fn delete_generated_icon(state: State<'_, AppState>, icon_id: String) -> AppResult<()> {
     crate::project_setup::delete_icon(&state.db, &icon_id).await
 }
 
 /// Copy files into the project's folder and index it. GUI-only: the paths are
 /// this machine's, picked in its file dialog.
-#[tauri::command]
+#[tauri::command(root = "crate")]
 pub async fn add_project_sources(
     app: tauri::AppHandle,
     state: State<'_, AppState>,
@@ -641,7 +641,7 @@ pub async fn add_project_sources(
 
 /// Save a web page into the project's folder as Markdown and index it.
 /// Returns the file's name.
-#[tauri::command]
+#[tauri::command(root = "crate")]
 pub async fn add_project_url(
     app: tauri::AppHandle,
     state: State<'_, AppState>,
@@ -653,7 +653,7 @@ pub async fn add_project_url(
 
 // ─── Tags ─────────────────────────────────────────────────────────────────────
 
-#[tauri::command]
+#[tauri::command(root = "crate")]
 pub async fn list_tags(state: State<'_, AppState>) -> AppResult<Vec<Tag>> {
     let rows = sqlx::query_as::<_, Tag>(
         "SELECT id, name, color, context_snippet, created_at, updated_at FROM tags ORDER BY name",
@@ -675,7 +675,7 @@ pub struct TagInput {
     pub updated_at: Option<i64>,
 }
 
-#[tauri::command]
+#[tauri::command(root = "crate")]
 pub async fn upsert_tag(state: State<'_, AppState>, tag: TagInput) -> AppResult<Tag> {
     save_tag(&state.db, tag).await
 }
@@ -712,7 +712,7 @@ async fn save_tag(db: &SqlitePool, tag: TagInput) -> AppResult<Tag> {
     Ok(row)
 }
 
-#[tauri::command]
+#[tauri::command(root = "crate")]
 pub async fn delete_tag(state: State<'_, AppState>, id: String) -> AppResult<()> {
     let gone = sqlx::query("DELETE FROM tags WHERE id = ?1")
         .bind(&id)

@@ -28,7 +28,7 @@ async fn knowledge_default_setting(db: &sqlx::SqlitePool) -> bool {
         .unwrap_or(false)
 }
 
-#[tauri::command]
+#[tauri::command(root = "crate")]
 pub async fn list_chats(state: State<'_, AppState>) -> AppResult<Vec<Chat>> {
     let rows = sqlx::query_as::<_, Chat>(&format!(
         "SELECT {CHAT_COLS} FROM chats ORDER BY updated_at DESC"
@@ -40,7 +40,7 @@ pub async fn list_chats(state: State<'_, AppState>) -> AppResult<Vec<Chat>> {
     Ok(rows)
 }
 
-#[tauri::command]
+#[tauri::command(root = "crate")]
 pub async fn create_chat(
     state: State<'_, AppState>,
     zone_id: Option<String>,
@@ -110,7 +110,7 @@ pub async fn insert_chat(db: &sqlx::SqlitePool, zone_id: Option<String>, project
     Ok(chat)
 }
 
-#[tauri::command]
+#[tauri::command(root = "crate")]
 pub async fn rename_chat(
     state: State<'_, AppState>,
     id: String,
@@ -148,7 +148,7 @@ async fn set_title(db: &sqlx::SqlitePool, id: &str, title: &str, only_if_untitle
     Ok(done.rows_affected() > 0)
 }
 
-#[tauri::command]
+#[tauri::command(root = "crate")]
 pub async fn set_chat_zone(
     state: State<'_, AppState>,
     id: String,
@@ -194,7 +194,7 @@ pub async fn add_perspective(db: &sqlx::SqlitePool, chat_id: &str, zone_id: &str
 
 /// Toggle Smart chat for a chat. When enabled, the chat's zone is cleared and a
 /// router picks the best zone to answer each turn.
-#[tauri::command]
+#[tauri::command(root = "crate")]
 pub async fn set_chat_smart(
     state: State<'_, AppState>,
     id: String,
@@ -216,7 +216,7 @@ pub async fn set_chat_smart(
     Ok(())
 }
 
-#[tauri::command]
+#[tauri::command(root = "crate")]
 pub async fn set_chat_project(
     app: tauri::AppHandle,
     state: State<'_, AppState>,
@@ -236,7 +236,7 @@ pub async fn set_chat_project(
     Ok(())
 }
 
-#[tauri::command]
+#[tauri::command(root = "crate")]
 pub async fn set_chat_project_context(
     state: State<'_, AppState>,
     chat_id: String,
@@ -253,7 +253,7 @@ pub async fn set_chat_project_context(
     Ok(())
 }
 
-#[tauri::command]
+#[tauri::command(root = "crate")]
 pub async fn get_chat_tags(
     state: State<'_, AppState>,
     chat_id: String,
@@ -272,7 +272,7 @@ pub async fn get_chat_tags(
 }
 
 /// Every chat↔tag link in one query, for sidebar chips and tag-filtering.
-#[tauri::command]
+#[tauri::command(root = "crate")]
 pub async fn get_all_chat_tags(state: State<'_, AppState>) -> AppResult<Vec<crate::db::models::ChatTagLink>> {
     let rows = sqlx::query_as::<_, crate::db::models::ChatTagLink>(
         "SELECT ct.chat_id, ct.tag_id, t.name, t.color
@@ -285,7 +285,7 @@ pub async fn get_all_chat_tags(state: State<'_, AppState>) -> AppResult<Vec<crat
     Ok(rows)
 }
 
-#[tauri::command]
+#[tauri::command(root = "crate")]
 pub async fn add_chat_tag(
     state: State<'_, AppState>,
     chat_id: String,
@@ -301,7 +301,7 @@ pub async fn add_chat_tag(
     Ok(())
 }
 
-#[tauri::command]
+#[tauri::command(root = "crate")]
 pub async fn remove_chat_tag(
     state: State<'_, AppState>,
     chat_id: String,
@@ -318,7 +318,7 @@ pub async fn remove_chat_tag(
     Ok(())
 }
 
-#[tauri::command]
+#[tauri::command(root = "crate")]
 pub async fn set_chat_tag_context(
     state: State<'_, AppState>,
     chat_id: String,
@@ -338,7 +338,7 @@ pub async fn set_chat_tag_context(
 
 // ─── Perspective zones ────────────────────────────────────────────────────────
 
-#[tauri::command]
+#[tauri::command(root = "crate")]
 pub async fn get_chat_zones(
     state: State<'_, AppState>,
     chat_id: String,
@@ -352,7 +352,7 @@ pub async fn get_chat_zones(
     Ok(rows)
 }
 
-#[tauri::command]
+#[tauri::command(root = "crate")]
 pub async fn add_perspective_zone(
     state: State<'_, AppState>,
     chat_id: String,
@@ -363,7 +363,7 @@ pub async fn add_perspective_zone(
 
 /// Set the per-chat perspective execution mode override. Pass `None` to clear
 /// the override and inherit the global default from app settings.
-#[tauri::command]
+#[tauri::command(root = "crate")]
 pub async fn set_chat_perspective_mode(
     state: State<'_, AppState>,
     chat_id: String,
@@ -381,7 +381,7 @@ pub async fn set_chat_perspective_mode(
     Ok(())
 }
 
-#[tauri::command]
+#[tauri::command(root = "crate")]
 pub async fn remove_perspective_zone(
     state: State<'_, AppState>,
     chat_id: String,
@@ -404,7 +404,7 @@ pub struct ModelRef {
     pub model: String,
 }
 
-#[tauri::command]
+#[tauri::command(root = "crate")]
 pub async fn set_chat_models(state: State<'_, AppState>, chat_id: String, models: Vec<ModelRef>) -> AppResult<Vec<crate::db::models::Zone>> {
     set_models(&state.db, &chat_id, models).await
 }
@@ -499,7 +499,7 @@ pub async fn set_models(db: &sqlx::SqlitePool, chat_id: &str, models: Vec<ModelR
 // the leader; these are the zones it may delegate to via the subchat tools.
 // Distinct from perspective `chat_zones`, which answer every turn.
 
-#[tauri::command]
+#[tauri::command(root = "crate")]
 pub async fn get_chat_subagents(
     state: State<'_, AppState>,
     chat_id: String,
@@ -516,7 +516,7 @@ pub async fn get_chat_subagents(
 /// Replace a chat's entire sub-agent roster with `zone_ids`. Used by the
 /// multizone session-start flow (and the in-chat roster editor) to set which
 /// zones the leader may delegate to.
-#[tauri::command]
+#[tauri::command(root = "crate")]
 pub async fn set_chat_subagents(
     state: State<'_, AppState>,
     chat_id: String,
@@ -551,7 +551,7 @@ pub async fn set_chat_subagents(
 /// `parent_chat_id` link but have no owning zone, are excluded. The frontend
 /// assembles the tree via `parent_chat_id` and scopes each assistant turn's
 /// trace to the subchats it spawned (matched from the turn's tool results).
-#[tauri::command]
+#[tauri::command(root = "crate")]
 pub async fn get_subchat_tree(
     state: State<'_, AppState>,
     chat_id: String,
@@ -642,7 +642,7 @@ impl ForkScope {
     }
 }
 
-#[tauri::command]
+#[tauri::command(root = "crate")]
 pub async fn branch_chat(
     state: State<'_, AppState>,
     chat_id: String,
@@ -1024,7 +1024,7 @@ pub(crate) async fn note_removed(db: &sqlx::SqlitePool, chat_id: &str, from: i64
 }
 
 /// Deletes the given message and everything chronologically after it in the same chat.
-#[tauri::command]
+#[tauri::command(root = "crate")]
 pub async fn delete_messages_from(
     state: State<'_, AppState>,
     chat_id: String,
@@ -1044,7 +1044,7 @@ pub async fn delete_messages_from(
 /// participant produced since the last user message). `zone_id = None` targets
 /// the primary turn; `Some(z)` targets that perspective zone. Siblings and
 /// earlier rounds stay intact.
-#[tauri::command]
+#[tauri::command(root = "crate")]
 pub async fn delete_participant_messages(
     state: State<'_, AppState>,
     chat_id: String,
@@ -1083,7 +1083,7 @@ pub async fn remove_answer(db: &sqlx::SqlitePool, chat_id: &str, zone_id: Option
     .await?)
 }
 
-#[tauri::command]
+#[tauri::command(root = "crate")]
 pub async fn delete_chat(app: AppHandle, state: State<'_, AppState>, id: String, password: Option<String>) -> AppResult<()> {
     crate::chat_lock::ensure_may_delete(&state.db, &id, password.as_deref()).await?;
     crate::chat_lock::hand_down(&state.db, &id).await?;
@@ -1129,7 +1129,7 @@ pub async fn after_delete(db: &sqlx::SqlitePool, id: &str) {
     crate::tools::terminal::close_session(&id).await;
 }
 
-#[tauri::command]
+#[tauri::command(root = "crate")]
 pub async fn get_messages(
     state: State<'_, AppState>,
     chat_id: String,
@@ -1154,7 +1154,7 @@ pub async fn read_messages(db: &sqlx::SqlitePool, chat_id: &str, last: Option<i6
     Ok(rows)
 }
 
-#[tauri::command]
+#[tauri::command(root = "crate")]
 pub async fn generate_title(
     app: AppHandle,
     state: State<'_, AppState>,
@@ -1686,7 +1686,7 @@ pub struct HomeChat {
     pub at: i64,
 }
 
-#[tauri::command]
+#[tauri::command(root = "crate")]
 pub async fn home_chats(state: State<'_, AppState>, limit: Option<i64>) -> AppResult<Vec<HomeChat>> {
     home_chats_in(&state.db, limit.unwrap_or(12).clamp(1, 50)).await
 }
@@ -2242,7 +2242,7 @@ pub struct CompactReport {
 /// Compact a chat's context on the user's say-so (0.18), from the button under
 /// the composer. `smart` is the free rule-based rewrite; `summary` asks the
 /// chat's model to write one, which is a full-context request.
-#[tauri::command]
+#[tauri::command(root = "crate")]
 pub async fn compact_chat(
     app: AppHandle,
     state: State<'_, AppState>,
@@ -2303,7 +2303,7 @@ pub async fn compact_chat(
 
 /// Set (or clear, with `None`) a chat's rolling context limit (0.18). `0`
 /// turns rolling off for this chat whatever the global default says.
-#[tauri::command]
+#[tauri::command(root = "crate")]
 pub async fn set_chat_rolling_context(
     app: AppHandle,
     state: State<'_, AppState>,
@@ -2321,7 +2321,7 @@ pub async fn set_chat_rolling_context(
 }
 
 /// What the model marked important in a chat (0.18), oldest first.
-#[tauri::command]
+#[tauri::command(root = "crate")]
 pub async fn list_context_pins(
     state: State<'_, AppState>,
     chat_id: String,
@@ -2330,7 +2330,7 @@ pub async fn list_context_pins(
 }
 
 /// Remove a note from a chat's marked-important list.
-#[tauri::command]
+#[tauri::command(root = "crate")]
 pub async fn delete_context_pin(
     state: State<'_, AppState>,
     chat_id: String,

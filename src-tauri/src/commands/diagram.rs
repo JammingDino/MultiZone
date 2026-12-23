@@ -39,7 +39,7 @@ pub struct DiagramFix {
 /// both are supplied the fix is persisted in place; when either is missing (a
 /// diagram from a fenced code block, say) the corrected source is returned for
 /// display only.
-#[tauri::command]
+#[tauri::command(root = "crate")]
 pub async fn fix_diagram(
     state: State<'_, AppState>,
     chat_id: String,

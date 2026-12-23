@@ -12,7 +12,7 @@ use crate::state::AppState;
 use serde_json::Value;
 use tauri::State;
 
-#[tauri::command]
+#[tauri::command(root = "crate")]
 pub async fn set_chat_plan_mode(
     state: State<'_, AppState>,
     chat_id: String,
@@ -36,7 +36,7 @@ pub async fn set_chat_plan_mode(
 /// This chat's own answer to "may the model enter plan mode by itself"
 /// (0.22.1): "auto", "ask", "manual", or null to inherit the project's and
 /// then the app's `planEntry`.
-#[tauri::command]
+#[tauri::command(root = "crate")]
 pub async fn set_chat_plan_entry(
     state: State<'_, AppState>,
     chat_id: String,
@@ -57,14 +57,14 @@ pub async fn set_chat_plan_entry(
     Ok(())
 }
 
-#[tauri::command]
+#[tauri::command(root = "crate")]
 pub async fn list_plans(state: State<'_, AppState>, chat_id: String) -> AppResult<Vec<Plan>> {
     crate::chat_lock::ensure_open(&state.db, &chat_id).await?;
     plans::list_for_chat(&state.db, &chat_id).await
 }
 
 /// One plan by id (the API had only the per-chat lists).
-#[tauri::command]
+#[tauri::command(root = "crate")]
 pub async fn get_plan(state: State<'_, AppState>, plan_id: String) -> AppResult<Plan> {
     let plan = plans::get(&state.db, &plan_id).await?;
     crate::chat_lock::ensure_open(&state.db, &plan.chat_id).await?;
@@ -74,7 +74,7 @@ pub async fn get_plan(state: State<'_, AppState>, plan_id: String) -> AppResult<
 /// The plan waiting on the user in this chat, if any. The chat can be reopened
 /// days later and still find its unanswered plan, which a widget rendered only
 /// from the live stream could not.
-#[tauri::command]
+#[tauri::command(root = "crate")]
 pub async fn pending_plan(state: State<'_, AppState>, chat_id: String) -> AppResult<Option<Plan>> {
     crate::chat_lock::ensure_open(&state.db, &chat_id).await?;
     Ok(plans::pending_draft(&state.db, &chat_id).await)
@@ -86,7 +86,7 @@ pub async fn pending_plan(state: State<'_, AppState>, chat_id: String) -> AppRes
 /// rather than trusted: it is the same shape the model sends, and the same
 /// normalisation (unknown risk, empty step, thirty-first entry) should apply
 /// whichever end it came from.
-#[tauri::command]
+#[tauri::command(root = "crate")]
 pub async fn approve_plan(
     state: State<'_, AppState>,
     plan_id: String,
@@ -115,7 +115,7 @@ pub async fn approve_plan(
 
 /// Turn a plan down. The chat stays in plan mode: the user's objection is the
 /// next message, and the model revises rather than starting again from nothing.
-#[tauri::command]
+#[tauri::command(root = "crate")]
 pub async fn reject_plan(state: State<'_, AppState>, plan_id: String) -> AppResult<()> {
     let plan = plans::get(&state.db, &plan_id).await?;
     crate::chat_lock::ensure_open(&state.db, &plan.chat_id).await?;
@@ -137,7 +137,7 @@ pub async fn reject_plan(state: State<'_, AppState>, plan_id: String) -> AppResu
 }
 
 /// "Discard plan" (BU 4): decline the waiting plan and leave plan mode.
-#[tauri::command]
+#[tauri::command(root = "crate")]
 pub async fn discard_plan(state: State<'_, AppState>, plan_id: String) -> AppResult<Plan> {
     let plan = plans::get(&state.db, &plan_id).await?;
     crate::chat_lock::ensure_open(&state.db, &plan.chat_id).await?;
@@ -157,7 +157,7 @@ pub async fn discard_plan(state: State<'_, AppState>, plan_id: String) -> AppRes
 
 /// "Continue" on a plan a turn left unfinished: it is the next turn's task list
 /// again. Nothing runs until a message follows, as with approving.
-#[tauri::command]
+#[tauri::command(root = "crate")]
 pub async fn continue_plan(state: State<'_, AppState>, plan_id: String) -> AppResult<Plan> {
     let plan = plans::get(&state.db, &plan_id).await?;
     crate::chat_lock::ensure_open(&state.db, &plan.chat_id).await?;
@@ -166,7 +166,7 @@ pub async fn continue_plan(state: State<'_, AppState>, plan_id: String) -> AppRe
 
 /// Rewrite a plan's steps without changing its status — the user striking or
 /// adding a step mid-run (0.12.1).
-#[tauri::command]
+#[tauri::command(root = "crate")]
 pub async fn update_plan_steps(
     state: State<'_, AppState>,
     plan_id: String,
@@ -205,7 +205,7 @@ pub async fn update_plan_steps(
 }
 
 /// Skip a step of a plan, or bring it back ({skip}): shown as skipped and not run (BU 1).
-#[tauri::command]
+#[tauri::command(root = "crate")]
 pub async fn skip_plan_step(
     state: State<'_, AppState>,
     plan_id: String,
@@ -231,7 +231,7 @@ pub async fn skip_plan_step(
 /// "Finish the step you are on, then stop" (0.12.1) — the control that sits
 /// between letting a run finish and cancelling it, which until now was the only
 /// option and threw away everything in flight.
-#[tauri::command]
+#[tauri::command(root = "crate")]
 pub async fn request_plan_stop(state: State<'_, AppState>, plan_id: String) -> AppResult<()> {
     crate::chat_lock::ensure_open(&state.db, &plans::get(&state.db, &plan_id).await?.chat_id).await?;
     plans::request_stop(&state.db, &plan_id).await?;
@@ -252,14 +252,14 @@ pub async fn request_plan_stop(state: State<'_, AppState>, plan_id: String) -> A
 
 /// A chat's plans and those of every subchat under it — a Multizone leader's
 /// plan and its sub-agents' in one list, which the UI renders as a tree.
-#[tauri::command]
+#[tauri::command(root = "crate")]
 pub async fn plan_tree(state: State<'_, AppState>, chat_id: String) -> AppResult<Vec<Plan>> {
     crate::chat_lock::ensure_open(&state.db, &chat_id).await?;
     plans::tree_for_chat(&state.db, &chat_id).await
 }
 
 /// The chat's event log — the ordered record a replay steps through (0.12.2).
-#[tauri::command]
+#[tauri::command(root = "crate")]
 pub async fn list_session_events(
     state: State<'_, AppState>,
     chat_id: String,

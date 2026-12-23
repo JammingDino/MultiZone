@@ -35,7 +35,7 @@ pub struct CatalogView {
     pub left_out: Vec<catalog::LeftOut>,
 }
 
-#[tauri::command]
+#[tauri::command(root = "crate")]
 pub async fn list_connectors(state: State<'_, AppState>) -> AppResult<CatalogView> {
     let (mut entries, left_out) = catalog::load_all(&state.app_data_dir);
     // A phone lists only what it can run.
@@ -73,7 +73,7 @@ pub struct InstallConnectorInput {
 /// Install a catalog entry as an MCP server row. Refuses when a value the entry
 /// marks required is missing: a row that cannot connect is worse than an error,
 /// because the failure surfaces later and somewhere else.
-#[tauri::command]
+#[tauri::command(root = "crate")]
 pub async fn install_connector(
     app: tauri::AppHandle,
     state: State<'_, AppState>,
@@ -175,7 +175,7 @@ pub struct ImportConnectorsInput {
 /// `<app_data_dir>/connectors/` — data, not code, and removable by deleting a
 /// file. Nothing is installed by importing: the entries join the picker and the
 /// user still chooses one.
-#[tauri::command]
+#[tauri::command(root = "crate")]
 pub async fn import_connectors(
     state: State<'_, AppState>,
     input: ImportConnectorsInput,
@@ -205,7 +205,7 @@ pub async fn import_connectors(
 
 /// Remove an imported catalog entry (a shipped one cannot be removed — it has no
 /// file to delete, and would come back on the next load).
-#[tauri::command]
+#[tauri::command(root = "crate")]
 pub async fn delete_connector(state: State<'_, AppState>, entry_id: String) -> AppResult<()> {
     if !entry_id.chars().all(|c| c.is_ascii_alphanumeric() || c == '-' || c == '_') {
         return Err(AppError::Invalid("not a connector id".into()));
@@ -226,7 +226,7 @@ pub async fn delete_connector(state: State<'_, AppState>, entry_id: String) -> A
 /// Why a server isn't working — see [`crate::mcp::diagnose`]. A read: it may
 /// start the configured process, which connecting does anyway, and it writes
 /// nothing.
-#[tauri::command]
+#[tauri::command(root = "crate")]
 pub async fn diagnose_mcp_server(
     state: State<'_, AppState>,
     id: String,

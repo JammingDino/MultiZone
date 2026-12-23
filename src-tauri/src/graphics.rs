@@ -152,7 +152,7 @@ pub async fn mirror(db: &sqlx::SqlitePool, dir: &Path) {
 }
 
 /// For the settings page: can this computer take the choice, how did this start go, and the chips Windows lists.
-#[tauri::command]
+#[tauri::command(root = "crate")]
 pub async fn graphics_status(state: tauri::State<'_, crate::state::AppState>) -> Result<serde_json::Value, String> {
     Ok(status(&state.app_data_dir).await)
 }

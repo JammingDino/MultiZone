@@ -14,7 +14,7 @@ use tauri::State;
 /// Returns an empty list rather than an error for a query with nothing
 /// searchable in it (whitespace, punctuation alone), because the caller is a
 /// search box that fires on every keystroke.
-#[tauri::command]
+#[tauri::command(root = "crate")]
 pub async fn search_messages(state: State<'_, AppState>, query: String) -> AppResult<Vec<SearchHit>> {
     Ok(search::search_messages(&state.db, &query).await?)
 }

@@ -9,7 +9,7 @@ use std::sync::atomic::{AtomicBool, Ordering};
 
 static VISIBLE: AtomicBool = AtomicBool::new(true);
 
-#[tauri::command]
+#[tauri::command(root = "crate")]
 pub fn set_app_visible(visible: bool) {
     VISIBLE.store(visible, Ordering::Relaxed);
 }

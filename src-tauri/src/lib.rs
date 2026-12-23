@@ -102,6 +102,7 @@ mod skillpacks;
 mod tools;
 mod util;
 mod commands;
+mod ipc;
 mod state;
 mod theme;
 mod error;
@@ -585,7 +586,7 @@ pub fn run() {
 /// phone's own backend, docs/PHONE_STANDALONE.md). The few that need a desktop
 /// window are `#[cfg(desktop)]`; the rest answer on a phone as on a computer.
 fn invoke_handler() -> impl Fn(tauri::ipc::Invoke) -> bool + Send + Sync + 'static {
-    tauri::generate_handler![
+    let handler: fn(ipc::Invoke) -> bool = tauri::generate_handler![
         #[cfg(mobile)]
         mobile::discover_desktops,
         #[cfg(desktop)]
@@ -1063,5 +1064,6 @@ fn invoke_handler() -> impl Fn(tauri::ipc::Invoke) -> bool + Send + Sync + 'stat
         commands::voice::cancel_local_stt_install,
         commands::voice::remove_local_stt_model,
         commands::voice::remove_local_stt_gpu_engine,
-    ]
+    ];
+    move |invoke| handler(invoke.into())
 }

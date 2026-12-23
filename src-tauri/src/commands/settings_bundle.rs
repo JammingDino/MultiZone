@@ -716,18 +716,18 @@ pub async fn apply(app: &AppHandle, bundle: &Value) -> AppResult<ImportResult> {
     Ok(r)
 }
 
-#[tauri::command]
+#[tauri::command(root = "crate")]
 pub async fn export_settings(app: AppHandle, state: State<'_, AppState>, selection: Option<ExportSelection>) -> AppResult<Value> {
     build(&state.db, &selection.unwrap_or_default(), Some(app.package_info().version.to_string())).await
 }
 
 /// What importing `bundle` would do here, written nowhere.
-#[tauri::command]
+#[tauri::command(root = "crate")]
 pub async fn plan_settings_import(state: State<'_, AppState>, bundle: Value) -> AppResult<ImportPlan> {
     Ok(plan_against(&parse(bundle)?, &read_local(&state.db).await?))
 }
 
-#[tauri::command]
+#[tauri::command(root = "crate")]
 pub async fn import_settings(app: AppHandle, bundle: Value) -> AppResult<ImportResult> {
     apply(&app, &parse(bundle)?).await
 }

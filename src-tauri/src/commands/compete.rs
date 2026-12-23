@@ -8,7 +8,7 @@ use tauri::{AppHandle, State};
 
 /// Arm a compete run for the chat's next message: the window sends the task
 /// itself right after; `send` is the API's (it starts the turn there).
-#[tauri::command]
+#[tauri::command(root = "crate")]
 pub async fn start_compete(
     app: AppHandle,
     state: State<'_, AppState>,
@@ -22,32 +22,32 @@ pub async fn start_compete(
 }
 
 /// A chat's compete runs, newest first.
-#[tauri::command]
+#[tauri::command(root = "crate")]
 pub async fn list_compete(state: State<'_, AppState>, chat_id: String) -> AppResult<Vec<Value>> {
     Ok(run::list(&state.db, &chat_id).await?.iter().map(run::view).collect())
 }
 
 /// One run.
-#[tauri::command]
+#[tauri::command(root = "crate")]
 pub async fn get_compete(state: State<'_, AppState>, id: String) -> AppResult<Value> {
     Ok(run::view(&run::get(&state.db, &id).await?))
 }
 
 /// A candidate's diff, as a patch `git apply` takes.
-#[tauri::command]
+#[tauri::command(root = "crate")]
 pub async fn compete_diff(state: State<'_, AppState>, id: String, k: usize) -> AppResult<String> {
     let r = run::get(&state.db, &id).await?;
     r.candidates.into_iter().find(|c| c.k == k).map(|c| c.diff).ok_or_else(|| AppError::NotFound(format!("candidate {k}")))
 }
 
 /// Stop a run: it ends, its copies go, and the lead's edits are released.
-#[tauri::command]
+#[tauri::command(root = "crate")]
 pub async fn stop_compete(app: AppHandle, id: String) -> AppResult<Value> {
     Ok(run::view(&run::stop_by_user(&app, &id).await?))
 }
 
 /// Pick a candidate: apply a ranked run's, or swap an applied run's winner.
-#[tauri::command]
+#[tauri::command(root = "crate")]
 pub async fn pick_compete(app: AppHandle, state: State<'_, AppState>, id: String, candidate: usize, reason: Option<String>) -> AppResult<Value> {
     let chat_id = run::get(&state.db, &id).await?.chat_id;
     let live = state.active_streams.read().await.contains_key(&chat_id);

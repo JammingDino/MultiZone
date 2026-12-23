@@ -1355,37 +1355,37 @@ async fn save(db: &SqlitePool, rec: &Rec, new: &Value, old: &Value, prev: &Updat
 
 // ─── Commands ────────────────────────────────────────────────────────────────
 
-#[tauri::command]
+#[tauri::command(root = "crate")]
 pub async fn get_library_source(state: tauri::State<'_, AppState>) -> AppResult<String> {
     Ok(get_source(&state.db).await)
 }
 
-#[tauri::command]
+#[tauri::command(root = "crate")]
 pub async fn set_library_source(app: AppHandle, url: String) -> AppResult<String> {
     set_source(&app, &url).await
 }
 
-#[tauri::command]
+#[tauri::command(root = "crate")]
 pub async fn library_packs(app: AppHandle) -> AppResult<View> {
     view(&app).await
 }
 
-#[tauri::command]
+#[tauri::command(root = "crate")]
 pub async fn library_preview(app: AppHandle, pack_id: String) -> AppResult<packs::Preview> {
     preview(&app, &pack_id).await
 }
 
-#[tauri::command]
+#[tauri::command(root = "crate")]
 pub async fn library_install(app: AppHandle, pack_id: String, hash: Option<String>) -> AppResult<packs::InstallResult> {
     install(&app, &pack_id, hash.as_deref(), false).await
 }
 
-#[tauri::command]
+#[tauri::command(root = "crate")]
 pub async fn library_update_preview(app: AppHandle, pack_id: String) -> AppResult<UpdatePreview> {
     update_preview(&app, &pack_id, false).await
 }
 
-#[tauri::command]
+#[tauri::command(root = "crate")]
 pub async fn library_update(app: AppHandle, pack_id: String, choices: Option<HashMap<String, String>>, seen: Option<String>) -> AppResult<UpdateResult> {
     update(&app, &pack_id, &choices.unwrap_or_default(), seen.as_deref(), false).await
 }

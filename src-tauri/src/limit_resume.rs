@@ -425,7 +425,7 @@ fn pause_reason(at: f64, usage: &Value, now: i64) -> Option<String> {
 
 // ---- Window and API ----
 
-#[tauri::command]
+#[tauri::command(root = "crate")]
 pub async fn get_limit_resume(
     state: State<'_, AppState>,
     chat_id: String,
@@ -433,12 +433,12 @@ pub async fn get_limit_resume(
     get(&state.db, &chat_id).await
 }
 
-#[tauri::command]
+#[tauri::command(root = "crate")]
 pub async fn list_limit_resumes(state: State<'_, AppState>) -> AppResult<Vec<LimitResume>> {
     list(&state.db).await
 }
 
-#[tauri::command]
+#[tauri::command(root = "crate")]
 pub async fn cancel_limit_resume(
     app: AppHandle,
     state: State<'_, AppState>,
@@ -451,7 +451,7 @@ pub async fn cancel_limit_resume(
 }
 
 /// Send the continue now instead of at the reset. Returns once it has started.
-#[tauri::command]
+#[tauri::command(root = "crate")]
 pub async fn run_limit_resume_now(
     app: AppHandle,
     state: State<'_, AppState>,
@@ -472,7 +472,7 @@ pub async fn run_limit_resume_now(
 }
 
 /// The latest plan usage each CLI reported: `{claude: rate_limit_info + seenAt}`.
-#[tauri::command]
+#[tauri::command(root = "crate")]
 pub fn plan_usage() -> Value {
     crate::llm::cli::plan_usage()
 }

@@ -41,7 +41,7 @@ pub async fn retry_authorization(url: &str) -> Option<String> {
 
 /// For the window: its check or download failed, may it retry with the token?
 /// Hands the header over only for GitHub URLs that answer "not visible".
-#[tauri::command]
+#[tauri::command(root = "crate")]
 pub async fn updater_retry_authorization(urls: Vec<String>) -> Option<String> {
     // Every URL must qualify, so a manifest cannot steer the token elsewhere.
     for u in &urls {

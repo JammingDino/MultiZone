@@ -6,7 +6,7 @@
 //! systems have the plugin (or the phone's own path) and these do nothing.
 
 /// Show a toast in the chat's group. An error means "use the plugin instead".
-#[tauri::command]
+#[tauri::command(root = "crate")]
 pub fn toast_show(app: tauri::AppHandle, chat_id: String, title: String, body: Option<String>) -> Result<(), String> {
     #[cfg(windows)]
     return imp::show(&app.config().identifier, &chat_id, &title, body.as_deref().unwrap_or("")).map_err(|e| e.to_string());
@@ -18,7 +18,7 @@ pub fn toast_show(app: tauri::AppHandle, chat_id: String, title: String, body: O
 }
 
 /// Remove every toast of the chat from Action Center.
-#[tauri::command]
+#[tauri::command(root = "crate")]
 pub fn toast_clear(app: tauri::AppHandle, chat_id: String) -> Result<(), String> {
     #[cfg(windows)]
     return imp::clear(&app.config().identifier, &chat_id).map_err(|e| e.to_string());

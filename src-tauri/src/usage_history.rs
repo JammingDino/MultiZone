@@ -209,7 +209,7 @@ pub async fn by_project(db: &SqlitePool, days: Option<i64>) -> AppResult<Value> 
     Ok(json!({ "since": since, "projects": projects }))
 }
 
-#[tauri::command]
+#[tauri::command(root = "crate")]
 pub async fn usage_by_project(state: State<'_, AppState>, days: Option<i64>) -> AppResult<Value> {
     by_project(&state.db, days).await
 }
@@ -805,17 +805,17 @@ pub async fn history(db: &SqlitePool, days: i64) -> AppResult<Value> {
     Ok(json!({"since": since, "plans": plans, "daily": daily}))
 }
 
-#[tauri::command]
+#[tauri::command(root = "crate")]
 pub async fn usage_history(state: State<'_, AppState>, days: Option<i64>) -> AppResult<Value> {
     history(&state.db, days.unwrap_or(30)).await
 }
 
-#[tauri::command]
+#[tauri::command(root = "crate")]
 pub async fn usage_trends(state: State<'_, AppState>) -> AppResult<Value> {
     trends(&state.db).await
 }
 
-#[tauri::command]
+#[tauri::command(root = "crate")]
 pub async fn usage_nudge_dismiss(state: State<'_, AppState>, cli: String) -> AppResult<Value> {
     dismiss(&state.db, &cli).await
 }

@@ -92,7 +92,7 @@ fn for_an_empty_database(app_settings: &str) -> String {
     }
 }
 
-#[tauri::command]
+#[tauri::command(root = "crate")]
 pub async fn get_setting(
     state: State<'_, AppState>,
     key: String,
@@ -114,7 +114,7 @@ pub async fn get_setting(
 /// value until it is restarted, and then overwrites it on the next preference
 /// the user touches. The window reloads the key it is told about; a write the
 /// window itself made re-reads the value it just wrote, so there is no loop.
-#[tauri::command]
+#[tauri::command(root = "crate")]
 pub async fn set_setting(
     app: AppHandle,
     state: State<'_, AppState>,
@@ -224,7 +224,7 @@ async fn after_write(app: &AppHandle, state: &AppState, key: &str) {
 /// changed is what stops a tab holding an old copy of the settings (left open
 /// while the app restarted, or while the phone changed something) from
 /// writing that copy back over the newer values.
-#[tauri::command]
+#[tauri::command(root = "crate")]
 pub async fn patch_setting(
     app: AppHandle,
     state: State<'_, AppState>,
@@ -380,7 +380,7 @@ pub struct DbStats {
     pub tags: i64,
 }
 
-#[tauri::command]
+#[tauri::command(root = "crate")]
 pub async fn get_db_stats(state: State<'_, AppState>) -> AppResult<DbStats> {
     let (chats,): (i64,) = sqlx::query_as("SELECT COUNT(*) FROM chats")
         .fetch_one(&state.db).await?;
@@ -414,7 +414,7 @@ pub struct VacuumResult {
 /// unattended moment later. The streams lock is held for the whole run, so a
 /// turn that starts meanwhile waits at the same lock every sender passes
 /// (`send_message_inner`) instead of racing the vacuum.
-#[tauri::command]
+#[tauri::command(root = "crate")]
 pub async fn vacuum_database(state: State<'_, AppState>) -> AppResult<VacuumResult> {
     let streams = state.active_streams.write().await;
     if !streams.is_empty() {
@@ -451,7 +451,7 @@ fn on_disk(db_path: &Path) -> u64 {
 
 /// Closes all DB connections, deletes the database file and attachments
 /// directory, then exits the process. On next launch everything starts fresh.
-#[tauri::command]
+#[tauri::command(root = "crate")]
 pub async fn reset_database(
     app: AppHandle,
     state: State<'_, AppState>,

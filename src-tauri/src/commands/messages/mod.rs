@@ -182,7 +182,7 @@ pub(crate) fn app_limit(stored: &Value) -> i64 {
 /// Always written to the session root: raising the limit from inside a
 /// sub-agent's chat is still a statement about the whole session, which is the
 /// thing being measured.
-#[tauri::command]
+#[tauri::command(root = "crate")]
 pub async fn set_chat_spend_limit(
     state: State<'_, AppState>,
     chat_id: String,
@@ -597,7 +597,7 @@ impl StreamSink {
     }
 }
 
-#[tauri::command]
+#[tauri::command(root = "crate")]
 pub async fn cancel_stream(
     app: AppHandle,
     state: State<'_, AppState>,
@@ -652,14 +652,14 @@ async fn ask_call(
 }
 
 /// Every question waiting now, or one chat's.
-#[tauri::command]
+#[tauri::command(root = "crate")]
 pub async fn pending_questions(chat_id: Option<String>) -> AppResult<Vec<crate::questions::PendingQuestion>> {
     Ok(crate::questions::pending(chat_id.as_deref()))
 }
 
 /// Answer a waiting question: `answers` has one entry per question (a string, or an array of
 /// strings for a multi-select); `skip` is "decide yourself".
-#[tauri::command]
+#[tauri::command(root = "crate")]
 pub async fn answer_question(id: String, answers: Option<Vec<Value>>, skip: Option<bool>) -> AppResult<()> {
     crate::questions::answer(&id, answers.unwrap_or_default(), skip.unwrap_or(false))
         .map(|_| ())
@@ -827,7 +827,7 @@ fn approval_key_belongs_to_chat(key: &str, chat_id: &str) -> bool {
 /// Called by the frontend to approve or deny a pending tool execution. A
 /// `zone_id` targets a specific perspective zone's pending approval; `None`
 /// targets the primary turn.
-#[tauri::command]
+#[tauri::command(root = "crate")]
 /// `hunks` (0.10.2) approves only part of a previewed file change: the call
 /// still runs, with its arguments rewritten to exactly the content the user
 /// agreed to. Omitted, the call runs as the model wrote it.
@@ -866,7 +866,7 @@ pub async fn answer_approval(
 /// for five minutes at a dialog nobody is standing in front of and then denying
 /// itself. Per-category auto-approval (0.14.2) decides what reaches this queue
 /// at all; this decides whether reaching it is the end of the run.
-#[tauri::command]
+#[tauri::command(root = "crate")]
 pub async fn pending_approvals(
     state: State<'_, AppState>,
 ) -> AppResult<Vec<PendingApprovalView>> {
@@ -909,7 +909,7 @@ async fn set_text(db: &SqlitePool, message_id: &str, text: String) -> AppResult<
 /// part (its other parts stay), `edited` is set so the UI can show the marker, and the chat's
 /// `updated_at` bumps. Returns the updated message. History/order is untouched,
 /// so a later branch from this message copies the edited content verbatim.
-#[tauri::command]
+#[tauri::command(root = "crate")]
 pub async fn update_message(
     state: State<'_, AppState>,
     chat_id: String,
@@ -1164,7 +1164,7 @@ pub(crate) async fn vision_override(db: &SqlitePool, model: &str) -> Option<Stri
 
 /// Run the agentic loop against the chat's existing history without inserting
 /// a new user message. Used by "regenerate" after we've trimmed previous responses.
-#[tauri::command]
+#[tauri::command(root = "crate")]
 pub async fn regenerate_response(
     app: AppHandle,
     state: State<'_, AppState>,
@@ -1298,7 +1298,7 @@ async fn run_regenerate(
 /// (`zone_id = None`) or one perspective zone (`Some(z)`) — leaving every other
 /// participant's answer untouched. The old answer goes once the turn is ours, so
 /// a refusal (409, the chat is working) leaves it where it is.
-#[tauri::command]
+#[tauri::command(root = "crate")]
 pub async fn regenerate_participant(
     app: AppHandle,
     state: State<'_, AppState>,
@@ -1405,26 +1405,26 @@ pub async fn run_regenerate_participant_entry(
 
 /// What a chat's last run left behind: whether it is running, an interrupted
 /// run to resume, and its loop-guard stops (0.22.0).
-#[tauri::command]
+#[tauri::command(root = "crate")]
 pub async fn chat_turn_state(state: State<'_, AppState>, chat_id: String) -> AppResult<resume::TurnState> {
     Ok(resume::turn_state(&EngineCtx::from_state(&state), &chat_id).await)
 }
 
 /// Every recently interrupted run, newest first (0.22.0).
-#[tauri::command]
+#[tauri::command(root = "crate")]
 pub async fn list_interrupted_runs(state: State<'_, AppState>) -> AppResult<Vec<resume::Interrupted>> {
     Ok(resume::list_interrupted(&EngineCtx::from_state(&state)).await)
 }
 
 /// Pick up the chat's interrupted run from its last completed step (0.22.0).
-#[tauri::command]
+#[tauri::command(root = "crate")]
 pub async fn resume_run(app: AppHandle, state: State<'_, AppState>, chat_id: String) -> AppResult<()> {
     let ctx = EngineCtx::from_state(&state);
     let sink = StreamSink::tauri(app);
     resume::run_resume_entry(&ctx, &sink, &chat_id).await
 }
 
-#[tauri::command]
+#[tauri::command(root = "crate")]
 pub async fn send_message(
     app: AppHandle,
     state: State<'_, AppState>,
@@ -5762,14 +5762,14 @@ pub struct ToolFunctionInfo {
 }
 
 /// The tool presets the zone editor and `spawn_subagent` offer (0.20.0).
-#[tauri::command]
+#[tauri::command(root = "crate")]
 pub async fn list_tool_presets() -> AppResult<Vec<crate::tools::presets::ToolPreset>> {
     Ok(crate::tools::presets::presets())
 }
 
 /// The request a chat or zone would send next, built and never sent (0.21.0).
 /// See `context::first_request`.
-#[tauri::command]
+#[tauri::command(root = "crate")]
 pub async fn first_request(
     state: State<'_, AppState>,
     chat_id: Option<String>,
@@ -5779,7 +5779,7 @@ pub async fn first_request(
     context::first_request(&state.db, chat_id.as_deref(), zone_id.as_deref(), draft).await
 }
 
-#[tauri::command]
+#[tauri::command(root = "crate")]
 pub async fn list_tool_functions(state: State<'_, AppState>) -> AppResult<Vec<ToolFunctionInfo>> {
     let ctx = load_tool_context(&state.db, None, None).await;
     let mut out = Vec::new();

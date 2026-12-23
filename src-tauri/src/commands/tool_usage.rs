@@ -51,7 +51,7 @@ pub fn result_is_error(result: &str) -> bool {
         .is_some()
 }
 
-#[tauri::command]
+#[tauri::command(root = "crate")]
 pub async fn get_tool_usage(
     state: State<'_, AppState>,
     zone_id: Option<String>,
@@ -79,7 +79,7 @@ pub async fn get_tool_usage(
 }
 
 /// Clear the counters — for one zone, or all of them.
-#[tauri::command]
+#[tauri::command(root = "crate")]
 pub async fn reset_tool_usage(state: State<'_, AppState>, zone_id: Option<String>) -> AppResult<()> {
     match zone_id {
         Some(id) => {

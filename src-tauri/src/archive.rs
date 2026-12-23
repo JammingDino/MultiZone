@@ -55,7 +55,7 @@ pub async fn hand_down(db: &SqlitePool, chat_id: &str) -> AppResult<()> {
     Ok(())
 }
 
-#[tauri::command]
+#[tauri::command(root = "crate")]
 pub async fn set_chat_archived(app: AppHandle, state: State<'_, AppState>, chat_id: String, archived: bool) -> AppResult<()> {
     set_chat(&state.db, &chat_id, archived).await?;
     crate::grid::poke(&app); // its project's frames follow it

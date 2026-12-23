@@ -41,7 +41,7 @@ pub fn plugin() -> tauri::plugin::TauriPlugin<tauri::Wry> {
 }
 
 /// The pending share or shortcut, once. Called by the page itself (not through a paired computer): this is the phone's.
-#[tauri::command]
+#[tauri::command(root = "crate")]
 pub async fn take_share_intake() -> Result<Launch, String> {
     #[cfg(target_os = "android")]
     {

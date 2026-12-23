@@ -16,7 +16,7 @@ use crate::llm::thinking::strip_thinking_blocks;
 use crate::llm::types::{ChatMessage, ChatRequest, MessageContent};
 use crate::state::AppState;
 
-#[tauri::command]
+#[tauri::command(root = "crate")]
 pub fn list_voice_input_devices() -> AppResult<Vec<VoiceInputDevice>> {
     audio::list_input_devices()
 }
@@ -116,7 +116,7 @@ pub(crate) async fn stt_endpoint(state: &AppState, provider_id: &str, model: &st
     })
 }
 
-#[tauri::command]
+#[tauri::command(root = "crate")]
 pub async fn start_dictation(
     state: State<'_, AppState>,
     device_name: Option<String>,
@@ -150,7 +150,7 @@ pub async fn start_dictation(
 /// nothing to buffer, a missed sample is the next frame's problem, and a session
 /// that has already stopped answers 0 instead of erroring (the poll and the stop
 /// race by design).
-#[tauri::command]
+#[tauri::command(root = "crate")]
 pub async fn dictation_level(state: State<'_, AppState>, session_id: String) -> AppResult<f32> {
     let sessions = state.voice_sessions.lock().await;
     Ok(sessions.get(&session_id).map_or(0.0, |h| h.level()))
@@ -165,7 +165,7 @@ fn take_session(
         .ok_or_else(|| AppError::NotFound(format!("dictation is no longer running ({session_id}). Start it again")))
 }
 
-#[tauri::command]
+#[tauri::command(root = "crate")]
 pub async fn stop_dictation(
     state: State<'_, AppState>,
     session_id: String,
@@ -190,7 +190,7 @@ pub async fn stop_dictation(
 
 /// Transcribes again the recording `stop_dictation` couldn't, kept until the
 /// next recording starts.
-#[tauri::command]
+#[tauri::command(root = "crate")]
 pub async fn retry_dictation(state: State<'_, AppState>) -> AppResult<String> {
     let samples = state.voice_kept.lock().await.clone().ok_or_else(|| {
         AppError::NotFound("no recording kept to retry".to_string())
@@ -240,7 +240,7 @@ const MIN_PARTIAL_SAMPLES: usize = (crate::audio::WHISPER_SAMPLE_RATE as usize) 
 /// A session that has already stopped answers an empty string rather than
 /// erroring: the poll and the stop race by design, exactly as `dictation_level`
 /// does.
-#[tauri::command]
+#[tauri::command(root = "crate")]
 pub async fn dictation_partial(
     state: State<'_, AppState>,
     session_id: String,
@@ -368,7 +368,7 @@ fn speech_parts(text: &str) -> Vec<String> {
 /// Synthesizes `text` to speech through the configured TTS provider and returns
 /// the base64-encoded audio and its MIME type. An optional `voice` override lets
 /// a per-zone voice win over the global default.
-#[tauri::command]
+#[tauri::command(root = "crate")]
 pub async fn synthesize_speech(
     state: State<'_, AppState>,
     text: String,
@@ -463,7 +463,7 @@ async fn tts_provider(state: &AppState) -> AppResult<(String, Option<String>)> {
 
 /// Lists the voices the configured speech provider offers (via its shim-only
 /// `/audio/voices` endpoint). Empty when the provider doesn't expose one.
-#[tauri::command]
+#[tauri::command(root = "crate")]
 pub async fn list_tts_voices(state: State<'_, AppState>) -> AppResult<Vec<String>> {
     let (base_url, api_key) = tts_provider(&state).await?;
     crate::tts_api::list_voices_via_provider(&state.http, &base_url, api_key.as_deref()).await
@@ -544,7 +544,7 @@ pub async fn cloned_voice_reference(
 }
 
 /// The cloned voices catalog (names + transcripts) for the settings UI.
-#[tauri::command]
+#[tauri::command(root = "crate")]
 pub async fn list_cloned_voices(state: State<'_, AppState>) -> AppResult<Vec<ClonedVoice>> {
     Ok(read_cloned_voices(&state).await)
 }
@@ -552,7 +552,7 @@ pub async fn list_cloned_voices(state: State<'_, AppState>) -> AppResult<Vec<Clo
 /// Registers a cloned voice in-app: copies the reference clip into the app data
 /// dir and records its name + transcript. The reference is sent with each
 /// synthesis request, so no server-side setup is needed.
-#[tauri::command]
+#[tauri::command(root = "crate")]
 pub async fn create_cloned_voice(
     state: State<'_, AppState>,
     name: String,
@@ -661,7 +661,7 @@ async fn store_cloned_voice(state: &AppState, name: String, bytes: &[u8], file_n
 }
 
 /// Edits a cloned voice's reference text (what the clip says).
-#[tauri::command]
+#[tauri::command(root = "crate")]
 pub async fn set_cloned_voice_text(state: State<'_, AppState>, name: String, ref_text: String) -> AppResult<()> {
     let _one_at_a_time = CLONED_VOICES.lock().await;
     let mut voices = read_cloned_voices(&state).await;
@@ -671,7 +671,7 @@ pub async fn set_cloned_voice_text(state: State<'_, AppState>, name: String, ref
 }
 
 /// Deletes a cloned voice and its stored reference clip.
-#[tauri::command]
+#[tauri::command(root = "crate")]
 pub async fn delete_cloned_voice(state: State<'_, AppState>, name: String) -> AppResult<()> {
     let dir = cloned_voices_dir(&state);
     let _one_at_a_time = CLONED_VOICES.lock().await;
@@ -687,7 +687,7 @@ pub async fn delete_cloned_voice(state: State<'_, AppState>, name: String) -> Ap
 
 /// Transcribes an existing audio file through the configured STT provider —
 /// used to auto-fill a cloned voice's reference transcript from its sample.
-#[tauri::command]
+#[tauri::command(root = "crate")]
 pub async fn transcribe_audio_file(
     state: State<'_, AppState>,
     audio_path: String,
@@ -730,7 +730,7 @@ pub async fn transcribe_audio_file(
 /// Note on speaker labels: OpenAI's transcription endpoint does not diarize, so
 /// there is deliberately no speaker field here. Adding one would mean either a
 /// second vendor-specific integration or an invented guess presented as data.
-#[tauri::command]
+#[tauri::command(root = "crate")]
 pub async fn transcribe_audio_upload(
     state: State<'_, AppState>,
     file_name: String,
@@ -783,7 +783,7 @@ pub async fn transcribe_audio_upload(
 /// so text-to-speech doesn't read out massive verbose blocks (code, tables,
 /// long enumerations). Runs through the chat's effective zone/provider — the
 /// same model the chat already uses — so no extra configuration is needed.
-#[tauri::command]
+#[tauri::command(root = "crate")]
 pub async fn summarize_for_speech(
     state: State<'_, AppState>,
     chat_id: String,
@@ -858,7 +858,7 @@ Respond with ONLY the spoken summary — no preamble, no markdown.\n\nResponse:\
     }
 }
 
-#[tauri::command]
+#[tauri::command(root = "crate")]
 pub async fn cancel_dictation(state: State<'_, AppState>, session_id: String) -> AppResult<()> {
     let handle = {
         let mut sessions = state.voice_sessions.lock().await;
@@ -871,7 +871,7 @@ pub async fn cancel_dictation(state: State<'_, AppState>, session_id: String) ->
 }
 
 /// What local dictation has installed and is running (0.18).
-#[tauri::command]
+#[tauri::command(root = "crate")]
 pub async fn local_stt_status(state: State<'_, AppState>) -> AppResult<crate::local_stt::Status> {
     Ok(crate::local_stt::status(&state.app_data_dir).await)
 }
@@ -881,7 +881,7 @@ const LOCAL_STT_PHONE: &str = "dictation on this device runs on the computer; on
 
 /// Download whisper.cpp's server (once) and `model`, verified, reporting
 /// progress as `local-stt-progress` events. Returns when both are on disk.
-#[tauri::command]
+#[tauri::command(root = "crate")]
 pub async fn install_local_stt(
     app: tauri::AppHandle,
     state: State<'_, AppState>,
@@ -894,17 +894,17 @@ pub async fn install_local_stt(
     crate::local_stt::install(&app, &state.http, &state.app_data_dir, &model, gpu.unwrap_or(false)).await
 }
 
-#[tauri::command]
+#[tauri::command(root = "crate")]
 pub fn cancel_local_stt_install() {
     crate::local_stt::cancel_install();
 }
 
-#[tauri::command]
+#[tauri::command(root = "crate")]
 pub fn remove_local_stt_model(state: State<'_, AppState>, model: String) -> AppResult<()> {
     crate::local_stt::remove_model(&state.app_data_dir, &model)
 }
 
-#[tauri::command]
+#[tauri::command(root = "crate")]
 pub fn remove_local_stt_gpu_engine(state: State<'_, AppState>) -> AppResult<()> {
     crate::local_stt::remove_gpu_engine(&state.app_data_dir)
 }

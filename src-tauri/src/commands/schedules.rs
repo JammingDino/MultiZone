@@ -10,12 +10,12 @@ fn changed(app: &AppHandle) {
     let _ = app.emit("triggers-changed", serde_json::json!({}));
 }
 
-#[tauri::command]
+#[tauri::command(root = "crate")]
 pub async fn list_scheduled_runs(state: State<'_, AppState>) -> AppResult<Vec<ScheduledRun>> {
     Ok(schedule::list(&state.db).await?.into_iter().map(schedule::ScheduledRun::presented).collect())
 }
 
-#[tauri::command]
+#[tauri::command(root = "crate")]
 pub async fn upsert_scheduled_run(
     app: AppHandle,
     state: State<'_, AppState>,
@@ -26,7 +26,7 @@ pub async fn upsert_scheduled_run(
     Ok(out.presented())
 }
 
-#[tauri::command]
+#[tauri::command(root = "crate")]
 pub async fn delete_scheduled_run(
     app: AppHandle,
     state: State<'_, AppState>,
@@ -42,7 +42,7 @@ pub async fn delete_scheduled_run(
 
 /// Fire a run now without touching its schedule. Returns once it has started;
 /// the turn itself runs detached, like any scheduled firing.
-#[tauri::command]
+#[tauri::command(root = "crate")]
 pub async fn run_scheduled_now(
     app: AppHandle,
     state: State<'_, AppState>,

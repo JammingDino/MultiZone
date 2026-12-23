@@ -104,7 +104,7 @@ pub async fn local_mac_cached(address: Option<&str>) -> Option<String> {
 }
 
 /// Wake the computer with this MAC. On the phone's own backend, not the computer's.
-#[tauri::command]
+#[tauri::command(root = "crate")]
 pub async fn wake_computer(mac: String) -> AppResult<bool> {
     let m = parse_mac(&mac).ok_or_else(|| AppError::Other(format!("not a MAC address: {mac}")))?;
     send_wake(m).await.map_err(|e| AppError::Other(format!("could not send the wake packet: {e}")))?;

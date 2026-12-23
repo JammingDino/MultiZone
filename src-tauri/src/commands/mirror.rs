@@ -431,7 +431,7 @@ async fn drop_locked(db: &SqlitePool, dir: &Path) {
 
 /// How many of the user's own versions of a chat's file (and with `branches` of its branches') are kept in the mirror
 /// folder: a lock or a delete takes them along, and its prompt says so.
-#[tauri::command]
+#[tauri::command(root = "crate")]
 pub async fn kept_edits(state: State<'_, AppState>, chat_id: String, branches: Option<bool>) -> AppResult<usize> {
     let Some(cfg) = read_config(&state.db).await else { return Ok(0) };
     let ids: Vec<String> = sqlx::query_scalar(
@@ -508,7 +508,7 @@ async fn own_files_in(db: &SqlitePool, dir: &str) -> AppResult<Vec<PathBuf>> {
 
 /// How many of the app's copies a folder the mirror used to write to still
 /// holds — asked after the mirror moves, so Settings can offer to clean up.
-#[tauri::command]
+#[tauri::command(root = "crate")]
 pub async fn old_mirror_copies(state: State<'_, AppState>, dir: String) -> AppResult<usize> {
     Ok(own_files_in(&state.db, &dir).await?.len())
 }
@@ -516,7 +516,7 @@ pub async fn old_mirror_copies(state: State<'_, AppState>, dir: String) -> AppRe
 /// Delete the app's copies from a folder the mirror used to write to: each
 /// chat's `.md` and the zone exports, then `zones/` and the folder itself if
 /// that leaves them empty. The user's own files there are left alone.
-#[tauri::command]
+#[tauri::command(root = "crate")]
 pub async fn delete_old_mirror_copies(state: State<'_, AppState>, dir: String) -> AppResult<usize> {
     let files = own_files_in(&state.db, &dir).await?;
     let mut deleted = 0;
@@ -534,7 +534,7 @@ pub async fn delete_old_mirror_copies(state: State<'_, AppState>, dir: String) -
 /// Re-mirror every chat (plus the zone exports). Invoked when the user turns
 /// the feature on or changes the output directory, so existing chats are
 /// written out immediately rather than only on their next message.
-#[tauri::command]
+#[tauri::command(root = "crate")]
 pub async fn mirror_all_chats(state: State<'_, AppState>) -> AppResult<usize> {
     let Some(cfg) = read_config(&state.db).await else { return Ok(0); };
     let ids: Vec<String> = sqlx::query_scalar(
@@ -712,7 +712,7 @@ pub(crate) async fn find(db: &SqlitePool, path: &str) -> AppResult<Found> {
 /// Read a mirrored `.md` file from disk and insert it as a new chat (new id, so
 /// it never clobbers an existing chat). The zone/project are matched by name
 /// when present; messages are recreated as user/assistant text turns.
-#[tauri::command]
+#[tauri::command(root = "crate")]
 pub async fn import_chat_from_markdown(
     state: State<'_, AppState>,
     path: String,

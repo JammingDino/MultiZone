@@ -125,7 +125,7 @@ fn held(mut e: LibraryEntry, app_settings: &serde_json::Value) -> LibraryEntry {
 
 /// All library entries, read from the JSON files in the library directory.
 /// Curated entries are listed first, then alphabetically by name.
-#[tauri::command]
+#[tauri::command(root = "crate")]
 pub async fn list_library_entries(state: State<'_, AppState>) -> AppResult<Vec<LibraryEntry>> {
     let dir = library_dir(&state);
     let settings = packs::app_settings(&state.db).await?;
@@ -156,7 +156,7 @@ pub async fn list_library_entries(state: State<'_, AppState>) -> AppResult<Vec<L
 /// Write a library entry to disk (one JSON file per entry). Fills in a fresh id
 /// and timestamp when missing. Used both to seed curated presets and to save a
 /// user snapshot.
-#[tauri::command]
+#[tauri::command(root = "crate")]
 pub async fn upsert_library_entry(
     state: State<'_, AppState>,
     entry: LibraryEntry,
@@ -178,7 +178,7 @@ pub async fn upsert_library_entry(
     Ok(held(entry, &packs::app_settings(&state.db).await?))
 }
 
-#[tauri::command]
+#[tauri::command(root = "crate")]
 pub async fn delete_library_entry(state: State<'_, AppState>, id: String) -> AppResult<()> {
     let path = entry_path(&library_dir(&state), &id)?;
     if !path.exists() {

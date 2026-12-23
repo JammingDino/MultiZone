@@ -76,7 +76,7 @@ pub(crate) async fn changed_tools(db: &SqlitePool, server_id: Option<&str>) -> A
 
 /// Agree to what this server's tools, or only `tool`, say now. `fingerprint` (the view's `toolsFingerprint`) pins it to what the
 /// user was looking at: if they changed again since, nothing is agreed to.
-#[tauri::command]
+#[tauri::command(root = "crate")]
 pub async fn keep_mcp_tools(state: State<'_, AppState>, id: String, fingerprint: Option<String>, tool: Option<String>) -> AppResult<McpServerView> {
     let server = sqlx::query_as::<_, McpServer>(&format!("SELECT {SERVER_COLS} FROM mcp_servers WHERE id = ?1"))
         .bind(&id)
@@ -101,7 +101,7 @@ async fn keep_tools(db: &SqlitePool, id: &str, fingerprint: Option<&str>, tool: 
     Ok(())
 }
 
-#[tauri::command]
+#[tauri::command(root = "crate")]
 pub async fn list_mcp_servers(state: State<'_, AppState>) -> AppResult<Vec<McpServerView>> {
     let servers = sqlx::query_as::<_, McpServer>(&format!(
         "SELECT {SERVER_COLS} FROM mcp_servers ORDER BY name"
@@ -136,7 +136,7 @@ pub struct McpServerInput {
     pub updated_at: Option<i64>,
 }
 
-#[tauri::command]
+#[tauri::command(root = "crate")]
 pub async fn upsert_mcp_server(
     app: AppHandle,
     state: State<'_, AppState>,
@@ -219,7 +219,7 @@ async fn catalog_id(db: &SqlitePool, app_data_dir: &std::path::Path, id: &str, s
         .map(|e| e.id))
 }
 
-#[tauri::command]
+#[tauri::command(root = "crate")]
 pub async fn delete_mcp_server(state: State<'_, AppState>, id: String) -> AppResult<()> {
     mcp::manager().disconnect(&id).await;
     if !delete_server(&state.db, &id).await? {
@@ -261,7 +261,7 @@ async fn delete_server(db: &SqlitePool, id: &str) -> AppResult<bool> {
 /// `mcp_tools` rows: new tools are inserted (default danger = moderate), removed
 /// tools are deleted, and existing tools keep their user-assigned danger level
 /// while refreshing description/schema. Returns the refreshed server view.
-#[tauri::command]
+#[tauri::command(root = "crate")]
 pub async fn connect_mcp_server(
     state: State<'_, AppState>,
     id: String,
@@ -284,7 +284,7 @@ pub async fn connect_mcp_server(
 /// Approve this server's command as it is now. `fingerprint` (from the view the
 /// user was looking at) pins the approval to what they saw: if the command was
 /// edited since, nothing is approved.
-#[tauri::command]
+#[tauri::command(root = "crate")]
 pub async fn approve_mcp_server(
     app: AppHandle,
     state: State<'_, AppState>,
@@ -317,7 +317,7 @@ async fn approve_one(app: &AppHandle, db: &SqlitePool, id: &str, fingerprint: Op
 /// Approve all at once (R24): each server only for the exact command the user
 /// was shown, `fingerprints` being server id → the fingerprint on screen. One
 /// that changed since, or is not waiting, is left as it is and named in `skipped`.
-#[tauri::command]
+#[tauri::command(root = "crate")]
 pub async fn approve_mcp_servers(
     app: AppHandle,
     state: State<'_, AppState>,
@@ -334,7 +334,7 @@ pub async fn approve_mcp_servers(
 }
 
 /// Take back a command's approval (yours or Claude's): the server stops and waits again.
-#[tauri::command]
+#[tauri::command(root = "crate")]
 pub async fn revoke_mcp_server(state: State<'_, AppState>, id: String) -> AppResult<McpServerView> {
     let server = sqlx::query_as::<_, McpServer>(&format!("SELECT {SERVER_COLS} FROM mcp_servers WHERE id = ?1"))
         .bind(&id)
@@ -408,7 +408,7 @@ pub(crate) async fn sync_tools(
 
 /// Disconnect a server's live connection (status → disconnected). Persisted tool
 /// rows are kept.
-#[tauri::command]
+#[tauri::command(root = "crate")]
 pub async fn disconnect_mcp_server(_state: State<'_, AppState>, id: String) -> AppResult<()> {
     mcp::manager().disconnect(&id).await;
     Ok(())
@@ -538,7 +538,7 @@ fn same_connection(a: &McpServer, b: &McpServer) -> bool {
     (&a.transport, &a.command, &a.url, &a.env, &a.headers) == (&b.transport, &b.command, &b.url, &b.env, &b.headers)
 }
 
-#[tauri::command]
+#[tauri::command(root = "crate")]
 pub async fn set_mcp_tool_danger(
     state: State<'_, AppState>,
     tool_id: String,
@@ -815,7 +815,7 @@ mod tests {
 
 /// Every resource the server currently offers. Empty when it offers none, or
 /// does not implement `resources/list` at all.
-#[tauri::command]
+#[tauri::command(root = "crate")]
 pub async fn list_mcp_resources(
     _state: State<'_, AppState>,
     id: String,
@@ -827,7 +827,7 @@ pub async fn list_mcp_resources(
 ///
 /// This one *does* surface its error: the user picked a specific document and
 /// is waiting for it, so silence would look like an empty file.
-#[tauri::command]
+#[tauri::command(root = "crate")]
 pub async fn read_mcp_resource(
     _state: State<'_, AppState>,
     id: String,
@@ -837,7 +837,7 @@ pub async fn read_mcp_resource(
 }
 
 /// Every prompt template the server offers — the slash commands.
-#[tauri::command]
+#[tauri::command(root = "crate")]
 pub async fn list_mcp_prompts(
     _state: State<'_, AppState>,
     id: String,
@@ -846,7 +846,7 @@ pub async fn list_mcp_prompts(
 }
 
 /// Expand a prompt template into the text it stands for.
-#[tauri::command]
+#[tauri::command(root = "crate")]
 pub async fn get_mcp_prompt(
     _state: State<'_, AppState>,
     id: String,

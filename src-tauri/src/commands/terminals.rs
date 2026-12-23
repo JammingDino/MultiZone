@@ -17,7 +17,7 @@ use crate::error::AppResult;
 use crate::state::AppState;
 use crate::tools::terminal::{self, TerminalInfo, TerminalRead};
 
-#[tauri::command]
+#[tauri::command(root = "crate")]
 pub async fn list_terminals(state: State<'_, AppState>, chat_id: String) -> AppResult<Vec<TerminalInfo>> {
     terminal::ui_list(&state.db, &chat_id).await
 }
@@ -25,7 +25,7 @@ pub async fn list_terminals(state: State<'_, AppState>, chat_id: String) -> AppR
 /// Follow a terminal: with a `cursor` the call holds until output arrives past
 /// it (or the process exits, or `timeout_ms` passes), so a viewer loops on this
 /// rather than polling on a timer.
-#[tauri::command]
+#[tauri::command(root = "crate")]
 pub async fn read_terminal(
     state: State<'_, AppState>,
     chat_id: String,
@@ -36,7 +36,7 @@ pub async fn read_terminal(
     terminal::ui_read(&state.db, &chat_id, &terminal_id, cursor, timeout_ms).await
 }
 
-#[tauri::command]
+#[tauri::command(root = "crate")]
 pub async fn write_terminal(
     state: State<'_, AppState>,
     chat_id: String,
@@ -47,7 +47,7 @@ pub async fn write_terminal(
     terminal::ui_write(&state.db, &chat_id, &terminal_id, &input, submit.unwrap_or(true)).await
 }
 
-#[tauri::command]
+#[tauri::command(root = "crate")]
 pub async fn stop_terminal(
     state: State<'_, AppState>,
     chat_id: String,
@@ -56,7 +56,7 @@ pub async fn stop_terminal(
     terminal::ui_stop(&state.db, &chat_id, &terminal_id).await
 }
 
-#[tauri::command]
+#[tauri::command(root = "crate")]
 pub async fn start_terminal(
     state: State<'_, AppState>,
     chat_id: String,

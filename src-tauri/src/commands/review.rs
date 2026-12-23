@@ -12,7 +12,7 @@ use tauri::State;
 /// Every change queued in this chat, oldest first, each with its diff computed
 /// against the disk as it stands right now — so a file edited since staging
 /// reads as diverged before the user clicks rather than after.
-#[tauri::command]
+#[tauri::command(root = "crate")]
 pub async fn list_staged_edits(
     state: State<'_, AppState>,
     chat_id: String,
@@ -26,7 +26,7 @@ pub async fn list_staged_edits(
 /// `hunks` applies only part of it; `force` proceeds past a file that changed
 /// after the change was queued, which is otherwise reported as a conflict and
 /// left exactly as found.
-#[tauri::command]
+#[tauri::command(root = "crate")]
 pub async fn apply_staged_edit(
     state: State<'_, AppState>,
     id: String,
@@ -36,7 +36,7 @@ pub async fn apply_staged_edit(
     review::apply(&state.db, &id, hunks.as_deref(), force.unwrap_or(false)).await
 }
 
-#[tauri::command]
+#[tauri::command(root = "crate")]
 pub async fn discard_staged_edit(state: State<'_, AppState>, id: String) -> AppResult<()> {
     review::discard(&state.db, &id).await
 }
@@ -46,7 +46,7 @@ pub async fn discard_staged_edit(state: State<'_, AppState>, id: String) -> AppR
 ///
 /// Conflicts don't stop the batch: each is reported and its file left as found,
 /// so one file somebody else touched doesn't hold up the four that are fine.
-#[tauri::command]
+#[tauri::command(root = "crate")]
 pub async fn apply_all_staged_edits(
     state: State<'_, AppState>,
     chat_id: String,
@@ -62,7 +62,7 @@ pub async fn apply_all_staged_edits(
     Ok(out)
 }
 
-#[tauri::command]
+#[tauri::command(root = "crate")]
 pub async fn discard_all_staged_edits(
     state: State<'_, AppState>,
     chat_id: String,

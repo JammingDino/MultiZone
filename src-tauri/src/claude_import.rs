@@ -54,7 +54,7 @@ pub struct ClaudeCodeSetup {
     pub mcp_servers: Vec<ImportMcp>,
 }
 
-#[tauri::command]
+#[tauri::command(root = "crate")]
 pub async fn scan_claude_code(state: tauri::State<'_, crate::state::AppState>) -> AppResult<ClaudeCodeSetup> {
     scan_for(&state.db).await
 }

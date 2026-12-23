@@ -11,7 +11,7 @@ use tauri::State;
 
 /// Every checkpoint in a chat, newest first, each listing the paths it covers
 /// and whether they have diverged since the assistant wrote them.
-#[tauri::command]
+#[tauri::command(root = "crate")]
 pub async fn list_checkpoints(
     state: State<'_, AppState>,
     chat_id: String,
@@ -23,7 +23,7 @@ pub async fn list_checkpoints(
 /// Every turn in a chat that changed files, newest first, found by diffing its
 /// folders before and after the turn (0.22.1) — so files a command created
 /// count too, not only the file tools' writes.
-#[tauri::command]
+#[tauri::command(root = "crate")]
 pub async fn list_turn_changes(
     state: State<'_, AppState>,
     chat_id: String,
@@ -32,7 +32,7 @@ pub async fn list_turn_changes(
 }
 
 /// One changed file's diff against what it held before that turn.
-#[tauri::command]
+#[tauri::command(root = "crate")]
 pub async fn turn_change_diff(
     state: State<'_, AppState>,
     chat_id: String,
@@ -49,7 +49,7 @@ pub async fn turn_change_diff(
 /// that changed after the assistant left it; without it that path is reported
 /// as a conflict and left exactly as found, so the user is never told an undo
 /// succeeded when it quietly discarded their own edit.
-#[tauri::command]
+#[tauri::command(root = "crate")]
 pub async fn restore_checkpoint(
     state: State<'_, AppState>,
     checkpoint_id: String,
@@ -69,7 +69,7 @@ pub async fn restore_checkpoint(
 /// would have to undo. Read before offering the choice, so "branch from here"
 /// can say how many turns and how many files are involved rather than asking a
 /// question in the abstract.
-#[tauri::command]
+#[tauri::command(root = "crate")]
 pub async fn checkpoints_since_message(
     state: State<'_, AppState>,
     chat_id: String,
@@ -84,7 +84,7 @@ pub async fn checkpoints_since_message(
 /// back otherwise starts with history from then and a tree from now. Restores
 /// newest-first so each turn hands the one before it the state it expects; a
 /// file edited outside the app still reports a conflict and is left as found.
-#[tauri::command]
+#[tauri::command(root = "crate")]
 pub async fn restore_to_message(
     state: State<'_, AppState>,
     chat_id: String,
@@ -100,7 +100,7 @@ pub async fn restore_to_message(
 /// leaves a mark first, so [`rewind_forward`] can put the tree back the way it
 /// was — "undo that run" and "no, I did want it after all" are the same button
 /// pointed in two directions.
-#[tauri::command]
+#[tauri::command(root = "crate")]
 pub async fn rewind_to_message(
     state: State<'_, AppState>,
     chat_id: String,
@@ -112,7 +112,7 @@ pub async fn rewind_to_message(
 
 /// Walk the most recent rewind in this chat forward again. `null` when there is
 /// no rewind left to undo.
-#[tauri::command]
+#[tauri::command(root = "crate")]
 pub async fn rewind_forward(
     state: State<'_, AppState>,
     chat_id: String,
@@ -124,7 +124,7 @@ pub async fn rewind_forward(
 }
 
 /// Whether this chat has a rewind that can be walked forward, and how big it is.
-#[tauri::command]
+#[tauri::command(root = "crate")]
 pub async fn rewind_status(
     state: State<'_, AppState>,
     chat_id: String,
@@ -134,7 +134,7 @@ pub async fn rewind_status(
 }
 
 /// What the checkpoint store is holding, for Settings → Data.
-#[tauri::command]
+#[tauri::command(root = "crate")]
 pub async fn checkpoint_usage(state: State<'_, AppState>) -> AppResult<checkpoints::CheckpointUsage> {
     checkpoints::usage(&state.db).await
 }
@@ -144,7 +144,7 @@ pub async fn checkpoint_usage(state: State<'_, AppState>) -> AppResult<checkpoin
 /// The same prune that runs at startup and after a turn that changed files —
 /// exposed as a button because a user who has just lowered the ceiling wants to
 /// see the number move, not wait for their next agentic turn to trigger it.
-#[tauri::command]
+#[tauri::command(root = "crate")]
 pub async fn prune_checkpoints(state: State<'_, AppState>) -> AppResult<checkpoints::PruneOutcome> {
     checkpoints::prune_to_settings(&state.db).await
 }

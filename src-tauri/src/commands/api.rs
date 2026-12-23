@@ -174,7 +174,7 @@ async fn write_bind_state(db: &sqlx::SqlitePool, state: &BindState) {
 
 /// The bind outcome, for the Settings panel — the same row `/api/health`
 /// reports, so the two can't tell different stories.
-#[tauri::command]
+#[tauri::command(root = "crate")]
 pub async fn api_bind_state(state: State<'_, AppState>) -> AppResult<Option<BindState>> {
     Ok(read_bind_state(&state.db).await)
 }
@@ -249,7 +249,7 @@ async fn start_and_record(
 /// rather than a second command because every one of them changes which socket
 /// is open, and a settings panel that could change the bind without restarting
 /// the server would be describing a server that does not exist.
-#[tauri::command]
+#[tauri::command(root = "crate")]
 #[allow(clippy::too_many_arguments)]
 pub async fn apply_api_settings(
     app: AppHandle,
@@ -296,7 +296,7 @@ pub async fn apply_api_settings(
 }
 
 /// Generate a fresh random bearer token for the API.
-#[tauri::command]
+#[tauri::command(root = "crate")]
 pub fn generate_api_token() -> String {
     uuid::Uuid::new_v4().simple().to_string()
 }

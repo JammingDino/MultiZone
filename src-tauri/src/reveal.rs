@@ -61,7 +61,7 @@ fn appear<R: Runtime>(w: &WebviewWindow<R>) {
 }
 
 /// The page has its first picture up (src/lib/bootSplash.ts). Not async, so it is carried out by the time it answers.
-#[tauri::command]
+#[tauri::command(root = "crate")]
 pub fn window_drawn(window: WebviewWindow) {
     now(window.app_handle(), window.label());
 }

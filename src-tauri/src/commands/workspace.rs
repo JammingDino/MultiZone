@@ -32,7 +32,7 @@ pub struct DirEntry {
 
 /// The directory the chat's file tools resolve paths against, if it has one. `""`: it was the chat's own copy of a
 /// project (a goal's, a competition's), cleared away since, so there is nothing to list or watch.
-#[tauri::command]
+#[tauri::command(root = "crate")]
 pub async fn chat_working_dir(
     state: State<'_, AppState>,
     chat_id: String,
@@ -51,7 +51,7 @@ fn paths_changed(app: &AppHandle, chat_id: &str) {
 
 /// Give the chat (and every agent under it) a folder or file. Takes effect from
 /// the chat's next turn.
-#[tauri::command]
+#[tauri::command(root = "crate")]
 pub async fn grant_chat_path(
     app: AppHandle,
     state: State<'_, AppState>,
@@ -64,7 +64,7 @@ pub async fn grant_chat_path(
     Ok(out)
 }
 
-#[tauri::command]
+#[tauri::command(root = "crate")]
 pub async fn revoke_chat_path(
     app: AppHandle,
     state: State<'_, AppState>,
@@ -77,20 +77,20 @@ pub async fn revoke_chat_path(
 }
 
 /// Folders handed to chats lately, newest first, for the Home screen.
-#[tauri::command]
+#[tauri::command(root = "crate")]
 pub async fn recent_folders(state: State<'_, AppState>, limit: Option<usize>) -> AppResult<Vec<String>> {
     crate::grants::recent_folders(&state.db, limit.unwrap_or(6).clamp(1, 50)).await
 }
 
 /// Everything the chat may reach beyond its working directory, inherited
 /// grants included and marked.
-#[tauri::command]
+#[tauri::command(root = "crate")]
 pub async fn list_chat_paths(state: State<'_, AppState>, chat_id: String) -> AppResult<Vec<ChatPath>> {
     crate::grants::list(&state.db, &chat_id).await
 }
 
 /// Whether a pasted path exists, and is a folder. Metadata only.
-#[tauri::command]
+#[tauri::command(root = "crate")]
 pub async fn stat_path(path: String) -> AppResult<PathStat> {
     off_runtime(move || Ok(crate::grants::stat(&path))).await
 }
@@ -106,7 +106,7 @@ async fn off_runtime<T: Send + 'static>(f: impl FnOnce() -> AppResult<T> + Send 
 }
 
 /// Which project, if any, a path belongs to — for opening a chat in it.
-#[tauri::command]
+#[tauri::command(root = "crate")]
 pub async fn path_context(state: State<'_, AppState>, path: String) -> AppResult<PathContext> {
     crate::grants::path_context(&state.db, &path).await
 }
@@ -114,7 +114,7 @@ pub async fn path_context(state: State<'_, AppState>, path: String) -> AppResult
 /// One directory's children, folders first, each group by name. Hidden
 /// entries are included — a `.env` is exactly the kind of file worth seeing
 /// beside a project — but the reader decides what to open.
-#[tauri::command]
+#[tauri::command(root = "crate")]
 pub async fn list_dir(path: String) -> AppResult<Vec<DirEntry>> {
     // Bounded: a guarded folder (Downloads) can sit on a macOS prompt. The panel retries.
     let dir = PathBuf::from(&path);
@@ -236,7 +236,7 @@ fn changed_dirs(root: &Path, paths: impl IntoIterator<Item = PathBuf>) -> Vec<St
 ///
 /// Sync on purpose: sync commands run in the order they arrive, so the stop a
 /// closing tree sends cannot land before the watch it started.
-#[tauri::command]
+#[tauri::command(root = "crate")]
 pub fn watch_dir(app: AppHandle, id: String, root: Option<String>) -> AppResult<()> {
     let root = root.map(PathBuf::from);
     if let Some(r) = root.as_ref().filter(|r| !r.is_dir()) {
@@ -330,7 +330,7 @@ fn decode_text(bytes: &[u8]) -> (String, bool) {
 }
 
 /// One file's text, for the workspace viewer and editor.
-#[tauri::command]
+#[tauri::command(root = "crate")]
 pub async fn read_workspace_file(path: String) -> AppResult<FileText> {
     let p = Path::new(&path);
     let meta = tokio::fs::metadata(p)
@@ -392,7 +392,7 @@ fn encode_as(was: &[u8], content: &str) -> Option<Vec<u8>> {
 /// the editor edits what the tree shows; creating files is the agent's job —
 /// and it is written whole, the way a text editor does. `modified_ms` is the
 /// file's time as it was read: one changed since is a conflict, not written over.
-#[tauri::command]
+#[tauri::command(root = "crate")]
 pub async fn write_workspace_file(path: String, content: String, modified_ms: Option<u64>) -> AppResult<FileText> {
     let p = Path::new(&path);
     if !p.is_file() {

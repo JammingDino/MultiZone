@@ -11,7 +11,7 @@ const MAX_PREVIEW_BYTES: u64 = 10 * 1024 * 1024;
 
 /// Read a saved output file as text for the inline preview. Bounded so a large
 /// file can't blow up the renderer. Invalid UTF-8 is replaced rather than erroring.
-#[tauri::command]
+#[tauri::command(root = "crate")]
 pub async fn read_output_file(path: String) -> AppResult<String> {
     let meta = tokio::fs::metadata(&path)
         .await
@@ -32,7 +32,7 @@ pub async fn read_output_file(path: String) -> AppResult<String> {
 /// Open a path or URL in the OS default application / browser. Used by the
 /// "open in browser" button and by local file links clicked inside an HTML
 /// report preview.
-#[tauri::command]
+#[tauri::command(root = "crate")]
 pub async fn open_path(path: String) -> AppResult<()> {
     opener::open(&path).map_err(|e| AppError::Other(format!("couldn't open '{path}': {e}")))?;
     Ok(())
@@ -48,7 +48,7 @@ pub async fn open_path(path: String) -> AppResult<()> {
 /// whatever application owns the extension. Opening is also the destructive
 /// reading: clicking a `.xlsx` source to check a number should not start Excel,
 /// and a citation pointing at a `.bat` or `.ps1` must never execute it.
-#[tauri::command]
+#[tauri::command(root = "crate")]
 pub async fn reveal_path(path: String) -> AppResult<()> {
     opener::reveal(&path)
         .map_err(|e| AppError::Other(format!("couldn't show '{path}' in its folder: {e}")))?;

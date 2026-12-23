@@ -84,7 +84,7 @@ fn reachable((x, y, w, _): Rect, displays: &[Rect]) -> bool {
 /// Take the blur off a see-through window. Tauri 2.11's `clearEffects` does
 /// this on Windows only, so on macOS a blur turned off, or a window made solid
 /// again, kept its vibrancy view until restart (5 Dec).
-#[tauri::command]
+#[tauri::command(root = "crate")]
 pub async fn clear_window_effects(app: AppHandle) -> AppResult<()> {
     let window = main_window(&app)?;
     #[cfg(target_os = "macos")]
@@ -100,7 +100,7 @@ pub async fn clear_window_effects(app: AppHandle) -> AppResult<()> {
     Ok(())
 }
 
-#[tauri::command]
+#[tauri::command(root = "crate")]
 pub async fn get_window(app: AppHandle) -> AppResult<Value> {
     state(&main_window(&app)?)
 }
@@ -111,7 +111,7 @@ pub async fn get_window(app: AppHandle) -> AppResult<Value> {
 /// as booleans; `focus: true` brings it up from the tray or the Dock and to
 /// the front. Returns the window once it has settled (animations included, at
 /// most about three seconds).
-#[tauri::command]
+#[tauri::command(root = "crate")]
 pub async fn set_window(app: AppHandle, patch: Value) -> AppResult<Value> {
     let Some(patch) = patch.as_object() else {
         return Err(AppError::Invalid("the body must be an object, e.g. {\"x\": 40, \"y\": 40}".into()));
@@ -243,12 +243,12 @@ fn settled(asked: &[(&str, bool)], state: &Value) -> bool {
 
 // A phone's window is the whole screen (docs/PHONE_STANDALONE.md).
 #[cfg(mobile)]
-#[tauri::command]
+#[tauri::command(root = "crate")]
 pub async fn clear_window_effects(_app: AppHandle) -> AppResult<()> {
     Ok(())
 }
 #[cfg(mobile)]
-#[tauri::command]
+#[tauri::command(root = "crate")]
 pub async fn set_window(_app: AppHandle, _patch: Value) -> AppResult<Value> {
     Err(AppError::Invalid("a phone's window is the whole screen: it can't be moved, resized or hidden".into()))
 }

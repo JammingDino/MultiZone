@@ -10,7 +10,7 @@ use tauri::State;
 
 pub const RUN_COLS: &str = "id, name, description, template, params, zone_id, created_at, updated_at";
 
-#[tauri::command]
+#[tauri::command(root = "crate")]
 pub async fn list_saved_runs(state: State<'_, AppState>) -> AppResult<Vec<SavedRun>> {
     Ok(
         sqlx::query_as::<_, SavedRun>(&format!("SELECT {RUN_COLS} FROM saved_runs ORDER BY name"))
@@ -32,7 +32,7 @@ pub struct SavedRunInput {
     pub zone_id: Option<String>,
 }
 
-#[tauri::command]
+#[tauri::command(root = "crate")]
 pub async fn upsert_saved_run(
     state: State<'_, AppState>,
     run: SavedRunInput,
@@ -76,7 +76,7 @@ pub(super) async fn upsert_saved_run_in(db: &sqlx::SqlitePool, run: SavedRunInpu
     )
 }
 
-#[tauri::command]
+#[tauri::command(root = "crate")]
 pub async fn delete_saved_run(state: State<'_, AppState>, id: String) -> AppResult<()> {
     let gone = sqlx::query("DELETE FROM saved_runs WHERE id = ?1")
         .bind(&id)
@@ -102,7 +102,7 @@ pub struct RenderedRun {
     pub zone_id: Option<String>,
 }
 
-#[tauri::command]
+#[tauri::command(root = "crate")]
 pub async fn render_saved_run(
     state: State<'_, AppState>,
     id: String,

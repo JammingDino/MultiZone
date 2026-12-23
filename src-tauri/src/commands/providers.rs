@@ -7,7 +7,7 @@ use serde::Deserialize;
 use sqlx::SqlitePool;
 use tauri::State;
 
-#[tauri::command]
+#[tauri::command(root = "crate")]
 pub async fn list_providers(state: State<'_, AppState>) -> AppResult<Vec<Provider>> {
     let rows = sqlx::query_as::<_, Provider>(
         "SELECT id, name, base_url, api_key, default_model, created_at, max_parallel, updated_at FROM providers ORDER BY name",
@@ -33,7 +33,7 @@ pub struct ProviderInput {
     pub updated_at: Option<i64>,
 }
 
-#[tauri::command]
+#[tauri::command(root = "crate")]
 pub async fn upsert_provider(
     state: State<'_, AppState>,
     provider: ProviderInput,
@@ -85,7 +85,7 @@ async fn save_provider(db: &SqlitePool, provider: ProviderInput) -> AppResult<Pr
     Ok(row)
 }
 
-#[tauri::command]
+#[tauri::command(root = "crate")]
 pub async fn delete_provider(state: State<'_, AppState>, id: String) -> AppResult<()> {
     let gone = sqlx::query("DELETE FROM providers WHERE id = ?1")
         .bind(&id)
@@ -97,7 +97,7 @@ pub async fn delete_provider(state: State<'_, AppState>, id: String) -> AppResul
     Ok(())
 }
 
-#[tauri::command]
+#[tauri::command(root = "crate")]
 pub async fn fetch_models(
     state: State<'_, AppState>,
     provider_id: String,

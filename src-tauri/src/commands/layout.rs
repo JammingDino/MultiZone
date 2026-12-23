@@ -73,7 +73,7 @@ const TABS: &str = "A tab is `chat:<chat id>`, `@home` (the new-chat screen), `@
 /// The window reports its layout after each change, and which panels are
 /// folded behind their toggles (at phone width the sidebar and the workspace
 /// are drawers, so a docked one is out of sight unless its drawer is out).
-#[tauri::command]
+#[tauri::command(root = "crate")]
 pub async fn report_layout(
     app: AppHandle,
     layout: Value,
@@ -95,7 +95,7 @@ pub async fn report_layout(
 
 /// One window's layout (`main` unless `window` names another), and every
 /// window with its tabs (and its bounds, for an extra window that is open).
-#[tauri::command]
+#[tauri::command(root = "crate")]
 pub async fn get_layout(app: AppHandle, window: Option<String>) -> AppResult<Value> {
     let label = label_of(window);
     let all = LAYOUTS.lock().unwrap().clone();
@@ -144,7 +144,7 @@ fn refuse_unless(open: bool) -> AppResult<()> {
 
 /// Replace the whole layout. The window checks its shape and ignores one it
 /// cannot trust, as it does a stored layout at launch.
-#[tauri::command]
+#[tauri::command(root = "crate")]
 pub async fn set_layout(app: AppHandle, layout: Value, window: Option<String>) -> AppResult<()> {
     if !layout.is_object() {
         return Err(AppError::Invalid("layout must be an object, as GET /api/layout returns it".into()));
@@ -205,7 +205,7 @@ fn overlay_problem(tab: &str) -> Option<String> {
 /// Open, float or close one tab: `tab` (beside what is open), `beside` (a
 /// pane of its own), `window` (floating over everything), `maximize` (open, its pane filling the
 /// window), `restore` (that pane back to its own size) or `close`.
-#[tauri::command]
+#[tauri::command(root = "crate")]
 pub async fn show_tab(app: AppHandle, tab: String, show: Option<String>, window: Option<String>) -> AppResult<()> {
     let show = show.unwrap_or_else(|| "tab".into());
     if !matches!(show.as_str(), "tab" | "beside" | "window" | "close" | "maximize" | "restore") {
@@ -235,7 +235,7 @@ fn check_tabs(tabs: &[String]) -> AppResult<()> {
 
 /// Open a new native window holding `tabs` in one pane, taking each out of
 /// the window that holds it. Answers the new window's label.
-#[tauri::command]
+#[tauri::command(root = "crate")]
 pub async fn open_window(app: AppHandle, tabs: Vec<String>) -> AppResult<String> {
     check_tabs(&tabs)?;
     let label = format!("{PREFIX}{}", &uuid::Uuid::new_v4().simple().to_string()[..8]);
@@ -255,7 +255,7 @@ pub async fn open_window(app: AppHandle, tabs: Vec<String>) -> AppResult<String>
 
 /// Move a tab to another window: `main`, an extra window's label, or `new`
 /// (a window of its own). Answers the window it is in now.
-#[tauri::command]
+#[tauri::command(root = "crate")]
 pub async fn move_tab(app: AppHandle, tab: String, window: String) -> AppResult<String> {
     check_tabs(std::slice::from_ref(&tab))?;
     if window == "new" {
@@ -273,7 +273,7 @@ pub async fn move_tab(app: AppHandle, tab: String, window: String) -> AppResult<
 }
 
 /// Close an extra window; its tabs go back to the main window.
-#[tauri::command]
+#[tauri::command(root = "crate")]
 pub async fn close_window(app: AppHandle, window: String) -> AppResult<()> {
     let label = label_of(Some(window));
     if label == MAIN {

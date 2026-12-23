@@ -59,12 +59,12 @@ pub struct RemoteStatus {
 }
 
 /// The bindable addresses on this machine.
-#[tauri::command]
+#[tauri::command(root = "crate")]
 pub fn list_network_interfaces() -> Vec<discovery::NetworkInterface> {
     discovery::interfaces()
 }
 
-#[tauri::command]
+#[tauri::command(root = "crate")]
 pub async fn remote_status(state: State<'_, AppState>) -> AppResult<RemoteStatus> {
     let raw: Option<String> =
         sqlx::query_scalar("SELECT value FROM settings WHERE key = 'app_settings'")
@@ -139,7 +139,7 @@ fn pairing_link(address: &str, port: u16, code: Option<&str>) -> String {
     }
 }
 
-#[tauri::command]
+#[tauri::command(root = "crate")]
 pub async fn pairing_status(state: State<'_, AppState>) -> AppResult<PairingView> {
     let offer = pairing::status();
     let bind = super::api::read_bind_state(&state.db).await;
@@ -180,7 +180,7 @@ const LOOPBACK: &str = "127.0.0.1";
 /// The normal path. The user taps this, picks up their phone, and the code
 /// appears on the desktop *when the phone asks for it* — with the phone's name
 /// beside it, so the thing being approved is identified rather than anonymous.
-#[tauri::command]
+#[tauri::command(root = "crate")]
 pub async fn arm_pairing(state: State<'_, AppState>) -> AppResult<PairingView> {
     require_reachable(&state).await?;
     pairing::arm();
@@ -192,14 +192,14 @@ pub async fn arm_pairing(state: State<'_, AppState>) -> AppResult<PairingView> {
 /// The path for a client that cannot ask — a browser somebody is driving by
 /// hand, or a build older than 0.17.4. Kept because the alternative is a
 /// version skew that presents as "pairing is broken".
-#[tauri::command]
+#[tauri::command(root = "crate")]
 pub async fn open_pairing(state: State<'_, AppState>) -> AppResult<PairingView> {
     require_reachable(&state).await?;
     pairing::open();
     pairing_status(state).await
 }
 
-#[tauri::command]
+#[tauri::command(root = "crate")]
 pub async fn close_pairing(state: State<'_, AppState>) -> AppResult<PairingView> {
     pairing::close();
     pairing_status(state).await
@@ -207,7 +207,7 @@ pub async fn close_pairing(state: State<'_, AppState>) -> AppResult<PairingView>
 
 // ─── The device registry ────────────────────────────────────────────────────
 
-#[tauri::command]
+#[tauri::command(root = "crate")]
 pub async fn list_paired_devices(
     state: State<'_, AppState>,
 ) -> AppResult<Vec<devices::PairedDevice>> {
@@ -216,7 +216,7 @@ pub async fn list_paired_devices(
 
 /// Revoke one device. Its token stops working on its next request; nothing else
 /// notices. This is the whole point of per-device tokens.
-#[tauri::command]
+#[tauri::command(root = "crate")]
 pub async fn revoke_paired_device(
     state: State<'_, AppState>,
     id: String,
@@ -226,12 +226,12 @@ pub async fn revoke_paired_device(
 
 /// Drop a revoked device from the list. Refuses one that is still live — see
 /// [`devices::forget`] for why that is not merely cautious.
-#[tauri::command]
+#[tauri::command(root = "crate")]
 pub async fn forget_paired_device(state: State<'_, AppState>, id: String) -> AppResult<()> {
     devices::forget(&state.db, &id).await
 }
 
-#[tauri::command]
+#[tauri::command(root = "crate")]
 pub async fn rename_paired_device(
     state: State<'_, AppState>,
     id: String,
@@ -329,7 +329,7 @@ mod tests {
 /// A one-time sign-in link to this app in a browser tab (0.21), opened in the
 /// default browser unless `open` is false (then only returned — for Settings'
 /// "copy link" and for testing).
-#[tauri::command]
+#[tauri::command(root = "crate")]
 pub async fn browser_login_url(app: AppHandle, open: Option<bool>) -> AppResult<String> {
     let url = crate::remote::local::login_url(&app).await?;
     if open.unwrap_or(true) {

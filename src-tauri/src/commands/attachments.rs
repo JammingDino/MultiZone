@@ -18,7 +18,7 @@ fn classify(ext: &str) -> &'static str {
     }
 }
 
-#[tauri::command]
+#[tauri::command(root = "crate")]
 pub async fn upload_attachment(
     state: State<'_, AppState>,
     chat_id: String,
@@ -108,7 +108,7 @@ pub async fn upload_attachment(
     Ok(row)
 }
 
-#[tauri::command]
+#[tauri::command(root = "crate")]
 pub async fn save_pdf_attachment(
     state: State<'_, AppState>,
     chat_id: String,
@@ -157,7 +157,7 @@ pub async fn save_pdf_attachment(
 }
 
 /// Returns base64 data URLs for an attachment's images. For PDFs, returns one per page.
-#[tauri::command]
+#[tauri::command(root = "crate")]
 pub async fn get_attachment_images(
     state: State<'_, AppState>,
     attachment_id: String,
@@ -274,14 +274,14 @@ async fn write_document(_app: tauri::AppHandle, uri: tauri::Url, _bytes: Vec<u8>
 }
 
 /// Write bytes (base64 over the wire) to a place the user picked in a save dialog: a board frame exported as PNG or PDF.
-#[tauri::command]
+#[tauri::command(root = "crate")]
 pub async fn write_export_bytes(app: tauri::AppHandle, path: String, b64: String) -> AppResult<()> {
     let bytes = base64::engine::general_purpose::STANDARD.decode(b64.trim())?;
     write_export(app, &path, bytes).await
 }
 
 /// Write text to a place the user picked in a save dialog, from an export flow.
-#[tauri::command]
+#[tauri::command(root = "crate")]
 pub async fn write_export_file(app: tauri::AppHandle, path: String, contents: String) -> AppResult<()> {
     write_export(app, &path, contents.into_bytes()).await
 }

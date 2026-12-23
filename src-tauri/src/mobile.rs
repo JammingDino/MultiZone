@@ -67,7 +67,7 @@ const CONCURRENCY: usize = 48;
 ///
 /// The desktop's advertisement is still worth having — a laptop, a script, or
 /// any Bonjour browser can use it — this is simply not the client for it.
-#[tauri::command]
+#[tauri::command(root = "crate")]
 pub async fn discover_desktops(port: Option<u16>) -> Result<Vec<FoundDesktop>, String> {
     let port = port.unwrap_or(8765);
     let Some(local) = local_ipv4() else {

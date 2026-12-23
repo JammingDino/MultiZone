@@ -38,7 +38,7 @@ pub fn search(query: &str) -> Vec<Topic> {
         .collect()
 }
 
-#[tauri::command]
+#[tauri::command(root = "crate")]
 pub fn help_topics(query: Option<String>) -> Vec<Topic> {
     search(query.as_deref().unwrap_or(""))
 }

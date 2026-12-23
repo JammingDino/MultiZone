@@ -9,13 +9,13 @@ use serde_json::json;
 use tauri::{AppHandle, Emitter, Manager, State};
 
 /// The settings, whether the shortcut is held, and whether the window is up.
-#[tauri::command]
+#[tauri::command(root = "crate")]
 pub async fn quick_status(app: AppHandle, state: State<'_, AppState>) -> AppResult<quick::QuickStatus> {
     Ok(quick::status(&app, &state.db).await)
 }
 
 /// `show`, `hide` or `toggle` the quick window.
-#[tauri::command]
+#[tauri::command(root = "crate")]
 pub async fn quick_window(app: AppHandle, state: State<'_, AppState>, action: String) -> AppResult<quick::QuickStatus> {
     match action.as_str() {
         "show" => quick::show(&app).map_err(|e| AppError::Other(format!("couldn't open the quick window: {e}")))?,
@@ -27,7 +27,7 @@ pub async fn quick_window(app: AppHandle, state: State<'_, AppState>, action: St
 }
 
 /// The chat the quick window types into: an empty Quick chat, or a new one.
-#[tauri::command]
+#[tauri::command(root = "crate")]
 pub async fn quick_chat(app: AppHandle, state: State<'_, AppState>) -> AppResult<Chat> {
     let chat = quick::chat(&state.db).await?;
     // The main window's sidebar and tag dots pick it up live.
@@ -38,7 +38,7 @@ pub async fn quick_chat(app: AppHandle, state: State<'_, AppState>) -> AppResult
 
 /// Continue a quick chat in the main window: bring it up on that chat and put
 /// the quick window away.
-#[tauri::command]
+#[tauri::command(root = "crate")]
 pub async fn quick_open_in_main(app: AppHandle, chat_id: String) -> AppResult<()> {
     if chat_id.trim().is_empty() {
         return Err(AppError::Invalid("chatId is required".into()));

@@ -29,7 +29,7 @@ pub fn mark(name: &str) {
 }
 
 /// The window's half of one launch (`at`: step → wall-clock ms), joined to the app's marks and kept as ms since the start.
-#[tauri::command]
+#[tauri::command(root = "crate")]
 pub async fn speed_launch(state: State<'_, AppState>, at: HashMap<String, f64>) -> AppResult<()> {
     let marks = MARKS.lock().map(|m| m.clone()).unwrap_or_default();
     save_launch(&state.db, &marks, at).await
@@ -45,7 +45,7 @@ pub struct Use {
 
 /// The app's processes: itself, the page, the one that draws, and the rest of the webview's. The window asks now and then, and
 /// adds up what each state cost (lib/speed.ts). Only Windows can say which webview processes are ours; elsewhere it is empty.
-#[tauri::command]
+#[tauri::command(root = "crate")]
 pub async fn app_usage(window: tauri::WebviewWindow) -> Vec<Use> {
     #[cfg(windows)]
     return windows_usage(window).await;
@@ -137,7 +137,7 @@ fn launch_lines(all: &[Value]) -> String {
 static PENDING: LazyLock<Mutex<HashMap<String, oneshot::Sender<String>>>> = LazyLock::new(|| Mutex::new(HashMap::new()));
 
 /// The whole report. `check` also has the window scroll the open chat for two seconds to time its frames.
-#[tauri::command]
+#[tauri::command(root = "crate")]
 pub async fn speed_report(app: AppHandle, check: bool) -> AppResult<String> {
     let db = app.state::<AppState>().db.clone();
     let (machine, page) = tokio::join!(machine(), ask_window(&app, check));
@@ -165,7 +165,7 @@ async fn ask_window(app: &AppHandle, check: bool) -> Result<String, String> {
 }
 
 /// The window's answer.
-#[tauri::command]
+#[tauri::command(root = "crate")]
 pub async fn resolve_speed_report(id: String, text: String) -> AppResult<()> {
     if text.len() > 64 * 1024 {
         return Err(AppError::Invalid("text is at most 64 KB".into()));

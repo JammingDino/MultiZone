@@ -523,7 +523,7 @@ pub async fn import_upload(db: &SqlitePool, name: &str, data: String, zone_id: O
 /// Import conversations from a ChatGPT or Claude.ai export (`.zip` or its
 /// `conversations.json`) or a Claude Code / Codex session file (`.jsonl`), as
 /// chats in `zone_id` and `project_id` when given. `dry_run` only counts.
-#[tauri::command]
+#[tauri::command(root = "crate")]
 pub async fn import_chats(app: tauri::AppHandle, state: State<'_, AppState>, path: String, zone_id: Option<String>, project_id: Option<String>, dry_run: Option<bool>) -> AppResult<ImportReport> {
     let dry = dry_run.unwrap_or(false);
     let rep = import_file(&state.db, &path, zone_id, project_id, dry).await?;
@@ -534,7 +534,7 @@ pub async fn import_chats(app: tauri::AppHandle, state: State<'_, AppState>, pat
     Ok(rep)
 }
 
-#[tauri::command]
+#[tauri::command(root = "crate")]
 pub async fn import_chats_upload(app: tauri::AppHandle, state: State<'_, AppState>, name: String, data: String, zone_id: Option<String>, project_id: Option<String>, dry_run: Option<bool>) -> AppResult<ImportReport> {
     let dry = dry_run.unwrap_or(false);
     let rep = import_upload(&state.db, &name, data, zone_id, project_id, dry).await?;

@@ -368,7 +368,7 @@ fn clip_label(s: &str) -> String {
 /// Lives in Settings → Data beside the row counts, not in the chat header: it is
 /// a standing figure about the install, and next to a live context meter it read
 /// as though it were something about *this* conversation.
-#[tauri::command]
+#[tauri::command(root = "crate")]
 pub async fn lifetime_token_usage(state: State<'_, AppState>) -> AppResult<LifetimeUsage> {
     lifetime_usage(&state.db).await
 }
@@ -418,7 +418,7 @@ pub async fn lifetime_usage(db: &SqlitePool) -> AppResult<LifetimeUsage> {
 /// Answers the same thing from anywhere in the family — asking from a subchat
 /// walks up to the session root first — so the total doesn't change depending on
 /// which pane you happen to have open.
-#[tauri::command]
+#[tauri::command(root = "crate")]
 pub async fn session_context_usage(
     state: State<'_, AppState>,
     chat_id: String,

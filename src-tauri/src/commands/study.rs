@@ -10,28 +10,28 @@ fn changed(app: &AppHandle) {
 }
 
 /// The study tools a study chat offers beside its decks, quizzes and sheets.
-#[tauri::command]
+#[tauri::command(root = "crate")]
 pub async fn list_study_tools() -> AppResult<Vec<study::StudyTool>> {
     Ok(study::study_tools())
 }
 
-#[tauri::command]
+#[tauri::command(root = "crate")]
 pub async fn study_overview(state: State<'_, AppState>, project_id: String) -> AppResult<StudyOverview> {
     study::overview(&state.db, &project_id).await
 }
 
-#[tauri::command]
+#[tauri::command(root = "crate")]
 pub async fn get_study_set(state: State<'_, AppState>, set_id: String) -> AppResult<StudySetDetail> {
     study::set_detail(&state.db, &set_id).await
 }
 
 /// A level check: the next question, each topic's status, the curriculum and what to teach next.
-#[tauri::command]
+#[tauri::command(root = "crate")]
 pub async fn study_probe(state: State<'_, AppState>, set_id: String) -> AppResult<study::ProbeState> {
     study::probe_state(&state.db, &set_id).await
 }
 
-#[tauri::command]
+#[tauri::command(root = "crate")]
 pub async fn due_study_cards(
     state: State<'_, AppState>,
     project_id: String,
@@ -40,7 +40,7 @@ pub async fn due_study_cards(
     study::due_cards(&state.db, &project_id, limit.unwrap_or(100)).await
 }
 
-#[tauri::command]
+#[tauri::command(root = "crate")]
 pub async fn review_study_card(
     app: AppHandle,
     state: State<'_, AppState>,
@@ -52,7 +52,7 @@ pub async fn review_study_card(
     Ok(out)
 }
 
-#[tauri::command]
+#[tauri::command(root = "crate")]
 pub async fn answer_study_question(
     app: AppHandle,
     state: State<'_, AppState>,
@@ -65,7 +65,7 @@ pub async fn answer_study_question(
 }
 
 /// The learner's own edit to a cheat sheet.
-#[tauri::command]
+#[tauri::command(root = "crate")]
 pub async fn update_study_cheatsheet(
     app: AppHandle,
     state: State<'_, AppState>,
@@ -80,7 +80,7 @@ pub async fn update_study_cheatsheet(
 }
 
 /// The project's scratchpad, or `None` until something is put on it.
-#[tauri::command]
+#[tauri::command(root = "crate")]
 pub async fn get_study_scratchpad(
     state: State<'_, AppState>,
     project_id: String,
@@ -89,7 +89,7 @@ pub async fn get_study_scratchpad(
 }
 
 /// Add a section to the scratchpad, or with `replace` set the whole page.
-#[tauri::command]
+#[tauri::command(root = "crate")]
 pub async fn write_study_scratchpad(
     app: AppHandle,
     state: State<'_, AppState>,
@@ -111,7 +111,7 @@ pub async fn write_study_scratchpad(
     Ok(out)
 }
 
-#[tauri::command]
+#[tauri::command(root = "crate")]
 pub async fn delete_study_set(app: AppHandle, state: State<'_, AppState>, set_id: String) -> AppResult<()> {
     study::delete_set(&state.db, &set_id).await?;
     changed(&app);

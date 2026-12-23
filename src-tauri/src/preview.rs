@@ -92,7 +92,7 @@ static PROJECT_ROOTS: std::sync::Mutex<Vec<(PathBuf, PathBuf)>> = std::sync::Mut
 
 /// The window is about to show `path`: serve it from now on. `project` is the
 /// folder of the project it was opened from; ignored unless it holds `path`.
-#[tauri::command]
+#[tauri::command(root = "crate")]
 pub fn allow_preview(path: String, project: Option<String>) {
     let Ok(p) = Path::new(&path).canonicalize() else { return };
     if let Some(root) = project.and_then(|r| Path::new(&r).canonicalize().ok()).filter(|r| p.starts_with(r)) {
@@ -169,7 +169,7 @@ pub fn linked_file(token: &str, rel: &str) -> Option<PathBuf> {
 /// this scheme like any viewed file, and its print sheet opens when it has
 /// loaded. The window stays as the preview until the user closes it.
 #[cfg(desktop)]
-#[tauri::command]
+#[tauri::command(root = "crate")]
 pub fn print_html(app: tauri::AppHandle, html: String, title: String) -> crate::error::AppResult<()> {
     use percent_encoding::{utf8_percent_encode, NON_ALPHANUMERIC};
     use tauri::{webview::PageLoadEvent, Manager, WebviewUrl, WebviewWindowBuilder};
@@ -219,7 +219,7 @@ pub fn plugin() -> tauri::plugin::TauriPlugin<tauri::Wry> {
 /// As on the desktop, but the window is a WebView of Android's that is never shown, and the sheet is the phone's print
 /// screen, where "Save as PDF" is. The page goes by way of a file, which the plugin deletes as it opens it.
 #[cfg(mobile)]
-#[tauri::command]
+#[tauri::command(root = "crate")]
 pub async fn print_html(app: tauri::AppHandle, html: String, title: String) -> crate::error::AppResult<()> {
     use crate::error::AppError;
     use tauri::Manager;

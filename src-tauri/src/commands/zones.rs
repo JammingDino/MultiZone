@@ -7,7 +7,7 @@ use tauri::State;
 
 use crate::db::models::ZONE_COLS;
 
-#[tauri::command]
+#[tauri::command(root = "crate")]
 pub async fn list_zones(state: State<'_, AppState>, all: Option<bool>) -> AppResult<Vec<Zone>> {
     zones_in(&state.db, all.unwrap_or(false)).await
 }
@@ -18,7 +18,7 @@ pub async fn zones_in(db: &sqlx::SqlitePool, all: bool) -> AppResult<Vec<Zone>> 
 }
 
 /// Keep a zone that belongs to one chat: it joins the user's own, and still answers there.
-#[tauri::command]
+#[tauri::command(root = "crate")]
 pub async fn keep_zone(state: State<'_, AppState>, id: String) -> AppResult<()> {
     keep(&state.db, &id).await
 }
@@ -79,7 +79,7 @@ pub struct ZoneInput {
     pub updated_at: Option<i64>,
 }
 
-#[tauri::command]
+#[tauri::command(root = "crate")]
 pub async fn upsert_zone(state: State<'_, AppState>, zone: ZoneInput) -> AppResult<Zone> {
     save_zone(&state.db, zone).await
 }
@@ -181,7 +181,7 @@ async fn save_zone(db: &sqlx::SqlitePool, zone: ZoneInput) -> AppResult<Zone> {
     Ok(row)
 }
 
-#[tauri::command]
+#[tauri::command(root = "crate")]
 pub async fn delete_zone(state: State<'_, AppState>, id: String) -> AppResult<()> {
     delete_zone_in(&state.db, &id).await
 }
@@ -214,7 +214,7 @@ pub async fn delete_zone_in(db: &sqlx::SqlitePool, id: &str) -> AppResult<()> {
 /// With no provider id the first provider stands in, as it does for quick chat;
 /// with none at all the model is judged as hosted, which only affects the
 /// unrecognised-model fallback.
-#[tauri::command]
+#[tauri::command(root = "crate")]
 pub async fn thinking_profile(
     state: State<'_, AppState>,
     provider_id: Option<String>,
@@ -241,21 +241,21 @@ pub async fn thinking_profile(
 // ── Fallback zones coming back (0.22) ────────────────────────────────────────
 
 /// Every zone standing down behind its fallback, with its probe's progress.
-#[tauri::command]
+#[tauri::command(root = "crate")]
 pub fn list_zone_fallbacks() -> Vec<crate::fallback::Down> {
     crate::fallback::list()
 }
 
 /// Ask a down zone's provider now instead of waiting for the next probe.
 /// True when it answered — the zone is back and the next turn is its own.
-#[tauri::command]
+#[tauri::command(root = "crate")]
 pub async fn probe_zone(app: tauri::AppHandle, state: State<'_, AppState>, zone_id: String) -> AppResult<bool> {
     Ok(crate::fallback::probe_now(&app, &state.db, &state.http, &zone_id).await)
 }
 
 /// Stop standing in for a zone without asking it first: its next turn tries
 /// it, and fails over again if it is still down. False when it was not down.
-#[tauri::command]
+#[tauri::command(root = "crate")]
 pub fn return_zone(app: tauri::AppHandle, zone_id: String) -> bool {
     crate::fallback::return_now(&app, &zone_id)
 }

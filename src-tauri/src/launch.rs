@@ -87,7 +87,7 @@ pub fn on_second_instance<R: tauri::Runtime>(app: &tauri::AppHandle<R>, args: &[
 }
 
 /// Hand the waiting path to the window, once.
-#[tauri::command]
+#[tauri::command(root = "crate")]
 pub fn take_pending_launch() -> Option<String> {
     PENDING
         .lock()

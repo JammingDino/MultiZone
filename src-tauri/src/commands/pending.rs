@@ -239,7 +239,7 @@ pub fn remove(chat_id: &str, id: &str) -> bool {
 /// `running: false` means the turn ended between the user pressing send and this
 /// call — the message is *not* queued, and the caller should send it normally
 /// rather than leave it sitting in a queue with nothing to drain it.
-#[tauri::command]
+#[tauri::command(root = "crate")]
 pub async fn queue_chat_message(
     app: AppHandle,
     state: State<'_, AppState>,
@@ -274,7 +274,7 @@ pub fn turn_of(queued: &[Pending]) -> crate::commands::messages::TurnOverride {
 }
 
 /// Drop a queued message that hasn't been delivered yet.
-#[tauri::command]
+#[tauri::command(root = "crate")]
 pub async fn cancel_pending_message(state: State<'_, AppState>, chat_id: String, message_id: String) -> AppResult<bool> {
     let removed = remove(&chat_id, &message_id);
     forget(&state.db, &[message_id]).await;
@@ -282,13 +282,13 @@ pub async fn cancel_pending_message(state: State<'_, AppState>, chat_id: String,
 }
 
 /// The chat's queued and held messages (what a window or phone lists on opening it).
-#[tauri::command]
+#[tauri::command(root = "crate")]
 pub async fn list_pending_messages(chat_id: String) -> AppResult<Vec<Pending>> {
     Ok(list(&chat_id))
 }
 
 /// Discard: drop one, and tell every window.
-#[tauri::command]
+#[tauri::command(root = "crate")]
 pub async fn discard_pending_message(app: AppHandle, state: State<'_, AppState>, chat_id: String, pid: String) -> AppResult<bool> {
     let removed = remove(&chat_id, &pid);
     forget(&state.db, &[pid.clone()]).await;
@@ -298,7 +298,7 @@ pub async fn discard_pending_message(app: AppHandle, state: State<'_, AppState>,
 
 /// Send now on a held message: it goes out as an ordinary message, with the hidden parts it
 /// carried (a `/skill`'s instructions), in the background.
-#[tauri::command]
+#[tauri::command(root = "crate")]
 pub async fn send_pending_message(app: AppHandle, state: State<'_, AppState>, chat_id: String, pid: String) -> AppResult<()> {
     let p = take_held(&chat_id, &pid).ok_or_else(|| crate::error::AppError::NotFound(format!("held message {pid}")))?;
     forget(&state.db, &[pid.clone()]).await;

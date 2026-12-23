@@ -1729,113 +1729,113 @@ fn obj(pairs: &[(&str, Value)]) -> Value {
     Value::Object(pairs.iter().filter(|(_, v)| !v.is_null()).map(|(k, v)| (k.to_string(), v.clone())).collect())
 }
 
-#[tauri::command]
+#[tauri::command(root = "crate")]
 pub async fn list_notebooks(state: tauri::State<'_, AppState>, board_id: Option<String>, brief: Option<bool>) -> AppResult<Vec<Notebook>> {
     if brief == Some(true) { return list_brief(&state.db, board_id.as_deref()).await; }
     list(&state.db, board_id.as_deref()).await
 }
 
-#[tauri::command]
+#[tauri::command(root = "crate")]
 pub async fn get_notebook(state: tauri::State<'_, AppState>, notebook_id: String) -> AppResult<Notebook> {
     get(&state.db, &notebook_id).await
 }
 
-#[tauri::command]
+#[tauri::command(root = "crate")]
 pub async fn create_notebook(app: AppHandle, title: Option<String>, board_id: Option<String>, project_id: Option<String>, new: Option<bool>, card: Option<Value>) -> AppResult<Notebook> {
     create(&app, &obj(&[("title", json!(title)), ("boardId", json!(board_id)), ("projectId", json!(project_id)), ("new", json!(new)), ("card", card.unwrap_or(Value::Null))])).await
 }
 
-#[tauri::command]
+#[tauri::command(root = "crate")]
 pub async fn place_notebook_card(app: AppHandle, notebook_id: String, board_id: Option<String>, x: Option<f64>, y: Option<f64>, w: Option<f64>, h: Option<f64>, page: Option<u64>, tab: Option<String>, once: Option<bool>) -> AppResult<Value> {
     card(&app, &notebook_id, &json!({ "boardId": board_id, "x": x, "y": y, "w": w, "h": h, "page": page, "tab": tab, "once": once })).await
 }
 
-#[tauri::command]
+#[tauri::command(root = "crate")]
 pub async fn lay_out_notebook(app: AppHandle, notebook_id: String) -> AppResult<Notebook> {
     lay_out(&app, &notebook_id).await
 }
 
-#[tauri::command]
+#[tauri::command(root = "crate")]
 pub async fn update_notebook(app: AppHandle, notebook_id: String, title: Option<String>, speakers: Option<Value>) -> AppResult<Notebook> {
     update(&app, &notebook_id, &obj(&[("title", json!(title)), ("speakers", speakers.unwrap_or(Value::Null))])).await
 }
 
-#[tauri::command]
+#[tauri::command(root = "crate")]
 pub async fn delete_notebook(app: AppHandle, notebook_id: String) -> AppResult<()> {
     delete(&app, &notebook_id).await
 }
 
-#[tauri::command]
+#[tauri::command(root = "crate")]
 pub async fn set_notebook_audio(app: AppHandle, notebook_id: String, path: Option<String>, src: Option<String>, name: Option<String>) -> AppResult<Notebook> {
     set_audio(&app, &notebook_id, &obj(&[("path", json!(path)), ("src", json!(src)), ("name", json!(name))])).await
 }
 
-#[tauri::command]
+#[tauri::command(root = "crate")]
 pub async fn get_notebook_audio(app: AppHandle, notebook_id: String) -> AppResult<Value> {
     get_audio(&app, &notebook_id).await
 }
 
-#[tauri::command]
+#[tauri::command(root = "crate")]
 pub async fn delete_notebook_audio(app: AppHandle, notebook_id: String) -> AppResult<Notebook> {
     delete_audio(&app, &notebook_id).await
 }
 
-#[tauri::command]
+#[tauri::command(root = "crate")]
 pub async fn process_notebook(app: AppHandle, notebook_id: String, write_up: Option<bool>) -> AppResult<Notebook> {
     start_processing(&app, &notebook_id, write_up.unwrap_or(false)).await
 }
 
-#[tauri::command]
+#[tauri::command(root = "crate")]
 pub async fn start_notebook_recording(app: AppHandle, notebook_id: String, device_name: Option<String>, in_page: Option<bool>) -> AppResult<Notebook> {
     record_start(&app, &notebook_id, device_name, in_page.unwrap_or(false)).await
 }
 
-#[tauri::command]
+#[tauri::command(root = "crate")]
 #[allow(clippy::too_many_arguments)]
 pub async fn add_notebook_entry(app: AppHandle, notebook_id: String, text: Option<String>, photo: Option<String>, label: Option<String>, value: Option<f64>, unit: Option<String>, ms: Option<i64>, taken_at: Option<i64>, read: Option<bool>) -> AppResult<Notebook> {
     add_entry(&app, &notebook_id, &obj(&[("text", json!(text)), ("photo", json!(photo)), ("label", json!(label)), ("value", json!(value)), ("unit", json!(unit)), ("ms", json!(ms)), ("takenAt", json!(taken_at)), ("read", json!(read))])).await
 }
 
 /// From the window a null `value` or `ms` reads as not given; `clearMs: true` takes the moment out. The HTTP route takes null.
-#[tauri::command]
+#[tauri::command(root = "crate")]
 #[allow(clippy::too_many_arguments)]
 pub async fn update_notebook_entry(app: AppHandle, notebook_id: String, entry_id: String, text: Option<String>, label: Option<String>, value: Option<f64>, unit: Option<String>, ms: Option<i64>, clear_ms: Option<bool>, confirm: Option<bool>, read: Option<bool>) -> AppResult<Notebook> {
     update_entry(&app, &notebook_id, &entry_id, &obj(&[("text", json!(text)), ("label", json!(label)), ("value", json!(value)), ("unit", json!(unit)), ("ms", json!(ms)), ("clearMs", json!(clear_ms)), ("confirm", json!(confirm)), ("read", json!(read))])).await
 }
 
-#[tauri::command]
+#[tauri::command(root = "crate")]
 pub async fn delete_notebook_entry(app: AppHandle, notebook_id: String, entry_id: String) -> AppResult<Notebook> {
     delete_entry(&app, &notebook_id, &entry_id).await
 }
 
-#[tauri::command]
+#[tauri::command(root = "crate")]
 pub async fn get_notebook_photo(state: tauri::State<'_, AppState>, notebook_id: String, entry_id: String) -> AppResult<Value> {
     get_photo(&state.db, &notebook_id, &entry_id).await
 }
 
-#[tauri::command]
+#[tauri::command(root = "crate")]
 pub async fn stop_notebook_recording(app: AppHandle, notebook_id: String) -> AppResult<Notebook> {
     record_stop(&app, &notebook_id).await
 }
 
-#[tauri::command]
+#[tauri::command(root = "crate")]
 pub async fn notebook_recording_level(app: AppHandle, notebook_id: String) -> AppResult<f32> {
     Ok(record_level(&app, &notebook_id).await)
 }
 
-#[tauri::command]
+#[tauri::command(root = "crate")]
 pub async fn list_reminders(state: tauri::State<'_, AppState>, notebook_id: Option<String>, pending: Option<bool>) -> AppResult<Vec<crate::reminders::Reminder>> {
     crate::reminders::list(&state.db, notebook_id.as_deref(), pending.unwrap_or(false)).await
 }
 
-#[tauri::command]
+#[tauri::command(root = "crate")]
 pub async fn create_reminder(app: AppHandle, state: tauri::State<'_, AppState>, title: String, body: Option<String>, due_at: i64, board_id: Option<String>, notebook_id: Option<String>) -> AppResult<crate::reminders::Reminder> {
     let r = crate::reminders::create(&state.db, &obj(&[("title", json!(title)), ("body", json!(body)), ("dueAt", json!(due_at)), ("boardId", json!(board_id)), ("notebookId", json!(notebook_id))])).await?;
     let _ = app.emit("reminders-changed", json!({ "id": r.id }));
     Ok(r)
 }
 
-#[tauri::command]
+#[tauri::command(root = "crate")]
 pub async fn update_reminder(app: AppHandle, state: tauri::State<'_, AppState>, reminder_id: String, title: Option<String>, body: Option<String>, due_at: Option<i64>, done: Option<bool>) -> AppResult<crate::reminders::Reminder> {
     let r = crate::reminders::update(&state.db, &reminder_id, &obj(&[("title", json!(title)), ("body", json!(body)), ("dueAt", json!(due_at)), ("done", json!(done))])).await?;
     let _ = app.emit("reminders-changed", json!({ "id": r.id }));
@@ -1843,19 +1843,19 @@ pub async fn update_reminder(app: AppHandle, state: tauri::State<'_, AppState>, 
 }
 
 /// "Make this a schedule": `{zoneId?, projectId?, name?, repeat?, runAt?, intervalMinutes?, timeOfDay?, weekdays?}`.
-#[tauri::command]
+#[tauri::command(root = "crate")]
 #[allow(clippy::too_many_arguments)]
 pub async fn schedule_reminder(app: AppHandle, reminder_id: String, zone_id: Option<String>, project_id: Option<String>, name: Option<String>, repeat: Option<String>, run_at: Option<i64>, interval_minutes: Option<i64>, time_of_day: Option<String>, weekdays: Option<Vec<u32>>) -> AppResult<Value> {
     crate::reminders::make_schedule(&app, &reminder_id, &obj(&[("zoneId", json!(zone_id)), ("projectId", json!(project_id)), ("name", json!(name)), ("repeat", json!(repeat)), ("runAt", json!(run_at)), ("intervalMinutes", json!(interval_minutes)), ("timeOfDay", json!(time_of_day)), ("weekdays", json!(weekdays))]), None).await
 }
 
 /// "Run an automation": `{automationId, event?}`.
-#[tauri::command]
+#[tauri::command(root = "crate")]
 pub async fn run_reminder_automation(app: AppHandle, reminder_id: String, automation_id: String, event: Option<Value>) -> AppResult<Value> {
     crate::reminders::run_automation(&app, &reminder_id, &obj(&[("automationId", json!(automation_id)), ("event", json!(event))])).await
 }
 
-#[tauri::command]
+#[tauri::command(root = "crate")]
 pub async fn delete_reminder(app: AppHandle, state: tauri::State<'_, AppState>, reminder_id: String) -> AppResult<()> {
     crate::reminders::delete(&state.db, &reminder_id).await?;
     let _ = app.emit("reminders-changed", json!({ "id": reminder_id }));

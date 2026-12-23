@@ -170,7 +170,7 @@ pub fn init<R: tauri::Runtime>(_app: &tauri::AppHandle<R>) {}
 /// Tauri's own drag-drop event has the paths too, but turning it on takes
 /// every drop away from WebKit, HTML5 drag-and-drop included. Elsewhere this
 /// answers nothing and the frontend falls back to the picker.
-#[tauri::command]
+#[tauri::command(root = "crate")]
 pub fn drop_paths(names: Vec<String>) -> Vec<DroppedPath> {
     #[cfg(target_os = "macos")]
     return named(drag_pasteboard_paths(), &names);

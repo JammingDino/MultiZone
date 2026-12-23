@@ -168,7 +168,7 @@ fn is_png_data_url(s: &str) -> bool {
 }
 
 /// The window's answer: a PNG data URL, or why it could not draw.
-#[tauri::command]
+#[tauri::command(root = "crate")]
 pub async fn resolve_board_snapshot(id: String, image: Option<String>, error: Option<String>) -> Result<(), String> {
     // The picture goes to a model as an image URL: only a PNG data URL of sane size, never a link to fetch.
     if let Some(i) = &image {

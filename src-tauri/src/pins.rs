@@ -21,14 +21,14 @@ pub async fn set(db: &SqlitePool, kind: &str, id: &str, pinned: bool) -> AppResu
     Ok(())
 }
 
-#[tauri::command]
+#[tauri::command(root = "crate")]
 pub async fn set_chat_pinned(app: AppHandle, state: State<'_, AppState>, chat_id: String, pinned: bool) -> AppResult<()> {
     set(&state.db, "chat", &chat_id, pinned).await?;
     let _ = app.emit("chats-changed", serde_json::json!({}));
     Ok(())
 }
 
-#[tauri::command]
+#[tauri::command(root = "crate")]
 pub async fn set_board_pinned(app: AppHandle, state: State<'_, AppState>, board_id: String, pinned: bool) -> AppResult<()> {
     set(&state.db, "board", &board_id, pinned).await?;
     // Every window reads its list again; an open tab reads the board, finds the drawing it has, and keeps it.

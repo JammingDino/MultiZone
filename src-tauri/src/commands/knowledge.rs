@@ -64,7 +64,7 @@ async fn fetch_project(state: &AppState, id: &str) -> AppResult<Project> {
 /// defines the index's vector space, changing it (or the provider) invalidates
 /// every stored chunk — so we clear the index and reset its indexed state,
 /// forcing a fresh re-index. Setting the same values again is a no-op for data.
-#[tauri::command]
+#[tauri::command(root = "crate")]
 pub async fn set_project_kb_config(
     state: State<'_, AppState>,
     project_id: String,
@@ -141,7 +141,7 @@ async fn apply_kb_config(
 
 /// Walk the project directory and (re)build its index. Long-running: embeds
 /// every changed/new file via the configured provider.
-#[tauri::command]
+#[tauri::command(root = "crate")]
 pub async fn index_project_knowledge(
     state: State<'_, AppState>,
     project_id: String,
@@ -153,7 +153,7 @@ pub async fn index_project_knowledge(
 }
 
 /// Counts for the viewer header.
-#[tauri::command]
+#[tauri::command(root = "crate")]
 pub async fn get_knowledge_status(
     state: State<'_, AppState>,
     project_id: String,
@@ -172,7 +172,7 @@ pub async fn get_knowledge_status(
 }
 
 /// Documents in the index, most-recently-indexed first.
-#[tauri::command]
+#[tauri::command(root = "crate")]
 pub async fn list_knowledge_documents(
     state: State<'_, AppState>,
     project_id: String,
@@ -188,7 +188,7 @@ pub async fn list_knowledge_documents(
 }
 
 /// Remove a single document (and its chunks) from the index.
-#[tauri::command]
+#[tauri::command(root = "crate")]
 pub async fn remove_knowledge_document(
     state: State<'_, AppState>,
     document_id: String,
@@ -204,7 +204,7 @@ pub async fn remove_knowledge_document(
 }
 
 /// Wipe the project's entire index (keeps the embedding config).
-#[tauri::command]
+#[tauri::command(root = "crate")]
 pub async fn clear_project_knowledge(
     state: State<'_, AppState>,
     project_id: String,
@@ -227,7 +227,7 @@ pub async fn clear_project_knowledge(
 
 /// Per-project default for whether new chats start with knowledge enabled.
 /// `None` clears the override (inherit the global setting).
-#[tauri::command]
+#[tauri::command(root = "crate")]
 pub async fn set_project_kb_default(
     state: State<'_, AppState>,
     project_id: String,
@@ -243,7 +243,7 @@ pub async fn set_project_kb_default(
 }
 
 /// Per-chat opt-in for project knowledge.
-#[tauri::command]
+#[tauri::command(root = "crate")]
 pub async fn set_chat_knowledge(
     state: State<'_, AppState>,
     chat_id: String,
@@ -276,7 +276,7 @@ pub struct GlobalKbView {
     pub indexing: bool,
 }
 
-#[tauri::command]
+#[tauri::command(root = "crate")]
 pub async fn get_global_kb(state: State<'_, AppState>) -> AppResult<GlobalKbView> {
     knowledge::ensure_global_project(&state.db).await?;
     let project = fetch_project(&state, GLOBAL_KB_ID).await?;
@@ -304,7 +304,7 @@ pub async fn get_global_kb(state: State<'_, AppState>) -> AppResult<GlobalKbView
 
 /// Set the global KB's embedding provider + model (also the default new projects
 /// inherit). Changing it discards the global index.
-#[tauri::command]
+#[tauri::command(root = "crate")]
 pub async fn set_global_kb_config(
     state: State<'_, AppState>,
     provider_id: Option<String>,
@@ -334,7 +334,7 @@ async fn sync_global_directory(state: &AppState) -> AppResult<()> {
 
 /// (Re)index the app's default directory into the global knowledge base. The
 /// global KB's directory is synced from the default-directory setting first.
-#[tauri::command]
+#[tauri::command(root = "crate")]
 pub async fn index_global_knowledge(state: State<'_, AppState>) -> AppResult<IndexSummary> {
     knowledge::ensure_global_project(&state.db).await?;
     sync_global_directory(&state).await?;
@@ -343,7 +343,7 @@ pub async fn index_global_knowledge(state: State<'_, AppState>) -> AppResult<Ind
     Ok(summary)
 }
 
-#[tauri::command]
+#[tauri::command(root = "crate")]
 pub async fn list_global_kb_documents(state: State<'_, AppState>) -> AppResult<Vec<KbDocument>> {
     let rows = sqlx::query_as::<_, KbDocument>(
         "SELECT id, path, title, chunk_count, status, error, indexed_at
@@ -355,7 +355,7 @@ pub async fn list_global_kb_documents(state: State<'_, AppState>) -> AppResult<V
     Ok(rows)
 }
 
-#[tauri::command]
+#[tauri::command(root = "crate")]
 pub async fn clear_global_knowledge(state: State<'_, AppState>) -> AppResult<()> {
     sqlx::query("DELETE FROM kb_documents WHERE project_id = ?1")
         .bind(GLOBAL_KB_ID)

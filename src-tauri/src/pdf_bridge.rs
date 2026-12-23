@@ -137,7 +137,7 @@ pub async fn read_pdf(
 }
 
 /// Called by the frontend once it has rendered (or failed to render) a request.
-#[tauri::command]
+#[tauri::command(root = "crate")]
 pub async fn resolve_pdf_read(
     id: String,
     result: Option<PdfReadResponse>,

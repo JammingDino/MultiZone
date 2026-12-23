@@ -9,7 +9,7 @@ use tauri::State;
 const SKILL_COLS: &str =
     "id, name, description, content, enabled, authored_by_zone_id, created_at, updated_at";
 
-#[tauri::command]
+#[tauri::command(root = "crate")]
 pub async fn list_skills(state: State<'_, AppState>) -> AppResult<Vec<Skill>> {
     let rows = sqlx::query_as::<_, Skill>(&format!(
         "SELECT {SKILL_COLS} FROM skills ORDER BY name"
@@ -22,7 +22,7 @@ pub async fn list_skills(state: State<'_, AppState>) -> AppResult<Vec<Skill>> {
 /// Folder-backed skills found on disk (impeccable, HyperFrames, any Agent
 /// Skills tree). Discovered fresh on every call — an installer can add or remove
 /// one between calls and Settings should reflect that without a restart.
-#[tauri::command]
+#[tauri::command(root = "crate")]
 pub async fn list_skill_packs(state: State<'_, AppState>) -> AppResult<Vec<crate::skillpacks::SkillPack>> {
     let packs = crate::skillpacks::discover(&state.db).await;
     // The counts cost a full walk per pack, so they are filled here (Settings is
@@ -59,7 +59,7 @@ async fn skills_dir(db: &sqlx::SqlitePool, chat_id: Option<&str>, project_id: Op
 /// description, DB skills and packs alike. It reads every skill folder, once: the
 /// composer asks for it whenever its menu opens. With a chat, its project
 /// folder's own skills are in the list too, as they are in its catalog.
-#[tauri::command]
+#[tauri::command(root = "crate")]
 pub async fn list_skill_commands(
     state: State<'_, AppState>,
     chat_id: Option<String>,
@@ -83,14 +83,14 @@ pub async fn list_skill_commands(
 /// What `/name` in a prompt hands the model (0.20.1): exactly what `load_skill`
 /// would return for it, so a skill invoked by the user and one the model loads
 /// itself read the same. `status` is `loaded` when the name is a skill.
-#[tauri::command]
+#[tauri::command(root = "crate")]
 pub async fn invoke_skill(state: State<'_, AppState>, name: String, chat_id: Option<String>) -> AppResult<String> {
     let dir = chat_dir(&state.db, chat_id.as_deref()).await;
     crate::tools::skills::run(&serde_json::json!({ "name": name }), &state.db, dir.as_deref()).await
 }
 
 /// The managed skills folder — where the app tells the user to install packs.
-#[tauri::command]
+#[tauri::command(root = "crate")]
 pub async fn skill_packs_root() -> AppResult<String> {
     Ok(crate::skillpacks::managed_root()
         .map(|p| p.to_string_lossy().to_string())
@@ -110,7 +110,7 @@ pub struct SkillInput {
     pub updated_at: Option<i64>,
 }
 
-#[tauri::command]
+#[tauri::command(root = "crate")]
 pub async fn upsert_skill(state: State<'_, AppState>, skill: SkillInput) -> AppResult<Skill> {
     save_skill(&state.db, skill).await
 }
@@ -164,7 +164,7 @@ async fn save_skill(db: &SqlitePool, skill: SkillInput) -> AppResult<Skill> {
 }
 
 /// Toggle whether a skill appears in the catalog offered to agents.
-#[tauri::command]
+#[tauri::command(root = "crate")]
 pub async fn set_skill_enabled(
     state: State<'_, AppState>,
     id: String,
@@ -222,7 +222,7 @@ fn skill_name(name: &str) -> AppResult<&str> {
     Ok(name)
 }
 
-#[tauri::command]
+#[tauri::command(root = "crate")]
 pub async fn delete_skill(state: State<'_, AppState>, id: String) -> AppResult<()> {
     let gone = sqlx::query("DELETE FROM skills WHERE id = ?1")
         .bind(&id)

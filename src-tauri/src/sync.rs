@@ -1195,12 +1195,12 @@ pub fn kick(app: &tauri::AppHandle) {
     });
 }
 
-#[tauri::command]
+#[tauri::command(root = "crate")]
 pub async fn sync_now(app: tauri::AppHandle) -> AppResult<Value> {
     Ok(run_now(&app).await)
 }
 
-#[tauri::command]
+#[tauri::command(root = "crate")]
 pub async fn sync_status(state: tauri::State<'_, crate::state::AppState>) -> AppResult<Value> {
     Ok(status(&state.db).await)
 }

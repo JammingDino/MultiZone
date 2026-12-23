@@ -335,7 +335,7 @@ pub async fn start(app: &AppHandle, zone_id: Option<String>) -> AppResult<String
     Ok(chat.id)
 }
 
-#[tauri::command]
+#[tauri::command(root = "crate")]
 pub async fn usage_review(app: AppHandle, _state: State<'_, AppState>, zone_id: Option<String>) -> AppResult<String> {
     start(&app, zone_id).await
 }
