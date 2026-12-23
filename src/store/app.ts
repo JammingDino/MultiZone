@@ -28,6 +28,7 @@ import { IS_MAC } from "@/lib/shortcuts";
 import { batchable, batchUpdates } from "@/lib/batchStore";
 import { PANE_GAP_DEFAULT, PANE_RADIUS_DEFAULT, windowAlpha, type BackdropId, type WindowBlur } from "@/lib/themes";
 import { paintTheme, THEME_COLOR_KEYS } from "@/lib/themeDom";
+import { lookOf, paletteOf, wearTheme } from "@/lib/gridTheme";
 import { normalizeApprovals } from "@/lib/approvals";
 import { sameKindAsDefault } from "@/lib/settingKinds";
 import SETTING_KINDS from "../../src-tauri/src/commands/setting_kinds.json";
@@ -1333,6 +1334,7 @@ function applyAppSettingsToDom(settings: AppSettings) {
 
 function applyThemeToDom(theme: ThemePrefs) {
   paintTheme(theme);
+  wearTheme(paletteOf(theme), lookOf(theme.gridCards)); // now, while little is on the page: the first board used to, with every open chat behind it
   applyWindowBlur(theme);
   applyCustomCss(theme);
   saveBootSnapshot();

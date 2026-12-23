@@ -134,5 +134,6 @@ export function wearTheme(p: GridPalette, look: GridLook = "chat"): void {
   worn = p; wornLook = look;
   let el = document.getElementById("mz-grid-tones");
   if (!el) { el = document.createElement("style"); el.id = "mz-grid-tones"; document.head.append(el); }
-  el.textContent = `${toneCss(p)}\n${lookCss(look, p)}`;
+  const css = `${toneCss(p)}\n${lookCss(look, p)}`;
+  if (el.textContent !== css) el.textContent = css; // its :root colours restyle every element on the page, hidden chats too
 }
