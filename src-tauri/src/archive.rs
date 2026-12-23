@@ -33,14 +33,26 @@ pub async fn set_project(db: &SqlitePool, id: &str, archived: bool) -> AppResult
 /// A message was posted in `chat_id`: it, and what it hangs under, come back. A person's own message brings its
 /// project back too; an automation's, schedule's or goal's leaves an archived project archived. Whether anything changed.
 pub async fn posted(db: &SqlitePool, chat_id: &str, by_a_person: bool) -> AppResult<bool> {
-    let chats = sqlx::query(&format!("{UP}UPDATE chats SET archived_at = NULL, edited_at = ?2 WHERE archived_at IS NOT NULL AND id IN up"))
-        .bind(chat_id).bind(now_ts()).execute(db).await?.rows_affected();
+    posted_at(&mut *db.acquire().await?, chat_id, by_a_person, i64::MAX).await
+}
+
+/// `posted`, of a message written at `at` on another device: what was archived after that stays so.
+pub async fn posted_at(c: &mut sqlx::SqliteConnection, chat_id: &str, by_a_person: bool, at: i64) -> AppResult<bool> {
+    let chats = sqlx::query(&format!("{UP}UPDATE chats SET archived_at = NULL, edited_at = ?2 WHERE archived_at < ?3 AND id IN up"))
+        .bind(chat_id).bind(now_ts()).bind(at).execute(&mut *c).await?.rows_affected();
     let mut projects = 0;
     if by_a_person {
-        projects = sqlx::query(&format!("{UP}UPDATE projects SET archived_at = NULL WHERE archived_at IS NOT NULL AND id IN (SELECT project_id FROM chats WHERE id IN up)"))
-            .bind(chat_id).execute(db).await?.rows_affected();
+        projects = sqlx::query(&format!("{UP}UPDATE projects SET archived_at = NULL WHERE archived_at < ?2 AND id IN (SELECT project_id FROM chats WHERE id IN up)"))
+            .bind(chat_id).bind(at).execute(&mut *c).await?.rows_affected();
     }
     Ok(chats + projects > 0)
+}
+
+/// Before `chat_id` is deleted: the chats under it that were out of the lists only through it stay out.
+pub async fn hand_down(db: &SqlitePool, chat_id: &str) -> AppResult<()> {
+    sqlx::query(&format!("{GONE}UPDATE chats SET archived_at = ?2, edited_at = ?2 WHERE parent_chat_id = ?1 AND archived_at IS NULL AND ?1 IN (SELECT id FROM gone)"))
+        .bind(chat_id).bind(now_ts()).execute(db).await?;
+    Ok(())
 }
 
 #[tauri::command]
@@ -93,5 +105,18 @@ mod tests {
         assert!(gone(&db).await.is_empty());
         assert!(!posted(&db, "a", true).await.unwrap(), "nothing to bring back");
         assert!(set_chat(&db, "none", true).await.is_err());
+    }
+
+    #[tokio::test]
+    async fn what_hung_under_a_deleted_archived_chat_stays_out_of_the_lists() {
+        let db = db().await;
+        hand_down(&db, "b").await.unwrap();
+        assert!(gone(&db).await.is_empty(), "not archived: nothing to hand down");
+        set_chat(&db, "b", true).await.unwrap();
+        hand_down(&db, "b").await.unwrap();
+        sqlx::query("DELETE FROM chats WHERE id = 'b'").execute(&db).await.unwrap();
+        assert_eq!(gone(&db).await, ["branch"]);
+        set_chat(&db, "branch", false).await.unwrap();
+        assert!(gone(&db).await.is_empty(), "and can be brought back");
     }
 }

@@ -525,6 +525,7 @@ pub async fn delete_project(
         }
         for chat in &ids {
             crate::chat_lock::hand_down(&state.db, chat).await?;
+            crate::archive::hand_down(&state.db, chat).await?;
         }
         let ids: Vec<String> = sqlx::query_scalar("DELETE FROM chats WHERE project_id = ?1 RETURNING id")
             .bind(&id)

@@ -241,7 +241,7 @@ pub fn decode_key(s: &str) -> Option<Key> {
 
 /// `t`: the chat and every descendant under its lock — the same members
 /// `LOCKED_CTE` gives it. A descendant with a lock of its own is its own root.
-const MEMBERS: &str = "WITH RECURSIVE t(id) AS (
+pub(crate) const MEMBERS: &str = "WITH RECURSIVE t(id) AS (
        SELECT ?1
        UNION
        SELECT c.id FROM chats c JOIN t ON c.parent_chat_id = t.id WHERE c.lock_kind IS NULL

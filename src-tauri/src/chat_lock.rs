@@ -1127,6 +1127,7 @@ async fn remove_lock(db: &SqlitePool, chat_id: &str, password: &str) -> AppResul
     .execute(db)
     .await?;
     close_everywhere(chat_id);
+    crate::sync::unlocked(db, chat_id).await?;
     Ok(true)
 }
 

@@ -701,6 +701,21 @@ pub async fn update(db: &SqlitePool, id: &str, body: &Value) -> AppResult<Board>
     Err(AppError::Conflict(STALE.into()))
 }
 
+/// Changes a board's items from what it holds now: `change` gets the board and its items, and says whether there is anything
+/// to write (else nothing is: `None`). Drawn on in between, it is asked again on what is there then, so nothing is written over.
+pub async fn edit(db: &SqlitePool, id: &str, mut change: impl FnMut(&Board, &mut Vec<Value>) -> AppResult<bool>) -> AppResult<Option<Board>> {
+    for _ in 0..12 {
+        let mut b = get(db, id).await?;
+        let mut items: Vec<Value> = b.items.take().and_then(|v| serde_json::from_value(v).ok()).unwrap_or_default();
+        if !change(&b, &mut items)? { return Ok(None); }
+        match update(db, id, &json!({ "items": items, "baseRev": b.updated_at, "knows": GRID_KINDS })).await {
+            Err(AppError::Conflict(_)) => continue,
+            r => return r.map(Some),
+        }
+    }
+    Err(AppError::Conflict(STALE.into()))
+}
+
 async fn update_once(db: &SqlitePool, id: &str, body: &Value) -> AppResult<Option<Board>> {
     let delta = body.get("itemsDelta").filter(|d| !d.is_null());
     if let Some(j) = crate::remote::joined::get(db, id).await {
@@ -1165,11 +1180,15 @@ pub async fn restore_version(db: &SqlitePool, id: &str, version_id: &str) -> App
     let (items, pages) = v.ok_or_else(|| AppError::NotFound(format!("version {version_id} of board {id}")))?;
     // The version's pictures are beside the board already: it goes back as it is kept, references and all.
     if crate::remote::share::board_shared(db, id).await { fits_shared(whole_len(db, id, &items, &[]).await?)?; }
-    let cur: (String, String) = sqlx::query_as("SELECT items, pages FROM boards WHERE id = ?").bind(id).fetch_optional(db).await?.ok_or_else(|| AppError::NotFound(format!("board {id}")))?;
-    snapshot(db, id, "Before a restore", &cur.0, &cur.1, true).await?;
-    keep_pictures(&mut *db.acquire().await?, id, &items, &[]).await?;
-    sqlx::query("UPDATE boards SET items = ?, pages = ?, updated_at = ? WHERE id = ?").bind(items).bind(pages).bind(super::now_ts()).bind(id).execute(db).await?;
-    get(db, id).await
+    for _ in 0..12 {
+        let cur: (String, String, i64) = sqlx::query_as("SELECT items, pages, updated_at FROM boards WHERE id = ?").bind(id).fetch_optional(db).await?.ok_or_else(|| AppError::NotFound(format!("board {id}")))?;
+        snapshot(db, id, "Before a restore", &cur.0, &cur.1, true).await?;
+        keep_pictures(&mut *db.acquire().await?, id, &items, &[]).await?;
+        let done = sqlx::query("UPDATE boards SET items = ?, pages = ?, updated_at = MAX(?, updated_at + 1) WHERE id = ? AND updated_at = ?")
+            .bind(&items).bind(&pages).bind(super::now_ts()).bind(id).bind(cur.2).execute(db).await?;
+        if done.rows_affected() > 0 { return get(db, id).await; } // else drawn on since the copy was kept: keep that too
+    }
+    Err(AppError::Conflict(STALE.into()))
 }
 
 /// A version as a new board beside this one (the original's "Open as a new board"): the version's items and pages, with
@@ -1223,9 +1242,11 @@ pub async fn set_audio(db: &SqlitePool, id: &str, body: &Value) -> AppResult<Boa
 pub async fn delete_audio(db: &SqlitePool, id: &str) -> AppResult<Board> {
     let b = get(db, id).await?;
     sqlx::query("DELETE FROM board_audio WHERE board_id = ?").bind(id).execute(db).await?;
-    let mut items = b.items.and_then(|v| v.as_array().cloned()).unwrap_or_default();
-    for i in items.iter_mut() { if let Some(o) = i.as_object_mut() { o.remove("at"); } }
-    update(db, id, &json!({ "items": items })).await
+    let now = edit(db, id, |_, items| {
+        for o in items.iter_mut().filter_map(Value::as_object_mut) { o.remove("at"); }
+        Ok(true)
+    }).await?;
+    Ok(now.unwrap_or(b))
 }
 
 pub async fn delete(db: &SqlitePool, id: &str) -> AppResult<()> {
@@ -1409,16 +1430,17 @@ pub async fn flowchart(db: &SqlitePool, id: &str, mermaid: &str, page: usize) ->
 pub async fn layout_tree(db: &SqlitePool, id: &str, root: &str, direction: &str) -> AppResult<Value> {
     use crate::tools::boards::{new_id, tree_layout};
     if !["down", "right"].contains(&direction) { return Err(AppError::Invalid("direction is down or right".into())); }
-    let b = get(db, id).await?;
-    let mut items: Vec<Value> = b.items.and_then(|v| v.as_array().cloned()).unwrap_or_default();
-    let at = items.iter().position(|i| i["id"].as_str() == Some(root))
-        .or_else(|| root.trim_start_matches('#').parse::<usize>().ok().filter(|n| *n < items.len()))
-        .ok_or_else(|| AppError::Invalid(format!("no item {root} on this board; give an item's id or its number from board_read")))?;
-    if items[at]["id"].as_str().is_none() {
-        items[at]["id"] = json!(new_id());
-    }
-    let moved = tree_layout(&mut items, at, direction == "right");
-    let b = update(db, id, &json!({ "items": items })).await?;
+    let mut moved = 0;
+    let b = edit(db, id, |_, items| {
+        let at = items.iter().position(|i| i["id"].as_str() == Some(root))
+            .or_else(|| root.trim_start_matches('#').parse::<usize>().ok().filter(|n| *n < items.len()))
+            .ok_or_else(|| AppError::Invalid(format!("no item {root} on this board; give an item's id or its number from board_read")))?;
+        if items[at]["id"].as_str().is_none() {
+            items[at]["id"] = json!(new_id());
+        }
+        moved = tree_layout(items, at, direction == "right");
+        Ok(true)
+    }).await?;
     Ok(json!({ "board": b, "moved": moved }))
 }
 
@@ -1453,13 +1475,28 @@ fn pdf_path(path: &str) -> AppResult<()> {
     Ok(())
 }
 
+/// The pages of the PDF at `path` (number, picture, size) below what the board holds by now: drawing them took a while.
+async fn put_pages(db: &SqlitePool, id: &str, path: &str, page: usize, got: &[(u32, (String, f64, f64))]) -> AppResult<Option<Board>> {
+    edit(db, id, |board, all| {
+        let ids = crate::tools::boards::page_ids(&board.pages);
+        let here: Vec<Value> = all.iter().filter(|i| crate::tools::boards::page_of(i, &ids) == page).cloned().collect();
+        let mut placed = page_items(&here, &got.iter().map(|(_, p)| p.clone()).collect::<Vec<_>>());
+        for (it, (n, _)) in placed.iter_mut().zip(got) {
+            it["pdf"] = json!(path); // so the window can draw the page sharper when zoomed
+            it["pn"] = json!(n);
+        }
+        crate::tools::boards::tag_page(&mut placed, &ids, page);
+        all.extend(placed);
+        Ok(true)
+    }).await
+}
+
 /// Put pages of a PDF on a board as pictures to write over. `pages` is a spec like "3" or "1-4,9" (default "1").
 /// `{board, placed, pageCount, truncated}`. The window rasterizes them (see `pdf_bridge`), so one has to be open.
 pub async fn place_pdf(app: &AppHandle, db: &SqlitePool, id: &str, path: &str, pages: &str, page: usize) -> AppResult<Value> {
     pdf_path(path)?;
     let page = page_in(db, id, page).await?;
     let p = std::path::Path::new(path);
-    let board = get(db, id).await?;
     let len = tokio::fs::metadata(p).await.map_err(|e| AppError::Invalid(format!("cannot read {path}: {e}")))?.len();
     if len > MAX_PDF_BYTES {
         return Err(AppError::Invalid(format!("{path} is {} MB; at most {} MB", len >> 20, MAX_PDF_BYTES >> 20)));
@@ -1474,17 +1511,7 @@ pub async fn place_pdf(app: &AppHandle, db: &SqlitePool, id: &str, path: &str, p
     if got.is_empty() {
         return Err(AppError::Invalid(format!("no pages matched `{spec}`; the document has {} pages", r.page_count)));
     }
-    let mut all: Vec<Value> = board.items.and_then(|v| v.as_array().cloned()).unwrap_or_default();
-    let ids = crate::tools::boards::page_ids(&board.pages);
-    let here: Vec<Value> = all.iter().filter(|i| crate::tools::boards::page_of(i, &ids) == page).cloned().collect();
-    let mut placed = page_items(&here, &got.iter().map(|(_, p)| p.clone()).collect::<Vec<_>>());
-    for (it, (n, _)) in placed.iter_mut().zip(&got) {
-        it["pdf"] = json!(path); // so the window can draw the page sharper when zoomed
-        it["pn"] = json!(n);
-    }
-    crate::tools::boards::tag_page(&mut placed, &ids, page);
-    all.extend(placed);
-    let b = update(db, id, &json!({ "items": all })).await?;
+    let b = put_pages(db, id, path, page, &got).await?;
     Ok(json!({ "board": b, "placed": got.iter().map(|(n, _)| n).collect::<Vec<_>>(), "pageCount": r.page_count, "truncated": r.truncated }))
 }
 

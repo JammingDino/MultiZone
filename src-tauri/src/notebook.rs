@@ -995,24 +995,32 @@ pub async fn update(app: &AppHandle, id: &str, v: &Value) -> AppResult<Notebook>
     Ok(nb)
 }
 
+/// What boards show of the notebook goes: its cards (with the write-up they carry), and what was drawn on its pages. Everything
+/// else stays, also what is drawn meanwhile. Answers the boards it changed.
+async fn off_boards(db: &SqlitePool, nb: &Notebook) -> AppResult<Vec<String>> {
+    let mut changed = vec![];
+    for b in boards_of(db, &nb.id).await? {
+        let own = b == nb.board_id;
+        let done = boards::edit(db, &b, |_, items| {
+            let n = items.len();
+            items.retain(|i| !is_card_of(i, &nb.id) && !(own && i["nb"] == *nb.id));
+            Ok(items.len() < n)
+        }).await?;
+        if done.is_some() { changed.push(b); }
+    }
+    Ok(changed)
+}
+
 /// The notebook and its audio go; its board (with the notes) and done reminders stay.
 pub async fn delete(app: &AppHandle, id: &str) -> AppResult<()> {
     let st = app.state::<AppState>();
     let nb = get(&st.db, id).await?;
+    for b in off_boards(&st.db, &nb).await? { boards::announce(app, &b, false, None); }
+    sqlx::query("DELETE FROM reminders WHERE notebook_id = ? AND done = 0").bind(id).execute(&st.db).await?;
+    sqlx::query("DELETE FROM notebooks WHERE id = ?").bind(id).execute(&st.db).await?;
+    // Last: a delete that stops before this has lost no recording.
     let _ = std::fs::remove_file(audio_path(&st.app_data_dir, id));
     UNSAVED.lock().unwrap().remove(id);
-    sqlx::query("DELETE FROM reminders WHERE notebook_id = ? AND done = 0").bind(id).execute(&st.db).await?;
-    // What boards show of it goes too: its cards (with the write-up they carry), and what was drawn on its pages.
-    for b in boards_of(&st.db, id).await? {
-        let board = boards::get(&st.db, &b).await?;
-        let items: Vec<Value> = board.items.and_then(|i| i.as_array().cloned()).unwrap_or_default();
-        let kept: Vec<&Value> = items.iter().filter(|i| !is_card_of(i, id) && (b != nb.board_id || i["nb"] != id)).collect();
-        if kept.len() < items.len() {
-            boards::update(&st.db, &b, &json!({ "items": kept, "knows": boards::GRID_KINDS })).await?;
-            boards::announce(app, &b, false, None);
-        }
-    }
-    sqlx::query("DELETE FROM notebooks WHERE id = ?").bind(id).execute(&st.db).await?;
     let _ = app.emit("notebooks-changed", json!({ "id": id, "boardId": nb.board_id, "deleted": true }));
     render_others(app, &nb.board_id, id).await;
     Ok(())
