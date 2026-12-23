@@ -472,11 +472,12 @@ export function AgentsTab() {
       </section>
       <section data-search="write folders|network|read files|ssh|aws|keys|passwords|credentials|keychain|every agent command runs sandboxed|normal rights">
         <h3 className="mb-1 text-sm font-medium">Shell sandbox</h3>
-        <p className="mb-3 text-xs text-[var(--color-text-muted)]">
+        <p className="text-xs text-[var(--color-text-muted)]">
           {IS_MAC
-            ? "Commands write only in the project, added folders, temp and tool caches. They can use the network and read files, but not places with saved keys and passwords."
+            ? "Commands write only in the project and a few safe folders."
             : "Not on this computer's system yet: commands run with your normal rights."}
         </p>
+        {IS_MAC ? <More className="mb-3 mt-1">Those are the project, added folders, temp and tool caches. Commands can use the network and read files, but not places with saved keys and passwords.</More> : <div className="mb-3" />}
         <OptionCards
           value={appSettings.shellSandbox ?? "unattended"}
           onChange={(shellSandbox) => setAppSettings({ shellSandbox })}
@@ -490,9 +491,10 @@ export function AgentsTab() {
       </section>
       <section className={ONE_NUMBER} data-search="timeout|hang|stuck|no answer|unattended|silent provider">
         <h3 className="mb-1 text-sm font-medium">When a model goes quiet</h3>
-        <p className="mb-3 text-xs text-[var(--color-text-muted)]">
-          A run nobody is watching gives up after this long, then tries again or fails. Local models get longer for long prompts. Your own chats keep waiting.
-        </p>
+        <div className="narrow:mb-3">
+          <p className="text-xs text-[var(--color-text-muted)]">A run nobody is watching gives up after this long.</p>
+          <More className="mt-1">It then tries again or fails. Local models get longer for long prompts. Your own chats keep waiting.</More>
+        </div>
         <div className="flex items-center gap-3">
           <input
             type="number"
@@ -529,9 +531,10 @@ export function AgentsTab() {
       </section>
       <section data-search="chrome|brave|edge|logins">
         <h3 className="mb-1 text-sm font-medium">Agent browser</h3>
-        <p className="mb-3 text-xs text-[var(--color-text-muted)]">
-          Used by zones with browser tools, in a throwaway profile with none of your logins, deleted when it closes. Empty: Chrome, Edge, Chromium or Brave. Submitting a form, signing in or paying follows the Submit approval rule.
+        <p className="text-xs text-[var(--color-text-muted)]">
+          For zones with browser tools. Empty: Chrome, Edge, Chromium or Brave.
         </p>
+        <More className="mb-3 mt-1">It runs in a throwaway profile with none of your logins, deleted when it closes. Submitting a form, signing in or paying follows the Submit approval rule.</More>
         <input
           type="text"
           aria-label="Browser program"

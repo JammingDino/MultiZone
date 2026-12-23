@@ -176,7 +176,7 @@ function SettingsBody({ search }: { search: ReturnType<typeof useSettingsSearch>
       <NavItem active={tab === "connections"} icon={<Cable size={14} />} label="Connections" onClick={() => setTab("connections")} />
       <NavGroup label="Models" />
       <NavItem active={tab === "providers"} icon={<Server size={14} />} label="Providers" onClick={() => setTab("providers")} />
-      <NavItem active={tab === "zones"} icon={<Layers size={14} />} label="Zones" onClick={() => setTab("zones")} />
+      <NavItem active={tab === "zones"} icon={<Layers size={14} />} label="Zones" parent={!!zoneItems} onClick={() => setTab("zones")} />
       {zoneItems}
 
       <NavGroup label="Interface" />

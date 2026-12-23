@@ -144,7 +144,7 @@ export function AddPanel({ groups, mode, focus = true, onPick, onClose, onDock, 
         {nothing && <p className="px-2 py-6 text-center text-[var(--color-text-muted)]">{q.trim() ? `Nothing called "${q.trim()}"` : open?.pick!.none}</p>}
         {open?.pick!.note && <p className="px-2 pt-2 text-2xs coarse:text-xs text-[var(--color-text-muted)]">{open.pick!.note}</p>}
       </div>
-      {pop && found.groups.length > 0 && <p aria-hidden className="h-7 shrink-0 truncate px-3 text-2xs coarse:text-xs text-[var(--color-text-muted)]">{about}</p>}
+      {pop && found.groups.length > 0 && <p aria-hidden className="h-7 shrink-0 truncate border-t border-[var(--color-border)] px-3 pt-1 text-2xs text-[var(--color-text-muted)] coarse:hidden">{about}</p>} {/* what the pointer is over; a finger has no hover, and the line read as a stray item */}
       {!pop && sizeOf && <p className="border-t border-[var(--color-border)] px-3 py-2 text-2xs coarse:text-xs text-[var(--color-text-muted)]">{about || <><span className="coarse:hidden">Drag onto the board, or click to put it in the middle.</span><span className="hidden coarse:inline">Hold, then drag onto the board. Or tap to put it in the middle.</span></>}</p>}
       {drag && createPortal( // what is in the hand: its name, and over the board the outline of where it lands, at its size there
         <div ref={(el) => { if (el) follow.current(); }} className="pointer-events-none">

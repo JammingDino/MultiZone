@@ -35,7 +35,7 @@ import type { PendingAttachment } from "@/lib/attachFiles";
 import { errorText, isGuestsLimit } from "@/lib/errors";
 import { reportError } from "@/lib/reportError";
 import {
-  HOME_TAB, chatOf, chatTab, planOf, closeTab, closeWhere, floatTab, focusedGroup, initialLayout, isAuxTab, navigate, openBeside, openTab,
+  HOME_TAB, activeChat, chatOf, chatTab, planOf, closeTab, closeWhere, floatTab, focusedGroup, initialLayout, navigate, openBeside, openTab,
   SIDEBAR_TAB, DEFAULT_SECTIONS, allGroups, dockPanel, ensureHome, isPanelTab, revealSection, sectionOf, sectionTab,
   isShowing, parseLayout, type TabLayout, SETTINGS_TAB, settingsOpensIn,
   TAB_LAYOUT_KEY,
@@ -1484,7 +1484,7 @@ export const useApp = create<AppStore>()(batchable((set, get) => ({
   chatZonesByChat: {},
 
   // A file or Settings left in front still has a chat behind it in its pane.
-  activeChatId: chatOf(focusedGroup(INITIAL_LAYOUT).active) ?? focusedGroup(INITIAL_LAYOUT).tabs.map(chatOf).find(Boolean) ?? null,
+  activeChatId: chatOf(focusedGroup(INITIAL_LAYOUT).active) ?? focusedGroup(INITIAL_LAYOUT).tabs.map(chatOf).find(Boolean) ?? activeChat(INITIAL_LAYOUT, null),
   messagesByChat: {},
   streamingByChat: {},
   perspectiveStreamsByChat: {},
@@ -3043,10 +3043,7 @@ export const useApp = create<AppStore>()(batchable((set, get) => ({
     if (empty) void api.closeWindow(api.WINDOW).catch(() => {});
     const next = empty ? navigate(initialLayout(), HOME_TAB, "tab") : ensureHome(fresh);
     writeTabLayout(next);
-    // A file or study set in front keeps the chat it was opened from as the
-    // active one.
-    const front = focusedGroup(next).active;
-    const chatId = isAuxTab(front) ? get().activeChatId : chatOf(front);
+    const chatId = activeChat(next, get().activeChatId);
     set({ tabLayout: next, ...(phoneNow() ? {} : panelFlags(next)), ...(chatId !== get().activeChatId ? { activeChatId: chatId } : {}) });
   },
   toggleSidebar: () => get().setSidebarOpen(!get().sidebarOpen),
