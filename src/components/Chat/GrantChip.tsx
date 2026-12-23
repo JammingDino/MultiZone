@@ -9,7 +9,7 @@ import { isLocalBrowser, isRemote } from "@/lib/remote/transport";
 import { findPaths } from "@/lib/pathText";
 import type { DropPathResult } from "@/lib/dropPaths";
 import { parseTools } from "@/lib/zoneTools";
-import type { ChatPath, ChatPathSource, PathContext, Zone } from "@/lib/types";
+import type { ChatPath, ChatPathSource, PathContext, Project, Zone } from "@/lib/types";
 import { CHROME_QUIET } from "@/lib/chrome";
 
 /**
@@ -118,8 +118,9 @@ export function GrantedStrip({ chatId, notice, onDismissNotice, children }: {
 /**
  * A folder and nobody to open it: Quick chat has no file tools, so a chat that has a folder would be asked to read it
  * and couldn't. Says so, with the zone that can one press away. `quick` is the zone behind Quick chat, null for none.
+ * In a project with no zone of its own it is offered for every chat there, or each new one asks again.
  */
-export function FilesNeedZone({ quick, onUse }: { quick: Zone | null; onUse: (zoneId: string) => void }) {
+export function FilesNeedZone({ quick, project, onUse }: { quick: Zone | null; project?: Project | null; onUse: (zoneId: string) => void }) {
   const zones = useApp((s) => s.zones);
   const openZoneEditor = useApp((s) => s.openZoneEditor);
   const reads = (z: Zone) => parseTools(z.toolsEnabled).includes("file_system");
@@ -131,6 +132,12 @@ export function FilesNeedZone({ quick, onUse }: { quick: Zone | null; onUse: (zo
       <button type="button" onClick={() => (able ? onUse(able.id) : openZoneEditor(null))} className="text-[var(--color-accent)] hover:underline coarse:min-h-10 coarse:px-2">
         {able ? `Use ${able.name}` : "Make a zone that can"}
       </button>
+      {able && project && !project.defaultZoneId && (
+        <button type="button" title={`New chats in ${project.name} start with ${able.name}. Change it on the project's page`} className="text-[var(--color-accent)] hover:underline coarse:min-h-10 coarse:px-2"
+          onClick={() => { onUse(able.id); void api.upsertProject({ id: project.id, name: project.name, defaultZoneId: able.id }).then(() => useApp.getState().refreshProjects(), reportError("Couldn't change the project")); }}>
+          Always in {project.name}
+        </button>
+      )}
     </div>
   );
 }

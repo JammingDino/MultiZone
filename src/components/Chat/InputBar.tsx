@@ -630,7 +630,7 @@ export function InputBar({ chatId, disabled, ref, notice }: InputBarProps) {
         <HandoverRow h={handover.h} onTakeOff={handover.takeOff} />
         <GrantedStrip chatId={chatId} notice={dropNotice} onDismissNotice={() => setDropNotice(null)}>
           {chat && !chat.zoneId && !chat.smartRouting && !chat.initiatedByZoneId && chat.zoneLayout !== "columns" && (
-            <FilesNeedZone quick={resolveBaseZone(zones, baseZoneId)} onUse={(id) => void setChatZone(chatId, id).catch(reportError("Couldn't change the zone"))} />
+            <FilesNeedZone quick={resolveBaseZone(zones, baseZoneId)} project={projects.find((p) => p.id === chat.projectId)} onUse={(id) => void setChatZone(chatId, id).catch(reportError("Couldn't change the zone"))} />
           )}
         </GrantedStrip>
         <PathOffers offers={pasteOffers.offers} actions={offerActions} onDismiss={pasteOffers.dismiss} />
