@@ -25,7 +25,9 @@ export function useDialogFocus(ref: RefObject<HTMLElement | null>, active = true
     const opener = openerRef.current;
     const raf = requestAnimationFrame(() => {
       if (panel.contains(document.activeElement)) return;
-      const first = tabbables(panel).find((el) => !el.closest("[data-dialog-close]"));
+      // On a touch screen not a field: that would open the keyboard over the dialog.
+      const touch = window.matchMedia("(pointer: coarse)").matches;
+      const first = tabbables(panel).find((el) => !el.closest("[data-dialog-close]") && !(touch && el.matches("input, textarea")));
       (first ?? panel).focus({ preventScroll: true });
     });
     const onKey = (e: KeyboardEvent) => {

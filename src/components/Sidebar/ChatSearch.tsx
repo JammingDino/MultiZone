@@ -68,7 +68,7 @@ export function ChatSearch({
 
   const active = query.trim().length > 0;
 
-  // The palette's "Search messages" lands here. Skips the first render so the
+  // The palette's "Search chats" lands here. Skips the first render so the
   // box does not steal focus from the composer at launch.
   const focusNonce = useApp((s) => s.focusChatSearchNonce);
   const seenNonce = useRef(focusNonce);
@@ -122,6 +122,13 @@ export function ChatSearch({
     return (hit: SearchHit) => (hit.parentChatId ? byId.get(hit.parentChatId) ?? null : null);
   }, [chats]);
 
+  // The chats of that name, which their words alone may not find: a rename is only in the title.
+  const named = useMemo(() => {
+    const words = query.toLowerCase().split(/\s+/).filter(Boolean);
+    const said = new Set(hits.map((h) => h.chatId));
+    return words.length ? chats.filter((c) => !said.has(c.id) && words.every((w) => c.title.toLowerCase().includes(w))).slice(0, 20) : [];
+  }, [query, chats, hits]);
+
   return (
     // When results are showing this becomes the sidebar's scrolling region, so
     // a hundred hits scroll inside the panel rather than growing it.
@@ -142,8 +149,8 @@ export function ChatSearch({
               setQuery("");
             }
           }}
-          placeholder="Search messages"
-          aria-label="Search messages across all chats"
+          placeholder="Search chats"
+          aria-label="Search chats: their names and messages"
           className={`h-8 coarse:h-10 w-full rounded-md border border-[var(--color-border)] bg-transparent pl-8 ${query || busy ? "pr-7" : "pr-2"} text-sm outline-none transition placeholder:text-[var(--color-text-muted)] focus:border-[var(--color-accent)]`}
         />
         {busy ? (
@@ -174,14 +181,21 @@ export function ChatSearch({
         </button>
       )}
 
-      {active && !busy && hits.length === 0 && (
+      {active && !busy && hits.length === 0 && named.length === 0 && (
         <EmptyState icon={<Search size={16} />} title={`Nothing matches “${query.trim()}”`}>
           Try another word.
         </EmptyState>
       )}
 
-      {active && hits.length > 0 && (
+      {active && hits.length + named.length > 0 && (
         <ul className="mt-1 flex min-h-0 flex-1 flex-col gap-0.5 overflow-y-auto">
+          {named.map((c) => (
+            <li key={c.id}>
+              <button onClick={() => void useApp.getState().setActiveChat(c.id)} className="w-full truncate rounded-md px-2 py-1.5 text-left text-xs font-medium transition hover:bg-[var(--color-panel-hover)] coarse:min-h-10">
+                {c.title}
+              </button>
+            </li>
+          ))}
           {hits.map((hit) => {
             const under = parentTitle(hit);
             return (

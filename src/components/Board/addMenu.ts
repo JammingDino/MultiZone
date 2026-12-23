@@ -33,7 +33,7 @@ export function addGroups(d: AddData): AddGroup[] {
   const newest = <T extends { updatedAt: number }>(l: T[]) => [...l].sort((a, b) => b.updatedAt - a.updatedAt);
   const goals = d.goals.map((g): AddRow => ({ id: g.id, label: g.title || "Untitled goal", hint: g.itemsTotal ? `${g.itemsMerged} of ${g.itemsTotal}` : undefined }));
   const paper: AddGroup = { title: d.joined ? "On the paper" : "Notes, maths and paper", cards: [
-    { key: "note", label: "Note", Icon: StickyNote, blurb: "A sticky note to type on", keys: "K" },
+    { key: "note", label: "Sticky note", Icon: StickyNote, blurb: "A sticky note to type on", keys: "K" },
     { key: "calc", label: "Calc block", Icon: Calculator, blurb: "Lines that work themselves out" },
     { key: "graph", label: "Graph", Icon: Activity, blurb: "Plot functions" },
     { key: "page", label: "Page", Icon: FileText, blurb: "A new page, after this one" },

@@ -1807,14 +1807,15 @@ function OpenBoard({ boardId, onGone }: { boardId: string; onGone: () => void })
     const i = sel.current[0], [items] = on ? ensureId(strokes.current, i) : [strokes.current];
     commit(items.map((it, k) => { if (k !== i || it.t !== "shape") return it; if (on) return { ...it, cn: true }; const { cn: _c, ...rest } = it; return rest; }));
     sel.current = [i]; setSelN(1); redraw();
-    setNote(on ? "Connected: it goes with the chat's next message" : "Disconnected: it is just a line now");
+    toast(on ? "Connected: it goes with the chat's next message" : "Disconnected: it is just a line now");
   };
   /** Puts chat `chat` on the board as a card with its top-left at (x, y). */
   const putChat = (chat: string, x: number, y: number) => {
     const card: BoardItem = { t: "chat", chat, x: Math.round(x), y: Math.round(y), w: 440, h: 320 };
     commit([...strokes.current, card]);
     sel.current = [strokes.current.length - 1]; setSelN(1); setTool("select"); redraw();
-    setNote(`Put "${useApp.getState().chats.find((c) => c.id === chat)?.title || "the chat"}" on the board`);
+    const title = useApp.getState().chats.find((c) => c.id === chat)?.title;
+    toast(title && title !== "New Chat" ? `Put "${title}" on the board` : "Put the chat on the board");
   };
   dropRef.current = (e) => {
     const d = (e as CustomEvent<{ chat: string; x: number; y: number }>).detail, [x, y] = board(at({ clientX: d.x, clientY: d.y }));
@@ -1826,19 +1827,19 @@ function OpenBoard({ boardId, onGone }: { boardId: string; onGone: () => void })
     const [w, h] = goalSize(g.itemsTotal);
     commit([...strokes.current, { t: "goal", goal: g.id, x: Math.round(x), y: Math.round(y), w, h }]);
     sel.current = [strokes.current.length - 1]; setSelN(1); setTool("select"); redraw();
-    setNote(`Put "${g.title}" on the board`);
+    toast(`Put "${g.title}" on the board`);
   };
   /** Puts automation `t` on the board with its top-left at (x, y): a frame of its nodes, read left to right. */
   const putAuto = (t: Trigger, x: number, y: number) => {
     const [w, h] = autoSize(t);
     commit([...strokes.current, { t: "auto", trigger: t.id, x: Math.round(x), y: Math.round(y), w, h }]);
     sel.current = [strokes.current.length - 1]; setSelN(1); setTool("select"); redraw();
-    setNote(`Put "${t.name}" on the board`);
+    toast(`Put "${t.name}" on the board`);
   };
   /** A deleted automation was saved as a new one: that is what its frame shows now. */
   const renewAuto = (from: string, t: Trigger) => {
     commit(strokes.current.map((it) => (it.t === "auto" && it.trigger === from ? { ...it, trigger: t.id } : it)));
-    setNote("Saved as a new automation, switched off");
+    toast("Saved as a new automation, switched off");
   };
   /** Puts a widget on the board with its top-left at (x, y): a list of chats, what needs you, today's spend or a goal's progress. */
   const putWidget = (kind: WidgetKind, filter: WidgetFilter | undefined, x: number, y: number) => {
@@ -1852,7 +1853,7 @@ function OpenBoard({ boardId, onGone }: { boardId: string; onGone: () => void })
     const [w, h] = WINDOW_SIZE;
     commit([...strokes.current, { t: "window", tab, ...(chat && sectionOf(tab) ? { chat } : {}), x: Math.round(x), y: Math.round(y), w, h }]);
     sel.current = [strokes.current.length - 1]; setSelN(1); setTool("select"); redraw();
-    setNote(`Put ${windowOf(tab)?.name ?? "the window"} on the board: zoom in or click it to use it`);
+    toast(`Put ${windowOf(tab)?.name ?? "the window"} on the board: zoom in or click it to use it`);
   };
   /** A frame here that fills itself (The Grid, step 6): the server places it and its cards, and keeps them up to date. */
   const fillHere = (rule: "project" | "running", id: string | null, x: number, y: number, chosen: boolean) => {
@@ -1868,7 +1869,7 @@ function OpenBoard({ boardId, onGone }: { boardId: string; onGone: () => void })
         seeNew(r.item, chosen);
         return r;
       })
-      .then((r) => setNote(r.made ? `"${r.item.t === "frame" ? r.item.s : ""}" fills itself` : "That frame is on the board already"), (e) => setNote(plainError(e)));
+      .then((r) => toast(r.made ? `"${r.item.t === "frame" ? r.item.s : ""}" fills itself` : "That frame is on the board already"), (e) => setNote(plainError(e)));
   };
   /** "N need you": the next card waiting for you, brought into view at reading size, its first button ready for the keyboard. */
   const needAt = useRef(0);
@@ -2147,7 +2148,7 @@ function OpenBoard({ boardId, onGone }: { boardId: string; onGone: () => void })
       view.current = fitView(added, canvasRef.current?.clientWidth ?? 0, canvasRef.current?.clientHeight ?? 0);
       redraw();
       setPdf(null);
-      setNote(`Placed page${r.placed.length === 1 ? "" : "s"} ${r.placed.join(", ")} of ${r.pageCount}${r.truncated ? " (the rest were over the limit)" : ""}.`);
+      toast(`Placed page${r.placed.length === 1 ? "" : "s"} ${r.placed.join(", ")} of ${r.pageCount}${r.truncated ? " (the rest were over the limit)" : ""}.`);
     } catch (e) { setPdf((p) => p && { ...p, busy: false, error: plainError(e) }); }
   };
   /** A picture of the selection (or the whole board) and what it says, into the chat being written. */
@@ -2173,7 +2174,7 @@ function OpenBoard({ boardId, onGone }: { boardId: string; onGone: () => void })
       app.triggerNewChat(undefined, { attachments: [att] });
       app.updateTabLayout((l) => showBeside(l, HOME_TAB, boardTab(boardId)));
     }
-    setNote(sel.current.length ? "The selection is in your message." : "The board is in your message.");
+    toast(sel.current.length ? "The selection is in your message." : "The board is in your message.");
   };
   const pasteSpot = useRef<[number, number] | null>(null); // where Paste here was asked for, when only a Ctrl+V may read the clipboard
   const onPaste = (e: React.ClipboardEvent) => {
@@ -2212,8 +2213,8 @@ function OpenBoard({ boardId, onGone }: { boardId: string; onGone: () => void })
     // A keyboard's paste may always read it. What was copied on a board could be older than the screenshot, so it isn't pasted as if it were.
     if (got.blocked && !phoneNow()) { pasteSpot.current = where; setNote(`The menu can't read the clipboard here. Press ${MOD}V and it goes in this spot.`); return; }
     const pasted = pasteClip(where);
-    if (got.blocked) setNote(pasted ? "The clipboard can't be read here, so this is what you last copied on a board." : "This phone won't let the menu read the clipboard. Paste into a text box.");
-    else if (!pasted) setNote("The clipboard is empty.");
+    if (got.blocked) toast(pasted ? "The clipboard can't be read here, so this is what you last copied on a board." : "This phone won't let the menu read the clipboard. Paste into a text box.");
+    else if (!pasted) toast("The clipboard is empty.");
   };
 
   const copySelection = (cut: boolean) => {
@@ -2271,7 +2272,7 @@ function OpenBoard({ boardId, onGone }: { boardId: string; onGone: () => void })
       take(r.board);
       sel.current = [];
       setSelN(0);
-      setNote(r.moved ? `Laid out ${r.moved} item${r.moved === 1 ? "" : "s"} as a tree.` : "Nothing is connected below that item.");
+      toast(r.moved ? `Laid out ${r.moved} item${r.moved === 1 ? "" : "s"} as a tree.` : "Nothing is connected below that item.");
       redraw();
     } catch (e) { setNote(plainError(e)); }
   };
@@ -2466,14 +2467,14 @@ function OpenBoard({ boardId, onGone }: { boardId: string; onGone: () => void })
     if (pen.smoothing !== undefined) patch.boardSmoothing = pen.smoothing;
     if (pen.holdMs !== undefined) patch.boardHoldMs = pen.holdMs;
     if (Object.keys(patch).length) void useApp.getState().setAppSettings(patch);
-    setNote(`Pen: ${pen.name}`);
+    toast(`Pen: ${pen.name}`);
   };
   /** Keep the pen in hand as a setup. */
   const keepPen = () => {
     const pr = prefs.current, t = tool === "highlighter" ? "highlighter" : "pen", sz = Math.max(0, SIZES.indexOf(size)) as BoardPen["size"];
-    if (pens.some((q) => isPen(q, t, colour, sz))) { setNote("That pen is kept already."); return; }
+    if (pens.some((q) => isPen(q, t, colour, sz))) { toast("That pen is kept already."); return; }
     void useApp.getState().setAppSettings({ boardPens: savePen(pens, { name: `${t === "pen" ? "Pen" : "Highlighter"} ${pens.length + 1}`, tool: t, colour, size: sz, nib, pressure: pressureAmount(pr), opacity: t === "highlighter" ? markerO : opacity, smoothing: pr.boardSmoothing, holdMs: pr.boardHoldMs }) });
-    setNote(pens.length >= MAX_PENS ? "Kept; the oldest setup went to make room." : "Pen kept. Rename it in Settings → Boards.");
+    toast(pens.length >= MAX_PENS ? "Kept; the oldest setup went to make room." : "Pen kept. Rename it in Settings → Boards.");
   };
 
 
@@ -2553,7 +2554,7 @@ function OpenBoard({ boardId, onGone }: { boardId: string; onGone: () => void })
       const pic = await pictureOf();
       if (!pic) { setNote("There is nothing to copy."); return; }
       await navigator.clipboard.write([new ClipboardItem({ "image/png": pic.png })]);
-      setNote("Copied as a picture");
+      toast("Copied as a picture");
     } catch (e) { setNote(`Could not copy the picture: ${plainError(e)}`); }
   };
   /** The whole board as a PDF: a page for each of its pages, each as big as its drawing. */
@@ -2573,7 +2574,7 @@ function OpenBoard({ boardId, onGone }: { boardId: string; onGone: () => void })
       const pic = await pictureOf();
       if (!pic) { setNote("There is nothing to save."); return; }
       const base = pic.name.replace(/[^\w\- ]+/g, "").trim() || "board";
-      if (kind === "png") { if (await saveBytesFile(`${base}.png`, new Uint8Array(await pic.png.arrayBuffer()), [{ name: "PNG", extensions: ["png"] }])) setNote("Saved"); return; }
+      if (kind === "png") { if (await saveBytesFile(`${base}.png`, new Uint8Array(await pic.png.arrayBuffer()), [{ name: "PNG", extensions: ["png"] }])) toast("Saved"); return; }
       const bmp = await createImageBitmap(pic.png), c = document.createElement("canvas");
       c.width = bmp.width; c.height = bmp.height;
       const g = c.getContext("2d")!;
@@ -2581,7 +2582,7 @@ function OpenBoard({ boardId, onGone }: { boardId: string; onGone: () => void })
       const jpg = await new Promise<Blob | null>((r) => c.toBlob(r, "image/jpeg", 0.92));
       if (!jpg) throw new Error("could not make the page");
       const pdf = pdfWithJpeg(new Uint8Array(await jpg.arrayBuffer()), c.width, c.height, +(pic.w * 0.75).toFixed(2), +(pic.h * 0.75).toFixed(2));
-      if (await saveBytesFile(`${base}.pdf`, pdf, [{ name: "PDF", extensions: ["pdf"] }])) setNote("Saved");
+      if (await saveBytesFile(`${base}.pdf`, pdf, [{ name: "PDF", extensions: ["pdf"] }])) toast("Saved");
     } catch (e) { reportError("Couldn't save the board")(e); }
   };
 
@@ -2613,7 +2614,7 @@ function OpenBoard({ boardId, onGone }: { boardId: string; onGone: () => void })
     else if (key === "chat") putChat(row!, x, y);
     else if (key === "goal") { const g = goalRows.current.find((q) => q.id === row); if (g) putGoal(g, x, y); }
     else if (key === "new-auto") void api.upsertTrigger({ name: "New automation", kind: row as TriggerKind, prompt: "", config: blankConfig(row as TriggerKind), steps: [], enabled: false, maxPerHour: 20, unfinished: true })
-      .then((t) => { autoRows.current = [t, ...autoRows.current]; putAuto(t, x, y); setNote("A new automation, switched off: press a step to change it"); if (window.matchMedia("(max-width: 640px)").matches) setAutoSheet(t.id); }, reportError("Couldn't make the automation"));
+      .then((t) => { autoRows.current = [t, ...autoRows.current]; putAuto(t, x, y); toast("A new automation, switched off: press a step to change it"); if (window.matchMedia("(max-width: 640px)").matches) setAutoSheet(t.id); }, reportError("Couldn't make the automation"));
     else if (key === "auto") { const t = autoRows.current.find((q) => q.id === row); if (t) putAuto(t, x, y); }
     else if (key === "fill") fillHere(row ? "project" : "running", row || null, x, y, how !== "middle");
     else if (key === "window") putWindow(row!, sectionOf(row!) ? useApp.getState().activeChatId : null, x, y);
@@ -2636,7 +2637,7 @@ function OpenBoard({ boardId, onGone }: { boardId: string; onGone: () => void })
     if (c.locked >= 0) {
       return { title: "Locked", main: [
         { k: "title", text: "Locked in place" },
-        { k: "rows", items: [A("Unlock this", LockOpen, () => commit(lockItems(items, [c.locked], false))), ...unlockAll.slice(lockedAll > 1 ? 0 : 1), A("Copy", Copy, () => { holdItems([items[c.locked]]); setNote("Copied"); })] },
+        { k: "rows", items: [A("Unlock this", LockOpen, () => commit(lockItems(items, [c.locked], false))), ...unlockAll.slice(lockedAll > 1 ? 0 : 1), A("Copy", Copy, () => { holdItems([items[c.locked]]); toast("Copied"); })] },
       ] };
     }
     if (picked.length) {
@@ -2645,7 +2646,7 @@ function OpenBoard({ boardId, onGone }: { boardId: string; onGone: () => void })
       const sizeable = picked.some((i) => hasWidth(i) || hasText(i));
       const running = useApp.getState().streamingByChat, writing = picked.flatMap((i) => (i.t === "chat" && running[i.chat] ? [i.chat] : []));
       const main: MenuSection[] = [
-        { k: "tiles", items: [A("Copy", Copy, () => { copySelection(false); setNote("Copied"); }), A("Cut", Scissors, () => copySelection(true)), A("Duplicate", Copy, duplicateSel), A("Delete", Trash2, deleteSelection, { danger: true })] },
+        { k: "tiles", items: [A("Copy", Copy, () => { copySelection(false); toast("Copied"); }), A("Cut", Scissors, () => copySelection(true)), A("Duplicate", Copy, duplicateSel), A("Delete", Trash2, deleteSelection, { danger: true })] },
         { k: "tiles", items: [ // in the original's order (To front, To back, Turn, Flip, Group, Lock), then ours
           A("To front", BringToFront, () => arrangeSel("front")), A("To back", SendToBack, () => arrangeSel("back")),
           A("Turn 90°", RotateCw, () => applyAll((all, k) => turnItems(all, k)), { hint: "Shift+R" }),
@@ -2661,11 +2662,11 @@ function OpenBoard({ boardId, onGone }: { boardId: string; onGone: () => void })
         { k: "rows", items: [ // the original's first rows, in its order, then ours
           ...(writing.length ? [A(writing.length > 1 ? `Stop ${writing.length} chats` : "Stop the chat", CircleStop, () => writing.forEach((id) => void useApp.getState().stopChat(id).catch(reportError("Couldn't stop the chat"))))] : []),
           A("Paste here", ClipboardPaste, () => void pasteHere([c.bx, c.by])),
-          A("Copy style", Pencil, () => { looks.held = lookOf(picked[0]); setNote("Style copied"); }),
+          A("Copy style", Pencil, () => { looks.held = lookOf(picked[0]); toast("Style copied"); }),
           A("Paste style", Pencil, () => applyAll((all, k) => paintLook(all, k, looks.held!)), { off: !looks.held }),
           { label: "Repeat…", Icon: Copy, sub: "repeat" } as MenuItem,
           ...(one ? [{ label: one.ln ? "Link: change…" : "Link to…", Icon: Link2, sub: "link" } as MenuItem] : []),
-          ...(one && latexOf(one) ? [A("Copy as LaTeX", Sigma, () => { void navigator.clipboard.writeText(latexOf(one)!).then(() => setNote("Copied as LaTeX"), () => setNote("Could not reach the clipboard")); }),
+          ...(one && latexOf(one) ? [A("Copy as LaTeX", Sigma, () => { void navigator.clipboard.writeText(latexOf(one)!).then(() => toast("Copied as LaTeX"), () => setNote("Could not reach the clipboard")); }),
             A("Typeset beside it", Sigma, () => { const b = bounds(one); commit([...strokes.current, { t: "text", x: b[2] + 30, y: b[1], s: `$$${latexOf(one)!.replace(/\n/g, " ")}$$`, c: "ink", size: one.t === "text" ? one.size : 18 }]); sel.current = [strokes.current.length - 1]; setSelN(1); redraw(); })] : []),
           ...(one && one.at !== undefined && sound.ms !== null ? [A("Play from here", Play, () => playSound(Math.max(0, one.at! - 2000)))] : []), // as the original's: the sound from a little before this was written
           ...(one?.t === "text" ? [A(one.calc ? "Stop calculating" : "Calculate each line", Calculator, () => applyAll((all, k) => all.map((it, i) => (k.includes(i) && it.t === "text" ? { ...it, calc: !it.calc } : it))))] : []),
@@ -3700,7 +3701,7 @@ function OpenBoard({ boardId, onGone }: { boardId: string; onGone: () => void })
     if (e.ctrlKey || e.metaKey) {
       if (e.altKey && (k === "c" || k === "v")) { // copy and paste style
         e.preventDefault();
-        if (k === "c" && sel.current.length) { looks.held = lookOf(chosen()[0]); setNote("Style copied"); }
+        if (k === "c" && sel.current.length) { looks.held = lookOf(chosen()[0]); toast("Style copied"); }
         else if (k === "v" && looks.held && sel.current.length) applyAll((all, ks) => paintLook(all, ks, looks.held!));
         return;
       }
@@ -4631,7 +4632,7 @@ function OpenBoard({ boardId, onGone }: { boardId: string; onGone: () => void })
         <div ref={(el) => { barRef.current = el; if (el) requestAnimationFrame(() => draw()); }} role="toolbar" aria-label="Selection actions" style={{ position: "absolute", left: 0, top: 0, visibility: "hidden" }}
           className="mz-ink pointer-events-auto z-20 flex max-w-[calc(100%-16px)] items-center gap-0.5 overflow-x-auto rounded-full bg-[var(--color-panel)] p-1 [scrollbar-width:none]">
           {([
-            ["Copy", Copy, () => { copySelection(false); setNote("Copied"); }],
+            ["Copy", Copy, () => { copySelection(false); toast("Copied"); }],
             ["Cut", Scissors, () => copySelection(true)],
             ["Duplicate", Copy, duplicateSel],
             ["Delete", Trash2, deleteSelection],
@@ -4701,7 +4702,7 @@ function OpenBoard({ boardId, onGone }: { boardId: string; onGone: () => void })
             : edit.kind === "math"
             ? { left: edit.x * view.current.z + view.current.x, top: edit.y * view.current.z + view.current.y, width: 300 * view.current.z, height: 90 * view.current.z, fontSize: 14 * view.current.z, fontFamily: "monospace", textAlign: "left", color: "var(--color-text)", background: "var(--color-bg)" }
             : edit.kind === "note"
-            ? { left: edit.x * view.current.z + view.current.x, top: edit.y * view.current.z + view.current.y, width: edit.w * view.current.z, height: edit.h * view.current.z, background: (strokes.current[edit.i] as { bg?: string } | undefined)?.bg ?? noteBg.current, color: "#1f2937", padding: NOTE_PAD * view.current.z, fontSize: NOTE_FONT * view.current.z, lineHeight: `${NOTE_LINE * view.current.z}px` }
+            ? { left: edit.x * view.current.z + view.current.x, top: edit.y * view.current.z + view.current.y, width: edit.w * view.current.z, height: edit.h * view.current.z, textAlign: "left", background: (strokes.current[edit.i] as { bg?: string } | undefined)?.bg ?? noteBg.current, color: "#1f2937", padding: NOTE_PAD * view.current.z, fontSize: NOTE_FONT * view.current.z, lineHeight: `${NOTE_LINE * view.current.z}px` }
             : (() => { // the text's own size, font and alignment (a new one: the panel's)
                 const t = strokes.current[edit.i] as { t?: string; size?: number; font?: string; al?: string; w?: number } | undefined, own = t?.t === "text" ? t : undefined, fs = own?.size ?? textSize, al = own ? own.al : textAl, fw = own ? own.w : edit.fw;
                 const rows = fw ? wrapText(edit.s, fw, (q) => q.length * fs * 0.6).length : edit.s.split("\n").length; // a set width wraps the words, as on the board

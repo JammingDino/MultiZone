@@ -75,7 +75,7 @@
     row: (title) => app.rows().find((r) => r.textContent.trim().startsWith(title)),
     button: (title) => $$("button").find((b) => b.title === title && shown(b)),
     dialog: () => $$('[role="dialog"]').find(shown),
-    search: () => $('input[placeholder="Search messages"]'),
+    search: () => $('input[placeholder="Search chats"]'),
     sidebarScroller: () => $('[aria-label="Projects and chats"]'),
     board: () => $$("[data-board-tab] canvas").some(shown),
     send: () => { app.composer().dispatchEvent(new KeyboardEvent("keydown", { key: "Enter", code: "Enter", bubbles: true, cancelable: true })); },

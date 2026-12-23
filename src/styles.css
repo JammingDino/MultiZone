@@ -289,8 +289,11 @@ textarea,
 select {
   font-family: inherit;
   background: transparent;
-  color: inherit;
   outline: none;
+}
+/* In a layer, so a field's own text colour wins: under a grey label, what you typed was as grey as the hint. */
+@layer base {
+  input, textarea, select { color: inherit; }
 }
 
 /* Native <select> dropdown popups are rendered by the OS/engine, not the DOM,
@@ -575,6 +578,10 @@ input[type="color"]:hover { border-color: var(--color-accent); }
 .msg-row .msg-actions:hover {
   opacity: 1;
   pointer-events: auto;
+}
+/* A finger can't hover: the newest turn shows its buttons, which is how anyone learns that a tap on an older one does too. */
+@media (hover: none) {
+  .mz-thread [data-msg]:last-child .msg-actions { opacity: 1; pointer-events: auto; }
 }
 
 /* ===== Turn gutters =====

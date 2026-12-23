@@ -97,7 +97,7 @@ export function openRow(r: HomeRow, where: "here" | "right" | "tab" = "here") {
 
 const TRIES: Record<TryKind, { title: string; detail: string; Icon: typeof Flag }> = {
   side: { title: "Ask two models the same thing", detail: "Both answer, side by side", Icon: SplitSquareHorizontal },
-  file: { title: "Ask about a file", detail: "Drop a PDF, a photo or a spreadsheet on the box above", Icon: Paperclip },
+  file: { title: "Ask about a file", detail: "Pick or drop a PDF, a photo or a spreadsheet", Icon: Paperclip },
   research: { title: "Research a question", detail: "Searches the web and answers with its sources", Icon: Telescope },
   board: { title: "Sketch on a board", detail: "Draw, plan a layout, or mark up a PDF", Icon: PenLine },
   meeting: { title: "Record a meeting", detail: "Get the transcript, the decisions and the to-dos", Icon: AudioLines },

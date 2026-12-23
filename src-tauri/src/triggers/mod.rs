@@ -414,7 +414,12 @@ pub async fn upsert(db: &SqlitePool, input: TriggerInput) -> AppResult<Trigger> 
     }
     let name = match input.name.trim() {
         "" if prompt.is_empty() => "New automation".to_string(),
-        "" => prompt.chars().take(40).collect(),
+        // A name of whole words, never half a one.
+        "" if prompt.chars().count() > 40 => {
+            let short: String = prompt.chars().take(40).collect();
+            format!("{}…", short.rsplit_once(char::is_whitespace).map_or(&*short, |(words, _)| words).trim_end())
+        }
+        "" => prompt.clone(),
         n => n.to_string(),
     };
     let ts = now_ts().max(old.as_ref().map_or(0, |o| o.updated_at + 1)); // never the same as the version it replaces

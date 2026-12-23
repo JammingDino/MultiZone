@@ -1,7 +1,7 @@
 import test from "node:test";
 import assert from "node:assert/strict";
 import { serverPrefix, toolsOn, withTools } from "../src/lib/zoneTools.ts";
-import { missingConnection, problemOf, recognise, samePlace, splitCommand } from "../src/lib/connect.ts";
+import { missingConnection, problemOf, recognise, samePlace, splitCommand, withScheme } from "../src/lib/connect.ts";
 
 const k = (t) => recognise(t);
 const server = (t) => { const r = k(t); assert.equal(r.kind, "mcp", JSON.stringify(r)); return r.servers[0]; };
@@ -114,4 +114,11 @@ test("giving a server's tools to a zone adds and takes only those", () => {
   assert.equal(withTools(on, ids, false), '["read"]');
   assert.equal(withTools("not json", ids, false), "[]");
   assert.ok(ids[0].startsWith(serverPrefix("0123abcd-1111-2222-3333-444455556666")));
+});
+
+test("an address typed without http:// gets the right one", () => {
+  for (const [typed, full] of [
+    ["localhost:11434/v1", "http://localhost:11434/v1"], ["192.168.1.3/v1", "http://192.168.1.3/v1"], ["my-pc:8000", "http://my-pc:8000"], [" [::1]:1234 ", "http://[::1]:1234"],
+    ["api.example.com/v1", "https://api.example.com/v1"], ["api.example.com:8443/v1", "https://api.example.com:8443/v1"], ["nas.local:11434", "http://nas.local:11434"], ["http://127.0.0.1:8809", "http://127.0.0.1:8809"], ["cli://claude", "cli://claude"], ["", ""],
+  ]) assert.equal(withScheme(typed), full);
 });
