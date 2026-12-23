@@ -433,12 +433,17 @@ function pick(accept: string, what: "image" | "pdf") {
   inp.click();
 }
 
+/** What the board is, beside what is on it. */
+function wear(b: { title: string; paper: BoardPaper }) {
+  $("title").textContent = b.title;
+  paper = b.paper;
+}
+
 let odd: BoardItem[] = []; // what this page can't draw: part of every save, so drawing here deletes none of it
 async function loadBoard(first = false) {
   const v = await readBoard();
   me = v.me;
-  $("title").textContent = v.board.title;
-  paper = v.board.paper;
+  wear(v.board);
   odd = undrawn(v.board.items);
   const fresh = cleanItems(v.board.items), ps = normPages(v.board.pages);
   sync.reset(fresh, ps, v.board.updatedAt);
@@ -546,10 +551,19 @@ function listen() {
 
 async function enter() {
   sync = new LiveSync({
-    get: async () => { const v = await readBoard(); odd = undrawn(v.board.items); return { items: cleanItems(v.board.items), pages: normPages(v.board.pages), rev: v.board.updatedAt }; },
+    get: async () => { const v = await readBoard(); wear(v.board); odd = undrawn(v.board.items); return { items: cleanItems(v.board.items), pages: normPages(v.board.pages), rev: v.board.updatedAt }; },
     put: async (list, ps, baseRev) => (await call("PUT", "/api/guest/board", { items: [...list, ...odd], pages: ps, baseRev, knows: ["chat"] })).rev, // it draws chat cards (as private boxes): leaving one out deletes it
     local: () => ({ items, pages }),
-    apply: (list, ps) => { items = list; pages = ps; page = Math.min(page, pages.length - 1); const here = new Set(pageItems().map((i) => i.u)); sel = sel.filter((u) => here.has(u)); redraw(); },
+    apply: (list, ps) => {
+      const front = pages[page]?.id, was = JSON.stringify([pages, sel]);
+      items = list; pages = ps;
+      const at = ps.findIndex((p) => p.id === front); // others may put a page before it
+      page = at < 0 ? Math.min(page, ps.length - 1) : at;
+      const here = new Set(pageItems().map((i) => i.u));
+      sel = sel.filter((u) => here.has(u));
+      if (JSON.stringify([pages, sel]) !== was) renderTools();
+      redraw();
+    },
     idle: () => !drag,
     offline: (on) => { if (on) say("Can't reach the host just now. Keep this page open: what you draw is saved when it answers."); else $("notice").classList.add("hidden"); },
     error: (e) => { const n = $("notice"); n.textContent = String(e instanceof Error ? e.message : e); n.classList.remove("hidden"); },

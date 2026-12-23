@@ -91,3 +91,13 @@ test("a host that can't be reached is said, and no longer once it answers", asyn
   p.es().send("ready");
   assert.ok(p.$("notice").classes.has("hidden"));
 });
+
+test("what the host changes about the board itself shows: its pages, name and paper, and the page in front stays", async () => {
+  const h = host({ pages: [{ id: "p1", name: "One" }, { id: "p2", name: "Two" }], items: [line("a")] }), p = await open(h);
+  p.tool("Two").onclick();
+  Object.assign(h.board, { title: "New name", paper: "grid", pages: [{ id: "p1", name: "One" }, { id: "p9", name: "Between" }, { id: "p2", name: "Two" }], updatedAt: 5 });
+  p.es().send("boards-changed");
+  await until(() => p.tool("Between"), "the new page has no button");
+  assert.equal(p.tool("Two").getAttribute("aria-pressed"), "true", "the page in front is another one now");
+  assert.equal(p.$("title").textContent, "New name");
+});
