@@ -1320,7 +1320,7 @@ mod tests {
         sessions(|s| s.open(&tab, "redact-tab", Instant::now()));
         let titled = |db: SqlitePool, h: Holder| async move {
             let mut rows: Vec<crate::db::models::Chat> =
-                sqlx::query_as("SELECT * FROM chats WHERE id = 'redact-tab'").fetch_all(&db).await.unwrap();
+                sqlx::query_as(&format!("SELECT {} FROM chats WHERE id = 'redact-tab'", crate::commands::chats::CHAT_COLS)).fetch_all(&db).await.unwrap();
             as_holder(h, redact(&db, &mut rows, true)).await.unwrap();
             rows.remove(0).title
         };
