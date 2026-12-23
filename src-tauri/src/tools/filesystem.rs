@@ -849,6 +849,13 @@ pub(crate) fn readings(path: &str, project_dir: Option<&str>) -> Vec<PathBuf> {
     path_candidates(path, project_dir).into_iter().filter(real).map(|c| c.path).collect()
 }
 
+/// How to name a resolved path to the user: as the model wrote it, or, when it was read as a file of the project
+/// (`~/x`, `/x`, `project-name/x`), by its place in there.
+pub(crate) fn shown(raw: &str, path: &Path, project_dir: Option<&str>) -> String {
+    let inside = project_dir.and_then(|d| path.strip_prefix(d.trim()).ok()).filter(|_| resolve_path(raw, project_dir) != path);
+    inside.map_or_else(|| raw.trim().to_string(), |rel| rel.to_string_lossy().into_owned())
+}
+
 /// Resolve a model-supplied path and accept the first reading that lands inside
 /// the allowed roots. `Err` is the JSON error string the tools return verbatim:
 /// it names what was tried, what the roots are, and how to write the path —
