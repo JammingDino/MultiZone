@@ -788,7 +788,8 @@ function OpenBoard({ boardId, onGone }: { boardId: string; onGone: () => void })
     const keep = new Set<string>(all.map(([, , key]) => key)), left = [...mathEls.current.keys()].filter((k) => !keep.has(k));
     const fresh: [string, HTMLElement][] = [];
     // Typeset out of view a few a frame, so a board of many formulas does not hold up its first frame.
-    const cv = canvasRef.current, near = (it: BoardMath) => !cv || (it.x * v.z + v.x < cv.clientWidth + 200 && it.y * v.z + v.y < cv.clientHeight + 200 && (it.x + 2000) * v.z + v.x > -200 && (it.y + 400) * v.z + v.y > -200);
+    // The canvas is measured once, before the first is put in: asked again for each, the page was laid out for each.
+    const cv = canvasRef.current, cw = cv?.clientWidth ?? 0, ch = cv?.clientHeight ?? 0, near = (it: BoardMath) => !cv || (it.x * v.z + v.x < cw + 200 && it.y * v.z + v.y < ch + 200 && (it.x + 2000) * v.z + v.x > -200 && (it.y + 400) * v.z + v.y > -200);
     let room = MATH_STEP, later = false;
     for (const [i, it, key] of all) {
       let el = mathEls.current.get(key);
