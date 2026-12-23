@@ -59,10 +59,15 @@ export function ProjectsPanel() {
     <Modal
       onClose={closeProjectsPanel}
       header={
-        <div className="flex items-center gap-1">
+        <>
+        <h2 className="sr-only">Projects and tags</h2>
+        <div role="tablist" aria-label="Projects and tags" onKeyDown={(e) => rovingKeyDown(e, "[role=tab]", { select: true })} className="flex items-center gap-1">
           {(["projects", "tags"] as const).map((t) => (
             <button
               key={t}
+              role="tab"
+              aria-selected={tab === t}
+              tabIndex={tab === t ? 0 : -1}
               onClick={() => setTab(t)}
               className={`rounded px-3 py-1.5 text-sm capitalize transition ${
                 tab === t
@@ -74,6 +79,7 @@ export function ProjectsPanel() {
             </button>
           ))}
         </div>
+        </>
       }
     >
       {/* Body */}

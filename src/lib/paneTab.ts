@@ -1,3 +1,5 @@
+import { FOCUSABLE, tabbable } from "./keyboard.ts";
+
 /**
  * Tab through the panes in the order they are seen. Trellis draws every pane and every tab's contents side by side in one
  * layer, in the order they were first opened: Tab went from a chat's own tab to the Files pane, on through that, and only
@@ -5,16 +7,14 @@
  */
 
 /** All a browser stops at. shortcut: not a scrolling box with nothing in it to stop at; add it if a pane has one without a tabindex. */
-const STOPS = "button:not(:disabled), [href], input:not(:disabled):not([type='hidden']), select:not(:disabled), textarea:not(:disabled), [tabindex], iframe, summary, audio[controls], video[controls], [contenteditable='true']";
-
-const stops = (el: HTMLElement) => el.tabIndex >= 0 && el.getClientRects().length > 0 && el.checkVisibility?.({ visibilityProperty: true }) !== false;
+const STOPS = `${FOCUSABLE}, iframe, audio[controls], video[controls], [contenteditable='true']`;
 
 /** The next place `box` stops at, from `from` on (from its edge without one). Looks no further than it must: a long chat has thousands. */
 function stopIn(box: HTMLElement, back: boolean, from?: Element | null): HTMLElement | undefined {
   const all = [...box.querySelectorAll<HTMLElement>(STOPS)];
   if (back) all.reverse();
   const side = back ? Node.DOCUMENT_POSITION_PRECEDING : Node.DOCUMENT_POSITION_FOLLOWING;
-  return all.find((el) => (!from || (el !== from && !!(from.compareDocumentPosition(el) & side) && !el.contains(from))) && stops(el));
+  return all.find((el) => (!from || (el !== from && !!(from.compareDocumentPosition(el) & side) && !el.contains(from))) && tabbable(el));
 }
 
 /** Where Tab goes when the browser's own next stop is not the one that comes next on screen; null leaves it to the browser. `boxes` are the panes' parts in the order seen, all in `layer`. */
@@ -41,5 +41,5 @@ function outside(layer: HTMLElement, back: boolean, from: Element, until?: Eleme
   const all = [...document.querySelectorAll<HTMLElement>(STOPS)].filter((el) => !layer.contains(el));
   if (back) all.reverse();
   const side = back ? Node.DOCUMENT_POSITION_PRECEDING : Node.DOCUMENT_POSITION_FOLLOWING;
-  return all.find((el) => el !== from && !!(from.compareDocumentPosition(el) & side) && (!until || !!(el.compareDocumentPosition(until) & side)) && stops(el));
+  return all.find((el) => el !== from && !!(from.compareDocumentPosition(el) & side) && (!until || !!(el.compareDocumentPosition(until) & side)) && tabbable(el));
 }

@@ -11,7 +11,7 @@ import {
 import { menuOpeners } from "@/lib/useDialogFocus";
 import { createPortal } from "react-dom";
 import { useDismissOnEscape } from "@/lib/useDismissOnEscape";
-import { rovingIndex, typeahead } from "@/lib/keyboard";
+import { rovingIndex, typeahead, wrapTab } from "@/lib/keyboard";
 
 /**
  * Every floating surface in the app — dropdowns, pickers, right-click menus.
@@ -285,7 +285,7 @@ export function Popover({
         // portalled contents are not inside the trigger's subtree, so a plain
         // `contains` test reads a click on a menu row as a click outside.
         data-mz-popover=""
-        onKeyDown={moveFocus}
+        onKeyDown={(e) => { wrapTab(e, e.currentTarget); moveFocus(e); }}
         className={`fixed overflow-y-auto overscroll-contain ${className}`}
         style={{
           zIndex: zIndex + 1,

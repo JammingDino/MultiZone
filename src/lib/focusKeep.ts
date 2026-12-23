@@ -1,4 +1,4 @@
-import { FOCUSABLE, lastPress } from "./keyboard.ts";
+import { FOCUSABLE, lastPress, tabbable, tabbables } from "./keyboard.ts";
 
 /**
  * A press on a key can take away the control it was made on: a row is archived, a card put away, a button is off while it
@@ -45,12 +45,11 @@ const BOX = '[role="dialog"], [data-mz-popover], [data-trellis-part="surface"], 
 /** Presses that can take their own control away: not letters, arrows or Tab. */
 const ACTS = new Set(["Enter", " ", "Delete", "Backspace", "Escape", "ContextMenu", "F10"]);
 
-const usable = (el: HTMLElement) =>
-  el.isConnected && el.tabIndex >= 0 && !(el as HTMLButtonElement).disabled && el.getClientRects().length > 0 && el.checkVisibility?.({ visibilityProperty: true }) !== false;
+const usable = (el: HTMLElement) => el.isConnected && tabbable(el);
 const page: Page<HTMLElement> = {
   here: (el) => el.isConnected && el !== document.body && el.getClientRects().length > 0,
   usable,
-  inside: (el) => [...el.querySelectorAll<HTMLElement>(FOCUSABLE)].filter(usable),
+  inside: tabbables,
 };
 
 export function keepFocus() {

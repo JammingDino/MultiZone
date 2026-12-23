@@ -9,7 +9,7 @@ import type { ShortcutAction } from "./shortcuts.ts";
 
 /** What can take keyboard focus, before visibility and tabindex are checked. */
 export const FOCUSABLE =
-  "button:not(:disabled), [href], input:not(:disabled):not([type='hidden']), select:not(:disabled), textarea:not(:disabled), [tabindex]";
+  "button:not(:disabled), [href], input:not(:disabled):not([type='hidden']), select:not(:disabled), textarea:not(:disabled), summary, [tabindex]";
 
 /** Surfaces a global shortcut toggles, and whether each is open right now. */
 export type OpenSurfaces = {
@@ -91,11 +91,31 @@ export function typeahead(e: { key: string; timeStamp: number }, items: { textCo
   return hit === -1 ? null : hit;
 }
 
-/** Visible, Tab-reachable elements inside `root`, in document order. */
+/** Drawn, Tab-reachable and on: not in a closed fold, nor in a tab behind another. */
+export const tabbable = (el: HTMLElement) =>
+  el.tabIndex >= 0 && !(el as HTMLButtonElement).disabled && el.getClientRects().length > 0 && el.checkVisibility?.({ visibilityProperty: true }) !== false;
+
+/** The tabbable elements inside `root`, in document order. */
 export function tabbables(root: HTMLElement): HTMLElement[] {
-  return [...root.querySelectorAll<HTMLElement>(FOCUSABLE)].filter(
-    (el) => el.tabIndex >= 0 && el.getClientRects().length > 0,
-  );
+  return [...root.querySelectorAll<HTMLElement>(FOCUSABLE)].filter(tabbable);
+}
+
+/** Tab and Shift+Tab go round the controls of a dialog or menu instead of out to the page behind it. */
+export function wrapTab(e: KeyboardEvent | ReactKeyboardEvent<HTMLElement>, panel: HTMLElement) {
+  if (e.key !== "Tab" || e.defaultPrevented || e.ctrlKey || e.metaKey || e.altKey || !panel.contains(e.target as Node)) return;
+  const items = tabbables(panel);
+  if (!items.length) return e.preventDefault();
+  // By position, not index: focus can sit on something Tab skips (a
+  // radio that is not the group's stop, the panel itself).
+  const a = document.activeElement ?? panel;
+  const after = (el: Element) => !!(a.compareDocumentPosition(el) & Node.DOCUMENT_POSITION_FOLLOWING);
+  const wrap = e.shiftKey
+    ? !items.some((el) => el !== a && !after(el)) && items[items.length - 1]
+    : !items.some((el) => el !== a && after(el)) && items[0];
+  if (wrap) {
+    e.preventDefault();
+    wrap.focus();
+  }
 }
 
 /**

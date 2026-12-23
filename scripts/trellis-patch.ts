@@ -299,6 +299,8 @@ const EDITS: [from: string, to: string][] = [
     `panelOfView(doc, lastFocusFallback()) ?? panelsOf(doc.root)[0]`,
     `panelOfView(doc, lastFocusFallback()) ?? panelsOf(doc.root).find((p) => !/^@(sidebar$|ws:)/.test(p.selected)) ?? panelsOf(doc.root)[0]`,
   ],
+  // Read out in the order Tab goes: a pane's tabs, then what they show, though that lies elsewhere in the page.
+  [`      const reflow = reflowOf(panelId, !!(l || enter), bar);\n`, `      const reflow = reflowOf(panelId, !!(l || enter), bar);\n      setAttr(dom.el, "aria-owns", records.get(panel.selected)?.shell.id ?? null);\n`],
   // 7. A pane's menu goes by the keys the app's own menus do.
   [
     `    const index = items.indexOf(document.activeElement);\n    const move = (to) => {`,

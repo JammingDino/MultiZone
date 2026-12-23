@@ -122,7 +122,7 @@ export function TerminalPanel({ chatId, embedded }: { chatId: string; embedded?:
           {terms.map((t) => (
             <button
               key={t.id}
-              onClick={() => {
+              aria-pressed={t.id === selected} onClick={() => {
                 setSelected(t.id);
                 setCollapsed(false);
               }}

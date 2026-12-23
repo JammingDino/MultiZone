@@ -1,3 +1,4 @@
+import { rovingKeyDown } from "@/lib/keyboard";
 import { useEffect, useMemo, useRef, useState } from "react";
 import {
   AlertTriangle,
@@ -251,7 +252,7 @@ export function ReplayView({ chatId, onClose }: { chatId: string; onClose: () =>
             {present.map((c) => (
               <button
                 key={c}
-                onClick={() => {
+                aria-pressed={cats.has(c)} onClick={() => {
                   setIndex(0);
                   setCats((s) => {
                     const next = new Set(s);
@@ -306,7 +307,7 @@ export function ReplayView({ chatId, onClose }: { chatId: string; onClose: () =>
                     {i >= 0 && (
                       <button
                         data-idx={i}
-                        onClick={() => { setPlaying(false); setIndex(i); }}
+                        aria-current={i === at || undefined} onClick={() => { setPlaying(false); setIndex(i); }}
                         className={`flex w-full items-start gap-2 rounded px-2 py-1.5 text-left text-xs ${
                           i === at ? "bg-[var(--color-panel-hover)]" : "hover:bg-[var(--color-panel-hover)]"
                         } ${i > at ? "opacity-45" : ""}`}
@@ -345,12 +346,13 @@ export function ReplayView({ chatId, onClose }: { chatId: string; onClose: () =>
                     {current.step !== null ? ` · step ${current.step}` : ""} · {kindLabel(e.kind)}
                     {e.meta ? ` · ${e.meta}` : ""}
                   </div>
-                  <div className="flex gap-3 text-2xs" role="tablist">
+                  <div className="flex gap-3 text-2xs" role="tablist" aria-label="This step" onKeyDown={(e) => rovingKeyDown(e, "[role=tab]", { select: true })}>
                     {tabs.map((t) => (
                       <button
                         key={t.id}
                         role="tab"
                         aria-selected={activeTab === t.id}
+                        tabIndex={activeTab === t.id ? 0 : -1}
                         onClick={() => setTab(t.id)}
                         className={`-mb-px border-b-2 pb-1.5 ${activeTab === t.id ? "border-[var(--color-accent)] text-[var(--color-text)]" : "border-transparent text-[var(--color-text-muted)] hover:text-[var(--color-text)]"}`}
                       >
