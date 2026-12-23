@@ -7,6 +7,7 @@ import { Popover } from "@/components/common/Popover";
 import { useZoneModel } from "@/lib/useZoneModel";
 import { agentsChipLabel, zoneAgentsMode } from "@/lib/agentsMode";
 import { useZoneById } from "@/lib/zoneById";
+import { reportError } from "@/lib/reportError";
 import type { ChatZone } from "@/lib/types";
 
 type RoutingState =
@@ -218,7 +219,7 @@ export function ZonePicker({ chatId, currentZoneId, smartRouting, routingState }
           {others.map((o) => (
             <button
               key={o.zoneId}
-              onClick={() => { setOpen(false); void removePerspectiveZone(chatId, o.zoneId); }}
+              onClick={() => { setOpen(false); void removePerspectiveZone(chatId, o.zoneId).catch(reportError("Couldn't take that zone out")); }}
               role="menuitem"
               className="flex w-full items-center gap-2 px-3 py-1.5 coarse:min-h-10 text-left text-sm text-[var(--color-text-muted)] hover:bg-[var(--color-panel-hover)] hover:text-[var(--color-text)]"
             >

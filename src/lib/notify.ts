@@ -169,7 +169,7 @@ export function finishedNotice(
         });
       return null;
     case "spend_limit":
-      endings.set(chatId, { title: "Spend limit reached", body: `${event.spent.toLocaleString()} of ${event.cap.toLocaleString()} tokens` });
+      endings.set(chatId, { title: "Token limit reached", body: `${event.spent.toLocaleString()} of ${event.cap.toLocaleString()} tokens` });
       return null;
     case "error":
       endings.set(chatId, null);

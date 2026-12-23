@@ -4,6 +4,7 @@ import {
   useLayoutEffect,
   useRef,
   useState,
+  type MouseEvent,
   type ReactNode,
   type RefObject,
 } from "react";
@@ -117,6 +118,13 @@ function rectOf(el: HTMLElement): Rect {
 /** A click point, as a zero-size anchor — what a right-click menu hangs off. */
 export function pointRect(x: number, y: number): Rect {
   return { left: x, top: y, right: x, bottom: y, width: 0, height: 0 };
+}
+
+/** Where a menu opens: at the pointer, or under the button when it was pressed with a key, which has no place (0, 0). */
+export function menuPoint(e: MouseEvent): { x: number; y: number } {
+  if (e.type !== "click" || e.detail > 0) return { x: e.clientX, y: e.clientY };
+  const r = e.currentTarget.getBoundingClientRect();
+  return { x: r.left, y: r.bottom };
 }
 
 interface PopoverProps {

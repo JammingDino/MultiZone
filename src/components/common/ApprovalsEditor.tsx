@@ -9,7 +9,7 @@ const CATEGORIES: [ApprovalCategory, string][] = [
   ["web", "Web"],
   ["mcp", "MCP"],
   ["spawn", "Sub-agents"],
-  ["state", "App state"],
+  ["state", "MultiZone itself"],
 ];
 
 /**

@@ -91,7 +91,7 @@ export function homeRows(f: FeedInput): { needs: HomeRow[]; rest: HomeRow[] } {
       : q !== undefined
       ? { what: "question", text: locked ? "Asks you something" : `Asks: ${q}`, action: "Answer" }
       : stop === "limit"
-      ? { what: "limit", text: "Stopped at its spending limit", action: "Open" }
+      ? { what: "limit", text: "Stopped at its token limit", action: "Open" }
       : { what: "stopped", text: stop === "outage" ? "The model stopped answering" : "Stopped when MultiZone closed", action: f.unanswered?.has(id) ? "Try again" : "Resume" };
     rows.push(row);
     seen.add(id);

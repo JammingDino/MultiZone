@@ -150,8 +150,8 @@ export function TurnErrorNotice({ chatId }: { chatId: string }) {
 
   if ((!errors || errors.length === 0) && !interrupted && !limit && !unsent) return null;
   const cards = turnCards(errors ?? [], interrupted, !!limit);
-  // Both, or the stored outage draws the card again as soon as the live one is gone.
-  const dismiss = () => { useApp.getState().dismissChatErrors(chatId); useApp.getState().dismissInterrupted(chatId); };
+  // Both, or the stored outage draws the card again as soon as the live one is gone. A run you stopped has a card, and a ✕, of its own.
+  const dismiss = () => { useApp.getState().dismissChatErrors(chatId); if (cards.outage) useApp.getState().dismissInterrupted(chatId); };
 
   return (
     <div className="flex flex-col gap-2">

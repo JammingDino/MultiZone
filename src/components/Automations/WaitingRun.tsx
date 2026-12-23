@@ -13,7 +13,7 @@ const YES = `flex items-center gap-1 rounded px-3 py-1 text-sm coarse:min-h-11 $
 /** What a run asks and its answers: in Settings, Automations, and in the run's own chat (there with only that chat's steps). */
 export function RunAsks({ run: r, chatId, openChat }: { run: TriggerRun; chatId?: string; openChat?: (id: string | null) => void }) {
   return (r.waiting ?? []).filter((w) => !chatId || waitingChat(r, w.step) === chatId).map((w) => { // two paths can wait at once, each for its own answer
-    const answer = (approve: boolean, again: boolean, failed: string) => () => void api.answerTriggerApproval(r.id, approve, undefined, again, w.step).catch(reportError(failed));
+    const answer = (approve: boolean, again: boolean, failed: string) => (e: React.MouseEvent) => { if (e.detail < 2) void api.answerTriggerApproval(r.id, approve, undefined, again, w.step).catch(reportError(failed)); };
     return (
       <div key={w.step} data-waiting-step={w.step}>
         <div className="mt-1 max-h-40 overflow-auto whitespace-pre-wrap text-xs">{w.message}</div>

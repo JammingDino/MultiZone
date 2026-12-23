@@ -313,7 +313,7 @@ export function ChatSection({ chatId }: { chatId: string }) {
         <div className="flex flex-wrap items-center gap-1.5">
           {perspectiveZones.map((pz) => {
             const zone = zoneOf(pz.zoneId);
-            return <ZoneChip key={pz.zoneId} zone={zone} fallback={pz.zoneId} onOpen={() => zone && openZoneEditor(zone.id)} onRemove={() => void removePerspectiveZone(chatId, pz.zoneId)} />;
+            return <ZoneChip key={pz.zoneId} zone={zone} fallback={pz.zoneId} onOpen={() => zone && openZoneEditor(zone.id)} onRemove={() => void removePerspectiveZone(chatId, pz.zoneId).catch(reportError("Couldn't take that zone out"))} />;
           })}
           {addableZones.length > 0 && (
             <>

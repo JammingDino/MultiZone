@@ -16,8 +16,8 @@
 //! lead is held to its own share and a team costs at most what one agent would.
 
 use crate::commands::messages::{EngineCtx, InputPart, StreamPayload, StreamSink};
-use crate::commands::{new_id, now_ts};
-use crate::error::{AppError, AppResult};
+use crate::commands::now_ts;
+use crate::error::AppResult;
 use crate::research::{self, ResearchRun};
 use serde_json::{json, Value};
 use std::future::Future;
@@ -35,11 +35,11 @@ pub async fn capped<T, F: Future<Output = T>>(jobs: Vec<F>, cap: usize) -> Vec<T
     futures_util::stream::iter(jobs).buffered(cap.max(1)).collect().await
 }
 
-/// Serve the lead's `research_split` call: the tool result, and the lead run
+/// Serve the lead's `research_split` call, made by `zone`: the tool result, and the lead run
 /// as it now stands. `None` when the chat has no running run.
-pub async fn split(ctx: &EngineCtx, sink: &StreamSink, chat_id: &str, args: &Value) -> Option<(String, ResearchRun)> {
+pub async fn split(ctx: &EngineCtx, sink: &StreamSink, chat_id: &str, zone: &str, args: &Value) -> Option<(String, ResearchRun)> {
     let lead = research::running(&ctx.db, chat_id).await?;
-    let out = run(ctx, sink, &lead, args)
+    let out = run(ctx, sink, &lead, zone, args)
         .await
         .unwrap_or_else(|e| json!({ "error": e.to_string() }).to_string());
     let lead = research::get(&ctx.db, &lead.id).await.unwrap_or(lead);
@@ -65,7 +65,7 @@ fn refuse(why: &str) -> AppResult<String> {
     Ok(json!({ "error": why }).to_string())
 }
 
-async fn run(ctx: &EngineCtx, sink: &StreamSink, lead: &ResearchRun, args: &Value) -> AppResult<String> {
+async fn run(ctx: &EngineCtx, sink: &StreamSink, lead: &ResearchRun, zone: &str, args: &Value) -> AppResult<String> {
     let db = &ctx.db;
     if !research::may_split(db, lead).await {
         return refuse("This run can't split: it isn't team research, or it has split already. Research it yourself.");
@@ -90,17 +90,6 @@ async fn run(ctx: &EngineCtx, sink: &StreamSink, lead: &ResearchRun, args: &Valu
         .await?;
 
     // Every part's sub-chat and run first, so the card lists them all at once.
-    // A sub-chat on a one-off spec, owned by the chat's zone (any zone, for a
-    // chat that has none) so its foreign keys hold — as the reviewer's is.
-    let (zone_id, project_id): (Option<String>, Option<String>) =
-        sqlx::query_as("SELECT zone_id, project_id FROM chats WHERE id = ?1").bind(&lead.chat_id).fetch_one(db).await?;
-    let owner: Option<String> = match zone_id.clone() {
-        Some(z) => Some(z),
-        None => sqlx::query_scalar("SELECT id FROM zones WHERE chat_id IS NULL ORDER BY created_at LIMIT 1").fetch_optional(db).await?,
-    };
-    let Some(owner) = owner else {
-        return Err(AppError::Invalid("there is no zone to research the parts on".into()));
-    };
     let mut subs: Vec<(String, String)> = Vec::new();
     for (i, q) in qs.iter().enumerate() {
         let name = format!("Research part {}", i + 1);
@@ -113,22 +102,7 @@ async fn run(ctx: &EngineCtx, sink: &StreamSink, lead: &ResearchRun, args: &Valu
                 lead.question
             ),
         });
-        let sub = new_id();
-        let now = now_ts();
-        sqlx::query(
-            "INSERT INTO chats (id, title, zone_id, project_id, parent_chat_id, initiated_by_zone_id, created_at, updated_at, agent_spec)
-             VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?7, ?8)",
-        )
-        .bind(&sub)
-        .bind(format!("↳ {name}"))
-        .bind(zone_id.as_deref().unwrap_or(&owner))
-        .bind(&project_id)
-        .bind(&lead.chat_id)
-        .bind(&owner)
-        .bind(now)
-        .bind(spec.to_string())
-        .execute(db)
-        .await?;
+        let sub = crate::tools::subchat::helper_chat(db, &lead.chat_id, Some(zone), &name, &spec, None).await?;
         let part = research::start(db, &sub, q, Some(ss), Some(sf), Some(false), false).await?;
         sqlx::query("UPDATE research_runs SET parent_run_id = ?2, subchat_id = ?3 WHERE id = ?1")
             .bind(&part.id)

@@ -3,7 +3,7 @@ import { EmptyState } from "@/components/common/EmptyState";
 import { CircleHelp, ChevronRight, FileDown, Flag, FolderOpen, PenLine, NotebookPen, Plus, Settings, Layers, Trash2, Tag as TagIcon, Check, Search, PanelLeftClose, PanelLeftOpen, Zap, Library, MessageSquare, SplitSquareHorizontal } from "lucide-react";
 import { startSideBySide } from "@/components/Home/SideBySide";
 import { openEverything } from "@/lib/everything";
-import { Popover, pointRect } from "@/components/common/Popover";
+import { Popover, menuPoint, pointRect } from "@/components/common/Popover";
 import { useApp } from "@/store/app";
 import { useShallow } from "zustand/react/shallow";
 import * as api from "@/lib/tauri";
@@ -112,7 +112,7 @@ export function Sidebar({ docked = false }: { docked?: boolean } = {}) {
   function openProjectMenu(e: React.MouseEvent, projectId: string) {
     e.preventDefault();
     e.stopPropagation();
-    setProjectMenu({ projectId, x: e.clientX, y: e.clientY });
+    setProjectMenu({ projectId, ...menuPoint(e) });
   }
 
   async function confirmDeleteProject(deleteChats: boolean) {

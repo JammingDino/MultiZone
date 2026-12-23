@@ -245,20 +245,25 @@ export function playSplash(canvas: HTMLCanvasElement | OffscreenCanvas, o: Play,
   const { at } = ANIMATIONS[o.name], [w, h] = boxFor(o.name, o.W, o.H);
   canvas.width = Math.round(w * o.dpr); canvas.height = Math.round(h * o.dpr);
   const c = canvas.getContext("2d") as C, col: Colours = { accent: rgbOf(c, o.accent, "#4f9cf9"), bg: rgbOf(c, o.bg, "#0b0d10"), light: o.light };
-  let going = false, leaving = false, start = 0, left = 0, last = -1, frames = 0;
+  let going = false, leaving = false, start = 0, left = 0, last = -1, frames = 0, told = false;
+  const draw = (t: number) => {
+    if (t === last) return;
+    last = t;
+    c.setTransform(o.dpr, 0, 0, o.dpr, 0, 0); c.clearRect(0, 0, w, h);
+    c.translate((w - o.W) / 2, (h - o.H) / 2);
+    drawSplash(c, o.name, t, o.W, o.H, col, o.calm);
+  };
+  const out = () => { if (!told) { told = true; drawn(); } };
   const frame = (now: number) => {
     if (going) start ||= now;
     if (leaving) left ||= now;
     const t = left ? at + (now - left) / 1000 : start ? Math.min(at, o.from + (now - start) / 1000) : o.from;
-    if (t !== last) {
-      last = t;
-      c.setTransform(o.dpr, 0, 0, o.dpr, 0, 0); c.clearRect(0, 0, w, h);
-      c.translate((w - o.W) / 2, (h - o.H) / 2);
-      drawSplash(c, o.name, t, o.W, o.H, col, o.calm);
-    }
-    if (++frames === 2) drawn(); // the one after the first: that one is out
+    draw(t);
+    if (++frames === 2) out(); // the one after the first: that one is out
     if (t < at + LEAVE) requestAnimationFrame(frame);
   };
   requestAnimationFrame(frame);
+  // A window nobody sees yet may get no frames at all: then the clock says so, or it would stay unseen.
+  setTimeout(() => { if (frames < 2) { draw(o.from); out(); } }, 150);
   return { go: () => { going = true; }, leave: () => { leaving = true; } };
 }
