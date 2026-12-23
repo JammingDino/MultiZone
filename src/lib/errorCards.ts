@@ -15,6 +15,14 @@ function said(messages: Message[], lane?: string): Message[] {
 /** Something of the answer is there to go on from, so the button says Resume. */
 export const keptSteps = (messages: Message[], lane?: string) => said(messages, lane).length > 0;
 
+/** What the "this run stopped" card says under its title, and its button. */
+export function goOnWords(reason: InterruptedRun["reason"], kept: boolean): { text: string; button: string } {
+  if (!kept) return { text: "Nothing had been answered yet. Try again asks it again.", button: "Try again" };
+  return reason === "stopped"
+    ? { text: "Continue picks up from above, including a stopped command's output.", button: "Continue" }
+    : { text: "Every step that finished is above. Resume carries on from the last one.", button: "Resume" };
+}
+
 /**
  * The host can't resume a refused request (not an outage) once a part of the answer was saved without a tool call:
  * it counts as answered, so a button would only take the card away.

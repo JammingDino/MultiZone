@@ -4,7 +4,7 @@ import { openConnections } from "@/lib/connections";
 import { HELD_TOO_LONG_MS, useApp } from "@/store/app";
 import { CHROME_QUIET, PRIMARY_ACTION } from "@/lib/chrome";
 import { failedAnswer } from "@/lib/errors";
-import { cannotResume, keptSteps, turnCards } from "@/lib/errorCards";
+import { cannotResume, goOnWords, keptSteps, turnCards } from "@/lib/errorCards";
 import { reportError } from "@/lib/reportError";
 import { laneZone } from "@/lib/grouping";
 import type { InterruptedRun } from "@/lib/types";
@@ -286,6 +286,7 @@ function InterruptedCard({ chatId, reason, kept }: { chatId: string; reason: Int
   const resume = useApp((s) => s.resumeRun);
   const dismiss = useApp((s) => s.dismissInterrupted);
   const [busy, setBusy] = useState(false);
+  const words = goOnWords(reason, kept);
   return (
     <div className="rounded-xl border border-amber-400/40 bg-amber-400/5 p-3.5" data-testid="interrupted-run">
       <div className="flex items-start gap-3">
@@ -295,9 +296,7 @@ function InterruptedCard({ chatId, reason, kept }: { chatId: string; reason: Int
             {reason === "stopped" ? "You stopped this run" : "This run was interrupted when MultiZone closed"}
           </div>
           <div className="mt-0.5 text-[0.8125rem] leading-snug text-[var(--color-text-muted)]">
-            {reason === "stopped"
-              ? "Continue picks up from above, including a stopped command's output."
-              : kept ? "Every step that finished is above. Resume carries on from the last one." : "Nothing had been answered yet. Try again asks it again."}
+            {words.text}
           </div>
           <div className="mt-3">
             <button
@@ -309,7 +308,7 @@ function InterruptedCard({ chatId, reason, kept }: { chatId: string; reason: Int
               className={CARD_PRIMARY}
             >
               <Play size={12} />
-              {reason === "stopped" ? "Continue" : kept ? "Resume" : "Try again"}
+              {words.button}
             </button>
           </div>
         </div>
