@@ -288,7 +288,30 @@ async fn load_board(db: &SqlitePool, id: &str) -> AppResult<Option<Doc>> {
     if opted_out(db, "project", project_id.as_deref()).await? {
         return Ok(None);
     }
-    Ok(Some(Doc { pieces: board_pieces(&title, &items, &pages, at), title, at, project_id }))
+    let mut pieces = board_pieces(&title, &items, &pages, at);
+    for nb in crate::notebook::list(db, Some(id)).await? {
+        // With pages of its own on the board, its words are among the items above.
+        if !items.contains(&format!("\"nb\":\"{}\"", nb.id)) { pieces.extend(notebook_pieces(&nb, at)); }
+    }
+    Ok(Some(Doc { pieces, title, at, project_id }))
+}
+
+/// A recording's words where only its card is on the board: each found at `nb:{notebook}:{ms}`, which opens the card at
+/// that line (its write-up has no `ms`).
+fn notebook_pieces(nb: &crate::notebook::Notebook, at: i64) -> Vec<Piece> {
+    let head = format!("nb:{}:", nb.id);
+    let mut out = vec![Piece { reference: head.clone(), at, text: format!("Notebook: {}", nb.title) }];
+    let s = nb.summary.clone().unwrap_or(Value::Null);
+    let mut say = |name: &str, text: Option<&str>| { if let Some(t) = text.map(str::trim).filter(|t| !t.is_empty()) { out.push(Piece { reference: head.clone(), at, text: format!("{name}{t}") }); } };
+    say("", s["summary"].as_str());
+    for d in s["decisions"].as_array().into_iter().flatten() { say("Decision: ", d.as_str()); }
+    for t in s["todos"].as_array().into_iter().flatten() { say("To-do: ", t["text"].as_str()); }
+    for e in &nb.entries { if e.is_reading() || e.is_note() { let r = e.reading(); say("", Some(if e.is_note() { &e.text } else { &r })); } }
+    for l in &nb.lines {
+        let ms = l["start"].as_i64().unwrap_or(0);
+        out.push(Piece { reference: format!("{head}{ms}"), at, text: format!("{} {}: {}", crate::notebook::clock(ms), l["name"].as_str().unwrap_or(""), l["text"].as_str().unwrap_or("")) });
+    }
+    out
 }
 
 /// A board's words: its title, page names, every item's text (notes, text,
@@ -1704,6 +1727,20 @@ mod tests {
         let old = parse_answer("[{\"kind\":\"todo\",\"text\":\"x\",\"ref\":1}]", 1);
         assert_eq!((old.facts.len(), old.people.len()), (1, 0));
         assert_eq!(parse_answer("nothing", 1), Found::default());
+    }
+
+    #[tokio::test]
+    async fn a_recordings_words_are_found_with_only_its_card_on_the_board() {
+        let db = SqlitePool::connect("sqlite::memory:").await.unwrap();
+        crate::db::MIGRATOR.run(&db).await.unwrap();
+        sqlx::query("INSERT INTO boards (id, title, created_at, updated_at) VALUES ('bd', 'Site', 0, 0)").execute(&db).await.unwrap();
+        sqlx::query("INSERT INTO notebooks (id, board_id, title, segments, summary, created_at, updated_at) VALUES ('nbk', 'bd', 'Visit', '[{\"start\":65000,\"end\":70000,\"speaker\":0,\"text\":\"The seals are worn.\"}]', '{\"summary\":\"Worn seals.\",\"decisions\":[],\"todos\":[]}', 0, 0)").execute(&db).await.unwrap();
+        let find = |d: Doc, w: &str| d.pieces.into_iter().filter(|p| p.text.contains(w)).map(|p| p.reference).collect::<Vec<_>>();
+        assert_eq!(find(load_board(&db, "bd").await.unwrap().unwrap(), "seals are worn"), ["nb:nbk:65000"]);
+        assert_eq!(find(load_board(&db, "bd").await.unwrap().unwrap(), "Worn seals"), ["nb:nbk:"]);
+        // Laid out on pages too: once, at the item.
+        sqlx::query("UPDATE boards SET items = '[{\"t\":\"text\",\"id\":\"nbk-1\",\"nb\":\"nbk\",\"s\":\"1:05 Speaker 1: The seals are worn.\"}]'").execute(&db).await.unwrap();
+        assert_eq!(find(load_board(&db, "bd").await.unwrap().unwrap(), "seals are worn"), ["nbk-1"]);
     }
 
     #[tokio::test]

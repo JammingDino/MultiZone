@@ -414,6 +414,8 @@ fn build_router(state: ApiState) -> Router {
         .route("/api/notebooks/:id", get(h::get_notebook).patch(h::update_notebook).delete(h::delete_notebook))
         .route("/api/notebooks/:id/audio", get(h::get_notebook_audio).put(h::set_notebook_audio).delete(h::delete_notebook_audio).layer(axum::extract::DefaultBodyLimit::max(560 * 1024 * 1024)))
         .route("/api/notebooks/:id/process", post(h::process_notebook))
+        .route("/api/notebooks/:id/card", post(h::place_notebook_card))
+        .route("/api/notebooks/:id/pages", post(h::lay_out_notebook))
         .route("/api/notebooks/:id/record", post(h::start_notebook_recording))
         .route("/api/notebooks/:id/record/stop", post(h::stop_notebook_recording))
         .route("/api/notebooks/:id/record/level", get(h::notebook_recording_level))

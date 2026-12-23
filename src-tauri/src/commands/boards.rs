@@ -504,7 +504,7 @@ pub(crate) fn keep_unknown(current: &str, items: String, knows: &Value) -> Strin
 }
 
 /// The kinds this app draws beside those (The Grid).
-const GRID_KINDS: &[&str] = &["chat", "goal", "widget", "window", "auto"];
+pub const GRID_KINDS: &[&str] = &["chat", "goal", "widget", "window", "auto", "notebook"];
 /// No board goes further than this from its middle, nor holds anything bigger (a guest's cursor has the same limit).
 const FAR: f64 = 1e7;
 
@@ -529,6 +529,7 @@ fn broken(it: &Value, knows: &Value) -> Option<String> {
         "auto" => (&["trigger"], &["x", "y", "w", "h"]),
         "widget" => (&["kind"], &["x", "y", "w", "h"]),
         "window" => (&["tab"], &["x", "y", "w", "h"]),
+        "notebook" => (&["notebook"], &["x", "y", "w", "h"]),
         _ if knows.as_array().is_some_and(|k| k.iter().any(|k| k == t)) => return None,
         _ => return Some(format!("there is no such kind of item; it is one of {}", [FIRST_KINDS, GRID_KINDS].concat().join(", "))),
     };
@@ -1620,12 +1621,12 @@ pub async fn add_window(db: &SqlitePool, id: &str, tab: &str, chat: &str, at: &V
     add_box(db, id, item, at, WINDOW).await
 }
 
-/// Puts `item` (a chat card, a widget or a window, without its place) on the board at `at`'s x, y, w, h, else in the next free place
+/// Puts `item` (a chat card, a widget, a window or a notebook, without its place) on the board at `at`'s x, y, w, h, else in the next free place
 /// of a grid of cards (four across) beside what is on the page.
-async fn add_box(db: &SqlitePool, id: &str, item: Value, at: &Value, size_of: (f64, f64)) -> AppResult<Value> {
+pub async fn add_box(db: &SqlitePool, id: &str, item: Value, at: &Value, size_of: (f64, f64)) -> AppResult<Value> {
     let size = |k: &str, d: f64| at[k].as_f64().filter(|v| v.is_finite() && *v >= 40.0 && *v <= 10_000.0).unwrap_or(d);
     let (w, h) = (size("w", size_of.0), size("h", size_of.1));
-    let boxed = |i: &Value| i["t"] == "chat" || i["t"] == "widget" || i["t"] == "window";
+    let boxed = |i: &Value| ["chat", "widget", "window", "notebook"].iter().any(|t| i["t"] == *t);
     for _ in 0..6 {
         let b = get(db, id).await?;
         let ids = crate::tools::boards::page_ids(&b.pages);
@@ -1647,7 +1648,7 @@ async fn add_box(db: &SqlitePool, id: &str, item: Value, at: &Value, size_of: (f
         for (k, v) in [("x", x), ("y", y), ("w", w), ("h", h)] { item[k] = json!(v); }
         crate::tools::boards::tag_page(std::slice::from_mut(&mut item), &ids, page);
         all.push(item.clone());
-        match update(db, id, &json!({ "items": all, "baseRev": b.updated_at, "knows": ["chat", "goal", "widget", "window"] })).await {
+        match update(db, id, &json!({ "items": all, "baseRev": b.updated_at, "knows": GRID_KINDS })).await {
             Err(AppError::Conflict(_)) => continue,
             r => return Ok(json!({ "board": r?, "item": item })),
         }
