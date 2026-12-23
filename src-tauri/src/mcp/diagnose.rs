@@ -65,11 +65,7 @@ fn on_path(program: &str) -> Option<PathBuf> {
     }
     #[cfg(windows)]
     {
-        match crate::util::program::resolve(program) {
-            Some(crate::util::program::Resolved::Exe(p))
-            | Some(crate::util::program::Resolved::Batch(p)) => Some(p),
-            None => None,
-        }
+        crate::util::program::resolve(program)
     }
     #[cfg(not(windows))]
     {

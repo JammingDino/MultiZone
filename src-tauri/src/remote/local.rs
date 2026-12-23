@@ -171,7 +171,7 @@ pub fn machine_name() -> &'static str {
             .or_else(|_| std::env::var("HOSTNAME"))
             .ok()
             .or_else(|| {
-                let out = std::process::Command::new("hostname").output().ok()?;
+                let out = crate::util::program::no_window(&mut std::process::Command::new("hostname")).output().ok()?;
                 Some(String::from_utf8_lossy(&out.stdout).trim().to_string())
             })
             .unwrap_or_default()

@@ -94,7 +94,7 @@ pub async fn prepare_for_transcription(bytes: Vec<u8>, file_name: &str) -> Prepa
     // `pipe:0` in, `pipe:1` out — nothing touches the disk. A dictation is a
     // recording of somebody's voice, and writing it to a temporary file leaves
     // a copy behind for the operating system to decide the lifetime of.
-    let spawned = tokio::process::Command::new(&program)
+    let spawned = crate::util::program::quiet(&program)
         .args([
             "-hide_banner",
             "-loglevel",

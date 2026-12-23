@@ -168,7 +168,7 @@ const BRIEF: &str = "You are the lead for a worker model doing a coding task. An
     lines: \"Go on.\", or what to fix, or what to try instead. Be specific. Do not write the code.";
 
 pub(crate) async fn diff(dir: Option<&str>) -> Option<String> {
-    let out = tokio::process::Command::new("git").args(crate::compete::plain_git(&["-C", dir?, "diff", "HEAD"])).output().await.ok()?;
+    let out = crate::util::program::quiet("git").args(crate::compete::plain_git(&["-C", dir?, "diff", "HEAD"])).output().await.ok()?;
     let s = String::from_utf8_lossy(&out.stdout).to_string();
     (!s.trim().is_empty()).then_some(s)
 }

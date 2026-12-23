@@ -17,6 +17,7 @@
 
 use serde::{Deserialize, Serialize};
 use std::path::{Path, PathBuf};
+use std::process::Stdio;
 use std::sync::{Mutex, OnceLock};
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
@@ -130,6 +131,30 @@ fn reap(r: &Rec) -> bool {
     {
         let _ = r;
         false
+    }
+}
+
+/// Kill a process and what it started, best effort. Call it while the process itself is still there: Windows has no process
+/// groups, and `taskkill /T` finds the rest by the parent they name. On Unix the process leads its own group
+/// (`process_group(0)`), which a negative pid stands for.
+pub fn kill_tree(pid: u32) {
+    #[cfg(windows)]
+    let (program, args) = ("taskkill", ["/PID".into(), pid.to_string(), "/T".into(), "/F".into()]);
+    #[cfg(not(windows))]
+    let (program, args) = ("kill", ["-KILL".to_string(), format!("-{pid}")]);
+    let mut cmd = std::process::Command::new(program);
+    super::program::no_window(&mut cmd).args(args).stdin(Stdio::null()).stdout(Stdio::null()).stderr(Stdio::null());
+    let _ = cmd.status();
+}
+
+/// [`kill_tree`] when dropped, unless disarmed (`.0 = None`): on a time limit, and when the call that ran the command is
+/// itself dropped (Stop, 0.23.2). Declare it after the child, so that it goes first.
+pub struct Tree(pub Option<u32>);
+impl Drop for Tree {
+    fn drop(&mut self) {
+        if let Some(pid) = self.0 {
+            kill_tree(pid);
+        }
     }
 }
 

@@ -11,16 +11,6 @@
 #[cfg(windows)]
 use std::path::{Path, PathBuf};
 
-/// How a resolved program must be launched.
-#[cfg(windows)]
-pub enum Resolved {
-    /// A real executable — spawn it directly.
-    Exe(PathBuf),
-    /// A batch shim — `CreateProcess` cannot execute these, so it must go
-    /// through `cmd.exe /C`.
-    Batch(PathBuf),
-}
-
 #[cfg(windows)]
 fn pathext() -> Vec<String> {
     std::env::var("PATHEXT")
@@ -31,29 +21,16 @@ fn pathext() -> Vec<String> {
         .collect()
 }
 
-#[cfg(windows)]
-fn classify(path: PathBuf) -> Resolved {
-    let is_batch = path
-        .extension()
-        .and_then(|e| e.to_str())
-        .map(|e| {
-            let e = e.to_ascii_lowercase();
-            e == "cmd" || e == "bat"
-        })
-        .unwrap_or(false);
-    if is_batch { Resolved::Batch(path) } else { Resolved::Exe(path) }
-}
-
 /// Find `program` on PATH, trying each PATHEXT extension in order.
 ///
 /// Returns `None` when nothing matches, so callers can fall through to spawning
 /// the bare name and surface the OS's own error.
 #[cfg(windows)]
-pub fn resolve(program: &str) -> Option<Resolved> {
-    // An explicit path needs no lookup, but may still be a batch file.
+pub fn resolve(program: &str) -> Option<PathBuf> {
+    // An explicit path needs no lookup.
     if program.contains('/') || program.contains('\\') {
         let p = Path::new(program);
-        return p.is_file().then(|| classify(p.to_path_buf()));
+        return p.is_file().then(|| p.to_path_buf());
     }
 
     let path_var = std::env::var_os("PATH")?;
@@ -63,7 +40,7 @@ pub fn resolve(program: &str) -> Option<Resolved> {
         for dir in std::env::split_paths(&path_var) {
             let cand = dir.join(program);
             if cand.is_file() {
-                return Some(classify(cand));
+                return Some(cand);
             }
         }
     }
@@ -74,30 +51,112 @@ pub fn resolve(program: &str) -> Option<Resolved> {
         for ext in &exts {
             let cand = dir.join(format!("{program}{ext}"));
             if cand.is_file() {
-                return Some(classify(cand));
+                return Some(cand);
             }
         }
     }
     None
 }
 
-/// Build a `tokio::process::Command` for `program`, routing batch shims through
-/// `cmd.exe`. Arguments are added by the caller as usual.
+/// Build a `tokio::process::Command` for `program`. A batch shim is spawned by its own path: std then runs `cmd.exe` itself
+/// and escapes every argument for it. `cmd /C <shim> "an argument"` loses the outer quotes, so a shim under
+/// `C:\Program Files` was not found.
 pub fn command(program: &str) -> tokio::process::Command {
     #[cfg(windows)]
-    {
-        match resolve(program) {
-            Some(Resolved::Batch(path)) => {
-                let mut c = tokio::process::Command::new("cmd.exe");
-                c.arg("/C").arg(path);
-                c
-            }
-            Some(Resolved::Exe(path)) => tokio::process::Command::new(path),
-            None => tokio::process::Command::new(program),
-        }
-    }
+    return tokio::process::Command::new(resolve(program).unwrap_or_else(|| program.into()));
     #[cfg(not(windows))]
-    {
-        tokio::process::Command::new(program)
+    tokio::process::Command::new(program)
+}
+
+/// No console window for a console program: the app has no console of its own, so Windows opens one for each it starts.
+pub fn no_window(cmd: &mut std::process::Command) -> &mut std::process::Command {
+    #[cfg(windows)]
+    std::os::windows::process::CommandExt::creation_flags(cmd, 0x0800_0000); // CREATE_NO_WINDOW
+    cmd
+}
+
+/// [`no_window`], on a new tokio command.
+pub fn quiet(program: impl AsRef<std::ffi::OsStr>) -> tokio::process::Command {
+    let mut c = tokio::process::Command::new(program);
+    no_window(c.as_std_mut());
+    c
+}
+
+/// Give a shell its arguments. What `cmd /C` is to run goes as it was written: std quotes for programs that read `\"` as a
+/// quote, and cmd doesn't, so a command with quotes in it broke.
+pub fn shell_args(cmd: &mut std::process::Command, prog: &str, args: &[String]) {
+    match cmd_line(prog, args) {
+        #[cfg(windows)]
+        Some(line) => std::os::windows::process::CommandExt::raw_arg(cmd, line),
+        _ => cmd.args(args),
+    };
+}
+
+/// With `/S`, cmd takes off the first and the last quote and runs what is between.
+fn cmd_line(prog: &str, args: &[String]) -> Option<String> {
+    match args {
+        [c, line] if prog == "cmd" && c == "/C" => Some(format!("/S /C \"{line}\"")),
+        _ => None,
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn cmd_gets_a_command_with_quotes_as_it_was_written() {
+        let args = |a: &[&str]| a.iter().map(|s| s.to_string()).collect::<Vec<_>>();
+        assert_eq!(cmd_line("cmd", &args(&["/C", r#""C:\a b\t.exe" -k "x y""#])).unwrap(), r#"/S /C ""C:\a b\t.exe" -k "x y"""#);
+        assert_eq!(cmd_line("bash", &args(&["-c", "x"])), None);
+        assert_eq!(cmd_line("cmd", &args(&[])), None);
+    }
+
+    #[cfg(windows)]
+    #[test]
+    fn cmd_runs_a_command_with_quotes() {
+        let mut c = std::process::Command::new("cmd");
+        shell_args(no_window(&mut c), "cmd", &["/C".into(), r#"echo "a b"& echo "c""#.into()]);
+        let out = String::from_utf8_lossy(&c.output().unwrap().stdout).into_owned();
+        assert_eq!(out.split_whitespace().collect::<Vec<_>>(), ["\"a", "b\"", "\"c\""]);
+    }
+
+    /// The lines of a source file that start a program which may open a console window.
+    fn bare_starts(text: &str) -> Vec<String> {
+        const NOT_ON_WINDOWS: [&str; 6] = ["\"ps\"", "\"kill\"", "\"df\"", "\"ifconfig\"", "\"/usr/bin/", "\"sh\""];
+        let lines: Vec<&str> = text.split("\nmod tests").next().unwrap().lines().collect();
+        let starts = lines.iter().enumerate().filter_map(|(i, l)| {
+            let program = l.split_once("Command::new(").filter(|_| !l.trim_start().starts_with("//"))?.1;
+            let near = lines[i.saturating_sub(1)..lines.len().min(i + 30)].join("\n");
+            let fine = ["creation_flags(", "no_window(", "#[cfg(not(windows))]", "// opens its own window"].iter().any(|s| near.contains(s));
+            (!fine && !NOT_ON_WINDOWS.iter().any(|n| program.starts_with(n))).then(|| format!("{}: {}", i + 1, l.trim()))
+        });
+        starts.collect()
+    }
+
+    /// Every program started on Windows is started without a console window.
+    #[test]
+    fn no_console_window_is_left_to_chance() {
+        fn rs(dir: &std::path::Path, out: &mut Vec<std::path::PathBuf>) {
+            for e in std::fs::read_dir(dir).unwrap().flatten() {
+                match e.path() {
+                    p if p.is_dir() => rs(&p, out),
+                    p if p.extension().is_some_and(|x| x == "rs") => out.push(p),
+                    _ => {}
+                }
+            }
+        }
+        assert_eq!(bare_starts("let o = Command::new(\"git\").output();\n").len(), 1);
+        assert!(bare_starts("let mut c = Command::new(\"git\");\nno_window(&mut c);\n").is_empty());
+        let mut files = Vec::new();
+        rs(&std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("src"), &mut files);
+        let bad: Vec<String> = files
+            .iter()
+            .flat_map(|f| {
+                let text = std::fs::read_to_string(f).unwrap();
+                bare_starts(&text).into_iter().map(|l| format!("{}: {l}", f.display())).collect::<Vec<_>>()
+            })
+            .collect();
+        assert!(bad.is_empty(), "start these with program::quiet or no_window:\n{}", bad.join("\n"));
     }
 }

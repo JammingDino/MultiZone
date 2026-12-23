@@ -378,14 +378,14 @@ async fn discard_copies(run: &Run) {
             for e in entries.flatten() {
                 if let Some(dir) = e.path().to_str() {
                     if let Some(p) = &run.project_dir {
-                        let _ = tokio::process::Command::new("git").args(super::plain_git(&["-C", p, "worktree", "remove", "--force", dir])).output().await;
+                        let _ = crate::util::program::quiet("git").args(super::plain_git(&["-C", p, "worktree", "remove", "--force", dir])).output().await;
                     }
                 }
             }
         }
         let _ = std::fs::remove_dir_all(root);
         if let Some(p) = &run.project_dir {
-            let _ = tokio::process::Command::new("git").args(super::plain_git(&["-C", p, "worktree", "prune"])).output().await;
+            let _ = crate::util::program::quiet("git").args(super::plain_git(&["-C", p, "worktree", "prune"])).output().await;
         }
     }
 }
@@ -1338,7 +1338,7 @@ pub async fn apply_diff(db: &SqlitePool, chat_id: &str, turn_id: &str, zone_id: 
     }
     let file = std::env::temp_dir().join(format!("multizone-compete-{}.patch", new_id()));
     std::fs::write(&file, patch)?;
-    let mut cmd = tokio::process::Command::new("git");
+    let mut cmd = crate::util::program::quiet("git");
     cmd.args(super::plain_git(&["apply", "--binary", "--whitespace=nowarn"]));
     if reverse {
         cmd.arg("-R");
