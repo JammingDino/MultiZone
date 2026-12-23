@@ -94,6 +94,32 @@ jobs:
           fi
           echo "release_id=$ID" >> "$GITHUB_OUTPUT"
 
+  # ── Type check, beside the builds ────────────────────────────────────────
+  #
+  # Its own job, so the three builds don't each spend half a minute on it.
+  # `bump-version` needs it: a type error still stops the release.
+  typecheck:
+    name: Type check
+    needs: check
+    if: needs.check.outputs.should_build == 'true'
+    runs-on: ubuntu-latest
+
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Setup Node 22
+        uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+
+      - name: Install JS dependencies
+        run: npm ci
+
+      - name: Type check
+        run: npx tsc -b
+
   # ── Build MSI + NSIS installer and publish a GitHub Release ──────────────
   build:
     name: Build & release
@@ -126,6 +152,11 @@ jobs:
         uses: swatinem/rust-cache@v2
         with:
           workspaces: src-tauri -> target
+
+      # The type check has a job of its own.
+      - name: Skip the repeated type check
+        shell: bash
+        run: npm pkg set scripts.build="vite build"
 
       - name: Build Tauri app and publish release
         uses: tauri-apps/tauri-action@v0
@@ -227,7 +258,7 @@ jobs:
             echo "whisper-server links a library users won't have"; exit 1
           fi
 
-      # The Windows job, the shortest, type-checks this commit; here it only costs time.
+      # The type check has a job of its own.
       - name: Skip the repeated type check
         run: npm pkg set scripts.build="vite build"
 
@@ -365,7 +396,7 @@ jobs:
           password=$KEY_PASSWORD
           EOF
 
-      # As in the macOS job: the Windows job type-checks this commit.
+      # The type check has a job of its own.
       - name: Skip the repeated type check
         if: steps.keys.outputs.signed == 'true'
         run: npm pkg set scripts.build="vite build"
@@ -415,7 +446,7 @@ jobs:
     # with the only way back a hand-edited version bump. A skipped Android job
     # (no keystore) still counts as success, which is what makes the secrets
     # optional rather than load-bearing.
-    needs: [check, build, android, macos]
+    needs: [check, typecheck, build, android, macos]
     runs-on: ubuntu-latest
     permissions:
       contents: write
