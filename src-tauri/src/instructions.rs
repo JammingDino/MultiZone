@@ -207,7 +207,8 @@ pub fn triggered(
         .as_str()?
         .trim()
         .to_string();
-    let file = crate::tools::filesystem::resolve_path(&raw, working_dir);
+    // As the file tools read it: `~/x`, `/x` and `project-name/x` can be a file of the project.
+    let file = crate::tools::filesystem::readings(&raw, working_dir).into_iter().find(|p| p.starts_with(&root))?;
 
     // Outermost first, matching `collect`, and stopping at the working
     // directory: a file two folders down picks up both folders' rules in the
@@ -412,6 +413,17 @@ mod tests {
             .expect("expected the directory's rules");
         assert!(note.contains("Never edit these by hand."));
         assert!(note.contains("Directory instructions"));
+    }
+
+    #[test]
+    fn a_file_named_another_way_fires_them_too() {
+        let t = Tree::new("named");
+        t.write("mz-sub/AGENTS.md", "Never edit these by hand.");
+        t.write("mz-sub/x.ts", "");
+        let dir = t.0.to_string_lossy().to_string();
+        for path in ["~/mz-sub/x.ts".to_string(), "/mz-sub/x.ts".into(), format!("{}/mz-sub/x.ts", t.0.file_name().unwrap().to_string_lossy())] {
+            assert!(triggered("read", &read(&path), Some(&dir), &mut HashSet::new()).is_some(), "{path}");
+        }
     }
 
     /// The point of the mechanism: it fires once. A model working through

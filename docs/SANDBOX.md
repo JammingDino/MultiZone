@@ -69,7 +69,9 @@ Phase 1 of [computer use](designs/computer-use.md), on the user's answers in [DE
   - the project folder (and, for a git worktree, its `.git/worktrees/<name>` and the main repository's `.git`, so `git commit` works);
   - folders added to the chat (the file tools' grants);
   - the temp folders (`/private/tmp` and the per-user `/var/folders/…` folder, which holds `T` and `C`), and `/dev`;
-  - tool caches: `~/.cargo`, `~/.rustup`, `~/.npm`, `~/.node-gyp`, `~/.cache`, `~/.yarn`, `~/.pnpm-store`, `~/.bun`, `~/.gradle`, `~/.m2`, `~/go/pkg`, `~/Library/Caches`, `~/Library/pnpm`, and whatever `CARGO_HOME`, `RUSTUP_HOME`, `npm_config_cache`, `XDG_CACHE_HOME`, `GRADLE_USER_HOME` point at.
+  - tool caches: `~/.cargo/registry` and `git` (and cargo's lock and list files), `~/.npm`, `~/.node-gyp`, `~/.cache`, `~/.yarn/berry`, `~/.pnpm-store`, `~/.bun/install/cache`, `~/.gradle`, `~/.m2`, `~/go/pkg`, `~/Library/Caches`, `~/Library/pnpm/store`, the same places under `CARGO_HOME`, and whatever `npm_config_cache`, `XDG_CACHE_HOME`, `GRADLE_USER_HOME` point at.
+
+  Folders that installed programs are started from are not writable (T246): `~/.cargo/bin`, `~/.rustup`, `~/.bun/bin`, `~/.yarn/bin`, `~/Library/pnpm`, and any folder on the app's own PATH that lies in a cache or the temp folder. So `cargo install`, `rustup toolchain install`, `bun add -g` and `pnpm add -g` fail in a sandboxed command, with the message that says how to allow the folder; builds in a project work as before. MCP servers that `npx`, `uvx`, `corepack` or `deno` download are kept in the app's own data folder (`mcp-cache`), not in the shared caches.
   
   Everything else in `$HOME` (dotfiles, other projects, Documents) is read-only to it. Children inherit the sandbox, so a compiler a build starts stays inside. `execute_code` runs from the project folder when sandboxed (unsandboxed it runs where it always did).
 - **When it is on.** The run's own switch, else the zone's, else the app's:
