@@ -149,20 +149,26 @@ async fn repo_map_tokens(db: &SqlitePool) -> usize {
 /// whoever is paying. Loop detection, which is on for everyone, is what catches
 /// the runaway *shape*.
 pub(crate) async fn max_session_tokens(db: &SqlitePool, chat_id: &str) -> i64 {
+    session_limit(db, chat_id, true).await
+}
+
+/// [`max_session_tokens`], or with `own` false what it would be without the chat's own limit.
+pub(crate) async fn session_limit(db: &SqlitePool, chat_id: &str, own: bool) -> i64 {
     // `Some(0)` is a real answer — "this session runs unmetered" — so it has to
     // beat the global default rather than read as unset.
     if let Ok(root) = crate::tools::teamwork::session_root(db, chat_id).await {
         // The chat's own limit, else its project's (0.20.0), else the global.
-        let own: Option<Option<i64>> = sqlx::query_scalar(
-            "SELECT COALESCE(c.spend_limit, p.spend_limit) FROM chats c
+        let limit: Option<Option<i64>> = sqlx::query_scalar(
+            "SELECT COALESCE(CASE WHEN ?2 THEN c.spend_limit END, p.spend_limit) FROM chats c
              LEFT JOIN projects p ON p.id = c.project_id WHERE c.id = ?1",
         )
         .bind(&root)
+        .bind(own)
         .fetch_optional(db)
         .await
         .ok()
         .flatten();
-        if let Some(limit) = own.flatten() {
+        if let Some(limit) = limit.flatten() {
             return limit.max(0);
         }
     }

@@ -228,7 +228,7 @@ pub const ROUTES: &[RouteDef] = &[
     r("DELETE", "/api/chats/:id/participant-messages", "Delete one participant's latest-round messages ({zoneId})"),
     r("POST", "/api/chats/:id/zone", "Set the chat's primary zone"),
     r("POST", "/api/chats/:id/smart", "Turn Smart chat routing on or off ({smart})"),
-    r("POST", "/api/chats/:id/spend-limit", "This session's token ceiling ({limit}: a number, 0 for unmetered, null to inherit the global default)"),
+    r("POST", "/api/chats/:id/spend-limit", "This session's token ceiling ({limit}: a number, 0 for unmetered, null to inherit the project's or the global default). Raising it is the user's to do, an agent's is refused; lowering it is fine"),
     r("POST", "/api/chats/:id/plan-mode", "Turn plan mode on or off for a chat ({on: bool})"),
     r("POST", "/api/chats/:id/plan-entry", "How the model may enter plan mode in this chat ({entry: \"auto\"|\"ask\"|\"manual\"|null}; null inherits the zone's approvals.planEntry, then the project's, then Settings → Runs → Plan mode)"),
     r("GET", "/api/chats/:id/plans", "Every plan this chat has proposed, approved or run. status: drafting, draft (waiting on the user), approved, executing, paused or stopped (a turn ended with steps left: paused by itself or a failure, read as \"Paused at n/m\"; stopped by Stop, read as \"Stopped at n/m\"), done, rejected, discarded, superseded"),
@@ -2194,10 +2194,14 @@ pub async fn set_chat_smart(
 /// unmetered, and `{}` — or a null — hands it back to the global default.
 pub async fn set_chat_spend_limit(
     State(st): State<ApiState>,
+    agent: Option<axum::Extension<crate::api::FromAgent>>,
     Path(id): Path<String>,
     Json(body): Json<Value>,
 ) -> ApiResult<StatusCode> {
     let limit = body.get("limit").and_then(Value::as_i64);
+    if agent.is_some() {
+        crate::api::credentials::chat_limit(&st.db, &id, limit).await?;
+    }
     commands::messages::set_chat_spend_limit(app_state(&st), id, limit).await?;
     Ok(NO_CONTENT)
 }
@@ -5465,6 +5469,7 @@ mod tests {
             ("list_dir", "agent_place_check(&st.db, &agent, &path).await?"), ("stat_path", "agent_place_check(&st.db, &agent, &path).await?"),
             ("upsert_library", "(entry.saved_here, entry.curated) = (false, false)"), ("start_chat_share", "agent_share_check(&st.db, &id, &b).await?"), ("update_chat_share", "agent_share_check(&st.db, &id, &b).await?"),
             ("start_board_share", "agent_share_check(&st.db, &id, &b).await?"), ("set_chat_guest_access", "if can_edit && agent.is_some()"),
+            ("set_chat_spend_limit", "credentials::chat_limit(&st.db, &id, limit).await?"),
             ("path_context", "agent_place_check(&st.db, &agent, &path).await?"), ("read_workspace_file", "agent_place_check(&st.db, &agent, &path).await?"),
         ] {
             let at = src.find(&format!("async fn {handler}(")).unwrap_or_else(|| panic!("no {handler}"));

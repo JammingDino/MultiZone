@@ -292,6 +292,20 @@ pub fn goal_cap(creating: bool, cap: Option<f64>) -> AppResult<()> {
     }
 }
 
+/// An agent's word on a chat's token limit: it may lower it, never raise it. 0 is no limit; `None` goes back to the project's or the app's.
+pub async fn chat_limit(db: &SqlitePool, chat_id: &str, limit: Option<i64>) -> AppResult<()> {
+    use crate::commands::messages::session_limit;
+    let now = session_limit(db, chat_id, true).await;
+    let asked = match limit {
+        Some(n) => n.max(0),
+        None => session_limit(db, chat_id, false).await,
+    };
+    if now > 0 && (asked == 0 || asked > now) {
+        return bad(format!("nothing was saved: a chat's token limit is raised by the user, in that chat; tell them it stopped at its limit. It is {now} now, and you may only lower it"));
+    }
+    Ok(())
+}
+
 /// An agent's trigger write: an automation's daily cap is never raised or removed, a webhook is never opened to the internet, and a stored mail password stays with its mail server.
 pub async fn trigger_input(db: &SqlitePool, t: &TriggerInput) -> AppResult<()> {
     if t.config.as_ref().is_some_and(|c| c["public"] == true) {
@@ -365,6 +379,35 @@ mod tests {
         let settings = json!({ "apiToken": "0123456789abcdef0123456789abcdef", "googleOAuthClient": client }).to_string();
         sqlx::query("INSERT OR REPLACE INTO settings (key, value) VALUES ('app_settings', ?1)").bind(settings).execute(&db).await.unwrap();
         db
+    }
+
+    /// The user's number is the most: the chat's own limit, else its project's, else the app's, for a sub-agent's chat too.
+    #[tokio::test]
+    async fn an_agent_lowers_a_chats_token_limit_and_never_raises_it() {
+        let db = db().await;
+        for q in [
+            "INSERT INTO zones (id, name, model, created_at, updated_at) VALUES ('z', 'Z', 'm', 0, 0)",
+            "INSERT INTO projects (id, name, spend_limit, created_at, updated_at) VALUES ('lim', 'L', 1000, 0, 0)",
+            "INSERT INTO chats (id, title, project_id, created_at, updated_at) VALUES ('w-lim', 'c', 'lim', 0, 0), ('w-free', 'c', NULL, 0, 0)",
+            "INSERT INTO chats (id, title, parent_chat_id, initiated_by_zone_id, created_at, updated_at) VALUES ('w-sub', 's', 'w-lim', 'z', 0, 0)",
+            "UPDATE settings SET value = json_set(value, '$.maxSessionTokens', 5000) WHERE key = 'app_settings'",
+        ] {
+            sqlx::query(q).execute(&db).await.unwrap();
+        }
+        // (the chat's own limit, what an agent asks for, whether it may)
+        for (own, asked, may) in [
+            (None, Some(500), true), (None, Some(1000), true), (None, None, true), (None, Some(1001), false), (None, Some(0), false),
+            (Some(200), Some(200), true), (Some(200), Some(201), false), (Some(200), None, false), (Some(200), Some(-1), false),
+            (Some(9000), None, true), (Some(0), Some(500), true), (Some(0), None, true),
+        ] {
+            sqlx::query("UPDATE chats SET spend_limit = ?1 WHERE id = 'w-lim'").bind(own).execute(&db).await.unwrap();
+            for chat in ["w-lim", "w-sub"] {
+                assert_eq!(chat_limit(&db, chat, asked).await.is_ok(), may, "{chat} {own:?} {asked:?}");
+            }
+        }
+        assert!(chat_limit(&db, "w-free", Some(4000)).await.is_ok());
+        let e = chat_limit(&db, "w-free", Some(6000)).await.unwrap_err().to_string();
+        assert!(e.contains("raised by the user") && e.contains("5000"), "{e}");
     }
 
     const SECRETS: [&str; 10] = [
