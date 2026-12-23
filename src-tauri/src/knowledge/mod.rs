@@ -613,7 +613,7 @@ pub async fn index_project(
                         dimensions = Some(v.len());
                     }
                     // Replace this document's chunks atomically.
-                    let mut tx = db.begin().await?;
+                    let mut tx = db.begin_with(crate::db::WRITE).await?;
                     still_current(&mut tx, &project).await?;
                     sqlx::query("DELETE FROM kb_chunks WHERE document_id = ?1")
                         .bind(&doc_id)
@@ -675,7 +675,7 @@ pub async fn index_project(
 
         summary.dimensions = dimensions;
         let now = now_ts();
-        let mut tx = db.begin().await?;
+        let mut tx = db.begin_with(crate::db::WRITE).await?;
         still_current(&mut tx, &project).await?;
         sqlx::query("UPDATE projects SET kb_dimensions = ?1, kb_indexed_at = ?2 WHERE id = ?3")
             .bind(dimensions.map(|d| d as i64))

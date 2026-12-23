@@ -1034,7 +1034,7 @@ async fn move_over(db: &SqlitePool, id: &str, items: String) -> String {
 }
 async fn try_move_over(db: &SqlitePool, id: &str, old: &str) -> AppResult<Option<String>> {
     let (new, found) = shelve_text(old.to_string());
-    let mut tx = db.begin().await?;
+    let mut tx = db.begin_with(crate::db::WRITE).await?;
     keep_pictures(&mut tx, id, &new, &found).await?;
     // Its revision stays: what it holds is the same, so open tabs and the phone carry on as they were.
     if sqlx::query("UPDATE boards SET items = ?2 WHERE id = ?1 AND items = ?3").bind(id).bind(&new).bind(old).execute(&mut *tx).await?.rows_affected() == 0 {

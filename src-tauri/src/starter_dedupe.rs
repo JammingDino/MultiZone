@@ -152,7 +152,7 @@ async fn dedupe(db: &SqlitePool, presets: &HashMap<String, LibraryEntry>) -> App
         }
         // Rows are oldest first: the first one pointed at, else the oldest.
         let keep = same.iter().zip(&pointed).find(|(_, p)| **p).map(|(z, _)| *z).unwrap_or(same[0]);
-        let mut tx = db.begin().await?;
+        let mut tx = db.begin_with(crate::db::WRITE).await?;
         for z in same.iter().filter(|z| z.id != keep.id) {
             for (table, col) in REFERENCES {
                 sqlx::query(&format!("UPDATE OR IGNORE {table} SET {col} = ?1 WHERE {col} = ?2"))

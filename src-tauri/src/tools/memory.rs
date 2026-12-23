@@ -539,7 +539,7 @@ pub async fn parent_ok(
 /// Delete one memory. A topic's children (hidden ones too) move up to its
 /// parent in the same transaction, so nothing goes with it. Returns their ids.
 pub async fn delete_node(db: &SqlitePool, id: &str) -> AppResult<Vec<String>> {
-    let mut tx = db.begin().await?;
+    let mut tx = db.begin_with(crate::db::WRITE).await?;
     let kids: Vec<String> = sqlx::query_scalar(
         "UPDATE memories SET parent_id = (SELECT parent_id FROM memories WHERE id = ?1)
          WHERE parent_id = ?1 RETURNING id",

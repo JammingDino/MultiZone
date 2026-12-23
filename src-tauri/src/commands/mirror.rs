@@ -680,6 +680,20 @@ fn parse_markdown(src: &str) -> ParsedChat {
     ParsedChat { title, zone, project, messages, asks_first }
 }
 
+fn read_markdown(path: &str) -> AppResult<ParsedChat> {
+    let src = std::fs::read_to_string(path).map_err(|e| crate::error::AppError::Invalid(format!("read {path}: {e}")))?;
+    Ok(parse_markdown(&src))
+}
+
+async fn project_named(db: &SqlitePool, name: Option<&str>) -> AppResult<Option<String>> {
+    Ok(sqlx::query_scalar("SELECT id FROM projects WHERE name = ?1 LIMIT 1").bind(name).fetch_optional(db).await?)
+}
+
+/// The project here that [`import_chat_from_markdown`] would put this file's chat in.
+pub(crate) async fn project_of_markdown(db: &SqlitePool, path: &str) -> AppResult<Option<String>> {
+    project_named(db, read_markdown(path)?.project.as_deref()).await
+}
+
 /// Read a mirrored `.md` file from disk and insert it as a new chat (new id, so
 /// it never clobbers an existing chat). The zone/project are matched by name
 /// when present; messages are recreated as user/assistant text turns.
@@ -688,9 +702,7 @@ pub async fn import_chat_from_markdown(
     state: State<'_, AppState>,
     path: String,
 ) -> AppResult<Chat> {
-    let src = std::fs::read_to_string(&path)
-        .map_err(|e| crate::error::AppError::Invalid(format!("read {path}: {e}")))?;
-    let parsed = parse_markdown(&src);
+    let parsed = read_markdown(&path)?;
 
     let zone_id: Option<String> = match &parsed.zone {
         Some(name) => sqlx::query_scalar("SELECT id FROM zones WHERE name = ?1 AND chat_id IS NULL LIMIT 1")
@@ -699,13 +711,7 @@ pub async fn import_chat_from_markdown(
             .await?,
         None => None,
     };
-    let project_id: Option<String> = match &parsed.project {
-        Some(name) => sqlx::query_scalar("SELECT id FROM projects WHERE name = ?1 LIMIT 1")
-            .bind(name)
-            .fetch_optional(&state.db)
-            .await?,
-        None => None,
-    };
+    let project_id = project_named(&state.db, parsed.project.as_deref()).await?;
 
     let chat_id = new_id();
     let now = now_ts();

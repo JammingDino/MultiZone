@@ -236,7 +236,7 @@ pub async fn read(args: &Value, ctx: &EngineCtx, sink: &StreamSink) -> AppResult
     if path.is_empty() {
         return Ok(json!({ "error": "app_read requires a 'path', e.g. /api/routes" }).to_string());
     }
-    call(ctx, sink, "GET", &normalize(path), None).await
+    call(ctx, sink, "", "GET", &normalize(path), None).await
 }
 
 pub async fn control(args: &Value, ctx: &EngineCtx, sink: &StreamSink, chat_id: &str, alone: bool) -> AppResult<String> {
@@ -261,7 +261,7 @@ pub async fn control(args: &Value, ctx: &EngineCtx, sink: &StreamSink, chat_id: 
     if alone && runs_unfenced(&path) {
         return Ok(json!({ "error": "a terminal opened this way runs outside the shell sandbox, so a sandboxed or unattended run can't start one or type into one; use `terminal_start` and `terminal_write`", "error_kind": "denied" }).to_string());
     }
-    call(ctx, sink, &method, &path, body).await
+    call(ctx, sink, chat_id, &method, &path, body).await
 }
 
 /// The user's own terminals: what runs in one is never sandboxed.
@@ -288,6 +288,7 @@ async fn in_automation(db: &sqlx::SqlitePool, chat_id: &str) -> bool {
 async fn call(
     ctx: &EngineCtx,
     sink: &StreamSink,
+    chat_id: &str,
     method: &str,
     path: &str,
     body: Option<Value>,
@@ -306,7 +307,7 @@ async fn call(
     }
 
     let (status, raw) =
-        match crate::api::call_in_process(sink.app().clone(), ctx, method, path, body).await {
+        match crate::api::call_in_process(sink.app().clone(), ctx, chat_id, method, path, body).await {
             Ok(out) => out,
             Err(e) => return Ok(json!({ "error": e.to_string() }).to_string()),
         };

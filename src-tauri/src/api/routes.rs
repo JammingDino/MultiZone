@@ -70,7 +70,7 @@ pub const ROUTES: &[RouteDef] = &[
     r("DELETE", "/api/providers/:id", "Delete a provider"),
     r("GET", "/api/providers/:id/models", "Models the provider advertises; 502 when it can't be reached or answers an error"),
     r("GET", "/api/zones", "Your zones. ?all=true adds those that belong to one chat ({chatId}; see POST /api/chats/:id/models)"),
-    r("POST", "/api/zones", "Create or update a zone. Its `toolsEnabled` (a JSON array as a string) lists tool group ids (file_system, shell_exec, …) and MCP tool ids; a name that is neither is refused with 400, listing the groups. Its `toolConfig` (a JSON string) takes `{\"file_system\": {\"line_numbers\": true}}` (the `read` tool numbers its lines like `cat -n`; absent follows the app setting `readLineNumbers`, on) and `\"edit_form\": \"flat\" | \"multi\" | \"auto\"` (multi, the default, offers `edit` with its `edits` array; flat offers only one path/old_text/new_text change per call; auto is flat for a Haiku model), `\"research\": \"always\"` to make every message to the zone a deep research run, as `/research` does for one message, and `\"agents\": \"auto\" | \"on_request\"`: on_request offers no sub-agent, teamwork or ask_zone tools and no Leader prompt section unless a message asks (`/agents`, or words like \"use sub-agents\"); leader zones and chats with a Multizone roster are exempt. A zone without the key follows app_settings `agentsDefault` (\"auto\" by default; PATCH /api/settings/app_settings). `\"lead\": {\"providerId\"?, \"model\"?, \"maxConsults\"?}` (leader and worker, off without the key) gives the zone a `consult_lead` tool: a lead on that provider and model (default the zone's provider, then that provider's default model) answers in a few lines after its plan, before its final answer, and by itself when the loop guard warns, at most maxConsults (default 4) times a turn. Each consult is a `consult_lead` tool call in GET /api/chats/:id/messages, its result `{lead, point, question, answer, usage: {promptTokens, completionTokens, costUsd}}`. `\"shell_sandbox\": \"unattended\" | \"always\" | \"off\"` runs bash, execute_code and terminal_* under the macOS shell sandbox (writes only in the project, chat folders, temp and tool caches; no reading of places with saved keys): unattended is on for scheduled runs, compete and their sub-agents; no key follows app_settings `shellSandbox` (\"unattended\" by default). A sandboxed result has `\"sandbox\": \"on\"`, and `sandbox_blocked` when a write was refused. `\"nudge_ask\": \"unattended\" | \"always\" | \"off\"`: when a reply with no tool call only asks leave (\"Shall I go ahead and edit the file?\") or describes what it would do, the run sends it back once to do it, in unattended runs (scheduled, goal, compete, sub-agents, API waits) by default; \"always\" also does so when the user's message was an instruction; \"off\" never. `\"tools_on_demand\": false` sends every tool group in full; true (or no key, following app_settings `toolsOnDemand`, on) sends the browser, terminal, render_graph, boards, schedule, google, app_control and smart_crawl groups as one line each in a `load_tools` function until the model loads one for the chat (docs/TOOLS_ON_DEMAND.md); CLI zones always get every tool. `\"mcp_tool_search\": \"off\" | \"auto\" | \"always\"` (default auto): when the zone's MCP tool definitions pass min(5% of the model's window, 8k tokens) (auto) or always, they go out as names by server plus one `tool_search` function (words, or `select:a,b`); found tools are loaded for the chat, and a call to a held-back one runs at once if its arguments are valid, else returns its schema. `\"secrets\": [names]` is which saved secrets the zone may use; app_control may not change that list or the zone's approval rules: leave them out and they stay"),
+    r("POST", "/api/zones", "Create or update a zone. Its `toolsEnabled` (a JSON array as a string) lists tool group ids (file_system, shell_exec, …) and MCP tool ids; a name that is neither is refused with 400, listing the groups. Its `toolConfig` (a JSON string) takes `{\"file_system\": {\"line_numbers\": true}}` (the `read` tool numbers its lines like `cat -n`; absent follows the app setting `readLineNumbers`, on) and `\"edit_form\": \"flat\" | \"multi\" | \"auto\"` (multi, the default, offers `edit` with its `edits` array; flat offers only one path/old_text/new_text change per call; auto is flat for a Haiku model), `\"research\": \"always\"` to make every message to the zone a deep research run, as `/research` does for one message, and `\"agents\": \"auto\" | \"on_request\"`: on_request offers no sub-agent, teamwork or ask_zone tools and no Leader prompt section unless a message asks (`/agents`, or words like \"use sub-agents\"); leader zones and chats with a Multizone roster are exempt. A zone without the key follows app_settings `agentsDefault` (\"auto\" by default; PATCH /api/settings/app_settings). `\"lead\": {\"providerId\"?, \"model\"?, \"maxConsults\"?}` (leader and worker, off without the key) gives the zone a `consult_lead` tool: a lead on that provider and model (default the zone's provider, then that provider's default model) answers in a few lines after its plan, before its final answer, and by itself when the loop guard warns, at most maxConsults (default 4) times a turn. Each consult is a `consult_lead` tool call in GET /api/chats/:id/messages, its result `{lead, point, question, answer, usage: {promptTokens, completionTokens, costUsd}}`. `\"shell_sandbox\": \"unattended\" | \"always\" | \"off\"` runs bash, execute_code and terminal_* under the macOS shell sandbox (writes only in the project, chat folders, temp and tool caches; no reading of places with saved keys): unattended is on for scheduled runs, compete and their sub-agents; no key follows app_settings `shellSandbox` (\"unattended\" by default). A sandboxed result has `\"sandbox\": \"on\"`, and `sandbox_blocked` when a write was refused. `\"nudge_ask\": \"unattended\" | \"always\" | \"off\"`: when a reply with no tool call only asks leave (\"Shall I go ahead and edit the file?\") or describes what it would do, the run sends it back once to do it, in unattended runs (scheduled, goal, compete, sub-agents, API waits) by default; \"always\" also does so when the user's message was an instruction; \"off\" never. `\"tools_on_demand\": false` sends every tool group in full; true (or no key, following app_settings `toolsOnDemand`, on) sends the browser, terminal, render_graph, boards, schedule, google, app_control and smart_crawl groups as one line each in a `load_tools` function until the model loads one for the chat (docs/TOOLS_ON_DEMAND.md); CLI zones always get every tool. `\"mcp_tool_search\": \"off\" | \"auto\" | \"always\"` (default auto): when the zone's MCP tool definitions pass min(5% of the model's window, 8k tokens) (auto) or always, they go out as names by server plus one `tool_search` function (words, or `select:a,b`); found tools are loaded for the chat, and a call to a held-back one runs at once if its arguments are valid, else returns its schema. `\"secrets\": [names]` is which saved secrets the zone may use; app_control may not change that list or the zone's approval rules: leave them out and they stay. app_control may lower a zone's maxTokens, never raise or remove it (a write replaces the whole zone, so send it along)"),
     r("GET", "/api/thinking-profile", "How `model` (on `providerId`) is asked to think: control, levels, a note"),
     r("DELETE", "/api/zones/:id", "Delete a zone"),
     r("POST", "/api/zones/:id/keep", "Keep a zone that belongs to one chat (a model asked side by side): it joins your zones, and still answers there"),
@@ -85,10 +85,10 @@ pub const ROUTES: &[RouteDef] = &[
     // Projects & tags
     r("GET", "/api/projects", "All projects"),
     r("GET", "/api/projects/schema", "What a project write accepts: every field, the allowed icons, preset colours, zones, approval keys, and an example"),
-    r("POST", "/api/projects", "Create a project ({name, icon, accentColor, directory, defaultZoneId, contextSnippet, approvals, spendLimit, ...}; see /api/projects/schema), or update one by id. A body from GET /api/projects/:id is accepted as it is: its read-only fields (kb*, createdAt, updatedAt) are ignored"),
+    r("POST", "/api/projects", "Create a project ({name, icon, accentColor, directory, defaultZoneId, contextSnippet, approvals, spendLimit, ...}; see /api/projects/schema), or update one by id. A body from GET /api/projects/:id is accepted as it is: its read-only fields (kb*, createdAt, updatedAt) are ignored. app_control may give a new project a spendLimit up to the limit in app_settings maxSessionTokens, and lower one, never raise or remove it"),
     r("GET", "/api/projects/:id", "One project"),
-    r("PATCH", "/api/projects/:id", "Change some of a project's fields; absent fields are kept, null clears one. `review` sets the project's reviewer ({enabled, providerId?, model?}; null follows app_settings reviewDefault) — see GET /api/chats/:id/reviews. A GET body works too: its read-only fields are ignored"),
-    r("DELETE", "/api/projects/:id", "Delete a project (?deleteChats=true also deletes its chats)"),
+    r("PATCH", "/api/projects/:id", "Change some of a project's fields; absent fields are kept, null clears one. `review` sets the project's reviewer ({enabled, providerId?, model?}; null follows app_settings reviewDefault) — see GET /api/chats/:id/reviews. A GET body works too: its read-only fields are ignored. app_control may lower spendLimit, never raise or remove it; a refused write saves none of its fields"),
+    r("DELETE", "/api/projects/:id", "Delete a project (?deleteChats=true also deletes its chats). Not through app_control while chats that would stay behind have a lower token limit from it"),
     r("GET", "/api/tags", "All tags"),
     r("POST", "/api/tags", "Create or update a tag"),
     r("DELETE", "/api/tags/:id", "Delete a tag"),
@@ -175,7 +175,7 @@ pub const ROUTES: &[RouteDef] = &[
     r("POST", "/api/goals/estimate", "Estimate a plan before starting it (read-only, from finished items like each one): {kind? (code|general), items: [{title, detail?, model?}], model?, maxWorkers?, capUsd?} → {items: [{lowMs, highMs, lowUsd, highUsd, basis (similar finished items), failShare} or {basis} when fewer than 3 are like it: no number], total: {lowMs, highMs (shared among the workers), lowUsd, highUsd (with the lead's usual share), estimated, of, partial, capLeftUsd, overCap (likely cost above the cap: a warning only)}}. GET /api/goals/:id has the same as `estimate` on the goal and on each unfinished item"),
     r("GET", "/api/goal-templates", "Goal templates: the 5 built in (id `builtin:…`, read-only: fix-tests, feature, tidy, research, draft) then yours, each {id, name, kind, description, finishLine, testCommand, capUsd, checkinMinutes, maxWorkers, leadZoneId, workerZoneId, workerModel, folder, items: [{title, detail}], builtin, uses (goals started from it), blanks (the `{{names}}` to fill in), history? ({finished, lowUsd, highUsd, lowMs, highMs} once two have finished)}"),
     r("POST", "/api/goal-templates", "Make a template: {name, description, kind? (code|general), finishLine?, testCommand?, capUsd?, checkinMinutes?, maxWorkers?, leadZoneId?, workerZoneId?, workerModel?, folder?, items?: [{title, detail?}]}; `from: <template id>` copies a template (a built-in too) first, and what else you give changes the copy. Text may hold `{{blanks}}`. 201 the template. An agent may make and change templates; deleting is the user's"),
-    r("PATCH", "/api/goal-templates/:id", "Change a template of yours (any field of POST, `items` replaces the list); 400 for a built-in one"),
+    r("PATCH", "/api/goal-templates/:id", "Change a template of yours (any field of POST, `items` replaces the list); 400 for a built-in one. app_control may lower capUsd, never raise or remove it"),
     r("DELETE", "/api/goal-templates/:id", "Delete a template of yours (400 for a built-in; refused through app_control: only the user deletes). 204"),
     r("POST", "/api/goals/:id/template", "Save a goal as a template: {name, keepFolder? (default false: the folder is left blank)}. Keeps its description, finish line, test command, cap, check-in interval, workers, zones, model and the plan's item titles (not results, branches or chats). 201 the template. Start a goal from one with POST /api/goals {templateId, params: {blank: value}, ...fields that win over the template's}: every blank needs a value, and a template's items become the starting plan"),
     r("GET", "/api/goals/summary", "The week's summary of all goals, from numbers only (read-only; ?week=2026-W51, Monday to Sunday in local time, default this week): {week, from, to (ms), prev, next (null for this week), finished, failed, open (still pending or working), goalsDone, cardsWaiting, spentUsd, activeMs (items finished that week), fixRounds, hitTryLimit, priciest: {goalId, goal, itemId, title, usd} or null, estimate: {scored, inRange, timeOverPct}, goals: [{goalId, title, spentUsd, activeMs, finished, failed}]}. A notice of it goes out Mondays 08:00 (app settings goalWeeklySummary, default true; goalWeeklyAt, HH:MM, default 08:00)"),
@@ -215,8 +215,8 @@ pub const ROUTES: &[RouteDef] = &[
     r("POST", "/api/study/cards/:id/review", "Grade a flashcard review ({grade: again|hard|good|easy}) and reschedule it"),
     r("POST", "/api/study/questions/:id/answer", "Answer a quiz question ({chosenIndex}) and record the attempt"),
     r("POST", "/api/runs/:id/render", "Fill a run's template. Body: { \"values\"? }. 400 naming any required parameter left empty"),
-    r("POST", "/api/chats", "Create a chat ({zoneId?, projectId?, title?}): it takes the project's default zone and context and the knowledge default (app_settings knowledgeDefaultEnabled, or the project's), as a chat made in the window does; without title it is \"New Chat\" until it is named"),
-    r("DELETE", "/api/chats/:id", "Delete a chat (a locked one needs {password} in the body). Its compete candidates and compete reviewer go with it; its other sub-agents stay"),
+    r("POST", "/api/chats", "Create a chat ({zoneId?, projectId?, title?}): it takes the project's default zone and context and the knowledge default (app_settings knowledgeDefaultEnabled, or the project's), as a chat made in the window does; without title it is \"New Chat\" until it is named. Not through app_control where the token limit would be higher than in the chat the agent is in"),
+    r("DELETE", "/api/chats/:id", "Delete a chat (a locked one needs {password} in the body). Its compete candidates and compete reviewer go with it; its other sub-agents stay. Not through app_control while those share a lower token limit of this chat's own"),
     r("POST", "/api/chats/:id/lock", "Lock a chat behind the app password, or re-lock it now if already locked (no body). Closes it everywhere it is open. Removing a lock and setting passwords are the user's, in the window. Every other /api/chats/:id/… route answers 423 for a locked chat, except to the paired device or browser tab that unlocked it"),
     r("POST", "/api/chats/:id/unlock", "Unlock a locked chat (or the lock covering a sub-chat) for this paired device or browser tab only: {\"password\"} → true, or false for a wrong one. Never the window's or anyone else's unlock, and not for the API token or app_control, which are refused. It closes again after the idle time (app setting chatLockIdleMinutes), with POST /api/chat-locks/activity {\"idle\":true}, on Lock now from anywhere, when the app restarts, and, for a browser tab on this machine, when the OS screen locks (macOS, Windows; not with chatLockIdleMinutes 0). Wrong passwords back off: 5 tries per device, then waits from 30 s doubling to 16 min"),
     r("GET", "/api/chat-locks", "Chat locks as the caller sees them: {appPasswordSet, unlocked: the lock roots this caller has open} — always [] for the API token"),
@@ -228,7 +228,7 @@ pub const ROUTES: &[RouteDef] = &[
     r("DELETE", "/api/chats/:id/participant-messages", "Delete one participant's latest-round messages ({zoneId})"),
     r("POST", "/api/chats/:id/zone", "Set the chat's primary zone"),
     r("POST", "/api/chats/:id/smart", "Turn Smart chat routing on or off ({smart})"),
-    r("POST", "/api/chats/:id/spend-limit", "This session's token ceiling ({limit}: a number, 0 for unmetered, null to inherit the project's or the global default). Raising it is the user's to do, an agent's is refused; lowering it is fine"),
+    r("POST", "/api/chats/:id/spend-limit", "This session's token ceiling ({limit}: a number, 0 for unmetered, null to inherit the project's or the global default). Raising it is the user's to do: app_control may only lower it"),
     r("POST", "/api/chats/:id/plan-mode", "Turn plan mode on or off for a chat ({on: bool})"),
     r("POST", "/api/chats/:id/plan-entry", "How the model may enter plan mode in this chat ({entry: \"auto\"|\"ask\"|\"manual\"|null}; null inherits the zone's approvals.planEntry, then the project's, then Settings → Runs → Plan mode)"),
     r("GET", "/api/chats/:id/plans", "Every plan this chat has proposed, approved or run. status: drafting, draft (waiting on the user), approved, executing, paused or stopped (a turn ended with steps left: paused by itself or a failure, read as \"Paused at n/m\"; stopped by Stop, read as \"Stopped at n/m\"), done, rejected, discarded, superseded"),
@@ -250,7 +250,7 @@ pub const ROUTES: &[RouteDef] = &[
     r("GET", "/api/chats/:id/pins", "What the model marked important in this chat (rolling context)"),
     r("DELETE", "/api/chats/:id/pins/:pinId", "Remove a marked-important note"),
     r("POST", "/api/chats/:id/compact", "Compact the chat's context ({method}: \"smart\" trims old tool output for free, \"summary\" has the model summarize). Answers {method, messages, note?}; note says why nothing changed, e.g. a chat too short to compact"),
-    r("POST", "/api/chats/:id/project", "Move the chat into a project ({projectId}), or out of one (projectId null)"),
+    r("POST", "/api/chats/:id/project", "Move the chat into a project ({projectId}), or out of one (projectId null). Not through app_control where its token limit would be higher"),
     r("POST", "/api/chats/:id/project-context", "Turn project context injection on or off for this chat ({enabled})"),
     r("POST", "/api/chats/:id/knowledge", "Turn the knowledge tool on or off for this chat ({enabled})"),
     r("GET", "/api/chats/:id/tags", "Tags on a chat, with their per-chat context toggles"),
@@ -265,7 +265,7 @@ pub const ROUTES: &[RouteDef] = &[
     r("GET", "/api/chats/:id/subagents", "The leader's sub-agent roster"),
     r("POST", "/api/chats/:id/subagents", "Replace the sub-agent roster"),
     r("GET", "/api/chats/:id/subchats", "The leader→sub-agent call tree"),
-    r("POST", "/api/chats/:id/branch", "Fork the chat at a message ({messageId}; optional scope: \"visible\" (default) for this thread, \"branches\" to also carry the branches and sub-agent runs from before the cut, \"all\" for the whole transcript and every child; standalone: true for a root chat rather than one nested under this; solo: true, from an answer in a multi-zone chat, makes a chat that goes on with one zone only (zoneId, else this chat's primary) and no perspectives)"),
+    r("POST", "/api/chats/:id/branch", "Fork the chat at a message ({messageId}; optional scope: \"visible\" (default) for this thread, \"branches\" to also carry the branches and sub-agent runs from before the cut, \"all\" for the whole transcript and every child; standalone: true for a root chat rather than one nested under this; solo: true, from an answer in a multi-zone chat, makes a chat that goes on with one zone only (zoneId, else this chat's primary) and no perspectives). A branch starts under its project's or the app's token limit; through app_control not where that is higher than the chat's own"),
     r("POST", "/api/chats/:id/regenerate", "Run a turn on the transcript as it stands: continues a stopped or unanswered turn, or answers the last message again. The last answer is kept, not replaced (DELETE /api/chats/:id/messages/from first to replace it); 409 while the chat is working; streams SSE unless ?wait=true"),
     r("POST", "/api/chats/:id/regenerate-participant", "Make one participant's answer to the last message again ({zoneId}: a zone answering beside the chat's own; left out: the chat's own). Its old answer is deleted when the new turn begins, so don't delete it first; the others stay. {resume: true} with a zoneId keeps what it had done and goes on from there. 409 while the chat is working, and then nothing is deleted"),
     r("GET", "/api/chats/:id/turn-state", "Whether the chat is running, an interrupted run it can resume (crash or provider outage), a failed answer still waiting for Retry (`failed`), its latest turn's loop-guard stops, the token limit that stopped it and is still in force (`spendStop` {spent, cap, midTurn, at}; set a higher limit, then POST /api/chats/:id/resume to go on), why an automation's daily limit stopped it (`stopNote` {text, at}), and asksFirst (Run once: it asks before anything with an effect, \"always\" or \"now\", until the user's next message)"),
@@ -422,7 +422,7 @@ pub const ROUTES: &[RouteDef] = &[
     r("GET", "/api/sync/status", "Phone sync status: {lastOk, lastAttempt, lastError, pulled, pushed, branched, running, blocked} — blocked says why this device does not sync (off, connected to the computer, no paired computer)"),
     r("GET", "/api/quick", "The quick assistant: {enabled, shortcut, registered, error, visible} — registered is false when another app owns the shortcut. Turn it on/off and change the shortcut with PATCH /api/settings/app_settings {\"quickAssistant\": bool, \"quickShortcut\": \"CmdOrCtrl+Shift+Space\"}"),
     r("POST", "/api/quick/window", "Show, hide or toggle the quick assistant window ({action: show|hide|toggle})"),
-    r("POST", "/api/quick/chat", "The chat the quick window types into: the newest empty Quick-tagged chat, or a new zone-less one (runs on the base zone) tagged Quick"),
+    r("POST", "/api/quick/chat", "The chat the quick window types into: the newest empty Quick-tagged chat, or a new zone-less one (runs on the base zone) tagged Quick. Through app_control only where its token limit is no higher than in the chat the agent is in"),
     r("POST", "/api/chats/:id/research", "Deep research with one agent: arm a research run ({question, searches?, fetches?, team?, send?}) and, unless send is false, start the turn that does it with the question as the message (app_control must pass send: false). The turn may only search (each search costs one of `searches`), read pages (each new page costs one of `fetches`; a read that gets nothing (an error status, a binary file, a timeout, a non-link) is not charged and does not count toward the requirement; a page already read, by the URL asked for or where it redirected, and `/dir/` and `/dir/index.html` alike, is not fetched again; pages are cut to their most relevant `researchExcerptChars`) and keep notes; it answers when the budget is spent (app_settings researchRequirement, default true: an earlier answer is sent back with what is left, until a valve lets it stand with stopReason dry (3 searches in a row found no new page), stuck (no search or page since the last send-back), nudges (8 sent back) or limit (the turn's last step); false: the budget is a ceiling and it may answer when its notes suffice), citing pages as [n], with the pages it read listed under the answer. Budgets default to app_settings researchSearches (8) and researchFetches (6), max 50. `team: true` (default app_settings researchTeam, false) is team research: the lead may call research_split once to divide the question into 2-4 parts, each researched in a sub-chat on the chat's zone, at most 3 at once, on a share of the same budget (split, not multiplied); the parts' pages are merged and de-duplicated into one numbered list and the lead reconciles them into the answer. Team research counts as asking for sub-agents in a zone set to only when asked. 201 with the run; 400 while the chat is already researching"),
     r("GET", "/api/chats/:id/research", "A chat's research runs, newest first: {id, question, status: queued|running|done|stopped, searches, maxSearches, fetches, maxFetches, queries, sources: [{n, url, title}], subQuestions, notes: [{text, sources}], stopReason, answerMessageId, team, parentRunId, subchatId, parts?: [run]}; a team lead carries its parts, and stopping it stops them. stopReason: answered (its answer stood), budget (the budget was spent, or Stop closed it; nothing is searched or read after that), stuck (it answered again without a search or page since being sent back: the window reads \"answered without using the rest of its budget\", not a failure), dry / nudges / limit (the requirement's other valves let an early answer stand), ended, interrupted, cancelled, replaced"),
     r("GET", "/api/research/:id", "One research run, as listed by GET /api/chats/:id/research: its progress, notes and sources"),
@@ -508,14 +508,14 @@ pub const ROUTES: &[RouteDef] = &[
     r("POST", "/api/chats/:id/zone-snapshot/refresh", "Re-take the chat's zone snapshot from the live zone ({zoneId?}); returns the new snapshot"),
     r("GET", "/api/usage/trends", "Plan trends per CLI from the usage history: {claude: {fiveHour: {opened, avgPeak, hitLimit} this week, weekly: {used, projected, unused, resetsAt, msLeft} | null (fractions; projected is this week's straight-line pace), dailyAvgPct: % of the weekly limit used a day, an average that adapts across days (recent days count most), projectedWeekPct: where the week ends if every day to the reset is average, headroomPct: the allowance left after that — the number to size background or scheduled work by, daily: [{day, pct, avgPct}] each day's rise and the average after it (last 28 days), byWeekday[7] (Mon first) and byHour[24]: rises in weekly use seen between turns under an hour apart, elsewhere: rises the app didn't see happen, sentences: [plain-English summary], nudge: {cli, unusedPct (the headroom), dailyAvgPct, projectedWeekPct, resetsAt, timeOfDay, sentence, templates: [{name, prompt}], suggestedRun} | null}}. The nudge appears when at least usageNudgeUnusedPct (30) of the weekly plan is projected unused with 12 h or more left, no enabled run on a zone of that CLI fires before the reset, and it was not dismissed this week; POST its suggestedRun (prompt swapped for a template if wanted) to /api/schedules to set it up. app_settings usageNudge (true) turns it off"),
     r("GET", "/api/usage/review", "The prompt a usage review starts with, as text: the trends and limits per CLI (weekly use, projection, unused, resets; 5-hour windows; use by weekday and hour), tokens by model over 30 days, and each project with its recent chats, then the ask for an optimised plan"),
-    r("POST", "/api/usage/review", "Start a usage review: a new chat titled \"Usage review · <day month time>\" (in {zoneId} if given, else the Quick-chat zone) whose first message is GET /api/usage/review's prompt; the turn streams as usual → {chatId}. The Usage page's Review my usage button"),
+    r("POST", "/api/usage/review", "Start a usage review: a new chat titled \"Usage review · <day month time>\" (in {zoneId} if given, else the Quick-chat zone) whose first message is GET /api/usage/review's prompt; the turn streams as usual → {chatId}. The Usage page's Review my usage button. Through app_control only where its token limit is no higher than in the chat the agent is in"),
     r("POST", "/api/usage/nudge/dismiss", "Hide a CLI's unused-plan nudge until its weekly reset: {cli} → {cli, snoozedUntil (s)}"),
     r("GET", "/api/stats", "Row counts: chats, messages, zones, projects, tags"),
     r("POST", "/api/data/vacuum", "Compact the database (VACUUM + PRAGMA optimize): { bytesBefore, bytesAfter }. Refused with 400 while any chat is running"),
     r("GET", "/api/settings/export", "A settings export, the file Settings → Data → Export writes: providers, zones (with their approval rules), skills, MCP servers, global memories, preferences (with the knowledge base's embedding provider and model, as `knowledge`) and theme (machine-local settings never). ?includeKeys=true puts provider API keys and MCP env/header values in (never for app_read); without it keys are left out and those values blanked, names kept"),
     r("POST", "/api/settings/export", "The same with a selection: {selection: {preferences, theme, memories, includeSecrets, providerIds, zoneIds, skillIds, mcpServerIds}}; an id list of null takes all of that kind"),
     r("POST", "/api/settings/import/plan", "What importing an export would do, written nowhere: {bundle} (or the export itself) → a row per item with disposition create (new), update (same id here) or skip (same name here; the local one wins), the provider and zone id maps, and zones whose provider can't be found, the preferences it would write (appSettings) and the machine-local ones it keeps from here instead (keptLocal: the API settings, openIn, restoreWindow, local paths). A file from an older version than this build has its values equal to 0.23.1's defaults dropped, since those files wrote every setting"),
-    r("POST", "/api/settings/import", "Import an export ({bundle}, or the export itself), following that plan: → counts per kind, skipped, failures and unresolved providers. A file without keys keeps the keys of providers and MCP servers it updates. app_control may not change the approval rules (app_settings approvals, autoApproveLevel, protectGit, or a zone's approvals), the web-picture settings (webPictures: \"show\" default, \"ask\" or \"never\"; webPictureSites: hosts that always show) or lengthen the chat-lock time this way. A file never ticks a saved secret for a zone: the zone's own list stays"),
+    r("POST", "/api/settings/import", "Import an export ({bundle}, or the export itself), following that plan: → counts per kind, skipped, failures and unresolved providers. A file without keys keeps the keys of providers and MCP servers it updates. app_control may not change the approval rules (app_settings approvals, autoApproveLevel, protectGit, or a zone's approvals), the web-picture settings (webPictures: \"show\" default, \"ask\" or \"never\"; webPictureSites: hosts that always show) or lengthen the chat-lock time this way. A file never ticks a saved secret for a zone: the zone's own list stays. Nor may app_control raise or remove a token or spending limit with it (maxSessionTokens, shareGuestDailyCapUsd, planUsagePauseAt, a zone's maxTokens)"),
     r("GET", "/api/library/source", "The library source (docs/PACKS.md → Library): a GitHub repo URL holding index.json and packs → {url} (empty: only the built-in library shows). Change with PUT {url}; an address that isn't a GitHub repo or http(s) folder is refused with 400"),
     r("PUT", "/api/library/source", "Set the library source ({url}; empty clears it) → {url}"),
     r("GET", "/api/library/packs", "Browse the library source → {source, name, packs: [{id, name, description, version, installedVersion (null: not installed), updateAvailable}], error (why it couldn't be read)}"),
@@ -528,9 +528,9 @@ pub const ROUTES: &[RouteDef] = &[
     r("POST", "/api/packs/link", "Open an install link as the OS does (docs/PACKS.md): {link: \"multizone://install?url=https://…/name.mzpack.json\"} fetches the pack (https only, 8 MB at most) and shows the usual install preview in the window; it installs nothing → {url, preview (as POST /api/packs/preview), pack}. 400 for a link that isn't an install link or an address that isn't https or a pack"),
     r("POST", "/api/packs/install", "Install a pack ({pack}, or the pack itself) as previewed: new ids every time (nothing here is overwritten), clashing names renamed, skills switched on, MCP servers on and connecting, automations paused, zones following the chat's model → {installed: [{kind, id, name}], renamed, failures}. Nothing blocks on a prompt; the preview is where it says what the pack brings. Its zones get no saved secrets: the user ticks them. MCP env and header values in it are left blank to fill in. app_control may not install a pack whose zones carry approval rules"),
     r("GET", "/api/settings/:key", "Read one settings row. app_settings comes without apiToken for a paired device or an agent"),
-    r("PUT", "/api/settings/:key", "Write one settings row ({value}: the row's JSON as a string). On app_settings a field of the wrong kind or outside its choices is refused, as with PATCH, and a paired device or an agent never changes apiToken (the stored one is kept). On the phone app, phone_mode (\"standalone\" | \"computer\") is \"Connect to my computer\", adopted at the app's next start"),
+    r("PUT", "/api/settings/:key", "Write one settings row ({value}: the row's JSON as a string). On app_settings a field of the wrong kind or outside its choices is refused, as with PATCH, and a paired device or an agent never changes apiToken (the stored one is kept). On the phone app, phone_mode (\"standalone\" | \"computer\") is \"Connect to my computer\", adopted at the app's next start. app_control may not raise or remove a limit this way, also not by leaving it out"),
     r("DELETE", "/api/settings/:key", "Delete one settings row, so it reads as its defaults again; 404 if there was none. app_control may not delete app_settings"),
-    r("PATCH", "/api/settings/:key", "Merge fields into a JSON settings row. On `app_settings` a field of the wrong kind for its default (fontSize: \"huge\"), or a value outside a field's fixed choices (sendKey is \"enter\" or \"ctrl_enter\"; the 400 names them), is refused with 400 and nothing is saved; null puts a field back to its default (e.g. {\"mode\":\"dark\"} on `theme`; on `app_settings`, {\"chatClickOpens\":\"tab\"|\"replace\"} sets whether clicking a chat opens a new tab, the default, or replaces the one on screen; {\"uiSizeAuto\":false} uses the sizes you set, uiFontSize (12 to 28 px; 16 is 100%) and fontSize for message text (10 to 32), in place of one that suits the screen each window is on (100% to 150%, the default); sending a size without uiSizeAuto sets it to false; {\"sideColumns\":\"share\"} lets the sidebar and the workspace grow with a very wide window, where by default (\"steady\") they stop growing at 1920 px of it (at 100%): GET /api/layout still gives their share of an ordinary one; {\"protectGit\":false} lets file edits reach inside .git folders, which are refused by default; {\"rescueTextCalls\":true} runs a tool call the model wrote out as text, off by default because text it only quotes looks the same; {\"sandboxReadAllow\":[\"~/.ssh/id_ed25519\"]} is the places with saved keys that sandboxed commands may read all the same (the whole list; each entry is one of the places they are kept out of, such as ~/.aws, or something in one, never wider; a sandboxed result that was refused names it as `sandbox_allow_place`), app_control may shorten it but not add to it, nor turn shellSandbox down, reviewQueue off, competeAutoPick on or planEntry looser, nor switch on apiEnabled, apiLan, apiServeUi or apiTailnetHttps or change apiBindAddress; {\"restoreWindow\":false} opens the main window at its default size and place instead of where it was last (on by default; read at launch); {\"searchJumpOpens\":\"tab\"|\"click\"} sets whether jumping to a message search result always opens a new tab, the default, or does what clicking a chat does; {\"changedFilesShow\":\"dropdown\"|\"tool\"} sets whether a turn's changed files are one collapsed dropdown at the end of the turn, the default, or listed under the tool call that made each change; {\"quickAssistant\":true|false, \"quickShortcut\":\"CmdOrCtrl+Shift+Space\"} switches the quick assistant's system-wide shortcut on (the default) or off and sets it, applied at once (GET /api/quick says whether it registered); {\"settingsOpenIn\":\"dialog\"|\"tab\"} sets whether Settings opens as a dialog, the default, or as a tab in the main column (a phone always gets the dialog; POST /api/layout/show {\"tab\":\"@settings\"} opens the tab once); {\"openIn\":\"window\"|\"browser\"} sets whether MultiZone opens in its own window, the default, or starts hidden in the tray and opens a tab in the default browser — applies from the next launch; {\"apiServeUi\":true|false} also serves the app itself on the network address while remote access (apiLan) is on, so a browser on another machine can open http://<this machine's IP>:<apiPort> and pair like a phone (default false; applies at once); {\"apiTailnetHttps\":true|false} serves the app to your own devices on Tailscale at https://<this computer>.<tailnet>.ts.net (a secure address, so the microphone, copy buttons and install-as-an-app work), through `tailscale serve` on port 443: your tailnet only, never Funnel, and only when nothing else is served on 443. Default false; applied at once while the API server is listening (it points at the API's address and follows it); GET /api/remote gives the address (tailnetUrl) or why not (tailnetError). Each browser still pairs, and one unused for 30 days is signed out. Off, the API stopping, or quitting removes only the serve config the app added. app_control may switch it off but not on; {\"chatLockIdleMinutes\": 0-1440} is how many minutes without activity before unlocked chats lock again, everywhere they are open (default 15; 0 never, which also keeps them open when the window goes to the tray). app_control may only make it shorter or switch it on from 0 — lengthening it or setting 0 is refused, here and through PUT, because loosening a lock is the user's, in Settings → Data → Chat locks). {\"homeWork\":false} leaves only the box on the home screen (default true: what needs you and your latest work under it); {\"homeLastLines\":false} lists chats there by name only (default true: the opening line of each one's newest message; never for a locked chat); {\"homeRows\":n} is how many rows that list has (default 0: 3 to 8, to fit the pane). The API server's own fields (apiEnabled, apiPort, apiToken, apiLan, apiBindAddress, apiDiscovery) are stored but take effect on the next start, and apiToken is refused from a paired device or an agent; rebinding the running server is window-only; on `ui`, the window's view state, followed live — collapsedProjects and collapsedBranches (id lists), sidebarTagFilter (tag ids: the sidebar lists only chats with any of them; [] or left out shows all), sidebarWidth and workspaceWidth (px), workspace.tab, terminalPanel.collapsed, planReviewList, forkScope, forkStandalone, study.quizMode (focus|list), study.deckMode (study|browse), study.padCols, study.sheetCols, study.sheetDensity (comfortable|compact), home.start (chat|side|research|goal|board|meeting: which start the home screen's box has picked; side is Side by side; it goes back to chat once one is made), home.models ([{\"providerId\":\"…\",\"model\":\"…\"}]: the models Side by side asks, in place of the two it would pick); a key left out is at its default"),
+    r("PATCH", "/api/settings/:key", "Merge fields into a JSON settings row. On `app_settings` a field of the wrong kind for its default (fontSize: \"huge\"), or a value outside a field's fixed choices (sendKey is \"enter\" or \"ctrl_enter\"; the 400 names them), is refused with 400 and nothing is saved; null puts a field back to its default (e.g. {\"mode\":\"dark\"} on `theme`; on `app_settings`, {\"chatClickOpens\":\"tab\"|\"replace\"} sets whether clicking a chat opens a new tab, the default, or replaces the one on screen; {\"uiSizeAuto\":false} uses the sizes you set, uiFontSize (12 to 28 px; 16 is 100%) and fontSize for message text (10 to 32), in place of one that suits the screen each window is on (100% to 150%, the default); sending a size without uiSizeAuto sets it to false; {\"sideColumns\":\"share\"} lets the sidebar and the workspace grow with a very wide window, where by default (\"steady\") they stop growing at 1920 px of it (at 100%): GET /api/layout still gives their share of an ordinary one; {\"protectGit\":false} lets file edits reach inside .git folders, which are refused by default; {\"rescueTextCalls\":true} runs a tool call the model wrote out as text, off by default because text it only quotes looks the same; {\"sandboxReadAllow\":[\"~/.ssh/id_ed25519\"]} is the places with saved keys that sandboxed commands may read all the same (the whole list; each entry is one of the places they are kept out of, such as ~/.aws, or something in one, never wider; a sandboxed result that was refused names it as `sandbox_allow_place`), app_control may shorten it but not add to it, nor turn shellSandbox down, reviewQueue off, competeAutoPick on or planEntry looser, nor switch on apiEnabled, apiLan, apiServeUi or apiTailnetHttps or change apiBindAddress; {\"restoreWindow\":false} opens the main window at its default size and place instead of where it was last (on by default; read at launch); {\"searchJumpOpens\":\"tab\"|\"click\"} sets whether jumping to a message search result always opens a new tab, the default, or does what clicking a chat does; {\"changedFilesShow\":\"dropdown\"|\"tool\"} sets whether a turn's changed files are one collapsed dropdown at the end of the turn, the default, or listed under the tool call that made each change; {\"quickAssistant\":true|false, \"quickShortcut\":\"CmdOrCtrl+Shift+Space\"} switches the quick assistant's system-wide shortcut on (the default) or off and sets it, applied at once (GET /api/quick says whether it registered); {\"settingsOpenIn\":\"dialog\"|\"tab\"} sets whether Settings opens as a dialog, the default, or as a tab in the main column (a phone always gets the dialog; POST /api/layout/show {\"tab\":\"@settings\"} opens the tab once); {\"openIn\":\"window\"|\"browser\"} sets whether MultiZone opens in its own window, the default, or starts hidden in the tray and opens a tab in the default browser — applies from the next launch; {\"apiServeUi\":true|false} also serves the app itself on the network address while remote access (apiLan) is on, so a browser on another machine can open http://<this machine's IP>:<apiPort> and pair like a phone (default false; applies at once); {\"apiTailnetHttps\":true|false} serves the app to your own devices on Tailscale at https://<this computer>.<tailnet>.ts.net (a secure address, so the microphone, copy buttons and install-as-an-app work), through `tailscale serve` on port 443: your tailnet only, never Funnel, and only when nothing else is served on 443. Default false; applied at once while the API server is listening (it points at the API's address and follows it); GET /api/remote gives the address (tailnetUrl) or why not (tailnetError). Each browser still pairs, and one unused for 30 days is signed out. Off, the API stopping, or quitting removes only the serve config the app added. app_control may switch it off but not on; {\"chatLockIdleMinutes\": 0-1440} is how many minutes without activity before unlocked chats lock again, everywhere they are open (default 15; 0 never, which also keeps them open when the window goes to the tray). app_control may only make it shorter or switch it on from 0 — lengthening it or setting 0 is refused, here and through PUT, because loosening a lock is the user's, in Settings → Data → Chat locks). {\"homeWork\":false} leaves only the box on the home screen (default true: what needs you and your latest work under it); {\"homeLastLines\":false} lists chats there by name only (default true: the opening line of each one's newest message; never for a locked chat); {\"homeRows\":n} is how many rows that list has (default 0: 3 to 8, to fit the pane). The API server's own fields (apiEnabled, apiPort, apiToken, apiLan, apiBindAddress, apiDiscovery) are stored but take effect on the next start, and apiToken is refused from a paired device or an agent; rebinding the running server is window-only; on `ui`, the window's view state, followed live — collapsedProjects and collapsedBranches (id lists), sidebarTagFilter (tag ids: the sidebar lists only chats with any of them; [] or left out shows all), sidebarWidth and workspaceWidth (px), workspace.tab, terminalPanel.collapsed, planReviewList, forkScope, forkStandalone, study.quizMode (focus|list), study.deckMode (study|browse), study.padCols, study.sheetCols, study.sheetDensity (comfortable|compact), home.start (chat|side|research|goal|board|meeting: which start the home screen's box has picked; side is Side by side; it goes back to chat once one is made), home.models ([{\"providerId\":\"…\",\"model\":\"…\"}]: the models Side by side asks, in place of the two it would pick); a key left out is at its default. app_control may lower maxSessionTokens (the token limit for every chat; 0 is none) and shareGuestDailyCapUsd, never raise or remove one"),
     // Remote access (0.17.0)
     r("GET", "/api/remote", "Whether the app is reachable from the network, on which address, and whether it is being advertised; tailnetUrl is the web app's https://<name>.ts.net address while Tailscale serves it (app_settings apiTailnetHttps), tailnetError why not"),
     r("GET", "/api/network-interfaces", "The addresses this machine could bind"),
@@ -550,9 +550,9 @@ pub const ROUTES: &[RouteDef] = &[
     r("GET", "/api/theme", "The appearance settings in force, with every field's type, range, default and meaning — and the CSS variables custom CSS should target"),
     r("PATCH", "/api/theme", "Change appearance: mode, accent, the palette colours (background · panels · hover · borders · text · muted text), background effect, glass, the gap between panes and their corner radius (paneGap 0–24, paneRadius 0–20, px), and custom CSS. Validated, and says what is wrong with a patch it rejects. On macOS with windowBlur none, windowOpacity is raised to at least 0.72 (here and in the slider), so muted text stays at 4.5:1 over any desktop"),
     r("POST", "/api/mirror", "Re-write every chat to the markdown mirror folder"),
-    r("POST", "/api/import/chats", "Import conversations from another app as chats: {path (a ChatGPT or Claude.ai export .zip or its conversations.json, or a Claude Code / Codex session .jsonl on this machine), zoneId?, projectId?, dryRun?}. Pictures in the export come along; a conversation already imported is skipped, so the same file twice adds nothing. → {found, imported, skipped, source, chatIds}"),
-    r("POST", "/api/import/chats/upload", "The same, for a file you hold rather than one on this machine: {name (the file name, so .zip/.json/.jsonl is known), data (its bytes, base64), zoneId?, projectId?, dryRun?}. Up to 256 MB"),
-    r("POST", "/api/mirror/import", "Import a markdown chat file on this machine as a new chat ({path})"),
+    r("POST", "/api/import/chats", "Import conversations from another app as chats: {path (a ChatGPT or Claude.ai export .zip or its conversations.json, or a Claude Code / Codex session .jsonl on this machine), zoneId?, projectId?, dryRun?}. Pictures in the export come along; a conversation already imported is skipped, so the same file twice adds nothing. → {found, imported, skipped, source, chatIds}. Not through app_control into a project (or outside one) where the token limit is higher than in the chat the agent is in"),
+    r("POST", "/api/import/chats/upload", "The same, for a file you hold rather than one on this machine: {name (the file name, so .zip/.json/.jsonl is known), data (its bytes, base64), zoneId?, projectId?, dryRun?}. Up to 256 MB. Not through app_control where POST /api/import/chats is not"),
+    r("POST", "/api/mirror/import", "Import a markdown chat file on this machine as a new chat ({path}), in the project the file names. Not through app_control where POST /api/import/chats is not"),
     r("GET", "/api/chats/:id/kept-edits", "Count your own versions of the chat's file kept in the mirror folder ({count}): locking or deleting the chat removes them (?branches=true counts its branches' too, as a lock does)"),
     r("GET", "/api/mirror/old", "Count the app's copies left in a folder the mirror used to write to (?dir=)"),
     r("DELETE", "/api/mirror/old", "Delete the app's copies from a folder the mirror used to write to (?dir=)"),
@@ -1229,6 +1229,7 @@ async fn agent_zone_check(db: &sqlx::SqlitePool, body: &mut commands::zones::Zon
         )));
     }
     body.tool_config = Some(kept);
+    crate::api::credentials::zone_limit(db, id, body.max_tokens).await?;
     agent_zone_fence_check(db, id, body.tool_config.as_deref()).await?;
     // So is whether an unattended run may put a browser window on their screen.
     let stored: Option<String> = sqlx::query_scalar("SELECT tool_config FROM zones WHERE id = ?1").bind(id).fetch_optional(db).await.map_err(|e| ApiError(e.into()))?;
@@ -1392,8 +1393,9 @@ pub async fn delete_library(
 
 // ── Projects & tags ──────────────────────────────────────────────────────────
 
-/// Refuse an agent's project write that changes the project's approval rules.
+/// Refuse an agent's project write that raises its token limit or changes its approval rules.
 async fn agent_project_check(st: &ApiState, input: &commands::projects::ProjectInput) -> Result<(), ApiError> {
+    crate::api::credentials::project_limit(&st.db, input.id.as_deref(), input.spend_limit).await?;
     let Some(incoming) = &input.approvals else { return Ok(()) }; // left out: kept
     let incoming = match incoming {
         Some(Value::String(s)) => Some(s.clone()),
@@ -1468,9 +1470,13 @@ pub struct DeleteProjectQuery {
 
 pub async fn delete_project(
     State(st): State<ApiState>,
+    agent: Option<axum::Extension<crate::api::FromAgent>>,
     Path(id): Path<String>,
     Query(q): Query<DeleteProjectQuery>,
 ) -> ApiResult<StatusCode> {
+    if agent.is_some() {
+        crate::api::credentials::project_deleted(&st.db, &id, q.delete_chats.unwrap_or(false)).await?;
+    }
     commands::projects::delete_project(app_state(&st), id, q.delete_chats).await?;
     Ok(NO_CONTENT)
 }
@@ -1496,11 +1502,23 @@ pub async fn all_chat_tags(State(st): State<ApiState>) -> ApiResult<Response> {
 
 // ── Chats ────────────────────────────────────────────────────────────────────
 
+/// Refuse an agent a new chat where more may be spent than in the one it is in.
+async fn agent_makes_chat(st: &ApiState, agent: &Option<axum::Extension<crate::api::FromAgent>>, project: Option<&str>) -> Result<(), ApiError> {
+    if let Some(axum::Extension(crate::api::FromAgent(from))) = agent {
+        crate::api::credentials::chat_made(&st.db, from, project.filter(|p| !p.is_empty())).await?;
+    }
+    Ok(())
+}
+
 pub async fn delete_chat(
     State(st): State<ApiState>,
+    agent: Option<axum::Extension<crate::api::FromAgent>>,
     Path(id): Path<String>,
     body: Option<Json<Value>>,
 ) -> ApiResult<StatusCode> {
+    if agent.is_some() {
+        crate::api::credentials::chat_deleted(&st.db, &id).await?;
+    }
     // A locked chat needs its password: `{"password": "…"}` in the body.
     let password = body.as_ref().and_then(|b| b.get("password")).and_then(Value::as_str).map(String::from);
     commands::chats::delete_chat(st.app.clone(), app_state(&st), id, password).await?;
@@ -1750,7 +1768,10 @@ pub async fn create_goal_template(State(st): State<ApiState>, Json(body): Json<V
     Ok((StatusCode::CREATED, Json(commands::goals::create_goal_template(app_state(&st), body).await?)).into_response())
 }
 
-pub async fn update_goal_template(State(st): State<ApiState>, Path(id): Path<String>, Json(body): Json<Value>) -> ApiResult<Response> {
+pub async fn update_goal_template(State(st): State<ApiState>, agent: Option<axum::Extension<crate::api::FromAgent>>, Path(id): Path<String>, Json(body): Json<Value>) -> ApiResult<Response> {
+    if agent.is_some() {
+        crate::api::credentials::template_cap(&st.db, &id, &body).await?;
+    }
     Ok(Json(commands::goals::update_goal_template(app_state(&st), id, body).await?).into_response())
 }
 
@@ -2208,9 +2229,13 @@ pub async fn set_chat_spend_limit(
 
 pub async fn set_chat_project(
     State(st): State<ApiState>,
+    agent: Option<axum::Extension<crate::api::FromAgent>>,
     Path(id): Path<String>,
     Json(body): Json<Value>,
 ) -> ApiResult<StatusCode> {
+    if agent.is_some() {
+        crate::api::credentials::chat_moved(&st.db, &id, s(&body, "projectId").as_deref()).await?;
+    }
     commands::chats::set_chat_project(st.app.clone(), app_state(&st), id, s(&body, "projectId")).await?;
     Ok(NO_CONTENT)
 }
@@ -2315,9 +2340,14 @@ pub async fn subchat_tree(
 
 pub async fn branch_chat(
     State(st): State<ApiState>,
+    agent: Option<axum::Extension<crate::api::FromAgent>>,
     Path(id): Path<String>,
     Json(body): Json<Value>,
 ) -> ApiResult<Response> {
+    if let Some(axum::Extension(crate::api::FromAgent(from))) = &agent {
+        let with_branches = commands::chats::ForkScope::parse(s(&body, "scope").as_deref()).carries_children();
+        crate::api::credentials::chat_branched(&st.db, from, &id, with_branches).await?;
+    }
     let chat = commands::chats::branch_chat(
         app_state(&st),
         id,
@@ -3485,7 +3515,8 @@ pub async fn quick_window(State(st): State<ApiState>, Json(body): Json<Value>) -
     Ok(Json(commands::quick::quick_window(st.app.clone(), app_state(&st), action).await?).into_response())
 }
 
-pub async fn quick_chat(State(st): State<ApiState>) -> ApiResult<Response> {
+pub async fn quick_chat(State(st): State<ApiState>, agent: Option<axum::Extension<crate::api::FromAgent>>) -> ApiResult<Response> {
+    agent_makes_chat(&st, &agent, None).await?;
     Ok(Json(commands::quick::quick_chat(st.app.clone(), app_state(&st)).await?).into_response())
 }
 
@@ -4142,7 +4173,8 @@ pub async fn usage_trends(State(st): State<ApiState>) -> ApiResult<Response> {
 }
 
 /// `POST /api/usage/review {zoneId?}`: start a "Usage review" chat and answer `{chatId}`.
-pub async fn usage_review(State(st): State<ApiState>, body: Option<Json<Value>>) -> ApiResult<Response> {
+pub async fn usage_review(State(st): State<ApiState>, agent: Option<axum::Extension<crate::api::FromAgent>>, body: Option<Json<Value>>) -> ApiResult<Response> {
+    agent_makes_chat(&st, &agent, None).await?;
     let zone_id = body.and_then(|Json(b)| b["zoneId"].as_str().map(str::to_string));
     let chat_id = crate::usage_review::start(&st.app, zone_id).await?;
     Ok(Json(json!({ "chatId": chat_id })).into_response())
@@ -4410,28 +4442,36 @@ fn review_loosened(incoming: &serde_json::Map<String, Value>, current: &Value) -
     incoming.get("mcpCommandReview").is_some_and(|v| current.get("mcpCommandReview") != Some(v) && v.as_str() != Some("ask"))
 }
 
-const SPEND_KEYS: [&str; 3] = ["modelPrices", "shareGuestDailyCapUsd", "planUsagePauseAt"];
+const SPEND_KEYS: [&str; 4] = ["maxSessionTokens", "modelPrices", "shareGuestDailyCapUsd", "planUsagePauseAt"];
 
 /// What in an agent's `app_settings` write would let more be spent. Every cap is counted with `modelPrices`, so a lowered price is a raised cap.
-fn spending_loosened(incoming: &serde_json::Map<String, Value>, current: &Value) -> Option<&'static str> {
+fn spending_loosened(incoming: &serde_json::Map<String, Value>, current: &Value) -> Option<String> {
+    use crate::api::credentials::raises;
     let now = |k: &str| current.get(k).unwrap_or(&Value::Null);
+    let tokens = |v: &Value| Some(commands::messages::app_limit(v)).filter(|n| *n > 0);
+    let limit = tokens(now("maxSessionTokens"));
+    if incoming.get("maxSessionTokens").is_some_and(|v| raises(limit, tokens(v))) {
+        return Some(format!("raising or removing the token limit for every chat ({} now; you may lower it)", limit.unwrap_or_default()));
+    }
     if let Some(new) = incoming.get("modelPrices") {
         let old = now("modelPrices").as_object();
         if old.is_some_and(|o| o.iter().any(|(model, price)| new.get(model) != Some(price))) {
-            return Some("changing or removing a model's price (send the prices already set as they are, with any new ones)");
+            return Some("changing or removing a model's price (send the prices already set as they are, with any new ones)".into());
         }
         let paid = |p: &Value| ["input", "output"].iter().all(|k| p.get(*k).and_then(Value::as_f64).is_some_and(|n| n > 0.0));
         if new.as_object().is_some_and(|n| n.iter().any(|(model, price)| old.is_none_or(|o| !o.contains_key(model)) && !paid(price))) {
-            return Some("pricing a model as free");
+            return Some("pricing a model as free".into());
         }
     }
-    let guest = |v: &Value| v.as_f64().unwrap_or(1.0);
-    if incoming.get("shareGuestDailyCapUsd").is_some_and(|v| guest(v) > guest(now("shareGuestDailyCapUsd"))) {
-        return Some("raising what a guest may spend a day");
+    // As a share reads it: unset or below 0 is the default.
+    let guest = |v: &Value| v.as_f64().filter(|n| *n >= 0.0).unwrap_or(1.0);
+    let most = guest(now("shareGuestDailyCapUsd"));
+    if incoming.get("shareGuestDailyCapUsd").is_some_and(|v| raises(Some(most), Some(guest(v)))) {
+        return Some(format!("raising what a guest may spend a day (${most} now)"));
     }
     let pause = now("planUsagePauseAt").as_f64();
-    if pause.is_some_and(|at| incoming.get("planUsagePauseAt").is_some_and(|v| v.as_f64().is_none_or(|n| n > at))) {
-        return Some("pausing later, or never, on plan usage");
+    if incoming.get("planUsagePauseAt").is_some_and(|v| raises(pause, v.as_f64())) {
+        return Some(format!("pausing later, or never, on plan usage ({}% now)", pause.unwrap_or_default()));
     }
     None
 }
@@ -4541,6 +4581,7 @@ pub async fn import_settings(
             if !same_rules(row.item.get("approvals").and_then(Value::as_str), existing.as_deref()) {
                 return Err(agent_rules_refused("A zone's approval rules"));
             }
+            crate::api::credentials::zone_limit(&st.db, &row.target_id, row.item.get("maxTokens").and_then(Value::as_i64)).await?;
             agent_zone_fence_check(&st.db, &row.target_id, row.item.get("toolConfig").and_then(Value::as_str)).await?;
         }
     }
@@ -4765,8 +4806,11 @@ pub async fn delete_old_mirror_copies(
     Ok(Json(json!({ "deleted": n })).into_response())
 }
 
-pub async fn import_chats(State(st): State<ApiState>, Json(body): Json<Value>) -> ApiResult<Response> {
+pub async fn import_chats(State(st): State<ApiState>, agent: Option<axum::Extension<crate::api::FromAgent>>, Json(body): Json<Value>) -> ApiResult<Response> {
     let dry = b(&body, "dryRun").unwrap_or(false);
+    if !dry {
+        agent_makes_chat(&st, &agent, s(&body, "projectId").as_deref()).await?;
+    }
     let rep = commands::chat_import::import_file(&st.db, &required(&body, "path")?, s(&body, "zoneId"), s(&body, "projectId"), dry).await?;
     if rep.imported > 0 && !dry {
         use tauri::Emitter;
@@ -4775,7 +4819,7 @@ pub async fn import_chats(State(st): State<ApiState>, Json(body): Json<Value>) -
     Ok(Json(rep).into_response())
 }
 
-pub async fn import_chats_upload(State(st): State<ApiState>, Json(mut body): Json<Value>) -> ApiResult<Response> {
+pub async fn import_chats_upload(State(st): State<ApiState>, agent: Option<axum::Extension<crate::api::FromAgent>>, Json(mut body): Json<Value>) -> ApiResult<Response> {
     let dry = b(&body, "dryRun").unwrap_or(false);
     let name = required(&body, "name")?;
     // Moved out of the body rather than cloned: it can be a couple of hundred MB.
@@ -4783,6 +4827,9 @@ pub async fn import_chats_upload(State(st): State<ApiState>, Json(mut body): Jso
         Some(Value::String(d)) if !d.is_empty() => d,
         _ => return Err(ApiError(crate::error::AppError::Invalid("'data' is required".into()))),
     };
+    if !dry {
+        agent_makes_chat(&st, &agent, s(&body, "projectId").as_deref()).await?;
+    }
     let rep = commands::chat_import::import_upload(&st.db, &name, data, s(&body, "zoneId"), s(&body, "projectId"), dry).await?;
     if rep.imported > 0 && !dry {
         use tauri::Emitter;
@@ -4793,8 +4840,13 @@ pub async fn import_chats_upload(State(st): State<ApiState>, Json(mut body): Jso
 
 pub async fn import_markdown(
     State(st): State<ApiState>,
+    agent: Option<axum::Extension<crate::api::FromAgent>>,
     Json(body): Json<Value>,
 ) -> ApiResult<Response> {
+    if agent.is_some() {
+        let project = commands::mirror::project_of_markdown(&st.db, &required(&body, "path")?).await?;
+        agent_makes_chat(&st, &agent, project.as_deref()).await?;
+    }
     let chat =
         commands::mirror::import_chat_from_markdown(app_state(&st), required(&body, "path")?)
             .await?;
@@ -5328,8 +5380,9 @@ mod tests {
     #[test]
     fn an_agent_may_tighten_spending_never_loosen_it() {
         let price = |i: f64| json!({ "input": i, "output": 2.0 });
-        let current = json!({ "modelPrices": { "a": price(1.0) }, "shareGuestDailyCapUsd": 2, "planUsagePauseAt": 0.9 });
+        let current = json!({ "modelPrices": { "a": price(1.0) }, "shareGuestDailyCapUsd": 2, "planUsagePauseAt": 0.9, "maxSessionTokens": 5000 });
         let w = |v: Value| spending_loosened(v.as_object().unwrap(), &current).is_some();
+        assert!(!w(json!({ "maxSessionTokens": 5000 })) && !w(json!({ "maxSessionTokens": 100 })));
         assert!(!w(json!({ "theme": "x" })) && !w(json!({ "shareGuestDailyCapUsd": 1, "planUsagePauseAt": 0.5 })));
         assert!(!w(json!({ "modelPrices": { "a": price(1.0), "b": price(3.0) } })), "a new price beside the old");
         for bad in [
@@ -5338,13 +5391,20 @@ mod tests {
             json!({ "modelPrices": null }),
             json!({ "modelPrices": { "a": price(1.0), "b": price(0.0) } }),
             json!({ "shareGuestDailyCapUsd": 5 }),
+            json!({ "maxSessionTokens": 5001 }),
+            json!({ "maxSessionTokens": 0 }),
+            json!({ "maxSessionTokens": -1 }),
+            json!({ "maxSessionTokens": 100.5 }),
+            json!({ "maxSessionTokens": null, "theme": "x" }),
             json!({ "planUsagePauseAt": null }),
             json!({ "planUsagePauseAt": 0.95 }),
         ] {
             assert!(w(bad.clone()), "{bad}");
         }
         assert!(spending_loosened(json!({ "shareGuestDailyCapUsd": 1.5 }).as_object().unwrap(), &json!({})).is_some(), "above the default");
-        assert!(spending_loosened(json!({ "modelPrices": null, "shareGuestDailyCapUsd": null, "planUsagePauseAt": null }).as_object().unwrap(), &json!({})).is_none());
+        assert!(spending_loosened(json!({ "shareGuestDailyCapUsd": -1 }).as_object().unwrap(), &json!({ "shareGuestDailyCapUsd": 0.5 })).is_some(), "read as the default");
+        assert!(spending_loosened(json!({ "maxSessionTokens": 9 }).as_object().unwrap(), &json!({ "maxSessionTokens": 7 })).unwrap().contains("7 now"));
+        assert!(spending_loosened(json!({ "maxSessionTokens": 9, "modelPrices": null, "shareGuestDailyCapUsd": null, "planUsagePauseAt": null }).as_object().unwrap(), &json!({})).is_none());
     }
 
     #[test]
@@ -5430,7 +5490,7 @@ mod tests {
             std::fs::write(root.join(d).join("a.txt"), "x").unwrap();
         }
         sqlx::query("INSERT INTO projects (id, name, directory, created_at, updated_at) VALUES ('p', 'P', ?1, 0, 0)").bind(root.join("mine").to_string_lossy().as_ref()).execute(&db).await.unwrap();
-        let agent = Some(axum::Extension(crate::api::FromAgent));
+        let agent = Some(axum::Extension(crate::api::FromAgent("c".into())));
         for (path, ok) in [("mine/a.txt", true), ("mine", true), ("other/a.txt", false), ("other", false), ("mine/../other/a.txt", false)] {
             let path = root.join(path).to_string_lossy().into_owned();
             assert_eq!(agent_place_check(&db, &agent, &path).await.is_ok(), ok, "{path}");
@@ -5470,13 +5530,20 @@ mod tests {
             ("list_dir", "agent_place_check(&st.db, &agent, &path).await?"), ("stat_path", "agent_place_check(&st.db, &agent, &path).await?"),
             ("upsert_library", "(entry.saved_here, entry.curated) = (false, false)"), ("start_chat_share", "agent_share_check(&st.db, &id, &b).await?"), ("update_chat_share", "agent_share_check(&st.db, &id, &b).await?"),
             ("start_board_share", "agent_share_check(&st.db, &id, &b).await?"), ("set_chat_guest_access", "if can_edit && agent.is_some()"),
-            ("set_chat_spend_limit", "credentials::chat_limit(&st.db, &id, limit).await?"),
+            ("set_chat_spend_limit", "credentials::chat_limit(&st.db, &id, limit).await?"), ("set_chat_project", "credentials::chat_moved(&st.db, &id,"), ("branch_chat", "credentials::chat_branched(&st.db, from, &id, with_branches).await?"),
+            ("delete_chat", "credentials::chat_deleted(&st.db, &id).await?"), ("delete_project", "credentials::project_deleted(&st.db, &id,"), ("agent_project_check", "credentials::project_limit(&st.db,"),
+            ("upsert_project", "agent_project_check(&st, &body).await?"), ("patch_project", "agent_project_check(&st, &input).await?"), ("agent_makes_chat", "credentials::chat_made(&st.db, from,"),
+            ("quick_chat", "agent_makes_chat(&st, &agent, None).await?"), ("usage_review", "agent_makes_chat(&st, &agent, None).await?"), ("import_chats", "agent_makes_chat(&st, &agent,"),
+            ("import_chats_upload", "agent_makes_chat(&st, &agent,"), ("import_markdown", "agent_makes_chat(&st, &agent,"), ("agent_settings_check", "spending_loosened(incoming, &current)"),
+            ("agent_zone_check", "credentials::zone_limit(db, id, body.max_tokens).await?"), ("import_settings", "credentials::zone_limit(&st.db, &row.target_id,"), ("update_goal_template", "credentials::template_cap(&st.db, &id, &body).await?"),
+            ("resume_goal", "credentials::goal_cap(false, cap)?"), ("create_goal", "credentials::goal_cap(true,"), ("upsert_trigger", "credentials::trigger_input(&st.db, &t).await?"),
             ("path_context", "agent_place_check(&st.db, &agent, &path).await?"), ("read_workspace_file", "agent_place_check(&st.db, &agent, &path).await?"),
         ] {
             let at = src.find(&format!("async fn {handler}(")).unwrap_or_else(|| panic!("no {handler}"));
             let body = &src[at..at + src[at..].find("\n}\n").unwrap()];
             assert!(body.contains(call), "{handler}: {call}");
         }
+        assert!(include_str!("mod.rs").contains("credentials::chat_made(&st.db, from, body.project_id.as_deref()).await?"), "create_chat");
     }
 
     /// Security review 2: an agent edits a zone, but never ticks a secret for it.
@@ -5512,7 +5579,7 @@ mod tests {
         assert!(write("off", Some(r#"{"shell_sandbox":"off","read_only":true}"#)).await.is_ok(), "as the user left it");
         assert!(write("on", Some("{}")).await.is_err(), "leaving it out is turning it down");
         // Nor through the settings row that holds their names.
-        let agent = Some(axum::Extension(crate::api::FromAgent));
+        let agent = Some(axum::Extension(crate::api::FromAgent("c".into())));
         assert!(agent_secrets_row_check(&agent, "user_secrets").is_err());
         assert!(agent_secrets_row_check(&None, "user_secrets").is_ok() && agent_secrets_row_check(&agent, "theme").is_ok());
     }
@@ -5533,7 +5600,7 @@ mod tests {
     fn the_api_token_is_hidden_from_an_agent_and_a_device_only() {
         use crate::remote::DeviceAuth;
         // An agent's call carries the static token's auth as well as its own mark.
-        let agent = Some(axum::Extension(crate::api::FromAgent));
+        let agent = Some(axum::Extension(crate::api::FromAgent("c".into())));
         let window = || Some(axum::Extension(DeviceAuth::Static));
         let tab = Some(axum::Extension(DeviceAuth::LocalBrowser("tab".into())));
         assert!(token_hidden("app_settings", &agent, &window()));
@@ -5559,7 +5626,7 @@ mod tests {
             link: Some("multizone://pair?host=192.168.1.5&port=8765&code=042317".into()),
             attempts: vec![],
         };
-        let told = serde_json::to_value(&pairing_reply(Some(axum::Extension(crate::api::FromAgent)), view()).0).unwrap();
+        let told = serde_json::to_value(&pairing_reply(Some(axum::Extension(crate::api::FromAgent("c".into()))), view()).0).unwrap();
         assert!(!told.to_string().contains("042317") && !told.to_string().contains("multizone://"), "{told}");
         assert_eq!(told["offer"]["expiresAt"], 5, "it can still say a code is up");
         let told = serde_json::to_value(&pairing_reply(None, view()).0).unwrap();

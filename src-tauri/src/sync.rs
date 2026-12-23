@@ -232,7 +232,7 @@ async fn apply_since(db: &SqlitePool, changes: &[Change], origin: Option<&str>, 
             sqlx::query_as("SELECT \"from\", \"table\" FROM pragma_foreign_key_list(?1)").bind(*t).fetch_all(db).await?;
         info.insert(t.to_string(), (columns(db, t).await?, fks));
     }
-    let mut tx = db.begin().await?;
+    let mut tx = db.begin_with(crate::db::WRITE).await?;
     // The triggers read this; inside our write transaction no other writer sees it.
     sqlx::query("UPDATE sync_meta SET origin = ?1 WHERE id = 1").bind(origin).execute(&mut *tx).await?;
     if let Some(seen) = seen {

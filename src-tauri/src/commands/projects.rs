@@ -409,7 +409,7 @@ pub async fn project_schema(db: &SqlitePool) -> AppResult<Value> {
                 "planEntry": ["auto", "ask", "manual"],
                 "competeAutoPick": "boolean: the compete lead's pick is applied without asking (over app_settings competeAutoPick); a deny list still asks"
             },
-            "spendLimit": "integer tokens per session for chats with no limit of their own; 0 = unmetered, null = global default",
+            "spendLimit": "integer tokens per session for chats with no limit of their own; 0 = unmetered, null = global default. An agent may set one up to the limit in force and lower it; raising or removing it is the user's",
             "review": "the reviewer: {enabled: boolean, providerId?: provider id from GET /api/providers, model?: string}, or null to follow app_settings reviewDefault (off by default). When on, each agent response here that changed files is checked in the background by a read-only agent (read, grep, glob) on that provider and model — by default the answering zone's provider on its side model — and a card under the response lists what it found, with a Fix prompt for the user to send"
         },
         "icons": shipped_icons(),

@@ -8,6 +8,7 @@
 //! somewhere else either. The window, scripts and paired devices don't pass here.
 
 use crate::commands::mcp::McpServerInput;
+use crate::commands::messages::{limit_from, limit_in, max_session_tokens};
 use crate::commands::packs::{QUERY, SECRET};
 use crate::commands::providers::ProviderInput;
 use crate::db::models::{McpServer, Provider};
@@ -292,16 +293,104 @@ pub fn goal_cap(creating: bool, cap: Option<f64>) -> AppResult<()> {
     }
 }
 
-/// An agent's word on a chat's token limit: it may lower it, never raise it. 0 is no limit; `None` goes back to the project's or the app's.
+/// Whether an agent's `asked` is more than the limit in force, where `None` is no limit. Every token and money limit an
+/// agent may lower but never raise or remove is compared here.
+pub fn raises<T: PartialOrd>(now: Option<T>, asked: Option<T>) -> bool {
+    now.is_some_and(|n| asked.is_none_or(|a| a > n))
+}
+
+/// [`raises`] for tokens as they are stored (0 is no limit), as the refusal an agent reads.
+pub fn tokens_not_raised(now: i64, asked: i64, what: &str, who_raises: &str) -> AppResult<()> {
+    let limit = |n: i64| (n > 0).then_some(n);
+    if raises(limit(now), limit(asked)) {
+        let asked = limit(asked).map_or("no limit".into(), |n| n.to_string());
+        return bad(format!("nothing was saved: {what} is {now} tokens now, and this would make it {asked}. You may lower a limit, never raise or remove it; {who_raises}"));
+    }
+    Ok(())
+}
+
+const IN_CHAT: &str = "the user can raise it, in that chat: tell them if it stopped there";
+
+/// An agent's word on a chat's own token limit. 0 is no limit; `None` goes back to the project's or the app's.
 pub async fn chat_limit(db: &SqlitePool, chat_id: &str, limit: Option<i64>) -> AppResult<()> {
-    use crate::commands::messages::session_limit;
-    let now = session_limit(db, chat_id, true).await;
-    let asked = match limit {
-        Some(n) => n.max(0),
-        None => session_limit(db, chat_id, false).await,
-    };
-    if now > 0 && (asked == 0 || asked > now) {
-        return bad(format!("nothing was saved: a chat's token limit is raised by the user, in that chat; tell them it stopped at its limit. It is {now} now, and you may only lower it"));
+    let (own, project) = limit_from(db, chat_id).await;
+    let (now, asked) = (limit_in(db, own, project.as_deref()).await, limit_in(db, limit, project.as_deref()).await);
+    tokens_not_raised(now, asked, "the chat's token limit", IN_CHAT)
+}
+
+/// An agent moves a chat to a project, or out of one: the limit of the place it goes to counts there.
+pub async fn chat_moved(db: &SqlitePool, chat_id: &str, project: Option<&str>) -> AppResult<()> {
+    // A sub-agent's chat runs under the chat it works for, wherever it is itself.
+    if crate::tools::teamwork::session_root(db, chat_id).await? != chat_id {
+        return Ok(());
+    }
+    let (own, from) = limit_from(db, chat_id).await;
+    tokens_not_raised(limit_in(db, own, from.as_deref()).await, limit_in(db, own, project).await, "the chat's token limit", "the user can move it, or raise its limit in that chat")
+}
+
+/// An agent in the chat `from` makes a chat in `project` (none: outside every project): not where more may be spent than in its own.
+pub async fn chat_made(db: &SqlitePool, from: &str, project: Option<&str>) -> AppResult<()> {
+    let (now, there) = (max_session_tokens(db, from).await, limit_in(db, None, project).await);
+    tokens_not_raised(now, there, "the token limit of the chat you are in", "the user can make the chat there, or raise the limit in yours")
+}
+
+/// An agent in the chat `from` branches `chat_id`, `with_branches` its own branches too: a copy starts under its place's limit, not the chat's own.
+pub async fn chat_branched(db: &SqlitePool, from: &str, chat_id: &str, with_branches: bool) -> AppResult<()> {
+    let copied: Vec<(String, Option<String>)> = sqlx::query_as(
+        "WITH RECURSIVE down(id) AS (SELECT ?1 UNION SELECT c.id FROM chats c JOIN down ON c.parent_chat_id = down.id WHERE ?2)
+         SELECT id, project_id FROM chats WHERE id IN (SELECT id FROM down) AND (id = ?1 OR initiated_by_zone_id IS NULL)",
+    )
+    .bind(chat_id)
+    .bind(with_branches)
+    .fetch_all(db)
+    .await?;
+    for (id, project) in &copied {
+        chat_made(db, from, project.as_deref()).await?;
+        let (now, there) = (max_session_tokens(db, id).await, limit_in(db, None, project.as_deref()).await);
+        tokens_not_raised(now, there, "the token limit of the chat you would branch", "the user can branch it, or raise its limit in that chat")?;
+    }
+    Ok(())
+}
+
+/// An agent deletes a chat: its sub-agents' chats stay, each then under its own place's limit.
+pub async fn chat_deleted(db: &SqlitePool, chat_id: &str) -> AppResult<()> {
+    let now = max_session_tokens(db, chat_id).await;
+    // A competition's candidates go with it.
+    let stay: Vec<(Option<i64>, Option<String>)> = sqlx::query_as("SELECT spend_limit, project_id FROM chats WHERE parent_chat_id = ?1 AND initiated_by_zone_id IS NOT NULL AND work_dir IS NULL").bind(chat_id).fetch_all(db).await?;
+    for (own, project) in &stay {
+        tokens_not_raised(now, limit_in(db, *own, project.as_deref()).await, "the token limit its sub-agents' chats share", "the user can delete the chat")?;
+    }
+    Ok(())
+}
+
+/// An agent's project write: up to the limit in force there, which for a new project is the app's.
+pub async fn project_limit(db: &SqlitePool, id: Option<&str>, limit: Option<Option<i64>>) -> AppResult<()> {
+    let Some(limit) = limit else { return Ok(()) }; // left out: kept
+    let (now, asked) = (limit_in(db, None, id).await, limit_in(db, limit, None).await);
+    tokens_not_raised(now, asked, "the token limit for a chat in this project", "the user can raise it, in the project's settings. Send spendLimit of that or less, or leave it out")
+}
+
+/// An agent deletes a project: the chats that stay (`with_chats` false) run under the app's limit from then on.
+pub async fn project_deleted(db: &SqlitePool, id: &str, with_chats: bool) -> AppResult<()> {
+    let under_it: i64 = sqlx::query_scalar("SELECT COUNT(*) FROM chats WHERE project_id = ?1 AND spend_limit IS NULL AND (parent_chat_id IS NULL OR initiated_by_zone_id IS NULL)").bind(id).fetch_one(db).await?;
+    if with_chats || under_it == 0 {
+        return Ok(());
+    }
+    tokens_not_raised(limit_in(db, None, Some(id)).await, limit_in(db, None, None).await, "the token limit its chats run under", "the user can delete the project")
+}
+
+/// An agent's zone write or import: an answer's `maxTokens` is a limit too.
+pub async fn zone_limit(db: &SqlitePool, id: &str, max_tokens: Option<i64>) -> AppResult<()> {
+    let now: Option<i64> = sqlx::query_scalar("SELECT max_tokens FROM zones WHERE id = ?1").bind(id).fetch_optional(db).await?.flatten();
+    tokens_not_raised(now.unwrap_or(0), max_tokens.unwrap_or(0), "the zone's maxTokens", "the user can raise it, in the zone's settings. A write replaces the whole zone, so send maxTokens of that or less")
+}
+
+/// An agent's change to a goal template: a goal started from it takes its cap.
+pub async fn template_cap(db: &SqlitePool, id: &str, body: &Value) -> AppResult<()> {
+    let Some(asked) = body.get("capUsd") else { return Ok(()) }; // left out: kept
+    let now = crate::goal_templates::get(db, id).await?.cap_usd;
+    if raises(now, asked.as_f64()) {
+        return bad(format!("nothing was saved: this template's cap is ${}. You may lower it, never raise or remove it; the user can, in the Goals screen", now.unwrap_or_default()));
     }
     Ok(())
 }
@@ -316,7 +405,7 @@ pub async fn trigger_input(db: &SqlitePool, t: &TriggerInput) -> AppResult<()> {
     }
     if let Some(old) = crate::triggers::get_row(db, t.id.as_deref().unwrap_or("")).await? {
         let new = t.daily_cap_usd.filter(|c| *c > 0.0).map(|c| (c * 1e6).round() as i64);
-        if let Some(cap) = old.daily_cap_micros.filter(|cap| new.is_none_or(|n| n > *cap)) {
+        if let Some(cap) = old.daily_cap_micros.filter(|cap| raises(Some(*cap), new)) {
             let cap = cap as f64 / 1e6;
             return bad(format!(
                 "nothing was saved: \"{}\" has a daily spend cap of ${cap}. An edit replaces the whole automation, so send dailyCapUsd of {cap} or less (a lower number is fine). Raising or removing a cap is the user's, in Settings → Automations",
@@ -407,7 +496,86 @@ mod tests {
         }
         assert!(chat_limit(&db, "w-free", Some(4000)).await.is_ok());
         let e = chat_limit(&db, "w-free", Some(6000)).await.unwrap_err().to_string();
-        assert!(e.contains("raised by the user") && e.contains("5000"), "{e}");
+        assert!(e.contains("nothing was saved") && e.contains("5000 tokens now") && e.contains("the user can raise it"), "{e}");
+    }
+
+    /// Wherever a chat is moved, made, branched or left behind, no more may be spent in it than before.
+    #[tokio::test]
+    async fn an_agent_never_takes_a_chat_to_a_higher_limit() {
+        let db = db().await;
+        for q in [
+            "INSERT INTO zones (id, name, model, created_at, updated_at) VALUES ('z', 'Z', 'm', 0, 0)",
+            "INSERT INTO projects (id, name, spend_limit, created_at, updated_at) VALUES ('tight', 'T', 1000, 0, 0), ('loose', 'L', 20000, 0, 0), ('open', 'O', 0, 0, 0), ('plain', 'P', NULL, 0, 0), ('bare', 'B', 10, 0, 0)",
+            "INSERT INTO chats (id, title, project_id, spend_limit, created_at, updated_at) VALUES ('c-tight', 'c', 'tight', NULL, 0, 0), ('c-own', 'c', 'tight', 200, 0, 0), ('c-free', 'c', NULL, NULL, 0, 0), ('c-open', 'c', 'open', NULL, 0, 0)",
+            "INSERT INTO chats (id, title, project_id, parent_chat_id, initiated_by_zone_id, created_at, updated_at) VALUES ('s-tight', 's', 'tight', 'c-tight', 'z', 0, 0), ('s-own', 's', 'tight', 'c-own', 'z', 0, 0)",
+            "INSERT INTO chats (id, title, project_id, parent_chat_id, spend_limit, created_at, updated_at) VALUES ('b-tight', 'b', 'tight', 'c-tight', 100, 0, 0)",
+            "UPDATE settings SET value = json_set(value, '$.maxSessionTokens', 5000) WHERE key = 'app_settings'",
+        ] {
+            sqlx::query(q).execute(&db).await.unwrap();
+        }
+        let places = [Some("tight"), Some("loose"), Some("open"), Some("plain"), None];
+        // Moved, or made from that chat: may it go to tight (1000), loose (20000), open (no limit), plain (the app's 5000), outside (5000)?
+        for (chat, moved, made) in [
+            ("c-tight", [true, false, false, false, false], [true, false, false, false, false]),
+            ("c-own", [true; 5], [false; 5]),
+            ("c-free", [true, false, false, true, true], [true, false, false, true, true]),
+            ("c-open", [true; 5], [true; 5]),
+            ("s-tight", [true; 5], [true, false, false, false, false]),
+        ] {
+            for (i, place) in places.into_iter().enumerate() {
+                assert_eq!(chat_moved(&db, chat, place).await.is_ok(), moved[i], "{chat} moved to {place:?}");
+                assert_eq!(chat_made(&db, chat, place).await.is_ok(), made[i], "made from {chat} in {place:?}");
+            }
+        }
+        let e = chat_moved(&db, "c-tight", Some("open")).await.unwrap_err().to_string();
+        assert!(e.contains("nothing was saved") && e.contains("1000 tokens now, and this would make it no limit") && e.contains("the user can move it"), "{e}");
+
+        assert!(chat_branched(&db, "c-tight", "c-tight", false).await.is_ok());
+        assert!(chat_branched(&db, "c-tight", "c-tight", true).await.is_err(), "its branch has a lower one of its own");
+        assert!(chat_branched(&db, "c-free", "c-own", false).await.unwrap_err().to_string().contains("200 tokens now"));
+        assert!(chat_branched(&db, "c-tight", "c-free", false).await.is_err(), "more than in the chat it is in");
+
+        assert!(chat_deleted(&db, "c-tight").await.is_ok() && chat_deleted(&db, "c-free").await.is_ok());
+        assert!(chat_deleted(&db, "c-own").await.unwrap_err().to_string().contains("200 tokens now"));
+
+        assert!(project_deleted(&db, "tight", false).await.unwrap_err().to_string().contains("1000 tokens now"));
+        for (project, with_chats) in [("tight", true), ("loose", false), ("open", false), ("bare", false)] {
+            assert!(project_deleted(&db, project, with_chats).await.is_ok(), "{project}");
+        }
+    }
+
+    /// A project, a zone and a goal template: an agent sets a limit, and lowers one; a new project gets no more than the app's.
+    #[tokio::test]
+    async fn an_agent_sets_and_lowers_other_limits_and_never_raises_one() {
+        let db = db().await;
+        for q in [
+            "INSERT INTO projects (id, name, spend_limit, created_at, updated_at) VALUES ('tight', 'T', 1000, 0, 0), ('loose', 'L', 20000, 0, 0), ('open', 'O', 0, 0, 0), ('plain', 'P', NULL, 0, 0)",
+            "INSERT INTO zones (id, name, model, max_tokens, created_at, updated_at) VALUES ('z', 'Z', 'm', 800, 0, 0), ('any', 'A', 'm', NULL, 0, 0)",
+            "UPDATE settings SET value = json_set(value, '$.maxSessionTokens', 5000) WHERE key = 'app_settings'",
+        ] {
+            sqlx::query(q).execute(&db).await.unwrap();
+        }
+        // (the project, what an agent sends for spendLimit, whether it may); None and 'new' are projects that aren't there yet.
+        for (id, limit, may) in [
+            (None, None, true), (None, Some(None), true), (None, Some(Some(5000)), true), (None, Some(Some(5001)), false), (Some("new"), Some(Some(0)), false),
+            (Some("tight"), None, true), (Some("tight"), Some(Some(1000)), true), (Some("tight"), Some(Some(1001)), false), (Some("tight"), Some(None), false), (Some("tight"), Some(Some(0)), false),
+            (Some("loose"), Some(Some(9000)), true), (Some("loose"), Some(None), true), (Some("loose"), Some(Some(20001)), false),
+            (Some("open"), Some(Some(7)), true), (Some("open"), Some(None), true), (Some("plain"), Some(Some(5001)), false), (Some("plain"), Some(Some(10)), true),
+        ] {
+            assert_eq!(project_limit(&db, id, limit).await.is_ok(), may, "{id:?} {limit:?}");
+        }
+        let e = project_limit(&db, Some("tight"), Some(None)).await.unwrap_err().to_string();
+        assert!(e.contains("nothing was saved") && e.contains("1000 tokens now, and this would make it 5000") && e.contains("the user can raise it"), "{e}");
+
+        for (id, max, may) in [("z", Some(800), true), ("z", Some(100), true), ("z", Some(801), false), ("z", None, false), ("any", Some(9), true), ("any", None, true), ("new", Some(9000), true)] {
+            assert_eq!(zone_limit(&db, id, max).await.is_ok(), may, "{id} {max:?}");
+        }
+
+        let t = crate::goal_templates::create(&db, &json!({ "name": "Mine", "description": "d", "capUsd": 3 })).await.unwrap().id;
+        for (body, may) in [(json!({ "name": "x" }), true), (json!({ "capUsd": 2.5 }), true), (json!({ "capUsd": 3.5, "name": "x" }), false), (json!({ "capUsd": null }), false)] {
+            assert_eq!(template_cap(&db, &t, &body).await.is_ok(), may, "{body}");
+        }
+        assert!(template_cap(&db, &t, &json!({ "capUsd": 4 })).await.unwrap_err().to_string().contains("cap is $3"));
     }
 
     const SECRETS: [&str; 10] = [
