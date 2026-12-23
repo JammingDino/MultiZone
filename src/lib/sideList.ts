@@ -79,13 +79,17 @@ export function shortTime(at: number, now: number): string {
 
 const orderOf = (s: SideSection[]) => s.map((x) => `${x.id}\n${x.rows.map((r) => r.key).join("\n")}`).join("\n\n");
 
+/** What the list is made of: each comes in its own time when the app opens. */
+const KINDS: ((s: SideSection) => boolean)[] = [(s) => s.rows.some((r) => r.board), (s) => s.rows.some((r) => !r.board), (s) => !!s.id];
+
 /**
  * The list while the pointer is over it: the order it had, with what its rows say now, so nothing moves from under a
  * click. What is gone goes; what is new waits until the pointer leaves. A pin or a move to a project is the user's own
- * and shows at once. The new list itself when nothing moved.
+ * and shows at once, and so do the chats, boards or projects that have only now been read. The new list itself when nothing moved.
  */
 export function holdStill(shown: SideSection[], next: SideSection[]): SideSection[] {
   if (shown === next || orderOf(shown) === orderOf(next)) return next;
+  if (KINDS.some((has) => next.some(has) && !shown.some(has))) return next;
   const now = new Map(next.flatMap((s) => s.rows).map((r) => [r.key, r]));
   const sections = new Set(next.map((s) => s.id));
   if (shown.some((s) => s.rows.some((r) => { const n = now.get(r.key); return n && (!n.pinned !== !r.pinned || n.projectId !== r.projectId); }))) return next;

@@ -81,6 +81,16 @@ test("the same order is the new list itself, and a pin or a move the user made s
   assert.equal(holdStill(before, moved), moved);
 });
 
+test("the app opens with the pointer over the list: chats, then boards, then projects show as they are read", () => {
+  const chats = [chat("a", at(23, 9)), chat("b", at(23, 8), { projectId: "p" })], boards = [board("plan", at(23, 10))];
+  const first = recentSections(mix(chats, []), NOW), both = recentSections(mix(chats, boards), NOW);
+  assert.equal(holdStill([], first), first);
+  assert.equal(holdStill(first, both), both);
+  const loose = [{ id: "", rows: mix(chats, []) }], filed = [{ id: "p", rows: mix([chats[1]], []) }, { id: "", rows: mix([chats[0]], []) }];
+  assert.equal(holdStill(loose, filed), filed);
+  assert.deepEqual(keys(holdStill(both, recentSections(mix(chats, [...boards, board("next", at(23, 11))]), NOW))), [["today", "plan", "a", "b"]], "one more board waits");
+});
+
 test("an empty project keeps its row while held, and a deleted one goes", () => {
   const before = [{ id: "p", rows: [] }, { id: "q", rows: [] }];
   assert.deepEqual(keys(holdStill(before, [{ id: "new", rows: [] }, { id: "q", rows: [] }])), [["q"]]);
