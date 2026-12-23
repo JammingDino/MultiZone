@@ -150,7 +150,7 @@ export function GoalFields({ text, onStarted, planRef }: { text: string; onStart
           </button>
         )}
         <button ref={refs.cap} type="button" className={CHIP} onClick={() => setOpen(open === "cap" ? null : "cap")} title="Where spending stops">
-          <CircleDollarSign size={12} /> Stop at <b className="font-medium">{cap.trim() ? `$${cap.trim()}` : "no cap"}</b>
+          <CircleDollarSign size={12} /> Stop at <b className="font-medium">{cap.trim() ? `$${cap.trim()}` : "no limit"}</b>
         </button>
         <button type="button" onClick={() => openGoals()} title="Every option: zones, check-ins, workers"
           className="flex shrink-0 items-center gap-1 rounded-full px-2 py-1 text-xs text-[var(--color-text-muted)] hover:text-[var(--color-text)] coarse:py-2">

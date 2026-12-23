@@ -120,7 +120,7 @@ export function AppearanceTab() {
 
   return (
     <div className="flex flex-col gap-6">
-      <section>
+      <section data-search="custom — pick one to start over">
         <div className="mb-2 flex items-baseline justify-between gap-3">
           <h3 className="text-sm font-medium">Theme</h3>
           {!active && (
@@ -537,7 +537,7 @@ export function AppearanceTab() {
         {/* Exporting a chat is a question of how the document looks — how much of
             the run it draws and in which theme — so it lives here with the rest of
             the appearance settings rather than under Chat. */}
-        <section data-search="session log|append the session log">
+        <section data-search="session log|append the session log|reasoning block|every turn and tool">
           <h3 className="mb-3 text-sm font-medium">Chat export</h3>
           <OptionCards
             layout="column"
@@ -997,7 +997,7 @@ function StreamingSection() {
   const ms = settings.streamAnimationMs ?? 250;
 
   return (
-    <section data-search="streaming text|smoothing|reveal by">
+    <section data-search="streaming text|smoothing|reveal by|words when it is fast">
       <h3 className="mb-1 text-sm font-medium">Answers as they appear</h3>
       <p className="mb-3 text-xs text-[var(--color-text-muted)]">How an answer appears while the model writes it.</p>
       <div className="grid grid-cols-2 narrow:grid-cols-1 gap-4">

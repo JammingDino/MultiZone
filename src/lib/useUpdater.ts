@@ -83,6 +83,7 @@ export function useUpdater() {
    * imply the server returned something malformed.
    */
   const explain = (raw: string, downloading = false): string => {
+    if (/not available in the browser/i.test(raw)) return "A browser can't update MultiZone. Check from the app window.";
     // Requests go without credentials first, then once with the built-in token.
     // A 401/403 after both means GitHub refused us — not something the user did,
     // and not something retrying will fix, so say what actually has to happen.

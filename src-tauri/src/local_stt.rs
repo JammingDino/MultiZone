@@ -276,7 +276,7 @@ async fn install_inner(app: &AppHandle, http: &reqwest::Client, data_dir: &Path,
         extract(&archive, &dir).await?;
         let _ = std::fs::remove_file(&archive);
         if cuda_server(data_dir).is_none() {
-            return Err(AppError::Other("the whisper.cpp GPU download did not contain its server".into()));
+            return Err(AppError::Other("the graphics card version of whisper.cpp arrived without its server. Try the download again".into()));
         }
     }
     if server_path(data_dir).is_none() {
@@ -325,7 +325,7 @@ async fn download(
     use tokio::io::AsyncWriteExt;
     let res = http.get(url).send().await?;
     if !res.status().is_success() {
-        return Err(AppError::Other(format!("download of {url} failed: {}", res.status())));
+        return Err(AppError::Other(format!("couldn't download {url}: {}", res.status())));
     }
     let total = res.content_length().or(size).unwrap_or(0);
     let part = dest.with_extension("part");
@@ -375,7 +375,7 @@ async fn extract(archive: &Path, into: &Path) -> AppResult<()> {
     cmd.arg("-xf").arg(archive).arg("-C").arg(into);
     #[cfg(windows)]
     cmd.creation_flags(0x0800_0000); // CREATE_NO_WINDOW
-    let out = cmd.output().await.map_err(|e| AppError::Other(format!("could not run tar to unpack whisper.cpp: {e}")))?;
+    let out = cmd.output().await.map_err(|e| AppError::Other(format!("couldn't unpack whisper.cpp (running tar): {e}")))?;
     if !out.status.success() {
         return Err(AppError::Other(format!(
             "unpacking whisper.cpp failed: {}",
@@ -511,7 +511,7 @@ pub async fn ensure_running(data_dir: &Path, model_id: &str, gpu: bool) -> AppRe
         use std::os::unix::fs::PermissionsExt;
         let _ = std::fs::set_permissions(&exe, std::fs::Permissions::from_mode(0o755));
     }
-    let mut child = cmd.spawn().map_err(|e| AppError::Other(format!("could not start whisper-server: {e}")))?;
+    let mut child = cmd.spawn().map_err(|e| AppError::Other(format!("couldn't start whisper-server: {e}")))?;
     crate::util::children::track(Some(child.id()));
 
     // Up when it accepts a connection; a model loads in well under a second

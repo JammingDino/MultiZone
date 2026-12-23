@@ -67,7 +67,7 @@ function classify(s: string, body: string): Fallback | null {
 function classifyProvider(s: string): Fallback | null {
   // Credentials and quota — the provider errors people hit most.
   if (/\b401\b|unauthorized|invalid_api_key|invalid api key|incorrect api key/.test(s))
-    return rule("The provider rejected your API key", "Check the key for this provider in Settings → Providers.", "settings");
+    return rule("The provider rejected your API key", "Check the key for this provider in Settings → Connections.", "settings");
   if (/\b429\b|rate limit|rate_limit|insufficient_quota|quota/.test(s))
     return rule("Rate limited or out of quota", "The provider is asking you to slow down, or the account is out of credit. Wait a moment and try again.", "retry");
   if (/model_not_found|model .{0,80}(not found|does not exist)|\b404\b/.test(s))

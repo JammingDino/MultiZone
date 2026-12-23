@@ -234,7 +234,7 @@ export function makeFlow(id: string, board: FlowBoard | null, openChat: (chat: s
     if (!notYet()) askOn("Turn it on?", when);
   }
   function askOn(words: string, when: string) {
-    const t = get().t!, cap = t.dailyCapUsd != null ? `, up to $${t.dailyCapUsd.toFixed(2)} a day` : ", with no cap on a day's spend";
+    const t = get().t!, cap = t.dailyCapUsd != null ? `, up to $${t.dailyCapUsd.toFixed(2)} a day` : ", with no limit on a day's spend";
     set({ ask: { words: `${words} ${when}, it runs by itself and spends${cap} and ${t.maxPerHour} runs an hour.`, yes: "Turn it on", run: () => { set({ ask: null }); setOn(true).then(() => say("On"), failed("Couldn't turn it on")); } } });
   }
   /** Runs it once now, for real, on `event`; it asks before anything that sends, writes or runs a command. */

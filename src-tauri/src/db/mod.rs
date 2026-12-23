@@ -238,7 +238,7 @@ mod tests {
 
         let msg = err.to_string();
         assert!(
-            msg.contains("older than the data on this machine"),
+            msg.contains("older than the data on this device"),
             "the message should name the cause, got: {msg}"
         );
         assert!(

@@ -104,3 +104,11 @@ test("words the labels no longer show still find their setting (R7)", () => {
   assert.ok(has("funnel", "Live sharing"));
   assert.ok(has("cat -n", "Reading files"));
 });
+
+test("old names still find their section after the rewording", () => {
+  const finds = (q, tab) => searchSettings(SETTINGS_INDEX, q).some((h) => h.entry.tab === tab);
+  for (const [q, tab] of [
+    ["max task length", "agents"], ["session token limit", "agents"], ["silent provider", "agents"], ["connector catalog", "mcp"],
+    ["fast ink", "boards"], ["no zoom pad", "boards"], ["stop mirroring", "data"], ["replace the entire input field", "voice"],
+  ]) assert.ok(finds(q, tab), `"${q}" finds nothing under ${tab}`);
+});

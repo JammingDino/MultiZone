@@ -502,10 +502,10 @@ pub async fn index_project(
         .directory
         .clone()
         .filter(|s| !s.trim().is_empty())
-        .ok_or_else(|| AppError::Provider("this project has no directory set".into()))?;
+        .ok_or_else(|| AppError::Provider("this project has no folder. Pick one in the project's settings".into()))?;
     let root = PathBuf::from(&dir);
     if !root.is_dir() {
-        return Err(AppError::Provider(format!("project directory not found: {dir}")));
+        return Err(AppError::Provider(format!("the project folder does not exist: {dir}")));
     }
     let (client, model) = embedding_target(db, http, &project).await?;
     let files = collect_files(&root);

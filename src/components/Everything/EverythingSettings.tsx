@@ -61,7 +61,7 @@ export function EverythingSettings() {
   useEffect(() => { void loadOptouts().then(() => redraw((n) => n + 1)); }, []);
 
   return (
-    <section className="flex flex-col gap-2" data-search="mailbox|ollama|lm studio|embedding|decisions|people|topics">
+    <section className="flex flex-col gap-2" data-search="mailbox|ollama|lm studio|embedding|decisions|people|topics|index chats and boards|local embedding provider|search by words">
       <h3 className="text-sm font-medium">Everything</h3>
       <p className="text-xs text-[var(--color-text-muted)]">
         One search over chats, boards, memories, files, decisions, people and the mailboxes you tick below. Locked chats are never included.

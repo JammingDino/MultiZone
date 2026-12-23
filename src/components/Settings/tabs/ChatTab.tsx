@@ -36,7 +36,7 @@ export function ChatTab() {
   }
   return (
     <div className="flex flex-col gap-6">
-      <section>
+      <section data-search="configure zones">
         <h3 className="mb-1 text-sm font-medium">Base zone <HelpLink topic="zones" openHelp={(t) => useApp.getState().openHelp(t)} /></h3>
         <p className="mb-3 text-xs text-[var(--color-text-muted)]">Answers Quick chats.</p>
         <SettingSelect
@@ -147,7 +147,7 @@ export function ChatTab() {
           ]}
         />
       </section>
-      <section data-search="activity rail|thinking|tool steps|auto-generate chat titles|expand reasoning">
+      <section data-search="activity rail|thinking|tool steps|auto-generate chat titles|expand reasoning|first response|collapsed once the answer is done">
         <h3 className="mb-2 text-sm font-medium">Messages</h3>
         <div className="flex flex-col gap-2">
           <ToggleRow
@@ -213,7 +213,7 @@ export function ChatTab() {
           )}
         </div>
       </section>
-      <section>
+      <section data-search="keep free|no guard">
         <h3 className="mb-1 text-sm font-medium">Goals</h3>
         <p className="mb-3 text-xs text-[var(--color-text-muted)]">
           Workers at once in a goal that isn't code (a code goal has two). With less disk space free than this, no new worker starts.
@@ -329,7 +329,7 @@ export function ApprovalsTab() {
   const setAppSettings = useApp((s) => s.setAppSettings);
   return (
     <div className="flex flex-col gap-6">
-      <section data-search="auto-approval|tool approval|approve|tool auto-approval|no approval prompts|safe + moderate">
+      <section data-search="auto-approval|tool approval|approve|tool auto-approval|no approval prompts|safe + moderate|every tool call asks first">
         <h3 className="mb-1 text-sm font-medium">What runs without asking</h3>
 
         <OptionCards
@@ -407,7 +407,7 @@ export function ApprovalsTab() {
           />
         </div>
       </section>
-      <section data-search="stage|diff|review queue|hold|review file edits|staged edits">
+      <section data-search="stage|diff|review queue|hold|review file edits|staged edits|stage file edits for review|writes queue as a diff|before they land">
         <h3 className="mb-1 text-sm font-medium">See edits before they are made</h3>
 
         <ToggleRow
@@ -470,7 +470,7 @@ export function AgentsTab() {
           <span className="text-xs text-[var(--color-text-muted)]">minutes (0 is no limit)</span>
         </div>
       </section>
-      <section data-search="write folders|network|read files|ssh|aws|keys|passwords|credentials|keychain">
+      <section data-search="write folders|network|read files|ssh|aws|keys|passwords|credentials|keychain|every agent command runs sandboxed|normal rights">
         <h3 className="mb-1 text-sm font-medium">Shell sandbox</h3>
         <p className="mb-3 text-xs text-[var(--color-text-muted)]">
           {IS_MAC
@@ -543,7 +543,7 @@ export function AgentsTab() {
         />
         <KeptBrowserProfiles />
       </section>
-      <section data-search="cat -n|line_numbers|tool config">
+      <section data-search="cat -n|line_numbers|tool config|number read lines">
         <h3 className="mb-1 text-sm font-medium">Reading files</h3>
         <ToggleRow
           label="Number the lines"
@@ -552,7 +552,7 @@ export function AgentsTab() {
           onChange={(v) => setAppSettings({ readLineNumbers: v })}
         />
       </section>
-      <section data-search="tools_on_demand|tool config|heavy tools">
+      <section data-search="tools_on_demand|tool config|heavy tools|heavy tools on demand">
         <h3 className="mb-1 text-sm font-medium">Tools on demand</h3>
         <ToggleRow
           label="Send big tools only when needed"
@@ -561,7 +561,7 @@ export function AgentsTab() {
           onChange={(v) => setAppSettings({ toolsOnDemand: v })}
         />
       </section>
-      <section data-search="json|misspelled|quoted|replay|repair tool calls|looping reply|stop a looping reply">
+      <section data-search="json|misspelled|quoted|replay|repair tool calls|looping reply|stop a looping reply|run text tool calls">
         <h3 className="mb-1 text-sm font-medium">When a step goes wrong</h3>
         <ToggleRow
           label="Fix broken tool calls"
@@ -611,7 +611,7 @@ export function AgentsTab() {
           <span className="text-xs text-[var(--color-text-muted)]">tokens</span>
         </div>
       </section>
-      <section data-search="smart compaction|compact|strip">
+      <section data-search="smart compaction|compact|strip|drop results of repeated calls|strip old thinking">
         <h3 className="mb-1 text-sm font-medium">Trimming old tool output</h3>
         <p className="mb-3 text-xs text-[var(--color-text-muted)]">
           Free: no model is used. The chat itself stays whole.
@@ -663,7 +663,7 @@ export function AgentsTab() {
           />
         </div>
       </section>
-      <section className={ONE_NUMBER} data-search="session|spend">
+      <section className={ONE_NUMBER} data-search="session|spend|session token limit">
         <h3 className="mb-1 text-sm font-medium">Chat token limit</h3>
         <p className="mb-3 text-xs text-[var(--color-text-muted)]">A chat and its sub-agents stop here. 0 is off.</p>
         <div className="flex items-center gap-3">
@@ -699,7 +699,7 @@ export function AgentsTab() {
         />
       </section>
       <PromptSectionDefaults />
-      <section data-search="approve|looks good|go ahead|automatic|skip approval|full planning prompt">
+      <section data-search="approve|looks good|go ahead|automatic|skip approval|full planning prompt|approve plan by reply|skip approval when asked">
         <h3 className="mb-1 text-sm font-medium">Plan mode</h3>
         <p className="mb-3 text-xs text-[var(--color-text-muted)]">
           Whether the model may start plan mode itself. You can always use /plan.
@@ -742,7 +742,7 @@ export function AgentsTab() {
           </div>
         )}
       </section>
-      <section className={ONE_NUMBER}>
+      <section data-search="0 is off" className={ONE_NUMBER}>
         <h3 className="mb-1 text-sm font-medium">Repository map</h3>
         <p className="mb-3 text-xs text-[var(--color-text-muted)]">The project's key definitions, for zones with file tools.</p>
         <label className="flex items-center gap-2 text-xs">
@@ -786,7 +786,7 @@ export function AgentsTab() {
           ]}
         />
       </section>
-      <section data-search="compete|winner|restore|never edit|automatic|spawn">
+      <section data-search="compete|winner|restore|never edit|automatic|spawn|automatic compete runs">
         <h3 className="mb-2 text-sm font-medium">Sub-agents</h3>
         <p className="mb-3 text-xs text-[var(--color-text-muted)]">
           For zones that don't choose. On a smaller plan, pick Only when I ask.
@@ -825,7 +825,7 @@ export function AgentsTab() {
           </div>
         )}
       </section>
-      <section data-search="subagent depth|depth limit|team context|subagent depth limit">
+      <section data-search="subagent depth|depth limit|team context|subagent depth limit|show team context">
         <h3 className="mb-1 text-sm font-medium">Sub-agents of sub-agents</h3>
         <p className="mb-3 text-xs text-[var(--color-text-muted)]">How many levels deep. 1: a zone's helpers can't start their own.</p>
         <OptionCards

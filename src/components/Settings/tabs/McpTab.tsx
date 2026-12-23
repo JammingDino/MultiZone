@@ -164,7 +164,7 @@ export function McpTab() {
   return (
     <div className="flex flex-col gap-4">
       {askDialog}
-      <section>
+      <section data-search="from claude code|local commands or remote endpoints">
         <h3 className="mb-1 text-base font-semibold">MCP servers</h3>
         <p className="text-[0.8125rem] text-[var(--color-text-muted)]">
           {ALONE
@@ -647,7 +647,7 @@ export function ConnectorCatalogPanel({ onDone, onCancel, start, embedded }: {
   return (
     <div className="flex flex-col gap-4">
       {askDialog}
-      {!embedded && <section data-search="connector catalog" className="flex items-center justify-between">
+      {!embedded && <section data-search="connector catalog|import entries from a url" className="flex items-center justify-between">
         <h3 className="text-sm font-medium">MCP server catalog</h3>
         <button onClick={onCancel} className="text-xs text-[var(--color-text-muted)] hover:text-[var(--color-text)]">← Back</button>
       </section>}

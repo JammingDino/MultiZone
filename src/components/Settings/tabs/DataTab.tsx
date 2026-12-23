@@ -209,7 +209,7 @@ export function DataTab() {
           this conversation carrying"; this answers "what has all of it cost",
           which is what the provider's bill is actually a total of. */}
       {tokens && tokens.spent.requests > 0 && (
-        <section>
+        <section data-search="input served from cache">
           <div className="mb-3 flex items-baseline justify-between">
             <h3 className="text-sm font-medium">Token usage, all time</h3>
             <button onClick={() => setSettingsTab("usage")} className="text-xs text-[var(--color-accent)] hover:underline">
@@ -249,7 +249,7 @@ export function DataTab() {
       )}
 
       {/* Markdown two-way sync (0.7.2) */}
-      <section data-search="plaintext markdown storage|store chats as markdown|mirror|mirroring|output folder">
+      <section data-search="plaintext markdown storage|store chats as markdown|mirror|mirroring|output folder|choose an output folder|stop mirroring|mirror all chats now">
         <h3 className="mb-1 text-sm font-medium">Chats as files</h3>
         <p className="mb-3 text-xs text-[var(--color-text-muted)]">Every chat as an editable <span className="font-mono">.md</span> file. Change the title or a message there while MultiZone is open and the chat follows. Any other change is kept beside the file as "your edit".</p>
 
@@ -443,7 +443,7 @@ function CheckpointStorageSection() {
   }
 
   return (
-    <section data-search="file checkpoints|turns kept|limits">
+    <section data-search="file checkpoints|turns kept|limits|apply limits now">
       <h3 className="mb-1 text-sm font-medium">Saved copies of files</h3>
       <p className="mb-3 text-xs text-[var(--color-text-muted)]">How files were before each answer changed them, so you can put them back.</p>
 

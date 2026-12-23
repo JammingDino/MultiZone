@@ -15,7 +15,7 @@ export function NotificationsTab() {
 
   return (
     <div className="flex flex-col gap-6">
-      <section data-search="a run finishes">
+      <section data-search="a run finishes|a run needs my input">
         <h3 className="mb-1 text-sm font-medium">Notify me when</h3>
         <p className="mb-2 text-xs text-[var(--color-text-muted)]">Only while you're looking at another window. On a phone, Android may close the app, and then nothing arrives.</p>
         <ToggleRow

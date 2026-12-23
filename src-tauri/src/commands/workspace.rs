@@ -130,7 +130,7 @@ fn list_dir_now(path: String) -> AppResult<Vec<DirEntry>> {
         return Err(AppError::NotFound(format!("folder {path}")));
     }
     if !dir.is_dir() {
-        return Err(AppError::Invalid(format!("{path} is not a directory")));
+        return Err(AppError::Invalid(format!("{path} isn't a folder")));
     }
     let mut out = Vec::new();
     let read = std::fs::read_dir(dir).map_err(|e| AppError::Other(format!("{path}: {e}")))?;
@@ -199,7 +199,7 @@ pub fn watch_dir(app: AppHandle, root: Option<String>) -> AppResult<()> {
     };
     let root = PathBuf::from(root);
     if !root.is_dir() {
-        return Err(AppError::Invalid(format!("{} is not a directory", root.display())));
+        return Err(AppError::Invalid(format!("{} isn't a folder", root.display())));
     }
     let base = root.clone();
     let mut debouncer = new_debouncer(Duration::from_millis(300), move |res: DebounceEventResult| {
