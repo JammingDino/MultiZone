@@ -229,8 +229,8 @@ missing. Small stand-ins in `scripts/c-stub/` take the place of Microsoft's comp
 looks at and code nobody calls there. It does **not** prove that the C code compiles, that the
 app links, or how anything behaves: a `/` in a compared path, a file still open when it is
 removed, or a PowerShell answer only shows when `cargo test --lib` runs on a Windows computer.
-Some of that can be seen here: Git for Windows writes CRLF, and so does git on any computer with
-`GIT_CONFIG_COUNT=1 GIT_CONFIG_KEY_0=core.autocrlf GIT_CONFIG_VALUE_0=true cargo test --lib`.
+Some of that can be seen here: Git for Windows writes CRLF, and so does git on any computer when
+`GIT_CONFIG_SYSTEM` names a file that says `[core] autocrlf = true` as `cargo test --lib` runs.
 
 ---
 

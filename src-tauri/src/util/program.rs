@@ -106,12 +106,12 @@ fn cmd_line(prog: &str, args: &[String]) -> Option<String> {
 pub(crate) fn sh(dir: &std::path::Path, script: &str) {
     #[cfg(windows)]
     let sh = {
-        let at = std::process::Command::new("git").arg("--exec-path").output().unwrap().stdout; // Git/mingw64/libexec/git-core
+        let at = no_window(&mut std::process::Command::new("git")).arg("--exec-path").output().unwrap().stdout; // Git/mingw64/libexec/git-core
         Path::new(String::from_utf8_lossy(&at).trim()).ancestors().nth(3).unwrap().join("bin/sh.exe")
     };
     #[cfg(not(windows))]
     let sh = "sh";
-    assert!(std::process::Command::new(sh).arg("-c").arg(script).current_dir(dir).status().unwrap().success(), "{script}");
+    assert!(no_window(&mut std::process::Command::new(sh)).arg("-c").arg(script).current_dir(dir).status().unwrap().success(), "{script}");
 }
 
 #[cfg(test)]

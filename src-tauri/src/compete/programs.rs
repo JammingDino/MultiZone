@@ -321,6 +321,7 @@ mod tests {
         fn repo(&self, dir: &str, files: &[(&str, &str)]) {
             std::fs::create_dir_all(self.at(dir)).unwrap();
             self.plain(dir, &["init", "-q", "-b", "main"]);
+            self.plain(dir, &["config", "core.autocrlf", "false"]);
             self.commit(dir, files);
         }
 
