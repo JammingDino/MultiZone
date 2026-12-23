@@ -116,7 +116,7 @@ export function homeRows(f: FeedInput): { needs: HomeRow[]; rest: HomeRow[] } {
   for (const b of f.boards) {
     if (goalBoards.has(b.id)) continue;
     // An untitled board nobody drew on is not work to carry on with.
-    if (!b.notebookId && UNTITLED_BOARD.test(b.title.trim()) && b.updatedAt <= b.createdAt) continue;
+    if (!b.notebookId && UNTITLED_BOARD.test(b.title.trim()) && drawnAt(b) <= b.createdAt) continue;
     const where = f.projectName(b.projectId);
     rows.push({
       key: `board:${b.id}`, kind: b.notebookId ? "notebook" : "board", id: b.id, title: b.title, at: drawnAt(b),

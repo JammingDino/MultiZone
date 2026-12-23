@@ -85,7 +85,7 @@ export function DeleteProjectDialog({
               className="flex flex-col items-start rounded border border-[var(--color-border)] px-3 py-2 text-left transition hover:border-[var(--color-accent)]"
             >
               <span className="text-sm">Keep {chatLabel}</span>
-              <span className="text-xs text-[var(--color-text-muted)]">Move {them} to Chats, outside any project</span>
+              <span className="text-xs text-[var(--color-text-muted)]">{project.archivedAt ? `Keep ${them} archived, outside any project` : `Move ${them} to Chats, outside any project`}</span>
             </button>
           )}
           <button

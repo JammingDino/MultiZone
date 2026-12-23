@@ -1,7 +1,7 @@
 // A form left open never writes old values over a newer change, nor drops what was typed (T164).
 import test from "node:test";
 import assert from "node:assert/strict";
-import { keepInStep, keepKeys, meetStored, rebase, toSave } from "../src/lib/rebase.ts";
+import { keepInStep, keepKeys, meetStored, rebase, toSave, setupWrite } from "../src/lib/rebase.ts";
 
 const was = { id: "a", name: "Scans", prompt: "File it", enabled: true, config: { path: "/in", globs: ["*.pdf"] }, steps: [] };
 
@@ -137,4 +137,17 @@ test("a key typed in a provider's form is saved with the address it was typed fo
   form = { ...form, ...s.arrived({ ...db.now }, () => form) };
   const news = s.arrived(change({ baseUrl: "https://c", apiKey: "k4" }), () => form);
   assert.deepEqual([news.baseUrl, news.apiKey, kept], ["https://c", "k4", 1], "no key typed here: taken in");
+});
+
+test("first-run setup doesn't undo a provider changed elsewhere (T285)", async () => {
+  const row = { id: "p", name: "Mine", baseUrl: "https://a", apiKey: "k1", defaultModel: null, updatedAt: 1 };
+  let db = { ...row, apiKey: "k2", defaultModel: "m2", updatedAt: 2 }; // another window, since setup opened
+  const api = { list: async () => [db], write: async (p, at) => { if (at !== undefined) assert.equal(at, db.updatedAt); return (db = { ...db, ...p, updatedAt: db.updatedAt + 1 }); } };
+  const was = { name: row.name, baseUrl: row.baseUrl, apiKey: row.apiKey, defaultModel: null };
+  await setupWrite(api, "p", was, { ...was });
+  assert.deepEqual([db.apiKey, db.defaultModel], ["k2", "m2"]);
+  await setupWrite(api, "p", db, { ...was, apiKey: "k3", defaultModel: "m2" });
+  assert.deepEqual([db.apiKey, db.defaultModel], ["k3", "m2"]);
+  await setupWrite(api, null, null, { ...was, name: "New" });
+  assert.equal(db.name, "New");
 });
