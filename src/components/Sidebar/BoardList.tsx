@@ -116,7 +116,7 @@ export function BoardList({ editingId, setEditingId, limit }: { editingId: strin
               className="flex min-w-0 flex-1 items-center gap-2 self-stretch">
               <PenLine size={13} className="shrink-0 text-[var(--color-accent)]" />
               {editingId === b.id ? (
-                <input autoFocus aria-label="Board name" value={value} onFocus={(e) => e.target.select()} onChange={(e) => setValue(e.target.value)}
+                <input autoFocus aria-label="Board name" defaultValue={b.title} onFocus={(e) => e.target.select()} onChange={(e) => setValue(e.target.value)}
                   onBlur={() => void done(b.id, true)}
                   onKeyDown={(e) => {
                     if (e.key === "Enter") void done(b.id, true);
