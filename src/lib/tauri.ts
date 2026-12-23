@@ -5,6 +5,7 @@
 import { invoke, invokeJson, listen, isRemote, type UnlistenFn } from "@/lib/remote/transport";
 import { convertFileSrc, invoke as shellInvoke, isTauri } from "@tauri-apps/api/core";
 import { noteLocalSend } from "@/lib/stickToBottom";
+import { plainGoal } from "@/lib/goals";
 import { goneIsDone, settledIsDone } from "@/lib/goneIsDone";
 import type { ProcessUse } from "@/lib/idleUse";
 import type { PdfReadPage } from "@/lib/pdf";
@@ -348,7 +349,7 @@ export const branchChat = (
 export const listProjects = () => invoke<Project[]>("list_projects");
 export const upsertProject = (project: Partial<Project> & { name: string }) =>
   invoke<Project>("upsert_project", { project });
-/** Delete a project. `deleteChats` false (default) moves its chats to Ungrouped; true deletes them too. */
+/** Delete a project. `deleteChats` false (default) moves its chats out of it; true deletes them too. */
 export const deleteProject = (id: string, deleteChats = false) =>
   goneIsDone(invoke<void>("delete_project", { id, deleteChats }));
 
@@ -431,7 +432,7 @@ export function onSharePresence(handler: (e: { chatId: string; people: import(".
 
 // Goals (docs/GOALS.md): multi-day code goals; a lead plans, workers build in git worktrees.
 export const listGoals = () => invoke<import("./goals").GoalSummary[]>("list_goals");
-export const getGoal = (id: string) => invoke<import("./goals").GoalDetail>("get_goal", { id });
+export const getGoal = (id: string) => invoke<import("./goals").GoalDetail>("get_goal", { id }).then(plainGoal);
 export const createGoal = (goal: import("./goals").GoalInput) => invoke<import("./goals").GoalDetail>("create_goal", { goal });
 /** Estimate a plan before it starts, from finished items like each one: ranges once 3 are alike, else just how many. */
 export const estimateGoal = (plan: { kind?: string; items: { title: string; detail?: string }[]; model?: string; maxWorkers?: number; capUsd?: number }) =>
