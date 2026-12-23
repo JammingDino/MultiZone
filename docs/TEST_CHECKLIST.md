@@ -173,15 +173,16 @@ Needs two builds: install version N, then publish N+1.
 - [ ] The zone control shows the zone name only; the model id is on its tooltip and on every menu row
 - [ ] No project/tag bar or header chip (gone with the header in 34c2841): the project (with its colour) and tags are set in Workspace → Chat
 - [ ] Opening the first chat animates rather than cuts; returning to the landing view animates too
-- [ ] With the OS set to reduce motion, every one of those animations is off — including the splash's stroke draw
+- [ ] With the OS set to reduce motion, every one of those animations is off; the start-up animation is then the still mark, whichever is picked
 - [ ] 🖥️ **Launch in light mode shows no dark flash**, and no panel changes colour after the window appears
 - [ ] 🔁 **Interface font size is correct on the first frame** — set it to 22px, restart, and confirm without opening Settings → Appearance (this used to appear to need that visit)
 - [ ] A custom font is the first text drawn, not Inter replaced by it a beat later
 - [ ] 🔁 **Opening Settings → Appearance changes nothing on screen.** Compare the section headers before and after: the app used to run on Segoe UI until that tab's preset previews happened to pull Inter down, and every glyph in the app then changed
 - [ ] The landing greeting varies between visits and suits the hour — check the small hours, the morning and late evening
 - [ ] 🖥️ **Touch/stylus: the window drags by its title bar**, follows the contact without lag, and a maximized window restores and then follows. Double-tap still maximizes/restores, a tap does not leave the bar stuck, and mouse dragging is unchanged
-- [ ] The boot splash draws the accent-coloured mark and is gone inside a second; a click, tap or keypress skips it immediately
-- [ ] The splash does not reappear when the window is reloaded mid-session, and never appears twice
+- [ ] 🖥️ 🔁 **Opening the app never shows a window of plain colour**: with a start-up animation the window comes with its first frame, with None it comes with the app in it; maximised too, and the extra windows of a second screen
+- [ ] Each start-up animation (Settings → Appearance) plays on the theme's own background in the accent colour and ends on the same M as the app fades in; a click, tap or keypress skips it immediately
+- [ ] It does not reappear when the window is reloaded mid-session, and never appears twice
 - [ ] ⚙️ Clearing the webview's localStorage (or a fresh install) launches on the defaults with no stale palette or size
 
 ## 11d. Tool visuals & editing (0.13.0)
