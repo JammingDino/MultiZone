@@ -5,7 +5,7 @@ import { notifyWaiting } from "@/lib/notify";
 import { openBoard } from "@/components/Sidebar/BoardList";
 import { reportError } from "@/lib/reportError";
 
-type Fired = { id: string; title: string; body: string; boardId: string | null };
+type Fired = { id: string; title: string; body: string; boardId: string | null; notebookId: string | null };
 
 /** A reminder that comes due (a notebook's to-do, docs/NOTEBOOK.md): a notification when the window is out of sight, and a card here until it is dealt with. */
 export function ReminderToasts() {
@@ -30,7 +30,7 @@ export function ReminderToasts() {
             <div className="mt-2 flex gap-1.5 text-xs">
               <button type="button" onClick={() => { void api.updateReminder(r.id, { done: true }).catch(reportError("Couldn't mark it done")); drop(r.id); }} className="rounded bg-[var(--color-accent-fill)] px-2 py-0.5 text-[var(--color-on-accent)]">Done</button>
               <button type="button" onClick={() => { void api.updateReminder(r.id, { dueAt: Date.now() + 3_600_000 }).catch(reportError("Couldn't snooze it")); drop(r.id); }} className="rounded border border-[var(--color-border)] px-2 py-0.5">In an hour</button>
-              {r.boardId && <button type="button" onClick={() => { openBoard(r.boardId!); drop(r.id); }} className="rounded border border-[var(--color-border)] px-2 py-0.5">Open the board</button>}
+              {r.boardId && <button type="button" onClick={() => { openBoard(r.boardId!, r.notebookId && `nb:${r.notebookId}:`); drop(r.id); }} className="rounded border border-[var(--color-border)] px-2 py-0.5">Open the board</button>}
             </div>
           </div>
           <button type="button" aria-label="Dismiss" onClick={() => drop(r.id)} className="self-start text-[var(--color-text-muted)] hover:text-[var(--color-text)]"><X size={14} /></button>

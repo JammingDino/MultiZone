@@ -138,7 +138,8 @@ export function NotebookView({ id, it, w, h, tier, board, handle, sheet }: ViewP
 
   // ── What it shows ──
   const search = q !== null && tab === "transcript";
-  const word = !nb ? "" : mine?.src ? "Not saved yet" : recording ? "" : nb.error && noTranscriber(nb.error) ? "Not transcribed" : working ? `${STATUS[nb.status]}${nb.progress ? `: ${nb.progress}` : ""}…` : STATUS[nb.status];
+  const word = !nb ? "" : mine?.src ? "Not saved yet" : recording ? "" : nb.error && noTranscriber(nb.error) ? "Not transcribed" : working ? `${STATUS[nb.status]}…` : STATUS[nb.status];
+  const step = `${nb?.progress && nb.progress !== "writing up" ? `${nb.progress[0]!.toUpperCase()}${nb.progress.slice(1)}. ` : ""}${up ? "What was here stays until it is done." : "What was said and the notes come here."}`;
   const open = tier === 2 || !!sheet, meta = word || (ms ? lasts(ms) : "");
   const trouble: ReactNode = asking === "consent" ? (
     <div role="alertdialog" aria-label="Ask first" className="nb-ask"><p>Ask everyone before recording them. A red dot shows while it records.</p>
@@ -174,16 +175,16 @@ export function NotebookView({ id, it, w, h, tier, board, handle, sheet }: ViewP
     </>;
   } else if (!nb && !keep) body = <p className="nb-ask nb-quiet">{gone ? "This recording is on the device it was made on, or it was deleted." : unread ? "" : "Loading the notebook…"}</p>;
   else if (!nb || has) {
-    const some = ms > 0 && (bars.some((b) => b.who >= 0) || sound);
+    const some = ms > 0 && (bars.some((b) => b.who >= 0) || sound), room = Math.floor((h - (some ? 84 : 50)) / 18), few = room > 5 ? up?.todos.slice(0, room - 4) ?? [] : []; // taller than its line: the summary and the first to-dos
     body = <>
       {some && (low && sound ? <div className="nb-low">{playBtn}{strip}</div> : strip)}
-      {!open ? (low && some && !trouble && !working ? null : trouble ?? (working ? <p className="nb-one nb-quiet" role="status">{word}</p> : <div className="nb-one">{playBtn}<span style={{ WebkitLineClamp: Math.max(1, Math.floor((h - (some ? 84 : 50)) / 18)) }}>{gist(up?.summary, up?.todos.length ?? 0) || (nb?.lines[0]?.text ?? "No write-up yet.")}</span></div>)) : <>
+      {!open ? (low && some && !trouble && !working ? null : trouble ?? (working ? <p className="nb-one nb-quiet">{step}</p> : <><div className="nb-one">{playBtn}<span style={{ WebkitLineClamp: few.length ? Math.max(1, room - few.length - 1) : Math.max(1, room) }}>{(room > 5 ? up?.summary : gist(up?.summary, up?.todos.length ?? 0)) || (nb?.lines[0]?.text ?? "No write-up yet.")}</span></div>{few.length > 0 && <ul className="nb-few" aria-label="To-dos">{few.map((t, i) => <li key={i}>{t.text}</li>)}</ul>}</>)) : <>
         {(some || names.length > 0) && <div className="nb-bar">{playBtn}{ms > 0 && <span className="nb-time">{clock(Math.max(0, at) * 1000)} <i>/ {clock(ms)}</i></span>}
           <div className="nb-who" aria-label="Speakers">{names.map((n, i) => naming?.who === i
             ? <input key={i} autoFocus aria-label={`Name for ${n}`} value={naming.value} placeholder={n} maxLength={60} onChange={(e) => setNaming({ who: i, value: e.target.value })} onKeyDown={(e) => { if (e.key === "Enter") name(); if (e.key === "Escape") { e.stopPropagation(); setNaming(null); } }} onBlur={name} />
             : <button key={i} type="button" data-live="" disabled={!nb} title={nb ? "Name this speaker everywhere" : undefined} onClick={() => setNaming({ who: i, value: nb!.speakers[String(i)] ?? "" })}><u style={{ background: hue(i) }} />{n}</button>)}</div></div>}
         {trouble}
-        {working && has && <p className="nb-ask nb-quiet">What was here stays until it is done.</p>}
+        {working && has && <p className="nb-ask nb-quiet">{step}</p>}
         {!nb && <p className="nb-ask nb-quiet">{gone ? "The recording and its words are on the device it was made on. This is its write-up." : "Loading what was said…"}</p>}
         {search && <div className="nb-find" data-live=""><Search size={14} aria-hidden /><input autoFocus value={q ?? ""} aria-label="Search what was said" placeholder="Search what was said" onChange={(e) => setQ(e.target.value)} onKeyDown={(e) => { if (e.key === "Escape") { e.stopPropagation(); setQ(null); } if (e.key === "Enter" && found?.length) { const t = placeOf(id) ?? -1, next = found.find((i) => lines![i]!.start > t) ?? found[0]!; goTo(id, lines![next]!.start); } }} /><span role="status">{q?.trim() ? `${found?.length ?? 0} found` : ""}</span><button type="button" className="nb-icon" aria-label="Close the search" title="Close" onClick={() => setQ(null)}><X size={13} /></button></div>}
         {!nb || tab === "notes" ? <Notes nb={nb} up={up} did={did} onDrop={drop} onPages={pages} stuck={stuck} /> : tab === "todos" ? <Todos nb={nb} all={reminders} fail={fail} /> : tab === "readings" ? <Readings nb={nb} did={did} bench={bench} stuck={stuck} sound={sound} onPick={pick} />
@@ -193,7 +194,7 @@ export function NotebookView({ id, it, w, h, tier, board, handle, sheet }: ViewP
           <span /><button type="button" className="nb-icon" aria-label="Search what was said" title="Search what was said" aria-expanded={search} onClick={() => { if (search) setQ(null); else { setTab("transcript"); setQ(""); } }}><Search size={14} /></button></div>}
       </>}
     </>;
-  } else body = trouble ?? (working || holds ? <>{strip}<p className="nb-one nb-quiet" role="status">{working ? word : "Nothing was said in it."}</p></> : <>
+  } else body = trouble ?? (working || holds ? <>{strip}<p className="nb-one nb-quiet">{working ? step : "Nothing was said in it."}</p></> : <>
     <div className="nb-acts nb-start"><button type="button" className="nb-btn yes" onClick={() => void record()}><Mic size={13} />Record</button><button type="button" className="nb-btn" onClick={() => file.current?.click()}><FileAudio size={13} />Audio file…</button></div>
     {!low && <p className="nb-quiet nb-hint">Or drop a recording on it.</p>}
   </>);

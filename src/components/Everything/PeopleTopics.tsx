@@ -92,7 +92,7 @@ function EntityPage({ id, all, onBack, onOpen, onAsk, onChanged }: { id: string;
       <Section title="Notebook lines" icon={<Mic size={12} />} count={page.notebookLines.length}>
         {page.notebookLines.map((l, i) => (
           <li key={`${l.notebookId}:${l.start}:${i}`}>
-            <button onClick={() => openBoard(l.boardId)} onContextMenu={(e) => openBoardMenu(e, l.boardId)} className="w-full rounded-md px-2 py-1 text-left hover:bg-[var(--color-panel-hover)]">
+            <button onClick={() => openBoard(l.boardId, `nb:${l.notebookId}:${l.start}`)} onContextMenu={(e) => openBoardMenu(e, l.boardId)} className="w-full rounded-md px-2 py-1 text-left hover:bg-[var(--color-panel-hover)]">
               <div className="flex items-center gap-2 text-sm"><span className="min-w-0 truncate font-medium">{l.title}</span><span className="ml-auto shrink-0 text-2xs text-[var(--color-text-muted)]">{day(l.at)}</span></div>
               <div className="line-clamp-2 text-xs text-[var(--color-text-muted)]"><b>{l.speaker}:</b> {l.text}</div>
             </button>
