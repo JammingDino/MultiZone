@@ -65,7 +65,7 @@ pub(crate) async fn unchanged_since(tx: &mut sqlx::SqliteConnection, table: &str
     match now {
         Some(now) if now == read => Ok(()),
         Some(_) => Err(crate::error::AppError::Conflict(format!("stale: this {what} was changed meanwhile, so nothing was saved. Read it again first."))),
-        None => Err(crate::error::AppError::Conflict(format!("stale: this {what} was deleted meanwhile, so nothing was saved. Without updatedAt it is made again."))),
+        None => Err(crate::error::AppError::Conflict(format!("stale: this {what} was deleted meanwhile, so nothing was saved."))),
     }
 }
 
