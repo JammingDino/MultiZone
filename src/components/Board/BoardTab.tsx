@@ -1753,7 +1753,7 @@ function OpenBoard({ boardId, onGone }: { boardId: string; onGone: () => void })
     const [x, y] = board(p), hit = strokes.current[pickAt(x, y, true)];
     const card = hit?.t === "chat" || hit?.t === "window" ? hit : !hit || hit.t === "stroke" || hit.t === "goal" ? [...withCards()].reverse().find((it) => (it.t === "chat" || it.t === "window") && within(it, x, y, 0) && !cards.current?.summed(it)) ?? cards.current?.waitingAt(p.x, p.y) : undefined; // ink on a card is the card's surface; a goal frame's cards are in it; far out a waiting one is drawn bigger than its place
     const key = card && cards.current?.keyOf(card);
-    const wg = looking.current && !card && (!hit || hit.t === "stroke" || hit.t === "widget") ? places.findIndex((p) => p.kind === "widget" && within(p.item, x, y, 0)) : -1; // ink on it is its surface too
+    const wg = looking.current && !card && (!hit || hit.t === "stroke" || hit.t === "widget") ? places.findIndex((p) => p.kind === "widget" && (p.item === hit || within(p.item, x, y, 0))) : -1; // ink on it is its surface too
     if (wg >= 0) { sel.current = []; setSelN(0); hopTo(wg); return; } // up to it; close up its own buttons take the taps
     const frame = !key && phone ? (hit?.t === "goal" || hit?.t === "auto" ? hit : !hit || hit.t === "stroke" ? [...strokes.current].reverse().find((it) => (it.t === "goal" || it.t === "auto") && within(it, x, y, 0)) : undefined) : undefined; // the pen's dot on it is not what was tapped; a note on it is
     if (frame?.t === "goal" || frame?.t === "auto") { // a goal or automation frame is too small to read: its list
@@ -2417,7 +2417,8 @@ function OpenBoard({ boardId, onGone }: { boardId: string; onGone: () => void })
     const items = strokes.current, r = hitPx(ptrKind.current) / view.current.z; // the original's reach for each pointer
     // filledOnly: an empty shape is taken by its outline, a filled one anywhere inside (the original's hitTest), so a box can be drawn inside an empty one
     for (let i = items.length - 1; i >= 0; i--) { const it = items[i]; if (hits(it, bx, by, r) || (it.t === "shape" && bindable(it) && (!filledOnly || !!it.f) && within(it, bx, by, 0))) return i; }
-    return -1;
+    const low = cards.current?.grownAt(bx, by); // far out a card is drawn taller than its place
+    return low ? items.indexOf(low) : -1;
   };
   /** Open the menu at screen point p: it picks what lies there (a group whole) unless that is already chosen, and lets go of the choice on bare paper. */
   const ctxWanted = useRef(false); // openMenu did open one
@@ -3567,7 +3568,7 @@ function OpenBoard({ boardId, onGone }: { boardId: string; onGone: () => void })
     if (tool === "eraser" || tool === "text" || tool === "note" || tool === "math" || tool === "laser" || tool === "pan") return;
     if (performance.now() - dblAt.current < DOUBLE_GUARD) return;
     const [x, y] = board(p), z = view.current.z, r = hitPx(kind) / z;
-    const card = [...withCards()].reverse().find((it) => (it.t === "chat" || it.t === "window") && within(it, x, y, 0) && !cards.current?.summed(it));
+    const low = cards.current?.grownAt(x, y), card = [...withCards()].reverse().find((it) => (it.t === "chat" || it.t === "window") && (within(it, x, y, 0) || it === low) && !cards.current?.summed(it));
     const writes = (tool === "pen" || tool === "highlighter") && kind !== "mouse" && !(kind === "touch" && fingerPans()); // a finger that pans writes nothing; a pen writes on cards too
     if ((card?.t === "chat" || card?.t === "window") && !writes) { // a card: into its chat or window (a mouse's double-click with the pen too, its dots taken back)
       dblAt.current = performance.now();
@@ -3575,7 +3576,7 @@ function OpenBoard({ boardId, onGone }: { boardId: string; onGone: () => void })
       const key = cards.current?.keyOf(card); if (key && !cards.current?.inKey) enterKey(key);
       return;
     }
-    const far = !writes && !card && [...strokes.current].reverse().find((it): it is BoardGoal | BoardAuto | BoardWidget => (it.t === "goal" || it.t === "auto" || it.t === "widget") && within(it, x, y, 0) && !!cards.current?.summed(it)), cv = canvasRef.current;
+    const far = !writes && !card && [...strokes.current].reverse().find((it): it is BoardGoal | BoardAuto | BoardWidget => (it.t === "goal" || it.t === "auto" || it.t === "widget") && (within(it, x, y, 0) || it === low) && !!cards.current?.summed(it)), cv = canvasRef.current;
     if (far && cv) { dblAt.current = performance.now(); if (tool === "pen" || tool === "highlighter") dropDots(strokes.current.indexOf(far)); sel.current = []; setSelN(0); go(fitClear([far], cv.clientWidth, cv.clientHeight, clear.current(), 20, openZoom()), 110); return; } // a summary: up to the thing itself, all of it
     const i = strokes.current.map((it) => !it.lk && (it.t === "text" || it.t === "note" || it.t === "math" || it.t === "frame" || it.t === "symbol" ? hits(it, x, y, r) : it.t === "shape" && (within(it, x, y, 0) || hits(it, x, y, r)))).lastIndexOf(true);
     if (i < 0 && tool !== "select") return; // nothing to do: a pen's two dots stay (that was a colon)

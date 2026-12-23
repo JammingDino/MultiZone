@@ -4,7 +4,7 @@
 import test from "node:test";
 import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
-import { askReach, USE_MIN, usedBox, farPlan, isFar, inSight, reviewReads, through, waitingSize, READ_MIN, REVIEW_SIZE, blocksOf, reviewPlaces, reviewWord, chatsByState, chipWord, gistOf, goalLayout, goalLines, goalSize, WIDGET_SIZE, joinRows, landingView, levelOf, onCards, overCards, pictureItems, readingView, spendDays, stateOf, stateOfWord, subState, tailOf, toolTarget, whenWord } from "../src/lib/gridCards.ts";
+import { askReach, USE_MIN, usedBox, farPlan, farTall, roomUnder, isFar, inSight, reviewReads, through, waitingSize, READ_MIN, REVIEW_SIZE, blocksOf, reviewPlaces, reviewWord, chatsByState, chipWord, gistOf, goalLayout, goalLines, goalSize, WIDGET_SIZE, joinRows, landingView, levelOf, onCards, overCards, pictureItems, readingView, spendDays, stateOf, stateOfWord, subState, tailOf, toolTarget, whenWord } from "../src/lib/gridCards.ts";
 import { cleanItems, eraseAt, itemsText, undrawn } from "../src/lib/board.ts";
 
 const card = { t: "chat", chat: "c-secret", x: 10, y: 20, w: 440, h: 320, u: "k1" };
@@ -323,10 +323,24 @@ test("however much of the board the bars and panels cover, the view it goes to i
   }
 });
 
+test("far out a card is drawn as tall as its words need, but only over empty board", () => {
+  const c = (x, y, h = 320) => ({ t: "chat", chat: `${x},${y}`, x, y, w: 440, h }), note = (x, y) => ({ t: "note", id: "n", x, y, w: 200, h: 100, s: "", bg: "#fff" });
+  assert.deepEqual([75, 160, 364, 20].map((w) => Math.round(farTall(w))), [96, 96, 218, 26], "a tile, never a tower");
+  assert.equal(roomUnder([c(0, 0), c(500, 0)]), Infinity, "a row with nothing under it");
+  assert.equal(roomUnder([c(0, 0), c(500, 0), c(0, 360)]), 28, "rows: as far as the next, less a gap, all alike");
+  assert.equal(roomUnder([c(0, 0), note(100, 330)]), 0, "a note close under it");
+  assert.equal(roomUnder([c(0, 0), note(20, 100), note(460, 330)]), Infinity, "what lies on it or beside it is not in the way");
+  assert.equal(roomUnder([{ t: "frame", id: "f", x: -24, y: -24, w: 900, h: 500, s: "" }, c(0, 0)]), 144, "it stays in its frame");
+  assert.equal(roomUnder([c(0, 0), { ...c(900, 0, 60), sub: {} }, c(900, 100)]), Infinity, "a goal's own cards are not drawn taller");
+});
 test("a chat you go into has room for its words and its message box, whatever its card is", () => {
   const step = usedBox({ x: 0, y: 0, w: 150, h: 40 }), full = { x: 0, y: 0, w: 440, h: 320 };
   assert.ok(step.h > 100); assert.equal(usedBox(full), full);
   const to = readingView(step, 860, 900, { x: 0, y: 0, z: 0.5 }, undefined, 48, USE_MIN);
   assert.ok(step.w * to.z >= 400 && step.h * to.z >= 290 && to.x >= 0 && to.x + step.w * to.z <= 860, "all of it, in sight");
   assert.equal(readingView(full, 860, 900, { x: 100, y: 100, z: 0.95 }, undefined, 48, USE_MIN), null, "one near its own size stays");
+});
+test("a small widget keeps its whole name and number", () => {
+  const p = farPlan(75, 96, { title: "Trip plan for March", big: 1, of: 9, short: 3, first: true, bar: true });
+  assert.equal(p.lines, 2); assert.ok(p.big && !p.of && 3 * 0.64 * p.b <= 75 - 8, "1/5 is as wide as the tile, no wider");
 });

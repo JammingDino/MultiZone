@@ -24,7 +24,7 @@ import * as api from "@/lib/tauri";
 import { isNotFound } from "@/lib/goneIsDone";
 import { bounds, rowsOf, type View } from "@/lib/board";
 import type { BoardAuto, BoardChat, BoardGoal, BoardItem, BoardWidget, BoardWindow, Chat, Message, Trigger, TriggerInput, TriggerRun, WidgetFilter } from "@/lib/types";
-import { ChatReads, askReach, usedBox, CARD_RADIUS, GOAL_HEAD, LIVE_DEFAULT, NEEDS_MIN, READ_MIN, reviewPlaces, reviewReads, reviewWord, through, type ReviewKind, charsFor, chipWord, finishedStatus, gistOf, goalLayout, goalLines, inSight, isFar, joinRows, levelOf, localDay, money, spendDays, spendToday, stateOf, subState, tailOf, toolWord, waitingSize, whenWord, widgetRows, widgetTitle, windowChat, windowOf, ripen, type CardState, type ItemStatus, type WidgetChat } from "@/lib/gridCards";
+import { ChatReads, askReach, usedBox, CARD_RADIUS, GOAL_HEAD, LIVE_DEFAULT, NEEDS_MIN, READ_MIN, reviewPlaces, reviewReads, reviewWord, roomUnder, through, type ReviewKind, charsFor, chipWord, finishedStatus, gistOf, farTall, goalLayout, goalLines, inSight, isFar, joinRows, levelOf, localDay, money, spendDays, spendToday, stateOf, subState, tailOf, toolWord, waitingSize, whenWord, widgetRows, widgetTitle, windowChat, windowOf, ripen, type CardState, type ItemStatus, type WidgetChat } from "@/lib/gridCards";
 import { askedOf, onePress } from "@/components/Message/visuals/families";
 import { LOOK_RADIUS, lookOf, paletteOf, wearTheme, wornLook } from "@/lib/gridTheme";
 import { reportError } from "@/lib/reportError";
@@ -132,6 +132,7 @@ const windowIcon = (tab: string): string => {
 const stepState = (s: ItemStatus): { word: string; state: CardState } => (s === "working" ? { word: "Working", state: "working" } : s === "failed" ? { word: "Couldn't finish", state: "failed" } : s === "pending" || s === "skipped" ? { word: s === "skipped" ? "Skipped" : "Waiting", state: "idle" } : { word: "Done", state: "finished" });
 
 const SETTLE_MS = 140;
+const TILE_W = 170; // under this width on screen a card is only its summary, whatever it is
 /** How often what moves in the cards moves on (ChatCards.beat). */
 const BEAT_MS = 125;
 /** How many cards hold their chat's own messages at once. More than this in sight at reading size (a 4K screen of small cards):
@@ -567,6 +568,19 @@ export class ChatCards {
     const c = this.cards.get(key);
     return c ? askReach(c.it, [...this.revs.values()].filter((r) => r.chat === c.it.chat), this.W, this.H) : null;
   }
+  private under: { of: BoardItem[]; room: number } | null = null;
+  /** How tall something `w` by `h` px on screen at zoom `z` is drawn: far out as tall as its summary needs, as far as the board is empty under it. */
+  private tall(w: number, h: number, z: number): number {
+    const want = farTall(w);
+    if (h >= want || !this.items) return h;
+    if (this.under?.of !== this.items) this.under = { of: this.items, room: roomUnder(this.items) }; // found once for each change of the board, and only when it is far out
+    return Math.min(want, h + this.under.room * z);
+  }
+  /** The item drawn at board point (x, y) below its own place there. */
+  grownAt(x: number, y: number): BoardItem | undefined {
+    const z = this.V?.z ?? 1;
+    return this.items?.find((it) => (it.t === "auto" ? isFar(NODE.w, z) : ((it.t === "chat" && !it.sub) || it.t === "widget" || it.t === "window") && it.w * z < TILE_W) && x >= (it as Box).x && x <= (it as Box).x + (it as Box).w && y > (it as Box).y + (it as Box).h && y <= (it as Box).y + this.tall((it as Box).w * z, (it as Box).h * z, z) / z);
+  }
   /** The waiting card drawn at screen point (x, y), where it is bigger than its place on the board. */
   waitingAt(px: number, py: number): BoardChat | undefined {
     const V = this.V, x = px / this.ui, y = py / this.ui;
@@ -754,6 +768,7 @@ export class ChatCards {
       const [w, h] = waitingSize(c.it, this.needsList().filter((o) => o.key !== c.key), b.S.z);
       sx -= (w - sw) / 2; sy -= (h - sh) / 2; sw = w; sh = h;
     }
+    if (sw < TILE_W && !c.it.sub) sh = this.tall(sw, sh, b.S.z);
     s.display = ""; if (small !== (t.el.dataset.up === "1")) t.el.dataset.up = small ? "1" : ""; // drawn bigger than its place: over the card beside it, not under
     t.S = b.S; t.px = Math.round(sx); t.py = Math.round(sy);
     s.transform = b.at(t.px, t.py);
@@ -1179,9 +1194,10 @@ export class ChatCards {
     let fresh = false;
     for (const ae of this.autoEls.values()) {
       if (ae.L !== L) { L.el.append(ae.el); ae.L = L; }
-      const st = ae.el.style, f = (where ? where(ae.it) : ae.it) as BoardAuto, { sx, sy, sw, sh, near, S, at } = this.spot(ae.el, f, !ae.drawn || st.display === "none");
+      const st = ae.el.style, f = (where ? where(ae.it) : ae.it) as BoardAuto, { sx, sy, sw, sh: own, near, S, at } = this.spot(ae.el, f, !ae.drawn || st.display === "none");
       st.display = near ? "" : "none";
       if (!near) continue;
+      const sh = isFar(NODE.w, S.z) ? this.tall(sw, own, S.z) : own;
       st.transform = at(sx, sy);
       st.width = `${Math.round(sw)}px`; st.height = `${Math.round(sh)}px`;
       st.borderRadius = `${(Math.min(LOOK_RADIUS[wornLook] * 1.5, f.w / 6, f.h / 6) * S.z).toFixed(1)}px`;
@@ -1189,14 +1205,14 @@ export class ChatCards {
       if (t && !ae.on) ae.on = fresh = true;
       const zoom = ae.host.zoom;
       if (zoom.z !== S.z) { zoom.z = S.z; st.setProperty("--z", String(S.z)); ae.told.forEach((g) => g()); }
-      const sig = `${t ? `${autoVer}${t.name}` : gone}|${S.z}|${f.w}|${f.h}`;
-      if (sig !== ae.drawn) { ae.drawn = sig; this.autoHead(ae, t, gone, S.z); }
+      const sig = `${t ? `${autoVer}${t.name}` : gone}|${S.z}|${f.w}|${Math.round(sh)}`;
+      if (sig !== ae.drawn) { ae.drawn = sig; this.autoHead(ae, t, gone, S.z, sh); }
       this.probe.changed = true;
     }
     if (fresh) this.emitFlows();
   }
 
-  private autoHead(ae: AutoEl, t: Trigger | null, gone: boolean, z: number) {
+  private autoHead(ae: AutoEl, t: Trigger | null, gone: boolean, z: number, sh: number) {
     const far = isFar(NODE.w, z), why = gone ? (this.away ? "On your computer" : "This automation was deleted") : "Reading the automation…";
     const hh = FLOW_HEAD * z, title = el("span", "mz-goal-title", t?.name || (t ? "Untitled automation" : gone ? (this.away ? "An automation" : "Deleted automation") : "Automation")), mark = el("span", "mz-goal-flag"), h = ae.head;
     ae.el.setAttribute("aria-label", `Automation: ${title.textContent}`);
@@ -1205,7 +1221,7 @@ export class ChatCards {
     mark.innerHTML = `<svg viewBox="0 0 16 16" width="1em" height="1em" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linejoin="round" aria-hidden="true">${AUTO_ICON}</svg>`;
     h.replaceChildren(mark, title);
     if (!t) h.append(el("span", "mz-goal-meta", why));
-    drawFar(ae.el, !far ? null : t ? autoFar(t) : { icon: AUTO_ICON, title: title.textContent!, tone: gone ? "gone" : "idle", sub: why }, ...ChatCards.box(ae.it, z));
+    drawFar(ae.el, !far ? null : t ? autoFar(t) : { icon: AUTO_ICON, title: title.textContent!, tone: gone ? "gone" : "idle", sub: why }, Math.round(ae.it.w * z), Math.round(sh));
   }
 
   /** The step of automation frame `it` whose answer an arrow from board point (x, y) hands on: the one there, or the nearest
@@ -1261,9 +1277,10 @@ export class ChatCards {
     if (!L) return;
     for (const w of this.widgets.values()) {
       if (w.L !== L) { L.el.append(w.el); w.L = L; }
-      const st = w.el.style, { sx, sy, sw, sh, near, S, at } = this.spot(w.el, (where ? where(w.it) : w.it) as BoardWidget, w.lv === -1);
+      const st = w.el.style, { sx, sy, sw, sh: own, near, S, at } = this.spot(w.el, (where ? where(w.it) : w.it) as BoardWidget, w.lv === -1);
       if (!near) { if (w.lv !== -1) { st.display = "none"; w.lv = -1; } continue; }
       st.display = "";
+      const sh = sw < TILE_W ? this.tall(sw, own, S.z) : own;
       st.transform = at(sx, sy);
       st.width = `${Math.round(sw)}px`; st.height = `${Math.round(sh)}px`;
       st.borderRadius = `${Math.min(LOOK_RADIUS[wornLook] * S.z, sw / 4, sh / 4).toFixed(1)}px`;
@@ -1501,9 +1518,10 @@ export class ChatCards {
     if (!L) return;
     for (const w of this.wins.values()) {
       if (w.L !== L) { L.el.append(w.el); w.L = L; }
-      const st = w.el.style, { sx, sy, sw, sh, near, S, at } = this.spot(w.el, (where ? where(w.it) : w.it) as BoardWindow, w.lv === -1);
+      const st = w.el.style, { sx, sy, sw, sh: own, near, S, at } = this.spot(w.el, (where ? where(w.it) : w.it) as BoardWindow, w.lv === -1);
       if (!near) { if (w.lv !== -1) { st.display = "none"; w.lv = -1; } continue; }
       st.display = "";
+      const sh = sw < TILE_W ? this.tall(sw, own, S.z) : own;
       st.transform = at(sx, sy);
       st.width = `${Math.round(sw)}px`; st.height = `${Math.round(sh)}px`;
       st.borderRadius = `${Math.min(LOOK_RADIUS[wornLook] * S.z, sw / 4, sh / 4).toFixed(1)}px`;
