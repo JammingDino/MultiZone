@@ -305,19 +305,21 @@ fn runs_unfenced(path: &str) -> bool {
     matches!(path.split('/').filter(|s| !s.is_empty()).collect::<Vec<_>>()[..], ["api", "chats", _, "terminals"] | ["api", "chats", _, "terminals", _, "input"])
 }
 
-/// Whether this chat is an automation step's chat, or a sub-agent under one. The run row learns its chat only
-/// when the step ends, so this reads the note every step's chat opens with (`triggers::run_step`).
-// shortcut: matches that note's wording; give chats an origin column if more things need to ask this.
+/// Whether this chat is an automation step's chat (or a schedule's, where it has a daily cap), or a sub-agent under one: by
+/// the run's own log, and by the note every step's chat opens with (`triggers::run_step`), which stays when the run is gone.
 async fn in_automation(db: &sqlx::SqlitePool, chat_id: &str) -> bool {
     sqlx::query_scalar::<_, i64>(
         "WITH RECURSIVE up(id) AS (SELECT ?1 UNION SELECT c.parent_chat_id FROM chats c JOIN up ON c.id = up.id WHERE c.parent_chat_id IS NOT NULL)
-         SELECT COUNT(*) FROM messages WHERE role = 'user' AND chat_id IN (SELECT id FROM up)
-            AND content LIKE '%\"hidden_text\"%This message was sent by the trigger %'",
+         SELECT EXISTS (SELECT 1 FROM messages WHERE role = 'user' AND chat_id IN (SELECT id FROM up)
+            AND content LIKE '%\"hidden_text\"%This message was sent by the trigger %')
+         OR EXISTS (SELECT 1 FROM trigger_runs r JOIN triggers t ON t.id = r.trigger_id
+            WHERE (NOT t.as_schedule OR t.daily_cap_micros IS NOT NULL) AND (r.chat_id IN (SELECT id FROM up) OR EXISTS (
+               SELECT 1 FROM json_tree(CASE WHEN json_valid(r.steps_log) THEN r.steps_log ELSE '[]' END) j WHERE j.key = 'chatId' AND j.value IN (SELECT id FROM up))))",
     )
     .bind(chat_id)
     .fetch_one(db)
     .await
-    .is_ok_and(|n| n > 0)
+    .map_or(true, |n| n > 0) // not known: then it is held to the cap
 }
 
 async fn call(
@@ -573,5 +575,16 @@ mod tests {
         assert!(in_automation(&db, "run").await);
         assert!(in_automation(&db, "sub").await, "a sub-agent of the step counts");
         assert!(!in_automation(&db, "other").await);
+        // The run knows its chats itself, a try before this one's too, whatever is in them.
+        for q in [
+            "INSERT INTO triggers (id, name, kind, prompt, config, daily_cap_micros, as_schedule, created_at, updated_at) VALUES ('t', 'T', 'folder', 'p', '{}', NULL, 0, 0, 0), ('s', 'S', 'schedule', 'p', '{}', NULL, 1, 0, 0), ('c', 'C', 'schedule', 'p', '{}', 5, 1, 0, 0)",
+            "INSERT INTO chats (id, title, created_at, updated_at) VALUES ('first', 't', 0, 0), ('again', 't', 0, 0), ('timed', 't', 0, 0), ('capped', 't', 0, 0)",
+            r#"INSERT INTO trigger_runs (id, trigger_id, fired_at, source, event, status, steps_log) VALUES ('r', 't', 0, 'x', '{}', 'running', '[{"chatId":"again","attempts":[{"chatId":"first"}]}]'), ('r2', 's', 0, 'x', '{}', 'running', '[{"chatId":"timed"}]'), ('r3', 'c', 0, 'x', '{}', 'running', '[{"chatId":"capped"}]')"#,
+        ] {
+            sqlx::query(q).execute(&db).await.unwrap();
+        }
+        for (chat, found) in [("first", true), ("again", true), ("timed", false), ("capped", true), ("other", false)] {
+            assert_eq!(in_automation(&db, chat).await, found, "{chat}");
+        }
     }
 }

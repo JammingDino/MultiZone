@@ -666,6 +666,11 @@ pub async fn chat_made(db: &SqlitePool, agent: &FromAgent, project: Option<&str>
     made_at(db, agent, &Place::new_chat(db, project, zone).await?).await
 }
 
+/// As [`chat_made`], for chats from a file: they are saved on `zone` as given, and with none the base zone answers.
+pub async fn chats_brought(db: &SqlitePool, agent: &FromAgent, project: Option<&str>, zone: Option<&str>) -> AppResult<()> {
+    made_at(db, agent, &Place::at(project, zone)).await
+}
+
 async fn made_at(db: &SqlitePool, agent: &FromAgent, there: &Place) -> AppResult<()> {
     rules_kept(db, &Place::of_agent(db, agent).await?, there).await?;
     let (now, there) = (max_session_tokens(db, &agent.chat).await, limit_in(db, None, there.project.as_deref()).await);
@@ -759,6 +764,21 @@ fn zones_run(own: Option<&str>, chat: Option<&str>, steps: &[Value]) -> Vec<Opti
     std::iter::once(own).filter(|_| chat.is_none()).chain(steps).map(|z| z.map(String::from)).collect()
 }
 
+/// Whether any of these steps waits for the user.
+fn waits(steps: &[Value]) -> bool {
+    steps.iter().any(|s| s["type"] == "approval" || !unset(&s["ask"]))
+}
+
+/// The steps without what each is told, called and run on: which there are, in what order, when each runs and what it asks.
+fn shape(steps: &[Value]) -> Vec<Vec<Value>> {
+    let keys = ["type", "id", "ask", "message", "if", "after"];
+    steps.iter().map(|s| keys.iter().map(|k| if unset(&s[*k]) { Value::Null } else { s[*k].clone() }).collect()).collect()
+}
+
+fn unset(v: &Value) -> bool {
+    v.is_null() || *v == false || v.as_str() == Some("")
+}
+
 /// An agent's trigger write: an automation's daily cap is never raised or removed, a webhook is never opened to the internet, and a stored mail password stays with its mail server.
 pub async fn trigger_input(db: &SqlitePool, agent: &FromAgent, t: &TriggerInput) -> AppResult<()> {
     if t.config.as_ref().is_some_and(|c| c["public"] == true) {
@@ -783,6 +803,15 @@ pub async fn trigger_input(db: &SqlitePool, agent: &FromAgent, t: &TriggerInput)
                 if let Some(here) = was.first().filter(|_| !was.contains(&there)) {
                     refiled(db, here, &there).await?;
                 }
+            }
+        }
+        if old.enabled && t.enabled != Some(false) {
+            // It would be on with more than what `run_filed` lets an agent turn on.
+            if old.as_schedule && old.steps().is_empty() && !steps.is_empty() {
+                return bad(format!("nothing was saved: \"{}\" is turned on and has no steps yet. Send enabled false with them; turning it on again is the user's, in Settings → Automations", old.name));
+            }
+            if waits(&old.steps()) && shape(&old.steps()) != shape(&steps) {
+                return bad(format!("nothing was saved: \"{}\" is turned on and waits for the user's yes at a step. While it is on, send its steps in the same order with the same ids and questions (what a step is told may change), or send enabled false; turning it on again is the user's", old.name));
             }
         }
         if old.config()["waitForPlan"] == true && t.config.as_ref().is_none_or(|c| c["waitForPlan"] != true) {
@@ -1008,9 +1037,8 @@ mod tests {
         }
     }
 
-    /// The rules that hold are the zone's over the project's over the app's: an agent's work goes on only where they are as strict as where it is.
-    #[tokio::test]
-    async fn an_agent_never_works_on_a_zone_with_looser_rules() {
+    /// Zones and projects that ask more and less, and a chat on each.
+    async fn places() -> SqlitePool {
         let db = db().await;
         for q in [
             r#"INSERT INTO zones (id, name, model, approvals, tool_config, created_at, updated_at) VALUES
@@ -1021,6 +1049,13 @@ mod tests {
         ] {
             sqlx::query(q).execute(&db).await.unwrap();
         }
+        db
+    }
+
+    /// The rules that hold are the zone's over the project's over the app's: an agent's work goes on only where they are as strict as where it is.
+    #[tokio::test]
+    async fn an_agent_never_works_on_a_zone_with_looser_rules() {
+        let db = places().await;
         // From a chat to asks, too, free, plain, open (as strict, but outside the shell sandbox).
         let zones = ["asks", "too", "free", "plain", "open"];
         for (chat, ok) in [
@@ -1093,6 +1128,63 @@ mod tests {
         sqlx::query("UPDATE triggers SET kind = 'schedule', as_schedule = 1, steps = ?1 WHERE id = 'on'").bind(q.to_string()).execute(&db).await.unwrap();
         for (zone, ok) in [("asks", true), ("free", false)] {
             assert_eq!(run_filed(&db, &by("a"), &run(json!({ "id": "on", "name": "", "prompt": "p", "target": "chat", "chatId": "a", "zoneId": zone }))).await.is_ok(), ok, "its step on {zone}");
+        }
+    }
+
+    /// One from a file is on the zone the file names, and otherwise on the base zone.
+    #[tokio::test]
+    async fn a_chat_from_a_file_is_checked_where_it_is_saved() {
+        let db = places().await;
+        for (project, zone, ok) in [(Some("dflt"), Some("too"), true), (Some("dflt"), Some("free"), false), (Some("dflt"), None, false), (Some("ask"), None, true), (None, None, false)] {
+            assert_eq!(chats_brought(&db, &by("a"), project, zone).await.is_ok(), ok, "brought to {project:?} on {zone:?}");
+        }
+    }
+
+    /// A settings file's base zone is the one here by that name, and none when the file brings no such zone.
+    #[tokio::test]
+    async fn a_settings_files_base_zone_is_the_one_here() {
+        let db = places().await;
+        let local = crate::commands::settings_bundle::read_local(&db).await.unwrap();
+        for (zones, asked, here) in [(json!([{ "id": "x", "name": "Free" }]), "x", Some("free")), (json!([]), "asks", None), (json!([{ "id": "asks", "name": "Asks" }]), "asks", Some("asks"))] {
+            let plan = crate::commands::settings_bundle::plan_against(&json!({ "zones": zones }), &local);
+            assert_eq!(crate::commands::settings_bundle::base_zone(&plan, asked).as_deref(), here, "{zones}");
+        }
+        // Which is not the same to the check as the id in the file.
+        for (app, asked, here) in [(json!({ "approvals": { "categories": { "web": false } } }), "x", Some("free")), (json!({ "baseZoneId": "asks" }), "asks", None)] {
+            sqlx::query("INSERT OR REPLACE INTO settings (key, value) VALUES ('app_settings', ?1)").bind(app.to_string()).execute(&db).await.unwrap();
+            assert!(base_zone_kept(&db, Some(asked)).await.is_ok() && base_zone_kept(&db, here).await.is_err(), "{asked}");
+        }
+    }
+
+    /// A schedule that is on, and is given its first step or keeps the ones it has.
+    #[tokio::test]
+    async fn an_agent_gives_a_schedule_steps_while_it_is_off() {
+        let db = places().await;
+        sqlx::query("INSERT INTO triggers (id, name, kind, zone_id, prompt, config, enabled, as_schedule, created_at, updated_at) VALUES ('on', 'A', 'schedule', 'asks', 'p', '{}', 1, 1, 0, 0)").execute(&db).await.unwrap();
+        let q = json!([{ "type": "run", "prompt": "q" }]);
+        for (had, steps, enabled, ok) in [(json!([]), q.clone(), None, false), (json!([]), q.clone(), Some(true), false), (json!([]), q.clone(), Some(false), true), (json!([]), json!([]), None, true), (q.clone(), q.clone(), None, true)] {
+            sqlx::query("UPDATE triggers SET steps = ?1 WHERE id = 'on'").bind(had.to_string()).execute(&db).await.unwrap();
+            let t: TriggerInput = serde_json::from_value(json!({ "id": "on", "kind": "schedule", "prompt": "new", "config": {}, "zoneId": "asks", "steps": steps, "enabled": enabled })).unwrap();
+            assert_eq!(trigger_input(&db, &by("a"), &t).await.is_ok(), ok, "{had} to {steps}, {enabled:?}");
+        }
+    }
+
+    /// Where one that is on waits for the user's yes, it goes on waiting there; the words of a step may change.
+    #[tokio::test]
+    async fn an_automation_that_is_on_keeps_where_it_waits() {
+        let db = places().await;
+        sqlx::query("INSERT INTO triggers (id, name, kind, zone_id, prompt, config, enabled, as_schedule, created_at, updated_at) VALUES ('on', 'A', 'folder', 'asks', 'p', '{}', 1, 0, 0, 0)").execute(&db).await.unwrap();
+        let (yes, send) = (json!({ "type": "approval", "id": "s2", "message": "Send it?" }), json!({ "type": "run", "id": "s3", "prompt": "q" }));
+        let asks = json!({ "type": "run", "id": "s3", "prompt": "q", "ask": "Send it?" });
+        for (had, steps, ok) in [
+            (json!([yes, send]), json!([yes, { "type": "run", "id": "s3", "prompt": "new" }]), true), (json!([yes, send]), json!([send]), false), (json!([yes, send]), json!([send, yes]), false),
+            (json!([yes, send]), json!([]), false), (json!([asks]), json!([send]), false), (json!([asks]), json!([asks]), true), (json!([send]), json!([]), true),
+        ] {
+            sqlx::query("UPDATE triggers SET steps = ?1 WHERE id = 'on'").bind(had.to_string()).execute(&db).await.unwrap();
+            let mut t: TriggerInput = serde_json::from_value(json!({ "id": "on", "kind": "folder", "prompt": "p", "config": {}, "zoneId": "asks", "steps": steps })).unwrap();
+            assert_eq!(trigger_input(&db, &by("a"), &t).await.is_ok(), ok, "{had} to {steps}");
+            t.enabled = Some(false);
+            assert!(trigger_input(&db, &by("a"), &t).await.is_ok(), "switched off, it waits for the user");
         }
     }
 

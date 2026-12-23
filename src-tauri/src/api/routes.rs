@@ -1246,10 +1246,14 @@ async fn agent_zone_check(db: &sqlx::SqlitePool, body: &mut commands::zones::Zon
     crate::api::credentials::zone_limit(db, id, body.max_tokens).await?;
     crate::api::credentials::fallback_kept(db, id, body.fallback_zone_id.as_deref()).await?;
     agent_zone_fence_check(db, id, body.tool_config.as_deref()).await?;
-    // So is whether an unattended run may put a browser window on their screen.
+    agent_window_check(db, id, body.tool_config.as_deref()).await
+}
+
+/// Whether an unattended run may put a browser window on the user's screen is theirs too.
+async fn agent_window_check(db: &sqlx::SqlitePool, id: &str, tool_config: Option<&str>) -> Result<(), ApiError> {
     let stored: Option<String> = sqlx::query_scalar("SELECT tool_config FROM zones WHERE id = ?1").bind(id).fetch_optional(db).await.map_err(|e| ApiError(e.into()))?;
     let pops = |s: Option<&str>| s.and_then(|s| serde_json::from_str::<Value>(s).ok()).is_some_and(|v| v["browser_show_unattended"] == true);
-    if pops(body.tool_config.as_deref()) && !pops(stored.as_deref()) {
+    if pops(tool_config) && !pops(stored.as_deref()) {
         return Err(ApiError(crate::error::AppError::Invalid(
             "whether unattended runs may open a browser window on the user's screen is theirs to switch on, in the zone's settings".into(),
         )));
@@ -1605,6 +1609,14 @@ pub async fn all_chat_tags(State(st): State<ApiState>) -> ApiResult<Response> {
 async fn agent_makes_chat(st: &ApiState, agent: &Option<axum::Extension<crate::api::FromAgent>>, project: Option<&str>, zone: Option<&str>) -> Result<(), ApiError> {
     if let Some(axum::Extension(agent)) = agent {
         crate::api::credentials::chat_made(&st.db, agent, project.filter(|p| !p.is_empty()), zone.filter(|z| !z.is_empty())).await?;
+    }
+    Ok(())
+}
+
+/// [`agent_makes_chat`] for chats that come from a file.
+async fn agent_brings_chats(st: &ApiState, agent: &Option<axum::Extension<crate::api::FromAgent>>, project: Option<&str>, zone: Option<&str>) -> Result<(), ApiError> {
+    if let Some(axum::Extension(agent)) = agent {
+        crate::api::credentials::chats_brought(&st.db, agent, project.filter(|p| !p.is_empty()), zone.filter(|z| !z.is_empty())).await?;
     }
     Ok(())
 }
@@ -4751,12 +4763,17 @@ pub async fn import_settings(
     let bundle = bundle_of(body)?;
     if agent.is_some() {
         // The same rules as a PATCH of app_settings and a zone write from app_control.
-        let prefs = bundle["appSettings"].as_object().cloned().unwrap_or_default();
+        let mut prefs = bundle["appSettings"].as_object().cloned().unwrap_or_default();
         if let Some(v) = prefs.get(crate::chat_lock::IDLE_KEY) {
             agent_idle_check(Some(v))?;
         }
-        agent_settings_check(&st, &prefs).await?;
         let plan = commands::settings_bundle::plan_against(&bundle, &commands::settings_bundle::read_local(&st.db).await?);
+        // The file's zones go by other ids here.
+        if let Some(zone) = prefs.get("baseZoneId").and_then(Value::as_str) {
+            let zone = json!(commands::settings_bundle::base_zone(&plan, zone));
+            prefs.insert("baseZoneId".into(), zone);
+        }
+        agent_settings_check(&st, &prefs).await?;
         for row in plan.zones.iter().filter(|r| r.disposition != "skip") {
             let existing: Option<String> = sqlx::query_scalar("SELECT approvals FROM zones WHERE id = ?1")
                 .bind(&row.target_id)
@@ -4770,6 +4787,7 @@ pub async fn import_settings(
             crate::api::credentials::zone_limit(&st.db, &row.target_id, row.item.get("maxTokens").and_then(Value::as_i64)).await?;
             crate::api::credentials::fallback_kept(&st.db, &row.target_id, row.item.get("fallbackZoneId").and_then(Value::as_str)).await?;
             agent_zone_fence_check(&st.db, &row.target_id, row.item.get("toolConfig").and_then(Value::as_str)).await?;
+            agent_window_check(&st.db, &row.target_id, row.item.get("toolConfig").and_then(Value::as_str)).await?;
         }
     }
     Ok(Json(commands::settings_bundle::apply(&st.app, &bundle).await?).into_response())
@@ -4991,7 +5009,7 @@ pub async fn delete_old_mirror_copies(
 pub async fn import_chats(State(st): State<ApiState>, agent: Option<axum::Extension<crate::api::FromAgent>>, Json(body): Json<Value>) -> ApiResult<Response> {
     let dry = b(&body, "dryRun").unwrap_or(false);
     if !dry {
-        agent_makes_chat(&st, &agent, s(&body, "projectId").as_deref(), s(&body, "zoneId").as_deref()).await?;
+        agent_brings_chats(&st, &agent, s(&body, "projectId").as_deref(), s(&body, "zoneId").as_deref()).await?;
     }
     let rep = commands::chat_import::import_file(&st.db, &required(&body, "path")?, s(&body, "zoneId"), s(&body, "projectId"), dry).await?;
     if rep.imported > 0 && !dry {
@@ -5010,7 +5028,7 @@ pub async fn import_chats_upload(State(st): State<ApiState>, agent: Option<axum:
         _ => return Err(ApiError(crate::error::AppError::Invalid("'data' is required".into()))),
     };
     if !dry {
-        agent_makes_chat(&st, &agent, s(&body, "projectId").as_deref(), s(&body, "zoneId").as_deref()).await?;
+        agent_brings_chats(&st, &agent, s(&body, "projectId").as_deref(), s(&body, "zoneId").as_deref()).await?;
     }
     let rep = commands::chat_import::import_upload(&st.db, &name, data, s(&body, "zoneId"), s(&body, "projectId"), dry).await?;
     if rep.imported > 0 && !dry {
@@ -5025,14 +5043,9 @@ pub async fn import_markdown(
     agent: Option<axum::Extension<crate::api::FromAgent>>,
     Json(body): Json<Value>,
 ) -> ApiResult<Response> {
-    if agent.is_some() {
-        let project = commands::mirror::project_of_markdown(&st.db, &required(&body, "path")?).await?;
-        agent_makes_chat(&st, &agent, project.as_deref(), None).await?;
-    }
-    let chat =
-        commands::mirror::import_chat_from_markdown(app_state(&st), required(&body, "path")?)
-            .await?;
-    Ok(Json(chat).into_response())
+    let found = commands::mirror::find(&st.db, &required(&body, "path")?).await?;
+    agent_brings_chats(&st, &agent, found.project.as_deref(), found.zone.as_deref()).await?;
+    Ok(Json(commands::mirror::put(&st.db, found).await?).into_response())
 }
 
 pub async fn regenerate_participant(
@@ -5728,8 +5741,9 @@ mod tests {
             ("set_chat_spend_limit", "credentials::chat_limit(&st.db, &id, limit).await?"), ("set_chat_project", "credentials::chat_moved(&st.db, &id,"), ("branch_chat", "credentials::chat_branched(&st.db, agent, &id, with_branches).await?"),
             ("delete_chat", "credentials::chat_deleted(&st.db, &id).await?"), ("delete_project", "credentials::project_deleted(&st.db, &id,"), ("agent_project_check", "credentials::project_limit(&st.db,"),
             ("upsert_project", "agent_project_check(&st, &body).await?"), ("patch_project", "agent_project_check(&st, &input).await?"), ("agent_makes_chat", "credentials::chat_made(&st.db, agent,"),
-            ("quick_chat", "agent_makes_chat(&st, &agent, None, None).await?"), ("import_chats", "agent_makes_chat(&st, &agent,"),
-            ("import_chats_upload", "agent_makes_chat(&st, &agent,"), ("import_markdown", "agent_makes_chat(&st, &agent,"), ("agent_settings_check", "spending_loosened(incoming, &current)"),
+            ("quick_chat", "agent_makes_chat(&st, &agent, None, None).await?"), ("import_chats", "agent_brings_chats(&st, &agent,"),
+            ("import_chats_upload", "agent_brings_chats(&st, &agent,"), ("import_markdown", "agent_brings_chats(&st, &agent,"), ("agent_brings_chats", "credentials::chats_brought(&st.db, agent,"),
+            ("import_settings", "settings_bundle::base_zone(&plan,"), ("import_settings", "agent_window_check(&st.db, &row.target_id,"), ("agent_zone_check", "agent_window_check(db, id,"), ("agent_settings_check", "spending_loosened(incoming, &current)"),
             ("agent_zone_check", "credentials::zone_limit(db, id, body.max_tokens).await?"), ("import_settings", "credentials::zone_limit(&st.db, &row.target_id,"), ("update_goal_template", "credentials::template_cap(&st.db, &id, &body).await?"),
             ("upsert_scheduled_run", "credentials::run_filed(&st.db, agent, &run).await?"), ("schedule_reminder", "agent.as_ref().map("), ("create_goal", "goal.from_agent = agent"), ("resume_goal", "credentials::goal_resumed(&st.db, &id, cap).await?"), ("retry_goal_item", "credentials::goal_resumed(&st.db, &id, cap).await?"), ("create_goal", "agent_goal_check(&body)?"), ("agent_goal_check", "credentials::goal_cap(body"), ("upsert_trigger", "trigger_of(&st, agent.as_ref().map(|a| &a.0), body).await?"), ("trigger_of", "credentials::trigger_input(&st.db, agent, &t).await?"),
             ("set_chat_smart", "credentials::chat_smart(&st.db, &id).await?"), ("set_chat_models", "credentials::chat_models(&st.db, &id).await?"), ("refresh_zone_snapshot", "credentials::snapshot_retaken(&st.db, &id,"), ("delete_zone", "credentials::zone_deleted(&st.db, &id).await?"),
