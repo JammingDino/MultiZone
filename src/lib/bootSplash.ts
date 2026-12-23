@@ -8,11 +8,13 @@
  * app's own backdrop, a gradient or the desktop through a see-through window included, so leaving changes no colour.
  */
 import { invoke } from "@tauri-apps/api/core";
+import { isLocalBrowser, isRemoteShell } from "@/lib/remote/transport";
 import SplashWorker from "./splashWorker?worker&inline";
 import { ANIMATIONS, LEAVE, boxFor, playSplash, startupAnimation, type Play } from "./splash";
 
 const html = document.documentElement;
-const native = "__TAURI_INTERNALS__" in window;
+/** The page of a window on this computer: not a browser's or a phone's, which are on screen before it. */
+const native = "__TAURI_INTERNALS__" in window && !isLocalBrowser() && !isRemoteShell();
 /** A worker that has drawn nothing by now isn't going to. */
 const DEAD_MS = 1500;
 
@@ -35,7 +37,7 @@ function firstTime(): boolean {
 function seen() {
   if (told || !native) return;
   told = true;
-  void invoke("window_drawn").catch(() => {}); // a phone has no such window
+  void invoke("window_drawn").catch(() => {});
 }
 
 /** Once the frame holding the current state is out. A page that gets no frames (its window hidden) goes by the clock. */

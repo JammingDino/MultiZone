@@ -8,7 +8,7 @@ const read = (p) => readFileSync(new URL("../" + p, import.meta.url), "utf8");
 
 test("the shell mounts the data loader outside any sidebar", () => {
   const app = read("src/App.tsx");
-  assert.match(app, /<BootSplash \/>\s*<AppData \/>/);
+  assert.match(app, /<AppData \/>\s*<BackgroundEffect \/>/);
 });
 
 test("the sidebar no longer owns loading", () => {

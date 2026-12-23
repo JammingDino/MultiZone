@@ -642,10 +642,10 @@ function StartupPicture({ name, play }: { name: StartupAnimation; play: number }
     const W = cv.clientWidth, H = cv.clientHeight, dpr = window.devicePixelRatio || 1;
     cv.width = Math.round(W * dpr); cv.height = Math.round(H * dpr);
     const col = { accent: rgbOf(c, p.accent, "#4f9cf9"), bg: rgbOf(c, p.bg, "#0b0d10"), light };
-    // Drawn as if in a window five times the card's size, so the mark is as big in it as in a real one.
+    // Drawn as if in a window three times the card's size, which has the mark a little bigger than a real one.
     const frame = (as: Played, t: number) => {
-      c.setTransform(dpr / 5, 0, 0, dpr / 5, 0, 0); c.clearRect(0, 0, W * 5, H * 5);
-      drawSplash(c, as, t, W * 5, H * 5, col, calm);
+      c.setTransform(dpr / 3, 0, 0, dpr / 3, 0, 0); c.clearRect(0, 0, W * 3, H * 3);
+      drawSplash(c, as, t, W * 3, H * 3, col, calm);
       app.current!.style.opacity = String(appOpacity(as, t));
     };
     let raf = 0, start = 0;
