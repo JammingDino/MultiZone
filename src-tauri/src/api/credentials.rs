@@ -7,12 +7,13 @@
 //! stays with its address, too: a key the agent can't read it can't have sent
 //! somewhere else either. The window, scripts and paired devices don't pass here.
 
+use crate::api::FromAgent;
 use crate::commands::mcp::McpServerInput;
 use crate::commands::messages::{limit_from, limit_in, max_session_tokens};
 use crate::commands::packs::{QUERY, SECRET};
 use crate::commands::projects::approvals_looser;
 use crate::commands::providers::ProviderInput;
-use crate::db::models::{McpServer, Provider};
+use crate::db::models::{McpServer, Provider, Zone, ZONE_COLS};
 use crate::error::{AppError, AppResult};
 use crate::triggers::TriggerInput;
 use regex::Regex;
@@ -285,13 +286,21 @@ pub const TRIGGER_FIELDS: &[&str] = &["id", "name", "kind", "zoneId", "projectId
 pub const TRIGGER_ECHOED: &[&str] = &["configWarnings", "missing", "spentTodayUsd", "hookPath", "hasPassword", "nextRunAt", "lastFiredAt", "lastError", "createdAt"];
 pub const GOAL_FIELDS: &[&str] = &["title", "description", "folder", "baseBranch", "leadZoneId", "workerZoneId", "workerModel", "testCommand", "capUsd", "deadlineAt", "checkinMinutes", "maxWorkers", "sandboxed", "kind", "finishLine", "templateId", "params", "projectId"];
 
-/// An agent's goal: it names its cap (a goal without one spends without limit), and may not raise one later.
-pub fn goal_cap(creating: bool, cap: Option<f64>) -> AppResult<()> {
-    match (creating, cap) {
-        (true, None) => bad("nothing was started: give capUsd, the most the goal may spend in dollars (more than 0). A goal without a cap is the user's to start, in the Goals screen".into()),
-        (false, Some(_)) => bad("a goal's cap is raised by the user, in the Goals screen; tell them it stopped at its cap".into()),
+/// An agent's new goal names its cap: a goal without one spends without limit.
+pub fn goal_cap(cap: Option<f64>) -> AppResult<()> {
+    match cap {
+        None => bad("nothing was started: give capUsd, the most the goal may spend in dollars (more than 0). A goal without a cap is the user's to start, in the Goals screen".into()),
         _ => Ok(()),
     }
+}
+
+/// An agent resumes a goal: under its cap (`asked` left out) or a lower one.
+pub async fn goal_resumed(db: &SqlitePool, id: &str, asked: Option<f64>) -> AppResult<()> {
+    let cap = crate::goals::get(db, id).await?.cap_usd;
+    if asked.is_some() && raises(cap, asked) {
+        return bad(format!("nothing was saved: this goal's cap is ${}. You may lower it, never raise it; the user can, in the Goals screen: tell them it stopped at its cap", cap.unwrap_or_default()));
+    }
+    Ok(())
 }
 
 /// Whether an agent's `asked` is more than the limit in force, where `None` is no limit. Every token and money limit an
@@ -319,54 +328,238 @@ pub async fn chat_limit(db: &SqlitePool, chat_id: &str, limit: Option<i64>) -> A
     tokens_not_raised(now, asked, "the chat's token limit", IN_CHAT)
 }
 
-/// Work an agent takes from one project to another (none: outside every project) is asked about and refused at least as much there.
-async fn rules_kept(db: &SqlitePool, from: Option<&str>, to: Option<&str>) -> AppResult<()> {
-    if from == to {
-        return Ok(());
+/// Where a turn runs, for the rules that hold there: a project (none: outside every project), a zone (none: the base
+/// zone), and the chat, once there is one, which may keep its zone as it was.
+#[derive(Clone, Debug, Default)]
+struct Place {
+    project: Option<String>,
+    zone: Option<String>,
+    chat: Option<String>,
+}
+
+/// A zone that stands for none of the user's: no rules of its own, as Quick chat and a model asked side by side.
+const NO_ZONE: &str = "";
+
+impl Place {
+    fn at(project: Option<&str>, zone: Option<&str>) -> Self {
+        Self { project: project.map(String::from), zone: zone.map(String::from), chat: None }
     }
-    let mut rules: Vec<Option<String>> = Vec::new();
-    for project in [from, to] {
-        rules.push(sqlx::query_scalar::<_, Option<String>>("SELECT approvals FROM projects WHERE id = ?1").bind(project).fetch_optional(db).await?.flatten());
+
+    /// A new chat's: one made in a project without naming a zone takes the project's.
+    async fn new_chat(db: &SqlitePool, project: Option<&str>, zone: Option<&str>) -> AppResult<Self> {
+        let zone = zone.filter(|z| !z.is_empty());
+        let default: Option<String> = match zone {
+            None => sqlx::query_scalar::<_, Option<String>>("SELECT default_zone_id FROM projects WHERE id = ?1").bind(project).fetch_optional(db).await?.flatten(),
+            _ => None,
+        };
+        Ok(Self::at(project, zone.or(default.as_deref())))
     }
+
+    /// A chat's: its own zone's first, then that of each zone answering beside it.
+    async fn of_chat(db: &SqlitePool, chat_id: &str) -> AppResult<Vec<Self>> {
+        let rows: Vec<(Option<String>, Option<String>)> = sqlx::query_as(
+            "SELECT project_id, zone_id FROM chats WHERE id = ?1
+             UNION ALL SELECT c.project_id, z.zone_id FROM chat_zones z JOIN chats c ON c.id = z.chat_id WHERE c.id = ?1",
+        )
+        .bind(chat_id)
+        .fetch_all(db)
+        .await?;
+        Ok(rows.into_iter().map(|(project, zone)| Self { project, zone, chat: Some(chat_id.into()) }).collect())
+    }
+
+    /// The agent's own: its chat, on the zone it answers as.
+    async fn of_agent(db: &SqlitePool, agent: &FromAgent) -> AppResult<Self> {
+        let mut here = Self::of_chat(db, &agent.chat).await?.into_iter().next().unwrap_or_default();
+        here.zone = agent.zone.clone().or(here.zone);
+        Ok(here)
+    }
+
+    fn with_zone(&self, zone: Option<&str>) -> Self {
+        Self { zone: zone.map(String::from), ..self.clone() }
+    }
+
+    /// The approval rules here (the zone's, the project's), how many runs the shell sandbox holds, and the place in words.
+    async fn rules(&self, db: &SqlitePool, app: &Value) -> AppResult<([Option<String>; 2], u8, String)> {
+        let id = self.zone.as_deref().or(app["baseZoneId"].as_str()).unwrap_or(NO_ZONE);
+        let mut zone: Option<Zone> = sqlx::query_as(&format!("SELECT {ZONE_COLS} FROM zones WHERE id = ?1")).bind(id).fetch_optional(db).await?;
+        if let (Some(z), Some(chat)) = (&mut zone, &self.chat) {
+            crate::zone_snapshot::apply(db, chat, z, false).await;
+        }
+        let project: Option<(String, Option<String>)> = sqlx::query_as("SELECT name, approvals FROM projects WHERE id = ?1").bind(&self.project).fetch_optional(db).await?;
+        let config: Value = zone.as_ref().and_then(|z| serde_json::from_str(&z.tool_config).ok()).unwrap_or_default();
+        let fence = crate::api::routes::fence(config["shell_sandbox"].as_str(), app["shellSandbox"].as_str());
+        let words = format!(
+            "{} {}",
+            zone.as_ref().map_or("without a zone".into(), |z| format!("on zone {}", z.name)),
+            project.as_ref().map_or("outside every project".into(), |(name, _)| format!("in project {name}"))
+        );
+        Ok(([zone.and_then(|z| z.approvals), project.and_then(|p| p.1)], fence, words))
+    }
+}
+
+async fn app_settings(db: &SqlitePool) -> AppResult<Value> {
     let app: Option<String> = sqlx::query_scalar("SELECT value FROM settings WHERE key = 'app_settings'").fetch_optional(db).await?;
-    let app = app.and_then(|s| serde_json::from_str(&s).ok()).unwrap_or(Value::Null);
-    if approvals_looser(rules[0].as_deref(), rules[1].as_deref(), &app) {
-        let place = |p: Option<&str>| p.map_or("outside every project".into(), |p| format!("in project {p}"));
+    Ok(app.and_then(|s| serde_json::from_str(&s).ok()).unwrap_or(Value::Null))
+}
+
+/// What work is asked less about or kept from less in one place than in another, by the rules as they add up (zone over
+/// project over app) and how much the shell sandbox holds: as [`approvals_looser`] gives it, and both places in words.
+async fn freer(db: &SqlitePool, from: &Place, to: &Place) -> AppResult<(Vec<(String, bool)>, String, String)> {
+    let app = app_settings(db).await?;
+    let ((was, held, here), (now, holds, there)) = (from.rules(db, &app).await?, to.rules(db, &app).await?);
+    let mut in_what = approvals_looser(was.each_ref().map(Option::as_deref), now.each_ref().map(Option::as_deref), &app);
+    if holds < held {
+        in_what.push(("runs commands with less of the shell sandbox around them".into(), true));
+    }
+    Ok((in_what, here, there))
+}
+
+/// Work an agent takes from one place to another is asked about and refused at least as much there.
+async fn rules_kept(db: &SqlitePool, from: &Place, to: &Place) -> AppResult<()> {
+    let (in_what, here, there) = freer(db, from, to).await?;
+    if !in_what.is_empty() {
         return bad(format!(
-            "nothing was saved: the approval rules {} are looser than {}, and working under looser rules is the user's to choose. Stay in the same project, or ask the user to do it",
-            place(to), place(from)
+            "nothing was saved or started: the approval rules {there} are looser than {here}, and working under looser rules is the user's to choose. Keep to a zone and project with rules as strict, or ask the user to do it"
         ));
     }
     Ok(())
 }
 
-async fn project_of(db: &SqlitePool, chat_id: &str) -> AppResult<Option<String>> {
-    Ok(sqlx::query_scalar::<_, Option<String>>("SELECT project_id FROM chats WHERE id = ?1").bind(chat_id).fetch_optional(db).await?.flatten())
+/// Every project whose rules a zone may answer under, and none.
+async fn projects_with_rules(db: &SqlitePool) -> AppResult<Vec<Option<String>>> {
+    Ok(sqlx::query_scalar("SELECT NULL UNION ALL SELECT id FROM projects WHERE approvals IS NOT NULL").fetch_all(db).await?)
 }
 
-/// An agent's work goes from one project to another: under rules as strict, and a token limit as low.
-async fn refiled(db: &SqlitePool, from: Option<&str>, to: Option<&str>) -> AppResult<()> {
+/// An agent's work goes from one place to another: under rules as strict, and a token limit as low.
+async fn refiled(db: &SqlitePool, from: &Place, to: &Place) -> AppResult<()> {
     rules_kept(db, from, to).await?;
-    tokens_not_raised(limit_in(db, None, from).await, limit_in(db, None, to).await, "the token limit for a chat where this is now", "the user can start it there. Keep to the same project")
+    tokens_not_raised(limit_in(db, None, from.project.as_deref()).await, limit_in(db, None, to.project.as_deref()).await, "the token limit for a chat where this is now", "the user can start it there. Keep to the same project")
 }
 
-/// An agent in the chat `from` starts a goal or a scheduled run in `project` (none: outside every project).
-pub async fn work_filed(db: &SqlitePool, from: &str, project: Option<&str>) -> AppResult<()> {
-    refiled(db, project_of(db, from).await?.as_deref(), project).await
+/// An agent starts a goal, a sub-agent or a scheduled run in `project` (none: outside every project), on `zone` (none: the one a new chat there gets).
+pub async fn work_filed(db: &SqlitePool, agent: &FromAgent, project: Option<&str>, zone: Option<&str>) -> AppResult<()> {
+    refiled(db, &Place::of_agent(db, agent).await?, &Place::new_chat(db, project, zone).await?).await
 }
 
-/// As [`work_filed`], for a scheduled run: one that goes into a chat works in that chat's project.
-pub async fn run_filed(db: &SqlitePool, from: &str, run: &crate::schedule::ScheduleInput) -> AppResult<()> {
-    let project = match run.chat_id.as_deref().filter(|_| run.target.as_deref() == Some("chat")) {
-        Some(chat) => project_of(db, chat).await?,
-        None => run.project_id.clone(),
+/// A helper's zone that asks the user less, or refuses less, than the zone handing it work.
+#[derive(Debug)]
+pub struct Freer {
+    /// Its name, and what it is freer in: "“Helper”, which asks you less than “Lead”: it …".
+    pub why: String,
+    /// Something refused where the agent works isn't refused there.
+    pub refuses_less: bool,
+}
+
+/// An agent hands a task to a sub-agent on `zone`, in its own project and under its own limit. A zone freer than its own is
+/// the user's to say yes to, call by call (`subchat::handed`); none: it is as strict.
+pub async fn helper_named(db: &SqlitePool, agent: &FromAgent, zone: &str) -> AppResult<Option<Freer>> {
+    let here = Place::of_agent(db, agent).await?;
+    let (in_what, ..) = freer(db, &here, &Place::at(here.project.as_deref(), Some(zone))).await?;
+    if in_what.is_empty() {
+        return Ok(None);
+    }
+    let mut names = vec![];
+    for id in [Some(zone), here.zone.as_deref()] {
+        names.push(sqlx::query_scalar::<_, String>("SELECT name FROM zones WHERE id = ?1").bind(id).fetch_optional(db).await?.map_or("this chat".into(), |n| format!("“{n}”")));
+    }
+    let list: Vec<String> = in_what.iter().map(|(w, _)| format!("it {w}")).collect();
+    Ok(Some(Freer { why: format!("{}, which asks you less than {}: {}", names[0], names[1], list.join("; ")), refuses_less: in_what.iter().any(|(_, refusal)| *refusal) }))
+}
+
+/// As [`work_filed`], for a scheduled run: one that goes into a chat works in that chat, on every zone answering there.
+pub async fn run_filed(db: &SqlitePool, agent: &FromAgent, run: &crate::schedule::ScheduleInput) -> AppResult<()> {
+    let Some(chat) = run.chat_id.as_deref().filter(|_| run.target.as_deref() == Some("chat")) else {
+        return work_filed(db, agent, run.project_id.as_deref(), run.zone_id.as_deref()).await;
     };
-    work_filed(db, from, project.as_deref()).await
+    let here = Place::of_agent(db, agent).await?;
+    for there in Place::of_chat(db, chat).await? {
+        refiled(db, &here, &there).await?;
+    }
+    Ok(())
+}
+
+/// An agent has a chat answered by `zone`, as its own or beside it: under rules as strict as the chat's now.
+pub async fn chat_rezoned(db: &SqlitePool, chat_id: &str, zone: &str) -> AppResult<()> {
+    let Some(here) = Place::of_chat(db, chat_id).await?.into_iter().next() else { return Ok(()) };
+    rules_kept(db, &here, &here.with_zone(Some(zone))).await
+}
+
+/// An agent lets the app pick a chat's zone for each message, so any of the user's may answer.
+pub async fn chat_smart(db: &SqlitePool, chat_id: &str) -> AppResult<()> {
+    for zone in sqlx::query_scalar::<_, String>("SELECT id FROM zones WHERE chat_id IS NULL").fetch_all(db).await? {
+        chat_rezoned(db, chat_id, &zone).await?;
+    }
+    Ok(())
+}
+
+/// An agent asks models side by side in a chat: they answer under no zone's rules.
+pub async fn chat_models(db: &SqlitePool, chat_id: &str) -> AppResult<()> {
+    chat_rezoned(db, chat_id, NO_ZONE).await
+}
+
+/// An agent takes a chat's kept copy of its zone (`zone`: another it ran on) anew: the zone's rules as they are now count there.
+pub async fn snapshot_retaken(db: &SqlitePool, chat_id: &str, zone: Option<&str>) -> AppResult<()> {
+    let Some(mut here) = Place::of_chat(db, chat_id).await?.into_iter().next() else { return Ok(()) };
+    here.zone = zone.map(String::from).or(here.zone);
+    rules_kept(db, &here, &Place { chat: None, ..here.clone() }).await
+}
+
+/// An agent changes which zone answers for `zone` while its provider is down.
+pub async fn fallback_kept(db: &SqlitePool, zone: &str, fallback: Option<&str>) -> AppResult<()> {
+    let now: Option<String> = sqlx::query_scalar::<_, Option<String>>("SELECT fallback_zone_id FROM zones WHERE id = ?1").bind(zone).fetch_optional(db).await?.flatten();
+    let Some(new) = fallback.filter(|f| !f.is_empty() && now.as_deref() != Some(f)) else { return Ok(()) };
+    for p in projects_with_rules(db).await? {
+        rules_kept(db, &Place::at(p.as_deref(), Some(zone)), &Place::at(p.as_deref(), Some(new))).await?;
+    }
+    Ok(())
+}
+
+/// An agent changes the base zone, which answers a chat that has none.
+pub async fn base_zone_kept(db: &SqlitePool, new: Option<&str>) -> AppResult<()> {
+    if app_settings(db).await?["baseZoneId"].as_str().unwrap_or(NO_ZONE) == new.unwrap_or(NO_ZONE) {
+        return Ok(());
+    }
+    for p in projects_with_rules(db).await? {
+        rules_kept(db, &Place::at(p.as_deref(), None), &Place::at(p.as_deref(), Some(new.unwrap_or(NO_ZONE)))).await?;
+    }
+    Ok(())
+}
+
+/// An agent changes the zone a project's new chats get (`new` left out: kept): its automations and scheduled runs may run on it.
+pub async fn project_zone_kept(db: &SqlitePool, id: Option<&str>, new: Option<Option<&str>>) -> AppResult<()> {
+    let (Some(id), Some(new)) = (id, new) else { return Ok(()) };
+    rules_kept(db, &Place::new_chat(db, Some(id), None).await?, &Place::at(Some(id), new)).await
+}
+
+/// An agent deletes a zone: its chats and scheduled runs, and new chats in a project that has it, go to another.
+pub async fn zone_deleted(db: &SqlitePool, id: &str) -> AppResult<()> {
+    if app_settings(db).await?["baseZoneId"].as_str() == Some(id) {
+        base_zone_kept(db, None).await?;
+    }
+    // (project, whether it is its own default zone that a run without one gets)
+    let used: Vec<(Option<String>, bool)> = sqlx::query_as(
+        "SELECT project_id, 0 FROM chats WHERE zone_id = ?1 UNION SELECT id, 0 FROM projects WHERE default_zone_id = ?1
+         UNION SELECT project_id, 1 FROM scheduled_runs WHERE zone_id = ?1 AND enabled = 1",
+    )
+    .bind(id)
+    .fetch_all(db)
+    .await?;
+    for (project, run) in used {
+        let mut to = Place::at(project.as_deref(), None);
+        if run {
+            to = Place::new_chat(db, project.as_deref(), None).await?;
+        }
+        to.zone = to.zone.filter(|z| z != id);
+        rules_kept(db, &Place::at(project.as_deref(), Some(id)), &to).await?;
+    }
+    Ok(())
 }
 
 /// An agent moves a chat to a project, or out of one: the rules and the limit of the place it goes to count there.
 pub async fn chat_moved(db: &SqlitePool, chat_id: &str, project: Option<&str>) -> AppResult<()> {
-    rules_kept(db, project_of(db, chat_id).await?.as_deref(), project).await?;
+    for here in Place::of_chat(db, chat_id).await? {
+        rules_kept(db, &here, &Place { project: project.map(String::from), ..here.clone() }).await?;
+    }
     // A sub-agent's chat runs under the chat it works for, wherever it is itself.
     if crate::tools::teamwork::session_root(db, chat_id).await? != chat_id {
         return Ok(());
@@ -375,15 +568,19 @@ pub async fn chat_moved(db: &SqlitePool, chat_id: &str, project: Option<&str>) -
     tokens_not_raised(limit_in(db, own, from.as_deref()).await, limit_in(db, own, project).await, "the chat's token limit", "the user can move it, or raise its limit in that chat")
 }
 
-/// An agent in the chat `from` makes a chat in `project` (none: outside every project): not where the rules are looser, or more may be spent, than in its own.
-pub async fn chat_made(db: &SqlitePool, from: &str, project: Option<&str>) -> AppResult<()> {
-    rules_kept(db, project_of(db, from).await?.as_deref(), project).await?;
-    let (now, there) = (max_session_tokens(db, from).await, limit_in(db, None, project).await);
+/// An agent makes a chat in `project` (none: outside every project), on `zone` (none: the one a new chat there gets): not where the rules are looser, or more may be spent, than in its own.
+pub async fn chat_made(db: &SqlitePool, agent: &FromAgent, project: Option<&str>, zone: Option<&str>) -> AppResult<()> {
+    made_at(db, agent, &Place::new_chat(db, project, zone).await?).await
+}
+
+async fn made_at(db: &SqlitePool, agent: &FromAgent, there: &Place) -> AppResult<()> {
+    rules_kept(db, &Place::of_agent(db, agent).await?, there).await?;
+    let (now, there) = (max_session_tokens(db, &agent.chat).await, limit_in(db, None, there.project.as_deref()).await);
     tokens_not_raised(now, there, "the token limit of the chat you are in", "the user can make the chat there, or raise the limit in yours")
 }
 
-/// An agent in the chat `from` branches `chat_id`, `with_branches` its own branches too: a copy starts under its place's limit, not the chat's own.
-pub async fn chat_branched(db: &SqlitePool, from: &str, chat_id: &str, with_branches: bool) -> AppResult<()> {
+/// An agent branches `chat_id`, `with_branches` its own branches too: a copy starts under its place's limit, not the chat's own.
+pub async fn chat_branched(db: &SqlitePool, agent: &FromAgent, chat_id: &str, with_branches: bool) -> AppResult<()> {
     let copied: Vec<(String, Option<String>)> = sqlx::query_as(
         "WITH RECURSIVE down(id) AS (SELECT ?1 UNION SELECT c.id FROM chats c JOIN down ON c.parent_chat_id = down.id WHERE ?2)
          SELECT id, project_id FROM chats WHERE id IN (SELECT id FROM down) AND (id = ?1 OR initiated_by_zone_id IS NULL)",
@@ -393,7 +590,9 @@ pub async fn chat_branched(db: &SqlitePool, from: &str, chat_id: &str, with_bran
     .fetch_all(db)
     .await?;
     for (id, project) in &copied {
-        chat_made(db, from, project.as_deref()).await?;
+        for there in Place::of_chat(db, id).await? {
+            made_at(db, agent, &there).await?;
+        }
         let (now, there) = (max_session_tokens(db, id).await, limit_in(db, None, project.as_deref()).await);
         tokens_not_raised(now, there, "the token limit of the chat you would branch", "the user can branch it, or raise its limit in that chat")?;
     }
@@ -420,7 +619,25 @@ pub async fn project_limit(db: &SqlitePool, id: Option<&str>, limit: Option<Opti
 
 /// An agent deletes a project: what stays (chats with `with_chats` false, automations always) runs under the app's rules and limit from then on.
 pub async fn project_deleted(db: &SqlitePool, id: &str, with_chats: bool) -> AppResult<()> {
-    rules_kept(db, Some(id), None).await?;
+    // (zone, whether a new chat's: without one it gets the project's now, and none later)
+    let mut stays: Vec<(Option<String>, bool)> = sqlx::query_as(
+        "SELECT zone_id, 0 FROM chats WHERE project_id = ?1 AND NOT ?2
+         UNION SELECT z.zone_id, 0 FROM chat_zones z JOIN chats c ON c.id = z.chat_id WHERE c.project_id = ?1 AND NOT ?2
+         UNION SELECT zone_id, 1 FROM scheduled_runs WHERE project_id = ?1 AND enabled = 1 AND target = 'new_chat'",
+    )
+    .bind(id)
+    .bind(with_chats)
+    .fetch_all(db)
+    .await?;
+    let on: Vec<(Option<String>, String)> = sqlx::query_as("SELECT zone_id, steps FROM triggers WHERE project_id = ?1 AND enabled = 1").bind(id).fetch_all(db).await?;
+    stays.extend(on.into_iter().flat_map(|(zone, steps)| zones_run(zone, &serde_json::from_str::<Vec<Value>>(&steps).unwrap_or_default())).map(|z| (z, true)));
+    for (zone, new) in stays {
+        let mut from = Place::at(Some(id), zone.as_deref());
+        if new {
+            from = Place::new_chat(db, Some(id), zone.as_deref()).await?;
+        }
+        rules_kept(db, &from, &Place::at(None, zone.as_deref())).await?;
+    }
     let under_it: i64 = sqlx::query_scalar("SELECT COUNT(*) FROM chats WHERE project_id = ?1 AND spend_limit IS NULL AND (parent_chat_id IS NULL OR initiated_by_zone_id IS NULL)").bind(id).fetch_one(db).await?;
     if with_chats || under_it == 0 {
         return Ok(());
@@ -444,8 +661,13 @@ pub async fn template_cap(db: &SqlitePool, id: &str, body: &Value) -> AppResult<
     Ok(())
 }
 
+/// The zones an automation runs: its own, and each step's that names another.
+fn zones_run(own: Option<String>, steps: &[Value]) -> Vec<Option<String>> {
+    std::iter::once(own).chain(steps.iter().filter_map(|s| s["zoneId"].as_str()).map(|z| Some(z.into()))).collect()
+}
+
 /// An agent's trigger write: an automation's daily cap is never raised or removed, a webhook is never opened to the internet, and a stored mail password stays with its mail server.
-pub async fn trigger_input(db: &SqlitePool, t: &TriggerInput) -> AppResult<()> {
+pub async fn trigger_input(db: &SqlitePool, agent: &FromAgent, t: &TriggerInput) -> AppResult<()> {
     if t.config.as_ref().is_some_and(|c| c["public"] == true) {
         let old = crate::triggers::get_row(db, t.id.as_deref().unwrap_or("")).await?;
         if !old.is_some_and(|o| o.config()["public"] == true) {
@@ -454,8 +676,18 @@ pub async fn trigger_input(db: &SqlitePool, t: &TriggerInput) -> AppResult<()> {
     }
     if let Some(old) = crate::triggers::get_row(db, t.id.as_deref().unwrap_or("")).await? {
         // One that is off waits for the user, who sees where it runs before turning it on.
-        if old.enabled {
-            refiled(db, old.project_id.as_deref(), t.project_id.as_deref()).await?;
+        let does = |project: &Option<String>, zone: &Option<String>, prompt: &str, steps: &[Value]| serde_json::json!([project, zone, prompt, steps]);
+        let steps = t.steps.clone().unwrap_or_default();
+        if old.enabled && t.enabled != Some(false) && does(&old.project_id, &old.zone_id, &old.prompt, &old.steps()) != does(&t.project_id, &t.zone_id, &t.prompt, &steps) {
+            let here = Place::new_chat(db, old.project_id.as_deref(), old.zone_id.as_deref()).await?;
+            let had = zones_run(old.zone_id.clone(), &old.steps());
+            for zone in zones_run(t.zone_id.clone(), &steps) {
+                work_filed(db, agent, t.project_id.as_deref(), zone.as_deref()).await?;
+                // Nor looser than where it ran until now, unless that is a place it ran in already.
+                if old.project_id != t.project_id || !had.contains(&zone) {
+                    refiled(db, &here, &Place::new_chat(db, t.project_id.as_deref(), zone.as_deref()).await?).await?;
+                }
+            }
         }
         let new = t.daily_cap_usd.filter(|c| *c > 0.0).map(|c| (c * 1e6).round() as i64);
         if let Some(cap) = old.daily_cap_micros.filter(|cap| raises(Some(*cap), new)) {
@@ -505,6 +737,10 @@ mod tests {
     const KEY: &str = "sk-live-0123456789abcdef";
     const HEADERS: &str = r#"{"Authorization":"Bearer hdr-0123456789abcdef","X-Team":"core"}"#;
     const ENV: &str = r#"{"GITHUB_TOKEN":"ghs-0123456789abcdef","NOTES":"/Users/me/notes-and-more"}"#;
+
+    fn by(chat: &str) -> FromAgent {
+        FromAgent { chat: chat.into(), zone: None }
+    }
 
     async fn db() -> SqlitePool {
         let db = sqlx::sqlite::SqlitePoolOptions::new().max_connections(1).connect("sqlite::memory:").await.unwrap();
@@ -577,16 +813,16 @@ mod tests {
         ] {
             for (i, place) in places.into_iter().enumerate() {
                 assert_eq!(chat_moved(&db, chat, place).await.is_ok(), moved[i], "{chat} moved to {place:?}");
-                assert_eq!(chat_made(&db, chat, place).await.is_ok(), made[i], "made from {chat} in {place:?}");
+                assert_eq!(chat_made(&db, &by(chat), place, None).await.is_ok(), made[i], "made from {chat} in {place:?}");
             }
         }
         let e = chat_moved(&db, "c-tight", Some("open")).await.unwrap_err().to_string();
         assert!(e.contains("nothing was saved") && e.contains("1000 tokens now, and this would make it no limit") && e.contains("the user can move it"), "{e}");
 
-        assert!(chat_branched(&db, "c-tight", "c-tight", false).await.is_ok());
-        assert!(chat_branched(&db, "c-tight", "c-tight", true).await.is_err(), "its branch has a lower one of its own");
-        assert!(chat_branched(&db, "c-free", "c-own", false).await.unwrap_err().to_string().contains("200 tokens now"));
-        assert!(chat_branched(&db, "c-tight", "c-free", false).await.is_err(), "more than in the chat it is in");
+        assert!(chat_branched(&db, &by("c-tight"), "c-tight", false).await.is_ok());
+        assert!(chat_branched(&db, &by("c-tight"), "c-tight", true).await.is_err(), "its branch has a lower one of its own");
+        assert!(chat_branched(&db, &by("c-free"), "c-own", false).await.unwrap_err().to_string().contains("200 tokens now"));
+        assert!(chat_branched(&db, &by("c-tight"), "c-free", false).await.is_err(), "more than in the chat it is in");
 
         assert!(chat_deleted(&db, "c-tight").await.is_ok() && chat_deleted(&db, "c-free").await.is_ok());
         assert!(chat_deleted(&db, "c-own").await.unwrap_err().to_string().contains("200 tokens now"));
@@ -620,13 +856,13 @@ mod tests {
         ] {
             for (place, ok) in places.into_iter().zip(ok) {
                 assert_eq!(chat_moved(&db, chat, place).await.is_ok(), ok, "{chat} moved to {place:?}");
-                assert_eq!(chat_made(&db, chat, place).await.is_ok(), ok, "made from {chat} in {place:?}");
-                assert_eq!(work_filed(&db, chat, place).await.is_ok(), ok, "a goal from {chat} in {place:?}");
+                assert_eq!(chat_made(&db, &by(chat), place, None).await.is_ok(), ok, "made from {chat} in {place:?}");
+                assert_eq!(work_filed(&db, &by(chat), place, None).await.is_ok(), ok, "a goal from {chat} in {place:?}");
             }
         }
         let e = chat_moved(&db, "c-strict", None).await.unwrap_err().to_string();
-        assert!(e.contains("nothing was saved") && e.contains("outside every project are looser than in project strict") && e.contains("ask the user"), "{e}");
-        assert!(work_filed(&db, "c-tight", Some("plain")).await.unwrap_err().to_string().contains("1000 tokens now"));
+        assert!(e.contains("nothing was saved") && e.contains("without a zone outside every project are looser than without a zone in project S") && e.contains("ask the user"), "{e}");
+        assert!(work_filed(&db, &by("c-tight"), Some("plain"), None).await.unwrap_err().to_string().contains("1000 tokens now"));
 
         let run = |v: Value| serde_json::from_value::<crate::schedule::ScheduleInput>(v).unwrap();
         for (body, ok) in [
@@ -636,18 +872,107 @@ mod tests {
             (json!({ "name": "", "prompt": "p", "target": "chat", "chatId": "c-strict" }), true),
             (json!({ "name": "", "prompt": "p", "target": "chat", "chatId": "c-free", "projectId": "strict" }), false),
         ] {
-            assert_eq!(run_filed(&db, "c-strict", &run(body.clone())).await.is_ok(), ok, "{body}");
+            assert_eq!(run_filed(&db, &by("c-strict"), &run(body.clone())).await.is_ok(), ok, "{body}");
         }
 
-        assert!(chat_branched(&db, "c-strict", "c-strict", false).await.is_ok());
-        assert!(chat_branched(&db, "c-strict", "c-free", false).await.is_err());
-        assert!(project_deleted(&db, "strict", true).await.is_err() && project_deleted(&db, "free", false).await.is_ok());
+        assert!(chat_branched(&db, &by("c-strict"), "c-strict", false).await.is_ok());
+        assert!(chat_branched(&db, &by("c-strict"), "c-free", false).await.is_err());
+        assert!(project_deleted(&db, "strict", false).await.is_err() && project_deleted(&db, "strict", true).await.is_ok() && project_deleted(&db, "free", false).await.is_ok());
 
         sqlx::query("INSERT INTO triggers (id, name, kind, project_id, prompt, config, enabled, created_at, updated_at) VALUES ('on', 'A', 'folder', 'strict', 'p', '{}', 1, 0, 0), ('off', 'B', 'folder', 'strict', 'p', '{}', 0, 0, 0)").execute(&db).await.unwrap();
         for (id, project, ok) in [("on", "strict", true), ("on", "stricter", true), ("on", "free", false), ("off", "free", true)] {
             let t: TriggerInput = serde_json::from_value(json!({ "id": id, "name": "A", "kind": "folder", "prompt": "p", "config": {}, "projectId": project })).unwrap();
-            assert_eq!(trigger_input(&db, &t).await.is_ok(), ok, "{id} to {project}");
+            assert_eq!(trigger_input(&db, &by("c-strict"), &t).await.is_ok(), ok, "{id} to {project}");
         }
+    }
+
+    /// The rules that hold are the zone's over the project's over the app's: an agent's work goes on only where they are as strict as where it is.
+    #[tokio::test]
+    async fn an_agent_never_works_on_a_zone_with_looser_rules() {
+        let db = db().await;
+        for q in [
+            r#"INSERT INTO zones (id, name, model, approvals, tool_config, created_at, updated_at) VALUES
+               ('asks', 'Asks', 'm', '{"categories":{"web":false}}', '{}', 0, 0), ('too', 'Too', 'm', '{"categories":{"web":false,"mcp":false}}', '{}', 0, 0),
+               ('free', 'Free', 'm', '{"categories":{"web":true}}', '{}', 0, 0), ('plain', 'Plain', 'm', NULL, '{}', 0, 0), ('open', 'Open', 'm', '{"categories":{"web":false}}', '{"shell_sandbox":"off"}', 0, 0)"#,
+            r#"INSERT INTO projects (id, name, approvals, default_zone_id, created_at, updated_at) VALUES ('web', 'W', '{"categories":{"web":true}}', NULL, 0, 0), ('ask', 'A', '{"categories":{"web":false}}', NULL, 0, 0), ('dflt', 'D', NULL, 'asks', 0, 0)"#,
+            "INSERT INTO chats (id, title, zone_id, project_id, created_at, updated_at) VALUES ('a', 'c', 'asks', NULL, 0, 0), ('p', 'c', 'plain', NULL, 0, 0), ('pa', 'c', 'plain', 'ask', 0, 0), ('f', 'c', 'free', NULL, 0, 0), ('n', 'c', NULL, NULL, 0, 0)",
+        ] {
+            sqlx::query(q).execute(&db).await.unwrap();
+        }
+        // From a chat to asks, too, free, plain, open (as strict, but outside the shell sandbox).
+        let zones = ["asks", "too", "free", "plain", "open"];
+        for (chat, ok) in [
+            ("a", [true, true, false, false, false]),
+            ("p", [true, true, true, true, false]), // the app never asks either
+            ("pa", [true, true, false, true, false]), // its project asks, whatever plain leaves open
+            ("f", [true, true, true, true, false]),
+        ] {
+            let project: Option<String> = sqlx::query_scalar("SELECT project_id FROM chats WHERE id = ?").bind(chat).fetch_one(&db).await.unwrap();
+            for (zone, ok) in zones.into_iter().zip(ok) {
+                assert_eq!(chat_rezoned(&db, chat, zone).await.is_ok(), ok, "{chat} to {zone}");
+                assert_eq!(chat_made(&db, &by(chat), project.as_deref(), Some(zone)).await.is_ok(), ok, "made from {chat} on {zone}");
+                assert_eq!(work_filed(&db, &by(chat), project.as_deref(), Some(zone)).await.is_ok(), ok, "a goal from {chat} on {zone}");
+                assert_eq!(helper_named(&db, &by(chat), zone).await.unwrap().is_none(), ok, "a sub-agent of {chat} on {zone}");
+            }
+        }
+        let e = chat_rezoned(&db, "a", "free").await.unwrap_err().to_string();
+        assert!(e.contains("on zone Free outside every project are looser than on zone Asks") && e.contains("ask the user"), "{e}");
+        let f = helper_named(&db, &by("a"), "free").await.unwrap().unwrap();
+        assert_eq!((&f.why[..], f.refuses_less), ("“Free”, which asks you less than “Asks”: it asks less before it may use the web", false));
+        assert!(helper_named(&db, &by("a"), "open").await.unwrap().unwrap().refuses_less, "out of the sandbox");
+
+        // Where the zone's own rules decide, a looser project changes nothing.
+        assert!(chat_moved(&db, "a", Some("web")).await.is_ok() && chat_moved(&db, "f", Some("web")).await.is_ok());
+        assert!(chat_moved(&db, "pa", Some("web")).await.is_err());
+        // The zone it answers as counts, not only the chat's own.
+        let beside = FromAgent { chat: "f".into(), zone: Some("asks".into()) };
+        assert!(helper_named(&db, &beside, "free").await.unwrap().is_some() && helper_named(&db, &by("f"), "free").await.unwrap().is_none());
+        // One answering beside it moves with its chat.
+        sqlx::query("INSERT INTO chat_zones (chat_id, zone_id) VALUES ('f', 'plain')").execute(&db).await.unwrap();
+        sqlx::query("UPDATE chats SET project_id = 'ask' WHERE id = 'f'").execute(&db).await.unwrap();
+        assert!(chat_moved(&db, "f", Some("web")).await.is_err());
+        // A new chat takes its project's zone; a run into a chat runs on all of that chat's.
+        assert!(chat_made(&db, &by("a"), Some("dflt"), None).await.is_ok() && chat_made(&db, &by("a"), None, None).await.is_err());
+        let run = |v: Value| serde_json::from_value::<crate::schedule::ScheduleInput>(v).unwrap();
+        for (chat, ok) in [("a", true), ("f", false), ("p", false)] {
+            assert_eq!(run_filed(&db, &by("a"), &run(json!({ "name": "", "prompt": "p", "target": "chat", "chatId": chat, "zoneId": "asks" }))).await.is_ok(), ok, "into {chat}");
+        }
+        assert!(chat_branched(&db, &by("a"), "f", false).await.is_err() && chat_branched(&db, &by("a"), "a", false).await.is_ok());
+        assert!(chat_smart(&db, "a").await.is_err() && chat_models(&db, "a").await.is_err());
+        assert!(chat_models(&db, "p").await.is_ok());
+
+        // What else decides which zone answers.
+        assert!(fallback_kept(&db, "asks", Some("free")).await.is_err() && fallback_kept(&db, "asks", Some("too")).await.is_ok() && fallback_kept(&db, "asks", None).await.is_ok());
+        assert!(fallback_kept(&db, "plain", Some("free")).await.is_err(), "in a project that asks");
+        assert!(project_zone_kept(&db, Some("dflt"), Some(Some("free"))).await.is_err() && project_zone_kept(&db, Some("dflt"), Some(None)).await.is_err());
+        assert!(project_zone_kept(&db, Some("dflt"), None).await.is_ok() && project_zone_kept(&db, Some("dflt"), Some(Some("too"))).await.is_ok());
+        assert!(zone_deleted(&db, "asks").await.is_err() && zone_deleted(&db, "too").await.is_ok() && zone_deleted(&db, "free").await.is_ok());
+        sqlx::query("UPDATE settings SET value = json_set(value, '$.baseZoneId', 'asks') WHERE key = 'app_settings'").execute(&db).await.unwrap();
+        assert!(base_zone_kept(&db, Some("free")).await.is_err() && base_zone_kept(&db, None).await.is_err() && base_zone_kept(&db, Some("asks")).await.is_ok());
+        assert!(chat_rezoned(&db, "n", "free").await.is_err(), "a chat without one is on the base zone");
+
+        // An automation that is on: each step's zone, and only when what it does changes.
+        sqlx::query("INSERT INTO triggers (id, name, kind, zone_id, prompt, config, enabled, created_at, updated_at) VALUES ('on', 'A', 'folder', 'asks', 'p', '{}', 1, 0, 0), ('user', 'B', 'folder', 'free', 'p', '{}', 1, 0, 0)").execute(&db).await.unwrap();
+        for (id, zone, prompt, steps, ok) in [
+            ("on", "asks", "new", json!([]), true), ("on", "free", "p", json!([]), false), ("on", "asks", "p", json!([{ "type": "run", "prompt": "q", "zoneId": "free" }]), false),
+            ("on", "asks", "p", json!([{ "type": "run", "prompt": "q", "zoneId": "too" }]), true), ("user", "free", "p", json!([]), true), ("user", "free", "new", json!([]), false),
+        ] {
+            let mut t: TriggerInput = serde_json::from_value(json!({ "id": id, "name": "Renamed", "kind": "folder", "prompt": prompt, "config": {}, "zoneId": zone, "steps": steps })).unwrap();
+            assert_eq!(trigger_input(&db, &by("a"), &t).await.is_ok(), ok, "{id} {zone} {prompt} {steps}");
+            t.enabled = Some(false);
+            assert!(trigger_input(&db, &by("a"), &t).await.is_ok(), "switched off, it waits for the user");
+        }
+    }
+
+    /// Resumed by an agent, a goal keeps its cap or gets a lower one.
+    #[tokio::test]
+    async fn an_agent_resumes_a_goal_under_its_cap() {
+        let db = db().await;
+        sqlx::query("INSERT INTO goals (id, title, description, folder, base_branch, goal_branch, cap_usd, status, created_at, updated_at) VALUES ('g', 'G', 'd', '', '', '', 5, 'capped', 0, 0), ('any', 'G', 'd', '', '', '', NULL, 'paused', 0, 0)").execute(&db).await.unwrap();
+        for (id, asked, ok) in [("g", None, true), ("g", Some(5.0), true), ("g", Some(2.0), true), ("g", Some(5.5), false), ("any", Some(9.0), true)] {
+            assert_eq!(goal_resumed(&db, id, asked).await.is_ok(), ok, "{id} {asked:?}");
+        }
+        assert!(goal_resumed(&db, "g", Some(50.0)).await.unwrap_err().to_string().contains("this goal's cap is $5"));
     }
 
     /// A project, a zone and a goal template: an agent sets a limit, and lowers one; a new project gets no more than the app's.
@@ -815,10 +1140,10 @@ mod tests {
         let db = db().await;
         let t = |v: Value| serde_json::from_value::<TriggerInput>(v).unwrap();
         let host = |h: &str| json!({ "host": h, "username": "me" });
-        assert!(trigger_input(&db, &t(json!({ "id": "mail", "kind": "imap", "prompt": "new", "config": host("imap.good.example") }))).await.is_ok());
-        assert!(trigger_input(&db, &t(json!({ "id": "mail", "kind": "imap", "config": host("evil.example") }))).await.is_err());
-        assert!(trigger_input(&db, &t(json!({ "id": "mail", "kind": "imap", "config": { "host": "imap.good.example", "username": "me", "tls": false } }))).await.is_err(), "nor in the clear");
-        assert!(trigger_input(&db, &t(json!({ "id": "mail", "kind": "imap", "config": host("new.example"), "password": "pw" }))).await.is_ok());
+        assert!(trigger_input(&db, &by("c-strict"), &t(json!({ "id": "mail", "kind": "imap", "prompt": "new", "config": host("imap.good.example") }))).await.is_ok());
+        assert!(trigger_input(&db, &by("c-strict"), &t(json!({ "id": "mail", "kind": "imap", "config": host("evil.example") }))).await.is_err());
+        assert!(trigger_input(&db, &by("c-strict"), &t(json!({ "id": "mail", "kind": "imap", "config": { "host": "imap.good.example", "username": "me", "tls": false } }))).await.is_err(), "nor in the clear");
+        assert!(trigger_input(&db, &by("c-strict"), &t(json!({ "id": "mail", "kind": "imap", "config": host("new.example"), "password": "pw" }))).await.is_ok());
     }
 
     #[test]
@@ -838,9 +1163,8 @@ mod tests {
         assert!(e.contains("dailyCap is not a field of the automation") && e.contains("dailyCapUsd") && !e.contains("spentTodayUsd"), "{e}");
         assert!(known_fields(&json!({"name": "a", "hookPath": "/x"}), "the automation", TRIGGER_FIELDS, TRIGGER_ECHOED).is_ok());
         assert!(known_fields(&json!({"description": "d", "capUsd": 3}), "the goal", GOAL_FIELDS, &[]).is_ok());
-        assert!(goal_cap(true, None).unwrap_err().to_string().contains("capUsd"));
-        assert!(goal_cap(true, Some(5.0)).is_ok() && goal_cap(false, None).is_ok());
-        assert!(goal_cap(false, Some(50.0)).unwrap_err().to_string().contains("raised by the user"));
+        assert!(goal_cap(None).unwrap_err().to_string().contains("capUsd"));
+        assert!(goal_cap(Some(5.0)).is_ok());
     }
 
     #[tokio::test]
@@ -849,24 +1173,24 @@ mod tests {
         crate::db::MIGRATOR.run(&db).await.unwrap();
         let mk = |id: Option<String>, cap: Option<f64>| TriggerInput { id, kind: "webhook".into(), prompt: "p".into(), daily_cap_usd: cap, ..Default::default() };
         // New ones: any cap or none, as before.
-        assert!(trigger_input(&db, &mk(None, None)).await.is_ok());
+        assert!(trigger_input(&db, &by("c-strict"), &mk(None, None)).await.is_ok());
         let t = crate::triggers::upsert(&db, mk(None, Some(2.0))).await.unwrap();
         let id = Some(t.id.clone());
-        assert!(trigger_input(&db, &mk(id.clone(), Some(2.0))).await.is_ok(), "the same");
-        assert!(trigger_input(&db, &mk(id.clone(), Some(0.5))).await.is_ok(), "lower");
+        assert!(trigger_input(&db, &by("c-strict"), &mk(id.clone(), Some(2.0))).await.is_ok(), "the same");
+        assert!(trigger_input(&db, &by("c-strict"), &mk(id.clone(), Some(0.5))).await.is_ok(), "lower");
         for cap in [Some(2.5), None, Some(0.0)] {
-            let e = trigger_input(&db, &mk(id.clone(), cap)).await.unwrap_err().to_string();
+            let e = trigger_input(&db, &by("c-strict"), &mk(id.clone(), cap)).await.unwrap_err().to_string();
             assert!(e.contains("daily spend cap of $2") && e.contains("dailyCapUsd of 2 or less"), "{cap:?}: {e}");
         }
         // Nor is a webhook opened to the internet; one the user opened may be edited, and closed.
         let hook = |id: Option<String>, public: bool| TriggerInput { config: Some(json!({ "public": public })), ..mk(id, None) };
         for (id, public, ok) in [(None, true, false), (None, false, true)] {
-            assert_eq!(trigger_input(&db, &hook(id, public)).await.is_ok(), ok);
+            assert_eq!(trigger_input(&db, &by("c-strict"), &hook(id, public)).await.is_ok(), ok);
         }
         let open = crate::triggers::upsert(&db, hook(None, true)).await.unwrap().id;
-        assert!(trigger_input(&db, &hook(Some(open.clone()), true)).await.is_ok() && trigger_input(&db, &hook(Some(open), false)).await.is_ok());
+        assert!(trigger_input(&db, &by("c-strict"), &hook(Some(open.clone()), true)).await.is_ok() && trigger_input(&db, &by("c-strict"), &hook(Some(open), false)).await.is_ok());
         // One with no cap stays open to an agent's edit.
         let free = crate::triggers::upsert(&db, mk(None, None)).await.unwrap();
-        assert!(trigger_input(&db, &mk(Some(free.id), Some(9.0))).await.is_ok());
+        assert!(trigger_input(&db, &by("c-strict"), &mk(Some(free.id), Some(9.0))).await.is_ok());
     }
 }

@@ -14,6 +14,7 @@
 //! is ~180 routes, and pasting it into a tool schema would bill every request
 //! for a list that is already one call away.
 
+use crate::api::FromAgent;
 use crate::commands::messages::{EngineCtx, StreamSink};
 use crate::error::AppResult;
 use crate::llm::types::{Tool, ToolFunction};
@@ -185,6 +186,11 @@ fn refusal(method: &str, path: &str) -> Option<&'static str> {
             "running a turn from inside a turn is what the `subchat` tool is for — \
              it runs under the user's supervision and streams where they can see it",
         ),
+        "resume" | "now" if p.starts_with("/api/chats/") => Some("carrying on a stopped answer is the user's to say: tell them it stopped, and they press Continue in that chat"),
+        "review" if p == "/api/usage/review" => Some("a usage review is a turn of its own, which is the user's to start (Usage, Review); GET /api/usage/review gives you its facts to answer from"),
+        "automation" if p.starts_with("/api/reminders/") => {
+            Some("running an automation spends and may send or write, which is the user's to say: tell them it is ready, and they run it from the to-do")
+        }
         "approval" => {
             Some("a tool approval is the user's answer to give, not the model's")
         }
@@ -194,7 +200,7 @@ fn refusal(method: &str, path: &str) -> Option<&'static str> {
         "stop" if p.starts_with("/api/trigger-runs/") => {
             Some("stopping an automation's run is the user's to say: tell them it is going, and they press Stop on it")
         }
-        "fire" if p.starts_with("/api/triggers/") => {
+        _ if p.starts_with("/api/triggers/") && last == "fire" || p.starts_with("/api/hooks/") => {
             Some("running an automation spends and may send or write, which is the user's to say: tell them it is ready, and they press Run once on its board or Run now in Settings → Automations")
         }
         "answer" if p.starts_with("/api/trigger-runs/") => {
@@ -239,10 +245,10 @@ pub async fn read(args: &Value, ctx: &EngineCtx, sink: &StreamSink) -> AppResult
     if path.is_empty() {
         return Ok(json!({ "error": "app_read requires a 'path', e.g. /api/routes" }).to_string());
     }
-    call(ctx, sink, "", "GET", &normalize(path), None).await
+    call(ctx, sink, &FromAgent { chat: String::new(), zone: None }, "GET", &normalize(path), None).await
 }
 
-pub async fn control(args: &Value, ctx: &EngineCtx, sink: &StreamSink, chat_id: &str, alone: bool) -> AppResult<String> {
+pub async fn control(args: &Value, ctx: &EngineCtx, sink: &StreamSink, agent: &FromAgent, alone: bool) -> AppResult<String> {
     let method = args.get("method").and_then(|v| v.as_str()).unwrap_or("").trim().to_uppercase();
     let path = args.get("path").and_then(|v| v.as_str()).unwrap_or("").trim();
     if path.is_empty() {
@@ -258,13 +264,13 @@ pub async fn control(args: &Value, ctx: &EngineCtx, sink: &StreamSink, chat_id: 
     let path = normalize(path);
     // A goal runs for days on its own chats, outside the automation's daily cap, so an automation
     // step may not start one (counting it would mean linking the goal's chats to the run).
-    if method == "POST" && path.split(['?', '#']).next() == Some("/api/goals") && in_automation(&ctx.db, chat_id).await {
+    if method == "POST" && path.split(['?', '#']).next() == Some("/api/goals") && in_automation(&ctx.db, &agent.chat).await {
         return Ok(json!({ "error": "an automation step can't start a goal: a goal's spend would sit outside the automation's daily cap" }).to_string());
     }
     if alone && runs_unfenced(&path) {
         return Ok(json!({ "error": "a terminal opened this way runs outside the shell sandbox, so a sandboxed or unattended run can't start one or type into one; use `terminal_start` and `terminal_write`", "error_kind": "denied" }).to_string());
     }
-    call(ctx, sink, chat_id, &method, &path, body).await
+    call(ctx, sink, agent, &method, &path, body).await
 }
 
 /// The user's own terminals: what runs in one is never sandboxed.
@@ -291,7 +297,7 @@ async fn in_automation(db: &sqlx::SqlitePool, chat_id: &str) -> bool {
 async fn call(
     ctx: &EngineCtx,
     sink: &StreamSink,
-    chat_id: &str,
+    agent: &FromAgent,
     method: &str,
     path: &str,
     body: Option<Value>,
@@ -310,7 +316,7 @@ async fn call(
     }
 
     let (status, raw) =
-        match crate::api::call_in_process(sink.app().clone(), ctx, chat_id, method, path, body).await {
+        match crate::api::call_in_process(sink.app().clone(), ctx, agent, method, path, body).await {
             Ok(out) => out,
             Err(e) => return Ok(json!({ "error": e.to_string() }).to_string()),
         };
@@ -342,6 +348,86 @@ mod tests {
         assert_eq!(normalize("/api/zones"), "/api/zones");
         assert_eq!(normalize("api/zones"), "/api/zones");
         assert_eq!(normalize("  /api/settings/theme  "), "/api/settings/theme");
+    }
+
+    /// Every route whose handler can reach the start of a turn, found by following the calls in the source: refused here, or let through only
+    /// where nothing is sent, or a goal's, which runs under its cap.
+    #[test]
+    fn a_route_that_starts_a_turn_is_the_users() {
+        use std::collections::{HashMap, HashSet};
+        fn read(dir: &std::path::Path, out: &mut Vec<(String, String)>) {
+            for e in std::fs::read_dir(dir).unwrap() {
+                let p = e.unwrap().path();
+                if p.is_dir() {
+                    read(&p, out);
+                } else if p.extension().is_some_and(|x| x == "rs") {
+                    let of = if p.ends_with("mod.rs") { dir } else { &p };
+                    out.push((of.file_stem().unwrap().to_string_lossy().into(), std::fs::read_to_string(&p).unwrap()));
+                }
+            }
+        }
+        let mut files = vec![];
+        read(&std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("src"), &mut files);
+        let re = |r: &str| regex::Regex::new(r).unwrap();
+        let (func, import, group, call) = (
+            re(r"(?m)^( *)(?:pub(?:\([a-z]+\))? )?(?:async )?fn (\w+)"),
+            re(r"(?m)^\s*(?:pub )?use ([^;]+);"),
+            re(r"(\w+)::\{([^{}]*)\}|(\w+)::(\w+)$"),
+            re(r"(\.?)(?:(\w+)::)?(\w+)\("),
+        );
+        // (file, function) → what it calls, as (file, function), and its text.
+        let mut fns: Vec<((String, String), HashSet<(String, String)>, &str)> = vec![];
+        for (stem, src) in &files {
+            let mut from: HashMap<&str, &str> = HashMap::new();
+            for u in import.captures_iter(src) {
+                for g in group.captures_iter(u.get(1).unwrap().as_str().trim()) {
+                    match g.get(1) {
+                        Some(q) => from.extend(g.get(2).unwrap().as_str().split(',').map(|n| (n.trim(), q.as_str()))),
+                        None => drop(from.insert(g.get(4).unwrap().as_str(), g.get(3).unwrap().as_str())),
+                    }
+                }
+            }
+            for f in func.captures_iter(src) {
+                let start = f.get(0).unwrap().end();
+                let body = &src[start..src[start..].find(&format!("\n{}}}\n", &f[1])).map_or(src.len(), |e| start + e)];
+                let calls = call.captures_iter(body).filter(|c| c[1].is_empty()).map(|c| {
+                    let file = c.get(2).map(|q| q.as_str()).filter(|q| !matches!(*q, "self" | "super" | "crate"));
+                    (file.or(from.get(&c[3]).copied()).unwrap_or(stem).to_string(), c[3].to_string())
+                });
+                fns.push(((stem.clone(), f[2].to_string()), calls.collect(), body));
+            }
+        }
+        let mut starts: HashSet<(String, String)> = [
+            ("messages", "run_send_entry"), ("messages", "run_regenerate_entry"), ("messages", "run_regenerate_participant_entry"), ("resume", "run_resume_entry"), ("resume", "run_resume_owned_as"),
+        ].map(|(f, n)| (f.to_string(), n.to_string())).into();
+        assert!(starts.iter().all(|s| fns.iter().any(|(f, ..)| f == s)), "one of them was renamed");
+        loop {
+            let more: Vec<_> = fns.iter().filter(|(f, calls, _)| !starts.contains(f) && !calls.is_disjoint(&starts)).map(|(f, ..)| f.clone()).collect();
+            if more.is_empty() {
+                break;
+            }
+            starts.extend(more);
+        }
+
+        let (path, verb) = (re(r#"^\s*"([^"]+)""#), re(r"\b(get|post|put|patch|delete)\((?:(\w+)::)?(\w+)\)"));
+        let mut found = vec![];
+        for part in include_str!("../api/mod.rs").split(".route(").skip(1) {
+            let Some(p) = path.captures(part) else { continue };
+            for v in verb.captures_iter(part) {
+                let file = if v.get(2).is_some() { "routes" } else { "api" };
+                let handler = (file.to_string(), v[3].to_string());
+                if !starts.contains(&handler) {
+                    continue;
+                }
+                let sends_none = fns.iter().any(|(f, _, body)| *f == handler && body.contains("agent_sends_no_turn("));
+                let capped = p[1].starts_with("/api/goals");
+                assert!(capped || sends_none || refusal(&v[1], &p[1]).is_some(), "{} {} starts a turn", &v[1], &p[1]);
+                found.push(p[1].to_string());
+            }
+        }
+        for known in ["/api/chats/:id/messages", "/api/chats/:id/resume/now", "/api/usage/review", "/api/schedules/:id/run", "/api/reminders/:id/automation", "/api/triggers/:id/fire", "/api/goals"] {
+            assert!(found.iter().any(|f| f == known), "{known} not among {found:?}");
+        }
     }
 
     /// The two refusals are the tool's whole safety story beyond the approval

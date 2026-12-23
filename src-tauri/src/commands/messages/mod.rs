@@ -4731,6 +4731,13 @@ async fn run_participant_turn_inner(
                 _ if policy.autonomous || crate::key_guard::alone(&zone_config) => crate::approvals::Decision::Deny { reason: crate::key_guard::refusal(&needs, &zone_config), rule: "savedKeys" },
                 _ => crate::approvals::Decision::Ask,
             };
+            // A helper zone that asks the user less than this one.
+            let asker = crate::api::FromAgent { chat: chat_id.into(), zone: Some(zone.id.clone()) };
+            let helper = tools::subchat::freer_helper(&ctx.db, &asker, &tc.function.name, &call_args).await?;
+            let decision = match &helper {
+                Some((_, freer)) => tools::subchat::handed(decision, freer, for_guest, policy.autonomous),
+                None => decision,
+            };
             // What the card says about the call in the app's own words.
             let reason = match &submit {
                 Some(why) => {
@@ -4742,6 +4749,7 @@ async fn run_participant_turn_inner(
                     Some("Opens its browser window on your computer".into())
                 }
                 None if !needs.is_empty() => Some(crate::key_guard::question(&tc.function.name, &needs)),
+                None if helper.is_some() => helper.as_ref().map(|(_, freer)| format!("Hands work to {}", freer.why)),
                 None => None,
             };
             let schema = tools.iter().chain(req.tools.iter().flatten()).find(|t| t.function.name == tc.function.name).map(|t| &t.function.parameters);
@@ -4765,6 +4773,7 @@ async fn run_participant_turn_inner(
                             "editDeny" => "a path rule",
                             "planEntry" => "the plan mode setting",
                             "savedKeys" => "the guard on places with saved keys",
+                            "helperZone" => "the rules of the zone it works on",
                             "mcpChanged" => "a change in the tool the user hasn't agreed to",
                             _ => "a command rule",
                         }
@@ -4890,6 +4899,9 @@ async fn run_participant_turn_inner(
             let approved = answer.approved;
             if approved && needs_approval && tools::always_asks(&tc.function.name) {
                 tools::approve_call(chat_id, &tc.function.name, &tc.function.arguments);
+            }
+            if let Some((zone, _)) = helper.as_ref().filter(|_| approved) {
+                tools::approve_call(chat_id, tools::subchat::SPAWN, &serde_json::json!(zone).to_string());
             }
             // Their yes is to these paths in this call, no longer.
             let allowed_once = (approved && !needs.is_empty()).then(|| crate::key_guard::approve(&zone_config, &needs));

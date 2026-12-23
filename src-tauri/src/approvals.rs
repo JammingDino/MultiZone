@@ -80,7 +80,7 @@ impl Category {
     }
 
     /// What its tools do, as "it wanted to … without asking" says it.
-    fn words(self) -> &'static str {
+    pub(crate) fn words(self) -> &'static str {
         match self {
             Category::Read => "read files",
             Category::Edit => "change files",
