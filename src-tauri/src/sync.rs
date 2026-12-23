@@ -2020,34 +2020,41 @@ mod tests {
         }
     }
 
+    /// A sync with a phone on 0.23.11: what it sends has no `drawn_at`, and it keeps none of what it gets.
+    async fn run_older(p: &SqlitePool, c: &SqlitePool, st: &mut SyncState) {
+        let mut sent = changes(p, st.local_seq, Some(COMPUTER), i64::MAX).await.unwrap().changes;
+        for r in sent.iter_mut().filter_map(|c| c.row.as_mut()) { r.remove("drawn_at"); }
+        apply_push(c, sent, "phone1", Some(st.remote_seq), 0).await.unwrap();
+        st.local_seq = head(p).await.unwrap();
+        run(p, c, st).await;
+        sqlx::raw_sql("UPDATE sync_meta SET origin = 'computer'; UPDATE boards SET drawn_at = NULL; UPDATE sync_meta SET origin = NULL").execute(p).await.unwrap();
+    }
+
     /// 0.23.11 doesn't know `drawn_at`: it leaves it out of what it sends and skips it in what it gets.
     #[tokio::test]
     async fn a_phone_from_before_drawn_at_neither_resets_nor_moves_a_board() {
         let (p, c) = (pool().await, pool().await);
-        sqlx::query("ALTER TABLE boards DROP COLUMN drawn_at").execute(&p).await.unwrap();
         let mut st = SyncState::default();
         board(&c, "b", "[]", 5).await;
-        run(&p, &c, &mut st).await;
+        run_older(&p, &c, &mut st).await;
         edit_board(&c, json!({ "title": "computer's" })).await;
-        run(&p, &c, &mut st).await;
+        run_older(&p, &c, &mut st).await;
         assert_eq!(ids(&p, "SELECT title FROM boards").await, vec!["computer's"], "the older phone gets the name");
         let mut now = crate::commands::now_ts() + 1000;
         for (set, moves) in [("title = 'phone''s'", false), ("paper = 'grid'", false), ("items = '[1]'", true), ("title = 'again'", false)] {
             now += 1000;
             let was = listed(&c).await.3;
             sqlx::query(&format!("UPDATE boards SET {set}, updated_at = ?1")).bind(now).execute(&p).await.unwrap();
-            run(&p, &c, &mut st).await;
+            run_older(&p, &c, &mut st).await;
             let is = listed(&c).await;
             assert_eq!((is.2, is.3), (now, if moves { now } else { was }), "{set}");
-            run(&p, &c, &mut st).await;
+            run_older(&p, &c, &mut st).await;
             assert_eq!(st.pulled + st.pushed + st.branched, 0, "nothing echoes back: {set}");
         }
         assert_eq!((listed(&c).await.0, listed(&c).await.1), ("again".into(), "[1]".into()));
         // Updated, it has each board where it stood there. A rename on either side then moves it on neither.
         let there = now;
         let here = listed(&c).await.3;
-        sqlx::raw_sql(include_str!("../migrations/620_board_drawn_at.sql")).execute(&p).await.unwrap();
-        run(&p, &c, &mut st).await;
         for on in [&p, &c] {
             edit_board(on, json!({ "title": "last" })).await;
             run(&p, &c, &mut st).await;
