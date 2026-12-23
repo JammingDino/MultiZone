@@ -2535,8 +2535,9 @@ function OpenBoard({ boardId, onGone }: { boardId: string; onGone: () => void })
     const gone = new Set(sel.current), off = chosen(), kept = off.filter((it) => it.t === "notebook" && noteOf(it.notebook).nb?.audioMs);
     noteErased(strokes.current, strokes.current.filter((_, i) => !gone.has(i)));
     commit(strokes.current.filter((_, i) => !gone.has(i)));
-    const did = undo.current[undo.current.length - 1];
+    const did = undo.current[undo.current.length - 1], from = pagesRef.current[cur.current]?.id;
     if (kept.length) toast(`Off the board. The recording${kept.length > 1 ? "s are" : " is"} kept: Undo, or Add, puts ${kept.length > 1 ? "them" : "it"} back.`, { label: "Undo", run: () => { // this, even if something was drawn since
+      goPage(pagesRef.current.findIndex((p) => p.id === from)); // back on the page it left; a page deleted since is -1, which stays here
       if (undo.current[undo.current.length - 1] === did) step(true);
       else commit([...strokes.current, ...off.filter((it) => !strokes.current.includes(it))]);
     } });

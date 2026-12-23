@@ -1,5 +1,6 @@
 import { setPictureRules } from "@/lib/webPictures";
 import { knowProviders } from "@/lib/unreachable";
+import { withoutStale } from "@/lib/errorCards";
 import { create } from "zustand";
 import { DEFAULT_APP_SETTINGS, type AppSettings, type Board, type Chat, type Checkpoint, type TurnChangeSet, type Review, type PlanEntry, type RestoreReport, type RewindReport, type RewindStatus, type ChatTagEntry, type ChatTagLink, type ChatZone, type McpServerView, type Memory, type Message, type PendingMessage, type PendingQuestion, type PendingMode, type Plan, type PlanStep, type Project, type GeneratedIcon, type Provider, type Skill, type SkillPack, type Tag, type Zone } from "@/lib/types";
 import * as api from "@/lib/tauri";
@@ -2698,12 +2699,15 @@ export const useApp = create<AppStore>()(batchable((set, get) => ({
       }
       // The stored failure is gone (the message was edited or removed, here or in another window): so is its card.
       const goneFailure = !st.failed && !note && !st.running && (s.errorsByChat[chatId] ?? []).some((e) => e.fromLog);
-      const errorsBase = goneFailure ? (s.errorsByChat[chatId] ?? []).filter((e) => !e.fromLog) : s.errorsByChat[chatId] ?? [];
+      const kept = goneFailure ? (s.errorsByChat[chatId] ?? []).filter((e) => !e.fromLog) : s.errorsByChat[chatId] ?? [];
+      // Stopped since a card went up (carried on elsewhere, and this window missed it): only the stop shows.
+      const errorsBase = st.running ? kept : withoutStale(kept, st.interrupted, st.failed ? null : note);
+      const stale = errorsBase.length < (s.errorsByChat[chatId] ?? []).length;
       const shown = (s.errorsByChat[chatId] ?? []).some((e) => e.kind === "runaway");
       // Opened mid-wait for a provider slot: the `queued` event already went by.
       const queuedByChat = st.running && st.queuedFor && !s.queuedByChat[chatId] ? { ...s.queuedByChat, [chatId]: st.queuedFor } : s.queuedByChat;
       if (st.running || shown || fresh.length === 0) {
-        const errors = failedErrors.length || goneFailure ? { errorsByChat: { ...s.errorsByChat, [chatId]: [...errorsBase, ...failedErrors] } } : {};
+        const errors = failedErrors.length || stale ? { errorsByChat: { ...s.errorsByChat, [chatId]: [...errorsBase, ...failedErrors] } } : {};
         return keepUnchangedMaps(s, { interruptedByChat, limitResumeByChat, asksFirstByChat, queuedByChat, spendLimitByChat, ...joined, ...errors });
       }
       return {

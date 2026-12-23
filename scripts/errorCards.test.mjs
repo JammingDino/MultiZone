@@ -1,6 +1,6 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { cannotResume, keptSteps, turnCards, stoppedAnswers, goOnWords, turnEnd } from "../src/lib/errorCards.ts";
+import { cannotResume, keptSteps, turnCards, stoppedAnswers, goOnWords, turnEnd, withoutStale } from "../src/lib/errorCards.ts";
 
 const msg = (role, zoneId = null, toolCalls = null) => ({ role, zoneId, toolCalls });
 const err = (message, zoneId) => ({ message, at: 1, zoneId });
@@ -62,4 +62,12 @@ test("a screen reader hears how an answer ended", () => {
   assert.equal(end([err("no model")], undefined), "No full answer in Garden: NO MODEL");
   assert.equal(end([], stopped("outage")), "No full answer in Garden: 429 RATE LIMIT");
   assert.equal(end([{ ...err("used another model"), kind: "notice" }], undefined), "Reply finished in Garden");
+});
+
+test("a failure from before the answer was stopped is left out", () => {
+  const old = { message: "500", at: 10 }, lane = { message: "500", at: 10, zoneId: "z" }, note = { message: "Stopped: limit", at: 20, kind: "notice" }, later = { message: "refused", at: 30 };
+  const all = [old, lane, note, later];
+  assert.deepEqual(withoutStale(all, { reason: "stopped", at: 20 }, null), [lane, note, later]);
+  assert.deepEqual(withoutStale(all, undefined, { at: 20 }), [lane, note, later]);
+  assert.deepEqual(withoutStale(all, { reason: "outage", at: 20 }, null), all);
 });
