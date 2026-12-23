@@ -688,10 +688,8 @@ export function ZoneForm({ zone, providers, back, action, onSaved, onDeleted }: 
    * in the same commit cycle, which cancels that timer long before it fires.
    */
   const dropSave = useAutosave(zone?.id, zone?.id && name.trim() ? async () => {
-    setSaving(true);
     try {
-      await step.save(zone.id, buildPayload(), api.upsertZone);
-      await refreshZones();
+      if (await step.save(zone.id, buildPayload(), (f) => { setSaving(true); return api.upsertZone(f); })) await refreshZones();
       setSaveError(null);
     } catch (e) {
       setSaveError(e);

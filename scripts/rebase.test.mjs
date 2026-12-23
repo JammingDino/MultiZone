@@ -27,9 +27,9 @@ test("an editor that saves itself takes in a change made elsewhere, and keeps wh
   const write = async (p) => { Object.assign(db, p, { updatedAt: db.updatedAt + 1 }); return { ...db }; };
   const read = () => { const f = s.arrived({ ...db }, () => form); if (f) form = { name: f.name, prompt: f.prompt }; return !!f; };
   assert.equal(read(), true, "opened");
-  await s.save("z", form, () => assert.fail("nothing to save"));
+  assert.equal(await s.save("z", form, () => assert.fail("nothing to save")), false, "an editor only opened writes nothing, and says so");
   form = { ...form, name: "Coder 2" };
-  await s.save("z", form, write);
+  assert.equal(await s.save("z", form, write), true);
   assert.equal(read(), false, "its own save is not news");
   Object.assign(db, { prompt: "New", updatedAt: 9 }); // an agent
   form = { ...form, name: "Coder 3" }; // typed, not saved yet

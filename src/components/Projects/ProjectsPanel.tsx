@@ -393,10 +393,8 @@ function ProjectForm({
   // An existing project saves itself, like the zone and provider editors. The
   // debounce is what makes switching projects safe — see ZoneForm.
   const dropSave = useAutosave(project?.id, project?.id && name.trim() ? async () => {
-    setSaving(true);
     try {
-      await step.save(project!.id, form(), (f) => api.upsertProject(payload(f)));
-      await refreshProjects();
+      if (await step.save(project!.id, form(), (f) => { setSaving(true); return api.upsertProject(payload(f)); })) await refreshProjects();
       setSaveError(null);
     } catch (e) {
       setSaveError(e);
@@ -1017,10 +1015,14 @@ function TagForm({
   const [saveError, setSaveError] = useState<unknown>(null);
   const refreshTags = useApp((s) => s.refreshTags);
 
+  const [step] = useState(() => keepInStep<{ name: string; color: string | null; contextSnippet: string }>());
+  const form = () => ({ name, color, contextSnippet });
+
   useEffect(() => {
-    if (tag) { setName(tag.name); setColor(tag.color ?? null); setContextSnippet(tag.contextSnippet ?? ""); }
-    else { setName(""); setColor(null); setContextSnippet(""); }
-  }, [tag?.id]);
+    const f = step.arrived(tag && { ...tag, contextSnippet: tag.contextSnippet ?? "" }, form);
+    if (tag && !f) return;
+    setName(f?.name ?? ""); setColor(f?.color ?? null); setContextSnippet(f?.contextSnippet ?? "");
+  }, [tag?.id, tag?.updatedAt]);
 
   async function onCreate() {
     if (!name.trim()) return;
@@ -1036,10 +1038,8 @@ function TagForm({
 
   // An existing tag saves itself; see ProjectEditor.
   const dropSave = useAutosave(tag?.id, tag?.id && name.trim() ? async () => {
-    setSaving(true);
     try {
-      await api.upsertTag({ id: tag.id, name: name.trim(), color, contextSnippet: contextSnippet.trim() || null });
-      await refreshTags();
+      if (await step.save(tag.id, form(), (f) => { setSaving(true); return api.upsertTag({ id: tag.id, name: f.name.trim(), color: f.color, contextSnippet: f.contextSnippet.trim() || null }); })) await refreshTags();
       setSaveError(null);
     } catch (e) {
       setSaveError(e);

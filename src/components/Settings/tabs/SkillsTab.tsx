@@ -430,10 +430,8 @@ function SkillEditor({
   // An existing skill saves itself: this is a page of prose you scroll, and a
   // Save button at the bottom of one is a Save button you leave without pressing.
   useAutosave(skill?.id, skill?.id && name.trim() ? async () => {
-    setSaving(true);
     try {
-      await step.save(skill.id, form(), (p) => api.upsertSkill({ id: skill.id, ...p }));
-      await refreshSkills();
+      if (await step.save(skill.id, form(), (p) => { setSaving(true); return api.upsertSkill({ id: skill.id, ...p }); })) await refreshSkills();
       setSaveError(null);
     } catch (e) {
       setSaveError(e);
