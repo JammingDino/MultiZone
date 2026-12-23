@@ -1189,7 +1189,7 @@ async fn claim(db: &SqlitePool, run_id: &str, capped: bool) -> AppResult<(String
         log[*at]["at"] = json!(now_ts());
     }
     let at_cap = match held.then_some(&t) {
-        Some(t) => Some(others_cap(&mut *tx, t).await?.map_or(AT_CAP.into(), |o| format!("Stopped: it counts towards the daily spending limit of \"{o}\". That was reached, so it was paused."))),
+        Some(t) => Some(others_cap(&mut *tx, t).await?.map_or(AT_CAP.into(), |o| format!("{AT_OTHERS_CAP}\"{o}\". That was reached, so it was paused."))),
         None => None,
     };
     let (status, error) = match flow::status(&log) {
@@ -1254,6 +1254,8 @@ async fn at_work(db: &SqlitePool, run_id: &str, at: usize) -> bool {
 
 /// What a run says when the cap stopped it between two steps.
 const AT_CAP: &str = "Stopped: this automation reached its daily spending limit and was paused.";
+/// The same, before the name of the one whose cap it counts towards.
+const AT_OTHERS_CAP: &str = "Stopped: it counts towards the daily spending limit of ";
 
 /// The source text of a run started by "Run now": never held by a cap.
 pub const BY_HAND: &str = "it was run by hand";
@@ -1374,6 +1376,15 @@ pub(crate) async fn is_going(db: &SqlitePool, id: &str) -> AppResult<bool> {
 
 async fn cap_reached(db: &SqlitePool, t: &Row) -> bool {
     used_up(db, &t.id, 0).await.is_some()
+}
+
+/// Did a cap, its own or the one it counts towards, stop a path of this run, and does it still hold?
+async fn still_at_cap(db: &SqlitePool, run: &RunRow) -> AppResult<bool> {
+    let stopped = run.error.as_deref().is_some_and(|e| e == AT_CAP || e.starts_with(AT_OTHERS_CAP));
+    Ok(match get_row(db, &run.trigger_id).await? {
+        Some(t) => stopped && cap_reached(db, &t).await,
+        None => false,
+    })
 }
 
 /// Does its automation's cap keep this run from starting another step?
@@ -1964,11 +1975,7 @@ pub async fn answer(app: &AppHandle, run_id: &str, approve: bool, note: Option<S
         step_on(app, run_id, at, going);
     } else {
         // A path the cap stopped meanwhile stays stopped while the cap holds.
-        let capped = match get_row(&db, &run.trigger_id).await? {
-            Some(t) => run.error.as_deref() == Some(AT_CAP) && cap_reached(&db, &t).await,
-            None => false,
-        };
-        go(app, run_id, capped).await;
+        go(app, run_id, still_at_cap(&db, &run).await?).await;
     }
     let name: Option<String> = sqlx::query_scalar("SELECT name FROM triggers WHERE id = ?1").bind(&run.trigger_id).fetch_optional(&db).await?;
     Ok(as_run(run_row(&db, run_id).await?, name.unwrap_or_default()))
