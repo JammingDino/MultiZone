@@ -405,7 +405,7 @@ export function AppearanceTab() {
         <label className="flex flex-col gap-1">
           <span className="text-sm font-medium">Chats in sidebar</span>
           <span className="text-xs text-[var(--color-text-muted)]">
-            The sidebar shows this many, then “Show more”. 0 shows all (slow on a long history).
+            Recent shows this many chats and boards, then “Show more”. 0 shows all (slow on a long history).
           </span>
           <NumberField value={appSettings.sidebarChatLimit} min={0} max={1_000_000} onCommit={(v) => setAppSettings({ sidebarChatLimit: v })} />
         </label>

@@ -1792,7 +1792,7 @@ export interface AppSettings {
    * (0.23.3), with a one-click night run. Never a notification.
    */
   usageNudge: boolean;
-  /** Chats the sidebar's Chats list draws before "Show more" (a very long history is slow to draw); 0 = all. */
+  /** Chats and boards the sidebar's Recent list draws before "Show more" (a very long history is slow to draw); 0 = all. */
   sidebarChatLimit: number;
   /** The home screen lists what needs you and your latest work under the box (docs/designs/home-screen.md). Off: just the box. */
   homeWork: boolean;
