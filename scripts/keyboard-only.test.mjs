@@ -39,3 +39,14 @@ test("the waiting bar: named buttons, and answering one keeps the focus", () => 
   assert.match(s, /aria-expanded=\{expanded\}/);
   assert.match(s, /focusBack\("\[data-approval-queue\] button, textarea\[data-composer\]"\)/);
 });
+
+test("a board item picked with . or , is said by kind and words", async () => {
+  const { itemWords } = await import("../src/lib/board.ts");
+  assert.equal(itemWords({ t: "note", s: "milk\n and eggs" }), "sticky note: milk and eggs");
+  assert.equal(itemWords({ t: "shape", k: "ellipse" }), "ellipse");
+  assert.equal(itemWords({ t: "chat" }, "Trip plan"), "chat card: Trip plan");
+  assert.equal(itemWords({ t: "stroke", s: undefined }), "drawing");
+  const tab = src("components/Board/BoardTab.tsx");
+  assert.match(tab, /e\.key === "\." \|\| e\.key === ","/);
+  assert.match(tab, /role="status" className="sr-only" data-board-said/);
+});

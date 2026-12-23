@@ -113,6 +113,7 @@ export const CONTEXTUAL_GROUPS: ShortcutGroup[] = [
     items: [
       { keys: ["V", "P", "H", "E", "T", "K", "G", "F"], description: "Select, pen, highlighter, eraser, text, note, lasso, frame" },
       { keys: ["Space", "drag"], description: "Pan the board" },
+      { keys: [".", ","], description: "Pick the next or previous item on the board" },
       { keys: ["←", "→", "↑", "↓"], description: "Nudge the selection one unit; with Shift, ten" },
       { keys: ["]", "["], description: "Bring the selection to the front, or send it to the back" },
       { keys: [MOD, "D"], description: "Duplicate the selection" },
