@@ -156,13 +156,17 @@ async fn authenticate_at(db: &SqlitePool, token: &str, now: i64) -> Option<Paire
     .flatten()
 }
 
-/// Whether this token's device was revoked by someone. A browser signed out for
-/// being idle was not, and neither is a token the database can't answer about.
+/// Revoked by someone, not a browser signed out for being idle, with [`BROWSER_IDLE_MS`] bound as `?2`.
+const REVOKED: &str = "revoked_at IS NOT NULL AND NOT (platform = 'web' AND revoked_at - COALESCE(last_seen_at, created_at) > ?2)";
+
+/// Whether this token's device was revoked by someone, also once it is off the
+/// list ([`forget`]). A browser signed out for being idle was not, and neither
+/// is a token the database can't answer about.
 pub async fn is_revoked(db: &SqlitePool, token: &str) -> bool {
-    sqlx::query_scalar::<_, i64>(
-        "SELECT 1 FROM paired_devices WHERE token_hash = ?1 AND revoked_at IS NOT NULL
-         AND NOT (platform = 'web' AND revoked_at - COALESCE(last_seen_at, created_at) > ?2)",
-    )
+    sqlx::query_scalar::<_, i64>(&format!(
+        "SELECT 1 FROM paired_devices WHERE token_hash = ?1 AND {REVOKED}
+         UNION SELECT 1 FROM forgotten_devices WHERE token_hash = ?1"
+    ))
     .bind(hash_token(token))
     .bind(BROWSER_IDLE_MS)
     .fetch_optional(db)
@@ -258,6 +262,9 @@ pub async fn revoke(db: &SqlitePool, id: &str) -> AppResult<PairedDevice> {
 /// "forget" reads like "revoke" and must not quietly be a weaker version of it:
 /// deleting the row of a device that still holds a working token would leave
 /// the token working with nothing on screen to revoke.
+///
+/// Of a device someone revoked, the token's hash stays, for good and alone: a
+/// phone that was off all along must still hear "revoked" when it is back.
 pub async fn forget(db: &SqlitePool, id: &str) -> AppResult<()> {
     let revoked: Option<Option<i64>> =
         sqlx::query_scalar("SELECT revoked_at FROM paired_devices WHERE id = ?1")
@@ -273,7 +280,14 @@ pub async fn forget(db: &SqlitePool, id: &str) -> AppResult<()> {
         }
         Some(Some(_)) => {}
     }
-    sqlx::query("DELETE FROM paired_devices WHERE id = ?1").bind(id).execute(db).await?;
+    let mut tx = db.begin().await?;
+    sqlx::query(&format!("INSERT OR IGNORE INTO forgotten_devices SELECT token_hash FROM paired_devices WHERE id = ?1 AND {REVOKED}"))
+        .bind(id)
+        .bind(BROWSER_IDLE_MS)
+        .execute(&mut *tx)
+        .await?;
+    sqlx::query("DELETE FROM paired_devices WHERE id = ?1").bind(id).execute(&mut *tx).await?;
+    tx.commit().await?;
     Ok(())
 }
 
@@ -342,6 +356,24 @@ mod tests {
         revoke(&db, &phone.device.id).await.unwrap();
         assert!(is_revoked(&db, &phone.token).await);
         sign_out_idle_browsers(&db, web.device.created_at + BROWSER_IDLE_MS + 1).await.unwrap();
+        assert!(!is_revoked(&db, &web.token).await, "idle is not revoked");
+    }
+
+    /// A phone that was off when it was signed out and removed still hears "revoked" when it is back; nothing else of it is kept.
+    #[tokio::test]
+    async fn a_device_removed_from_the_list_is_still_told_it_was_revoked() {
+        let db = SqlitePool::connect("sqlite::memory:").await.unwrap();
+        crate::db::MIGRATOR.run(&db).await.unwrap();
+        let phone = register(&db, "Pixel", "android", None).await.unwrap();
+        let web = register(&db, "Chrome", "web", None).await.unwrap();
+        revoke(&db, &phone.device.id).await.unwrap();
+        sign_out_idle_browsers(&db, web.device.created_at + BROWSER_IDLE_MS + 1).await.unwrap();
+        for id in [&phone.device.id, &web.device.id] {
+            forget(&db, id).await.unwrap();
+        }
+        assert!(list(&db).await.unwrap().is_empty());
+        assert!(is_revoked(&db, &phone.token).await);
+        assert!(authenticate(&db, &phone.token).await.is_none());
         assert!(!is_revoked(&db, &web.token).await, "idle is not revoked");
     }
 

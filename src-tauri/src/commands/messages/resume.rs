@@ -219,6 +219,8 @@ struct LaneStop {
     lane: Option<String>,
     turn_id: String,
     detail: serde_json::Value,
+    /// It had begun its work, in this turn or an earlier one of the round: one the limit stopped before its first step leaves that as it was.
+    mid_turn: bool,
     at: i64,
 }
 
@@ -226,10 +228,6 @@ impl LaneStop {
     /// Stopped by the chat's token limit, not a guests' or an automation's.
     fn at_token_limit(&self) -> bool {
         self.detail.get("spent").is_some()
-    }
-
-    fn mid_turn(&self) -> bool {
-        self.detail["midTurn"].as_bool().unwrap_or(true)
     }
 }
 
@@ -263,7 +261,15 @@ async fn stopped_lanes(db: &SqlitePool, chat_id: &str) -> Vec<LaneStop> {
     .await
     .unwrap_or_default();
     let mut last = std::collections::HashMap::new();
+    let mut begun = std::collections::HashSet::new();
     for row in rows {
+        let detail: serde_json::Value = row.3.as_deref().and_then(|d| serde_json::from_str(d).ok()).unwrap_or_default();
+        match row.2.as_str() {
+            "cancelled" | "turn_error" => _ = begun.insert(row.0.clone()),
+            "spend_limit" if detail["midTurn"].as_bool().unwrap_or(true) => _ = begun.insert(row.0.clone()),
+            "turn_end" => _ = begun.remove(&row.0),
+            _ => {}
+        }
         last.insert(row.0.clone(), row);
     }
     let zones: Vec<String> = sqlx::query_scalar("SELECT zone_id FROM chat_zones WHERE chat_id = ?1 ORDER BY rowid")
@@ -279,7 +285,7 @@ async fn stopped_lanes(db: &SqlitePool, chat_id: &str) -> Vec<LaneStop> {
                 return None;
             }
             let detail = serde_json::from_str(&detail?).ok()?;
-            Some(LaneStop { lane, turn_id: turn_id?, detail, at })
+            Some(LaneStop { mid_turn: begun.contains(&lane), lane, turn_id: turn_id?, detail, at })
         })
         .collect()
 }
@@ -298,7 +304,7 @@ pub(crate) async fn limit_stop(db: &SqlitePool, chat_id: &str) -> (Option<SpendS
     let card = held.iter().filter_map(|l| l.detail["spent"].as_i64()).max().filter(|spent| cap > 0 && *spent >= cap).map(|spent| SpendStop {
         spent,
         cap,
-        mid_turn: held.iter().any(|l| l.mid_turn()),
+        mid_turn: held.iter().any(|l| l.mid_turn),
         at: held.iter().map(|l| l.at).max().unwrap_or_default(),
     });
     (card, note)
@@ -633,6 +639,19 @@ pub(crate) fn run_resume_owned_as(
     Box::pin(async move { resume_as(&ctx, &sink, &chat_id, ov).await })
 }
 
+/// The turn Continue or Retry goes on with, and whether the token limit still holds the chat; or why there is none.
+pub async fn resumable(db: &SqlitePool, chat_id: &str) -> AppResult<(Interrupted, bool)> {
+    let Some(i) = turn_to_resume(db, chat_id, true).await else {
+        return Err(AppError::Invalid("Nothing to resume: this chat's last run finished.".into()));
+    };
+    let cap = super::max_session_tokens(db, chat_id).await;
+    let held = cap > 0 && crate::commands::usage::session_spent_tokens(db, chat_id).await.is_ok_and(|spent| spent >= cap);
+    if held && i.reason == "limit" {
+        return Err(AppError::Invalid("Nothing to resume yet: this chat is still at its token limit.".into()));
+    }
+    Ok((i, held))
+}
+
 /// The turn to go on with, now this caller's alone, and what Stop sets.
 async fn claim(ctx: &EngineCtx, chat_id: &str, ov: &TurnOverride) -> AppResult<(Interrupted, Vec<LaneStop>, Arc<AtomicBool>)> {
     // Checked and claimed under one lock: two resumes must not both run.
@@ -640,11 +659,10 @@ async fn claim(ctx: &EngineCtx, chat_id: &str, ov: &TurnOverride) -> AppResult<(
     if streams.contains_key(chat_id) {
         return Err(AppError::Invalid("This chat is already running.".into()));
     }
-    let Some(i) = turn_to_resume(&ctx.db, chat_id, true).await else {
-        return Err(AppError::Invalid("Nothing to resume: this chat's last run finished.".into()));
-    };
+    let (i, held) = resumable(&ctx.db, chat_id).await?;
     let mut stops = stopped_lanes(&ctx.db, chat_id).await;
-    stops.retain(LaneStop::at_token_limit);
+    // What the limit stopped waits until it is raised: run now, it would only stop again.
+    stops.retain(|l| !held && l.at_token_limit());
     let cancel = Arc::new(AtomicBool::new(false));
     streams.insert(chat_id.to_string(), cancel.clone());
     super::note_watched(&ctx.db, chat_id, ov).await;
@@ -673,7 +691,7 @@ async fn resume_as(ctx: &EngineCtx, sink: &StreamSink, chat_id: &str, ov: TurnOv
         crate::turn_changes::record_from_checkpoint(&ctx.db, chat_id, &i.turn_id).await;
     }
     // Stopped before it did anything: nothing to tell it.
-    let note = if !primary || (i.reason == "limit" && own.as_ref().is_some_and(|l| !l.mid_turn())) {
+    let note = if !primary || (i.reason == "limit" && own.as_ref().is_some_and(|l| !l.mid_turn)) {
         None
     } else {
         Some(note_for(&ctx.db, chat_id, &i, None).await)
@@ -683,7 +701,7 @@ async fn resume_as(ctx: &EngineCtx, sink: &StreamSink, chat_id: &str, ov: TurnOv
         let Some(zone) = l.lane.clone() else { continue };
         crate::events::record(&ctx.db, chat_id, Some(&l.turn_id), Some(&zone), "resumed", resumed_label("limit"), None).await;
         let why = Interrupted { reason: "limit", ..i.clone() };
-        let note = if l.mid_turn() { Some(note_for(&ctx.db, chat_id, &why, Some(&zone)).await) } else { None };
+        let note = if l.mid_turn { Some(note_for(&ctx.db, chat_id, &why, Some(&zone)).await) } else { None };
         lanes.push((zone, note));
     }
     let result = match asked {
@@ -895,6 +913,48 @@ mod tests {
             }
             assert!(limit_stop(&ctx.db, "w-two").await.0.is_none(), "{own} {other}");
             assert!(claim(&ctx, "w-two", &TurnOverride::default()).await.is_err(), "a second press, after it");
+        }
+    }
+
+    /// Pressing Continue or Retry is not raising the limit: what it stopped stays stopped, and knows of its work when it is raised.
+    #[tokio::test]
+    async fn only_raising_the_limit_goes_on_with_what_it_stopped() {
+        let db = SqlitePool::connect("sqlite::memory:").await.unwrap();
+        crate::db::MIGRATOR.run(&db).await.unwrap();
+        for q in [
+            "INSERT INTO zones (id, name, model, created_at, updated_at) VALUES ('zb', 'B', 'm', 0, 0)",
+            "INSERT INTO chats (id, title, spend_limit, created_at, updated_at) VALUES ('w-held', 't', 100, 0, 0)",
+            "INSERT INTO chat_zones (chat_id, zone_id) VALUES ('w-held', 'zb')",
+            "INSERT INTO messages (id, chat_id, role, content, created_at) VALUES ('m', 'w-held', 'user', '[]', 1)",
+            "INSERT INTO chat_usage (chat_id, input_tokens, updated_at) VALUES ('w-held', 120, 1)",
+        ] {
+            sqlx::query(q).execute(&db).await.unwrap();
+        }
+        let ctx = EngineCtx { db, http: Default::default(), active_streams: Default::default(), tool_approvals: Default::default() };
+        let stop = |mid: bool| Some(serde_json::json!({ "spent": 120, "cap": 100, "midTurn": mid }));
+        for (own, own_detail) in [("cancelled", None), ("turn_error", Some(serde_json::json!({ "error": "no" })))] {
+            sqlx::query("DELETE FROM session_events").execute(&ctx.db).await.unwrap();
+            sqlx::query("UPDATE chats SET spend_limit = 100").execute(&ctx.db).await.unwrap();
+            for (lane, turn, end, detail) in [(None, "ta", own, own_detail), (Some("zb"), "tb", "spend_limit", stop(true))] {
+                crate::events::record(&ctx.db, "w-held", Some(turn), lane, "turn_start", "", None).await;
+                crate::events::record(&ctx.db, "w-held", Some(turn), lane, end, "", detail).await;
+            }
+            let (i, stops, _) = claim(&ctx, "w-held", &TurnOverride::default()).await.unwrap();
+            assert!(stops.is_empty(), "{own}: the other zone is left as it was");
+            ctx.active_streams.write().await.clear();
+            // The chat's own answer runs, and stops at the limit before its first step.
+            crate::events::record(&ctx.db, "w-held", Some(&i.turn_id), None, "resumed", "", None).await;
+            crate::events::record(&ctx.db, "w-held", Some("ta2"), None, "turn_start", "", None).await;
+            crate::events::record(&ctx.db, "w-held", Some("ta2"), None, "spend_limit", "", stop(false)).await;
+            assert!(claim(&ctx, "w-held", &TurnOverride::default()).await.err().unwrap().to_string().contains("token limit"), "{own}: nothing to go on with yet");
+            assert!(ctx.active_streams.read().await.is_empty());
+
+            sqlx::query("UPDATE chats SET spend_limit = 500").execute(&ctx.db).await.unwrap();
+            let (i, stops, _) = claim(&ctx, "w-held", &TurnOverride::default()).await.unwrap();
+            assert_eq!(i.reason, "limit");
+            let told: Vec<_> = stops.iter().map(|l| (l.lane.as_deref(), l.mid_turn)).collect();
+            assert_eq!(told, [(None, true), (Some("zb"), true)], "{own}: each is told of the work it had done");
+            ctx.active_streams.write().await.clear();
         }
     }
 
