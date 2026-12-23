@@ -482,6 +482,12 @@ impl PlanEntry {
     }
 }
 
+/// False when there is no such chat. Stamped, so that syncing with another device keeps it (`sync::CHAT_EDITS`).
+pub async fn set_plan_entry(db: &SqlitePool, chat_id: &str, entry: Option<&str>) -> AppResult<bool> {
+    let done = sqlx::query("UPDATE chats SET plan_entry = ?1, edited_at = ?2 WHERE id = ?3").bind(entry).bind(now_ts()).bind(chat_id).execute(db).await?;
+    Ok(done.rows_affected() > 0)
+}
+
 pub async fn set_plan_mode(db: &SqlitePool, chat_id: &str, on: bool) -> AppResult<()> {
     sqlx::query("UPDATE chats SET plan_mode = ?1, edited_at = ?2 WHERE id = ?3")
         .bind(on)
