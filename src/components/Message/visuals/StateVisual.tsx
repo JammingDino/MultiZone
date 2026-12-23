@@ -131,9 +131,11 @@ export function RememberedLine({ result }: { result: Record<string, unknown> }) 
   return (
     <div data-memory-line={action} className="flex min-w-0 items-center gap-1.5 text-2xs text-[var(--color-text-muted)]">
       <Brain size={11} className="shrink-0" />
-      <span className="min-w-0 truncate" title={filed ? `${content} (in ${filed})` : content}>
-        {undone ? "Undone: " : `${label}${filed ? ` in ${filed}` : ""}: `}
-        <span className={undone ? "line-through" : "text-[var(--color-text)]"}>{str(result.title) || content}</span>
+      <span className="flex min-w-0 gap-1" title={`${content}${filed ? ` (in ${filed})` : ""}\nPress to see or change it`}>
+        <span className="max-w-[60%] shrink-0 truncate">{undone ? "Undone:" : `${label}${filed ? ` in ${filed}` : ""}:`}</span>
+        {undone ? <span className="min-w-0 truncate line-through">{str(result.title) || content}</span> : (
+          <button type="button" onClick={() => void import("@/components/Settings/SettingsSearch").then((m) => m.openMemory(id))} className="min-w-0 truncate text-[var(--color-text)] hover:underline">{str(result.title) || content}</button>
+        )}
       </span>
       {action !== "unchanged" && !undone && (action !== "updated" || str(result.previous) !== content) && (
         <button
