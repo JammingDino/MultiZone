@@ -20,7 +20,7 @@ class El extends Heard {
   getAttribute(k) { return this.attrs[k] ?? null; }
   append(...l) { this.children.push(...l); }
   replaceChildren(...l) { if (this.children.includes(document.activeElement)) document.activeElement = document.body; this.children = l; }
-  remove() {} setPointerCapture() {} closest() { return null; }
+  click() {} remove() {} setPointerCapture() {} closest() { return null; }
   focus() { document.activeElement = this; }
   getBoundingClientRect() { return { left: 0, top: 0 }; }
   getContext() { const l = this.painted; return new Proxy({}, { get: (o, k) => o[k] ?? (k === "measureText" ? (s) => ({ width: s.length * 8 }) : k === "getTransform" ? () => ({ a: 1 }) : (...a) => void l.push([k, ...a])), set: (o, k, v) => { o[k] = v; l.push([k, v]); return true; } }); }
@@ -36,7 +36,7 @@ async function open(h, { local = store(), session = store(), joined = true } = {
   const els = new Map(), page = new Heard();
   Stream.all = [];
   if (joined && !local.getItem("mz-guest-board")) local.setItem("mz-guest-board", JSON.stringify({ token: "t".repeat(32), code: "ABCD-EFGH-JKMN" }));
-  const doc = { documentElement: new El("html"), body: new El("body"), fonts: { status: "loaded", ready: Promise.resolve() }, createElement: (t) => new El(t), getElementById: (id) => els.get(id) ?? (els.set(id, new El(id)), els.get(id)), addEventListener() {}, visibilityState: "visible" };
+  const doc = { documentElement: new El("html"), body: new El("body"), fonts: { status: "loaded", ready: Promise.resolve() }, createElement: (t) => (t === "input" ? (page.picked = new El(t)) : new El(t)), getElementById: (id) => els.get(id) ?? (els.set(id, new El(id)), els.get(id)), addEventListener() {}, visibilityState: "visible" };
   doc.activeElement = doc.body;
   const answer = (status, body) => ({ ok: status < 400, status, json: async () => body });
   Object.assign(globalThis, {
@@ -197,4 +197,16 @@ test("a question typed and not sent is there after a reload, until it is sent", 
   const third = await open(h, again);
   await sleep(50);
   assert.equal(third.$("text").value, "");
+});
+
+test("a picture that can't be sent says so plainly, and the end of the share ends the page", async () => {
+  globalThis.createImageBitmap = async () => ({ width: 10, height: 10 });
+  const h = host(), p = await open(h);
+  const send = async () => { p.tool("Picture").onclick(); p.page.picked.files = [new Blob(["x"])]; await p.page.picked.onchange(); };
+  h.down = true;
+  await send();
+  assert.match(p.$("notice").textContent, /^Couldn't reach the host/);
+  Object.assign(h, { down: false, out: true });
+  await send();
+  assert.ok(!p.$("ended").classes.has("hidden"));
 });

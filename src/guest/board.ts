@@ -59,7 +59,7 @@ const AWAY = "Couldn't reach the host just now. Try again in a moment.";
 const LOST = "Can't reach the host just now. This page keeps trying.";
 
 async function call(method: string, path: string, body?: unknown, chats?: string) {
-  const r = await fetch(API + path, { method, headers: { "Content-Type": "application/json", ...(token ? { Authorization: `Bearer ${token}` } : {}), ...(chats ? { "X-Guest-Chats": chats } : {}) }, body: body === undefined ? undefined : JSON.stringify(body) }).catch(() => { throw new Error(AWAY); });
+  const r = await fetch(API + path, { method, headers: { ...(body instanceof Blob ? {} : { "Content-Type": "application/json" }), ...(token ? { Authorization: `Bearer ${token}` } : {}), ...(chats ? { "X-Guest-Chats": chats } : {}) }, body: body === undefined || body instanceof Blob ? body : JSON.stringify(body) }).catch(() => { throw new Error(AWAY); });
   const j = r.status === 204 ? {} : await r.json().catch(() => ({}));
   if (r.status === 401) { ended(); throw new Error("ended"); }
   if (r.status === 423 && es) { es.close(); location.reload(); } // locked while this page was away: what it shows goes, and the invite is kept
@@ -406,8 +406,7 @@ async function upload(blob: Blob, x: number, y: number, w: number, h: number) {
   const q = new URLSearchParams({ x: String(x), y: String(y), w: String(w), h: String(h) });
   const pg = pageId();
   if (pg) q.set("pg", pg);
-  const r = await fetch(`${API}/api/guest/board/image?${q}`, { method: "POST", headers: { Authorization: `Bearer ${token}` }, body: blob });
-  if (!r.ok) throw new Error((await r.json().catch(() => ({}))).error ?? `HTTP ${r.status}`);
+  await call("POST", `/api/guest/board/image?${q}`, blob);
 }
 
 /** A picture or PDF from the guest's own files. A PDF is read here and its first pages (up to 3, 10 MB) go up as pictures. */
