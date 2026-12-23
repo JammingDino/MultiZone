@@ -31,7 +31,7 @@ export function ConfirmDelete({
             autoFocus
             className="rounded px-3 py-1.5 text-xs coarse:min-h-11 coarse:px-4 focus-visible:outline focus-visible:outline-2 focus-visible:outline-[var(--color-accent)] text-[var(--color-text-muted)] hover:bg-[var(--color-panel-hover)] hover:text-[var(--color-text)]"
           >
-            Cancel
+            {action === "Cancel" ? "Keep going" : "Cancel"}
           </button>
           <button
             onClick={onConfirm}

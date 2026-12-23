@@ -9,11 +9,12 @@ import { joinPages, newPageId, normPages, splitPages, type BoardPage } from "@/l
 import { paintItem, paintPaper } from "@/components/Board/paint";
 import { paintCursors, throttleLast, type SeenCursor } from "@/components/Board/livePaint";
 import type { BoardCursor, BoardItem, BoardPaper } from "@/lib/types";
+import { emptyAsk, onStream, stripThink, type HostAsk } from "@/lib/hostAsk";
 import type { GuestCards } from "./cards";
 import { CHATS, CODE, codeIn, forgetChat, fromBoard, joinedChats, keepChat, leaveBoard, TOKEN } from "./chats";
-import { keepWho, remember, who } from "./who";
+import { reread } from "./thread";
+import { BOARD_KEY as KEY, keepWho, remember, who } from "./who";
 
-const KEY = "mz-guest-board";
 // For a dev page served by Vite: ?api=http://127.0.0.1:port. Served by the app, the API is this page's own origin.
 const API = (import.meta.env.DEV && new URLSearchParams(location.search).get("api")) || "";
 const $ = <T extends HTMLElement>(id: string) => document.getElementById(id) as T;
@@ -460,23 +461,26 @@ function keyBox(v: KeyView) {
   $("keyOff").classList.toggle("hidden", !v.ownKey);
 }
 
+/** The board's chat as it stands: read once, then kept from the host's events, so words show as they come. */
+let ask: HostAsk = emptyAsk, askTimer = 0, asking = false;
 async function loadMessages() {
-  const rows: { role: string; content: string; author?: string | null }[] = await call("GET", "/api/guest/messages").catch(() => []);
-  const log = $("log");
-  log.replaceChildren(...rows.map((m) => {
+  const got = await Promise.all([call("GET", "/api/guest/me"), call("GET", "/api/guest/messages")]).catch(() => null);
+  if (got) { ask = reread(ask, ...got); drawAsk(); }
+}
+function drawAsk() {
+  const log = $("log"), follow = log.scrollHeight - log.scrollTop - log.clientHeight < 40;
+  log.replaceChildren(...ask.msgs.map((m) => {
     const d = document.createElement("div");
-    let text = m.content;
-    try { const v = JSON.parse(m.content); if (Array.isArray(v)) text = v.filter((p) => p.type === "text").map((p) => p.text).join("\n"); } catch { /* plain text */ }
     const who = document.createElement("div");
     who.className = "who";
     who.textContent = m.role === "assistant" ? "Agent" : m.author ?? "Host";
     const body = document.createElement("div");
     body.className = "body";
-    body.textContent = text;
+    body.textContent = stripThink(m.text) || "…";
     d.append(who, body);
     return d;
   }));
-  log.scrollTop = log.scrollHeight;
+  if (follow) log.scrollTop = log.scrollHeight;
 }
 
 function ended() {
@@ -501,8 +505,15 @@ function listen() {
     redraw();
   });
   es.addEventListener("share-presence", (ev) => { renderPeople(JSON.parse((ev as MessageEvent).data).people); void refreshMe(); });
-  let msgTimer = 0;
-  es.addEventListener("stream", () => { window.clearTimeout(msgTimer); msgTimer = window.setTimeout(() => void loadMessages(), 400); });
+  es.addEventListener("stream", (ev) => {
+    const { perspectiveZoneId, event } = JSON.parse((ev as MessageEvent).data);
+    if (perspectiveZoneId) return;
+    ask = onStream(ask, event);
+    if (event?.type === "error") say(ask.notice);
+    askTimer ||= window.setTimeout(() => { askTimer = 0; drawAsk(); }, 100);
+  });
+  // On every (re)connect, and when the page fell behind: what was missed may be a whole answer.
+  for (const name of ["ready", "lagged"]) es.addEventListener(name, () => void loadMessages());
   es.addEventListener("ended", ended);
 }
 
@@ -520,7 +531,6 @@ async function enter() {
   await loadBoard(true);
   void call("GET", "/api/guest/me").then(keyBox).catch(() => {});
   listen();
-  void loadMessages();
   void tidyChats();
 }
 
@@ -565,7 +575,10 @@ function setup() {
     e.preventDefault();
     const t = $<HTMLTextAreaElement>("text"), text = t.value.trim();
     if (!text) return;
-    call("POST", "/api/guest/messages", { text }).then(() => { t.value = ""; $("notice").classList.add("hidden"); void loadMessages(); }).catch((err) => { const n = $("notice"); n.textContent = err.message; n.classList.remove("hidden"); });
+    if (asking) return; // a double click asks once
+    asking = true;
+    $("notice").classList.add("hidden");
+    call("POST", "/api/guest/messages", { text }).then(() => { t.value = ""; }).catch((err) => say(err.message)).finally(() => { asking = false; });
   };
   $("joinForm").onsubmit = async (e) => {
     e.preventDefault();
@@ -573,7 +586,7 @@ function setup() {
     try {
       const r = await call("POST", "/api/guest/join", { code, name, icon: who().icon });
       keepWho({ ...who(), name });
-      if (!r.boardId) { location.replace(`/guest#${code}`); return; } // an invite to a chat, not a board
+      if (!r.boardId) { remember(TOKEN, r.token); remember(CODE, code); location.replace(`/guest#${code}`); return; } // an invite to a chat, not a board: its page goes on as who just joined
       token = r.token;
       store({ token, code });
       await enter();

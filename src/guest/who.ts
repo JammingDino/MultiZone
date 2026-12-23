@@ -4,6 +4,8 @@ const KEY = "mzGuestWho";
 
 export interface Who { name: string; icon: string }
 
+/** Where a shared board's page keeps {token, code}. */
+export const BOARD_KEY = "mz-guest-board";
 export function recall(key: string): string | null { try { return localStorage.getItem(key); } catch { return null; } }
 export function remember(key: string, value: string | null) { try { if (value === null) localStorage.removeItem(key); else localStorage.setItem(key, value); } catch { /* not kept */ } }
 

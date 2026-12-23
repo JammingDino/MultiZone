@@ -103,7 +103,7 @@ export function ActivityRail({
       <button
         onClick={() => setOpen((v) => !v)}
         aria-expanded={open}
-        title={open ? "Hide the step-by-step trace" : "Show the step-by-step trace"}
+        title={open ? "Hide the steps" : "Show the steps"}
         className="group flex w-full items-center gap-2.5 rounded-xl border border-[var(--color-border)] bg-[var(--color-panel)] px-2.5 py-2 text-left text-[0.8125rem] hover:bg-[var(--color-panel-hover)] coarse:min-h-11"
       >
         <span className={`flex h-7 w-7 flex-shrink-0 items-center justify-center rounded-lg ${tint}`}>{icon}</span>

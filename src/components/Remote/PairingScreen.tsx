@@ -309,7 +309,7 @@ function PairBrowser({ baseUrl, onPaired }: { baseUrl: string; onPaired: () => v
             disabled={!name.trim()}
             className="flex w-full items-center justify-center gap-2 rounded-lg bg-[var(--color-accent-fill)] px-4 py-3.5 text-base font-medium text-[var(--color-on-accent)] disabled:opacity-40"
           >
-            Request code <ArrowRight size={17} />
+            Get a code <ArrowRight size={17} />
           </button>
         </>
       )}
@@ -375,7 +375,7 @@ function ComputerList({
           the confusion per-device revocation exists to prevent. */}
       {confirming && (
         <p className="mb-4 text-xs text-[var(--color-text-muted)]">
-          Only this phone forgets. The computer keeps it as paired until you revoke it in Settings → Phone & remote.
+          Only this phone forgets. The computer keeps it as paired until you sign it out in Settings → Phone & remote.
         </p>
       )}
 
@@ -501,7 +501,7 @@ function FindComputer({
         ))}
         {scanned && !scanning && found.length === 0 && (
           <div className="rounded-lg border border-[var(--color-border)] px-3.5 py-3 text-sm text-[var(--color-text-muted)]">
-            No computers found. Check remote access is on and both devices share Wi-Fi, or type the address.
+            No computers found. Check that other devices may connect to it and that both are on the same Wi-Fi, or type the address.
           </div>
         )}
       </div>

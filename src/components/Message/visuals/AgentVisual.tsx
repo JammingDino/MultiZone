@@ -170,8 +170,7 @@ function AgentCard({
 
       {running && !body && (
         <div className="flex items-center gap-1.5 px-2 py-1.5 text-2xs text-[var(--color-text-muted)]">
-          <Loader2 size={11} className="animate-spin" /> Working — collect_subagents picks the
-          reply up.
+          <Loader2 size={11} className="animate-spin" /> Working. Its answer is picked up when it is done.
         </div>
       )}
 

@@ -186,7 +186,7 @@ export function GoalFields({ text, onStarted, planRef }: { text: string; onStart
         </label>
       </>)}
       {pop("cap", <>
-        <label className="block text-xs text-[var(--color-text-muted)]">Stop spending at, $ (empty: no cap)
+        <label className="block text-xs text-[var(--color-text-muted)]">Stop spending at, $ (empty: no limit)
           <input className={`${FIELD} mt-1`} inputMode="decimal" value={cap} onChange={(e) => setCap(e.target.value)} aria-invalid={capBad} autoFocus
             onKeyDown={(e) => { if (e.key === "Enter") setOpen(null); }} />
         </label>

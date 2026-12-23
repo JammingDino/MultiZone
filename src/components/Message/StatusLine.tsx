@@ -69,7 +69,7 @@ function ZoneStatusLine({
     label = "Working…";
   } else if (firstTokenAt === null) {
     icon = <Loader2 size={12} className="animate-spin" />;
-    label = nothingYet(waited) ?? "Waiting for first token…";
+    label = nothingYet(waited) ?? "Waiting for the model to start…";
   } else if (prefillStartedAt !== null) {
     // A step that has been asked for and has sent nothing back yet: the model is
     // re-reading the conversation, including whatever the last tool returned.
@@ -96,11 +96,11 @@ function ZoneStatusLine({
       />
     );
     const extra = tools.length > 1 ? ` (+${tools.length - 1} more)` : "";
-    label = t?.name ? `Requesting tool ${t.name}…${extra}` : "Requesting tool…";
+    label = t?.name ? `Asking for ${t.name}…${extra}` : "Asking for a tool…";
   } else if (streaming.phase === "tool_running") {
     icon = <Cog size={12} className="animate-spin" />;
     label = streaming.runningTool
-      ? `Running tool ${streaming.runningTool}…`
+      ? `Running ${streaming.runningTool}…`
       : "Running tool…";
   }
 

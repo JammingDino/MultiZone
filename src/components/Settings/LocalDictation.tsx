@@ -84,7 +84,7 @@ export function LocalDictation() {
       // Without it the GPU switch would only offer the download again.
       await setAppSettings({ sttLocalGpu: false });
     } catch (e) {
-      reportError("Couldn't delete the GPU engine")(e);
+      reportError("Couldn't delete the graphics card download")(e);
     }
     refresh();
   }
@@ -94,11 +94,11 @@ export function LocalDictation() {
       <h3 className="mb-1 flex items-center gap-1.5 text-sm font-medium">
         <Cpu size={14} /> Dictation on this computer
       </h3>
-      <p className="mb-3 text-xs text-[var(--color-text-muted)]">Runs whisper.cpp here. Recordings never leave this computer.</p>
+      <p className="mb-3 text-xs text-[var(--color-text-muted)]">Turns speech into text here, with whisper.cpp. Recordings never leave this computer.</p>
       {status.gpu && (
         <div className="mb-3">
           <ToggleRow
-            label="Use the GPU"
+            label="Use the graphics card"
             description={`${status.gpu} found. Far faster — Large v3 Turbo goes from several seconds per sentence to a fraction of one.${
               status.gpuEngineInstalled ? "" : ` A one-time ${formatBytes(status.gpuEngineSize)} download.`
             } Off runs on the CPU.`}
@@ -107,7 +107,7 @@ export function LocalDictation() {
           />
           {status.gpuEngineInstalled && !installing && (
             <div className="mt-1.5 flex items-center gap-2 text-2xs text-[var(--color-text-muted)]">
-              GPU engine downloaded ({formatBytes(status.gpuEngineSize)}).
+              Graphics card download on disk ({formatBytes(status.gpuEngineSize)}).
               <button
                 onClick={removeGpuEngine}
                 onBlur={() => setConfirmGpuDelete(false)}
@@ -129,7 +129,7 @@ export function LocalDictation() {
       )}
       {!status.supported ? (
         <p className="text-xs text-amber-600 dark:text-amber-400">
-          There is no ready-made whisper.cpp for this platform. Install one so{" "}
+          There is no ready-made whisper.cpp for this computer. Install one so{" "}
           <span className="font-mono">whisper-server</span> is on your PATH (on macOS:{" "}
           <span className="font-mono">brew install whisper-cpp</span>), then reopen this tab.
         </p>
@@ -179,7 +179,7 @@ export function LocalDictation() {
               <div className="flex items-center gap-2 text-xs text-[var(--color-text-muted)]">
                 <Loader2 size={12} className="animate-spin" />
                 {progress?.stage === "gpu"
-                  ? "Downloading the GPU engine…"
+                  ? "Downloading what the graphics card needs…"
                   : progress?.stage === "engine"
                     ? "Downloading whisper.cpp…"
                     : `Downloading ${model?.label ?? "the model"}…`}
@@ -205,7 +205,7 @@ export function LocalDictation() {
             </button>
           ) : (
             <button onClick={install} className="rounded bg-[var(--color-accent-fill)] px-3 py-1.5 text-sm text-[var(--color-on-accent)]">
-              {model?.installed ? "Download the GPU engine and use" : "Download and use"} ({formatBytes(downloadSize)})
+              {model?.installed ? "Download for the graphics card and use" : "Download and use"} ({formatBytes(downloadSize)})
             </button>
           )}
         </>

@@ -27,22 +27,22 @@ export type Switches = Record<string, boolean>;
 
 /** Every switch, in the order the editor lists them. */
 export const SECTION_SWITCHES: { id: string; label: string }[] = [
-  { id: "continuity", label: "Agent-loop preamble" },
-  { id: "env", label: "Environment" },
+  { id: "continuity", label: "How to keep working" },
+  { id: "env", label: "This computer and folder" },
   { id: "trust", label: "Trust and refusals" },
   { id: "default_rules", label: "Default rules" },
   { id: "project_instructions", label: "Project instructions (AGENTS.md)" },
-  { id: "skills", label: "Skills catalog" },
+  { id: "skills", label: "Your skills" },
   { id: "memory", label: "Memories" },
-  { id: "plan_offer", label: "Planning available" },
+  { id: "plan_offer", label: "That it can plan" },
   { id: "repo_map", label: "Repository map" },
-  { id: "knowledge", label: "Knowledge index" },
-  { id: "project_context", label: "Project context" },
-  { id: "tag_context", label: "Tag context" },
-  { id: "leader", label: "Sub-agent roster" },
+  { id: "knowledge", label: "What Knowledge holds" },
+  { id: "project_context", label: "About the project" },
+  { id: "tag_context", label: "Notes from tags" },
+  { id: "leader", label: "Zones it can ask" },
   { id: "rolling_context", label: "Rolling context" },
   { id: "study", label: "Study mode" },
-  { id: "identity", label: "Multi-zone identity" },
+  { id: "identity", label: "Which zone said what" },
   { id: "tool_descriptions", label: "Full tool descriptions" },
 ];
 
@@ -60,14 +60,14 @@ export function sectionWarning(id: string, tools: string[]): string | null {
         ? "Tells the model it runs in a loop. Without it, models often stop after one tool call."
         : null;
     case "env":
-      return FILE_TOOLS.some(has) ? "Says where paths resolve. File and shell tools guess without it." : null;
+      return FILE_TOOLS.some(has) ? "Says which folder it is in. Without it, file and command tools guess." : null;
     case "skills":
-      return has("skills") ? "load_skill only knows a skill exists from this list." : null;
+      return has("skills") ? "Without this list it doesn't know which skills there are." : null;
     case "leader":
-      return has("subchat") ? "How to delegate, and to whom. The sub-agent tools are offered without it." : null;
+      return has("subchat") ? "Says whom it can ask, and how. Without it, it still has the tools but not the names." : null;
     // These follow the chat's own state; dropping them leaves a mode unexplained.
     case "rolling_context":
-      return "Only sent while a chat rolls. Without it the model is not told to mark what matters.";
+      return "Only sent once the oldest messages are left out. Without it the model is not told to mark what matters.";
     case "study":
       return "Only sent in a study project. Without it answers are not held to the sources.";
     case "identity":

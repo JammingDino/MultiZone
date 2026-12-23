@@ -89,7 +89,7 @@ export function SavedRunsTab() {
 
   return (
     <div className="flex flex-col gap-6">
-      <section>
+      <section data-search="parameters">
         <h3 className="mb-1 text-sm font-medium">Saved runs</h3>
         <p className="mb-3 text-xs text-[var(--color-text-muted)]">
           A prompt with blanks to fill. Write <code>{"{{name}}"}</code> where a value goes and give it a default; open the run from ⌘K or by typing / in a chat.
@@ -137,12 +137,12 @@ export function SavedRunsTab() {
             />
           </Field>
 
-          <div className="mb-1 text-xs text-[var(--color-text-muted)]">Parameters</div>
+          <div className="mb-1 text-xs text-[var(--color-text-muted)]">Blanks to fill in</div>
           {draft.params.length > 0 && (
-            <div className="mb-2 flex flex-col gap-1.5" role="list" aria-label="Parameters">
+            <div className="mb-2 flex flex-col gap-1.5" role="list" aria-label="Blanks to fill in">
               {draft.params.map((p, i) => (
                 <div key={i} role="listitem" className="grid grid-cols-[minmax(0,1fr)_minmax(0,1fr)_minmax(0,1.3fr)_auto_auto] items-center gap-1.5">
-                  <input className={`${SMALL} font-mono`} aria-label="Parameter name" placeholder="name" value={p.name} onChange={(e) => setParam(i, { name: e.target.value })} />
+                  <input className={`${SMALL} font-mono`} aria-label="Name of the blank" placeholder="name" value={p.name} onChange={(e) => setParam(i, { name: e.target.value })} />
                   <input className={SMALL} aria-label="Label" placeholder="Label" value={p.label ?? ""} onChange={(e) => setParam(i, { label: e.target.value || undefined })} />
                   <input className={SMALL} aria-label="Default" placeholder="Default" value={p.default ?? ""} onChange={(e) => setParam(i, { default: e.target.value || undefined })} />
                   <label className="flex items-center gap-1 text-2xs text-[var(--color-text-muted)]">
@@ -169,7 +169,7 @@ export function SavedRunsTab() {
             {gaps.missing.map((n) => (
               <button
                 key={n}
-                title="The prompt uses this blank but no parameter fills it"
+                title="The prompt uses this blank, but it isn't in the list above"
                 onClick={() => set({ params: [...draft.params, { name: n }] })}
                 className="rounded border border-dashed border-[var(--color-accent)] px-2 py-1 coarse:min-h-10 font-mono text-[var(--color-accent)]"
               >
@@ -222,7 +222,7 @@ export function SavedRunsTab() {
                     <div className="min-w-0 flex-1">
                       <div className="text-sm font-medium">{r.name}</div>
                       <div className="text-2xs text-[var(--color-text-muted)]">
-                        {params.length ? params.map((p) => p.name).join(", ") : "no parameters"}
+                        {params.length ? params.map((p) => p.name).join(", ") : "no blanks"}
                         {zone && ` · ${zone}`}
                         {r.description && ` · ${r.description}`}
                       </div>

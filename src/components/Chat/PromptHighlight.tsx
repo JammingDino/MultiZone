@@ -31,6 +31,8 @@ export function usePromptTokens(
   const typingAt = word ? caret : undefined;
   const highlighted = hasTokens(text, names, paths, typingAt);
   const overlayRef = useRef<HTMLDivElement>(null);
+  // A box that opens with a draft in it has its caret at the start: typing on would go in front of the draft.
+  useEffect(() => { const el = taRef.current; el?.setSelectionRange(el.value.length, el.value.length); }, []);
   return {
     /** The menu's query, or null when the caret is not in a `/word`. */
     slash: word?.query ?? null,

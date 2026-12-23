@@ -1634,6 +1634,10 @@ export const useApp = create<AppStore>()(batchable((set, get) => ({
     set({ pendingJump: null });
   },
   async setActiveChat(id, where = get().appSettings.chatClickOpens === "replace" ? "here" : "tab") {
+    if (id && get().chatsLoaded && !get().chats.some((c) => c.id === id)) { // new, or an old link: a goal's or a run's chat deleted since
+      const read = await get().refreshChats().then(() => true, () => false);
+      if (read && !get().chats.some((c) => c.id === id)) return reportError("Couldn't open it")("This chat was deleted.");
+    }
     const timed = !id ? "Open the new-chat screen" : get().messagesByChat[id] ? "Open a chat again" : "Open a chat";
     speed.begin(timed);
     batchUpdates(() => {
@@ -2747,7 +2751,7 @@ export const useApp = create<AppStore>()(batchable((set, get) => ({
     try {
       stored = await api.patchSetting<ThemePrefs>("theme", wanted.followSystem ? { ...partial, mode: wanted.mode } : partial);
     } catch (e) {
-      console.warn("failed to persist theme", e);
+      if (Object.keys(partial).length) reportError("Your change wasn't saved")(e); // none: only following the system's light or dark
       return;
     }
     const next = withSystemMode({ ...DEFAULT_THEME, ...stored });
@@ -2821,7 +2825,7 @@ export const useApp = create<AppStore>()(batchable((set, get) => ({
     try {
       stored = await api.patchSetting<AppSettings>("app_settings", partial);
     } catch (e) {
-      console.warn("failed to persist app settings", e);   // left as it was: the screen shows what is stored
+      reportError("Your change wasn't saved")(e); // left as it was: the screen shows what is stored
       return;
     }
     const next = mergeAppSettings(stored);
@@ -3040,11 +3044,13 @@ export const useApp = create<AppStore>()(batchable((set, get) => ({
   openCommandPalette: () => { speed.begin("Open the command palette"); set({ commandPaletteOpen: true }); speed.finish("Open the command palette"); },
   closeCommandPalette: () => set({ commandPaletteOpen: false }),
   async setDefaultZone(id) {
+    const was = get().defaultZoneId;
     set({ defaultZoneId: id });
     try {
       await api.setSetting("default_zone_id", id ?? "");
     } catch (e) {
-      console.warn("failed to persist default zone", e);
+      if (get().defaultZoneId === id) set({ defaultZoneId: was });
+      reportError("Your change wasn't saved")(e);
     }
   },
   async loadDefaultZone() {

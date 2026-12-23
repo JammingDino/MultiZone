@@ -60,6 +60,39 @@ Each criterion is marked 0 to 10. A surface's mark is the mean, rounded to one p
 | **Fit** (laptop 1600×1067 @1.5, 4K @1, 390 px) | Cut off, overlapping or scrolling sideways at one size | Works at all three; wasted or cramped space at one | Uses each size well: nothing truncated that matters, nothing lost in empty space |
 | **Belongs** | Looks like a different app was pasted in | Mostly matches; one or two parts look bolted on | Indistinguishable from the rest: same surfaces, borders, controls and voice |
 
+## Words we use
+
+One word for one thing, in everything a person reads. Setting keys, API names and text sent to models keep their own
+names.
+
+| Say | Not |
+|---|---|
+| this computer, this phone | machine, host, device (unless it can be either), desktop |
+| folder | directory, working directory, path |
+| message box | composer, input field, prompt box |
+| answer | response, reply, turn, generation |
+| thinking | reasoning |
+| chat | session, conversation (a spoken one is fine), subchat, transcript |
+| lead zone, the lead | leader, Response Leader |
+| sub-agent; start one | subagent, helper agent; spawn |
+| changes; one change | diff; hunk |
+| held edits | staged edits, queued edits |
+| trim (cut by rule), sum up (by the model), shorten (either) | compact, condense |
+| read the folder, passages | index, embed, chunks |
+| Default, Ask, Allow | Inherit, Auto |
+| MCP server | tool server, connector |
+| graphics card | GPU |
+| limit, most | cap, max, depth, budget |
+| on, off | enabled, disabled |
+| delete (gone), remove (still exists elsewhere), sign out (a device) | clear, purge, revoke |
+
+- Sentence case, British spelling (colour, summarise, maximise), no "please".
+- A setting's explanation is one line. The rest goes behind "More". Facts about safety, money, privacy or losing work
+  stay in view.
+- A button says what it does: "Undo these changes", not "Revert turn".
+- An error says what happened, then what to do next: "Couldn't …", never "failed" or "could not".
+- Renamed a setting? Put its old name in the section's `data-search`, so people who know it still find it.
+
 ## Reference apps, looked at for real
 
 Public pages only, opened in Playwright Chromium, no sign-in (pictures in `scratchpad/polish/refs/`). ChatGPT's page

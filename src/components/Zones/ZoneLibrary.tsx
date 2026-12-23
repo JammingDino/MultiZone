@@ -370,7 +370,7 @@ export function ZoneLibrary({ rail }: { rail: (items: React.ReactNode) => React.
       if (e.runsCode?.length) openDetail(e);
       flash(`Added “${e.name}” to library`);
     } catch (err) {
-      flash(`Import failed: ${(err as Error).message}`, false);
+      flash(`Couldn't add it: ${(err as Error).message}`, false);
     }
   }
 
@@ -385,7 +385,7 @@ export function ZoneLibrary({ rail }: { rail: (items: React.ReactNode) => React.
       const text = await res.text();
       const pack = packFromText(text);
       if (pack) return openPacks({ install: pack });
-      const name = url.split("/").pop()?.replace(/\.json.*$/i, "") ?? "Imported Zone";
+      const name = url.split("/").pop()?.replace(/\.json.*$/i, "") ?? "Imported zone";
       const e = await importEntryFromJson(text, name);
       await load();
       setAddOpen(false);
@@ -393,7 +393,7 @@ export function ZoneLibrary({ rail }: { rail: (items: React.ReactNode) => React.
       setUrlValue("");
       flash(`Added “${e.name}” to library`);
     } catch (err) {
-      flash(`Import failed: ${(err as Error).message}`, false);
+      flash(`Couldn't add it: ${(err as Error).message}`, false);
     }
   }
 
@@ -657,7 +657,7 @@ function LibraryView(props: {
                   </div>
                   <div className="my-3 flex items-center gap-2.5">
                     <div className="h-px flex-1 bg-[var(--color-border)]" />
-                    <span className="text-2xs font-semibold tracking-wider text-[var(--color-text-muted)]">OR PASTE A LINK</span>
+                    <span className="text-2xs font-semibold tracking-wider text-[var(--color-text-muted)]">Or paste a link</span>
                     <div className="h-px flex-1 bg-[var(--color-border)]" />
                   </div>
                   <div className="flex gap-2">
@@ -702,7 +702,7 @@ function LibraryView(props: {
         <SectionLabel>Curated</SectionLabel>
         {p.pageAvailable.length === 0 ? (
           <div className="rounded-lg border border-dashed border-[var(--color-border)] bg-[var(--color-bg)]/40 px-4 py-4 text-[0.78125rem] text-[var(--color-text-muted)]">
-            No curated zones.
+            No ready-made zones.
           </div>
         ) : (
           <div className="grid grid-cols-3 gap-3.5 narrow:grid-cols-1">
@@ -816,7 +816,7 @@ function TeamCard({
             </span>
           </div>
           <div className="mt-1 text-[0.75rem] leading-snug text-[var(--color-text-muted)]">
-            {leader?.description || "A leader zone plus the specialists it delegates to."}
+            {leader?.description || "A lead zone and the zones it asks."}
           </div>
         </div>
         {complete ? (
@@ -1024,7 +1024,7 @@ function DetailView({
             <button
               onClick={onUpdate}
               disabled={busy}
-              title="Re-apply the shipped setup (keeps name, provider and model)"
+              title="Bring in the newest version (keeps its name, provider and model)"
               className="flex h-8 items-center gap-1.5 rounded-lg border border-amber-500/50 px-3 text-[0.78125rem] font-semibold text-amber-500 transition hover:bg-amber-500/10 disabled:opacity-50"
             >
               {busy ? <Loader2 size={14} className="animate-spin" /> : <Download size={14} />} Update from library

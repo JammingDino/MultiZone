@@ -1053,14 +1053,14 @@ function OpenBoard({ boardId, onGone }: { boardId: string; onGone: () => void })
     redraw();
   }, [saveSoon, redraw]);
 
-  const unpage = useRef<(id: string) => void>(() => {});
+  const pageStep = useRef<(id: string, back: boolean) => void>(() => {});
   const step = useCallback((back: boolean) => {
     if (replay.current !== null) return; // what it would change is not in view
     if (gesture.current && gesture.current !== "pinch" && gesture.current !== "pan") return; // a line or a drag under way ends first
     const [from, to] = back ? [undo, redo] : [redo, undo];
     const ch = from.current.pop();
     if (!ch) return;
-    if (ch.page) { unpage.current(ch.page); setHist({ u: undo.current.length, r: redo.current.length }); return; }
+    if (ch.page) { pageStep.current(ch.page, back); setHist({ u: undo.current.length, r: redo.current.length }); return; }
     // The step is merged onto the board as it is now, so what others, or the app, changed since stays.
     if (live.current) { to.current.push(ch); strokes.current = back ? merge3(ch.a, ch.b, strokes.current) : merge3(ch.b, ch.a, strokes.current); }
     else { const m = mergeStep(back ? ch.a : ch.b, back ? ch.b : ch.a, strokes.current); to.current.push(back ? { b: m.to, a: m.was } : { b: m.was, a: m.to }); strokes.current = m.now; }
@@ -1291,21 +1291,23 @@ function OpenBoard({ boardId, onGone }: { boardId: string; onGone: () => void })
     redraw();
   };
   const idx = () => pagesRef.current.map((_, i) => i);
-  const addPage = () => {
+  const addPage = (id = newPageId()) => {
     const most = prefs.current.boardMaxPages ?? 100;
     if (most > 0 && pagesRef.current.length >= most) { setNote(`This board has ${most} pages, its limit. Raise it in Settings → Boards.`); return; }
     const order = [...idx()], ps = [...pagesRef.current], at = cur.current + 1;
     order.splice(at, 0, -1);
-    const id = newPageId();
     ps.splice(at, 0, { id, name: "" });
     setPageList(ps, order, at);
     undo.current = [{ b: [], a: [], page: id }]; setHist({ u: 1, r: 0 });
   };
-  unpage.current = (id) => { // a page just added, undone: back to the one before it
+  pageStep.current = (id, back) => { // a page just added, undone: back to the one before it. Redo brings it back, and what was drawn on it after
+    const later = redo.current;
+    if (!back) { addPage(id); redo.current = later; return; }
     const i = pagesRef.current.findIndex((p) => p.id === id);
     if (i < 0 || pagesRef.current.length < 2) return;
     if (strokes.current.length) { setNote("The new page stays: something else has been put on it since."); return; }
     setPageList(pagesRef.current.filter((_, k) => k !== i), idx().filter((k) => k !== i), Math.max(0, i - 1));
+    redo.current = [...later, { b: [], a: [], page: id }];
   };
   const renamePage = (name: string) => setPageList(pagesRef.current.map((p, i) => (i === cur.current ? { ...p, name } : p)), idx(), cur.current);
   /** Page `from` moved to place `to`; the page in front stays in front, wherever it lands. */
@@ -2787,7 +2789,7 @@ function OpenBoard({ boardId, onGone }: { boardId: string; onGone: () => void })
       ] }],
       board: [{ k: "rows", items: [
         A("Search the board", Search, openFind, { hint: "Ctrl+F" }), A("Export…", ImageDown, () => setExportOn(true)), A("Save the board as PDF…", ImageDown, () => void saveBoardPdf()), A("Present", Presentation, () => startPresent(), { hint: "F5" }),
-        A(shown.clear ? "Show the panels" : "Clear the board of panels", shown.clear ? PanelsTopLeft : Expand, () => setApp({ boardClear: !shown.clear }), { hint: `${MOD}\\` }),
+        A(shown.clear ? "Show the panels" : "Hide all panels", shown.clear ? PanelsTopLeft : Expand, () => setApp({ boardClear: !shown.clear }), { hint: `${MOD}\\` }),
         A("Board history…", History, () => setPanel("history"), { hint: "Ctrl+Shift+H" }), A("Board info…", Info, () => setPanel("info")),
         A(notebookId ? "Notebook" : "Record a meeting (notebook)", Mic, () => void openNotebook()), A("Share as a pack…", Package, () => openPacks({ share: { boardIds: [boardId] } })), A(nib === "chisel" ? "Chisel nib (on)" : "Chisel nib", Pencil, () => setNib(nib === "chisel" ? "round" : "chisel"), { on: nib === "chisel" }),
       ] }] }, main: [
@@ -3961,7 +3963,7 @@ function OpenBoard({ boardId, onGone }: { boardId: string; onGone: () => void })
       {!line && <button type="button" className="ml-2 font-medium text-[var(--color-accent)]" onClick={() => setPanel("info")}>Board info</button>}
     </p>
   );
-  const pageStrip = (down = false) => <div className="min-w-0 max-w-full">{roomBar}<PageStrip brief={narrow || (tight && !compact)} down={down} pages={pages} cur={curN} hasItems={selN >= 0 && strokes.current.length > 0} onGo={(i) => goPage(i)} onAdd={addPage} onRename={renamePage} onMove={movePage} onReorder={reorderPage} thumb={pageThumb} onDelete={deletePage} /></div>;
+  const pageStrip = (down = false) => <div className="min-w-0 max-w-full">{roomBar}<PageStrip brief={narrow || (tight && !compact)} down={down} pages={pages} cur={curN} hasItems={selN >= 0 && strokes.current.length > 0} onGo={(i) => goPage(i)} onAdd={() => addPage()} onRename={renamePage} onMove={movePage} onReorder={reorderPage} thumb={pageThumb} onDelete={deletePage} /></div>;
   const fewActions = tight; // the top bar's less used buttons sit behind More
   const act = (label: string, Icon: More["Icon"], run: () => void, more: Partial<More> = {}): More => ({ label, Icon, run, ...more });
   const boardMore: More[] = [ // the top bar's, by name

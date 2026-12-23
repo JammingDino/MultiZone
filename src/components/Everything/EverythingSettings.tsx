@@ -22,7 +22,7 @@ function MailSources() {
   return (
     <div data-testid="everything-mail-settings">
       <div className="mb-1 text-2xs text-[var(--color-text-muted)]">Email</div>
-      {list?.length === 0 && <p className="text-xs text-[var(--color-text-muted)]">No mailbox connected. <button type="button" onClick={() => openConnections()} className="text-[var(--color-accent)] hover:underline">Connect one</button>, then tick it here. Email is never indexed until you do.</p>}
+      {list?.length === 0 && <p className="text-xs text-[var(--color-text-muted)]">No mailbox connected. <button type="button" onClick={() => openConnections()} className="text-[var(--color-accent)] hover:underline">Connect one</button>, then tick it here. Email is never read until you do.</p>}
       {list?.map((m) => (
         <div key={m.id} className="mb-2 rounded border border-[var(--color-border)] p-2">
           <ToggleRow label={`Search ${m.label}`} description={m.enabled ? `${m.indexed} messages in Everything${m.error ? ` · ${m.error}` : ""}` : "Off: nothing from this mailbox is read."} checked={m.enabled} onChange={(v) => save(m, { enabled: v })} />
@@ -66,12 +66,12 @@ export function EverythingSettings() {
       <p className="text-xs text-[var(--color-text-muted)]">
         One search over chats, boards, memories, files, decisions, people and the mailboxes you tick below. Locked chats are never included.
       </p>
-      <ToggleRow label="Index chats and boards" description="Off stops indexing; what is indexed stays searchable." checked={b.enabled} onChange={(v) => save({ enabled: v })} />
+      <ToggleRow label="Read new chats and boards" description="Off: nothing new is added. What it already read can still be found." checked={b.enabled} onChange={(v) => save({ enabled: v })} />
       <div className="grid grid-cols-2 narrow:grid-cols-1 gap-2">
         <label className="block">
-          <div className="mb-1 text-2xs text-[var(--color-text-muted)]">Local embedding provider</div>
+          <div className="mb-1 text-2xs text-[var(--color-text-muted)]">Search by meaning with</div>
           <select value={b.embedProviderId ?? ""} onChange={(e) => save({ embedProviderId: e.target.value || null })} className="input">
-            <option value="">None: search by words</option>
+            <option value="">Nothing: search by words only</option>
             {providers.map((p) => <option key={p.id} value={p.id}>{p.name}</option>)}
           </select>
         </label>
@@ -81,7 +81,7 @@ export function EverythingSettings() {
             onBlur={(e) => e.target.value.trim() !== (b.embedModel ?? "") && save({ embedModel: e.target.value.trim() || null })} />
         </label>
       </div>
-      <p className="text-2xs text-[var(--color-text-muted)]">Uses only a model on this computer or your network, never a cloud service. Changing it rebuilds the index.</p>
+      <p className="text-2xs text-[var(--color-text-muted)]">Uses only a model on this computer or your network, never a cloud service. Changing it reads everything again.</p>
       <ToggleRow label="Find decisions and to-dos" description={`Reads a chat once it has been quiet for ${b.quietMinutes} minutes, at most ${b.perHour} chats an hour.`} checked={b.extract} onChange={(v) => save({ extract: v })} />
       {b.extract && (
         <div className="grid grid-cols-2 narrow:grid-cols-1 gap-2">

@@ -161,7 +161,7 @@ const ALL_PRESETS: ProviderPreset[] = [
     name: "Ollama",
     baseUrl: "http://localhost:11434/v1",
     needsKey: false,
-    blurb: "Local models on this machine",
+    blurb: "Models on this computer",
   },
   {
     id: "lmstudio",
@@ -264,7 +264,7 @@ export const FREE_TIER_PRESETS: ProviderPreset[] = PROVIDER_PRESETS.filter(
  * costs: free tiers are generally funded by the prompts sent to them.
  */
 export const FREE_TIER_CAVEAT =
-  "Your messages go to that company, and free services usually train on them. " + (phoneStandalone() ? "A model on your own network stays on that network." : "A local model stays on this machine.");
+  "Your messages go to that company, and free services usually train on them. " + (phoneStandalone() ? "A model on your own network stays on that network." : "A model on this computer keeps everything here.");
 
 /** The preset a base URL belongs to, if any — used to label an existing row. */
 export function presetForBaseUrl(baseUrl: string | null | undefined): ProviderPreset | null {

@@ -87,8 +87,8 @@ export function UpdateSection() {
           <div className="flex items-start gap-2 text-xs">
             <CheckCircle2 size={14} className="mt-0.5 shrink-0 text-emerald-500" />
             <span className="text-[var(--color-text)]">
-              Version {u.version} is installed. Restart to finish. Words in a chat&rsquo;s box or in a file are kept. A message you are editing, words in a locked chat, files attached to an unsent message and a board&rsquo;s recording that isn&rsquo;t saved yet are not, and running turns stop.
-              {u.error && <span className="block text-amber-500">Could not restart: {u.error}</span>}
+              Version {u.version} is installed. Restart to finish. Words in a chat&rsquo;s box or in a file are kept. A message you are editing, words in a locked chat, files attached to an unsent message and a board&rsquo;s recording that isn&rsquo;t saved yet are not, and answers still being written stop.
+              {u.error && <span className="block text-amber-500">Couldn't restart: {u.error}</span>}
             </span>
           </div>
         )}
@@ -103,7 +103,7 @@ export function UpdateSection() {
           <div className="flex items-start gap-2 text-xs">
             <AlertTriangle size={14} className="mt-0.5 shrink-0 text-amber-500" />
             <span className="text-[var(--color-text-muted)]">
-              Could not check for updates: {u.error}
+              Couldn't check for updates: {u.error}
             </span>
           </div>
         )}

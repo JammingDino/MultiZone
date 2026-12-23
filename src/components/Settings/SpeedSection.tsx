@@ -27,7 +27,7 @@ export function SpeedSection() {
       <h3 className="mb-3 text-sm font-medium">Speed report</h3>
       <div className="flex flex-col gap-3 rounded border border-[var(--color-border)] px-3 py-3">
         <p className="text-xs text-[var(--color-text-muted)]">
-          Startup, drawing, processor, graphics and memory figures for this computer, as text to copy. It scrolls the open chat for two seconds. It holds no chats, names or file paths, and nothing is sent anywhere.
+          How fast MultiZone runs on this computer, and what it uses, as text to copy. It scrolls the open chat for two seconds. It holds no chats, names or file paths, and nothing is sent anywhere.
         </p>
         <div className="flex gap-2">
           <button onClick={() => void run()} disabled={busy} className={button}>

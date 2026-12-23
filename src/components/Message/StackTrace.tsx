@@ -123,7 +123,7 @@ export function StackTrace({
         {open ? <ChevronDown size={12} /> : <ChevronRight size={12} />}
         <Network size={12} className="text-amber-500" />
         <span className="text-[var(--color-text-muted)]">
-          Stack trace ·{" "}
+          Every agent's steps ·{" "}
           <span className="text-[var(--color-text)]">
             {spawnedIds.length} sub-agent{spawnedIds.length > 1 ? "s" : ""}
           </span>
@@ -191,7 +191,7 @@ function SubchatNodeRow({
     <div className="py-0.5">
       <button
         onClick={() => setExpanded(!expanded)}
-        title={expanded ? "Hide transcript" : "Show transcript"}
+        title={expanded ? "Hide what it said" : "Show what it said"}
         className="flex w-full items-center gap-2 rounded px-1 py-1 text-left text-xs hover:bg-[var(--color-panel-hover)]"
       >
         {expanded ? (
@@ -270,14 +270,14 @@ export function SubchatTranscript({ subchatId }: { subchatId: string }) {
   if (error) {
     return (
       <div className="my-1 ml-7 text-xs text-[var(--color-text-muted)]">
-        Could not load transcript.
+        Couldn't load what it said.
       </div>
     );
   }
   if (messages === null) {
     return (
       <div className="my-1 ml-7 flex items-center gap-1.5 text-xs text-[var(--color-text-muted)]">
-        <Loader2 size={11} className="animate-spin" /> Loading transcript…
+        <Loader2 size={11} className="animate-spin" /> Loading what it said…
       </div>
     );
   }
@@ -291,7 +291,7 @@ export function SubchatTranscript({ subchatId }: { subchatId: string }) {
   if (turns.length === 0) {
     return (
       <div className="my-1 ml-7 text-xs italic text-[var(--color-text-muted)]">
-        No turns yet.
+        Nothing yet.
       </div>
     );
   }
@@ -305,7 +305,7 @@ export function SubchatTranscript({ subchatId }: { subchatId: string }) {
         return (
           <div key={m.id} className="text-xs">
             <div className="mb-0.5 text-2xs font-medium text-[var(--color-text-muted)]">
-              {isPrompt ? "Prompt from leader" : "Sub-agent"}
+              {isPrompt ? "What the lead asked" : "Sub-agent"}
             </div>
             {isPrompt ? (
               <div className="whitespace-pre-wrap break-words text-[var(--color-text-muted)]">

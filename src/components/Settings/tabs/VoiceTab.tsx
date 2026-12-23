@@ -47,7 +47,7 @@ export function VoiceTab() {
         <h3 className="mb-1 text-sm font-medium">Dictation provider</h3>
         <p className="mb-3 text-xs text-[var(--color-text-muted)]">
           Any provider with an OpenAI-compatible <span className="font-mono">/audio/transcriptions</span>{" "}
-          endpoint — including a local whisper server, which keeps recordings on this machine.
+          address, including a whisper server on this computer, which keeps recordings here.
         </p>
         {local ? (
           <p className="text-xs text-[var(--color-text-muted)]">
@@ -162,10 +162,10 @@ export function VoiceTab() {
 
       <section>
         <h3 className="mb-1 text-sm font-medium">Audio uploads</h3>
-        <p className="mb-3 text-xs text-[var(--color-text-muted)]">Transcribes audio in the composer for models that can't hear.</p>
+        <p className="mb-3 text-xs text-[var(--color-text-muted)]">Writes out audio you attach, for models that can't hear.</p>
         {(!appSettings.sttProviderId || !appSettings.sttModel) && (
           <p className="mb-3 text-xs text-amber-600 dark:text-amber-400">
-            Audio uploads need the transcription provider above configured first.
+            Set up the dictation provider above first.
           </p>
         )}
 
@@ -175,7 +175,7 @@ export function VoiceTab() {
           onChange={(sttUploadMode) => setAppSettings({ sttUploadMode })}
           options={[
             ["quick", "Use it", "Put the transcript straight into the message box"],
-            ["review", "Review first", "Read and correct it on the chip before sending"],
+            ["review", "Review first", "Read and correct it before sending"],
           ]}
         />
 
@@ -185,7 +185,7 @@ export function VoiceTab() {
           onChange={(sttUploadInjection) => setAppSettings({ sttUploadInjection })}
           options={[
             ["message", "As my message", "The transcript becomes the text you send"],
-            ["context", "As an attachment", "Model reads it as context; the message box stays yours"],
+            ["context", "As an attachment", "It goes along with what you type"],
           ]}
         />
 
@@ -227,20 +227,20 @@ export function VoiceTab() {
 
       <section>
         <h3 className="mb-1 text-sm font-medium">Language</h3>
-        <p className="mb-3 text-xs text-[var(--color-text-muted)]">e.g. <span className="font-mono">en</span>. Empty auto-detects.</p>
+        <p className="mb-3 text-xs text-[var(--color-text-muted)]">e.g. <span className="font-mono">en</span>. Empty: found out by itself.</p>
         <input
           type="text"
           aria-label="Dictation language"
           value={appSettings.sttLanguage}
           onChange={(e) => setAppSettings({ sttLanguage: e.target.value.trim() })}
-          placeholder="auto-detect"
+          placeholder="automatic"
           spellCheck={false}
           className="w-32 rounded border border-[var(--color-border)] bg-[var(--color-bg)] px-2 py-1.5 text-sm outline-none focus:border-[var(--color-accent)]"
         />
       </section>
 
-      <section>
-        <h3 className="mb-1 text-sm font-medium">Input device</h3>
+      <section data-search="input device">
+        <h3 className="mb-1 text-sm font-medium">Microphone</h3>
         {isPhoneApp() && !isRemote() ? (
           <p className="text-xs text-[var(--color-text-muted)]">Recorded on this phone and sent to the provider above.</p>
         ) : isRemote() ? (
@@ -252,7 +252,7 @@ export function VoiceTab() {
         ) : (
           <>
             <p className="mb-3 text-xs text-[var(--color-text-muted)]">
-              Microphone used for dictation.
+              Used for dictation.
             </p>
             <SettingSelect
               label="Microphone"
@@ -268,34 +268,34 @@ export function VoiceTab() {
         )}
       </section>
 
-      <section>
-        <h3 className="mb-3 text-sm font-medium">Activation mode</h3>
+      <section data-search="activation mode|toggle">
+        <h3 className="mb-3 text-sm font-medium">How to start talking</h3>
         <OptionCards
           value={appSettings.sttActivationMode}
           onChange={(sttActivationMode) => setAppSettings({ sttActivationMode })}
           options={[
-            ["toggle", "Toggle", "Click to start, click again to stop"],
+            ["toggle", "Click", "Click to start, click again to stop"],
             ["hold", "Hold", "Press and hold to record (push-to-talk)"],
           ]}
         />
       </section>
 
-      <section>
-        <h3 className="mb-3 text-sm font-medium">Insertion mode</h3>
+      <section data-search="insertion mode|replace field">
+        <h3 className="mb-3 text-sm font-medium">Where the words go</h3>
         <OptionCards
           value={appSettings.sttInsertionMode}
           onChange={(sttInsertionMode) => setAppSettings({ sttInsertionMode })}
           options={[
-            ["cursor", "At cursor", "Insert the transcript at the cursor position"],
-            ["replace", "Replace field", "Replace the entire input field with the transcript"],
+            ["cursor", "At the cursor", "Added to what you typed"],
+            ["replace", "Replace what you typed", "Everything in the message box is replaced"],
           ]}
         />
       </section>
 
-      <section data-search="re-upload|billed">
-        <h3 className="mb-1 text-sm font-medium">Live transcription</h3>
+      <section data-search="re-upload|billed|live transcription|refresh interval">
+        <h3 className="mb-1 text-sm font-medium">Words while you speak</h3>
         <p className="mb-3 text-xs text-[var(--color-text-muted)]">
-          Re-transcribes on an interval. Each pass is a full request: free locally, billed per call when hosted.
+          Sends the recording again every few seconds. Free with a local model; a paid provider charges for each one.
           {recordsHere() && (
             /* The desktop re-transcribes the utterance so far every couple of
                seconds. Doing that from a phone means re-uploading the whole
@@ -305,7 +305,7 @@ export function VoiceTab() {
             <>
               {" "}
               <span className="text-[var(--color-text)]">
-                Not on this device: it would re-upload the whole recording each pass.
+                Not on this device: it would send the whole recording again each time.
               </span>
             </>
           )}
@@ -318,7 +318,7 @@ export function VoiceTab() {
         {appSettings.sttLivePartialMs > 0 && (
           <div className="mt-2">
             <SliderRow
-              label="Refresh interval"
+              label="Update every"
               value={appSettings.sttLivePartialMs}
               min={500}
               max={5000}
@@ -330,17 +330,17 @@ export function VoiceTab() {
         )}
       </section>
 
-      <section>
-        <h3 className="mb-3 text-sm font-medium">Auto-send on silence</h3>
+      <section data-search="auto-send on silence|auto-send after silence|silence threshold">
+        <h3 className="mb-3 text-sm font-medium">Send when you stop talking</h3>
         <ToggleRow
-          label="Auto-send after silence"
+          label="Send when you stop talking"
           checked={appSettings.sttAutoSendSilenceMs > 0}
           onChange={(v) => setAppSettings({ sttAutoSendSilenceMs: v ? 1200 : 0 })}
         />
         {appSettings.sttAutoSendSilenceMs > 0 && (
           <div className="mt-2">
             <SliderRow
-              label="Silence threshold"
+              label="After a pause of"
               value={appSettings.sttAutoSendSilenceMs}
               min={500}
               max={3000}

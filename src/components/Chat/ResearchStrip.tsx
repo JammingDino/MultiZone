@@ -77,7 +77,7 @@ function Parts({ parts }: { parts: ResearchRun[] }) {
               <button
                 onClick={() => void setActiveChat(p.subchatId!, "right")}
                 className={`shrink-0 rounded px-1 ${CHROME_QUIET}`}
-                title="Open this part's sub-chat"
+                title="Open this part's chat"
               >
                 Open
               </button>

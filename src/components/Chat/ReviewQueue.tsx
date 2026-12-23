@@ -28,7 +28,7 @@ export function useStagedEdits(chatId: string) {
     try {
       setEdits(await api.listStagedEdits(chatId));
     } catch (e) {
-      reportError("Couldn't load the staged edits")(e);
+      reportError("Couldn't load the held edits")(e);
     }
   }, [chatId]);
 
@@ -161,7 +161,7 @@ export function ReviewQueue({ chatId, embedded, empty }: { chatId: string; embed
           {diverged > 0 && (
             <span className="flex items-center gap-1 text-2xs text-amber-500">
               <TriangleAlert size={12} />
-              {diverged} edited on disk since
+              {diverged} changed since the edit was made
             </span>
           )}
           <div className="ml-auto flex gap-1.5 whitespace-nowrap">
@@ -205,7 +205,7 @@ export function ReviewQueue({ chatId, embedded, empty }: { chatId: string; embed
                   {edit.diverged && (
                     <span className="flex items-center gap-1 text-amber-500">
                       <TriangleAlert size={12} />
-                      changed on disk since this was queued
+                      the file has changed since this edit was made
                     </span>
                   )}
                   <div className="ml-auto flex gap-1.5">

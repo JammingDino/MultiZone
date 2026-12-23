@@ -91,7 +91,7 @@ export function StudyPanel({ projectId }: { projectId: string }) {
     setAddNote(null);
     try {
       const n = await api.addProjectSources(projectId, paths);
-      setAddNote(`Added ${n} file${n === 1 ? "" : "s"} and indexed the project.`);
+      setAddNote(`Added ${n} file${n === 1 ? "" : "s"} and read it.`);
       await refreshProjects();
       load();
     } catch (e) {
@@ -109,7 +109,7 @@ export function StudyPanel({ projectId }: { projectId: string }) {
     setAddNote(null);
     try {
       const name = await api.addProjectUrl(projectId, link.trim());
-      setAddNote(`Saved the page as ${name} and indexed the project.`);
+      setAddNote(`Saved the page as ${name} and read it.`);
       setLink("");
       await refreshProjects();
       load();
@@ -169,7 +169,7 @@ export function StudyPanel({ projectId }: { projectId: string }) {
         <div className="flex items-start gap-2 rounded border border-amber-500/40 bg-amber-500/5 p-2.5 text-2xs">
           <AlertTriangle size={13} className="mt-px shrink-0 text-amber-500" />
           <div>
-            <div className="font-medium text-[var(--color-text)]">The sources aren't indexed yet</div>
+            <div className="font-medium text-[var(--color-text)]">The sources haven't been read yet</div>
             <div className="mt-0.5 text-[var(--color-text-muted)]">
               Study chats answer only from this project's indexed files.{" "}
               {isRemote() ? "Add them on the computer, or" : "Add some below, or"} set up Knowledge in{" "}
@@ -232,11 +232,11 @@ export function StudyPanel({ projectId }: { projectId: string }) {
             type="button"
             disabled={adding}
             onClick={addSources}
-            title="Copy files into the project and index them"
+            title="Copy files into the project, so chats can answer from them"
             className="flex w-full items-center justify-center gap-1.5 rounded border border-dashed border-[var(--color-border)] px-3 py-1.5 text-2xs coarse:min-h-11 coarse:text-xs text-[var(--color-text-muted)] hover:border-[var(--color-accent)] hover:text-[var(--color-accent)] disabled:opacity-60"
           >
             {adding ? <Loader2 size={12} className="animate-spin" /> : <FilePlus size={12} />}
-            {adding ? "Copying and indexing…" : "Add sources"}
+            {adding ? "Copying and reading…" : "Add sources"}
           </button>
         </div>
       )}

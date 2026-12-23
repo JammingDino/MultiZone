@@ -142,12 +142,12 @@ export function ImportSettingsDialog() {
                 tone="update"
                 label="Updated"
                 text={describeCounts(summary.updated)}
-                hint="matched an existing item by id"
+                hint="you already had these; they now match the file"
               />
               <PlanLine
                 icon={<SkipForward size={13} />}
                 tone="skip"
-                label="Kept as-is"
+                label="Left as they were"
                 text={describeCounts(summary.skipped)}
                 hint="you already have something with this name"
               />
@@ -333,14 +333,14 @@ function ImportOutcome({ result }: { result: ImportResult }) {
         <div className="flex gap-2 rounded border border-amber-500/40 bg-amber-500/10 p-2.5 text-xs">
           <AlertTriangle size={14} className="mt-px shrink-0 text-amber-500" />
           <span>
-            No provider could be resolved for: {result.unresolvedProviders.join(", ")}. Open the zone
+            No provider found for: {result.unresolvedProviders.join(", ")}. Open the zone
             editor and pick one before using them.
           </span>
         </div>
       )}
       {result.failures.length > 0 && (
         <div className="rounded border border-[var(--color-danger)]/40 bg-[var(--color-danger)]/10 p-2.5 text-xs text-[var(--color-danger-ink)]">
-          <div className="font-medium">{result.failures.length} item(s) not fully imported</div>
+          <div className="font-medium">{result.failures.length} couldn't be brought in fully</div>
           <ul className="mt-1 list-inside list-disc">
             {result.failures.slice(0, 5).map((f, i) => <li key={i} className="break-words">{f}</li>)}
           </ul>

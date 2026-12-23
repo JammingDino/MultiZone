@@ -107,3 +107,9 @@ test("what the browser remembers may be missing, blocked or nonsense", () => {
   assert.equal(recall("x"), null);
   assert.doesNotThrow(() => { remember("x", "1"); remember("x", null); });
 });
+
+test("a board's guest sees the question and the answer's words as they come, not after its last one", () => {
+  const src = readFileSync(new URL("../src/guest/board.ts", import.meta.url), "utf8");
+  assert.match(src, /ask = onStream\(ask, event\)/);
+  assert.match(src, /askTimer \|\|= window\.setTimeout/, "a timer put off by every word never fires while words come");
+});

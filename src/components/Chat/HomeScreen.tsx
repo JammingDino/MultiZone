@@ -672,7 +672,7 @@ export function HomeScreen() {
       if (currentLeaderSelected) {
         const ids = [...currentSubagentIds].filter((id) => id !== zoneId);
         if (ids.length > 0) {
-          await api.setChatSubagents(chat.id, ids).catch(reportError("Couldn't give the leader its sub-agents"));
+          await api.setChatSubagents(chat.id, ids).catch(reportError("Couldn't give the lead zone its sub-agents"));
         }
       } else {
         // Add the zones that answer beside it BEFORE sending so the first turn
@@ -828,10 +828,10 @@ export function HomeScreen() {
           {ocrFallback && hasVisualAttachment && (
             <div
               className="mb-2 flex w-fit items-center gap-1.5 rounded-full border border-amber-500/40 bg-amber-500/10 px-2.5 py-1 text-xs text-amber-600 dark:text-amber-400"
-              title={`${effectiveModel} can't process images directly. Attached images and PDFs will be sent as OCR-extracted text. Override this per model in the zone editor or provider settings.`}
+              title={`${effectiveModel} can't see pictures, so the text in attached pictures and PDFs is read out and sent instead. You can change this for each model in its zone or provider.`}
             >
               <ScanText size={11} />
-              <span>OCR fallback: images sent as extracted text</span>
+              <span>Pictures are sent as text</span>
             </div>
           )}
           <DictationMeter dictation={dictation} />
@@ -858,6 +858,7 @@ export function HomeScreen() {
           )}
           <textarea
             ref={taRef}
+            data-composer=""
             value={text}
             onChange={(e) => {
               setText(e.target.value);
@@ -968,7 +969,7 @@ export function HomeScreen() {
                         role="menuitemradio"
                         aria-checked={mode.type === "quick"}
                         className="flex w-full items-center gap-2 px-3 py-1.5 coarse:min-h-10 text-left text-sm hover:bg-[var(--color-panel-hover)]"
-                        title="Uses the base zone (Settings → Chat) for every message — fast and consistent"
+                        title="Every message goes to your base zone (Settings → Chat)"
                       >
                         <span className="flex h-5 w-5 shrink-0 items-center justify-center rounded bg-[var(--color-panel-hover)]"><Zap size={11} className="text-[var(--color-accent)]" /></span>
                         <div className="flex-1">
@@ -988,13 +989,13 @@ export function HomeScreen() {
                         role="menuitemradio"
                         aria-checked={mode.type === "smart"}
                         className="flex w-full items-center gap-2 px-3 py-1.5 coarse:min-h-10 text-left text-sm hover:bg-[var(--color-panel-hover)]"
-                        title="A router model picks the best zone for each individual message"
+                        title="A small model picks the best zone for each message"
                       >
                         <span className="flex h-5 w-5 shrink-0 items-center justify-center rounded bg-[var(--color-panel-hover)]"><Brain size={11} className="text-[var(--color-accent)]" /></span>
                         <div className="flex-1">
                           <div>Smart</div>
                           <div className="text-xs text-[var(--color-text-muted)]">
-                            Router picks the best zone per message
+                            The best zone is picked for each message
                           </div>
                         </div>
                         {mode.type === "smart" && <Check size={12} className="text-[var(--color-accent)]" />}
@@ -1007,8 +1008,8 @@ export function HomeScreen() {
                         disabled={!multizoneAvailable}
                         title={
                           multizoneAvailable
-                            ? "A Response Leader coordinates a panel of sub-agents and synthesizes one answer"
-                            : "Create a Response Leader zone to enable Multizone"
+                            ? "A lead zone asks several others, then writes one answer from theirs"
+                            : "Make a lead zone to use Multizone"
                         }
                       >
                         <span className="flex h-5 w-5 shrink-0 items-center justify-center rounded bg-[var(--color-panel-hover)]"><Users size={11} className="text-[var(--color-accent)]" /></span>
@@ -1016,8 +1017,8 @@ export function HomeScreen() {
                           <div>Multizone</div>
                           <div className="text-xs text-[var(--color-text-muted)]">
                             {multizoneAvailable
-                              ? "A leader coordinates a panel of sub-agents"
-                              : "Needs a Response Leader zone"}
+                              ? "A lead zone asks several others, then writes one answer"
+                              : "Needs a lead zone"}
                           </div>
                         </div>
                         {mode.type === "multizone" && <Check size={12} className="text-[var(--color-accent)]" />}
@@ -1202,7 +1203,7 @@ export function HomeScreen() {
                         <button
                           onClick={() => setDrawIcon((v) => !v)}
                           aria-pressed={drawIcon}
-                          title="Have the model draw an SVG icon for the project. It is added to the icon picker under Generated."
+                          title="The model draws an icon for the project. You can pick it again later, under Generated."
                           className="flex w-full items-center gap-2 px-3 py-1.5 pl-8 text-left text-xs text-[var(--color-text-muted)] hover:bg-[var(--color-panel-hover)] hover:text-[var(--color-text)]"
                         >
                           <PenTool size={12} />
@@ -1328,7 +1329,7 @@ export function HomeScreen() {
         )}
         {smartWithNoZones && !sideOn && (
           <div className="mt-2 flex items-center justify-center gap-1 text-xs text-[var(--color-text-muted)]">
-            No zones yet — Smart chat will fall back to Quick chat until you
+            No zones yet. Smart chat works like Quick chat until you
             <button onClick={() => openZoneEditor(null)} className="inline-flex items-center gap-1 text-[var(--color-accent)] hover:underline">
               create one
             </button>
@@ -1336,7 +1337,7 @@ export function HomeScreen() {
         )}
         {multizoneSelectedButUnavailable && !sideOn && (
           <div className="mt-2 flex items-center justify-center gap-1 text-xs text-[var(--color-text-muted)]">
-            Multizone needs a Response Leader zone.
+            Multizone needs a lead zone.
             <button onClick={() => openZoneEditor(null)} className="inline-flex items-center gap-1 text-[var(--color-accent)] hover:underline">
               Create one
             </button>
@@ -1481,7 +1482,7 @@ function LeaderPicker({
       <button
         ref={openBtnRef}
         onClick={() => setOpen((v) => !v)}
-        title="Leader — the Response Leader zone that coordinates the panel"
+        title="The lead zone: it asks the others and writes the answer"
         className="flex items-center gap-1.5 rounded-full border border-amber-500 px-2.5 py-1 text-xs text-amber-500 transition hover:opacity-90"
       >
         <Crown size={12} />
@@ -1499,7 +1500,7 @@ function LeaderPicker({
       >
         <div>
             <div className="px-3 py-1.5 text-2xs font-medium text-[var(--color-text-muted)]">
-              Response Leader for this session
+              Lead zone for this chat
             </div>
             {leaderZones.map((z) => {
               const ZoneIcon = getZoneIcon(z.icon);
@@ -1563,7 +1564,7 @@ function SubagentPicker({
       <button
         ref={openBtnRef}
         onClick={() => setOpen((v) => !v)}
-        title="Sub-agents — specialist zones the leader can delegate to"
+        title="The zones the lead can ask"
         className={`flex items-center gap-1.5 rounded-full border px-2.5 py-1 text-xs transition ${
           count > 0
             ? "border-amber-500 text-amber-500"
@@ -1584,7 +1585,7 @@ function SubagentPicker({
       >
         <div>
             <div className="px-3 py-1.5 text-2xs font-medium text-[var(--color-text-muted)]">
-              Specialists the leader can delegate to
+              Zones the lead can ask
             </div>
             {addable.length === 0 && (
               <div className="px-3 py-2 text-xs text-[var(--color-text-muted)]">
@@ -1619,7 +1620,7 @@ function SubagentPicker({
             })}
             <div className="my-1 border-t border-[var(--color-border)]" />
             <div className="px-3 py-1.5 text-2xs text-[var(--color-text-muted)]">
-              The leader spawns these as sub-agents and synthesizes their answers.
+              The lead asks these, then writes one answer from theirs.
             </div>
         </div>
       </Popover>

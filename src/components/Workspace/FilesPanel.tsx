@@ -134,7 +134,7 @@ export function FilesPanel({ chatId }: { chatId: string }) {
                   </IconButton>
                 )}
                 {g.inherited ? (
-                  <span className="shrink-0 p-0.5 text-[var(--color-text-muted)]" title="Granted on the chat this one belongs to — take it back there">
+                  <span className="shrink-0 p-0.5 text-[var(--color-text-muted)]" title="Granted on the chat this one belongs to. Take it back there">
                     <Lock size={10} />
                   </span>
                 ) : (
@@ -152,7 +152,7 @@ export function FilesPanel({ chatId }: { chatId: string }) {
           <div className="flex shrink-0 items-center gap-1 border-b border-[var(--color-border)] px-2.5 py-1.5">
             <Folder size={12} className="shrink-0 text-[var(--color-text-muted)]" />
             <MiddlePath path={treeRoot} className="flex-1 text-2xs text-[var(--color-text-muted)]" />
-            <IconButton title="Re-read the tree" onClick={() => refresh("all")}>
+            <IconButton title="Look for changes" onClick={() => refresh("all")}>
               <RefreshCw size={11} />
             </IconButton>
             <IconButton title="Open in the file manager" onClick={() => api.openPath(treeRoot).catch(console.warn)}>
@@ -169,7 +169,7 @@ export function FilesPanel({ chatId }: { chatId: string }) {
         </>
       ) : (
         <p className="px-2.5 py-2.5 text-2xs leading-relaxed text-[var(--color-text-muted)]">
-          No working directory. Give this chat a project folder, or set a default in Settings.
+          This chat has no folder. Give it a project folder, or set a default folder in Settings → Chat.
         </p>
       )}
     </div>
@@ -397,7 +397,7 @@ function FileMenu({ path, x, y, onClose }: { path: string; x: number; y: number;
           <Copy size={14} /> Copy path
         </button>
         <button role="menuitem" className={item} onClick={act(() => api.revealPath(path), "Couldn't show it")}>
-          <ExternalLink size={14} /> {`Reveal in ${FILE_MANAGER}`}
+          <ExternalLink size={14} /> {`Show in ${FILE_MANAGER}`}
         </button>
         <button role="menuitem" className={item} aria-expanded={giving} onClick={() => setGiving((v) => !v)} disabled={recent.length === 0}>
           <MessageSquareShare size={14} /> Give to another chat

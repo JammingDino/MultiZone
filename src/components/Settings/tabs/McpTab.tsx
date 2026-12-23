@@ -126,7 +126,7 @@ export function McpTab() {
   }
 
   async function remove(s: McpServerView) {
-    if (!(await ask({ name: s.name, action: "Remove", detail: "Its tools will be unenrolled from every zone." }))) return;
+    if (!(await ask({ name: s.name, action: "Remove", detail: "Its tools are taken out of every zone." }))) return;
     await api.deleteMcpServer(s.id);
     await refreshMcpServers();
   }
@@ -169,7 +169,7 @@ export function McpTab() {
         <p className="text-[0.8125rem] text-[var(--color-text-muted)]">
           {ALONE
             ? "Hosted servers (web addresses) run on this phone. Ones that start a program need a computer."
-            : "Local commands or remote endpoints. Enable tools per zone."}
+            : "Tools from other programs and services. Tick them for each zone that may use them."}
         </p>
       </section>
 
@@ -221,7 +221,7 @@ export function McpTab() {
                       ? <span className="rounded border border-amber-500/40 bg-amber-500/10 px-1.5 py-0.5 text-2xs font-medium text-amber-500">Needs a computer</span>
                       : <StatusPill status={s.status} />}
                     {!s.enabled && (
-                      <span className="rounded border border-[var(--color-border)] px-1.5 py-0.5 text-2xs text-[var(--color-text-muted)]">disabled</span>
+                      <span className="rounded border border-[var(--color-border)] px-1.5 py-0.5 text-2xs text-[var(--color-text-muted)]">off</span>
                     )}
                   </div>
                   <div className="mt-0.5 truncate font-mono text-2xs text-[var(--color-text-muted)]">
@@ -245,10 +245,10 @@ export function McpTab() {
                   <button
                     onClick={() => diagnose(s)}
                     disabled={busyId === s.id}
-                    title="Run the checks and report the first failure"
+                    title="Check it step by step and say what is wrong"
                     className="flex items-center gap-1 rounded border border-[var(--color-border)] px-2 py-1 coarse:min-h-11 text-2xs hover:border-[var(--color-accent)] hover:text-[var(--color-accent)] disabled:opacity-50"
                   >
-                    <Stethoscope size={11} /> Diagnose
+                    <Stethoscope size={11} /> Find the problem
                   </button>
                   {s.status.state === "connected" && (
                     <button onClick={() => disconnect(s)} className="rounded px-2 py-1 coarse:min-h-11 text-2xs text-[var(--color-text-muted)] hover:bg-[var(--color-panel-hover)]">Disconnect</button>
@@ -287,7 +287,7 @@ export function McpTab() {
                 <McpToolList tools={s.tools} onSetDanger={setDanger} />
               )}
               {s.tools.length === 0 && s.status.state === "connected" && (
-                <div className="mt-2 text-2xs text-[var(--color-text-muted)]">This server advertised no tools.</div>
+                <div className="mt-2 text-2xs text-[var(--color-text-muted)]">This server offers no tools.</div>
               )}
             </div>
           ))}
@@ -442,7 +442,7 @@ export function ApproveCommand({ server: s, onApprove }: { server: McpServerView
         Runs
         <span className="mt-1 block break-words rounded-md bg-black/15 px-2.5 py-1.5 font-mono text-[var(--color-text)]/90">
           {[s.trust.program, ...s.trust.args].join(" ")}
-          {s.trust.envKeys.length > 0 && <> with environment {s.trust.envKeys.join(", ")}</>}
+          {s.trust.envKeys.length > 0 && <> with these environment variables: {s.trust.envKeys.join(", ")}</>}
         </span>
       </div>
       <div className="mt-2 text-[var(--color-text-muted)]">Any later change to the command, arguments or environment asks again.</div>
@@ -647,10 +647,10 @@ export function ConnectorCatalogPanel({ onDone, onCancel, start, embedded }: {
   return (
     <div className="flex flex-col gap-4">
       {askDialog}
-      {!embedded && <div className="flex items-center justify-between">
-        <h3 className="text-sm font-medium">Connector catalog</h3>
+      {!embedded && <section data-search="connector catalog" className="flex items-center justify-between">
+        <h3 className="text-sm font-medium">MCP server catalog</h3>
         <button onClick={onCancel} className="text-xs text-[var(--color-text-muted)] hover:text-[var(--color-text)]">← Back</button>
-      </div>}
+      </section>}
       <p className="text-xs text-[var(--color-text-muted)]">Installing connects it. If it needs a key, add one under Edit.</p>
 
       {!catalog ? (
@@ -698,7 +698,7 @@ export function ConnectorCatalogPanel({ onDone, onCancel, start, embedded }: {
       )}
 
       <section className="rounded border border-dashed border-[var(--color-border)] p-3">
-        <div className="mb-1 flex items-center gap-1.5 text-xs font-medium"><Download size={12} /> Import entries from a URL</div>
+        <div className="mb-1 flex items-center gap-1.5 text-xs font-medium"><Download size={12} /> Add servers from a web address</div>
         <p className="mb-2 text-2xs text-[var(--color-text-muted)]">One entry, a list, or <span className="font-mono">{"{ entries: [...] }"}</span>.</p>
         <div className="flex items-center gap-2">
           <input
@@ -890,7 +890,7 @@ function McpToolRow({ tool, onSetDanger }: { tool: McpTool; onSetDanger: (level:
           value={tool.dangerLevel}
           onChange={(e) => onSetDanger(Number(e.target.value))}
           className="shrink-0 rounded border border-[var(--color-border)] bg-[var(--color-bg)] px-1.5 py-1 text-2xs outline-none focus:border-[var(--color-accent)]"
-          title="Danger level (sets approval)"
+          title="How risky it is (decides if it asks)"
         >
           <option value={0}>Safe</option>
           <option value={1}>Moderate</option>
@@ -900,7 +900,7 @@ function McpToolRow({ tool, onSetDanger }: { tool: McpTool; onSetDanger: (level:
       {open && (
         <div className="mt-2 border-t border-[var(--color-border)] pt-2">
           {tool.description && <div className="mb-2 text-[var(--color-text-muted)]">{tool.description}</div>}
-          <div className="mb-1 text-2xs text-[var(--color-text-muted)]">Input schema</div>
+          <div className="mb-1 text-2xs text-[var(--color-text-muted)]">What it takes (JSON)</div>
           <pre className="max-h-40 overflow-auto rounded bg-[var(--color-bg)] p-2 font-mono text-2xs text-[var(--color-text-muted)]">
             {tool.inputSchema ? prettyJson(tool.inputSchema) : "(none)"}
           </pre>
@@ -1029,10 +1029,10 @@ export function McpServerEditor({
     if (transport === "stdio" && !command.trim()) return "A server on this computer needs a command.";
     if (transport === "sse" && !url.trim()) return "A server on the web needs an address.";
     if (env.trim()) {
-      try { JSON.parse(env); } catch { return "Env must be valid JSON (e.g. {\"API_KEY\":\"…\"})."; }
+      try { JSON.parse(env); } catch { return "Environment variables must be JSON, like {\"API_KEY\":\"…\"}."; }
     }
     if (headers.trim()) {
-      try { JSON.parse(headers); } catch { return "Headers must be valid JSON (e.g. {\"Authorization\":\"Bearer …\"})."; }
+      try { JSON.parse(headers); } catch { return "Headers must be JSON, like {\"Authorization\":\"Bearer …\"}."; }
     }
     return null;
   }
@@ -1161,7 +1161,7 @@ export function McpServerEditor({
         )}
       </div>
       <p className="text-2xs text-[var(--color-text-muted)]">
-        A saved, enabled server connects and fetches its tools.
+        Once saved and on, it connects and lists its tools.
       </p>
     </div>
   );
