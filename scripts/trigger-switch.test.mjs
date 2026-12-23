@@ -16,6 +16,10 @@ test("what an automation does about MultiZone closing survives a click on anothe
   const r = switchSource({ name: "x", prompt: "p", zoneId: null, config: {}, steps: [], enabled: true, maxPerHour: 20, carryOn: true, catchUp: 7 }, fresh, "OLD EXAMPLE");
   assert.deepEqual([r.carryOn, r.catchUp], [true, 7]);
 });
+test("the project, the retries and the daily limit survive a click on another source", () => {
+  const r = switchSource({ name: "x", prompt: "p", projectId: "p1", retries: 2, backoffSeconds: 60, dailyCapUsd: 5 }, { ...fresh, projectId: null, retries: 0, backoffSeconds: 30, dailyCapUsd: null }, "OLD EXAMPLE");
+  assert.deepEqual([r.projectId, r.retries, r.backoffSeconds, r.dailyCapUsd], ["p1", 2, 60, 5]);
+});
 test("only sources that can look back offer to catch up", () => {
   for (const k of ["folder", "imap", "gmail", "github"]) assert.ok("catchUp" in whileClosed(k, {}), k);
   assert.ok("catchUp" in whileClosed("calendar", { mode: "new" }));
