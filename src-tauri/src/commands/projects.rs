@@ -523,7 +523,7 @@ async fn goals_ended(db: &SqlitePool, id: &str) -> AppResult<()> {
 /// The project's row, and its automations' link to it: that one has no foreign key, and an
 /// automation filed in a project that is gone can't open a chat, so every run would fail.
 async fn remove_row(db: &SqlitePool, id: &str) -> AppResult<u64> {
-    let mut tx = db.begin().await?;
+    let mut tx = db.begin_with(crate::db::WRITE).await?;
     sqlx::query("UPDATE triggers SET project_id = NULL WHERE project_id = ?1").bind(id).execute(&mut *tx).await?;
     let gone = sqlx::query("DELETE FROM projects WHERE id = ?1").bind(id).execute(&mut *tx).await?;
     tx.commit().await?;
