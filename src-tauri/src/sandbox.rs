@@ -272,7 +272,7 @@ fn in_place<'a>(folders: impl Iterator<Item = &'a Path>) -> Vec<PathBuf> {
 /// The zone's allowed folders, minus any that fail [`check_folder`] (one saved before that check existed) and any no longer at the
 /// real path it was stored by ([`store_folder`]): a command that may write beside it could have put a link there. They never take effect.
 pub fn allowed_folders(zone_config: &Value) -> Vec<String> {
-    let home = std::env::var_os("HOME").map(PathBuf::from).unwrap_or_default();
+    let home = secret_places::home();
     let mut all = listed(zone_config);
     all.retain(|f| check_folder(f, &home).is_ok() && real(Path::new(f)) == Path::new(f));
     all
@@ -569,21 +569,27 @@ pub fn annotate(v: &mut Value, wanted: bool, project: Option<&str>) {
 
 #[cfg(test)]
 mod tests {
+    /// A full path as this system writes one: `/a/b` is not one on Windows.
+    fn full(p: &str) -> String {
+        if cfg!(windows) { format!("C:{}", p.replace('/', "\\")) } else { p.into() }
+    }
+
     #[test]
     fn a_dotdot_cannot_widen_an_allowed_folder() {
-        let home = Path::new("/Users/x");
-        assert!(check_folder("/tmp/a/../..", home).is_err(), "that is /");
-        assert!(check_folder("/Users/x/proj/../..", home).is_err());
+        let (home, out, wide) = (full("/Users/x"), full("/Volumes/out"), full("/tmp/a/../.."));
+        let home = Path::new(&home);
+        assert!(check_folder(&wide, home).unwrap_err().contains(".."), "that is /");
+        assert!(check_folder(&full("/Users/x/proj/../.."), home).unwrap_err().contains(".."));
         // One saved before the check: ignored at run time, dropped on save.
-        let old = r#"{"shell_sandbox_allow":["/tmp/a/../..","/Volumes/out"],"x":1}"#;
-        let cfg: Value = serde_json::from_str(old).unwrap();
-        assert_eq!(allowed_folders(&cfg), vec!["/Volumes/out"]);
+        let cfg = json!({ "shell_sandbox_allow": [wide, out], "x": 1 });
+        let old = &cfg.to_string();
+        assert_eq!(allowed_folders(&cfg), [out.clone()]);
         assert!(!profile_for(None, &cfg).unwrap().contains("(subpath \"/\")"));
         let cleaned: Value = serde_json::from_str(&clean_config(old, old, home).unwrap()).unwrap();
-        assert_eq!(cleaned, json!({"shell_sandbox_allow":["/Volumes/out"],"x":1}));
-        assert_eq!(clean_config(r#"{"shell_sandbox_allow":["/tmp/a/../.."]}"#, old, home).unwrap(), "{}");
+        assert_eq!(cleaned, json!({ "shell_sandbox_allow": [out], "x": 1 }));
+        assert_eq!(clean_config(&json!({ "shell_sandbox_allow": [wide] }).to_string(), old, home).unwrap(), "{}");
         assert!(clean_config(old, "{}", home).is_err(), "a new one is refused");
-        assert!(check_folder("/Volumes/out", home).is_ok());
+        assert!(check_folder(&out, home).is_ok());
     }
 
     use super::*;
@@ -601,6 +607,7 @@ mod tests {
         assert!(decide(Some("off"), None, Run { explicit: Some(true), ..Default::default() }));
     }
 
+    #[cfg(unix)] // the profile is the Mac's
     #[test]
     fn the_profile_allows_the_project_and_caches_but_not_home() {
         let home = Path::new("/Users/someone");
@@ -621,6 +628,7 @@ mod tests {
         assert!(p.contains(r#"(subpath "/tmp/a \"b\" \\c")"#), "{p}");
     }
 
+    #[cfg(unix)] // the profile is the Mac's
     #[test]
     fn granted_folders_are_writable() {
         let cfg = json!({ "file_system": { "granted_roots": ["/Users/someone/elsewhere"] } });
@@ -723,20 +731,21 @@ mod tests {
 
     #[test]
     fn a_zone_allows_and_takes_back_a_folder() {
-        let home = Path::new("/Users/x");
-        let a = edit_allowed("{\"shell_sandbox\":\"always\"}", "/Volumes/data/out", false, home).unwrap();
+        let (home, out) = (full("/Users/x"), full("/Volumes/data/out"));
+        let home = Path::new(&home);
+        let a = edit_allowed("{\"shell_sandbox\":\"always\"}", &out, false, home).unwrap();
         let cfg: Value = serde_json::from_str(&a).unwrap();
         assert_eq!(cfg["shell_sandbox"], "always", "other keys stay");
-        assert_eq!(allowed_folders(&cfg), vec!["/Volumes/data/out"]);
-        assert!(profile_for(None, &cfg).unwrap().contains("/Volumes/data/out"), "the profile gets it");
-        let twice = edit_allowed(&a, "/Volumes/data/out/", false, home).unwrap();
+        assert_eq!(allowed_folders(&cfg), [out.clone()]);
+        assert!(cfg!(windows) || profile_for(None, &cfg).unwrap().contains(&out), "the profile gets it");
+        let twice = edit_allowed(&a, &format!("{out}/"), false, home).unwrap();
         assert_eq!(allowed_folders(&serde_json::from_str(&twice).unwrap()).len(), 1, "no duplicates");
-        let gone = edit_allowed(&a, "/Volumes/data/out", true, home).unwrap();
+        let gone = edit_allowed(&a, &out, true, home).unwrap();
         assert!(allowed_folders(&serde_json::from_str(&gone).unwrap()).is_empty());
         assert!(edit_allowed("{}", "relative/dir", false, home).is_err());
-        assert!(edit_allowed("{}", "/", false, home).is_err());
-        assert!(edit_allowed("{}", "/Users/x", false, home).is_err());
-        assert!(edit_allowed("{}", "/Users", false, home).is_err(), "a parent of home is wider still");
+        assert!(edit_allowed("{}", &full("/"), false, home).is_err());
+        assert!(edit_allowed("{}", &full("/Users/x"), false, home).is_err());
+        assert!(edit_allowed("{}", &full("/Users"), false, home).is_err(), "a parent of home is wider still");
     }
 
     /// An allowed folder is kept by its real path: a link put in its place opens nothing, and one stored before keeps working.
@@ -980,11 +989,12 @@ mod tests {
     async fn the_apps_own_runs_take_the_chats_zone_and_the_users_list() {
         let db = SqlitePool::connect("sqlite::memory:").await.unwrap();
         crate::db::MIGRATOR.run(&db).await.unwrap();
-        sqlx::query("INSERT INTO zones (id, name, model, tool_config, created_at, updated_at) VALUES ('z', 'Z', 'm', '{\"shell_sandbox\":\"off\",\"shell_sandbox_allow\":[\"/Volumes/out\"],\"sandbox_read_allow\":[\"~/.ssh\"]}', 0, 0)").execute(&db).await.unwrap();
+        sqlx::query("INSERT INTO zones (id, name, model, tool_config, created_at, updated_at) VALUES ('z', 'Z', 'm', ?1, 0, 0)")
+            .bind(json!({ "shell_sandbox": "off", "shell_sandbox_allow": [full("/Volumes/out")], "sandbox_read_allow": ["~/.ssh"] }).to_string()).execute(&db).await.unwrap();
         sqlx::query("INSERT INTO chats (id, title, zone_id, created_at, updated_at) VALUES ('c', 't', 'z', 0, 0), ('plain', 't', NULL, 0, 0)").execute(&db).await.unwrap();
         let nobody = Run { unattended: true, ..Default::default() };
         let own = own_run(&db, "c", nobody).await;
-        assert!(!active(&own) && own[secret_places::ALLOW_KEY].is_null() && allowed_folders(&own) == ["/Volumes/out"], "the zone's own choice: {own}");
+        assert!(!active(&own) && own[secret_places::ALLOW_KEY].is_null() && allowed_folders(&own) == [full("/Volumes/out")], "the zone's own choice: {own}");
         assert!(active(&own_run(&db, "c", Run { explicit: Some(true), ..nobody }).await));
         assert!(active(&own_run(&db, "plain", nobody).await) && active(&own_run(&db, "gone", nobody).await));
         assert!(!active(&own_run(&db, "plain", Run { explicit: Some(false), ..nobody }).await), "a goal with it turned off");

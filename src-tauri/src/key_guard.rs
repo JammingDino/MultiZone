@@ -524,7 +524,9 @@ mod tests {
         let code = home.join("code/app").to_string_lossy().to_string();
         let post = |path: &str, body: Value| json!({ "method": "POST", "path": path, "body": body });
         let run = |args: Value, cfg: Value| { let code = code.clone(); async move { needs("app_control", &args, &cfg, Some(&code), &db().await).await } };
-        for wide in [h.clone(), "~".into(), "~/".into(), "/".into(), format!("\"{h}\""), format!("{h}/code/.."), "~/.ssh".into(), "~/.config".into(), "~/.aws/credentials".into(), home.parent().unwrap().display().to_string()] {
+        // On Windows a lone `/` is the drive the tests run on, which may not be the home folder's.
+        let disk = home.ancestors().last().unwrap().display().to_string();
+        for wide in [h.clone(), "~".into(), "~/".into(), disk, format!("\"{h}\""), format!("{h}/code/.."), "~/.ssh".into(), "~/.config".into(), "~/.aws/credentials".into(), home.parent().unwrap().display().to_string()] {
             for args in [
                 post("/api/chats/c/paths", json!({ "path": wide })), post("/api/projects", json!({ "name": "p", "directory": wide })), post("/api/goals", json!({ "folder": wide })),
                 json!({ "method": "PATCH", "path": "/api/settings/app_settings", "body": { "defaultDirectory": wide } }), json!({ "method": "PUT", "path": "/api/settings/app_settings", "body": { "value": json!({ "skillPackDirs": [wide] }).to_string() } }),
@@ -673,6 +675,6 @@ mod tests {
     async fn a_lone_slash_among_words_is_no_folder() {
         let ask = |field: &'static str, s: &'static str| async move { needs("app_control", &json!({ "method": "POST", "path": "/api/runs", "body": { field: s } }), &json!({ NOBODY_KEY: true }), None, &db().await).await.is_empty() };
         assert!(ask("text", "/").await && ask("separator", " / ").await && ask("title", "~").await);
-        assert!(!ask("text", "~/.aws/credentials").await && !ask("dir", "/").await && !ask("anything", "~").await);
+        assert!(!ask("text", "~/.aws/credentials").await && !ask("dir", test_home().ancestors().last().unwrap().display().to_string().leak()).await && !ask("anything", "~").await);
     }
 }

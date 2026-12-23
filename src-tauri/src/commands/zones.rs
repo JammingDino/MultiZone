@@ -87,7 +87,7 @@ pub(crate) async fn upsert_zone_in(db: &sqlx::SqlitePool, zone: ZoneInput) -> Ap
     let now = now_ts();
     let tools_enabled = zone.tools_enabled.unwrap_or_else(|| "[]".to_string());
     let tool_config = zone.tool_config.unwrap_or_else(|| "{}".to_string());
-    let home = std::env::var_os("HOME").map(std::path::PathBuf::from).unwrap_or_default();
+    let home = crate::secret_places::home();
     let stored: String = sqlx::query_scalar("SELECT tool_config FROM zones WHERE id = ?1").bind(&id).fetch_optional(db).await?.unwrap_or_default();
     let tool_config = crate::sandbox::clean_config(&tool_config, &stored, &home).map_err(crate::error::AppError::Invalid)?;
     crate::tools::lead::check(db, &tool_config).await.map_err(crate::error::AppError::Invalid)?;
@@ -259,7 +259,7 @@ mod tests {
     async fn a_zone_cannot_allow_the_home_folder_or_the_root() {
         let db = sqlx::SqlitePool::connect("sqlite::memory:").await.unwrap();
         crate::db::MIGRATOR.run(&db).await.unwrap();
-        let home = std::env::var("HOME").unwrap();
+        let home = crate::secret_places::home().to_string_lossy().into_owned();
         let with = |f: &str| -> ZoneInput {
             let cfg = serde_json::json!({ "shell_sandbox_allow": [f] }).to_string();
             serde_json::from_value(serde_json::json!({ "name": "Fenced", "model": "m", "toolConfig": cfg })).unwrap()
@@ -267,8 +267,9 @@ mod tests {
         for bad in [home.as_str(), "/", "relative/dir"] {
             assert!(upsert_zone_in(&db, with(bad)).await.is_err(), "{bad} should be refused");
         }
-        let z = upsert_zone_in(&db, with(&format!("{home}/proj/out"))).await.unwrap();
-        assert!(z.tool_config.contains("proj/out"));
+        let out = std::path::Path::new(&home).join("proj").join("out").to_string_lossy().into_owned();
+        let z = upsert_zone_in(&db, with(&out)).await.unwrap();
+        assert_eq!(crate::sandbox::allowed_folders(&serde_json::from_str(&z.tool_config).unwrap()), [out]);
     }
 
     #[tokio::test]

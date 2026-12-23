@@ -387,7 +387,7 @@ fn seatbelt_for(p: &Places) -> String {
 pub fn test_folder() -> PathBuf {
     static DIR: OnceLock<PathBuf> = OnceLock::new();
     DIR.get_or_init(|| {
-        let root = tempfile::tempdir().unwrap().keep().canonicalize().unwrap();
+        let root = crate::grants::strip_verbatim(&tempfile::tempdir().unwrap().keep().canonicalize().unwrap());
         let data = root.join("App Support (1)+").join("com.multizone.desktop");
         for f in [
             "multizone.db", "multizone.db-wal", "profiles/w1/multizone.db", "profiles/w1/settings-backup.json", "profiles/w1/browser-profiles/zone-1/Cookies",

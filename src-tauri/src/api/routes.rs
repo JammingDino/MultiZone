@@ -1363,7 +1363,7 @@ pub async fn zone_sandbox_allow(State(st): State<ApiState>, Path(id): Path<Strin
         .await
         .map_err(|e| ApiError(e.into()))?;
     let Some((cfg,)) = row else { return Err(bad(format!("no zone {id}"))) };
-    let home = std::env::var_os("HOME").map(std::path::PathBuf::from).unwrap_or_default();
+    let home = crate::secret_places::home();
     let new = crate::sandbox::edit_allowed(cfg.as_deref().unwrap_or("{}"), &path, remove, &home).map_err(bad)?;
     sqlx::query("UPDATE zones SET tool_config = ?2 WHERE id = ?1")
         .bind(&id)
