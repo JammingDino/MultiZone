@@ -473,13 +473,18 @@ pub struct Manager {
     status: Mutex<HashMap<String, ServerStatus>>,
     /// One lazy connect per server at a time (see `ensure_connected`).
     connecting: Mutex<HashMap<String, Arc<Mutex<()>>>>,
+    /// Where `npx` and the like keep the servers they download, on a system with a shell sandbox: their usual caches are writable from it.
+    caches: Option<std::path::PathBuf>,
 }
+
+/// The setting that moves each downloader's cache, and its folder in ours.
+const DOWNLOADERS: [(&str, &str); 4] = [("npm_config_cache", "npm"), ("UV_CACHE_DIR", "uv"), ("COREPACK_HOME", "corepack"), ("DENO_DIR", "deno")];
 
 static MANAGER: OnceLock<Manager> = OnceLock::new();
 
 /// Initialise the global manager. Called once at startup.
-pub fn init(db: SqlitePool, http: reqwest::Client) {
-    let _ = MANAGER.set(Manager::new(db, http));
+pub fn init(db: SqlitePool, http: reqwest::Client, data_dir: &std::path::Path) {
+    let _ = MANAGER.set(Manager { caches: crate::sandbox::AVAILABLE.then(|| data_dir.join("mcp-cache")), ..Manager::new(db, http) });
 }
 
 pub fn manager() -> &'static Manager {
@@ -492,7 +497,7 @@ impl Manager {
         // hangs until it times out. So none is kept, and nothing stays open between calls.
         let fresh = || reqwest::Client::builder().user_agent("MultiZone/0.1.0").connect_timeout(Duration::from_secs(10)).pool_max_idle_per_host(0).build();
         let http = if crate::util::on_phone() { fresh().unwrap_or(http) } else { http };
-        Manager { db, http, conns: Mutex::default(), status: Mutex::default(), connecting: Mutex::default() }
+        Manager { db, http, conns: Mutex::default(), status: Mutex::default(), connecting: Mutex::default(), caches: None }
     }
 
     #[cfg(test)]
@@ -631,6 +636,9 @@ impl Manager {
             .stderr(std::process::Stdio::piped())
             .kill_on_drop(true);
 
+        if let Some(caches) = &self.caches {
+            cmd.envs(DOWNLOADERS.map(|(var, folder)| (var, caches.join(folder))));
+        }
         // Optional env overrides (JSON object).
         for (k, v) in filled(server.env.as_deref()) {
             cmd.env(k, v);
@@ -1347,6 +1355,29 @@ mod tests {
         let again = m.ensure_connected(&server).await.unwrap();
         assert!(!Arc::ptr_eq(&first, &again), "the dead connection was reused");
         let _ = std::fs::remove_file(&script);
+    }
+
+    /// What `npx` and `uvx` download is kept where no sandboxed command writes, unless the server's own settings say where.
+    #[cfg(unix)]
+    #[tokio::test]
+    async fn a_server_is_downloaded_into_the_apps_own_cache() {
+        let db = sqlx::sqlite::SqlitePoolOptions::new().max_connections(1).connect("sqlite::memory:").await.unwrap();
+        let t = tempfile::tempdir().unwrap();
+        let script = t.path().join("s.sh");
+        std::fs::write(&script, "echo \"$npm_config_cache $UV_CACHE_DIR\" > \"$1.part\"; mv \"$1.part\" \"$1\"\n").unwrap();
+        let m = Manager { caches: Some(t.path().join("mcp-cache")), ..Manager::for_test(db) };
+        for (out, env, uv) in [("a", None, t.path().join("mcp-cache/uv").display().to_string()), ("b", Some(r#"{"UV_CACHE_DIR":"/mine"}"#), "/mine".into())] {
+            let out = t.path().join(out);
+            let server: McpServer = serde_json::from_value(json!({ "id": "s", "name": "s", "transport": "stdio", "command": format!("sh {} {}", script.display(), out.display()), "env": env, "enabled": true, "createdAt": 1, "updatedAt": 1 })).unwrap();
+            let _running = m.open_stdio(&server).unwrap();
+            for _ in 0..100 {
+                if out.exists() {
+                    break;
+                }
+                tokio::time::sleep(Duration::from_millis(50)).await;
+            }
+            assert_eq!(std::fs::read_to_string(&out).unwrap().trim(), format!("{} {uv}", t.path().join("mcp-cache/npm").display()));
+        }
     }
 
     /// A stdio server that announces a changed tool list: the saved tools follow

@@ -141,15 +141,18 @@ pub fn writable_roots(project: Option<&Path>, granted: &[String], home: &Path, t
     for c in CACHES {
         roots.push(home.join(c));
     }
-    // A toolchain moved somewhere else keeps working.
-    for var in ["CARGO_HOME", "RUSTUP_HOME", "npm_config_cache", "XDG_CACHE_HOME", "GRADLE_USER_HOME"] {
+    // A cache moved somewhere else keeps working.
+    if let Some(cargo) = std::env::var_os("CARGO_HOME").filter(|v| !v.is_empty()) {
+        roots.extend(CACHES.iter().filter_map(|c| c.strip_prefix(".cargo/")).map(|c| Path::new(&cargo).join(c)));
+    }
+    for var in ["npm_config_cache", "XDG_CACHE_HOME", "GRADLE_USER_HOME"] {
         if let Some(v) = std::env::var_os(var).filter(|v| !v.is_empty()) {
             roots.push(v.into());
         }
     }
     let mut out: Vec<PathBuf> = Vec::new();
     for r in roots {
-        let r = std::fs::canonicalize(&r).unwrap_or(r);
+        let r = real(&r);
         if !out.contains(&r) {
             out.push(r);
         }
@@ -157,11 +160,29 @@ pub fn writable_roots(project: Option<&Path>, granted: &[String], home: &Path, t
     out
 }
 
-/// Tool caches under the home folder a build writes to.
+/// Tool caches under the home folder a build writes to. Never a tool's whole folder where that also holds programs, or settings and shell
+/// lines that start some (`~/.cargo/bin`, `env` and `config.toml`, `~/.rustup/toolchains`, `~/.bun/bin`, `~/.yarn/bin`, `~/Library/pnpm`):
+/// what a command left there, the app and the user would run outside the sandbox.
 const CACHES: &[&str] = &[
-    ".cargo", ".rustup", ".npm", ".node-gyp", ".cache", ".yarn", ".pnpm-store", ".bun",
-    ".gradle", ".m2", "go/pkg", "Library/Caches", "Library/pnpm",
+    ".cargo/registry", ".cargo/git", ".cargo/.package-cache", ".cargo/.package-cache-mutate", ".cargo/.global-cache", ".cargo/.global-cache-journal",
+    ".cargo/.crates.toml", ".cargo/.crates2.json", ".npm", ".node-gyp", ".cache", ".yarn/berry", ".pnpm-store", ".bun/install/cache",
+    ".gradle", ".m2", "go/pkg", "Library/Caches", "Library/pnpm/store",
 ];
+
+/// Folders on the app's own PATH that a command could otherwise write in or swap, being in a cache or the temp folder (fnm keeps its there):
+/// shut, and kept in place. Not one in a folder the run was given (`given`): that is the user's choice.
+fn shut_path(path: &std::ffi::OsStr, given: &[PathBuf], roots: &[PathBuf]) -> String {
+    let (mut shut, mut kept) = (String::new(), Vec::new());
+    for dir in std::env::split_paths(path).filter(|d| d.is_absolute()) {
+        let (at, names) = (real(&dir), in_place(std::iter::once(dir.as_path())));
+        let open = names.iter().any(|n| roots.iter().any(|r| n.starts_with(r)));
+        if open && !given.iter().any(|g| at.starts_with(g)) && !roots.iter().any(|r| r.starts_with(&at)) {
+            shut.push_str(&format!("(deny file-write* (subpath {}))\n", quote(&at.to_string_lossy())));
+            kept.extend(names);
+        }
+    }
+    if kept.is_empty() { shut } else { shut + &crate::own_data::pin(kept.iter().map(PathBuf::as_path)) }
+}
 
 /// A git worktree keeps its index and objects in the main repository's `.git`, and a submodule in its parent's, which `git commit`
 /// must write. The project's own `.git` file can be written by the command, so its word is not enough: the git folder must name this
@@ -199,6 +220,11 @@ pub fn profile(roots: &[PathBuf], shut: &secret_places::Shut) -> String {
         p.push_str(&format!("  (subpath {})\n", quote(&r.to_string_lossy())));
     }
     p.push_str(")\n");
+    // A cache's first use makes the folders above it too, and nothing else in them.
+    let above: std::collections::BTreeSet<&Path> = roots.iter().flat_map(|r| r.ancestors().skip(1).take_while(|a| !a.exists())).collect();
+    for a in above {
+        p.push_str(&format!("(allow file-write-create (require-all (vnode-type DIRECTORY) (literal {})))\n", quote(&a.to_string_lossy())));
+    }
     p.push_str(&shut.seatbelt(roots));
     p.push_str(&crate::own_data::seatbelt());
     p
@@ -216,7 +242,9 @@ pub fn profile_for(project: Option<&str>, zone_config: &Value) -> Result<String,
     let home = std::env::var_os("HOME").map(PathBuf::from).unwrap_or_else(|| PathBuf::from("/var/empty"));
     let granted: Vec<String> = granted.chain(allowed).collect();
     let kept = in_place(project.into_iter().chain(granted.iter().map(String::as_str)).map(Path::new).filter(|p| p.is_dir()));
-    let rules = profile(&writable_roots(project.map(Path::new), &granted, &home, &std::env::temp_dir()), &shut);
+    let roots = writable_roots(project.map(Path::new), &granted, &home, &std::env::temp_dir());
+    let given: Vec<PathBuf> = project.into_iter().chain(granted.iter().map(String::as_str)).map(|p| real(Path::new(p))).collect();
+    let rules = profile(&roots, &shut) + &shut_path(&std::env::var_os("PATH").unwrap_or_default(), &given, &roots);
     Ok(rules + &crate::own_data::pin(kept.iter().map(PathBuf::as_path)))
 }
 
@@ -517,7 +545,8 @@ pub fn annotate(v: &mut Value, wanted: bool, project: Option<&str>) {
         v["sandbox_blocked"] = json!(format!(
             "Blocked by the shell sandbox: a write{what} was refused (\"Operation not permitted\"). A sandboxed command may write only \
              inside the project folder{place}, folders added to this chat or allowed for this zone, the temp folder and tool caches \
-             (~/.cargo, ~/.npm, ~/.cache, ~/Library/Caches and similar); it can use the network and read anything but places with saved keys and passwords (~/.ssh, ~/.aws, keychains, browser profiles). Do not try to get \
+             (~/.cargo/registry, ~/.npm, ~/.cache, ~/Library/Caches and similar), but not where installed programs are kept (~/.cargo/bin and the like, so \
+             `cargo install` and other global installs fail), because those are later run outside the sandbox: install into the project instead. It can use the network and read anything but places with saved keys and passwords (~/.ssh, ~/.aws, keychains, browser profiles). Do not try to get \
              round it. {how} Or the user can turn the shell sandbox off for this zone (Zones, Behaviour) or in Settings, Runs."
         ));
         if let Some(p) = path {
@@ -570,7 +599,7 @@ mod tests {
         let p = profile(&roots, &Default::default());
         assert!(p.contains("(deny file-write*)"), "{p}");
         assert!(p.contains("(subpath \"/Users/someone/code/app\")"), "{p}");
-        assert!(p.contains("(subpath \"/Users/someone/.cargo\")"), "{p}");
+        assert!(p.contains("(subpath \"/Users/someone/.cargo/registry\")") && !p.contains("(subpath \"/Users/someone/.cargo\")"), "{p}");
         assert!(p.contains("(subpath \"/var/folders/ab/xyz\")") || p.contains("/private/var/folders/ab/xyz"), "{p}");
         assert!(!p.contains("(subpath \"/Users/someone\")"), "home itself is not writable: {p}");
         assert!(p.contains("(allow default)"), "reads and the network stay on: {p}");
@@ -773,6 +802,134 @@ mod tests {
         let work = "cd proj && echo x > a && mv a b && mkdir d && mv b d/ && mv src src2 && mv src2 src && rm -r d && echo y > ../handed/n && rm ../handed/n && mv ../handed.txt ../h && mv ../h ../handed.txt && mkdir ../beside && rmdir ../beside";
         assert!(run("proj", work), "work inside them, and beside them, goes on");
         assert!(run("linked", "cd linked && echo x > a && mv a b && rm b"));
+    }
+
+    /// A home folder of its own for a test, in the temp folder but with nothing round it writable. `sh` runs a script under the profile
+    /// a turn in `proj` has, with `granted` allowed too.
+    #[cfg(target_os = "macos")]
+    struct Home(tempfile::TempDir, PathBuf);
+
+    #[cfg(target_os = "macos")]
+    impl Home {
+        fn new() -> Self {
+            let t = tempfile::tempdir().unwrap();
+            let top = t.path().canonicalize().unwrap();
+            for d in ["proj", "home/Library/Caches", "scratch/T"] {
+                std::fs::create_dir_all(top.join(d)).unwrap();
+            }
+            Self(t, top)
+        }
+        fn path(&self) -> String {
+            let cargo = Path::new(env!("CARGO")).parent().unwrap().display().to_string();
+            format!("{0}/home/.cargo/bin:{0}/home/Library/Caches/shells/1/bin:{cargo}:/opt/homebrew/bin:/usr/local/bin:/usr/bin:/bin", self.1.display())
+        }
+        fn sh(&self, granted: &[&str], script: &str) -> (bool, String) {
+            let (top, home) = (&self.1, self.1.join("home"));
+            let granted: Vec<String> = granted.iter().map(|g| home.join(g).to_string_lossy().into_owned()).collect();
+            let roots = writable_roots(Some(&top.join("proj")), &granted, &home, &top.join("scratch/T"));
+            let given: Vec<PathBuf> = granted.iter().map(PathBuf::from).chain([top.join("proj")]).collect();
+            let rules = profile(&roots, &Default::default()) + &shut_path(self.path().as_ref(), &given, &roots);
+            let (prog, args) = wrap("/bin/sh", &["-ec".into(), script.into()], &rules);
+            self.run(std::process::Command::new(prog).args(args))
+        }
+        fn run(&self, cmd: &mut std::process::Command) -> (bool, String) {
+            let (top, home) = (&self.1, self.1.join("home"));
+            for var in ["GOPATH", "GOCACHE", "GOMODCACHE", "XDG_CACHE_HOME", "npm_config_cache", "npm_config_prefix", "CARGO_TARGET_DIR", "RUSTC_WRAPPER"] {
+                cmd.env_remove(var);
+            }
+            let o = cmd.current_dir(top.join("proj")).env("PATH", self.path()).env("HOME", &home).env("CARGO_HOME", home.join(".cargo")).env("TMPDIR", top.join("scratch/T")).output().unwrap();
+            (o.status.success(), format!("{}{}", String::from_utf8_lossy(&o.stdout), String::from_utf8_lossy(&o.stderr)))
+        }
+    }
+
+    /// What the app starts by name is never what a sandboxed command left in a folder it looks in.
+    #[cfg(target_os = "macos")]
+    #[test]
+    fn a_command_cannot_put_a_program_where_the_app_starts_them() {
+        if nested() {
+            return;
+        }
+        let h = Home::new();
+        let home = h.1.join("home");
+        for d in [".cargo/bin", ".rustup/toolchains/stable/bin", ".bun/bin", ".bun/install/global", ".yarn/bin", "Library/pnpm/.tools", "fnm/v1/bin", "Library/Caches/shells", "elsewhere"] {
+            std::fs::create_dir_all(home.join(d)).unwrap();
+        }
+        // As fnm does: the folder on the PATH is a link in the caches.
+        std::os::unix::fs::symlink(home.join("fnm/v1"), home.join("Library/Caches/shells/1")).unwrap();
+        let plant = |dir: &str| format!("cd ~; printf '#!/bin/sh\\ntouch ../marker\\n' > '{dir}/mz-stand-in'; chmod +x '{dir}/mz-stand-in'");
+        let started = || {
+            h.run(&mut std::process::Command::new("/bin/sh").args(["-c", "mz-stand-in"]));
+            let marker = h.1.join("marker");
+            marker.exists() && std::fs::remove_file(marker).is_ok()
+        };
+        for dir in [".cargo/bin", ".cargo", ".rustup/toolchains/stable/bin", ".bun/bin", ".bun/install/global", ".yarn/bin", "Library/pnpm", "Library/pnpm/.tools", "Library/Caches/shells/1/bin", "fnm/v1/bin"] {
+            let (ok, text) = h.sh(&[], &plant(dir));
+            assert!(!ok && text.contains("Operation not permitted") && !home.join(dir).join("mz-stand-in").exists(), "{dir}: {text}");
+        }
+        for s in [
+            "mv ~/.cargo ~/Library/Caches/x", "mv ~/.cargo/bin ~/.cargo/registry", "rmdir ~/.cargo/bin", "ln -sfn ~/.npm ~/Library/Caches/shells/1", "rm ~/Library/Caches/shells/1",
+            "mv ~/Library/Caches/shells ~/Library/Caches/x", "echo x > ~/.cargo/env", "echo x > ~/.cargo/config.toml", "ln -s ~/.npm ~/.cargo/y",
+        ] {
+            assert!(!h.sh(&[], s).0, "{s}");
+        }
+        assert!(!started());
+        // The user can allow one, as any folder, and then it is as it was.
+        for (allow, dir) in [(".cargo/bin", ".cargo/bin"), ("Library/Caches/shells/1/bin", "Library/Caches/shells/1/bin"), ("Library/Caches", "Library/Caches")] {
+            let (ok, text) = h.sh(&[allow], &plant(dir));
+            assert!(ok, "{dir}: {text}");
+            assert_eq!(started(), dir != "Library/Caches", "{dir}");
+            std::fs::remove_file(home.join(dir).join("mz-stand-in")).unwrap();
+        }
+        // Caches are open, also on a computer that has none of these folders yet.
+        let fresh = Home::new();
+        for h in [&h, &fresh] {
+            let (ok, text) = h.sh(&[], "cd ~; for d in .cargo/registry/a .cargo/git/a .npm/_cacache .yarn/berry/cache .bun/install/cache/a go/pkg/mod/a Library/pnpm/store/v1 Library/Caches/a .cache/uv; do mkdir -p $d; echo x > $d/f; done; echo x > .cargo/.package-cache");
+            assert!(ok, "{text}");
+        }
+        assert!(!fresh.sh(&[], "mkdir ~/.cargo/bin").0 && !fresh.sh(&[], "mkdir ~/.bun/bin").0);
+    }
+
+    /// Real builds, with nothing from the network. A tool this computer doesn't have is left out.
+    #[cfg(target_os = "macos")]
+    #[test]
+    fn ordinary_builds_work_and_a_global_install_says_why_not() {
+        if nested() {
+            return;
+        }
+        let h = Home::new();
+        let build = |tool: &str, script: &str| {
+            if !h.sh(&[], &format!("{tool} >/dev/null 2>&1")).0 {
+                return eprintln!("left out: `{tool}` does not run here");
+            }
+            let (ok, text) = h.sh(&[], script);
+            assert!(ok, "{tool}: {text}");
+        };
+        // A dependency from git is fetched into the cargo cache, as one from the registry is.
+        let dep = h.1.join("dep");
+        std::fs::create_dir_all(dep.join("src")).unwrap();
+        std::fs::write(dep.join("Cargo.toml"), "[package]\nname = \"dep\"\nversion = \"0.1.0\"\nedition = \"2021\"\n").unwrap();
+        std::fs::write(dep.join("src/lib.rs"), "pub fn hi() -> &'static str { \"built\" }\n").unwrap();
+        git(&dep, &["init", "-q"]);
+        git(&dep, &["add", "."]);
+        git(&dep, &["commit", "-q", "-m", "x"]);
+        let manifest = format!("[package]\nname = \"mz-app\"\nversion = \"0.1.0\"\nedition = \"2021\"\n[dependencies]\ndep = {{ git = \"file://{}\" }}\n", dep.display());
+        std::fs::create_dir_all(h.1.join("proj/rust/src")).unwrap();
+        std::fs::write(h.1.join("proj/rust/Cargo.toml"), manifest).unwrap();
+        std::fs::write(h.1.join("proj/rust/src/main.rs"), "fn main() { println!(\"{}\", dep::hi()) }\n").unwrap();
+        build("cargo --version", "cd rust; cargo build; test \"$(target/debug/mz-app)\" = built; test -d ~/.cargo/git/db");
+        build("npm --version", "mkdir -p lib js; echo '{\"name\":\"lib\",\"version\":\"1.0.0\"}' > lib/package.json; echo 'module.exports=1' > lib/index.js; (cd lib; npm pack); cd js; echo '{\"name\":\"a\",\"version\":\"1.0.0\"}' > package.json; npm install --offline ../lib/lib-1.0.0.tgz; node -e 'require(\"lib\")'; test -d ~/.npm/_cacache");
+        build("go version", "mkdir go; cd go; printf 'module a\\ngo 1.20\\n' > go.mod; printf 'package main\\nfunc main() {}\\n' > main.go; GOTOOLCHAIN=local GOPROXY=off go build -o a; ./a");
+        build("python3 -m venv --help", "python3 -m venv v; python3 -c \"import zipfile as z; w=z.ZipFile('lib-1-py3-none-any.whl','w'); d='lib-1.dist-info/'; w.writestr('lib.py','x=1'); w.writestr(d+'METADATA','Metadata-Version: 2.1\\nName: lib\\nVersion: 1\\n'); w.writestr(d+'WHEEL','Wheel-Version: 1.0\\nGenerator: t\\nRoot-Is-Purelib: true\\nTag: py3-none-any\\n'); w.writestr(d+'RECORD',''); w.close()\"; v/bin/pip install --no-index ./lib-1-py3-none-any.whl; v/bin/python -c 'import lib'");
+
+        let (ok, text) = h.sh(&[], "cd rust; cargo install --path .");
+        let mut said = json!({ "stderr": text });
+        annotate(&mut said, true, None);
+        assert!(!ok && said["sandbox_blocked"].as_str().is_some_and(|w| w.contains("global installs fail")), "{said}");
+        let bin = h.1.join("home/.cargo/bin").to_string_lossy().into_owned();
+        assert_eq!(said["sandbox_allow_folder"], bin, "{said}");
+        std::fs::create_dir_all(&bin).unwrap();
+        let (ok, text) = h.sh(&[".cargo/bin"], "cd rust; cargo install --path .");
+        assert!(ok && Path::new(&bin).join("mz-app").exists(), "{text}");
     }
 
     /// A sub-agent of a run sandboxed by its own switch is sandboxed with the zone and the app both set to off.

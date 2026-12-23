@@ -114,7 +114,7 @@ impl AppState {
 
         // Process-global MCP manager: owns live server connections + status, and
         // looks up server/tool config from the same pool.
-        crate::mcp::init(db.clone(), http.clone());
+        crate::mcp::init(db.clone(), http.clone(), &app_data_dir);
 
         Ok(Self {
             db,
