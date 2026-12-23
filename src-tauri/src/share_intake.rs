@@ -16,7 +16,7 @@ pub struct SharedFile {
     pub b64: String,
 }
 
-/// `action` is "chat", "board" or "share"; absent when nothing is waiting.
+/// `action` is "chat", "board", "share", "install" or "pair"; absent when nothing is waiting.
 #[derive(Debug, Default, Serialize, Deserialize, PartialEq)]
 #[serde(default)]
 pub struct Launch {
@@ -42,11 +42,12 @@ pub fn plugin() -> tauri::plugin::TauriPlugin<tauri::Wry> {
 
 /// The pending share or shortcut, once. Called by the page itself (not through a paired computer): this is the phone's.
 #[tauri::command]
-pub async fn take_share_intake(_app: tauri::AppHandle) -> Result<Launch, String> {
+#[cfg_attr(not(target_os = "android"), allow(unused_variables))]
+pub async fn take_share_intake(_app: tauri::AppHandle, pair_only: Option<bool>) -> Result<Launch, String> {
     #[cfg(target_os = "android")]
     {
         let Some(h) = HANDLE.get().cloned() else { return Ok(Launch::default()) };
-        let v = tauri::async_runtime::spawn_blocking(move || h.run_mobile_plugin::<serde_json::Value>("take", ()))
+        let v = tauri::async_runtime::spawn_blocking(move || h.run_mobile_plugin::<serde_json::Value>("take", serde_json::json!({ "pairOnly": pair_only == Some(true) })))
             .await
             .map_err(|e| e.to_string())?
             .map_err(|e| e.to_string())?;

@@ -51,7 +51,8 @@ import {
 import { discoverDesktops, type FoundDesktop } from "@/lib/remote/discovery";
 import { browserDeviceName } from "@/lib/remote/mapping";
 import { ErrorNote } from "@/components/common/ErrorNote";
-import { isPhoneApp, setPhoneMode } from "@/lib/remote/phone";
+import { isPhoneApp, phoneStandalone, setPhoneMode } from "@/lib/remote/phone";
+import { activeConnection, hostOf } from "@/lib/remote/connections";
 
 /** What the desktop should call this device. Editable, because "Pixel 8" is a
  *  better answer than a model number and "my phone" is a better one still. */
@@ -77,14 +78,19 @@ function platform(): string {
 
 type Step = "computers" | "code" | "name";
 
-export function PairingScreen({ onPaired }: { onPaired: () => void }) {
+export function PairingScreen({ onPaired, link, onCancel }: {
+  onPaired: () => void;
+  /** A `multizone://pair` link the phone was opened with: filled in as a paste would be, nothing sent until Pair. */
+  link?: string;
+  onCancel?: () => void;
+}) {
   // A browser that loaded the UI from the desktop already knows its address.
   const fixed = browserRemoteOrigin();
   if (fixed) return <Frame><PairBrowser baseUrl={fixed} onPaired={onPaired} /></Frame>;
-  return <PairPhone onPaired={onPaired} />;
+  return <PairPhone onPaired={onPaired} link={link} onCancel={onCancel} />;
 }
 
-function PairPhone({ onPaired }: { onPaired: () => void }) {
+function PairPhone({ onPaired, link, onCancel }: { onPaired: () => void; link?: string; onCancel?: () => void }) {
   const [saved, setSaved] = useState<SavedConnection[]>(() => listConnections());
   const [step, setStep] = useState<Step>("computers");
   const [baseUrl, setBaseUrl] = useState("");
@@ -95,7 +101,7 @@ function PairPhone({ onPaired }: { onPaired: () => void }) {
 
   // A saved computer is one tap. The wizard is for adding a new one, and
   // starting on it when there is a list would be starting on the rare case.
-  const [adding, setAdding] = useState(() => listConnections().length === 0);
+  const [adding, setAdding] = useState(() => !!link || listConnections().length === 0);
 
   function reset() {
     setStep("computers");
@@ -111,7 +117,9 @@ function PairPhone({ onPaired }: { onPaired: () => void }) {
   const backTo: (() => void) | null =
     step === "code"
       ? () => setStep("computers")
-      : adding && saved.length > 0 && step === "computers"
+      : link && step === "computers"
+        ? (onCancel ?? null)
+        : adding && saved.length > 0 && step === "computers"
         ? () => setAdding(false)
         : null;
   useBackDismiss(backTo !== null, () => backTo?.());
@@ -141,7 +149,7 @@ function PairPhone({ onPaired }: { onPaired: () => void }) {
   }
 
   return (
-    <Frame>
+    <Frame fromLink={!!link}>
       <Steps current={step} />
       {error && (
         <div className="mb-4 flex items-start gap-2 rounded-lg border border-[var(--color-danger)]/50 bg-[var(--color-danger)]/5 px-3 py-2.5 text-sm">
@@ -156,7 +164,9 @@ function PairPhone({ onPaired }: { onPaired: () => void }) {
           setBaseUrl={setBaseUrl}
           onLinkCode={setLinkCode}
           onError={setError}
-          onBack={saved.length > 0 ? () => setAdding(false) : undefined}
+          link={link}
+          onCancel={onCancel}
+          onBack={!link && saved.length > 0 ? () => setAdding(false) : undefined}
           onNext={() => {
             setError(null);
             setStep("code");
@@ -190,7 +200,7 @@ function PairPhone({ onPaired }: { onPaired: () => void }) {
   );
 }
 
-function Frame({ children }: { children: React.ReactNode }) {
+function Frame({ children, fromLink }: { children: React.ReactNode; fromLink?: boolean }) {
   return (
     <div className="flex h-full w-full items-start justify-center overflow-y-auto bg-[var(--color-bg)] px-5 py-10 text-[var(--color-text)]">
       <div className="w-full max-w-sm">
@@ -201,7 +211,7 @@ function Frame({ children }: { children: React.ReactNode }) {
         )}
         {children}
         {/* The way back from "Connect to my computer" (0.24): the phone works on its own too. */}
-        {isPhoneApp() && (
+        {isPhoneApp() && !fromLink && (
           <button
             onClick={() => void setPhoneMode("standalone")}
             className="mz-tap mt-8 w-full rounded-lg border border-[var(--color-border)] px-4 py-3 text-sm"
@@ -398,9 +408,13 @@ function FindComputer({
   onError,
   onBack,
   onNext,
+  link,
+  onCancel,
 }: {
+  link?: string;
+  onCancel?: () => void;
   baseUrl: string;
-  setBaseUrl: (v: string) => void;
+  setBaseUrl: React.Dispatch<React.SetStateAction<string>>;
   onLinkCode: (code: string | null) => void;
   onError: (e: string | null) => void;
   onBack?: () => void;
@@ -418,8 +432,8 @@ function FindComputer({
       const list = await discoverDesktops();
       setFound(list);
       // Nothing to choose between: take the only answer rather than making
-      // somebody tap a list of one.
-      if (list.length === 1) setBaseUrl(list[0].baseUrl);
+      // somebody tap a list of one. Never over an address already typed, pasted or linked.
+      if (list.length === 1) setBaseUrl((typed) => typed || list[0].baseUrl);
     } catch (e: any) {
       // Not an error the user has to act on — the manual field below is right
       // there, and works on every network discovery does not.
@@ -436,6 +450,16 @@ function FindComputer({
   useEffect(() => {
     void scan();
   }, [scan]);
+
+  // The link goes through the same path as a paste of it.
+  useEffect(() => {
+    if (link) commitManual(link);
+    // eslint-disable-next-line react-hooks/exhaustive-deps -- once per link
+  }, [link]);
+  const asked = link ? parsePairingLink(link)?.baseUrl : undefined;
+  const paired = activeConnection() ?? listConnections()[0];
+  // Pairing replaces any saved pairing for that address, not only the one in use.
+  const known = listConnections().some((c) => c.baseUrl === asked);
 
   function commitManual(value: string) {
     const link = parsePairingLink(value);
@@ -455,6 +479,17 @@ function FindComputer({
 
   return (
     <>
+      {asked && (
+        <div role="status" className="mb-5 rounded-lg border border-[var(--color-accent)] px-3.5 py-3 text-sm [overflow-wrap:anywhere]">
+          A link asks to pair this phone with <strong>{hostOf(asked)}</strong>. Press Pair only if that is your computer.
+          {known
+            ? " This phone is already paired with it; pairing again replaces that pairing."
+            : paired
+              ? ` This phone is paired with ${paired.label}; pairing switches it to the new computer and keeps ${paired.label} in your list.`
+              : ""}
+          {phoneStandalone() && " It works on its own now; after pairing it works from that computer."}
+        </div>
+      )}
       <p className="mb-5 text-sm leading-relaxed text-[var(--color-text-muted)]">
         MultiZone runs on your computer and this is a window onto it. On the computer, open{" "}
         <span className="text-[var(--color-text)]">Settings → Phone &amp; remote</span> and tap{" "}
@@ -482,7 +517,10 @@ function FindComputer({
         {found.map((d) => (
           <button
             key={d.baseUrl}
-            onClick={() => setBaseUrl(d.baseUrl)}
+            onClick={() => {
+              if (d.baseUrl !== baseUrl) onLinkCode(null); // a linked code belongs to the linked computer
+              setBaseUrl(d.baseUrl);
+            }}
             className={`flex items-center gap-3 rounded-lg border px-3.5 py-3 text-left ${
               baseUrl === d.baseUrl
                 ? "border-[var(--color-accent)] bg-[var(--color-accent)]/10"
@@ -529,12 +567,17 @@ function FindComputer({
             <ArrowLeft size={15} /> Back
           </button>
         )}
+        {link && (
+          <button onClick={onCancel} className="rounded-lg border border-[var(--color-border)] px-4 py-3.5 text-sm">
+            Cancel
+          </button>
+        )}
         <button
           onClick={onNext}
           disabled={!baseUrl}
           className="flex flex-1 items-center justify-center gap-2 rounded-lg bg-[var(--color-accent-fill)] px-4 py-3.5 text-base font-medium text-[var(--color-on-accent)] disabled:opacity-40"
         >
-          Next <ArrowRight size={17} />
+          {asked && baseUrl === asked ? "Pair" : "Next"} <ArrowRight size={17} />
         </button>
       </div>
     </>

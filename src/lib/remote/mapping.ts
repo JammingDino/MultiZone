@@ -226,6 +226,22 @@ export function parsePairingLink(
 }
 
 /**
+ * A pairing link another app or web page sent the phone. Stricter than a paste, since anyone can write one: null for
+ * anything long, or whose host is more than a plain name or address, or whose port or code is not a number.
+ */
+export function incomingPairLink(link: string): { baseUrl: string; code: string | null } | null {
+  if (link.length > 300 || !/^multizone:\/\/pair\/?\?/.test(link)) return null;
+  const q = new URLSearchParams(link.slice(link.indexOf("?") + 1));
+  const host = q.get("host") ?? "";
+  const port = q.get("port") ?? "8765";
+  const code = q.get("code");
+  if (host.length > 253 || !/^[a-z0-9-]+(\.[a-z0-9-]+)*\.?$/i.test(host)) return null;
+  if (!/^\d{1,5}$/.test(port) || Number(port) < 1 || Number(port) > 65535) return null;
+  if (code !== null && !/^\d{6}$/.test(code)) return null;
+  return parsePairingLink(link);
+}
+
+/**
  * Turn a failed response into the message a Tauri command would have thrown, so
  * every `catch (e) { e.message }` in the app keeps working unchanged.
  */
