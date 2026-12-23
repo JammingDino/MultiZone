@@ -9,7 +9,7 @@ import type { ShortcutAction } from "./shortcuts.ts";
 
 /** What can take keyboard focus, before visibility and tabindex are checked. */
 export const FOCUSABLE =
-  "button:not(:disabled), [href], input:not(:disabled):not([type='hidden']), select:not(:disabled), textarea:not(:disabled), [tabindex]";
+  "button:not(:disabled), [href], input:not(:disabled):not([type='hidden']), select:not(:disabled), textarea:not(:disabled), summary, [tabindex]";
 
 /** Surfaces a global shortcut toggles, and whether each is open right now. */
 export type OpenSurfaces = {
@@ -79,11 +79,44 @@ export function typeaheadIndex(labels: string[], from: number, query: string): n
   return -1;
 }
 
-/** Visible, Tab-reachable elements inside `root`, in document order. */
+/** Letters typed in a menu within this long of each other make one word. */
+const TYPEAHEAD_MS = 700;
+let typed = { text: "", at: 0 };
+
+/** A letter pressed in a menu: the item it jumps to (item `i` has the focus), or null for any other key and for no match. */
+export function typeahead(e: { key: string; timeStamp: number }, items: { textContent: string | null }[], i: number): number | null {
+  if (e.key.length !== 1 || e.key === " ") return null;
+  typed = { text: (e.timeStamp - typed.at < TYPEAHEAD_MS ? typed.text : "") + e.key, at: e.timeStamp };
+  const hit = typeaheadIndex(items.map((el) => el.textContent ?? ""), i, typed.text);
+  return hit === -1 ? null : hit;
+}
+
+/** On screen and switched on: not in a closed fold, nor in a tab behind another. */
+export const drawn = (el: HTMLElement) =>
+  !(el as HTMLButtonElement).disabled && el.getClientRects().length > 0 && el.checkVisibility?.({ visibilityProperty: true }) !== false;
+export const tabbable = (el: HTMLElement) => el.tabIndex >= 0 && drawn(el);
+
+/** The tabbable elements inside `root`, in document order. */
 export function tabbables(root: HTMLElement): HTMLElement[] {
-  return [...root.querySelectorAll<HTMLElement>(FOCUSABLE)].filter(
-    (el) => el.tabIndex >= 0 && el.getClientRects().length > 0,
-  );
+  return [...root.querySelectorAll<HTMLElement>(FOCUSABLE)].filter(tabbable);
+}
+
+/** Tab and Shift+Tab go round the controls of a dialog or menu instead of out to the page behind it. */
+export function wrapTab(e: KeyboardEvent | ReactKeyboardEvent<HTMLElement>, panel: HTMLElement) {
+  if (e.key !== "Tab" || e.defaultPrevented || e.ctrlKey || e.metaKey || e.altKey || !panel.contains(e.target as Node)) return;
+  const items = tabbables(panel);
+  if (!items.length) return e.preventDefault();
+  // By position, not index: focus can sit on something Tab skips (a
+  // radio that is not the group's stop, the panel itself).
+  const a = document.activeElement ?? panel;
+  const after = (el: Element) => !!(a.compareDocumentPosition(el) & Node.DOCUMENT_POSITION_FOLLOWING);
+  const wrap = e.shiftKey
+    ? !items.some((el) => el !== a && !after(el)) && items[items.length - 1]
+    : !items.some((el) => el !== a && after(el)) && items[0];
+  if (wrap) {
+    e.preventDefault();
+    wrap.focus();
+  }
 }
 
 /**
@@ -135,18 +168,25 @@ export function acceleratorOf(e: { key: string; code: string; altKey: boolean; c
 export const imeEnter = (e: { key: string; isComposing?: boolean; keyCode?: number }): boolean =>
   e.key === "Enter" && (e.isComposing === true || e.keyCode === 229);
 
-/** After a press that removes its own button, focus falls to the page. For someone moving with Tab
- * (main.tsx sets data-keys), put it back on the first of these that shows. */
-export function focusBack(selector: string) {
-  if (typeof document === "undefined" || document.documentElement.dataset.keys === undefined) return;
-  setTimeout(() => {
-    if (document.activeElement !== document.body) return;
-    [...document.querySelectorAll<HTMLElement>(selector)].find((el) => el.getClientRects().length)?.focus();
+/** Whether the last thing pressed was a key, not a mouse, pen or finger (`keepFocus` keeps it). */
+export const lastPress = { key: false };
+
+/** After a press that removes its own button, focus falls to the page. For someone at the keyboard,
+ * put it back on the first of these that shows; with `move`, also from where it is now. */
+export function focusBack(selector: string, move = false) {
+  if (typeof document === "undefined" || !lastPress.key) return;
+  // What takes the focus may still be on its way (a chat being opened): it is looked for a few times.
+  const look = (more: number) => setTimeout(() => {
+    if (!move && document.activeElement !== document.body) return;
+    const el = [...document.querySelectorAll<HTMLElement>(selector)].find((el) => el.getClientRects().length && el.checkVisibility?.() !== false);
+    el?.focus();
+    if (more && (!el || document.activeElement !== el)) look(more - 1); // not there yet, or still switched off
   }, 100);
+  look(5);
 }
 
-/** After stopping or answering: back to that chat's composer. */
-export const backToComposer = (chatId: string) => focusBack(`[data-composer="${chatId}"]`);
+/** After stopping, answering or stepping to a chat: that chat's composer, or the approval card in its place. */
+export const backToComposer = (chatId: string, move = false) => focusBack(`[data-composer="${chatId}"], [data-approval-key^="${chatId}"][tabindex]`, move);
 
 /** Ctrl+Enter (Cmd on a Mac) in a box it sends or finishes. Elsewhere it maximizes the pane, so a box that uses it takes it. */
 export const isModEnter = (e: { key: string; ctrlKey: boolean; metaKey: boolean; shiftKey: boolean; altKey: boolean }) =>

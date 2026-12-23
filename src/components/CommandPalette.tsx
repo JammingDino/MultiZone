@@ -44,6 +44,7 @@ import { useDialogFocus } from "@/lib/useDialogFocus";
 import { getZoneIcon } from "@/lib/zoneIcons";
 import * as api from "@/lib/tauri";
 import { byId } from "@/lib/byId";
+import { backToComposer } from "@/lib/keyboard";
 import { useZoneModel } from "@/lib/useZoneModel";
 import { runParams, type SavedRun } from "@/lib/types";
 import { TABS } from "@/components/Workspace/WorkspacePanel";
@@ -239,7 +240,8 @@ function Palette() {
     // Until something is typed, archived chats aren't offered; a search finds them, marked.
     const gone = goneChats(chats, projects);
     for (const c of asked ? chats : liveChats(chats, projects).slice(0, SHOWN + 1)) {
-      if (c.id === activeChatId) continue;
+      // Typed for, the open chat is offered too: another tab may be in front of it.
+      if (!asked && c.id === activeChatId) continue;
       const parent = byId(chats, c.parentChatId)?.title;
       const project = projects.find((p) => p.id === c.projectId)?.name;
       out.push({
@@ -248,7 +250,7 @@ function Palette() {
         detail: [gone.has(c.id) && "Archived", parent ? `in ${parent}` : project].filter(Boolean).join(" · ") || undefined,
         group: "Chats",
         icon: <MessageSquare size={14} />,
-        run: go(() => void s.setActiveChat(c.id)),
+        run: go(() => { void s.setActiveChat(c.id); backToComposer(c.id, true); }),
       });
     }
 

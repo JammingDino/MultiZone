@@ -592,7 +592,7 @@ function TurnHistory({
           {FORK_SCOPES.map((sc) => (
             <button
               key={sc}
-              onClick={() => onScope(sc)}
+              aria-pressed={scope === sc} onClick={() => onScope(sc)}
               className={`w-full rounded px-1.5 py-1 text-left transition hover:bg-[var(--color-panel-hover)] ${
                 scope === sc ? "bg-[var(--color-panel-hover)]" : ""
               }`}

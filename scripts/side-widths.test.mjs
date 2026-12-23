@@ -12,7 +12,7 @@ import { sameLayout } from "../src/lib/trellisLayout.ts";
 const dir = mkdtempSync(join(tmpdir(), "mz-trellis-"));
 const file = join(dir, "trellis.mjs");
 const src = patchTrellis(readFileSync(new URL("../node_modules/@danfessler/trellis/dist/index.js", import.meta.url), "utf8"));
-writeFileSync(file, src.replace(`"@/lib/sideWidths"`, JSON.stringify(new URL("../src/lib/sideWidths.ts", import.meta.url).href)));
+writeFileSync(file, src.replace(/"@\/lib\/(\w+)"/g, (_, f) => JSON.stringify(new URL(`../src/lib/${f}.ts`, import.meta.url).href)));
 const { layoutRects } = await import(file);
 rmSync(dir, { recursive: true });
 

@@ -311,7 +311,7 @@ function QuizTab({ detail }: { detail: StudySetDetail }) {
             <button
               key={q.id}
               type="button"
-              onClick={() => {
+              aria-current={i === pos || undefined} onClick={() => {
                 setPos(i);
                 if (mode === "list") document.getElementById(`q-${q.id}`)?.scrollIntoView({ behavior: "smooth", block: "center" });
               }}

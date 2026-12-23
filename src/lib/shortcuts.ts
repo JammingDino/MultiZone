@@ -93,7 +93,7 @@ export const CONTEXTUAL_GROUPS: ShortcutGroup[] = [
       { keys: [MOD, "+"], description: "Make the pane bigger (wider, or taller when it is in a column of its own)" },
       { keys: [MOD, "−"], description: "Make the pane smaller" },
       { keys: [MOD, "0"], description: "Even out the panes (the sidebar and workspace keep their width)" },
-      { keys: ["F6"], description: "Go to the next pane; Shift+F6 the previous one" },
+      { keys: ["F6"], description: "Go to the next pane, or to a notice with Undo while there is one; Shift+F6 the previous pane" },
     ],
   },
   {

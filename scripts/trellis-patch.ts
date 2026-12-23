@@ -32,12 +32,17 @@
  * 5. The caret (23 Dec). Opening a tab focused the first control in it, which on the start page is a button above the
  *    message box: what you typed after New chat went nowhere until a space pressed that button. A chat and the start page
  *    now take the caret in their message box. Not by touch: the on-screen keyboard would come up with every chat you open.
+ *    A chat waiting for an approval has no box: its card takes it. Ctrl+Tab goes into the tab it picks (T264).
  * 6. The side columns (T259). Trellis gives every pane a share of its row, so the sidebar shrank and grew with the window.
  *    `--mz-sides` (set by Tiles: the sidebar's width, the workspace's, both in rem, and the rem in px) makes every row
  *    with a side column in it go by `sideRow` in src/lib/sideWidths.ts, on every frame of a resize. While a divider
  *    moves the panes are shares again, from what is on screen; a side column that is not at that divider can't be pushed
  *    (`mzHold`). Let go, a side column that ended at another width keeps that one, and the document says so (`mzSides`).
  *    A double-click on a side column's divider gives its usual width. Without the token, all as Trellis has it.
+ * 7. A pane's menu (T264): a letter jumps to an item, as in the app's own menus, a shortcut pressed in it does not act on the
+ *    panes behind it, Left only leaves a submenu, and leaving one goes back to the row that opened it.
+ * 8. The pane in front (T264). After Ctrl+W the next one closed another pane's tab: the focus was on a tab, and Trellis took
+ *    the first pane, the sidebar, for the one in front. It follows the focus now, and a pane that closes hands over to a chat.
  *
  * Each `from` must be in Trellis exactly once, or the build and scripts/trellis-patch.test.mjs fail: when Trellis moves,
  * read what changed there before updating these.
@@ -125,7 +130,7 @@ const EDITS: [from: string, to: string][] = [
   ],
   [`    d.dropLabel = "";\n    const setSlotFrom`, `    d.dropLabel = next?.kind === "dock" ? "Open beside" : "";\n    const setSlotFrom`],
   // 6. The side columns.
-  [`// src/model/tree.ts\n`, `import { SIDE_DEFAULT, sideKinds, sideRow, sideRule } from "@/lib/sideWidths";\n// src/model/tree.ts\n`],
+  [`// src/model/tree.ts\n`, `import { SIDE_DEFAULT, sideKinds, sideRow, sideRule } from "@/lib/sideWidths";\nimport { typeahead } from "@/lib/keyboard";\n// src/model/tree.ts\n`],
   [
     `  const mins = node.children.map((c) => metrics.min(c, node.axis));\n`,
     `  const mins = node.children.map((c) => metrics.min(c, node.axis));
@@ -252,10 +257,63 @@ const EDITS: [from: string, to: string][] = [
   [`      ...doc,\n      navigation: nav.serialize()\n`, `      ...doc,\n      navigation: nav.serialize(),\n      mzSides\n`],
   // 5. The caret.
   [
-    `    const target = record?.content.querySelector(\n`,
+    `    const target = record?.content.querySelector(
+      "[autofocus], iframe, input, textarea, select, button, [tabindex]:not([tabindex='-1'])"
+    );
+    if (target) target.focus({ preventScroll: true });
+    else
+      panelDoms`,
     `    if (record?.content.contains(document.activeElement)) return; // in it already: typing goes on where it was
-    const target = /^(chat:|@home$)/.test(viewId) && !matchMedia("(pointer: coarse)").matches && record?.content.querySelector("textarea[data-composer]") || record?.content.querySelector(\n`,
+    const caret = /^(chat:|@home$)/.test(viewId) && !matchMedia("(pointer: coarse)").matches ? [...record?.content.querySelectorAll("textarea[data-composer], [data-approval-key][tabindex]") ?? []] : [];
+    // The first that takes it: a hidden or switched-off one lets it fall on the page.
+    for (const target of [...caret, ...record?.content.querySelectorAll("[autofocus], iframe, input, textarea, select, button, [tabindex]:not([tabindex='-1'])") ?? []]) {
+      target.focus({ preventScroll: true });
+      if (document.activeElement === target) return;
+    }
+    // Still being drawn: a few frames more, then its tab.
+    if (record?.content.isConnected && tries < 12) lifetime.frame(() => moveFocusInto(viewId, tries + 1));
+    else
+      panelDoms`,
   ],
+  [`  function moveFocusInto(viewId) {\n`, `  function moveFocusInto(viewId, tries = 0) {\n`],
+  // Ctrl+Tab picked the tab and left the focus in the one it hid.
+  [`        selectAndFocus(viewId);\n        return;\n      }`, `        selectAndFocus(viewId);\n        focusView(viewId, true);\n        return;\n      }`],
+  // 8. The pane the keys act on is the one the focus is in, also when it is on a tab or a header button.
+  [
+    `    panelDoms.set(panelId, dom);\n    const d = dom;\n`,
+    `    panelDoms.set(panelId, dom);\n    const d = dom;\n    lifetime.listen(el, "focusin", () => { const p = findPanel(d.id); if (p) focusView(p.selected, false); });\n`,
+  ],
+  [
+    `      if (next) panelDoms.get(next.id)?.tabs.get(next.selected)?.el.focus({ preventScroll: true });
+      else root.focus({ preventScroll: true });
+    }
+    return true;`,
+    `      const tab = next && panelDoms.get(next.id)?.tabs.get(next.selected)?.el;
+      if (!tab) root.focus({ preventScroll: true });
+      else if (tabEl?.contains(active)) tab.focus({ preventScroll: true });
+      else focusView(next.selected, true);
+    }
+    return true;`,
+  ],
+  [
+    `panelOfView(doc, lastFocusFallback()) ?? panelsOf(doc.root)[0]`,
+    `panelOfView(doc, lastFocusFallback()) ?? panelsOf(doc.root).find((p) => !/^@(sidebar$|ws:)/.test(p.selected)) ?? panelsOf(doc.root)[0]`,
+  ],
+  // Read out in the order Tab goes: a pane's tabs, then what they show, though that lies elsewhere in the page.
+  [`      const reflow = reflowOf(panelId, !!(l || enter), bar);\n`, `      const reflow = reflowOf(panelId, !!(l || enter), bar);\n      setAttr(dom.el, "aria-owns", records.get(panel.selected)?.shell.id ?? null);\n`],
+  // 7. A pane's menu goes by the keys the app's own menus do.
+  [
+    `    const index = items.indexOf(document.activeElement);\n    const move = (to) => {`,
+    `    const index = items.indexOf(document.activeElement);
+    e.stopPropagation(); // the menu has the keyboard: nothing behind it acts on the same press
+    if (e.ctrlKey || e.metaKey) return e.preventDefault();
+    const hit = typeahead(e, items, index);
+    if (hit !== null) return items[hit].focus();
+    const move = (to) => {`,
+  ],
+  [`      case "ArrowLeft":\n      case "Escape":\n`, `      case "ArrowLeft":\n        if (!this.parent) return;\n      case "Escape":\n`],
+  [`      this.submenu?.close(false);\n      this.submenu = new _Menu(this.host);\n`, `      this.mzFrom = button;\n      this.submenu?.close(false);\n      this.submenu = new _Menu(this.host);\n`],
+  [`          parent.el?.querySelector("[aria-haspopup]")?.focus();\n`, `          parent.mzFrom?.focus();\n`],
   // 4. Maximize.
   [
     `var RectSpring = class {`,

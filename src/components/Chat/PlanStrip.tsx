@@ -268,7 +268,7 @@ export function PlanStrip({ chatId }: { chatId: string }) {
             )
           )}
           <button
-            onClick={() => setOpen(!open)}
+            aria-expanded={open} onClick={() => setOpen(!open)}
             aria-label={open ? "Collapse the plan" : "Expand the plan"}
             className={`rounded p-1 ${CHROME_QUIET}`}
           >
