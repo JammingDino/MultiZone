@@ -178,10 +178,10 @@ pub async fn approvals_for_chat(db: &SqlitePool, chat_id: &str) -> Option<String
     .flatten()
 }
 
-/// Whether a chat is asked less, or kept from less, under the approval rules `to` than under `from`: each a project's
-/// (none: outside every project), over the app's own in `app_settings`, as `approvals::Policy` layers them.
-pub fn approvals_looser(from: Option<&str>, to: Option<&str>, app_settings: &Value) -> bool {
-    let read = |raw: Option<&str>| raw.and_then(|s| serde_json::from_str::<Value>(s).ok()).unwrap_or_default();
+/// Whether a chat is asked less, or kept from less, under the approval rules `to` than under `from`: each a zone's own and
+/// its chat's project's, over the app's own in `app_settings`, as `approvals::Policy` layers them.
+pub fn approvals_looser(from: [Option<&str>; 2], to: [Option<&str>; 2], app_settings: &Value) -> bool {
+    let read = |layers: [Option<&str>; 2]| layers.map(|raw| raw.and_then(|s| serde_json::from_str::<Value>(s).ok()).unwrap_or_default());
     let (from, to, app) = (read(from), read(to), &app_settings["approvals"]);
     // How freely one goes ahead: 0 asks, 1 by the tool's danger, 2 never asks.
     let level = match app_settings["autoApproveLevel"].as_str() {
@@ -189,21 +189,21 @@ pub fn approvals_looser(from: Option<&str>, to: Option<&str>, app_settings: &Val
         Some("safe" | "safe_moderate") => 1,
         _ => 2,
     };
-    let auto = |p: &Value, k: &str| match p["categories"][k].as_bool().or_else(|| app["categories"][k].as_bool()) {
+    let auto = |p: &[Value; 2], k: &str| match p.iter().chain([app]).find_map(|l| l["categories"][k].as_bool()) {
         Some(yes) => if yes { 2 } else { 0 },
         None if k == "submit" => 0,
         None => level,
     };
-    let list = |p: &Value, k: &str| -> Vec<String> {
-        [&p[k], &app[k]].into_iter().filter_map(Value::as_array).flatten().filter_map(Value::as_str).map(String::from).collect()
+    let list = |p: &[Value; 2], k: &str| -> Vec<String> {
+        p.iter().chain([app]).filter_map(|l| l[k].as_array()).flatten().filter_map(Value::as_str).map(String::from).collect()
     };
     let missing = |a: &[String], b: &[String]| a.iter().any(|x| !b.contains(x));
-    let plan = |p: &Value| match p["planEntry"].as_str().or_else(|| app_settings["planEntry"].as_str()) {
+    let plan = |p: &[Value; 2]| match p.iter().chain([app_settings]).find_map(|l| l["planEntry"].as_str()) {
         Some("auto") => 2,
         Some("manual") => 0,
         _ => 1,
     };
-    let pick = |p: &Value| p["competeAutoPick"].as_bool().or_else(|| app_settings["competeAutoPick"].as_bool()).unwrap_or(false);
+    let pick = |p: &[Value; 2]| p.iter().chain([app_settings]).find_map(|l| l["competeAutoPick"].as_bool()).unwrap_or(false);
     let (edit_from, edit_to) = (list(&from, "editAllow"), list(&to, "editAllow"));
     ["read", "edit", "shell", "web", "mcp", "spawn", "state", "submit"].iter().any(|k| auto(&to, k) > auto(&from, k))
         || ["shellDeny", "editDeny", "mcpDeny"].iter().any(|k| missing(&list(&from, k), &list(&to, k)))
@@ -805,7 +805,7 @@ mod tests {
     #[test]
     fn one_projects_rules_are_looser_than_anothers() {
         let app = json!({ "autoApproveLevel": "all", "approvals": { "categories": { "web": false }, "shellDeny": ["sudo"] } });
-        let looser = |from: Value, to: Value| approvals_looser(Some(&from.to_string()), Some(&to.to_string()), &app);
+        let looser = |from: Value, to: Value| approvals_looser([None, Some(&from.to_string())], [None, Some(&to.to_string())], &app);
         for (strict, loose) in [
             (json!({ "categories": { "shell": false } }), json!({})),
             (json!({}), json!({ "categories": { "web": true } })),
@@ -832,8 +832,14 @@ mod tests {
         ] {
             assert!(!looser(from.clone(), to.clone()), "{from} to {to}");
         }
-        assert!(!approvals_looser(None, None, &Value::Null));
-        assert!(approvals_looser(None, Some(r#"{"categories":{"shell":true}}"#), &json!({ "autoApproveLevel": "safe" })));
+        // A zone's own rules win over its project's, so a looser project changes nothing they decide; its lists add up with the project's.
+        let (asks, free) = (Some(r#"{"categories":{"shell":false}}"#), Some(r#"{"categories":{"shell":true}}"#));
+        assert!(!approvals_looser([asks, asks], [asks, free], &app));
+        assert!(approvals_looser([asks, None], [free, None], &app) && approvals_looser([None, asks], [free, asks], &app));
+        assert!(approvals_looser([None, Some(r#"{"shellDeny":["rm"]}"#)], [Some(r#"{"shellDeny":["mv"]}"#), None], &app));
+        assert!(!approvals_looser([None, Some(r#"{"shellDeny":["rm"]}"#)], [Some(r#"{"shellDeny":["rm"]}"#), None], &app));
+        assert!(!approvals_looser([None, None], [None, None], &Value::Null));
+        assert!(approvals_looser([None, None], [free, None], &json!({ "autoApproveLevel": "safe" })));
     }
 
     #[tokio::test]

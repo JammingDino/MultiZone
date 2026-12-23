@@ -208,7 +208,7 @@ pub struct GoalInput {
     pub params: Option<Value>,
     /// The chat an agent asked from: its goal keeps to rules and limits no looser than there.
     #[serde(skip)]
-    pub from_agent: Option<String>,
+    pub from_agent: Option<crate::api::FromAgent>,
 }
 
 // ── Pure parts ───────────────────────────────────────────────────────────────
@@ -1136,9 +1136,6 @@ pub async fn create(app: &AppHandle, mut input: GoalInput) -> AppResult<Goal> {
         .map(String::from)
         .unwrap_or_else(|| clip(description.lines().next().unwrap_or("Goal"), 60));
     let project = project_of(db, input.project_id.as_deref().map(str::trim), &folder).await?;
-    if let Some(from) = &input.from_agent {
-        crate::api::credentials::work_filed(db, from, project.as_deref()).await?;
-    }
     let lead_zone = match input.lead_zone_id.clone().filter(|z| !z.is_empty()) {
         Some(z) => z,
         None => default_lead(db, project.as_deref(), !folder.as_os_str().is_empty())
@@ -1146,6 +1143,11 @@ pub async fn create(app: &AppHandle, mut input: GoalInput) -> AppResult<Goal> {
             .ok_or_else(|| bad("there is no zone to lead the goal; make one first"))?,
     };
     check_zones(db, &lead_zone, input.worker_zone_id.as_deref()).await?;
+    if let Some(agent) = &input.from_agent {
+        for zone in std::iter::once(&lead_zone).chain(input.worker_zone_id.as_ref().filter(|z| !z.is_empty())) {
+            crate::api::credentials::work_filed(db, agent, project.as_deref(), Some(zone)).await?;
+        }
+    }
 
     let id = new_id();
     let dir = goal_root(app, &id)?.join("goal");

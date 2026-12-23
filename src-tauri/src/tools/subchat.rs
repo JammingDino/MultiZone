@@ -354,6 +354,13 @@ pub async fn spawn(
         },
     };
 
+    if spec.is_none() {
+        let agent = crate::api::FromAgent { chat: parent_chat_id.into(), zone: caller_zone_id.map(String::from) };
+        if let Err(e) = crate::api::credentials::helper_named(&ctx.db, &agent, &target_zone_id).await {
+            return Ok(err(&e.to_string()));
+        }
+    }
+
     // Enforce the configured subchat nesting depth to prevent runaway recursion.
     let depth = subchat_depth(&ctx.db, parent_chat_id).await?;
     let limit = depth_limit(&ctx.db).await;
