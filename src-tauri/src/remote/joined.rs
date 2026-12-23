@@ -92,7 +92,8 @@ fn key(board_id: &str) -> String {
 fn http() -> &'static reqwest::Client {
     static C: OnceLock<reqwest::Client> = OnceLock::new();
     // No overall timeout here: the event stream stays open; each plain call sets its own.
-    C.get_or_init(|| reqwest::Client::builder().connect_timeout(Duration::from_secs(5)).build().unwrap_or_default())
+    // No redirects: a host answers for itself, and never sends this app to another address on its own network.
+    C.get_or_init(|| reqwest::Client::builder().connect_timeout(Duration::from_secs(5)).redirect(reqwest::redirect::Policy::none()).build().unwrap_or_default())
 }
 
 fn unreachable(base: &str) -> AppError {
@@ -527,6 +528,17 @@ mod tests {
             assert!(open.expect("given up"), "it was open");
         }
         assert_eq!(*told.lock().unwrap(), [("boards-changed".to_string(), json!("local"))]);
+    }
+
+    #[tokio::test]
+    async fn a_host_cannot_send_this_app_to_another_address() {
+        let l = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let at = format!("http://{}", l.local_addr().unwrap());
+        let app = axum::Router::new()
+            .route("/api/guest/me", axum::routing::get(|| async { axum::response::Redirect::temporary("/elsewhere") }))
+            .route("/elsewhere", axum::routing::get(|| async { "reached" }));
+        tokio::spawn(async move { axum::serve(l, app).await.unwrap() });
+        assert_eq!(http().get(format!("{at}/api/guest/me")).send().await.unwrap().status(), 307);
     }
 
     #[test]
