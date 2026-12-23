@@ -123,8 +123,11 @@ import type {
 
 // Providers
 export const listProviders = () => invoke<Provider[]>("list_providers");
-export const upsertProvider = (provider: Partial<Provider> & { name: string; baseUrl: string }) =>
-  invoke<Provider>("upsert_provider", { provider });
+/** `readAt` as for `upsertZone`. */
+export const upsertProvider = (provider: Partial<Provider> & { name: string; baseUrl: string }, readAt?: number) => {
+  provider = { ...provider, updatedAt: readAt };
+  return invoke<Provider>("upsert_provider", { provider });
+};
 export const deleteProvider = (id: string) => goneIsDone(invoke<void>("delete_provider", { id }));
 export const fetchModels = (providerId: string) =>
   invoke<string[]>("fetch_models", { providerId });
@@ -136,7 +139,7 @@ export const listZones = (all = false) => invoke<Zone[]>("list_zones", { all });
 export const keepZone = (id: string) => invoke<void>("keep_zone", { id });
 /**
  * With `readAt`, the `updatedAt` it was read with, a zone changed since is not written over ("stale: …"). Without it, it is:
- * the one in `zone` is only what a caller that spreads a stored zone happens to carry. The same for projects, tags and skills.
+ * the one in `zone` is only what a caller that spreads a stored zone happens to carry. The same for projects, tags, skills, providers and MCP servers.
  */
 export const upsertZone = (zone: Partial<Zone> & { name: string; model: string }, readAt?: number) => {
   zone = { ...zone, updatedAt: readAt };
@@ -802,7 +805,11 @@ export const upsertMcpServer = (server: {
   headers?: string | null;
   catalogId?: string | null;
   enabled?: boolean;
-}) => invoke<McpServer>("upsert_mcp_server", { server });
+  updatedAt?: number;
+}, readAt?: number) => {
+  server = { ...server, updatedAt: readAt };
+  return invoke<McpServer>("upsert_mcp_server", { server });
+};
 export const deleteMcpServer = (id: string) => goneIsDone(invoke<void>("delete_mcp_server", { id }));
 /** Agree to what a server's tools say now; `fingerprint` pins it to what was on screen. */
 /** With `tool` (its own name), only that one is agreed to. */

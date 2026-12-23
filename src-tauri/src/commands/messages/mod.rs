@@ -6862,7 +6862,7 @@ mod guest_busy_tests {
     #[test]
     fn a_turn_on_a_guests_own_key_is_never_handed_to_the_fallback_zone() {
         use crate::remote::share::{own_key_refused, GuestRef, GuestTurn};
-        let host = Provider { id: "p".into(), name: "P".into(), base_url: "http://127.0.0.1:1/v1".into(), api_key: None, default_model: None, created_at: 0, max_parallel: None };
+        let host = Provider { id: "p".into(), name: "P".into(), base_url: "http://127.0.0.1:1/v1".into(), api_key: None, default_model: None, created_at: 0, max_parallel: None, updated_at: 0 };
         let zone = Zone { fallback_zone_id: Some("spare".into()), ..quick_zone(&host, "m".into()) };
         let refused = "provider error: chat/completions 401 Unauthorized: bad key";
         let mut g = GuestRef { id: "g".into(), name: "Gina".into(), icon: None, own_key: None };
@@ -6885,7 +6885,7 @@ mod guest_busy_tests {
         crate::db::MIGRATOR.run(&db).await.unwrap();
         sqlx::query("INSERT INTO chats (id, title, created_at, updated_at) VALUES ('c-mid', 't', 0, 0)").execute(&db).await.unwrap();
         sqlx::query("INSERT INTO plans (id, chat_id, zone_id, title, goal, context, steps, status, created_at, updated_at) VALUES ('p', 'c-mid', 'z', 't', 'g', '', '[]', 'approved', 0, 0)").execute(&db).await.unwrap();
-        let host = Provider { id: "p".into(), name: "P".into(), base_url: "http://127.0.0.1:1/v1".into(), api_key: None, default_model: None, created_at: 0, max_parallel: None };
+        let host = Provider { id: "p".into(), name: "P".into(), base_url: "http://127.0.0.1:1/v1".into(), api_key: None, default_model: None, created_at: 0, max_parallel: None, updated_at: 0 };
         let zone = Zone { tool_config: r#"{"lead": {}}"#.into(), ..quick_zone(&host, "m".into()) };
         let steer = crate::commands::pending::Pending { id: "s".into(), text: "Shorter, please.".into(), hidden: vec!["SKILL".into()], mode: crate::commands::pending::Mode::Steer, held: false, asks_first: false };
         assert!(asks_lead_itself("c-mid", &zone) && turns_plan(&db, "c-mid", "z").await.is_some());
