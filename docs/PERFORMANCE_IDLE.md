@@ -171,7 +171,7 @@ Measured 2026-12-23 on this Mac (M4 Pro), release builds: 0.23.11, the joined 0.
 |---|---|---|
 | Home, a long chat, a full board, all left alone | 0 frames, 4 to 6 timers and 0 to 1 calls a minute | the same |
 | The Rust process with the window idle, a minute | 35 to 45 Mi, 14 to 16 ms of processor, 0 KB written | 39 to 43 Mi, 17 to 21 ms, 0 KB written |
-| A chat streaming in front, page / Rust | 1,146 / 82 Mi/s, 19 calls a minute | 1,162 / 90 Mi/s, 19 calls (one run each: within noise) |
+| A chat streaming in front, page / Rust (two runs) | 1,146 to 1,155 / 80 to 82 Mi/s, 19 calls and 2,059 timers a minute | 1,111 to 1,162 / 81 to 90 Mi/s, 19 calls, 1,965 timers and 1,898 frames |
 | A goal at work, its page closed, page / Rust | 25.1 / 19.2 Mi/s, 130 timers, 6 calls | 25.3 / 21.2 Mi/s, 129 timers, 5 calls |
 | The start-up animation, once it has ended | not there yet | 0 frames, no canvas, no worker (Still, Swarm, None; played or skipped) |
 
@@ -183,10 +183,10 @@ This is where the new version had got dearer: each run made a hidden window read
 
 | | 0.23.11 | Next, before | Now |
 |---|---|---|---|
-| **Hidden**: calls a minute | 90 to 91 | 77 to 93 | **48 to 57** |
+| **Hidden**: calls a minute | 89 to 91 | 77 to 93 | **45 to 57** |
 | Hidden: database questions a minute | 1,806 | 2,063 to 2,970 | **1,447** |
-| Hidden: page, Mi/s | 21.7 to 24.4 | 27.1 to 28.9 | **16.9 to 17.6** |
-| Hidden: Rust, Mi/s | 35.4 to 37.7 | 36.1 to 42.1 | **29.5 to 33.5** |
+| Hidden: page, Mi/s | 21.7 to 24.4 | 27.1 to 28.9 | **16.9 to 19.2** |
+| Hidden: Rust, Mi/s | 35.0 to 37.7 | 36.1 to 42.1 | **29.5 to 33.5** |
 | Home in view: calls a minute | 97 | 79 | 73 |
 | Home in view: database questions a minute | 2,129 | 2,185 | 1,796 |
 | Home in view: page / Rust, Mi/s | 45.2 / 42.6 | 47.9 / 47.9 | 48.2 / 44.5 |
