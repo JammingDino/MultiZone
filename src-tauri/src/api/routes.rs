@@ -5463,6 +5463,7 @@ pub async fn claude_code_import(State(st): State<ApiState>, Json(body): Json<Val
         }
         let pin = claude.is_some() && !a.model.is_empty() && a.model != "inherit";
         let zone = commands::zones::ZoneInput {
+            updated_at: None,
             id: None,
             name: a.name.clone(),
             provider_id: if pin { claude.clone() } else { None },

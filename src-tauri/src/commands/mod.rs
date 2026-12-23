@@ -57,6 +57,18 @@ pub fn new_id() -> String {
     uuid::Uuid::new_v4().to_string()
 }
 
+/// A save that names the version it was read with (`updatedAt`) is refused when `what` was changed or deleted since, as an
+/// automation's is. Called in the save's write transaction; None: whatever is there is written over.
+pub(crate) async fn unchanged_since(tx: &mut sqlx::SqliteConnection, table: &str, what: &str, id: &str, read: Option<i64>) -> crate::error::AppResult<()> {
+    let Some(read) = read else { return Ok(()) };
+    let now: Option<i64> = sqlx::query_scalar(&format!("SELECT updated_at FROM {table} WHERE id = ?1")).bind(id).fetch_optional(tx).await?;
+    match now {
+        Some(now) if now == read => Ok(()),
+        Some(_) => Err(crate::error::AppError::Conflict(format!("stale: this {what} was changed meanwhile, so nothing was saved. Read it again first."))),
+        None => Err(crate::error::AppError::Conflict(format!("stale: this {what} was deleted meanwhile, so nothing was saved. Without updatedAt it is made again."))),
+    }
+}
+
 /// The id an upsert saves under: the caller's, or a new one when it sent none.
 /// A blank id counts as none: an API caller sending `"id": ""` means "new",
 /// and storing it verbatim made a row no route can address.

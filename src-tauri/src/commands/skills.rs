@@ -105,14 +105,22 @@ pub struct SkillInput {
     pub description: Option<String>,
     pub content: Option<String>,
     pub enabled: Option<bool>,
+    /// The one it was read with: refused with "stale: …" when it was changed since. Left out: written over.
+    #[serde(default)]
+    pub updated_at: Option<i64>,
 }
 
 #[tauri::command]
 pub async fn upsert_skill(state: State<'_, AppState>, skill: SkillInput) -> AppResult<Skill> {
-    upsert_skill_in(&state.db, skill).await
+    save_skill(&state.db, skill).await
 }
 
+/// From a file or a pack: the `updatedAt` it carries says nothing about the skill here.
 pub(super) async fn upsert_skill_in(db: &SqlitePool, skill: SkillInput) -> AppResult<Skill> {
+    save_skill(db, SkillInput { updated_at: None, ..skill }).await
+}
+
+async fn save_skill(db: &SqlitePool, skill: SkillInput) -> AppResult<Skill> {
     // The editor trims and refuses a blank name; the API does the same, out loud.
     let name = skill_name(&skill.name)?;
     let id = crate::commands::id_or_new(skill.id);
@@ -124,6 +132,8 @@ pub(super) async fn upsert_skill_in(db: &SqlitePool, skill: SkillInput) -> AppRe
     let now = now_ts();
     let content = skill.content.unwrap_or_default();
     let enabled = skill.enabled.unwrap_or(true);
+    let mut tx = db.begin_with(crate::db::WRITE).await?;
+    crate::commands::unchanged_since(&mut tx, "skills", "skill", &id, skill.updated_at).await?;
     sqlx::query(
         "INSERT INTO skills (id, name, description, content, enabled, created_at, updated_at)
          VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?6)
@@ -132,7 +142,7 @@ pub(super) async fn upsert_skill_in(db: &SqlitePool, skill: SkillInput) -> AppRe
            description = excluded.description,
            content = excluded.content,
            enabled = excluded.enabled,
-           updated_at = excluded.updated_at",
+           updated_at = MAX(excluded.updated_at, skills.updated_at + 1)",
     )
     .bind(&id)
     .bind(name)
@@ -140,8 +150,9 @@ pub(super) async fn upsert_skill_in(db: &SqlitePool, skill: SkillInput) -> AppRe
     .bind(&content)
     .bind(enabled)
     .bind(now)
-    .execute(db)
+    .execute(&mut *tx)
     .await?;
+    tx.commit().await?;
 
     let row = sqlx::query_as::<_, Skill>(&format!(
         "SELECT {SKILL_COLS} FROM skills WHERE id = ?1"
@@ -267,5 +278,25 @@ mod tests {
         sqlx::query("INSERT INTO skills VALUES ('s', 1, 0)").execute(&db).await.unwrap();
         assert!(set_enabled(&db, "s", false).await.is_ok());
         assert!(matches!(set_enabled(&db, "gone", true).await, Err(AppError::NotFound(_))));
+    }
+
+    /// An editor back from no connection names the version its form was read with: it doesn't write over a newer one, nor
+    /// bring back a deleted one. Left out, all is as it was.
+    #[tokio::test]
+    async fn a_skill_read_before_a_change_is_not_saved_over_it() {
+        let db = SqlitePool::connect("sqlite::memory:").await.unwrap();
+        crate::db::MIGRATOR.run(&db).await.unwrap();
+        let input = |v: serde_json::Value| serde_json::from_value::<SkillInput>(v).unwrap();
+        let read = save_skill(&db, input(serde_json::json!({ "name": "A" }))).await.unwrap();
+        let second = save_skill(&db, input(serde_json::json!({ "id": read.id, "name": "B", "updatedAt": read.updated_at }))).await.unwrap();
+        assert!(second.updated_at > read.updated_at, "never the same version twice");
+        let e = save_skill(&db, input(serde_json::json!({ "id": read.id, "name": "C", "updatedAt": read.updated_at }))).await.unwrap_err();
+        assert!(matches!(&e, AppError::Conflict(m) if m.starts_with("stale: ")), "{e}");
+        assert_eq!(sqlx::query_scalar::<_, String>("SELECT name FROM skills WHERE id = ?1").bind(&read.id).fetch_one(&db).await.unwrap(), "B");
+        assert_eq!(save_skill(&db, input(serde_json::json!({ "id": read.id, "name": "D" }))).await.unwrap().name, "D");
+        sqlx::query("DELETE FROM skills").execute(&db).await.unwrap();
+        assert!(save_skill(&db, input(serde_json::json!({ "id": read.id, "name": "E", "updatedAt": second.updated_at }))).await.is_err());
+        // A file's says nothing about the one here.
+        assert!(upsert_skill_in(&db, input(serde_json::json!({ "id": read.id, "name": "F", "updatedAt": 5 }))).await.is_ok());
     }
 }
