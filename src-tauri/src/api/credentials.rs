@@ -1002,6 +1002,10 @@ mod tests {
         for (on, ok) in [(None, false), (Some(true), false), (Some(false), true)] {
             assert_eq!(run_filed(&db, &by("c-strict"), &again(on)).await.is_ok(), ok, "one that was given steps: {on:?}");
         }
+        // Off, it is held to the place it is in all the same: its own route or its goal may turn it on.
+        for (more, ok) in [(json!({}), true), (json!({ "chatId": "c-free" }), false), (json!({ "chatId": "c-free", "enabled": false }), false)] {
+            assert_eq!(trigger_input(&db, &by("c-strict"), &edit(more.clone())).await.is_ok(), ok, "one that is off: {more}");
+        }
     }
 
     /// The rules that hold are the zone's over the project's over the app's: an agent's work goes on only where they are as strict as where it is.

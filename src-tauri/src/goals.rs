@@ -2523,6 +2523,12 @@ mod tests {
         }
         assert_eq!(project_of(&db, None, &repo.canonicalize().unwrap()).await.unwrap().as_deref(), Some("old"));
         assert_eq!(project_of(&db, None, &repo.join("app")).await.unwrap(), None);
+        // One that is archived only when no other is on the folder.
+        sqlx::query("UPDATE projects SET archived_at = 9 WHERE id = 'old'").execute(&db).await.unwrap();
+        assert_eq!(project_of(&db, None, &repo.canonicalize().unwrap()).await.unwrap().as_deref(), Some("new"));
+        assert_eq!(crate::grants::path_context(&db, &repo.to_string_lossy()).await.unwrap().project.unwrap().project_id, "new");
+        sqlx::query("UPDATE projects SET archived_at = 9 WHERE id = 'new'").execute(&db).await.unwrap();
+        assert_eq!(project_of(&db, None, &repo.canonicalize().unwrap()).await.unwrap().as_deref(), Some("old"));
         // As git names it on Windows.
         #[cfg(windows)]
         assert_eq!(project_of(&db, None, Path::new(&repo.to_string_lossy().replace('\\', "/"))).await.unwrap().as_deref(), Some("old"));

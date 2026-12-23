@@ -1141,6 +1141,10 @@ mod tests {
         t["byHour"][2] = json!(0.1);
         sqlx::query("DELETE FROM triggers").execute(&db).await.unwrap();
         assert_eq!(nudge(&db, "claude", &t).await.unwrap()["timeOfDay"], "03:00");
+
+        // Filed in the project last worked in, not in one just archived.
+        sqlx::query("INSERT INTO projects (id, name, directory, archived_at, created_at, updated_at) VALUES ('live', 'L', '/l', NULL, 0, 1), ('done', 'D', '/d', 9, 0, 9)").execute(&db).await.unwrap();
+        assert_eq!(nudge(&db, "claude", &t).await.unwrap()["suggestedRun"]["projectId"], "live");
     }
 
     #[tokio::test]

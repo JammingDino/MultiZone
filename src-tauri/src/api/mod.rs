@@ -2176,6 +2176,20 @@ mod open_route_tests {
         assert_eq!(include_str!("mod.rs").matches(".route_layer(middleware::from_fn(own_pages_only))").count(), 5, "health, pair, pair/request, and twice in this test");
     }
 
+    /// A dry run asks what a call would answer and must not make it: every route has `h::dry_run` or this in front of it.
+    #[tokio::test]
+    async fn a_dry_run_reaches_no_handler() {
+        let app = Router::new().route("/api/pair/request", post(|| async { "made" })).layer(middleware::from_fn(never_on_a_dry_run));
+        let ask = || Request::post("/api/pair/request").body(Body::empty()).unwrap();
+        assert_eq!(app.clone().oneshot(ask()).await.unwrap().status(), 200);
+        let mut dry = ask();
+        dry.extensions_mut().insert(DryRun);
+        assert_eq!(app.oneshot(dry).await.unwrap().status(), 304);
+        let src = include_str!("mod.rs");
+        let open = src.find(".layer(middleware::from_fn(never_on_a_dry_run))\n        .merge(protected)").expect("the open routes and the guests' stand behind it");
+        assert!(src[..open].contains(".merge(guest)") && !src[open + 60..].split("fn never_on_a_dry_run").next().unwrap().contains(".route("), "none is added after it");
+    }
+
     #[test]
     fn an_agent_starts_no_turn_by_a_route_whose_send_is_in_the_body() {
         assert!(agent_sends_no_turn(true).is_err() && agent_sends_no_turn(false).is_ok());

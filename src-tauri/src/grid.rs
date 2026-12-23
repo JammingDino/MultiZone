@@ -439,6 +439,10 @@ mod tests {
         assert!(refill_board(&db, &none, &b).await.unwrap(), "h1 finished");
         assert_eq!(on(&json!({ "items": boards::get(&db, &b).await.unwrap().items })), ["free", "t1", "t2"]);
         assert!(fill(&db, &none, &b, &json!({ "rule": "project", "id": "nothing like it" })).await.is_err());
+        // Of two by one name, the one that isn't archived, though the other changed last; by its id any.
+        sqlx::query("INSERT INTO projects (id, name, archived_at, created_at, updated_at) VALUES ('p3', 'Thesis', 9, 0, 9)").execute(&db).await.unwrap();
+        assert_eq!(project(&db, "thesis").await.unwrap().0, "p1");
+        assert_eq!(project(&db, "p3").await.unwrap().0, "p3");
         assert!(fill(&db, &none, &b, &json!({ "rule": "everything" })).await.is_err());
     }
 
