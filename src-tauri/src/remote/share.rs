@@ -1516,6 +1516,8 @@ pub async fn me(State(db): State<SqlitePool>, State(running): State<ActiveStream
     v["ownKey"] = json!(own_key_now(&db, &ctx.chat_id, &ctx.guest.id).await.is_some());
     // The page re-reads this after a dropped stream: a missed "done" must not leave it believing the agent is still answering.
     v["busy"] = json!(running.read().await.contains_key(&ctx.chat_id));
+    // Only that the chat's token limit stopped it: no count and no limit, which are the host's.
+    v["limited"] = json!(crate::commands::messages::resume::limit_stop(&db, &ctx.chat_id).await.0.is_some());
     match key_target(&db, &ctx.chat_id).await {
         Ok((_, name, host)) => v["keyFor"] = json!({ "provider": name, "host": host }),
         Err(why) => v["keyWhy"] = json!(why),
@@ -3090,6 +3092,19 @@ mod tests {
 
     fn box_of(items: &Value, x: f64) -> String {
         items.as_array().unwrap().iter().find(|i| i["x"].as_f64() == Some(x)).unwrap()["u"].as_str().unwrap().to_string()
+    }
+
+    #[tokio::test]
+    async fn a_guest_is_told_the_token_limit_stopped_the_chat_and_none_of_its_numbers() {
+        let (srv, _) = board_with_cards().await;
+        let (token, _) = chat_guest(&srv, ID, "Bo").await;
+        assert!(srv.raw(false, "/api/guest/me", &token, "").await.contains(r#""limited":false"#));
+        sqlx::query("UPDATE chats SET spend_limit = 7321 WHERE id = ?1").bind(ID).execute(&srv.db).await.unwrap();
+        crate::events::record(&srv.db, ID, Some("t"), None, "turn_start", "x", None).await;
+        crate::events::record(&srv.db, ID, Some("t"), None, "spend_limit", "x", Some(json!({ "spent": 8642, "cap": 7321, "midTurn": false }))).await;
+        let me = srv.raw(false, "/api/guest/me", &token, "").await;
+        assert!(me.contains(r#""limited":true"#), "{me}");
+        holds_none(&me, &["7321", "8642"]);
     }
 
     #[tokio::test]

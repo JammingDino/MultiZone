@@ -612,7 +612,7 @@ const ChatRow = memo(function ChatRow({ chat, editing, regenerating, awaitingApp
       {interrupted && (
         <span
           title={interrupted === "outage"
-            ? "Stopped when the model couldn't be reached. Open it to carry on"
+            ? "Stopped on a model error. Open it to carry on"
             : "Cut off when MultiZone closed. Open it to carry on"}
           className="shrink-0"
         >

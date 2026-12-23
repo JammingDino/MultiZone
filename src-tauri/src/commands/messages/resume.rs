@@ -286,7 +286,7 @@ async fn stopped_lanes(db: &SqlitePool, chat_id: &str) -> Vec<LaneStop> {
 
 /// What a limit left to say about the latest round: nothing once a lane ran again, a message was edited or removed,
 /// or (the token limit) the limit in force now is above what was spent.
-async fn limit_stop(db: &SqlitePool, chat_id: &str) -> (Option<SpendStop>, Option<StopNote>) {
+pub(crate) async fn limit_stop(db: &SqlitePool, chat_id: &str) -> (Option<SpendStop>, Option<StopNote>) {
     let stops = stopped_lanes(db, chat_id).await;
     let Some(first) = stops.iter().map(|l| l.at).min() else { return (None, None) };
     if edited_since(db, chat_id, first).await {

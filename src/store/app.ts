@@ -1,4 +1,5 @@
 import { setPictureRules } from "@/lib/webPictures";
+import { knowProviders } from "@/lib/unreachable";
 import { create } from "zustand";
 import { DEFAULT_APP_SETTINGS, type AppSettings, type Board, type Chat, type Checkpoint, type TurnChangeSet, type Review, type PlanEntry, type RestoreReport, type RewindReport, type RewindStatus, type ChatTagEntry, type ChatTagLink, type ChatZone, type McpServerView, type Memory, type Message, type PendingMessage, type PendingQuestion, type PendingMode, type Plan, type PlanStep, type Project, type GeneratedIcon, type Provider, type Skill, type SkillPack, type Tag, type Zone } from "@/lib/types";
 import * as api from "@/lib/tauri";
@@ -1578,6 +1579,7 @@ export const useApp = create<AppStore>()(batchable((set, get) => ({
 
   async refreshProviders() {
     const providers = await api.listProviders();
+    knowProviders(providers);
     set({ providers, providersLoaded: true });
   },
   async refreshZones() {
