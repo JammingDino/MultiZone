@@ -298,7 +298,7 @@ function OpenBoard({ boardId, onGone }: { boardId: string; onGone: () => void })
   const holdAt = useRef<Pt>({ x: 0, y: 0 });
   const metaRef = useRef<Meta>(META);
   const editing = useRef(false);
-  const ui = useRef(1); // how big the board's controls are (Settings > Boards > Control size), for handles and their reach
+  const ui = useRef(1); // how big the board's controls are (Settings > Boards > Panels, Button size), for handles and their reach
   const saveTimer = useRef(0);
   const frame = useRef(0);
   // Settings → Boards: read when a gesture needs them, so a change applies to a board that is open.
@@ -4668,7 +4668,7 @@ function OpenBoard({ boardId, onGone }: { boardId: string; onGone: () => void })
       , layerRef.current)}
       {offline && joined && !joined.ended && (
         <p role="status" data-board-offline className="mz-ink pointer-events-auto max-w-full rounded-2xl bg-[var(--color-panel)] px-3 py-1.5 text-xs text-[var(--color-danger-ink,#e5484d)]">
-          {joined.unread ? "macOS didn't let MultiZone read the sign-in for this board. Your changes are sent once it does: Settings → Secrets → Ask again." : <>Offline: your changes will be sent when {(() => { try { return new URL(joined.host).hostname; } catch { return "the host"; } })()} is back.</>}</p>
+          {joined.unread ? "macOS didn't let MultiZone read the sign-in for this board. Your changes are sent once it does: press Ask again in Settings → Secrets." : <>Offline: your changes will be sent when {(() => { try { return new URL(joined.host).hostname; } catch { return "the host"; } })()} is back.</>}</p>
       )}
       {note && (
         <p role="status" className="mz-ink pointer-events-auto max-w-full rounded-2xl bg-[var(--color-panel)] px-3 py-1.5 text-xs text-[var(--color-text-muted)]" onClick={() => setNote(null)}>{note}

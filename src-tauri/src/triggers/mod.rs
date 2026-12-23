@@ -999,7 +999,7 @@ async fn record(db: &SqlitePool, t: &Row, happened: Vec<Happened>, skipped: Vec<
     let fired = !happened.is_empty();
     for what in happened {
         let why = match (broke, room <= 0) {
-            (true, _) => Some("Skipped: it reached today's spend cap.".to_string()),
+            (true, _) => Some("Skipped: it reached today's spending limit.".to_string()),
             (_, true) => Some(format!("Skipped: over its cap of {} runs an hour.", t.max_per_hour)),
             _ => None,
         };
@@ -1146,7 +1146,7 @@ async fn at_work(db: &SqlitePool, run_id: &str, at: usize) -> bool {
 }
 
 /// What a run says when the cap stopped it between two steps.
-const AT_CAP: &str = "Stopped: this automation reached its daily spend cap and was paused.";
+const AT_CAP: &str = "Stopped: this automation reached its daily spending limit and was paused.";
 
 /// The source text of a run started by "Run now": never held by a cap.
 pub const BY_HAND: &str = "it was run by hand";
@@ -1248,7 +1248,7 @@ async fn pause_at_cap(app: &AppHandle, t: &Row, run_id: &str, chat_id: Option<&s
     let spent = spent_today(&db, &t.id).await as f64 / 1e6;
     let message = format!("It has spent ${spent:.2} today, its cap is ${cap:.2}. Resume it to carry on (raise the cap first, or wait for tomorrow).");
     let _ = sqlx::query("UPDATE triggers SET enabled = 0, last_error = ?1, updated_at = MAX(?2, updated_at + 1) WHERE id = ?3")
-        .bind(format!("Paused: reached its daily spend cap of ${cap:.2}."))
+        .bind(format!("Paused: reached its daily spending limit of ${cap:.2}."))
         .bind(now_ts())
         .bind(&t.id)
         .execute(&db)
@@ -1256,7 +1256,7 @@ async fn pause_at_cap(app: &AppHandle, t: &Row, run_id: &str, chat_id: Option<&s
     // Its folder is no longer watched. Not awaited: the folder watch itself may be what came here.
     let folders = app.clone();
     tauri::async_runtime::spawn(async move { folder::sync(&folders).await });
-    let title = format!("\"{}\" was paused at its spend cap", t.name);
+    let title = format!("\"{}\" was paused at its spending limit", t.name);
     changed(app, json!({ "id": t.id, "runId": run_id, "approval": { "title": title, "message": message } }));
     if let Some(chat) = chat_id {
         crate::phone_notify::notify(app, &db, chat, crate::phone_notify::Kind::Waiting, &title, &message).await;
@@ -1294,7 +1294,7 @@ async fn one_step(app: &AppHandle, run_id: &str, at: usize) -> AppResult<bool> {
     let begun = !left["chatId"].is_null() || !left["attempts"].is_null();
     if !manual && (begun || !left["carried"].is_null()) && restart::has_more(&db, Some(&left)).await? && cap_reached(&db, t).await {
         pause_at_cap(app, t, &run.id, run.chat_id.as_deref()).await;
-        return Err(AppError::Other("Not carried on after MultiZone closed: this automation reached its daily spend cap and was paused.".into()));
+        return Err(AppError::Other("Not carried on after MultiZone closed: this automation reached its daily spending limit and was paused.".into()));
     }
     // What each step before this one answered (empty when it skipped or only asked), and the last answer there was.
     // Only those before it: what another path has or hasn't said yet must not decide what this one does.
@@ -1863,7 +1863,7 @@ pub async fn retry(app: &AppHandle, run_id: &str) -> AppResult<TriggerRun> {
         return Err(bad(format!("Not yet: {m}"))); // it never began, so it does what the automation says now
     }
     if cap_reached(&db, &t).await {
-        return Err(bad("This automation reached today's spend cap, so nothing was retried. Raise the cap in Settings → Automations, or retry tomorrow."));
+        return Err(bad("This automation reached today's spending limit, so nothing was retried. Raise the limit in Settings → Automations, or retry tomorrow."));
     }
     begin_again(&db, run_id).await?;
     let _going = Going::new(&run.trigger_id);

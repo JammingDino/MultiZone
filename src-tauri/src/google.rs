@@ -416,7 +416,7 @@ pub async fn create_draft(db: &SqlitePool, http: &reqwest::Client, args: &Value)
         return Err(AppError::Invalid("A draft needs `to` (email addresses, comma-separated) and a one-line subject.".into()));
     }
     if !read_status(db).await["scopes"].as_array().is_some_and(|a| a.iter().any(|x| x == COMPOSE)) {
-        return Err(AppError::Invalid("Gmail drafts are off. The user can turn on \"Let zones put drafts in Gmail\" in Settings → Automations → Google and connect Google again.".into()));
+        return Err(AppError::Invalid("Gmail drafts are off. The user can turn on \"Let zones draft Gmail, each draft for your approval\" in Settings → Automations → Google and connect Google again.".into()));
     }
     let b64 = |t: &str| base64::engine::general_purpose::STANDARD.encode(t.as_bytes());
     let subject_h = if subject.is_ascii() { subject.clone() } else { format!("=?UTF-8?B?{}?=", b64(&subject)) };

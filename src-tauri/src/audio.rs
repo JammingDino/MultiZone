@@ -59,7 +59,7 @@ fn resolve_device(host: &cpal::Host, device_name: Option<&str>) -> AppResult<cpa
         tracing::warn!("input device '{name}' not found, falling back to system default");
     }
     host.default_input_device()
-        .ok_or_else(|| AppError::Other("no microphone was found. Plug one in, or pick one in Settings → Voice".to_string()))
+        .ok_or_else(|| AppError::Other("no microphone was found. Plug one in, or pick one in Settings → Dictation → Microphone".to_string()))
 }
 
 /// Handle to a live capture session. Dropping without calling `stop_capture`

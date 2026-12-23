@@ -1387,7 +1387,7 @@ async fn transcriber(st: &AppState) -> AppResult<(String, Option<String>, String
         model = crate::local_stt::MODELS.iter().find(|m| crate::local_stt::installed(&st.app_data_dir, m.id)).map(|m| m.id.to_string());
     }
     let model = model.ok_or_else(|| AppError::Invalid(if local {
-        "download a speech model first: Settings → Dictation → On this computer".into()
+        "download a speech model first: Settings → Dictation → Dictation on this computer".into()
     } else {
         "pick the model the notebook transcribes with (notebookSttModel)".into()
     }))?;
