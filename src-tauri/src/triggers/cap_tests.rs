@@ -252,3 +252,19 @@ async fn the_schedule_tool_counts_what_it_makes() {
         assert_eq!(row(&db, told["id"].as_str().unwrap()).await.made_by.as_deref(), by, "{chat}");
     }
 }
+
+/// Answering one path of a run started the others too, while the limit they count towards still held.
+#[tokio::test]
+async fn an_answer_does_not_start_what_the_cap_it_counts_towards_stopped() {
+    let db = db().await;
+    made(&db, "a", Some("night")).await;
+    ran(&db, "a", "running", 0).await;
+    let run: String = sqlx::query_scalar("SELECT id FROM trigger_runs WHERE trigger_id = 'a'").fetch_one(&db).await.unwrap();
+    sqlx::query("UPDATE trigger_runs SET steps_log = '[]' WHERE id = ?1").bind(&run).execute(&db).await.unwrap();
+    ran(&db, "night", "done", 2_000_000).await;
+    assert!(claim(&db, &run, true).await.unwrap().1.is_empty());
+    let r = run_row(&db, &run).await.unwrap();
+    assert!(r.error.as_deref().unwrap().contains("\"night\"") && still_at_cap(&db, &r).await.unwrap(), "{:?}", r.error);
+    save(&db, "night", Some(9.0), false).await;
+    assert!(!still_at_cap(&db, &r).await.unwrap(), "raised");
+}
