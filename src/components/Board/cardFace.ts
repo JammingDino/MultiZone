@@ -77,7 +77,8 @@ export function drawFar(host: HTMLElement, w: FarWords | null, sw = 0, sh = 0): 
     if (calm() || !was.isConnected) was.remove(); else { was.replaceChildren(); was.animate({ opacity: [0.6, 0] }, { duration: 160, easing: "ease-out" }).finished.then(() => was.remove(), () => was.remove()); }
     return;
   }
-  const p = farPlan(sw, sh, { title: w.title, big: w.big?.length, of: w.of?.length, first: w.first, word: w.word?.length, need: !!w.need, bar: !!w.steps?.of, now: w.now?.length, asks: w.tone === "needs", sub: !!w.sub, rows: w.rows?.length });
+  const total = w.of?.match(/^of (\d+)/)?.[1], short = total && `${w.big}/${total}`;
+  const p = farPlan(sw, sh, { title: w.title, big: w.big?.length, of: w.of?.length, short: short?.length, first: w.first, word: w.word?.length, need: !!w.need, bar: !!w.steps?.of, now: w.now?.length, asks: w.tone === "needs", sub: !!w.sub, rows: w.rows?.length });
   const e = was ?? el("div", "mz-far"), sig = JSON.stringify([w, p]);
   if (e.dataset.sig === sig) return;
   e.dataset.sig = sig; e.dataset.tone = w.tone; e.dataset.first = w.first ? "1" : ""; e.dataset.lines = String(p.lines); e.dataset.word = p.word;
@@ -91,7 +92,7 @@ export function drawFar(host: HTMLElement, w: FarWords | null, sw = 0, sh = 0): 
   else if ((w.icon || w.zone) && !(w.first && sw < 110)) { if (!w.icon) icon.className = "mz-far-dot"; name.prepend(icon); }
   if (p.lines) top.append(name);
   if (p.word && !only) { const say = p.marks === "beside" ? el("div", "mz-far-say") : top; if (say !== top) top.append(say); say.append(chip); if (p.marks === "beside") say.append(marks(w.rows!)); }
-  if (p.big) { const of = w.of?.match(/^of (\d+)/)?.[1], b = el("div", "mz-far-big", p.of || !of ? w.big : `${w.big}/${of}`); if (w.of && p.of) b.append(el("small", "", ` ${w.of}`)); foot.append(b); }
+  if (p.big) { const b = el("div", "mz-far-big", p.of || !short ? w.big : short); if (w.of && p.of) b.append(el("small", "", ` ${w.of}`)); foot.append(b); }
   if (p.marks === "under") foot.append(marks(w.rows!));
   if (p.bar) foot.append(stepBar(w.steps!));
   if (p.now) { const now = el("div", "mz-far-now", w.now); now.style.webkitLineClamp = String(p.now); foot.append(now); }

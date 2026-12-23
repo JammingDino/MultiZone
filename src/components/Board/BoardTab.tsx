@@ -77,11 +77,11 @@ import { FlowSheet } from "./flow/list";
 import { blankConfig } from "@/components/Settings/AutomationSource";
 import { anchor as flowAnchor, fromTrigger, needs as flowSize, places as flowPlaces } from "./flow/model";
 import type { FlowApi, FlowBoard } from "./flow/store";
-import { openingView, placesOf, placeView } from "@/lib/boardPlaces";
+import { firstView, leftFar, placesOf, placeView } from "@/lib/boardPlaces";
 import { reachable } from "@/lib/approvalHere";
 import { ChatCards, autoFor, goalFor, type FlowHost, dressCard, markSeen, restage, type CardRow, type LiveCard, type ReviewCard } from "./chatCards";
 import { part } from "@/lib/part";
-import { CARD_RADIUS, WIDGET_SIZE, WINDOW_SIZE, chatsByState, freeSpot, goalSize, landingView, needsOrder, onCards, overCards, readingView, widgetTitle, windowOf } from "@/lib/gridCards";
+import { CARD_RADIUS, USE_MIN, usedBox, WIDGET_SIZE, WINDOW_SIZE, chatsByState, freeSpot, goalSize, landingView, needsOrder, onCards, overCards, readingView, widgetTitle, windowOf } from "@/lib/gridCards";
 import { openGoals } from "@/components/Goals/openGoals";
 import type { GoalSummary } from "@/lib/goals";
 import { GRID_LOOKS, lookOf as cardLook, worn, wornLook } from "@/lib/gridTheme";
@@ -419,7 +419,7 @@ function OpenBoard({ boardId, onGone }: { boardId: string; onGone: () => void })
   const pagesRef = useRef<BoardPage[]>(normPages());
   const lists = useRef<BoardItem[][]>([[]]);
   const views = useRef<View[]>([]);
-  const viewKey = `mz.board.view.${boardId}`, viewSaved = useRef(0), viewRestored = useRef(false), opened = useRef<{ v: View; at: number } | null>(null); // each page's view kept between visits, as the original's dpo:view:
+  const viewKey = `mz.board.view.${boardId}`, viewSaved = useRef(0), viewRestored = useRef(false), opened = useRef<{ v: View; at: number } | null>(null), reopen = useRef(() => {}); // each page's view kept between visits, as the original's dpo:view:
   const cur = useRef(0);
   const [pages, setPages] = useState<BoardPage[]>(normPages());
   const [curN, setCurN] = useState(0);
@@ -1105,7 +1105,10 @@ function OpenBoard({ boardId, onGone }: { boardId: string; onGone: () => void })
             const kept = JSON.parse(localStorage.getItem(viewKey) ?? "{}") as Record<string, View & { ui?: number }>, ok = (v?: View) => !!v && [v.x, v.y, v.z].every(Number.isFinite) && v.z > 0;
             pagesRef.current.forEach((pg, i) => { const v = kept[pg.id]; if (!ok(v)) return; const k = v.ui! > 0 ? openZoom() / v.ui! : 1; views.current[i] = { x: v.x * k, y: v.y * k, z: v.z * k }; }); // left on a screen where the app is another size: the same part of the page, in proportion
             if (used) hadView = true;
-            else if (views.current[cur.current]) { view.current = views.current[cur.current]; hadView = true; }
+            else if (views.current[cur.current]) {
+              const v = views.current[cur.current]!, cv = canvasRef.current;
+              if (!cv || !leftFar(v, strokes.current, cv.clientWidth, cv.clientHeight, clear.current(), openZoom())) { view.current = v; hadView = true; }
+            }
           } catch { /* nothing kept, or private window */ }
         }
         const kept = live.current && !b.joined?.ended ? readKept() : null;
@@ -1121,9 +1124,8 @@ function OpenBoard({ boardId, onGone }: { boardId: string; onGone: () => void })
         const onPhone = window.matchMedia("(max-width: 640px)").matches, first = placesOf(strokes.current)[0], cv = canvasRef.current;
         if (firstLoad && prefs.current.boardTool === "pen" && toolRef.current === "pen" && (first || (onPhone && strokes.current.length))) { setTool("select"); setDrawing(false); } // a board of chats, goals and widgets is there to be used first, and on a phone every board to be looked at; the pen is a press away
         if (hadView === false && cv && strokes.current.length) { // not seen on this device before: all of it, or the first thing on it where that is too small to read (a phone always)
-          const all = openingView(strokes.current, cv.clientWidth, cv.clientHeight, clear.current(), clear.current(true), openZoom()) ?? fitClear(strokes.current, cv.clientWidth, cv.clientHeight, clear.current(), 24, openZoom());
-          view.current = first && (onPhone || all.z < 0.25 * openZoom()) ? placeView(first, cv.clientWidth, cv.clientHeight, clear.current(), openZoom()) : all;
-          if (view.current === all) opened.current = { v: all, at: performance.now() };
+          opened.current = { v: view.current, at: performance.now() };
+          reopen.current();
         } else if (hadView === false) view.current = { x: 0, y: 0, z: openZoom() };
         hadView = true;
         redraw();
@@ -1548,13 +1550,7 @@ function OpenBoard({ boardId, onGone }: { boardId: string; onGone: () => void })
       pinch: (cx0, cy0, cx, cy, k, start) => { if (start || !pinchFrom.current) pinchFrom.current = view.current; const z = zoomAt(pinchFrom.current, cx0, cy0, k); view.current = { ...z, x: z.x + cx - cx0, y: z.y + cy - cy0 }; redraw(); },
       wheel: (e) => canvasRef.current?.dispatchEvent(new WheelEvent("wheel", { deltaX: e.deltaX, deltaY: e.deltaY, deltaMode: e.deltaMode, clientX: e.clientX, clientY: e.clientY, ctrlKey: e.ctrlKey, metaKey: e.metaKey, shiftKey: e.shiftKey, bubbles: true, cancelable: true })),
       redraw: () => redraw(),
-      reviews: (l) => {
-        setReviewCards(l);
-        const o = opened.current;
-        if (!o || view.current !== o.v || performance.now() - o.at > 5000) return; // a board just opened, not moved yet: the review cards that came after it are in sight too, if they are drawn that far out
-        const cv = canvasRef.current;
-        o.v = view.current = (cv && openingView(strokes.current, cv.clientWidth, cv.clientHeight, clear.current(), clear.current(true), openZoom())) ?? fitAll(24, openZoom()); redraw();
-      },
+      reviews: (l) => { setReviewCards(l); reopen.current(); },
       look: (b) => { const cv = canvasRef.current, to = cv && readAt(b, cv, view.current, clear.current()); if (to) go(to, 110); },
       widget: (it, filter) => { const i = strokes.current.indexOf(it); if (i >= 0) commit(strokes.current.map((x, k) => (k === i ? { ...it, filter } : x))); },
       flows: setFlowHosts,
@@ -1567,6 +1563,13 @@ function OpenBoard({ boardId, onGone }: { boardId: string; onGone: () => void })
     el?.addEventListener("mz-chat-drop", drop);
     return () => { el?.removeEventListener("mz-chat-drop", drop); c.destroy(); cards.current = null; };
   }, []); // eslint-disable-line react-hooks/exhaustive-deps -- once; what it calls reads refs
+  /** The board just opened, not moved yet: to where it opens, and again as what is on it turns out bigger (an automation's steps are read after it) or has review cards beside it, if they are drawn that far out. */
+  reopen.current = () => {
+    const o = opened.current, cv = canvasRef.current;
+    if (!o || !cv || view.current !== o.v || performance.now() - o.at > 5000) return;
+    const { v, fit } = firstView(strokes.current, cv.clientWidth, cv.clientHeight, clear.current(), clear.current(true), openZoom(), window.matchMedia("(max-width: 640px)").matches);
+    o.v = view.current = fit ? fitAll(24, fit) : v; redraw();
+  };
   /** The board's items with each goal frame's cards (its lead and sub-agents) after it, as the cards lay them out. */
   const withCards = () => cards.current?.expand(strokes.current) ?? strokes.current;
   /**
@@ -1619,8 +1622,8 @@ function OpenBoard({ boardId, onGone }: { boardId: string; onGone: () => void })
     if (goalOf(tab)) { openGoals(goalOf(tab) === "all" ? undefined : goalOf(tab)!); return; }
     s.updateTabLayout((l) => (phone ? openTab(l, tab) : showBeside(l, tab, boardTab(boardId))));
   };
-  /** The view card or window `it` is used in, all of it in sight; null when it is already. A window is a whole page: near its own size. */
-  const toUse = (it: { t: "chat" | "window"; x: number; y: number; w: number; h: number }, cv: HTMLCanvasElement) => readAt(it, cv, view.current, clear.current(), it.t === "window" ? [it.w * 0.8, it.h * 0.8] : undefined);
+  /** The view card or window `it` is used in, all of it in sight; null when it is already. A window is a whole page: near its own size; a chat has room for its words and its message box. */
+  const toUse = (it: { t: "chat" | "window"; x: number; y: number; w: number; h: number }, cv: HTMLCanvasElement) => readAt(it.t === "window" ? it : usedBox(it), cv, view.current, clear.current(), it.t === "window" ? [it.w * 0.8, it.h * 0.8] : USE_MIN);
   /**
    * Into a card: its real chat, in place, taking the keys. A small card first glides up to reading size (Esc glides back).
    * On a phone the chat opens full screen instead, and Back comes back to the same spot.
@@ -1689,7 +1692,7 @@ function OpenBoard({ boardId, onGone }: { boardId: string; onGone: () => void })
       });
       if (!moved) return;
       strokes.current = relink(out); // no step of the board's undo: the flow has its own
-      saveSoon(); redraw();
+      saveSoon(); redraw(); reopen.current();
     },
     hand: (id, chat) => {
       const at = autoAt(key), F = flows.current.get(key);
@@ -1753,7 +1756,7 @@ function OpenBoard({ boardId, onGone }: { boardId: string; onGone: () => void })
     const [x, y] = board(p), hit = strokes.current[pickAt(x, y, true)];
     const card = hit?.t === "chat" || hit?.t === "window" ? hit : !hit || hit.t === "stroke" || hit.t === "goal" ? [...withCards()].reverse().find((it) => (it.t === "chat" || it.t === "window") && within(it, x, y, 0) && !cards.current?.summed(it)) ?? cards.current?.waitingAt(p.x, p.y) : undefined; // ink on a card is the card's surface; a goal frame's cards are in it; far out a waiting one is drawn bigger than its place
     const key = card && cards.current?.keyOf(card);
-    const wg = looking.current && !card && (!hit || hit.t === "stroke" || hit.t === "widget") ? places.findIndex((p) => p.kind === "widget" && within(p.item, x, y, 0)) : -1; // ink on it is its surface too
+    const wg = looking.current && !card && (!hit || hit.t === "stroke" || hit.t === "widget") ? places.findIndex((p) => p.kind === "widget" && (p.item === hit || within(p.item, x, y, 0))) : -1; // ink on it is its surface too
     if (wg >= 0) { sel.current = []; setSelN(0); hopTo(wg); return; } // up to it; close up its own buttons take the taps
     const frame = !key && phone ? (hit?.t === "goal" || hit?.t === "auto" ? hit : !hit || hit.t === "stroke" ? [...strokes.current].reverse().find((it) => (it.t === "goal" || it.t === "auto") && within(it, x, y, 0)) : undefined) : undefined; // the pen's dot on it is not what was tapped; a note on it is
     if (frame?.t === "goal" || frame?.t === "auto") { // a goal or automation frame is too small to read: its list
@@ -2417,7 +2420,8 @@ function OpenBoard({ boardId, onGone }: { boardId: string; onGone: () => void })
     const items = strokes.current, r = hitPx(ptrKind.current) / view.current.z; // the original's reach for each pointer
     // filledOnly: an empty shape is taken by its outline, a filled one anywhere inside (the original's hitTest), so a box can be drawn inside an empty one
     for (let i = items.length - 1; i >= 0; i--) { const it = items[i]; if (hits(it, bx, by, r) || (it.t === "shape" && bindable(it) && (!filledOnly || !!it.f) && within(it, bx, by, 0))) return i; }
-    return -1;
+    const low = cards.current?.grownAt(bx, by); // far out a card is drawn taller than its place
+    return low ? items.indexOf(low) : -1;
   };
   /** Open the menu at screen point p: it picks what lies there (a group whole) unless that is already chosen, and lets go of the choice on bare paper. */
   const ctxWanted = useRef(false); // openMenu did open one
@@ -3567,7 +3571,7 @@ function OpenBoard({ boardId, onGone }: { boardId: string; onGone: () => void })
     if (tool === "eraser" || tool === "text" || tool === "note" || tool === "math" || tool === "laser" || tool === "pan") return;
     if (performance.now() - dblAt.current < DOUBLE_GUARD) return;
     const [x, y] = board(p), z = view.current.z, r = hitPx(kind) / z;
-    const card = [...withCards()].reverse().find((it) => (it.t === "chat" || it.t === "window") && within(it, x, y, 0) && !cards.current?.summed(it));
+    const low = cards.current?.grownAt(x, y), card = [...withCards()].reverse().find((it) => (it.t === "chat" || it.t === "window") && (within(it, x, y, 0) || it === low) && !cards.current?.summed(it));
     const writes = (tool === "pen" || tool === "highlighter") && kind !== "mouse" && !(kind === "touch" && fingerPans()); // a finger that pans writes nothing; a pen writes on cards too
     if ((card?.t === "chat" || card?.t === "window") && !writes) { // a card: into its chat or window (a mouse's double-click with the pen too, its dots taken back)
       dblAt.current = performance.now();
@@ -3575,7 +3579,7 @@ function OpenBoard({ boardId, onGone }: { boardId: string; onGone: () => void })
       const key = cards.current?.keyOf(card); if (key && !cards.current?.inKey) enterKey(key);
       return;
     }
-    const far = !writes && !card && [...strokes.current].reverse().find((it): it is BoardGoal | BoardAuto | BoardWidget => (it.t === "goal" || it.t === "auto" || it.t === "widget") && within(it, x, y, 0) && !!cards.current?.summed(it)), cv = canvasRef.current;
+    const far = !writes && !card && [...strokes.current].reverse().find((it): it is BoardGoal | BoardAuto | BoardWidget => (it.t === "goal" || it.t === "auto" || it.t === "widget") && (within(it, x, y, 0) || it === low) && !!cards.current?.summed(it)), cv = canvasRef.current;
     if (far && cv) { dblAt.current = performance.now(); if (tool === "pen" || tool === "highlighter") dropDots(strokes.current.indexOf(far)); sel.current = []; setSelN(0); go(fitClear([far], cv.clientWidth, cv.clientHeight, clear.current(), 20, openZoom()), 110); return; } // a summary: up to the thing itself, all of it
     const i = strokes.current.map((it) => !it.lk && (it.t === "text" || it.t === "note" || it.t === "math" || it.t === "frame" || it.t === "symbol" ? hits(it, x, y, r) : it.t === "shape" && (within(it, x, y, 0) || hits(it, x, y, r)))).lastIndexOf(true);
     if (i < 0 && tool !== "select") return; // nothing to do: a pen's two dots stay (that was a colon)
