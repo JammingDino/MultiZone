@@ -1,6 +1,7 @@
 import { useEffect, useState } from "react";
 import { AlertCircle, X } from "lucide-react";
 import { useReported, type Reported } from "@/lib/reportError";
+import { lastPress } from "@/lib/keyboard";
 import { ErrorNote } from "@/components/common/ErrorNote";
 import { CHROME_QUIET } from "@/lib/chrome";
 
@@ -19,13 +20,14 @@ export function ErrorToasts() {
 function Toast({ item }: { item: Reported }) {
   const dismiss = useReported((s) => s.dismiss);
   // Gone after ten seconds, unless the pointer is on it — someone reading the
-  // details should not have them pulled away mid-sentence.
+  // details should not have them pulled away mid-sentence. By keyboard, Undo takes longer to get to (F6).
+  const [ms] = useState(() => (item.undo && lastPress.key ? 30_000 : 10_000));
   const [held, setHeld] = useState(false);
   useEffect(() => {
     if (held) return;
-    const t = setTimeout(() => dismiss(item.id), 10_000);
+    const t = setTimeout(() => dismiss(item.id), ms);
     return () => clearTimeout(t);
-  }, [held, item.id, dismiss]);
+  }, [held, item.id, dismiss, ms]);
 
   if (item.undo) {
     const { undo } = item;
@@ -35,6 +37,7 @@ function Toast({ item }: { item: Reported }) {
         role="group"
         aria-label="Undo"
         data-testid="undo-notice"
+        data-notice=""
         onFocus={() => setHeld(true)}
         onBlur={() => setHeld(false)}
         onMouseEnter={() => setHeld(true)}

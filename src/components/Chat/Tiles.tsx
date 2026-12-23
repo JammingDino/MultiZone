@@ -693,6 +693,9 @@ function paneKeys(e: KeyboardEvent, ws: WorkspaceHandle) {
   const command = commandFor(e);
   if (command) {
     e.preventDefault();
+    // Undo goes by itself after a while, and is past everything else by Tab.
+    const undo = command === "panel.next" && [...document.querySelectorAll<HTMLElement>("[data-notice]")].at(-1);
+    if (undo && !undo.contains(document.activeElement)) return undo.querySelector("button")?.focus();
     ws.run(command);
     return;
   }

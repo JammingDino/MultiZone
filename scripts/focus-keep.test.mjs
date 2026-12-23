@@ -38,6 +38,14 @@ test("a row archived from its own menu: the menu is gone too, so the row's neigh
   assert.equal(nextFocus([list, menu], page({ pane: { list: { row1: { open1: 0 }, row3: { open3: 0 } } } })), "open3");
 });
 
+test("a row of a list gone through with the arrows, which Tab does not stop at, hands over to the next row", () => {
+  const p = page({ pane: { list: { rowA: 0, rowC: 0 }, help: 0 } }), usable = (x, from) => p.usable(x) && (from.startsWith("row") || !x.startsWith("row"));
+  const at = { box: "pane", up: ["list", "pane"], stops: ["rowA", "rowB", "rowC", "help"] };
+  const all = { ...p, usable, inside: (x, from) => p.inside(x).filter((y) => usable(y, from)) };
+  assert.equal(nextFocus([{ ...at, el: "rowB" }], all), "rowC");
+  assert.equal(nextFocus([{ ...at, el: "gone", stops: ["rowA", "gone", "rowC", "help"] }], all), "help");
+});
+
 test("nothing left nearby: it stays where the browser put it", () => {
   assert.equal(nextFocus([list], page({ other: { x: 0 } })), null);
 });

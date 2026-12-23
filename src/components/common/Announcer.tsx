@@ -35,7 +35,7 @@ export function Announcer() {
   // A notice with Undo comes and goes: said here, for a box that arrives with its words in it is often not read out.
   useEffect(() => useReported.subscribe((s, was) => {
     const item = s.items.at(-1);
-    if (item?.undo && !was.items.includes(item)) setText(`${item.context}. You can undo it.`);
+    if (item?.undo && !was.items.includes(item)) setText(`${item.context}. Undo: F6, then Enter.`);
   }), []);
   return <div role="status" className="sr-only" data-announcer>{text}</div>;
 }

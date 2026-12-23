@@ -91,9 +91,10 @@ export function typeahead(e: { key: string; timeStamp: number }, items: { textCo
   return hit === -1 ? null : hit;
 }
 
-/** Drawn, Tab-reachable and on: not in a closed fold, nor in a tab behind another. */
-export const tabbable = (el: HTMLElement) =>
-  el.tabIndex >= 0 && !(el as HTMLButtonElement).disabled && el.getClientRects().length > 0 && el.checkVisibility?.({ visibilityProperty: true }) !== false;
+/** On screen and switched on: not in a closed fold, nor in a tab behind another. */
+export const drawn = (el: HTMLElement) =>
+  !(el as HTMLButtonElement).disabled && el.getClientRects().length > 0 && el.checkVisibility?.({ visibilityProperty: true }) !== false;
+export const tabbable = (el: HTMLElement) => el.tabIndex >= 0 && drawn(el);
 
 /** The tabbable elements inside `root`, in document order. */
 export function tabbables(root: HTMLElement): HTMLElement[] {
