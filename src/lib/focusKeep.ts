@@ -1,4 +1,4 @@
-import { FOCUSABLE } from "./keyboard.ts";
+import { FOCUSABLE, lastPress } from "./keyboard.ts";
 
 /**
  * A press on a key can take away the control it was made on: a row is archived, a card put away, a button is off while it
@@ -56,8 +56,9 @@ const page: Page<HTMLElement> = {
 export function keepFocus() {
   let trail: Spot<HTMLElement>[] = [];
   let timer = 0;
-  addEventListener("pointerdown", () => { trail = []; clearTimeout(timer); }, true);
+  addEventListener("pointerdown", () => { lastPress.key = false; trail = []; clearTimeout(timer); }, true);
   addEventListener("keydown", (e) => {
+    lastPress.key = true;
     clearTimeout(timer);
     const el = e.target as HTMLElement;
     if (!(ACTS.has(e.key) || e.ctrlKey || e.metaKey) || !el.closest || el === document.body || el.isContentEditable) return;
@@ -67,8 +68,11 @@ export function keepFocus() {
     trail = [...(was === -1 ? trail : trail.slice(0, was)), { el, box, up, stops: [...box.querySelectorAll<HTMLElement>(FOCUSABLE)] }].slice(-4);
     // What the press does may wait for an answer from the app, so it is looked at a few times.
     const waits = [150, 350, 700, 1500];
+    let twice = false;
     const look = () => {
       const lost = !document.activeElement || document.activeElement === document.body;
+      // Only just gone: what took it away may be about to say where it goes (focusBack).
+      if (lost && !twice) { twice = true; timer = window.setTimeout(look, 130); return; }
       // A box that let go of the focus by itself (Escape in a search) is left alone.
       if (lost && usable(el) && waits.length === 3) return;
       // Off while it works: it is likely back on in a moment, and then it is the place to be.

@@ -44,6 +44,7 @@ import {
   isPanelTab, moveTab, sectionOf, studyOf, planOf, boardOf, goalOf, type DropZone, type Section, type TabLayout,
 } from "@/lib/tabLayout";
 import { clippedTabs, dropZone, evenPanels, fromDocument, nearDivider, onScreen, paneMinimums, resizePanel, sameLayout, samePanes, tabBarMetrics, toDocument } from "@/lib/trellisLayout";
+import { nextInPanes } from "@/lib/paneTab";
 import { widthsShown } from "@/lib/sideWidths";
 import { startSideBySide } from "@/components/Home/SideBySide";
 import { formatCombo, type Command, type LayoutDocument, type LayoutNode, type PanelNode } from "@danfessler/trellis";
@@ -345,7 +346,7 @@ export function Tiles({ renderTab, renderBar }: {
   // Moving around the panes from the keyboard (0.21.0).
   useEffect(() => {
     if (!ws) return;
-    const onKey = (e: KeyboardEvent) => paneKeys(e, ws);
+    const onKey = (e: KeyboardEvent) => { paneKeys(e, ws); paneTab(e, ws); };
     window.addEventListener("keydown", onKey);
     return () => window.removeEventListener("keydown", onKey);
   }, [ws]);
@@ -749,6 +750,22 @@ function paneKeys(e: KeyboardEvent, ws: WorkspaceHandle) {
     surface?.querySelector<HTMLTextAreaElement>("textarea")?.focus();
   });
 }
+
+/** Tab goes along the panes as they are seen (nextInPanes). */
+function paneTab(e: KeyboardEvent, ws: WorkspaceHandle) {
+  if (e.key !== "Tab" || e.defaultPrevented || e.ctrlKey || e.metaKey || e.altKey || layerOpen()) return;
+  const layer = document.querySelector<HTMLElement>(".trellis-layer"), doc = ws.getDocument();
+  if (!layer) return;
+  const parts = [...layer.children] as HTMLElement[];
+  const boxes = [...panelsIn(doc.root), ...(doc.floating ?? []).map((f) => f.panel)].flatMap((p) => parts.filter((b) => b.dataset.panel === p.id || b.dataset.view === p.selected));
+  const next = nextInPanes(document.activeElement ?? document.body, e.shiftKey, layer, boxes);
+  if (!next) return;
+  e.preventDefault();
+  next.focus();
+}
+
+const panelsIn = (n: LayoutNode | null | undefined): PanelNode[] =>
+  !n ? [] : n.kind === "panel" ? [n] : n.kind === "stage" ? panelsIn(n.child) : n.children.flatMap(panelsIn);
 
 /** The nearest pane on one side of another, by the edges they face. */
 function neighbour(panelId: string, dir: "left" | "right" | "top" | "bottom"): string | null {

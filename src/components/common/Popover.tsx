@@ -11,7 +11,7 @@ import {
 import { menuOpeners } from "@/lib/useDialogFocus";
 import { createPortal } from "react-dom";
 import { useDismissOnEscape } from "@/lib/useDismissOnEscape";
-import { rovingIndex, typeaheadIndex } from "@/lib/keyboard";
+import { rovingIndex, typeahead } from "@/lib/keyboard";
 
 /**
  * Every floating surface in the app — dropdowns, pickers, right-click menus.
@@ -149,10 +149,6 @@ interface PopoverProps {
 
 const FOCUSABLE = "button:not(:disabled), [href], input:not(:disabled), select, textarea, [tabindex]:not([tabindex='-1'])";
 
-/** Letters typed in a menu within this long of each other make one word. */
-const TYPEAHEAD_MS = 700;
-let typed = { text: "", at: 0 };
-
 /**
  * Up and down the surface's controls, the way a menu goes: arrows, Home and
  * End, and typing a name jumps to it. A text field keeps its keys.
@@ -163,12 +159,7 @@ function moveFocus(e: React.KeyboardEvent<HTMLElement>) {
   const items = [...e.currentTarget.querySelectorAll<HTMLElement>(FOCUSABLE)];
   if (!items.length) return;
   const i = items.indexOf(e.target as HTMLElement);
-  let next = rovingIndex(e.key, i, items.length, "vertical");
-  if (next === null && e.key.length === 1 && e.key !== " ") {
-    typed = { text: (e.timeStamp - typed.at < TYPEAHEAD_MS ? typed.text : "") + e.key, at: e.timeStamp };
-    const hit = typeaheadIndex(items.map((el) => el.textContent ?? ""), i, typed.text);
-    next = hit === -1 ? null : hit;
-  }
+  const next = rovingIndex(e.key, i, items.length, "vertical") ?? typeahead(e, items, i);
   if (next === null) return;
   e.preventDefault();
   e.stopPropagation();
