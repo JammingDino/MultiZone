@@ -258,7 +258,7 @@ pub async fn setup(
             Identity::default()
         }
     };
-    let name = identity.name.unwrap_or_else(|| fallback_name(prompt, project.study_mode));
+    let name = identity.name.clone().unwrap_or_else(|| fallback_name(prompt, project.study_mode));
 
     // Under the name and in the folder the user gave it while the model was asked, if they did.
     let _one = crate::commands::projects::SAVING.lock().await;

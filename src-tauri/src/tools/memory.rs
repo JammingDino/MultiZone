@@ -1159,7 +1159,6 @@ async fn update(
     let changed = how == Overlap::Replaces && !content.is_empty() && m.content.trim() != content;
     let renamed = name.is_some_and(|n| Some(n) != m.title.as_deref());
     let relabelled = short_title.is_some_and(|l| Some(l) != m.label.as_deref());
-    let source = if user_stated || is_user(&m) { "user" } else { "model" };
     let new_content = if changed { content } else { m.content.as_str() };
     // New wording learnt here is this chat's: it locks with it.
     let origin = if changed || renamed || relabelled { Some(chat_id) } else { m.origin_chat_id.as_deref() };

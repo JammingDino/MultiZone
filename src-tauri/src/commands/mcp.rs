@@ -633,6 +633,8 @@ mod tests {
         let lists: Vec<String> = sqlx::query_scalar("SELECT tools_enabled FROM zones WHERE id IN ('z1','z2','z3') ORDER BY id").fetch_all(&db).await.unwrap();
         assert_eq!(lists, vec![r#"["web_search","mcp__s2__fetch"]"#, "[]", r#"["mcp__s2__fetch"]"#]);
         assert!(!delete_server(&db, "s1").await.unwrap(), "a second delete finds nothing");
+        let seen: i64 = sqlx::query_scalar("SELECT updated_at FROM zones WHERE id = 'z1'").fetch_one(&db).await.unwrap();
+        assert!(seen > 1, "an open editor hears of it, or its next save would put the tools back");
     }
 
     fn tool(name: &str, description: &str) -> DiscoveredTool {
