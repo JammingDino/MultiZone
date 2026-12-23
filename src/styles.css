@@ -874,27 +874,27 @@ input[type="color"]:hover { border-color: var(--color-accent); }
  * A sheet flows across columns; a heading stays with what follows it, and
  * nothing small is split across a column break. Headings are tighter than in a
  * message, because a cheat sheet is dense on purpose. */
-.mz-sheet h1,
-.mz-sheet h2,
-.mz-sheet h3,
-.mz-sheet h4 {
+.mz-cheatsheet h1,
+.mz-cheatsheet h2,
+.mz-cheatsheet h3,
+.mz-cheatsheet h4 {
   break-after: avoid;
 }
-.mz-sheet .markdown > h2 {
+.mz-cheatsheet .markdown > h2 {
   margin-top: 1em;
   padding-bottom: 0.15em;
   border-bottom: 1px solid var(--color-border);
   color: var(--color-accent);
 }
-.mz-sheet .markdown > h2:first-child {
+.mz-cheatsheet .markdown > h2:first-child {
   margin-top: 0;
 }
-.mz-sheet li,
-.mz-sheet table,
-.mz-sheet .mz-datatable,
-.mz-sheet pre,
-.mz-sheet blockquote,
-.mz-sheet .katex-display {
+.mz-cheatsheet li,
+.mz-cheatsheet table,
+.mz-cheatsheet .mz-datatable,
+.mz-cheatsheet pre,
+.mz-cheatsheet blockquote,
+.mz-cheatsheet .katex-display {
   break-inside: avoid;
 }
 

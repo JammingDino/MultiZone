@@ -786,7 +786,7 @@ function SheetTab({ detail }: { detail: StudySetDetail }) {
       ) : (
         // Up to `cols` columns, none narrower than 260px: a sheet in a narrow
         // pane falls back to fewer rather than squeezing.
-        <div ref={sheetRef} className="mz-sheet" style={framed ? undefined : { columns: `${cols} 260px`, columnGap: "1.75rem" }}>
+        <div ref={sheetRef} className="mz-cheatsheet" style={framed ? undefined : { columns: `${cols} 260px`, columnGap: "1.75rem" }}>
           <SheetBody source={body} fontSize={fontSize} height="calc(100vh - 12rem)" />
         </div>
       )}
