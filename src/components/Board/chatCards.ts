@@ -999,8 +999,8 @@ export class ChatCards {
   private drawAsk(c: Card, what: string) {
     const sub = c.it.sub;
     if (c.state === "failed" && sub?.item && c.lv >= 1) {
-      const b = el("button", "mz-gc-btn yes", "Retry"); b.type = "button";
-      b.addEventListener("click", (ev) => { ev.stopPropagation(); b.disabled = true; api.retryGoalItem(sub.goal, sub.item!).catch((e) => { b.disabled = false; b.title = String(e instanceof Error ? e.message : e); }); });
+      const b = el("button", "mz-gc-btn yes", "Try again"); b.type = "button";
+      b.addEventListener("click", (ev) => { ev.stopPropagation(); b.disabled = true; api.retryGoalItem(sub.goal, sub.item!).catch((e) => { b.disabled = false; reportError("Couldn't try it again")(e); }); });
       const row = el("div", "mz-gc-btns"); row.append(b);
       c.ask.replaceChildren(...(sub.note ? [el("div", "mz-gc-what", sub.note.split("\n")[0]!)] : []), row);
     } else c.ask.replaceChildren(...(what ? [el("div", "mz-gc-what", what)] : []));
