@@ -134,7 +134,7 @@ export function useGlobalShortcuts() {
       // A chat just picked with the mouse leaves the focus on its row or tab: typing goes to that chat's box (T203).
       // The key itself is left alone, so it lands in the box that now has the focus.
       if (e.key.length === 1 && e.key !== " " && !e.metaKey && !e.ctrlKey && !e.altKey && !e.defaultPrevented && !layerOpen()
-        && (e.target as Element).matches?.('[data-row], [data-trellis-part="tab"]') && useApp.getState().activeChatId) useApp.getState().focusComposer();
+        && (e.target as Element).matches?.('[data-row], [data-trellis-part="tab"]') && chatOf(focusedGroup(useApp.getState().tabLayout).active)) useApp.getState().focusComposer(); // a board's own keys stay the board's
     }
 
     window.addEventListener("keydown", onKeyDown);

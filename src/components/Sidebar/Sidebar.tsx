@@ -172,7 +172,7 @@ export function Sidebar({ docked = false }: { docked?: boolean } = {}) {
               onClick={() => onNewChat()}
           />
           <RailButton icon={<SplitSquareHorizontal size={16} />} label="Side by side: ask two models the same thing" open={false} onClick={startSideBySide} />
-          <RailButton icon={<PenLine size={16} />} label="New board" open={false} onClick={() => void newBoard()} />
+          <RailButton icon={<PenLine size={16} />} label="New board" open={false} makes onClick={() => void newBoard()} />
           <RailButton icon={<Search size={16} />} label="Search chats" open={false} onClick={focusChatSearch} />
         </div>
         {footer}
@@ -586,13 +586,15 @@ function SectionLabel({ label, action, open, onToggle }: { label: string; action
  * same icon in the same place, with the label as its tooltip.
  */
 function RailButton({
-  icon, label, open, onClick,
+  icon, label, open, onClick, makes,
 }: {
   icon: React.ReactNode; label: string; open: boolean; onClick: () => void;
+  /** It makes something, so it waits for the whole click: a press can still be slid off. */
+  makes?: boolean;
 }) {
   return (
     <button
-      {...onPress(onClick)}
+      {...(makes ? { onClick } : onPress(onClick))}
       title={label}
       className={`flex h-8 coarse:h-10 shrink-0 items-center gap-2 rounded-md text-sm ${CHROME_QUIET} ${
         open ? "w-full px-2" : "w-8 justify-center"
