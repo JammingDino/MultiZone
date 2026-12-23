@@ -3,7 +3,7 @@ import { useCallback, useEffect, useRef, useState } from "react";
 import { Camera, Check, FileText, Pencil, Plus, RotateCw, Send, X } from "lucide-react";
 import * as api from "@/lib/tauri";
 import { plainError } from "@/lib/errors";
-import { clock, parseClock } from "@/lib/notebookCard";
+import { clock, momentOf, parseClock } from "@/lib/notebookCard";
 import type { Notebook, NotebookEntry, NotebookTodo, Reminder, Trigger, Zone } from "@/lib/types";
 import { Photo, busy, isNote, reading, shrink, when } from "./shared";
 
@@ -30,6 +30,21 @@ export function Notes({ nb, up, did, onDrop, onPages, stuck }: { nb: Notebook | 
 }
 
 const asLocal = (ms: number) => { const d = new Date(ms - new Date(ms).getTimezoneOffset() * 60000); return d.toISOString().slice(0, 16); };
+/** When a to-do reminds. Typed, it is saved once the field is left or on Enter: each key makes a date of its own on the way. Picked with a finger or the mouse, at once. */
+function When({ r, fail }: { r: Reminder; fail: (e: unknown) => void }) {
+  const was = asLocal(r.dueAt), [draft, setDraft] = useState<string | null>(null), typing = useRef(false);
+  useEffect(() => setDraft(null), [r.dueAt]);
+  const save = (v: string) => {
+    typing.current = false;
+    const t = momentOf(v);
+    if (t === null || v === was) return setDraft(null);
+    void api.updateReminder(r.id, { dueAt: t }).catch((e) => { setDraft(null); fail(e); });
+  };
+  return <input type="datetime-local" max="9999-12-31T23:59" aria-label={`When to remind: ${r.title}`} value={draft ?? was}
+    onKeyDown={(e) => { if (e.key !== "Enter") typing.current = true; else if (draft !== null) save(draft); }}
+    onChange={(e) => { setDraft(e.target.value); if (!typing.current) save(e.target.value); }}
+    onBlur={() => { if (draft !== null) save(draft); typing.current = false; }} />;
+}
 /** The notebook's reminders, as they change. */
 export function useReminders(id: string, on: boolean, fail: (e: unknown) => void): Reminder[] {
   const [all, setAll] = useState<Reminder[]>([]);
@@ -72,7 +87,7 @@ export function Todos({ nb, all, fail }: { nb: Notebook; all: Reminder[]; fail: 
             {r.links.slice(-2).map((l, i) => <small key={i}>{l.kind === "schedule" ? "Scheduled" : "Sent to"}: {l.name}</small>)}
             {r.links.length > 2 && <small>and {r.links.length - 2} earlier</small>}</span></label>
           <div className="nb-acts">
-            <input type="datetime-local" aria-label={`When to remind: ${r.title}`} value={asLocal(r.dueAt)} onChange={(e) => { const t = new Date(e.target.value).getTime(); if (t) void api.updateReminder(r.id, { dueAt: t }).catch(fail); }} />
+            <When r={r} fail={fail} />
             <button type="button" className="nb-icon" onClick={() => void open(r)} title="Make this a schedule, or run an automation" aria-label={`Send on: ${r.title}`} aria-expanded={sendOn?.id === r.id}><Send size={13} /></button>
           </div>
           {sendOn?.id === r.id && (

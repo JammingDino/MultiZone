@@ -22,6 +22,7 @@ g.document = { visibilityState: "visible", hasFocus: () => true, addEventListene
 g.addEventListener ??= () => {}; g.removeEventListener ??= () => {};
 g.matchMedia = () => ({ matches: false, addEventListener() {}, removeEventListener() {} });
 delete g.MessageChannel; const every = setInterval; g.setInterval = (...a) => every(...a).unref(); // or the page's own port and clocks keep the run alive
+const once = setTimeout; g.setTimeout = (f, ms, ...a) => { const t = once(f, ms, ...a); if (ms >= 10_000) t.unref(); return t; }; // nor its half-minute timers
 g.DOMParser = class {};
 g.Image = class { naturalWidth = 1568; naturalHeight = 1000; constructor() { decoded++; } };
 g.__pdfUrl = (p) => "x:" + p;

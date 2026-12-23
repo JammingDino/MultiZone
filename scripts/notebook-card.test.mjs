@@ -24,6 +24,19 @@ test("who says what at a moment: the line then, in a silence the one before it",
   assert.equal(N.momentAt(-9, 200, 60_000), 0);
 });
 
+test("a passage found in Everything opens at the line that says it, not at the passage's first line", () => {
+  assert.equal(N.saidAt(lines, ["seal", "friday"]), 4000);
+  assert.equal(N.saidAt(lines, ["seal"], 5000), 8000, "the first from where the passage starts");
+  assert.equal(N.saidAt(lines, ["kit"], 8000), 4000, "or before it");
+  assert.equal(N.saidAt(lines, ["budget"]), undefined, "said only in the write-up: just the card");
+  assert.equal(N.saidAt([], ["seal"], 7), 7);
+});
+
+test("a to-do's time: a year half typed is no moment to remind at", () => {
+  assert.equal(N.momentOf("2027-01-15T09:30"), new Date(2027, 0, 15, 9, 30).getTime());
+  for (const half of ["", "0002-01-15T09:30", "0202-01-15T09:30"]) assert.equal(N.momentOf(half), null, half);
+});
+
 test("search: whatever the case, and with signs a pattern would read", () => {
   assert.deepEqual(N.findLines(lines, "seal"), [1, 2]);
   assert.deepEqual(N.findLines(lines, "  "), []);

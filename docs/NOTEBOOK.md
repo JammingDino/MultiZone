@@ -54,7 +54,7 @@ Record a meeting (or bring in an audio file). You get the transcript with who sa
 - **An older app** keeps the card it doesn't know (`keep_unknown` in `boards.rs`): it isn't drawn there, and saving the board there doesn't lose it.
 - **Guests** see an empty box where the card is; the recording, words and write-up are not sent. Pages laid out on the board are shared with it, as before.
 - A board shared as a pack goes out without its notebooks' cards: the recording stays on this computer, and a card carries its write-up.
-- **Search** (Everything, `brain.rs`): a board's text includes its notebooks' words where they have no pages; such a line is `nb:<notebook>:<ms>` and opens the card at that line.
+- **Search** (Everything, `brain.rs`): a board's text includes its notebooks' words where they have no pages; such a passage is `nb:<notebook>:<ms>` (its first line's moment, none for the write-up) and opens the card at the line with the most of the words looked for (`saidAt`).
 
 - **Audio**: any WAV is read directly (other formats need ffmpeg, as dictation's uploads do), kept as 16 kHz mono WAV in `<data>/notebooks/<id>.wav` (about 1.9 MB a minute). A file left by a deleted board is removed at the next start.
 - **Transcription**: cut into parts of about 30 s, at the quietest 100 ms within 5 s of each mark, each sent with `verbose_json` to whisper (`local_stt`, started on demand) or the chosen provider. A failed part is tried twice more, not the whole recording. Silence markers (`[BLANK_AUDIO]`, `(music)`) are dropped.

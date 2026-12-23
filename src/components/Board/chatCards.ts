@@ -18,6 +18,7 @@
 // what it last showed (taken when it stops being real, or once, quietly, when the board first shows it). In sight at reading
 // size once the view is still it becomes real (components/Chat/ChatPanel WindowInCard, through the same portal as a chat),
 // sharing the `gridLiveWindows` places with the chats in use; it takes the pointer and the keys only once clicked into.
+import { readAskedBefore } from "@/lib/askedBefore";
 import { goneChats, liveProjects } from "@/lib/archive";
 import { cardScale, useApp, type StreamingState, type ThemePrefs } from "@/store/app";
 import { phoneNow } from "@/lib/mobileLayout";
@@ -681,7 +682,7 @@ export class ChatCards {
       if (it.t === "widget") {
         const key = `w|${keepW.size}`;
         keepW.add(key);
-        if (!this.widgets.size) this.askedBefore();
+        if (!this.widgets.size) void readAskedBefore();
         const w = this.widgets.get(key) ?? this.makeWidget(key, it, z);
         if (w.it !== it) { w.it = it; w.drawn = ""; this.wDirty = true; this.wAt = -1e9; } // its filter changed: shown at once
         if (w.z !== z) { w.z = z; w.el.style.zIndex = String(z); }
@@ -729,21 +730,12 @@ export class ChatCards {
     if (this.live.some((l) => !keep.has(l.key))) { for (const l of this.live.filter((l) => !keep.has(l.key))) this.dropLive(l); this.emitLive(); }
     if (this.live.length) this.liveMoved = true;
     this.todo = this.todo.filter((c) => this.cards.get(c.key) === c);
-    if (fresh.length) this.askedBefore(fresh);
+    if (fresh.length) void readAskedBefore(fresh);
     if (moved || this.cards.size !== this.listN) this.spread();
     this.revSig = null; // whatever moved may lie where a review card was
     this.listN = -1; // moved, added or taken off: the list is made again
     this.changed();
     this.kick();
-  }
-
-  /** A question asked before this window loaded arrives as no event: read it back once for the new cards' chats, or for every chat a widget lists. */
-  private askedBefore(chats?: string[]) {
-    void api.pendingQuestions().then((list) => {
-      const cur = useApp.getState().questionsByChat, add: typeof cur = {};
-      for (const q of list) if ((!chats || chats.includes(q.chatId)) && !cur[q.chatId]?.some((x) => x.id === q.id)) (add[q.chatId] ??= [...(cur[q.chatId] ?? [])]).push(q);
-      if (Object.keys(add).length) useApp.setState({ questionsByChat: { ...cur, ...add } });
-    }).catch(() => {});
   }
 
   private make(key: string, it: BoardChat, z: number): Card {
