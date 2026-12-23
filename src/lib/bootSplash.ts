@@ -40,14 +40,11 @@ function seen() {
   void invoke("window_drawn").catch(() => {});
 }
 
-/** Once the frame holding the current state is out. A page that gets no frames (its window hidden) goes by the clock. */
+/** Once the frame holding the current state is out: the next one says so, as the end of this one is a frame before the
+ *  window has it (filmed). A page that gets no frames (its window hidden) goes by the clock; `fn` may be called twice. */
 function painted(fn: () => void) {
-  const late = window.setTimeout(fn, 100);
-  requestAnimationFrame(() => {
-    const c = new MessageChannel();
-    c.port1.onmessage = () => { clearTimeout(late); fn(); };
-    c.port2.postMessage(0);
-  });
+  setTimeout(fn, 100);
+  requestAnimationFrame(() => requestAnimationFrame(fn));
 }
 
 /** Nothing covers the app any more. */
@@ -79,8 +76,8 @@ export function startSplash() {
   html.dataset.splash = "in";
   if (picked === "none") return; // the plain background until the app is up
   const name = calm ? "still" : picked, { at } = ANIMATIONS[name];
-  // A window that appears with its page has the mark in its first frame; a page already on screen brings it up.
-  const from = native && name === "still" ? 0.12 : 0;
+  // A window that appears with its page has something in its first frame: all of Still's mark, the start of the others.
+  const from = !native ? 0 : name === "still" ? 0.12 : 0.03;
   const light = html.classList.contains("light"), css = (v: string, or: string) => html.style.getPropertyValue(v) || or;
   const o: Play = {
     name, from, calm, light, W: innerWidth, H: innerHeight, dpr: devicePixelRatio || 1,
