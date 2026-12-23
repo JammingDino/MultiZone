@@ -1600,6 +1600,10 @@ fn guest_message(m: &mut Value, shown: &HashSet<String>) {
     m["steps"] = calls.iter().filter_map(|c| c.pointer("/function/name")?.as_str()).filter(|n| shown.contains(*n)).collect();
     m["toolCalls"] = Value::Null;
     m["reasoning"] = Value::Null;
+    // What the host's memory holds is nobody else's: not even how many were used.
+    if let Some(o) = m.as_object_mut() {
+        o.remove("recalledMemories");
+    }
     let answer = m["role"] == "assistant";
     if let Some(Value::Array(mut parts)) = m["content"].as_str().and_then(|c| serde_json::from_str(c).ok()) {
         // Plain text that happens to be a JSON list is no list of parts.
@@ -2091,6 +2095,20 @@ mod tests {
         assert_eq!(spent().await, 300_000 + 10_000 + 100_000);
     }
 
+    /// Recalled before the chat was shared, say: a guest reading it, or the board's chat, is not told.
+    #[tokio::test]
+    async fn a_guest_reading_a_chat_is_not_told_which_memories_an_answer_used() {
+        let db = db().await;
+        sqlx::query("INSERT INTO messages (id, chat_id, role, content, created_at, recalled_memories) VALUES ('a', 'c', 'assistant', '[]', 1, '[\"mem1\"]')").execute(&db).await.unwrap();
+        let share = start(&db, "c", Some(1.0), None).await.unwrap();
+        let (token, _, _) = join(&db, &share.code, "Ana", None, false).await.unwrap();
+        let ctx = authenticate(&db, &token).await.unwrap();
+        let got = messages(State(db.clone()), Extension(ctx)).await.unwrap_or_else(|_| panic!("read"));
+        let body = axum::body::to_bytes(got.into_body(), 100_000).await.unwrap();
+        let body = String::from_utf8_lossy(&body);
+        assert!(body.contains("\"id\":\"a\"") && !body.contains("mem1") && !body.contains("recalledMemories"), "{body}");
+    }
+
     #[tokio::test]
     async fn what_the_host_adds_to_a_guests_answer_leaves_the_question_the_guests() {
         let db = db().await;
@@ -2334,9 +2352,10 @@ mod tests {
         let call = |name: &str, args: &str| json!({ "id": "t", "type": "function", "function": { "name": name, "arguments": args } });
         let calls = json!([call("smart_search", "{\"q\":\"private question\"}"), call("read", "{\"path\":\"/Users/me/.env\"}"), call("mcp__3f9a01bc__payroll", "{}")]).to_string();
         let sent = json!({ "chatId": "c", "event": { "type": "assistant_saved", "message": {
-            "id": "m", "role": "assistant", "content": content, "toolCalls": calls, "reasoning": "thinking it over" } } });
+            "id": "m", "role": "assistant", "content": content, "toolCalls": calls, "reasoning": "thinking it over", "recalledMemories": "[\"mem1\"]" } } });
         let got: Value = serde_json::from_str(&guest_payload(sent.to_string(), &shown).unwrap()).unwrap();
         let m = &got["event"]["message"];
+        assert!(m.get("recalledMemories").is_none(), "what was recalled is the host's: {m}");
         assert_eq!(serde_json::from_str::<Value>(m["content"].as_str().unwrap()).unwrap(), json!([{ "type": "text", "text": "Hi" }]));
         assert!(m["toolCalls"].is_null() && m["reasoning"].is_null() && m["id"] == "m", "{m}");
         // The steps the share lets the agent take are named, and only named; the host's own tools are not even that.

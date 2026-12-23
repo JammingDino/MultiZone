@@ -828,7 +828,7 @@ async fn copy_messages_and_attachments(
     // tool_call_id is the model-supplied id (not a row PK) so copying it verbatim
     // keeps tool calls matched within the branch. Map old→new ids for attachments.
     let msgs = sqlx::query_as::<_, Message>(
-        "SELECT id, chat_id, role, content, tool_calls, tool_call_id, reasoning, zone_id, active_zone_id, edited, created_at, consult_id, agents_asked, author, author_id, author_icon
+        "SELECT id, chat_id, role, content, tool_calls, tool_call_id, reasoning, zone_id, active_zone_id, edited, created_at, consult_id, agents_asked, author, author_id, author_icon, recalled_memories
          FROM messages WHERE chat_id = ?1 AND created_at <= ?2 ORDER BY created_at ASC",
     )
     .bind(src)
@@ -842,8 +842,8 @@ async fn copy_messages_and_attachments(
         id_map.insert(m.id.clone(), nid.clone());
         sqlx::query(
             "INSERT INTO messages
-               (id, chat_id, role, content, tool_calls, tool_call_id, reasoning, zone_id, active_zone_id, edited, created_at, consult_id, agents_asked, author, author_id, author_icon)
-             VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13, ?14, ?15, ?16)",
+               (id, chat_id, role, content, tool_calls, tool_call_id, reasoning, zone_id, active_zone_id, edited, created_at, consult_id, agents_asked, author, author_id, author_icon, recalled_memories)
+             VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13, ?14, ?15, ?16, ?17)",
         )
         .bind(&nid)
         .bind(dst)
@@ -861,6 +861,7 @@ async fn copy_messages_and_attachments(
         .bind(&m.author)
         .bind(&m.author_id)
         .bind(&m.author_icon)
+        .bind(&m.recalled_memories)
         .execute(db)
         .await?;
     }
@@ -1141,7 +1142,7 @@ pub async fn get_messages(
 /// A chat's messages, oldest first: all of them, or the newest `last`.
 pub async fn read_messages(db: &sqlx::SqlitePool, chat_id: &str, last: Option<i64>) -> Result<Vec<Message>, sqlx::Error> {
     let mut rows = sqlx::query_as::<_, Message>(
-        "SELECT id, chat_id, role, content, tool_calls, tool_call_id, reasoning, zone_id, active_zone_id, edited, created_at, consult_id, agents_asked, author, author_id, author_icon
+        "SELECT id, chat_id, role, content, tool_calls, tool_call_id, reasoning, zone_id, active_zone_id, edited, created_at, consult_id, agents_asked, author, author_id, author_icon, recalled_memories
          FROM messages WHERE chat_id = ?1 ORDER BY created_at DESC, rowid DESC LIMIT ?2",
     )
     .bind(chat_id)

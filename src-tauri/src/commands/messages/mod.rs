@@ -290,7 +290,7 @@ use crate::db::models::ZONE_COLS;
 // then failed to decode a Chat row and the send silently did nothing.
 use crate::commands::chats::CHAT_COLS;
 const MSG_COLS: &str =
-    "id, chat_id, role, content, tool_calls, tool_call_id, reasoning, zone_id, active_zone_id, edited, created_at, consult_id, agents_asked, author, author_id, author_icon";
+    "id, chat_id, role, content, tool_calls, tool_call_id, reasoning, zone_id, active_zone_id, edited, created_at, consult_id, agents_asked, author, author_id, author_icon, recalled_memories";
 
 #[derive(Debug, Clone, Deserialize)]
 #[serde(tag = "type", rename_all = "snake_case")]
@@ -3399,6 +3399,8 @@ async fn run_participant_turn_inner(
     let asked_for_plan = user_asked_for_plan(agent_driven, latest.as_deref())
         && app_flag(&ctx.db, "planAskedSkipsApproval", true).await;
     let for_guest = crate::remote::share::is_guest_turn(chat_id);
+    // What was recalled, kept on each answer row of this turn ("Used 2 memories").
+    let mut recalled: Option<String> = None;
     // Memories relevant to this message, within `memoryBudgetTokens` (pinned
     // ones are already in the system prompt and count first). A note, not a
     // snippet: it changes with every message, and in the system prompt that
@@ -3417,6 +3419,7 @@ async fn run_participant_turn_inner(
                 push_system_note(&mut api_messages, note);
                 let n = api_messages.len();
                 api_messages.swap(n - 1, n - 2);
+                recalled = serde_json::to_string(&r.recalled.iter().map(|(m, _)| &m.id).collect::<Vec<_>>()).ok();
             }
         }
     }
@@ -4258,8 +4261,8 @@ async fn run_participant_turn_inner(
             let active_zone_col: Option<&str> =
                 if persp.is_some() { None } else { Some(zone.id.as_str()) };
             sqlx::query(
-                "INSERT INTO messages (id, chat_id, role, content, tool_calls, tool_call_id, reasoning, zone_id, active_zone_id, created_at, consult_id)
-                 VALUES (?1, ?2, 'assistant', ?3, ?4, NULL, ?5, ?6, ?7, ?8, ?9)",
+                "INSERT INTO messages (id, chat_id, role, content, tool_calls, tool_call_id, reasoning, zone_id, active_zone_id, created_at, consult_id, recalled_memories)
+                 VALUES (?1, ?2, 'assistant', ?3, ?4, NULL, ?5, ?6, ?7, ?8, ?9, ?10)",
             )
             .bind(&assistant_msg_id)
             .bind(chat_id)
@@ -4270,6 +4273,7 @@ async fn run_participant_turn_inner(
             .bind(active_zone_col)
             .bind(now)
             .bind(consult_id)
+            .bind(&recalled)
             .execute(&ctx.db)
             .await?;
             sqlx::query("UPDATE chats SET updated_at = ?1 WHERE id = ?2")
@@ -6156,6 +6160,7 @@ mod tests {
             author: None,
             author_id: None,
             author_icon: None,
+            recalled_memories: None,
             created_at: 0,
         }
     }

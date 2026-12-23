@@ -17,6 +17,7 @@ import { PersonAvatar, whoStyle } from "./PersonAvatar";
 import { CitationSources } from "./CitationSources";
 import { StackTrace, spawnedSubchatIdsFromBlocks } from "./StackTrace";
 import { TurnChanges } from "./TurnChanges";
+import { RecalledMemories } from "./RecalledMemories";
 import { ReviewCard } from "./ReviewCard";
 import type { BotTurn, PerspectiveTurn, Step, TurnBlock } from "@/lib/grouping";
 import { chronological, sameBotTurn } from "@/lib/grouping";
@@ -896,6 +897,7 @@ function BotTurnViewImpl({ turn, isLatest = false }: { turn: BotTurn; isLatest?:
               )}
               {!isStreaming && <StoppedMark ids={turn.messageIds} />}
               {!isStreaming && <CitationSources used={citations} all={allCitations} />}
+              {!isStreaming && chatId && <RecalledMemories chatId={chatId} messageIds={turn.messageIds} />}
               {!isStreaming && (
                 <TurnChanges chatId={chatId} messageIds={turn.messageIds} />
               )}
@@ -1101,6 +1103,7 @@ function ParticipantCard({
                 {!isStreaming && <StoppedMark ids={[actionMessageId]} />}
                 {statusLine}
                 {!isStreaming && <CitationSources used={citations} all={allCitations} />}
+                {!isStreaming && chatId && actionMessageId && <RecalledMemories chatId={chatId} messageIds={[actionMessageId]} />}
               </>
             ) : (
               <span className="text-xs italic text-[var(--color-text-muted)]">No response.</span>

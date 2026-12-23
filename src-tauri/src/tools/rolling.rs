@@ -378,6 +378,7 @@ mod tests {
             author: None,
             author_id: None,
             author_icon: None,
+            recalled_memories: None,
             created_at: at,
         }
     }
