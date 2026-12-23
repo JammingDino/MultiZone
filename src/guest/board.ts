@@ -3,7 +3,8 @@
 // notes and text, moves and erases items, and sees everyone's cursors. Saves merge with everyone else's
 // (src/lib/boardLive.ts); undo takes back only the guest's own edits. A guest's token works on
 // /api/guest/… only.
-import { bounds, cleanItems, undrawn, eraseAt, fitView, hits, inlineTex, moveItem, toBoard, zoomAt, type View } from "@/lib/board";
+import { bounds, PX, cleanItems, undrawn, eraseAt, fitView, hits, inlineTex, moveItem, toBoard, zoomAt, type Units, type View } from "@/lib/board";
+import { isLight } from "@/lib/ink";
 import { isUnreachable, LiveSync, merge3, mergePages, personColour, sameList, withIds } from "@/lib/boardLive";
 import { joinPages, newPageId, normPages, splitPages, type BoardPage } from "@/lib/boardPages";
 import { onImageLoaded, paintItem, paintPaper } from "@/components/Board/paint";
@@ -29,7 +30,7 @@ let items: BoardItem[] = []; // every page's
 let pages: BoardPage[] = normPages();
 let page = 0;
 let view: View = { x: 0, y: 0, z: 1 };
-let paper: BoardPaper = "plain";
+let paper: BoardPaper = "plain", paperColour = "", units: Units = PX;
 let tool: Tool = "pen";
 let colour = "ink";
 let sel: string[] = [];
@@ -91,7 +92,11 @@ function openChat(chat: string) {
 const pageItems = () => splitPages(items, pages)[page] ?? [];
 const pageId = () => (page ? pages[page]?.id ?? null : null);
 const root = document.documentElement;
-const ink = () => ((root.classList.contains("mz-worn") ? root.classList.contains("dark") : matchMedia("(prefers-color-scheme: dark)").matches) ? "#ececf0" : "#1d1d1f");
+const ink = () => {
+  const light = isLight(paperColour); // on its own paper as the board's own page has it (BoardTab's inkOf)
+  if (light !== null) return light ? "#111827" : "#e5e7eb";
+  return (root.classList.contains("mz-worn") ? root.classList.contains("dark") : matchMedia("(prefers-color-scheme: dark)").matches) ? "#ececf0" : "#1d1d1f";
+};
 const cv = () => $<HTMLCanvasElement>("cv");
 
 function draw() {
@@ -103,7 +108,7 @@ function draw() {
   ctx.lineCap = ctx.lineJoin = "round";
   paintPaper(ctx, paper, view, c.clientWidth, c.clientHeight, ink());
   const shown = pageItems();
-  for (const it of shown) if (!isTypeset(it)) paintItem(ctx, it, ink());
+  for (const it of shown) if (!isTypeset(it)) paintItem(ctx, it, ink(), units);
   typeset(shown);
   cards?.show(shown, open, joinedChats(), view);
   const top = overCards(shown, dpr) ?? ctx;
@@ -146,7 +151,7 @@ function overCards(shown: BoardItem[], dpr: number): CanvasRenderingContext2D | 
     ctx.beginPath();
     for (const k of on) ctx.roundRect(k.x, k.y, k.w, k.h, Math.min(12, k.w / 4, k.h / 4));
     ctx.clip();
-    for (const it of over) if (!isTypeset(it)) paintItem(ctx, it, ink());
+    for (const it of over) if (!isTypeset(it)) paintItem(ctx, it, ink(), units);
     ctx.restore();
   }
   return ctx;
@@ -434,9 +439,11 @@ function pick(accept: string, what: "image" | "pdf") {
 }
 
 /** What the board is, beside what is on it. */
-function wear(b: { title: string; paper: BoardPaper }) {
+function wear(b: { title: string; paper: BoardPaper; paperColor: string } & Units) {
   $("title").textContent = b.title;
   paper = b.paper;
+  cv().style.backgroundColor = paperColour = b.paperColor;
+  units = b;
 }
 
 /** What the host hasn't got yet outlives this page in its tab: a reload, a tab the browser cleared, a chat opened while the host is away. */

@@ -132,3 +132,11 @@ test("a picture shows as soon as it has come, not at the next touch", async () =
   await sleep(50);
   assert.ok(p.$("cv").painted.some(([k]) => k === "drawImage"), "still an empty box");
 });
+
+test("a board is drawn for a guest in its own paper colour, unit and scale", async () => {
+  const h = host({ paper: "plain", paperColor: "#112233", unit: "mm", scale: 0.5, items: [{ t: "dim", u: "d", c: "ink", w: 2, x1: 0, y1: 0, x2: 200, y2: 0, off: 0 }] }), p = await open(h);
+  await sleep(50);
+  const words = p.$("cv").painted.filter(([k]) => k === "fillText").map(([, s]) => s);
+  assert.deepEqual(words.map((s) => s.trim()), ["100.0 mm"]);
+  assert.equal(p.$("cv").style.backgroundColor, "#112233");
+});
