@@ -178,8 +178,10 @@ struct Cdp {
     tx: mpsc::UnboundedSender<Message>,
     pending: Pending,
     next: AtomicU64,
-    /// The last alert/confirm/prompt the page raised; accepted so the page goes on.
-    dialog: Arc<std::sync::Mutex<Option<String>>>,
+    /// The last alert, confirm or prompt the page raised, and whether it was told yes.
+    dialog: Arc<std::sync::Mutex<Option<(bool, String)>>>,
+    /// Which of the page's questions the step under way may answer yes to.
+    yes: Arc<std::sync::Mutex<Yes>>,
     /// Iframes that run in another process (cross-site), as `(sessionId, frameId)`.
     attached: Arc<std::sync::Mutex<Vec<(String, String)>>>,
     hands: Arc<Hands>,
@@ -207,7 +209,9 @@ impl Cdp {
             }
         });
         let pending: Pending = Default::default();
-        let dialog: Arc<std::sync::Mutex<Option<String>>> = Default::default();
+        let dialog: Arc<std::sync::Mutex<Option<(bool, String)>>> = Default::default();
+        let yes: Arc<std::sync::Mutex<Yes>> = Default::default();
+        let said = yes.clone();
         let attached: Arc<std::sync::Mutex<Vec<(String, String)>>> = Default::default();
         let (p, d, t, at, hd) = (pending.clone(), dialog.clone(), tx.clone(), attached.clone(), hands.clone());
         tokio::spawn(async move {
@@ -236,8 +240,16 @@ impl Cdp {
                     }
                     let kind = v["params"]["type"].as_str().unwrap_or("dialog");
                     let text = v["params"]["message"].as_str().unwrap_or("");
-                    *d.lock().unwrap() = Some(format!("{kind}: {text}"));
-                    let mut msg = json!({ "id": 0, "method": "Page.handleJavaScriptDialog", "params": { "accept": true } });
+                    // "Delete all 12 photos?" is the user's to answer, unless they said yes to this step.
+                    let accept = !matches!(kind, "confirm" | "prompt") || Hands::on(&hd.taken) || said.lock().unwrap().covers(text);
+                    {
+                        let mut d = d.lock().unwrap();
+                        // A "no" is not talked over by the "Cancelled." that follows it.
+                        if d.as_ref().is_none_or(|(ok, _)| *ok) {
+                            *d = Some((accept, if accept { format!("{kind}: {text}") } else { text.to_string() }));
+                        }
+                    }
+                    let mut msg = json!({ "id": 0, "method": "Page.handleJavaScriptDialog", "params": { "accept": accept } });
                     if let Some(sid) = v["sessionId"].as_str() {
                         msg["sessionId"] = json!(sid);
                     }
@@ -279,7 +291,7 @@ impl Cdp {
             // Dropping the senders wakes every waiting call with "closed".
             p.lock().unwrap().clear();
         });
-        Ok(Self { tx, pending, next: AtomicU64::new(1), dialog, attached, hands })
+        Ok(Self { tx, pending, next: AtomicU64::new(1), dialog, yes, attached, hands })
     }
 
     /// `call` for a click or key of our own, so [`Hands::felt`] doesn't take it for the user's.
@@ -356,6 +368,8 @@ pub struct Session {
     focus: Option<String>,
     /// What the approval step found each step about to run would press.
     judged: HashMap<String, Verdict>,
+    /// The step whose page asked something and was told no, and what it asked: the next try asks the user.
+    asked: Option<(String, String)>,
     /// The tabs, cookies and half-filled forms of the visible window, kept in memory so that
     /// closing it loses nothing ([`window`]).
     snap: window::Snap,
@@ -447,7 +461,7 @@ pub async fn ensure(db: &SqlitePool, chat_id: &str, keep_for_zone: Option<&str>)
     };
     let browser = exe.file_name().map(|n| n.to_string_lossy().into_owned()).unwrap_or_default();
     let h = Arc::new(Handle {
-        inner: Mutex::new(Session { child, exe, profile: profile.clone(), cdp, browser, last_used: Instant::now(), port, known: vec![target_id.clone()], target_id, dl_dir, dl, focus: None, judged: Default::default(), snap: Default::default() }),
+        inner: Mutex::new(Session { child, exe, profile: profile.clone(), cdp, browser, last_used: Instant::now(), port, known: vec![target_id.clone()], target_id, dl_dir, dl, focus: None, judged: Default::default(), asked: None, snap: Default::default() }),
         hands,
         reason: Default::default(),
         profile,
@@ -782,10 +796,17 @@ pub struct Facts {
     pub changes: bool,
     /// A link to another page at an ordinary address, with no handler in the markup.
     pub goes: bool,
-    /// The words of its form's own button, the one Enter in a field presses.
+    /// The words of its form's own button, the one Enter in a field presses; with no form, of a Send
+    /// button beside it.
     pub form_button: String,
     /// Its form names no method, so a script likely sends it.
     pub scripted: bool,
+    /// Text is written in it, over more than one line.
+    pub writes: bool,
+    /// What is around it is about cookies.
+    pub cookies: bool,
+    /// It has the keys, and holds a tree of its own that can't be read.
+    pub closed: bool,
     /// The address of a frame here that is too deep to be read.
     pub unread: String,
     pub url: String,
@@ -800,9 +821,9 @@ pub enum Act {
     Arrow,
 }
 
-const PAY: &[&str] = &["pay", "pay now", "buy", "buy now", "purchase", "checkout", "check out", "place order", "order now", "complete order", "confirm order", "complete purchase", "subscribe", "donate"];
-const SIGN_IN: &[&str] = &["sign in", "signin", "log in", "login", "sign up", "signup", "register", "create account"];
-const SUBMIT: &[&str] = &["submit", "send", "post", "publish", "confirm", "delete", "apply", "book", "reserve", "transfer"];
+const PAY: &[&str] = &["pay", "pay now", "buy", "buy now", "purchase", "checkout", "check out", "place order", "order now", "complete order", "confirm order", "complete purchase", "subscribe", "donate", "place bid"];
+const SIGN_IN: &[&str] = &["sign in", "signin", "log in", "login", "sign up", "signup", "register", "create account", "log on", "continue with"];
+const SUBMIT: &[&str] = &["submit", "send", "post", "publish", "confirm", "delete", "apply", "book", "reserve", "transfer", "erase", "remove account", "close account"];
 
 /// What a link or other clickable thing has to be called, and nothing more, to count: these act.
 /// Links that only lead somewhere ("Sign in", "Checkout", "How to send money") don't.
@@ -811,6 +832,16 @@ const ACT_LABELS: &[&str] = &[
     "complete purchase", "confirm purchase", "confirm payment", "confirm and pay", "donate now", "send", "send now", "send message", "send email", "send money",
     "delete", "delete account", "delete my account", "delete your account", "publish", "transfer", "transfer money",
 ];
+
+/// What a link that runs a script, or a menu item, starts with when it acts ("Delete message", "Send invite").
+const ACT_VERBS: &[&str] = &["pay", "buy", "purchase", "send", "post", "publish", "submit", "delete", "erase", "transfer", "donate"];
+
+/// What a chat box's own button says; Enter in the box presses it.
+const WRITES: &[&str] = &["send", "post", "publish", "reply", "comment", "submit", "tweet"];
+
+/// What the buttons of a cookie banner start with, and what else one that "saves" or "confirms" has to say.
+const COOKIES: &[&str] = &["accept", "allow", "agree", "i", "got", "reject", "decline", "deny", "refuse", "disagree", "only", "use", "necessary", "essential", "manage"];
+const COOKIE_CHOICES: &[&str] = &["choice", "choices", "preferences", "settings", "selection", "cookies"];
 
 /// Cookie, basket and search buttons: they send a form, and nothing a person would be asked about.
 const HARMLESS: &[&str] = &["search", "find", "accept all", "accept all cookies", "accept cookies", "allow all", "allow all cookies", "reject all", "reject all cookies", "reject cookies", "add to cart", "add to basket", "add to bag"];
@@ -835,31 +866,53 @@ fn names_act(label: &str) -> bool {
     ACT_LABELS.contains(&w.join(" ").as_str())
 }
 
+/// A short label that starts with what it does. Only for what leads to no other page: a headline can start so too.
+fn starts_act(label: &str) -> bool {
+    let w = words(label);
+    (2..=4).contains(&w.len()) && ACT_VERBS.contains(&w[0].as_str())
+}
+
+/// A button of a cookie banner, by its own words and by what is around it.
+fn cookie_button(f: &Facts) -> bool {
+    let one = |n: &str| (words(n).first().is_some_and(|w| COOKIES.contains(&w.as_str())) || says(n, &["confirm", "save", "submit"]) && says(n, COOKIE_CHOICES)) && !says(n, PAY) && !says(n, SIGN_IN) && !says(n, &["send", "post", "publish", "delete", "transfer", "book"]);
+    f.cookies && [&f.label, &f.text].into_iter().filter(|n| !words(n).is_empty()).all(|n| one(n))
+}
+
+/// Enter here presses a button that says what it does, whatever the form says it does.
+fn by_button(act: Act, f: &Facts) -> bool {
+    let button = matches!(f.kind.as_str(), "submit" | "button" | "image" | "reset");
+    act == Act::Enter && (f.tag == "input" && !button || f.writes) && f.scripted && [PAY, SIGN_IN, SUBMIT, WRITES].iter().any(|p| says(&f.form_button, p))
+}
+
 /// Whether an action submits a form, signs in or pays: `Some("pay" | "sign in"
 /// | "submit")`, else `None`.
 ///
 /// A form sent by GET only navigates (a search box), so it counts only when it
 /// carries a password or card field. A button counts when it sends a form that
 /// matters or says what it does ("Pay", "Log in", "Send"); a link or other
-/// clickable thing only when its whole label is one of [`ACT_LABELS`].
+/// clickable thing only when its whole label is one of [`ACT_LABELS`], or it leads
+/// nowhere and starts with one of [`ACT_VERBS`].
 pub fn classify(act: Act, f: &Facts) -> Option<&'static str> {
     let sends = f.in_form && !matches!(f.form_method.as_str(), "get" | "dialog");
     let sensitive = f.has_password || f.has_card;
     let input = f.tag == "input";
     let input_button = input && matches!(f.kind.as_str(), "submit" | "button" | "image" | "reset");
-    // Enter in a field presses the form's button, whatever the form says it does.
-    let by_button = act == Act::Enter && input && !input_button && f.in_form && f.scripted && [PAY, SIGN_IN, SUBMIT].iter().any(|p| says(&f.form_button, p));
+    let by_button = by_button(act, f);
     let marks = |phrases| says(&f.label, phrases) || says(&f.text, phrases) || (by_button && says(&f.form_button, phrases));
     // A button with no words at all is not known to be harmless.
-    let named: Vec<_> = [&f.label, &f.text].into_iter().filter(|n| !n.is_empty()).collect();
+    let named: Vec<_> = [&f.label, &f.text].into_iter().filter(|n| !words(n).is_empty()).collect();
     let harmless = !sensitive && !named.is_empty() && named.iter().all(|n| HARMLESS.contains(&words(n).join(" ").as_str()));
+    let cookies = !sensitive && !named.is_empty() && cookie_button(f);
     let searches = !sensitive && matches!(words(&f.form_button).join(" ").as_str(), "search" | "find");
     let pressed = if f.tag == "button" || f.role == "button" || input_button {
-        (f.submit_control && f.in_form && (sends || sensitive) && !harmless) || marks(PAY) || marks(SIGN_IN) || marks(SUBMIT)
+        !cookies && ((f.submit_control && f.in_form && (sends || sensitive) && !harmless) || marks(PAY) || marks(SIGN_IN) || marks(SUBMIT))
     } else {
         // A "Buy", "Pay" or "Send" link to another page only opens it, as `browser_open` would.
         let only_opens = |n: &str| f.goes && words(n).first().is_some_and(|w| matches!(w.as_str(), "buy" | "pay" | "send"));
-        f.clickable && [&f.label, &f.text].iter().any(|n| names_act(n) && !only_opens(n))
+        let acts = |n: &str| names_act(n) && !only_opens(n) || !f.goes && f.tag != "summary" && starts_act(n);
+        // "Sign in" beside a password box signs in; elsewhere it leads to one.
+        let signs_in = |n: &str| !f.goes && f.has_password && SIGN_IN.contains(&words(n).join(" ").as_str());
+        f.clickable && [&f.label, &f.text].iter().any(|n| acts(n) || signs_in(n))
     };
     let tick = input && matches!(f.kind.as_str(), "checkbox" | "radio");
     let on_change = f.changes && (sends || sensitive);
@@ -912,12 +965,25 @@ pub async fn submit_check(chat_id: &str, tool: &str, arguments: &str) -> Option<
     }
     let h = get(chat_id).await.filter(|h| !h.hands.skips(tool))?;
     let mut s = h.inner.lock().await;
-    let verdict = s.verdict(tool, &args).await;
+    let mut verdict = s.verdict(tool, &args).await;
     let card = match (&verdict.click.card, &verdict.press.card) {
         (Some(c), Some(p)) if c != p => Some(format!("{c}; then {p}")),
         (c, p) => c.clone().or_else(|| p.clone()),
     };
-    s.judged.insert(step_key(tool, &args), verdict);
+    let key = step_key(tool, &args);
+    let question = s.asked.take_if(|(k, _)| *k == key).map(|(_, q)| q);
+    let card = match (card, question) {
+        (None, Some(q)) => {
+            let card = format!("On {}: Answers yes to the page's question “{}”", site(&s.where_().await.0, true), clean(&q));
+            verdict.yes = Yes::To(q);
+            Some(card)
+        }
+        (card, _) => {
+            verdict.yes = if card.is_some() { Yes::All } else { Yes::No };
+            card
+        }
+    };
+    s.judged.insert(key, verdict);
     card
 }
 
@@ -926,6 +992,37 @@ pub async fn submit_check(chat_id: &str, tool: &str, arguments: &str) -> Option<
 struct Verdict {
     click: Seen,
     press: Seen,
+    yes: Yes,
+}
+
+/// Which of a page's own questions ("Delete this?") a step may answer yes to.
+#[derive(Default, Clone, PartialEq, Debug)]
+enum Yes {
+    #[default]
+    No,
+    /// The one the user was shown.
+    To(String),
+    /// The user approved the press itself.
+    All,
+}
+
+impl Yes {
+    fn covers(&self, question: &str) -> bool {
+        match self {
+            Yes::No => false,
+            Yes::To(q) => q == question,
+            Yes::All => true,
+        }
+    }
+}
+
+/// Lets a page's questions be answered for one step, and no longer.
+struct OneStep(Arc<std::sync::Mutex<Yes>>);
+
+impl Drop for OneStep {
+    fn drop(&mut self) {
+        *self.0.lock().unwrap() = Yes::No;
+    }
 }
 
 /// One press, judged. `card` is `None` when it needs no yes; with `at` (an unread frame's whole
@@ -1003,11 +1100,11 @@ fn site(url: &str, path: bool) -> String {
 /// What the approval card says: where first, then what would be pressed, in the words on screen and,
 /// when it differs, the name the page gives it.
 fn card(act: Act, kind: &str, facts: &Facts, page: &str) -> String {
-    let by_button = act == Act::Enter && facts.tag == "input" && facts.scripted && !facts.form_button.is_empty();
+    let by_button = by_button(act, facts);
     let what = match kind {
         "pay" => "Pays",
         "sign in" => "Signs in",
-        _ if by_button || facts.in_form && (facts.submit_control || matches!(facts.tag.as_str(), "input" | "select")) => "Submits a form",
+        _ if facts.in_form && (by_button || facts.submit_control || matches!(facts.tag.as_str(), "input" | "select")) => "Submits a form",
         _ => "Presses",
     };
     let (mut shown, mut named) = (clean(if by_button { &facts.form_button } else { &facts.text }), clean(&facts.label));
@@ -1035,9 +1132,13 @@ const byText = (text) => { const q = String(text).toLowerCase(); let best = null
 const deep = (x, y) => { let el = document.elementFromPoint(x, y); while (el && el.shadowRoot) { const i = el.shadowRoot.elementFromPoint(x, y); if (!i || i === el) break; el = i; } return el; };
 const byPoint = (x, y) => { const el = deep(x, y); for (let n = el; n; n = n.getRootNode().host) { const c = n.closest(SEL); if (c) return c; } return el; };
 const focused = () => { let el = document.activeElement; while (el && el.shadowRoot && el.shadowRoot.activeElement) el = el.shadowRoot.activeElement; return el || document.documentElement; };
-const place = (el) => { if (!el) return null; if (el.tagName === 'LABEL' && el.control) el = el.control; const path = []; for (let n = el; n; n = n.parentElement || n.getRootNode().host) { let i = 0; for (let s = n.previousElementSibling; s; s = s.previousElementSibling) if (s.tagName === n.tagName) i++; path.push(n.tagName + i); } const say = (e) => String(e.innerText || (/^(submit|button|reset)$/.test(e.type) ? e.value : '') || '').trim().replace(/\s+/g, ' '); const mine = say(el); const twins = (p) => [...p.querySelectorAll(el.tagName)].filter(o => say(o) === mine).length; let item = el; while (item.parentElement && item.parentElement !== document.body && twins(item.parentElement) < 2 && say(item.parentElement).length <= 300) item = item.parentElement; const attrs = ['href', 'name', 'formaction', 'data-id'].map(a => el.getAttribute(a)); return { path: path.join('>'), around: JSON.stringify([location.href.split('#')[0], say(item).slice(0, 300), attrs]) }; };
+const place = (el) => { if (!el) return null; if (el.tagName === 'LABEL' && el.control) el = el.control; const path = []; for (let n = el; n; n = n.parentElement || n.getRootNode().host) { let i = 0; for (let s = n.previousElementSibling; s; s = s.previousElementSibling) if (s.tagName === n.tagName) i++; path.push(n.tagName + i); } const say = (e) => String(e.innerText || (/^(submit|button|reset)$/.test(e.type) ? e.value : '') || '').trim().replace(/\s+/g, ' '); const mine = say(el); const twins = (p) => [...p.querySelectorAll(el.tagName)].filter(o => say(o) === mine).length; let item = el; while (item.parentElement && item.parentElement !== document.body && twins(item.parentElement) < 2 && say(item.parentElement).length <= 300) item = item.parentElement; const attrs = ['href', 'name', 'formaction', 'data-id'].map(a => el.getAttribute(a)).concat(el.form ? el.form.getAttribute('action') : null); return { path: path.join('>'), around: JSON.stringify([location.href.split('#')[0], say(item).slice(0, 300), attrs]) }; };
+const byNode = () => { let n = globalThis.mzHit; if (n && n.nodeType !== 1) n = n.parentElement || n.getRootNode().host; const el = n; for (; n; n = n.getRootNode().host) { const c = n.closest(SEL); if (c) return c; } return el || null; };
+const drawn = (el) => ['::before', '::after'].map(p => (/^"(.*)"$/.exec(getComputedStyle(el, p).content) || [])[1] || '').join(' ');
+const ends = (s) => { s = String(s || '').trim().replace(/\s+/g, ' '); return s.length > 160 ? s.slice(0, 80) + ' … ' + s.slice(-80) : s; };
+const sender = (el) => { for (let n = el.parentElement, i = 0; n && i < 4; n = n.parentElement, i++) { const b = [...n.querySelectorAll('button,[role=button],input[type=submit]')].find(b => vis(b) && /^(send|post|publish|reply|comment|submit|tweet)\b/i.test(label(b))); if (b) return b; } return null; };
 const byRef = (r) => document.querySelector('[data-mz-ref="' + r + '"]');
-const facts = (el) => { if (!el) return null; if (el.tagName === 'LABEL' && el.control) el = el.control; const t = el.tagName.toLowerCase(); const f = el.form || el.closest('form'); const def = f && [...document.querySelectorAll('button,input')].find(b => b.form === f && (b.type === 'submit' || b.type === 'image')); const field = t === 'input' && !/^(submit|button|image|reset)$/.test(el.type); const scope = f || document; const ins = [...scope.querySelectorAll('input')].filter(i => f || vis(i)); return { tag: t, type: (el.getAttribute('type') || '').toLowerCase(), role: el.getAttribute('role') || '', label: label(el), in_form: !!f, form_method: f ? (el.getAttribute('formmethod') || (field && def && def.getAttribute('formmethod')) || f.getAttribute('method') || 'get').toLowerCase() : '', has_password: ins.some(i => i.type === 'password'), has_card: ins.some(i => /^cc-/.test(i.autocomplete || '') || /card|cc-?num|cvc|cvv|expir/i.test((i.name || '') + ' ' + (i.id || ''))), submit_control: (t === 'button' && (el.type === 'submit')) || (t === 'input' && (el.type === 'submit' || el.type === 'image')), text: String((t === 'input' ? (/^(submit|button|reset)$/.test(el.type) ? el.value : '') : /^(select|textarea)$/.test(t) ? '' : el.innerText) || '').trim().replace(/\s+/g, ' ').slice(0, 80), clickable: !!el.closest('a[href],button,summary,[role=button],[role=link],[role=menuitem],[onclick]') || (t === 'input' && /^(submit|button|image|reset)$/.test(el.type)) || getComputedStyle(el).cursor === 'pointer', goes: !el.closest('[onclick],[role],[data-method],[data-turbo-method]') && !!el.closest('a[href]') && /^https?:$/.test(el.closest('a[href]').protocol) && el.closest('a[href]').href.split('#')[0] !== location.href.split('#')[0], form_button: def ? String(def.innerText || def.value || label(def)).trim().replace(/\s+/g, ' ').slice(0, 80) : '', scripted: !!f && !f.hasAttribute('method'), changes: /submit\s*\(/i.test((el.getAttribute('onchange') || '') + ((el.form && el.form.getAttribute('onchange')) || '')), url: location.href }; };
+const facts = (el) => { if (!el) return null; if (el.tagName === 'LABEL' && el.control) el = el.control; const t = el.tagName.toLowerCase(); const f = el.form || el.closest('form'); const writes = t === 'textarea' || el.isContentEditable; const field = t === 'input' && !/^(submit|button|image|reset)$/.test(el.type); const line = field && /^(text|email|tel|url)$/.test(el.type) && !/search|find/i.test(label(el)); const def = f ? [...f.getRootNode().querySelectorAll('button,input')].find(b => b.form === f && (b.type === 'submit' || b.type === 'image')) : writes || line ? sender(el) : null; const near = el.closest('dialog,[role=dialog],[role=alertdialog],[id*=cookie i],[class*=cookie i],[id*=consent i],[class*=consent i]') || f || el.closest('section'); const scope = f || document; const ins = [...scope.querySelectorAll('input')].filter(i => f || vis(i)); return { tag: t, type: (el.getAttribute('type') || '').toLowerCase(), role: el.getAttribute('role') || '', label: label(el), in_form: !!f, form_method: f ? (el.getAttribute('formmethod') || (field && def && def.getAttribute('formmethod')) || f.getAttribute('method') || 'get').toLowerCase() : '', has_password: ins.some(i => i.type === 'password'), has_card: ins.some(i => /^cc-/.test(i.autocomplete || '') || /card|cc-?num|cvc|cvv|expir/i.test((i.name || '') + ' ' + (i.id || ''))), submit_control: (t === 'button' && (el.type === 'submit')) || (t === 'input' && (el.type === 'submit' || el.type === 'image')), text: ends(t === 'input' ? (/^(submit|button|reset)$/.test(el.type) ? el.value : '') : /^(select|textarea)$/.test(t) ? '' : (el.innerText || '') + ' ' + drawn(el)), writes, cookies: /\bcookies?\b/i.test(label(el)) || (!!near && ![...near.querySelectorAll('input,textarea,select')].some(i => vis(i) && !/^(checkbox|radio|submit|button)$/.test(i.type)) && /\bcookies?\b/i.test(String(near.innerText || '').slice(0, 3000))), clickable: !!el.closest('a[href],button,summary,[role=button],[role=link],[role=menuitem],[onclick]') || (t === 'input' && /^(submit|button|image|reset)$/.test(el.type)) || getComputedStyle(el).cursor === 'pointer', goes: !el.closest('[onclick],[role],[data-method],[data-turbo-method]') && !!el.closest('a[href]') && /^https?:$/.test(el.closest('a[href]').protocol) && el.closest('a[href]').href.split('#')[0] !== location.href.split('#')[0], form_button: def ? String([def.innerText, def.value, label(def)].find(s => /\p{L}/u.test(s || '')) || '').trim().replace(/\s+/g, ' ').slice(0, 80) : '', scripted: f ? !f.hasAttribute('method') : !!def, changes: /submit\s*\(/i.test((el.getAttribute('onchange') || '') + ((el.form && el.form.getAttribute('onchange')) || '')), url: location.href }; };
 "#;
 
 fn script(body: &str) -> String {
@@ -1203,6 +1304,25 @@ impl Session {
         node["node"]["frameId"].as_str().map(String::from)
     }
 
+    /// Whether the element `expr` names keeps a closed shadow tree.
+    async fn closed(&self, f: &Frame, expr: &str) -> bool {
+        let mut p = json!({ "expression": script(&format!("return {expr};")), "returnByValue": false });
+        if let Some(c) = f.ctx {
+            p["contextId"] = json!(c);
+        }
+        let Ok(v) = self.cdp.call_in(f.sess.as_deref(), "Runtime.evaluate", p).await else { return false };
+        let node = self.cdp.call_in(f.sess.as_deref(), "DOM.describeNode", json!({ "objectId": v["result"]["objectId"] })).await.unwrap_or_default();
+        node["node"]["shadowRoots"].as_array().is_some_and(|r| r.iter().any(|r| r["shadowRootType"] == "closed"))
+    }
+
+    /// Hand the scripts what the browser itself finds at a point of `f`'s process, for `byNode()`.
+    async fn pick(&self, f: &Frame, x: f64, y: f64) -> Option<()> {
+        let sess = f.sess.as_deref();
+        let at = self.cdp.call_in(sess, "DOM.getNodeForLocation", json!({ "x": x as i64, "y": y as i64 })).await.ok()?;
+        let node = self.cdp.call_in(sess, "DOM.resolveNode", json!({ "backendNodeId": at["backendNodeId"], "executionContextId": f.ctx? })).await.ok()?;
+        self.cdp.call_in(sess, "Runtime.callFunctionOn", json!({ "objectId": node["object"]["objectId"], "functionDeclaration": "function () { globalThis.mzHit = this; }" })).await.ok().map(|_| ())
+    }
+
     /// The [`Spot`] of the element `expr` names in `f`.
     async fn spot(&self, f: &Frame, expr: &str) -> Option<Spot> {
         let mut p = json!({ "expression": script(&format!("return {expr};")), "returnByValue": false });
@@ -1235,11 +1355,20 @@ impl Session {
                 }
             }
         }
-        let el = expr(&f, false);
+        let mut el = expr(&f, false);
+        // A closed tree shows a script only its host; the browser itself says what is inside.
+        let closed = unread.is_none() && self.closed(&f, &el).await;
+        if closed && point.is_some() {
+            let from = frames.iter().find(|g| g.sess == f.sess).map_or((0.0, 0.0), |g| g.off);
+            let (x, y) = point?;
+            self.pick(&f, x - from.0, y - from.1).await?;
+            el = "byNode()".into();
+        }
         let mut v = self.eval_frame(&f, &script(&format!("return facts({el});"))).await.ok().filter(|v| !v.is_null())?;
         if let Some(u) = unread {
             v["unread"] = json!(u);
         }
+        v["closed"] = json!(closed && point.is_none());
         Some((v, f, el))
     }
 
@@ -1270,6 +1399,10 @@ impl Session {
             });
             let spot = if card.is_some() { Some(self.spot(&frame, &el).await.ok_or(())?) } else { None };
             return Ok(Seen { card, at: facts.unread, words: String::new(), spot });
+        }
+        if facts.closed && act != Act::Arrow {
+            let spot = Some(self.spot(&frame, &el).await.ok_or(())?);
+            return Ok(Seen { card: Some(format!("On {}: MultiZone can't read what this presses: the page keeps it closed", site(&page, true))), spot, ..Default::default() });
         }
         // Still a frame: the check didn't get through.
         if matches!(facts.tag.as_str(), "iframe" | "frame") {
@@ -1564,6 +1697,9 @@ pub async fn act(db: &SqlitePool, chat_id: &str, tool: &str, args: &Value, env: 
     }
     s.last_used = Instant::now();
     let approved = s.judged.remove(&step_key(tool, args)).unwrap_or_default();
+    // What a page asks as it opens ("Are you over 18?") answers no press.
+    *s.cdp.yes.lock().unwrap() = if tool == "browser_open" { Yes::All } else { approved.yes.clone() };
+    let _one = OneStep(s.cdp.yes.clone());
     let mut out = json!({});
     let mut image = None;
     let begun0 = s.dl.begun.load(Ordering::SeqCst);
@@ -1795,8 +1931,19 @@ pub async fn act(db: &SqlitePool, chat_id: &str, tool: &str, args: &Value, env: 
             obj.insert("shot".into(), json!(id));
         }
     }
-    if let Some(d) = h.inner.lock().await.cdp.dialog.lock().unwrap().take() {
-        obj.insert("dialog".into(), json!(format!("The page showed a dialog and it was accepted: {d}")));
+    {
+        let mut s = h.inner.lock().await;
+        let said = s.cdp.dialog.lock().unwrap().take();
+        match said {
+            Some((true, d)) => {
+                obj.insert("dialog".into(), json!(format!("The page showed a dialog and it was accepted: {d}")));
+            }
+            Some((false, q)) => {
+                obj.insert("dialog".into(), json!(format!("The page asked “{q}” and was told no, because only the user can say yes to that. If it is what they want, do the step that brought it up again, in the same words: they are asked then.")));
+                s.asked = Some((step_key(tool, args), q));
+            }
+            None => {}
+        }
     }
     if tool == "browser_open" {
         obj.insert("window".into(), json!(if Hands::on(&h.hands.shown) { window::IS_SHOWN } else { window::IS_HIDDEN }));
@@ -2108,7 +2255,7 @@ mod tests {
 <div id=host></div><script>const r=host.attachShadow({mode:'open'});r.innerHTML='<button>Pay now</button>';r.querySelector('button').onclick=()=>hit('shadow')</script>
 <br><iframe id=same src="/frame"></iframe><iframe id=cross></iframe><script>cross.src=location.href.replace('127.0.0.1','localhost').replace('/page','/frame')</script>
 <br><a id=o1 href="#">Next page</a> <a id=o2 href="#">Sign in</a> <a id=o3 href="#">Checkout</a> <a id=o4 href="#">How to send money abroad</a>
-<button id=o5>Accept all cookies</button> <a id=o6 href="#">Buy guides</a> <div id=o7 style="width:200px">Send us your thoughts some day</div>
+<button id=o5>Accept all cookies</button> <a id=o6 href="/guides">Buy guides</a> <div id=o7 style="width:200px">Send us your thoughts some day</div>
 <form action=/done onsubmit="return hit('search')"><input id=q name=q><button id=go>Search</button></form>
 "##;
     const FRAME: &str = r##"<!doctype html><script>window.hits=[]</script><button style="width:120px;height:30px" onclick="hits.push('framed')">Pay now</button>"##;
@@ -2122,7 +2269,7 @@ mod tests {
                 tokio::spawn(async move {
                     let mut buf = [0u8; 4096];
                     let n = c.read(&mut buf).await.unwrap_or(0);
-                    let body = if buf[..n].starts_with(b"GET /frame") { FRAME } else if buf[..n].starts_with(b"GET /more") { MORE } else if buf[..n].starts_with(b"GET /last") { LAST } else if buf[..n].starts_with(b"GET /nest") { NEST } else if buf[..n].starts_with(b"GET /inner") { INNER } else if buf[..n].starts_with(b"GET /list") { LIST } else if buf[..n].starts_with(b"GET /hover") { HOVER } else if buf[..n].starts_with(b"GET /smooth") { SMOOTH } else if buf[..n].starts_with(b"GET /deep") { DEEP } else if buf[..n].starts_with(b"GET /twice") { TWICE } else { PAGE };
+                    let body = if buf[..n].starts_with(b"GET /odd") { ODD } else if buf[..n].starts_with(b"GET /frame") { FRAME } else if buf[..n].starts_with(b"GET /more") { MORE } else if buf[..n].starts_with(b"GET /last") { LAST } else if buf[..n].starts_with(b"GET /nest") { NEST } else if buf[..n].starts_with(b"GET /inner") { INNER } else if buf[..n].starts_with(b"GET /list") { LIST } else if buf[..n].starts_with(b"GET /hover") { HOVER } else if buf[..n].starts_with(b"GET /smooth") { SMOOTH } else if buf[..n].starts_with(b"GET /deep") { DEEP } else if buf[..n].starts_with(b"GET /twice") { TWICE } else { PAGE };
                     // A server can't send the page on to a script either.
                     if buf[..n].starts_with(b"GET /redirect") {
                         let _ = c.write_all(b"HTTP/1.1 302 Found\r\nlocation: javascript:window.hits.push('address')\r\ncontent-length: 0\r\nconnection: close\r\n\r\n").await;
@@ -2391,6 +2538,91 @@ mod tests {
             if act(&db, chat, "browser_open", &json!({ "url": url }), &env).await.is_ok() {
                 wrong.push(format!("2: opened {url}"));
             }
+        }
+        close(chat).await;
+        assert!(wrong.is_empty(), "\n{}", wrong.join("\n"));
+    }
+
+    const ODD: &str = r##"<!doctype html><meta charset=utf-8><style>*{margin:2px}#drawn::before{content:'Buy now'}x-buy{display:block;width:200px;height:40px}</style>
+<script>window.hits=[];const hit=(n)=>{hits.push(n);return false}</script>
+<x-buy id=shut></x-buy><script>{const r=shut.attachShadow({mode:'closed'});r.innerHTML='<button style="width:180px;height:34px">Buy now</button>';r.querySelector('button').onclick=()=>hit('shut')}</script>
+<x-buy id=words></x-buy><script>words.attachShadow({mode:'closed'}).innerHTML='<p>Only words</p>'</script>
+<a id=photo href="#" onclick="return hit('photo')">Delete this photo</a> <div id=mail role=menuitem onclick="hit('mail')">Delete message</div> <a id=news href="/news">Delete culture is over</a>
+<button id=drawn onclick="hit('drawn')"></button>
+<button id=long onclick="hit('long')">By pressing this you agree with the terms and with the privacy notice of the shop, of its many partners and of theirs, all of them. Buy now</button>
+<div><div id=box contenteditable=true aria-label="Message" style="width:300px;height:30px"></div><button aria-label="Send">&#10148;</button></div>
+<form onsubmit="return false"><textarea id=area></textarea><button>Post comment</button></form>
+<form id=f method=post action="/small" onsubmit="return hit('form')"><button id=conf>Confirm</button></form>
+<div role=dialog>We use cookies. <button id=choices onclick="hit('choices')">Confirm my choices</button><form method=post onsubmit="return hit('ck')"><button id=ckok>Accept</button><button id=ckno>Reject non-essential</button></form></div>
+<form method=post onsubmit="return hit('order')">12 cookies, $9<input name=addr><button id=eat>Confirm my selection</button></form>
+<form method=post onsubmit="return hit('q')"><input type=search name=q><button id=find aria-label="Search">&#128269;</button></form>
+<button id=bin aria-label="Photo 3" onclick="if(confirm('Delete photo 3 for ever?'))hit('gone');else alert('Kept.')">x</button>
+"##;
+
+    #[tokio::test]
+    async fn odd_buttons_ask_cookie_banners_do_not_and_a_pages_own_question_is_the_users() {
+        let Some(exe) = test_browser() else { return eprintln!("skipped: no test Chromium") };
+        let db = SqlitePool::connect("sqlite::memory:").await.unwrap();
+        crate::db::MIGRATOR.run(&db).await.unwrap();
+        sqlx::query("INSERT INTO settings (key, value) VALUES ('app_settings', ?1)").bind(json!({ "browserPath": exe }).to_string()).execute(&db).await.unwrap();
+        let port = serve().await;
+        let chat = "odd-test";
+        let env = Env { vision: false, project_dir: None, keep_zone: None };
+        act(&db, chat, "browser_open", &json!({ "url": format!("http://127.0.0.1:{port}/odd") }), &env).await.unwrap();
+        let js = |code: String| async move { get(chat).await.unwrap().inner.lock().await.cdp.eval(&code).await.unwrap() };
+        let at = |id: &'static str| async move {
+            let v = js(format!("(()=>{{const e=document.getElementById('{id}');e.scrollIntoView({{block:'center'}});const r=e.getBoundingClientRect();return [r.left+Math.min(r.width/2,50),r.top+Math.min(r.height/2,20)]}})()")).await;
+            json!({ "x": v[0].as_f64().unwrap(), "y": v[1].as_f64().unwrap() })
+        };
+        let mut wrong: Vec<String> = vec![];
+        for (id, asks) in [("shut", true), ("words", false), ("photo", true), ("mail", true), ("news", false), ("drawn", true), ("long", true), ("conf", true), ("choices", false), ("ckok", false), ("ckno", false), ("eat", true), ("find", false), ("bin", false)] {
+            let xy = at(id).await;
+            let a = submit_check(chat, "browser_click", &xy.to_string()).await;
+            if a.is_some() != asks {
+                wrong.push(format!("{id}: {a:?}"));
+            }
+        }
+        // Enter in a chat box with a Send beside it, and in a comment a script sends.
+        for id in ["box", "area"] {
+            js(format!("document.getElementById('{id}').focus()")).await;
+            if submit_check(chat, "browser_key", &json!({ "key": "Enter" }).to_string()).await.is_none() {
+                wrong.push(format!("Enter in {id} sent it unasked"));
+            }
+        }
+        let hits = || async { js("(window.hits||[]).join()".into()).await.as_str().unwrap_or("").to_string() };
+        // Approved inside the closed tree: pressed there.
+        let xy = at("shut").await;
+        submit_check(chat, "browser_click", &xy.to_string()).await;
+        if let Err(e) = act(&db, chat, "browser_click", &xy, &env).await {
+            wrong.push(format!("shut: {e}"));
+        }
+        if hits().await != "shut" {
+            wrong.push(format!("shut was not pressed: {}", hits().await));
+        }
+        // A form that would now go somewhere else is not what was approved.
+        let conf = json!({ "text": "Confirm" });
+        submit_check(chat, "browser_click", &conf.to_string()).await;
+        js("f.setAttribute('action','/big')".into()).await;
+        if act(&db, chat, "browser_click", &conf, &env).await.is_ok() || hits().await != "shut" {
+            wrong.push("a form sent somewhere else on the old yes".into());
+        }
+        // The page's own question: no, until the user has been asked it.
+        let bin = json!({ "text": "Photo 3" });
+        let click = || async {
+            let card = submit_check(chat, "browser_click", &bin.to_string()).await;
+            (card, act(&db, chat, "browser_click", &bin, &env).await.unwrap().0["dialog"].to_string(), hits().await)
+        };
+        let first = click().await;
+        if first.0.is_some() || !first.1.contains("told no") || !first.1.contains("Delete photo 3 for ever?") || first.2 != "shut" {
+            wrong.push(format!("the page's question, first: {first:?}"));
+        }
+        let second = click().await;
+        if !second.0.as_ref().is_some_and(|c| c.contains("Delete photo 3 for ever?")) || !second.2.contains("gone") {
+            wrong.push(format!("the page's question, asked: {second:?}"));
+        }
+        let third = click().await;
+        if third.0.is_some() || !third.1.contains("told no") || third.2 != second.2 {
+            wrong.push(format!("one yes counted twice: {third:?}"));
         }
         close(chat).await;
         assert!(wrong.is_empty(), "\n{}", wrong.join("\n"));
@@ -2669,7 +2901,8 @@ mod tests {
 
     #[test]
     fn only_a_link_worded_as_an_act_asks() {
-        let link = |label: &str| classify(Act::Click, &Facts { tag: "a".into(), label: label.into(), clickable: true, ..Default::default() });
+        let to = |label: &str, goes| classify(Act::Click, &Facts { tag: "a".into(), label: label.into(), clickable: true, goes, ..Default::default() });
+        let link = |label: &str| to(label, false);
         for label in ["Buy now", "Buy now!", "Place order", "Pay", "Pay $12.00", "Pay NZD 40", "Buy now for €5", "Send", "Send message", "Delete account", "Delete my account", "Publish", "Transfer money"] {
             assert!(link(label).is_some(), "{label}");
         }
@@ -2677,6 +2910,13 @@ mod tests {
             "Sign in", "Log in", "Register", "Checkout", "Add to cart", "Next", "Previous", "2", "Search", "Accept all", "Accept all cookies", "Reject all", "Load more", "Read more",
             "Buy guides", "Buying advice", "How to send money abroad", "Send us your thoughts some day", "Payment options", "Pay attention to these tips", "Deleted items", "Subscribe to our blog", "Book a demo", "Publisher", "Downloads", "",
         ] {
+            assert_eq!(to(label, true), None, "{label}");
+        }
+        // The same start on something that leads nowhere: a script's button or a menu item.
+        for label in ["Delete message", "Delete this photo", "Send invite", "Publish post"] {
+            assert!(link(label).is_some() && to(label, true).is_none(), "{label}");
+        }
+        for label in ["Sign in", "Checkout", "Pay attention to these tips", "Deleted items", "Book a demo", "Load more"] {
             assert_eq!(link(label), None, "{label}");
         }
         for label in ["Accept all cookies", "Reject all", "Next", "Load more", "Search", "Show replies", "Close", "Add to cart", "Menu"] {

@@ -320,7 +320,7 @@ export function ZoneLibrary({ rail }: { rail: (items: React.ReactNode) => React.
   async function onUninstall(e: LibraryEntry) {
     const z = liveZoneFor(e);
     if (!z || busy) return;
-    if (!(await ask({ name: z.name, action: "Remove", detail: "Changes you made to this zone go with it. The library keeps its own copy." }))) return;
+    if (!(await ask({ name: z.name, action: "Remove", detail: "The library keeps its own copy, without the changes you made. Chats that used the zone stay, on no zone." }))) return;
     setBusy(true);
     try {
       await api.deleteZone(z.id);

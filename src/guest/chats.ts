@@ -32,6 +32,9 @@ export function forgetChat(token: string) {
 const plain = (code: string) => code.toUpperCase().replace(/[^A-Z0-9]/g, "");
 export const chatWithCode = (code: string) => joinedChats().find((c) => c.code && plain(c.code) === plain(code)) ?? null;
 
+/** The code in this page's own address; "" when what is there can't be read. */
+export function linkCode(): string { try { return decodeURIComponent(location.hash.slice(1)); } catch { return ""; } }
+
 /** The code in what a guest pasted: a chat's link, or the code alone. */
 export function codeIn(pasted: string): { code: string; board: boolean } | null {
   const s = pasted.trim(), i = s.indexOf("#");
