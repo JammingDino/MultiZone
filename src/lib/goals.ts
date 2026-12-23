@@ -151,12 +151,19 @@ export const cardOpen = (c: GoalCard) => c.answeredAt == null && (c.kind === "it
 export function readyWord(cards: GoalCard[], short = false): string {
   const open = cards.filter(cardOpen), n = open.length;
   if (!n) return "";
-  return open.every((c) => c.kind === "question") ? `${n} question${n === 1 ? "" : "s"}${short ? "" : " for you"}` : `${n} ready${short ? "" : " for your look"}`;
+  return open.every((c) => c.kind === "question") ? `${n} question${n === 1 ? "" : "s"}${short ? "" : " for you"}` : `${n} waiting${short ? "" : " for you"}`;
 }
 
 export const STATUS_LABEL: Record<GoalStatus, string> = {
   planning: "Planning", running: "Running", paused: "Paused", done: "Done", capped: "Stopped at its limit", cancelled: "Cancelled",
 };
+
+/** How many items got finished: the list's count, or the detail's items. */
+export const finishedItems = (g: { itemsMerged?: number; items?: { status: string }[] }) => g.itemsMerged ?? g.items?.filter((i) => i.status === "merged" || i.status === "done").length ?? 0;
+/** Over, with nothing merged or done. The stored status stays "done". */
+export const nothingDone = (g: { status: string; itemsMerged?: number; items?: { status: string }[] }) => g.status === "done" && !finishedItems(g);
+/** A goal's status as the app says it. */
+export const goalStatus = (g: { status: string; itemsMerged?: number; items?: { status: string }[] }): string => (nothingDone(g) ? "Nothing finished" : STATUS_LABEL[g.status as GoalStatus] ?? g.status);
 
 /** `GET /api/goals/summary`: one week (Monday to Sunday, local time) of finished work, numbers only. */
 export type WeekSummary = {

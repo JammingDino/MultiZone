@@ -65,7 +65,7 @@ test("sub-agents, empty untitled boards and a goal's board are left out", () => 
   }));
   assert.deepEqual(rest.map((r) => [r.id, r.kind]), [["drawn", "board"], ["n", "notebook"], ["g", "goal"]]);
   assert.equal(rest[1].detail, "Meeting notebook in Weather station");
-  assert.equal(rest[2].detail, "Done");
+  assert.equal(rest[2].detail, "Nothing finished");
 });
 
 test("three that need you go first, then the newest, to the limit", () => {
@@ -115,4 +115,9 @@ test("due study cards are a quiet row with the project's name; none due, no row"
   const { needs, rest } = homeRows(base({ study: [{ projectId: "p", due: 5, at: 9 }, { projectId: "q", due: 0, at: 9 }], projectName: () => "Biology" }));
   assert.equal(needs.length, 0);
   assert.deepEqual(rest.map((r) => [r.key, r.title, r.detail]), [["study:p", "5 cards due", "Biology"]]);
+});
+
+test("a stopped chat with nothing back offers Try again, not Resume", () => {
+  const { needs } = homeRows(base({ chats: [chat("a", 2), chat("b", 1)], stopped: { a: "closed", b: "outage" }, unanswered: new Set(["b"]) }));
+  assert.deepEqual(needs.map((r) => r.need.action), ["Resume", "Try again"]);
 });

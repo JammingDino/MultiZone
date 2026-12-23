@@ -188,7 +188,7 @@ export function TurnErrorNotice({ chatId }: { chatId: string }) {
           />
         ),
       )}
-      {cards.paused && interrupted && <InterruptedCard chatId={chatId} reason={interrupted.reason} />}
+      {cards.paused && interrupted && <InterruptedCard chatId={chatId} reason={interrupted.reason} kept={keptSteps(messages)} />}
       {limit && <LimitResumeCard chatId={chatId} at={limit.resetsAt + 60_000} attempts={limit.attempts} error={errors?.find((e) => !e.zoneId && !e.kind)?.message} />}
     </div>
   );
@@ -282,7 +282,7 @@ function LimitResumeCard({ chatId, at, attempts, error }: { chatId: string; at: 
  * ran, or the user stopped it. Every step that completed is in the
  * transcript above; Resume carries on from there.
  */
-function InterruptedCard({ chatId, reason }: { chatId: string; reason: InterruptedRun["reason"] }) {
+function InterruptedCard({ chatId, reason, kept }: { chatId: string; reason: InterruptedRun["reason"]; kept: boolean }) {
   const resume = useApp((s) => s.resumeRun);
   const dismiss = useApp((s) => s.dismissInterrupted);
   const [busy, setBusy] = useState(false);
@@ -297,7 +297,7 @@ function InterruptedCard({ chatId, reason }: { chatId: string; reason: Interrupt
           <div className="mt-0.5 text-[0.8125rem] leading-snug text-[var(--color-text-muted)]">
             {reason === "stopped"
               ? "Continue picks up from above, including a stopped command's output."
-              : "Every step that finished is above. Resume carries on from the last one."}
+              : kept ? "Every step that finished is above. Resume carries on from the last one." : "Nothing had been answered yet. Try again asks it again."}
           </div>
           <div className="mt-3">
             <button
@@ -309,7 +309,7 @@ function InterruptedCard({ chatId, reason }: { chatId: string; reason: Interrupt
               className={CARD_PRIMARY}
             >
               <Play size={12} />
-              {reason === "stopped" ? "Continue" : "Resume"}
+              {reason === "stopped" ? "Continue" : kept ? "Resume" : "Try again"}
             </button>
           </div>
         </div>

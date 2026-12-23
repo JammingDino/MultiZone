@@ -2528,6 +2528,29 @@ function OpenBoard({ boardId, onGone }: { boardId: string; onGone: () => void })
     window.addEventListener("mz-board-show", f);
     return () => window.removeEventListener("mz-board-show", f);
   }, [state]);
+  /** Shift+. and Shift+, add the next or previous item to what is picked; Alt swaps the last one added for the one after it. */
+  const addItem = (d: number, swap: boolean) => {
+    const all = strokes.current, picked = [...sel.current];
+    if (!picked.length) { stepItem(d); return; }
+    const from = picked[picked.length - 1]!;
+    if (swap && picked.length > 1) picked.pop();
+    const ids = all.flatMap((it, i) => (it.lk && i !== from ? [] : [i])), at = ids.indexOf(from);
+    const next = ids.map((_, k) => ids[(at + d * (k + 1) + ids.length * (k + 1)) % ids.length]!).find((i) => i !== from && !picked.includes(i));
+    if (next === undefined) return;
+    const it = all[next]!;
+    goHit({ page: cur.current, i: next } as Hit); // brings it to the middle, and picks it alone
+    sel.current = [...picked, next]; setSelN(sel.current.length); redraw();
+    setSaid(`${itemWords(it, it.t === "chat" ? useApp.getState().chats.find((c) => c.id === it.chat)?.title : undefined)}, ${sel.current.length} chosen`);
+  };
+  /** Two picked things an arrow can hold: the one picked first points at the other, as a line dragged between their middles would. */
+  const canJoin = () => sel.current.length === 2 && chosen().every((it) => bindable(it));
+  const joinSel = () => {
+    const keep = sel.current, [from, to] = chosen().map((it) => { const [x, y, x2, y2] = bounds(it); return [(x + x2) / 2, (y + y2) / 2] as const; });
+    const all: BoardItem[] = [...strokes.current, { t: "shape", k: "arrow", he: "closed", c: colour, w: 2, x1: from![0], y1: from![1], x2: to![0], y2: to![1] }];
+    commit(tie(all, all.length - 1));
+    sel.current = keep; setSelN(keep.length); redraw();
+    toast("Joined with an arrow");
+  };
   /** Look for `q` on every page; the first hit at or after place `n` is shown. */
   const runFind = (q: string) => {
     lists.current[cur.current] = strokes.current;
@@ -2717,6 +2740,7 @@ function OpenBoard({ boardId, onGone }: { boardId: string; onGone: () => void })
           ...(one?.t === "frame" && one.fill ? [A("Stop filling this frame", LayoutGrid, () => applyAll((all, k) => all.map((it, i) => (k.includes(i) && it.t === "frame" ? (({ fill: _f, had: _h, ...rest }) => rest)(it) : it))), { hint: "Its cards stay" })] : []),
           ...(edit ? [A(edit.t === "shape" ? "Edit the label" : edit.t === "frame" ? "Name the frame" : "Edit the text", Pencil, () => startEdit(ix[0]))] : []),
           ...(units >= 2 ? [{ label: "Align and space…", Icon: AlignStartVertical, sub: "align" } as MenuItem] : []),
+          ...(picked.length === 2 && picked.every(bindable) ? [A("Join with an arrow", ArrowUpRight, joinSel, { hint: "C" })] : []),
           A("Frame the selection", Frame, frameSel),
           ...(picked.some((i) => i.t === "shape" && i.k === "poly") ? [{ label: "Sides…", Icon: Square, sub: "sides" } as MenuItem] : []),
           ...(picked.some((i) => i.t === "shape" && (i.k === "line" || i.k === "arrow")) ? [{ label: "Line ends…", Icon: ArrowUpRight, sub: "ends" } as MenuItem] : []),
@@ -3711,6 +3735,8 @@ function OpenBoard({ boardId, onGone }: { boardId: string; onGone: () => void })
       redraw(); return;
     }
     const free = !edit && !(e.target as HTMLElement).closest("input, textarea, select, [contenteditable]");
+    if (free && (e.shiftKey || e.altKey) && !e.ctrlKey && !e.metaKey && (e.code === "Period" || e.code === "Comma")) { e.preventDefault(); setTool("select"); addItem(e.code === "Period" ? 1 : -1, e.altKey); return; } // by the key's place: with Shift or Alt it types another character
+    if (free && e.key === "c" && !e.ctrlKey && !e.metaKey && !e.altKey && canJoin()) { e.preventDefault(); joinSel(); return; } // otherwise C is the connector tool
     if (free && (e.key === "." || e.key === ",") && !e.ctrlKey && !e.metaKey && !e.altKey) { e.preventDefault(); stepItem(e.key === "." ? 1 : -1); return; }
     if (free && sel.current.length) { // arranging the selection: arrows nudge (Shift: ten), ] and [ go front and back, Shift+H and V flip, Shift+F frames it
       const k = e.key.toLowerCase(), plain = !(e.ctrlKey || e.metaKey || e.altKey), n = e.shiftKey ? 10 : 1;

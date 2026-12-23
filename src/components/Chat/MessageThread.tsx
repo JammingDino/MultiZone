@@ -4,8 +4,9 @@ import { ArrowDown, ChevronDown, ChevronUp, Search, VolumeX, X } from "lucide-re
 import { useApp, type StreamingState } from "@/store/app";
 import { byId } from "@/lib/byId";
 import { useTts, zoneVoice } from "@/store/tts";
-import type { Message } from "@/lib/types";
-import { UserMessage, BotTurnView } from "@/components/Message/Message";
+import type { Message, SessionEvent } from "@/lib/types";
+import { stoppedAnswers } from "@/lib/errorCards";
+import { UserMessage, BotTurnView, StoppedAnswers } from "@/components/Message/Message";
 import { RemotePictures } from "@/components/Renderers/Markdown";
 import { ActionsReady } from "@/components/Message/MessageActions";
 import { AsksFirstLine, TurnErrorNotice } from "./TurnErrorNotice";
@@ -36,6 +37,7 @@ const geomOf = (c: HTMLElement): ScrollGeom => ({
 // per-chat selectors below from reporting a "change" (and re-rendering the
 // whole thread) on every unrelated store update when a chat has no
 // messages/perspectives yet.
+const NONE_STOPPED: ReadonlySet<string> = new Set();
 const EMPTY_MESSAGES: Message[] = [];
 const EMPTY_PERSPECTIVE_STREAMS: Record<string, StreamingState> = {};
 
@@ -78,6 +80,30 @@ export function MessageThread({ chatId, bottomInset = 0, inCard = false }: {
     () => groupThread(messages, streaming, perspectiveStreams, zoneOrder),
     [messages, streaming, perspectiveStreams, zoneOrder],
   );
+  // Which answers Stop cut short. Read after the chat is on screen and when a turn ends, never while words arrive.
+  const busy = !!streaming;
+  const [stops, setStops] = useState<{ chatId: string; events: SessionEvent[] } | null>(null);
+  const stopsRef = useRef(stops);
+  stopsRef.current = stops;
+  useEffect(() => {
+    if (busy || !messagesLoaded) return;
+    let live = true;
+    const cancel = afterPaint(() => void api.listSessionEvents(chatId, undefined, "cancelled").then((events) => {
+      // Nothing stopped and nothing marked: set nothing, so the thread is not drawn again.
+      if (live && (events.length || stopsRef.current?.events.length)) setStops({ chatId, events });
+    }, () => {}));
+    return () => { live = false; cancel(); };
+  }, [chatId, busy, messagesLoaded]);
+  // While the "You stopped this run" card is under the last answer, that one needs no second word for it.
+  const cardShown = useApp((s) => s.interruptedByChat[chatId]?.reason === "stopped");
+  const stopped = useMemo(() => {
+    // The same empty set each time: a new one would draw every turn again for each new message.
+    if (stops?.chatId !== chatId || !stops.events.length) return NONE_STOPPED;
+    const ids = stoppedAnswers(messages, stops.events);
+    const last = cardShown ? [...messages].reverse().find((m) => m.role === "assistant" && !m.zoneId) : undefined;
+    if (last) ids.delete(last.id);
+    return ids;
+  }, [chatId, messages, stops, cardShown]);
   // Index of the most recent bot turn — regenerate is only offered there so
   // re-running a participant always appends cleanly at the end of the chat.
   let lastBotIdx = -1;
@@ -652,6 +678,7 @@ export function MessageThread({ chatId, bottomInset = 0, inCard = false }: {
         >
           <RemotePictures value={!guests}>
           <ActionsReady value={pageMounted}>
+          <StoppedAnswers value={stopped}>
             {n > 0 && (
               <div ref={rowsRef} data-wait={heightsRef.current.size ? undefined : ""} role="feed" aria-busy={!!streaming} className="-mb-5" style={{ paddingTop: pad.above, paddingBottom: pad.below }}>
                 {units.slice(start, end).map((unit, j) => {
@@ -681,6 +708,7 @@ export function MessageThread({ chatId, bottomInset = 0, inCard = false }: {
                 })}
               </div>
             )}
+          </StoppedAnswers>
           </ActionsReady>
           </RemotePictures>
           {/* Each participant's live status renders inside its own response

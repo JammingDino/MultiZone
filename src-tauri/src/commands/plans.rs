@@ -269,7 +269,8 @@ pub async fn list_session_events(
     state: State<'_, AppState>,
     chat_id: String,
     limit: Option<i64>,
+    kind: Option<String>,
 ) -> AppResult<Vec<crate::events::SessionEvent>> {
     crate::chat_lock::ensure_open(&state.db, &chat_id).await?;
-    crate::events::list(&state.db, &chat_id, limit).await
+    crate::events::list(&state.db, &chat_id, limit, kind.as_deref()).await
 }

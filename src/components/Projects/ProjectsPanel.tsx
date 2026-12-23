@@ -1,7 +1,7 @@
 import { keepInStep } from "@/lib/rebase";
 import { useEffect, useState, type ReactNode } from "react";
 import { DeleteProjectDialog, useConfirmDelete } from "@/components/common/ConfirmDelete";
-import { X, Plus, Trash2, Folder, FolderOpen, RefreshCw, FileText, Loader2, AlertTriangle, ChevronLeft, PenTool, PenLine } from "lucide-react";
+import { X, Plus, Trash2, Folder, FolderOpen, RefreshCw, FileText, Loader2, AlertTriangle, ChevronLeft, PenTool, PenLine, Flag } from "lucide-react";
 import { open } from "@tauri-apps/plugin-dialog";
 import { useApp } from "@/store/app";
 import { useShallow } from "zustand/react/shallow";
@@ -33,6 +33,8 @@ import { ToggleRow } from "@/components/common/Toggle";
 import { SettingSelect } from "@/components/Settings/controls";
 import { newBoard } from "@/components/Sidebar/BoardList";
 import { relTime } from "@/lib/homeFeed";
+import { useGoalDraft } from "@/components/Goals/goalDraft";
+import { openGoals } from "@/components/Goals/openGoals";
 import { Fold, ProjectWork, openFold } from "./ProjectOverview";
 
 export function ProjectsPanel() {
@@ -474,6 +476,12 @@ function ProjectForm({
           {project && (
             <div className="mz-pj-acts">
               <button type="button" onClick={() => { closeProjectsPanel(); void newBoard(undefined, project.id).catch(reportError("Couldn't make a board")); }}><PenLine size={14} /> New board</button>
+              <button type="button" onClick={() => {
+                  closeProjectsPanel();
+                  // Over the form as it stands: words already typed there are not thrown away.
+                  useGoalDraft.setState({ projectId: project.id, folder: project.directory ?? "", testCommand: project.testCommand ?? "", kind: project.directory ? "code" : "general" });
+                  openGoals();
+                }}><Flag size={14} /> New goal</button>
               <button type="button" onClick={() => { closeProjectsPanel(); useApp.getState().triggerNewChat(project.id); void useApp.getState().setActiveChat(null); }} className={`new ${PRIMARY_ACTION}`}><Plus size={14} /> New chat</button>
             </div>
           )}

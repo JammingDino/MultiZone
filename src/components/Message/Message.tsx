@@ -1,4 +1,4 @@
-import { memo, useContext, useEffect, useMemo, useRef, useState } from "react";
+import { createContext, memo, useContext, useEffect, useMemo, useRef, useState } from "react";
 import { backToComposer } from "@/lib/keyboard";
 import { KeptScope, useKept } from "@/lib/kept";
 import { BoardCard, BoardPreviewBody } from "@/components/Chat/BoardCard";
@@ -655,6 +655,15 @@ function lastTextBlockIndex(blocks: TurnBlock[]): number {
   return idx;
 }
 
+/** Ids of the answers the user stopped (the thread reads them from the chat's log). */
+export const StoppedAnswers = createContext<ReadonlySet<string>>(new Set());
+
+/** Said quietly under an answer Stop cut short, so it doesn't read as finished when scrolled back to. */
+function StoppedMark({ ids }: { ids: string[] }) {
+  const stopped = useContext(StoppedAnswers);
+  return ids.some((id) => stopped.has(id)) ? <p className="text-xs text-[var(--color-text-muted)]" data-testid="answer-stopped">Stopped</p> : null;
+}
+
 function BotTurnViewImpl({ turn, isLatest = false }: { turn: BotTurn; isLatest?: boolean }) {
   const isStreaming = Boolean(turn.streaming);
   const hasAnything = turn.blocks.length > 0 || isStreaming;
@@ -885,6 +894,7 @@ function BotTurnViewImpl({ turn, isLatest = false }: { turn: BotTurn; isLatest?:
                   zoneId={resolvedZoneId}
                 />
               )}
+              {!isStreaming && <StoppedMark ids={turn.messageIds} />}
               {!isStreaming && <CitationSources used={citations} all={allCitations} />}
               {!isStreaming && (
                 <TurnChanges chatId={chatId} messageIds={turn.messageIds} />
@@ -1088,6 +1098,7 @@ function ParticipantCard({
                   chatId={chatId}
                   citations={citations}
                 />
+                {!isStreaming && <StoppedMark ids={[actionMessageId]} />}
                 {statusLine}
                 {!isStreaming && <CitationSources used={citations} all={allCitations} />}
               </>

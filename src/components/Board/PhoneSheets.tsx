@@ -3,7 +3,7 @@ import { ChevronsLeft } from "lucide-react";
 import * as api from "@/lib/tauri";
 import { useApp } from "@/store/app";
 import { useBackDismiss } from "@/lib/useBackDismiss";
-import { cardOpen, readyWord, STATUS_LABEL, type GoalDetail } from "@/lib/goals";
+import { cardOpen, readyWord, goalStatus, type GoalDetail } from "@/lib/goals";
 import { finishedStatus, subState, type ItemStatus } from "@/lib/gridCards";
 import { CardView } from "@/components/Goals/GoalTab";
 import { ReviewBody } from "./ReviewCards";
@@ -44,7 +44,7 @@ export function GoalSheet({ goal, rows, onOpen, onClose }: { goal: string; rows:
     );
   };
   return (
-    <Sheet title={g?.title ?? "Goal"} sub={g ? STATUS_LABEL[g.status] : gone ? "Can't open this goal here" : "Reading the goal"} onClose={onClose}>
+    <Sheet title={g?.title ?? "Goal"} sub={g ? goalStatus(g) : gone ? "Can't open this goal here" : "Reading the goal"} onClose={onClose}>
       {g && <>
         {ready.length > 0 && (
           <button type="button" className="mz-gc-row mz-sheet-ready" data-state="needs" aria-expanded={look} onClick={() => setLook((o) => !o)}>
