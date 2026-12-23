@@ -14,6 +14,7 @@
 mod mobile;
 
 mod api;
+mod pins;
 mod install_link;
 mod approvals;
 mod questions;
@@ -668,6 +669,8 @@ fn invoke_handler() -> impl Fn(tauri::ipc::Invoke) -> bool + Send + Sync + 'stat
         commands::mcp::get_mcp_prompt,
         commands::chats::create_chat,
         commands::chats::rename_chat,
+        pins::set_chat_pinned,
+        pins::set_board_pinned,
         commands::chats::set_chat_zone,
         commands::chats::set_chat_smart,
         commands::messages::set_chat_spend_limit,

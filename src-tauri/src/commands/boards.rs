@@ -97,12 +97,15 @@ pub struct Board {
     /// How much room the items take: `{bytes, limit}` (MB, 0 for none) on a save; a read of the whole board adds `pictures`, `ink` and `recordings` (bytes).
     #[serde(skip_serializing_if = "Option::is_none")]
     pub size: Option<Value>,
+    /// When it was pinned to the top of the sidebar's Recent list, if it is.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub pinned_at: Option<i64>,
 }
 
-type Row = (String, String, Option<String>, i64, i64, String, String, String, String, String, String, f64, String, Option<i64>, Option<String>);
+type Row = (String, String, Option<String>, i64, i64, String, String, String, String, String, String, f64, String, Option<i64>, Option<String>, Option<i64>);
 
 fn board(r: Row, with_items: bool) -> Board {
-    let (id, title, project_id, created_at, updated_at, items, paper, paper_color, touch, pressure, unit, scale, pages, recording_ms, notebook_id) = r;
+    let (id, title, project_id, created_at, updated_at, items, paper, paper_color, touch, pressure, unit, scale, pages, recording_ms, notebook_id, pinned_at) = r;
     let items: Value = serde_json::from_str(&items).unwrap_or_else(|_| json!([]));
     let strokes = items.as_array().map(|a| {
         a.iter()
@@ -134,6 +137,7 @@ fn board(r: Row, with_items: bool) -> Board {
         joined: None,
         items_since: None,
         size: None,
+        pinned_at,
     }
 }
 
@@ -156,7 +160,7 @@ fn size_split(items: &str, recordings: i64, beside: usize) -> Value {
     v
 }
 
-const COLS: &str = "id, title, project_id, created_at, updated_at, items, paper, paper_color, touch, pressure, unit, unit_scale, pages, (SELECT ms FROM board_audio WHERE board_id = boards.id), (SELECT id FROM notebooks WHERE board_id = boards.id ORDER BY created_at, id LIMIT 1)";
+const COLS: &str = "id, title, project_id, created_at, updated_at, items, paper, paper_color, touch, pressure, unit, unit_scale, pages, (SELECT ms FROM board_audio WHERE board_id = boards.id), (SELECT id FROM notebooks WHERE board_id = boards.id ORDER BY created_at, id LIMIT 1), (SELECT pinned_at FROM pins WHERE kind = 'board' AND pins.id = boards.id)";
 
 pub async fn list(db: &SqlitePool, project_id: Option<&str>) -> AppResult<Vec<Board>> {
     // Without the items: reading every board's ink and pictures to throw them away took half a second on a real library.

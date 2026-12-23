@@ -27,7 +27,7 @@ built, how it fits together, and what each later phase takes over.
 | `board:<id>` tab ids: name, icon, layout | `src/lib/tabLayout.ts`, `trellisLayout.ts`, `Tiles.tsx`, `MobileTiles.tsx` |
 | The canvas | `src/components/Board/BoardTab.tsx` |
 | Zoom, erase and load maths, tested | `src/lib/board.ts`, `scripts/board.test.mjs` |
-| Boards in the sidebar: new, open, rename (F2 or the pencil), delete | `src/components/Sidebar/BoardList.tsx` |
+| Boards in the sidebar: new, open, rename (F2 or the pencil), delete | `src/components/Sidebar/BoardTiles.tsx`, `BoardRow.tsx` |
 | The desk button on each source in the Study panel | `src/components/Workspace/StudyPanel.tsx` (`openOnDesk`) |
 
 **The canvas:**

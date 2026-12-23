@@ -18,8 +18,8 @@ test("getting a new answer, or resending, leaves the focus in the composer", () 
 });
 
 test("renaming in the sidebar by key puts the focus back on the row, and the box has a name", () => {
-  assert.match(src("components/Sidebar/ChatList.tsx"), /aria-label="Chat name"/);
-  for (const f of ["ChatList", "BoardList"]) assert.match(src(`components/Sidebar/${f}.tsx`), /focusRowAfter\(e\.currentTarget\)/);
+  assert.match(src("components/Sidebar/rows.tsx"), /aria-label=\{label\}[\s\S]*focusRowAfter\(e\.currentTarget\)/);
+  for (const [f, label] of [["ChatList", "Chat name"], ["BoardRow", "Board name"], ["BoardTiles", "Board name"]]) assert.match(src(`components/Sidebar/${f}.tsx`), new RegExp(`<TitleInput [^>]*label="${label}"`), f);
 });
 
 test("an approval that takes the composer's place gets the focus on its card, not on Approve", () => {

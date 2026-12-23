@@ -14,7 +14,7 @@ import { openConnections } from "@/lib/connections";
 import { openGoals } from "@/components/Goals/openGoals";
 import { openBoard } from "@/components/Sidebar/BoardList";
 import { openBoardMenu } from "@/components/Sidebar/BoardOptions";
-import { ContextMenu } from "@/components/Sidebar/ChatList";
+import { ContextMenu } from "@/components/Sidebar/rows";
 import { reportError } from "@/lib/reportError";
 import { cardOpen, type GoalSummary } from "@/lib/goals";
 import { keptSteps } from "@/lib/errorCards";

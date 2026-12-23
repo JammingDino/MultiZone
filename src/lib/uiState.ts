@@ -15,7 +15,9 @@ const PREFIX = "ui.";
 
 /** What the `ui` row holds. A key not in the row is at its default. */
 export const UI_KEYS = [
-  "collapsedProjects", // project ids folded in the sidebar
+  "sidebarTab", // "recent" (default) | "projects" | "boards"
+  "openProjects", // project ids the user unfolded in the sidebar; with neither, only the current project is open
+  "collapsedProjects", // project ids the user folded
   "collapsedBranches", // chat ids whose branches are folded
   "sidebarTagFilter", // tag ids the sidebar's chat list is filtered by (any of)
   "sidebarWidth", // px, default 288

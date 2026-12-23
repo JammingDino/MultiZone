@@ -247,6 +247,8 @@ export const brainSetOptout = (kind: "chat" | "project", id: string, excluded: b
 export const createChat = (zoneId: string | null, projectId?: string | null) =>
   invoke<Chat>("create_chat", { zoneId, projectId: projectId ?? null });
 /** `ifUntitled`: only while the chat still has its "New Chat" title (automatic names). */
+/** Pinned to the top of the sidebar's Recent list, or not. */
+export const setChatPinned = (chatId: string, pinned: boolean) => invoke<void>("set_chat_pinned", { chatId, pinned });
 export const renameChat = (id: string, title: string, ifUntitled?: boolean) =>
   invoke<void>("rename_chat", { id, title, ifUntitled: ifUntitled ?? null });
 export const setChatZone = (id: string, zoneId: string | null) =>
@@ -475,6 +477,8 @@ export const getBoard = (boardId: string, since?: { rev: number; of: number }) =
 export const getBoardPicture = (hash: string) => invoke<{ hash: string; src: string }>("get_board_picture", { hash });
 /** A pasted picture put beside the board first: its item's `src` is then the `blob:<hash>` this answers, so no save carries it. */
 export const putBoardPicture = (boardId: string, src: string) => invoke<{ hash: string; src: string }>("put_board_picture", { boardId, src });
+/** Pinned to the top of the sidebar's Recent list, or not. */
+export const setBoardPinned = (boardId: string, pinned: boolean) => invoke<void>("set_board_pinned", { boardId, pinned });
 export const createBoard = (title: string, projectId?: string) => invoke<Board>("create_board", { title, projectId });
 /** The item kinds past the first twelve this app draws, sent with every save: a save that leaves one of them out deletes it,
  * where an older app's (which can't draw it, so never sends it) keeps it. */

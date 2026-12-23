@@ -126,6 +126,8 @@ export interface Chat {
   lockKind?: "chat" | "app" | null;
   createdAt: number;
   updatedAt: number;
+  /** When it was pinned to the top of the sidebar's Recent list; null: it isn't. */
+  pinnedAt?: number | null;
   /** When it was archived; null: it is in the lists (lib/archive.ts). */
   archivedAt?: number | null;
 }
@@ -1790,7 +1792,7 @@ export interface AppSettings {
    * (0.23.3), with a one-click night run. Never a notification.
    */
   usageNudge: boolean;
-  /** Chats the sidebar's Chats list draws before "Show more" (a very long history is slow to draw); 0 = all. */
+  /** Chats and boards the sidebar's Recent list draws before "Show more" (a very long history is slow to draw); 0 = all. */
   sidebarChatLimit: number;
   /** The home screen lists what needs you and your latest work under the box (docs/designs/home-screen.md). Off: just the box. */
   homeWork: boolean;
@@ -3745,6 +3747,8 @@ export interface Board {
   projectId: string | null;
   createdAt: number;
   updatedAt: number;
+  /** When it was pinned to the top of the sidebar's Recent list, if it is. */
+  pinnedAt?: number;
   paper: BoardPaper;
   /** A CSS colour, or empty for the theme's own. */
   paperColor: string;
