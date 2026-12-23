@@ -45,13 +45,16 @@ function shrink(f: File): Promise<string> {
 
 const photos = new Map<string, Promise<string>>();
 /** An entry's photo, fetched once and kept while among the last 40. */
+export function photoOf(notebookId: string, entryId: string): Promise<string> {
+  let p = photos.get(entryId);
+  if (!p) { p = api.getNotebookPhoto(notebookId, entryId).then((r) => r.src); photos.set(entryId, p); p.catch(() => photos.delete(entryId)); if (photos.size > 40) photos.delete(photos.keys().next().value!); }
+  return p;
+}
 function Photo({ notebookId, entryId, className }: { notebookId: string; entryId: string; className: string }) {
   const [src, setSrc] = useState<string | null>(null);
   useEffect(() => {
-    let p = photos.get(entryId);
-    if (!p) { p = api.getNotebookPhoto(notebookId, entryId).then((r) => r.src); photos.set(entryId, p); p.catch(() => photos.delete(entryId)); if (photos.size > 40) photos.delete(photos.keys().next().value!); }
     let on = true;
-    p.then((s) => { if (on) setSrc(s); }).catch(() => {});
+    photoOf(notebookId, entryId).then((s) => { if (on) setSrc(s); }).catch(() => {});
     return () => { on = false; };
   }, [notebookId, entryId]);
   return src ? <img src={src} alt="Bench photo" className={className} /> : <span className={`${className} bg-[var(--color-panel-hover)]`} />;

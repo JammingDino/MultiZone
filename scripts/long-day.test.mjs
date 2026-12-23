@@ -1,14 +1,14 @@
 // A window left open all day keeps what is on screen and what was used last, not everything it ever showed (T235).
 import test from "node:test";
 import assert from "node:assert/strict";
-import { rmSync, writeFileSync } from "node:fs";
+import { readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { build } from "esbuild";
 
 const root = new URL("..", import.meta.url).pathname, src = root + "src";
 const pdfs = (globalThis.__pdfs = { open: 0 });
 const { outputFiles } = await build({
-  stdin: { contents: `export { useApp } from "@/store/app"; export { watchChat } from "@/lib/streamDrain"; export { holdPictures, pdfDoc } from "@/components/Board/sharpPdf"; export { knownPicture, hires } from "@/components/Board/paint"; export { goalFor, autoFor } from "@/components/Board/chatCards"; export { load, cached } from "@/components/Chat/PromptHighlight";`, resolveDir: src, loader: "ts" },
+  stdin: { contents: `export { useApp } from "@/store/app"; export { watchChat } from "@/lib/streamDrain"; export { holdPictures, pdfDoc } from "@/components/Board/sharpPdf"; export { knownPicture, hires } from "@/components/Board/paint"; export { goalFor, autoFor } from "@/components/Board/chatCards"; export { photoOf } from "@/components/Board/NotebookPanel"; export { load, cached } from "@/components/Chat/PromptHighlight";`, resolveDir: src, loader: "ts" },
   bundle: true, write: false, format: "esm", alias: { "@": src }, define: { "import.meta.env": "{}" }, loader: { ".css": "empty", ".md": "text" }, external: ["mermaid", "function-plot"], logLevel: "silent",
   plugins: [{ name: "pdf", setup: (b) => { b.onResolve({ filter: /^(pdfjs-dist|react-dom\/server)$/ }, () => ({ path: "pdf", namespace: "fake" })); b.onLoad({ filter: /./, namespace: "fake" }, () => ({ contents: `export const renderToStaticMarkup = 0, GlobalWorkerOptions = {}, getDocument = () => (__pdfs.open++, { promise: Promise.resolve({ destroy: async () => { __pdfs.open--; } }) });` })); } }],
 });
@@ -32,7 +32,7 @@ g.__TAURI_INTERNALS__ = {
   transformCallback: (f) => calls.push(f) - 1, convertFileSrc: (p, s) => `${s}://${p}`,
   invoke: async (c, a) => { asked[c] = (asked[c] ?? 0) + 1; if (c === "plugin:event|listen") { (heard[a.event] ??= []).push(calls[a.handler]); return 1; } return answers[c]?.(a) ?? []; },
 };
-const { useApp, watchChat, holdPictures, pdfDoc, knownPicture, hires, goalFor, autoFor, load, cached } = await import(file);
+const { useApp, watchChat, holdPictures, pdfDoc, knownPicture, hires, goalFor, autoFor, photoOf, load, cached } = await import(file);
 rmSync(file);
 const wait = (ms = 5) => new Promise((r) => setTimeout(r, ms)), say = (event, payload) => heard[event].forEach((f) => f({ event, payload }));
 const answer = (chat, id) => ({ type: "assistant_saved", message: { id, chatId: chat, role: "assistant", content: "[]", toolCalls: null, createdAt: 1 } });
@@ -107,4 +107,18 @@ test("goals and automations that change while no board is open are read once a b
   assert.deepEqual([asked.get_goal, asked.list_trigger_runs], [goals, runs]);
   goalFor("g"); goalFor("g"); autoFor("t"); autoFor("t");
   assert.deepEqual([asked.get_goal, asked.list_trigger_runs], [goals + 1, runs + 1]);
+});
+
+test("a notebook keeps its last 40 photos", async () => {
+  answers.get_notebook_photo = () => ({ src: "data:" });
+  for (let i = 0; i < 41; i++) await photoOf("n", `p${i}`);
+  const n = asked.get_notebook_photo;
+  await photoOf("n", "p1");
+  assert.equal(asked.get_notebook_photo, n, "still here");
+  await photoOf("n", "p0");
+  assert.equal(asked.get_notebook_photo, n + 1, "the oldest was let go");
+});
+
+test("answers kept drawn stay under what the last 12 chats need", () => {
+  assert.equal(+/PARSED_MAX = ([\d_]+)/.exec(readFileSync(src + "/components/Renderers/Markdown.tsx", "utf8"))[1].replaceAll("_", ""), 600_000);
 });
