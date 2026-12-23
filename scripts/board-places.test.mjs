@@ -1,6 +1,6 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import { openingView, placesOf, placeView } from "../src/lib/boardPlaces.ts";
+import { firstView, leftFar, openingView, placesOf, placeView } from "../src/lib/boardPlaces.ts";
 import { emptyFills } from "../src/components/Board/emptyFills.ts";
 
 const c = (x, y, w = 440, h = 320) => ({ t: "chat", chat: `${x},${y}`, x, y, w, h });
@@ -35,4 +35,18 @@ test("a board first opened with the notebook beside it starts readable, not at h
   assert.equal(at(cards(2), out), null, "all of it is readable as it is");
   assert.equal(at(cards(30), out), null, "a big board stays an overview");
   assert.equal(at([], out), null);
+});
+
+test("where a board opens: readable on a phone, a few things large, never lost far out", () => {
+  const bars = { l: 0, t: 8, r: 0, b: 80 }, none = { l: 0, t: 0, r: 0, b: 0 }, note = (x, y = 0) => ({ t: "note", id: `${x}`, x, y, w: 220, h: 130, s: "", bg: "#fff" });
+  const strip = [note(0), note(340), note(680)], v = firstView(strip, 390, 750, bars, bars, 1, true).v;
+  assert.equal(v.z, 0.65, "a wide drawing opens at reading size"); assert.equal(v.x, 24, "from its left");
+  assert.equal(firstView(strip, 390, 750, bars, bars).fit, 1, "all of it in a narrow pane on a computer");
+  assert.equal(firstView([note(0), note(100, 800), note(700, 1500)], 390, 750, bars, bars, 1, true).fit, 1, "a tall drawing is all there already");
+  assert.ok(firstView([note(0), note(340, 900)], 390, 750, bars, bars, 1, true).fit, "one that would not fit in height either stays whole");
+  assert.deepEqual(firstView([c(0, 0), c(600, 0)], 390, 750, bars, bars, 1, true).v, placeView(placesOf([c(0, 0)])[0], 390, 750, bars), "a phone starts at the first card");
+  assert.equal(firstView([c(0, 0)], 2460, 1900, none, none, 1.3).v.z, 1.5 * 1.3, "one card on a big screen has more room");
+  assert.equal(firstView([c(0, 0), note(500)], 2460, 1900, none, none, 1.3).v.z, 1.3, "a drawing is never blown up");
+  assert.ok(leftFar({ x: 0, y: 0, z: 0.2 }, [c(0, 0)], 860, 900, none) && !leftFar({ x: 0, y: 0, z: 0.6 }, [c(0, 0)], 860, 900, none) && !leftFar({ x: 0, y: 0, z: 0.2 }, [c(0, 0), c(4000, 0)], 860, 900, none));
+  assert.equal(leftFar({ x: 0, y: 0, z: 0.01 }, [], 860, 900, none), false, "an empty board is left as it was");
 });
