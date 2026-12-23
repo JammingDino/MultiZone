@@ -1238,7 +1238,7 @@ function OpenBoard({ boardId, onGone }: { boardId: string; onGone: () => void })
     for (const id of cursors.current.keys()) if (!on || !here.has(id)) cursors.current.delete(id);
     const l = live.current;
     if (on === !!(l ?? soon.current)) { redraw(); return; }
-    if (!on) { if (l) agreed.current = { items: l.base, pages: l.basePages, rev: l.rev }; live.current = soon.current = null; redraw(); return; }
+    if (!on) { if (l) agreed.current = { items: l.base, pages: l.basePages, rev: l.rev }; live.current = soon.current = null; if (l && !readOnly.current && !sameList(allItems(), l.base)) saveSoon(); /* drawn since the last save that went through */ redraw(); return; }
     soon.current = new LiveSync({
       get: () => api.getBoard(boardId).then((b) => { noteJoined(b.joined); return { items: readItems(b.items), pages: normPages(b.pages), rev: b.updatedAt }; }),
       put: (items, pages, baseRev) => { const landed = sending(items, pages); return api.updateBoard(boardId, { items: withOdd(items), pages, baseRev }, SOURCE).then((b) => { landed(); return b.updatedAt; }); },
@@ -2545,6 +2545,7 @@ function OpenBoard({ boardId, onGone }: { boardId: string; onGone: () => void })
     size: () => [canvasRef.current?.clientWidth ?? 0, canvasRef.current?.clientHeight ?? 0],
     stroke: () => newStroke(tool === "highlighter"),
     touchWrites: () => !fingerPans(),
+    resting: (e) => resting(e),
     rubs: (e) => tool === "eraser" || isEraserEnd(e),
     rubAt: (x, y, px) => { endTrial(); eraseBase.current = trial.current = strokes.current; /* nothing is merged in under the rub */ eraseLast.current = null; rubTo(x, y, ERASER_PX * px); },
     rubTo: (x, y, px) => rubTo(x, y, ERASER_PX * px),
@@ -3146,6 +3147,13 @@ function OpenBoard({ boardId, onGone }: { boardId: string; onGone: () => void })
   /** Whether one finger moves the board now: the setting, live; on "auto" once a pen has been used here, or the board was set to. */
   const fingerPans = () => { const t = prefs.current.boardTouch; return looking.current || readOnly.current || t === "pan" || (t !== "draw" && (metaRef.current.touch === "pan" || penSeen())); };
   const isPalm = (e: { width: number; height: number }) => Math.max(e.width, e.height) > 120; // css px: a palm is 30 mm and more; a pressed fingertip or thumb on a Surface at 150% is 70 to 100 px
+  /** Whether this press or move is the hand resting; a pen's says a pen is here. */
+  const resting = (e: ReactPointerEvent) => {
+    if (e.pointerType !== "pen") return e.pointerType === "touch" && (performance.now() - (fingerPans() ? penOnAt : penAt).current < 1000 || isPalm(e));
+    penAt.current = performance.now();
+    if (e.buttons) { penOnAt.current = penAt.current; penSeen(true); }
+    return false;
+  };
   /** The fingers down have moved the board: a hand panning or zooming, not one resting. */
   const handMoved = () => { const g = gesture.current, v = view.current, f = touchFrom.current; return (g === "pan" || g === "pinch") && (Math.hypot(v.x - f.x, v.y - f.y) > 6 || Math.abs(Math.log(v.z / f.z)) > 0.02); };
   const touchFrom = useRef<View>({ x: 0, y: 0, z: 1 }); // the view before the fingers now down moved it
@@ -3235,8 +3243,8 @@ function OpenBoard({ boardId, onGone }: { boardId: string; onGone: () => void })
     view.current = view.current; // a press catches a board still gliding
     panWay.current = [];
     if (e.button === 3 || e.button === 4) { e.preventDefault(); step(e.button === 3); return; } // a mouse's side buttons step back and forward through the history
-    if (e.pointerType === "pen") { penAt.current = penOnAt.current = performance.now(); palmDown(); penSeen(true); }
-    if (e.pointerType === "touch" && (performance.now() - (fingerPans() ? penOnAt : penAt).current < 1000 || isPalm(e))) { palms.current.add(e.pointerId); return; } // the original's palm rule: a touch within 1 s of the pen, or a wide one, is the hand resting
+    if (e.pointerType === "pen") palmDown();
+    if (resting(e)) { palms.current.add(e.pointerId); return; } // the original's palm rule: a touch within 1 s of the pen, or a wide one, is the hand resting
     if (e.pointerType === "touch") { if (!pointers.current.size) { touchFrom.current = view.current; pickedFrom.current = { sel: sel.current, on: strokes.current }; } touchIds.current.add(e.pointerId); if (touchIds.current.size > 12) touchIds.current = new Set([e.pointerId]); }
     tapDown(e);
     oneTap.current = pointers.current.size === 0 && e.button === 0 ? { id: e.pointerId, kind: e.pointerType, ...at(e), t0: performance.now(), t1: 0, moved: false } : null;
@@ -4329,7 +4337,9 @@ function OpenBoard({ boardId, onGone }: { boardId: string; onGone: () => void })
         if (sound && onto) { cards.current?.noteOn(onto)?.take(sound); return; }
         if (sound) { setNote("To keep a recording here, drop it on a notebook's card: Add, New notebook puts one on the board."); return; }
         files.filter((f) => f.type.startsWith("image/")).forEach((f, k) => { const r = new FileReader(); r.onload = () => addImage(String(r.result), [x + k * 24, y + k * 24]); r.readAsDataURL(f); });
-        if (files.some((f) => f.type === "application/pdf" || /\.pdf$/i.test(f.name))) void paths.then(({ paths: ps }) => { // a PDF: the pages panel opens with it, to pick which pages
+        const pdfs = files.some((f) => f.type === "application/pdf" || /\.pdf$/i.test(f.name));
+        if (!pdfs && !files.some((f) => f.type.startsWith("image/"))) setNote("A board takes pictures and PDF files.");
+        if (pdfs) void paths.then(({ paths: ps }) => { // a PDF: the pages panel opens with it, to pick which pages
           const p = ps.find((q) => /\.pdf$/i.test(q.path))?.path;
           if (p && !phoneStandalone()) setPdf({ path: p, pages: "1" }); else setNote("This window can't read where a dropped PDF lives: use the PDF button.");
         });
