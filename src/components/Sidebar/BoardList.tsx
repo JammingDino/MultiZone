@@ -4,8 +4,9 @@ import { PenLine } from "lucide-react";
 import { useApp } from "@/store/app";
 import * as api from "@/lib/tauri";
 import { plainError } from "@/lib/errors";
-import { boardTab, focusedGroup, openTab } from "@/lib/tabLayout";
+import { boardTab, focusedGroup, groupOf, openTab } from "@/lib/tabLayout";
 import { placeWanted } from "@/lib/boardPages";
+import { readAhead } from "@/lib/boardAhead";
 import { phoneNow } from "@/lib/mobileLayout";
 import { onPress } from "@/lib/onPress";
 import { isEmptyNotebook } from "@/lib/notebookEmpty";
@@ -15,7 +16,9 @@ import { openBoardMenu } from "./BoardOptions";
 /** Open a board's tab in the focused pane; `item` (its id): there, or where `words` are, on whichever page it is. */
 export const openBoard = (id: string, item?: string | null, words?: string[]) => {
   if (item) placeWanted.set(id, { item, words });
-  useApp.getState().updateTabLayout((l) => openTab(l, boardTab(id)));
+  const s = useApp.getState();
+  if (!groupOf(s.tabLayout, boardTab(id))) readAhead(id, api.getBoard(id)); // its bytes come while the tab is drawn
+  s.updateTabLayout((l) => openTab(l, boardTab(id)));
   if (item) window.dispatchEvent(new Event("mz-board-show"));
 };
 

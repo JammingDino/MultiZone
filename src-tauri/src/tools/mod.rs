@@ -673,7 +673,8 @@ pub async fn dispatch(
     // taken is logged and the tool still runs, because refusing to edit a file
     // because we could not back it up would be a worse failure than the one it
     // guards against. Its card says so.
-    let cant_undo = crate::checkpoints::capture(db, chat_id, turn_id, caller_zone_id, name, &args, project_dir).await.unwrap_or_else(|e| {
+    let changes = crate::checkpoints::targets(name, &args, zone_config, project_dir);
+    let cant_undo = crate::checkpoints::capture_files(db, chat_id, turn_id, caller_zone_id, name, &changes).await.unwrap_or_else(|e| {
         tracing::warn!("checkpoint capture failed for {name}: {e}");
         Some("its undo copy could not be saved".into())
     });
@@ -690,11 +691,7 @@ pub async fn dispatch(
     };
     // What the tool left behind, so a later restore can tell "the agent wrote
     // this" from "somebody edited it afterwards".
-    if let Err(e) = crate::checkpoints::record_after(
-        db, chat_id, turn_id, caller_zone_id, name, &args, project_dir,
-    )
-    .await
-    {
+    if let Err(e) = crate::checkpoints::record_files(db, chat_id, turn_id, caller_zone_id, &changes).await {
         tracing::warn!("checkpoint post-state failed for {name}: {e}");
     }
     match cant_undo {

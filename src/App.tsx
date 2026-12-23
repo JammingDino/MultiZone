@@ -5,7 +5,6 @@ import { Sidebar } from "./components/Sidebar/Sidebar";
 import { ChatPanel } from "./components/Chat/ChatPanel";
 import { WorkspacePanel } from "@/components/Workspace/WorkspacePanel";
 import { BackgroundEffect } from "./components/BackgroundEffect";
-import { BootSplash } from "./components/BootSplash";
 import { TitleBar } from "./components/TitleBar";
 import { McpApprovalBanner } from "./components/Onboarding/McpApprovalBanner";
 import { NoProviderBanner } from "./components/Onboarding/NoProviderBanner";
@@ -304,13 +303,9 @@ export default function App() {
 
   return (
     <div className="h-full w-full overflow-hidden text-[var(--color-text)]">
-      {/* First child, so the rest (`mz-behind-splash`) can be hidden behind it
-          with a sibling selector (styles.css, "Boot splash"); z-index keeps it
-          on top. It covers the window while the first frame settles. */}
-      <BootSplash />
       <AppData />
-      <div className="mz-behind-splash"><BackgroundEffect /></div>
-      <div className="mz-behind-splash relative z-10 flex h-full w-full flex-col">
+      <BackgroundEffect />
+      <div className="relative z-10 flex h-full w-full flex-col">
         {/* The window chrome is the desktop's; a phone has the system's. */}
         {!remote.shell && <TitleBar />}
         {remote.session && <ConnectionBanner state={remote.connection} />}
@@ -341,7 +336,6 @@ export default function App() {
           <CommandPalette />
         </div>
       </div>
-      <div className="mz-behind-splash">
       {/* App-wide so the confirmation can sit above onboarding as well as the
           chat — a settings file may be dropped or picked from either. */}
       <ImportSettingsDialog />
@@ -355,7 +349,6 @@ export default function App() {
       <ErrorToasts />
       <Announcer />
       <ReminderToasts />
-      </div>
     </div>
   );
 }

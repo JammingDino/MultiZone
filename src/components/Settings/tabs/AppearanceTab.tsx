@@ -9,6 +9,7 @@ import {
   paneBlur, presetPalette, presetPrefs,
   type BackdropId, type ThemePreset, type WindowBlur,
 } from "@/lib/themes";
+import { STARTUP_ANIMATIONS, appOpacity, drawSplash, lengthOf, rgbOf, startupAnimation, type Played, type StartupAnimation } from "@/lib/splash";
 import { GRID_LOOKS, LOOK_RADIUS, lookColours, lookOf, paletteOf, type GridLook } from "@/lib/gridTheme";
 import { HexColorField } from "@/components/common/ColorPicker";
 import { ToggleRow } from "@/components/common/Toggle";
@@ -190,6 +191,8 @@ export function AppearanceTab() {
           options={GRID_LOOKS.map(([look, label, what]) => [look, label, what, <LookPicture key={look} look={look} />] as const)}
         />
       </section>
+
+      <StartupSection />
 
       <section>
         <h3 className="mb-1 text-sm font-medium">Background</h3>
@@ -603,6 +606,71 @@ function LookPicture({ look }: { look: GridLook }) {
             ? <svg viewBox="0 0 60 14" preserveAspectRatio="none" className="mt-auto h-3.5 w-full"><path d="M0 11 15 8 30 10 45 5 60 2V14H0Z" fill={now} opacity={0.25} /><path d="M0 11 15 8 30 10 45 5 60 2" fill="none" stroke={now} strokeWidth={1.5} vectorEffect="non-scaling-stroke" /></svg>
             : <div className="mt-auto flex h-[1.125rem] items-end gap-[0.1875rem] px-1.5 pb-1">{[35, 60, 45, 75, 100].map((h) => <i key={h} className="flex-1 rounded-t-[2px]" style={{ height: `${h}%`, background: h === 100 ? now : faint }} />)}</div>}
       </div>
+    </div>
+  );
+}
+
+/** What plays while the app opens. Each card shows a moment of its own; picking one plays it. */
+function StartupSection() {
+  const theme = useApp((s) => s.theme), setTheme = useApp((s) => s.setTheme);
+  const [last, play] = useState<{ name: StartupAnimation; n: number }>({ name: "none", n: 0 });
+  return (
+    <section>
+      <h3 className="mb-1 text-sm font-medium">Start-up animation</h3>
+      <p className="mb-3 text-xs text-[var(--color-text-muted)]">Plays each time you open MultiZone, while it loads. A click or a key skips it.</p>
+      <OptionCards
+        value={startupAnimation(theme.startupAnimation)}
+        onChange={(name) => { void setTheme({ startupAnimation: name }); play((l) => ({ name, n: l.n + 1 })); }}
+        options={STARTUP_ANIMATIONS.map(([name, label, what]) => [name, label, what, <StartupPicture key={name} name={name} play={last.name === name ? last.n : 0} />] as const)}
+      />
+    </section>
+  );
+}
+
+/** Where each animation rests in its card: far enough in to be told from the others. */
+const REST: Record<Played, number> = { still: 0.3, swarm: 0.36, meet: 0.26, unfold: 0.38, tiles: 0.34 };
+
+/** A start in small, over a little picture of the app: the real animation (lib/splash.ts) each time `play` goes up. */
+function StartupPicture({ name, play }: { name: StartupAnimation; play: number }) {
+  const p = paletteOf(useApp((s) => s.theme)), light = useApp((s) => s.theme.mode === "light");
+  const canvas = useRef<HTMLCanvasElement>(null), app = useRef<HTMLDivElement>(null);
+  const played = useRef(0);
+  useEffect(() => {
+    const cv = canvas.current, c = cv?.getContext("2d");
+    if (!cv || !c || name === "none") return;
+    const calm = window.matchMedia("(prefers-reduced-motion: reduce)").matches, shows = calm ? "still" : name;
+    const W = cv.clientWidth, H = cv.clientHeight, dpr = window.devicePixelRatio || 1;
+    cv.width = Math.round(W * dpr); cv.height = Math.round(H * dpr);
+    const col = { accent: rgbOf(c, p.accent, "#4f9cf9"), bg: rgbOf(c, p.bg, "#0b0d10"), light };
+    // Drawn as if in a window three times the card's size, which has the mark a little bigger than a real one.
+    const frame = (as: Played, t: number) => {
+      c.setTransform(dpr / 3, 0, 0, dpr / 3, 0, 0); c.clearRect(0, 0, W * 3, H * 3);
+      drawSplash(c, as, t, W * 3, H * 3, col, calm);
+      app.current!.style.opacity = String(appOpacity(as, t));
+    };
+    let raf = 0, start = 0;
+    const rest = () => frame(name, REST[name]);
+    const step = (now: number) => {
+      start ||= now;
+      const t = (now - start) / 1000;
+      // The app stays up for a moment at the end, then the card is as it was.
+      if (t > lengthOf(shows) + 0.5) return rest();
+      frame(shows, Math.min(t, lengthOf(shows)));
+      raf = requestAnimationFrame(step);
+    };
+    if (play !== played.current && play) raf = requestAnimationFrame(step);
+    else rest();
+    played.current = play;
+    return () => cancelAnimationFrame(raf);
+  }, [name, play, p.accent, p.bg, light]);
+  const line = (w: string) => <i className="h-[0.1875rem] rounded-full" style={{ width: w, background: p.textMuted, opacity: 0.6 }} />;
+  return (
+    <div aria-hidden className="relative h-[4.75rem] w-full overflow-hidden rounded-md" style={{ background: p.bg }}>
+      <div ref={app} className="absolute inset-[0.3125rem] flex gap-[0.25rem]">
+        <div className="flex w-[30%] flex-col gap-[0.3125rem] rounded-[0.25rem] p-[0.375rem]" style={{ background: p.panel, boxShadow: `0 0 0 1px ${p.border}` }}>{line("80%")}{line("60%")}{line("70%")}</div>
+        <div className="flex flex-1 flex-col gap-[0.3125rem] rounded-[0.25rem] p-[0.375rem]" style={{ background: p.bg, boxShadow: `0 0 0 1px ${p.border}` }}>{line("85%")}{line("65%")}{line("40%")}</div>
+      </div>
+      {name !== "none" && <canvas ref={canvas} className="absolute inset-0 h-full w-full" />}
     </div>
   );
 }

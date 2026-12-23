@@ -114,6 +114,8 @@ mod app_menu;
 mod quick;
 #[cfg(desktop)]
 mod window_bounds;
+#[cfg(desktop)]
+mod reveal;
 // Starter zones that 0.23.1's browser-mode setup made twice (5 Dec).
 mod starter_dedupe;
 mod tts_api;
@@ -380,19 +382,24 @@ pub fn run() {
                         false
                     }
                 };
-                let restore = limit_resume::app_setting(&handle.state::<AppState>().db, "restoreWindow").await;
-                window_bounds::restore(&handle, restore.as_bool().unwrap_or(true));
                 // The window is created hidden (tauri.conf.json) so that browser
                 // mode (0.21) never flashes it. Without a tray icon there would be
                 // no way back to the window, so then it shows regardless.
+                let window = !(browser && tray_ok);
+                if window {
+                    tray::veil_main(&handle);
+                }
+                let restore = limit_resume::app_setting(&handle.state::<AppState>().db, "restoreWindow").await;
+                window_bounds::restore(&handle, restore.as_bool().unwrap_or(true));
                 // The extra windows open at the last quit, where they were (desktop).
                 commands::layout::windows::restore(&handle);
-                if browser && tray_ok {
-                    remote::local::open_in_browser(&handle);
+                if window {
+                    // Open, but seen only once its page has drawn (`reveal`, which marks "shown").
+                    tray::raise_main(&handle);
                 } else {
-                    tray::show_main(&handle);
+                    remote::local::open_in_browser(&handle);
                 }
-                perf::mark("shown");
+                perf::mark("opened");
                 graphics::started_ok(&handle.state::<AppState>().db, &handle.state::<AppState>().app_data_dir).await;
                 // Nothing below is needed to draw the window, and the page cannot load while this thread is busy (its
                 // own files are served from here), so the rest starts alongside it.
@@ -964,6 +971,8 @@ fn invoke_handler() -> impl Fn(tauri::ipc::Invoke) -> bool + Send + Sync + 'stat
         speed::speed_report,
         graphics::graphics_status,
         speed::resolve_speed_report,
+        #[cfg(desktop)]
+        reveal::window_drawn,
         #[cfg(desktop)]
         dropbridge::drop_paths,
         commands::messages::update_message,

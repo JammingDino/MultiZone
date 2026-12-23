@@ -349,12 +349,17 @@ pub mod windows {
             .min_inner_size(480.0, 360.0)
             .decorations(false)
             .transparent(true)
+            .visible(false)
             .enable_clipboard_access()
             .disable_drag_drop_handler();
         if let (Some(x), Some(y)) = (n("x"), n("y")) {
             b = b.position(x, y);
         }
-        b.build().map(|_| ()).map_err(|e| AppError::Other(format!("the new window: {e}")))
+        let w = b.build().map_err(|e| AppError::Other(format!("the new window: {e}")))?;
+        crate::reveal::veil(&w);
+        let _ = w.show();
+        let _ = w.set_focus();
+        Ok(())
     }
 
     #[cfg(not(desktop))]

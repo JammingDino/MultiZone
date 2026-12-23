@@ -79,13 +79,33 @@ fn mutating_paths(name: &str, args: &Value) -> Vec<String> {
 /// Absolute, normalised form — the key a path is recorded under. Matches
 /// the review queue's key so the same file named three ways is one row.
 fn norm_path(path: &str, project_dir: Option<&str>) -> String {
-    let resolved = crate::tools::filesystem::resolve_path(path, project_dir);
-    let s = resolved.to_string_lossy().replace('\\', "/");
+    key(&crate::tools::filesystem::resolve_path(path, project_dir))
+}
+
+fn key(resolved: &Path) -> String {
+    // By its parts, so `./x` and `x` are one.
+    let s = resolved.components().collect::<PathBuf>().to_string_lossy().replace('\\', "/");
     if cfg!(windows) {
         s.to_lowercase()
     } else {
         s
     }
+}
+
+/// A file a call is about to change: how it is shown, and the key it is recorded under.
+pub type Target = (String, String);
+
+/// The files a tool call will change, by the tool's own reading of its paths. Worked out once, before it runs: what `~/x` or
+/// `project-name/x` stands for depends on what is on disk, which the call changes. A path the tool will refuse is left out.
+pub fn targets(name: &str, args: &Value, zone_config: &Value, project_dir: Option<&str>) -> Vec<Target> {
+    use crate::tools::filesystem::{opens, shown};
+    let read = |raw: String| opens(name, &raw, zone_config, project_dir).map(|p| (shown(&raw, &p, project_dir), key(&p)));
+    mutating_paths(name, args).into_iter().filter_map(read).collect()
+}
+
+/// The same for paths that mean exactly what they say: the app's own, not a model's.
+fn literal(name: &str, args: &Value, project_dir: Option<&str>) -> Vec<Target> {
+    mutating_paths(name, args).into_iter().map(|p| { let k = norm_path(&p, project_dir); (p, k) }).collect()
 }
 
 /// What a path looked like at a moment in time.
@@ -165,16 +185,7 @@ fn hex(bytes: &[u8]) -> String {
     bytes.iter().map(|b| format!("{b:02x}")).collect()
 }
 
-/// Capture the pre-state of everything `name`'s arguments say it will change.
-///
-/// Called before the tool runs. A non-mutating tool, or one whose arguments
-/// name no path, is a cheap no-op — which is the overwhelming majority of tool
-/// calls, so nothing here touches the database until there is something to
-/// record. A path already covered by this turn's checkpoint is left alone: the
-/// pre-state is what the file looked like before the *turn*, not before the
-/// second edit of it.
-///
-/// Some: why one of them can't be put back, for the step's card.
+/// [`capture_files`] for a change the app makes itself, to paths that mean what they say.
 pub async fn capture(
     db: &SqlitePool,
     chat_id: &str,
@@ -184,20 +195,39 @@ pub async fn capture(
     args: &Value,
     project_dir: Option<&str>,
 ) -> AppResult<Option<String>> {
-    let paths = mutating_paths(name, args);
+    capture_files(db, chat_id, turn_id, zone_id, name, &literal(name, args, project_dir)).await
+}
+
+/// Capture the pre-state of every file `name` is about to change ([`targets`]).
+///
+/// Called before the tool runs. A non-mutating tool, or one whose arguments
+/// name no path, is a cheap no-op — which is the overwhelming majority of tool
+/// calls, so nothing here touches the database until there is something to
+/// record. A path already covered by this turn's checkpoint is left alone: the
+/// pre-state is what the file looked like before the *turn*, not before the
+/// second edit of it.
+///
+/// Some: why one of them can't be put back, for the step's card.
+pub async fn capture_files(
+    db: &SqlitePool,
+    chat_id: &str,
+    turn_id: &str,
+    zone_id: Option<&str>,
+    name: &str,
+    paths: &[Target],
+) -> AppResult<Option<String>> {
     let mut lost = None;
     if paths.is_empty() {
         return Ok(None);
     }
     let checkpoint_id = open_checkpoint(db, chat_id, turn_id, zone_id, name).await?;
 
-    for display in paths {
-        let key = norm_path(&display, project_dir);
+    for (display, key) in paths {
         let already: Option<Option<String>> = sqlx::query_scalar(
             "SELECT unstorable FROM checkpoint_files WHERE checkpoint_id = ?1 AND path = ?2",
         )
         .bind(&checkpoint_id)
-        .bind(&key)
+        .bind(key)
         .fetch_optional(db)
         .await?;
         if let Some(why) = already {
@@ -205,7 +235,7 @@ pub async fn capture(
             continue;
         }
 
-        let (existed, hash, size, unstorable) = match snapshot(Path::new(&key)) {
+        let (existed, hash, size, unstorable) = match snapshot(Path::new(key)) {
             Snapshot::Absent => (0i64, None, None, None),
             Snapshot::Stored { hash, size } => (1, Some(hash), Some(size as i64), None),
             Snapshot::Unstorable(why) => (1, None, None, Some(why)),
@@ -217,8 +247,8 @@ pub async fn capture(
              VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7)",
         )
         .bind(&checkpoint_id)
-        .bind(&key)
-        .bind(&display)
+        .bind(key)
+        .bind(display)
         .bind(existed)
         .bind(&hash)
         .bind(size)
@@ -231,11 +261,7 @@ pub async fn capture(
     Ok(lost)
 }
 
-/// Record what the paths look like now the tool has run.
-///
-/// This is what makes a later restore able to say "somebody edited this after
-/// the agent did" rather than overwriting whatever it finds. Called after the
-/// tool returns, for the same paths [`capture`] took.
+/// [`record_files`] for a change [`capture`] took.
 pub async fn record_after(
     db: &SqlitePool,
     chat_id: &str,
@@ -245,20 +271,27 @@ pub async fn record_after(
     args: &Value,
     project_dir: Option<&str>,
 ) -> AppResult<()> {
-    let paths = mutating_paths(name, args);
+    record_files(db, chat_id, turn_id, zone_id, &literal(name, args, project_dir)).await
+}
+
+/// Record what the paths look like now the tool has run.
+///
+/// This is what makes a later restore able to say "somebody edited this after
+/// the agent did" rather than overwriting whatever it finds. Called after the
+/// tool returns, for the same paths [`capture_files`] took.
+pub async fn record_files(db: &SqlitePool, chat_id: &str, turn_id: &str, zone_id: Option<&str>, paths: &[Target]) -> AppResult<()> {
     if paths.is_empty() {
         return Ok(());
     }
     let Some(checkpoint_id) = find_checkpoint(db, chat_id, turn_id, zone_id).await? else {
         return Ok(());
     };
-    for display in paths {
-        let key = norm_path(&display, project_dir);
-        let after = after_of(Path::new(&key));
+    for (_, key) in paths {
+        let after = after_of(Path::new(key));
         sqlx::query("UPDATE checkpoint_files SET after_hash = ?1 WHERE checkpoint_id = ?2 AND path = ?3")
             .bind(&after)
             .bind(&checkpoint_id)
-            .bind(&key)
+            .bind(key)
             .execute(db)
             .await?;
         // Left as it was before the turn (a refused or no-op call): nothing to
@@ -268,7 +301,7 @@ pub async fn record_after(
                AND ((existed = 1 AND before_hash = after_hash) OR (existed = 0 AND after_hash = '-'))",
         )
         .bind(&checkpoint_id)
-        .bind(&key)
+        .bind(key)
         .execute(db)
         .await?;
     }
@@ -1320,6 +1353,57 @@ mod tests {
         assert_eq!(report.files.len(), 1);
         assert_eq!(report.files[0].outcome, "restored");
         assert_eq!(std::fs::read_to_string(&file).unwrap(), "original");
+    }
+
+    /// `~/x`, `/x` and `project-name/x` are read as files of the project; so are they undone. A file made that way is gone by then
+    /// for the next reading of its name, so the name is read once.
+    #[tokio::test]
+    async fn a_file_named_another_way_is_put_back() {
+        use crate::tools::filesystem as fs;
+        let (db, dir) = (pool().await, workspace("spelled").join("proj"));
+        std::fs::create_dir_all(dir.join("docs")).unwrap();
+        let (project, file, cfg) = (dir.to_str(), dir.join("docs/a.txt"), Value::Null);
+        let forms = ["docs/a.txt", "./docs/a.txt", "~/docs/a.txt", "/docs/a.txt", "proj/docs/a.txt"];
+        for (i, path) in forms.iter().enumerate() {
+            for name in ["write", "edit", "delete_file", "move_file", "new"] {
+                let (chat, was) = (format!("c{i}{name}"), (name != "new").then_some("one\n"));
+                // Nothing there yet to tell `proj/docs/a.txt` from a folder of that name.
+                if name == "new" && path.starts_with("proj") {
+                    continue;
+                }
+                let _ = std::fs::remove_file(dir.join("moved.txt"));
+                match was {
+                    Some(text) => std::fs::write(&file, text).unwrap(),
+                    None => { let _ = std::fs::remove_file(&file); }
+                }
+                fs::note_seen(&chat, &file);
+                let args = serde_json::json!({ "path": path, "content": "two\n", "old_text": "one", "new_text": "two", "from": path, "to": "~/moved.txt" });
+                let tool = if name == "new" { "write" } else { name };
+                let files = targets(tool, &args, &cfg, project);
+                assert_eq!(files[0].0.trim_start_matches("./"), "docs/a.txt", "shown by its place in the project");
+                capture_files(&db, &chat, "t", None, tool, &files).await.unwrap();
+                let out = match tool {
+                    "write" => fs::create_file(&args, &cfg, project, &chat).await,
+                    "edit" => fs::edit_file(&args, &cfg, project, &chat).await,
+                    "delete_file" => fs::delete_file(&args, &cfg, project).await,
+                    _ => fs::move_file(&args, &cfg, project).await,
+                }.unwrap();
+                assert!(out.contains("\"ok\":true"), "{name} {path}: {out}");
+                record_files(&db, &chat, "t", None, &files).await.unwrap();
+                let now = || std::fs::read_to_string(&file).ok();
+                let left = now();
+                assert_ne!(left.as_deref(), was);
+
+                let listed = list_for_chat(&db, &chat).await.unwrap();
+                assert!(listed[0].files.iter().any(|f| f.path == key(&file) && !f.diverged && !f.undone), "{name} {path}: {listed:?}");
+                let undo = restore(&db, &listed[0].id, None, false).await.unwrap();
+                assert_eq!((now().as_deref(), dir.join("moved.txt").exists()), (was, false), "{name} {path} undone");
+                restore(&db, &undo.undo_checkpoint_id.unwrap(), None, false).await.unwrap();
+                assert_eq!((now(), dir.join("moved.txt").exists()), (left, name == "move_file"), "{name} {path} redone");
+                assert!(!dir.join("~").exists() && !dir.join("proj").exists());
+            }
+        }
+        assert!(targets("write", &serde_json::json!({ "path": "/etc/hosts" }), &cfg, project).is_empty(), "the tool refuses it");
     }
 
     /// A call that left the file as it was (an edit refused as a conflict)

@@ -7,6 +7,7 @@ import { createOutbox, createSender } from "@/lib/outbox";
 import { pickedFontHref } from "@/lib/fontHref";
 import type { InputPart } from "@/lib/types";
 import { putIfNew, reuseRows } from "@/lib/byId";
+import { coalesce } from "@/lib/coalesce";
 import * as speed from "@/lib/speed";
 import { backToComposer } from "@/lib/keyboard";
 import { isLockedNow, keepable, lockRoot, rememberLocked, useChatLocks } from "@/lib/chatLock";
@@ -30,6 +31,7 @@ import { IS_MAC } from "@/lib/shortcuts";
 import { batchable, batchUpdates } from "@/lib/batchStore";
 import { PANE_GAP_DEFAULT, PANE_RADIUS_DEFAULT, windowAlpha, type BackdropId, type WindowBlur } from "@/lib/themes";
 import { paintTheme, THEME_COLOR_KEYS } from "@/lib/themeDom";
+import { lookOf, paletteOf, wearTheme } from "@/lib/gridTheme";
 import { normalizeApprovals } from "@/lib/approvals";
 import { sameKindAsDefault } from "@/lib/settingKinds";
 import SETTING_KINDS from "../../src-tauri/src/commands/setting_kinds.json";
@@ -44,6 +46,7 @@ import {
 } from "@/lib/tabLayout";
 import { afterPaint } from "@/lib/afterPaint";
 import { phoneNow } from "@/lib/mobileLayout";
+import { startupAnimation } from "@/lib/splash";
 import { UI_PX, followsScreen, sizesFor, thisScreen } from "@/lib/uiScale";
 import { joinsFromTurnState, joinsStep } from "@/lib/joinTurn";
 
@@ -1181,6 +1184,8 @@ export interface ThemePrefs {
    * `ledger` thin lines and columns, `colour` a fill of the theme's colour.
    */
   gridCards?: import("@/lib/gridTheme").GridLook;
+  /** What plays while the app opens (lib/splash.ts); unset is "still". */
+  startupAnimation?: import("@/lib/splash").StartupAnimation;
 }
 
 /**
@@ -1263,11 +1268,12 @@ const BOOT_SNAPSHOT_KEY = "mz.boot.v1";
  * Deliberately dumb: it copies the element's own `style` and `class` rather than
  * the preferences behind them, so it cannot fall out of step with the two
  * functions that write them, and adding a new theme toggle needs nothing here.
+ * The start-up animation is not on the element, so it is kept beside them.
  * The user's custom stylesheet is *not* carried — it has to be the last sheet in
  * the document to win, and at boot the app's own stylesheet has not been injected
  * yet, so restoring it early would quietly change which rules apply.
  */
-function saveBootSnapshot() {
+function saveBootSnapshot(theme = useApp.getState().theme) {
   try {
     localStorage.setItem(
       BOOT_SNAPSHOT_KEY,
@@ -1275,6 +1281,7 @@ function saveBootSnapshot() {
         cls: document.documentElement.className,
         style: document.documentElement.getAttribute("style") ?? "",
         fontHref: fontLinkEl()?.href ?? "",
+        anim: startupAnimation(theme.startupAnimation),
       }),
     );
   } catch {
@@ -1356,9 +1363,10 @@ function applyAppSettingsToDom(settings: AppSettings) {
 
 function applyThemeToDom(theme: ThemePrefs) {
   paintTheme(theme);
+  wearTheme(paletteOf(theme), lookOf(theme.gridCards)); // now, while little is on the page: the first board used to, with every open chat behind it
   applyWindowBlur(theme);
   applyCustomCss(theme);
-  saveBootSnapshot();
+  saveBootSnapshot(theme);
 }
 
 /** The window effect last asked for, so a theme write that did not change it
@@ -1486,6 +1494,9 @@ const heldSender = createSender(
 
 /** How many times its laptop size what lies on a board is shown at: as big as the rest of the app, never smaller than itself. */
 export const cardScale = () => Math.max(1, useApp.getState().uiPx / UI_PX);
+
+/** For events, of which several come at once when an answer ends: one read between them. What the user does reads at once. */
+export const refreshChatsSoon = coalesce(() => useApp.getState().refreshChats());
 
 export const useApp = create<AppStore>()(batchable((set, get) => ({
   providers: [],
@@ -2437,7 +2448,7 @@ export const useApp = create<AppStore>()(batchable((set, get) => ({
           // Only over "New Chat": a name set before the first message (an
           // agent's, through the API) stays. The list shows what was stored.
           if (title) {
-            api.renameChat(chatId, title, true).then(() => get().refreshChats()).catch(console.error);
+            api.renameChat(chatId, title, true).then(refreshChatsSoon).catch(console.error);
           }
         } catch { /* ignore parse errors */ }
       }

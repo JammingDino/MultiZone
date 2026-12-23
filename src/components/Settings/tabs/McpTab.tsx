@@ -1079,10 +1079,8 @@ export function McpServerEditor({
   const problem = server?.id ? invalid() : null;
   useEffect(() => { if (server?.id) setError(problem ?? ""); }, [server?.id, problem]);
   useAutosave(server?.id, server?.id && !problem ? async () => {
-    setSaving(true);
     try {
-      await step.save(server.id, form(), (f) => api.upsertMcpServer(payload(f)));
-      await refreshMcpServers();
+      if (await step.save(server.id, form(), (f) => { setSaving(true); return api.upsertMcpServer(payload(f)); })) await refreshMcpServers();
     } catch (e) {
       setError(String(e));
       throw e;

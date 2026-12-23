@@ -1,9 +1,11 @@
 // The page's first script. It is small, so it runs while the app's own megabyte and a half is still being fetched and
 // parsed, and asks for what the first screen draws: the answers are there when the app starts (lib/useAppData.ts).
 import { needsPairing, readAhead } from "@/lib/remote/transport";
+import { startSplash } from "@/lib/bootSplash";
 import { chatOf, focusedGroup, parseLayout, TAB_LAYOUT_KEY } from "@/lib/tabLayout";
 
 if (location.hash !== "#quick" && !needsPairing()) {
+  startSplash();
   // Argument for argument what lib/tauri.ts sends: one that differs is only asked twice.
   for (const c of ["list_providers", "list_chats", "list_projects", "list_generated_icons", "list_tags", "list_skills", "list_mcp_servers", "list_interrupted_runs"]) readAhead(c);
   readAhead("list_zones", { all: true });

@@ -14,6 +14,7 @@
 //   --panes   chats open side by side, plus a board at 4 (default 1)
 //   --rep     how many times each in-use step is repeated in a round (5)
 //   --runs    how many launches to time (after two unmeasured ones that warm the disk cache and set the last screen)
+//   --anim    the start-up animation (none: the numbers are the app's own); without --screen
 //   --use     how many times to play the in-use steps (driver.js)
 //   --dist    a built page (a dist folder) to show instead of the binary's own: one binary can then time many versions of the
 //             page. Only with --screen, and only for the steps in use: its start-up is slowed by being handed over.
@@ -384,6 +385,7 @@ if (SCREEN) {
 
 // The last screen: the chat the next launch opens on. The window keeps its layout in its own storage.
 sql("UPDATE settings SET value=json_set(value,'$.openIn','window') WHERE key='app_settings';");
+sql(`INSERT INTO settings(key,value) VALUES('theme',json_object('startupAnimation',${q(opt("anim", "none"))})) ON CONFLICT(key) DO UPDATE SET value=json_set(value,'$.startupAnimation',${q(opt("anim", "none"))});`);
 {
   const a = launch(null); await apiUp(); await sleep(2500);
   await api("/layout/show", "POST", { tab: BIG ? "chat:pc-big" : `chat:pc-${CHATS - 1}`, show: "tab" });
@@ -393,7 +395,7 @@ await run({ ...CFG, what: "startup" });
 console.log(`${LABEL} (${SEED}), load ${loadavg()[0].toFixed(1)}`);
 for (let i = 0; i < RUNS; i++) raw.startup.push(await run({ ...CFG, what: "startup" }));
 const col = (f) => raw.startup.map(f).filter(Number.isFinite);
-for (const m of ["main", "setup", "state", "shown", "setup done"]) row(`start: rust ${m}`, col((g) => g.find((o) => o.k === "rust" && o.name === m)?.at));
+for (const m of ["main", "setup", "state", "opened", "shown", "setup done"]) row(`start: rust ${m}`, col((g) => g.find((o) => o.k === "rust" && o.name === m)?.at));
 row("start: page created", col((g) => g.find((o) => o.k === "startup")?.page));
 for (const m of ["fcp", "shell", "shell seen", "sidebar", "sidebar seen", "type", "type seen", "chat", "chat seen"]) row(`start: ${m}`, col((g) => g.find((o) => o.k === "startup")?.at[m]));
 

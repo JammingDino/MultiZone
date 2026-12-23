@@ -410,6 +410,10 @@ pub struct Message {
     pub author_id: Option<String>,
     #[sqlx(default)]
     pub author_icon: Option<String>,
+    /// JSON list of the ids of the memories recalled for this answer's turn. The owner's alone.
+    #[sqlx(default)]
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub recalled_memories: Option<String>,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize, sqlx::FromRow)]

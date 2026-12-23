@@ -9,11 +9,12 @@ import { streamDrain } from "@/lib/streamDrain";
 import { Upload, ShieldAlert, Eye } from "lucide-react";
 import { APPROVAL_ATTR } from "@/lib/approvalHere";
 import { useDeadline, waitText } from "@/lib/approvalClock";
-import { useApp } from "@/store/app";
+import { refreshChatsSoon, useApp } from "@/store/app";
 import { byId } from "@/lib/byId";
 import type { PendingApproval } from "@/store/app";
 import { useShallow } from "zustand/react/shallow";
 import { forgetUnsaved } from "@/lib/boardUnsaved";
+import { dropAhead } from "@/lib/boardAhead";
 import * as api from "@/lib/tauri";
 import { reportError } from "@/lib/reportError";
 import { notifyWaiting } from "@/lib/notify";
@@ -137,7 +138,6 @@ export function ChatPanel() {
     projectsPanelOpen,
     applyStreamEvent,
     setChatTitle,
-    refreshChats,
     loadMessages,
     refreshTags,
     loadChatTags,
@@ -147,7 +147,6 @@ export function ChatPanel() {
       projectsPanelOpen: s.projectsPanelOpen,
       applyStreamEvent: s.applyStreamEvent,
       setChatTitle: s.setChatTitle,
-      refreshChats: s.refreshChats,
       loadMessages: s.loadMessages,
       refreshTags: s.refreshTags,
       loadChatTags: s.loadChatTags,
@@ -164,10 +163,10 @@ export function ChatPanel() {
   // window between the old unlisten() and the new listen() resolving where any
   // in-flight token would be silently dropped.
   const actionsRef = useRef({
-    applyStreamEvent, setChatTitle, refreshChats, refreshTags, loadChatTags, loadMessages,
+    applyStreamEvent, setChatTitle, refreshTags, loadChatTags, loadMessages,
   });
   actionsRef.current = {
-    applyStreamEvent, setChatTitle, refreshChats, refreshTags, loadChatTags, loadMessages,
+    applyStreamEvent, setChatTitle, refreshTags, loadChatTags, loadMessages,
   };
 
   useEffect(() => {
@@ -193,7 +192,8 @@ export function ChatPanel() {
     });
     api.onChatTitleUpdated(({ chatId, title }) => {
       actionsRef.current.setChatTitle(chatId, title);
-      actionsRef.current.refreshChats();
+      // The title is all that changed. Only a chat the list doesn't have yet needs the list read.
+      if (!useApp.getState().chats.some((c) => c.id === chatId)) refreshChatsSoon();
     }).then((u) => {
       if (cancelled) u();
       else unlistenTitle = u;
@@ -210,7 +210,7 @@ export function ChatPanel() {
     api.onChatZoneUpdated(() => {
       // The model switched the chat's primary zone mid-turn — re-pull chats so
       // the zone picker reflects the new zone live.
-      actionsRef.current.refreshChats();
+      refreshChatsSoon();
     }).then((u) => {
       if (cancelled) u();
       else unlistenZone = u;
@@ -229,6 +229,7 @@ export function ChatPanel() {
       if (ok) s.updateTabLayout((l) => closeWhere(l, (t) => !!boardOf(t) && !s.boards.some((b) => b.id === boardOf(t))));
     });
     api.onBoardsChanged(({ id, deleted }) => {
+      dropAhead(id);
       void useApp.getState().loadBoards();
       if (!deleted) return;
       forgetUnsaved(id);
@@ -243,7 +244,7 @@ export function ChatPanel() {
     api.onChatsChanged(() => {
       // A subchat was spawned (or the chat list otherwise changed) — refresh so
       // the sidebar shows it nested under its parent live.
-      actionsRef.current.refreshChats();
+      refreshChatsSoon();
       // Or a chat was locked over the API, which closes it here too.
       refreshLockStatus();
     }).then((u) => {
@@ -316,7 +317,7 @@ export function ChatPanel() {
     api.onChatFileSynced(({ chatId }) => {
       // An external edit to a mirrored `.md` was synced into the DB (0.7.2) —
       // refresh the sidebar (title) and reload this chat's messages.
-      actionsRef.current.refreshChats();
+      refreshChatsSoon();
       if (useApp.getState().messagesByChat[chatId]) actionsRef.current.loadMessages(chatId); // one that isn't held is read when it is opened
     }).then((u) => {
       if (cancelled) u();

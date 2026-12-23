@@ -63,7 +63,7 @@
   const begin = (name) => { performance.mark("mz:" + name + ":start"); return frames(); };
 
   // ── Where things are in each app. A prototype sets `window.__mzPerfAdapter` with the same members. ──
-  const covered = () => { const s = $(".mz-splash"); return !!s && s.dataset.state === "in"; };
+  const covered = () => document.documentElement.dataset.splash === "in";
   const app = {
     shell: () => shown($("main")) && $("main").childElementCount > 0,
     covered,
@@ -96,7 +96,7 @@
       const rows = a.sidebar(); note("sidebar", rows); note("sidebar seen", rows && open);
       const c = a.composer(), ready = !!c && !c.disabled; note("type", ready); note("type seen", ready && open);
       const m = !cfg.wantChat || a.anyMsg(); note("chat", m); note("chat seen", m && open);
-      note("splash gone", a.shell() && !$(".mz-splash"));
+      note("splash gone", a.shell() && document.documentElement.dataset.splash === undefined);
       if (at["chat seen"] !== undefined && at["type seen"] !== undefined && at["sidebar seen"] !== undefined) break;
     }
     for (let i = 0; i < 40 && !performance.getEntriesByName("first-contentful-paint").length; i++) await sleep(50); // reported once the pixels are out, which can be after all of the above
@@ -313,7 +313,7 @@
     for (let r = 0; r < 4; r++) {
       const b = folder().getBoundingClientRect();
       folder().dispatchEvent(new MouseEvent("contextmenu", { bubbles: true, cancelable: true, clientX: b.left + 24, clientY: b.bottom }));
-      const item = await until(() => $$("button").find((x) => x.textContent.trim() === "Edit project" && shown(x)));
+      const item = await until(() => $$("button").find((x) => x.textContent.trim() === "Open project" && shown(x)));
       await sleep(300);
       await move(`project page, ${r ? "seen" : "new"}`, item, () => a.dialog() && [...a.dialog().querySelectorAll("input")].some((i) => i.value === cfg.move.project)); await sleep(400);
       await closed("project page closed"); await sleep(300);

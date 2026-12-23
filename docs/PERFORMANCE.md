@@ -12,6 +12,8 @@ Measured 15 and 16 December 2026 (w3), branch `work/w3-fast` against the commit 
 
 **19 December (R28):** the start draws the tab in focus first and the rest after: its long tasks fell from about 250 to 80 ms slowed 4 times, and the chat shows 16% sooner. Frames over 50 ms remain. See [Frames over 50 ms](#frames-over-50-ms-r28-19-december).
 
+**23 December (T241):** the window no longer stands empty for 0.15 s at the start: it appears with its first picture. The app is ready when it was before. See [No blank window at the start](#no-blank-window-at-the-start-t241-23-december).
+
 **23 December (T196):** an ordinary start has no wait left to take out: window after 0.2 s, first pixels after 0.4. A start that first had to take down a left-over Tailscale address waited up to 5 s for it, and no longer does. See [From launch to the window](#from-launch-to-the-window-t196-23-december).
 
 **17 December:** a second try took a new chat from 64 to 57 ms and fixed a search hit that jumped; a seen chat stayed at 14 to 18 ms. See [the second try](#switching-chats-second-try-17-december).
@@ -199,6 +201,29 @@ Branch `work/w2-start-speed` against `2dbc0b72`. Release builds in the real wind
 
 **Only reasoned about: Windows.** Not measured there: that an update skips the quit steps is read from the updater's code (`std::process::exit` after starting the installer), and how long WebView2 takes to start is not known; the speed report has it from the real machine.
 
+## No blank window at the start (T241, 23 December)
+
+Branch `work/w4-startup`. Debug builds in the real window on this Mac, a test profile with 200 chats, opened as an app, old and new in turns, 12 starts a side, load 3.5 to 7. Medians, ms from opening. "Before" is a build with the page of 22 December.
+
+| | before | Still (the default) | None |
+|---|---|---|---|
+| Window told to show | 243 | 455 | 531 |
+| First picture in it | 497 | with the window | with the window |
+| **Empty window on screen, filmed** | **150** | **0** | **0** |
+| Message box is there | 494 | 503 | 504 |
+| App starts to show | 497 | 775 | with the window |
+| App shows fully | 497 | 1,075 | with the window |
+
+**The window waits for its page, not the page for the window.** The window opens when it always did, but can't be seen (alpha 0 on macOS, cloaked by the window manager on Windows) until the page says it has a picture up. A hidden window would not do: WebKit gives its page no frames and a ninth of its timers. If the page never says so, the window is shown after 3 s (tried with a page broken on purpose: shown 3.0 s after opening).
+
+**What it costs.** With None the app is seen about 35 ms later than before: the page waits one more frame before it asks for the window, because at the end of the frame that draws the app the window doesn't have it yet, which films showed as one empty frame. Still covers an app that is ready for about 0.3 s, then fades for 0.3; a click or a key ends it.
+
+**The animation doesn't wait for the app, or the app for it.** It is drawn in a worker, so it moves while the page's own thread is busy starting: with that thread blocked for 600 ms, a canvas in a worker kept moving and one on the page stood still for 616.
+
+**Filmed:** all five and None, a see-through window, a light one, a maximised one, an extra window and the quick window, at 60 frames a second. The first frame that shows the window has something in it every time. In the old build it stayed empty for 9 frames in each of six films. That is less than the 254 ms between its two marks: macOS puts a window up about a tenth of a second after it is told to, while one that is open already and only made visible shows at once.
+
+**Only reasoned about: Windows.** Cloaking is a documented use of `DwmSetWindowAttribute` and the call compiles for Windows, but it was not run there: whether WebView2 draws at full speed while its window is cloaked, that the taskbar button and the focus come as usual, and that a maximised window no longer flashes. If the page got no frames there, its clock would show the window after a tenth of a second, or 1.5 s with an animation.
+
 ## Moving around: chats, boards, Settings, projects, home (T203, 23 December)
 
 Branch `work/w1-switch-speed` against `efdfb5bc`. `perf.mjs <release binary> --steps move --runs 4 --use 1 --dist <built page>`: one binary showing each side's page, before and after in turns, small seed plus chats made for it (three each of 2 turns, 200 turns, and 6 to 8 turns of code, tables, pictures and maths). Three moves of each new chat a side, one for Settings, the project page and home when new, three to twelve for the rest. Load 5 to 17 from other workers, so single worst cases are noise. ms.
@@ -233,11 +258,41 @@ To settled (the last change on screen): a new chat 310 to 494 before, **50 to 36
 - *Guessing the first frame's turns from their lines, not their characters.* One turn less in a table chat, none in code and maths, more with pictures.
 - *Drawing the screen above a chat in quarters.* Halved one stretch in maths chats (105 to 50 ms at 4x) that comes after the chat is up; the longest is the first frame.
 
-**What stops the rest.** The longest stretch of work did not move: a new maths chat holds the page for about 170 ms at full speed at 4K (about 370 at 4x), nearly all of it the browser styling and laying out KaTeX's elements. A code or picture chat takes about 60 ms. A big board seen for the first time is its first drawing. The project page saves itself 0.6 s after it opens though nothing was changed ("Saving…" shows for a moment); harmless, not touched here.
+**What stops the rest.** The longest stretch of work did not move: a new maths chat holds the page for about 170 ms at full speed at 4K (about 370 at 4x), nearly all of it the browser styling and laying out KaTeX's elements. A code or picture chat takes about 60 ms. A big board seen for the first time is its first drawing. (All three, and the project page that said "Saving…": next section.)
 
 **The start-up rows** came out empty in the real window whenever it was behind another: the app marks `<html data-behind>` then, which the driver took for a tab behind another. Repaired, with the "page created" row, which read a time that was never kept. This Mac, 3 starts: page made 176, shell, message box and chat 438 ms.
 
 **Not measured:** Windows, and moving around in the real window (Chromium stands in for WebView2). Checked in the page with real mouse and touch input: drafts and the scroll place are kept, a press and its click open once, a locked chat shows none of its text, and at 390 px a tap opens on the way up without bringing the keyboard up.
+
+## The last slow openings: maths, the first board, a project's page (T222, 23 December)
+
+Branch `work/w7-last-slow` against `d8d5065c`, the same steps as above, built pages before and after in turns on one release binary: 7 rounds a side and screen, behind the build lock, load 3 to 10. Three maths chats and four short ones a round, one project page and one first board. ms from the button going down, median (worst); *block* is the median of each opening's longest single stretch of work.
+
+| | 4K, before | after | block | laptop, 4x slower, before | after | block |
+|---|---|---|---|---|---|---|
+| First board since the start (a big one) | 441 (469) | **128** (149) | 245 → 57 | 825 (851) | **284** (322) | 461 → 120 |
+| Next big board, new | 113 (116) | **101** (119) | 34 → 33 | 242 (265) | **194** (226) | 107 → 83 |
+| Small board, new | 54 (79) | 48 (53) | 33 → 32 | 104 (145) | 93 (137) | 63 → 54 |
+| Chat full of maths, new | 176 (250) | **124** (242) | 148 → 98 | 351 (426) | **246** (301) | 297 → 202 |
+| Project page | 135 (216) | **36** (40) | 32 → 33 | 156 (195) | **63** (71) | 40 → 59 |
+| Short chat: new, seen | 48, 29 | 44, 32 | 37 → 34, 32 → 32 | 88, 46 | 84, 40 | 70 → 66, 40 → 30 |
+| Seen: maths chat, board | 46, 30 | 41, 23 | 43 → 33, 32 → 32 | 58, 44 | 57, 39 | 54 → 54, 40 → 35 |
+| A key: in a short chat, in a maths chat | 4.5, 5.4 | 3.2, 4.1 | | 9.6, 10.3 | 5.1, 7.5 | |
+
+The slowest of a run's 24 keys went both ways (4K: 9.8 → 13.3 and 9.4 → 14.6; laptop: 14.0 → 11.6 and 14.9 → 17.5): one key a run, so mostly noise, but not shown to be better.
+
+**The causes**
+- **The first board restyled every open chat.** It put the cards' colours on the page (`wearTheme`, a `<style>` with `:root` colours), which marks every element there. Hidden tabs put that off, until the browser's autofill looked for form fields 100 ms later and had them all done at once: 17,400 elements with three maths chats behind, just before the board could be drawn. The colours go on with the theme at the start now. So the cost of a first board grew with what else was open; a trace of a board alone does not show it.
+- **A board was asked for only once its tab was drawn.** It is asked for as the mouse goes down (`lib/boardAhead.ts`), and again if it changes before the tab takes it. `syncMath` also laid the page out once for each formula; it measures the canvas once.
+- **A formula was 300 React elements.** KaTeX's HTML was parsed and built again as elements, 9,000 in a first screen of maths. It is set as the HTML it is (`rehypeKatexHtml`); the guest page keeps the old way, as its rules forbid styles in HTML.
+- **85 selectors were tried on every element.** One ending in a list, `:is(.a, .b)`, can't be filed by the browser under a class. The build writes them out as separate selectors of the same weight (`scripts/css-buckets.ts`). These were about a third of the styling time of a maths chat.
+- **The project page waited for the button to come up** (80 ms here), as its menu row opened on the click. The page itself takes 16 to 40 ms; the 135 → 191 in the table above was one sample a side. It never saved itself: the form was filled after it was drawn, which looked like an edit, so it said "Saving…" and read the lists again. A tag's form did write itself.
+
+**What is left.** A new maths chat is one stretch of about 100 ms at 4K: KaTeX, then styling and laying out some 9,000 elements that are all in view. Drawing them in parts would show an answer with holes in it, or make it jump. The MathML half, a tenth to a fifth of it, is what a screen reader reads.
+
+**The same once open:** every element's computed style and box, before and after, in the dark, see-through and light looks, on short, maths, table and code chats, two boards, Settings and home (glass was compared before the last two board changes). At 390 px the maths chat looks the same.
+
+**Not measured:** Windows, and the Mac's own window (WebKit).
 
 ## How it is measured
 
@@ -346,7 +401,7 @@ Three rows are not what they seem. *Scroll the sidebar* at p95 on the small prof
 | **Only what changed is redrawn** | Opening a chat redraws two sidebar rows, not the list. A streamed word regroups the last round, not the chat. Answers drawn once are not parsed again. |
 | **The app asks for its data first** | A 55 KB script asks for the lists and the last chat while the main script (1.6 MB) is still loading; the app is then drawn once, complete, rather than empty and again for each of some twenty answers. |
 | **Less to load, less to wait for** | Boards, goals, study and files load after the app is up (main script 2.19 to 1.64 MB). The window no longer waits for MCP servers, file watchers and sweeps. |
-| **The launch cover leaves when the app is ready** | It used to stay 620 ms whatever happened. A launch that is ready in 200 ms shows no cover at all. **This is the one visible change:** on a fast start the animated "M" is not seen. |
+| **The launch cover leaves when the app is ready** | It used to stay 620 ms whatever happened. A launch that is ready in 200 ms shows no cover at all. **This is the one visible change:** on a fast start the animated "M" is not seen. Since 23 December what is shown is a setting: [No blank window at the start](#no-blank-window-at-the-start-t241-23-december). |
 | **The Mac window no longer restyles the app for a dialog or a drag** | Three habits of WebKit: it restyled everything when a dialog was added after the app's root, when Settings took its own style sheet away with it, and at each new width of a chat (a CSS container). Settings and the palette went from about 100 to 30 ms, dragging an edge from 155 to 17 ms a frame. Chromium was not affected. |
 | **Search answers as you type** | It waited 140 ms after each key; it now waits about twice what the last search took. |
 

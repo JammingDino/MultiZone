@@ -10,6 +10,7 @@ import { useShallow } from "zustand/react/shallow";
 import { cardScale, useApp } from "@/store/app";
 import { inkOn } from "@/lib/color";
 import { openPacks } from "@/lib/packs";
+import { takeAhead } from "@/lib/boardAhead";
 import * as api from "@/lib/tauri";
 import { plainError, rawError } from "@/lib/errors";
 import { reportError } from "@/lib/reportError";
@@ -789,7 +790,8 @@ function OpenBoard({ boardId, onGone }: { boardId: string; onGone: () => void })
     const keep = new Set<string>(all.map(([, , key]) => key)), left = [...mathEls.current.keys()].filter((k) => !keep.has(k));
     const fresh: [string, HTMLElement][] = [];
     // Typeset out of view a few a frame, so a board of many formulas does not hold up its first frame.
-    const cv = canvasRef.current, near = (it: BoardMath) => !cv || (it.x * v.z + v.x < cv.clientWidth + 200 && it.y * v.z + v.y < cv.clientHeight + 200 && (it.x + 2000) * v.z + v.x > -200 && (it.y + 400) * v.z + v.y > -200);
+    // The canvas is measured once, before the first is put in: asked again for each, the page was laid out for each.
+    const cv = canvasRef.current, cw = cv?.clientWidth ?? 0, ch = cv?.clientHeight ?? 0, near = (it: BoardMath) => !cv || (it.x * v.z + v.x < cw + 200 && it.y * v.z + v.y < ch + 200 && (it.x + 2000) * v.z + v.x > -200 && (it.y + 400) * v.z + v.y > -200);
     let room = MATH_STEP, later = false;
     for (const [i, it, key] of all) {
       let el = mathEls.current.get(key);
@@ -1083,7 +1085,7 @@ function OpenBoard({ boardId, onGone }: { boardId: string; onGone: () => void })
     closed.current = false;
     let hadView: boolean | null = null; // whether this device kept a view of the board: a phone's first look starts at the first thing on it
     const load = (): Promise<void> =>
-      api.getBoard(boardId).then(async (b) => {
+      (takeAhead(boardId) ?? api.getBoard(boardId)).then(async (b) => {
         if (!alive) return;
         if ((b.size?.bytes ?? 0) > PHONE_OPENS_BYTES && (window.matchMedia("(pointer: coarse)").matches || window.innerWidth < 640) && !window.confirm(`This board is ${mb(b.size!.bytes)} MB; open it anyway? It may be slow on this device.`)) {
           setState("Not opened: it is a big board for this device. Open the tab again to try.");
