@@ -61,7 +61,7 @@ We build for Android 16 (target level 36) and support Android 7 and later. State
 | Route | Allowed? |
 |---|---|
 | Running a program from the app's own data | **No**, for apps built for Android 10 or later ([Android](https://developer.android.com/about/versions/10/behavior-changes-10)). Android's security rules leave a side door through the system's program loader, put there [for Chrome's crash reporter](https://android.googlesource.com/platform/system/sepolicy/+/refs/heads/main/private/untrusted_app_all.te). We should not build on it: it is watched, and could close |
-| Programs shipped inside the APK | **Yes** ([the rule](https://android.googlesource.com/platform/system/sepolicy/+/refs/heads/main/private/app.te)). They must be unpacked at install, which our build doesn't do today. They'd run as MultiZone, with the same key problem as a shell |
+| Programs shipped inside the APK | **Yes** ([the rule](https://android.googlesource.com/platform/system/sepolicy/+/refs/heads/main/private/app.te)). They must be unpacked at install, which our build does since T207. They'd run as MultiZone, with the same key problem as a shell |
 | The phone's own shell and about 200 small tools (`grep`, `sed`, `sort`; no git, Python or Node) | **Yes** ([list](https://android.googlesource.com/platform/system/core/+/refs/heads/main/shell_and_utilities/README.md)), but as MultiZone, so it could read our keys. Not used |
 | **Termux** | **Yes, with your permission.** It stays built for Android 9's rules ([its build file](https://github.com/termux/termux-app/blob/master/gradle.properties)), so it can run what it downloads: git, Python, Node, ssh. Another app can send it a command once you grant that permission and set `allow-external-apps=true` in Termux. It returns at most 100 KB of text ([Termux](https://github.com/termux/termux-app/wiki/RUN_COMMAND-Intent)). Termux warns that Android 12+ may kill it when it is busy or starts many programs ([Termux](https://github.com/termux/termux-app#readme)) |
 | Android's built-in Linux machine | **No.** Only apps that come with the phone may start one ([Android source](https://android.googlesource.com/platform/packages/modules/Virtualization/+/refs/heads/main/libs/framework-virtualization/README.md)) |
@@ -169,7 +169,7 @@ Each step is useful by itself and can be the last one. Hours are for one worker.
 
 | Step | What you can do after it | Hours | Share of a week | APK size |
 |---|---|---|---|---|
-| **0. Make room** | A smaller download, and no crash on long background work | 2-3 | 2-3% | **about 69 MB smaller** |
+| **0. Make room** | A smaller download, and no crash on long background work | 2-3 | 2-3% | **size done (T207): 185 MB down to about 60 MB** |
 | **1. Phone files** | Read, write, edit, search and undo; share files in and out | 9-11 | 9-11% | under 0.2 MB |
 | **2. Ask my computer** | Jobs, waiting, wake, questions and answers on the phone | 11-14 | 11-14% | about 0.3 MB |
 | **3. Your folders** | Pick folders; many renames on one card | 10-13 | 10-13% | under 0.1 MB |
@@ -177,13 +177,13 @@ Each step is useful by itself and can be the last one. Hours are for one worker.
 | **4b. Python** | The same, in Python | 5-7 | 5-7% | 7-9 MB |
 | **5. Git** | Copy, branch, commit, send, pull request | 14-18 | 14-18% | 2-4 MB |
 | **6. Termux** | Real commands, if you install it | 7-9 | 7-9% | under 0.1 MB |
-| **All** | | **66-85** | **66-85%** | **still about 55 MB smaller than now** |
+| **All** | | **66-85** | **66-85%** | **about 14 MB more than after step 0** |
 
-Steps 3, 4a and 5 need step 1, and 4b needs 4a. Step 2's file attachments also need step 1. Sizes are estimates except step 0, which was measured on the 0.23.10 APK: it is 200 MB, because leftover debugging names were never stripped from its two libraries (111 to 76 MB, and 86 to 53 MB). The cost is less readable crash reports, so we keep the names beside each release.
+Steps 3, 4a and 5 need step 1, and 4b needs 4a. Step 2's file attachments also need step 1. Sizes are estimates. Step 0's size half is built (T207): the debugging names are left out of the two libraries, and they travel compressed. The cost is less readable crash reports; a crash still names its file and line.
 
 ### How each step is built, what could go wrong, and how to test it
 
-**0. Make room.** Strip the two libraries at build time. Answer Android's 6-hour signal: stop tidily and post "Paused: open MultiZone to carry on".
+**0. Make room.** Strip the two libraries at build time (done, T207). Answer Android's 6-hour signal: stop tidily and post "Paused: open MultiZone to carry on".
 - *Risk:* low.
 - *Without a handset:* check the APK's size in CI. On an emulator, Android has commands that shorten the 6 hours to a minute.
 - *Needs a real phone:* that the update installs over the old app.

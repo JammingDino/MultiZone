@@ -21,6 +21,12 @@ export default defineConfig(async () => ({
       name: "katex-only-where-used",
       transform: (code: string, id: string) => (id.split("?")[0].endsWith("/katex/dist/katex.mjs") ? { code, map: null, moduleSideEffects: false } : undefined),
     },
+    {
+      // Every web view we run in reads woff2; the same fonts again as woff and ttf were 0.8 MB nobody loads.
+      name: "katex-woff2-only",
+      enforce: "pre" as const,
+      transform: (code: string, id: string) => (id.split("?")[0].endsWith("/katex/dist/katex.min.css") ? { code: code.replace(/,url\([^)]*\) format\("(?:woff|truetype)"\)/g, ""), map: null } : undefined),
+    },
     react(),
     tailwindcss(),
     viteStaticCopy({

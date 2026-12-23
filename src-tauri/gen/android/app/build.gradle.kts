@@ -80,6 +80,8 @@ android {
             )
         }
     }
+    // The libraries travel compressed and are unpacked at install: a download of a third of the size.
+    packaging { jniLibs.useLegacyPackaging = true }
     kotlinOptions {
         jvmTarget = "1.8"
     }
