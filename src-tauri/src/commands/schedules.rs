@@ -7,6 +7,7 @@ use tauri::{AppHandle, Emitter, State};
 
 fn changed(app: &AppHandle) {
     let _ = app.emit("schedules-changed", serde_json::json!({}));
+    let _ = app.emit("triggers-changed", serde_json::json!({}));
 }
 
 #[tauri::command]
@@ -47,9 +48,7 @@ pub async fn run_scheduled_now(
     state: State<'_, AppState>,
     id: String,
 ) -> AppResult<()> {
-    let run = schedule::get(&state.db, &id)
-        .await?
-        .ok_or_else(|| AppError::NotFound(format!("scheduled run {id}")))?;
-    tauri::async_runtime::spawn(async move { schedule::fire(&app, run).await });
+    schedule::get(&state.db, &id).await?.ok_or_else(|| AppError::NotFound(format!("scheduled run {id}")))?;
+    crate::triggers::fire(&app, &id, crate::triggers::BY_HAND.into(), serde_json::json!({}), true).await?;
     Ok(())
 }

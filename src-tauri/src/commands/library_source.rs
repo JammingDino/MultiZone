@@ -632,7 +632,7 @@ async fn compare(db: &SqlitePool, rec: &Rec, new: &Value) -> AppResult<Vec<ItemD
     }
     let zones: HashMap<String, String> = diffs.iter().filter(|d| d.kind == "zone" && d.status == "added").map(|d| (d.pack_id.clone(), d.name.clone()))
         .chain(tracked.iter().filter(|t| t.kind == "zone").filter_map(|t| Some((t.pack_id.clone(), name_of(here.get(&format!("zone:{}", t.local_id))?))))).collect();
-    let on: Vec<(String, Option<String>, String)> = sqlx::query_as("SELECT name, zone_id, steps FROM triggers WHERE enabled = 1").fetch_all(db).await?;
+    let on: Vec<(String, Option<String>, String)> = sqlx::query_as("SELECT name, zone_id, steps FROM triggers WHERE enabled = 1 AND NOT as_schedule").fetch_all(db).await?;
     let runs_in = |zone: &str| on.iter().filter(|(_, own, steps)| own.as_deref() == Some(zone) || serde_json::from_str::<Vec<Value>>(steps).unwrap_or_default().iter().any(|s| s["zoneId"] == zone)).map(|(name, ..)| format!("“{}”", short(name, 80))).collect::<Vec<_>>();
     for d in diffs.iter_mut().filter(|d| d.status == "removed") {
         d.deleted_here = find(d.kind, &d.pack_id).is_none();

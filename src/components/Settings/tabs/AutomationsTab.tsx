@@ -53,7 +53,7 @@ function describe(t: Trigger): string {
   switch (t.kind) {
     case "folder": return `${(c.events ?? []).join(" or ")} in ${c.path} (${(c.globs ?? []).join(", ")})`;
     case "webhook": return c.public ? "Webhook, public link on" : "Webhook, this computer, network and Tailscale";
-    case "schedule": return c.repeat === "interval" ? `Every ${c.intervalMinutes} min` : c.repeat === "weekly" ? `${(c.weekdays ?? []).map((d: number) => DAYS[d]).join(", ")} at ${c.timeOfDay}` : `Daily at ${c.timeOfDay}`;
+    case "schedule": return c.repeat === "once" ? `Once, ${when(c.runAt)}` : c.repeat === "interval" ? `Every ${c.intervalMinutes} min` : c.repeat === "weekly" ? `${(c.weekdays ?? []).map((d: number) => DAYS[d]).join(", ")} at ${c.timeOfDay}` : `Daily at ${c.timeOfDay}`;
     case "imap": return `Mail to ${c.username} in ${c.folder || "INBOX"}${c.from ? `, from “${c.from}”` : ""}${c.subject ? `, subject “${c.subject}”` : ""}`;
     case "gmail": return `Gmail matching “${c.query || "anything"}”`;
     case "github": return `GitHub ${c.repo}: ${({ issue: "a new issue", pr: "a new pull request", label: `label “${c.label}” added`, comment: `a comment mentioning “${c.word}”` } as Record<string, string>)[c.event] ?? c.event}`;

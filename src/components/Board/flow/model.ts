@@ -42,7 +42,8 @@ export function onWords(f: Pick<Flow, "on" | "config">): string {
     case "gmail": return `Each Gmail message${c.query ? `: ${c.query}` : ""}`;
     case "schedule": {
       const days: number[] = Array.isArray(c.weekdays) ? c.weekdays : [];
-      return c.repeat === "interval" ? `Every ${c.intervalMinutes ?? 60} minutes`
+      return c.repeat === "once" ? `Once, ${c.runAt ? new Date(c.runAt).toLocaleString(undefined, { dateStyle: "medium", timeStyle: "short" }) : "at a time you pick"}`
+        : c.repeat === "interval" ? `Every ${c.intervalMinutes ?? 60} minutes`
         : c.repeat === "weekly" ? `${days.join() === "1,2,3,4,5" ? "Weekdays" : days.map((d) => DAYS[d]).join(", ") || "Weekly"} at ${c.timeOfDay ?? "09:00"}` : `Every day at ${c.timeOfDay ?? "09:00"}`;
     }
     case "folder": { const g = (Array.isArray(c.globs) ? c.globs : []).filter((x: string) => x !== "*"); return c.path ? `Each ${String(c.events ?? "created") === "changed" ? "changed" : "new"} ${g.join(", ") || "file"} in ${String(c.path).split(/[\\/]/).filter(Boolean).at(-1) ?? c.path}` : "Each new file in a folder"; }

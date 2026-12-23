@@ -38,7 +38,7 @@ const REFERENCES: [(&str, &str); 20] = [
     ("plans", "zone_id"),
     ("session_events", "zone_id"),
     ("saved_runs", "zone_id"),
-    ("scheduled_runs", "zone_id"),
+    ("triggers", "zone_id"),
     ("limit_resumes", "zone_id"),
     ("usage_daily", "zone_id"),
     ("chat_zone_snapshots", "zone_id"),

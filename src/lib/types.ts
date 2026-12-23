@@ -173,6 +173,17 @@ export interface Trigger {
   nextRunAt: number | null;
   lastFiredAt: number | null;
   lastError: string | null;
+  /** Its own run (step 1) goes into this chat; none: a new chat each time. */
+  chatId?: string;
+  /** Each run is given the end of this chat. */
+  watchChatId?: string;
+  /** Not an error: a time it skipped or waits at, a zone or chat that was deleted. Read-only, as are the next three. */
+  notice?: string;
+  createdByChatId?: string;
+  /** It is one of `/api/schedules`: its prompt is sent as written. */
+  asSchedule?: boolean;
+  /** The goal whose check-ins it is. */
+  goalId?: string;
   createdAt: number;
   updatedAt: number;
 }
@@ -195,6 +206,9 @@ export interface TriggerInput {
   dailyCapUsd?: number | null;
   carryOn?: boolean;
   catchUp?: number;
+  /** Left out: kept; empty: none. */
+  chatId?: string;
+  watchChatId?: string;
   password?: string;
   newToken?: boolean;
   /** The one it was read with: refused ("stale: …") when it was changed since. */
