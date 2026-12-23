@@ -1,3 +1,4 @@
+import { liveProjects } from "@/lib/archive";
 import { useRef, useState } from "react";
 import { useApp } from "@/store/app";
 import * as api from "@/lib/tauri";
@@ -72,7 +73,7 @@ export function ImportChatsSection() {
           Project
           <select value={projectId} onChange={(e) => setProjectId(e.target.value)} className="rounded border border-[var(--color-border)] bg-[var(--color-bg)] px-2.5 py-1 min-w-24">
             <option value="">None</option>
-            {projects.map((p) => <option key={p.id} value={p.id}>{p.name}</option>)}
+            {liveProjects(projects).map((p) => <option key={p.id} value={p.id}>{p.name}</option>)}
           </select>
         </label>
       </div>

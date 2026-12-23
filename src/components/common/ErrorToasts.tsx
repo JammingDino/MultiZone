@@ -27,6 +27,27 @@ function Toast({ item }: { item: Reported }) {
     return () => clearTimeout(t);
   }, [held, item.id, dismiss]);
 
+  if (item.undo) {
+    const { undo } = item;
+    return (
+      <div
+        role="status"
+        data-testid="undo-notice"
+        onFocus={() => setHeld(true)}
+        onBlur={() => setHeld(false)}
+        onMouseEnter={() => setHeld(true)}
+        onMouseLeave={() => setHeld(false)}
+        className="pointer-events-auto flex items-center gap-2 rounded-lg border border-[var(--color-border)] bg-[var(--color-panel)] py-2 pl-3 pr-2 text-xs shadow-lg"
+      >
+        <span className="min-w-0 flex-1 [overflow-wrap:anywhere]">{item.context}</span>
+        <button type="button" onClick={() => { dismiss(item.id); undo(); }} className="shrink-0 rounded px-2 py-1 font-medium text-[var(--color-accent)] hover:bg-[var(--color-panel-hover)] coarse:min-h-11 coarse:px-3">Undo</button>
+        <button type="button" onClick={() => dismiss(item.id)} aria-label="Dismiss" className={`shrink-0 rounded p-1 coarse:min-h-11 coarse:min-w-11 ${CHROME_QUIET}`}>
+          <X size={13} />
+        </button>
+      </div>
+    );
+  }
+
   return (
     <div
       role="alert"

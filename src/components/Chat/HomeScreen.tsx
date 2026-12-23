@@ -1,3 +1,4 @@
+import { liveProjects } from "@/lib/archive";
 import { useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import { Send, ChevronDown, Zap, Check, Layers, Settings as SettingsIcon, Loader2, Brain, Paperclip, Tag, X, SplitSquareHorizontal, Crown, Users, Upload, ScanText, Folder, FolderPlus, GraduationCap, PenTool } from "lucide-react";
 import { useApp } from "@/store/app";
@@ -1223,7 +1224,7 @@ export function HomeScreen() {
                         </button>
                       )}
                       {projects.length > 0 && <div className="my-1 border-t border-[var(--color-border)]" />}
-                      {projects.map((p) => {
+                      {liveProjects(projects).map((p) => {
                         // Same swatch the in-chat project picker uses, so a
                         // project is recognisable by its colour in both menus.
                         const Icon = getZoneIcon(p.icon);

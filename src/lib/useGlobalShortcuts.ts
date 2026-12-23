@@ -1,3 +1,4 @@
+import { liveChats } from "@/lib/archive";
 import { useEffect } from "react";
 import { useApp } from "@/store/app";
 import { GLOBAL_SHORTCUTS, type GlobalShortcut, type ShortcutAction } from "@/lib/shortcuts";
@@ -80,7 +81,7 @@ export function useGlobalShortcuts() {
         case "nextChat": {
           // Navigate the flat, top-level chat list (subchats excluded — they're
           // read-only). From the home screen, step onto the nearest end.
-          const list = s.chats.filter((c) => !c.parentChatId);
+          const list = liveChats(s.chats, s.projects).filter((c) => !c.parentChatId);
           if (list.length === 0) break;
           const idx = list.findIndex((c) => c.id === s.activeChatId);
           let next: number;

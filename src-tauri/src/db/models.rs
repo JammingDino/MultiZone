@@ -148,6 +148,8 @@ pub struct Chat {
     pub lock_kind: Option<String>,
     pub created_at: i64,
     pub updated_at: i64,
+    /// When it was archived; null: it is in the lists.
+    pub archived_at: Option<i64>,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize, sqlx::FromRow)]
@@ -196,6 +198,8 @@ pub struct Project {
     pub review: Option<String>,
     pub created_at: i64,
     pub updated_at: i64,
+    /// When it was archived; null: it is in the lists.
+    pub archived_at: Option<i64>,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize, sqlx::FromRow)]

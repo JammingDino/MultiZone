@@ -1,3 +1,4 @@
+import { liveChats } from "@/lib/archive";
 import { createContext, useCallback, useContext, useEffect, useState } from "react";
 import {
   ChevronDown,
@@ -392,7 +393,7 @@ function FileMenu({ path, x, y, onClose }: { path: string; x: number; y: number;
   const here = useContext(PanelChat);
   const allChats = useApp((s) => s.chats);
   const [giving, setGiving] = useState(false);
-  const recent = allChats
+  const recent = liveChats(allChats, useApp.getState().projects)
     .filter((c) => c.id !== here && !c.initiatedByZoneId)
     .sort((a, b) => b.updatedAt - a.updatedAt)
     .slice(0, 8);

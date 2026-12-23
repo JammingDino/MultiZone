@@ -1,4 +1,5 @@
 // What the board's flow and the phone's list share: a step's words, its editor, its results, and what can be added.
+import { liveChats } from "@/lib/archive";
 import { memo, useEffect, useImperativeHandle, useMemo, useRef, useState } from "react";
 import type { LucideIcon } from "lucide-react";
 import { AlarmClock, CalendarDays, Check as Tick, Circle, CornerDownRight, ExternalLink, FilePlus2, Folder, Github, Hand, Mail, MessageSquare, PencilLine, RotateCcw, Search, Sparkles, Split, Trash2, Webhook, X } from "lucide-react";
@@ -226,7 +227,7 @@ export function adds(chats: boolean): AddGroup[] {
       { key: "split", label: "Split in two", Icon: Split, blurb: "Yes goes one way, no the other" },
       { key: "ask", label: "Ask you", Icon: Hand, blurb: "It waits for your yes" },
     ] },
-    ...(chats ? [{ title: "Pass it on", cards: [{ key: "chat", label: "Hand to a chat", Icon: MessageSquare, blurb: "It gets the answer and replies", pick: { title: "Which chat", none: "No chats yet", rows: [...s.chats].filter((c) => !c.parentChatId).sort((a, b) => b.updatedAt - a.updatedAt).map((c) => ({ id: c.id, label: c.title || "Untitled chat" })) } }] }] : []),
+    ...(chats ? [{ title: "Pass it on", cards: [{ key: "chat", label: "Hand to a chat", Icon: MessageSquare, blurb: "It gets the answer and replies", pick: { title: "Which chat", none: "No chats yet", rows: liveChats(s.chats, s.projects).filter((c) => !c.parentChatId).sort((a, b) => b.updatedAt - a.updatedAt).map((c) => ({ id: c.id, label: c.title || "Untitled chat" })) } }] }] : []),
   ];
 }
 export function stepFrom(f: Flow, c: AddCard, row?: AddRow): Step {

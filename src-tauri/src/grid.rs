@@ -100,7 +100,7 @@ pub fn refill(items: &mut Vec<Value>, want: &dyn Fn(&Value) -> Option<Vec<String
 /// a turn running (`running`), newest first.
 pub async fn wanted(db: &SqlitePool, running: &HashSet<String>, by: &str, id: Option<&str>) -> AppResult<Vec<String>> {
     Ok(match by {
-        "project" => sqlx::query_scalar("SELECT id FROM chats WHERE project_id = ?1 AND parent_chat_id IS NULL ORDER BY updated_at DESC LIMIT ?2")
+        "project" => sqlx::query_scalar(&format!("{}SELECT id FROM chats WHERE project_id = ?1 AND parent_chat_id IS NULL AND id NOT IN gone ORDER BY updated_at DESC LIMIT ?2", crate::archive::GONE))
             .bind(id.unwrap_or("")).bind(PER_FRAME as i64).fetch_all(db).await?,
         _ => {
             let mut v: Vec<(String, i64)> = vec![];
@@ -268,7 +268,7 @@ pub async fn make(db: &SqlitePool, running: &HashSet<String>) -> AppResult<Value
     if let Some(why) = refused(db, &id).await? { return Err(AppError::Invalid(why.into())); }
     let goals: Vec<String> = sqlx::query_scalar("SELECT id FROM goals WHERE status IN ('planning', 'running', 'paused', 'capped') ORDER BY updated_at DESC LIMIT 6").fetch_all(db).await?;
     let projects: Vec<String> = sqlx::query_scalar(
-        "SELECT p.id FROM projects p JOIN chats c ON c.project_id = p.id GROUP BY p.id ORDER BY MAX(c.updated_at) DESC LIMIT 12").fetch_all(db).await?;
+        "SELECT p.id FROM projects p JOIN chats c ON c.project_id = p.id WHERE p.archived_at IS NULL AND c.archived_at IS NULL GROUP BY p.id ORDER BY MAX(c.updated_at) DESC LIMIT 12").fetch_all(db).await?;
     // Goals along the top (their frames are a fixed height); then a row of columns that grow downwards: running now, then projects.
     let before = boards::get(db, &id).await?.items.and_then(|v| v.as_array().cloned()).unwrap_or_default();
     // Asked again with the columns there: new goals go above them, never over them.

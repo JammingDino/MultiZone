@@ -1,4 +1,7 @@
 import { memo, useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { ArchivedLine } from "@/components/common/ArchivedLine";
+import { bringBack } from "@/lib/archiveActions";
+import { goneChats } from "@/lib/archive";
 import { focusBack } from "@/lib/keyboard";
 import { serverOfTool, withMcpToolRule } from "@/lib/mcpToolRule";
 import { closeFind, openFind } from "@/lib/chatFind";
@@ -651,7 +654,14 @@ function ChatPane({ chatId, inCard = false }: { chatId: string; inCard?: boolean
 
   // Rendered inside whichever composer-row is showing (input, approval, or
   // ask-user) rather than as a strip of its own above them — see SubchatBanner.
-  const subchatNotice = isSubchat ? <SubchatBanner zone={subchatZone} /> : null;
+  // Out of the lists by itself, by its project or by the chat it hangs under.
+  const archived = useApp((s) => !!chatId && goneChats(s.chats, s.projects).has(chatId));
+  const subchatNotice = archived || isSubchat ? (
+    <>
+      {archived && <ArchivedLine onBack={() => void bringBack(chatId!).catch(reportError("Couldn't bring it back"))} />}
+      {isSubchat && <SubchatBanner zone={subchatZone} />}
+    </>
+  ) : null;
 
   function hasFiles(e: React.DragEvent) {
     return Array.from(e.dataTransfer?.types ?? []).includes("Files");

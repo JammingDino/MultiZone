@@ -409,6 +409,7 @@ fn build_router(state: ApiState) -> Router {
         .route("/api/runs/:id", axum::routing::delete(h::delete_saved_run))
         .route("/api/runs/:id/render", post(h::render_saved_run))
         .route("/api/chats/:id", axum::routing::delete(h::delete_chat))
+        .route("/api/chats/:id/archive", post(h::set_chat_archived))
         .route("/api/chats/:id/lock", post(h::lock_chat))
         .route("/api/chats/:id/unlock", post(h::unlock_chat))
         .route("/api/chat-locks", get(h::chat_lock_status))
@@ -740,6 +741,7 @@ fn build_router(state: ApiState) -> Router {
         .route("/api/quick/open-in-main", post(h::quick_open_in_main))
         .route("/api/tool-usage", get(h::tool_usage).delete(h::reset_tool_usage))
         .route("/api/usage", get(h::lifetime_usage))
+        .route("/api/usage/projects", get(h::usage_by_project))
         .route("/api/usage/history", get(h::usage_history))
         .route("/api/usage/trends", get(h::usage_trends))
         .route("/api/usage/nudge/dismiss", post(h::usage_nudge_dismiss))
@@ -1159,7 +1161,18 @@ async fn list_zones(State(st): State<ApiState>, Query(q): Query<std::collections
     Ok(Json(crate::commands::zones::zones_in(&st.db, all).await?))
 }
 
-async fn list_projects(State(st): State<ApiState>) -> ApiResult<Json<Vec<Project>>> {
+/// `?archived=true|false`; left out: every row, archived ones among them.
+fn archived_query(q: &std::collections::HashMap<String, String>) -> Result<Option<bool>, ApiError> {
+    q.get("archived")
+        .map(|v| v.parse::<bool>().map_err(|_| ApiError(AppError::Invalid("`archived` takes true or false".into()))))
+        .transpose()
+}
+
+async fn list_projects(
+    State(st): State<ApiState>,
+    Query(q): Query<std::collections::HashMap<String, String>>,
+) -> ApiResult<Json<Vec<Project>>> {
+    let archived = archived_query(&q)?;
     // The command's own column list, so a column added to `Project` cannot
     // leave this route failing to decode rows — which it did, from the 0.14.5
     // check commands until study mode noticed.
@@ -1172,6 +1185,8 @@ async fn list_projects(State(st): State<ApiState>) -> ApiResult<Json<Vec<Project
     .fetch_all(&st.db)
     .await
     .map_err(AppError::from)?;
+    let mut rows = rows;
+    rows.retain(|p| archived.is_none_or(|a| p.archived_at.is_some() == a));
     Ok(Json(rows))
 }
 
@@ -1185,7 +1200,11 @@ async fn list_tags(State(st): State<ApiState>) -> ApiResult<Json<Vec<Tag>>> {
     Ok(Json(rows))
 }
 
-async fn list_chats(State(st): State<ApiState>) -> ApiResult<Json<Vec<Chat>>> {
+async fn list_chats(
+    State(st): State<ApiState>,
+    Query(q): Query<std::collections::HashMap<String, String>>,
+) -> ApiResult<Json<Vec<Chat>>> {
+    let archived = archived_query(&q)?;
     let rows = sqlx::query_as::<_, Chat>(&format!(
         "SELECT {CHAT_COLS} FROM chats ORDER BY updated_at DESC"
     ))
@@ -1193,6 +1212,15 @@ async fn list_chats(State(st): State<ApiState>) -> ApiResult<Json<Vec<Chat>>> {
     .await
     .map_err(AppError::from)?;
     let mut rows = rows;
+    if let Some(a) = archived {
+        let gone: std::collections::HashSet<String> = sqlx::query_scalar(&format!("{}SELECT id FROM gone", crate::archive::GONE))
+            .fetch_all(&st.db)
+            .await
+            .map_err(AppError::from)?
+            .into_iter()
+            .collect();
+        rows.retain(|c| gone.contains(&c.id) == a);
+    }
     // A tab or device that unlocked a chat sees its title; the token never holds an unlock.
     crate::chat_lock::redact(&st.db, &mut rows, true).await?;
     Ok(Json(rows))

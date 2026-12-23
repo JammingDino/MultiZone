@@ -111,6 +111,7 @@ mod background;
 mod tray;
 #[cfg(target_os = "macos")]
 mod app_menu;
+mod archive;
 mod quick;
 #[cfg(desktop)]
 mod window_bounds;
@@ -599,6 +600,7 @@ fn invoke_handler() -> impl Fn(tauri::ipc::Invoke) -> bool + Send + Sync + 'stat
         commands::zones::return_zone,
         commands::zones::thinking_profile,
         commands::chats::list_chats,
+        archive::set_chat_archived,
         commands::chats::home_chats,
         commands::search::search_messages,
         commands::brain::brain_search,
@@ -911,6 +913,7 @@ fn invoke_handler() -> impl Fn(tauri::ipc::Invoke) -> bool + Send + Sync + 'stat
         commands::checkpoints::prune_checkpoints,
         commands::usage::session_context_usage,
         commands::usage::lifetime_token_usage,
+        usage_history::usage_by_project,
         commands::messages::send_message,
         commands::messages::regenerate_response,
         commands::messages::chat_turn_state,

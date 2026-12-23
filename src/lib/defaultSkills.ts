@@ -71,6 +71,8 @@ Configuring one well:
 
 **You can set a project up for the user** — name, icon, colour, directory, default zone, permissions, context snippet, checks — with \`app_control\`. Read \`/api/projects/schema\` first (it lists the allowed icons, preset colours, zones and approval keys, with an example), then \`POST /api/projects\` to create or \`PATCH /api/projects/<id>\` to change only the fields you send. The directory must already exist. Say what you set; it shows in the project's settings at once.
 
+**Finished chats and projects can be archived** instead of deleted: **Archive** in their menu (or on the project's page). They leave the sidebar, home and pickers and keep everything. Search still finds them; **Everything → Filter → Show: Archived** lists them; **Bring back** or a new message returns a chat. An archived project takes its chats with it, and its automations keep running. You can do it with \`app_control\`: \`POST /api/chats/<id>/archive\` \`{archived}\`, \`PATCH /api/projects/<id>\` \`{archived}\`, and list them with \`?archived=true\`. What each project cost is listed under By project on the Settings → Usage page (\`GET /api/usage/projects\`).
+
 ## Memory, skills, tags
 
 - **Memory** — facts the model saves itself, scoped to this chat, this project, or everywhere. Project-scope memory reaches every agent working on that project, including ones spawned later, which makes it the durable counterpart to the team board.
