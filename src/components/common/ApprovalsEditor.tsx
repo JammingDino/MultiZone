@@ -1,4 +1,5 @@
 import type { ApprovalCategory, ApprovalPolicy, PlanEntry } from "@/lib/types";
+import { TypedLines } from "@/components/common/Typed";
 
 /** Override categories, short labels — the long descriptions live in
  * Settings, where the global policy is set and explained. */
@@ -110,14 +111,9 @@ export function ApprovalsEditor({
         ] as ["shellAllow" | "shellDeny" | "editAllow" | "editDeny", string, string][]).map(([key, label, placeholder]) => (
           <label key={key} className="block">
             <span className="mb-1 block text-2xs font-medium">{label}</span>
-            <textarea
-              value={value[key].join("\n")}
-              onChange={(e) =>
-                onChange((p) => ({
-                  ...p,
-                  [key]: e.target.value.split("\n").map((s) => s.trim()).filter(Boolean),
-                }))
-              }
+            <TypedLines
+              value={value[key]}
+              onSave={(lines) => onChange((p) => ({ ...p, [key]: lines }))}
               rows={3}
               spellCheck={false}
               placeholder={placeholder}
