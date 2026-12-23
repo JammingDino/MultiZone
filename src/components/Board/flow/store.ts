@@ -76,7 +76,7 @@ export function makeFlow(id: string, board: FlowBoard | null, openChat: (chat: s
   /** What is shown is now `t`'s, and `mine` (none: nothing of yours was lost) is one Undo away. */
   const show = (t: Trigger, mine?: Flow) => set((x) => {
     const flow = fromTrigger(t, x.flow.at), has = (s: string | null) => (s && stepOf(flow, s) ? s : null);
-    return { flow, back: mine ? [mine] : [], fwd: [], key: "", open: has(x.open), sel: has(x.sel) };
+    return { flow, back: mine ? [mine] : [], fwd: [], key: "", open: has(x.open), sel: has(x.sel), adding: null, link: null, drop: null, ask: null }; // a place picked, or a yes asked for, was about the flow as it was (its lines are told apart by where they come)
   });
   /** The automation as it is now. Steps changed here and not saved yet stay as they are here. */
   const came = (t: Trigger) => {

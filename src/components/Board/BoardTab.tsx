@@ -1192,12 +1192,21 @@ function OpenBoard({ boardId, onGone }: { boardId: string; onGone: () => void })
     // A reload or a closed window inside the moment before a save goes out: kept on this device as the page leaves.
     const leaving = () => { wrapUpRef.current(); keepHere(); };
     window.addEventListener("pagehide", leaving);
+    let unread = ""; // why a change made elsewhere isn't here yet
+    const reread = () => {
+      window.clearTimeout(again);
+      void takeRef.current().then(() => { if (alive && unread) { const said = unread; unread = ""; setState((s) => (s === said ? "ready" : s)); } }, (e) => {
+        if (!alive) return;
+        setState((unread = `A change made elsewhere can't be read: ${plainError(e)}${isNotFound(e) ? "" : " It tries again every few seconds."}`));
+        if (!isNotFound(e)) again = window.setTimeout(reread, 5000);
+      });
+    };
     const un = api.onBoardsChanged(({ id, deleted: gone, source }) => {
       if (id === boardId && gone) deleted.current = true; // nothing of it is kept any more
       if (id !== boardId || gone || source === SOURCE) return;
       if (unopened.current) return;
       if (live.current) live.current.pull(); // shared: merge theirs with ours, keep undo
-      else void takeRef.current().catch((e) => alive && setState(plainError(e)));
+      else reread();
     });
     return () => {
       alive = false;
