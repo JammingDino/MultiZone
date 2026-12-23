@@ -768,12 +768,13 @@ pub async fn trigger_input(db: &SqlitePool, agent: &FromAgent, t: &TriggerInput)
         }
     }
     if let Some(old) = crate::triggers::get_row(db, t.id.as_deref().unwrap_or("")).await? {
-        // One that is off waits for the user, who sees where it runs before turning it on.
+        // One that is off waits for the user, who sees where it runs before turning it on. A schedule doesn't (its own route, or
+        // the goal whose check-ins it is, turns it on), so it is held to this either way, as `run_filed` holds it.
         let chat = t.chat_id.as_ref().or(old.chat_id.as_ref()).filter(|c| !c.is_empty()); // left out: kept
         let watched = t.watch_chat_id.as_ref().or(old.watch_chat_id.as_ref()).filter(|c| !c.is_empty());
         let steps = t.steps.clone().unwrap_or_default();
         let did = serde_json::json!([old.project_id, old.zone_id, old.prompt, old.steps(), old.chat_id, old.watch_chat_id]);
-        if old.enabled && t.enabled != Some(false) && did != serde_json::json!([t.project_id, t.zone_id, t.prompt, steps, chat, watched]) {
+        if (old.as_schedule || old.enabled && t.enabled != Some(false)) && did != serde_json::json!([t.project_id, t.zone_id, t.prompt, steps, chat, watched]) {
             let agents = Place::of_agent(db, agent).await?;
             let was = runs_at(db, old.project_id.as_deref(), old.zone_id.as_deref(), old.chat_id.as_deref(), &old.steps()).await?;
             for there in runs_at(db, t.project_id.as_deref(), t.zone_id.as_deref(), chat.map(|c| &**c), &steps).await? {

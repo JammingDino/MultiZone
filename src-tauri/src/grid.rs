@@ -187,11 +187,11 @@ pub fn poke(app: &tauri::AppHandle) {
 
 /// A project by its id or its name (any case), for an agent that says "my thesis work".
 async fn project(db: &SqlitePool, id: &str) -> AppResult<(String, String)> {
-    let found: Option<(String, String)> = sqlx::query_as("SELECT id, name FROM projects WHERE id = ?1 OR lower(name) = lower(?1) ORDER BY id = ?1 DESC LIMIT 1")
+    let found: Option<(String, String)> = sqlx::query_as("SELECT id, name FROM projects WHERE id = ?1 OR lower(name) = lower(?1) ORDER BY id = ?1 DESC, archived_at IS NOT NULL LIMIT 1")
         .bind(id.trim()).fetch_optional(db).await?;
     match found {
         Some(p) => Ok(p),
-        None => sqlx::query_as("SELECT id, name FROM projects WHERE instr(lower(name), lower(?1)) > 0 ORDER BY updated_at DESC LIMIT 1")
+        None => sqlx::query_as("SELECT id, name FROM projects WHERE instr(lower(name), lower(?1)) > 0 ORDER BY archived_at IS NOT NULL, updated_at DESC LIMIT 1")
             .bind(id.trim()).fetch_optional(db).await?.ok_or_else(|| AppError::NotFound(format!("project {id}"))),
     }
 }

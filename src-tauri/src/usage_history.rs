@@ -672,7 +672,7 @@ async fn nudge(db: &SqlitePool, cli: &str, t: &Value) -> AppResult<Value> {
     .await?;
     let Some(zone_id) = zone_id else { return Ok(Value::Null) };
     let project_id: Option<String> = sqlx::query_scalar(
-        "SELECT id FROM projects WHERE COALESCE(directory, '') <> '' ORDER BY updated_at DESC LIMIT 1",
+        "SELECT id FROM projects WHERE COALESCE(directory, '') <> '' AND archived_at IS NULL ORDER BY updated_at DESC LIMIT 1",
     )
     .fetch_optional(db)
     .await?;

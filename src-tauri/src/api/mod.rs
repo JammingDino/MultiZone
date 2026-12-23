@@ -833,6 +833,7 @@ fn build_router(state: ApiState) -> Router {
         .route("/guest/board", get(crate::remote::share::board_page))
         .route("/api/guest/join", post(crate::remote::share::join_route).route_layer(middleware::from_fn(crate::remote::funnel::join_limit)))
         .merge(guest)
+        .layer(middleware::from_fn(never_on_a_dry_run))
         .merge(protected)
         .layer(middleware::from_fn_with_state(state.clone(), notify_gui_mw))
         .layer(middleware::from_fn(json_errors_mw))
@@ -844,6 +845,14 @@ fn build_router(state: ApiState) -> Router {
         None => router.layer(middleware::from_fn(crate::remote::local::lan_host_check)),
     };
     router.with_state(state)
+}
+
+/// The routes with no `h::dry_run` in front of them: a dry run stops here, before their handlers.
+async fn never_on_a_dry_run(req: axum::extract::Request, next: Next) -> Response {
+    if req.extensions().get::<DryRun>().is_some() {
+        return StatusCode::NOT_MODIFIED.into_response();
+    }
+    next.run(req).await
 }
 
 /// The routes that ask for no token answer our own pages only: the phone app, a page this address served, and a page

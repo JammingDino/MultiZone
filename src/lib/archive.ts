@@ -50,3 +50,14 @@ export function liveProjects(projects: Project[], keep?: string | null): Project
   if (!keep || live.some((p) => p.id === keep)) return live;
   return projects.filter((p) => !p.archivedAt || p.id === keep);
 }
+
+const NO_PROJECTS: Project[] = [];
+
+/** A project's own chats, without those archived by themselves or with the chat they hang under: what its page shows, archived or not. */
+export function chatsIn(projectId: string, chats: Chat[]): Chat[] {
+  return liveChats(chats, NO_PROJECTS).filter((c) => c.projectId === projectId && !c.initiatedByZoneId);
+}
+
+/** Whether an automation or a schedule runs in a project: filed there, or going into one of its chats (`its`). */
+export const runsIn = (r: { projectId: string | null; chatId?: string | null }, projectId: string, its: Set<string>) =>
+  r.projectId === projectId || (!!r.chatId && its.has(r.chatId));

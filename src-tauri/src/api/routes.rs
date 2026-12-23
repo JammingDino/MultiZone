@@ -1436,13 +1436,16 @@ async fn refused_early(st: &ApiState, agent: &crate::api::FromAgent, method: &st
     }
     match (method, route) {
         ("PATCH", "/api/settings/:key") if id == "app_settings" => {
+            token_patch_check(true, &body)?;
             if let Value::Object(patch) = &mut body {
                 commands::settings::check_kinds(&id, patch)?;
                 agent_patch_check(st, patch).await?;
             }
         }
         ("PUT", "/api/settings/:key") if id == "app_settings" => {
-            if let Some(value) = body["value"].as_str() {
+            let value = body["value"].as_str().unwrap_or_default();
+            if let Ok(Value::Object(whole)) = serde_json::from_str::<Value>(value) {
+                commands::settings::check_kinds(&id, &whole)?;
                 agent_row_check(st, value).await?;
             }
         }
@@ -1457,7 +1460,7 @@ async fn refused_early(st: &ApiState, agent: &crate::api::FromAgent, method: &st
                 agent_project_check(st, &input).await?;
             }
         }
-        ("PATCH", "/api/projects/:id") => agent_project_check(st, &project_of(id, &mut body)?).await?,
+        ("PATCH", "/api/projects/:id") if commands::projects::get_project(&st.db, &id).await.is_ok() => agent_project_check(st, &project_of(id, &mut body)?).await?,
         ("DELETE", "/api/projects/:id") => rules::project_deleted(&st.db, &id, query.split('&').any(|p| p == "deleteChats=true")).await?,
         ("POST", "/api/chats/:id/spend-limit") => {
             let limit = typed::<u64>(&body, "limit", "a whole number of tokens (0: no limit), or null for the default")?.map(|n| n.min(i64::MAX as u64) as i64);
@@ -1470,6 +1473,12 @@ async fn refused_early(st: &ApiState, agent: &crate::api::FromAgent, method: &st
         }
         ("PATCH", "/api/goal-templates/:id") => rules::template_cap(&st.db, &id, &body).await?,
         ("POST", "/api/triggers") => drop(trigger_of(st, Some(agent), body).await?),
+        ("POST", "/api/triggers/:id/enabled") if body["enabled"] == true => return Err(invalid(AGENT_TURNS_ON.into())),
+        ("POST", "/api/schedules") => {
+            if let Some(run) = read::<crate::schedule::ScheduleInput>(&body) {
+                rules::run_filed(&st.db, agent, &run).await?;
+            }
+        }
         _ => {}
     }
     Ok(())

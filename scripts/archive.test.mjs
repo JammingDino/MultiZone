@@ -1,6 +1,6 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import { goneChats, liveChats, liveProjects, pickableChats } from "../src/lib/archive.ts";
+import { chatsIn, goneChats, liveChats, liveProjects, pickableChats, runsIn } from "../src/lib/archive.ts";
 
 const chat = (id, more = {}) => ({ id, projectId: null, parentChatId: null, archivedAt: null, ...more });
 const project = (id, archivedAt = null) => ({ id, archivedAt });
@@ -24,4 +24,11 @@ test("a picker keeps what it already holds", () => {
   assert.ok(ids(pickableChats(chats, [project("p")], "c")).includes("c"));
   assert.deepEqual(ids(liveProjects([project("p", 1), project("q")], "p")), ["p", "q"]);
   assert.deepEqual(ids(liveProjects([project("p", 1), project("q")])), ["q"]);
+});
+
+test("a project's page leaves out its archived chats and what hangs under them, and shows every automation that runs in it (T261)", () => {
+  const own = [chat("top", { projectId: "p", archivedAt: 5 }), chat("branch", { projectId: "p", parentChatId: "top" }), chat("d", { projectId: "p" }), chat("e")];
+  assert.deepEqual(ids(chatsIn("p", own)), ["d"]);
+  const its = new Set(["d"]), run = (projectId, chatId) => runsIn({ projectId, chatId }, "p", its);
+  assert.deepEqual([run("p"), run(null, "d"), run("q", null), run(null, "e")], [true, true, false, false]);
 });
