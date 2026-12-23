@@ -62,7 +62,10 @@ pub struct Board {
     pub title: String,
     pub project_id: Option<String>,
     pub created_at: i64,
+    /// The board's revision too: any change moves it on, a rename as well.
     pub updated_at: i64,
+    /// When it was last drawn or written on: what the lists sort by and show.
+    pub drawn_at: i64,
     /// `plain`, `lined`, `grid` or `dots`.
     pub paper: String,
     /// A CSS colour, or empty for the theme's own.
@@ -104,10 +107,11 @@ pub struct Board {
     pub pinned_at: Option<i64>,
 }
 
-type Row = (String, String, Option<String>, i64, i64, String, String, String, String, String, String, f64, String, Option<i64>, Option<String>, Option<i64>);
+#[derive(sqlx::FromRow)]
+struct Row(String, String, Option<String>, i64, i64, String, String, String, String, String, String, f64, String, Option<i64>, Option<String>, Option<i64>, i64);
 
 fn board(r: Row, with_items: bool) -> Board {
-    let (id, title, project_id, created_at, updated_at, items, paper, paper_color, touch, pressure, unit, scale, pages, recording_ms, notebook_id, pinned_at) = r;
+    let Row(id, title, project_id, created_at, updated_at, items, paper, paper_color, touch, pressure, unit, scale, pages, recording_ms, notebook_id, pinned_at, drawn_at) = r;
     let items: Value = serde_json::from_str(&items).unwrap_or_else(|_| json!([]));
     let strokes = items.as_array().map(|a| {
         a.iter()
@@ -125,6 +129,7 @@ fn board(r: Row, with_items: bool) -> Board {
         project_id,
         created_at,
         updated_at,
+        drawn_at,
         paper,
         paper_color,
         touch,
@@ -162,13 +167,15 @@ fn size_split(items: &str, recordings: i64, beside: usize) -> Value {
     v
 }
 
-const COLS: &str = "id, title, project_id, created_at, updated_at, items, paper, paper_color, touch, pressure, unit, unit_scale, pages, (SELECT ms FROM board_audio WHERE board_id = boards.id), (SELECT id FROM notebooks WHERE board_id = boards.id ORDER BY created_at, id LIMIT 1), (SELECT pinned_at FROM pins WHERE kind = 'board' AND pins.id = boards.id)";
+const COLS: &str = "id, title, project_id, created_at, updated_at, items, paper, paper_color, touch, pressure, unit, unit_scale, pages, (SELECT ms FROM board_audio WHERE board_id = boards.id), (SELECT id FROM notebooks WHERE board_id = boards.id ORDER BY created_at, id LIMIT 1), (SELECT pinned_at FROM pins WHERE kind = 'board' AND pins.id = boards.id), COALESCE(drawn_at, updated_at)";
+/// When a board was last drawn on (`drawn_at` is NULL while that is its last change).
+const DRAWN: &str = "COALESCE(drawn_at, updated_at)";
 
 pub async fn list(db: &SqlitePool, project_id: Option<&str>) -> AppResult<Vec<Board>> {
     // Without the items: reading every board's ink and pictures to throw them away took half a second on a real library.
     let cols = COLS.replacen(" items,", " '[]',", 1);
     let rows: Vec<Row> = sqlx::query_as(&format!(
-        "SELECT {cols} FROM boards WHERE ?1 IS NULL OR project_id = ?1 ORDER BY updated_at DESC"
+        "SELECT {cols} FROM boards WHERE ?1 IS NULL OR project_id = ?1 ORDER BY {DRAWN} DESC"
     ))
     .bind(project_id)
     .fetch_all(db)
@@ -778,10 +785,12 @@ async fn update_once(db: &SqlitePool, id: &str, body: &Value) -> AppResult<Optio
         snapshot(db, id, "", &current, &current_pages, false).await?;
     }
     if let Some(t) = &items { keep_pictures(&mut *db.acquire().await?, id, t, &found).await?; }
+    let drew = items.as_deref().is_some_and(|n| n != current) || pages.as_deref().is_some_and(|n| n != current_pages);
     let done: Option<(i64,)> = sqlx::query_as(
         "UPDATE boards SET title = COALESCE(?, title), items = COALESCE(?, items), paper = COALESCE(?, paper), \
          paper_color = COALESCE(?, paper_color), touch = COALESCE(?, touch), pressure = COALESCE(?, pressure), \
-         unit = COALESCE(?, unit), unit_scale = COALESCE(?, unit_scale), pages = COALESCE(?, pages), updated_at = MAX(?, updated_at + 1) \
+         unit = COALESCE(?, unit), unit_scale = COALESCE(?, unit_scale), pages = COALESCE(?, pages), updated_at = MAX(?, updated_at + 1), \
+         drawn_at = CASE WHEN ? THEN NULL ELSE COALESCE(drawn_at, updated_at) END \
          WHERE id = ? AND updated_at = ? RETURNING updated_at",
     )
     .bind(title)
@@ -794,6 +803,7 @@ async fn update_once(db: &SqlitePool, id: &str, body: &Value) -> AppResult<Optio
     .bind(scale)
     .bind(pages)
     .bind(super::now_ts())
+    .bind(drew)
     .bind(id)
     .bind(rev)
     .fetch_optional(db)
@@ -1185,7 +1195,7 @@ pub async fn restore_version(db: &SqlitePool, id: &str, version_id: &str) -> App
         let cur: (String, String, i64) = sqlx::query_as("SELECT items, pages, updated_at FROM boards WHERE id = ?").bind(id).fetch_optional(db).await?.ok_or_else(|| AppError::NotFound(format!("board {id}")))?;
         snapshot(db, id, "Before a restore", &cur.0, &cur.1, true).await?;
         keep_pictures(&mut *db.acquire().await?, id, &items, &[]).await?;
-        let done = sqlx::query("UPDATE boards SET items = ?, pages = ?, updated_at = MAX(?, updated_at + 1) WHERE id = ? AND updated_at = ?")
+        let done = sqlx::query("UPDATE boards SET items = ?, pages = ?, updated_at = MAX(?, updated_at + 1), drawn_at = NULL WHERE id = ? AND updated_at = ?")
             .bind(&items).bind(&pages).bind(super::now_ts()).bind(id).bind(cur.2).execute(db).await?;
         if done.rows_affected() > 0 { return get(db, id).await; } // else drawn on since the copy was kept: keep that too
     }
@@ -2365,6 +2375,36 @@ mod tests {
         }
         let b = update(&pool, &b.id, &json!({ "pages": [{ "id": "p1", "name": "One" }] })).await.unwrap();
         assert_eq!(b.items.unwrap().as_array().unwrap().len(), 1, "page two's item went with it");
+    }
+
+    /// Each board as the lists have it, from the top, with its time there.
+    async fn places(db: &SqlitePool) -> Vec<(String, i64)> { list(db, None).await.unwrap().into_iter().map(|b| (b.title, b.drawn_at)).collect() }
+
+    #[tokio::test]
+    async fn a_rename_or_a_setting_keeps_a_boards_place_and_drawing_moves_it_up() {
+        let db = pool().await;
+        sqlx::query("INSERT INTO boards (id, title, items, created_at, updated_at) VALUES ('a', 'A', '[]', 1, 10), ('b', 'B', '[]', 1, 20)").execute(&db).await.unwrap();
+        let at = |t: &str, n: i64| (t.to_string(), n);
+        let mut rev = 10;
+        for body in [json!({ "title": "A2" }), json!({ "paper": "grid", "paperColor": "#fff", "touch": "pan", "pressure": "firm" }), json!({ "unit": "mm", "scale": 2 }), json!({ "items": [], "pages": [] })] {
+            let b = update(&db, "a", &body).await.unwrap();
+            assert!(b.updated_at > rev && b.drawn_at == 10, "still a new revision: {body}");
+            rev = b.updated_at;
+            assert_eq!(places(&db).await, [at("B", 20), at("A2", 10)], "{body}");
+        }
+        for body in [json!({ "items": [line()] }), json!({ "pages": [{ "id": "p1", "name": "One" }] }), json!({ "title": "A3", "items": [] })] {
+            sqlx::query("UPDATE boards SET drawn_at = 10 WHERE id = 'a'").execute(&db).await.unwrap();
+            let b = update(&db, "a", &body).await.unwrap();
+            assert_eq!(b.drawn_at, b.updated_at, "{body}");
+            assert_eq!(places(&db).await[1], at("B", 20), "{body}");
+        }
+        // An earlier version put back is new on the board; one opened as a board of its own is a new board.
+        let v = list_versions(&db, "a").await.unwrap()[0]["id"].as_str().unwrap().to_string();
+        update(&db, "a", &json!({ "title": "A4" })).await.unwrap();
+        let b = restore_version(&db, "a", &v).await.unwrap();
+        assert_eq!(b.drawn_at, b.updated_at);
+        let copy = copy_version(&db, "a", &v, None).await.unwrap();
+        assert_eq!(copy.drawn_at, copy.created_at);
     }
 
     #[tokio::test]

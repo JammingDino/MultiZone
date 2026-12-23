@@ -275,7 +275,7 @@ async fn load_chat(db: &SqlitePool, id: &str) -> AppResult<Option<Doc>> {
 
 async fn load_board(db: &SqlitePool, id: &str) -> AppResult<Option<Doc>> {
     let row: Option<(String, Option<String>, String, String, i64)> =
-        sqlx::query_as("SELECT title, project_id, items, pages, updated_at FROM boards WHERE id = ?1")
+        sqlx::query_as("SELECT title, project_id, items, pages, COALESCE(drawn_at, updated_at) FROM boards WHERE id = ?1")
             .bind(id)
             .fetch_optional(db)
             .await?;

@@ -100,7 +100,9 @@ async fn everything_of_the_last_release_comes_through_unchanged() {
         // The two schedules are automations now; the rest is as it was, the change log too (nothing is synced again for it).
         assert!(rows.iter().all(|r| now.contains(r)) && now.len() == rows.len() + if t == "triggers" { 2 } else { 0 }, "{t}: {rows:?}\nis now {now:?}");
     }
-    assert_eq!(count(&db, "SELECT (SELECT COUNT(*) FROM pins) + (SELECT COUNT(archived_at) + COUNT(edited_at) FROM chats) + (SELECT COUNT(archived_at) FROM projects) + (SELECT SUM(carded) FROM notebooks)").await, 0);
+    assert_eq!(count(&db, "SELECT (SELECT COUNT(*) FROM pins) + (SELECT COUNT(archived_at) + COUNT(edited_at) FROM chats) + (SELECT COUNT(archived_at) FROM projects) + (SELECT SUM(carded) FROM notebooks) + (SELECT COUNT(drawn_at) FROM boards)").await, 0);
+    let places: Vec<(String, i64)> = crate::commands::boards::list(&db, None).await.unwrap().into_iter().map(|b| (b.id, b.drawn_at)).collect();
+    assert_eq!(places, [("b".to_string(), 40), ("b2".to_string(), 1)], "each board where it was");
     assert_eq!(count(&db, "SELECT COUNT(*) FROM messages_fts WHERE messages_fts MATCH 'gasket'").await, 1);
     assert_eq!(count(&db, "SELECT COUNT(*) FROM scheduled_runs").await, 2);
     let broken: Vec<String> = sqlx::query_scalar("SELECT \"table\" FROM pragma_foreign_key_check").fetch_all(&db).await.unwrap();

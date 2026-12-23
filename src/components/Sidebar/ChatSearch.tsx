@@ -7,7 +7,7 @@ import * as api from "@/lib/tauri";
 import { byId } from "@/lib/byId";
 import { rovingKeyDown } from "@/lib/keyboard";
 import { useApp } from "@/store/app";
-import { shortTime } from "@/lib/sideList";
+import { drawnAt, shortTime } from "@/lib/sideList";
 import { phoneNow } from "@/lib/mobileLayout";
 import { openBoard } from "./BoardList";
 import { openBoardMenu } from "./BoardOptions";
@@ -223,7 +223,7 @@ export function ChatSearch({
               <li key={b.id}>
                 <button onClick={() => { openBoard(b.id); away(); }} onContextMenu={(e) => openBoardMenu(e, b.id)} className={`${SIDEBAR_ROW} ${rowTone(false)}`}>
                   <PenLine role="img" aria-label="Board" size={15} className="w-4 shrink-0" style={{ color: marks.board(byId(projects, b.projectId)) }} />
-                  <span className="min-w-0 flex-1 truncate" title={b.title}>{b.title}</span>{when(b.updatedAt)}
+                  <span className="min-w-0 flex-1 truncate" title={b.title}>{b.title}</span>{when(drawnAt(b))}
                 </button>
               </li>
             ))}

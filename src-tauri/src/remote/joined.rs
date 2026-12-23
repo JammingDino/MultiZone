@@ -175,7 +175,8 @@ async fn mirror(db: &SqlitePool, board_id: &str, items: &Value, pages: Option<&V
         None => None,
     };
     let title = title.map(str::trim).filter(|t| !t.is_empty()).map(|t| t.chars().take(200).collect::<String>());
-    sqlx::query("UPDATE boards SET items = ?2, pages = COALESCE(?3, pages), title = COALESCE(?4, title), updated_at = ?5 WHERE id = ?1")
+    sqlx::query("UPDATE boards SET items = ?2, pages = COALESCE(?3, pages), title = COALESCE(?4, title), updated_at = ?5,
+         drawn_at = CASE WHEN items = ?2 AND pages = COALESCE(?3, pages) THEN COALESCE(drawn_at, updated_at) END WHERE id = ?1")
         .bind(board_id)
         .bind(items)
         .bind(pages)
@@ -452,6 +453,19 @@ mod tests {
 
     fn j() -> Joined {
         Joined { board_id: "local".into(), base: "http://h:8765".into(), guest_id: "g1".into(), name: "Ben".into(), chat_id: Some("c".into()), ended: false }
+    }
+
+    #[tokio::test]
+    async fn the_hosts_rename_keeps_a_joined_boards_place_and_its_drawing_moves_it_up() {
+        let db = sqlx::sqlite::SqlitePoolOptions::new().max_connections(1).connect("sqlite::memory:").await.unwrap();
+        crate::db::MIGRATOR.run(&db).await.unwrap();
+        sqlx::query("INSERT INTO boards (id, title, created_at, updated_at) VALUES ('b', 'B', 0, 5)").execute(&db).await.unwrap();
+        let (one, two) = (json!([{ "t": "note", "u": "a", "x": 0, "y": 0, "w": 9, "h": 9, "s": "hi", "bg": "#fff" }]), json!([]));
+        for (items, title, rev, drawn) in [(&one, "B", 10, 10), (&one, "Renamed", 20, 10), (&one, "Renamed", 20, 10), (&two, "Renamed", 30, 30)] {
+            mirror(&db, "b", items, Some(&json!([])), Some(title), rev).await.unwrap();
+            let is: (String, i64, i64) = sqlx::query_as("SELECT title, updated_at, COALESCE(drawn_at, updated_at) FROM boards").fetch_one(&db).await.unwrap();
+            assert_eq!(is, (title.to_string(), rev, drawn));
+        }
     }
 
     /// A host on 0.23.10 doesn't put back what a guest's save drops: without `nb` its next notebook redraw draws the pages twice.

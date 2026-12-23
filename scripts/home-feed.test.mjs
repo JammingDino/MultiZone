@@ -58,7 +58,7 @@ test("sub-agents, empty untitled boards and a goal's board are left out", () => 
     boards: [
       { id: "u", title: "Untitled board", projectId: null, createdAt: 1, updatedAt: 1 },
       { id: "drawn", title: "Untitled board", projectId: null, createdAt: 1, updatedAt: 9 },
-      { id: "n", title: "Site meeting", projectId: "p", createdAt: 1, updatedAt: 3, notebookId: "nb" },
+      { id: "n", title: "Site meeting", projectId: "p", createdAt: 1, updatedAt: 20, drawnAt: 3, notebookId: "nb" },
       { id: "gb", title: "Goal board", projectId: null, createdAt: 1, updatedAt: 4 },
     ],
     goals: [{ id: "g", title: "G", status: "done", itemsTotal: 0, itemsMerged: 0, openCards: 0, updatedAt: 2, leadChatId: null, boardId: "gb", kind: "general" }],

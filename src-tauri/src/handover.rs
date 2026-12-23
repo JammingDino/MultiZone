@@ -254,7 +254,7 @@ pub async fn read_by_others(db: &SqlitePool, chat: &str) -> bool {
 /// items are left out of a blocked one.
 pub async fn list(db: &SqlitePool, chat: &str) -> AppResult<Value> {
     if chat.is_empty() { return Err(AppError::Invalid("name the chat".into())); }
-    let rows: Vec<(String, String, String)> = sqlx::query_as("SELECT id, title, items FROM boards WHERE instr(items, ?1) > 0 ORDER BY updated_at DESC").bind(chat).fetch_all(db).await?;
+    let rows: Vec<(String, String, String)> = sqlx::query_as("SELECT id, title, items FROM boards WHERE instr(items, ?1) > 0 ORDER BY COALESCE(drawn_at, updated_at) DESC").bind(chat).fetch_all(db).await?;
     let marks: HashMap<String, (String, String)> = sqlx::query_as::<_, (String, String, String)>("SELECT key, hash, how FROM board_handovers WHERE chat_id = ?1").bind(chat).fetch_all(db).await?
         .into_iter().map(|(k, h, w)| (k, (h, w))).collect();
     let shared = read_by_others(db, chat).await;
