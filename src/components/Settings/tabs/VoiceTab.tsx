@@ -120,6 +120,12 @@ export function VoiceTab() {
             checked={appSettings.notebookLiveWords === true}
             onChange={(notebookLiveWords) => setAppSettings({ notebookLiveWords })}
           />
+          <ToggleRow
+            label="Also lay the write-up out on its own pages"
+            description="Off, the write-up stays in the notebook's card; Put on the board in its menu lays out one."
+            checked={appSettings.notebookPages === true}
+            onChange={(notebookPages) => setAppSettings({ notebookPages })}
+          />
           {appSettings.notebookSttProviderId && (
             <ToggleRow
               label="Use provider speaker labels"

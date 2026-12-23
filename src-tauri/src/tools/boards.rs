@@ -152,7 +152,7 @@ pub fn definitions() -> Vec<Tool> {
             tool_type: "function".into(),
             function: ToolFunction {
                 name: "board_write".into(),
-                description: "Add to a board the user sees: notes, boxes, diamonds, arrows, a Mermaid flowchart, or marks. To change what is there use `edits`, never a second copy drawn on top: each is {item:\"#n\" (its number in board_read), text?, color?, dx?, dy?, x?, y?, w?, h?, delete?}; locked items are refused. Pass `revision` (from board_read, or the one this call returned) with edits: if someone else changed the board since, they are refused. Edges name nodes of this call by id, or an item already on the board as #n (its number in board_read). Nodes without x,y go below what is there; with x,y you place them yourself, so read the board first (a box is about 110x50, a note 170x90). Give board_id, or title for a new board.".into(),
+                description: "Add to a board the user sees: notes, boxes, diamonds, arrows, a Mermaid flowchart, or marks. To change what is there use `edits`, never a second copy drawn on top; locked items are refused. Pass `revision` with edits: if someone else changed the board since, they are refused. Edges name nodes of this call by id, or an item already on the board as #n. Nodes without x,y go below what is there; to place them yourself read the board first (a box is about 110x50, a note 170x90). Give board_id, or title for a new board.".into(),
                 parameters: json!({
                     "type": "object",
                     "properties": {
@@ -181,10 +181,10 @@ pub fn definitions() -> Vec<Tool> {
                                 "required": ["from", "to"]
                             }
                         },
-                        "revision": { "type": "number", "description": "The board's revision from board_read or from your last board_write; with edits, refused if someone else changed the board since" },
+                        "revision": { "type": "number", "description": "From board_read or your last board_write" },
                         "edits": {
                             "type": "array",
-                            "description": "Change items already on the board by #n: text; color (a box's fill, a note's paper, a line's ink); dx/dy move by; x/y move the top-left to; w/h resize; delete. Arrows stay on the items they join; deleting an item deletes its arrows.",
+                            "description": "Change items by #n (its number in board_read): text; color (a box's fill, a note's paper, a line's ink); dx/dy move by; x/y move the top-left to; w/h resize; delete. Arrows stay on the items they join; deleting an item deletes its arrows.",
                             "items": {
                                 "type": "object",
                                 "properties": {
@@ -214,6 +214,11 @@ pub fn definitions() -> Vec<Tool> {
                             "type": "array",
                             "description": "Tabs of the app shown as windows: far out a picture, zoomed in the real thing. tab is a tab id as GET /api/layout names them: @ws:terminals, @ws:browser, @ws:files (each about the chat in `chat`), goal:<id>, goal:all, @settings:automations, or a file's absolute path. Without x,y each takes the next free place among the cards. About 560x420.",
                             "items": { "type": "object", "properties": { "tab": { "type": "string" }, "chat": { "type": "string" }, "x": { "type": "number" }, "y": { "type": "number" }, "w": { "type": "number" }, "h": { "type": "number" } }, "required": ["tab"] }
+                        },
+                        "notebooks": {
+                            "type": "array",
+                            "description": "A meeting notebook's card, put here or changed: {notebook: id, tab?: transcript|notes|todos|readings, x?, y?, w?, h?}",
+                            "items": { "type": "object", "properties": { "notebook": { "type": "string" } }, "required": ["notebook"] }
                         },
                         "page": { "description": "Page number or name (a new name adds one)", "type": ["number", "string"] },
                         "unit": { "type": "string", "enum": ["px", "mm", "cm", "in"] },
@@ -263,7 +268,7 @@ fn window_word(tab: &str) -> &'static str {
 
 pub(crate) fn rect_of(it: &Value) -> Option<[f64; 4]> {
     match it["t"].as_str()? {
-        "note" | "image" | "symbol" | "graph" | "frame" | "chat" | "goal" | "widget" | "window" | "auto" => Some([num(it, "x"), num(it, "y"), num(it, "x") + num(it, "w"), num(it, "y") + num(it, "h")]),
+        "note" | "image" | "symbol" | "graph" | "frame" | "chat" | "goal" | "widget" | "window" | "auto" | "notebook" => Some([num(it, "x"), num(it, "y"), num(it, "x") + num(it, "w"), num(it, "y") + num(it, "h")]),
         "text" | "math" => {
             let lines: Vec<&str> = it["s"].as_str().unwrap_or("").split('\n').collect();
             let size = it["size"].as_f64().unwrap_or(TEXT_SIZE);
@@ -362,6 +367,7 @@ pub fn read_text_named(b: &boards::Board, cards: &HashMap<String, String>) -> St
             "auto" => out += &format!("#{i} automation frame {}: an automation's steps, laid out by the app\n", r0(&rect_of(it).unwrap())),
             "widget" => out += &format!("#{i} widget {}: {}, filled in by the app\n", r0(&rect_of(it).unwrap()), match it["kind"].as_str() { Some("chats") => "a list of chats", Some("needs") => "the chats that need the user", Some("spend") => "today's spend", Some("goal") => "a goal's progress", Some("goals-week") => "the week's goal summary", _ => "a kind this app doesn't know" }),
             "window" => out += &format!("#{i} window {}: {} window, shown by the app\n", r0(&rect_of(it).unwrap()), window_word(&s(it, "tab"))),
+            "notebook" => out += &format!("#{i} meeting notebook {}: {}\n", r0(&rect_of(it).unwrap()), it["notebook"].as_str().and_then(|n| cards.get(n)).map_or("a private recording", String::as_str)),
             "dim" => {
                 let len = (num(it, "x2") - num(it, "x1")).hypot(num(it, "y2") - num(it, "y1"));
                 let text = if s(it, "s").is_empty() { fmt_len(len, &b.unit, b.scale) } else { s(it, "s") };
@@ -450,11 +456,13 @@ pub fn read_named_for(chat_id: &str, b: &boards::Board, cards: &HashMap<String, 
     read_text_named(b, cards)
 }
 
-/// The name and state of each chat the board's cards show, for an agent of the owner's: `"Title" (working)`. None for a
+/// The name and state of each chat the board's cards show, for an agent of the owner's: `"Title" (working)`; and what each
+/// notebook's write-up says. None for a
 /// chat that asks from a shared board (its room): there every card is a private chat.
 pub async fn card_names(db: &SqlitePool, app: Option<&tauri::AppHandle>, chat_id: &str, b: &boards::Board) -> HashMap<String, String> {
     let ids: Vec<String> = b.items.as_ref().and_then(Value::as_array).map(|a| a.iter().filter(|i| i["t"] == "chat").filter_map(|i| i["chat"].as_str().filter(|c| !c.is_empty()).map(str::to_string)).collect()).unwrap_or_default();
-    if ids.is_empty() || crate::remote::share::room_board(db, chat_id).await.is_some() { return HashMap::new(); }
+    let books: Vec<String> = b.items.as_ref().and_then(Value::as_array).map(|a| a.iter().filter(|i| i["t"] == "notebook").filter_map(|i| i["notebook"].as_str().map(str::to_string)).collect()).unwrap_or_default();
+    if (ids.is_empty() && books.is_empty()) || crate::remote::share::room_board(db, chat_id).await.is_some() { return HashMap::new(); }
     let running: Vec<String> = match app.and_then(|a| tauri::Manager::try_state::<crate::state::AppState>(a)) {
         Some(st) => st.active_streams.read().await.keys().cloned().collect(),
         None => vec![],
@@ -467,6 +475,10 @@ pub async fn card_names(db: &SqlitePool, app: Option<&tauri::AppHandle>, chat_id
             Some((_, Some(_))) => "a locked chat".to_string(),
             Some((t, None)) => format!("{:?} ({})", t, if running.iter().any(|k| k == &id || k.starts_with(&format!("{id}::"))) { "working" } else { "idle" }),
         };
+        out.insert(id, said);
+    }
+    for id in books {
+        let said = match crate::notebook::get(db, &id).await { Ok(nb) => crate::notebook::in_words(&nb), Err(_) => "a recording that is not on this computer".to_string() };
         out.insert(id, said);
     }
     out
@@ -920,7 +932,7 @@ pub fn apply_edits(all: &mut [Value], edits: &[Value]) -> Result<Vec<usize>, Str
         if w.is_some() || h.is_some() {
             if w.is_some_and(|w| !(w > 0.0 && w <= 10_000.0)) || h.is_some_and(|h| !(h > 0.0 && h <= 10_000.0)) { return Err("w and h are between 0 and 10000".into()) }
             match kind.as_str() {
-                "note" | "image" | "symbol" | "graph" | "frame" | "chat" | "goal" | "widget" | "window" | "auto" => { if let Some(w) = w { it["w"] = json!(w) } if let Some(h) = h { it["h"] = json!(h) } }
+                "note" | "image" | "symbol" | "graph" | "frame" | "chat" | "goal" | "widget" | "window" | "auto" | "notebook" => { if let Some(w) = w { it["w"] = json!(w) } if let Some(h) = h { it["h"] = json!(h) } }
                 "shape" if matches!(s(it, "k").as_str(), "rect" | "ellipse" | "diamond") => {
                     let (x, y) = (num(it, "x1").min(num(it, "x2")), num(it, "y1").min(num(it, "y2")));
                     let (ow, oh) = ((num(it, "x2") - num(it, "x1")).abs(), (num(it, "y2") - num(it, "y1")).abs());
@@ -979,7 +991,7 @@ pub async fn add_graph_edits(db: &SqlitePool, board_id: &str, g: &Graph, marks: 
         // An edge may end at an item already on the board ("#3"): joined to it by id, the item given one if it had none.
         let nodes_at = |k: &str| g.nodes.iter().position(|n| n.id == k);
         for e in &g.edges {
-            let mut end = |k: &str, all: &mut Vec<Value>, added: &[Value]| -> Option<([f64; 4], String, String)> {
+            let end = |k: &str, all: &mut Vec<Value>, added: &[Value]| -> Option<([f64; 4], String, String)> {
                 if let Some(i) = nodes_at(k) { let it = &added[i]; return Some((rect_of(it)?, it["k"].as_str().unwrap_or("").into(), it["id"].as_str()?.into())); }
                 let it = all.get_mut(item_ref(k)?)?;
                 let r = rect_of(it)?;
@@ -1015,10 +1027,11 @@ pub async fn write_cards_check(db: &SqlitePool, chat_id: &str, args: &Value) -> 
     let cards = args["cards"].as_array().unwrap_or(&none);
     let widgets = args["widgets"].as_array().unwrap_or(&none);
     let windows = args["windows"].as_array().unwrap_or(&none);
-    if cards.is_empty() && widgets.is_empty() && windows.is_empty() { return None; }
-    if cards.len() > MAX_NODES || widgets.len() > MAX_NODES || windows.len() > MAX_NODES { return Some(format!("at most {MAX_NODES} cards, {MAX_NODES} widgets and {MAX_NODES} windows a call")); }
+    let books = args["notebooks"].as_array().unwrap_or(&none);
+    if [cards, widgets, windows, books].iter().all(|l| l.is_empty()) { return None; }
+    if [cards, widgets, windows, books].iter().any(|l| l.len() > MAX_NODES) { return Some(format!("at most {MAX_NODES} cards, widgets, windows or notebooks a call")); }
     if crate::remote::share::room_board(db, chat_id).await.is_some() {
-        return Some("a shared board's chat can't put chats, widgets or windows on it: nothing of a chat reaches its guests".into());
+        return Some("a shared board's chat can't put chats, widgets, windows or notebooks on it: nothing of a chat reaches its guests".into());
     }
     if let Some(e) = widgets.iter().find_map(|w| boards::widget_filter(w["kind"].as_str().unwrap_or(""), &w["filter"]).err()) { return Some(e); }
     if let Some(e) = windows.iter().find_map(|w| { let t = w["tab"].as_str().unwrap_or(""); if t.starts_with("chat:") { None } else { boards::window_tab(t, w["chat"].as_str().unwrap_or("")).err() } }) { return Some(e); }
@@ -1057,8 +1070,9 @@ pub async fn write(args: &Value, db: &SqlitePool, chat_id: &str, app: &tauri::Ap
     let cards = args["cards"].as_array().cloned().unwrap_or_default();
     let widgets = args["widgets"].as_array().cloned().unwrap_or_default();
     let windows = args["windows"].as_array().cloned().unwrap_or_default();
+    let books = args["notebooks"].as_array().cloned().unwrap_or_default();
     if let Some(e) = write_cards_check(db, chat_id, args).await { return err(&e); }
-    if g.nodes.is_empty() && marks.is_empty() && g.edges.is_empty() && edits.is_empty() && cards.is_empty() && widgets.is_empty() && windows.is_empty() { return err("nothing to do: give nodes, mermaid, edges, marks, edits, cards, widgets or windows"); }
+    if g.nodes.is_empty() && marks.is_empty() && g.edges.is_empty() && edits.is_empty() && cards.is_empty() && widgets.is_empty() && windows.is_empty() && books.is_empty() { return err("nothing to do: give nodes, mermaid, edges, marks, edits, cards, widgets, windows or notebooks"); }
     if g.nodes.len() > MAX_NODES || g.edges.len() > MAX_EDGES { return err(&format!("at most {MAX_NODES} nodes and {MAX_EDGES} edges a call")); }
     let (id, created) = match args["board_id"].as_str().filter(|i| !i.is_empty()) {
         Some(id) => (id.to_string(), false),
@@ -1121,7 +1135,15 @@ pub async fn write(args: &Value, db: &SqlitePool, chat_id: &str, app: &tauri::Ap
             Err(e) => return err(&e.to_string()),
         }
     }
-    if !cards.is_empty() || !widgets.is_empty() || !windows.is_empty() { after = match boards::get(db, &id).await { Ok(b) => b, Err(e) => return err(&e.to_string()) }; }
+    for n in &books {
+        let mut at = n.clone();
+        (at["page"], at["boardId"], at["once"]) = (json!(page + 1), json!(id), Value::Null);
+        match crate::notebook::card_in(db, n["notebook"].as_str().unwrap_or(""), &at).await {
+            Ok(_) => added += 1,
+            Err(e) => return err(&e.to_string()),
+        }
+    }
+    if !cards.is_empty() || !widgets.is_empty() || !windows.is_empty() || !books.is_empty() { after = match boards::get(db, &id).await { Ok(b) => b, Err(e) => return err(&e.to_string()) }; }
     if !edits.is_empty() { note_own_edit(chat_id, &id, after.updated_at); }
     boards::announce(app, &id, false, Some("agent"));
     // A joined board (phase 4): the host sees this app's agent at what it drew, under this app's guest name.

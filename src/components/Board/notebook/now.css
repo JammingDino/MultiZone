@@ -1,0 +1,10 @@
+/* What records with its card out of sight (now.tsx). */
+.nb-nows { position: absolute; z-index: 30; display: flex; flex-direction: column; align-items: flex-end; gap: 4px; pointer-events: none; }
+.nb-away { position: fixed; z-index: 60; top: 5px; left: 50%; transform: translateX(-50%); align-items: center; }
+@media (max-width: 640px) { .nb-away { top: calc(env(safe-area-inset-top) + 52px); } }
+.nb-now { display: flex; align-items: center; gap: 2px; padding: 3px; border-radius: 99px; background: var(--color-panel); color: var(--color-text); font-size: 12px; pointer-events: auto; box-shadow: 0 4px 16px #0004; }
+.nb-away .nb-now { border: 1px solid var(--color-border); }
+.nb-now button { display: inline-flex; align-items: center; gap: 7px; height: 24px; padding: 0 9px; border-radius: 99px; } .nb-now button:hover { background: var(--color-panel-hover); } .nb-now button:focus-visible { outline: 2px solid var(--color-accent); }
+.nb-now i { width: 9px; height: 9px; border-radius: 99px; background: #e5484d; } .nb-now b { max-width: 180px; font-weight: 600; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; } .nb-now-bad { color: var(--color-danger-ink, #e5484d); }
+.nb-now .nb-now-stop { gap: 5px; background: #d93a40; color: #fff; font-weight: 600; } .nb-now .nb-now-stop:hover { background: #c62f35; }
+@media (pointer: coarse) { .nb-now button { height: 40px; padding: 0 14px; } }

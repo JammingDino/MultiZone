@@ -1133,8 +1133,9 @@ fn not_a_board() -> Response {
 /// A card of the owner's own: a chat card, a goal frame (its lead and sub-agents' chats), a picture an agent made in a
 /// chat, put beside its card (`from`, The Grid step 5), or a widget (step 7: a list of the owner's chats, what needs them,
 /// their spend, a goal's progress; its filter can name a project or words), or a window (a tab of the owner's: a terminal, a
-/// browser, files, a goal, a file's path), or an automation frame (step 8: its steps, prompts and runs): what it shows is the owner's.
-pub fn is_card(i: &Value) -> bool { i["t"] == "chat" || i["t"] == "goal" || i["t"] == "widget" || i["t"] == "window" || i["t"] == "auto" || (i["t"] == "image" && i.get("from").is_some_and(|f| !f.is_null())) }
+/// browser, files, a goal, a file's path), or an automation frame (step 8: its steps, prompts and runs), or a meeting notebook's card (a recording, its transcript and
+/// its write-up): what it shows is the owner's.
+pub fn is_card(i: &Value) -> bool { i["t"] == "chat" || i["t"] == "goal" || i["t"] == "widget" || i["t"] == "window" || i["t"] == "auto" || i["t"] == "notebook" || (i["t"] == "image" && i.get("from").is_some_and(|f| !f.is_null())) }
 
 /// A chat card a frame's rule placed (The Grid, step 6, crate::grid): anyone but the owner gets none of these, not even a
 /// box, since boxes coming and going in a "running now" frame would say when the owner's chats run.
@@ -1178,7 +1179,7 @@ pub fn private_card(i: &Value) -> Value {
     }
     // The board's own short name for it, which arrows tie to (so a guest's save keeps them tied); never one that could say which chat.
     let named = |c: &str| !c.is_empty() && i["id"].as_str().is_some_and(|id| id.contains(c));
-    if let Some(id) = i["id"].as_str().filter(|id| id.len() <= 16 && !named(i["chat"].as_str().unwrap_or("")) && !named(i["goal"].as_str().unwrap_or("")) && !named(i["trigger"].as_str().unwrap_or(""))) {
+    if let Some(id) = i["id"].as_str().filter(|id| id.len() <= 16 && !named(i["chat"].as_str().unwrap_or("")) && !named(i["goal"].as_str().unwrap_or("")) && !named(i["trigger"].as_str().unwrap_or("")) && !named(i["notebook"].as_str().unwrap_or(""))) {
         o.insert("id".into(), json!(id));
     }
     Value::Object(o)
@@ -1228,7 +1229,7 @@ pub fn keep_hidden(current: &Value, incoming: &mut Vec<Value>) {
         if held["t"] == "goal" {
             if let Some(o) = kept.as_object_mut() { o.remove("chat"); o.insert("t".into(), json!("goal")); }
             kept["goal"] = held["goal"].clone();
-        } else if held["t"] == "image" || held["t"] == "widget" || held["t"] == "window" || held["t"] == "auto" { // an agent's picture, a widget or a window: the host's, where the guest put the box
+        } else if held["t"] == "image" || held["t"] == "widget" || held["t"] == "window" || held["t"] == "auto" || held["t"] == "notebook" { // an agent's picture, a widget, a window or a notebook: the host's, where the guest put the box
             let mut pic = held.clone();
             for k in ["x", "y", "w", "h", "pg", "g", "lk"] {
                 match kept.get(k) { Some(v) => pic[k] = v.clone(), None => { if let Some(o) = pic.as_object_mut() { o.remove(k); } } }
@@ -2582,6 +2583,19 @@ mod tests {
         a.push(json!({ "t": "widget", "kind": "chats", "x": 0, "y": 90, "w": 380, "h": 320, "filter": { "q": "SECRETWORDS" } }));
         sqlx::query("UPDATE boards SET items = ? WHERE id = 'b'").bind(items.to_string()).execute(db).await.unwrap();
         crate::commands::boards::get(db, "b").await.unwrap()
+    }
+
+    #[test]
+    fn a_notebooks_card_is_a_private_box_to_guests_and_a_guests_save_keeps_it() {
+        let held = json!([{ "t": "notebook", "u": "n1", "id": "abc123", "notebook": "SECRETBOOK", "tab": "notes", "keep": { "title": "SECRETTITLE", "summary": "SECRETWORDS" }, "x": 5, "y": 6, "w": 300, "h": 128 }]);
+        let mut seen: Vec<Value> = held.as_array().unwrap().iter().filter_map(for_others).collect();
+        assert!(seen.len() == 1 && seen[0]["t"] == "chat" && !json!(seen).to_string().contains("SECRET"), "{seen:?}");
+        seen[0]["x"] = json!(80);
+        seen.push(json!({ "t": "notebook", "u": "zz", "notebook": "SECRETBOOK", "x": 0, "y": 0, "w": 9, "h": 9 }));
+        keep_hidden(&held, &mut seen);
+        let mut want = held[0].clone();
+        want["x"] = json!(80);
+        assert_eq!(seen, [want], "moved, whole, and none of the guest's own");
     }
 
     #[tokio::test]

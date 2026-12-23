@@ -1740,6 +1740,7 @@ html[data-splash="out"] :is(#root, .mz-overlay) { transition: opacity 260ms cubi
 .mz-gc-run, .mz-gc-chat::after { z-index: 2; }
 :is([data-cards="chat"] *, .mz-gc-chat) > .mz-far { --on: var(--gc-text); --mute: color-mix(in srgb, var(--gc-text) 80%, var(--gc-fill)); --ground: var(--gc-fill); }
 [data-cards="chat"] .mz-auto > .mz-far { --on: var(--color-text); } /* one that ran well is not over */
+.mz-far-strip { display: flex; height: max(7px, .7em); border-radius: 3px; overflow: hidden; background: color-mix(in srgb, var(--on) 12%, transparent); } .mz-far-strip i { flex: 1 1 0; min-width: 0; } /* who spoke when, in a notebook too far out for its card */
 .mz-far-top, .mz-far-foot { display: flex; flex-direction: column; gap: var(--fgap); min-width: 0; } .mz-far-foot:empty { display: none; }
 .mz-far[data-lines="0"] { justify-content: center; }
 .mz-far-top > .mz-gc-chip { align-self: flex-start; box-sizing: border-box; max-width: 100%; height: 1.5em; padding: 0 .4em 0 .3em; font-size: var(--fs); }

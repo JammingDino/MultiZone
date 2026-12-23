@@ -5,18 +5,19 @@ import { addGroups, addSections, findAdds, findRows, landing } from "../src/comp
 
 const data = {
   chats: [{ id: "old", title: "Release notes", updatedAt: 1 }, { id: "new", title: "", updatedAt: 9 }, ...Array.from({ length: 20 }, (_, i) => ({ id: `c${i}`, title: `Chat ${i}`, updatedAt: 2 }))],
-  goals: [{ id: "g", title: "Ship the release", itemsTotal: 5, itemsMerged: 2 }], autos: [], projects: [{ id: "p", name: "House", updatedAt: 1 }],
+  goals: [{ id: "g", title: "Ship the release", itemsTotal: 5, itemsMerged: 2 }], autos: [], notes: [{ id: "n1", title: "Site visit", audioMs: 2520000, createdAt: 1 }, { id: "n2", title: "Pump sync", audioMs: 0, createdAt: 5 }], projects: [{ id: "p", name: "House", updatedAt: 1 }],
   tabs: [{ id: "@settings:usage", label: "Usage" }], front: { title: "Release notes" },
 };
 const cards = (g) => g.flatMap((x) => x.cards), keys = (g) => cards(g).map((c) => c.key);
 
 test("every kind of thing is in the list, chats newest first", () => {
   const g = addGroups(data);
-  assert.deepEqual(keys(g), ["new-chat", "chat", "goal", "new-auto", "auto", "fill", "window", "w-chats", "w-needs", "w-spend", "w-goals-week", "w-goal", "note", "calc", "graph", "page", "frame"]);
+  assert.deepEqual(keys(g), ["new-chat", "chat", "goal", "new-auto", "auto", "new-notebook", "notebook", "fill", "window", "w-chats", "w-needs", "w-spend", "w-goals-week", "w-goal", "note", "calc", "graph", "page", "frame"]);
   const rows = (k) => cards(g).find((c) => c.key === k).pick.rows;
   assert.deepEqual([rows("chat")[0].label, rows("chat").length, rows("chat").at(-1).id], ["Untitled chat", 22, "old"]);
   assert.deepEqual(rows("window").map((r) => r.id), ["@ws:terminals", "@ws:browser", "@ws:files", "goal:all", "@settings:automations", "@settings:usage"]);
   assert.equal(rows("goal")[0].hint, "2 of 5");
+  assert.deepEqual(rows("notebook").map((r) => [r.id, r.hint]), [["n2", undefined], ["n1", "42 min"]], "recordings, newest first");
 });
 
 test("a friend's board takes none of this app's own things; no chat in front, no terminal", () => {

@@ -714,7 +714,7 @@ function paintOne(ctx: CanvasRenderingContext2D, it: BoardItem, ink: string, uni
   else if (it.t === "graph") paintGraph(ctx, it, ink);
   else if (it.t === "chat") paintChat(ctx, it, ink);
   else if (it.t === "goal" || it.t === "auto") paintGoal(ctx, it, ink);
-  else if (it.t === "widget" || it.t === "window") paintUnder(ctx, it, ink); // the window lays the widget or window over it
+  else if (it.t === "widget" || it.t === "window" || it.t === "notebook") paintUnder(ctx, it, ink); // the window lays the widget, window or notebook over it
   else if (it.t === "math") { ctx.fillStyle = colourOf(it.c, ink); ctx.font = `italic ${it.size}px serif`; ctx.textBaseline = "top"; it.s.split("\n").forEach((l, i) => ctx.fillText(l, it.x, it.y + i * it.size * 1.25)); } // the page typesets it over the canvas; a picture of the board shows its TeX
   else paintImage(ctx, it, isLight(ink) === true);
 }

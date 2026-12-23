@@ -876,6 +876,8 @@ fn invoke_handler() -> impl Fn(tauri::ipc::Invoke) -> bool + Send + Sync + 'stat
         notebook::get_notebook,
         notebook::create_notebook,
         notebook::update_notebook,
+        notebook::place_notebook_card,
+        notebook::lay_out_notebook,
         notebook::delete_notebook,
         notebook::set_notebook_audio,
         notebook::get_notebook_audio,

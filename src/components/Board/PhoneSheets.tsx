@@ -1,4 +1,4 @@
-import { useEffect, useState, type ReactNode } from "react";
+import { useEffect, useRef, useState, type ReactNode } from "react";
 import { ChevronsLeft } from "lucide-react";
 import { whenSeen } from "@/lib/appActivity";
 import * as api from "@/lib/tauri";
@@ -13,8 +13,11 @@ import type { CardRow } from "./chatCards";
 /** A screen over the board with a clear way back. */
 export function Sheet({ title, sub, onClose, children }: { title: string; sub?: string; onClose: () => void; children: ReactNode }) {
   useBackDismiss(true, onClose);
+  const pressed = useRef(false); // the tap that opened this ends in a click on whatever is under the finger now: not ours
+  const box = useRef<HTMLDivElement>(null);
+  useEffect(() => { if (!box.current?.contains(document.activeElement)) box.current?.focus({ preventScroll: true }); }, []); // so Escape is heard
   return (
-    <div role="dialog" aria-label={title} className="mz-sheet pointer-events-auto" onKeyDown={(e) => { e.stopPropagation(); if (e.key === "Escape") onClose(); }}>
+    <div ref={box} tabIndex={-1} role="dialog" aria-label={title} className="mz-sheet pointer-events-auto outline-none" onPointerDownCapture={() => { pressed.current = true; }} onClickCapture={(e) => { if (e.detail && !pressed.current) { e.stopPropagation(); e.preventDefault(); } }} onKeyDown={(e) => { e.stopPropagation(); if (e.key === "Escape") onClose(); }}>
       <header>
         <button type="button" onClick={onClose} aria-label="Back to the board"><ChevronsLeft size={18} />Board</button>
         <div><b>{title}</b>{sub && <i>{sub}</i>}</div>

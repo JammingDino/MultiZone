@@ -316,7 +316,7 @@ there is no room beside it (a phone), to drag from by mouse, pen or finger. `boa
 `boardAddShown` brings it out or puts it away; both over the settings API, which also opens and closes the pop-up on the board in front.
 
 **Settings -> Boards** (app settings, over `PATCH /api/settings/app_settings`): `boardRightClick`, `boardTool`,
-`boardColour`, `boardSize` (0-4: fine, medium, thick, bold, marker), `boardPressure` (on or off), `boardPressureAmount` (0-0.95, 0.6), `boardOpacity` and `boardHighlighterOpacity` (0.1-1; what a board's pens start with), `boardNotebookShown` (on or off) and `boardNotebookSide` (left or right), `boardSmoothing` (0-1), `boardHoldMs` (0 = never snap),
+`boardColour`, `boardSize` (0-4: fine, medium, thick, bold, marker), `boardPressure` (on or off), `boardPressureAmount` (0-0.95, 0.6), `boardOpacity` and `boardHighlighterOpacity` (0.1-1; what a board's pens start with), `boardSmoothing` (0-1), `boardHoldMs` (0 = never snap),
 `boardScribbleErase`, `boardWheel` (`pan`|`zoom`), `boardHoldPen` (a held pen opens the menu too, on),
 `boardHoldDelay` (200-1500 ms, 500), `boardToolsShown`, `boardStyleShown`, `boardTopShown`, `boardBottomShown`, `boardClear` (panels folded away; a phone shows one bar while `boardToolsShown` or `boardBottomShown` is on), `boardStyleMore` (the style details beside the colours, off; on a narrower board they close when another panel opens), `boardControlSize` (0 = by screen, else a factor), `boardStickyTools` (keep a shape tool after drawing, on), and for new boards `boardPaper`, `boardPaperColor`; `boardTouch` (`auto`|`draw`|`pan`) is for every board. New
 boards made over the API or by an agent take the paper, colour and finger setting too. Defaults are today's, except right

@@ -25,7 +25,7 @@ import { isLockedNow, useChatLocks } from "@/lib/chatLock";
 import * as api from "@/lib/tauri";
 import { isNotFound } from "@/lib/goneIsDone";
 import { bounds, rowsOf, type View } from "@/lib/board";
-import type { BoardAuto, BoardChat, BoardGoal, BoardItem, BoardWidget, BoardWindow, Chat, Message, Trigger, TriggerInput, TriggerRun, WidgetFilter } from "@/lib/types";
+import type { BoardAuto, BoardChat, BoardGoal, BoardItem, BoardNotebook, BoardWidget, BoardWindow, Chat, Message, Trigger, TriggerInput, TriggerRun, WidgetFilter } from "@/lib/types";
 import { ChatReads, askReach, usedBox, CARD_RADIUS, GOAL_HEAD, LIVE_DEFAULT, NEEDS_MIN, READ_MIN, reviewPlaces, reviewReads, reviewWord, roomUnder, through, type ReviewKind, charsFor, chipWord, finishedStatus, gistOf, farTall, goalLayout, goalLines, inSight, isFar, joinRows, levelOf, localDay, money, spendDays, spendToday, stateOf, subState, tailOf, toolWord, waitingSize, whenWord, widgetRows, widgetTitle, windowChat, windowOf, ripen, type CardState, type ItemStatus, type WidgetChat } from "@/lib/gridCards";
 import { askedOf, onePress } from "@/components/Message/visuals/families";
 import { LOOK_RADIUS, lookOf, paletteOf, wearTheme, wornLook } from "@/lib/gridTheme";
@@ -35,6 +35,10 @@ import { textOf } from "@/lib/grouping";
 import { appActivity, onAppActivity, whenSeen } from "@/lib/appActivity";
 import { WIDGET_ICON, drawChip, drawFace, drawFar, drawWidgetFace, el, makeFace, makeWidgetFace, mark, type Act, type Ask, type Face, type FarWords, type WidgetFace, type WidgetWords } from "./cardFace";
 import { threadIn } from "./CardThread";
+import { STATUS, busy, gist, isRec, lasts, lengthOf, noTranscriber, tierOf, writtenUp } from "@/lib/notebookCard";
+import { noteOf, noteWatch, seenNote } from "@/lib/notebooks";
+import { pageRecs } from "@/lib/notebookRec";
+import type { NoteHandle } from "./notebook/card";
 import { HEAD as FLOW_HEAD, NODE, anchor, fromTrigger, nameOf, places } from "./flow/model";
 import { didOf } from "./flow/run";
 import { APPROVAL_ATTR } from "@/lib/approvalHere";
@@ -85,6 +89,10 @@ type Box = { x: number; y: number; w: number; h: number };
  * into `body`, which is scaled by `zoom.z` (told as the frame is laid out, never on the way there). */
 export interface FlowHost { key: string; it: BoardAuto; body: HTMLDivElement; zoom: { z: number; sub: (f: () => void) => () => void } }
 interface AutoEl { key: string; it: BoardAuto; z: number; el: HTMLDivElement; head: HTMLDivElement; L: Layer | null; drawn: string; on: boolean; host: FlowHost; told: Set<() => void> }
+/** A meeting notebook over the board (docs/NOTEBOOK.md): its name and strip far out; nearer, the board puts the notebook itself
+ * (notebook/card.tsx) into `body`, told how big it is on screen as it is laid out, never on the way there. */
+export interface NoteHost { key: string; it: BoardNotebook; body: HTMLDivElement; size: { now: { w: number; h: number; tier: 0 | 1 | 2 }; sub: (f: () => void) => () => void }; has: { current: NoteHandle | null } }
+interface NoteEl { key: string; it: BoardNotebook; z: number; el: HTMLDivElement; L: Layer | null; drawn: string; on: boolean; host: NoteHost; told: Set<() => void>; hidden: boolean }
 /** A review card (step 5): what waits for your yes, beside the chat card or goal frame it belongs to (`of`), at `x, y, w, h`
  * on the board. Nothing of it is stored; it goes when it is answered. Drawn (`on`) only near the view and big enough on screen
  * to read; its body then holds the chat's own buttons (put in by the board through a portal). */
@@ -298,6 +306,7 @@ function autoFar(t: Trigger): FarWords {
   return { icon: AUTO_ICON, title: t.name || "Untitled automation", tone: t.enabled || live ? tone : "idle", word: `${t.enabled ? "On" : "Off"}, ${run ? (RUN_WORD[run.status] ?? run.status).toLowerCase() : "not run yet"}`,
     rows: f.steps.map((s) => { const d = did[s.id]; return { title: nameOf(f, s), state: STEP[d?.state ?? ""] ?? "idle", word: d?.word ?? "Not run yet" }; }) };
 }
+const NOTE_ICON = '<path d="M4 2.5h8.5v11H4z"/><path d="M2.5 5h2M2.5 8h2M2.5 11h2M7 5.5h3M7 8h3"/>';
 const AUTO_ICON = '<path d="M9 1.8 3.5 9h4l-.8 5.2L12.5 7h-4z"/>';
 /** The automation as a write to it: the same, so a change on the board changes only what it names. */
 export const inputOf = (t: Trigger): TriggerInput => ({ id: t.id, name: t.name, kind: t.kind, zoneId: t.zoneId, projectId: t.projectId, prompt: t.prompt, runName: t.runName, config: t.config, steps: t.steps, enabled: t.enabled,
@@ -334,6 +343,14 @@ function scrolls(t: EventTarget | null, stop: HTMLElement, dy: number): boolean 
     if (dy > 0 ? n.scrollTop + n.clientHeight < n.scrollHeight - 1 : n.scrollTop > 0) return true;
   }
   return false;
+}
+
+/** The wheel over a notebook's list: a spin that began there stays there past the list's end, or a fling to it would throw the board away. */
+let spun = -Infinity;
+function spins(ev: WheelEvent, stop: HTMLElement): boolean {
+  const own = scrolls(ev.target, stop, ev.deltaY) || (ev.timeStamp - spun < 200 && scrolls(ev.target, stop, -ev.deltaY)); // still the same spin, over a list
+  if (own) spun = ev.timeStamp;
+  return own;
 }
 
 let ruler: CanvasRenderingContext2D | null = null;
@@ -382,6 +399,9 @@ export class ChatCards {
   private autoEls = new Map<string, AutoEl>();
   private autoHeld = false;
   private onAuto = () => { for (const a of this.autoEls.values()) a.drawn = ""; if (this.autoEls.size) this.placeAutos(); };
+  private noteEls = new Map<string, NoteEl>();
+  private noteHeld = false; private noteTold: NoteEl[] = []; private noteRaf = 0;
+  private onNote = (id: string) => { for (const n of this.noteEls.values()) if (n.it.notebook === id && !n.hidden) this.noteFar(n); };
   private expanded = new WeakMap<BoardItem[], { v: number; out: BoardItem[] }>();
   private subs = new WeakMap<BoardGoal, { v: number; cards: BoardChat[] }>();
   private onGoal = () => { this.opts.redraw?.(); if (this.widgets.size) { this.wDirty = true; this.kick(); } if (this.wins.size) this.winsChanged(); };
@@ -419,6 +439,8 @@ export class ChatCards {
     widget?: (it: BoardWidget, filter: WidgetFilter) => void;
     /** The automation frames that have been near the view: the board puts a flow editor into each body. */
     flows?: (hosts: FlowHost[]) => void;
+    /** The notebooks that have been near the view: the board puts each one's card into its body. */
+    notes?: (hosts: NoteHost[]) => void;
     /** A window's "open beside the board": its tab in a pane (a workspace section about chat `chat`). */
     openTab?: (tab: string, chat: string) => void;
   }) {
@@ -431,6 +453,8 @@ export class ChatCards {
     this.unsub.push(() => weekWatch.delete(onWeek));
     autoWatch.add(this.onAuto);
     this.unsub.push(() => autoWatch.delete(this.onAuto));
+    noteWatch.add(this.onNote);
+    this.unsub.push(() => noteWatch.delete(this.onNote));
     const onSpend = () => { if (this.widgets.size) { this.wDirty = true; this.kick(); } };
     spendWatch.add(onSpend);
     this.unsub.push(() => spendWatch.delete(onSpend));
@@ -517,9 +541,9 @@ export class ChatCards {
     this.scale();
     const v = this.own(view), W = cw / this.ui, H = ch / this.ui;
     if (W !== this.W || H !== this.H) { this.W = W; this.H = H; this.moved = performance.now(); this.kick(); }
-    if (!this.L && items !== this.items && items.some((it) => it.t === "goal" || it.t === "widget" || it.t === "window" || it.t === "auto")) { this.V = { ...v }; this.L = this.layer(v); } // a frame to lay out before any card
+    if (!this.L && items !== this.items && items.some((it) => it.t === "goal" || it.t === "widget" || it.t === "window" || it.t === "auto" || it.t === "notebook")) { this.V = { ...v }; this.L = this.layer(v); } // a frame to lay out before any card
     if (items !== this.items) this.setItems(items);
-    if (!this.cards.size && !this.goalEls.size && !this.widgets.size && !this.wins.size && !this.autoEls.size) return;
+    if (!this.cards.size && !this.goalEls.size && !this.widgets.size && !this.wins.size && !this.autoEls.size && !this.noteEls.size) return;
     if (!same(this.V, v)) {
       this.V = { ...v };
       this.moved = performance.now();
@@ -534,6 +558,7 @@ export class ChatCards {
     }
     if (this.goalEls.size && (where || this.goalHeld)) { this.goalHeld = !!where; this.placeGoals(where); }
     if (this.autoEls.size && (where || this.autoHeld)) { this.autoHeld = !!where; this.placeAutos(where); }
+    if (this.noteEls.size && (where || this.noteHeld)) { this.noteHeld = !!where; this.placeNotes(where); }
     if (this.revs.size && (where || this.revHeld)) { this.revHeld = !!where; this.placeReviews(where); }
     if (this.widgets.size && (where || this.wHeld)) { this.wHeld = !!where; this.placeWidgets(where); }
     if (this.wins.size && (where || this.winHeld)) {
@@ -546,6 +571,7 @@ export class ChatCards {
   /** Behind another tab: nothing is drawn or updated until it is back. */
   sleep(on: boolean) {
     this.asleep = on;
+    for (const n of this.noteEls.values()) seenNote(n, on || n.hidden ? null : n.it.notebook);
     if (on) { cancelAnimationFrame(this.raf); window.clearTimeout(this.timer); this.raf = this.timer = 0; this.hush(); this.stopCamera(); }
     else { for (const c of this.cards.values()) c.want = true; this.V = null; }
   }
@@ -555,6 +581,8 @@ export class ChatCards {
     this.unsub.forEach((u) => u());
     this.goalEls.clear();
     this.autoEls.clear();
+    for (const n of this.noteEls.values()) seenNote(n, null);
+    this.noteEls.clear(); cancelAnimationFrame(this.noteRaf);
     this.widgets.clear();
     this.stopCamera();
     this.wins.clear();
@@ -590,7 +618,7 @@ export class ChatCards {
   /** The item drawn at board point (x, y) below its own place there. */
   grownAt(x: number, y: number): BoardItem | undefined {
     const z = this.V?.z ?? 1;
-    return this.items?.find((it) => (it.t === "auto" ? isFar(NODE.w, z) : ((it.t === "chat" && !it.sub) || it.t === "widget" || it.t === "window") && it.w * z < TILE_W) && x >= (it as Box).x && x <= (it as Box).x + (it as Box).w && y > (it as Box).y + (it as Box).h && y <= (it as Box).y + this.tall((it as Box).w * z, (it as Box).h * z, z) / z);
+    return this.items?.find((it) => (it.t === "auto" ? isFar(NODE.w, z) : ((it.t === "chat" && !it.sub) || it.t === "widget" || it.t === "window" || it.t === "notebook") && it.w * z < TILE_W) && x >= (it as Box).x && x <= (it as Box).x + (it as Box).w && y > (it as Box).y + (it as Box).h && y <= (it as Box).y + this.tall((it as Box).w * z, (it as Box).h * z, z) / z);
   }
   /** The waiting card drawn at screen point (x, y), where it is bigger than its place on the board. */
   waitingAt(px: number, py: number): BoardChat | undefined {
@@ -602,8 +630,8 @@ export class ChatCards {
     this.items = items;
     const nth = new Map<string, number>(), keep = new Set<string>(), fresh: string[] = [];
     let moved = 0;
-    const keepG = new Set<string>(), keepW = new Set<string>(), keepN = new Set<string>(), keepA = new Set<string>();
-    let flows = false;
+    const keepG = new Set<string>(), keepW = new Set<string>(), keepN = new Set<string>(), keepA = new Set<string>(), keepB = new Set<string>();
+    let flows = false, notes = false;
     items.forEach((it, z) => {
       if (it.t === "auto") {
         const n = nth.get("a:" + it.trigger) ?? 0; nth.set("a:" + it.trigger, n + 1);
@@ -613,6 +641,16 @@ export class ChatCards {
         if (ae.it !== it) { ae.it = it; ae.drawn = ""; ae.host = { ...ae.host, it }; flows ||= ae.on; }
         ae.z = z; ae.el.style.zIndex = String(z);
         this.autoEls.set(key, ae);
+        return;
+      }
+      if (it.t === "notebook") {
+        const n = nth.get("b:" + it.notebook) ?? 0; nth.set("b:" + it.notebook, n + 1);
+        const key = `b:${it.notebook}|${n}`;
+        keepB.add(key);
+        const ne = this.noteEls.get(key) ?? this.makeNote(key, it, z);
+        if (ne.it !== it) { ne.it = it; ne.host = { ...ne.host, it }; notes ||= ne.on; }
+        if (ne.z !== z) { ne.z = z; ne.el.style.zIndex = String(z); }
+        this.noteEls.set(key, ne);
         return;
       }
       if (it.t === "window") {
@@ -665,10 +703,13 @@ export class ChatCards {
     for (const [k, g] of this.goalEls) if (!keepG.has(k)) { g.el.remove(); this.goalEls.delete(k); }
     for (const [k, a] of this.autoEls) if (!keepA.has(k)) { a.el.remove(); this.autoEls.delete(k); flows ||= a.on; }
     if (flows) this.emitFlows();
+    for (const [k, n] of this.noteEls) if (!keepB.has(k)) { n.el.remove(); seenNote(n, null); this.noteEls.delete(k); notes ||= n.on; }
+    if (notes) this.emitNotes();
     for (const [k, w] of this.widgets) if (!keepW.has(k)) { w.el.remove(); this.widgets.delete(k); }
     for (const [k, w] of this.wins) if (!keepN.has(k)) { w.el.remove(); this.wins.delete(k); if (this.camera?.l.key === k) this.stopCamera(); }
     if (this.goalEls.size) this.placeGoals();
     if (this.autoEls.size) this.placeAutos();
+    if (this.noteEls.size) this.placeNotes();
     if (this.widgets.size) this.placeWidgets();
     if (this.wins.size) { this.placeWins(); this.wantRipe = true; }
     if (this.live.some((l) => !keep.has(l.key))) { for (const l of this.live.filter((l) => !keep.has(l.key))) this.dropLive(l); this.emitLive(); }
@@ -762,7 +803,7 @@ export class ChatCards {
     return { ...b, S, near: b.near || early, at: (x: number, y: number) => (S === L ? `translate(${Math.round(x)}px,${Math.round(y)}px)` : `translate(${p.x + x * p.k}px,${p.y + y * p.k}px) scale(${p.k})`) };
   }
   /** Everything but the chat cards, in the current layer: frames, review cards, widgets and windows. */
-  private placeFrames() { this.placeGoals(); this.placeAutos(); this.placeReviews(); this.placeWidgets(); this.placeWins(); }
+  private placeFrames() { this.placeGoals(); this.placeAutos(); this.placeNotes(); this.placeReviews(); this.placeWidgets(); this.placeWins(); }
 
   /** Lays card `c` out in the current layer (as `into` when it is a moved copy, in the hand). */
   private place(c: Card, into: Card = c) {
@@ -1050,6 +1091,7 @@ export class ChatCards {
   /** Whether goal, automation or widget `it` shows only its summary from here, or card `it` is one of such a goal's, which stands for it. */
   summed(it: BoardItem): boolean {
     if (it.t === "widget") return [...this.widgets.values()].some((w) => w.it === it && !w.lv);
+    if (it.t === "notebook") return [...this.noteEls.values()].some((n) => n.it === it && !n.host.size.now.tier);
     const f = it.t === "chat" ? it.sub?.of : it;
     return !!f && (f.t === "goal" ? [...this.goalEls.values()].some((g) => g.far && g.it === f) : f.t === "auto" && [...this.autoEls.values()].some((a) => a.it === f && !!a.el.dataset.far));
   }
@@ -1251,6 +1293,60 @@ export class ChatCards {
   }
   /** Whether automation `id` is on, as last read. */
   autoOn(id: string): boolean { return !!autoFor(id).t?.enabled; }
+
+  // ── Meeting notebooks ──
+
+  private makeNote(key: string, it: BoardNotebook, z: number): NoteEl {
+    const e = el("div", "mz-gc mz-wg mz-nb"), body = el("div", "nb-host"), told = new Set<() => void>();
+    e.append(body); e.style.zIndex = String(z); e.setAttribute("role", "group"); e.dataset.tone = "idle";
+    body.addEventListener("wheel", (ev) => { if (!ev.ctrlKey && !ev.metaKey && spins(ev, body)) return; ev.preventDefault(); this.opts.wheel?.(ev); }, { passive: false });
+    for (const t of ["touchstart", "touchmove", "touchend", "touchcancel"] as const) body.addEventListener(t, this.twoFingers, { passive: false });
+    return { key, it, z, el: e, L: null, drawn: "", on: false, told, hidden: true, host: { key, it, body, size: { now: { w: 0, h: 0, tier: 0 }, sub: (f) => { told.add(f); return () => void told.delete(f); } }, has: { current: null } } };
+  }
+  private emitNotes() { this.opts.notes?.([...this.noteEls.values()].filter((n) => n.on).map((n) => n.host)); }
+  /** What the board can ask of card `it` (its menu, a file dropped on it). */
+  noteOn(it: BoardItem) { return [...this.noteEls.values()].find((n) => n.it === it)?.host.has.current ?? null; }
+
+  /** Each notebook over the board in the current layer: its box, and how big it is, told to its card one a frame. */
+  private placeNotes(where?: (it: BoardItem) => BoardItem) {
+    const L = this.L;
+    if (!L) return;
+    let fresh = false;
+    for (const n of this.noteEls.values()) {
+      if (n.L !== L) { L.el.append(n.el); n.L = L; }
+      const st = n.el.style, { sx, sy, sw, sh: own, near, seen, S, at } = this.spot(n.el, (where ? where(n.it) : n.it) as BoardNotebook, n.hidden);
+      seenNote(n, seen ? n.it.notebook : null);
+      st.display = near ? "" : "none"; n.hidden = !near;
+      if (!near) continue;
+      const tier = tierOf(sw, own), sh = tier ? own : this.tall(sw, own, S.z);
+      st.transform = at(sx, sy);
+      st.width = `${Math.round(sw)}px`; st.height = `${Math.round(sh)}px`;
+      st.borderRadius = `${Math.min(LOOK_RADIUS[wornLook] * S.z, sw / 4, sh / 4, LOOK_RADIUS[wornLook] + 2).toFixed(1)}px`;
+      if (tier && !n.on) n.on = fresh = true;
+      const was = n.host.size.now;
+      if (was.tier !== tier || Math.abs(was.w - sw) > (where ? 8 : 0.5) || Math.abs(was.h - sh) > (where ? 8 : 0.5)) {
+        n.host.size.now = { w: sw, h: sh, tier };
+        if (!this.noteTold.includes(n)) this.noteTold.push(n);
+      }
+      this.noteFar(n);
+      this.probe.changed = true;
+    }
+    if (fresh) this.emitNotes();
+    if (this.noteTold.length) this.tellNotes();
+  }
+  private tellNotes = () => { cancelAnimationFrame(this.noteRaf); this.noteTold.shift()?.told.forEach((f) => f()); if (this.noteTold.length) this.noteRaf = requestAnimationFrame(this.tellNotes); };
+
+  /** Too far out for its card: its name, how it is and its strip. And what a screen reader hears of it at any size. */
+  private noteFar(n: NoteEl) {
+    const { nb, full, gone } = noteOf(n.it.notebook), keep = n.it.keep, { w, h, tier } = n.host.size.now, title = nb?.title ?? keep?.title ?? "Notebook";
+    const ms = nb ? (full ? lengthOf(nb) : Math.max(nb.audioMs, keep?.ms ?? 0)) : keep?.ms ?? 0, up = writtenUp(nb, keep), rec = !!nb && isRec(nb, pageRecs()), unsaved = !!pageRecs().get(n.it.notebook)?.src;
+    const tone: CardState = rec || (nb && busy(nb.status)) ? "working" : unsaved || nb?.status === "failed" ? "failed" : "idle";
+    const word = rec ? "Recording" : unsaved ? "Not saved yet" : nb?.error && noTranscriber(nb.error) ? "Not transcribed" : nb ? STATUS[nb.status] : "";
+    n.el.setAttribute("aria-label", `Meeting notebook: ${title}${word ? `, ${word.toLowerCase()}` : ms ? `, ${lasts(ms)}` : ""}`);
+    n.el.dataset.tone = tone; if (rec) n.el.dataset.rec = ""; else delete n.el.dataset.rec;
+    const far: FarWords | null = tier ? null : { icon: NOTE_ICON, title, tone, word: word || undefined, strip: keep?.strip, now: gist(up?.summary, up?.todos.length ?? 0) || (word ? undefined : ms || gone ? undefined : "Nothing recorded yet"), sub: ms ? lasts(ms) : undefined };
+    drawFar(n.el, far, Math.round(w), Math.round(h));
+  }
 
   // ── Widgets (step 7) ──
 

@@ -67,11 +67,6 @@
   "round",
   "chisel"
  ],
- "boardNotebookShown": "boolean",
- "boardNotebookSide": [
-  "left",
-  "right"
- ],
  "boardOpacity": "number",
  "boardPaper": [
   "plain",
@@ -183,6 +178,7 @@
  "memoryTopicLimit": "number",
  "modelPrices": "object",
  "notebookLiveWords": "boolean",
+ "notebookPages": "boolean",
  "notebookProviderSpeakers": "boolean",
  "notebookSttModel": "string",
  "notebookSttProviderId": "string",
