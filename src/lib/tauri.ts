@@ -10,7 +10,7 @@ import { goneIsDone, settledIsDone } from "@/lib/goneIsDone";
 import { ownWrites } from "@/lib/ownWrites";
 import type { ProcessUse } from "@/lib/idleUse";
 import type { PdfReadPage } from "@/lib/pdf";
-import type { RecEvent } from "@/lib/boardPages";
+import { wellFormed, type RecEvent } from "@/lib/boardPages";
 import type {
   Board,
   Notebook,
@@ -534,7 +534,7 @@ export const takeOffChatHandover = (chatId: string, key: string) => invoke<impor
 export const connectBoardArrow = (boardId: string, item: string, on = true) => invoke<{ arrow: string; id: string; key: string; chat: string; connected: boolean }>("connect_board_arrow", { boardId, item, on });
 /** `source` names the window that saved, so it skips reloading its own strokes. */
 export const updateBoard = (boardId: string, patch: { title?: string; items?: BoardItem[]; /** instead of `items`, with `baseRev`: what changed (lib/boardPages.ts deltaOf); the answer then has no items */ itemsDelta?: ([number, number] | BoardItem | string)[]; /** how many items it counts from: refused when the app has another number */ itemsOf?: number; paper?: BoardPaper; paperColor?: string; touch?: "draw" | "pan"; pressure?: "light" | "normal" | "firm"; unit?: BoardUnit; scale?: number; pages?: { id: string; name: string }[]; /** the updatedAt this was made from: refused as "stale:" if the board changed since */ baseRev?: number }, source?: string) =>
-  invoke<Board>("update_board", { boardId, ...patch, knows: BOARD_KNOWS, source });
+  invoke<Board>("update_board", { boardId, ...wellFormed(patch), knows: BOARD_KNOWS, source });
 /** The same save with its `itemsDelta` written out already, as JSON text (lib/boardPages.ts packBlob): many changed items, sent without being written out again. */
 export const updateBoardWritten = (boardId: string, itemsDelta: Blob, rest: { itemsOf: number; pages: { id: string; name: string }[]; baseRev: number }, source?: string) =>
   invokeJson<Board>("update_board", "update_board_json", { boardId }, new Blob([`{"boardId":${JSON.stringify(boardId)},"source":${JSON.stringify(source ?? null)},"itemsDelta":`, itemsDelta, `,${JSON.stringify(rest).slice(1)}`]));

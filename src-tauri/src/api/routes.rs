@@ -456,9 +456,9 @@ pub const ROUTES: &[RouteDef] = &[
     r("DELETE", "/api/chats/:id/handover/:key", "Take one off the chat's next message, as it is now (the chip's x); it comes back once what it hands over changes. Answers the list, as GET /api/chats/:id/handover; 404 when nothing goes as that key"),
     r("POST", "/api/boards/:id/arrows/:item/connect", "Connect an arrow into a chat card (item: \"#n\" as board_read numbers it, or its id), the board owner's yes that it hands what it starts on to that chat's next message; {on: false} makes it a line again. An arrow drawn in the window into a card is connected already; one an agent (board_write) or a guest draws stays a line until this, and their saves can't connect one. Only an arrow whose head is on a chat card connects (400 otherwise). {arrow, id, key, chat, connected}"),
     r("POST", "/api/boards/import-dpo", "Read a Workings .dpo or .board file into a new board: {path (absolute), projectId?}. Maps strokes (highlighters too), rect, ellipse, line and arrow shapes, text, notes, pictures, flow-chart nodes and edges, frames (as frames: a named rectangle that Present steps through; the first one's paper), and calculations as text. Answers {board, imported, dropped: {type: count}} so what was left out is named. 400 for a file that is not a board. 201"),
-    r("GET", "/api/boards/:id/versions", "A board's history, newest first: [{id, createdAt (ms), label, items (a count)}]. A version is kept before the first save after five quiet minutes (20 at most), and before a restore"),
+    r("GET", "/api/boards/:id/versions", "A board's history, newest first: [{id, createdAt (ms), label, items (a count)}]. A version is kept before the first save after five quiet minutes, and before a restore; those are thinned out by age (60 at most), and one you named stays"),
     r("POST", "/api/boards/:id/versions", "Keep the board as it is now as a named version: {label?}. Answers {versions}; nothing new when it matches the last one"),
-    r("POST", "/api/boards/:id/versions/:versionId/restore", "Put a version back (answers the board); the board as it was is kept first, so a restore can itself be restored. Open tabs reload. 404 for an unknown version"),
+    r("POST", "/api/boards/:id/versions/:versionId/restore", "Put a version back (answers the board); the board as it was is kept first, so a restore can itself be restored. Open tabs reload. 400 on a joined board (open the version as a new board instead). 404 for an unknown version"),
     r("POST", "/api/boards/:id/versions/:versionId/copy", "Open a version as a new board beside this one: {title?} (default: the title and \"(an earlier version)\"). Answers the new board; this board is left as it is. 404 for an unknown version"),
     r("POST", "/api/boards/:id/copy", "Make an editable copy of a joined board whose share has ended: a new, ordinary local board of yours (the title and \" (copy)\", the items, pages, paper and units; no link to the host, no guest token, no file paths). The joined board is left as it is. Answers the new board. 400 for a board that is not joined, or whose share is still live"),
     r("GET", "/api/boards/:id/audio", "The sound recorded with a board: {mime, ms, src (a data URL), events}. Strokes drawn while recording carry `at` (ms into the sound); the board's Play button replays them in time with it. 404 when there is none"),
@@ -3788,8 +3788,9 @@ pub async fn list_boards(State(st): State<ApiState>, Query(q): Query<std::collec
     Ok(Json(commands::boards::list(&st.db, q.get("projectId").map(String::as_str)).await?).into_response())
 }
 
-pub async fn create_board(State(st): State<ApiState>, Json(body): Json<Value>) -> ApiResult<Response> {
+pub async fn create_board(State(st): State<ApiState>, agent: Option<axum::Extension<crate::api::FromAgent>>, Json(mut body): Json<Value>) -> ApiResult<Response> {
     commands::boards::check_sent(&st.db, None, &body).await?;
+    if agent.is_some() { commands::boards::from_agent(&st.db, None, &mut body).await?; }
     let b = commands::boards::create(&st.db, &body).await?;
     commands::boards::announce(&st.app, &b.id, false, None);
     Ok((StatusCode::CREATED, Json(b)).into_response())
@@ -3809,8 +3810,9 @@ pub async fn board_put_picture(State(st): State<ApiState>, Path(id): Path<String
     Ok(Json(commands::boards::put_picture(&st.db, &id, body["src"].as_str().unwrap_or("")).await?).into_response())
 }
 
-pub async fn update_board(State(st): State<ApiState>, Path(id): Path<String>, Json(body): Json<Value>) -> ApiResult<Response> {
+pub async fn update_board(State(st): State<ApiState>, agent: Option<axum::Extension<crate::api::FromAgent>>, Path(id): Path<String>, Json(mut body): Json<Value>) -> ApiResult<Response> {
     commands::boards::check_sent(&st.db, Some(&id), &body).await?;
+    if agent.is_some() { commands::boards::from_agent(&st.db, Some(&id), &mut body).await?; }
     let b = commands::boards::update(&st.db, &id, &body).await?;
     commands::boards::announce(&st.app, &b.id, false, body.get("source").and_then(Value::as_str));
     Ok(Json(b).into_response())
@@ -5842,6 +5844,7 @@ mod tests {
             ("import_settings", "agent_settings_check(&st, &prefs).await?"), ("import_settings", "agent_zone_fence_check(&st.db, &row.target_id,"), ("install_pack", "agent_zone_fence_check(&st.db, \"\","),
             ("patch_setting", "agent_patch_check(&st, &mut patch).await?"), ("agent_patch_check", "agent_settings_check(st, patch).await"), ("set_setting", "agent_row_check(&st, &value).await?"), ("agent_row_check", "agent_settings_check(st, &incoming).await"), ("upsert_zone", "agent_zone_check(&st.db, &mut body).await?"),
             ("agent_goal_check", "return Err(sandbox_refused("), ("agent_settings_check", "return Err(sandbox_refused(what))"), ("agent_settings_check", "reach_refused(incoming, &current)?"), ("agent_settings_check", "yes_skipped(incoming, &current)"),
+            ("create_board", "commands::boards::from_agent(&st.db, None, &mut body).await?"), ("update_board", "commands::boards::from_agent(&st.db, Some(&id), &mut body).await?"),
             ("list_dir", "agent_place_check(&st.db, &agent, &path).await?"), ("stat_path", "agent_place_check(&st.db, &agent, &path).await?"),
             ("upsert_library", "(entry.saved_here, entry.curated) = (false, false)"), ("start_chat_share", "agent_share_check(&st.db, &id, &b).await?"), ("update_chat_share", "agent_share_check(&st.db, &id, &b).await?"),
             ("start_board_share", "agent_share_check(&st.db, &id, &b).await?"), ("set_chat_guest_access", "if can_edit && agent.is_some()"),
