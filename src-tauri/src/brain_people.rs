@@ -512,7 +512,7 @@ pub async fn merge(db: &SqlitePool, from: &str, into: &str) -> AppResult<()> {
     if kinds[0] != kinds[1] {
         return Err(AppError::Invalid("a person and a topic cannot be merged".into()));
     }
-    let mut tx = db.begin().await?;
+    let mut tx = db.begin_with(crate::db::WRITE).await?;
     sqlx::query("UPDATE brain_entity_aliases SET entity_id = ?2 WHERE entity_id = ?1").bind(from).bind(into).execute(&mut *tx).await?;
     sqlx::query("UPDATE brain_mentions SET entity_id = ?2 WHERE entity_id = ?1").bind(from).bind(into).execute(&mut *tx).await?;
     sqlx::query("DELETE FROM brain_entities WHERE id = ?1").bind(from).execute(&mut *tx).await?;

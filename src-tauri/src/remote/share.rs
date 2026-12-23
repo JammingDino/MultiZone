@@ -254,7 +254,7 @@ pub async fn agent_cap(db: &SqlitePool, id: &str, cap_usd: Option<f64>) -> AppRe
         Some(s) => s.daily_cap_micros,
         None => default_cap_micros(db).await,
     };
-    if usd_to_micros(cap)? > most {
+    if crate::api::credentials::raises(Some(most), Some(usd_to_micros(cap)?)) {
         return Err(AppError::Invalid(format!("nothing was changed: a guest may spend up to ${} a day here, and raising that is the user's to do. Send that or less, or leave capUsd out", most as f64 / 1e6)));
     }
     Ok(())

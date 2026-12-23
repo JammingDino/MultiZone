@@ -280,7 +280,7 @@ pub async fn forget(db: &SqlitePool, id: &str) -> AppResult<()> {
         }
         Some(Some(_)) => {}
     }
-    let mut tx = db.begin().await?;
+    let mut tx = db.begin_with(crate::db::WRITE).await?;
     sqlx::query(&format!("INSERT OR IGNORE INTO forgotten_devices SELECT token_hash FROM paired_devices WHERE id = ?1 AND {REVOKED}"))
         .bind(id)
         .bind(BROWSER_IDLE_MS)

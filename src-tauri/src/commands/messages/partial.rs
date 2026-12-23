@@ -143,7 +143,7 @@ async fn put_back(db: &SqlitePool, row: Row) -> AppResult<()> {
 /// The message in and the kept copy out, both or neither. False: the message was there already.
 async fn insert(db: &SqlitePool, (id, chat, _, _, active, content, reasoning, at): &Row, zone: Option<&str>) -> AppResult<bool> {
     let parts = if content.is_empty() { vec![] } else { vec![ContentPart::Text { text: content.clone() }] };
-    let mut tx = db.begin().await?;
+    let mut tx = db.begin_with(crate::db::WRITE).await?;
     let added = sqlx::query(
         "INSERT OR IGNORE INTO messages (id, chat_id, role, content, reasoning, zone_id, active_zone_id, created_at)
          VALUES (?1, ?2, 'assistant', ?3, ?4, ?5, ?6, ?7)",

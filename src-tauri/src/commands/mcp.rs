@@ -88,7 +88,7 @@ pub async fn keep_mcp_tools(state: State<'_, AppState>, id: String, fingerprint:
 }
 
 async fn keep_tools(db: &SqlitePool, id: &str, fingerprint: Option<&str>, tool: Option<&str>) -> AppResult<()> {
-    let mut tx = db.begin().await?;
+    let mut tx = db.begin_with(crate::db::WRITE).await?;
     let tools: Vec<McpTool> = sqlx::query_as(&format!("SELECT {TOOL_COLS} FROM mcp_tools WHERE server_id = ?1 ORDER BY name")).bind(id).fetch_all(&mut *tx).await?;
     if fingerprint.is_some_and(|f| f != tools_fingerprint(&tools)) {
         return Err(AppError::Invalid("this server's tools changed since you looked at them; look again".into()));
@@ -223,7 +223,7 @@ pub async fn delete_mcp_server(state: State<'_, AppState>, id: String) -> AppRes
 /// tool list: a zone kept them enabled for a server that can never come back.
 /// Its `mcp_tools` rows cascade-delete via the FK. False when there was no such server.
 async fn delete_server(db: &SqlitePool, id: &str) -> AppResult<bool> {
-    let mut tx = db.begin().await?;
+    let mut tx = db.begin_with(crate::db::WRITE).await?;
     if sqlx::query("DELETE FROM mcp_servers WHERE id = ?1").bind(id).execute(&mut *tx).await?.rows_affected() == 0 {
         return Ok(false);
     }
@@ -690,6 +690,28 @@ mod tests {
             .unwrap();
         sync_tools(&db, "s1", &[tool("read", "reads")]).await.unwrap();
         assert_eq!(tool_names(&db).await, vec!["read"]);
+    }
+
+    /// The user agrees to a server's tools while something else is being saved: it waits its turn, and is kept.
+    #[tokio::test]
+    async fn agreeing_to_tools_waits_for_another_write() {
+        let dir = tempfile::tempdir().unwrap();
+        let how = sqlx::sqlite::SqliteConnectOptions::new().filename(dir.path().join("t.db")).create_if_missing(true).journal_mode(sqlx::sqlite::SqliteJournalMode::Wal);
+        let db = SqlitePool::connect_with(how).await.unwrap();
+        crate::db::MIGRATOR.run(&db).await.unwrap();
+        sqlx::query("INSERT INTO mcp_servers (id, name, transport, command, enabled, created_at, updated_at) VALUES ('s1', 'files', 'stdio', 'npx x', 1, 1, 1)").execute(&db).await.unwrap();
+        sync_tools(&db, "s1", &[tool("read", "reads")]).await.unwrap();
+        sync_tools(&db, "s1", &[tool("read", "reads, and more")]).await.unwrap();
+        let busy = db.begin_with(crate::db::WRITE).await.unwrap();
+        let agreeing = {
+            let db = db.clone();
+            tokio::spawn(async move { keep_tools(&db, "s1", None, None).await })
+        };
+        tokio::time::sleep(std::time::Duration::from_millis(300)).await;
+        busy.commit().await.unwrap();
+        agreeing.await.unwrap().unwrap();
+        assert!(changed_tools(&db, Some("s1")).await.unwrap().is_empty());
+        db.close().await;
     }
 
     /// A tool that says something else asks again, even one the server took away in between, until the user agrees to

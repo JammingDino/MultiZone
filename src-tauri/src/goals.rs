@@ -206,6 +206,9 @@ pub struct GoalInput {
     /// Start from a template (`GET /api/goal-templates`); what is given beside it wins. Its `{{blanks}}` come from `params`.
     pub template_id: Option<String>,
     pub params: Option<Value>,
+    /// The chat an agent asked from: its goal keeps to rules and limits no looser than there.
+    #[serde(skip)]
+    pub from_agent: Option<String>,
 }
 
 // ── Pure parts ───────────────────────────────────────────────────────────────
@@ -1133,6 +1136,9 @@ pub async fn create(app: &AppHandle, mut input: GoalInput) -> AppResult<Goal> {
         .map(String::from)
         .unwrap_or_else(|| clip(description.lines().next().unwrap_or("Goal"), 60));
     let project = project_of(db, input.project_id.as_deref().map(str::trim), &folder).await?;
+    if let Some(from) = &input.from_agent {
+        crate::api::credentials::work_filed(db, from, project.as_deref()).await?;
+    }
     let lead_zone = match input.lead_zone_id.clone().filter(|z| !z.is_empty()) {
         Some(z) => z,
         None => default_lead(db, project.as_deref(), !folder.as_os_str().is_empty())

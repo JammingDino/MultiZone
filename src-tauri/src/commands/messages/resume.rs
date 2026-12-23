@@ -652,35 +652,37 @@ pub async fn resumable(db: &SqlitePool, chat_id: &str) -> AppResult<(Interrupted
     Ok((i, held))
 }
 
-/// The turn to go on with, now this caller's alone, and what Stop sets.
-async fn claim(ctx: &EngineCtx, chat_id: &str, ov: &TurnOverride) -> AppResult<(Interrupted, Vec<LaneStop>, Arc<AtomicBool>)> {
+/// The turn to go on with, now this caller's alone for as long as it keeps the [`super::Held`].
+async fn claim(ctx: &EngineCtx, chat_id: &str, ov: &TurnOverride) -> AppResult<(Interrupted, Vec<LaneStop>, super::Held)> {
     // Checked and claimed under one lock: two resumes must not both run.
     let mut streams = ctx.active_streams.write().await;
     if streams.contains_key(chat_id) {
         return Err(AppError::Invalid("This chat is already running.".into()));
     }
-    let (i, held) = resumable(&ctx.db, chat_id).await?;
+    let (i, at_limit) = resumable(&ctx.db, chat_id).await?;
     let mut stops = stopped_lanes(&ctx.db, chat_id).await;
     // What the limit stopped waits until it is raised: run now, it would only stop again.
-    stops.retain(|l| !held && l.at_token_limit());
-    let cancel = Arc::new(AtomicBool::new(false));
-    streams.insert(chat_id.to_string(), cancel.clone());
+    stops.retain(|l| !at_limit && l.at_token_limit());
+    let held = super::hold(&ctx.active_streams, &mut streams, chat_id);
     super::note_watched(&ctx.db, chat_id, ov).await;
-    Ok((i, stops, cancel))
+    Ok((i, stops, held))
 }
 
 async fn resume_as(ctx: &EngineCtx, sink: &StreamSink, chat_id: &str, ov: TurnOverride) -> AppResult<()> {
     crate::chat_lock::ensure_open(&ctx.db, chat_id).await?;
-    let (i, mut sides, cancel) = claim(ctx, chat_id, &ov).await?;
+    let (i, mut sides, mut held) = claim(ctx, chat_id, &ov).await?;
+    held.tells(ctx, sink);
     crate::keep_alive::sync(sink.app(), &ctx.active_streams).await;
     // A guest's question goes on as the guest's turn (and never takes up the host's plan again).
-    let asked = match ov.guest {
+    let mut asked = match ov.guest {
         Some(_) => Ok(ov.guest.clone()),
         None => crate::remote::share::asked_again(&ctx.db, chat_id).await,
     };
     // Continuing a run the user stopped continues the plan that Stop stopped.
     if i.reason == "stopped" && matches!(asked, Ok(None)) {
-        crate::plans::resume_latest_stopped(&ctx.db, chat_id).await?;
+        if let Err(e) = crate::plans::resume_latest_stopped(&ctx.db, chat_id).await {
+            asked = Err(e);
+        }
     }
     // The chat's own answer is left alone when only other zones stopped at the limit.
     let own = sides.iter().position(|l| l.lane.is_none()).map(|n| sides.remove(n));
@@ -709,12 +711,12 @@ async fn resume_as(ctx: &EngineCtx, sink: &StreamSink, chat_id: &str, ov: TurnOv
         Ok(guest) => {
             let ov = TurnOverride { note, guest, ..ov };
             let _guest_turn = crate::remote::share::GuestTurn::enter(chat_id, ov.guest.as_ref());
-            run_lanes(ctx, sink, chat_id, primary.then_some(&ov), lanes, cancel.clone()).await
+            run_lanes(ctx, sink, chat_id, primary.then_some(&ov), lanes, held.cancel.clone()).await
         }
     };
-    // Before `end_turn` lets go of the chat, so a second Retry can't come between.
+    // Before `end` lets go of the chat, so a second Retry can't come between.
     give_back_if_not_started(&ctx.db, chat_id, &i.turn_id).await;
-    super::end_turn(ctx, sink, chat_id, cancel.load(std::sync::atomic::Ordering::SeqCst)).await;
+    held.end(ctx, sink).await;
     if let Err(e) = &result {
         sink.emit(chat_id, StreamPayload::Error { message: e.to_string() });
     }
@@ -749,11 +751,34 @@ mod tests {
         crate::events::record(&db, "w-resumed", Some("turn"), None, "turn_start", "", None).await;
         let ctx = EngineCtx { db, http: Default::default(), active_streams: Default::default(), tool_approvals: Default::default() };
         for (ov, nobody) in [(TurnOverride { unattended: true, autonomous: true, ..Default::default() }, true), (TurnOverride::default(), false)] {
-            claim(&ctx, "w-resumed", &ov).await.unwrap();
+            let _held = claim(&ctx, "w-resumed", &ov).await.unwrap();
             assert_eq!(super::super::nobody_watches("w-resumed"), nobody);
             assert!(claim(&ctx, "w-resumed", &ov).await.is_err(), "it runs already");
             ctx.active_streams.write().await.clear();
         }
+    }
+
+    /// Cut off in its setup, a Continue lets go of the chat, and the next one may start.
+    #[tokio::test]
+    async fn a_continue_that_dies_frees_its_chat() {
+        let db = SqlitePool::connect("sqlite::memory:").await.unwrap();
+        crate::db::MIGRATOR.run(&db).await.unwrap();
+        sqlx::query("INSERT INTO chats (id, title, created_at, updated_at) VALUES ('w-dies', 't', 0, 0)").execute(&db).await.unwrap();
+        sqlx::query("INSERT INTO messages (id, chat_id, role, content, created_at) VALUES ('m', 'w-dies', 'user', '[]', 1)").execute(&db).await.unwrap();
+        crate::events::record(&db, "w-dies", Some("turn"), None, "turn_start", "", None).await;
+        let ctx = EngineCtx { db, http: Default::default(), active_streams: Default::default(), tool_approvals: Default::default() };
+        let c = ctx.clone();
+        let died = tokio::spawn(async move {
+            let _claimed = claim(&c, "w-dies", &TurnOverride::default()).await.unwrap();
+            assert!(claim(&c, "w-dies", &TurnOverride::default()).await.is_err(), "it runs already");
+            panic!("in its setup");
+        });
+        assert!(died.await.unwrap_err().is_panic());
+        for _ in 0..200 {
+            if ctx.active_streams.read().await.is_empty() { break; }
+            tokio::time::sleep(std::time::Duration::from_millis(10)).await;
+        }
+        assert!(claim(&ctx, "w-dies", &TurnOverride::default()).await.is_ok());
     }
 
     #[tokio::test]
@@ -770,7 +795,7 @@ mod tests {
         assert!(share::asked_again(&db, "w-limit").await.is_err(), "shared, the limit holds");
         share::end(&db, "w-limit").await.unwrap();
         let ctx = EngineCtx { db, http: Default::default(), active_streams: Default::default(), tool_approvals: Default::default() };
-        claim(&ctx, "w-limit", &TurnOverride::default()).await.unwrap();
+        let _held = claim(&ctx, "w-limit", &TurnOverride::default()).await.unwrap();
         assert_eq!(share::asked_again(&ctx.db, "w-limit").await.unwrap().expect("Ana's turn").name, "Ana");
     }
 

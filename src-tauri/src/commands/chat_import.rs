@@ -432,7 +432,7 @@ pub async fn import_parsed(db: &SqlitePool, chats: Vec<ImpChat>, zone_id: Option
         let chat_id = new_id();
         let created = if c.created > 0 { c.created } else { now };
         let updated = if c.updated > 0 { c.updated } else { c.messages.iter().map(|m| m.ts).max().filter(|t| *t > 0).unwrap_or(created) };
-        let mut tx = db.begin().await?;
+        let mut tx = db.begin_with(crate::db::WRITE).await?;
         sqlx::query(
             "INSERT INTO chats (id, title, zone_id, project_id, project_context_enabled, knowledge_enabled, created_at, updated_at)
              VALUES (?1, ?2, ?3, ?4, 0, 0, ?5, ?6)",

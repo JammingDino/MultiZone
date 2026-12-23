@@ -266,7 +266,7 @@ fn store_folder(path: &str, home: &Path) -> Result<String, String> {
 /// Folders allowed before they were stored by their real path keep working: each is rewritten to it, once in a database's life, so a
 /// link put there later is never taken for the folder. `PRAGMA user_version` 1 says it is done.
 pub async fn store_real_folders(db: &SqlitePool) -> crate::error::AppResult<()> {
-    let mut tx = db.begin().await?;
+    let mut tx = db.begin_with(crate::db::WRITE).await?;
     if sqlx::query_scalar::<_, i64>("PRAGMA user_version").fetch_one(&mut *tx).await? >= 1 {
         return Ok(());
     }

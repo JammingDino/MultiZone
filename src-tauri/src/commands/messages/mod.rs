@@ -149,40 +149,32 @@ async fn repo_map_tokens(db: &SqlitePool) -> usize {
 /// whoever is paying. Loop detection, which is on for everyone, is what catches
 /// the runaway *shape*.
 pub(crate) async fn max_session_tokens(db: &SqlitePool, chat_id: &str) -> i64 {
-    session_limit(db, chat_id, true).await
+    let (own, project) = limit_from(db, chat_id).await;
+    limit_in(db, own, project.as_deref()).await
 }
 
-/// [`max_session_tokens`], or with `own` false what it would be without the chat's own limit.
-pub(crate) async fn session_limit(db: &SqlitePool, chat_id: &str, own: bool) -> i64 {
-    // `Some(0)` is a real answer — "this session runs unmetered" — so it has to
-    // beat the global default rather than read as unset.
-    if let Ok(root) = crate::tools::teamwork::session_root(db, chat_id).await {
-        // The chat's own limit, else its project's (0.20.0), else the global.
-        let limit: Option<Option<i64>> = sqlx::query_scalar(
-            "SELECT COALESCE(CASE WHEN ?2 THEN c.spend_limit END, p.spend_limit) FROM chats c
-             LEFT JOIN projects p ON p.id = c.project_id WHERE c.id = ?1",
-        )
-        .bind(&root)
-        .bind(own)
-        .fetch_optional(db)
-        .await
-        .ok()
-        .flatten();
-        if let Some(limit) = limit.flatten() {
-            return limit.max(0);
-        }
-    }
+/// What decides a chat's limit: its session root's own one, and the project that chat is in.
+pub(crate) async fn limit_from(db: &SqlitePool, chat_id: &str) -> (Option<i64>, Option<String>) {
+    let Ok(root) = crate::tools::teamwork::session_root(db, chat_id).await else { return (None, None) };
+    sqlx::query_as("SELECT spend_limit, project_id FROM chats WHERE id = ?1").bind(&root).fetch_optional(db).await.ok().flatten().unwrap_or_default()
+}
 
-    let raw: Option<String> = sqlx::query_scalar("SELECT value FROM settings WHERE key = 'app_settings'")
-        .fetch_optional(db)
-        .await
-        .ok()
-        .flatten()
-        .flatten();
-    raw.and_then(|s| serde_json::from_str::<Value>(&s).ok())
-        .and_then(|v| v.get("maxSessionTokens").and_then(|n| n.as_i64()))
-        .filter(|n| *n > 0)
-        .unwrap_or(0)
+/// The limit a chat runs under: its own, else its project's (0.20.0), else the app's. 0 is no limit, and a real
+/// answer: a chat or project set to it runs unmetered whatever the app says.
+pub(crate) async fn limit_in(db: &SqlitePool, own: Option<i64>, project: Option<&str>) -> i64 {
+    let of_project = match (own, project) {
+        (None, Some(p)) => sqlx::query_scalar::<_, Option<i64>>("SELECT spend_limit FROM projects WHERE id = ?1").bind(p).fetch_optional(db).await.ok().flatten().flatten(),
+        _ => None,
+    };
+    match own.or(of_project) {
+        Some(limit) => limit.max(0),
+        None => app_limit(&app_settings_value(db, "maxSessionTokens").await),
+    }
+}
+
+/// `maxSessionTokens` as it is stored, 0 for none.
+pub(crate) fn app_limit(stored: &Value) -> i64 {
+    stored.as_i64().unwrap_or(0).max(0)
 }
 
 /// Set (or clear, with `None`) a session's own spend limit (0.14.4).
@@ -1256,12 +1248,14 @@ impl Drop for Held {
 /// Claim the chat for a new turn; None when one is running. Looked at and taken under one lock, so two can't both begin.
 async fn take_turn(streams: &Streams, chat_id: &str) -> Option<Held> {
     let mut held = streams.write().await;
-    if held.contains_key(chat_id) {
-        return None;
-    }
+    (!held.contains_key(chat_id)).then(|| hold(streams, &mut held, chat_id))
+}
+
+/// Claim a chat seen to be free under the same lock, `held` being `streams` locked.
+fn hold(streams: &Streams, held: &mut HashMap<String, Arc<AtomicBool>>, chat_id: &str) -> Held {
     let cancel = Arc::new(AtomicBool::new(false));
     held.insert(chat_id.to_string(), cancel.clone());
-    Some(Held { streams: streams.clone(), chat_id: chat_id.to_string(), cancel, lost: None })
+    Held { streams: streams.clone(), chat_id: chat_id.to_string(), cancel, lost: None }
 }
 
 pub async fn run_regenerate_entry(

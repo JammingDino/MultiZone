@@ -1651,7 +1651,7 @@ pub async fn update_reminder(app: AppHandle, state: tauri::State<'_, AppState>, 
 #[tauri::command]
 #[allow(clippy::too_many_arguments)]
 pub async fn schedule_reminder(app: AppHandle, reminder_id: String, zone_id: Option<String>, project_id: Option<String>, name: Option<String>, repeat: Option<String>, run_at: Option<i64>, interval_minutes: Option<i64>, time_of_day: Option<String>, weekdays: Option<Vec<u32>>) -> AppResult<Value> {
-    crate::reminders::make_schedule(&app, &reminder_id, &obj(&[("zoneId", json!(zone_id)), ("projectId", json!(project_id)), ("name", json!(name)), ("repeat", json!(repeat)), ("runAt", json!(run_at)), ("intervalMinutes", json!(interval_minutes)), ("timeOfDay", json!(time_of_day)), ("weekdays", json!(weekdays))])).await
+    crate::reminders::make_schedule(&app, &reminder_id, &obj(&[("zoneId", json!(zone_id)), ("projectId", json!(project_id)), ("name", json!(name)), ("repeat", json!(repeat)), ("runAt", json!(run_at)), ("intervalMinutes", json!(interval_minutes)), ("timeOfDay", json!(time_of_day)), ("weekdays", json!(weekdays))]), None).await
 }
 
 /// "Run an automation": `{automationId, event?}`.

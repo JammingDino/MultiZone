@@ -1185,7 +1185,7 @@ pub async fn extract_chat(db: &SqlitePool, http: &reqwest::Client, s: &Setting, 
     let answer = complete(db, http, &pid, &model, EXTRACT_PROMPT, transcript).await?;
     let all = parse_answer(&answer, shown.len());
     let found = all.facts;
-    let mut tx = db.begin().await?;
+    let mut tx = db.begin_with(crate::db::WRITE).await?;
     sqlx::query("DELETE FROM brain_facts WHERE chat_id = ?1").bind(chat_id).execute(&mut *tx).await?;
     for (kind, text, r) in &found {
         let m = r.map(|i| &shown[i]).unwrap_or(&shown[shown.len() - 1]);

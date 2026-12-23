@@ -198,6 +198,7 @@ fn serve(listener: tokio::net::TcpListener, router: Router) -> ApiHandle {
 pub(crate) async fn call_in_process(
     app: AppHandle,
     ctx: &EngineCtx,
+    chat_id: &str,
     method: &str,
     path_and_query: &str,
     body: Option<serde_json::Value>,
@@ -232,7 +233,7 @@ pub(crate) async fn call_in_process(
         .map_err(|e| AppError::Invalid(format!("could not build the request: {e}")))?;
     // Nothing on a socket can put this here, so a route can tell a model
     // from the user's own script holding the same kind of token.
-    request.extensions_mut().insert(FromAgent);
+    request.extensions_mut().insert(FromAgent(chat_id.to_string()));
 
     let response = crate::chat_lock::as_agent(build_router(state).oneshot(request))
         .await
@@ -260,9 +261,9 @@ pub(crate) async fn call_in_process(
 /// Set on a request [`call_in_process`] makes for `app_control` — a model, not
 /// a person. The token alone cannot say: the user's own scripts use the static
 /// token too, and may do what a model may not (lengthen the chat-lock idle
-/// time, see `chat_lock::agent_may_set_idle`).
-#[derive(Clone, Copy)]
-pub(crate) struct FromAgent;
+/// time, see `chat_lock::agent_may_set_idle`). It holds the chat the model is in.
+#[derive(Clone)]
+pub(crate) struct FromAgent(pub String);
 
 /// What a guest's board save may weigh (the shared board's own limit is fixed: 8 MB).
 pub(crate) const BOARD_BODY: usize = 32 << 20;
@@ -1212,8 +1213,12 @@ struct CreateChatBody {
 /// The window's chat (project defaults, the knowledge default), titled when asked.
 async fn create_chat(
     State(st): State<ApiState>,
+    agent: Option<axum::Extension<FromAgent>>,
     Json(body): Json<CreateChatBody>,
 ) -> ApiResult<Json<Chat>> {
+    if let Some(axum::Extension(FromAgent(from))) = &agent {
+        credentials::chat_made(&st.db, from, body.project_id.as_deref()).await?;
+    }
     let chat = crate::commands::chats::insert_titled_chat(&st.db, body.zone_id, body.project_id, body.title.as_deref()).await?;
     Ok(Json(chat))
 }

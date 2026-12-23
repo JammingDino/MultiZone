@@ -1326,7 +1326,7 @@ mod tests {
     }
 
     async fn keep(db: &SqlitePool, seen: &[Seen]) {
-        let mut tx = db.begin().await.unwrap();
+        let mut tx = db.begin_with(crate::db::WRITE).await.unwrap();
         save(&mut tx, "t", seen).await.unwrap();
         tx.commit().await.unwrap();
     }

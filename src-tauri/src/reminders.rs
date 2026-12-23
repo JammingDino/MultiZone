@@ -159,10 +159,14 @@ async fn link(db: &SqlitePool, reminder_id: &str, kind: &str, target_id: &str, n
 }
 
 /// "Make this a schedule": a scheduled run in a zone with the to-do as its prompt → `{schedule, reminder}`.
-pub async fn make_schedule(app: &AppHandle, id: &str, v: &Value) -> AppResult<Value> {
+pub async fn make_schedule(app: &AppHandle, id: &str, v: &Value, from_agent: Option<&str>) -> AppResult<Value> {
     let db = &app.state::<AppState>().db;
     let r = get(db, id).await?;
-    let run = crate::schedule::upsert(db, schedule_for(&r, v)?).await?;
+    let run = schedule_for(&r, v)?;
+    if let Some(from) = from_agent {
+        crate::api::credentials::run_filed(db, from, &run).await?;
+    }
+    let run = crate::schedule::upsert(db, run).await?;
     link(db, id, "schedule", &run.id, &run.name).await?;
     let _ = app.emit("schedules-changed", json!({}));
     let _ = app.emit("reminders-changed", json!({ "id": id }));

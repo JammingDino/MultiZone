@@ -522,7 +522,7 @@ pub async fn set_chat_subagents(
     chat_id: String,
     zone_ids: Vec<String>,
 ) -> AppResult<()> {
-    let mut tx = state.db.begin().await?;
+    let mut tx = state.db.begin_with(crate::db::WRITE).await?;
     sqlx::query("DELETE FROM chat_subagents WHERE chat_id = ?1")
         .bind(&chat_id)
         .execute(&mut *tx)
@@ -637,7 +637,7 @@ impl ForkScope {
     }
 
     /// Does this scope carry the source's child chats?
-    fn carries_children(self) -> bool {
+    pub(crate) fn carries_children(self) -> bool {
         matches!(self, Self::WithBranches | Self::All)
     }
 }
@@ -2009,7 +2009,7 @@ mod fork_tests {
         chat(&pool, "a", None, None).await;
         for (id, ts) in [("m1", 1), ("m2", 2), ("m3", 3)] { msg(&pool, id, "a", ts).await; }
         let left = || async { sqlx::query_scalar::<_, String>("SELECT id FROM messages ORDER BY id").fetch_all(&pool).await.unwrap() };
-        let mut tx = pool.begin().await.unwrap();
+        let mut tx = pool.begin_with(crate::db::WRITE).await.unwrap();
         assert!(remove_from(&mut tx, "other", "m2").await.is_err(), "another chat's message");
         let (from, mut ids) = remove_from(&mut tx, "a", "m2").await.unwrap();
         ids.sort();

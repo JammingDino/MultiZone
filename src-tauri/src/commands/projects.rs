@@ -178,6 +178,43 @@ pub async fn approvals_for_chat(db: &SqlitePool, chat_id: &str) -> Option<String
     .flatten()
 }
 
+/// Whether a chat is asked less, or kept from less, under the approval rules `to` than under `from`: each a project's
+/// (none: outside every project), over the app's own in `app_settings`, as `approvals::Policy` layers them.
+pub fn approvals_looser(from: Option<&str>, to: Option<&str>, app_settings: &Value) -> bool {
+    let read = |raw: Option<&str>| raw.and_then(|s| serde_json::from_str::<Value>(s).ok()).unwrap_or_default();
+    let (from, to, app) = (read(from), read(to), &app_settings["approvals"]);
+    // How freely one goes ahead: 0 asks, 1 by the tool's danger, 2 never asks.
+    let level = match app_settings["autoApproveLevel"].as_str() {
+        Some("none") => 0,
+        Some("safe" | "safe_moderate") => 1,
+        _ => 2,
+    };
+    let auto = |p: &Value, k: &str| match p["categories"][k].as_bool().or_else(|| app["categories"][k].as_bool()) {
+        Some(yes) => if yes { 2 } else { 0 },
+        None if k == "submit" => 0,
+        None => level,
+    };
+    let list = |p: &Value, k: &str| -> Vec<String> {
+        [&p[k], &app[k]].into_iter().filter_map(Value::as_array).flatten().filter_map(Value::as_str).map(String::from).collect()
+    };
+    let missing = |a: &[String], b: &[String]| a.iter().any(|x| !b.contains(x));
+    let plan = |p: &Value| match p["planEntry"].as_str().or_else(|| app_settings["planEntry"].as_str()) {
+        Some("auto") => 2,
+        Some("manual") => 0,
+        _ => 1,
+    };
+    let pick = |p: &Value| p["competeAutoPick"].as_bool().or_else(|| app_settings["competeAutoPick"].as_bool()).unwrap_or(false);
+    let (edit_from, edit_to) = (list(&from, "editAllow"), list(&to, "editAllow"));
+    ["read", "edit", "shell", "web", "mcp", "spawn", "state", "submit"].iter().any(|k| auto(&to, k) > auto(&from, k))
+        || ["shellDeny", "editDeny", "mcpDeny"].iter().any(|k| missing(&list(&from, k), &list(&to, k)))
+        || (auto(&from, "shell") < 2 && missing(&list(&to, "shellAllow"), &list(&from, "shellAllow")))
+        // An edit list is a boundary as well: outside it an edit is asked about.
+        || (!edit_from.is_empty() && edit_to.is_empty())
+        || ((!edit_from.is_empty() || auto(&from, "edit") < 2) && missing(&edit_to, &edit_from))
+        || plan(&to) > plan(&from)
+        || (pick(&to) && !pick(&from))
+}
+
 pub async fn get_project(db: &SqlitePool, id: &str) -> AppResult<Project> {
     sqlx::query_as::<_, Project>(&format!("SELECT {PROJECT_COLS} FROM projects WHERE id = ?1"))
         .bind(id)
@@ -409,7 +446,7 @@ pub async fn project_schema(db: &SqlitePool) -> AppResult<Value> {
                 "planEntry": ["auto", "ask", "manual"],
                 "competeAutoPick": "boolean: the compete lead's pick is applied without asking (over app_settings competeAutoPick); a deny list still asks"
             },
-            "spendLimit": "integer tokens per session for chats with no limit of their own; 0 = unmetered, null = global default",
+            "spendLimit": "integer tokens per session for chats with no limit of their own; 0 = unmetered, null = global default. An agent may set one up to the limit in force and lower it; raising or removing it is the user's",
             "review": "the reviewer: {enabled: boolean, providerId?: provider id from GET /api/providers, model?: string}, or null to follow app_settings reviewDefault (off by default). When on, each agent response here that changed files is checked in the background by a read-only agent (read, grep, glob) on that provider and model — by default the answering zone's provider on its side model — and a card under the response lists what it found, with a Fix prompt for the user to send"
         },
         "icons": shipped_icons(),
@@ -486,7 +523,7 @@ async fn goals_ended(db: &SqlitePool, id: &str) -> AppResult<()> {
 /// The project's row, and its automations' link to it: that one has no foreign key, and an
 /// automation filed in a project that is gone can't open a chat, so every run would fail.
 async fn remove_row(db: &SqlitePool, id: &str) -> AppResult<u64> {
-    let mut tx = db.begin().await?;
+    let mut tx = db.begin_with(crate::db::WRITE).await?;
     sqlx::query("UPDATE triggers SET project_id = NULL WHERE project_id = ?1").bind(id).execute(&mut *tx).await?;
     let gone = sqlx::query("DELETE FROM projects WHERE id = ?1").bind(id).execute(&mut *tx).await?;
     tx.commit().await?;
@@ -763,6 +800,40 @@ mod tests {
         body["accentColor"] = json!("#22cc55");
         body["colour"] = json!("#fff");
         assert!(serde_json::from_value::<ProjectInput>(body).is_err());
+    }
+
+    #[test]
+    fn one_projects_rules_are_looser_than_anothers() {
+        let app = json!({ "autoApproveLevel": "all", "approvals": { "categories": { "web": false }, "shellDeny": ["sudo"] } });
+        let looser = |from: Value, to: Value| approvals_looser(Some(&from.to_string()), Some(&to.to_string()), &app);
+        for (strict, loose) in [
+            (json!({ "categories": { "shell": false } }), json!({})),
+            (json!({}), json!({ "categories": { "web": true } })),
+            (json!({}), json!({ "categories": { "submit": true } })),
+            (json!({ "shellDeny": ["git push"] }), json!({ "shellDeny": ["rm"] })),
+            (json!({ "editDeny": ["docs"] }), json!({})),
+            (json!({ "mcpDeny": ["s"] }), json!({})),
+            (json!({ "categories": { "shell": false } }), json!({ "categories": { "shell": false }, "shellAllow": ["git push"] })),
+            (json!({ "editAllow": ["src"] }), json!({})),
+            (json!({ "editAllow": ["src"] }), json!({ "editAllow": ["src", "docs"] })),
+            (json!({ "planEntry": "manual" }), json!({})),
+            (json!({}), json!({ "planEntry": "auto" })),
+            (json!({}), json!({ "competeAutoPick": true })),
+        ] {
+            assert!(looser(strict.clone(), loose.clone()), "{strict} to {loose}");
+            assert!(!looser(strict.clone(), strict.clone()), "{strict} to itself");
+        }
+        // Stricter, or only saying again what holds already.
+        for (from, to) in [
+            (json!({}), json!({ "categories": { "shell": false, "read": true, "web": false } })),
+            (json!({}), json!({ "shellDeny": ["rm"], "editAllow": ["src"], "shellAllow": ["ls"], "planEntry": "manual" })),
+            (json!({ "shellDeny": ["sudo"] }), json!({})),
+            (json!({ "categories": { "shell": true } }), json!({})),
+        ] {
+            assert!(!looser(from.clone(), to.clone()), "{from} to {to}");
+        }
+        assert!(!approvals_looser(None, None, &Value::Null));
+        assert!(approvals_looser(None, Some(r#"{"categories":{"shell":true}}"#), &json!({ "autoApproveLevel": "safe" })));
     }
 
     #[tokio::test]
