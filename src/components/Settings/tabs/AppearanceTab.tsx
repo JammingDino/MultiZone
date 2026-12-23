@@ -347,8 +347,8 @@ export function AppearanceTab() {
               value={appSettings.sideColumns}
               onChange={(sideColumns) => setAppSettings({ sideColumns })}
               options={[
-                ["steady", "Side columns stay narrow", "In a very wide window, chats and boards get the room."],
-                ["share", "Side columns grow", "They take the same share of any window."],
+                ["steady", "Side columns keep their width", "When the window changes size, chats and boards give or take the room."],
+                ["share", "Side columns grow and shrink", "They take the same share of any window."],
               ]}
             />
           </div>

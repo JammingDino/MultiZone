@@ -48,6 +48,7 @@ import { afterPaint } from "@/lib/afterPaint";
 import { phoneNow } from "@/lib/mobileLayout";
 import { rereadAutomationRuns } from "@/lib/automationRuns";
 import { startupAnimation } from "@/lib/splash";
+import { SIDE_DEFAULT } from "@/lib/sideWidths";
 import { UI_PX, followsScreen, sizesFor, thisScreen } from "@/lib/uiScale";
 import { joinsFromTurnState, joinsStep } from "@/lib/joinTurn";
 
@@ -72,12 +73,14 @@ function panelFlags(l: TabLayout) {
 }
 function readTabLayout(): TabLayout {
   // An extra window's layout is the backend's (ChatPanel loads it): it starts empty.
-  if (api.WINDOW !== "main") return navigate(initialLayout(), HOME_TAB, "tab");
+  if (api.WINDOW !== "main") return { ...navigate(initialLayout(), HOME_TAB, "tab"), sides: SIDE_DEFAULT };
   const stored = readStoredLayout();
   // Nothing usable stored (a new profile, cleared site data, a layout that no
   // longer parses): start with both panels docked. The migration above runs
   // once, so without this a lost layout came back with no sidebar at all.
-  const l = ensureHome(stored ? withPanels(stored) : withBothPanels(initialLayout()));
+  // The widths the side columns keep: a new layout has the usual ones, one from before 0.23.13 those it shows (Tiles).
+  const home = ensureHome(stored ? withPanels(stored) : withBothPanels(initialLayout()));
+  const l = home.sides ? home : stored ? (stored.sides ? { ...home, sides: stored.sides } : home) : { ...home, sides: SIDE_DEFAULT };
   if (l !== stored) writeTabLayout(l);
   return l;
 }
@@ -3027,7 +3030,7 @@ export const useApp = create<AppStore>()(batchable((set, get) => ({
       const open = allGroups(l).flatMap((g) => g.tabs).filter((t) => sectionOf(t) !== null);
       const sections = [...open, ...DEFAULT_SECTIONS.map(sectionTab).filter((t) => !open.includes(t))];
       const base = closeWhere(l, isPanelTab);
-      return dockPanel(dockPanel(base, [SIDEBAR_TAB], "left", 0.2), sections, "right", 0.26);
+      return { ...dockPanel(dockPanel(base, [SIDEBAR_TAB], "left", 0.2), sections, "right", 0.26), sides: SIDE_DEFAULT };
     });
   },
   setWorkspaceOpen: (open) => {
@@ -3089,7 +3092,10 @@ export const useApp = create<AppStore>()(batchable((set, get) => ({
     const real = (l: TabLayout) => allGroups(l).some((g) => g.tabs.some((t) => t !== HOME_TAB));
     const empty = api.WINDOW !== "main" && real(cur) && !real(fresh);
     if (empty) void api.closeWindow(api.WINDOW).catch(() => {});
-    const next = empty ? navigate(initialLayout(), HOME_TAB, "tab") : ensureHome(fresh);
+    const homed = empty ? navigate(initialLayout(), HOME_TAB, "tab") : ensureHome(fresh);
+    // Opening, closing and moving panes says nothing about the side columns' widths: they stay.
+    const sides = fresh.sides ?? cur.sides;
+    const next = sides && homed.sides !== sides ? { ...homed, sides } : homed;
     writeTabLayout(next);
     const chatId = activeChat(next, get().activeChatId);
     set({ tabLayout: next, ...(phoneNow() ? {} : panelFlags(next)), ...(chatId !== get().activeChatId ? { activeChatId: chatId } : {}) });
