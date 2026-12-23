@@ -124,7 +124,7 @@ mod tests {
     /// The lines of a source file that start a program which may open a console window.
     fn bare_starts(text: &str) -> Vec<String> {
         const NOT_ON_WINDOWS: [&str; 6] = ["\"ps\"", "\"kill\"", "\"df\"", "\"ifconfig\"", "\"/usr/bin/", "\"sh\""];
-        let lines: Vec<&str> = text.split("#[cfg(test)]\nmod ").next().unwrap().lines().collect();
+        let lines: Vec<&str> = text.split("\nmod tests").next().unwrap().lines().collect();
         let starts = lines.iter().enumerate().filter_map(|(i, l)| {
             let program = l.split_once("Command::new(").filter(|_| !l.trim_start().starts_with("//"))?.1;
             let near = lines[i.saturating_sub(1)..lines.len().min(i + 30)].join("\n");
