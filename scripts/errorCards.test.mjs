@@ -1,0 +1,39 @@
+import { test } from "node:test";
+import assert from "node:assert/strict";
+import { cannotResume, keptSteps, turnCards } from "../src/lib/errorCards.ts";
+
+const msg = (role, zoneId = null, toolCalls = null) => ({ role, zoneId, toolCalls });
+const err = (message, zoneId) => ({ message, at: 1, zoneId });
+const stopped = (reason) => ({ reason, error: "429 Rate limit", at: 1 });
+
+test("an outage is one card, live or after a reload", () => {
+  for (const errors of [[err("429 Rate limit")], []]) {
+    const c = turnCards(errors, stopped("outage"), false);
+    assert.equal(c.errors.length, 1);
+    assert.equal(c.paused, false);
+    assert.equal(c.outage, true);
+  }
+});
+
+test("a stop or a close keeps the amber card; a side zone's error does not hide an outage", () => {
+  assert.equal(turnCards([], stopped("stopped"), false).paused, true);
+  assert.equal(turnCards([], stopped("crash"), false).errors.length, 0);
+  assert.equal(turnCards([err("500", "z")], stopped("outage"), false).errors.length, 2);
+});
+
+test("waiting for the usage limit, only its own card speaks for the chat's answer", () => {
+  assert.deepEqual(turnCards([err("429"), err("500", "z")], undefined, true).errors, [err("500", "z")]);
+});
+
+test("Resume once something is saved, per lane", () => {
+  const said = [msg("user"), msg("assistant", "z", "[{}]"), msg("tool", "z")];
+  assert.equal(keptSteps(said), false);
+  assert.equal(keptSteps(said, "z"), true);
+  assert.equal(keptSteps([msg("assistant"), msg("user")]), false);
+});
+
+test("no button where a saved part of the answer counts as answered", () => {
+  assert.equal(cannotResume([msg("user"), msg("assistant")]), true);
+  assert.equal(cannotResume([msg("user"), msg("assistant", null, "[{}]"), msg("tool")]), false);
+  assert.equal(cannotResume([msg("user")]), false);
+});

@@ -1,0 +1,41 @@
+/**
+ * Which card a stopped chat shows, and which button is right. One problem, one card.
+ * Every button here keeps finished steps: Retry and Resume are the same call, named by what is already there.
+ */
+import type { InterruptedRun, Message } from "./types.ts";
+
+interface Problem { message: string; at: number; zoneId?: string; kind?: string; fromLog?: boolean }
+
+/** What the agent saved for the last question, in this lane (the chat's own when none). */
+function said(messages: Message[], lane?: string): Message[] {
+  const from = messages.map((m) => m.role).lastIndexOf("user");
+  return messages.slice(from + 1).filter((m) => !m.consultId && (m.zoneId ?? undefined) === lane);
+}
+
+/** Something of the answer is there to go on from, so the button says Resume. */
+export const keptSteps = (messages: Message[], lane?: string) => said(messages, lane).length > 0;
+
+/**
+ * The host can't resume a refused request (not an outage) once a part of the answer was saved without a tool call:
+ * it counts as answered, so a button would only take the card away.
+ */
+export function cannotResume(messages: Message[]): boolean {
+  const last = said(messages).at(-1);
+  return last?.role === "assistant" && (!last.toolCalls || last.toolCalls === "[]");
+}
+
+export function turnCards<E extends Problem>(errors: E[], interrupted: InterruptedRun | undefined, limited: boolean) {
+  const own = (e: Problem) => !e.zoneId && !e.kind;
+  const outage = interrupted?.reason === "outage";
+  // A wait for the usage limit has its own card, which is this problem's.
+  const shown: (E | Problem)[] = limited ? errors.filter((e) => !own(e)) : [...errors];
+  // After a reload, or on another device, only the stored outage is left: the same card.
+  if (outage && !limited && !errors.some(own)) shown.unshift({ message: interrupted!.error ?? "", at: interrupted!.at });
+  return {
+    errors: shown,
+    /** Stopped by the user or by MultiZone closing: no error to show, so the amber card. */
+    paused: !!interrupted && !outage && !limited,
+    /** The server says the chat's own run can go on, whatever the error suggests doing first. */
+    outage,
+  };
+}

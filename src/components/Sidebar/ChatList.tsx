@@ -1,6 +1,6 @@
 import { memo, useEffect, useMemo, useRef, useState } from "react";
 import type { Chat, ChatTagLink } from "@/lib/types";
-import { MoreHorizontal, Pencil, Trash2, Sparkles, Loader2, FolderInput, FolderMinus, ChevronRight, ShieldAlert, PauseCircle, History, FileText, FileType, Columns2, SquarePlus, Replace, Download, Lock, LockOpen, LockKeyholeOpen, Zap, Layers, MessageSquarePlus, LayoutDashboard } from "lucide-react";
+import { AlertCircle, MoreHorizontal, Pencil, Trash2, Sparkles, Loader2, FolderInput, FolderMinus, ChevronRight, ShieldAlert, PauseCircle, History, FileText, FileType, Columns2, SquarePlus, Replace, Download, Lock, LockOpen, LockKeyholeOpen, Zap, Layers, MessageSquarePlus, LayoutDashboard } from "lucide-react";
 import * as api from "@/lib/tauri";
 import { useApp } from "@/store/app";
 import { useShallow } from "zustand/react/shallow";
@@ -616,7 +616,8 @@ const ChatRow = memo(function ChatRow({ chat, editing, regenerating, awaitingApp
             : "Cut off when MultiZone closed. Open it to carry on"}
           className="shrink-0"
         >
-          <PauseCircle size={13} className="text-amber-500" />
+          {/* As the card inside: red for a model error, amber for a pause. */}
+          {interrupted === "outage" ? <AlertCircle size={13} className="text-[var(--color-danger-ink)]" /> : <PauseCircle size={13} className="text-amber-500" />}
         </span>
       )}
       </div>

@@ -1240,10 +1240,11 @@ pub async fn regenerate_participant(
     state: State<'_, AppState>,
     chat_id: String,
     zone_id: Option<String>,
+    resume: Option<bool>,
 ) -> AppResult<()> {
     let ctx = EngineCtx::from_state(&state);
     let sink = StreamSink::tauri(app);
-    run_regenerate_participant_entry(&ctx, &sink, &chat_id, zone_id).await
+    run_regenerate_participant_entry(&ctx, &sink, &chat_id, zone_id, resume == Some(true)).await
 }
 
 /// Shared entry for per-participant regenerate (Tauri + HTTP API): registers a
@@ -1281,11 +1282,12 @@ type Again = (Vec<String>, Option<crate::remote::share::GuestRef>);
 
 /// Claim the turn, then take out the answer it replaces, in that order: refused, nothing is gone. With the turn come
 /// the ids taken out, or why that failed (the turn is claimed, so the caller ends it).
-async fn begin_again(ctx: &EngineCtx, chat_id: &str, zone_id: Option<&str>) -> AppResult<(Arc<AtomicBool>, AppResult<Again>)> {
+async fn begin_again(ctx: &EngineCtx, chat_id: &str, zone_id: Option<&str>, keep: bool) -> AppResult<(Arc<AtomicBool>, AppResult<Again>)> {
     let cancel = take_turn(&ctx.active_streams, chat_id).await.ok_or_else(|| AppError::Conflict(BUSY.into()))?;
     let removed = async {
         let guest = crate::remote::share::asked_again(&ctx.db, chat_id).await?;
-        Ok((crate::commands::chats::remove_answer(&ctx.db, chat_id, zone_id).await?, guest))
+        let gone = if keep { Vec::new() } else { crate::commands::chats::remove_answer(&ctx.db, chat_id, zone_id).await? };
+        Ok((gone, guest))
     };
     Ok((cancel, removed.await))
 }
@@ -1295,13 +1297,15 @@ pub async fn run_regenerate_participant_entry(
     sink: &StreamSink,
     chat_id: &str,
     zone_id: Option<String>,
+    // A side zone's failed answer goes on: what it did stays, so no tool runs twice.
+    resume: bool,
 ) -> AppResult<()> {
     require_chat(&ctx.db, chat_id).await?;
     if let Some(z) = &zone_id {
         require_participant(&ctx.db, chat_id, z).await?;
     }
     crate::chat_lock::ensure_open(&ctx.db, chat_id).await?;
-    let (cancel, removed) = begin_again(ctx, chat_id, zone_id.as_deref()).await?;
+    let (cancel, removed) = begin_again(ctx, chat_id, zone_id.as_deref(), resume).await?;
     crate::keep_alive::sync(sink.app(), &ctx.active_streams).await;
     note_watched(&ctx.db, chat_id, &TurnOverride::default()).await;
 
@@ -1314,7 +1318,10 @@ pub async fn run_regenerate_participant_entry(
             let ov = TurnOverride { guest, ..TurnOverride::default() };
             let _guest_turn = crate::remote::share::GuestTurn::enter(chat_id, ov.guest.as_ref());
             match &zone_id {
-                Some(z) => run_perspective(ctx, sink, chat_id, z, None, cancel.clone()).await,
+                Some(z) => {
+                    let note = if resume { Some(resume::lane_note(&ctx.db, chat_id, z).await) } else { None };
+                    run_perspective(ctx, sink, chat_id, z, note, cancel.clone()).await
+                }
                 None => run_agentic_loop(ctx, sink, chat_id, &ov, cancel.clone()).await,
             }
         }
@@ -5970,19 +5977,21 @@ mod tests {
         let ctx = EngineCtx { db: db.clone(), http: reqwest::Client::new(), active_streams: Default::default(), tool_approvals: Default::default() };
         let left = || async { sqlx::query_scalar::<_, String>("SELECT id FROM messages ORDER BY created_at, id").fetch_all(&db).await.unwrap() };
 
-        let (_, gone) = begin_again(&ctx, "c", None).await.unwrap();
+        let (_, gone) = begin_again(&ctx, "c", None, false).await.unwrap();
         assert_eq!(gone.unwrap().0, ["a1"]);
-        assert!(matches!(begin_again(&ctx, "c", Some("z")).await, Err(AppError::Conflict(m)) if m == BUSY));
+        assert!(matches!(begin_again(&ctx, "c", Some("z"), false).await, Err(AppError::Conflict(m)) if m == BUSY));
         assert_eq!(left().await, ["a0", "z0", "u1", "z1"].iter().fold(vec!["u0".to_string()], |mut v, s| { v.push(s.to_string()); v }));
 
         ctx.active_streams.write().await.clear();
-        assert_eq!(begin_again(&ctx, "c", Some("z")).await.unwrap().1.unwrap().0, ["z1"]);
+        assert!(begin_again(&ctx, "c", Some("z"), true).await.unwrap().1.unwrap().0.is_empty(), "going on keeps what it did");
+        ctx.active_streams.write().await.clear();
+        assert_eq!(begin_again(&ctx, "c", Some("z"), false).await.unwrap().1.unwrap().0, ["z1"]);
 
         // A delete that fails: the turn is handed over with the error, for the caller to end.
         ctx.active_streams.write().await.clear();
         sqlx::query("INSERT INTO messages (id, chat_id, role, content, created_at) VALUES ('a2', 'c', 'assistant', '[]', 5)").execute(&db).await.unwrap();
         sqlx::query("CREATE TRIGGER no BEFORE DELETE ON messages BEGIN SELECT RAISE(ABORT, 'disk'); END").execute(&db).await.unwrap();
-        assert!(begin_again(&ctx, "c", None).await.unwrap().1.is_err());
+        assert!(begin_again(&ctx, "c", None, false).await.unwrap().1.is_err());
         assert!(left().await.contains(&"a2".to_string()));
 
         // A guest's question once the guests' day is spent: refused, and its answer is still there.
@@ -5990,11 +5999,11 @@ mod tests {
         sqlx::query("INSERT INTO messages (id, chat_id, role, content, author, author_id, created_at) VALUES ('u2', 'c', 'user', '[]', 'Ana', 'g', 6), ('a3', 'c', 'assistant', '[]', NULL, NULL, 7)").execute(&db).await.unwrap();
         crate::remote::share::start(&db, "c", Some(0.0), None).await.unwrap();
         ctx.active_streams.write().await.clear();
-        assert!(begin_again(&ctx, "c", None).await.unwrap().1.unwrap_err().to_string().contains("today's limit"));
+        assert!(begin_again(&ctx, "c", None, false).await.unwrap().1.unwrap_err().to_string().contains("today's limit"));
         assert!(left().await.contains(&"a3".to_string()));
         crate::remote::share::update(&db, "c", Some(1.0), None, false).await.unwrap();
         ctx.active_streams.write().await.clear();
-        let (gone, guest) = begin_again(&ctx, "c", None).await.unwrap().1.unwrap();
+        let (gone, guest) = begin_again(&ctx, "c", None, false).await.unwrap().1.unwrap();
         assert_eq!((gone, guest.unwrap().id.as_str()), (vec!["a3".to_string()], "g"));
     }
 

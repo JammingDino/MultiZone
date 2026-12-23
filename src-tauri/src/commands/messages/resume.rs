@@ -570,6 +570,12 @@ async fn note_for(db: &SqlitePool, chat_id: &str, i: &Interrupted, lane: Option<
     format!("{note}\n\nYour own part so far is not among the messages above; it is this, and the user sees it:{own}")
 }
 
+/// What a side zone is told when its failed answer goes on from where it stopped.
+pub(super) async fn lane_note(db: &SqlitePool, chat_id: &str, zone_id: &str) -> String {
+    let i = Interrupted { chat_id: chat_id.to_string(), chat_title: String::new(), turn_id: String::new(), reason: "failed", error: None, at: 0 };
+    note_for(db, chat_id, &i, Some(zone_id)).await
+}
+
 /// The chat's own answer (`primary`) and the zones named, together or one after another as the chat is set.
 async fn run_lanes(
     ctx: &EngineCtx,
