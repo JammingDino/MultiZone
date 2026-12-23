@@ -840,7 +840,7 @@ mod tests {
             sqlx::query("INSERT INTO chats (id, title, project_id, created_at, updated_at) VALUES (?1, 't', ?2, 0, 0)").bind(id).bind(project).execute(&db).await.unwrap();
         }
         record_daily(&db, "a", None, "p1", "m", 100, 0, (0, 0), 10, Some(0.002)).await;
-        record_daily(&db, "a", None, "p1", "m", 100, 0, (0, 0), 10, None).await;
+        record_daily(&db, "a", None, "p1", "plan", 100, 0, (0, 0), 10, None).await;
         record_daily(&db, "b", None, "p1", "m", 30, 0, (0, 0), 3, None).await;
         record_daily(&db, "gone", None, "p1", "m", 5, 0, (0, 0), 1, None).await;
         let out = by_project(&db, Some(30)).await.unwrap();

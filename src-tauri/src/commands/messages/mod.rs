@@ -1805,7 +1805,8 @@ async fn run_send(
     crate::triggers::restart::begin_turn(&ctx.db, chat_id, ov, shown).await?;
     let removed = save_sent(&ctx.db, chat_id, ov, &user_msg_id, user_now, &content_json, agents_asked).await?;
     // A message in an archived chat brings it back. A sub-agent's own chat is left to the chat it works for.
-    let by_a_person = !ov.unattended && !ov.autonomous && ov.guest.is_none();
+    // `autonomous` marks what a schedule, automation or goal sends; `continues` the app's own carry-on after a limit.
+    let by_a_person = !ov.autonomous && !ov.continues && ov.guest.is_none();
     if !ov.agent_driven && crate::archive::posted(&ctx.db, chat_id, by_a_person).await? {
         let _ = sink.app().emit("chats-changed", serde_json::json!({}));
     }
