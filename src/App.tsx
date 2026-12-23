@@ -34,6 +34,7 @@ import { installPerfHandle, mark, markInteractive } from "./lib/perf";
 import { serveSpeedReports, watchSpeed, watchUse } from "./lib/speed";
 import { setCovered } from "./lib/appActivity";
 import { useBackDismiss } from "./lib/useBackDismiss";
+import { dropTaps } from "./lib/mobileLayout";
 import { useLaunchPath } from "./lib/useLaunchPath";
 import { useAppData } from "./lib/useAppData";
 
@@ -63,6 +64,7 @@ function SidebarSlot() {
   // Back closes the drawer before it does anything else — the same expectation
   // as tapping the backdrop, on the control people reach for first.
   useBackDismiss(narrow && sidebarOpen, () => setSidebarOpen(false));
+  useEffect(() => (narrow && sidebarOpen ? () => dropTaps() : undefined), [narrow, sidebarOpen]);
 
   // No collapsed rail on a phone (0.21): the menu button in the tab strip
   // opens the drawer, and a 48px strip is an eighth of the screen. Closed, it

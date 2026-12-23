@@ -67,3 +67,10 @@ export function foldedPanels(
   if (tabs.some((t) => sectionOf(t) !== null) && !out.workspaceOpen) folded.push("workspace");
   return folded;
 }
+
+/** A drawer goes at the first tap of a double tap: the second must not press what was under it. */
+export function dropTaps(ms = 400, on: EventTarget = window) {
+  const drop = (e: Event) => { e.preventDefault(); e.stopPropagation(); };
+  for (const t of ["mousedown", "click"]) on.addEventListener(t, drop, true);
+  setTimeout(() => { for (const t of ["mousedown", "click"]) on.removeEventListener(t, drop, true); }, ms);
+}

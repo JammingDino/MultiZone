@@ -7,6 +7,7 @@ import { useIsNarrow } from "@/lib/useIsNarrow";
 import { EmptyState } from "@/components/common/EmptyState";
 import { ResizeHandle, usePanelWidth } from "@/components/common/ResizeHandle";
 import { useBackDismiss } from "@/lib/useBackDismiss";
+import { dropTaps } from "@/lib/mobileLayout";
 import { usePersistentChoice } from "@/lib/uiState";
 import { reportError } from "@/lib/reportError";
 import { Toggle } from "@/components/common/Toggle";
@@ -51,6 +52,7 @@ export function WorkspacePanel() {
   const setOpen = useApp((s) => s.setWorkspaceOpen);
   const narrow = useIsNarrow();
   useBackDismiss(narrow && open, () => setOpen(false));
+  useEffect(() => (narrow && open ? () => dropTaps() : undefined), [narrow, open]);
   // The column's width is the user's (0.17.10); a file open in the viewer wants
   // more than the 340px it started at.
   const size = usePanelWidth("workspaceWidth", 360, 260);
