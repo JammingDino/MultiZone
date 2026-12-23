@@ -181,7 +181,7 @@ pub fn definitions() -> Vec<Tool> {
                                 "required": ["from", "to"]
                             }
                         },
-                        "revision": { "type": "number", "description": "The board's revision from board_read or from your last board_write; with edits, refused if someone else changed the board since" },
+                        "revision": { "type": "number", "description": "From board_read or your last board_write" },
                         "edits": {
                             "type": "array",
                             "description": "Change items already on the board by #n: text; color (a box's fill, a note's paper, a line's ink); dx/dy move by; x/y move the top-left to; w/h resize; delete. Arrows stay on the items they join; deleting an item deletes its arrows.",
@@ -217,8 +217,8 @@ pub fn definitions() -> Vec<Tool> {
                         },
                         "notebooks": {
                             "type": "array",
-                            "description": "Put a meeting notebook's card on the board, or move, size or change the one it has: notebook is its id, tab what it has open. About 300x128 closed, 400x500 to read the transcript.",
-                            "items": { "type": "object", "properties": { "notebook": { "type": "string" }, "tab": { "type": "string", "enum": ["transcript", "notes", "todos", "readings"] }, "x": { "type": "number" }, "y": { "type": "number" }, "w": { "type": "number" }, "h": { "type": "number" } }, "required": ["notebook"] }
+                            "description": "Put a meeting notebook's card here, or change the one it has: {notebook: its id, tab?: transcript|notes|todos|readings, x?, y?, w?, h?}; 400x500 to read it",
+                            "items": { "type": "object", "properties": { "notebook": { "type": "string" } }, "required": ["notebook"] }
                         },
                         "page": { "description": "Page number or name (a new name adds one)", "type": ["number", "string"] },
                         "unit": { "type": "string", "enum": ["px", "mm", "cm", "in"] },

@@ -342,6 +342,14 @@ function scrolls(t: EventTarget | null, stop: HTMLElement, dy: number): boolean 
   return false;
 }
 
+/** The wheel over a notebook's list: a spin that began there stays there past the list's end, or a fling to it would throw the board away. */
+let spun = -Infinity;
+function spins(ev: WheelEvent, stop: HTMLElement): boolean {
+  const own = scrolls(ev.target, stop, ev.deltaY) || (ev.timeStamp - spun < 200 && scrolls(ev.target, stop, -ev.deltaY)); // still the same spin, over a list
+  if (own) spun = ev.timeStamp;
+  return own;
+}
+
 let ruler: CanvasRenderingContext2D | null = null;
 /** How wide `text` is in `font` (its weight and size) and `el`'s family. */
 function widthOf(text: string, font: string, el: Element): number {
@@ -1288,7 +1296,7 @@ export class ChatCards {
   private makeNote(key: string, it: BoardNotebook, z: number): NoteEl {
     const e = el("div", "mz-gc mz-wg mz-nb"), body = el("div", "nb-host"), told = new Set<() => void>();
     e.append(body); e.style.zIndex = String(z); e.setAttribute("role", "group"); e.dataset.tone = "idle";
-    body.addEventListener("wheel", (ev) => { if (!ev.ctrlKey && !ev.metaKey && scrolls(ev.target, body, ev.deltaY)) return; ev.preventDefault(); this.opts.wheel?.(ev); }, { passive: false });
+    body.addEventListener("wheel", (ev) => { if (!ev.ctrlKey && !ev.metaKey && spins(ev, body)) return; ev.preventDefault(); this.opts.wheel?.(ev); }, { passive: false });
     for (const t of ["touchstart", "touchmove", "touchend", "touchcancel"] as const) body.addEventListener(t, this.twoFingers, { passive: false });
     return { key, it, z, el: e, L: null, drawn: "", on: false, told, hidden: true, host: { key, it, body, size: { now: { w: 0, h: 0, tier: 0 }, sub: (f) => { told.add(f); return () => void told.delete(f); } }, has: { current: null } } };
   }
