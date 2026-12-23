@@ -42,7 +42,7 @@ pub fn plugin() -> tauri::plugin::TauriPlugin<tauri::Wry> {
 
 /// The pending share or shortcut, once. Called by the page itself (not through a paired computer): this is the phone's.
 #[tauri::command]
-pub async fn take_share_intake() -> Result<Launch, String> {
+pub async fn take_share_intake(_app: tauri::AppHandle) -> Result<Launch, String> {
     #[cfg(target_os = "android")]
     {
         let Some(h) = HANDLE.get().cloned() else { return Ok(Launch::default()) };
@@ -50,7 +50,13 @@ pub async fn take_share_intake() -> Result<Launch, String> {
             .await
             .map_err(|e| e.to_string())?
             .map_err(|e| e.to_string())?;
-        serde_json::from_value(v).map_err(|e| e.to_string())
+        let launch: Launch = serde_json::from_value(v).map_err(|e| e.to_string())?;
+        // The notification's Stop, pressed when there was no page to ask.
+        if launch.action.as_deref() == Some("stop") {
+            crate::keep_alive::stop_all(&_app, false).await;
+            return Ok(Launch::default());
+        }
+        Ok(launch)
     }
     #[cfg(not(target_os = "android"))]
     Ok(Launch::default())

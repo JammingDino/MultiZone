@@ -88,10 +88,20 @@ async fn pause_all(app: tauri::AppHandle) {
     use tauri::Manager;
     let Some(state) = app.try_state::<crate::state::AppState>() else { return };
     crate::goals::hold_for_android(&app).await;
+    stop_all(&app, true).await;
+}
+
+/// Stop every run on this phone; `paused` marks each so it offers Resume.
+#[cfg(target_os = "android")]
+pub(crate) async fn stop_all(app: &tauri::AppHandle, paused: bool) {
+    use tauri::Manager;
+    let Some(state) = app.try_state::<crate::state::AppState>() else { return };
     let ids: Vec<String> = state.active_streams.read().await.keys().cloned().collect();
     for id in ids {
-        crate::commands::messages::resume::mark_paused(&state.db, &id).await;
-        crate::commands::messages::cancel_chat(&app, &state.active_streams, &state.tool_approvals, &id).await;
+        if paused {
+            crate::commands::messages::resume::mark_paused(&state.db, &id).await;
+        }
+        crate::commands::messages::cancel_chat(app, &state.active_streams, &state.tool_approvals, &id).await;
     }
 }
 

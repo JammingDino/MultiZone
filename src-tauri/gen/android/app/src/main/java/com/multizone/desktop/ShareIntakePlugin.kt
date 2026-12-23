@@ -36,6 +36,8 @@ class ShareIntakePlugin(private val activity: Activity) : Plugin(activity) {
 
   private fun describe(i: Intent): JSObject {
     val out = JSObject()
+    // The notification's Stop: share_intake.rs stops the runs itself, as this new page has none listed.
+    if (i.getBooleanExtra(KeepAliveService.EXTRA_STOP_ALL, false)) { out.put("action", "stop"); return out }
     when (i.action) {
       ACTION_NEW_CHAT -> out.put("action", "chat")
       ACTION_NEW_BOARD -> out.put("action", "board")
