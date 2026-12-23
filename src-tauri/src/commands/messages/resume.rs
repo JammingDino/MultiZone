@@ -927,7 +927,7 @@ mod tests {
                 crate::events::record(&ctx.db, "w-two", Some(turn), lane, end, "", (end == "spend_limit").then(|| stop.clone())).await;
             }
             assert!(limit_stop(&ctx.db, "w-two").await.0.is_some(), "{own} {other}");
-            let (i, stops, _) = claim(&ctx, "w-two", &TurnOverride::default()).await.unwrap();
+            let (i, stops, _held) = claim(&ctx, "w-two", &TurnOverride::default()).await.unwrap();
             assert_eq!(i.reason, "limit", "{own} {other}");
             assert_eq!(stops.iter().map(|l| l.lane.as_deref()).collect::<Vec<_>>(), goes, "{own} {other}");
             assert!(claim(&ctx, "w-two", &TurnOverride::default()).await.is_err(), "a second press, while it runs");

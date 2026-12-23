@@ -166,6 +166,10 @@ fn mcp_shorts(tools_json: &str) -> HashSet<String> {
 /// The pack for `sel`, already stripped.
 pub async fn build(db: &SqlitePool, sel: &PackSelection, app_version: Option<String>) -> AppResult<Value> {
     let mut pack = unstripped(db, sel, app_version).await?;
+    // A meeting notebook's card carries its write-up, and its recording stays here: nothing of it goes out with the board.
+    for b in pack["boards"].as_array_mut().into_iter().flatten() {
+        if let Some(items) = b["items"].as_array_mut() { items.retain(|i| i["t"] != "notebook"); }
+    }
     scrub(&mut pack);
     Ok(pack)
 }
@@ -1010,5 +1014,17 @@ mod tests {
         let map = HashMap::from([("abcd1234".to_string(), "99990000".to_string())]);
         assert_eq!(remap_mcp("[\"mcp__abcd1234__read\",\"web\"]", &map), "[\"mcp__99990000__read\",\"web\"]");
         assert_eq!(renamed_skill_md("---\nname: deploy\ndescription: d\n---\nbody", "deploy-2"), "---\nname: deploy-2\ndescription: d\n---\nbody");
+    }
+
+    #[tokio::test]
+    async fn a_board_goes_out_without_its_meeting_notebooks() {
+        let db = SqlitePool::connect("sqlite::memory:").await.unwrap();
+        crate::db::MIGRATOR.run(&db).await.unwrap();
+        let items = json!([{ "t": "text", "x": 0, "y": 0, "s": "mine", "c": "ink", "size": 16 },
+            { "t": "notebook", "notebook": "n", "keep": { "title": "Pay", "summary": "SECRETWORDS" }, "x": 0, "y": 0, "w": 300, "h": 128 }]);
+        let b = super::super::boards::create(&db, &json!({ "title": "B", "items": items })).await.unwrap();
+        let pack = build(&db, &PackSelection { board_ids: vec![b.id], ..Default::default() }, None).await.unwrap();
+        let out = pack["boards"][0]["items"].as_array().unwrap();
+        assert!(out.len() == 1 && out[0]["s"] == "mine" && !pack.to_string().contains("SECRETWORDS"), "{pack}");
     }
 }
