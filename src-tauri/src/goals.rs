@@ -1788,10 +1788,16 @@ pub fn files_note(files: &[(String, String)]) -> String {
     format!("\n\nFiles downloaded by the worker:\n{}", files.iter().map(|(n, p)| format!("- {n}: {p}")).collect::<Vec<_>>().join("\n"))
 }
 
-/// Put a note on the goal's board: three columns, each new note under the last in its column.
 async fn add_to_board(app: &AppHandle, db: &SqlitePool, board_id: &str, text: &str, colour: &str) {
+    if put_note(db, board_id, text, colour).await.is_ok() {
+        crate::commands::boards::announce(app, board_id, false, None);
+    }
+}
+
+/// Put a note on the goal's board: three columns, each new note under the last in its column.
+async fn put_note(db: &SqlitePool, board_id: &str, text: &str, colour: &str) -> AppResult<()> {
     const W: f64 = 360.0;
-    let put = crate::commands::boards::edit(db, board_id, |_, items| {
+    crate::commands::boards::edit(db, board_id, |_, items| {
         let notes = items.iter().filter(|i| i["t"] == "note").count();
         let x = 40.0 + (notes % 3) as f64 * (W + 30.0);
         let num = |i: &Value, k: &str| i[k].as_f64().unwrap_or(0.0);
@@ -1803,10 +1809,9 @@ async fn add_to_board(app: &AppHandle, db: &SqlitePool, board_id: &str, text: &s
             + 30.0;
         items.push(json!({ "t": "note", "id": new_id(), "x": x, "y": y, "w": W, "h": note_height(text, W), "s": text, "bg": colour }));
         Ok(true)
-    });
-    if put.await.is_ok() {
-        crate::commands::boards::announce(app, board_id, false, None);
-    }
+    })
+    .await?;
+    Ok(())
 }
 
 /// Every item of a general goal is finished: the lead judges the results against the finish line.
@@ -2478,6 +2483,18 @@ async fn unlock(dir: &Path) {
 
 #[cfg(test)]
 mod tests {
+    #[tokio::test]
+    async fn a_goals_results_leave_what_is_drawn_on_its_board_meanwhile() {
+        let db = sqlx::sqlite::SqlitePoolOptions::new().max_connections(1).connect("sqlite::memory:").await.unwrap();
+        crate::db::MIGRATOR.run(&db).await.unwrap();
+        let b = crate::commands::boards::create(&db, &json!({ "title": "G" })).await.unwrap();
+        let (lines, ()) = crate::commands::boards::drawn_during(&db, &b.id, async {
+            for n in 0..8 { put_note(&db, &b.id, &format!("Result {n}"), "#bfdbfe").await.unwrap(); }
+        }).await;
+        assert_eq!(lines.len(), 40);
+        assert_eq!(crate::commands::boards::get(&db, &b.id).await.unwrap().items.unwrap().as_array().unwrap().len(), 48);
+    }
+
     /// The lead's turn takes minutes; a comment added to a card meanwhile is one it hasn't read.
     #[tokio::test]
     async fn an_answer_changed_while_the_lead_reads_it_reaches_the_next_check_in() {

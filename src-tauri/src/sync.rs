@@ -271,12 +271,13 @@ fn bind_json<'a>(q: Q<'a>, v: &Value) -> Q<'a> {
 /// rows changed. Unknown tables and columns (a peer on another version) are
 /// skipped.
 pub async fn apply(db: &SqlitePool, changes: &[Change], origin: Option<&str>) -> AppResult<usize> {
-    apply_since(db, changes, origin, None).await
+    apply_since(db, changes, origin, None, &mut Default::default()).await
 }
 
 /// `apply`, refused whole when a board it would write was changed here after `seen` (the log's head
-/// when the write was decided on): drawing done while a sync was running is not written over.
-async fn apply_since(db: &SqlitePool, changes: &[Change], origin: Option<&str>, seen: Option<i64>) -> AppResult<usize> {
+/// when the write was decided on): drawing done while a sync was running is not written over. `missed`: each locked chat it
+/// passed changes over for, and the first one's `seq`.
+async fn apply_since(db: &SqlitePool, changes: &[Change], origin: Option<&str>, seen: Option<i64>, missed: &mut HashMap<String, i64>) -> AppResult<usize> {
     let mut sorted: Vec<&Change> = changes.iter().filter(|c| TABLES.contains(&c.tbl.as_str())).collect();
     sorted.sort_by_key(|c| (TABLES.iter().position(|t| *t == c.tbl), c.seq));
     let mut info: HashMap<String, (Vec<(String, i64, bool)>, Vec<(String, String)>)> = HashMap::new();
@@ -286,7 +287,8 @@ async fn apply_since(db: &SqlitePool, changes: &[Change], origin: Option<&str>, 
         info.insert(t.to_string(), (columns(db, t).await?, fks));
     }
     let mut tx = db.begin_with(crate::db::WRITE).await?;
-    let mut shut = locked_chats(&mut *tx).await?;
+    // Each with the chat here whose lock it is under.
+    let mut shut: HashMap<String, String> = locked_chats(&mut *tx).await?.into_iter().map(|c| (c.clone(), c)).collect();
     // The triggers read this; inside our write transaction no other writer sees it.
     sqlx::query("UPDATE sync_meta SET origin = ?1 WHERE id = 1").bind(origin).execute(&mut *tx).await?;
     if let Some(seen) = seen {
@@ -322,11 +324,14 @@ async fn apply_since(db: &SqlitePool, changes: &[Change], origin: Option<&str>, 
                 "memories" => sqlx::query_as("SELECT scope_id, origin_chat_id FROM memories WHERE id = ?1").bind(c.id.as_str()).fetch_optional(&mut *tx).await?,
                 _ => None,
             };
-            let mine = mine.into_iter().flat_map(|(a, b)| [a, b]).flatten();
-            if mine.into_iter().any(|m| shut.contains(&m)) || chats_in(tbl, &c.id, c.chat_id.as_deref(), c.row.as_ref()).into_iter().any(|k| shut.contains(k)) {
+            let mine: Vec<String> = mine.into_iter().flat_map(|(a, b)| [a, b]).flatten().collect();
+            let under = mine.iter().map(String::as_str).chain(chats_in(tbl, &c.id, c.chat_id.as_deref(), c.row.as_ref())).find_map(|k| shut.get(k)).cloned();
+            if let Some(lock) = under {
                 if tbl == "chats" {
-                    shut.insert(c.id.clone()); // a branch of it: its messages stay out too
+                    shut.insert(c.id.clone(), lock.clone()); // a branch of it: its messages stay out too
                 }
+                let first = missed.entry(lock).or_insert(c.seq);
+                *first = c.seq.min(*first);
                 continue;
             }
         }
@@ -906,6 +911,9 @@ pub struct SyncState {
     pub branched: usize,
     /// This phone's and the computer's [`schema`] at the last sync: after an update of either, both send their [`marks`] again.
     pub schemas: (i64, i64),
+    /// Chats locked on this phone that the computer has changed since, and the `seq` of the first change passed over: they
+    /// are asked for again once the lock is gone. None: a phone from before 0.23.13, which kept no count.
+    pub missed: Option<HashMap<String, i64>>,
     /// Boards the last pull wrote or deleted here, so open windows reload them.
     #[serde(skip)]
     pub boards: Vec<(String, bool)>,
@@ -916,9 +924,13 @@ pub struct SyncState {
 
 /// One sync. `me` is this phone's id on the computer. Updates `st` in place.
 pub async fn sync_with(db: &SqlitePool, peer: &Peer, me: &str, st: &mut SyncState) -> AppResult<()> {
+    let locked = locked_chats(&mut *db.acquire().await?).await?;
+    let mut missed = st.missed.clone().unwrap_or_else(|| locked.iter().map(|c| (c.clone(), 1)).collect());
+    let open: HashMap<String, i64> = missed.iter().filter(|(c, _)| !locked.contains(*c)).map(|(c, s)| (c.clone(), *s)).collect();
+    missed.retain(|c, _| locked.contains(c));
     // Pull everything first: a chat row can sort after its messages across pages.
     let mut remote = Vec::new();
-    let mut since = st.remote_seq;
+    let mut since = open.values().map(|s| s - 1).fold(st.remote_seq, i64::min);
     let (mut skew, mut theirs);
     loop {
         let sent = crate::commands::now_ts();
@@ -931,6 +943,8 @@ pub async fn sync_with(db: &SqlitePool, peer: &Peer, me: &str, st: &mut SyncStat
             break;
         }
     }
+    let opened = with_branches(open.into_keys().collect(), &remote);
+    only_missed(&mut remote, &opened, st.remote_seq);
     let schemas = (schema(), theirs);
     if st.schemas != schemas && theirs > 0 {
         mark_again(db).await?;
@@ -938,7 +952,15 @@ pub async fn sync_with(db: &SqlitePool, peer: &Peer, me: &str, st: &mut SyncStat
         remote.extend(peer.marks().await?.into_iter().filter(|c| !had.contains(&(c.tbl.clone(), c.id.clone()))));
     }
     let seen = head(db).await?;
-    let mine = changes(db, st.local_seq, Some(COMPUTER), i64::MAX).await?.changes;
+    let mut mine = changes(db, st.local_seq, Some(COMPUTER), i64::MAX).await?.changes;
+    for chat in &opened {
+        // Unlocking logged all of it as this phone's ([`unlocked`]). Only what the computer doesn't have was written here.
+        if remote.iter().any(|c| c.tbl == "messages" && c.chat_id.as_ref() == Some(chat)) {
+            let theirs = peer.pull(0, me, Some(chat)).await?.changes;
+            let known = |m: &Change| remote.iter().any(|c| c.deleted && c.tbl == m.tbl && c.id == m.id) || theirs.iter().any(|c| c.tbl == m.tbl && c.id == m.id && same(c, m));
+            mine.retain(|m| m.deleted || m.tbl != "messages" || m.chat_id.as_ref() != Some(chat) || !known(m));
+        }
+    }
     let clashes = board_clashes(&remote, &mine);
     let (rest, forced): (Vec<Change>, Vec<Change>) = remote.iter().cloned().partition(|c| !(c.tbl == "boards" && clashes.contains(&c.id)));
     let (mut take, both) = resolve(rest, &mine, skew);
@@ -955,9 +977,10 @@ pub async fn sync_with(db: &SqlitePool, peer: &Peer, me: &str, st: &mut SyncStat
     }
     // Logged as ours: the computer gets them too. First, as a message that comes in below can bring one of them back.
     st.pulled = apply(db, &joined(&remote, &mine, &both, skew), None).await?;
-    st.pulled += apply_since(db, &take, Some(COMPUTER), Some(seen)).await?;
+    st.pulled += apply_since(db, &take, Some(COMPUTER), Some(seen), &mut missed).await?;
     st.branched = both.len() + clashes.len();
     st.remote_seq = since;
+    st.missed = Some(missed);
 
     let page = changes(db, st.local_seq, Some(COMPUTER), i64::MAX).await?;
     let mut out = page.changes;
@@ -970,6 +993,33 @@ pub async fn sync_with(db: &SqlitePool, peer: &Peer, me: &str, st: &mut SyncStat
     st.local_seq = page.next;
     st.schemas = schemas;
     Ok(())
+}
+
+/// These chats and the branches of them that came along.
+fn with_branches(mut chats: HashSet<String>, remote: &[Change]) -> HashSet<String> {
+    loop {
+        let more: Vec<String> = remote.iter().filter(|c| c.tbl == "chats" && !chats.contains(&c.id) && !chats.is_disjoint(&hangs(c))).map(|c| c.id.clone()).collect();
+        if more.is_empty() {
+            return chats;
+        }
+        chats.extend(more);
+    }
+}
+
+fn hangs(c: &Change) -> HashSet<String> {
+    chats_in(&c.tbl, &c.id, c.chat_id.as_deref(), c.row.as_ref()).into_iter().map(str::to_string).collect()
+}
+
+/// Of what was pulled before (up to `had`), only what belongs to the chats that were locked then. One the computer deleted
+/// meanwhile is left as it is here: a locked chat is deleted on its own device alone.
+fn only_missed(remote: &mut Vec<Change>, opened: &HashSet<String>, had: i64) {
+    let gone: HashSet<String> = remote.iter().filter(|c| c.tbl == "chats" && c.deleted).map(|c| c.id.clone()).collect();
+    remote.retain(|c| c.seq > had || { let of = hangs(c); !of.is_disjoint(opened) && of.is_disjoint(&gone) });
+}
+
+/// The same row, by the columns both sides know.
+fn same(a: &Change, b: &Change) -> bool {
+    matches!((&a.row, &b.row), (Some(a), Some(b)) if a.iter().all(|(k, v)| b.get(k).is_none_or(|w| w == v)))
 }
 
 /// A chat changed on both sides: copy this device's version into a branch
@@ -1839,9 +1889,9 @@ mod tests {
         sqlx::query("UPDATE boards SET items = '[\"drawn meanwhile\"]', updated_at = 5").execute(&p).await.unwrap();
         let row = json!({ "id": "b", "title": "b", "items": "[\"computer\"]", "pages": "[]", "created_at": 1, "updated_at": 9 });
         let take = vec![Change { seq: 1, tbl: "boards".into(), id: "b".into(), chat_id: None, deleted: false, row: row.as_object().cloned() }];
-        assert!(apply_since(&p, &take, Some(COMPUTER), Some(seen)).await.is_err());
+        assert!(apply_since(&p, &take, Some(COMPUTER), Some(seen), &mut Default::default()).await.is_err());
         assert_eq!(ids(&p, "SELECT items FROM boards").await, vec!["[\"drawn meanwhile\"]"]);
-        apply_since(&p, &take, Some(COMPUTER), Some(head(&p).await.unwrap())).await.unwrap();
+        apply_since(&p, &take, Some(COMPUTER), Some(head(&p).await.unwrap()), &mut Default::default()).await.unwrap();
         assert_eq!(ids(&p, "SELECT items FROM boards").await, vec!["[\"computer\"]"]);
     }
 

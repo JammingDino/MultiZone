@@ -863,4 +863,21 @@ mod tests {
         assert!(!dir.path().join("notes.txt").exists());
         assert_eq!(list_sources(&db, "study").await.unwrap().len(), 1);
     }
+
+    /// Naming a project takes a model's turn; what the user calls it meanwhile stays.
+    #[tokio::test]
+    async fn a_project_keeps_what_the_user_chose_while_it_was_being_named() {
+        let db = SqlitePool::connect("sqlite::memory:").await.unwrap();
+        crate::db::MIGRATOR.run(&db).await.unwrap();
+        sqlx::query("INSERT INTO projects (id, name, created_at, updated_at) VALUES ('p', 'New project', 1, 1)").execute(&db).await.unwrap();
+        let was = load_project(&db, "p").await.unwrap();
+        sqlx::query("UPDATE projects SET name = 'Mine', accent_color = '#112233' WHERE id = 'p'").execute(&db).await.unwrap();
+        let model = Identity { name: None, icon: Some("Code".into()), color: Some("#445566".into()) };
+        store_identity(&db, &was, "Garden Planner", &model).await.unwrap();
+        let now = load_project(&db, "p").await.unwrap();
+        assert_eq!((now.name.as_str(), now.icon.as_deref(), now.accent_color.as_deref()), ("Mine", Some("Code"), Some("#112233")));
+        store_identity(&db, &now, "Garden Planner", &model).await.unwrap();
+        let now = load_project(&db, "p").await.unwrap();
+        assert_eq!((now.name.as_str(), now.accent_color.as_deref()), ("Garden Planner", Some("#445566")));
+    }
 }

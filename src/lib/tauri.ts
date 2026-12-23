@@ -2,7 +2,7 @@
 // directly; they are now the transport, which is those two functions on the
 // desktop and HTTP + SSE when this window is a remote for one. Every binding
 // below is unchanged — that was the point of there being a single seam.
-import { invoke, invokeJson, listen, isRemote, type UnlistenFn } from "@/lib/remote/transport";
+import { invoke, invokeJson, listen, isRemote, THIS_WINDOW, type UnlistenFn } from "@/lib/remote/transport";
 import { convertFileSrc, invoke as shellInvoke, isTauri } from "@tauri-apps/api/core";
 import { noteLocalSend } from "@/lib/stickToBottom";
 import { plainGoal } from "@/lib/goals";
@@ -1240,7 +1240,7 @@ export function onSettingsUpdated(
 export function onAppDataChanged(
   handler: (e: { method: string; path: string }) => void,
 ): Promise<UnlistenFn> {
-  return listen<{ method: string; path: string }>("app-data-changed", (e) => handler(e.payload));
+  return listen<{ method: string; path: string; from?: string }>("app-data-changed", (e) => { if (e.payload.from !== THIS_WINDOW) handler(e.payload); });
 }
 /** Phone sync (phase B): when it last synced with the paired computer, or why not. */
 export interface SyncStatus {

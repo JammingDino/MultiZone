@@ -2628,6 +2628,9 @@ export const useApp = create<AppStore>()(batchable((set, get) => ({
     void get().loadBoards();
     rereadAutomationRuns();
     rereadNotes();
+    // What has an editor that saves itself: one still open on the copy from before the gap would write it all back.
+    const s = get();
+    void Promise.allSettled([s.refreshZones(), s.refreshProjects(), s.refreshTags(), s.refreshSkills(), s.refreshProviders(), s.refreshMcpServers()]);
     // The chat on screen is read again too: an answer that finished while the screen was off (or the stream was down)
     // is in the database even if no event said so. Not while a turn here is streaming into it.
     const open = get().activeChatId;
