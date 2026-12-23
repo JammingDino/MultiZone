@@ -195,7 +195,7 @@ This is where the new version had got dearer: each run made a hidden window read
 - **The list of runs asks three questions, not up to five a run** (`triggers/mod.rs`), and says "changed" only when something did.
 - The approvals list is read when a chat asks for something, not whenever a chat starts.
 - Old usage samples are cleared once an hour, not at every sample.
-- With no automation that watches a folder, nothing wakes the app every 5 s to ask about folders.
+- With no automation that watches a folder, nothing wakes the app every 5 s to ask about folders: the idle Rust process wakes 46 to 52 times a minute, where it was 62 to 78.
 - On WebKit without a worker for canvases (old Safari), a skipped start-up animation asked for 60 frames a second for good; now 0.
 
 ## After a long session (Chromium, 3,000 chats)
@@ -213,6 +213,6 @@ This is where the new version had got dearer: each run made a hidden window read
 ## What is left
 
 - **Windows was not measured.** The hidden-window reads, the database questions, the approvals read, the hourly clearing and the folder wake-ups are shared code and carry over. The start-up animation fault is old WebKit's only. The Mi/s figures are WebKit's.
-- The idle Rust process wakes somewhat more often than 0.23.11 did (62 to 72 times a minute against 41 to 44, before the 5 s folder wake-ups went). The processor time is about the same.
+- The idle Rust process still wakes a few times a minute more than in 0.23.11 (46 to 52 against 41 to 44; mostly the note of when the app was last up, every 20 s).
 - While hidden, a run still reads the chat list: a notice needs the chat's name.
 - While an answer streams, `/session_context_usage` is read every few seconds: it is the meter in view.
