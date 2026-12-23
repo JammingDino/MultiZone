@@ -3853,6 +3853,8 @@ export interface SharePerson { id: string; name: string; kind: "host" | "guest" 
 export interface ShareGuest { id: string; name: string; icon?: string | null; here: boolean; spentUsd: number; unpriced: boolean; /** false: view-only */ canEdit?: boolean }
 export interface ChatShare {
   active: boolean;
+  /** Until when the link lets new guests in. */
+  share?: { expiresAt: number };
   code?: string;
   path?: string;
   link?: string | null;
