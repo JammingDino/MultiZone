@@ -741,8 +741,9 @@ fn follow(rows: Vec<(String, String, i64)>) -> Vec<(String, Arc<Keeper>)> {
 pub async fn keep_trying(app: &AppHandle) {
     let all = || keepers().map(|m| m.iter().map(|(id, k)| (id.clone(), k.clone())).collect::<Vec<_>>()).unwrap_or_default();
     loop {
-        for _ in 0..4 {
-            tokio::time::sleep(LOOKS.0 / 4).await;
+        let parts = if all().is_empty() { 1 } else { 4 }; // no folder to hear from: the computer isn't woken to ask
+        for _ in 0..parts {
+            tokio::time::sleep(LOOKS.0 / parts).await;
             for (id, k) in all() {
                 say_if_silent(app, &id, &k).await;
             }
