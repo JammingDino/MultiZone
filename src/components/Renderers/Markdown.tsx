@@ -14,7 +14,8 @@ import { normalizeMath } from "@/lib/normalizeMath";
 import { codeOf, plainWords, splitMarkdownBlocks } from "@/lib/markdownBlocks";
 import { textOf } from "@/lib/grouping";
 import type { Message } from "@/lib/types";
-import { openPath, revealPath } from "@/lib/tauri";
+import { openPath } from "@/lib/tauri";
+import { openSource } from "@/lib/openSource";
 import { reportError } from "@/lib/reportError";
 import { whenAway } from "@/lib/appActivity";
 import { mayLoad, showOnce, usePictureRules, webSite } from "@/lib/webPictures";
@@ -235,15 +236,15 @@ export function Markdown({
     );
   }, [source, citations, unit, plainTables]); // not `passing`: the same text once it is done needs no other parse
 
-  // File citation markers carry `data-reveal-path` (see remarkCitations). They
+  // File citation markers carry `data-source-path` (see remarkCitations). They
   // are rendered deep inside remark's output, so the click is delegated from
   // the container rather than threaded through a component override.
   function onClick(e: React.MouseEvent<HTMLDivElement>) {
-    const el = (e.target as HTMLElement).closest<HTMLElement>("[data-reveal-path]");
-    const path = el?.dataset.revealPath;
+    const el = (e.target as HTMLElement).closest<HTMLElement>("[data-source-path]");
+    const path = el?.dataset.sourcePath;
     if (!path) return;
     e.preventDefault();
-    revealPath(path).catch(reportError("Couldn't show it in its folder"));
+    openSource(path);
   }
 
   return (

@@ -1245,6 +1245,7 @@ export const SETTINGS_INDEX: SettingsEntry[] = [
     "heading": "Scheduled runs",
     "description": "Prompts sent at set times. They run only while MultiZone is open.",
     "keywords": [
+      "This is a goal's check-in. The goal goes on without them, so its lead won't read your answers. To stop the goal, pause or cancel it on its page.",
       "The chats it made stay. This can't be undone.",
       "enabled",
       "(the tray counts)",
@@ -1894,13 +1895,17 @@ export const SETTINGS_INDEX: SettingsEntry[] = [
     "heading": "Stored memories",
     "description": "",
     "keywords": [
+      "Add a memory",
       "Search memories",
-      "Save as new",
+      "e.g. I take my coffee black",
+      "Every chat sees it, until you move it.",
+      "Save",
       "Cancel",
+      "Save as new",
       "No memory mentions that",
       "No memories yet",
       "Try another word.",
-      "Zones that remember things save them here, for you to read, pin or delete."
+      "Zones that remember things save them here, for you to read, pin or delete. You can add your own too."
     ]
   },
   {

@@ -38,6 +38,10 @@ export function joinPages(lists: BoardItem[][], pages: BoardPage[]): BoardItem[]
   return lists.length === 1 && lists[0].every((it) => it.pg === undefined) ? lists[0] : lists.flatMap((l, i) => l.map((it) => onPage(it, i ? pages[i].id : undefined)));
 }
 
+/** A list as a tab holds it: page by page, the first page's items without their `pg` (a notebook writes it on them). What the
+ * app has must be compared like that, or nothing on page 1 is found again and the old write-up stays under the new one. */
+export const asHeld = (items: BoardItem[], pages: BoardPage[]) => joinPages(splitPages(items, pages), pages);
+
 /**
  * The list `now`, said by what the app has (`was`, in its order): [start, count] for a run of its items, the item itself
  * where it is new or changed. An item is never changed in place, so the same object is the same item: a pen stroke on a
@@ -74,6 +78,9 @@ export function applySteps(was: BoardItem[], steps: ([number, number] | BoardIte
   }
   return l;
 }
+
+/** The item each board is to open at (its id, and the words looked for near it), until its tab has gone there; "mz-board-show" tells a tab already open. */
+export const placeWanted = new Map<string, { item: string; words?: string[] }>();
 
 /** The boards open in a tab, each with the list it has from the app and that list's revision (none while shared). */
 export const openLists = new Map<string, () => { rev: number; wire: BoardItem[] } | null>();

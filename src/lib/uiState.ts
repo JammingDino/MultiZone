@@ -30,6 +30,7 @@ export const UI_KEYS = [
   "study.padCols", // "1" | "2" | …
   "study.sheetCols",
   "study.sheetDensity", // "comfortable" | "compact"
+  "study.shown", // study projects whose Study tab has been opened for the user once
   "home.start", // the home screen's start: "chat" | "side" (side by side) | "research" | "goal" | "board" | "meeting"
   "home.models", // the models Side by side asks: [{providerId, model}]
 ] as const;

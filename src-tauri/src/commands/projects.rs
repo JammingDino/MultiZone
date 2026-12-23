@@ -178,6 +178,43 @@ pub async fn approvals_for_chat(db: &SqlitePool, chat_id: &str) -> Option<String
     .flatten()
 }
 
+/// Whether a chat is asked less, or kept from less, under the approval rules `to` than under `from`: each a project's
+/// (none: outside every project), over the app's own in `app_settings`, as `approvals::Policy` layers them.
+pub fn approvals_looser(from: Option<&str>, to: Option<&str>, app_settings: &Value) -> bool {
+    let read = |raw: Option<&str>| raw.and_then(|s| serde_json::from_str::<Value>(s).ok()).unwrap_or_default();
+    let (from, to, app) = (read(from), read(to), &app_settings["approvals"]);
+    // How freely one goes ahead: 0 asks, 1 by the tool's danger, 2 never asks.
+    let level = match app_settings["autoApproveLevel"].as_str() {
+        Some("none") => 0,
+        Some("safe" | "safe_moderate") => 1,
+        _ => 2,
+    };
+    let auto = |p: &Value, k: &str| match p["categories"][k].as_bool().or_else(|| app["categories"][k].as_bool()) {
+        Some(yes) => if yes { 2 } else { 0 },
+        None if k == "submit" => 0,
+        None => level,
+    };
+    let list = |p: &Value, k: &str| -> Vec<String> {
+        [&p[k], &app[k]].into_iter().filter_map(Value::as_array).flatten().filter_map(Value::as_str).map(String::from).collect()
+    };
+    let missing = |a: &[String], b: &[String]| a.iter().any(|x| !b.contains(x));
+    let plan = |p: &Value| match p["planEntry"].as_str().or_else(|| app_settings["planEntry"].as_str()) {
+        Some("auto") => 2,
+        Some("manual") => 0,
+        _ => 1,
+    };
+    let pick = |p: &Value| p["competeAutoPick"].as_bool().or_else(|| app_settings["competeAutoPick"].as_bool()).unwrap_or(false);
+    let (edit_from, edit_to) = (list(&from, "editAllow"), list(&to, "editAllow"));
+    ["read", "edit", "shell", "web", "mcp", "spawn", "state", "submit"].iter().any(|k| auto(&to, k) > auto(&from, k))
+        || ["shellDeny", "editDeny", "mcpDeny"].iter().any(|k| missing(&list(&from, k), &list(&to, k)))
+        || (auto(&from, "shell") < 2 && missing(&list(&to, "shellAllow"), &list(&from, "shellAllow")))
+        // An edit list is a boundary as well: outside it an edit is asked about.
+        || (!edit_from.is_empty() && edit_to.is_empty())
+        || ((!edit_from.is_empty() || auto(&from, "edit") < 2) && missing(&edit_to, &edit_from))
+        || plan(&to) > plan(&from)
+        || (pick(&to) && !pick(&from))
+}
+
 pub async fn get_project(db: &SqlitePool, id: &str) -> AppResult<Project> {
     sqlx::query_as::<_, Project>(&format!("SELECT {PROJECT_COLS} FROM projects WHERE id = ?1"))
         .bind(id)
@@ -437,6 +474,7 @@ pub async fn delete_project(
     delete_chats: Option<bool>,
 ) -> AppResult<()> {
     if delete_chats.unwrap_or(false) {
+        goals_ended(&state.db, &id).await?;
         let ids: Vec<String> = sqlx::query_scalar("SELECT id FROM chats WHERE project_id = ?1").bind(&id).fetch_all(&state.db).await?;
         // A locked chat needs its own password to be deleted, so a project
         // can't take one with it while it is closed.
@@ -460,15 +498,36 @@ pub async fn delete_project(
             crate::commands::chats::after_delete(&state.db, &chat).await;
         }
     }
-    let gone = sqlx::query("DELETE FROM projects WHERE id = ?1")
-        .bind(&id)
-        .execute(&state.db)
-        .await?;
-    if gone.rows_affected() == 0 {
+    if remove_row(&state.db, &id).await? == 0 {
         return Err(AppError::NotFound(format!("project {id}")));
     }
     crate::knowledge::watcher::resync().await;
     Ok(())
+}
+
+/// A goal still going can't lose its chats: its lead and workers live in them.
+async fn goals_ended(db: &SqlitePool, id: &str) -> AppResult<()> {
+    let live: Vec<String> = sqlx::query_scalar(
+        "SELECT g.title FROM goals g JOIN chats c ON c.id = g.lead_chat_id WHERE c.project_id = ?1 AND g.status NOT IN ('done', 'cancelled') ORDER BY g.created_at",
+    )
+    .bind(id)
+    .fetch_all(db)
+    .await?;
+    if live.is_empty() {
+        return Ok(());
+    }
+    let (is, it) = if live.len() == 1 { ("is", "it") } else { ("are", "them") };
+    Err(AppError::Invalid(format!("the goal{} “{}” {is} still going: cancel {it} first, or keep the chats", if live.len() == 1 { "" } else { "s" }, live.join("”, “"))))
+}
+
+/// The project's row, and its automations' link to it: that one has no foreign key, and an
+/// automation filed in a project that is gone can't open a chat, so every run would fail.
+async fn remove_row(db: &SqlitePool, id: &str) -> AppResult<u64> {
+    let mut tx = db.begin().await?;
+    sqlx::query("UPDATE triggers SET project_id = NULL WHERE project_id = ?1").bind(id).execute(&mut *tx).await?;
+    let gone = sqlx::query("DELETE FROM projects WHERE id = ?1").bind(id).execute(&mut *tx).await?;
+    tx.commit().await?;
+    Ok(gone.rows_affected())
 }
 
 // ─── Projects the model sets up (see `project_setup`) ─────────────────────────
@@ -623,6 +682,26 @@ mod tests {
         serde_json::from_value(v).unwrap()
     }
 
+    #[tokio::test]
+    async fn deleting_a_project_leaves_its_automations_able_to_run() {
+        let db = db().await;
+        for q in [
+            "INSERT INTO projects (id, name, created_at, updated_at) VALUES ('p', 'P', 0, 0)",
+            "INSERT INTO triggers (id, name, kind, prompt, project_id, created_at, updated_at) VALUES ('t', 'T', 'schedule', 'x', 'p', 0, 0)",
+            "INSERT INTO chats (id, title, project_id, created_at, updated_at) VALUES ('c', 'Goal: x', 'p', 0, 0)",
+            "INSERT INTO goals (id, title, description, folder, base_branch, goal_branch, lead_chat_id, status, created_at, updated_at) VALUES ('g', 'x', 'x', '', '', '', 'c', 'running', 0, 0)",
+        ] {
+            sqlx::query(q).execute(&db).await.unwrap();
+        }
+        assert!(goals_ended(&db, "p").await.unwrap_err().to_string().contains("“x” is still going"));
+        sqlx::query("UPDATE goals SET status = 'done'").execute(&db).await.unwrap();
+        goals_ended(&db, "p").await.unwrap();
+        assert_eq!(remove_row(&db, "p").await.unwrap(), 1);
+        let (kept,): (Option<String>,) = sqlx::query_as("SELECT project_id FROM triggers WHERE id = 't'").fetch_one(&db).await.unwrap();
+        assert_eq!(kept, None);
+        crate::commands::chats::insert_chat(&db, None, kept).await.unwrap();
+    }
+
     #[test]
     fn the_icon_and_colour_lists_are_read_from_the_frontend() {
         let icons = shipped_icons();
@@ -721,6 +800,40 @@ mod tests {
         body["accentColor"] = json!("#22cc55");
         body["colour"] = json!("#fff");
         assert!(serde_json::from_value::<ProjectInput>(body).is_err());
+    }
+
+    #[test]
+    fn one_projects_rules_are_looser_than_anothers() {
+        let app = json!({ "autoApproveLevel": "all", "approvals": { "categories": { "web": false }, "shellDeny": ["sudo"] } });
+        let looser = |from: Value, to: Value| approvals_looser(Some(&from.to_string()), Some(&to.to_string()), &app);
+        for (strict, loose) in [
+            (json!({ "categories": { "shell": false } }), json!({})),
+            (json!({}), json!({ "categories": { "web": true } })),
+            (json!({}), json!({ "categories": { "submit": true } })),
+            (json!({ "shellDeny": ["git push"] }), json!({ "shellDeny": ["rm"] })),
+            (json!({ "editDeny": ["docs"] }), json!({})),
+            (json!({ "mcpDeny": ["s"] }), json!({})),
+            (json!({ "categories": { "shell": false } }), json!({ "categories": { "shell": false }, "shellAllow": ["git push"] })),
+            (json!({ "editAllow": ["src"] }), json!({})),
+            (json!({ "editAllow": ["src"] }), json!({ "editAllow": ["src", "docs"] })),
+            (json!({ "planEntry": "manual" }), json!({})),
+            (json!({}), json!({ "planEntry": "auto" })),
+            (json!({}), json!({ "competeAutoPick": true })),
+        ] {
+            assert!(looser(strict.clone(), loose.clone()), "{strict} to {loose}");
+            assert!(!looser(strict.clone(), strict.clone()), "{strict} to itself");
+        }
+        // Stricter, or only saying again what holds already.
+        for (from, to) in [
+            (json!({}), json!({ "categories": { "shell": false, "read": true, "web": false } })),
+            (json!({}), json!({ "shellDeny": ["rm"], "editAllow": ["src"], "shellAllow": ["ls"], "planEntry": "manual" })),
+            (json!({ "shellDeny": ["sudo"] }), json!({})),
+            (json!({ "categories": { "shell": true } }), json!({})),
+        ] {
+            assert!(!looser(from.clone(), to.clone()), "{from} to {to}");
+        }
+        assert!(!approvals_looser(None, None, &Value::Null));
+        assert!(approvals_looser(None, Some(r#"{"categories":{"shell":true}}"#), &json!({ "autoApproveLevel": "safe" })));
     }
 
     #[tokio::test]

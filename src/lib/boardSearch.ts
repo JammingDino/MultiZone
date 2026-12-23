@@ -23,3 +23,12 @@ export function findText(pages: BoardItem[][], q: string): Hit[] {
   pages.forEach((items, page) => items.forEach((it, i) => { if (textOf(it).toLowerCase().includes(w)) out.push({ page, i }); }));
   return out;
 }
+
+/** Where a passage found elsewhere is on the board: the item that holds the most of `words`, the first of them from item `id` on; without words, that item. */
+export function placeOf(pages: BoardItem[][], id: string, words: string[] = []): Hit | null {
+  const all = pages.flatMap((items, page) => items.map((it, i) => ({ page, i, it }))), from = all.findIndex(({ it }) => "id" in it && it.id === id);
+  const w = words.map((x) => x.toLowerCase()), n = ({ it }: { it: BoardItem }) => { const s = textOf(it).toLowerCase(); return w.filter((x) => s.includes(x)).length; };
+  let best = all[from], most = best ? n(best) : 0;
+  for (const h of [...all.slice(Math.max(0, from)), ...all.slice(0, Math.max(0, from))]) { const k = n(h); if (k > most) { best = h; most = k; } }
+  return best ? { page: best.page, i: best.i } : null;
+}

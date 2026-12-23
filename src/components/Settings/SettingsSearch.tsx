@@ -41,6 +41,20 @@ export function openSettingAt(entry: SettingsEntry) {
   window.setTimeout(step, 0);
 }
 
+/** Open Settings → Memory at one memory, lit for a moment. Polled as above. */
+export function openMemory(id: string) {
+  const s = useApp.getState();
+  s.openSettings();
+  s.setSettingsTab("memory");
+  let tries = 0;
+  const step = () => {
+    const el = document.querySelector<HTMLElement>(`[data-memory-id="${CSS.escape(id)}"], [data-memory-topic="${CSS.escape(id)}"]`);
+    if (el) reveal(el, "center");
+    else if (++tries < 40) window.setTimeout(step, 50);
+  };
+  window.setTimeout(step, 0);
+}
+
 /** The same walk the index generator does: the largest box holding only this heading. */
 function sectionOf(h3: HTMLElement, root: HTMLElement): HTMLElement {
   let el = h3;
@@ -50,10 +64,10 @@ function sectionOf(h3: HTMLElement, root: HTMLElement): HTMLElement {
   return el;
 }
 
-function reveal(el: HTMLElement) {
+function reveal(el: HTMLElement, block: ScrollLogicalPosition = "start") {
   const still = window.matchMedia("(prefers-reduced-motion: reduce)").matches;
   el.setAttribute("data-settings-target", "");
-  el.scrollIntoView({ block: "start", behavior: still ? "auto" : "smooth" });
+  el.scrollIntoView({ block, behavior: still ? "auto" : "smooth" });
   // Focus follows, so Tab continues from the setting rather than the search box.
   el.setAttribute("tabindex", "-1");
   el.focus({ preventScroll: true });

@@ -8,9 +8,10 @@ import { openBoardMenu } from "@/components/Sidebar/BoardOptions";
 import { openGoals } from "@/components/Goals/openGoals";
 import { relTime } from "@/lib/homeFeed";
 import { STATUS_LABEL, type GoalSummary } from "@/lib/goals";
+import { useAutomationRuns } from "@/lib/automationRuns";
 import type { Project, ScheduledRun, Trigger } from "@/lib/types";
 
-type Row = { key: string; icon: ReactNode; title: string; side: string; open: () => void; menu?: (e: React.MouseEvent) => void };
+type Row = { key: string; icon: ReactNode; title: string; side: string; need?: boolean; open: () => void; menu?: (e: React.MouseEvent) => void };
 
 function Part({ title, rows, empty }: { title: string; rows: Row[]; empty?: string }) {
   const [all, setAll] = useState(false);
@@ -22,7 +23,7 @@ function Part({ title, rows, empty }: { title: string; rows: Row[]; empty?: stri
       <ul>
         {(all ? rows : rows.slice(0, 6)).map((r) => (
           <li key={r.key}>
-            <button type="button" onClick={r.open} onContextMenu={r.menu} className="mz-pj-row">{r.icon}<span className="t">{r.title}</span><span className="s">{r.side}</span></button>
+            <button type="button" onClick={r.open} onContextMenu={r.menu} className="mz-pj-row">{r.icon}<span className="t">{r.title}</span><span className={r.need ? "s !text-amber-700 dark:!text-amber-400" : "s"}>{r.side}</span></button>
           </li>
         ))}
       </ul>
@@ -42,6 +43,13 @@ export function ProjectWork({ project }: { project: Project }) {
     api.listGoals().then(setGoals).catch(reportError("Couldn't load the goals"));
     Promise.all([api.listTriggers(), api.listScheduledRuns()]).then(([triggers, runs]) => setAuto({ triggers, runs })).catch(reportError("Couldn't load the automations"));
   }, []);
+  const { news } = useAutomationRuns();
+  const approvals = useApp((s) => s.pendingApprovalByChat);
+  const questions = useApp((s) => s.questionsByChat);
+  const asksIn = (id: string) => !!approvals[id]?.length || !!questions[id]?.length || news.some((n) => n.what === "waiting" && n.chatId === id);
+  // What waits for you comes first, or it is under "Show all".
+  const needFirst = (l: Row[]) => [...l.filter((r) => r.need), ...l.filter((r) => !r.need)];
+  const nextRun = (at: number | null) => (at ? `Next ${new Date(at).toLocaleString(undefined, { weekday: "short", hour: "2-digit", minute: "2-digit" })}` : "On");
   const now = Date.now();
   const go = (f: () => void) => () => { close(); f(); };
   const settings = (tab: "automations" | "schedules") => go(() => { const s = useApp.getState(); s.setSettingsTab(tab); s.openSettings(); });
@@ -52,15 +60,18 @@ export function ProjectWork({ project }: { project: Project }) {
   const newest = <T extends { updatedAt: number }>(l: T[]) => [...l].sort((a, b) => b.updatedAt - a.updatedAt);
   const icon = { size: 14, "aria-hidden": true } as const;
 
-  const chatRows = newest(chats.filter((c) => c.projectId === project.id && !c.initiatedByZoneId))
-    .map((c): Row => ({ key: c.id, icon: <MessageSquare {...icon} />, title: c.title, side: relTime(c.updatedAt, now), open: go(() => void useApp.getState().setActiveChat(c.id, "tab")) }));
+  const chatRows = needFirst(newest(chats.filter((c) => c.projectId === project.id && !c.initiatedByZoneId))
+    .map((c): Row => ({ key: c.id, icon: <MessageSquare {...icon} />, title: c.title, need: asksIn(c.id), side: asksIn(c.id) ? "Waiting for you" : relTime(c.updatedAt, now), open: go(() => void useApp.getState().setActiveChat(c.id, "tab")) })));
   const boardRows = newest(boards.filter((b) => b.projectId === project.id && !goalBoards.has(b.id)))
     .map((b): Row => ({ key: b.id, icon: b.notebookId ? <AudioLines {...icon} /> : <PenLine {...icon} />, title: b.title, side: relTime(b.updatedAt, now), open: go(() => openBoard(b.id)), menu: (e) => openBoardMenu(e, b.id) }));
-  const goalRows = newest(mine)
-    .map((g): Row => ({ key: g.id, icon: <Flag {...icon} />, title: g.title, side: g.itemsTotal ? `${g.itemsMerged} of ${g.itemsTotal} done` : STATUS_LABEL[g.status], open: go(() => openGoals(g.id)) }));
+  const goalRows = needFirst(newest(mine)
+    .map((g): Row => ({ key: g.id, icon: <Flag {...icon} />, title: g.title, need: g.openCards > 0, side: g.openCards > 0 ? `${g.openCards} waiting for you` : g.itemsTotal ? `${g.itemsMerged} of ${g.itemsTotal} done` : STATUS_LABEL[g.status], open: go(() => openGoals(g.id)) })));
   const autoRows: Row[] = [
-    ...auto.triggers.filter((t) => t.projectId === project.id).map((t) => ({ key: t.id, icon: <Zap {...icon} />, title: t.name, side: t.enabled ? "On" : "Paused", open: settings("automations") })),
-    ...auto.runs.filter((r) => r.projectId === project.id && !checkins.has(r.id)).map((r) => ({ key: r.id, icon: <CalendarClock {...icon} />, title: r.name, side: r.enabled ? "On" : "Paused", open: settings("schedules") })),
+    ...auto.triggers.filter((t) => t.projectId === project.id).map((t) => {
+      const said = news.find((n) => n.triggerId === t.id);
+      return { key: t.id, icon: <Zap {...icon} />, title: t.name, need: !!said, side: said ? (said.what === "waiting" ? "Waiting for you" : "Last run failed") : t.enabled ? nextRun(t.nextRunAt) : "Paused", open: settings("automations") };
+    }),
+    ...auto.runs.filter((r) => r.projectId === project.id && !checkins.has(r.id)).map((r) => ({ key: r.id, icon: <CalendarClock {...icon} />, title: r.name, side: r.enabled ? nextRun(r.nextRunAt) : "Paused", open: settings("schedules") })),
   ];
   return (
     <div className="mz-pj-work" data-testid="project-work">

@@ -3,6 +3,7 @@ import { Search, Sparkles, Loader2, MessageSquare, PenLine, Brain, FileText, Che
 import * as api from "@/lib/tauri";
 import { useApp } from "@/store/app";
 import { openBoard } from "@/components/Sidebar/BoardList";
+import { openSource as openFile } from "@/lib/openSource";
 import { openBoardMenu } from "@/components/Sidebar/BoardOptions";
 import { takePendingQuery, takePendingMail, openMail } from "@/lib/everything";
 import { phoneStandalone, setPhoneMode } from "@/lib/remote/phone";
@@ -36,14 +37,14 @@ const RANGES = [
 ];
 const DAY = 86_400_000;
 
-/** Open a source where it lives: a chat at its message, a board, Settings → Memory, a file. */
-export function openSource(kind: BrainKind, id: string, ref: string | null, path?: string | null) {
+/** Open a source where it lives: a chat at its message, a board, Settings → Memory, a file beside it. */
+export function openSource(kind: BrainKind, id: string, ref: string | null, path?: string | null, words?: string[]) {
   const s = useApp.getState();
   if (kind === "chat") void (ref ? s.jumpToMessage(id, ref) : s.setActiveChat(id, "tab"));
-  else if (kind === "board") openBoard(id);
-  else if (kind === "memory") { s.setSettingsTab("memory"); s.openSettings(); }
+  else if (kind === "board") openBoard(id, ref, words);
+  else if (kind === "memory") void import("@/components/Settings/SettingsSearch").then((m) => m.openMemory(id));
   else if (kind === "email") openMail(id);
-  else if (path) void api.openPath(path).catch(reportError("Couldn't open the file"));
+  else if (path) openFile(path);
 }
 
 /** Where a row's time is said in full. */
@@ -348,7 +349,7 @@ function EverythingBody() {
                 return (
                   <li key={`${h.kind}:${h.sourceId}`}>
                     {group && (i === 0 || timeGroup(rows[i - 1].hit.at, now) !== group) && <h3>{group}</h3>}
-                    <button data-row onClick={() => openSource(h.kind, h.sourceId, h.ref, h.path)} onContextMenu={(e) => { if (h.kind === "board") openBoardMenu(e, h.sourceId); }} className="mz-ev-row">
+                    <button data-row onClick={() => openSource(h.kind, h.sourceId, h.ref, h.path, h.marks)} onContextMenu={(e) => { if (h.kind === "board") openBoardMenu(e, h.sourceId); }} className="mz-ev-row">
                       <KindIcon kind={h.kind} />
                       <span className="mz-ev-title"><Marked text={whole ? h.text : h.title} marks={h.marks} /></span>
                       <span className="mz-ev-meta" title={fullTime(h.at)}>{from && <span className="from">{from}</span>}<span className="kind">{kind}</span><time>{relTime(h.at, now)}</time></span>
@@ -358,7 +359,7 @@ function EverythingBody() {
                       <button type="button" data-row className="mz-ev-more" onClick={() => setOpened(new Set(opened).add(`${h.kind}:${h.sourceId}`))}>{more.length} more {more.length === 1 ? "place" : "places"} in this {kind?.toLowerCase()}</button>
                     )}
                     {all && more.map((m) => (
-                      <button key={`${m.ref}:${m.text}`} data-row onClick={() => openSource(m.kind, m.sourceId, m.ref, m.path)} className="mz-ev-row also">
+                      <button key={`${m.ref}:${m.text}`} data-row onClick={() => openSource(m.kind, m.sourceId, m.ref, m.path, m.marks)} className="mz-ev-row also">
                         <Snippet text={m.text} marks={m.marks} className="mz-ev-text" />
                       </button>
                     ))}

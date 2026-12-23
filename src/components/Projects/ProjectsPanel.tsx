@@ -24,6 +24,7 @@ import { Modal } from "@/components/common/Modal";
 import { PRIMARY_ACTION } from "@/lib/chrome";
 import { useIsNarrow } from "@/lib/useIsNarrow";
 import { useBackDismiss } from "@/lib/useBackDismiss";
+import { KeptScope, forgetKept, useKept } from "@/lib/kept";
 import { ErrorNote } from "@/components/common/ErrorNote";
 import { EmptyState } from "@/components/common/EmptyState";
 import { reportError } from "@/lib/reportError";
@@ -242,12 +243,14 @@ function ProjectsTab({
       }
       detail={
         showForm ? (
-          <ProjectForm
-            project={isNew ? null : selected}
-            zones={zones}
-            onSaved={onSaveProject}
-            onDeleted={onDeleteProject}
-          />
+          <KeptScope key={isNew ? "new" : "made"} chat={isNew ? NEW_PROJECT : undefined} id="form">
+            <ProjectForm
+              project={isNew ? null : selected}
+              zones={zones}
+              onSaved={onSaveProject}
+              onDeleted={onDeleteProject}
+            />
+          </KeptScope>
         ) : (
           <EmptyState icon={<FolderOpen size={16} />} title="No projects yet" className="flex-1"
             action={<button onClick={() => { setSelectedId(null); setIsNew(true); }} className={`flex items-center gap-1.5 rounded-md px-3 py-1.5 text-xs ${PRIMARY_ACTION}`}><Plus size={12} /> New project</button>}>
@@ -290,6 +293,9 @@ const toForm = (p: Project | null) => ({
   review: p ? parseReview(p.review) : null,
 });
 
+/** Where a new project's form is kept until it is made. */
+const NEW_PROJECT = "@new-project";
+
 function ProjectForm({
   project,
   zones,
@@ -303,20 +309,21 @@ function ProjectForm({
 }) {
   const zoneModel = useZoneModel();
   const appReview = useApp((s) => s.appSettings.reviewDefault);
-  const [name, setName] = useState("");
-  const [icon, setIcon] = useState<string | null>(null);
-  const [accentColor, setAccentColor] = useState<string | null>(null);
-  const [defaultZoneId, setDefaultZoneId] = useState<string | null>(null);
-  const [contextSnippet, setContextSnippet] = useState("");
-  const [directory, setDirectory] = useState<string | null>(null);
-  const [defaultContextEnabled, setDefaultContextEnabled] = useState(false);
-  const [lintCommand, setLintCommand] = useState("");
-  const [testCommand, setTestCommand] = useState("");
-  const [studyMode, setStudyMode] = useState(false);
-  const [approvals, setApprovals] = useState<ApprovalPolicy>(EMPTY_APPROVALS);
-  const [spendLimit, setSpendLimit] = useState("");
+  // Kept while it is a new project (see `NEW_PROJECT`): closing the panel is not a way to lose what was typed.
+  const [name, setName] = useKept("name", "");
+  const [icon, setIcon] = useKept<string | null>("icon", null);
+  const [accentColor, setAccentColor] = useKept<string | null>("accentColor", null);
+  const [defaultZoneId, setDefaultZoneId] = useKept<string | null>("defaultZoneId", null);
+  const [contextSnippet, setContextSnippet] = useKept("contextSnippet", "");
+  const [directory, setDirectory] = useKept<string | null>("directory", null);
+  const [defaultContextEnabled, setDefaultContextEnabled] = useKept("defaultContextEnabled", true);
+  const [lintCommand, setLintCommand] = useKept("lintCommand", "");
+  const [testCommand, setTestCommand] = useKept("testCommand", "");
+  const [studyMode, setStudyMode] = useKept("studyMode", false);
+  const [approvals, setApprovals] = useKept<ApprovalPolicy>("approvals", EMPTY_APPROVALS);
+  const [spendLimit, setSpendLimit] = useKept("spendLimit", "");
   // The reviewer (0.24): null follows Settings → Runs → Reviewer.
-  const [review, setReview] = useState<ReviewSetting | null>(null);
+  const [review, setReview] = useKept<ReviewSetting | null>("review", null);
   const [drawing, setDrawing] = useState(false);
   const [drawError, setDrawError] = useState<unknown>(null);
   const [saving, setSaving] = useState(false);
@@ -328,9 +335,8 @@ function ProjectForm({
   const form = () => ({ name, icon, accentColor, defaultZoneId, contextSnippet, directory, defaultContextEnabled, lintCommand, testCommand, studyMode, approvals, spendLimit, review });
 
   useEffect(() => {
-    const news = step.arrived(project && { ...toForm(project), id: project.id, updatedAt: project.updatedAt }, form);
-    if (project && !news) return;
-    const f = news ?? toForm(null);
+    const f = step.arrived(project && { ...toForm(project), id: project.id, updatedAt: project.updatedAt }, form);
+    if (!f) return;
     setName(f.name); setIcon(f.icon); setAccentColor(f.accentColor);
     setDefaultZoneId(f.defaultZoneId); setContextSnippet(f.contextSnippet); setDirectory(f.directory);
     setDefaultContextEnabled(f.defaultContextEnabled);
@@ -383,7 +389,9 @@ function ProjectForm({
     if (!name.trim()) return;
     setSaving(true);
     try {
-      onSaved(await api.upsertProject(payload()));
+      const made = await api.upsertProject(payload());
+      forgetKept([NEW_PROJECT]);
+      onSaved(made);
       setSaveError(null);
     } catch (e) {
       setSaveError(e);
@@ -423,7 +431,7 @@ function ProjectForm({
       {askDelete && project && (
         <DeleteProjectDialog
           project={project}
-          chatCount={chats.filter((c) => c.projectId === project.id).length}
+          chats={chats}
           onKeepChats={() => void onDelete(false).catch(reportError("Couldn't delete the project"))}
           onDeleteChats={() => void onDelete(true).catch(reportError("Couldn't delete the project"))}
           onCancel={() => setAskDelete(false)}

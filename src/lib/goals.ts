@@ -1,5 +1,7 @@
 /** Goals (docs/GOALS.md), code or general: the shapes `GET /api/goals/:id` returns, and the review page's grouping. */
 
+import { friendlyError } from "./errors.ts";
+
 export type GoalStatus = "planning" | "running" | "paused" | "done" | "capped" | "cancelled";
 
 export type GoalItem = {
@@ -11,6 +13,8 @@ export type GoalItem = {
   model: string | null;
   /** What its worker has cost so far (USD). */
   spentUsd?: number;
+  /** The model that ran it, once a worker has begun. */
+  modelUsed?: string | null;
   /** Not yet finished items only: a range from similar finished items, or just `basis` when fewer than 3 are like it. */
   estimate?: ItemEstimate;
 };
@@ -96,7 +100,7 @@ export type GoalSummary = Goal & { itemsTotal: number; itemsMerged: number; open
 export type GoalDetail = Goal & { estimate?: GoalEstimate | null; folderCopy?: boolean; tokens: number; items: GoalItem[]; cards: GoalCard[]; leadSpentUsd?: number };
 
 export type GoalInput = {
-  description: string; folder: string; title?: string; baseBranch?: string; leadZoneId?: string; workerZoneId?: string;
+  description: string; folder: string; title?: string; baseBranch?: string; projectId?: string; leadZoneId?: string; workerZoneId?: string;
   workerModel?: string; testCommand?: string; capUsd?: number; deadlineAt?: number; checkinMinutes?: number;
   maxWorkers?: number; sandboxed?: boolean; kind?: GoalKind; finishLine?: string;
   /** Start from a template: its blanks come from `params`; what is given beside it wins. */
@@ -175,6 +179,20 @@ export function weekLines(s: WeekSummary): string[] {
   }
   if (s.fixRounds || s.hitTryLimit) out.push(`${s.fixRounds} fix round${s.fixRounds === 1 ? "" : "s"}${s.hitTryLimit ? `, ${s.hitTryLimit} hit the try limit` : ""}`);
   if (s.priciest) out.push(`Dearest: ${s.priciest.title} ($${s.priciest.usd.toFixed(2)})`);
-  if (s.cardsWaiting) out.push(`${s.cardsWaiting} card${s.cardsWaiting === 1 ? "" : "s"} waiting for you`);
+  if (s.cardsWaiting) out.push(`${s.cardsWaiting} waiting for you`);
   return out;
 }
+
+/** "The worker's turn failed: <the provider's raw reply>", with the reply in the app's own words. Its chat keeps the raw one. */
+export const plainFailure = (t: string): string => t.replace(/(turn failed: )([\s\S]*?)(?=\n\n| It tries again|$)/g, (_, start: string, raw: string) => {
+  const said = /"message"\s*:\s*"((?:[^"\\]|\\.)*)"/.exec(raw)?.[1];
+  const { headline } = friendlyError(raw, { headline: said ? `The provider said “${said}”` : "Something went wrong; its chat has the details", hint: "", action: null });
+  return `${start}${headline.replace(/\.$/, "")}.`;
+});
+
+/** A goal as the app shows it: every failure in plain words. */
+export const plainGoal = (g: GoalDetail): GoalDetail => ({
+  ...g, note: g.note && plainFailure(g.note),
+  items: g.items.map((i) => ({ ...i, note: i.note && plainFailure(i.note) })),
+  cards: g.cards.map((c) => ({ ...c, body: c.body && plainFailure(c.body) })),
+});

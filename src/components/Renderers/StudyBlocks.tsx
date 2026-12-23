@@ -9,6 +9,7 @@ import {
   Layers,
   MessageSquarePlus,
   NotebookText,
+  PenLine,
   RotateCcw,
   SquareArrowOutUpRight,
   X,
@@ -191,7 +192,7 @@ export function PopOutButton({ setId, title, label = "Pop out" }: { setId: strin
       type="button"
       onClick={() => open(studySetTab(setId), title)}
       title="Open in its own tab beside the chat"
-      className="flex items-center gap-1 rounded px-1 text-2xs text-[var(--color-text-muted)] hover:text-[var(--color-accent)]"
+      className="flex items-center gap-1 whitespace-nowrap rounded px-1 text-2xs text-[var(--color-text-muted)] hover:text-[var(--color-accent)]"
     >
       <SquareArrowOutUpRight size={11} /> {label}
     </button>
@@ -745,6 +746,20 @@ export function ProbeBlock({ setId, title, large }: { setId: string; title: stri
 
 // ─── The cheat sheet, inline ─────────────────────────────────────────────────
 
+/** What a turn put on the scratchpad: a way to it, not a second copy (a diagram may be drawn in the chat too). */
+export function OnScratchpad({ setId, title }: { setId: string; title: string }) {
+  return (
+    <div className="flex items-center gap-2 text-xs text-[var(--color-text-muted)]">
+      <PenLine size={13} className="shrink-0 text-[var(--color-accent)]" />
+      {title && <span className="min-w-0 truncate font-medium text-[var(--color-text)]">{title}</span>}
+      <span className="shrink-0">On the scratchpad</span>
+      <span className="ml-auto shrink-0">
+        <PopOutButton setId={setId} title="Scratchpad" label="Open in a tab" />
+      </span>
+    </div>
+  );
+}
+
 /**
  * A cheat sheet in the transcript: a preview, cut off with a fade, and the
  * way to its tab — where it is meant to be read, beside the chat.
@@ -761,8 +776,8 @@ export function CheatsheetBlock({
     <div className="flex flex-col gap-2">
       <div className="flex items-center gap-2 text-xs text-[var(--color-text-muted)]">
         <NotebookText size={13} className="text-[var(--color-accent)]" />
-        <span className="font-medium text-[var(--color-text)]">{title}</span>
-        <span>{revised ? `${label}, revised` : label}</span>
+        <span className="min-w-0 truncate font-medium text-[var(--color-text)]">{title}</span>
+        <span className="shrink-0">{revised ? `${label}, revised` : label}</span>
         <span className="ml-auto">
           <PopOutButton setId={setId} title={title} label="Open in a tab" />
         </span>

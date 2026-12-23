@@ -184,16 +184,18 @@ export function FilesPanel({ chatId }: { chatId: string }) {
 /**
  * The chat's folder was moved or deleted (a finished bench run, a compete copy).
  * Said plainly, with the way to another folder this chat already has: a project
- * chat changes its project's folder, any other gets a folder of its own.
+ * chat changes its project's folder (when that is the one gone), any other gets a folder of its own.
  */
-function FolderGone() {
+function FolderGone({ path }: { path: string }) {
   const chatId = useContext(PanelChat);
   const projectId = useApp((s) => byId(s.chats, chatId)?.projectId ?? null);
   const own = useApp((s) => !!byId(s.chats, chatId)?.parentChatId);
+  // A goal's chat works in a copy of its project's folder: the project's own is fine.
+  const copy = useApp((s) => { const dir = byId(s.projects, projectId)?.directory; return !!dir && norm(dir) !== norm(path); });
   return (
     <div className="px-2.5 py-1.5 text-2xs leading-relaxed text-[var(--color-text-muted)]">
       <p>This chat's folder no longer exists.</p>
-      {projectId ? (
+      {copy ? <p>It was a copy made for this chat, not its project's folder.</p> : projectId ? (
         <button onClick={() => useApp.getState().openProjectsPanel(projectId)} className="mt-1 underline hover:text-[var(--color-text)]">
           Choose another folder for its project
         </button>
@@ -270,7 +272,7 @@ function Dir({ path, depth, open }: { path: string; depth: number; open: boolean
   if (!open) return null;
   const pad = { paddingLeft: `${depth * 14 + 26}px` };
   if (waiting) return <div style={pad} className="py-0.5 text-2xs text-[var(--color-text-muted)]">Waiting for macOS permission…</div>;
-  if (error && depth === 0 && error.includes("not found: folder")) return <FolderGone />;
+  if (error && depth === 0 && error.includes("not found: folder")) return <FolderGone path={path} />;
   if (error) return <div style={pad}><ErrorNote error={error} className="py-0.5 text-2xs text-[var(--color-danger-ink)]" /></div>;
   if (entries === null) return <div style={pad} className="py-0.5 text-2xs text-[var(--color-text-muted)]">…</div>;
   if (entries.length === 0 && depth === 0) return <EmptyState icon={<FolderOpen size={16} />} title="No files yet">Files you or the agent add to this folder show up here.</EmptyState>;

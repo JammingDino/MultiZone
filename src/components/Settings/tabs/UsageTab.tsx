@@ -94,7 +94,7 @@ function tokensChart(daily: UsageDay[]): ChartData {
   };
 }
 
-const money = (n: number) => (n === 0 ? "$0" : n >= 100 ? `$${Math.round(n).toLocaleString("en-US")}` : n >= 1 ? `$${n.toFixed(2)}` : `$${n.toFixed(4)}`);
+const money = (n: number) => (n === 0 ? "$0" : n >= 100 ? `$${Math.round(n).toLocaleString("en-US")}` : n >= 0.1 ? `$${n.toFixed(2)}` : `$${n.toFixed(4)}`);
 
 function Headline({ label, value, hint }: { label: string; value: string; hint: string }) {
   return (

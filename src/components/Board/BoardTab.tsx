@@ -17,7 +17,7 @@ import { PRESSURE_AMOUNT, withAmount, wrapText, bendPoint, bendTo, connectorPath
 import { arcPoints, momentArrow } from "@/lib/boardArc";
 import { growTree, snapAt, SNAP_WORD, GRID_STEP, flipItems, frameAround, framesOf, guideTargets, insideFrames, reorder, snapGrid, snapMove, isOneGroup, toggleGroup, withGroups, type Guide, type GapMark } from "@/lib/boardArrange";
 import { restyle, cropImages, uncrop, repeatItems, rotateAbout, turnItems, HIGHLIGHT, MARKER_O, SIZES, alignItems, lookOf, paintLook, type Look, hasInk, hasText, hasWidth, lockItems, recolour, scaleBy, sharedInk, sizeTo, thicken, unitsOf, type Align } from "@/lib/boardStyle";
-import { findText, type Hit } from "@/lib/boardSearch";
+import { findText, placeOf, type Hit } from "@/lib/boardSearch";
 import { findInBoardPdfs } from "./pdfFind";
 import { closeTab, isShowing, openBeside } from "@/lib/tabLayout";
 import { isNotFound } from "@/lib/goneIsDone";
@@ -47,7 +47,7 @@ import { clipWords, isOurs, putClip, readClip, wrapWords } from "@/lib/boardClip
 import { NotebookPanel } from "./NotebookPanel";
 import { useConfirmDelete } from "@/components/common/ConfirmDelete";
 import { useBoardSound } from "./useBoardSound";
-import { applySteps, deltaOf, joinPages, newPageId, openLists, normPages, packBlob, packDelta, pageName, replayFrame, splitPages, type BoardPage, type RecEvent } from "@/lib/boardPages";
+import { applySteps, asHeld, deltaOf, joinPages, newPageId, openLists, normPages, packBlob, packDelta, pageName, placeWanted, replayFrame, splitPages, type BoardPage, type RecEvent } from "@/lib/boardPages";
 import { sharpen } from "./sharpPdf";
 import { Held, carries, muchInk, restOf, toOf, type Carry, type Mat } from "@/lib/boardHeld";
 import { LiveSync, isStale, merge3, keyOf, mergeKnown, mergePages, mergeStep, named, oneOfEach, sameList, withIds } from "@/lib/boardLive";
@@ -996,7 +996,7 @@ function OpenBoard({ boardId, onGone }: { boardId: string; onGone: () => void })
     if (b.size) setRoom(b.size);
     noteMeta(b);
     const first = !(live.current ?? agreed.current).rev, was = live.current ? { items: live.current.base, pages: live.current.basePages } : agreed.current;
-    const theirs = readItems(b.items), pages = normPages(b.pages), [base, mine] = named(was.items, allItems(), theirs);
+    const pages = normPages(b.pages), theirs = asHeld(readItems(b.items), pages), [base, mine] = named(was.items, allItems(), theirs);
     live.current = l;
     if (l) l.reset(theirs, pages, b.updatedAt); else agreed.current = { items: theirs, pages, rev: b.updatedAt, wire: b.items };
     if (sameList(mine, base) && JSON.stringify(pagesRef.current) === JSON.stringify(was.pages)) { show(theirs, pages); return; }
@@ -2505,6 +2505,27 @@ function OpenBoard({ boardId, onGone }: { boardId: string; onGone: () => void })
     goHit({ page: cur.current, i: ids[n]! } as Hit);
     setSaid(`${itemWords(it, it.t === "chat" ? useApp.getState().chats.find((c) => c.id === it.chat)?.title : undefined)}, ${n + 1} of ${ids.length}`);
   };
+  /** Go to the item this board was opened at (a line of a transcript found in Everything), large enough to read. */
+  const goWanted = () => {
+    const at = placeWanted.get(boardId);
+    if (!at || state !== "ready" || !canvasRef.current?.clientWidth) return;
+    placeWanted.delete(boardId);
+    lists.current[cur.current] = strokes.current;
+    const h = placeOf(lists.current, at.item, at.words);
+    if (!h) return; // gone since
+    if (compact) setApp({ boardNotebookShown: false }); // it would lie over it
+    if (h.page !== cur.current) goPage(h.page);
+    view.current = { ...view.current, z: Math.max(view.current.z, openZoom()) };
+    goHit(h);
+  };
+  const goWantedRef = useRef(goWanted);
+  goWantedRef.current = goWanted;
+  useEffect(() => {
+    const f = () => window.setTimeout(() => goWantedRef.current(), 60); // once its tab is in front and has its size
+    f();
+    window.addEventListener("mz-board-show", f);
+    return () => window.removeEventListener("mz-board-show", f);
+  }, [state]);
   /** Look for `q` on every page; the first hit at or after place `n` is shown. */
   const runFind = (q: string) => {
     lists.current[cur.current] = strokes.current;

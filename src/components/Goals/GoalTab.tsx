@@ -12,6 +12,7 @@ import { IS_MAC } from "@/lib/shortcuts";
 import { reportError } from "@/lib/reportError";
 import { boardTab, goalOf, goalTab, openTab, closeTab } from "@/lib/tabLayout";
 import { openGoals } from "./openGoals";
+import { useGoalDraft } from "./goalDraft";
 import { SaveAsTemplate, TemplateList, plainName, TemplateToggle, useTemplatesAsked } from "./GoalTemplates";
 import { capWarning, cardOpen, fillBlanks, cardsByDay, estimateText, totalNote, STATUS_LABEL, type PlanEstimate, type GoalCard, type GoalChanges, type GoalDetail, type GoalItem, type GoalKind, type GoalSummary, type GoalTemplate, cancelDetail, deleteDetail } from "@/lib/goals";
 import { isStale } from "@/lib/boardLive";
@@ -69,7 +70,7 @@ function GoalsHome() {
                     {STATUS_LABEL[g.status]} · {g.itemsMerged}/{g.itemsTotal} {g.kind === "general" ? "done" : "merged"} · {money(g.spentUsd)}{g.capUsd != null ? ` of ${money(g.capUsd)}` : ""}
                   </span>
                 </span>
-                {g.openCards > 0 && <span className="rounded-full bg-[var(--color-accent-fill)] px-2 py-0.5 text-xs text-[var(--color-on-accent)]">{g.openCards} to review</span>}
+                {g.openCards > 0 && <span className="rounded-full bg-[var(--color-accent-fill)] px-2 py-0.5 text-xs text-[var(--color-on-accent)]">{g.openCards} waiting for you</span>}
               </button>
             </li>
           ))}
@@ -83,17 +84,9 @@ function GoalsHome() {
 
 function NewGoal() {
   const zones = useApp((s) => s.zones);
-  const [kind, setKind] = useState<GoalKind>("code");
-  const [finishLine, setFinishLine] = useState("");
-  const [description, setDescription] = useState("");
-  const [folder, setFolder] = useState("");
-  const [testCommand, setTestCommand] = useState("");
-  const [cap, setCap] = useState("10");
-  const [checkin, setCheckin] = useState(60);
-  const [leadZone, setLeadZone] = useState("");
-  const [workerZone, setWorkerZone] = useState("");
-  const [workers, setWorkers] = useState(1);
-  const [copyFolder, setCopyFolder] = useState("");
+  const { kind, finishLine, description, folder, testCommand, cap, checkin, leadZone, workerZone, workers, copyFolder, template, blanks, projectId } = useGoalDraft();
+  const set = useGoalDraft.setState;
+  const project = useApp((s) => s.projects.find((p) => p.id === projectId));
   const maxWorkers = useApp((s) => s.appSettings?.goalMaxWorkers ?? 3);
   const [recent, setRecent] = useState<string[]>([]);
   const [busy, setBusy] = useState(false);
@@ -101,28 +94,28 @@ function NewGoal() {
   useEffect(() => { api.recentFolders(4).then(setRecent, () => setRecent([])); }, []);
   // From a template: the list, the one picked, and its blanks as the user fills them.
   const [listOpen, setListOpen] = useState(false);
-  const [template, setTemplate] = useState<GoalTemplate | null>(null);
-  const [blanks, setBlanks] = useState<Record<string, string>>({});
   useTemplatesAsked(() => setListOpen(true));
   const pick = (t: GoalTemplate) => {
-    setTemplate(t); setBlanks({}); setListOpen(false); setKind(t.kind);
-    setDescription(t.description); setFinishLine(t.finishLine ?? ""); setTestCommand(t.testCommand ?? "");
-    if (t.kind === "code") setFolder(t.folder ?? ""); else setCopyFolder(t.folder ?? "");
-    setCap(t.capUsd != null ? String(t.capUsd) : "10"); setCheckin(t.checkinMinutes ?? 60); setWorkers(t.maxWorkers ?? 1);
-    setLeadZone(t.leadZoneId ?? ""); setWorkerZone(t.workerZoneId ?? "");
+    setListOpen(false);
+    set({
+      template: t, blanks: {}, kind: t.kind, description: t.description, finishLine: t.finishLine ?? "", testCommand: t.testCommand ?? "",
+      ...(t.kind === "code" ? { folder: t.folder ?? "" } : { copyFolder: t.folder ?? "" }),
+      cap: t.capUsd != null ? String(t.capUsd) : "10", checkin: t.checkinMinutes ?? 60, workers: t.maxWorkers ?? 1,
+      leadZone: t.leadZoneId ?? "", workerZone: t.workerZoneId ?? "",
+    });
   };
   const blanksLeft = template ? template.blanks.filter((b) => !blanks[b]?.trim()) : [];
 
   const choose = async () => {
     try {
       const p = await pickDialog({ directory: true, multiple: false });
-      if (typeof p === "string") setFolder(p);
+      if (typeof p === "string") set({ folder: p });
     } catch { /* no dialog here (a phone or a browser): the field takes a typed path */ }
   };
   const pickCopy = async () => {
     try {
       const p = await pickDialog({ directory: true, multiple: false });
-      if (typeof p === "string") setCopyFolder(p);
+      if (typeof p === "string") set({ copyFolder: p });
     } catch { /* no dialog here: the field takes a typed path */ }
   };
   const start = async () => {
@@ -134,10 +127,10 @@ function NewGoal() {
       const g = await api.createGoal({
         templateId: template?.id, params: template ? blanks : undefined,
         kind, description: template ? fillBlanks(description, blanks) : description, folder: code ? folder : copyFolder.trim(), testCommand: (code && testCommand) || undefined, capUsd, checkinMinutes: checkin,
-        leadZoneId: leadZone || undefined, workerZoneId: workerZone || undefined, maxWorkers: code ? Math.min(workers, 2) : Math.min(workers, maxWorkers),
+        projectId: project?.id, leadZoneId: leadZone || undefined, workerZoneId: workerZone || undefined, maxWorkers: code ? Math.min(workers, 2) : Math.min(workers, maxWorkers),
         finishLine: (!code && (template ? fillBlanks(finishLine, blanks) : finishLine).trim()) || undefined,
       });
-      setDescription(""); setFinishLine(""); setTemplate(null); // the form is for the next one: a second press never starts this one twice
+      set({ description: "", finishLine: "", template: null, projectId: null }); // the form is for the next one: a second press never starts this one twice
       openGoals(g.id);
     } catch (e) {
       setError(plainError(e));
@@ -168,26 +161,32 @@ function NewGoal() {
         <div className="grid gap-3 rounded-lg bg-[var(--color-panel)] p-3 sm:grid-cols-2" role="group" aria-label="Blanks to fill in">
           {template.blanks.map((b) => (
             <label key={b} className="block text-xs font-medium text-[var(--color-text)]">{b.charAt(0).toUpperCase() + b.slice(1)}
-              <input className={`${INPUT} mt-1 font-normal`} value={blanks[b] ?? ""} onChange={(e) => setBlanks({ ...blanks, [b]: e.target.value })} placeholder={`Fill in the ${b}`} />
+              <input className={`${INPUT} mt-1 font-normal`} value={blanks[b] ?? ""} onChange={(e) => set({ blanks: { ...blanks, [b]: e.target.value } })} placeholder={`Fill in the ${b}`} />
             </label>
           ))}
         </div>
       )}
-      <div aria-label="Kind of goal" role="group"><OptionCards value={kind} onChange={setKind} options={[["code", "Code"], ["general", "Research, writing or planning"]]} /></div>
+      <div aria-label="Kind of goal" role="group"><OptionCards value={kind} onChange={(k) => set({ kind: k })} options={[["code", "Code"], ["general", "Research, writing or planning"]]} /></div>
+      {project && (
+        <p className="flex items-center gap-1.5 text-xs text-[var(--color-text-muted)]">
+          Its chats are filed in the project “{project.name}”.
+          <button type="button" className="underline hover:text-[var(--color-text)] coarse:py-2" onClick={() => set({ projectId: null })}>Leave it out</button>
+        </p>
+      )}
       <label className="block text-xs text-[var(--color-text-muted)]">{code ? "What should be true when it's done?" : "What's the goal?"}
-        <textarea className={`${INPUT} mt-1 min-h-[5.625rem]`} value={description} onChange={(e) => setDescription(e.target.value)}
+        <textarea className={`${INPUT} mt-1 min-h-[5.625rem]`} value={description} onChange={(e) => set({ description: e.target.value })}
           placeholder={code ? "Give the phone app every settings page the computer has" : "Find the best mirrorless camera under $1500 for travel"} />
       </label>
       {!code && (
         <label className="block text-xs text-[var(--color-text-muted)]">Finish line (empty: the goal above)
-          <input className={`${INPUT} mt-1`} value={finishLine} onChange={(e) => setFinishLine(e.target.value)}
+          <input className={`${INPUT} mt-1`} value={finishLine} onChange={(e) => set({ finishLine: e.target.value })}
             placeholder="A shortlist of 3 with prices, weight and one pick, each with sources" />
         </label>
       )}
       {!code && (
         <label className="block text-xs text-[var(--color-text-muted)]">Folder to work on (optional)
           <span className="mt-1 flex gap-1.5">
-            <input aria-label="Folder to work on (optional)" className={INPUT} value={copyFolder} onChange={(e) => setCopyFolder(e.target.value)} placeholder="Empty: results go on a board only" />
+            <input aria-label="Folder to work on (optional)" className={INPUT} value={copyFolder} onChange={(e) => set({ copyFolder: e.target.value })} placeholder="Empty: results go on a board only" />
             {onComputer() && <button type="button" className={BTN} onClick={() => void pickCopy()}>Choose…</button>}
           </span>
           <span className="mt-1 block text-2xs">The workers get a copy. Your folder changes only when you review and apply.</span>
@@ -196,14 +195,14 @@ function NewGoal() {
       {code && <>
       <label className="block text-xs text-[var(--color-text-muted)]">Git folder
         <span className="mt-1 flex gap-1.5">
-          <input aria-label="Git folder" className={INPUT} value={folder} onChange={(e) => setFolder(e.target.value)} placeholder={IS_MAC ? "/Users/you/code/project" : "C:\\Users\\you\\code\\project"} />
+          <input aria-label="Git folder" className={INPUT} value={folder} onChange={(e) => set({ folder: e.target.value })} placeholder={IS_MAC ? "/Users/you/code/project" : "C:\\Users\\you\\code\\project"} />
           {onComputer() && <button type="button" className={BTN} onClick={() => void choose()}>Choose…</button>}
         </span>
       </label>
       {recent.length > 0 && (
         <div className="flex flex-wrap gap-1 text-2xs text-[var(--color-text-muted)]">
           {recent.map((f) => (
-            <button key={f} type="button" className="rounded-full border border-[var(--color-border)] px-2.5 py-0.5 hover:text-[var(--color-text)] coarse:min-h-11 coarse:px-3" onClick={() => setFolder(f)}>
+            <button key={f} type="button" className="rounded-full border border-[var(--color-border)] px-2.5 py-0.5 hover:text-[var(--color-text)] coarse:min-h-11 coarse:px-3" onClick={() => set({ folder: f })}>
               {f.split(/[\\/]/).pop()}
             </button>
           ))}
@@ -213,31 +212,31 @@ function NewGoal() {
       <div className="grid items-end gap-3 sm:grid-cols-2">
         {code && (
           <label className="block text-xs text-[var(--color-text-muted)]">Tests to pass before merging
-            <input className={`${INPUT} mt-1`} value={testCommand} onChange={(e) => setTestCommand(e.target.value)} placeholder="npm test" />
+            <input className={`${INPUT} mt-1`} value={testCommand} onChange={(e) => set({ testCommand: e.target.value })} placeholder="npm test" />
           </label>
         )}
         <label className="block text-xs text-[var(--color-text-muted)]">Stop spending at, $ (empty: no limit)
-          <input className={`${INPUT} mt-1`} inputMode="decimal" value={cap} onChange={(e) => setCap(e.target.value)} aria-invalid={capBad} />
+          <input className={`${INPUT} mt-1`} inputMode="decimal" value={cap} onChange={(e) => set({ cap: e.target.value })} aria-invalid={capBad} />
         </label>
         <label className="block text-xs text-[var(--color-text-muted)]">Lead zone
-          <select className={`${INPUT} mt-1`} value={leadZone} onChange={(e) => setLeadZone(e.target.value)}>
-            <option value="">First zone</option>
+          <select className={`${INPUT} mt-1`} value={leadZone} onChange={(e) => set({ leadZone: e.target.value })}>
+            <option value="">Chosen for you</option>
             {zones.map((z) => <option key={z.id} value={z.id}>{z.name}</option>)}
           </select>
         </label>
         <label className="block text-xs text-[var(--color-text-muted)]">Worker zone
-          <select className={`${INPUT} mt-1`} value={workerZone} onChange={(e) => setWorkerZone(e.target.value)}>
+          <select className={`${INPUT} mt-1`} value={workerZone} onChange={(e) => set({ workerZone: e.target.value })}>
             <option value="">Same as the lead</option>
             {zones.map((z) => <option key={z.id} value={z.id}>{z.name}</option>)}
           </select>
         </label>
         <label className="block text-xs text-[var(--color-text-muted)]">Check in every
-          <select className={`${INPUT} mt-1`} value={checkin} onChange={(e) => setCheckin(Number(e.target.value))}>
+          <select className={`${INPUT} mt-1`} value={checkin} onChange={(e) => set({ checkin: Number(e.target.value) })}>
             {[[30, "30 minutes"], [60, "hour"], [120, "2 hours"], [240, "4 hours"], [1440, "day"]].map(([v, l]) => <option key={v} value={v}>{l}</option>)}
           </select>
         </label>
         <label className="block text-xs text-[var(--color-text-muted)]">Workers at a time
-          <select className={`${INPUT} mt-1`} value={workers} onChange={(e) => setWorkers(Number(e.target.value))}>
+          <select className={`${INPUT} mt-1`} value={workers} onChange={(e) => set({ workers: Number(e.target.value) })}>
             {Array.from({ length: code ? 2 : maxWorkers }, (_, i) => <option key={i + 1} value={i + 1}>{i + 1}</option>)}
           </select>
         </label>
@@ -274,7 +273,7 @@ function ChangesPanel({ id, folder, stamp, onApplied }: { id: string; folder: st
     setBusy(true);
     setMoved(false);
     void api.applyGoalChanges(id, c.tree)
-      .then((r) => { setDone(`Applied ${r.applied.length} file(s) to ${folder}.`); onApplied(); }, (e) => (isStale(e) ? load().then(() => setMoved(true)) : reportError("Couldn't apply")(e)))
+      .then((r) => { setDone(`Applied ${r.applied.length} ${r.applied.length === 1 ? "file" : "files"} to ${folder}.`); onApplied(); }, (e) => (isStale(e) ? load().then(() => setMoved(true)) : reportError("Couldn't apply")(e)))
       .finally(() => setBusy(false));
   };
   return (
@@ -302,7 +301,7 @@ function ChangesPanel({ id, folder, stamp, onApplied }: { id: string; folder: st
 }
 
 const ITEM_BADGE: Record<GoalItem["status"], string> = {
-  pending: "Waiting", working: "Working", merged: "Merged", done: "Done", failed: "Not merged", skipped: "Skipped",
+  pending: "Waiting", working: "Working", merged: "Merged", done: "Done", failed: "Couldn't finish", skipped: "Skipped",
 };
 
 function GoalView({ id }: { id: string }) {
@@ -332,6 +331,7 @@ function GoalView({ id }: { id: string }) {
   const askDelete = () => void (goal.kind === "general" ? api.goalChanges(id).then((c) => c.files.length, () => null) : Promise.resolve(null)).then((n) => { setLost(n); setAsking(true); });
   const act = (fn: () => Promise<unknown>, what: string) => () => void fn().then(reload, reportError(what));
   const remove = (withBoard: boolean) => { const board = withBoard ? goal.boardId : null; setAsking(false); setDeleting(true); void api.deleteGoal(id, !!board).then(() => { useApp.getState().updateTabLayout((l) => closeTab(board ? closeTab(l, boardTab(board)) : l, goalTab(id))); openGoals(); }, reportError("Couldn't delete")).finally(() => setDeleting(false)); };
+  const ended = goal.status === "done" || goal.status === "cancelled";
   const live = goal.status === "planning" || goal.status === "running";
   const openChat = (chatId: string) => void useApp.getState().setActiveChat(chatId, "tab");
   const open = goal.cards.filter(cardOpen).length;
@@ -347,7 +347,7 @@ function GoalView({ id }: { id: string }) {
           {goal.kind === "general" ? <>{" · "}done when: {goal.finishLine || goal.description}</> : <>{" · "}branch <code>{goal.goalBranch}</code></>}
           {goal.testCommand && <> · must pass <code>{goal.testCommand}</code></>}
         </p>
-        {goal.note && <p className="text-sm">{goal.note}</p>}
+        {goal.note && <Markdown source={goal.note} className="text-sm" />}
         <GoalWeek goal={id} />
         {!review && ((goal.estimate && estimateText(goal.estimate)) || capWarning(goal.estimate, goal.capUsd)) && (
           <div className="space-y-1 rounded-lg bg-[var(--color-panel)] px-3 py-2 text-xs">
@@ -439,13 +439,14 @@ function GoalView({ id }: { id: string }) {
                   </label>
                 )}
                 {it.status !== "pending" && !review && (
-                  <div className="mt-1 pl-7 text-2xs text-[var(--color-text-muted)]">Model <span className="text-[var(--color-text)]" data-testid={`item-model-${it.position}`}>{it.model || goal.workerModel || "the worker zone's"}</span></div>
+                  <div className="mt-1 pl-7 text-2xs text-[var(--color-text-muted)]">Model <span className="text-[var(--color-text)]" data-testid={`item-model-${it.position}`}>{it.modelUsed || it.model || goal.workerModel || "the worker zone's"}</span></div>
                 )}
                 {!review && estimateText(it.estimate) && <div className="mt-1 pl-7 text-2xs text-[var(--color-text-muted)]" data-testid={`item-estimate-${it.position}`}>{estimateText(it.estimate)}</div>}
-                {(it.note || it.chatId) && (
+                {(it.note || it.chatId || it.status === "failed") && (
                   <div className="mt-1 flex flex-wrap items-center gap-2 pl-7 text-2xs text-[var(--color-text-muted)]">
                     {it.note && <span className="min-w-0 break-words">{it.note}</span>}
                     {it.chatId && !review && <button type="button" className="underline hover:text-[var(--color-text)]" onClick={() => openChat(it.chatId!)}>worker's chat</button>}
+                    {it.status === "failed" && !review && !ended && <button type="button" className="underline hover:text-[var(--color-text)]" onClick={act(() => api.retryGoalItem(id, it.id), "Couldn't try it again")}>Try again</button>}
                   </div>
                 )}
               </li>
@@ -460,7 +461,7 @@ function GoalView({ id }: { id: string }) {
         {cardsByDay(goal.cards).map((g) => (
           <div key={g.label} className="mb-4">
             <h3 className="mb-1.5 text-xs font-medium text-[var(--color-text-muted)]">{g.label}</h3>
-            <div className="space-y-2">{g.cards.map((c) => <CardView key={c.id} card={c} onSaved={reload} />)}</div>
+            <div className="space-y-2">{g.cards.map((c) => <CardView key={c.id} card={c} ended={ended} onSaved={reload} />)}</div>
           </div>
         ))}
       </section>
@@ -468,10 +469,16 @@ function GoalView({ id }: { id: string }) {
   );
 }
 
+/** Comments being typed, by card. */
+const unsent = new Map<string, string>();
+
 /** One review card of a goal's: on the goal's page, and beside its frame on a board (The Grid, step 5). */
-export function CardView({ card, onSaved }: { card: GoalCard; onSaved: () => void }) {
-  const [comment, setComment] = useState(card.comment ?? "");
-  useEffect(() => setComment(card.comment ?? ""), [card.comment]);
+export function CardView({ card, ended, onSaved }: { card: GoalCard; ended?: boolean; onSaved: () => void }) {
+  // Kept while unsent: a look at the worker's chat takes this page down.
+  const [typed, setTyped] = useState(unsent.get(card.id));
+  const comment = typed ?? card.comment ?? "";
+  const setComment = (v: string | undefined) => { setTyped(v); if (v === undefined) unsent.delete(card.id); else unsent.set(card.id, v); };
+  useEffect(() => { if (typed === card.comment) setComment(undefined); }, [card.comment]); // sent
   const answer = (a: { rating?: number; ticked?: boolean; comment?: string }) => void api.answerGoalCard(card.id, a).then(onSaved, reportError("Couldn't save your answer"));
   const answerable = card.kind !== "note";
   return (
@@ -484,7 +491,8 @@ export function CardView({ card, onSaved }: { card: GoalCard; onSaved: () => voi
       {card.question && <p className="mt-2 text-sm font-medium">Your call: {card.question}</p>}
       {answerable && (
         <div className="mt-2 space-y-2">
-          <div className="flex flex-wrap items-center gap-x-2 gap-y-1.5">
+          {/* A question wants words; there is nothing in it to rate. */}
+          {card.kind !== "question" && <div className="flex flex-wrap items-center gap-x-2 gap-y-1.5">
             {/* all ten on one line (two of five under a finger), however narrow the card: they share its width */}
             <div className="grid min-w-0 max-w-[19rem] flex-[1_1_16rem] grid-cols-10 gap-1 coarse:max-w-[20rem] coarse:grid-cols-5" role="group" aria-label="Rating, 1 to 10">
             {Array.from({ length: 10 }, (_, i) => i + 1).map((n) => (
@@ -494,13 +502,13 @@ export function CardView({ card, onSaved }: { card: GoalCard; onSaved: () => voi
             </div>
             <button type="button" aria-pressed={card.ticked} onClick={() => answer({ ticked: !card.ticked })}
               className={`${BTN} ${card.ticked ? "border-[var(--color-accent)] text-[var(--color-accent)]" : ""}`}><Check size={13} /> Looks good</button>
-          </div>
+          </div>}
           <div className="flex gap-1.5">
-            <textarea className={`${INPUT} min-h-[2.25rem]`} rows={1} value={comment} onChange={(e) => setComment(e.target.value)} placeholder="A comment for the lead" aria-label="Comment"
+            <textarea className={`${INPUT} min-h-[2.25rem]`} rows={1} value={comment} onChange={(e) => setComment(e.target.value)} placeholder={card.kind === "question" ? "Your answer for the lead" : "A comment for the lead"} aria-label="Comment"
               onKeyDown={(e) => { if (isModEnter(e)) { e.preventDefault(); if (comment !== (card.comment ?? "")) answer({ comment }); } }} />
             <button type="button" className={BTN} disabled={comment === (card.comment ?? "")} onClick={() => answer({ comment })}>Send</button>
           </div>
-          {card.answeredAt && <p className="text-2xs text-[var(--color-text-muted)]">{card.fedBackAt ? "The lead has read this." : "The lead reads this at the next check-in."}</p>}
+          {card.answeredAt && <p className="text-2xs text-[var(--color-text-muted)]">{card.fedBackAt ? "The lead has read this." : ended ? "Kept here. The goal has ended, so the lead won't read it." : "The lead reads this at the next check-in."}</p>}
         </div>
       )}
     </article>
