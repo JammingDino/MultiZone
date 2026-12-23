@@ -213,8 +213,8 @@ export function ChatSearch({
                     )}
                   </div>
                   <p className="mt-0.5 line-clamp-2 text-2xs leading-snug text-[var(--color-text-muted)]">
-                    <span className="mr-1 opacity-70">
-                      {hit.role === "user" ? "You" : "Reply"}
+                    <span className="mr-1">
+                      {hit.role === "user" ? "You" : "Reply"}<span className="sr-only">: </span>
                     </span>
                     {splitSnippet(hit.snippet).map((run, i) =>
                       run.hit ? (

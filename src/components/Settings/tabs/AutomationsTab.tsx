@@ -86,6 +86,7 @@ export function AutomationsTab() {
   useEffect(() => { if (startWith) setDraft(blank(startWith)); startWith = null; }, []); // eslint-disable-line react-hooks/exhaustive-deps
   const [askDelete, setAskDelete] = useState<Trigger | null>(null);
   const [history, setHistory] = useState<{ id: string; runs: TriggerRun[] } | null>(null);
+  const [started, setStarted] = useState(""); // Run now, said to a screen reader
   const zones = useApp((s) => s.zones);
   const projects = useApp((s) => s.projects);
   const settings = useApp((s) => s.appSettings);
@@ -162,6 +163,7 @@ export function AutomationsTab() {
 
   return (
     <div className="flex flex-col gap-6">
+      <p role="status" className="sr-only">{started}</p>
       {askDelete && (
         <ConfirmDelete
           name={askDelete.name}
@@ -349,12 +351,12 @@ export function AutomationsTab() {
                     {t.lastError && <div className="mt-1 text-2xs text-[var(--color-danger-ink)]">{t.lastError}</div>}
                   </div>
                   <div className="mz-fold-acts mz-fold-words">
-                  <button title="Run now" onClick={(e) => e.detail < 2 && api.fireTrigger(t.id).then(() => { if (history?.id !== t.id) void showHistory(t.id); }).catch(reportError("Couldn't start the run"))} className={ICON}><Play size={14} /></button>
+                  <button title="Run now" onClick={(e) => e.detail < 2 && api.fireTrigger(t.id).then(() => { setStarted(`Started ${t.name || "the run"}`); if (history?.id !== t.id) void showHistory(t.id); }).catch(reportError("Couldn't start the run"))} className={ICON}><Play size={14} /></button>
                   <button title={t.enabled ? "Pause" : "Resume"} onClick={() => api.setTriggerEnabled(t.id, !t.enabled).catch(reportError("Couldn't change it"))} className={ICON}>
                     {t.enabled ? <Pause size={14} /> : <Check size={14} />}
                   </button>
                   <ShowOnBoard id={t.id} />
-                  <button title="Run history" onClick={() => void showHistory(t.id)} className={ICON}><History size={14} /></button>
+                  <button title="Run history" aria-expanded={history?.id === t.id} onClick={() => void showHistory(t.id)} className={ICON}><History size={14} /></button>
                   <button title="Edit" onClick={() => setDraft(asInput(t))} className={ICON}><Pencil size={14} /></button>
                   <button title="Delete" onClick={() => setAskDelete(t)} className={ICON}><Trash2 size={14} /></button>
                   </div>

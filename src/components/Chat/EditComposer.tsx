@@ -33,6 +33,7 @@ import {
 import { useDictation, MicButton, DictationMeter } from "@/components/Chat/useDictation";
 import { CHROME_QUIET, PRIMARY_ACTION } from "@/lib/chrome";
 import { reportError } from "@/lib/reportError";
+import { backToComposer, focusBack } from "@/lib/keyboard";
 
 export function EditComposer({
   initialText,
@@ -93,16 +94,29 @@ export function EditComposer({
     el.setSelectionRange(el.value.length, el.value.length);
   }, []);
 
+  // Closing takes the box, and the focus in it, away. Cancelled: back to this turn's Edit button. Saved: to the composer.
+  const saved = useRef(false);
+  useEffect(() => {
+    const turn = taRef.current?.closest("[data-msg]")?.getAttribute("data-msg");
+    return () => {
+      if (turn && !saved.current) focusBack(`[data-msg="${turn}"] [aria-label="Edit"]`);
+      const chat = useApp.getState().activeChatId;
+      if (chat) backToComposer(chat);
+    };
+  }, []);
+
   async function commit() {
     if (saving) return;
     const next = draft.trim();
     if (!next && tray.pending.length === 0) return;
     setSaving(true);
+    saved.current = true;
     try {
       await onSave(next, tray.pending);
     } catch (e) {
       reportError("Couldn't save the edit")(e);
       setSaving(false);
+      saved.current = false;
     }
   }
 
@@ -164,6 +178,7 @@ export function EditComposer({
           <MicButton dictation={dictation} />
           <textarea
             ref={taRef}
+            aria-label="Edit message"
             value={draft}
             onChange={(e) => setDraft(e.target.value)}
             onPaste={onPaste}

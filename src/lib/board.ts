@@ -903,3 +903,11 @@ export function junctions(items: BoardItem[]): [number, number][] {
   return [...out.values()];
 }
 
+
+const ITEM_NAMES: Record<string, string> = { stroke: "drawing", shape: "shape", text: "text", note: "sticky note", image: "picture", chat: "chat card", goal: "goal card", auto: "automation", widget: "widget", window: "window", frame: "frame", graph: "graph", math: "formula", symbol: "symbol", dim: "dimension", ruler: "ruler", angle: "angle" };
+/** What a screen reader hears for an item picked with . or , : its kind, and its words when it has some. */
+export function itemWords(it: { t: string; s?: unknown; title?: unknown; kind?: unknown; k?: unknown }, chatTitle?: string): string {
+  const name = (it.t === "shape" && typeof it.k === "string" ? it.k : ITEM_NAMES[it.t]) ?? "item";
+  const words = [chatTitle, it.title, it.s, it.t === "widget" ? it.kind : undefined].find((w): w is string => typeof w === "string" && w.trim() !== "");
+  return words ? `${name}: ${words.trim().replace(/\s+/g, " ").slice(0, 80)}` : name;
+}

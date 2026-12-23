@@ -8,7 +8,7 @@ import { boardTab, focusedGroup, openTab } from "@/lib/tabLayout";
 import { phoneNow } from "@/lib/mobileLayout";
 import { onPress } from "@/lib/onPress";
 import { isEmptyNotebook } from "@/lib/notebookEmpty";
-import { RowMore, SIDEBAR_ROW } from "./ChatList";
+import { RowMore, SIDEBAR_ROW, focusRowAfter } from "./ChatList";
 import { openBoardMenu } from "./BoardOptions";
 
 /** Open a board's tab in the focused pane. */
@@ -120,6 +120,7 @@ export function BoardList({ editingId, setEditingId, limit }: { editingId: strin
                 <input autoFocus aria-label="Board name" defaultValue={b.title} onFocus={(e) => e.target.select()} onChange={(e) => setValue(e.target.value)}
                   onBlur={() => void done(b.id, true)}
                   onKeyDown={(e) => {
+                    if (e.key === "Enter" || e.key === "Escape") focusRowAfter(e.currentTarget);
                     if (e.key === "Enter") void done(b.id, true);
                     if (e.key === "Escape") { e.stopPropagation(); void done(b.id, false); }
                   }}

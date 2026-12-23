@@ -1,4 +1,5 @@
 import { memo, useContext, useEffect, useMemo, useRef, useState } from "react";
+import { backToComposer } from "@/lib/keyboard";
 import { KeptScope, useKept } from "@/lib/kept";
 import { BoardCard, BoardPreviewBody } from "@/components/Chat/BoardCard";
 import { createPortal } from "react-dom";
@@ -266,6 +267,7 @@ function UserMessageImpl({ message }: { message: Message }) {
         else if (p.type === "hidden_image") next.push({ type: "hidden_image", data_url: p.image_url.url });
       }
       await api.sendMessage(chatId, next, { replaces: message.id, clientId: crypto.randomUUID() });
+      backToComposer(chatId); // the old turn, and the pressed button, are gone
       refreshChats();
     } finally {
       resending.current = false;

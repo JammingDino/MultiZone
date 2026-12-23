@@ -1,6 +1,9 @@
 import { useEffect, useRef, type RefObject } from "react";
 import { tabbables } from "@/lib/keyboard";
 
+/** What had the focus before each open menu (Popover writes it). */
+export const menuOpeners = new WeakMap<Element, HTMLElement>();
+
 /**
  * A modal's hold on focus (0.21): it takes focus when it opens, Tab and
  * Shift+Tab go round its own controls instead of out to the window behind,
@@ -16,7 +19,10 @@ export function useDialogFocus(ref: RefObject<HTMLElement | null>, active = true
   // `autoFocus` field inside the dialog has already taken it.
   const openerRef = useRef<HTMLElement | null>(null);
   const wasActive = useRef(false);
-  if (active && !wasActive.current) openerRef.current = document.activeElement as HTMLElement | null;
+  if (active && !wasActive.current) {
+    const at = document.activeElement as HTMLElement | null, menu = at?.closest("[data-mz-popover]");
+    openerRef.current = (menu && menuOpeners.get(menu)) || at;
+  }
   wasActive.current = active;
 
   useEffect(() => {

@@ -13,7 +13,7 @@ import * as api from "@/lib/tauri";
 import { plainError, rawError } from "@/lib/errors";
 import { reportError } from "@/lib/reportError";
 import { isModEnter } from "@/lib/keyboard";
-import { PRESSURE_AMOUNT, withAmount, wrapText, bendPoint, bendTo, connectorPath, calibrate, inlineTex, attachDim, fmtArea, pathLen, polyArea, constrainDrag, fmtLen, rulerGeometry, bounds, bindEnds, bindable, cleanItems, undrawn, cloneItems, cornerAt, turnHandleAt, ensureId, labelPoint, mathKey, mathSizes, relink, within, fitClear, type Clear, fitView, isFlowchart, itemsText, rubAlong, hits, inBox, inLasso, moveItem, resizeBy, scaleItem, toBoard, unionBox, zoomAt, type Box, type View } from "@/lib/board";
+import { PRESSURE_AMOUNT, withAmount, wrapText, bendPoint, bendTo, connectorPath, calibrate, inlineTex, attachDim, fmtArea, pathLen, polyArea, constrainDrag, fmtLen, rulerGeometry, bounds, bindEnds, bindable, cleanItems, undrawn, cloneItems, cornerAt, turnHandleAt, ensureId, labelPoint, mathKey, mathSizes, relink, within, fitClear, type Clear, fitView, isFlowchart, itemsText, itemWords, rubAlong, hits, inBox, inLasso, moveItem, resizeBy, scaleItem, toBoard, unionBox, zoomAt, type Box, type View } from "@/lib/board";
 import { arcPoints, momentArrow } from "@/lib/boardArc";
 import { growTree, snapAt, SNAP_WORD, GRID_STEP, flipItems, frameAround, framesOf, guideTargets, insideFrames, reorder, snapGrid, snapMove, isOneGroup, toggleGroup, withGroups, type Guide, type GapMark } from "@/lib/boardArrange";
 import { restyle, cropImages, uncrop, repeatItems, rotateAbout, turnItems, HIGHLIGHT, MARKER_O, SIZES, alignItems, lookOf, paintLook, type Look, hasInk, hasText, hasWidth, lockItems, recolour, scaleBy, sharedInk, sizeTo, thicken, unitsOf, type Align } from "@/lib/boardStyle";
@@ -2494,6 +2494,17 @@ function OpenBoard({ boardId, onGone }: { boardId: string; onGone: () => void })
     else { sel.current = [h.i]; setSelN(1); }
     redraw();
   };
+  /** . and , : pick the next or previous item with no pointer, bring it to the middle and say what it is. */
+  const [said, setSaid] = useState("");
+  const stepItem = (d: number) => {
+    const all = strokes.current, ids = all.flatMap((it, i) => (it.lk ? [] : [i]));
+    if (!ids.length) return;
+    const at = sel.current.length === 1 ? ids.indexOf(sel.current[0]!) : -1, n = at < 0 ? (d > 0 ? 0 : ids.length - 1) : (at + d + ids.length) % ids.length;
+    const it = all[ids[n]!]!;
+    setTool("select");
+    goHit({ page: cur.current, i: ids[n]! } as Hit);
+    setSaid(`${itemWords(it, it.t === "chat" ? useApp.getState().chats.find((c) => c.id === it.chat)?.title : undefined)}, ${n + 1} of ${ids.length}`);
+  };
   /** Look for `q` on every page; the first hit at or after place `n` is shown. */
   const runFind = (q: string) => {
     lists.current[cur.current] = strokes.current;
@@ -3674,6 +3685,7 @@ function OpenBoard({ boardId, onGone }: { boardId: string; onGone: () => void })
       redraw(); return;
     }
     const free = !edit && !(e.target as HTMLElement).closest("input, textarea, select, [contenteditable]");
+    if (free && (e.key === "." || e.key === ",") && !e.ctrlKey && !e.metaKey && !e.altKey) { e.preventDefault(); stepItem(e.key === "." ? 1 : -1); return; }
     if (free && sel.current.length) { // arranging the selection: arrows nudge (Shift: ten), ] and [ go front and back, Shift+H and V flip, Shift+F frames it
       const k = e.key.toLowerCase(), plain = !(e.ctrlKey || e.metaKey || e.altKey), n = e.shiftKey ? 10 : 1;
       const done = plain && (k === "arrowleft" ? (nudge(-n, 0), true) : k === "arrowright" ? (nudge(n, 0), true) : k === "arrowup" ? (nudge(0, -n), true) : k === "arrowdown" ? (nudge(0, n), true)
@@ -3692,6 +3704,7 @@ function OpenBoard({ boardId, onGone }: { boardId: string; onGone: () => void })
       if (sel.current.length !== 1) return;
       e.preventDefault();
       const it = strokes.current[sel.current[0]];
+      if (e.key === "Enter" && (it?.t === "chat" || it?.t === "window")) { const key = cards.current?.keyOf(it); if (key) enterKey(key); return; } // open the card and write in it; Esc leaves
       if (e.key === "Enter" && it?.t === "shape" && bindable(it) && it.k !== "line" && it.k !== "arrow") { addTreeNode(sel.current[0], "sibling"); return; }
       startEdit(sel.current[0]);
       return;
@@ -4048,7 +4061,7 @@ function OpenBoard({ boardId, onGone }: { boardId: string; onGone: () => void })
   return (
     <>
     <div className="flex min-h-0 flex-1"> {/* the board, and the Add panel when it is docked beside it */}
-    <div ref={wrapRef} data-board-tab={boardId} tabIndex={0} role="group" aria-label={`Board ${titleRef.current}. Tools are above; shortcuts are listed under keyboard shortcuts.`} onKeyDown={onKey} onPaste={onPaste}
+    <div ref={wrapRef} data-board-tab={boardId} tabIndex={0} role="group" aria-label={`Board ${titleRef.current}. Full stop and comma pick items; tools are above; all shortcuts are in the keyboard shortcuts list.`} onKeyDown={onKey} onPaste={onPaste}
       onPointerDownCapture={(e) => { const t = e.target as HTMLElement; if (ctx && !t.closest("[data-board-menu]")) setCtx(null); if (moreOpen && !t.closest('[data-board-more], [aria-label="More"]')) setMoreOpen(false); if (tight && detailsOn && t === canvasRef.current) setDetailsAway(true); if (chatList && t === canvasRef.current) setChatList(false); if (fly && !t.closest('[role="menu"], [aria-haspopup="true"]')) setFly(null); if (addOpen && addMode === "pop" && !t.closest('[data-board-add], [aria-haspopup="dialog"]')) showAdd(false); }}
       onKeyUp={(e) => { if (elsewhere(e) || (e.target as HTMLElement).closest?.(".mz-gc-live, .mz-gc-start, .fe")) return; if (e.key === " " && spaceRef.current) { spaceRef.current = false; setSpace(false); } }}
       onBlur={() => { if (spaceRef.current) { spaceRef.current = false; setSpace(false); } }}
@@ -4069,6 +4082,7 @@ function OpenBoard({ boardId, onGone }: { boardId: string; onGone: () => void })
       style={{ "--cell": `${cell}px`, "--ink-now": colour === "ink" ? "var(--color-text)" : colour, "--on-ink": colour === "ink" ? "var(--color-bg)" : inkOn(colour), ...(meta.paperColor ? { background: meta.paperColor, "--ink-paper": meta.paperColor, "--paper-ink": inkOn(meta.paperColor) } : {}) } as React.CSSProperties}
       // Its outline and ring are written out: Tailwind's own set variables of theirs, and with one of those on it Chromium styles every card again (35 ms with 30) each time the keys come or go.
       className={`overflow-clip bg-[var(--color-bg)] [outline:none] focus-visible:[box-shadow:inset_0_0_0_1px_var(--color-accent)] ${present ? "fixed inset-0 z-[70] m-0 h-full w-full border-0 p-0 text-[var(--color-text)]" : "relative min-h-0 min-w-0 flex-1"}`}>
+      <p role="status" className="sr-only" data-board-said>{said}</p>
       <canvas
         ref={canvasRef}
         aria-label="Drawing board"

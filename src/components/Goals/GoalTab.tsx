@@ -186,7 +186,7 @@ function NewGoal() {
       {!code && (
         <label className="block text-xs text-[var(--color-text-muted)]">Folder to work on (optional)
           <span className="mt-1 flex gap-1.5">
-            <input className={INPUT} value={copyFolder} onChange={(e) => setCopyFolder(e.target.value)} placeholder="Empty: results go on a board only" />
+            <input aria-label="Folder to work on (optional)" className={INPUT} value={copyFolder} onChange={(e) => setCopyFolder(e.target.value)} placeholder="Empty: results go on a board only" />
             {onComputer() && <button type="button" className={BTN} onClick={() => void pickCopy()}>Choose…</button>}
           </span>
           <span className="mt-1 block text-2xs">The workers get a copy. Your folder changes only when you review and apply.</span>
@@ -195,7 +195,7 @@ function NewGoal() {
       {code && <>
       <label className="block text-xs text-[var(--color-text-muted)]">Git folder
         <span className="mt-1 flex gap-1.5">
-          <input className={INPUT} value={folder} onChange={(e) => setFolder(e.target.value)} placeholder="/Users/you/code/project" />
+          <input aria-label="Git folder" className={INPUT} value={folder} onChange={(e) => setFolder(e.target.value)} placeholder="/Users/you/code/project" />
           {onComputer() && <button type="button" className={BTN} onClick={() => void choose()}>Choose…</button>}
         </span>
       </label>

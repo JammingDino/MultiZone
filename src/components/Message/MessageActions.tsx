@@ -1,4 +1,5 @@
 import { createContext, useContext, useMemo, useRef, useState } from "react";
+import { backToComposer } from "@/lib/keyboard";
 import { Copy, Check, RotateCcw, BarChart3, Pencil, GitBranch, History, Redo2, Volume2, Pause, Play, Square, TriangleAlert } from "lucide-react";
 import type { Checkpoint, RestoreReport } from "@/lib/types";
 import { useApp } from "@/store/app";
@@ -182,6 +183,9 @@ function ActionBar({
     // A double click is one press: the first event of the turn is a moment away.
     if (isBusy || !canRegenerate || regenerating.current) return;
     regenerating.current = true;
+    // This button goes with the old answer, a moment from now: hand the focus to the composer before it does.
+    (document.activeElement as HTMLElement | null)?.blur();
+    backToComposer(chatId);
     try {
       // Re-runs only this participant. Its old answer goes when the turn begins (`answer_removed`); refused, it stays.
       await api.regenerateParticipant(chatId, regenerateZoneId);
