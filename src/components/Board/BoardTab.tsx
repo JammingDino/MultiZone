@@ -60,7 +60,7 @@ import { HAND_FONT, NOTE_FONT, NOTE_LINE, NOTE_PAD, oldInk, paintGrid, paintItem
 import { Scene, boxOf, itemBox, mathsIn } from "./scene";
 import { LiveInk } from "./liveInk";
 import { paintSelection, type Theme } from "./overlay";
-import { Camera, notched } from "@/lib/boardCamera";
+import { Camera, keepTrail, letGoSpeed, notched } from "@/lib/boardCamera";
 import { HIGHLIGHTER_COLOURS, PEN_COLOURS, PEN_COLOURS_DARK, PAPERS, PAPER_COLOURS, PRESSURES, densify, isLight, isScribble, liveAmount, pressureCurve, recognise, relaxPx, settle, smoothStep, xyOf } from "@/lib/ink";
 import { GROUPS as SYM_GROUPS, ORDER, STRIP, SYMBOLS, defOf, labelAt, makeSymbol, nextName, pinsOf, spanning, squareUp, swapKind, type Group as SymGroup, type Part } from "@/lib/symbols";
 import { calcLines, latexOf, walkLines } from "@/lib/calc";
@@ -2882,9 +2882,8 @@ function OpenBoard({ boardId, onGone }: { boardId: string; onGone: () => void })
   };
 
   const panWay = useRef<[number, number, number][]>([]), coast = useRef<[number, number, number]>([0, 0, 0]); // a finger's last places while it pans; the speed it was let go at, and when
-  const panned = (x: number, y: number, t: number) => { const w = panWay.current; w.push([x, y, t]); while (w.length > 2 && t - w[0][2] > 70) w.shift(); };
-  /** The speed, px a ms, the hand had as it left; none when it had stopped first. */
-  const panSpeed = (t: number): [number, number] => { const w = panWay.current, a = w[0], b = w[w.length - 1]; return !b || b[2] - a[2] < 8 || t - b[2] > 45 ? [0, 0] : [(b[0] - a[0]) / (b[2] - a[2]), (b[1] - a[1]) / (b[2] - a[2])]; };
+  const panned = (x: number, y: number, t: number) => keepTrail(panWay.current, x, y, t);
+  const panSpeed = (t: number) => letGoSpeed(panWay.current, t);
 
   /** Whether one finger moves the board now: the setting, live; on "auto" once a pen has been used here, or the board was set to. */
   const fingerPans = () => { const t = prefs.current.boardTouch; return looking.current || t === "pan" || (t !== "draw" && (metaRef.current.touch === "pan" || penSeen())); };
