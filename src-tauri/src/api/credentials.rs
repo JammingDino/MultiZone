@@ -402,12 +402,22 @@ async fn app_settings(db: &SqlitePool) -> AppResult<Value> {
     Ok(app.and_then(|s| serde_json::from_str(&s).ok()).unwrap_or(Value::Null))
 }
 
-/// Work an agent takes from one place to another is asked about and refused at least as much there, by the rules as they
-/// add up (zone over project over app), and no less held by the shell sandbox.
-async fn rules_kept(db: &SqlitePool, from: &Place, to: &Place) -> AppResult<()> {
+/// What work is asked less about or kept from less in one place than in another, by the rules as they add up (zone over
+/// project over app) and how much the shell sandbox holds: as [`approvals_looser`] gives it, and both places in words.
+async fn freer(db: &SqlitePool, from: &Place, to: &Place) -> AppResult<(Vec<(String, bool)>, String, String)> {
     let app = app_settings(db).await?;
     let ((was, held, here), (now, holds, there)) = (from.rules(db, &app).await?, to.rules(db, &app).await?);
-    if holds < held || approvals_looser(was.each_ref().map(Option::as_deref), now.each_ref().map(Option::as_deref), &app) {
+    let mut in_what = approvals_looser(was.each_ref().map(Option::as_deref), now.each_ref().map(Option::as_deref), &app);
+    if holds < held {
+        in_what.push(("runs commands with less of the shell sandbox around them".into(), true));
+    }
+    Ok((in_what, here, there))
+}
+
+/// Work an agent takes from one place to another is asked about and refused at least as much there.
+async fn rules_kept(db: &SqlitePool, from: &Place, to: &Place) -> AppResult<()> {
+    let (in_what, here, there) = freer(db, from, to).await?;
+    if !in_what.is_empty() {
         return bad(format!(
             "nothing was saved or started: the approval rules {there} are looser than {here}, and working under looser rules is the user's to choose. Keep to a zone and project with rules as strict, or ask the user to do it"
         ));
@@ -431,10 +441,29 @@ pub async fn work_filed(db: &SqlitePool, agent: &FromAgent, project: Option<&str
     refiled(db, &Place::of_agent(db, agent).await?, &Place::new_chat(db, project, zone).await?).await
 }
 
-/// An agent hands a task to a sub-agent on `zone`, in its own project and under its own limit.
-pub async fn helper_named(db: &SqlitePool, agent: &FromAgent, zone: &str) -> AppResult<()> {
+/// A helper's zone that asks the user less, or refuses less, than the zone handing it work.
+#[derive(Debug)]
+pub struct Freer {
+    /// Its name, and what it is freer in: "“Helper”, which asks you less than “Lead”: it …".
+    pub why: String,
+    /// Something refused where the agent works isn't refused there.
+    pub refuses_less: bool,
+}
+
+/// An agent hands a task to a sub-agent on `zone`, in its own project and under its own limit. A zone freer than its own is
+/// the user's to say yes to, call by call (`subchat::handed`); none: it is as strict.
+pub async fn helper_named(db: &SqlitePool, agent: &FromAgent, zone: &str) -> AppResult<Option<Freer>> {
     let here = Place::of_agent(db, agent).await?;
-    rules_kept(db, &here, &Place::at(here.project.as_deref(), Some(zone))).await
+    let (in_what, ..) = freer(db, &here, &Place::at(here.project.as_deref(), Some(zone))).await?;
+    if in_what.is_empty() {
+        return Ok(None);
+    }
+    let mut names = vec![];
+    for id in [Some(zone), here.zone.as_deref()] {
+        names.push(sqlx::query_scalar::<_, String>("SELECT name FROM zones WHERE id = ?1").bind(id).fetch_optional(db).await?.map_or("this chat".into(), |n| format!("“{n}”")));
+    }
+    let list: Vec<String> = in_what.iter().map(|(w, _)| format!("it {w}")).collect();
+    Ok(Some(Freer { why: format!("{}, which asks you less than {}: {}", names[0], names[1], list.join("; ")), refuses_less: in_what.iter().any(|(_, refusal)| *refusal) }))
 }
 
 /// As [`work_filed`], for a scheduled run: one that goes into a chat works in that chat, on every zone answering there.
@@ -883,18 +912,21 @@ mod tests {
                 assert_eq!(chat_rezoned(&db, chat, zone).await.is_ok(), ok, "{chat} to {zone}");
                 assert_eq!(chat_made(&db, &by(chat), project.as_deref(), Some(zone)).await.is_ok(), ok, "made from {chat} on {zone}");
                 assert_eq!(work_filed(&db, &by(chat), project.as_deref(), Some(zone)).await.is_ok(), ok, "a goal from {chat} on {zone}");
-                assert_eq!(helper_named(&db, &by(chat), zone).await.is_ok(), ok, "a sub-agent of {chat} on {zone}");
+                assert_eq!(helper_named(&db, &by(chat), zone).await.unwrap().is_none(), ok, "a sub-agent of {chat} on {zone}");
             }
         }
-        let e = helper_named(&db, &by("a"), "free").await.unwrap_err().to_string();
+        let e = chat_rezoned(&db, "a", "free").await.unwrap_err().to_string();
         assert!(e.contains("on zone Free outside every project are looser than on zone Asks") && e.contains("ask the user"), "{e}");
+        let f = helper_named(&db, &by("a"), "free").await.unwrap().unwrap();
+        assert_eq!((&f.why[..], f.refuses_less), ("“Free”, which asks you less than “Asks”: it asks less before it may use the web", false));
+        assert!(helper_named(&db, &by("a"), "open").await.unwrap().unwrap().refuses_less, "out of the sandbox");
 
         // Where the zone's own rules decide, a looser project changes nothing.
         assert!(chat_moved(&db, "a", Some("web")).await.is_ok() && chat_moved(&db, "f", Some("web")).await.is_ok());
         assert!(chat_moved(&db, "pa", Some("web")).await.is_err());
         // The zone it answers as counts, not only the chat's own.
         let beside = FromAgent { chat: "f".into(), zone: Some("asks".into()) };
-        assert!(helper_named(&db, &beside, "free").await.is_err() && helper_named(&db, &by("f"), "free").await.is_ok());
+        assert!(helper_named(&db, &beside, "free").await.unwrap().is_some() && helper_named(&db, &by("f"), "free").await.unwrap().is_none());
         // One answering beside it moves with its chat.
         sqlx::query("INSERT INTO chat_zones (chat_id, zone_id) VALUES ('f', 'plain')").execute(&db).await.unwrap();
         sqlx::query("UPDATE chats SET project_id = 'ask' WHERE id = 'f'").execute(&db).await.unwrap();

@@ -26,6 +26,8 @@
 //! also why a collected result survives an app that was busy elsewhere — the
 //! transcript, not the channel, is the source of truth.
 
+use crate::api::credentials::Freer;
+use crate::approvals::Decision;
 use crate::commands::messages::{run_send_entry, EngineCtx, InputPart, StreamSink, TurnOverride};
 use crate::commands::{new_id, now_ts};
 use crate::error::AppResult;
@@ -308,6 +310,32 @@ fn read_definition() -> Tool {
 
 // ─── Execution ────────────────────────────────────────────────────────────────
 
+pub const SPAWN: &str = "spawn_subagent";
+
+/// The helper zone a `spawn_subagent` call names, when it is freer than the zone the agent answers as.
+pub async fn freer_helper(db: &SqlitePool, agent: &crate::api::FromAgent, tool: &str, args: &Value) -> AppResult<Option<(String, Freer)>> {
+    if tool != SPAWN || args["agent"].is_object() {
+        return Ok(None);
+    }
+    let Some((zone, _)) = resolve_zone(db, &str_arg(args, "zone_id")).await? else { return Ok(None) };
+    Ok(crate::api::credentials::helper_named(db, agent, &zone).await?.map(|f| (zone, f)))
+}
+
+/// Handing work to a freer zone is the user's yes, whatever the categories say. In a goal, where every question is answered
+/// yes and refusals hold, one that refuses less is refused; so is any on a guest's turn.
+pub fn handed(decision: Decision, freer: &Freer, guest: bool, autonomous: bool) -> Decision {
+    match decision {
+        d @ Decision::Deny { .. } => d,
+        _ if guest || autonomous && freer.refuses_less => Decision::Deny { reason: not_handed(freer), rule: "helperZone" },
+        d if autonomous => d,
+        _ => Decision::Ask,
+    }
+}
+
+fn not_handed(freer: &Freer) -> String {
+    json!({ "error": format!("Nothing was started: this hands work to {}. That needs the user's yes, and it has none here. Use a zone as strict as yours, or tell the user", freer.why), "error_kind": "denied" }).to_string()
+}
+
 /// `spawn_subagent` — resolve the target zone, enforce the depth limit, create a
 /// subchat owned by the caller, send the first message, and return the new id +
 /// the subagent's response (or, in background mode, just the id).
@@ -356,8 +384,11 @@ pub async fn spawn(
 
     if spec.is_none() {
         let agent = crate::api::FromAgent { chat: parent_chat_id.into(), zone: caller_zone_id.map(String::from) };
-        if let Err(e) = crate::api::credentials::helper_named(&ctx.db, &agent, &target_zone_id).await {
-            return Ok(err(&e.to_string()));
+        // The turn loop asked the user (`handed`); without their yes to this zone it goes no further.
+        if let Some(freer) = crate::api::credentials::helper_named(&ctx.db, &agent, &target_zone_id).await? {
+            if !super::take_approval(parent_chat_id, SPAWN, &json!(target_zone_id)) {
+                return Ok(not_handed(&freer));
+            }
         }
     }
 
@@ -1436,6 +1467,44 @@ mod agent_tests {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// A freer helper is asked about whatever the categories say, refused on a guest's turn, and in a goal goes ahead only where nothing refused here is let through.
+    #[tokio::test]
+    async fn work_goes_to_a_freer_helper_only_with_a_yes() {
+        let db = sqlx::sqlite::SqlitePoolOptions::new().max_connections(1).connect("sqlite::memory:").await.unwrap();
+        crate::db::MIGRATOR.run(&db).await.unwrap();
+        for q in [
+            r#"INSERT INTO zones (id, name, model, approvals, created_at, updated_at) VALUES
+               ('lead', 'Lead', 'm', '{"categories":{"web":false,"spawn":true},"shellDeny":["git push"]}', 0, 0), ('same', 'Same', 'm', '{"categories":{"web":false},"shellDeny":["git push"]}', 0, 0),
+               ('asks-less', 'Helper', 'm', '{"shellDeny":["git push"]}', 0, 0), ('refuses-less', 'Loose', 'm', '{"categories":{"web":false}}', 0, 0)"#,
+            "INSERT INTO chats (id, title, zone_id, created_at, updated_at) VALUES ('c', 'c', 'lead', 0, 0)",
+        ] {
+            sqlx::query(q).execute(&db).await.unwrap();
+        }
+        let agent = crate::api::FromAgent { chat: "c".into(), zone: Some("lead".into()) };
+        let find = |args: Value| { let (db, agent) = (&db, &agent); async move { freer_helper(db, agent, SPAWN, &args).await.unwrap() } };
+        for args in [json!({ "zone_id": "Same" }), json!({ "zone_id": "lead" }), json!({ "agent": { "name": "x" } }), json!({ "zone_id": "nobody" })] {
+            assert!(find(args.clone()).await.is_none(), "{args}");
+        }
+        assert!(freer_helper(&db, &agent, "read_subchat", &json!({ "zone_id": "Helper" })).await.unwrap().is_none());
+
+        let (zone, helper) = find(json!({ "zone_id": "helper" })).await.unwrap();
+        assert_eq!((&zone[..], &helper.why[..]), ("asks-less", "“Helper”, which asks you less than “Lead”: it asks less before it may use the web"));
+        let (_, loose) = find(json!({ "zone_id": "refuses-less" })).await.unwrap();
+        assert!(loose.why.ends_with("it doesn't refuse commands starting with “git push”"), "{}", loose.why);
+        let no = |d: Decision| matches!(d, Decision::Deny { rule: "helperZone", .. });
+        for freer in [&helper, &loose] {
+            assert_eq!(handed(Decision::Auto, freer, false, false), Decision::Ask, "whatever the category says");
+            assert!(no(handed(Decision::Auto, freer, true, false)) && no(handed(Decision::Ask, freer, true, true)), "a guest's turn");
+        }
+        assert_eq!(handed(Decision::Auto, &helper, false, true), Decision::Auto, "a goal's questions are answered yes");
+        assert!(no(handed(Decision::Auto, &loose, false, true)), "its refusals hold");
+
+        // One yes is to one zone, once.
+        crate::tools::approve_call("c", SPAWN, &json!("asks-less").to_string());
+        assert!(!crate::tools::take_approval("c", SPAWN, &json!("refuses-less")));
+        assert!(crate::tools::take_approval("c", SPAWN, &json!("asks-less")) && !crate::tools::take_approval("c", SPAWN, &json!("asks-less")));
+    }
 
     /// Small models write `"true"` and `1` as often as `true`.
     #[test]
