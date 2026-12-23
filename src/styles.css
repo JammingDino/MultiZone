@@ -3168,3 +3168,8 @@ html.light [data-board-tab] {
 @media (pointer: coarse) {
   .mz-gc-btn, .mz-goal-open { min-height: 44px; }
 }
+
+/* A sideways strip of tabs rests on whole items, so nothing is cut at its left edge (lib/stripSnap.ts). */
+.mz-strip { scroll-snap-type: x mandatory; }
+.mz-phone-tabs.mz-strip > div, .mz-strip [data-nav-item] { scroll-snap-align: start; }
+nav.mz-strip { scroll-padding-left: 0.5rem; }
