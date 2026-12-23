@@ -26,7 +26,7 @@
 
 use crate::commands::messages::{run_send_entry, EngineCtx, InputPart, StreamSink, TurnOverride};
 use crate::commands::{new_id, now_ts};
-use crate::compete::git;
+use crate::compete::{add_worktree, git};
 use crate::error::{AppError, AppResult};
 use crate::llm::types::{Tool, ToolFunction};
 use crate::state::AppState;
@@ -922,9 +922,12 @@ pub async fn merge_item(goal_dir: &Path, branch: &str, test_command: Option<&str
     }
     let stat = git(goal_dir, &["diff", "--shortstat", &format!("HEAD...{branch}")]).await.unwrap_or_default();
     // Committed only once the check has passed: a crash during it must not leave an unchecked merge on the goal branch.
-    if git_id(goal_dir, &["merge", "--no-ff", "--no-commit", "-q", branch]).await.is_err() {
+    if let Err(e) = git_id(goal_dir, &["merge", "--no-ff", "--no-commit", "-q", branch]).await {
         let files = git(goal_dir, &["diff", "--name-only", "--diff-filter=U"]).await.unwrap_or_default();
         let _ = git(goal_dir, &["merge", "--abort"]).await;
+        if matches!(e, AppError::Invalid(_)) {
+            return Err(e); // the project's git settings, not a clash of two changes
+        }
         return Ok(Merge::Conflict(files.split_whitespace().collect::<Vec<_>>().join(", ")));
     }
     if let Some(cmd) = test_command.map(str::trim).filter(|c| !c.is_empty()) {
@@ -946,28 +949,34 @@ async fn remove_worktree(folder: &Path, dir: &Path) {
 
 /// Commit on `branch` what a worker left uncommitted in `dir` (no hooks, ignored files left out). True when removing the
 /// worktree now loses nothing; false when the commit failed, the work isn't on a branch, or it holds a repository of its own.
-async fn commit_left(dir: &Path, branch: &str, message: &str) -> bool {
+/// Err: the project's git settings stand in the way, said for the user.
+async fn commit_left(dir: &Path, branch: &str, message: &str) -> AppResult<bool> {
     if !dir.join(".git").exists() {
-        return !dir.exists() || std::fs::read_dir(dir).is_ok_and(|mut d| d.next().is_none());
+        return Ok(!dir.exists() || std::fs::read_dir(dir).is_ok_and(|mut d| d.next().is_none()));
     }
-    let Ok(head) = git(dir, &["symbolic-ref", "-q", "HEAD"]).await else { return false }; // detached: a commit would go with the worktree
+    let Ok(head) = git(dir, &["symbolic-ref", "-q", "HEAD"]).await else { return Ok(false) }; // detached: a commit would go with the worktree
     let status = ["status", "--porcelain", "--untracked-files=normal"]; // said, or a user's config can hide the new files
     let clean = |s: AppResult<String>| s.is_ok_and(|s| s.trim().is_empty());
     if !clean(git(dir, &status).await) {
-        if head.trim() != format!("refs/heads/{branch}") || git(dir, &["add", "-A"]).await.is_err() || git_id(dir, &["commit", "-q", "-m", message]).await.is_err() {
-            return false;
+        if head.trim() != format!("refs/heads/{branch}") {
+            return Ok(false);
         }
-        if !clean(git(dir, &status).await) {
-            return false;
+        match git(dir, &["add", "-A"]).await {
+            Err(e @ AppError::Invalid(_)) => return Err(e),
+            Err(_) => return Ok(false),
+            Ok(_) => {}
+        }
+        if git_id(dir, &["commit", "-q", "-m", message]).await.is_err() || !clean(git(dir, &status).await) {
+            return Ok(false);
         }
     }
     // A repository made inside is committed as a pointer only: its files are nowhere else.
-    git(dir, &["ls-files", "-s", "-z"]).await.is_ok_and(|l| !l.split('\0').any(|e| e.starts_with("160000 ") && e.split_once('\t').is_some_and(|(_, p)| dir.join(p).join(".git").exists())))
+    Ok(git(dir, &["ls-files", "-s", "-z"]).await.is_ok_and(|l| !l.split('\0').any(|e| e.starts_with("160000 ") && e.split_once('\t').is_some_and(|(_, p)| dir.join(p).join(".git").exists()))))
 }
 
 /// An item's worktree goes once its work is on its branch; else it stays where it is.
 async fn retire_worktree(folder: &Path, dir: &Path, branch: &str, message: &str) -> bool {
-    let safe = commit_left(dir, branch, message).await;
+    let safe = commit_left(dir, branch, message).await.unwrap_or(false);
     if safe {
         remove_worktree(folder, dir).await;
     }
@@ -1004,7 +1013,7 @@ async fn goal_dir(app: &AppHandle, goal: &Goal) -> AppResult<PathBuf> {
     let dir = goal_root(app, &goal.id)?.join("goal");
     if !dir.join(".git").exists() {
         let _ = git(Path::new(&goal.folder), &["worktree", "prune"]).await;
-        git(Path::new(&goal.folder), &["worktree", "add", "-q", &dir.to_string_lossy(), &goal.goal_branch]).await?;
+        add_worktree(Path::new(&goal.folder), &dir, &[&dir.to_string_lossy(), &goal.goal_branch]).await?;
     }
     Ok(dir)
 }
@@ -1161,7 +1170,7 @@ pub async fn create(app: &AppHandle, mut input: GoalInput) -> AppResult<Goal> {
     } else {
         let goal_branch = format!("goal/{}-{}", slug(&title, 30), &id.replace('-', "")[..6]);
         git(&folder, &["branch", &goal_branch, &base]).await?;
-        if let Err(e) = git(&folder, &["worktree", "add", "-q", &dir.to_string_lossy(), &goal_branch]).await {
+        if let Err(e) = add_worktree(&folder, &dir, &[&dir.to_string_lossy(), &goal_branch]).await {
             let _ = git(&folder, &["branch", "-D", &goal_branch]).await;
             return Err(e);
         }
@@ -1427,9 +1436,9 @@ async fn start_worker(app: &AppHandle, goal: &Goal, it: &GoalItem) -> AppResult<
         let _ = git(folder, &["worktree", "prune"]).await;
         let path = dir.to_string_lossy().into_owned();
         if git(folder, &["rev-parse", "--verify", "-q", &format!("refs/heads/{branch}")]).await.is_ok() {
-            git(folder, &["worktree", "add", "-q", &path, &branch]).await?;
+            add_worktree(folder, &dir, &[&path, &branch]).await?;
         } else {
-            git(folder, &["worktree", "add", "-q", "-b", &branch, &path, &goal.goal_branch]).await?;
+            add_worktree(folder, &dir, &["-b", &branch, &path, &goal.goal_branch]).await?;
         }
     }
     let lead_zone: Option<String> = match &goal.lead_zone_id {
@@ -1597,7 +1606,7 @@ async fn finish_item(app: &AppHandle, goal_id: &str, item_id: &str, turn_error: 
     let dir = PathBuf::from(dir);
     // Work the worker left uncommitted is still its work.
     let leftovers = format!("goal: {} (left uncommitted by the worker)", it.title);
-    commit_left(&dir, &branch, &leftovers).await;
+    commit_left(&dir, &branch, &leftovers).await?;
     let reply = crate::tools::subchat::last_response(&db, &chat).await.unwrap_or_default();
     let gdir = goal_dir(app, &goal).await?;
     // The tests are code the workers wrote: sandboxed as the goal's turns are.

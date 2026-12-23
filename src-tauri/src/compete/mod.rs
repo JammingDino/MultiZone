@@ -22,6 +22,7 @@ use serde_json::Value;
 
 use crate::error::{AppError, AppResult};
 
+pub(crate) mod programs;
 pub mod run;
 
 /// One candidate's copy of the project.
@@ -50,53 +51,40 @@ async fn run(dir: &Path, prog: &str, args: &[&str], env: &[(&str, &str)]) -> App
     if !out.status.success() {
         return Err(AppError::Other(format!(
             "{prog} {}: {}",
-            args[settings_end(args)..].join(" "),
+            args[programs::settings_end(args)..].join(" "),
             String::from_utf8_lossy(&out.stderr).trim()
         )));
     }
     Ok(String::from_utf8_lossy(&out.stdout).into_owned())
 }
 
-/// Where git is told to look for hooks: inside something that is a file on this system, so there are none. (An empty value means the
-/// root of the drive.)
-fn no_hooks() -> &'static str {
-    static AT: std::sync::OnceLock<String> = std::sync::OnceLock::new();
-    AT.get_or_init(|| format!("core.hooksPath={}", if cfg!(windows) { own_program() } else { "/dev/null".into() }))
+/// [`programs::look`], off the async threads.
+pub(crate) async fn look(dir: &Path, args: &[&str]) -> AppResult<programs::Off> {
+    let (dir, args) = (dir.to_path_buf(), args.iter().map(|a| a.to_string()).collect::<Vec<_>>());
+    tokio::task::spawn_blocking(move || programs::look(&dir, &args.iter().map(String::as_str).collect::<Vec<_>>())).await.map_err(|e| AppError::Other(e.to_string()))?.map_err(AppError::Invalid)
 }
 
-fn own_program() -> String {
-    std::env::current_exe().map(|p| p.to_string_lossy().into_owned()).unwrap_or_else(|_| "/dev/null".into())
-}
-
-/// The hooks the app's calls could set off. Newer git also takes hooks from a repository's config, which `core.hooksPath` says nothing
-/// about; an older one ignores these.
-const HOOKS_OFF: [&str; 10] = [
-    "hook.pre-commit.enabled=false", "hook.prepare-commit-msg.enabled=false", "hook.commit-msg.enabled=false", "hook.post-commit.enabled=false",
-    "hook.pre-merge-commit.enabled=false", "hook.post-merge.enabled=false", "hook.post-checkout.enabled=false", "hook.post-index-change.enabled=false",
-    "hook.reference-transaction.enabled=false", "hook.pre-auto-gc.enabled=false",
-];
-
-/// Where a git call's own words start, after its `-c x` and `-C x`.
-fn settings_end(args: &[&str]) -> usize {
-    (0..args.len()).step_by(2).find(|i| !["-c", "-C"].contains(&args[*i])).unwrap_or(0)
-}
-
-/// The arguments for a git call the app makes itself. Agents can write a repository's config and hooks, and this call isn't
-/// sandboxed: what they left there must not run. So the user's own hooks don't run for the app's bookkeeping either.
-/// Long paths: a copy lies deep in the app's folder, and git on Windows stops at 260 characters unless told not to.
-pub(crate) fn plain_git<'a>(args: &[&'a str]) -> Vec<&'a str> {
-    let mut all = vec!["-c", "core.fsmonitor=false", "-c", no_hooks(), "-c", "core.longpaths=true"];
-    all.extend(HOOKS_OFF.iter().flat_map(|h| ["-c", h]));
-    all.extend(args);
-    let i = settings_end(&all);
-    if all[i] == "diff" {
-        all.splice(i + 1..i + 1, ["--no-ext-diff", "--no-textconv"]);
-    }
-    all
-}
-
+/// A git call the app makes itself. It isn't sandboxed, and agents can write a repository's config and hooks: nothing they left there
+/// runs ([`programs`]), nor do the user's own hooks for the app's bookkeeping.
 pub(crate) async fn git(dir: &Path, args: &[&str]) -> AppResult<String> {
-    run(dir, "git", &plain_git(args), &[]).await
+    let off = look(dir, args).await?;
+    run_git(dir, &off, args, true, &[]).await
+}
+
+async fn run_git(dir: &Path, off: &programs::Off, args: &[&str], keeps: bool, env: &[(&str, &str)]) -> AppResult<String> {
+    let all = off.args(args, keeps);
+    let all: Vec<&str> = all.iter().map(String::as_str).collect();
+    run(dir, "git", &all, env).await.map_err(|e| off.explain(&e.to_string()).unwrap_or(e))
+}
+
+/// `git worktree add` in two calls: a setting that holds only in the new folder (`includeIf`) is seen before its files are written.
+pub(crate) async fn add_worktree(repo: &Path, dir: &Path, args: &[&str]) -> AppResult<()> {
+    git(repo, &[&["worktree", "add", "--no-checkout", "-q"], args].concat()).await?;
+    if let Err(e) = git(dir, &["reset", "-q", "--hard"]).await {
+        let _ = git(repo, &["worktree", "remove", "--force", &dir.to_string_lossy()]).await;
+        return Err(e);
+    }
+    Ok(())
 }
 
 /// The copy's own index, so recording a tree never touches the index a
@@ -119,10 +107,10 @@ pub(crate) async fn snapshot(dir: &Path) -> AppResult<String> {
     static TURNS: std::sync::LazyLock<std::sync::Mutex<std::collections::HashMap<String, std::sync::Arc<tokio::sync::Mutex<()>>>>> = std::sync::LazyLock::new(Default::default);
     let turn = TURNS.lock().unwrap_or_else(|e| e.into_inner()).entry(index.clone()).or_default().clone();
     let _turn = turn.lock().await;
-    let mut args = plain_git(&["add", "-A", "--", "."]);
-    args.extend(ARTEFACTS);
-    run(dir, "git", &args, &env).await?;
-    Ok(run(dir, "git", &plain_git(&["write-tree"]), &env).await?.trim().to_string())
+    let add = [&["add", "-A", "--", "."][..], &ARTEFACTS].concat();
+    let off = look(dir, &add).await?;
+    run_git(dir, &off, &add, false, &env).await?;
+    Ok(run_git(dir, &off, &["write-tree"], false, &env).await?.trim().to_string())
 }
 
 /// Is `dir` the top of a repository? Both as the system names them: git on Windows says `C:/x`, which is `\\?\C:\x` there.
@@ -170,7 +158,7 @@ async fn isolate_with(src: &Path, dest: &Path, try_clone: bool) -> AppResult<Cop
     } else {
         let _ = std::fs::remove_dir_all(dest); // a clone that failed part-way
         if is_repo(src).await {
-            git(src, &["worktree", "add", "--detach", "-q", &d, "HEAD"]).await?;
+            add_worktree(src, dest, &["--detach", &d, "HEAD"]).await?;
             worktree_of = Some(src.to_path_buf());
             // The work not yet committed comes along: the tracked changes, then the untracked files.
             let dirty = git(src, &["diff", "HEAD", "--binary"]).await?;
@@ -465,6 +453,7 @@ pub fn rank(scores: &[Score]) -> Vec<usize> {
 
 #[cfg(test)]
 mod tests {
+    use super::programs::{no_hooks, own_program};
     use super::*;
 
     fn sh(dir: &Path, script: &str) {
