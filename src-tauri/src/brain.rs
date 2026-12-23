@@ -862,7 +862,15 @@ pub async fn search(db: &SqlitePool, http: &reqwest::Client, q: &Query) -> AppRe
             (rid, Hit { kind, source_id, title, reference, at, text: s.text, marks: s.marks, raw: text, project_id, path })
         })
         .collect();
-    let mut hits: Vec<Hit> = top.iter().filter_map(|id| by_id.remove(id)).take(limit).collect();
+    // A project's file is also read with the folder of the whole app when that folder holds the project's: one file, not two.
+    let (mut files, mut read) = (std::collections::HashMap::new(), std::collections::HashSet::new());
+    let mut hits: Vec<Hit> = top.iter().filter_map(|id| by_id.remove(id)).filter_map(|mut h| {
+        if let Some(p) = &h.path {
+            h.source_id = files.entry(p.clone()).or_insert_with(|| h.source_id.clone()).clone();
+            if !read.insert((p.clone(), h.raw.clone())) { return None; }
+        }
+        Some(h)
+    }).take(limit).collect();
     if q.sort.as_deref() == Some("date") {
         hits.sort_by(|a, b| b.at.cmp(&a.at));
     }
@@ -1786,6 +1794,17 @@ mod tests {
         assert_eq!(hits.len(), 1);
         let h = &hits[0];
         assert_eq!((h.kind.as_str(), h.project_id.as_deref(), h.path.as_deref(), h.at), ("file", Some("p"), Some("/lab/notes/zeolite.md"), 9));
+        // The folder of the whole app holds the project's, so the same file is read there too: still one result.
+        sqlx::query("INSERT OR REPLACE INTO projects (id, name, directory, created_at, updated_at) VALUES (?1, 'All', '', 0, 0)").bind(knowledge::GLOBAL_KB_ID).execute(&db).await.unwrap();
+        sqlx::query("INSERT INTO kb_documents (id, project_id, path, title, hash, indexed_at) VALUES ('g', ?1, 'lab/notes/zeolite.md', 'zeolite.md', 'h', 9)").bind(knowledge::GLOBAL_KB_ID).execute(&db).await.unwrap();
+        for (id, text) in [("g1", "zeolite calcined at 550 C"), ("g2", "zeolite washed twice")] {
+            sqlx::query("INSERT INTO kb_chunks (id, project_id, document_id, ordinal, text, embedding, created_at) VALUES (?1, ?2, 'g', 0, ?3, x'', 0)").bind(id).bind(knowledge::GLOBAL_KB_ID).bind(text).execute(&db).await.unwrap();
+        }
+        let hits = find(&db, "zeolite").await;
+        assert_eq!(hits.len(), 2, "each passage once");
+        assert_eq!(hits[0].source_id, hits[1].source_id, "as one file");
+        sqlx::query("DELETE FROM kb_documents WHERE id = 'g'").execute(&db).await.unwrap();
+        sqlx::query("DELETE FROM kb_chunks WHERE document_id = 'g'").execute(&db).await.unwrap();
         set_optout(&db, "project", "p", true).await.unwrap();
         assert!(find(&db, "zeolite").await.is_empty());
     }

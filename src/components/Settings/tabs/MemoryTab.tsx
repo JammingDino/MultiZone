@@ -1,7 +1,7 @@
 import { useEffect, useState } from "react";
 import { useEditForm } from "@/lib/useEditForm";
 import { useConfirmDelete } from "@/components/common/ConfirmDelete";
-import { Brain, ChevronDown, ChevronRight, FolderPlus, Pin, PinOff, Trash2 } from "lucide-react";
+import { Brain, ChevronDown, ChevronRight, FolderPlus, Pin, Plus, PinOff, Trash2 } from "lucide-react";
 import { EmptyState } from "@/components/common/EmptyState";
 import { useApp } from "@/store/app";
 import * as api from "@/lib/tauri";
@@ -33,6 +33,7 @@ export function MemoryTab() {
   useEffect(() => { look(now).catch(() => {}); }, [memories]); // eslint-disable-line react-hooks/exhaustive-deps
   const [collapsed, setCollapsed] = useState<Set<string>>(new Set());
   const [query, setQuery] = useState("");
+  const [adding, setAdding] = useState<string | null>(null);
   // Search runs server-side, with the same word matching recall uses, so what
   // it finds is what a message about those words would bring in.
   const [found, setFound] = useState<Memory[] | null>(null);
@@ -87,6 +88,15 @@ export function MemoryTab() {
     const t = await api.upsertMemory({ scope: sample.scope, scopeId: sample.scopeId, content: "", title: "New topic" });
     await refreshMemories();
     setForm(asInput(t));
+  }
+
+  /** A memory typed in here: for every chat until it is moved. */
+  async function add() {
+    if (!adding?.trim()) return;
+    await api.upsertMemory({ scope: "global", scopeId: null, content: adding.trim(), source: "user" });
+    setAdding(null);
+    setQuery("");
+    await refreshMemories();
   }
 
   async function togglePin(m: Memory) {
@@ -325,14 +335,27 @@ export function MemoryTab() {
       <section>
         <div className="mb-2 flex flex-wrap items-center justify-between gap-2">
           <h3 className="text-sm font-medium">Stored memories ({found ? `${found.length} of ${facts}` : facts})</h3>
-          <input
-            value={query}
-            onChange={(e) => setQuery(e.target.value)}
-            placeholder="Search memories"
-            aria-label="Search memories"
-            className="w-48 max-w-full rounded border border-[var(--color-border)] bg-[var(--color-panel)] px-2 py-1 text-xs outline-none focus:border-[var(--color-accent)]"
-          />
+          <div className="flex max-w-full items-center gap-2">
+            <button onClick={() => setAdding((a) => a ?? "")} className={`${textBtn} flex shrink-0 items-center gap-1 text-[var(--color-text-muted)] coarse:min-h-11`}><Plus size={12} /> Add a memory</button>
+            <input
+              value={query}
+              onChange={(e) => setQuery(e.target.value)}
+              placeholder="Search memories"
+              aria-label="Search memories"
+              className="w-48 min-w-0 max-w-full rounded border border-[var(--color-border)] bg-[var(--color-panel)] px-2 py-1 text-xs outline-none focus:border-[var(--color-accent)]"
+            />
+          </div>
         </div>
+        {adding !== null && (
+          <div data-memory-add className="mb-3 flex flex-col gap-1 rounded border border-[var(--color-border)] bg-[var(--color-bg)] p-2.5">
+            <textarea value={adding} onChange={(e) => setAdding(e.target.value)} rows={2} autoFocus aria-label="New memory" placeholder="e.g. I take my coffee black" className="w-full rounded border border-[var(--color-border)] bg-[var(--color-panel)] px-2 py-1.5 text-xs outline-none focus:border-[var(--color-accent)]" />
+            <div className="flex items-center justify-end gap-1">
+              <span className="mr-auto text-2xs text-[var(--color-text-muted)]">Every chat sees it, until you move it.</span>
+              <button onClick={() => add().catch(reportError("Couldn't save the memory"))} disabled={!adding.trim()} className={`${textBtn} coarse:min-h-11 text-[var(--color-accent)] disabled:opacity-50`}>Save</button>
+              <button onClick={() => setAdding(null)} className={`${textBtn} coarse:min-h-11 text-[var(--color-text-muted)]`}>Cancel</button>
+            </div>
+          </div>
+        )}
         {/* A deleted memory has no row left to hold its form, so the form gets a place of its own. */}
         {draft && gone && (
           <div data-memory-gone className="mb-3 flex flex-col gap-1 rounded border border-[var(--color-border)] bg-[var(--color-bg)] p-2.5">
@@ -347,7 +370,7 @@ export function MemoryTab() {
         )}
         {shown.length === 0 ? (
           <EmptyState icon={<Brain size={16} />} title={found ? "No memory mentions that" : "No memories yet"} className="rounded-lg border border-dashed border-[var(--color-border)]">
-            {found ? "Try another word." : "Zones that remember things save them here, for you to read, pin or delete."}
+            {found ? "Try another word." : "Zones that remember things save them here, for you to read, pin or delete. You can add your own too."}
           </EmptyState>
         ) : (
           <div className="flex flex-col gap-4">

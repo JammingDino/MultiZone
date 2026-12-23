@@ -7,7 +7,8 @@ import { ChevronsRight, ClipboardList, Flag, GraduationCap, Library, Maximize2, 
 import { loadOptouts, openEverything, optedOut, setOptout } from "@/lib/everything";
 import { ViewType, Workspace, useView, useViewBadge, useViewTitle, type MenuEntry, type MenuItem, type WorkspaceHandle } from "@danfessler/trellis-react";
 import { Sidebar } from "@/components/Sidebar/Sidebar";
-import { SectionBody, TABS as SECTIONS } from "@/components/Workspace/WorkspacePanel";
+import { SectionBody, StudySection, TABS as SECTIONS } from "@/components/Workspace/WorkspacePanel";
+import { useStudyDue } from "@/components/Workspace/StudyPanel";
 import { newBoard, newNotebook, openBoard, openTheGrid } from "@/components/Sidebar/BoardList";
 import { askBoard, duplicateBoard, exportBoard } from "@/components/Sidebar/BoardOptions";
 import { JOIN } from "@/components/Chat/ShareChat";
@@ -18,7 +19,7 @@ import { useIsNarrow } from "@/lib/useIsNarrow";
 import { phoneNow } from "@/lib/mobileLayout";
 import { useSettledChatId } from "@/lib/paneChat";
 import { layerOpen } from "@/lib/useDismissOnEscape";
-import { inStudyProject, useApp } from "@/store/app";
+import { inStudyProject, studyInFront, useApp } from "@/store/app";
 import { useStagedEdits } from "@/components/Chat/ReviewQueue";
 
 /** A dot on the Review tab while edits wait. */
@@ -32,12 +33,13 @@ import { Popover } from "@/components/common/Popover";
 import { EmptyState } from "@/components/common/EmptyState";
 import { CHROME_ACTIVE, CHROME_QUIET } from "@/lib/chrome";
 import * as api from "@/lib/tauri";
+import { getUi, setUi } from "@/lib/uiState";
 import { isRemote } from "@/lib/remote/transport";
 import { iconFor } from "@/components/Workspace/FilesPanel";
 import { windowOf } from "@/lib/gridCards";
 import { followDrag, type DragPhase } from "@/lib/followDrag";
 import {
-  DEFAULT_SECTIONS, HOME_TAB, activate, SETTINGS_TAB, EVERYTHING_TAB, SIDEBAR_TAB, allGroups, chatOf, closeTab, closeWhere, sectionTab, focusGroup, focusedGroup, groupOf,
+  DEFAULT_SECTIONS, HOME_TAB, activate, SETTINGS_TAB, EVERYTHING_TAB, SIDEBAR_TAB, allGroups, chatOf, closeTab, closeWhere, sectionTab, focusGroup, focusedGroup, groupOf, revealSection,
   isPanelTab, moveTab, sectionOf, studyOf, planOf, boardOf, goalOf, type DropZone, type Section, type TabLayout,
 } from "@/lib/tabLayout";
 import { clippedTabs, dropZone, evenPanels, fromDocument, nearDivider, onScreen, paneMinimums, resizePanel, sameLayout, samePanes, scaleSides, sideFactor, tabBarMetrics, toDocument } from "@/lib/trellisLayout";
@@ -155,6 +157,14 @@ export function Tiles({ renderTab, renderBar }: {
       "--trellis-tabbar-height": `${bar.bar}px`, "--trellis-font-size": `${bar.font}px`, "--trellis-tab-max-width": `${bar.tabMax}px` };
   }, [paneGap, paneRadius, uiPx, coarse]);
   const narrow = useIsNarrow();
+  // A study project's Study tab opens by itself the first time you are in it; closed, it stays closed.
+  const studyId = useApp(studyInFront);
+  useEffect(() => {
+    const seen = getUi("study.shown"), ids = Array.isArray(seen) ? seen : [];
+    if (!studyId || narrow || api.WINDOW !== "main" || ids.includes(studyId)) return;
+    setUi("study.shown", [...ids, studyId]);
+    change((l) => revealSection(l, "study"));
+  }, [studyId, narrow, change]);
   // The side columns' share of a very wide window. Settled once the window stops changing size, not at every step of it.
   const steady = useApp((s) => s.appSettings.sideColumns !== "share");
   const [windowPx, setWindowPx] = useState(() => window.innerWidth);
@@ -809,11 +819,15 @@ const TileBody = memo(function TileBody({ tab, render, drawn }: { tab: string; r
 function SectionView({ section }: { section: Section }) {
   const chatId = useSettledChatId();
   const pendingPlan = useApp((s) => (chatId ? !!s.pendingPlanByChat[chatId] : false));
-  useViewBadge(section === "plan" && pendingPlan ? true : null);
+  const studyId = useApp((s) => (section === "study" ? studyInFront(s) : null));
+  const due = useStudyDue(studyId);
+  useViewBadge((section === "plan" && pendingPlan) || due ? true : null);
   // Behind another tab Context only polls (every 5 s) and re-reads everything when shown. Terminals stays
   // mounted to keep its selection and unsent input, and pauses its own polling.
   const visible = useView().visible;
   if (!visible && section === "context") return null;
+  // A study project is set up before its first chat: its sources go in here.
+  if (studyId && !chatId) return <div className="flex min-h-0 flex-1 flex-col bg-[var(--color-panel)]"><StudySection projectId={studyId} /></div>;
   if (!chatId) {
     return (
       <EmptyState icon={SECTIONS.find((t) => t.id === section)?.icon} title={SECTION_NAMES[section]} className="flex-1">

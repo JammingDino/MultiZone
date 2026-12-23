@@ -192,20 +192,22 @@ pub fn todo_reminder(todo: &Value, from: &str, now: DateTime<Local>) -> Option<V
     Some(json!({ "title": text, "body": body, "dueAt": reminder_time(todo["due"].as_str(), now) }))
 }
 
-/// Replace a notebook's reminders that are not done with one per to-do. Done ones stay.
+/// A notebook written up again: one reminder per to-do. One it has already with the same words stays as it is (its time,
+/// ticked or not, where it was sent on), as do ticked ones and those sent on; the other open ones go. How many are new.
 pub async fn from_todos(db: &SqlitePool, notebook_id: &str, board_id: &str, from: &str, todos: &[Value]) -> AppResult<usize> {
-    sqlx::query("DELETE FROM reminders WHERE notebook_id = ?1 AND done = 0").bind(notebook_id).execute(db).await?;
     let now = Local::now();
-    let mut n = 0;
-    for t in todos {
-        if let Some(mut r) = todo_reminder(t, from, now) {
-            r["notebookId"] = json!(notebook_id);
-            r["boardId"] = json!(board_id);
-            create(db, &r).await?;
-            n += 1;
-        }
+    let mut new: Vec<Value> = todos.iter().filter_map(|t| todo_reminder(t, from, now)).collect();
+    for old in list(db, Some(notebook_id), false).await? {
+        let had = new.len();
+        new.retain(|r| title_of(r).ok().flatten().as_deref() != Some(old.title.as_str()));
+        if new.len() == had && !old.done && old.links.is_empty() { delete(db, &old.id).await?; }
     }
-    Ok(n)
+    for r in &mut new {
+        r["notebookId"] = json!(notebook_id);
+        r["boardId"] = json!(board_id);
+        create(db, r).await?;
+    }
+    Ok(new.len())
 }
 
 /// Due, not done, and not yet shown on this device.
@@ -316,17 +318,22 @@ mod tests {
     }
 
     #[tokio::test]
-    async fn todos_replace_open_reminders_keep_done_ones_and_fire_once() {
+    async fn todos_written_again_keep_what_was_set_on_them_and_fire_once() {
         let db = sqlx::sqlite::SqlitePoolOptions::new().max_connections(1).connect("sqlite::memory:").await.unwrap();
         crate::db::MIGRATOR.run(&db).await.unwrap();
         let todos = vec![json!({"text": "A"}), json!({"text": "B", "who": "Ana"})];
         assert_eq!(from_todos(&db, "nb", "b", "Meeting", &todos).await.unwrap(), 2);
         let first = list(&db, Some("nb"), false).await.unwrap();
-        update(&db, &first[0].id, &json!({"done": true})).await.unwrap();
-        assert_eq!(from_todos(&db, "nb", "b", "Meeting", &todos).await.unwrap(), 2);
+        let by = |l: &[Reminder], t: &str| l.iter().find(|r| r.title == t).cloned().unwrap();
+        update(&db, &by(&first, "A").id, &json!({"done": true})).await.unwrap();
+        update(&db, &by(&first, "B").id, &json!({"dueAt": 77})).await.unwrap();
+        let again = [&todos[..], &[json!({"text": "C"})]].concat();
+        assert_eq!(from_todos(&db, "nb", "b", "Meeting", &again).await.unwrap(), 1, "only C is new");
         let all = list(&db, Some("nb"), false).await.unwrap();
-        assert_eq!(all.len(), 3, "the done one stays, the open one is replaced");
-        assert_eq!(all.iter().filter(|r| r.done).count(), 1);
+        assert_eq!((all.len(), by(&all, "A").done, by(&all, "B").due_at), (3, true, 77), "ticked stays ticked, a time set stays");
+        assert_eq!(from_todos(&db, "nb", "b", "Meeting", &todos).await.unwrap(), 0);
+        let all = list(&db, Some("nb"), false).await.unwrap();
+        assert_eq!(all.len(), 2, "an open one no longer said goes");
         // Due now: listed once, then not again once marked shown.
         let open = all.iter().find(|r| !r.done).unwrap().id.clone();
         update(&db, &open, &json!({"dueAt": 1})).await.unwrap();

@@ -227,6 +227,13 @@ function PanelBody({ chatId, onClose }: { chatId: string; onClose: () => void })
   );
 }
 
+const SCROLLER = "min-h-0 flex-1 overflow-y-auto overscroll-contain px-2.5 py-2.5 text-xs";
+
+/** Study, about a project rather than a chat: the one section with something to show before the first chat. */
+export function StudySection({ projectId }: { projectId: string }) {
+  return <div className={SCROLLER}><StudyPanel key={projectId} projectId={projectId} /></div>;
+}
+
 /**
  * One section's worth of panel, and the whole height to put it in (0.21.0:
  * shared by the phone's drawer and the docked panes). Files takes the height
@@ -244,18 +251,16 @@ export function SectionBody({ chatId, section }: { chatId: string; section: Work
         <TerminalPanel key={chatId} chatId={chatId} embedded />
       </div>
     );
+  if (section === "study" && studyProjectId) return <StudySection projectId={studyProjectId} />;
   return (
-    <div className="min-h-0 flex-1 overflow-y-auto overscroll-contain px-2.5 py-2.5 text-xs">
+    <div className={SCROLLER}>
       {section === "chat" && <ChatSection chatId={chatId} />}
       {section === "plan" && <PlanSection chatId={chatId} />}
-      {section === "study" &&
-        (studyProjectId ? (
-          <StudyPanel projectId={studyProjectId} />
-        ) : (
-          <EmptyState icon={<GraduationCap size={16} />} title="Not in a study project">
-            Study shows a project's notes and reading list. Put this chat in a study project to see them.
-          </EmptyState>
-        ))}
+      {section === "study" && (
+        <EmptyState icon={<GraduationCap size={16} />} title="Not in a study project">
+          Study shows a project's sources, flashcards, quizzes and cheat sheets. Put this chat in a study project to see them.
+        </EmptyState>
+      )}
       {section === "review" && (
         <ReviewQueue chatId={chatId} embedded empty={<EmptyState icon={<ClipboardCheck size={16} />} title="Nothing to review">Edits waiting for your yes show here.</EmptyState>} />
       )}

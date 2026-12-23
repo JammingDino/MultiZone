@@ -1895,13 +1895,17 @@ export const SETTINGS_INDEX: SettingsEntry[] = [
     "heading": "Stored memories",
     "description": "",
     "keywords": [
+      "Add a memory",
       "Search memories",
-      "Save as new",
+      "e.g. I take my coffee black",
+      "Every chat sees it, until you move it.",
+      "Save",
       "Cancel",
+      "Save as new",
       "No memory mentions that",
       "No memories yet",
       "Try another word.",
-      "Zones that remember things save them here, for you to read, pin or delete."
+      "Zones that remember things save them here, for you to read, pin or delete. You can add your own too."
     ]
   },
   {

@@ -119,6 +119,7 @@ export function GrantedStrip({ chatId, notice, onDismissNotice, children }: {
  * A folder and nobody to open it: Quick chat has no file tools, so a chat that has a folder would be asked to read it
  * and couldn't. Says so, with the zone that can one press away. `quick` is the zone behind Quick chat, null for none.
  * In a project with no zone of its own it is offered for every chat there, or each new one asks again.
+ * Not for a study project's own folder: every chat there reads its sources.
  */
 export function FilesNeedZone({ quick, project, onUse }: { quick: Zone | null; project?: Project | null; onUse: (zoneId: string) => void }) {
   const zones = useApp((s) => s.zones);

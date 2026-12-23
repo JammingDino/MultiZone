@@ -32,9 +32,8 @@ function linkNode(cite: Citation) {
       children: [label],
     };
   }
-  // A file source. `data-reveal-path` is picked up by a delegated click handler
-  // in Markdown.tsx, which shows the file in the OS file manager rather than
-  // opening it — the file equivalent of a web marker linking to its page.
+  // A file source. `data-source-path` is picked up by a delegated click handler
+  // in Markdown.tsx, which opens the file in a tab beside the answer.
   // Sources with no resolvable path on disk (an attachment on the user's own
   // message, or an index whose directory has moved) stay inert.
   const reveal = cite.absPath;
@@ -44,8 +43,8 @@ function linkNode(cite: Citation) {
       hName: "span",
       hProperties: {
         className: `citation-ref citation-file${reveal ? " citation-revealable" : ""}`,
-        title: reveal ? `Show in file manager — ${reveal}` : cite.title,
-        ...(reveal ? { "data-reveal-path": reveal } : {}),
+        title: reveal ? `Open beside the chat: ${reveal}` : cite.title,
+        ...(reveal ? { "data-source-path": reveal } : {}),
       },
     },
     children: [label],
