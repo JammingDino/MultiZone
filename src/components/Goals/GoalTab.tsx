@@ -544,7 +544,7 @@ export function CardView({ card, ended, onSaved }: { card: GoalCard; ended?: boo
   const [typed, setTyped] = useState(unsent.get(card.id));
   const comment = typed ?? card.comment ?? "";
   const setComment = (v: string | undefined) => { setTyped(v); if (v === undefined) unsent.delete(card.id); else unsent.set(card.id, v); };
-  useEffect(() => { if (typed === card.comment) setComment(undefined); }, [card.comment]); // sent
+  useEffect(() => { if (typed?.trim() === (card.comment ?? "")) setComment(undefined); }, [card.comment]); // sent: it is kept without the space or line typed after it
   const answer = (a: { rating?: number; ticked?: boolean; comment?: string }) => void api.answerGoalCard(card.id, a).then(onSaved, reportError("Couldn't save your answer"));
   const answerable = card.kind !== "note";
   return (

@@ -1558,8 +1558,9 @@ function OpenBoard({ boardId, onGone }: { boardId: string; onGone: () => void })
     }, HIDDEN_KEEP_MS);
     return () => window.clearTimeout(id);
   }, [inView]);
-  useEffect(() => (inView ? boardUp(boardId) : pauseNote()), [inView, boardId]); // what records here shows here; nothing plays on behind another tab
-  useEffect(() => () => pauseNote(), []);
+  const hush = () => everyItem().forEach((it) => { if (it.t === "notebook") pauseNote(it.notebook); }); // its own only: a board beside this one plays on
+  useEffect(() => (inView ? boardUp(boardId) : hush()), [inView, boardId]); // what records here shows here; nothing plays on behind another tab
+  useEffect(() => hush, []); // eslint-disable-line react-hooks/exhaustive-deps -- it reads refs
   useEffect(() => watchNotes(undefined, (all) => {
     addNotes.current = all;
     const mine = all.filter((n) => n.boardId === boardId), said = (l: Notebook[]) => l.map((n) => [n.id, n.title, n.status, n.hasAudio, n.recStartedAt, n.carded].join()).join("|");
