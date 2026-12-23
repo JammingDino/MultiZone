@@ -1,0 +1,76 @@
+// A shared board's guest page (src/guest/board.ts) run whole, on a stand-in for the browser and the host: what a guest sees
+// follows the board, and what they drew isn't lost.
+import test, { after, afterEach } from "node:test";
+import assert from "node:assert/strict";
+import { createServer } from "vite";
+
+const vite = await createServer({ server: { middlewareMode: true, hmr: false, ws: false }, appType: "custom", logLevel: "error", optimizeDeps: { noDiscovery: true } });
+after(() => vite.close());
+afterEach(() => Stream.all.forEach((s) => s.send("ended"))); // a page left open would go on into the next test
+
+const sleep = (ms) => new Promise((ok) => setTimeout(ok, ms));
+const until = async (what, why) => { for (let i = 0; i < 200; i++) { if (what()) return; await sleep(20); } assert.fail(why); };
+const store = () => { const m = new Map(); return { getItem: (k) => m.get(k) ?? null, setItem: (k, v) => void m.set(k, String(v)), removeItem: (k) => void m.delete(k) }; };
+class Heard { on = {}; addEventListener(n, f) { (this.on[n] ??= []).push(f); } removeEventListener() {} fire(n, e = {}) { for (const f of this.on[n] ?? []) f(e); } }
+class El extends Heard {
+  constructor(tag) { super(); this.tag = tag; }
+  classes = new Set(); children = []; attrs = {}; style = {}; value = ""; textContent = ""; disabled = false; clientWidth = 800; clientHeight = 600; offsetWidth = 10; offsetHeight = 10; painted = [];
+  classList = { add: (c) => this.classes.add(c), remove: (c) => this.classes.delete(c), contains: (c) => this.classes.has(c), toggle: (c, on = !this.classes.has(c)) => void (on ? this.classes.add(c) : this.classes.delete(c)) };
+  setAttribute(k, v) { this.attrs[k] = v; }
+  getAttribute(k) { return this.attrs[k] ?? null; }
+  append(...l) { this.children.push(...l); }
+  replaceChildren(...l) { if (this.children.includes(document.activeElement)) document.activeElement = document.body; this.children = l; }
+  remove() {} setPointerCapture() {} closest() { return null; }
+  focus() { document.activeElement = this; }
+  getBoundingClientRect() { return { left: 0, top: 0 }; }
+  getContext() { const l = this.painted; return new Proxy({}, { get: (o, k) => o[k] ?? (k === "measureText" ? (s) => ({ width: s.length * 8 }) : k === "getTransform" ? () => ({ a: 1 }) : (...a) => void l.push([k, ...a])), set: (o, k, v) => { o[k] = v; l.push([k, v]); return true; } }); }
+}
+class Stream extends Heard { static CLOSED = 2; static all = []; readyState = 1; constructor() { super(); Stream.all.push(this); } close() { this.readyState = 2; } send(n, d = {}) { this.fire(n, { data: JSON.stringify(d) }); } drop(why) { this.readyState = why; this.onerror?.({ target: this }); } }
+
+/** A host with one board, as the guest routes answer. `down`: it can't be reached. `out`: the invite has ended. */
+const host = (board = {}) => ({ board: { id: "b", title: "Plan", paper: "plain", paperColor: "", unit: "px", scale: 1, pages: [], items: [], updatedAt: 1, ...board }, joins: 0, saves: [], down: false, out: false, canEdit: true });
+const line = (u, y = 0) => ({ t: "stroke", c: "ink", w: 3, u, p: [0, y, 0.5, 40, y, 0.5] });
+
+/** The page opened afresh. `kept`: this tab's and this browser's storage, for a reload. */
+async function open(h, { local = store(), session = store(), joined = true } = {}) {
+  const els = new Map(), page = new Heard();
+  Stream.all = [];
+  if (joined && !local.getItem("mz-guest-board")) local.setItem("mz-guest-board", JSON.stringify({ token: "t".repeat(32), code: "ABCD-EFGH-JKMN" }));
+  const doc = { documentElement: new El("html"), body: new El("body"), fonts: { status: "loaded", ready: Promise.resolve() }, createElement: (t) => new El(t), getElementById: (id) => els.get(id) ?? (els.set(id, new El(id)), els.get(id)), addEventListener() {}, visibilityState: "visible" };
+  doc.activeElement = doc.body;
+  const answer = (status, body) => ({ ok: status < 400, status, json: async () => body });
+  Object.assign(globalThis, {
+    document: doc, localStorage: local, sessionStorage: session, EventSource: Stream, devicePixelRatio: 1, location: { search: "", hash: "", pathname: "/guest/board", replace() {}, assign: () => page.fire("pagehide"), reload() {} },
+    matchMedia: () => page, addEventListener: (n, f) => page.addEventListener(n, f), removeEventListener() {}, requestAnimationFrame: (f) => setTimeout(f, 0), prompt: () => page.typed,
+    fetch: async (url, { method = "GET", body } = {}) => {
+      await sleep(1);
+      if (h.down) throw new TypeError("Failed to fetch");
+      const path = url.replace("/api/guest", ""), sent = typeof body === "string" ? JSON.parse(body) : body;
+      if (path === "/join") { h.joins++; return answer(201, { token: "t".repeat(32), chatId: "c", boardId: "b" }); }
+      if (h.out) return answer(401, { error: "this invite has ended" });
+      const me = { me: { id: h.id ?? "ana", name: "Ana", canEdit: h.canEdit }, people: [] };
+      if (path === "/board" && method === "PUT") { if (sent.baseRev !== h.board.updatedAt) return answer(409, { error: "stale: saved since" }); h.saves.push(sent); Object.assign(h.board, { items: sent.items, pages: sent.pages, updatedAt: h.board.updatedAt + 1 }); return answer(200, { rev: h.board.updatedAt }); }
+      if (path === "/board") return answer(200, { ...me, board: structuredClone(h.board) });
+      return answer(200, path === "/messages" ? [] : me);
+    },
+  });
+  globalThis.window = globalThis;
+  delete globalThis.__guestBoard;
+  vite.moduleGraph.invalidateAll();
+  await vite.ssrLoadModule("/src/guest/board.ts");
+  const $ = (id) => doc.getElementById(id), at = (type, x, y, more) => $("cv").fire(type, { type, pointerId: 1, pointerType: "mouse", isPrimary: true, button: 0, clientX: x, clientY: y, ...more });
+  const p = { $, page, local, session, at, es: () => Stream.all.at(-1), items: () => globalThis.__guestBoard?.items ?? [], tools: () => $("tools").children, tool: (label) => $("tools").children.find((b) => b.textContent === label),
+    draw: (y) => { at("pointerdown", 10, y); at("pointermove", 60, y); at("pointerup", 60, y); } };
+  if (joined) await until(() => p.tools().length && globalThis.__guestBoard, "the board never opened");
+  return p;
+}
+test("a double tap on Join joins once", async () => {
+  const h = host(), p = await open(h, { joined: false });
+  p.$("name").value = "Ana"; p.$("code").value = "ABCD-EFGH-JKMN";
+  const e = { preventDefault() {} };
+  p.$("joinForm").onsubmit(e); p.$("joinForm").onsubmit(e);
+  await until(() => globalThis.__guestBoard, "never in");
+  await sleep(50);
+  assert.equal(h.joins, 1);
+  assert.equal(Stream.all.length, 1);
+});

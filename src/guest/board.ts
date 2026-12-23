@@ -337,6 +337,7 @@ function onUp(e: PointerEvent) {
 // ─── "Have a link to this chat?" ────────────────────────────────────────────
 // The same words on every private box, whatever is under it: a guest can't tell from it which chats are shared.
 let asked: Box | null = null;
+let joining = false; // a double tap joins once: each time makes another guest
 function offer(box: Box) {
   asked = box;
   const f = $("offer"), c = cv();
@@ -351,11 +352,13 @@ function closeOffer() { asked = null; $("offer").classList.add("hidden"); $<HTML
 /** The chat's link, pasted: joined under the name used here, then the host is asked again which boxes that opens. */
 async function useLink(e: Event) {
   e.preventDefault();
+  if (joining) return;
   const box = asked, f = $<HTMLInputElement>("link"), err = $("offerErr"), c = codeIn(f.value);
   err.textContent = "";
   if (!c) { err.textContent = "That isn't a chat's link. It looks like http://…/guest#ABCD-EFGH-JKMN."; return; }
   const BOARDS = "That link is for a board. Paste the one for the chat.";
   if (c.board) { err.textContent = BOARDS; return; }
+  joining = true;
   try {
     const r = await call("POST", "/api/guest/join", { code: c.code, name: who().name || me.name, icon: who().icon });
     if (r.boardId) { err.textContent = BOARDS; return; }
@@ -365,7 +368,7 @@ async function useLink(e: Event) {
     if (asked !== box) return;
     if (box?.u && open[box.u] === r.chatId) closeOffer();
     else { f.value = ""; err.textContent = Object.values(open).includes(r.chatId) ? "That chat is in another box here. It's open now." : "You're in that chat now, but it isn't on this board."; }
-  } catch (x) { err.textContent = (x instanceof Error ? x.message : String(x)); }
+  } catch (x) { err.textContent = (x instanceof Error ? x.message : String(x)); } finally { joining = false; }
 }
 function letGo() {
   if (!drag) return;
@@ -606,6 +609,8 @@ function setup() {
   };
   $("joinForm").onsubmit = async (e) => {
     e.preventDefault();
+    if (joining) return;
+    joining = true;
     const code = ($<HTMLInputElement>("code")).value, name = ($<HTMLInputElement>("name")).value;
     try {
       const r = await call("POST", "/api/guest/join", { code, name, icon: who().icon });
@@ -614,7 +619,7 @@ function setup() {
       token = r.token;
       store({ token, code });
       await enter();
-    } catch (err) { $("joinErr").textContent = err instanceof Error ? err.message : String(err); }
+    } catch (err) { $("joinErr").textContent = err instanceof Error ? err.message : String(err); } finally { joining = false; }
   };
   ($<HTMLInputElement>("name")).value = who().name; // from last time
   const code = linkCode(), kept = stored();
