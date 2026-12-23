@@ -585,7 +585,7 @@ function LibraryView(props: {
       {/* header */}
       <div className="relative z-10 flex flex-shrink-0 flex-wrap items-center justify-between gap-x-4 gap-y-2 px-5 pb-1 pt-4">
         <h3 className="text-sm font-medium">Library</h3>
-        <div className="relative flex flex-shrink-0 flex-wrap items-center gap-2">
+        <div className="relative flex min-w-0 flex-wrap items-center gap-2 narrow:gap-1">
           {/* Save a zone */}
           <div className="relative">
             <button
@@ -678,7 +678,7 @@ function LibraryView(props: {
       </div>
 
       {/* scroll content */}
-      <div onDragOver={p.onDragOver} onDragLeave={p.onDragLeave} onDrop={p.onDrop} className="relative flex-1 overflow-y-auto px-5 pb-10 pt-3">
+      <div onDragOver={p.onDragOver} onDragLeave={p.onDragLeave} onDrop={p.onDrop} className="mz-fade-end relative flex-1 overflow-y-auto px-5 pt-3">
         {p.teams.length > 0 && (
           <>
             <SectionLabel>Teams</SectionLabel>
@@ -739,8 +739,8 @@ function LibraryView(props: {
       </div>
 
       {/* pagination */}
-      <div className="flex h-12 short:h-9 flex-shrink-0 items-center justify-between border-t border-[var(--color-border)] px-6">
-        <div className="text-[0.71875rem] text-[var(--color-text-muted)]">{p.rangeLabel}</div>
+      <div className="flex h-12 short:h-9 flex-shrink-0 items-center justify-between gap-2 border-t border-[var(--color-border)] px-6 narrow:px-3">
+        <div className="min-w-0 truncate text-[0.71875rem] text-[var(--color-text-muted)]">{p.rangeLabel}</div>
         <div className="flex items-center gap-1.5">
           <PageBtn label="Previous page" disabled={p.page === 0} onClick={p.onPrev}><ChevronLeft size={15} /></PageBtn>
           {Array.from({ length: p.totalPages }, (_, i) => (

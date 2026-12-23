@@ -58,6 +58,9 @@ export function ProjectsPanel() {
   return (
     <Modal
       onClose={closeProjectsPanel}
+      // As tall as the project is, not half empty; held at the top, so it only ever grows downwards.
+      size="fit"
+      className="self-start mt-[13vh] !max-h-[80vh] narrow:mt-0 narrow:!max-h-full short:mt-0 short:!max-h-full"
       header={
         <>
         <h2 className="sr-only">Projects and tags</h2>

@@ -97,7 +97,7 @@ function Frame({
         {meta && <span className="min-w-0 truncate text-xs text-[var(--color-text-muted)]">{meta}</span>}
         <div className="ml-auto flex shrink-0 items-center gap-1">{actions}</div>
       </div>
-      <div className="min-h-0 flex-1 overflow-y-auto overscroll-contain">
+      <div className="min-h-0 flex-1 overflow-y-auto overscroll-contain [container-type:size]">
         <div className={`mx-auto w-full px-4 py-5 ${wide ? "max-w-6xl" : "max-w-3xl"}`}>{children}</div>
       </div>
     </div>
@@ -424,7 +424,7 @@ function QuizTab({ detail }: { detail: StudySetDetail }) {
               Next <ChevronRight size={13} />
             </button>
           </div>
-          <div className="text-center text-2xs text-[var(--color-text-muted)]">
+          <div className="text-center text-2xs text-[var(--color-text-muted)] coarse:hidden">
             1–{current.options.length} or A–{String.fromCharCode(64 + current.options.length)} answer · ← → move · Enter next
           </div>
         </div>
@@ -871,8 +871,8 @@ function ReviewTab({ tab, projectId }: { tab: string; projectId: string }) {
   useEffect(() => setTitle(tab, "Review"), [tab, setTitle]);
   useEffect(() => scope.current?.focus({ preventScroll: true }), []);
   return (
-    <div ref={scope} tabIndex={-1} className="flex min-h-0 flex-1 flex-col overflow-y-auto bg-[var(--color-bg)] outline-none">
-      <div className="mx-auto w-full max-w-2xl px-4 py-6">
+    <div ref={scope} tabIndex={-1} className="flex min-h-0 flex-1 flex-col overflow-y-auto bg-[var(--color-bg)] outline-none [container-type:size]">
+      <div className="mx-auto w-full max-w-[var(--mz-page,42rem)] px-4 py-6">
         <ReviewSession projectId={projectId} onDone={() => close(tab)} keyScope={scope} large />
       </div>
     </div>

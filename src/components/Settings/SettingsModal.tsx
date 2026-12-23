@@ -245,7 +245,7 @@ function SettingsBody({ search }: { search: ReturnType<typeof useSettingsSearch>
             <ErrorBoundary label={`${TAB_LABELS[tab]} settings`} resetKey={tab}>
               {/* Capped: a wide pane does not stretch a row of controls
                   across the screen. A big screen's cap is wider. */}
-              <div className="min-w-0 max-w-[max(48rem,min(100%-14rem,var(--mz-page,48rem)))] flex-1 pb-10">
+              <div className="min-w-0 max-w-[max(48rem,min(100%-14rem,var(--mz-page,48rem)))] mz-fade-end flex-1">
                 {HOOKS_UP.has(tab) && (
                   <button type="button" onClick={() => setTab("connections")} className="mb-3 flex items-center gap-1.5 text-xs text-[var(--color-text-muted)] hover:text-[var(--color-accent)] coarse:min-h-10">
                     <Cable size={13} /> All connections
