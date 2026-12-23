@@ -257,6 +257,7 @@ pub(crate) fn look(dir: &Path, call: &[&str]) -> Result<Off, String> {
 
 #[cfg(test)]
 mod tests {
+    #[cfg(unix)]
     use super::super::{add_worktree, git, snapshot};
     use super::*;
 
@@ -345,6 +346,7 @@ mod tests {
         }
     }
 
+    #[cfg(unix)]
     const ID: [&str; 4] = ["-c", "user.name=t", "-c", "user.email=t@t"];
 
     #[cfg(unix)]

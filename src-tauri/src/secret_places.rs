@@ -414,6 +414,7 @@ mod tests {
     use super::*;
     use serde_json::json;
 
+    #[cfg(unix)]
     fn fresh() -> (tempfile::TempDir, PathBuf) {
         let t = tempfile::tempdir().unwrap();
         let home = crate::grants::strip_verbatim(&t.path().canonicalize().unwrap()).join("me");

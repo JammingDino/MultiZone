@@ -182,6 +182,7 @@ pub fn drop_paths(names: Vec<String>) -> Vec<DroppedPath> {
 }
 
 /// The pasteboard's paths whose file name is one of the drop's, once each.
+#[cfg(any(target_os = "macos", test))]
 fn named(paths: Vec<String>, names: &[String]) -> Vec<DroppedPath> {
     let mut out: Vec<DroppedPath> = Vec::new();
     for path in paths {

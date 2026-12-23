@@ -13,7 +13,7 @@
     "test:rust": "cargo test --lib --manifest-path src-tauri/Cargo.toml",
     "check": "tsc -b && npm test",
     "check:push": "tsc -b && npm test && node scripts/ensure-dist.mjs && cargo test --lib --manifest-path src-tauri/Cargo.toml",
-    "check:all": "npm run build && npm test && npm run test:rust && npm run check:android",
+    "check:all": "npm run build && npm test && npm run test:rust && npm run check:android && npm run check:windows",
     "check:android": "node scripts/sync-android-icons.mjs --check && node scripts/check-android.mjs",
     "check:windows": "node scripts/check-windows.mjs",
     "hooks:install": "git config core.hooksPath .githooks",
