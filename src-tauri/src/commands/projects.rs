@@ -97,6 +97,8 @@ pub struct ProjectInput {
     _kb_dimensions: Option<serde::de::IgnoredAny>,
     #[serde(default, rename = "kbIndexedAt")]
     _kb_indexed_at: Option<serde::de::IgnoredAny>,
+    #[serde(default, rename = "archivedAt")]
+    _archived_at: Option<serde::de::IgnoredAny>,
     #[serde(default, rename = "createdAt")]
     _created_at: Option<serde::de::IgnoredAny>,
     #[serde(default, rename = "updatedAt")]
