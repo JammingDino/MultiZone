@@ -171,7 +171,9 @@ export function StudyPanel({ projectId }: { projectId: string }) {
   }
 
   const started = overview.indexed || !!project?.directory;
-  const step = !started ? "add" : canRead || project?.kbEmbeddingModel ? "read" : "model";
+  // Read by words with no model to read by meaning: the card says what one would add.
+  const byWords = overview.indexed && !canRead && !project?.kbEmbeddingModel;
+  const step = !started ? "add" : byWords ? "model" : "read";
   const decks = overview.sets.filter((s) => s.kind === "flashcards");
   const quizzes = overview.sets.filter((s) => s.kind === "quiz");
   const probes = overview.sets.filter((s) => s.kind === "probe");
@@ -180,7 +182,7 @@ export function StudyPanel({ projectId }: { projectId: string }) {
 
   return (
     <div className="flex flex-col gap-3">
-      {!overview.indexed && (
+      {(!overview.indexed || byWords) && (
         <div className="rounded-lg border border-[var(--color-border)] bg-[var(--color-bg)] p-3" data-study-start={step}>
           <div className="text-sm font-medium text-[var(--color-text)]">
             {step === "add" ? "Add what you're studying" : step === "model" ? "Your files are in" : "Your files can't be searched yet"}
@@ -189,7 +191,7 @@ export function StudyPanel({ projectId }: { projectId: string }) {
             {step === "add"
               ? `Notes, slides, a chapter. Chats here answer only from these, and say which one.${onThisComputer ? "" : phoneStandalone() ? " Paste a link to a page below." : " Add files on your computer, or paste a link below."}`
               : step === "model"
-                ? "Chats can open them one at a time. To search them all, and show where an answer came from, choose an embedding model."
+                ? "Chats search them by words and show where an answer came from. With an embedding model they also find passages that put it another way."
                 : `Chats can open them one at a time. ${onThisComputer ? "Read them once, and chats can" : "Read them on your computer, and chats can"} search them all and show where an answer came from.`}
           </p>
           {(step === "model" || onThisComputer) && (

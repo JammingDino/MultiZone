@@ -89,7 +89,7 @@ pub async fn run(
                 .iter()
                 .enumerate()
                 .map(|(i, h)| {
-                    json!({
+                    let mut hit = json!({
                         "ref": i + 1,
                         // `source` stays project-relative — that is the form
                         // worth showing a model. `abs_path` is carried for the
@@ -99,9 +99,13 @@ pub async fn run(
                         "abs_path": h.abs_path,
                         "title": h.title,
                         "chunk": h.ordinal,
-                        "score": (h.score * 1000.0).round() / 1000.0,
                         "text": h.text,
-                    })
+                    });
+                    // Search by words has no similarity to report.
+                    if h.score != 0.0 {
+                        hit["score"] = json!((h.score * 1000.0).round() / 1000.0);
+                    }
+                    hit
                 })
                 .collect();
             Ok(json!({

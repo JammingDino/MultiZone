@@ -507,7 +507,20 @@ pub async fn index_project(
     if !root.is_dir() {
         return Err(AppError::Provider(format!("the project folder does not exist: {dir}")));
     }
-    let (client, model) = embedding_target(db, http, &project).await?;
+    // With no embedding model the files are still split and indexed, for search by words.
+    let target = match has_model(&project) {
+        true => Some(embedding_target(db, http, &project).await?),
+        false => None,
+    };
+    // Files read before a model was set have no vectors: read them again, unchanged or not.
+    let wordless: std::collections::HashSet<String> = sqlx::query_scalar(
+        "SELECT DISTINCT document_id FROM kb_chunks WHERE project_id = ?1 AND length(embedding) = 0",
+    )
+    .bind(project_id)
+    .fetch_all(db)
+    .await?
+    .into_iter()
+    .collect();
     let files = collect_files(&root);
     let mut stored_dims: Option<usize> = project.kb_dimensions.map(|d| d as usize);
 
@@ -576,8 +589,8 @@ pub async fn index_project(
             let hash = content_hash(&text);
 
             // Unchanged since last index → leave its chunks in place.
-            if let Some((_, prev_hash)) = existing.get(&rel) {
-                if prev_hash == &hash {
+            if let Some((id, prev_hash)) = existing.get(&rel) {
+                if prev_hash == &hash && (target.is_none() || !wordless.contains(id)) {
                     summary.unchanged += 1;
                     continue;
                 }
@@ -598,9 +611,13 @@ pub async fn index_project(
                 .unwrap_or_else(|| rel.clone());
             let now = now_ts();
 
-            match embed_all(&client, &model, &chunks).await {
+            let embedded = match &target {
+                Some((client, model)) => embed_all(client, model, &chunks).await,
+                None => Ok(vec![Vec::new(); chunks.len()]),
+            };
+            match embedded {
                 Ok(vectors) => {
-                    if let Some(v) = vectors.first() {
+                    if let Some(v) = vectors.first().filter(|_| target.is_some()) {
                         if stored_dims.is_some_and(|d| d != v.len()) {
                             // Same model name, another vector space (a local server
                             // swapped the model behind it): the old vectors can never
@@ -689,11 +706,16 @@ pub async fn index_project(
     }
 }
 
+/// Whether the project has an embedding provider and model chosen.
+fn has_model(project: &Project) -> bool {
+    project.kb_provider_id.is_some() && project.kb_embedding_model.as_deref().is_some_and(|m| !m.trim().is_empty())
+}
+
 /// The top-`k` chunks for `query`: the cosine ranking over embeddings, fused
 /// with a keyword ranking (FTS5, bm25) by reciprocal rank, so a rare exact term
 /// the embeddings miss still comes back. With no keyword hits the order is the
-/// cosine order, as it always was. `score` stays the cosine similarity. Returns
-/// an error if the project isn't configured for embeddings.
+/// cosine order, as it always was. `score` stays the cosine similarity. A
+/// project with no embedding model is searched by words alone, at score 0.
 pub async fn search(
     db: &SqlitePool,
     http: &reqwest::Client,
@@ -702,6 +724,9 @@ pub async fn search(
     k: usize,
 ) -> AppResult<Vec<SearchHit>> {
     let project = load_project(db, project_id).await?;
+    if !has_model(&project) {
+        return word_search(db, &project, query, k).await;
+    }
     let (client, model) = embedding_target(db, http, &project).await?;
     let query_vec = client
         .embed(&model, std::slice::from_ref(&query.to_string()))
@@ -764,6 +789,30 @@ pub async fn search(
     let order = fuse(&scored.iter().map(|(id, _)| *id).collect::<Vec<_>>(), &keyword);
     let mut by_id: std::collections::HashMap<i64, SearchHit> = scored.into_iter().collect();
     Ok(order.into_iter().filter_map(|id| by_id.remove(&id)).take(k).collect())
+}
+
+/// Search by words: the same stemmed, bm25-ranked query "search everything" makes.
+async fn word_search(db: &SqlitePool, project: &Project, query: &str, k: usize) -> AppResult<Vec<SearchHit>> {
+    let Some(q) = crate::brain::stem_query(query) else { return Ok(Vec::new()) };
+    let rows: Vec<(String, String, i64, String)> = sqlx::query_as(
+        "SELECT d.path, d.title, c.ordinal, c.text FROM kb_chunks_fts f
+         JOIN kb_chunks c ON c.rowid = f.rowid JOIN kb_documents d ON d.id = c.document_id
+         WHERE kb_chunks_fts MATCH ?1 AND c.project_id = ?2
+         ORDER BY bm25(kb_chunks_fts) LIMIT ?3",
+    )
+    .bind(q)
+    .bind(&project.id)
+    .bind(k as i64)
+    .fetch_all(db)
+    .await?;
+    let root = project.directory.as_deref().map(str::trim).filter(|d| !d.is_empty()).map(PathBuf::from);
+    Ok(rows
+        .into_iter()
+        .map(|(path, title, ordinal, text)| {
+            let abs_path = root.as_ref().map(|r| r.join(&path).to_string_lossy().to_string());
+            SearchHit { path, abs_path, title, ordinal, text, score: 0.0 }
+        })
+        .collect())
 }
 
 /// How deep the keyword ranking goes before fusion.
@@ -829,6 +878,24 @@ mod fusion_tests {
         // Agreement wins: first in both beats first in one.
         assert_eq!(fuse(&[1, 2, 3], &[2, 1])[0], 1);
         assert_eq!(fuse(&[1, 2, 3], &[3, 2]), vec![3, 2, 1], "liked by both lists beats first in only one");
+    }
+
+    #[tokio::test]
+    async fn a_project_with_no_model_is_searched_by_words() {
+        let dir = std::env::temp_dir().join(format!("mz-words-{}", new_id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        std::fs::write(dir.join("cells.md"), "Mitochondria produce ATP by respiration.").unwrap();
+        let db = sqlx::sqlite::SqlitePoolOptions::new().max_connections(1).connect("sqlite::memory:").await.unwrap();
+        crate::db::MIGRATOR.run(&db).await.unwrap();
+        sqlx::query("INSERT INTO projects (id, name, directory, created_at, updated_at) VALUES ('p','p',?1,0,0)")
+            .bind(dir.to_string_lossy().to_string()).execute(&db).await.unwrap();
+        let http = reqwest::Client::new();
+        assert_eq!(index_project(&db, &http, "p").await.unwrap().indexed, 1);
+        let hits = search(&db, &http, "p", "what produces ATP?", 5).await.unwrap();
+        assert_eq!(hits[0].path, "cells.md");
+        assert!(hits[0].abs_path.as_deref().unwrap().ends_with("cells.md"));
+        assert!(search(&db, &http, "p", "volcanoes", 5).await.unwrap().is_empty());
+        let _ = std::fs::remove_dir_all(dir);
     }
 
     #[test]

@@ -35,7 +35,6 @@ export function KnowledgeTab() {
   const savedProvider = kb?.providerId ?? null;
   const savedModel = kb?.embeddingModel ?? "";
   const dirty = (providerId ?? null) !== savedProvider || model.trim() !== savedModel;
-  const configured = !!savedProvider && !!savedModel;
   const dir = appSettings.defaultDirectory?.trim();
 
   async function reload() {
@@ -129,7 +128,7 @@ export function KnowledgeTab() {
       {!phoneStandalone() && (
       <section data-search="index|re-index|chunks|documents" className={CARD}>
         <h4 className="text-sm font-medium">Your files</h4>
-        <p className="mb-2.5 text-xs text-[var(--color-text-muted)]">Chats search this folder with the model below.</p>
+        <p className="mb-2.5 text-xs text-[var(--color-text-muted)]">Chats search this folder by words, and by meaning too with the model below.</p>
         <div className="mb-2 flex items-center gap-2">
           {dir ? (
             <div className="flex min-w-0 flex-1 items-center gap-2 rounded border border-[var(--color-border)] bg-[var(--color-bg)] px-2 py-1.5 text-xs">
@@ -149,10 +148,9 @@ export function KnowledgeTab() {
         <div className="flex flex-wrap items-center gap-2">
           <button
             onClick={runIndex}
-            disabled={indexing || !configured || !dir || dirty}
+            disabled={indexing || !dir || dirty}
             title={
               !dir ? "Choose a folder first."
-                : !configured ? "Pick a provider and model below first."
                 : dirty ? "Apply the model change below first."
                 : "Read the folder's files so chats can search them."
             }

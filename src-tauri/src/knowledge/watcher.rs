@@ -82,12 +82,11 @@ impl Watcher {
     }
 
     /// Directories to watch: every project (including the hidden global KB) that
-    /// has a directory AND an embedding config AND an existing index.
+    /// has a directory AND an existing index (by words or with a model).
     async fn watch_targets(&self) -> Vec<(PathBuf, String)> {
         let rows: Vec<(String, Option<String>)> = sqlx::query_as(
             "SELECT id, directory FROM projects
              WHERE directory IS NOT NULL AND directory != ''
-               AND kb_provider_id IS NOT NULL AND kb_embedding_model IS NOT NULL
                AND kb_indexed_at IS NOT NULL",
         )
         .fetch_all(&self.db)
