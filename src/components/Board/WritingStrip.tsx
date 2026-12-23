@@ -26,6 +26,8 @@ export interface StripHost {
   stroke(): Stroke;
   /** Whether a finger writes in the strip (else it slides the box), as the board's One finger setting says. */
   touchWrites(): boolean;
+  /** A touch that is the hand of whoever holds the pen, by the board's own rule; a pen is noted as here. */
+  resting(e: ReactPointerEvent): boolean;
   /** Whether this pointer rubs out (the eraser in hand, or the pen's eraser end), and the rubbing: board units, `px` as in `add`. */
   rubs(e: ReactPointerEvent): boolean;
   rubAt(x: number, y: number, px: number): void;
@@ -47,7 +49,7 @@ export function openBox(host: StripHost, stripW: number, stripH: number): StripB
 
 export function WritingStrip({ host, box, repaint, onClose }: { host: StripHost; box: MutableRefObject<StripBox | null>; repaint: MutableRefObject<(() => void) | null>; onClose(): void }) {
   const cvRef = useRef<HTMLCanvasElement>(null);
-  const live = useRef<{ id: number; s: Stroke } | null>(null);
+  const live = useRef<{ id: number; s: Stroke; touch: boolean } | null>(null);
   const slide = useRef<{ id: number; x: number; y: number; bx: number; by: number } | null>(null);
   const rubbing = useRef<number | null>(null);
   const [mag, setMag] = useState(box.current?.mag ?? 3);
@@ -108,13 +110,18 @@ export function WritingStrip({ host, box, repaint, onClose }: { host: StripHost;
     const ro = new ResizeObserver(() => { paint(); host.redraw(); });
     ro.observe(cv);
     keepInView(); paint(); host.redraw();
-    return () => { ro.disconnect(); repaint.current = null; };
+    return () => { ro.disconnect(); repaint.current = null; if (rubbing.current !== null) host.rubEnd(); /* closed in the middle of a rub: it ends here */ };
   }, []); // eslint-disable-line react-hooks/exhaustive-deps
 
   const toBoard = (e: ReactPointerEvent): [number, number] => { const r = cvRef.current!.getBoundingClientRect(), b = box.current!; return [b.x + (e.clientX - r.left) / b.mag, b.y + (e.clientY - r.top) / b.mag]; };
   const onDown = (e: ReactPointerEvent<HTMLCanvasElement>) => {
     e.preventDefault();
     e.currentTarget.setPointerCapture(e.pointerId);
+    if (host.resting(e)) return;
+    if (e.pointerType === "pen") { // the hand was down first: what it had begun is undone
+      if (slide.current) { box.current!.x = slide.current.bx; box.current!.y = slide.current.by; slide.current = null; host.redraw(); }
+      if (live.current?.touch) live.current = null;
+    }
     if (e.pointerType === "touch" && !host.touchWrites()) { slide.current = { id: e.pointerId, x: e.clientX, y: e.clientY, bx: box.current!.x, by: box.current!.y }; return; }
     if (live.current || rubbing.current !== null) return;
     const [x, y] = toBoard(e);
@@ -122,11 +129,12 @@ export function WritingStrip({ host, box, repaint, onClose }: { host: StripHost;
     if (e.button > 0) return;
     const s = host.stroke();
     s.p = [x, y, host.pressure(e)];
-    live.current = { id: e.pointerId, s };
+    live.current = { id: e.pointerId, s, touch: e.pointerType === "touch" };
     paint();
   };
   const onMove = (e: ReactPointerEvent<HTMLCanvasElement>) => {
     const sl = slide.current, b = box.current!;
+    if (e.pointerType === "pen") host.resting(e);
     if (sl && e.pointerId === sl.id) { b.x = sl.bx - (e.clientX - sl.x) / b.mag; b.y = sl.by - (e.clientY - sl.y) / b.mag; paint(); host.redraw(); return; }
     if (rubbing.current === e.pointerId) { host.rubTo(...toBoard(e), 1 / b.mag); paint(); return; }
     const l = live.current; if (!l || e.pointerId !== l.id) return;
@@ -140,7 +148,7 @@ export function WritingStrip({ host, box, repaint, onClose }: { host: StripHost;
     if (rubbing.current === e.pointerId) { rubbing.current = null; host.rubEnd(); paint(); return; }
     const l = live.current; if (!l || e.pointerId !== l.id) return;
     live.current = null;
-    if (e.type !== "pointercancel" && l.s.p.length >= 3) host.add(l.s, 1 / b.mag);
+    if ((e.type !== "pointercancel" || !l.touch) && l.s.p.length >= 3) /* a pen's line the system takes away stays, as on the board */ host.add(l.s, 1 / b.mag);
     const r = cvRef.current!.getBoundingClientRect();
     if (e.type !== "pointercancel" && e.clientX - r.left > r.width * 0.8) advance(); // written up to the end: on along the line
     else { paint(); host.redraw(); }
