@@ -712,3 +712,16 @@ test("a connector on typeset maths stays where it was left until the maths has a
   assert.ok(Math.abs(relink(l)[1].x1 - 20) < 8 && relink(l) !== l);
   mathSizes.clear();
 });
+
+test("Next in a board's search goes to the next match after the one shown is deleted, not to the one past it", async () => {
+  const { findText, hitsNow, nextHit } = await import("../src/lib/boardSearch.ts");
+  const n = (s) => ({ t: "note", x: 0, y: 0, w: 9, h: 9, s, bg: "#fff" }), pages = [[n("pear"), n("apple 1"), n("apple 2")], [n("apple 3")]];
+  const was = findText(pages, "apple"), go = (after, at, d) => { const now = hitsNow(was, after, "apple"), k = nextHit(was, at, d, now); return k < 0 ? null : after[now[k].page][now[k].i].s; };
+  assert.deepEqual([go(pages, 0, 1), go(pages, 2, 1), go(pages, 0, -1)], ["apple 2", "apple 1", "apple 3"]);
+  const less = [[pages[0][0], pages[0][2]], pages[1]];
+  assert.deepEqual([go(less, 0, 1), go(less, 0, -1)], ["apple 2", "apple 3"]);
+  assert.equal(go([[n("pear")], []], 0, 1), null);
+  const pdf = { page: 0, i: 0, rects: [[0, 0, 1, 1]] }, pic = [[{ t: "image", x: 0, y: 0, w: 9, h: 9, src: "x" }]];
+  assert.equal(hitsNow([pdf], pic, "q").length, 1);
+  assert.equal(hitsNow([pdf], [[n("a")]], "q").length, 0, "the picture is gone, and the words in it");
+});
