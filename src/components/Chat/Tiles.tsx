@@ -43,9 +43,14 @@ import {
   DEFAULT_SECTIONS, HOME_TAB, activate, SETTINGS_TAB, EVERYTHING_TAB, SIDEBAR_TAB, allGroups, chatOf, closeTab, closeWhere, sectionTab, focusGroup, focusedGroup, groupOf, revealSection,
   isPanelTab, moveTab, sectionOf, studyOf, planOf, boardOf, goalOf, type DropZone, type Section, type TabLayout,
 } from "@/lib/tabLayout";
-import { clippedTabs, dropZone, evenPanels, fromDocument, nearDivider, onScreen, paneMinimums, resizePanel, sameLayout, samePanes, scaleSides, sideFactor, tabBarMetrics, toDocument } from "@/lib/trellisLayout";
+import { clippedTabs, dropZone, evenPanels, fromDocument, nearDivider, onScreen, paneMinimums, resizePanel, sameLayout, samePanes, tabBarMetrics, toDocument } from "@/lib/trellisLayout";
+import { widthsShown } from "@/lib/sideWidths";
 import { startSideBySide } from "@/components/Home/SideBySide";
-import { formatCombo, type Command, type LayoutNode, type PanelNode } from "@danfessler/trellis";
+import { formatCombo, type Command, type LayoutDocument, type LayoutNode, type PanelNode } from "@danfessler/trellis";
+
+/** What scripts/trellis-patch.ts adds: the side columns' widths in a document, and a resize that starts from what is on screen. */
+type Patched = LayoutDocument & { mzSides?: TabLayout["sides"] };
+type Trellis = WorkspaceHandle & { mzResize: (change: (root: LayoutNode | null) => LayoutNode | null) => void };
 
 const EverythingView = part(() => import("@/components/Everything/EverythingView").then((m) => m.default));
 const SettingsView = part(() => import("@/components/Settings/SettingsModal").then((m) => m.SettingsView));
@@ -165,12 +170,28 @@ export function Tiles({ renderTab, renderBar }: {
   const coarse = useSyncExternalStore(onCoarse, coarseNow);
   // Tokens rather than a stylesheet rule: Trellis re-reads its gap, bar height and minimums for the layout maths only when
   // they change. In px: it reads them with parseFloat, so a rem would be taken for pixels.
+  const narrow = useIsNarrow();
+  // The side columns' own widths (lib/sideWidths.ts), which Trellis lays every row out with; "share" is the old way.
+  const steady = useApp((s) => s.appSettings.sideColumns !== "share");
+  const [windowPx, setWindowPx] = useState(() => window.innerWidth);
+  const kept = layout.sides;
+  const was = widthsShown(layout, windowPx, uiPx);
+  const sidebar = kept?.sidebar ?? was.sidebar, workspace = kept?.workspace ?? was.workspace;
+  // A layout from before 0.23.13 has only shares: it keeps the widths they come to once the window, which starts at a
+  // default size, has been its own size for a second.
+  useEffect(() => {
+    if (kept || narrow) return;
+    const size = () => setWindowPx(window.innerWidth);
+    window.addEventListener("resize", size);
+    const t = window.setTimeout(() => change((l) => (l.sides ? l : { ...l, sides: widthsShown(l, window.innerWidth, uiPx) })), 1000);
+    return () => { clearTimeout(t); window.removeEventListener("resize", size); };
+  }, [kept, narrow, windowPx, uiPx, change]);
   const tokens = useMemo(() => {
     const min = paneMinimums(uiPx), bar = tabBarMetrics(uiPx, coarse);
     return { ...TOKENS, ...paneTokens({ paneGap, paneRadius }), "--mz-pane-min-w": `${min.w}px`, "--mz-pane-min-h": `${min.h}px`,
+      "--mz-sides": steady ? `${sidebar} ${workspace} ${uiPx}` : "",
       "--trellis-tabbar-height": `${bar.bar}px`, "--trellis-font-size": `${bar.font}px`, "--trellis-tab-max-width": `${bar.tabMax}px` };
-  }, [paneGap, paneRadius, uiPx, coarse]);
-  const narrow = useIsNarrow();
+  }, [paneGap, paneRadius, uiPx, coarse, steady, sidebar, workspace]);
   // A study project's Study tab opens by itself the first time you are in it; closed, it stays closed.
   const studyId = useApp(studyInFront);
   useEffect(() => {
@@ -179,19 +200,7 @@ export function Tiles({ renderTab, renderBar }: {
     setUi("study.shown", [...ids, studyId]);
     change((l) => revealSection(l, "study"));
   }, [studyId, narrow, change]);
-  // The side columns' share of a very wide window. Settled once the window stops changing size, not at every step of it.
-  const steady = useApp((s) => s.appSettings.sideColumns !== "share");
-  const [windowPx, setWindowPx] = useState(() => window.innerWidth);
-  useEffect(() => {
-    let t = 0;
-    const settle = () => { clearTimeout(t); t = window.setTimeout(() => setWindowPx(window.innerWidth), 150); };
-    window.addEventListener("resize", settle);
-    return () => { clearTimeout(t); window.removeEventListener("resize", settle); };
-  }, []);
-  const factor = steady && !narrow ? sideFactor(windowPx, uiPx) : 1;
-  const factorRef = useRef(factor);
-  factorRef.current = factor;
-  const shown = useMemo(() => (narrow ? withoutPanels(layout) : scaleSides(layout, factor)), [narrow, layout, factor]);
+  const shown = useMemo(() => (narrow ? withoutPanels(layout) : layout), [narrow, layout]);
   const narrowRef = useRef(narrow);
   narrowRef.current = narrow;
   // The phone's drawer runs its own (WorkspacePanel).
@@ -219,7 +228,7 @@ export function Tiles({ renderTab, renderBar }: {
     // Compared, not assumed: what Trellis shows can differ from the store's
     // layout without the layout changing — a window widened past the phone
     // breakpoint now has panes to show.
-    const drawn = fromDocument(ws.getDocument(), shown.focused);
+    const drawn = { ...fromDocument(ws.getDocument(), shown.focused), sides: shown.sides };
     if (!sameLayout(drawn, shown)) {
       // Something opened in the maximized pane leaves it maximized; opened in another, all the panes come back.
       const kept = ws.navigation.framed === focusedGroup(shown).id ? ws.getDocument().navigation : undefined;
@@ -410,7 +419,8 @@ export function Tiles({ renderTab, renderBar }: {
           // Trellis floats a pane where it sat, which can be partly off the tiles: put it back inside.
           const off = doc.floating.some((f) => JSON.stringify(onScreen(f.rect)) !== JSON.stringify(f.rect));
           if (off) ws?.setDocument({ ...doc, floating: doc.floating.map((f) => ({ ...f, rect: onScreen(f.rect) })) });
-          take(scaleSides(fromDocument(doc, useApp.getState().tabLayout.focused), 1 / factorRef.current));
+          const cur = useApp.getState().tabLayout;
+          take({ ...fromDocument(doc, cur.focused), sides: (cur.sides && (doc as Patched).mzSides) ?? cur.sides });
         }}
         onFocus={(viewId) => {
           const l = useApp.getState().tabLayout;
@@ -703,7 +713,8 @@ function paneKeys(e: KeyboardEvent, ws: WorkspaceHandle) {
     e.preventDefault();
     // Zoomed in, the pane has the window and nothing beside it to trade with.
     if (!focused || ws.navigation.framed) return;
-    const root = grow ? resizePanel(doc.root, focused, grow * RESIZE_STEP) : evenPanels(doc.root);
+    if (grow) return (ws as Trellis).mzResize((root) => resizePanel(root, focused, grow * RESIZE_STEP));
+    const root = evenPanels(doc.root);
     if (root !== doc.root) ws.setDocument({ ...doc, root });
     return;
   }

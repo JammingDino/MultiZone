@@ -23,6 +23,7 @@ import { LockGate, refreshLockStatus, watchIdle } from "./LockGate";
 import { Tiles, maximizeTab } from "./Tiles";
 import { afterPaint } from "@/lib/afterPaint";
 import { MobileTiles } from "./MobileTiles";
+import { widthsAsked } from "@/lib/sideWidths";
 import { chatOf, chatTab, closeTab, closeWhere, deskLayout, floatTab, focusGroup, isFileTab, isShowing, isStudyTab, navigate, parseLayout, planOf, boardOf, goalOf, revealSection, sectionOf, SIDEBAR_TAB } from "@/lib/tabLayout";
 import { part } from "@/lib/part";
 import { FromAnswer, PaneChat } from "@/lib/paneChat";
@@ -309,7 +310,7 @@ export function ChatPanel() {
     });
     api.onLayoutSet((raw) => {
       const next = parseLayout(raw);
-      if (next) useApp.getState().updateTabLayout(() => next);
+      if (next) useApp.getState().updateTabLayout((l) => ({ ...next, sides: widthsAsked(next, l, window.innerWidth, useApp.getState().uiPx) }));
     }).then((u) => {
       if (cancelled) u();
       else unlistenLayout = u;
