@@ -483,7 +483,7 @@ impl PlanEntry {
 }
 
 pub async fn set_plan_mode(db: &SqlitePool, chat_id: &str, on: bool) -> AppResult<()> {
-    sqlx::query("UPDATE chats SET plan_mode = ?1, updated_at = ?2 WHERE id = ?3")
+    sqlx::query("UPDATE chats SET plan_mode = ?1, edited_at = ?2 WHERE id = ?3")
         .bind(on)
         .bind(now_ts())
         .bind(chat_id)

@@ -249,7 +249,7 @@ pub async fn set_chat_knowledge(
     chat_id: String,
     enabled: bool,
 ) -> AppResult<()> {
-    sqlx::query("UPDATE chats SET knowledge_enabled = ?1, updated_at = ?2 WHERE id = ?3")
+    sqlx::query("UPDATE chats SET knowledge_enabled = ?1, edited_at = ?2 WHERE id = ?3")
         .bind(enabled)
         .bind(now_ts())
         .bind(&chat_id)

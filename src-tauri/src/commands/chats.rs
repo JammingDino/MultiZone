@@ -138,7 +138,7 @@ pub const UNTITLED: &str = "New Chat";
 /// Store a chat's title; with `only_if_untitled`, only over [`UNTITLED`].
 /// Whether it was written.
 async fn set_title(db: &sqlx::SqlitePool, id: &str, title: &str, only_if_untitled: bool) -> AppResult<bool> {
-    let done = sqlx::query(&format!("UPDATE chats SET title = ?1, updated_at = ?2 WHERE id = ?3 AND (?4 = 0 OR title = '{UNTITLED}')"))
+    let done = sqlx::query(&format!("UPDATE chats SET title = ?1, edited_at = ?2 WHERE id = ?3 AND (?4 = 0 OR title = '{UNTITLED}')"))
         .bind(title)
         .bind(now_ts())
         .bind(id)
@@ -161,7 +161,7 @@ pub async fn set_chat_zone(
 /// NULL) turns off smart routing, and a perspective promoted to primary stops
 /// being a perspective, or it would answer every message twice.
 pub async fn set_zone(db: &sqlx::SqlitePool, chat_id: &str, zone_id: Option<&str>) -> AppResult<()> {
-    sqlx::query("UPDATE chats SET zone_id = ?1, smart_routing = 0, updated_at = ?2 WHERE id = ?3")
+    sqlx::query("UPDATE chats SET zone_id = ?1, smart_routing = 0, edited_at = ?2 WHERE id = ?3")
         .bind(zone_id)
         .bind(now_ts())
         .bind(chat_id)
@@ -201,13 +201,13 @@ pub async fn set_chat_smart(
     smart: bool,
 ) -> AppResult<()> {
     if smart {
-        sqlx::query("UPDATE chats SET smart_routing = 1, zone_id = NULL, updated_at = ?1 WHERE id = ?2")
+        sqlx::query("UPDATE chats SET smart_routing = 1, zone_id = NULL, edited_at = ?1 WHERE id = ?2")
             .bind(now_ts())
             .bind(&id)
             .execute(&state.db)
             .await?;
     } else {
-        sqlx::query("UPDATE chats SET smart_routing = 0, updated_at = ?1 WHERE id = ?2")
+        sqlx::query("UPDATE chats SET smart_routing = 0, edited_at = ?1 WHERE id = ?2")
             .bind(now_ts())
             .bind(&id)
             .execute(&state.db)
@@ -223,7 +223,7 @@ pub async fn set_chat_project(
     chat_id: String,
     project_id: Option<String>,
 ) -> AppResult<()> {
-    let moved = sqlx::query("UPDATE chats SET project_id = ?1, updated_at = ?2 WHERE id = ?3")
+    let moved = sqlx::query("UPDATE chats SET project_id = ?1, edited_at = ?2 WHERE id = ?3")
         .bind(&project_id)
         .bind(now_ts())
         .bind(&chat_id)
@@ -243,7 +243,7 @@ pub async fn set_chat_project_context(
     enabled: bool,
 ) -> AppResult<()> {
     sqlx::query(
-        "UPDATE chats SET project_context_enabled = ?1, updated_at = ?2 WHERE id = ?3",
+        "UPDATE chats SET project_context_enabled = ?1, edited_at = ?2 WHERE id = ?3",
     )
     .bind(enabled)
     .bind(now_ts())
@@ -372,7 +372,7 @@ pub async fn set_chat_perspective_mode(
     crate::commands::messages::require_chat(&state.db, &chat_id).await?;
     // Only persist recognised values; treat anything else as "inherit".
     let mode = mode.filter(|m| m == "sequential" || m == "parallel");
-    sqlx::query("UPDATE chats SET perspective_mode = ?1, updated_at = ?2 WHERE id = ?3")
+    sqlx::query("UPDATE chats SET perspective_mode = ?1, edited_at = ?2 WHERE id = ?3")
         .bind(&mode)
         .bind(now_ts())
         .bind(&chat_id)
@@ -480,7 +480,7 @@ pub async fn set_models(db: &sqlx::SqlitePool, chat_id: &str, models: Vec<ModelR
         .await?;
         out.push(z);
     }
-    sqlx::query("UPDATE chats SET zone_id = ?1, smart_routing = 0, zone_layout = 'columns', updated_at = ?2 WHERE id = ?3")
+    sqlx::query("UPDATE chats SET zone_id = ?1, smart_routing = 0, zone_layout = 'columns', edited_at = ?2 WHERE id = ?3")
         .bind(&out[0].id)
         .bind(now)
         .bind(chat_id)
@@ -535,7 +535,7 @@ pub async fn set_chat_subagents(
             .await?;
     }
     tx.commit().await?;
-    sqlx::query("UPDATE chats SET updated_at = ?1 WHERE id = ?2")
+    sqlx::query("UPDATE chats SET edited_at = ?1 WHERE id = ?2")
         .bind(now_ts())
         .bind(&chat_id)
         .execute(&state.db)
@@ -1966,6 +1966,19 @@ mod fork_tests {
     use super::*;
     use serde_json::json;
 
+    /// A rename or a zone change is not activity: the chat keeps its place in the sidebar.
+    #[tokio::test]
+    async fn renaming_a_chat_leaves_its_place() {
+        let db = pool().await;
+        sqlx::query("INSERT INTO chats (id, title, created_at, updated_at) VALUES ('c', 'New Chat', 1, 1)").execute(&db).await.unwrap();
+        assert!(set_title(&db, "c", "Named", false).await.unwrap());
+        set_zone(&db, "c", None).await.unwrap();
+        let (title, moved, edited): (String, i64, Option<i64>) =
+            sqlx::query_as("SELECT title, updated_at, edited_at FROM chats WHERE id = 'c'").fetch_one(&db).await.unwrap();
+        assert_eq!((title.as_str(), moved), ("Named", 1));
+        assert!(edited.is_some_and(|e| e > 1));
+    }
+
     async fn pool() -> SqlitePool {
         let pool = SqlitePool::connect("sqlite::memory:").await.unwrap();
         crate::db::MIGRATOR.run(&pool).await.unwrap();
@@ -2294,7 +2307,7 @@ pub async fn set_chat_rolling_context(
     chat_id: String,
     tokens: Option<i64>,
 ) -> AppResult<()> {
-    sqlx::query("UPDATE chats SET rolling_context_tokens = ?1, updated_at = ?2 WHERE id = ?3")
+    sqlx::query("UPDATE chats SET rolling_context_tokens = ?1, edited_at = ?2 WHERE id = ?3")
         .bind(tokens.map(|n| n.max(0)))
         .bind(now_ts())
         .bind(&chat_id)
