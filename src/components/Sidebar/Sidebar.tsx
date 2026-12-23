@@ -288,7 +288,7 @@ export function Sidebar() {
           (e.currentTarget.querySelector<HTMLElement>("[data-row][aria-current]") ?? rows[0])?.focus();
         }}
         onKeyDown={listKeys}
-        {...over}
+        ref={over}
       >
         {tab === "boards" && !filtering && <BoardTiles rows={sections[0].rows} now={now} onNew={() => { letGo(); void newBoard().then(away, reportError("Couldn't make the board")); }} />}
 
@@ -478,17 +478,22 @@ function useStill(tab: string, live: SideSection[], inFront: string | null) {
   behind.current = sections !== live || current !== (inFront ?? current);
   const letGo = useCallback(() => { held.current = false; if (behind.current) again((n) => n + 1); }, []);
   const lift = useRef(0);
-  const over = useMemo(() => {
+  // The element's own events: React's would count a menu opened from a row as part of the list, and a menu that closes under
+  // the pointer never says it was left.
+  const over = useCallback((el: HTMLElement | null) => {
+    if (!el) return;
     const hold = () => { clearTimeout(lift.current); held.current = true; };
     // After the lift, so the tap that ends it lands on the row it was aimed at.
-    const lifted = (e: React.TouchEvent) => { if (e.touches.length === 0) { clearTimeout(lift.current); lift.current = window.setTimeout(letGo, 400); } };
-    return {
-      onPointerEnter: (e: React.PointerEvent) => { if (e.pointerType !== "touch") hold(); },
-      onPointerLeave: (e: React.PointerEvent) => { if (e.pointerType !== "touch") letGo(); },
-      onTouchStart: hold, onTouchEnd: lifted, onTouchCancel: lifted,
-    };
+    const lifted = (e: TouchEvent) => { if (e.touches.length === 0) { clearTimeout(lift.current); lift.current = window.setTimeout(letGo, 400); } };
+    const mouse = (run: () => void) => (e: PointerEvent) => { if (e.pointerType !== "touch") run(); };
+    const off = new AbortController(), on = { signal: off.signal, passive: true };
+    el.addEventListener("pointerenter", mouse(hold), on);
+    el.addEventListener("pointerleave", mouse(letGo), on);
+    el.addEventListener("touchstart", hold, on);
+    el.addEventListener("touchend", lifted, on);
+    el.addEventListener("touchcancel", lifted, on);
+    return () => { off.abort(); clearTimeout(lift.current); held.current = false; };
   }, [letGo]);
-  useEffect(() => () => clearTimeout(lift.current), []);
   return { sections, current: shown, over, letGo };
 }
 
