@@ -235,7 +235,7 @@ export function Sidebar() {
 
   return (
     <aside className="@container relative flex h-full w-full flex-col overflow-hidden bg-[var(--color-panel)]">
-      <div className="grid shrink-0 grid-cols-[1fr_auto_auto_auto] gap-1.5 px-2 pb-2 pt-2.5">
+      <div className="grid shrink-0 grid-cols-[1fr_auto_auto_auto] gap-1.5 px-2 pb-[1.0625rem] pt-2.5">
         <button {...onPress(() => newChat())} aria-label="New chat"
           className="flex h-[2.125rem] min-w-0 items-center justify-center gap-[7px] rounded-lg bg-[var(--color-accent-fill)] px-2 text-sm font-semibold text-[var(--color-on-accent)] transition hover:bg-[var(--color-accent-fill-hover)] coarse:h-11">
           <Plus size={16} className="shrink-0" />
@@ -278,7 +278,7 @@ export function Sidebar() {
         key={tab} // each tab starts at its top
         id="mz-side-list"
         role="tabpanel"
-        className={`min-h-0 flex-1 overflow-y-auto px-2 pb-2 ${searching ? "hidden" : ""}`}
+        className={`mt-2 min-h-0 flex-1 overflow-y-auto px-2 pb-2 ${searching ? "hidden" : ""}`}
         // One Tab stop for the whole list, landing on the open chat.
         tabIndex={0}
         aria-label={TAB_NAMES[tab]}
