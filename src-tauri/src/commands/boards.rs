@@ -8,8 +8,10 @@ use serde_json::{json, value::RawValue, Value};
 use sqlx::SqlitePool;
 use tauri::{AppHandle, Emitter, State};
 
+/// The default limit of a board's items, for tests.
 /// shortcut: a board's strokes are rewritten whole on every save; past ~5 MB
 /// that gets slow, so split strokes into rows of their own when boards grow.
+#[cfg(test)]
 pub(crate) const MAX_STROKES_BYTES: usize = 24 << 20;
 
 // Settings → Boards: `boardMaxMb` and `boardMaxPages` (0 is no limit), kept here so the save path needs no database read.
@@ -263,6 +265,7 @@ pub async fn changes_since(db: &SqlitePool, id: &str, since: i64, of: usize, ref
 }
 
 /// `get`, or only what changed since `since` (`of` items long) when that is known (`changes_since`).
+#[cfg(test)]
 pub async fn get_since(db: &SqlitePool, id: &str, since: Option<i64>, of: Option<u64>) -> AppResult<Board> {
     if let (Some(since), Some(of)) = (since, of.and_then(|n| usize::try_from(n).ok())) {
         if let Some(b) = changes_since(db, id, since, of, false).await? { return Ok(b); }
@@ -307,6 +310,7 @@ fn clean_title(title: &str) -> AppResult<String> {
     Ok(t.chars().take(200).collect())
 }
 
+#[cfg(test)]
 pub(crate) fn items_text(items: &Value) -> AppResult<String> {
     items_text_over(items, 0)
 }

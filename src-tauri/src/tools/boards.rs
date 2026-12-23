@@ -320,11 +320,12 @@ fn r0(r: &[f64; 4]) -> String {
 
 /// A board as compact text. Items are numbered `#n` in drawing order; an arrow
 /// says which items its ends land on.
+#[cfg(test)]
 pub fn read_text(b: &boards::Board) -> String {
     read_text_named(b, &HashMap::new())
 }
 
-/// `read_text` with chat cards named: `cards` holds, for each chat a card shows, its name and state. A card whose chat
+/// A board as compact text, items numbered `#n`, with chat cards named: `cards` holds, for each chat a card shows, its name and state. A card whose chat
 /// isn't in it reads as a private chat (all of them, for the board's shared chat and its guests). Never the chat's words.
 pub fn read_text_named(b: &boards::Board, cards: &HashMap<String, String>) -> String {
     let items: Vec<Value> = b.items.as_ref().and_then(|v| v.as_array().cloned()).unwrap_or_default();
@@ -979,7 +980,7 @@ pub async fn add_graph_edits(db: &SqlitePool, board_id: &str, g: &Graph, marks: 
         // An edge may end at an item already on the board ("#3"): joined to it by id, the item given one if it had none.
         let nodes_at = |k: &str| g.nodes.iter().position(|n| n.id == k);
         for e in &g.edges {
-            let mut end = |k: &str, all: &mut Vec<Value>, added: &[Value]| -> Option<([f64; 4], String, String)> {
+            let end = |k: &str, all: &mut Vec<Value>, added: &[Value]| -> Option<([f64; 4], String, String)> {
                 if let Some(i) = nodes_at(k) { let it = &added[i]; return Some((rect_of(it)?, it["k"].as_str().unwrap_or("").into(), it["id"].as_str()?.into())); }
                 let it = all.get_mut(item_ref(k)?)?;
                 let r = rect_of(it)?;

@@ -59,11 +59,6 @@ pub struct Setting {
 /// Chats read for decisions by default: those active this recently, and every new one.
 pub const RECENT_DAYS: i64 = 14;
 
-/// Whether a chat last active at `source_at` is read for decisions.
-pub fn reads_for_facts(source_at: i64, now: i64, older: bool) -> bool {
-    older || source_at >= now - RECENT_DAYS * 86_400_000
-}
-
 impl Default for Setting {
     fn default() -> Self {
         Setting {
@@ -1425,15 +1420,6 @@ mod tests {
     }
 
     #[test]
-    fn only_recent_chats_are_read_for_facts_unless_older_ones_are_asked_for() {
-        let now = 100 * 86_400_000;
-        assert!(reads_for_facts(now - 13 * 86_400_000, now, false));
-        assert!(reads_for_facts(now, now, false), "a new chat");
-        assert!(!reads_for_facts(now - 15 * 86_400_000, now, false));
-        assert!(reads_for_facts(now - 400 * 86_400_000, now, true));
-    }
-
-    #[test]
     fn short_pieces_share_a_chunk_that_points_at_the_first() {
         let c = chunk_pieces(&[p("m1", 1, "You: hello"), p("m2", 2, "Assistant: hi"), p("m3", 3, "  ")]);
         assert_eq!(c, vec![p("m1", 1, "You: hello\nAssistant: hi")]);
@@ -1497,6 +1483,25 @@ mod tests {
                 .await
                 .unwrap();
         }
+    }
+
+    #[tokio::test]
+    async fn only_recent_chats_are_read_for_facts_unless_older_ones_are_asked_for() {
+        let db = db().await;
+        ensure_project(&db).await.unwrap();
+        let day = 86_400_000;
+        for (id, age) in [("new", 0), ("recent", 13), ("old", 15)] {
+            chat(&db, id, "t", None, &[]).await;
+            sqlx::query("INSERT INTO kb_documents (id, project_id, path, title, hash, indexed_at, kind, source_id, source_at) VALUES (?1, ?2, ?1, 't', 'h', 0, 'chat', ?1, ?3)")
+                .bind(id).bind(BRAIN_ID).bind(now_ts() - age * day).execute(&db).await.unwrap();
+        }
+        let read = || async { sqlx::query_scalar::<_, String>("SELECT chat_id FROM brain_extracted ORDER BY chat_id").fetch_all(&db).await.unwrap() };
+        let mut s = Setting { quiet_minutes: 0, per_hour: 10, ..Default::default() };
+        extract_due(&db, &reqwest::Client::new(), &s).await.unwrap();
+        assert_eq!(read().await, ["new", "recent"]);
+        s.extract_older = true;
+        extract_due(&db, &reqwest::Client::new(), &s).await.unwrap();
+        assert_eq!(read().await, ["new", "old", "recent"]);
     }
 
     #[tokio::test]
