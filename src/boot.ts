@@ -1,5 +1,6 @@
 // The page's first script. It is small, so it runs while the app's own megabyte and a half is still being fetched and
 // parsed, and asks for what the first screen draws: the answers are there when the app starts (lib/useAppData.ts).
+import "@/lib/plainHttp";
 import { needsPairing, readAhead } from "@/lib/remote/transport";
 import { startSplash } from "@/lib/bootSplash";
 import { chatOf, focusedGroup, parseLayout, TAB_LAYOUT_KEY } from "@/lib/tabLayout";

@@ -154,6 +154,8 @@ export function renameConnection(id: string, label: string) {
 export function forgetConnection(id: string) {
   write(LIST_KEY, listConnections().filter((c) => c.id !== id));
   if (read<string | null>(ACTIVE_KEY, null) === id) write(ACTIVE_KEY, null);
+  // The boards drawn for the sidebar are that computer's too. Another computer's are only drawn again.
+  globalThis.indexedDB?.deleteDatabase("mz-board-thumbs");
 }
 
 /** Disconnect without forgetting — back to the list, everything kept. */
