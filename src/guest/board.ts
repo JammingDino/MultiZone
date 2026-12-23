@@ -82,7 +82,7 @@ function openChat(chat: string) {
   if (!c) return;
   remember(TOKEN, c.token);
   remember(CODE, c.code);
-  leaveBoard({ view, page });
+  leaveBoard({ view, page, me: me.id });
   window.clearTimeout(saveTimer);
   if (me.canEdit) sync.save();
   const go = () => (sync.busy ? void setTimeout(go, 30) : location.assign(import.meta.env.DEV ? `/guest-chat.html${location.search}` : "/guest")); // my last edit first
@@ -191,7 +191,7 @@ function step(back: boolean) {
 }
 
 function renderTools() {
-  const bar = $("tools");
+  const bar = $("tools"), pressed = [...bar.children].find((b) => b === document.activeElement)?.textContent;
   bar.replaceChildren();
   const b = (label: string, on: boolean, run: () => void, attrs: Record<string, string> = {}, off = false) => {
     const el = document.createElement("button");
@@ -216,6 +216,7 @@ function renderTools() {
   b("+ Page", false, () => { pages = [...pages, { id: newPageId(), name: "" }]; page = pages.length - 1; sel = []; sync.save(); renderTools(); redraw(); }, { "data-add-page": "" }, !edit);
   if (sel.length) b("Front", false, () => { const ss = new Set(sel), l = pageItems(); commit(withPage([...l.filter((i) => !ss.has(i.u!)), ...l.filter((i) => ss.has(i.u!))])); }, { "data-front": "" }, !edit);
   if (pages.length > 1) for (let i = 0; i < pages.length; i++) b(pages[i].name || `Page ${i + 1}`, page === i, () => { page = i; sel = []; renderTools(); redraw(); });
+  if (pressed) ([...bar.children] as HTMLElement[]).find((b) => b.textContent === pressed)?.focus(); // or the next Tab starts from the top of the page
   const n = $("notice");
   n.classList.toggle("hidden", edit);
   n.textContent = edit ? "" : "The host made you view-only: you can watch and move around, but not draw or ask the agent.";
@@ -484,7 +485,7 @@ async function loadBoard(first = false) {
 function standAgain() {
   try {
     const b = JSON.parse(fromBoard() ?? "null");
-    if (![b.view.x, b.view.y, b.view.z].every(Number.isFinite) || !pages[b.page]) return;
+    if (b.me !== me.id || ![b.view.x, b.view.y, b.view.z].every(Number.isFinite) || !pages[b.page]) return;
     view = b.view;
     page = b.page;
   } catch { /* a first visit */ }

@@ -140,3 +140,11 @@ test("a board is drawn for a guest in its own paper colour, unit and scale", asy
   assert.deepEqual(words.map((s) => s.trim()), ["100.0 mm"]);
   assert.equal(p.$("cv").style.backgroundColor, "#112233");
 });
+
+test("the keyboard stays on the button that was pressed", async () => {
+  const p = await open(host());
+  p.tool("Red").focus();
+  p.tool("Red").onclick();
+  assert.equal(document.activeElement.textContent, "Red");
+  assert.equal(document.activeElement, p.tool("Red"));
+});
