@@ -206,7 +206,7 @@ export function ExportDialog({ host, onClose, say }: { host: ExportHost; onClose
               </div>
             )}
         </div>
-        <div className="flex w-[22rem] shrink-0 flex-col border-l border-[var(--color-border)] narrow:min-h-0 narrow:w-full narrow:flex-1 narrow:border-l-0 narrow:border-t">
+        <div className="flex w-[24rem] shrink-0 flex-col border-l border-[var(--color-border)] narrow:min-h-0 narrow:w-full narrow:flex-1 narrow:border-l-0 narrow:border-t">
           <div className="flex min-h-0 flex-1 flex-col gap-3.5 overflow-y-auto p-4">
             {row("What to export", seg("What to export", areas, usable, (a) => (a === "region" && !region ? void pick() : setArea(a))))}
             {usable === "region" && region && <div className="flex items-center gap-2"><span className="flex-1 tabular-nums">{Math.round((region[2] - region[0]) * MM)} × {Math.round((region[3] - region[1]) * MM)} mm of the board</span><button type="button" onClick={() => void pick()} className="rounded-md border border-[var(--color-border)] px-2 py-1 hover:bg-[var(--color-panel-hover)] coarse:min-h-11">Draw again</button></div>}

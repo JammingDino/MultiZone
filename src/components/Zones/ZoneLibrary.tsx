@@ -678,7 +678,7 @@ function LibraryView(props: {
       </div>
 
       {/* scroll content */}
-      <div onDragOver={p.onDragOver} onDragLeave={p.onDragLeave} onDrop={p.onDrop} className="relative flex-1 overflow-y-auto px-5 pb-10 pt-3">
+      <div onDragOver={p.onDragOver} onDragLeave={p.onDragLeave} onDrop={p.onDrop} className="mz-fade-end relative flex-1 overflow-y-auto px-5 pt-3">
         {p.teams.length > 0 && (
           <>
             <SectionLabel>Teams</SectionLabel>

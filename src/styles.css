@@ -1695,6 +1695,7 @@ html[data-splash="out"] :is(#root, .mz-overlay) { transition: opacity 260ms cubi
 .mz-wg-from { display: flex; gap: 8px; font-size: 12px; line-height: 17px; color: var(--mute); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; } .mz-wg-from > span { min-width: 0; overflow: hidden; text-overflow: ellipsis; }
 .mz-wg-lines { display: block; margin-top: 6px; } .mz-wg-lines > span { display: block; position: relative; height: 20px; padding-left: 14px; font-size: 12.5px; line-height: 20px; color: var(--mute); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 .mz-wg-lines > span::before { content: ""; position: absolute; left: 3px; top: 8px; width: 4px; height: 4px; border-radius: 9px; background: currentColor; opacity: .7; }
+.mz-wg-lines > [data-diff] { padding-left: 3px; font: 11.5px/20px var(--mz-mono, ui-monospace, monospace); } .mz-wg-lines > [data-diff]::before { content: none; }
 .mz-wg-ask .mz-gc-btns { align-items: center; gap: 8px; margin-top: 10px; } .mz-wg-after { font-size: 12px; color: var(--mute); }
 .mz-wg .mz-gc-btn { min-height: 30px; padding: 0 13px; font-weight: 550; color: var(--on); border-color: color-mix(in srgb, var(--on) 26%, transparent); }
 .mz-wg .mz-gc-btn.yes { background: var(--color-accent-fill); border-color: var(--color-accent-fill); color: var(--color-on-accent); }
@@ -3061,10 +3062,11 @@ html.light [data-board-tab] {
 .mz-strip { scroll-snap-type: x mandatory; }
 .mz-phone-tabs.mz-strip > div, .mz-strip [data-nav-item] { scroll-snap-align: start; }
 nav.mz-strip { scroll-padding-left: 0.5rem; }
-.mz-strip > * { transition: opacity 0.12s; } .mz-strip > [data-cut] { opacity: 0; }
-.mz-strip[data-more]::after {
-  content: ""; position: sticky; right: 0; flex: none; align-self: center; width: 8px; height: 8px; margin: 0 2px 0 -10px; pointer-events: none;
-  border: solid var(--color-text-muted); border-width: 1.5px 1.5px 0 0; transform: translateX(-3px) rotate(45deg);
+.mz-strip :is([data-nav-item], [data-cut]) { transition: opacity 0.12s; } .mz-strip [data-cut] { opacity: 0; }
+.mz-strip[data-more] { /* a small arrow at its right end, which stays there as the tabs go by */
+  background:
+    linear-gradient(45deg, transparent calc(50% - 0.75px), var(--color-text-muted) calc(50% - 0.75px) calc(50% + 0.75px), transparent calc(50% + 0.75px)) right 6px top calc(50% - 2.5px) / 5px 5px no-repeat,
+    linear-gradient(135deg, transparent calc(50% - 0.75px), var(--color-text-muted) calc(50% - 0.75px) calc(50% + 0.75px), transparent calc(50% + 0.75px)) right 6px top calc(50% + 2.5px) / 5px 5px no-repeat;
 }
 /* The Zones page's own strip: "Zones" says where you are, and only the page within it is filled in. */
 @media (max-width: 767px) { [data-nav-parent] { background: none; } }
@@ -3073,9 +3075,11 @@ nav.mz-strip { scroll-padding-left: 0.5rem; }
 /* A list or page that goes on past its foot fades there, so its last line is never sliced in half. The fade is the last thing
    in it: at the end of the scroll it lies under everything, on the page's own bottom margin. */
 .mz-fade-end::after {
-  content: ""; display: block; position: sticky; bottom: 0; z-index: 1; height: 1.75rem; flex: none; pointer-events: none;
-  background: linear-gradient(transparent, var(--mz-fade, var(--color-panel)));
+  content: ""; display: block; position: sticky; bottom: calc(-1 * var(--mz-fade-in, 0px)); z-index: 1; height: 1.75rem; flex: none; pointer-events: none;
+  background: linear-gradient(transparent, var(--mz-fade, var(--color-panel)) 80%);
 }
+
+.mz-slash { --mz-fade-in: 0.3125rem; } [data-settings-content] { --mz-fade-in: 1.25rem; } .mz-settings-tab [data-settings-content] { --mz-fade-in: 1rem; } /* the scroller's own padding, which would hold the fade off its edge */
 
 /* The command palette on a phone has the whole screen: the keyboard takes its share of the window itself, except on iOS. */
 @media (max-width: 767px) { .mz-pal { max-height: 100%; } @supports (-webkit-touch-callout: none) { .mz-pal { max-height: 64vh; } } }
@@ -3088,5 +3092,6 @@ nav.mz-strip { scroll-padding-left: 0.5rem; }
   .mz-totals :is(th, td) { padding-inline: 0.25rem; border-bottom: 0; }
   .mz-totals :is(th, td):is(:first-child, :nth-child(8)) { grid-column: 1 / -1; padding-inline: 0.5rem; }
   .mz-totals :is(th, td):nth-child(7) { padding-right: 0.5rem; }
+  .mz-totals th:is(:first-child, :nth-child(8)) { display: none; } /* the heading over the table and the price itself say it */
   .mz-totals thead tr { border-bottom: 1px solid var(--color-border); }
 }

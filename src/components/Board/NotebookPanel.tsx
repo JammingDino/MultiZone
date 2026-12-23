@@ -458,14 +458,12 @@ function NotebookBody({ notebookId, out, only, onSee }: { /** the panel lies ove
                 <input type="checkbox" checked={r.done} onChange={(e) => void api.updateReminder(r.id, { done: e.target.checked }).catch(fail)} className="mt-0.5" />
                 <span className="min-w-0 flex-1">
                   <span className={`block ${r.done ? "line-through text-[var(--color-text-muted)]" : ""}`}>{r.title}</span>
+                  <span className="block text-[var(--color-text-muted)]">{r.body.replace(` · ${nb.title}`, "")}</span>
                   {r.links.slice(-2).map((l, i) => <span key={i} className="block text-[var(--color-text-muted)]">{l.kind === "schedule" ? "Scheduled" : "Sent to"}: {l.name}</span>)}
                   {r.links.length > 2 && <span className="block text-[var(--color-text-muted)]">and {r.links.length - 2} earlier</span>}
-                  <span className="mt-0.5 flex flex-wrap items-center gap-x-2">
-                  <span className="min-w-0 truncate text-[var(--color-text-muted)]">{r.body.replace(` · ${nb.title}`, "")}</span>
                   <input type="datetime-local" aria-label={`When to remind: ${r.title}`} value={asLocal(r.dueAt)} onKeyDown={(e) => e.stopPropagation()}
                   onChange={(e) => { const t = new Date(e.target.value).getTime(); if (t) void api.updateReminder(r.id, { dueAt: t }).catch(fail); }}
-                  className="ml-auto max-w-full rounded border border-[var(--color-border)] bg-[var(--color-bg)] px-1 py-0.5 coarse:min-h-11" />
-                  </span>
+                  className="mt-1 max-w-full rounded border border-[var(--color-border)] bg-[var(--color-bg)] px-1 py-0.5 coarse:min-h-11" />
                 </span>
                 <button type="button" onClick={(e) => { e.preventDefault(); void openSendOn(r); }} title="Make this a schedule, or run an automation" aria-label={`Send on: ${r.title}`} aria-expanded={sendOn?.id === r.id}
                   className="shrink-0 rounded p-1 text-[var(--color-text-muted)] hover:text-[var(--color-accent)] coarse:min-h-11 coarse:min-w-11"><Send size={12} /></button>

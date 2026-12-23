@@ -193,7 +193,7 @@ function askBlock(a: Ask): HTMLElement {
   if (a.when || a.key) from.append(el("time", "", a.when));
   if (a.key) e.setAttribute(APPROVAL_ATTR, a.key);
   t.addEventListener("click", (ev) => { ev.stopPropagation(); a.open.run(); });
-  if (a.lines?.length) { const more = el("span", "mz-wg-lines"); more.append(...a.lines.map((l) => el("span", "", l))); t.append(more); }
+  if (a.lines?.length) { const more = el("span", "mz-wg-lines"); more.append(...a.lines.map((l) => { const s = el("span", "", l); if (/^[+-] /.test(l)) s.dataset.diff = ""; return s; })); t.append(more); }
   if (a.yes) btns.append(button("mz-gc-btn yes", a.yes)); else btns.append(button("mz-gc-btn yes", a.open));
   if (a.no) btns.append(button("mz-gc-btn", a.no));
   for (const b of btns.querySelectorAll("button")) b.setAttribute("aria-label", `${b.textContent}: ${a.what} (${a.from})`);

@@ -34,14 +34,14 @@ export interface CardThreadProps {
 const NONE: Record<string, StreamingState> = {}, NO_ZONES: { zoneId: string }[] = [];
 /** A message of yours cut by the card's top to a sliver is not shown at all: its place stays, so nothing moves. Seen by the
  * browser once it has laid the card out, never asked for. */
-const SLIVER = 48;
+const SLIVER = 40;
 const noSliver = (thread: HTMLDivElement | null) => {
   const page = thread?.firstElementChild;
   if (!thread || !page) return;
   const look = new ResizeObserver(() => {
     const top = thread.getBoundingClientRect().top, k = thread.offsetHeight ? thread.getBoundingClientRect().height / thread.offsetHeight : 1;
     for (const e of page.querySelectorAll<HTMLElement>(":scope > [data-you]")) {
-      const b = e.getBoundingClientRect();
+      const b = (e.querySelector(".mz-user-row") ?? e).getBoundingClientRect(); // not the room under it for its buttons
       e.style.visibility = b.top < top - 1 && b.bottom - top < SLIVER * k && e.nextElementSibling ? "hidden" : "";
     }
   });
