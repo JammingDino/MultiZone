@@ -3049,6 +3049,8 @@ function OpenBoard({ boardId, onGone }: { boardId: string; onGone: () => void })
       return;
     }
     if (pointers.current.size > 1) { clearHoldMenu(); return; }
+    // The bars follow what is chosen; for a finger a moment later, for it may be the first of two, and drawing them held up a pinch's first frame.
+    const chose = () => { if (e.pointerType === "touch") window.setTimeout(() => setSelN(sel.current.length), 80); else setSelN(sel.current.length); };
     const holdable = (e.pointerType === "touch" || (e.pointerType === "pen" && prefs.current.boardHoldPen !== false)) && prefs.current.boardHoldMenu !== false;
     const pans = e.pointerType === "touch" && fingerPans();
     if (holdable && e.button === 0 && !spaceRef.current && (pans || (tool !== "eraser" && tool !== "pan")) && (e.buttons & 32) === 0) armHoldMenu(e);
@@ -3106,7 +3108,7 @@ function OpenBoard({ boardId, onGone }: { boardId: string; onGone: () => void })
         if (hit && hit.t !== "image" && !hit.lk) {
           const g = withGroups(strokes.current, [hi]);
           sel.current = !e.shiftKey ? g : sel.current.includes(hi) ? sel.current.filter((i) => !g.includes(i)) : [...sel.current, ...g];
-          setSelN(sel.current.length);
+          chose();
           sb = unionBox(chosen());
           took = true;
           if (!sb) { redraw(); return; } // Shift dropped the last one
@@ -3131,7 +3133,7 @@ function OpenBoard({ boardId, onGone }: { boardId: string; onGone: () => void })
         gesture.current = "marquee";
         marquee.current = { from: [bx, by], pts: [[bx, by]], lasso: tl === "lasso", ...(e.shiftKey && sel.current.length ? { keep: sel.current } : {}) }; // Shift adds to what is chosen
         sel.current = [];
-        setSelN(0);
+        chose();
         // A picture or PDF page is what you write on: a quick drag over it gathers the ink, and holding still 300 ms picks the page up to move (the original's PICKUP_MS).
         const i = pickAt(bx, by), page = strokes.current[i], m0 = marquee.current, p0 = at(e), ev = e;
         if (page?.t === "image" && !page.lk) {
@@ -3152,7 +3154,7 @@ function OpenBoard({ boardId, onGone }: { boardId: string; onGone: () => void })
       redraw();
     } else if ((SHAPE_TOOLS as readonly string[]).includes(tl)) {
       sel.current = [];
-      setSelN(0);
+      chose();
       if (tl === "arc" && arcPend.current) {
         const ap = arcPend.current, arc = arcThrough(ap.a, ap.b, [bx, by]);
         arcPend.current = shapeDraft.current = null;
@@ -3205,20 +3207,20 @@ function OpenBoard({ boardId, onGone }: { boardId: string; onGone: () => void })
       redraw();
     } else if (tl === "text" || tl === "note" || tl === "math") {
       sel.current = [];
-      setSelN(0);
+      chose();
       // The box opens when the pointer lifts: opening it now, the click's own focus change would close it at once.
       gesture.current = "place";
       drag.current = { box: [0, 0, 0, 0], corner: -1, from: [bx, by], moved: false };
     } else if (tl === "eraser") {
       sel.current = [];
-      setSelN(0);
+      chose();
       gesture.current = "erase";
       eraseLast.current = null;
       eraseBase.current = strokes.current;
       onMove(e);
     } else {
       sel.current = [];
-      setSelN(0);
+      chose();
       gesture.current = "draw";
       const hl = tl === "highlighter";
       draft.current = newStroke(hl);
