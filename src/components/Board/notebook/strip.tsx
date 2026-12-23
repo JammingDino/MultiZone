@@ -29,13 +29,13 @@ export interface StripProps {
   /** Something elsewhere asked to see this moment (a to-do, a search): the words show there without a pointer. */ show?: { ms: number } | null;
 }
 export function Strip({ id, w, ms, bars, lines, entries, found, sound, onPick, onToggle, taken, show }: StripProps) {
-  const box = useRef<HTMLDivElement>(null), held = useRef<{ x: number; slid: boolean } | null>(null), [tip, setTip] = useState<{ ms: number; touch?: boolean } | null>(null);
+  const box = useRef<HTMLDivElement>(null), held = useRef<{ x: number; slid: boolean } | null>(null), [tip, setTip] = useState<{ ms: number; touch?: boolean; still?: boolean } | null>(null);
   const share = usePlay(() => { const at = placeOf(id); return at === null || !ms ? null : Math.round(Math.min(1, at / ms) * w); }); // drawn again a pixel at a time, not at each tick of the player
   const at = usePlay(() => { const p = placeOf(id); return p === null ? null : Math.floor(p / 1000) * 1000; });
   const pins = useMemo(() => (found ? [] : pinsOf(entries, ms, w)), [found, entries, ms, w]);
-  useEffect(() => { if (show) setTip({ ms: show.ms, touch: true }); }, [show]);
+  useEffect(() => { if (show) setTip({ ms: show.ms, still: true }); }, [show]);
   useEffect(() => { // left up by a finger or a jump: gone in a while, or with a press anywhere else
-    if (!tip?.touch) return;
+    if (!tip?.touch && !tip?.still) return; // still: put there by a key or a found line, not a pointer
     const off = (e: PointerEvent) => { if (!box.current?.contains(e.target as Node)) setTip(null); };
     const t = window.setTimeout(() => { if (!held.current) setTip(null); }, 6000);
     window.addEventListener("pointerdown", off, true);
@@ -43,7 +43,7 @@ export function Strip({ id, w, ms, bars, lines, entries, found, sound, onPick, o
   }, [tip]);
   const moment = (e: { clientX: number }) => { const r = box.current!.getBoundingClientRect(); return momentAt(e.clientX - r.left, r.width, ms); };
   const now = lines[lineAt(lines, at ?? 0)];
-  const step = (to: number) => { const t = Math.max(0, Math.min(ms, to)); setTip({ ms: t, touch: true }); onPick(t, false); };
+  const step = (to: number) => { const t = Math.max(0, Math.min(ms, to)); setTip({ ms: t, still: true }); onPick(t, false); };
   return (
     <div ref={box} className="nb-strip" data-live="" style={{ height: STRIP_H }} role="slider" tabIndex={0} aria-label="Slide along the recording" aria-orientation="horizontal"
       aria-valuemin={0} aria-valuemax={Math.round(ms / 1000)} aria-valuenow={Math.round((at ?? 0) / 1000)} aria-valuetext={`${clock(at ?? 0)}${now ? `, ${now.name}: ${now.text.slice(0, 160)}` : ""}`}

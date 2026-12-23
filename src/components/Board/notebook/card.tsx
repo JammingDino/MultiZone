@@ -158,7 +158,7 @@ export function NotebookView({ id, it, w, h, tier, board, handle, sheet }: ViewP
       <div className="nb-acts">{noTranscriber(nb.error) && <button type="button" className="nb-btn yes" onClick={openVoiceSettings}>Set up transcription</button>}{nb.hasAudio && !working && <button type="button" className="nb-btn" onClick={again}>Try again</button>}</div></div>
   ) : null;
   const wrong = error ?? (broke || (unread && !nb ? unread : "")), line = wrong && <p role="alert" className="nb-wrong"><span>{wrong}</span>{error && <button type="button" className="nb-icon" aria-label="Dismiss" title="Dismiss" onClick={() => setError(null)}><X size={12} /></button>}</p>;
-  const strip = <Strip id={id} w={wide} ms={ms} bars={bars} lines={lines ?? []} entries={nb?.entries ?? []} found={found && lines ? found.map((i) => lines[i]!.start) : null} sound={sound} onPick={pick} onToggle={toggle} taken={board.taken} show={show} />;
+  const strip = <Strip id={id} w={wide} ms={ms} bars={bars} lines={lines ?? []} entries={nb?.entries ?? []} found={found && lines ? found.map((i) => lines[i]!.start) : null} sound={sound} onPick={pick} onToggle={toggle} taken={board.taken} show={open ? null : show} />; // open, its line shows below
   const playBtn = nb && (sound || nb.audioMs > 0) && <button type="button" className="nb-play" data-live="" disabled={!sound} onClick={toggle} aria-label={state === "playing" ? "Pause" : "Play"} title={sound ? (state === "playing" ? "Pause" : "Play") : working || recording ? "It can be heard once it is written up" : "The audio was deleted; the notes stay"}>{state === "playing" || state === "loading" ? <Pause size={open ? 14 : 12} fill="currentColor" /> : <Play size={open ? 14 : 12} fill="currentColor" />}</button>;
 
   let body: ReactNode;
