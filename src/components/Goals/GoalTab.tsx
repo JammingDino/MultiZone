@@ -365,9 +365,9 @@ function GoalView({ id }: { id: string }) {
           {stopped && (
             <button type="button" className={BTN_MAIN} onClick={() => (goal.status === "capped" ? setRaise(String(Math.ceil((goal.capUsd ?? 0) * 2))) : act(() => api.resumeGoal(id), "Couldn't resume")())}><Play size={13} /> Resume</button>
           )}
-          {goal.boardId && <button type="button" className={BTN} onClick={() => useApp.getState().updateTabLayout((l) => openTab(l, boardTab(goal.boardId!)))}><PenLine size={13} /> Results board</button>}
+          {goal.boardId && <button type="button" className={BTN} onClick={() => useApp.getState().updateTabLayout((l) => openTab(l, boardTab(goal.boardId!)))}><PenLine size={13} /> Results</button>}
           {goal.leadChatId && <button type="button" className={BTN} onClick={() => openChat(goal.leadChatId!)}><MessageSquare size={13} /> Lead's chat</button>}
-          <button ref={moreBtn} type="button" className={BTN} aria-haspopup="menu" aria-expanded={menu !== null} disabled={deleting} aria-busy={deleting} onClick={() => setMenu("more")}><Ellipsis size={13} /> {deleting ? "Deleting…" : "More"}</button>
+          <button ref={moreBtn} type="button" className={BTN} aria-label={deleting ? undefined : "More"} title="More" aria-haspopup="menu" aria-expanded={menu !== null} disabled={deleting} aria-busy={deleting} onClick={() => setMenu("more")}>{deleting ? "Deleting…" : <Ellipsis size={16} />}</button>
           <Popover open={menu === "more"} onClose={() => setMenu(null)} anchorRef={moreBtn} align="start" className={MENU}>
             <div role="menu" aria-label="More">
               <button type="button" role="menuitem" className={ROW} onClick={() => setMenu("board")}><LayoutDashboard size={13} /> Show on a board…</button>

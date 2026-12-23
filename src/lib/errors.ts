@@ -150,11 +150,8 @@ export function friendlyError(e: unknown, fallback: Fallback = GENERIC): Friendl
   return { ...fallback, raw };
 }
 
-/** One line for a failure told somewhere other than its own chat: a provider's error nothing here recognises is told in the provider's own words. */
-export function failureLine(raw: string, unknown = GENERIC.headline): string {
-  const said = /"message"\s*:\s*"((?:[^"\\]|\\.)*)"/.exec(raw)?.[1];
-  return friendlyError(raw, { headline: said ? `The provider said “${said}”` : unknown, hint: "", action: null }).headline;
-}
+/** The message inside a provider's raw reply, for a line about a failure told outside its own chat. */
+export const providerSaid = (raw: string): string | undefined => /"message"\s*:\s*"((?:[^"\\]|\\.)*)"/.exec(raw)?.[1];
 
 /**
  * The error's own words without `AppError`'s prefix, as a sentence, however

@@ -455,7 +455,7 @@ function PairingSection({
   return (
     <section data-search="one-time code|phone">
       <h3 className="mb-1 text-sm font-medium">Pair a device</h3>
-      <p className="mb-3 text-xs text-[var(--color-text-muted)]">{canPair ? "Tap below, then pick this computer on the device." : "Turn on remote access first."}</p>
+      <p className="mb-3 last:mb-0 text-xs text-[var(--color-text-muted)]">{canPair ? "Tap below, then pick this computer on the device." : "Turn on remote access first."}</p>
 
       {canPair && !offer && (
         <button
@@ -647,7 +647,7 @@ function DeviceList({
         />
       )}
       <h3 className="mb-1 text-sm font-medium">Paired devices</h3>
-      <p className="mb-3 text-xs text-[var(--color-text-muted)]">{devices.length ? "Signing one out leaves the others alone." : "No devices paired yet."}</p>
+      <p className="mb-3 last:mb-0 text-xs text-[var(--color-text-muted)]">{devices.length ? "Signing one out leaves the others alone." : "No devices paired yet."}</p>
 
       {devices.length > 0 && (
         <div className="flex flex-col gap-1.5">

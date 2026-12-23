@@ -14,9 +14,9 @@ test("a failed newest run is news, one that has run since is not", () => {
     run("6", "busy", "running"), run("7", "busy", "failed", { error: "x" }),
   ]);
   assert.deepEqual(news.map((n) => [n.runId, n.what, n.chatId, n.text]), [
-    ["1", "failed", "c", "Last run failed: The provider rejected your API key"],
-    ["5", "failed", null, "Last run failed: The site didn't answer"],
-    ["8", "failed", null, "Last run failed: The provider said “the readings sheet is locked”"],
+    ["1", "failed", "c", "Failed: The provider rejected your API key"],
+    ["5", "failed", null, "Failed: The site didn't answer"],
+    ["8", "failed", null, "Failed: “the readings sheet is locked”"],
   ]);
 });
 
