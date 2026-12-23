@@ -632,9 +632,11 @@ mod tests {
         });
         let r = axum::http::Response::builder().header("content-type", "text/event-stream").body(reqwest::Body::wrap_stream(parts)).unwrap();
         let s = LlmStream { response: reqwest::Response::from(r), dialect: Dialect::ChatCompletions, quiet: Quiet::new(Some(ms(200))) };
+        let quiet = s.quiet.clone();
         let agg = consume_stream(s, Arc::default(), false, true, |_| {}).await.unwrap();
         assert_eq!(agg.content, "Half");
-        assert!(agg.error.unwrap().contains("timed out") && !agg.cancelled);
+        // These very words are how a turn knows to ask once more.
+        assert!(agg.error == Some(quiet.message()) && quiet.message().contains("timed out") && !agg.cancelled);
     }
 
     #[tokio::test]

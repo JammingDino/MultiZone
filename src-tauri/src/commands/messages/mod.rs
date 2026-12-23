@@ -3457,6 +3457,8 @@ async fn run_participant_turn_inner(
     // compacted and retried once per turn, whatever the configured window says.
     let mut compacted_for_overflow = false;
     let mut trimmed_for_overflow = false;
+    // Whether a model that went silent has been asked this step once more.
+    let mut asked_again = false;
     // What the history was built against. A compaction mid-turn — the model's
     // own tool call, or the user's button while the turn runs — moves one of
     // these, and the next step rebuilds from the database so it takes effect
@@ -3688,10 +3690,9 @@ async fn run_participant_turn_inner(
             _ = crate::llm::streaming::until_cancelled(&cancel) => None,
         };
         quiet.heard();
-        let mut asked_again = false;
         let sent = if slot.is_none() { None } else { loop { tokio::select! {
             r = client.chat_stream(&req, &on_retry) => break Some(r.map(|s| crate::llm::client::LlmStream { quiet: quiet.clone(), ..s })),
-            // Nothing of an answer has come, so asking once more does nothing twice, whatever the run's own retries are.
+            // Nothing of an answer has run, so asking once more does nothing twice, whatever the run's own retries are.
             _ = quiet.too_long(), if !asked_again => {
                 asked_again = true;
                 quiet.heard();
@@ -3902,6 +3903,12 @@ async fn run_participant_turn_inner(
         })
         .await?;
         drop(slot);
+        // Silent after it had begun: the same, and the half that came is dropped. The last step has no turn of the loop left.
+        if !asked_again && step + 1 < max_steps && agg.error.as_ref() == Some(&quiet.message()) {
+            asked_again = true;
+            continue;
+        }
+        asked_again = false;
         agg
         };
         // A reply cut off by the reply guard may hold a call whose arguments
