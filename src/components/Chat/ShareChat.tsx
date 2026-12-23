@@ -14,7 +14,7 @@ import { Modal, ModalTitle } from "@/components/common/Modal";
 import { useConfirmDelete } from "@/components/common/ConfirmDelete";
 import { PRIMARY_ACTION } from "@/lib/chrome";
 import { errorText, plainError } from "@/lib/errors";
-import { emptyAsk, fromChat, onStream, refused, sent, type HostAsk } from "@/lib/hostAsk";
+import { emptyAsk, fromChat, onStream, refused, sent, type HostAsk, HOST_LIMIT } from "@/lib/hostAsk";
 import { currentSession } from "@/lib/remote/transport";
 import { boardTab, chatTab, openBeside, openTab } from "@/lib/tabLayout";
 import type { Board, ChatShare } from "@/lib/types";
@@ -203,7 +203,11 @@ function HostAskPanel({ boardId, host, onClose }: { boardId: string; host: strin
     const off = api.onHostAsk((e) => {
       if (e.boardId !== boardId) return;
       if (e.ready) void reread(); // the stream came back: a `done` may have been missed
-      else setSt((s) => onStream(s, e.event));
+      else {
+        setSt((s) => onStream(s, e.event));
+        // No event tells a guest the host's limit stopped it: the host says when asked.
+        if (["done", "cancelled", "error"].includes(e.event?.type)) void api.getHostAgent(boardId).then((r) => setSt((s) => ({ ...s, limited: !!r.limited })), () => {});
+      }
     });
     return () => { void off.then((f) => f()); };
   }, [boardId, reread]);
@@ -242,6 +246,7 @@ function HostAskPanel({ boardId, host, onClose }: { boardId: string; host: strin
         ))}
         {st.busy && <div className="text-2xs text-[var(--color-text-muted)]" data-host-busy>The host's agent is answering…</div>}
       </div>
+      {st.limited && !st.busy && !st.notice && <p role="status" data-host-limit className="px-3 pb-1 text-xs text-[var(--color-danger-ink,#e5484d)]">{HOST_LIMIT}</p>}
       {st.notice && <p role="alert" data-host-notice className="px-3 pb-1 text-xs text-[var(--color-danger-ink,#e5484d)]">{st.notice}</p>}
       {!st.canEdit && !st.notice && <p className="px-3 pb-1 text-xs text-[var(--color-text-muted)]">The host made you view-only: you can read along but not ask.</p>}
       <form className="flex gap-2 border-t border-[var(--color-border)] p-2" onSubmit={(e) => { e.preventDefault(); void send(); }}>
