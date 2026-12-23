@@ -64,6 +64,8 @@ async function open(h, { local = store(), session = store(), joined = true } = {
   if (joined) await until(() => p.tools().length && globalThis.__guestBoard, "the board never opened");
   return p;
 }
+const strokes = (l) => l.filter((i) => i.t === "stroke").length;
+
 test("a double tap on Join joins once", async () => {
   const h = host(), p = await open(h, { joined: false });
   p.$("name").value = "Ana"; p.$("code").value = "ABCD-EFGH-JKMN";
@@ -100,4 +102,22 @@ test("what the host changes about the board itself shows: its pages, name and pa
   await until(() => p.tool("Between"), "the new page has no button");
   assert.equal(p.tool("Two").getAttribute("aria-pressed"), "true", "the page in front is another one now");
   assert.equal(p.$("title").textContent, "New name");
+});
+
+test("what was drawn while the host was away is there after a reload, and goes when it answers", async () => {
+  const h = host({ items: [line("a")] }), p = await open(h);
+  h.down = true;
+  p.draw(100);
+  await sleep(400);
+  p.page.fire("pagehide");
+  h.board.items = [line("a"), line("host", 9)]; h.board.updatedAt = 7; h.down = false;
+  const again = await open(h, p);
+  await until(() => h.saves.length, "the stroke is lost");
+  assert.equal(strokes(h.board.items), 3);
+  assert.equal(strokes(again.items()), 3);
+  // Nothing waits any more: another reload draws nothing twice.
+  again.page.fire("pagehide");
+  await open(h, again);
+  await sleep(300);
+  assert.equal(strokes(h.board.items), 3);
 });

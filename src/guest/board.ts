@@ -4,7 +4,7 @@
 // (src/lib/boardLive.ts); undo takes back only the guest's own edits. A guest's token works on
 // /api/guest/… only.
 import { bounds, cleanItems, undrawn, eraseAt, fitView, hits, inlineTex, moveItem, toBoard, zoomAt, type View } from "@/lib/board";
-import { isUnreachable, LiveSync, merge3, personColour, withIds } from "@/lib/boardLive";
+import { isUnreachable, LiveSync, merge3, mergePages, personColour, sameList, withIds } from "@/lib/boardLive";
 import { joinPages, newPageId, normPages, splitPages, type BoardPage } from "@/lib/boardPages";
 import { paintItem, paintPaper } from "@/components/Board/paint";
 import { paintCursors, throttleLast, type SeenCursor } from "@/components/Board/livePaint";
@@ -439,6 +439,24 @@ function wear(b: { title: string; paper: BoardPaper }) {
   paper = b.paper;
 }
 
+/** What the host hasn't got yet outlives this page in its tab: a reload, a tab the browser cleared, a chat opened while the host is away. */
+const UNSENT = "mzGuestUnsent";
+function keepUnsent() {
+  if (!token || !me.id) return; // not open yet: what is kept waits to be put back
+  const sent = !me.canEdit || (sameList(items, sync.base) && JSON.stringify(pages) === JSON.stringify(sync.basePages));
+  try { if (sent) sessionStorage.removeItem(UNSENT); else sessionStorage.setItem(UNSENT, JSON.stringify({ me: me.id, items: withIds(items), pages, base: sync.base, basePages: sync.basePages })); } catch { /* too big, or a private window */ }
+}
+/** Put back what `keepUnsent` kept, merged like any save. */
+function bringBack() {
+  try {
+    const k = JSON.parse(sessionStorage.getItem(UNSENT) ?? "null");
+    if (k?.me !== me.id || !me.canEdit) return;
+    items = merge3(k.base, k.items, items);
+    pages = mergePages(k.basePages, k.pages, pages);
+    sync.save();
+  } catch { /* none */ }
+}
+
 let odd: BoardItem[] = []; // what this page can't draw: part of every save, so drawing here deletes none of it
 async function loadBoard(first = false) {
   const v = await readBoard();
@@ -449,7 +467,7 @@ async function loadBoard(first = false) {
   sync.reset(fresh, ps, v.board.updatedAt);
   items = fresh;
   pages = ps;
-  if (first) { const c = cv(); view = fitView(pageItems(), c.clientWidth, c.clientHeight, 60, 1); standAgain(); }
+  if (first) { bringBack(); const c = cv(); view = fitView(pageItems(), c.clientWidth, c.clientHeight, 60, 1); standAgain(); }
   renderPeople(v.people);
   renderTools();
   redraw();
@@ -519,6 +537,7 @@ function ended() {
   closeOffer();
   token = "";
   store(null);
+  try { sessionStorage.removeItem(UNSENT); } catch { /* none kept */ }
   $("room").classList.add("hidden");
   $("join").classList.add("hidden");
   $("ended").classList.remove("hidden");
@@ -582,7 +601,8 @@ function setup() {
   // A chat's link opened, or a chat ended, in another tab of this browser.
   addEventListener("storage", (e) => { if (e.key === CHATS && sync) void readBoard().then(redraw, () => {}); });
   // Nothing of a chat waits in the browser's memory for its Back button; coming back that way starts afresh.
-  addEventListener("pagehide", () => { cards?.drop(); cards = null; });
+  addEventListener("pagehide", () => { keepUnsent(); cards?.drop(); cards = null; });
+  document.addEventListener("visibilitychange", keepUnsent); // a phone may clear a hidden tab without another word
   addEventListener("pageshow", (e) => { if (e.persisted) location.reload(); });
   $("offer").onsubmit = (e) => void useLink(e);
   $("offerX").onclick = closeOffer;
