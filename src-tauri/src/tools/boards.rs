@@ -427,8 +427,9 @@ pub fn read_text_named(b: &boards::Board, cards: &HashMap<String, String>) -> St
     out
 }
 
-/// The revisions each chat has seen of each board: the one it last read, then those its own checked edits made after it,
-/// so a revision it was told earlier in that chain still stands (nobody else changed the board in between).
+/// The revisions each chat has seen of each board: the one it last read, then those its own changes made after it, so a
+/// revision it was told earlier in that chain still stands (nobody else changed the board in between, and every item it
+/// read has the number it had).
 static LAST_READ: std::sync::Mutex<Option<std::collections::HashMap<(String, String), Vec<i64>>>> = std::sync::Mutex::new(None);
 
 fn note_read(chat_id: &str, board_id: &str, rev: i64) {
@@ -437,6 +438,11 @@ fn note_read(chat_id: &str, board_id: &str, rev: i64) {
 
 fn note_own_edit(chat_id: &str, board_id: &str, rev: i64) {
     if let Some(v) = LAST_READ.lock().unwrap().get_or_insert_with(Default::default).get_mut(&(chat_id.to_string(), board_id.to_string())) { v.push(rev); }
+}
+
+/// The numbers the chat read name other items now: it has to read the board again before it uses one.
+fn forget_read(chat_id: &str, board_id: &str) {
+    LAST_READ.lock().unwrap().get_or_insert_with(Default::default).remove(&(chat_id.to_string(), board_id.to_string()));
 }
 
 fn chain(chat_id: &str, board_id: &str) -> Vec<i64> {
@@ -964,37 +970,50 @@ fn repin(all: &[Value], edits: &[Value], pinned: &[Value]) -> Result<Vec<Value>,
 }
 
 pub async fn add_graph(db: &SqlitePool, board_id: &str, g: &Graph, marks: &[Value], page: usize) -> AppResult<(boards::Board, usize)> {
-    let (b, added, _) = add_graph_edits(db, board_id, g, marks, &[], None, page).await?;
+    let (b, added, ..) = add_graph_edits(db, board_id, g, marks, &[], None, page).await?;
     Ok((b, added))
 }
 
-/// `add_graph` after applying `edits` to what is there; returns the board, items added, items edited (or deleted).
-pub async fn add_graph_edits(db: &SqlitePool, board_id: &str, g: &Graph, marks: &[Value], edits: &[Value], revision: Option<i64>, page: usize) -> AppResult<(boards::Board, usize, usize)> {
+/// `add_graph` after applying `edits` to what is there; returns the board, items added, items edited (or deleted), and the
+/// revision this landed on. `revision`: what the numbers in `edits` and at the ends of edges were read from.
+pub async fn add_graph_edits(db: &SqlitePool, board_id: &str, g: &Graph, marks: &[Value], edits: &[Value], revision: Option<i64>, page: usize) -> AppResult<(boards::Board, usize, usize, i64)> {
+    // The ends of edges that are items on the board already ("#3").
+    let ends: Vec<Value> = g.edges.iter().flat_map(|e| [&e.from, &e.to]).filter(|k| !g.nodes.iter().any(|n| n.id == **k)).map(|k| json!({ "item": k })).collect();
+    let named: Vec<Value> = edits.iter().chain(&ends).cloned().collect();
+    let mut on_page: Option<String> = None; // the page meant, by its id: pages may move too
     // Read, add, save naming what was read (`baseRev`): if someone saved in between (a shared board), read again.
-    let mut pinned: Option<Vec<Value>> = None; // the items the edits meant, as first read: a retry finds them again, never by number
+    let mut pinned: Option<Vec<Value>> = None; // the items the edits and edges meant, as first read: a retry finds them again, never by number
     for _ in 0..6 {
         let b = boards::get(db, board_id).await?;
-        if pinned.is_none() && !edits.is_empty() && revision.is_some_and(|r| r != b.updated_at) {
+        if pinned.is_none() && !named.is_empty() && revision.is_some_and(|r| r != b.updated_at) {
             return Err(AppError::Invalid("The board changed since you read it; read it again (board_read) and repeat the edit".into()));
         }
         let ids = page_ids(&b.pages);
+        let page = match &on_page { Some(p) => ids.iter().position(|i| i == p), None => (page == 0 || page < ids.len()).then_some(page) };
+        let page = page.ok_or_else(|| AppError::Invalid("That page is no longer on the board; read it again (board_read)".into()))?;
+        on_page = ids.get(page).cloned();
         let mut all: Vec<Value> = b.items.clone().and_then(|v| v.as_array().cloned()).unwrap_or_default();
         let here: Vec<Value> = all.iter().filter(|i| page_of(i, &ids) == page).cloned().collect();
         let resolved = match &pinned {
             None => {
-                pinned = Some(edits.iter().map(|e| item_ref(&s(e, "item")).and_then(|i| all.get(i).cloned()).unwrap_or(Value::Null)).collect());
-                edits.to_vec()
+                pinned = Some(named.iter().map(|e| item_ref(&s(e, "item")).and_then(|i| all.get(i).cloned()).unwrap_or(Value::Null)).collect());
+                named.clone()
             }
-            Some(p) => repin(&all, edits, p).map_err(AppError::Invalid)?,
+            Some(p) => repin(&all, &named, p).map_err(AppError::Invalid)?,
         };
-        let gone = apply_edits(&mut all, &resolved).map_err(AppError::Invalid)?;
+        let (edits, ends_now) = resolved.split_at(edits.len());
+        if let Some(e) = ends_now.iter().find(|e| item_ref(&s(e, "item")).map_or(true, |i| i >= all.len())) {
+            return Err(AppError::Invalid(format!("{}: there is no such item on this board (it has {})", s(e, "item"), all.len())));
+        }
+        let gone = apply_edits(&mut all, edits).map_err(AppError::Invalid)?;
         let mut added = if g.nodes.is_empty() { vec![] } else { graph_items(g, &here) };
         // An edge may end at an item already on the board ("#3"): joined to it by id, the item given one if it had none.
         let nodes_at = |k: &str| g.nodes.iter().position(|n| n.id == k);
+        let item_at = |k: &str| ends.iter().position(|e| e["item"] == k).and_then(|i| item_ref(ends_now[i]["item"].as_str()?));
         for e in &g.edges {
             let end = |k: &str, all: &mut Vec<Value>, added: &[Value]| -> Option<([f64; 4], String, String)> {
                 if let Some(i) = nodes_at(k) { let it = &added[i]; return Some((rect_of(it)?, it["k"].as_str().unwrap_or("").into(), it["id"].as_str()?.into())); }
-                let it = all.get_mut(item_ref(k)?)?;
+                let it = all.get_mut(item_at(k)?)?;
                 let r = rect_of(it)?;
                 if it["id"].as_str().is_none() { it["id"] = json!(new_id()); }
                 Some((r, it["k"].as_str().unwrap_or("").into(), it["id"].as_str()?.into()))
@@ -1010,7 +1029,7 @@ pub async fn add_graph_edits(db: &SqlitePool, board_id: &str, g: &Graph, marks: 
         crate::handover::gate(b.items.as_ref().unwrap_or(&Value::Null), &mut all); // an agent's arrow is a line until the owner connects it
         match boards::update(db, board_id, &json!({ "items": all, "baseRev": b.updated_at, "knows": ["chat"] })).await {
             Err(AppError::Conflict(_)) => continue,
-            r => return Ok((r?, n, edits.len())),
+            r => return Ok((r?, n, edits.len(), b.updated_at)),
         }
     }
     Err(AppError::Conflict(boards::STALE.into()))
@@ -1035,22 +1054,42 @@ pub async fn write_cards_check(db: &SqlitePool, chat_id: &str, args: &Value) -> 
         return Some("a shared board's chat can't put chats, widgets, windows or notebooks on it: nothing of a chat reaches its guests".into());
     }
     if let Some(e) = widgets.iter().find_map(|w| boards::widget_filter(w["kind"].as_str().unwrap_or(""), &w["filter"]).err()) { return Some(e); }
-    if let Some(e) = windows.iter().find_map(|w| { let t = w["tab"].as_str().unwrap_or(""); if t.starts_with("chat:") { None } else { boards::window_tab(t, w["chat"].as_str().unwrap_or("")).err() } }) { return Some(e); }
-    cards.iter().any(|c| c["chat"].as_str().filter(|c| !c.is_empty()).is_none()).then(|| "every card needs the chat's id in `chat`".into())
+    if cards.iter().any(|c| c["chat"].as_str().filter(|c| !c.is_empty()).is_none()) { return Some("every card needs the chat's id in `chat`".into()); }
+    // Looked up before anything is drawn: tried again after an error half way, the first half would be there twice.
+    let chats = cards.iter().map(|c| (format!("chat:{}", s(c, "chat")), String::new()));
+    for (tab, chat) in windows.iter().map(|w| (s(w, "tab"), s(w, "chat"))).chain(chats) {
+        if let Err(e) = boards::window_there(db, &tab, &chat).await { return Some(e.to_string()); }
+    }
+    for n in books {
+        if let Err(e) = crate::notebook::placeable(db, n).await { return Some(e.to_string()); }
+    }
+    None
 }
 
-/// The page `want` names (from 0), added to the board when it is the one after the last.
-async fn open_page(db: &SqlitePool, id: &str, want: &Value) -> Result<usize, String> {
+/// The page `want` names (from 0), added to the board when it is a new name. `seen`: see `set_on`.
+async fn open_page(db: &SqlitePool, id: &str, want: &Value, seen: &mut Option<i64>) -> Result<usize, String> {
     if want.is_null() { return Ok(0); }
+    let mut page = 0;
+    set_on(db, id, seen, |cur| {
+        let (at, new_pages) = resolve_page(&cur.pages, want)?;
+        page = at;
+        Ok(new_pages.map(|np| json!({ "pages": np })))
+    }).await?;
+    Ok(page)
+}
+
+/// Writes what `change` makes of the board as it is now, if anything. A `seen` revision that was the board's until then is
+/// the one after: no item moved.
+async fn set_on(db: &SqlitePool, id: &str, seen: &mut Option<i64>, mut change: impl FnMut(&boards::Board) -> Result<Option<Value>, String>) -> Result<(), String> {
     let mut tries = 0;
     loop {
         let cur = boards::get(db, id).await.map_err(|e| e.to_string())?;
-        let (page, new_pages) = resolve_page(&cur.pages, want)?;
-        let Some(np) = new_pages else { return Ok(page) };
-        match boards::update(db, id, &json!({ "pages": np, "baseRev": cur.updated_at })).await {
-            Err(AppError::Conflict(_)) if tries < 12 => tries += 1, // someone drew: the page is added to what is there now
+        let Some(mut body) = change(&cur)? else { return Ok(()) };
+        body["baseRev"] = json!(cur.updated_at);
+        match boards::update(db, id, &body).await {
+            Err(AppError::Conflict(_)) if tries < 12 => tries += 1, // someone drew: again, on what is there now
             Err(e) => return Err(e.to_string()),
-            Ok(_) => return Ok(page),
+            Ok(b) => { if *seen == Some(cur.updated_at) { *seen = Some(b.updated_at); } return Ok(()) }
         }
     }
 }
@@ -1119,7 +1158,11 @@ async fn write_on(args: &Value, db: &SqlitePool, chat_id: &str) -> AppResult<Res
     }
     let marks = match marks_items(args["marks"].as_array().map(Vec::as_slice).unwrap_or(&[])) { Ok(m) => m, Err(e) => return err(&e) };
     let edits = args["edits"].as_array().cloned().unwrap_or_default();
-    if !edits.is_empty() && args["board_id"].as_str().filter(|i| !i.is_empty()).is_none() { return err("edits need a board_id: read the board first"); }
+    let on_board = args["board_id"].as_str().filter(|i| !i.is_empty());
+    // Items of the board are named by number, in an edit or at an arrow's end.
+    let names = !edits.is_empty() || g.edges.iter().any(|e| [&e.from, &e.to].iter().any(|k| !g.nodes.iter().any(|n| n.id == **k)));
+    if names && on_board.is_none() { return err("edits, and edges to items by number, need a board_id: read the board first"); }
+    if on_board.is_none() { if let Err(e) = resolve_page(&json!([]), &args["page"]) { return err(&e); } }
     if edits.len() > MAX_NODES { return err(&format!("at most {MAX_NODES} edits a call")); }
     let cards = args["cards"].as_array().cloned().unwrap_or_default();
     let widgets = args["widgets"].as_array().cloned().unwrap_or_default();
@@ -1128,28 +1171,24 @@ async fn write_on(args: &Value, db: &SqlitePool, chat_id: &str) -> AppResult<Res
     if let Some(e) = write_cards_check(db, chat_id, args).await { return err(&e); }
     if g.nodes.is_empty() && marks.is_empty() && g.edges.is_empty() && edits.is_empty() && cards.is_empty() && widgets.is_empty() && windows.is_empty() && books.is_empty() { return err("nothing to do: give nodes, mermaid, edges, marks, edits, cards, widgets, windows or notebooks"); }
     if g.nodes.len() > MAX_NODES || g.edges.len() > MAX_EDGES { return err(&format!("at most {MAX_NODES} nodes and {MAX_EDGES} edges a call")); }
-    let (id, created) = match args["board_id"].as_str().filter(|i| !i.is_empty()) {
-        Some(id) => (id.to_string(), false),
+    // `seen`: the revision the chat's numbers were read from. One from earlier in its own chain of changes still stands.
+    let (id, created, mut seen) = match on_board {
+        Some(id) => (id.to_string(), false, args["revision"].as_i64().filter(|r| !chain(chat_id, id).contains(r)).or_else(|| last_read(chat_id, id))),
         None => {
             let title = args["title"].as_str().filter(|t| !t.trim().is_empty());
             let Some(title) = title else { return err("give board_id, or title for a new board") };
             let project: Option<(Option<String>,)> = sqlx::query_as("SELECT project_id FROM chats WHERE id = ?").bind(chat_id).fetch_optional(db).await?;
-            (boards::create(db, &json!({ "title": title, "projectId": project.and_then(|p| p.0) })).await?.id, true)
+            let b = boards::create(db, &json!({ "title": title, "projectId": project.and_then(|p| p.0) })).await?;
+            (b.id, true, Some(b.updated_at))
         }
     };
+    if names && seen.is_none() { return err("read the board first (board_read), then repeat the edit"); }
     if args.get("unit").is_some() || args.get("scale").is_some() {
-        if let Err(e) = boards::update(db, &id, &json!({ "unit": args["unit"], "scale": args["scale"] })).await { return err(&e.to_string()); }
+        if let Err(e) = set_on(db, &id, &mut seen, |_| Ok(Some(json!({ "unit": args["unit"], "scale": args["scale"] })))).await { return err(&e); }
     }
-    let page = match open_page(db, &id, &args["page"]).await { Ok(p) => p, Err(e) => return err(&e) };
-    let mut revision = args["revision"].as_i64();
-    if !edits.is_empty() && revision.is_none() {
-        revision = last_read(chat_id, &id);
-        if revision.is_none() { return err("read the board first (board_read), then repeat the edit"); }
-    }
-    // A revision from earlier in this chat's own chain of edits still stands.
-    if !edits.is_empty() && revision.is_some_and(|r| chain(chat_id, &id).contains(&r)) { revision = last_read(chat_id, &id); }
+    let page = match open_page(db, &id, &args["page"], &mut seen).await { Ok(p) => p, Err(e) => return err(&e) };
     let drawn = !(g.nodes.is_empty() && marks.is_empty() && g.edges.is_empty() && edits.is_empty());
-    let (mut after, mut added, edited) = match if drawn { add_graph_edits(db, &id, &g, &marks, &edits, revision, page).await } else { boards::get(db, &id).await.map(|b| (b, 0, 0)) } {
+    let (mut after, mut added, edited, on) = match if drawn { add_graph_edits(db, &id, &g, &marks, &edits, seen.filter(|_| names), page).await } else { boards::get(db, &id).await.map(|b| { let on = b.updated_at; (b, 0, 0, on) }) } {
         Ok(r) => r,
         Err(e) => return err(&e.to_string()),
     };
@@ -1185,9 +1224,19 @@ async fn write_on(args: &Value, db: &SqlitePool, chat_id: &str) -> AppResult<Res
             Err(e) => return err(&e.to_string()),
         }
     }
-    if !cards.is_empty() || !widgets.is_empty() || !windows.is_empty() || !books.is_empty() { after = match boards::get(db, &id).await { Ok(b) => b, Err(e) => return err(&e.to_string()) }; }
-    if !edits.is_empty() { note_own_edit(chat_id, &id, after.updated_at); }
-    let out = json!({ "board_id": id, "tab": format!("board:{id}"), "created": created, "added_items": added, "edited_items": edited, "nodes": g.nodes.len(), "edges": g.edges.len(), "marks": marks.len(), "calc": args["marks"].as_array().into_iter().flatten().filter(|m| m["type"] == "calc").flat_map(|m| crate::calc::lines(&s(m, "text"))).filter(|l| l["out"] != "" || l.get("err").is_some()).collect::<Vec<_>>(), "not_carried_over": g.dropped, "revision": after.updated_at });
+    // The numbers it read stand while each item it read is where it was: nothing deleted, and nobody else's change under or between.
+    let mut stands = seen == Some(on) && !edits.iter().any(|e| e["delete"] == true);
+    let placed = cards.len() + widgets.len() + windows.len() + books.len();
+    if placed > 0 {
+        let b = match boards::get(db, &id).await { Ok(b) => b, Err(e) => return err(&e.to_string()) };
+        let list = |b: &boards::Board| b.items.as_ref().and_then(Value::as_array).cloned().unwrap_or_default();
+        let (was, now) = (list(&after), list(&b));
+        stands &= now.len() == was.len() + placed && now.starts_with(&was);
+        after = b;
+    }
+    if stands { note_own_edit(chat_id, &id, after.updated_at); } else { forget_read(chat_id, &id); }
+    let mut out = json!({ "board_id": id, "tab": format!("board:{id}"), "created": created, "added_items": added, "edited_items": edited, "nodes": g.nodes.len(), "edges": g.edges.len(), "marks": marks.len(), "calc": args["marks"].as_array().into_iter().flatten().filter(|m| m["type"] == "calc").flat_map(|m| crate::calc::lines(&s(m, "text"))).filter(|l| l["out"] != "" || l.get("err").is_some()).collect::<Vec<_>>(), "not_carried_over": g.dropped, "revision": stands.then_some(after.updated_at) });
+    if !stands { out["note"] = json!("The items' numbers (#n) may have changed: read the board (board_read) before you name one again."); }
     Ok(Ok(Written { after, added, page, created, out }))
 }
 
@@ -1340,7 +1389,7 @@ mod tests {
             edges: vec![Edge { from: "n1".into(), to: "n2".into(), label: String::new(), arrow: true, elbow: false }], ..Default::default() };
         add_graph(pool, &b.id, &g, &[], 0).await.unwrap().0
     }
-    async fn edit(pool: &SqlitePool, id: &str, edits: Value) -> AppResult<(boards::Board, usize, usize)> {
+    async fn edit(pool: &SqlitePool, id: &str, edits: Value) -> AppResult<(boards::Board, usize, usize, i64)> {
         add_graph_edits(pool, id, &Graph::default(), &[], edits.as_array().unwrap(), None, 0).await
     }
 
@@ -1350,17 +1399,17 @@ mod tests {
         sqlx::migrate!("./migrations").run(&pool).await.unwrap();
         let b = four_boxes(&pool).await;
         assert_eq!(b.items.as_ref().unwrap().as_array().unwrap().len(), 5);
-        let (a, added, edited) = edit(&pool, &b.id, json!([{ "item": "#1", "color": "red", "text": "Pay" }, { "item": "#2", "dy": 100 }])).await.unwrap();
+        let (a, added, edited, _) = edit(&pool, &b.id, json!([{ "item": "#1", "color": "red", "text": "Pay" }, { "item": "#2", "dy": 100 }])).await.unwrap();
         let items = a.items.unwrap();
         assert_eq!((added, edited, items.as_array().unwrap().len()), (0, 2, 5), "nothing was drawn on top");
         assert_eq!((items[1]["f"].as_str(), items[1]["s"].as_str()), (Some("#fecaca"), Some("Pay")));
         let arrow = &items[4];
         assert!(num(arrow, "y2") > 50.0, "the arrow's end moved down with #2: {arrow}");
         assert!(read_text(&boards::get(&pool, &b.id).await.unwrap()).contains("#1 rect [#fecaca]"));
-        let (a, _, _) = edit(&pool, &b.id, json!([{ "item": "#2", "delete": true }])).await.unwrap();
+        let (a, ..) = edit(&pool, &b.id, json!([{ "item": "#2", "delete": true }])).await.unwrap();
         let items = a.items.unwrap();
         assert_eq!(items.as_array().unwrap().len(), 3, "#2 and its arrow are gone");
-        let (a, _, _) = edit(&pool, &b.id, json!([{ "item": "#0", "x": 10, "y": 20, "w": 300 }])).await.unwrap();
+        let (a, ..) = edit(&pool, &b.id, json!([{ "item": "#0", "x": 10, "y": 20, "w": 300 }])).await.unwrap();
         assert_eq!((num(&a.items.as_ref().unwrap()[0], "x1"), num(&a.items.as_ref().unwrap()[0], "x2")), (10.0, 310.0));
     }
 
@@ -1388,7 +1437,7 @@ mod tests {
         let mut items = b.items.unwrap().as_array().unwrap().clone();
         items.push(json!({ "t": "text", "x": 0, "y": 400, "s": "late", "c": "ink", "size": 16 }));
         boards::update(&pool, &b.id, &json!({ "items": items })).await.unwrap();
-        let (a, _, _) = edit(&pool, &b.id, json!([{ "item": "#3", "color": "green" }])).await.unwrap();
+        let (a, ..) = edit(&pool, &b.id, json!([{ "item": "#3", "color": "green" }])).await.unwrap();
         let items = a.items.unwrap();
         assert_eq!((items.as_array().unwrap().len(), items[3]["f"].as_str(), items[5]["s"].as_str()), (6, Some("#bbf7d0"), Some("late")));
         // A save naming an old revision is refused, as the loop relies on.
@@ -1413,7 +1462,7 @@ mod tests {
         // The stale-retry path: first attempt pins #1 (Box 1) by its id; if the board moves under it, the retry finds Box 1 where it is now.
         let items = boards::get(&pool, &b.id).await.unwrap().items.unwrap();
         let box1 = items.as_array().unwrap().iter().position(|i| i["s"] == "Box 1").unwrap();
-        let (a, _, _) = add_graph_edits(&pool, &b.id, &g, &[], red(&format!("#{box1}")).as_array().unwrap(), None, 0).await.unwrap();
+        let (a, ..) = add_graph_edits(&pool, &b.id, &g, &[], red(&format!("#{box1}")).as_array().unwrap(), None, 0).await.unwrap();
         assert_eq!(a.items.unwrap().as_array().unwrap().iter().filter(|i| i.get("f").is_some()).map(|i| s(i, "s")).collect::<Vec<_>>(), vec!["Box 1"]);
     }
 
@@ -1575,8 +1624,9 @@ mod tests {
         let b = boards::create(&pool, &json!({ "title": "R" })).await.unwrap();
         let (lines, _) = boards::drawn_during(&pool, &b.id, async {
             for n in 0..6 {
+                let (mut a, mut c) = (None, None);
                 let (one, two) = (json!(format!("Mine {n}")), json!(format!("Theirs {n}")));
-                let (x, y) = tokio::join!(open_page(&pool, &b.id, &one), open_page(&pool, &b.id, &two));
+                let (x, y) = tokio::join!(open_page(&pool, &b.id, &one, &mut a), open_page(&pool, &b.id, &two, &mut c));
                 assert_ne!(x.unwrap(), y.unwrap());
             }
         }).await;
