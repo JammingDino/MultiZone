@@ -19,6 +19,7 @@
 // size once the view is still it becomes real (components/Chat/ChatPanel WindowInCard, through the same portal as a chat),
 // sharing the `gridLiveWindows` places with the chats in use; it takes the pointer and the keys only once clicked into.
 import { cardScale, useApp, type StreamingState, type ThemePrefs } from "@/store/app";
+import { phoneNow } from "@/lib/mobileLayout";
 import { isLockedNow, useChatLocks } from "@/lib/chatLock";
 import * as api from "@/lib/tauri";
 import { isNotFound } from "@/lib/goneIsDone";
@@ -1469,7 +1470,7 @@ export class ChatCards {
   private makeWin(key: string, it: BoardWindow, z: number): WinEl {
     const e = el("div", "mz-gc mz-wn"), head = el("div", "mz-gc-head"), icon = el("span", "mz-wg-icon"), title = el("span", "mz-gc-title"), sub = el("span", "mz-wn-sub"), pic = el("div", "mz-wn-pic");
     icon.setAttribute("aria-hidden", "true");
-    const open = el("button", "mz-gc-open"); open.type = "button"; open.title = "Open beside the board"; open.setAttribute("aria-label", "Open beside the board");
+    const open = el("button", "mz-gc-open"); open.type = "button"; open.title = phoneNow() ? "Open the chat" : "Open beside the board"; open.setAttribute("aria-label", open.title);
     open.innerHTML = OPEN_ICON;
     const w: WinEl = { key, it, z, el: e, title, sub, pic, L: null, lv: -1, sw: 0, sh: 0, covered: false, drawn: "", shot: -1 };
     open.addEventListener("click", (ev) => { ev.stopPropagation(); if (this.canShow(w.it)) this.opts.openTab?.(w.it.tab, w.it.chat ?? ""); });
