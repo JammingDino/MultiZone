@@ -197,7 +197,7 @@ fn refusal(method: &str, path: &str) -> Option<&'static str> {
         "stop" if p.starts_with("/api/trigger-runs/") => {
             Some("stopping an automation's run is the user's to say: tell them it is going, and they press Stop on it")
         }
-        "fire" if p.starts_with("/api/triggers/") => {
+        _ if p.starts_with("/api/triggers/") && last == "fire" || p.starts_with("/api/hooks/") => {
             Some("running an automation spends and may send or write, which is the user's to say: tell them it is ready, and they press Run once on its board or Run now in Settings → Automations")
         }
         "answer" if p.starts_with("/api/trigger-runs/") => {

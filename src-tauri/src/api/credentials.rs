@@ -936,7 +936,7 @@ mod tests {
     #[tokio::test]
     async fn an_agent_resumes_a_goal_under_its_cap() {
         let db = db().await;
-        sqlx::query("INSERT INTO goals (id, title, description, folder, base_branch, goal_branch, cap_usd, status, created_at) VALUES ('g', 'G', 'd', '', '', '', 5, 'capped', 0), ('any', 'G', 'd', '', '', '', NULL, 'paused', 0)").execute(&db).await.unwrap();
+        sqlx::query("INSERT INTO goals (id, title, description, folder, base_branch, goal_branch, cap_usd, status, created_at, updated_at) VALUES ('g', 'G', 'd', '', '', '', 5, 'capped', 0, 0), ('any', 'G', 'd', '', '', '', NULL, 'paused', 0, 0)").execute(&db).await.unwrap();
         for (id, asked, ok) in [("g", None, true), ("g", Some(5.0), true), ("g", Some(2.0), true), ("g", Some(5.5), false), ("any", Some(9.0), true)] {
             assert_eq!(goal_resumed(&db, id, asked).await.is_ok(), ok, "{id} {asked:?}");
         }
