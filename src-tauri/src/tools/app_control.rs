@@ -249,28 +249,51 @@ pub async fn read(args: &Value, ctx: &EngineCtx, sink: &StreamSink) -> AppResult
 }
 
 pub async fn control(args: &Value, ctx: &EngineCtx, sink: &StreamSink, agent: &FromAgent, alone: bool) -> AppResult<String> {
+    match prepare(args, ctx, agent, alone).await {
+        Ok((method, path, body)) => call(ctx, sink, agent, &method, &path, body).await,
+        Err(refused) => Ok(refused),
+    }
+}
+
+/// The result of an `app_control` call that can only be refused, whatever the user presses: asked before its approval
+/// card, by the same code that would refuse it after. None: it may go through, so ask.
+pub async fn foreseen(args: &str, ctx: &EngineCtx, app: &tauri::AppHandle, agent: &FromAgent, alone: bool) -> Option<String> {
+    let args: Value = serde_json::from_str(args).ok()?;
+    let (method, path, body) = match prepare(&args, ctx, agent, alone).await {
+        Ok(call) => call,
+        Err(refused) => return Some(refused),
+    };
+    if let Some(refused) = barred(&method, &path, &body) {
+        return Some(refused);
+    }
+    let (status, raw) = crate::api::ask_in_process(app.clone(), ctx, agent, &method, &path, body).await.ok()?;
+    matches!(status, 400 | 403).then(|| answer(status, raw))
+}
+
+/// An `app_control` call as it goes to the API, or what it is told instead.
+async fn prepare(args: &Value, ctx: &EngineCtx, agent: &FromAgent, alone: bool) -> Result<(String, String, Option<Value>), String> {
     let method = args.get("method").and_then(|v| v.as_str()).unwrap_or("").trim().to_uppercase();
     let path = args.get("path").and_then(|v| v.as_str()).unwrap_or("").trim();
     if path.is_empty() {
-        return Ok(json!({ "error": "app_control requires a 'path'" }).to_string());
+        return Err(json!({ "error": "app_control requires a 'path'" }).to_string());
     }
     if method.is_empty() {
-        return Ok(json!({ "error": "app_control requires a 'method'" }).to_string());
+        return Err(json!({ "error": "app_control requires a 'method'" }).to_string());
     }
     if method == "GET" {
-        return Ok(json!({ "error": "use app_read for GET requests" }).to_string());
+        return Err(json!({ "error": "use app_read for GET requests" }).to_string());
     }
     let body = args.get("body").filter(|b| b.is_object()).cloned();
     let path = normalize(path);
     // A goal runs for days on its own chats, outside the automation's daily cap, so an automation
     // step may not start one (counting it would mean linking the goal's chats to the run).
     if method == "POST" && path.split(['?', '#']).next() == Some("/api/goals") && in_automation(&ctx.db, &agent.chat).await {
-        return Ok(json!({ "error": "an automation step can't start a goal: a goal's spend would sit outside the automation's daily cap" }).to_string());
+        return Err(json!({ "error": "an automation step can't start a goal: a goal's spend would sit outside the automation's daily cap" }).to_string());
     }
     if alone && runs_unfenced(&path) {
-        return Ok(json!({ "error": "a terminal opened this way runs outside the shell sandbox, so a sandboxed or unattended run can't start one or type into one; use `terminal_start` and `terminal_write`", "error_kind": "denied" }).to_string());
+        return Err(json!({ "error": "a terminal opened this way runs outside the shell sandbox, so a sandboxed or unattended run can't start one or type into one; use `terminal_start` and `terminal_write`", "error_kind": "denied" }).to_string());
     }
-    call(ctx, sink, agent, &method, &path, body).await
+    Ok((method, path, body))
 }
 
 /// The user's own terminals: what runs in one is never sandboxed.
@@ -302,17 +325,8 @@ async fn call(
     path: &str,
     body: Option<Value>,
 ) -> AppResult<String> {
-    if let Some(reason) = refusal(method, path) {
-        return Ok(json!({ "error": format!("{method} {path} is not available here: {reason}") })
-            .to_string());
-    }
-
-    // A path in the query or the body that names one of the app's own files with keys in it, whatever the route does with it.
-    let query = reqwest::Url::parse(&format!("http://app{path}"))
-        .map(|u| u.query_pairs().map(|(_, v)| Value::String(v.into_owned())).collect())
-        .unwrap_or_default();
-    if let Some(why) = crate::own_data::named_in(&json!([Value::Array(query), &body])) {
-        return Ok(json!({ "error": why }).to_string());
+    if let Some(refused) = barred(method, path, &body) {
+        return Ok(refused);
     }
 
     let (status, raw) =
@@ -321,6 +335,23 @@ async fn call(
             Err(e) => return Ok(json!({ "error": e.to_string() }).to_string()),
         };
 
+    Ok(answer(status, raw))
+}
+
+/// What a call is told before it reaches the router.
+fn barred(method: &str, path: &str, body: &Option<Value>) -> Option<String> {
+    if let Some(reason) = refusal(method, path) {
+        return Some(json!({ "error": format!("{method} {path} is not available here: {reason}") }).to_string());
+    }
+    // A path in the query or the body that names one of the app's own files with keys in it, whatever the route does with it.
+    let query = reqwest::Url::parse(&format!("http://app{path}"))
+        .map(|u| u.query_pairs().map(|(_, v)| Value::String(v.into_owned())).collect())
+        .unwrap_or_default();
+    crate::own_data::named_in(&json!([Value::Array(query), body])).map(|why| json!({ "error": why }).to_string())
+}
+
+/// The route's answer as the model reads it.
+fn answer(status: u16, raw: String) -> String {
     // Hand back parsed JSON where the route returns JSON, so the model reads a
     // structure rather than a string of one. 204 and friends carry no body.
     let parsed: Option<Value> = serde_json::from_str(&raw).ok();
@@ -335,7 +366,7 @@ async fn call(
         out["note"] =
             Value::String("call app_read \"/api/routes\" for the paths this build serves".into());
     }
-    Ok(out.to_string())
+    out.to_string()
 }
 
 #[cfg(test)]
