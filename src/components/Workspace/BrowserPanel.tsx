@@ -80,7 +80,12 @@ export function BrowserPanel({ chatId }: { chatId: string }) {
   // The page itself moves without saying so; with no browser open, the event above says when there is one.
   usePoll(refresh, view?.open ? 1000 : 10_000, inFront);
 
-  const send = (input: BrowserInput) => browserInput(chatId, input).then(refresh).catch(reportError("The browser didn't take that"));
+  // True once the page took it, so what was typed is only cleared then.
+  const send = (input: BrowserInput) =>
+    browserInput(chatId, input).then(
+      () => (void refresh(), true),
+      (e) => (reportError("The browser didn't take that")(e), false),
+    );
   const takeOver = (on: boolean) => browserTakeOver(chatId, on).then(refresh).catch(reportError(on ? "Couldn't take over the browser" : "Couldn't hand the browser back"));
 
   if (!view) return <p className="text-2xs text-[var(--color-text-muted)]">Loading…</p>;
@@ -186,7 +191,7 @@ export function BrowserPanel({ chatId }: { chatId: string }) {
           className="flex flex-wrap gap-1"
           onSubmit={(e) => {
             e.preventDefault();
-            if (text) void send({ kind: "type", text }).then(() => setText(""));
+            if (text) void send({ kind: "type", text }).then((ok) => ok && setText((t) => (t === text ? "" : t)));
           }}
         >
           <input

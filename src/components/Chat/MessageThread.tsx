@@ -20,7 +20,8 @@ import { closeFind, findHits, openFind, rangesIn, stepHit, useFind } from "@/lib
 import { FromAnswer, useFrontNow, useInFront } from "@/lib/paneChat";
 import { afterPaint } from "@/lib/afterPaint";
 import { watchChat } from "@/lib/streamDrain";
-import { goalTurnNotice, systemTurnNotice } from "@/lib/systemTurn";
+import { plainReply } from "@/lib/goals";
+import { goalRetryError, goalTurnNotice, systemTurnNotice } from "@/lib/systemTurn";
 import type { ContentPart } from "@/lib/types";
 import { afterRelease, afterScroll, afterUpIntent, followNewUserMessage, showJump, takeLocalSend, type ScrollGeom } from "@/lib/stickToBottom";
 import { KeptScope } from "@/lib/kept";
@@ -809,11 +810,14 @@ const unitKey = (u: RenderUnit, i: number) => (u.type === "user" ? u.message.id 
  * message bubble at all: it has no author, nothing to copy, and nothing to edit
  * or resend.
  */
-function noticeFor(message: Message): { text: string; goal?: boolean } | null {
+function noticeFor(message: Message): { text: string; goal?: boolean; raw?: string } | null {
   try {
     const parts = JSON.parse(message.content) as ContentPart[];
     const text = systemTurnNotice(parts);
     if (text) return { text };
+    const raw = goalRetryError(parts);
+    // The reply itself is one click away; "its chat has the details" would point at this very line.
+    if (raw) return { text: `The goal asked again. The last try failed: ${plainReply(raw).replace("; its chat has the details", "")}`, raw };
     const goal = goalTurnNotice(parts);
     return goal ? { text: goal, goal: true } : null;
   } catch {
@@ -821,7 +825,13 @@ function noticeFor(message: Message): { text: string; goal?: boolean } | null {
   }
 }
 
-function SystemNotice({ text, goal, chatId }: { text: string; goal?: boolean; chatId: string }) {
+function SystemNotice({ text, goal, raw, chatId }: { text: string; goal?: boolean; raw?: string; chatId: string }) {
+  if (raw) return (
+    <details className="py-0.5 text-center text-xs text-[var(--color-text-muted)]">
+      <summary className="cursor-pointer hover:text-[var(--color-text)] coarse:min-h-11">{text} <span className="underline">Details</span></summary>
+      <pre className="mt-2 max-h-48 overflow-auto whitespace-pre-wrap break-all rounded-lg border border-[var(--color-border)] bg-[var(--color-bg)] p-2.5 text-left text-2xs">{raw}</pre>
+    </details>
+  );
   return (
     <div className="flex items-center gap-2 py-0.5 text-xs text-[var(--color-text-muted)]">
       <span className="h-px flex-1 bg-[var(--color-border)]" />

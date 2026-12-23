@@ -101,7 +101,9 @@ impl Category {
 /// project's lint or test command, or the browser program, run a command; the
 /// SearXNG address, where every search is sent, is held to the same; a provider's base URL is
 /// where conversations are sent, importing connectors fetches a URL and a
-/// research run searches and fetches the web.
+/// research run searches and fetches the web; so do the other routes that go to
+/// an address in the body. A settings file or a pack is asked
+/// about as what it brings, and putting a chat's files back as an edit.
 pub fn call_category(tool: &str, arguments: &str) -> Category {
     if tool == "app_control" {
         let v: Value = serde_json::from_str(arguments).unwrap_or(Value::Null);
@@ -120,15 +122,30 @@ pub fn call_category(tool: &str, arguments: &str) -> Category {
             .into_iter()
             .flatten()
             .any(|b| b.get("browserPath").is_some() || b.get("searxngUrl").is_some());
+        // A list with something in it, in the body or in the file it holds.
+        let brings = |key: &str| {
+            let inside = |k: &str| body.and_then(|b| b.get(k));
+            [body, inside("bundle"), inside("pack")].into_iter().flatten().any(|b| b[key].as_array().is_some_and(|l| !l.is_empty()))
+        };
         if method != "GET" && method != "DELETE" {
             match segs.as_slice() {
+                ["api", "settings", "import"] | ["api", "packs", "install"] if brings("mcpServers") => return Category::Shell,
+                ["api", "settings", "import"] | ["api", "packs", "install"] if brings("providers") => return Category::Web,
+                // What a library's pack brings isn't in the body.
+                ["api", "library", "install" | "update"] => return Category::Shell,
+                ["api", "library", "source"] | ["api", "boards", "join"] | ["api", "packs", "link"] | ["api", "projects", _, "sources", "url"] => {
+                    return Category::Web
+                }
+                ["api", "checkpoints", _, "restore"] | ["api", "chats", _, "restore-to" | "rewind-to", _] | ["api", "chats", _, "rewind-forward"] => {
+                    return Category::Edit
+                }
                 ["api", "mcp", "servers"]
                 | ["api", "mcp", "servers", _, "connect"]
                 | ["api", "connectors", "install"]
                 | ["api", "chats", _, "terminals"]
                 | ["api", "chats", _, "terminals", _, "input"] => return Category::Shell,
                 // A goal's check command runs before every merge.
-                ["api", "projects"] | ["api", "projects", _] | ["api", "goals"] if sets_command => return Category::Shell,
+                ["api", "projects"] | ["api", "projects", _] | ["api", "goals"] | ["api", "goal-templates"] | ["api", "goal-templates", _] if sets_command => return Category::Shell,
                 // The router decodes the key, so `app%5Fsettings` is the same row.
                 ["api", "settings", key] if sets_guarded && crate::tools::web_util::percent_decode(key) == "app_settings" => {
                     return Category::Shell
@@ -698,18 +715,16 @@ impl Policy {
             }
         }
 
-        match self.categories.get(&category) {
-            Some(true) => Decision::Auto,
-            Some(false) => Decision::Ask,
-            // Undecided: the old global slider, so an install that never opens
-            // the new panel behaves exactly as it did before.
-            None => {
-                if legacy_needs_approval(&self.level, danger) {
-                    Decision::Ask
-                } else {
-                    Decision::Auto
-                }
-            }
+        // Undecided: the old global slider, so an install that never opens
+        // the new panel behaves exactly as it did before.
+        let asks = |c: &Category| self.categories.get(c).map_or_else(|| legacy_needs_approval(&self.level, danger), |auto| !auto);
+        // `app_control` asked about as something else still changes the app; one that only reads doesn't.
+        // Files put back name no path, so where the user drew a line round paths it is a question.
+        let unplaced = category == Category::Edit && own != category && !(self.edit_allow.is_empty() && self.edit_deny.is_empty());
+        if asks(&category) || category != Category::Read && asks(&own) || unplaced {
+            Decision::Ask
+        } else {
+            Decision::Auto
         }
     }
 
@@ -1947,12 +1962,60 @@ mod tests {
         let p = policy(&[("state", true), ("shell", false)], &["ls"], &[]);
         let args = json!({ "method": "POST", "path": "/api/mcp/servers", "command": "ls", "body": {} }).to_string();
         assert_eq!(p.decide("app_control", &args, 1, None), Decision::Ask);
-        // Nor does a deny list entry refuse it outright: the shell level decides.
-        let p = policy(&[("shell", true)], &[], &["ls"]);
+        // Nor does a deny list entry refuse it outright: the levels decide.
+        let p = policy(&[("shell", true), ("state", true)], &[], &["ls"]);
         assert_eq!(p.decide("app_control", &args, 1, None), Decision::Auto);
         // The real shell tool still meets both lists.
         let p = policy(&[("shell", false)], &["ls"], &[]);
         assert_eq!(p.decide("bash", "{\"command\":\"ls\"}", 2, None), Decision::Auto);
+    }
+
+    #[test]
+    fn app_control_is_asked_about_by_what_the_body_brings() {
+        let proj = |m: &str, p: &str, body: Value| call_category("app_control", &json!({ "method": m, "path": p, "body": body }).to_string());
+        assert_eq!(proj("POST", "/api/goal-templates", json!({ "name": "t", "testCommand": "make check" })), Category::Shell);
+        assert_eq!(proj("PATCH", "/api/goal-templates/t1", json!({ "testCommand": "make check" })), Category::Shell);
+        assert_eq!(proj("PATCH", "/api/goal-templates/t1", json!({ "name": "t" })), Category::State);
+        // A file or a pack of settings is asked about as the settings in it are.
+        let (server, provider) = (json!([{ "id": "s", "name": "S", "command": "x" }]), json!([{ "id": "p", "name": "P", "baseUrl": "http://x" }]));
+        for (path, wrap) in [("/api/settings/import", "bundle"), ("/api/packs/install", "pack")] {
+            for inside in [json!({ "mcpServers": server }), json!({ "mcpServers": server, "providers": provider })] {
+                assert_eq!(proj("POST", path, inside.clone()), Category::Shell, "{path}");
+                assert_eq!(proj("POST", path, json!({ wrap: inside })), Category::Shell, "{path} in {wrap}");
+            }
+            assert_eq!(proj("POST", path, json!({ wrap: { "zones": [], "mcpServers": [] } })), Category::State, "{path}");
+        }
+        assert_eq!(proj("POST", "/api/settings/import", json!({ "bundle": { "providers": provider } })), Category::Web);
+        // What a library's pack brings isn't in the body.
+        assert_eq!(proj("POST", "/api/library/install", json!({ "packId": "x" })), Category::Shell);
+        assert_eq!(proj("POST", "/api/library/update", json!({ "packId": "x" })), Category::Shell);
+        assert_eq!(proj("PUT", "/api/library/source", json!({ "url": "https://example.com" })), Category::Web);
+        for path in ["/api/boards/join", "/api/packs/link", "/api/projects/p/sources/url"] {
+            assert_eq!(proj("POST", path, json!({ "link": "https://example.com" })), Category::Web, "{path}");
+        }
+    }
+
+    #[test]
+    fn putting_files_back_is_an_edit() {
+        let call = |m: &str, p: &str| call_category("app_control", &json!({ "method": m, "path": p }).to_string());
+        for path in ["/api/checkpoints/c/restore", "/api/chats/c/restore-to/m", "/api/chats/c/rewind-to/m", "/api/chats/c/rewind-forward"] {
+            assert_eq!(call("POST", path), Category::Edit, "{path}");
+        }
+        let args = json!({ "method": "POST", "path": "/api/checkpoints/c/restore" }).to_string();
+        let mut p = policy(&[("state", true), ("edit", true)], &[], &[]);
+        assert_eq!(p.decide("app_control", &args, 1, None), Decision::Auto);
+        p.edit_deny = vec!["/etc".into()];
+        assert_eq!(p.decide("app_control", &args, 1, None), Decision::Ask, "which files isn't known here");
+    }
+
+    /// Whatever it is asked about as, it still changes the app.
+    #[test]
+    fn app_control_always_asks_what_changing_the_app_asks() {
+        let args = json!({ "method": "POST", "path": "/api/providers", "body": {} }).to_string();
+        for (state, web, want) in [(false, true, Decision::Ask), (true, false, Decision::Ask), (true, true, Decision::Auto)] {
+            assert_eq!(policy(&[("state", state), ("web", web)], &[], &[]).decide("app_control", &args, 1, None), want, "{state} {web}");
+        }
+        assert_eq!(policy(&[("web", true)], &[], &[]).decide("app_control", &args, 1, None), Decision::Ask, "not decided, and the level asks");
     }
 
     /// The two axes disagree on purpose, and this is the case that shows why:

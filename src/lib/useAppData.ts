@@ -3,6 +3,7 @@ import { refreshChatsSoon, useApp } from "@/store/app";
 import * as api from "@/lib/tauri";
 import { openPacks } from "@/lib/packs";
 import { loadUiRow } from "@/lib/uiState";
+import { coalesce } from "@/lib/coalesce";
 import { createResumeGate } from "@/lib/resumeGate";
 import { planIntake, type ShareIntake } from "@/lib/shareIntake";
 import { browserRemoteOrigin, isLocalBrowser } from "@/lib/remote/transport";
@@ -15,6 +16,13 @@ import { whenSeen } from "@/lib/appActivity";
 
 let primed = false;
 const tagsSoon = whenSeen(() => useApp.getState().refreshTags());
+/** A settings row to what reads it again; a burst of writes (a slider) is read once or twice. */
+const ROWS = new Map(Object.entries({
+  theme: coalesce(() => useApp.getState().loadThemeFromBackend()),
+  app_settings: coalesce(() => useApp.getState().loadAppSettings()),
+  default_zone_id: coalesce(() => useApp.getState().loadDefaultZone()),
+  ui: coalesce(() => loadUiRow(api)),
+}));
 
 /** `main.tsx` asks before the app is mounted, so the first mount doesn't. Every later one does: pairing with another computer mounts it again. */
 export function primeAppData(): Promise<unknown> {
@@ -104,14 +112,7 @@ export function useAppData() {
   // "switch to dark mode" is a thing that happens rather than a row in the
   // database the window learns about on its next restart.
   useEffect(() => {
-    const unlisten = api.onSettingsUpdated(({ key }) => {
-      if (api.isOwnSettingsEcho(key)) return;
-      const s = useApp.getState();
-      if (key === "theme") s.loadThemeFromBackend();
-      else if (key === "app_settings") s.loadAppSettings();
-      else if (key === "default_zone_id") s.loadDefaultZone();
-      else if (key === "ui") void loadUiRow(api);
-    });
+    const unlisten = api.onSettingsUpdated(({ key }) => void ROWS.get(key)?.());
     return () => { unlisten.then((fn) => fn()); };
   }, []);
 

@@ -224,7 +224,7 @@ export function restage(chat: string) {
 
 // ── Goals on boards (step 3): each goal's detail, read once for every board that shows it and again when it changes ──
 /** `old`: it changed while no board was open, so it is read when one next shows it, not each time it changes. */
-const goals = new Map<string, { g: GoalDetail | null; gone: boolean; failed?: boolean; asked: boolean; old?: boolean }>();
+const goals = new Map<string, { g: GoalDetail | null; gone: boolean; failed?: boolean; asked: boolean; old?: boolean; again?: boolean }>();
 const goalWatch = new Set<() => void>();
 /** Goes up whenever a goal shown on a board changes: the frames' cards are laid out again. */
 let goalVer = 0;
@@ -233,7 +233,7 @@ const goalSoon = new Map<string, number>();
 function readGoal(id: string) {
   const e = goals.get(id) ?? { g: null, gone: false, asked: false };
   goals.set(id, e);
-  if (e.asked) return;
+  if (e.asked) { e.again = true; return; } // the answer on its way may be from before the change
   e.asked = true;
   e.old = false;
   api.getGoal(id).then((g) => { goals.set(id, { g, gone: false, asked: false }); }, (x) => {
@@ -242,7 +242,11 @@ function readGoal(id: string) {
     // Couldn't read it: try again by itself, or, with no board open, when one next shows it.
     if (!gone && !goalSoon.has(id)) goalSoon.set(id, window.setTimeout(() => { goalSoon.delete(id); if (goalWatch.size) readGoal(id); else goals.delete(id); }, 4000));
   })
-    .finally(() => { goalVer++; goalWatch.forEach((f) => f()); });
+    .finally(() => {
+      if (e.old) goals.get(id)!.old = true; // changed, while out, with nobody looking
+      goalVer++; goalWatch.forEach((f) => f());
+      if (e.again) readGoal(id);
+    });
 }
 /** The goals that changed while nobody could see the window. */
 const goalsBack = whenSeen(() => { if (goalWatch.size) goals.forEach((e, id) => { if (e.old) readGoal(id); }); });
@@ -260,16 +264,20 @@ export function goalFor(id: string): { g: GoalDetail | null; gone: boolean; fail
 }
 
 // ── The week's goal numbers on boards: read once for every widget that shows them, again when a goal changes ──
-const weeks = new Map<string, { s: WeekSummary | null; asked: boolean; old?: boolean }>();
+const weeks = new Map<string, { s: WeekSummary | null; asked: boolean; old?: boolean; again?: boolean }>();
 const weekWatch = new Set<() => void>();
 let weekOff: Promise<() => void> | null = null, weekSoon = 0;
 function readWeek(goal: string) {
   const e = weeks.get(goal) ?? { s: null, asked: false };
   weeks.set(goal, e);
-  if (e.asked) return;
+  if (e.asked) { e.again = true; return; }
   e.asked = true;
   e.old = false;
-  api.goalsWeek(undefined, goal || undefined).then((s) => { weeks.set(goal, { s, asked: false }); }, () => { weeks.set(goal, { s: e.s, asked: false }); }).finally(() => weekWatch.forEach((f) => f()));
+  api.goalsWeek(undefined, goal || undefined).then((s) => { weeks.set(goal, { s, asked: false }); }, () => { weeks.set(goal, { s: e.s, asked: false }); }).finally(() => {
+    if (e.old) weeks.get(goal)!.old = true;
+    weekWatch.forEach((f) => f());
+    if (e.again) readWeek(goal);
+  });
 }
 function weekFor(goal: string): WeekSummary | null {
   weekOff ??= api.onGoalsChanged(whenSeen(() => { window.clearTimeout(weekSoon); weekSoon = window.setTimeout(() => { if (weekWatch.size) [...weeks.keys()].forEach(readWeek); else weeks.forEach((e) => { e.old = true; }); }, 300); }));

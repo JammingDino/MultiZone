@@ -59,11 +59,6 @@ pub struct Setting {
 /// Chats read for decisions by default: those active this recently, and every new one.
 pub const RECENT_DAYS: i64 = 14;
 
-/// Whether a chat last active at `source_at` is read for decisions.
-pub fn reads_for_facts(source_at: i64, now: i64, older: bool) -> bool {
-    older || source_at >= now - RECENT_DAYS * 86_400_000
-}
-
 impl Default for Setting {
     fn default() -> Self {
         Setting {
@@ -866,7 +861,23 @@ pub async fn search(db: &SqlitePool, http: &reqwest::Client, q: &Query) -> AppRe
             None => Vec::new(),
         };
         let semantic = semantic_order(db, http, words, &kinds, q, &project).await;
-        if semantic.is_empty() { keyword } else { knowledge::fuse(&semantic, &keyword) }
+        let found = if semantic.is_empty() { keyword } else { knowledge::fuse(&semantic, &keyword) };
+        // A chat's title is in no passage: one that holds every word comes first, as the sidebar's search finds it.
+        let stems = stems(words);
+        let mut named: Vec<i64> = if stems.is_empty() {
+            Vec::new()
+        } else {
+            let sql = format!(
+                "{} SELECT MIN(rid) FROM shown WHERE kind = 'chat'
+                    AND NOT EXISTS (SELECT 1 FROM json_each(?5) WHERE instr(lower(title), value) = 0)
+                  GROUP BY source_id ORDER BY MAX(at) DESC LIMIT ?6",
+                src_sql()
+            );
+            sqlx::query_scalar(&sql).bind(&kinds).bind(q.from).bind(q.to).bind(&project).bind(serde_json::to_string(&stems).unwrap_or_default()).bind(DEPTH).fetch_all(db).await?
+        };
+        let first: std::collections::HashSet<i64> = named.iter().copied().collect();
+        named.extend(found.into_iter().filter(|r| !first.contains(r)));
+        named
     };
     let top: Vec<i64> = order.into_iter().take(take).collect();
     if top.is_empty() {
@@ -1432,15 +1443,6 @@ mod tests {
     }
 
     #[test]
-    fn only_recent_chats_are_read_for_facts_unless_older_ones_are_asked_for() {
-        let now = 100 * 86_400_000;
-        assert!(reads_for_facts(now - 13 * 86_400_000, now, false));
-        assert!(reads_for_facts(now, now, false), "a new chat");
-        assert!(!reads_for_facts(now - 15 * 86_400_000, now, false));
-        assert!(reads_for_facts(now - 400 * 86_400_000, now, true));
-    }
-
-    #[test]
     fn short_pieces_share_a_chunk_that_points_at_the_first() {
         let c = chunk_pieces(&[p("m1", 1, "You: hello"), p("m2", 2, "Assistant: hi"), p("m3", 3, "  ")]);
         assert_eq!(c, vec![p("m1", 1, "You: hello\nAssistant: hi")]);
@@ -1504,6 +1506,38 @@ mod tests {
                 .await
                 .unwrap();
         }
+    }
+
+    #[tokio::test]
+    async fn only_recent_chats_are_read_for_facts_unless_older_ones_are_asked_for() {
+        let db = db().await;
+        ensure_project(&db).await.unwrap();
+        let day = 86_400_000;
+        for (id, age) in [("new", 0), ("recent", 13), ("old", 15)] {
+            chat(&db, id, "t", None, &[]).await;
+            sqlx::query("INSERT INTO kb_documents (id, project_id, path, title, hash, indexed_at, kind, source_id, source_at) VALUES (?1, ?2, ?1, 't', 'h', 0, 'chat', ?1, ?3)")
+                .bind(id).bind(BRAIN_ID).bind(now_ts() - age * day).execute(&db).await.unwrap();
+        }
+        let read = || async { sqlx::query_scalar::<_, String>("SELECT chat_id FROM brain_extracted ORDER BY chat_id").fetch_all(&db).await.unwrap() };
+        let mut s = Setting { quiet_minutes: 0, per_hour: 10, ..Default::default() };
+        extract_due(&db, &reqwest::Client::new(), &s).await.unwrap();
+        assert_eq!(read().await, ["new", "recent"]);
+        s.extract_older = true;
+        extract_due(&db, &reqwest::Client::new(), &s).await.unwrap();
+        assert_eq!(read().await, ["new", "old", "recent"]);
+    }
+
+    #[tokio::test]
+    async fn a_chat_is_found_by_its_title_alone() {
+        let db = db().await;
+        chat(&db, "a", "Orchard irrigation", None, &[("user", "when should the pumps run")]).await;
+        chat(&db, "b", "Orchard", None, &[("user", "apples")]).await;
+        chat(&db, "l", "Orchard irrigation accounts", None, &[("user", "private")]).await;
+        pass(&db, &reqwest::Client::new()).await.unwrap();
+        sqlx::query("UPDATE chats SET lock_kind = 'chat' WHERE id = 'l'").execute(&db).await.unwrap();
+        let hits = find(&db, "orchard irrigating").await;
+        assert_eq!(hits.iter().map(|h| h.source_id.as_str()).collect::<Vec<_>>()[0], "a", "every word in the title comes first: {hits:?}");
+        assert!(hits.iter().all(|h| h.source_id != "l"), "a locked chat's title finds nothing: {hits:?}");
     }
 
     /// Something else is writing when a changed chat is indexed: it waits its turn, and the new words are found.

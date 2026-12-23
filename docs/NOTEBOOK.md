@@ -53,6 +53,7 @@ Record a meeting (or bring in an audio file). You get the transcript with who sa
 - **`keep`** is what the card carries with it: title, length, who spoke when in 96 steps, names and the write-up, so a synced device without the recording still shows them. The words said stay in the notebook, which does not sync.
 - **An older app** keeps the card it doesn't know (`keep_unknown` in `boards.rs`): it isn't drawn there, and saving the board there doesn't lose it.
 - **Guests** see an empty box where the card is; the recording, words and write-up are not sent. Pages laid out on the board are shared with it, as before.
+- A board shared as a pack goes out without its notebooks' cards: the recording stays on this computer, and a card carries its write-up.
 - **Search** (Everything, `brain.rs`): a board's text includes its notebooks' words where they have no pages; such a line is `nb:<notebook>:<ms>` and opens the card at that line.
 
 - **Audio**: any WAV is read directly (other formats need ffmpeg, as dictation's uploads do), kept as 16 kHz mono WAV in `<data>/notebooks/<id>.wav` (about 1.9 MB a minute). A file left by a deleted board is removed at the next start.

@@ -7,6 +7,7 @@ import { convertFileSrc, invoke as shellInvoke, isTauri } from "@tauri-apps/api/
 import { noteLocalSend } from "@/lib/stickToBottom";
 import { plainGoal } from "@/lib/goals";
 import { goneIsDone, settledIsDone } from "@/lib/goneIsDone";
+import { ownWrites } from "@/lib/ownWrites";
 import type { ProcessUse } from "@/lib/idleUse";
 import type { PdfReadPage } from "@/lib/pdf";
 import type { RecEvent } from "@/lib/boardPages";
@@ -1214,33 +1215,12 @@ export const onSpeedReportRequest = (handler: (req: { id: string; check: boolean
   listen<{ id: string; check: boolean }>("speed-report-request", (e) => handler(e.payload));
 
 // Settings
-export const getSetting = (key: string) =>
-  invoke<string | null>("get_setting", { key });
-/**
- * When this window last wrote each key. The `settings-updated` event fires for
- * every write including our own, and re-reading the row behind a write the user
- * is still making (dragging a slider, typing in a field) would fight them with
- * a value one keystroke old. An echo of our own write within [`ECHO_MS`] is
- * therefore ignored — the state it would restore is the state we already have.
- */
-const lastLocalWrite = new Map<string, number>();
-const ECHO_MS = 1500;
-
-/** True when this event is this window hearing its own recent write back. */
-export function isOwnSettingsEcho(key: string): boolean {
-  const at = lastLocalWrite.get(key);
-  return at !== undefined && Date.now() - at < ECHO_MS;
-}
-
-export const setSetting = (key: string, value: string) => {
-  lastLocalWrite.set(key, Date.now());
-  return invoke<void>("set_setting", { key, value });
-};
+const rows = ownWrites();
+export const getSetting = (key: string) => rows.read(key, () => invoke<string | null>("get_setting", { key }));
+export const setSetting = (key: string, value: string) => rows.write(key, invoke<void>("set_setting", { key, value }));
 /** Merge fields into a JSON settings row (top level), returning the row as stored. */
-export const patchSetting = <T extends object>(key: string, patch: Partial<T>) => {
-  lastLocalWrite.set(key, Date.now());
-  return invoke<T>("patch_setting", { key, patch });
-};
+export const patchSetting = <T extends object>(key: string, patch: Partial<T>) =>
+  rows.write(key, invoke<T>("patch_setting", { key, patch }));
 /**
  * Emitted after any settings row is written — including by the HTTP API or the
  * `app_control` tool, which is the case this exists for. Without it a model
