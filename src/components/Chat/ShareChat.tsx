@@ -14,7 +14,7 @@ import { Modal, ModalTitle } from "@/components/common/Modal";
 import { useConfirmDelete } from "@/components/common/ConfirmDelete";
 import { PRIMARY_ACTION } from "@/lib/chrome";
 import { errorText, plainError } from "@/lib/errors";
-import { emptyAsk, fromChat, onStream, refused, sent, type HostAsk, HOST_LIMIT } from "@/lib/hostAsk";
+import { emptyAsk, onStream, refused, reread, sent, type HostAsk, HOST_LIMIT } from "@/lib/hostAsk";
 import { currentSession } from "@/lib/remote/transport";
 import { boardTab, chatTab, openBeside, openTab } from "@/lib/tabLayout";
 import type { Board, ChatShare } from "@/lib/types";
@@ -194,15 +194,15 @@ function HostAskPanel({ boardId, host, onClose }: { boardId: string; host: strin
   const [st, setSt] = useState<HostAsk>(emptyAsk);
   const [text, setText] = useState("");
   const log = useRef<HTMLDivElement>(null);
-  const reread = useCallback(() => api.getHostAgent(boardId).then(
-    (r) => setSt((s) => (s.busy && r.busy ? s : { ...fromChat(r), notice: s.notice })), // mid-answer: the stream is ahead of a read
+  const read = useCallback(() => api.getHostAgent(boardId).then(
+    (r) => setSt((s) => reread(s, r, r.messages)),
     (e) => setSt((s) => refused(s, plainError(e))),
   ), [boardId]);
   useEffect(() => {
-    void reread();
+    void read();
     const off = api.onHostAsk((e) => {
       if (e.boardId !== boardId) return;
-      if (e.ready) void reread(); // the stream came back: a `done` may have been missed
+      if (e.ready) void read(); // the stream came back: a `done` may have been missed
       else {
         setSt((s) => onStream(s, e.event));
         // No event tells a guest the host's limit stopped it: the host says when asked.
@@ -210,7 +210,7 @@ function HostAskPanel({ boardId, host, onClose }: { boardId: string; host: strin
       }
     });
     return () => { void off.then((f) => f()); };
-  }, [boardId, reread]);
+  }, [boardId, read]);
   useEffect(() => { log.current?.scrollTo({ top: log.current.scrollHeight }); }, [st.msgs]);
   const send = async () => {
     const q = text.trim();
@@ -224,10 +224,10 @@ function HostAskPanel({ boardId, host, onClose }: { boardId: string; host: strin
       }
       setText("");
       // A turn that fails before it starts says nothing on the stream: ask the host after a moment.
-      window.setTimeout(() => void reread(), 6000);
+      window.setTimeout(() => void read(), 6000);
     } catch (e) {
       setSt((s) => refused(s, plainError(e)));
-      void reread(); // "still answering" should leave the box waiting, not free
+      void read(); // "still answering" should leave the box waiting, not free
     }
   };
   return (
@@ -372,7 +372,9 @@ function ShareDialog({ chatId: key, onClose }: { chatId: string; onClose: () => 
         ) : (
           <>
             <div>
-              <div className="mb-1 text-xs text-[var(--color-text-muted)]">Send this link or code. It works for 24 hours; anyone with it can join.</div>
+              <div className="mb-1 text-xs text-[var(--color-text-muted)]">{share.share && share.share.expiresAt > Date.now()
+                ? `Send this link or code. It works until ${new Date(share.share.expiresAt).toLocaleString([], { weekday: "short", day: "numeric", month: "short", hour: "numeric", minute: "2-digit" })}; anyone with it can join.`
+                : "This link has run out, so nobody new can join with it. New link makes one for 24 hours. Guests already in stay."}</div>
               <div className="flex items-center gap-2">
                 <input readOnly value={link ?? share.path ?? ""} className={`${INPUT} min-w-0 flex-1 font-mono text-xs`} aria-label="Invite link" data-share-link onFocus={(e) => e.target.select()} />
                 <button
@@ -455,7 +457,7 @@ function ShareDialog({ chatId: key, onClose }: { chatId: string; onClose: () => 
       <div className="flex justify-end gap-2 border-t border-[var(--color-border)] px-5 py-3">
         {share?.active ? (
           <>
-            <button type="button" className={SECONDARY} disabled={busy} onClick={() => void run(() => api.updateChatShare(chatId, { newCode: true }))} title="New code: the old link stops for anyone yet to join">
+            <button type="button" className={SECONDARY} disabled={busy} onClick={() => void run(() => api.updateChatShare(chatId, { newCode: true, hours: 24 }))} title="New code: the old link stops for anyone yet to join">
               New link
             </button>
             <button type="button" className={`${SECONDARY} hover:!border-[var(--color-danger)] hover:!text-[var(--color-danger-ink)]`} disabled={busy} onClick={() => void run(() => api.endChatShare(chatId))} data-share-stop>

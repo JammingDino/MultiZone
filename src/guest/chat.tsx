@@ -6,7 +6,7 @@ import { ArrowDown, ArrowLeft, ArrowUp, ChevronDown, Moon, Sun } from "lucide-re
 import { PersonAvatar } from "@/components/Message/PersonAvatar";
 import { CHROME_QUIET, PRIMARY_ACTION } from "@/lib/chrome";
 import { GUEST_ICONS } from "@/lib/guestIcons";
-import { emptyAsk, onStream, refused, sent, type HostAsk, HOST_LIMIT } from "@/lib/hostAsk";
+import { emptyAsk, onStream, refused, reread, sent, type HostAsk, HOST_LIMIT } from "@/lib/hostAsk";
 import { plainError } from "@/lib/errors";
 import { imeEnter } from "@/lib/keyboard";
 import { paintTheme } from "@/lib/themeDom";
@@ -14,7 +14,7 @@ import type { SharePerson } from "@/lib/types";
 import type { ThemePrefs } from "@/store/app";
 import { CODE, chatWithCode, forgetChat, fromBoard, keepChat, linkCode, TOKEN } from "./chats";
 import { guestTheme, MODE, readTheme, system, THEME } from "./theme";
-import { reread, thread } from "./thread";
+import { thread } from "./thread";
 import { UnitView } from "./units";
 import { BOARD_KEY, keepWho, recall, remember, who, type Who } from "./who";
 import "@/styles.css";
@@ -261,7 +261,10 @@ function Room({ first, theme, onOut }: { first: Room; theme: ReturnType<typeof u
     // Closing the page ends the stream at once, and with it the guest's place in "who's here".
     const bye = () => es.close();
     addEventListener("pagehide", bye);
-    return () => { removeEventListener("pagehide", bye); clearTimeout(again); es.close(); };
+    // Back to a page the browser kept as it was: its stream is closed, so it starts afresh.
+    const back = (e: PageTransitionEvent) => { if (e.persisted) location.reload(); };
+    addEventListener("pageshow", back);
+    return () => { removeEventListener("pagehide", bye); removeEventListener("pageshow", back); clearTimeout(again); es.close(); };
   }, [end, reload, wear, tries]);
 
   useEffect(() => { document.title = `${room.chat.title || "Shared chat"} · shared`; }, [room.chat.title]);

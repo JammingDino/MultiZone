@@ -2,7 +2,7 @@
 // The pitfall (guest-chat-busy.test.mjs): a page left busy for good when a turn's end was never seen.
 import test from "node:test";
 import assert from "node:assert/strict";
-import { emptyAsk, fromChat, onStream, refused, sent } from "../src/lib/hostAsk.ts";
+import { emptyAsk, fromChat, onStream, refused, reread, sent } from "../src/lib/hostAsk.ts";
 
 const run = (s, evs) => evs.reduce(onStream, s);
 const answer = [
@@ -57,4 +57,20 @@ test("an empty reply of tools only is not shown, and view-only is read from the 
   const s = run(emptyAsk, [{ type: "assistant_start", messageId: "a2" }, { type: "assistant_saved", message: { id: "a2", role: "assistant", content: "" } }]);
   assert.equal(s.msgs.length, 0);
   assert.equal(fromChat({ canEdit: false, messages: [] }).canEdit, false);
+});
+
+test("a page asleep from one answer into the next has what it missed, and the new answer's words go to no other", () => {
+  const asleep = run(sent(emptyAsk), answer); // "Draw boxes." half written
+  const now = { busy: true, messages: [
+    { id: "u1", role: "user", author: "Ben", content: "What is the plan?" }, { id: "a1", role: "assistant", content: "Draw boxes. Then arrows." }, { id: "u2", role: "user", author: "Ana", content: "And after?" }] };
+  let s = reread(asleep, now, now.messages);
+  assert.deepEqual(s.msgs.map((m) => m.text), ["What is the plan?", "Draw boxes. Then arrows.", "And after?"]);
+  // Joined in the middle of an answer of two steps: the first is saved, the second's start was not seen.
+  s = reread(emptyAsk, now, now.messages.slice(0, 2));
+  s = run(s, [{ type: "token", delta: "Colour them." }, { type: "tool_call_start", name: "read" }]);
+  assert.equal(s.msgs.at(-1).text, "Draw boxes. Then arrows.");
+  s = run(s, [{ type: "assistant_saved", message: { id: "a2", role: "assistant", content: "Colour them." } }, { type: "done" }]);
+  assert.deepEqual(s.msgs.map((m) => m.text), ["What is the plan?", "Draw boxes. Then arrows.", "Colour them."]);
+  // The stream ahead of a read keeps what the read hasn't.
+  assert.deepEqual(reread(asleep, now, now.messages.slice(0, 1)).msgs.map((m) => m.text), ["What is the plan?", "Draw boxes."]);
 });

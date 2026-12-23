@@ -10,10 +10,9 @@ import { paintItem, paintPaper } from "@/components/Board/paint";
 import { paintCursors, throttleLast, type SeenCursor } from "@/components/Board/livePaint";
 import type { BoardCursor, BoardItem, BoardPaper } from "@/lib/types";
 import { plainError } from "@/lib/errors";
-import { emptyAsk, onStream, stripThink, type HostAsk } from "@/lib/hostAsk";
+import { emptyAsk, onStream, reread, stripThink, type HostAsk } from "@/lib/hostAsk";
 import type { GuestCards } from "./cards";
 import { CHATS, CODE, codeIn, forgetChat, fromBoard, joinedChats, keepChat, leaveBoard, linkCode, TOKEN } from "./chats";
-import { reread } from "./thread";
 import { BOARD_KEY as KEY, keepWho, remember, who } from "./who";
 
 // For a dev page served by Vite: ?api=http://127.0.0.1:port. Served by the app, the API is this page's own origin.
@@ -620,7 +619,8 @@ function setup() {
   ($<HTMLInputElement>("name")).value = who().name; // from last time
   const code = linkCode(), kept = stored();
   const again = () => void enter().catch((e) => {
-    if (token && isUnreachable(e)) { say("Can't reach the host just now. This page keeps trying."); window.setTimeout(again, 4000); return; } // the invite is kept
+    // Only the host's "you are out" (`ended`, which drops the token) ends an invite: away, locked or in trouble, it is kept.
+    if (token) { say(`${isUnreachable(e) ? "Can't reach the host just now." : e.message} This page keeps trying.`); window.setTimeout(again, 4000); return; }
     token = "";
     store(null);
     $("ended").classList.add("hidden");
