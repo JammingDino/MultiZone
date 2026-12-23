@@ -800,6 +800,11 @@ fn src_sql() -> String {
               AND NOT (kind = 'chat' AND (source_id IN (SELECT id FROM locked)
                                           OR source_id IN (SELECT id FROM brain_optout WHERE kind = 'chat')))
               AND (project_id IS NULL OR project_id NOT IN (SELECT id FROM brain_optout WHERE kind = 'project'))
+              -- The folder of the whole app may hold a project's: left out there too.
+              AND NOT (index_id = '{global}' AND EXISTS (
+                    SELECT 1 FROM projects o JOIN brain_optout b ON b.kind = 'project' AND b.id = o.id
+                     WHERE COALESCE(o.directory, '') <> ''
+                       AND instr(lower(replace(path, '\\', '/')), RTRIM(lower(replace(o.directory, '\\', '/')), '/') || '/') = 1))
          )",
         locked = crate::chat_lock::LOCKED_CTE,
         brain = BRAIN_ID,
@@ -1803,9 +1808,7 @@ mod tests {
         let hits = find(&db, "zeolite").await;
         assert_eq!(hits.len(), 2, "each passage once");
         assert_eq!(hits[0].source_id, hits[1].source_id, "as one file");
-        sqlx::query("DELETE FROM kb_documents WHERE id = 'g'").execute(&db).await.unwrap();
-        sqlx::query("DELETE FROM kb_chunks WHERE document_id = 'g'").execute(&db).await.unwrap();
         set_optout(&db, "project", "p", true).await.unwrap();
-        assert!(find(&db, "zeolite").await.is_empty());
+        assert!(find(&db, "zeolite").await.is_empty(), "left out where the folder of the whole app reads it too");
     }
 }
