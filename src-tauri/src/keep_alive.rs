@@ -86,7 +86,7 @@ pub fn plugin() -> tauri::plugin::TauriPlugin<tauri::Wry> {
 #[cfg(target_os = "android")]
 async fn pause_all(app: tauri::AppHandle) {
     use tauri::Manager;
-    let Some(state) = app.try_state::<crate::state::AppState>() else { return };
+    if app.try_state::<crate::state::AppState>().is_none() { return }
     crate::goals::hold_for_android(&app).await;
     stop_all(&app, true).await;
 }
