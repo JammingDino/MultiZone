@@ -2849,8 +2849,8 @@ export const useApp = create<AppStore>()(batchable((set, get) => ({
         return;
       }
       // No row yet — the defaults on screen are the truth, and writing them is
-      // safe from here on.
-      set({ themeLoaded: true });
+      // safe from here on. A row deleted over the API reads as this too.
+      set({ theme: DEFAULT_THEME, themeLoaded: true });
     } catch (e) {
       // Left *unloaded* on purpose: a read that failed says nothing about what
       // is stored, and `setTheme` refuses rather than overwriting it blind.
@@ -2883,6 +2883,7 @@ export const useApp = create<AppStore>()(batchable((set, get) => ({
         // Nothing saved yet. The defaults still have to be written to the DOM:
         // a stale boot snapshot from a previous install (or a reset) would
         // otherwise keep sizing the interface until the first settings write.
+        set({ appSettings: DEFAULT_APP_SETTINGS }); // a row deleted over the API
         applyAppSettingsToDom(DEFAULT_APP_SETTINGS);
       }
       set({ appSettingsLoaded: true });
@@ -3136,7 +3137,7 @@ export const useApp = create<AppStore>()(batchable((set, get) => ({
   async loadDefaultZone() {
     try {
       const raw = await api.getSetting("default_zone_id");
-      if (raw) set({ defaultZoneId: raw });
+      set({ defaultZoneId: raw || null }); // cleared elsewhere is cleared here
     } catch (e) {
       console.warn("failed to load default zone", e);
     }
