@@ -620,7 +620,8 @@ async fn apply_row(
     // checkpoint of its own — the transcript's "revert" is per turn, and a batch
     // the user applied by hand deserves the same way back.
     let turn = format!("review-{id}");
-    let args = json!({ "path": path });
+    let to = crate::checkpoints::named(&path, &display_path);
+    let args = json!({ "path": to.to_string_lossy() });
     if let Err(e) = crate::checkpoints::capture(
         db, &chat_id, &turn, zone_id.as_deref(), "write", &args, None,
     )
@@ -629,10 +630,10 @@ async fn apply_row(
         tracing::warn!("checkpoint before applying staged edit failed: {e}");
     }
 
-    if let Some(parent) = Path::new(&path).parent() {
+    if let Some(parent) = to.parent() {
         let _ = std::fs::create_dir_all(parent);
     }
-    if let Err(e) = crate::util::atomic::write(Path::new(&path), final_content.as_bytes()) {
+    if let Err(e) = crate::util::atomic::write(&to, final_content.as_bytes()) {
         return Ok(ApplyOutcome {
             id: id.to_string(),
             display_path,

@@ -51,12 +51,7 @@ pub async fn set_chat_plan_entry(
             ));
         }
     }
-    let done = sqlx::query("UPDATE chats SET plan_entry = ?1 WHERE id = ?2")
-        .bind(&entry)
-        .bind(&chat_id)
-        .execute(&state.db)
-        .await?;
-    if done.rows_affected() == 0 {
+    if !plans::set_plan_entry(&state.db, &chat_id, entry.as_deref()).await? {
         return Err(crate::error::AppError::NotFound(format!("chat {chat_id}")));
     }
     Ok(())

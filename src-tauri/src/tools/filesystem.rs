@@ -872,7 +872,8 @@ pub(crate) fn readings(path: &str, project_dir: Option<&str>) -> Vec<PathBuf> {
 /// (`~/x`, `/x`, `project-name/x`), by its place in there.
 pub(crate) fn shown(raw: &str, path: &Path, project_dir: Option<&str>) -> String {
     let inside = project_dir.and_then(|d| path.strip_prefix(d.trim()).ok()).filter(|_| resolve_path(raw, project_dir) != path);
-    inside.map_or_else(|| raw.trim().to_string(), |rel| rel.to_string_lossy().into_owned())
+    let slashed = |rel: &Path| if cfg!(windows) { rel.to_string_lossy().replace('\\', "/") } else { rel.to_string_lossy().into_owned() };
+    inside.map_or_else(|| raw.trim().to_string(), slashed)
 }
 
 /// Resolve a model-supplied path and accept the first reading that lands inside

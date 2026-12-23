@@ -1250,6 +1250,25 @@ mod tests {
         }
     }
 
+    /// Whether the model may plan by itself, set on one side while the other writes: kept on both.
+    #[tokio::test]
+    async fn a_chats_plan_setting_stays_beside_a_message_on_the_other_device() {
+        for set_on_the_phone in [false, true] {
+            let (p, c) = (pool().await, pool().await);
+            let mut st = SyncState::default();
+            chat(&c, "t", 1).await;
+            run(&p, &c, &mut st).await;
+            let (setter, writer) = if set_on_the_phone { (&p, &c) } else { (&c, &p) };
+            assert!(crate::plans::set_plan_entry(setter, "t", Some("manual")).await.unwrap());
+            msg(writer, "m", "t", 3000).await;
+            sqlx::query("UPDATE chats SET updated_at = 3000 WHERE id = 't'").execute(writer).await.unwrap();
+            run(&p, &c, &mut st).await;
+            for db in [&p, &c] {
+                assert_eq!(ids(db, "SELECT plan_entry || updated_at FROM chats").await, ["manual3000"], "set on the phone: {set_on_the_phone}");
+            }
+        }
+    }
+
     /// Changed on both sides, each half is the later one; the phone's clock is corrected, and an app from before `edited_at` goes by whole rows.
     #[test]
     fn a_chats_halves_go_by_their_own_times() {

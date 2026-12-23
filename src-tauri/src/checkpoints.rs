@@ -92,6 +92,30 @@ fn key(resolved: &Path) -> String {
     }
 }
 
+/// The file to write for a key. On Windows a key is all in small letters, and a file written by it would be renamed to them: what is there
+/// keeps its name, and what isn't there gets the letters it was called by (`display`).
+pub fn named(key: &str, display: &str) -> PathBuf {
+    if !cfg!(windows) {
+        return key.into();
+    }
+    let real = crate::grants::strip_verbatim(&crate::own_data::real(Path::new(key)));
+    let missing = real.ancestors().take_while(|a| !a.exists()).count();
+    spelled(&real.to_string_lossy(), missing, display).into()
+}
+
+/// A Windows path whose last `missing` names are written as `display` has them, as far as they are the same names.
+fn spelled(path: &str, missing: usize, display: &str) -> String {
+    let mut parts: Vec<&str> = path.split(['\\', '/']).collect();
+    let as_called = display.split(['\\', '/']).filter(|p| !matches!(*p, "" | ".")).rev();
+    for (part, called) in parts.iter_mut().rev().take(missing).zip(as_called) {
+        if part.to_lowercase() != called.to_lowercase() {
+            break;
+        }
+        *part = called;
+    }
+    parts.join("\\")
+}
+
 /// A file a call is about to change: how it is shown, and the key it is recorded under.
 pub type Target = (String, String);
 
@@ -720,10 +744,11 @@ pub async fn restore(
             if hex(&Sha256::digest(&bytes)) != hash {
                 return Err(std::io::Error::other("its stored copy is damaged, so the file was left as it is"));
             }
-            if let Some(parent) = p.parent() {
+            let to = named(&path, &display_path);
+            if let Some(parent) = to.parent() {
                 std::fs::create_dir_all(parent)?;
             }
-            crate::util::atomic::write(p, &bytes)
+            crate::util::atomic::write(&to, &bytes)
         }) {
             Ok(()) => RestoredFile { path, display_path, outcome: "restored".into(), detail: None },
             Err(e) => RestoredFile {
@@ -1329,6 +1354,31 @@ mod tests {
 
     /// A copy cut short (the disk was full when it was taken) was taken for the whole file from then on, and undo
     /// wrote the stump over the user's file.
+    #[test]
+    fn a_file_put_back_on_windows_has_the_letters_it_was_called_by() {
+        let key = r"C:\Work\Tides\docs\notes\readme.md";
+        for (missing, display, want) in [
+            (1, "docs/notes/README.md", r"C:\Work\Tides\docs\notes\README.md"),
+            (2, r"Docs\Notes\README.md", r"C:\Work\Tides\docs\Notes\README.md"), // `docs` is there: it keeps its name
+            (3, "./README.md", r"C:\Work\Tides\docs\notes\README.md"),
+            (1, "another.md", key),
+            (0, "README.md", key),
+        ] {
+            assert_eq!(spelled(key, missing, display), want, "{display}");
+        }
+    }
+
+    #[cfg(windows)]
+    #[test]
+    fn a_key_names_the_file_that_is_there() {
+        let dir = tempfile::tempdir().unwrap();
+        let (there, new) = (dir.path().join("ReadMe.md"), dir.path().join("Sub").join("New.md"));
+        std::fs::write(&there, "x").unwrap();
+        for f in [&there, &new] {
+            assert!(named(&key(f), &f.to_string_lossy()).ends_with(f.strip_prefix(dir.path()).unwrap()), "{f:?}");
+        }
+    }
+
     #[tokio::test]
     async fn a_stored_copy_cut_short_is_never_restored() {
         let (db, dir) = (pool().await, workspace("cut-short"));
