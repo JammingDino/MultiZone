@@ -13,7 +13,7 @@
 //! - **The merge** is the engine's, not a model's: a finished item's branch is merged into the goal
 //!   branch in the goal worktree, and the project's test command is the gate (`compete::run_tests`).
 //!   A conflict or a failed check goes back to the same worker as a fix round, twice at most.
-//! - **Check-ins** are a `scheduled_runs` row aimed at the lead chat; `schedule::fire_inner` hands
+//! - **Check-ins** are a schedule aimed at the lead chat; `triggers::run_step` hands
 //!   it to [`check_in`], which tells the lead the board and the user's new card answers.
 //!   The scheduler's weekly-plan hold (`limit_resume::plan_pause`) holds them like any run.
 //! - **Pacing**: spend (reported cost of every goal chat) against an optional cap, linearly to an
@@ -1940,7 +1940,7 @@ async fn enable_schedule(app: &AppHandle, goal: &Goal, on: bool) {
     let Some(sid) = &goal.schedule_id else { return };
     let db = app.state::<AppState>().db.clone();
     let next = on.then(|| now_ts() + goal.checkin_minutes * 60_000);
-    let _ = sqlx::query("UPDATE scheduled_runs SET enabled = ?2, next_run_at = ?3 WHERE id = ?1").bind(sid).bind(on).bind(next).execute(&db).await;
+    let _ = crate::schedule::set_clock(&db, sid, next).await;
     let _ = app.emit("schedules-changed", json!({ "id": sid }));
 }
 
@@ -1966,7 +1966,7 @@ async fn fed_back(db: &SqlitePool, cards: &[GoalCard]) -> AppResult<()> {
 
 /// A check-in: the lead reads the board and the user's new answers, may change the plan or ask,
 /// and writes a short update that becomes a card (and a phone notice). Then the goal advances.
-/// → the lead chat, and the turn's error if it failed (what `schedule::fire` records).
+/// → the lead chat, and the turn's error if it failed (what `triggers::one_step` records).
 pub async fn check_in(app: &AppHandle, id: &str) -> AppResult<(String, Option<String>)> {
     let state = app.state::<AppState>();
     let db = state.db.clone();

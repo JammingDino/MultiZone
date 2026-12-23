@@ -5989,8 +5989,8 @@ fn invalid(m: String) -> ApiError {
     ApiError(crate::error::AppError::Invalid(m))
 }
 
-pub async fn list_triggers(State(st): State<ApiState>) -> ApiResult<Response> {
-    Ok(Json(commands::triggers::list_triggers(app_state(&st)).await?).into_response())
+pub async fn list_triggers(State(st): State<ApiState>, Query(q): Query<std::collections::HashMap<String, String>>) -> ApiResult<Response> {
+    Ok(Json(commands::triggers::list_triggers(app_state(&st), q.get("all").map(|a| a == "true")).await?).into_response())
 }
 
 pub async fn upsert_trigger(
@@ -6082,7 +6082,7 @@ pub async fn stop_trigger_run(State(st): State<ApiState>, agent: Option<axum::Ex
 
 pub async fn list_trigger_runs(State(st): State<ApiState>, Query(q): Query<std::collections::HashMap<String, String>>) -> ApiResult<Response> {
     let limit = q.get("limit").and_then(|l| l.parse().ok());
-    let runs = commands::triggers::list_trigger_runs(app_state(&st), q.get("triggerId").cloned(), q.get("status").cloned(), limit).await?;
+    let runs = commands::triggers::list_trigger_runs(app_state(&st), q.get("triggerId").cloned(), q.get("status").cloned(), limit, q.get("all").map(|a| a == "true")).await?;
     Ok(Json(runs).into_response())
 }
 

@@ -41,7 +41,7 @@ Every saved schedule is now a row of `triggers`, kind `schedule`, with `as_sched
 | Packs | no | yes | unchanged: a schedule is not offered |
 | An agent may | make one that is on, with your approval of the tool | only make one that is off | as each was, by route. An agent can't turn on a schedule that was given steps, or take `waitForPlan` or a cap off one that is on |
 
-## The move (migration 520)
+## The move (migration 550)
 
 - One transaction. Each row is copied with its id, its next run and its switch. A time that has passed stays due and runs once, as it would have; a time that has fired had already been moved on.
 - A schedule whose id an automation already has gets `-schedule` after it (only possible for ids chosen over the API).

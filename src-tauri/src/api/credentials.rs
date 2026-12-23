@@ -281,8 +281,8 @@ pub fn known_fields(body: &Value, what: &str, accepted: &[&str], echoed: &[&str]
     bad(format!("nothing was saved: {} {} not {} of {what}. Allowed: {}", unknown.join(", "), if unknown.len() == 1 { "is" } else { "are" }, if unknown.len() == 1 { "a field" } else { "fields" }, accepted.join(", ")))
 }
 
-pub const TRIGGER_FIELDS: &[&str] = &["id", "name", "kind", "zoneId", "projectId", "prompt", "runName", "config", "steps", "unfinished", "enabled", "maxPerHour", "retries", "backoffSeconds", "dailyCapUsd", "carryOn", "catchUp", "password", "newToken", "updatedAt"];
-pub const TRIGGER_ECHOED: &[&str] = &["configWarnings", "missing", "spentTodayUsd", "hookPath", "hasPassword", "nextRunAt", "lastFiredAt", "lastError", "createdAt"];
+pub const TRIGGER_FIELDS: &[&str] = &["id", "name", "kind", "zoneId", "projectId", "prompt", "runName", "config", "steps", "unfinished", "enabled", "maxPerHour", "retries", "backoffSeconds", "dailyCapUsd", "carryOn", "catchUp", "password", "newToken", "updatedAt", "chatId", "watchChatId"];
+pub const TRIGGER_ECHOED: &[&str] = &["notice", "createdByChatId", "asSchedule", "goalId", "configWarnings", "missing", "spentTodayUsd", "hookPath", "hasPassword", "nextRunAt", "lastFiredAt", "lastError", "createdAt"];
 pub const GOAL_FIELDS: &[&str] = &["title", "description", "folder", "baseBranch", "leadZoneId", "workerZoneId", "workerModel", "testCommand", "capUsd", "deadlineAt", "checkinMinutes", "maxWorkers", "sandboxed", "kind", "finishLine", "templateId", "params", "projectId"];
 
 /// An agent's goal: it names its cap (a goal without one spends without limit), and may not raise one later.
@@ -357,11 +357,21 @@ pub async fn work_filed(db: &SqlitePool, from: &str, project: Option<&str>) -> A
 
 /// As [`work_filed`], for a scheduled run: one that goes into a chat works in that chat's project.
 pub async fn run_filed(db: &SqlitePool, from: &str, run: &crate::schedule::ScheduleInput) -> AppResult<()> {
-    let project = match run.chat_id.as_deref().filter(|_| run.target.as_deref() == Some("chat")) {
-        Some(chat) => project_of(db, chat).await?,
-        None => run.project_id.clone(),
-    };
-    work_filed(db, from, project.as_deref()).await
+    // Turning an automation on is the user's, and one with steps is more than what this shows and changes of it.
+    let steps: Option<bool> = sqlx::query_scalar("SELECT steps != '[]' FROM triggers WHERE id = ?1 AND enabled = 0").bind(run.id.as_deref()).fetch_optional(db).await?;
+    if steps == Some(true) && run.enabled != Some(false) {
+        return bad("nothing was saved: this one was given steps and is turned off, and turning it on is the user's, in Settings → Automations. Send enabled false to change it as it is".into());
+    }
+    let chat = run.chat_id.as_deref().filter(|_| run.target.as_deref() == Some("chat"));
+    work_filed(db, from, works_in(db, chat, run.project_id.as_deref()).await?.as_deref()).await
+}
+
+/// The project whose rules a run works under: of the chat it goes into, else its own.
+async fn works_in(db: &SqlitePool, chat: Option<&str>, project: Option<&str>) -> AppResult<Option<String>> {
+    match chat {
+        Some(chat) => project_of(db, chat).await,
+        None => Ok(project.map(String::from)),
+    }
 }
 
 /// An agent moves a chat to a project, or out of one: the rules and the limit of the place it goes to count there.
@@ -455,7 +465,12 @@ pub async fn trigger_input(db: &SqlitePool, t: &TriggerInput) -> AppResult<()> {
     if let Some(old) = crate::triggers::get_row(db, t.id.as_deref().unwrap_or("")).await? {
         // One that is off waits for the user, who sees where it runs before turning it on.
         if old.enabled {
-            refiled(db, old.project_id.as_deref(), t.project_id.as_deref()).await?;
+            let chat = t.chat_id.as_deref().or(old.chat_id.as_deref()).filter(|c| !c.is_empty()); // left out: kept
+            let (from, to) = (works_in(db, old.chat_id.as_deref(), old.project_id.as_deref()).await?, works_in(db, chat, t.project_id.as_deref()).await?);
+            refiled(db, from.as_deref(), to.as_deref()).await?;
+            if old.config()["waitForPlan"] == true && t.config.as_ref().is_none_or(|c| c["waitForPlan"] != true) {
+                return bad(format!("nothing was saved: \"{}\" waits when the plan's weekly use is over the user's limit. An edit replaces the whole automation, so send config.waitForPlan true; taking it out is the user's", old.name));
+            }
         }
         let new = t.daily_cap_usd.filter(|c| *c > 0.0).map(|c| (c * 1e6).round() as i64);
         if let Some(cap) = old.daily_cap_micros.filter(|cap| raises(Some(*cap), new)) {
@@ -648,6 +663,25 @@ mod tests {
             let t: TriggerInput = serde_json::from_value(json!({ "id": id, "name": "A", "kind": "folder", "prompt": "p", "config": {}, "projectId": project })).unwrap();
             assert_eq!(trigger_input(&db, &t).await.is_ok(), ok, "{id} to {project}");
         }
+
+        // One that goes into a chat works under that chat's rules. A schedule is as free as it was, and no more, by either route.
+        let mk = |v: Value| serde_json::from_value::<crate::schedule::ScheduleInput>(v).unwrap();
+        crate::schedule::upsert(&db, mk(json!({ "id": "s", "name": "S", "prompt": "p", "projectId": "strict", "repeat": "interval", "intervalMinutes": 5 }))).await.unwrap();
+        let edit = |more: Value| {
+            let mut v = json!({ "id": "s", "name": "S", "kind": "schedule", "prompt": "p", "projectId": "strict", "config": { "repeat": "interval", "intervalMinutes": 5, "waitForPlan": true } });
+            v.as_object_mut().unwrap().extend(more.as_object().unwrap().clone());
+            serde_json::from_value::<TriggerInput>(v).unwrap()
+        };
+        for (more, ok) in [(json!({}), true), (json!({ "chatId": "c-strict" }), true), (json!({ "chatId": "c-free" }), false), (json!({ "config": { "repeat": "interval", "intervalMinutes": 5 } }), false)] {
+            assert_eq!(trigger_input(&db, &edit(more.clone())).await.is_ok(), ok, "{more}");
+        }
+        let again = |on: Option<bool>| mk(json!({ "id": "s", "name": "S", "prompt": "p", "projectId": "strict", "enabled": on }));
+        crate::triggers::set_enabled(&db, "s", false).await.unwrap();
+        assert!(run_filed(&db, "c-strict", &again(None)).await.is_ok(), "one that is off may be turned on, as before");
+        crate::triggers::upsert(&db, edit(json!({ "enabled": false, "steps": [{ "type": "approval" }] }))).await.unwrap();
+        for (on, ok) in [(None, false), (Some(true), false), (Some(false), true)] {
+            assert_eq!(run_filed(&db, "c-strict", &again(on)).await.is_ok(), ok, "one that was given steps: {on:?}");
+        }
     }
 
     /// A project, a zone and a goal template: an agent sets a limit, and lowers one; a new project gets no more than the app's.
@@ -694,7 +728,7 @@ mod tests {
         let db = db().await;
         let providers: Vec<Provider> = sqlx::query_as("SELECT * FROM providers").fetch_all(&db).await.unwrap();
         let servers: Vec<McpServer> = sqlx::query_as(&format!("SELECT {} FROM mcp_servers", crate::mcp::SERVER_COLS)).fetch_all(&db).await.unwrap();
-        let triggers = crate::triggers::list(&db).await.unwrap();
+        let triggers = crate::triggers::list(&db, true).await.unwrap();
         let row: String = sqlx::query_scalar("SELECT value FROM settings WHERE key = 'app_settings'").fetch_one(&db).await.unwrap();
         let reply = json!({ "providers": providers, "mcpServers": servers, "triggers": triggers, "row": { "value": row } }).to_string();
         let told = hide(&db, reply).await.unwrap();

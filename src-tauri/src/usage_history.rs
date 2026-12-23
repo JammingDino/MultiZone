@@ -987,7 +987,7 @@ mod tests {
         // The quietest early hour wins over 2am.
         let mut t = week(0.35, 3 * 24 * HOUR_MS);
         t["byHour"][2] = json!(0.1);
-        sqlx::query("DELETE FROM scheduled_runs").execute(&db).await.unwrap();
+        sqlx::query("DELETE FROM triggers").execute(&db).await.unwrap();
         assert_eq!(nudge(&db, "claude", &t).await.unwrap()["timeOfDay"], "03:00");
     }
 
@@ -1010,7 +1010,7 @@ mod tests {
         };
         let other = crate::schedule::upsert(&db, run("z2")).await.unwrap();
         let mine = crate::schedule::upsert(&db, run("z1")).await.unwrap();
-        sqlx::query("UPDATE scheduled_runs SET next_run_at = ?1").bind(NOW + HOUR_MS).execute(&db).await.unwrap();
+        sqlx::query("UPDATE triggers SET state = json_set(state, '$.nextRunAt', ?1)").bind(NOW + HOUR_MS).execute(&db).await.unwrap();
         quiet(nudge(&db, "claude", &week(0.5, 3 * 24 * HOUR_MS)).await.unwrap());
         crate::schedule::delete(&db, &mine.id).await.unwrap();
         assert!(nudge(&db, "claude", &week(0.5, 3 * 24 * HOUR_MS)).await.unwrap().is_object(), "a run on another provider doesn't count: {}", other.id);

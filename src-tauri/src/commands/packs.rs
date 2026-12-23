@@ -389,7 +389,7 @@ pub async fn taken(db: &SqlitePool) -> AppResult<Taken> {
         skills,
         mcp_servers: names("SELECT name FROM mcp_servers").await?,
         saved_runs: names("SELECT name FROM saved_runs").await?,
-        automations: names("SELECT name FROM triggers").await?,
+        automations: names("SELECT name FROM triggers WHERE NOT as_schedule").await?,
         boards: names("SELECT title FROM boards").await?,
         settings: app_settings(db).await?,
         zones_here: HashMap::new(),
