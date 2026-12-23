@@ -1,6 +1,6 @@
 import { useCallback, useState, type ReactNode } from "react";
 import { Modal, ModalTitle } from "@/components/common/Modal";
-import type { Project } from "@/lib/types";
+import type { Chat, Project } from "@/lib/types";
 
 /**
  * "Delete “Name”?" before a delete that can't be undone (sweep 15): a zone,
@@ -47,17 +47,21 @@ export function ConfirmDelete({
 
 export function DeleteProjectDialog({
   project,
-  chatCount,
+  chats,
   onKeepChats,
   onDeleteChats,
   onCancel,
 }: {
   project: Project;
-  chatCount: number;
+  /** Every chat; the dialog picks the project's. */
+  chats: Chat[];
   onKeepChats: () => void;
   onDeleteChats: () => void;
   onCancel: () => void;
 }) {
+  const all = chats.filter((c) => c.projectId === project.id);
+  // Counted as the project's page counts them; agents' chats left without their lead still count as chats to lose.
+  const chatCount = all.filter((c) => !c.initiatedByZoneId).length || all.length;
   const chatLabel = `${chatCount} chat${chatCount === 1 ? "" : "s"}`;
   const them = chatCount === 1 ? "it" : "them";
   return (
@@ -78,7 +82,7 @@ export function DeleteProjectDialog({
               className="flex flex-col items-start rounded border border-[var(--color-border)] px-3 py-2 text-left transition hover:border-[var(--color-accent)]"
             >
               <span className="text-sm">Keep {chatLabel}</span>
-              <span className="text-xs text-[var(--color-text-muted)]">Move {them} to Ungrouped</span>
+              <span className="text-xs text-[var(--color-text-muted)]">Move {them} to Chats, outside any project</span>
             </button>
           )}
           <button
@@ -89,7 +93,7 @@ export function DeleteProjectDialog({
               {chatCount > 0 ? `Delete project and ${chatLabel}` : "Delete project"}
             </span>
             {chatCount > 0 && (
-              <span className="text-xs opacity-80">Permanently removes the chats and their messages</span>
+              <span className="text-xs opacity-80">Permanently removes the chats and their messages{all.length > chatCount && ", and their agents' chats"}</span>
             )}
           </button>
         </div>

@@ -431,7 +431,7 @@ function ProjectForm({
       {askDelete && project && (
         <DeleteProjectDialog
           project={project}
-          chatCount={chats.filter((c) => c.projectId === project.id).length}
+          chats={chats}
           onKeepChats={() => void onDelete(false).catch(reportError("Couldn't delete the project"))}
           onDeleteChats={() => void onDelete(true).catch(reportError("Couldn't delete the project"))}
           onCancel={() => setAskDelete(false)}
