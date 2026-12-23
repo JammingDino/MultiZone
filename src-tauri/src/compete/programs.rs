@@ -314,8 +314,10 @@ mod tests {
             self.0.path().join(p)
         }
 
+        /// `autocrlf` off whatever the computer says: a submodule is cloned before it has settings of its own, and a file that
+        /// came out with other line ends differs in length, so git never reads it and its filter never runs.
         fn plain(&self, dir: &str, args: &[&str]) {
-            let o = Command::new("git").arg("-C").arg(self.at(dir)).args(["-c", "user.name=t", "-c", "user.email=t@t", "-c", "protocol.file.allow=always"]).args(args).output().unwrap();
+            let o = Command::new("git").arg("-C").arg(self.at(dir)).args(["-c", "user.name=t", "-c", "user.email=t@t", "-c", "protocol.file.allow=always", "-c", "core.autocrlf=false"]).args(args).output().unwrap();
             assert!(o.status.success(), "{args:?}: {}", String::from_utf8_lossy(&o.stderr));
         }
 
