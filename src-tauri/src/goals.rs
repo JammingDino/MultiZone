@@ -2075,10 +2075,11 @@ async fn new_feedback(db: &SqlitePool, id: &str) -> AppResult<Vec<GoalCard>> {
     .await?)
 }
 
+/// The lead has read these answers. One given again during its turn is not among them, and waits for the next.
 async fn fed_back(db: &SqlitePool, cards: &[GoalCard]) -> AppResult<()> {
     let now = now_ts();
     for c in cards {
-        sqlx::query("UPDATE goal_cards SET fed_back_at = ?2 WHERE id = ?1").bind(&c.id).bind(now).execute(db).await?;
+        sqlx::query("UPDATE goal_cards SET fed_back_at = ?2 WHERE id = ?1 AND answered_at IS ?3").bind(&c.id).bind(now).bind(c.answered_at).execute(db).await?;
     }
     Ok(())
 }
@@ -2477,6 +2478,21 @@ async fn unlock(dir: &Path) {
 
 #[cfg(test)]
 mod tests {
+    /// The lead's turn takes minutes; a comment added to a card meanwhile is one it hasn't read.
+    #[tokio::test]
+    async fn an_answer_changed_while_the_lead_reads_it_reaches_the_next_check_in() {
+        let db = SqlitePool::connect("sqlite::memory:").await.unwrap();
+        crate::db::MIGRATOR.run(&db).await.unwrap();
+        sqlx::query("INSERT INTO goals (id, title, description, folder, base_branch, goal_branch, status, created_at, updated_at) VALUES ('g', 't', 'd', '/f', 'main', 'goal/g', 'running', 0, 0)").execute(&db).await.unwrap();
+        sqlx::query("INSERT INTO goal_cards (id, goal_id, kind, title, rating, answered_at, created_at) VALUES ('a', 'g', 'item', 'A', 8, 5, 0), ('b', 'g', 'item', 'B', 7, 5, 0)").execute(&db).await.unwrap();
+        let read = new_feedback(&db, "g").await.unwrap();
+        assert_eq!(read.len(), 2);
+        sqlx::query("UPDATE goal_cards SET comment = 'the button is too small', answered_at = 9, fed_back_at = NULL WHERE id = 'a'").execute(&db).await.unwrap();
+        fed_back(&db, &read).await.unwrap();
+        let next = new_feedback(&db, "g").await.unwrap();
+        assert_eq!(next.iter().map(|c| c.id.as_str()).collect::<Vec<_>>(), ["a"]);
+    }
+
     #[tokio::test]
     async fn a_zone_that_goes_with_its_chat_is_refused() {
         let db = SqlitePool::connect("sqlite::memory:").await.unwrap();

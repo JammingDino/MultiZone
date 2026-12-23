@@ -1315,6 +1315,61 @@ mod tests {
     }
 
     #[tokio::test]
+    async fn what_the_computer_wrote_in_a_chat_locked_on_the_phone_arrives_once_it_is_unlocked() {
+        let (p, c) = (pool().await, pool().await);
+        let mut st = SyncState::default();
+        chat(&c, "root", 1).await;
+        chat(&c, "free", 1).await;
+        msg(&c, "m0", "root", 1).await;
+        msg(&c, "old", "root", 1).await;
+        run(&p, &c, &mut st).await;
+        let lock = |on: bool| if on { "UPDATE chats SET lock_kind = 'chat', lock_hash = 'h', lock_public = 'pub', lock_secret = 'sec' WHERE id = 'root'" } else { "UPDATE chats SET lock_kind = NULL, lock_hash = NULL, lock_public = NULL, lock_secret = NULL WHERE id = 'root'" };
+        sqlx::query(lock(true)).execute(&p).await.unwrap();
+        msg(&c, "m1", "root", 5).await;
+        sqlx::raw_sql("DELETE FROM messages WHERE id = 'old'; INSERT INTO chats (id, title, parent_chat_id, created_at, updated_at) VALUES ('branch', 'b', 'root', 6, 6)").execute(&c).await.unwrap();
+        msg(&c, "mb", "branch", 6).await;
+        run(&p, &c, &mut st).await;
+        msg(&c, "m2", "root", 7).await;
+        msg(&c, "f", "free", 7).await;
+        run(&p, &c, &mut st).await;
+        assert_eq!(ids(&p, "SELECT id FROM messages").await, ["f", "m0", "old"], "locked: left as it was");
+        assert_eq!(ids(&p, "SELECT id FROM chats").await, ["free", "root"]);
+
+        sqlx::query(lock(false)).execute(&p).await.unwrap();
+        unlocked(&p, "root").await.unwrap();
+        run(&p, &c, &mut st).await;
+        for db in [&p, &c] {
+            assert_eq!(ids(db, "SELECT id FROM messages").await, ["f", "m0", "m1", "m2", "mb"]);
+            assert_eq!(ids(db, "SELECT id FROM chats").await, ["branch", "free", "root"], "and no copy: nothing was written here meanwhile");
+        }
+        run(&p, &c, &mut st).await;
+        run(&p, &c, &mut st).await;
+        assert_eq!(st.pulled + st.pushed + st.branched, 0, "nothing echoes back");
+
+        // Written in on both while it was locked: the phone's own is kept beside it, as ever.
+        sqlx::query(lock(true)).execute(&p).await.unwrap();
+        msg(&c, "m3", "root", 8).await;
+        msg(&p, "mine", "root", 8).await;
+        run(&p, &c, &mut st).await;
+        sqlx::query(lock(false)).execute(&p).await.unwrap();
+        unlocked(&p, "root").await.unwrap();
+        run(&p, &c, &mut st).await;
+        for db in [&p, &c] {
+            assert_eq!(ids(db, "SELECT id FROM messages WHERE chat_id = 'root'").await, ["m0", "m1", "m2", "m3"]);
+            assert_eq!(ids(db, "SELECT content FROM messages WHERE chat_id IN (SELECT id FROM chats WHERE title LIKE '%(this phone)')").await, ["m0", "m1", "m2", "mine"]);
+        }
+
+        // Deleted on the computer while it was locked here: the one here is not taken away by its unlocking.
+        sqlx::query(lock(true)).execute(&p).await.unwrap();
+        sqlx::query("DELETE FROM chats WHERE id = 'root'").execute(&c).await.unwrap();
+        run(&p, &c, &mut st).await;
+        sqlx::query(lock(false)).execute(&p).await.unwrap();
+        unlocked(&p, "root").await.unwrap();
+        run(&p, &c, &mut st).await;
+        assert_eq!(ids(&p, "SELECT id FROM messages WHERE chat_id = 'root'").await, ["m0", "m1", "m2", "m3"]);
+    }
+
+    #[tokio::test]
     async fn a_notebooks_card_lasts_through_an_app_that_cannot_draw_it() {
         let (p, c) = (pool().await, pool().await);
         let mut st = SyncState::default();

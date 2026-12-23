@@ -260,25 +260,40 @@ pub async fn setup(
     };
     let name = identity.name.unwrap_or_else(|| fallback_name(prompt, project.study_mode));
 
-    let root = projects_root(db, app).await?;
-    let dir = unique_dir(&root, &name);
-    std::fs::create_dir_all(&dir)
-        .map_err(|e| AppError::Invalid(format!("couldn't create {}: {e}", dir.display())))?;
-
-    sqlx::query(
-        "UPDATE projects SET name = ?1, icon = COALESCE(?2, icon), accent_color = COALESCE(?3, accent_color),
-           directory = ?4, updated_at = ?5 WHERE id = ?6",
-    )
-    .bind(&name)
-    .bind(&identity.icon)
-    .bind(&identity.color)
-    .bind(dir.to_string_lossy().to_string())
-    .bind(now_ts())
-    .bind(project_id)
-    .execute(db)
-    .await?;
+    // Under the name and in the folder the user gave it while the model was asked, if they did.
+    let _one = crate::commands::projects::SAVING.lock().await;
+    let now = load_project(db, project_id).await?;
+    if now.directory == project.directory {
+        let root = projects_root(db, app).await?;
+        let dir = unique_dir(&root, if now.name == project.name { &name } else { &now.name });
+        std::fs::create_dir_all(&dir)
+            .map_err(|e| AppError::Invalid(format!("couldn't create {}: {e}", dir.display())))?;
+        sqlx::query("UPDATE projects SET directory = ?1 WHERE id = ?2").bind(dir.to_string_lossy().to_string()).bind(project_id).execute(db).await?;
+    }
+    store_identity(db, &project, &name, &identity).await?;
     crate::knowledge::watcher::resync().await;
     load_project(db, project_id).await
+}
+
+/// The model's name, icon and colour, each only where the user has not changed it since `was` was read.
+async fn store_identity(db: &SqlitePool, was: &Project, name: &str, identity: &Identity) -> AppResult<()> {
+    sqlx::query(
+        "UPDATE projects SET name = CASE WHEN name IS ?5 THEN ?1 ELSE name END,
+           icon = CASE WHEN icon IS ?6 THEN COALESCE(?2, icon) ELSE icon END,
+           accent_color = CASE WHEN accent_color IS ?7 THEN COALESCE(?3, accent_color) ELSE accent_color END,
+           updated_at = MAX(?4, updated_at + 1) WHERE id = ?8",
+    )
+    .bind(name)
+    .bind(&identity.icon)
+    .bind(&identity.color)
+    .bind(now_ts())
+    .bind(&was.name)
+    .bind(&was.icon)
+    .bind(&was.accent_color)
+    .bind(&was.id)
+    .execute(db)
+    .await?;
+    Ok(())
 }
 
 // ─── Drawing ─────────────────────────────────────────────────────────────────

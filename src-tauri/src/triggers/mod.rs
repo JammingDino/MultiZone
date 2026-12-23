@@ -459,7 +459,8 @@ pub async fn upsert(db: &SqlitePool, input: TriggerInput) -> AppResult<Trigger> 
     };
     // A changed schedule starts its clock again, as one switched on does (every save would put "every 30 minutes" off); a
     // poller keeps its bookmark.
-    let mut state = old.as_ref().map(|o| o.state()).unwrap_or_else(|| json!({}));
+    let mut tx = db.begin_with(crate::db::WRITE).await?;
+    let mut state = state_now(&mut tx, &id).await?;
     let ticking = old.as_ref().is_some_and(|o| o.enabled && o.config() == config) && state["nextRunAt"].is_i64();
     let enabled = !input.unfinished && input.enabled.unwrap_or(old.as_ref().map_or(true, |o| o.enabled));
     if kind == "schedule" && !ticking {
@@ -482,7 +483,6 @@ pub async fn upsert(db: &SqlitePool, input: TriggerInput) -> AppResult<Trigger> 
         n => n.to_string(),
     };
     let ts = now_ts().max(old.as_ref().map_or(0, |o| o.updated_at + 1)); // never the same as the version it replaces
-    let mut tx = db.begin_with(crate::db::WRITE).await?;
     if let Some(o) = old.as_ref().filter(|_| input.keep_runs) {
         sqlx::query("UPDATE trigger_runs SET flow = json_set(COALESCE(flow, ?2), '$.keep', json('true')) WHERE trigger_id = ?1 AND status IN ('running', 'waiting')")
             .bind(&id).bind(o.flow()).execute(&mut *tx).await?;
@@ -760,7 +760,8 @@ pub async fn set_enabled(db: &SqlitePool, id: &str, enabled: bool) -> AppResult<
     if enabled && matches!(&row.kind[..], "imap" | "github") && crate::secret_store::get(db, &password_key(id)).await?.is_none() {
         return Err(bad(if row.kind == "imap" { "Not yet: it needs the mail account's app password." } else { "Not yet: it needs a GitHub token." }));
     }
-    let mut state = row.state();
+    let mut tx = db.begin_with(crate::db::WRITE).await?;
+    let mut state = state_now(&mut tx, id).await?;
     if enabled && !row.enabled && looks_afresh(&row.kind, &row.config()) {
         state = json!({});
     }
@@ -773,11 +774,26 @@ pub async fn set_enabled(db: &SqlitePool, id: &str, enabled: bool) -> AppResult<
         .bind(state.to_string())
         .bind(now_ts())
         .bind(id)
-        .execute(db)
+        .execute(&mut *tx)
         .await?;
+    tx.commit().await?;
     get(db, id).await?.ok_or_else(|| AppError::NotFound(format!("trigger {id}")))
 }
 
+/// Its place (a mailbox's last message, the next time on the clock), read with the write lock held: a look may have moved
+/// it on since the row was read, and what it dealt with must not come again.
+async fn state_now(tx: &mut sqlx::SqliteConnection, id: &str) -> AppResult<Value> {
+    let state: Option<String> = sqlx::query_scalar("SELECT state FROM triggers WHERE id = ?1").bind(id).fetch_optional(tx).await?;
+    Ok(state.and_then(|s| serde_json::from_str(&s).ok()).unwrap_or_else(|| json!({})))
+}
+
+/// One time in its state, unless it was saved since `t` was read: what it looks at may be another place now.
+async fn set_time(db: &SqlitePool, t: &Row, key: &str, at: i64) -> AppResult<bool> {
+    let done = sqlx::query("UPDATE triggers SET state = json_set(state, '$.' || ?1, ?2) WHERE id = ?3 AND updated_at = ?4").bind(key).bind(at).bind(&t.id).bind(t.updated_at).execute(db).await?;
+    Ok(done.rows_affected() > 0)
+}
+
+#[cfg(test)]
 pub async fn save_state(db: &SqlitePool, id: &str, state: &Value, error: Option<&str>) {
     let _ = sqlx::query("UPDATE triggers SET state = ?1, last_error = ?2 WHERE id = ?3")
         .bind(state.to_string())
@@ -1105,9 +1121,7 @@ async fn record(db: &SqlitePool, t: &Row, happened: Vec<Happened>, skipped: Vec<
     match mark {
         Mark::None | Mark::Call { .. } => {}
         Mark::State(b) => {
-            // Taken fresh: it may have moved on (nextPollAt) since the trigger was read.
-            let state: String = sqlx::query_scalar("SELECT state FROM triggers WHERE id = ?1").bind(&t.id).fetch_one(&mut *tx).await?;
-            let mut state: Value = serde_json::from_str(&state).unwrap_or_else(|_| json!({}));
+            let mut state = state_now(&mut tx, &t.id).await?;
             if let (Some(s), Some(b)) = (state.as_object_mut(), b.as_object()) {
                 s.extend(b.clone());
             }
@@ -2237,13 +2251,12 @@ async fn skipped_for(db: &SqlitePool, trigger_id: &str, asking: &[String]) -> Ap
 /// What a schedule's clock says at `now`: what happened, or what to skip and why, and the mark that it is dealt with. None:
 /// nothing is due, or it waits. `plan`: why what waits for the plan's weekly use has to. `asking`: the chats that wait for the user.
 async fn clock(db: &SqlitePool, t: &Row, now: i64, running: bool, plan: Option<&str>, asking: &[String]) -> AppResult<Option<(Vec<Happened>, Vec<(Happened, String)>, Mark)>> {
-    let (c, mut state) = (t.config(), t.state());
+    let (c, state) = (t.config(), t.state());
     let Some(due) = state["nextRunAt"].as_i64() else { return Ok(None) };
     if due > now {
         let next = realigned(&c, due, state["lastDue"].as_i64(), now);
         if next != due {
-            state["nextRunAt"] = json!(next);
-            save_state(db, &t.id, &state, t.last_error.as_deref()).await;
+            set_time(db, t, "nextRunAt", next).await?;
         }
         return Ok(None);
     }
@@ -2293,7 +2306,7 @@ async fn tick(app: &AppHandle) -> AppResult<()> {
     let now = now_ts();
     let plan = crate::limit_resume::plan_pause(&db).await;
     for t in rows {
-        let mut state = t.state();
+        let state = t.state();
         if t.kind == "schedule" {
             let running = busy(&t.id);
             let mut asking: Vec<String> = vec![];
@@ -2324,9 +2337,10 @@ async fn tick(app: &AppHandle) -> AppResult<()> {
             continue;
         }
         let Some(checking) = Checking::new(&t.id) else { continue };
-        state["nextPollAt"] = json!(now + every);
+        if !set_time(&db, &t, "nextPollAt", now + every).await? {
+            continue; // saved just now: looked at as it is on the next round
+        }
         let app = app.clone();
-        save_state(&db, &t.id, &state, t.last_error.as_deref()).await;
         tauri::async_runtime::spawn(async move {
             poll(&app, t).await;
             drop(checking);

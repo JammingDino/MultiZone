@@ -70,6 +70,9 @@ pub async fn names(db: &SqlitePool) -> Vec<String> {
     raw.and_then(|r| serde_json::from_str(&r).ok()).unwrap_or_default()
 }
 
+/// Held from reading the names to writing them back: two changes at once would lose one's.
+static CHANGING: tokio::sync::Mutex<()> = tokio::sync::Mutex::const_new(());
+
 async fn save_names(db: &SqlitePool, names: &[String]) -> AppResult<()> {
     sqlx::query("INSERT INTO settings (key, value) VALUES (?1, ?2) ON CONFLICT(key) DO UPDATE SET value = excluded.value")
         .bind(NAMES_KEY)
@@ -84,6 +87,7 @@ async fn save_names(db: &SqlitePool, names: &[String]) -> AppResult<()> {
 pub async fn add(db: &SqlitePool, name: &str, value: &str) -> AppResult<Vec<String>> {
     let name = normalise_name(name)?;
     let value = check_value(value)?;
+    let _one = CHANGING.lock().await;
     crate::secret_store::set(db, &store_key(&name), &value).await?;
     let mut all = names(db).await;
     if !all.contains(&name) {
@@ -97,6 +101,7 @@ pub async fn add(db: &SqlitePool, name: &str, value: &str) -> AppResult<Vec<Stri
 /// Rename and/or give a new value. A rename follows into every zone's allow list.
 pub async fn update(db: &SqlitePool, name: &str, rename: Option<&str>, value: Option<&str>) -> AppResult<Vec<String>> {
     let name = normalise_name(name)?;
+    let _one = CHANGING.lock().await;
     let mut all = names(db).await;
     if !all.contains(&name) {
         return Err(AppError::NotFound(format!("no secret named {name}")));
@@ -126,6 +131,7 @@ pub async fn update(db: &SqlitePool, name: &str, rename: Option<&str>, value: Op
 
 pub async fn remove(db: &SqlitePool, name: &str) -> AppResult<Vec<String>> {
     let name = normalise_name(name)?;
+    let _one = CHANGING.lock().await;
     crate::secret_store::delete(db, &store_key(&name)).await?;
     let mut all = names(db).await;
     all.retain(|n| n != &name);
@@ -136,9 +142,10 @@ pub async fn remove(db: &SqlitePool, name: &str) -> AppResult<Vec<String>> {
 }
 
 async fn rewrite_zone_lists(db: &SqlitePool, from: &str, to: Option<&str>) -> AppResult<()> {
+    let mut tx = db.begin_with(crate::db::WRITE).await?;
     let rows: Vec<(String, String)> = sqlx::query_as("SELECT id, tool_config FROM zones WHERE tool_config LIKE ?1")
         .bind(format!("%\"{from}\"%"))
-        .fetch_all(db)
+        .fetch_all(&mut *tx)
         .await?;
     for (id, tc) in rows {
         let Ok(mut v) = serde_json::from_str::<Value>(&tc) else { continue };
@@ -151,8 +158,10 @@ async fn rewrite_zone_lists(db: &SqlitePool, from: &str, to: Option<&str>) -> Ap
         if let Some(t) = to {
             list.push(Value::from(t));
         }
-        sqlx::query("UPDATE zones SET tool_config = ?1 WHERE id = ?2").bind(v.to_string()).bind(id).execute(db).await?;
+        // `updated_at` too: by it an open editor takes the change in, or its next save would put the old list back.
+        sqlx::query("UPDATE zones SET tool_config = ?1, updated_at = MAX(?3, updated_at + 1) WHERE id = ?2").bind(v.to_string()).bind(id).bind(crate::commands::now_ts()).execute(&mut *tx).await?;
     }
+    tx.commit().await?;
     Ok(())
 }
 
@@ -633,5 +642,33 @@ mod tests {
         let f = keychain(Mood::Refuses, &[("user_secret:DEMO", "s3cret-value")]);
         assert_eq!(update(&db, "DEMO", Some("OTHER"), Some("a-new-value")).await.unwrap(), ["OTHER"]);
         assert_eq!((f.holds("user_secret:DEMO"), f.holds("user_secret:OTHER").as_deref()), (None, Some("a-new-value")));
+    }
+
+    async fn db() -> SqlitePool {
+        let db = sqlx::sqlite::SqlitePoolOptions::new().max_connections(1).connect("sqlite::memory:").await.unwrap();
+        crate::db::MIGRATOR.run(&db).await.unwrap();
+        db
+    }
+
+    #[tokio::test]
+    async fn two_secrets_saved_at_once_are_both_listed() {
+        let db = db().await;
+        let (a, b) = tokio::join!(add(&db, "ONE", "value-one"), add(&db, "TWO", "value-two"));
+        (a.unwrap(), b.unwrap());
+        assert_eq!(names(&db).await, ["ONE", "TWO"]);
+        let (a, b) = tokio::join!(update(&db, "ONE", Some("UNO"), None), add(&db, "THREE", "value-three"));
+        (a.unwrap(), b.unwrap());
+        assert_eq!(names(&db).await, ["THREE", "TWO", "UNO"]);
+    }
+
+    /// An open editor takes in a change it sees by `updated_at`; without that its next save puts the old list back.
+    #[tokio::test]
+    async fn a_renamed_secret_shows_as_a_change_to_the_zones_that_use_it() {
+        let db = db().await;
+        add(&db, "ONE", "value-one").await.unwrap();
+        sqlx::query("INSERT INTO zones (id, name, model, tool_config, created_at, updated_at) VALUES ('z', 'Z', 'm', '{\"secrets\":[\"ONE\"],\"x\":1}', 1, 1), ('o', 'O', 'm', '{}', 1, 1)").execute(&db).await.unwrap();
+        update(&db, "ONE", Some("UNO"), None).await.unwrap();
+        let rows: Vec<(String, String, bool)> = sqlx::query_as("SELECT id, tool_config, updated_at > 1 FROM zones ORDER BY id").fetch_all(&db).await.unwrap();
+        assert_eq!(rows, [("o".into(), "{}".into(), false), ("z".into(), "{\"secrets\":[\"UNO\"],\"x\":1}".into(), true)]);
     }
 }
