@@ -9,7 +9,7 @@ test("the buttons that start an automation's run take the first press only", () 
   const settings = at("Settings/tabs/AutomationsTab.tsx");
   for (const call of ["fireTrigger", "retryTriggerRun"]) assert.match(settings, new RegExp(`\\(e\\) => e\\.detail < 2 && api\\.${call}\\(`), call);
   assert.match(at("Automations/WaitingRun.tsx"), /if \(e\.detail < 2\) void api\.answerTriggerApproval\(/);
-  assert.match(at("Settings/tabs/MemoryTab.tsx"), /\(e\) => e\.detail < 2 && add\(\)/);
+  assert.match(at("Settings/tabs/MemoryTab.tsx"), /=> one\(add\)/); // by keyboard too (T282)
 });
 
 test("a double click on New board or New notebook makes one", async () => {
