@@ -897,10 +897,11 @@ fn live_approvals(map: &mut HashMap<String, PendingApproval>, now: i64) -> Vec<P
 }
 
 /// Put `text` in place of a message's own words. Its pictures, sound and files stay.
-async fn set_text(db: &SqlitePool, message_id: &str, text: String) -> AppResult<()> {
+pub(crate) async fn set_text(db: &SqlitePool, chat_id: &str, message_id: &str, text: String) -> AppResult<()> {
     let was: String = sqlx::query_scalar("SELECT content FROM messages WHERE id = ?1").bind(message_id).fetch_one(db).await?;
     let content = crate::commands::mirror::with_text(&was, &text)?;
     sqlx::query("UPDATE messages SET content = ?1, edited = 1 WHERE id = ?2").bind(&content).bind(message_id).execute(db).await?;
+    crate::remote::share::chat_rewritten(chat_id);
     Ok(())
 }
 
@@ -929,7 +930,7 @@ pub async fn update_message(
     }
 
     let now = now_ts();
-    set_text(&state.db, &message_id, text).await?;
+    set_text(&state.db, &chat_id, &message_id, text).await?;
     sqlx::query("UPDATE chats SET updated_at = ?1 WHERE id = ?2")
         .bind(now)
         .bind(&chat_id)
@@ -6079,7 +6080,7 @@ mod tests {
         crate::db::MIGRATOR.run(&db).await.unwrap();
         sqlx::query("INSERT INTO chats (id, title, created_at, updated_at) VALUES ('c', 't', 0, 0)").execute(&db).await.unwrap();
         sqlx::query(r#"INSERT INTO messages (id, chat_id, role, content, created_at) VALUES ('m', 'c', 'assistant', '[{"type":"text","text":"a cta"},{"type":"image_url","image_url":{"url":"data:x"}}]', 1)"#).execute(&db).await.unwrap();
-        super::set_text(&db, "m", "a cat".into()).await.unwrap();
+        super::set_text(&db, "c", "m", "a cat".into()).await.unwrap();
         let (content, edited): (String, bool) = sqlx::query_as("SELECT content, edited FROM messages WHERE id = 'm'").fetch_one(&db).await.unwrap();
         assert!(content.contains("a cat") && !content.contains("a cta") && content.contains("data:x") && edited, "{content}");
     }
