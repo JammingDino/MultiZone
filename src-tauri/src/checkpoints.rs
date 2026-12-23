@@ -406,7 +406,8 @@ pub struct CheckpointFile {
     /// True when what is on disk now is not what the assistant left — someone
     /// has edited it since, so restoring would discard that edit.
     pub diverged: bool,
-    /// True when the file is back as it was before the turn, so there is nothing left to undo.
+    /// True when this change is no longer there to undo: the file is back as it was before the
+    /// turn, or it was undone and has not been put back as the turn left it since.
     pub undone: bool,
 }
 
@@ -441,9 +442,9 @@ pub async fn list_for_chat(db: &SqlitePool, chat_id: &str) -> AppResult<Vec<Chec
 
     let mut out = Vec::with_capacity(heads.len());
     for (id, chat_id, message_id, zone_id, created_at, label, restored_at) in heads {
-        let rows: Vec<(String, String, i64, Option<String>, Option<String>, Option<String>)> =
+        let rows: Vec<(String, String, i64, Option<String>, Option<String>, Option<String>, bool)> =
             sqlx::query_as(
-                "SELECT path, display_path, existed, before_hash, after_hash, unstorable
+                "SELECT path, display_path, existed, before_hash, after_hash, unstorable, undone_by IS NOT NULL
                    FROM checkpoint_files WHERE checkpoint_id = ?1 ORDER BY display_path",
             )
             .bind(&id)
@@ -452,17 +453,19 @@ pub async fn list_for_chat(db: &SqlitePool, chat_id: &str) -> AppResult<Vec<Chec
 
         let files = rows
             .into_iter()
-            .map(|(path, display_path, existed, before_hash, after_hash, unstorable)| {
+            .map(|(path, display_path, existed, before_hash, after_hash, unstorable, was_undone)| {
                 let now = current_hash(Path::new(&path));
                 let change = match (existed == 1, now.is_some()) {
                     (false, _) => "created",
                     (true, false) => "deleted",
                     (true, true) => "changed",
                 };
-                let undone = now == before_hash
-                    && after_hash != before_hash
-                    && (existed == 0 || before_hash.is_some())
-                    && (after_hash.is_some() || restored_at.is_some());
+                let as_left = after_hash.as_deref().is_some_and(|a| still_as_left(a, now.as_deref()));
+                let undone = (was_undone && !as_left)
+                    || (now == before_hash
+                        && after_hash != before_hash
+                        && (existed == 0 || before_hash.is_some())
+                        && (after_hash.is_some() || restored_at.is_some()));
                 CheckpointFile {
                     path,
                     display_path,
@@ -471,8 +474,7 @@ pub async fn list_for_chat(db: &SqlitePool, chat_id: &str) -> AppResult<Vec<Chec
                     undone,
                     // Back as it was before the turn (a revert did that) is not a
                     // divergence: restoring again loses nothing.
-                    diverged: after_hash.is_some_and(|a| !still_as_left(&a, now.as_deref()))
-                        && now != before_hash,
+                    diverged: !undone && after_hash.is_some() && !as_left && now != before_hash,
                 }
             })
             .collect();
@@ -529,9 +531,9 @@ pub async fn restore(
     only: Option<&[String]>,
     force: bool,
 ) -> AppResult<RestoreReport> {
-    let rows: Vec<(String, String, i64, Option<String>, Option<String>, Option<String>)> =
+    let rows: Vec<(String, String, i64, Option<String>, Option<String>, Option<String>, bool)> =
         sqlx::query_as(
-            "SELECT path, display_path, existed, before_hash, after_hash, unstorable
+            "SELECT path, display_path, existed, before_hash, after_hash, unstorable, undone_by IS NOT NULL
                FROM checkpoint_files WHERE checkpoint_id = ?1 ORDER BY path",
         )
         .bind(checkpoint_id)
@@ -579,7 +581,7 @@ pub async fn restore(
     }
 
     let mut files = Vec::new();
-    for (path, display_path, existed, before_hash, after_hash, unstorable) in chosen {
+    for (path, display_path, existed, before_hash, after_hash, unstorable, was_undone) in chosen {
         let p = Path::new(&path);
         let now = current_hash(p);
 
@@ -587,6 +589,13 @@ pub async fn restore(
         // hand): nothing to put back and no edit to lose, so not a conflict.
         let at_before = if existed == 0 { now.is_none() } else { before_hash.is_some() && now == before_hash };
         if at_before {
+            files.push(RestoredFile { path, display_path, outcome: "unchanged".into(), detail: None });
+            continue;
+        }
+
+        // Undone before and edited since: there is no change of this turn's left to take out,
+        // and forcing it would write over the later edit.
+        if was_undone && !after_hash.as_deref().is_some_and(|a| still_as_left(a, now.as_deref())) {
             files.push(RestoredFile { path, display_path, outcome: "unchanged".into(), detail: None });
             continue;
         }
@@ -680,6 +689,19 @@ pub async fn restore(
             },
         };
         files.push(outcome);
+    }
+
+    // Restoring a restore's own checkpoint (or a rewind mark) puts the file back as it was when
+    // that was taken, so it takes back every undo made since; any other restore is an undo.
+    let label: Option<String> = sqlx::query_scalar("SELECT label FROM checkpoints WHERE id = ?1").bind(checkpoint_id).fetch_one(db).await?;
+    let sql = if matches!(label.as_deref(), Some(REWIND_MARK | REVERT)) {
+        "UPDATE checkpoint_files SET undone_by = NULL WHERE path = ?2 AND ?3 IS NOT NULL AND undone_by IN
+           (SELECT id FROM checkpoints WHERE rowid >= (SELECT rowid FROM checkpoints WHERE id = ?1))"
+    } else {
+        "UPDATE checkpoint_files SET undone_by = ?3 WHERE checkpoint_id = ?1 AND path = ?2"
+    };
+    for f in files.iter().filter(|f| matches!(f.outcome.as_str(), "restored" | "deleted")) {
+        sqlx::query(sql).bind(checkpoint_id).bind(&f.path).bind(&undo_id).execute(db).await?;
     }
 
     sqlx::query("UPDATE checkpoints SET restored_at = ?1 WHERE id = ?2")
@@ -1400,6 +1422,42 @@ mod tests {
         assert_eq!(linked.as_deref(), Some("m1"));
         let listed = crate::turn_changes::list(&db, "chat1").await.unwrap();
         assert_eq!((listed.len(), listed[0].message_id.as_deref(), listed[0].files.len()), (1, Some("m1"), 2));
+    }
+
+    /// Undone, then edited again: the old change must not offer an Undo that writes over the edit.
+    #[tokio::test]
+    async fn an_undone_change_stays_undone_after_a_later_edit() {
+        let dir = workspace("an_undone_change_stays_undone_after_a_later_edit");
+        let db = pool().await;
+        let file = dir.join("note.txt");
+        std::fs::write(&file, "zero").unwrap();
+        let args = json!({ "path": file.to_string_lossy() });
+        capture(&db, "c", "t1", None, "write", &args, None).await.unwrap();
+        std::fs::write(&file, "one").unwrap();
+        record_after(&db, "c", "t1", None, "write", &args, None).await.unwrap();
+        let id = find_checkpoint(&db, "c", "t1", None).await.unwrap().unwrap();
+        let undone = restore(&db, &id, None, false).await.unwrap().undo_checkpoint_id.unwrap();
+        std::fs::write(&file, "two").unwrap();
+
+        let row = |list: Vec<Checkpoint>| list.into_iter().find(|c| c.id == id).map(|c| (c.files[0].undone, c.files[0].diverged)).unwrap();
+        assert_eq!(row(list_for_chat(&db, "c").await.unwrap()), (true, false));
+        assert_eq!(restore(&db, &id, None, true).await.unwrap().files[0].outcome, "unchanged");
+        assert_eq!(std::fs::read_to_string(&file).unwrap(), "two");
+        // Undoing the undo puts the change back, and it can be undone again.
+        restore(&db, &undone, None, true).await.unwrap();
+        std::fs::write(&file, "one").unwrap();
+        assert_eq!(row(list_for_chat(&db, "c").await.unwrap()), (false, false));
+
+        // Taking back a later turn's undo leaves this one undone.
+        restore(&db, &id, None, true).await.unwrap();
+        std::fs::write(&file, "two").unwrap();
+        capture(&db, "c", "t2", None, "write", &args, None).await.unwrap();
+        std::fs::write(&file, "three").unwrap();
+        record_after(&db, "c", "t2", None, "write", &args, None).await.unwrap();
+        let second = find_checkpoint(&db, "c", "t2", None).await.unwrap().unwrap();
+        let back = restore(&db, &second, None, false).await.unwrap().undo_checkpoint_id.unwrap();
+        restore(&db, &back, None, true).await.unwrap();
+        assert_eq!(row(list_for_chat(&db, "c").await.unwrap()), (true, false));
     }
 
     /// A file the turn *created* did not exist before, so putting it back means
