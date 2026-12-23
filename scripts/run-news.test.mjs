@@ -1,7 +1,7 @@
 // What the home list, the sidebar and a project's page say about automations: what waits for you, and what failed last.
 import test from "node:test";
 import assert from "node:assert/strict";
-import { runNews } from "../src/lib/runNews.ts";
+import { runNews, wentOnIn } from "../src/lib/runNews.ts";
 
 const run = (id, triggerId, status, extra = {}) => ({ id, triggerId, triggerName: triggerId, status, firedAt: 1, chatId: null, steps: [], error: null, ...extra });
 
@@ -26,4 +26,9 @@ test("every waiting run is news, with what it asks and the chat it asks in", () 
     run("3", "notice", "waiting", { chatId: "own", waiting: [{ step: 1, message: "", cutOff: true }] }),
   ]);
   assert.deepEqual(news.map((n) => [n.runId, n.chatId, n.text]), [["2", "first", "Asks: Send it?"], ["3", "own", "Cut off when MultiZone closed"]]);
+});
+
+test("a run's chat points to where it went on: the next step, or the try after it", () => {
+  const runs = [run("1", "a", "done", { chatId: "x", steps: [{ chatId: "x" }, {}, { chatId: "y" }] }), run("2", "b", "done", { chatId: "old", steps: [{ chatId: "new" }] })];
+  assert.deepEqual(["x", "y", "old", "new", "other"].map((c) => wentOnIn(runs, c)), ["y", null, "new", null, null]);
 });

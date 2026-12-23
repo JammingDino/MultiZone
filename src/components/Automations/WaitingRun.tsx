@@ -1,7 +1,8 @@
 import { Check, ExternalLink, Play, RotateCcw, X } from "lucide-react";
 import * as api from "@/lib/tauri";
+import { useApp } from "@/store/app";
 import { useAutomationRuns } from "@/lib/automationRuns";
-import { waitingChat } from "@/lib/runNews";
+import { waitingChat, wentOnIn } from "@/lib/runNews";
 import { reportError } from "@/lib/reportError";
 import { BTN } from "@/components/Settings/AutomationSource";
 import { PRIMARY_ACTION } from "@/lib/chrome";
@@ -33,13 +34,29 @@ export function RunAsks({ run: r, chatId, openChat }: { run: TriggerRun; chatId?
   });
 }
 
-/** An automation stopped in this chat to ask you: answered here, where what it is asking about is. */
+/** An automation's run in this chat that wants you: one stopped to ask is answered here, where what it is asking about is; one that failed is tried again. */
 export function WaitingRun({ chatId }: { chatId: string }) {
-  const { runs } = useAutomationRuns();
-  return runs.filter((r) => r.status === "waiting" && r.waiting?.some((w) => waitingChat(r, w.step) === chatId)).map((r) => (
-    <section key={r.id} aria-label={`${r.triggerName} is waiting for you`} className="rounded-lg border border-[var(--color-accent)] p-3">
-      <h3 className="text-sm font-medium">{r.triggerName} is waiting for you</h3>
-      <RunAsks run={r} chatId={chatId} />
+  const { runs, news } = useAutomationRuns();
+  const next = wentOnIn(runs, chatId);
+  const here = news.filter((n) => n.what === "failed" ? n.chatId === chatId : runs.some((r) => r.id === n.runId && r.waiting?.some((w) => waitingChat(r, w.step) === chatId))).map((n) => (
+    <section key={n.runId} aria-label={n.name} className={`rounded-lg border p-3 ${n.what === "waiting" ? "border-[var(--color-accent)]" : "border-[var(--color-border)]"}`}>
+      {n.what === "waiting" ? (
+        <>
+          <h3 className="text-sm font-medium">{n.name} is waiting for you</h3>
+          <RunAsks run={runs.find((r) => r.id === n.runId)!} chatId={chatId} />
+        </>
+      ) : (
+        <div className="flex flex-wrap items-center gap-3">
+          <h3 className="min-w-0 flex-1 text-sm">This run of {n.name} failed.</h3>
+          <button className={BTN} title="Goes on from the step that failed" onClick={(e) => e.detail < 2 && void api.retryTriggerRun(n.runId).catch(reportError("Couldn't start the run"))}><RotateCcw size={14} /> Try again</button>
+        </div>
+      )}
     </section>
   ));
+  if (here.length || !next) return here;
+  return (
+    <p className="text-xs text-[var(--color-text-muted)]">
+      This run went on in another chat. <button type="button" className="underline hover:text-[var(--color-text)] coarse:min-h-11" onClick={() => void useApp.getState().setActiveChat(next)}>Open it</button>
+    </p>
+  );
 }

@@ -7,6 +7,16 @@ export interface RunNews { runId: string; triggerId: string; name: string; at: n
 /** The chat one waiting step belongs to: the step before it, whose answer is what you are asked about. */
 export const waitingChat = (r: TriggerRun, step: number): string | null => r.steps[step - 1]?.chatId ?? r.chatId;
 
+/** The chat a run went on in after this one: its next step's, or the one it was tried again in. Null when it ended here. */
+export function wentOnIn(runs: TriggerRun[], chatId: string): string | null {
+  for (const r of runs) {
+    const at = r.steps.findIndex((s) => s.chatId === chatId);
+    if (at < 0 && r.chatId !== chatId) continue;
+    return r.steps.slice(at + 1).find((s) => s.chatId)?.chatId ?? null;
+  }
+  return null;
+}
+
 /** `runs` newest first. A failure stops being news once the automation has run again. */
 export function runNews(runs: TriggerRun[]): RunNews[] {
   const seen = new Set<string>();

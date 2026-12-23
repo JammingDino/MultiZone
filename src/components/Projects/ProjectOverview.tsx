@@ -23,7 +23,7 @@ function Part({ title, rows, empty }: { title: string; rows: Row[]; empty?: stri
       <ul>
         {(all ? rows : rows.slice(0, 6)).map((r) => (
           <li key={r.key}>
-            <button type="button" onClick={r.open} onContextMenu={r.menu} className="mz-pj-row">{r.icon}<span className="t">{r.title}</span><span className={r.need ? "s text-amber-600 dark:text-amber-400" : "s"}>{r.side}</span></button>
+            <button type="button" onClick={r.open} onContextMenu={r.menu} className="mz-pj-row">{r.icon}<span className="t">{r.title}</span><span className={r.need ? "s !text-amber-600 dark:!text-amber-400" : "s"}>{r.side}</span></button>
           </li>
         ))}
       </ul>

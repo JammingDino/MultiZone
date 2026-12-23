@@ -343,8 +343,8 @@ function DayItem({ e, now }: { e: DayEvent; now: number }) {
   if (e.card) {
     const c = { ...e.card, goalTitle: short(e.card.goalTitle) };
     body = c.kind === "question" ? <><b className="font-medium">{c.goalTitle}</b> asks: {c.question ?? c.title}</>
-      : c.kind === "item" ? <><b className="font-medium">{c.goalTitle}</b> finished: {c.title}</>
-      : <><b className="font-medium">{c.goalTitle}</b> checked in: {c.title}</>;
+      : c.kind === "item" ? <><b className="font-medium">{c.goalTitle}</b> finished: {c.title.replace(/^Done: /, "")}</>
+      : <><b className="font-medium">{c.goalTitle}</b> checked in</>;
     action = c.open ? (c.kind === "question" ? "Answer" : "Review") : null;
   } else if (e.row) {
     const r = e.row;
