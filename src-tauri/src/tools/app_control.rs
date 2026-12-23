@@ -136,6 +136,9 @@ fn refusal(method: &str, path: &str) -> Option<&'static str> {
     if p.starts_with("/api/connections/") {
         return Some("looking for servers on this computer and trying a sign-in are the user's buttons, in Settings → Connections; tell them what to connect there");
     }
+    if p.starts_with("/api/boards/") && p.trim_end_matches('/').ends_with("/host-ask") && !method.eq_ignore_ascii_case("GET") {
+        return Some("this starts a turn on the host's computer, at their cost and in the user's name, so it is the user's to send: give them the question, and they press Ask the host's agent on that board. GET it to read what was said");
+    }
     // An agent's arrow stays a line until the owner's Connect (The Grid, step 4).
     if p.starts_with("/api/boards/") && p.contains("/arrows/") && p.ends_with("/connect") {
         return Some("connecting an arrow into a chat is the user's yes: ask them to right-click it and pick Connect");
@@ -495,6 +498,11 @@ mod tests {
         assert!(refusal("POST", "/api/chats/abc/pending/p1/send").is_some());
         // Locking itself is allowed.
         assert!(refusal("POST", "/api/chats/abc/lock").is_none());
+        // The host's agent answers on the host's computer, at their cost, to the user's name; what it said may be read.
+        for p in ["/api/boards/b1/host-ask", "/api/boards/b1/host-ask/?x=1#y"] {
+            assert!(refusal("POST", p).unwrap().contains("Ask the host's agent"), "{p}");
+        }
+        assert!(refusal("GET", "/api/boards/b1/host-ask").is_none() && refusal("POST", "/api/boards/b1/items").is_none());
         // Everything else is the API's business, not this file's.
         assert!(refusal("POST", "/api/settings/theme").is_none());
         assert!(refusal("POST", "/api/zones").is_none());

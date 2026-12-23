@@ -378,12 +378,12 @@ impl Place {
         Self { zone: zone.map(String::from), ..self.clone() }
     }
 
-    /// The approval rules here (the zone's, the project's), how many runs the shell sandbox holds, and the place in words.
-    async fn rules(&self, db: &SqlitePool, app: &Value) -> AppResult<([Option<String>; 2], u8, String)> {
+    /// The rules here, under the app's own settings `app`.
+    async fn rules(&self, db: &SqlitePool, app: &Value) -> AppResult<Rules> {
         let id = self.zone.as_deref().or(app["baseZoneId"].as_str()).unwrap_or(NO_ZONE);
         let mut zone: Option<Zone> = sqlx::query_as(&format!("SELECT {ZONE_COLS} FROM zones WHERE id = ?1")).bind(id).fetch_optional(db).await?;
-        if let (Some(z), Some(chat)) = (&mut zone, &self.chat) {
-            crate::zone_snapshot::apply(db, chat, z, false).await;
+        if let (Some(z), Some(chat), true) = (&mut zone, &self.chat, keeps_zones(app)) {
+            crate::zone_snapshot::kept(db, chat, z).await;
         }
         let project: Option<(String, Option<String>)> = sqlx::query_as("SELECT name, approvals FROM projects WHERE id = ?1").bind(&self.project).fetch_optional(db).await?;
         let config: Value = zone.as_ref().and_then(|z| serde_json::from_str(&z.tool_config).ok()).unwrap_or_default();
@@ -393,8 +393,64 @@ impl Place {
             zone.as_ref().map_or("without a zone".into(), |z| format!("on zone {}", z.name)),
             project.as_ref().map_or("outside every project".into(), |(name, _)| format!("in project {name}"))
         );
-        Ok(([zone.and_then(|z| z.approvals), project.and_then(|p| p.1)], fence, words))
+        Ok(Rules {
+            fence,
+            words,
+            read_only: zone.as_ref().is_some_and(|z| crate::tools::presets::is_read_only(&z.tool_config)),
+            secrets: crate::secrets::allowed(&config),
+            max_tokens: zone.as_ref().and_then(|z| z.max_tokens).filter(|n| *n > 0),
+            approvals: [zone.and_then(|z| z.approvals), project.and_then(|p| p.1)],
+        })
     }
+}
+
+/// What the user set for a place that an agent's work there is held to. Not its tools: which ones a zone has is its role, and
+/// handing work to one with others is what zones are for; what a tool may do is in the rules below.
+struct Rules {
+    /// The zone's, then the project's.
+    approvals: [Option<String>; 2],
+    /// How many runs the shell sandbox holds.
+    fence: u8,
+    read_only: bool,
+    /// The saved secrets it may use.
+    secrets: Vec<String>,
+    /// The longest answer; none: no limit.
+    max_tokens: Option<i64>,
+    /// The place: "on zone Lead in project Garden".
+    words: String,
+}
+
+impl Rules {
+    /// What work held to these would be asked less about, or kept from less, under `to`: as [`approvals_looser`] gives it.
+    fn looser(&self, to: &Rules, app: &Value) -> Vec<(String, bool)> {
+        let mut out = approvals_looser(self.approvals.each_ref().map(Option::as_deref), to.approvals.each_ref().map(Option::as_deref), app);
+        if to.fence < self.fence {
+            out.push(("runs commands with less of the shell sandbox around them".into(), true));
+        }
+        if self.read_only && !to.read_only {
+            out.push(("may change things, not only read them".into(), true));
+        }
+        let new: Vec<String> = to.secrets.iter().filter(|s| !self.secrets.contains(s)).map(|s| format!("“{s}”")).collect();
+        if !new.is_empty() {
+            out.push((format!("may use the saved secret{} {}", if new.len() == 1 { "" } else { "s" }, new.join(", ")), true));
+        }
+        out
+    }
+
+    /// [`looser`](Self::looser) in words, for work that itself goes there: its answers get no longer either. (A helper's length is its own.)
+    fn loosened(&self, to: &Rules, app: &Value) -> Option<String> {
+        let mut out: Vec<String> = self.looser(to, app).into_iter().map(|(what, _)| format!("it {what}")).collect();
+        if raises(self.max_tokens, to.max_tokens) {
+            let new = to.max_tokens.map_or("no limit".into(), |n| format!("a limit of {n} tokens"));
+            out.push(format!("it has {new} on the length of an answer, not {} tokens", self.max_tokens.unwrap_or_default()));
+        }
+        (!out.is_empty()).then(|| out.join("; "))
+    }
+}
+
+/// Whether chats keep their zones as they were when they began.
+fn keeps_zones(app: &Value) -> bool {
+    app["zoneSnapshots"] == "keep"
 }
 
 async fn app_settings(db: &SqlitePool) -> AppResult<Value> {
@@ -402,24 +458,14 @@ async fn app_settings(db: &SqlitePool) -> AppResult<Value> {
     Ok(app.and_then(|s| serde_json::from_str(&s).ok()).unwrap_or(Value::Null))
 }
 
-/// What work is asked less about or kept from less in one place than in another, by the rules as they add up (zone over
-/// project over app) and how much the shell sandbox holds: as [`approvals_looser`] gives it, and both places in words.
-async fn freer(db: &SqlitePool, from: &Place, to: &Place) -> AppResult<(Vec<(String, bool)>, String, String)> {
-    let app = app_settings(db).await?;
-    let ((was, held, here), (now, holds, there)) = (from.rules(db, &app).await?, to.rules(db, &app).await?);
-    let mut in_what = approvals_looser(was.each_ref().map(Option::as_deref), now.each_ref().map(Option::as_deref), &app);
-    if holds < held {
-        in_what.push(("runs commands with less of the shell sandbox around them".into(), true));
-    }
-    Ok((in_what, here, there))
-}
-
-/// Work an agent takes from one place to another is asked about and refused at least as much there.
+/// Work an agent takes from one place to another is asked about, refused and held back at least as much there.
 async fn rules_kept(db: &SqlitePool, from: &Place, to: &Place) -> AppResult<()> {
-    let (in_what, here, there) = freer(db, from, to).await?;
-    if !in_what.is_empty() {
+    let app = app_settings(db).await?;
+    let (here, there) = (from.rules(db, &app).await?, to.rules(db, &app).await?);
+    if let Some(what) = here.loosened(&there, &app) {
         return bad(format!(
-            "nothing was saved or started: the approval rules {there} are looser than {here}, and working under looser rules is the user's to choose. Keep to a zone and project with rules as strict, or ask the user to do it"
+            "nothing was saved or started: the rules {} are looser than {}: {what}. Working under looser rules is the user's to choose. Keep to a zone and project with rules as strict, or ask the user to do it",
+            there.words, here.words
         ));
     }
     Ok(())
@@ -441,20 +487,20 @@ pub async fn work_filed(db: &SqlitePool, agent: &FromAgent, project: Option<&str
     refiled(db, &Place::of_agent(db, agent).await?, &Place::new_chat(db, project, zone).await?).await
 }
 
-/// A helper's zone that asks the user less, or refuses less, than the zone handing it work.
+/// A helper's zone that asks the user less, refuses less or may use more than the zone handing it work.
 #[derive(Debug)]
 pub struct Freer {
-    /// Its name, and what it is freer in: "“Helper”, which asks you less than “Lead”: it …".
+    /// Its name, and what it is freer in: "“Helper”, which may do more than “Lead”: it …".
     pub why: String,
     /// Something refused where the agent works isn't refused there.
     pub refuses_less: bool,
 }
 
-/// An agent hands a task to a sub-agent on `zone`, in its own project and under its own limit. A zone freer than its own is
-/// the user's to say yes to, call by call (`subchat::handed`); none: it is as strict.
+/// An agent hands a task to a sub-agent on `zone`, or its chat to that zone, in its own project and under its own limit. A zone
+/// freer than its own is the user's to say yes to, call by call (`subchat::handed`); none: it is as strict.
 pub async fn helper_named(db: &SqlitePool, agent: &FromAgent, zone: &str) -> AppResult<Option<Freer>> {
-    let here = Place::of_agent(db, agent).await?;
-    let (in_what, ..) = freer(db, &here, &Place::at(here.project.as_deref(), Some(zone))).await?;
+    let (here, app) = (Place::of_agent(db, agent).await?, app_settings(db).await?);
+    let in_what = here.rules(db, &app).await?.looser(&Place::at(here.project.as_deref(), Some(zone)).rules(db, &app).await?, &app);
     if in_what.is_empty() {
         return Ok(None);
     }
@@ -463,7 +509,7 @@ pub async fn helper_named(db: &SqlitePool, agent: &FromAgent, zone: &str) -> App
         names.push(sqlx::query_scalar::<_, String>("SELECT name FROM zones WHERE id = ?1").bind(id).fetch_optional(db).await?.map_or("this chat".into(), |n| format!("“{n}”")));
     }
     let list: Vec<String> = in_what.iter().map(|(w, _)| format!("it {w}")).collect();
-    Ok(Some(Freer { why: format!("{}, which asks you less than {}: {}", names[0], names[1], list.join("; ")), refuses_less: in_what.iter().any(|(_, refusal)| *refusal) }))
+    Ok(Some(Freer { why: format!("{}, which may do more than {}: {}", names[0], names[1], list.join("; ")), refuses_less: in_what.iter().any(|(_, refusal)| *refusal) }))
 }
 
 /// As [`work_filed`], for a scheduled run: one that goes into a chat works in that chat, on every zone answering there.
@@ -502,6 +548,36 @@ pub async fn snapshot_retaken(db: &SqlitePool, chat_id: &str, zone: Option<&str>
     let Some(mut here) = Place::of_chat(db, chat_id).await?.into_iter().next() else { return Ok(()) };
     here.zone = zone.map(String::from).or(here.zone);
     rules_kept(db, &here, &Place { chat: None, ..here.clone() }).await
+}
+
+/// An agent switches whether chats keep their zones as they were when they began (`zoneSnapshots`; none is "live"): in each chat
+/// begun before an edit, other rules hold from then on.
+pub async fn snapshots_switched(db: &SqlitePool, new: Option<&str>) -> AppResult<()> {
+    let now = app_settings(db).await?;
+    let mut then = now.clone();
+    then["zoneSnapshots"] = new.into();
+    if keeps_zones(&now) == keeps_zones(&then) {
+        return Ok(());
+    }
+    // One chat for each different copy.
+    let kept: Vec<(String, String, Option<String>)> = sqlx::query_as(
+        "SELECT MIN(s.chat_id), s.zone_id, c.project_id FROM chat_zone_snapshots s JOIN chats c ON c.id = s.chat_id JOIN zones z ON z.id = s.zone_id
+         GROUP BY s.zone_id, c.project_id, s.zone_json",
+    )
+    .fetch_all(db)
+    .await?;
+    for (chat, zone, project) in kept {
+        let there = Place { chat: Some(chat), ..Place::at(project.as_deref(), Some(&zone)) };
+        let was = there.rules(db, &now).await?;
+        if let Some(what) = was.loosened(&there.rules(db, &then).await?, &now) {
+            return bad(format!(
+                "nothing was saved: with zoneSnapshots \"{}\" older chats {} would be under looser rules than now: {what}. Switching it is the user's to do, in Settings → Chat (Freeze each chat's zone)",
+                if keeps_zones(&then) { "keep" } else { "live" },
+                was.words
+            ));
+        }
+    }
+    Ok(())
 }
 
 /// An agent changes which zone answers for `zone` while its provider is down.
@@ -918,7 +994,7 @@ mod tests {
         let e = chat_rezoned(&db, "a", "free").await.unwrap_err().to_string();
         assert!(e.contains("on zone Free outside every project are looser than on zone Asks") && e.contains("ask the user"), "{e}");
         let f = helper_named(&db, &by("a"), "free").await.unwrap().unwrap();
-        assert_eq!((&f.why[..], f.refuses_less), ("“Free”, which asks you less than “Asks”: it asks less before it may use the web", false));
+        assert_eq!((&f.why[..], f.refuses_less), ("“Free”, which may do more than “Asks”: it asks less before it may use the web", false));
         assert!(helper_named(&db, &by("a"), "open").await.unwrap().unwrap().refuses_less, "out of the sandbox");
 
         // Where the zone's own rules decide, a looser project changes nothing.
@@ -962,6 +1038,102 @@ mod tests {
             t.enabled = Some(false);
             assert!(trigger_input(&db, &by("a"), &t).await.is_ok(), "switched off, it waits for the user");
         }
+    }
+
+    /// What the user kept a zone from (changing things, a saved secret, long answers) an agent's work isn't given by another. A tool
+    /// it doesn't have is its role, not a refusal.
+    #[tokio::test]
+    async fn an_agents_work_is_not_given_what_its_zone_is_kept_from() {
+        let db = db().await;
+        for q in [
+            r#"INSERT INTO zones (id, name, model, tool_config, tools_enabled, max_tokens, created_at, updated_at) VALUES
+               ('lead', 'Lead', 'm', '{}', '["subchat"]', NULL, 0, 0), ('reads', 'Reads', 'm', '{"read_only":true}', '["file_system"]', NULL, 0, 0),
+               ('keys', 'Keys', 'm', '{"secrets":["DEPLOY","MAIL"]}', '[]', NULL, 0, 0), ('short', 'Short', 'm', '{}', '[]', 1000, 0, 0), ('tools', 'Tools', 'm', '{}', '["shell_exec","subchat"]', NULL, 0, 0)"#,
+            "INSERT INTO chats (id, title, zone_id, created_at, updated_at) SELECT id, id, id, 0, 0 FROM zones",
+        ] {
+            sqlx::query(q).execute(&db).await.unwrap();
+        }
+        // From a chat to lead, reads, keys, short, tools; a helper keeps its own answer length.
+        for (chat, ok, helper_ok) in [
+            ("lead", [true, true, false, true, true], [true, true, false, true, true]),
+            ("reads", [false, true, false, false, false], [false, true, false, false, false]),
+            ("keys", [true; 5], [true; 5]),
+            ("short", [false, false, false, true, false], [true, true, false, true, true]),
+        ] {
+            for ((zone, ok), helper_ok) in ["lead", "reads", "keys", "short", "tools"].into_iter().zip(ok).zip(helper_ok) {
+                assert_eq!(chat_rezoned(&db, chat, zone).await.is_ok(), ok, "{chat} to {zone}");
+                assert_eq!(chat_made(&db, &by(chat), None, Some(zone)).await.is_ok(), ok, "made from {chat} on {zone}");
+                assert_eq!(work_filed(&db, &by(chat), None, Some(zone)).await.is_ok(), ok, "a goal from {chat} on {zone}");
+                assert_eq!(helper_named(&db, &by(chat), zone).await.unwrap().is_none(), helper_ok, "a sub-agent of {chat} on {zone}");
+            }
+        }
+        let f = helper_named(&db, &by("lead"), "keys").await.unwrap().unwrap();
+        assert_eq!((&f.why[..], f.refuses_less), ("“Keys”, which may do more than “Lead”: it may use the saved secrets “DEPLOY”, “MAIL”", true));
+        let e = chat_rezoned(&db, "reads", "lead").await.unwrap_err().to_string();
+        assert!(e.contains("on zone Lead outside every project are looser than on zone Reads outside every project: it may change things, not only read them") && e.contains("ask the user"), "{e}");
+        assert!(chat_rezoned(&db, "short", "lead").await.unwrap_err().to_string().contains("no limit on the length of an answer, not 1000 tokens"));
+        assert!(chat_smart(&db, "lead").await.is_err() && fallback_kept(&db, "lead", Some("keys")).await.is_err() && zone_deleted(&db, "reads").await.is_err());
+        assert!(chat_models(&db, "keys").await.is_ok());
+    }
+
+    /// The zones MultiZone comes with work together: none is asked about, or refused, when another hands it work or takes its place.
+    #[tokio::test]
+    async fn the_shipped_zones_hand_each_other_work_unasked() {
+        let db = db().await;
+        let src = include_str!("../../../src/lib/defaultZones.ts");
+        assert!(!src.contains("approvals"), "give this test the shipped zones' rules");
+        let re = |r: &str| Regex::new(r).unwrap();
+        let (tools, config, key) = (re(r"(?s)\n    tools: (\[.*?\])"), re(r"\n    toolConfig: JSON\.stringify\((\{.*?\})\)"), re(r"(\w+): "));
+        let mut names = vec![];
+        for part in src.split("\n  {\n    name: \"").skip(1) {
+            let name = part.split('"').next().unwrap();
+            let config = config.captures(part).map_or("{}".into(), |c| key.replace_all(&c[1], "\"$1\":").into_owned());
+            assert!(serde_json::from_str::<Value>(&config).is_ok_and(|v| v.is_object()), "{name}: {config}");
+            sqlx::query("INSERT INTO zones (id, name, model, tools_enabled, tool_config, created_at, updated_at) VALUES (?1, ?1, 'm', ?2, ?3, 0, 0)").bind(name).bind(&tools.captures(part).unwrap()[1]).bind(config).execute(&db).await.unwrap();
+            sqlx::query("INSERT INTO chats (id, title, zone_id, created_at, updated_at) VALUES (?1, 'c', ?1, 0, 0)").bind(name).execute(&db).await.unwrap();
+            names.push(name);
+        }
+        assert!(names.len() == src.matches("\n    systemPrompt: ").count() && names.contains(&"Code Team Lead") && names.contains(&"Deep Researcher"), "{names:?}");
+        for from in &names {
+            for to in &names {
+                assert!(helper_named(&db, &by(from), to).await.unwrap().is_none(), "{from} to {to}");
+                work_filed(&db, &by(from), None, Some(to)).await.unwrap();
+                chat_rezoned(&db, from, to).await.unwrap();
+            }
+        }
+    }
+
+    /// Keeping each chat's zone as it was, or no longer, changes which rules hold in chats begun before an edit: never to looser ones.
+    #[tokio::test]
+    async fn an_agent_never_loosens_a_chat_by_how_zones_are_kept() {
+        let db = db().await;
+        sqlx::query("INSERT INTO zones (id, name, model, created_at, updated_at) VALUES ('z', 'Z', 'm', 0, 0)").execute(&db).await.unwrap();
+        sqlx::query("INSERT INTO chats (id, title, zone_id, created_at, updated_at) VALUES ('c', 'c', 'z', 0, 0), ('d', 'd', 'z', 0, 0)").execute(&db).await.unwrap();
+        let set = |config: &'static str, max: Option<i64>| { let db = db.clone(); async move { sqlx::query("UPDATE zones SET tool_config = ?1, max_tokens = ?2 WHERE id = 'z'").bind(config).bind(max).execute(&db).await.unwrap(); } };
+        let kept = |v: &'static str| { let db = db.clone(); async move { sqlx::query("UPDATE settings SET value = json_set(value, '$.zoneSnapshots', ?1) WHERE key = 'app_settings'").bind(v).execute(&db).await.unwrap(); } };
+        let begin = |chat: &'static str| { let db = db.clone(); async move {
+            let mut z: Zone = sqlx::query_as(&format!("SELECT {ZONE_COLS} FROM zones WHERE id = 'z'")).fetch_one(&db).await.unwrap();
+            crate::zone_snapshot::apply(&db, chat, &mut z, true).await;
+        } };
+        set(r#"{"read_only":true}"#, None).await;
+        begin("d").await;
+        for (now, other, config, max, ok) in [
+            ("keep", "live", "{}", None, false), ("live", "keep", "{}", None, true),
+            ("keep", "live", r#"{"read_only":true}"#, Some(10), true), ("live", "keep", r#"{"read_only":true}"#, Some(10), false),
+            ("keep", "live", r#"{"read_only":true}"#, None, true), ("live", "keep", r#"{"read_only":true}"#, None, true),
+        ] {
+            set(config, max).await;
+            kept(now).await;
+            assert_eq!(snapshots_switched(&db, Some(other)).await.is_ok(), ok, "{now} to {other} on {config} {max:?}");
+            assert!(snapshots_switched(&db, Some(now)).await.is_ok(), "as it is");
+            assert_eq!(snapshots_switched(&db, None).await.is_ok(), ok || now == "live", "left out is live");
+        }
+        // Each chat's own copy counts, not only the first.
+        set("{}", None).await;
+        begin("c").await;
+        kept("keep").await;
+        let e = snapshots_switched(&db, None).await.unwrap_err().to_string();
+        assert!(e.contains("chats on zone Z") && e.contains("it may change things") && e.contains("Settings → Chat"), "{e}");
     }
 
     /// Resumed by an agent, a goal keeps its cap or gets a lower one.

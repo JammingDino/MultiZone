@@ -1964,6 +1964,22 @@ pub(crate) async fn participant_zone(db: &SqlitePool, chat_id: &str, zone_id: &s
     Ok((zone, provider))
 }
 
+/// The zone answering in this chat as its turn has it: the chat's own, or another (`zone`) beside it or picked for the message.
+pub(crate) async fn answering_zone(db: &SqlitePool, chat_id: &str, zone: Option<&str>) -> AppResult<(Zone, Provider)> {
+    if zone == Some(SIMPLE_ZONE_ID) {
+        return base_zone_and_provider(db).await;
+    }
+    let other: Option<String> = sqlx::query_scalar("SELECT id FROM zones WHERE id = ?1 AND id IS NOT (SELECT zone_id FROM chats WHERE id = ?2)")
+        .bind(zone)
+        .bind(chat_id)
+        .fetch_optional(db)
+        .await?;
+    match other {
+        Some(z) => participant_zone(db, chat_id, &z).await,
+        None => effective_zone_and_provider(db, chat_id).await,
+    }
+}
+
 /// Fill in what a zone leaves to the chat (0.20.0). A zone is a role first:
 /// with no provider it runs on the base zone's provider and model (else the
 /// first provider's default), so adding a provider needs no new zones. A zone
@@ -4731,7 +4747,7 @@ async fn run_participant_turn_inner(
                 _ if policy.autonomous || crate::key_guard::alone(&zone_config) => crate::approvals::Decision::Deny { reason: crate::key_guard::refusal(&needs, &zone_config), rule: "savedKeys" },
                 _ => crate::approvals::Decision::Ask,
             };
-            // A helper zone that asks the user less than this one.
+            // Work, or this chat, going to a zone that is freer than this one.
             let asker = crate::api::FromAgent { chat: chat_id.into(), zone: Some(zone.id.clone()) };
             let helper = tools::subchat::freer_helper(&ctx.db, &asker, &tc.function.name, &call_args).await?;
             let decision = match &helper {
@@ -4749,7 +4765,7 @@ async fn run_participant_turn_inner(
                     Some("Opens its browser window on your computer".into())
                 }
                 None if !needs.is_empty() => Some(crate::key_guard::question(&tc.function.name, &needs)),
-                None if helper.is_some() => helper.as_ref().map(|(_, freer)| format!("Hands work to {}", freer.why)),
+                None if helper.is_some() => helper.as_ref().map(|(_, freer)| format!("{} {}", if tc.function.name == tools::zone::CHANGE { "Switches this chat to" } else { "Hands work to" }, freer.why)),
                 None => None,
             };
             let schema = tools.iter().chain(req.tools.iter().flatten()).find(|t| t.function.name == tc.function.name).map(|t| &t.function.parameters);
@@ -4901,7 +4917,7 @@ async fn run_participant_turn_inner(
                 tools::approve_call(chat_id, &tc.function.name, &tc.function.arguments);
             }
             if let Some((zone, _)) = helper.as_ref().filter(|_| approved) {
-                tools::approve_call(chat_id, tools::subchat::SPAWN, &serde_json::json!(zone).to_string());
+                tools::approve_call(chat_id, &tc.function.name, &serde_json::json!(zone).to_string());
             }
             // Their yes is to these paths in this call, no longer.
             let allowed_once = (approved && !needs.is_empty()).then(|| crate::key_guard::approve(&zone_config, &needs));
@@ -4963,7 +4979,7 @@ async fn run_participant_turn_inner(
                     // Stopped: the same call below is answered as stopped, and not run.
                     or_stopped(&cancel, async {
                         if tc.function.name == crate::research::SPLIT {
-                            crate::research_team::split(ctx, sink, chat_id, &args).await
+                            crate::research_team::split(ctx, sink, chat_id, &zone.id, &args).await
                         } else if crate::mcp::is_mcp_tool(&tc.function.name) {
                             crate::research::refuse_server_search(&ctx.db, chat_id).await
                         } else {

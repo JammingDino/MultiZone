@@ -64,9 +64,13 @@ pub async fn apply(db: &SqlitePool, chat_id: &str, zone: &mut Zone, capture: boo
             tracing::debug!("zone snapshot: capture failed for {chat_id}: {e}");
         }
     }
-    if crate::limit_resume::app_setting(db, "zoneSnapshots").await != "keep" {
-        return;
+    if crate::limit_resume::app_setting(db, "zoneSnapshots").await == "keep" {
+        kept(db, chat_id, zone).await;
     }
+}
+
+/// `zone` as this chat keeps it with "keep" on.
+pub async fn kept(db: &SqlitePool, chat_id: &str, zone: &mut Zone) {
     let Some((snap, _, _)) = stored(db, chat_id, &zone.id).await else { return };
     if let Some(z) = overlay(zone, &snap) {
         *zone = z;
