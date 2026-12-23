@@ -31,7 +31,9 @@ function Toast({ item }: { item: Reported }) {
     const { undo } = item;
     return (
       <div
-        role="status"
+        // Read out by the Announcer.
+        role="group"
+        aria-label="Undo"
         data-testid="undo-notice"
         onFocus={() => setHeld(true)}
         onBlur={() => setHeld(false)}

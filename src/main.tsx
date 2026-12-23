@@ -8,6 +8,7 @@ import "./styles.css";
 import "katex/dist/katex.min.css";
 import { mark } from "./lib/perf";
 import { imeEnter } from "./lib/keyboard";
+import { keepFocus } from "./lib/focusKeep";
 import { phoneStandalone, syncPhoneMode } from "./lib/remote/phone";
 import { needsPairing } from "./lib/remote/transport";
 import { primeAppData } from "./lib/useAppData";
@@ -19,6 +20,8 @@ addEventListener("keydown", (e) => { if (e.key === "Tab") document.documentEleme
 addEventListener("focusin", (e) => { const el = e.target as HTMLElement; if ("keys" in document.documentElement.dataset && el.matches(RINGED)) el.dataset.kbring = ""; }, true);
 addEventListener("focusout", (e) => { (e.target as HTMLElement).removeAttribute("data-kbring"); }, true);
 addEventListener("pointerdown", () => { delete document.documentElement.dataset.keys; document.activeElement?.removeAttribute("data-kbring"); }, true);
+
+keepFocus();
 
 // Kept from every handler in the app (composer, palette, menus), so ending a composition never sends or picks.
 window.addEventListener("keydown", (e) => { if (imeEnter(e)) e.stopPropagation(); }, true);

@@ -3,6 +3,7 @@ import { AlertCircle, AlertTriangle, ChevronDown, ChevronRight, Hourglass, Pause
 import { openConnections } from "@/lib/connections";
 import { HELD_TOO_LONG_MS, useApp } from "@/store/app";
 import { CHROME_QUIET, PRIMARY_ACTION } from "@/lib/chrome";
+import { backToComposer } from "@/lib/keyboard";
 import { failedAnswer } from "@/lib/errors";
 import { cannotResume, goOnWords, keptSteps, turnCards } from "@/lib/errorCards";
 import { reportError } from "@/lib/reportError";
@@ -120,7 +121,7 @@ function UnsentCard({ chatId }: { chatId: string }) {
 }
 
 /** A provider error nothing recognised: say what failed rather than "something". */
-const TURN_FAILED = {
+export const TURN_FAILED = {
   headline: "No answer came back",
   hint: "The provider sent an error instead. Try again; if it happens again, try another model.",
   action: "retry" as const,
@@ -154,7 +155,8 @@ export function TurnErrorNotice({ chatId }: { chatId: string }) {
   const dismiss = () => { useApp.getState().dismissChatErrors(chatId); if (cards.outage) useApp.getState().dismissInterrupted(chatId); };
 
   return (
-    <div className="flex flex-col gap-2">
+    // Its buttons take the card away: someone moving by keyboard goes on in the message box.
+    <div className="flex flex-col gap-2" onClick={() => backToComposer(chatId)}>
       {unsent && <UnsentCard chatId={chatId} />}
       {cards.errors.map((e, i) =>
         e.kind === "notice" ? (
