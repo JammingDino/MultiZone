@@ -1770,8 +1770,7 @@ export const SETTINGS_INDEX: SettingsEntry[] = [
       "No secrets yet",
       "Add one below; zones see only the ones you tick.",
       "GITHUB_TOKEN",
-      "Value",
-      "8 or more characters",
+      "Value (8 or more characters)",
       "Add"
     ]
   },

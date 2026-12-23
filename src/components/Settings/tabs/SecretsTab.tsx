@@ -78,11 +78,11 @@ export function SecretsTab() {
             ),
           )}
         </ul>
-        <div className="flex gap-2">
+        <div className="flex flex-wrap gap-2">
           <div className="w-44 shrink-0">
             <input className="input font-mono text-xs" placeholder="GITHUB_TOKEN" aria-label="Secret name" data-testid="secret-name" value={name} onChange={(e) => setName(e.target.value)} />
           </div>
-          <input className="input min-w-0 flex-1 text-xs" type="password" autoComplete="new-password" placeholder="Value" title="8 or more characters" aria-label="Secret value" data-testid="secret-value"
+          <input className="input min-w-52 flex-1 text-xs" type="password" autoComplete="new-password" placeholder="Value (8 or more characters)" aria-label="Secret value" data-testid="secret-value"
             value={value} onChange={(e) => setValue(e.target.value)} onKeyDown={(e) => e.key === "Enter" && !tooShort(value) && void add()} />
           <button type="button" className="rounded border border-[var(--color-border)] px-2 text-xs coarse:px-3 hover:border-[var(--color-accent)]" data-testid="secret-add" disabled={!name.trim() || !value || tooShort(value)} onClick={() => void add()}>Add</button>
         </div>

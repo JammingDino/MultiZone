@@ -549,3 +549,61 @@ Biggest rises: first run 5.75 to 7.42, memory 6.00 to 7.50, usage 5.92 to 7.17, 
 - Mock provider, hand-written answers, test text edited in throwaway profiles to read as a person wrote it. Some goal cards show the mock's number filler, as in round 33.
 - Not pictured: the automation's Change form, the docked Add panel outside laptop dark (not marked), the arrow chip on laptop, right-click on phone.
 - Stills cannot show motion, hover, focus order, touch and pen feel or speed.
+
+## Round 35 against 0.23.11, marked blind (23 Dec)
+
+The branch after T191 to T245, against the released 0.23.11 with the same made-up data, sides random, the same six criteria. **Scores compare only inside this round.** 289 pairs, four markers; new this time are home with cards due and a failed automation, error cards, the meeting board and notebook, goals that ended or stopped, the study panel, review and quiz, a study project, and Usage.
+
+| Group | Pairs | 0.23.11 | Round 35 | Newer / older / same better |
+|---|---|---|---|---|
+| All | 289 | 6.85 | 7.19 | 164 / 9 / 116 |
+| Laptop | 117 | 6.95 | 7.27 | 65 / 4 / 48 |
+| 4K | 61 | 6.70 | 6.96 | 28 / 3 / 30 |
+| Phone | 111 | 6.82 | 7.23 | 71 / 2 / 38 |
+| Dark | 203 | 6.81 | 7.15 | 115 / 7 / 81 |
+| Light | 86 | 6.92 | 7.26 | 49 / 2 / 35 |
+| Settings and zone editor | 58 | 6.76 | 7.24 | 44 / 0 / 14 |
+| Home, sidebar, menus, palette | 26 | 6.88 | 7.31 | 16 / 2 / 8 |
+| Chats and notices | 26 | 7.33 | 7.47 | 10 / 0 / 16 |
+| Panes, first run, help, guest | 21 | 6.63 | 7.31 | 10 / 0 / 11 |
+| Goals, automations, search, projects | 20 | 6.97 | 7.26 | 13 / 0 / 7 |
+| Boards 17-20 | 21 | 7.01 | 7.12 | 6 / 3 / 12 |
+| Built since round 34 | 57 | 6.84 | 7.08 | 39 / 0 / 18 |
+| Grid | 60 | 6.68 | 7.02 | 26 / 4 / 30 |
+
+By criterion (old, new, reference apps): consistency 7.21, 7.46, 8.6; hierarchy 6.51, 6.96, 8.0; states 6.99, 7.15, 7.6; wording 6.96, 7.59, 7.9; fit 5.67, 6.06, 7.6; belongs 7.74, 7.90, 8.7. Fit is still the weakest by far.
+
+Biggest rises: first run 5.44 to 7.47, memory 5.92 to 7.50, slash menu 5.83 to 7.23, usage 5.93 to 7.27. Against the reference apps (10 pairs) the reference was preferred in all 10, 8.07 to our 6.93; closest is a board on a phone against Excalidraw, 7.0 to 7.5. Eight pairs went to all four markers: 7 of 8 the same verdict, scores 0.39 apart on average.
+
+**Older judged better, 9 pairs.** Board notebook, 3 (the note field's words were cut off); home, 2 ("Something went wrong" for a failed automation); a Goals window far out on a phone, 1 (a bare "!"); all fixed below. Not fixed: a raw provider reply in a worker's own chat, on a self-filling frame, 4K (the Rust side writes it, and the worker needs it); The Grid on a phone, a "Needs you" card with empty room; the right-click menu, 4K, with fewer tools, as designed.
+
+**Fixed, and marked again** by one fresh marker against its own before, 72 pairs: 6.45 to 6.88, newer better 58, older 4, same 10 (phone 6.40 to 7.18, laptop 6.59 to 6.90, 4K 6.35 to 6.56).
+
+| Screen (6 pictures each) | Before | After | What changed |
+|---|---|---|---|
+| Phone & remote | 5.44 | 6.56 | plain lines were boxed like text fields; each thing is said once |
+| Goal stopped at its limit | 6.00 | 7.06 | one main button, two beside it, the rest behind ⋯; one row on a phone, not three |
+| Goal done | 6.36 | 6.97 | the same row |
+| Goal cancelled | 6.39 | 6.94 | the same row |
+| Study panel | 6.69 | 7.19 | one main button while cards are due; three makers, "6 more" for the rest |
+| Goals window far out | 6.61 | 6.89 | "7 waiting" in place of a bare "!" on a phone |
+| Home | 7.11 | 7.33 | a failed automation says why, in the provider's own words |
+| Board notebook | 6.67 | 6.89 | the note field's words fit |
+| Meeting notebook | 6.00 | 6.22 | the same, and Delete audio no longer takes a row |
+| Dictation | 6.75 | 6.97 | no web address in the help |
+| API | 6.19 | 6.39 | no boxed line |
+| Secrets | 7.17 | 7.17 | the shorter words were judged worse on wide screens, so they went back and the field gets its own row on a phone; that last form was not marked |
+
+**Weakest now:** a window opened on the Grid 6.22, a meeting notebook (its panel covers the board on a laptop), a card far out 6.61, a card close up 6.61 (the message above the answer is cut by the card's top), a board 6.83 (cut at the right on a phone).
+
+**Questions of taste, not built** (pictures in `~/.local/share/multizone/polish/round35/new/pics`)
+- On a 4K screen at 100% almost every held-back note is "tiny text". Should MultiZone start larger on a screen like that? (`03-chat--4k-light.png`) Suggested: yes, only at first start, and Interface size still decides.
+- A board on a phone can open with notes cut at the right (the size it had elsewhere is not checked as the cause). Open it fitted to the width instead? (`17-board--phone-light.png`) Suggested: yes, the first time on that phone.
+- The Files pane is an empty column when no chat is open. Fold it away until there is one? (`01-home--4k-light.png`) Suggested: leave it; panes moving by themselves is worse.
+
+**How the pictures were made, and limits**
+- "A window opened" on a phone (5.17) is a fault of the picture, not the app: the script zooms the board. A real tap opens the window as a full tab with "Board" to go back; checked by tapping.
+- Before and after were shot on the same data an hour apart. The board behind the phone's notebook sat at another zoom, and the meeting's player had loaded in one of the two, so those two rows carry a little of that.
+- "What's new" and a leftover pen panel covered some first pictures; those were retaken on both versions before marking.
+- The new start-up part of Appearance has no older version and was only marked against Linear. The Schedules and Automations settings pages were marked, not fixed: they are being replaced.
+- Mock provider and made-up data. Stills cannot show motion, hover, focus order, touch and pen feel or speed. Chromium only, not the Windows or Mac window.
