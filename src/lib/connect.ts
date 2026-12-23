@@ -278,11 +278,15 @@ export function problemOf(raw: string): Problem {
   return p("It didn't connect", "Try again. Details says what came back.");
 }
 
-/** An address typed without its `http://`: http for this computer, an IP or anything with a port, https for a site. */
+/**
+ * An address typed without its `http://`: http for this computer and what is on its network (an IP address, a bare name, `.local`
+ * and the like), https for a site, with a port too: a key must not go over the internet in the clear.
+ */
 export function withScheme(address: string): string {
   const a = address.trim();
   if (!a || /^[a-z][\w+.-]*:\/\//i.test(a)) return a;
-  return `${/^(localhost|[\d.]+|\[[\da-f:]+\])(?=[:/]|$)|^[^/]+:\d+/i.test(a) ? "http" : "https"}://${a}`;
+  const near = /^(\[[\da-f:.]+\]|[\d.]+|[^./:]+|[^/:]+\.(local|lan|home|internal|home\.arpa))(?=[:/]|$)/i.test(a);
+  return `${near ? "http" : "https"}://${a}`;
 }
 
 /** `http://localhost:11434/v1/` and `http://127.0.0.1:11434/v1` are one place. */
