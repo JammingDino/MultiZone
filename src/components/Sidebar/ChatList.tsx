@@ -126,20 +126,21 @@ export function ChatList({ rows, kids: childrenByParent, onSelect, mark, now, li
   }
 
   async function commitRename(chat: Chat, title: string | null) {
-    if (title?.trim() && title !== chat.title) {
-      await api.renameChat(chat.id, title.trim());
-      setChatTitle(chat.id, title.trim());
-      await refreshChats();
-    }
     setEditingId(null);
+    try {
+      if (title?.trim() && title !== chat.title) {
+        await api.renameChat(chat.id, title.trim());
+        setChatTitle(chat.id, title.trim());
+        await refreshChats();
+      }
+    } catch (e) { reportError("Couldn't rename the chat")(e); }
   }
 
   async function onDelete(chatId: string) {
     setMenu(null);
     const kept = await api.keptEdits(chatId, false).catch(() => 0);
     if (kept && !(await askDelete({ name: allChats.find((c) => c.id === chatId)?.title || "Untitled", detail: `${keptGoes(kept)} This can't be undone.` }))) return;
-    await api.deleteChat(chatId);
-    await refreshChats();
+    await api.deleteChat(chatId).then(refreshChats).catch(reportError("Couldn't delete the chat"));
   }
 
   async function onRegenerate(chatId: string) {
@@ -150,9 +151,8 @@ export function ChatList({ rows, kids: childrenByParent, onSelect, mark, now, li
   }
 
   async function onMoveToProject(chatId: string, targetProjectId: string | null) {
-    await setChatProject(chatId, targetProjectId);
-    await refreshChats();
     setMenu(null);
+    await setChatProject(chatId, targetProjectId).then(refreshChats).catch(reportError("Couldn't move the chat"));
   }
 
   const projectId = (menu && allChats.find((c) => c.id === menu.chatId)?.projectId) ?? null;
