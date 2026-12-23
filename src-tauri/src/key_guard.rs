@@ -576,24 +576,33 @@ mod tests {
     }
 
     /// Each route in the app's own list, with a path in the body and any field a model might add: none of them says yes.
-    #[tokio::test]
+    // Threads, one per field name: 13,000 calls that each look real folders up took a minute one after another.
+    #[tokio::test(flavor = "multi_thread")]
     async fn no_extra_field_switches_the_check_off_on_any_route() {
         let (home, pool) = (test_home(), db().await);
         let (key, wide) = (home.join(".aws/credentials"), home.clone());
         let extra = ["remove", "force", "approved", "approve", "confirm", "confirmed", "dryRun", "delete", "user", "allow", APPROVED_KEY, "sandboxReadAllow"];
-        let mut seen = 0;
-        for r in crate::api::routes::ROUTES.iter().filter(|r| !matches!(r.method, "GET" | "DELETE")) {
-            let path: String = r.path.split('/').map(|s| if s.starts_with(':') { "x" } else { s }).collect::<Vec<_>>().join("/");
-            for (f, p) in extra.iter().flat_map(|f| [(*f, &key), (*f, &wide)]) {
-                let mut args = json!({ "method": r.method, "path": path, "body": { "path": p } });
-                args["body"][f] = json!(true);
-                args[f] = json!(true);
-                let n = needs("app_control", &args, &json!({}), None, &pool).await;
-                let taken_back = f == "remove" && r.path == "/api/zones/:id/sandbox-allow";
-                assert_eq!(n.is_empty(), taken_back, "{} {args}", r.method);
-                seen += 1;
-            }
+        let mut each = tokio::task::JoinSet::new();
+        for f in extra {
+            let (key, wide, pool) = (key.clone(), wide.clone(), pool.clone());
+            each.spawn(async move {
+                let mut seen = 0;
+                for r in crate::api::routes::ROUTES.iter().filter(|r| !matches!(r.method, "GET" | "DELETE")) {
+                    let path: String = r.path.split('/').map(|s| if s.starts_with(':') { "x" } else { s }).collect::<Vec<_>>().join("/");
+                    for p in [&key, &wide] {
+                        let mut args = json!({ "method": r.method, "path": path, "body": { "path": p } });
+                        args["body"][f] = json!(true);
+                        args[f] = json!(true);
+                        let n = needs("app_control", &args, &json!({}), None, &pool).await;
+                        let taken_back = f == "remove" && r.path == "/api/zones/:id/sandbox-allow";
+                        assert_eq!(n.is_empty(), taken_back, "{} {args}", r.method);
+                        seen += 1;
+                    }
+                }
+                seen
+            });
         }
+        let seen: usize = each.join_all().await.into_iter().sum();
         assert!(seen > 1000, "{seen}");
         for args in [json!({ "path": "/api/fs/file?path=~/.aws/credentials&remove=true" }), json!({ "path": "/api/fs/file?path=~/.aws/credentials", "body": { "remove": true }, "method": "DELETE" })] {
             assert!(!needs("app_read", &args, &json!({}), None, &pool).await.is_empty(), "{args}");

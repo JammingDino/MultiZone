@@ -1791,21 +1791,20 @@ pub fn files_note(files: &[(String, String)]) -> String {
 /// Put a note on the goal's board: three columns, each new note under the last in its column.
 async fn add_to_board(app: &AppHandle, db: &SqlitePool, board_id: &str, text: &str, colour: &str) {
     const W: f64 = 360.0;
-    let Ok(board) = crate::commands::boards::get(db, board_id).await else { return };
-    let items: Vec<Value> = board.items.and_then(|v| v.as_array().cloned()).unwrap_or_default();
-    let notes = items.iter().filter(|i| i["t"] == "note").count();
-    let x = 40.0 + (notes % 3) as f64 * (W + 30.0);
-    let num = |i: &Value, k: &str| i[k].as_f64().unwrap_or(0.0);
-    let y = items
-        .iter()
-        .filter(|i| i["t"] != "note" || (num(i, "x") - x).abs() < 1.0)
-        .map(|i| if matches!(i["t"].as_str(), Some("note" | "goal" | "frame" | "chat")) { num(i, "y") + num(i, "h") } else { num(i, "y") + 80.0 }) // a goal frame shown here: below it, never on it
-        .fold(40.0f64, f64::max)
-        + 30.0;
-    let h = note_height(text, W);
-    let mut all = items;
-    all.push(json!({ "t": "note", "id": new_id(), "x": x, "y": y, "w": W, "h": h, "s": text, "bg": colour }));
-    if crate::commands::boards::update(db, board_id, &json!({ "items": all })).await.is_ok() {
+    let put = crate::commands::boards::edit(db, board_id, |_, items| {
+        let notes = items.iter().filter(|i| i["t"] == "note").count();
+        let x = 40.0 + (notes % 3) as f64 * (W + 30.0);
+        let num = |i: &Value, k: &str| i[k].as_f64().unwrap_or(0.0);
+        let y = items
+            .iter()
+            .filter(|i| i["t"] != "note" || (num(i, "x") - x).abs() < 1.0)
+            .map(|i| if matches!(i["t"].as_str(), Some("note" | "goal" | "frame" | "chat")) { num(i, "y") + num(i, "h") } else { num(i, "y") + 80.0 }) // a goal frame shown here: below it, never on it
+            .fold(40.0f64, f64::max)
+            + 30.0;
+        items.push(json!({ "t": "note", "id": new_id(), "x": x, "y": y, "w": W, "h": note_height(text, W), "s": text, "bg": colour }));
+        Ok(true)
+    });
+    if put.await.is_ok() {
         crate::commands::boards::announce(app, board_id, false, None);
     }
 }

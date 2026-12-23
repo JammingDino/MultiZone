@@ -319,7 +319,7 @@ export function SlashMenu({
 
   // Bubble: the selected row takes the message bubble's gradient.
   return (
-    <div ref={list} id={id} role="listbox" aria-label="Commands and skills" className="mz-slash absolute bottom-full left-0 z-50 mb-2 max-h-72 w-full overflow-y-auto">
+    <div ref={list} id={id} role="listbox" aria-label="Commands and skills" className="mz-slash mz-fade-end absolute bottom-full left-0 z-50 mb-2 max-h-72 w-full overflow-y-auto">
       {asking || results.map((e, i) => row(e, i, "mz-slash-row", (
         <>
           {e.kind === "builtin" ? <ClipboardList size={14} /> : e.kind === "skill" ? <Sparkles size={14} /> : e.kind === "run" ? <Play size={14} /> : e.kind === "prompt" ? <Terminal size={14} /> : <FileText size={14} />}

@@ -248,7 +248,10 @@ mod tests {
         sqlx::query("BEGIN").execute(&mut other).await.unwrap();
         sqlx::query("SELECT COUNT(*) FROM chats").execute(&mut other).await.unwrap();
         sqlx::query("INSERT INTO chats (id, title, created_at, updated_at) VALUES ('d', 'Late', 0, 0)").execute(&db).await.unwrap();
-        make(&db, &file).await;
+        // The reader never lets go, so the app's ten seconds of patience end the same way as a moment's.
+        let brief = SqliteConnectOptions::new().filename(&file).busy_timeout(std::time::Duration::from_millis(100));
+        let brief = sqlx::sqlite::SqlitePoolOptions::new().max_connections(1).connect_with(brief).await.unwrap();
+        make(&brief, &file).await;
         assert!(!dir.path().join(COPY).exists() && how_to_go_back(dir.path()).is_none());
     }
 

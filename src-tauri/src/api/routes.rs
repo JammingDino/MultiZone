@@ -419,7 +419,7 @@ pub const ROUTES: &[RouteDef] = &[
     r("PUT", "/api/layout", "Replace the main column's layout ({layout}, the shape GET returns). Change `sides` ({sidebar: 20}) to set how wide the sidebar or the workspace is; a changed share of one in the outermost row's `sizes` does the same, and with neither changed it keeps its width. 409 when no window is open to carry it out (the app window hidden or closed and no browser tab or phone connected): the layout is the window's and is not kept for later"),
     r("GET", "/api/window", "The app window itself, in logical pixels: {x, y, width, height, maximized, fullscreen, minimized, alwaysOnTop, focused, visible, monitor, monitors: [{name, x, y, width, height, scaleFactor}]}"),
     r("PATCH", "/api/window", "Move, resize or arrange the app window ({x?, y?, width?, height?, maximized?, fullscreen?, minimized?, alwaysOnTop?, focus?, visible?}); visible false puts it away to the tray as its close button does (it never quits), true brings it back as the tray's Open app window does; a new frame leaves maximised or full screen first, and the OS keeps it at least 900 by 600. Refused when the title bar would end up off every display. Returns the window as GET does, once it has settled: animations (minimise, maximise, full screen) are waited for, up to about three seconds. Not remembered: the next launch opens where it always has"),
-    r("GET", "/api/sync/changes", "Phone sync (phase B): this device's synced rows (chats, messages, chat tags, tags, memories, plans) changed after ?since= (a sync_log seq), leaving out those ?exclude= (a device id) wrote; ?limit= (default 500). Returns {changes:[{seq,tbl,id,chatId,deleted,row}], next, more, now}. ?chat=<id> instead returns that chat and all its messages. Locked chats are left out"),
+    r("GET", "/api/sync/changes", "Phone sync (phase B): this device's synced rows (chats, messages, chat tags, tags, memories, plans) changed after ?since= (a sync_log seq), leaving out those ?exclude= (a device id) wrote; ?limit= (default 500). Returns {changes:[{seq,tbl,id,chatId,deleted,row}], next, more, now}. ?chat=<id> instead returns that chat and all its messages, ?marks=1 the archived chats and the pins as they are now. Locked chats are left out"),
     r("POST", "/api/sync/apply", "Phone sync: write {origin, changes} as they are (upsert by id, deletes as tombstones), logged as made by origin so they are not sent back to it"),
     r("POST", "/api/wake", "Send a Wake-on-LAN magic packet (UDP broadcast, port 9) from this device ({mac: \"aa:bb:cc:dd:ee:ff\"}). Same network only, and the target needs Wake-on-LAN enabled. A phone stores the computer's MAC from GET /api/health (`mac`, with a valid token) and POST /api/pair (`mac`)"),
     r("POST", "/api/sync/now", "On a phone on its own with a paired computer: sync chats with it now and return the status (as GET /api/sync/status). Turn sync off with PATCH /api/settings/app_settings {\"phoneSync\": false}; the computer comes from the setting sync_peer ({baseUrl, token, id}), which the phone's window writes from its saved connection"),
@@ -6214,7 +6214,10 @@ pub async fn sync_changes(
 ) -> ApiResult<Response> {
     if let Some(chat) = q.get("chat") {
         let changes = crate::sync::chat_rows(&st.db, chat).await?;
-        return Ok(Json(crate::sync::Page { changes, next: 0, more: false, now: commands::now_ts() }).into_response());
+        return Ok(Json(crate::sync::Page { changes, next: 0, more: false, now: commands::now_ts(), schema: 0 }).into_response());
+    }
+    if q.contains_key("marks") {
+        return Ok(Json(crate::sync::marks(&st.db).await?).into_response());
     }
     let num = |k: &str, d: i64| q.get(k).and_then(|v| v.parse().ok()).unwrap_or(d);
     let page = crate::sync::changes(&st.db, num("since", 0), q.get("exclude").map(String::as_str), num("limit", 500).clamp(1, 5000)).await?;

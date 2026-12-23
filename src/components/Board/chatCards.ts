@@ -25,7 +25,7 @@ import { isLockedNow, useChatLocks } from "@/lib/chatLock";
 import * as api from "@/lib/tauri";
 import { isNotFound } from "@/lib/goneIsDone";
 import { bounds, rowsOf, type View } from "@/lib/board";
-import type { BoardAuto, BoardChat, BoardGoal, BoardItem, BoardNotebook, BoardWidget, BoardWindow, Chat, Message, Trigger, TriggerInput, TriggerRun, WidgetFilter } from "@/lib/types";
+import type { BoardAuto, BoardChat, BoardGoal, BoardItem, BoardNotebook, BoardWidget, BoardWindow, Chat, Message, StagedEdit, Trigger, TriggerInput, TriggerRun, WidgetFilter } from "@/lib/types";
 import { ChatReads, askReach, usedBox, CARD_RADIUS, GOAL_HEAD, LIVE_DEFAULT, NEEDS_MIN, READ_MIN, reviewPlaces, reviewReads, reviewWord, roomUnder, through, type ReviewKind, charsFor, chipWord, finishedStatus, gistOf, farTall, goalLayout, goalLines, inSight, isFar, joinRows, levelOf, localDay, money, spendDays, spendToday, stateOf, subState, tailOf, toolWord, waitingSize, whenWord, widgetRows, widgetTitle, windowChat, windowOf, ripen, type CardState, type ItemStatus, type WidgetChat } from "@/lib/gridCards";
 import { askedOf, onePress } from "@/components/Message/visuals/families";
 import { LOOK_RADIUS, lookOf, paletteOf, wearTheme, wornLook } from "@/lib/gridTheme";
@@ -203,13 +203,19 @@ useApp.subscribe((s, p) => { if (s.chats !== p.chats) forget(); });
 useChatLocks.subscribe(forget);
 
 /** How many changes each chat has staged for review (review mode), read once for every board and again when its turn ends. */
-const staged = new Map<string, { n: number; asked: boolean }>();
+const staged = new Map<string, { n: number; asked: boolean; files?: string[] }>();
+/** Which files, or for a change to one file what changes in it too: what a card with room to spare says before you open it. */
+const stagedNow = (l: StagedEdit[]) => ({
+  n: l.length, asked: false,
+  files: [...l.map((e) => `${e.displayPath.split(/[\\/]/).slice(-2).join("/")}, +${e.diff.added} -${e.diff.removed}`),
+    ...(l.length === 1 ? l[0]!.diff.hunks.flatMap((h) => h.lines).filter((d) => d.kind !== "context" && d.text.trim()).slice(0, 12).map((d) => `${d.kind === "add" ? "+" : "-"} ${d.text.trim()}`) : [])],
+});
 const stagedWatch = new Set<() => void>();
 function stagedOf(chat: string): number {
   const e = staged.get(chat);
   if (e) return e.n;
   staged.set(chat, { n: 0, asked: true });
-  api.listStagedEdits(chat).then((l) => { staged.set(chat, { n: l.length, asked: false }); if (l.length) stagedWatch.forEach((f) => f()); }, () => staged.set(chat, { n: 0, asked: false }));
+  api.listStagedEdits(chat).then((l) => { staged.set(chat, stagedNow(l)); if (l.length) stagedWatch.forEach((f) => f()); }, () => staged.set(chat, { n: 0, asked: false }));
   return 0;
 }
 /** What waits for a yes in chat `chat` but a question: its tool approvals and its changes staged for review. */
@@ -218,7 +224,7 @@ const yesOf = (chat: string) => (chat ? (useApp.getState().pendingApprovalByChat
 export function restage(chat: string) {
   const was = staged.get(chat)?.n ?? 0;
   staged.delete(chat);
-  api.listStagedEdits(chat).then((l) => { staged.set(chat, { n: l.length, asked: false }); if (l.length !== was) stagedWatch.forEach((f) => f()); }, () => {});
+  api.listStagedEdits(chat).then((l) => { staged.set(chat, stagedNow(l)); if (l.length !== was) stagedWatch.forEach((f) => f()); }, () => {});
 }
 
 // ── Goals on boards (step 3): each goal's detail, read once for every board that shows it and again when it changes ──
@@ -1421,7 +1427,7 @@ export class ChatCards {
   private askOf(w: WidgetEl, c: WidgetChat, whole: (s: string) => boolean): Ask {
     const s = useApp.getState(), a = s.pendingApprovalByChat[c.id]?.[0], q = s.questionsByChat[c.id]?.[0], ch = staged.get(c.id)?.n ?? 0;
     const open = { text: q && !a ? "Answer it" : "Look at it", run: () => { markSeen(c.id); this.opts.open(c.id); } };
-    if (!a) return { what: q ? q.questions[0]?.question ?? "A question for you" : ch ? reviewWord("changes", ch) : c.word, from: c.title, when: "", open };
+    if (!a) return { what: q ? q.questions[0]?.question ?? "A question for you" : ch ? reviewWord("changes", ch) : c.word, from: c.title, when: "", open, lines: q ? q.questions[0]?.options : staged.get(c.id)?.files };
     const said = approvalLine(a.name, a.arguments).replace("Wants to ", ""), what = said.charAt(0).toUpperCase() + said.slice(1), d = a.diff;
     const answer = (yes: boolean) => () => {
       const now = useApp.getState().pendingApprovalByChat[c.id]?.[0];
@@ -1462,9 +1468,17 @@ export class ChatCards {
           const asks: Ask[] = [];
           for (const c of all) {
             const a = this.askOf(w, c, (t) => rows(t) <= most);
-            used += size + (Math.min(rows(a.what), most) - 1) * line + (asks.length ? rule : 0);
-            if (used + (asks.length + 1 < all.length && (asks.length || look === "chat" || look === "ledger") ? 26 : 0) > area) break;
+            const own = size + (Math.min(rows(a.what), most) - 1) * line + (asks.length ? rule : 0);
+            if (used + own + (asks.length + 1 < all.length && (asks.length || look === "chat" || look === "ledger") ? 26 : 0) > area) break;
+            used += own;
             asks.push(a);
+          }
+          // Room left over says more of each: a question's answers to pick from, the files a change is in.
+          let left = area - used - (all.length > asks.length ? 26 : 0);
+          for (const a of asks) {
+            const of = a.lines ?? [], n = Math.min(of.length, Math.floor((left - 6) / 20));
+            a.lines = n < 1 || (n < 2 && of.length > 1) ? undefined : n === of.length ? of : [...of.slice(0, n - 1), `and ${of.length - n + 1} more`];
+            if (a.lines) left -= 6 + a.lines.length * 20;
           }
           if (asks.length) face.asks = asks;
         }
@@ -1537,7 +1551,7 @@ export class ChatCards {
     drawWidgetFace(w, w.lv, words, look);
     if (words.asks?.some((a) => a.key)) { this.askTick(); this.asking ||= window.setInterval(this.askTick, 1000); }
     const done = face.facts?.[0], left = face.facts?.slice(1).filter((x) => x.n).map((x) => `${x.n} ${x.name.toLowerCase()}`).join(", "); // the week's goals
-    drawFar(w.el, w.lv ? null : { icon: WIDGET_ICON[kind] ?? WIDGET_ICON.chats!, title: kind === "spend" && w.sw < 130 ? "Spend" : title, tone, first: true, big: (face.big ?? (done ? String(done.n) : count)) || undefined, of: face.of ?? (done && "finished"), steps: face.steps, now: (all.length ? all[0]!.title : empty) || (done ? left : face.sub) || undefined }, w.sw, w.sh);
+    drawFar(w.el, w.lv ? null : { icon: WIDGET_ICON[kind] ?? WIDGET_ICON.chats!, title: kind === "spend" && w.sw < 130 ? "Spend" : title, tone, first: true, big: (face.big ?? (done ? String(done.n) : count)) || undefined, of: face.of ?? (done && "finished"), steps: face.steps, now: (all.length ? all[0]!.title : empty) || (done ? left : kind === "spend" ? face.sub?.replace(/ today.*/, "") : face.sub) || undefined }, w.sw, w.sh);
     if (at >= 0) { const now = [...w.list.querySelectorAll("button")]; now[Math.min(at, now.length - 1)]?.focus({ preventScroll: true }); }
     this.probe.changed = true; this.probe.updates++;
   }

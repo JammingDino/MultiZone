@@ -684,7 +684,8 @@ pub async fn create(db: &SqlitePool, body: &Value) -> AppResult<Board> {
         .bind(now)
         .execute(db)
         .await?;
-    if let Err(e) = keep_pictures(&mut *db.acquire().await?, &id, &items, &found).await {
+    let kept = keep_pictures(&mut *db.acquire().await?, &id, &items, &found).await; // lets its connection go first
+    if let Err(e) = kept {
         sqlx::query("DELETE FROM boards WHERE id = ?").bind(&id).execute(db).await?; // nothing half made
         return Err(e);
     }
@@ -697,6 +698,21 @@ pub async fn update(db: &SqlitePool, id: &str, body: &Value) -> AppResult<Board>
     // gives no baseRev and meets another write in between is worked out again on top of that one, as it would have been.
     for _ in 0..8 {
         if let Some(b) = update_once(db, id, body).await? { return Ok(b); }
+    }
+    Err(AppError::Conflict(STALE.into()))
+}
+
+/// Changes a board's items from what it holds now: `change` gets the board and its items, and says whether there is anything
+/// to write (else nothing is: `None`). Drawn on in between, it is asked again on what is there then, so nothing is written over.
+pub async fn edit(db: &SqlitePool, id: &str, mut change: impl FnMut(&Board, &mut Vec<Value>) -> AppResult<bool>) -> AppResult<Option<Board>> {
+    for _ in 0..12 {
+        let mut b = get(db, id).await?;
+        let mut items: Vec<Value> = b.items.take().and_then(|v| serde_json::from_value(v).ok()).unwrap_or_default();
+        if !change(&b, &mut items)? { return Ok(None); }
+        match update(db, id, &json!({ "items": items, "baseRev": b.updated_at, "knows": GRID_KINDS })).await {
+            Err(AppError::Conflict(_)) => continue,
+            r => return r.map(Some),
+        }
     }
     Err(AppError::Conflict(STALE.into()))
 }
@@ -1165,11 +1181,15 @@ pub async fn restore_version(db: &SqlitePool, id: &str, version_id: &str) -> App
     let (items, pages) = v.ok_or_else(|| AppError::NotFound(format!("version {version_id} of board {id}")))?;
     // The version's pictures are beside the board already: it goes back as it is kept, references and all.
     if crate::remote::share::board_shared(db, id).await { fits_shared(whole_len(db, id, &items, &[]).await?)?; }
-    let cur: (String, String) = sqlx::query_as("SELECT items, pages FROM boards WHERE id = ?").bind(id).fetch_optional(db).await?.ok_or_else(|| AppError::NotFound(format!("board {id}")))?;
-    snapshot(db, id, "Before a restore", &cur.0, &cur.1, true).await?;
-    keep_pictures(&mut *db.acquire().await?, id, &items, &[]).await?;
-    sqlx::query("UPDATE boards SET items = ?, pages = ?, updated_at = ? WHERE id = ?").bind(items).bind(pages).bind(super::now_ts()).bind(id).execute(db).await?;
-    get(db, id).await
+    for _ in 0..12 {
+        let cur: (String, String, i64) = sqlx::query_as("SELECT items, pages, updated_at FROM boards WHERE id = ?").bind(id).fetch_optional(db).await?.ok_or_else(|| AppError::NotFound(format!("board {id}")))?;
+        snapshot(db, id, "Before a restore", &cur.0, &cur.1, true).await?;
+        keep_pictures(&mut *db.acquire().await?, id, &items, &[]).await?;
+        let done = sqlx::query("UPDATE boards SET items = ?, pages = ?, updated_at = MAX(?, updated_at + 1) WHERE id = ? AND updated_at = ?")
+            .bind(&items).bind(&pages).bind(super::now_ts()).bind(id).bind(cur.2).execute(db).await?;
+        if done.rows_affected() > 0 { return get(db, id).await; } // else drawn on since the copy was kept: keep that too
+    }
+    Err(AppError::Conflict(STALE.into()))
 }
 
 /// A version as a new board beside this one (the original's "Open as a new board"): the version's items and pages, with
@@ -1223,9 +1243,11 @@ pub async fn set_audio(db: &SqlitePool, id: &str, body: &Value) -> AppResult<Boa
 pub async fn delete_audio(db: &SqlitePool, id: &str) -> AppResult<Board> {
     let b = get(db, id).await?;
     sqlx::query("DELETE FROM board_audio WHERE board_id = ?").bind(id).execute(db).await?;
-    let mut items = b.items.and_then(|v| v.as_array().cloned()).unwrap_or_default();
-    for i in items.iter_mut() { if let Some(o) = i.as_object_mut() { o.remove("at"); } }
-    update(db, id, &json!({ "items": items })).await
+    let now = edit(db, id, |_, items| {
+        for o in items.iter_mut().filter_map(Value::as_object_mut) { o.remove("at"); }
+        Ok(true)
+    }).await?;
+    Ok(now.unwrap_or(b))
 }
 
 pub async fn delete(db: &SqlitePool, id: &str) -> AppResult<()> {
@@ -1409,16 +1431,17 @@ pub async fn flowchart(db: &SqlitePool, id: &str, mermaid: &str, page: usize) ->
 pub async fn layout_tree(db: &SqlitePool, id: &str, root: &str, direction: &str) -> AppResult<Value> {
     use crate::tools::boards::{new_id, tree_layout};
     if !["down", "right"].contains(&direction) { return Err(AppError::Invalid("direction is down or right".into())); }
-    let b = get(db, id).await?;
-    let mut items: Vec<Value> = b.items.and_then(|v| v.as_array().cloned()).unwrap_or_default();
-    let at = items.iter().position(|i| i["id"].as_str() == Some(root))
-        .or_else(|| root.trim_start_matches('#').parse::<usize>().ok().filter(|n| *n < items.len()))
-        .ok_or_else(|| AppError::Invalid(format!("no item {root} on this board; give an item's id or its number from board_read")))?;
-    if items[at]["id"].as_str().is_none() {
-        items[at]["id"] = json!(new_id());
-    }
-    let moved = tree_layout(&mut items, at, direction == "right");
-    let b = update(db, id, &json!({ "items": items })).await?;
+    let mut moved = 0;
+    let b = edit(db, id, |_, items| {
+        let at = items.iter().position(|i| i["id"].as_str() == Some(root))
+            .or_else(|| root.trim_start_matches('#').parse::<usize>().ok().filter(|n| *n < items.len()))
+            .ok_or_else(|| AppError::Invalid(format!("no item {root} on this board; give an item's id or its number from board_read")))?;
+        if items[at]["id"].as_str().is_none() {
+            items[at]["id"] = json!(new_id());
+        }
+        moved = tree_layout(items, at, direction == "right");
+        Ok(true)
+    }).await?;
     Ok(json!({ "board": b, "moved": moved }))
 }
 
@@ -1453,13 +1476,28 @@ fn pdf_path(path: &str) -> AppResult<()> {
     Ok(())
 }
 
+/// The pages of the PDF at `path` (number, picture, size) below what the board holds by now: drawing them took a while.
+async fn put_pages(db: &SqlitePool, id: &str, path: &str, page: usize, got: &[(u32, (String, f64, f64))]) -> AppResult<Option<Board>> {
+    edit(db, id, |board, all| {
+        let ids = crate::tools::boards::page_ids(&board.pages);
+        let here: Vec<Value> = all.iter().filter(|i| crate::tools::boards::page_of(i, &ids) == page).cloned().collect();
+        let mut placed = page_items(&here, &got.iter().map(|(_, p)| p.clone()).collect::<Vec<_>>());
+        for (it, (n, _)) in placed.iter_mut().zip(got) {
+            it["pdf"] = json!(path); // so the window can draw the page sharper when zoomed
+            it["pn"] = json!(n);
+        }
+        crate::tools::boards::tag_page(&mut placed, &ids, page);
+        all.extend(placed);
+        Ok(true)
+    }).await
+}
+
 /// Put pages of a PDF on a board as pictures to write over. `pages` is a spec like "3" or "1-4,9" (default "1").
 /// `{board, placed, pageCount, truncated}`. The window rasterizes them (see `pdf_bridge`), so one has to be open.
 pub async fn place_pdf(app: &AppHandle, db: &SqlitePool, id: &str, path: &str, pages: &str, page: usize) -> AppResult<Value> {
     pdf_path(path)?;
     let page = page_in(db, id, page).await?;
     let p = std::path::Path::new(path);
-    let board = get(db, id).await?;
     let len = tokio::fs::metadata(p).await.map_err(|e| AppError::Invalid(format!("cannot read {path}: {e}")))?.len();
     if len > MAX_PDF_BYTES {
         return Err(AppError::Invalid(format!("{path} is {} MB; at most {} MB", len >> 20, MAX_PDF_BYTES >> 20)));
@@ -1474,17 +1512,7 @@ pub async fn place_pdf(app: &AppHandle, db: &SqlitePool, id: &str, path: &str, p
     if got.is_empty() {
         return Err(AppError::Invalid(format!("no pages matched `{spec}`; the document has {} pages", r.page_count)));
     }
-    let mut all: Vec<Value> = board.items.and_then(|v| v.as_array().cloned()).unwrap_or_default();
-    let ids = crate::tools::boards::page_ids(&board.pages);
-    let here: Vec<Value> = all.iter().filter(|i| crate::tools::boards::page_of(i, &ids) == page).cloned().collect();
-    let mut placed = page_items(&here, &got.iter().map(|(_, p)| p.clone()).collect::<Vec<_>>());
-    for (it, (n, _)) in placed.iter_mut().zip(&got) {
-        it["pdf"] = json!(path); // so the window can draw the page sharper when zoomed
-        it["pn"] = json!(n);
-    }
-    crate::tools::boards::tag_page(&mut placed, &ids, page);
-    all.extend(placed);
-    let b = update(db, id, &json!({ "items": all })).await?;
+    let b = put_pages(db, id, path, page, &got).await?;
     Ok(json!({ "board": b, "placed": got.iter().map(|(n, _)| n).collect::<Vec<_>>(), "pageCount": r.page_count, "truncated": r.truncated }))
 }
 
@@ -2264,8 +2292,9 @@ mod tests {
         assert!(delta_between("x", "[]").is_none());
     }
 
+    /// One connection: two at once would each open a memory database of their own.
     async fn pool() -> SqlitePool {
-        let pool = SqlitePool::connect("sqlite::memory:").await.unwrap();
+        let pool = sqlx::sqlite::SqlitePoolOptions::new().max_connections(1).connect("sqlite::memory:").await.unwrap();
         sqlx::migrate!("./migrations").run(&pool).await.unwrap();
         pool
     }
@@ -2386,6 +2415,49 @@ mod tests {
         assert!(bytes < 2000, "versions hold references, not pictures: {bytes}");
         let a = v["versions"].as_array().unwrap().iter().find(|x| x["label"] == "a").unwrap()["id"].as_str().unwrap().to_string();
         assert_eq!(restore_version(&pool, &b.id, &a).await.unwrap().items.unwrap()[0]["src"], json!(img));
+    }
+
+    /// A line is drawn every moment while `work` changes the board: what is still there when it is done, and what `work` said.
+    async fn drawn_during<T>(pool: &SqlitePool, id: &str, work: impl std::future::Future<Output = T>) -> (Vec<String>, T) {
+        let drawing = async {
+            for n in 0..40 {
+                edit(pool, id, |_, items| { items.push(json!({ "t": "note", "x": 0, "y": 0, "w": 9, "h": 9, "s": format!("line {n}"), "bg": "x", "at": n })); Ok(true) }).await.unwrap();
+                tokio::time::sleep(std::time::Duration::from_millis(1)).await;
+            }
+        };
+        let (_, out) = tokio::join!(drawing, work);
+        let items = get(pool, id).await.unwrap().items.unwrap();
+        (items.as_array().unwrap().iter().filter_map(|i| i["s"].as_str()).filter(|s| s.starts_with("line")).map(str::to_string).collect(), out)
+    }
+
+    #[tokio::test]
+    async fn nothing_drawn_is_lost_to_what_else_writes_on_the_board() {
+        let pool = pool().await;
+        let b = create(&pool, &json!({ "title": "R", "items": [{ "t": "shape", "id": "root", "k": "rect", "c": "ink", "w": 1, "x1": 0, "y1": 0, "x2": 9, "y2": 9 }] })).await.unwrap();
+        set_audio(&pool, &b.id, &json!({ "src": "data:audio/webm;base64,AAAA", "ms": 4000 })).await.unwrap();
+        let got = vec![(1, ("data:image/jpeg;base64,AA".to_string(), 600.0, 800.0)), (2, ("data:image/jpeg;base64,AB".to_string(), 600.0, 800.0))];
+        let (lines, ()) = drawn_during(&pool, &b.id, async {
+            for _ in 0..6 {
+                put_pages(&pool, &b.id, "/tmp/a.pdf", 0, &got).await.unwrap();
+                layout_tree(&pool, &b.id, "root", "down").await.unwrap();
+                delete_audio(&pool, &b.id).await.unwrap();
+            }
+        }).await;
+        assert_eq!(lines.len(), 40, "{lines:?}");
+        let items = get(&pool, &b.id).await.unwrap().items.unwrap();
+        assert_eq!(items.as_array().unwrap().iter().filter(|i| i["pdf"] == "/tmp/a.pdf").count(), 12);
+        // Put back to an earlier version meanwhile: what was drawn is on the board, or in the copy kept before.
+        save_version(&pool, &b.id, "then").await.unwrap();
+        let v = list_versions(&pool, &b.id).await.unwrap()[0]["id"].as_str().unwrap().to_string();
+        edit(&pool, &b.id, |_, items| { items.retain(|i| i["t"] != "note"); Ok(true) }).await.unwrap();
+        save_version(&pool, &b.id, "empty").await.unwrap();
+        let v = [list_versions(&pool, &b.id).await.unwrap()[0]["id"].as_str().unwrap().to_string(), v];
+        let (lines, ()) = drawn_during(&pool, &b.id, async { for _ in 0..5 { restore_version(&pool, &b.id, &v[0]).await.unwrap(); tokio::time::sleep(std::time::Duration::from_millis(3)).await; } }).await;
+        let kept: Vec<String> = sqlx::query_scalar("SELECT items FROM board_versions WHERE label = 'Before a restore'").fetch_all(&pool).await.unwrap();
+        for n in 0..40 {
+            let s = format!("line {n}");
+            assert!(lines.contains(&s) || kept.iter().any(|k| k.contains(&format!("\"{s}\""))), "{s} is nowhere");
+        }
     }
 
     #[tokio::test]

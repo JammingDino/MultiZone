@@ -141,7 +141,7 @@ export function makeWidgetFace(): WidgetFace {
 /** Something a widget's button does; `text` is its words, or its name when it is only a mark. */
 export interface Act { text: string; run: () => void }
 /** What waits for you, answered on the widget: `yes` and `no` answer it, `open` shows it where it is. */
-export interface Ask { what: string; from: string; when: string; /** Shown whole, with its answers: the approval it is, so the top bar leaves it to this (approvalHere.ts). */ key?: string; yes?: Act; no?: Act; open: Act }
+export interface Ask { what: string; from: string; when: string; /** More of it where there is room: a line each. */ lines?: string[]; /** Shown whole, with its answers: the approval it is, so the top bar leaves it to this (approvalHere.ts). */ key?: string; yes?: Act; no?: Act; open: Act }
 export interface WidgetWords {
   kind: string; title: string; tone: CardState;
   /** How many, beside its name. */
@@ -202,6 +202,7 @@ function askBlock(a: Ask): HTMLElement {
   if (a.when || a.key) from.append(el("time", "", a.when));
   if (a.key) e.setAttribute(APPROVAL_ATTR, a.key);
   t.addEventListener("click", (ev) => { ev.stopPropagation(); a.open.run(); });
+  if (a.lines?.length) { const more = el("span", "mz-wg-lines"); more.append(...a.lines.map((l) => { const s = el("span", "", l); if (/^[+-] /.test(l)) s.dataset.diff = ""; return s; })); t.append(more); }
   if (a.yes) btns.append(button("mz-gc-btn yes", a.yes)); else btns.append(button("mz-gc-btn yes", a.open));
   if (a.no) btns.append(button("mz-gc-btn", a.no));
   for (const b of btns.querySelectorAll("button")) b.setAttribute("aria-label", `${b.textContent}: ${a.what} (${a.from})`);
