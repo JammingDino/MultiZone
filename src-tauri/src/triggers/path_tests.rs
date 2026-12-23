@@ -170,7 +170,7 @@ async fn closing_mid_run_ends_what_worked_and_leaves_the_question() {
     claim(&db, &run, false).await.unwrap();
     let cut = cut_off(&db, i64::MAX).await.unwrap();
     assert_eq!(cut.len(), 1, "it asks on one path and worked on the other");
-    close_cut_off(&db, &cut[0]).await.unwrap();
+    close_cut_off(&db, &cut[0], false).await.unwrap();
     assert_eq!(stands(&db, &run).await, ("waiting".into(), words(&["done", "waiting", "failed"])));
     assert!(cut_off(&db, i64::MAX).await.unwrap().is_empty());
     // Answered later, it finishes that path and says the other failed.

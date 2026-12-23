@@ -293,7 +293,7 @@ mod tests {
             .execute(&pool)
             .await
             .unwrap();
-        for id in ["c1", "c2", "c3", "c4"] {
+        for id in ["c1", "c2", "c3", "c4", "c-subs"] {
             sqlx::query("INSERT INTO chats (id, title, created_at, updated_at) VALUES (?1,'t',0,0)")
                 .bind(id)
                 .execute(&pool)
@@ -430,12 +430,12 @@ mod tests {
     async fn a_chat_with_sub_agents_can_message_them_unasked() {
         let pool = pool().await;
         let z = zone(r#"{"agents":"on_request"}"#, false);
-        assert!(!names(&pool, "c1", &z).await.contains(&"send_subchat_message".into()), "no sub-agents yet");
-        sqlx::query("INSERT INTO chats (id, title, parent_chat_id, initiated_by_zone_id, created_at, updated_at) VALUES ('sub','s','c1','z1',0,0)")
+        assert!(!names(&pool, "c-subs", &z).await.contains(&"send_subchat_message".into()), "no sub-agents yet");
+        sqlx::query("INSERT INTO chats (id, title, parent_chat_id, initiated_by_zone_id, created_at, updated_at) VALUES ('sub','s','c-subs','z1',0,0)")
             .execute(&pool)
             .await
             .unwrap();
-        let kept = names(&pool, "c1", &z).await;
+        let kept = names(&pool, "c-subs", &z).await;
         for t in ["send_subchat_message", "read_subchat", "list_subchats", "collect_subagents"] {
             assert!(kept.contains(&t.into()), "{t} kept: {kept:?}");
         }

@@ -404,10 +404,8 @@ pub fn run() {
                 // Nothing below is needed to draw the window, and the page cannot load while this thread is busy (its
                 // own files are served from here), so the rest starts alongside it.
                 tauri::async_runtime::spawn(async move {
-                    // Scheduled runs (0.18). Started after the state is managed,
-                    // since a firing needs the database and the engine.
-                    schedule::start(handle.clone());
-                    // Triggers (docs/TRIGGERS.md): folder watches, the clock and the mail pollers.
+                    // Triggers (docs/TRIGGERS.md): folder watches, the clock (schedules too) and the mail pollers. Started
+                    // after the state is managed, since a firing needs the database and the engine.
                     triggers::start(handle.clone());
                     // The goal engine runs on the computer; a phone only shows goals it was synced.
                     #[cfg(desktop)]

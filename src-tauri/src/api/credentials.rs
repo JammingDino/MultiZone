@@ -282,8 +282,8 @@ pub fn known_fields(body: &Value, what: &str, accepted: &[&str], echoed: &[&str]
     bad(format!("nothing was saved: {} {} not {} of {what}. Allowed: {}", unknown.join(", "), if unknown.len() == 1 { "is" } else { "are" }, if unknown.len() == 1 { "a field" } else { "fields" }, accepted.join(", ")))
 }
 
-pub const TRIGGER_FIELDS: &[&str] = &["id", "name", "kind", "zoneId", "projectId", "prompt", "runName", "config", "steps", "unfinished", "enabled", "maxPerHour", "retries", "backoffSeconds", "dailyCapUsd", "carryOn", "catchUp", "password", "newToken", "updatedAt"];
-pub const TRIGGER_ECHOED: &[&str] = &["configWarnings", "missing", "spentTodayUsd", "hookPath", "hasPassword", "nextRunAt", "lastFiredAt", "lastError", "createdAt"];
+pub const TRIGGER_FIELDS: &[&str] = &["id", "name", "kind", "zoneId", "projectId", "prompt", "runName", "config", "steps", "unfinished", "enabled", "maxPerHour", "retries", "backoffSeconds", "dailyCapUsd", "carryOn", "catchUp", "password", "newToken", "updatedAt", "chatId", "watchChatId"];
+pub const TRIGGER_ECHOED: &[&str] = &["notice", "createdByChatId", "asSchedule", "goalId", "configWarnings", "missing", "spentTodayUsd", "hookPath", "hasPassword", "nextRunAt", "lastFiredAt", "lastError", "createdAt"];
 pub const GOAL_FIELDS: &[&str] = &["title", "description", "folder", "baseBranch", "leadZoneId", "workerZoneId", "workerModel", "testCommand", "capUsd", "deadlineAt", "checkinMinutes", "maxWorkers", "sandboxed", "kind", "finishLine", "templateId", "params", "projectId"];
 
 /// An agent's new goal names its cap: a goal without one spends without limit.
@@ -330,7 +330,7 @@ pub async fn chat_limit(db: &SqlitePool, chat_id: &str, limit: Option<i64>) -> A
 
 /// Where a turn runs, for the rules that hold there: a project (none: outside every project), a zone (none: the base
 /// zone), and the chat, once there is one, which may keep its zone as it was.
-#[derive(Clone, Debug, Default)]
+#[derive(Clone, Debug, Default, PartialEq)]
 struct Place {
     project: Option<String>,
     zone: Option<String>,
@@ -512,13 +512,30 @@ pub async fn helper_named(db: &SqlitePool, agent: &FromAgent, zone: &str) -> App
     Ok(Some(Freer { why: format!("{}, which may do more than {}: {}", names[0], names[1], list.join("; ")), refuses_less: in_what.iter().any(|(_, refusal)| *refusal) }))
 }
 
-/// As [`work_filed`], for a scheduled run: one that goes into a chat works in that chat, on every zone answering there.
-pub async fn run_filed(db: &SqlitePool, agent: &FromAgent, run: &crate::schedule::ScheduleInput) -> AppResult<()> {
-    let Some(chat) = run.chat_id.as_deref().filter(|_| run.target.as_deref() == Some("chat")) else {
-        return work_filed(db, agent, run.project_id.as_deref(), run.zone_id.as_deref()).await;
+/// Where an automation works: its own run in the chat it goes into (on every zone answering there) or a new one, and each
+/// step after it in a new chat.
+async fn runs_at(db: &SqlitePool, project: Option<&str>, zone: Option<&str>, chat: Option<&str>, steps: &[Value]) -> AppResult<Vec<Place>> {
+    let mut places = match chat {
+        Some(chat) => Place::of_chat(db, chat).await?,
+        None => vec![],
     };
+    for zone in zones_run(zone, chat, steps) {
+        places.push(Place::new_chat(db, project, zone.as_deref()).await?);
+    }
+    Ok(places)
+}
+
+/// As [`work_filed`], for a scheduled run: one that goes into a chat works in that chat, and any steps it was given count too.
+pub async fn run_filed(db: &SqlitePool, agent: &FromAgent, run: &crate::schedule::ScheduleInput) -> AppResult<()> {
+    let old = crate::triggers::get_row(db, run.id.as_deref().unwrap_or("")).await?;
+    let steps = old.as_ref().map(|o| o.steps()).unwrap_or_default();
+    // Turning an automation on is the user's, and one with steps is more than what this shows and changes of it.
+    if old.is_some_and(|o| !o.enabled) && !steps.is_empty() && run.enabled != Some(false) {
+        return bad("nothing was saved: this one was given steps and is turned off, and turning it on is the user's, in Settings → Automations. Send enabled false to change it as it is".into());
+    }
     let here = Place::of_agent(db, agent).await?;
-    for there in Place::of_chat(db, chat).await? {
+    let chat = run.chat_id.as_deref().filter(|_| run.target.as_deref() == Some("chat"));
+    for there in runs_at(db, run.project_id.as_deref(), run.zone_id.as_deref(), chat, &steps).await? {
         refiled(db, &here, &there).await?;
     }
     Ok(())
@@ -698,15 +715,14 @@ pub async fn project_deleted(db: &SqlitePool, id: &str, with_chats: bool) -> App
     // (zone, whether a new chat's: without one it gets the project's now, and none later)
     let mut stays: Vec<(Option<String>, bool)> = sqlx::query_as(
         "SELECT zone_id, 0 FROM chats WHERE project_id = ?1 AND NOT ?2
-         UNION SELECT z.zone_id, 0 FROM chat_zones z JOIN chats c ON c.id = z.chat_id WHERE c.project_id = ?1 AND NOT ?2
-         UNION SELECT zone_id, 1 FROM scheduled_runs WHERE project_id = ?1 AND enabled = 1 AND target = 'new_chat'",
+         UNION SELECT z.zone_id, 0 FROM chat_zones z JOIN chats c ON c.id = z.chat_id WHERE c.project_id = ?1 AND NOT ?2",
     )
     .bind(id)
     .bind(with_chats)
     .fetch_all(db)
     .await?;
-    let on: Vec<(Option<String>, String)> = sqlx::query_as("SELECT zone_id, steps FROM triggers WHERE project_id = ?1 AND enabled = 1").bind(id).fetch_all(db).await?;
-    stays.extend(on.into_iter().flat_map(|(zone, steps)| zones_run(zone, &serde_json::from_str::<Vec<Value>>(&steps).unwrap_or_default())).map(|z| (z, true)));
+    let on: Vec<(Option<String>, Option<String>, String)> = sqlx::query_as("SELECT zone_id, chat_id, steps FROM triggers WHERE project_id = ?1 AND enabled = 1").bind(id).fetch_all(db).await?;
+    stays.extend(on.into_iter().flat_map(|(zone, chat, steps)| zones_run(zone.as_deref(), chat.as_deref(), &serde_json::from_str::<Vec<Value>>(&steps).unwrap_or_default())).map(|z| (z, true)));
     for (zone, new) in stays {
         let mut from = Place::at(Some(id), zone.as_deref());
         if new {
@@ -737,9 +753,10 @@ pub async fn template_cap(db: &SqlitePool, id: &str, body: &Value) -> AppResult<
     Ok(())
 }
 
-/// The zones an automation runs: its own, and each step's that names another.
-fn zones_run(own: Option<String>, steps: &[Value]) -> Vec<Option<String>> {
-    std::iter::once(own).chain(steps.iter().filter_map(|s| s["zoneId"].as_str()).map(|z| Some(z.into()))).collect()
+/// The zones an automation's new chats run on: its own (not for a run into `chat`), and each step's, which without one of its own takes that.
+fn zones_run(own: Option<&str>, chat: Option<&str>, steps: &[Value]) -> Vec<Option<String>> {
+    let steps = steps.iter().filter(|s| s["type"] == "run").map(|s| s["zoneId"].as_str().or(own));
+    std::iter::once(own).filter(|_| chat.is_none()).chain(steps).map(|z| z.map(String::from)).collect()
 }
 
 /// An agent's trigger write: an automation's daily cap is never raised or removed, a webhook is never opened to the internet, and a stored mail password stays with its mail server.
@@ -752,18 +769,23 @@ pub async fn trigger_input(db: &SqlitePool, agent: &FromAgent, t: &TriggerInput)
     }
     if let Some(old) = crate::triggers::get_row(db, t.id.as_deref().unwrap_or("")).await? {
         // One that is off waits for the user, who sees where it runs before turning it on.
-        let does = |project: &Option<String>, zone: &Option<String>, prompt: &str, steps: &[Value]| serde_json::json!([project, zone, prompt, steps]);
+        let chat = t.chat_id.as_ref().or(old.chat_id.as_ref()).filter(|c| !c.is_empty()); // left out: kept
+        let watched = t.watch_chat_id.as_ref().or(old.watch_chat_id.as_ref()).filter(|c| !c.is_empty());
         let steps = t.steps.clone().unwrap_or_default();
-        if old.enabled && t.enabled != Some(false) && does(&old.project_id, &old.zone_id, &old.prompt, &old.steps()) != does(&t.project_id, &t.zone_id, &t.prompt, &steps) {
-            let here = Place::new_chat(db, old.project_id.as_deref(), old.zone_id.as_deref()).await?;
-            let had = zones_run(old.zone_id.clone(), &old.steps());
-            for zone in zones_run(t.zone_id.clone(), &steps) {
-                work_filed(db, agent, t.project_id.as_deref(), zone.as_deref()).await?;
+        let did = serde_json::json!([old.project_id, old.zone_id, old.prompt, old.steps(), old.chat_id, old.watch_chat_id]);
+        if old.enabled && t.enabled != Some(false) && did != serde_json::json!([t.project_id, t.zone_id, t.prompt, steps, chat, watched]) {
+            let agents = Place::of_agent(db, agent).await?;
+            let was = runs_at(db, old.project_id.as_deref(), old.zone_id.as_deref(), old.chat_id.as_deref(), &old.steps()).await?;
+            for there in runs_at(db, t.project_id.as_deref(), t.zone_id.as_deref(), chat.map(|c| &**c), &steps).await? {
+                refiled(db, &agents, &there).await?;
                 // Nor looser than where it ran until now, unless that is a place it ran in already.
-                if old.project_id != t.project_id || !had.contains(&zone) {
-                    refiled(db, &here, &Place::new_chat(db, t.project_id.as_deref(), zone.as_deref()).await?).await?;
+                if let Some(here) = was.first().filter(|_| !was.contains(&there)) {
+                    refiled(db, here, &there).await?;
                 }
             }
+        }
+        if old.config()["waitForPlan"] == true && t.config.as_ref().is_none_or(|c| c["waitForPlan"] != true) {
+            return bad(format!("nothing was saved: \"{}\" waits when the plan's weekly use is over the user's limit. An edit replaces the whole automation, so send config.waitForPlan true; taking it out is the user's", old.name));
         }
         let new = t.daily_cap_usd.filter(|c| *c > 0.0).map(|c| (c * 1e6).round() as i64);
         if let Some(cap) = old.daily_cap_micros.filter(|cap| raises(Some(*cap), new)) {
@@ -960,6 +982,25 @@ mod tests {
             let t: TriggerInput = serde_json::from_value(json!({ "id": id, "name": "A", "kind": "folder", "prompt": "p", "config": {}, "projectId": project })).unwrap();
             assert_eq!(trigger_input(&db, &by("c-strict"), &t).await.is_ok(), ok, "{id} to {project}");
         }
+
+        // One that goes into a chat works under that chat's rules. A schedule is as free as it was, and no more, by either route.
+        let mk = |v: Value| serde_json::from_value::<crate::schedule::ScheduleInput>(v).unwrap();
+        crate::schedule::upsert(&db, mk(json!({ "id": "s", "name": "S", "prompt": "p", "projectId": "strict", "repeat": "interval", "intervalMinutes": 5 }))).await.unwrap();
+        let edit = |more: Value| {
+            let mut v = json!({ "id": "s", "name": "S", "kind": "schedule", "prompt": "p", "projectId": "strict", "config": { "repeat": "interval", "intervalMinutes": 5, "waitForPlan": true } });
+            v.as_object_mut().unwrap().extend(more.as_object().unwrap().clone());
+            serde_json::from_value::<TriggerInput>(v).unwrap()
+        };
+        for (more, ok) in [(json!({}), true), (json!({ "chatId": "c-strict" }), true), (json!({ "chatId": "c-free" }), false), (json!({ "config": { "repeat": "interval", "intervalMinutes": 5 } }), false)] {
+            assert_eq!(trigger_input(&db, &by("c-strict"), &edit(more.clone())).await.is_ok(), ok, "{more}");
+        }
+        let again = |on: Option<bool>| mk(json!({ "id": "s", "name": "S", "prompt": "p", "projectId": "strict", "enabled": on }));
+        crate::triggers::set_enabled(&db, "s", false).await.unwrap();
+        assert!(run_filed(&db, &by("c-strict"), &again(None)).await.is_ok(), "one that is off may be turned on, as before");
+        crate::triggers::upsert(&db, edit(json!({ "enabled": false, "steps": [{ "type": "approval" }] }))).await.unwrap();
+        for (on, ok) in [(None, false), (Some(true), false), (Some(false), true)] {
+            assert_eq!(run_filed(&db, &by("c-strict"), &again(on)).await.is_ok(), ok, "one that was given steps: {on:?}");
+        }
     }
 
     /// The rules that hold are the zone's over the project's over the app's: an agent's work goes on only where they are as strict as where it is.
@@ -1037,6 +1078,16 @@ mod tests {
             assert_eq!(trigger_input(&db, &by("a"), &t).await.is_ok(), ok, "{id} {zone} {prompt} {steps}");
             t.enabled = Some(false);
             assert!(trigger_input(&db, &by("a"), &t).await.is_ok(), "switched off, it waits for the user");
+        }
+        // One that goes into a chat works there, on that chat's zones, whatever zone it names; its later steps don't.
+        let q = json!([{ "type": "run", "prompt": "q" }]);
+        for (chat, zone, steps, ok) in [("a", "free", json!([]), true), ("f", "asks", json!([]), false), ("a", "free", q.clone(), false), ("a", "asks", q.clone(), true)] {
+            let t: TriggerInput = serde_json::from_value(json!({ "id": "on", "kind": "folder", "prompt": "p", "config": {}, "zoneId": zone, "chatId": chat, "steps": steps })).unwrap();
+            assert_eq!(trigger_input(&db, &by("a"), &t).await.is_ok(), ok, "into {chat}, zone {zone}, {steps}");
+        }
+        sqlx::query("UPDATE triggers SET kind = 'schedule', as_schedule = 1, steps = ?1 WHERE id = 'on'").bind(q.to_string()).execute(&db).await.unwrap();
+        for (zone, ok) in [("asks", true), ("free", false)] {
+            assert_eq!(run_filed(&db, &by("a"), &run(json!({ "id": "on", "name": "", "prompt": "p", "target": "chat", "chatId": "a", "zoneId": zone }))).await.is_ok(), ok, "its step on {zone}");
         }
     }
 
@@ -1191,7 +1242,7 @@ mod tests {
         let db = db().await;
         let providers: Vec<Provider> = sqlx::query_as("SELECT * FROM providers").fetch_all(&db).await.unwrap();
         let servers: Vec<McpServer> = sqlx::query_as(&format!("SELECT {} FROM mcp_servers", crate::mcp::SERVER_COLS)).fetch_all(&db).await.unwrap();
-        let triggers = crate::triggers::list(&db).await.unwrap();
+        let triggers = crate::triggers::list(&db, true).await.unwrap();
         let row: String = sqlx::query_scalar("SELECT value FROM settings WHERE key = 'app_settings'").fetch_one(&db).await.unwrap();
         let reply = json!({ "providers": providers, "mcpServers": servers, "triggers": triggers, "row": { "value": row } }).to_string();
         let told = hide(&db, reply).await.unwrap();

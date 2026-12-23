@@ -170,7 +170,7 @@ pub async fn charge(db: &SqlitePool, run: &RunRow, at: usize, step: &mut Value) 
     let tries = step["attempts"].as_array().cloned().unwrap_or_default();
     let mut spent: i64 = tries.iter().filter_map(|a| a["costMicros"].as_i64()).sum();
     if let Some(chat) = cut_off_chat(step) {
-        spent += chat_cost_micros(db, &chat).await;
+        spent += (chat_cost_micros(db, &chat).await - step["costBefore"].as_i64().unwrap_or(0)).max(0);
     }
     let more = spent - step["charged"].as_i64().unwrap_or(0);
     step["charged"] = json!(spent);
@@ -233,6 +233,14 @@ pub async fn pick_up(db: &SqlitePool, run: &RunRow) -> AppResult<Picked> {
     for at in open {
         let mut step = log[at].clone();
         charge(db, run, at, &mut step).await;
+        // In a chat that was there before the run: what else goes on in it can't be told from the run's own, so it is the user's to carry on.
+        if !step["costBefore"].is_null() {
+            step["status"] = json!("failed");
+            step["error"] = json!(super::CUT_OFF);
+            log[at] = step;
+            sqlx::query("UPDATE trigger_runs SET error = ?1 WHERE id = ?2").bind(super::CUT_OFF).bind(&run.id).execute(db).await?;
+            continue;
+        }
         let chat = cut_off_chat(&step);
         let mut ask = match &chat {
             Some(c) if left_at(db, c).await? == Left::Mid => question(db, run, c).await?,

@@ -208,7 +208,7 @@ pub async fn store_chat(db: &SqlitePool, chat_id: &str, people: &[Found], topics
     forget_source(db, "chat", chat_id).await?;
     let text: String = sqlx::query_scalar("SELECT COALESCE(group_concat(content, ' '), '') FROM messages WHERE chat_id = ?1").bind(chat_id).fetch_one(db).await.unwrap_or_default();
     // A chat an automation started names logins and senders, not people the user knows.
-    let automation: bool = sqlx::query_scalar("SELECT EXISTS(SELECT 1 FROM trigger_runs WHERE chat_id = ?1)").bind(chat_id).fetch_one(db).await.unwrap_or(false);
+    let automation: bool = sqlx::query_scalar("SELECT EXISTS(SELECT 1 FROM trigger_runs r JOIN triggers t ON t.id = r.trigger_id WHERE r.chat_id = ?1 AND t.chat_id IS NULL AND NOT t.as_schedule)").bind(chat_id).fetch_one(db).await.unwrap_or(false);
     for (name, m) in people.iter().filter(|_| !automation) {
         if let Some(id) = person_in(db, Some(name), None, &text).await? {
             let (r, at, t) = m.as_ref().map_or((None, now_ts(), ""), |m| (Some(m.0.as_str()), m.1, m.2.as_str()));
