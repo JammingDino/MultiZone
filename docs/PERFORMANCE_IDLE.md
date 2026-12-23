@@ -213,6 +213,6 @@ This is where the new version had got dearer: each run made a hidden window read
 ## What is left
 
 - **Windows was not measured.** The hidden-window reads, the database questions, the approvals read, the hourly clearing and the folder wake-ups are shared code and carry over. The start-up animation fault is old WebKit's only. The Mi/s figures are WebKit's.
-- The idle Rust process still wakes a few times a minute more than in 0.23.11 (46 to 52 against 41 to 44; mostly the note of when the app was last up, every 20 s).
+- The idle Rust process still wakes a few times a minute more than in 0.23.11 (46 to 52 against 41 to 44; probably the note of when the app was last up, every 20 s).
 - While hidden, a run still reads the chat list: a notice needs the chat's name.
 - While an answer streams, `/session_context_usage` is read every few seconds: it is the meter in view.
