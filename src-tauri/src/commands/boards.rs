@@ -2377,6 +2377,84 @@ mod tests {
         assert_eq!(b.items.unwrap().as_array().unwrap().len(), 1, "page two's item went with it");
     }
 
+    #[tokio::test]
+    async fn pages_put_in_another_order_or_taken_away_keep_every_item_on_its_own_page() {
+        use crate::tools::boards::{page_ids, page_of};
+        let pool = pool().await;
+        let n = |s: &str, pg: Option<&str>| { let mut i = json!({ "t": "text", "x": 0, "y": 0, "s": s, "c": "ink", "size": 16 }); if let Some(p) = pg { i["pg"] = json!(p); } i };
+        let page = |id: &str| json!({ "id": id, "name": id });
+        let made = |pages: Value| { let pool = pool.clone(); let items = json!([n("one", None), n("two", Some("p2")), n("lost", Some("gone"))]); async move { create(&pool, &json!({ "title": "P", "items": items, "pages": pages })).await.unwrap() } };
+        // What each page shows, by the page's id ("" on a board with none).
+        let shown = |b: Board| { let ids = page_ids(&b.pages); b.items.unwrap().as_array().unwrap().iter().map(|i| format!("{}:{}", ids.get(page_of(i, &ids)).cloned().unwrap_or_default(), i["s"].as_str().unwrap())).collect::<Vec<_>>() };
+        let two = json!([page("p1"), page("p2")]);
+        for (from, to, want) in [
+            (two.clone(), json!([page("p2"), page("p1")]), vec!["p1:one", "p2:two", "p1:lost"]), // another order
+            (two.clone(), json!([page("p1"), page("p2"), page("p3")]), vec!["p1:one", "p2:two", "p1:lost"]), // one more
+            (two.clone(), json!([page("p2")]), vec!["p2:two"]), // the first taken away, and what it showed
+            (two.clone(), json!([page("p1")]), vec!["p1:one", "p1:lost"]),
+            (two.clone(), json!([]), vec![":one", ":lost"]),
+            (two.clone(), json!([page("new")]), vec!["new:one", "new:lost"]), // none of the old ones: the first page's stay
+            (json!([]), json!([page("p1"), page("p2")]), vec!["p1:one", "p2:two", "p1:lost"]),
+        ] {
+            let b = made(from).await;
+            assert_eq!(shown(update(&pool, &b.id, &json!({ "pages": to })).await.unwrap()), want, "{to}");
+        }
+    }
+
+    #[tokio::test]
+    async fn pages_of_a_pdf_go_on_the_page_asked_for_however_the_pages_move_meanwhile() {
+        let pool = pool().await;
+        let b = create(&pool, &json!({ "title": "P", "pages": [{ "id": "a", "name": "A" }, { "id": "b", "name": "B" }] })).await.unwrap();
+        let got = vec![(1, ("data:image/jpeg;base64,AA".to_string(), 600.0, 800.0))];
+        // Asked for page B (index 1); while the PDF is drawn someone puts a page before it, then takes B away.
+        update(&pool, &b.id, &json!({ "pages": [{ "id": "a", "name": "A" }, { "id": "new", "name": "" }, { "id": "b", "name": "B" }] })).await.unwrap();
+        let on = put_pages(&pool, &b.id, "/tmp/a.pdf", 1, &got).await.unwrap().unwrap();
+        assert_eq!(on.items.unwrap()[0]["pg"], "b");
+        update(&pool, &b.id, &json!({ "pages": [{ "id": "a", "name": "A" }] })).await.unwrap();
+        assert!(put_pages(&pool, &b.id, "/tmp/a.pdf", 1, &got).await.is_err());
+    }
+
+    #[tokio::test]
+    async fn half_an_emoji_in_a_text_never_hides_the_board_from_what_writes_on_it_next() {
+        let pool = pool().await;
+        let note = |s: &str| json!({ "t": "text", "x": 0, "y": 0, "s": s, "c": "ink", "size": 16 });
+        let half = r#"{"t":"text","x":0,"y":9,"s":"cut \ud83d here","c":"ink","size":16}"#;
+        // As a window sends many changed items (`itemsDelta` holding a text), and as a board may hold it since an earlier version.
+        let sent = create(&pool, &json!({ "title": "S", "items": [note("one")] })).await.unwrap();
+        update(&pool, &sent.id, &json!({ "itemsDelta": [[0, 1], half], "baseRev": sent.updated_at })).await.unwrap();
+        let held = create(&pool, &json!({ "title": "H", "items": [note("one")] })).await.unwrap();
+        sqlx::query("UPDATE boards SET items = ? WHERE id = ?").bind(format!("[{},{half}]", note("one"))).bind(&held.id).execute(&pool).await.unwrap();
+        for id in [&sent.id, &held.id] {
+            let b = edit(&pool, id, |_, items| { items.push(note("the agent's")); Ok(true) }).await.unwrap().unwrap();
+            let said: Vec<String> = b.items.unwrap().as_array().unwrap().iter().map(|i| i["s"].as_str().unwrap().to_string()).collect();
+            assert_eq!(said, ["one", "cut \u{fffd} here", "the agent's"]);
+        }
+    }
+
+    #[tokio::test]
+    async fn a_version_from_before_a_board_was_shared_comes_back_with_an_id_on_every_item() {
+        let pool = pool().await;
+        let b = create(&pool, &json!({ "title": "S", "items": [{ "t": "text", "x": 0, "y": 0, "s": "one", "c": "ink", "size": 16 }] })).await.unwrap();
+        let v = save_version(&pool, &b.id, "before").await.unwrap()["versions"][0]["id"].as_str().unwrap().to_string();
+        crate::remote::share::start_board(&pool, &b.id, None, None).await.unwrap();
+        let back = restore_version(&pool, &b.id, &v).await.unwrap().items.unwrap();
+        assert!(back[0]["u"].is_string(), "guests go by it: {back}");
+    }
+
+    #[tokio::test]
+    async fn a_version_is_not_put_back_on_a_board_that_is_a_friends() {
+        let pool = pool().await;
+        let note = |s: &str| json!([{ "t": "text", "x": 0, "y": 0, "s": s, "c": "ink", "size": 16 }]);
+        let b = create(&pool, &json!({ "title": "J", "items": note("old") })).await.unwrap();
+        let v = save_version(&pool, &b.id, "then").await.unwrap()["versions"][0]["id"].as_str().unwrap().to_string();
+        update(&pool, &b.id, &json!({ "items": note("the host's") })).await.unwrap();
+        sqlx::query("INSERT INTO joined_boards (board_id, host, guest_id, name, created_at, ended_at) VALUES (?, 'http://h', 'g', 'n', 1, 2)").bind(&b.id).execute(&pool).await.unwrap();
+        let e = restore_version(&pool, &b.id, &v).await.err().map(|e| e.to_string()).unwrap_or_default();
+        assert!(e.contains("new board"), "{e}");
+        assert_eq!(get(&pool, &b.id).await.unwrap().items.unwrap()[0]["s"], "the host's");
+        assert_eq!(copy_version(&pool, &b.id, &v, None).await.unwrap().items.unwrap()[0]["s"], "old");
+    }
+
     /// Each board as the lists have it, from the top, with its time there.
     async fn places(db: &SqlitePool) -> Vec<(String, i64)> { list(db, None).await.unwrap().into_iter().map(|b| (b.title, b.drawn_at)).collect() }
 
@@ -2441,12 +2519,24 @@ mod tests {
     }
 
     #[tokio::test]
+    async fn a_version_with_a_name_stays_however_many_come_after_it() {
+        let pool = pool().await;
+        let b = create(&pool, &json!({ "title": "N", "items": [{ "t": "text", "x": 0, "y": 0, "s": "now", "c": "ink", "size": 16 }] })).await.unwrap();
+        let row = |id: String, at: i64, label: &'static str| sqlx::query("INSERT INTO board_versions (id, board_id, created_at, label, items) VALUES (?, ?, ?, ?, '[' || char(34) || replace(hex(zeroblob(500000)), '0', 'a') || char(34) || ']')").bind(id).bind(b.id.clone()).bind(at).bind(label).execute(&pool);
+        row("mine".into(), 1, "Sent to the client").await.unwrap();
+        for n in 0..70 { row(format!("r{n}"), 2 + n, "Before a restore").await.unwrap(); } // over both caps: 60 of them, 48 MB in all
+        let v = save_version(&pool, &b.id, "new").await.unwrap();
+        let labels: Vec<&str> = v["versions"].as_array().unwrap().iter().map(|v| v["label"].as_str().unwrap()).collect();
+        assert!(labels.contains(&"Sent to the client") && labels[0] == "new" && labels.len() < 60, "{labels:?}");
+    }
+
+    #[tokio::test]
     async fn history_stops_at_a_total_size_and_keeps_the_newest() {
         let pool = pool().await;
         let b = create(&pool, &json!({ "title": "Big", "items": [{ "t": "text", "x": 0, "y": 0, "s": "now", "c": "ink", "size": 16 }] })).await.unwrap();
         for t in 1..=3 {
-            // named, so thinning by age keeps them and only the size cap is tried
-            sqlx::query("INSERT INTO board_versions (id, board_id, created_at, label, items) VALUES (?, ?, ?, 'old', '[' || char(34) || replace(hex(zeroblob(8000000)), '0', 'a') || char(34) || ']')").bind(format!("v{t}")).bind(&b.id).bind(t).execute(&pool).await.unwrap();
+            // labelled, so thinning by age keeps them and only the size cap is tried
+            sqlx::query("INSERT INTO board_versions (id, board_id, created_at, label, items) VALUES (?, ?, ?, 'Before a restore', '[' || char(34) || replace(hex(zeroblob(8000000)), '0', 'a') || char(34) || ']')").bind(format!("v{t}")).bind(&b.id).bind(t).execute(&pool).await.unwrap();
         }
         let v = save_version(&pool, &b.id, "new").await.unwrap();
         assert_eq!(v["versions"].as_array().unwrap().len(), 3, "the oldest went: {v}");

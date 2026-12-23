@@ -2351,6 +2351,20 @@ mod tests {
     }
 
     #[tokio::test]
+    async fn a_board_with_no_room_for_its_copy_of_the_card_does_not_stop_the_others() {
+        let db = with_board().await;
+        card_in(&db, "nbook", &json!({})).await.unwrap();
+        // A copy of the card on a shared board that is full.
+        let card = items(&db).await[1].clone();
+        let full = boards::create(&db, &json!({ "title": "A full one", "items": [card] })).await.unwrap().id;
+        crate::remote::share::start_board(&db, &full, None, None).await.unwrap();
+        sqlx::query("UPDATE boards SET items = '[{\"t\":\"text\",\"u\":\"big\",\"x\":0,\"y\":0,\"s\":\"' || replace(hex(zeroblob(4200000)), '0', 'a') || '\",\"c\":\"ink\",\"size\":16},' || substr(items, 2) WHERE id = ?").bind(&full).execute(&db).await.unwrap();
+        sqlx::query("UPDATE notebooks SET title = 'Pumps and seals' WHERE id = 'nbook'").execute(&db).await.unwrap();
+        assert_eq!(draw(&db, "nbook", false).await.unwrap(), ["b"]);
+        assert_eq!(items(&db).await[1]["keep"]["title"], "Pumps and seals");
+    }
+
+    #[tokio::test]
     async fn pages_are_drawn_when_asked_for_and_then_kept_up_to_date() {
         let db = with_board().await;
         card_in(&db, "nbook", &json!({})).await.unwrap();

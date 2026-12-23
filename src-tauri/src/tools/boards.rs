@@ -1055,8 +1055,45 @@ async fn open_page(db: &SqlitePool, id: &str, want: &Value) -> Result<usize, Str
     }
 }
 
+/// What a `board_write` did: the board after it, how many items it added (the last ones), on which page, and its answer.
+struct Written { after: boards::Board, added: usize, page: usize, created: bool, out: Value }
+
 pub async fn write(args: &Value, db: &SqlitePool, chat_id: &str, app: &tauri::AppHandle) -> AppResult<String> {
-    let err = |m: &str| Ok(json!({ "error": m }).to_string());
+    let Written { after, added, page, created, out } = match write_on(args, db, chat_id).await? {
+        Ok(w) => w,
+        Err(e) => return Ok(json!({ "error": e }).to_string()),
+    };
+    let id = after.id.clone();
+    boards::announce(app, &id, false, Some("agent"));
+    // A joined board (phase 4): the host sees this app's agent at what it drew, under this app's guest name.
+    if let Some(j) = if after.joined.is_some() { crate::remote::joined::get(db, &id).await } else { None } {
+        let all: Vec<Value> = after.items.clone().and_then(|v| v.as_array().cloned()).unwrap_or_default();
+        if let Some(e) = extent(&all[all.len().saturating_sub(added)..]) {
+            let pg = page_ids(&after.pages).get(page).filter(|_| page > 0).cloned();
+            let _ = crate::remote::joined::cursor(db, &j, json!({ "x": e[2], "y": e[3], "pg": pg, "sel": [] })).await;
+        }
+    }
+    // On a shared board the agent has a cursor of its own, at what it just drew.
+    if let Some(room) = crate::remote::share::active_board(db, &id).await.ok().flatten() {
+        if let Ok(b) = boards::get(db, &id).await {
+            let all: Vec<Value> = b.items.and_then(|v| v.as_array().cloned()).unwrap_or_default();
+            if let Some(e) = extent(&all[all.len().saturating_sub(added)..]) {
+                let pg = page_ids(&b.pages).get(page).filter(|_| page > 0).cloned();
+                crate::remote::share::touch(app, &room.chat_id, "agent", "Agent", "agent", None);
+                crate::remote::share::emit_cursor(app, &room.chat_id, &id, "agent", "Agent", "agent", json!({ "x": e[2], "y": e[3], "pg": pg, "sel": [] }));
+            }
+        }
+    }
+    if created {
+        use tauri::Emitter;
+        let _ = app.emit("show-tab", json!({ "tab": format!("board:{id}"), "fromChatId": chat_id, "show": "beside" }));
+    }
+    Ok(out.to_string())
+}
+
+/// `write` without the window: what it does to the board, or why not, in words for the agent.
+async fn write_on(args: &Value, db: &SqlitePool, chat_id: &str) -> AppResult<Result<Written, String>> {
+    let err = |m: &str| Ok(Err(m.to_string()));
     let mut g = Graph { direction: if args["direction"] == "right" { "right".into() } else { "down".into() }, ..Default::default() };
     if let Some(m) = args["mermaid"].as_str().filter(|m| !m.trim().is_empty()) {
         match parse_mermaid(m) {
@@ -1150,31 +1187,8 @@ pub async fn write(args: &Value, db: &SqlitePool, chat_id: &str, app: &tauri::Ap
     }
     if !cards.is_empty() || !widgets.is_empty() || !windows.is_empty() || !books.is_empty() { after = match boards::get(db, &id).await { Ok(b) => b, Err(e) => return err(&e.to_string()) }; }
     if !edits.is_empty() { note_own_edit(chat_id, &id, after.updated_at); }
-    boards::announce(app, &id, false, Some("agent"));
-    // A joined board (phase 4): the host sees this app's agent at what it drew, under this app's guest name.
-    if let Some(j) = if after.joined.is_some() { crate::remote::joined::get(db, &id).await } else { None } {
-        let all: Vec<Value> = after.items.clone().and_then(|v| v.as_array().cloned()).unwrap_or_default();
-        if let Some(e) = extent(&all[all.len().saturating_sub(added)..]) {
-            let pg = page_ids(&after.pages).get(page).filter(|_| page > 0).cloned();
-            let _ = crate::remote::joined::cursor(db, &j, json!({ "x": e[2], "y": e[3], "pg": pg, "sel": [] })).await;
-        }
-    }
-    // On a shared board the agent has a cursor of its own, at what it just drew.
-    if let Some(room) = crate::remote::share::active_board(db, &id).await.ok().flatten() {
-        if let Ok(b) = boards::get(db, &id).await {
-            let all: Vec<Value> = b.items.and_then(|v| v.as_array().cloned()).unwrap_or_default();
-            if let Some(e) = extent(&all[all.len().saturating_sub(added)..]) {
-                let pg = page_ids(&b.pages).get(page).filter(|_| page > 0).cloned();
-                crate::remote::share::touch(app, &room.chat_id, "agent", "Agent", "agent", None);
-                crate::remote::share::emit_cursor(app, &room.chat_id, &id, "agent", "Agent", "agent", json!({ "x": e[2], "y": e[3], "pg": pg, "sel": [] }));
-            }
-        }
-    }
-    if created {
-        use tauri::Emitter;
-        let _ = app.emit("show-tab", json!({ "tab": format!("board:{id}"), "fromChatId": chat_id, "show": "beside" }));
-    }
-    Ok(json!({ "board_id": id, "tab": format!("board:{id}"), "created": created, "added_items": added, "edited_items": edited, "nodes": g.nodes.len(), "edges": g.edges.len(), "marks": marks.len(), "calc": args["marks"].as_array().into_iter().flatten().filter(|m| m["type"] == "calc").flat_map(|m| crate::calc::lines(&s(m, "text"))).filter(|l| l["out"] != "" || l.get("err").is_some()).collect::<Vec<_>>(), "not_carried_over": g.dropped, "revision": after.updated_at }).to_string())
+    let out = json!({ "board_id": id, "tab": format!("board:{id}"), "created": created, "added_items": added, "edited_items": edited, "nodes": g.nodes.len(), "edges": g.edges.len(), "marks": marks.len(), "calc": args["marks"].as_array().into_iter().flatten().filter(|m| m["type"] == "calc").flat_map(|m| crate::calc::lines(&s(m, "text"))).filter(|l| l["out"] != "" || l.get("err").is_some()).collect::<Vec<_>>(), "not_carried_over": g.dropped, "revision": after.updated_at });
+    Ok(Ok(Written { after, added, page, created, out }))
 }
 
 #[cfg(test)]
@@ -1401,6 +1415,88 @@ mod tests {
         let box1 = items.as_array().unwrap().iter().position(|i| i["s"] == "Box 1").unwrap();
         let (a, _, _) = add_graph_edits(&pool, &b.id, &g, &[], red(&format!("#{box1}")).as_array().unwrap(), None, 0).await.unwrap();
         assert_eq!(a.items.unwrap().as_array().unwrap().iter().filter(|i| i.get("f").is_some()).map(|i| s(i, "s")).collect::<Vec<_>>(), vec!["Box 1"]);
+    }
+
+    async fn say(pool: &SqlitePool, chat: &str, args: Value) -> Result<Value, String> { write_on(&args, pool, chat).await.unwrap().map(|w| w.out) }
+    async fn words(pool: &SqlitePool, id: &str) -> Vec<String> { boards::get(pool, id).await.unwrap().items.unwrap().as_array().unwrap().iter().filter(|i| i["k"] != "arrow").map(|i| s(i, "s")).collect() }
+
+    #[tokio::test]
+    async fn a_number_from_before_a_delete_or_anothers_change_never_names_another_item() {
+        let pool = SqlitePool::connect("sqlite::memory:").await.unwrap();
+        sqlx::migrate!("./migrations").run(&pool).await.unwrap();
+        let b = four_boxes(&pool).await;
+        read_text_for("c-num", &b);
+        // Box 0 deleted: #1 is Box 2 from here on, and the agent still has it as Box 1.
+        let out = say(&pool, "c-num", json!({ "board_id": b.id, "edits": [{ "item": "#0", "delete": true }] })).await.unwrap();
+        for rev in [Value::Null, json!(b.updated_at), out["revision"].clone()] {
+            let r = say(&pool, "c-num", json!({ "board_id": b.id, "revision": rev, "edits": [{ "item": "#1", "text": "Pay" }] })).await;
+            assert!(r.as_ref().is_err_and(|e| e.contains("board_read")), "{rev}: {r:?}");
+        }
+        assert_eq!(words(&pool, &b.id).await, ["Box 1", "Box 2", "Box 3"]);
+        // Someone else takes Box 1 away before the agent adds a note: the note goes on, the numbers it read don't stand.
+        let b = boards::get(&pool, &b.id).await.unwrap();
+        read_text_for("c-num", &b);
+        boards::edit(&pool, &b.id, |_, items| { items.remove(0); Ok(true) }).await.unwrap();
+        let out = say(&pool, "c-num", json!({ "board_id": b.id, "nodes": [{ "text": "Note" }] })).await.unwrap();
+        for rev in [Value::Null, out["revision"].clone()] {
+            assert!(say(&pool, "c-num", json!({ "board_id": b.id, "revision": rev, "edits": [{ "item": "#1", "text": "Pay" }] })).await.is_err(), "{rev}");
+        }
+        let e = say(&pool, "c-num", json!({ "board_id": b.id, "edges": [{ "from": "#0", "to": "#1" }] })).await;
+        assert!(e.is_err(), "nor does an arrow join by them: {e:?}");
+        assert_eq!(words(&pool, &b.id).await, ["Box 2", "Box 3", "Note"]);
+    }
+
+    #[tokio::test]
+    async fn an_agents_own_changes_that_move_no_number_need_no_new_read() {
+        let pool = SqlitePool::connect("sqlite::memory:").await.unwrap();
+        sqlx::migrate!("./migrations").run(&pool).await.unwrap();
+        let b = four_boxes(&pool).await;
+        sqlx::query("INSERT INTO chats (id, title, created_at, updated_at) VALUES ('c-own', 'C', 0, 0)").execute(&pool).await.unwrap();
+        read_text_for("c-own", &b);
+        for more in [json!({ "nodes": [{ "text": "Note" }] }), json!({ "unit": "mm" }), json!({ "page": "Two" }), json!({ "cards": [{ "chat": "c-own" }] }), json!({ "edges": [{ "from": "#0", "to": "#3" }] })] {
+            let mut args = json!({ "board_id": b.id, "edits": [{ "item": "#0", "dx": 5 }] });
+            for (k, v) in more.as_object().unwrap() { args[k] = v.clone(); }
+            let out = say(&pool, "c-own", args).await;
+            assert!(out.as_ref().is_ok_and(|o| o["revision"].is_i64()), "{more}: {out:?}");
+        }
+        say(&pool, "c-own", json!({ "board_id": b.id, "nodes": [{ "text": "Last" }] })).await.unwrap();
+        say(&pool, "c-own", json!({ "board_id": b.id, "edits": [{ "item": "#1", "text": "Pay" }] })).await.unwrap();
+        assert_eq!(words(&pool, &b.id).await[1], "Pay");
+    }
+
+    #[tokio::test]
+    async fn an_arrow_between_two_items_joins_those_two_whatever_moves_the_numbers_meanwhile() {
+        let pool = sqlx::sqlite::SqlitePoolOptions::new().max_connections(1).connect("sqlite::memory:").await.unwrap();
+        crate::db::MIGRATOR.run(&pool).await.unwrap();
+        let g = Graph { edges: vec![Edge { from: "#0".into(), to: "#3".into(), label: "mine".into(), arrow: true, elbow: false }], ..Default::default() };
+        for wait in 0..30 {
+            let b = four_boxes(&pool).await;
+            let id = |b: &boards::Board, w: &str| b.items.as_ref().unwrap().as_array().unwrap().iter().find(|i| i["s"] == w).map(|i| i["id"].clone()).unwrap();
+            let (from, to) = (id(&b, "Box 0"), id(&b, "Box 3"));
+            let mut fewer = b.items.clone().unwrap().as_array().unwrap().clone();
+            fewer.insert(0, json!({ "t": "note", "x": 0, "y": 900, "w": 9, "h": 9, "s": "first", "bg": "x" }));
+            let other = async { for _ in 0..wait { tokio::task::yield_now().await; } sqlx::query("UPDATE boards SET items = ?, updated_at = updated_at + 1 WHERE id = ?").bind(Value::Array(fewer).to_string()).bind(&b.id).execute(&pool).await.unwrap(); };
+            let (r, _) = tokio::join!(add_graph_edits(&pool, &b.id, &g, &[], &[], Some(b.updated_at), 0), other);
+            let after = boards::get(&pool, &b.id).await.unwrap().items.unwrap();
+            for a in after.as_array().unwrap().iter().filter(|i| i["s"] == "mine") { assert_eq!((&a["a"], &a["b"]), (&from, &to), "{wait}: {}", r.is_ok()); }
+        }
+    }
+
+    #[tokio::test]
+    async fn a_write_that_cannot_be_done_leaves_nothing_behind() {
+        let pool = SqlitePool::connect("sqlite::memory:").await.unwrap();
+        sqlx::migrate!("./migrations").run(&pool).await.unwrap();
+        let b = four_boxes(&pool).await;
+        assert!(add_graph(&pool, &b.id, &Graph { nodes: vec![Node { id: "a".into(), text: "x".into(), kind: "note".into(), color: None, at: None }], ..Default::default() }, &[], 1).await.is_err(), "a page that has gone is an error, not a crash");
+        for bad in [json!({ "cards": [{ "chat": "nobody" }] }), json!({ "windows": [{ "tab": "chat:nobody" }] }), json!({ "windows": [{ "tab": "goal:none" }] }), json!({ "notebooks": [{ "notebook": "none" }] }), json!({ "edges": [{ "from": "n0", "to": "#40" }] })] {
+            let mut args = json!({ "board_id": b.id, "nodes": [{ "text": "Drawn twice" }] });
+            for (k, v) in bad.as_object().unwrap() { args[k] = v.clone(); }
+            read_text_for("c-bad", &boards::get(&pool, &b.id).await.unwrap());
+            assert!(say(&pool, "c-bad", args).await.is_err(), "{bad}");
+            assert_eq!(words(&pool, &b.id).await.len(), 4, "{bad}");
+        }
+        assert!(say(&pool, "c-bad", json!({ "title": "New", "page": 3, "nodes": [{ "text": "x" }] })).await.is_err());
+        assert_eq!(boards::list(&pool, None).await.unwrap().len(), 1, "no empty board for each try");
     }
 
     #[test]
