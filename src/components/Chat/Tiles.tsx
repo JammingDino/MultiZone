@@ -103,6 +103,19 @@ const SECTION_NAMES: Record<Section, string> = {
   files: "Files", plan: "Plan", chat: "This chat", terminals: "Terminals", context: "Context", study: "Study", research: "Research", review: "Review", browser: "Browser",
 };
 
+/** What a section's pane says while no chat is in front (only a board, say). */
+const NO_CHAT: Record<Section, string> = {
+  files: "Open a chat to see the files it works with.",
+  plan: "Open a chat to see its plan.",
+  chat: "Open a chat to see its project, tags and instructions.",
+  terminals: "Open a chat to use its terminals.",
+  context: "Open a chat to see what fills its context.",
+  study: "Open a chat in a study project to see its sources and cards.",
+  research: "Open a chat to see its research.",
+  review: "Open a chat to see the edits waiting for your yes.",
+  browser: "Open a chat to use its browser.",
+};
+
 /**
  * On a phone the sidebar and the workspace stay drawers over the chat — two
  * panes beside it would leave it no width — so Trellis is not shown them.
@@ -831,7 +844,7 @@ function SectionView({ section }: { section: Section }) {
   if (!chatId) {
     return (
       <EmptyState icon={SECTIONS.find((t) => t.id === section)?.icon} title={SECTION_NAMES[section]} className="flex-1">
-        Open a chat to see its {SECTION_NAMES[section].toLowerCase()}.
+        {NO_CHAT[section]}
       </EmptyState>
     );
   }
