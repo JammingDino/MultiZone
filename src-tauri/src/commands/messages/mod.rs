@@ -1248,12 +1248,14 @@ impl Drop for Held {
 /// Claim the chat for a new turn; None when one is running. Looked at and taken under one lock, so two can't both begin.
 async fn take_turn(streams: &Streams, chat_id: &str) -> Option<Held> {
     let mut held = streams.write().await;
-    if held.contains_key(chat_id) {
-        return None;
-    }
+    (!held.contains_key(chat_id)).then(|| hold(streams, &mut held, chat_id))
+}
+
+/// Claim a chat seen to be free under the same lock, `held` being `streams` locked.
+fn hold(streams: &Streams, held: &mut HashMap<String, Arc<AtomicBool>>, chat_id: &str) -> Held {
     let cancel = Arc::new(AtomicBool::new(false));
     held.insert(chat_id.to_string(), cancel.clone());
-    Some(Held { streams: streams.clone(), chat_id: chat_id.to_string(), cancel, lost: None })
+    Held { streams: streams.clone(), chat_id: chat_id.to_string(), cancel, lost: None }
 }
 
 pub async fn run_regenerate_entry(
