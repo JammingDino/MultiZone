@@ -9,6 +9,7 @@ import { useShallow } from "zustand/react/shallow";
 import { cardScale, useApp } from "@/store/app";
 import { inkOn } from "@/lib/color";
 import { openPacks } from "@/lib/packs";
+import { takeAhead } from "@/lib/boardAhead";
 import * as api from "@/lib/tauri";
 import { plainError, rawError } from "@/lib/errors";
 import { reportError } from "@/lib/reportError";
@@ -1082,7 +1083,7 @@ function OpenBoard({ boardId, onGone }: { boardId: string; onGone: () => void })
     closed.current = false;
     let hadView: boolean | null = null; // whether this device kept a view of the board: a phone's first look starts at the first thing on it
     const load = (): Promise<void> =>
-      api.getBoard(boardId).then(async (b) => {
+      (takeAhead(boardId) ?? api.getBoard(boardId)).then(async (b) => {
         if (!alive) return;
         if ((b.size?.bytes ?? 0) > PHONE_OPENS_BYTES && (window.matchMedia("(pointer: coarse)").matches || window.innerWidth < 640) && !window.confirm(`This board is ${mb(b.size!.bytes)} MB; open it anyway? It may be slow on this device.`)) {
           setState("Not opened: it is a big board for this device. Open the tab again to try.");

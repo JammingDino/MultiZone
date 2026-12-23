@@ -4,7 +4,8 @@ import { PenLine } from "lucide-react";
 import { useApp } from "@/store/app";
 import * as api from "@/lib/tauri";
 import { plainError } from "@/lib/errors";
-import { boardTab, focusedGroup, openTab } from "@/lib/tabLayout";
+import { boardTab, focusedGroup, groupOf, openTab } from "@/lib/tabLayout";
+import { readAhead } from "@/lib/boardAhead";
 import { phoneNow } from "@/lib/mobileLayout";
 import { onPress } from "@/lib/onPress";
 import { isEmptyNotebook } from "@/lib/notebookEmpty";
@@ -12,7 +13,11 @@ import { RowMore, SIDEBAR_ROW } from "./ChatList";
 import { openBoardMenu } from "./BoardOptions";
 
 /** Open a board's tab in the focused pane. */
-export const openBoard = (id: string) => useApp.getState().updateTabLayout((l) => openTab(l, boardTab(id)));
+export const openBoard = (id: string) => {
+  const s = useApp.getState();
+  if (!groupOf(s.tabLayout, boardTab(id))) readAhead(id, api.getBoard(id)); // its bytes come while the tab is drawn
+  s.updateTabLayout((l) => openTab(l, boardTab(id)));
+};
 
 /** The second press of a double click gives what the first one makes, not another. */
 export function onePress<A extends unknown[]>(make: (...a: A) => Promise<string>) {

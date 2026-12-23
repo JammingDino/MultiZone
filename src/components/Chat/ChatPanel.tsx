@@ -13,6 +13,7 @@ import { byId } from "@/lib/byId";
 import type { PendingApproval } from "@/store/app";
 import { useShallow } from "zustand/react/shallow";
 import { forgetUnsaved } from "@/lib/boardUnsaved";
+import { dropAhead } from "@/lib/boardAhead";
 import * as api from "@/lib/tauri";
 import { reportError } from "@/lib/reportError";
 import { notifyWaiting } from "@/lib/notify";
@@ -228,6 +229,7 @@ export function ChatPanel() {
       if (ok) s.updateTabLayout((l) => closeWhere(l, (t) => !!boardOf(t) && !s.boards.some((b) => b.id === boardOf(t))));
     });
     api.onBoardsChanged(({ id, deleted }) => {
+      dropAhead(id);
       void useApp.getState().loadBoards();
       if (!deleted) return;
       forgetUnsaved(id);
