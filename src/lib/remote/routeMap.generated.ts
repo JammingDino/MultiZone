@@ -490,6 +490,7 @@ export const GUI_ONLY: Record<string, string> = {
   transcribe_audio_file: "transcribes a file chosen in a native file dialog",
   updater_retry_authorization: "hands the window the built-in read token for one retry; a remote caller must never receive it",
   upload_attachment: "moves bytes the window already holds into app storage",
+  window_drawn: "a window saying its page has drawn, so it can be seen; an agent shows the window with PATCH /api/window",
   write_export_bytes: "writes a picture or PDF to a path the user picked in a native save dialog",
   write_export_file: "writes to a path the user picked in a native save dialog",
 };

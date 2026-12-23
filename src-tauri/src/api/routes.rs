@@ -1043,6 +1043,7 @@ pub const COVERAGE: &[(&str, Coverage)] = &[
     ("speed::resolve_speed_report", Route("POST /api/speed-report/:id")),
     ("speed::app_usage", GuiOnly("the desktop window adding up what it uses while open; read it with GET /api/speed-report")),
     ("speed::speed_launch", GuiOnly("the desktop window reporting how long its own launch took; read it with GET /api/speed-report")),
+    ("reveal::window_drawn", GuiOnly("a window saying its page has drawn, so it can be seen; an agent shows the window with PATCH /api/window")),
     ("dropbridge::drop_paths", GuiOnly("reads the paths of a drop on this machine's window from its drag pasteboard; a remote client's drops never reach it")),
     ("launch::take_pending_launch", GuiOnly("hands the desktop window the path this machine launched it on")),
     ("updater_access::updater_retry_authorization", GuiOnly("hands the window the built-in read token for one retry; a remote caller must never receive it")),

@@ -2,6 +2,7 @@ import React from "react";
 import ReactDOM from "react-dom/client";
 import App from "./App";
 import { QuickApp, isQuickWindow } from "@/components/Quick/QuickApp";
+import { BootSplash } from "@/components/BootSplash";
 import { ErrorBoundary } from "@/components/common/ErrorBoundary";
 import "./styles.css";
 import "katex/dist/katex.min.css";
@@ -36,11 +37,13 @@ if (phoneStandalone() && "__TAURI_INTERNALS__" in window) {
 // First mark of the launch: the bundle has parsed and React is about to mount.
 mark("bundle parsed");
 
-/** The app waits this long for what it draws (asked for since boot.ts, so mostly here already) and is drawn once, not again for each list that arrives; past it, it mounts and the launch cover takes over. */
+/** The app waits this long for what it draws (asked for since boot.ts, so mostly here already) and is drawn once, not again for each list that arrives; past it, it mounts and what covers it waits (BootSplash.tsx). */
 const WAIT_MS = 250;
 
 const mount = () => ReactDOM.createRoot(document.getElementById("root") as HTMLElement).render(
   <React.StrictMode>
+    {/* Outside the boundary: a start that fails must not stay behind the start-up animation. */}
+    <BootSplash bare={isQuickWindow() || needsPairing()} />
     {/* The last resort. A throw that reaches here used to leave a blank
         window with nothing to go on; now it leaves the error and a retry. */}
     <ErrorBoundary label="MultiZone">

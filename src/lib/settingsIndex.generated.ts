@@ -128,6 +128,13 @@ export const SETTINGS_INDEX: SettingsEntry[] = [
   {
     "tab": "appearance",
     "tabLabel": "Appearance",
+    "heading": "Start-up animation",
+    "description": "Plays each time you open MultiZone, while it loads. A click or a key skips it.",
+    "keywords": []
+  },
+  {
+    "tab": "appearance",
+    "tabLabel": "Appearance",
     "heading": "Background",
     "description": "Shows between the panes, and through them with glass on.",
     "keywords": [

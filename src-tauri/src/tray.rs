@@ -43,6 +43,18 @@ pub async fn sync(db: &SqlitePool) {
 
 /// Bring the main window back from the tray, a minimise, or behind others.
 pub fn show_main(app: &AppHandle) {
+    crate::reveal::now(app, "main");
+    raise_main(app);
+}
+
+/// At launch: the main window is seen once its page has drawn. Before its size and place are put back.
+pub fn veil_main(app: &AppHandle) {
+    if let Some(w) = app.get_webview_window("main") {
+        crate::reveal::veil(&w);
+    }
+}
+
+pub fn raise_main(app: &AppHandle) {
     if let Some(w) = app.get_webview_window("main") {
         let _ = w.unminimize();
         let _ = w.show();

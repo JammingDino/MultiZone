@@ -43,6 +43,7 @@ import {
 } from "@/lib/tabLayout";
 import { afterPaint } from "@/lib/afterPaint";
 import { phoneNow } from "@/lib/mobileLayout";
+import { startupAnimation } from "@/lib/splash";
 import { UI_PX, followsScreen, sizesFor, thisScreen } from "@/lib/uiScale";
 import { joinsFromTurnState, joinsStep } from "@/lib/joinTurn";
 
@@ -1165,6 +1166,8 @@ export interface ThemePrefs {
    * `ledger` thin lines and columns, `colour` a fill of the theme's colour.
    */
   gridCards?: import("@/lib/gridTheme").GridLook;
+  /** What plays while the app opens (lib/splash.ts); unset is "still". */
+  startupAnimation?: import("@/lib/splash").StartupAnimation;
 }
 
 /**
@@ -1247,11 +1250,12 @@ const BOOT_SNAPSHOT_KEY = "mz.boot.v1";
  * Deliberately dumb: it copies the element's own `style` and `class` rather than
  * the preferences behind them, so it cannot fall out of step with the two
  * functions that write them, and adding a new theme toggle needs nothing here.
+ * The start-up animation is not on the element, so it is kept beside them.
  * The user's custom stylesheet is *not* carried — it has to be the last sheet in
  * the document to win, and at boot the app's own stylesheet has not been injected
  * yet, so restoring it early would quietly change which rules apply.
  */
-function saveBootSnapshot() {
+function saveBootSnapshot(theme = useApp.getState().theme) {
   try {
     localStorage.setItem(
       BOOT_SNAPSHOT_KEY,
@@ -1259,6 +1263,7 @@ function saveBootSnapshot() {
         cls: document.documentElement.className,
         style: document.documentElement.getAttribute("style") ?? "",
         fontHref: fontLinkEl()?.href ?? "",
+        anim: startupAnimation(theme.startupAnimation),
       }),
     );
   } catch {
@@ -1342,7 +1347,7 @@ function applyThemeToDom(theme: ThemePrefs) {
   paintTheme(theme);
   applyWindowBlur(theme);
   applyCustomCss(theme);
-  saveBootSnapshot();
+  saveBootSnapshot(theme);
 }
 
 /** The window effect last asked for, so a theme write that did not change it

@@ -160,7 +160,7 @@ export function OptionCards<T extends string | number>({
   }
   if (options.every((o) => o.length === 4)) {
     return (
-      <div role="radiogroup" onKeyDown={radioKeys} className="grid grid-cols-4 narrow:grid-cols-2 gap-3">
+      <div role="radiogroup" onKeyDown={radioKeys} className={`grid ${options.length === 6 ? "grid-cols-3" : "grid-cols-4"} narrow:grid-cols-2 gap-3`}>
         {options.map(([val, label, description, picture], i) => (
           <button
             key={val}
