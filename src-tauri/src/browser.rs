@@ -869,7 +869,7 @@ fn names_act(label: &str) -> bool {
 /// A short label that starts with what it does. Only for what leads to no other page: a headline can start so too.
 fn starts_act(label: &str) -> bool {
     let w = words(label);
-    (2..=5).contains(&w.len()) && ACT_VERBS.contains(&w[0].as_str())
+    (2..=4).contains(&w.len()) && ACT_VERBS.contains(&w[0].as_str())
 }
 
 /// A button of a cookie banner, by its own words and by what is around it.
@@ -1138,7 +1138,7 @@ const drawn = (el) => ['::before', '::after'].map(p => (/^"(.*)"$/.exec(getCompu
 const ends = (s) => { s = String(s || '').trim().replace(/\s+/g, ' '); return s.length > 160 ? s.slice(0, 80) + ' … ' + s.slice(-80) : s; };
 const sender = (el) => { for (let n = el.parentElement, i = 0; n && i < 4; n = n.parentElement, i++) { const b = [...n.querySelectorAll('button,[role=button],input[type=submit]')].find(b => vis(b) && /^(send|post|publish|reply|comment|submit|tweet)\b/i.test(label(b))); if (b) return b; } return null; };
 const byRef = (r) => document.querySelector('[data-mz-ref="' + r + '"]');
-const facts = (el) => { if (!el) return null; if (el.tagName === 'LABEL' && el.control) el = el.control; const t = el.tagName.toLowerCase(); const f = el.form || el.closest('form'); const writes = t === 'textarea' || el.isContentEditable; const field = t === 'input' && !/^(submit|button|image|reset)$/.test(el.type); const line = field && /^(text|email|tel|url)$/.test(el.type) && !/search|find/i.test(label(el)); const def = f ? [...f.getRootNode().querySelectorAll('button,input')].find(b => b.form === f && (b.type === 'submit' || b.type === 'image')) : writes || line ? sender(el) : null; const near = f || el.closest('dialog,[role=dialog],[role=alertdialog],section,[id*=cookie i],[class*=cookie i],[id*=consent i],[class*=consent i]'); const scope = f || document; const ins = [...scope.querySelectorAll('input')].filter(i => f || vis(i)); return { tag: t, type: (el.getAttribute('type') || '').toLowerCase(), role: el.getAttribute('role') || '', label: label(el), in_form: !!f, form_method: f ? (el.getAttribute('formmethod') || (field && def && def.getAttribute('formmethod')) || f.getAttribute('method') || 'get').toLowerCase() : '', has_password: ins.some(i => i.type === 'password'), has_card: ins.some(i => /^cc-/.test(i.autocomplete || '') || /card|cc-?num|cvc|cvv|expir/i.test((i.name || '') + ' ' + (i.id || ''))), submit_control: (t === 'button' && (el.type === 'submit')) || (t === 'input' && (el.type === 'submit' || el.type === 'image')), text: ends(t === 'input' ? (/^(submit|button|reset)$/.test(el.type) ? el.value : '') : /^(select|textarea)$/.test(t) ? '' : (el.innerText || '') + ' ' + drawn(el)), writes, cookies: /\bcookies?\b/i.test(label(el)) || (!!near && ![...near.querySelectorAll('input,textarea,select')].some(i => vis(i) && !/^(checkbox|radio|submit|button)$/.test(i.type)) && /\bcookies?\b/i.test(String(near.innerText || '').slice(0, 3000))), clickable: !!el.closest('a[href],button,summary,[role=button],[role=link],[role=menuitem],[onclick]') || (t === 'input' && /^(submit|button|image|reset)$/.test(el.type)) || getComputedStyle(el).cursor === 'pointer', goes: !el.closest('[onclick],[role],[data-method],[data-turbo-method]') && !!el.closest('a[href]') && /^https?:$/.test(el.closest('a[href]').protocol) && el.closest('a[href]').href.split('#')[0] !== location.href.split('#')[0], form_button: def ? String(def.innerText || def.value || label(def)).trim().replace(/\s+/g, ' ').slice(0, 80) : '', scripted: f ? !f.hasAttribute('method') : !!def, changes: /submit\s*\(/i.test((el.getAttribute('onchange') || '') + ((el.form && el.form.getAttribute('onchange')) || '')), url: location.href }; };
+const facts = (el) => { if (!el) return null; if (el.tagName === 'LABEL' && el.control) el = el.control; const t = el.tagName.toLowerCase(); const f = el.form || el.closest('form'); const writes = t === 'textarea' || el.isContentEditable; const field = t === 'input' && !/^(submit|button|image|reset)$/.test(el.type); const line = field && /^(text|email|tel|url)$/.test(el.type) && !/search|find/i.test(label(el)); const def = f ? [...f.getRootNode().querySelectorAll('button,input')].find(b => b.form === f && (b.type === 'submit' || b.type === 'image')) : writes || line ? sender(el) : null; const near = el.closest('dialog,[role=dialog],[role=alertdialog],[id*=cookie i],[class*=cookie i],[id*=consent i],[class*=consent i]') || f || el.closest('section'); const scope = f || document; const ins = [...scope.querySelectorAll('input')].filter(i => f || vis(i)); return { tag: t, type: (el.getAttribute('type') || '').toLowerCase(), role: el.getAttribute('role') || '', label: label(el), in_form: !!f, form_method: f ? (el.getAttribute('formmethod') || (field && def && def.getAttribute('formmethod')) || f.getAttribute('method') || 'get').toLowerCase() : '', has_password: ins.some(i => i.type === 'password'), has_card: ins.some(i => /^cc-/.test(i.autocomplete || '') || /card|cc-?num|cvc|cvv|expir/i.test((i.name || '') + ' ' + (i.id || ''))), submit_control: (t === 'button' && (el.type === 'submit')) || (t === 'input' && (el.type === 'submit' || el.type === 'image')), text: ends(t === 'input' ? (/^(submit|button|reset)$/.test(el.type) ? el.value : '') : /^(select|textarea)$/.test(t) ? '' : (el.innerText || '') + ' ' + drawn(el)), writes, cookies: /\bcookies?\b/i.test(label(el)) || (!!near && ![...near.querySelectorAll('input,textarea,select')].some(i => vis(i) && !/^(checkbox|radio|submit|button)$/.test(i.type)) && /\bcookies?\b/i.test(String(near.innerText || '').slice(0, 3000))), clickable: !!el.closest('a[href],button,summary,[role=button],[role=link],[role=menuitem],[onclick]') || (t === 'input' && /^(submit|button|image|reset)$/.test(el.type)) || getComputedStyle(el).cursor === 'pointer', goes: !el.closest('[onclick],[role],[data-method],[data-turbo-method]') && !!el.closest('a[href]') && /^https?:$/.test(el.closest('a[href]').protocol) && el.closest('a[href]').href.split('#')[0] !== location.href.split('#')[0], form_button: def ? String(def.innerText || def.value || label(def)).trim().replace(/\s+/g, ' ').slice(0, 80) : '', scripted: f ? !f.hasAttribute('method') : !!def, changes: /submit\s*\(/i.test((el.getAttribute('onchange') || '') + ((el.form && el.form.getAttribute('onchange')) || '')), url: location.href }; };
 "#;
 
 fn script(body: &str) -> String {
@@ -2901,7 +2901,8 @@ mod tests {
 
     #[test]
     fn only_a_link_worded_as_an_act_asks() {
-        let link = |label: &str| classify(Act::Click, &Facts { tag: "a".into(), label: label.into(), clickable: true, ..Default::default() });
+        let to = |label: &str, goes| classify(Act::Click, &Facts { tag: "a".into(), label: label.into(), clickable: true, goes, ..Default::default() });
+        let link = |label: &str| to(label, false);
         for label in ["Buy now", "Buy now!", "Place order", "Pay", "Pay $12.00", "Pay NZD 40", "Buy now for €5", "Send", "Send message", "Delete account", "Delete my account", "Publish", "Transfer money"] {
             assert!(link(label).is_some(), "{label}");
         }
@@ -2909,6 +2910,13 @@ mod tests {
             "Sign in", "Log in", "Register", "Checkout", "Add to cart", "Next", "Previous", "2", "Search", "Accept all", "Accept all cookies", "Reject all", "Load more", "Read more",
             "Buy guides", "Buying advice", "How to send money abroad", "Send us your thoughts some day", "Payment options", "Pay attention to these tips", "Deleted items", "Subscribe to our blog", "Book a demo", "Publisher", "Downloads", "",
         ] {
+            assert_eq!(to(label, true), None, "{label}");
+        }
+        // The same start on something that leads nowhere: a script's button or a menu item.
+        for label in ["Delete message", "Delete this photo", "Send invite", "Publish post"] {
+            assert!(link(label).is_some() && to(label, true).is_none(), "{label}");
+        }
+        for label in ["Sign in", "Checkout", "Pay attention to these tips", "Deleted items", "Book a demo", "Load more"] {
             assert_eq!(link(label), None, "{label}");
         }
         for label in ["Accept all cookies", "Reject all", "Next", "Load more", "Search", "Show replies", "Close", "Add to cart", "Menu"] {
