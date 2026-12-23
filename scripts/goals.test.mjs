@@ -1,7 +1,7 @@
 // Goals (docs/GOALS.md): the review page's day groups and the goal tab's ids.
 import test from "node:test";
 import assert from "node:assert/strict";
-import { cardsByDay, cardOpen, estimateText, capWarning, totalNote, fillBlanks, templateHistory, cancelDetail, deleteDetail, plainFailure } from "../src/lib/goals.ts";
+import { cardsByDay, cardOpen, estimateText, capWarning, totalNote, fillBlanks, templateHistory, cancelDetail, deleteDetail, plainFailure, goalStatus, readyWord } from "../src/lib/goals.ts";
 import { GOALS_TAB, goalOf, goalTab, isFileTab, isTabId } from "../src/lib/tabLayout.ts";
 import { kindOf } from "../src/lib/trellisLayout.ts";
 
@@ -76,4 +76,13 @@ test("a failed turn is told in plain words, and the rest of the card stays", () 
   assert.equal(plainFailure(raw("400 Bad Request", "this model can't read images")), "The worker's turn failed: The provider said “this model can't read images”.");
   assert.equal(plainFailure("The lead's turn failed: spend cap reached It tries again at the next check-in."), "The lead's turn failed: Spend cap reached. It tries again at the next check-in.");
   assert.equal(plainFailure("The worker stopped without changing any files."), "The worker stopped without changing any files.");
+});
+
+test("a goal that ended with nothing done does not say Done; waiting cards are said one way", () => {
+  assert.equal(goalStatus({ status: "done", itemsMerged: 0 }), "Nothing finished");
+  assert.equal(goalStatus({ status: "done", items: [{ status: "failed" }] }), "Nothing finished");
+  assert.equal(goalStatus({ status: "done", items: [{ status: "done" }] }), "Done");
+  assert.equal(goalStatus({ status: "running", itemsMerged: 0 }), "Running");
+  assert.equal(readyWord([card("a", 0), card("b", 0)]), "2 waiting for you");
+  assert.equal(readyWord([card("a", 0)], true), "1 waiting");
 });

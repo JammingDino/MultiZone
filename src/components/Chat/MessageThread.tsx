@@ -4,8 +4,9 @@ import { ArrowDown, ChevronDown, ChevronUp, Search, VolumeX, X } from "lucide-re
 import { useApp, type StreamingState } from "@/store/app";
 import { byId } from "@/lib/byId";
 import { useTts, zoneVoice } from "@/store/tts";
-import type { Message } from "@/lib/types";
-import { UserMessage, BotTurnView } from "@/components/Message/Message";
+import type { Message, SessionEvent } from "@/lib/types";
+import { stoppedAnswers } from "@/lib/errorCards";
+import { UserMessage, BotTurnView, StoppedAnswers } from "@/components/Message/Message";
 import { RemotePictures } from "@/components/Renderers/Markdown";
 import { ActionsReady } from "@/components/Message/MessageActions";
 import { AsksFirstLine, TurnErrorNotice } from "./TurnErrorNotice";
@@ -78,6 +79,24 @@ export function MessageThread({ chatId, bottomInset = 0, inCard = false }: {
     () => groupThread(messages, streaming, perspectiveStreams, zoneOrder),
     [messages, streaming, perspectiveStreams, zoneOrder],
   );
+  // Which answers Stop cut short. Read when the chat opens and when a turn ends, never while words arrive.
+  // shortcut: the chat's whole log each time; give turn_state the stop times if long chats make it show.
+  const busy = !!streaming;
+  const [events, setEvents] = useState<SessionEvent[]>([]);
+  useEffect(() => {
+    if (busy || !messagesLoaded) return;
+    let live = true;
+    void api.listSessionEvents(chatId).then((e) => live && setEvents(e.filter((x) => x.kind === "cancelled")), () => {});
+    return () => { live = false; };
+  }, [chatId, busy, messagesLoaded]);
+  // While the "You stopped this run" card is under the last answer, that one needs no second word for it.
+  const cardShown = useApp((s) => s.interruptedByChat[chatId]?.reason === "stopped");
+  const stopped = useMemo(() => {
+    const ids = stoppedAnswers(messages, events);
+    const last = cardShown ? [...messages].reverse().find((m) => m.role === "assistant" && !m.zoneId) : undefined;
+    if (last) ids.delete(last.id);
+    return ids;
+  }, [messages, events, cardShown]);
   // Index of the most recent bot turn — regenerate is only offered there so
   // re-running a participant always appends cleanly at the end of the chat.
   let lastBotIdx = -1;
@@ -652,6 +671,7 @@ export function MessageThread({ chatId, bottomInset = 0, inCard = false }: {
         >
           <RemotePictures value={!guests}>
           <ActionsReady value={pageMounted}>
+          <StoppedAnswers value={stopped}>
             {n > 0 && (
               <div ref={rowsRef} data-wait={heightsRef.current.size ? undefined : ""} role="feed" aria-busy={!!streaming} className="-mb-5" style={{ paddingTop: pad.above, paddingBottom: pad.below }}>
                 {units.slice(start, end).map((unit, j) => {
@@ -681,6 +701,7 @@ export function MessageThread({ chatId, bottomInset = 0, inCard = false }: {
                 })}
               </div>
             )}
+          </StoppedAnswers>
           </ActionsReady>
           </RemotePictures>
           {/* Each participant's live status renders inside its own response

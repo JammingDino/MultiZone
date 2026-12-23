@@ -438,7 +438,7 @@ export function goalSize(n: number): [number, number] {
 }
 
 // ── Step 5: review cards ──
-// What waits for your yes (a tool approval, an agent's question, changes staged for review, a goal's card ready for your
+// What waits for your yes (a tool approval, an agent's question, changes staged for review, a goal's card waiting for you
 // look) is a card beside what it belongs to: the chat's card, or the goal's frame. Laid out here; nothing of it is stored.
 
 export type ReviewKind = "approval" | "question" | "changes" | "goal";
@@ -462,7 +462,7 @@ export function reviewWord(kind: ReviewKind, n = 1): string {
     case "approval": return n > 1 ? `${n} tools wait for your yes` : "A tool waits for your yes";
     case "question": return "A question for you";
     case "changes": return n === 1 ? "1 change to look over" : `${n} changes to look over`;
-    case "goal": return "Ready for your look";
+    case "goal": return "Waiting for you";
   }
 }
 

@@ -65,7 +65,7 @@ test("sub-agents, empty untitled boards and a goal's board are left out", () => 
   }));
   assert.deepEqual(rest.map((r) => [r.id, r.kind]), [["drawn", "board"], ["n", "notebook"], ["g", "goal"]]);
   assert.equal(rest[1].detail, "Meeting notebook in Weather station");
-  assert.equal(rest[2].detail, "Done");
+  assert.equal(rest[2].detail, "Nothing finished");
 });
 
 test("three that need you go first, then the newest, to the limit", () => {
@@ -109,4 +109,9 @@ test("the day so far groups by day, newest first, and keeps open cards", () => {
   assert.deepEqual(groups[0].events.map((e) => e.key), ["a", "card:c1"]);
   assert.ok(groups.flatMap((g) => g.events).some((e) => e.key === "card:c3"), "an open card stays however old");
   assert.ok(!groups.flatMap((g) => g.events).some((e) => e.key === "old"));
+});
+
+test("a stopped chat with nothing back offers Try again, not Resume", () => {
+  const { needs } = homeRows(base({ chats: [chat("a", 2), chat("b", 1)], stopped: { a: "closed", b: "outage" }, unanswered: new Set(["b"]) }));
+  assert.deepEqual(needs.map((r) => r.need.action), ["Resume", "Try again"]);
 });

@@ -14,7 +14,7 @@ import { boardTab, goalOf, goalTab, openTab, closeTab } from "@/lib/tabLayout";
 import { openGoals } from "./openGoals";
 import { useGoalDraft } from "./goalDraft";
 import { SaveAsTemplate, TemplateList, plainName, TemplateToggle, useTemplatesAsked } from "./GoalTemplates";
-import { capWarning, cardOpen, fillBlanks, cardsByDay, estimateText, totalNote, STATUS_LABEL, type PlanEstimate, type GoalCard, type GoalChanges, type GoalDetail, type GoalItem, type GoalKind, type GoalSummary, type GoalTemplate, cancelDetail, deleteDetail } from "@/lib/goals";
+import { capWarning, cardOpen, fillBlanks, cardsByDay, estimateText, totalNote, goalStatus, type PlanEstimate, type GoalCard, type GoalChanges, type GoalDetail, type GoalItem, type GoalKind, type GoalSummary, type GoalTemplate, cancelDetail, deleteDetail } from "@/lib/goals";
 import { isStale } from "@/lib/boardLive";
 import { Markdown } from "@/components/Renderers/Markdown";
 import { OptionCards } from "@/components/Settings/controls";
@@ -67,7 +67,7 @@ function GoalsHome() {
                 <span className="min-w-0 flex-1">
                   <span className="block truncate text-sm font-medium">{g.title}</span>
                   <span className="block truncate text-xs text-[var(--color-text-muted)]">
-                    {STATUS_LABEL[g.status]} · {g.itemsMerged}/{g.itemsTotal} {g.kind === "general" ? "done" : "merged"} · {money(g.spentUsd)}{g.capUsd != null ? ` of ${money(g.capUsd)}` : ""}
+                    {goalStatus(g)} · {g.itemsMerged}/{g.itemsTotal} {g.kind === "general" ? "done" : "merged"} · {money(g.spentUsd)}{g.capUsd != null ? ` of ${money(g.capUsd)}` : ""}
                   </span>
                 </span>
                 {g.openCards > 0 && <span className="rounded-full bg-[var(--color-accent-fill)] px-2 py-0.5 text-xs text-[var(--color-on-accent)]">{g.openCards} waiting for you</span>}
@@ -342,7 +342,7 @@ function GoalView({ id }: { id: string }) {
         <button type="button" className="-ml-1 rounded px-1 text-xs text-[var(--color-text-muted)] hover:text-[var(--color-text)] coarse:min-h-11" onClick={() => openGoals()}>← All goals</button>
         <h1 className="flex items-center gap-2 text-lg font-semibold"><Flag size={18} style={{ color: "var(--color-accent)" }} /> {goal.title}</h1>
         <p className="text-xs text-[var(--color-text-muted)]">
-          <span className="font-medium text-[var(--color-text)]">{STATUS_LABEL[goal.status]}</span>
+          <span className="font-medium text-[var(--color-text)]">{goalStatus(goal)}</span>
           {!review && <>{" · "}{money(goal.spentUsd)}{goal.capUsd != null ? ` of ${money(goal.capUsd)}` : " (no limit)"}</>}
           {goal.kind === "general" ? <>{" · "}done when: {goal.finishLine || goal.description}</> : <>{" · "}branch <code>{goal.goalBranch}</code></>}
           {goal.testCommand && <> · must pass <code>{goal.testCommand}</code></>}

@@ -7,7 +7,7 @@ import { openBoard } from "@/components/Sidebar/BoardList";
 import { openBoardMenu } from "@/components/Sidebar/BoardOptions";
 import { openGoals } from "@/components/Goals/openGoals";
 import { relTime } from "@/lib/homeFeed";
-import { STATUS_LABEL, type GoalSummary } from "@/lib/goals";
+import { goalStatus, nothingDone, type GoalSummary } from "@/lib/goals";
 import { useAutomationRuns } from "@/lib/automationRuns";
 import type { Project, ScheduledRun, Trigger } from "@/lib/types";
 
@@ -65,7 +65,7 @@ export function ProjectWork({ project }: { project: Project }) {
   const boardRows = newest(boards.filter((b) => b.projectId === project.id && !goalBoards.has(b.id)))
     .map((b): Row => ({ key: b.id, icon: b.notebookId ? <AudioLines {...icon} /> : <PenLine {...icon} />, title: b.title, side: relTime(b.updatedAt, now), open: go(() => openBoard(b.id)), menu: (e) => openBoardMenu(e, b.id) }));
   const goalRows = needFirst(newest(mine)
-    .map((g): Row => ({ key: g.id, icon: <Flag {...icon} />, title: g.title, need: g.openCards > 0, side: g.openCards > 0 ? `${g.openCards} waiting for you` : g.itemsTotal ? `${g.itemsMerged} of ${g.itemsTotal} done` : STATUS_LABEL[g.status], open: go(() => openGoals(g.id)) })));
+    .map((g): Row => ({ key: g.id, icon: <Flag {...icon} />, title: g.title, need: g.openCards > 0, side: g.openCards > 0 ? `${g.openCards} waiting for you` : nothingDone(g) || !g.itemsTotal ? goalStatus(g) : `${g.itemsMerged} of ${g.itemsTotal} done`, open: go(() => openGoals(g.id)) })));
   const autoRows: Row[] = [
     ...auto.triggers.filter((t) => t.projectId === project.id).map((t) => {
       const said = news.find((n) => n.triggerId === t.id);

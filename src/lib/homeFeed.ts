@@ -4,7 +4,7 @@
  * the choosing and ordering are tested (scripts/home-feed.test.mjs).
  */
 
-import { STATUS_LABEL, type GoalStatus } from "./goals.ts";
+import { goalStatus } from "./goals.ts";
 import type { RunNews } from "./runNews.ts";
 
 export type HomeKind = "chat" | "board" | "notebook" | "goal" | "automation";
@@ -49,6 +49,8 @@ export interface FeedInput {
   /** Runs that stopped and wait for you: closed mid-run, provider gone, spending limit. */
   stopped: Record<string, "closed" | "outage" | "limit">;
   goals: FeedGoal[];
+  /** Stopped chats whose last message had nothing back: there is nothing to resume. */
+  unanswered?: Set<string>;
   boards: FeedBoard[];
   /** Automations' runs that failed or wait for you. */
   runs?: RunNews[];
@@ -88,7 +90,7 @@ export function homeRows(f: FeedInput): { needs: HomeRow[]; rest: HomeRow[] } {
       ? { what: "question", text: locked ? "Asks you something" : `Asks: ${q}`, action: "Answer" }
       : stop === "limit"
       ? { what: "limit", text: "Stopped at its spending limit", action: "Open" }
-      : { what: "stopped", text: stop === "outage" ? "The model stopped answering" : "Stopped when MultiZone closed", action: "Resume" };
+      : { what: "stopped", text: stop === "outage" ? "The model stopped answering" : "Stopped when MultiZone closed", action: f.unanswered?.has(id) ? "Try again" : "Resume" };
     rows.push(row);
     seen.add(id);
   }
@@ -121,7 +123,7 @@ export function homeRows(f: FeedInput): { needs: HomeRow[]; rest: HomeRow[] } {
   for (const g of f.goals) {
     const row: HomeRow = {
       key: `goal:${g.id}`, kind: "goal", id: g.id, title: g.title, at: g.updatedAt, progress: [g.itemsMerged, g.itemsTotal],
-      detail: `${STATUS_LABEL[g.status as GoalStatus] ?? g.status}${g.itemsTotal ? ` · ${g.itemsMerged} of ${g.itemsTotal} ${g.kind === "general" ? "done" : "merged"}` : ""}`,
+      detail: `${goalStatus(g)}${g.itemsTotal ? ` · ${g.itemsMerged} of ${g.itemsTotal} ${g.kind === "general" ? "done" : "merged"}` : ""}`,
     };
     if (g.openCards > 0) row.need = { what: "review", text: `${g.openCards} waiting for you`, action: "Review" };
     else if (g.status === "capped") row.need = { what: "capped", text: "Stopped at its spending limit", action: "Open" };

@@ -15,6 +15,7 @@ import { openBoardMenu } from "@/components/Sidebar/BoardOptions";
 import { ContextMenu } from "@/components/Sidebar/ChatList";
 import { reportError } from "@/lib/reportError";
 import { cardOpen, type GoalSummary } from "@/lib/goals";
+import { keptSteps } from "@/lib/errorCards";
 import { dayLog, homeRows, relTime, type DayEvent, type HomeRow, type TryKind } from "@/lib/homeFeed";
 import { useAutomationRuns } from "@/lib/automationRuns";
 import type { PendingQuestion } from "@/lib/types";
@@ -55,6 +56,17 @@ export function useHomeFeed(on: boolean) {
     return () => { void off.then((f) => f()); };
   }, [on]);
 
+  // Whether a stopped chat had anything back yet, as its card decides it (keptSteps).
+  const [unanswered, setUnanswered] = useState<Set<string>>(new Set());
+  useEffect(() => {
+    if (!on) return;
+    let live = true;
+    const ids = Object.entries(interrupted).filter(([, r]) => r.reason !== "stopped").map(([id]) => id);
+    void Promise.all(ids.map(async (id) => (keptSteps(useApp.getState().messagesByChat[id] ?? await api.getMessages(id)) ? null : id)).map((p) => p.catch(() => null)))
+      .then((r) => live && setUnanswered(new Set(r.filter((id): id is string => !!id))));
+    return () => { live = false; };
+  }, [on, interrupted]);
+
   const all = useMemo(() => {
     const approvals: Record<string, string[]> = {};
     for (const [id, list] of Object.entries(approvalsBy)) {
@@ -71,11 +83,11 @@ export function useHomeFeed(on: boolean) {
     for (const id of Object.keys(spend)) stopped[id] = "limit";
     const names = new Map(projects.map((p) => [p.id, p.name]));
     return homeRows({
-      chats, homeChats, approvals, questions, stopped, goals, boards, runs, lastLines,
+      chats, homeChats, approvals, questions, stopped, unanswered, goals, boards, runs, lastLines,
       locked: (id) => lockRoot(chats, id) !== null,
       projectName: (id) => (id ? names.get(id) : undefined),
     });
-  }, [chats, homeChats, approvalsBy, questionsBy, asked, interrupted, spend, goals, boards, runs, projects, lastLines]);
+  }, [chats, homeChats, approvalsBy, questionsBy, asked, interrupted, unanswered, spend, goals, boards, runs, projects, lastLines]);
 
   return { all, goals, ready };
 }

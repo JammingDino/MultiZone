@@ -1,6 +1,6 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { cannotResume, keptSteps, turnCards } from "../src/lib/errorCards.ts";
+import { cannotResume, keptSteps, turnCards, stoppedAnswers } from "../src/lib/errorCards.ts";
 
 const msg = (role, zoneId = null, toolCalls = null) => ({ role, zoneId, toolCalls });
 const err = (message, zoneId) => ({ message, at: 1, zoneId });
@@ -36,4 +36,13 @@ test("no button where a saved part of the answer counts as answered", () => {
   assert.equal(cannotResume([msg("user"), msg("assistant")]), true);
   assert.equal(cannotResume([msg("user"), msg("assistant", null, "[{}]"), msg("tool")]), false);
   assert.equal(cannotResume([msg("user")]), false);
+});
+
+test("the answer Stop cut short is marked, and only that one", () => {
+  const m = (id, role, createdAt, more) => ({ id, role, createdAt, ...more });
+  const msgs = [m("u1", "user", 1), m("a1", "assistant", 2), m("u2", "user", 3), m("a2", "assistant", 4), m("t", "tool", 5), m("u3", "user", 7), m("z", "assistant", 9, { zoneId: "side" })];
+  const ev = (createdAt, more) => ({ kind: "cancelled", zoneId: null, createdAt, ...more });
+  assert.deepEqual([...stoppedAnswers(msgs, [ev(6)])], ["a2"]);
+  assert.deepEqual([...stoppedAnswers(msgs, [ev(10)])], [], "stopped before anything was said: the answer before it is not marked");
+  assert.deepEqual([...stoppedAnswers(msgs, [ev(6, { zoneId: "side" }), ev(6, { kind: "turn_end" })])], []);
 });
