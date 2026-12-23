@@ -255,6 +255,12 @@ export function Flashcard({
         <span className="absolute right-2 top-1.5 text-2xs text-[var(--color-text-muted)]">
           {flipped ? "Answer" : "Question"}
         </span>
+        {/* The question stays over its answer, so what you are marking yourself on is in sight. */}
+        {flipped && (
+          <div data-card-question className="mb-3 border-b border-[var(--color-border)] pb-3 text-sm text-[var(--color-text-muted)]">
+            <StudyMarkdown source={front} />
+          </div>
+        )}
         <div className={large ? "text-base" : "text-sm"}>
           <StudyMarkdown source={flipped ? back : front} fontSize={large ? "1rem" : undefined} />
         </div>
