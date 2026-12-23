@@ -80,15 +80,17 @@ export function MessageThread({ chatId, bottomInset = 0, inCard = false }: {
     () => groupThread(messages, streaming, perspectiveStreams, zoneOrder),
     [messages, streaming, perspectiveStreams, zoneOrder],
   );
-  // Which answers Stop cut short. Read after the chat is on screen and when a turn ends, never while words arrive.
+  // Which answers Stop cut short. Read once the chat is on screen and when a turn ends, never while words arrive.
   const busy = !!streaming;
   const [stops, setStops] = useState<{ chatId: string; events: SessionEvent[] } | null>(null);
   const stopsRef = useRef(stops);
   stopsRef.current = stops;
+  const stopsRead = useRef("");
   useEffect(() => {
-    if (busy || !messagesLoaded) return;
+    if (!messagesLoaded || (busy && stopsRead.current === chatId)) return;
     let live = true;
     const cancel = afterPaint(() => void api.listSessionEvents(chatId, undefined, "cancelled").then((events) => {
+      if (live) stopsRead.current = chatId;
       // Nothing stopped and nothing marked: set nothing, so the thread is not drawn again.
       if (live && (events.length || stopsRef.current?.events.length)) setStops({ chatId, events });
     }, () => {}));

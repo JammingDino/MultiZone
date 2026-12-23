@@ -67,7 +67,11 @@ function sectionOf(h3: HTMLElement, root: HTMLElement): HTMLElement {
 function reveal(el: HTMLElement, block: ScrollLogicalPosition = "start") {
   const still = window.matchMedia("(prefers-reduced-motion: reduce)").matches;
   el.setAttribute("data-settings-target", "");
-  el.scrollIntoView({ block, behavior: still ? "auto" : "smooth" });
+  const go = () => el.scrollIntoView({ block, behavior: still ? "auto" : "smooth" });
+  go();
+  // A page's numbers arrive after it opens and push the section down: once more, unless the user has moved on.
+  const again = window.setTimeout(go, 700);
+  for (const e of ["wheel", "pointerdown", "keydown"]) window.addEventListener(e, () => window.clearTimeout(again), { once: true, passive: true });
   // Focus follows, so Tab continues from the setting rather than the search box.
   el.setAttribute("tabindex", "-1");
   el.focus({ preventScroll: true });

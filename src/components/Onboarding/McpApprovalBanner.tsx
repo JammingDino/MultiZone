@@ -17,7 +17,7 @@ export function McpApprovalBanner() {
     return () => { un.then((f) => f()).catch(() => {}); };
   }, [refresh]);
 
-  const waiting = servers.filter((s) => s.trust?.state === "pending");
+  const waiting = servers.filter((s) => s.enabled && s.trust?.state === "pending");
   if (waiting.length === 0) return null;
   return (
     <div className="flex items-center gap-2.5 border-b border-amber-500/30 bg-amber-500/10 px-4 py-2 text-xs">

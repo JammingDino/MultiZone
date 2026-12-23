@@ -66,3 +66,14 @@ test("the trace export reads a Stop as stopped, a declined approval as declined,
   assert.equal(resultStatus({ output: "ok" }), "ok");
   assert.equal(resultStatus(null), "ok");
 });
+
+test("a change the app refused has failed; a call that only loaded its tool and was made again has not", () => {
+  const refused = step("app_control", { path: "/api/x" }, { status: 400, ok: false, result: { error: "Only a person can raise it" } });
+  const loaded = step("app_control", { path: "/api/x" }, { error: "loaded now: call it again", error_kind: "loaded" });
+  const done = step("app_control", { path: "/api/x" }, { status: 200, ok: true, result: {} });
+  assert.equal(summarizeRun([refused]).errors, 1);
+  assert.equal(resultStatus({ status: 400, ok: false }, "app_control"), "error");
+  assert.equal(summarizeRun([loaded, done]).errors, 0);
+  assert.equal(summarizeRun([loaded]).errors, 1);
+  assert.equal(summarizeRun([ok("read", {}), step("http_request", {}, { status: 404, ok: false })]).errors, 0, "a page that isn't there is an answer");
+});

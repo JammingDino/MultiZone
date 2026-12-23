@@ -141,7 +141,7 @@ export function Sidebar({ docked = false }: { docked?: boolean } = {}) {
     <div className="mt-auto flex shrink-0 flex-col gap-0.5 border-t border-[var(--color-border)] p-2">
       {/* Everything you have made, searched and asked across (moved here from the home screen's links); then work that runs on its own; then the app's own places. */}
       <RailButton icon={<Library size={16} />} label="Everything" open={sidebarOpen} onClick={() => { if (phoneNow()) setSidebarOpen(false); openEverything(); }} />
-      <RailButton icon={<Flag size={16} />} label="Goals" open={sidebarOpen} onClick={() => { if (phoneNow()) setSidebarOpen(false); openGoals(); }} />
+      <RailButton icon={<Flag size={16} />} label="Goals" open={sidebarOpen} onClick={() => openGoals()} />
       {!phoneStandalone() && <RailButton icon={<Zap size={16} />} label="Automations" open={sidebarOpen} onClick={() => { useApp.setState({ settingsTab: "automations" }); openSettings(); }} />}
       <RailButton icon={<Layers size={16} />} label="Zones" open={sidebarOpen} onClick={() => openZoneLibrary()} />
       <RailButton icon={<Settings size={16} />} label="Settings" open={sidebarOpen} onClick={openSettings} />

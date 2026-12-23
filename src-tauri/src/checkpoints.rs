@@ -464,6 +464,7 @@ pub struct Checkpoint {
 /// right now, and a file the user edited two minutes ago must not still read as
 /// safely revertible because that was true when the row was written.
 pub async fn list_for_chat(db: &SqlitePool, chat_id: &str) -> AppResult<Vec<Checkpoint>> {
+    let gone = gone_copy(db, chat_id).await?;
     let heads: Vec<(String, String, Option<String>, Option<String>, i64, Option<String>, Option<i64>)> =
         sqlx::query_as(
             "SELECT id, chat_id, message_id, zone_id, created_at, label, restored_at
@@ -487,6 +488,10 @@ pub async fn list_for_chat(db: &SqlitePool, chat_id: &str) -> AppResult<Vec<Chec
         let files = rows
             .into_iter()
             .map(|(path, display_path, existed, before_hash, after_hash, unstorable, was_undone)| {
+                if gone.as_ref().is_some_and(|dir| path.starts_with(dir)) {
+                    let change = if existed == 0 { "created" } else if after_hash.is_none() { "deleted" } else { "changed" };
+                    return CheckpointFile { path, display_path, change: change.into(), unstorable: Some(COPY_GONE.into()), undone: false, diverged: false };
+                }
                 let now = current_hash(Path::new(&path));
                 let change = match (existed == 1, now.is_some()) {
                     (false, _) => "created",
@@ -585,11 +590,14 @@ pub async fn restore(
         return Err(AppError::Invalid(format!("none of those paths are in checkpoint {checkpoint_id}")));
     }
 
+    let chat_id = chat_of(db, checkpoint_id).await?;
+    let gone = gone_copy(db, &chat_id).await?;
+
     // Snapshot the current state first, under a checkpoint of its own, so the
     // restore can itself be undone. Its turn id is the restore's own id, which
     // no agent turn can collide with.
     let undo_turn = new_id();
-    let undo_id = open_checkpoint(db, &chat_of(db, checkpoint_id).await?, &undo_turn, None, REVERT)
+    let undo_id = open_checkpoint(db, &chat_id, &undo_turn, None, REVERT)
         .await?;
     for (path, display, ..) in &chosen {
         let (existed, hash, size, unstorable) = match snapshot(Path::new(path)) {
@@ -615,6 +623,10 @@ pub async fn restore(
 
     let mut files = Vec::new();
     for (path, display_path, existed, before_hash, after_hash, unstorable, was_undone) in chosen {
+        if gone.as_ref().is_some_and(|dir| path.starts_with(dir)) {
+            files.push(RestoredFile { path, display_path, outcome: "skipped".into(), detail: Some(COPY_GONE.into()) });
+            continue;
+        }
         let p = Path::new(&path);
         let now = current_hash(p);
 
@@ -1250,6 +1262,16 @@ pub async fn prune_to_settings(db: &SqlitePool) -> AppResult<PruneOutcome> {
     prune(db, max_bytes, max_age_days).await
 }
 
+/// Why nothing in a finished goal item's (or a compete candidate's) copy can be put back.
+const COPY_GONE: &str = "these files were in this chat's own copy of the project, and that copy is gone";
+
+/// The start of every key inside the chat's own copy of the project, once that copy has been cleared away. Its files are
+/// missing because of that, not because anyone undid them, and putting one back would write where nobody looks.
+async fn gone_copy(db: &SqlitePool, chat_id: &str) -> AppResult<Option<String>> {
+    let dir: Option<Option<String>> = sqlx::query_scalar("SELECT work_dir FROM chats WHERE id = ?1").bind(chat_id).fetch_optional(db).await?;
+    Ok(dir.flatten().filter(|d| !d.is_empty() && !Path::new(d).exists()).map(|d| key(Path::new(&d)) + "/"))
+}
+
 async fn chat_of(db: &SqlitePool, checkpoint_id: &str) -> AppResult<String> {
     let row: Option<(String,)> = sqlx::query_as("SELECT chat_id FROM checkpoints WHERE id = ?1")
         .bind(checkpoint_id)
@@ -1440,6 +1462,32 @@ mod tests {
         assert_eq!(capture(&db, "chat1", "turn1", None, "write", &fine, None).await.unwrap(), None);
         let folder = json!({ "path": dir.to_string_lossy() });
         assert_eq!(capture(&db, "chat1", "turn2", None, "create_folder", &folder, None).await.unwrap(), None, "it is there already");
+    }
+
+    /// A finished goal item's copy of the project is cleared away: its merged work must not read as undone, nor be written back there.
+    #[tokio::test]
+    async fn work_in_a_copy_that_is_gone_is_neither_undone_nor_put_back() {
+        let dir = workspace("work_in_a_copy_that_is_gone").join("item-1");
+        std::fs::create_dir_all(&dir).unwrap();
+        let db = pool().await;
+        sqlx::query("INSERT INTO chats (id, title, work_dir, created_at, updated_at) VALUES ('c', 't', ?1, 0, 0)").bind(dir.to_str()).execute(&db).await.unwrap();
+        let (old, new) = (dir.join("old.txt"), dir.join("new.txt"));
+        std::fs::write(&old, "a").unwrap();
+        for (file, content) in [(&old, "b"), (&new, "n")] {
+            let args = json!({ "path": file.to_str().unwrap(), "content": content });
+            capture(&db, "c", "t1", None, "write", &args, None).await.unwrap();
+            std::fs::write(file, content).unwrap();
+            record_after(&db, "c", "t1", None, "write", &args, None).await.unwrap();
+        }
+        assert!(list_for_chat(&db, "c").await.unwrap()[0].files.iter().all(|f| f.unstorable.is_none()));
+        std::fs::remove_dir_all(&dir).unwrap();
+        let c = list_for_chat(&db, "c").await.unwrap().remove(0);
+        assert_eq!(
+            c.files.iter().map(|f| (f.change.as_str(), f.undone, f.diverged, f.unstorable.as_deref())).collect::<Vec<_>>(),
+            [("created", false, false, Some(COPY_GONE)), ("changed", false, false, Some(COPY_GONE))]
+        );
+        assert!(restore(&db, &c.id, None, true).await.unwrap().files.iter().all(|f| f.outcome == "skipped"));
+        assert!(!dir.exists());
     }
 
     /// One multi-file edit is one change: the turn's checkpoint holds every
