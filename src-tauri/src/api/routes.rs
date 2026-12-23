@@ -4365,7 +4365,7 @@ pub async fn set_setting(
         agent_idle_check(whole.get(crate::chat_lock::IDLE_KEY))?;
         // A whole row without a rule field would reset it to its default, which is the loosest.
         let mut incoming = whole.as_object().cloned().unwrap_or_default();
-        for k in RULE_KEYS.into_iter().chain(SPEND_KEYS).chain(PICTURE_KEYS).chain(["shellSandbox", "reviewQueue", "planEntry", "apiBindAddress", "baseZoneId"]) {
+        for k in RULE_KEYS.into_iter().chain(SPEND_KEYS).chain(PICTURE_KEYS).chain(["shellSandbox", "reviewQueue", "planEntry", "apiBindAddress", "baseZoneId", "zoneSnapshots"]) {
             incoming.entry(k).or_insert(Value::Null);
         }
         agent_settings_check(&st, &incoming).await?;
@@ -4444,6 +4444,9 @@ async fn agent_settings_check(st: &ApiState, incoming: &serde_json::Map<String, 
     if let Some(zone) = incoming.get("baseZoneId") {
         crate::api::credentials::base_zone_kept(&st.db, zone.as_str()).await?;
     }
+    if let Some(mode) = incoming.get("zoneSnapshots") {
+        crate::api::credentials::snapshots_switched(&st.db, mode.as_str()).await?;
+    }
     if let Some(what) = yes_skipped(incoming, &current) {
         return Err(ApiError(crate::error::AppError::Invalid(format!("nothing was saved: {what} is the user's to loosen, in Settings; app_control may only make it stricter"))));
     }
@@ -4475,7 +4478,7 @@ pub(crate) fn fence(zone: Option<&str>, app: Option<&str>) -> u8 {
     }
 }
 
-/// Refuse an agent's zone `toolConfig` that fences fewer runs than the zone does now (a new zone: than the app does).
+/// Refuse an agent's zone `toolConfig` that fences fewer runs than the zone does now (a new zone: than the app does), or makes a read-only zone able to change things.
 pub(crate) async fn agent_zone_fence_check(db: &sqlx::SqlitePool, id: &str, tool_config: Option<&str>) -> Result<(), ApiError> {
     let stored: Option<String> = sqlx::query_scalar("SELECT tool_config FROM zones WHERE id = ?1").bind(id).fetch_optional(db).await.map_err(|e| ApiError(e.into()))?;
     let app = commands::messages::app_settings_str(db, "shellSandbox").await;
@@ -4485,6 +4488,12 @@ pub(crate) async fn agent_zone_fence_check(db: &sqlx::SqlitePool, id: &str, tool
     };
     if of(tool_config) < of(stored.as_deref()) {
         return Err(sandbox_refused("turning a zone's shell sandbox off, or on for fewer runs,"));
+    }
+    let read_only = |cfg: Option<&str>| cfg.is_some_and(crate::tools::presets::is_read_only);
+    if read_only(stored.as_deref()) && !read_only(tool_config) {
+        return Err(ApiError(crate::error::AppError::Invalid(
+            "nothing was saved: this zone is read-only, and letting it change things is the user's to do, in the zone's settings. A write replaces toolConfig, so send it with \"read_only\": true".into(),
+        )));
     }
     Ok(())
 }
@@ -5604,7 +5613,7 @@ mod tests {
             ("agent_zone_check", "credentials::zone_limit(db, id, body.max_tokens).await?"), ("import_settings", "credentials::zone_limit(&st.db, &row.target_id,"), ("update_goal_template", "credentials::template_cap(&st.db, &id, &body).await?"),
             ("upsert_scheduled_run", "credentials::run_filed(&st.db, agent, &run).await?"), ("schedule_reminder", "agent.as_ref().map("), ("create_goal", "goal.from_agent = agent"), ("resume_goal", "credentials::goal_resumed(&st.db, &id, cap).await?"), ("retry_goal_item", "credentials::goal_resumed(&st.db, &id, cap).await?"), ("create_goal", "credentials::goal_cap(body"), ("upsert_trigger", "credentials::trigger_input(&st.db, agent, &t).await?"),
             ("set_chat_smart", "credentials::chat_smart(&st.db, &id).await?"), ("set_chat_models", "credentials::chat_models(&st.db, &id).await?"), ("refresh_zone_snapshot", "credentials::snapshot_retaken(&st.db, &id,"), ("delete_zone", "credentials::zone_deleted(&st.db, &id).await?"),
-            ("agent_zone_check", "credentials::fallback_kept(db, id,"), ("import_settings", "credentials::fallback_kept(&st.db, &row.target_id,"), ("agent_project_check", "credentials::project_zone_kept(&st.db,"), ("agent_settings_check", "credentials::base_zone_kept(&st.db,"),
+            ("agent_zone_check", "credentials::fallback_kept(db, id,"), ("import_settings", "credentials::fallback_kept(&st.db, &row.target_id,"), ("agent_project_check", "credentials::project_zone_kept(&st.db,"), ("agent_settings_check", "credentials::base_zone_kept(&st.db,"), ("agent_settings_check", "credentials::snapshots_switched(&st.db,"), ("set_setting", "\"zoneSnapshots\""),
             ("path_context", "agent_place_check(&st.db, &agent, &path).await?"), ("read_workspace_file", "agent_place_check(&st.db, &agent, &path).await?"),
         ] {
             let at = src.find(&format!("async fn {handler}(")).unwrap_or_else(|| panic!("no {handler}"));
@@ -5645,6 +5654,12 @@ mod tests {
         // Nor lets its own unattended runs put a browser window on the user's screen.
         assert!(write("z", Some(r#"{"browser_show_unattended":true}"#)).await.unwrap_err().0.to_string().contains("theirs to switch on"));
         assert!(write("z", Some(r#"{"browser_show_unattended":false}"#)).await.is_ok());
+        // Nor makes a zone the user set to read only able to change things.
+        sqlx::query("INSERT INTO zones (id, name, model, tool_config, created_at, updated_at) VALUES ('ro', 'R', 'm', '{\"read_only\":true}', 0, 0)").execute(&db).await.unwrap();
+        for tc in [None, Some("{}"), Some(r#"{"read_only":false}"#)] {
+            assert!(write("ro", tc).await.unwrap_err().0.to_string().contains("\"read_only\": true"), "{tc:?}");
+        }
+        assert!(write("ro", Some(r#"{"read_only":true,"edit_form":"flat"}"#)).await.is_ok());
         // Nor takes its commands out of the shell sandbox (T157).
         for id in ["z", "new"] {
             assert!(write(id, Some(r#"{"shell_sandbox":"off"}"#)).await.unwrap_err().0.to_string().contains("the user's to do"), "{id}");
