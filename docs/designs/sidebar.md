@@ -47,6 +47,16 @@ are happening now.
   hours follow the system's clock.
 - **Nothing only on hover.** With a mouse the menu button takes the time's place; by touch it is always there, 44 px.
 
+- **By keyboard** the list is one Tab stop, on the open row. The arrows go through it, Tab goes on to that row's menu
+  button, and Shift+Tab leaves it upwards. Menus have menu roles. In Windows' contrast themes the whole chosen row is
+  filled (`[data-row-box]` in `src/styles.css`).
+
+## What it costs
+
+Production builds in Chromium on the Mac mini, 244 chats, 15 projects and 30 boards, slowed twice, nine runs in turn with
+the old sidebar: opening a chat 56 ms from the press to the picture for both (54 ms of work, was 53). Scrolling the list
+takes 3.6 ms of work a frame, was 3.1, as each row now has its time and mark. No frame was late in either.
+
 ## Over the API
 
 `PATCH /api/settings/ui` takes `sidebarTab`, `openProjects` and `collapsedProjects`. `POST /api/chats/:id/pin` and

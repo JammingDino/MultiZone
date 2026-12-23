@@ -3073,7 +3073,9 @@ nav.mz-strip { scroll-padding-left: 0.5rem; }
 /* Windows' contrast themes (forced colours) take away fills and shadows, which is how a chosen row, a pressed tool, a
    switch, a status dot and a board's bars are told. They come back here, in the theme's own colours. */
 @media (forced-colors: active) {
-  :is([aria-selected="true"], [aria-checked="true"], [aria-pressed="true"], [aria-current]:not([aria-current="false"])):not([role="switch"], [data-trellis-part], :has(> :empty[style*="background"])) {
+  /* A sidebar row is marked on the button inside it, and filled as a whole. */
+  [data-row-box]:has(> [data-row][aria-current="true"]),
+  :is([aria-selected="true"], [aria-checked="true"], [aria-pressed="true"], [aria-current]:not([aria-current="false"])):not([role="switch"], [data-trellis-part], [data-row], :has(> :empty[style*="background"])) {
     forced-color-adjust: none;
     background: Highlight !important;
     &, & * { color: HighlightText !important; border-color: HighlightText !important; }

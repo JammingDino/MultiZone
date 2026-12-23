@@ -104,6 +104,7 @@ export function ContextMenu({
   items,
   moveRef,
   head,
+  label = "Actions",
 }: {
   x: number;
   y: number;
@@ -118,6 +119,8 @@ export function ContextMenu({
   moveRef?: React.RefObject<HTMLDivElement | null>;
   /** What the row it opened from says only by a mark: its project. */
   head?: React.ReactNode;
+  /** What a screen reader calls the menu. */
+  label?: string;
 }) {
   // Anchored on the click point and clamped to the window (#12): a right-click
   // near the bottom of a full sidebar used to open a menu whose last entries —
@@ -125,11 +128,12 @@ export function ContextMenu({
   return (
     <Popover open onClose={onClose} anchorRect={pointRect(x, y)} zIndex={40}
       className="min-w-[11.25rem] rounded-md border border-[var(--color-border)] bg-[var(--color-panel)] py-1 shadow-lg">
-      <div>
-        {head}
+      {head}
+      <div role="menu" aria-label={label}>
         {items.map((item, i) => (
-          <div key={i}>
+          <div key={i} role="none">
             <button
+              role="menuitem"
               onClick={item.onClick}
               className={`flex w-full items-center gap-2 px-3 py-1.5 coarse:min-h-10 text-left text-sm hover:bg-[var(--color-panel-hover)] ${
                 item.danger ? "text-[var(--color-danger-ink)]" : ""
@@ -139,10 +143,11 @@ export function ContextMenu({
               {item.label}
             </button>
             {item.submenu && (
-              <div ref={moveRef} className="border-t border-[var(--color-border)] py-0.5">
+              <div ref={moveRef} role="group" aria-label={item.label} className="border-t border-[var(--color-border)] py-0.5">
                 {item.submenu.map((sub, j) => (
                   <button
                     key={j}
+                    role="menuitem"
                     onClick={sub.onClick}
                     className="flex w-full items-center gap-2 px-5 py-1.5 text-left text-sm text-[var(--color-text-muted)] hover:bg-[var(--color-panel-hover)] hover:text-[var(--color-text)]"
                   >

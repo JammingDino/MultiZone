@@ -3,14 +3,14 @@ import { EmptyState } from "@/components/common/EmptyState";
 import { ChevronRight, Flag, Folder, FolderOpen, PenLine, NotebookPen, Plus, Settings, Layers, Trash2, Tag as TagIcon, Check, Search, X, Zap, Library, MessageSquare, SplitSquareHorizontal, Archive } from "lucide-react";
 import { startSideBySide } from "@/components/Home/SideBySide";
 import { openEverything } from "@/lib/everything";
-import { Popover, menuPoint, pointRect } from "@/components/common/Popover";
+import { Popover, menuPoint } from "@/components/common/Popover";
 import { useApp } from "@/store/app";
 import { goneChats, liveChats, liveProjects } from "@/lib/archive";
 import { archiveProject } from "@/lib/archiveActions";
 import { useShallow } from "zustand/react/shallow";
 import * as api from "@/lib/tauri";
 import { ChatList } from "./ChatList";
-import { RowMore, SIDEBAR_ROW, ShowMore } from "./rows";
+import { ContextMenu, RowMore, SIDEBAR_ROW, ShowMore } from "./rows";
 import { BoardTiles } from "./BoardTiles";
 import { ChatSearch } from "./ChatSearch";
 import { phoneStandalone } from "@/lib/remote/phone";
@@ -190,6 +190,9 @@ export function Sidebar() {
         ref={tagBtnRef}
         onClick={() => setTagMenuOpen((v) => !v)}
         title={filtering ? `Filtering by ${tagFilter.size} tag${tagFilter.size === 1 ? "" : "s"}` : "Filter by tag"}
+        aria-label={filtering ? `Filter by tag, ${tagFilter.size} on` : "Filter by tag"}
+        aria-haspopup="menu"
+        aria-expanded={tagMenuOpen}
         className={`relative ${SQUARE} ${filtering || tagMenuOpen ? "border-[var(--color-accent)] text-[var(--color-accent)]" : "border-[var(--color-border)] text-[var(--color-text-muted)]"}`}
       >
         <TagIcon size={15} />
@@ -209,14 +212,17 @@ export function Sidebar() {
         <div className="flex items-center justify-between px-3 pb-1 pt-0.5 text-2xs font-medium text-[var(--color-text-muted)]">
           Filter by tag
           {filtering && (
-            <button onClick={() => setUi("sidebarTagFilter", [])} className="normal-case tracking-normal hover:text-[var(--color-text)]">
+            <button aria-label="Clear the tag filter" onClick={() => setUi("sidebarTagFilter", [])} className="normal-case tracking-normal hover:text-[var(--color-text)]">
               Clear
             </button>
           )}
         </div>
+        <div role="menu" aria-label="Filter by tag">
         {tags.map((t) => (
           <button
             key={t.id}
+            role="menuitemcheckbox"
+            aria-checked={tagFilter.has(t.id)}
             onClick={() => toggleTagFilter(t.id)}
             className="flex w-full items-center gap-2 px-3 py-1.5 coarse:min-h-10 text-left text-sm hover:bg-[var(--color-panel-hover)]"
           >
@@ -225,21 +231,26 @@ export function Sidebar() {
             {tagFilter.has(t.id) && <Check size={13} className="shrink-0 text-[var(--color-accent)]" />}
           </button>
         ))}
+        </div>
       </Popover>
     </>
   );
 
   const newChat = (projectId?: string) => { void onNewChat(projectId); };
+  const inMenu = (label: string, icon: React.ReactNode, run: (p: Project) => void) => ({
+    label, icon, onClick: () => { const p = byId(projects, projectMenu?.projectId); setProjectMenu(null); if (p) run(p); },
+  });
   const list = (rows: SideRow[], mark: "project" | "board" | "none", limit?: number) => (
     <ChatList rows={rows} kids={kids} mark={mark} now={now} limit={limit} onSelect={setActiveChat} />
   );
   let left = cap;
+  const tagNames = tags.filter((t) => tagFilter.has(t.id)).map((t) => t.name).join(", ");
 
   return (
     <aside className="@container relative flex h-full w-full flex-col overflow-hidden bg-[var(--color-panel)]">
       <div className="grid shrink-0 grid-cols-[1fr_auto_auto_auto] gap-1.5 px-2 pb-[1.0625rem] pt-2.5">
         <button {...onPress(() => newChat())} aria-label="New chat"
-          className="flex h-[2.125rem] min-w-0 items-center justify-center gap-[7px] rounded-lg bg-[var(--color-accent-fill)] px-2 text-sm font-semibold text-[var(--color-on-accent)] transition hover:bg-[var(--color-accent-fill-hover)] coarse:h-11">
+          className="flex h-[2.125rem] min-w-0 items-center justify-center gap-[7px] rounded-lg border border-transparent bg-[var(--color-accent-fill)] px-2 text-sm font-semibold text-[var(--color-on-accent)] transition hover:bg-[var(--color-accent-fill-hover)] coarse:h-11">
           <Plus size={16} className="shrink-0" />
           <span className="truncate">New chat</span>
         </button>
@@ -267,10 +278,10 @@ export function Sidebar() {
         </div>
       )}
       {filtering && !searching && (
-        <button type="button" onClick={() => setUi("sidebarTagFilter", [])} title="Show everything again"
+        <button type="button" onClick={() => setUi("sidebarTagFilter", [])} title="Show everything again" aria-label={`Showing only ${tagNames}. Show everything again`}
           className="mx-2 mt-1.5 flex h-7 shrink-0 items-center gap-1.5 rounded-md px-2 text-left text-xs text-[var(--color-text-muted)] hover:bg-[var(--color-panel-hover)] hover:text-[var(--color-text)] coarse:h-11">
           <TagIcon size={12} className="shrink-0" />
-          <span className="min-w-0 flex-1 truncate">Only {tags.filter((t) => tagFilter.has(t.id)).map((t) => t.name).join(", ")}</span>
+          <span className="min-w-0 flex-1 truncate">Only {tagNames}</span>
           <X size={13} className="shrink-0" />
         </button>
       )}
@@ -285,9 +296,10 @@ export function Sidebar() {
         tabIndex={0}
         aria-label={TAB_NAMES[tab]}
         onFocus={(e) => {
-          if (e.target !== e.currentTarget || e.currentTarget.contains(e.relatedTarget as Node | null)) return;
-          const rows = e.currentTarget.querySelectorAll<HTMLElement>("[data-row]");
-          (e.currentTarget.querySelector<HTMLElement>("[data-row][aria-current]") ?? rows[0])?.focus();
+          if (e.target !== e.currentTarget) return;
+          // Backwards from a row's own button, its row; from outside, the open one.
+          const own = e.currentTarget.contains(e.relatedTarget) && e.relatedTarget?.closest("[data-row-box]")?.querySelector<HTMLElement>("[data-row]");
+          (own || (e.currentTarget.querySelector<HTMLElement>("[data-row][aria-current]") ?? e.currentTarget.querySelector<HTMLElement>("[data-row]")))?.focus();
         }}
         onKeyDown={listKeys}
         ref={over}
@@ -371,49 +383,12 @@ export function Sidebar() {
 
       {/* Project right-click menu */}
       {projectMenu && (
-        <Popover
-          open
-          onClose={() => setProjectMenu(null)}
-          anchorRect={pointRect(projectMenu.x, projectMenu.y)}
-          zIndex={40}
-          className="min-w-[11.25rem] rounded-md border border-[var(--color-border)] bg-[var(--color-panel)] py-1 shadow-lg"
-        >
-          <div>
-            <button
-              onClick={() => { setProjectMenu(null); onNewChat(projectMenu.projectId); }}
-              className="flex w-full items-center gap-2 px-3 py-1.5 coarse:min-h-10 text-left text-sm hover:bg-[var(--color-panel-hover)]"
-            >
-              <Plus size={14} /> New chat
-            </button>
-            <button
-              {...onPress(() => { const id = projectMenu.projectId; setProjectMenu(null); openProjectsPanel(id); })}
-              className="flex w-full items-center gap-2 px-3 py-1.5 coarse:min-h-10 text-left text-sm hover:bg-[var(--color-panel-hover)]"
-            >
-              <FolderOpen size={14} /> Open project
-            </button>
-            <div className="my-0.5 border-t border-[var(--color-border)]" />
-            <button
-              onClick={() => {
-                const project = projects.find((p) => p.id === projectMenu.projectId);
-                setProjectMenu(null);
-                if (project) archiveProject(project);
-              }}
-              className="flex w-full items-center gap-2 px-3 py-1.5 coarse:min-h-10 text-left text-sm hover:bg-[var(--color-panel-hover)]"
-            >
-              <Archive size={14} /> Archive project
-            </button>
-            <button
-              onClick={() => {
-                const project = projects.find((p) => p.id === projectMenu.projectId) ?? null;
-                setProjectMenu(null);
-                setDeleteConfirm(project);
-              }}
-              className="flex w-full items-center gap-2 px-3 py-1.5 coarse:min-h-10 text-left text-sm text-[var(--color-danger-ink)] hover:bg-[var(--color-panel-hover)]"
-            >
-              <Trash2 size={14} /> Delete project
-            </button>
-          </div>
-        </Popover>
+        <ContextMenu x={projectMenu.x} y={projectMenu.y} label="Project" onClose={() => setProjectMenu(null)} items={[
+          inMenu("New chat", <Plus size={14} />, (p) => newChat(p.id)),
+          inMenu("Open project", <FolderOpen size={14} />, (p) => openProjectsPanel(p.id)),
+          inMenu("Archive project", <Archive size={14} />, archiveProject),
+          { ...inMenu("Delete project", <Trash2 size={14} />, setDeleteConfirm), danger: true },
+        ]} />
       )}
 
       {/* Delete-project confirmation: keep chats (out of the project) or delete all */}
@@ -552,6 +527,13 @@ function listKeys(e: React.KeyboardEvent<HTMLElement>) {
   const target = e.target as HTMLElement;
   const row = target.closest<HTMLElement>("[data-row]");
   if (!row || e.altKey || e.ctrlKey || e.metaKey || target.matches("input, textarea")) return;
+  if (e.key === "Tab" && e.shiftKey && target === row) {
+    // Out of the list, not onto the list itself, which would hand the focus straight back.
+    const list = e.currentTarget;
+    list.tabIndex = -1;
+    setTimeout(() => { list.tabIndex = 0; });
+    return;
+  }
   const rows = [...e.currentTarget.querySelectorAll<HTMLElement>("[data-row]")];
   const go = (i: number) => {
     e.preventDefault();
@@ -582,10 +564,10 @@ function listKeys(e: React.KeyboardEvent<HTMLElement>) {
 /** What an empty part of the list is for, and the one thing to press. */
 function EmptyLine({ text, action, onClick }: { text: string; action: string; onClick: () => void }) {
   return (
-    <button type="button" onClick={onClick}
-      className="w-full px-2 py-1 coarse:min-h-11 text-left text-xs text-[var(--color-text-muted)] hover:text-[var(--color-text)]">
-      {text} <span className="text-[var(--color-accent)]">{action}</span>
-    </button>
+    <p className="flex items-center gap-1 px-2 text-xs text-[var(--color-text-muted)]">
+      {text}
+      <button type="button" onClick={onClick} className="flex min-h-8 items-center rounded px-1 text-[var(--color-accent)] hover:underline coarse:min-h-11">{action}</button>
+    </p>
   );
 }
 
