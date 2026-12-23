@@ -85,6 +85,12 @@ export const placeWanted = new Map<string, { item: string; words?: string[] }>()
 /** The boards open in a tab, each with the list it has from the app and that list's revision (none while shared). */
 export const openLists = new Map<string, () => { rev: number; wire: BoardItem[] } | null>();
 
+/** What a save sends, with half an emoji as "\ufffd": the app refuses JSON holding one, so the board could not be saved again. */
+export function wellFormed<T>(sent: T): T {
+  const text = JSON.stringify(sent); // which writes a half, and nothing else that is in a board, as \ud83d
+  return /\\ud[89a-f]/.test(text) ? JSON.parse(text, (_, v) => (typeof v === "string" ? v.replace(/\p{Surrogate}/gu, "\ufffd") : v)) : sent;
+}
+
 const MANY = 100, SLICE_MS = 2;
 /** A delta ready to send. Many items written out in one go would hold a frame (30 ms for 10,000 strokes): that is done as text, a little at a time, with `rest` between. */
 export async function packDelta(d: ReturnType<typeof deltaOf>, rest: () => Promise<void>): Promise<([number, number] | BoardItem | string)[]> {

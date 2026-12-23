@@ -191,3 +191,15 @@ test("what was put down is remembered, also when letting go puts the old list ba
     assert.deepEqual([...alongWith(mixed, new Set([mixed.findIndex((it) => it.id === "a")]))].map((i) => mixed[i].t).sort(), ["dim", "shape", "shape"], "the arrow and the measure tied to a box go with it");
   });
 }
+
+test("half an emoji in what a save sends goes as the unknown-letter sign, and nothing else changes", async () => {
+  const { wellFormed } = await import("../src/lib/boardPages.ts");
+  const n = (s) => ({ t: "note", x: 0, y: 0, w: 9, h: 9, s, bg: "#fff" });
+  const patch = { itemsDelta: [[0, 2], n("cut \ud83d here"), n("\udc4d whole 👍 \\ud83d")], baseRev: 5, title: undefined };
+  const sent = wellFormed(patch);
+  assert.deepEqual(sent.itemsDelta, [[0, 2], n("cut \ufffd here"), n("\ufffd whole 👍 \\ud83d")]);
+  assert.equal(sent.baseRev, 5);
+  assert.ok(!/[^\\]\\ud[89a-f]/.test(JSON.stringify(sent)));
+  const fine = { items: [n("👍")] };
+  assert.equal(wellFormed(fine), fine, "nothing is copied when nothing is wrong");
+});
