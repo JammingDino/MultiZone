@@ -126,6 +126,9 @@ function Sums({ daily }: { daily: UsageDay[] }) {
 /** A chart with nothing in it yet (no windows this week, a CLI that reports no limits) isn't drawn. */
 const hasData = (c: ChartData) => c.series.some((s) => s.values.some((v) => v !== null && v > 0));
 
+/** Marks the row of a zone that is gone: one each, told apart by its id. */
+const DELETED = "deleted:";
+
 /** Tokens and cost over the 30 days, one row per zone or model, busiest first. */
 function TotalsTable({ title, rows, keyOf, priced, onPriced }: {
   title: string;
@@ -162,7 +165,7 @@ function TotalsTable({ title, rows, keyOf, priced, onPriced }: {
           {sorted.map(([key, g]) => (
             <tr key={key} className="border-b border-[var(--color-border)]/50 last:border-b-0">
               <td className="px-2 py-1">
-                {key}
+                {key.startsWith(DELETED) ? <span title={key.slice(DELETED.length)}>Deleted zone</span> : key}
                 {priced && <ZoneLinks zones={[...new Map(rows.filter((d) => keyOf(d) === key && d.zoneId && d.zoneName).map((d) => [d.zoneId, d.zoneName!]))]} />}
               </td>
               <td className="px-2 py-1 text-right">{g.requests}</td>
@@ -588,7 +591,7 @@ export function UsageTab() {
         ) : (
           <>
             <PeriodTable daily={history.daily} plans={history.plans} />
-            <TotalsTable title="By zone" rows={days} keyOf={(d) => d.zoneName ?? (d.zoneId || "Quick chat (no zone)")} />
+            <TotalsTable title="By zone" rows={days} keyOf={(d) => d.zoneName ?? (d.zoneId ? DELETED + d.zoneId : "Quick chat (no zone)")} />
             <TotalsTable title="By model" rows={days} keyOf={(d) => d.model} priced onPriced={() => setNonce((n) => n + 1)} />
             {lifetime && <AllTime lifetime={lifetime} />}
           </>
