@@ -46,6 +46,9 @@ const UNLOCKED: &str = "unlocked";
 /// On the phone, the origin of rows written from the computer.
 pub const COMPUTER: &str = "computer";
 const PAGE: i64 = 500;
+/// The phone writes this many rows of what it pulled at a time, so a message sent there during a first sync isn't kept waiting for
+/// all of them. One that stops in between is pulled again, which changes nothing in the rows it has.
+const PART: usize = 1000;
 /// How long the computer has for one answer, a whole board on a slow network included.
 const WAIT: std::time::Duration = std::time::Duration::from_secs(if cfg!(test) { 2 } else { 600 });
 /// A page ends once its rows weigh this much, so a few big boards don't make one answer of hundreds of MB.
@@ -351,6 +354,24 @@ pub async fn apply(db: &SqlitePool, changes: &[Change], origin: Option<&str>) ->
 async fn apply_since(db: &SqlitePool, changes: &[Change], origin: Option<&str>, seen: Option<i64>, missed: &mut HashMap<String, i64>) -> AppResult<usize> {
     let mut sorted: Vec<&Change> = changes.iter().filter(|c| TABLES.contains(&c.tbl.as_str())).collect();
     in_order(&mut sorted);
+    // Each with the chat here whose lock it is under.
+    let mut shut = HashMap::new();
+    // Those the computer itself says are archived: a goal or an agent of it wrote there.
+    let archived = |c: &&Change| origin == Some(COMPUTER) && c.tbl == "chats" && c.row.as_ref().and_then(|r| r.get("archived_at")).is_some_and(|a| !a.is_null());
+    let away: HashSet<&str> = changes.iter().filter(archived).map(|c| c.id.as_str()).collect();
+    let mut n = 0;
+    let size = if seen.is_some() && origin == Some(COMPUTER) { PART } else { sorted.len().max(1) };
+    for (i, part) in sorted.chunks(size).enumerate() {
+        if i > 0 {
+            tokio::time::sleep(std::time::Duration::from_millis(10)).await; // whoever waits to write gets in
+        }
+        n += apply_part(db, part, &away, origin, seen, missed, &mut shut).await?;
+    }
+    Ok(n)
+}
+
+/// Some of the rows, in one transaction. `away`: the chats a message in them doesn't bring back.
+async fn apply_part(db: &SqlitePool, part: &[&Change], away: &HashSet<&str>, origin: Option<&str>, seen: Option<i64>, missed: &mut HashMap<String, i64>, shut: &mut HashMap<String, String>) -> AppResult<usize> {
     let mut info: HashMap<String, (Vec<(String, i64, bool)>, Vec<(String, String)>)> = HashMap::new();
     for t in TABLES {
         let fks: Vec<(String, String)> =
@@ -358,12 +379,11 @@ async fn apply_since(db: &SqlitePool, changes: &[Change], origin: Option<&str>, 
         info.insert(t.to_string(), (columns(db, t).await?, fks));
     }
     let mut tx = db.begin_with(crate::db::WRITE).await?;
-    // Each with the chat here whose lock it is under.
-    let mut shut: HashMap<String, String> = locked_chats(&mut *tx).await?.into_iter().map(|c| (c.clone(), c)).collect();
+    shut.extend(locked_chats(&mut *tx).await?.into_iter().map(|c| (c.clone(), c)));
     // The triggers read this; inside our write transaction no other writer sees it.
     sqlx::query("UPDATE sync_meta SET origin = ?1 WHERE id = 1").bind(origin).execute(&mut *tx).await?;
     if let Some(seen) = seen {
-        for c in sorted.iter().filter(|c| c.tbl == "boards" && !c.deleted) {
+        for c in part.iter().filter(|c| c.tbl == "boards" && !c.deleted) {
             let drawn: Option<i64> = sqlx::query_scalar("SELECT 1 FROM sync_log WHERE tbl = 'boards' AND row_id = ?1 AND seq > ?2 AND origin IS NOT ?3")
                 .bind(c.id.as_str())
                 .bind(seen)
@@ -381,11 +401,10 @@ async fn apply_since(db: &SqlitePool, changes: &[Change], origin: Option<&str>, 
     };
     let mut n = 0;
     let mut gone = Vec::new();
-    // Chats another device's user wrote in, and when. Not one the computer itself says is archived: a goal or an agent of it wrote there.
-    let away = |id: &str| origin == Some(COMPUTER) && changes.iter().any(|c| c.tbl == "chats" && c.id == id && c.row.as_ref().is_some_and(|r| r.get("archived_at").is_some_and(|a| !a.is_null())));
+    // Chats another device's user wrote in, and when.
     let mut written: HashMap<String, i64> = HashMap::new();
-    let touched: HashSet<&str> = sorted.iter().copied().filter(|c| !c.deleted && matches!(c.tbl.as_str(), "chats" | "messages")).filter_map(chat_of).collect();
-    for c in sorted {
+    let touched: HashSet<&str> = part.iter().copied().filter(|c| !c.deleted && matches!(c.tbl.as_str(), "chats" | "messages")).filter_map(chat_of).collect();
+    for &c in part {
         let (cols, fks) = &info[&c.tbl];
         let pk = pk_cols(cols);
         let parts: Vec<&str> = c.id.split('|').collect();
@@ -555,7 +574,7 @@ async fn apply_since(db: &SqlitePool, changes: &[Change], origin: Option<&str>, 
             .await?;
     }
     // A message brings an archived chat back, also when it was written on a device that doesn't know it is archived.
-    for (chat, at) in written.iter().filter(|(c, _)| !away(c)) {
+    for (chat, at) in written.iter().filter(|(c, _)| !away.contains(c.as_str())) {
         crate::archive::posted_at(&mut *tx, chat, origin != Some(COMPUTER), *at).await?;
     }
     tx.commit().await?;
@@ -2706,5 +2725,22 @@ mod tests {
         crate::reminders::update(&c, "r", &json!({ "dueAt": 50 })).await.unwrap();
         run(&p, &c, &mut st).await;
         assert!(ids(&p, "SELECT reminder_id FROM reminders_fired").await.is_empty());
+    }
+
+    #[tokio::test]
+    async fn a_big_pull_is_written_in_parts_and_carries_on_where_it_stopped() {
+        let (p, c) = (pool().await, pool().await);
+        let mut st = SyncState::default();
+        chat(&c, "k", 1).await;
+        sqlx::query("WITH RECURSIVE n(i) AS (SELECT 1 UNION ALL SELECT i + 1 FROM n WHERE i < 2500) INSERT INTO messages (id, chat_id, role, content, created_at) SELECT 'm' || i, 'k', 'user', 'x', i FROM n").execute(&c).await.unwrap();
+        sqlx::raw_sql("CREATE TRIGGER stop BEFORE INSERT ON messages WHEN NEW.id = 'm2400' BEGIN SELECT RAISE(ABORT, 'closed'); END").execute(&p).await.unwrap();
+        assert!(sync_with(&p, &Peer::Db(c.clone()), "phone1", &mut st).await.is_err());
+        assert_eq!(ids(&p, "SELECT id FROM messages").await.len(), 2 * PART - 1, "the chat and what came before");
+        sqlx::raw_sql("DROP TRIGGER stop").execute(&p).await.unwrap();
+        run(&p, &c, &mut st).await;
+        assert_eq!(ids(&p, "SELECT id FROM messages").await.len(), 2500);
+        run(&p, &c, &mut st).await;
+        run(&p, &c, &mut st).await;
+        assert_eq!(st.pulled + st.pushed + st.branched, 0, "nothing echoes back");
     }
 }
