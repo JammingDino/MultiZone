@@ -447,9 +447,16 @@ export function HomeScreen() {
       ? selectedZone
       : null;
   const leaderSelected = !!effectiveLeaderZone;
+  // One deleted since it was picked can't answer, and isn't counted.
+  useEffect(() => {
+    const here = (was: Set<string>) => ([...was].every((id) => zones.some((z) => z.id === id)) ? was : new Set([...was].filter((id) => zones.some((z) => z.id === id))));
+    setSelectedPerspectiveIds(here);
+    setSelectedSubagentIds(here);
+  }, [zones]);
 
   const quickSelectedButUnavailable =
     (mode.type === "quick" || mode.type === "smart") && !quickAvailable;
+  const zoneGone = mode.type === "zone" && !selectedZone; // deleted since it was picked: its chip says "Choose a zone"
   const multizoneSelectedButUnavailable = mode.type === "multizone" && !multizoneAvailable;
   const smartWithNoZones = mode.type === "smart" && zones.length === 0 && quickAvailable;
   // No model at all: Send opens setup, with the words kept, rather than doing nothing.
@@ -462,7 +469,7 @@ export function HomeScreen() {
     // An audio chip or a PDF carries no content until it has been read, so
     // sending before that would quietly drop it.
     !tray.reading &&
-    (sideOn ? side.models.length > 1 : !quickSelectedButUnavailable && !multizoneSelectedButUnavailable);
+    (sideOn ? side.models.length > 1 : !quickSelectedButUnavailable && !zoneGone && !multizoneSelectedButUnavailable);
 
   // Model that will answer the first message, mirroring the send-time zone
   // resolution above. Null when it can't be predicted (Smart routing). Drives
@@ -599,6 +606,8 @@ export function HomeScreen() {
         : currentMode.type === "multizone"
         ? (effectiveLeaderZone?.id ?? null)
         : null;
+    /** Made on the way to a chat that then wasn't: trying again would make them again. */
+    const made: (() => Promise<unknown>)[] = [];
     try {
       // A new project is made first, under a placeholder name, so the chat can
       // be created inside it; the model names it below, before the first turn
@@ -608,6 +617,7 @@ export function HomeScreen() {
           name: currentNewProject === "study" ? "New study project" : "New project",
           studyMode: currentNewProject === "study",
         });
+        made.unshift(() => api.deleteProject(project.id, false));
         currentProjectId = project.id;
       }
       // A folder the user chose to make a project of (0.19.3): the project is
@@ -620,10 +630,12 @@ export function HomeScreen() {
           name: baseName(asProject.ctx.path),
           directory: asProject.ctx.path,
         });
+        made.unshift(() => api.deleteProject(project.id, false));
         currentProjectId = project.id;
         await refreshProjects();
       }
       const chat = await api.createChat(zoneId, currentProjectId);
+      made.unshift(() => api.deleteChat(chat.id));
       // Everything else is granted before the first turn runs. A path inside
       // the project the chat is now in needs no grant — the project covers it.
       const toGrant = currentPendingPaths
@@ -657,7 +669,7 @@ export function HomeScreen() {
         }
       }
       if (currentSide) {
-        await api.setChatModels(chat.id, currentSide).catch(async (e) => { await api.deleteChat(chat.id).catch(console.error); throw e; }); // no empty chat left behind
+        await api.setChatModels(chat.id, currentSide);
         await refreshZones(); // the answers are named by these
       } else if (currentMode.type === "smart") {
         await setChatSmart(chat.id, true);
@@ -689,6 +701,7 @@ export function HomeScreen() {
       }
       await refreshChats();
       await setActiveChat(chat.id);
+      made.length = 0;
 
       for (const { fileName, pages } of pdfSaves) {
         api.savePdfAttachment(chat.id, fileName, pages).catch(console.error);
@@ -712,6 +725,8 @@ export function HomeScreen() {
       });
     } catch (e) {
       reportError("Couldn't start the chat")(e);
+      for (const undo of made) await undo().catch(console.error);
+      if (made.length) void Promise.all([refreshProjects(), refreshChats()]).catch(console.error);
       if (dictated !== null) setText(dictated);
       setSending(false);
     }
@@ -1304,7 +1319,7 @@ export function HomeScreen() {
               onClick={start}
               disabled={!canSend && !sendConnects}
               className={`flex shrink-0 items-center justify-center rounded-full p-2 ${PRIMARY_ACTION}`}
-              title={sideOn && side.models.length < 2 ? "Connect a second model first" : quickSelectedButUnavailable && !sideOn ? (noModel ? "Connect a model first" : "Set a default model first") : "Send"}
+              title={sideOn && side.models.length < 2 ? "Connect a second model first" : quickSelectedButUnavailable && !sideOn ? (noModel ? "Connect a model first" : "Set a default model first") : zoneGone && !sideOn ? "Choose a zone first" : "Send"}
               aria-label="Send"
             >
               {sending ? <Loader2 size={15} className="animate-spin" /> : <Send size={15} />}

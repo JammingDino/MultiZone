@@ -83,3 +83,16 @@ test("exported steps: 119.7 s is two minutes, and a terminal step names the term
   assert.match(trace, /const total = Math\.round\(ms \/ 1000\);[^\n]*\n\s*const mins = Math\.floor\(total \/ 60\);\s*const secs = total % 60;/);
   assert.match(trace, /if \(!desc\.subject && !name\.startsWith\("terminal_"\)\) desc\.subject = genericSubject\(args\);/);
 });
+
+test("the context pane is one chat's own, and its token limit follows what is stored", () => {
+  assert.match(src("components/Workspace/WorkspacePanel.tsx"), /<ContextPanel key=\{chatId\}/);
+  assert.match(src("components/Workspace/CompactControls.tsx"), /key=\{own\}[^\n]*\n\s*type="number"/);
+});
+
+test("a chat that could not be started leaves no empty project or chat, and one on a deleted zone waits for another", () => {
+  const home = src("components/Chat/HomeScreen.tsx");
+  assert.equal(home.match(/made\.unshift\(\(\) => api\.deleteProject\(project\.id, false\)\);/g)?.length, 2);
+  assert.match(home, /made\.unshift\(\(\) => api\.deleteChat\(chat\.id\)\);/);
+  assert.match(home, /await setActiveChat\(chat\.id\);\s*made\.length = 0;/);
+  assert.match(home, /!zoneGone && !multizoneSelectedButUnavailable\)/);
+});
