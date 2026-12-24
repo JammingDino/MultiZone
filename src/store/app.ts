@@ -13,6 +13,7 @@ import * as speed from "@/lib/speed";
 import { backToComposer } from "@/lib/keyboard";
 import { isLockedNow, keepable, lockRoot, rememberLocked, useChatLocks } from "@/lib/chatLock";
 import { draftOf, keepDraft, pruneDrafts, watchDraft } from "@/lib/drafts";
+import { dropStaged, stage } from "@/lib/stagedFiles";
 import { keepUnsent, readUnsent, watchUnsent } from "@/lib/unsentStore";
 import { classifyUnreachable, unreachableText } from "@/lib/unreachable";
 import { connection, onConnectionChange } from "@/lib/remote/transport";
@@ -996,10 +997,8 @@ interface AppStore {
    *  draft is the text *and* what was dropped on it — leaving one behind on a
    *  trip to another chat silently loses files the user had already picked.
    *  In memory only, like the text: never written to disk. */
-  homeScreenAttachments: PendingAttachment[];
   /** Files shared in from another app (Android), waiting for the new-chat composer to take them. */
   incomingFiles: File[];
-  setHomeScreenAttachments: (attachments: PendingAttachment[]) => void;
   refreshProjects: () => Promise<void>;
   refreshTags: () => Promise<void>;
   refreshSkills: () => Promise<void>;
@@ -1629,7 +1628,6 @@ export const useApp = create<AppStore>()(batchable((set, get) => ({
   newChatZoneId: null,
   newChatTimestamp: 0,
   homeScreenDraft: draftOf("home"),
-  homeScreenAttachments: [],
   incomingFiles: [],
 
   dismissChatErrors(chatId) {
@@ -1693,6 +1691,7 @@ export const useApp = create<AppStore>()(batchable((set, get) => ({
     deleted.forEach((id) => outbox.drop(id)); // a held message for a deleted chat has nowhere to go
     outbox.again(); // one for a chat locked since goes from the device, and one held before the list was here is kept
     if (first) void heldSender.run();
+    dropStaged((box) => deleted.has(box));
     pruneDrafts((id) => deleted.has(id) || !!lockRoot(chats, id)); // not every chat this list lacks: another computer's are not here either
     // And so does its tab, wherever it was.
     // A chat's plan tab too (sweep 10).
@@ -3000,6 +2999,8 @@ export const useApp = create<AppStore>()(batchable((set, get) => ({
   async startDictation() {
     set({ voiceError: null });
     try {
+      // In a browser nothing else refuses a second one, and the first was left recording with no way to stop it.
+      if (get().voiceRecording) throw new Error("Another message box is recording. Stop that one first.");
       const deviceName = get().appSettings.sttInputDevice;
       const sessionId = await dictation.start(deviceName);
       set({ voiceSessionId: sessionId, voiceRecording: true });
@@ -3205,16 +3206,15 @@ export const useApp = create<AppStore>()(batchable((set, get) => ({
   triggerNewChat: (projectId, opts) => {
     // A zone or a prompt is for a chat, whatever the home screen started last.
     if (opts?.zoneId || opts?.draft?.trim()) { set({ researchArmed: false }); setUi("home.start", "chat"); }
+    stage("home", opts?.attachments ?? []);
     set((s) => ({
       newChatProjectId: projectId ?? null,
       newChatZoneId: opts?.zoneId ?? null,
       ...(opts?.draft !== undefined ? { homeScreenDraft: opts.draft } : {}),
-      homeScreenAttachments: opts?.attachments ?? [],
       newChatTimestamp: s.newChatTimestamp + 1,
     }));
   },
   setHomeScreenDraft: (text) => { keepDraft("home", text); set({ homeScreenDraft: text }); },
-  setHomeScreenAttachments: (attachments) => set({ homeScreenAttachments: attachments }),
 
   async refreshProjects() {
     // The drawn icons ride along: projects are what they are drawn for, and a

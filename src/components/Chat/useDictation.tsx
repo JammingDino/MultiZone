@@ -49,8 +49,16 @@ export function useDictation({
   const sttActivationMode = useApp((s) => s.appSettings.sttActivationMode);
   const sttInsertionMode = useApp((s) => s.appSettings.sttInsertionMode);
   const sttLivePartialMs = useApp((s) => s.appSettings.sttLivePartialMs);
-  const voiceRecording = useApp((s) => s.voiceRecording);
   const voiceSessionId = useApp((s) => s.voiceSessionId);
+  // The recording this box started. Every open chat has a mic, and one taking another's for its own wrote those words
+  // over what was typed in it, or stopped it.
+  const [mine, setMine] = useState<string | null>(null);
+  const mineRef = useRef<string | null>(null);
+  const voiceRecording = useApp((s) => s.voiceRecording) && mine !== null && mine === voiceSessionId;
+  const startingRef = useRef(false);
+  const heldRef = useRef(false);
+  /** Changes when the box goes or shows another chat: a microphone that opens after that is let go. */
+  const placeRef = useRef(0);
   const startDictation = useApp((s) => s.startDictation);
   const stopDictationAction = useApp((s) => s.stopDictation);
   const cancelDictationAction = useApp((s) => s.cancelDictation);
@@ -121,7 +129,8 @@ export function useDictation({
     spliceTranscript(finalText, true);
   }
 
-  async function beginDictation() {
+  async function beginDictation(hold = false) {
+    if (startingRef.current) return;
     if (!sttReady) {
       useApp.getState().setSettingsTab("voice");
       useApp.getState().openSettings();
@@ -142,10 +151,18 @@ export function useDictation({
     stoppingRef.current = false;
     setVoiceError(null);
     setCanRetry(false);
+    startingRef.current = true;
+    const place = placeRef.current;
     try {
       await startDictation();
+      mineRef.current = useApp.getState().voiceSessionId;
+      setMine(mineRef.current);
+      // Let go before the microphone opened: nothing was said, and nobody is left to stop it.
+      if (place !== placeRef.current || (hold && !heldRef.current)) await cancelDictationAction();
     } catch (e) {
       setVoiceError(errorText(e));
+    } finally {
+      startingRef.current = false;
     }
   }
 
@@ -164,7 +181,8 @@ export function useDictation({
 
   function runStop(): Promise<{ composed: string; final: string }> | null {
     if (stopRef.current) return stopRef.current;
-    if (!useApp.getState().voiceRecording) return null;
+    const now = useApp.getState();
+    if (!now.voiceRecording || now.voiceSessionId !== mineRef.current) return null;
     stoppingRef.current = true;
     setTranscribing(true);
     const p = (async () => {
@@ -281,29 +299,32 @@ export function useDictation({
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [sttLivePartialMs, voiceRecording, voiceSessionId]);
 
-  function handleMicClick() {
-    if (sttActivationMode === "hold") return; // driven by mouse/touch down+up instead
+  function handleMicClick(e: { detail: number }) {
+    // Held down with a pointer instead. A key press has no pointer (detail 0): it starts and stops, as holding a key would not.
+    if (sttActivationMode === "hold" && e.detail > 0) return;
     if (voiceRecording) endDictation();
     else beginDictation();
   }
 
   function handleMicPressStart() {
     if (sttActivationMode !== "hold" || voiceRecording) return;
-    beginDictation();
+    heldRef.current = true;
+    beginDictation(true);
   }
 
   function handleMicPressEnd() {
-    if (sttActivationMode !== "hold" || !voiceRecording) return;
+    if (!heldRef.current) return;
+    heldRef.current = false;
     endDictation();
   }
 
-  // Push-to-talk safety net: a mouseup after the pointer left the button still
+  // Push-to-talk safety net: letting go after the pointer left the button still
   // stops the recording rather than leaving it stuck on.
   useEffect(() => {
     if (sttActivationMode !== "hold" || !voiceRecording) return;
-    const onUp = () => endDictation();
-    window.addEventListener("mouseup", onUp);
-    return () => window.removeEventListener("mouseup", onUp);
+    const onUp = () => handleMicPressEnd();
+    window.addEventListener("pointerup", onUp);
+    return () => window.removeEventListener("pointerup", onUp);
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [sttActivationMode, voiceRecording]);
 
@@ -313,6 +334,7 @@ export function useDictation({
   useEffect(() => { voiceRecordingRef.current = voiceRecording; }, [voiceRecording]);
   useEffect(() => {
     return () => {
+      placeRef.current++;
       if (voiceRecordingRef.current) cancelDictationAction().catch(() => {});
     };
     // eslint-disable-next-line react-hooks/exhaustive-deps
@@ -331,7 +353,7 @@ export function useDictation({
     handleMicPressStart,
     handleMicPressEnd,
     // Programmatic controls for conversation mode (0.8.2).
-    startListening: beginDictation,
+    startListening: () => beginDictation(),
     stopListening: endDictation,
     finishForSend,
     cancelListening: () => {
@@ -481,11 +503,11 @@ export function MicButton({
   return (
     <button
       onClick={handleMicClick}
-      onMouseDown={handleMicPressStart}
-      onMouseUp={handleMicPressEnd}
-      onMouseLeave={handleMicPressEnd}
-      onTouchStart={handleMicPressStart}
-      onTouchEnd={handleMicPressEnd}
+      onPointerDown={handleMicPressStart}
+      onPointerUp={handleMicPressEnd}
+      onPointerLeave={handleMicPressEnd}
+      onPointerCancel={handleMicPressEnd}
+      style={sttActivationMode === "hold" ? { touchAction: "none" } : undefined}
       disabled={disabled || transcribing}
       title={
         transcribing

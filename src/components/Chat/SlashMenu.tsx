@@ -143,6 +143,7 @@ export function SlashMenu({
   useEffect(() => setCursor(0), [query]);
   // The arrow keys walk past what is in sight: the list follows.
   const list = useRef<HTMLDivElement>(null);
+  const rootRef = useRef<HTMLElement>(null); // where the list isn't the whole menu
   useEffect(() => { list.current?.querySelector("[data-selected]")?.scrollIntoView({ block: "nearest" }); }, [cursor]);
   // The focus stays in the message box, which says which row is picked.
   const id = useId();
@@ -188,6 +189,8 @@ export function SlashMenu({
   // attributes would be worse; a ref callback keeps it explicit.
   useEffect(() => {
     function onKey(ev: KeyboardEvent) {
+      // Only its own box's keys: with a menu left open in one chat, Enter in another picked from it instead of sending.
+      if (!(ev.target instanceof Node && (rootRef.current ?? list.current)?.parentElement?.contains(ev.target))) return;
       // The form's own fields take the keys; Escape goes back to the list.
       if (form) {
         if (ev.key === "Escape") {
@@ -231,6 +234,7 @@ export function SlashMenu({
     };
     return (
       <form
+        ref={(el) => { rootRef.current = el; }}
         onSubmit={submit}
         aria-label={`Arguments for ${title}`}
         className="absolute bottom-full left-0 z-50 mb-2 flex max-h-80 w-full max-w-md flex-col gap-2 overflow-y-auto rounded-lg border border-[var(--color-border)] bg-[var(--color-panel)] p-3 shadow-xl"
@@ -293,7 +297,7 @@ export function SlashMenu({
   // top, mono rows with the match marked, and the keys in a footer.
   if (editorial) {
     return (
-      <div className="mz-palette absolute bottom-full left-0 z-50 mb-2 flex max-h-72 w-full max-w-md flex-col">
+      <div ref={(el) => { rootRef.current = el; }} className="mz-palette absolute bottom-full left-0 z-50 mb-2 flex max-h-72 w-full max-w-md flex-col">
         <div className="mz-palette-q">
           /{query}
           <span>{results.length} {results.length === 1 ? "match" : "matches"}</span>

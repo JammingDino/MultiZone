@@ -654,7 +654,15 @@ function ChatPane({ chatId, inCard = false }: { chatId: string; inCard?: boolean
     if (chatId) void loadPlanTree(chatId);
   }, [chatId, toolResultCount, loadPlanTree]);
 
-  const inputRef = useRef<InputBarHandle>(null);
+  const inputRef = useRef<InputBarHandle | null>(null);
+  // Files dropped while an approval or a question has the box's place wait for the box: they used to vanish.
+  const lateRef = useRef<{ chatId: string; give: (box: InputBarHandle) => void }[]>([]);
+  const setInput = useCallback((box: InputBarHandle | null) => {
+    inputRef.current = box;
+    if (box) lateRef.current.splice(0).forEach((l) => l.chatId === chatId && l.give(box));
+  }, [chatId]);
+  const toBox = (give: (box: InputBarHandle) => void) =>
+    inputRef.current ? give(inputRef.current) : void lateRef.current.push({ chatId, give });
   const dragDepth = useRef(0);
   const [isDragOver, setIsDragOver] = useState(false);
 
@@ -708,19 +716,19 @@ function ChatPane({ chatId, inCard = false }: { chatId: string; inCard?: boolean
       if (big.length > 0) {
         const { referenced, inline } = await placeLarge(big, drop.paths, async (p) => (await grantAll(chatId, [p], "drop")).length > 0);
         for (const { file, path } of referenced) {
-          inputRef.current?.addFiles([new File([referenceNote(path, file.size)], file.name, { type: "text/plain" })]);
+          toBox((box) => void box.addFiles([new File([referenceNote(path, file.size)], file.name, { type: "text/plain" })]));
         }
-        if (inline.length > 0) inputRef.current?.addFiles(inline);
+        if (inline.length > 0) toBox((box) => void box.addFiles(inline));
       }
       const folders = drop.paths.filter((p) => p.isDir).map((p) => p.path);
       if (folders.length === 0 && drop.folderCount === 0) return;
       const out = await grantDroppedFolders(chatId, projectId, folders);
-      inputRef.current?.showDropOutcome(missedFoldersNotice(drop) ?? out.notice, out.moveOffers);
+      toBox((box) => box.showDropOutcome(missedFoldersNotice(drop) ?? out.notice, out.moveOffers));
     });
     if (files.length === 0) return;
     // A dropped settings export is an import, not an attachment.
     void claimSettingsDrop(files, stageImport).then((claimed) => {
-      if (!claimed) inputRef.current?.addFiles(files);
+      if (!claimed) toBox((box) => void box.addFiles(files));
     });
   }
 
@@ -825,7 +833,7 @@ function ChatPane({ chatId, inCard = false }: { chatId: string; inCard?: boolean
             key={activeChat.id}
             chatId={activeChat.id}
             disabled={inputDisabled}
-            ref={inputRef}
+            ref={setInput}
             notice={
               <>
                 {subchatNotice}
@@ -904,7 +912,8 @@ export function ChatApprovals({ chatId, inChat = false }: { chatId: string; inCh
     <>
       {pendingApprovals.map((pa) => (
         <ToolApprovalBanner
-          key={pa.zoneId ?? "__primary__"}
+          // The call too: one after another, the next card kept the last one's unticked changes and chosen rule.
+          key={`${pa.zoneId ?? ""} ${pa.name} ${pa.arguments}`}
           // In the chat's own pane the top bar can tell this card is on the page and leave the question to it.
           approvalKey={inChat ? (pa.zoneId ? `${chatId}::${pa.zoneId}` : chatId) : undefined}
           clockKey={pa.zoneId ? `${chatId}::${pa.zoneId}` : chatId}

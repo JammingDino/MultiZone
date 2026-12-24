@@ -191,3 +191,10 @@ export const backToComposer = (chatId: string, move = false) => focusBack(`[data
 /** Ctrl+Enter (Cmd on a Mac) in a box it sends or finishes. Elsewhere it maximizes the pane, so a box that uses it takes it. */
 export const isModEnter = (e: { key: string; ctrlKey: boolean; metaKey: boolean; shiftKey: boolean; altKey: boolean }) =>
   e.key === "Enter" && (e.ctrlKey || e.metaKey) && !e.shiftKey && !e.altKey;
+
+/** True when focus is in a text-entry surface, where plain keys are content. */
+export function isTyping(target: EventTarget | null): boolean {
+  const el = target as HTMLElement | null;
+  const tag = el?.tagName;
+  return tag === "INPUT" || tag === "TEXTAREA" || !!el?.isContentEditable;
+}

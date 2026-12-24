@@ -308,9 +308,13 @@ export function MessageThread({ chatId, bottomInset = 0, inCard = false }: {
   // Playback belongs to the chat it started in.
   // (lastStreamRef: a half-streamed answer of this chat must not be spoken in the next one.)
   const lastStreamRef = useRef<{ id: string; text: string } | null>(null);
+  // Not what another chat is reading out: closing any chat cut that off too.
   useEffect(() => () => {
     lastStreamRef.current = null;
-    useTts.getState().stop();
+    const { activeMessageId: speaking, stop } = useTts.getState();
+    const { messagesByChat, streamingByChat } = useApp.getState();
+    const others = new Set([...Object.keys(messagesByChat), ...Object.keys(streamingByChat)].filter((c) => c !== chatId));
+    if (![...others].some((c) => streamingByChat[c]?.messageId === speaking || messagesByChat[c]?.some((m) => m.id === speaking))) stop();
   }, [chatId]);
 
   useEffect(() => {

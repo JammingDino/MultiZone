@@ -1,5 +1,6 @@
 import { useEffect, useRef, useState, type Dispatch, type SetStateAction } from "react";
-import { backToComposer } from "@/lib/keyboard";
+import { backToComposer, isTyping } from "@/lib/keyboard";
+import { draftOf } from "@/lib/drafts";
 import { KeptScope, useKept } from "@/lib/kept";
 import {
   ChevronRight,
@@ -665,6 +666,13 @@ export function AskUserCard({
   // Dictation (0.9.13): a question is asked mid-conversation, and the answer is
   // as speakable as anything typed in the composer — so the same mic lives here.
   const answerRef = useRef<HTMLInputElement>(null);
+  const cardRef = useRef<HTMLDivElement>(null);
+  // It takes the message box's place, whenever the agent asks: half-way through a message, the rest of the words and the
+  // Enter meant for it would be the answer. Then the card itself takes the focus, and a box in another chat keeps it.
+  useEffect(() => {
+    if (quiet || isTyping(document.activeElement)) return;
+    (draftOf(chatId).trim() || !answerRef.current ? cardRef : answerRef).current?.focus();
+  }, []);
   const dictation = useDictation({ taRef: answerRef, setText: setAnswer, cancelKey: chatId });
 
   // A paused turn takes its answers (or "decide yourself") by id and carries on itself.
@@ -742,7 +750,7 @@ export function AskUserCard({
   }
 
   return (
-    <div className="my-1 wrap-anywhere rounded-md border border-[var(--color-accent)] bg-[var(--color-panel)] p-3">
+    <div ref={cardRef} role="group" aria-label={q.question} tabIndex={-1} className="my-1 wrap-anywhere rounded-md border border-[var(--color-accent)] bg-[var(--color-panel)] p-3">
       {/* Header */}
       <div className="mb-3 flex items-center justify-between text-xs text-[var(--color-text-muted)]">
         <div className="flex items-center gap-2">
@@ -807,7 +815,6 @@ export function AskUserCard({
               placeholder={sent ? "Answer sent…" : opts.length ? "Or type your own answer…" : "Type your answer…"}
               disabled={sent || submitting || isStreaming}
               className="min-w-0 flex-1 bg-transparent px-2 py-1 text-sm outline-none disabled:opacity-50"
-              autoFocus={!quiet}
             />
             <MicButton
               dictation={dictation}
