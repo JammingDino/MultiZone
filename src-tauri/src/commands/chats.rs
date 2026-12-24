@@ -1131,13 +1131,22 @@ pub async fn delete_chat(app: AppHandle, state: State<'_, AppState>, id: String,
 
 /// Delete a chat's row, its messages, and their words in the search indexes. False: there was no such chat.
 pub(crate) async fn delete_row(db: &sqlx::SqlitePool, id: &str) -> AppResult<bool> {
+    Ok(!delete_rows(db, "id", id).await?.is_empty())
+}
+
+/// [`delete_row`] for every chat whose `column` (`id` or `project_id`) is `value`; the ids of those deleted.
+pub(crate) async fn delete_rows(db: &sqlx::SqlitePool, column: &str, value: &str) -> AppResult<Vec<String>> {
     let mut tx = db.begin_with(crate::db::WRITE).await?;
     crate::db::wipe_search_words(&mut tx, true).await?;
-    sqlx::query("DELETE FROM kb_documents WHERE project_id = ?1 AND kind = 'chat' AND source_id = ?2").bind(crate::brain::BRAIN_ID).bind(id).execute(&mut *tx).await?;
-    let gone = sqlx::query("DELETE FROM chats WHERE id = ?1").bind(id).execute(&mut *tx).await?;
+    sqlx::query(&format!("DELETE FROM kb_documents WHERE project_id = ?1 AND kind = 'chat' AND source_id IN (SELECT id FROM chats WHERE {column} = ?2)"))
+        .bind(crate::brain::BRAIN_ID)
+        .bind(value)
+        .execute(&mut *tx)
+        .await?;
+    let gone = sqlx::query_scalar(&format!("DELETE FROM chats WHERE {column} = ?1 RETURNING id")).bind(value).fetch_all(&mut *tx).await?;
     crate::db::wipe_search_words(&mut tx, false).await?;
     tx.commit().await?;
-    Ok(gone.rows_affected() > 0)
+    Ok(gone)
 }
 
 /// Stop everything still at work in a chat that is about to be deleted.

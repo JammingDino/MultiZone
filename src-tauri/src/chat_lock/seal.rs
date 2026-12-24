@@ -322,7 +322,8 @@ const QUOTES: &[(&str, &str, &[&str])] = &[
     ("plans", "chat_id IN t", &["title", "goal", "context", "steps", "doc_path"]),
     ("research_runs", "chat_id IN t", &["question", "queries", "sources", "sub_questions", "notes"]),
     ("memories", "((scope = 'chat' AND scope_id IN t) OR origin_chat_id IN t)", &["content", "title", "label"]),
-    ("session_events", "chat_id IN t", &["detail"]),
+    // Not `guest_steer`: it holds only a message's id, and SQL reads it as JSON (remote/share.rs).
+    ("session_events", "chat_id IN t AND kind != 'guest_steer'", &["detail"]),
     ("brain_facts", "chat_id IN t", &["text"]),
     ("brain_mentions", "src_kind = 'chat' AND src_id IN t", &["text"]),
 ];

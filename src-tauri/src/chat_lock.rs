@@ -1707,6 +1707,14 @@ mod tests {
                 .bind(id).bind(scope).bind(scope_id).bind(origin).bind(content).bind(title)
                 .execute(&db).await.unwrap();
         }
+        // What its turns did, and what the second brain read in it.
+        crate::events::record(&db, &sub, None, None, "tool_call", "Ran", Some(serde_json::json!({ "command": format!("echo {SECRET_WORD}") }))).await;
+        crate::events::record(&db, root, None, None, "guest_steer", "Added", Some(serde_json::json!({ "message": format!("m-{root}") }))).await;
+        sqlx::query("INSERT INTO brain_facts (id, kind, text, chat_id, at, created_at) VALUES ('fact', 'todo', ?1, ?2, 0, 0)")
+            .bind(format!("order the {SECRET_WORD}")).bind(&branch).execute(&db).await.unwrap();
+        sqlx::query("INSERT INTO brain_entities (id, kind, name, created_at) VALUES ('ana', 'person', 'Ana', 0)").execute(&db).await.unwrap();
+        sqlx::query("INSERT INTO brain_mentions (id, entity_id, src_kind, src_id, at, text) VALUES ('mention', 'ana', 'chat', ?1, 0, ?2)")
+            .bind(root).bind(format!("Ana sells {SECRET_WORD}")).execute(&db).await.unwrap();
         (db, dir)
     }
 
@@ -1727,6 +1735,9 @@ mod tests {
             sqlx::query_as("SELECT id, question, notes FROM research_runs ORDER BY id").fetch_all(db).await.unwrap();
         let mems: Vec<(String, String, Option<String>)> =
             sqlx::query_as("SELECT id, content, title FROM memories ORDER BY id").fetch_all(db).await.unwrap();
+        let quotes: Vec<(String, Option<String>)> =
+            sqlx::query_as("SELECT id, detail FROM session_events UNION ALL SELECT id, text FROM brain_facts UNION ALL SELECT id, text FROM brain_mentions ORDER BY 1")
+                .fetch_all(db).await.unwrap();
         // This fixture's plan documents, by the plan id at the end of the name.
         let mut docs: Vec<(String, String)> = std::fs::read_dir(crate::plans::docs_root().unwrap())
             .unwrap()
@@ -1736,7 +1747,7 @@ mod tests {
             .collect();
         docs.sort();
         let kept: Vec<String> = chats.iter().flat_map(|c| crate::tools::outputs::files(&c.0)).map(|f| String::from_utf8_lossy(&std::fs::read(f).unwrap()).into()).collect();
-        format!("{chats:?}\n{msgs:?}\n{atts:?}\n{files:?}\n{plans:?}\n{runs:?}\n{mems:?}\n{docs:?}\n{kept:?}")
+        format!("{chats:?}\n{msgs:?}\n{atts:?}\n{files:?}\n{plans:?}\n{runs:?}\n{mems:?}\n{docs:?}\n{kept:?}\n{quotes:?}")
     }
 
     async fn fts_hits(db: &SqlitePool) -> i64 {
@@ -1789,6 +1800,7 @@ mod tests {
         seal_closed(&db, &HashSet::new()).await;
         sealed_everywhere(&db, &dir).await;
         let sealed = dump(&db, &dir).await;
+        assert!(crate::remote::share::asked_again(&db, "enc").await.is_ok(), "a guest's note is still read by SQL");
         let free: String = sqlx::query_scalar("SELECT content FROM memories WHERE id = 'mem-free'").fetch_one(&db).await.unwrap();
         assert_eq!(free, "the user likes tea", "a memory that quotes no locked chat stays as it is");
         let topic: Option<String> = sqlx::query_scalar("SELECT title FROM memories WHERE id = 'mem-topic'").fetch_one(&db).await.unwrap();
