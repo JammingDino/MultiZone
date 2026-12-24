@@ -1249,6 +1249,9 @@ async fn load_state(db: &SqlitePool) -> SyncState {
 /// The paired computer (`sync_peer`: {baseUrl, token, id}, written by the
 /// phone's window from its saved connection), or why this device does not sync.
 async fn gate(db: &SqlitePool) -> Result<(String, String, String), String> {
+    if !crate::util::on_phone() {
+        return Err("Only a phone syncs, with the computer it is paired with.".into());
+    }
     if crate::limit_resume::app_setting(db, "phoneSync").await == Value::Bool(false) {
         return Err("Sync is off.".into());
     }
@@ -2665,5 +2668,16 @@ mod tests {
         sqlx::query("UPDATE goal_cards SET fed_back_at = 200").execute(&c).await.unwrap();
         apply_push(&c, vec![sent], "phone1", Some(99), 50).await.unwrap();
         assert_eq!(ids(&c, "SELECT CAST(fed_back_at AS TEXT) FROM goal_cards").await, ["200"]);
+    }
+
+    /// Only a phone sends its chats to a computer: a setting alone never makes this app do it.
+    #[tokio::test]
+    async fn a_computer_never_syncs_as_a_phone() {
+        let db = pool().await;
+        sqlx::query("INSERT INTO settings (key, value) VALUES ('sync_peer', '{\"baseUrl\":\"http://127.0.0.1:1\",\"token\":\"t\",\"id\":\"i\"}')").execute(&db).await.unwrap();
+        assert!(gate(&db).await.is_err());
+        crate::util::TEST_PHONE.set(true);
+        assert!(gate(&db).await.is_ok());
+        crate::util::TEST_PHONE.set(false);
     }
 }
