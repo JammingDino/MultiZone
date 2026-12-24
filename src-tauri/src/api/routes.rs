@@ -105,7 +105,7 @@ pub const ROUTES: &[RouteDef] = &[
     r("DELETE", "/api/brain/facts/:id", "Delete a wrong decision or to-do"),
     r("POST", "/api/brain/optout", "Leave a chat or a project out of Everything, or let it back in ({kind: chat|project, id, excluded}). Leaving out removes its passages and facts at once"),
     r("GET", "/api/brain/mail", "Mailboxes that can be put in Everything (email is off until opted in): [{id (imap:<automation id> | gmail), kind, label, via, defaultFolder, enabled, folder, fromDate (ms), facts, indexed, error, syncedAt}]. IMAP mailboxes are the accounts of your New email (IMAP) automations (password from the keychain); Gmail needs Google connected (Settings → Automations → Google)"),
-    r("POST", "/api/brain/mail/sources", "Opt a mailbox in or out ({id, enabled, folder? (IMAP folder or Gmail label; default INBOX / all mail), fromDate? (ms; older mail is not indexed), facts? (decisions and to-dos may be read out of its mail; needs app_settings brain.extractProviderId)}). Out removes its mail from search, the read view and the facts at once; a changed folder or date starts over. Mail is fetched 40 messages per mailbox per 30 s pass; subject, sender, date, body and small text/PDF attachments are indexed as kind `email` (search ?kinds=email)"),
+    r("POST", "/api/brain/mail/sources", "Opt a mailbox in or out (through app_control: out, or less of it) ({id, enabled, folder? (IMAP folder or Gmail label; default INBOX / all mail), fromDate? (ms; older mail is not indexed), facts? (decisions and to-dos may be read out of its mail; needs app_settings brain.extractProviderId)}). Out removes its mail from search, the read view and the facts at once; a changed folder or date starts over. Mail is fetched 40 messages per mailbox per 30 s pass; subject, sender, date, body and small text/PDF attachments are indexed as kind `email` (search ?kinds=email)"),
     r("GET", "/api/brain/mail/:id", "One indexed email (a search hit's sourceId): {id, subject, from, to, at, folder, body, attachments: [{name, text}], sourceId}"),
     r("GET", "/api/brain/entities", "People and topics found in Everything (?kind=person|topic&q=words&hidden=true lists the hidden&all=true also lists topics seen in only one source: by default those are left out unless renamed or merged): [{id, kind, name, hidden, aliases, emails, sources (chats, emails and notebooks they are in), lastAt}], most mentioned first. Found in the same background pass as decisions, so only while app_settings brain.extract is on, by the same model and the same 14-day rule: people named in a chat (by the model), guests of a shared chat, senders and recipients of opted-in mail, named notebook speakers; topics named by the model. The same email is one person; a bare first name joins the one person who has it. Nothing from a locked or left-out chat"),
     r("GET", "/api/brain/entities/:id", "One person's or topic's page: {id, kind, name, hidden, aliases, emails, facts (their decisions and to-dos, as /api/brain/facts), chats, boards, emailsList, other (memories, files): each [{kind, sourceId, title, ref, at, text}] newest first, notebookLines: [{notebookId, boardId, title, speaker, text, start (ms), at}]}"),
@@ -4324,13 +4324,21 @@ pub async fn brain_mail_sources(State(st): State<ApiState>) -> ApiResult<Respons
     Ok(Json(commands::brain::brain_mail_sources(app_state(&st)).await?).into_response())
 }
 
-pub async fn brain_mail_set_source(State(st): State<ApiState>, Json(body): Json<Value>) -> ApiResult<StatusCode> {
+pub async fn brain_mail_set_source(State(st): State<ApiState>, agent: Option<axum::Extension<crate::api::FromAgent>>, Json(body): Json<Value>) -> ApiResult<StatusCode> {
     let Some(id) = body["id"].as_str().filter(|i| !i.is_empty()).map(String::from) else {
         return Err(ApiError(crate::error::AppError::Invalid("id is required".into())));
     };
-    commands::brain::brain_mail_set_source(
-        app_state(&st), id, body["enabled"].as_bool().unwrap_or(false), body["folder"].as_str().map(String::from), body["fromDate"].as_i64(), body["facts"].as_bool(),
-    ).await?;
+    let source = crate::brain_mail::SourceInput {
+        id,
+        enabled: body["enabled"].as_bool().unwrap_or(false),
+        folder: body["folder"].as_str().map(String::from),
+        from_date: body["fromDate"].as_i64(),
+        facts: body["facts"].as_bool().unwrap_or(false),
+    };
+    if agent.is_some() && crate::brain_mail::reads_more(&st.db, &source).await? {
+        return Err(invalid("nothing was saved: which mail Everything reads is the user's to choose, on its page; app_control may only take a mailbox out or have less of it read".into()));
+    }
+    crate::brain_mail::set_source(&st.db, &source).await?;
     Ok(NO_CONTENT)
 }
 
@@ -5922,7 +5930,7 @@ mod tests {
             ("import_settings", "agent_settings_check(&st, &prefs).await?"), ("import_settings", "agent_zone_fence_check(&st.db, &row.target_id,"), ("install_pack", "agent_zone_fence_check(&st.db, \"\","),
             ("patch_setting", "agent_patch_check(&st, &mut patch).await?"), ("agent_patch_check", "agent_settings_check(st, patch).await"), ("set_setting", "agent_row_check(&st, &value).await?"), ("agent_row_check", "agent_settings_check(st, &incoming).await"), ("upsert_zone", "agent_zone_check(&st.db, &mut body).await?"),
             ("agent_goal_check", "return Err(sandbox_refused("), ("agent_settings_check", "return Err(sandbox_refused(what))"), ("agent_settings_check", "reach_refused(incoming, &current)?"), ("agent_settings_check", "yes_skipped(incoming, &current)"), ("agent_settings_check", "mirror_moved(incoming, &current)"),
-            ("set_setting", "agent_theme_check(&st, &whole, true).await?"), ("patch_setting", "agent_theme_check(&st, &patch, false).await?"), ("patch_theme", "agent_theme_check(&st, &patch, false).await?"), ("import_settings", "agent_theme_check(&st, theme, false).await?"),
+            ("set_setting", "agent_theme_check(&st, &whole, true).await?"), ("patch_setting", "agent_theme_check(&st, &patch, false).await?"), ("patch_theme", "agent_theme_check(&st, &patch, false).await?"), ("brain_mail_set_source", "brain_mail::reads_more(&st.db, &source).await?"), ("import_settings", "agent_theme_check(&st, theme, false).await?"),
             ("create_board", "commands::boards::from_agent(&st.db, None, &mut body).await?"), ("update_board", "commands::boards::from_agent(&st.db, Some(&id), &mut body).await?"),
             ("list_dir", "agent_place_check(&st.db, &agent, &path).await?"), ("stat_path", "agent_place_check(&st.db, &agent, &path).await?"),
             ("upsert_library", "(entry.saved_here, entry.curated) = (false, false)"), ("start_chat_share", "agent_share_check(&st.db, &id, &b).await?"), ("update_chat_share", "agent_share_check(&st.db, &id, &b).await?"),
