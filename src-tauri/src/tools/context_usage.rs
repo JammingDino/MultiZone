@@ -252,6 +252,8 @@ async fn conversation(db: &SqlitePool, chat_id: &str, want_largest: usize) -> Ap
 
     let prefix = crate::tools::compact::compacted_prefix(db, chat_id).await;
     let cutoff = prefix.as_ref().map(|(_, through)| *through);
+    // The latest question is sent as it is, whatever the summary covers (`rolling::split`).
+    let asked = rows.iter().rfind(|r| r.1 == "user" && r.6.is_none()).map(|r| r.0.clone());
 
     // A tool result row carries only the call id; the name is on the assistant
     // message that made the call.
@@ -290,7 +292,7 @@ async fn conversation(db: &SqlitePool, chat_id: &str, want_largest: usize) -> Ap
             estimate_tokens(chars) + images * IMAGE_TOKEN_ESTIMATE
         };
 
-        let compacted_away = matches!(cutoff, Some(c) if zone_id.is_none() && *created_at <= c);
+        let compacted_away = matches!(cutoff, Some(c) if zone_id.is_none() && *created_at <= c && Some(id) != asked.as_ref());
         if compacted_away {
             compacted_count += 1;
             compacted_tokens += tokens;

@@ -72,7 +72,7 @@ pub async fn run(args: &Value, db: &SqlitePool, chat_id: &str) -> AppResult<Stri
         .to_string());
     }
 
-    let compacted = match store_summary(db, chat_id, summary).await? {
+    let compacted = match store_summary(db, chat_id, summary, None).await? {
         Some(n) => n,
         None => return Ok(json!({ "error": "nothing to compact — this chat has no messages yet" }).to_string()),
     };
@@ -91,8 +91,8 @@ pub async fn run(args: &Value, db: &SqlitePool, chat_id: &str) -> AppResult<Stri
 /// Write `summary` as the chat's compacted prefix and move the cutoff to the
 /// newest message it can stand in for. Returns how many messages that is, or
 /// `None` for a chat with nothing to compact. Shared by the tool and by the
-/// harness-driven compaction in [`auto_compact`].
-pub async fn store_summary(db: &SqlitePool, chat_id: &str, summary: &str) -> AppResult<Option<i64>> {
+/// harness-driven compaction in [`auto_compact`]. `through`: the newest message it was made from, when that isn't all of them.
+pub async fn store_summary(db: &SqlitePool, chat_id: &str, summary: &str, through: Option<i64>) -> AppResult<Option<i64>> {
     // Cut off at the newest message that isn't an assistant turn holding tool
     // calls. That message and everything before it is what the summary stands in
     // for.
@@ -114,9 +114,11 @@ pub async fn store_summary(db: &SqlitePool, chat_id: &str, summary: &str) -> App
     let cutoff: Option<i64> = sqlx::query_scalar(
         "SELECT MAX(created_at) FROM messages
          WHERE chat_id = ?1 AND zone_id IS NULL
-           AND NOT (role = 'assistant' AND tool_calls IS NOT NULL)",
+           AND NOT (role = 'assistant' AND tool_calls IS NOT NULL)
+           AND (?2 IS NULL OR created_at <= ?2)",
     )
     .bind(chat_id)
+    .bind(through)
     .fetch_one(db)
     .await
     .unwrap_or(None);
@@ -217,6 +219,8 @@ pub fn is_context_overflow(error: &str) -> bool {
     [
         "context length",
         "context_length",
+        "context size",
+        "input token count",
         "context window",
         "maximum context",
         "too many tokens",
@@ -290,6 +294,9 @@ only.";
 ///
 /// Returns how many messages the summary now stands in for, or `None` when
 /// nothing was stored (the model produced nothing usable).
+///
+/// A chat that is itself too long for the request (it moved to a model with a smaller window) is condensed from its older
+/// end, each summary folded into the next, until the whole of it is covered.
 pub async fn auto_compact(
     db: &SqlitePool,
     http: &reqwest::Client,
@@ -297,10 +304,57 @@ pub async fn auto_compact(
     zone: &crate::db::models::Zone,
     provider: &crate::db::models::Provider,
 ) -> AppResult<Option<i64>> {
+    let (mut upto, mut stored) = (None, None);
+    loop {
+        let e = match summarise(db, http, chat_id, zone, provider, upto).await {
+            Ok(Some(n)) => {
+                stored = Some(n);
+                if upto.take().is_none() {
+                    return Ok(stored);
+                }
+                continue;
+            }
+            Ok(None) => return Ok(stored),
+            Err(e) => e,
+        };
+        upto = if is_context_overflow(&e.to_string()) { older_half(db, chat_id, upto).await } else { None };
+        if upto.is_none() {
+            return stored.map(Some).ok_or(e);
+        }
+    }
+}
+
+/// The message to summarise up to when everything up to `upto` was too much: the middle one of those not summarised yet,
+/// never between a call and its results. `None` when there is nothing to leave out.
+async fn older_half(db: &SqlitePool, chat_id: &str, upto: Option<i64>) -> Option<i64> {
+    let through = compacted_prefix(db, chat_id).await.map(|(_, t)| t);
+    let cuts: Vec<i64> = sqlx::query_scalar(
+        "SELECT created_at FROM (SELECT created_at, LEAD(role) OVER (ORDER BY created_at) AS next
+                                   FROM messages WHERE chat_id = ?1 AND zone_id IS NULL)
+          WHERE next != 'tool' AND (?2 IS NULL OR created_at > ?2) AND (?3 IS NULL OR created_at < ?3) ORDER BY created_at",
+    )
+    .bind(chat_id)
+    .bind(through)
+    .bind(upto)
+    .fetch_all(db)
+    .await
+    .ok()?;
+    cuts.get(cuts.len().saturating_sub(1) / 2).copied()
+}
+
+/// One summary of the chat, up to the message at `upto` when given.
+async fn summarise(
+    db: &SqlitePool,
+    http: &reqwest::Client,
+    chat_id: &str,
+    zone: &crate::db::models::Zone,
+    provider: &crate::db::models::Provider,
+    upto: Option<i64>,
+) -> AppResult<Option<i64>> {
     use crate::llm::types::{ChatMessage, ChatRequest, MessageContent};
 
     // From the whole history even on a guest's turn: it stands in for it on the host's (and is never given to a guest's).
-    let mut messages = crate::commands::messages::history_for(db, chat_id, zone, None, None).await?;
+    let mut messages = crate::commands::messages::history_for(db, chat_id, zone, None, None, upto).await?;
     messages.push(ChatMessage {
         role: "user".into(),
         content: Some(MessageContent::Text(SUMMARY_INSTRUCTION.into())),
@@ -355,7 +409,7 @@ pub async fn auto_compact(
         tracing::warn!("auto-compaction of {chat_id} produced no usable summary");
         return Ok(None);
     }
-    store_summary(db, chat_id, summary).await
+    store_summary(db, chat_id, summary, upto).await
 }
 
 #[cfg(test)]
@@ -447,6 +501,73 @@ mod tests {
         assert_eq!(kept, ["m6"], "the call that compacted must survive to answer its own result");
     }
 
+    /// A server that refuses a request over `window` bytes of messages, as a small model does, and otherwise answers with
+    /// a summary that says what it was shown.
+    async fn small_model(window: usize) -> crate::db::models::Provider {
+        let app = axum::Router::new().route("/v1/chat/completions", axum::routing::post(move |axum::Json(b): axum::Json<serde_json::Value>| async move {
+            let said = b["messages"].to_string();
+            if said.len() > window {
+                return (axum::http::StatusCode::BAD_REQUEST, axum::Json(serde_json::json!({ "error": { "message": "This model's maximum context length is exceeded" } })));
+            }
+            let seen: Vec<&str> = said.split(|c: char| !c.is_alphanumeric()).filter(|w| w.starts_with("fact")).collect();
+            let text = format!("{} {}", seen.join(" "), "-".repeat(100));
+            (axum::http::StatusCode::OK, axum::Json(serde_json::json!({ "choices": [{ "message": { "role": "assistant", "content": text }, "finish_reason": "stop" }] })))
+        }));
+        let l = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let base_url = format!("http://{}/v1", l.local_addr().unwrap());
+        tokio::spawn(async move { axum::serve(l, app).await });
+        crate::db::models::Provider { id: "p".into(), name: "P".into(), base_url, api_key: None, default_model: None, created_at: 0, max_parallel: None, updated_at: 0 }
+    }
+
+    async fn say(pool: &sqlx::SqlitePool, at: i64, role: &str, text: &str) {
+        sqlx::query("INSERT INTO messages (id, chat_id, role, content, created_at) VALUES ('s' || ?1, 'c1', ?2, ?3, ?1)")
+            .bind(at)
+            .bind(role)
+            .bind(serde_json::json!([{ "type": "text", "text": text }]).to_string())
+            .execute(pool)
+            .await
+            .unwrap();
+    }
+
+    async fn sent(pool: &sqlx::SqlitePool, zone: &crate::db::models::Zone) -> String {
+        serde_json::to_string(&crate::commands::messages::history_for(pool, "c1", zone, None, None, None).await.unwrap()).unwrap()
+    }
+
+    /// Refused as too long on the message just sent: the summary stands in for what came before it, and the message itself
+    /// is still there to be answered.
+    #[tokio::test]
+    async fn the_message_waiting_for_an_answer_outlives_the_condensing() {
+        let pool = pool_with_chat().await;
+        say(&pool, 1, "user", "fact1").await;
+        say(&pool, 2, "assistant", "fact2").await;
+        say(&pool, 3, "user", "Why is the sky blue?").await;
+        let provider = small_model(100_000).await;
+        let zone = crate::commands::messages::quick_zone(&provider, "m".into());
+        auto_compact(&pool, &reqwest::Client::new(), "c1", &zone, &provider).await.unwrap().unwrap();
+        let now = sent(&pool, &zone).await;
+        assert!(now.contains(r#""role":"user","content":"Why is the sky blue?""#) && now.contains("fact1 fact2 "), "{now}");
+        assert!(now.starts_with(r#"[{"role":"system""#) && now.matches(r#""role":"system""#).count() <= 1, "some models' templates refuse a second: {now}");
+        // Answered, and the next one asked: the old question is in the summary alone.
+        say(&pool, 4, "assistant", "Scattering.").await;
+        say(&pool, 5, "user", "And at dusk?").await;
+        let now = sent(&pool, &zone).await;
+        assert!(!now.contains(r#""content":"Why is"#) && now.contains("And at dusk?") && now.contains("Scattering."), "{now}");
+    }
+
+    /// The chat moved to a model with a smaller window: the whole of it doesn't fit in the request for its summary either.
+    #[tokio::test]
+    async fn a_chat_too_long_to_be_summarised_at_once_is_summarised_in_parts() {
+        let pool = pool_with_chat().await;
+        for i in 1..=20 {
+            say(&pool, i, if i % 2 == 1 { "user" } else { "assistant" }, &format!("fact{i} {}", "x".repeat(1_000))).await;
+        }
+        let provider = small_model(9_000).await;
+        let zone = crate::commands::messages::quick_zone(&provider, "m".into());
+        auto_compact(&pool, &reqwest::Client::new(), "c1", &zone, &provider).await.expect("not refused").unwrap();
+        let now = sent(&pool, &zone).await;
+        assert!((1..=20).all(|i| now.contains(&format!("fact{i} "))) && now.len() < 9_000, "nothing left out: {now}");
+    }
+
     #[test]
     fn compaction_triggers_inside_the_reserve_and_never_with_the_window_off() {
         // The cheap pre-check never hides a context that should compact.
@@ -469,6 +590,8 @@ mod tests {
         assert!(is_context_overflow("This model's maximum context length is 32768 tokens. However, you requested 40011 tokens"));
         assert!(is_context_overflow("400: prompt is too long: 210000 tokens > 200000 maximum"));
         assert!(is_context_overflow("the request exceeds the model's context window"));
+        assert!(is_context_overflow("request (16717 tokens) exceeds the available context size (16384 tokens), try increasing it"), "llama.cpp");
+        assert!(is_context_overflow("The input token count (131601) exceeds the maximum number of tokens allowed (131072)."), "Gemini");
         assert!(!is_context_overflow("401 Unauthorized"));
         assert!(!is_context_overflow("connection refused"));
     }
