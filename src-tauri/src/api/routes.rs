@@ -105,7 +105,7 @@ pub const ROUTES: &[RouteDef] = &[
     r("DELETE", "/api/brain/facts/:id", "Delete a wrong decision or to-do"),
     r("POST", "/api/brain/optout", "Leave a chat or a project out of Everything, or let it back in ({kind: chat|project, id, excluded}). Leaving out removes its passages and facts at once"),
     r("GET", "/api/brain/mail", "Mailboxes that can be put in Everything (email is off until opted in): [{id (imap:<automation id> | gmail), kind, label, via, defaultFolder, enabled, folder, fromDate (ms), facts, indexed, error, syncedAt}]. IMAP mailboxes are the accounts of your New email (IMAP) automations (password from the keychain); Gmail needs Google connected (Settings → Automations → Google)"),
-    r("POST", "/api/brain/mail/sources", "Opt a mailbox in or out ({id, enabled, folder? (IMAP folder or Gmail label; default INBOX / all mail), fromDate? (ms; older mail is not indexed), facts? (decisions and to-dos may be read out of its mail; needs app_settings brain.extractProviderId)}). Out removes its mail from search, the read view and the facts at once; a changed folder or date starts over. Mail is fetched 40 messages per mailbox per 30 s pass; subject, sender, date, body and small text/PDF attachments are indexed as kind `email` (search ?kinds=email)"),
+    r("POST", "/api/brain/mail/sources", "Opt a mailbox in or out (through app_control: out, or less of it) ({id, enabled, folder? (IMAP folder or Gmail label; default INBOX / all mail), fromDate? (ms; older mail is not indexed), facts? (decisions and to-dos may be read out of its mail; needs app_settings brain.extractProviderId)}). Out removes its mail from search, the read view and the facts at once; a changed folder or date starts over. Mail is fetched 40 messages per mailbox per 30 s pass; subject, sender, date, body and small text/PDF attachments are indexed as kind `email` (search ?kinds=email)"),
     r("GET", "/api/brain/mail/:id", "One indexed email (a search hit's sourceId): {id, subject, from, to, at, folder, body, attachments: [{name, text}], sourceId}"),
     r("GET", "/api/brain/entities", "People and topics found in Everything (?kind=person|topic&q=words&hidden=true lists the hidden&all=true also lists topics seen in only one source: by default those are left out unless renamed or merged): [{id, kind, name, hidden, aliases, emails, sources (chats, emails and notebooks they are in), lastAt}], most mentioned first. Found in the same background pass as decisions, so only while app_settings brain.extract is on, by the same model and the same 14-day rule: people named in a chat (by the model), guests of a shared chat, senders and recipients of opted-in mail, named notebook speakers; topics named by the model. The same email is one person; a bare first name joins the one person who has it. Nothing from a locked or left-out chat"),
     r("GET", "/api/brain/entities/:id", "One person's or topic's page: {id, kind, name, hidden, aliases, emails, facts (their decisions and to-dos, as /api/brain/facts), chats, boards, emailsList, other (memories, files): each [{kind, sourceId, title, ref, at, text}] newest first, notebookLines: [{notebookId, boardId, title, speaker, text, start (ms), at}]}"),
@@ -315,7 +315,7 @@ pub const ROUTES: &[RouteDef] = &[
     r("GET", "/api/fs/file", "One file's text (`path`), for the workspace viewer. An agent gets it only inside a folder a chat was given or a project's, and a file in a place with saved keys only with the user's yes"),
     r("GET", "/api/claude-code/scan", "What Claude Code has set up on this machine that could be brought over: its sub-agents (home folder and each project's `.claude/agents`) and MCP servers (`~/.claude.json`, each project's `.mcp.json`), as {agents, mcpServers}. Env and header values are blank; only their names show"),
     r("POST", "/api/claude-code/import", "Import from Claude Code as the window's Settings import does ({agents?, mcpServers?}: names from the scan; naming neither brings everything): agents become zones, MCP servers are added without their env and header values → {zones, mcpServers, skipped (a name already here), toFill (server → the env/header names to fill in), failed, notFound (a name asked for that the scan has not)}; a non-list agents or mcpServers is a 400"),
-    r("POST", "/api/fs/reveal", "Show a path in the file manager (Finder, Explorer, …) ({path}): a file selected in its folder, a folder opened; nothing is launched. Only inside a folder or file granted to a chat (a locked chat's once opened) or a project's directory: 403 otherwise, 400 for a path that doesn't exist"),
+    r("POST", "/api/fs/reveal", "Show a path in the file manager (Finder, Explorer, …) ({path}): a file selected in its folder, a folder opened (through app_control: selected in its own folder); nothing is launched. Only inside a folder or file granted to a chat (a locked chat's once opened) or a project's directory: 403 otherwise, 400 for a path that doesn't exist"),
     r("PUT", "/api/fs/file", "Overwrite an existing file's text (`path`, `content`, optional `modifiedMs`: the one GET gave; 409 if the file changed since). Its encoding and line ends stay as they were; 400 for a file that is not UTF-8 or UTF-16 text"),
     r("POST", "/api/chats/:id/fix-diagram", "Ask the chat's model to repair a broken Mermaid diagram ({source, error?, messageId?, toolCallId?}) → the corrected source; with messageId and toolCallId (a stored draw_diagram call) the fix is also saved in place"),
     r("GET", "/api/chats/:id/usage", "Estimated context carried by this chat's session"),
@@ -556,8 +556,8 @@ pub const ROUTES: &[RouteDef] = &[
     r("GET", "/api/events", "SSE: every app event a window would receive — the turn, the sidebar, settings, devices"),
 
     r("GET", "/api/theme", "The appearance settings in force, with every field's type, range, default and meaning — and the CSS variables custom CSS should target"),
-    r("PATCH", "/api/theme", "Change appearance: mode, accent, the palette colours (background · panels · hover · borders · text · muted text), background effect, glass, the gap between panes and their corner radius (paneGap 0–24, paneRadius 0–20, px), the start-up animation (startupAnimation), and custom CSS. Validated, and says what is wrong with a patch it rejects. On macOS with windowBlur none, windowOpacity is raised to at least 0.72 (here and in the slider), so muted text stays at 4.5:1 over any desktop"),
-    r("POST", "/api/mirror", "Re-write every chat to the markdown mirror folder"),
+    r("PATCH", "/api/theme", "Change appearance: mode, accent, the palette colours (background · panels · hover · borders · text · muted text), background effect, glass, the gap between panes and their corner radius (paneGap 0–24, paneRadius 0–20, px), the start-up animation (startupAnimation), and custom CSS (app_control saves a sheet switched off; the user switches it on, in Settings → Appearance). Validated, and says what is wrong with a patch it rejects. On macOS with windowBlur none, windowOpacity is raised to at least 0.72 (here and in the slider), so muted text stays at 4.5:1 over any desktop"),
+    r("POST", "/api/mirror", "Re-write every chat to the markdown mirror folder. Switching the mirror on (markdownMirrorEnabled) and choosing its folder (markdownMirrorDir) are the user's, in Settings → Data; app_control may switch it off"),
     r("POST", "/api/import/chats", "Import conversations from another app as chats: {path (a ChatGPT or Claude.ai export .zip or its conversations.json, or a Claude Code / Codex session .jsonl on this machine), zoneId?, projectId?, dryRun?}. Pictures in the export come along; a conversation already imported is skipped, so the same file twice adds nothing. → {found, imported, skipped, source, chatIds}. Not through app_control into a project (or outside one) where the rules are looser, or the token limit higher, than in the chat the agent is in"),
     r("POST", "/api/import/chats/upload", "The same, for a file you hold rather than one on this machine: {name (the file name, so .zip/.json/.jsonl is known), data (its bytes, base64), zoneId?, projectId?, dryRun?}. Up to 256 MB. Not through app_control where POST /api/import/chats is not"),
     r("POST", "/api/mirror/import", "Import a markdown chat file on this machine as a new chat ({path}), in the project the file names. Not through app_control where POST /api/import/chats is not"),
@@ -1463,6 +1463,21 @@ async fn refused_early(st: &ApiState, agent: &crate::api::FromAgent, method: &st
             if let Ok(Value::Object(whole)) = serde_json::from_str::<Value>(value) {
                 commands::settings::check_kinds(&id, &whole)?;
                 agent_row_check(st, value).await?;
+            }
+        }
+        ("PATCH", "/api/theme") => {
+            if let Value::Object(patch) = &body {
+                agent_theme_check(st, patch, false).await?;
+            }
+        }
+        ("PATCH", "/api/settings/:key") if id == "theme" => {
+            if let Value::Object(patch) = &body {
+                agent_theme_check(st, patch, false).await?;
+            }
+        }
+        ("PUT", "/api/settings/:key") if id == "theme" => {
+            if let Ok(Value::Object(whole)) = serde_json::from_str::<Value>(body["value"].as_str().unwrap_or_default()) {
+                agent_theme_check(st, &whole, true).await?;
             }
         }
         ("POST", "/api/zones") => {
@@ -4309,13 +4324,21 @@ pub async fn brain_mail_sources(State(st): State<ApiState>) -> ApiResult<Respons
     Ok(Json(commands::brain::brain_mail_sources(app_state(&st)).await?).into_response())
 }
 
-pub async fn brain_mail_set_source(State(st): State<ApiState>, Json(body): Json<Value>) -> ApiResult<StatusCode> {
+pub async fn brain_mail_set_source(State(st): State<ApiState>, agent: Option<axum::Extension<crate::api::FromAgent>>, Json(body): Json<Value>) -> ApiResult<StatusCode> {
     let Some(id) = body["id"].as_str().filter(|i| !i.is_empty()).map(String::from) else {
         return Err(ApiError(crate::error::AppError::Invalid("id is required".into())));
     };
-    commands::brain::brain_mail_set_source(
-        app_state(&st), id, body["enabled"].as_bool().unwrap_or(false), body["folder"].as_str().map(String::from), body["fromDate"].as_i64(), body["facts"].as_bool(),
-    ).await?;
+    let source = crate::brain_mail::SourceInput {
+        id,
+        enabled: body["enabled"].as_bool().unwrap_or(false),
+        folder: body["folder"].as_str().map(String::from),
+        from_date: body["fromDate"].as_i64(),
+        facts: body["facts"].as_bool().unwrap_or(false),
+    };
+    if agent.is_some() && crate::brain_mail::reads_more(&st.db, &source).await? {
+        return Err(invalid("nothing was saved: which mail Everything reads is the user's to choose, on its page; app_control may only take a mailbox out or have less of it read".into()));
+    }
+    crate::brain_mail::set_source(&st.db, &source).await?;
     Ok(NO_CONTENT)
 }
 
@@ -4482,6 +4505,11 @@ fn agent_secrets_row_check(agent: &Option<axum::Extension<crate::api::FromAgent>
             "which computer a phone syncs with is the user's to choose, by pairing it".into(),
         )));
     }
+    if agent.is_some() && key == commands::api::BIND_STATE_KEY {
+        return Err(ApiError(crate::error::AppError::Invalid(
+            "MultiZone writes down itself where it listens; the address is the user's to choose, in Settings → API".into(),
+        )));
+    }
     Ok(())
 }
 
@@ -4563,7 +4591,12 @@ pub async fn set_setting(
         }
     }
     match serde_json::from_str::<Value>(&value) {
-        Ok(Value::Object(whole)) => commands::settings::check_kinds(&key, &whole)?,
+        Ok(Value::Object(whole)) => {
+            commands::settings::check_kinds(&key, &whole)?;
+            if agent.is_some() && key == "theme" {
+                agent_theme_check(&st, &whole, true).await?;
+            }
+        }
         // The window reads these rows as objects; anything else (sweep 30: a theme
         // of "not json") left the theme unreadable and every change refused.
         _ if OBJECT_ROWS.contains(&key.as_str()) => {
@@ -4575,6 +4608,9 @@ pub async fn set_setting(
     }
     if agent.is_some() && key == "app_settings" {
         agent_row_check(&st, &value).await?;
+    }
+    if agent.is_some() && key == "default_zone_id" {
+        crate::api::credentials::default_zone_kept(&st.db, Some(&value)).await?;
     }
     commands::settings::set_setting(st.app.clone(), app_state(&st), key, value).await?;
     Ok(NO_CONTENT)
@@ -4593,6 +4629,9 @@ pub async fn delete_setting(
         return Err(ApiError(crate::error::AppError::Invalid(
             "app_control cannot reset all of app_settings; PATCH the fields to change instead".into(),
         )));
+    }
+    if agent.is_some() && key == "default_zone_id" {
+        crate::api::credentials::default_zone_kept(&st.db, None).await?;
     }
     if commands::settings::delete_setting(st.app.clone(), app_state(&st), key.clone()).await? {
         Ok(NO_CONTENT)
@@ -4615,6 +4654,24 @@ const PICTURE_KEYS: [&str; 2] = ["webPictures", "webPictureSites"];
 
 fn pictures_changed(incoming: &serde_json::Map<String, Value>, current: &Value) -> bool {
     PICTURE_KEYS.iter().any(|k| incoming.get(*k).is_some_and(|v| current.get(*k).unwrap_or(&Value::Null) != v))
+}
+
+/// Whether an agent's write would start the Markdown copy of every chat, or have it written somewhere else.
+fn mirror_moved(incoming: &serde_json::Map<String, Value>, current: &Value) -> bool {
+    let dir = |v: Option<&Value>| v.and_then(Value::as_str).unwrap_or("").trim().to_string();
+    let on = |v: Option<&Value>| v == Some(&Value::Bool(true));
+    on(incoming.get("markdownMirrorEnabled")) && !on(current.get("markdownMirrorEnabled"))
+        || incoming.contains_key("markdownMirrorDir") && dir(incoming.get("markdownMirrorDir")) != dir(current.get("markdownMirrorDir"))
+}
+
+/// An agent's write of the theme row: all of it (`whole`), or some fields.
+async fn agent_theme_check(st: &ApiState, fields: &serde_json::Map<String, Value>, whole: bool) -> Result<(), ApiError> {
+    let raw = commands::settings::get_setting(app_state(st), "theme".into()).await?;
+    let stored = raw.as_deref().and_then(|r| serde_json::from_str::<serde_json::Map<String, Value>>(r).ok()).unwrap_or_default();
+    let mut new = if whole { Default::default() } else { stored.clone() };
+    new.extend(fields.clone());
+    new.retain(|_, v| !v.is_null()); // back to its default
+    crate::theme::agent_change(&stored, &new).map_err(invalid)
 }
 
 /// The approval rules are the user's answer, as an approval prompt is: an
@@ -4662,6 +4719,9 @@ async fn agent_settings_check(st: &ApiState, incoming: &serde_json::Map<String, 
         return Err(ApiError(crate::error::AppError::Invalid(
             "nothing was saved: pictures from the web in answers are the user's to change, in Settings → Appearance; app_control leaves them as they are".into(),
         )));
+    }
+    if mirror_moved(incoming, &current) {
+        return Err(invalid("nothing was saved: keeping a Markdown copy of every chat, and the folder it goes to, are the user's to choose, in Settings → Data; app_control may only switch it off".into()));
     }
     if let Some(what) = spending_loosened(incoming, &current) {
         return Err(ApiError(crate::error::AppError::Invalid(format!("nothing was saved: {what} is the user's to do, in Settings"))));
@@ -4880,6 +4940,9 @@ pub async fn import_settings(
             prefs.insert("baseZoneId".into(), zone);
         }
         agent_settings_check(&st, &prefs).await?;
+        if let Some(theme) = bundle["theme"].as_object() {
+            agent_theme_check(&st, theme, false).await?;
+        }
         for row in plan.zones.iter().filter(|r| r.disposition != "skip") {
             let existing: Option<String> = sqlx::query_scalar("SELECT approvals FROM zones WHERE id = ?1")
                 .bind(&row.target_id)
@@ -5018,6 +5081,9 @@ pub async fn patch_setting(
     if agent.is_some() && key == "app_settings" {
         agent_patch_check(&st, &mut patch).await?;
     }
+    if agent.is_some() && key == "theme" {
+        agent_theme_check(&st, &patch, false).await?;
+    }
     let mut value =
         commands::settings::patch_setting(st.app.clone(), app_state(&st), key.clone(), patch)
             .await?;
@@ -5060,6 +5126,7 @@ pub async fn get_theme(State(st): State<ApiState>) -> ApiResult<Response> {
 /// answer, and the one a model then reports to the user as done.
 pub async fn patch_theme(
     State(st): State<ApiState>,
+    agent: Option<axum::Extension<crate::api::FromAgent>>,
     Json(body): Json<Value>,
 ) -> ApiResult<Response> {
     let Value::Object(patch) = body else {
@@ -5069,6 +5136,9 @@ pub async fn patch_theme(
     };
     crate::theme::validate_patch(&patch)
         .map_err(|why| ApiError(crate::error::AppError::Invalid(why)))?;
+    if agent.is_some() {
+        agent_theme_check(&st, &patch, false).await?;
+    }
     let mut patch = patch;
     let stored = commands::settings::get_setting(app_state(&st), "theme".into()).await?;
     crate::theme::floor_opacity(&crate::theme::resolve(stored.as_deref()), &mut patch, cfg!(target_os = "macos"));
@@ -5564,14 +5634,19 @@ pub async fn claude_code_import(State(st): State<ApiState>, Json(body): Json<Val
     .into_response())
 }
 
-pub async fn reveal_path(State(st): State<ApiState>, Json(body): Json<Value>) -> ApiResult<Response> {
+/// Whether Reveal opens the path itself: a folder, for the user. An agent only shows one.
+fn opens(is_dir: bool, agent: bool) -> bool {
+    is_dir && !agent
+}
+
+pub async fn reveal_path(State(st): State<ApiState>, agent: Option<axum::Extension<crate::api::FromAgent>>, Json(body): Json<Value>) -> ApiResult<Response> {
     let raw = required(&body, "path")?;
     let (path, is_dir) = crate::grants::normalize(&raw).map_err(crate::error::AppError::Invalid)?;
     if !crate::grants::within_known_roots(&st.db, &path).await? {
         return Ok(forbidden(format!("{} is outside every granted folder and project directory", path.display())));
     }
     let path = path.to_string_lossy().to_string();
-    if is_dir { commands::files::open_path(path).await? } else { commands::files::reveal_path(path).await? }
+    if opens(is_dir, agent.is_some()) { commands::files::open_path(path).await? } else { commands::files::reveal_path(path).await? }
     Ok(NO_CONTENT.into_response())
 }
 
@@ -5854,7 +5929,8 @@ mod tests {
         for (handler, call) in [
             ("import_settings", "agent_settings_check(&st, &prefs).await?"), ("import_settings", "agent_zone_fence_check(&st.db, &row.target_id,"), ("install_pack", "agent_zone_fence_check(&st.db, \"\","),
             ("patch_setting", "agent_patch_check(&st, &mut patch).await?"), ("agent_patch_check", "agent_settings_check(st, patch).await"), ("set_setting", "agent_row_check(&st, &value).await?"), ("agent_row_check", "agent_settings_check(st, &incoming).await"), ("upsert_zone", "agent_zone_check(&st.db, &mut body).await?"),
-            ("agent_goal_check", "return Err(sandbox_refused("), ("agent_settings_check", "return Err(sandbox_refused(what))"), ("agent_settings_check", "reach_refused(incoming, &current)?"), ("agent_settings_check", "yes_skipped(incoming, &current)"),
+            ("agent_goal_check", "return Err(sandbox_refused("), ("agent_settings_check", "return Err(sandbox_refused(what))"), ("agent_settings_check", "reach_refused(incoming, &current)?"), ("agent_settings_check", "yes_skipped(incoming, &current)"), ("agent_settings_check", "mirror_moved(incoming, &current)"),
+            ("set_setting", "agent_theme_check(&st, &whole, true).await?"), ("patch_setting", "agent_theme_check(&st, &patch, false).await?"), ("patch_theme", "agent_theme_check(&st, &patch, false).await?"), ("brain_mail_set_source", "brain_mail::reads_more(&st.db, &source).await?"), ("import_settings", "agent_theme_check(&st, theme, false).await?"),
             ("create_board", "commands::boards::from_agent(&st.db, None, &mut body).await?"), ("update_board", "commands::boards::from_agent(&st.db, Some(&id), &mut body).await?"),
             ("list_dir", "agent_place_check(&st.db, &agent, &path).await?"), ("stat_path", "agent_place_check(&st.db, &agent, &path).await?"),
             ("upsert_library", "(entry.saved_here, entry.curated) = (false, false)"), ("start_chat_share", "agent_share_check(&st.db, &id, &b).await?"), ("update_chat_share", "agent_share_check(&st.db, &id, &b).await?"),
@@ -5868,7 +5944,7 @@ mod tests {
             ("agent_zone_check", "credentials::zone_limit(db, id, body.max_tokens).await?"), ("import_settings", "credentials::zone_limit(&st.db, &row.target_id,"), ("update_goal_template", "credentials::template_cap(&st.db, &id, &body).await?"),
             ("upsert_scheduled_run", "credentials::run_filed(&st.db, agent, &run).await?"), ("schedule_reminder", "agent.as_ref().map("), ("create_goal", "goal.from_agent = agent"), ("resume_goal", "credentials::goal_resumed(&st.db, &id, cap).await?"), ("retry_goal_item", "credentials::goal_resumed(&st.db, &id, cap).await?"), ("create_goal", "agent_goal_check(&body)?"), ("agent_goal_check", "credentials::goal_cap(body"), ("upsert_trigger", "trigger_of(&st, agent.as_ref().map(|a| &a.0), body).await?"), ("trigger_of", "credentials::trigger_input(&st.db, agent, &t).await?"),
             ("set_chat_smart", "credentials::chat_smart(&st.db, &id).await?"), ("set_chat_models", "credentials::chat_models(&st.db, &id).await?"), ("refresh_zone_snapshot", "credentials::snapshot_retaken(&st.db, &id,"), ("delete_zone", "credentials::zone_deleted(&st.db, &id).await?"),
-            ("agent_zone_check", "credentials::fallback_kept(db, id,"), ("import_settings", "credentials::fallback_kept(&st.db, &row.target_id,"), ("agent_project_check", "credentials::project_zone_kept(&st.db,"), ("agent_settings_check", "credentials::base_zone_kept(&st.db,"), ("agent_settings_check", "credentials::snapshots_switched(&st.db,"), ("agent_row_check", "\"zoneSnapshots\""),
+            ("agent_zone_check", "credentials::fallback_kept(db, id,"), ("import_settings", "credentials::fallback_kept(&st.db, &row.target_id,"), ("agent_project_check", "credentials::project_zone_kept(&st.db,"), ("agent_settings_check", "credentials::base_zone_kept(&st.db,"), ("set_setting", "credentials::default_zone_kept(&st.db, Some(&value)).await?"), ("delete_setting", "credentials::default_zone_kept(&st.db, None).await?"), ("agent_settings_check", "credentials::snapshots_switched(&st.db,"), ("agent_row_check", "\"zoneSnapshots\""),
             // What is refused before a card is what the route itself refuses, by the same check and in the same order.
             ("set_trigger_enabled", "AGENT_TURNS_ON"), ("delete_trigger", "credentials::capped_deleted(&st.db, &id).await?"), ("delete_scheduled_run", "credentials::capped_deleted(&st.db, &id).await?"), ("trigger_of", "t.by_agent = true"),
             ("upsert_scheduled_run", "run.created_by_chat_id = Some(agent.chat.clone())"), ("refused_early", "AGENT_TURNS_ON"), ("refused_early", "rules::run_filed(&st.db, agent, &run).await?"),
@@ -5946,7 +6022,25 @@ mod tests {
         let agent = Some(axum::Extension(crate::api::FromAgent { chat: "c".into(), zone: None }));
         assert!(agent_secrets_row_check(&agent, "user_secrets").is_err());
         assert!(agent_secrets_row_check(&agent, "sync_peer").is_err());
+        assert!(agent_secrets_row_check(&agent, "api_bind_state").is_err() && agent_secrets_row_check(&None, "api_bind_state").is_ok());
         assert!(agent_secrets_row_check(&None, "user_secrets").is_ok() && agent_secrets_row_check(&agent, "theme").is_ok());
+    }
+
+    #[test]
+    fn an_agent_is_shown_a_folder_and_never_opens_it() {
+        assert!(opens(true, false) && !opens(false, false), "the user's own click opens a folder");
+        assert!(!opens(true, true) && !opens(false, true));
+    }
+
+    #[test]
+    fn an_agent_may_stop_the_markdown_copy_but_not_start_or_move_it() {
+        let write = |now: Value, new: Value| mirror_moved(new.as_object().unwrap(), &now);
+        let on = json!({ "markdownMirrorEnabled": true, "markdownMirrorDir": "/notes" });
+        assert!(write(json!({}), json!({ "markdownMirrorEnabled": true })));
+        assert!(write(on.clone(), json!({ "markdownMirrorDir": "/elsewhere" })) && write(on.clone(), json!({ "markdownMirrorDir": null })));
+        assert!(write(json!({}), json!({ "markdownMirrorDir": "/elsewhere" })), "it would be there once the user turns it on");
+        assert!(!write(on.clone(), on.clone()) && !write(on, json!({ "markdownMirrorEnabled": false })));
+        assert!(!write(json!({}), json!({ "markdownMirrorEnabled": false, "markdownMirrorDir": "" })) && !write(json!({}), json!({ "fontSize": 15 })));
     }
 
     #[test]
