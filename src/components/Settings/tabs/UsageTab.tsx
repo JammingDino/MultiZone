@@ -12,6 +12,7 @@ import type { LifetimeUsage, ModelPrice, ProjectUsage, UsageDay, UsageHistory, U
 import { UsageNudgeCard } from "../UsageNudge";
 import { dayKey, lastDays, projection } from "@/lib/usagePace";
 import { reportError } from "@/lib/reportError";
+import { ErrorNote } from "@/components/common/ErrorNote";
 
 const CLI_LABELS: Record<string, string> = { claude: "Claude Code", codex: "Codex" };
 const DAY_MS = 86_400_000;
@@ -220,12 +221,14 @@ export function PriceCell({ model, onSaved }: { model: string; onSaved?: () => v
     const valid = input !== undefined && output !== undefined && [input, output, cachedInput ?? 0].every((n) => Number.isFinite(n) && n >= 0);
     // Only all three cleared removes the price; a typo ("1,5", a blank output) stays open to fix.
     if (!valid && draft!.some((v) => v.trim() !== "")) return setBad(true);
-    const { [model]: old, ...others } = prices;
-    // Cache-write prices aren't edited here; an edit keeps any the API set (an undefined field isn't saved).
-    const next: Record<string, ModelPrice> = valid
-      ? { ...others, [model]: { ...old, input: input!, output: output!, cachedInput } }
-      : others;
-    await setAppSettings({ modelPrices: next });
+    await setAppSettings(({ modelPrices }) => {
+      const { [model]: old, ...others } = modelPrices ?? {};
+      // Cache-write prices aren't edited here; an edit keeps any the API set (an undefined field isn't saved).
+      const next: Record<string, ModelPrice> = valid ? { ...others, [model]: { ...old, input: input!, output: output!, cachedInput } } : others;
+      return { modelPrices: next };
+    });
+    const now = useApp.getState().appSettings.modelPrices?.[model];
+    if (now?.input !== input || now?.output !== output) return; // refused, and said so: what was typed stays to save again
     setBad(false);
     setDraft(null);
     onSaved?.();
@@ -408,7 +411,10 @@ function ByProject({ nonce }: { nonce: number }) {
   const [usage, setUsage] = useState<ProjectUsage | null>(null);
   useEffect(() => {
     let live = true;
-    api.usageByProject(days).then((u) => { if (live) setUsage(u); }, reportError("Couldn't read the usage by project"));
+    api.usageByProject(days).then((u) => { if (live) setUsage(u); }, (e) => {
+      if (live) setUsage(null); // not the last range's numbers under this one's name
+      reportError("Couldn't read the usage by project")(e);
+    });
     return () => { live = false; };
   }, [days, nonce]);
   const short_of = days !== null && usage?.since && usage.since > lastDays(days)[0] ? usage.since : null;
@@ -514,10 +520,12 @@ export function UsageTab() {
   const [history, setHistory] = useState<UsageHistory | null>(null);
   const [lifetime, setLifetime] = useState<LifetimeUsage | null>(null);
   const [nonce, setNonce] = useState(0);
+  const [error, setError] = useState<unknown>(null);
 
   useEffect(() => {
-    api.usageTrends().then(setTrends).catch(() => setTrends({}));
-    api.usageHistory(30).then(setHistory).catch(() => setHistory({ since: null, plans: {}, daily: [] }));
+    setError(null);
+    api.usageTrends().then(setTrends).catch(setError);
+    api.usageHistory(30).then(setHistory).catch(setError);
     api.lifetimeTokenUsage().then(setLifetime).catch(() => setLifetime(null));
   }, [nonce]);
   const spend = useMemo(() => (history?.daily.length ? tokensChart(history.daily) : null), [history]);
@@ -525,6 +533,12 @@ export function UsageTab() {
   const clis = Object.entries(trends ?? {});
   const days = [...(history?.daily ?? [])].reverse();
 
+  if (error && (!trends || !history)) return (
+    <div className="flex items-start gap-2">
+      <ErrorNote error={error} context="Couldn't read your usage" />
+      <button onClick={() => setNonce((n) => n + 1)} className="shrink-0 text-xs text-[var(--color-accent)] hover:underline">Try again</button>
+    </div>
+  );
   if (!trends || !history) return null; // both are read from this computer: a frame or two, and nothing moves once drawn
 
   // Plans lead for someone on one; for everyone else what the app used does.

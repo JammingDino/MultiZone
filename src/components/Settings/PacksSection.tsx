@@ -81,6 +81,7 @@ export function PacksSection() {
   async function stage(pack: Pack) {
     setResult(null);
     setMsg(null);
+    setPending(null); // or the pack before stays up to install when this one can't be read
     try {
       setPending({ pack, preview: await api.previewPack(pack) });
     } catch (e) {

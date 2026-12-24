@@ -1,4 +1,4 @@
-import { useEffect, useState, type ReactNode } from "react";
+import { useEffect, useRef, useState, type ReactNode } from "react";
 import { ChevronDown, Search } from "lucide-react";
 import type { ApprovalCategory, ApprovalPolicy } from "@/lib/types";
 import { rovingKeyDown, rovingTab } from "@/lib/keyboard";
@@ -262,14 +262,18 @@ export function ApprovalCategoryGrid({
   compact,
 }: {
   value: ApprovalPolicy;
-  onChange: (next: ApprovalPolicy) => void;
+  /** `apply` makes the same change to the policy as it is by then, where another choice may still be on its way. */
+  onChange: (next: ApprovalPolicy, apply: (now: ApprovalPolicy) => ApprovalPolicy) => void;
   compact?: boolean;
 }) {
   function set(cat: ApprovalCategory, next: boolean | undefined) {
-    const categories = { ...value.categories };
-    if (next === undefined) delete categories[cat];
-    else categories[cat] = next;
-    onChange({ ...value, categories });
+    const apply = (now: ApprovalPolicy) => {
+      const categories = { ...now.categories };
+      if (next === undefined) delete categories[cat];
+      else categories[cat] = next;
+      return { ...now, categories };
+    };
+    onChange(apply(value), apply);
   }
 
   return (
@@ -371,6 +375,34 @@ export function NumberField({
   );
 }
 
+/**
+ * A plain number box: it shows what is typed, and saves it once it is in range. Brought into range as it was typed, "25"
+ * became 45 (the 2 was put up to 4 first). Leaving the box brings it into range; left empty, it goes back to what it was.
+ */
+export function NumberInput({ value, min, max = Infinity, onCommit, ...rest }: {
+  value: number;
+  min: number;
+  max?: number;
+  onCommit: (v: number) => void;
+} & Omit<React.ComponentProps<"input">, "value" | "min" | "max" | "type" | "onChange" | "onBlur">) {
+  const read = (text: string) => (text.trim() ? Math.round(Number(text)) : NaN);
+  const field = useTyped(String(value), (text) => { const n = read(text); if (n >= min && n <= max) onCommit(n); });
+  return (
+    <input
+      {...rest}
+      {...field}
+      type="number"
+      min={min}
+      max={Number.isFinite(max) ? max : undefined}
+      onBlur={() => {
+        const n = read(field.value);
+        if (n < min || n > max) onCommit(Math.min(max, Math.max(min, n)));
+        field.onBlur();
+      }}
+    />
+  );
+}
+
 export function Field({ label, children }: { label: string; children: React.ReactNode }) {
   return (
     <label className="mb-2 block">
@@ -391,6 +423,26 @@ export function SliderRow({
   label: string; value: number; min: number; max: number; step: number; display: string;
   onChange: (v: number) => void;
 }) {
+  // The thumb stays where it was put while that is saved: a setting comes back a moment later, and until then each step
+  // began again from the old value. One save at a time, and only the newest.
+  const [held, setHeld] = useState<number | null>(null);
+  const next = useRef<number | null>(null), saving = useRef(false);
+  async function move(v: number) {
+    setHeld(v);
+    next.current = v;
+    if (saving.current) return;
+    saving.current = true;
+    try {
+      while (next.current !== null) {
+        const to = next.current;
+        next.current = null;
+        await onChange(to);
+      }
+    } finally {
+      saving.current = false;
+      setHeld(null);
+    }
+  }
   return (
     <div>
       <div className="mb-1 flex items-center justify-between text-xs text-[var(--color-text-muted)]">
@@ -402,8 +454,8 @@ export function SliderRow({
         min={min}
         max={max}
         step={step}
-        value={value}
-        onChange={(e) => onChange(parseFloat(e.target.value))}
+        value={held ?? value}
+        onChange={(e) => void move(parseFloat(e.target.value))}
         aria-label={label}
         aria-valuetext={display}
         className="w-full"

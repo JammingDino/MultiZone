@@ -156,7 +156,7 @@ export function SkillsTab() {
                   {s.description && <ClampText text={s.description} className="mt-0.5 text-xs text-[var(--color-text-muted)]" />}
                 </div>
                 <div className="mz-fold-acts">
-                  <span title={s.enabled ? "On. Click to stop agents using it" : "Off. Click to let agents use it"} className="flex"><Toggle checked={s.enabled} onChange={() => toggle(s)} label={`${s.name} enabled`} /></span>
+                  <span title={s.enabled ? "On. Click to stop agents using it" : "Off. Click to let agents use it"} className="flex"><Toggle checked={s.enabled} onChange={() => toggle(s).catch(reportError("Couldn't change the skill"))} label={`${s.name} enabled`} /></span>
                   <button onClick={() => { setCreating(null); setEditing(s); }} aria-label={`Edit ${s.name}`} className="rounded px-2 py-0.5 text-2xs text-[var(--color-text-muted)] hover:bg-[var(--color-panel-hover)]">Edit</button>
                   <button onClick={() => setAskDelete(s)} className="rounded p-1 text-[var(--color-text-muted)] hover:text-[var(--color-danger-ink)]" title="Delete" aria-label={`Delete ${s.name}`}>
                     <Trash2 size={12} />
@@ -200,11 +200,10 @@ function SkillPacksSection() {
   }, [refreshSkillPacks]);
 
   async function togglePack(pack: SkillPack) {
-    const disabled = appSettings.disabledSkillPacks ?? [];
-    const next = pack.enabled
-      ? [...disabled, pack.name]
-      : disabled.filter((n) => n.toLowerCase() !== pack.name.toLowerCase());
-    await setAppSettings({ disabledSkillPacks: next });
+    await setAppSettings(({ disabledSkillPacks }) => {
+      const others = (disabledSkillPacks ?? []).filter((n) => n.toLowerCase() !== pack.name.toLowerCase());
+      return { disabledSkillPacks: pack.enabled ? [...others, pack.name] : others };
+    });
     await refreshSkillPacks();
   }
 
@@ -212,12 +211,12 @@ function SkillPacksSection() {
     const selected = await open({ directory: true, multiple: false });
     if (typeof selected !== "string") return;
     if (extraDirs.some((d) => d === selected)) return;
-    await setAppSettings({ skillPackDirs: [...extraDirs, selected] });
+    await setAppSettings((s) => ({ skillPackDirs: [...(s.skillPackDirs ?? []), selected] }));
     await refreshSkillPacks();
   }
 
   async function removeFolder(dir: string) {
-    await setAppSettings({ skillPackDirs: extraDirs.filter((d) => d !== dir) });
+    await setAppSettings((s) => ({ skillPackDirs: (s.skillPackDirs ?? []).filter((d) => d !== dir) }));
     await refreshSkillPacks();
   }
 
@@ -225,7 +224,7 @@ function SkillPacksSection() {
     navigator.clipboard.writeText(text).then(() => {
       setCopied(key);
       setTimeout(() => setCopied((c) => (c === key ? null : c)), 1500);
-    });
+    }, reportError("Couldn't copy"));
   }
 
   // The install line is the whole point of the help panel, so it carries the
@@ -311,7 +310,7 @@ function SkillPacksSection() {
               <Folder size={11} className="shrink-0" />
               <MiddlePath path={dir} className="flex-1" />
               <button
-                onClick={() => removeFolder(dir)}
+                onClick={() => removeFolder(dir).catch(reportError("Couldn't load skill packs"))}
                 className="ml-auto shrink-0 rounded p-1 hover:text-[var(--color-danger-ink)]"
                 title="Stop looking in this folder"
               >
@@ -349,7 +348,7 @@ function SkillPacksSection() {
                   <MiddlePath path={pack.dir} className="mt-1 block text-2xs text-[var(--color-text-muted)]" />
                 </div>
                 <div className="mz-fold-acts">
-                  <span title={pack.enabled ? "On. Click to stop agents using it" : "Off. Click to let agents use it"} className="flex"><Toggle checked={pack.enabled} onChange={() => togglePack(pack)} label={`${pack.name} enabled`} /></span>
+                  <span title={pack.enabled ? "On. Click to stop agents using it" : "Off. Click to let agents use it"} className="flex"><Toggle checked={pack.enabled} onChange={() => togglePack(pack).catch(reportError("Couldn't load skill packs"))} label={`${pack.name} enabled`} /></span>
                   <button
                     onClick={() => api.openPath(pack.dir).catch(reportError("Couldn't open the folder"))}
                     className="rounded p-1 text-[var(--color-text-muted)] hover:text-[var(--color-accent)]"

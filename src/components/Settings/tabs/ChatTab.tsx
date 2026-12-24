@@ -9,7 +9,7 @@ import { useApp } from "@/store/app";
 import { ToggleRow } from "@/components/common/Toggle";
 import { More } from "@/components/common/ClampText";
 import { resolveBaseProvider } from "@/lib/baseZone";
-import { ApprovalCategoryGrid, NumberField, OptionCards, PrefixList, SettingSelect } from "../controls";
+import { ApprovalCategoryGrid, NumberField, NumberInput, OptionCards, PrefixList, SettingSelect } from "../controls";
 import { useZoneModel } from "@/lib/useZoneModel";
 import { PromptSectionDefaults } from "@/components/Zones/FirstRequest";
 import { QuickAssistantSection } from "../QuickAssistant";
@@ -17,6 +17,7 @@ import { isPhoneApp } from "@/lib/remote/phone";
 import { IS_MAC } from "@/lib/shortcuts";
 import { ReviewerModel } from "@/components/common/ReviewerModel";
 import { TypedInput } from "@/components/common/Typed";
+import { reportError } from "@/lib/reportError";
 
 /** A setting that is one number: its name and line on the left, the field on the right; stacked on a phone. */
 const ONE_NUMBER = "grid grid-cols-[minmax(0,1fr)_auto] items-center gap-x-6 narrow:block [&>p]:mb-0 narrow:[&>p]:mb-3 [&>:last-child]:col-start-2 [&>:last-child]:row-span-2 [&>:last-child]:row-start-1 [&>:last-child]:w-64";
@@ -232,7 +233,7 @@ export function ChatTab() {
             <span className="text-xs text-[var(--color-text-muted)]">Monday notice of last week</span>
             <span className="flex items-center gap-2">
               <input type="checkbox" checked={appSettings.goalWeeklySummary} onChange={(e) => setAppSettings({ goalWeeklySummary: e.target.checked })} aria-label="Send a weekly goals summary" />
-              <input type="time" disabled={!appSettings.goalWeeklySummary} value={appSettings.goalWeeklyAt} onChange={(e) => e.target.value && setAppSettings({ goalWeeklyAt: e.target.value })}
+              <TypedInput type="time" disabled={!appSettings.goalWeeklySummary} value={appSettings.goalWeeklyAt} onSave={(goalWeeklyAt) => goalWeeklyAt && setAppSettings({ goalWeeklyAt })}
                 className="rounded-md border border-[var(--color-border)] bg-[var(--color-bg)] px-2 py-1 text-sm disabled:opacity-50" aria-label="Weekly summary time" />
             </span>
           </label>
@@ -350,7 +351,7 @@ export function ApprovalsTab() {
         <p className="mb-3 text-xs text-[var(--color-text-muted)]">Default follows the level above.</p>
         <ApprovalCategoryGrid
           value={appSettings.approvals}
-          onChange={(approvals) => setAppSettings({ approvals })}
+          onChange={(_, apply) => setAppSettings((s) => ({ approvals: apply(s.approvals) }))}
         />
       </section>
       <section>
@@ -434,18 +435,12 @@ export function AgentsTab() {
           At this many the model wraps up. You can ask it to go on.
         </p>
         <div className="flex items-center gap-3">
-          <input
-            type="number"
+          <NumberInput
             aria-label="Most steps in an answer"
             min={4}
             max={1000}
             value={appSettings.maxToolSteps}
-            onChange={(e) => {
-              const n = Number(e.target.value);
-              if (Number.isFinite(n)) {
-                setAppSettings({ maxToolSteps: Math.min(1000, Math.max(4, Math.round(n))) });
-              }
-            }}
+            onCommit={(maxToolSteps) => setAppSettings({ maxToolSteps })}
             className="w-24 rounded border border-[var(--color-border)] bg-[var(--color-panel)] px-2 py-1.5 text-sm"
           />
           <span className="text-xs text-[var(--color-text-muted)]">steps (4 to 1000)</span>
@@ -457,15 +452,11 @@ export function AgentsTab() {
           A command is stopped after this long. Stop ends one at any time.
         </p>
         <div className="flex items-center gap-3">
-          <input
-            type="number"
+          <NumberInput
             min={0}
             aria-label="Longest command, in minutes"
             value={Math.round(appSettings.bashMaxTimeoutSecs / 60)}
-            onChange={(e) => {
-              const n = Number(e.target.value);
-              if (Number.isFinite(n)) setAppSettings({ bashMaxTimeoutSecs: Math.max(0, Math.round(n)) * 60 });
-            }}
+            onCommit={(n) => setAppSettings({ bashMaxTimeoutSecs: n * 60 })}
             className="w-24 rounded border border-[var(--color-border)] bg-[var(--color-panel)] px-2 py-1.5 text-sm"
           />
           <span className="text-xs text-[var(--color-text-muted)]">minutes (0 is no limit)</span>
@@ -497,17 +488,13 @@ export function AgentsTab() {
           <More className="mt-1">It then tries again or fails. Local models get longer for long prompts. Your own chats keep waiting.</More>
         </div>
         <div className="flex items-center gap-3">
-          <input
-            type="number"
+          <NumberInput
             min={0}
             max={240}
             step={1}
             aria-label="Give up on a quiet model after, in minutes"
             value={appSettings.unattendedSilenceMinutes}
-            onChange={(e) => {
-              const n = Number(e.target.value);
-              if (Number.isFinite(n)) setAppSettings({ unattendedSilenceMinutes: Math.min(240, Math.max(0, Math.round(n))) });
-            }}
+            onCommit={(unattendedSilenceMinutes) => setAppSettings({ unattendedSilenceMinutes })}
             className="w-24 rounded border border-[var(--color-border)] bg-[var(--color-panel)] px-2 py-1.5 text-sm"
           />
           <span className="text-xs text-[var(--color-text-muted)]">minutes (0 waits for ever)</span>
@@ -600,16 +587,12 @@ export function AgentsTab() {
           Past this size the model stops seeing the oldest messages. You still do. 0 is off.
         </p>
         <div className="flex items-center gap-3">
-          <input
-            type="number"
+          <NumberInput
             aria-label="Rolling context"
             min={0}
             step={4000}
             value={appSettings.rollingContextTokens}
-            onChange={(e) => {
-              const n = Math.round(Number(e.target.value));
-              if (Number.isFinite(n)) setAppSettings({ rollingContextTokens: Math.max(0, n) });
-            }}
+            onCommit={(rollingContextTokens) => setAppSettings({ rollingContextTokens })}
             className="w-28 rounded border border-[var(--color-border)] bg-[var(--color-panel)] px-2 py-1.5 text-sm"
           />
           <span className="text-xs text-[var(--color-text-muted)]">tokens</span>
@@ -623,30 +606,22 @@ export function AgentsTab() {
         <div className="mb-2 flex flex-wrap items-center gap-3 text-xs text-[var(--color-text-muted)]">
           <label className="flex items-center gap-2">
             Keep
-            <input
-              type="number"
+            <NumberInput
               min={100}
               step={100}
               value={appSettings.smartCompact.outputChars}
-              onChange={(e) => {
-                const n = Math.round(Number(e.target.value));
-                if (Number.isFinite(n)) setAppSettings((s) => ({ smartCompact: { ...s.smartCompact, outputChars: Math.max(100, n) } }));
-              }}
+              onCommit={(outputChars) => setAppSettings((s) => ({ smartCompact: { ...s.smartCompact, outputChars } }))}
               className="w-24 rounded border border-[var(--color-border)] bg-[var(--color-panel)] px-2 py-1.5 text-sm text-[var(--color-text)]"
             />
             characters of each old tool result
           </label>
           <label className="flex items-center gap-2">
             Hide tool inputs over
-            <input
-              type="number"
+            <NumberInput
               min={100}
               step={50}
               value={appSettings.smartCompact.inputChars}
-              onChange={(e) => {
-                const n = Math.round(Number(e.target.value));
-                if (Number.isFinite(n)) setAppSettings((s) => ({ smartCompact: { ...s.smartCompact, inputChars: Math.max(100, n) } }));
-              }}
+              onCommit={(inputChars) => setAppSettings((s) => ({ smartCompact: { ...s.smartCompact, inputChars } }))}
               className="w-20 rounded border border-[var(--color-border)] bg-[var(--color-panel)] px-2 py-1.5 text-sm text-[var(--color-text)]"
             />
             characters
@@ -671,18 +646,12 @@ export function AgentsTab() {
         <h3 className="mb-1 text-sm font-medium">Chat token limit</h3>
         <p className="mb-3 text-xs text-[var(--color-text-muted)]">A chat and its sub-agents stop here. 0 is off.</p>
         <div className="flex items-center gap-3">
-          <input
-            type="number"
+          <NumberInput
             aria-label="Chat token limit"
             min={0}
             step={100000}
             value={appSettings.maxSessionTokens}
-            onChange={(e) => {
-              const n = Number(e.target.value);
-              if (Number.isFinite(n)) {
-                setAppSettings({ maxSessionTokens: Math.max(0, Math.round(n)) });
-              }
-            }}
+            onCommit={(maxSessionTokens) => setAppSettings({ maxSessionTokens })}
             className="w-32 rounded border border-[var(--color-border)] bg-[var(--color-panel)] px-2 py-1.5 text-sm"
           />
           <span className="text-xs text-[var(--color-text-muted)]">
@@ -750,17 +719,12 @@ export function AgentsTab() {
         <h3 className="mb-1 text-sm font-medium">Repository map</h3>
         <p className="mb-3 text-xs text-[var(--color-text-muted)]">The project's key definitions, for zones with file tools.</p>
         <label className="flex items-center gap-2 text-xs">
-          <input
-            type="number"
+          <NumberInput
             min={0}
             max={8000}
             step={250}
             value={appSettings.repoMapTokens}
-            onChange={(e) =>
-              setAppSettings({
-                repoMapTokens: Math.max(0, Math.min(8000, Number(e.target.value) || 0)),
-              })
-            }
+            onCommit={(repoMapTokens) => setAppSettings({ repoMapTokens })}
             className="w-24 rounded border border-[var(--color-border)] bg-[var(--color-bg)] px-2 py-1.5 text-sm outline-none focus:border-[var(--color-accent)]"
           />
           <span className="text-[var(--color-text-muted)]">tokens (0 is off)</span>
@@ -867,7 +831,7 @@ function KeptBrowserProfiles() {
               {p.inUse ? " · open now" : ""}
             </span>
             <button
-              onClick={() => { void browserWipeProfile(p.zoneId).then(load); }}
+              onClick={() => { void browserWipeProfile(p.zoneId).catch(reportError("Couldn't wipe the profile")).then(load); }}
               className="shrink-0 rounded border border-[var(--color-border)] px-2 py-0.5 hover:bg-[var(--color-panel-hover)]"
             >
               Wipe

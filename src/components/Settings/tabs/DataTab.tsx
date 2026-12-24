@@ -19,6 +19,7 @@ import type { CheckpointUsage, DbStats, LifetimeUsage, Provider } from "@/lib/ty
 import { formatBytes, formatCount, formatTokens } from "@/lib/format";
 import { errorText } from "@/lib/errors";
 import { reportError } from "@/lib/reportError";
+import { oneAtATime } from "@/lib/oneAtATime";
 import { CheckLine, NumberField, PickList } from "../controls";
 import { IDLE_CHOICES, idleMinutes, useChatLocks } from "@/lib/chatLock";
 import { PRIMARY_ACTION } from "@/lib/chrome";
@@ -98,6 +99,7 @@ export function DataTab() {
     if (typeof selected !== "string") return;
     setImportBusy(true);
     setImportMsg(null);
+    setMirrorMsg(null); // they share a line
     try {
       const chat = await api.importChatFromMarkdown(selected);
       await refreshChats();
@@ -300,9 +302,8 @@ export function DataTab() {
               onClick={() =>
                 api
                   .deleteOldMirrorCopies(oldMirror.dir)
-                  .then((n) => setMirrorMsg(`Deleted ${n} file${n === 1 ? "" : "s"} from the old folder.`))
+                  .then((n) => { setMirrorMsg(`Deleted ${n} file${n === 1 ? "" : "s"} from the old folder.`); setOldMirror(null); })
                   .catch(reportError("Couldn't delete the old copies"))
-                  .finally(() => setOldMirror(null))
               }
               className="rounded border border-[var(--color-danger)]/50 px-2 py-1 text-[var(--color-danger-ink)] hover:bg-[var(--color-danger)]/10"
             >
@@ -725,6 +726,7 @@ function ChatLocksSection() {
     }
   }
 
+  const [one] = useState(oneAtATime); // a second press asked for the password the first one had just set
   const canSave = next.length > 0 && next === confirm && (!appPasswordSet || current.length > 0);
   return (
     <section data-search="password|encrypted|idle|tray">
@@ -765,11 +767,11 @@ function ChatLocksSection() {
         <input type="password" value={next} onChange={(e) => setNext(e.target.value)} placeholder={appPasswordSet ? "New app password" : "App password"} aria-label="New app password" className={field} />
         <input type="password" value={confirm} onChange={(e) => setConfirm(e.target.value)} placeholder="Type it again" aria-label="Confirm app password" className={field} />
         <div className="flex gap-2">
-          <button disabled={!canSave} onClick={() => save(false)} className={`rounded px-3 py-1 text-xs ${PRIMARY_ACTION}`}>
+          <button disabled={!canSave} onClick={() => one(() => save(false))} className={`rounded px-3 py-1 text-xs ${PRIMARY_ACTION}`}>
             {appPasswordSet ? "Change app password" : "Set app password"}
           </button>
           {appPasswordSet && (
-            <button disabled={!current} onClick={() => save(true)} className="rounded border border-[var(--color-border)] px-3 py-1 text-xs hover:border-[var(--color-danger)] hover:text-[var(--color-danger-ink)] disabled:opacity-50">
+            <button disabled={!current} onClick={() => one(() => save(true))} className="rounded border border-[var(--color-border)] px-3 py-1 text-xs hover:border-[var(--color-danger)] hover:text-[var(--color-danger-ink)] disabled:opacity-50">
               Remove
             </button>
           )}

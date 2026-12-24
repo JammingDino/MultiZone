@@ -1,5 +1,6 @@
 import { useEffect, useState } from "react";
 import { useEditForm } from "@/lib/useEditForm";
+import { useKept } from "@/lib/kept";
 import { useConfirmDelete } from "@/components/common/ConfirmDelete";
 import { Brain, ChevronDown, ChevronRight, FolderPlus, Pin, Plus, PinOff, Trash2 } from "lucide-react";
 import { EmptyState } from "@/components/common/EmptyState";
@@ -35,7 +36,7 @@ export function MemoryTab() {
   useEffect(() => { look(now).catch(() => {}); }, [memories]); // eslint-disable-line react-hooks/exhaustive-deps
   const [collapsed, setCollapsed] = useState<Set<string>>(new Set());
   const [query, setQuery] = useState("");
-  const [adding, setAdding] = useState<string | null>(null);
+  const [adding, setAdding] = useKept<string | null>("memory.new", null);
   // Search runs server-side, with the same word matching recall uses, so what
   // it finds is what a message about those words would bring in.
   const [found, setFound] = useState<Memory[] | null>(null);
@@ -366,7 +367,7 @@ export function MemoryTab() {
             <textarea value={draft.content} onChange={(e) => edit((d) => ({ ...d, content: e.target.value }))} rows={3} aria-label="Memory" className="w-full rounded border border-[var(--color-border)] bg-[var(--color-panel)] px-2 py-1.5 text-xs outline-none focus:border-[var(--color-accent)]" />
             <GoneNote show />
             <div className="flex justify-end gap-1">
-              <button onClick={() => saveEdit().catch(reportError("Couldn't save the memory"))} className={`${textBtn} coarse:min-h-11 text-[var(--color-accent)]`}>Save as new</button>
+              <button onClick={() => one(saveEdit).catch(reportError("Couldn't save the memory"))} className={`${textBtn} coarse:min-h-11 text-[var(--color-accent)]`}>Save as new</button>
               <button onClick={() => setForm(null)} className={`${textBtn} coarse:min-h-11 text-[var(--color-text-muted)]`}>Cancel</button>
             </div>
           </div>
@@ -387,7 +388,7 @@ export function MemoryTab() {
                     </h4>
                     {!found && (
                       <button
-                        onClick={() => newTopic(g.memories[0]).catch(reportError("Couldn't add the topic"))}
+                        onClick={() => one(() => newTopic(g.memories[0])).catch(reportError("Couldn't add the topic"))}
                         className={`${textBtn} flex items-center gap-1 text-[var(--color-text-muted)]`}
                         title="Add a topic"
                       >
