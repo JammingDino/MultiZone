@@ -41,7 +41,7 @@ export function HelpModal({ topic, onClose }: { topic: string | null; onClose: (
                   <ChevronRight size={14} className={`text-[var(--color-text-muted)] transition-transform duration-150 ${isOpen ? "rotate-90" : ""}`} />
                 </button>
                 {isOpen && (
-                  <div className="whitespace-pre-line px-3 pb-3 text-[0.8125rem] leading-relaxed text-[var(--color-text-muted)]">{t.body}</div>
+                  <div className="whitespace-pre-line px-3 pb-3 text-[0.8125rem] leading-relaxed text-[var(--color-text-muted)]">{t.body.split("**").map((part, i) => (i % 2 ? <b key={i} className="font-medium text-[var(--color-text)]">{part}</b> : part))}</div>
                 )}
               </section>
               );

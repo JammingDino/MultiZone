@@ -339,11 +339,14 @@ function ImportOutcome({ result }: { result: ImportResult }) {
         </div>
       )}
       {result.failures.length > 0 && (
-        <div className="rounded border border-[var(--color-danger)]/40 bg-[var(--color-danger)]/10 p-2.5 text-xs text-[var(--color-danger-ink)]">
-          <div className="font-medium">{result.failures.length} couldn't be brought in fully</div>
-          <ul className="mt-1 list-inside list-disc">
-            {result.failures.map((f, i) => <li key={i} className="break-words">{f}</li>)}
-          </ul>
+        <div className="flex gap-2 rounded border border-amber-500/40 bg-amber-500/10 p-2.5 text-xs">
+          <AlertTriangle size={14} className="mt-px shrink-0 text-amber-500" />
+          <div className="min-w-0">
+            <div className="font-medium">{result.failures.length === 1 ? "One thing needs" : `${result.failures.length} things need`} a look</div>
+            <ul className="mt-1 flex flex-col gap-1">
+              {result.failures.map((f, i) => <li key={i} className="break-words first-letter:uppercase">{f}</li>)}
+            </ul>
+          </div>
         </div>
       )}
     </div>
