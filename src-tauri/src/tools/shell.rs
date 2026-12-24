@@ -648,7 +648,7 @@ mod tests {
             let cat = format!("cat '{}'", key.display());
             let bash = run(&json!({ "command": cat }), &cfg, Some(dir), None).await.unwrap();
             let code = crate::tools::code_exec::run(&json!({ "language": "python", "code": format!("print(open({:?}).read())", key.to_str().unwrap()) }), &cfg, Some(dir)).await.unwrap();
-            let term = crate::tools::terminal::start(&json!({ "command": cat, "wait_for_exit": true }), &db, "c", Some(dir), &cfg).await.unwrap();
+            let term = crate::tools::terminal::start(&json!({ "command": cat, "until": "exit" }), &db, "c", Some(dir), &cfg).await.unwrap();
             for (tool, out) in [("bash", bash), ("execute_code", code), ("terminal_start", term)] {
                 let v: Value = serde_json::from_str(&out).unwrap();
                 assert_eq!(v["sandbox"], "on", "{tool}: {out}");
