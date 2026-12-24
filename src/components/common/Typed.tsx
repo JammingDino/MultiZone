@@ -22,3 +22,12 @@ export function TypedInput({ value, onSave, ...rest }: { value: string; onSave: 
 export function TypedLines({ value, onSave, ...rest }: { value: string[]; onSave: (lines: string[]) => void } & Omit<React.ComponentProps<"textarea">, "value" | "onChange" | "onBlur">) {
   return <textarea {...rest} {...useTyped(value.join("\n"), (text) => onSave(text.split("\n").map((s) => s.trim()).filter(Boolean)))} />;
 }
+
+/** A box saved when it is left. Until then it shows what is typed; otherwise the setting, which may change elsewhere. */
+export function LeftInput({ value, onSave, ...rest }: { value: string; onSave: (text: string) => void } & Omit<React.ComponentProps<"input">, "value" | "onChange" | "onBlur">) {
+  const [typed, setTyped] = useState<string | null>(null);
+  return <input {...rest} value={typed ?? value} onChange={(e) => setTyped(e.target.value)} onBlur={() => {
+    if (typed !== null && typed.trim() !== value) onSave(typed.trim());
+    setTyped(null);
+  }} />;
+}

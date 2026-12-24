@@ -1,6 +1,7 @@
 import { openConnections } from "@/lib/connections";
-import { useEffect, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import { useApp } from "@/store/app";
+import { LeftInput } from "@/components/common/Typed";
 import { ToggleRow } from "@/components/common/Toggle";
 import { DEFAULT_APP_SETTINGS, type BrainSetting } from "@/lib/types";
 import { optedOut, setOptout, loadOptouts } from "@/lib/everything";
@@ -16,11 +17,14 @@ function MailSources() {
   const [list, setList] = useState<BrainMailSource[] | null>(null);
   const load = () => void api.brainMailSources().then(setList).catch(reportError("Couldn't read the mailboxes"));
   useEffect(load, []);
+  const last = useRef<Promise<unknown>>(Promise.resolve());
   const save = (m: BrainMailSource, patch: Partial<BrainMailSource>) => {
-    const n = { ...m, ...patch };
-    // Shown at once: a second change is made to this one, not to the row as it was.
-    setList((l) => l?.map((x) => (x.id === n.id ? n : x)) ?? l);
-    void api.brainMailSetSource({ id: n.id, enabled: n.enabled, folder: n.folder, fromDate: n.fromDate, facts: n.facts }).catch(reportError("Couldn't change it")).then(load);
+    setList((l) => l?.map((x) => (x.id === m.id ? { ...x, ...patch } : x)) ?? l); // shown at once
+    // A mailbox is saved whole, so the change goes onto it as stored by then, after the change before it.
+    const mine = last.current = last.current.then(async () => {
+      const n = { ...((await api.brainMailSources()).find((x) => x.id === m.id) ?? m), ...patch };
+      await api.brainMailSetSource({ id: n.id, enabled: n.enabled, folder: n.folder, fromDate: n.fromDate, facts: n.facts });
+    }).catch(reportError("Couldn't change it")).then(() => { if (last.current === mine) load(); });
   };
   return (
     <div data-testid="everything-mail-settings">
@@ -33,11 +37,11 @@ function MailSources() {
             <div className="mt-2 grid grid-cols-2 narrow:grid-cols-1 gap-2">
               <label className="block">
                 <div className="mb-1 text-2xs text-[var(--color-text-muted)]">{m.kind === "gmail" ? "Label (empty: all mail)" : "Folder"}</div>
-                <input className="input" defaultValue={m.folder ?? ""} placeholder={m.defaultFolder || "all mail"} onBlur={(e) => e.target.value.trim() !== (m.folder ?? "") && save(m, { folder: e.target.value.trim() || null })} />
+                <LeftInput className="input" value={m.folder ?? ""} placeholder={m.defaultFolder || "all mail"} onSave={(folder) => save(m, { folder: folder || null })} />
               </label>
               <label className="block">
                 <div className="mb-1 text-2xs text-[var(--color-text-muted)]">Only mail from</div>
-                <input type="date" className="input" defaultValue={dayInput(m.fromDate)} onBlur={(e) => e.target.value !== dayInput(m.fromDate) && save(m, { fromDate: e.target.value ? Date.parse(`${e.target.value}T00:00`) : null })} />
+                <LeftInput type="date" className="input" value={dayInput(m.fromDate)} onSave={(day) => save(m, { fromDate: day ? Date.parse(`${day}T00:00`) : null })} />
               </label>
               <div className="col-span-2 narrow:col-span-1">
                 <ToggleRow label="Find decisions in this mail" description="Sends each new message from the last 14 days to the model above, as many an hour as chats. Off by default." checked={m.facts} onChange={(v) => save(m, { facts: v })} />
@@ -80,8 +84,8 @@ export function EverythingSettings() {
         </label>
         <label className="block">
           <div className="mb-1 text-2xs text-[var(--color-text-muted)]">Embedding model</div>
-          <input className="input" defaultValue={b.embedModel ?? ""} placeholder="e.g. nomic-embed-text" disabled={!b.embedProviderId}
-            onBlur={(e) => e.target.value.trim() !== (b.embedModel ?? "") && save({ embedModel: e.target.value.trim() || null })} />
+          <LeftInput className="input" value={b.embedModel ?? ""} placeholder="e.g. nomic-embed-text" disabled={!b.embedProviderId}
+            onSave={(model) => save({ embedModel: model || null })} />
         </label>
       </div>
       <p className="text-2xs text-[var(--color-text-muted)]">Uses only a model on this computer or your network, never a cloud service. Changing it reads everything again.</p>
@@ -97,8 +101,8 @@ export function EverythingSettings() {
           </label>
           <label className="block">
             <div className="mb-1 text-2xs text-[var(--color-text-muted)]">Model</div>
-            <input className="input" defaultValue={b.extractModel ?? ""} placeholder="The provider's default" disabled={!b.extractProviderId}
-              onBlur={(e) => e.target.value.trim() !== (b.extractModel ?? "") && save({ extractModel: e.target.value.trim() || null })} />
+            <LeftInput className="input" value={b.extractModel ?? ""} placeholder="The provider's default" disabled={!b.extractProviderId}
+              onSave={(model) => save({ extractModel: model || null })} />
           </label>
         </div>
       )}
