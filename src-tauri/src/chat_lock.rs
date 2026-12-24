@@ -1990,10 +1990,9 @@ mod tests {
             lock_as_asked(&db, "chg", Some("one".into())).await.unwrap();
             assert!(unlock_as(&db, &me, "chg", "one").await.unwrap());
             // The keys can't be written.
-            sqlx::query("CREATE TRIGGER full BEFORE UPDATE OF lock_public ON chats BEGIN SELECT RAISE(ABORT, 'full'); END").execute(&db).await.unwrap();
-            set_app_password(&db, None, Some("app".into())).await.unwrap();
+            let full = "CREATE TRIGGER full BEFORE UPDATE OF lock_public ON chats BEGIN SELECT RAISE(ABORT, 'full'); END";
+            sqlx::query(full).execute(&db).await.unwrap();
             assert!(lock_as_asked(&db, "chg", Some("two".into())).await.is_err());
-            assert!(lock_as_asked(&db, "chg", None).await.is_err());
             sqlx::query("DROP TRIGGER full").execute(&db).await.unwrap();
             close_everywhere("chg");
             seal_closed(&db, &HashSet::new()).await;
@@ -2001,6 +2000,12 @@ mod tests {
             assert!(!unlock_as(&db, &me, "chg", "two").await.unwrap());
             assert!(unlock_as(&db, &me, "chg", "one").await.unwrap());
             assert_eq!(dump(&db, &dir).await, plain);
+            // The same for the change to the app password.
+            set_app_password(&db, None, Some("app".into())).await.unwrap();
+            sqlx::query(full).execute(&db).await.unwrap();
+            assert!(lock_as_asked(&db, "chg", None).await.is_err());
+            sqlx::query("DROP TRIGGER full").execute(&db).await.unwrap();
+            assert_eq!(lock_root(&db, "chg").await.unwrap().as_deref(), Some("chg"));
             // And both changes, when they can be made.
             lock_as_asked(&db, "chg", Some("two".into())).await.unwrap();
             assert!(unlock_as(&db, &me, "chg", "two").await.unwrap());
