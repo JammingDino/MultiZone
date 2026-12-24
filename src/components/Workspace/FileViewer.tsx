@@ -104,11 +104,15 @@ function unsavedIn(path: string): { modifiedMs: number | null; text: string } | 
  * own CSP. A phone has neither and gets the file's text as a `srcdoc`, which
  * the served UI's CSP keeps from running scripts.
  */
-/** A file's text as a text box holds it: the box drops the \r of a Windows line end, and Save puts it back. */
-const asTyped = (f: FileTextData): FileTextData => ({ ...f, content: f.content.replace(/\r\n/g, "\n") });
+const boxed = (text: string) => text.replace(/\r\n?/g, "\n");
+/**
+ * A file's text as a text box holds it: with "\n" for every line end. Save puts a Windows file's back; an old Mac file's
+ * (a lone "\r", `oldMac`) are put back here.
+ */
+const asTyped = (f: FileTextData) => ({ ...f, content: boxed(f.content), oldMac: f.content.includes("\r") && !f.content.includes("\n") });
 
 export function FileViewer({ path }: { path: string }) {
-  const [file, setFile] = useState<FileTextData | null>(null);
+  const [file, setFile] = useState<ReturnType<typeof asTyped> | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [draft, setDraft] = useState("");
   const [saving, setSaving] = useState(false);
@@ -149,7 +153,7 @@ export function FileViewer({ path }: { path: string }) {
         // Unsaved words from before (the pane moved, the window went narrow, a reload), over the file they were typed in:
         // one that has changed since is refused at Save.
         const kept = unsavedIn(path);
-        const was = kept && kept.text.replace(/\r\n/g, "\n") !== f.content ? kept : null;
+        const was = kept && boxed(kept.text) !== f.content ? kept : null;
         if (kept && !was) keepDraft(`file:${path}`, "");
         setFile(was ? { ...f, modifiedMs: was.modifiedMs } : f);
         setDraft(was?.text ?? f.content);
@@ -180,7 +184,7 @@ export function FileViewer({ path }: { path: string }) {
     setSaving(true);
     setSaveError(null);
     try {
-      const f = asTyped(await api.writeWorkspaceFile(path, draft, over ? null : file.modifiedMs));
+      const f = asTyped(await api.writeWorkspaceFile(path, file.oldMac ? draft.replace(/\n/g, "\r") : draft, over ? null : file.modifiedMs));
       setFile(f);
       // What was typed while it saved stays, as an unsaved change.
       setDraft((d) => (d === draft ? f.content : d));
