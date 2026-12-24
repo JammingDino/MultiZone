@@ -95,3 +95,12 @@ test("a 3D graph is a shaded surface in an open box, far quads first", async () 
   assert.deepEqual(p.axes.map((a) => a.text), ["x", "y", "z"]);
   assert.equal(surface3({ ...g, w: 20 }), null, "too small to draw");
 });
+
+test("powers inside powers are read once each", () => {
+  // At 28 levels the old reader took 2^28 passes: the board froze.
+  const deep = Array.from({ length: 28 }).reduce((s) => `1^(${s})^1`, "1");
+  const t = Date.now();
+  assert.deepEqual(run(deep), ["1"]);
+  assert.ok(Date.now() - t < 2000);
+  assert.deepEqual(run("2^3^2", "2^-3^2", "2^(1+1)^3"), ["512", "0.00195313", "256"]);
+});

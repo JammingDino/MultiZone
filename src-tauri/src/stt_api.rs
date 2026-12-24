@@ -150,6 +150,8 @@ pub async fn transcribe_via_provider(
         api_key.map(|k| !k.is_empty()).unwrap_or(false),
     );
 
+    // Any address: a request to another provider only keeps this computer's server a little longer.
+    let _in_use = crate::local_stt::in_use();
     let mut req = http.post(&url).multipart(form);
     if let Some(key) = api_key {
         if !key.is_empty() {

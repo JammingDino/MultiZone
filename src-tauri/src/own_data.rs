@@ -278,6 +278,8 @@ pub fn read(path: &Path) -> io::Result<Vec<u8>> {
     let kept = || crate::key_guard::shut(path).then(|| format!("{} is in a place where keys or passwords are saved, so the app doesn't read it for agents or keep a copy", path.display()));
     match refuse(path).or_else(kept) {
         Some(w) => Err(io::Error::new(io::ErrorKind::PermissionDenied, w)),
+        // A named pipe or a device would hold the reader for as long as nobody writes to it, or for ever.
+        None if std::fs::metadata(path).is_ok_and(|m| !m.is_file() && !m.is_dir()) => Err(io::Error::new(io::ErrorKind::InvalidInput, "not a regular file")),
         None => std::fs::read(path),
     }
 }

@@ -119,24 +119,32 @@ pub fn voice_print(samples: &[f32]) -> Option<Vec<f64>> {
 
 fn dist(a: &[f64], b: &[f64]) -> f64 { a.iter().zip(b).map(|(x, y)| (x - y).powi(2)).sum::<f64>().sqrt() }
 
-/// Average-linkage clusters of `pts`, cut at `k` groups; labels numbered by first appearance.
-fn cluster(d: &[Vec<f64>], k: usize) -> Vec<usize> {
+/// Average-linkage clusters of the points `d` apart, cut at each number of groups from `most` down to 2; labels numbered by first
+/// appearance. One pass of merges for all the cuts, keeping each group's nearest: a two-hour meeting has some 2,000 segments.
+fn clusters(d: &[Vec<f64>], most: usize) -> Vec<Vec<usize>> {
     let n = d.len();
-    let mut groups: Vec<Vec<usize>> = (0..n).map(|i| vec![i]).collect();
-    while groups.len() > k {
-        let (mut bi, mut bj, mut best) = (0, 1, f64::MAX);
-        for i in 0..groups.len() {
-            for j in i + 1..groups.len() {
-                let avg = groups[i].iter().flat_map(|a| groups[j].iter().map(move |b| d[*a][*b])).sum::<f64>() / (groups[i].len() * groups[j].len()) as f64;
-                if avg < best { best = avg; bi = i; bj = j; }
-            }
+    let mut label: Vec<usize> = (0..n).collect();
+    let mut sum = d.to_vec(); // of the distances between two groups' points
+    let mut size = vec![1usize; n]; // 0: merged into another
+    let nearest = |i: usize, sum: &[Vec<f64>], size: &[usize]| {
+        (0..n).filter(|&j| j != i && size[j] > 0).map(|j| (sum[i][j] / (size[i] * size[j]) as f64, j)).min_by(|a, b| a.0.total_cmp(&b.0)).unwrap_or((f64::MAX, i))
+    };
+    let mut near: Vec<(f64, usize)> = (0..n).map(|i| nearest(i, &sum, &size)).collect();
+    let mut cuts = vec![];
+    for left in (2..=n).rev() {
+        if left <= most { cuts.push(renumber(&label)); }
+        let Some(a) = (0..n).filter(|&i| size[i] > 0).min_by(|&i, &j| near[i].0.total_cmp(&near[j].0)) else { break };
+        let b = near[a].1;
+        for k in 0..n { sum[a][k] += sum[b][k]; sum[k][a] = sum[a][k]; }
+        size[a] += size[b];
+        size[b] = 0;
+        for l in label.iter_mut().filter(|l| **l == b) { *l = a; }
+        // Merging takes no group nearer to another than the nearer of the two was, so only those that pointed at either look again.
+        for i in (0..n).filter(|&i| size[i] > 0) {
+            if i == a || near[i].1 == a || near[i].1 == b { near[i] = nearest(i, &sum, &size); }
         }
-        let g = groups.remove(bj);
-        groups[bi].extend(g);
     }
-    let mut label = vec![0; n];
-    for (gi, g) in groups.iter().enumerate() { for &i in g { label[i] = gi; } }
-    renumber(&label)
+    cuts
 }
 
 /// Labels renumbered 0, 1, 2… in order of first appearance, so the first voice heard is Speaker 1.
@@ -202,6 +210,7 @@ fn pitch_split(pts: &[&Vec<f64>]) -> Option<Vec<usize>> {
 
 /// Splits these prints into distinct voices (labels 0..), or None when they are one voice.
 fn split(pts: &[&Vec<f64>]) -> Option<Vec<usize>> {
+    if pts.len() < 2 { return None; }
     // Standardise each dimension, so no single coefficient's scale decides.
     let dim = pts[0].len();
     let mean: Vec<f64> = (0..dim).map(|c| pts.iter().map(|p| p[c]).sum::<f64>() / pts.len() as f64).collect();
@@ -209,7 +218,7 @@ fn split(pts: &[&Vec<f64>]) -> Option<Vec<usize>> {
     let sd: Vec<f64> = (0..dim).map(|c| (pts.iter().map(|p| (p[c] - mean[c]).powi(2)).sum::<f64>() / pts.len() as f64).sqrt().max(floor(c))).collect();
     let z: Vec<Vec<f64>> = pts.iter().map(|p| (0..dim).map(|c| (p[c] - mean[c]) / sd[c]).collect()).collect();
     let d: Vec<Vec<f64>> = z.iter().map(|a| z.iter().map(|b| dist(a, b)).collect()).collect();
-    let best = (2..=MAX_SPEAKERS.min(pts.len() - 1)).map(|k| { let l = cluster(&d, k); (silhouette(&d, &l), l) }).max_by(|a, b| a.0.total_cmp(&b.0));
+    let best = clusters(&d, MAX_SPEAKERS.min(pts.len() - 1)).into_iter().rev().map(|l| (silhouette(&d, &l), l)).max_by(|a, b| a.0.total_cmp(&b.0));
     let (s, l) = best.filter(|(s, l)| *s >= MIN_SILHOUETTE && min_gap(&z, l) >= MIN_GAP)?;
     tracing::info!("diarise: {} speakers (silhouette {s:.2}, gap {:.1})", l.iter().max().unwrap() + 1, min_gap(&z, &l));
     // A group of one segment is a stray word (a clipped "entitlement."), not a speaker: it joins the nearest other group.
@@ -413,5 +422,22 @@ mod tests {
         let ok: usize = (0..=*got.iter().max().unwrap()).map(|g| (0..4).map(|w| got.iter().zip(&want).filter(|(a, b)| **a == g && **b == w).count()).max().unwrap()).sum();
         eprintln!("PRINTS {:?}", prints.iter().map(|p| p.as_ref().map(|v| v.iter().map(|x| (x * 1000.0).round() / 1000.0).collect::<Vec<_>>())).collect::<Vec<_>>());
         eprintln!("RESULT got {got:?} want {want:?} ({ok}/{})", want.len());
+    }
+
+    #[test]
+    fn a_recording_with_nothing_said_has_no_speakers_to_tell_apart() {
+        assert_eq!(speakers_for(&[]), Vec::<usize>::new());
+        assert_eq!(speakers_for(&[None, None]), [0, 0]);
+    }
+
+    /// About an hour of talk. Two hours took 22 s in a released app.
+    #[test]
+    fn a_long_meeting_is_told_apart_in_a_moment() {
+        let mut s = 7u64;
+        let mut noise = || { s = s.wrapping_mul(6364136223846793005).wrapping_add(1442695040888963407); (s >> 33) as f64 / (1u64 << 31) as f64 - 0.5 };
+        let prints: Vec<_> = (0..900).map(|i| Some((0..28).map(|c| (i % 3 * (c % 3)) as f64 * 12.0 + noise()).collect::<Vec<f64>>())).collect();
+        let t = std::time::Instant::now();
+        assert_eq!(speakers_for(&prints), (0..900).map(|i| i % 3).collect::<Vec<_>>());
+        assert!(t.elapsed().as_secs() < 8, "{:?}", t.elapsed());
     }
 }

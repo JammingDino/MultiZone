@@ -224,8 +224,13 @@ class Parser {
       else if (this.eat("ᵀ")) a = transpose(a);
       else break;
     }
-    if (this.eat("^")) { const neg = this.eat("-"), e = this.powArg(); a = pow(a, neg ? { ...e, v: -e.v } : e); }
-    return a;
+    return this.raised(a);
+  }
+  /** `a`, to the power that follows it if one does; 2^3^2 is 2^(3^2). */
+  private raised(a: Q): Q {
+    if (!this.eat("^")) return a;
+    const neg = this.eat("-"), e = this.raised(this.atom());
+    return pow(a, neg ? { ...e, v: -e.v } : e);
   }
   /** The arguments of a call as raw token runs, split at its top-level commas; the parser moves past its ")". */
   private rawArgs(): Tok[][] {
@@ -294,7 +299,6 @@ class Parser {
     if (xs.length > 8) { more = xs.length - 8; xs = [...xs].sort((p, q) => Math.abs(p) - Math.abs(q)).slice(0, 8).sort((p, q) => p - q); }
     return { v: xs[0]!, d: a.d, ...(xs.length > 1 ? { roots: { name, xs, more } } : {}) };
   }
-  private powArg(): Q { const save = this.i; const a = this.atom(); if (this.is("^")) { this.i = save; return this.pow(); } return a; }
   atom(): Q {
     const t = this.peek();
     if (!t) throw new Error("the sum ends too soon");

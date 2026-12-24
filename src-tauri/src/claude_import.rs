@@ -103,7 +103,7 @@ fn read_agents(dir: &Path, project: Option<&str>, out: &mut Vec<ImportAgent>) {
         }
         if let Ok(text) = std::fs::read_to_string(&p) {
             // Claude Code reads only files with front matter; a README beside them is not an agent.
-            if !text.trim_start().starts_with("---") {
+            if !text.trim_start_matches('\u{feff}').trim_start().starts_with("---") {
                 continue;
             }
             let stem = p.file_stem().and_then(|s| s.to_str()).unwrap_or("agent");
@@ -166,10 +166,14 @@ fn parse_agent(text: &str, fallback: &str, path: &str) -> ImportAgent {
     let field = |key: &str| -> Option<String> {
         let fm = text.strip_prefix('\u{feff}').unwrap_or(text).strip_prefix("---")?;
         let fm = &fm[..fm.find("\n---").unwrap_or(fm.len())];
-        fm.lines().find_map(|l| {
+        let mut lines = fm.lines();
+        let v = lines.find_map(|l| {
             let (k, v) = l.split_once(':')?;
             (k.trim().eq_ignore_ascii_case(key)).then(|| v.trim().trim_matches(['"', '\'']).to_string())
-        })
+        })?;
+        if !v.is_empty() { return Some(v); }
+        // A list, one item to a line under it.
+        Some(lines.map_while(|l| l.trim().strip_prefix("- ")).collect::<Vec<_>>().join(","))
     };
     let listed: Option<Vec<String>> = field("tools").filter(|t| !t.is_empty()).map(|t| {
         t.trim_matches(['[', ']'])
@@ -284,7 +288,8 @@ fn quote(part: &str) -> String {
     } else if !part.chars().any(|c| c.is_whitespace() || c == '"' || c == '\'') {
         part.into()
     } else if part.contains('"') {
-        format!("'{part}'")
+        // An apostrophe in it stands between two such pieces, in quotes of the other kind.
+        format!("'{}'", part.replace('\'', r#"'"'"'"#))
     } else {
         format!("\"{part}\"")
     }
@@ -428,5 +433,22 @@ mod tests {
         assert_eq!(names, ["rel", "rel (Other)"], "the same server in two places is still offered once");
         let user = { let mut v = Vec::new(); collect_mcp(Some(&serde_json::json!({"u": {"command": "node", "args": ["mcp/server.js"]}})), "user", None, &mut v); v };
         assert_eq!(user[0].command.as_deref(), Some("node mcp/server.js"));
+    }
+
+    /// As YAML writes a list.
+    #[test]
+    fn tools_listed_one_to_a_line_are_the_tools_it_gets() {
+        for eol in ["\n", "\r\n"] {
+            let a = parse_agent(&"---\nname: r\ntools:\n  - Read\n  - \"Grep\"\nmodel: opus\n---\nReview.".replace('\n', eol), "f", "x.md");
+            assert_eq!((a.tools.join(" ").as_str(), a.read_only, a.model.as_str()), ("file_system file_search", true, "opus"));
+        }
+        assert!(parse_agent("---\nname: r\ntools:\nmodel: opus\n---\nx", "f", "x.md").tools.contains(&"shell_exec".to_string()), "an empty list is no list");
+    }
+
+    #[test]
+    fn an_argument_with_both_kinds_of_quote_survives_the_round_trip() {
+        for part in [r#"{"name":"it's"}"#, "it's", r#"say "hi""#, ""] {
+            assert_eq!(crate::mcp::shell_split(&format!("node {}", quote(part))), ["node", part]);
+        }
     }
 }

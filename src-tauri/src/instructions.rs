@@ -88,7 +88,7 @@ pub fn read_dir_instructions(dir: &Path) -> Vec<InstructionFile> {
     let mut out: Vec<InstructionFile> = Vec::new();
     for name in INSTRUCTION_FILES {
         let path = dir.join(name);
-        let Some(text) = crate::own_data::read(&path).ok().and_then(|b| String::from_utf8(b).ok()) else {
+        let Some(text) = crate::own_data::read(&path).ok().and_then(crate::knowledge::decode_text) else {
             continue;
         };
         let text = text.trim().to_string();
@@ -498,5 +498,18 @@ mod tests {
         let mut seen = HashSet::new();
         let path = t.0.join("elsewhere/a.ts").to_string_lossy().to_string();
         assert!(triggered("read", &read(&path), Some(&dir), &mut seen).is_none());
+    }
+
+    /// `echo … > AGENTS.md` in Windows PowerShell writes UTF-16; an old editor writes the computer's own character set.
+    #[test]
+    fn a_file_in_another_text_encoding_is_read() {
+        let dir = tempfile::tempdir().unwrap();
+        let utf16: Vec<u8> = [0xFFu8, 0xFE].into_iter().chain("Use café style".encode_utf16().flat_map(|u| u.to_le_bytes())).collect();
+        for bytes in [utf16, b"Use caf\xe9 style".to_vec(), "\u{feff}Use café style".as_bytes().to_vec()] {
+            std::fs::write(dir.path().join("AGENTS.md"), bytes).unwrap();
+            assert_eq!(read_dir_instructions(dir.path()).first().map(|f| f.text.as_str()), Some("Use café style"));
+        }
+        std::fs::write(dir.path().join("AGENTS.md"), b"\0\x01\x02binary").unwrap();
+        assert!(read_dir_instructions(dir.path()).is_empty());
     }
 }

@@ -235,6 +235,10 @@ async fn fire(app: &AppHandle, db: &SqlitePool, r: &Reminder) -> AppResult<()> {
 /// Checks every 20 seconds. A reminder that came due while the app was closed fires at the next start.
 pub fn start(app: AppHandle) {
     tauri::async_runtime::spawn(async move {
+        // The page shows it, and only hears of what fires once it has loaded.
+        // shortcut: a page slower than this misses it; have the page ask for what fired if that happens.
+        #[cfg(desktop)]
+        tokio::time::sleep(std::time::Duration::from_secs(10)).await;
         loop {
             let db = app.state::<AppState>().db.clone();
             for r in due(&db, now_ts()).await.unwrap_or_default() {

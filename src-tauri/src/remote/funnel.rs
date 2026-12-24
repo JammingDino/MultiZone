@@ -215,16 +215,17 @@ pub async fn enable(app: &AppHandle, chat_id: &str) -> crate::error::AppResult<S
             let port = listener.as_ref().map(|h| h.port).unwrap_or(0);
             let target = format!("http://127.0.0.1:{port}");
             let https = format!("--https={FUNNEL_PORT}");
+            // Before it is on, so a crash in the middle is cleaned up too.
+            if let Some(m) = marker() {
+                std::fs::write(m, "")?;
+            }
             if let Err(e) = run(&cli, &["funnel", "--bg", &https, &target]).await {
                 if let Some(h) = listener.take() {
                     h.stop();
                 }
                 // It may have half-applied before failing or timing out.
-                let _ = run(&cli, &["funnel", &https, "off"]).await;
+                is_off(run(&cli, &["funnel", &https, "off"]).await, marker().as_deref());
                 return Err(AppError::Invalid(explain(&e)));
-            }
-            if let Some(m) = marker() {
-                let _ = std::fs::write(m, "");
             }
             let base = format!("https://{name}:{FUNNEL_PORT}");
             if let Ok(mut p) = PUBLIC.lock() {
@@ -267,15 +268,10 @@ pub async fn release(chat_id: &str) {
         return;
     }
     if let Some(cli) = cli_path() {
-        if let Err(e) = run(&cli, &["funnel", &format!("--https={FUNNEL_PORT}"), "off"]).await {
-            tracing::warn!("couldn't turn Tailscale Funnel off: {}", explain(&e));
-        }
+        is_off(run(&cli, &["funnel", &format!("--https={FUNNEL_PORT}"), "off"]).await, marker().as_deref());
     }
     if let Some(h) = listener.take() {
         h.stop();
-    }
-    if let Some(m) = marker() {
-        let _ = std::fs::remove_file(m);
     }
     tracing::info!("public link off: no public shares left");
 }
@@ -301,10 +297,7 @@ async fn watch(db: sqlx::SqlitePool) {
 pub fn off_on_exit() {
     let on = PUBLIC.lock().map(|p| p.0.is_some()).unwrap_or(false) || marker().is_some_and(|m| m.exists());
     if on {
-        off_blocking();
-        if let Some(m) = marker() {
-            let _ = std::fs::remove_file(m);
-        }
+        off_blocking(cli_path().as_deref(), marker().as_deref());
     }
 }
 
@@ -314,30 +307,32 @@ pub fn clean_up_after_crash(app_data_dir: &Path) {
     let _ = MARKER_PATH.set(m.clone());
     if m.exists() {
         std::thread::spawn(move || {
-            off_blocking();
-            let _ = std::fs::remove_file(m);
+            // A share made public meanwhile waits for this, or has its own link on already.
+            let _one = LISTENER.blocking_lock();
+            if !any_public() {
+                off_blocking(cli_path().as_deref(), Some(&m));
+            }
         });
     }
 }
 
-fn off_blocking() {
-    let Some(cli) = cli_path() else { return };
-    let Ok(mut child) = crate::util::program::no_window(&mut std::process::Command::new(cli))
-        .args(["funnel", &format!("--https={FUNNEL_PORT}"), "off"])
-        .stdin(std::process::Stdio::null())
-        .stdout(std::process::Stdio::null())
-        .stderr(std::process::Stdio::null())
-        .spawn()
-    else {
-        return;
-    };
-    for _ in 0..50 {
-        if child.try_wait().ok().flatten().is_some() {
-            return;
-        }
-        std::thread::sleep(std::time::Duration::from_millis(100));
+fn off_blocking(cli: Option<&Path>, marker: Option<&Path>) {
+    if let Some(cli) = cli {
+        is_off(super::tailnet::run_blocking(cli, &["funnel", &format!("--https={FUNNEL_PORT}"), "off"]), marker);
     }
-    let _ = child.kill();
+}
+
+/// What Tailscale answered to "off". The marker stays unless it is off, so the app's quitting and its next start ask again.
+fn is_off(answer: Result<String, String>, marker: Option<&Path>) {
+    match answer {
+        // It says so when there is nothing on.
+        Err(e) if !e.contains("does not exist") => tracing::warn!("couldn't turn Tailscale Funnel off: {}", explain(&e)),
+        _ => {
+            if let Some(m) = marker {
+                let _ = std::fs::remove_file(m);
+            }
+        }
+    }
 }
 
 // ─── The public listener's gate ─────────────────────────────────────────────
@@ -493,6 +488,30 @@ mod tests {
         assert!(public_allowed(&Method::GET, "/assets/index-abc.js"));
         assert!(!public_allowed(&Method::POST, "/assets/index-abc.js"));
         assert!(public_allowed(&Method::POST, "/api/guest/key") && public_allowed(&Method::DELETE, "/api/guest/key"));
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn a_link_that_could_not_be_switched_off_is_tried_again() {
+        let dir = tempfile::tempdir().unwrap();
+        let marker = dir.path().join(MARKER);
+        let cli = |body: &str| {
+            use std::os::unix::fs::PermissionsExt;
+            let p = dir.path().join("tailscale");
+            std::fs::write(&p, format!("#!/bin/sh\n{body}\n")).unwrap();
+            std::fs::set_permissions(&p, std::fs::Permissions::from_mode(0o755)).unwrap();
+            p
+        };
+        std::fs::write(&marker, "").unwrap();
+        off_blocking(None, Some(&marker));
+        assert!(marker.exists(), "no Tailscale to ask");
+        off_blocking(Some(&cli("echo 'failed to connect to local tailscaled' >&2; exit 1")), Some(&marker));
+        assert!(marker.exists(), "it did not answer");
+        off_blocking(Some(&cli("echo 'error: handler does not exist' >&2; exit 1")), Some(&marker));
+        assert!(!marker.exists(), "there was nothing on");
+        std::fs::write(&marker, "").unwrap();
+        off_blocking(Some(&cli("exit 0")), Some(&marker));
+        assert!(!marker.exists());
     }
 
     #[test]

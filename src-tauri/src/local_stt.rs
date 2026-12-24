@@ -545,7 +545,7 @@ pub async fn ensure_running(data_dir: &Path, model_id: &str, gpu: bool) -> AppRe
             tokio::time::sleep(Duration::from_secs(60)).await;
             let Ok(mut guard) = SERVER.lock() else { return };
             match guard.as_ref() {
-                Some(s) if s.last_used.elapsed() < IDLE => {}
+                Some(s) if !idle(s) => {}
                 Some(_) => {
                     if let Some(mut s) = guard.take() {
                         let _ = s.child.kill();
@@ -557,6 +557,30 @@ pub async fn ensure_running(data_dir: &Path, model_id: &str, gpu: bool) -> AppRe
         }
     });
     Ok(format!("http://127.0.0.1:{port}/v1"))
+}
+
+fn idle(s: &Server) -> bool {
+    BUSY.load(Ordering::SeqCst) == 0 && s.last_used.elapsed() >= IDLE
+}
+
+/// Transcriptions the server has in hand. One long recording can take longer than [`IDLE`].
+static BUSY: std::sync::atomic::AtomicUsize = std::sync::atomic::AtomicUsize::new(0);
+
+/// Held for a transcription: the server isn't stopped as idle meanwhile, and its idle time starts at the end.
+pub(crate) struct InUse;
+
+pub(crate) fn in_use() -> InUse {
+    BUSY.fetch_add(1, Ordering::SeqCst);
+    InUse
+}
+
+impl Drop for InUse {
+    fn drop(&mut self) {
+        if let Some(s) = SERVER.lock().ok().as_mut().and_then(|g| g.as_mut()) {
+            s.last_used = Instant::now();
+        }
+        BUSY.fetch_sub(1, Ordering::SeqCst);
+    }
 }
 
 /// Stop the server. Called on quit — a child is not taken down with its
@@ -639,5 +663,33 @@ mod tests {
         assert!(w.join("models/ggml-base.en.bin").is_file());
         // Nothing to delete is not an error.
         remove_gpu_engine(dir.path()).unwrap();
+    }
+
+    /// Longer than [`IDLE`] is an ordinary time for a long recording on a computer without a graphics card.
+    #[cfg(unix)]
+    #[tokio::test]
+    async fn the_server_is_not_stopped_while_it_transcribes() {
+        use tokio::io::{AsyncReadExt, AsyncWriteExt};
+        let l = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let port = l.local_addr().unwrap().port();
+        let child = std::process::Command::new("sleep").arg("30").spawn().unwrap();
+        let long_ago = Instant::now().checked_sub(IDLE + Duration::from_secs(60)).unwrap();
+        *SERVER.lock().unwrap() = Some(Server { child, port, model: "tiny.en".into(), gpu: false, on_gpu: false, last_used: long_ago });
+        let now_idle = || idle(SERVER.lock().unwrap().as_ref().unwrap());
+        assert!(now_idle());
+        let http = reqwest::Client::new();
+        let url = format!("http://127.0.0.1:{port}/v1");
+        let ask = crate::stt_api::transcribe_via_provider(&http, &url, None, "tiny.en", vec![0; 10], "a.wav", None, false);
+        let answer = async {
+            let (mut s, _) = l.accept().await.unwrap();
+            let _ = s.read(&mut [0u8; 4096]).await;
+            let during = now_idle();
+            let _ = s.write_all(b"HTTP/1.1 200 OK\r\nContent-Length: 13\r\nConnection: close\r\n\r\n{\"text\":\"hi\"}").await;
+            during
+        };
+        let (text, during) = tokio::join!(ask, answer);
+        let after = now_idle();
+        shutdown();
+        assert_eq!((text.unwrap().text.as_str(), during, after), ("hi", false, false));
     }
 }

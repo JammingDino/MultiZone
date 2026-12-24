@@ -162,6 +162,11 @@ fn fingerprint(path: &Path) -> Fp {
 
 fn root_for(dir: &Path) -> Root {
     let kind = match git_line(dir, &["rev-parse", "--show-prefix"]) {
+        // A folder the repo around it ignores whole (a repo of dotfiles in the home folder): its status never lists anything in it.
+        Some(prefix)
+            if !prefix.is_empty()
+                && git(dir, &["check-ignore", "-q", "."]).is_some()
+                && git(dir, &["ls-files", "--", "."]).is_some_and(|o| o.is_empty()) => Kind::Snap,
         Some(prefix) => Kind::Git { prefix },
         None => Kind::Snap,
     };
@@ -648,7 +653,12 @@ fn final_changes(tr: Tracker) -> (Vec<ChangedFile>, bool) {
         let a = &tr.baseline[i];
         let b = scan(root);
         truncated |= a.truncated || b.truncated;
-        let changes = diff(root, a, &b);
+        let mut changes = diff(root, a, &b);
+        // Before each is read and counted: in order, so these are the ones that will be listed.
+        if changes.len() > MAX_LISTED {
+            changes.truncate(MAX_LISTED);
+            truncated = true;
+        }
         // Clean at the start, so the starting commit is the pre-turn content.
         let from_head: Vec<String> = match &a.head {
             Some(_) => changes
@@ -756,10 +766,25 @@ pub async fn file_diff(db: &SqlitePool, chat_id: &str, turn_id: &str, path: &str
         None => match &file.base {
             Some(sha) => {
                 let p = PathBuf::from(path);
-                let (dir, name) = (p.parent().map(Path::to_path_buf), p.file_name());
-                let (Some(dir), Some(name)) = (dir, name) else { return Err(AppError::NotFound(path.into())) };
-                let spec = format!("{sha}:./{}", name.to_string_lossy());
-                tokio::task::spawn_blocking(move || git(&dir, &["show", &spec])).await.ok().flatten()
+                // Its own folder may have gone with it.
+                let Some(dir) = p.ancestors().skip(1).find(|d| d.is_dir()).map(Path::to_path_buf) else { return Err(AppError::NotFound(path.into())) };
+                let spec = format!("{sha}:./{}", slash(p.strip_prefix(&dir).unwrap_or(&p)));
+                let held = tokio::task::spawn_blocking(move || {
+                    let held = git(&dir, &["show", &spec])?;
+                    let crlf = |b: &[u8]| b.windows(2).any(|w| w == b"\r\n");
+                    // Git may keep a file with other line endings than it writes out (Windows): compare like with like.
+                    if !crlf(&held) && crate::own_data::read(&p).is_ok_and(|now| crlf(&now)) {
+                        return git(&dir, &["cat-file", "--filters", &spec]).or(Some(held));
+                    }
+                    Some(held)
+                })
+                .await
+                .ok()
+                .flatten();
+                if held.is_none() {
+                    return Ok(diffs::summary_diff(path, &file.display_path, &file.change, "git could not give the earlier version"));
+                }
+                held
             }
             None if file.change == "created" => None,
             None => {
@@ -915,6 +940,94 @@ mod tests {
         // An edit on top of the commit still shows.
         write(d, "a.txt", "a edited before the turn\nand during it\n");
         assert_eq!(changes(&root, &a), vec![("a.txt".to_string(), "changed")]);
+    }
+
+    fn repo(d: &Path) {
+        for args in [&["init", "-q"][..], &["config", "user.email", "t@t"], &["config", "user.name", "t"], &["config", "core.autocrlf", "false"]] {
+            sh(d, args);
+        }
+    }
+
+    async fn turn_of(d: &Path, id: &str, work: impl FnOnce()) -> (SqlitePool, Vec<ChangedFile>) {
+        let db = SqlitePool::connect("sqlite::memory:").await.unwrap();
+        crate::db::MIGRATOR.run(&db).await.unwrap();
+        begin(id, vec![slash(d)]);
+        before_tool(id).await;
+        work();
+        let files = finish(&db, "c", id, None).await;
+        (db, files)
+    }
+
+    #[tokio::test]
+    async fn a_file_deleted_with_its_folder_still_shows_what_it_held() {
+        let tmp = tempfile::tempdir().unwrap();
+        let d = tmp.path();
+        repo(d);
+        write(d, "sub/deep/a.txt", "one\ntwo\n");
+        sh(d, &["add", "-A"]);
+        sh(d, &["commit", "-qm", "init"]);
+        let (db, files) = turn_of(d, "tdel", || std::fs::remove_dir_all(d.join("sub")).unwrap()).await;
+        let got = file_diff(&db, "c", "tdel", &files[0].path).await.unwrap();
+        assert_eq!((got.change.as_str(), got.removed, got.note), ("delete", 2, None));
+    }
+
+    #[tokio::test]
+    async fn line_endings_git_changes_on_the_way_out_are_not_the_turns() {
+        let tmp = tempfile::tempdir().unwrap();
+        let d = tmp.path();
+        repo(d);
+        write(d, "sub/a.txt", "one\ntwo\nthree\n");
+        sh(d, &["add", "-A"]);
+        sh(d, &["commit", "-qm", "init"]);
+        sh(d, &["config", "core.autocrlf", "true"]);
+        std::fs::remove_file(d.join("sub/a.txt")).unwrap();
+        sh(d, &["checkout", "--", "sub/a.txt"]);
+        assert_eq!(std::fs::read(d.join("sub/a.txt")).unwrap(), b"one\r\ntwo\r\nthree\r\n");
+        let (db, files) = turn_of(d, "tcrlf", || write(d, "sub/a.txt", "one\r\nTWO\r\nthree\r\n")).await;
+        let got = file_diff(&db, "c", "tcrlf", &files[0].path).await.unwrap();
+        assert_eq!((got.added, got.removed), (1, 1));
+        assert_eq!((files[0].added, files[0].removed), (Some(1), Some(1)));
+    }
+
+    #[tokio::test]
+    async fn a_folder_its_enclosing_repo_ignores_still_lists_its_changes() {
+        let tmp = tempfile::tempdir().unwrap();
+        let d = tmp.path();
+        repo(d);
+        write(d, ".gitignore", "*\n");
+        write(d, "project/a.txt", "a\n");
+        let p = d.join("project");
+        let (_, files) = turn_of(&p, "tign", || { write(&p, "a.txt", "a\nb\n"); write(&p, "new.txt", "n\n") }).await;
+        assert_eq!(files.iter().map(|f| (f.display_path.as_str(), f.change.as_str())).collect::<Vec<_>>(), [("a.txt", "changed"), ("new.txt", "created")]);
+    }
+
+    /// Opening a named pipe waits for someone to write to it.
+    #[cfg(unix)]
+    #[tokio::test(flavor = "multi_thread")]
+    async fn a_named_pipe_does_not_hold_the_turn() {
+        let tmp = tempfile::tempdir().unwrap();
+        let d = tmp.path().to_path_buf();
+        let run = async {
+            let (db, files) = turn_of(&d, "tpipe", || assert!(Command::new("mkfifo").arg(d.join("pipe")).status().unwrap().success())).await;
+            let _ = file_diff(&db, "c", "tpipe", &files[0].path).await.unwrap();
+        };
+        let ended = tokio::time::timeout(Duration::from_secs(5), run).await.is_ok();
+        // Lets a reader that is stuck go, so the test itself ends.
+        let _ = std::fs::OpenOptions::new().read(true).write(true).open(d.join("pipe"));
+        assert!(ended);
+    }
+
+    #[test]
+    fn a_turn_that_makes_thousands_of_files_reads_only_those_it_lists() {
+        let tmp = tempfile::tempdir().unwrap();
+        let d = tmp.path();
+        let root = Root { dir: d.to_path_buf(), kind: Kind::Snap };
+        let a = scan(&root);
+        for i in 0..MAX_LISTED + 20 {
+            write(d, &format!("f{i:05}"), "x\n");
+        }
+        let (files, truncated) = final_changes(Tracker { slow: false, roots: vec![root], baseline: vec![a.clone()], last: vec![a], by_call: HashMap::new() });
+        assert_eq!((files.len(), truncated, files[0].display_path.as_str()), (MAX_LISTED, true, "f00000"));
     }
 
     /// A repo with no commits yet: files the turn makes count, whether it
