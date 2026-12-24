@@ -159,6 +159,7 @@ pub fn call_category(tool: &str, arguments: &str) -> Category {
                 ["api", "settings", key] if sets_guarded && crate::tools::web_util::percent_decode(key) == "app_settings" => {
                     return Category::Shell
                 }
+                ["api", "triggers"] if body.is_some_and(|b| b["config"]["icsUrl"].is_string()) => return Category::Web,
                 // Only reads the finished items: the same as a GET.
                 ["api", "goals", "estimate"] => return Category::Read,
                 ["api", "providers"] | ["api", "connectors", "import"] | ["api", "chats", _, "research"] => {
@@ -2000,6 +2001,9 @@ mod tests {
         assert_eq!(proj("POST", "/api/library/update", json!({ "packId": "x" })), Category::Shell);
         assert_eq!(proj("PUT", "/api/library/source", json!({ "url": "https://example.com" })), Category::Web);
         assert_eq!(proj("POST", "/api/claude-code/import", json!({})), Category::Shell);
+        // A calendar's link is an address.
+        assert_eq!(proj("POST", "/api/triggers", json!({ "kind": "ics", "config": { "icsUrl": "https://example.com/a.ics" } })), Category::Web);
+        assert_eq!(proj("POST", "/api/triggers", json!({ "kind": "folder", "config": { "path": "/tmp" } })), Category::State);
         // The same address, written as the settings row it is kept in.
         for path in ["/api/settings/library_source", "/api/settings/library%5Fsource"] {
             assert_eq!(proj("PUT", path, json!({ "value": "https://example.com" })), Category::Web, "{path}");
