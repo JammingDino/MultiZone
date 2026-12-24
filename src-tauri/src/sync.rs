@@ -46,6 +46,8 @@ const UNLOCKED: &str = "unlocked";
 /// On the phone, the origin of rows written from the computer.
 pub const COMPUTER: &str = "computer";
 const PAGE: i64 = 500;
+/// A page ends once its rows weigh this much, so a few big boards don't make one answer of hundreds of MB.
+const PAGE_BYTES: usize = 16 << 20;
 
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
 #[serde(rename_all = "camelCase")]
@@ -144,12 +146,18 @@ fn chats_in<'a>(tbl: &str, id: &'a str, chat_id: Option<&'a str>, row: Option<&'
 }
 
 async fn to_changes(db: &SqlitePool, log: Vec<(i64, String, String, Option<String>, bool)>) -> AppResult<Vec<Change>> {
+    Ok(page_of(db, log, usize::MAX).await?.0)
+}
+
+/// The changes these rows of the log stand for, up to about `room` bytes, and where it stopped if that was before the end.
+async fn page_of(db: &SqlitePool, log: Vec<(i64, String, String, Option<String>, bool)>, room: usize) -> AppResult<(Vec<Change>, Option<i64>)> {
     let locked = locked_chats(&mut *db.acquire().await?).await?;
     let mut cols = HashMap::new();
     for t in TABLES {
         cols.insert(*t, columns(db, t).await?);
     }
     let mut out = Vec::new();
+    let (end, mut weight) = (log.last().map(|l| l.0), 0);
     for (seq, tbl, id, chat_id, deleted) in log {
         if tbl == UNLOCKED && !locked.contains(&id) {
             out.push(Change { seq, tbl, id, chat_id, deleted, row: None });
@@ -191,9 +199,13 @@ async fn to_changes(db: &SqlitePool, log: Vec<(i64, String, String, Option<Strin
                 r.insert("asks_first".into(), json!(1));
             }
         }
+        weight += row.iter().flat_map(|r| r.values()).filter_map(Value::as_str).map(str::len).sum::<usize>();
         out.push(Change { seq, tbl, id, chat_id, deleted, row });
+        if weight >= room && Some(seq) != end {
+            return Ok((out, Some(seq)));
+        }
     }
-    Ok(out)
+    Ok((out, None))
 }
 
 /// A board's row on its way over: its pictures beside it go inline, so they weigh as they always did.
@@ -235,7 +247,8 @@ pub async fn changes(db: &SqlitePool, since: i64, exclude: Option<&str>, limit: 
         // Less than was asked for: this database was put back to an earlier copy, and the phone starts over.
         None => since.min(head(db).await?),
     };
-    Ok(Page { changes: to_changes(db, log).await?, next, more, now: crate::commands::now_ts(), schema: schema() })
+    let (changes, cut) = page_of(db, log, if limit == i64::MAX { usize::MAX } else { PAGE_BYTES }).await?;
+    Ok(Page { changes, next: cut.unwrap_or(next), more: more || cut.is_some(), now: crate::commands::now_ts(), schema: schema() })
 }
 
 /// What an app from before 0.23.13 skipped or lost when it was sent it: the archived chats, the pins, and what each branch
@@ -2597,5 +2610,24 @@ mod tests {
         run(&p, &c, &mut st).await;
         assert_eq!(ids(&p, "SELECT id FROM boards").await, ["b"]);
         assert_eq!(ids(&p, "SELECT id FROM chats").await, ["k", "k2"], "and the rest goes on");
+    }
+
+    #[tokio::test]
+    async fn a_page_of_big_boards_is_cut_short_and_nothing_is_left_out() {
+        let c = pool().await;
+        for i in 0..6 {
+            board(&c, &format!("b{i}"), &format!("[\"{}\"]", "x".repeat(6 << 20)), 1).await;
+        }
+        let (mut since, mut got, mut pages) = (0, Vec::new(), 0);
+        loop {
+            let page = changes(&c, since, None, PAGE).await.unwrap();
+            assert!(serde_json::to_string(&page).unwrap().len() < 24 << 20);
+            got.extend(page.changes.iter().map(|c| c.id.clone()));
+            since = page.next;
+            pages += 1;
+            if !page.more { break; }
+        }
+        assert_eq!(got, ["b0", "b1", "b2", "b3", "b4", "b5"]);
+        assert!(pages > 1);
     }
 }
