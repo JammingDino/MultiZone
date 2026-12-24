@@ -10,7 +10,7 @@ globalThis.localStorage = {
 let heard, hide = () => {};
 globalThis.addEventListener = (type, f) => { if (type === "pagehide") hide = f; else heard = f; };
 globalThis.removeEventListener = () => { heard = undefined; };
-const { draftOf, keepDraft, pruneDrafts, returnDraft, watchDraft } = await import("../src/lib/drafts.ts");
+const { draftOf, holdDraft, keepDraft, pruneDrafts, returnDraft, watchDraft } = await import("../src/lib/drafts.ts");
 const later = () => new Promise((r) => setTimeout(r, 450));
 
 test("a draft is on disk a moment after the last key, and gone the moment it is sent", async () => {
@@ -94,9 +94,27 @@ test("a deleted or locked chat keeps no draft; the new-chat screen's stays", asy
   assert.deepEqual([...disk.keys()].sort(), ["ui.draft.here", "ui.draft.home"]);
 });
 
+test("what is typed in an open chat with a lock outlives its box, never on disk, and goes when it locks", async () => {
+  keepDraft("open", "before the lock");
+  await later();
+  holdDraft("open", "half a thought");
+  holdDraft("shut", "words");
+  await later();
+  assert.deepEqual([draftOf("open"), disk.has("ui.draft.open")], ["half a thought", false]);
+  pruneDrafts(() => true, (id) => id === "shut"); // every chat under a lock leaves the disk, only a shut one the memory
+  assert.deepEqual([draftOf("open"), draftOf("shut")], ["half a thought", ""]);
+  keepDraft("open", "half a thought"); // the lock was taken off
+  await later();
+  assert.ok(disk.has("ui.draft.open"));
+  holdDraft("open", "");
+  assert.equal(draftOf("open"), "");
+  const box = readFileSync(new URL("../src/components/Chat/InputBar.tsx", import.meta.url), "utf8");
+  assert.match(box, /\(mayKeep \? keepDraft : holdDraft\)\(chatId, text\)/);
+});
+
 test("switching computers keeps what was typed in the other one's chats", () => {
   // The list of chats is the open computer's: one that is not in it was never deleted, only one that was in it before.
-  assert.match(readFileSync(new URL("../src/store/app.ts", import.meta.url), "utf8"), /pruneDrafts\(\(id\) => deleted\.has\(id\) \|\| !!lockRoot\(chats, id\)\)/);
+  assert.match(readFileSync(new URL("../src/store/app.ts", import.meta.url), "utf8"), /pruneDrafts\(\(id\) => deleted\.has\(id\) \|\| !!lockRoot\(chats, id\), \(id\) => deleted\.has\(id\) \|\| isLockedNow\(/);
 });
 
 test("an editor in Settings with a Save button keeps what was typed when Settings closes", () => {
@@ -120,8 +138,8 @@ test("a message that was refused is back in its chat, also when the box was clos
   keepDraft("refused", "newer words");
   returnDraft("refused", "my message");
   assert.equal(draftOf("refused"), "newer words");
-  // The box does so when a send fails, for a chat that is not under a lock.
-  assert.match(readFileSync(new URL("../src/components/Chat/InputBar.tsx", import.meta.url), "utf8"), /cur : savedText\)\);\s+if \(keepable\(useApp\.getState\(\)\.chats, chatId\)\) returnDraft\(chatId, savedText\)/);
+  // The box does so when a send fails; for a chat under a lock in memory only.
+  assert.match(readFileSync(new URL("../src/components/Chat/InputBar.tsx", import.meta.url), "utf8"), /cur : savedText\)\);\s+returnDraft\(chatId, savedText, keepable\(useApp\.getState\(\)\.chats, chatId\) \? keepDraft : holdDraft\)/);
 });
 
 test("a box that opens with a draft has its caret after the draft", async () => {

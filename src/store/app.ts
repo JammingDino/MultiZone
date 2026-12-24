@@ -1715,7 +1715,7 @@ export const useApp = create<AppStore>()(batchable((set, get) => ({
     outbox.again(); // one for a chat locked since goes from the device, and one held before the list was here is kept
     if (first) void heldSender.run();
     dropStaged((box) => deleted.has(box) || deleted.has(box.split(":")[1]));
-    pruneDrafts((id) => deleted.has(id) || !!lockRoot(chats, id)); // not every chat this list lacks: another computer's are not here either
+    pruneDrafts((id) => deleted.has(id) || !!lockRoot(chats, id), (id) => deleted.has(id) || isLockedNow(chats, id, useChatLocks.getState().unlocked)); // not every chat this list lacks: another computer's are not here either
     // And so does its tab, wherever it was.
     // A chat's plan tab and its saved command output too.
     get().updateTabLayout((l) => closeWhere(l, (t) => { const c = chatOf(t) ?? planOf(t) ?? keptOutputOf(t); return c !== null && !ids.has(c); }));
@@ -3398,7 +3398,10 @@ if (typeof window !== "undefined") {
   onConnectionChange((s) => { if (s === "live") void heldSender.fresh(); });
   window.addEventListener("online", () => void heldSender.fresh());
   document.addEventListener("visibilitychange", () => { if (document.visibilityState !== "hidden") void heldSender.run(); });
-  useChatLocks.subscribe((s, was) => { if (s.unlocked.length > was.unlocked.length) void heldSender.fresh(); });
+  useChatLocks.subscribe((s, was) => {
+    if (s.unlocked.length > was.unlocked.length) void heldSender.fresh();
+    else pruneDrafts(() => false, (id) => isLockedNow(useApp.getState().chats, id, s.unlocked));
+  });
   let wasPhone = phoneNow();
   // Carried to another screen (its size changes; zooming a browser page only changes the ratio): the size that suits it.
   const size = () => `${window.screen?.width}x${window.screen?.height}`;
