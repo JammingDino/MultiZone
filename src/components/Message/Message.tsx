@@ -280,7 +280,7 @@ function UserMessageImpl({ message }: { message: Message }) {
       <div className="mz-user-row flex justify-end gap-3">
         <div className="flex w-full max-w-[80%] flex-col items-end gap-2">
           <EditComposer
-            box={`edit:${message.id}`}
+            box={`edit:${message.chatId}:${message.id}`}
             initialText={text}
             initialAttachments={carried}
             align="end"
@@ -874,7 +874,7 @@ function BotTurnViewImpl({ turn, isLatest = false }: { turn: BotTurn; isLatest?:
                     />
                   )}
                   <AssistantEditor
-                    box={`edit:${lastMessageId}`}
+                    box={`edit:${chatId}:${lastMessageId}`}
                     initial={finalText}
                     onCancel={() => setEditing(false)}
                     onSave={async (text) => {
@@ -1002,7 +1002,7 @@ function ParticipantCard({
   // Names this answer inside the turn for what the reader opens in it (lib/kept.tsx).
   const cardId = `${zoneId ?? fallbackName}:${askedBy ?? ""}`;
   const [collapsed, setCollapsed] = useKept(`collapsed:${cardId}`, false);
-  const [editing, setEditing] = useKept("edit", false);
+  const [editing, setEditing] = useKept(`edit:${cardId}`, false);
   const editMessage = useApp((s) => s.editMessage);
   const edited = useRows(chatId, (rows) => (actionMessageId ? byId(rows, actionMessageId)?.edited ?? false : false));
   const zone = useApp((s) => zoneById(s, zoneId));
@@ -1087,7 +1087,7 @@ function ParticipantCard({
                       />
                     )}
                     <AssistantEditor
-                      box={`edit:${actionMessageId}`}
+                      box={`edit:${chatId}:${actionMessageId}`}
                       initial={finalText}
                       onCancel={() => setEditing(false)}
                       onSave={async (next) => {

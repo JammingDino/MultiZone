@@ -1,7 +1,7 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
-import { dropStaged, pastedPictures, stage, stagedOf, watchStaged } from "../src/lib/stagedFiles.ts";
+import { dropStaged, edits, pastedPictures, stage, stagedOf, watchStaged } from "../src/lib/stagedFiles.ts";
 
 const src = (p) => readFileSync(new URL(`../src/${p}`, import.meta.url), "utf8");
 
@@ -14,8 +14,11 @@ test("a box's files outlive the box, and a file still being read lands when it i
   stage("a", (p) => p.map((x) => ({ ...x, payload: ["page"], progress: undefined })));
   assert.deepEqual(stagedOf("a")[0].payload, ["page"]);
   assert.equal(told, 1);
-  dropStaged((box) => box === "a");
+  edits.set("edit:a:m", "half made");
+  edits.set("edit:b:m", "another chat's");
+  dropStaged((box) => box === "a" || box.split(":")[1] === "a");
   assert.deepEqual(stagedOf("a"), []);
+  assert.deepEqual([...edits.keys()], ["edit:b:m"], "a deleted chat's edits go too");
   assert.match(src("lib/remote/transport.ts"), /signOutThisBrowser[\s\S]{0,800}dropStaged\(\(\) => true\)/);
 });
 

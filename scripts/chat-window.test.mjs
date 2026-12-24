@@ -50,7 +50,8 @@ test("an approval card is new for each call, and files dropped on it wait for th
 });
 
 test("an edit half made is still there when its turn is drawn again", () => {
-  assert.equal(src("Message/Message.tsx").match(/useKept\("edit", false\)/g)?.length, 3);
+  assert.equal(src("Message/Message.tsx").match(/useKept\("edit", false\)/g)?.length, 2);
+  assert.match(src("Message/Message.tsx"), /useKept\(`edit:\$\{cardId\}`, false\)/, "each zone's answer in a turn has its own");
   assert.match(edit, /useState\(\(\) => edits\.get\(box\) \?\? initialText\)/);
 });
 

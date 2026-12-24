@@ -1,5 +1,5 @@
 /**
- * Files attached and not sent yet, per box (a chat's id, "home", or "edit:" and a message's id). They lived in the box
+ * Files attached and not sent yet, per box (a chat's id, "home", or "edit:<chat>:<message>"). They lived in the box
  * itself, which goes while an approval or a question stands in its place and when a phone shows another tab: the files
  * went with it, and so did a PDF still being read. In memory only: a reload lets go of them.
  */
@@ -20,14 +20,19 @@ export function stage(box: string, next: PendingAttachment[] | ((was: PendingAtt
   watchers.forEach((w) => w());
 }
 
+/** The words of edits not saved yet, by box: in a long chat a turn scrolled far away is taken down, and a phone takes the
+ *  whole chat down. */
+export const edits = new Map<string, string>();
+
 export function watchStaged(changed: () => void): () => void {
   watchers.add(changed);
   return () => void watchers.delete(changed);
 }
 
-/** Let go of these boxes' files: the chat was deleted, or this browser signed out. */
+/** Let go of these boxes' files and edits: the chat was deleted, or this browser signed out. */
 export function dropStaged(gone: (box: string) => boolean) {
   for (const box of [...staged.keys()]) if (gone(box)) stage(box, []);
+  for (const box of [...edits.keys()]) if (gone(box)) edits.delete(box);
 }
 
 /**

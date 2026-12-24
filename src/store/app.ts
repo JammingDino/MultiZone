@@ -1691,7 +1691,7 @@ export const useApp = create<AppStore>()(batchable((set, get) => ({
     deleted.forEach((id) => outbox.drop(id)); // a held message for a deleted chat has nowhere to go
     outbox.again(); // one for a chat locked since goes from the device, and one held before the list was here is kept
     if (first) void heldSender.run();
-    dropStaged((box) => deleted.has(box));
+    dropStaged((box) => deleted.has(box) || deleted.has(box.split(":")[1]));
     pruneDrafts((id) => deleted.has(id) || !!lockRoot(chats, id)); // not every chat this list lacks: another computer's are not here either
     // And so does its tab, wherever it was.
     // A chat's plan tab too (sweep 10).

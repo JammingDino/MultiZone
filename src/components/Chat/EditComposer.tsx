@@ -32,11 +32,8 @@ import {
 import { useDictation, MicButton, DictationMeter } from "@/components/Chat/useDictation";
 import { CHROME_QUIET, PRIMARY_ACTION } from "@/lib/chrome";
 import { reportError } from "@/lib/reportError";
-import { dropStaged, pastedPictures } from "@/lib/stagedFiles";
+import { dropStaged, edits, pastedPictures } from "@/lib/stagedFiles";
 import { backToComposer, focusBack } from "@/lib/keyboard";
-
-/** Edits not saved yet, by box: in a long chat a turn scrolled far away is taken down, and a phone takes the whole chat down. */
-const edits = new Map<string, string>();
 
 export function EditComposer({
   box,
@@ -65,7 +62,7 @@ export function EditComposer({
   const [restored] = useState(() => edits.has(box));
   const [draft, setDraft] = useState(() => edits.get(box) ?? initialText);
   useEffect(() => { edits.set(box, draft); }, [box, draft]);
-  const forget = () => { edits.delete(box); dropStaged((b) => b === box); };
+  const forget = () => dropStaged((b) => b === box);
   const cancel = () => { forget(); onCancel(); };
   const [saving, setSaving] = useState(false);
   const taRef = useRef<HTMLTextAreaElement>(null);
