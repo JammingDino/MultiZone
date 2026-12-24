@@ -22,6 +22,7 @@ pub mod github;
 pub mod ics;
 pub mod imap;
 pub mod mail;
+mod windows_zones;
 #[cfg(test)]
 mod cap_tests;
 #[cfg(test)]

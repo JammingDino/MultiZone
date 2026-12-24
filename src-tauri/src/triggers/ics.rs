@@ -3,9 +3,10 @@
 //! remembered as `uid@start` (a repeating event by occurrence).
 //!
 //! A TZID names a zone (chrono-tz database), so the instant is right across
-//! daylight-saving changes; an unknown name is read as this computer's zone.
+//! daylight-saving changes; Windows' own names (Outlook) are known too, and any
+//! other name is read as this computer's zone.
 //! DAILY, WEEKLY, MONTHLY and YEARLY repeat (INTERVAL, COUNT, UNTIL, BYDAY with
-//! ordinals, BYMONTHDAY, BYMONTH, BYSETPOS, WKST, EXDATE, RECURRENCE-ID).
+//! ordinals, BYMONTHDAY, BYMONTH, BYSETPOS, WKST, RDATE, EXDATE, RECURRENCE-ID).
 //!
 //! shortcut: BYWEEKNO, BYYEARDAY, hourly repeats and a daily or weekly rule's
 //! BYSETPOS and BYMONTH are ignored; a yearly BYDAY with no BYMONTH is read
@@ -29,6 +30,8 @@ pub struct Event {
     pub end: Option<i64>,
     pub all_day: bool,
     rule: Option<Rule>,
+    /// RDATE: starts on top of the rule's own.
+    rdates: Vec<i64>,
     exdates: Vec<i64>,
     /// RECURRENCE-ID: this replaces the occurrence that was at that time.
     replaces: Option<i64>,
@@ -101,10 +104,16 @@ fn to_ms(n: NaiveDateTime, zone: Zone) -> i64 {
     }
 }
 
+/// The zone a TZID names, in the zone database's words or Windows'.
+fn named(id: &str) -> Option<Tz> {
+    let id = id.trim().trim_matches('"').trim();
+    id.parse().ok().or_else(|| super::windows_zones::ZONES.iter().find(|(w, _)| w.eq_ignore_ascii_case(id)).and_then(|(_, z)| z.parse().ok()))
+}
+
 /// The zone of a date-time property: `Z` means UTC, else a known TZID, else this computer.
 fn zone_of(utc: bool, params: &[&str]) -> Zone {
     if utc { return Zone::Utc }
-    params.iter().find_map(|p| p.split_once('=').filter(|(k, _)| k.eq_ignore_ascii_case("TZID"))).and_then(|(_, v)| v.trim_matches('"').parse::<Tz>().ok()).map_or(Zone::Local, Zone::Named)
+    params.iter().find_map(|p| p.split_once('=').filter(|(k, _)| k.eq_ignore_ascii_case("TZID"))).and_then(|(_, v)| named(v)).map_or(Zone::Local, Zone::Named)
 }
 
 /// `20261224`, `20261224T090000`, `20261224T090000Z` → (local time, is UTC, is a whole day).
@@ -185,6 +194,8 @@ pub fn parse(text: &str) -> Vec<Event> {
             }
             ("DTEND", Some(e)) => e.end = ms_of(val),
             ("RRULE", Some(e)) => e.rule = rule(val),
+            // A period (`start/end`) counts from its start.
+            ("RDATE", Some(e)) => e.rdates.extend(val.split(',').filter_map(|v| ms_of(v.split('/').next().unwrap_or("")))),
             ("EXDATE", Some(e)) => e.exdates.extend(val.split(',').filter_map(ms_of)),
             ("RECURRENCE-ID", Some(e)) => e.replaces = ms_of(val),
             _ => {}
@@ -282,7 +293,7 @@ pub fn due(events: &[Event], now: i64, ahead: i64, fired: &mut Vec<String>) -> V
     let mut found: Vec<(i64, String, Value)> = Vec::new();
     let replaced: Vec<(&str, i64)> = events.iter().filter_map(|e| e.replaces.map(|r| (e.uid.as_str(), r))).collect();
     for e in events.iter().filter(|e| !e.cancelled) {
-        let list = if e.replaces.is_some() { vec![e.start] } else { starts(e, now + ahead) };
+        let list = if e.replaces.is_some() { vec![e.start] } else { [starts(e, now + ahead), e.rdates.clone()].concat() };
         for s in list {
             if s <= now || s > now + ahead { continue }
             let hidden = e.replaces.is_none() && (e.exdates.contains(&s) || replaced.contains(&(e.uid.as_str(), s)));
@@ -309,8 +320,17 @@ fn too_big() -> AppError {
 pub async fn fetch(http: &reqwest::Client, src: &str) -> AppResult<String> {
     let src = src.trim();
     let text = if src.starts_with("http://") || src.starts_with("https://") || src.starts_with("webcal") {
-        let url = src.replacen("webcal", "http", 1);
-        let r = http.get(&url).timeout(std::time::Duration::from_secs(30)).send().await.map_err(|e| AppError::Other(format!("The calendar link didn't answer: {e}")))?;
+        let ask = |url: String| http.get(url).timeout(std::time::Duration::from_secs(30)).send();
+        // `webcal` names no scheme: https, and the open one only where a server has no other.
+        let r = match src.strip_prefix("webcal").map(|rest| rest.strip_prefix('s').unwrap_or(rest)) {
+            Some(rest) => match ask(format!("https{rest}")).await {
+                Err(e) if e.is_connect() => ask(format!("http{rest}")).await,
+                r => r,
+            },
+            None => ask(src.to_string()).await,
+        };
+        // Without the address: a private calendar's is all it takes to read it.
+        let r = r.map_err(|e| AppError::Other(format!("The calendar link didn't answer: {}", e.without_url())))?;
         if !r.status().is_success() {
             return Err(AppError::Other(format!("The calendar link said {}.", r.status())));
         }
@@ -319,7 +339,7 @@ pub async fn fetch(http: &reqwest::Client, src: &str) -> AppResult<String> {
         }
         let mut r = r;
         let mut buf = Vec::new();
-        while let Some(c) = r.chunk().await.map_err(|e| AppError::Other(format!("The calendar link broke off: {e}")))? {
+        while let Some(c) = r.chunk().await.map_err(|e| AppError::Other(format!("The calendar link broke off: {}", e.without_url())))? {
             buf.extend_from_slice(&c);
             if buf.len() > MAX_BYTES { return Err(too_big()) }
         }
@@ -594,6 +614,52 @@ mod tests {
         });
         let cfg = json!({ "icsUrl": format!("http://127.0.0.1:{port}/cal.ics"), "minutesBefore": 15 });
         assert_eq!(poll(&http, &cfg, &json!({}), now).await.unwrap().events.len(), 1);
+    }
+
+    #[test]
+    fn a_zone_as_outlook_names_it_is_that_zone() {
+        for (name, at) in [("New Zealand Standard Time", "20300114T200000"), ("\"Eastern Standard Time\"", "20300115T140000"), ("W. Europe Standard Time", "20300115T080000"), ("India Standard Time", "20300115T033000")] {
+            let e = parse(&format!("BEGIN:VEVENT\nUID:o\nDTSTART;TZID={name}:20300115T090000\nEND:VEVENT"));
+            assert_eq!(e[0].start, utc(at), "{name}");
+        }
+    }
+
+    #[test]
+    fn dates_added_to_a_repeat_fire_too() {
+        let rdate = "RDATE;TZID=America/New_York:20300115T090000,20300116T090000\nRDATE;VALUE=PERIOD:20300118T140000Z/PT1H";
+        for e in [tz("America/New_York", "20300107T090000", "FREQ=DAILY;COUNT=2", rdate), parse(&format!("BEGIN:VEVENT\nUID:z\nDTSTART:20300107T140000Z\n{rdate}\nEND:VEVENT")).remove(0)] {
+            let fires = |at: &str| due(&[e.clone()], utc(at) - 600_000, 900_000, &mut vec![]).len();
+            assert_eq!(["20300107T140000", "20300115T140000", "20300116T140000", "20300117T140000", "20300118T140000"].map(fires), [1, 1, 1, 0, 1]);
+        }
+    }
+
+    /// A calendar's private address is its key: not sent in the open when the server speaks https, and not shown in an error.
+    #[tokio::test]
+    async fn a_webcal_link_asks_securely_first_and_errors_leave_the_address_out() {
+        use tokio::io::{AsyncReadExt, AsyncWriteExt};
+        let l = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let port = l.local_addr().unwrap().port();
+        let seen = std::sync::Arc::new(std::sync::Mutex::new(Vec::new()));
+        let firsts = seen.clone();
+        tokio::spawn(async move {
+            while let Ok((mut s, _)) = l.accept().await {
+                let mut b = [0u8; 4096];
+                let n = s.read(&mut b).await.unwrap_or(0);
+                let tls = n > 0 && b[0] == 0x16;
+                firsts.lock().unwrap().push(if tls { "tls" } else { "plain" });
+                if !tls {
+                    let _ = s.write_all(b"HTTP/1.1 200 OK\r\nContent-Length: 15\r\nConnection: close\r\n\r\nBEGIN:VCALENDAR").await;
+                }
+            }
+        });
+        let http = reqwest::Client::builder().no_proxy().build().unwrap();
+        assert!(fetch(&http, &format!("webcal://127.0.0.1:{port}/private-abc/cal.ics")).await.is_ok(), "a server with no https still answers");
+        assert_eq!(*seen.lock().unwrap(), ["tls", "plain"]);
+        let free = std::net::TcpListener::bind("127.0.0.1:0").unwrap().local_addr().unwrap().port();
+        for scheme in ["http", "https", "webcal"] {
+            let e = fetch(&http, &format!("{scheme}://127.0.0.1:{free}/private-abc/cal.ics")).await.unwrap_err().to_string();
+            assert!(!e.contains("private-abc") && e.contains("didn't answer"), "{e}");
+        }
     }
 
     #[test]
