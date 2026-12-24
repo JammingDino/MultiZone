@@ -324,7 +324,8 @@ pub async fn apply(db: &SqlitePool, changes: &[Change], origin: Option<&str>) ->
 }
 
 /// `apply`, refused whole when a board it would write was changed here after `seen` (the log's head
-/// when the write was decided on): drawing done while a sync was running is not written over. `missed`: each locked chat it
+/// when the write was decided on): drawing done while a sync was running is not written over. On the phone any other row changed
+/// here since is left as it is, and goes to the computer next. `missed`: each locked chat it
 /// passed changes over for, and the first one's `seq`.
 async fn apply_since(db: &SqlitePool, changes: &[Change], origin: Option<&str>, seen: Option<i64>, missed: &mut HashMap<String, i64>) -> AppResult<usize> {
     let mut sorted: Vec<&Change> = changes.iter().filter(|c| TABLES.contains(&c.tbl.as_str())).collect();
@@ -353,6 +354,10 @@ async fn apply_since(db: &SqlitePool, changes: &[Change], origin: Option<&str>, 
             }
         }
     }
+    let newer: HashSet<(String, String)> = match seen.filter(|_| origin == Some(COMPUTER)) {
+        Some(seen) => sqlx::query_as("SELECT tbl, row_id FROM sync_log WHERE seq > ?1 AND origin IS NOT ?2").bind(seen).bind(origin).fetch_all(&mut *tx).await?.into_iter().collect(),
+        None => HashSet::new(),
+    };
     let mut n = 0;
     let mut gone = Vec::new();
     // Chats another device's user wrote in, and when. Not one the computer itself says is archived: a goal or an agent of it wrote there.
@@ -406,6 +411,9 @@ async fn apply_since(db: &SqlitePool, changes: &[Change], origin: Option<&str>, 
                 continue;
             }
         };
+        if newer.contains(&(c.tbl.clone(), c.id.clone())) {
+            continue;
+        }
         // A plan, pin or chat memory whose chat is not here (deleted) stays out.
         let owner = match tbl.as_str() {
             "plans" => row.get("chat_id").and_then(Value::as_str),
@@ -615,6 +623,7 @@ pub async fn drop_stale(db: &SqlitePool, changes: Vec<Change>, since: i64, origi
 pub async fn apply_push(db: &SqlitePool, changes: Vec<Change>, origin: &str, since: Option<i64>, skew_ms: i64) -> AppResult<usize> {
     // A phone never edits a goal, its plan or a template: only card answers come back.
     let (cards, changes): (Vec<Change>, Vec<Change>) = changes.into_iter().partition(|c| c.tbl == "goal_cards");
+    let seen = head(db).await?;
     let changes = changes.into_iter().filter(|c| c.tbl != "goals" && c.tbl != "goal_items" && c.tbl != "goal_templates").collect();
     let mut changes = match since {
         // Boards first: `drop_stale` would drop an older-stamped one, strokes and all.
@@ -622,7 +631,7 @@ pub async fn apply_push(db: &SqlitePool, changes: Vec<Change>, origin: &str, sin
         None => changes,
     };
     changes.extend(merge_cards(db, cards, skew_ms).await?);
-    apply(db, &changes, Some(origin)).await
+    apply_since(db, &changes, Some(origin), Some(seen), &mut Default::default()).await
 }
 
 /// The origin of a copy that follows the phone's board until someone here changes it.
@@ -2552,5 +2561,20 @@ mod tests {
         assert_eq!(ids(&earlier, "SELECT id FROM chats").await, ["k", "new", "phones"]);
         run(&p, &earlier, &mut st).await;
         assert_eq!(st.pulled + st.pushed + st.branched, 0, "nothing echoes back");
+    }
+
+    /// Changed here while the sync ran: the other side's older row doesn't go over it.
+    #[tokio::test]
+    async fn what_changes_here_during_a_sync_is_not_written_over() {
+        let p = pool().await;
+        memory(&p, "m", "global", None, 1).await;
+        let seen = head(&p).await.unwrap();
+        sqlx::query("UPDATE memories SET content = 'said meanwhile', updated_at = 5").execute(&p).await.unwrap();
+        let mut theirs = row("memories", "m", 3);
+        theirs.row.as_mut().unwrap().extend(json!({ "scope": "global", "content": "theirs", "created_at": 1 }).as_object().unwrap().clone());
+        apply_since(&p, &[theirs.clone()], Some(COMPUTER), Some(seen), &mut Default::default()).await.unwrap();
+        assert_eq!(ids(&p, "SELECT content FROM memories").await, ["said meanwhile"]);
+        apply_since(&p, &[theirs], Some(COMPUTER), Some(head(&p).await.unwrap()), &mut Default::default()).await.unwrap();
+        assert_eq!(ids(&p, "SELECT content FROM memories").await, ["theirs"]);
     }
 }
