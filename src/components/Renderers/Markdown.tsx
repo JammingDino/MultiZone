@@ -97,6 +97,10 @@ const MD_COMPONENTS: Components = {
   // produces.
   table: MarkdownTable,
   img: ({ node: _, ...props }) => <Picture {...props} />,
+  // Their bullets and bar stand on the side the words start from (paragraphs: styles.css).
+  ul: ({ node: _, ...props }) => <ul dir="auto" {...props} />,
+  ol: ({ node: _, ...props }) => <ol dir="auto" {...props} />,
+  blockquote: ({ node: _, ...props }) => <blockquote dir="auto" {...props} />,
   ["mz-math" as "span"]: Formula as unknown as Components["span"],
 };
 

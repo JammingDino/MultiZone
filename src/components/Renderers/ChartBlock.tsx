@@ -4,6 +4,7 @@ import { Copy, Check, Table2, BarChart3, Quote } from "lucide-react";
 import {
   type ChartData,
   type ChartTheme,
+  chartAsTable,
   formatValue,
   readChartTheme,
   renderChartSvg,
@@ -51,19 +52,6 @@ function useMeasuredWidth(fallback: number): [React.RefObject<HTMLDivElement | n
     return () => obs.disconnect();
   }, []);
   return [ref, width];
-}
-
-/** Column-major view of the chart's own numbers, for the data table behind it. */
-function chartAsTable(data: ChartData): { headers: string[]; rows: string[][] } {
-  const headers = ["", ...data.series.map((s) => s.name)];
-  const rows = data.labels.map((label, i) => [
-    label,
-    ...data.series.map((s) => {
-      const v = s.values[i];
-      return v === null || v === undefined ? "" : formatValue(v, data.unit);
-    }),
-  ]);
-  return { headers, rows };
 }
 
 /**
@@ -173,7 +161,7 @@ export function ChartBlock({ data, caption, height }: { data: ChartData; caption
 
   async function onCopy() {
     const tsv = [table.headers, ...table.rows].map((r) => r.join("\t")).join("\n");
-    await navigator.clipboard.writeText(tsv);
+    if (!(await navigator.clipboard.writeText(tsv).then(() => true, () => false))) return;
     setCopied(true);
     setTimeout(() => setCopied(false), 1500);
   }

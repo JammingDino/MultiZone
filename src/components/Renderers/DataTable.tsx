@@ -4,6 +4,7 @@ import type { ReactElement, ReactNode } from "react";
 import { ArrowDown, ArrowUp, BarChart3, Check, Copy, Quote, Search, X } from "lucide-react";
 import { ChartBlock } from "./ChartBlock";
 import { type ChartData, type ChartType, toChartData } from "@/lib/chart";
+import { isBlankCell, readColumn, sortRows } from "@/lib/tableValues";
 import { CHROME_QUIET } from "@/lib/chrome";
 import { useApp } from "@/store/app";
 
@@ -57,51 +58,15 @@ function matrixFromHast(node: any): Matrix | null {
   return { headers, rows };
 }
 
-/**
- * A cell as a number, if it is one. Models write money, percentages and
- * thousands separators into tables constantly, and a column of "$1,240" that
- * sorts as text puts $99 above $1,240 — which is worse than not sorting.
- * Accounting negatives — "(320)" — are the other common one.
- */
-function parseCell(raw: string): number | null {
-  let s = raw.trim();
-  if (isBlankCell(s)) return null;
-  let sign = 1;
-  if (/^\(.*\)$/.test(s)) {
-    sign = -1;
-    s = s.slice(1, -1);
-  }
-  s = s.replace(/[,\s_]/g, "").replace(/^[$£€¥]/, "").replace(/%$/, "");
-  // A bare unit suffix ("120ms", "4.2GB") is a number for sorting purposes.
-  const m = /^-?\d*\.?\d+(?:e[+-]?\d+)?/i.exec(s);
-  if (!m || m[0] === "") return null;
-  const n = Number(m[0]);
-  return Number.isFinite(n) ? sign * n : null;
-}
-
-/**
- * A cell that says "nothing here". Kept apart from "this is not a number",
- * because a column of measurements with two `n/a`s in it is still a column of
- * measurements — counting those against it is what stops it being chartable.
- */
-function isBlankCell(s: string): boolean {
-  const t = s.trim().toLowerCase();
-  return t === "" || t === "—" || t === "-" || t === "–" || t === "n/a" || t === "null" || t === "none";
-}
+const columnValues = (matrix: Matrix, col: number) => readColumn(matrix.rows.map((r) => r[col] ?? ""));
 
 /** Columns where most of the filled cells are numbers — the chartable ones. */
 function numericColumns(matrix: Matrix): number[] {
   const out: number[] = [];
   for (let c = 0; c < matrix.headers.length; c += 1) {
-    let filled = 0;
-    let numeric = 0;
-    for (const row of matrix.rows) {
-      const cell = row[c] ?? "";
-      if (isBlankCell(cell)) continue;
-      filled += 1;
-      if (parseCell(cell) !== null) numeric += 1;
-    }
-    if (filled > 0 && numeric / filled >= 0.8) out.push(c);
+    const values = columnValues(matrix, c);
+    const filled = matrix.rows.filter((row) => !isBlankCell(row[c] ?? "")).length;
+    if (filled > 0 && values.filter((v) => v !== null).length / filled >= 0.8) out.push(c);
   }
   return out;
 }
@@ -151,7 +116,7 @@ export function chartFromTable(matrix: Matrix, type: ChartType): ChartData | nul
       type === "bar" && (labels.length > 8 || labels.some((l) => l.length > 14)),
     series: cols.map((c) => ({
       name: matrix.headers[c] || `Column ${c + 1}`,
-      values: matrix.rows.map((r) => parseCell(r[c] ?? "")),
+      values: columnValues(matrix, c),
     })),
   });
 }
@@ -226,21 +191,7 @@ export function MarkdownTable({ node, children, ...rest }: any) {
     if (needle !== "") {
       idx = idx.filter((i) => matrix.rows[i].join(" ").toLowerCase().includes(needle));
     }
-    if (sort) {
-      const { col, dir } = sort;
-      const sign = dir === "asc" ? 1 : -1;
-      idx = [...idx].sort((a, b) => {
-        const av = matrix.rows[a][col] ?? "";
-        const bv = matrix.rows[b][col] ?? "";
-        const an = parseCell(av);
-        const bn = parseCell(bv);
-        // Blanks sort last in both directions: a missing value is not a small one.
-        if (an === null && bn === null) return av.localeCompare(bv) * sign;
-        if (an === null) return 1;
-        if (bn === null) return -1;
-        return (an - bn) * sign;
-      });
-    }
+    if (sort) idx = sortRows(idx, matrix.rows.map((r) => r[sort.col] ?? ""), sort.dir);
     return idx;
   }, [matrix, filter, sort]);
 
@@ -267,7 +218,7 @@ export function MarkdownTable({ node, children, ...rest }: any) {
     // What is on screen, not what was written: someone who has just filtered a
     // table to four rows is copying those four rows.
     const lines = [matrix!.headers, ...order.map((i) => matrix!.rows[i])];
-    await navigator.clipboard.writeText(lines.map((r) => r.join("\t")).join("\n"));
+    if (!(await navigator.clipboard.writeText(lines.map((r) => r.join("\t")).join("\n")).then(() => true, () => false))) return;
     setCopied(true);
     setTimeout(() => setCopied(false), 1500);
   }
@@ -284,6 +235,7 @@ export function MarkdownTable({ node, children, ...rest }: any) {
               value={filter}
               onChange={(e) => setFilter(e.target.value)}
               placeholder="filter"
+              aria-label="Filter the rows"
               className="w-28 rounded border border-[var(--color-border)] bg-[var(--color-bg)] py-0.5 pl-6 pr-1.5 text-2xs outline-none focus:border-[var(--color-accent)]"
             />
             {filter !== "" && (
@@ -346,7 +298,7 @@ export function MarkdownTable({ node, children, ...rest }: any) {
               {headerCells.map((th, i) =>
                 cloneElement(
                   th,
-                  { key: i },
+                  { key: i, "aria-sort": sort?.col === i ? (sort.dir === "asc" ? "ascending" : "descending") : undefined },
                   <button
                     onClick={() => toggleSort(i)}
                     title="Sort by this column"
