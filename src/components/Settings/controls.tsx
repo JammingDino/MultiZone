@@ -378,6 +378,7 @@ export function NumberField({
 /**
  * A plain number box: it shows what is typed, and saves it once it is in range. Brought into range as it was typed, "25"
  * became 45 (the 2 was put up to 4 first). Leaving the box brings it into range; left empty, it goes back to what it was.
+ * Whole numbers, unless `step` is "any".
  */
 export function NumberInput({ value, min, max = Infinity, onCommit, ...rest }: {
   value: number;
@@ -385,7 +386,7 @@ export function NumberInput({ value, min, max = Infinity, onCommit, ...rest }: {
   max?: number;
   onCommit: (v: number) => void;
 } & Omit<React.ComponentProps<"input">, "value" | "min" | "max" | "type" | "onChange" | "onBlur">) {
-  const read = (text: string) => (text.trim() ? Math.round(Number(text)) : NaN);
+  const read = (text: string) => (!text.trim() ? NaN : rest.step === "any" ? Number(text) : Math.round(Number(text)));
   const field = useTyped(String(value), (text) => { const n = read(text); if (n >= min && n <= max) onCommit(n); });
   return (
     <input

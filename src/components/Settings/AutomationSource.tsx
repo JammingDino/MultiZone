@@ -9,7 +9,8 @@ import { rawError } from "@/lib/errors";
 import { IS_MAC } from "@/lib/shortcuts";
 import { ToggleRow } from "@/components/common/Toggle";
 import type { Trigger, TriggerInput, TriggerKind } from "@/lib/types";
-import { Field, SettingSelect } from "./controls";
+import { TypedInput } from "@/components/common/Typed";
+import { Field, NumberInput, SettingSelect } from "./controls";
 import { ProblemNote } from "./ProblemNote";
 
 export const INPUT = "w-full rounded border border-[var(--color-border)] bg-[var(--color-panel)] px-2 py-1.5 text-sm outline-none coarse:min-h-11 focus:border-[var(--color-accent)]";
@@ -66,7 +67,7 @@ export function SourceFields({ draft, set, setConfig }: { draft: Pick<TriggerInp
             </div>
           </Field>
           <Field label="Which files (separate with commas)">
-            <input className={INPUT} value={(draft.config.globs ?? []).join(", ")} onChange={(e) => setConfig({ globs: e.target.value.split(",").map((g) => g.trim()).filter(Boolean) })} placeholder="*.pdf, *.png" />
+            <TypedInput className={INPUT} value={(draft.config.globs ?? []).join(", ")} onSave={(text) => setConfig({ globs: text.split(",").map((g) => g.trim()).filter(Boolean) })} placeholder="*.pdf, *.png" />
           </Field>
           <Field label="On">
             <SettingSelect value={(draft.config.events ?? []).join(",")} onChange={(v) => setConfig({ events: v.split(",") })}>
@@ -76,7 +77,7 @@ export function SourceFields({ draft, set, setConfig }: { draft: Pick<TriggerInp
             </SettingSelect>
           </Field>
           <Field label="Wait until the file stops changing (seconds)">
-            <input type="number" min={0.2} step="any" className={INPUT} value={(draft.config.debounceMs ?? 2000) / 1000} onChange={(e) => setConfig({ debounceMs: Math.round(Number(e.target.value) * 1000) })} />
+            <NumberInput min={0.2} step="any" className={INPUT} value={(draft.config.debounceMs ?? 2000) / 1000} onCommit={(s) => setConfig({ debounceMs: Math.round(s * 1000) })} />
           </Field>
           <ToggleRow label="Include subfolders" checked={!!draft.config.recursive} onChange={(v) => setConfig({ recursive: v })} />
         </>
@@ -104,11 +105,11 @@ export function SourceFields({ draft, set, setConfig }: { draft: Pick<TriggerInp
           </Field>
           {draft.config.repeat === "interval" ? (
             <Field label="Every (minutes)">
-              <input type="number" min={1} className={INPUT} value={draft.config.intervalMinutes ?? 60} onChange={(e) => setConfig({ intervalMinutes: Math.max(1, Number(e.target.value) || 1) })} />
+              <NumberInput min={1} className={INPUT} value={draft.config.intervalMinutes ?? 60} onCommit={(intervalMinutes) => setConfig({ intervalMinutes })} />
             </Field>
           ) : (
             <Field label="Time">
-              <input type="time" className={INPUT} value={draft.config.timeOfDay ?? "09:00"} onChange={(e) => setConfig({ timeOfDay: e.target.value })} />
+              <TypedInput type="time" className={INPUT} value={draft.config.timeOfDay ?? "09:00"} onSave={(timeOfDay) => timeOfDay && setConfig({ timeOfDay })} />
             </Field>
           )}
           {draft.config.repeat === "weekly" && (
@@ -194,14 +195,14 @@ export function SourceFields({ draft, set, setConfig }: { draft: Pick<TriggerInp
           </Field>}
           {(draft.config.icsUrl || draft.config.mode !== "new") && (
             <Field label="Minutes before">
-              <input type="number" min={1} className={INPUT} value={draft.config.minutesBefore ?? 15} onChange={(e) => setConfig({ minutesBefore: Number(e.target.value) })} />
+              <NumberInput min={1} className={INPUT} value={draft.config.minutesBefore ?? 15} onCommit={(minutesBefore) => setConfig({ minutesBefore })} />
             </Field>
           )}
         </>
       )}
       {(draft.kind === "imap" || draft.kind === "gmail" || draft.kind === "calendar" || draft.kind === "github") && (
         <Field label="Check every (minutes)">
-          <input type="number" min={1} className={INPUT} value={draft.config.pollMinutes ?? 5} onChange={(e) => setConfig({ pollMinutes: Number(e.target.value) })} />
+          <NumberInput min={1} className={INPUT} value={draft.config.pollMinutes ?? 5} onCommit={(pollMinutes) => setConfig({ pollMinutes })} />
         </Field>
       )}
     </>

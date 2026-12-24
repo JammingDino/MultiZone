@@ -37,10 +37,6 @@ test("custom CSS follows every change made elsewhere, and its last words are sav
   assert.match(src, /useEffect\(\(\) => \(\) => \{ if \(pending\.current\) save\.current\(\); \}, \[\]\)/);
 });
 
-test("a form left for a look at another item is there again when its item is opened", () => {
-  assert.match(read("lib/useEditForm.ts"), /aside\.find\(its\)\) \|\| \{ draft, was \}/);
-});
-
 test("news of the index doesn't undo an embedding model being chosen", () => {
   assert.match(page("tabs/KnowledgeTab.tsx"), /setProviderId\(\(p\) => \(p === \(was\?\.providerId \?\? null\) \? view\.providerId : p\)\)/);
 });

@@ -227,7 +227,7 @@ function LiveSharing() {
         {GUEST_SAFE.map((t) => (
           <label key={t.id} className="flex items-center gap-1.5 text-xs">
             <input type="checkbox" checked={tools.includes(t.id)}
-              onChange={(e) => void setAppSettings({ guestTools: e.target.checked ? [...tools, t.id] : tools.filter((x) => x !== t.id) })} />
+              onChange={(e) => { const on = e.target.checked; void setAppSettings((s) => ({ guestTools: [...s.guestTools.filter((x) => x !== t.id), ...(on ? [t.id] : [])] })); }} />
             {t.label}
           </label>
         ))}

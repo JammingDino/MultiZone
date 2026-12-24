@@ -1,3 +1,4 @@
+import { inOrder } from "@/lib/inOrder";
 import { setPictureRules } from "@/lib/webPictures";
 import { knowProviders } from "@/lib/unreachable";
 import { withoutStale } from "@/lib/errorCards";
@@ -713,7 +714,7 @@ interface AppStore {
   /** Whether `theme` reflects what is stored rather than the defaults. Writes
    *  are whole-object, so one before the read lands is an erase. */
   themeLoaded: boolean;
-  setTheme: (theme: Partial<ThemePrefs>) => Promise<void>;
+  setTheme: (change: Partial<ThemePrefs> | ((now: ThemePrefs) => Partial<ThemePrefs>)) => Promise<void>;
   loadThemeFromBackend: () => Promise<void>;
 
   appSettings: AppSettings;
@@ -1350,9 +1351,6 @@ function saveBootSnapshot(theme = useApp.getState().theme) {
  * saved settings goes through here so a field added to `ApprovalPolicy` can
  * never do that again.
  */
-/** The `setAppSettings` calls under way. */
-let settingsSaves: Promise<unknown> = Promise.resolve();
-
 /**
  * Layer partial settings over the defaults, later parts winning.
  *
@@ -2898,12 +2896,13 @@ export const useApp = create<AppStore>()(batchable((set, get) => ({
     }
     await api.respondToolApproval(chatId, zoneId ?? null, approved, hunks);
   },
-  async setTheme(partial) {
+  setTheme: inOrder<ThemePrefs>(async (change) => {
     // Same rule as `setAppSettings`: only the change is sent. Following the
     // system stores the mode it resolved to, so other readers see it too.
     if (!get().themeLoaded) {
       throw new Error("the saved theme has not been read yet, so nothing was changed");
     }
+    const partial = typeof change === "function" ? change(get().theme) : change;
     const wanted = withSystemMode({ ...get().theme, ...partial });
     let stored: ThemePrefs;
     try {
@@ -2915,7 +2914,7 @@ export const useApp = create<AppStore>()(batchable((set, get) => ({
     const next = withSystemMode({ ...DEFAULT_THEME, ...stored });
     set({ theme: next });
     applyThemeToDom(next);
-  },
+  }),
   async loadThemeFromBackend() {
     try {
       const raw = await api.getSetting("theme");
@@ -2975,29 +2974,22 @@ export const useApp = create<AppStore>()(batchable((set, get) => ({
       retryLoad("app_settings", () => void get().loadAppSettings());
     }
   },
-  setAppSettings(change) {
-    const before = settingsSaves;
-    const save = async () => {
-      if (typeof change === "function") await before;
-      // Only the change is sent, merged into the row as stored now by the backend
-      // (patch_setting). Never this page's whole copy: before the load it is the
-      // defaults (0.17.5 wiped a desktop's settings that way), and in a tab that
-      // missed a change made elsewhere it is stale.
-      let stored: AppSettings;
-      try {
-        stored = await api.patchSetting<AppSettings>("app_settings", typeof change === "function" ? change(get().appSettings) : change);
-      } catch (e) {
-        reportError("Your change wasn't saved")(e); // left as it was: the screen shows what is stored
-        return;
-      }
-      const next = mergeAppSettings(stored);
-      set({ appSettings: next });
-      applyAppSettingsToDom(next);
-    };
-    const saved = save();
-    settingsSaves = Promise.allSettled([before, saved]);
-    return saved;
-  },
+  setAppSettings: inOrder<AppSettings>(async (change) => {
+    // Only the change is sent, merged into the row as stored now by the backend
+    // (patch_setting). Never this page's whole copy: before the load it is the
+    // defaults (0.17.5 wiped a desktop's settings that way), and in a tab that
+    // missed a change made elsewhere it is stale.
+    let stored: AppSettings;
+    try {
+      stored = await api.patchSetting<AppSettings>("app_settings", typeof change === "function" ? change(get().appSettings) : change);
+    } catch (e) {
+      reportError("Your change wasn't saved")(e); // left as it was: the screen shows what is stored
+      return;
+    }
+    const next = mergeAppSettings(stored);
+    set({ appSettings: next });
+    applyAppSettingsToDom(next);
+  }),
 
   async queuePendingMessage(chatId, text, mode, hidden) {
     const id = crypto.randomUUID();

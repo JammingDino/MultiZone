@@ -403,7 +403,7 @@ function ToolsRule({ server: s }: { server: McpServerView }) {
       <span className="contents [&_[role=radio]]:px-2 [&_[role=radio]]:py-0.5 [&_[role=radio]]:text-2xs [&_[role=radiogroup]]:text-2xs">
       <OptionCards<McpToolRule>
         value={rule}
-        onChange={(v) => void setAppSettings({ approvals: withMcpToolRule(approvals, s, v) })}
+        onChange={(v) => void setAppSettings((now) => ({ approvals: withMcpToolRule(now.approvals, s, v) }))}
         options={[["ask", "Ask me"], ["allow", "Always allow"], ["deny", "Always deny"]]}
       />
       </span>

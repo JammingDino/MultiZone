@@ -23,7 +23,7 @@ test("Refresh reads decisions and to-dos again; a slow People answer doesn't rep
 });
 
 test("two quick changes inside one group of settings are both kept", () => {
-  assert.match(read("store/app.ts"), /if \(typeof change === "function"\) await before;/);
+  assert.match(read("store/app.ts"), /setAppSettings: inOrder<AppSettings>/); // its order: in-order.test.mjs
   for (const f of ["components/Everything/EverythingSettings.tsx", "components/Settings/tabs/ChatTab.tsx"])
     assert.doesNotMatch(read(f), /setAppSettings\(\{ \w+: \{ \.\.\./, `${f}: a group is stored whole, so it is changed from the settings as they are by then`);
 });

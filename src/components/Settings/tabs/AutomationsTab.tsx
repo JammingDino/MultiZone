@@ -22,7 +22,7 @@ import { BTN, DAYS, INPUT, SourceFields, hookUrl, blankConfig } from "../Automat
 import { RunAsks } from "@/components/Automations/WaitingRun";
 import { useAutomationRuns } from "@/lib/automationRuns";
 import type { GoogleStatus, StepCondition, Trigger, TriggerInput, TriggerKind, TriggerRun, TriggerStep } from "@/lib/types";
-import { ChangedNote, GoneNote, Field, SettingSelect, radioKeys } from "../controls";
+import { ChangedNote, GoneNote, Field, NumberInput, SettingSelect, radioKeys } from "../controls";
 import { usePoll } from "@/lib/usePoll";
 import { rovingTab } from "@/lib/keyboard";
 import { curatedEntries } from "@/lib/zoneLibrary";
@@ -223,7 +223,7 @@ export function AutomationsTab() {
                   tabIndex={rovingTab(draft.kind === k.id, i, true)}
                   title={k.label}
                   disabled={!!draft.id && draft.kind !== k.id}
-                  onClick={() => !draft.id && setDraft(switchSource(draft, blank(k.id), kind.example))}
+                  onClick={() => !draft.id && edit((d) => switchSource(d, blank(k.id), kind.example))}
                   className={`rounded-full border px-3 py-1 text-sm disabled:opacity-40 ${draft.kind === k.id ? "border-[var(--color-accent)] bg-[var(--color-accent)]/10 font-medium text-[var(--color-text)]" : "border-[var(--color-border)] text-[var(--color-text-muted)] hover:border-[var(--color-accent)]"}`}
                 >
                   {CHIP[k.id]}
@@ -263,11 +263,11 @@ export function AutomationsTab() {
             </div>
           ) : <StepsEditor steps={draft.steps ?? []} onChange={(steps) => set({ steps })} />}
           <Field label="Try again if it fails (0 to 5 times)">
-            <input type="number" min={0} max={5} className={INPUT} value={draft.retries ?? 0} onChange={(e) => set({ retries: Math.min(5, Math.max(0, Number(e.target.value) || 0)) })} />
+            <NumberInput min={0} max={5} className={INPUT} value={draft.retries ?? 0} onCommit={(retries) => set({ retries })} />
           </Field>
           {(draft.retries ?? 0) > 0 && (
             <Field label="Wait before trying again (seconds, doubles)">
-              <input type="number" min={1} className={INPUT} value={draft.backoffSeconds ?? 30} onChange={(e) => set({ backoffSeconds: Math.max(1, Number(e.target.value) || 1) })} />
+              <NumberInput min={1} className={INPUT} value={draft.backoffSeconds ?? 30} onCommit={(backoffSeconds) => set({ backoffSeconds })} />
             </Field>
           )}
           <Field label="Most to spend in a day ($)">
@@ -275,7 +275,7 @@ export function AutomationsTab() {
           </Field>
           <p className="mb-2 text-2xs text-[var(--color-text-muted)]">At this amount it pauses and tells you. Only models with a known price are counted.</p>
           <Field label="Most runs in an hour">
-            <input type="number" min={1} className={INPUT} value={draft.maxPerHour ?? 20} onChange={(e) => set({ maxPerHour: Number(e.target.value) })} />
+            <NumberInput min={1} className={INPUT} value={draft.maxPerHour ?? 20} onCommit={(maxPerHour) => set({ maxPerHour })} />
           </Field>
           {closed && (
             <div className="mb-2" data-while-closed>
@@ -292,7 +292,7 @@ export function AutomationsTab() {
                   <ToggleRow label="Catch up on missed runs" description={closed.catchUp} checked={catchUp > 0} onChange={(v) => set({ catchUp: v ? 5 : 0 })} />
                   {catchUp > 0 && (
                     <Field label="Most to catch up on (1 to 50)">
-                      <input type="number" min={1} max={50} className={INPUT} value={catchUp} onChange={(e) => set({ catchUp: Math.min(50, Math.max(1, Math.round(Number(e.target.value)) || 1)) })} />
+                      <NumberInput min={1} max={50} className={INPUT} value={catchUp} onCommit={(n) => set({ catchUp: n })} />
                     </Field>
                   )}
                 </>
