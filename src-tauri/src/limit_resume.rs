@@ -71,13 +71,12 @@ pub fn reset_of(error: &str, info: Option<&Value>, now: i64) -> Option<i64> {
     (m.contains("limit") && m.contains("reset")).then_some(now + UNKNOWN_RESET_MS)
 }
 
-/// How long a CLI zone that failed over on its plan limit stands down before
-/// its fallback probe asks (ms): the probe reads only the plan report, so a
-/// limit known only from the error's words would read as lifted at once and
-/// the zone would hand over and come back over and over.
-pub fn cli_hold(base_url: &str, error: &str, now: i64) -> Option<i64> {
-    let cli = crate::llm::cli::Cli::from_base_url(base_url)?;
-    reset_of(error, crate::llm::cli::plan_usage_of(cli).as_ref(), now)
+/// Until when a zone that failed over on a usage limit stands down (ms), its fallback answering meanwhile; `None` for any
+/// other failure. A provider answers its probe while the plan still refuses, and a CLI's reads only the plan report: asked
+/// at once, the zone went straight back into the limit and its fallback never had a turn.
+pub fn stand_down(base_url: &str, error: &str, now: i64) -> Option<i64> {
+    let info = crate::llm::cli::Cli::from_base_url(base_url).and_then(crate::llm::cli::plan_usage_of);
+    reset_of(error, info.as_ref(), now)
 }
 
 /// When a CLI's plan limit lifts (ms), if its latest report says it is
@@ -276,7 +275,7 @@ pub async fn on_turn_error(
             (&zone.id, &zone.name),
             (&fz.id, &fz.name),
             error,
-            cli_hold(base_url, error, now_ts()),
+            stand_down(base_url, error, now_ts()),
         );
         crate::events::record(
             &ctx.db,
@@ -598,6 +597,16 @@ mod tests {
             ),
             None
         );
+    }
+
+    // T327: a zone with a key too. Its provider answers "are you back?" while the plan still refuses.
+    #[test]
+    fn any_zone_stands_down_for_a_limit_and_for_nothing_else() {
+        let on = |e| stand_down("https://api.example.com/v1", e, NOW);
+        assert_eq!(on("429: You've hit your usage limit. It resets at 9pm."), Some(NOW + UNKNOWN_RESET_MS));
+        for other in ["429 Too Many Requests", "connection refused"] {
+            assert_eq!(on(other), None);
+        }
     }
 
     #[test]
