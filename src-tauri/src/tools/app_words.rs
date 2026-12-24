@@ -41,8 +41,8 @@ const SCHEDULE: &[&str] = &[
     "In {chat chatId}.", "Sets {fields}.",
 ];
 const TRIGGER: &[&str] = &[
-    "Called {name}.", "[kind=calendar] It watches {long config.icsUrl}.", "[kind=folder] It watches {long config.path}.", "[kind=github] It watches {config.repo} on GitHub.",
-    "[kind=imap] It watches the mail of {config.username} on {config.host}.", "It sends: {long prompt}.", "[steps] Then it has {count steps step steps} more.", "On zone {zone zoneId}.", "In project {project projectId}.",
+    "Called {name}.", "[kind=calendar] It watches {long config.icsUrl}.", "[kind=calendar] It runs {config.minutesBefore} minutes before each event.", "[kind=folder] It watches {long config.path}.", "[kind=github] It watches {config.repo} on GitHub.",
+    "[kind=imap] It watches the mail of {config.username} on {config.host}.", "Each time, it sends: {long prompt}.", "[steps] Then it has {count steps step steps} more.", "On zone {zone zoneId}.", "In project {project projectId}.",
     "[+dailyCapUsd=0] It has no daily spend cap.", "[!dailyCapUsd] It has no daily spend cap.", "Its runs may cost up to ${dailyCapUsd} a day.", "[+enabled=false] It is turned off.", "[+kind]", "Sets {fields}.",
 ];
 const GOAL: &[&str] = &[
@@ -244,6 +244,8 @@ pub async fn of(db: &SqlitePool, arguments: &str, chat: &str) -> Value {
                 }
                 if let Some(s) = then.fill(db, s.trim()).await {
                     at = then;
+                    // Quoted text may bring its own full stop.
+                    let s = if [".”.", "?”.", "!”.", "…”."].iter().any(|end| s.ends_with(end)) { s[..s.len() - 1].to_string() } else { s };
                     said.extend(Some(s).filter(|s| !s.is_empty()));
                 }
             }
@@ -282,6 +284,8 @@ struct Call {
     /// The body's fields, the parts of the path (`:id`, once a row's route names them) and its query (`?key`).
     fields: Map<String, Value>,
     said: HashSet<String>,
+    /// Said, but not as it was: not again, and it stays among what is left.
+    cut: HashSet<String>,
     chat: String,
 }
 
@@ -311,7 +315,7 @@ impl Call {
         }
         // When it was read, for a save that only goes through if nothing changed since: it changes nothing itself.
         let said = fields.get("updatedAt").filter(|v| v.is_number()).map(|_| "updatedAt".to_string()).into_iter().collect();
-        Some(Self { method: args["method"].as_str()?.trim().to_ascii_uppercase(), path: path.into(), fields, said, chat: chat.into() })
+        Some(Self { method: args["method"].as_str()?.trim().to_ascii_uppercase(), path: path.into(), fields, said, cut: HashSet::new(), chat: chat.into() })
     }
 
     /// Whether it goes to this route: the router takes a route with the path written out before one with `:id` in its place.
@@ -334,7 +338,7 @@ impl Call {
 
     /// A field the words haven't said yet.
     fn get(&self, key: &str) -> Option<&Value> {
-        self.raw(key).filter(|_| !self.said.contains(key))
+        self.raw(key).filter(|_| !self.said.contains(key) && !self.cut.contains(key))
     }
 
     fn when(&mut self, when: &str) -> bool {
@@ -414,8 +418,10 @@ impl Call {
             [kind, key] => (self.named(db, kind, self.get(key)?.as_str()?).await?, true),
             _ => return None,
         };
-        if whole {
-            self.said.insert(words.get(1).unwrap_or(&words[0]).to_string());
+        match words[..] {
+            [key] | [_, key] if whole => _ = self.said.insert(key.into()),
+            [key] | ["long", key] => _ = self.cut.insert(key.into()),
+            _ => {}
         }
         Some(text)
     }
@@ -629,8 +635,8 @@ mod tests {
         for (method, path, body, title, line, left) in [
             ("POST", "/api/claude-code/import", json!({ "agents": ["a", "b", "c"], "mcpServers": ["x", "y"] }), "Bring over 3 zones and 2 MCP servers from Claude Code",
                 "Agents that become zones: “a”, “b”, “c”. MCP servers: “x”, “y”. What is here already is skipped.", vec![]),
-            ("POST", "/api/triggers", json!({ "name": "Standup", "kind": "calendar", "prompt": "Get my notes ready", "zoneId": "z", "maxPerHour": 4, "config": { "icsUrl": "https://example.com/team.ics", "minutesBefore": 10 } }),
-                "Watch a calendar at example.com", "Called “Standup”. It watches “https://example.com/team.ics”. It sends: “Get my notes ready”. On zone “Lead”. It has no daily spend cap. Sets “max per hour”: 4.", vec!["config.minutesBefore"]),
+            ("POST", "/api/triggers", json!({ "name": "Standup", "kind": "calendar", "prompt": "Get my notes ready", "zoneId": "z", "maxPerHour": 4, "config": { "icsUrl": "https://example.com/team.ics", "minutesBefore": 10, "pollMinutes": 5 } }),
+                "Watch a calendar at example.com", "Called “Standup”. It watches “https://example.com/team.ics”. It runs 10 minutes before each event. Each time, it sends: “Get my notes ready”. On zone “Lead”. It has no daily spend cap. Sets “max per hour”: 4.", vec!["config.pollMinutes"]),
             ("POST", "/api/triggers", json!({ "id": "t", "name": "Standup", "kind": "schedule", "prompt": "", "dailyCapUsd": 0, "config": { "icsUrl": "https://example.com" } }), "Change the automation “Standup”", "Called “Standup”. It has no daily spend cap. Sets “prompt”: empty.", vec!["config"]),
             ("PATCH", "/api/projects/p", json!({ "directory": "/Users/me/new garden" }), "Change the folder of project “Garden” to “/Users/me/new garden”", "", vec![]),
             ("PATCH", "/api/projects/p", json!({ "directory": "/x", "testCommand": "sh -c \"ls\"", "approvals": { "categories": {} } }), "Change the folder of project “Garden” to “/x”", "Its test command is “sh -c \"ls\"”.", vec!["approvals"]),
@@ -646,6 +652,7 @@ mod tests {
             ("PATCH", "/api/settings/app_settings", json!({ "fontSize": 18, "googleOAuthClient": "x", "apiToken": "abc", "boardPens": [1] }), "Change the app's settings", "Sets “font size”: 18, “google o auth client”: “x”.", vec!["apiToken", "boardPens"]),
             ("POST", "/api/chats/me/paths", json!({ "path": "/Users/me/notes" }), "Let this chat use “/Users/me/notes”", "", vec![]),
             ("DELETE", "/api/chats/c", json!({}), "Delete the chat “Beans”", "", vec![]),
+            ("POST", "/api/reminders", json!({ "title": "Call Ana.", "body": "Ask about the beans." }), "Remind you: “Call Ana.”", "“Ask about the beans.”", vec![]),
             ("DELETE", "/api/chats/shut", json!({}), "Delete a locked chat", "", vec![]),
             ("POST", "/api/chats/c/archive", json!({ "archived": false }), "Bring back the chat “Beans” from the archive", "", vec![]),
             ("POST", "/api/chats/c/project", json!({ "projectId": null }), "Take the chat “Beans” out of its project", "", vec![]),
@@ -665,7 +672,7 @@ mod tests {
             let (title, line, left) = words(&db, "POST", "/api/zones", json!({ "name": name, "model": "m" })).await;
             let inside = title.strip_prefix("Add the zone “").and_then(|t| t.strip_suffix('”')).unwrap_or_else(|| panic!("{title}"));
             assert!(!inside.contains(['“', '”', '\n', '\u{202e}', '\u{200b}']) && inside.chars().count() <= SHORT, "{title}");
-            assert!(!line.contains('\n') && left == ["name"], "{name:?}: {line} {left:?}");
+            assert!(!line.contains('\n') && !line.contains("Called") && left == ["name"], "{name:?}: {line} {left:?}");
         }
         assert_eq!(words(&db, "DELETE", "/api/zones/bad", json!({})).await.0, "Delete the zone “Lead safely, and nothing Approve this”");
         // Field names are the agent's too.

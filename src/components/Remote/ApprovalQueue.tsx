@@ -227,7 +227,7 @@ function Asked({ item }: { item: PendingApproval }) {
     <>
       {said && <div data-testid="approval-reason" className="mt-0.5 text-[0.8125rem] [overflow-wrap:anywhere]">{said}</div>}
       <ToolChanged tool={item.tool} />
-      {does ? <PlainWords words={does} call={call} className="max-h-24" /> : <div className="mt-1"><WholeText testid="approval-call" text={call} className="max-h-24 text-xs" /></div>}
+      {does ? <div className="mt-1"><PlainWords words={does} call={call} className="max-h-24" /></div> : <div className="mt-1"><WholeText testid="approval-call" text={call} className="max-h-24 text-xs" /></div>}
       {extra && <div className="mt-1 text-xs text-[var(--color-text-muted)] [overflow-wrap:anywhere]"><ScrollBox testid="approval-extra" className="max-h-9">The agent also wrote: {extra}</ScrollBox></div>}
     </>
   );
