@@ -278,6 +278,8 @@ test("anything that is not a pairing link is refused", () => {
 test("an error reads the way a Tauri command's would", () => {
   assert.equal(errorMessage({ error: "no chat abc" }, 404), "no chat abc");
   assert.match(errorMessage(undefined, 401), /no longer paired/);
+  for (const [error, status] of [["no such route", 404], ["method not allowed", 405]])
+    assert.match(errorMessage({ error }, status), /needs a newer MultiZone/, "a computer on an older version");
   assert.equal(errorMessage(undefined, 500), "Your computer answered 500.");
   assert.equal(errorMessage("<html><h1>502 Bad Gateway</h1></html>", 502), "Your computer answered 502.");
 });
