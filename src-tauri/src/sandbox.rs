@@ -324,7 +324,9 @@ pub fn check_folder(path: &str, home: &Path) -> Result<PathBuf, String> {
         return Err(format!("\"{path}\" has a \"..\" in it: write the folder's full path"));
     }
     let clean: PathBuf = p.components().collect();
-    if clean.parent().is_none() || clean == home || home.starts_with(&clean) {
+    // By what it is on disk too: the home folder may go by another name than `HOME` says.
+    let same = |i| real(home).ancestors().any(|a| crate::own_data::id(a).as_ref() == Some(&i));
+    if clean.parent().is_none() || home.starts_with(&clean) || crate::own_data::id(&clean).is_some_and(same) {
         return Err(format!("{} is too wide to allow: name the project or tool folder instead", clean.display()));
     }
     Ok(clean)
@@ -382,7 +384,13 @@ pub fn blocked_path(text: &str) -> Option<String> {
     text.lines().find_map(|l| {
         let said = l.trim().to_lowercase();
         if said.contains("operation not permitted") {
-            return re.captures(if said.starts_with("operation") { above } else { l }).map(|c| c[1].to_string());
+            let line = if said.starts_with("operation") { above } else { l };
+            let named = re.find(line)?;
+            // A folder with a space in its name: the longer reading, when that folder is there.
+            let long = line[named.start()..].split([':', '\'', '"', '`']).next().unwrap_or_default().trim_end();
+            let folder = |p: &str| Path::new(p).parent().map(Path::to_path_buf);
+            let longer = folder(long).is_some_and(|d| d.is_dir() && folder(named.as_str()).as_ref() != Some(&d));
+            return Some(if longer { long } else { named.as_str() }.to_string());
         }
         if !said.is_empty() && said != "caused by:" {
             above = l;
@@ -720,6 +728,11 @@ mod tests {
             assert!(why.contains("Folders sandboxed commands may write in") && !why.contains("/api/") && why.contains("turn the shell sandbox off"), "{why}");
             assert!(v["sandbox_tools"].as_array().unwrap().iter().any(|t| t == "terminal_start"));
         }
+        let disk = dir.join("My Disk");
+        std::fs::create_dir_all(&disk).unwrap();
+        let file = disk.join("f.txt").display().to_string();
+        assert_eq!(blocked_path(&format!("touch: {file}: Operation not permitted")).as_deref(), Some(file.as_str()), "a space in a folder's name");
+        assert_eq!(blocked_path(&format!("cp: {file} to /nowhere/x: Operation not permitted")).as_deref(), Some(file.split(' ').next().unwrap()), "in doubt, as before");
         let _ = std::fs::remove_dir_all(dir);
         assert_eq!(blocked_path("EPERM: operation not permitted, open '/opt/x/y.js'").as_deref(), Some("/opt/x/y.js"));
         assert_eq!(blocked_path("error: failed to create directory `/x/bin`\n\nCaused by:\n  Operation not permitted (os error 1)").as_deref(), Some("/x/bin"));
@@ -746,6 +759,18 @@ mod tests {
         assert!(edit_allowed("{}", &full("/"), false, home).is_err());
         assert!(edit_allowed("{}", &full("/Users/x"), false, home).is_err());
         assert!(edit_allowed("{}", &full("/Users"), false, home).is_err(), "a parent of home is wider still");
+        #[cfg(unix)]
+        {
+            let t = tempfile::tempdir().unwrap();
+            let me = t.path().canonicalize().unwrap().join("me");
+            std::fs::create_dir_all(me.join("code")).unwrap();
+            std::os::unix::fs::symlink(&me, t.path().join("named")).unwrap();
+            let home = t.path().join("named");
+            assert!(edit_allowed("{}", me.to_str().unwrap(), false, &home).is_err(), "home by its other name");
+            assert!(edit_allowed("{}", me.join("code").to_str().unwrap(), false, &home).is_ok());
+            #[cfg(target_os = "macos")]
+            assert!(edit_allowed("{}", &format!("/System/Volumes/Data{}", me.display()), false, &me).is_err());
+        }
     }
 
     /// An allowed folder is kept by its real path: a link put in its place opens nothing, and one stored before keeps working.
