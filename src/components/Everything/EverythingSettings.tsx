@@ -128,7 +128,7 @@ export function EverythingSettings() {
               </label>
             ))}
           </div>
-          <p className="mt-1 text-2xs text-[var(--color-text-muted)]">Leave one chat out from its pane menu.</p>
+          <p className="mt-1 text-2xs text-[var(--color-text-muted)]">Leave one chat out from its pane menu, on a computer.</p>
         </div>
       )}
     </section>

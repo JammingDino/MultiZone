@@ -1860,7 +1860,7 @@ export const SETTINGS_INDEX: SettingsEntry[] = [
       "its own provider's small model",
       "Stop",
       "Projects included",
-      "Leave one chat out from its pane menu."
+      "Leave one chat out from its pane menu, on a computer."
     ]
   },
   {
