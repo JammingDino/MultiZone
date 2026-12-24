@@ -47,6 +47,7 @@ test("search: whatever the case, and with signs a pattern would read", () => {
 test("a board's older notebooks get a card, one that had it or has it never again", () => {
   const all = [{ id: "a", carded: false }, { id: "b", carded: true }, { id: "c", carded: false }];
   assert.deepEqual(N.cardless(all, [{ t: "notebook", notebook: "c", x: 0, y: 0, w: 1, h: 1 }]).map((n) => n.id), ["a"]);
+  assert.deepEqual(N.cardless([{ id: "a" }], []), [], "a computer on an older version, which has no cards");
   const at = (id, pg) => ({ t: "notebook", notebook: "a", id, ...(pg && { pg }), x: 0, y: 0, w: 1, h: 1 });
   assert.equal(N.cardOf([at("1"), at("2", "p2")], "a", "p2").id, "2");
   assert.equal(N.cardOf([at("1")], "a", "p2").id, "1");

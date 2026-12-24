@@ -232,7 +232,10 @@ export function parsePairingLink(
  */
 export function errorMessage(body: unknown, status: number): string {
   if (body && typeof body === "object" && "error" in body) {
-    return String((body as { error: unknown }).error);
+    const said = String((body as { error: unknown }).error);
+    // A computer on an older version than this phone or page: it has no such route yet.
+    if (said === "no such route" || said === "method not allowed") return "Your computer needs a newer MultiZone for this. Update it there.";
+    return said;
   }
   // Not a whole web page: what a proxy in front of the computer answers when it can't reach it.
   if (typeof body === "string" && body.trim() && !/^\s*</.test(body)) return body;

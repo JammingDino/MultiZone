@@ -100,8 +100,9 @@ export function gist(summary: string | undefined, todos: number): string {
 /** The write-up a card shows: the notebook's own, else what the card carries. */
 export const writtenUp = (nb: Notebook | null, keep: NotebookKeep | undefined) => nb?.summary ?? (keep?.summary || keep?.todos?.length || keep?.decisions?.length ? { summary: keep.summary ?? "", decisions: keep.decisions ?? [], todos: keep.todos ?? [] } : null);
 
-/** The board's notebooks from before there were cards, which get theirs now: never one that had it. */
-export const cardless = <T extends Pick<Notebook, "id" | "carded">>(all: readonly T[], items: readonly BoardItem[]): T[] => all.filter((n) => !n.carded && !items.some((it) => it.t === "notebook" && it.notebook === n.id));
+/** The board's notebooks from before there were cards, which get theirs now: never one that had it. A computer from before cards
+ *  doesn't say `carded`, and can't put one there. */
+export const cardless = <T extends Pick<Notebook, "id" | "carded">>(all: readonly T[], items: readonly BoardItem[]): T[] => all.filter((n) => n.carded === false && !items.some((it) => it.t === "notebook" && it.notebook === n.id));
 /** The card of notebook `id` among `items`, one on page `pg` first. */
 export const cardOf = (items: readonly BoardItem[], id: string, pg?: string) => { const all = items.filter((it): it is BoardNotebook & { pg?: string } => it.t === "notebook" && it.notebook === id); return all.find((it) => (it.pg ?? "") === (pg ?? "")) ?? all[0]; };
 
