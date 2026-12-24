@@ -183,7 +183,7 @@ fn fields() -> Vec<Field> {
         Field { name: "paneRadius", kind: Number { min: 0.0, max: 20.0 }, default: json!(10),
             doc: "How round the panes' corners are, in px (floating windows too); 0 is square. Layout, not palette: changing it keeps the built-in theme. The phone layout ignores it." },
         Field { name: "customCssEnabled", kind: Bool, default: json!(false),
-            doc: "Whether customCss is applied. Kept separate so a sheet can be switched off without being deleted." },
+            doc: "Whether customCss is applied. Kept separate so a sheet can be switched off without being deleted. Switching it on, or changing the sheet while it is on, is the user's: app_control saves a sheet with this false and asks them to switch it on." },
         Field { name: "customCss", kind: Css, default: json!(""),
             doc: "A stylesheet appended after the app's own, so an equally specific rule wins. Write colours as var(--color-panel) and friends (see `cssVariables`) or the sheet breaks the moment the user switches mode." },
     ]
@@ -269,6 +269,25 @@ pub fn floor_opacity(current: &Value, patch: &mut Map<String, Value>, mac: bool)
     if get("windowOpacity").and_then(|v| v.as_f64()).is_some_and(|o| o < MAC_NO_BLUR_MIN_OPACITY) {
         patch.insert("windowOpacity".into(), json!(MAC_NO_BLUR_MIN_OPACITY));
     }
+}
+
+/// An agent's write that leaves the row as `new`: what it changes is held to the schema, and a stylesheet is saved but not
+/// applied. Custom CSS reaches everything on screen, so switching it on is the user's.
+pub fn agent_change(stored: &Map<String, Value>, new: &Map<String, Value>) -> Result<(), String> {
+    let changed: Map<String, Value> = new.iter().filter(|(k, v)| stored.get(*k) != Some(v)).map(|(k, v)| (k.clone(), v.clone())).collect();
+    if !changed.is_empty() {
+        validate_patch(&changed)?;
+    }
+    let applied = |m: &Map<String, Value>| {
+        let css = m.get("customCss").and_then(Value::as_str).unwrap_or("").trim();
+        (m.get("customCssEnabled") == Some(&Value::Bool(true)) && !css.is_empty()).then(|| css.to_string())
+    };
+    if applied(new).is_some_and(|css| applied(stored) != Some(css)) {
+        return Err("nothing was saved: custom CSS is the user's to switch on, in Settings → Appearance. Save the sheet with \
+                    customCssEnabled false, then ask them to look at it and switch it on"
+            .into());
+    }
+    Ok(())
 }
 
 /// Check a patch against the schema, returning the first thing wrong with it in
@@ -361,6 +380,20 @@ fn as_color(value: &Value, allow_accent: bool) -> Result<(), String> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn an_agent_saves_a_stylesheet_and_the_user_switches_it_on() {
+        let on = |css: &str, on: bool| patch(&json!({ "customCss": css, "customCssEnabled": on }).to_string());
+        let (none, sheet, off) = (Map::new(), on("a{}", true), on("a{}", false));
+        assert!(agent_change(&none, &off).is_ok() && agent_change(&off, &on("b{}", false)).is_ok(), "saved, not applied");
+        assert!(agent_change(&none, &sheet).is_err() && agent_change(&off, &sheet).is_err() && agent_change(&sheet, &on("b{}", true)).is_err());
+        assert!(agent_change(&sheet, &off).is_ok() && agent_change(&sheet, &sheet).is_ok() && agent_change(&sheet, &on("", true)).is_ok());
+        // The raw row is held to what PATCH /api/theme takes; what was there already stays.
+        let old = patch(r##"{"accent":"tomato","newer":7}"##);
+        let with = |k: &str, v: Value| { let mut m = old.clone(); m.insert(k.into(), v); m };
+        assert!(agent_change(&old, &with("mode", json!("light"))).is_ok());
+        assert!(agent_change(&old, &with("accent", json!("teal"))).is_err() && agent_change(&old, &with("other", json!("x"))).is_err());
+    }
 
     #[test]
     fn no_blur_on_macos_floors_the_opacity() {

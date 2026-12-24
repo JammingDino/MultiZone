@@ -556,7 +556,7 @@ pub const ROUTES: &[RouteDef] = &[
     r("GET", "/api/events", "SSE: every app event a window would receive — the turn, the sidebar, settings, devices"),
 
     r("GET", "/api/theme", "The appearance settings in force, with every field's type, range, default and meaning — and the CSS variables custom CSS should target"),
-    r("PATCH", "/api/theme", "Change appearance: mode, accent, the palette colours (background · panels · hover · borders · text · muted text), background effect, glass, the gap between panes and their corner radius (paneGap 0–24, paneRadius 0–20, px), the start-up animation (startupAnimation), and custom CSS. Validated, and says what is wrong with a patch it rejects. On macOS with windowBlur none, windowOpacity is raised to at least 0.72 (here and in the slider), so muted text stays at 4.5:1 over any desktop"),
+    r("PATCH", "/api/theme", "Change appearance: mode, accent, the palette colours (background · panels · hover · borders · text · muted text), background effect, glass, the gap between panes and their corner radius (paneGap 0–24, paneRadius 0–20, px), the start-up animation (startupAnimation), and custom CSS (app_control saves a sheet switched off; the user switches it on, in Settings → Appearance). Validated, and says what is wrong with a patch it rejects. On macOS with windowBlur none, windowOpacity is raised to at least 0.72 (here and in the slider), so muted text stays at 4.5:1 over any desktop"),
     r("POST", "/api/mirror", "Re-write every chat to the markdown mirror folder. Switching the mirror on (markdownMirrorEnabled) and choosing its folder (markdownMirrorDir) are the user's, in Settings → Data; app_control may switch it off"),
     r("POST", "/api/import/chats", "Import conversations from another app as chats: {path (a ChatGPT or Claude.ai export .zip or its conversations.json, or a Claude Code / Codex session .jsonl on this machine), zoneId?, projectId?, dryRun?}. Pictures in the export come along; a conversation already imported is skipped, so the same file twice adds nothing. → {found, imported, skipped, source, chatIds}. Not through app_control into a project (or outside one) where the rules are looser, or the token limit higher, than in the chat the agent is in"),
     r("POST", "/api/import/chats/upload", "The same, for a file you hold rather than one on this machine: {name (the file name, so .zip/.json/.jsonl is known), data (its bytes, base64), zoneId?, projectId?, dryRun?}. Up to 256 MB. Not through app_control where POST /api/import/chats is not"),
@@ -1463,6 +1463,21 @@ async fn refused_early(st: &ApiState, agent: &crate::api::FromAgent, method: &st
             if let Ok(Value::Object(whole)) = serde_json::from_str::<Value>(value) {
                 commands::settings::check_kinds(&id, &whole)?;
                 agent_row_check(st, value).await?;
+            }
+        }
+        ("PATCH", "/api/theme") => {
+            if let Value::Object(patch) = &body {
+                agent_theme_check(st, patch, false).await?;
+            }
+        }
+        ("PATCH", "/api/settings/:key") if id == "theme" => {
+            if let Value::Object(patch) = &body {
+                agent_theme_check(st, patch, false).await?;
+            }
+        }
+        ("PUT", "/api/settings/:key") if id == "theme" => {
+            if let Ok(Value::Object(whole)) = serde_json::from_str::<Value>(body["value"].as_str().unwrap_or_default()) {
+                agent_theme_check(st, &whole, true).await?;
             }
         }
         ("POST", "/api/zones") => {
@@ -4568,7 +4583,12 @@ pub async fn set_setting(
         }
     }
     match serde_json::from_str::<Value>(&value) {
-        Ok(Value::Object(whole)) => commands::settings::check_kinds(&key, &whole)?,
+        Ok(Value::Object(whole)) => {
+            commands::settings::check_kinds(&key, &whole)?;
+            if agent.is_some() && key == "theme" {
+                agent_theme_check(&st, &whole, true).await?;
+            }
+        }
         // The window reads these rows as objects; anything else (sweep 30: a theme
         // of "not json") left the theme unreadable and every change refused.
         _ if OBJECT_ROWS.contains(&key.as_str()) => {
@@ -4628,6 +4648,16 @@ fn mirror_moved(incoming: &serde_json::Map<String, Value>, current: &Value) -> b
     let on = |v: Option<&Value>| v == Some(&Value::Bool(true));
     on(incoming.get("markdownMirrorEnabled")) && !on(current.get("markdownMirrorEnabled"))
         || incoming.contains_key("markdownMirrorDir") && dir(incoming.get("markdownMirrorDir")) != dir(current.get("markdownMirrorDir"))
+}
+
+/// An agent's write of the theme row: all of it (`whole`), or some fields.
+async fn agent_theme_check(st: &ApiState, fields: &serde_json::Map<String, Value>, whole: bool) -> Result<(), ApiError> {
+    let raw = commands::settings::get_setting(app_state(st), "theme".into()).await?;
+    let stored = raw.as_deref().and_then(|r| serde_json::from_str::<serde_json::Map<String, Value>>(r).ok()).unwrap_or_default();
+    let mut new = if whole { Default::default() } else { stored.clone() };
+    new.extend(fields.clone());
+    new.retain(|_, v| !v.is_null()); // back to its default
+    crate::theme::agent_change(&stored, &new).map_err(invalid)
 }
 
 /// The approval rules are the user's answer, as an approval prompt is: an
@@ -4896,6 +4926,9 @@ pub async fn import_settings(
             prefs.insert("baseZoneId".into(), zone);
         }
         agent_settings_check(&st, &prefs).await?;
+        if let Some(theme) = bundle["theme"].as_object() {
+            agent_theme_check(&st, theme, false).await?;
+        }
         for row in plan.zones.iter().filter(|r| r.disposition != "skip") {
             let existing: Option<String> = sqlx::query_scalar("SELECT approvals FROM zones WHERE id = ?1")
                 .bind(&row.target_id)
@@ -5034,6 +5067,9 @@ pub async fn patch_setting(
     if agent.is_some() && key == "app_settings" {
         agent_patch_check(&st, &mut patch).await?;
     }
+    if agent.is_some() && key == "theme" {
+        agent_theme_check(&st, &patch, false).await?;
+    }
     let mut value =
         commands::settings::patch_setting(st.app.clone(), app_state(&st), key.clone(), patch)
             .await?;
@@ -5076,6 +5112,7 @@ pub async fn get_theme(State(st): State<ApiState>) -> ApiResult<Response> {
 /// answer, and the one a model then reports to the user as done.
 pub async fn patch_theme(
     State(st): State<ApiState>,
+    agent: Option<axum::Extension<crate::api::FromAgent>>,
     Json(body): Json<Value>,
 ) -> ApiResult<Response> {
     let Value::Object(patch) = body else {
@@ -5085,6 +5122,9 @@ pub async fn patch_theme(
     };
     crate::theme::validate_patch(&patch)
         .map_err(|why| ApiError(crate::error::AppError::Invalid(why)))?;
+    if agent.is_some() {
+        agent_theme_check(&st, &patch, false).await?;
+    }
     let mut patch = patch;
     let stored = commands::settings::get_setting(app_state(&st), "theme".into()).await?;
     crate::theme::floor_opacity(&crate::theme::resolve(stored.as_deref()), &mut patch, cfg!(target_os = "macos"));
@@ -5876,6 +5916,7 @@ mod tests {
             ("import_settings", "agent_settings_check(&st, &prefs).await?"), ("import_settings", "agent_zone_fence_check(&st.db, &row.target_id,"), ("install_pack", "agent_zone_fence_check(&st.db, \"\","),
             ("patch_setting", "agent_patch_check(&st, &mut patch).await?"), ("agent_patch_check", "agent_settings_check(st, patch).await"), ("set_setting", "agent_row_check(&st, &value).await?"), ("agent_row_check", "agent_settings_check(st, &incoming).await"), ("upsert_zone", "agent_zone_check(&st.db, &mut body).await?"),
             ("agent_goal_check", "return Err(sandbox_refused("), ("agent_settings_check", "return Err(sandbox_refused(what))"), ("agent_settings_check", "reach_refused(incoming, &current)?"), ("agent_settings_check", "yes_skipped(incoming, &current)"), ("agent_settings_check", "mirror_moved(incoming, &current)"),
+            ("set_setting", "agent_theme_check(&st, &whole, true).await?"), ("patch_setting", "agent_theme_check(&st, &patch, false).await?"), ("patch_theme", "agent_theme_check(&st, &patch, false).await?"), ("import_settings", "agent_theme_check(&st, theme, false).await?"),
             ("create_board", "commands::boards::from_agent(&st.db, None, &mut body).await?"), ("update_board", "commands::boards::from_agent(&st.db, Some(&id), &mut body).await?"),
             ("list_dir", "agent_place_check(&st.db, &agent, &path).await?"), ("stat_path", "agent_place_check(&st.db, &agent, &path).await?"),
             ("upsert_library", "(entry.saved_here, entry.curated) = (false, false)"), ("start_chat_share", "agent_share_check(&st.db, &id, &b).await?"), ("update_chat_share", "agent_share_check(&st.db, &id, &b).await?"),
