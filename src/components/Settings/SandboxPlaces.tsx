@@ -12,7 +12,7 @@ export function SandboxPlaces() {
   const add = async () => {
     const p = path.trim();
     if (!p) return;
-    if (!places.includes(p)) await setAppSettings({ sandboxReadAllow: [...places, p] });
+    if (!places.includes(p)) await setAppSettings((s) => ({ sandboxReadAllow: [...(s.sandboxReadAllow ?? []), p] }));
     // The backend knows the list; a path it turned down is not in what came back.
     const taken = useApp.getState().appSettings.sandboxReadAllow?.includes(p);
     setErr(taken ? null : "Not added: name one place with saved keys, like ~/.aws or ~/.ssh/id_ed25519. Nothing wider, and no other folder.");
@@ -32,7 +32,7 @@ export function SandboxPlaces() {
           <li key={p} className="flex items-center gap-2 text-xs">
             <code className="min-w-0 flex-1 truncate" title={p}>{p}</code>
             <button type="button" aria-label={`Remove ${p}`} title="Remove" className="p-1 coarse:p-2.5 text-[var(--color-text-muted)] hover:text-[var(--color-text)]"
-              onClick={() => void setAppSettings({ sandboxReadAllow: places.filter((x) => x !== p) })}><X size={12} /></button>
+              onClick={() => void setAppSettings((s) => ({ sandboxReadAllow: (s.sandboxReadAllow ?? []).filter((x) => x !== p) }))}><X size={12} /></button>
           </li>
         ))}
       </ul>

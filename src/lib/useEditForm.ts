@@ -1,4 +1,5 @@
 import { useKept } from "./kept";
+import { keyOf } from "./boardLive";
 import { meetStored, toSave, type EditForm } from "./rebase";
 
 /**
@@ -7,6 +8,8 @@ import { meetStored, toSave, type EditForm } from "./rebase";
  */
 export function useEditForm<T extends { id?: string }>(slot: string) {
   const [form, setForm] = useKept<EditForm<T> | null>(slot, null);
+  /** Forms left with something typed for a look at another item: each is there again when its item is opened. */
+  const [aside, setAside] = useKept<EditForm<T>[]>(`${slot}.aside`, []);
   /** Takes in the item as it is stored now (undefined: deleted). True when the form has news to show before a save. */
   const meet = (id: string, now: T | undefined): boolean => {
     if (!form || form.draft.id !== id) return false;
@@ -17,7 +20,14 @@ export function useEditForm<T extends { id?: string }>(slot: string) {
     draft: form?.draft ?? null,
     changed: !!form?.changed,
     /** `was`: the item as stored, where the form fills in more than that. */
-    open: (draft: T | null, was = draft) => setForm(draft && was && { draft, was }),
+    open: (draft: T | null, was = draft) => {
+      if (!draft || !was) return setForm(null);
+      const id = draft.id, left = form && form.draft.id !== id ? form : null;
+      if (id && form && !left) return; // open already
+      const its = (f: EditForm<T>) => f.draft.id === id && (!!id || keyOf(f.was) === keyOf(was)); // a new one's: started the same way
+      setForm(((left || !form) && aside.find(its)) || { draft, was });
+      setAside([...aside.filter((f) => f.draft.id !== id), ...(left && keyOf(left.draft) !== keyOf(left.was) ? [left] : [])]);
+    },
     edit: (f: (d: T) => T) => setForm((o) => o && { ...o, draft: f(o.draft) }),
     /** The item was deleted elsewhere: what is typed stays, and saving makes a new one only when that is asked for. */
     gone: !!form?.gone,

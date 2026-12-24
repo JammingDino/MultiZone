@@ -238,13 +238,16 @@ function ProviderStep({ id, done }: { id: string; done: () => void }) {
   const [models, setModels] = useState<string[] | null>(null);
   const [error, setError] = useState("");
   const [editing, setEditing] = useState(false);
-  const exists = !!p;
+  const key = p && providerKey(p);
 
+  const asked = useRef(0);
   const test = useCallback(async () => {
+    const turn = ++asked.current;
     setError("");
     setModels(null);
     try {
       const list = await api.fetchModels(id);
+      if (turn !== asked.current) return;
       setModels(list);
       // A service with no model chosen can't answer, so it starts on one that chats.
       const now = useApp.getState().providers.find((x) => x.id === id);
@@ -252,10 +255,11 @@ function ProviderStep({ id, done }: { id: string; done: () => void }) {
       if (now && !now.defaultModel && first) await choose(now, first);
       if (now) checks.set(providerKey(now), { at: Date.now(), n: list.length });
     } catch (e) {
-      setError(rawError(e));
+      if (turn === asked.current) setError(rawError(e));
     }
   }, [id]); // eslint-disable-line react-hooks/exhaustive-deps
-  useEffect(() => { if (exists) void test(); }, [test, exists]);
+  // Asked again when its form closes, and when the form's last words are saved, which is a moment after that.
+  useEffect(() => { if (key && !editing) void test(); }, [test, key, editing]);
 
   // Every letter typed is a save: one at a time, and only the newest, or they turned each other down.
   const wanted = useRef(""), saving = useRef<Promise<void>>(Promise.resolve());
@@ -273,7 +277,7 @@ function ProviderStep({ id, done }: { id: string; done: () => void }) {
   }
 
   if (!p) return <p className={`text-sm ${MUTED}`}>That service is gone.</p>;
-  if (editing) return <ProviderForm value={p} onClose={() => { setEditing(false); void test(); }} onDeleted={() => { void refreshProviders(); done(); }} />;
+  if (editing) return <ProviderForm value={p} onClose={() => setEditing(false)} onDeleted={() => { void refreshProviders(); done(); }} />;
   return (
     <>
       {error ? <ProblemNote raw={error} /> : models

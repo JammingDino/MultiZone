@@ -14,6 +14,7 @@ import { PROVIDER_PRESETS, presetForBaseUrl, type ProviderPreset } from "@/lib/p
 import type { Provider } from "@/lib/types";
 import { errorText, rawError } from "@/lib/errors";
 import { reportError } from "@/lib/reportError";
+import { goneIsDone } from "@/lib/goneIsDone";
 import { keepInStep, keepKeys } from "@/lib/rebase";
 import { ProblemNote } from "../ProblemNote";
 import { withScheme } from "@/lib/connect";
@@ -48,8 +49,10 @@ export function ProvidersTab() {
     setFollowing(true);
     try {
       for (const z of pinned) await api.upsertZone({ ...z, providerId: null, model: "" });
-      await refreshZones();
+    } catch (e) {
+      reportError("Couldn't unpin every zone")(e);
     } finally {
+      await refreshZones().catch(() => {});
       setFollowing(false);
       setConfirmFollow(false);
     }
@@ -63,6 +66,7 @@ export function ProvidersTab() {
   const shown = q
     ? providers.filter(
         (p) =>
+          p.id === openId || // or renaming one closed its form under the words
           p.name.toLowerCase().includes(q) ||
           p.baseUrl.toLowerCase().includes(q) ||
           (p.defaultModel ?? "").toLowerCase().includes(q),
@@ -309,8 +313,12 @@ export function ProviderForm({ value, onClose, onDeleted, onConnected }: {
     clearTimeout(timer.current);
     timer.current = undefined;
     const id = await saves.current;
-    if (id) await api.deleteProvider(id);
-    onDeleted();
+    try {
+      if (id) await goneIsDone(api.deleteProvider(id));
+      onDeleted();
+    } catch (e) {
+      reportError("Couldn't delete the provider")(e);
+    }
   }
 
   async function onTest() {

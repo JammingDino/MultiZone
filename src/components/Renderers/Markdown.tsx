@@ -46,7 +46,7 @@ function Picture({ src, alt, ...rest }: React.ImgHTMLAttributes<HTMLImageElement
       <HeldBack
         what={`Picture from ${site}${alt ? `: ${alt.slice(0, 80)}` : ""}`}
         onShow={ask ? () => showOnce(src) : undefined}
-        onAlways={ask ? () => void useApp.getState().setAppSettings({ webPictureSites: [...new Set([...rules.sites, site])] }) : undefined}
+        onAlways={ask ? () => void useApp.getState().setAppSettings((now) => ({ webPictureSites: [...new Set([...now.webPictureSites, site])] })) : undefined}
       />
     );
   }

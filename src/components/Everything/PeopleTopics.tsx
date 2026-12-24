@@ -2,6 +2,8 @@ import { useCallback, useEffect, useRef, useState } from "react";
 import { ArrowLeft, CheckCircle2, ListTodo, Loader2, Eye, EyeOff, Merge, Pencil, Sparkles, User, Hash, MessageSquare, PenLine, Mail, Mic, FileText } from "lucide-react";
 import * as api from "@/lib/tauri";
 import { reportError } from "@/lib/reportError";
+import { isNotFound } from "@/lib/goneIsDone";
+import { ErrorNote } from "@/components/common/ErrorNote";
 import { openBoard } from "@/components/Sidebar/BoardList";
 import { openBoardMenu } from "@/components/Sidebar/BoardOptions";
 import { Snippet } from "./Snippet";
@@ -40,11 +42,11 @@ function Items({ items, onOpen }: { items: BrainEntityItem[]; onOpen: Open }) {
 /** One person's or topic's page: what they are in, over time, each line openable. */
 function EntityPage({ id, all, onBack, onOpen, onAsk, onChanged }: { id: string; all: BrainEntity[]; onBack: () => void; onOpen: Open; onAsk: (e: BrainEntity) => void; onChanged: () => void }) {
   const [page, setPage] = useState<BrainEntityPage | null>(null);
-  const [failed, setFailed] = useState(false);
+  const [error, setError] = useState<unknown>(null);
   const [editing, setEditing] = useState<string | null>(null);
-  const load = useCallback(() => { api.brainEntity(id).then(setPage).catch(() => setFailed(true)); }, [id]);
+  const load = useCallback(() => { api.brainEntity(id).then(setPage).catch(setError); }, [id]);
   useEffect(load, [load]);
-  if (failed) return <p className="text-xs text-[var(--color-text-muted)]">This is gone (everything it was found in was left out or removed).</p>;
+  if (error && !page) return isNotFound(error) ? <p className="text-xs text-[var(--color-text-muted)]">This is gone (everything it was found in was left out or removed).</p> : <ErrorNote error={error} context="Couldn't open it" />;
   if (!page) return <Loader2 size={14} className="animate-spin" />;
   const same = all.filter((e) => e.kind === page.kind && e.id !== id);
   const self = all.find((e) => e.id === id);
@@ -129,11 +131,14 @@ export function PeopleTopics({ onOpen, onAsk, extracting }: { onOpen: Open; onAs
   const picked = useRef(false);
   // Only topics found so far: open on them rather than on an empty People list.
   useEffect(() => { if (!picked.current && everyone.length > 0 && everyone.every((e) => e.kind === "topic")) setKind("topic"); }, [everyone]);
+  const latest = useRef(0); // a slow answer to an earlier choice must not replace a later one's
   const load = useCallback(() => {
+    const mine = ++latest.current, now = () => mine === latest.current;
     const o = { kind, q: q.trim() || undefined, hidden };
     api.brainEntities({ ...o, all: showAll }).then((l) => {
+      if (!now()) return;
       setList(l);
-      if (kind === "topic" && !showAll) void api.brainEntities({ ...o, all: true }).then((a) => setExtra(a.length - l.length)).catch(() => {});
+      if (kind === "topic" && !showAll) void api.brainEntities({ ...o, all: true }).then((a) => now() && setExtra(a.length - l.length)).catch(() => {});
       else setExtra(0);
     }).catch(reportError("Couldn't load them"));
     api.brainEntities({ all: true }).then(setEveryone).catch(() => {});
@@ -154,7 +159,7 @@ export function PeopleTopics({ onOpen, onAsk, extracting }: { onOpen: Open; onAs
         <input value={q} onChange={(e) => setQ(e.target.value)} placeholder="Find a name" aria-label="Find a person or topic" className="input ml-auto h-7 w-40 text-xs narrow:ml-0 narrow:w-full" />
       </div>
       {!list ? <Loader2 size={14} className="mt-3 animate-spin" />
-        : list.length === 0 ? <p className="mt-3 text-xs text-[var(--color-text-muted)]">{extracting ? (hidden ? "None hidden." : "No one yet. People and topics appear as chats go quiet.") : "Finding people and topics is off (Everything settings)."}</p>
+        : list.length === 0 ? <p className="mt-3 text-xs text-[var(--color-text-muted)]">{q.trim() ? `Nothing matches “${q.trim()}”` : extracting ? (hidden ? "None hidden." : "No one yet. People and topics appear as chats go quiet.") : "Finding people and topics is off (Everything settings)."}</p>
         : (
           <ul className="mt-2 flex flex-col gap-0.5" data-testid="entity-list">
             {list.map((e) => (

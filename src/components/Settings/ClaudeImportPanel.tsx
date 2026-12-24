@@ -104,13 +104,14 @@ export function ClaudeImportPanel({ onDone, onCancel }: { onDone: () => void; on
         failed.push(`${s.name}: ${errorText(e)}`);
       }
     }
-    await Promise.all([refreshZones(), refreshMcpServers()]);
+    await Promise.all([refreshZones(), refreshMcpServers()]).catch(() => {});
     setBusy(false);
     if (failed.length > 0) setError(`Some couldn't be imported — ${failed.join("; ")}`);
     else onDone();
   }
 
-  const count = picked.size;
+  const count = !found ? 0 : found.agents.filter((a) => picked.has(agentKey(a)) && !agentTaken(a)).length
+    + found.mcpServers.filter((s) => picked.has(serverKey(s)) && !serverTaken(s)).length;
   const nothing = found && found.agents.length === 0 && found.mcpServers.length === 0;
 
   return (

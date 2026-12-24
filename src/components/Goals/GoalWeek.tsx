@@ -10,7 +10,7 @@ const ARROW = "rounded p-1.5 text-[var(--color-text-muted)] hover:text-[var(--co
 export function GoalWeek({ goal }: { goal?: string }) {
   const [week, setWeek] = useState<string | undefined>();
   const [s, setS] = useState<WeekSummary | null>(null);
-  const load = useCallback(() => { api.goalsWeek(week, goal).then(setS, () => setS(null)); }, [week, goal]);
+  const load = useCallback(() => { api.goalsWeek(week, goal).then(setS, () => {}); }, [week, goal]);
   useEffect(() => {
     load();
     const off = api.onGoalsChanged(whenSeen(load));

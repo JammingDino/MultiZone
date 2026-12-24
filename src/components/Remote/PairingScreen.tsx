@@ -103,6 +103,13 @@ function PairPhone({ onPaired }: { onPaired: () => void }) {
     setError(null);
   }
 
+  // A link's code is tried once, as the step opens.
+  function leaveCode() {
+    setLinkCode(null);
+    setError(null);
+    setStep("computers");
+  }
+
   // Back walks the wizard backwards rather than leaving the app (0.17.5). The
   // steps are already reversible — every one has its own Back — so this is the
   // same three transitions on the phone's own control. The last step is not
@@ -110,7 +117,7 @@ function PairPhone({ onPaired }: { onPaired: () => void }) {
   // back from it would suggest the code still has to be entered again.
   const backTo: (() => void) | null =
     step === "code"
-      ? () => setStep("computers")
+      ? leaveCode
       : adding && saved.length > 0 && step === "computers"
         ? () => setAdding(false)
         : null;
@@ -170,7 +177,7 @@ function PairPhone({ onPaired }: { onPaired: () => void }) {
           linkCode={linkCode}
           name={name}
           onError={setError}
-          onBack={() => setStep("computers")}
+          onBack={leaveCode}
           onPaired={() => {
             setSaved(listConnections());
             setStep("name");
@@ -400,7 +407,7 @@ function FindComputer({
   onNext,
 }: {
   baseUrl: string;
-  setBaseUrl: (v: string) => void;
+  setBaseUrl: React.Dispatch<React.SetStateAction<string>>;
   onLinkCode: (code: string | null) => void;
   onError: (e: string | null) => void;
   onBack?: () => void;
@@ -409,7 +416,7 @@ function FindComputer({
   const [found, setFound] = useState<FoundDesktop[]>([]);
   const [scanning, setScanning] = useState(false);
   const [scanned, setScanned] = useState(false);
-  const [manual, setManual] = useState("");
+  const [manual, setManual] = useState(baseUrl);
 
   const scan = useCallback(async () => {
     setScanning(true);
@@ -418,8 +425,8 @@ function FindComputer({
       const list = await discoverDesktops();
       setFound(list);
       // Nothing to choose between: take the only answer rather than making
-      // somebody tap a list of one.
-      if (list.length === 1) setBaseUrl(list[0].baseUrl);
+      // somebody tap a list of one. An address typed while it looked stays.
+      if (list.length === 1) setBaseUrl((typed) => typed || list[0].baseUrl);
     } catch (e: any) {
       // Not an error the user has to act on — the manual field below is right
       // there, and works on every network discovery does not.
@@ -482,7 +489,7 @@ function FindComputer({
         {found.map((d) => (
           <button
             key={d.baseUrl}
-            onClick={() => setBaseUrl(d.baseUrl)}
+            onClick={() => { onLinkCode(null); setManual(""); setBaseUrl(d.baseUrl); }}
             className={`flex items-center gap-3 rounded-lg border px-3.5 py-3 text-left ${
               baseUrl === d.baseUrl
                 ? "border-[var(--color-accent)] bg-[var(--color-accent)]/10"
@@ -610,8 +617,11 @@ function EnterCode({
       await pair({ baseUrl, code: typed, name, platform: platform() });
       onPaired();
     } catch (e: any) {
-      onError(e?.message || String(e));
+      const why = e?.message || String(e);
+      onError(why);
       setCode("");
+      // Run out, or shut after too many tries: no code will do until a new one is asked for.
+      if (/run out|no longer works|isn't showing/.test(why)) setAsked(false);
     } finally {
       setBusy(false);
     }

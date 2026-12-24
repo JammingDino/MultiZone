@@ -4,6 +4,7 @@ import * as api from "@/lib/tauri";
 import { notifyWaiting } from "@/lib/notify";
 import { openBoard } from "@/components/Sidebar/BoardList";
 import { reportError } from "@/lib/reportError";
+import { goneIsDone } from "@/lib/goneIsDone";
 
 type Fired = { id: string; title: string; body: string; boardId: string | null; notebookId: string | null };
 
@@ -19,6 +20,8 @@ export function ReminderToasts() {
   }, []);
   if (!items.length) return null;
   const drop = (id: string) => setItems((l) => l.filter((x) => x.id !== id));
+  // The card goes once it is saved: one that failed would have been a to-do nobody hears of again.
+  const settle = (id: string, patch: Parameters<typeof api.updateReminder>[1], failed: string) => void goneIsDone(api.updateReminder(id, patch)).then(() => drop(id), reportError(failed));
   return (
     <div className="pointer-events-none fixed bottom-[4.5rem] left-4 narrow:bottom-auto narrow:top-12 z-[60] flex w-[21.25rem] max-w-[calc(100vw-32px)] flex-col gap-2">
       {items.map((r) => (
@@ -28,8 +31,8 @@ export function ReminderToasts() {
             <p className="font-medium">{r.title}</p>
             {r.body && <p className="text-xs text-[var(--color-text-muted)]">{r.body}</p>}
             <div className="mt-2 flex gap-1.5 text-xs">
-              <button type="button" onClick={() => { void api.updateReminder(r.id, { done: true }).catch(reportError("Couldn't mark it done")); drop(r.id); }} className="rounded bg-[var(--color-accent-fill)] px-2 py-0.5 text-[var(--color-on-accent)]">Done</button>
-              <button type="button" onClick={() => { void api.updateReminder(r.id, { dueAt: Date.now() + 3_600_000 }).catch(reportError("Couldn't snooze it")); drop(r.id); }} className="rounded border border-[var(--color-border)] px-2 py-0.5">In an hour</button>
+              <button type="button" onClick={() => settle(r.id, { done: true }, "Couldn't mark it done")} className="rounded bg-[var(--color-accent-fill)] px-2 py-0.5 text-[var(--color-on-accent)]">Done</button>
+              <button type="button" onClick={() => settle(r.id, { dueAt: Date.now() + 3_600_000 }, "Couldn't snooze it")} className="rounded border border-[var(--color-border)] px-2 py-0.5">In an hour</button>
               {r.boardId && <button type="button" onClick={() => { openBoard(r.boardId!, r.notebookId && `nb:${r.notebookId}:`); drop(r.id); }} className="rounded border border-[var(--color-border)] px-2 py-0.5">Open the board</button>}
             </div>
           </div>

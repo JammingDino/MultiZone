@@ -2,6 +2,7 @@ import { useEffect, useState } from "react";
 import { ClipboardPaste, Command, Copy, Link, Plus, Scissors, Settings, TextSelect } from "lucide-react";
 import { Popover, pointRect } from "@/components/common/Popover";
 import { contextItems, type ContextItem } from "@/lib/contextMenu";
+import { reportError } from "@/lib/reportError";
 import { installLongPress } from "@/lib/longPress";
 import { MOD_KEY } from "@/lib/shortcuts";
 import { useApp } from "@/store/app";
@@ -121,7 +122,7 @@ export function AppContextMenu() {
           break;
       }
     } catch (err) {
-      console.warn("context menu action failed", item, err);
+      reportError(item === "paste" ? "Couldn't read the clipboard" : "Couldn't copy to the clipboard")(err); // only those can fail
     }
   }
 

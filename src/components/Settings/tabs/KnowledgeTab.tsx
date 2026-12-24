@@ -1,4 +1,4 @@
-import { useEffect, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import { onComputer } from "@/lib/remote/transport";
 import { phoneStandalone } from "@/lib/remote/phone";
 import { useConfirmDelete } from "@/components/common/ConfirmDelete";
@@ -37,12 +37,16 @@ export function KnowledgeTab() {
   const dirty = (providerId ?? null) !== savedProvider || model.trim() !== savedModel;
   const dir = appSettings.defaultDirectory?.trim();
 
+  const last = useRef<GlobalKbView | null>(null);
   async function reload() {
     try {
       const view = await api.getGlobalKb();
+      const was = last.current;
+      last.current = view;
       setKb(view);
-      setProviderId(view.providerId);
-      setModel(view.embeddingModel ?? "");
+      // News of the index must not undo a model being chosen: only what was left as stored follows.
+      setProviderId((p) => (p === (was?.providerId ?? null) ? view.providerId : p));
+      setModel((m) => (m === (was?.embeddingModel ?? "") ? view.embeddingModel ?? "" : m));
       setDocs(await api.listGlobalKbDocuments());
       return view.indexing;
     } catch (e) {
@@ -160,7 +164,7 @@ export function KnowledgeTab() {
             {indexing ? "Reading…" : (kb && kb.documentCount > 0 ? "Read again" : "Read the folder")}
           </button>
           {kb && kb.documentCount > 0 && (
-            <button onClick={clearAll} className="rounded border border-[var(--color-border)] px-3 py-1.5 text-xs text-[var(--color-text-muted)] hover:border-[var(--color-danger)] hover:text-[var(--color-danger-ink)]">
+            <button onClick={() => clearAll().catch(reportError("Couldn't forget the files"))} className="rounded border border-[var(--color-border)] px-3 py-1.5 text-xs text-[var(--color-text-muted)] hover:border-[var(--color-danger)] hover:text-[var(--color-danger-ink)]">
 Forget these files
             </button>
           )}

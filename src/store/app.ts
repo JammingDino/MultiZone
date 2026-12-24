@@ -17,7 +17,7 @@ import { draftOf, keepDraft, pruneDrafts, watchDraft } from "@/lib/drafts";
 import { dropStaged, stage } from "@/lib/stagedFiles";
 import { keepUnsent, readUnsent, watchUnsent } from "@/lib/unsentStore";
 import { classifyUnreachable, unreachableText } from "@/lib/unreachable";
-import { connection, onConnectionChange } from "@/lib/remote/transport";
+import { connection, onConnectionChange, tellMissed } from "@/lib/remote/transport";
 import { setUi, getUi } from "@/lib/uiState";
 import { whenAway, whenSeen } from "@/lib/appActivity";
 import { chatsToForget, KEEP_READ, keepUnchangedMaps, pruneChatMaps, REREAD_ON_OPEN } from "@/lib/chatMaps";
@@ -722,7 +722,9 @@ interface AppStore {
   /** The interface size on screen now (the root font size), whoever chose it. */
   uiPx: number;
   loadAppSettings: () => Promise<void>;
-  setAppSettings: (partial: Partial<AppSettings>) => Promise<void>;
+  /** A function is given the settings as the saves before it left them: for a change inside a group (`brain`,
+   *  `approvals`), which is stored whole, so two quick changes don't undo each other. */
+  setAppSettings: (change: Partial<AppSettings> | ((now: AppSettings) => Partial<AppSettings>)) => Promise<void>;
 
   // Voice / dictation (0.8.0) — transient recording state, not persisted.
   voiceSessionId: string | null;
@@ -1348,6 +1350,9 @@ function saveBootSnapshot(theme = useApp.getState().theme) {
  * saved settings goes through here so a field added to `ApprovalPolicy` can
  * never do that again.
  */
+/** The `setAppSettings` calls under way. */
+let settingsSaves: Promise<unknown> = Promise.resolve();
+
 /**
  * Layer partial settings over the defaults, later parts winning.
  *
@@ -2673,6 +2678,8 @@ export const useApp = create<AppStore>()(batchable((set, get) => ({
     // What has an editor that saves itself: one still open on the copy from before the gap would write it all back.
     const s = get();
     void Promise.allSettled([s.refreshZones(), s.refreshProjects(), s.refreshTags(), s.refreshSkills(), s.refreshProviders(), s.refreshMcpServers()]);
+    void Promise.allSettled([s.loadThemeFromBackend(), s.loadAppSettings(), s.loadDefaultZone()]);
+    tellMissed();
     // The chat on screen is read again too: an answer that finished while the screen was off (or the stream was down)
     // is in the database even if no event said so. Not while a turn here is streaming into it.
     const open = get().activeChatId;
@@ -2928,7 +2935,7 @@ export const useApp = create<AppStore>()(batchable((set, get) => ({
       console.warn("failed to load theme", e);
       retryLoad("theme", () => void get().loadThemeFromBackend());
     }
-    applyThemeToDom(DEFAULT_THEME);
+    applyThemeToDom(get().theme); // the default until one was read; a later read that failed leaves what is shown
   },
   async loadAppSettings() {
     try {
@@ -2968,21 +2975,28 @@ export const useApp = create<AppStore>()(batchable((set, get) => ({
       retryLoad("app_settings", () => void get().loadAppSettings());
     }
   },
-  async setAppSettings(partial) {
-    // Only `partial` is sent, merged into the row as stored now by the backend
-    // (patch_setting). Never this page's whole copy: before the load it is the
-    // defaults (0.17.5 wiped a desktop's settings that way), and in a tab that
-    // missed a change made elsewhere it is stale.
-    let stored: AppSettings;
-    try {
-      stored = await api.patchSetting<AppSettings>("app_settings", partial);
-    } catch (e) {
-      reportError("Your change wasn't saved")(e); // left as it was: the screen shows what is stored
-      return;
-    }
-    const next = mergeAppSettings(stored);
-    set({ appSettings: next });
-    applyAppSettingsToDom(next);
+  setAppSettings(change) {
+    const before = settingsSaves;
+    const save = async () => {
+      if (typeof change === "function") await before;
+      // Only the change is sent, merged into the row as stored now by the backend
+      // (patch_setting). Never this page's whole copy: before the load it is the
+      // defaults (0.17.5 wiped a desktop's settings that way), and in a tab that
+      // missed a change made elsewhere it is stale.
+      let stored: AppSettings;
+      try {
+        stored = await api.patchSetting<AppSettings>("app_settings", typeof change === "function" ? change(get().appSettings) : change);
+      } catch (e) {
+        reportError("Your change wasn't saved")(e); // left as it was: the screen shows what is stored
+        return;
+      }
+      const next = mergeAppSettings(stored);
+      set({ appSettings: next });
+      applyAppSettingsToDom(next);
+    };
+    const saved = save();
+    settingsSaves = Promise.allSettled([before, saved]);
+    return saved;
   },
 
   async queuePendingMessage(chatId, text, mode, hidden) {

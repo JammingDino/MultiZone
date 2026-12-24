@@ -174,7 +174,7 @@ export function AppearanceTab() {
             <span className="text-[var(--color-text-muted)]">Always shown:</span>
             {appSettings.webPictureSites.map((site) => (
               <button key={site} type="button" aria-label={`Stop always showing ${site}`} className="flex min-h-7 items-center gap-1 rounded border border-[var(--color-border)] px-2 hover:bg-[var(--color-panel-hover)]"
-                onClick={() => setAppSettings({ webPictureSites: appSettings.webPictureSites.filter((s) => s !== site) })}>
+                onClick={() => setAppSettings((now) => ({ webPictureSites: now.webPictureSites.filter((s) => s !== site) }))}>
                 {site}<X size={12} aria-hidden />
               </button>
             ))}
@@ -980,16 +980,19 @@ function CustomCssSection() {
     if (!pending.current) setDraft(stored);
   }, [stored]);
 
+  const save = useRef(() => {});
+  save.current = () => {
+    pending.current = false;
+    void setTheme({ customCss: draft.slice(0, MAX_CUSTOM_CSS) });
+  };
   useEffect(() => {
-    if (draft === stored) return;
-    pending.current = true;
-    const id = setTimeout(() => {
-      pending.current = false;
-      setTheme({ customCss: draft.slice(0, MAX_CUSTOM_CSS) });
-    }, 400);
+    pending.current = draft !== stored;
+    if (!pending.current) return;
+    const id = setTimeout(() => save.current(), 400);
     return () => clearTimeout(id);
-    // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [draft, stored]);
+  // Leaving within that beat dropped the last words.
+  useEffect(() => () => { if (pending.current) save.current(); }, []);
 
   const tooLong = draft.length > MAX_CUSTOM_CSS;
 

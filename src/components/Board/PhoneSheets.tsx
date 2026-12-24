@@ -3,6 +3,7 @@ import { ChevronsLeft } from "lucide-react";
 import { whenSeen } from "@/lib/appActivity";
 import * as api from "@/lib/tauri";
 import { useApp } from "@/store/app";
+import { isNotFound } from "@/lib/goneIsDone";
 import { useBackDismiss } from "@/lib/useBackDismiss";
 import { cardOpen, readyWord, goalStatus, type GoalDetail } from "@/lib/goals";
 import { finishedStatus, subState, type ItemStatus } from "@/lib/gridCards";
@@ -31,9 +32,9 @@ export function Sheet({ title, sub, onClose, children }: { title: string; sub?: 
 export function GoalSheet({ goal, rows, onOpen, onClose }: { goal: string; rows: CardRow[]; onOpen: (chat: string) => void; onClose: () => void }) {
   const [g, setG] = useState<GoalDetail | null>(null), [look, setLook] = useState(false), [gone, setGone] = useState(false);
   useEffect(() => {
-    const read = () => void api.getGoal(goal).then((d) => { setG(d); setGone(false); }, () => setGone(true));
+    const read = () => void api.getGoal(goal).then((d) => { setG(d); setGone(false); }, (e) => isNotFound(e) && setGone(true));
     read();
-    const again = whenSeen(read), un = api.onGoalsChanged((e) => { if (e.id === goal) again(); });
+    const again = whenSeen(read), un = api.onGoalsChanged((e) => { if (!e.id || e.id === goal) again(); });
     return () => void un.then((f) => f());
   }, [goal]);
   const stateOf = (chat: string | null) => rows.find((r) => r.chat === chat);

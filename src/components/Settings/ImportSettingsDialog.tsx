@@ -85,7 +85,7 @@ export function ImportSettingsDialog() {
     setBusy(true);
     try {
       const r = await applySettingsBundle(pending.bundle);
-      await Promise.all([
+      await Promise.allSettled([ // it is imported by now, whether or not a list can be read again
         refreshProviders(),
         refreshZones(),
         refreshSkills(),

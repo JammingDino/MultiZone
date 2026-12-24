@@ -24,6 +24,9 @@ import { usePersistentChoice } from "@/lib/uiState";
 import { frameDoc, sheetFrame } from "@/lib/sheetFrame";
 import { inlineHtml, inlineStyles } from "@/lib/printPage";
 import { reportError } from "@/lib/reportError";
+import { lastPress } from "@/lib/keyboard";
+import { isNotFound } from "@/lib/goneIsDone";
+import { ErrorNote } from "@/components/common/ErrorNote";
 import type { StudyCard, StudyGrade, StudySetDetail } from "@/lib/types";
 import {
   Flashcard,
@@ -77,6 +80,7 @@ function Frame({
   wide?: boolean;
 }) {
   const ref = useRef<HTMLDivElement>(null);
+  const byKey = useRef(false);
   useEffect(() => {
     if (onKey) ref.current?.focus({ preventScroll: true });
     // Once, on open.
@@ -86,9 +90,13 @@ function Frame({
     <div
       ref={ref}
       tabIndex={-1}
+      onFocus={() => { byKey.current = lastPress.key; }}
+      onPointerDownCapture={() => { byKey.current = false; }}
       onKeyDown={(e) => {
         const t = e.target as HTMLElement;
         if (t.tagName === "INPUT" || t.tagName === "TEXTAREA" || t.isContentEditable) return;
+        // Space or Enter on a button reached by keyboard is that button's; after a mouse press they stay the page's.
+        if (byKey.current && (e.key === " " || e.key === "Enter") && t.closest("button:not([aria-disabled='true'])")) return;
         onKey?.(e);
       }}
       className="flex min-h-0 flex-1 flex-col bg-[var(--color-bg)] outline-none"
@@ -140,6 +148,8 @@ function ToolButton({
 function SetTab({ tab, setId }: { tab: string; setId: string }) {
   const [detail, setDetail] = useState<StudySetDetail | null>(null);
   const [missing, setMissing] = useState(false);
+  const [error, setError] = useState<unknown>(null);
+  const shown = useRef(false);
   const setTitle = useApp((s) => s.setStudyTabTitle);
   const close = useApp((s) => s.closeWorkspaceFile);
 
@@ -150,11 +160,16 @@ function SetTab({ tab, setId }: { tab: string; setId: string }) {
         .getStudySet(setId)
         .then((d) => {
           if (!live) return;
+          shown.current = true;
           setDetail(d);
           setMissing(false);
           setTitle(tab, d.set.title);
         })
-        .catch(() => live && setMissing(true));
+        .catch((e) => {
+          if (!live) return;
+          if (isNotFound(e)) setMissing(true);
+          else if (!shown.current) setError(e);
+        });
     load();
     const un = api.onStudyChanged(load);
     return () => {
@@ -173,7 +188,7 @@ function SetTab({ tab, setId }: { tab: string; setId: string }) {
       </div>
     );
   }
-  if (!detail) return <div className="p-4 text-xs text-[var(--color-text-muted)]">Loading…</div>;
+  if (!detail) return error ? <ErrorNote error={error} context="Couldn't open the set" className="p-4 text-xs text-[var(--color-danger-ink)]" /> : <div className="p-4 text-xs text-[var(--color-text-muted)]">Loading…</div>;
   if (detail.set.kind === "quiz") return <QuizTab detail={detail} />;
   if (detail.set.kind === "probe")
     return (
@@ -632,6 +647,9 @@ function DeckTab({ detail }: { detail: StudySetDetail }) {
 type Cols = "1" | "2" | "3";
 type Density = "comfortable" | "compact";
 
+/** Edits not saved yet, per sheet: on a phone another tab takes this one off the page. Not stored: the sheet may be under a lock. */
+const unsaved = new Map<string, { draft: string; title: string; base: string }>();
+
 /**
  * A cheat sheet, to keep open beside the chat: laid out in one to three
  * columns, compact or comfortable, editable in place, copyable as Markdown,
@@ -649,11 +667,12 @@ function SheetTab({ detail }: { detail: StudySetDetail }) {
     "3",
   ]);
   const [density, setDensity] = usePersistentChoice<Density>("study.sheetDensity", "compact", ["comfortable", "compact"]);
-  const [editing, setEditing] = useState(false);
-  const [draft, setDraft] = useState(body);
+  const [kept] = useState(() => unsaved.get(set.id));
+  const [editing, setEditing] = useState(!!kept);
+  const [draft, setDraft] = useState(kept?.draft ?? body);
   // The page as the edit found it, so a save keeps what the model added meanwhile.
-  const base = useRef(body);
-  const [draftTitle, setDraftTitle] = useState(set.title);
+  const base = useRef(kept?.base ?? body);
+  const [draftTitle, setDraftTitle] = useState(kept?.title ?? set.title);
   const [saving, setSaving] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [copied, setCopied] = useState(false);
@@ -668,6 +687,10 @@ function SheetTab({ detail }: { detail: StudySetDetail }) {
       setDraftTitle(set.title);
     }
   }, [body, set.title, editing]);
+  useEffect(() => {
+    if (editing) unsaved.set(set.id, { draft, title: draftTitle, base: base.current });
+    else unsaved.delete(set.id);
+  }, [set.id, editing, draft, draftTitle]);
 
   async function save() {
     setSaving(true);
@@ -687,8 +710,8 @@ function SheetTab({ detail }: { detail: StudySetDetail }) {
       await navigator.clipboard.writeText(`# ${set.title}\n\n${body}`);
       setCopied(true);
       window.setTimeout(() => setCopied(false), 1500);
-    } catch {
-      /* clipboard refused: nothing to show */
+    } catch (e) {
+      reportError("Couldn't copy to the clipboard")(e);
     }
   }
 

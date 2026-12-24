@@ -263,6 +263,7 @@ const goalsBack = whenSeen(() => { if (goalWatch.size) goals.forEach((e, id) => 
 /** Goal `id` as last read (null while it is first read, or if it is gone); reads it if it hasn't been. */
 export function goalFor(id: string): { g: GoalDetail | null; gone: boolean; failed?: boolean } {
   goalOff ??= api.onGoalsChanged((e) => {
+    if (!e.id) { goals.forEach((g) => { g.old = true; }); goalsBack(); return; } // whichever: some were missed (tellMissed)
     const had = goals.get(e.id);
     if (!had || goalSoon.has(e.id)) return;
     if (!goalWatch.size || appActivity().hidden) { had.old = true; goalsBack(); return; }

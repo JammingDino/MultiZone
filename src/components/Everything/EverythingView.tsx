@@ -10,6 +10,8 @@ import { openBoardMenu } from "@/components/Sidebar/BoardOptions";
 import { takePendingQuery, takePendingMail, openMail } from "@/lib/everything";
 import { phoneStandalone, setPhoneMode } from "@/lib/remote/phone";
 import { reportError } from "@/lib/reportError";
+import { isNotFound } from "@/lib/goneIsDone";
+import { ErrorNote } from "@/components/common/ErrorNote";
 import { PRIMARY_ACTION } from "@/lib/chrome";
 import type { BrainAnswer, BrainEntity, BrainFact, BrainMail, BrainHit, BrainKind, BrainStatus } from "@/lib/types";
 import { EverythingSettings } from "./EverythingSettings";
@@ -60,15 +62,15 @@ function KindIcon({ kind }: { kind: string }) {
 /** An indexed email, read in the app (text only; the mailbox itself is never opened). */
 function MailView({ id, onBack }: { id: string; onBack: () => void }) {
   const [mail, setMail] = useState<BrainMail | null>(null);
-  const [failed, setFailed] = useState(false);
-  useEffect(() => { void api.brainMailGet(id).then(setMail).catch(() => setFailed(true)); }, [id]);
+  const [error, setError] = useState<unknown>(null);
+  useEffect(() => { void api.brainMailGet(id).then(setMail).catch(setError); }, [id]);
   return (
     <div className="flex h-full min-h-0 flex-col" data-testid="everything-mail">
       <div className="border-b border-[var(--color-border)] p-3">
         <button onClick={onBack} className="flex items-center gap-1 text-xs text-[var(--color-text-muted)] hover:text-[var(--color-text)]"><ArrowLeft size={12} /> Back to results</button>
       </div>
       <div className="min-h-0 flex-1 overflow-y-auto p-4">
-        {failed ? <p className="text-xs text-[var(--color-text-muted)]">This email is no longer in Everything.</p>
+        {error ? isNotFound(error) ? <p className="text-xs text-[var(--color-text-muted)]">This email is no longer in Everything.</p> : <ErrorNote error={error} context="Couldn't open the email" />
           : !mail ? <Loader2 size={14} className="animate-spin" />
           : (
             <article className="mx-auto max-w-2xl">
@@ -180,7 +182,7 @@ function EverythingBody() {
     return () => clearTimeout(t);
   }, [query, search, loadFacts]);
   useEffect(() => {
-    const take = () => { const q = takePendingQuery(); if (q) { setQuery(q); setAnswer(null); } };
+    const take = () => { const q = takePendingQuery(); if (q) { setQuery(q); setAnswer(null); setTab("results"); setMailId(""); setShowSettings(false); } };
     const mail = () => setMailId(takePendingMail());
     window.addEventListener("everything-query", take);
     window.addEventListener("everything-mail", mail);
@@ -190,6 +192,7 @@ function EverythingBody() {
   async function ask() {
     if (!query.trim()) return;
     setAsking(true);
+    setTab("results"); // where the answer is shown
     try {
       const got = await api.brainAsk(query, who.map((e) => e.id));
       if (latest.current.question === query) setAnswer(got);
@@ -204,7 +207,7 @@ function EverythingBody() {
     try {
       await api.brainRefresh();
       loadStatus();
-      await search(query);
+      await Promise.all([search(query), loadFacts(query)]);
     } catch (e) {
       reportError("Couldn't refresh")(e);
     }
@@ -248,7 +251,7 @@ function EverythingBody() {
   ];
   const clear = () => { setKinds([]); setRange("any"); setWho([]); setProjectId(""); setSort("relevance"); setOnlyArchived(false); };
 
-  if (mailId) return <MailView id={mailId} onBack={() => setMailId("")} />;
+  if (mailId) return <MailView key={mailId} id={mailId} onBack={() => setMailId("")} />;
   if (showSettings) return (
     <div className="flex h-full min-h-0 flex-col" data-testid="everything-settings">
       <div className="flex items-center gap-2 border-b border-[var(--color-border)] p-3">

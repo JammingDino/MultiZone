@@ -70,18 +70,22 @@ function ThisConnection() {
         Paired with <span className="font-mono">{session.baseUrl}</span> as{" "}
         <span className="text-[var(--color-text)]">{session.deviceName}</span>.
       </p>
-      <button
-        onClick={() => disconnect()}
-        className="mz-tap rounded border border-[var(--color-border)] px-3 py-1.5 text-xs"
-      >
-        Switch computer
-      </button>
-      <p className="mt-1.5 text-2xs text-[var(--color-text-muted)]">This device stays paired.</p>
-      {browserRemoteOrigin() && (
+      {/* A browser's page came from this one computer: there is no other to switch to, only pairing all over again. */}
+      {!browserRemoteOrigin() ? (
+        <>
+          <button
+            onClick={() => disconnect()}
+            className="mz-tap rounded border border-[var(--color-border)] px-3 py-1.5 text-xs"
+          >
+            Switch computer
+          </button>
+          <p className="mt-1.5 text-2xs text-[var(--color-text-muted)]">This device stays paired.</p>
+        </>
+      ) : (
         <>
           <button
             onClick={() => signOutThisBrowser().catch(reportError("Couldn't sign out"))}
-            className="mz-tap mt-3 rounded border border-[var(--color-border)] px-3 py-1.5 text-xs"
+            className="mz-tap rounded border border-[var(--color-border)] px-3 py-1.5 text-xs"
           >
             Sign out
           </button>

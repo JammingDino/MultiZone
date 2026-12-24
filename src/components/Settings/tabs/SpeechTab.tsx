@@ -362,7 +362,7 @@ function VoiceCloningSettings() {
                       placeholder="What the sample says"
                       spellCheck={false}
                       onBlur={async (e) => {
-                        if (e.target.value.trim() !== v.refText) { await api.setClonedVoiceText(v.name, e.target.value); refreshVoices(); }
+                        if (e.target.value.trim() !== v.refText) { await api.setClonedVoiceText(v.name, e.target.value).then(refreshVoices, reportError("Couldn't save the words")); }
                       }}
                       className="input min-w-0 flex-1 !py-0.5 text-2xs"
                       title="The sample's text; edit if wrong"

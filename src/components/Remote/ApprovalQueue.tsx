@@ -20,6 +20,8 @@ import { useCallback, useEffect, useState } from "react";
 import { Check, ChevronDown, ChevronUp, ShieldQuestion, X } from "lucide-react";
 import { PRIMARY_ACTION } from "@/lib/chrome";
 import * as api from "@/lib/tauri";
+import { goneIsDone } from "@/lib/goneIsDone";
+import { reportError } from "@/lib/reportError";
 import { useApp } from "@/store/app";
 import type { PendingApproval } from "@/lib/types";
 import { adoptQueuedApprovals } from "@/lib/chatMaps";
@@ -115,8 +117,9 @@ export function ApprovalQueue() {
     setQueue((q) => q.filter((i) => i.key !== item.key));
     focusBack("[data-approval-queue] button, textarea[data-composer]"); // the pressed button goes with its row
     try {
-      await api.respondToolApproval(item.chatId, item.zoneId, approved);
-    } catch {
+      await goneIsDone(api.respondToolApproval(item.chatId, item.zoneId, approved));
+    } catch (e) {
+      reportError("Couldn't answer that")(e);
       await refresh();
     } finally {
       setAnswering(null);

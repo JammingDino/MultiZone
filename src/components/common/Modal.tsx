@@ -84,6 +84,7 @@ export function Modal({
     return () => count(-1);
   }, []);
   const panelRef = useRef<HTMLDivElement>(null);
+  const outside = useRef(false);
   useDialogFocus(panelRef);
   const headerId = useId();
   // Named by its title alone: a search box or tabs beside it are not part of the name.
@@ -100,7 +101,10 @@ export function Modal({
   return createPortal(
     <div
       className={`mz-overlay mz-safe-overlay fixed inset-0 z-50 flex items-center justify-center bg-black/60 ${size === "dialog" ? "narrow:items-end" : ""}`}
-      onClick={onClose}
+      // Pressed and let go outside: selecting a field's text out past the panel's edge ends in a click here too, and closed the
+      // dialog with what was typed in it.
+      onPointerDown={(e) => { outside.current = e.target === e.currentTarget; }}
+      onClick={(e) => { if (outside.current && e.target === e.currentTarget) onClose(); }}
     >
       <div
         ref={panelRef}

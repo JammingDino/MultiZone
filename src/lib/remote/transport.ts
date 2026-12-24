@@ -55,6 +55,7 @@ import {
   hostOf,
   saveConnection,
   setConnectionMac,
+  setConnectionName,
 } from "./connections";
 
 export { normalizeBaseUrl, parsePairingLink };
@@ -486,6 +487,8 @@ export async function renameThisDevice(name: string): Promise<void> {
     body: JSON.stringify({ name }),
   });
   if (!res.ok) throw new Error(errorMessage(await readBody(res), res.status));
+  setConnectionName(session.deviceId, name);
+  session = fromSaved();
 }
 
 /** What the message routes take (`MESSAGE_BODY` in api/mod.rs). */
@@ -881,6 +884,13 @@ function deliver(name: string, payload: unknown) {
       console.error(`remote listener for "${name}" threw`, e);
     }
   }
+}
+
+/** After a gap in the stream: goal and study pages, which only read again when told of a change, are told of one
+ *  (an empty goal id: whichever). */
+export function tellMissed() {
+  deliver("goals-changed", { id: "" });
+  deliver("study-changed", null);
 }
 
 function sleep(ms: number) {
