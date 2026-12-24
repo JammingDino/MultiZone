@@ -286,19 +286,22 @@ function NewGoal() {
 }
 
 /** A folder-copy goal's changes: what the workers changed in their copy, to read before Apply writes them into the folder. */
-function ChangesPanel({ id, folder, stamp, onApplied }: { id: string; folder: string; stamp: string; onApplied: () => void }) {
+function ChangesPanel({ goal, stamp, onApplied }: { goal: GoalDetail; stamp: string; onApplied: () => void }) {
+  const { id, folder } = goal;
   const [c, setC] = useState<GoalChanges | null>(null);
   const [busy, setBusy] = useState(false);
   const [done, setDone] = useState<string | null>(null);
   const [moved, setMoved] = useState(false); // the last press applied nothing: the copy had changed since it was read
-  const load = useCallback(() => api.goalChanges(id).then(setC, () => setC(null)), [id]);
-  useEffect(() => { void load(); }, [load, stamp]);
+  const load = useCallback(() => api.goalChanges(id).then(setC), [id]);
+  const have = useRef("");
+  // One that fails leaves what is being read, and is tried again the next time the goal is read.
+  useEffect(() => { if (have.current !== stamp) void load().then(() => { have.current = stamp; }, () => {}); }, [load, stamp, goal]);
   if (!c) return null;
   const apply = () => {
     setBusy(true);
     setMoved(false);
     void api.applyGoalChanges(id, c.tree)
-      .then((r) => { setDone(`Applied ${r.applied.length} ${r.applied.length === 1 ? "file" : "files"} to ${folder}.`); onApplied(); }, (e) => (isStale(e) ? load().then(() => setMoved(true)) : reportError("Couldn't apply")(e)))
+      .then((r) => { setDone(`Applied ${r.applied.length} ${r.applied.length === 1 ? "file" : "files"} to ${folder}.`); onApplied(); }, (e) => (isStale(e) ? load().then(() => setMoved(true), reportError("Nothing was applied: the workers changed the copy, and the changes couldn't be read again")) : reportError("Couldn't apply")(e)))
       .finally(() => setBusy(false));
   };
   return (
@@ -328,25 +331,28 @@ function ChangesPanel({ id, folder, stamp, onApplied }: { id: string; folder: st
 /** A finished code goal's branch, merged into the one it started from in one press (and a confirmation). */
 function MergeButton({ goal, onDone }: { goal: GoalDetail; onDone: () => void }) {
   const [plan, setPlan] = useState<api.GoalMerge | null>(null);
-  const [busy, setBusy] = useState(false);
+  const [busy, setBusy] = useState<"look" | "merge" | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [ask, askDialog] = useConfirmDelete();
   const load = useCallback(() => api.goalMergePreview(goal.id).then(setPlan, () => setPlan(null)), [goal.id]);
-  useEffect(() => { void load(); }, [load, goal.updatedAt]);
+  useEffect(() => { void load(); }, [load, goal]); // each time the goal is read: after a lost connection too, when nothing in it changed
   if (!plan || plan.merged) return null;
   const merge = async () => {
     setError(null);
+    setBusy("look");
     const now = await api.goalMergePreview(goal.id).catch(() => plan);
+    setBusy(null);
+    if (now.merged) return setPlan(now); // by hand, or from another device
     const files = `${now.files} changed file${now.files === 1 ? "" : "s"}`;
     if (!(await ask({ name: now.into, action: "Merge into", button: "Merge", detail: `Merges ${now.from} into ${now.into} in ${goal.folder}: ${files}. Nothing is pushed.` }))) return;
-    setBusy(true);
+    setBusy("merge");
     await api.mergeGoal(goal.id).then(() => { onDone(); return load(); }, (e) => setError(plainError(e)));
-    setBusy(false);
+    setBusy(null);
   };
   return (
     <>
-      <button type="button" className={`${BTN_MAIN} max-w-full`} disabled={busy} onClick={() => void merge()}>
-        <GitMerge size={13} className="shrink-0" /> <span className="truncate">{busy ? "Merging…" : `Merge into ${plan.into}`}</span>
+      <button type="button" className={`${BTN_MAIN} max-w-full`} disabled={!!busy} onClick={() => void merge()}>
+        <GitMerge size={13} className="shrink-0" /> <span className="truncate">{busy === "merge" ? "Merging…" : `Merge into ${plan.into}`}</span>
       </button>
       {askDialog}
       {error && <p role="alert" className="order-last w-full break-words text-xs text-[var(--color-danger-ink,#c33)]">{error}</p>}
@@ -479,7 +485,7 @@ function GoalView({ id }: { id: string }) {
         </Modal>
       )}
 
-      {!review && goal.folderCopy && <ChangesPanel id={id} folder={goal.folder} stamp={`${goal.updatedAt}:${goal.cards.length}:${goal.items.map((i) => i.status[0]).join("")}`} onApplied={reload} />}
+      {!review && goal.folderCopy && <ChangesPanel goal={goal} stamp={`${goal.updatedAt}:${goal.cards.length}:${goal.items.map((i) => i.status[0]).join("")}`} onApplied={reload} />}
 
       <section aria-labelledby="goal-plan">
         <h2 id="goal-plan" className="mb-2 text-sm font-semibold">Plan</h2>
