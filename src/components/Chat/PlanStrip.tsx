@@ -183,7 +183,7 @@ export function PlanStrip({ chatId }: { chatId: string }) {
   return (
     <div
       data-plan-strip
-      className="mx-auto mb-2 max-w-3xl overflow-hidden rounded-lg border border-[var(--color-accent)]/35 bg-[var(--color-panel)] text-xs"
+      className="@container mx-auto mb-2 max-w-3xl overflow-hidden rounded-lg border border-[var(--color-accent)]/35 bg-[var(--color-panel)] text-xs"
     >
       {/* On a phone in portrait the title and its status take the first row
           and the actions wrap beneath; one row left both cut to a few letters. */}
@@ -203,7 +203,7 @@ export function PlanStrip({ chatId }: { chatId: string }) {
           >
             {status}
           </span>
-          <span className="hidden shrink-0 tabular-nums text-[var(--color-text-muted)] sm:inline">
+          <span className="hidden shrink-0 tabular-nums text-[var(--color-text-muted)] sm:inline @max-[28rem]:hidden">
             {draft ? `${steps.length} steps` : `${done}/${steps.length}`}
           </span>
           {!draft && (

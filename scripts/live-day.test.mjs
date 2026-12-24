@@ -22,3 +22,11 @@ test("history reads the files again as it opens, and what an undo left as found 
   assert.match(src("components/Message/MessageActions.tsx"), /if \(!open\) void loadCheckpoints\(chatId\)/);
   assert.match(src("styles.css"), /\.msg-actions:has\(\[data-note\]\)/);
 });
+
+test("the plan panel shows the newest plan, the one that runs, not an older one left paused", () => {
+  assert.match(src("components/Chat/TaskPanel.tsx"), /const root = stripPlan\(null, plans, chatId, false\) \?\? live\[0\];/);
+});
+
+test("a page opened mid-answer says a command runs, not that the model has yet to start", () => {
+  assert.match(src("components/Message/StatusLine.tsx"), /firstTokenAt === null && streaming\.phase !== "tool_running"/);
+});

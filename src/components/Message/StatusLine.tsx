@@ -68,7 +68,7 @@ function ZoneStatusLine({
     // Opened mid-step: the turn runs, but which part of the step it is in comes with the next event.
     icon = <Loader2 size={12} className="animate-spin" />;
     label = "Working…";
-  } else if (firstTokenAt === null) {
+  } else if (firstTokenAt === null && streaming.phase !== "tool_running") { // null too in a page opened mid-answer
     icon = <Loader2 size={12} className="animate-spin" />;
     label = nothingYet(waited) ?? "Waiting for the model to start…";
   } else if (prefillStartedAt !== null) {
