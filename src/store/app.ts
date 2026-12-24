@@ -54,6 +54,7 @@ import { phoneNow } from "@/lib/mobileLayout";
 import { rereadAutomationRuns } from "@/lib/automationRuns";
 import { rereadNotes } from "@/lib/notebooks";
 import { readAskedBefore } from "@/lib/askedBefore";
+import { goneIsDone } from "@/lib/goneIsDone";
 import { startupAnimation } from "@/lib/splash";
 import { SIDE_DEFAULT } from "@/lib/sideWidths";
 import { UI_PX, followsScreen, sizesFor, thisScreen } from "@/lib/uiScale";
@@ -2902,7 +2903,7 @@ export const useApp = create<AppStore>()(batchable((set, get) => ({
     if (!Object.values(get().pendingApprovalByChat).some((l) => l?.length)) {
       void clearAttention();
     }
-    await api.respondToolApproval(chatId, zoneId ?? null, approved, hunks);
+    await goneIsDone(api.respondToolApproval(chatId, zoneId ?? null, approved, hunks)); // answered elsewhere first
   },
   setTheme: inOrder<ThemePrefs>(async (change) => {
     // Same rule as `setAppSettings`: only the change is sent. Following the

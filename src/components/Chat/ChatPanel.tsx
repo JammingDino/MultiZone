@@ -911,6 +911,8 @@ function SubchatBanner({ zone }: { zone: Zone | null }) {
   );
 }
 
+const unanswered = reportError("Couldn't answer that"); // the card comes back by itself (ApprovalQueue)
+
 /** A chat's tool approvals, each with the chat's own buttons: in the chat, and on its review card on a board (The Grid, step 5). */
 export function ChatApprovals({ chatId, inChat = false }: { chatId: string; inChat?: boolean }) {
   const zoneOf = useZoneById(), respondApproval = useApp((s) => s.respondApproval);
@@ -928,8 +930,8 @@ export function ChatApprovals({ chatId, inChat = false }: { chatId: string; inCh
           toolArguments={pa.arguments}
           diff={pa.diff}
           zoneName={pa.zoneId ? zoneOf(laneZone(pa.zoneId!))?.name ?? "Zone" : null}
-          onApprove={(hunks) => respondApproval(chatId, pa.zoneId, true, hunks)}
-          onDeny={() => respondApproval(chatId, pa.zoneId, false)}
+          onApprove={(hunks) => respondApproval(chatId, pa.zoneId, true, hunks).catch(unanswered)}
+          onDeny={() => respondApproval(chatId, pa.zoneId, false).catch(unanswered)}
         />
       ))}
     </>
