@@ -25,9 +25,9 @@
 //! page that could fetch `/Users/me/.ssh/id_rsa` could also post it anywhere.
 //! So a file is served when the window opened it (`allow_preview`, before it
 //! builds the URL; WebKit sends that navigation with no Referer at all), or
-//! when a served page asks for something in its own folder or below, never a
-//! dot-folder, judged by the `Referer` the page cannot forge. Anything else is
-//! refused, including a page that sends no Referer.
+//! when a served page, or a stylesheet or script of its own, asks for
+//! something in the folder of a page the window opened, or below, never a
+//! dot-folder. Anything else is refused, including a request with no Referer.
 //!
 //! A page the window opened from inside a project reaches the whole project
 //! folder instead (30 Nov review: a report's `../shared/style.css` works), still
@@ -236,10 +236,12 @@ pub async fn print_html(app: tauri::AppHandle, html: String, title: String) -> c
 }
 
 /// Whether a request carrying `referer` may have `path`: a file the window
-/// opened, or, for a served page, its own folder tree without dot-folders.
+/// opened, or, for what an opened page is made of, that page's folder tree
+/// (its project's, opened from one) without dot-folders.
 fn allowed(referer: &str, path: &Path) -> bool {
     let Ok(target) = path.canonicalize() else { return false };
-    if OPENED.lock().unwrap_or_else(|e| e.into_inner()).contains(&target) {
+    let opened = OPENED.lock().unwrap_or_else(|e| e.into_inner()).clone();
+    if opened.contains(&target) {
         return true;
     }
     let page = ["mzfile://localhost", "http://mzfile.localhost", "https://mzfile.localhost"]
@@ -249,10 +251,11 @@ fn allowed(referer: &str, path: &Path) -> bool {
         .and_then(path_of);
     let Some(page) = page else { return false };
     let page = page.canonicalize().unwrap_or(page);
-    let project = PROJECT_ROOTS.lock().unwrap_or_else(|e| e.into_inner()).iter().find(|(p, _)| p == &page).map(|(_, r)| r.clone());
-    let Some(root) = project.or_else(|| page.parent().and_then(|d| d.canonicalize().ok())) else { return false };
-    target.strip_prefix(&root).is_ok_and(|rel| {
-        !rel.components().any(|c| c.as_os_str().to_string_lossy().starts_with('.'))
+    let projects = PROJECT_ROOTS.lock().unwrap_or_else(|e| e.into_inner());
+    opened.iter().filter(|o| content_type(o).starts_with("text/html")).any(|o| {
+        let Some(root) = projects.iter().find(|(p, _)| p == o).map(|(_, r)| r.as_path()).or_else(|| o.parent()) else { return false };
+        page.starts_with(root)
+            && target.strip_prefix(root).is_ok_and(|rel| !rel.components().any(|c| c.as_os_str().to_string_lossy().starts_with('.')))
     })
 }
 
@@ -342,7 +345,7 @@ mod tests {
     fn a_served_page_loads_only_what_is_beside_it() {
         let dir = tempfile::tempdir().unwrap();
         let root = dir.path().canonicalize().unwrap();
-        for f in ["site/report.html", "site/chart.png", "site/assets/app.js", "site/.env", "secret.txt"] {
+        for f in ["site/report.html", "site/chart.png", "site/assets/app.js", "site/assets/app.css", "site/.env", "secret.txt"] {
             let p = root.join(f);
             std::fs::create_dir_all(p.parent().unwrap()).unwrap();
             std::fs::write(&p, "x").unwrap();
@@ -350,7 +353,13 @@ mod tests {
         // As `previewUrl` builds it: forward slashes, no `\\?\` from canonicalize.
         let page_path = root.join("site/report.html").to_string_lossy().replace('\\', "/");
         let page = format!("mzfile://localhost/{}", page_path.trim_start_matches("//?/").trim_start_matches('/'));
+        assert!(!allowed(&page, &root.join("site/chart.png")), "the window hasn't opened it");
+        allow_preview(root.join("site/report.html").to_string_lossy().into(), None);
         assert!(allowed(&page, &root.join("site/chart.png")));
+        // A stylesheet's own picture, one folder over: asked for in the stylesheet's name.
+        let css = page.replace("report.html", "assets/app.css");
+        assert!(allowed(&css, &root.join("site/chart.png")));
+        assert!(!allowed(&page.replace("site/report.html", "other.html"), &root.join("secret.txt")), "no page the window opened is there");
         assert!(allowed(&format!("{page}?v=3"), &root.join("site/assets/app.js")));
         assert!(!allowed(&page, &root.join("secret.txt")), "outside the page's folder");
         assert!(!allowed(&page, &root.join("site/../secret.txt")), "climbing out");
