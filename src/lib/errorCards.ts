@@ -77,3 +77,10 @@ export function turnEnd(chat: string, errors: Problem[], interrupted: Interrupte
   if (failed !== undefined) return `No full answer in ${chat}: ${headline(failed)}`;
   return interrupted ? `Stopped in ${chat}` : `Reply finished in ${chat}`;
 }
+
+/** What the app's one live line says next. What it said a moment ago would be written over before it is read out, so it
+ * stays in front; the same words on their own again are marked so that they are read again. */
+export function heard(before: string, line: string, recent: boolean): string {
+  if (recent && before) return `${before.replace(/[.\s]+$/, "")}. ${line}`;
+  return before === line ? `${line}\u00a0` : line;
+}
