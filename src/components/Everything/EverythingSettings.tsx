@@ -44,7 +44,7 @@ function MailSources() {
                 <LeftInput type="date" className="input" value={dayInput(m.fromDate)} onSave={(day) => save(m, { fromDate: day ? Date.parse(`${day}T00:00`) : null })} />
               </label>
               <div className="col-span-2 narrow:col-span-1">
-                <ToggleRow label="Find decisions in this mail" description="Sends each new message from the last 14 days to the model above, as many an hour as chats. Off by default." checked={m.facts} onChange={(v) => save(m, { facts: v })} />
+                <ToggleRow label="Find decisions in this mail" description="Off by default. New messages from the last 14 days are sent to the model above, up to the same number an hour as chats." checked={m.facts} onChange={(v) => save(m, { facts: v })} />
               </div>
             </div>
           )}

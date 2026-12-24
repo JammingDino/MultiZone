@@ -152,6 +152,7 @@ function SetTab({ tab, setId }: { tab: string; setId: string }) {
   const shown = useRef(false);
   const setTitle = useApp((s) => s.setStudyTabTitle);
   const close = useApp((s) => s.closeWorkspaceFile);
+  const [again, setAgain] = useState(0);
 
   useEffect(() => {
     let live = true;
@@ -176,7 +177,7 @@ function SetTab({ tab, setId }: { tab: string; setId: string }) {
       live = false;
       un.then((f) => f());
     };
-  }, [setId, tab, setTitle]);
+  }, [setId, tab, setTitle, again]);
 
   if (missing) {
     return (
@@ -188,7 +189,7 @@ function SetTab({ tab, setId }: { tab: string; setId: string }) {
       </div>
     );
   }
-  if (!detail) return error ? <ErrorNote error={error} context="Couldn't open the set" className="p-4 text-xs text-[var(--color-danger-ink)]" /> : <div className="p-4 text-xs text-[var(--color-text-muted)]">Loading…</div>;
+  if (!detail) return error ? <ErrorNote error={error} context="Couldn't open the set" className="p-4 text-xs text-[var(--color-danger-ink)]" onRetry={() => setAgain((n) => n + 1)} /> : <div className="p-4 text-xs text-[var(--color-text-muted)]">Loading…</div>;
   if (detail.set.kind === "quiz") return <QuizTab detail={detail} />;
   if (detail.set.kind === "probe")
     return (

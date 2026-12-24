@@ -4,7 +4,7 @@ import { openConnections } from "@/lib/connections";
 import { HELD_TOO_LONG_MS, useApp } from "@/store/app";
 import { CHROME_QUIET, PRIMARY_ACTION } from "@/lib/chrome";
 import { backToComposer } from "@/lib/keyboard";
-import { failedAnswer } from "@/lib/errors";
+import { failedAnswer, midLine } from "@/lib/errors";
 import { cannotResume, goOnWords, keptSteps, turnCards } from "@/lib/errorCards";
 import { reportError } from "@/lib/reportError";
 import { laneZone } from "@/lib/grouping";
@@ -397,7 +397,7 @@ function ErrorCard({
         <Tile tone="danger"><AlertCircle size={18} /></Tile>
         <div className="min-w-0 flex-1">
           <div className="text-[0.9375rem] font-semibold leading-snug text-[var(--color-text)]">
-            {zoneName ? `${zoneName}: ${headline.charAt(0).toLowerCase()}${headline.slice(1)}` : headline}
+            {zoneName ? `${zoneName}: ${midLine(headline)}` : headline}
           </div>
           <div className="mt-0.5 text-[0.8125rem] leading-snug text-[var(--color-text-muted)]">{hint}</div>
 

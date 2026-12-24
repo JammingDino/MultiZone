@@ -48,6 +48,9 @@ const PREFIX = /^(database error|migration error|http error|io error|json error|
 /** Marks of text written for a developer, not a user. */
 const JARGON = /[{}[\]<>]|::|os error|\(code: |panicked|backtrace|0x[0-9a-f]{4,}|[0-9a-f]{8}-[0-9a-f]{4}-|\bstd(out|in|err)\b|json-rpc|\bsse\b/i;
 
+/** A headline after a colon: "Couldn't save: the disk is full". A name keeps its capital. */
+export const midLine = (headline: string) => (/^(Windows|MultiZone)\b/.test(headline) ? headline : headline.charAt(0).toLowerCase() + headline.slice(1));
+
 const rule = (headline: string, hint: string, action: ErrorAction = null): Fallback => ({ headline, hint, action });
 
 /**
@@ -88,6 +91,8 @@ function classifyRest(s: string, body: string): Fallback | null {
     return rule("The file or folder couldn't be found", "It may have been moved, renamed or deleted.");
   if (/os error 5\)|access is denied/.test(s))
     return rule("Windows denied access", "The file may be read-only, open in another program, or in a folder MultiZone can't write to.");
+  if (/clipboard|(read|write) permission denied/.test(s))
+    return rule("The clipboard is blocked here", "Allow it in the system's or browser's settings, or select the text and copy or paste it with the keyboard.");
   if (/permission (denied|denial)/.test(s))
     return rule("MultiZone isn't allowed to use that place", "Pick another folder, or give it access in the system's settings.");
   if (/os error (32|33)\)|being used by another process/.test(s))

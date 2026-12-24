@@ -15,7 +15,7 @@ export function PlainWords({ words, call, className = "" }: { words: AppWords; c
         <div className="mt-1.5 flex flex-wrap items-center gap-x-2 gap-y-1 text-xs">
           {words.left.length > 0 && (
             <span data-testid="not-said" className="rounded-md border border-[var(--color-notice)]/50 bg-[var(--color-notice)]/10 px-2 py-1 text-[var(--color-text)]">
-              Also sent, not described here: {words.left.join(", ")}
+              Not said in full above: {words.left.join(", ")}
             </span>
           )}
           <button

@@ -68,7 +68,7 @@ function GoalsHome() {
           Hand over work that takes days. A lead plans it, workers do it, and you comment on the cards as they go.
         </p>
       </div>
-      {!goals && <ErrorNote error={error} context="Couldn't load your goals" />}
+      {!goals && <ErrorNote error={error} context="Couldn't load your goals" onRetry={reload} />}
       {first && form}
       {goals && goals.length > 0 && <GoalWeek />}
       {goals && goals.length > 0 && (
@@ -390,7 +390,12 @@ function GoalView({ id }: { id: string }) {
     if (goal) useApp.setState((s) => (s.studyTabTitles[goalTab(id)] === goal.title ? {} : { studyTabTitles: { ...s.studyTabTitles, [goalTab(id)]: goal.title } }));
   }, [goal, id]);
   if (missing) return <p className="text-sm text-[var(--color-text-muted)]">This goal was deleted. <button type="button" className="underline" onClick={() => openGoals()}>All goals</button></p>;
-  if (!goal) return <ErrorNote error={error} context="Couldn't open the goal" />;
+  if (!goal) return error ? (
+    <div className="flex flex-col items-start gap-2">
+      <ErrorNote error={error} context="Couldn't open the goal" onRetry={reload} />
+      <button type="button" className="text-sm text-[var(--color-text-muted)] underline" onClick={() => openGoals()}>All goals</button>
+    </div>
+  ) : null;
   // Counted as it is asked: what the workers changed or made is what deleting would take.
   const askDelete = () => void (goal.kind === "general" ? api.goalChanges(id).then((c) => c.files.length, () => null) : Promise.resolve(null)).then((n) => { setLost(n); setAsking(true); });
   const act = (fn: () => Promise<unknown>, what: string) => () => void fn().then(reload, reportError(what));
