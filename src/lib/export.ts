@@ -1685,19 +1685,34 @@ export async function buildChatPrintHtml(
 </html>`;
 }
 
+/** Where a page break may not come, for a document that has them. */
+const BREAKS = `
+  .who, .subhead, .thead, .text h1, .text h2, .text h3, .text h4 { break-after: avoid; }
+  .chart, .diagram, .plot, .filecard, .stat, .text tr, .text pre, .text blockquote, .text img { break-inside: avoid; }
+  .text p, .text li { orphans: 3; widows: 3; }
+  body { -webkit-box-decoration-break: clone; box-decoration-break: clone; }`;
+
+/** The tallest page a PDF reader has to open, 14,400 points: Acrobat cuts off what is below that. */
+const MAX_PAGE = 19_200;
+
+/** The page a document this tall (px) is printed on: itself, or past `MAX_PAGE` as few pages as hold it, about as tall as each other. */
+export function pageCss(height: number): string {
+  const pages = Math.ceil(height / (MAX_PAGE * 0.95));
+  // A little taller than an even share: a break moves up to keep a table row or a code block whole.
+  const tall = height + 2 <= MAX_PAGE ? height + 2 : Math.min(MAX_PAGE, Math.ceil((height / pages) * 1.05));
+  return `@page { size: ${PAGE_WIDTH}px ${tall}px; margin: 0; }${tall < height ? BREAKS : ""}`;
+}
+
 /** On paper-sized pages (the phone): the document's own margins go to the page, so a page break is not up against the edge,
  *  and what reads as one thing is not cut in two. Older WebViews leave a dark page's margin white. */
 export const pagedCss = (bg: string) => `<style>
   @page { margin: 12mm; background: ${bg}; }
   html { print-color-adjust: exact; -webkit-print-color-adjust: exact; }
-  body { width: auto; padding: 0; }
-  .who, .subhead, .thead, .text h1, .text h2, .text h3, .text h4 { break-after: avoid; }
-  .chart, .diagram, .plot, .filecard, .stat, .text tr, .text pre, .text blockquote, .text img { break-inside: avoid; }
-  .text p, .text li { orphans: 3; widows: 3; }
+  body { width: auto; padding: 0; }${BREAKS}
 </style>`;
 
 /** Render the themed document into a hidden iframe, size the page to the full
- *  content height (so the PDF is one continuous page with no breaks), then open
+ *  content height (so the PDF is one continuous page with no breaks, as far as a PDF page goes), then open
  *  the print dialog. */
 export async function exportChatPdf(
   data: ExportChatData,
@@ -1722,10 +1737,10 @@ export async function exportChatPdf(
     const win = iframe.contentWindow;
     const doc = win?.document;
     if (!win || !doc) { cleanup(); reportError("Couldn't export the chat")(new Error("the page to print would not load")); return; }
-    // Size the single page to the full rendered height → no pagination.
+    // Size the single page to the full rendered height → no pagination, unless it is taller than a PDF page may be.
     const height = Math.max(doc.documentElement.scrollHeight, doc.body.scrollHeight);
     const style = doc.createElement("style");
-    style.textContent = `@page { size: ${PAGE_WIDTH}px ${height + 2}px; margin: 0; }`;
+    style.textContent = pageCss(height);
     doc.head.appendChild(style);
     // The Mac's window ignores a page's print(): measured here, printed from a window of its own.
     if (!pagePrintWorks()) {
