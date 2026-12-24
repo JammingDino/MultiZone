@@ -1,15 +1,17 @@
-import { Suspense, lazy, useEffect, useRef, type ReactNode } from "react";
+import { far } from "@/lib/part";
+import { Suspense, lazy, useEffect, useRef, useState, type ReactNode } from "react";
 import { ChevronLeft, Flag, GraduationCap, Library, Menu, MessageSquare, PenLine, Plus, Repeat, X } from "lucide-react";
 import { useApp } from "@/store/app";
 import { useBoardBack, setBoardBack } from "@/lib/boardBack";
-import { EVERYTHING_TAB, HOME_TAB, activate, boardOf, boardTab, goalOf, chatOf, closeTab, groupOf, studyOf } from "@/lib/tabLayout";
-import { phonePane } from "@/lib/mobileLayout";
+import { EVERYTHING_TAB, HOME_TAB, activate, boardOf, boardTab, goalOf, chatOf, closeTab, groupOf, navigate, studyOf } from "@/lib/tabLayout";
+import { cameFrom, phonePane } from "@/lib/mobileLayout";
+import { useBackDismiss } from "@/lib/useBackDismiss";
 import { useStripSnap } from "@/lib/useStripSnap";
 import { iconFor } from "@/components/Workspace/FilesPanel";
 import { CHROME_QUIET } from "@/lib/chrome";
 import { nameOf } from "./Tiles";
 
-const EverythingView = lazy(() => import("@/components/Everything/EverythingView"));
+const EverythingView = lazy(() => far(() => import("@/components/Everything/EverythingView")));
 
 /**
  * The main column on a phone (0.21): one tab at a time, every open tab in a
@@ -52,8 +54,15 @@ export function MobileTiles({ renderTab, renderBar }: {
     return g ? activate(l, g.id, tab) : l;
   });
 
+  // The back gesture goes to the tab before; with none, it leaves the app, as it did from every tab.
+  const [trail, setTrail] = useState({ at: active, came: [] as string[] });
+  if (trail.at !== active) setTrail({ at: active, came: cameFrom(trail.came, trail.at, active, tabs) });
+
   return (
     <div className="flex min-h-0 flex-1 flex-col">
+      {trail.came.filter((t) => t === HOME_TAB || tabs.includes(t)).map((t) => (
+        <BackTo key={t} go={() => (t === HOME_TAB ? change((l) => navigate(l, HOME_TAB, "tab")) : select(t))} />
+      ))}
       <div className="mz-phone-bar flex shrink-0 flex-wrap border-b border-[var(--color-border)] bg-[var(--color-panel)]">
         <div className="flex h-11 min-w-[50%] flex-1 items-stretch">
           <button
@@ -99,6 +108,12 @@ export function MobileTiles({ renderTab, renderBar }: {
       </div>
     </div>
   );
+}
+
+/** One press of back, for as long as it is there. */
+function BackTo({ go }: { go: () => void }) {
+  useBackDismiss(true, go);
+  return null;
 }
 
 function PhoneTab({ tab, selected, onSelect, onClose }: {

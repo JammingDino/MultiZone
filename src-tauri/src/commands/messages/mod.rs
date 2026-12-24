@@ -319,8 +319,9 @@ pub enum StreamPayload<'a> {
     /// `draft`: a research run would send an answer from this step back, so the
     /// window streams its text as a draft step, not as the answer.
     AssistantStart { message_id: String, draft: bool },
-    Token { delta: String },
-    ThinkingToken { delta: String },
+    /// `at`: how much of the answer came before it, so a page that missed some can tell.
+    Token { delta: String, at: usize },
+    ThinkingToken { delta: String, at: usize },
     ToolCallStart { index: usize, id: String, name: String },
     ToolCallArgsDelta { index: usize, delta: String },
     /// Emitted at the start of a Smart-chat routing call (before the LLM picks a zone).
@@ -337,6 +338,7 @@ pub enum StreamPayload<'a> {
         name: String,
         arguments: String,
         diff: Option<crate::diffs::FileDiff>,
+        requested_at: i64,
     },
     /// `ask_user` is waiting for the user's answer (0.24): the turn is paused inside the call.
     /// Answered over `POST /api/questions/:id/answer`; the call's result then arrives as usual.
@@ -867,23 +869,30 @@ pub async fn respond_tool_approval(
     zone_id: Option<String>,
     approved: bool,
     hunks: Option<Vec<usize>>,
+    requested_at: Option<i64>,
 ) -> AppResult<()> {
-    answer_approval(&state.tool_approvals, &chat_id, zone_id.as_deref(), approved, hunks).await;
+    answer_approval(&state.tool_approvals, &chat_id, zone_id.as_deref(), approved, hunks, requested_at).await;
     Ok(())
 }
 
 /// Answer the call waiting in `chat_id`; `false` when none is (not asked yet,
 /// already answered, or expired). Never held for later: an early answer must
-/// not approve a call its sender hasn't seen.
+/// not approve a call its sender hasn't seen. `asked_at`: the `requested_at` of
+/// the call being answered; it answers no other.
 pub async fn answer_approval(
     gate: &ApprovalGate,
     chat_id: &str,
     zone_id: Option<&str>,
     approved: bool,
     hunks: Option<Vec<usize>>,
+    asked_at: Option<i64>,
 ) -> bool {
     let key = approval_key(chat_id, zone_id);
-    match gate.lock().await.remove(&key) {
+    let mut waiting = gate.lock().await;
+    if asked_at.is_some_and(|at| waiting.get(&key).is_some_and(|p| p.requested_at != at)) {
+        return false;
+    }
+    match waiting.remove(&key) {
         Some(pending) => pending.responder.send(ApprovalAnswer { approved, hunks, unanswered: false }).is_ok(),
         None => false,
     }
@@ -4116,6 +4125,8 @@ async fn run_participant_turn_inner(
         let chat_id_for_emit = chat_id.to_string();
         let persp_for_emit = persp_zone_id.clone();
         let said = partial::Said::default();
+        partial::began(chat_id, persp, &assistant_msg_id, &said);
+        let (mut said_len, mut thought_len) = (0, 0);
         let keeper = (!(unattended || agent_driven || sandbox.unattended) && consult_id.is_none()).then(|| {
             let answer = partial::Answer {
                 message_id: assistant_msg_id.clone(),
@@ -4130,15 +4141,15 @@ async fn run_participant_turn_inner(
             let persp = persp_for_emit.as_deref();
             match ev {
                 StreamEvent::Token { delta } => {
-                    said.lock().unwrap().0.push_str(&delta);
-                    sink_for_emit.emit_for(&chat_id_for_emit, persp, StreamPayload::Token { delta });
+                    let at = partial::say(&mut said.lock().unwrap().0, &mut said_len, &delta);
+                    sink_for_emit.emit_for(&chat_id_for_emit, persp, StreamPayload::Token { delta, at });
                 }
                 StreamEvent::ThinkingToken { delta } => {
-                    said.lock().unwrap().1.push_str(&delta);
+                    let at = partial::say(&mut said.lock().unwrap().1, &mut thought_len, &delta);
                     sink_for_emit.emit_for(
                         &chat_id_for_emit,
                         persp,
-                        StreamPayload::ThinkingToken { delta },
+                        StreamPayload::ThinkingToken { delta, at },
                     );
                 }
                 StreamEvent::ToolCallStart { index, name, id } => {
@@ -5039,6 +5050,7 @@ async fn run_participant_turn_inner(
                 // A scheduled run or a goal that wants its window waits however long the user is away.
                 let timeout_secs = if asks_first || pops_up && (sandbox.unattended || policy.autonomous) { None } else { approval_timeout(&tc.function.name, unattended || agent_driven) };
                 crate::browser::hold(chat_id, true).await;
+                let requested_at = now_ts();
                 ctx.tool_approvals.lock().await.insert(
                     approval_key.clone(),
                     PendingApproval {
@@ -5047,7 +5059,7 @@ async fn run_participant_turn_inner(
                         tool: tc.function.name.clone(),
                         arguments: shown_arguments.clone(),
                         diff: diff.clone(),
-                        requested_at: now_ts(),
+                        requested_at,
                         timeout_secs,
                         responder: tx,
                     },
@@ -5059,6 +5071,7 @@ async fn run_participant_turn_inner(
                     name: tc.function.name.clone(),
                     arguments: shown_arguments.clone(),
                     diff,
+                    requested_at,
                 });
 
                 if let Some(run) = &journal {
@@ -6206,15 +6219,24 @@ mod approval_answer_tests {
     #[tokio::test]
     async fn an_answer_with_nothing_waiting_says_so_and_is_not_kept_for_later() {
         let gate: ApprovalGate = Default::default();
-        assert!(!answer_approval(&gate, "c", None, true, None).await, "nothing asked yet");
+        assert!(!answer_approval(&gate, "c", None, true, None, None).await, "nothing asked yet");
         let (tx, rx) = oneshot::channel::<ApprovalAnswer>();
         gate.lock().await.insert(approval_key("c", None), PendingApproval {
             chat_id: "c".into(), zone_id: None, tool: "bash".into(), arguments: "{}".into(),
             diff: None, requested_at: 0, timeout_secs: Some(APPROVAL_TIMEOUT_SECS), responder: tx,
         });
-        assert!(answer_approval(&gate, "c", None, true, None).await);
+        assert!(answer_approval(&gate, "c", None, true, None, None).await);
         assert!(rx.await.unwrap().approved, "the call that was asked gets the answer");
-        assert!(!answer_approval(&gate, "c", None, true, None).await, "and only once");
+        assert!(!answer_approval(&gate, "c", None, true, None, None).await, "and only once");
+
+        let (tx, rx) = oneshot::channel::<ApprovalAnswer>();
+        gate.lock().await.insert(approval_key("c", None), PendingApproval {
+            chat_id: "c".into(), zone_id: None, tool: "bash".into(), arguments: "{}".into(),
+            diff: None, requested_at: 7, timeout_secs: None, responder: tx,
+        });
+        assert!(!answer_approval(&gate, "c", None, true, None, Some(6)).await);
+        assert!(answer_approval(&gate, "c", None, false, None, Some(7)).await);
+        assert!(!rx.await.unwrap().approved);
     }
 }
 

@@ -9,13 +9,51 @@ use crate::commands::now_ts;
 use crate::error::AppResult;
 use crate::llm::types::ContentPart;
 use sqlx::SqlitePool;
-use std::sync::{Arc, Mutex};
+use std::collections::HashMap;
+use std::sync::{Arc, LazyLock, Mutex, Weak};
 use std::time::Duration;
 
 const EVERY: Duration = Duration::from_secs(2);
 
 /// What was said so far: the answer and its thinking.
 pub type Said = Arc<Mutex<(String, String)>>;
+
+/// The answers being written now, by chat and lane (the zone beside the chat's own), each for as long as its stream holds it.
+static LIVE: LazyLock<Mutex<HashMap<(String, Option<String>), (String, Weak<Mutex<(String, String)>>)>>> = LazyLock::new(Default::default);
+
+/// An answer as far as it is written, for a page that opened part-way through it or lost the stream for a while.
+#[derive(Debug, Clone, PartialEq, serde::Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct Writing {
+    pub zone_id: Option<String>,
+    pub message_id: String,
+    pub content: String,
+    pub reasoning: String,
+}
+
+pub fn began(chat_id: &str, lane: Option<&str>, message_id: &str, said: &Said) {
+    let mut live = LIVE.lock().unwrap();
+    live.retain(|_, (_, said)| said.strong_count() > 0);
+    live.insert((chat_id.to_string(), lane.map(str::to_string)), (message_id.to_string(), Arc::downgrade(said)));
+}
+
+pub fn writing(chat_id: &str) -> Vec<Writing> {
+    let live = LIVE.lock().unwrap();
+    let mine = live.iter().filter(|((chat, _), _)| chat == chat_id);
+    mine.filter_map(|((_, lane), (id, said))| {
+        let (content, reasoning) = said.upgrade()?.lock().unwrap().clone();
+        Some(Writing { zone_id: lane.clone(), message_id: id.clone(), content, reasoning })
+    })
+    .collect()
+}
+
+/// Adds `delta` and says where it begins, counted as the page counts its text (UTF-16).
+pub fn say(all: &mut String, len: &mut usize, delta: &str) -> usize {
+    all.push_str(delta);
+    let at = *len;
+    *len += delta.encode_utf16().count();
+    at
+}
 
 pub struct Answer {
     pub message_id: String,
@@ -166,6 +204,18 @@ async fn insert(db: &SqlitePool, (id, chat, _, _, active, content, reasoning, at
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn an_answer_can_be_read_while_it_is_written_and_only_then() {
+        let (said, mut len) = (Said::default(), 0);
+        began("live-chat", None, "m1", &said);
+        assert_eq!(say(&mut said.lock().unwrap().0, &mut len, "Tea \u{1F375} "), 0);
+        assert_eq!(say(&mut said.lock().unwrap().0, &mut len, "first"), 7, "an emoji is two, as the page counts");
+        assert_eq!(writing("live-chat"), [Writing { zone_id: None, message_id: "m1".into(), content: "Tea \u{1F375} first".into(), reasoning: String::new() }]);
+        assert!(writing("another").is_empty());
+        drop(said);
+        assert!(writing("live-chat").is_empty(), "ended: its message says it");
+    }
 
     #[tokio::test]
     async fn an_answer_a_crash_cut_off_is_kept_and_can_be_resumed() {

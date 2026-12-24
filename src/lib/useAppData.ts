@@ -169,6 +169,11 @@ export function useChangesElsewhere() {
       }
       // A turn's files put back: the route names the checkpoint, not its chat.
       else if (path.startsWith("/api/checkpoints/")) Object.keys(s.checkpointsByChat).forEach((id) => void s.loadCheckpoints(id).catch(() => {}));
+      // A plan approved, changed or declined elsewhere: the route names the plan, not its chat.
+      else if (path.startsWith("/api/plans/")) {
+        void refreshChatsSoon(); // approving leaves plan mode
+        Object.keys(s.messagesByChat).forEach((id) => { void s.loadPendingPlan(id); void s.loadPlanTree(id); });
+      }
       // The stream fell behind and dropped some: whatever they were about is read again.
       else if (path === "/api/events") void s.resyncAfterReconnect();
       // A settings import writes every kind at once.

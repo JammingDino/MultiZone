@@ -11,8 +11,8 @@ import { usePoll } from "@/lib/usePoll";
 import { streamDrain } from "@/lib/streamDrain";
 import { Upload, ShieldAlert, Eye } from "lucide-react";
 import { APPROVAL_ATTR } from "@/lib/approvalHere";
-import { useDeadline, waitText } from "@/lib/approvalClock";
-import { isRead, refreshChatsSoon, useApp } from "@/store/app";
+import { useDeadline, useJustShown, waitText } from "@/lib/approvalClock";
+import { isRead, openMessages, refreshChatsSoon, useApp } from "@/store/app";
 import { byId } from "@/lib/byId";
 import type { PendingApproval } from "@/store/app";
 import { useShallow } from "zustand/react/shallow";
@@ -438,10 +438,9 @@ export function WindowInCard({ tab, chat }: { tab: string; chat: string }) {
  * of these side by side each run their own conversation.
  */
 function ChatPane({ chatId, inCard = false }: { chatId: string; inCard?: boolean }) {
-  const { zones, loadMessages, loadChatTags, loadChatZones } = useApp(
+  const { zones, loadChatTags, loadChatZones } = useApp(
     useShallow((s) => ({
       zones: s.zones,
-      loadMessages: s.loadMessages,
       loadChatTags: s.loadChatTags,
       loadChatZones: s.loadChatZones,
     })),
@@ -460,7 +459,7 @@ function ChatPane({ chatId, inCard = false }: { chatId: string; inCard?: boolean
   // chat nothing has loaded yet — `setActiveChat` only loads the one it opens.
   const tagsLoaded = useApp((s) => !!s.tagsByChat[chatId]);
   useEffect(() => {
-    if (!isRead(chatId)) void loadMessages(chatId);
+    if (!isRead(chatId)) void openMessages(chatId);
     if (!tagsLoaded) void loadChatTags(chatId);
     void loadChatZones(chatId);
     // eslint-disable-next-line react-hooks/exhaustive-deps
@@ -779,7 +778,7 @@ function ChatPane({ chatId, inCard = false }: { chatId: string; inCard?: boolean
                 </span>
                 <button
                   onClick={() => void setActiveChat(e.chatId)}
-                  className="ml-auto shrink-0 rounded border border-amber-500/50 px-2 py-0.5 font-medium text-amber-600 transition-colors hover:bg-amber-500/20 dark:text-amber-400"
+                  className="mz-hit ml-auto shrink-0 rounded border border-amber-500/50 px-2 py-0.5 font-medium text-amber-600 transition-colors hover:bg-amber-500/20 dark:text-amber-400"
                 >
                   Review
                 </button>
@@ -921,8 +920,8 @@ export function ChatApprovals({ chatId, inChat = false }: { chatId: string; inCh
     <>
       {pendingApprovals.map((pa) => (
         <ToolApprovalBanner
-          // The call too: one after another, the next card kept the last one's unticked changes and chosen rule.
-          key={`${pa.zoneId ?? ""} ${pa.name} ${pa.arguments}`}
+          // The request too: one after another, the next card kept the last one's unticked changes and chosen rule.
+          key={`${pa.zoneId ?? ""} ${pa.requestedAt}`}
           // In the chat's own pane the top bar can tell this card is on the page and leave the question to it.
           approvalKey={inChat ? (pa.zoneId ? `${chatId}::${pa.zoneId}` : chatId) : undefined}
           clockKey={pa.zoneId ? `${chatId}::${pa.zoneId}` : chatId}
@@ -930,8 +929,8 @@ export function ChatApprovals({ chatId, inChat = false }: { chatId: string; inCh
           toolArguments={pa.arguments}
           diff={pa.diff}
           zoneName={pa.zoneId ? zoneOf(laneZone(pa.zoneId!))?.name ?? "Zone" : null}
-          onApprove={(hunks) => respondApproval(chatId, pa.zoneId, true, hunks).catch(unanswered)}
-          onDeny={() => respondApproval(chatId, pa.zoneId, false).catch(unanswered)}
+          onApprove={(hunks) => respondApproval(chatId, pa.zoneId, true, hunks, pa.requestedAt).catch(unanswered)}
+          onDeny={() => respondApproval(chatId, pa.zoneId, false, undefined, pa.requestedAt).catch(unanswered)}
         />
       ))}
     </>
@@ -965,8 +964,8 @@ function ToolApprovalBanner({
   toolArguments,
   diff,
   zoneName,
-  onApprove,
-  onDeny,
+  onApprove: approve,
+  onDeny: deny,
 }: {
   approvalKey?: string;
   clockKey: string;
@@ -979,6 +978,9 @@ function ToolApprovalBanner({
   onApprove: (hunks?: number[]) => void;
   onDeny: () => void;
 }) {
+  const justShown = useJustShown(clockKey);
+  const onApprove = (hunks?: number[]) => { if (!justShown()) approve(hunks); };
+  const onDeny = () => { if (!justShown()) deny(); };
   const [showArgs, setShowArgs] = useState(false);
   const shownTool = useToolName(toolName);
   const appSettings = useApp((s) => s.appSettings);
@@ -1034,23 +1036,23 @@ function ToolApprovalBanner({
   const mcpToolName = toolName.replace(/^mcp__[0-9a-f]{8}__/i, "");
   const toolChanged = mcpServer?.changedTools && mcpToolName in mcpServer.changedTools;
   function addServerRule(rule: "allow" | "deny") {
-    if (!mcpServer) return;
+    if (!mcpServer || justShown()) return;
     void setAppSettings((s) => ({ approvals: withMcpToolRule(s.approvals, mcpServer, rule) }));
     // It agrees to what this tool says now, as shown here; another that changed still asks.
     if (rule === "allow" && toolChanged) void api.keepMcpTools(mcpServer.id, mcpServer.toolsFingerprint, mcpToolName).then(refreshMcpServers).catch(reportError("Couldn't save that; the tool will ask again"));
-    if (rule === "allow") onApprove();
-    else onDeny();
+    if (rule === "allow") approve();
+    else deny();
   }
 
   /** Add a prefix to the global allow or deny list, then answer this call. */
   function addRule(list: "shellAllow" | "shellDeny" | "editAllow" | "editDeny") {
-    if (!chosenPrefix) return;
+    if (!chosenPrefix || justShown()) return;
     if (!appSettings.approvals[list].includes(chosenPrefix)) {
       void setAppSettings((s) => ({ approvals: { ...s.approvals, [list]: [...s.approvals[list], chosenPrefix] } }));
     }
     if (list === "shellAllow" || list === "editAllow") {
-      onApprove(partial ? [...taken].sort((a, b) => a - b) : undefined);
-    } else onDeny();
+      approve(partial ? [...taken].sort((a, b) => a - b) : undefined);
+    } else deny();
   }
 
   function toggle(index: number) {

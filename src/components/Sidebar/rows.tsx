@@ -103,6 +103,7 @@ export function TitleInput({ title, label, onDone }: { title: string; label: str
         if (e.key === "Escape") { e.stopPropagation(); onDone(null); }
       }}
       onClick={(e) => e.stopPropagation()}
+      onContextMenu={(e) => e.stopPropagation()} // a finger on the marked name is after Paste, not the row's own menu, which covered the box
       className="min-w-0 flex-1 rounded bg-[var(--color-bg)] px-1 text-sm ring-1 ring-[var(--color-accent)]"
     />
   );

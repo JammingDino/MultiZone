@@ -41,7 +41,7 @@ export function CitationSources({ used, all }: { used: Citation[]; all: Citation
       <button
         onClick={() => setOpen((v) => !v)}
         aria-expanded={open}
-        className="flex items-center gap-1 text-xs text-[var(--color-text-muted)] hover:text-[var(--color-text)]"
+        className="mz-hit flex items-center gap-1 text-xs text-[var(--color-text-muted)] hover:text-[var(--color-text)]"
       >
         {open ? <ChevronDown size={12} /> : <ChevronRight size={12} />}
         {headerLabel}
@@ -70,7 +70,7 @@ export function CitationSources({ used, all }: { used: Citation[]; all: Citation
                 <button
                   onClick={() => setShowAll((v) => !v)}
                   aria-expanded={showAll}
-                  className="flex items-center gap-1 text-xs text-[var(--color-text-muted)]/80 hover:text-[var(--color-text)]"
+                  className="mz-hit flex items-center gap-1 text-xs text-[var(--color-text-muted)]/80 hover:text-[var(--color-text)]"
                 >
                   {showAll ? <ChevronDown size={11} /> : <ChevronRight size={11} />}
                   {showAll ? "Hide" : "Show"} {extras.length} more retrieved

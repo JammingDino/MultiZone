@@ -68,6 +68,15 @@ export function foldedPanels(
   return folded;
 }
 
+/**
+ * The tabs the back gesture returns to, oldest first, once `to` is on screen after `from`. Each once, so going to and fro
+ * between two takes one press to leave, not ten; a closed one is dropped, but home (which a chat replaces as it starts) stays.
+ */
+export function cameFrom(came: string[], from: string, to: string, tabs: string[]): string[] {
+  const back = came.at(-1) === to;
+  return [...came, ...(back ? [] : [from])].filter((t, i, all) => t !== to && (t === HOME_TAB || tabs.includes(t)) && all.lastIndexOf(t) === i);
+}
+
 /** A drawer goes at the first tap of a double tap: the second must not press what was under it. */
 export function dropTaps(ms = 400, on: EventTarget = window) {
   const drop = (e: Event) => { e.preventDefault(); e.stopPropagation(); };

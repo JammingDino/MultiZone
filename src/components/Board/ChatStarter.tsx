@@ -40,7 +40,7 @@ export function ChatStarter({ x, y, narrow, with: given, onStart, onClose }: { x
       </select>
       {given && <span className="mz-gc-start-with" title="Tied to the new chat by arrows: it goes with your message as material, not instructions">Goes with it: {given}</span>}
       <textarea ref={ta} rows={3} value={text} onChange={(e) => setText(e.target.value)} placeholder={given ? "Ask about it" : "Ask anything"} aria-label="Message" className="mz-gc-start-text" />
-      <span className="mz-gc-start-hint">{ctrlSends ? "Ctrl+Enter starts it · Ctrl+Shift+Enter starts it and another" : "Enter starts it · Ctrl+Enter starts it and another"}</span>
+      <span className="mz-gc-start-hint coarse:hidden">{ctrlSends ? "Ctrl+Enter starts it · Ctrl+Shift+Enter starts it and another" : "Enter starts it · Ctrl+Enter starts it and another"}</span>
       <div className="mz-gc-start-row">
         <button type="button" className="mz-gc-btn" onClick={onClose}>Cancel</button>
         <button type="button" className="mz-gc-btn" disabled={!text.trim()} onClick={() => go(true)} title="Start it, then another beside it">And another</button>

@@ -194,7 +194,7 @@ export function PopOutButton({ setId, title, label = "Pop out" }: { setId: strin
       type="button"
       onClick={() => open(studySetTab(setId), title)}
       title="Open in its own tab beside the chat"
-      className="flex items-center gap-1 whitespace-nowrap rounded px-1 text-2xs text-[var(--color-text-muted)] hover:text-[var(--color-accent)]"
+      className="mz-hit flex items-center gap-1 whitespace-nowrap rounded px-1 text-2xs text-[var(--color-text-muted)] hover:text-[var(--color-accent)]"
     >
       <SquareArrowOutUpRight size={11} /> {label}
     </button>
@@ -276,7 +276,7 @@ export function Flashcard({
               type="button"
               disabled={busy}
               onClick={() => onGrade(g.grade)}
-              className={`rounded border border-[var(--color-border)] px-2 text-2xs transition-colors disabled:opacity-50 ${large ? "py-2" : "py-1"} ${g.cls}`}
+              className={`rounded border border-[var(--color-border)] px-2 text-2xs coarse:min-h-11 coarse:text-xs transition-colors disabled:opacity-50 ${large ? "py-2" : "py-1"} ${g.cls}`}
             >
               {g.label}
               {large && <span className="ml-1.5 text-2xs text-[var(--color-text-muted)] coarse:hidden">{g.key}</span>}
@@ -337,7 +337,7 @@ export function FlashcardDeckBlock({ setId, title, cards }: DeckData) {
         {reviewed > 0 && <span>· {reviewed} reviewed</span>}
         <span className="ml-auto flex items-center gap-2">
           <PopOutButton setId={setId} title={title} />
-          <button type="button" onClick={openStudy} className="text-2xs hover:text-[var(--color-accent)]">
+          <button type="button" onClick={openStudy} className="mz-hit text-2xs hover:text-[var(--color-accent)]">
             Open in Study
           </button>
         </span>
@@ -357,7 +357,7 @@ export function FlashcardDeckBlock({ setId, title, cards }: DeckData) {
           type="button"
           onClick={() => go(idx - 1)}
           disabled={idx === 0}
-          className="flex items-center gap-0.5 rounded px-1.5 py-0.5 hover:text-[var(--color-text)] disabled:opacity-40"
+          className="flex items-center gap-0.5 rounded px-1.5 py-0.5 coarse:min-h-11 coarse:px-3 hover:text-[var(--color-text)] disabled:opacity-40"
         >
           <ChevronLeft size={12} /> Prev
         </button>
@@ -368,7 +368,7 @@ export function FlashcardDeckBlock({ setId, title, cards }: DeckData) {
           type="button"
           onClick={() => go(idx + 1)}
           disabled={idx === cards.length - 1}
-          className="flex items-center gap-0.5 rounded px-1.5 py-0.5 hover:text-[var(--color-text)] disabled:opacity-40"
+          className="flex items-center gap-0.5 rounded px-1.5 py-0.5 coarse:min-h-11 coarse:px-3 hover:text-[var(--color-text)] disabled:opacity-40"
         >
           Next <ChevronRight size={12} />
         </button>

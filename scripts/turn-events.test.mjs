@@ -142,6 +142,9 @@ test("an approval that didn't get through is said, one answered elsewhere first 
   answers.respond_tool_approval = async () => { throw new Error("not found: nothing is waiting"); };
   await app().respondApproval(c, null, true);
   answers.respond_tool_approval = async () => { throw new Error("Failed to fetch"); };
+  answers.pending_approvals = async () => [];
+  await app().respondApproval(c, null, true); // only its reply was lost
+  answers.pending_approvals = async () => [{ chatId: c, zoneId: null, requestedAt: 1 }];
   await assert.rejects(app().respondApproval(c, null, true), /Failed to fetch/);
   // The chat's own card says it, as the bar and a board do.
   const card = readFileSync(new URL("../src/components/Chat/ChatPanel.tsx", import.meta.url), "utf8");

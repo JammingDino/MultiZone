@@ -56,8 +56,9 @@ export class ErrorBoundary extends React.Component<Props, State> {
           </pre>
         </details>
         <button
-          onClick={() => this.setState({ error: null })}
-          className="rounded border border-[var(--color-border)] px-3 py-1.5 text-xs hover:border-[var(--color-accent)] hover:text-[var(--color-accent)]"
+          // React keeps a screen file that couldn't be fetched, so only loading the page again asks for it anew.
+          onClick={() => (/module script|imported module/i.test(error.message) ? location.reload() : this.setState({ error: null }))}
+          className="mz-hit rounded border border-[var(--color-border)] px-3 py-1.5 text-xs hover:border-[var(--color-accent)] hover:text-[var(--color-accent)]"
         >
           Try again
         </button>

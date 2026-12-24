@@ -17,8 +17,9 @@ import { isLockedNow, keepable, lockRoot, rememberLocked, useChatLocks } from "@
 import { draftOf, keepDraft, pruneDrafts, watchDraft } from "@/lib/drafts";
 import { dropStaged, stage } from "@/lib/stagedFiles";
 import { keepUnsent, readUnsent, watchUnsent } from "@/lib/unsentStore";
-import { classifyUnreachable, unreachableText } from "@/lib/unreachable";
-import { connection, onConnectionChange, tellMissed } from "@/lib/remote/transport";
+import { classifyUnreachable, unlessArrived, unreachableText } from "@/lib/unreachable";
+import { goneIsDone } from "@/lib/goneIsDone";
+import { connection, forgetAnswers, onConnectionChange, tellMissed } from "@/lib/remote/transport";
 import { setUi, getUi } from "@/lib/uiState";
 import { whenAway, whenSeen } from "@/lib/appActivity";
 import { chatsToForget, KEEP_READ, keepUnchangedMaps, pruneChatMaps, REREAD_ON_OPEN } from "@/lib/chatMaps";
@@ -54,11 +55,11 @@ import { phoneNow } from "@/lib/mobileLayout";
 import { rereadAutomationRuns } from "@/lib/automationRuns";
 import { rereadNotes } from "@/lib/notebooks";
 import { readAskedBefore } from "@/lib/askedBefore";
-import { goneIsDone } from "@/lib/goneIsDone";
 import { startupAnimation } from "@/lib/splash";
 import { SIDE_DEFAULT } from "@/lib/sideWidths";
 import { UI_PX, followsScreen, sizesFor, thisScreen } from "@/lib/uiScale";
 import { joinsFromTurnState, joinsStep } from "@/lib/joinTurn";
+import { caughtUp, withPiece, type Ahead, type Writing } from "@/lib/catchUp";
 
 // The sidebar and the workspace became panes in the layout in 0.21.0. A
 // layout saved before that has neither, so they are docked once, open or not
@@ -202,6 +203,8 @@ export interface StreamingState {
   firstTokenAt: number | null;
   /** A research run would send an answer from this step back: its text streams as a draft step. */
   draft?: boolean;
+  /** Text that came after a gap, waiting for what went before it (`lib/catchUp`). */
+  ahead?: Ahead[];
 }
 
 /** Stats kept per-message-id for the toolbar under each assistant bubble. */
@@ -301,6 +304,11 @@ let forgetSoon: ReturnType<typeof setTimeout> | undefined;
 /** An answer ended. One in a chat nobody opened (an automation, a goal's worker) was gathered here as it came; it goes once a board's card has read it. */
 const answerEnded = () => { forgetSoon ??= setTimeout(() => { forgetSoon = undefined; forgetClosed(); }, FORGET_AFTER_MS); };
 const FORGET_AFTER_MS = 30_000;
+
+/** Reads of a chat's messages on their way. */
+const reading = new Map<string, Promise<void>>();
+/** For a view that finds its chat not read yet: opening it asked already, and each part of the page asked once more (a long chat came three times over). */
+export const openMessages = (chatId: string) => reading.get(chatId) ?? useApp.getState().loadMessages(chatId);
 
 /** Chats never read here, whose list holds only what came as events (sent from a phone, an automation): opened, they are read. */
 const gathered = new Set<string>();
@@ -513,6 +521,8 @@ export interface PendingApproval {
   diff: import("@/lib/types").FileDiff | null;
   /** Perspective zone awaiting approval; undefined = the primary turn. */
   zoneId?: string;
+  /** Which request this is: sent back with the answer. */
+  requestedAt: number;
 }
 
 /**
@@ -884,6 +894,8 @@ interface AppStore {
     zoneId: string | undefined,
     approved: boolean,
     hunks?: number[],
+    /** The `requestedAt` of the request being answered. */
+    asked?: number,
   ) => Promise<void>;
 
   /** Open Settings: the dialog, or the tab (see `settingsOpensIn`). */
@@ -1100,6 +1112,32 @@ function withoutPending(s: Pick<AppStore, "pendingByChat">, chatId: string, id: 
 /** A turn this window joined part-way through (a reload mid-step): live, phase unknown until an event says. */
 function joinedStreaming(chatId: string): StreamingState {
   return { ...freshStreaming(`joined:${chatId}`), phase: "joined" };
+}
+
+/** What the computer says is being written, put where it is shown live. Only there: a lane that isn't live joins at its next word. */
+function withWriting(s: Pick<AppStore, "streamingByChat" | "perspectiveStreamsByChat">, chatId: string, writing: Writing[] = []) {
+  let { streamingByChat, perspectiveStreamsByChat } = s;
+  for (const w of writing) {
+    const live = w.zoneId ? perspectiveStreamsByChat[chatId]?.[w.zoneId] : streamingByChat[chatId];
+    const next = live && caughtUp(live, w);
+    if (!next || next === live) continue;
+    // Still being written, so past "joined"; and what an earlier step called is not this one's.
+    if (next.phase === "joined" || next.messageId !== live.messageId) Object.assign(next, { phase: next.content ? "answering" : "thinking", pendingTools: [], runningTool: null, firstTokenAt: next.firstTokenAt ?? Date.now() });
+    if (w.zoneId) perspectiveStreamsByChat = { ...perspectiveStreamsByChat, [chatId]: { ...perspectiveStreamsByChat[chatId], [w.zoneId]: next } };
+    else streamingByChat = { ...streamingByChat, [chatId]: next };
+  }
+  return { streamingByChat, perspectiveStreamsByChat };
+}
+
+/** Chats asked about just now, so that every word after a gap doesn't ask again. */
+const catchingUp = new Set<string>();
+function catchUp(chatId: string, live: StreamingState | undefined) {
+  // One not on screen is asked about when it is opened (`refreshTurnState`).
+  if (!live?.ahead || catchingUp.has(chatId) || !watchedChats().includes(chatId)) return;
+  catchingUp.add(chatId);
+  void api.chatTurnState(chatId)
+    .then((st) => useApp.setState((s) => withWriting(s, chatId, st.writing)), () => {}) // the next word asks again
+    .finally(() => setTimeout(() => catchingUp.delete(chatId), 1000));
 }
 
 /** A plan the strip or the panel just changed, put back in both of the chat's plan maps (0.22.1). */
@@ -1712,6 +1750,7 @@ export const useApp = create<AppStore>()(batchable((set, get) => ({
     const deleted = new Set(get().chats.map((c) => c.id).filter((id) => !ids.has(id)));
     if (chats !== get().chats || !get().chatsLoaded) set({ chats, chatsLoaded: true, ...pruneChatMaps(get(), deleted) });
     rememberLocked(chats);
+    forgetAnswers((id) => !keepable(chats, id));
     deleted.forEach((id) => outbox.drop(id)); // a held message for a deleted chat has nowhere to go
     outbox.again(); // one for a chat locked since goes from the device, and one held before the list was here is kept
     if (first) void heldSender.run();
@@ -1795,21 +1834,27 @@ export const useApp = create<AppStore>()(batchable((set, get) => ({
     await get().loadMessages(chatId);
     get().refreshChats().catch(console.error);
   },
-  async loadMessages(chatId) {
-    // A locked chat's pane is its unlock screen, and Rust would refuse the read
-    // anyway; skipping it keeps opening one from throwing (0.20).
-    if (isLockedNow(get().chats, chatId, useChatLocks.getState().unlocked)) return;
-    const before = new Set(get().messagesByChat[chatId]?.map((m) => m.id));
-    const read = await api.getMessages(chatId);
-    gathered.delete(chatId);
-    // Saved while this was read: not in it yet.
-    const ids = new Set(read.map((m) => m.id)), late = (get().messagesByChat[chatId] ?? []).filter((m) => !before.has(m.id) && !ids.has(m.id));
-    const messages = reuseRows(get().messagesByChat[chatId], late.length ? [...read, ...late] : read);
-    if (messages !== get().messagesByChat[chatId]) set((s) => ({ messagesByChat: { ...s.messagesByChat, [chatId]: messages } }));
-    void get().loadPending(chatId);
-    // Opening a chat is also when its revertible turns are read.
-    get().loadCheckpoints(chatId).catch(console.error);
-    void get().refreshTurnState(chatId);
+  loadMessages(chatId) {
+    const read = (async () => {
+      // A locked chat's pane is its unlock screen, and Rust would refuse the read
+      // anyway; skipping it keeps opening one from throwing (0.20).
+      if (isLockedNow(get().chats, chatId, useChatLocks.getState().unlocked)) return;
+      const before = new Set(get().messagesByChat[chatId]?.map((m) => m.id));
+      const read = await api.getMessages(chatId);
+      gathered.delete(chatId);
+      // Saved while this was read: not in it yet.
+      const ids = new Set(read.map((m) => m.id)), late = (get().messagesByChat[chatId] ?? []).filter((m) => !before.has(m.id) && !ids.has(m.id));
+      const messages = reuseRows(get().messagesByChat[chatId], late.length ? [...read, ...late] : read);
+      if (messages !== get().messagesByChat[chatId]) set((s) => ({ messagesByChat: { ...s.messagesByChat, [chatId]: messages } }));
+      void get().loadPending(chatId);
+      // Opening a chat is also when its revertible turns are read.
+      get().loadCheckpoints(chatId).catch(console.error);
+      void get().refreshTurnState(chatId);
+    })();
+    const over = () => { if (reading.get(chatId) === read) reading.delete(chatId); };
+    reading.set(chatId, read);
+    read.then(over, over);
+    return read;
   },
 
   /** The backend's queue is the truth: held chips survive a restart and show in every window. */
@@ -2038,22 +2083,12 @@ export const useApp = create<AppStore>()(batchable((set, get) => ({
             break;
           case "token":
             if (current) {
-              chatPersp[perspectiveZoneId] = {
-                ...current,
-                phase: "answering",
-                content: current.content + event.delta,
-                firstTokenAt: current.firstTokenAt ?? now,
-              };
+              chatPersp[perspectiveZoneId] = { ...withPiece(current, "content", event.delta, event.at), phase: "answering", firstTokenAt: current.firstTokenAt ?? now };
             }
             break;
           case "thinking_token":
             if (current) {
-              chatPersp[perspectiveZoneId] = {
-                ...current,
-                phase: "thinking",
-                reasoning: current.reasoning + event.delta,
-                firstTokenAt: current.firstTokenAt ?? now,
-              };
+              chatPersp[perspectiveZoneId] = { ...withPiece(current, "reasoning", event.delta, event.at), phase: "thinking", firstTokenAt: current.firstTokenAt ?? now };
             }
             break;
           case "tool_call_start":
@@ -2080,7 +2115,7 @@ export const useApp = create<AppStore>()(batchable((set, get) => ({
           case "tool_approval_required":
             pendingApprovalByChat[chatId] = [
               ...dropApproval(pendingApprovalByChat[chatId], perspectiveZoneId),
-              { index: event.index, name: event.name, arguments: event.arguments, diff: event.diff, zoneId: perspectiveZoneId },
+              { index: event.index, name: event.name, arguments: event.arguments, diff: event.diff, zoneId: perspectiveZoneId, requestedAt: event.requestedAt },
             ];
             break;
           case "tool_call_executing":
@@ -2178,6 +2213,7 @@ export const useApp = create<AppStore>()(batchable((set, get) => ({
           spendLimitByChat,
         });
       });
+      catchUp(chatId, get().perspectiveStreamsByChat[chatId]?.[perspectiveZoneId]);
       return;
     }
 
@@ -2253,23 +2289,13 @@ export const useApp = create<AppStore>()(batchable((set, get) => ({
 
         case "token":
           if (current) {
-            streaming[chatId] = {
-              ...current,
-              phase: "answering",
-              content: current.content + event.delta,
-              firstTokenAt: current.firstTokenAt ?? now,
-            };
+            streaming[chatId] = { ...withPiece(current, "content", event.delta, event.at), phase: "answering", firstTokenAt: current.firstTokenAt ?? now };
           }
           break;
 
         case "thinking_token":
           if (current) {
-            streaming[chatId] = {
-              ...current,
-              phase: "thinking",
-              reasoning: current.reasoning + event.delta,
-              firstTokenAt: current.firstTokenAt ?? now,
-            };
+            streaming[chatId] = { ...withPiece(current, "reasoning", event.delta, event.at), phase: "thinking", firstTokenAt: current.firstTokenAt ?? now };
           }
           break;
 
@@ -2300,7 +2326,7 @@ export const useApp = create<AppStore>()(batchable((set, get) => ({
         case "tool_approval_required":
           pendingApprovalByChat[chatId] = [
             ...dropApproval(pendingApprovalByChat[chatId], undefined),
-            { index: event.index, name: event.name, arguments: event.arguments, diff: event.diff },
+            { index: event.index, name: event.name, arguments: event.arguments, diff: event.diff, requestedAt: event.requestedAt },
           ];
           break;
 
@@ -2519,6 +2545,8 @@ export const useApp = create<AppStore>()(batchable((set, get) => ({
       }
     }
 
+    catchUp(chatId, get().streamingByChat[chatId]);
+
     // The generated title is a second call to the same endpoint, so *when* it
     // goes out decides which request the provider serves first. It used to fire
     // on `user_message_saved` — which the backend emits before it has dispatched
@@ -2618,7 +2646,7 @@ export const useApp = create<AppStore>()(batchable((set, get) => ({
   },
   async approvePlan(chatId, planId, steps, edited) {
     await planEditsSaved(planId);
-    await api.approvePlan(planId, steps, edited);
+    await unlessArrived(api.approvePlan(planId, steps, edited), async () => (await api.pendingPlan(chatId))?.id === planId);
     // Approving is what clears plan mode (the backend does it in the same
     // transaction); mirror it here so the composer stops saying "planning"
     // before the chat list next refreshes.
@@ -2737,8 +2765,9 @@ export const useApp = create<AppStore>()(batchable((set, get) => ({
       // Not if this window saw the turn end since asking: the answer is older than that.
       const joined =
         joinsFromTurnState(st.answering ?? st.running, !!s.streamingByChat[chatId], turnEndedAt[chatId], asked)
-          ? { streamingByChat: { ...s.streamingByChat, [chatId]: joinedStreaming(chatId) } }
-          : {};
+          ? { ...s.streamingByChat, [chatId]: joinedStreaming(chatId) }
+          : s.streamingByChat;
+      const live = withWriting({ streamingByChat: joined, perspectiveStreamsByChat: s.perspectiveStreamsByChat }, chatId, st.writing);
       const interruptedByChat = { ...s.interruptedByChat };
       if (st.interrupted && !dismissedInterrupted.has(st.interrupted.turnId)) interruptedByChat[chatId] = st.interrupted;
       else delete interruptedByChat[chatId];
@@ -2783,10 +2812,10 @@ export const useApp = create<AppStore>()(batchable((set, get) => ({
       const queuedByChat = st.running && st.queuedFor && !s.queuedByChat[chatId] ? { ...s.queuedByChat, [chatId]: st.queuedFor } : s.queuedByChat;
       if (st.running || shown || fresh.length === 0) {
         const errors = failedErrors.length || stale ? { errorsByChat: { ...s.errorsByChat, [chatId]: [...errorsBase, ...failedErrors] } } : {};
-        return keepUnchangedMaps(s, { interruptedByChat, limitResumeByChat, asksFirstByChat, queuedByChat, spendLimitByChat, ...joined, ...errors });
+        return keepUnchangedMaps(s, { interruptedByChat, limitResumeByChat, asksFirstByChat, queuedByChat, spendLimitByChat, ...live, ...errors });
       }
       return {
-        ...joined,
+        ...live,
         interruptedByChat,
         limitResumeByChat,
         asksFirstByChat,
@@ -2889,7 +2918,7 @@ export const useApp = create<AppStore>()(batchable((set, get) => ({
     await get().resumeRun(chatId);
   },
 
-  async respondApproval(chatId, zoneId, approved, hunks) {
+  async respondApproval(chatId, zoneId, approved, hunks, asked) {
     backToComposer(chatId);
     set((s) => ({
       pendingApprovalByChat: {
@@ -2903,7 +2932,7 @@ export const useApp = create<AppStore>()(batchable((set, get) => ({
     if (!Object.values(get().pendingApprovalByChat).some((l) => l?.length)) {
       void clearAttention();
     }
-    await goneIsDone(api.respondToolApproval(chatId, zoneId ?? null, approved, hunks)); // answered elsewhere first
+    await goneIsDone(api.respondToolApproval(chatId, zoneId ?? null, approved, hunks, asked)); // answered elsewhere first
   },
   setTheme: inOrder<ThemePrefs>(async (change) => {
     // Same rule as `setAppSettings`: only the change is sent. Following the

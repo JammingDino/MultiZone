@@ -4,7 +4,7 @@
  * A call denies itself when the time runs out, so the chat's card must say how long is left once the top bar stops saying it.
  * The bar's `refresh` records a deadline per approval key; a card reads only its own key.
  */
-import { useSyncExternalStore } from "react";
+import { useRef, useSyncExternalStore } from "react";
 
 /** Deadline in ms, or null when it waits until answered. A key not here: not known yet. */
 const deadlines = new Map<string, number | null>();
@@ -56,4 +56,17 @@ export function leftOf(key: string): string {
 /** The deadline for one approval key, or the soonest of several; re-renders only on a real change. */
 export function useDeadline(keys: string): number | null | undefined {
   return useSyncExternalStore(subscribe, () => soonest(keys));
+}
+
+let answered = -Infinity;
+/** True for a moment after request `id` appears or another is answered, when a press is not yet meant for it. False: the press counts as an answer. */
+export function useJustShown(id: string | number): () => boolean {
+  const since = useRef({ id, at: performance.now() });
+  if (since.current.id !== id) since.current = { id, at: performance.now() };
+  return () => {
+    const now = performance.now();
+    if (now - Math.max(since.current.at, answered) < 400) return true;
+    answered = now;
+    return false;
+  };
 }

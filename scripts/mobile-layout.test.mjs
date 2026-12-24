@@ -2,7 +2,7 @@
 
 import test from "node:test";
 import assert from "node:assert/strict";
-import { dropTaps, isPhone, phonePane, foldedPanels, NARROW_QUERY } from "../src/lib/mobileLayout.ts";
+import { cameFrom, dropTaps, isPhone, phonePane, foldedPanels, NARROW_QUERY } from "../src/lib/mobileLayout.ts";
 import {
   HOME_TAB, SIDEBAR_TAB, SETTINGS_TAB, DEFAULT_SECTIONS, chatTab, dockPanel, initialLayout, navigate, openTab, sectionTab, activate, groupOf,
 } from "../src/lib/tabLayout.ts";
@@ -76,4 +76,20 @@ test("the second tap of a double tap presses nothing under a drawer that just we
   await new Promise((r) => setTimeout(r, 40));
   click();
   assert.equal(pressed, 1);
+});
+
+test("back goes through the tabs seen, each once, and a closed one is passed over", () => {
+  const C = chatTab("c"), open = [A, B, C];
+  let came = cameFrom([], HOME_TAB, A, [A]); // home was replaced by the chat it began
+  assert.deepEqual(came, [HOME_TAB]);
+  came = cameFrom(came, A, B, open);
+  came = cameFrom(came, B, C, open);
+  assert.deepEqual(came, [HOME_TAB, A, B]);
+  assert.deepEqual(cameFrom(came, C, B, open), [HOME_TAB, A], "the press itself is not a new step");
+  assert.deepEqual(cameFrom(came, C, A, open), [HOME_TAB, B, C], "picked from the strip: C is where it came from");
+  assert.deepEqual(cameFrom(came, C, B, [A, B]), [HOME_TAB, A]);
+  assert.deepEqual(cameFrom([HOME_TAB, A, B], C, HOME_TAB, [B, C, HOME_TAB]), [B, C], "A was closed");
+  let to = [A, B]; // to and fro ten times is still one press from leaving
+  let list = []; for (let i = 0; i < 10; i++) { list = cameFrom(list, to[0], to[1], open); to = to.reverse(); }
+  assert.ok(list.length <= 1);
 });

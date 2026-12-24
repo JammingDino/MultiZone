@@ -54,7 +54,7 @@ function describe(t: Trigger): string {
   const c = t.config;
   switch (t.kind) {
     case "folder": return `${(c.events ?? []).join(" or ")} in ${c.path} (${(c.globs ?? []).join(", ")})`;
-    case "webhook": return c.public ? "Webhook, public link on" : "Webhook, this computer, network and Tailscale";
+    case "webhook": return c.public ? "Webhook, public link on" : "Webhook, your computer, network and Tailscale";
     case "schedule": return c.repeat === "once" ? `Once, ${when(c.runAt)}` : c.repeat === "interval" ? `Every ${c.intervalMinutes} min` : c.repeat === "weekly" ? `${(c.weekdays ?? []).map((d: number) => DAYS[d]).join(", ")} at ${c.timeOfDay}` : `Daily at ${c.timeOfDay}`;
     case "imap": return `Mail to ${c.username} in ${c.folder || "INBOX"}${c.from ? `, from “${c.from}”` : ""}${c.subject ? `, subject “${c.subject}”` : ""}`;
     case "gmail": return `Gmail matching “${c.query || "anything"}”`;

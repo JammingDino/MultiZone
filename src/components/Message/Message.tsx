@@ -37,6 +37,7 @@ import {
 } from "@/lib/attachmentParts";
 import { attachmentToParts, type PendingAttachment } from "@/lib/attachFiles";
 import { EditComposer } from "@/components/Chat/EditComposer";
+import { unlessArrived } from "@/lib/unreachable";
 import * as api from "@/lib/tauri";
 import { reportError } from "@/lib/reportError";
 import { useApp } from "@/store/app";
@@ -267,7 +268,7 @@ function UserMessageImpl({ message }: { message: Message }) {
         if (p.type === "hidden_text") next.push({ type: "hidden_text", text: p.text });
         else if (p.type === "hidden_image") next.push({ type: "hidden_image", data_url: p.image_url.url });
       }
-      await api.sendMessage(chatId, next, { replaces: message.id, clientId: crypto.randomUUID() });
+      await unlessArrived(api.sendMessage(chatId, next, { replaces: message.id, clientId: crypto.randomUUID() }), async () => (await api.getMessages(chatId)).some((m) => m.id === message.id));
       backToComposer(chatId); // the old turn, and the pressed button, are gone
       refreshChats();
     } finally {

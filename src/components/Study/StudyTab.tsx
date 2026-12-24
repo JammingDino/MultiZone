@@ -132,7 +132,7 @@ function ToolButton({
       title={title}
       aria-pressed={active}
       disabled={disabled}
-      className={`flex h-7 items-center gap-1 rounded px-2 text-2xs transition-colors disabled:opacity-40 ${
+      className={`flex h-7 items-center gap-1 rounded px-2 text-2xs coarse:h-11 transition-colors disabled:opacity-40 ${
         active
           ? "bg-[var(--color-accent)]/15 text-[var(--color-accent)]"
           : "text-[var(--color-text-muted)] hover:bg-[var(--color-panel-hover)] hover:text-[var(--color-text)]"
@@ -422,7 +422,7 @@ function QuizTab({ detail }: { detail: StudySetDetail }) {
               type="button"
               onClick={() => setPos((p) => Math.max(0, p - 1))}
               disabled={pos === 0}
-              className="flex items-center gap-0.5 rounded px-2 py-1 hover:text-[var(--color-text)] disabled:opacity-40"
+              className="flex items-center gap-0.5 rounded px-2 py-1 coarse:min-h-11 hover:text-[var(--color-text)] disabled:opacity-40"
             >
               <ChevronLeft size={13} /> Previous
             </button>
@@ -574,7 +574,7 @@ function DeckTab({ detail }: { detail: StudySetDetail }) {
               type="button"
               onClick={() => go(pos - 1)}
               disabled={pos === 0}
-              className="flex items-center gap-0.5 rounded px-2 py-1 hover:text-[var(--color-text)] disabled:opacity-40"
+              className="flex items-center gap-0.5 rounded px-2 py-1 coarse:min-h-11 hover:text-[var(--color-text)] disabled:opacity-40"
             >
               <ChevronLeft size={13} /> Previous
             </button>
@@ -586,7 +586,7 @@ function DeckTab({ detail }: { detail: StudySetDetail }) {
               type="button"
               onClick={() => go(pos + 1)}
               disabled={pos >= deck.length - 1}
-              className="flex items-center gap-0.5 rounded px-2 py-1 hover:text-[var(--color-text)] disabled:opacity-40"
+              className="flex items-center gap-0.5 rounded px-2 py-1 coarse:min-h-11 hover:text-[var(--color-text)] disabled:opacity-40"
             >
               Next <ChevronRight size={13} />
             </button>
@@ -596,7 +596,7 @@ function DeckTab({ detail }: { detail: StudySetDetail }) {
             <button
               type="button"
               onClick={() => ask(`About the flashcard "${card.front}" (answer: ${card.back}) — can you explain it further, from the sources?`)}
-              className="flex items-center gap-1 hover:text-[var(--color-accent)]"
+              className="mz-hit flex items-center gap-1 hover:text-[var(--color-accent)]"
             >
               <MessageSquarePlus size={11} /> Ask about this card
             </button>
@@ -631,7 +631,7 @@ function DeckTab({ detail }: { detail: StudySetDetail }) {
                   setPos(i);
                   setFlipped(false);
                 }}
-                className="mt-2 self-start text-2xs text-[var(--color-text-muted)] hover:text-[var(--color-accent)]"
+                className="mz-hit mt-2 self-start text-2xs text-[var(--color-text-muted)] hover:text-[var(--color-accent)]"
               >
                 Study from here
               </button>

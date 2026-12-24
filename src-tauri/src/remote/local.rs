@@ -308,7 +308,7 @@ pub async fn file(axum::extract::Path((token, rest)): axum::extract::Path<(Strin
 /// The UI itself, from the assets compiled into the binary. The resolver falls
 /// back to `index.html` for any path it does not know, which is what a
 /// single-page app wants on a reload.
-pub async fn asset(State(st): State<ApiState>, uri: Uri) -> Response {
+pub async fn asset(State(st): State<ApiState>, headers: axum::http::HeaderMap, uri: Uri) -> Response {
     if uri.path().starts_with("/api/") {
         return (StatusCode::NOT_FOUND, Json(json!({ "error": "no such route" }))).into_response();
     }
@@ -316,18 +316,35 @@ pub async fn asset(State(st): State<ApiState>, uri: Uri) -> Response {
     // with no index fallback.
     let path = if uri.path() == "/" { "/index.html" } else { uri.path() };
     match st.app.asset_resolver().get(path.to_string()) {
-        Some(a) => asset_response(a.bytes, a.mime_type, a.csp_header),
+        Some(a) => asset_response(a.bytes, a.mime_type, a.csp_header, path, headers.get(header::IF_NONE_MATCH)),
         None => (StatusCode::NOT_FOUND, "not found").into_response(),
     }
 }
 
 /// One resolved asset as a response. A page gets [`ui_csp`] — or the CSP the
 /// window gets, if tauri.conf ever sets one.
+/// A file under `/assets/` has a hash of its contents in its name, so a browser keeps it for good; any other is asked for
+/// again, and not sent when the browser's copy (`has`) is the same. A phone fetched all of them, megabytes, at each opening.
 /// (Parts, not `tauri::Asset`, which is non-exhaustive and so cannot be built in a test.)
-fn asset_response(bytes: Vec<u8>, mime_type: String, csp_header: Option<String>) -> Response {
-    let csp = csp_header.or_else(|| mime_type.starts_with("text/html").then(|| ui_csp(&bytes)));
-    let mut res =
-        ([(header::CONTENT_TYPE, mime_type), (header::CACHE_CONTROL, "no-cache".into())], bytes).into_response();
+fn asset_response(bytes: Vec<u8>, mime_type: String, csp_header: Option<String>, path: &str, has: Option<&axum::http::HeaderValue>) -> Response {
+    use sha2::{Digest, Sha256};
+    let page = mime_type.starts_with("text/html");
+    let csp = csp_header.or_else(|| page.then(|| ui_csp(&bytes)));
+    // A missing file's name is answered with the page, which must not be kept in its place.
+    let (keep, etag) = if path.starts_with("/assets/") && !page {
+        ("public, max-age=31536000, immutable", String::new())
+    } else {
+        ("no-cache", format!("\"{:x}\"", Sha256::digest(&bytes)))
+    };
+    // A proxy on the way, or our own compressing, may have marked it weak.
+    let same = !etag.is_empty() && has.and_then(|h| h.to_str().ok()).is_some_and(|h| h.trim_start_matches("W/") == etag);
+    let mut res = ([(header::CONTENT_TYPE, mime_type), (header::CACHE_CONTROL, keep.into())], if same { Vec::new() } else { bytes }).into_response();
+    if same {
+        *res.status_mut() = StatusCode::NOT_MODIFIED;
+    }
+    if !etag.is_empty() {
+        res.headers_mut().insert(header::ETAG, etag.parse().expect("hex in quotes"));
+    }
     if let Some(csp) = csp.and_then(|c| c.parse().ok()) {
         res.headers_mut().insert(header::CONTENT_SECURITY_POLICY, csp);
     }
@@ -393,7 +410,7 @@ pub async fn network_asset(State(st): State<ApiState>, headers: axum::http::Head
     if !guest_assets && !network_serves_ui(&settings, tailnet, uri.path()) {
         return (StatusCode::NOT_FOUND, Json(json!({ "error": "no such route" }))).into_response();
     }
-    asset(State(st), uri).await
+    asset(State(st), headers, uri).await
 }
 
 #[derive(Deserialize)]
@@ -650,23 +667,36 @@ mod tests {
     #[test]
     fn a_page_gets_the_ui_csp_with_its_inline_scripts_hashed() {
         let page = b"<html><script>var a = 1;</script><script type=\"module\" src=\"/x.js\"></script></html>";
-        let res = asset_response(page.to_vec(), "text/html".into(), None);
+        let res = asset_response(page.to_vec(), "text/html".into(), None, "/index.html", None);
         let csp = res.headers()[header::CONTENT_SECURITY_POLICY].to_str().unwrap().to_string();
         // sha256 of "var a = 1;" (openssl), as a browser computes it for the inline script.
         assert!(csp.contains("script-src 'self' 'sha256-+dZ6udsWxNVoGfScAq7t5IIF5UJb4F6RhjbN6oe1p4w=';"), "{csp}");
         assert_eq!(csp.matches("'sha256-").count(), 1, "the script with a src needs no hash");
         assert!(csp.contains("object-src 'none'") && csp.contains("frame-ancestors 'none'"));
         // A script or style file needs none; only a page is a document.
-        let js = asset_response(b"x".to_vec(), "text/javascript".into(), None);
+        let js = asset_response(b"x".to_vec(), "text/javascript".into(), None, "/assets/x.js", None);
         assert!(js.headers().get(header::CONTENT_SECURITY_POLICY).is_none());
     }
 
     #[test]
     fn an_asset_carries_its_csp() {
-        let res = asset_response(b"<html>".to_vec(), "text/html".into(), Some("default-src 'self'".into()));
+        let res = asset_response(b"<html>".to_vec(), "text/html".into(), Some("default-src 'self'".into()), "/index.html", None);
         assert_eq!(res.status(), StatusCode::OK);
         assert_eq!(res.headers()[header::CONTENT_SECURITY_POLICY], "default-src 'self'");
         assert_eq!(res.headers()[header::CONTENT_TYPE], "text/html");
+    }
+
+    #[test]
+    fn a_browser_fetches_the_apps_files_once() {
+        let get = |path: &str, mime: &str, has: Option<&axum::http::HeaderValue>| asset_response(b"abc".to_vec(), mime.into(), None, path, has);
+        let kept = |r: &Response| r.headers()[header::CACHE_CONTROL].to_str().unwrap().contains("immutable");
+        assert!(kept(&get("/assets/main-D0.js", "text/javascript", None)));
+        assert!(!kept(&get("/assets/gone.js", "text/html", None)), "the page in a missing file's place");
+        let worker = get("/pdf.worker.min.mjs", "text/javascript", None);
+        assert!(!kept(&worker) && worker.status() == StatusCode::OK);
+        let tag = worker.headers()[header::ETAG].clone();
+        assert_eq!(get("/pdf.worker.min.mjs", "text/javascript", Some(&tag)).status(), StatusCode::NOT_MODIFIED);
+        assert_eq!(get("/pdf.worker.min.mjs", "text/javascript", Some(&"\"old\"".parse().unwrap())).status(), StatusCode::OK);
     }
 
     #[test]

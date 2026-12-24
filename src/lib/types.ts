@@ -1180,13 +1180,14 @@ export interface ZoneFallback {
 export type StreamEvent =
   | { type: "user_message_saved"; message: Message }
   | { type: "assistant_start"; messageId: string; draft?: boolean }
-  | { type: "token"; delta: string }
-  | { type: "thinking_token"; delta: string }
+  /** `at`: how much of the answer came before it (none from an older version). */
+  | { type: "token"; delta: string; at?: number }
+  | { type: "thinking_token"; delta: string; at?: number }
   | { type: "tool_call_start"; index: number; id: string; name: string }
   | { type: "tool_call_args_delta"; index: number; delta: string }
   | { type: "routing_started" }
   | { type: "routing_done"; zoneId: string; zoneName: string }
-  | { type: "tool_approval_required"; index: number; name: string; arguments: string; diff: FileDiff | null }
+  | { type: "tool_approval_required"; index: number; name: string; arguments: string; diff: FileDiff | null; requestedAt: number }
   | { type: "question_asked"; id: string; questions: AskedQuestion[] }
   | { type: "tool_call_executing"; index: number; name: string }
   | { type: "tool_call_result"; index: number; name: string; result: string }
@@ -3504,6 +3505,8 @@ export interface TurnState {
   queuedFor?: string | null;
   /** It asks before anything with an effect, whatever its zone allows (Run once): for good, or until your next message. */
   asksFirst?: "always" | "now" | null;
+  /** What is being written now, as far as it goes. */
+  writing?: import("./catchUp").Writing[];
 }
 
 /** A chat waiting out a usage limit: the continue message goes at `resetsAt` + 1 min. */

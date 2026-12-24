@@ -62,7 +62,8 @@ axum = "0.7"
 # user's own Chrome or Edge over a localhost WebSocket. No TLS: the socket never
 # leaves 127.0.0.1. Nothing else in the tree is a WebSocket client.
 tokio-tungstenite = { version = "0.28", default-features = false, features = ["connect", "handshake"] }
-tower-http = { version = "0.6", features = ["cors"] }
+# Compression: gzip for the phone and the browser on another device (async-compression is in the tree under reqwest).
+tower-http = { version = "0.6", features = ["cors", "compression-gzip"] }
 # `ServiceExt::oneshot`, so the `app_control` tool can serve a request through
 # the same axum router the socket does instead of re-implementing the surface.
 # Already in the tree under axum; this only makes it a direct dependency.

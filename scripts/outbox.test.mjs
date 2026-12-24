@@ -70,11 +70,11 @@ test("a message that can't get through waits twice as long each time, holds up n
   const pass = async (s) => { for (let i = 0; i < s; i++) { t.mock.timers.tick(1000); await new Promise((r) => setImmediate(r)); } };
   await sender.run();
   await pass(1200);
-  assert.deepEqual(tries, [["stuck", 0], ["fine", 0], ...[5, 15, 35, 75, 155, 315, 555, 795, 1035].map((s) => ["stuck", s])]);
+  assert.deepEqual(tries, [["stuck", 0], ["fine", 0], ...[2, 6, 14, 30, 62, 126, 254, 494, 734, 974].map((s) => ["stuck", s])]);
   tries.length = 0;
   await sender.fresh();
   await pass(5);
-  assert.deepEqual(tries.map(([, s]) => s), [1200, 1205]);
+  assert.deepEqual(tries.map(([, s]) => s), [1200, 1202]);
   left = ["stuck", "fine"];
   tries.length = 0;
   is = "down";
