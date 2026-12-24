@@ -279,14 +279,29 @@ async fn fetch_gmail(db: &SqlitePool, http: &reqwest::Client, s: &Source) -> App
     let listed = crate::google::gmail_ids(db, http, q.trim(), GMAIL_WINDOW).await?;
     let known: std::collections::HashSet<String> = sqlx::query_scalar("SELECT ext_id FROM brain_mail WHERE source_id = ?1").bind(&s.id).fetch_all(db).await?.into_iter().collect();
     let mut ids = Vec::new();
+    let mut failed = Vec::new();
     for gid in listed.iter().filter(|g| !known.contains(*g)).take(BATCH) {
-        let (raw, _) = crate::google::gmail_raw(db, http, gid).await?;
+        let raw = match crate::google::gmail_raw(db, http, gid).await {
+            Ok((raw, _)) => raw,
+            // One message Gmail won't give must not keep out every older one; several are Gmail itself.
+            Err(e) => {
+                failed.push(e);
+                if failed.len() == 3 {
+                    break;
+                }
+                continue;
+            }
+        };
         let m = extract(gid.clone(), &raw);
         if wanted(m.at, s.from_date) {
             ids.extend(store(db, s, s.folder.as_deref(), &m).await?);
         }
     }
-    Ok(ids)
+    // Said on the mailbox; what did come is kept, and indexed from where it is stored.
+    match failed.pop() {
+        Some(e) => Err(AppError::Provider(format!("{} of its messages could not be read, the rest were: {e}", failed.len() + 1))),
+        None => Ok(ids),
+    }
 }
 
 /// Fetch new mail for every opted-in mailbox. The ids of messages stored now

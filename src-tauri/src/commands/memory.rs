@@ -215,7 +215,7 @@ pub async fn file_memories(db: &SqlitePool, ids: &[String], parent_id: Option<&s
         }
         None => None,
     };
-    let mut out = Vec::new();
+    let mut found = Vec::new();
     for id in ids {
         let m = sqlx::query_as::<_, Memory>(&format!("SELECT {MEMORY_COLS} FROM memories WHERE id = ?1"))
             .bind(id)
@@ -223,11 +223,16 @@ pub async fn file_memories(db: &SqlitePool, ids: &[String], parent_id: Option<&s
             .await?
             .ok_or_else(|| AppError::NotFound(format!("memory {id}")))?;
         let at = target.as_ref().unwrap_or(&m);
-        move_to(db, id, &at.scope, at.scope_id.as_deref(), parent_id).await?;
-        out.push(m.id);
+        may_move(db, id, &at.scope, at.scope_id.as_deref(), parent_id).await?;
+        found.push(m);
+    }
+    // Every one is checked before the first moves, so a refusal leaves them all where they were.
+    for m in &found {
+        let at = target.as_ref().unwrap_or(m);
+        move_to(db, &m.id, &at.scope, at.scope_id.as_deref(), parent_id).await?;
     }
     let rows = list(db, None).await?;
-    Ok(rows.into_iter().filter(|m| out.contains(&m.id)).collect())
+    Ok(rows.into_iter().filter(|m| found.iter().any(|f| f.id == m.id)).collect())
 }
 
 /// The scope id a memory in `scope` (stored form) gets: none for the app, and
@@ -264,6 +269,30 @@ async fn place(db: &SqlitePool, scope: &str, scope_id: Option<&str>) -> AppResul
     })
 }
 
+/// Whether this move is allowed, changing nothing: every memory, and the scope (stored form) and its id to move to.
+async fn may_move(
+    db: &SqlitePool,
+    id: &str,
+    scope: &str,
+    scope_id: Option<&str>,
+    parent_id: Option<&str>,
+) -> AppResult<(Vec<Memory>, &'static str, Option<String>)> {
+    ensure_visible(db, id).await?;
+    let scope = stored_scope(scope)
+        .ok_or_else(|| AppError::Invalid(format!("scope must be app, project or chat, not {scope}")))?;
+    let scope_id = place(db, scope, scope_id).await?;
+    let raw = sqlx::query_as::<_, Memory>(&format!("SELECT {MEMORY_COLS} FROM memories"))
+        .fetch_all(db)
+        .await?;
+    let Some(node) = raw.iter().find(|m| m.id == id) else {
+        return Err(AppError::NotFound(format!("memory {id}")));
+    };
+    if let Some(p) = parent_id.map(str::trim).filter(|p| !p.is_empty()) {
+        parent_ok(db, (scope, scope_id.as_deref()), id, is_topic(node), p).await?.map_err(AppError::Invalid)?;
+    }
+    Ok((raw, scope, scope_id))
+}
+
 async fn move_to(
     db: &SqlitePool,
     id: &str,
@@ -271,23 +300,11 @@ async fn move_to(
     scope_id: Option<&str>,
     parent_id: Option<&str>,
 ) -> AppResult<()> {
-    ensure_visible(db, id).await?;
-    let scope = stored_scope(scope)
-        .ok_or_else(|| AppError::Invalid(format!("scope must be app, project or chat, not {scope}")))?;
-    let scope_id = place(db, scope, scope_id).await?;
+    let (raw, scope, scope_id) = may_move(db, id, scope, scope_id, parent_id).await?;
     let scope_id = scope_id.as_deref();
-    let raw = sqlx::query_as::<_, Memory>(&format!("SELECT {MEMORY_COLS} FROM memories"))
-        .fetch_all(db)
-        .await?;
-    let Some(node) = raw.iter().find(|m| m.id == id) else {
-        return Err(AppError::NotFound(format!("memory {id}")));
-    };
     let parent_id = parent_id.map(str::trim).filter(|p| !p.is_empty());
-    if let Some(p) = parent_id {
-        parent_ok(db, (scope, scope_id), id, is_topic(node), p).await?.map_err(AppError::Invalid)?;
-    }
     // A topic's whole subtree lives in one scope, so it all goes.
-    let ids = if is_topic(node) { subtree(&raw, id) } else { vec![id.to_string()] };
+    let ids = if raw.iter().any(|m| m.id == id && is_topic(m)) { subtree(&raw, id) } else { vec![id.to_string()] };
     let mut tx = db.begin_with(crate::db::WRITE).await?;
     // Out of a chat, that chat becomes its origin if it had none (one the user
     // typed in): it keeps that chat's lock, and can be moved back to it.
@@ -493,6 +510,18 @@ mod tests {
             .fetch_one(db)
             .await
             .unwrap()
+    }
+
+    #[tokio::test]
+    async fn filing_many_with_one_that_cannot_go_moves_none() {
+        let db = pool().await;
+        let ids = [saved(&db, "c1", "Prefers tabs", "app").await, saved(&db, "c1", "Lives in Auckland", "app").await];
+        let topic: serde_json::Value = serde_json::from_str(&crate::tools::memory::save(&json!({ "title": "Habits", "scope": "app" }), &db, "c1").await.unwrap()).unwrap();
+        let topic = topic["id"].as_str();
+        assert!(file_memories(&db, &[ids[0].clone(), "gone".into(), ids[1].clone()], topic).await.is_err());
+        assert_eq!(row(&db, &ids[0]).await.parent_id, None);
+        assert_eq!(file_memories(&db, &ids, topic).await.unwrap().len(), 2);
+        assert_eq!(row(&db, &ids[1]).await.parent_id.as_deref(), topic);
     }
 
     #[tokio::test]

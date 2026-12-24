@@ -12,7 +12,7 @@ use crate::commands::{new_id, now_ts};
 use crate::error::{AppError, AppResult};
 use serde_json::{json, Value};
 use sqlx::SqlitePool;
-use std::collections::HashSet;
+use std::collections::{HashMap, HashSet};
 
 // ── names ────────────────────────────────────────────────────────────────────
 
@@ -188,7 +188,8 @@ pub async fn topic_for(db: &SqlitePool, name: &str) -> AppResult<Option<String>>
 }
 
 async fn mention(db: &SqlitePool, entity: &str, src_kind: &str, src_id: &str, reference: Option<&str>, at: i64, text: &str) -> AppResult<()> {
-    sqlx::query("INSERT INTO brain_mentions (id, entity_id, src_kind, src_id, ref, at, text) VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7)")
+    sqlx::query("INSERT INTO brain_mentions (id, entity_id, src_kind, src_id, ref, at, text) SELECT ?1, ?2, ?3, ?4, ?5, ?6, ?7
+         WHERE NOT EXISTS (SELECT 1 FROM brain_mentions WHERE entity_id = ?2 AND src_kind = ?3 AND src_id = ?4 AND ref IS ?5 AND ?5 IS NOT NULL)")
         .bind(new_id()).bind(entity).bind(src_kind).bind(src_id).bind(reference).bind(at).bind(text.chars().take(300).collect::<String>())
         .execute(db).await?;
     Ok(())
@@ -203,9 +204,13 @@ pub async fn forget_source(db: &SqlitePool, kind: &str, id: &str) -> AppResult<(
 /// A name found in a chat, with the message it came from (id, time, text).
 pub type Found = (String, Option<(String, i64, String)>);
 
-/// Replace what one chat names: its people (guests and the model's) and topics.
-pub async fn store_chat(db: &SqlitePool, chat_id: &str, people: &[Found], topics: &[Found]) -> AppResult<()> {
-    forget_source(db, "chat", chat_id).await?;
+/// Replace what the messages just read (`read`, a JSON list of their ids) name: people (guests and the
+/// model's) and topics. What a long chat's earlier messages named stands.
+pub async fn store_chat(db: &SqlitePool, chat_id: &str, read: &str, people: &[Found], topics: &[Found]) -> AppResult<()> {
+    sqlx::query(
+        "DELETE FROM brain_mentions WHERE src_kind = 'chat' AND src_id = ?1 AND (ref IS NULL OR ref IN (SELECT value FROM json_each(?2))
+            OR ref NOT IN (SELECT id FROM messages WHERE chat_id = ?1))",
+    ).bind(chat_id).bind(read).execute(db).await?;
     let text: String = sqlx::query_scalar("SELECT COALESCE(group_concat(content, ' '), '') FROM messages WHERE chat_id = ?1").bind(chat_id).fetch_one(db).await.unwrap_or_default();
     // A chat an automation started names logins and senders, not people the user knows.
     let automation: bool = sqlx::query_scalar("SELECT EXISTS(SELECT 1 FROM trigger_runs r JOIN triggers t ON t.id = r.trigger_id WHERE r.chat_id = ?1 AND t.chat_id IS NULL AND NOT t.as_schedule)").bind(chat_id).fetch_one(db).await.unwrap_or(false);
@@ -308,9 +313,14 @@ fn sql(body: &str) -> String {
 
 async fn aliases_of(db: &SqlitePool, id: &str) -> AppResult<(Vec<String>, Vec<String>)> {
     let keys: Vec<String> = sqlx::query_scalar("SELECT key FROM brain_entity_aliases WHERE entity_id = ?1 ORDER BY key").bind(id).fetch_all(db).await?;
+    Ok(split_keys(&keys))
+}
+
+/// An entity's names and email addresses, out of its alias keys.
+fn split_keys(keys: &[String]) -> (Vec<String>, Vec<String>) {
     let names = keys.iter().filter_map(|k| k.strip_prefix("n:").or_else(|| k.strip_prefix("t:"))).map(String::from).collect();
     let emails = keys.iter().filter_map(|k| k.strip_prefix("e:")).map(String::from).collect();
-    Ok((names, emails))
+    (names, emails)
 }
 
 /// People and topics that came up somewhere still visible, most mentioned first. A topic seen in only one
@@ -322,10 +332,14 @@ pub async fn list(db: &SqlitePool, kind: Option<&str>, q: Option<&str>, hidden: 
           WHERE (?1 IS NULL OR e.kind = ?1) AND e.hidden = ?2 AND {visible}
           GROUP BY e.id ORDER BY 5 DESC, 6 DESC",
     )).bind(kind).bind(hidden).fetch_all(db).await?;
+    let mut keys: HashMap<String, Vec<String>> = HashMap::new();
+    for (id, key) in sqlx::query_as::<_, (String, String)>("SELECT entity_id, key FROM brain_entity_aliases ORDER BY key").fetch_all(db).await? {
+        keys.entry(id).or_default().push(key);
+    }
     let needle = q.map(name_key).filter(|n| !n.is_empty());
     let mut out = Vec::new();
     for (id, kind, name, hidden, sources, last, renamed) in rows {
-        let (aliases, emails) = aliases_of(db, &id).await?;
+        let (aliases, emails) = split_keys(keys.get(&id).map_or(&[], Vec::as_slice));
         // A merge leaves the survivor with 2+ names; a topic made by the model has exactly one.
         if kind == "topic" && !all && sources < 2 && !renamed && aliases.len() < 2 {
             continue;
@@ -598,8 +612,8 @@ mod tests {
         sqlx::query("INSERT INTO chats (id, title, created_at, updated_at) VALUES ('a', 'A', 0, 0), ('b', 'B', 0, 0)").execute(&db).await.unwrap();
         sqlx::query("INSERT INTO triggers (id, name, kind, prompt, created_at, updated_at) VALUES ('t', 't', 'imap', 'p', 0, 0)").execute(&db).await.unwrap();
         sqlx::query("INSERT INTO trigger_runs (id, trigger_id, fired_at, source, event, status, step, chat_id) VALUES ('r', 't', 0, 's', '{}', 'done', 0, 'a')").execute(&db).await.unwrap();
-        store_chat(&db, "a", &[("ana".into(), None)], &[("pump project".into(), None)]).await.unwrap();
-        store_chat(&db, "b", &[("Priya".into(), None)], &[]).await.unwrap();
+        store_chat(&db, "a", "[]", &[("ana".into(), None)], &[("pump project".into(), None)]).await.unwrap();
+        store_chat(&db, "b", "[]", &[("Priya".into(), None)], &[]).await.unwrap();
         assert_eq!(list(&db, Some("person"), None, false, false).await.unwrap().len(), 2, "no 'ana' from the automation chat; the chat's Priya is not the supplier");
         assert_eq!(top_topic_names(&db).await, vec!["pump project"]);
     }
@@ -611,7 +625,7 @@ mod tests {
         let b = person_for(&db, Some("Sammy"), None).await.unwrap().unwrap();
         assert_ne!(a, b);
         sqlx::query("INSERT INTO chats (id, title, created_at, updated_at) VALUES ('c', 'T', 0, 0)").execute(&db).await.unwrap();
-        store_chat(&db, "c", &[("Sammy".into(), None), ("Samuel Okoro".into(), None)], &[("shed".into(), None)]).await.unwrap();
+        store_chat(&db, "c", "[]", &[("Sammy".into(), None), ("Samuel Okoro".into(), None)], &[("shed".into(), None)]).await.unwrap();
         assert_eq!(list(&db, Some("person"), None, false, false).await.unwrap().len(), 2);
         merge(&db, &b, &a).await.unwrap();
         let people = list(&db, Some("person"), None, false, false).await.unwrap();
@@ -635,8 +649,8 @@ mod tests {
             sqlx::query("INSERT INTO chats (id, title, created_at, updated_at) VALUES (?1, ?1, 0, 0)").bind(id).execute(&db).await.unwrap();
         }
         // "Shed roof" and "shed roofs" are one topic, seen in two chats; "garden" and "pond" in one each.
-        store_chat(&db, "a", &[], &[("Shed roof".into(), None), ("Garden".into(), None)]).await.unwrap();
-        store_chat(&db, "b", &[], &[("shed roofs".into(), None), ("Pond".into(), None)]).await.unwrap();
+        store_chat(&db, "a", "[]", &[], &[("Shed roof".into(), None), ("Garden".into(), None)]).await.unwrap();
+        store_chat(&db, "b", "[]", &[], &[("shed roofs".into(), None), ("Pond".into(), None)]).await.unwrap();
         let names = |v: Vec<Value>| v.iter().map(|e| e["name"].as_str().unwrap().to_string()).collect::<Vec<_>>();
         assert_eq!(names(list(&db, Some("topic"), None, false, false).await.unwrap()), vec!["shed roof"]);
         assert_eq!(list(&db, Some("topic"), None, false, true).await.unwrap().len(), 3, "show all lists the single-source ones");
@@ -645,7 +659,7 @@ mod tests {
         assert_eq!(names(list(&db, Some("topic"), None, false, false).await.unwrap()), vec!["shed roof", "Koi pond"], "a renamed one shows");
         let garden = topic_for(&db, "garden").await.unwrap().unwrap();
         let lawn = topic_for(&db, "lawn").await.unwrap().unwrap();
-        store_chat(&db, "c", &[], &[("lawn".into(), None)]).await.unwrap();
+        store_chat(&db, "c", "[]", &[], &[("lawn".into(), None)]).await.unwrap();
         assert_eq!(list(&db, Some("topic"), None, false, false).await.unwrap().len(), 2, "one source, not renamed: hidden");
         merge(&db, &lawn, &garden).await.unwrap();
         assert_eq!(list(&db, Some("topic"), None, false, false).await.unwrap().len(), 3, "a merged one shows");
@@ -656,7 +670,7 @@ mod tests {
         let db = db().await;
         for (id, lock) in [("a", None), ("b", None), ("l", Some("chat"))] {
             sqlx::query("INSERT INTO chats (id, title, lock_kind, created_at, updated_at) VALUES (?1, ?1, ?2, 0, 0)").bind(id).bind(lock).execute(&db).await.unwrap();
-            store_chat(&db, id, &[("Sam".into(), None)], &[("shed".into(), None)]).await.unwrap();
+            store_chat(&db, id, "[]", &[("Sam".into(), None)], &[("shed".into(), None)]).await.unwrap();
         }
         assert_eq!(list(&db, Some("person"), None, false, false).await.unwrap()[0]["sources"], 2, "the locked chat is not counted");
         brain::set_optout(&db, "chat", "b", true).await.unwrap();
@@ -669,8 +683,8 @@ mod tests {
     async fn the_filter_keeps_what_names_or_is_linked_to_each_person_and_topic() {
         let db = db().await;
         sqlx::query("INSERT INTO chats (id, title, created_at, updated_at) VALUES ('c1', 'Garden', 0, 0), ('c2', 'Other', 0, 0)").execute(&db).await.unwrap();
-        store_chat(&db, "c1", &[("Sam".into(), Some(("m1".into(), 5, "Sam said".into())))], &[]).await.unwrap();
-        store_chat(&db, "c2", &[], &[("shed".into(), None)]).await.unwrap();
+        store_chat(&db, "c1", "[]", &[("Sam".into(), Some(("m1".into(), 5, "Sam said".into())))], &[]).await.unwrap();
+        store_chat(&db, "c2", "[]", &[], &[("shed".into(), None)]).await.unwrap();
         let f = EntityFilter::load(&db, &["sam".into()]).await.unwrap();
         assert!(f.passes_source("chat", "c1", "unrelated words"), "linked: Sam was in that chat");
         assert!(f.passes_source("board", "b", "Sam's list"), "named in the text");
@@ -690,8 +704,8 @@ mod tests {
         for (id, lock) in [("a", None), ("l", Some("chat"))] {
             sqlx::query("INSERT INTO chats (id, title, lock_kind, created_at, updated_at) VALUES (?1, ?1, ?2, 0, 0)").bind(id).bind(lock).execute(&db).await.unwrap();
         }
-        store_chat(&db, "a", &[], &[("shed".into(), None)]).await.unwrap();
-        store_chat(&db, "l", &[], &[("adoption".into(), None)]).await.unwrap();
+        store_chat(&db, "a", "[]", &[], &[("shed".into(), None)]).await.unwrap();
+        store_chat(&db, "l", "[]", &[], &[("adoption".into(), None)]).await.unwrap();
         assert_eq!(top_topic_names(&db).await, ["shed"]);
     }
 

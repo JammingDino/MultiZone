@@ -74,7 +74,7 @@ pub async fn update_study_cheatsheet(
     body: String,
     base: Option<String>,
 ) -> AppResult<StudySetDetail> {
-    let out = study::update_cheatsheet(&state.db, &set_id, None, title.as_deref(), &body, base.as_deref()).await?;
+    let out = study::update_cheatsheet(&state.db, &set_id, None, None, title.as_deref(), &body, base.as_deref()).await?;
     changed(&app);
     Ok(out)
 }

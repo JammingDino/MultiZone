@@ -80,15 +80,6 @@ async fn run(ctx: &EngineCtx, sink: &StreamSink, lead: &ResearchRun, zone: &str,
     else {
         return refuse(&format!("Too little budget is left ({}) to split into {k} parts. Research it yourself.", lead.budget().line()));
     };
-    // The lead keeps its own share now; at the merge only what the parts spent is added.
-    sqlx::query("UPDATE research_runs SET max_searches = max_searches - ?2, max_fetches = max_fetches - ?3, updated_at = ?4 WHERE id = ?1")
-        .bind(&lead.id)
-        .bind(ss * k as i64)
-        .bind(sf * k as i64)
-        .bind(now_ts())
-        .execute(db)
-        .await?;
-
     // Every part's sub-chat and run first, so the card lists them all at once.
     let mut subs: Vec<(String, String)> = Vec::new();
     for (i, q) in qs.iter().enumerate() {
@@ -112,6 +103,14 @@ async fn run(ctx: &EngineCtx, sink: &StreamSink, lead: &ResearchRun, zone: &str,
             .await?;
         subs.push((sub, q.clone()));
     }
+    // The lead keeps its own share now (not before every part is there: one that can't be made would leave it short); at the merge only what the parts spent is added.
+    sqlx::query("UPDATE research_runs SET max_searches = max_searches - ?2, max_fetches = max_fetches - ?3, updated_at = ?4 WHERE id = ?1")
+        .bind(&lead.id)
+        .bind(ss * k as i64)
+        .bind(sf * k as i64)
+        .bind(now_ts())
+        .execute(db)
+        .await?;
     sink.notify_chats_changed();
     if let Ok(now) = research::get(db, &lead.id).await {
         sink.emit(&lead.chat_id, StreamPayload::Research { run: &now });

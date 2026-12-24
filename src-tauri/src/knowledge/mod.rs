@@ -168,10 +168,15 @@ fn file_len(path: &Path) -> u64 {
     std::fs::metadata(path).map(|m| m.len()).unwrap_or(u64::MAX)
 }
 
+/// What is indexed, an agent can search.
+pub(crate) fn off_limits(path: &Path) -> bool {
+    crate::own_data::refuse(path).is_some() || crate::key_guard::shut(path)
+}
+
 pub(crate) fn read_document_text(path: &Path) -> Option<String> {
     let ext = ext_lower(path)?;
-    if crate::own_data::refuse(path).is_some() || crate::key_guard::shut(path) {
-        return None; // what is indexed, an agent can search
+    if off_limits(path) {
+        return None;
     }
     if ext == "pdf" {
         // pdf-extract panics on what it doesn't understand, which would end the whole index run.
@@ -497,6 +502,10 @@ async fn still_current(conn: &mut sqlx::SqliteConnection, project: &Project) -> 
     Ok(())
 }
 
+/// Each PDF read since the app opened: its time and size then, and its text's hash.
+type PdfRead = ((Option<std::time::SystemTime>, u64), String);
+static PDFS_READ: std::sync::LazyLock<std::sync::Mutex<HashMap<PathBuf, PdfRead>>> = std::sync::LazyLock::new(Default::default);
+
 /// Projects with an index run going or queued, for the status's `indexing`.
 static INDEXING: std::sync::Mutex<Vec<String>> = std::sync::Mutex::new(Vec::new());
 
@@ -547,6 +556,8 @@ pub async fn index_project(
     .await?
     .into_iter()
     .collect();
+    // From before the first file is read: one saved while a long run goes on is newer than this.
+    let started = now_ts();
     let files = collect_files(&root);
     let mut stored_dims: Option<usize> = project.kb_dimensions.map(|d| d as usize);
 
@@ -601,6 +612,17 @@ pub async fn index_project(
                 ));
                 continue;
             }
+            // A long PDF takes a second or more to read, and every save in the folder starts a run: one
+            // untouched since it was last read is not read again.
+            let version = pdf.then(|| (std::fs::metadata(&abs).and_then(|m| m.modified()).ok(), len));
+            if let (Some(v), Some((id, hash))) = (&version, existing.get(&rel)) {
+                let same = PDFS_READ.lock().unwrap_or_else(|e| e.into_inner()).get(&abs).is_some_and(|r| r.0 == *v && r.1 == *hash);
+                if same && (target.is_none() || !wordless.contains(id)) && !off_limits(&abs) {
+                    seen_paths.insert(rel);
+                    summary.unchanged += 1;
+                    continue;
+                }
+            }
             // Seen only once it reads as text: a file emptied, made binary or gone
             // since the walk is pruned rather than left searchable as it was.
             let text = match read_document_text(&abs) {
@@ -624,6 +646,9 @@ pub async fn index_project(
             }
             seen_paths.insert(rel.clone());
             let hash = content_hash(&text);
+            if let Some(v) = version {
+                PDFS_READ.lock().unwrap_or_else(|e| e.into_inner()).insert(abs.clone(), (v, hash.clone()));
+            }
 
             // Unchanged since last index → leave its chunks in place.
             if let Some((id, prev_hash)) = existing.get(&rel) {
@@ -653,82 +678,77 @@ pub async fn index_project(
                 None => Ok(vec![Vec::new(); chunks.len()]),
             };
             let vectors = match embedded {
-                Ok(v) => Some(v),
+                Ok(v) => v,
                 Err(e) => {
                     summary.failed += 1;
                     summary.errors.push(format!("{rel}: {e}"));
-                    // A file already in the index must not go on answering with its old text: the new
-                    // text is kept for search by words, and gets its vectors on a later run.
-                    existing.contains_key(&rel).then(|| vec![Vec::new(); chunks.len()])
+                    // Kept for search by words, and given its vectors on a later run: a changed file must not
+                    // go on answering with its old text, nor a new one stay unfound until the folder changes again.
+                    vec![Vec::new(); chunks.len()]
                 }
             };
-            match vectors {
-                Some(vectors) => {
-                    if let Some(v) = vectors.first().filter(|v| !v.is_empty()) {
-                        if stored_dims.is_some_and(|d| d != v.len()) {
-                            // Same model name, another vector space (a local server
-                            // swapped the model behind it): the old vectors can never
-                            // match a query again, so start over from empty.
-                            tracing::info!("{project_id}: embeddings are now {} wide, the index {}; re-indexing all", v.len(), stored_dims.unwrap_or(0));
-                            sqlx::query("DELETE FROM kb_documents WHERE project_id = ?1 AND status <> 'removed'").bind(project_id).execute(db).await?;
-                            stored_dims = None;
-                            continue 'run;
-                        }
-                        dimensions = Some(v.len());
-                    }
-                    // Replace this document's chunks atomically.
-                    let mut tx = db.begin_with(crate::db::WRITE).await?;
-                    still_current(&mut tx, &project).await?;
-                    // Taken out while this file was being embedded: it stays out.
-                    let taken_out: bool = sqlx::query_scalar("SELECT EXISTS(SELECT 1 FROM kb_documents WHERE id = ?1 AND status = 'removed')")
-                        .bind(&doc_id)
-                        .fetch_one(&mut *tx)
-                        .await?;
-                    if taken_out {
-                        continue;
-                    }
-                    sqlx::query("DELETE FROM kb_chunks WHERE document_id = ?1")
-                        .bind(&doc_id)
-                        .execute(&mut *tx)
-                        .await?;
-                    sqlx::query(
-                        "INSERT INTO kb_documents (id, project_id, path, title, hash, chunk_count, status, error, indexed_at)
-                         VALUES (?1, ?2, ?3, ?4, ?5, ?6, 'indexed', NULL, ?7)
-                         ON CONFLICT(project_id, path) DO UPDATE SET
-                           title = excluded.title, hash = excluded.hash,
-                           chunk_count = excluded.chunk_count, status = 'indexed',
-                           error = NULL, indexed_at = excluded.indexed_at",
-                    )
-                    .bind(&doc_id)
-                    .bind(project_id)
-                    .bind(&rel)
-                    .bind(&title)
-                    .bind(&hash)
-                    .bind(chunks.len() as i64)
-                    .bind(now)
-                    .execute(&mut *tx)
-                    .await?;
-                    for (ordinal, (chunk, vector)) in chunks.iter().zip(vectors.iter()).enumerate() {
-                        sqlx::query(
-                            "INSERT INTO kb_chunks (id, project_id, document_id, ordinal, text, embedding, created_at)
-                             VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7)",
-                        )
-                        .bind(new_id())
-                        .bind(project_id)
-                        .bind(&doc_id)
-                        .bind(ordinal as i64)
-                        .bind(chunk)
-                        .bind(vec_to_blob(vector))
-                        .bind(now)
-                        .execute(&mut *tx)
-                        .await?;
-                    }
-                    tx.commit().await?;
-                    summary.indexed += 1;
-                    summary.total_chunks += chunks.len();
+            if let Some(v) = vectors.first().filter(|v| !v.is_empty()) {
+                if stored_dims.is_some_and(|d| d != v.len()) {
+                    // Same model name, another vector space (a local server
+                    // swapped the model behind it): the old vectors can never
+                    // match a query again, so start over from empty.
+                    tracing::info!("{project_id}: embeddings are now {} wide, the index {}; re-indexing all", v.len(), stored_dims.unwrap_or(0));
+                    sqlx::query("DELETE FROM kb_documents WHERE project_id = ?1 AND status <> 'removed'").bind(project_id).execute(db).await?;
+                    stored_dims = None;
+                    continue 'run;
                 }
-                None => {}
+                dimensions = Some(v.len());
             }
+            // Replace this document's chunks atomically.
+            let mut tx = db.begin_with(crate::db::WRITE).await?;
+            still_current(&mut tx, &project).await?;
+            // Taken out while this file was being embedded: it stays out.
+            let taken_out: bool = sqlx::query_scalar("SELECT EXISTS(SELECT 1 FROM kb_documents WHERE id = ?1 AND status = 'removed')")
+                .bind(&doc_id)
+                .fetch_one(&mut *tx)
+                .await?;
+            if taken_out {
+                continue;
+            }
+            sqlx::query("DELETE FROM kb_chunks WHERE document_id = ?1")
+                .bind(&doc_id)
+                .execute(&mut *tx)
+                .await?;
+            sqlx::query(
+                "INSERT INTO kb_documents (id, project_id, path, title, hash, chunk_count, status, error, indexed_at)
+                 VALUES (?1, ?2, ?3, ?4, ?5, ?6, 'indexed', NULL, ?7)
+                 ON CONFLICT(project_id, path) DO UPDATE SET
+                   title = excluded.title, hash = excluded.hash,
+                   chunk_count = excluded.chunk_count, status = 'indexed',
+                   error = NULL, indexed_at = excluded.indexed_at",
+            )
+            .bind(&doc_id)
+            .bind(project_id)
+            .bind(&rel)
+            .bind(&title)
+            .bind(&hash)
+            .bind(chunks.len() as i64)
+            .bind(now)
+            .execute(&mut *tx)
+            .await?;
+            for (ordinal, (chunk, vector)) in chunks.iter().zip(vectors.iter()).enumerate() {
+                sqlx::query(
+                    "INSERT INTO kb_chunks (id, project_id, document_id, ordinal, text, embedding, created_at)
+                     VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7)",
+                )
+                .bind(new_id())
+                .bind(project_id)
+                .bind(&doc_id)
+                .bind(ordinal as i64)
+                .bind(chunk)
+                .bind(vec_to_blob(vector))
+                .bind(now)
+                .execute(&mut *tx)
+                .await?;
+            }
+            tx.commit().await?;
+            summary.indexed += 1;
+            summary.total_chunks += chunks.len();
         }
 
         // Prune documents whose files are gone (chunks cascade-delete).
@@ -743,12 +763,11 @@ pub async fn index_project(
         }
 
         summary.dimensions = dimensions;
-        let now = now_ts();
         let mut tx = db.begin_with(crate::db::WRITE).await?;
         still_current(&mut tx, &project).await?;
         sqlx::query("UPDATE projects SET kb_dimensions = ?1, kb_indexed_at = ?2 WHERE id = ?3")
             .bind(dimensions.map(|d| d as i64))
-            .bind(now)
+            .bind(started)
             .bind(project_id)
             .execute(&mut *tx)
             .await?;
@@ -758,10 +777,17 @@ pub async fn index_project(
     }
 }
 
-/// Whether the folder differs from what was last read: an indexed file gone, or one changed or
-/// moved in since. Only file times are looked at, never what is in them.
+/// Whether the folder differs from what was last read: an indexed file gone, one changed or
+/// moved in since, or one still without the vectors its model could not make. Only file times
+/// are looked at, never what is in them.
 pub(crate) async fn stale(db: &SqlitePool, project_id: &str, root: &Path) -> AppResult<bool> {
-    let Some(at) = load_project(db, project_id).await?.kb_indexed_at else { return Ok(false) };
+    let project = load_project(db, project_id).await?;
+    let Some(at) = project.kb_indexed_at else { return Ok(false) };
+    if has_model(&project)
+        && sqlx::query_scalar("SELECT EXISTS(SELECT 1 FROM kb_chunks WHERE project_id = ?1 AND length(embedding) = 0)").bind(project_id).fetch_one(db).await?
+    {
+        return Ok(true);
+    }
     let paths: Vec<String> = sqlx::query_scalar("SELECT path FROM kb_documents WHERE project_id = ?1").bind(project_id).fetch_all(db).await?;
     let root = root.to_path_buf();
     tokio::task::spawn_blocking(move || paths.iter().any(|p| !root.join(p).is_file()) || collect_files(&root).iter().any(|f| changed_at(f) > at))
@@ -1223,6 +1249,80 @@ mod index_tests {
         assert_eq!(index_project(&db, &http, "p").await.unwrap().indexed, 1);
         let width: i64 = sqlx::query_scalar("SELECT length(embedding) / 4 FROM kb_chunks").fetch_one(&db).await.unwrap();
         assert_eq!(width, 4);
+    }
+
+    /// A project `p` over a fresh folder, embedded by the server at `base`.
+    async fn embedded_project(base: &str) -> (SqlitePool, tempfile::TempDir) {
+        let dir = tempfile::tempdir().unwrap();
+        let db = sqlx::sqlite::SqlitePoolOptions::new().max_connections(1).connect("sqlite::memory:").await.unwrap();
+        crate::db::MIGRATOR.run(&db).await.unwrap();
+        sqlx::query("INSERT INTO providers (id, name, base_url, created_at) VALUES ('e', 'e', ?1, 0)").bind(base).execute(&db).await.unwrap();
+        sqlx::query("INSERT INTO projects (id, name, directory, kb_provider_id, kb_embedding_model, created_at, updated_at) VALUES ('p', 'p', ?1, 'e', 'm', 0, 0)")
+            .bind(dir.path().to_string_lossy().to_string()).execute(&db).await.unwrap();
+        (db, dir)
+    }
+
+    #[tokio::test]
+    async fn a_new_file_that_could_not_be_embedded_is_found_by_words_and_tried_again() {
+        let (db, dir) = embedded_project("http://127.0.0.1:1").await;
+        let http = reqwest::Client::new();
+        std::fs::write(dir.path().join("a.md"), "The zeolite catalyst.").unwrap();
+        std::thread::sleep(std::time::Duration::from_millis(20));
+        let s = index_project(&db, &http, "p").await.unwrap();
+        assert_eq!((s.failed, docs(&db).await), (1, vec!["a.md".to_string()]), "and it is still said to have failed");
+        assert!(stale(&db, "p", dir.path()).await.unwrap(), "the next start tries again, though no file changed");
+        let base = embedder(Arc::new(AtomicUsize::new(4))).await;
+        sqlx::query("UPDATE providers SET base_url = ?1").bind(&base).execute(&db).await.unwrap();
+        index_project(&db, &http, "p").await.unwrap();
+        assert!(!stale(&db, "p", dir.path()).await.unwrap());
+    }
+
+    #[tokio::test]
+    async fn a_file_saved_while_the_index_runs_is_not_taken_for_read() {
+        // The embedding server saves the file again while it holds the old words.
+        let file = Arc::new(std::sync::Mutex::new(PathBuf::new()));
+        let at = file.clone();
+        let app = axum::Router::new().route("/embeddings", axum::routing::post(move || async move {
+            std::fs::write(&*at.lock().unwrap(), "Friday.").unwrap();
+            tokio::time::sleep(std::time::Duration::from_millis(20)).await;
+            axum::Json(serde_json::json!({ "data": [{ "index": 0, "embedding": [1.0] }] }))
+        }));
+        let l = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let base = format!("http://{}", l.local_addr().unwrap());
+        tokio::spawn(async move { axum::serve(l, app).await.unwrap() });
+        let (db, dir) = embedded_project(&base).await;
+        *file.lock().unwrap() = dir.path().join("a.md");
+        std::fs::write(dir.path().join("a.md"), "Monday.").unwrap();
+        index_project(&db, &reqwest::Client::new(), "p").await.unwrap();
+        assert!(stale(&db, "p", dir.path()).await.unwrap(), "the index holds Monday, the file says Friday");
+    }
+
+    #[tokio::test]
+    async fn a_pdf_untouched_since_it_was_read_is_not_read_again() {
+        let base = embedder(Arc::new(AtomicUsize::new(4))).await;
+        let (db, dir) = embedded_project(&base).await;
+        let http = reqwest::Client::new();
+        let path = dir.path().join("book.pdf");
+        let pdf = pdf_with_text("tides", 10);
+        std::fs::write(&path, &pdf).unwrap();
+        let then = std::fs::metadata(&path).unwrap().modified().unwrap();
+        index_project(&db, &http, "p").await.unwrap();
+        // Same size and time, but nothing a reader could read: a run that opened it would say so.
+        std::fs::write(&path, vec![b'x'; pdf.len()]).unwrap();
+        std::fs::File::options().write(true).open(&path).unwrap().set_modified(then).unwrap();
+        let s = index_project(&db, &http, "p").await.unwrap();
+        assert_eq!((s.unchanged, s.failed), (1, 0), "{:?}", s.errors);
+        std::fs::write(&path, pdf_with_text("moons", 10)).unwrap();
+        assert_eq!(index_project(&db, &http, "p").await.unwrap().indexed, 1, "a changed one is");
+    }
+
+    #[tokio::test]
+    async fn a_server_that_takes_the_call_and_never_answers_does_not_hold_the_index_for_good() {
+        let l = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let (db, dir) = embedded_project(&format!("http://{}", l.local_addr().unwrap())).await;
+        std::fs::write(dir.path().join("a.md"), "Alpha.").unwrap();
+        let run = tokio::time::timeout(std::time::Duration::from_secs(20), async { index_project(&db, &reqwest::Client::new(), "p").await }).await;
+        assert_eq!(run.expect("the run ends").unwrap().failed, 1);
     }
 
     #[tokio::test]
