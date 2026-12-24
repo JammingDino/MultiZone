@@ -1673,7 +1673,13 @@ export const useApp = create<AppStore>()(batchable((set, get) => ({
   async refreshZones() {
     const every = await api.listZones(true);
     const zones = every.filter((z) => !z.chatId);
-    set({ zones, chatOnlyZones: every.filter((z) => z.chatId) });
+    // A deleted zone leaves the chats it answered beside, or the picker goes on counting it.
+    const there = new Set(every.map((z) => z.id));
+    set((s) => ({
+      zones,
+      chatOnlyZones: every.filter((z) => z.chatId),
+      chatZonesByChat: Object.fromEntries(Object.entries(s.chatZonesByChat).map(([id, zs]) => [id, zs.every((z) => there.has(z.zoneId)) ? zs : zs.filter((z) => there.has(z.zoneId))])),
+    }));
 
     // One-time cleanup: the retired `web_search` tool kept its provider and key
     // in each zone's `tool_config`. Nothing reads that block any more (the tool

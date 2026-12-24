@@ -1,3 +1,5 @@
+import { usePoll } from "@/lib/usePoll";
+import { useInFront } from "@/lib/paneChat";
 import { useCallback, useEffect, useRef, useState } from "react";
 import { Search, Sparkles, Loader2, MessageSquare, PenLine, Brain, FileText, CheckCircle2, ListTodo, Trash2, RefreshCw, Settings2, Mail, ArrowLeft, Paperclip, Smartphone, SlidersHorizontal, Library, X, Archive, ArchiveRestore, Folder, type LucideIcon } from "lucide-react";
 import * as api from "@/lib/tauri";
@@ -145,7 +147,7 @@ function EverythingBody() {
   latest.current.question = query;
   const now = Date.now();
 
-  const search = useCallback(async (q: string) => {
+  const search = useCallback(async (q: string, keepOpen = false) => {
     const days = RANGES.find((r) => r.id === range)?.days ?? 0;
     const mine = ++latest.current.search;
     const found = await api.brainSearch({
@@ -160,7 +162,7 @@ function EverythingBody() {
     if (mine !== latest.current.search) return;
     setHits(found);
     setLoaded(true);
-    setOpened(new Set());
+    if (!keepOpen) setOpened(new Set());
   }, [kinds, range, sort, projectId, who]);
 
   const loadFacts = useCallback(async (q: string) => {
@@ -181,6 +183,14 @@ function EverythingBody() {
     }, query ? 250 : 0);
     return () => clearTimeout(t);
   }, [query, search, loadFacts]);
+  // While the page is open: the index reads new changes on its own, so look again, and search again when it moved.
+  const inFront = useInFront();
+  usePoll(async () => {
+    const now = await api.brainStatus().catch(() => null);
+    if (!now || JSON.stringify(now) === JSON.stringify(status)) return;
+    setStatus(now);
+    await Promise.all([search(query, true), loadFacts(query)]).catch(() => {});
+  }, 10_000, inFront);
   useEffect(() => {
     const take = () => { const q = takePendingQuery(); if (q) { setQuery(q); setAnswer(null); setTab("results"); setMailId(""); setShowSettings(false); } };
     const mail = () => setMailId(takePendingMail());

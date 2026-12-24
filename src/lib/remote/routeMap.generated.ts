@@ -32,6 +32,7 @@ export const ROUTE_MAP: Record<string, RouteBinding> = {
   answer_question: { method: "POST", path: "/api/questions/:id/answer" },
   answer_study_question: { method: "POST", path: "/api/study/questions/:id/answer" },
   answer_trigger_approval: { method: "POST", path: "/api/trigger-runs/:id/answer" },
+  app_call_words: { method: "POST", path: "/api/approvals/words" },
   apply_all_staged_edits: { method: "POST", path: "/api/chats/:id/staged-edits/apply" },
   apply_goal_changes: { method: "POST", path: "/api/goals/:id/apply" },
   apply_staged_edit: { method: "POST", path: "/api/staged-edits/:id/apply" },

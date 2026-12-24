@@ -18,6 +18,7 @@ import {
 import type { Step, ToolStep, ThinkingStep } from "@/lib/grouping";
 import { analyzeToolStep } from "@/lib/stepSummary";
 import { useToolName } from "@/lib/useToolName";
+import { useAppWords } from "@/lib/useAppWords";
 import { useThrottledStreaming } from "@/lib/useThrottledStreaming";
 import { MathPlotBlock, toMathPlotData } from "@/components/Renderers/MathPlotBlock";
 import { ChartBlock } from "@/components/Renderers/ChartBlock";
@@ -192,6 +193,7 @@ function ToolStepView({
 
   const status = baseStatus === "done" && mermaidFailed ? "error" : baseStatus;
   const shown = useToolName(name);
+  const words = useAppWords(toolCall, chatId);
   const changedCount = useToolChangeCount(chatId, toolCall.id);
   // A run of twenty steps was a column of identical wrenches; the family glyph
   // is the one thing that makes a collapsed rail scannable.
@@ -230,7 +232,7 @@ function ToolStepView({
         </span>
         <span className="flex min-w-0 flex-col leading-snug" title={name}>
           <span className="flex min-w-0 items-center gap-1.5">
-          <span className="truncate font-medium text-[var(--color-text)]">{shown.label}</span>
+          <span className="truncate font-medium text-[var(--color-text)]">{words ?? shown.label}</span>
           {shown.server && (
             <span className="shrink-0 rounded-full border border-[var(--color-border)] px-1.5 text-2xs leading-4">
               {shown.server}

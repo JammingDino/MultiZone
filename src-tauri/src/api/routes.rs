@@ -97,7 +97,7 @@ pub const ROUTES: &[RouteDef] = &[
     // Chats
     r("GET", "/api/chats", "All chats, most recently updated first, archived ones included. ?archived=true: only those out of the lists (archived themselves, by their project, or under an archived chat); ?archived=false: the rest"),
     r("GET", "/api/search", "Search every message of every chat (?q=)"),
-    r("GET", "/api/brain", "Everything (the second brain): {enabled, sources: {chat|board|memory|file: {documents, chunks}}, pendingChanges (change-log rows not yet read), embedding: {providerId, model} | null, embeddingNote (why a set model is not used: Everything only embeds with a model on this computer or its network), search: \"keyword\" | \"keyword and meaning\", waitingForVectors, extract, facts: {decision, todo}, optedOut: {chats, projects}, extractOlder, olderChatsUnread (older chats not yet read)}. Set with app_settings `brain` {enabled (true), embedProviderId?, embedModel? (a local embedding model; none: keyword search), extract (true: decisions and to-dos are read out of chats quiet for quietMinutes (10), at most perHour (20) chats an hour), extractProviderId?, extractModel? (none: each chat's own provider on its side model), extractOlder (false: only chats active in the last 14 days and new ones are read; true reads older ones too, at perHour, by each chat's own model or extractModel; older chats stay searchable either way)} via PATCH /api/settings/app_settings. Indexes top-level chats, boards (title, page names, item text, the text of placed PDFs), memories, and searches project folders and the global knowledge base by keyword; locked chats never, and opted-out chats and projects not"),
+    r("GET", "/api/brain", "Everything (the second brain): {enabled, sources: {chat|board|memory|file: {documents, chunks}}, pendingChanges (change-log rows not yet read), readTo (how far that log has been read), embedding: {providerId, model} | null, embeddingNote (why a set model is not used: Everything only embeds with a model on this computer or its network), search: \"keyword\" | \"keyword and meaning\", waitingForVectors, extract, facts: {decision, todo}, optedOut: {chats, projects}, extractOlder, olderChatsUnread (older chats not yet read)}. Set with app_settings `brain` {enabled (true), embedProviderId?, embedModel? (a local embedding model; none: keyword search), extract (true: decisions and to-dos are read out of chats quiet for quietMinutes (10), at most perHour (20) chats an hour), extractProviderId?, extractModel? (none: each chat's own provider on its side model), extractOlder (false: only chats active in the last 14 days and new ones are read; true reads older ones too, at perHour, by each chat's own model or extractModel; older chats stay searchable either way)} via PATCH /api/settings/app_settings. Indexes top-level chats, boards (title, page names, item text, the text of placed PDFs), memories, and searches project folders and the global knowledge base by keyword; locked chats never, and opted-out chats and projects not"),
     r("GET", "/api/brain/search", "Search Everything (?q=&kinds=chat,board,memory,file&from=&to= (ms)&projectId=&sort=relevance|date&limit=, default 20, max 200&entities=Sam,shed (ids or names of people and topics from /api/brain/entities; each must be in or name the passage; unknown: 400)). No q: the newest passages first (a timeline). Each hit: {kind, sourceId, title, ref (a chat's message id or a board's item id, where to open it), at, text (a line or two in plain words from the best place in it), marks (the words in title and text that matched), projectId, path (a file's)}"),
     r("POST", "/api/brain/ask", "Ask Everything a question ({question, entities?: [person or topic names or ids] (answers only from what they are in)}): {answer (citing [n]; null with a note when no model can answer), sources: [{n, kind (decision|todo|chat|board|memory|file), sourceKind, sourceId, ref, title, at, text, path?}]}. Decisions and to-dos come first. The answer is written by app_settings brain.extractProviderId/extractModel, else the base zone's (or first zone's) provider on its side model"),
     r("POST", "/api/brain/refresh", "Read the change log now ({full?: true} empties the index and reads everything again): {changed, extracted, seq, errors}. It also runs by itself every 30 s"),
@@ -550,6 +550,7 @@ pub const ROUTES: &[RouteDef] = &[
     r("POST", "/api/pairing/arm", "Wait for a device to ask for a code"),
     r("DELETE", "/api/pairing", "Take the pairing code off screen"),
     r("GET", "/api/approvals", "Every tool call waiting on a human, with what it would do and how long is left. A change to the app (app_control) has it in words too, under \"in plain words\" in its arguments: {title, line, left (fields the words don't say), whole (true: there are no words for it)}"),
+    r("POST", "/api/approvals/words", "The plain words for an app_control call: {arguments (the call's own JSON text), chatId} → {title, line, left, whole}, as on its approval card"),
     r("GET", "/api/questions", "Questions a running turn is waiting on (ask_user), all chats or one with ?chatId="),
     r("GET", "/api/chats/:id/questions", "The questions this chat's turn is waiting on"),
     r("POST", "/api/questions/:id/answer", "Answer a waiting question: {answers: [string | string[]]} one per question, or {skip: true} for decide-yourself"),
@@ -1120,6 +1121,7 @@ pub const COVERAGE: &[(&str, Coverage)] = &[
     ("remote::close_pairing", Route("DELETE /api/pairing")),
     ("remote::browser_login_url", GuiOnly("mints a sign-in link for a browser tab on this machine; a caller that could ask for one could sign itself in as the user")),
     ("messages::pending_approvals", Route("GET /api/approvals")),
+    ("messages::app_call_words", Route("POST /api/approvals/words")),
     ("messages::pending_questions", Route("GET /api/questions")),
     ("messages::answer_question", Route("POST /api/questions/:id/answer")),
 
@@ -5376,6 +5378,11 @@ pub async fn close_pairing(
 /// five minutes after you walked away.
 pub async fn pending_approvals(State(st): State<ApiState>) -> ApiResult<Response> {
     Ok(Json(commands::messages::pending_approvals(app_state(&st)).await?).into_response())
+}
+
+pub async fn app_call_words(State(st): State<ApiState>, Json(body): Json<Value>) -> ApiResult<Response> {
+    let s = |k: &str| body[k].as_str().unwrap_or_default().to_string();
+    Ok(Json(commands::messages::app_call_words(app_state(&st), s("arguments"), s("chatId")).await?).into_response())
 }
 
 /// Questions a running turn is waiting on (`ask_user`): all of them, or one chat's with `?chatId=`.

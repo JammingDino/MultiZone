@@ -2770,6 +2770,8 @@ export interface BrainStatus {
   enabled: boolean;
   sources: Partial<Record<BrainKind, { documents: number; chunks: number }>>;
   pendingChanges: number;
+  /** How far the change log has been read. */
+  readTo: number;
   embedding: { providerId: string; model: string } | null;
   embeddingNote: string | null;
   search: string;

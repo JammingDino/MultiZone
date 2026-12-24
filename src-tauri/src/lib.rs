@@ -1076,6 +1076,7 @@ fn invoke_handler() -> impl Fn(tauri::ipc::Invoke) -> bool + Send + Sync + 'stat
         commands::remote::close_pairing,
         commands::remote::browser_login_url,
         commands::messages::pending_approvals,
+        commands::messages::app_call_words,
         commands::messages::pending_questions,
         commands::messages::answer_question,
         phone_notify::set_app_visible,

@@ -780,6 +780,7 @@ fn build_router(state: ApiState) -> Router {
         .route("/api/pairing", get(h::pairing_status).post(h::open_pairing).delete(h::close_pairing))
         .route("/api/pairing/arm", post(h::arm_pairing))
         .route("/api/approvals", get(h::pending_approvals))
+        .route("/api/approvals/words", post(h::app_call_words))
         .route("/api/questions", get(h::pending_questions))
         .route("/api/chats/:id/questions", get(h::chat_questions))
         .route("/api/questions/:id/answer", post(h::answer_question))
