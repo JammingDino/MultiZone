@@ -20,16 +20,17 @@
 //! that would brick the chat's terminal for good, so a dead session is detected
 //! and transparently replaced — with `session_restarted` reported, since the
 //! accumulated state is genuinely gone and the model must not assume otherwise.
+//! The command itself is never run a second time.
 
 use crate::error::AppResult;
 use crate::llm::types::{Tool, ToolFunction};
 use serde_json::{json, Value};
 use std::collections::HashMap;
 use std::process::Stdio;
-use std::sync::OnceLock;
+use std::sync::{Arc, OnceLock};
 use std::time::{Duration, Instant};
-use tokio::io::{AsyncBufReadExt, AsyncWriteExt, BufReader, Lines};
-use tokio::process::{Child, ChildStdin, ChildStdout};
+use tokio::io::{AsyncReadExt, AsyncWriteExt};
+use tokio::process::{Child, ChildStdin, ChildStdout, Command};
 use tokio::sync::Mutex;
 
 /// Default wall-clock limit for a single command. Deliberately short: a hung
@@ -44,6 +45,9 @@ const IDLE_TTL: Duration = Duration::from_secs(30 * 60);
 
 /// Output cap per call, so a runaway `cat` cannot blow up the context window.
 const MAX_OUTPUT_CHARS: usize = 100_000;
+
+/// WSL itself answering. Its first start after a boot takes a while; one that hangs is given up on.
+const START_TIMEOUT: Duration = Duration::from_secs(60);
 
 pub fn definition() -> Tool {
     Tool {
@@ -86,15 +90,20 @@ pub fn definition() -> Tool {
 
 // ── Session ──────────────────────────────────────────────────────────────────
 
+/// A chat's place for its lasting shell. A call takes the shell out while it runs, so Stop, which drops the call, ends
+/// the shell and the command in it.
+struct Slot {
+    session: Option<Session>,
+    last_used: Instant,
+}
+
 struct Session {
     child: Child,
     stdin: ChildStdin,
-    lines: Lines<BufReader<ChildStdout>>,
+    stdout: ChildStdout,
+    /// Printed after the last command's end marker: by a job it left running.
+    left: Vec<u8>,
     seq: u64,
-    last_used: Instant,
-    /// Set while a command runs: still set later means Stop dropped the call
-    /// mid-command, and the shell may still be running it.
-    busy: bool,
     /// Started under the shell sandbox; a run with another fence, or none, gets a new shell.
     fence: Option<Fence>,
 }
@@ -108,19 +117,50 @@ struct Fence {
     places: (String, String),
 }
 
-/// What follows `wsl.exe`: the command as is, or inside the fence.
-async fn wsl_args(fence: Option<&Fence>, inner: &[&str]) -> Result<Vec<String>, String> {
-    let Some(f) = fence else {
-        return Ok(std::iter::once("-e").chain(inner.iter().copied()).map(String::from).collect());
+/// `wsl.exe`, without the console window flash, matching the other spawn sites.
+fn wsl() -> Command {
+    // Tests run the same lines in this computer's own bash.
+    #[cfg(all(test, unix))]
+    let cmd = {
+        let mut c = Command::new("sh");
+        c.args(["-c", "shift; exec \"$@\"", "wsl"]);
+        c
     };
-    let mut cmd = tokio::process::Command::new("wsl.exe");
-    cmd.args(["-e", "sh", "-c", "id -u; id -g"]).stdin(Stdio::null());
+    #[cfg(not(all(test, unix)))]
+    #[allow(unused_mut)]
+    let mut cmd = Command::new("wsl.exe");
     #[cfg(windows)]
     {
         const CREATE_NO_WINDOW: u32 = 0x0800_0000;
         cmd.creation_flags(CREATE_NO_WINDOW);
     }
-    let out = cmd.output().await.map_err(|e| format!("failed to start WSL: {e}. Is WSL installed (`wsl --status`)?"))?;
+    cmd
+}
+
+/// What a command printed, fit for the result: saved values hidden before the cut, so none is left half shown.
+fn printed(raw: &[u8], mut cut: bool) -> String {
+    let mut text = crate::secrets::redact_active(&String::from_utf8_lossy(raw));
+    if text.len() > MAX_OUTPUT_CHARS {
+        text = crate::llm::repair::clip(&text, MAX_OUTPUT_CHARS);
+        cut = true;
+    }
+    if cut {
+        text.push_str("\n[output truncated]\n");
+    }
+    text
+}
+
+/// What follows `wsl.exe`: the command as is, or inside the fence.
+async fn wsl_args(fence: Option<&Fence>, inner: &[&str]) -> Result<Vec<String>, String> {
+    let Some(f) = fence else {
+        return Ok(std::iter::once("-e").chain(inner.iter().copied()).map(String::from).collect());
+    };
+    let mut cmd = wsl();
+    cmd.args(["-e", "sh", "-c", "id -u; id -g"]).stdin(Stdio::null()).kill_on_drop(true);
+    let out = tokio::time::timeout(START_TIMEOUT, cmd.output())
+        .await
+        .map_err(|_| "WSL did not answer in a minute. Try `wsl --shutdown` in a terminal, then run this again.".to_string())?
+        .map_err(|e| format!("failed to start WSL: {e}. Is WSL installed (`wsl --status`)?"))?;
     let text = String::from_utf8_lossy(&out.stdout).to_string();
     let mut ids = text.lines().filter_map(|l| l.trim().parse::<u32>().ok());
     let (Some(u), Some(g)) = (ids.next(), ids.next()) else {
@@ -152,105 +192,90 @@ fn mark(result: String, fenced: bool) -> String {
 }
 
 impl Session {
-    async fn start(fence: Option<&Fence>) -> Result<Self, String> {
-        let args = wsl_args(fence, &["bash"]).await?;
-        let mut cmd = tokio::process::Command::new("wsl.exe");
-        cmd.args(args)
+    async fn start(fence: Option<Fence>) -> Result<Self, String> {
+        let args = wsl_args(fence.as_ref(), &["bash"]).await?;
+        let mut child = wsl()
+            .args(args)
             .stdin(Stdio::piped())
             .stdout(Stdio::piped())
-            .stderr(Stdio::piped())
-            .kill_on_drop(true);
-        // Suppress the console window flash, matching the other spawn sites.
-        #[cfg(windows)]
-        {
-            const CREATE_NO_WINDOW: u32 = 0x0800_0000;
-            cmd.creation_flags(CREATE_NO_WINDOW);
-        }
-        let mut child = cmd
+            // `exec 2>&1` sends the shell's own errors to stdout; a pipe nobody reads would fill and stop it.
+            .stderr(Stdio::null())
+            .kill_on_drop(true)
             .spawn()
             .map_err(|e| format!("failed to start WSL: {e}. Is WSL installed (`wsl --status`)?"))?;
         crate::util::children::track(child.id());
 
         let stdin = child.stdin.take().ok_or("WSL child has no stdin")?;
         let stdout = child.stdout.take().ok_or("WSL child has no stdout")?;
-        let mut s = Session {
-            child,
-            stdin,
-            lines: BufReader::new(stdout).lines(),
-            seq: 0,
-            last_used: Instant::now(),
-            busy: false,
-            fence: fence.cloned(),
-        };
+        let mut s = Session { child, stdin, stdout, left: Vec::new(), seq: 0, fence };
         // Fold stderr into stdout for the whole session: preserves interleaving
         // and means a single reader can see everything.
         s.stdin
             .write_all(b"exec 2>&1\n")
             .await
             .map_err(|e| format!("WSL handshake failed: {e}"))?;
-        s.stdin.flush().await.map_err(|e| e.to_string())?;
         Ok(s)
     }
 
-    /// Run one command to completion, returning (output, exit_code).
-    async fn run(&mut self, cmd: &str, timeout: Duration) -> Result<(String, i32), String> {
+    /// Run one command, adding what it prints to `out`. Its exit code, and whether it ended the shell too.
+    async fn run(&mut self, cmd: &str, out: &mut Vec<u8>, cut: &mut bool) -> (i32, bool) {
         self.seq += 1;
-        self.busy = true;
-        let token = format!("__MZ_WSL_END_{}__", self.seq);
         // The leading newline guarantees the marker starts its own line even if
         // the command left output without a trailing newline.
-        let script = format!("{cmd}\n__mz_rc=$?; printf '\\n{token}%d\\n' \"$__mz_rc\"\n");
-        self.stdin
-            .write_all(script.as_bytes())
-            .await
-            .map_err(|e| format!("write to WSL shell failed: {e}"))?;
-        self.stdin.flush().await.map_err(|e| e.to_string())?;
-
-        let mut out = String::new();
-        let mut truncated = false;
+        let token = format!("\n__MZ_WSL_END_{}__", self.seq);
+        // `eval` with no input: a command that reads its input (`cat`, `ssh`) took the marker's own line for it, and
+        // one with a quote left open took that line into the string.
+        let script = format!(
+            "eval '{}' </dev/null\n__mz_rc=$?; printf '\\n{}%d\\n' \"$__mz_rc\"\n",
+            cmd.replace('\'', "'\\''"),
+            token.trim_start(),
+        );
+        // A shell that has gone shows as the end of its output, below.
+        let _ = self.stdin.write_all(script.as_bytes()).await;
+        *out = std::mem::take(&mut self.left);
+        let mut from = 0;
         loop {
-            let line = tokio::time::timeout(timeout, self.lines.next_line())
-                .await
-                .map_err(|_| format!("timed out after {}s", timeout.as_secs()))?
-                .map_err(|e| format!("read from WSL shell failed: {e}"))?
-                .ok_or("WSL shell closed unexpectedly")?;
-
-            if let Some(rest) = line.strip_prefix(&token) {
-                let code = rest.trim().parse::<i32>().unwrap_or(-1);
-                if truncated {
-                    out.push_str("\n[output truncated]\n");
+            let at = out[from..].windows(token.len()).position(|w| w == token.as_bytes()).map(|i| from + i);
+            if let Some(at) = at {
+                let code = at + token.len();
+                if let Some(end) = out[code..].iter().position(|b| *b == b'\n').map(|i| code + i) {
+                    let rc = String::from_utf8_lossy(&out[code..end]).trim().parse().unwrap_or(-1);
+                    self.left = out.split_off(end + 1);
+                    out.truncate(at);
+                    return (rc, false);
                 }
-                self.last_used = Instant::now();
-                self.busy = false;
-                return Ok((out, code));
             }
-            if out.len() < MAX_OUTPUT_CHARS {
-                out.push_str(&line);
-                out.push('\n');
-            } else {
-                truncated = true;
+            // Only the start is shown; the end is kept for the marker, which is shorter than this.
+            const KEEP: usize = MAX_OUTPUT_CHARS + 4096;
+            if at.is_none() && out.len() > 2 * KEEP {
+                out.drain(KEEP..out.len() - 256);
+                *cut = true;
+            }
+            from = at.unwrap_or(out.len().saturating_sub(token.len()));
+            if !matches!(self.stdout.read_buf(out).await, Ok(1..)) {
+                let status = tokio::time::timeout(Duration::from_secs(5), self.child.wait()).await;
+                return (status.ok().and_then(Result::ok).and_then(|s| s.code()).unwrap_or(-1), true);
             }
         }
     }
 }
 
-/// Persistent sessions, keyed by chat id.
-fn sessions() -> &'static Mutex<HashMap<String, Session>> {
-    static SESSIONS: OnceLock<Mutex<HashMap<String, Session>>> = OnceLock::new();
+/// Persistent sessions, keyed by chat id. Held only to find a chat's own: a command runs under the chat's lock, so
+/// another chat's never waits for it.
+fn sessions() -> &'static Mutex<HashMap<String, Arc<Mutex<Slot>>>> {
+    static SESSIONS: OnceLock<Mutex<HashMap<String, Arc<Mutex<Slot>>>>> = OnceLock::new();
     SESSIONS.get_or_init(|| Mutex::new(HashMap::new()))
 }
 
 /// Drop sessions idle beyond the TTL. Cheap enough to run on every call, which
-/// avoids needing a background reaper task.
-fn reap_idle(map: &mut HashMap<String, Session>) {
-    map.retain(|_, s| s.last_used.elapsed() < IDLE_TTL);
+/// avoids needing a background reaper task. One in use is not idle.
+fn reap_idle(map: &mut HashMap<String, Arc<Mutex<Slot>>>) {
+    map.retain(|_, s| s.try_lock().map_or(true, |s| s.last_used.elapsed() < IDLE_TTL));
 }
 
 /// Tear down a chat's session, e.g. when the chat is deleted.
 pub async fn close_session(chat_id: &str) {
-    if let Some(mut s) = sessions().lock().await.remove(chat_id) {
-        let _ = s.child.start_kill();
-    }
+    sessions().lock().await.remove(chat_id);
 }
 
 // ── Entry point ──────────────────────────────────────────────────────────────
@@ -281,89 +306,75 @@ async fn run_in(args: &Value, chat_id: &str, fence: Option<Fence>) -> AppResult<
             .clamp(1, MAX_TIMEOUT_SECS),
     );
 
-    let mut map = sessions().lock().await;
-    reap_idle(&mut map);
-
-    // A shell whose last command was cut off by Stop would hand its leftover
-    // output to this call, or run it behind that command: start a fresh one.
-    let cut_off = map.get(chat_id).is_some_and(|s| s.busy);
-    // The sandbox setting changed since this shell started: a new shell, with a note.
-    let setting_changed = map.get(chat_id).is_some_and(|s| s.fence != fence);
-    if new_session || cut_off || setting_changed {
-        if let Some(mut old) = map.remove(chat_id) {
-            let _ = old.child.start_kill();
-        }
-    }
-
     // Once a chat has a live shell, keep using it even for calls that did not
     // ask to persist -- silently running those in a *different* shell would
     // make cwd appear to flip back and forth between calls.
-    let use_session = persist || cut_off || setting_changed || map.contains_key(chat_id);
-    if !use_session {
-        return Ok(one_shot(command, timeout, fence.as_ref()).await);
-    }
-
-    let mut restarted = new_session || cut_off || setting_changed;
-    if !map.contains_key(chat_id) {
-        match Session::start(fence.as_ref()).await {
-            Ok(s) => {
-                map.insert(chat_id.to_string(), s);
+    let (slot, first) = {
+        let mut map = sessions().lock().await;
+        reap_idle(&mut map);
+        match map.get(chat_id) {
+            Some(s) => (s.clone(), false),
+            None if persist => {
+                let s = Arc::new(Mutex::new(Slot { session: None, last_used: Instant::now() }));
+                map.insert(chat_id.to_string(), s.clone());
+                (s, true)
             }
+            None => {
+                drop(map);
+                return Ok(one_shot(command, timeout, fence.as_ref()).await);
+            }
+        }
+    };
+    let mut slot = slot.lock().await;
+
+    // Taken out while it runs. None: Stop, a timeout or the command itself ended it. One started under another
+    // sandbox setting, or that has ended since, is replaced too, with a note.
+    let live = slot.session.take().filter(|s| !new_session && s.fence == fence).and_then(|mut s| matches!(s.child.try_wait(), Ok(None)).then_some(s));
+    let restarted = new_session || (live.is_none() && !first);
+    let mut session = match live {
+        Some(s) => s,
+        None => match Session::start(fence).await {
+            Ok(s) => s,
             Err(e) => return Ok(json!({ "error": e, "error_kind": "wsl_unavailable" }).to_string()),
-        }
-    }
+        },
+    };
 
-    let mut result = map.get_mut(chat_id).unwrap().run(command, timeout).await;
+    let (mut out, mut cut) = (Vec::new(), false);
+    let result = tokio::time::timeout(timeout, session.run(command, &mut out, &mut cut)).await;
+    slot.last_used = Instant::now();
+    let output = printed(&out, cut);
 
-    // A dead or wedged shell is replaced rather than left broken. Retrying the
-    // command is only safe when the shell died before it could run; on timeout
-    // the command may well have taken effect, so the session is reset but the
-    // command is NOT re-run.
-    if let Err(e) = &result {
-        let timed_out = e.starts_with("timed out");
-        if let Some(mut old) = map.remove(chat_id) {
-            let _ = old.child.start_kill();
-        }
-        if timed_out {
-            return Ok(json!({
-                "error": e,
-                "error_kind": "timeout",
-                "session_restarted": true,
-                "note": "The persistent shell was reset because the command still owned it. \
-                         The command was NOT re-run — it may have partially applied.",
-            })
-            .to_string());
-        }
-        match Session::start(fence.as_ref()).await {
-            Ok(s) => {
-                map.insert(chat_id.to_string(), s);
-                restarted = true;
-                result = map.get_mut(chat_id).unwrap().run(command, timeout).await;
-            }
-            Err(e2) => {
-                return Ok(json!({ "error": e2, "error_kind": "wsl_unavailable" }).to_string())
-            }
-        }
+    // The shell is not kept after either: the command still owns it, or has ended it. The command may well have
+    // taken effect, so it is not run again.
+    let Ok((code, ended)) = result else {
+        return Ok(json!({
+            "error": format!("timed out after {}s", timeout.as_secs()),
+            "error_kind": "timeout",
+            "output": output,
+            "session_restarted": true,
+            "note": "The persistent shell was reset because the command still owned it. \
+                     The command was NOT re-run — it may have partially applied.",
+        })
+        .to_string());
+    };
+    let mut v = json!({ "output": output, "exit_code": code, "mode": "persistent" });
+    if ended {
+        v["session_restarted"] = json!(true);
+        v["note"] = json!(
+            "The command ended the persistent shell (`exit`, or it was killed), so the next call starts a new one: \
+             working directory, environment variables and background jobs are gone."
+        );
+        return Ok(v.to_string());
     }
-
-    match result {
-        Ok((output, code)) => {
-            let mut v = json!({
-                "output": output,
-                "exit_code": code,
-                "mode": "persistent",
-            });
-            if restarted {
-                v["session_restarted"] = json!(true);
-                v["note"] = json!(
-                    "The shell was restarted, so previous working directory, environment \
-                     variables and background jobs are gone. Re-establish any state you rely on."
-                );
-            }
-            Ok(v.to_string())
-        }
-        Err(e) => Ok(json!({ "error": e, "error_kind": "wsl_error", "session_restarted": true }).to_string()),
+    slot.session = Some(session);
+    if restarted {
+        v["session_restarted"] = json!(true);
+        v["note"] = json!(
+            "The shell was restarted, so previous working directory, environment \
+             variables and background jobs are gone. Re-establish any state you rely on."
+        );
     }
+    Ok(v.to_string())
 }
 
 /// One-shot: a fresh `bash -c`, nothing retained.
@@ -372,17 +383,12 @@ async fn one_shot(command: &str, timeout: Duration, fence: Option<&Fence>) -> St
         Ok(a) => a,
         Err(e) => return json!({ "error": e, "error_kind": "wsl_unavailable" }).to_string(),
     };
-    let mut cmd = tokio::process::Command::new("wsl.exe");
+    let mut cmd = wsl();
     cmd.args(args)
         .stdin(Stdio::null())
         .stdout(Stdio::piped())
         .stderr(Stdio::piped())
         .kill_on_drop(true);
-    #[cfg(windows)]
-    {
-        const CREATE_NO_WINDOW: u32 = 0x0800_0000;
-        cmd.creation_flags(CREATE_NO_WINDOW);
-    }
 
     let child = match cmd.spawn() {
         Ok(c) => c,
@@ -405,18 +411,12 @@ async fn one_shot(command: &str, timeout: Duration, fence: Option<&Fence>) -> St
         .to_string(),
         Ok(Err(e)) => json!({ "error": format!("WSL command failed: {e}"), "error_kind": "wsl_error" }).to_string(),
         Ok(Ok(out)) => {
-            let mut text = String::from_utf8_lossy(&out.stdout).to_string();
-            let err = String::from_utf8_lossy(&out.stderr);
-            if !err.trim().is_empty() {
-                text.push_str(&err);
-            }
-            let mut text = crate::secrets::redact_active(&text);
-            if text.len() > MAX_OUTPUT_CHARS {
-                text = crate::llm::repair::clip(&text, MAX_OUTPUT_CHARS);
-                text.push_str("\n[output truncated]\n");
+            let mut raw = out.stdout;
+            if !out.stderr.trim_ascii().is_empty() {
+                raw.extend(out.stderr);
             }
             json!({
-                "output": text,
+                "output": printed(&raw, false),
                 "exit_code": out.status.code().unwrap_or(-1),
                 "mode": "one_shot",
             })
@@ -429,17 +429,17 @@ async fn one_shot(command: &str, timeout: Duration, fence: Option<&Fence>) -> St
 mod tests {
     use super::*;
 
-    async fn call(chat: &str, v: Value) -> Value {
+    async fn call(chat: &'static str, v: Value) -> Value {
         serde_json::from_str(&run(&v, chat, &json!({}), None).await.unwrap()).unwrap()
     }
     fn out(v: &Value) -> String {
         v.get("output").and_then(|x| x.as_str()).unwrap_or("").trim().to_string()
     }
 
-    /// Exercises the real behaviour against a real WSL install, so it is opt-in:
-    /// `cargo test --lib wsl -- --ignored --nocapture`.
+    /// On Windows against a real WSL install, so opt-in there: `cargo test --lib wsl -- --ignored --nocapture`.
+    /// Elsewhere this computer's bash stands in for it.
     #[tokio::test]
-    #[ignore = "requires a working WSL installation"]
+    #[cfg_attr(windows, ignore = "requires a working WSL installation")]
     async fn wsl_session_semantics() {
         // Default is one-shot: nothing carries over.
         let a = call("A", json!({"command": "cd /etc && pwd"})).await;
@@ -488,5 +488,85 @@ mod tests {
 
         close_session("A").await;
         close_session("B").await;
+    }
+
+    /// One chat's long command held every other chat's, and deleting a chat, until it ended.
+    #[cfg(unix)]
+    #[tokio::test]
+    async fn a_chat_does_not_wait_for_another_chats_command() {
+        let slow = tokio::spawn(call("slow", json!({"command": "sleep 4; echo done", "persist": true})));
+        tokio::time::sleep(Duration::from_millis(300)).await;
+        let begun = Instant::now();
+        assert_eq!(out(&call("quick", json!({"command": "echo hi", "persist": true})).await), "hi");
+        assert_eq!(out(&call("other", json!({"command": "echo hi"})).await), "hi");
+        close_session("quick").await;
+        assert!(begun.elapsed() < Duration::from_secs(2), "{:?}", begun.elapsed());
+        assert_eq!(out(&slow.await.unwrap()), "done");
+        close_session("slow").await;
+    }
+
+    /// The limit is for the whole command: one that kept printing never met it, and a line without end filled memory.
+    #[cfg(unix)]
+    #[tokio::test]
+    async fn a_command_that_keeps_printing_runs_out_of_time() {
+        for cmd in ["while true; do echo tick; sleep 0.2; done", "yes | tr -d '\\n'"] {
+            let v = tokio::time::timeout(Duration::from_secs(6), call("ticks", json!({"command": cmd, "persist": true, "timeout_s": 1}))).await.expect("no limit");
+            assert_eq!(v["error_kind"], "timeout", "{cmd}");
+            let n = out(&v).len();
+            assert!(n > 0 && n < MAX_OUTPUT_CHARS + 100, "{cmd}: {n}");
+        }
+        close_session("ticks").await;
+    }
+
+    /// Bytes that are not text, and a command that ends its own shell, were taken for a dead shell and run again.
+    #[cfg(unix)]
+    #[tokio::test]
+    async fn no_command_is_run_twice() {
+        let t = tempfile::tempdir().unwrap();
+        let ran = t.path().join("ran").display().to_string();
+        let odd = call("twice", json!({"command": format!("echo a >> {ran}; printf '\\377\\n'"), "persist": true})).await;
+        assert_eq!((odd["exit_code"].as_i64(), out(&odd).as_str()), (Some(0), "\u{FFFD}"), "{odd}");
+        let ends = call("twice", json!({"command": format!("echo b >> {ran}; echo kept; exit 3")})).await;
+        assert_eq!((ends["exit_code"].as_i64(), out(&ends).as_str()), (Some(3), "kept"), "{ends}");
+        assert_eq!(std::fs::read_to_string(&ran).unwrap(), "a\nb\n");
+        let next = call("twice", json!({"command": "echo on"})).await;
+        assert_eq!((out(&next).as_str(), &next["session_restarted"], &next["mode"]), ("on", &json!(true), &json!("persistent")));
+        close_session("twice").await;
+    }
+
+    /// A command that reads its input took the line that marks its end, and hung until the time limit.
+    #[cfg(unix)]
+    #[tokio::test]
+    async fn a_command_that_reads_input_or_has_an_open_quote_ends() {
+        for (cmd, said) in [("cat; echo after", "after"), ("echo 'it'\\''s'; echo \"open", "unexpected EOF"), ("cat <<X\nin\nX", "in")] {
+            let v = call("reads", json!({"command": cmd, "persist": true, "timeout_s": 3})).await;
+            assert!(out(&v).contains(said), "{cmd}: {v}");
+        }
+        close_session("reads").await;
+    }
+
+    /// Stop drops the call: the command ends with it, not half an hour later.
+    #[cfg(unix)]
+    #[tokio::test]
+    async fn stop_ends_the_command_in_a_lasting_shell() {
+        let pid = std::process::id();
+        let up = || std::process::Command::new("pgrep").args(["-f", &format!("sleep 51\\.{pid}( |$)")]).output().unwrap().status.success();
+        let stopped = call("stop", json!({"command": format!("exec sleep 51.{pid}"), "persist": true, "timeout_s": 60}));
+        assert!(tokio::time::timeout(Duration::from_secs(1), stopped).await.is_err());
+        let left = (0..20).all(|_| up() && { std::thread::sleep(Duration::from_millis(50)); true });
+        let _ = std::process::Command::new("pkill").args(["-f", &format!("sleep 51\\.{pid}( |$)")]).status();
+        assert!(!left);
+        assert_eq!(call("stop", json!({"command": "echo on"})).await["session_restarted"], json!(true));
+        close_session("stop").await;
+    }
+
+    #[cfg(unix)]
+    #[tokio::test]
+    async fn long_output_is_cut_and_the_shell_goes_on() {
+        let v = call("long", json!({"command": "head -c 3000000 /dev/zero | tr '\\0' x", "persist": true})).await;
+        assert_eq!(v["exit_code"], 0);
+        assert!(out(&v).ends_with("[output truncated]") && out(&v).len() < MAX_OUTPUT_CHARS + 100);
+        assert_eq!(out(&call("long", json!({"command": "echo next"})).await), "next");
+        close_session("long").await;
     }
 }

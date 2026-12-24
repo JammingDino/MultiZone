@@ -371,12 +371,16 @@ pub async fn write_doc(db: &SqlitePool, plan: &Plan) -> Option<String> {
         return None;
     }
     let path = root.join(format!("{}--{}.md", slug(&plan.title), plan.id));
-    if let Err(e) = std::fs::write(&path, render_doc(plan)) {
+    if let Err(e) = crate::util::atomic::write(&path, render_doc(plan).as_bytes()) {
         tracing::warn!("writing plan doc {}: {e}", path.display());
         return None;
     }
     let as_str = path.to_string_lossy().to_string();
     if plan.doc_path.as_deref() != Some(as_str.as_str()) {
+        // Renamed: the file is named after the title, and nothing would find the old one again.
+        if let Some(old) = plan.doc_path.as_deref().map(Path::new).filter(|o| o.parent() == Some(root)) {
+            let _ = std::fs::remove_file(old);
+        }
         let _ = sqlx::query("UPDATE plans SET doc_path = ?1, updated_at = ?2 WHERE id = ?3")
             .bind(&as_str)
             .bind(now_ts())
@@ -880,6 +884,9 @@ pub async fn approve(
     // Every step skipped leaves nothing to run: the run would start and do
     // nothing (sweep 10). Discarding the plan is the way to say no to all of it.
     let left = steps.map(<[PlanStep]>::to_vec).unwrap_or_else(|| current.parsed_steps());
+    if steps.is_some_and(<[PlanStep]>::is_empty) {
+        return Err(crate::error::AppError::Invalid("a plan needs at least one step; discard it instead".into()));
+    }
     if !left.is_empty() && left.iter().all(|s| s.status == "skipped") {
         return Err(crate::error::AppError::Invalid(
             "every step is skipped, so there is nothing to run; bring one back, or discard the plan".into(),
@@ -926,7 +933,7 @@ pub async fn rewrite_steps(db: &SqlitePool, id: &str, steps: &[PlanStep]) -> App
         return Err(crate::error::AppError::Invalid("a plan needs at least one step; discard it instead".into()));
     }
     let mut steps = steps.to_vec();
-    if matches!(plan.status.as_str(), "approved" | "executing") {
+    if plan.status != "draft" {
         let begun = |s: &str| matches!(s, "in_progress" | "done" | "failed");
         for now in plan.parsed_steps().into_iter().filter(|s| begun(&s.status)) {
             if let Some(s) = steps.iter_mut().find(|s| s.id == now.id && matches!(s.status.as_str(), "pending" | "in_progress")) {
@@ -934,7 +941,9 @@ pub async fn rewrite_steps(db: &SqlitePool, id: &str, steps: &[PlanStep]) -> App
             }
         }
     }
-    write_steps(db, id, &steps).await
+    write_steps(db, id, &steps).await?;
+    refresh_doc(db, id).await;
+    Ok(())
 }
 
 /// Turn the waiting plan down and keep planning. A second turn-down is a
@@ -979,7 +988,12 @@ pub async fn settle_after_turn(db: &SqlitePool, chat_id: &str, stopped: bool) ->
             steps.iter_mut().filter(|s| s.status == "in_progress").for_each(|s| s.status = "pending".into());
             write_steps(db, &plan.id, &steps).await?;
         }
-        set_status(db, &plan.id, if stopped { "stopped" } else { "paused" }).await?;
+        // Asked to stop after the step in hand, and the turn ended before it looked: stopped all the same,
+        // and the request is spent, or the next run would stop after its first step.
+        if plan.stop_requested {
+            clear_stop(db, &plan.id).await?;
+        }
+        set_status(db, &plan.id, if stopped || plan.stop_requested { "stopped" } else { "paused" }).await?;
     }
     Ok(changed)
 }
@@ -1032,6 +1046,7 @@ pub async fn set_step_skipped(db: &SqlitePool, plan_id: &str, step_id: &str, ski
         .bind(plan_id)
         .execute(db)
         .await?;
+    refresh_doc(db, plan_id).await;
     get(db, plan_id).await
 }
 
@@ -1085,7 +1100,8 @@ pub async fn delete_for_chat(db: &SqlitePool, chat_id: &str) {
 }
 
 /// Plan documents whose plan is gone (migration 079 deleted the rows of
-/// plans whose chat no longer exists; SQL can't reach the files). A document
+/// plans whose chat no longer exists; SQL can't reach the files) or now has its
+/// document under another name (a rename left the old one, before 0.23.14). A document
 /// is `<slug>--<plan id>.md` in the plans folder; one whose id matches no plan
 /// is removed. Anything else in the folder is left alone. Idempotent.
 pub async fn sweep_orphan_docs(db: &SqlitePool, root: &Path) -> usize {
@@ -1099,12 +1115,13 @@ pub async fn sweep_orphan_docs(db: &SqlitePool, root: &Path) -> usize {
         else {
             continue;
         };
-        let known: Option<String> = sqlx::query_scalar("SELECT id FROM plans WHERE id = ?1")
-            .bind(&id)
-            .fetch_optional(db)
-            .await
-            .unwrap_or(Some(id.clone())); // a failed lookup keeps the file
-        if known.is_none() && std::fs::remove_file(&path).is_ok() {
+        let known: Result<Option<Option<String>>, _> = sqlx::query_scalar("SELECT doc_path FROM plans WHERE id = ?1").bind(&id).fetch_optional(db).await;
+        let stale = match known {
+            Err(_) | Ok(Some(None)) => false,
+            Ok(None) => true,
+            Ok(Some(Some(doc))) => Path::new(&doc).file_name() != path.file_name(),
+        };
+        if stale && std::fs::remove_file(&path).is_ok() {
             removed += 1;
         }
     }
@@ -1512,7 +1529,8 @@ pub fn reads_as_approval(text: &str) -> bool {
 /// run, or `None` when the message is anything else. As narrow as [`reads_as_approval`]: every word outside
 /// the one step selection must be approval or filler, so "skip the tests in step 2", "only step 3 is
 /// unclear" and "why only steps 1 and 2?" are feedback, not a partial approval.
-pub fn steps_from_reply(text: &str, total: usize) -> Option<Vec<usize>> {
+/// True beside them when the reply named the steps to leave out, so it says nothing of the ones kept.
+pub fn steps_from_reply(text: &str, total: usize) -> Option<(Vec<usize>, bool)> {
     const NUMBERS: [&str; 10] = ["one", "two", "three", "four", "five", "six", "seven", "eight", "nine", "ten"];
     const EXTRA: &[&str] = &[
         "only", "just", "do", "run", "for", "now", "the", "then", "but", "skip", "except", "without", "all",
@@ -1532,8 +1550,9 @@ pub fn steps_from_reply(text: &str, total: usize) -> Option<Vec<usize>> {
     if words.is_empty() || words.len() > 16 {
         return None;
     }
+    // A number past the plan is no step: a range up to it would be written out in full.
     let num = |w: &str| -> Option<usize> {
-        w.parse().ok().or_else(|| NUMBERS.iter().position(|n| *n == w).map(|i| i + 1))
+        w.parse().ok().or_else(|| NUMBERS.iter().position(|n| *n == w).map(|i| i + 1)).filter(|n| *n <= total)
     };
     // A list after "step(s)": "1 2 and 4", "1 to 3", "1 - 3".
     let list = |mut j: usize| -> Option<(Vec<usize>, usize)> {
@@ -1548,6 +1567,9 @@ pub fn steps_from_reply(text: &str, total: usize) -> Option<Vec<usize>> {
                 }
                 (Some("to" | "through" | "thru" | "-"), Some(n)) => {
                     let from = *out.last()?;
+                    if n < from {
+                        return None;
+                    }
                     out.extend((from + 1)..=n);
                     j += 2;
                 }
@@ -1582,12 +1604,18 @@ pub fn steps_from_reply(text: &str, total: usize) -> Option<Vec<usize>> {
     }
     let (nums, start, end) = picked?;
     // Skip mode when "skip", "except", "without" or "all/everything but" leads into the selection.
-    let before: Vec<&str> = words[..start].iter().rev().copied().filter(|w| *w != "the").take(2).collect();
-    let skip = match before.as_slice() {
-        [w, ..] if matches!(*w, "skip" | "except" | "without") => true,
-        ["but", w, ..] if matches!(*w, "all" | "everything") => true,
-        _ => false,
+    let before: Vec<&str> = words[..start].iter().rev().copied().filter(|w| !matches!(*w, "the" | "only" | "just")).collect();
+    // "skip the rest, only do step 1" says the same thing twice.
+    let skips = (0..before.len()).filter(|i| matches!(before[*i], "skip" | "except" | "without") && (*i == 0 || before[i - 1] != "rest")).count();
+    let (skip, others) = match before.as_slice() {
+        [w, ..] if matches!(*w, "skip" | "except" | "without") => (true, skips - 1),
+        ["but", w, ..] if matches!(*w, "all" | "everything") => (true, skips),
+        _ => (false, skips),
     };
+    // "skip all but step 2", "just skip to step 3": which steps that leaves is the model's to work out.
+    if others > 0 {
+        return None;
+    }
     if !skip && !words.iter().any(|w| matches!(*w, "only" | "just")) {
         return None;
     }
@@ -1601,7 +1629,7 @@ pub fn steps_from_reply(text: &str, total: usize) -> Option<Vec<usize>> {
         return None;
     }
     let keep: Vec<usize> = (0..total).filter(|i| nums.contains(&(i + 1)) != skip).collect();
-    (!keep.is_empty()).then_some(keep)
+    (!keep.is_empty()).then_some((keep, skip))
 }
 
 /// Pushed into a turn when a plan is waiting and the user's message was not
@@ -1774,11 +1802,11 @@ mod tests {
     #[test]
     fn a_reply_naming_steps_works_on_one_step_and_on_twenty() {
         // One step: naming it is the whole plan; skipping it leaves nothing, so it is feedback.
-        assert_eq!(steps_from_reply("only step 1", 1), Some(vec![0]));
+        assert_eq!(steps_from_reply("only step 1", 1).map(|r| r.0), Some(vec![0]));
         assert_eq!(steps_from_reply("skip step 1", 1), None);
         assert_eq!(steps_from_reply("just the first two", 1), None);
         // Twenty: two-digit numbers, ranges and skips past ten.
-        let run = |t: &str| steps_from_reply(t, 20);
+        let run = |t: &str| steps_from_reply(t, 20).map(|r| r.0);
         assert_eq!(run("only do steps 11 to 20"), Some((10..20).collect()));
         assert_eq!(run("skip steps 15 and 16"), Some((0..20).filter(|i| *i != 14 && *i != 15).collect()));
         assert_eq!(run("just the first ten"), Some((0..10).collect()));
@@ -1787,7 +1815,7 @@ mod tests {
 
     #[test]
     fn a_reply_naming_steps_approves_those_and_skips_the_rest() {
-        let run = |t: &str| steps_from_reply(t, 4);
+        let run = |t: &str| steps_from_reply(t, 4).map(|r| r.0);
         assert_eq!(run("Only do steps 1 and 2 for now"), Some(vec![0, 1]));
         assert_eq!(run("only do steps 1 and 2 for now…"), Some(vec![0, 1]));
         assert_eq!(run("just the first two"), Some(vec![0, 1]));
@@ -2324,7 +2352,9 @@ mod tests {
         let orphan = save_draft(&db, "gone", None, "Orphan", None, None, &[step("b", "bb")]).await.unwrap();
         let root = std::env::temp_dir().join(format!("mz-orphan-docs-{}", uuid::Uuid::new_v4()));
         std::fs::create_dir_all(&root).unwrap();
-        for name in [format!("kept--{}.md", kept.id), format!("orphan--{}.md", orphan.id), "notes.md".into(), "x--y.txt".into()] {
+        sqlx::query("UPDATE plans SET doc_path = ?1 WHERE id = ?2").bind(format!("/elsewhere/kept--{}.md", kept.id)).bind(&kept.id).execute(&db).await.unwrap();
+        // The second: kept's document from before it was renamed.
+        for name in [format!("kept--{}.md", kept.id), format!("before--{}.md", kept.id), format!("orphan--{}.md", orphan.id), "notes.md".into(), "x--y.txt".into()] {
             std::fs::write(root.join(name), "").unwrap();
         }
         for _ in 0..2 {
@@ -2332,7 +2362,7 @@ mod tests {
         }
         assert!(matches!(get(&db, &orphan.id).await, Err(crate::error::AppError::NotFound(_))));
         assert_eq!(get(&db, &kept.id).await.unwrap().title, "Kept");
-        assert_eq!(sweep_orphan_docs(&db, &root).await, 1);
+        assert_eq!(sweep_orphan_docs(&db, &root).await, 2);
         assert_eq!(sweep_orphan_docs(&db, &root).await, 0);
         let mut left: Vec<String> = std::fs::read_dir(&root).unwrap().flatten().map(|e| e.file_name().to_string_lossy().into()).collect();
         left.sort();
@@ -2393,5 +2423,95 @@ mod tests {
         assert!(!chat_has_plans(&db, "c1").await);
         assert!(working_draft(&db, "c1", None).await.is_none());
         assert!(active_plan(&db, "c1", None).await.is_none());
+    }
+
+    /// A paused or stopped plan is edited from the same list as a running one.
+    #[tokio::test]
+    async fn an_old_list_saved_on_a_paused_plan_keeps_what_got_done() {
+        for stopped in [false, true] {
+            let db = pool().await;
+            let plan = save_draft(&db, "c1", None, "P", None, None, &[step("a", "aa"), step("b", "bb")]).await.unwrap();
+            let mut shown = approve(&db, &plan.id, None, false).await.unwrap().parsed_steps();
+            let mut now = shown.clone();
+            now[0].status = "done".into();
+            write_steps(&db, &plan.id, &now).await.unwrap();
+            settle_after_turn(&db, "c1", stopped).await.unwrap();
+            shown[1].step = "b, reworded".into();
+            rewrite_steps(&db, &plan.id, &shown).await.unwrap();
+            let got = get(&db, &plan.id).await.unwrap().parsed_steps();
+            assert_eq!((got[0].status.as_str(), got[1].step.as_str()), ("done", "b, reworded"));
+        }
+    }
+
+    /// "Stop after this step" is about the turn it was asked of: one that ended first does not stop the next.
+    #[tokio::test]
+    async fn a_stop_nobody_got_to_does_not_stop_the_next_turn() {
+        let db = pool().await;
+        let plan = save_draft(&db, "c1", None, "P", None, None, &[step("a", "aa")]).await.unwrap();
+        approve(&db, &plan.id, None, false).await.unwrap();
+        request_stop(&db, &plan.id).await.unwrap();
+        settle_after_turn(&db, "c1", false).await.unwrap();
+        let ended = get(&db, &plan.id).await.unwrap();
+        assert_eq!(ended.status, "stopped", "it did stop, as asked");
+        assert!(!ended.stop_requested, "Continue would stop after one step");
+    }
+
+    /// A renamed plan has one document, under its new name.
+    #[tokio::test]
+    async fn a_renamed_plan_leaves_no_document_under_its_old_name() {
+        set_docs_root(std::env::temp_dir().join(format!("mz-plan-docs-{}", std::process::id())));
+        let root = docs_root().unwrap();
+        let db = pool().await;
+        let draft = open_working_draft(&db, "c1", None, Some("Old name"), None, None).await.unwrap();
+        let docs = || std::fs::read_dir(root).unwrap().flatten().map(|e| e.file_name().to_string_lossy().into_owned()).filter(|n| n.contains(&draft.id)).collect::<Vec<_>>();
+        put_draft_step(&db, &draft.id, step("a", "aa"), None).await.unwrap();
+        assert_eq!(docs(), [format!("old-name--{}.md", draft.id)]);
+        open_working_draft(&db, "c1", None, Some("New name"), None, None).await.unwrap();
+        put_draft_step(&db, &draft.id, step("b", "bb"), None).await.unwrap();
+        assert_eq!(docs(), [format!("new-name--{}.md", draft.id)]);
+        delete_for_chat(&db, "c1").await;
+        assert!(docs().is_empty());
+    }
+
+    /// The document is what "Full detail" and the model read back: the user's edits are in it at once.
+    #[tokio::test]
+    async fn an_edit_or_a_skip_reaches_the_plans_document() {
+        set_docs_root(std::env::temp_dir().join(format!("mz-plan-docs-{}", std::process::id())));
+        let db = pool().await;
+        let plan = save_draft(&db, "c1", None, "P", None, None, &[step("a", "aa"), step("b", "bb")]).await.unwrap();
+        let doc = || std::fs::read_to_string(plan.doc_path.as_deref().unwrap()).unwrap();
+        let mut steps = plan.parsed_steps();
+        steps[0].step = "reworded".into();
+        rewrite_steps(&db, &plan.id, &steps).await.unwrap();
+        assert!(doc().contains("### 1. reworded"), "{}", doc());
+        set_step_skipped(&db, &plan.id, &steps[1].id, true).await.unwrap();
+        assert!(doc().contains("status: skipped"), "{}", doc());
+        delete_for_chat(&db, "c1").await;
+    }
+
+    /// Saving no steps is refused while a plan waits; approving it with none emptied it just the same.
+    #[tokio::test]
+    async fn a_plan_is_not_approved_with_no_steps() {
+        let db = pool().await;
+        let plan = save_draft(&db, "c1", None, "P", None, None, &[step("a", "aa")]).await.unwrap();
+        assert!(approve(&db, &plan.id, Some(&[]), true).await.is_err());
+        let kept = get(&db, &plan.id).await.unwrap();
+        assert_eq!((kept.status.as_str(), kept.parsed_steps().len()), ("draft", 1));
+    }
+
+    /// A reply that says to skip never runs just the steps it names, and one it can't read is feedback.
+    #[test]
+    fn a_reply_that_skips_never_runs_the_opposite() {
+        let run = |t: &str| steps_from_reply(t, 4).map(|r| r.0);
+        assert_eq!(run("skip only step 3"), Some(vec![0, 1, 3]));
+        assert_eq!(run("skip just the first two"), Some(vec![2, 3]));
+        assert_eq!(run("skip the rest, only do step 1"), Some(vec![0]));
+        for unclear in ["skip everything except step 2", "skip all but step 2", "just skip to step 3", "just skip for now step 3", "only steps 3 to 1"] {
+            assert_eq!(run(unclear), None, "{unclear}");
+        }
+        // Read on every message sent: a huge range was written out in full first.
+        let begun = std::time::Instant::now();
+        assert_eq!(run("only steps 1 to 400000000"), None);
+        assert!(begun.elapsed() < std::time::Duration::from_millis(200), "{:?}", begun.elapsed());
     }
 }

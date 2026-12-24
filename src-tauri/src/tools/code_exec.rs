@@ -2,7 +2,6 @@ use crate::error::AppResult;
 use crate::llm::types::{Tool, ToolFunction};
 use serde_json::{json, Value};
 use std::process::Stdio;
-use tokio::io::AsyncWriteExt;
 use tokio::process::Child;
 use tokio::time::{timeout, Duration};
 
@@ -170,19 +169,11 @@ pub async fn run(args: &Value, zone_config: &Value, project_dir: Option<&str>) -
     let pid = child.id();
     #[cfg(unix)]
     crate::util::children::track(pid);
-    if let Some(mut stdin) = child.stdin.take() {
+    if let Some(stdin) = child.stdin.take() {
         // For PowerShell, force UTF-8 on its piped output so captured bytes
         // decode cleanly instead of arriving in the OEM code page.
-        if language == "powershell" {
-            let _ = stdin
-                .write_all(
-                    b"$OutputEncoding=[Console]::OutputEncoding=[System.Text.Encoding]::UTF8\n",
-                )
-                .await;
-        }
-        let _ = stdin.write_all(code.as_bytes()).await;
-        let _ = stdin.shutdown().await;
-        drop(stdin);
+        let utf8 = if language == "powershell" { "$OutputEncoding=[Console]::OutputEncoding=[System.Text.Encoding]::UTF8\n" } else { "" };
+        super::shell::feed(stdin, format!("{utf8}{code}"));
     }
 
     let mut exec = Box::pin(super::shell::output_of(child));
@@ -266,5 +257,24 @@ mod tests {
         let left = (0..20).all(|_| up() && { std::thread::sleep(Duration::from_millis(50)); true });
         let _ = std::process::Command::new("pkill").args(["-f", &format!("sleep 47\\.{pid}( |$)")]).status();
         assert!(!left);
+    }
+
+    /// A shell reads its script as it runs it: a long one behind a slow command, or one that prints while the rest
+    /// is still being sent, was outside the time limit.
+    #[cfg(unix)]
+    #[tokio::test]
+    async fn a_long_script_still_has_a_time_limit() {
+        let cfg = json!({ "code_exec": { "timeout_secs": 1 } });
+        let filler = "echo 0123456789012345678901234567890123456789\n".repeat(8000);
+        let args = json!({ "language": "bash", "code": format!("sleep 5\n{filler}") });
+        let slow = run(&args, &cfg, None);
+        let v: Value = serde_json::from_str(&timeout(Duration::from_secs(4), slow).await.expect("past its time limit").unwrap()).unwrap();
+        assert_eq!(v["error_kind"], "timeout", "{v}");
+        let cfg = json!({ "code_exec": { "timeout_secs": 30 } });
+        let args = json!({ "language": "bash", "code": filler });
+        let chatty = run(&args, &cfg, None);
+        let v: Value = serde_json::from_str(&timeout(Duration::from_secs(25), chatty).await.expect("stuck: it prints, and we were still sending").unwrap()).unwrap();
+        assert_eq!(v["exit_code"], 0, "{v}");
+        assert_eq!(v["stdout"].as_str().unwrap().lines().count(), 8000);
     }
 }

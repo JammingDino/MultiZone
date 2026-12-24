@@ -193,10 +193,14 @@ async fn store_state(db: &SqlitePool, insert: &'static str, checkpoint_id: &str,
         Snapshot::Stored { hash, size, mode } => (1, Some(hash), Some(size as i64), mode, None),
         Snapshot::Unstorable(why) => (1, None, None, None, Some(why)),
     };
+    #[cfg(unix)]
+    let link = std::fs::read_link(path).ok().filter(|_| hash.is_some()).and_then(|l| l.into_os_string().into_string().ok());
+    #[cfg(not(unix))]
+    let link: Option<String> = None;
     sqlx::query(&format!(
         "{insert} INTO checkpoint_files
-           (checkpoint_id, path, display_path, existed, before_hash, before_size, unstorable, mode)
-         VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8)"
+           (checkpoint_id, path, display_path, existed, before_hash, before_size, unstorable, mode, link)
+         VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9)"
     ))
     .bind(checkpoint_id)
     .bind(path)
@@ -206,6 +210,7 @@ async fn store_state(db: &SqlitePool, insert: &'static str, checkpoint_id: &str,
     .bind(size)
     .bind(&unstorable)
     .bind(mode)
+    .bind(link)
     .execute(db)
     .await?;
     Ok(unstorable)
@@ -214,8 +219,14 @@ async fn store_state(db: &SqlitePool, insert: &'static str, checkpoint_id: &str,
 /// Hash a path's current contents without storing them — used to tell "the
 /// agent left it like this" from "somebody edited it afterwards".
 fn current_hash(path: &Path) -> Option<String> {
-    let bytes = crate::tools::filesystem::read_whole(path).ok()?;
-    Some(hex(&Sha256::digest(&bytes)))
+    #[cfg(test)]
+    tests::READS.set(tests::READS.get() + 1);
+    match crate::tools::filesystem::read_whole(path) {
+        Ok(bytes) => Some(hex(&Sha256::digest(&bytes))),
+        // There, but too large or not ours to read. Taken for gone, undo wrote over it.
+        Err(_) if path.is_file() => Some(UNREAD.into()),
+        Err(_) => None,
+    }
 }
 
 /// `after_hash` for a path that was not there when the turn (or a rewind) left
@@ -228,9 +239,16 @@ const GONE: &str = "-";
 /// their work too, so no state of the file counts as "as it was left" and undo asks before it writes over it.
 const MIXED: &str = "+";
 
+/// What [`current_hash`] says of a file that is there and can't be read: equal to no recorded state.
+const UNREAD: &str = "?";
+
 /// What a path is left as, for `after_hash`.
 fn after_of(path: &Path) -> String {
-    current_hash(path).unwrap_or_else(|| GONE.into())
+    match current_hash(path) {
+        // Whether it has changed since can't be told either: undo asks.
+        Some(h) if h == UNREAD => MIXED.into(),
+        h => h.unwrap_or_else(|| GONE.into()),
+    }
 }
 
 /// Whether the path is still as it was left: `now` against a recorded `after_hash`.
@@ -538,6 +556,8 @@ pub async fn list_for_chat(db: &SqlitePool, chat_id: &str) -> AppResult<Vec<Chec
         .fetch_all(db)
         .await?;
 
+    // Many turns change the same file: it is read once.
+    let mut read: std::collections::HashMap<String, Option<String>> = std::collections::HashMap::new();
     let mut out = Vec::with_capacity(heads.len());
     for (id, chat_id, message_id, zone_id, created_at, label, restored_at) in heads {
         let rows: Vec<(String, String, i64, Option<String>, Option<String>, Option<String>, bool)> =
@@ -556,7 +576,7 @@ pub async fn list_for_chat(db: &SqlitePool, chat_id: &str) -> AppResult<Vec<Chec
                     let change = if existed == 0 { "created" } else if after_hash.is_none() { "deleted" } else { "changed" };
                     return CheckpointFile { path, display_path, change: change.into(), unstorable: Some(COPY_GONE.into()), undone: false, diverged: false };
                 }
-                let now = current_hash(Path::new(&path));
+                let now = read.entry(path.clone()).or_insert_with(|| current_hash(Path::new(&path))).clone();
                 let change = match (existed == 1, now.is_some()) {
                     (false, _) => "created",
                     (true, false) => "deleted",
@@ -633,9 +653,9 @@ pub async fn restore(
     only: Option<&[String]>,
     force: bool,
 ) -> AppResult<RestoreReport> {
-    let rows: Vec<(String, String, i64, Option<String>, Option<String>, Option<String>, bool, Option<u32>)> =
+    let rows: Vec<(String, String, i64, Option<String>, Option<String>, Option<String>, bool, Option<u32>, Option<String>)> =
         sqlx::query_as(
-            "SELECT path, display_path, existed, before_hash, after_hash, unstorable, undone_by IS NOT NULL, mode
+            "SELECT path, display_path, existed, before_hash, after_hash, unstorable, undone_by IS NOT NULL, mode, link
                FROM checkpoint_files WHERE checkpoint_id = ?1 ORDER BY path",
         )
         .bind(checkpoint_id)
@@ -668,7 +688,7 @@ pub async fn restore(
     }
 
     let mut files = Vec::new();
-    for (path, display_path, existed, before_hash, after_hash, unstorable, was_undone, mode) in chosen {
+    for (path, display_path, existed, before_hash, after_hash, unstorable, was_undone, mode, link) in chosen {
         if gone.as_ref().is_some_and(|dir| path.starts_with(dir)) {
             files.push(RestoredFile { path, display_path, outcome: "skipped".into(), detail: Some(COPY_GONE.into()) });
             continue;
@@ -753,6 +773,20 @@ pub async fn restore(
             files.push(RestoredFile { path, display_path, outcome: "unchanged".into(), detail: None });
             continue;
         }
+        // A link that went comes back as one. The file it points to is a path of its own, and is left as it is.
+        #[cfg(unix)]
+        if let Some(to) = link.filter(|_| now.is_none() && p.symlink_metadata().is_err()) {
+            let made = p.parent().map_or(Ok(()), std::fs::create_dir_all).and_then(|_| std::os::unix::fs::symlink(&to, p));
+            let (outcome, detail) = match made {
+                Err(e) => ("skipped", Some(format!("could not be written: {e}"))),
+                Ok(()) if current_hash(p).as_deref() == Some(hash.as_str()) => ("restored", None),
+                Ok(()) => ("restored", Some(format!("the link is back; {to}, which it points to, has changed since and was left as it is"))),
+            };
+            files.push(RestoredFile { path, display_path, outcome: outcome.into(), detail });
+            continue;
+        }
+        #[cfg(not(unix))]
+        let _ = link;
         let Some(blob) = blob_path(&hash).filter(|b| b.exists()) else {
             files.push(RestoredFile {
                 path,
@@ -1325,6 +1359,11 @@ async fn chat_of(db: &SqlitePool, checkpoint_id: &str) -> AppResult<String> {
 mod tests {
     use super::*;
     use serde_json::json;
+
+    thread_local! {
+        /// Files read by `current_hash`.
+        pub(super) static READS: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
+    }
 
     async fn pool() -> SqlitePool {
         let pool = SqlitePool::connect("sqlite::memory:").await.unwrap();
@@ -2346,5 +2385,64 @@ mod tests {
             restore(&db, &id, None, false).await.unwrap();
             assert_eq!(std::fs::metadata(&file).unwrap().permissions().mode() & 0o777, mode, "{name}");
         }
+    }
+
+    /// A file of yours too large to read whole, where the turn removed one, is there all the same.
+    #[tokio::test]
+    async fn undo_does_not_write_over_a_file_it_cannot_read() {
+        let (db, dir) = (pool().await, workspace("unread"));
+        let file = dir.join("data.bin");
+        std::fs::write(&file, "small").unwrap();
+        let args = json!({ "path": file.to_string_lossy() });
+        capture(&db, "c", "t", None, "delete_file", &args, None).await.unwrap();
+        std::fs::remove_file(&file).unwrap();
+        record_after(&db, "c", "t", None, "delete_file", &args, None).await.unwrap();
+        // Sparse: it takes no room.
+        std::fs::File::create(&file).unwrap().set_len(300 << 20).unwrap();
+        let listed = &list_for_chat(&db, "c").await.unwrap()[0].files[0];
+        assert!(listed.diverged && listed.change == "changed", "{listed:?}");
+        let id = find_checkpoint(&db, "c", "t", None).await.unwrap().unwrap();
+        assert_eq!(restore(&db, &id, None, false).await.unwrap().files[0].outcome, "conflict");
+        assert_eq!(std::fs::metadata(&file).unwrap().len(), 300 << 20);
+        std::fs::remove_file(&file).unwrap();
+    }
+
+    #[cfg(unix)]
+    #[tokio::test]
+    async fn a_deleted_link_comes_back_as_a_link() {
+        let (db, dir) = (pool().await, workspace("link"));
+        std::fs::write(dir.join("real.txt"), "one").unwrap();
+        let link = dir.join("link.txt");
+        for (turn, now) in [("same", "one"), ("changed", "mine")] {
+            let _ = std::fs::remove_file(&link);
+            std::os::unix::fs::symlink("real.txt", &link).unwrap();
+            let args = json!({ "path": link.to_string_lossy() });
+            capture(&db, "c", turn, None, "delete_file", &args, None).await.unwrap();
+            std::fs::remove_file(&link).unwrap();
+            record_after(&db, "c", turn, None, "delete_file", &args, None).await.unwrap();
+            std::fs::write(dir.join("real.txt"), now).unwrap();
+            let id = find_checkpoint(&db, "c", turn, None).await.unwrap().unwrap();
+            let done = restore(&db, &id, None, false).await.unwrap();
+            assert_eq!(done.files[0].outcome, "restored");
+            assert_eq!(std::fs::read_link(&link).unwrap(), Path::new("real.txt"));
+            assert_eq!(std::fs::read_to_string(dir.join("real.txt")).unwrap(), now, "the file it points to is left as it is");
+            assert_eq!(done.files[0].detail.is_some(), turn == "changed");
+        }
+    }
+
+    /// Forty turns on one file read it forty times, each time the list was drawn.
+    #[tokio::test]
+    async fn listing_reads_a_file_once() {
+        let (db, dir) = (pool().await, workspace("reads"));
+        let args = json!({ "path": dir.join("a.txt").to_string_lossy() });
+        for i in 0..40 {
+            let turn = format!("t{i}");
+            capture(&db, "c", &turn, None, "write", &args, None).await.unwrap();
+            std::fs::write(dir.join("a.txt"), &turn).unwrap();
+            record_after(&db, "c", &turn, None, "write", &args, None).await.unwrap();
+        }
+        READS.set(0);
+        assert_eq!(list_for_chat(&db, "c").await.unwrap().len(), 40);
+        assert_eq!(READS.get(), 1);
     }
 }
