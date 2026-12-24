@@ -1188,7 +1188,7 @@ mod tests {
     #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
     async fn a_folder_that_does_not_answer_is_left_out() {
         let (guarded, open) = (tempfile::tempdir().unwrap(), tempfile::tempdir().unwrap());
-        crate::util::folder_read::seam::block(guarded.path());
+        let blocked = crate::util::folder_read::seam::block(guarded.path());
         begin("t-guarded", vec![guarded.path().to_string_lossy().into(), open.path().to_string_lossy().into()]);
         let t = Instant::now();
         before_tool("t-guarded").await;
@@ -1196,7 +1196,7 @@ mod tests {
         let turn = turn("t-guarded").unwrap();
         let roots: Vec<PathBuf> = turn.tracker.lock().await.as_ref().unwrap().roots.iter().map(|r| r.dir.clone()).collect();
         assert_eq!(roots, [open.path()]);
-        crate::util::folder_read::seam::release(guarded.path());
+        drop(blocked);
         TURNS.lock().unwrap().remove("t-guarded");
     }
 

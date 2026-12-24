@@ -2546,7 +2546,7 @@ mod section_tests {
             .bind(tmp.path().to_string_lossy().as_ref())
             .execute(&pool).await.unwrap();
 
-        seam::block(tmp.path());
+        let blocked = seam::block(tmp.path());
         let t = std::time::Instant::now();
         let fr = first_request(&pool, Some("c1"), Some("z1"), None).await.unwrap();
         assert!(t.elapsed() < std::time::Duration::from_secs(3), "took {:?}", t.elapsed());
@@ -2558,7 +2558,7 @@ mod section_tests {
         assert!(t.elapsed() < std::time::Duration::from_millis(500), "took {:?}", t.elapsed());
 
         // The prompt is answered: the folder reads again.
-        seam::release(tmp.path());
+        drop(blocked);
         for _ in 0..200 {
             if !stuck(tmp.path()) { break; }
             tokio::time::sleep(std::time::Duration::from_millis(10)).await;
