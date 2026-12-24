@@ -752,13 +752,13 @@ collected 12 items";
         let src = repo();
         let root = tempfile::tempdir().unwrap();
         let (a, b) = (isolate(src.path(), &root.path().join("a")).await.unwrap(), isolate(src.path(), &root.path().join("b")).await.unwrap());
-        sh(&a.dir, "echo a + b > wanted.txt");
+        sh(&a.dir, "echo return a > wanted.txt");
         sh(&b.dir, "echo a - b > wanted.txt");
         let of = |p: String| only_files(&p, &["wanted.txt".into()]);
         let (ours, theirs) = (of(diff(&b).await.unwrap()), of(diff(&a).await.unwrap()));
         let (cmd, limit) = ("git grep --no-index -q -F -f wanted.txt calc.py", Duration::from_secs(30));
         assert!(cross_check(&b, "", &ours, cmd, limit, &Value::Null).await.unwrap(), "its own passes");
-        assert!(!cross_check(&b, &ours, &theirs, cmd, limit, &Value::Null).await.unwrap(), "the other's doesn't");
+        assert!(cross_check(&b, &ours, &theirs, cmd, limit, &Value::Null).await.unwrap(), "so does the other's, once it is there");
         assert_eq!(of(diff(&b).await.unwrap()), ours, "and its own is back");
     }
 
