@@ -1,9 +1,9 @@
-import { useEffect, useLayoutEffect, useRef, useState } from "react";
+import { useContext, useEffect, useLayoutEffect, useRef, useState } from "react";
 // function-plot (with its interval and d3 dependencies) loads on the first
 // plot rather than at startup: most sessions never draw one.
 let fp: typeof import("function-plot") | null = null;
 const loadFunctionPlot = async () => (fp ??= await import("function-plot"));
-import { useSettledValue } from "@/lib/useSettledValue";
+import { StillWriting, useSettledValue } from "@/lib/useSettledValue";
 import { isFormula, readChartTheme, seriesColor, type ChartTheme } from "@/lib/chart";
 import { useChartTheme } from "@/components/Renderers/ChartBlock";
 import { useApp } from "@/store/app";
@@ -223,9 +223,13 @@ export function MathPlotBlock(props: SpecProps | DataProps) {
   }, [drawn, theme, width, scale]);
 
   const msg = isError ? parsed.error : error;
+  const writing = useContext(StillWriting);
   return (
     <>
-    {msg && (
+    {msg && writing && (
+      <div className="my-2 rounded border border-[var(--color-border)] bg-[var(--color-panel)] p-3 text-xs text-[var(--color-text-muted)]">Drawing the plot…</div>
+    )}
+    {msg && !writing && (
       <div className="my-2 rounded border border-[var(--color-danger)] bg-[var(--color-panel)] p-3 text-xs">
         <div className="mb-1 text-[var(--color-danger-ink)]">This plot couldn't be drawn — its definition has a mistake</div>
         <details>

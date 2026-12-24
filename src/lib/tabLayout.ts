@@ -374,14 +374,14 @@ export function moveTab(layout: TabLayout, tab: string, targetId: string, zone: 
 
 /**
  * Pop a study tab out beside the chat: brought forward if it is open; added to
- * the pane already showing study tabs, so a second quiz does not carve the
- * column into thirds; otherwise in a new pane to the right of the focused one,
+ * the pane already showing study tabs, or to one of only files and plans, so a
+ * second quiz or source does not carve the column into thirds; otherwise in a new pane to the right of the focused one,
  * so the chat it came from stays on screen.
  */
 export function openBeside(layout: TabLayout, tab: string): TabLayout {
   const home = groupOf(layout, tab);
   if (home) return activate(layout, home.id, tab);
-  const study = allGroups(layout).find((g) => g.tabs.some(isStudyTab));
+  const study = allGroups(layout).find((g) => g.tabs.some(isStudyTab)) ?? allGroups(layout).find((g) => g.active && g.tabs.every((t) => isFileTab(t) || planOf(t)));
   if (study) {
     return withGroups(layout, (g) => (g.id === study.id ? { ...g, tabs: [...g.tabs, tab], active: tab } : g), study.id);
   }

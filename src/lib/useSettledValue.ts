@@ -1,4 +1,7 @@
-import { useEffect, useRef, useState } from "react";
+import { createContext, useEffect, useRef, useState } from "react";
+
+/** True around the end of an answer still being written: a plot or diagram that can't be drawn there is half-written, not wrong. */
+export const StillWriting = createContext(false);
 
 /**
  * The value once it has stopped changing — the current value on mount, then

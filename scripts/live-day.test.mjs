@@ -30,3 +30,10 @@ test("the plan panel shows the newest plan, the one that runs, not an older one 
 test("a page opened mid-answer says a command runs, not that the model has yet to start", () => {
   assert.match(src("components/Message/StatusLine.tsx"), /firstTokenAt === null && streaming\.phase !== "tool_running"/);
 });
+
+test("a plot or diagram still being written is not called a mistake", () => {
+  assert.match(src("components/Renderers/Markdown.tsx"), /<StillWriting\.Provider value=\{passing\}>/);
+  assert.match(src("components/Renderers/StreamingMarkdown.tsx"), /a\.passing === b\.passing/, "and it is, once the answer ends there");
+  assert.match(src("components/Renderers/MathPlotBlock.tsx"), /\{msg && !writing && \(/);
+  assert.match(src("components/Renderers/MermaidBlock.tsx"), /if \(error && !writing\)/);
+});
