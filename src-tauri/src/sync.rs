@@ -797,7 +797,8 @@ const ANSWER: [&str; 5] = ["rating", "ticked", "comment", "answered_at", "fed_ba
 
 /// A phone's card answers, ready to apply: only cards that exist here and that the phone answered, and only the answer
 /// columns (the rest of the row stays the computer's). A card answered here after the phone's pull wins
-/// when its answer is not older (the phone's stamp corrected by `skew_ms`, computer minus phone); a tie stays the computer's.
+/// when its answer is not older (the phone's stamp corrected by `skew_ms`, computer minus phone); a tie stays the computer's,
+/// and so does the same answer sent again.
 /// The answer is stored as `answer_card` does, with `fed_back_at` cleared so the next check-in carries it to the lead.
 pub async fn merge_cards(db: &SqlitePool, cards: Vec<Change>, skew_ms: i64) -> AppResult<Vec<Change>> {
     let cols = columns(db, "goal_cards").await?;
@@ -805,7 +806,7 @@ pub async fn merge_cards(db: &SqlitePool, cards: Vec<Change>, skew_ms: i64) -> A
     for c in cards {
         let (Some(theirs), false) = (answered(&c), c.deleted) else { continue };
         let Some(mut row) = row_json(db, "goal_cards", &cols, &c.id).await? else { continue };
-        if row.get("answered_at").and_then(Value::as_i64).is_some_and(|mine| mine >= theirs + skew_ms) {
+        if row.get("answered_at").and_then(Value::as_i64).is_some_and(|mine| mine == theirs || mine >= theirs + skew_ms) {
             continue;
         }
         let phone = c.row.as_ref().unwrap();
@@ -2651,5 +2652,18 @@ mod tests {
         let peer = Peer::Http { base, token: "t".into(), http: reqwest::Client::new() };
         let ended = tokio::time::timeout(std::time::Duration::from_secs(20), peer.pull(0, "phone1", None)).await;
         assert!(ended.expect("still waiting").is_err());
+    }
+
+    /// The same answer sent again (a sync cut off after it) is not new to the goal's lead.
+    #[tokio::test]
+    async fn a_card_answer_sent_twice_is_told_once() {
+        let c = pool().await;
+        goal_with_card(&c).await;
+        let mut sent = changes(&c, 0, None, 99).await.unwrap().changes.into_iter().find(|r| r.tbl == "goal_cards").unwrap();
+        sent.row.as_mut().unwrap().extend(json!({ "rating": 8, "ticked": 1, "answered_at": 100 }).as_object().unwrap().clone());
+        apply_push(&c, vec![sent.clone()], "phone1", Some(99), 50).await.unwrap();
+        sqlx::query("UPDATE goal_cards SET fed_back_at = 200").execute(&c).await.unwrap();
+        apply_push(&c, vec![sent], "phone1", Some(99), 50).await.unwrap();
+        assert_eq!(ids(&c, "SELECT CAST(fed_back_at AS TEXT) FROM goal_cards").await, ["200"]);
     }
 }
