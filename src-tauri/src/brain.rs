@@ -555,6 +555,32 @@ pub struct PassSummary {
     pub errors: Vec<String>,
 }
 
+/// The longest wait between two tries at something that keeps failing.
+const RETRY_CAP: i64 = 3_600_000;
+
+/// Something failed: try it again, later each time (half a minute, doubling), so a server that is down is not hammered.
+pub(crate) async fn retry_later(db: &SqlitePool, key: &str) -> AppResult<()> {
+    sqlx::query(
+        "INSERT INTO brain_queue (key, tries, at) VALUES (?1, 1, ?2 + 30000)
+         ON CONFLICT(key) DO UPDATE SET tries = tries + 1, at = ?2 + MIN(30000 << MIN(tries, 8), ?3)",
+    )
+    .bind(key)
+    .bind(now_ts())
+    .bind(RETRY_CAP)
+    .execute(db)
+    .await?;
+    Ok(())
+}
+
+pub(crate) async fn retry_done(db: &SqlitePool, key: &str) -> AppResult<()> {
+    sqlx::query("DELETE FROM brain_queue WHERE key = ?1").bind(key).execute(db).await?;
+    Ok(())
+}
+
+pub(crate) async fn waiting(db: &SqlitePool, key: &str) -> AppResult<bool> {
+    Ok(sqlx::query_scalar("SELECT EXISTS(SELECT 1 FROM brain_queue WHERE key = ?1 AND at > ?2)").bind(key).bind(now_ts()).fetch_one(db).await?)
+}
+
 static PASS: tokio::sync::Mutex<()> = tokio::sync::Mutex::const_new(());
 /// Change-log rows read per batch; the cursor moves after each.
 const LOG_BATCH: i64 = 500;
@@ -630,38 +656,66 @@ pub async fn pass(db: &SqlitePool, http: &reqwest::Client) -> AppResult<PassSumm
                     if e.to_string().contains("re-indexing everything") {
                         return Ok(out);
                     }
+                    retry_later(db, &format!("index:{kind}:{id}")).await?; // the cursor moves on; this does not
                 }
             }
         }
         sqlx::query("UPDATE brain_cursor SET seq = ?1 WHERE id = 1").bind(last).execute(db).await?;
     }
 
-    // Mail of the mailboxes the user opted in, a batch at a time.
-    let (mail_ids, mail_errors) = crate::brain_mail::fetch(db, http).await;
-    out.errors.extend(mail_errors);
-    for id in &mail_ids {
-        match index_one(db, &emb, "email", id).await {
-            Ok(true) => out.changed += 1,
-            Ok(false) => {}
-            Err(e) => out.errors.push(format!("email {id}: {e}")),
+    // What failed before, or changed without touching a logged row (a recording's words).
+    let again: Vec<String> = sqlx::query_scalar("SELECT key FROM brain_queue WHERE key LIKE 'index:%' AND at <= ?1 LIMIT 100")
+        .bind(now_ts())
+        .fetch_all(db)
+        .await?;
+    for key in again {
+        if let Some((kind, id)) = key["index:".len()..].split_once(':') {
+            index_queued(db, &emb, kind, id, &mut out).await?;
         }
     }
+
+    // Mail of the mailboxes the user opted in, a batch at a time.
+    let (_, mail_errors) = crate::brain_mail::fetch(db, http).await;
+    out.errors.extend(mail_errors);
+    // Whatever is stored and not in the index: new, or the index was started over or the app closed before it got there.
+    let unindexed: Vec<String> = sqlx::query_scalar(
+        "SELECT m.id FROM brain_mail m JOIN brain_mail_sources s ON s.id = m.source_id
+          WHERE s.enabled = 1 AND NOT EXISTS (SELECT 1 FROM kb_documents d WHERE d.project_id = ?1 AND d.path = 'email:' || m.id)
+            AND NOT EXISTS (SELECT 1 FROM brain_queue q WHERE q.key = 'index:email:' || m.id)
+          ORDER BY m.at DESC LIMIT 200",
+    )
+    .bind(BRAIN_ID)
+    .fetch_all(db)
+    .await?;
+    for id in unindexed {
+        index_queued(db, &emb, "email", &id, &mut out).await?;
+    }
     if s.extract {
-        if let Err(e) = crate::brain_mail::extract_facts(db, http, &s, &mail_ids, 5).await {
+        if let Err(e) = crate::brain_mail::extract_facts(db, http, &s, 5).await {
             out.errors.push(format!("email facts: {e}"));
         }
     }
 
-    // Documents kept without vectors while the local server was away.
+    // Documents kept without vectors while the local server was away: one that still gets none ends this round, so a
+    // server that is down is asked once a pass, and the oldest try goes first.
     if emb.is_some() {
         let waiting: Vec<(String, String)> = sqlx::query_as(
-            "SELECT kind, source_id FROM kb_documents WHERE project_id = ?1 AND hash LIKE '%~' LIMIT 50",
+            "SELECT kind, source_id FROM kb_documents WHERE project_id = ?1 AND hash LIKE '%~' ORDER BY indexed_at LIMIT 50",
         )
         .bind(BRAIN_ID)
         .fetch_all(db)
         .await?;
         for (kind, id) in waiting {
-            if let Ok(true) = index_one(db, &emb, &kind, &id).await {
+            let done = index_one(db, &emb, &kind, &id).await;
+            let bare: bool = sqlx::query_scalar("SELECT EXISTS(SELECT 1 FROM kb_documents WHERE project_id = ?1 AND path = ?2 AND hash LIKE '%~')")
+                .bind(BRAIN_ID)
+                .bind(format!("{kind}:{id}"))
+                .fetch_one(db)
+                .await?;
+            if bare {
+                break;
+            }
+            if let Ok(true) = done {
                 out.changed += 1;
             }
         }
@@ -680,6 +734,22 @@ pub async fn pass(db: &SqlitePool, http: &reqwest::Client) -> AppResult<PassSumm
         }
     }
     Ok(out)
+}
+
+/// Index one queued source (or one not yet tried), and keep it queued if that fails.
+async fn index_queued(db: &SqlitePool, emb: &Embedder<'_>, kind: &str, id: &str, out: &mut PassSummary) -> AppResult<()> {
+    let key = format!("index:{kind}:{id}");
+    match index_one(db, emb, kind, id).await {
+        Ok(changed) => {
+            out.changed += changed as usize;
+            retry_done(db, &key).await?;
+        }
+        Err(e) => {
+            out.errors.push(format!("{kind} {id}: {e}"));
+            retry_later(db, &key).await?;
+        }
+    }
+    Ok(())
 }
 
 /// Re-index a project's sources at once (after its opt-out changed).
@@ -1012,6 +1082,13 @@ pub struct Fact {
 /// Decisions and to-dos, newest first; `kind` narrows, `q` keeps those whose
 /// text has any of its words. Never from a chat that is now locked or left out.
 pub async fn facts(db: &SqlitePool, kind: Option<&str>, q: Option<&str>) -> AppResult<Vec<Fact>> {
+    let mut found = all_facts(db, kind, q).await?;
+    found.truncate(500);
+    Ok(found)
+}
+
+/// [`facts`] without its cap: for what picks among them (a person's page, an answer), which must see the old ones too.
+pub(crate) async fn all_facts(db: &SqlitePool, kind: Option<&str>, q: Option<&str>) -> AppResult<Vec<Fact>> {
     let sql = format!(
         "{} SELECT f.id, f.kind, f.text, f.chat_id, c.title AS chat_title, f.message_id, f.at
              FROM brain_facts f JOIN chats c ON c.id = f.chat_id
@@ -1019,14 +1096,14 @@ pub async fn facts(db: &SqlitePool, kind: Option<&str>, q: Option<&str>) -> AppR
               AND f.chat_id NOT IN (SELECT id FROM locked)
               AND f.chat_id NOT IN (SELECT id FROM brain_optout WHERE kind = 'chat')
               AND (c.project_id IS NULL OR c.project_id NOT IN (SELECT id FROM brain_optout WHERE kind = 'project'))
-            ORDER BY f.at DESC LIMIT 500",
+            ORDER BY f.at DESC",
         crate::chat_lock::LOCKED_CTE
     );
     let mut all: Vec<Fact> = sqlx::query_as(&sql).bind(kind).fetch_all(db).await?;
     let mail: Vec<(String, String, String, String, String, i64)> = sqlx::query_as(
         "SELECT f.id, f.kind, f.text, m.id, m.subject, f.at FROM brain_mail_facts f
            JOIN brain_mail m ON m.id = f.mail_id JOIN brain_mail_sources s ON s.id = m.source_id
-          WHERE s.enabled = 1 AND s.facts = 1 AND (?1 IS NULL OR f.kind = ?1) ORDER BY f.at DESC LIMIT 500",
+          WHERE s.enabled = 1 AND s.facts = 1 AND (?1 IS NULL OR f.kind = ?1) ORDER BY f.at DESC",
     )
     .bind(kind)
     .fetch_all(db)
@@ -1183,7 +1260,8 @@ async fn extract_due(db: &SqlitePool, http: &reqwest::Client, s: &Setting) -> Ap
     let due: Vec<(String, String)> = sqlx::query_as(
         "SELECT d.source_id, d.hash FROM kb_documents d LEFT JOIN brain_extracted e ON e.chat_id = d.source_id
           WHERE d.project_id = ?1 AND d.kind = 'chat' AND d.source_at <= ?2 AND (?4 = 1 OR d.source_at >= ?5)
-            AND (e.hash IS NULL OR e.hash <> d.hash)
+            AND (e.hash IS NULL OR rtrim(e.hash, '~') <> rtrim(d.hash, '~'))
+            AND NOT EXISTS (SELECT 1 FROM brain_queue q WHERE q.key = 'facts:chat:' || d.source_id AND q.at > ?6)
           ORDER BY d.source_at DESC LIMIT ?3",
     )
     .bind(BRAIN_ID)
@@ -1191,14 +1269,18 @@ async fn extract_due(db: &SqlitePool, http: &reqwest::Client, s: &Setting) -> Ap
     .bind(room)
     .bind(s.extract_older)
     .bind(now - RECENT_DAYS * 86_400_000)
+    .bind(now)
     .fetch_all(db)
     .await?;
     let mut n = 0;
     for (chat_id, hash) in due {
+        let key = format!("facts:chat:{chat_id}");
         if let Err(e) = extract_chat(db, http, s, &chat_id).await {
             tracing::warn!("brain: reading {chat_id} for facts failed: {e}");
+            retry_later(db, &key).await?;
+            break; // most likely the model's server: the others wait for the next pass
         }
-        // Marked read either way: a failing model is not asked again until the chat changes.
+        retry_done(db, &key).await?;
         sqlx::query("INSERT INTO brain_extracted (chat_id, hash, at) VALUES (?1, ?2, ?3) ON CONFLICT(chat_id) DO UPDATE SET hash = excluded.hash, at = excluded.at")
             .bind(&chat_id)
             .bind(&hash)
@@ -1217,8 +1299,15 @@ pub async fn extract_chat(db: &SqlitePool, http: &reqwest::Client, s: &Setting, 
     if chat_allowed(db, chat_id).await?.is_none() {
         return Ok(0);
     }
-    let msgs = chat_messages(db, chat_id).await?;
-    // The latest messages, whole, up to the budget.
+    let mut msgs = chat_messages(db, chat_id).await?;
+    // The latest messages, whole, up to the budget. One longer than all of it is cut, or nothing would be read.
+    if let Some(last) = msgs.last_mut() {
+        let mut end = EXTRACT_CHARS.min(last.2.len());
+        while !last.2.is_char_boundary(end) {
+            end -= 1;
+        }
+        last.2.truncate(end);
+    }
     let mut start = msgs.len();
     let mut used = 0;
     while start > 0 && used + msgs[start - 1].2.len() <= EXTRACT_CHARS {
@@ -1298,8 +1387,8 @@ async fn related_facts(db: &SqlitePool, question: &str, hits: &[Hit], entities: 
     // A passage from a chat or an email brings in that source's own decisions and to-dos.
     let chats: std::collections::HashSet<&str> = hits.iter().filter(|h| h.kind == "chat").map(|h| h.source_id.as_str()).collect();
     let mails: std::collections::HashSet<&str> = hits.iter().filter(|h| h.kind == "email").map(|h| h.source_id.as_str()).collect();
-    let matched: std::collections::HashSet<String> = facts(db, None, Some(question)).await?.into_iter().map(|f| f.id).collect();
-    let mut out: Vec<Fact> = facts(db, None, None).await?.into_iter()
+    let matched: std::collections::HashSet<String> = all_facts(db, None, Some(question)).await?.into_iter().map(|f| f.id).collect();
+    let mut out: Vec<Fact> = all_facts(db, None, None).await?.into_iter()
         .filter(|f| matched.contains(&f.id) || chats.contains(f.chat_id.as_str()) || f.mail_id.as_deref().is_some_and(|m| mails.contains(m)))
         .filter(|f| filter.is_empty() || filter.passes_fact(f))
         .collect();
@@ -1405,7 +1494,7 @@ pub async fn status(db: &SqlitePool) -> AppResult<Value> {
     let older_unread: i64 = if s.extract_older { 0 } else {
         sqlx::query_scalar(
             "SELECT COUNT(*) FROM kb_documents d LEFT JOIN brain_extracted e ON e.chat_id = d.source_id
-              WHERE d.project_id = ?1 AND d.kind = 'chat' AND d.source_at < ?2 AND (e.hash IS NULL OR e.hash <> d.hash)",
+              WHERE d.project_id = ?1 AND d.kind = 'chat' AND d.source_at < ?2 AND (e.hash IS NULL OR rtrim(e.hash, '~') <> rtrim(d.hash, '~'))",
         )
         .bind(BRAIN_ID)
         .bind(now_ts() - RECENT_DAYS * 86_400_000)
@@ -1557,6 +1646,145 @@ mod tests {
                 .await
                 .unwrap();
         }
+    }
+
+    async fn indexed(db: &SqlitePool, path: &str) -> bool {
+        sqlx::query_scalar("SELECT EXISTS(SELECT 1 FROM kb_documents WHERE project_id = ?1 AND path = ?2)").bind(BRAIN_ID).bind(path).fetch_one(db).await.unwrap()
+    }
+
+    /// As if the wait before the next try had passed.
+    async fn later(db: &SqlitePool) {
+        sqlx::query("UPDATE brain_queue SET at = 0").execute(db).await.unwrap();
+    }
+
+    #[tokio::test]
+    async fn a_source_that_failed_to_index_is_tried_again_later() {
+        let db = db().await;
+        let http = reqwest::Client::new();
+        chat(&db, "c", "Garden", None, &[("user", "tomatoes")]).await;
+        sqlx::query("CREATE TRIGGER no BEFORE INSERT ON kb_documents WHEN NEW.path = 'chat:c' BEGIN SELECT RAISE(ABORT, 'no'); END").execute(&db).await.unwrap();
+        assert!(!pass(&db, &http).await.unwrap().errors.is_empty());
+        // Not straight away, so a fault that stays is not hammered.
+        assert!(pass(&db, &http).await.unwrap().errors.is_empty());
+        sqlx::query("DROP TRIGGER no").execute(&db).await.unwrap();
+        later(&db).await;
+        pass(&db, &http).await.unwrap();
+        assert!(indexed(&db, "chat:c").await);
+        assert_eq!(sqlx::query_scalar::<_, i64>("SELECT COUNT(*) FROM brain_queue").fetch_one(&db).await.unwrap(), 0);
+    }
+
+    #[tokio::test]
+    async fn an_email_stays_in_everything_when_the_index_is_started_over() {
+        let db = db().await;
+        let http = reqwest::Client::new();
+        // A Gmail box with no sign-in: nothing is fetched, what is stored stays.
+        sqlx::query("INSERT INTO brain_mail_sources (id, enabled) VALUES ('gmail', 1)").execute(&db).await.unwrap();
+        sqlx::query("INSERT INTO brain_mail (id, source_id, ext_id, subject, sender, recipients, at, body) VALUES ('m', 'gmail', 'e', 'Zeolite quote', 'Hemi', '', 5, 'x')").execute(&db).await.unwrap();
+        pass(&db, &http).await.unwrap();
+        assert!(indexed(&db, "email:m").await);
+        reset(&db).await.unwrap(); // what a change of embedding model does
+        pass(&db, &http).await.unwrap();
+        assert!(indexed(&db, "email:m").await);
+    }
+
+    #[tokio::test]
+    async fn a_recording_written_up_after_its_board_was_read_is_found() {
+        let db = db().await;
+        let http = reqwest::Client::new();
+        sqlx::query("INSERT INTO boards (id, title, items, pages, created_at, updated_at) VALUES ('b', 'Site', '[]', '[]', 0, 0)").execute(&db).await.unwrap();
+        sqlx::query("INSERT INTO notebooks (id, board_id, title, created_at, updated_at) VALUES ('n', 'b', 'Visit', 0, 0)").execute(&db).await.unwrap();
+        pass(&db, &http).await.unwrap();
+        sqlx::query("UPDATE notebooks SET summary = '{\"summary\":\"order the zeolite\"}' WHERE id = 'n'").execute(&db).await.unwrap();
+        pass(&db, &http).await.unwrap();
+        assert_eq!(find(&db, "zeolite").await.len(), 1);
+        sqlx::query("DELETE FROM notebooks").execute(&db).await.unwrap();
+        pass(&db, &http).await.unwrap();
+        assert!(find(&db, "zeolite").await.is_empty(), "and leaves with it");
+    }
+
+    #[tokio::test]
+    async fn an_old_decision_is_still_found_by_its_words() {
+        let db = db().await;
+        chat(&db, "c", "t", None, &[]).await;
+        for i in 0..520 {
+            sqlx::query("INSERT INTO brain_facts (id, kind, text, chat_id, at, created_at) VALUES (?1, 'decision', ?2, 'c', ?3, 0)")
+                .bind(format!("f{i}")).bind(if i == 0 { "Use zeolite".to_string() } else { format!("thing {i}") }).bind(i as i64).execute(&db).await.unwrap();
+        }
+        assert_eq!(facts(&db, None, Some("zeolite")).await.unwrap().len(), 1);
+        assert_eq!(facts(&db, None, None).await.unwrap().len(), 500);
+    }
+
+    #[tokio::test]
+    async fn a_chat_whose_last_message_is_very_long_is_still_read_for_decisions() {
+        let db = db().await;
+        let port = serve_model("[{\"kind\":\"todo\",\"text\":\"Send it\",\"ref\":1}]").await;
+        model_at(&db, port).await;
+        chat(&db, "c", "t", None, &[("user", &"é".repeat(EXTRACT_CHARS))]).await;
+        let s = Setting { extract_provider_id: Some("p".into()), extract_model: Some("m".into()), ..Default::default() };
+        assert_eq!(extract_chat(&db, &reqwest::Client::new(), &s, "c").await.unwrap(), 1);
+    }
+
+    #[tokio::test]
+    async fn a_model_that_is_down_is_asked_again_later_and_vectors_do_not_read_a_chat_twice() {
+        let db = db().await;
+        let http = reqwest::Client::new();
+        ensure_project(&db).await.unwrap();
+        model_at(&db, 1).await;
+        chat(&db, "c", "t", None, &[("user", "we paint it blue")]).await;
+        sqlx::query("INSERT INTO kb_documents (id, project_id, path, title, hash, indexed_at, kind, source_id, source_at) VALUES ('d', ?1, 'chat:c', 't', 'h~', 0, 'chat', 'c', ?2)")
+            .bind(BRAIN_ID).bind(now_ts() - 3_600_000).execute(&db).await.unwrap();
+        let s = Setting { extract_provider_id: Some("p".into()), extract_model: Some("m".into()), ..Default::default() };
+        assert_eq!(extract_due(&db, &http, &s).await.unwrap(), 0);
+        assert_eq!(extract_due(&db, &http, &s).await.unwrap(), 0);
+        let tries: i64 = sqlx::query_scalar("SELECT tries FROM brain_queue WHERE key = 'facts:chat:c'").fetch_one(&db).await.unwrap();
+        assert_eq!(tries, 1, "once, then it waits");
+        let port = serve_model("[]").await;
+        sqlx::query("UPDATE providers SET base_url = ?1").bind(format!("http://127.0.0.1:{port}/v1")).execute(&db).await.unwrap();
+        later(&db).await;
+        assert_eq!(extract_due(&db, &http, &s).await.unwrap(), 1);
+        // Its vectors arrive: the same words, so not read again.
+        sqlx::query("UPDATE kb_documents SET hash = 'h'").execute(&db).await.unwrap();
+        assert_eq!(extract_due(&db, &http, &s).await.unwrap(), 0);
+    }
+
+    #[tokio::test]
+    async fn every_new_email_is_read_for_decisions_not_just_the_first_few_of_a_fetch() {
+        use crate::triggers::fakes;
+        std::env::set_var("MULTIZONE_SECRETS", "db");
+        let db = db().await;
+        let http = reqwest::Client::new();
+        model_at(&db, serve_model("[{\"kind\":\"todo\",\"text\":\"Reply\"}]").await).await;
+        let f: fakes::Fake = Default::default();
+        for i in 0..12 {
+            fakes::add_mail(&f, "Sam <sam@example.com>", &format!("n{i}"), "b");
+        }
+        let port = fakes::serve_imap(f, 0).await;
+        sqlx::query("INSERT INTO triggers (id, name, kind, prompt, config, created_at, updated_at) VALUES ('t', 'Mail', 'imap', 'p', ?1, 1, 1)")
+            .bind(json!({ "host": "127.0.0.1", "port": port, "tls": false, "username": "me@example.com" }).to_string()).execute(&db).await.unwrap();
+        crate::secret_store::set(&db, &crate::triggers::password_key("t"), "secret").await.unwrap();
+        crate::brain_mail::set_source(&db, &crate::brain_mail::SourceInput { id: "imap:t".into(), enabled: true, facts: true, ..Default::default() }).await.unwrap();
+        sqlx::query("INSERT INTO settings (key, value) VALUES ('app_settings', ?1) ON CONFLICT(key) DO UPDATE SET value = excluded.value")
+            .bind(json!({ "brain": { "extractProviderId": "p", "extractModel": "m" } }).to_string()).execute(&db).await.unwrap();
+        for _ in 0..3 {
+            pass(&db, &http).await.unwrap();
+        }
+        assert_eq!(sqlx::query_scalar::<_, i64>("SELECT COUNT(*) FROM brain_mail_facts").fetch_one(&db).await.unwrap(), 12);
+    }
+
+    /// A chat model that answers every request with `answer`.
+    async fn serve_model(answer: &'static str) -> u16 {
+        let app = axum::Router::new().route(
+            "/v1/chat/completions",
+            axum::routing::post(move || async move { axum::Json(json!({ "choices": [{ "index": 0, "message": { "role": "assistant", "content": answer }, "finish_reason": "stop" }] })) }),
+        );
+        let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let port = listener.local_addr().unwrap().port();
+        tokio::spawn(async move { axum::serve(listener, app).await.unwrap() });
+        port
+    }
+
+    async fn model_at(db: &SqlitePool, port: u16) {
+        sqlx::query("INSERT INTO providers (id, name, base_url, created_at) VALUES ('p', 'p', ?1, 0)").bind(format!("http://127.0.0.1:{port}/v1")).execute(db).await.unwrap();
     }
 
     #[tokio::test]
