@@ -1175,8 +1175,32 @@ async fn go(app: &AppHandle, run_id: &str, capped: bool) {
             }
             changed(app, json!({ "id": id, "runId": run_id }));
         }
-        Err(e) => tracing::warn!("automation run {run_id}: {e}"),
+        Err(e) => give_up(app, run_id, &e).await,
     }
+}
+
+/// How the run stands can't be written, and trying again won't help: it ends here, and says so.
+async fn give_up(app: &AppHandle, run_id: &str, e: &AppError) {
+    tracing::warn!("automation run {run_id}: {e}");
+    let db = app.state::<AppState>().db.clone();
+    match written(|| unwritable(&db, run_id, e)).await {
+        Ok(Some(id)) => changed(app, json!({ "id": id, "runId": run_id })),
+        Ok(None) => {} // deleted, or over
+        Err(e) => tracing::warn!("automation run {run_id} not ended: {e}"),
+    }
+}
+
+/// A log the database can't read goes: it would stop every sum over the automation's runs too.
+async fn unwritable(db: &SqlitePool, run_id: &str, e: &AppError) -> AppResult<Option<String>> {
+    Ok(sqlx::query_scalar(
+        "UPDATE trigger_runs SET status = 'failed', error = ?1, finished_at = ?2, steps_log = CASE WHEN json_valid(steps_log) THEN steps_log ELSE '[]' END
+          WHERE id = ?3 AND status IN ('running', 'waiting') RETURNING trigger_id",
+    )
+    .bind(format!("The run stopped: MultiZone could not save how far it was ({e})."))
+    .bind(now_ts())
+    .bind(run_id)
+    .fetch_optional(db)
+    .await?)
 }
 
 /// Mark what can start as running, in one write with reading it, so two paths that end together never both start the
@@ -1220,17 +1244,26 @@ async fn claim(db: &SqlitePool, run_id: &str, capped: bool) -> AppResult<(String
     Ok((t.id, start))
 }
 
-/// A write of how a run stands, tried again until the database takes it: left unwritten, the run reads "running" until
-/// the next start.
+/// A write of how a run stands, tried again while the database is only busy, full or out of reach: left unwritten, the run
+/// reads "running" until the next start. Any other error stays.
 async fn written<T, Fut: std::future::Future<Output = AppResult<T>>>(mut write: impl FnMut() -> Fut) -> AppResult<T> {
     let mut wait = 1;
     loop {
         match write().await {
-            Err(AppError::Db(e)) if !matches!(e, sqlx::Error::RowNotFound) => tracing::warn!("automation run not written, trying again in {wait} s: {e}"),
+            Err(AppError::Db(e)) if passes(&e) => tracing::warn!("automation run not written, trying again in {wait} s: {e}"),
             done => return done,
         }
         tokio::time::sleep(std::time::Duration::from_secs(wait)).await;
         wait = (wait * 2).min(60);
+    }
+}
+
+/// Whether the same write may go through later: SQLite's busy, locked, out of memory, disk error, full, can't open, protocol.
+fn passes(e: &sqlx::Error) -> bool {
+    match e {
+        sqlx::Error::PoolTimedOut | sqlx::Error::Io(_) => true,
+        sqlx::Error::Database(d) => d.code().and_then(|c| c.parse::<i32>().ok()).is_some_and(|c| matches!(c & 0xff, 5 | 6 | 7 | 10 | 13 | 14 | 15)),
+        _ => false,
     }
 }
 
@@ -1254,7 +1287,7 @@ fn step_on(app: &AppHandle, run_id: &str, at: usize, going: Going) {
             Ok(capped) => capped,
             Err(e) => {
                 if let Err(w) = written(|| step_failed(&db, &run_id, at, e.to_string())).await {
-                    tracing::warn!("automation run {run_id}: {w}");
+                    return give_up(&app, &run_id, &w).await;
                 }
                 at_cap(&db, &run_id).await // it may have spent the last of it, or have been refused for that
             }

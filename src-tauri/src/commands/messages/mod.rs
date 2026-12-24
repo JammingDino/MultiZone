@@ -1604,7 +1604,7 @@ pub async fn run_send_entry(
                 let asks = crate::triggers::restart::turn_asks(&ctx.db, chat_id, &ov, true).await;
                 let mode = crate::commands::pending::Mode::Next;
                 let tell = |id: &str| sink.emit(chat_id, StreamPayload::PendingQueued { id: id.into(), text: text.clone(), mode });
-                let Some(id) = crate::commands::pending::push_if_running(&ctx.active_streams, chat_id, None, text.clone(), hidden, mode, asks, ov.agent_driven, tell).await else {
+                let Some(id) = crate::commands::pending::push_if_running(&ctx.active_streams, chat_id, None, text.clone(), hidden, mode, asks, ov.agent_driven, ov.stops_before, tell).await else {
                     continue; // the turn ended meanwhile: this one is ours
                 };
                 crate::commands::pending::persist(&ctx.db, chat_id, &id).await;
@@ -1648,7 +1648,8 @@ pub async fn run_send_entry(
 
         // An error from `run_send` means nothing was saved: what it was to send from the queue is nowhere else.
         let mut queued = if result.is_err() { std::mem::take(&mut ov.from_queue) } else { Vec::new() };
-        queued.extend(crate::commands::pending::take_all(chat_id));
+        let (stops, waiting) = next_up(ctx, sink, chat_id).await;
+        queued.extend(waiting);
         if queued.is_empty() {
             return result;
         }
@@ -1666,8 +1667,20 @@ pub async fn run_send_entry(
 
         crate::tools::subchat::keep_follow_up(&ctx.db, chat_id, &queued).await;
         parts = crate::commands::pending::as_parts(&queued);
-        ov = crate::commands::pending::turn_of(&queued);
+        ov = TurnOverride { stops_before: Some(stops), ..crate::commands::pending::turn_of(&queued) };
     }
+}
+
+/// What waited for the turn's end and goes out now. What a Stop was for is held instead: an agent's message, or a continue,
+/// asked for before it and queued after it. With it the `stops_so_far` before the queue was taken: a later Stop finds
+/// nothing in it to hold.
+async fn next_up(ctx: &EngineCtx, sink: &StreamSink, chat_id: &str) -> (u64, Vec<crate::commands::pending::Pending>) {
+    let stops = stops_so_far();
+    let (late, queued): (Vec<_>, Vec<_>) = crate::commands::pending::take_all(chat_id).into_iter().partition(|p| p.stopped(chat_id));
+    if !late.is_empty() {
+        hold_after_failure(ctx, sink, chat_id, late).await;
+    }
+    (stops, queued)
 }
 
 /// The room chat of a board joined from another app: the agent reads the board as it is now, as a host's room does
@@ -1745,7 +1758,7 @@ fn queues_when_busy(ov: &TurnOverride) -> bool {
 /// the queue a stop left behind was dropped by `cancel_chat`, so whatever is
 /// here now is delivered as a new turn.
 async fn flush_pending_after(ctx: &EngineCtx, sink: &StreamSink, chat_id: &str, failed: bool) {
-    let queued = crate::commands::pending::take_all(chat_id);
+    let (stops, queued) = next_up(ctx, sink, chat_id).await;
     if queued.is_empty() {
         return;
     }
@@ -1758,7 +1771,7 @@ async fn flush_pending_after(ctx: &EngineCtx, sink: &StreamSink, chat_id: &str, 
     crate::commands::pending::forget(&ctx.db, &ids).await;
     sink.emit(chat_id, StreamPayload::PendingCleared { ids });
     let parts = crate::commands::pending::as_parts(&queued);
-    if let Err(e) = run_send_entry(ctx, sink, chat_id, parts, crate::commands::pending::turn_of(&queued)).await {
+    if let Err(e) = run_send_entry(ctx, sink, chat_id, parts, TurnOverride { stops_before: Some(stops), ..crate::commands::pending::turn_of(&queued) }).await {
         tracing::warn!("queued follow-up for {chat_id} failed: {e}");
     }
 }
@@ -3080,16 +3093,27 @@ async fn rebuild_history(db: &SqlitePool, chat_id: &str, zone: &Zone, beside: &B
 }
 
 /// A server may give its calls no id, or the same one every time ("call_0"). A result is matched to its call by it, in the
-/// request and in the chat, so such a call gets one of its own.
-fn own_ids(calls: &mut [crate::llm::types::ToolCall], before: &[ChatMessage]) {
-    let mut used: std::collections::HashSet<String> =
-        before.iter().flat_map(|m| m.tool_calls.iter().flatten()).map(|c| c.id.clone()).collect();
+/// request and in the chat, so such a call gets one of its own. `used`: every id of the chat, those no request holds any
+/// more (it was condensed, another zone's) too.
+fn own_ids(calls: &mut [crate::llm::types::ToolCall], used: &mut std::collections::HashSet<String>) {
     for c in calls {
         if c.id.is_empty() || used.contains(&c.id) {
             c.id = format!("call_{}", new_id());
         }
         used.insert(c.id.clone());
     }
+}
+
+async fn call_ids(db: &SqlitePool, chat_id: &str) -> std::collections::HashSet<String> {
+    let ids: Vec<Option<String>> = sqlx::query_scalar(
+        "SELECT json_extract(c.value, '$.id') FROM messages m, json_each(CASE WHEN json_valid(m.tool_calls) THEN m.tool_calls ELSE '[]' END) c
+          WHERE m.chat_id = ?1 AND m.tool_calls IS NOT NULL",
+    )
+    .bind(chat_id)
+    .fetch_all(db)
+    .await
+    .unwrap_or_default();
+    ids.into_iter().flatten().collect()
 }
 
 fn push_system_note(api_messages: &mut Vec<ChatMessage>, text: String) {
@@ -3712,6 +3736,10 @@ async fn run_participant_turn_inner(
     // Tools whose schema and example this turn already sent after a bad call.
     let mut schema_shown: std::collections::HashSet<String> = std::collections::HashSet::new();
     let mut rescued_calls = 0usize;
+    // The ids of the chat's calls, read at the turn's first call.
+    let mut used_ids: Option<std::collections::HashSet<String>> = None;
+    // Whether this turn has said that the model's own server had no room for all of it.
+    let mut told_no_room = false;
     // Whether this turn has already spent its one fallback zone (0.14.1).
     let mut used_fallback = routed_to_fallback;
     // Overflow recovery (0.18): a provider refusing the request as too long is
@@ -3904,7 +3932,7 @@ async fn run_participant_turn_inner(
                 return Err(AppError::Invalid(if shared { CLI_REFUSAL } else { CLI_REFUSAL_UNSHARED }.into()));
             }
         }
-        let (req, parse_inline_think) = step_request(
+        let (mut req, parse_inline_think) = step_request(
             &ctx.db,
             &zone,
             &provider,
@@ -3919,6 +3947,21 @@ async fn run_participant_turn_inner(
         // any steer delivered above — without a second code path being asked to
         // predict what the builder produced.
         let cpt = crate::llm::tokens::chars_per_token(&ctx.db, &zone.model).await;
+        // A server that leaves out what it has no room for also counts only the rest: what it taught reads long chats as short.
+        let room_cpt = cpt.min(crate::llm::tokens::DEFAULT_CHARS_PER_TOKEN);
+        let size = |req: &ChatRequest| crate::llm::tokens::measure_request(req, room_cpt).input_tokens;
+        let known = crate::llm::context_window::loaded(&provider.base_url, &zone.model);
+        if known.is_some_and(|w| crate::tools::rolling::outgrown(size(&req), w)) {
+            // It may have been loaded with more since.
+            let now = or_stopped(&cancel, crate::llm::context_window::loaded_now(&ctx.http, &provider, &zone.model)).await;
+            let window = now.flatten().or(known).unwrap_or(i64::MAX);
+            let left_out = crate::tools::rolling::make_room(&mut api_messages, size(&req), window, room_cpt);
+            if left_out > 0 {
+                req.messages = api_messages.clone();
+                let label = format!("Older messages left out: {left_out}. {} is loaded with room for {window} tokens", zone.model);
+                crate::events::record(&ctx.db, chat_id, Some(&turn_id), persp, "compacted", label, None).await;
+            }
+        }
         let mut measure = crate::llm::tokens::measure_request(&req, cpt);
 
         let mut agg = if let Some((_, calls)) = &replaying {
@@ -4077,7 +4120,7 @@ async fn run_participant_turn_inner(
                     (&zone.id, &zone.name),
                     (&fz.id, &fz.name),
                     &e.to_string(),
-                    crate::limit_resume::cli_hold(&provider.base_url, &e.to_string(), now_ts()),
+                    crate::limit_resume::stand_down(&provider.base_url, &e.to_string(), now_ts()),
                 );
                 crate::events::record(
                     &ctx.db,
@@ -4189,10 +4232,27 @@ async fn run_participant_turn_inner(
                 continue;
             }
         }
+        // Asked after the answer: only then is the model surely loaded.
+        if !told_no_room && !cli && agg.error.is_none() && size(&req) > 2_000 {
+            let loaded = crate::llm::context_window::loaded_now(&ctx.http, &provider, &zone.model);
+            if let Some(window) = or_stopped(&cancel, loaded).await.flatten().filter(|w| size(&req) > *w) {
+                told_no_room = true;
+                let text = format!(
+                    "{} is loaded with room for {window} tokens and this needed about {}, so it may not have seen all of it, even your question. Load it with a larger context length, or give the zone fewer tools",
+                    zone.model,
+                    size(&req),
+                );
+                sink.emit_for(chat_id, persp, StreamPayload::Notice { text });
+            }
+        }
         agg
         };
-        if replaying.is_none() && !cli {
-            own_ids(&mut agg.tool_calls, &api_messages);
+        if replaying.is_none() && !cli && !agg.tool_calls.is_empty() {
+            let used = match &mut used_ids {
+                Some(used) => used,
+                none => none.insert(call_ids(&ctx.db, chat_id).await),
+            };
+            own_ids(&mut agg.tool_calls, used);
         }
         // A reply cut off by the reply guard may hold a call whose arguments
         // were still arriving; it is never run.
@@ -6992,11 +7052,21 @@ mod tests {
             call_type: "function".into(),
             function: crate::llm::types::FunctionCall { name: "read".into(), arguments: "{}".into() },
         };
-        let before = [ChatMessage { role: "assistant".into(), content: None, tool_calls: Some(vec![call("call_0")]), tool_call_id: None, name: None }];
+        let mut used = std::collections::HashSet::from(["call_0".to_string()]);
         let mut calls = vec![call("call_0"), call("new"), call(""), call(""), call("new")];
-        own_ids(&mut calls, &before);
+        own_ids(&mut calls, &mut used);
         let ids: std::collections::HashSet<&str> = calls.iter().map(|c| c.id.as_str()).collect();
         assert!(ids.len() == 5 && !ids.contains("call_0") && !ids.contains("") && calls[1].id == "new", "{ids:?}");
+    }
+
+    // T327: some servers call every first call "call_0". One that was condensed away is in no request, and still in the chat.
+    #[tokio::test]
+    async fn a_calls_id_is_new_to_the_whole_chat() {
+        let pool = pool_with_two_zones("parallel").await;
+        for (id, calls) in [("a1", r#"[{"id":"call_0","type":"function","function":{"name":"read","arguments":"{}"}}]"#), ("u1", "not json")] {
+            sqlx::query("UPDATE messages SET tool_calls = ?1 WHERE id = ?2").bind(calls).bind(id).execute(&pool).await.unwrap();
+        }
+        assert_eq!(call_ids(&pool, "c1").await, ["call_0".to_string()].into());
     }
 
     /// An attached file is stored as hidden text, a kind of part no provider knows: with several zones it went out as it was.
@@ -7168,7 +7238,7 @@ mod guest_busy_tests {
         sqlx::query("INSERT INTO plans (id, chat_id, zone_id, title, goal, context, steps, status, created_at, updated_at) VALUES ('p', 'c-mid', 'z', 't', 'g', '', '[]', 'approved', 0, 0)").execute(&db).await.unwrap();
         let host = Provider { id: "p".into(), name: "P".into(), base_url: "http://127.0.0.1:1/v1".into(), api_key: None, default_model: None, created_at: 0, max_parallel: None, updated_at: 0 };
         let zone = Zone { tool_config: r#"{"lead": {}}"#.into(), ..quick_zone(&host, "m".into()) };
-        let steer = crate::commands::pending::Pending { id: "s".into(), text: "Shorter, please.".into(), hidden: vec!["SKILL".into()], mode: crate::commands::pending::Mode::Steer, held: false, asks_first: false, from_agent: false };
+        let steer = crate::commands::pending::Pending { id: "s".into(), text: "Shorter, please.".into(), hidden: vec!["SKILL".into()], mode: crate::commands::pending::Mode::Steer, held: false, asks_first: false, from_agent: false, stops_before: None };
         assert!(asks_lead_itself("c-mid", &zone) && turns_plan(&db, "c-mid", "z").await.is_some());
         assert_eq!(steer_words(&steer, "c-mid"), "Shorter, please.\n\nSKILL");
         let _turn = GuestTurn::enter("c-mid", Some(&GuestRef { id: "g".into(), name: "Gina".into(), icon: None, own_key: None }));

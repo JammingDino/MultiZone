@@ -60,6 +60,15 @@ pub struct Pending {
     /// An agent sent it (a sub-agent's lead), so the turn it starts is no person's.
     #[serde(skip)]
     pub from_agent: bool,
+    /// Not typed by you just now: the `stops_so_far` when it was asked for. A Stop of the chat since then is for it too.
+    #[serde(skip)]
+    pub stops_before: Option<u64>,
+}
+
+impl Pending {
+    pub fn stopped(&self, chat_id: &str) -> bool {
+        self.stops_before.is_some_and(|n| crate::commands::messages::stopped_since(chat_id, n))
+    }
 }
 
 static QUEUES: OnceLock<Mutex<HashMap<String, Vec<Pending>>>> = OnceLock::new();
@@ -71,16 +80,16 @@ fn queues() -> &'static Mutex<HashMap<String, Vec<Pending>>> {
 /// Add your own message to a chat's queue. Returns its id.
 #[cfg(test)]
 pub fn push(chat_id: &str, id: Option<String>, text: String, hidden: Vec<String>, mode: Mode) -> String {
-    push_as(chat_id, id, text, hidden, mode, false, false)
+    push_as(chat_id, id, text, hidden, mode, false, false, None)
 }
 
 /// [`push`], saying whether it is Run once's work and whether an agent sent it.
-pub fn push_as(chat_id: &str, id: Option<String>, text: String, hidden: Vec<String>, mode: Mode, asks_first: bool, from_agent: bool) -> String {
+pub fn push_as(chat_id: &str, id: Option<String>, text: String, hidden: Vec<String>, mode: Mode, asks_first: bool, from_agent: bool, stops_before: Option<u64>) -> String {
     let id = crate::commands::id_or_new(id);
     let mut map = queues().lock().unwrap();
     map.entry(chat_id.to_string())
         .or_default()
-        .push(Pending { id: id.clone(), text, hidden, mode, held: false, asks_first, from_agent });
+        .push(Pending { id: id.clone(), text, hidden, mode, held: false, asks_first, from_agent, stops_before });
     id
 }
 
@@ -97,13 +106,14 @@ pub async fn push_if_running(
     mode: Mode,
     asks_first: bool,
     from_agent: bool,
+    stops_before: Option<u64>,
     tell: impl FnOnce(&str),
 ) -> Option<String> {
     let running = streams.read().await;
     running.contains_key(chat_id).then(|| {
         let id = crate::commands::id_or_new(id);
         tell(&id);
-        push_as(chat_id, Some(id), text, hidden, mode, asks_first, from_agent)
+        push_as(chat_id, Some(id), text, hidden, mode, asks_first, from_agent, stops_before)
     })
 }
 
@@ -198,7 +208,7 @@ pub async fn restore(db: &SqlitePool) {
             continue;
         }
         let mode = if mode == "steer" { Mode::Steer } else { Mode::Next };
-        list.push(Pending { id, text, hidden: serde_json::from_str(&hidden).unwrap_or_default(), mode, held: true, asks_first, from_agent: false });
+        list.push(Pending { id, text, hidden: serde_json::from_str(&hidden).unwrap_or_default(), mode, held: true, asks_first, from_agent: false, stops_before: None });
     }
 }
 
@@ -247,7 +257,7 @@ pub fn put_back(chat_id: &str, queued: Vec<Pending>) {
 /// Keep what a failed or stopped turn left behind, for the user to send or discard: sent, it is theirs.
 pub fn hold(chat_id: &str, queued: Vec<Pending>) {
     let mut map = queues().lock().unwrap();
-    map.entry(chat_id.to_string()).or_default().extend(queued.into_iter().map(|p| Pending { held: true, from_agent: false, ..p }));
+    map.entry(chat_id.to_string()).or_default().extend(queued.into_iter().map(|p| Pending { held: true, from_agent: false, stops_before: None, ..p }));
 }
 
 /// Drop one queued message before it is delivered (the ✕ on its chip).
@@ -283,7 +293,7 @@ pub async fn queue_chat_message(
 ) -> AppResult<serde_json::Value> {
     // Every window and the phone show the chip, not only the one that typed it.
     let tell = |id: &str| StreamSink::tauri(app).emit(&chat_id, StreamPayload::PendingQueued { id: id.into(), text: text.clone(), mode });
-    let Some(id) = push_if_running(&state.active_streams, &chat_id, id, text.clone(), hidden.unwrap_or_default(), mode, false, false, tell).await else {
+    let Some(id) = push_if_running(&state.active_streams, &chat_id, id, text.clone(), hidden.unwrap_or_default(), mode, false, false, None, tell).await else {
         return Ok(serde_json::json!({ "running": false, "id": serde_json::Value::Null }));
     };
     persist(&state.db, &chat_id, &id).await;
@@ -399,8 +409,8 @@ mod tests {
     #[test]
     fn queued_messages_keep_their_hidden_skill_parts() {
         let q = vec![
-            Pending { id: "a".into(), text: "one /review".into(), hidden: vec!["skill: review".into()], mode: Mode::Next, held: false, asks_first: false, from_agent: false },
-            Pending { id: "b".into(), text: "two".into(), hidden: vec![], mode: Mode::Next, held: false, asks_first: false, from_agent: false },
+            Pending { id: "a".into(), text: "one /review".into(), hidden: vec!["skill: review".into()], mode: Mode::Next, held: false, asks_first: false, from_agent: false, stops_before: None },
+            Pending { id: "b".into(), text: "two".into(), hidden: vec![], mode: Mode::Next, held: false, asks_first: false, from_agent: false, stops_before: None },
         ];
         let parts = as_parts(&q);
         assert!(matches!(&parts[0], InputPart::Text { text } if text == "one /review\n\ntwo"));
@@ -414,7 +424,7 @@ mod tests {
     async fn a_turn_cannot_end_between_the_look_and_the_push() {
         let chat = format!("chat-{}", new_id());
         let streams = std::sync::Arc::new(tokio::sync::RwLock::new(HashMap::from([(chat.clone(), Default::default())])));
-        let send = |streams: std::sync::Arc<tokio::sync::RwLock<_>>, chat: String| tokio::spawn(async move { push_if_running(&streams, &chat, None, "hi".into(), vec![], Mode::Next, false, false, |_| ()).await });
+        let send = |streams: std::sync::Arc<tokio::sync::RwLock<_>>, chat: String| tokio::spawn(async move { push_if_running(&streams, &chat, None, "hi".into(), vec![], Mode::Next, false, false, None, |_| ()).await });
         let queue = queues().lock().unwrap();
         let sent = send(streams.clone(), chat.clone());
         std::thread::sleep(std::time::Duration::from_millis(200));
@@ -434,19 +444,19 @@ mod tests {
         let chat = format!("chat-{}", new_id());
         let streams = tokio::sync::RwLock::new(HashMap::from([(chat.clone(), Default::default())]));
         let mut told = None;
-        let id = push_if_running(&streams, &chat, None, "hi".into(), vec![], Mode::Steer, false, false, |id| {
+        let id = push_if_running(&streams, &chat, None, "hi".into(), vec![], Mode::Steer, false, false, None, |id| {
             assert!(list(&chat).is_empty(), "nothing could take it yet");
             told = Some(id.to_string());
         })
         .await;
         assert!(id.is_some() && id == told, "under the id it is queued with");
         assert_eq!(take_all(&chat).len(), 1);
-        push_if_running(&streams, "ended", None, "hi".into(), vec![], Mode::Next, false, false, |_| panic!("not queued, so no chip")).await;
+        push_if_running(&streams, "ended", None, "hi".into(), vec![], Mode::Next, false, false, None, |_| panic!("not queued, so no chip")).await;
     }
 
     #[test]
     fn hidden_text_alone_is_queued_as_it_was_sent() {
-        let line = Pending { id: "a".into(), text: "".into(), hidden: vec!["The plan was approved".into()], mode: Mode::Next, held: false, asks_first: false, from_agent: false };
+        let line = Pending { id: "a".into(), text: "".into(), hidden: vec!["The plan was approved".into()], mode: Mode::Next, held: false, asks_first: false, from_agent: false, stops_before: None };
         assert!(matches!(&as_parts(std::slice::from_ref(&line))[..], [InputPart::HiddenText { .. }]), "no empty message above it");
         let words = Pending { text: "go".into(), hidden: vec![], ..line.clone() };
         assert!(matches!(&as_parts(&[line, words])[0], InputPart::Text { text } if text == "go"));
@@ -455,7 +465,7 @@ mod tests {
     #[test]
     fn a_leads_late_message_starts_a_turn_nobody_sits_at() {
         let chat = format!("chat-{}", new_id());
-        push_as(&chat, None, "from the lead".into(), vec![], Mode::Steer, false, true);
+        push_as(&chat, None, "from the lead".into(), vec![], Mode::Steer, false, true, None);
         let left = take_all(&chat);
         assert!(turn_of(&left).agent_driven);
         push(&chat, None, "mine".into(), vec![], Mode::Next);
@@ -487,6 +497,24 @@ mod tests {
             drain.await.unwrap();
         }
         assert_eq!(rows(&db, "quick").await, []);
+    }
+
+    // T327: an agent's message asked for before Stop, queued while the chat winds down.
+    #[tokio::test]
+    async fn a_stop_is_for_what_was_asked_for_before_it_and_not_for_what_you_type_after() {
+        let chat = format!("chat-{}", new_id());
+        let before = crate::commands::messages::stops_so_far();
+        crate::commands::messages::stop_turns(&Default::default(), &mut vec![chat.clone()]).await;
+        let after = crate::commands::messages::stops_so_far();
+        for (id, stops) in [("late", Some(before)), ("yours", None), ("new", Some(after))] {
+            push_as(&chat, Some(id.into()), id.into(), vec![], Mode::Next, false, stops.is_some(), stops);
+        }
+        let (late, sent): (Vec<_>, Vec<_>) = take_all(&chat).into_iter().partition(|p| p.stopped(&chat));
+        let ids = |q: &[Pending]| q.iter().map(|p| p.id.clone()).collect::<Vec<_>>();
+        assert_eq!((ids(&late), ids(&sent)), (vec!["late".to_string()], vec!["yours".to_string(), "new".to_string()]));
+        // Sent by hand from its chip, it goes.
+        hold(&chat, late);
+        assert!(!take_held(&chat, "late").unwrap().stopped(&chat));
     }
 
     #[tokio::test]

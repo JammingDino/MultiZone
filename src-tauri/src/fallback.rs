@@ -132,7 +132,7 @@ fn insert_down(map: &mut HashMap<String, Down>, zone: (&str, &str), fallback: (&
 
 /// A zone failed over. Marks it down and starts its probe, unless it already
 /// has one (a second chat failing over on the same zone changes nothing).
-/// `not_before`: no probe before then (see `limit_resume::cli_hold`).
+/// `not_before`: no probe before then (see `limit_resume::stand_down`).
 pub fn mark_down(app: &AppHandle, db: &sqlx::SqlitePool, http: &reqwest::Client, zone: (&str, &str), fallback: (&str, &str), error: &str, not_before: Option<i64>) {
     let now = now_ts();
     {

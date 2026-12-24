@@ -324,6 +324,58 @@ pub async fn apply(db: &SqlitePool, chat_id: &str, rows: &mut Vec<Message>) -> O
     Some(block)
 }
 
+/// What a request may take of `window`: the answer needs room too.
+fn room(window: i64) -> i64 {
+    window - (window / 4).min(crate::tools::compact::RESERVE_TOKENS / 2)
+}
+
+pub fn outgrown(input: i64, window: i64) -> bool {
+    input > room(window)
+}
+
+/// Take the oldest messages out of a request of `input` tokens that has outgrown `window`, for a server that would leave
+/// them out itself, the question with them, and say nothing. Down to 70% of the room, as [`advance`]. What is kept: the
+/// system prompt, the app's notes, the latest question and the newest step. Returns how many went.
+pub fn make_room(msgs: &mut Vec<ChatMessage>, input: i64, window: i64, cpt: f64) -> usize {
+    if !outgrown(input, window) {
+        return 0;
+    }
+    let ours = |m: &ChatMessage| m.role != "system" && !crate::llm::cli::is_note(m);
+    let question = msgs.iter().rposition(|m| m.role == "user" && ours(m));
+    let last = msgs.iter().rposition(ours).unwrap_or(0);
+    let (mut over, mut gone, mut i) = (input - room(window) * 7 / 10, vec![false; msgs.len()], 0);
+    while i < msgs.len() {
+        // A call goes with its results.
+        let end = i + 1 + msgs[i + 1..].iter().take_while(|m| m.role == "tool").count();
+        if end > last {
+            break;
+        }
+        // Not from an answer on: some models want a question first.
+        let half = msgs[i].role == "assistant" && question.is_some_and(|q| i < q) && gone.contains(&true);
+        if over <= 0 && !half {
+            break;
+        }
+        if ours(&msgs[i]) && Some(i) != question {
+            over -= request_weight(&msgs[i..end], cpt);
+            gone[i..end].fill(true);
+        }
+        i = end;
+    }
+    let left_out = gone.iter().filter(|g| **g).count();
+    if left_out > 0 {
+        let at = gone.iter().position(|g| *g).unwrap_or(0);
+        let mut gone = gone.into_iter();
+        msgs.retain(|_| !gone.next().unwrap_or(false));
+        let note = ChatMessage { role: "user".into(), content: Some(MessageContent::Text(LEFT_OUT.into())), tool_calls: None, tool_call_id: None, name: None };
+        crate::llm::cli::mark_note(&note);
+        if !msgs.iter().any(|m| matches!(&m.content, Some(MessageContent::Text(t)) if t == LEFT_OUT)) {
+            msgs.insert(at, note);
+        }
+    }
+    left_out
+}
+const LEFT_OUT: &str = "[Older messages of this chat are left out here: there is no room for them. The user can still see them.]";
+
 /// Rough size of a request's conversation, for deciding mid-turn whether it
 /// has outgrown the limit. The system prompt is not the conversation.
 pub fn request_weight(msgs: &[ChatMessage], cpt: f64) -> i64 {
@@ -375,6 +427,45 @@ mod tests {
             recalled_memories: None,
             created_at: at,
         }
+    }
+
+    // T327: Ollama leaves out the oldest itself, the question with them, and keeps only the last message.
+    #[test]
+    fn a_small_window_keeps_the_question_and_the_newest_step() {
+        let call = |id: &str| crate::llm::types::ToolCall { id: id.into(), call_type: "function".into(), function: crate::llm::types::FunctionCall { name: "read".into(), arguments: "{}".into() } };
+        let m = |role: &str, name: &str, chars: usize, id: Option<&str>| ChatMessage {
+            role: role.into(),
+            content: Some(MessageContent::Text(format!("{name} {}", "x".repeat(chars)))),
+            tool_calls: id.filter(|_| role == "assistant").map(|i| vec![call(i)]),
+            tool_call_id: id.filter(|_| role == "tool").map(String::from),
+            name: None,
+        };
+        let chat = || {
+            vec![
+                m("system", "S", 400, None),
+                m("user", "old", 4_000, None),
+                m("assistant", "reply", 4_000, None),
+                m("user", "QUESTION", 40, None),
+                m("assistant", "one", 10, Some("1")),
+                m("tool", "r1", 6_000, Some("1")),
+                m("assistant", "two", 10, Some("2")),
+                m("tool", "r2", 4_000, Some("2")),
+            ]
+        };
+        let names = |v: &[ChatMessage]| v.iter().map(|m| match &m.content { Some(MessageContent::Text(t)) => t.split(' ').next().unwrap().to_string(), _ => String::new() }).collect::<Vec<_>>();
+        let size = |v: &[ChatMessage]| request_weight(v, 4.0);
+        let mut v = chat();
+        assert_eq!(make_room(&mut v, size(&chat()), 8_192, 4.0), 0);
+        assert_eq!(v.len(), 8, "it fits");
+        assert_eq!(make_room(&mut v, size(&chat()), 4_096, 4.0), 4);
+        assert_eq!(names(&v), ["S", "[Older", "QUESTION", "two", "r2"]);
+        assert!(size(&v) < 3_072);
+        // Too big whatever goes: the question and the newest step stay.
+        let mut v = chat();
+        make_room(&mut v, size(&chat()), 500, 4.0);
+        assert_eq!(names(&v), ["S", "[Older", "QUESTION", "two", "r2"]);
+        let before = v.len();
+        assert_eq!((make_room(&mut v, 9_000, 500, 4.0), v.len()), (0, before), "one note, and nothing more to take");
     }
 
     #[test]

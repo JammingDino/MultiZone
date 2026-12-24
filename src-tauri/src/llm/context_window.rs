@@ -195,6 +195,34 @@ pub async fn lookup(
     value
 }
 
+/// What the user's own Ollama or LM Studio has `model` loaded with, as last read; no request is made. These leave out what
+/// doesn't fit and say nothing, where others refuse the request.
+pub fn loaded(base: &str, model: &str) -> Option<i64> {
+    let cache = lookup_cache(DATA_DIR.get()?);
+    cache.models.get(&cache_key(base, model)).filter(|c| matches!(&c.source[..], "ollama" | "lmstudio")).and_then(|c| c.tokens)
+}
+
+/// [`loaded`], asked of the server: it may have loaded the model since, or anew with another size.
+pub async fn loaded_now(http: &reqwest::Client, provider: &Provider, model: &str) -> Option<i64> {
+    let (dir, base) = (DATA_DIR.get()?, &provider.base_url);
+    if !is_private_host(base) {
+        return None;
+    }
+    lookup(http, dir, provider, model).await;
+    let known = loaded(base, model)?;
+    let (tokens, source) = match from_ollama(http, base, model).await {
+        Some((n, true)) => (n, "ollama"),
+        Some(_) => return Some(known),
+        None => match from_lmstudio(http, base, model).await {
+            Some((n, true)) => (n, "lmstudio"),
+            _ => return Some(known),
+        },
+    };
+    let mut cache = lookup_cache(dir);
+    cache.models.insert(cache_key(base, model), Cached { at: unix_now(), tokens: Some(tokens), source: source.into(), kept: true });
+    Some(tokens)
+}
+
 /// The user was just shown this provider's model list: take the sizes it states, and for a
 /// server of their own that states none, ask again next time (its settings may have changed).
 pub fn listed(app_data_dir: &Path, base: &str, models: &[crate::llm::types::ModelEntry]) {

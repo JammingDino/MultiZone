@@ -922,7 +922,7 @@ fn steer_if_running(subchat_id: &str, message: &str, asks: bool) -> bool {
     let Some(p) = map.get_mut(subchat_id).filter(|p| matches!(*p.state.borrow(), RunState::Running)) else {
         return false;
     };
-    p.lead_sent.push(crate::commands::pending::push_as(subchat_id, None, message.to_string(), vec![], crate::commands::pending::Mode::Steer, asks, true));
+    p.lead_sent.push(crate::commands::pending::push_as(subchat_id, None, message.to_string(), vec![], crate::commands::pending::Mode::Steer, asks, true, Some(stops_so_far())));
     true
 }
 
@@ -932,7 +932,8 @@ fn steer_if_running(subchat_id: &str, message: &str, asks: bool) -> bool {
 /// as a stopped chat does.
 fn settle(chat_id: &str, state: RunState, tx: &watch::Sender<RunState>) -> Option<(Vec<InputPart>, Vec<String>, bool)> {
     let map = pending().lock().unwrap();
-    let left = crate::commands::pending::take_all(chat_id);
+    let mut left = crate::commands::pending::take_all(chat_id);
+    left.retain(|p| !p.stopped(chat_id));
     if left.is_empty() || state != RunState::Done {
         // A dropped receiver (nobody collected) is fine — the transcript is on
         // disk either way.

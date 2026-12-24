@@ -379,10 +379,14 @@ async fn summarise(
         stream_options: None,
         stream: false,
     };
-    let measure = {
-        let cpt = crate::llm::tokens::chars_per_token(db, &req.model).await;
-        crate::llm::tokens::measure_request(&req, cpt)
-    };
+    let cpt = crate::llm::tokens::chars_per_token(db, &req.model).await;
+    let measure = crate::llm::tokens::measure_request(&req, cpt);
+    // The user's own Ollama or LM Studio would leave the oldest out of the summary and say nothing. What it counted
+    // before may have been cut short too, so that isn't trusted to make this one smaller.
+    let size = crate::llm::tokens::measure_request(&req, cpt.min(crate::llm::tokens::DEFAULT_CHARS_PER_TOKEN)).input_tokens;
+    if crate::llm::context_window::loaded(&provider.base_url, &zone.model).is_some_and(|w| size > w * 3 / 4) {
+        return Err(crate::error::AppError::Provider(format!("This chat is longer than the context window {} is loaded with.", zone.model)));
+    }
     let client = crate::llm::client::LlmClient::new(http, &provider.base_url, provider.api_key.as_deref());
     let resp = client.chat_completion(&req).await?;
     crate::llm::tokens::record_request(db, chat_id, &provider.id, &zone.model, &measure, resp.usage.as_ref()).await;
