@@ -669,6 +669,19 @@ export function ReviewSession({
     });
   }, [projectId]);
 
+  // A card graded in another window (or on the phone) leaves this queue, or it would be graded twice.
+  useEffect(() => {
+    const un = api.onStudyChanged(() =>
+      void api.dueStudyCards(projectId).then((cards) => {
+        const due = new Set(cards.map((c) => c.id));
+        setQueue((q) => q && q.filter((c) => due.has(c.id) || c.dueAt > Date.now()));
+      }).catch(() => {}),
+    );
+    return () => {
+      un.then((f) => f());
+    };
+  }, [projectId]);
+
   const own = useRef<HTMLDivElement>(null);
   const card = queue?.[0] ?? null;
   const ready = !!queue;

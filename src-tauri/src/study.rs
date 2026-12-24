@@ -988,14 +988,22 @@ pub async fn coverage(db: &SqlitePool, project_id: &str, viewer: Option<&str>) -
 }
 
 /// Whether a source name the model wrote (a card's `source`, a citation's)
-/// means this indexed path: the same path, or the same file name, ignoring
-/// case and anything after it ("notes.md p.3", "notes.md#intro").
+/// means this indexed path: the path or the file's name, ignoring case and
+/// anything after it ("notes.md p.3", "notes.md#intro"). A folder named with it
+/// must be this file's, so two `notes.md` are not counted as one.
 fn same_source(named: &str, path: &str) -> bool {
-    let base = |p: &str| p.rsplit(['/', '\\']).next().unwrap_or(p).to_lowercase();
-    let named = named.trim();
-    let file = base(path);
-    named.eq_ignore_ascii_case(path)
-        || base(named.split([' ', '#']).next().unwrap_or(named)) == file
+    let norm = |p: &str| p.trim().replace('\\', "/").to_lowercase();
+    let (named, path) = (norm(named), norm(path));
+    let file = path.rsplit('/').next().unwrap_or(&path);
+    named.match_indices(file).any(|(i, _)| {
+        let (head, tail) = named.split_at(i + file.len());
+        (i == 0 || named[..i].ends_with('/'))
+            && (tail.is_empty() || tail.starts_with([' ', '#', ',', ':', ';', '(']))
+            && (path == head
+                || path.ends_with(&format!("/{head}"))
+                // An absolute path the model copied from a result.
+                || ((head.starts_with('/') || head.contains(":/")) && head.ends_with(&format!("/{path}"))))
+    })
 }
 
 /// In one chat's assistant and tool messages, in order: how many answers cited
@@ -1451,6 +1459,12 @@ pub async fn update_cheatsheet(
         }
         None => body,
     };
+    // The model's page is cut at the limit; the learner's own text never is, silently.
+    if project_id.is_none() && body.trim().chars().count() > MAX_SHEET_CHARS {
+        return Err(AppError::Invalid(format!(
+            "this page is longer than {MAX_SHEET_CHARS} characters, so saving it would cut off the end: shorten it first"
+        )));
+    }
     let body = sheet_body(body)?;
     let title = title.map(str::trim).filter(|t| !t.is_empty()).map(clip).unwrap_or(set.title);
     sqlx::query("UPDATE study_sets SET body = ?1, title = ?2, updated_at = ?3 WHERE id = ?4")
@@ -1747,6 +1761,26 @@ mod tests {
 
     fn fresh() -> Schedule {
         Schedule { ease: 2.5, interval_days: 0.0, repetitions: 0, lapses: 0 }
+    }
+
+    #[test]
+    fn a_source_named_with_spaces_or_a_folder_counts_for_that_file_only() {
+        for named in ["My Lecture 1.pdf", "My Lecture 1.pdf p.3", "my lecture 1.pdf, page 2", "unit 2/My Lecture 1.pdf#intro", "/home/a/proj/unit 2/My Lecture 1.pdf"] {
+            assert!(same_source(named, "unit 2/My Lecture 1.pdf"), "{named}");
+        }
+        assert!(same_source("Été.md", "été.md"));
+        assert!(!same_source("unit 1/notes.md", "unit 2/notes.md"), "another folder's file");
+        assert!(!same_source("1.pdf", "unit 2/My Lecture 1.pdf"));
+        assert!(!same_source("notes.mdx", "notes.md"));
+    }
+
+    #[tokio::test]
+    async fn a_save_too_long_to_keep_is_refused_not_cut() {
+        let db = pool().await;
+        let id = create_cheatsheet(&db, "p", None, "S", "short").await.unwrap().set.id;
+        let long = "x".repeat(MAX_SHEET_CHARS + 10);
+        assert!(update_cheatsheet(&db, &id, None, None, &long, Some("short")).await.is_err(), "the learner's own text");
+        assert_eq!(set_detail(&db, &id).await.unwrap().body.as_deref(), Some("short"));
     }
 
     #[test]

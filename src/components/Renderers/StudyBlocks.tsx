@@ -15,6 +15,7 @@ import {
   X,
 } from "lucide-react";
 import * as api from "@/lib/tauri";
+import { reportError } from "@/lib/reportError";
 import { useApp } from "@/store/app";
 import { studySetTab } from "@/lib/tabLayout";
 import { studyMath } from "@/lib/studyMath";
@@ -673,6 +674,8 @@ export function ProbeBlock({ setId, title, large }: { setId: string; title: stri
         n: probe.asked + 1,
         chosen: i,
       });
+    } catch (e) {
+      reportError("Couldn't save the answer")(e);
     } finally {
       setBusy(false);
     }
