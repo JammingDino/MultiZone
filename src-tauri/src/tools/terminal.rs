@@ -420,7 +420,9 @@ impl Terminal {
     /// shell. Kill the shell first and the server is simply re-parented, out of
     /// reach, still serving.
     async fn kill(&self) {
-        if let Some(pid) = self.pid {
+        // On Windows one that has ended leaves nothing to find its children by, and its number may be another program's by now.
+        let there = cfg!(unix) || self.running().await;
+        if let Some(pid) = self.pid.filter(|_| there) {
             let _ = tokio::task::spawn_blocking(move || crate::util::children::kill_tree(pid)).await;
         }
         // Then let the supervisor reap, so `exit` is recorded either way — and so
