@@ -68,6 +68,19 @@ pub async fn resync() {
     }
 }
 
+/// Changes made while the app was closed raised no event: read again, once, each watched
+/// folder that no longer matches its index.
+pub async fn catch_up() {
+    let Some(w) = WATCHER.get() else { return };
+    tokio::time::sleep(Duration::from_secs(10)).await; // big folders are walked: not while the app is opening
+    let targets = w.roots.lock().await.clone();
+    for (root, scope) in targets {
+        if knowledge::stale(&w.db, &scope, &root).await.unwrap_or(false) {
+            reindex_scope(&w.db, &w.http, &w.app, &w.indexing, scope).await;
+        }
+    }
+}
+
 impl Watcher {
     async fn auto_reindex_enabled(&self) -> bool {
         let raw: Option<String> =

@@ -669,9 +669,24 @@ export function ReviewSession({
     });
   }, [projectId]);
 
+  // A card graded in another window (or on the phone) leaves this queue, or it would be graded twice.
+  useEffect(() => {
+    const un = api.onStudyChanged(() =>
+      void api.dueStudyCards(projectId).then((cards) => {
+        const due = new Set(cards.map((c) => c.id));
+        setQueue((q) => q && q.filter((c) => due.has(c.id) || c.dueAt > Date.now()));
+      }).catch(() => {}),
+    );
+    return () => {
+      un.then((f) => f());
+    };
+  }, [projectId]);
+
   const own = useRef<HTMLDivElement>(null);
   const card = queue?.[0] ?? null;
   const ready = !!queue;
+  // A card that left from under the person (graded elsewhere) does not hand its turned side on.
+  useEffect(() => setFlipped(false), [card?.id]);
   // Heard from the start, and again after a grade is clicked: that button goes, and the focus with it.
   useEffect(() => {
     if (ready && (!reviewed || document.activeElement === document.body)) (keyScope ?? own).current?.focus({ preventScroll: true });
@@ -685,7 +700,7 @@ export function ReviewSession({
         const next = await api.reviewStudyCard(card.id, g);
         setReviewed((n) => n + 1);
         setQueue((q) => {
-          const rest = (q ?? []).slice(1);
+          const rest = (q ?? []).filter((c) => c.id !== card.id); // by id: the news of this very grade may have taken it out already
           return g === "again" ? [...rest, next] : rest;
         });
         setFlipped(false);

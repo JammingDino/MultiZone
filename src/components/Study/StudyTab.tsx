@@ -493,6 +493,8 @@ function DeckTab({ detail }: { detail: StudySetDetail }) {
         setNotes((n) => ({ ...n, [card.id]: `Next review in ${formatInterval(next.dueAt - Date.now())}` }));
         if (pos < deck.length - 1) go(pos + 1);
         else setFlipped(false);
+      } catch (e) {
+        reportError("Couldn't save the grade")(e);
       } finally {
         setBusy(false);
       }

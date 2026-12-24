@@ -61,3 +61,8 @@ test("a line found in Everything opens its board at that line", async () => {
   assert.deepEqual(placeOf(pages, "n-1"), { page: 1, i: 0 });
   assert.equal(placeOf(pages, "gone"), null);
 });
+
+test("a graded card leaves the queue by its id: news of the grade may have taken it out first, and the next one must not go", () => {
+  const s = readFileSync(new URL("../src/components/Workspace/StudyPanel.tsx", import.meta.url), "utf8");
+  assert.match(s, /const rest = \(q \?\? \[\]\)\.filter\(\(c\) => c\.id !== card\.id\)/);
+});

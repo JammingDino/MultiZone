@@ -443,9 +443,14 @@ pub async fn add_sources(
         if dir.join(file_name) == src {
             continue;
         }
-        let dest = free_name(&dir, file_name);
-        std::fs::copy(&src, &dest)
-            .map_err(|e| AppError::Invalid(format!("couldn't copy {}: {e}", src.display())))?;
+        let failed = |e: std::io::Error| AppError::Invalid(format!("couldn't copy {}: {e}", src.display()));
+        // Read only to compare it with one of the same name.
+        let bytes = if dir.join(file_name).exists() { std::fs::read(&src).map_err(failed)? } else { vec![] };
+        let dest = free_name(&dir, file_name, &bytes);
+        // The same file added again: it is there already (and may be `src` under another path).
+        if !dest.exists() {
+            std::fs::copy(&src, &dest).map_err(failed)?;
+        }
         copied.push(dest.file_name().map(|n| n.to_string_lossy().to_string()).unwrap_or_default());
     }
     index_sources(db, http, project_id, &copied).await?;
@@ -479,7 +484,7 @@ pub async fn add_url_source(
     // The same link again refreshes its file rather than saving a copy.
     let dest = saved_from(&dir, url).unwrap_or_else(|| {
         let name = if title.is_empty() { page_name(url) } else { slug(title) };
-        free_name(&dir, std::ffi::OsStr::new(&format!("{name}.md")))
+        free_name(&dir, std::ffi::OsStr::new(&format!("{name}.md")), &[])
     });
     let content = page.content.trim();
     let heading = format!("# {}", if title.is_empty() { url } else { title });
@@ -549,8 +554,9 @@ fn slug(s: &str) -> String {
     if out.is_empty() { "page".into() } else { plain(&out).into_owned() }
 }
 
-/// `name` in `dir`, or "name (2).ext" and on if it is taken: nothing is overwritten.
-fn free_name(dir: &Path, name: &std::ffi::OsStr) -> PathBuf {
+/// `name` in `dir`, or "name (2).ext" and on if it is taken by something else: nothing is
+/// overwritten, and a file that already holds `bytes` is that file, not a second copy.
+fn free_name(dir: &Path, name: &std::ffi::OsStr, bytes: &[u8]) -> PathBuf {
     let first = dir.join(name);
     let (stem, ext) = (
         first.file_stem().map(|s| s.to_string_lossy().to_string()).unwrap_or_default(),
@@ -558,7 +564,7 @@ fn free_name(dir: &Path, name: &std::ffi::OsStr) -> PathBuf {
     );
     let mut dest = first;
     let mut n = 2;
-    while dest.exists() {
+    while dest.exists() && (bytes.is_empty() || !std::fs::read(&dest).is_ok_and(|b| b == bytes)) {
         dest = dir.join(format!("{stem} ({n}){ext}"));
         n += 1;
     }
@@ -606,7 +612,18 @@ async fn index_sources(db: &SqlitePool, http: &reqwest::Client, project_id: &str
     }
     let summary = crate::knowledge::index_project(db, http, project_id).await?;
     crate::knowledge::watcher::resync().await;
-    let failed = failures_of(&summary.errors, added);
+    let mut failed = failures_of(&summary.errors, added);
+    // Empty, ignored or over the size limit: the run passes it by without a word.
+    for name in added {
+        let read: bool = sqlx::query_scalar("SELECT EXISTS(SELECT 1 FROM kb_documents WHERE project_id = ?1 AND path = ?2)")
+            .bind(project_id)
+            .bind(name)
+            .fetch_one(db)
+            .await?;
+        if !read && failures_of(&failed, std::slice::from_ref(name)).is_empty() {
+            failed.push(format!("{name}: nothing in it can be searched (empty, not text, ignored by the folder, or over 2 MB)"));
+        }
+    }
     if failed.is_empty() {
         Ok(())
     } else {
@@ -655,9 +672,11 @@ pub async fn add_uploaded_sources(
     let dir = source_dir(db, app, project_id).await?;
     let mut saved = Vec::new();
     for (name, bytes) in named {
-        let dest = free_name(&dir, &name);
-        std::fs::write(&dest, bytes)
-            .map_err(|e| AppError::Invalid(format!("couldn't save {}: {e}", dest.display())))?;
+        let dest = free_name(&dir, &name, &bytes);
+        if !dest.exists() {
+            std::fs::write(&dest, bytes)
+                .map_err(|e| AppError::Invalid(format!("couldn't save {}: {e}", dest.display())))?;
+        }
         saved.push(dest.file_name().map(|n| n.to_string_lossy().to_string()).unwrap_or_default());
     }
     index_sources(db, http, project_id, &saved).await?;
@@ -769,8 +788,8 @@ mod tests {
         assert!(slug(&"word ".repeat(40)).len() <= 60);
         let dir = tempfile::tempdir().unwrap();
         std::fs::write(dir.path().join("tides.md"), "x").unwrap();
-        assert_eq!(free_name(dir.path(), "tides.md".as_ref()), dir.path().join("tides (2).md"));
-        assert_eq!(free_name(dir.path(), "new.md".as_ref()), dir.path().join("new.md"));
+        assert_eq!(free_name(dir.path(), "tides.md".as_ref(), b"y"), dir.path().join("tides (2).md"));
+        assert_eq!(free_name(dir.path(), "new.md".as_ref(), b"y"), dir.path().join("new.md"));
     }
 
     fn s(v: &[&str]) -> Vec<String> {
@@ -879,5 +898,32 @@ mod tests {
         store_identity(&db, &now, "Garden Planner", &model).await.unwrap();
         let now = load_project(&db, "p").await.unwrap();
         assert_eq!((now.name.as_str(), now.accent_color.as_deref()), ("Garden Planner", Some("#445566")));
+    }
+
+    #[test]
+    fn the_same_file_added_again_takes_its_own_place() {
+        let dir = tempfile::tempdir().unwrap();
+        std::fs::write(dir.path().join("a.md"), "one").unwrap();
+        let name = std::ffi::OsStr::new("a.md");
+        assert_eq!(free_name(dir.path(), name, b"one"), dir.path().join("a.md"));
+        assert_eq!(free_name(dir.path(), name, b"two"), dir.path().join("a (2).md"), "nothing is overwritten");
+    }
+
+    #[tokio::test]
+    async fn an_added_file_that_cannot_be_searched_is_said_so() {
+        let dir = tempfile::tempdir().unwrap();
+        let db = sqlx::sqlite::SqlitePoolOptions::new().max_connections(1).connect("sqlite::memory:").await.unwrap();
+        crate::db::MIGRATOR.run(&db).await.unwrap();
+        sqlx::query("INSERT INTO projects (id, name, directory, created_at, updated_at) VALUES ('p', 'p', ?1, 0, 0)")
+            .bind(dir.path().to_string_lossy().to_string()).execute(&db).await.unwrap();
+        std::fs::write(dir.path().join("ok.md"), "text").unwrap();
+        std::fs::write(dir.path().join("empty.md"), "").unwrap();
+        std::fs::write(dir.path().join("big.txt"), "x ".repeat(1_100_000)).unwrap();
+        let http = reqwest::Client::new();
+        index_sources(&db, &http, "p", &["ok.md".into()]).await.unwrap();
+        for name in ["empty.md", "big.txt"] {
+            let e = index_sources(&db, &http, "p", &[name.into()]).await.unwrap_err().to_string();
+            assert!(e.contains(name), "{e}");
+        }
     }
 }
