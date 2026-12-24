@@ -162,7 +162,7 @@ export function FilesPanel({ chatId }: { chatId: string }) {
             <IconButton title="Look for changes" onClick={() => refresh("all")}>
               <RefreshCw size={11} />
             </IconButton>
-            <IconButton title="Open in the file manager" onClick={() => api.openPath(treeRoot).catch(console.warn)}>
+            <IconButton title="Open in the file manager" onClick={() => api.openPath(treeRoot).catch(reportError("Couldn't open the folder"))}>
               <ExternalLink size={11} />
             </IconButton>
           </div>

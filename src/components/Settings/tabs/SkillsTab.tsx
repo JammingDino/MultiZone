@@ -11,6 +11,7 @@ import { open } from "@tauri-apps/plugin-dialog";
 import { useApp } from "@/store/app";
 import * as api from "@/lib/tauri";
 import { saveTextFile } from "@/lib/saveFile";
+import { fileSlug } from "@/lib/exportText";
 import { type SkillSeed, serializeSkill, parseSkill } from "@/lib/skillFile";
 import type { Skill, SkillPack } from "@/lib/types";
 import { PRIMARY_ACTION } from "@/lib/chrome";
@@ -441,7 +442,7 @@ function SkillEditor({
   } : null, [name, description, content, enabled]);
 
   async function onExport() {
-    const slug = name.trim().toLowerCase().replace(/[^a-z0-9]+/g, "-").replace(/(^-|-$)/g, "") || "skill";
+    const slug = fileSlug(name, "skill");
     // Emit name/description as YAML frontmatter so a skill exported here
     // round-trips intact through importFile() on another machine — previously
     // only `content` was written and the description was lost on import.

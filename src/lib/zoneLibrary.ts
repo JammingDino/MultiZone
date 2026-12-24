@@ -9,6 +9,7 @@ import * as api from "@/lib/tauri";
 import type { LibraryEntry, Zone } from "@/lib/types";
 import { DEFAULT_ZONES, curatedId } from "@/lib/defaultZones";
 import { asEffort } from "@/lib/thinkingPicker";
+import { fileSlug } from "@/lib/exportText";
 import { importedFrom, notAZone } from "@/lib/zoneFile";
 import { importedApprovals, parseApprovals } from "@/lib/approvals";
 
@@ -106,7 +107,7 @@ export async function exportZoneJson(zone: Zone): Promise<boolean> {
     // Its approval rules travel too (CN, CH 1), as an object; null when it overrides nothing.
     approvals: zone.approvals ? parseApprovals(zone.approvals) : null,
   };
-  const slug = zone.name.trim().toLowerCase().replace(/[^a-z0-9]+/g, "-").replace(/(^-|-$)/g, "") || "zone";
+  const slug = fileSlug(zone.name, "zone");
   return saveTextFile(`${slug}.json`, JSON.stringify(data, null, 2), [
     { name: "JSON", extensions: ["json"] },
   ]);

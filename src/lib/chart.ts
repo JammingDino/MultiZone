@@ -16,6 +16,7 @@
  * pattern, a marker shape and a fill texture as well as a hue — which is not
  * something a general-purpose library does for us.
  */
+import { safeColour } from "./color.ts";
 
 // ─── Theme ───────────────────────────────────────────────────────────────────
 
@@ -98,7 +99,8 @@ const SERIES_MARKER = [
 type MarkerShape = (typeof SERIES_MARKER)[number];
 
 export function seriesColor(theme: ChartTheme, index: number, override?: string): string {
-  if (override) return override;
+  const own = safeColour(override);
+  if (own) return own;
   if (index === 0) return theme.accent;
   return SERIES_HUES[theme.mode][index % SERIES_HUES[theme.mode].length];
 }

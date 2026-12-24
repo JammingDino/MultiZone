@@ -26,6 +26,8 @@ import {
   Wrench,
   type LucideIcon,
 } from "lucide-react";
+import { closeFence, fileSlug, yamlValue as q } from "@/lib/exportText";
+import { safeColour } from "@/lib/color";
 import { mediaNote, parseFileAttachments, type FileAttachment } from "@/lib/attachmentParts";
 import type { Chat, ContentPart, Message, SessionEvent } from "@/lib/types";
 import { saveTextFile } from "@/lib/saveFile";
@@ -424,18 +426,6 @@ function fmtIso(ms: number): string {
   return new Date(ms).toISOString();
 }
 
-/** Filesystem-safe slug from the chat title. */
-function slugify(title: string): string {
-  return (
-    title
-      .trim()
-      .toLowerCase()
-      .replace(/[^a-z0-9]+/g, "-")
-      .replace(/(^-|-$)/g, "")
-      .slice(0, 60) || "chat"
-  );
-}
-
 // ─── Markdown ───────────────────────────────────────────────────────────────
 
 /** Build the full Markdown document (frontmatter + message blocks). */
@@ -443,8 +433,6 @@ export function buildChatMarkdown(data: ExportChatData): string {
   const { chat } = data;
   const fm: string[] = ["---"];
   const yaml = (k: string, v: string) => `${k}: ${v}`;
-  // Quote values that could confuse a YAML parser.
-  const q = (v: string) => (/[:#\[\]{}&*!|>'"%@`]/.test(v) ? JSON.stringify(v) : v);
   fm.push(yaml("title", q(chat.title || "Untitled chat")));
   fm.push(yaml("chat_id", chat.id));
   if (data.zoneName) fm.push(yaml("zone", q(data.zoneName)));
@@ -563,7 +551,7 @@ function conversationMarkdown(
       ? ` → ${voices.responder}`
       : "";
     body.push(`${heading(depth)} ${who}${arrow} · ${fmtDate(m.timestamp)}`, "");
-    if (m.text) body.push(escapeTurnHeaders(m.text), "");
+    if (m.text) body.push(closeFence(escapeTurnHeaders(m.text)), "");
     else if (m.subchats.length) {
       // A step that only delegated says nothing of its own; without this the
       // heading sits above the nested section with no explanation of why.
@@ -618,7 +606,7 @@ function subchatMarkdown(
 
 /** Save the chat as a `.md` file, letting the user pick the destination. */
 export async function exportChatMarkdown(data: ExportChatData): Promise<void> {
-  await saveTextFile(`${slugify(data.chat.title)}.md`, buildChatMarkdown(data), [
+  await saveTextFile(`${fileSlug(data.chat.title, "chat")}.md`, buildChatMarkdown(data), [
     { name: "Markdown", extensions: ["md"] },
   ]);
 }
@@ -1431,8 +1419,11 @@ export async function buildChatPrintHtml(
   options: ExportOptions = DEFAULT_OPTIONS,
 ): Promise<string> {
   const p = PALETTE[theme.mode];
-  const accent = theme.accent || "#4f9cf9";
-  const family = theme.fontFamily?.trim() ? `"${theme.fontFamily.trim()}", ` : "";
+  const accent = safeColour(theme.accent) ?? "#4f9cf9";
+  // Both go into the document as they are, and a zone can come from someone else's file.
+  data = { ...data, zonesById: Object.fromEntries(Object.entries(data.zonesById).map(([id, z]) => [id, z && { ...z, accentColor: safeColour(z.accentColor) }])) };
+  const font = theme.fontFamily?.replace(/["\\<\r\n]/g, "").trim();
+  const family = font ? `"${font}", ` : "";
   const fontStack = `${family}-apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif`;
   const mono = `"JetBrains Mono", "Fira Code", Consolas, monospace`;
 

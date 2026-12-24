@@ -3,6 +3,9 @@
 import test from "node:test";
 import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
+import { seriesColor } from "../src/lib/chart.ts";
+import { safeColour } from "../src/lib/color.ts";
+import { closeFence, fileSlug, yamlValue } from "../src/lib/exportText.ts";
 import { indentGuides } from "../src/lib/indentGuides.ts";
 import { parse } from "../src/lib/zoneGuestSandbox.ts";
 
@@ -53,4 +56,30 @@ test("the file editor: Tab keeps undo and works on Windows line ends, and readin
 
 test("a PDF page far from the view gives its memory back", () => {
   assert.match(viewer, /if \(!near\) \{ canvas\.width = canvas\.height = 0; return; \}/);
+});
+
+test("a colour put into a chart or an export is a colour and nothing else", () => {
+  for (const c of ["#4f9cf9", "#abc", "tomato", "rgb(1, 2, 3)", "hsl(120 50% 40% / .5)".replace(" / .5", "")]) assert.equal(safeColour(c), c);
+  for (const c of ['red" x="1', "red;top:0", "a<b", "url(//x)", "", null]) assert.equal(safeColour(c), null);
+  const theme = { mode: "dark", accent: "#111111" };
+  assert.equal(seriesColor(theme, 0, "tomato"), "tomato");
+  assert.equal(seriesColor(theme, 0, 'red" x="1'), "#111111");
+  assert.match(src("lib/export.ts"), /const accent = safeColour\(theme\.accent\)[\s\S]{0,300}accentColor: safeColour\(z\.accentColor\)/);
+});
+
+test("exported text: names in any script, tags with a comma, an answer stopped inside a code block", () => {
+  assert.equal(fileSlug("  Release notes: v2! ", "chat"), "release-notes-v2");
+  assert.equal(fileSlug("東京の天気", "chat"), "東京の天気");
+  assert.equal(fileSlug("???", "chat"), "chat");
+  assert.equal(yamlValue("Trip plan"), "Trip plan");
+  for (const v of ["a, b", "two\nlines", "- x", "true", "2026", " x", "x "]) assert.equal(yamlValue(v), JSON.stringify(v));
+  assert.equal(closeFence("a\n```js\nlet x"), "a\n```js\nlet x\n```");
+  assert.equal(closeFence("````\n```\n"), "````\n```\n\n````");
+  for (const whole of ["```js\nx\n```", "plain", "~~~\n```\n~~~", "```one line```"]) assert.equal(closeFence(whole), whole);
+});
+
+test("exported steps: 119.7 s is two minutes, and a terminal step names the terminal only", () => {
+  const trace = src("lib/exportTrace.ts");
+  assert.match(trace, /const total = Math\.round\(ms \/ 1000\);[^\n]*\n\s*const mins = Math\.floor\(total \/ 60\);\s*const secs = total % 60;/);
+  assert.match(trace, /if \(!desc\.subject && !name\.startsWith\("terminal_"\)\) desc\.subject = genericSubject\(args\);/);
 });
