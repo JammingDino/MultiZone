@@ -383,10 +383,10 @@ mod tests {
     async fn on_request_holds_every_agent_tool_back_and_keeps_the_rest() {
         let pool = pool().await;
         let z = zone(r#"{"agents":"on_request"}"#, false);
-        assert_eq!(names(&pool, "c1", &z).await, vec!["read_file"]);
+        assert_eq!(names(&pool, "c-unasked", &z).await, vec!["read_file"]);
         // Automatic, and a zone that says nothing under the default, keep all.
-        assert_eq!(names(&pool, "c1", &zone(r#"{"agents":"auto"}"#, false)).await.len(), tools().len());
-        assert_eq!(names(&pool, "c1", &zone("{}", false)).await.len(), tools().len());
+        assert_eq!(names(&pool, "c-unasked", &zone(r#"{"agents":"auto"}"#, false)).await.len(), tools().len());
+        assert_eq!(names(&pool, "c-unasked", &zone("{}", false)).await.len(), tools().len());
     }
 
     #[tokio::test]
