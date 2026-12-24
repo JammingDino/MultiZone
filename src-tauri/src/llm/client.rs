@@ -29,6 +29,9 @@ fn set_thinking(req: &mut ChatRequest, shape: Option<crate::llm::thinking::Contr
     ask.style = shape;
 }
 
+/// How long a batch of embeddings may take: 64 passages on a slow computer are minutes at most.
+const EMBED_TIMEOUT: Duration = Duration::from_secs(if cfg!(test) { 2 } else { 300 });
+
 /// Base URLs that rejected `stream_options`. Asking for token counts is not
 /// worth a failed turn, but neither is paying a wasted round trip on every
 /// single request to a provider that has already said no once.
@@ -91,11 +94,11 @@ fn backoff_delay(attempt: u32, jitter: f64) -> Duration {
 /// A cheap jitter source. No `rand` in the tree, and spreading retries needs
 /// unpredictability of milliseconds, not cryptographic quality.
 fn jitter() -> f64 {
-    let nanos = std::time::SystemTime::now()
+    let micros = std::time::SystemTime::now()
         .duration_since(std::time::UNIX_EPOCH)
-        .map(|d| d.subsec_nanos())
+        .map(|d| d.subsec_micros()) // not nanos: macOS counts whole microseconds, so their last three digits are always 0
         .unwrap_or(0);
-    (nanos % 1_000) as f64 / 1_000.0
+    (micros % 1_000) as f64 / 1_000.0
 }
 
 /// Is this worth trying again? A 429 or a 5xx is the provider saying "not now";
@@ -284,7 +287,8 @@ impl<'a> LlmClient<'a> {
         }
 
         let body = EmbeddingRequest { model, input: inputs };
-        let http_req = self.http.post(self.url("/embeddings")).json(&body);
+        // Every index run waits its turn behind this one: a server that takes the call and never answers must not hold them all.
+        let http_req = self.http.post(self.url("/embeddings")).json(&body).timeout(EMBED_TIMEOUT);
         let res = self.auth(http_req).send().await?;
         if !res.status().is_success() {
             let status = res.status();
@@ -295,6 +299,10 @@ impl<'a> LlmClient<'a> {
         // Providers should return embeddings in input order, but sort by the
         // echoed index defensively so chunk N always maps to vector N.
         resp.data.sort_by_key(|d| d.index);
+        // One short, every text after the gap would be stored under its neighbour's vector.
+        if resp.data.len() != inputs.len() {
+            return Err(AppError::Provider(format!("embeddings: {} came back for {} texts", resp.data.len(), inputs.len())));
+        }
         Ok(resp.data.into_iter().map(|d| d.embedding).collect())
     }
 
@@ -419,6 +427,9 @@ impl<'a> LlmClient<'a> {
     ) -> Result<reqwest::Response, (Option<reqwest::StatusCode>, Option<Duration>, AppError)> {
         let key = (self.base_url.clone(), req.model.clone());
         let mut req = self.prepared(req);
+        // Kept once a request without them goes through: one refused for something else (too long for the model, a name
+        // it doesn't know) went on being refused, and thinking and token counts stayed off for that model until a restart.
+        let (mut no_usage, mut shape) = (false, None);
 
         loop {
             let has_usage = req.stream_options.is_some();
@@ -426,7 +437,15 @@ impl<'a> LlmClient<'a> {
                 || req.chat_template_kwargs.is_some()
                 || !req.thinking_extra.is_empty();
             match self.post_stream(&req).await {
-                Ok(res) => return Ok(res),
+                Ok(res) => {
+                    if let (Some(shape), Ok(mut map)) = (shape, thinking_learned().lock()) {
+                        map.insert(key, shape);
+                    }
+                    if let (true, Ok(mut set)) = (no_usage, no_stream_options().lock()) {
+                        set.insert(self.base_url.clone());
+                    }
+                    return Ok(res);
+                }
                 // Only an "I don't understand this request" answer is evidence
                 // about a field. A bad key, a rate limit or a provider outage
                 // says nothing about them, and retrying those would double
@@ -451,9 +470,7 @@ impl<'a> LlmClient<'a> {
                             req.model,
                         );
                         if req.thinking_ask.is_some() {
-                            if let Ok(mut map) = thinking_learned().lock() {
-                                map.insert(key.clone(), next);
-                            }
+                            shape = Some(next);
                         }
                         set_thinking(&mut req, next);
                     } else {
@@ -461,9 +478,7 @@ impl<'a> LlmClient<'a> {
                             "{} refused stream_options ({body}); retrying without usage reporting",
                             self.base_url,
                         );
-                        if let Ok(mut set) = no_stream_options().lock() {
-                            set.insert(self.base_url.clone());
-                        }
+                        no_usage = true;
                         req.stream_options = None;
                     }
                 }
@@ -594,6 +609,37 @@ mod tests {
             }).await;
             assert!(r.is_err() && tries.into_inner() == 0, "{base}");
         }
+    }
+
+    /// A message too long for the model is refused whatever fields it carries: the next one still asks for thinking and counts.
+    #[tokio::test]
+    async fn a_refusal_for_another_reason_turns_nothing_off() {
+        use axum::{http::StatusCode, response::IntoResponse, routing::post, Json};
+        let app = axum::Router::new().route("/v1/chat/completions", post(|Json(b): Json<serde_json::Value>| async move {
+            let has = |k: &str| b.get(k).is_some();
+            match b["model"].as_str().unwrap() {
+                "long" => (StatusCode::BAD_REQUEST, "context length exceeded").into_response(),
+                "plain" if has("stream_options") || has("reasoning_effort") => (StatusCode::BAD_REQUEST, "unknown field").into_response(),
+                _ => "data: [DONE]\n\n".into_response(),
+            }
+        }));
+        let l = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let base = format!("http://{}/v1", l.local_addr().unwrap());
+        tokio::spawn(async move { axum::serve(l, app).await.unwrap() });
+        let http = reqwest::Client::new();
+        let client = LlmClient::new(&http, &base, None);
+        let ask = crate::llm::thinking::Ask { enabled: true, level: "high".into(), style: crate::llm::thinking::Control::Effort, family: "hosted model" };
+        let req = |model: &str| ChatRequest {
+            model: model.into(), messages: vec![], temperature: None, max_tokens: None, top_p: None, tools: None, tool_choice: None,
+            reasoning_effort: Some("high".into()), chat_template_kwargs: None, thinking_extra: Default::default(), thinking_ask: Some(ask.clone()),
+            stream_options: Some(serde_json::json!({ "include_usage": true })), stream: true,
+        };
+        assert!(client.chat_stream(&req("long"), &|_, _, _| false).await.is_err());
+        let next = client.prepared(&req("long"));
+        assert!(next.reasoning_effort.is_some() && next.stream_options.is_some(), "nothing was learned from it");
+        assert!(client.chat_stream(&req("plain"), &|_, _, _| false).await.is_ok());
+        let next = client.prepared(&req("plain"));
+        assert!(next.reasoning_effort.is_none() && next.stream_options.is_none(), "what the provider really refuses is not sent again");
     }
 
     #[test]

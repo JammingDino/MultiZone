@@ -256,7 +256,8 @@ impl Translator {
         let mut out = Vec::new();
 
         match kind {
-            "response.output_text.delta" => {
+            // A refusal is what it says to the user: left out, the answer was empty and was asked for again.
+            "response.output_text.delta" | "response.refusal.delta" => {
                 if let Some(d) = s("delta") {
                     out.push(delta_chunk(
                         StreamDelta {
@@ -361,7 +362,7 @@ impl Translator {
             "response.completed" | "response.incomplete" => {
                 let resp = data.get("response").cloned().unwrap_or(Value::Null);
                 let finish = if kind == "response.incomplete" {
-                    "length"
+                    if resp.pointer("/incomplete_details/reason") == Some(&json!("content_filter")) { "content_filter" } else { "length" }
                 } else if self.any_tool {
                     "tool_calls"
                 } else {
@@ -411,9 +412,12 @@ pub fn response(v: &Value) -> ChatResponse {
                     .into_iter()
                     .flatten()
                 {
-                    if c.get("type").and_then(|t| t.as_str()) == Some("output_text") {
-                        text.push_str(c.get("text").and_then(|t| t.as_str()).unwrap_or(""));
-                    }
+                    let said = match c.get("type").and_then(|t| t.as_str()) {
+                        Some("output_text") => c.get("text"),
+                        Some("refusal") => c.get("refusal"),
+                        _ => None,
+                    };
+                    text.push_str(said.and_then(|t| t.as_str()).unwrap_or(""));
                 }
             }
             Some("function_call") => tool_calls.push(ToolCall {
@@ -647,6 +651,17 @@ mod tests {
                 .as_deref(),
             Some("{}")
         );
+    }
+
+    #[test]
+    fn a_refusal_is_the_answer_and_a_filter_is_not_a_length() {
+        let mut t = Translator::default();
+        let said = t.translate(&json!({ "type": "response.refusal.delta", "delta": "I can't help with that." })).unwrap();
+        assert_eq!(said[0].choices[0].delta.content.as_deref(), Some("I can't help with that."));
+        let end = t.translate(&json!({ "type": "response.incomplete", "response": { "incomplete_details": { "reason": "content_filter" } } })).unwrap();
+        assert_eq!(end[0].choices[0].finish_reason.as_deref(), Some("content_filter"));
+        let whole = response(&json!({ "output": [{ "type": "message", "content": [{ "type": "refusal", "refusal": "No." }] }] }));
+        assert!(matches!(&whole.choices[0].message.content, Some(MessageContent::Text(t)) if t == "No."));
     }
 
     #[test]
