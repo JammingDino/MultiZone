@@ -3071,16 +3071,27 @@ async fn rebuild_history(db: &SqlitePool, chat_id: &str, zone: &Zone, beside: &B
 }
 
 /// A server may give its calls no id, or the same one every time ("call_0"). A result is matched to its call by it, in the
-/// request and in the chat, so such a call gets one of its own.
-fn own_ids(calls: &mut [crate::llm::types::ToolCall], before: &[ChatMessage]) {
-    let mut used: std::collections::HashSet<String> =
-        before.iter().flat_map(|m| m.tool_calls.iter().flatten()).map(|c| c.id.clone()).collect();
+/// request and in the chat, so such a call gets one of its own. `used`: every id of the chat, those no request holds any
+/// more (it was condensed, another zone's) too.
+fn own_ids(calls: &mut [crate::llm::types::ToolCall], used: &mut std::collections::HashSet<String>) {
     for c in calls {
         if c.id.is_empty() || used.contains(&c.id) {
             c.id = format!("call_{}", new_id());
         }
         used.insert(c.id.clone());
     }
+}
+
+async fn call_ids(db: &SqlitePool, chat_id: &str) -> std::collections::HashSet<String> {
+    let ids: Vec<Option<String>> = sqlx::query_scalar(
+        "SELECT json_extract(c.value, '$.id') FROM messages m, json_each(CASE WHEN json_valid(m.tool_calls) THEN m.tool_calls ELSE '[]' END) c
+          WHERE m.chat_id = ?1 AND m.tool_calls IS NOT NULL",
+    )
+    .bind(chat_id)
+    .fetch_all(db)
+    .await
+    .unwrap_or_default();
+    ids.into_iter().flatten().collect()
 }
 
 fn push_system_note(api_messages: &mut Vec<ChatMessage>, text: String) {
@@ -3703,6 +3714,10 @@ async fn run_participant_turn_inner(
     // Tools whose schema and example this turn already sent after a bad call.
     let mut schema_shown: std::collections::HashSet<String> = std::collections::HashSet::new();
     let mut rescued_calls = 0usize;
+    // The ids of the chat's calls, read at the turn's first call.
+    let mut used_ids: Option<std::collections::HashSet<String>> = None;
+    // Whether this turn has said that the model's own server had no room for all of it.
+    let mut told_no_room = false;
     // Whether this turn has already spent its one fallback zone (0.14.1).
     let mut used_fallback = routed_to_fallback;
     // Overflow recovery (0.18): a provider refusing the request as too long is
@@ -4180,8 +4195,12 @@ async fn run_participant_turn_inner(
         }
         agg
         };
-        if replaying.is_none() && !cli {
-            own_ids(&mut agg.tool_calls, &api_messages);
+        if replaying.is_none() && !cli && !agg.tool_calls.is_empty() {
+            let used = match &mut used_ids {
+                Some(used) => used,
+                none => none.insert(call_ids(&ctx.db, chat_id).await),
+            };
+            own_ids(&mut agg.tool_calls, used);
         }
         // A reply cut off by the reply guard may hold a call whose arguments
         // were still arriving; it is never run.
@@ -6970,11 +6989,21 @@ mod tests {
             call_type: "function".into(),
             function: crate::llm::types::FunctionCall { name: "read".into(), arguments: "{}".into() },
         };
-        let before = [ChatMessage { role: "assistant".into(), content: None, tool_calls: Some(vec![call("call_0")]), tool_call_id: None, name: None }];
+        let mut used = std::collections::HashSet::from(["call_0".to_string()]);
         let mut calls = vec![call("call_0"), call("new"), call(""), call(""), call("new")];
-        own_ids(&mut calls, &before);
+        own_ids(&mut calls, &mut used);
         let ids: std::collections::HashSet<&str> = calls.iter().map(|c| c.id.as_str()).collect();
         assert!(ids.len() == 5 && !ids.contains("call_0") && !ids.contains("") && calls[1].id == "new", "{ids:?}");
+    }
+
+    // T327: some servers call every first call "call_0". One that was condensed away is in no request, and still in the chat.
+    #[tokio::test]
+    async fn a_calls_id_is_new_to_the_whole_chat() {
+        let pool = pool_with_two_zones("parallel").await;
+        for (id, calls) in [("a1", r#"[{"id":"call_0","type":"function","function":{"name":"read","arguments":"{}"}}]"#), ("u1", "not json")] {
+            sqlx::query("UPDATE messages SET tool_calls = ?1 WHERE id = ?2").bind(calls).bind(id).execute(&pool).await.unwrap();
+        }
+        assert_eq!(call_ids(&pool, "c1").await, ["call_0".to_string()].into());
     }
 
     /// An attached file is stored as hidden text, a kind of part no provider knows: with several zones it went out as it was.
