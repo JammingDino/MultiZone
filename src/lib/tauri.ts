@@ -2,7 +2,7 @@
 // directly; they are now the transport, which is those two functions on the
 // desktop and HTTP + SSE when this window is a remote for one. Every binding
 // below is unchanged — that was the point of there being a single seam.
-import { invoke, invokeJson, listen, isRemote, THIS_WINDOW, type UnlistenFn } from "@/lib/remote/transport";
+import { invoke, invokeJson, listen, isRemote, isLocalBrowser, currentSession, THIS_WINDOW, type UnlistenFn } from "@/lib/remote/transport";
 import { convertFileSrc, invoke as shellInvoke, isTauri } from "@tauri-apps/api/core";
 import { noteLocalSend } from "@/lib/stickToBottom";
 import { plainGoal } from "@/lib/goals";
@@ -901,7 +901,6 @@ export const openPath = async (path: string): Promise<void> => {
  * the file in its folder, not by launching whatever app owns the extension.
  */
 export const revealPath = (path: string) => invoke<void>("reveal_path", { path });
-/** Let the viewer load `path` over `mzfile` (see `previewUrl`): it serves only what the window opened. */
 /** Print a page that runs no scripts from a window of its own, where a page's print() is ignored (`pagePrintWorks`). On
  *  this device always, never the paired computer: a phone's print screen is where "Save as PDF" is. */
 export const printHtml = (html: string, title: string) => shellInvoke<void>("print_html", { html, title });
@@ -909,10 +908,6 @@ export const printHtml = (html: string, title: string) => shellInvoke<void>("pri
 export const printsOnPhone = () => isTauri() && /Android/.test(navigator.userAgent);
 /** Whether a page's own print() opens a print dialog here: not in the Mac's window (WKWebView) or the phone app, yes in a browser. */
 export const pagePrintWorks = () => !isTauri() || !/Mac|Android/.test(navigator.userAgent);
-/** In a browser tab on this machine it answers the URL to load `path` from instead (`/api/local/file/…`). */
-export const allowPreview = (path: string, project?: string | null) =>
-  invoke<string | null>("allow_preview", { path, project: project ?? null });
-
 /** Not for an edit sent again: that is `replaces` on {@link sendMessage}, which keeps them if the send is refused. */
 export const deleteMessagesFrom = (chatId: string, messageId: string) =>
   invoke<void>("delete_messages_from", { chatId, messageId });
@@ -1083,25 +1078,26 @@ export const onChatPathsChanged = (fn: (chatId: string | null) => void): Promise
 /**
  * A URL the webview can load a local file from, via the app's `mzfile` scheme
  * (0.17.9) — so an HTML report's relative `src`/`href` find the files beside
- * it. Null on a remote window, which has no such scheme and gets a `srcdoc`.
+ * it: `project` is the folder of the project it is opened from, which it may
+ * load from as a whole. Null on a remote window, which has no such scheme and
+ * gets a `srcdoc`, and when the file can't be read.
  *
- * Built by hand rather than with `convertFileSrc(path, "mzfile")`, which
- * percent-encodes the slashes: to the URL parser that is one long segment,
- * and a `chart.png` next to it would resolve to the root. Only the host part
- * is taken from it (`http://mzfile.localhost` on Windows and Android,
- * `mzfile://localhost` elsewhere); the path keeps its slashes and each
- * segment is encoded on its own.
+ * The backend gives the link for this file (`preview.rs`) and serves nothing
+ * without one. Only the host part comes from `convertFileSrc`
+ * (`http://mzfile.localhost` on Windows and Android, `mzfile://localhost`
+ * elsewhere): it would percent-encode the link's slashes, and a `chart.png`
+ * next to the file would resolve to the root.
  */
-export function previewUrl(path: string): string | null {
-  if (isRemote()) return null;
-  let base: string;
+export async function previewUrl(path: string, project?: string | null): Promise<string | null> {
+  if (isRemote() && !isLocalBrowser()) return null;
   try {
-    base = convertFileSrc("x", "mzfile").replace(/x$/, "");
+    const link = await invoke<string | null>("allow_preview", { path, project: project ?? null });
+    if (!link) return null;
+    // A browser tab on this machine is answered with a URL of the API's own (`/api/local/file/…`).
+    return isLocalBrowser() ? `${currentSession()?.baseUrl ?? ""}${link}` : convertFileSrc("x", "mzfile").replace(/x$/, "") + link;
   } catch {
     return null;
   }
-  const segments = path.replace(/\\/g, "/").split("/").map((s) => encodeURIComponent(s));
-  return base + segments.join("/").replace(/^\/+/, "");
 }
 
 // The agent's browser (docs/BROWSER.md).

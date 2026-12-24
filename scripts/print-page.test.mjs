@@ -105,3 +105,14 @@ test("a chat too long for one PDF page is cut into even ones, each one a reader 
     assert.ok(tall(px) * Math.ceil(px / (19_200 * 0.95)) >= px);
   }
 });
+
+test("the window loads a file by the link it is given, and has none for one it can't open", async () => {
+  const { m } = await load(`export { previewUrl } from "@/lib/tauri";`, { ua: MAC });
+  const asked = [];
+  let link = "tok/site/my%20report.html";
+  Object.assign(globalThis.__TAURI_INTERNALS__, { convertFileSrc: (p, s) => `${s}://localhost/${encodeURIComponent(p)}`, invoke: async (cmd, args) => { asked.push([cmd, args]); return link; } });
+  assert.equal(await m.previewUrl("/p/site/my report.html", "/p"), "mzfile://localhost/tok/site/my%20report.html");
+  assert.deepEqual(asked, [["allow_preview", { path: "/p/site/my report.html", project: "/p" }]]);
+  link = null;
+  assert.equal(await m.previewUrl("/p/gone.html"), null);
+});
