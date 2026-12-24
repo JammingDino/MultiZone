@@ -1,6 +1,6 @@
 import { mayReachWeb, pictureRules, showOnce, usePictureRules, wasShown } from "@/lib/webPictures";
 import { HeldBack } from "./WebPicture";
-import { useCallback, useEffect, useId, useMemo, useRef, useState } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { contentKey, useKept } from "@/lib/kept";
 import { createPortal } from "react-dom";
 import type { Mermaid } from "mermaid";
@@ -143,6 +143,7 @@ function initializeMermaid(mermaid: Mermaid) {
   });
 }
 
+let drawings = 0;
 let initialized = false;
 let lastThemeKey = "";
 
@@ -262,8 +263,6 @@ export function MermaidBlock({
   onRenderError?: () => void;
   autoFix?: MermaidAutoFix;
 }) {
-  const reactId = useId();
-  const renderId = "mermaid-" + reactId.replace(/[^a-zA-Z0-9]/g, "");
   const [svg, setSvg] = useState<string>("");
   const [error, setError] = useState<string | null>(null);
   const [loading, setLoading] = useState(true);
@@ -376,6 +375,8 @@ export function MermaidBlock({
     }
 
     let cancelled = false;
+    // Never one used before: the same drawing in another tab has its id too, and Mermaid would draw into that one.
+    const renderId = `mermaid-${++drawings}`;
     // In new colours, the old drawing stays up until the new one is there.
     if (shown.current !== cleanSource) setLoading(true);
     setError(null);
@@ -404,7 +405,7 @@ export function MermaidBlock({
     return () => {
       cancelled = true;
     };
-  }, [cleanSource, originalSource, renderId, near, held, paint]);
+  }, [cleanSource, originalSource, near, held, paint]);
 
   if (repairing) {
     return <MermaidRepairingView />;
