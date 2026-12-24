@@ -283,9 +283,15 @@ mod tests {
         let (file, copy) = (dir.path().join("multizone.db"), dir.path().join(COPY));
         let db = older(dir.path()).await;
         sqlx::query("INSERT INTO chats (id, title, created_at, updated_at) VALUES ('sealed', ?1, 0, 0)").bind(crate::chat_lock::LOCKED_TITLE).execute(&db).await.unwrap();
+        sqlx::query("INSERT INTO chats (id, title, created_at, updated_at) VALUES ('noted', ?1, 0, 0)").bind(crate::chat_lock::LOCKED_TITLE).execute(&db).await.unwrap();
+        sqlx::query("INSERT INTO work_notes (id, session_id, author_chat_id, author_name, text, created_at) VALUES ('w', 'noted', 'noted', 'n', 'Secret plans', 0)").execute(&db).await.unwrap();
         make(&db, &file).await;
+        let made = std::fs::read(&copy).unwrap();
         forget_if_readable(&db, "sealed").await;
         assert!(copy.exists(), "it was encrypted there already");
+        forget_if_readable(&db, "noted").await;
+        assert!(!copy.exists(), "what its team wrote is readable in it");
+        std::fs::write(&copy, made).unwrap();
         forget_if_readable(&db, "c").await;
         assert!(!copy.exists());
     }

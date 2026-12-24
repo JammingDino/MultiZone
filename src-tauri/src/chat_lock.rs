@@ -56,6 +56,20 @@ use tauri::{AppHandle, Emitter, Manager, State};
 
 pub mod seal;
 
+/// What no key opens reads as that to a person and to a model; the rows keep what they have.
+pub fn say_unreadable(rows: &mut [crate::db::models::Message]) {
+    for m in rows {
+        if seal::is_sealed(&m.content) {
+            m.content = serde_json::json!([{ "type": "text", "text": "*This message couldn't be decrypted.*" }]).to_string();
+        }
+        for v in [&mut m.reasoning, &mut m.tool_calls] {
+            if v.as_deref().is_some_and(seal::is_sealed) {
+                *v = None;
+            }
+        }
+    }
+}
+
 /// PBKDF2-HMAC-SHA256 rounds — OWASP's 2023 figure. Stored in the hash, so
 /// raising it later only affects new passwords. The tests' are few, so they
 /// run in a debug build.
@@ -356,7 +370,8 @@ async fn seal_closed_with(db: &SqlitePool, busy: impl std::future::Future<Output
             .filter(|(_, r)| r.as_str() != root && shut.contains(r.as_str()) && keys.get(*r) == keys.get(root))
             .map(|(id, _)| id)
             .collect();
-        if let Err(e) = seal::seal_root(db, root, &same_key).await {
+        let other_key: Vec<&String> = locked.iter().filter(|(_, r)| keys.get(*r) != keys.get(root)).map(|(id, _)| id).collect();
+        if let Err(e) = seal::seal_root(db, root, &same_key, &other_key).await {
             tracing::warn!("chat lock: encrypting {root} failed, will retry: {e}");
         }
     }
@@ -1930,6 +1945,12 @@ mod tests {
         lock_with_app_password(&db, "wipelocked").await.unwrap();
         seal_closed(&db, &HashSet::new()).await;
         assert!(on_disk("wordwipelocked") < 10, "the locked chat's: {}", on_disk("wordwipelocked"));
+        // Encrypted by a version that left this table alone: what it says goes from the log too, not only from its row.
+        sqlx::query("INSERT INTO reviews (id, chat_id, turn_id, status, findings, created_at, updated_at) VALUES ('wipe-r', 'wipelocked', 't', 'issues', ?1, 0, 0)")
+            .bind("wordwipelocked ".repeat(500)).execute(&db).await.unwrap();
+        assert!(on_disk("wordwipelocked") >= 400);
+        seal_closed(&db, &HashSet::new()).await;
+        assert!(on_disk("wordwipelocked") < 10, "its review's: {}", on_disk("wordwipelocked"));
         assert!(crate::commands::chats::delete_row(&db, "wipegone").await.unwrap());
         crate::db::empty_log(&db).await;
         assert!(on_disk("wordwipegone") < 10, "the deleted chat's: {}", on_disk("wordwipegone"));
@@ -2066,6 +2087,8 @@ mod tests {
             assert!(unlock_as(&db, &me, "dmg", "one").await.unwrap());
             assert_eq!(left(|l| l["dmg"].unreadable), 2);
             kept().await;
+            let read = crate::commands::chats::read_messages(&db, "dmg", None).await.unwrap();
+            assert!(read[0].content.contains("couldn't be decrypted") && read[0].reasoning.as_deref().is_some_and(|r| r.contains(SECRET_WORD)));
             lock_as_asked(&db, "dmg", Some("two".into())).await.unwrap();
             seal_closed(&db, &HashSet::new()).await;
             // Closed, everything else under it is encrypted, so nothing under it can take another lock.
@@ -2216,6 +2239,62 @@ mod tests {
             assert!(clear(), "{id} has it open");
             close_everywhere(id);
         }
+        let _ = std::fs::remove_dir_all(dir);
+    }
+
+    /// Two locked chats with keys of their own that use the same files: each ends up with its own, and reads them.
+    #[tokio::test]
+    async fn files_shared_under_two_different_locks_are_encrypted_for_each() {
+        let (db, dir) = enc_pool("two").await;
+        set_app_password(&db, None, Some("app-pw".into())).await.unwrap();
+        for (id, file) in [("att-b-text", "notes.txt"), ("att-b-pdf", "pdf")] {
+            sqlx::query("INSERT INTO attachments (id, chat_id, file_name, file_type, storage_path, created_at) VALUES (?1, 'b', 'n', 'text', ?2, 0)")
+                .bind(id).bind(dir.join(file).to_string_lossy().to_string()).execute(&db).await.unwrap();
+        }
+        fn files(dir: &std::path::Path) -> Vec<Vec<u8>> {
+            std::fs::read_dir(dir).unwrap().flat_map(|e| { let p = e.unwrap().path(); if p.is_dir() { files(&p) } else { vec![std::fs::read(p).unwrap()] } }).collect()
+        }
+        let texts = |chat: &'static str| {
+            let db = db.clone();
+            async move {
+                let paths: Vec<String> = sqlx::query_scalar("SELECT storage_path FROM attachments WHERE IFNULL(chat_id, substr(message_id, 3)) LIKE ?1 || '%'").bind(chat).fetch_all(&db).await.unwrap();
+                let mut all: Vec<Vec<u8>> = paths.iter().flat_map(|p| { let p = std::path::Path::new(p); if p.is_dir() { files(p) } else { vec![std::fs::read(p).unwrap()] } }).collect();
+                all.sort();
+                all
+            }
+        };
+        let (one, other) = (texts("two").await, texts("b").await);
+        lock_with_app_password(&db, "two").await.unwrap();
+        lock_with_app_password(&db, "b").await.unwrap();
+        for _ in 0..2 {
+            seal_closed(&db, &HashSet::new()).await;
+        }
+        assert!(!files(&dir).iter().any(|f| f.windows(SECRET_WORD.len()).any(|w| w == SECRET_WORD.as_bytes())));
+        for (id, was) in [("two", one), ("b", other)] {
+            assert!(unlock_as(&db, &Holder::Device("two-phone".into()), id, "app-pw").await.unwrap());
+            assert_eq!(texts(id).await, was, "{id} reads what it did");
+        }
+        for id in ["two", "b"] {
+            close_everywhere(id);
+        }
+        let _ = std::fs::remove_dir_all(dir);
+    }
+
+    /// A locked chat's files are deleted with it, also while it is open; one that another chat uses is not.
+    #[tokio::test]
+    async fn deleting_a_locked_chat_deletes_the_files_only_it_uses() {
+        let (db, dir) = enc_pool("del").await;
+        set_app_password(&db, None, Some("app-pw".into())).await.unwrap();
+        lock_with_app_password(&db, "del").await.unwrap();
+        let (shared, own, free) = (dir.join("shared.txt"), dir.join("own.txt"), dir.join("free.txt"));
+        for (id, chat, file) in [("d1", "del", &shared), ("d2", "b", &shared), ("d3", "del", &own), ("d4", "b", &free)] {
+            std::fs::write(file, SECRET_WORD).unwrap();
+            sqlx::query("INSERT INTO attachments (id, chat_id, file_name, file_type, storage_path, created_at) VALUES (?1, ?2, 'n', 'text', ?3, 0)")
+                .bind(id).bind(chat).bind(file.to_string_lossy().to_string()).execute(&db).await.unwrap();
+        }
+        assert!(crate::commands::chats::delete_row(&db, "del").await.unwrap());
+        assert!(!own.exists() && !dir.join("pdf").exists());
+        assert!(shared.exists() && dir.join("notes.txt").exists(), "another chat still uses them");
         let _ = std::fs::remove_dir_all(dir);
     }
 

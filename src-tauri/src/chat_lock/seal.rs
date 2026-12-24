@@ -294,7 +294,9 @@ fn replace(f: &Path, bytes: &[u8]) -> std::io::Result<()> {
         use std::io::Write;
         let mut w = std::fs::File::create(&tmp)?;
         #[cfg(unix)]
-        w.set_permissions(std::fs::metadata(f)?.permissions())?;
+        if let Ok(was) = std::fs::metadata(f) {
+            w.set_permissions(was.permissions())?;
+        }
         w.write_all(bytes)?;
         w.sync_all()?;
         std::fs::rename(&tmp, f)
@@ -406,21 +408,88 @@ type ChatRow = (String, String, Option<String>, Option<String>, Option<String>);
 
 /// Is anything of `?1` and what is under its lock in the clear (`?2`: the title of a locked chat)?
 pub fn readable_sql() -> String {
+    let quotes: String = QUOTES
+        .iter()
+        .map(|(table, members, cols)| {
+            let any = cols.iter().map(|c| plain_sql(c)).collect::<Vec<_>>().join(" OR ");
+            format!(" OR EXISTS (SELECT 1 FROM {table} WHERE {members} AND ({any}))")
+        })
+        .collect();
     format!(
         "{MEMBERS} SELECT EXISTS (SELECT 1 FROM chats WHERE id IN t AND title != ?2)
-          OR EXISTS (SELECT 1 FROM messages WHERE chat_id IN t AND ({} OR {} OR {}))",
+          OR EXISTS (SELECT 1 FROM messages WHERE chat_id IN t AND ({} OR {} OR {})){quotes}",
         plain_sql("content"),
         plain_sql("reasoning"),
         plain_sql("tool_calls"),
     )
 }
 
+/// A file `root` shares only with other locked chats, some under another key: neither key can encrypt it for
+/// both, so `root` gets an encrypted copy of its own and leaves the file to them.
+async fn split_shared_files(db: &SqlitePool, root: &str, same_key: &[&String], other_key: &[&String], s: &Sealer) -> AppResult<()> {
+    let users = format!(
+        "SELECT 1 FROM attachments b WHERE b.storage_path = a.storage_path AND NOT IFNULL({}, 0)
+            AND COALESCE(b.chat_id, (SELECT chat_id FROM messages WHERE id = b.message_id), '')",
+        mine("b")
+    );
+    let paths: Vec<String> = sqlx::query_scalar(&format!(
+        "{MEMBERS} SELECT DISTINCT a.storage_path FROM attachments a WHERE {}
+           AND EXISTS ({users} IN (SELECT value FROM json_each(?2)))
+           AND NOT EXISTS ({users} NOT IN (SELECT value FROM json_each(?2) UNION SELECT value FROM json_each(?3)))",
+        mine("a"),
+    ))
+    .bind(root)
+    .bind(serde_json::to_string(other_key)?)
+    .bind(serde_json::to_string(same_key)?)
+    .fetch_all(db)
+    .await?;
+    for path in paths {
+        let (old, files) = (Path::new(&path), files_at(&path));
+        // Encrypted already: under whose key is not known here.
+        if files.is_empty() || files.iter().any(|f| is_sealed_file(f)) {
+            continue;
+        }
+        let ext = old.extension().map(|e| format!(".{}", e.to_string_lossy())).unwrap_or_default();
+        let new = old.with_file_name(format!("{}{ext}", crate::commands::new_id()));
+        let copy = || -> AppResult<()> {
+            if old.is_dir() {
+                std::fs::create_dir(&new)?;
+            }
+            for f in &files {
+                let mut out = FILE_MAGIC.to_vec();
+                out.extend(s.seal_bytes(&std::fs::read(f)?)?);
+                let to = if old.is_dir() { new.join(f.file_name().unwrap_or_default()) } else { new.clone() };
+                replace(&to, &out)?;
+            }
+            Ok(())
+        };
+        let done = match copy() {
+            Ok(()) => sqlx::query(&format!("{MEMBERS} UPDATE attachments AS a SET storage_path = ?2 WHERE a.storage_path = ?3 AND {}", mine("a")))
+                .bind(root)
+                .bind(new.to_string_lossy())
+                .bind(&path)
+                .execute(db)
+                .await
+                .map(drop)
+                .map_err(AppError::from),
+            Err(e) => Err(e),
+        };
+        if let Err(e) = done {
+            tracing::warn!("chat lock: could not encrypt a copy of {path}: {e}");
+            let _ = if old.is_dir() { std::fs::remove_dir_all(&new) } else { std::fs::remove_file(&new) };
+        }
+    }
+    Ok(())
+}
+
 /// Encrypt whatever of `root`'s data is still in the clear. Nothing to do for
 /// a root with no key yet (locked before 0.21, until its password is typed).
 /// `same_key`: the other closed chats whose lock has this key (a standalone copy and its source).
-pub async fn seal_root(db: &SqlitePool, root: &str, same_key: &[&String]) -> AppResult<()> {
+/// `other_key`: the locked chats, open or closed, whose lock has another.
+pub async fn seal_root(db: &SqlitePool, root: &str, same_key: &[&String], other_key: &[&String]) -> AppResult<()> {
     let Some(public) = public_key(db, root).await? else { return Ok(()) };
     let s = Sealer::to(&public)?;
+    split_shared_files(db, root, same_key, other_key, &s).await?;
 
     // A file another chat outside the lock also uses (a branch made before the
     // lock) stays as it is: that chat shows the same file in the clear anyway,
