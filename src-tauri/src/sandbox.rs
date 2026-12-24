@@ -245,7 +245,7 @@ pub fn profile_for(project: Option<&str>, zone_config: &Value) -> Result<String,
     let roots = writable_roots(project.map(Path::new), &granted, &home, &std::env::temp_dir());
     let given: Vec<PathBuf> = project.into_iter().chain(granted.iter().map(String::as_str)).map(|p| real(Path::new(p))).collect();
     let rules = profile(&roots, &shut) + &shut_path(&std::env::var_os("PATH").unwrap_or_default(), &given, &roots);
-    Ok(rules + &crate::own_data::pin(kept.iter().map(PathBuf::as_path)))
+    Ok(rules + &crate::own_data::pin(kept.iter().map(PathBuf::as_path)) + &crate::tools::outputs::seatbelt(zone_config))
 }
 
 /// What a command may not move or remove, for the run's folders to stay where their names say: the folders, and every link on the way to

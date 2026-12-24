@@ -2401,8 +2401,6 @@ mod tests {
         assert!(chat_has_plans(&db, "c1").await);
     }
 
-    /// Only the waiting draft can be approved: a replaced plan stays replaced,
-    /// and approving twice changes nothing.
     /// An edit being saved is finished first, so it cannot land on the approved steps afterwards.
     #[tokio::test]
     async fn approving_waits_for_an_edit_being_saved() {
@@ -2434,6 +2432,8 @@ mod tests {
         assert_eq!(get(&db, &plan.id).await.unwrap().status, "stopped");
     }
 
+    /// Only the waiting draft can be approved: a replaced plan stays replaced,
+    /// and approving twice changes nothing.
     #[tokio::test]
     async fn only_the_waiting_draft_can_be_approved() {
         let db = pool().await;

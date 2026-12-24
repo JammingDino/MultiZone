@@ -104,6 +104,15 @@ pub fn refuse(path: &Path, zone_config: &Value) -> Option<String> {
     })
 }
 
+/// Seatbelt rules for the same: a sandboxed command reads what this config may, and writes none of it. They go last in a profile.
+pub fn seatbelt(zone_config: &Value) -> String {
+    let real = |p: &Path| crate::sandbox::quote(&crate::own_data::real(p).to_string_lossy());
+    let mut out = format!("(deny file-read-data file-write* (subpath {}))\n", real(root()));
+    // Not `roots`: a terminal opened now may ask for a result saved later.
+    chats(zone_config).filter_map(folder).for_each(|d| out.push_str(&format!("(allow file-read-data (subpath {}))\n", real(&d))));
+    out + &crate::own_data::pin([crate::own_data::real(root()).as_path()])
+}
+
 /// Every file a chat keeps.
 pub fn files(chat: &str) -> Vec<PathBuf> {
     let (mut out, mut dirs) = (vec![], Vec::from_iter(folder(chat)));
@@ -239,6 +248,29 @@ mod tests {
             assert!(folder(bad).is_none() && keep(Some(bad), "out", "x").is_err(), "{bad:?}");
         }
         assert!(keep(None, "out", "x").is_err());
+    }
+
+    #[cfg(target_os = "macos")]
+    #[test]
+    fn a_sandboxed_command_reads_its_own_chats_results_only() {
+        if crate::sandbox::nested() {
+            return;
+        }
+        let [mine, other] = ["b-mine", "b-other"].map(|id| keep(Some(id), "out", &format!("words of {id}")).unwrap());
+        // The folder above is the project, so everything round them is writable.
+        let above = crate::own_data::real(root().parent().unwrap());
+        let profile = crate::sandbox::profile_for(above.to_str(), &json!({ CHATS_KEY: ["b-mine"] })).unwrap();
+        let sh = |script: &str| {
+            let o = std::process::Command::new("/usr/bin/sandbox-exec").args(["-p", &profile, "/bin/sh", "-c", script]).current_dir(&above)
+                .env("MINE", &mine).env("OTHER", &other).env("DIR", DIR).output().unwrap();
+            String::from_utf8_lossy(&o.stdout).into_owned()
+        };
+        assert_eq!(sh("cat \"$MINE\"; echo x >> \"$MINE\"; echo made > beside.txt && cat beside.txt"), "words of b-minemade\n");
+        for s in ["cat \"$OTHER\"", "ls \"$DIR\"", "cat \"$DIR\"/*/*", "mv \"$DIR\" moved && cat moved/*/*", "cp -R \"$DIR\" copy; cat copy/*/*", "ln \"$OTHER\" l; cat l"] {
+            assert!(!sh(s).contains("other"), "{s}");
+        }
+        assert_eq!(std::fs::read_to_string(&mine).unwrap(), "words of b-mine");
+        ["b-mine", "b-other"].map(remove);
     }
 
     #[cfg(unix)]
