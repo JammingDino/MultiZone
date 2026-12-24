@@ -5,6 +5,7 @@ import { notifyWaiting } from "@/lib/notify";
 import { openBoard } from "@/components/Sidebar/BoardList";
 import { reportError } from "@/lib/reportError";
 import { goneIsDone } from "@/lib/goneIsDone";
+import { onConnectionChange } from "@/lib/remote/transport";
 
 type Fired = { id: string; title: string; body: string; boardId: string | null; notebookId: string | null };
 
@@ -18,6 +19,16 @@ export function ReminderToasts() {
     });
     return () => void off.then((f) => f());
   }, []);
+  // Marked done, moved or deleted elsewhere: nothing is due any more, and the card goes.
+  useEffect(() => {
+    if (!items.length) return;
+    const look = () => void api.listReminders().then((all) => {
+      const due = new Set(all.filter((r) => !r.done && r.firedAt !== null).map((r) => r.id));
+      setItems((l) => l.filter((x) => due.has(x.id)));
+    }).catch(() => {}); // it stays until the next word of them
+    const off = api.onRemindersChanged(look), back = onConnectionChange((s) => { if (s === "live") look(); }); // it was away
+    return () => { back(); void off.then((f) => f()); };
+  }, [items.length]);
   if (!items.length) return null;
   const drop = (id: string) => setItems((l) => l.filter((x) => x.id !== id));
   // The card goes once it is saved: one that failed would have been a to-do nobody hears of again.
