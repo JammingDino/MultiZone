@@ -124,7 +124,7 @@ fn slugify(title: &str) -> String {
 
 /// Quote a YAML scalar if it could confuse a parser (matches export.ts `q`).
 fn yaml_quote(v: &str) -> String {
-    if v.chars().any(|c| ":#[]{}&*!|>'\"%@`".contains(c)) {
+    if v.chars().any(|c| ":#[]{}&*!|>'\"%@`\n\r".contains(c)) {
         serde_json::to_string(v).unwrap_or_else(|_| v.to_string())
     } else {
         v.to_string()
@@ -724,6 +724,8 @@ pub(crate) async fn put(db: &SqlitePool, found: Found) -> AppResult<Chat> {
     let Found { parsed, zone: zone_id, project: project_id } = found;
     let chat_id = new_id();
     let now = now_ts();
+    // All of it or none: half a chat would look like the whole one.
+    let mut tx = db.begin_with(crate::db::WRITE).await?;
     sqlx::query(
         "INSERT INTO chats (id, title, zone_id, project_id, project_context_enabled, knowledge_enabled, created_at, updated_at)
          VALUES (?1, ?2, ?3, ?4, 0, 0, ?5, ?5)",
@@ -733,11 +735,11 @@ pub(crate) async fn put(db: &SqlitePool, found: Found) -> AppResult<Chat> {
     .bind(&zone_id)
     .bind(&project_id)
     .bind(now)
-    .execute(db)
+    .execute(&mut *tx)
     .await?;
 
     if parsed.asks_first {
-        crate::triggers::restart::ask_always(db, &chat_id).await?;
+        crate::triggers::restart::mark(&mut *tx, &chat_id, true).await?;
     }
 
     // Recreate messages in order, with monotonically increasing timestamps so
@@ -756,9 +758,11 @@ pub(crate) async fn put(db: &SqlitePool, found: Found) -> AppResult<Chat> {
         .bind(&content)
         .bind(active_zone)
         .bind(ts)
-        .execute(db)
+        .execute(&mut *tx)
         .await?;
     }
+
+    tx.commit().await?;
 
     let chat = sqlx::query_as::<_, Chat>(&format!("SELECT {CHAT_COLS} FROM chats WHERE id = ?1"))
         .bind(&chat_id)
@@ -997,7 +1001,9 @@ async fn sync_chat_from_parsed(
     let mut changed = false;
     let now = now_ts();
 
-    if !parsed.title.is_empty() && parsed.title != current_title {
+    // A chat with no title yet is written as "Untitled chat": that isn't a title someone gave it.
+    let was = if current_title.is_empty() { "Untitled chat" } else { &current_title };
+    if !parsed.title.is_empty() && parsed.title != was {
         sqlx::query("UPDATE chats SET title = ?1, updated_at = ?2 WHERE id = ?3")
             .bind(&parsed.title)
             .bind(now)
@@ -1101,6 +1107,31 @@ mod tests {
             std::fs::write(file.path(), "changed since").unwrap();
             let chat = super::put(&db, found).await.unwrap();
             assert_eq!((chat.zone_id.as_deref(), chat.project_id.as_deref(), chat.title.as_str()), (want.0, want.1, "T"));
+        }
+    }
+
+    #[tokio::test]
+    async fn a_chat_file_comes_in_whole_or_not_at_all() {
+        let db = sqlx::SqlitePool::connect("sqlite::memory:").await.unwrap();
+        crate::db::MIGRATOR.run(&db).await.unwrap();
+        // As a full disk would stop it part way.
+        sqlx::query("CREATE TRIGGER full BEFORE INSERT ON messages WHEN NEW.role = 'assistant' BEGIN SELECT RAISE(ABORT, 'full'); END").execute(&db).await.unwrap();
+        let file = tempfile::NamedTempFile::new().unwrap();
+        std::fs::write(file.path(), "---\ntitle: T\n---\n\n## User · 2026-11-29 22:00:00\n\nHello\n\n## Assistant · 2026-11-29 22:00:01\n\nHi\n").unwrap();
+        let found = super::find(&db, file.path().to_str().unwrap()).await.unwrap();
+        assert!(super::put(&db, found).await.is_err());
+        assert_eq!(sqlx::query_scalar::<_, i64>("SELECT COUNT(*) FROM chats").fetch_one(&db).await.unwrap(), 0);
+    }
+
+    #[tokio::test]
+    async fn a_title_goes_out_and_comes_back_the_same() {
+        let db = sqlx::SqlitePool::connect("sqlite::memory:").await.unwrap();
+        crate::db::MIGRATOR.run(&db).await.unwrap();
+        for title in ["", "Two\nlines"] {
+            sqlx::query("INSERT OR REPLACE INTO chats (id, title, created_at, updated_at) VALUES ('c1', ?1, 1, 2)").bind(title).execute(&db).await.unwrap();
+            let file = super::parse_markdown(&super::chat_markdown(&db, "c1").await.unwrap().unwrap());
+            super::sync_chat_from_parsed(&db, "c1", &file).await.unwrap();
+            assert_eq!(super::title_of(&db, "c1").await.as_deref(), Some(title));
         }
     }
 
