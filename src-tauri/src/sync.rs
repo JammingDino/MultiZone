@@ -1311,7 +1311,7 @@ pub async fn run_now(app: &tauri::AppHandle) -> Value {
             save_state(&db, &st).await;
             drop(running);
             if st.pulled + st.branched > 0 {
-                let _ = app.emit("chats-changed", json!({}));
+                let _ = app.emit("chats-changed", json!({ "synced": true }));
             }
             for id in &st.goals {
                 let _ = app.emit("goals-changed", json!({ "id": id }));

@@ -6303,7 +6303,7 @@ pub async fn sync_apply(State(st): State<ApiState>, Json(body): Json<SyncApply>)
         for id in goals {
             let _ = st.app.emit("goals-changed", json!({ "id": id }));
         }
-        let _ = st.app.emit("chats-changed", json!({}));
+        let _ = st.app.emit("chats-changed", json!({ "synced": true }));
     }
     Ok(Json(json!({ "applied": n })).into_response())
 }
