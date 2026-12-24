@@ -336,6 +336,7 @@ pub(crate) fn build_public_router(state: ApiState) -> Router {
         .merge(guest_routes(&state))
         .fallback(crate::remote::funnel::public_asset)
         .layer(middleware::from_fn(json_errors_mw))
+        .layer(squeezed())
         .layer(middleware::from_fn(crate::remote::funnel::allow_only))
         .with_state(state)
 }
@@ -358,6 +359,45 @@ pub(crate) async fn start_public(app: &AppHandle) -> crate::error::AppResult<Api
         local_port: None,
     };
     Ok(serve(listener, build_public_router(state)))
+}
+
+/// Answers are compressed for whoever asks for it (every browser does), so the app and its lists reach a phone on a mobile
+/// link in a quarter of the bytes. Not what is compressed already, nor an event stream, whose events must not wait to fill a block.
+fn squeezed() -> tower_http::compression::CompressionLayer<impl tower_http::compression::Predicate> {
+    use tower_http::compression::predicate::{DefaultPredicate, NotForContentType, Predicate};
+    let but = DefaultPredicate::new()
+        .and(NotForContentType::const_new("font/"))
+        .and(NotForContentType::const_new("audio/"))
+        .and(NotForContentType::const_new("video/"))
+        .and(NotForContentType::const_new("application/zip"));
+    tower_http::compression::CompressionLayer::new().quality(tower_http::CompressionLevel::Fastest).compress_when(but)
+}
+
+/// A list or a chat read again says "the same" (304) in place of all of it, when `If-None-Match` names what it still is.
+/// The handler and every check before it have run: nobody learns more than the answer itself would tell them.
+async fn same_as_before(req: axum::extract::Request, next: Next) -> Response {
+    use axum::http::header::{CONTENT_LENGTH, CONTENT_TYPE, ETAG, IF_NONE_MATCH};
+    use sha2::{Digest, Sha256};
+    let get = req.method() == axum::http::Method::GET;
+    let has = req.headers().get(IF_NONE_MATCH).cloned();
+    let res = next.run(req).await;
+    let json = res.headers().get(CONTENT_TYPE).is_some_and(|v| v.as_bytes().starts_with(b"application/json"));
+    if !get || !json || res.status() != StatusCode::OK {
+        return res;
+    }
+    let (mut parts, body) = res.into_parts();
+    let Ok(bytes) = axum::body::to_bytes(body, usize::MAX).await else {
+        return StatusCode::INTERNAL_SERVER_ERROR.into_response();
+    };
+    let tag: axum::http::HeaderValue = format!("\"{:x}\"", Sha256::digest(&bytes)).parse().expect("hex in quotes");
+    let same = has.as_ref() == Some(&tag);
+    parts.headers.insert(ETAG, tag);
+    if same {
+        parts.status = StatusCode::NOT_MODIFIED;
+        parts.headers.remove(CONTENT_LENGTH);
+        return Response::from_parts(parts, axum::body::Body::empty());
+    }
+    Response::from_parts(parts, axum::body::Body::from(bytes))
 }
 
 fn build_router(state: ApiState) -> Router {
@@ -846,7 +886,7 @@ fn build_router(state: ApiState) -> Router {
     // UI's own files — is served to it.
     let router = match state.local_port {
         Some(_) => router.layer(middleware::from_fn_with_state(state.clone(), crate::remote::local::host_check)),
-        None => router.layer(middleware::from_fn(crate::remote::local::lan_host_check)),
+        None => router.layer(middleware::from_fn(same_as_before)).layer(squeezed()).layer(middleware::from_fn(crate::remote::local::lan_host_check)),
     };
     router.with_state(state)
 }
@@ -2157,6 +2197,35 @@ mod open_route_tests {
     use super::*;
     use axum::{body::Body, http::Request};
     use tower::ServiceExt;
+
+    #[tokio::test]
+    async fn an_answer_that_has_not_changed_is_not_sent_again_and_a_big_one_is_compressed() {
+        let big = json!({ "words": "the same words over and over ".repeat(200) });
+        let refused = || async { (StatusCode::LOCKED, Json(json!({ "error": "locked" }))) };
+        let events = || async { ([("content-type", "text/event-stream")], "data: ".to_string() + &"a".repeat(500)) };
+        let app = Router::new()
+            .route("/list", get(move || { let b = big.clone(); async move { Json(b) } }))
+            .route("/locked", get(refused))
+            .route("/events", get(events))
+            .layer(middleware::from_fn(same_as_before))
+            .layer(squeezed());
+        let ask = |path: &str, head: &[(&str, &str)]| {
+            let req = head.iter().fold(Request::get(path), |r, (k, v)| r.header(*k, *v)).body(Body::empty()).unwrap();
+            app.clone().oneshot(req)
+        };
+        let plain = ask("/list", &[]).await.unwrap();
+        let tag = plain.headers()["etag"].to_str().unwrap().to_string();
+        let whole = axum::body::to_bytes(plain.into_body(), usize::MAX).await.unwrap();
+        let small = ask("/list", &[("accept-encoding", "gzip")]).await.unwrap();
+        assert_eq!((small.headers()["content-encoding"].as_bytes(), small.headers()["etag"].to_str().unwrap()), (&b"gzip"[..], &tag[..]));
+        assert!(axum::body::to_bytes(small.into_body(), usize::MAX).await.unwrap().len() * 5 < whole.len());
+        let same = ask("/list", &[("if-none-match", &tag), ("accept-encoding", "gzip")]).await.unwrap();
+        assert_eq!(same.status(), StatusCode::NOT_MODIFIED);
+        assert!(axum::body::to_bytes(same.into_body(), usize::MAX).await.unwrap().is_empty());
+        assert_eq!(ask("/list", &[("if-none-match", "\"old\"")]).await.unwrap().status(), StatusCode::OK);
+        assert_eq!(ask("/locked", &[("if-none-match", &tag)]).await.unwrap().status(), StatusCode::LOCKED);
+        assert!(!ask("/events", &[("accept-encoding", "gzip")]).await.unwrap().headers().contains_key("content-encoding"), "an event waits for no block to fill");
+    }
 
     /// A route without a token answers the phone app and the pages this address serves, not another website; a script
     /// (no Origin) as before.

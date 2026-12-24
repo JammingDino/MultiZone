@@ -12,7 +12,7 @@ import { streamDrain } from "@/lib/streamDrain";
 import { Upload, ShieldAlert, Eye } from "lucide-react";
 import { APPROVAL_ATTR } from "@/lib/approvalHere";
 import { useDeadline, waitText } from "@/lib/approvalClock";
-import { isRead, refreshChatsSoon, useApp } from "@/store/app";
+import { isRead, openMessages, refreshChatsSoon, useApp } from "@/store/app";
 import { byId } from "@/lib/byId";
 import type { PendingApproval } from "@/store/app";
 import { useShallow } from "zustand/react/shallow";
@@ -438,10 +438,9 @@ export function WindowInCard({ tab, chat }: { tab: string; chat: string }) {
  * of these side by side each run their own conversation.
  */
 function ChatPane({ chatId, inCard = false }: { chatId: string; inCard?: boolean }) {
-  const { zones, loadMessages, loadChatTags, loadChatZones } = useApp(
+  const { zones, loadChatTags, loadChatZones } = useApp(
     useShallow((s) => ({
       zones: s.zones,
-      loadMessages: s.loadMessages,
       loadChatTags: s.loadChatTags,
       loadChatZones: s.loadChatZones,
     })),
@@ -460,7 +459,7 @@ function ChatPane({ chatId, inCard = false }: { chatId: string; inCard?: boolean
   // chat nothing has loaded yet — `setActiveChat` only loads the one it opens.
   const tagsLoaded = useApp((s) => !!s.tagsByChat[chatId]);
   useEffect(() => {
-    if (!isRead(chatId)) void loadMessages(chatId);
+    if (!isRead(chatId)) void openMessages(chatId);
     if (!tagsLoaded) void loadChatTags(chatId);
     void loadChatZones(chatId);
     // eslint-disable-next-line react-hooks/exhaustive-deps

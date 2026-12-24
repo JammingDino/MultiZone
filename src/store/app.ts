@@ -18,7 +18,7 @@ import { draftOf, keepDraft, pruneDrafts, watchDraft } from "@/lib/drafts";
 import { dropStaged, stage } from "@/lib/stagedFiles";
 import { keepUnsent, readUnsent, watchUnsent } from "@/lib/unsentStore";
 import { classifyUnreachable, unreachableText } from "@/lib/unreachable";
-import { connection, onConnectionChange, tellMissed } from "@/lib/remote/transport";
+import { connection, forgetAnswers, onConnectionChange, tellMissed } from "@/lib/remote/transport";
 import { setUi, getUi } from "@/lib/uiState";
 import { whenAway, whenSeen } from "@/lib/appActivity";
 import { chatsToForget, KEEP_READ, keepUnchangedMaps, pruneChatMaps, REREAD_ON_OPEN } from "@/lib/chatMaps";
@@ -299,6 +299,11 @@ let forgetSoon: ReturnType<typeof setTimeout> | undefined;
 /** An answer ended. One in a chat nobody opened (an automation, a goal's worker) was gathered here as it came; it goes once a board's card has read it. */
 const answerEnded = () => { forgetSoon ??= setTimeout(() => { forgetSoon = undefined; forgetClosed(); }, FORGET_AFTER_MS); };
 const FORGET_AFTER_MS = 30_000;
+
+/** Reads of a chat's messages on their way. */
+const reading = new Map<string, Promise<void>>();
+/** For a view that finds its chat not read yet: opening it asked already, and each part of the page asked once more (a long chat came three times over). */
+export const openMessages = (chatId: string) => reading.get(chatId) ?? useApp.getState().loadMessages(chatId);
 
 /** Chats never read here, whose list holds only what came as events (sent from a phone, an automation): opened, they are read. */
 const gathered = new Set<string>();
@@ -1704,6 +1709,7 @@ export const useApp = create<AppStore>()(batchable((set, get) => ({
     const deleted = new Set(get().chats.map((c) => c.id).filter((id) => !ids.has(id)));
     if (chats !== get().chats || !get().chatsLoaded) set({ chats, chatsLoaded: true, ...pruneChatMaps(get(), deleted) });
     rememberLocked(chats);
+    forgetAnswers((id) => !keepable(chats, id));
     deleted.forEach((id) => outbox.drop(id)); // a held message for a deleted chat has nowhere to go
     outbox.again(); // one for a chat locked since goes from the device, and one held before the list was here is kept
     if (first) void heldSender.run();
@@ -1787,21 +1793,27 @@ export const useApp = create<AppStore>()(batchable((set, get) => ({
     await get().loadMessages(chatId);
     get().refreshChats().catch(console.error);
   },
-  async loadMessages(chatId) {
-    // A locked chat's pane is its unlock screen, and Rust would refuse the read
-    // anyway; skipping it keeps opening one from throwing (0.20).
-    if (isLockedNow(get().chats, chatId, useChatLocks.getState().unlocked)) return;
-    const before = new Set(get().messagesByChat[chatId]?.map((m) => m.id));
-    const read = await api.getMessages(chatId);
-    gathered.delete(chatId);
-    // Saved while this was read: not in it yet.
-    const ids = new Set(read.map((m) => m.id)), late = (get().messagesByChat[chatId] ?? []).filter((m) => !before.has(m.id) && !ids.has(m.id));
-    const messages = reuseRows(get().messagesByChat[chatId], late.length ? [...read, ...late] : read);
-    if (messages !== get().messagesByChat[chatId]) set((s) => ({ messagesByChat: { ...s.messagesByChat, [chatId]: messages } }));
-    void get().loadPending(chatId);
-    // Opening a chat is also when its revertible turns are read.
-    get().loadCheckpoints(chatId).catch(console.error);
-    void get().refreshTurnState(chatId);
+  loadMessages(chatId) {
+    const read = (async () => {
+      // A locked chat's pane is its unlock screen, and Rust would refuse the read
+      // anyway; skipping it keeps opening one from throwing (0.20).
+      if (isLockedNow(get().chats, chatId, useChatLocks.getState().unlocked)) return;
+      const before = new Set(get().messagesByChat[chatId]?.map((m) => m.id));
+      const read = await api.getMessages(chatId);
+      gathered.delete(chatId);
+      // Saved while this was read: not in it yet.
+      const ids = new Set(read.map((m) => m.id)), late = (get().messagesByChat[chatId] ?? []).filter((m) => !before.has(m.id) && !ids.has(m.id));
+      const messages = reuseRows(get().messagesByChat[chatId], late.length ? [...read, ...late] : read);
+      if (messages !== get().messagesByChat[chatId]) set((s) => ({ messagesByChat: { ...s.messagesByChat, [chatId]: messages } }));
+      void get().loadPending(chatId);
+      // Opening a chat is also when its revertible turns are read.
+      get().loadCheckpoints(chatId).catch(console.error);
+      void get().refreshTurnState(chatId);
+    })();
+    const over = () => { if (reading.get(chatId) === read) reading.delete(chatId); };
+    reading.set(chatId, read);
+    read.then(over, over);
+    return read;
   },
 
   /** The backend's queue is the truth: held chips survive a restart and show in every window. */

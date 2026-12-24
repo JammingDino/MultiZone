@@ -324,6 +324,7 @@ export function useConnection(id: string | null) {
   else if (!activate(id)) return;
   session = fromSaved();
   ahead.clear(); // another computer's answers
+  answers.clear();
   closeEventStream();
   if (session) ensureEventStream();
   // Forced rather than left to `setConnectionState`, which is a no-op when the
@@ -526,6 +527,25 @@ export function invoke<T>(command: string, args: Record<string, any> = {}): Prom
   return send<T>(command, args);
 }
 
+/**
+ * The larger answers read lately, by address, with the computer's mark for each. Asked for again (each time a phone is picked
+ * up or finds its link), one that hasn't changed is answered with "the same": a list of chats and a long chat were sent whole.
+ */
+const answers = new Map<string, { tag: string; text: string }>();
+const KEPT_CHARS = 16_000_000;
+function keepAnswer(url: string, tag: string | null, text: string) {
+  answers.delete(url);
+  if (!tag || text.length < 1000 || text.length > KEPT_CHARS / 2) return;
+  answers.set(url, { tag, text });
+  let all = 0;
+  for (const a of answers.values()) all += a.text.length;
+  for (const [u, a] of answers) { if (all <= KEPT_CHARS) break; answers.delete(u); all -= a.text.length; }
+}
+/** Lets go of the answers about these chats: they are under a lock. */
+export function forgetAnswers(gone: (chatId: string) => boolean) {
+  for (const u of [...answers.keys()]) { const id = /\/api\/chats\/([^/?]+)/.exec(u)?.[1]; if (id && gone(decodeURIComponent(id))) answers.delete(u); }
+}
+
 /** This window, as [`tellOthers`] signs with. */
 export const THIS_WINDOW = Math.random().toString(36).slice(2);
 
@@ -590,12 +610,14 @@ async function send<T>(command: string, args: Record<string, any>): Promise<T> {
     // arriving, which then sends twice when the held message is retried).
     ? setTimeout(() => controller.abort(), CONNECT_TIMEOUT_MS + (typeof body === "string" ? Math.ceil(body.length / 100_000) * 1000 : 0))
     : null;
+  const had = method === "GET" ? answers.get(url) : undefined;
   let res: Response;
   try {
     res = await fetch(url, {
       method,
       headers: {
         Authorization: `Bearer ${session.token}`,
+        ...(had && { "If-None-Match": had.tag }),
         ...(body === undefined ? {} : { "Content-Type": "application/json" }),
       },
       body,
@@ -619,8 +641,11 @@ async function send<T>(command: string, args: Record<string, any>): Promise<T> {
     return undefined as T;
   }
 
-  const parsed = await readBody(res);
-  if (!res.ok) throw new Error(errorMessage(parsed, res.status));
+  const same = had && res.status === 304;
+  const text = same ? had.text : res.status === 204 ? "" : await res.text();
+  if (method === "GET" && !same) keepAnswer(url, res.ok ? res.headers.get("ETag") : null, text);
+  const parsed = parseBody(text);
+  if (!res.ok && !same) throw new Error(errorMessage(parsed, res.status));
   return unwrapValue(binding, parsed) as T;
 }
 
@@ -647,8 +672,10 @@ export async function invokeJson<T>(command: string, raw: string, path: Record<s
 }
 
 async function readBody(res: Response): Promise<unknown> {
-  if (res.status === 204) return undefined;
-  const text = await res.text();
+  return res.status === 204 ? undefined : parseBody(await res.text());
+}
+
+function parseBody(text: string): unknown {
   if (!text) return undefined;
   try {
     return JSON.parse(text);

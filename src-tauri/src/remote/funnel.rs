@@ -369,12 +369,12 @@ pub async fn allow_only(mut req: Request, next: Next) -> Response {
 /// scripts from `/assets/`, served only while something is shared publicly, and
 /// never a page (the resolver would hand back the app's `index.html` for an
 /// unknown path).
-pub async fn public_asset(State(st): State<ApiState>, uri: Uri) -> Response {
+pub async fn public_asset(State(st): State<ApiState>, headers: axum::http::HeaderMap, uri: Uri) -> Response {
     let p = uri.path();
     if any_public() && (p.starts_with("/assets/") || p == "/pdf.worker.min.mjs") {
-        let res = crate::remote::local::asset(State(st), uri).await;
+        let res = crate::remote::local::asset(State(st), headers, uri).await;
         let html = res.headers().get(header::CONTENT_TYPE).and_then(|v| v.to_str().ok()).is_some_and(|t| t.contains("html"));
-        if res.status().is_success() && !html {
+        if res.status() != StatusCode::NOT_FOUND && !html {
             return res;
         }
     }
