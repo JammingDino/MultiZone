@@ -873,7 +873,7 @@ function ReviewTab({ tab, projectId }: { tab: string; projectId: string }) {
   useEffect(() => setTitle(tab, "Review"), [tab, setTitle]);
   useEffect(() => scope.current?.focus({ preventScroll: true }), []);
   return (
-    <div ref={scope} tabIndex={-1} className="flex min-h-0 flex-1 flex-col overflow-y-auto bg-[var(--color-bg)] outline-none [container-type:size]">
+    <div ref={scope} tabIndex={-1} data-keys="" className="flex min-h-0 flex-1 flex-col overflow-y-auto bg-[var(--color-bg)] outline-none [container-type:size]">
       <div className="mx-auto w-full max-w-[var(--mz-page,42rem)] px-4 py-6">
         <ReviewSession projectId={projectId} onDone={() => close(tab)} keyScope={scope} large />
       </div>
