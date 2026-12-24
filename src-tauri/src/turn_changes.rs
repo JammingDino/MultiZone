@@ -67,6 +67,8 @@ struct State {
     files: HashMap<String, Entry>,
     head: Option<String>,
     truncated: bool,
+    /// When the look began, on the files' own clock (ns).
+    at: i128,
 }
 
 /// One file a turn changed, as the transcript lists it.
@@ -117,14 +119,18 @@ pub(crate) fn run_within(mut cmd: Command, limit: Duration) -> Option<Vec<u8>> {
     let mut stdout = child.stdout.take()?;
     let deadline = Instant::now() + limit;
     let (read, done) = std::sync::mpsc::channel();
-    let reader = std::thread::spawn(move || {
+    // Never joined: something it started may hold the output open long after it ended.
+    std::thread::spawn(move || {
         let mut buf = Vec::new();
         let _ = std::io::Read::read_to_end(&mut stdout, &mut buf);
-        let _ = read.send(());
-        buf
+        let _ = read.send(buf);
     });
     // Its output ends as it does: waited for, not asked after every few milliseconds.
-    let _ = done.recv_timeout(limit);
+    let Ok(out) = done.recv_timeout(limit) else {
+        let _ = child.kill();
+        let _ = child.wait();
+        return None;
+    };
     let status = loop {
         match child.try_wait() {
             Ok(Some(s)) => break s,
@@ -132,12 +138,10 @@ pub(crate) fn run_within(mut cmd: Command, limit: Duration) -> Option<Vec<u8>> {
             _ => {
                 let _ = child.kill();
                 let _ = child.wait();
-                let _ = reader.join();
                 return None;
             }
         }
     };
-    let out = reader.join().ok()?;
     status.success().then_some(out)
 }
 
@@ -199,7 +203,8 @@ fn skipped_path(rel: &[u8]) -> bool {
 
 fn scan(root: &Root) -> State {
     let deadline = Instant::now() + WALK_BUDGET;
-    let mut state = State::default();
+    let at = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map_or(0, |d| d.as_nanos() as i128);
+    let mut state = State { at, ..State::default() };
     match &root.kind {
         Kind::Snap => state.truncated = walk(&root.dir, "", &mut state.files, deadline),
         Kind::Git { prefix } => {
@@ -272,6 +277,10 @@ fn diff(root: &Root, a: &State, b: &State) -> Vec<(String, &'static str)> {
     for p in paths {
         let (before, after) = (a.files.get(p), b.files.get(p));
         if before == after && !commits.contains_key(p) {
+            continue;
+        }
+        // The first look was cut short and missed it: last written before the turn, so not by the turn.
+        if a.truncated && before.is_none() && !commits.contains_key(p) && after.and_then(|e| e.fp).is_some_and(|(_, mtime)| mtime < a.at) {
             continue;
         }
         // Dirty at the start, clean now and untouched on disk: the turn committed it, nothing more.
@@ -1182,5 +1191,36 @@ mod tests {
         assert!(run_within(command(slow), Duration::from_millis(200)).is_none());
         assert!(t.elapsed() < Duration::from_secs(3));
         assert_eq!(run_within(command(says), Duration::from_secs(5)).unwrap().trim_ascii_end(), b"hi");
+    }
+
+    /// A command that leaves a child holding its output (a git hook's helper) ended, but its output never did.
+    #[cfg(unix)]
+    #[test]
+    fn a_command_whose_child_keeps_the_output_open_is_given_up_on() {
+        let mut cmd = Command::new("sh");
+        cmd.args(["-c", "echo hi; sleep 6 &"]);
+        let began = Instant::now();
+        let _ = run_within(cmd, Duration::from_millis(500));
+        assert!(began.elapsed() < Duration::from_secs(3), "{:?}", began.elapsed());
+        let mut cmd = Command::new("echo");
+        cmd.arg("hi");
+        assert_eq!(run_within(cmd, Duration::from_secs(5)).as_deref(), Some(&b"hi\n"[..]));
+    }
+
+    /// The first look was cut short (a slow disk, a huge folder), so it missed files that were there:
+    /// one last written before the turn is the user's, not the turn's.
+    #[test]
+    fn files_the_first_look_missed_are_not_the_turns() {
+        let tmp = tempfile::tempdir().unwrap();
+        let d = tmp.path();
+        write(d, "users.txt", "x");
+        std::thread::sleep(Duration::from_millis(20));
+        let root = Root { dir: d.to_path_buf(), kind: Kind::Snap };
+        let mut a = scan(&root);
+        a.files.clear();
+        a.truncated = true;
+        std::thread::sleep(Duration::from_millis(20));
+        write(d, "turns.txt", "y");
+        assert_eq!(changes(&root, &a), vec![("turns.txt".to_string(), "created")]);
     }
 }
