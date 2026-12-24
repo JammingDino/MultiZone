@@ -1594,7 +1594,8 @@ pub async fn run_send_entry(
                 }
                 let asks = crate::triggers::restart::turn_asks(&ctx.db, chat_id, &ov, true).await;
                 let mode = crate::commands::pending::Mode::Next;
-                let Some(id) = crate::commands::pending::push_if_running(&ctx.active_streams, chat_id, None, text.clone(), hidden, mode, asks, ov.agent_driven).await else {
+                let tell = |id: &str| sink.emit(chat_id, StreamPayload::PendingQueued { id: id.into(), text: text.clone(), mode });
+                let Some(id) = crate::commands::pending::push_if_running(&ctx.active_streams, chat_id, None, text.clone(), hidden, mode, asks, ov.agent_driven, tell).await else {
                     continue; // the turn ended meanwhile: this one is ours
                 };
                 crate::commands::pending::persist(&ctx.db, chat_id, &id).await;
@@ -1602,7 +1603,6 @@ pub async fn run_send_entry(
                 if let Ok(mut db) = ctx.db.acquire().await {
                     let _ = note_sent(&mut db, chat_id, &ov).await;
                 }
-                sink.emit(chat_id, StreamPayload::PendingQueued { id, text, mode });
                 return Ok(());
             }
         };

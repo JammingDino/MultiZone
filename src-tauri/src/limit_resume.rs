@@ -12,7 +12,7 @@
 //! A continue that is refused again waits for the new reset, three times at
 //! most.
 
-use crate::commands::messages::{run_send_entry, EngineCtx, InputPart, StreamSink, TurnOverride};
+use crate::commands::messages::{run_send_entry, stopped_since, stops_so_far, EngineCtx, InputPart, StreamSink, TurnOverride};
 use crate::commands::now_ts;
 use crate::error::{AppError, AppResult};
 use crate::state::AppState;
@@ -154,6 +154,29 @@ pub async fn list(db: &SqlitePool) -> AppResult<Vec<LimitResume>> {
     .await?)
 }
 
+/// The chat's continue is being sent: one at a time. The clock and Run now, or Run now on two devices, each sent one, and
+/// the chat answered both.
+struct Firing(String);
+
+static FIRING: std::sync::Mutex<Vec<String>> = std::sync::Mutex::new(Vec::new());
+
+impl Firing {
+    fn start(chat_id: &str) -> Option<Self> {
+        let mut now = FIRING.lock().unwrap();
+        if now.iter().any(|c| c == chat_id) {
+            return None;
+        }
+        now.push(chat_id.into());
+        Some(Self(chat_id.into()))
+    }
+}
+
+impl Drop for Firing {
+    fn drop(&mut self) {
+        FIRING.lock().unwrap().retain(|c| *c != self.0);
+    }
+}
+
 /// Count a continue about to be sent and put the wait's next try half an hour off, so nothing else sends one meanwhile.
 /// The wait itself stays until the message is saved (`sent`): a quit or an error before then loses nothing. `None`: no
 /// wait, or all its tries are used.
@@ -232,6 +255,7 @@ pub async fn on_turn_error(
     error: &str,
     attempt: i64,
 ) {
+    let stops = stops_so_far();
     let info =
         crate::llm::cli::Cli::from_base_url(base_url).and_then(crate::llm::cli::plan_usage_of);
     let Some(resets_at) = reset_of(error, info.as_ref(), now_ts()) else {
@@ -242,8 +266,9 @@ pub async fn on_turn_error(
     let candidate = crate::compete::run::copy_of(&ctx.db, chat_id).await.is_some();
     // A fallback zone takes over now: the main zone stands down until its
     // probe finds the limit lifted, and the fallback carries on from the
-    // partial answer (0.23.0).
-    if let Some((zone, fz)) = fallback_for(&ctx.db, zone_id).await {
+    // partial answer (0.23.0). It counts as a try: a provider that answers the
+    // probe and still refuses the turn was asked over and over, without end.
+    if let Some((zone, fz)) = fallback_for(&ctx.db, zone_id).await.filter(|_| attempt < MAX_ATTEMPTS) {
         crate::fallback::mark_down(
             sink.app(),
             &ctx.db,
@@ -281,7 +306,7 @@ pub async fn on_turn_error(
                 }
                 tokio::time::sleep(std::time::Duration::from_millis(100)).await;
             }
-            if let Err(e) = send_continue(&app, &chat_id, attempt).await {
+            if let Err(e) = send_continue(&app, &chat_id, attempt + 1, stops).await {
                 tracing::warn!("continue on the fallback zone failed for {chat_id}: {e}");
                 gave_up(&app, &chat_id, format!("The other zone could not carry on after the usage limit: {e}")).await;
             }
@@ -324,7 +349,8 @@ async fn gave_up(app: &AppHandle, chat_id: &str, msg: String) {
 
 /// Send the continue message now (the clock, or Run now). One that could not be sent is tried again in half an hour,
 /// and the chat says so once the tries are used up.
-pub async fn fire(app: &AppHandle, chat_id: &str) -> AppResult<()> {
+async fn fire(app: &AppHandle, firing: Firing) -> AppResult<()> {
+    let (chat_id, stops) = (firing.0.as_str(), stops_so_far());
     let db = app.state::<AppState>().db.clone();
     let Some(row) = claim(&db, chat_id, now_ts()).await? else {
         // The app was closed during the last try.
@@ -336,7 +362,7 @@ pub async fn fire(app: &AppHandle, chat_id: &str) -> AppResult<()> {
     let attempt = row.attempts;
     let label = format!("Sending a continue message after the usage limit (try {attempt} of {MAX_ATTEMPTS})");
     crate::events::record(&db, chat_id, None, None, "limit_resume", label, None).await;
-    let sent = send_continue(app, chat_id, attempt).await;
+    let sent = send_continue(app, chat_id, attempt, stops).await;
     if let Err(e) = &sent {
         if let Some(over) = not_sent(&db, chat_id, attempt).await? {
             if over {
@@ -368,15 +394,19 @@ async fn not_sent(db: &SqlitePool, chat_id: &str, attempt: i64) -> AppResult<Opt
 }
 
 /// Send the continue message into the chat; `attempt` counts towards the cap
-/// if the limit refuses it again.
+/// if the limit refuses it again. `stops`: [`stops_so_far`] when it was decided; a Stop since then is for it.
 /// Boxed: a refused continue comes back through `on_turn_error`, which may send
 /// another, and the recursive future needs a known size.
 fn send_continue<'a>(
     app: &'a AppHandle,
     chat_id: &'a str,
     attempt: i64,
+    stops: u64,
 ) -> std::pin::Pin<Box<dyn std::future::Future<Output = AppResult<()>> + Send + 'a>> {
     Box::pin(async move {
+        if stopped_since(chat_id, stops) {
+            return Ok(());
+        }
         let state = app.state::<AppState>();
         let ctx = EngineCtx::from_state(&state);
         let parts = vec![
@@ -394,6 +424,7 @@ fn send_continue<'a>(
             unattended: true,
             limit_attempt: attempt,
             continues: true,
+            stops_before: Some(stops),
             // The continue keeps the stopped turn's sandbox.
             sandbox: crate::sandbox::last_for(chat_id),
             ..Default::default()
@@ -426,9 +457,10 @@ pub fn start(app: AppHandle) {
         loop {
             let db = app.state::<AppState>().db.clone();
             for chat_id in due(&db, now_ts()).await.unwrap_or_default() {
+                let Some(firing) = Firing::start(&chat_id) else { continue };
                 let app = app.clone();
                 tauri::async_runtime::spawn(async move {
-                    if let Err(e) = fire(&app, &chat_id).await {
+                    if let Err(e) = fire(&app, firing).await {
                         tracing::warn!("continue after the usage limit failed for {chat_id}: {e}");
                     }
                 });
@@ -498,9 +530,10 @@ pub async fn run_limit_resume_now(
         .ok_or_else(|| AppError::NotFound("no usage-limit wait for this chat".into()))?;
     // Refused here rather than as one of the wait's tries.
     crate::chat_lock::ensure_open(&state.db, &chat_id).await?;
+    let firing = Firing::start(&chat_id).ok_or_else(|| AppError::Conflict("The continue message is already being sent.".into()))?;
     // Carried: the caller (a phone, a browser tab) is who has the chat open.
     tauri::async_runtime::spawn(crate::chat_lock::carry(async move {
-        if let Err(e) = fire(&app, &chat_id).await {
+        if let Err(e) = fire(&app, firing).await {
             tracing::warn!("continue after the usage limit failed for {chat_id}: {e}");
         }
     }));
@@ -601,6 +634,15 @@ mod tests {
         .await
         .unwrap();
         db
+    }
+
+    #[test]
+    fn one_continue_at_a_time() {
+        let first = Firing::start("fire-once").unwrap();
+        assert!(Firing::start("fire-once").is_none(), "Run now while the clock sends it");
+        assert!(Firing::start("fire-other").is_some());
+        drop(first);
+        assert!(Firing::start("fire-once").is_some(), "the next try");
     }
 
     #[tokio::test]

@@ -468,6 +468,8 @@ impl<'a> LlmClient<'a> {
                 // says nothing about them, and retrying those would double
                 // every failure and then blame the wrong thing.
                 Err(e) if !rejects_the_request(e.0) => return Err(e),
+                // Nor does "too long": without any of them it is as long, and each try sends all of it again.
+                Err(e) if crate::tools::compact::is_context_overflow(&e.2.to_string()) => return Err(e),
                 Err(e) if !has_usage && !has_thinking => return Err(e),
                 Err(e) => {
                     let body = e.2.to_string();
@@ -637,10 +639,15 @@ mod tests {
     #[tokio::test]
     async fn a_refusal_for_another_reason_turns_nothing_off() {
         use axum::{http::StatusCode, response::IntoResponse, routing::post, Json};
+        static LONG: std::sync::atomic::AtomicU32 = std::sync::atomic::AtomicU32::new(0);
         let app = axum::Router::new().route("/v1/chat/completions", post(|Json(b): Json<serde_json::Value>| async move {
             let has = |k: &str| b.get(k).is_some();
             match b["model"].as_str().unwrap() {
-                "long" => (StatusCode::BAD_REQUEST, "context length exceeded").into_response(),
+                "long" => {
+                    LONG.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+                    (StatusCode::BAD_REQUEST, "context length exceeded").into_response()
+                }
+                "name" => (StatusCode::BAD_REQUEST, "unknown model").into_response(),
                 "plain" if has("stream_options") || has("reasoning_effort") => (StatusCode::BAD_REQUEST, "unknown field").into_response(),
                 _ => "data: [DONE]\n\n".into_response(),
             }
@@ -656,9 +663,12 @@ mod tests {
             reasoning_effort: Some("high".into()), chat_template_kwargs: None, thinking_extra: Default::default(), thinking_ask: Some(ask.clone()),
             stream_options: Some(serde_json::json!({ "include_usage": true })), stream: true,
         };
-        assert!(client.chat_stream(&req("long"), &|_, _, _| false).await.is_err());
-        let next = client.prepared(&req("long"));
-        assert!(next.reasoning_effort.is_some() && next.stream_options.is_some(), "nothing was learned from it");
+        for model in ["long", "name"] {
+            assert!(client.chat_stream(&req(model), &|_, _, _| false).await.is_err());
+            let next = client.prepared(&req(model));
+            assert!(next.reasoning_effort.is_some() && next.stream_options.is_some(), "nothing was learned from {model}");
+        }
+        assert_eq!(LONG.load(std::sync::atomic::Ordering::Relaxed), 1, "as long without them: not asked again");
         // Two fields at fault and neither named: one is learned from each message.
         for _ in 0..2 {
             assert!(client.chat_stream(&req("plain"), &|_, _, _| false).await.is_ok());

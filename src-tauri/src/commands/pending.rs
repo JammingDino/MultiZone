@@ -86,6 +86,8 @@ pub fn push_as(chat_id: &str, id: Option<String>, text: String, hidden: Vec<Stri
 
 /// [`push_as`] behind the chat's running turn; `None` when none is running. The turn's end takes the chat out of `streams`
 /// and then empties the queue, so with `streams` locked across the look and the push nothing is left with no turn to send it.
+/// `tell` shows the chip under its id. Called before the push: once queued it may be delivered at any moment, and a chip
+/// shown after that stayed for good.
 pub async fn push_if_running(
     streams: &tokio::sync::RwLock<HashMap<String, std::sync::Arc<std::sync::atomic::AtomicBool>>>,
     chat_id: &str,
@@ -95,9 +97,14 @@ pub async fn push_if_running(
     mode: Mode,
     asks_first: bool,
     from_agent: bool,
+    tell: impl FnOnce(&str),
 ) -> Option<String> {
     let running = streams.read().await;
-    running.contains_key(chat_id).then(|| push_as(chat_id, id, text, hidden, mode, asks_first, from_agent))
+    running.contains_key(chat_id).then(|| {
+        let id = crate::commands::id_or_new(id);
+        tell(&id);
+        push_as(chat_id, Some(id), text, hidden, mode, asks_first, from_agent)
+    })
 }
 
 /// One chat's queued and held messages, in order.
@@ -274,12 +281,12 @@ pub async fn queue_chat_message(
     hidden: Option<Vec<String>>,
     mode: Mode,
 ) -> AppResult<serde_json::Value> {
-    let Some(id) = push_if_running(&state.active_streams, &chat_id, id, text.clone(), hidden.unwrap_or_default(), mode, false, false).await else {
+    // Every window and the phone show the chip, not only the one that typed it.
+    let tell = |id: &str| StreamSink::tauri(app).emit(&chat_id, StreamPayload::PendingQueued { id: id.into(), text: text.clone(), mode });
+    let Some(id) = push_if_running(&state.active_streams, &chat_id, id, text.clone(), hidden.unwrap_or_default(), mode, false, false, tell).await else {
         return Ok(serde_json::json!({ "running": false, "id": serde_json::Value::Null }));
     };
     persist(&state.db, &chat_id, &id).await;
-    // Every window and the phone show the chip, not only the one that typed it.
-    StreamSink::tauri(app).emit(&chat_id, StreamPayload::PendingQueued { id: id.clone(), text, mode });
     Ok(serde_json::json!({ "running": true, "id": id }))
 }
 
@@ -407,7 +414,7 @@ mod tests {
     async fn a_turn_cannot_end_between_the_look_and_the_push() {
         let chat = format!("chat-{}", new_id());
         let streams = std::sync::Arc::new(tokio::sync::RwLock::new(HashMap::from([(chat.clone(), Default::default())])));
-        let send = |streams: std::sync::Arc<tokio::sync::RwLock<_>>, chat: String| tokio::spawn(async move { push_if_running(&streams, &chat, None, "hi".into(), vec![], Mode::Next, false, false).await });
+        let send = |streams: std::sync::Arc<tokio::sync::RwLock<_>>, chat: String| tokio::spawn(async move { push_if_running(&streams, &chat, None, "hi".into(), vec![], Mode::Next, false, false, |_| ()).await });
         let queue = queues().lock().unwrap();
         let sent = send(streams.clone(), chat.clone());
         std::thread::sleep(std::time::Duration::from_millis(200));
@@ -419,6 +426,22 @@ mod tests {
         assert_eq!(take_all(&chat).len(), 1, "the turn's end finds it");
         assert_eq!(send(streams, chat.clone()).await.unwrap(), None);
         assert!(list(&chat).is_empty(), "nothing is left to send it");
+    }
+
+    /// A steer may be delivered the moment it is queued. The chip told of after that came back for good.
+    #[tokio::test]
+    async fn the_chip_is_told_of_before_the_message_can_be_delivered() {
+        let chat = format!("chat-{}", new_id());
+        let streams = tokio::sync::RwLock::new(HashMap::from([(chat.clone(), Default::default())]));
+        let mut told = None;
+        let id = push_if_running(&streams, &chat, None, "hi".into(), vec![], Mode::Steer, false, false, |id| {
+            assert!(list(&chat).is_empty(), "nothing could take it yet");
+            told = Some(id.to_string());
+        })
+        .await;
+        assert!(id.is_some() && id == told, "under the id it is queued with");
+        assert_eq!(take_all(&chat).len(), 1);
+        push_if_running(&streams, "ended", None, "hi".into(), vec![], Mode::Next, false, false, |_| panic!("not queued, so no chip")).await;
     }
 
     #[test]
