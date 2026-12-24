@@ -2,9 +2,7 @@ import { useState } from "react";
 import { useKept } from "@/lib/kept";
 import { ChevronDown, ChevronRight, Link2, FileType, Database } from "lucide-react";
 import { citationKey, type Citation } from "@/lib/citations";
-import { openPath } from "@/lib/tauri";
 import { openSource } from "@/lib/openSource";
-import { reportError } from "@/lib/reportError";
 
 function hostname(url: string): string {
   try {
@@ -42,6 +40,7 @@ export function CitationSources({ used, all }: { used: Citation[]; all: Citation
     <div className="mt-2 border-t border-[var(--color-border)] pt-1.5">
       <button
         onClick={() => setOpen((v) => !v)}
+        aria-expanded={open}
         className="flex items-center gap-1 text-xs text-[var(--color-text-muted)] hover:text-[var(--color-text)]"
       >
         {open ? <ChevronDown size={12} /> : <ChevronRight size={12} />}
@@ -70,6 +69,7 @@ export function CitationSources({ used, all }: { used: Citation[]; all: Citation
               <div>
                 <button
                   onClick={() => setShowAll((v) => !v)}
+                  aria-expanded={showAll}
                   className="flex items-center gap-1 text-xs text-[var(--color-text-muted)]/80 hover:text-[var(--color-text)]"
                 >
                   {showAll ? <ChevronDown size={11} /> : <ChevronRight size={11} />}
@@ -102,10 +102,6 @@ function SourceRow({ c, numbered = false }: { c: Citation; numbered?: boolean })
           href={c.url}
           target="_blank"
           rel="noopener noreferrer"
-          onClick={(e) => {
-            e.preventDefault();
-            openPath(c.url!).catch(reportError("Couldn't open it"));
-          }}
           className="flex min-w-0 items-baseline gap-1 text-[var(--color-accent)] hover:underline"
           title={c.url}
         >

@@ -21,6 +21,7 @@ import {
   Users,
 } from "lucide-react";
 import { Modal, ModalTitle } from "@/components/common/Modal";
+import { prettyJson, readJson } from "@/lib/exactJson";
 import * as api from "@/lib/tauri";
 import { useApp } from "@/store/app";
 import { buildTrace } from "@/lib/exportTrace";
@@ -369,14 +370,14 @@ export function ReplayView({ chatId, onClose }: { chatId: string; onClose: () =>
                       ) : e.body ? (
                         <Block text={e.body} prose />
                       ) : e.detail ? (
-                        <Block text={pretty(e.detail)} />
+                        <Block text={prettyJson(e.detail)} />
                       ) : (
                         <div className="text-2xs text-[var(--color-text-muted)]">Nothing further recorded for this event.</div>
                       )}
                     </>
                   )}
-                  {activeTab === "args" && <Block text={e.tool ? JSON.stringify(e.tool.args ?? {}, null, 2) : pretty(e.detail ?? "")} />}
-                  {activeTab === "output" && <Block text={e.body ?? pretty(e.detail ?? "")} prose={!!e.body} />}
+                  {activeTab === "args" && <Block text={e.tool ? JSON.stringify(e.tool.args ?? {}, null, 2) : prettyJson(e.detail ?? "")} />}
+                  {activeTab === "output" && <Block text={e.body ?? prettyJson(e.detail ?? "")} prose={!!e.body} />}
                   {activeTab === "timing" && (
                     <dl className="grid grid-cols-[auto_1fr] gap-x-4 gap-y-1.5 text-2xs">
                       <dt className="text-[var(--color-text-muted)]">Started</dt>
@@ -570,14 +571,6 @@ function secs(ms: number): string {
   return ms < 1000 ? `${ms}ms` : `${(ms / 1000).toFixed(1)}s`;
 }
 
-function pretty(detail: string): string {
-  try {
-    return JSON.stringify(JSON.parse(detail), null, 2);
-  } catch {
-    return detail;
-  }
-}
-
 /**
  * A tool result as a value, for the visual. Tools return JSON as a string; one
  * that returns prose (or nothing) has no visual and falls back to the body,
@@ -586,7 +579,7 @@ function pretty(detail: string): string {
 function parseResult(text: string | null | undefined): unknown {
   if (!text) return null;
   try {
-    return JSON.parse(text);
+    return readJson(text);
   } catch {
     return null;
   }

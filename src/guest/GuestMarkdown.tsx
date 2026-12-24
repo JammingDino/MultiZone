@@ -28,7 +28,7 @@ function Formula({ html, className }: { html: string; className: string }) {
 const COMPONENTS: Components = {
   ["mz-math" as "span"]: Formula as unknown as Components["span"],
   code: ({ node: _, className, children, ...rest }) => {
-    const language = /language-(\w+)/.exec(className ?? "")?.[1];
+    const language = /language-(\S+)/.exec(className ?? "")?.[1];
     if (language === "math") return <code>{children}</code>; // a formula whose renderer has not arrived
     return language ? <RawCode language={language} code={codeOf(children)} /> : <code {...rest}>{children}</code>;
   },

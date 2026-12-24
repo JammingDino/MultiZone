@@ -712,6 +712,13 @@ input[type="color"]:hover { border-color: var(--color-accent); }
   margin-bottom: 0;
 }
 
+/* Each paragraph runs the way its own words do: Arabic and Hebrew right to left, their full stop at the end. */
+.markdown :is(p, li, h1, h2, h3, h4, h5, h6, th, td), .mz-own-words, textarea {
+  unicode-bidi: plaintext;
+}
+.markdown :is(p, li, h1, h2, h3, h4, h5, h6), .mz-own-words {
+  text-align: start;
+}
 .markdown p {
   margin: 0.4em 0;
 }
@@ -752,7 +759,7 @@ input[type="color"]:hover { border-color: var(--color-accent); }
 .markdown ul,
 .markdown ol {
   margin: 0.4em 0;
-  padding-left: 1.6em;
+  padding-inline-start: 1.6em;
 }
 .markdown ul {
   list-style: disc outside;
@@ -779,7 +786,7 @@ input[type="color"]:hover { border-color: var(--color-accent); }
 .markdown blockquote {
   margin: 0.5em 0;
   padding: 0.3em 0.9em;
-  border-left: 3px solid var(--color-border);
+  border-inline-start: 3px solid var(--color-border);
   color: var(--color-text-muted);
 }
 
@@ -820,7 +827,7 @@ input[type="color"]:hover { border-color: var(--color-accent); }
 .markdown td {
   padding: 0.35em 0.65em;
   border: 1px solid var(--color-border);
-  text-align: left;
+  text-align: start;
 }
 .markdown th {
   background: var(--color-panel);

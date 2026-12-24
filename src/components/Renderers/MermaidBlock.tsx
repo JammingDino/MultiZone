@@ -1,6 +1,6 @@
 import { mayReachWeb, pictureRules, showOnce, usePictureRules, wasShown } from "@/lib/webPictures";
 import { HeldBack } from "./WebPicture";
-import { useCallback, useEffect, useId, useMemo, useRef, useState } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { contentKey, useKept } from "@/lib/kept";
 import { createPortal } from "react-dom";
 import type { Mermaid } from "mermaid";
@@ -17,6 +17,7 @@ import * as api from "@/lib/tauri";
 import { CHROME_QUIET } from "@/lib/chrome";
 import { edgeStroke, edgeSegments, itemBoxes, segmentPath, type Box, type Segments, type Side } from "@/lib/edgeSegments";
 import { whenAway } from "@/lib/appActivity";
+import { useChartTheme } from "./ChartBlock";
 
 const MIN_ZOOM = 0.4;
 const MAX_ZOOM = 6;
@@ -40,8 +41,8 @@ const TALL_VIEWPORT_FRACTION = 0.7;
  *  screen. Two is enough to read labels by while most of the width stays put. */
 const TALL_MAX_SCALE = 2;
 
-// Cache rendered SVGs by source so remounts (theme changes, rare edge cases)
-// reuse the result immediately without re-invoking the mermaid renderer.
+// Cache rendered SVGs by source and colours (`drawnAs`) so remounts reuse the
+// result immediately without re-invoking the mermaid renderer.
 const svgCache = new Map<string, string>();
 /**
  * Diagrams kept. A long session drew every diagram it ever showed into this and
@@ -50,9 +51,9 @@ const svgCache = new Map<string, string>();
  */
 const SVG_CACHE_MAX = 64;
 whenAway(() => svgCache.clear());
-function cacheSvg(source: string, svg: string) {
-  svgCache.delete(source);
-  svgCache.set(source, svg);
+function cacheSvg(key: string, svg: string) {
+  svgCache.delete(key);
+  svgCache.set(key, svg);
   if (svgCache.size > SVG_CACHE_MAX) {
     const oldest = svgCache.keys().next().value;
     if (oldest !== undefined) svgCache.delete(oldest);
@@ -87,6 +88,10 @@ function readThemeVars() {
     accent: get("--color-accent", "#4f9cf9"),
   };
 }
+
+/** What a drawing depends on beside its source: the colours and text size are written into the SVG. */
+const paintKey = () => [...Object.values(readThemeVars()), document.documentElement.style.fontSize].join("|");
+const drawnAs = (source: string, paint = paintKey()) => `${paint}\n${source}`;
 
 /**
  * mermaid is ~2.9 MB minified — the largest thing in the app. Fetched on the
@@ -134,23 +139,44 @@ function initializeMermaid(mermaid: Mermaid) {
     flowchart: { useMaxWidth: true, htmlLabels: true, curve: "basis" },
     sequence: { useMaxWidth: true },
     gantt: { useMaxWidth: true },
-    securityLevel: "loose",
+    securityLevel: "antiscript", // a diagram is a model's words; still draws HTML labels
   });
 }
 
+let drawings = 0;
 let initialized = false;
 let lastThemeKey = "";
 
 async function ensureInitialized(): Promise<Mermaid> {
   const mermaid = await loadMermaid();
-  const t = readThemeVars();
-  const key = `${t.bg}|${t.panel}|${t.text}|${t.accent}|${t.border}`;
+  const key = paintKey();
   if (!initialized || key !== lastThemeKey) {
     initializeMermaid(mermaid);
     initialized = true;
     lastThemeKey = key;
   }
   return mermaid;
+}
+
+/** Mermaid's SVG as the app shows it: no background of its own, and all of it in view. */
+function finished(svg: string): string {
+  const plain = svg
+    .replace(/(<svg[^>]*?)\s+style="[^"]*background[^"]*"/i, "$1")
+    .replace(/background-color:\s*[^;"]+;?/gi, "");
+  if (!/<a[\s>]/.test(plain)) return plain;
+  // Mermaid measures a node with a link as if it stood at the top left, and cuts the drawing short by that much.
+  const host = document.createElement("div");
+  host.style.cssText = "position:fixed;left:-10000px;top:0;width:1000px;";
+  host.innerHTML = plain;
+  document.body.append(host);
+  const el = host.querySelector("svg")!;
+  const { x, y, width, height } = el.getBBox();
+  if (width > 0 && height > 0) {
+    el.setAttribute("viewBox", `${x - 8} ${y - 8} ${width + 16} ${height + 16}`);
+    if (el.style.maxWidth) el.style.maxWidth = `${width + 16}px`;
+  }
+  host.remove();
+  return el.outerHTML;
 }
 
 /**
@@ -163,16 +189,15 @@ export async function renderMermaidSvg(source: string): Promise<string | null> {
   const clean = source.trim();
   // An export keeps a held diagram as its source.
   if (!clean || (pictureRules().mode !== "show" && !wasShown(clean) && mayReachWeb(clean))) return null;
-  const cached = svgCache.get(clean);
+  const key = drawnAs(clean);
+  const cached = svgCache.get(key);
   if (cached) return cached;
   const id = "mermaid-export-" + Math.random().toString(36).slice(2, 10);
   try {
     const mermaid = await ensureInitialized();
     const { svg } = await mermaid.render(id, clean);
-    const cleaned = svg
-      .replace(/(<svg[^>]*?)\s+style="[^"]*background[^"]*"/i, "$1")
-      .replace(/background-color:\s*[^;"]+;?/gi, "");
-    cacheSvg(clean, cleaned);
+    const cleaned = finished(svg);
+    cacheSvg(key, cleaned);
     return cleaned;
   } catch {
     return null;
@@ -238,8 +263,6 @@ export function MermaidBlock({
   onRenderError?: () => void;
   autoFix?: MermaidAutoFix;
 }) {
-  const reactId = useId();
-  const renderId = "mermaid-" + reactId.replace(/[^a-zA-Z0-9]/g, "");
   const [svg, setSvg] = useState<string>("");
   const [error, setError] = useState<string | null>(null);
   const [loading, setLoading] = useState(true);
@@ -260,6 +283,9 @@ export function MermaidBlock({
   // unclosed fence is already a code block, so every intermediate length would
   // otherwise be handed to `mermaid.render` and fail to parse (0.16.1).
   const cleanSource = useSettledValue(repaired ?? originalSource);
+  useChartTheme(); // draws this block again when the colours or the text size change
+  const paint = paintKey();
+  const shown = useRef("");
   // Held in a ref so a fresh object identity from the parent doesn't re-run the
   // render effect on every re-render.
   const autoFixRef = useRef(autoFix);
@@ -329,8 +355,10 @@ export function MermaidBlock({
     }
 
     // Serve from cache immediately — no spinner, no re-render flicker.
-    const cached = svgCache.get(cleanSource);
+    const key = drawnAs(cleanSource, paint);
+    const cached = svgCache.get(key);
     if (cached) {
+      shown.current = cleanSource;
       setSvg(cached);
       setError(null);
       setLoading(false);
@@ -347,17 +375,19 @@ export function MermaidBlock({
     }
 
     let cancelled = false;
-    setLoading(true);
+    // Never one used before: the same drawing in another tab has its id too, and Mermaid would draw into that one.
+    const renderId = `mermaid-${++drawings}`;
+    // In new colours, the old drawing stays up until the new one is there.
+    if (shown.current !== cleanSource) setLoading(true);
     setError(null);
     (async () => {
       try {
         const out = await inTurn(async () => (cancelled ? null : (await ensureInitialized()).render(renderId, cleanSource)));
         if (out && !cancelled) {
           const { svg } = out;
-          const cleaned = svg
-            .replace(/(<svg[^>]*?)\s+style="[^"]*background[^"]*"/i, "$1")
-            .replace(/background-color:\s*[^;"]+;?/gi, "");
-          cacheSvg(cleanSource, cleaned);
+          const cleaned = finished(svg);
+          cacheSvg(key, cleaned);
+          shown.current = cleanSource;
           setSvg(cleaned);
           setLoading(false);
         }
@@ -375,7 +405,7 @@ export function MermaidBlock({
     return () => {
       cancelled = true;
     };
-  }, [cleanSource, originalSource, renderId, near, held]);
+  }, [cleanSource, originalSource, near, held, paint]);
 
   if (repairing) {
     return <MermaidRepairingView />;
@@ -426,7 +456,7 @@ export function MermaidBlock({
     );
   }
 
-  return <MermaidViewport svg={svg} />;
+  return <MermaidViewport svg={svg} source={cleanSource} />;
 }
 
 /**
@@ -441,10 +471,10 @@ export function MermaidBlock({
  * pan survive the switch: opening fullscreen keeps whatever the user had
  * already framed instead of throwing it away.
  */
-function MermaidViewport({ svg }: { svg: string }) {
+function MermaidViewport({ svg, source }: { svg: string; source: string }) {
   const [zoom, setZoom] = useState(1);
   const [pan, setPan] = useState({ x: 0, y: 0 });
-  const [expanded, setExpanded] = useKept(`diagram:${useMemo(() => contentKey(svg), [svg])}`, false);
+  const [expanded, setExpanded] = useKept(`diagram:${useMemo(() => contentKey(source), [source])}`, false);
   const [fullscreen, setFullscreen] = useState(false);
   // The height the block occupied in the thread, held while it is fullscreen.
   const slotRef = useRef<HTMLDivElement>(null);
@@ -677,19 +707,26 @@ function MermaidViewport({ svg }: { svg: string }) {
     [zoom, pan, applyZoomAround],
   );
 
-  const onWheel = useCallback(
-    (e: React.WheelEvent<HTMLDivElement>) => {
-      // Ctrl/cmd + wheel = zoom. Plain wheel scrolls the outer thread.
+  // Ctrl/cmd + wheel = zoom. Plain wheel scrolls the outer thread. Listened for
+  // by hand: React's is passive, so the whole window zoomed as well.
+  const wheelRef = useRef(zoomBy);
+  wheelRef.current = zoomBy;
+  useEffect(() => {
+    const el = viewportRef.current;
+    if (!el) return;
+    const onWheel = (e: WheelEvent) => {
       if (!(e.ctrlKey || e.metaKey)) return;
       e.preventDefault();
-      const factor = e.deltaY < 0 ? ZOOM_STEP : 1 / ZOOM_STEP;
-      zoomBy(factor, e.clientX, e.clientY);
-    },
-    [zoomBy],
-  );
+      wheelRef.current(e.deltaY < 0 ? ZOOM_STEP : 1 / ZOOM_STEP, e.clientX, e.clientY);
+    };
+    el.addEventListener("wheel", onWheel, { passive: false });
+    return () => el.removeEventListener("wheel", onWheel);
+  }, [fullscreen]);
 
   const onPointerDown = useCallback(
     (e: React.PointerEvent<HTMLDivElement>) => {
+      // Captured, a press on one of the diagram's links would never click it.
+      if ((e.target as Element).closest("a")) return;
       // Track every active pointer so we can pivot between drag and pinch
       // as fingers come down and up.
       pointersRef.current.set(e.pointerId, { x: e.clientX, y: e.clientY });
@@ -793,7 +830,6 @@ function MermaidViewport({ svg }: { svg: string }) {
           height: expanded && !fullscreen && tallHeight != null ? tallHeight : !framed && inlineHeight != null ? inlineHeight : undefined,
           maxHeight: framed ? undefined : "600px",
         }}
-        onWheel={onWheel}
         onPointerDown={onPointerDown}
         onPointerMove={onPointerMove}
         onPointerUp={onPointerUp}

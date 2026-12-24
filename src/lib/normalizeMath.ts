@@ -46,11 +46,22 @@ export function normalizeMath(src: string): string {
     // Nothing to normalize — skip the split/rejoin work on ordinary prose.
     return src;
   }
-  // Split into code / non-code segments; only the non-code parts are rewritten.
-  // The capturing group keeps the code segments in the array (odd indices).
-  const parts = src.split(/(```[\s\S]*?```|~~~[\s\S]*?~~~|`[^`\n]+`)/g);
-  return parts.map((seg, i) => (i % 2 === 1 ? seg : rewriteSegment(seg))).join("");
+  // Only what is not code is rewritten.
+  let out = "";
+  let pos = 0;
+  for (const m of src.matchAll(CODE)) {
+    out += rewriteSegment(src.slice(pos, m.index)) + m[0];
+    pos = m.index + m[0].length;
+  }
+  return out + rewriteSegment(src.slice(pos));
 }
+
+/**
+ * Code: a fenced block, closed by a fence as long as its own or still running (an answer being written, or cut off), and
+ * a span between backticks of one length.
+ */
+export const CODE =
+  /^[ \t>]*(?:(?:[-*+]|\d+[.)])[ \t]+)?(?:(`{3,})[^`\n]*|(~{3,})[^\n]*)(?:\n(?:[\s\S]*?^)??[ \t>]*(?:(?=`)\1`*|(?=~)\2~*)[ \t]*$|(?:\n[\s\S]*)?(?![\s\S]))|(?<!`)(`+)(?!`)[^\n]*?[^`\n]\3(?!`)/gm;
 
 // amsmath environments KaTeX auto-numbers when unstarred.
 const NUMBERED_ENV = /\\(begin|end)\{(align|alignat|gather|equation|multline|flalign|eqnarray)\}/g;
@@ -61,13 +72,15 @@ function rewriteSegment(text: string): string {
   // it runs once on the source form regardless of which delimiter wraps it.
   out = out.replace(NUMBERED_ENV, (_m, kind, env) => `\\${kind}{${env}*}`);
   // \[ … \]  →  display block
-  out = out.replace(/\\\[([\s\S]+?)\\\]/g, (_m, inner) => blockMath(inner));
+  out = out.replace(/\\\[([\s\S]+?)\\\]/g, (_m, inner) => "$$" + inner + "$$");
   // \( … \)  →  inline
   out = out.replace(/\\\(([\s\S]+?)\\\)/g, (_m, inner) => "$" + inner.trim() + "$");
   // Any $$ … $$ (including those just produced above) onto their own lines so
   // remark-math renders them as a display block, not inline. Idempotent: a block
   // that was already standalone comes back the same after the newline collapse.
-  out = out.replace(/\$\$([\s\S]+?)\$\$/g, (_m, inner) => blockMath(inner));
+  // In a table row there is no line to give it: it stays in its cell, inline.
+  const row = (at: number, all: string) => /^[ \t]*\|/.test(all.slice(all.lastIndexOf("\n", at) + 1, at));
+  out = out.replace(/\$\$([\s\S]+?)\$\$/g, (_m, inner, at, all) => (row(at, all) ? "$" + inner.trim() + "$" : blockMath(inner)));
   // Outside the display blocks: bare environments become blocks, and lone
   // dollars are escaped. Split again, since the step above made new blocks.
   out = out

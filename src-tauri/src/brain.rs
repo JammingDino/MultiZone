@@ -441,7 +441,7 @@ async fn index_one(db: &SqlitePool, emb: &Embedder<'_>, kind: &str, id: &str) ->
     let vectors = match emb {
         Some((client, model)) => {
             let texts: Vec<String> = bare.iter().map(|&i| chunks[i].text.clone()).collect();
-            match knowledge::embed_all(client, model, &texts).await {
+            match knowledge::embed_all(client, model, &texts, &mut 0).await {
                 Ok(v) if v.len() == texts.len() => Some(v),
                 Ok(_) => None,
                 Err(e) => {

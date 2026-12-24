@@ -97,11 +97,17 @@ const SERIES_MARKER = [
 ] as const;
 type MarkerShape = (typeof SERIES_MARKER)[number];
 
+const COLOR = /^(#[0-9a-f]{3,8}|[a-z]{3,24}|(rgb|hsl|oklch|lab|lch|oklab|hwb)a?\([\w\s.,%/+-]*\))$/i;
+
 export function seriesColor(theme: ChartTheme, index: number, override?: string): string {
-  if (override) return override;
+  // The model's word, and it goes into SVG and CSS as it stands: a colour or nothing.
+  if (override && COLOR.test(override)) return override;
   if (index === 0) return theme.accent;
   return SERIES_HUES[theme.mode][index % SERIES_HUES[theme.mode].length];
 }
+
+/** The plot library runs a formula, so it may hold only what a formula is made of: no text and no lists. */
+export const isFormula = (f: unknown) => typeof f === "string" && !/["'`\\[\]]/.test(f);
 
 function markerFor(index: number): MarkerShape {
   return SERIES_MARKER[index % SERIES_MARKER.length];
@@ -212,6 +218,19 @@ export function toChartData(raw: any): ChartData | null {
   }
   if (series.length === 0) return null;
 
+  // Points where there is no numeric x axis to put them on: each x is a label. A line of them alone has that axis (`ownX`).
+  if ((chartType === "bar" || chartType === "pie" || series.some((s) => s.values.length > 0)) && chartType !== "scatter") {
+    for (const s of series) {
+      if (s.values.length > 0) continue;
+      for (const p of s.points!) {
+        let at = labels.indexOf(String(p.x));
+        if (at < 0) at = labels.push(String(p.x)) - 1;
+        s.values[at] = p.y;
+      }
+      s.values = Array.from(s.values, (v) => v ?? null);
+    }
+  }
+
   // A model that wants a pie of three named quantities often writes them as
   // three one-value series rather than one series of three values. Both are
   // fair readings of the schema; fold the first into the second.
@@ -257,8 +276,37 @@ export function formatValue(v: number, unit?: string): string {
   else if (abs >= 1e4) out = `${trim(v / 1e3)}k`;
   else if (Number.isInteger(v)) out = String(v);
   else if (abs >= 1) out = trim(v, 2);
-  else out = trim(v, 4);
+  else if (abs >= 0.001) out = trim(v, 4);
+  else out = String(Number(v.toPrecision(3)));
   return unit ? `${out}${unit}` : out;
+}
+
+/** Whether the marks sit on a numeric x axis of their own: a scatter, or lines given only as points. */
+function ownX(data: ChartData): boolean {
+  if (data.type === "scatter") return true;
+  return (data.type === "line" || data.type === "area") && data.series.every((s) => s.values.length === 0 && !!s.points?.length);
+}
+
+/** The chart's data as a table, each value in full: the drawing rounds "1,234,567" to "1.2M", a copy must not. */
+export function chartAsTable(data: ChartData): { headers: string[]; rows: string[][] } {
+  const say = (v: number | null | undefined) => (v === null || v === undefined ? "" : `${v}${data.unit ?? ""}`);
+  if (ownX(data)) {
+    const many = data.series.length > 1;
+    return {
+      headers: [...(many ? ["Series"] : []), data.xLabel ?? "x", data.yLabel ?? (many ? "y" : data.series[0].name)],
+      rows: data.series.flatMap((s) => seriesPoints(s, data.labels).map((p) => [...(many ? [s.name] : []), String(p.x), say(p.y)])),
+    };
+  }
+  return {
+    headers: ["", ...data.series.map((s) => s.name)],
+    rows: data.labels.map((label, i) => [label, ...data.series.map((s) => say(s.values[i]))]),
+  };
+}
+
+/** Axis labels: short, unless that says one thing of two ticks ("1.2M", "1.2M"). */
+function tickText(ticks: number[], unit?: string): string[] {
+  const short = ticks.map((t) => formatValue(t, unit));
+  return new Set(short).size === ticks.length ? short : ticks.map((t) => t.toLocaleString("en-US", { maximumFractionDigits: 12 }) + (unit ?? ""));
 }
 
 /** Round `span / count` up to a 1/2/5 × 10ⁿ step, so ticks land on readable numbers. */
@@ -301,12 +349,14 @@ function niceScale(min: number, max: number, count = 5, zeroBased = false): Scal
 /** Rough text width. Good enough to reserve gutters; no DOM measurement needed. */
 function textWidth(s: string, size: number): number {
   // "%" is about a full em wide, not a digit's 0.58: undercounting it clipped "60%" ticks at the left edge.
-  return s.length * size * 0.58 + (s.split("%").length - 1) * size * 0.44;
+  // A Chinese, Japanese or Korean character is one em.
+  return s.length * size * 0.58 + (s.match(/[%\u1100-\u11ff\u2e80-\ud7a3\uf900-\ufaff\uff00-\uff60]/g)?.length ?? 0) * size * 0.44;
 }
 
 function clip(s: string, maxWidth: number, size: number): string {
   if (textWidth(s, size) <= maxWidth) return s;
-  const chars = Math.max(1, Math.floor(maxWidth / (size * 0.58)) - 1);
+  let chars = Math.max(1, Math.floor(maxWidth / (size * 0.58)) - 1);
+  while (chars > 1 && textWidth(s.slice(0, chars + 1), size) > maxWidth) chars -= 1;
   return `${s.slice(0, chars)}…`;
 }
 
@@ -503,6 +553,7 @@ export function describeChart(data: ChartData): string {
   const names = data.series.map((s) => s.name).join(", ");
   const head = data.title ? `${data.title}. ` : "";
   const n = data.labels.length;
+  if (ownX(data)) return `${head}${kind} chart of ${names}, ${data.series.reduce((k, s) => k + seriesPoints(s, data.labels).length, 0)} points.`;
   return `${head}${kind} chart of ${names} across ${n} ${n === 1 ? "category" : "categories"}.`;
 }
 
@@ -518,14 +569,14 @@ function renderCartesian(
   opts: ChartRenderOptions,
 ): string {
   const horizontal = data.type === "bar" && data.horizontal === true;
-  const isScatter = data.type === "scatter";
+  const isScatter = ownX(data);
 
   const { lo, hi } = valueExtent(data, isScatter);
   if (!Number.isFinite(lo) || !Number.isFinite(hi)) return "";
   const zeroBased = data.type === "bar" || data.type === "area";
   const scale = niceScale(lo, hi, 5, zeroBased);
 
-  const tickLabels = scale.ticks.map((t) => formatValue(t, data.unit));
+  const tickLabels = tickText(scale.ticks, data.unit);
   const gutter = Math.max(...tickLabels.map((t) => textWidth(t, AXIS_SIZE))) + 10;
   const catWidth = data.labels.length > 0 ? Math.max(...data.labels.map((l) => textWidth(l, AXIS_SIZE))) : 0;
 
@@ -1008,10 +1059,11 @@ function renderScatter(data: ChartData, theme: ChartTheme, plot: Plot, vAt: (v: 
   const xAt = (v: number) => plot.x + ((v - xScale.min) / (xScale.max - xScale.min)) * plot.w;
 
   const out: string[] = [];
-  for (const t of xScale.ticks) {
+  const names = tickText(xScale.ticks);
+  for (const [i, t] of xScale.ticks.entries()) {
     out.push(
       `<line x1="${r(xAt(t))}" y1="${r(plot.y)}" x2="${r(xAt(t))}" y2="${r(plot.y + plot.h)}" stroke="${theme.border}" stroke-width="1" opacity="0.35"/>`,
-      text(xAt(t), plot.y + plot.h + 15, formatValue(t), {
+      text(xAt(t), plot.y + plot.h + 15, names[i], {
         anchor: "middle",
         size: AXIS_SIZE,
         fill: theme.muted,
@@ -1021,6 +1073,11 @@ function renderScatter(data: ChartData, theme: ChartTheme, plot: Plot, vAt: (v: 
   all.forEach((pts, sIdx) => {
     const color = seriesColor(theme, sIdx, data.series[sIdx].color);
     const marks = pts.map((p) => markerPath(markerFor(sIdx), xAt(p.x), vAt(p.y), 3.6)).join("");
+    if (data.type !== "scatter" && pts.length > 1) {
+      const d = [...pts].sort((a, b) => a.x - b.x).map((p) => `${r(xAt(p.x))} ${r(vAt(p.y))}`).join(" L");
+      const dash = dashFor(sIdx);
+      out.push(`<path d="M${d}" fill="none" stroke="${color}" stroke-width="2" stroke-linejoin="round"${dash ? ` stroke-dasharray="${dash}"` : ""}/>`);
+    }
     out.push(`<g fill="${color}" fill-opacity="0.85" stroke="${theme.panel}" stroke-width="0.8">${marks}</g>`);
   });
   return out.join("");

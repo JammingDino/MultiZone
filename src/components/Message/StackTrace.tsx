@@ -80,19 +80,27 @@ export function StackTrace({
   // by the turn's first spawned subchat id (stable + unique per leader turn).
   const [open, setOpen] = usePersistentBool(`stacktrace:${chatId}:${spawnedIds[0] ?? ""}`, false);
   const [nodes, setNodes] = useState<SubchatNode[] | null>(null);
-  const [loading, setLoading] = useState(false);
+  const [failed, setFailed] = useState(false);
+  const loading = open && !nodes && !failed;
   const leaderZone = useApp((s) => zoneById(s, leaderZoneId));
 
-  // Lazily fetch the call tree the first time the block is opened.
+  // Read each time the block is opened, and when the turn starts another agent.
+  const spawned = spawnedIds.join();
   useEffect(() => {
-    if (!open || nodes || loading) return;
-    setLoading(true);
+    if (!open) return;
+    let alive = true;
+    setFailed(false);
     api
       .getSubchatTree(chatId)
-      .then(setNodes)
-      .catch((e) => console.error("get_subchat_tree failed:", e))
-      .finally(() => setLoading(false));
-  }, [open, chatId, nodes, loading]);
+      .then((t) => alive && setNodes(t))
+      .catch((e) => {
+        console.error("get_subchat_tree failed:", e);
+        if (alive) setFailed(true);
+      });
+    return () => {
+      alive = false;
+    };
+  }, [open, chatId, spawned]);
 
   // parentChatId → child nodes, for reconstructing nesting.
   const childMap = useMemo(() => {
@@ -118,6 +126,7 @@ export function StackTrace({
     <div className="mt-2 rounded-md border border-[var(--color-border)] bg-[var(--color-panel)]">
       <button
         onClick={() => setOpen(!open)}
+        aria-expanded={open}
         className="flex w-full items-center gap-2 px-3 py-2 text-left text-xs hover:bg-[var(--color-panel-hover)]"
       >
         {open ? <ChevronDown size={12} /> : <ChevronRight size={12} />}
@@ -152,7 +161,9 @@ export function StackTrace({
 
           {/* The call tree */}
           <div className="ml-2.5 border-l border-[var(--color-border)] pl-3">
-            {nodes === null ? (
+            {failed && nodes === null ? (
+              <div className="py-1 text-xs text-[var(--color-text-muted)]">Couldn't load them. Close this and open it again to try once more.</div>
+            ) : nodes === null ? (
               <div className="py-1 text-xs text-[var(--color-text-muted)]">Loading…</div>
             ) : roots.length === 0 ? (
               <div className="py-1 text-xs text-[var(--color-text-muted)]">
@@ -191,6 +202,7 @@ function SubchatNodeRow({
     <div className="py-0.5">
       <button
         onClick={() => setExpanded(!expanded)}
+        aria-expanded={expanded}
         title={expanded ? "Hide what it said" : "Show what it said"}
         className="flex w-full items-center gap-2 rounded px-1 py-1 text-left text-xs hover:bg-[var(--color-panel-hover)]"
       >

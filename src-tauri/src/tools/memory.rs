@@ -766,6 +766,14 @@ fn negated(text: &str) -> HashSet<String> {
     out
 }
 
+/// What `words` leaves out as too short and yet tells two facts apart: "port 80", "floor 3", "UK", "vitamin C".
+fn details(text: &str) -> impl Iterator<Item = String> + '_ {
+    text.split(|c: char| !c.is_alphanumeric())
+        .filter(|t| t.len() < 3 && !matches!(*t, "" | "A" | "I"))
+        .filter(|t| t.chars().any(|c| c.is_ascii_digit()) || t.chars().all(|c| c.is_ascii_uppercase()))
+        .map(str::to_lowercase)
+}
+
 /// Near-identical by content words: Jaccard ≥ 0.8, or one wholly contains the
 /// other (at three words or more, so "uses rust" doesn't swallow everything).
 pub fn overlap(new: &str, saved: &str) -> Overlap {
@@ -773,10 +781,12 @@ pub fn overlap(new: &str, saved: &str) -> Overlap {
     if norm(new) == norm(saved) {
         return Overlap::Covered;
     }
-    let (a, b) = (word_set(new), word_set(saved));
+    let (mut a, mut b) = (word_set(new), word_set(saved));
     if a.is_empty() || b.is_empty() {
         return Overlap::None;
     }
+    a.extend(details(new));
+    b.extend(details(saved));
     let inter = a.intersection(&b).count();
     // The same words turned round ("don't deploy on Fridays") is a correction: the newer one stands.
     let (not_new, not_saved) = (negated(new), negated(saved));
@@ -1598,6 +1608,18 @@ mod tests {
         assert_eq!(overlap("Indent Rust with tabs", "Indent Rust code with tabs, not spaces"), Overlap::Covered);
         assert_eq!(overlap("Indent Rust code with tabs, not spaces", "Indent Rust with tabs"), Overlap::Replaces);
         assert_eq!(overlap("User prefers light mode", "User prefers dark mode"), Overlap::None);
+    }
+
+    #[test]
+    fn a_short_number_or_code_makes_it_another_fact() {
+        for (new, saved) in [
+            ("The staging server port is 81", "The staging server port is 80"),
+            ("The team meeting starts at 4 pm", "The team meeting starts at 3 pm"),
+            ("The customer support office is in the US", "The customer support office is in the UK"),
+        ] {
+            assert_eq!(overlap(new, saved), Overlap::None, "{new}");
+        }
+        assert_eq!(overlap("the team meeting starts at 3 pm.", "The team meeting starts at 3 PM"), Overlap::Covered);
     }
 
     #[tokio::test]

@@ -185,8 +185,13 @@ async fn affected_scopes(
 
 /// Whether a path *under a root* is one the walker skips: inside a VCS/build
 /// folder or a hidden one. Only the part below the root counts, so a folder
-/// that itself lives under `build/` or `.config/` is still watched.
+/// that itself lives under `build/` or `.config/` is still watched. An ignore
+/// file decides what the walk reads, so a change to one counts.
 fn is_skippable(rel: &Path) -> bool {
+    let rel = match rel.file_name().and_then(|n| n.to_str()) {
+        Some(".gitignore" | ".ignore") => rel.parent().unwrap_or(rel),
+        _ => rel,
+    };
     rel.components().any(|c| {
         let s = c.as_os_str().to_string_lossy();
         SKIP_COMPONENTS.contains(&s.as_ref()) || s.starts_with('.')
@@ -260,5 +265,7 @@ mod tests {
         assert_eq!(hit("/x/build/.config/kb/.git/HEAD").await, 0);
         assert_eq!(hit("/x/build/.config/kb/.obsidian/workspace.json").await, 0);
         assert_eq!(hit("/x/elsewhere/a.md").await, 0);
+        assert_eq!(hit("/x/build/.config/kb/.gitignore").await, 1, "a file left out from now on is taken out");
+        assert_eq!(hit("/x/build/.config/kb/node_modules/q/.gitignore").await, 0);
     }
 }

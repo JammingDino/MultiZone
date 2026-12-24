@@ -1,3 +1,5 @@
+import { readJson } from "../../../lib/exactJson.ts";
+
 /**
  * Which visual family a tool belongs to (0.13.0).
  *
@@ -253,7 +255,7 @@ export interface AppWords { title: string; line: string; left: string[]; whole: 
 export function askedOf(tool: string, raw: string): { said: string; call: string; extra: string; does?: AppWords } {
   let args: Record<string, unknown>;
   try {
-    args = Object(JSON.parse(raw));
+    args = Object(readJson(raw));
   } catch {
     return { said: "", call: plainly(raw), extra: "" };
   }

@@ -54,9 +54,10 @@ pub fn wanted(at: i64, from_date: Option<i64>) -> bool {
     from_date.map_or(true, |f| at >= f)
 }
 
-/// IMAP's `SINCE` day (`01-Dec-2026`), or empty for no limit.
+/// IMAP's `SINCE` day (`01-Dec-2026`), or empty for no limit. A day early: the server counts
+/// days in its own time zone, and `wanted` drops what is too old.
 fn since(from_date: Option<i64>) -> String {
-    from_date.and_then(chrono::DateTime::from_timestamp_millis).map(|d| d.format("%d-%b-%Y").to_string()).unwrap_or_default()
+    from_date.and_then(chrono::DateTime::from_timestamp_millis).map(|d| (d - chrono::Duration::days(1)).format("%d-%b-%Y").to_string()).unwrap_or_default()
 }
 
 #[derive(Debug, sqlx::FromRow)]
@@ -225,7 +226,10 @@ async fn store(db: &SqlitePool, s: &Source, folder: Option<&str>, m: &Mail) -> A
     let r = sqlx::query(
         "INSERT OR IGNORE INTO brain_mail (id, source_id, ext_id, subject, sender, recipients, at, folder, body, attachments, bulk)
          SELECT ?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11
-          WHERE EXISTS (SELECT 1 FROM brain_mail_sources WHERE id = ?2 AND enabled = 1 AND folder IS ?12 AND from_date IS ?13)",
+          WHERE EXISTS (SELECT 1 FROM brain_mail_sources WHERE id = ?2 AND enabled = 1 AND folder IS ?12 AND from_date IS ?13)
+            -- A mail server that numbered its mailbox anew sends it all again.
+            AND NOT EXISTS (SELECT 1 FROM brain_mail WHERE source_id = ?2 AND at = ?7 AND subject = ?4 AND sender = ?5 AND body = ?9
+                               AND substr(ext_id, 1, instr(ext_id, ':')) <> substr(?3, 1, instr(?3, ':')))",
     )
     .bind(&id)
     .bind(&s.id)
@@ -268,15 +272,15 @@ async fn fetch_imap(db: &SqlitePool, s: &Source, tid: &str) -> AppResult<(Vec<St
     Ok((ids, json!({ "uidValidity": got.uid_validity, "lastUid": got.last_uid })))
 }
 
+/// The search for a mailbox's mail. In seconds: Gmail reads a date as midnight in California.
+fn gmail_query(s: &Source) -> String {
+    let label = s.folder.as_deref().map(|l| format!("label:{l} "));
+    let after = s.from_date.map(|d| format!("after:{}", d / 1000 - 1));
+    format!("{}{}", label.unwrap_or_default(), after.unwrap_or_default()).trim().to_string()
+}
+
 async fn fetch_gmail(db: &SqlitePool, http: &reqwest::Client, s: &Source) -> AppResult<Vec<String>> {
-    let mut q = String::new();
-    if let Some(l) = s.folder.as_deref() {
-        q.push_str(&format!("label:{l} "));
-    }
-    if let Some(d) = s.from_date.and_then(chrono::DateTime::from_timestamp_millis) {
-        q.push_str(&format!("after:{}", d.format("%Y/%m/%d")));
-    }
-    let listed = crate::google::gmail_ids(db, http, q.trim(), GMAIL_WINDOW).await?;
+    let listed = crate::google::gmail_ids(db, http, &gmail_query(s), GMAIL_WINDOW).await?;
     let known: std::collections::HashSet<String> = sqlx::query_scalar("SELECT ext_id FROM brain_mail WHERE source_id = ?1").bind(&s.id).fetch_all(db).await?.into_iter().collect();
     let mut ids = Vec::new();
     let mut failed = Vec::new();
@@ -425,7 +429,22 @@ mod tests {
     fn the_from_date_keeps_only_newer_mail() {
         assert!(wanted(10, None) && wanted(10, Some(10)) && !wanted(9, Some(10)));
         assert_eq!(since(None), "");
-        assert_eq!(since(Some(1_796_000_000_000)), "30-Nov-2026");
+        assert_eq!(since(Some(1_796_000_000_000)), "29-Nov-2026");
+        let s = |folder: Option<&str>, from_date| Source { id: "google".into(), folder: folder.map(String::from), from_date, state: "{}".into() };
+        assert_eq!(gmail_query(&s(None, None)), "");
+        assert_eq!(gmail_query(&s(Some("bank"), Some(1_796_000_000_000))), "label:bank after:1795999999");
+    }
+
+    #[tokio::test]
+    async fn a_mailbox_the_server_numbered_anew_is_not_stored_twice() {
+        let (db, id) = db_with_imap(1).await;
+        set_source(&db, &SourceInput { id: id.clone(), enabled: true, ..Default::default() }).await.unwrap();
+        let s = Source { id, folder: None, from_date: None, state: "{}".into() };
+        let mail = |ext: &str, body: &str| extract(ext.into(), format!("From: a@b.c\r\nSubject: x\r\nDate: Sat, 12 Dec 2026 10:00:00 +1300\r\n\r\n{body}").as_bytes());
+        assert!(store(&db, &s, None, &mail("7:1", "one")).await.unwrap().is_some());
+        assert!(store(&db, &s, None, &mail("7:2", "one")).await.unwrap().is_some(), "sent twice");
+        assert!(store(&db, &s, None, &mail("8:1", "one")).await.unwrap().is_none());
+        assert!(store(&db, &s, None, &mail("8:3", "two")).await.unwrap().is_some());
     }
 
     #[tokio::test]

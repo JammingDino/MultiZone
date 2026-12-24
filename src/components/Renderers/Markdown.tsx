@@ -23,7 +23,7 @@ import { useApp } from "@/store/app";
 import { HeldBack } from "./WebPicture";
 
 /** http(s) links can't navigate inside the Tauri webview — route them through
- *  the OS default browser. Other hrefs (in-page anchors) fall through to default. */
+ *  the OS default browser. Every other link in the app: lib/linkClicks.ts. */
 function isExternal(href: unknown): href is string {
   return typeof href === "string" && /^https?:\/\//i.test(href);
 }
@@ -65,7 +65,7 @@ function Formula({ html, className }: { html: string; className: string }) {
 const MD_COMPONENTS: Components = {
   code(props) {
     const { children, className, ...rest } = props as any;
-    const match = /language-(\w+)/.exec(className || "");
+    const match = /language-(\S+)/.exec(className || "");
     if (!match) {
       return <code {...rest}>{children}</code>;
     }
@@ -97,6 +97,10 @@ const MD_COMPONENTS: Components = {
   // produces.
   table: MarkdownTable,
   img: ({ node: _, ...props }) => <Picture {...props} />,
+  // Their bullets and bar stand on the side the words start from (paragraphs: styles.css).
+  ul: ({ node: _, ...props }) => <ul dir="auto" {...props} />,
+  ol: ({ node: _, ...props }) => <ol dir="auto" {...props} />,
+  blockquote: ({ node: _, ...props }) => <blockquote dir="auto" {...props} />,
   ["mz-math" as "span"]: Formula as unknown as Components["span"],
 };
 

@@ -177,6 +177,7 @@ function AgentCard({
       <div className="flex items-center gap-2 border-t border-[var(--color-border)] px-2 py-1">
         <button
           onClick={() => setOpenTranscript((v) => !v)}
+          aria-expanded={openTranscript}
           className="flex items-center gap-1 text-2xs text-[var(--color-text-muted)] hover:text-[var(--color-text)]"
         >
           {openTranscript ? <ChevronDown size={10} /> : <ChevronRight size={10} />}

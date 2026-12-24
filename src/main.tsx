@@ -9,6 +9,9 @@ import "katex/dist/katex.min.css";
 import { mark } from "./lib/perf";
 import { imeEnter } from "./lib/keyboard";
 import { keepFocus } from "./lib/focusKeep";
+import { installLinkClicks } from "./lib/linkClicks";
+import { openPath } from "./lib/tauri";
+import { reportError } from "./lib/reportError";
 import { phoneStandalone, syncPhoneMode } from "./lib/remote/phone";
 import { needsPairing } from "./lib/remote/transport";
 import { primeAppData } from "./lib/useAppData";
@@ -22,6 +25,7 @@ addEventListener("focusout", (e) => { (e.target as HTMLElement).removeAttribute(
 addEventListener("pointerdown", () => { delete document.documentElement.dataset.keys; document.activeElement?.removeAttribute("data-kbring"); }, true);
 
 keepFocus();
+installLinkClicks((url) => void openPath(url).catch(reportError("Couldn't open it")));
 
 // Kept from every handler in the app (composer, palette, menus), so ending a composition never sends or picks.
 window.addEventListener("keydown", (e) => { if (imeEnter(e)) e.stopPropagation(); }, true);

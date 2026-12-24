@@ -35,15 +35,8 @@ import * as api from "@/lib/tauri";
 import { reportError } from "@/lib/reportError";
 import { useApp } from "@/store/app";
 import { useDictation, MicButton, DictationMeter } from "@/components/Chat/useDictation";
+import { prettyJson } from "@/lib/exactJson";
 import { CHROME_OUTLINED, PRIMARY_ACTION } from "@/lib/chrome";
-
-function prettyJson(s: string): string {
-  try {
-    return JSON.stringify(JSON.parse(s), null, 2);
-  } catch {
-    return s;
-  }
-}
 
 export function StepBlock({
   step,

@@ -4,7 +4,7 @@ import { useEffect, useLayoutEffect, useRef, useState } from "react";
 let fp: typeof import("function-plot") | null = null;
 const loadFunctionPlot = async () => (fp ??= await import("function-plot"));
 import { useSettledValue } from "@/lib/useSettledValue";
-import { readChartTheme, seriesColor, type ChartTheme } from "@/lib/chart";
+import { isFormula, readChartTheme, seriesColor, type ChartTheme } from "@/lib/chart";
 import { useChartTheme } from "@/components/Renderers/ChartBlock";
 import { useApp } from "@/store/app";
 
@@ -149,6 +149,8 @@ export function resolveDomains(data: MathPlotData, aspect = 2): { x: [number, nu
 
 /** Draws synchronously; call `loadFunctionPlot()` first. */
 function drawPlot(target: HTMLElement, data: MathPlotData, theme: ChartTheme, width: number) {
+  for (const f of data.functions.flatMap((c) => [c.fn, c.x, c.y, c.r]))
+    if (f !== undefined && !isFormula(f)) throw new Error(`not a formula: ${f}`);
   // function-plot's margins are ~30px left/right and ~20px top/bottom.
   const { x, y } = resolveDomains(data, Math.max(1, width - 60) / (PLOT_HEIGHT - 40));
   fp!.default({
@@ -193,6 +195,9 @@ export function MathPlotBlock(props: SpecProps | DataProps) {
     return () => obs.disconnect();
   }, []);
 
+  // A new definition gets its own try; the plot is hidden, not gone, while an error shows, or it was never measured.
+  const drawn = JSON.stringify(data);
+  useEffect(() => setError(null), [drawn]);
   useEffect(() => {
     if (!ref.current || !data || width <= 0) return;
     let live = true;
@@ -215,11 +220,12 @@ export function MathPlotBlock(props: SpecProps | DataProps) {
     return () => {
       live = false;
     };
-  }, [JSON.stringify(data), theme, width, scale]);
+  }, [drawn, theme, width, scale]);
 
-  if (isError || error) {
-    const msg = isError ? parsed.error : error;
-    return (
+  const msg = isError ? parsed.error : error;
+  return (
+    <>
+    {msg && (
       <div className="my-2 rounded border border-[var(--color-danger)] bg-[var(--color-panel)] p-3 text-xs">
         <div className="mb-1 text-[var(--color-danger-ink)]">This plot couldn't be drawn — its definition has a mistake</div>
         <details>
@@ -227,11 +233,8 @@ export function MathPlotBlock(props: SpecProps | DataProps) {
           <pre className="mt-1 whitespace-pre-wrap">{msg}</pre>
         </details>
       </div>
-    );
-  }
-
-  return (
-    <div className="math-plot-wrapper my-2 overflow-hidden rounded-md border border-[var(--color-border)] bg-[var(--color-panel)]">
+    )}
+    <div hidden={!!msg} className="math-plot-wrapper my-2 overflow-hidden rounded-md border border-[var(--color-border)] bg-[var(--color-panel)]">
       <div ref={ref} className="w-full px-2 pt-2" />
       {data && data.functions.length > 0 && (
         <div className="flex flex-wrap gap-x-4 gap-y-1 border-t border-[var(--color-border)] px-3 py-1.5 text-xs">
@@ -244,6 +247,7 @@ export function MathPlotBlock(props: SpecProps | DataProps) {
         </div>
       )}
     </div>
+    </>
   );
 }
 

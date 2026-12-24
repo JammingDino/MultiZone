@@ -545,6 +545,10 @@ export function QuestionCard({
           );
         })}
       </div>
+      {/* Right or wrong is only a colour and a mark to someone who sees it. */}
+      <p role="status" className="sr-only">
+        {done && (chosen === q.answerIndex ? "Right." : `Not right. The answer is ${String.fromCharCode(65 + q.answerIndex)}: ${q.options[q.answerIndex] ?? ""}`)}
+      </p>
       {done && (q.explanation || q.source) && (
         <div className="mt-2 border-t border-[var(--color-border)] pt-2 text-xs text-[var(--color-text-muted)]">
           {q.explanation && <StudyMarkdown source={q.explanation} fontSize={large ? "0.8125rem" : undefined} />}
@@ -680,15 +684,17 @@ export function ProbeBlock({ setId, title, large }: { setId: string; title: stri
       setBusy(false);
     }
   };
-  const teach = () =>
-    probe.teach &&
-    chatId &&
+  const teach = () => {
+    if (!probe.teach || !chatId || busy) return;
+    setBusy(true);
     api
       .sendMessage(chatId, [
         { type: "text", text: probe.teach.text },
         { type: "hidden_text", text: probe.teach.instructions },
       ])
-      .catch(console.error);
+      .catch(reportError("Couldn't start the lesson"))
+      .finally(() => setBusy(false));
+  };
   const asking = shown ?? (probe.next && { q: { ...probe.next, answerIndex: -1, explanation: null, source: null }, n: probe.asked + 1, chosen: undefined });
 
   return (
@@ -733,7 +739,7 @@ export function ProbeBlock({ setId, title, large }: { setId: string; title: stri
           {probe.teach ? (
             <button
               type="button"
-              disabled={!chatId}
+              disabled={!chatId || busy}
               onClick={teach}
               title={
                 probe.teach.review

@@ -9,6 +9,8 @@ import { useApp } from "@/store/app";
 import { useTts } from "@/store/tts";
 import { CHROME_QUIET } from "@/lib/chrome";
 import { errorText } from "@/lib/errors";
+import { draftOf } from "@/lib/drafts";
+import { reportError } from "@/lib/reportError";
 
 /**
  * Shared dictation controller for a text composer (0.8.0). Wires the mic
@@ -27,7 +29,8 @@ import { errorText } from "@/lib/errors";
  *
  * `cancelKey` cancels any in-progress recording when it changes — InputBar
  * passes the chat id so switching chats stops a recording left running — while
- * omitting it (HomeScreen) cancels only on unmount.
+ * omitting it (HomeScreen) cancels only on unmount. When `cardIn` names that chat, an
+ * approval or a question took the box's place: what was said is kept for the box's return.
  *
  * `taRef` is any text field, not only a textarea: the ask_user card (0.9.13)
  * dictates into a single-line `<input>`, and only `selectionStart`/`value` are
@@ -37,14 +40,16 @@ export function useDictation({
   taRef,
   setText,
   cancelKey,
+  cardIn,
   onCommit,
 }: {
   taRef: RefObject<HTMLTextAreaElement | HTMLInputElement | null>;
   setText: Dispatch<SetStateAction<string>>;
   cancelKey?: string;
-  /** Fired with the final transcript once a recording is transcribed. Used by
+  cardIn?: RefObject<string | null>;
+  /** Fired once a recording is transcribed, with what the box then reads. Used by
    *  conversation mode (0.8.2) to auto-send the utterance. */
-  onCommit?: (finalText: string) => void;
+  onCommit?: (composed: string) => void;
 }) {
   const sttActivationMode = useApp((s) => s.appSettings.sttActivationMode);
   const sttInsertionMode = useApp((s) => s.appSettings.sttInsertionMode);
@@ -82,6 +87,8 @@ export function useDictation({
   // Set while a stop is in flight, so a partial that resolves during the
   // handover can't land on top of the final transcript.
   const stoppingRef = useRef(false);
+  /** A card has the box's place, and what the box read then. */
+  const coveredRef = useRef<{ chatId: string; text: string } | null>(null);
 
   /**
    * What the composer reads once `next` replaces whatever the dictation last
@@ -127,6 +134,13 @@ export function useDictation({
     // applied — it clears text the provider has since decided wasn't speech.
     if (!finalText && dictationTailRef.current == null) return;
     spliceTranscript(finalText, true);
+  }
+
+  /** Leaves the words for the box to take when the card has gone. */
+  function keepForReturn({ chatId, text }: { chatId: string; text: string }, final: string) {
+    if (!final) return;
+    const untouched = draftOf(chatId) === text;
+    useApp.getState().setComposerDraft(untouched ? composeWith(text, final) : final, untouched ? "replace" : "append", chatId);
   }
 
   async function beginDictation(hold = false) {
@@ -190,7 +204,7 @@ export function useDictation({
         const final = await stopDictationAction();
         // Read off the field rather than the `text` state: this resolves an
         // await later, and the field is the value that is actually on screen.
-        return { composed: composeWith(taRef.current?.value ?? "", final), final };
+        return { composed: composeWith(taRef.current?.value ?? coveredRef.current?.text ?? "", final), final };
       } finally {
         setTranscribing(false);
         stopRef.current = null;
@@ -204,13 +218,15 @@ export function useDictation({
     const p = runStop();
     if (!p) return;
     try {
-      const { final } = await p;
+      const { composed, final } = await p;
       // A send claimed this transcript while it was in flight — it is going out
       // in the message, so putting it in the composer too is the bug.
       if (claimedRef.current === p) return;
+      if (coveredRef.current) return keepForReturn(coveredRef.current, final);
       commitTranscript(final);
-      if (final && onCommit) onCommit(final);
+      if (final && onCommit) onCommit(composed);
     } catch (e) {
+      if (coveredRef.current) return reportError("Couldn't turn what you said into text")(e);
       setVoiceError(errorText(e));
       setCanRetry(true);
     }
@@ -223,8 +239,9 @@ export function useDictation({
     try {
       const final = await dictationApi.retry();
       setCanRetry(false);
+      const composed = composeWith(taRef.current?.value ?? "", final);
       commitTranscript(final);
-      if (final && onCommit) onCommit(final);
+      if (final && onCommit) onCommit(composed);
     } catch (e) {
       setVoiceError(errorText(e));
     } finally {
@@ -333,9 +350,13 @@ export function useDictation({
   const voiceRecordingRef = useRef(voiceRecording);
   useEffect(() => { voiceRecordingRef.current = voiceRecording; }, [voiceRecording]);
   useEffect(() => {
+    coveredRef.current = null;
     return () => {
       placeRef.current++;
-      if (voiceRecordingRef.current) cancelDictationAction().catch(() => {});
+      if (cancelKey && cardIn?.current === cancelKey) {
+        coveredRef.current = { chatId: cancelKey, text: draftOf(cancelKey) };
+        void endDictation();
+      } else if (voiceRecordingRef.current) cancelDictationAction().catch(() => {});
     };
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [cancelKey]);
