@@ -283,7 +283,7 @@ pub fn agent_change(stored: &Map<String, Value>, new: &Map<String, Value>) -> Re
         (m.get("customCssEnabled") == Some(&Value::Bool(true)) && !css.is_empty()).then(|| css.to_string())
     };
     if applied(new).is_some_and(|css| applied(stored) != Some(css)) {
-        return Err("nothing was saved: custom CSS is the user's to switch on, in Settings → Appearance. Save the sheet with \
+        return Err("nothing was saved: custom CSS is the user's to switch on, in Settings → Appearance, under Advanced. Save the sheet with \
                     customCssEnabled false, then ask them to look at it and switch it on"
             .into());
     }
