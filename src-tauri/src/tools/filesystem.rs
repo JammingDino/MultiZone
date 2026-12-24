@@ -1652,7 +1652,9 @@ pub async fn move_file(
     if !src.exists() {
         return Ok(json!({ "error": format!("source does not exist: {}", src.to_string_lossy()) }).to_string());
     }
-    if dst.exists() && !overwrite {
+    // A link whose target is missing is there too: a rename would replace it without a word.
+    let taken = dst.symlink_metadata().is_ok();
+    if taken && !overwrite {
         return Ok(json!({
             "error": format!("destination already exists: {} — pass overwrite: true to replace it", dst.to_string_lossy())
         })
@@ -1682,7 +1684,7 @@ pub async fn move_file(
     // either end has to go first: put aside, not deleted, until the move is made,
     // or a move that then failed (a folder to another volume) had already lost it.
     let mut aside = None;
-    if dst.exists() && overwrite && !same && (dst.is_dir() || src.is_dir()) {
+    if taken && overwrite && !same && (dst.is_dir() || src.is_dir()) {
         let name = dst.file_name().unwrap_or_default().to_string_lossy();
         // A name the user can find and read: a crash before the move is made leaves it.
         let old = dst.with_file_name(format!("{name} (replaced by MultiZone {})", &crate::commands::new_id()[..8]));
@@ -3416,6 +3418,25 @@ mod tests {
         let out = move_file(&json!({ "from": "real", "to": "link", "overwrite": true }), &sb.zone_config(), sb.dir()).await.unwrap();
         assert!(out.contains("a link to that folder"), "{out}");
         assert!(sb.root.join("real/n.txt").exists() && sb.root.join("link").is_symlink());
+    }
+
+    /// A link whose target is missing (a drive that isn't connected) is still somebody's link.
+    #[cfg(unix)]
+    #[tokio::test]
+    async fn move_file_does_not_replace_a_broken_link_unasked() {
+        let sb = Sandbox::new("mv_dangling");
+        sb.write("a.txt", "new");
+        sb.write("d/n.txt", "n");
+        let link = sb.root.join("link");
+        std::os::unix::fs::symlink(sb.root.join("not-there"), &link).unwrap();
+        let out = move_file(&json!({ "from": "a.txt", "to": "link" }), &sb.zone_config(), sb.dir()).await.unwrap();
+        assert!(out.contains("already exists") && link.is_symlink() && sb.root.join("a.txt").exists(), "{out}");
+        for from in ["a.txt", "d"] {
+            let _ = std::fs::remove_file(&link);
+            std::os::unix::fs::symlink(sb.root.join("not-there"), &link).unwrap();
+            let out = move_file(&json!({ "from": from, "to": "link", "overwrite": true }), &sb.zone_config(), sb.dir()).await.unwrap();
+            assert!(out.contains("\"ok\":true") && !link.is_symlink(), "{from}: {out}");
+        }
     }
 
     #[tokio::test]
