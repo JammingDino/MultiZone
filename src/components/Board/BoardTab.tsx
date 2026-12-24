@@ -2945,7 +2945,7 @@ function OpenBoard({ boardId, onGone }: { boardId: string; onGone: () => void })
           ...(picked.some((i) => i.t === "shape" && i.k !== "line" && i.k !== "arrow") ? [A(picked.some((i) => i.t === "shape" && i.hatch) ? "Remove hatching" : "Hatch", Square, () => applyAll((all, k) => { const on = !picked.some((i) => i.t === "shape" && i.hatch); return all.map((it, i) => (k.includes(i) && it.t === "shape" && it.k !== "line" && it.k !== "arrow" ? { ...it, hatch: on || undefined } : it)); }))] : []),
           ...(one?.t === "image" && mayAsk(one.src) ? [
             A(`Show the picture from ${webSite(one.src) ?? "a guest"}`, ImageDown, () => showOnce(one.src)),
-            ...(pictureRules().mode === "ask" && webSite(one.src) ? [A("Always show from this site", ImageDown, () => void useApp.getState().setAppSettings({ webPictureSites: [...new Set([...pictureRules().sites, webSite(one.src)!])] }))] : []),
+            ...(pictureRules().mode === "ask" && webSite(one.src) ? [A("Always show from this site", ImageDown, () => void useApp.getState().setAppSettings((now) => ({ webPictureSites: [...new Set([...now.webPictureSites, webSite(one.src)!])] })))] : []),
           ] : []),
           ...(one?.t === "image" ? [A("Crop by dragging the edges", Frame, () => setCropOn(true))] : []),
           ...(picked.some((i) => i.t === "image") ? [{ label: "Crop…", Icon: Frame, sub: "crop" } as MenuItem] : []),
