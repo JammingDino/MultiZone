@@ -72,6 +72,7 @@ export function IconPicker({
     // default from inside the grid.
     onChange(iconId === value ? null : iconId);
     setOpen(false);
+    setSearch("");
   }
 
   const grid = (icons: typeof ZONE_ICONS) => (

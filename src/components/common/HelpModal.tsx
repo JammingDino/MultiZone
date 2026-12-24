@@ -28,21 +28,24 @@ export function HelpModal({ topic, onClose }: { topic: string | null; onClose: (
           {shown.length === 0 && <EmptyState icon={<Search size={16} />} title="Nothing matches">Try another word, or fewer of them.</EmptyState>}
           {/* One grouped list (polish round 2), not a stack of boxes; the chevron turns as a chat's steps do. */}
           <div data-ring-in="" className={`flex flex-col divide-y divide-[var(--color-border)] overflow-hidden rounded-lg border border-[var(--color-border)] ${shown.length ? "" : "hidden"}`}>
-            {shown.map((t) => (
+            {shown.map((t) => {
+              const isOpen = query ? open !== t.id : open === t.id; // a search opens them all; a press then folds that one
+              return (
               <section key={t.id} id={`help-${t.id}`}>
                 <button
                   onClick={() => setOpen(open === t.id ? null : t.id)}
-                  aria-expanded={open === t.id || !!query}
+                  aria-expanded={isOpen}
                   className="mz-tap flex w-full items-center justify-between px-3 py-2.5 text-left text-sm font-medium transition-colors hover:bg-[var(--color-panel-hover)]"
                 >
                   {t.title}
-                  <ChevronRight size={14} className={`text-[var(--color-text-muted)] transition-transform duration-150 ${open === t.id || query ? "rotate-90" : ""}`} />
+                  <ChevronRight size={14} className={`text-[var(--color-text-muted)] transition-transform duration-150 ${isOpen ? "rotate-90" : ""}`} />
                 </button>
-                {(open === t.id || !!query) && (
+                {isOpen && (
                   <div className="whitespace-pre-line px-3 pb-3 text-[0.8125rem] leading-relaxed text-[var(--color-text-muted)]">{t.body}</div>
                 )}
               </section>
-            ))}
+              );
+            })}
           </div>
         </div>
       </div>
