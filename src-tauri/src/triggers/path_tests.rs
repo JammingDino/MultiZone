@@ -715,3 +715,17 @@ async fn an_automation_on_a_zone_that_goes_with_its_chat_is_refused() {
     }
     assert!(upsert(&db, on(None, run(json!(null)))).await.is_ok());
 }
+
+// T297: the database refuses the write for a moment (a full disk, a long lock): it is tried again.
+#[tokio::test]
+async fn a_run_write_that_fails_is_tried_again() {
+    let db = db().await;
+    let mut tries = 0;
+    let done = written(|| {
+        tries += 1;
+        let (db, fail) = (db.clone(), tries == 1);
+        async move { Ok(sqlx::query_scalar::<_, i64>(if fail { "SELECT nothing" } else { "SELECT 1" }).fetch_one(&db).await?) }
+    })
+    .await;
+    assert_eq!((done.unwrap(), tries), (1, 2));
+}

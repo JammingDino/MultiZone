@@ -1167,7 +1167,7 @@ async fn record(db: &SqlitePool, t: &Row, happened: Vec<Happened>, skipped: Vec<
 /// here when it is over. `capped`: today's spend cap is reached, so nothing more starts.
 async fn go(app: &AppHandle, run_id: &str, capped: bool) {
     let db = app.state::<AppState>().db.clone();
-    match claim(&db, run_id, capped).await {
+    match written(|| claim(&db, run_id, capped)).await {
         Ok((id, start)) => {
             for at in start {
                 step_on(app, run_id, at, Going::new(&id));
@@ -1219,6 +1219,30 @@ async fn claim(db: &SqlitePool, run_id: &str, capped: bool) -> AppResult<(String
     Ok((t.id, start))
 }
 
+/// A write of how a run stands, tried again until the database takes it: left unwritten, the run reads "running" until
+/// the next start.
+async fn written<T, Fut: std::future::Future<Output = AppResult<T>>>(mut write: impl FnMut() -> Fut) -> AppResult<T> {
+    let mut wait = 1;
+    loop {
+        match write().await {
+            Err(AppError::Db(e)) if !matches!(e, sqlx::Error::RowNotFound) => tracing::warn!("automation run not written, trying again in {wait} s: {e}"),
+            done => return done,
+        }
+        tokio::time::sleep(std::time::Duration::from_secs(wait)).await;
+        wait = (wait * 2).min(60);
+    }
+}
+
+async fn step_failed(db: &SqlitePool, run_id: &str, at: usize, error: String) -> AppResult<()> {
+    sqlx::query("UPDATE trigger_runs SET error = ?1, steps_log = json_set(steps_log, ?2 || '.status', 'failed', ?2 || '.error', ?1) WHERE id = ?3 AND json_extract(steps_log, ?2 || '.status') IS NOT 'stopped'")
+        .bind(error)
+        .bind(format!("$[{at}]"))
+        .bind(run_id)
+        .execute(db)
+        .await?;
+    Ok(())
+}
+
 /// Run entry `at` of a run's log (step `at` + 1), then see what comes after it.
 fn step_on(app: &AppHandle, run_id: &str, at: usize, going: Going) {
     let (app, run_id) = (app.clone(), run_id.to_string());
@@ -1228,12 +1252,9 @@ fn step_on(app: &AppHandle, run_id: &str, at: usize, going: Going) {
         let capped = match result.unwrap_or_else(|_| Err(AppError::Other("the run stopped unexpectedly (a bug in MultiZone)".into()))) {
             Ok(capped) => capped,
             Err(e) => {
-                let _ = sqlx::query("UPDATE trigger_runs SET error = ?1, steps_log = json_set(steps_log, ?2 || '.status', 'failed', ?2 || '.error', ?1) WHERE id = ?3 AND json_extract(steps_log, ?2 || '.status') IS NOT 'stopped'")
-                    .bind(e.to_string())
-                    .bind(format!("$[{at}]"))
-                    .bind(&run_id)
-                    .execute(&db)
-                    .await;
+                if let Err(w) = written(|| step_failed(&db, &run_id, at, e.to_string())).await {
+                    tracing::warn!("automation run {run_id}: {w}");
+                }
                 at_cap(&db, &run_id).await // it may have spent the last of it, or have been refused for that
             }
         };
