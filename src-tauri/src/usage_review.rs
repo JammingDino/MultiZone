@@ -34,6 +34,13 @@ pub struct ProjectActivity {
 /// Plan files looked for in a project's folder, first match wins.
 const PLAN_FILES: [&str; 5] = ["docs/RELEASE_PLAN.md", "docs/ROADMAP.md", "ROADMAP.md", "TODO.md", "PLAN.md"];
 
+/// A to-do line's words after its open box: `- [ ]`, `* [ ]`, `+ [ ]`, `1. [ ]`.
+fn open_box(line: &str) -> Option<&str> {
+    let digits = line.trim_start_matches(|c: char| c.is_ascii_digit());
+    let marks: &[char] = if digits.len() < line.len() { &['.', ')'] } else { &['-', '*', '+'] };
+    digits.strip_prefix(marks)?.strip_prefix([' ', '\t'])?.trim_start().strip_prefix("[ ] ")
+}
+
 /// A plan file's open tasks: how many `- [ ]` lines, and up to 12 named ones —
 /// the `- [ ] **Title**` items, each after the heading it sits under — or, in a
 /// file with no bold titles, the first 12 as written.
@@ -43,7 +50,7 @@ pub fn open_tasks(text: &str) -> (usize, Vec<String>) {
         let t = line.trim_start();
         if t.starts_with('#') {
             heading = t.trim_start_matches('#').trim();
-        } else if let Some(rest) = t.strip_prefix("- [ ] ") {
+        } else if let Some(rest) = open_box(t) {
             count += 1;
             if let Some(title) = rest.strip_prefix("**").and_then(|r| r.split("**").next()) {
                 let title = title.trim_end_matches([':', '.']);
@@ -414,6 +421,7 @@ mod tests {
     fn open_tasks_are_named_by_heading_or_listed_as_written() {
         let plan = "# 1.0\n- [x] **Done**: yes\n- [ ] **Ship it**: soon\n- [ ] a loose note\n## Backlog\n- [ ] **Later.** maybe\n";
         assert_eq!(open_tasks(plan), (3, vec!["1.0: Ship it".to_string(), "Backlog: Later".to_string()]));
+        assert_eq!(open_tasks("* [ ] one\n+ [ ] two\n1. [ ] three\n* [x] done\n-  [ ] four\n* a point"), (4, ["one", "two", "three", "four"].map(String::from).to_vec()));
         assert_eq!(open_tasks("- [ ] buy milk\n  - [ ] and bread\n- [x] eggs"), (2, vec!["buy milk".to_string(), "and bread".to_string()]));
         assert_eq!(open_tasks("nothing to do").0, 0);
     }

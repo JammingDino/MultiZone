@@ -154,8 +154,9 @@ async fn source(db: &SqlitePool, items: &[Value], from: Option<&str>, pin: Optio
             if into_shared { return Ok(Some(blocked("answer", label, "This chat is shared, so another chat's words don't go into it"))); }
             let Some(_) = title else { return Ok(Some(blocked("answer", "Chat".into(), "That chat was deleted"))) };
             if crate::chat_lock::ensure_open(db, from_chat).await.is_err() { return Ok(Some(blocked("answer", "Locked chat".into(), "That chat is locked"))); }
-            let last: Option<String> = sqlx::query_scalar("SELECT content FROM messages WHERE chat_id = ?1 AND role = 'assistant' AND content <> '' ORDER BY created_at DESC LIMIT 1").bind(from_chat).fetch_optional(db).await?;
-            let text = last.map(|c| if c.starts_with('[') { crate::brain::visible_text(&c) } else { c }).filter(|t| !t.trim().is_empty());
+            // A few, for the newest with words in it: the last one can be only a picture, or only calls.
+            let last: Vec<String> = sqlx::query_scalar("SELECT content FROM messages WHERE chat_id = ?1 AND role = 'assistant' AND zone_id IS NULL AND content <> '' ORDER BY created_at DESC, rowid DESC LIMIT 20").bind(from_chat).fetch_all(db).await?;
+            let text = last.into_iter().map(|c| if c.starts_with('[') { crate::brain::visible_text(&c) } else { c }).find(|t| !t.trim().is_empty());
             match text {
                 Some(t) => Source { kind: "answer", label, text: Some(cut(&t)), items: None, why: None },
                 None => blocked("answer", label, "That chat hasn't answered yet"),
@@ -396,6 +397,30 @@ mod tests {
         // A step that hasn't answered hands nothing.
         sqlx::query("UPDATE trigger_runs SET steps_log = '[]'").execute(&db).await.unwrap();
         assert_eq!(states(&list(&db, "c").await.unwrap())[0].1, "blocked", "a step that hasn't answered");
+    }
+
+    #[tokio::test]
+    async fn the_last_answer_is_the_newest_one_with_words_that_is_the_chats_own() {
+        let db = db().await;
+        board(&db, json!([
+            { "t": "chat", "id": "from", "chat": "src", "x": 0, "y": 0, "w": 440, "h": 320 },
+            { "t": "chat", "id": "card", "chat": "c", "x": 500, "y": 0, "w": 440, "h": 320 },
+            arrow("a1", Some("from"), "card", true),
+        ])).await;
+        let handed = || async { list(&db, "c").await.unwrap()["items"][0]["text"].as_str().map(String::from) };
+        let say = |id: &'static str, content: &'static str, at: i64| sqlx::query("INSERT INTO messages (id, chat_id, role, content, created_at) VALUES (?1, 'src', 'assistant', ?2, ?3)").bind(id).bind(content).bind(at).execute(&db);
+        // Two saved in the same millisecond: the later one.
+        say("m2", "It is 43 now.", 1).await.unwrap();
+        assert_eq!(handed().await.as_deref(), Some("It is 43 now."));
+        // An answer that is only a picture, or only spaces, has no words to hand over.
+        say("m3", r#"[{"type":"image_url","image_url":{"url":"data:,"}}]"#, 2).await.unwrap();
+        say("m4", "\n", 3).await.unwrap();
+        assert_eq!(handed().await.as_deref(), Some("It is 43 now."));
+        // Another zone's view of it, given on the side, is not the chat's answer.
+        sqlx::query("INSERT INTO zones (id, name, model, created_at, updated_at) VALUES ('z', 'Z', 'm', 0, 0)").execute(&db).await.unwrap();
+        say("m5", "I would say 44.", 4).await.unwrap();
+        sqlx::query("UPDATE messages SET zone_id = 'z' WHERE id = 'm5'").execute(&db).await.unwrap();
+        assert_eq!(handed().await.as_deref(), Some("It is 43 now."));
     }
 
     #[tokio::test]

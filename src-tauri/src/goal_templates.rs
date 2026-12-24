@@ -294,6 +294,17 @@ mod tests {
         assert!(input.finish_line.is_some(), "an empty field comes from the template");
     }
 
+    /// Braces in a goal's own words become a blank of its template: asked for, never left empty without a word.
+    #[tokio::test]
+    async fn braces_in_a_saved_goal_are_asked_for_or_kept() {
+        let db = db().await;
+        let t = create(&db, &json!({ "name": "Mine", "description": "Show {{x}} and {{}}", "items": [{ "title": "t {{ x }}" }] })).await.unwrap();
+        assert!(apply(&mut GoalInput::default(), &t, &json!({})).unwrap_err().to_string().contains(": x"));
+        let mut input = GoalInput::default();
+        let plan = apply(&mut input, &t, &json!({ "x": "{{x}}" })).unwrap();
+        assert_eq!((input.description.as_str(), &plan[0]["step"]), ("Show {{x}} and {{}}", &json!("t {{x}}")));
+    }
+
     #[tokio::test]
     async fn make_change_copy_and_delete() {
         let db = db().await;
