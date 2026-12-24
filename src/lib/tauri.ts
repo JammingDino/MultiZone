@@ -888,8 +888,13 @@ export const readOutputFile = (path: string) =>
  */
 export const readTextFile = (path: string) =>
   invoke<string>("read_output_file", { path });
-/** Open a file or URL in the OS default app / browser (Tauri shell open). */
-export const openPath = (path: string) => invoke<void>("open_path", { path });
+/** Open a file or URL in the OS default app / browser. A web page opens on the device in the person's hand, never on the
+ *  computer it is paired with; a file is on that computer. */
+export const openPath = async (path: string): Promise<void> => {
+  if (!/^(https?|mailto|tel):/i.test(path)) return invoke<void>("open_path", { path });
+  if (isTauri()) return shellInvoke<void>("open_path", { path });
+  window.open(path, "_blank", "noopener");
+};
 /**
  * Show a file in the OS file manager with the item selected, rather than
  * opening it. What a citation wants: "where did this come from" is answered by

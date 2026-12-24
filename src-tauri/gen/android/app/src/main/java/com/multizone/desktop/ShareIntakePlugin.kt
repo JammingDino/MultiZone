@@ -7,11 +7,17 @@ import android.os.Build
 import android.provider.OpenableColumns
 import android.util.Base64
 import app.tauri.annotation.Command
+import app.tauri.annotation.InvokeArg
 import app.tauri.annotation.TauriPlugin
 import app.tauri.plugin.Invoke
 import app.tauri.plugin.JSArray
 import app.tauri.plugin.JSObject
 import app.tauri.plugin.Plugin
+
+@InvokeArg
+class OpenArgs {
+  lateinit var url: String
+}
 
 /**
  * What the app was opened for, handed to the page (share_intake.rs): a share from another app's share sheet, or a launcher
@@ -32,6 +38,17 @@ class ShareIntakePlugin(private val activity: Activity) : Plugin(activity) {
         invoke.reject(e.message ?: "could not read the shared content")
       }
     }.start()
+  }
+
+  /** A web page, in the phone's browser (`open_path`): this app's own WebView would load it in the app's place. */
+  @Command
+  fun openUrl(invoke: Invoke) {
+    try {
+      activity.startActivity(Intent(Intent.ACTION_VIEW, Uri.parse(invoke.parseArgs(OpenArgs::class.java).url)))
+      invoke.resolve()
+    } catch (e: Exception) {
+      invoke.reject("no app on this phone opens that link")
+    }
   }
 
   private fun describe(i: Intent): JSObject {

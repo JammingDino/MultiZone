@@ -34,6 +34,10 @@ pub async fn read_output_file(path: String) -> AppResult<String> {
 /// report preview.
 #[tauri::command(root = "crate")]
 pub async fn open_path(path: String) -> AppResult<()> {
+    #[cfg(target_os = "android")]
+    if path.starts_with("https:") || path.starts_with("http:") || path.starts_with("mailto:") || path.starts_with("tel:") {
+        return crate::share_intake::open_url(path).await.map_err(AppError::Other);
+    }
     opener::open(&path).map_err(|e| AppError::Other(format!("couldn't open '{path}': {e}")))?;
     Ok(())
 }

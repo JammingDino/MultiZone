@@ -56,6 +56,17 @@ pub async fn take_share_intake() -> Result<Launch, String> {
     Ok(Launch::default())
 }
 
+/// A web page in the phone's own browser.
+#[cfg(target_os = "android")]
+pub async fn open_url(url: String) -> Result<(), String> {
+    let h = HANDLE.get().cloned().ok_or("the app is still starting")?;
+    tauri::async_runtime::spawn_blocking(move || h.run_mobile_plugin::<serde_json::Value>("openUrl", serde_json::json!({ "url": url })))
+        .await
+        .map_err(|e| e.to_string())?
+        .map_err(|e| e.to_string())?;
+    Ok(())
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

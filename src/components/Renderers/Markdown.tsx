@@ -23,7 +23,7 @@ import { useApp } from "@/store/app";
 import { HeldBack } from "./WebPicture";
 
 /** http(s) links can't navigate inside the Tauri webview — route them through
- *  the OS default browser. Other hrefs (in-page anchors) fall through to default. */
+ *  the OS default browser. Every other link in the app: lib/linkClicks.ts. */
 function isExternal(href: unknown): href is string {
   return typeof href === "string" && /^https?:\/\//i.test(href);
 }

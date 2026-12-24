@@ -2,9 +2,7 @@ import { useState } from "react";
 import { useKept } from "@/lib/kept";
 import { ChevronDown, ChevronRight, Link2, FileType, Database } from "lucide-react";
 import { citationKey, type Citation } from "@/lib/citations";
-import { openPath } from "@/lib/tauri";
 import { openSource } from "@/lib/openSource";
-import { reportError } from "@/lib/reportError";
 
 function hostname(url: string): string {
   try {
@@ -102,10 +100,6 @@ function SourceRow({ c, numbered = false }: { c: Citation; numbered?: boolean })
           href={c.url}
           target="_blank"
           rel="noopener noreferrer"
-          onClick={(e) => {
-            e.preventDefault();
-            openPath(c.url!).catch(reportError("Couldn't open it"));
-          }}
           className="flex min-w-0 items-baseline gap-1 text-[var(--color-accent)] hover:underline"
           title={c.url}
         >
