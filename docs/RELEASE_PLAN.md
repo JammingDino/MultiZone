@@ -1321,6 +1321,19 @@ The user reviewed every card on the overnight review page on 2026-11-30. Hands-o
   Where the time goes: dependencies come from the cache, so 15 of the Windows job's 20.6 minutes (16 of the Mac's 19.5, 7 per phone type) are one `rustc` run over our own crate. Timed here, more than half of that is LLVM, and the rest runs mostly on one core. Saving the cache takes 134 s on Windows, but only in a run whose dependencies changed.
 
   Tried or looked at, and left out: folding identical functions on the phone (0.4 MB); optimising the asset packer (2 s); one APK per phone type (32 MB, but people would have to know which one is theirs); `lto`, one codegen unit (much longer builds), `panic = "abort"` (a crashed run is caught by unwinding in `schedule`, `triggers` and `messages`), `opt-level` "s" (speed). No crate is unused. The cost: the Mac's crash file no longer lists function names, only the file and line of the crash, as on Windows.
-  - [ ] The largest thing left, for size and time both: 466 Tauri commands each get their own copy of Tauri's and tokio's task code, 9 of the 52 MB of code in the phone's library. One shared, boxed path for all of them would need a change in how commands are registered.
-  - [ ] `opt-level = 2` for our own crate only: shorter builds, probably the same speed; needs a before and after of both. Not measured on 24 Dec (T256): two release builds would have held the build queue while other workers waited.
+  - [x] **Every command shares one copy of the task code** (24 Dec 2026, T288; for a version after 0.23.13). Tauri starts each async command (455 of our 475) as a task of its own type in a release build, so each carried its own copy of Tauri's and tokio's code for running one; Tauri boxes them itself in debug builds. `src-tauri/src/ipc.rs` does the same for release builds, reached by Tauri's own `root` option: every command is now `#[tauri::command(root = "crate")]`, and one written without it doesn't compile. Built as a release is (`CARGO_INCREMENTAL=0`, as the cache action sets it), our crate alone, one build each:
+
+    | | before | after | |
+    |---|---|---|---|
+    | Mac program | 85.7 MB | 76.5 MB | 9.2 MB less |
+    | Mac program, compressed | 35.8 MB | 33.7 MB | 2.0 MB less, about what the `.dmg` loses |
+    | Android library, arm64 | 76.6 MB | 66.8 MB | 9.9 MB less on the phone |
+    | the same, compressed | 32.1 MB | 29.9 MB | 2.2 MB less; the APK holds two, so about 4 MB (32-bit not built) |
+    | Compiling our crate, Mac | 196 s | 166 s | incremental, three each: median 203 s to 175 s |
+    | Compiling our crate, phone | 247 s | 160 s | |
+
+    The Windows installer should lose about 1.5 MB (worked out from the Mac program packed the same way, not measured). Old against new in the app's own window, ten launches each in turns, medians: chats in the sidebar 434 ms and 381 (the ranges overlap), a chat of 2,000 messages 21 and 24 (12 to 27, 18 to 31), search 28 and 28, a 13 MB board loads in 61 and 60 and saves in 491 and 492, one small command 0.22 and 0.22. 30 calls of every kind (sync and async, right, refused, a missing or wrong argument, an unknown name) answer the same, word for word. **Not measured:** painting (`scripts/perf/perf.mjs` needs a window in view, and a system dialog covered the screen), a real phone, Windows.
+    It leans on parts of Tauri marked as not for outside use (`ipc::private`), so a Tauri update can break it, but only at compile time. Left out: debug assertions for the tauri crate (the same boxing in two lines of `Cargo.toml`), which would also ship the developer tools and the debug permission code.
+  - **Tried and left out: `opt-level = 2` for our own crate** (24 Dec 2026, T288). On top of the above, three clean builds each: 175 s to 173 s, the Mac program 0.6 MB bigger. Over the HTTP API, seven runs each in turns, loading a 13 MB board went from 140.8 ms (140.2 to 142.4) to 148.8 (146.5 to 149.5); the API's start, a chat of 2,000 messages, search, saving the board and phone sync stayed the same within their spread. A little slower for almost nothing.
+  - The app's HTTP routes have the same kind of copies, at most about 0.8 MB of code; not worth a change.
   - [ ] Check at the next release: the APK's size and that it installs over 0.23.11, the Mac app's first start, the Windows update, the run's length.
