@@ -290,20 +290,22 @@ pub async fn serve_google(f: Fake, port: u16) -> String {
     format!("http://{addr}")
 }
 
-fn gh_list(h: &HeaderMap, items: Vec<Value>) -> Response {
+fn gh_list(h: &HeaderMap, q: &HashMap<String, String>, items: Vec<Value>) -> Response {
     if h.get("authorization").and_then(|v| v.to_str().ok()) != Some("Bearer ghtoken") {
         return (StatusCode::UNAUTHORIZED, Json(json!({ "message": "Bad credentials" }))).into_response();
     }
-    // Newest first, as GitHub's lists are.
-    Json(items.into_iter().rev().collect::<Vec<_>>()).into_response()
+    // Newest first and a page at a time, as GitHub's lists are.
+    let n = |k: &str, d: usize| q.get(k).and_then(|v| v.parse().ok()).unwrap_or(d);
+    let per = n("per_page", 30);
+    Json(items.into_iter().rev().skip((n("page", 1) - 1) * per).take(per).collect::<Vec<_>>()).into_response()
 }
 
 /// A fake GitHub over HTTP: one repo's issues, issue events and comments.
 pub async fn serve_github(f: Fake, port: u16) -> String {
     let app = Router::new()
-        .route("/repos/:owner/:repo/issues", get(|State(f): State<Fake>, h: HeaderMap| async move { let v = f.lock().unwrap().issues.clone(); gh_list(&h, v) }))
-        .route("/repos/:owner/:repo/issues/events", get(|State(f): State<Fake>, h: HeaderMap| async move { let v = f.lock().unwrap().gh_events.clone(); gh_list(&h, v) }))
-        .route("/repos/:owner/:repo/issues/comments", get(|State(f): State<Fake>, h: HeaderMap| async move { let v = f.lock().unwrap().gh_comments.clone(); gh_list(&h, v) }))
+        .route("/repos/:owner/:repo/issues", get(|State(f): State<Fake>, h: HeaderMap, Query(q): Query<HashMap<String, String>>| async move { let v = f.lock().unwrap().issues.clone(); gh_list(&h, &q, v) }))
+        .route("/repos/:owner/:repo/issues/events", get(|State(f): State<Fake>, h: HeaderMap, Query(q): Query<HashMap<String, String>>| async move { let v = f.lock().unwrap().gh_events.clone(); gh_list(&h, &q, v) }))
+        .route("/repos/:owner/:repo/issues/comments", get(|State(f): State<Fake>, h: HeaderMap, Query(q): Query<HashMap<String, String>>| async move { let v = f.lock().unwrap().gh_comments.clone(); gh_list(&h, &q, v) }))
         .route("/repos/:owner/:repo/issues/:number/:what", post(|State(f): State<Fake>, h: HeaderMap, Path((owner, repo, number, what)): Path<(String, String, u64, String)>, Json(b): Json<Value>| async move {
             if h.get("authorization").and_then(|v| v.to_str().ok()) != Some("Bearer ghtoken") {
                 return (StatusCode::UNAUTHORIZED, Json(json!({ "message": "Bad credentials" }))).into_response();
