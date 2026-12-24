@@ -91,7 +91,8 @@ pub async fn read_within<T: Send + 'static>(
 #[cfg(test)]
 pub mod seam {
     use super::*;
-    static BLOCKED: Mutex<BTreeSet<String>> = Mutex::new(BTreeSet::new());
+    /// Each blocked folder, and how many probes have come to wait on it.
+    static BLOCKED: Mutex<std::collections::BTreeMap<String, usize>> = Mutex::new(std::collections::BTreeMap::new());
     /// Dropped by a failed assertion too: a probe left waiting keeps the test's runtime from ever closing.
     #[must_use]
     pub struct Blocked(String);
@@ -101,12 +102,20 @@ pub mod seam {
         }
     }
     pub fn block(folder: &Path) -> Blocked {
-        BLOCKED.lock().unwrap().insert(key(folder));
+        BLOCKED.lock().unwrap().insert(key(folder), 0);
         Blocked(key(folder))
     }
+    /// How many times the folder has been tried since it was blocked. Counted as each probe starts, so asked
+    /// after a read gave up it is at least one.
+    pub fn probes(folder: &Path) -> usize {
+        BLOCKED.lock().unwrap().get(&key(folder)).copied().unwrap_or(0)
+    }
     pub(super) fn wait(k: &str) {
+        if let Some(n) = BLOCKED.lock().unwrap().get_mut(k) {
+            *n += 1;
+        }
         let until = std::time::Instant::now() + Duration::from_secs(60);
-        while BLOCKED.lock().unwrap().contains(k) {
+        while BLOCKED.lock().unwrap().contains_key(k) {
             assert!(std::time::Instant::now() < until, "{k} was blocked by a test and not released within a minute");
             std::thread::sleep(Duration::from_millis(10));
         }
@@ -139,9 +148,8 @@ mod tests {
         // Later reads skip at once rather than starting another stuck thread.
         let ran = Arc::new(AtomicBool::new(false));
         let r2 = ran.clone();
-        let t = Instant::now();
         assert!(read(dir, move || r2.store(true, Ordering::SeqCst)).await.is_none());
-        assert!(t.elapsed() < Duration::from_millis(50) && !ran.load(Ordering::SeqCst));
+        assert!(seam::probes(dir) == 1 && !ran.load(Ordering::SeqCst), "tried again: {} probes", seam::probes(dir));
 
         // The prompt is answered: the stuck probe returns and the folder reads again.
         drop(blocked);

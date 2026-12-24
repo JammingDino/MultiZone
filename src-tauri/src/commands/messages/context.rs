@@ -2552,10 +2552,11 @@ mod section_tests {
         assert!(t.elapsed() < std::time::Duration::from_secs(3), "took {:?}", t.elapsed());
         assert!(!fr.body.contains("Use pnpm."));
         assert!(stuck(tmp.path()));
-        // The next turn skips the folder at once rather than waiting again.
-        let t = std::time::Instant::now();
+        // The next turn skips the folder at once rather than waiting again. Counted, not timed: building the
+        // request itself can take a second on a busy machine.
+        let tried = seam::probes(tmp.path());
         first_request(&pool, Some("c1"), Some("z1"), None).await.unwrap();
-        assert!(t.elapsed() < std::time::Duration::from_millis(500), "took {:?}", t.elapsed());
+        assert!(tried > 0 && seam::probes(tmp.path()) == tried, "tried again: {tried} then {}", seam::probes(tmp.path()));
 
         // The prompt is answered: the folder reads again.
         drop(blocked);
