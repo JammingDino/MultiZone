@@ -43,8 +43,9 @@ type View = "library" | "detail" | "editor" | "claude";
 function toolLabel(id: string): string {
   return ALL_TOOLS.find((t) => t.id === id)?.label ?? id;
 }
-/** The zone's MCP tools: the user's own checklist, which no library entry has an opinion on. */
-const mcpTools = (zone: Zone) => parseTools(zone.toolsEnabled).filter((t) => t.startsWith("mcp__"));
+/** An MCP tool is the user's own tick on a zone, not a difference from the library; a zone they saved there may bring some. */
+const isMcp = (t: string) => t.startsWith("mcp__");
+const toolList = (json: string) => parseTools(json).filter((t) => !isMcp(t)).join(",");
 /**
  * True when an installed zone no longer matches the library preset it came from
  * — which, for a curated entry, usually means the shipped prompt or toolset has
@@ -57,7 +58,7 @@ const mcpTools = (zone: Zone) => parseTools(zone.toolsEnabled).filter((t) => t.s
 function driftsFromLibrary(entry: LibraryEntry, zone: Zone): boolean {
   return (
     (zone.systemPrompt ?? "") !== (entry.systemPrompt ?? "") ||
-    parseTools(zone.toolsEnabled).filter((t) => !t.startsWith("mcp__")).join(",") !== parseTools(entry.toolsEnabled).join(",") ||
+    toolList(zone.toolsEnabled) !== toolList(entry.toolsEnabled) ||
     zone.temperature !== entry.temperature ||
     zone.thinkingEnabled !== entry.thinkingEnabled ||
     (zone.thinkingEffort ?? "medium") !== (entry.thinkingEffort ?? "medium") ||
@@ -302,7 +303,7 @@ export function ZoneLibrary({ rail }: { rail: (items: React.ReactNode) => React.
         temperature: e.temperature,
         maxTokens: e.maxTokens,
         topP: e.topP,
-        toolsEnabled: JSON.stringify([...parseTools(e.toolsEnabled), ...mcpTools(z)]),
+        toolsEnabled: JSON.stringify([...new Set([...parseTools(e.toolsEnabled), ...parseTools(z.toolsEnabled).filter(isMcp)])]),
         toolConfig: updatedToolConfig(z.toolConfig, e.toolConfig),
         thinkingEnabled: e.thinkingEnabled,
         thinkingEffort: e.thinkingEffort ?? "medium",

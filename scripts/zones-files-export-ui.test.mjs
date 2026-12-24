@@ -37,7 +37,7 @@ test("a new zone being filled in is not reset when the providers are read again,
 test("written instructions are not replaced without asking, by a template or by the library", () => {
   assert.match(form, /await askTemplate\([\s\S]{0,200}\)\)\) return;\s*setSystemPrompt\(tpl\.prompt\)/);
   assert.match(library, /await ask\(\{ name: z\.name, action: "Update"[\s\S]{0,200}\)\)\) return;/);
-  assert.match(library, /toolsEnabled: JSON\.stringify\(\[\.\.\.parseTools\(e\.toolsEnabled\), \.\.\.mcpTools\(z\)\]\)/);
+  assert.match(library, /toolsEnabled: JSON\.stringify\(\[\.\.\.new Set\(\[\.\.\.parseTools\(e\.toolsEnabled\), \.\.\.parseTools\(z\.toolsEnabled\)\.filter\(isMcp\)\]\)\]\)/);
 });
 
 const viewer = src("components/Workspace/FileViewer.tsx");
@@ -60,7 +60,7 @@ test("a PDF page far from the view gives its memory back", () => {
 });
 
 test("a colour put into a chart or an export is a colour and nothing else", () => {
-  for (const c of ["#4f9cf9", "#abc", "tomato", "rgb(1, 2, 3)", "hsl(120 50% 40% / .5)".replace(" / .5", "")]) assert.equal(safeColour(c), c);
+  for (const c of ["#4f9cf9", "#abc", "tomato", "rgb(1, 2, 3)", "hsl(120 50% 40% / .5)"]) assert.equal(safeColour(c), c);
   for (const c of ['red" x="1', "red;top:0", "a<b", "url(//x)", "", null]) assert.equal(safeColour(c), null);
   const theme = { mode: "dark", accent: "#111111" };
   assert.equal(seriesColor(theme, 0, "tomato"), "tomato");
