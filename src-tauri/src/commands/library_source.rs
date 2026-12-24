@@ -735,15 +735,19 @@ async fn get_text(url: &str) -> AppResult<String> {
         .user_agent("MultiZone-library")
         .build()
         .map_err(|e| AppError::Other(e.to_string()))?;
-    let res = client.get(url).send().await.map_err(|e| AppError::Other(format!("Couldn't reach the library: {e}")))?;
+    let mut res = client.get(url).send().await.map_err(|e| AppError::Other(format!("Couldn't reach the library: {e}")))?;
     if !res.status().is_success() {
         return Err(AppError::Other(format!("The library answered {} for {url}.", res.status())));
     }
-    let bytes = res.bytes().await.map_err(|e| AppError::Other(format!("Couldn't read the library: {e}")))?;
-    if bytes.len() > MAX_BYTES {
-        return Err(AppError::Invalid("That file is too big for a library.".into()));
+    // Piece by piece, so one too big is dropped at the limit and not held whole first.
+    let mut bytes = Vec::new();
+    while let Some(part) = res.chunk().await.map_err(|e| AppError::Other(format!("Couldn't read the library: {e}")))? {
+        if bytes.len() + part.len() > MAX_BYTES {
+            return Err(AppError::Invalid("That file is too big for a library.".into()));
+        }
+        bytes.extend_from_slice(&part);
     }
-    String::from_utf8(bytes.to_vec()).map_err(|_| AppError::Invalid("That file isn't text.".into()))
+    String::from_utf8(bytes).map_err(|_| AppError::Invalid("That file isn't text.".into()))
 }
 
 pub async fn get_source(db: &SqlitePool) -> String {
@@ -1393,6 +1397,27 @@ pub async fn library_update(app: AppHandle, pack_id: String, choices: Option<Has
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[tokio::test]
+    async fn a_file_that_never_ends_is_dropped_at_the_limit() {
+        use tokio::io::{AsyncReadExt, AsyncWriteExt};
+        let l = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let url = format!("http://{}/index.json", l.local_addr().unwrap());
+        let server = tokio::spawn(async move {
+            let (mut s, _) = l.accept().await.unwrap();
+            let _ = s.read(&mut [0u8; 2048]).await;
+            let _ = s.write_all(b"HTTP/1.1 200 OK\r\nconnection: close\r\n\r\n").await;
+            let mut sent = 0;
+            // Four times the limit, then quiet: a reader that waits for the end waits for its timeout.
+            while sent < 4 * MAX_BYTES && s.write_all(&[b' '; 65_536]).await.is_ok() {
+                sent += 65_536;
+            }
+            tokio::time::sleep(std::time::Duration::from_secs(30)).await;
+        });
+        let err = tokio::time::timeout(std::time::Duration::from_secs(10), get_text(&url)).await.expect("stops at the limit").unwrap_err();
+        server.abort();
+        assert!(err.to_string().contains("too big"), "{err}");
+    }
 
     #[test]
     fn github_urls_become_raw_bases() {
