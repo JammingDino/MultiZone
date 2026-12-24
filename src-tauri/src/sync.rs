@@ -1029,17 +1029,27 @@ pub async fn sync_with(db: &SqlitePool, peer: &Peer, me: &str, st: &mut SyncStat
     }
     let seen = head(db).await?;
     let mut mine = changes(db, st.local_seq, Some(COMPUTER), i64::MAX).await?.changes;
-    for chat in &opened {
-        // Taking a lock off logs the whole chat again. Written here or there since is only what the other side doesn't have.
-        // shortcut: a message of this phone's that only the computer changed while locked looks like both wrote, and makes a copy; to
-        // tell them apart a push has to answer what it refused.
-        if remote.iter().any(|c| c.tbl == "messages" && c.chat_id.as_ref() == Some(chat)) {
-            let (theirs, here) = (peer.pull(0, me, Some(chat)).await?.changes, chat_rows(db, chat).await?);
-            let gone: HashSet<String> = remote.iter().filter(|c| c.deleted && c.tbl == "messages").map(|c| c.id.clone()).collect();
-            let old = |m: &Change, side: &[Change]| m.tbl == "messages" && !m.deleted && m.chat_id.as_ref() == Some(chat) && side.iter().any(|c| c.id == m.id && c.tbl == m.tbl && same(c, m));
+    // Written in on both sides, or a lock taken off, which logs the whole chat again: only what the other side doesn't have
+    // counts. The rest is a push it took in without this phone hearing so, or was there all along.
+    // shortcut: a message of this phone's that only the computer changed while locked looks like both wrote, and makes a copy; to
+    // tell them apart a push has to answer what it refused.
+    let written = |cs: &[Change]| -> HashSet<String> { cs.iter().filter(|c| c.tbl == "messages").filter_map(|c| c.chat_id.clone()).collect() };
+    let dead: HashSet<String> = remote.iter().chain(&mine).filter(|c| c.deleted && c.tbl == "chats").map(|c| c.id.clone()).collect();
+    let (there, here) = (written(&remote), written(&mine));
+    let mut whole: HashMap<String, Vec<Change>> = HashMap::new();
+    for chat in there.iter().filter(|c| (opened.contains(*c) || here.contains(*c)) && !dead.contains(*c)) {
+        let (theirs, ours) = (peer.pull(0, me, Some(chat)).await?.changes, chat_rows(db, chat).await?);
+        {
+            let (theirs, ours) = (by_id(&theirs), by_id(&ours));
+            let gone: HashSet<String> = remote.iter().filter(|c| c.deleted && c.tbl == "messages" && opened.contains(chat)).map(|c| c.id.clone()).collect();
+            let old = |m: &Change, side: &HashMap<&str, &Change>| {
+                let has = side.get(m.id.as_str());
+                m.tbl == "messages" && m.chat_id.as_ref() == Some(chat) && if m.deleted { has.is_none() } else { has.is_some_and(|c| same(c, m)) }
+            };
             mine.retain(|m| !old(m, &theirs) && (m.deleted || !gone.contains(&m.id)));
-            remote.retain(|m| !old(m, &here));
+            remote.retain(|m| !old(m, &ours));
         }
+        whole.insert(chat.clone(), theirs);
     }
     let mut clashes = board_clashes(&remote, &mine);
     for c in remote.iter().filter(|c| c.tbl == "boards" && !c.deleted) {
@@ -1057,7 +1067,7 @@ pub async fn sync_with(db: &SqlitePool, peer: &Peer, me: &str, st: &mut SyncStat
     st.boards = take.iter().filter(|c| c.tbl == "boards").map(|c| (c.id.clone(), c.deleted)).collect();
     st.goals = take.iter().filter_map(goal_of).collect();
     for chat in &both {
-        let theirs = peer.pull(0, me, Some(chat)).await?.changes;
+        let theirs = whole.remove(chat).unwrap_or_default();
         branch(db, chat, &theirs, me).await?;
     }
     // Logged as ours: the computer gets them too. First, as a message that comes in below can bring one of them back.
@@ -1102,9 +1112,13 @@ fn only_missed(remote: &mut Vec<Change>, opened: &HashSet<String>, had: i64) {
     remote.retain(|c| c.seq > had || { let of = hangs(c); !of.is_disjoint(opened) && of.is_disjoint(&gone) });
 }
 
-/// The same row, by the columns both sides know.
+fn by_id(rows: &[Change]) -> HashMap<&str, &Change> {
+    rows.iter().filter(|c| c.tbl == "messages").map(|c| (c.id.as_str(), c)).collect()
+}
+
+/// The same row, by the columns both sides know. A zone only one of them has is left empty on the other ([`apply`]).
 fn same(a: &Change, b: &Change) -> bool {
-    matches!((&a.row, &b.row), (Some(a), Some(b)) if a.iter().all(|(k, v)| b.get(k).is_none_or(|w| w == v)))
+    matches!((&a.row, &b.row), (Some(a), Some(b)) if a.iter().all(|(k, v)| b.get(k).is_none_or(|w| w == v || (k == "zone_id" && (w.is_null() || v.is_null())))))
 }
 
 /// A chat changed on both sides: copy this device's version into a branch
@@ -2396,5 +2410,43 @@ mod tests {
         }
         run(&p, &c, &mut st).await;
         assert_eq!(st.pulled + st.pushed + st.branched, 0, "nothing echoes back");
+    }
+
+    /// A push that arrived, though the phone never heard so: the same words are on both sides, which is no clash.
+    #[tokio::test]
+    async fn a_sync_cut_off_after_its_push_makes_no_copy_of_the_chat() {
+        let (p, c) = (pool().await, pool().await);
+        let mut st = SyncState::default();
+        chat(&c, "k", 1).await;
+        msg(&c, "m0", "k", 1).await;
+        run(&p, &c, &mut st).await;
+        msg(&p, "mine", "k", 2).await;
+        let sent = changes(&p, st.local_seq, Some(COMPUTER), i64::MAX).await.unwrap().changes;
+        apply_push(&c, sent, "phone1", Some(st.remote_seq), 0).await.unwrap();
+        msg(&c, "answer", "k", 3).await;
+        run(&p, &c, &mut st).await;
+        run(&p, &c, &mut st).await;
+        for db in [&p, &c] {
+            assert_eq!(ids(db, "SELECT id FROM chats").await, ["k"], "no copy");
+            assert_eq!(ids(db, "SELECT id FROM messages").await, ["answer", "m0", "mine"]);
+        }
+    }
+
+    /// The zone that wrote an answer is on one device only: the answer is still the same one.
+    #[tokio::test]
+    async fn an_answer_by_a_zone_the_other_device_lacks_is_the_same_answer() {
+        let (p, c) = (pool().await, pool().await);
+        let mut st = SyncState::default();
+        chat(&c, "k", 1).await;
+        run(&p, &c, &mut st).await;
+        sqlx::query("INSERT INTO zones (id, name, model, created_at, updated_at) VALUES ('z', 'Z', 'm', 1, 1)").execute(&p).await.unwrap();
+        msg(&p, "said", "k", 2).await;
+        sqlx::query("UPDATE messages SET zone_id = 'z' WHERE id = 'said'").execute(&p).await.unwrap();
+        let sent = changes(&p, st.local_seq, Some(COMPUTER), i64::MAX).await.unwrap().changes;
+        apply_push(&c, sent, "phone1", Some(st.remote_seq), 0).await.unwrap();
+        msg(&c, "next", "k", 3).await;
+        run(&p, &c, &mut st).await;
+        assert_eq!(ids(&p, "SELECT id FROM chats").await, ["k"], "no copy");
+        assert_eq!(ids(&p, "SELECT zone_id FROM messages WHERE id = 'said'").await, ["z"]);
     }
 }
