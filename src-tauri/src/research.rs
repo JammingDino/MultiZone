@@ -1189,9 +1189,9 @@ pub async fn unfinished(db: &SqlitePool, chat_id: &str) -> Option<String> {
 
 /// The answer without a source list the model wrote at its end, so the one
 /// appended (the pages actually read) is the only one. Only a trailing block
-/// goes: a "Sources"/"References" heading line and, after it, nothing but list
-/// entries or links. Anything else after the heading, and the block is the
-/// model's own content and stays.
+/// goes: a "Sources"/"References" heading line and, after it, nothing but entries
+/// that name a page: a link, or a `[1]` before anything else. Anything else after
+/// the heading ("- Red meat [1]"), and the block is the model's own content and stays.
 pub fn without_own_sources(answer: &str) -> &str {
     let heading = |l: &str| {
         let t = l.trim().trim_start_matches('#').trim().trim_matches(['*', '_']).trim().trim_end_matches(':').trim();
@@ -1199,10 +1199,9 @@ pub fn without_own_sources(answer: &str) -> &str {
         matches!(t.as_str(), "sources" | "references" | "sources used" | "works cited" | "bibliography" | "citations")
     };
     let entry = |l: &str| {
-        let t = l.trim();
-        t.starts_with(['-', '*', '•', '['])
-            || t.split_once(['.', ')']).is_some_and(|(n, _)| !n.is_empty() && n.chars().all(|c| c.is_ascii_digit()))
-            || crate::tools::web_util::is_http_link(t)
+        let t = l.trim().trim_start_matches(['-', '*', '•']).trim_start();
+        let numbered = |n: &str| !n.is_empty() && n.chars().all(|c| c.is_ascii_digit());
+        t.contains("http://") || t.contains("https://") || t.strip_prefix('[').and_then(|t| t.split_once(']')).is_some_and(|(n, _)| numbered(n))
     };
     let lines: Vec<(usize, &str)> = answer.split_inclusive('\n').scan(0, |at, l| {
         let start = *at;
@@ -1225,7 +1224,7 @@ pub fn source_list(sources: &[Value]) -> String {
     let lines: Vec<String> = sources
         .iter()
         .map(|s| {
-            let title = s["title"].as_str().unwrap_or("").replace(['[', ']'], "");
+            let title = s["title"].as_str().unwrap_or("").replace(['[', ']'], "").split_whitespace().collect::<Vec<_>>().join(" ");
             format!("- [{}] [{}]({})", s["n"], title, s["url"].as_str().unwrap_or(""))
         })
         .collect();
@@ -1528,6 +1527,8 @@ mod tests {
             format!("{body}\n\n## Sources\n\nThe NASA pages disagreed on the date, so I used ESA's."),
             format!("{body}\n\nSources:"),
             format!("Sources say {body}\n- a point\n- another"),
+            "Iron is in many foods.\n\n## Sources\n\n- Red meat [1]\n- Lentils [2]".into(),
+            "Three to cite.\n\n## References\n\n1. The founder of the firm\n2. A past client".into(),
             format!("{body}\n\n- [1] a list item that is part of the answer"),
         ] {
             assert_eq!(without_own_sources(&kept), kept);
@@ -1537,7 +1538,7 @@ mod tests {
     #[test]
     fn the_source_list_numbers_pages_as_they_were_read() {
         let list = source_list(&[
-            json!({ "n": 1, "url": "https://a.example/x", "title": "A [draft]" }),
+            json!({ "n": 1, "url": "https://a.example/x", "title": "A\n\n [draft]" }),
             json!({ "n": 2, "url": "https://b.example/", "title": "B" }),
         ]);
         assert_eq!(list, "\n\n**Sources**\n\n- [1] [A draft](https://a.example/x)\n- [2] [B](https://b.example/)");
