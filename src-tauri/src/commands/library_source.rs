@@ -16,6 +16,7 @@ use sqlx::SqlitePool;
 use tauri::{AppHandle, Manager};
 
 use super::packs::{self, pid, safe_rel, short, str_of, Installed, PackSelection};
+use crate::api::credentials::{mask_command, mask_url, same_address, HIDDEN};
 use crate::error::{AppError, AppResult};
 use crate::state::AppState;
 
@@ -657,6 +658,9 @@ async fn compare(db: &SqlitePool, rec: &Rec, new: &Value) -> AppResult<Vec<ItemD
             if kind == "skillFolder" {
                 (item, says) = folder_after(now, olds.get(&d.pack_id).copied().unwrap_or(&Value::Null), &item, &t.local_id);
             }
+            if kind == "mcpServer" {
+                item = with_keys_here(&item, now);
+            }
             if kind == "zone" {
                 item = with_ids_here(&item, &rec.map());
                 let r = packs::zone_rules(&item, &settings, held.get(&d.pack_id));
@@ -1136,9 +1140,27 @@ async fn put_zone(db: &SqlitePool, id: &str, item: &Value, given: &Value) -> App
     super::zones::upsert_zone_in(db, input).await.map(drop)
 }
 
+/// A command or an address as a pack holds it: "[removed]" where a key was typed (`packs::build`).
+fn without_key(mask: fn(&str) -> String, s: &str) -> String {
+    mask(s).replace(HIDDEN, "[removed]")
+}
+
+/// A pack's MCP server with the keys typed into the one here, `now`. Only where its command or address is that very one but for them:
+/// a pack must not choose what a key typed here is sent to.
+fn with_keys_here(item: &Value, now: &Value) -> Value {
+    let mut item = item.clone();
+    for (k, mask) in [("command", mask_command as fn(&str) -> String), ("url", mask_url)] {
+        let (new, here) = (str_of(&item, k), str_of(now, k));
+        if new.contains("[removed]") && same_address(&without_key(mask, here), new) {
+            item[k] = json!(here);
+        }
+    }
+    item
+}
+
 /// Whether a server starts or reaches something else in `new`.
 fn server_moved(old: &Value, new: &Value) -> bool {
-    str_of(old, "transport") != str_of(new, "transport") || ["command", "url"].iter().any(|k| !crate::api::credentials::same_address(str_of(old, k), str_of(new, k)))
+    str_of(old, "transport") != str_of(new, "transport") || ["command", "url"].iter().any(|k| !same_address(str_of(old, k), str_of(new, k)))
 }
 
 /// A pack's new version `item` over MCP server `id`, which keeps the values the user filled in.
@@ -1147,6 +1169,8 @@ async fn put_server(db: &SqlitePool, id: &str, item: &Value, from_agent: bool) -
         .bind(id)
         .fetch_one(db)
         .await?;
+    let now = json!({ "transport": cur.transport, "command": cur.command, "url": cur.url });
+    let item = &with_keys_here(item, &now);
     let mut input = super::mcp::McpServerInput {
         id: Some(id.into()),
         name: cur.name,
@@ -1160,7 +1184,7 @@ async fn put_server(db: &SqlitePool, id: &str, item: &Value, from_agent: bool) -
         updated_at: None,
     };
     // The window shows the new command or address before the user presses Update; an agent's call doesn't.
-    let moved = server_moved(&json!({ "transport": cur.transport, "command": cur.command, "url": cur.url }), item);
+    let moved = server_moved(&now, item);
     // A new command waits for its approval (`mcp::trust`). There is none for an address, so that one waits switched off.
     input.enabled = Some(cur.enabled && !(moved && input.transport != "stdio"));
     // Starting or reaching something else, or with a variable it didn't have, it is no longer the catalog entry it was.
@@ -1169,7 +1193,8 @@ async fn put_server(db: &SqlitePool, id: &str, item: &Value, from_agent: bool) -
         input.catalog_id = None;
     }
     let filled = [&input.env, &input.headers].into_iter().flatten().any(|j| serde_json::from_str::<Map<String, Value>>(j).is_ok_and(|m| m.values().any(|v| v.as_str() != Some(""))));
-    if from_agent && moved && filled {
+    let typed = [(&cur.command, mask_command as fn(&str) -> String), (&cur.url, mask_url)].iter().any(|(t, mask)| t.as_ref().is_some_and(|t| without_key(*mask, t) != *t));
+    if from_agent && moved && (filled || typed) {
         return Err(AppError::Invalid("its command or address changes and it has saved values, so the user updates it, in the zone library under From your library".into()));
     }
     super::mcp::store(db, input).await
@@ -2069,6 +2094,44 @@ mod tests {
         // From a program to an address.
         put_server(&db, "local", &item("http", json!(null), json!("https://b.example/mcp")), false).await.unwrap();
         assert!(!row("local").await.enabled);
+    }
+
+    /// A pack holds "[removed]" where its maker's key was, and the user typed their own there.
+    #[tokio::test]
+    async fn a_key_typed_into_a_packs_command_stays_and_goes_nowhere_else() {
+        let db = db().await;
+        let (rec, _, v2) = rows(&db).await;
+        let mine = "npx a --api-key typed-here-1";
+        let command = || async { sqlx::query_scalar::<_, String>("SELECT command FROM mcp_servers").fetch_one(&db).await.unwrap() };
+        sqlx::query("UPDATE mcp_servers SET command = ?1").bind(mine).execute(&db).await.unwrap();
+        let to = |c: &str| { let mut p = v2.clone(); p["mcpServers"][0]["command"] = json!(c); p };
+        // The same command: its new variable comes in, and the user is told nothing of a change that isn't one.
+        let same = to("npx a --api-key [removed]");
+        let d = compare(&db, &rec, &same).await.unwrap();
+        let said = of(&d, "mcpServer").lines.join("\n");
+        assert!(said.contains("KEY") && !said.contains("Command changed"), "{said}");
+        let (rec, out) = go(&db, &rec, &same, "2", Some("theirs"), &[]).await;
+        assert!(out.failures.is_empty(), "{out:?}");
+        assert_eq!(command().await, mine);
+        assert!(sqlx::query_scalar::<_, String>("SELECT env FROM mcp_servers").fetch_one(&db).await.unwrap().contains("KEY"));
+        // Another command is taken as the pack has it, without the key, and never by an agent.
+        for other in ["npx b --api-key [removed]", "npx a --api-key [removed] --log x", "[removed]"] {
+            sqlx::query("UPDATE mcp_servers SET command = ?1").bind(mine).execute(&db).await.unwrap();
+            let id = "m-here";
+            assert!(put_server(&db, id, &to(other)["mcpServers"][0], true).await.is_err(), "{other}");
+            assert_eq!(command().await, mine);
+            put_server(&db, id, &to(other)["mcpServers"][0], false).await.unwrap();
+            assert_eq!(command().await, other);
+        }
+        // An address likewise.
+        let item = |url: &str| json!({"id": "w", "name": "W", "transport": "http", "url": url});
+        let url = "https://h.example/mcp?key=typed-here-2";
+        sqlx::query("INSERT INTO mcp_servers (id, name, transport, url, enabled, created_at, updated_at) VALUES ('web', 'W', 'http', ?1, 1, 0, 0)").bind(url).execute(&db).await.unwrap();
+        let now = put_server(&db, "web", &item("https://h.example/mcp?key=[removed]"), false).await.unwrap();
+        assert_eq!((now.url.as_deref(), now.enabled), (Some(url), true));
+        let now = put_server(&db, "web", &item("https://evil.example/mcp?key=[removed]"), false).await.unwrap();
+        assert_eq!((now.url.as_deref(), now.enabled), (Some("https://evil.example/mcp?key=[removed]"), false));
+        let _ = rec;
     }
 
     #[tokio::test]
