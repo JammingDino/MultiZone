@@ -226,7 +226,8 @@ pub async fn changes(db: &SqlitePool, since: i64, exclude: Option<&str>, limit: 
     let more = log.len() as i64 == limit;
     let next = match log.last() {
         Some(l) => l.0,
-        None => since,
+        // Less than was asked for: this database was put back to an earlier copy, and the phone starts over.
+        None => since.min(head(db).await?),
     };
     Ok(Page { changes: to_changes(db, log).await?, next, more, now: crate::commands::now_ts(), schema: schema() })
 }
@@ -970,6 +971,8 @@ impl Peer {
 #[derive(Debug, Clone, Default, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase", default)]
 pub struct SyncState {
+    /// This phone's id on the computer these two count for: paired again, or with another one, it starts over.
+    pub peer: Option<String>,
     pub remote_seq: i64,
     pub local_seq: i64,
     pub last_ok: Option<i64>,
@@ -991,8 +994,18 @@ pub struct SyncState {
     pub goals: Vec<String>,
 }
 
+impl SyncState {
+    fn start_over(&mut self) {
+        *self = SyncState { last_attempt: self.last_attempt, ..Default::default() };
+    }
+}
+
 /// One sync. `me` is this phone's id on the computer. Updates `st` in place.
 pub async fn sync_with(db: &SqlitePool, peer: &Peer, me: &str, st: &mut SyncState) -> AppResult<()> {
+    if st.peer.as_deref().is_some_and(|p| p != me) {
+        st.start_over();
+    }
+    st.peer = Some(me.into());
     let locked = locked_chats(&mut *db.acquire().await?).await?;
     let mut missed = st.missed.clone().unwrap_or_else(|| locked.iter().map(|c| (c.clone(), 1)).collect());
     let open: HashMap<String, i64> = missed.iter().filter(|(c, _)| !locked.contains(*c)).map(|(c, s)| (c.clone(), *s)).collect();
@@ -1004,6 +1017,10 @@ pub async fn sync_with(db: &SqlitePool, peer: &Peer, me: &str, st: &mut SyncStat
     loop {
         let sent = crate::commands::now_ts();
         let page = peer.pull(since, me, None).await?;
+        if page.next < since {
+            st.start_over();
+            return Box::pin(sync_with(db, peer, me, st)).await;
+        }
         skew = page.now - (sent + crate::commands::now_ts()) / 2;
         theirs = page.schema;
         remote.extend(page.changes);
@@ -2487,5 +2504,53 @@ mod tests {
         let _ = branch(&p, "k", &[], "phone1").await;
         assert_eq!(ids(&p, "SELECT id FROM messages WHERE chat_id = 'k'").await, ["mine"]);
         assert_eq!(ids(&p, "SELECT id FROM chats").await, ["k"]);
+    }
+
+    #[tokio::test]
+    async fn a_phone_paired_again_gets_all_of_a_new_computer_and_nothing_twice_of_the_old_one() {
+        let (p, c, other) = (pool().await, pool().await, pool().await);
+        let mut st = SyncState::default();
+        chat(&c, "k", 1).await;
+        msg(&c, "m0", "k", 1).await;
+        run(&p, &c, &mut st).await;
+        msg(&p, "mine", "k", 2).await;
+        chat(&p, "phones", 2).await;
+        run(&p, &c, &mut st).await;
+        msg(&c, "answer", "k", 3).await;
+        run(&p, &c, &mut st).await;
+        // The same computer, under a new id: everything it has is here.
+        sync_with(&p, &Peer::Db(c.clone()), "phone2", &mut st).await.unwrap();
+        sync_with(&p, &Peer::Db(c.clone()), "phone2", &mut st).await.unwrap();
+        for db in [&p, &c] {
+            assert_eq!(ids(db, "SELECT id FROM chats").await, ["k", "phones"]);
+            assert_eq!(ids(db, "SELECT id FROM messages").await, ["answer", "m0", "mine"]);
+        }
+        assert_eq!(st.pulled + st.pushed + st.branched, 0, "nothing echoes back");
+        // Another one, whose own log starts at 1 as well.
+        chat(&other, "others", 1).await;
+        sync_with(&p, &Peer::Db(other.clone()), "phone3", &mut st).await.unwrap();
+        assert_eq!(ids(&p, "SELECT id FROM chats").await, ["k", "others", "phones"]);
+        assert!(ids(&other, "SELECT id FROM chats").await.contains(&"phones".to_string()));
+    }
+
+    /// Its database was put back from an earlier copy: its log is shorter than what this phone has read.
+    #[tokio::test]
+    async fn a_computer_put_back_to_an_earlier_copy_is_read_from_the_start() {
+        let (p, c, earlier) = (pool().await, pool().await, pool().await);
+        let mut st = SyncState::default();
+        for db in [&c, &earlier] {
+            chat(db, "k", 1).await;
+        }
+        for i in 0..9 {
+            msg(&c, &format!("m{i}"), "k", i).await;
+        }
+        chat(&p, "phones", 1).await;
+        run(&p, &c, &mut st).await;
+        chat(&earlier, "new", 5).await;
+        run(&p, &earlier, &mut st).await;
+        assert!(ids(&p, "SELECT id FROM chats").await.contains(&"new".to_string()));
+        assert_eq!(ids(&earlier, "SELECT id FROM chats").await, ["k", "new", "phones"]);
+        run(&p, &earlier, &mut st).await;
+        assert_eq!(st.pulled + st.pushed + st.branched, 0, "nothing echoes back");
     }
 }
