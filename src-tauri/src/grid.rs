@@ -326,6 +326,17 @@ pub async fn tool(args: &Value, db: &SqlitePool, running: &HashSet<String>, chat
         let board = match board {
             Some(b) => b.to_string(),
             None => {
+                // What it is to show is looked up before there is a board to show it on.
+                let known = match (rule, args["id"].as_str().filter(|s| !s.trim().is_empty())) {
+                    ("running", _) => Ok(()),
+                    ("project", Some(id)) => project(db, id).await.map(drop),
+                    (_, Some(id)) => goal(db, id).await.map(drop),
+                    _ => Err(AppError::Invalid(format!("a {rule} frame needs the {rule}'s `id` or name"))),
+                };
+                match known {
+                    Err(AppError::Invalid(m) | AppError::NotFound(m)) => return err(&m),
+                    r => r?,
+                }
                 let title = args["title"].as_str().filter(|t| !t.trim().is_empty()).unwrap_or(if rule == "running" { "Running now" } else { "Board" });
                 boards::create(db, &json!({ "title": title })).await?.id
             }
@@ -469,5 +480,15 @@ mod tests {
         assert!(res.contains("House work") && res.contains("(1 cards)"), "{res}");
         assert!(board.is_some());
         assert_eq!(sqlx::query_scalar::<_, i64>("SELECT COUNT(*) FROM chats").fetch_one(&db).await.unwrap(), chats);
+    }
+
+    #[tokio::test]
+    async fn a_frame_that_cannot_be_made_leaves_no_board_behind() {
+        let db = db().await;
+        for args in [json!({ "rule": "project", "id": "nothing like it" }), json!({ "rule": "project" }), json!({ "rule": "goal", "id": "no such goal" })] {
+            let (res, board) = tool(&args, &db, &HashSet::new(), "free").await.unwrap();
+            assert!(res.contains("error") && board.is_none(), "{res}");
+        }
+        assert_eq!(sqlx::query_scalar::<_, i64>("SELECT COUNT(*) FROM boards").fetch_one(&db).await.unwrap(), 0);
     }
 }

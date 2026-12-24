@@ -435,7 +435,7 @@ mod tests {
         assert_eq!(user[0].command.as_deref(), Some("node mcp/server.js"));
     }
 
-    /// As YAML writes a list. Read as no list, it gave the agent every tool.
+    /// As YAML writes a list.
     #[test]
     fn tools_listed_one_to_a_line_are_the_tools_it_gets() {
         for eol in ["\n", "\r\n"] {
