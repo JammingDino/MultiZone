@@ -659,7 +659,8 @@ const TAG_PAIRS: &[(&str, &str)] = &[
 
 /// Removes every inline thinking block from `input`. Handles unterminated
 /// blocks too — if the closing tag is missing (the response was truncated
-/// mid-thought), everything from the opening tag onward is dropped.
+/// mid-thought), everything from the opening tag onward is dropped. A tag in
+/// quotes or backticks is one the answer talks about, and stays.
 pub fn strip_thinking_blocks(input: &str) -> String {
     let mut working = input.to_string();
     for (open, close) in TAG_PAIRS {
@@ -681,7 +682,7 @@ fn strip_pair(input: &str, open: &str, close: &str) -> String {
     let mut out = String::with_capacity(input.len());
     let mut rest = input;
     loop {
-        match rest.find(open) {
+        match rest.match_indices(open).map(|(at, _)| at).find(|&at| !rest[..at].ends_with(['`', '"', '\''])) {
             Some(start) => {
                 out.push_str(&rest[..start]);
                 let after_open = &rest[start + open.len()..];
@@ -980,6 +981,13 @@ mod tests {
             strip_thinking_blocks("answer here <think>still pondering"),
             "answer here "
         );
+    }
+
+    #[test]
+    fn a_tag_the_answer_talks_about_stays() {
+        let prose = "Some models write `<think>` first; close it with \"</think>\".";
+        assert_eq!(strip_thinking_blocks(prose), prose);
+        assert_eq!(strip_thinking_blocks(&format!("<think>hm, `<think>`?</think>{prose}<think>more")), prose);
     }
 
     #[test]

@@ -213,6 +213,43 @@ impl Usage {
     }
 }
 
+/// Read a reply or one frame of it. One that doesn't fit is read again with what some servers shape differently put as the
+/// others do; skipped, its words were lost.
+pub fn lenient<T: serde::de::DeserializeOwned>(data: &str) -> serde_json::Result<T> {
+    serde_json::from_str(data).or_else(|e| {
+        let mut v: Value = serde_json::from_str(data)?;
+        for choice in v.get_mut("choices").and_then(Value::as_array_mut).into_iter().flatten() {
+            let Some(said) = ["delta", "message"].into_iter().find(|k| choice[*k].is_object()).map(|k| &mut choice[k]) else { continue };
+            // Mistral: the text and the thinking, each in pieces.
+            if let Some(parts) = said["content"].as_array().cloned() {
+                let thought = parts.iter().filter(|p| p["type"] == "thinking").map(|p| pieces(&p["thinking"])).collect::<String>();
+                if !thought.is_empty() {
+                    said["reasoning_content"] = thought.into();
+                }
+                said["content"] = pieces(&Value::Array(parts)).into();
+            }
+            for call in said["tool_calls"].as_array_mut().into_iter().flatten() {
+                let args = &mut call["function"]["arguments"];
+                if args.is_object() {
+                    *args = args.to_string().into();
+                }
+            }
+        }
+        if let Some(counts) = v.get_mut("usage").and_then(Value::as_object_mut) {
+            counts.retain(|_, n| !n.is_null());
+        }
+        serde_json::from_value(v).map_err(|_| e)
+    })
+}
+
+/// The text of a string, or of a list's text parts.
+fn pieces(v: &Value) -> String {
+    match v {
+        Value::Array(parts) => parts.iter().filter_map(|p| p["text"].as_str()).collect(),
+        v => v.as_str().unwrap_or_default().to_string(),
+    }
+}
+
 #[derive(Debug, Clone, Deserialize)]
 pub struct StreamChunk {
     /// Empty on the final usage-only chunk, which several providers send after

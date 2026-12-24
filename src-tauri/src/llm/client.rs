@@ -329,7 +329,7 @@ impl<'a> LlmClient<'a> {
             return Err(AppError::Provider(format!("{} {status}: {body}", &path[1..])));
         }
         match self.dialect(&req.model) {
-            Dialect::ChatCompletions => Ok(res.json().await?),
+            Dialect::ChatCompletions => Ok(crate::llm::types::lenient(&res.text().await?)?),
             Dialect::Responses => {
                 let v: serde_json::Value = res.json().await?;
                 Ok(responses::response(&v))

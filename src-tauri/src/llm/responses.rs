@@ -144,10 +144,15 @@ pub fn request(req: &ChatRequest) -> Value {
             }
             "tool" => {
                 leading = false;
+                let mut output = json!(text_of(&m.content));
+                // A list only for a result with pictures: every server takes the plain text.
+                if matches!(&m.content, Some(MessageContent::Parts(p)) if p.iter().any(|p| matches!(p, ContentPart::ImageUrl { .. } | ContentPart::HiddenImage { .. }))) {
+                    output = json!(input_parts(&m.content));
+                }
                 input.push(json!({
                     "type": "function_call_output",
                     "call_id": m.tool_call_id.clone().unwrap_or_default(),
-                    "output": text_of(&m.content),
+                    "output": output,
                 }));
             }
             _ => {}
@@ -563,6 +568,15 @@ mod tests {
             "a late system note keeps its place"
         );
         assert_eq!(body["store"], false);
+    }
+
+    #[test]
+    fn a_tools_picture_is_sent_with_its_text() {
+        let shot = ContentPart::ImageUrl { image_url: crate::llm::types::ImageUrl { url: "data:image/png;base64,AA".into(), detail: None } };
+        let mut result = msg("tool", "");
+        result.content = Some(MessageContent::Parts(vec![ContentPart::Text { text: "the page".into() }, shot]));
+        let req: ChatRequest = ChatRequest { model: "m".into(), messages: vec![result], thinking_ask: None, temperature: None, max_tokens: None, top_p: None, tools: None, tool_choice: None, reasoning_effort: None, chat_template_kwargs: None, thinking_extra: Default::default(), stream_options: None, stream: true };
+        assert_eq!(request(&req)["input"][0]["output"], json!([{"type":"input_text","text":"the page"},{"type":"input_image","image_url":"data:image/png;base64,AA"}]));
     }
 
     #[test]
