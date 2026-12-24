@@ -347,10 +347,19 @@ pub async fn stage(
     let (mut added, mut removed) = (0, 0);
     for p in ps {
         let k = key(&p.path);
-        let existed = std::fs::metadata(&p.path).is_ok();
         // The hash of what was on disk when this was staged, so applying it can
         // tell "nothing has moved" from "somebody edited the file meanwhile".
-        let disk_hash = std::fs::read_to_string(&p.path).ok().map(|s| hash(&s));
+        // A second version is built on the first, so it is the disk the first one saw that counts.
+        let queued: Option<(i64, Option<String>)> = sqlx::query_as(
+            "SELECT existed, disk_hash FROM staged_edits WHERE chat_id = ?1 AND path = ?2 AND applied_at IS NULL AND discarded_at IS NULL",
+        )
+        .bind(chat_id)
+        .bind(&k)
+        .fetch_optional(db)
+        .await?;
+        let (existed, disk_hash) = queued.unwrap_or_else(|| {
+            (std::fs::metadata(&p.path).is_ok() as i64, std::fs::read_to_string(&p.path).ok().map(|s| hash(&s)))
+        });
 
         // One row per path per chat: a second staged edit to the same file replaces
         // the first, because the proposal was computed on top of it. Keeping both
@@ -373,7 +382,7 @@ pub async fn stage(
         .bind(&k)
         .bind(&p.display)
         .bind(name)
-        .bind(existed as i64)
+        .bind(existed)
         .bind(&disk_hash)
         .bind(&p.after)
         .bind(now_ts())
@@ -557,10 +566,11 @@ pub async fn apply_change(
 
 /// The file changed on disk since it was staged with `disk_hash`.
 fn diverged(disk_hash: &Option<String>, path: &str) -> bool {
-    match (disk_hash, std::fs::read_to_string(path).ok()) {
-        (Some(h), Some(c)) => hash(&c) != *h,
-        (Some(_), None) | (None, Some(_)) => true,
-        (None, None) => false,
+    match (disk_hash, std::fs::read_to_string(path)) {
+        (Some(h), Ok(c)) => hash(&c) != *h,
+        (Some(_), Err(_)) | (None, Ok(_)) => true,
+        // Only no file at all is as it was: one that isn't text is somebody's.
+        (None, Err(e)) => e.kind() != std::io::ErrorKind::NotFound,
     }
 }
 
@@ -905,6 +915,45 @@ mod tests {
         let outcome = apply(&db, &queued[0].id, None, true).await.unwrap();
         assert_eq!(outcome.outcome, "applied");
         assert_eq!(std::fs::read_to_string(&file).unwrap(), "the agent's version\n");
+    }
+
+    /// The second version is built on the first, not on what the user has typed since: it replaced the row, and with it what told the
+    /// two apart.
+    #[tokio::test]
+    async fn queueing_a_file_again_keeps_the_users_edit_made_in_between() {
+        let dir = workspace("requeue");
+        let db = pool().await;
+        let file = dir.join("shared.txt");
+        std::fs::write(&file, "original\n").unwrap();
+        let queue = |text: &'static str| {
+            let (db, args) = (db.clone(), json!({ "path": file.to_string_lossy(), "content": text }));
+            async move {
+                let p = proposal(&db, "c", "write", &args, &anywhere(), None).await.unwrap().unwrap();
+                stage(&db, "c", None, "write", &p).await.unwrap();
+            }
+        };
+        queue("first\n").await;
+        std::fs::write(&file, "the user's own edit\n").unwrap();
+        queue("second\n").await;
+        let queued = list(&db, "c").await.unwrap();
+        assert_eq!(queued.len(), 1);
+        assert_eq!(apply(&db, &queued[0].id, None, false).await.unwrap().outcome, "conflict");
+        assert_eq!(std::fs::read_to_string(&file).unwrap(), "the user's own edit\n");
+    }
+
+    /// A new file was queued, and one that isn't UTF-8 text has been saved there since.
+    #[tokio::test]
+    async fn a_file_that_is_not_text_is_not_taken_for_no_file() {
+        let dir = workspace("notutf8");
+        let db = pool().await;
+        let file = dir.join("notes.txt");
+        let args = json!({ "path": file.to_string_lossy(), "content": "the agent's\n" });
+        let p = proposal(&db, "c", "write", &args, &anywhere(), None).await.unwrap().unwrap();
+        stage(&db, "c", None, "write", &p).await.unwrap();
+        std::fs::write(&file, b"caf\xe9\n").unwrap();
+        let queued = list(&db, "c").await.unwrap();
+        assert_eq!(apply(&db, &queued[0].id, None, false).await.unwrap().outcome, "conflict");
+        assert_eq!(std::fs::read(&file).unwrap(), b"caf\xe9\n");
     }
 
     /// A link put where the file or its folder was, once the change was queued: Apply wrote through it, dangling or not.
