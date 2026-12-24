@@ -61,7 +61,7 @@ import { useBoardSound } from "./useBoardSound";
 import { applySteps, asHeld, deltaOf, joinPages, newPageId, openLists, normPages, packBlob, packDelta, pageName, placeWanted, replayFrame, splitPages, type BoardPage, type RecEvent } from "@/lib/boardPages";
 import { holdPictures, sharpen } from "./sharpPdf";
 import { Held, carries, muchInk, restOf, toOf, type Carry, type Mat } from "@/lib/boardHeld";
-import { LiveSync, isStale, merge3, keyOf, mergeKnown, mergePages, mergeStep, named, oneOfEach, sameList, withIds } from "@/lib/boardLive";
+import { LiveSync, isStale, indexOfItem, merge3, keyOf, mergeKnown, mergePages, mergeStep, named, oneOfEach, sameList, withIds } from "@/lib/boardLive";
 import { applyUnsaved, dropUnsaved, keepUnsaved, leftUnsaved, packUnsaved, readUnsaved, unsavedKey, type Unsaved } from "@/lib/boardUnsaved";
 import { paintCursors, throttleLast, type SeenCursor } from "./livePaint";
 import { BoardShareButton, JOIN, JoinedBadge, makeEditableCopy } from "@/components/Chat/ShareChat";
@@ -355,7 +355,7 @@ function OpenBoard({ boardId, onGone }: { boardId: string; onGone: () => void })
   useEffect(() => { if (!["select", "lasso", "pan"].includes(tool)) { if (tool === "pen" || tool === "highlighter") lastDraw.current = tool; setDrawing(true); } }, [tool]); // however it was picked: a key, the menu
   const clear = useRef<() => Clear>(() => ({ l: 0, t: 0, r: 0, b: 0 })); // what the bars and panels cover now
   /** The right-click menu (Settings → Boards → Open a menu), where it was opened. */
-  const [ctx, setCtx] = useSame<{ x: number; y: number; bx: number; by: number; locked: number; held: boolean } | null>(null);
+  const [ctx, setCtx] = useSame<{ x: number; y: number; bx: number; by: number; locked: BoardItem | null; held: boolean } | null>(null);
   const [addHere, setAddHere] = useState(false), [roomy, setRoomy] = useState(false); // the Add panel over this board; whether there is room for it beside the board
   const edge = useRef<[number, number, number, number] | null>(null); // the ruler edge a stroke is running along
   const [cropOn, setCropOn] = useState(false); // dragging a picture's edges trims it
@@ -2618,8 +2618,8 @@ function OpenBoard({ boardId, onGone }: { boardId: string; onGone: () => void })
     ctxWanted.current = true;
     const [bx, by] = board(p), i = pickAt(bx, by), it = strokes.current[i], sb = unionBox(chosen());
     const inSel = !!sb && sel.current.length > 0 && bx >= sb[0] && bx <= sb[2] && by >= sb[1] && by <= sb[3];
-    let locked = -1;
-    if (it?.lk) { locked = i; sel.current = []; }
+    let locked: BoardItem | null = null;
+    if (it?.lk) { locked = it; sel.current = []; }
     else if (it && !sel.current.includes(i)) sel.current = withGroups(strokes.current, [i]);
     else if (!it && !inSel) sel.current = [];
     setSelN(sel.current.length);
@@ -2884,16 +2884,17 @@ function OpenBoard({ boardId, onGone }: { boardId: string; onGone: () => void })
     if (key !== "page" && key !== "fill") seeNew({ x, y, w, h }, how !== "middle"); // a filling frame, once the app has placed it
   };
   /** What the menu offers for what is chosen (or, on bare paper, for the board). */
-  const buildMenu = (c: { bx: number; by: number; locked: number; held?: boolean }): MenuModel => {
+  const buildMenu = (c: { bx: number; by: number; locked: BoardItem | null; held?: boolean }): MenuModel => {
     const items = strokes.current, ix = sel.current, picked = ix.map((i) => items[i]).filter(Boolean);
     const A = (label: string, Icon: MenuItem["Icon"], run: () => void, extra: Partial<MenuItem> = {}): MenuItem => ({ label, Icon, run, ...extra });
     const redoUndo = { k: "tiles", items: [A("Undo", Undo2, () => step(true), { off: !hist.u }), A("Redo", Redo2, () => step(false), { off: !hist.r })] } as MenuSection;
     const lockedAll = items.filter((i) => i.lk).length;
-    const unlockAll = lockedAll ? [A(lockedAll === 1 ? "Unlock the locked item" : `Unlock all ${lockedAll} locked`, LockOpen, () => commit(lockItems(items, items.flatMap((it, i) => (it.lk ? [i] : [])), false)))] : [];
-    if (c.locked >= 0) {
+    const unlockAll = lockedAll ? [A(lockedAll === 1 ? "Unlock the locked item" : `Unlock all ${lockedAll} locked`, LockOpen, () => commit(lockItems(strokes.current, strokes.current.flatMap((it, i) => (it.lk ? [i] : [])), false)))] : [];
+    const held = c.locked;
+    if (held) {
       return { title: "Locked", main: [
         { k: "title", text: "Locked in place" },
-        { k: "rows", items: [A("Unlock this", LockOpen, () => commit(lockItems(items, [c.locked], false))), ...unlockAll.slice(lockedAll > 1 ? 0 : 1), A("Copy", Copy, () => { holdItems([items[c.locked]]); toast("Copied"); })] },
+        { k: "rows", items: [A("Unlock this", LockOpen, () => { const i = indexOfItem(strokes.current, held); if (i >= 0) commit(lockItems(strokes.current, [i], false)); }), ...unlockAll.slice(lockedAll > 1 ? 0 : 1), A("Copy", Copy, () => { holdItems([held]); toast("Copied"); })] },
       ] };
     }
     if (picked.length) {

@@ -2,7 +2,7 @@
 // undo takes back only your own edit, and two editors saving at once both keep their work.
 import test from "node:test";
 import assert from "node:assert/strict";
-import { LiveSync, isStale, isUnreachable, merge3, mergeKnown, named, mergePages, mergePlain, mergeStep, oneOfEach, withIds } from "../src/lib/boardLive.ts";
+import { indexOfItem, LiveSync, isStale, isUnreachable, merge3, mergeKnown, named, mergePages, mergePlain, mergeStep, oneOfEach, withIds } from "../src/lib/boardLive.ts";
 import { relink } from "../src/lib/board.ts";
 
 const note = (u, s, x = 0) => ({ t: "note", u, x, y: 0, w: 100, h: 80, s, bg: "#ff0" });
@@ -435,4 +435,13 @@ test("a notebook's card: undo keeps what the app wrote on it since, undoes the m
   assert.deepEqual(r.find((it) => it.t === "notebook"), { ...card, w: 340, h: 262, keep: kept });
   const gone = mergeStep([line], now, [line]).now;
   assert.deepEqual(gone.find((it) => it.t === "notebook"), now[0], "with what it carried");
+});
+
+// T297: the right-click menu holds an item, not its number, which a delete elsewhere moves.
+test("an item is found again after the list changed", () => {
+  const a = { t: "note", x: 0, y: 0, w: 1, h: 1, s: "a", bg: "" }, b = { ...a, s: "b" }, c = { ...a, s: "c" };
+  assert.equal(indexOfItem([b, c], b), 0);
+  assert.equal(indexOfItem([{ ...b }, c], b), 0, "read again from the app");
+  assert.equal(indexOfItem([c, { ...b, u: "2", x: 9 }], { ...b, u: "2" }), 1, "moved on a shared board");
+  assert.equal(indexOfItem([a, c], b), -1);
 });
