@@ -831,12 +831,12 @@ fn halves(remote: &Change, local: &Change, skew_ms: i64) -> Option<(bool, bool)>
     computers_halves(remote.row.as_ref()?, local.row.as_ref()?, skew_ms)
 }
 
-/// The chats where each side has the later half, put together. `both` are left out: those become a branch.
-fn joined(remote: &[Change], local: &[Change], both: &[String], skew_ms: i64) -> Vec<Change> {
+/// The chats where each side has the later half, put together.
+fn joined(remote: &[Change], local: &[Change], skew_ms: i64) -> Vec<Change> {
     let mine: HashMap<&str, &Change> = local.iter().filter(|c| c.tbl == "chats").map(|c| (c.id.as_str(), c)).collect();
     remote
         .iter()
-        .filter(|r| r.tbl == "chats" && !both.contains(&r.id))
+        .filter(|r| r.tbl == "chats")
         .filter_map(|r| {
             let l = mine.get(r.id.as_str())?;
             let which = halves(r, l, skew_ms).filter(|(edits, rest)| edits != rest)?;
@@ -1085,20 +1085,20 @@ pub async fn sync_with(db: &SqlitePool, peer: &Peer, me: &str, st: &mut SyncStat
     let written = |cs: &[Change]| -> HashSet<String> { cs.iter().filter(|c| c.tbl == "messages").filter_map(|c| c.chat_id.clone()).collect() };
     let dead: HashSet<String> = remote.iter().chain(&mine).filter(|c| c.deleted && c.tbl == "chats").map(|c| c.id.clone()).collect();
     let (there, here) = (written(&remote), written(&mine));
-    let mut whole: HashMap<String, Vec<Change>> = HashMap::new();
+    let (mut whole, mut ours) = (HashMap::new(), HashMap::new());
     for chat in there.iter().filter(|c| (opened.contains(*c) || here.contains(*c)) && !dead.contains(*c)) {
-        let (theirs, ours) = (peer.pull(0, me, Some(chat)).await?.changes, chat_rows(db, chat).await?);
-        {
-            let (theirs, ours) = (by_id(&theirs), by_id(&ours));
-            let gone: HashSet<String> = remote.iter().filter(|c| c.deleted && c.tbl == "messages" && opened.contains(chat)).map(|c| c.id.clone()).collect();
-            let old = |m: &Change, side: &HashMap<&str, &Change>| {
-                let has = side.get(m.id.as_str());
-                m.tbl == "messages" && m.chat_id.as_ref() == Some(chat) && if m.deleted { has.is_none() } else { has.is_some_and(|c| same(c, m)) }
-            };
-            mine.retain(|m| !old(m, &theirs) && (m.deleted || !gone.contains(&m.id)));
-            remote.retain(|m| !old(m, &ours));
-        }
-        whole.insert(chat.clone(), theirs);
+        whole.insert(chat.clone(), peer.pull(0, me, Some(chat)).await?.changes);
+        ours.insert(chat.clone(), chat_rows(db, chat).await?);
+    }
+    {
+        let (theirs, ours) = (by_id(&whole), by_id(&ours));
+        let gone: HashSet<String> = remote.iter().filter(|c| c.deleted && c.tbl == "messages" && c.chat_id.as_ref().is_some_and(|k| opened.contains(k) && whole.contains_key(k))).map(|c| c.id.clone()).collect();
+        let old = |m: &Change, side: &HashMap<&str, &Change>| {
+            let has = side.get(m.id.as_str());
+            m.tbl == "messages" && m.chat_id.as_ref().is_some_and(|k| whole.contains_key(k)) && if m.deleted { has.is_none() } else { has.is_some_and(|c| same(c, m)) }
+        };
+        mine.retain(|m| !old(m, &theirs) && (m.deleted || !gone.contains(&m.id)));
+        remote.retain(|m| !old(m, &ours));
     }
     let mut clashes = board_clashes(&remote, &mine);
     for c in remote.iter().filter(|c| c.tbl == "boards" && !c.deleted) {
@@ -1106,10 +1106,13 @@ pub async fn sync_with(db: &SqlitePool, peer: &Peer, me: &str, st: &mut SyncStat
             clashes.push(c.id.clone());
         }
     }
-    let (rest, forced): (Vec<Change>, Vec<Change>) = remote.iter().cloned().partition(|c| !(c.tbl == "boards" && clashes.contains(&c.id)));
+    let mut halves = joined(&remote, &mine, skew);
+    let (rest, forced): (Vec<Change>, Vec<Change>) = remote.into_iter().partition(|c| !(c.tbl == "boards" && clashes.contains(&c.id)));
     let (mut take, both) = resolve(rest, &mine, skew);
+    halves.retain(|c| !both.contains(&c.id)); // those become a branch
+    drop(mine);
     for id in &clashes {
-        let version = remote.iter().find(|c| c.tbl == "boards" && &c.id == id).and_then(updated).unwrap_or(0);
+        let version = forced.iter().find(|c| &c.id == id).and_then(updated).unwrap_or(0);
         board_copy(db, id, me, &version.to_string()).await?;
     }
     take.extend(forced);
@@ -1120,7 +1123,7 @@ pub async fn sync_with(db: &SqlitePool, peer: &Peer, me: &str, st: &mut SyncStat
         branch(db, chat, &theirs, me).await?;
     }
     // Logged as ours: the computer gets them too. First, as a message that comes in below can bring one of them back.
-    st.pulled = apply(db, &joined(&remote, &mine, &both, skew), None).await?;
+    st.pulled = apply(db, &halves, None).await?;
     st.pulled += apply_since(db, &take, Some(COMPUTER), Some(seen), &mut missed).await?;
     st.branched = both.len() + clashes.len();
     st.remote_seq = since;
@@ -1161,8 +1164,8 @@ fn only_missed(remote: &mut Vec<Change>, opened: &HashSet<String>, had: i64) {
     remote.retain(|c| c.seq > had || { let of = hangs(c); !of.is_disjoint(opened) && of.is_disjoint(&gone) });
 }
 
-fn by_id(rows: &[Change]) -> HashMap<&str, &Change> {
-    rows.iter().filter(|c| c.tbl == "messages").map(|c| (c.id.as_str(), c)).collect()
+fn by_id(chats: &HashMap<String, Vec<Change>>) -> HashMap<&str, &Change> {
+    chats.values().flatten().filter(|c| c.tbl == "messages").map(|c| (c.id.as_str(), c)).collect()
 }
 
 /// The same row, by the columns both sides know. A zone only one of them has is left empty on the other ([`apply`]).
