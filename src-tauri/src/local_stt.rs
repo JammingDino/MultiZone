@@ -207,7 +207,7 @@ pub async fn status(data_dir: &Path) -> Status {
         Some(_) => nvidia_gpu().await,
         None => None,
     };
-    let running = SERVER.lock().ok().and_then(|s| s.as_ref().map(|s| (s.model.clone(), s.on_gpu)));
+    let running = SERVERS.lock().ok().and_then(|s| s.iter().max_by_key(|s| s.last_used).map(|s| (s.model.clone(), s.on_gpu)));
     Status {
         supported: engine_asset().is_some() || engine_installed,
         engine_installed,
@@ -310,6 +310,19 @@ async fn install_inner(app: &AppHandle, http: &reqwest::Client, data_dir: &Path,
     Ok(())
 }
 
+/// `work`, given up when the download is cancelled: a server that goes quiet never hands over a next piece to check that at.
+async fn or_cancelled<T>(work: impl std::future::Future<Output = T>) -> AppResult<T> {
+    tokio::pin!(work);
+    loop {
+        if CANCEL.load(Ordering::Relaxed) {
+            return Err(AppError::Other("download cancelled".into()));
+        }
+        if let Ok(done) = tokio::time::timeout(Duration::from_millis(200), &mut work).await {
+            return Ok(done);
+        }
+    }
+}
+
 /// Stream `url` to `dest`, verifying its SHA-256 on the way. Written to a
 /// `.part` file and renamed only once verified, so a half-download or a
 /// tampered file never sits where a finished one would.
@@ -323,7 +336,7 @@ async fn download(
     stage: &str,
 ) -> AppResult<()> {
     use tokio::io::AsyncWriteExt;
-    let res = http.get(url).send().await?;
+    let res = or_cancelled(http.get(url).send()).await??;
     if !res.status().is_success() {
         return Err(AppError::Other(format!("couldn't download {url}: {}", res.status())));
     }
@@ -334,13 +347,16 @@ async fn download(
     let mut received = 0u64;
     let mut last_emit = Instant::now();
     let mut stream = res.bytes_stream();
-    while let Some(chunk) = stream.next().await {
-        if CANCEL.load(Ordering::Relaxed) {
-            drop(file);
-            let _ = tokio::fs::remove_file(&part).await;
-            return Err(AppError::Other("download cancelled".into()));
-        }
-        let chunk = chunk?;
+    loop {
+        let chunk = match or_cancelled(stream.next()).await {
+            Ok(Some(chunk)) => chunk?,
+            Ok(None) => break,
+            Err(cancelled) => {
+                drop(file);
+                let _ = tokio::fs::remove_file(&part).await;
+                return Err(cancelled);
+            }
+        };
         hasher.update(&chunk);
         file.write_all(&chunk).await?;
         received += chunk.len() as u64;
@@ -389,10 +405,7 @@ pub fn remove_model(data_dir: &Path, id: &str) -> AppResult<()> {
     if model(id).is_none() {
         return Err(AppError::Invalid(format!("unknown model {id}")));
     }
-    let running = SERVER.lock().ok().and_then(|s| s.as_ref().map(|s| s.model.clone()));
-    if running.as_deref() == Some(id) {
-        shutdown();
-    }
+    stop(|s| s.model == id);
     let p = model_path(data_dir, id);
     if p.exists() {
         std::fs::remove_file(p)?;
@@ -441,9 +454,12 @@ struct Server {
     /// Whether it actually got one, from its own startup log.
     on_gpu: bool,
     last_used: Instant,
+    /// Transcriptions it has in hand. One long recording can take longer than [`IDLE`].
+    busy: usize,
 }
 
-static SERVER: Mutex<Option<Server>> = Mutex::new(None);
+/// One, or two while a notebook and dictation work with different models.
+static SERVERS: Mutex<Vec<Server>> = Mutex::new(Vec::new());
 /// Held for the whole of a start. Dictation's live partials and its final
 /// transcript can both arrive before the first server is up, and two starts
 /// would leave one server running untracked.
@@ -452,21 +468,28 @@ static STARTING: tokio::sync::Mutex<()> = tokio::sync::Mutex::const_new(());
 /// Stop after this long without a transcription. Restarting costs about a
 /// second; holding a model costs its size in memory for as long as it runs.
 const IDLE: Duration = Duration::from_secs(10 * 60);
+/// A server used this lately is still at work for someone: a notebook sends its recording a part at a time.
+const BETWEEN_PARTS: Duration = Duration::from_secs(60);
 
 /// The base URL of a server running `model_id`, starting one if needed.
 pub async fn ensure_running(data_dir: &Path, model_id: &str, gpu: bool) -> AppResult<String> {
     let _starting = STARTING.lock().await;
     {
-        let mut guard = SERVER.lock().map_err(|_| AppError::Other("whisper server state poisoned".into()))?;
-        if let Some(s) = guard.as_mut() {
+        let mut guard = SERVERS.lock().map_err(|_| AppError::Other("whisper server state poisoned".into()))?;
+        let asked_for = |s: &Server| s.model == model_id && s.gpu == gpu;
+        // One nobody is using makes room for the next.
+        guard.retain_mut(|s| {
             let alive = matches!(s.child.try_wait(), Ok(None));
-            if alive && s.model == model_id && s.gpu == gpu {
-                s.last_used = Instant::now();
-                return Ok(format!("http://127.0.0.1:{}/v1", s.port));
+            let keep = alive && (asked_for(s) || s.busy > 0 || s.last_used.elapsed() < BETWEEN_PARTS);
+            if !keep {
+                let _ = s.child.kill();
+                let _ = s.child.wait();
             }
-        }
-        if let Some(mut old) = guard.take() {
-            let _ = old.child.kill();
+            keep
+        });
+        if let Some(s) = guard.iter_mut().find(|s| asked_for(s)) {
+            s.last_used = Instant::now();
+            return Ok(format!("http://127.0.0.1:{}/v1", s.port));
         }
     }
 
@@ -537,22 +560,15 @@ pub async fn ensure_running(data_dir: &Path, model_id: &str, gpu: bool) -> AppRe
         && std::fs::read_to_string(root(data_dir).join("server.log"))
             .map(|l| l.contains("found GPU device"))
             .unwrap_or(false);
-    if let Ok(mut guard) = SERVER.lock() {
-        *guard = Some(Server { child, port, model: model_id.to_string(), gpu, on_gpu, last_used: Instant::now() });
+    if let Ok(mut guard) = SERVERS.lock() {
+        guard.push(Server { child, port, model: model_id.to_string(), gpu, on_gpu, last_used: Instant::now(), busy: 0 });
     }
-    tokio::spawn(async {
+    tokio::spawn(async move {
         loop {
             tokio::time::sleep(Duration::from_secs(60)).await;
-            let Ok(mut guard) = SERVER.lock() else { return };
-            match guard.as_ref() {
-                Some(s) if !idle(s) => {}
-                Some(_) => {
-                    if let Some(mut s) = guard.take() {
-                        let _ = s.child.kill();
-                    }
-                    return;
-                }
-                None => return,
+            stop(|s| s.port == port && idle(s));
+            if !SERVERS.lock().is_ok_and(|s| s.iter().any(|s| s.port == port)) {
+                return;
             }
         }
     });
@@ -560,38 +576,45 @@ pub async fn ensure_running(data_dir: &Path, model_id: &str, gpu: bool) -> AppRe
 }
 
 fn idle(s: &Server) -> bool {
-    BUSY.load(Ordering::SeqCst) == 0 && s.last_used.elapsed() >= IDLE
+    s.busy == 0 && s.last_used.elapsed() >= IDLE
 }
 
-/// Transcriptions the server has in hand. One long recording can take longer than [`IDLE`].
-static BUSY: std::sync::atomic::AtomicUsize = std::sync::atomic::AtomicUsize::new(0);
+/// Held for a transcription: the server isn't stopped meanwhile, and its idle time starts at the end.
+pub(crate) struct InUse(u16);
 
-/// Held for a transcription: the server isn't stopped as idle meanwhile, and its idle time starts at the end.
-pub(crate) struct InUse;
-
-pub(crate) fn in_use() -> InUse {
-    BUSY.fetch_add(1, Ordering::SeqCst);
-    InUse
+/// For a transcription at `base_url`; None when that is not one of the servers here.
+pub(crate) fn in_use(base_url: &str) -> Option<InUse> {
+    let port = reqwest::Url::parse(base_url).ok().filter(|u| u.host_str() == Some("127.0.0.1"))?.port()?;
+    SERVERS.lock().ok()?.iter_mut().find(|s| s.port == port)?.busy += 1;
+    Some(InUse(port))
 }
 
 impl Drop for InUse {
     fn drop(&mut self) {
-        if let Some(s) = SERVER.lock().ok().as_mut().and_then(|g| g.as_mut()) {
+        if let Some(s) = SERVERS.lock().ok().as_mut().and_then(|g| g.iter_mut().find(|s| s.port == self.0)) {
             s.last_used = Instant::now();
+            s.busy = s.busy.saturating_sub(1);
         }
-        BUSY.fetch_sub(1, Ordering::SeqCst);
     }
 }
 
-/// Stop the server. Called on quit — a child is not taken down with its
+/// Stop the servers `which` picks.
+fn stop(which: impl Fn(&Server) -> bool) {
+    let Ok(mut guard) = SERVERS.lock() else { return };
+    guard.retain_mut(|s| {
+        if !which(s) {
+            return true;
+        }
+        let _ = s.child.kill();
+        let _ = s.child.wait();
+        false
+    });
+}
+
+/// Stop every server. Called on quit — a child is not taken down with its
 /// parent on Windows.
 pub fn shutdown() {
-    if let Ok(mut guard) = SERVER.lock() {
-        if let Some(mut s) = guard.take() {
-            let _ = s.child.kill();
-            let _ = s.child.wait();
-        }
-    }
+    stop(|_| true);
 }
 
 #[cfg(test)]
@@ -620,7 +643,7 @@ mod tests {
         )
         .await
         .unwrap();
-        let on_gpu = SERVER.lock().unwrap().as_ref().map(|s| s.on_gpu);
+        let on_gpu = SERVERS.lock().unwrap().first().map(|s| s.on_gpu);
         shutdown();
         assert_eq!(on_gpu, Some(gpu), "the server reports where it is running");
         assert!(out.text.to_lowercase().contains("ask not what your country"), "{}", out.text);
@@ -665,17 +688,22 @@ mod tests {
         remove_gpu_engine(dir.path()).unwrap();
     }
 
+    /// The tests that put a server of their own in the list.
+    #[cfg(unix)]
+    static ONE_AT_A_TIME: tokio::sync::Mutex<()> = tokio::sync::Mutex::const_new(());
+
     /// Longer than [`IDLE`] is an ordinary time for a long recording on a computer without a graphics card.
     #[cfg(unix)]
     #[tokio::test]
     async fn the_server_is_not_stopped_while_it_transcribes() {
+        let _alone = ONE_AT_A_TIME.lock().await;
         use tokio::io::{AsyncReadExt, AsyncWriteExt};
         let l = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
         let port = l.local_addr().unwrap().port();
         let child = std::process::Command::new("sleep").arg("30").spawn().unwrap();
         let long_ago = Instant::now().checked_sub(IDLE + Duration::from_secs(60)).unwrap();
-        *SERVER.lock().unwrap() = Some(Server { child, port, model: "tiny.en".into(), gpu: false, on_gpu: false, last_used: long_ago });
-        let now_idle = || idle(SERVER.lock().unwrap().as_ref().unwrap());
+        SERVERS.lock().unwrap().push(Server { child, port, model: "tiny.en".into(), gpu: false, on_gpu: false, last_used: long_ago, busy: 0 });
+        let now_idle = || idle(SERVERS.lock().unwrap().first().unwrap());
         assert!(now_idle());
         let http = reqwest::Client::new();
         let url = format!("http://127.0.0.1:{port}/v1");
@@ -691,5 +719,42 @@ mod tests {
         let after = now_idle();
         shutdown();
         assert_eq!((text.unwrap().text.as_str(), during, after), ("hi", false, false));
+    }
+
+    /// A notebook being transcribed with one model, and dictation asking for another.
+    #[cfg(unix)]
+    #[tokio::test]
+    async fn another_model_does_not_stop_the_one_that_is_transcribing() {
+        let _alone = ONE_AT_A_TIME.lock().await;
+        let dir = tempfile::tempdir().unwrap();
+        let long_ago = Instant::now().checked_sub(BETWEEN_PARTS * 2).unwrap();
+        for (port, model, last_used) in [(1, "tiny.en", long_ago), (2, "small.en", long_ago), (3, "base", Instant::now())] {
+            let child = std::process::Command::new("sleep").arg("30").spawn().unwrap();
+            SERVERS.lock().unwrap().push(Server { child, port, model: model.into(), gpu: false, on_gpu: false, last_used, busy: 0 });
+        }
+        let ports = || SERVERS.lock().unwrap().iter().map(|s| s.port).collect::<Vec<_>>();
+        let work = in_use("http://127.0.0.1:1/v1");
+        assert!(work.is_some() && in_use("https://api.example.com/v1").is_none());
+        assert!(ensure_running(dir.path(), "base.en", false).await.is_err(), "nothing is installed there");
+        assert_eq!(ports(), [1, 3], "the one at work and the one between two parts stay, the unused one makes room");
+        assert_eq!(ensure_running(dir.path(), "tiny.en", false).await.unwrap(), "http://127.0.0.1:1/v1");
+        drop(work);
+        remove_model(dir.path(), "tiny.en").unwrap();
+        assert_eq!(ports(), [3]);
+        shutdown();
+        assert!(ports().is_empty());
+    }
+
+    #[tokio::test]
+    async fn a_download_that_has_gone_quiet_can_be_cancelled() {
+        CANCEL.store(false, Ordering::Relaxed);
+        assert_eq!(or_cancelled(async { 7 }).await.unwrap(), 7);
+        let cancel = async {
+            tokio::time::sleep(Duration::from_millis(50)).await;
+            cancel_install();
+        };
+        let (stopped, _) = tokio::join!(tokio::time::timeout(Duration::from_secs(20), or_cancelled(std::future::pending::<()>())), cancel);
+        CANCEL.store(false, Ordering::Relaxed);
+        assert!(stopped.expect("it kept waiting").is_err());
     }
 }
