@@ -2624,6 +2624,8 @@ export interface CheckpointFile {
   /** The file has been edited since the assistant left it — restoring would
    *  discard that edit, so the UI says so before offering the button. */
   diverged: boolean;
+  /** Going back past this turn would leave the file as found: someone else edited it. */
+  leftByRewind: boolean;
   /** Back as it was before the turn: nothing left to undo. */
   undone: boolean;
 }

@@ -91,7 +91,7 @@ export function TaskPanel({
       setAdding(null);
       return;
     }
-    // Closed before it is saved: a second Enter meanwhile added the step twice.
+    // Closed before it is saved, or a second Enter meanwhile would add the step twice.
     setDraft("");
     setAdding(null);
     const steps = parsePlanSteps(plan);

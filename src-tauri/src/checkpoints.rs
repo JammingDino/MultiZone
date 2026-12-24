@@ -521,6 +521,9 @@ pub struct CheckpointFile {
     /// True when what is on disk now is not what the assistant left — someone
     /// has edited it since, so restoring would discard that edit.
     pub diverged: bool,
+    /// True when going back past this turn would leave the file as found. Not `diverged`: a file two turns changed is not
+    /// as the first of them left it, and is once the second is undone.
+    pub left_by_rewind: bool,
     /// True when this change is no longer there to undo: the file is back as it was before the
     /// turn, or it was undone and has not been put back as the turn left it since.
     pub undone: bool,
@@ -558,6 +561,8 @@ pub async fn list_for_chat(db: &SqlitePool, chat_id: &str) -> AppResult<Vec<Chec
 
     // Many turns change the same file: it is read once.
     let mut read: std::collections::HashMap<String, Option<String>> = std::collections::HashMap::new();
+    // How each file would stand once the newer turns are undone, as [`restore`] goes about it.
+    let mut rewound: std::collections::HashMap<String, Option<String>> = std::collections::HashMap::new();
     let mut out = Vec::with_capacity(heads.len());
     for (id, chat_id, message_id, zone_id, created_at, label, restored_at) in heads {
         let rows: Vec<(String, String, i64, Option<String>, Option<String>, Option<String>, bool)> =
@@ -574,7 +579,7 @@ pub async fn list_for_chat(db: &SqlitePool, chat_id: &str) -> AppResult<Vec<Chec
             .map(|(path, display_path, existed, before_hash, after_hash, unstorable, was_undone)| {
                 if gone.as_ref().is_some_and(|dir| path.starts_with(dir)) {
                     let change = if existed == 0 { "created" } else if after_hash.is_none() { "deleted" } else { "changed" };
-                    return CheckpointFile { path, display_path, change: change.into(), unstorable: Some(COPY_GONE.into()), undone: false, diverged: false };
+                    return CheckpointFile { path, display_path, change: change.into(), unstorable: Some(COPY_GONE.into()), undone: false, diverged: false, left_by_rewind: false };
                 }
                 let now = read.entry(path.clone()).or_insert_with(|| current_hash(Path::new(&path))).clone();
                 let change = match (existed == 1, now.is_some()) {
@@ -588,6 +593,17 @@ pub async fn list_for_chat(db: &SqlitePool, chat_id: &str) -> AppResult<Vec<Chec
                         && after_hash != before_hash
                         && (existed == 0 || before_hash.is_some())
                         && (after_hash.is_some() || restored_at.is_some()));
+                let mut left_by_rewind = false;
+                if !matches!(label.as_deref(), Some(REWIND_MARK | REVERT)) {
+                    let state = rewound.entry(path.clone()).or_insert_with(|| now.clone());
+                    let at_before = if existed == 0 { state.is_none() } else { before_hash.is_some() && *state == before_hash };
+                    let as_left = after_hash.as_deref().is_none_or(|a| still_as_left(a, state.as_deref()));
+                    if !at_before && !as_left {
+                        left_by_rewind = !was_undone;
+                    } else if unstorable.is_none() && (existed == 0 || before_hash.is_some()) {
+                        *state = before_hash.clone().filter(|_| existed != 0);
+                    }
+                }
                 CheckpointFile {
                     path,
                     display_path,
@@ -597,6 +613,7 @@ pub async fn list_for_chat(db: &SqlitePool, chat_id: &str) -> AppResult<Vec<Chec
                     // Back as it was before the turn (a revert did that) is not a
                     // divergence: restoring again loses nothing.
                     diverged: !undone && after_hash.is_some() && !as_left && now != before_hash,
+                    left_by_rewind,
                 }
             })
             .collect();
@@ -1928,6 +1945,8 @@ mod tests {
 
         let later = since_message(&db, "c", "msg-pivot").await.unwrap();
         assert_eq!(later.len(), 3, "every turn after the pivot");
+        assert!(later.iter().all(|c| !c.files[0].left_by_rewind), "nobody else edited it, so nothing is said to stay: {later:?}");
+        assert_eq!(later.iter().filter(|c| c.files[0].diverged).count(), 2, "though each but the last was changed again");
 
         let reports = restore_to_message(&db, "c", "msg-pivot", false).await.unwrap();
         assert_eq!(reports.len(), 3);
@@ -1965,6 +1984,7 @@ mod tests {
         assert_eq!(since_message(&db, "c", "pivot").await.unwrap().len(), 1, "only the turn");
 
         std::fs::write(&file, "mine").unwrap();
+        assert!(since_message(&db, "c", "pivot").await.unwrap()[0].files[0].left_by_rewind);
         let r = rewind_to_message(&db, "c", "pivot", false).await.unwrap();
         assert_eq!(r.reports.len(), 1);
         assert_eq!(r.reports[0].files[0].outcome, "conflict");

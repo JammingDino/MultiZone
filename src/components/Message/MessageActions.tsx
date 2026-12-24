@@ -118,7 +118,11 @@ function ActionBar({
   const branchFromMessage = useApp((s) => s.branchFromMessage);
 
   async function onCopy() {
-    await navigator.clipboard.writeText(text);
+    try {
+      await navigator.clipboard.writeText(text);
+    } catch (e) {
+      return reportError("Couldn't copy to the clipboard")(e);
+    }
     setCopied(true);
     setTimeout(() => setCopied(false), 1500);
   }
@@ -447,7 +451,7 @@ function TurnHistory({
 
   const canForward = Boolean(status?.canForward) && status?.forwardMessageId === messageId;
   const paths = new Set(later.flatMap((c) => c.files.map((f) => f.path)));
-  const diverged = later.flatMap((c) => c.files).filter((f) => f.diverged).length;
+  const diverged = leftByRewind(later);
 
   async function run(fn: () => Promise<string>) {
     setOpen(false);
@@ -660,9 +664,7 @@ function RewindPrompt({
   onCancel: () => void;
 }) {
   const paths = new Set((checkpoints ?? []).flatMap((c) => c.files.map((f) => f.path)));
-  const diverged = (checkpoints ?? [])
-    .flatMap((c) => c.files)
-    .filter((f) => f.diverged).length;
+  const diverged = leftByRewind(checkpoints ?? []);
 
   return (
     <Popover
@@ -836,12 +838,16 @@ function StatRow({ label, value }: { label: string; value: string }) {
   );
 }
 
+/** How many files going back would leave as found. */
+function leftByRewind(checkpoints: Checkpoint[]): number {
+  return new Set(checkpoints.flatMap((c) => c.files.filter((f) => f.leftByRewind).map((f) => f.path))).size;
+}
+
 function formatDuration(ms: number) {
   if (ms < 1000) return `${ms} ms`;
-  const s = ms / 1000;
-  if (s < 60) return `${s.toFixed(1)} s`;
-  const m = Math.floor(s / 60);
-  return `${m}m ${Math.round(s - m * 60)}s`;
+  if (ms < 59_950) return `${(ms / 1000).toFixed(1)} s`;
+  const s = Math.round(ms / 1000); // before the split: 119.6 s is 2m 0s, not 1m 60s
+  return `${Math.floor(s / 60)}m ${s % 60}s`;
 }
 
 function formatSpeed(stats: {

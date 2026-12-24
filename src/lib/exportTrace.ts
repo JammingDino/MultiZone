@@ -806,9 +806,10 @@ export function traceStats(units: TraceUnit[]): TraceStats {
 /** Compact human duration: "820ms", "4.2s", "3m 10s". */
 export function formatDuration(ms: number): string {
   if (ms < 1000) return `${Math.round(ms)}ms`;
-  if (ms < 60_000) return `${(ms / 1000).toFixed(1)}s`;
-  const mins = Math.floor(ms / 60_000);
-  const secs = Math.round((ms % 60_000) / 1000);
+  if (ms < 59_950) return `${(ms / 1000).toFixed(1)}s`;
+  const total = Math.round(ms / 1000); // before the split: 119.6 s is 2m, not 1m 60s
+  const mins = Math.floor(total / 60);
+  const secs = total % 60;
   if (mins < 60) return secs ? `${mins}m ${secs}s` : `${mins}m`;
   const hours = Math.floor(mins / 60);
   return `${hours}h ${mins % 60}m`;

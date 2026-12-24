@@ -54,7 +54,9 @@ export function McpTab() {
   const [editing, setEditing] = useState<McpServerView | "new" | null>(null);
   const [browsing, setBrowsing] = useState(false);
   const [importing, setImporting] = useState(false);
-  const [busyId, setBusyId] = useState<string | null>(null);
+  const [busyIds, setBusyIds] = useState<ReadonlySet<string>>(new Set()); // several can be connecting at once
+  const working = (id: string, on: boolean) =>
+    setBusyIds((ids) => { const next = new Set(ids); if (on) next.add(id); else next.delete(id); return next; });
   const [errorById, setErrorById] = useState<Record<string, string>>({});
   const [diagById, setDiagById] = useState<Record<string, McpDiagnosis>>({});
 
@@ -69,7 +71,7 @@ export function McpTab() {
   }, [refreshMcpServers]);
 
   async function connect(s: McpServerView) {
-    setBusyId(s.id);
+    working(s.id, true);
     setDiagById(({ [s.id]: _old, ...rest }) => rest); // what was wrong before this try
     setErrorById((e) => ({ ...e, [s.id]: "" }));
     try {
@@ -77,7 +79,7 @@ export function McpTab() {
     } catch (e) {
       setErrorById((prev) => ({ ...prev, [s.id]: String(e) }));
     } finally {
-      setBusyId(null);
+      working(s.id, false);
       await refreshMcpServers();
     }
   }
@@ -113,7 +115,7 @@ export function McpTab() {
   // refresh afterwards or the panel would show a stale "disconnected" beside a
   // report that says it connected.
   async function diagnose(s: McpServerView) {
-    setBusyId(s.id);
+    working(s.id, true);
     setErrorById((e) => ({ ...e, [s.id]: "" }));
     try {
       const report = await api.diagnoseMcpServer(s.id);
@@ -121,7 +123,7 @@ export function McpTab() {
     } catch (e) {
       setErrorById((prev) => ({ ...prev, [s.id]: String(e) }));
     } finally {
-      setBusyId(null);
+      working(s.id, false);
       await refreshMcpServers();
     }
   }
@@ -237,15 +239,15 @@ export function McpTab() {
                   {s.trust.state !== "needsComputer" && <>
                   <button
                     onClick={() => connect(s)}
-                    disabled={busyId === s.id}
+                    disabled={busyIds.has(s.id)}
                     className="flex items-center gap-1 rounded border border-[var(--color-border)] px-2 py-1 coarse:min-h-11 text-2xs hover:border-[var(--color-accent)] hover:text-[var(--color-accent)] disabled:opacity-50"
                   >
-                    {busyId === s.id ? <Loader2 size={11} className="animate-spin" /> : <RefreshCw size={11} />}
+                    {busyIds.has(s.id) ? <Loader2 size={11} className="animate-spin" /> : <RefreshCw size={11} />}
                     {s.status.state === "connected" ? "Refresh" : "Connect"}
                   </button>
                   <button
                     onClick={() => diagnose(s)}
-                    disabled={busyId === s.id}
+                    disabled={busyIds.has(s.id)}
                     title="Check it step by step and say what is wrong"
                     className="flex items-center gap-1 rounded border border-[var(--color-border)] px-2 py-1 coarse:min-h-11 text-2xs hover:border-[var(--color-accent)] hover:text-[var(--color-accent)] disabled:opacity-50"
                   >
