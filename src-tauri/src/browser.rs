@@ -1593,7 +1593,14 @@ impl Session {
         let made = self.cdp.call("Target.createTarget", json!({ "url": "about:blank" })).await?;
         self.switch_to(made["targetId"].as_str().unwrap_or("")).await?;
         self.known.push(self.target_id.clone());
-        let _ = self.cdp.call("Target.closeTarget", json!({ "targetId": old })).await;
+        // Asked while its process is still ending, a tab may not hear it.
+        for _ in 0..50 {
+            let _ = self.cdp.call("Target.closeTarget", json!({ "targetId": old })).await;
+            if !page_targets(self.port).await.iter().any(|t| t.id == old) {
+                break;
+            }
+            tokio::time::sleep(Duration::from_millis(100)).await;
+        }
         Ok(())
     }
 
