@@ -1,5 +1,6 @@
 import { type ReactNode, useEffect, useMemo, useRef, useState } from "react";
 import { useKept } from "@/lib/kept";
+import { useMaker } from "@/lib/useMaker";
 import { keepInStep } from "@/lib/rebase";
 import { ReviewerModel } from "@/components/common/ReviewerModel";
 
@@ -673,11 +674,12 @@ export function ZoneForm({ zone, providers, back, action, onSaved, onDeleted }: 
   ]);
 
   /** Create a new zone. Editing an existing one saves itself — see below. */
+  const make = useMaker(buildPayload, (p, id) => api.upsertZone({ ...p, id }));
   async function onCreate() {
     if (!name.trim()) return;
     setSaving(true);
     try {
-      const saved = await api.upsertZone(buildPayload());
+      const saved = await make();
       made.current = true;
       setUnmade(null);
       onSaved(saved);

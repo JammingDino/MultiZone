@@ -1,7 +1,7 @@
 // A form left open never writes old values over a newer change, nor drops what was typed (T164).
 import test from "node:test";
 import assert from "node:assert/strict";
-import { keepInStep, keepKeys, meetStored, openEdit, rebase, toSave, setupWrite } from "../src/lib/rebase.ts";
+import { keepInStep, keepKeys, meetStored, openEdit, rebase, toSave, setupWrite, maker } from "../src/lib/rebase.ts";
 
 const was = { id: "a", name: "Scans", prompt: "File it", enabled: true, config: { path: "/in", globs: ["*.pdf"] }, steps: [] };
 
@@ -168,4 +168,17 @@ test("a new one half typed is kept by how it was started", () => {
   const other = openEdit(typed, [], mail, mail);
   assert.deepEqual([other.form.draft, other.aside], [mail, [typed]]);
   assert.equal(openEdit(other.form, other.aside, { ...blank }, { ...blank }).form, typed);
+});
+
+test("words typed while a new item is being made go to it, and a second try does not make another", async () => {
+  let form = { name: "A", note: "one" }, refuse = false;
+  const sent = [], make = maker();
+  const write = async (f, id) => { sent.push([id, f.note]); if (sent.length === 1) form = { ...form, note: "one two" }; if (refuse && id) throw new Error("no"); return { id: "x" }; };
+  refuse = true;
+  await assert.rejects(make(() => form, write));
+  refuse = false;
+  assert.deepEqual(await make(() => form, write), { id: "x" });
+  assert.deepEqual(sent, [[undefined, "one"], ["x", "one two"], ["x", "one two"]]);
+  await make(() => form, write);
+  assert.equal(sent.at(-1)[0], undefined);
 });

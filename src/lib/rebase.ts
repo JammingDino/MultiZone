@@ -143,3 +143,18 @@ export function openEdit<T extends { id?: string }>(form: EditForm<T> | null, as
     aside: [...aside.filter((f) => !its(f)), ...(form && keyOf(form.draft) !== keyOf(form.was) ? [form] : [])],
   };
 }
+
+/**
+ * Makes a new item from a form that can still be typed in: words typed while it was being made go to it too. Tried again
+ * after those words were refused, it writes to the one already made, not to a second.
+ */
+export function maker<F, T extends { id: string }>() {
+  let made: T | null = null;
+  return async (form: () => F, write: (form: F, id?: string) => Promise<T>): Promise<T> => {
+    for (;;) {
+      const sent = form();
+      const now = (made = await write(sent, made?.id));
+      if (keyOf(form()) === keyOf(sent)) { made = null; return now; }
+    }
+  };
+}

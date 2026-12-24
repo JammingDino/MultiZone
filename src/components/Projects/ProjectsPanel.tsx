@@ -4,6 +4,8 @@ import { ArchivedLine } from "@/components/common/ArchivedLine";
 import { archiveProject, setProjectArchived } from "@/lib/archiveActions";
 import { chatsIn, liveProjects } from "@/lib/archive";
 import { keepInStep } from "@/lib/rebase";
+import { useMaker } from "@/lib/useMaker";
+import { create } from "zustand";
 import { useEffect, useState, type ReactNode } from "react";
 import { DeleteProjectDialog, useConfirmDelete } from "@/components/common/ConfirmDelete";
 import { X, Plus, Trash2, Folder, FolderOpen, RefreshCw, FileText, Loader2, AlertTriangle, ChevronLeft, PenTool, PenLine, Flag, Archive } from "lucide-react";
@@ -315,6 +317,10 @@ const toForm = (p: Project | null) => ({
 
 /** Where a new project's form is kept until it is made. */
 const NEW_PROJECT = "@new-project";
+const NEW_TAG = "@new-tag";
+
+/** The icons being drawn, or that couldn't be, by project: another one may be open by the time it is done. */
+const useDrawing = create<Record<string, { error?: unknown }>>(() => ({}));
 
 function ProjectForm({
   project,
@@ -344,8 +350,9 @@ function ProjectForm({
   const [spendLimit, setSpendLimit] = useKept("spendLimit", "");
   // The reviewer (0.24): null follows Settings → Runs → Reviewer.
   const [review, setReview] = useKept<ReviewSetting | null>("review", null);
-  const [drawing, setDrawing] = useState(false);
-  const [drawError, setDrawError] = useState<unknown>(null);
+  const drawn = useDrawing((s) => (project ? s[project.id] : undefined));
+  const drawError = drawn?.error;
+  const drawing = !!drawn && !drawError;
   const [saving, setSaving] = useState(false);
   const [saveError, setSaveError] = useState<unknown>(null);
   const refreshProjects = useApp((s) => s.refreshProjects);
@@ -406,11 +413,12 @@ function ProjectForm({
     };
   }
 
+  const make = useMaker(form, (f, id) => api.upsertProject({ ...payload(f), id }));
   async function onCreate() {
     if (!name.trim()) return;
     setSaving(true);
     try {
-      const made = await api.upsertProject(payload());
+      const made = await make();
       forgetKept([NEW_PROJECT]);
       onSaved(made);
       setSaveError(null);
@@ -466,16 +474,14 @@ function ProjectForm({
                 type="button"
                 disabled={drawing}
                 onClick={async () => {
-                  setDrawing(true);
-                  setDrawError(null);
+                  useDrawing.setState({ [project.id]: {} });
                   try {
                     await api.drawProjectIcon(project.id);
                     // It reaches the form as a change made elsewhere: another project may be open here by now.
                     await refreshProjects();
+                    useDrawing.setState(({ [project.id]: _, ...rest }) => rest, true);
                   } catch (e) {
-                    setDrawError(e);
-                  } finally {
-                    setDrawing(false);
+                    useDrawing.setState({ [project.id]: { error: e } });
                   }
                 }}
                 title="Have the model draw an icon. It's kept under Generated."
@@ -1037,7 +1043,9 @@ function TagsTab({
       }
       detail={
         showForm ? (
-          <TagForm tag={isNew ? null : selected} onSaved={onSaveTag} onDeleted={onDeleteTag} />
+          <KeptScope key={isNew ? "new" : "made"} chat={isNew ? NEW_TAG : undefined} id="form">
+            <TagForm tag={isNew ? null : selected} onSaved={onSaveTag} onDeleted={onDeleteTag} />
+          </KeptScope>
         ) : (
           <div className="flex flex-1 items-center justify-center text-sm text-[var(--color-text-muted)]">
             Pick a tag to change, or make a new one.
@@ -1057,9 +1065,10 @@ function TagForm({
   onSaved: (t: Tag) => void;
   onDeleted: () => void;
 }) {
-  const [name, setName] = useState("");
-  const [color, setColor] = useState<string | null>(null);
-  const [contextSnippet, setContextSnippet] = useState("");
+  // Kept while it is a new tag, as a new project is.
+  const [name, setName] = useKept("name", "");
+  const [color, setColor] = useKept<string | null>("color", null);
+  const [contextSnippet, setContextSnippet] = useKept("contextSnippet", "");
   const [saving, setSaving] = useState(false);
   const [saveError, setSaveError] = useState<unknown>(null);
   const refreshTags = useApp((s) => s.refreshTags);
@@ -1070,15 +1079,17 @@ function TagForm({
 
   useEffect(() => {
     const f = step.arrived(tag && stored(tag), form);
-    if (tag && !f) return;
-    setName(f?.name ?? ""); setColor(f?.color ?? null); setContextSnippet(f?.contextSnippet ?? "");
+    if (!f) return;
+    setName(f.name); setColor(f.color); setContextSnippet(f.contextSnippet);
   }, [tag?.id, tag?.updatedAt]);
 
+  const make = useMaker(form, (f, id) => api.upsertTag({ id, name: f.name.trim(), color: f.color, contextSnippet: f.contextSnippet.trim() || null }));
   async function onCreate() {
     if (!name.trim()) return;
     setSaving(true);
     try {
-      const saved = await api.upsertTag({ id: tag?.id, name: name.trim(), color, contextSnippet: contextSnippet.trim() || null });
+      const saved = await make();
+      forgetKept([NEW_TAG]);
       onSaved(saved);
       setSaveError(null);
     } catch (e) {
