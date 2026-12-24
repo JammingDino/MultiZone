@@ -724,8 +724,42 @@ async fn a_run_write_that_fails_is_tried_again() {
     let done = written(|| {
         tries += 1;
         let (db, fail) = (db.clone(), tries == 1);
-        async move { Ok(sqlx::query_scalar::<_, i64>(if fail { "SELECT nothing" } else { "SELECT 1" }).fetch_one(&db).await?) }
+        async move {
+            if fail {
+                return Err(sqlx::Error::PoolTimedOut.into());
+            }
+            Ok(sqlx::query_scalar::<_, i64>("SELECT 1").fetch_one(&db).await?)
+        }
     })
     .await;
     assert_eq!((done.unwrap(), tries), (1, 2));
+}
+
+// T327: a real lock, held by another connection, is one that passes.
+#[tokio::test]
+async fn a_locked_database_is_waited_for() {
+    let path = std::env::temp_dir().join(format!("mz-lock-{}.db", crate::commands::new_id()));
+    let open = || SqlitePool::connect_with(sqlx::sqlite::SqliteConnectOptions::new().filename(&path).create_if_missing(true).busy_timeout(std::time::Duration::ZERO));
+    let (a, b) = (open().await.unwrap(), open().await.unwrap());
+    sqlx::query("CREATE TABLE t (x)").execute(&a).await.unwrap();
+    let lock = a.begin_with(crate::db::WRITE).await.unwrap();
+    let e = sqlx::query("INSERT INTO t VALUES (1)").execute(&b).await.unwrap_err();
+    assert!(passes(&e), "{e}");
+    drop(lock);
+    let _ = std::fs::remove_file(path);
+}
+
+// T327: a log the database can't read fails every write of it, for ever: the run ends and says why.
+#[tokio::test]
+async fn a_run_that_can_never_be_written_ends_failed() {
+    let db = db().await;
+    let t = two_paths(&db, false).await;
+    let run = fire_at(&db, &t.id, "s").await;
+    sqlx::query("UPDATE trigger_runs SET steps_log = '[{' WHERE id = ?1").bind(&run).execute(&db).await.unwrap();
+    let e = tokio::time::timeout(std::time::Duration::from_secs(5), written(|| step_failed(&db, &run, 0, "no".into()))).await.expect("not tried for ever").unwrap_err();
+    assert_eq!(unwritable(&db, &run, &e).await.unwrap().as_ref(), Some(&t.id));
+    let now = run_row(&db, &run).await.unwrap();
+    assert!(now.status == "failed" && now.error.as_deref().is_some_and(|e| e.starts_with("The run stopped")), "{:?}", now.error);
+    assert!(unwritable(&db, &run, &e).await.unwrap().is_none(), "once");
+    assert!(claim(&db, &run, false).await.unwrap().1.is_empty(), "and no step starts again");
 }
