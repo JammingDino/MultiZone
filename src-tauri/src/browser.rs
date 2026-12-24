@@ -174,6 +174,10 @@ impl Hands {
 
 type Pending = Arc<std::sync::Mutex<HashMap<u64, oneshot::Sender<Value>>>>;
 
+/// A browser that hangs takes the connection and says nothing: asked no longer than this.
+const ANSWERS: Duration = Duration::from_secs(5);
+const NO_ANSWER: &str = "the browser started but does not answer. Close it and try again";
+
 struct Cdp {
     tx: mpsc::UnboundedSender<Message>,
     pending: Pending,
@@ -196,8 +200,9 @@ impl Drop for Cdp {
 impl Cdp {
     /// `downloads` hears of the downloads the page began (see [`Session::dl`]).
     async fn connect(ws_url: &str, downloads: Arc<Downloads>, hands: Arc<Hands>) -> Result<Self, String> {
-        let (ws, _) = tokio_tungstenite::connect_async(ws_url)
+        let (ws, _) = tokio::time::timeout(ANSWERS, tokio_tungstenite::connect_async(ws_url))
             .await
+            .map_err(|_| NO_ANSWER.to_string())?
             .map_err(|e| format!("could not connect to the browser: {e}"))?;
         let (mut sink, mut stream) = ws.split();
         let (tx, mut rx) = mpsc::unbounded_channel::<Message>();
@@ -522,15 +527,17 @@ async fn connect(child: &mut tokio::process::Child, exe: &Path, profile: &Path, 
 
 /// A DevTools connection to one tab (the first, or `want`).
 async fn attach(port: u16, want: Option<&str>, dl_dir: &Path, dl: &Arc<Downloads>, hands: &Arc<Hands>) -> Result<(Cdp, String), String> {
-    let mut found = None;
-    for _ in 0..50 {
+    let (mut found, start) = (None, Instant::now());
+    while start.elapsed() < ANSWERS * 3 {
         found = page_targets(port).await.into_iter().find(|t| want.is_none_or(|w| t.id == w));
         if found.is_some() {
             break;
         }
         tokio::time::sleep(Duration::from_millis(100)).await;
     }
-    let t = found.ok_or("the browser opened no page")?;
+    let Some(t) = found else {
+        return Err(if targets(port).await.is_none() { NO_ANSWER } else { "the browser opened no page" }.into());
+    };
     let cdp = Cdp::connect(&t.ws, dl.clone(), hands.clone()).await?;
     cdp.call("Page.enable", json!({})).await?;
     // Only `file:` loads are held for [`closed_page`]; web pages run untouched.
@@ -581,7 +588,7 @@ async fn targets(port: u16) -> Option<Vec<Tab>> {
 /// `GET /json/<what>` of the browser's DevTools port.
 async fn devtools(port: u16, what: &str) -> Option<Value> {
     // No proxy: a system proxy must never see the browser's control socket.
-    let http = reqwest::Client::builder().no_proxy().build().ok()?;
+    let http = reqwest::Client::builder().no_proxy().timeout(ANSWERS).build().ok()?;
     http.get(format!("http://127.0.0.1:{port}/json/{what}")).send().await.ok()?.json().await.ok()
 }
 
@@ -2938,6 +2945,17 @@ mod tests {
 
     fn button(label: &str) -> Facts {
         Facts { tag: "button".into(), kind: "submit".into(), label: label.into(), submit_control: true, ..Default::default() }
+    }
+
+    /// Its port takes the connection, and nothing ever comes back.
+    #[tokio::test]
+    async fn a_browser_that_hangs_once_started_is_not_waited_for_for_ever() {
+        let l = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+        let port = l.local_addr().unwrap().port();
+        let ws = format!("ws://127.0.0.1:{port}/devtools/page/x");
+        let both = async { tokio::join!(devtools(port, "list"), Cdp::connect(&ws, Default::default(), Default::default())) };
+        let (list, cdp) = tokio::time::timeout(ANSWERS * 2, both).await.expect("given up on");
+        assert!(list.is_none() && cdp.is_err_and(|e| e == NO_ANSWER));
     }
 
     #[cfg(unix)]
