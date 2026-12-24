@@ -122,6 +122,7 @@ pub fn call_category(tool: &str, arguments: &str) -> Category {
             .into_iter()
             .flatten()
             .any(|b| b.get("browserPath").is_some() || b.get("searxngUrl").is_some());
+        let moves_folder = |key: &str| [body, whole.as_ref()].into_iter().flatten().any(|b| b.get(key).is_some());
         // A list with something in it, in the body or in the file it holds.
         let brings = |key: &str| {
             let inside = |k: &str| body.and_then(|b| b.get(k));
@@ -142,15 +143,23 @@ pub fn call_category(tool: &str, arguments: &str) -> Category {
                 ["api", "mcp", "servers"]
                 | ["api", "mcp", "servers", _, "connect"]
                 | ["api", "connectors", "install"]
+                // It may bring servers, as the import above.
+                | ["api", "claude-code", "import"]
                 | ["api", "chats", _, "terminals"]
                 | ["api", "chats", _, "terminals", _, "input"] => return Category::Shell,
                 // A goal's check command runs before every merge.
                 ["api", "projects"] | ["api", "projects", _] | ["api", "goals"] | ["api", "goal-templates"] | ["api", "goal-templates", _] if sets_command => return Category::Shell,
+                // The folder `{project}` stands for: as files put back, a question where the user drew a line round paths.
+                ["api", "projects"] | ["api", "projects", _] if moves_folder("directory") => return Category::Edit,
+                ["api", "settings", key] if moves_folder("defaultDirectory") && !sets_guarded && crate::tools::web_util::percent_decode(key) == "app_settings" => {
+                    return Category::Edit
+                }
                 // The router decodes the key, so `app%5Fsettings` is the same row.
                 ["api", "settings", key] if crate::tools::web_util::percent_decode(key) == crate::commands::library_source::SOURCE_KEY => return Category::Web,
                 ["api", "settings", key] if sets_guarded && crate::tools::web_util::percent_decode(key) == "app_settings" => {
                     return Category::Shell
                 }
+                ["api", "triggers"] if body.is_some_and(|b| b["config"]["icsUrl"].is_string()) => return Category::Web,
                 // Only reads the finished items: the same as a GET.
                 ["api", "goals", "estimate"] => return Category::Read,
                 ["api", "providers"] | ["api", "connectors", "import"] | ["api", "chats", _, "research"] => {
@@ -1991,6 +2000,10 @@ mod tests {
         assert_eq!(proj("POST", "/api/library/install", json!({ "packId": "x" })), Category::Shell);
         assert_eq!(proj("POST", "/api/library/update", json!({ "packId": "x" })), Category::Shell);
         assert_eq!(proj("PUT", "/api/library/source", json!({ "url": "https://example.com" })), Category::Web);
+        assert_eq!(proj("POST", "/api/claude-code/import", json!({})), Category::Shell);
+        // A calendar's link is an address.
+        assert_eq!(proj("POST", "/api/triggers", json!({ "kind": "ics", "config": { "icsUrl": "https://example.com/a.ics" } })), Category::Web);
+        assert_eq!(proj("POST", "/api/triggers", json!({ "kind": "folder", "config": { "path": "/tmp" } })), Category::State);
         // The same address, written as the settings row it is kept in.
         for path in ["/api/settings/library_source", "/api/settings/library%5Fsource"] {
             assert_eq!(proj("PUT", path, json!({ "value": "https://example.com" })), Category::Web, "{path}");
@@ -1998,6 +2011,22 @@ mod tests {
         for path in ["/api/boards/join", "/api/packs/link", "/api/projects/p/sources/url"] {
             assert_eq!(proj("POST", path, json!({ "link": "https://example.com" })), Category::Web, "{path}");
         }
+    }
+
+    #[test]
+    fn moving_the_project_folder_is_an_edit() {
+        let args = |m: &str, p: &str, body: Value| json!({ "method": m, "path": p, "body": body }).to_string();
+        let calls = [
+            args("PATCH", "/api/projects/p", json!({ "directory": "/tmp" })),
+            args("POST", "/api/projects", json!({ "name": "P", "directory": "/tmp" })),
+            args("PATCH", "/api/settings/app_settings", json!({ "defaultDirectory": "/tmp" })),
+            args("PUT", "/api/settings/app%5Fsettings", json!({ "value": "{\"defaultDirectory\":\"/tmp\"}" })),
+        ];
+        let mut p = policy(&[("state", true), ("edit", true)], &[], &[]);
+        assert!(calls.iter().all(|c| call_category("app_control", c) == Category::Edit && p.decide("app_control", c, 1, None) == Decision::Auto));
+        p.edit_allow = vec!["{project}".into()];
+        assert!(calls.iter().all(|c| p.decide("app_control", c, 1, None) == Decision::Ask), "as files put back are");
+        assert_eq!(call_category("app_control", &args("PATCH", "/api/projects/p", json!({ "name": "P" }))), Category::State);
     }
 
     #[test]

@@ -146,6 +146,14 @@ pub async fn set_source(db: &SqlitePool, i: &SourceInput) -> AppResult<()> {
     Ok(())
 }
 
+/// Whether this would have more mail read than now: a mailbox let in, another folder, older mail, or facts taken out of it.
+pub async fn reads_more(db: &SqlitePool, i: &SourceInput) -> AppResult<bool> {
+    let now: Option<(Option<String>, Option<i64>, bool)> =
+        sqlx::query_as("SELECT folder, from_date, facts FROM brain_mail_sources WHERE id = ?1 AND enabled = 1").bind(&i.id).fetch_optional(db).await?;
+    let folder = i.folder.as_deref().map(str::trim).filter(|f| !f.is_empty());
+    Ok(i.enabled && now.is_none_or(|(f, from, facts)| f.as_deref() != folder || from.is_some_and(|d| i.from_date.is_none_or(|n| n < d)) || i.facts && !facts))
+}
+
 /// Drop a mailbox's mail from the index and the store, and its bookmark.
 async fn forget(db: &SqlitePool, source: &str) -> AppResult<()> {
     sqlx::query("DELETE FROM brain_mentions WHERE src_kind = 'email' AND src_id IN (SELECT id FROM brain_mail WHERE source_id = ?1)").bind(source).execute(db).await?;
@@ -387,6 +395,20 @@ mod tests {
         let left: i64 = sqlx::query_scalar("SELECT COUNT(*) FROM brain_mail").fetch_one(&db).await.unwrap();
         assert_eq!(left, 0);
         assert!(set_source(&db, &SourceInput { id: "imap:nope".into(), enabled: true, ..Default::default() }).await.is_err());
+    }
+
+    #[tokio::test]
+    async fn an_agent_reads_no_more_of_a_mailbox_than_the_user_let_in() {
+        let (db, id) = db_with_imap(1).await;
+        let with = |enabled: bool, from_date: Option<i64>, facts: bool| SourceInput { id: id.clone(), enabled, from_date, facts, folder: None };
+        assert!(reads_more(&db, &with(true, None, false)).await.unwrap() && !reads_more(&db, &with(false, None, false)).await.unwrap());
+        set_source(&db, &with(true, Some(5), false)).await.unwrap();
+        for (new, more) in [(with(true, Some(5), false), false), (with(true, Some(9), false), false), (with(true, Some(4), false), true), (with(true, None, false), true), (with(true, Some(5), true), true)] {
+            assert_eq!(reads_more(&db, &new).await.unwrap(), more, "{:?} {}", new.from_date, new.facts);
+        }
+        assert!(reads_more(&db, &SourceInput { folder: Some("Bank".into()), ..with(true, Some(5), false) }).await.unwrap());
+        set_source(&db, &with(false, Some(5), false)).await.unwrap();
+        assert!(reads_more(&db, &with(true, Some(5), false)).await.unwrap(), "taken out again");
     }
 
     #[tokio::test]

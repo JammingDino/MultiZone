@@ -644,6 +644,18 @@ pub async fn base_zone_kept(db: &SqlitePool, new: Option<&str>) -> AppResult<()>
     Ok(())
 }
 
+/// An agent changes the zone new chats start on (none: the base zone answers).
+pub async fn default_zone_kept(db: &SqlitePool, new: Option<&str>) -> AppResult<()> {
+    let now: Option<String> = sqlx::query_scalar("SELECT value FROM settings WHERE key = 'default_zone_id'").fetch_optional(db).await?;
+    if now.as_deref() == new {
+        return Ok(());
+    }
+    for p in projects_with_rules(db).await? {
+        rules_kept(db, &Place::at(p.as_deref(), now.as_deref()), &Place::at(p.as_deref(), new)).await?;
+    }
+    Ok(())
+}
+
 /// An agent changes the zone a project's new chats get (`new` left out: kept): its automations and scheduled runs may run on it.
 pub async fn project_zone_kept(db: &SqlitePool, id: Option<&str>, new: Option<Option<&str>>) -> AppResult<()> {
     let (Some(id), Some(new)) = (id, new) else { return Ok(()) };
@@ -1134,6 +1146,10 @@ mod tests {
         sqlx::query("UPDATE settings SET value = json_set(value, '$.baseZoneId', 'asks') WHERE key = 'app_settings'").execute(&db).await.unwrap();
         assert!(base_zone_kept(&db, Some("free")).await.is_err() && base_zone_kept(&db, None).await.is_err() && base_zone_kept(&db, Some("asks")).await.is_ok());
         assert!(chat_rezoned(&db, "n", "free").await.is_err(), "a chat without one is on the base zone");
+        // The zone new chats start on: none set is the base zone.
+        assert!(default_zone_kept(&db, Some("free")).await.is_err() && default_zone_kept(&db, Some("asks")).await.is_ok() && default_zone_kept(&db, None).await.is_ok());
+        sqlx::query("INSERT INTO settings (key, value) VALUES ('default_zone_id', 'free')").execute(&db).await.unwrap();
+        assert!(default_zone_kept(&db, Some("free")).await.is_ok() && default_zone_kept(&db, None).await.is_ok(), "stricter is fine");
 
         // An automation that is on: each step's zone, and only when what it does changes.
         sqlx::query("INSERT INTO triggers (id, name, kind, zone_id, prompt, config, enabled, created_at, updated_at) VALUES ('on', 'A', 'folder', 'asks', 'p', '{}', 1, 0, 0), ('user', 'B', 'folder', 'free', 'p', '{}', 1, 0, 0)").execute(&db).await.unwrap();
