@@ -320,7 +320,8 @@ export function ChatPanel() {
     });
     api.onLayoutSet((raw) => {
       const next = parseLayout(raw);
-      if (next) useApp.getState().updateTabLayout((l) => ({ ...next, sides: widthsAsked(next, l, window.innerWidth, useApp.getState().uiPx) }));
+      if (next) useApp.getState().updateTabLayout((l) => ({ ...next, sides: phoneNow() ? next.sides ?? l.sides // it draws no side columns: a share of its width is nobody's
+        : widthsAsked(next, l, window.innerWidth, useApp.getState().uiPx) }));
     }).then((u) => {
       if (cancelled) u();
       else unlistenLayout = u;
