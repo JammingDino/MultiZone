@@ -564,6 +564,8 @@ function ChatPane({ chatId, inCard = false }: { chatId: string; inCard?: boolean
   const showElsewhere = elsewhereApprovals.length > 0;
   const floatComposer =
     !inCard && !showElsewhere && pendingApprovals.length === 0 && !pendingAskUser && !liveQuestion;
+  const cardIn = useRef<string | null>(null);
+  cardIn.current = pendingApprovals.length > 0 || pendingAskUser || liveQuestion ? chatId : null;
   const [composerEl, setComposerEl] = useState<HTMLDivElement | null>(null);
   const [composerHeight, setComposerHeight] = useState(0);
   useEffect(() => {
@@ -833,6 +835,7 @@ function ChatPane({ chatId, inCard = false }: { chatId: string; inCard?: boolean
             key={activeChat.id}
             chatId={activeChat.id}
             disabled={inputDisabled}
+            cardIn={cardIn}
             ref={setInput}
             notice={
               <>

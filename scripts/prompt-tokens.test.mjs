@@ -2,7 +2,7 @@
 
 import test from "node:test";
 import assert from "node:assert/strict";
-import { slashAt, segments, commandState, commandsIn, replaceRange, withoutCommand, commandName, holdsCommandOrPath, sentPaths } from "../src/lib/promptTokens.ts";
+import { slashAt, segments, commandState, commandsIn, replaceRange, replaceTyped, withoutCommand, commandName, holdsCommandOrPath, sentPaths } from "../src/lib/promptTokens.ts";
 
 const known = new Set(["review", "commit", "impeccable"]);
 
@@ -99,4 +99,12 @@ test("a sent prompt's path words are drive or UNC paths, never the inside of a U
   assert.deepEqual(sentPaths("D:/repo"), ["D:/repo"]);
   // JSON pasted into a prompt: an escaped quote is not a UNC path (sweep 14).
   assert.deepEqual(sentPaths('script=[{\\\\\\"text\\\\\\":\\\\\\"hi\\\\\\"}]'), []);
+});
+
+test("a pick whose text comes later keeps what was typed meanwhile", () => {
+  const pick = (now) => replaceTyped("see /no", now, 4, 7, "THE NOTES")?.text;
+  assert.equal(pick("see /no"), "see THE NOTES");
+  assert.equal(pick("see /no and sum it up"), "see THE NOTES and sum it up");
+  assert.equal(pick("please see /notes"), "please see THE NOTES");
+  assert.equal(pick("see that instead"), undefined);
 });

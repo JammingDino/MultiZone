@@ -85,9 +85,11 @@ interface InputBarProps {
   /** Rendered above the composer, inside its column — for context notices that
    *  belong to the input rather than to the thread (e.g. the subchat banner). */
   notice?: React.ReactNode;
+  /** The chat whose box a card (an approval, a question) has replaced. */
+  cardIn?: React.RefObject<string | null>;
 }
 
-export function InputBar({ chatId, disabled, ref, notice }: InputBarProps) {
+export function InputBar({ chatId, disabled, ref, notice, cardIn }: InputBarProps) {
   const [text, setText] = useState(() => draftOf(chatId));
   // Not for a chat under a lock: what is typed there is not left readable (`pruneDrafts` drops one locked later).
   const mayKeep = useApp((s) => keepable(s.chats, chatId));
@@ -183,9 +185,10 @@ export function InputBar({ chatId, disabled, ref, notice }: InputBarProps) {
     taRef,
     setText,
     cancelKey: chatId,
-    onCommit: (finalText) => {
-      if (useApp.getState().conversationChatId === chatId && finalText.trim()) {
-        onSend(finalText.trim());
+    cardIn,
+    onCommit: (composed) => {
+      if (useApp.getState().conversationChatId === chatId && composed.trim()) {
+        onSend(composed.trim());
       }
     },
   });

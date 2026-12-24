@@ -118,6 +118,16 @@ export function replaceRange(text: string, start: number, end: number, insert: s
   return { text: text.slice(0, start) + insert + text.slice(end), caret: start + insert.length };
 }
 
+/** `replaceRange` for a `/word` picked when the box read `was` and it reads `now`; null once that word is gone. */
+export function replaceTyped(was: string, now: string, start: number, end: number, insert: string) {
+  const word = was.slice(start, end);
+  const at = now.startsWith(word, start) ? start : now.indexOf(word);
+  if (at < 0) return null;
+  // Letters typed on at the word's end are part of it.
+  const more = now === was ? 0 : /^\S*/.exec(now.slice(at + word.length))![0].length;
+  return replaceRange(now, at, at + word.length + more, insert);
+}
+
 /**
  * Whether a prompt holds a `/word` or a path, so the composer turns spell-check
  * off (0.22): a textarea cannot skip single words, and `/Release-notes` or

@@ -1,7 +1,7 @@
 import { forwardRef, useEffect, useRef, useState, type RefObject } from "react";
 import * as api from "@/lib/tauri";
 import { lastFirst } from "@/lib/lastFirst";
-import { holdsCommandOrPath, replaceRange, segments, slashAt } from "@/lib/promptTokens";
+import { holdsCommandOrPath, replaceTyped, segments, slashAt } from "@/lib/promptTokens";
 import { skillPartText } from "@/lib/skillRuns";
 import { usePaneChatId } from "@/lib/paneChat";
 
@@ -48,13 +48,17 @@ export function usePromptTokens(
     /** Put a pick in place of the caret's `/word`. */
     pick(insert: string) {
       if (!word) return;
-      const next = replaceRange(text, word.start, word.end, insert);
+      // An MCP server's text takes a moment to come: what was typed on meanwhile stays, and a `/word` taken out wants none.
+      const now = taRef.current?.value ?? text;
+      const next = replaceTyped(text, now, word.start, word.end, insert);
+      if (!next) return;
+      const caret = now === text ? next.caret : (taRef.current?.selectionStart ?? now.length) + next.text.length - now.length;
       setText(next.text);
-      setCaret(next.caret);
+      setCaret(caret);
       setDismissed(true);
       requestAnimationFrame(() => {
         taRef.current?.focus();
-        taRef.current?.setSelectionRange(next.caret, next.caret);
+        taRef.current?.setSelectionRange(caret, caret);
       });
     },
     dismiss: () => setDismissed(true),
