@@ -645,7 +645,9 @@ async fn copy_clashing_boards(db: &SqlitePool, changes: Vec<Change>, since: i64,
             .fetch_optional(db)
             .await?;
         let big = unsent(db, &c.id, origin).await?;
-        let mine = if changed.is_some() || big { row_json(db, "boards", &cols, &c.id).await? } else { None };
+        // A friend's board joined here is its host's: written over here, the next change there would take the phone's away.
+        let hosted = crate::remote::joined::get(db, &c.id).await.is_some_and(|j| !j.ended);
+        let mine = if changed.is_some() || big || hosted { row_json(db, "boards", &cols, &c.id).await? } else { None };
         if mine.is_none_or(|m| board_body(&m) == board_body(theirs)) {
             out.push(c);
             continue;
@@ -662,6 +664,9 @@ async fn copy_clashing_boards(db: &SqlitePool, changes: Vec<Change>, since: i64,
         let new = copy_id(&c.id, origin, &updated(&c).unwrap_or(0).to_string());
         if !exists(db, "boards", &new).await? {
             apply(db, &[copy_of(theirs.clone(), new, "from phone")], None).await?;
+        }
+        if hosted {
+            sqlx::query("UPDATE boards SET updated_at = updated_at WHERE id = ?1").bind(&c.id).execute(db).await?; // logged again: the phone gets the host's back
         }
     }
     Ok(out)
@@ -2372,5 +2377,24 @@ mod tests {
             run(&p, &c, &mut st).await;
             assert_eq!(st.pulled + st.pushed + st.branched, 0, "nothing echoes back");
         }
+    }
+
+    /// A board joined from a friend is the host's: what the phone drew on its copy would go at the host's next change.
+    #[tokio::test]
+    async fn what_the_phone_draws_on_a_joined_board_is_kept_beside_it() {
+        let (p, c) = (pool().await, pool().await);
+        let mut st = SyncState::default();
+        board(&c, "b", "[1]", 1).await;
+        sqlx::query("INSERT INTO joined_boards (board_id, host, guest_id, name, created_at) VALUES ('b', 'http://127.0.0.1:1', 'g', 'me', 1)").execute(&c).await.unwrap();
+        run(&p, &c, &mut st).await;
+        sqlx::query("UPDATE boards SET items = '[\"phone\"]', updated_at = 9").execute(&p).await.unwrap();
+        run(&p, &c, &mut st).await;
+        run(&p, &c, &mut st).await;
+        for db in [&p, &c] {
+            assert_eq!(ids(db, "SELECT items FROM boards").await, ["[\"phone\"]", "[1]"]);
+            assert_eq!(ids(db, "SELECT items FROM boards WHERE id = 'b'").await, ["[1]"], "the host's stays the board");
+        }
+        run(&p, &c, &mut st).await;
+        assert_eq!(st.pulled + st.pushed + st.branched, 0, "nothing echoes back");
     }
 }
