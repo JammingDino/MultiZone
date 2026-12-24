@@ -48,13 +48,13 @@ export function NotificationsTab() {
       <section className="flex items-center gap-3">
         <button
           onClick={async () => setTest((await sendTestNotification()) ? "sent" : "blocked")}
-          className="rounded border border-[var(--color-border)] px-3 py-1.5 text-xs hover:border-[var(--color-accent)]"
+          className="rounded border border-[var(--color-border)] px-3 py-1.5 coarse:min-h-11 text-xs hover:border-[var(--color-accent)]"
         >
           Send a test
         </button>
         {test === "sent" && <span className="text-xs text-[var(--color-text-muted)]">Sent. It should appear now.</span>}
         {test === "blocked" && (
-          <span className="text-xs text-[var(--color-danger-ink)]">This computer blocks them. Allow MultiZone in the system's notification settings.</span>
+          <span className="text-xs text-[var(--color-danger-ink)]">Blocked here. Allow MultiZone in the system's notification settings.</span>
         )}
       </section>
     </div>

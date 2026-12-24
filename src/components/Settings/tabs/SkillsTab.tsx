@@ -278,7 +278,7 @@ function SkillPacksSection() {
             Already installed them in a project? Add that folder below instead.
           </div>
           <div className="mt-2 text-[var(--color-text-muted)]">
-            Some skills run their own scripts. That needs Node on this computer and a zone with the
+            Some skills run their own scripts. That needs Node on your computer and a zone with the
             <span className="font-mono"> Terminal</span> or <span className="font-mono">Code execution</span>{" "}
             tool. Without them an agent only gets the instructions.
           </div>

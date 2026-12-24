@@ -4995,6 +4995,8 @@ function OpenBoard({ boardId, onGone }: { boardId: string; onGone: () => void })
           placeholder={edit.kind === "math" ? "TeX, e.g. x = \\frac{-b \\pm \\sqrt{b^2-4ac}}{2a}" : undefined}
           value={edit.s}
           onChange={(e) => setEdit({ ...edit, s: e.target.value })}
+          onFocus={(e) => e.currentTarget.setSelectionRange(edit.s.length, edit.s.length)} // go on from the end, not the start
+          onMouseDown={(e) => { if (performance.now() - dblAt.current < 400) e.preventDefault(); }} // a finger's double tap opened this: its own mouse press would mark a word, and typing would replace it
           onBlur={() => finishEdit(edit)}
           onKeyDown={(e) => { e.stopPropagation(); if (e.key === "Escape" || isModEnter(e)) { e.preventDefault(); e.currentTarget.blur(); wrapRef.current?.focus({ preventScroll: true }); } }} // the board keeps the keys, so N or T goes on at once
           className="absolute resize-none overflow-hidden border border-dashed border-[var(--color-accent)] bg-transparent text-center outline-none"

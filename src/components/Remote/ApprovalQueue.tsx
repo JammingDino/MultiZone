@@ -30,8 +30,9 @@ import { askedOf, OUTWARD, wantsTo } from "@/components/Message/visuals/families
 import { PlainWords } from "@/components/Message/visuals/PlainWords";
 import { ScrollBox, WholeText } from "@/components/Message/visuals/WholeText";
 import { approvalsHere, queueForBar } from "@/lib/approvalHere";
-import { formatRemaining, recordDeadlines } from "@/lib/approvalClock";
+import { formatRemaining, recordDeadlines, useJustShown } from "@/lib/approvalClock";
 import { usePoll } from "@/lib/usePoll";
+import { onConnectionChange } from "@/lib/remote/transport";
 import { humanizeTool, parseMcpName } from "@/lib/useToolName";
 
 /** "enter_plan_mode" reads as "Enter plan mode"; an MCP tool by its own name; a change to the app by what it does. */
@@ -56,11 +57,12 @@ export function ApprovalQueue() {
 
   const refresh = useCallback(async () => {
     try {
+      const before = useApp.getState().pendingApprovalByChat;
       const q = await api.pendingApprovals();
       setQueue(q);
       recordDeadlines(q);
       // A call asked before this window loaded: its chat gets the card too (and loses it with the queue).
-      const adopted = adoptQueuedApprovals(useApp.getState().pendingApprovalByChat, q);
+      const adopted = adoptQueuedApprovals(useApp.getState().pendingApprovalByChat, q, before);
       if (adopted) useApp.setState({ pendingApprovalByChat: adopted });
     } catch {
       // A desktop that cannot be reached is the connection banner's story to
@@ -94,8 +96,10 @@ export function ApprovalQueue() {
   usePoll(look, 400, all.length > 0);
 
   // An answer given in a chat shows here at once, rather than at the next poll (else the bar flashes the stale row once the chat's card is gone).
-  const asked = useApp((s) => Object.entries(s.pendingApprovalByChat).flatMap(([c, l]) => (l?.length ? `${c}:${l.length}` : [])).join());
+  const asked = useApp((s) => Object.entries(s.pendingApprovalByChat).flatMap(([c, l]) => (l?.length ? `${c}:${l.map((a) => a.requestedAt)}` : [])).join());
   useEffect(() => { void refresh(); }, [asked, refresh]);
+  // One asked while the link was down had its event then.
+  useEffect(() => onConnectionChange((state) => { if (state === "live") void refresh(); }), [refresh]);
 
   usePoll(refresh, all.length ? POLL_MS : BACKSTOP_MS, anyLive || all.length > 0);
 
@@ -119,12 +123,13 @@ export function ApprovalQueue() {
     setQueue((q) => q.filter((i) => i.key !== item.key));
     focusBack("[data-approval-queue] button, textarea[data-composer]"); // the pressed button goes with its row
     try {
-      await goneIsDone(api.respondToolApproval(item.chatId, item.zoneId, approved));
+      await goneIsDone(api.respondToolApproval(item.chatId, item.zoneId, approved, undefined, item.requestedAt));
     } catch (e) {
       reportError("Couldn't answer that")(e);
-      await refresh();
+      setQueue((q) => (q.some((i) => i.key === item.key) ? q : [item, ...q])); // still waiting, as far as we know
     } finally {
       setAnswering(null);
+      void refresh(); // the same chat may already ask the next thing
     }
   }
 
@@ -192,10 +197,12 @@ function Answer({
 }) {
   // A draft, comment or label is approved where its whole text is shown: the chat's card.
   const outward = OUTWARD.includes(item.tool);
+  const justShown = useJustShown(`${item.key} ${item.requestedAt}`);
+  const answer = (yes: boolean) => { if (!justShown()) onAnswer(item, yes); };
   return (
     <div className={`flex shrink-0 gap-2 ${className}`}>
       <button
-        onClick={() => onAnswer(item, false)}
+        onClick={() => answer(false)}
         disabled={busy}
         // Deny is first and plain; approve is the coloured one but not the
         // bigger one. The dangerous tap should not be the easy tap.
@@ -213,7 +220,7 @@ function Answer({
         </button>
       ) : (
         <button
-          onClick={() => onAnswer(item, true)}
+          onClick={() => answer(true)}
           disabled={busy}
           className={`flex items-center gap-1.5 rounded-lg px-3.5 py-2 text-[13px] font-medium coarse:px-4 ${PRIMARY_ACTION}`}
           aria-label={`Approve ${callName(item)}`}

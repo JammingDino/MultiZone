@@ -1,3 +1,4 @@
+import { noMicrophone } from "@/lib/plainHttp";
 /**
  * Recording in the page as WAV (the notebook, docs/NOTEBOOK.md), for a phone or a
  * browser window. MediaRecorder gives WebM or MP4, which the computer can only read
@@ -47,7 +48,7 @@ function atSpeechRate(stream: MediaStream): [AudioContext, MediaStreamAudioSourc
 }
 
 export async function recordWav(): Promise<WavRecording> {
-  if (!navigator.mediaDevices?.getUserMedia) throw new Error("This window cannot record sound.");
+  if (!navigator.mediaDevices?.getUserMedia) throw noMicrophone();
   const stream = await navigator.mediaDevices.getUserMedia({ audio: { channelCount: 1, echoCancellation: true, noiseSuppression: true } });
   const [ctx, source] = atSpeechRate(stream);
   // shortcut: ScriptProcessorNode is deprecated but needs no worklet file; move to an AudioWorklet if it is removed.

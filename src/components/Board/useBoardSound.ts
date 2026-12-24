@@ -1,3 +1,4 @@
+import { noMicrophone } from "@/lib/plainHttp";
 import { useCallback, useEffect, useRef, useState, type MutableRefObject } from "react";
 import * as api from "@/lib/tauri";
 import { plainError } from "@/lib/errors";
@@ -72,7 +73,7 @@ export function useBoardSound(o: Opts) {
     if (waits) { say(waits); void trySound(boardId); return; }
     asking.current = true;
     try {
-      if (!navigator.mediaDevices?.getUserMedia || typeof MediaRecorder === "undefined") throw new Error("This window cannot record sound.");
+      if (!navigator.mediaDevices?.getUserMedia || typeof MediaRecorder === "undefined") throw noMicrophone();
       const stream = await navigator.mediaDevices.getUserMedia({ audio: true });
       if (gone.current) { stream.getTracks().forEach((t) => t.stop()); return; }
       const r = recordSound(stream, () => { full = true; stopRef.current(); }, (sound) => {

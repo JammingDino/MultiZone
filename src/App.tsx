@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState } from "react";
+import { useEffect, useRef, useState, type ReactNode } from "react";
 import { downloadDir } from "@tauri-apps/api/path";
 import { fillDefaultDirectory } from "./lib/fillDefaultDirectory";
 import { Sidebar } from "./components/Sidebar/Sidebar";
@@ -90,6 +90,21 @@ function SidebarSlot() {
       </div>
     </>
   );
+}
+
+/** On a phone a dialog is the whole screen: it starts under these (`.mz-safe-overlay`), or an approval that comes while Settings is open is never seen. */
+function TopBars({ children }: { children: ReactNode }) {
+  const ref = useRef<HTMLDivElement>(null);
+  useEffect(() => {
+    const el = ref.current!, seen = new ResizeObserver(() => {
+      const r = el.getBoundingClientRect();
+      document.documentElement.style.setProperty("--mz-bars", `${r.height ? Math.ceil(r.bottom) : 0}px`);
+    });
+    seen.observe(el);
+    return () => seen.disconnect();
+  }, []);
+  // Taller than a phone's window (five approvals, the keyboard up), they scroll: the last Approve has to be in reach.
+  return <div ref={ref} className="min-h-0 overflow-y-auto">{children}</div>;
 }
 
 export default function App() {
@@ -309,10 +324,12 @@ export default function App() {
       <div className="relative z-10 flex h-full w-full flex-col">
         {/* The window chrome is the desktop's; a phone has the system's. */}
         {!remote.shell && <TitleBar />}
-        {remote.session && <ConnectionBanner state={remote.connection} />}
-        {/* Above the chat, not inside it: the call that is waiting is often not
-            in the chat you are looking at. */}
-        <ApprovalQueue />
+        <TopBars>
+          {remote.session && <ConnectionBanner state={remote.connection} />}
+          {/* Above the chat, not inside it: the call that is waiting is often not
+              in the chat you are looking at. */}
+          <ApprovalQueue />
+        </TopBars>
         {showNoProviderBanner && <NoProviderBanner />}
         <McpApprovalBanner />
         {/* Onboarding overlays only the content area so the title bar stays

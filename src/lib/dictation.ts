@@ -25,6 +25,7 @@
  *   stream rather than from the recorder, which is if anything more responsive.
  */
 
+import { noMicrophone } from "@/lib/plainHttp";
 import * as api from "@/lib/tauri";
 import { isRemote } from "@/lib/remote/transport";
 import { isPhoneApp } from "@/lib/remote/phone";
@@ -81,7 +82,7 @@ export async function start(deviceName: string | null): Promise<string> {
   if (!capturesLocally()) return api.startDictation(deviceName);
 
   if (typeof navigator === "undefined" || !navigator.mediaDevices?.getUserMedia) {
-    throw new Error("This device has no microphone available to the app.");
+    throw noMicrophone();
   }
 
   let stream: MediaStream;

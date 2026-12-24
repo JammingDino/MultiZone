@@ -302,7 +302,7 @@ export function MarkdownTable({ node, children, ...rest }: any) {
                   <button
                     onClick={() => toggleSort(i)}
                     title="Sort by this column"
-                    className="inline-flex items-center gap-1 hover:text-[var(--color-text)]"
+                    className="inline-flex items-center gap-1 coarse:min-h-11 hover:text-[var(--color-text)]"
                   >
                     {th.props.children}
                     {sort?.col === i &&

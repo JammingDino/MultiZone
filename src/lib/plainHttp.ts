@@ -5,6 +5,10 @@
 export const uuid = () =>
   "10000000-1000-4000-8000-100000000000".replace(/[018]/g, (c) => (+c ^ (crypto.getRandomValues(new Uint8Array(1))[0] & (15 >> (+c / 4)))).toString(16)) as ReturnType<Crypto["randomUUID"]>;
 
+/** Why a page has no microphone to ask for: on plain http a browser gives none, whatever the person allows. */
+export const noMicrophone = () => new Error(isSecureContext ? "This window cannot record sound."
+  : "Your browser only lets a secure (https) page use the microphone. Turn on Tailscale HTTPS in Settings → Phone & remote, or use the phone app.");
+
 async function writeText(text: string) {
   const back = document.activeElement as HTMLElement | null, box = document.createElement("textarea");
   box.value = text;

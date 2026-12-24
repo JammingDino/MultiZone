@@ -210,7 +210,7 @@ export function EditComposer({
           </button>
         </div>
       </div>
-      <span className="text-2xs text-[var(--color-text-muted)]">
+      <span className="text-2xs text-[var(--color-text-muted)] coarse:hidden">
         {sendKey === "ctrl_enter" ? "Ctrl+Enter" : "Enter"} to save · Esc to cancel
       </span>
     </div>

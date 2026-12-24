@@ -108,7 +108,7 @@ export function RunOnce() {
             {old.map((r) => { const { trigger: _, ...event } = r.event ?? {}, label = eventLine(f, r); return <button key={r.id} type="button" className="fe-old" aria-pressed={test?.label === label} onClick={() => go(label, event)}>{label}<span className="fe-hint">{ago(r.firedAt)}{event.from ? `, from ${String(event.from)}` : ""}</span></button>; })}</>}
           <p className="fe-label">{old.length ? "Or type something" : "Type what it should run with"}</p>
           <form className="fe-typed" onSubmit={(e) => { e.preventDefault(); type(); }}>{fields.map(([k, words]) => k === "body" || k === "description" ? <textarea key={k} className="fe-in" rows={3} aria-label={words} placeholder={words} value={typed[k] ?? ""} onChange={(e) => setTyped({ ...typed, [k]: e.target.value })} />
-            : <input key={k} className="fe-in" type="text" aria-label={words} placeholder={f.on === "folder" ? `A file on this computer, ${IS_MAC ? "/Users/me/Scans/bill.pdf" : "C:\\Users\\me\\Scans\\bill.pdf"}` : words} value={typed[k] ?? ""} onChange={(e) => setTyped({ ...typed, [k]: e.target.value })} />)}
+            : <input key={k} className="fe-in" type="text" aria-label={words} placeholder={f.on === "folder" ? `A file on your computer, ${IS_MAC ? "/Users/me/Scans/bill.pdf" : "C:\\Users\\me\\Scans\\bill.pdf"}` : words} value={typed[k] ?? ""} onChange={(e) => setTyped({ ...typed, [k]: e.target.value })} />)}
             <button type="submit" className={MAIN} disabled={!Object.values(typed).some((v) => v.trim())}><Play size={14} />Run it with this</button></form>
           <p className="fe-hint">It really runs, and spends. It asks you before anything that sends or writes.</p>
         </div>

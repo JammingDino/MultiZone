@@ -191,7 +191,7 @@ export function ImportSettingsDialog() {
                 ? "The theme is applied too. "
                 : ""}
               Your chats, projects and paths are untouched.
-              {plan.keptLocal.length > 0 && ` Kept from this machine: ${keptWords(plan.keptLocal)}.`}
+              {plan.keptLocal.length > 0 && ` Kept from your computer: ${keptWords(plan.keptLocal)}.`}
               {!pending.bundle.includesSecrets &&
                 " No API keys in this export; add them after."}
             </p>

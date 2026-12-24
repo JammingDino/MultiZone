@@ -159,7 +159,7 @@ export function PlanCard({ chatId, result }: { chatId: string; result: any }) {
       <button
         onClick={() => updateTabLayout((l) => openBeside(l, planTab(chatId)))}
         title="Open the plan in a tab beside the chat"
-        className="shrink-0 text-[var(--color-accent)] hover:underline"
+        className="mz-hit shrink-0 text-[var(--color-accent)] hover:underline"
       >
         Open plan
       </button>

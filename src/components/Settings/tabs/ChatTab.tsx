@@ -467,7 +467,7 @@ export function AgentsTab() {
         <p className="text-xs text-[var(--color-text-muted)]">
           {IS_MAC
             ? "Commands write only in the project and a few safe folders."
-            : "Not on this computer's system yet: commands run with your normal rights."}
+            : "Not on your computer's system yet: commands run with your normal rights."}
         </p>
         {IS_MAC ? <More className="mb-3 mt-1">Those are the project, added folders, temp and tool caches. Commands can use the network and read files, but not places with saved keys and passwords.</More> : <div className="mb-3" />}
         <OptionCards

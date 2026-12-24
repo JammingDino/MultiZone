@@ -876,7 +876,7 @@ function ConnectorInstallForm({
           {saving ? "Installing…" : "Install"}
         </button>
       </div>
-      <p className="text-2xs text-[var(--color-text-muted)]">Stored on this device. Sent only to this service.</p>
+      <p className="text-2xs text-[var(--color-text-muted)]">Stored on your computer. Sent only to this service.</p>
     </div>
   );
 }
@@ -1037,7 +1037,7 @@ export function McpServerEditor({
   /** What's wrong with the form as it stands, or null when it can be written. */
   function invalid(): string | null {
     if (!name.trim()) return "A server needs a name.";
-    if (transport === "stdio" && !command.trim()) return "A server on this computer needs a command.";
+    if (transport === "stdio" && !command.trim()) return "A server on your computer needs a command.";
     if (transport === "sse" && !url.trim()) return "A server on the web needs an address.";
     if (env.trim()) {
       try { JSON.parse(env); } catch { return "Environment variables must be JSON, like {\"API_KEY\":\"…\"}."; }
@@ -1118,7 +1118,7 @@ export function McpServerEditor({
       {!ALONE && <label className="block">
         <div className="mb-1 text-xs text-[var(--color-text-muted)]">Where it runs</div>
         <SettingSelect value={transport} onChange={(v) => setTransport(v as "stdio" | "sse")}>
-          <option value="stdio">On this computer (a command)</option>
+          <option value="stdio">On your computer (a command)</option>
           <option value="sse">On the web (an address)</option>
         </SettingSelect>
       </label>}

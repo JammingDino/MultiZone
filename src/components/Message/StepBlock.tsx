@@ -446,7 +446,7 @@ function SetupIssueBanner({
   const title =
     kind === "environment"
       ? language
-        ? `${capitalize(language)} isn't installed on this computer`
+        ? `${capitalize(language)} isn't installed on your computer`
         : "A program it needs isn't installed"
       : kind === "configuration"
         ? "This zone isn't set up for that tool"
@@ -460,7 +460,7 @@ function SetupIssueBanner({
       <div className="flex-1">
         <div className="font-medium text-[var(--color-text)]">{title}</div>
         <div className="mt-0.5 text-[var(--color-text-muted)]">
-          The model did nothing wrong: this computer needs setting up.{" "}
+          The model did nothing wrong: your computer needs setting up.{" "}
           {hint || message}
         </div>
       </div>
@@ -778,7 +778,7 @@ export function AskUserCard({
               onClick={() => pickOption(opt)}
               disabled={sent || submitting || isStreaming}
               data-testid="ask-option"
-              className={`rounded border px-2.5 py-1 text-xs transition
+              className={`rounded border px-2.5 py-1 text-left text-xs transition coarse:min-h-11 coarse:px-3 coarse:text-sm
                 ${(multi ? picks[idx]?.includes(opt) : currentAnswer === opt)
                   ? "border-[var(--color-accent)] bg-[var(--color-accent)]/10 text-[var(--color-accent)]"
                   : "border-[var(--color-border)] bg-[var(--color-bg)] hover:border-[var(--color-accent)] hover:bg-[var(--color-panel-hover)]"

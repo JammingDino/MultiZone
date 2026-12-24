@@ -1,7 +1,7 @@
 import { memo, startTransition, useCallback, useContext, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import { flushSync } from "react-dom";
 import { ArrowDown, ChevronDown, ChevronUp, Search, VolumeX, X } from "lucide-react";
-import { useApp, type StreamingState } from "@/store/app";
+import { openMessages, useApp, type StreamingState } from "@/store/app";
 import { byId } from "@/lib/byId";
 import { useTts, zoneVoice } from "@/store/tts";
 import type { Message, SessionEvent } from "@/lib/types";
@@ -62,7 +62,6 @@ export function MessageThread({ chatId, bottomInset = 0, inCard = false }: {
   const perspectiveStreams = useApp((s) => s.perspectiveStreamsByChat[chatId] ?? EMPTY_PERSPECTIVE_STREAMS);
   const chatZones = useApp((s) => s.chatZonesByChat[chatId]);
   const zoneOrder = useMemo(() => (chatZones ?? []).map((z) => z.zoneId), [chatZones]);
-  const loadMessages = useApp((s) => s.loadMessages);
   const layout = useApp((s) => byId(s.chats, chatId)?.zoneLayout ?? s.appSettings.zoneLayout);
   const containerRef = useRef<HTMLDivElement>(null);
   const innerRef = useRef<HTMLDivElement>(null);
@@ -318,8 +317,8 @@ export function MessageThread({ chatId, bottomInset = 0, inCard = false }: {
   }, [chatId]);
 
   useEffect(() => {
-    if (!messagesLoaded) loadMessages(chatId);
-  }, [chatId, messagesLoaded, loadMessages]);
+    if (!messagesLoaded) void openMessages(chatId);
+  }, [chatId, messagesLoaded]);
 
   // Auto-speak (0.8.1): stream the primary answer to TTS as it arrives, so
   // speech starts before the full response completes. A ref tracks which

@@ -35,18 +35,24 @@ test("a chat that is merely missing from a stale list is left alone", () => {
 
 test("an approval waiting in the queue gets its chat's card, once, beside the cards it has", async () => {
   const { adoptQueuedApprovals } = await import("../src/lib/chatMaps.ts");
-  const q = (chatId, zoneId, tool = "bash") => ({ chatId, zoneId, tool, arguments: "{}", diff: null });
-  const held = { a: [{ index: 2, name: "write", arguments: "{}", diff: null, zoneId: undefined }] };
+  const q = (chatId, zoneId, tool = "bash") => ({ chatId, zoneId, tool, arguments: "{}", diff: null, requestedAt: 5 });
+  const held = { a: [{ index: 2, name: "write", arguments: "{}", diff: null, zoneId: undefined, requestedAt: 5 }] };
   assert.equal(adoptQueuedApprovals(held, [q("a", null)]), null, "the primary's card is there already");
   const next = adoptQueuedApprovals(held, [q("a", "z2"), q("b", null), q("b", null)]);
   assert.deepEqual(next.a.map((p) => p.zoneId), [undefined, "z2"], "a perspective's call beside the primary's");
-  assert.deepEqual(next.b, [{ index: -1, name: "bash", arguments: "{}", diff: null, zoneId: undefined }], "once, not per queue row");
+  assert.deepEqual(next.b, [{ index: -1, name: "bash", arguments: "{}", diff: null, zoneId: undefined, requestedAt: 5 }], "once, not per queue row");
+  const after = adoptQueuedApprovals(held, [{ ...q("a", null, "edit"), requestedAt: 6 }]);
+  assert.deepEqual(after.a.map((p) => p.name), ["edit"], "a later call takes the place of the one before it");
+  assert.equal(adoptQueuedApprovals(after, [q("a", null)]), null, "a list read before it does not put the old one back");
   assert.equal(held.a.length, 1, "the held map is not changed in place");
   // Answered or expired: the queue card goes; the stream's card is its events' to drop.
   const later = adoptQueuedApprovals(next, []);
   assert.deepEqual(later.b, []);
   assert.deepEqual(later.a.map((p) => p.zoneId), [undefined]);
   assert.equal(adoptQueuedApprovals(later, []), null, "nothing to change");
+  const live = { a: [{ index: 0, name: "bash", arguments: "{}", diff: null, requestedAt: 9 }] };
+  assert.equal(adoptQueuedApprovals(live, [], {}), null, "one that came while the list was on its way stays");
+  assert.deepEqual(adoptQueuedApprovals(live, [], live), { a: [] }, "one the computer no longer waits for goes");
 });
 
 test("keepUnchangedMaps: a token keeps the identity of every map it did not change", () => {

@@ -49,7 +49,7 @@ export function createOutbox<T extends Held>(send: (chatId: string, item: T) => 
  * When held messages are tried. `due` names the chats in order; a try that fails is, by `verdict`, worth another one
  * "later" (each wait twice the last), stopped by the link being "down" (`fresh` when it is back), or refused ("no").
  */
-export function createSender(due: () => string[], flush: (chatId: string) => Promise<boolean>, verdict: (e: unknown) => "later" | "down" | "no", first = 5000, most = 240_000) {
+export function createSender(due: () => string[], flush: (chatId: string) => Promise<boolean>, verdict: (e: unknown) => "later" | "down" | "no", first = 2000, most = 240_000) {
   const waits = new Map<string, { wait: number; until: number }>();
   let busy = false, anew = false;
   let timer: ReturnType<typeof setTimeout> | undefined;

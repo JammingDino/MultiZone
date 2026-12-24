@@ -391,7 +391,7 @@ function ShareDialog({ chatId: key, onClose }: { chatId: string; onClose: () => 
               </div>
               {!share.onNetwork && !share.public && (
                 <div className="mt-1 text-xs text-[var(--color-text-muted)]">
-                  Only this computer can open the link yet. Turn on remote access in Settings → Phone & remote.
+                  Only your computer can open the link yet. Turn on remote access in Settings → Phone & remote.
                 </div>
               )}
             </div>

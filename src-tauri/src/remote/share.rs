@@ -1429,7 +1429,7 @@ async fn guest_page(st: ApiState, public: bool, file: &'static str, csp: &'stati
         let head = [(header::CONTENT_SECURITY_POLICY, "default-src 'none'; style-src 'unsafe-inline'"), (header::CACHE_CONTROL, "no-store")];
         return (StatusCode::NOT_FOUND, head, Html(NOT_OPEN)).into_response();
     }
-    let mut res = crate::remote::local::asset(State(st), axum::http::Uri::from_static(file)).await;
+    let mut res = crate::remote::local::asset(State(st), Default::default(), axum::http::Uri::from_static(file)).await;
     res.headers_mut().insert(header::REFERRER_POLICY, header::HeaderValue::from_static("no-referrer"));
     if res.status().is_success() {
         res.headers_mut().insert(header::CONTENT_SECURITY_POLICY, header::HeaderValue::from_static(csp));
@@ -2361,7 +2361,7 @@ mod tests {
         assert!(!sent(P::PendingHeld { items: vec![] }));
         assert!(!sent(P::PendingCleared { ids: vec!["p".into()] }));
         // What the pages draw, by the names the engine really sends.
-        for e in [P::AssistantStart { message_id: "m".into(), draft: false }, P::Token { delta: "x".into() },
+        for e in [P::AssistantStart { message_id: "m".into(), draft: false }, P::Token { delta: "x".into(), at: 0 },
                   P::ToolCallStart { index: 0, id: "t".into(), name: "read".into() }, P::AnswerRemoved { ids: vec!["m".into()] }, P::Done, P::Cancelled, P::Error { message: "x".into() }] {
             assert!(sent(e.clone()), "{e:?}");
         }

@@ -744,7 +744,7 @@ export function InputBar({ chatId, disabled, ref, notice, cardIn }: InputBarProp
             <button
               onClick={togglePlanMode}
               title="Leave plan mode (or type /plan)"
-              className="flex items-center gap-1.5 rounded-full border border-[var(--color-accent)] bg-[var(--color-accent)]/10 px-2.5 py-1 text-xs text-[var(--color-accent)] hover:bg-[var(--color-accent)]/20"
+              className="mz-hit flex items-center gap-1.5 rounded-full border border-[var(--color-accent)] bg-[var(--color-accent)]/10 px-2.5 py-1 text-xs text-[var(--color-accent)] hover:bg-[var(--color-accent)]/20"
             >
               <ClipboardList size={11} />
               Plan mode
@@ -760,7 +760,7 @@ export function InputBar({ chatId, disabled, ref, notice, cardIn }: InputBarProp
             <button
               onClick={() => setResearchArmed(false)}
               title="Send the next message as a plain one"
-              className="flex items-center gap-1.5 rounded-full border border-[var(--color-accent)] bg-[var(--color-accent)]/10 px-2.5 py-1 text-xs text-[var(--color-accent)] hover:bg-[var(--color-accent)]/20"
+              className="mz-hit flex items-center gap-1.5 rounded-full border border-[var(--color-accent)] bg-[var(--color-accent)]/10 px-2.5 py-1 text-xs text-[var(--color-accent)] hover:bg-[var(--color-accent)]/20"
             >
               <Telescope size={11} />
               Deep research

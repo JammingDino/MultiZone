@@ -60,7 +60,7 @@ export function ConnectionBanner({ state }: { state: ConnectionState }) {
             <div className="text-xs text-[var(--color-text-muted)]">
               {isLocalBrowser()
                 ? "It may have been closed. Start it again and it opens a new tab."
-                : "It may be asleep or on another network. Nothing is stored here, so there's nothing to show until it's back. You stay paired."}
+                : "It may be asleep or on another network. What you see is from before. Messages you send wait here and go when it's back."}
             </div>
           </>
         ) : (

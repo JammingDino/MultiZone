@@ -87,7 +87,7 @@ export function SourceFields({ draft, set, setConfig }: { draft: Pick<TriggerInp
           <p className="mb-2 text-xs text-[var(--color-text-muted)]">After saving, have the other app send a POST request to the address shown. Needs Settings → API on.</p>
           <ToggleRow
             label="Public link"
-            description="Off: only this computer, your network and Tailscale. On: anyone with the address (it holds a secret token)."
+            description="Off: only your computer, your network and Tailscale. On: anyone with the address (it holds a secret token)."
             checked={!!draft.config.public}
             onChange={(v) => setConfig({ public: v })}
           />
@@ -137,7 +137,7 @@ export function SourceFields({ draft, set, setConfig }: { draft: Pick<TriggerInp
           <Field label={draft.id ? "App password (leave empty to keep it)" : "App password"}>
             <input type="password" className={INPUT} value={draft.password ?? ""} onChange={(e) => set({ password: e.target.value })} placeholder="Made in your mail account's security settings" />
           </Field>
-          <p className="mb-2 text-2xs text-[var(--color-text-muted)]">Stored in the macOS keychain, else MultiZone's database on this device. Use an app password, not your normal one.</p>
+          <p className="mb-2 text-2xs text-[var(--color-text-muted)]">Stored in the macOS keychain, else MultiZone's database on your computer. Use an app password, not your normal one.</p>
           <CheckSignIn check={draft.config.host && draft.config.username && draft.password ? { kind: "mail", config: draft.config, password: draft.password } : null} />
           <Field label="Folder">
             <input className={INPUT} value={draft.config.folder ?? "INBOX"} onChange={(e) => setConfig({ folder: e.target.value })} />
@@ -163,7 +163,7 @@ export function SourceFields({ draft, set, setConfig }: { draft: Pick<TriggerInp
           <Field label={draft.id ? "Token (leave empty to keep it)" : "Token"}>
             <input type="password" className={INPUT} value={draft.password ?? ""} onChange={(e) => set({ password: e.target.value })} placeholder="A personal access token that can read issues" />
           </Field>
-          <p className="mb-2 text-2xs text-[var(--color-text-muted)]">Stored in the macOS keychain, else MultiZone's database on this device. The first check only notes what is there.</p>
+          <p className="mb-2 text-2xs text-[var(--color-text-muted)]">Stored in the macOS keychain, else MultiZone's database on your computer. The first check only notes what is there.</p>
           <CheckSignIn check={draft.config.repo && draft.password ? { kind: "github", repo: draft.config.repo, token: draft.password } : null} />
           <Field label="Start on">
             <SettingSelect value={draft.config.event ?? "issue"} onChange={(v) => setConfig({ event: v })}>

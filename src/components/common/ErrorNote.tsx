@@ -37,7 +37,7 @@ export function ErrorNote({
         <button
           type="button"
           onClick={() => setOpen((v) => !v)}
-          className="ml-1.5 underline decoration-dotted opacity-70 hover:opacity-100"
+          className="mz-hit ml-1.5 underline decoration-dotted opacity-70 hover:opacity-100"
         >
           {open ? "Hide details" : "Details"}
         </button>

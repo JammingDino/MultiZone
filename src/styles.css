@@ -2169,7 +2169,8 @@ body,
  */
 @media (max-width: 767px), (max-height: 500px) and (pointer: coarse) {
   .mz-safe-overlay {
-    padding-top: env(safe-area-inset-top);
+    top: var(--mz-bars, 0px);
+    padding-top: max(0px, env(safe-area-inset-top) - var(--mz-bars, 0px));
     padding-bottom: env(safe-area-inset-bottom);
     padding-left: env(safe-area-inset-left);
     padding-right: env(safe-area-inset-right);

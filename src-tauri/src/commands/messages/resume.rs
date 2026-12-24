@@ -106,6 +106,8 @@ pub struct TurnState {
     pub queued_for: Option<String>,
     /// It asks before anything with an effect, whatever its zone allows (Run once): "always", or "now", until the user's next message.
     pub asks_first: Option<&'static str>,
+    /// What is being written now, as far as it goes: empty for a locked chat.
+    pub writing: Vec<super::partial::Writing>,
 }
 
 /// Has this turn written its ending?
@@ -450,7 +452,8 @@ pub async fn turn_state(ctx: &EngineCtx, chat_id: &str) -> TurnState {
     let asks_first = crate::triggers::restart::asks_how(&ctx.db, chat_id).await;
     let (spend_stop, stop_note) = if running { (None, None) } else { limit_stop(&ctx.db, chat_id).await };
     let answering = running && !answered(&ctx.db, chat_id).await;
-    TurnState { running, answering, interrupted, failed, runaway, spend_stop, stop_note, limit_resume, queued_for, asks_first }
+    let writing = if running && crate::chat_lock::ensure_open(&ctx.db, chat_id).await.is_ok() { super::partial::writing(chat_id) } else { Vec::new() };
+    TurnState { running, answering, interrupted, failed, runaway, spend_stop, stop_note, limit_resume, queued_for, asks_first, writing }
 }
 
 /// The chat's own latest answer ended and nothing was sent since.
