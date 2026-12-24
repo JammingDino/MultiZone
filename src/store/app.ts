@@ -297,6 +297,22 @@ let forgetSoon: ReturnType<typeof setTimeout> | undefined;
 const answerEnded = () => { forgetSoon ??= setTimeout(() => { forgetSoon = undefined; forgetClosed(); }, FORGET_AFTER_MS); };
 const FORGET_AFTER_MS = 30_000;
 
+/** Chats never read here, whose list holds only what came as events (sent from a phone, an automation): opened, they are read. */
+const gathered = new Set<string>();
+export const isRead = (chatId: string) => !!useApp.getState().messagesByChat[chatId] && !gathered.has(chatId);
+/** A saved message joins its chat's list; one already read there (the read and the event cross) isn't shown twice. */
+function addMessage(all: Record<string, Message[]>, chatId: string, m: Message) {
+  if (!all[chatId]) gathered.add(chatId);
+  const had = all[chatId] ?? [];
+  if (!had.some((x) => x.id === m.id)) all[chatId] = [...had, m];
+}
+
+/** Takes one lane's question off the chat: the chat's own (no zone), or one of the zones' beside it. */
+function dropQuestion(all: Record<string, PendingQuestion[]>, chatId: string, zoneId?: string) {
+  const rest = (all[chatId] ?? []).filter((q) => (q.zoneId ?? undefined) !== zoneId);
+  if (rest.length) all[chatId] = rest; else delete all[chatId];
+}
+
 /** How many answers keep their speed readout: each word that comes copies the list. */
 const STATS_KEPT = 500;
 function keepStats(all: Record<string, MessageStats>, id: string, stats: MessageStats) {
@@ -1068,6 +1084,14 @@ function freshStreaming(messageId: string): StreamingState {
   };
 }
 
+function withoutPending(s: Pick<AppStore, "pendingByChat">, chatId: string, id: string) {
+  const rest = (s.pendingByChat[chatId] ?? []).filter((p) => p.id !== id);
+  const next = { ...s.pendingByChat };
+  if (rest.length === 0) delete next[chatId];
+  else next[chatId] = rest;
+  return { pendingByChat: next };
+}
+
 /** A turn this window joined part-way through (a reload mid-step): live, phase unknown until an event says. */
 function joinedStreaming(chatId: string): StreamingState {
   return { ...freshStreaming(`joined:${chatId}`), phase: "joined" };
@@ -1713,8 +1737,7 @@ export const useApp = create<AppStore>()(batchable((set, get) => ({
       const streamingHere =
         !!get().streamingByChat[id] ||
         Object.keys(get().perspectiveStreamsByChat[id] ?? {}).length > 0;
-      if (!streamingHere) await get().loadMessages(id);
-      else if (!get().messagesByChat[id]) await get().loadMessages(id);
+      if (!streamingHere || !isRead(id)) await get().loadMessages(id);
       speed.finish(timed);
       readLately = [id, ...readLately.filter((c) => c !== id)].slice(0, KEEP_READ);
       forgetClosed();
@@ -1753,8 +1776,12 @@ export const useApp = create<AppStore>()(batchable((set, get) => ({
     // A locked chat's pane is its unlock screen, and Rust would refuse the read
     // anyway; skipping it keeps opening one from throwing (0.20).
     if (isLockedNow(get().chats, chatId, useChatLocks.getState().unlocked)) return;
+    const before = new Set(get().messagesByChat[chatId]?.map((m) => m.id));
     const read = await api.getMessages(chatId);
-    const messages = reuseRows(get().messagesByChat[chatId], read);
+    gathered.delete(chatId);
+    // Saved while this was read: not in it yet.
+    const ids = new Set(read.map((m) => m.id)), late = (get().messagesByChat[chatId] ?? []).filter((m) => !before.has(m.id) && !ids.has(m.id));
+    const messages = reuseRows(get().messagesByChat[chatId], late.length ? [...read, ...late] : read);
     if (messages !== get().messagesByChat[chatId]) set((s) => ({ messagesByChat: { ...s.messagesByChat, [chatId]: messages } }));
     void get().loadPending(chatId);
     // Opening a chat is also when its revertible turns are read.
@@ -1961,7 +1988,7 @@ export const useApp = create<AppStore>()(batchable((set, get) => ({
         const errorsByChat = { ...s.errorsByChat };
         const spendLimitByChat = { ...s.spendLimitByChat };
         const msgs = messagesByChat[chatId] ?? [];
-        const current = chatPersp[perspectiveZoneId];
+        const current = chatPersp[perspectiveZoneId] ?? (joinsStep(event.type) ? joinedStreaming(chatId) : undefined);
         // Only this zone goes on after a raised limit: no event of the chat's own takes the card away in other windows.
         if (event.type === "assistant_start" && !s.turnByChat[chatId] && !Object.keys(chatTurns).length) delete spendLimitByChat[chatId];
 
@@ -2025,7 +2052,7 @@ export const useApp = create<AppStore>()(batchable((set, get) => ({
             }
             break;
           case "question_asked":
-            questionsByChat[chatId] = [...(questionsByChat[chatId] ?? []).filter((q) => q.id !== event.id), { id: event.id, chatId, questions: event.questions, requestedAt: Date.now() }];
+            questionsByChat[chatId] = [...(questionsByChat[chatId] ?? []).filter((q) => q.id !== event.id), { id: event.id, chatId, zoneId: perspectiveZoneId, questions: event.questions, requestedAt: Date.now() }];
             break;
           case "tool_approval_required":
             pendingApprovalByChat[chatId] = [
@@ -2044,13 +2071,13 @@ export const useApp = create<AppStore>()(batchable((set, get) => ({
               chatPersp[perspectiveZoneId] = { ...current, runningTool: null };
             }
             pendingApprovalByChat[chatId] = dropApproval(pendingApprovalByChat[chatId], perspectiveZoneId);
-            if (event.name === "ask_user") delete questionsByChat[chatId];
+            if (event.name === "ask_user") dropQuestion(questionsByChat, chatId, perspectiveZoneId);
             break;
           case "tool_message_saved":
-            messagesByChat[chatId] = [...msgs, event.message];
+            addMessage(messagesByChat, chatId, event.message);
             break;
           case "assistant_saved":
-            messagesByChat[chatId] = [...msgs, event.message];
+            addMessage(messagesByChat, chatId, event.message);
             // Record generation stats for this perspective response so its block
             // shows the same timing/token readout as the primary answer — read
             // off this zone's turn aggregate, not the last loop iteration.
@@ -2084,6 +2111,7 @@ export const useApp = create<AppStore>()(batchable((set, get) => ({
             delete chatPersp[perspectiveZoneId];
             delete chatTurns[perspectiveZoneId];
             pendingApprovalByChat[chatId] = dropApproval(pendingApprovalByChat[chatId], perspectiveZoneId);
+            dropQuestion(questionsByChat, chatId, perspectiveZoneId);
             break;
           case "runaway":
             // Named, because in a Multizone run one lane looping while the
@@ -2110,6 +2138,7 @@ export const useApp = create<AppStore>()(batchable((set, get) => ({
             delete chatPersp[perspectiveZoneId];
             delete chatTurns[perspectiveZoneId];
             pendingApprovalByChat[chatId] = dropApproval(pendingApprovalByChat[chatId], perspectiveZoneId);
+            dropQuestion(questionsByChat, chatId, perspectiveZoneId);
             break;
         }
 
@@ -2177,7 +2206,7 @@ export const useApp = create<AppStore>()(batchable((set, get) => ({
           break;
 
         case "user_message_saved":
-          messagesByChat[chatId] = [...msgs, event.message];
+          addMessage(messagesByChat, chatId, event.message);
           // Clear any previous routing indicator — new turn is starting.
           routingByChat[chatId] = null;
           // The user just kicked off a new turn — reset turn-level totals so
@@ -2270,11 +2299,11 @@ export const useApp = create<AppStore>()(batchable((set, get) => ({
           }
           // Also clear any lingering approval state (e.g. denied tool).
           pendingApprovalByChat[chatId] = dropApproval(pendingApprovalByChat[chatId], undefined);
-          if (event.name === "ask_user") delete questionsByChat[chatId];
+          if (event.name === "ask_user") dropQuestion(questionsByChat, chatId);
           break;
 
         case "tool_message_saved":
-          messagesByChat[chatId] = [...msgs, event.message];
+          addMessage(messagesByChat, chatId, event.message);
           break;
 
         // A message the user queued mid-turn reached the model. It joins the
@@ -2282,7 +2311,7 @@ export const useApp = create<AppStore>()(batchable((set, get) => ({
         // the turn aggregate the way `user_message_saved` does — the turn it
         // landed in is still the one being timed.
         case "steer_delivered":
-          messagesByChat[chatId] = [...msgs, event.message];
+          addMessage(messagesByChat, chatId, event.message);
           dropPending([event.id]);
           break;
 
@@ -2291,7 +2320,7 @@ export const useApp = create<AppStore>()(batchable((set, get) => ({
           break;
 
         case "assistant_saved":
-          messagesByChat[chatId] = [...msgs, event.message];
+          addMessage(messagesByChat, chatId, event.message);
           // Stats come from the turn aggregate (which spans every iteration of
           // the agentic loop), not just this last assistant message —
           // otherwise a multi-step turn only counts the final step.
@@ -2328,11 +2357,9 @@ export const useApp = create<AppStore>()(batchable((set, get) => ({
         }
 
         case "pending_queued":
-          // The window that queued it adds its own chip too; one per id.
-          pendingByChat[chatId] = [
-            ...(pendingByChat[chatId] ?? []).filter((p) => p.id !== event.id),
-            { id: event.id, text: event.text, mode: "next" },
-          ];
+          // The window that queued it has its own chip already.
+          if (!pendingByChat[chatId]?.some((p) => p.id === event.id))
+            pendingByChat[chatId] = [...(pendingByChat[chatId] ?? []), { id: event.id, text: event.text, mode: event.mode ?? "next" }];
           break;
 
         case "error":
@@ -2347,7 +2374,7 @@ export const useApp = create<AppStore>()(batchable((set, get) => ({
           delete turnByChat[chatId];
           routingByChat[chatId] = null;
           pendingApprovalByChat[chatId] = dropApproval(pendingApprovalByChat[chatId], undefined);
-          delete questionsByChat[chatId];
+          dropQuestion(questionsByChat, chatId);
           break;
 
         case "runaway":
@@ -2388,7 +2415,7 @@ export const useApp = create<AppStore>()(batchable((set, get) => ({
           // Only clear the primary's approval; perspective zones may still be
           // mid-stream with their own pending approvals.
           pendingApprovalByChat[chatId] = dropApproval(pendingApprovalByChat[chatId], undefined);
-          delete questionsByChat[chatId];
+          dropQuestion(questionsByChat, chatId);
           break;
       }
       return keepUnchangedMaps(s, {
@@ -2639,18 +2666,38 @@ export const useApp = create<AppStore>()(batchable((set, get) => ({
     if (open && !get().streamingByChat[open]) void get().loadMessages(open).catch(() => {});
     // Events missed in the gap are gone (the stream has no replay), so a turn
     // whose "done" fell in it was drawn as running for good.
-    for (const chatId of Object.keys(get().streamingByChat)) {
+    const lanes = get().perspectiveStreamsByChat;
+    for (const chatId of new Set([...Object.keys(get().streamingByChat), ...Object.keys(lanes).filter((id) => Object.keys(lanes[id]).length)])) {
       const st = await api.chatTurnState(chatId).catch(() => null);
-      if (!st || st.running) continue;
-      turnEndedAt[chatId] = Date.now();
+      if (!st) continue;
+      if (!(st.answering ?? st.running)) {
+        turnEndedAt[chatId] = Date.now();
+        set((s) => {
+          const streamingByChat = { ...s.streamingByChat };
+          const turnByChat = { ...s.turnByChat };
+          delete streamingByChat[chatId];
+          delete turnByChat[chatId];
+          return { streamingByChat, turnByChat };
+        });
+      }
+      await get().loadMessages(chatId).catch(() => {});
       set((s) => {
-        const streamingByChat = { ...s.streamingByChat };
-        const turnByChat = { ...s.turnByChat };
-        delete streamingByChat[chatId];
-        delete turnByChat[chatId];
-        return { streamingByChat, turnByChat };
+        const msgs = s.messagesByChat[chatId] ?? [], live = s.streamingByChat[chatId], beside = { ...s.perspectiveStreamsByChat[chatId] };
+        const saved = (x: StreamingState) => msgs.some((m) => m.id === x.messageId);
+        for (const [zone, lane] of Object.entries(beside)) {
+          // Its last words are saved: it ended in the gap. One that goes on joins again at its next event.
+          const last = msgs.filter((m) => m.zoneId === zone).pop();
+          if (!st.running || (last?.role === "assistant" && !hasToolCalls(last) && (saved(lane) || lane.phase === "joined"))) delete beside[zone];
+          else if (saved(lane)) beside[zone] = joinedStreaming(chatId);
+        }
+        const turns = Object.fromEntries(Object.entries(s.perspectiveTurnByChat[chatId] ?? {}).filter(([zone]) => beside[zone]));
+        return {
+          // The step it was writing is in the thread now; what comes next is a later one.
+          ...(live && saved(live) ? { streamingByChat: { ...s.streamingByChat, [chatId]: joinedStreaming(chatId) } } : {}),
+          perspectiveStreamsByChat: { ...s.perspectiveStreamsByChat, [chatId]: beside },
+          perspectiveTurnByChat: { ...s.perspectiveTurnByChat, [chatId]: turns },
+        };
       });
-      await get().loadMessages(chatId);
       void get().refreshTurnState(chatId);
     }
   },
@@ -2662,7 +2709,7 @@ export const useApp = create<AppStore>()(batchable((set, get) => ({
       // Opened (or reloaded) while a turn runs: show it as live now, not from its next step.
       // Not if this window saw the turn end since asking: the answer is older than that.
       const joined =
-        joinsFromTurnState(st.running, !!s.streamingByChat[chatId], turnEndedAt[chatId], asked)
+        joinsFromTurnState(st.answering ?? st.running, !!s.streamingByChat[chatId], turnEndedAt[chatId], asked)
           ? { streamingByChat: { ...s.streamingByChat, [chatId]: joinedStreaming(chatId) } }
           : {};
       const interruptedByChat = { ...s.interruptedByChat };
@@ -2930,25 +2977,24 @@ export const useApp = create<AppStore>()(batchable((set, get) => ({
     // The id is minted here and passed down so the chip this adds and the
     // `steer_delivered` / `pending_cleared` event that removes it agree on which
     // message they mean.
-    const { running } = await api.queueChatMessage(chatId, id, text, mode, hidden);
-    if (!running) return false;
+    // Added before it is sent: taken by the turn before the answer to this call, its chip stayed for good.
     set((s) => ({
       pendingByChat: {
         ...s.pendingByChat,
         [chatId]: [...(s.pendingByChat[chatId] ?? []), { id, text, mode }],
       },
     }));
-    return true;
+    let running = false;
+    try {
+      ({ running } = await api.queueChatMessage(chatId, id, text, mode, hidden));
+    } finally {
+      if (!running) set((s) => withoutPending(s, chatId, id));
+    }
+    return running;
   },
   async cancelPendingMessage(chatId, id) {
     await api.cancelPendingMessage(chatId, id).catch(console.error);
-    set((s) => {
-      const rest = (s.pendingByChat[chatId] ?? []).filter((p) => p.id !== id);
-      const next = { ...s.pendingByChat };
-      if (rest.length === 0) delete next[chatId];
-      else next[chatId] = rest;
-      return { pendingByChat: next };
-    });
+    set((s) => withoutPending(s, chatId, id));
   },
 
   async startDictation() {

@@ -1,0 +1,121 @@
+// What the window makes of a turn's events (T301): a chat gathered from events, one opened mid-turn, side answers, and queued chips.
+import test from "node:test";
+import assert from "node:assert/strict";
+import { build } from "esbuild";
+
+const src = new URL("../src", import.meta.url).pathname;
+const { outputFiles } = await build({
+  stdin: { contents: `export { useApp } from "@/store/app";`, resolveDir: src, loader: "ts" },
+  bundle: true, write: false, format: "esm", alias: { "@": src }, define: { "import.meta.env": "{}" }, loader: { ".css": "empty" }, logLevel: "silent",
+});
+const answers = {};
+globalThis.localStorage = { getItem: () => null, setItem() {}, removeItem() {}, key: () => null, length: 0 };
+globalThis.window = globalThis;
+globalThis.location = new URL("tauri://localhost/");
+globalThis.document = { visibilityState: "visible", hasFocus: () => true, addEventListener() {}, documentElement: { toggleAttribute() {}, setAttribute() {}, style: {} } };
+globalThis.addEventListener ??= () => {}; globalThis.removeEventListener ??= () => {};
+globalThis.matchMedia = () => ({ matches: false, addEventListener() {}, removeEventListener() {} });
+const later = globalThis.setTimeout;
+globalThis.requestAnimationFrame = () => 0; // nothing is painted here
+globalThis.cancelAnimationFrame = () => {};
+globalThis.setTimeout = (f, ms, ...a) => { const t = later(f, ms, ...a); if (ms > 1000) t.unref(); return t; }; // the store's half-minute tidy-up doesn't hold the run open
+globalThis.__TAURI_INTERNALS__ = { invoke: async (c, a) => (answers[c] ? answers[c](a) : []), transformCallback: () => 0 };
+const { useApp } = await import("data:text/javascript;base64," + Buffer.from(outputFiles[0].text).toString("base64"));
+
+const app = useApp.getState;
+const msg = (id, role = "assistant", more = {}) => ({ id, chatId: "c", role, content: "[]", createdAt: 1, zoneId: null, toolCalls: null, ...more });
+const ids = (c) => (app().messagesByChat[c] ?? []).map((m) => m.id);
+const state = (more) => ({ running: true, answering: true, interrupted: null, failed: null, runaway: [], limitResume: null, ...more });
+const chats = [];
+answers.list_chats = async () => chats;
+let n = 0;
+/** A fresh chat, whose stored messages are `stored`. */
+function chat(stored, turn = state()) {
+  const id = `c${n++}`;
+  answers.get_messages = async () => stored;
+  answers.chat_turn_state = async () => turn;
+  chats.push({ id, title: "t" });
+  useApp.setState({ chats: [...chats], chatsLoaded: true });
+  return id;
+}
+const soon = () => new Promise((r) => setTimeout(r, 20));
+
+test("a chat gathered from events is read whole when it is opened, though its answer is still coming", async () => {
+  const c = chat([msg("old", "user"), msg("older-answer"), msg("new", "user")]);
+  app().applyStreamEvent(c, { type: "user_message_saved", message: msg("new", "user") });
+  app().applyStreamEvent(c, { type: "assistant_start", messageId: "a" });
+  await app().setActiveChat(c);
+  assert.deepEqual(ids(c), ["old", "older-answer", "new"]);
+});
+
+test("a message saved while the chat is read is neither lost nor shown twice", async () => {
+  const c = chat([]);
+  let give;
+  answers.get_messages = () => new Promise((r) => (give = r));
+  const reading = app().loadMessages(c);
+  await soon();
+  app().applyStreamEvent(c, { type: "user_message_saved", message: msg("q", "user") });
+  app().applyStreamEvent(c, { type: "assistant_saved", message: msg("late") });
+  give([msg("q", "user")]);
+  await reading;
+  assert.deepEqual(ids(c), ["q", "late"]);
+  app().applyStreamEvent(c, { type: "assistant_saved", message: msg("late") });
+  assert.deepEqual(ids(c), ["q", "late"]);
+});
+
+test("a chat opened while only a side answer is written doesn't wait for its own", async () => {
+  const c = chat([msg("q", "user"), msg("a")], state({ answering: false }));
+  await app().loadMessages(c);
+  await soon();
+  assert.equal(app().streamingByChat[c], undefined);
+  // The side answer shows from its next word, not from its next step.
+  app().applyStreamEvent(c, { type: "token", delta: "hi" }, "z");
+  assert.equal(app().perspectiveStreamsByChat[c].z.content, "hi");
+  const d = chat([msg("q", "user")]);
+  await app().loadMessages(d);
+  await soon();
+  assert.equal(app().streamingByChat[d].phase, "joined");
+});
+
+test("back after a gap, a side answer that ended in it is no longer at work", async () => {
+  const c = chat([msg("q", "user"), msg("a"), msg("za", "assistant", { zoneId: "z" })], state({ answering: false }));
+  app().applyStreamEvent(c, { type: "assistant_start", messageId: "a" });
+  app().applyStreamEvent(c, { type: "assistant_start", messageId: "za" }, "z");
+  app().applyStreamEvent(c, { type: "assistant_start", messageId: "yb" }, "y");
+  await app().resyncAfterReconnect();
+  assert.equal(app().streamingByChat[c], undefined);
+  assert.deepEqual(Object.keys(app().perspectiveStreamsByChat[c]), ["y"]);
+  assert.deepEqual(ids(c), ["q", "a", "za"]);
+});
+
+test("back after a gap, a step saved in it isn't shown as being written too", async () => {
+  const c = chat([msg("q", "user"), msg("step", "assistant", { toolCalls: '[{"id":"t"}]' })]);
+  app().applyStreamEvent(c, { type: "assistant_start", messageId: "step" });
+  app().applyStreamEvent(c, { type: "token", delta: "half" });
+  await app().resyncAfterReconnect();
+  assert.equal(app().streamingByChat[c].content, "");
+});
+
+test("one lane's end leaves another lane's question", () => {
+  const c = chat([]);
+  app().applyStreamEvent(c, { type: "assistant_start", messageId: "a" });
+  app().applyStreamEvent(c, { type: "question_asked", id: "own", questions: [] });
+  app().applyStreamEvent(c, { type: "question_asked", id: "beside", questions: [] }, "z");
+  app().applyStreamEvent(c, { type: "done" });
+  assert.deepEqual(app().questionsByChat[c].map((q) => q.id), ["beside"]);
+  app().applyStreamEvent(c, { type: "tool_call_result", index: 0, name: "ask_user", result: "{}" }, "z");
+  assert.equal(app().questionsByChat[c], undefined);
+});
+
+test("a queued message's chip goes when the turn takes it, however late the call answers", async () => {
+  const c = chat([]);
+  answers.queue_chat_message = async ({ id }) => { app().applyStreamEvent(c, { type: "pending_cleared", ids: [id] }); return { running: true, id }; };
+  assert.equal(await app().queuePendingMessage(c, "hi", "steer"), true);
+  assert.equal(app().pendingByChat[c], undefined);
+  answers.queue_chat_message = async ({ id }) => { app().applyStreamEvent(c, { type: "pending_queued", id, text: "hi" }); return { running: true, id }; };
+  await app().queuePendingMessage(c, "hi", "steer");
+  assert.deepEqual(app().pendingByChat[c].map((p) => p.mode), ["steer"], "one chip, and still for the next step");
+  answers.queue_chat_message = async () => ({ running: false, id: null });
+  await app().queuePendingMessage(c, "hi", "next");
+  assert.equal(app().pendingByChat[c].length, 1);
+});

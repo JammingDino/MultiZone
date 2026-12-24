@@ -12,7 +12,7 @@ import { streamDrain } from "@/lib/streamDrain";
 import { Upload, ShieldAlert, Eye } from "lucide-react";
 import { APPROVAL_ATTR } from "@/lib/approvalHere";
 import { useDeadline, waitText } from "@/lib/approvalClock";
-import { refreshChatsSoon, useApp } from "@/store/app";
+import { isRead, refreshChatsSoon, useApp } from "@/store/app";
 import { byId } from "@/lib/byId";
 import type { PendingApproval } from "@/store/app";
 import { useShallow } from "zustand/react/shallow";
@@ -454,10 +454,9 @@ function ChatPane({ chatId, inCard = false }: { chatId: string; inCard?: boolean
 
   // A pane restored from last session, or opened beside another, may show a
   // chat nothing has loaded yet — `setActiveChat` only loads the one it opens.
-  const loaded = useApp((s) => !!s.messagesByChat[chatId]);
   const tagsLoaded = useApp((s) => !!s.tagsByChat[chatId]);
   useEffect(() => {
-    if (!loaded) void loadMessages(chatId);
+    if (!isRead(chatId)) void loadMessages(chatId);
     if (!tagsLoaded) void loadChatTags(chatId);
     void loadChatZones(chatId);
     // eslint-disable-next-line react-hooks/exhaustive-deps

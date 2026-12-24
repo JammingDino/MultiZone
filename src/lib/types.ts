@@ -1196,7 +1196,7 @@ export type StreamEvent =
   | { type: "answer_removed"; ids: string[] }
   | { type: "steer_delivered"; id: string; message: Message }
   | { type: "pending_cleared"; ids: string[] }
-  | { type: "pending_queued"; id: string; text: string }
+  | { type: "pending_queued"; id: string; text: string; mode?: "steer" | "next" }
   | { type: "pending_held"; items: { id: string; text: string }[] }
   | { type: "cancelled" }
   /**
@@ -3135,6 +3135,8 @@ export interface AskedQuestion {
 export interface PendingQuestion {
   id: string;
   chatId: string;
+  /** The zone answering beside the chat's own that asked; none is the chat's own. */
+  zoneId?: string | null;
   questions: AskedQuestion[];
   requestedAt: number;
 }
@@ -3482,6 +3484,8 @@ export interface InterruptedRun {
 /** What a chat's last run left behind (`chat_turn_state`, 0.22.0). */
 export interface TurnState {
   running: boolean;
+  /** The chat's own answer is still being written; false while only the zones beside it work. */
+  answering?: boolean;
   interrupted: InterruptedRun | null;
   /** The last turn failed outright and nothing has happened since: the red card and its Retry, kept across a reload (reason "failed"). */
   failed: InterruptedRun | null;
