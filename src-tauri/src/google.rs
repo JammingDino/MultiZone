@@ -772,6 +772,14 @@ mod live_fake {
         assert_eq!((new.len(), errors.len()), (1, 0), "{errors:?}");
         assert_eq!(crate::brain_mail::get(&db, &new[0]).await.unwrap()["body"], "Your statement is ready");
         assert!(fetch(&db, &http).await.0.is_empty(), "already stored mail is not fetched again");
+        // One message Gmail won't give: the older one behind it still comes in, and the mailbox says so.
+        for (uid, raw) in [(801, "From: a@example.com\nSubject: behind it\n\nx"), (802, "X-Broken: 1\n\nx")] {
+            f.lock().unwrap().mail.push((uid, raw.into()));
+        }
+        assert_eq!(fetch(&db, &http).await.1.len(), 1);
+        let behind: i64 = sqlx::query_scalar("SELECT COUNT(*) FROM brain_mail WHERE subject = 'behind it'").fetch_one(&db).await.unwrap();
+        assert_eq!(behind, 1);
+        f.lock().unwrap().mail.truncate(1);
 
         // An automation on new mail: each once, whatever order they come back in, and none from before its first look.
         let row = |kind: &'static str, config: Value, state: Value| {

@@ -1,3 +1,4 @@
+import { pastedPictures } from "@/lib/stagedFiles";
 import { liveProjects } from "@/lib/archive";
 import { useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import { Send, ChevronDown, Zap, Check, Layers, Settings as SettingsIcon, Loader2, Brain, Paperclip, Tag, X, SplitSquareHorizontal, Crown, Users, Upload, ScanText, Folder, FolderPlus, GraduationCap, PenTool } from "lucide-react";
@@ -15,7 +16,6 @@ import {
   AttachError,
   AttachmentRow,
   AudioModeRow,
-  readFileAsDataUrl,
   useAttachments,
 } from "@/components/Chat/Attachments";
 import { canReadDropPaths, splitDrop } from "@/lib/dropPaths";
@@ -209,8 +209,6 @@ export function HomeScreen() {
   const homeScreenDraft = useApp((s) => s.homeScreenDraft);
   const setHomeScreenDraft = useApp((s) => s.setHomeScreenDraft);
   const setComposerDraft = useApp((s) => s.setComposerDraft);
-  const homeScreenAttachments = useApp((s) => s.homeScreenAttachments);
-  const setHomeScreenAttachments = useApp((s) => s.setHomeScreenAttachments);
 
   // The base zone for Quick Chat (if configured), else the first provider's
   // default model with no prompt or tools.
@@ -238,8 +236,8 @@ export function HomeScreen() {
   // a file is dropped, not when it is created.
   const mediaCaps = useRef({ audio: false, video: false }).current;
   const tray = useAttachments({
+    box: "home",
     onTranscript: (t) => appendTranscript(setText, t),
-    initial: homeScreenAttachments,
     media: mediaCaps,
   });
   const pending = tray.pending;
@@ -392,11 +390,9 @@ export function HomeScreen() {
     }
   }
 
-  // Persist draft text across navigations — and the files staged with it, which
-  // are as much of the draft as the words are.
+  // Persist draft text across navigations; the files staged with it stay by themselves (`stagedFiles`).
   useEffect(() => { setHomeScreenDraft(text); }, [text, setHomeScreenDraft]);
   useEffect(() => watchDraft("home", (was, now) => setText((cur) => (cur === was ? now : cur))), []);
-  useEffect(() => { setHomeScreenAttachments(pending); }, [pending, setHomeScreenAttachments]);
 
   // React to new-chat triggers (handles "new chat button while already on HomeScreen").
   // Skip the first tick (that's just the initial mount value).
@@ -415,7 +411,6 @@ export function HomeScreen() {
       ? { type: "zone", id: projZone }
       : quickAvailable ? { type: "quick" } : zones[0] ? { type: "zone", id: zones[0].id } : { type: "quick" });
     setSelectedTagIds(new Set());
-    tray.setPending(useApp.getState().homeScreenAttachments);
     setPendingPaths([]);
     setDropNotice(null);
     pasteOffers.clear();
@@ -464,9 +459,9 @@ export function HomeScreen() {
     // words are in the air, not in the box yet.
     (text.trim().length > 0 || pending.length > 0 || dictation.voiceRecording) &&
     !sending &&
-    // An audio chip carries no content until its transcript lands, so sending
-    // mid-transcription would quietly drop the recording.
-    !tray.transcribing &&
+    // An audio chip or a PDF carries no content until it has been read, so
+    // sending before that would quietly drop it.
+    !tray.reading &&
     (sideOn ? side.models.length > 1 : !quickSelectedButUnavailable && !multizoneSelectedButUnavailable);
 
   // Model that will answer the first message, mirroring the send-time zone
@@ -536,33 +531,25 @@ export function HomeScreen() {
     });
   }
 
-  async function onPaste(e: React.ClipboardEvent<HTMLTextAreaElement>) {
+  function onPaste(e: React.ClipboardEvent<HTMLTextAreaElement>) {
     const pastedText = e.clipboardData?.getData("text/plain");
     if (pastedText) pasteOffers.fromText(pastedText);
-    const items = e.clipboardData?.items;
-    if (!items) return;
-    const imageItems = Array.from(items).filter((it) => it.type.startsWith("image/"));
-    if (imageItems.length === 0) return;
+    const pictures = pastedPictures(e.clipboardData);
+    if (pictures.length === 0) return;
     e.preventDefault();
-    for (const item of imageItems) {
-      const file = item.getAsFile();
-      if (!file) continue;
-      const dataUrl = await readFileAsDataUrl(file);
-      const fileName = file.name && file.name !== "image.png" ? file.name : `pasted-${Date.now()}.png`;
-      tray.setPending((p) => [
-        ...p,
-        { id: crypto.randomUUID(), fileName, fileType: "image", payload: dataUrl },
-      ]);
-    }
+    void tray.addFiles(pictures);
   }
 
+  const startingRef = useRef(false);
   async function start() {
     if (sendConnects) return void setAppSettings({ onboardingSkipped: false });
-    if (!canSend) return;
+    if (!canSend || startingRef.current) return;
+    startingRef.current = true; // the mic is waited for before `sending` shows
     // Send pressed mid-dictation means "send what I am saying": stop the mic
     // and wait for the transcript, rather than sending the partial and letting
     // the final land back in a composer this is about to empty.
     const dictated = await dictation.finishForSend();
+    startingRef.current = false;
     setSending(true);
 
     // Build parts before any *further* awaits. This is the safest point: the
@@ -709,7 +696,6 @@ export function HomeScreen() {
 
       setText("");
       setHomeScreenDraft("");
-      setHomeScreenAttachments([]);
       setResearchArmed(false);
       tray.clear();
       setPendingPaths([]);
@@ -726,6 +712,7 @@ export function HomeScreen() {
       });
     } catch (e) {
       reportError("Couldn't start the chat")(e);
+      if (dictated !== null) setText(dictated);
       setSending(false);
     }
   }

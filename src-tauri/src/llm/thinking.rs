@@ -257,7 +257,7 @@ fn guess(model: &str, base_url: &str) -> Profile {
     // Gateways prefix a vendor ("openai/gpt-5", "anthropic/claude-…"); the
     // last path segment is the model that decides.
     let leaf = m.rsplit('/').next().unwrap_or(&m).to_string();
-    let local = is_local_server(base_url);
+    let local = is_local_server(base_url) || crate::brain::is_local(base_url); // your own machine over Tailscale too
     let has = |needle: &str| m.contains(needle);
     let levels3 = vec!["low", "medium", "high"];
 
@@ -718,6 +718,7 @@ mod tests {
 
     #[test]
     fn local_servers_are_recognised_by_host() {
+        assert_eq!(guess("Qwen3-32B", "http://100.101.2.3:8000/v1").control, Control::Toggle, "your own server over Tailscale");
         assert!(is_local_server("http://localhost:1234/v1"));
         assert!(is_local_server("http://127.0.0.1:11434/v1"));
         assert!(is_local_server("http://192.168.1.20:8080/v1"));

@@ -664,6 +664,11 @@ pub async fn probe_state(db: &SqlitePool, set_id: &str) -> AppResult<ProbeState>
     if set.kind != "probe" {
         return Err(AppError::NotFound(format!("level check {set_id}")));
     }
+    probe_state_in(db, &set).await
+}
+
+/// [`probe_state`] of a level check the reader has already been let see.
+async fn probe_state_in(db: &SqlitePool, set: &StudySet) -> AppResult<ProbeState> {
     let rows: Vec<(String, String, String, String, i64, Option<bool>, Option<i64>, Option<i64>)> = sqlx::query_as(
         "SELECT q.id, q.question, q.options, COALESCE(q.topic, ''), COALESCE(q.difficulty, 2),
            (SELECT a.correct FROM study_attempts a WHERE a.question_id = q.id ORDER BY a.rowid LIMIT 1),
@@ -671,7 +676,7 @@ pub async fn probe_state(db: &SqlitePool, set_id: &str) -> AppResult<ProbeState>
            (SELECT a.answered_at FROM study_attempts a WHERE a.question_id = q.id ORDER BY a.rowid LIMIT 1)
          FROM study_questions q WHERE q.set_id = ?1 ORDER BY q.ordinal",
     )
-    .bind(set_id)
+    .bind(&set.id)
     .fetch_all(db)
     .await?;
     let items: Vec<ProbeItem> = rows
@@ -687,7 +692,7 @@ pub async fn probe_state(db: &SqlitePool, set_id: &str) -> AppResult<ProbeState>
         })
         .collect();
     // A level check keeps the model's prerequisite edges in its (otherwise unused) body.
-    let body: Option<String> = sqlx::query_scalar("SELECT body FROM study_sets WHERE id = ?1").bind(set_id).fetch_one(db).await?;
+    let body: Option<String> = sqlx::query_scalar("SELECT body FROM study_sets WHERE id = ?1").bind(&set.id).fetch_one(db).await?;
     let requires = body.and_then(|b| serde_json::from_str(&b).ok()).unwrap_or_default();
     Ok(probe_state_of(&set.id, &set.title, &items, &requires, now_ts()))
 }
@@ -913,7 +918,7 @@ async fn overview_as(db: &SqlitePool, project_id: &str, viewer: Option<&str>) ->
     .await?;
     let (mut reviews, mut next_review_at) = (Vec::new(), None::<i64>);
     for set in sets.iter().filter(|s| s.kind == "probe") {
-        let st = probe_state(db, &set.id).await?;
+        let st = probe_state_in(db, set).await?;
         let later = st.topics.iter().filter(|t| !t.due).filter_map(|t| t.review_at).min();
         next_review_at = next_review_at.into_iter().chain(later).min();
         if let Some(step) = st.teach.filter(|t| t.review) {
@@ -1086,7 +1091,13 @@ async fn questions_of(db: &SqlitePool, set_id: &str) -> AppResult<Vec<StudyQuest
 }
 
 pub async fn set_detail(db: &SqlitePool, set_id: &str) -> AppResult<StudySetDetail> {
-    let set = get_set(db, set_id).await?;
+    set_detail_as(db, set_id, None).await
+}
+
+/// [`set_detail`] for a reader; see [`hidden_for`]. A turn whose own chat locks while it runs still gets back
+/// the set it just made, rather than "not found" and a second try.
+async fn set_detail_as(db: &SqlitePool, set_id: &str, viewer: Option<&str>) -> AppResult<StudySetDetail> {
+    let set = get_set_as(db, set_id, viewer).await?;
     let cards = sqlx::query_as::<_, StudyCard>(&format!(
         "SELECT {CARD_COLS} FROM study_cards WHERE set_id = ?1 ORDER BY ordinal"
     ))
@@ -1183,7 +1194,7 @@ pub async fn create_deck(
         .await?;
     }
     tx.commit().await?;
-    set_detail(db, &set_id).await
+    set_detail_as(db, &set_id, chat_id).await
 }
 
 pub async fn create_quiz(
@@ -1244,8 +1255,8 @@ pub async fn create_probe(
 
 /// A Teach next check question, added to its level check under the topic it
 /// checks (see [`CHECK_DIFFICULTY`]). Returns that question.
-pub async fn add_check(db: &SqlitePool, project_id: &str, set_id: &str, q: &NewQuestion) -> AppResult<StudyQuestion> {
-    let set = get_set(db, set_id).await?;
+pub async fn add_check(db: &SqlitePool, project_id: &str, viewer: Option<&str>, set_id: &str, q: &NewQuestion) -> AppResult<StudyQuestion> {
+    let set = get_set_as(db, set_id, viewer).await?;
     // Only a level check of the chat's own project.
     if set.kind != "probe" || set.project_id != project_id {
         return Err(AppError::Invalid(format!("check_for: {set_id} is not a level check")));
@@ -1265,7 +1276,7 @@ pub async fn add_check(db: &SqlitePool, project_id: &str, set_id: &str, q: &NewQ
     }
     let q = NewQuestion { topic: Some(topic.to_string()), difficulty: Some(CHECK_DIFFICULTY), ..q.clone() };
     let detail =
-        insert_quiz_into(db, &set.project_id, set.chat_id.as_deref(), Some(set_id), "probe", "", std::slice::from_ref(&q)).await?;
+        insert_quiz_into(db, &set.project_id, viewer, Some(set_id), "probe", "", std::slice::from_ref(&q)).await?;
     Ok(detail.questions.into_iter().last().expect("the question just added"))
 }
 
@@ -1349,7 +1360,7 @@ async fn insert_quiz_into(
         .await?;
     }
     tx.commit().await?;
-    set_detail(db, &set_id).await
+    set_detail_as(db, &set_id, chat_id).await
 }
 
 fn sheet_body(body: &str) -> AppResult<String> {
@@ -1408,7 +1419,7 @@ pub async fn create_cheatsheet(
         .execute(&mut *tx)
         .await?;
     tx.commit().await?;
-    set_detail(db, &set_id).await
+    set_detail_as(db, &set_id, chat_id).await
 }
 
 /// Replace a cheat sheet's content, and its title when one is given. Refused
@@ -1423,12 +1434,13 @@ pub async fn update_cheatsheet(
     db: &SqlitePool,
     set_id: &str,
     project_id: Option<&str>,
+    viewer: Option<&str>,
     title: Option<&str>,
     body: &str,
     base: Option<&str>,
 ) -> AppResult<StudySetDetail> {
     let _one_at_a_time = SHEET_WRITES.lock().await;
-    let set = get_set(db, set_id).await?;
+    let set = get_set_as(db, set_id, viewer).await?;
     if !matches!(set.kind.as_str(), "cheatsheet" | "scratchpad")
         || project_id.is_some_and(|p| p != set.project_id)
     {
@@ -1474,7 +1486,7 @@ pub async fn update_cheatsheet(
         .bind(set_id)
         .execute(db)
         .await?;
-    set_detail(db, set_id).await
+    set_detail_as(db, set_id, viewer).await
 }
 
 /// One sheet write at a time: the model's appends and the user's saves read,
@@ -1779,7 +1791,7 @@ mod tests {
         let db = pool().await;
         let id = create_cheatsheet(&db, "p", None, "S", "short").await.unwrap().set.id;
         let long = "x".repeat(MAX_SHEET_CHARS + 10);
-        assert!(update_cheatsheet(&db, &id, None, None, &long, Some("short")).await.is_err(), "the learner's own text");
+        assert!(update_cheatsheet(&db, &id, None, None, None, &long, Some("short")).await.is_err(), "the learner's own text");
         assert_eq!(set_detail(&db, &id).await.unwrap().body.as_deref(), Some("short"));
     }
 
@@ -1954,6 +1966,26 @@ mod tests {
         assert!(get_set(&db, &deck.set.id).await.is_ok());
     }
 
+    /// The screen locks, and the chat with it, while its turn goes on: what the turn makes is handed back to it,
+    /// not called missing, or it makes the same set again.
+    #[tokio::test]
+    async fn a_turn_whose_chat_locks_meanwhile_still_gets_its_sets() {
+        let db = pool().await;
+        let chat = "study-locks-mid-turn";
+        sqlx::query("INSERT INTO chats (id, title, project_id, lock_kind, created_at, updated_at) VALUES (?1, 't', 'p', 'app', 0, 0)")
+            .bind(chat).execute(&db).await.unwrap();
+        let me = Some(chat);
+        create_deck(&db, "p", me, "D", &[NewCard { front: "Q".into(), back: "A".into(), source: None }]).await.unwrap();
+        let q = |difficulty| NewQuestion { question: "Q".into(), options: vec!["a".into(), "b".into()], answer_index: 0, explanation: None, source: None, topic: Some("A".into()), difficulty: Some(difficulty) };
+        let probe = create_probe(&db, "p", me, "P", &[q(1), q(2)], None).await.unwrap();
+        add_check(&db, "p", me, &probe.set.id, &q(2)).await.unwrap();
+        let sheet = create_cheatsheet(&db, "p", me, "S", "one").await.unwrap();
+        update_cheatsheet(&db, &sheet.set.id, Some("p"), me, None, "two", None).await.unwrap();
+        assert_eq!(progress_report(&db, "p", chat).await.unwrap()["sets"].as_array().unwrap().len(), 3);
+        assert!(set_detail(&db, &probe.set.id).await.is_err(), "and to no one else");
+        assert!(add_check(&db, "p", Some("another"), &probe.set.id, &q(2)).await.is_err());
+    }
+
     /// Open in the window is the user reading it: a model answering in
     /// another chat still sees none of it, while one in a branch of it does.
     #[tokio::test]
@@ -2077,15 +2109,15 @@ mod tests {
         assert_eq!(sheet.set.title, "Cheat sheet");
         assert_eq!(sheet.body.as_deref(), Some("## Ohm\n$V = IR$"));
 
-        let revised = update_cheatsheet(&db, &sheet.set.id, Some("p"), Some("Circuits"), "## Ohm\n$I = V/R$", None)
+        let revised = update_cheatsheet(&db, &sheet.set.id, Some("p"), None, Some("Circuits"), "## Ohm\n$I = V/R$", None)
             .await
             .unwrap();
         assert_eq!(revised.set.title, "Circuits");
         assert_eq!(revised.body.as_deref(), Some("## Ohm\n$I = V/R$"));
         assert_eq!(overview(&db, "p").await.unwrap().sets.len(), 1, "revised, not duplicated");
 
-        assert!(update_cheatsheet(&db, &sheet.set.id, Some("other"), None, "x", None).await.is_err());
-        assert!(update_cheatsheet(&db, &sheet.set.id, None, None, "  ", None).await.is_err());
+        assert!(update_cheatsheet(&db, &sheet.set.id, Some("other"), None, None, "x", None).await.is_err());
+        assert!(update_cheatsheet(&db, &sheet.set.id, None, None, None, "  ", None).await.is_err());
         let quiz = create_quiz(
             &db,
             "p",
@@ -2103,7 +2135,7 @@ mod tests {
         )
         .await
         .unwrap();
-        assert!(update_cheatsheet(&db, &quiz.set.id, None, None, "x", None).await.is_err(), "a quiz is not a sheet");
+        assert!(update_cheatsheet(&db, &quiz.set.id, None, None, None, "x", None).await.is_err(), "a quiz is not a sheet");
     }
 
     #[tokio::test]
@@ -2176,7 +2208,7 @@ mod tests {
         assert_eq!(fresh.body.as_deref(), Some("only this"));
 
         // The learner edits it like a sheet; an append past the cap is refused, not cut.
-        let edited = update_cheatsheet(&db, &pad.set.id, None, None, "mine", None).await.unwrap();
+        let edited = update_cheatsheet(&db, &pad.set.id, None, None, None, "mine", None).await.unwrap();
         assert_eq!(edited.body.as_deref(), Some("mine"));
         let big = "x".repeat(MAX_SHEET_CHARS);
         assert!(write_scratchpad(&db, "p", None, "", &big, false).await.is_err());
@@ -2185,14 +2217,14 @@ mod tests {
 
         // A save from an editor opened on "mine" keeps what the model added since, below the edit.
         write_scratchpad(&db, "p", None, "Mind map", "```mermaid\nmindmap\n```", false).await.unwrap();
-        let saved = update_cheatsheet(&db, &pad.set.id, None, None, "mine, edited", Some("mine")).await.unwrap();
+        let saved = update_cheatsheet(&db, &pad.set.id, None, None, None, "mine, edited", Some("mine")).await.unwrap();
         assert_eq!(saved.body.as_deref(), Some("mine, edited\n\n## Mind map\n\n```mermaid\nmindmap\n```"));
         // Nothing added since: a plain save.
-        let plain = update_cheatsheet(&db, &pad.set.id, None, None, "short", saved.body.as_deref()).await.unwrap();
+        let plain = update_cheatsheet(&db, &pad.set.id, None, None, None, "short", saved.body.as_deref()).await.unwrap();
         assert_eq!(plain.body.as_deref(), Some("short"));
         // Rewritten since (replace), not added to: refused, the page left as it is.
         write_scratchpad(&db, "p", None, "", "fresh page", true).await.unwrap();
-        assert!(update_cheatsheet(&db, &pad.set.id, None, None, "short, edited", Some("short")).await.is_err());
+        assert!(update_cheatsheet(&db, &pad.set.id, None, None, None, "short, edited", Some("short")).await.is_err());
         assert_eq!(scratchpad(&db, "p").await.unwrap().unwrap().body.as_deref(), Some("fresh page"));
     }
 
@@ -2426,10 +2458,10 @@ mod tests {
         assert!(probe_state(&db, &quiz.set.id).await.is_err(), "a quiz is not a level check");
 
         // Teach next's check question, stored in the level check under its topic.
-        assert!(add_check(&db, "p", &probe.set.id, &q("Z", 2)).await.is_err(), "the topic must be one of the check's");
-        assert!(add_check(&db, "p", &quiz.set.id, &q("A", 2)).await.is_err(), "only into a level check");
-        assert!(add_check(&db, "other", &probe.set.id, &q("A", 2)).await.is_err(), "only into the chat's own project's");
-        let check = add_check(&db, "p", &probe.set.id, &q("A", 2)).await.unwrap();
+        assert!(add_check(&db, "p", None, &probe.set.id, &q("Z", 2)).await.is_err(), "the topic must be one of the check's");
+        assert!(add_check(&db, "p", None, &quiz.set.id, &q("A", 2)).await.is_err(), "only into a level check");
+        assert!(add_check(&db, "other", None, &probe.set.id, &q("A", 2)).await.is_err(), "only into the chat's own project's");
+        let check = add_check(&db, "p", None, &probe.set.id, &q("A", 2)).await.unwrap();
         assert_eq!((check.ordinal, check.difficulty), (3, Some(CHECK_DIFFICULTY)));
         answer_question(&db, &check.id, 0).await.unwrap();
         let st = probe_state(&db, &probe.set.id).await.unwrap();
@@ -2465,7 +2497,7 @@ mod tests {
             explanation: None, source: None, topic: Some(topic.into()), difficulty: Some(difficulty),
         };
         let probe = create_probe(&db, "p", None, "", &[q("A", 2)], None).await.unwrap();
-        let check = add_check(&db, "p", &probe.set.id, &q("A", 2)).await.unwrap();
+        let check = add_check(&db, "p", None, &probe.set.id, &q("A", 2)).await.unwrap();
         let result = |id: &str| serde_json::json!([{ "type": "text", "text": serde_json::json!({ "set_id": probe.set.id, "kind": "quiz", "questions": [{ "id": id }] }).to_string() }]).to_string();
         say("u1", "user", "[]".into(), 10).await;
         assert_eq!(pending_check(&db, "c").await, None, "no check asked");

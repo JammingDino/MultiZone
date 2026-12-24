@@ -190,7 +190,7 @@ function UserMessageImpl({ message }: { message: Message }) {
   const runs = useSkillRuns(text, unclaimedHidden);
   const editorial = useApp((s) => s.theme.messageStyle === "editorial");
 
-  const [editing, setEditing] = useState(false);
+  const [editing, setEditing] = useKept("edit", false);
   const [preview, setPreview] = useState<MessagePreview | null>(null);
   const resending = useRef(false);
   const refreshChats = useApp((s) => s.refreshChats);
@@ -230,7 +230,7 @@ function UserMessageImpl({ message }: { message: Message }) {
         media: { kind: m.kind, format: m.format },
       })),
       ...fileAttachments.map(fileAttachmentToPending),
-    ],
+    ].map((a, i) => ({ ...a, id: `${message.id}:${i}` })), // the same ones when this turn is drawn again
     [message.content],
   );
 
@@ -280,6 +280,7 @@ function UserMessageImpl({ message }: { message: Message }) {
       <div className="mz-user-row flex justify-end gap-3">
         <div className="flex w-full max-w-[80%] flex-col items-end gap-2">
           <EditComposer
+            box={`edit:${message.chatId}:${message.id}`}
             initialText={text}
             initialAttachments={carried}
             align="end"
@@ -613,16 +614,19 @@ function TurnBody({
  * — rewriting an answer by speaking it is as reasonable here as anywhere.
  */
 function AssistantEditor({
+  box,
   initial,
   onCancel,
   onSave,
 }: {
+  box: string;
   initial: string;
   onCancel: () => void;
   onSave: (text: string) => Promise<void> | void;
 }) {
   return (
     <EditComposer
+      box={box}
       initialText={initial}
       onCancel={onCancel}
       onSave={async (next) => {
@@ -716,7 +720,7 @@ function BotTurnViewImpl({ turn, isLatest = false }: { turn: BotTurn; isLatest?:
   );
 
   const editMessage = useApp((s) => s.editMessage);
-  const [editing, setEditing] = useState(false);
+  const [editing, setEditing] = useKept("edit", false);
   // The turn's final assistant message — the edit target / "edited" marker source.
   const lastMsgId = turn.messageIds[turn.messageIds.length - 1] ?? "";
   const finalEdited = useRows(chatId, (rows) => (lastMsgId ? byId(rows, lastMsgId)?.edited ?? false : false));
@@ -870,6 +874,7 @@ function BotTurnViewImpl({ turn, isLatest = false }: { turn: BotTurn; isLatest?:
                     />
                   )}
                   <AssistantEditor
+                    box={`edit:${chatId}:${lastMessageId}`}
                     initial={finalText}
                     onCancel={() => setEditing(false)}
                     onSave={async (text) => {
@@ -997,7 +1002,7 @@ function ParticipantCard({
   // Names this answer inside the turn for what the reader opens in it (lib/kept.tsx).
   const cardId = `${zoneId ?? fallbackName}:${askedBy ?? ""}`;
   const [collapsed, setCollapsed] = useKept(`collapsed:${cardId}`, false);
-  const [editing, setEditing] = useState(false);
+  const [editing, setEditing] = useKept(`edit:${cardId}`, false);
   const editMessage = useApp((s) => s.editMessage);
   const edited = useRows(chatId, (rows) => (actionMessageId ? byId(rows, actionMessageId)?.edited ?? false : false));
   const zone = useApp((s) => zoneById(s, zoneId));
@@ -1082,6 +1087,7 @@ function ParticipantCard({
                       />
                     )}
                     <AssistantEditor
+                      box={`edit:${chatId}:${actionMessageId}`}
                       initial={finalText}
                       onCancel={() => setEditing(false)}
                       onSave={async (next) => {

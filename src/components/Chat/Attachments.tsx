@@ -13,7 +13,7 @@
  */
 
 import { BoardPreviewBody } from "@/components/Chat/BoardCard";
-import { useRef, useState } from "react";
+import { useEffect, useRef, useState, useSyncExternalStore } from "react";
 import { createPortal } from "react-dom";
 import { AudioLines, FileText, Film, AlertTriangle, Image as ImageIcon, FileType, Loader2, Music, X, ZoomIn } from "lucide-react";
 import * as api from "@/lib/tauri";
@@ -36,6 +36,11 @@ import { useDismissOnEscape } from "@/lib/useDismissOnEscape";
 import { useDialogFocus } from "@/lib/useDialogFocus";
 import { CHROME_QUIET, PRIMARY_ACTION } from "@/lib/chrome";
 import { errorText } from "@/lib/errors";
+import { stage, stagedOf, watchStaged } from "@/lib/stagedFiles";
+
+/** The bytes behind each staged audio chip, by the chip's id, so a failed transcription can be retried without asking
+ *  for the file again. Outside the tray, which may be a new one by then; dropped with the chip. */
+const audioFiles = new Map<string, File>();
 
 /**
  * Staged attachments for one composer.
@@ -51,26 +56,29 @@ import { errorText } from "@/lib/errors";
  * doesn't pass the callback simply keeps the transcript as an attachment — which
  * is exactly the "context" injection mode.
  *
- * `initial` seeds the tray from a draft that outlived its composer — the new-chat
- * screen keeps its staged files in the store, so leaving for another chat and
- * coming back finds them still there, the way the typed text already was.
+ * `box` names the composer (see `@/lib/stagedFiles`): the files outlive it, so
+ * leaving for another chat, or answering an approval that took the composer's
+ * place, and coming back finds them still there, the way the typed text was.
  */
 export function useAttachments({
+  box,
   pdfAsText = false,
   onTranscript,
-  initial,
   media = { audio: false, video: false },
 }: {
+  box: string;
   pdfAsText?: boolean;
   onTranscript?: (text: string) => void;
-  initial?: PendingAttachment[];
   /** What the chosen model takes as itself (0.18.1). Audio it can't hear is
    *  transcribed; video it can't watch is refused, or transcribed if it is an
    *  audio container too. */
   media?: { audio: boolean; video: boolean };
-} = {}) {
+}) {
   const pdfMode = useApp((s) => s.appSettings.pdfMode);
-  const [pending, setPending] = useState<PendingAttachment[]>(initial ?? []);
+  const pending = useSyncExternalStore(watchStaged, () => stagedOf(box));
+  const setPending = (next: Parameters<typeof stage>[1]) => stage(box, next);
+  const gone = useRef(false);
+  useEffect(() => { gone.current = false; return () => { gone.current = true; }; }, []);
   /** Why the last attempted attachment didn't stage. Shown until the next try —
    *  a file that silently fails to attach is the bug this replaced. */
   const [attachError, setAttachError] = useState<string | null>(null);
@@ -93,11 +101,7 @@ export function useAttachments({
    *  reachable without a trip to Settings. Null = follow the setting. */
   const [reviewOverride, setReviewOverride] = useState<boolean | null>(null);
   const review = reviewOverride ?? uploadMode === "review";
-  /** The bytes behind each staged audio chip, kept so a failed transcription can
-   *  be retried without asking the user to find the file again. Dropped when the
-   *  chip is (they are only a retry buffer, not a second copy of the message). */
-  const audioFilesRef = useRef<Map<string, File>>(new Map());
-  const [sawAudio, setSawAudio] = useState(() => (initial ?? []).some((a) => a.fileType === "audio"));
+  const [sawAudio, setSawAudio] = useState(() => pending.some((a) => a.fileType === "audio"));
 
   /**
    * Transcribe one staged audio file and settle its chip.
@@ -115,7 +119,9 @@ export function useAttachments({
       // Quick mode hands the words straight to the composer and retires the chip:
       // the transcript *became* the message, so leaving a chip behind would send
       // the same words twice.
-      if (quick && injection === "message" && onTranscript && text.trim()) {
+      // With the composer gone they wait on the chip instead.
+      if (quick && injection === "message" && onTranscript && text.trim() && !gone.current) {
+        audioFiles.delete(id);
         setPending((p) => p.filter((a) => a.id !== id));
         onTranscript(text);
         return;
@@ -209,7 +215,7 @@ export function useAttachments({
         }
         try {
           const { durationSecs } = await checkAudioLimits(file, { maxMb, maxMinutes });
-          audioFilesRef.current.set(id, file);
+          audioFiles.set(id, file);
           setSawAudio(true);
           setPending((p) => [
             ...p,
@@ -247,11 +253,11 @@ export function useAttachments({
     setPending,
     addFiles,
     remove: (id: string) => {
-      audioFilesRef.current.delete(id);
+      audioFiles.delete(id);
       setPending((p) => p.filter((a) => a.id !== id));
     },
     clear: () => {
-      audioFilesRef.current.clear();
+      for (const a of stagedOf(box)) audioFiles.delete(a.id);
       setSawAudio(false);
       setPending([]);
     },
@@ -279,6 +285,8 @@ export function useAttachments({
      *  chip contributes no content until its transcript exists, so sending early
      *  would quietly drop the recording (or send an empty message). */
     transcribing: pending.some((a) => a.audio?.status === "transcribing"),
+    /** A transcription or a PDF still being read. Sent now, the PDF would go as nothing at all. */
+    reading: pending.some((a) => a.audio?.status === "transcribing" || a.progress),
     /** Correct a transcript by hand. Marks it edited so nothing overwrites it. */
     editTranscript: (id: string, text: string) =>
       setPending((p) =>
@@ -287,7 +295,7 @@ export function useAttachments({
     /** Re-run a transcription that failed — after configuring a provider, say.
      *  The file's bytes were kept for exactly this. */
     retryTranscription: (id: string) => {
-      const file = audioFilesRef.current.get(id);
+      const file = audioFiles.get(id);
       if (!file) return;
       setPending((p) =>
         p.map((a) => (a.id === id ? { ...a, audio: { ...a.audio, status: "transcribing", error: undefined } } : a)),
@@ -302,7 +310,7 @@ export function useAttachments({
       const att = pending.find((a) => a.id === id);
       const text = typeof att?.payload === "string" ? att.payload.trim() : "";
       if (!text || !onTranscript) return;
-      audioFilesRef.current.delete(id);
+      audioFiles.delete(id);
       setPending((p) => p.filter((a) => a.id !== id));
       setPreviewId((cur) => (cur === id ? null : cur));
       onTranscript(text);
@@ -329,7 +337,7 @@ export function appendTranscript(setText: (fn: (prev: string) => string) => void
 export function AttachError({ tray }: { tray: AttachmentTray }) {
   if (!tray.attachError) return null;
   return (
-    <div className="mb-2 flex w-fit items-start gap-1.5 rounded-xl border border-amber-500/40 bg-amber-500/10 px-2.5 py-1 text-xs text-amber-600 dark:text-amber-400">
+    <div role="alert" className="mb-2 flex w-fit items-start gap-1.5 rounded-xl border border-amber-500/40 bg-amber-500/10 px-2.5 py-1 text-xs text-amber-600 dark:text-amber-400">
       <FileText size={11} className="mt-0.5 shrink-0" />
       <span className="whitespace-pre-line">{tray.attachError}</span>
       <button onClick={tray.dismissAttachError} className="opacity-60 hover:opacity-100" title="Dismiss">
@@ -472,8 +480,11 @@ export function AttachmentChip({
               : undefined
       }
     >
-      {icon}
-      <span className="max-w-[10rem] truncate">{attachment.fileName}</span>
+      {/* Its press is the chip's own, which takes the click from here. */}
+      <button type="button" disabled={!canPreview} aria-label={canPreview ? `Open ${attachment.fileName}` : undefined} className={`flex min-w-0 items-center gap-1.5 ${canPreview ? "" : "cursor-default"}`}>
+        {icon}
+        <span className="max-w-[10rem] truncate">{attachment.fileName}</span>
+      </button>
       {large && (
         <span className="flex shrink-0 items-center gap-1 text-amber-500">
           <AlertTriangle size={11} />
@@ -501,6 +512,7 @@ export function AttachmentChip({
       <button
         onClick={(e) => { e.stopPropagation(); onRemove(); }}
         className="text-[var(--color-text-muted)] hover:text-[var(--color-text)]"
+        aria-label={`Remove ${attachment.fileName}`}
         title="Remove"
       >
         <X size={12} />

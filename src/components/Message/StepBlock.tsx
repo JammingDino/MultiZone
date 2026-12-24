@@ -1,5 +1,6 @@
 import { useEffect, useRef, useState, type Dispatch, type SetStateAction } from "react";
-import { backToComposer } from "@/lib/keyboard";
+import { backToComposer, isTyping } from "@/lib/keyboard";
+import { draftOf } from "@/lib/drafts";
 import { KeptScope, useKept } from "@/lib/kept";
 import {
   ChevronRight,
@@ -112,6 +113,7 @@ function ThinkingStepView({ step, index }: { step: ThinkingStep; index: number }
     <div className="rounded-md border border-[var(--color-border)] bg-[var(--color-panel)]">
       <button
         onClick={() => setOpen((v) => !v)}
+        aria-expanded={open}
         className="flex w-full items-center gap-2 px-3 py-2 text-left text-xs hover:bg-[var(--color-panel-hover)]"
       >
         {open ? <ChevronDown size={12} /> : <ChevronRight size={12} />}
@@ -210,7 +212,7 @@ function ToolStepView({
         <Redo2 size={12} /> redone
       </span>
     ) : status === "error" ? (
-      <AlertCircle size={12} className="text-[var(--color-danger-ink)]" />
+      <AlertCircle size={12} className="text-[var(--color-danger-ink)]" aria-label="Failed" />
     ) : status === "warning" ? (
       <AlertTriangle size={12} className="text-amber-400" />
     ) : status === "stopped" ? (
@@ -224,6 +226,7 @@ function ToolStepView({
     <div className="rounded-xl border border-[var(--color-border)] bg-[var(--color-panel)]">
       <button
         onClick={() => setOpen((v) => !v)}
+        aria-expanded={open}
         className="flex w-full items-center gap-2.5 rounded-xl px-2.5 py-2 text-left text-[0.8125rem] hover:bg-[var(--color-panel-hover)] coarse:min-h-11"
       >
         <span className="flex h-7 w-7 shrink-0 items-center justify-center rounded-lg bg-[var(--color-accent)]/15">
@@ -422,6 +425,7 @@ function Tab({
   return (
     <button
       onClick={() => onPick(id)}
+      aria-pressed={on}
       className={`rounded px-2 py-1 text-2xs transition-colors ${
         on
           ? "bg-[var(--color-panel-hover)] text-[var(--color-text)]"
@@ -665,6 +669,13 @@ export function AskUserCard({
   // Dictation (0.9.13): a question is asked mid-conversation, and the answer is
   // as speakable as anything typed in the composer — so the same mic lives here.
   const answerRef = useRef<HTMLInputElement>(null);
+  const cardRef = useRef<HTMLDivElement>(null);
+  // It takes the message box's place, whenever the agent asks: half-way through a message, the rest of the words and the
+  // Enter meant for it would be the answer. Then the card itself takes the focus, and a box in another chat keeps it.
+  useEffect(() => {
+    if (quiet || isTyping(document.activeElement)) return;
+    (draftOf(chatId).trim() || !answerRef.current ? cardRef : answerRef).current?.focus();
+  }, []);
   const dictation = useDictation({ taRef: answerRef, setText: setAnswer, cancelKey: chatId });
 
   // A paused turn takes its answers (or "decide yourself") by id and carries on itself.
@@ -742,7 +753,7 @@ export function AskUserCard({
   }
 
   return (
-    <div className="my-1 wrap-anywhere rounded-md border border-[var(--color-accent)] bg-[var(--color-panel)] p-3">
+    <div ref={cardRef} role="group" aria-label={q.question} tabIndex={-1} className="my-1 wrap-anywhere rounded-md border border-[var(--color-accent)] bg-[var(--color-panel)] p-3">
       {/* Header */}
       <div className="mb-3 flex items-center justify-between text-xs text-[var(--color-text-muted)]">
         <div className="flex items-center gap-2">
@@ -797,17 +808,15 @@ export function AskUserCard({
               value={currentAnswer}
               onChange={(e) => setAnswer(e.target.value)}
               onKeyDown={(e) => {
-                if (e.key === "Enter") {
-                  if (total === 1) submit();
-                  else if (isLast && hasCurrent) submit();
-                  else if (hasCurrent) setIdx((v) => v + 1);
-                }
+                // An empty box is no answer: "Decide yourself" is its own button.
+                if (e.key !== "Enter" || !hasCurrent) return;
+                if (isLast) submit();
+                else setIdx((v) => v + 1);
               }}
               aria-label="Your answer"
               placeholder={sent ? "Answer sent…" : opts.length ? "Or type your own answer…" : "Type your answer…"}
               disabled={sent || submitting || isStreaming}
               className="min-w-0 flex-1 bg-transparent px-2 py-1 text-sm outline-none disabled:opacity-50"
-              autoFocus={!quiet}
             />
             <MicButton
               dictation={dictation}

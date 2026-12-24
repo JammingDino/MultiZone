@@ -27,15 +27,16 @@ import type { PendingAttachment } from "@/lib/attachFiles";
 import {
   AttachError,
   AttachmentRow,
-  readFileAsDataUrl,
   useAttachments,
 } from "@/components/Chat/Attachments";
 import { useDictation, MicButton, DictationMeter } from "@/components/Chat/useDictation";
 import { CHROME_QUIET, PRIMARY_ACTION } from "@/lib/chrome";
 import { reportError } from "@/lib/reportError";
+import { dropStaged, edits, pastedPictures } from "@/lib/stagedFiles";
 import { backToComposer, focusBack } from "@/lib/keyboard";
 
 export function EditComposer({
+  box,
   initialText,
   initialAttachments,
   onCancel,
@@ -44,6 +45,8 @@ export function EditComposer({
   saveTitle,
   align = "start",
 }: {
+  /** Names this edit, so it is still there when its turn is drawn again. */
+  box: string;
   initialText: string;
   /** Present only where attachments make sense — a user turn. Omitted for an
    *  assistant answer, which has none and cannot be given any. */
@@ -56,14 +59,18 @@ export function EditComposer({
   /** Which edge the chips and hint line hang off — user turns sit right. */
   align?: "start" | "end";
 }) {
-  const [draft, setDraft] = useState(initialText);
+  const [restored] = useState(() => edits.has(box));
+  const [draft, setDraft] = useState(() => edits.get(box) ?? initialText);
+  useEffect(() => { edits.set(box, draft); }, [box, draft]);
+  const forget = () => dropStaged((b) => b === box);
+  const cancel = () => { forget(); onCancel(); };
   const [saving, setSaving] = useState(false);
   const taRef = useRef<HTMLTextAreaElement>(null);
   const fileRef = useRef<HTMLInputElement>(null);
   const sendKey = useApp((s) => s.appSettings.sendKey);
   const attachable = initialAttachments !== undefined;
 
-  const tray = useAttachments();
+  const tray = useAttachments({ box });
   const dictation = useDictation({ taRef, setText: setDraft });
 
   // Seed the tray with what the message already carries, once. Everything after
@@ -71,9 +78,9 @@ export function EditComposer({
   // just re-sync from the prop.
   const seeded = useRef(false);
   useEffect(() => {
-    if (seeded.current || !initialAttachments?.length) return;
+    if (seeded.current || restored) return;
     seeded.current = true;
-    tray.setPending(initialAttachments);
+    tray.setPending(initialAttachments ?? []);
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);
 
@@ -89,7 +96,7 @@ export function EditComposer({
   // start — you are almost always continuing or amending, not prefixing.
   useEffect(() => {
     const el = taRef.current;
-    if (!el) return;
+    if (!el || restored) return; // back in view, not asked for
     el.focus();
     el.setSelectionRange(el.value.length, el.value.length);
   }, []);
@@ -108,11 +115,12 @@ export function EditComposer({
   async function commit() {
     if (saving) return;
     const next = draft.trim();
-    if (!next && tray.pending.length === 0) return;
+    if ((!next && tray.pending.length === 0) || tray.reading) return;
     setSaving(true);
     saved.current = true;
     try {
       await onSave(next, tray.pending);
+      forget();
     } catch (e) {
       reportError("Couldn't save the edit")(e);
       setSaving(false);
@@ -120,24 +128,11 @@ export function EditComposer({
     }
   }
 
-  async function onPaste(e: React.ClipboardEvent<HTMLTextAreaElement>) {
-    if (!attachable) return;
-    const imageItems = Array.from(e.clipboardData?.items ?? []).filter((it) =>
-      it.type.startsWith("image/"),
-    );
-    if (imageItems.length === 0) return;
+  function onPaste(e: React.ClipboardEvent<HTMLTextAreaElement>) {
+    const pictures = attachable ? pastedPictures(e.clipboardData) : [];
+    if (pictures.length === 0) return;
     e.preventDefault();
-    for (const item of imageItems) {
-      const file = item.getAsFile();
-      if (!file) continue;
-      const dataUrl = await readFileAsDataUrl(file);
-      const fileName =
-        file.name && file.name !== "image.png" ? file.name : `pasted-${Date.now()}.png`;
-      tray.setPending((p) => [
-        ...p,
-        { id: crypto.randomUUID(), fileName, fileType: "image", payload: dataUrl },
-      ]);
-    }
+    void tray.addFiles(pictures);
   }
 
   const edge = align === "end" ? "items-end" : "items-start";
@@ -191,14 +186,14 @@ export function EditComposer({
                 commit();
               } else if (e.key === "Escape") {
                 e.stopPropagation();
-                onCancel();
+                cancel();
               }
             }}
             rows={1}
             className="max-h-60 min-h-[1.5rem] min-w-[12rem] flex-1 resize-none overflow-y-auto bg-transparent px-1 py-1 text-sm outline-none"
           />
           <button
-            onClick={onCancel}
+            onClick={cancel}
             title="Cancel (Esc)"
             className={`ml-auto rounded p-1.5 ${CHROME_QUIET}`}
           >
@@ -206,8 +201,8 @@ export function EditComposer({
           </button>
           <button
             onClick={commit}
-            disabled={saving || (draft.trim() === "" && tray.pending.length === 0)}
-            title={saveTitle ?? saveLabel}
+            disabled={saving || tray.reading || (draft.trim() === "" && tray.pending.length === 0)}
+            title={tray.reading ? "Reading the file…" : saveTitle ?? saveLabel}
             className={`ml-auto flex items-center gap-1.5 rounded px-2.5 py-1.5 text-xs ${PRIMARY_ACTION}`}
           >
             <Check size={14} />

@@ -29,6 +29,7 @@
 
 import { invoke as tauriInvoke } from "@tauri-apps/api/core";
 import { clearDrafts } from "@/lib/drafts";
+import { dropStaged } from "@/lib/stagedFiles";
 import { clearUnsent } from "@/lib/unsentStore";
 import { clearIfRevoked } from "@/lib/revoked";
 import { setWordsOwner } from "@/lib/wordsOwner";
@@ -468,6 +469,7 @@ export async function signOutThisBrowser(): Promise<void> {
   // What was typed here and not sent or saved is as private as the chats.
   clearDrafts();
   clearUnsent();
+  dropStaged(() => true);
   forgetConnection(session.deviceId);
   useConnection(null);
 }

@@ -216,7 +216,7 @@ pub async fn make_quiz(args: &Value, db: &SqlitePool, chat_id: &str) -> AppResul
         if let Err(e) = study::get_set_as(db, set_id, Some(chat_id)).await {
             return Ok(invalid(e));
         }
-        return Ok(match study::add_check(db, &project_id, set_id, q).await {
+        return Ok(match study::add_check(db, &project_id, Some(chat_id), set_id, q).await {
             Ok(q) => json!({
                 "set_id": set_id,
                 "kind": "quiz",
@@ -292,7 +292,7 @@ pub async fn make_cheatsheet(args: &Value, db: &SqlitePool, chat_id: &str) -> Ap
     let set_id = args.get("set_id").and_then(Value::as_str).map(str::trim).filter(|s| !s.is_empty());
     let out = match set_id {
         Some(id) => match study::get_set_as(db, id, Some(chat_id)).await {
-            Ok(_) => study::update_cheatsheet(db, id, Some(&project_id), Some(title), markdown, None).await,
+            Ok(_) => study::update_cheatsheet(db, id, Some(&project_id), Some(chat_id), Some(title), markdown, None).await,
             Err(e) => Err(e),
         },
         None => study::create_cheatsheet(db, &project_id, Some(chat_id), title, markdown).await,

@@ -2,18 +2,11 @@ import { liveChats } from "@/lib/archive";
 import { useEffect } from "react";
 import { useApp } from "@/store/app";
 import { GLOBAL_SHORTCUTS, type GlobalShortcut, type ShortcutAction } from "@/lib/shortcuts";
-import { backToComposer, shortcutFires } from "@/lib/keyboard";
+import { backToComposer, isTyping, shortcutFires } from "@/lib/keyboard";
 import { layerOpen } from "@/lib/useDismissOnEscape";
 import { newBoard } from "@/components/Sidebar/BoardList";
 import { reportError } from "@/lib/reportError";
 import { boardOf, chatOf, focusedGroup } from "@/lib/tabLayout";
-
-/** True when focus is in a text-entry surface, where plain keys are content. */
-function isTyping(target: EventTarget | null): boolean {
-  const el = target as HTMLElement | null;
-  const tag = el?.tagName;
-  return tag === "INPUT" || tag === "TEXTAREA" || !!el?.isContentEditable;
-}
 
 /** Does this event match the shortcut's modifier + key combination? */
 function matches(e: KeyboardEvent, s: GlobalShortcut): boolean {

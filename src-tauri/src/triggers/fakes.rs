@@ -209,6 +209,9 @@ async fn message(State(f): State<Fake>, h: HeaderMap, Path(id): Path<String>, Qu
     }
     let uid: u32 = id.trim_start_matches('m').parse().unwrap_or(0);
     let Some((_, raw)) = f.lock().unwrap().mail.iter().find(|m| m.0 == uid).cloned() else { return StatusCode::NOT_FOUND.into_response() };
+    if raw.starts_with("X-Broken") {
+        return StatusCode::INTERNAL_SERVER_ERROR.into_response();
+    }
     let parsed = crate::triggers::mail::parse(raw.as_bytes());
     if q.iter().any(|(k, v)| k == "format" && v == "raw") {
         return Json(json!({ "id": id, "threadId": format!("t{uid}"), "labelIds": ["INBOX"], "raw": base64::engine::general_purpose::URL_SAFE_NO_PAD.encode(raw.as_bytes()) })).into_response();

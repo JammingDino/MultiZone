@@ -410,7 +410,7 @@ where
                         }
                     }
                     for choice in chunk.choices {
-                        if let Some(reason) = &choice.finish_reason {
+                        if let Some(reason) = choice.finish_reason.as_ref().filter(|r| !r.is_empty()) {
                             agg.finish_reason = Some(reason.clone());
                             finished = true;
                         }
@@ -418,6 +418,7 @@ where
                             .delta
                             .reasoning_content
                             .as_deref()
+                            .filter(|t| !t.is_empty())
                             .or(choice.delta.reasoning.as_deref());
                         if let Some(text) = thinking {
                             if !text.is_empty() {
@@ -695,6 +696,10 @@ mod tests {
         assert!(answer("text/event-stream", &(chunk("All of it") + reason + "\n\n"), false).await.error.is_none());
         let bare = r#"data: {"choices":[{"index":0,"finish_reason":"stop"}]}"#;
         assert!(answer("text/event-stream", &(chunk("All of it") + bare + "\n\n"), false).await.error.is_none(), "an end without an empty delta");
+        // Some gateways send every frame with both thinking names and an end, the unused ones empty.
+        let blank = r#"data: {"choices":[{"index":0,"delta":{"reasoning_content":"","reasoning":"hm"},"finish_reason":""}]}"#;
+        let agg = answer("text/event-stream", &(blank.to_string() + "\n\n" + &chunk("Half an")), false).await;
+        assert!(agg.reasoning == "hm" && agg.error.is_some(), "an empty end is no end");
         assert!(answer("text/event-stream", "", false).await.error.is_none(), "nothing at all is an empty reply, told apart later");
     }
 

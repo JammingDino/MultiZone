@@ -22,13 +22,13 @@ import { SlashMenu } from "./SlashMenu";
 import { SkillQueue } from "./SkillRuns";
 import { PromptHighlight, insertAtCaret, skillParts, usePromptTokens } from "./PromptHighlight";
 import { withAgentsCommand } from "@/lib/agentsMode";
+import { pastedPictures } from "@/lib/stagedFiles";
 import { commandsIn, withoutCommand } from "@/lib/promptTokens";
 import {
   appendTranscript,
   AttachError,
   AttachmentRow,
   AudioModeRow,
-  readFileAsDataUrl,
   useAttachments,
 } from "@/components/Chat/Attachments";
 import { resolveVisionCapable } from "@/lib/vision";
@@ -310,6 +310,7 @@ export function InputBar({ chatId, disabled, ref, notice }: InputBarProps) {
   // the transcript rides along as a hidden attachment part instead.
   const handover = useHandover(chatId); // what arrows on boards hand this chat with the next message
   const tray = useAttachments({
+    box: chatId,
     pdfAsText: ocrFallback,
     onTranscript: (t) => appendTranscript(setText, t),
     media: {
@@ -389,8 +390,11 @@ export function InputBar({ chatId, disabled, ref, notice }: InputBarProps) {
     return out;
   }
 
+  // As it is now: the first one went on asking for speech to text, or an older model's kind of file, after both had changed.
+  const trayRef = useRef(tray);
+  trayRef.current = tray;
   useImperativeHandle(ref, () => ({
-    addFiles: (files) => tray.addFiles(files),
+    addFiles: (files) => trayRef.current.addFiles(files),
     showDropOutcome: (notice, offers) => {
       setDropNotice(notice);
       if (offers.length) {
@@ -409,12 +413,23 @@ export function InputBar({ chatId, disabled, ref, notice }: InputBarProps) {
   }, [text]);
 
 
-  async function onSend(explicitText?: string) {
-    if (sending || disabled) return;
-    // A transcript still arriving would be dropped by a send that doesn't wait
-    // for it — the audio chip carries no content until then. Guarded here as
-    // well as on the button because Enter doesn't go through the button.
-    if (tray.transcribing) return;
+  // One press, one send: the mic, a mode switch or a research run is waited for before `sending` shows, and a second
+  // Enter in that time sent the message again.
+  const pressRef = useRef<object | null>(null);
+  async function press(run: (done: () => void) => Promise<void>) {
+    if (pressRef.current || sending || disabled) return;
+    const mine = (pressRef.current = {});
+    const done = () => { if (pressRef.current === mine) pressRef.current = null; };
+    try { await run(done); } finally { done(); }
+  }
+  const onSend = (explicitText?: string) => press((done) => send(done, explicitText));
+  const onQueue = () => press(queue);
+
+  async function send(done: () => void, explicitText?: string) {
+    // A transcript or a PDF still being read would be dropped by a send that
+    // doesn't wait for it — the chip carries no content until then. Guarded here
+    // as well as on the button because Enter doesn't go through the button.
+    if (tray.reading) return;
     // Send pressed mid-dictation means "send what I am saying": stop the mic,
     // wait for the transcript, and send that. `explicitText` is conversation
     // mode, which is already sending a transcript and must not stop the loop.
@@ -463,7 +478,7 @@ export function InputBar({ chatId, disabled, ref, notice }: InputBarProps) {
     }
 
     setSending(true);
-    const savedText = researched ? sourceText : planned ? withoutCommand(text, "plan") : text;
+    const savedText = sourceText; // the words just dictated included
     const savedPending = pending;
     let sentParts: InputPart[] = [];
     let sentOpts: { zoneId?: string | null; model?: string | null; clientId?: string } | undefined;
@@ -502,6 +517,7 @@ export function InputBar({ chatId, disabled, ref, notice }: InputBarProps) {
       setExpanded(false);
       tray.clear();
       setSending(false);
+      done();
       clearOverride();
 
       sentParts = parts;
@@ -539,8 +555,8 @@ export function InputBar({ chatId, disabled, ref, notice }: InputBarProps) {
    * can't ride along (the queue carries text), so the button is disabled while
    * any are staged rather than dropping them silently.
    */
-  async function onQueue() {
-    if (sending || disabled || pending.length > 0) return;
+  async function queue(done: () => void) {
+    if (pending.length > 0) return;
     const dictated = await dictation.finishForSend();
     let body = (dictated ?? text).trim();
     // Mid-turn too: the running turn re-reads the mode after each tool step.
@@ -558,6 +574,7 @@ export function InputBar({ chatId, disabled, ref, notice }: InputBarProps) {
       }
     }
     if (!body) return;
+    const words = body;
     if (ovAgents) body = withAgentsCommand(body, ovCompete);
     // Research starts a turn of its own: it waits for this one, and the
     // backend arms it when it is sent (`research::arm`).
@@ -573,9 +590,11 @@ export function InputBar({ chatId, disabled, ref, notice }: InputBarProps) {
       // The turn finished between the keystroke and the call — there is nothing
       // left to queue behind, so send it as an ordinary message.
       if (!accepted) {
-        await api.sendMessage(chatId, [{ type: "text", text: body }, ...skills]);
-        refreshChats();
+        setSending(false);
+        return await send(done, words);
       }
+      setOvAgents(false); // it went with this one
+      setOvCompete(false);
     } catch (e) {
       reportError("Couldn't hold the message for later. Try again")(e);
       setText((cur) => (cur.trim() ? cur : body));
@@ -585,36 +604,25 @@ export function InputBar({ chatId, disabled, ref, notice }: InputBarProps) {
   }
 
   // Send now on a held chip: the backend sends it, with the skill part it carried.
-  async function sendHeld(id: string, body: string) {
+  async function sendHeld(id: string) {
     try {
       await api.sendPendingMessage(chatId, id);
       refreshChats();
     } catch (e) {
+      // Its words stay on the chip, unless another window sent them: in the box as well they would go twice.
       reportError("Couldn't send the message")(e);
-      setText((cur) => (cur.trim() ? cur : body));
     }
   }
 
-  async function onPaste(e: React.ClipboardEvent<HTMLTextAreaElement>) {
+  function onPaste(e: React.ClipboardEvent<HTMLTextAreaElement>) {
     // A pasted path goes in as text, as it always did, and is also offered as
     // a grant once the desktop confirms it exists.
     const pastedText = e.clipboardData?.getData("text/plain");
     if (pastedText) pasteOffers.fromText(pastedText);
-    const items = e.clipboardData?.items;
-    if (!items) return;
-    const imageItems = Array.from(items).filter((it) => it.type.startsWith("image/"));
-    if (imageItems.length === 0) return;
+    const pictures = pastedPictures(e.clipboardData);
+    if (pictures.length === 0) return;
     e.preventDefault();
-    for (const item of imageItems) {
-      const file = item.getAsFile();
-      if (!file) continue;
-      const dataUrl = await readFileAsDataUrl(file);
-      const fileName = file.name && file.name !== "image.png" ? file.name : `pasted-${Date.now()}.png`;
-      tray.setPending((p) => [
-        ...p,
-        { id: crypto.randomUUID(), fileName, fileType: "image", payload: dataUrl },
-      ]);
-    }
+    void tray.addFiles(pictures);
   }
 
   return (
@@ -672,7 +680,7 @@ export function InputBar({ chatId, disabled, ref, notice }: InputBarProps) {
                 {q.mode === "steer" ? <CornerDownRight size={11} /> : <Clock size={11} />}
                 <span className="max-w-[17.5rem] truncate">{q.text || "A note from the app"}</span>
                 {q.held && (
-                  <button onClick={() => sendHeld(q.id, q.text)} className="shrink-0 font-medium underline hover:text-[var(--color-text)]">
+                  <button onClick={() => sendHeld(q.id)} className="shrink-0 font-medium underline hover:text-[var(--color-text)]">
                     Send now
                   </button>
                 )}
@@ -996,11 +1004,11 @@ export function InputBar({ chatId, disabled, ref, notice }: InputBarProps) {
             <button
               onClick={() => onSend()}
               disabled={
-                disabled || sending || tray.transcribing ||
+                disabled || sending || tray.reading ||
                 (text.trim() === "" && pending.length === 0 && !dictation.voiceRecording && !handover.h?.items.some((i) => i.state === "ready"))
               }
               className={`rounded p-1.5 ${PRIMARY_ACTION}`}
-              title={tray.transcribing ? "Waiting for the transcript…" : "Send"}
+              title={tray.transcribing ? "Waiting for the transcript…" : tray.reading ? "Reading the file…" : "Send"}
             >
               <Send size={16} />
             </button>

@@ -317,7 +317,7 @@ fn pdf_text(path: &std::path::Path) -> Option<String> {
     static READ: std::sync::LazyLock<std::sync::Mutex<Read>> = std::sync::LazyLock::new(Default::default);
     let meta = std::fs::metadata(path).ok().filter(|m| m.len() <= 50_000_000)?;
     // Asked every time: a file that has since become off limits must not be served from here.
-    if crate::own_data::refuse(path).is_some() || crate::key_guard::shut(path) {
+    if knowledge::off_limits(path) {
         return None;
     }
     let version = (meta.modified().ok(), meta.len());
@@ -971,13 +971,10 @@ pub async fn search(db: &SqlitePool, http: &reqwest::Client, q: &Query) -> AppRe
         let mut named: Vec<i64> = if stems.is_empty() {
             Vec::new()
         } else {
-            let sql = format!(
-                "{} SELECT MIN(rid) FROM shown WHERE kind = 'chat'
-                    AND NOT EXISTS (SELECT 1 FROM json_each(?5) WHERE instr(lower(title), value) = 0)
-                  GROUP BY source_id ORDER BY MAX(at) DESC LIMIT ?6",
-                src_sql()
-            );
-            sqlx::query_scalar(&sql).bind(&kinds).bind(q.from).bind(q.to).bind(&project).bind(serde_json::to_string(&stems).unwrap_or_default()).bind(DEPTH).fetch_all(db).await?
+            let sql = format!("{} SELECT MIN(rid), title FROM shown WHERE kind = 'chat' GROUP BY source_id ORDER BY MAX(at) DESC", src_sql());
+            let titles: Vec<(i64, String)> = sqlx::query_as(&sql).bind(&kinds).bind(q.from).bind(q.to).bind(&project).fetch_all(db).await?;
+            // Matched here, not in SQL: SQLite's lower() leaves É as it is.
+            titles.into_iter().filter(|(_, t)| { let t = t.to_lowercase(); stems.iter().all(|s| t.contains(s)) }).map(|(rid, _)| rid).take(DEPTH as usize).collect()
         };
         let first: std::collections::HashSet<i64> = named.iter().copied().collect();
         named.extend(found.into_iter().filter(|r| !first.contains(r)));
@@ -1212,14 +1209,6 @@ async fn extract_model(db: &SqlitePool, s: &Setting, chat_id: &str) -> AppResult
     Ok((provider.id, model))
 }
 
-#[derive(Debug, Deserialize)]
-struct RawFact {
-    kind: String,
-    text: String,
-    #[serde(default, rename = "ref")]
-    reference: Option<i64>,
-}
-
 /// The facts in a model's answer: the JSON list in it, kinds checked, refs
 /// kept only when they name a message.
 pub fn parse_facts(answer: &str, messages: usize) -> Vec<(String, String, Option<usize>)> {
@@ -1227,12 +1216,13 @@ pub fn parse_facts(answer: &str, messages: usize) -> Vec<(String, String, Option
     if b < a {
         return Vec::new();
     }
-    let raw: Vec<RawFact> = serde_json::from_str(&answer[a..=b]).unwrap_or_default();
-    raw.into_iter()
-        .filter(|f| (f.kind == "decision" || f.kind == "todo") && !f.text.trim().is_empty())
-        .map(|f| {
-            let r = f.reference.filter(|n| *n >= 1 && (*n as usize) <= messages).map(|n| n as usize - 1);
-            (f.kind, f.text.trim().chars().take(400).collect(), r)
+    // One by one: a single odd entry must not lose the rest.
+    let raw: Vec<Value> = serde_json::from_str(&answer[a..=b]).unwrap_or_default();
+    raw.iter()
+        .filter_map(|f| {
+            let (kind, text) = (f["kind"].as_str()?, f["text"].as_str()?.trim());
+            let r = f["ref"].as_i64().filter(|n| *n >= 1 && (*n as usize) <= messages).map(|n| n as usize - 1);
+            (matches!(kind, "decision" | "todo") && !text.is_empty()).then(|| (kind.to_string(), text.chars().take(400).collect(), r))
         })
         .collect()
 }
@@ -1340,10 +1330,25 @@ pub async fn extract_chat(db: &SqlitePool, http: &reqwest::Client, s: &Setting, 
     }
     let (pid, model) = extract_model(db, s, chat_id).await?;
     let answer = complete(db, http, &pid, &model, EXTRACT_PROMPT, transcript).await?;
+    // Nothing readable (an empty answer, one cut off): what was found before stands, rather than be wiped.
+    let json = answer.find(['{', '[']).zip(answer.rfind(['}', ']'])).filter(|(a, b)| a < b);
+    if !json.is_some_and(|(a, b)| serde_json::from_str::<Value>(&answer[a..=b]).is_ok()) {
+        tracing::warn!("brain: the answer about {chat_id} could not be read");
+        return Ok(0);
+    }
     let all = parse_answer(&answer, shown.len());
     let found = all.facts;
+    let read = serde_json::to_string(&shown.iter().map(|m| &m.0).collect::<Vec<_>>())?;
     let mut tx = db.begin_with(crate::db::WRITE).await?;
-    sqlx::query("DELETE FROM brain_facts WHERE chat_id = ?1").bind(chat_id).execute(&mut *tx).await?;
+    // Only what came from the messages just read is replaced: a long chat's early decisions are not in them.
+    sqlx::query(
+        "DELETE FROM brain_facts WHERE chat_id = ?1 AND (message_id IS NULL OR message_id IN (SELECT value FROM json_each(?2))
+            OR message_id NOT IN (SELECT id FROM messages WHERE chat_id = ?1))",
+    )
+    .bind(chat_id)
+    .bind(&read)
+    .execute(&mut *tx)
+    .await?;
     for (kind, text, r) in &found {
         let m = r.map(|i| &shown[i]).unwrap_or(&shown[shown.len() - 1]);
         sqlx::query("INSERT INTO brain_facts (id, kind, text, chat_id, message_id, at, created_at) VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7)")
@@ -1371,7 +1376,7 @@ pub async fn extract_chat(db: &SqlitePool, http: &reqwest::Client, s: &Setting, 
     }
     people.extend(all.people.into_iter().map(|(n, r)| (n, at(r))));
     let topics: Vec<crate::brain_people::Found> = all.topics.into_iter().map(|(n, r)| (n, at(r))).collect();
-    crate::brain_people::store_chat(db, chat_id, &people, &topics).await?;
+    crate::brain_people::store_chat(db, chat_id, &read, &people, &topics).await?;
     Ok(found.len())
 }
 
@@ -2090,6 +2095,54 @@ mod tests {
         assert_eq!(a["sources"][0]["ref"], "a-m1");
         set_optout(&db, "chat", "a", true).await.unwrap();
         assert!(facts(&db, None, None).await.unwrap().is_empty(), "leaving a chat out takes its facts with it");
+    }
+
+    #[tokio::test]
+    async fn reading_a_long_chat_again_keeps_what_its_early_messages_decided() {
+        let db = db().await;
+        let answer = std::sync::Arc::new(std::sync::Mutex::new(String::new()));
+        let says = answer.clone();
+        let app = axum::Router::new().route("/v1/chat/completions", axum::routing::post(move || async move {
+            axum::Json(json!({ "choices": [{ "index": 0, "message": { "role": "assistant", "content": *says.lock().unwrap() } }] }))
+        }));
+        let l = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+        model_at(&db, l.local_addr().unwrap().port()).await;
+        tokio::spawn(async move { axum::serve(l, app).await.unwrap() });
+        let (http, s) = (reqwest::Client::new(), Setting { extract_provider_id: Some("p".into()), extract_model: Some("m".into()), ..Default::default() });
+        let texts = || async { sqlx::query_scalar::<_, String>("SELECT text FROM brain_facts ORDER BY at").fetch_all(&db).await.unwrap() };
+        let people = || async { sqlx::query_scalar::<_, i64>("SELECT COUNT(*) FROM brain_mentions").fetch_one(&db).await.unwrap() };
+
+        chat(&db, "c", "Shed", None, &[("user", "Sam Reed says paint it blue")]).await;
+        // One entry without its text does not lose the other.
+        *answer.lock().unwrap() = json!({ "facts": [{ "kind": "todo" }, { "kind": "decision", "text": "Paint it blue", "ref": 1 }], "people": [{ "name": "Sam Reed", "ref": 1 }], "topics": [] }).to_string();
+        extract_chat(&db, &http, &s, "c").await.unwrap();
+        assert_eq!((texts().await, people().await), (vec!["Paint it blue".to_string()], 1));
+        // The chat grows past what one reading holds.
+        sqlx::query("INSERT INTO messages (id, chat_id, role, content, created_at) VALUES ('late', 'c', 'user', ?1, 9000)")
+            .bind(json!([{ "type": "text", "text": "z".repeat(EXTRACT_CHARS) }]).to_string()).execute(&db).await.unwrap();
+        *answer.lock().unwrap() = json!({ "facts": [{ "kind": "decision", "text": "Two shelves", "ref": 1 }], "people": [], "topics": [] }).to_string();
+        for _ in 0..2 {
+            extract_chat(&db, &http, &s, "c").await.unwrap();
+            assert_eq!((texts().await, people().await), (vec!["Paint it blue".to_string(), "Two shelves".into()], 1), "the early one stands, the read one is replaced");
+        }
+        for cut in ["", "{\"facts\": [{\"kind\": \"decision\", \"te"] {
+            *answer.lock().unwrap() = cut.into();
+            extract_chat(&db, &http, &s, "c").await.unwrap();
+            assert_eq!(texts().await.len(), 2, "an answer that can't be read wipes nothing");
+        }
+        *answer.lock().unwrap() = "[]".into();
+        extract_chat(&db, &http, &s, "c").await.unwrap();
+        assert_eq!(texts().await, ["Paint it blue"], "none left in what was read");
+    }
+
+    #[tokio::test]
+    async fn a_title_is_found_whatever_the_case_of_its_accented_letters() {
+        let db = db().await;
+        chat(&db, "c", "ÉCOLE d'été", None, &[("user", "nothing about it")]).await;
+        ensure_project(&db).await.unwrap();
+        index_one(&db, &None, "chat", "c").await.unwrap();
+        let hits = search(&db, &reqwest::Client::new(), &Query { q: "école".into(), ..Default::default() }).await.unwrap();
+        assert_eq!(hits.len(), 1);
     }
 
     #[test]
