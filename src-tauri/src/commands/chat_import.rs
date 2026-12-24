@@ -248,9 +248,9 @@ fn blocks_text(content: &Value, kinds: &[&str]) -> String {
 }
 
 /// What the user wrote of a session's message: without the blocks the tool put before it (slash-command echoes, the file open in
-/// the editor, the environment), which are tags no web page has: `<command-name>`, `<ide_opened_file>`, `<environment_context>`.
+/// the editor, the environment): `<command-name>`, `<ide_opened_file>`, `<environment_context>`. A web page's own `<my-button>` is the user's.
 fn own_words(body: &str) -> &str {
-    static OPEN: LazyLock<Regex> = LazyLock::new(|| Regex::new(r"^<([A-Za-z]+[-_][\w-]*|skill)(?:\s[^>]*)?>").unwrap());
+    static OPEN: LazyLock<Regex> = LazyLock::new(|| Regex::new(r"^<([A-Za-z]+_[\w-]*|(?:command|local-command|bash|system|task|user-prompt|user-memory|ide|teammate|agent|fork|persisted)-[\w-]+|skill)(?:\s[^>]*)?>").unwrap());
     let mut rest = body.trim();
     while let Some(tag) = OPEN.captures(rest) {
         let end = format!("</{}>", &tag[1]);
@@ -578,13 +578,14 @@ mod tests {
         let line = |text: &str| json!({ "type": "user", "sessionId": "s", "message": { "content": text } }).to_string();
         let said = [
             "<Button> doesn't render",
+            "<my-button>x</my-button> is blank",
             "<ide_opened_file>The user opened a.ts</ide_opened_file>\n\nfix this",
             "<command-name>/clear</command-name>\n<command-args></command-args>",
             "<system-reminder>cut off",
         ].map(|t| line(t)).join("\n");
         let chat = parse_claude_code(&said, "f").remove(0);
         let texts: Vec<&str> = chat.messages.iter().filter_map(|m| match &m.parts[0] { ContentPart::Text { text } => Some(text.as_str()), _ => None }).collect();
-        assert_eq!(texts, ["<Button> doesn't render", "fix this"]);
+        assert_eq!(texts, ["<Button> doesn't render", "<my-button>x</my-button> is blank", "fix this"]);
     }
 
     #[test]
