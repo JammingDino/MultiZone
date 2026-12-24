@@ -554,7 +554,7 @@ mod tests {
         // The cut keeps the last MAX_RETURN_CHARS characters: put the value across it.
         let tail = "x".repeat(crate::tools::shell::MAX_RETURN_CHARS - 5);
         let text = format!("{}hunter2-xyz{tail}", "a".repeat(100));
-        let (kept, file) = scope(s, async { crate::tools::shell::spill(&text, "secret-test") }).await;
+        let (kept, file) = scope(s, async { crate::tools::shell::spill(&text, "secret-test", Some("secret-t")) }).await;
         assert!(!kept.contains("2-xyz") && !kept.contains("hunter"), "no half value at the edge");
         let parked = std::fs::read_to_string(file.expect("parked").unwrap()).unwrap();
         assert!(parked.contains("<secret:DEMO>") && !parked.contains("hunter2"), "the parked file is redacted too");
@@ -564,7 +564,7 @@ mod tests {
     async fn a_result_cut_in_the_middle_hides_a_value_split_by_the_cut() {
         let half = crate::tools::shell::MAX_RETURN_CHARS / 2;
         let text = format!("{}hunter2-xyz{}", "a".repeat(half - 5), "b".repeat(half * 3));
-        let out = scope(Arc::new(set()), async { crate::mcp::fit(text, "secret-test") }).await;
+        let out = scope(Arc::new(set()), async { crate::mcp::fit(text, "secret-test", "secret-t") }).await;
         let _ = std::fs::remove_file(out.split("saved to ").nth(1).and_then(|r| r.split(';').next()).unwrap());
         assert!(!out.contains("hunte"), "{}", &out[half - 20..half + 40]);
     }

@@ -975,6 +975,7 @@ async fn ocr_language(db: &SqlitePool) -> String {
 /// so which model) is now answering.
 async fn inject_global_tool_config(zone_config: &mut Value, db: &SqlitePool, model: &str, chat_id: &str, sandbox: crate::sandbox::Run) {
     inject_grants(zone_config, db, chat_id).await;
+    crate::tools::outputs::allow(zone_config, db, chat_id).await;
     // The shell sandbox, decided per zone: a zone switch can change it.
     let app_mode = app_settings_str(db, "shellSandbox").await;
     let on = crate::sandbox::decide(zone_config.get("shell_sandbox").and_then(Value::as_str), app_mode.as_deref(), sandbox);

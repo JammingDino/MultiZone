@@ -1153,6 +1153,7 @@ pub async fn after_delete(db: &sqlx::SqlitePool, id: &str) {
     // deleted chat's log has to be swept explicitly rather than cascading.
     crate::events::clear(db, &id).await.ok();
     crate::plans::delete_for_chat(db, &id).await;
+    crate::tools::outputs::remove(&id);
     // A chat's own memories are part of it, as sync already has it.
     sqlx::query("DELETE FROM memories WHERE scope = 'chat' AND scope_id = ?1").bind(&id).execute(db).await.ok();
     if let Err(e) = crate::checkpoints::forget_deleted_chats(db).await {

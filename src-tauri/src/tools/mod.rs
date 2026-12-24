@@ -6,6 +6,7 @@ pub mod smart_fetch;
 pub mod smart_crawl;
 pub mod code_exec;
 pub mod filesystem;
+pub mod outputs;
 pub mod render_graph;
 pub mod ask_user;
 pub mod tags;
@@ -655,6 +656,10 @@ pub async fn dispatch(
         return Ok(serde_json::json!({ "error": format!("`{name}` needs a computer; this is the phone app on its own.") }).to_string());
     }
     let args: Value = serde_json::from_str(arguments).unwrap_or(Value::Null);
+    // Again for each call: a sub-agent started this turn has results to read too.
+    let mut zone_config = zone_config.clone();
+    outputs::allow(&mut zone_config, db, chat_id).await;
+    let zone_config = &zone_config;
 
     // Places with saved keys, and folders this run wasn't given (`key_guard`): the turn loop asked the user, or
     // refused; whatever still needs their yes here has none.
@@ -744,7 +749,7 @@ async fn dispatch_inner(
             .get("vision_capable")
             .and_then(Value::as_bool)
             .unwrap_or(true);
-        return match crate::mcp::manager().call(name, call_args, can_see).await {
+        return match crate::mcp::manager().call(name, call_args, can_see, chat_id).await {
             // A failed request quotes the server's address, which may hold its key.
             Err(e) => Err(crate::error::AppError::Other(crate::api::credentials::hide(db, e.to_string()).await?)),
             ok => ok,

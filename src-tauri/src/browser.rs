@@ -2101,7 +2101,7 @@ fn closed_page(url: &str) -> Option<String> {
     let p = crate::own_data::file_url(url)?;
     crate::own_data::refuse(&p).or_else(|| {
         sensitive(&crate::own_data::real(&p), Some(&crate::secret_places::home()), None).map(|why| format!("{} is {why}, so the browser doesn't open it", p.display()))
-    })
+    }).or_else(|| crate::tools::outputs::within(&p).then(|| format!("{} is a chat's saved output: `read` opens this chat's own", p.display())))
 }
 
 const KEY_PLACE: &str = "a credentials location (~/.ssh, ~/.aws, keychains, browser profiles and the like)";

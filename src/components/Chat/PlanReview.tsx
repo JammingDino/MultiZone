@@ -100,13 +100,17 @@ export function PlanReview({
   // The same plan's steps changing (an edit saved here or in the strip) only
   // refreshes them: the reader keeps their place (4 Dec plan-mode run).
   useEffect(() => {
+    setSteps(original);
     setEditingId(null);
     setCursorId(original[0]?.id ?? null);
     // The steps first, not Context (BU 5): the steps are what is being
     // decided; Context stays a click away in the rail.
     setOnContext(false);
   }, [plan.id]); // eslint-disable-line react-hooks/exhaustive-deps
-  useEffect(() => setSteps(original), [original]);
+  // An edit made just before is still being saved when the next step is opened: its answer leaves the open fields alone.
+  useEffect(() => {
+    if (!editingId) setSteps(original);
+  }, [original]); // eslint-disable-line react-hooks/exhaustive-deps
 
   // Edits are saved to the plan as they are made, as the strip's are, so every
   // way of approving it ("Approve" in the strip, "go ahead" in the composer)
@@ -687,7 +691,8 @@ function StepEditor({
       />
       <div className="flex items-center gap-2">
         <input
-          value={step.files?.join(", ") ?? ""}
+          // Not `value`: the list drops an empty last name, and with it the comma just typed.
+          defaultValue={step.files?.join(", ") ?? ""}
           placeholder="Files (comma separated)"
           onChange={(e) =>
             onChange({

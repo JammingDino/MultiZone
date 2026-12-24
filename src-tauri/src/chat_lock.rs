@@ -369,6 +369,9 @@ pub fn start_sealer(app: AppHandle) {
         loop {
             let state = app.state::<AppState>();
             seal_closed_with(&state.db, async { state.active_streams.read().await.keys().cloned().collect() }).await;
+            if let Err(e) = crate::tools::outputs::sweep(&state.db, crate::tools::outputs::root()).await {
+                tracing::warn!("could not look for deleted chats' saved outputs: {e}");
+            }
             let _ = tokio::time::timeout(SWEEP_EVERY, KICK.notified()).await;
         }
     });
@@ -1680,6 +1683,7 @@ mod tests {
                 .bind(id).bind(msg).bind(chat).bind(name).bind(path).bind(content)
                 .execute(&db).await.unwrap();
         }
+        crate::tools::outputs::keep(Some(&sub), "out", &format!("{SECRET_WORD} log")).unwrap();
         // The rows elsewhere that quote it: a plan with its Markdown copy, a
         // research run, a memory kept in the sub-agent and a project topic
         // remembered in the branch; and a global memory that quotes nothing.
@@ -1731,7 +1735,8 @@ mod tests {
             .map(|f| (f.to_string_lossy().to_string(), std::fs::read_to_string(&f).unwrap()))
             .collect();
         docs.sort();
-        format!("{chats:?}\n{msgs:?}\n{atts:?}\n{files:?}\n{plans:?}\n{runs:?}\n{mems:?}\n{docs:?}")
+        let kept: Vec<String> = chats.iter().flat_map(|c| crate::tools::outputs::files(&c.0)).map(|f| String::from_utf8_lossy(&std::fs::read(f).unwrap()).into()).collect();
+        format!("{chats:?}\n{msgs:?}\n{atts:?}\n{files:?}\n{plans:?}\n{runs:?}\n{mems:?}\n{docs:?}\n{kept:?}")
     }
 
     async fn fts_hits(db: &SqlitePool) -> i64 {
@@ -1931,6 +1936,21 @@ mod tests {
             assert!(clear(), "{id} has it open");
             close_everywhere(id);
         }
+        let _ = std::fs::remove_dir_all(dir);
+    }
+
+    /// What a crash left half decrypted beside a file does not stay in the clear.
+    #[tokio::test]
+    async fn a_half_written_copy_is_gone_once_the_chat_is_encrypted() {
+        let (db, dir) = enc_pool("left").await;
+        set_app_password(&db, None, Some("app-pw".into())).await.unwrap();
+        lock_with_app_password(&db, "left").await.unwrap();
+        seal_closed(&db, &HashSet::new()).await;
+        let half = std::path::PathBuf::from(format!("{}.mzlock-tmp", crate::tools::outputs::files("left-sub")[0].display()));
+        std::fs::write(&half, SECRET_WORD).unwrap();
+        seal_closed(&db, &HashSet::new()).await;
+        assert!(!half.exists());
+        crate::tools::outputs::remove("left-sub");
         let _ = std::fs::remove_dir_all(dir);
     }
 

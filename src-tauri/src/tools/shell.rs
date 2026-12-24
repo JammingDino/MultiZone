@@ -78,28 +78,22 @@ pub fn definition() -> Tool {
     }
 }
 
-/// Where spilled output lives. Always inside the file tools' allowed roots
-/// (`filesystem::allowed_roots`), so the model can `read` what it was sent
-/// the path of.
-pub fn spill_dir() -> std::path::PathBuf {
+/// Where versions before 0.23.14 saved long output ([`super::outputs`] has it now). Still one of the file tools' allowed roots
+/// (`filesystem::allowed_roots`), so an older message's path opens for as long as its file is there.
+pub fn old_spill_dir() -> std::path::PathBuf {
     std::env::temp_dir().join("multizone-bash-output")
 }
 
-/// Keep the tail of a long output and park the whole thing on disk. Returns
+/// Keep the tail of a long output and park the whole thing on disk, with its chat. Returns
 /// what to send and, when cut, where the rest is (or why it could not be kept).
-pub(crate) fn spill(text: &str, tag: &str) -> (String, Option<std::io::Result<String>>) {
+pub(crate) fn spill(text: &str, tag: &str, chat: Option<&str>) -> (String, Option<std::io::Result<String>>) {
     // Before the cut and the file: a value split by the cut, or parked on disk, stays hidden.
     let text = &crate::secrets::redact_active(text);
     let n = text.chars().count();
     if n <= MAX_RETURN_CHARS {
         return (text.to_string(), None);
     }
-    let dir = spill_dir();
-    // The id: two chats' outputs of one millisecond are two files.
-    let path = dir.join(format!("{tag}-{}-{}.txt", chrono::Utc::now().timestamp_millis(), &crate::commands::new_id()[..8]));
-    let saved = std::fs::create_dir_all(&dir)
-        .and_then(|_| std::fs::write(&path, text))
-        .map(|_| path.to_string_lossy().to_string());
+    let saved = super::outputs::keep(chat, tag, text);
     let tail: String = text.chars().skip(n - MAX_RETURN_CHARS).collect();
     (tail, Some(saved))
 }
@@ -136,6 +130,7 @@ pub fn take_stopped_for(chat_id: &str, tool: &str) -> Option<Value> {
 /// Parks the output so far when the call is dropped before it returns.
 struct Unfinished {
     chat: Option<String>,
+    keep: Option<String>,
     out: Arc<Mutex<Vec<u8>>>,
     err: Arc<Mutex<Vec<u8>>>,
 }
@@ -144,7 +139,7 @@ impl Drop for Unfinished {
         let Some(chat) = self.chat.take() else { return };
         let text = |b: &Arc<Mutex<Vec<u8>>>| String::from_utf8_lossy(&b.lock().unwrap_or_else(|e| e.into_inner())).into_owned();
         let mut v = json!({});
-        put_output(&mut v, &text(&self.out), &text(&self.err));
+        put_output(&mut v, &text(&self.out), &text(&self.err), self.keep.as_deref());
         stopped().lock().unwrap_or_else(|e| e.into_inner()).insert(chat, v);
     }
 }
@@ -263,7 +258,8 @@ pub async fn run(args: &Value, zone_config: &Value, project_dir: Option<&str>, c
         let _ = err_reader.await;
     };
     let taken = |b: &Arc<Mutex<Vec<u8>>>| String::from_utf8_lossy(&b.lock().unwrap_or_else(|e| e.into_inner())).into_owned();
-    let mut unfinished = Unfinished { chat: chat_id.map(str::to_string), out: out_buf.clone(), err: err_buf.clone() };
+    let keep = super::outputs::own(zone_config);
+    let mut unfinished = Unfinished { chat: chat_id.map(str::to_string), keep: keep.map(str::to_string), out: out_buf.clone(), err: err_buf.clone() };
 
     let result = match timeout_at(deadline, child.wait()).await {
         Ok(Ok(status)) => {
@@ -273,7 +269,7 @@ pub async fn run(args: &Value, zone_config: &Value, project_dir: Option<&str>, c
             // command left running in the background can hold them open.
             let _ = timeout_at(deadline, readers).await;
             let mut v = json!({ "exit_code": status.code() });
-            put_output(&mut v, &taken(&out_buf), &taken(&err_buf));
+            put_output(&mut v, &taken(&out_buf), &taken(&err_buf), keep);
             crate::sandbox::annotate(&mut v, sandboxed, project);
             Ok(v.to_string())
         }
@@ -290,7 +286,7 @@ pub async fn run(args: &Value, zone_config: &Value, project_dir: Option<&str>, c
                     _ => format!("It was stopped; what it printed so far is below. If it needs longer, run it again with `timeout` (up to {}s: the app setting bashMaxTimeoutSecs, in Settings → Runs, where 0 is no limit).", cap.max(zone_secs.unwrap_or(0))),
                 },
             });
-            put_output(&mut v, &taken(&out_buf), &taken(&err_buf));
+            put_output(&mut v, &taken(&out_buf), &taken(&err_buf), keep);
             crate::sandbox::annotate(&mut v, sandboxed, project);
             Ok(v.to_string())
         }
@@ -370,9 +366,9 @@ pub(super) async fn output_of(mut child: tokio::process::Child) -> std::io::Resu
 
 /// stdout and stderr into the result, long ones cut to their tail with the
 /// whole text parked on disk.
-fn put_output(v: &mut Value, stdout: &str, stderr: &str) {
-    let (stdout, out_file) = spill(stdout, "out");
-    let (stderr, err_file) = spill(stderr, "err");
+fn put_output(v: &mut Value, stdout: &str, stderr: &str, chat: Option<&str>) {
+    let (stdout, out_file) = spill(stdout, "out", chat);
+    let (stderr, err_file) = spill(stderr, "err", chat);
     v["stdout"] = json!(stdout);
     v["stderr"] = json!(stderr);
     if out_file.is_some() || err_file.is_some() {
@@ -473,12 +469,12 @@ mod tests {
 
     #[test]
     fn short_output_is_returned_whole_and_long_output_keeps_its_tail() {
-        let (kept, file) = spill("hello", "t");
+        let (kept, file) = spill("hello", "t", Some("shell-t"));
         assert_eq!(kept, "hello");
         assert!(file.is_none());
 
         let long: String = (0..(MAX_RETURN_CHARS + 500)).map(|i| char::from(b'a' + (i % 26) as u8)).collect();
-        let (kept, file) = spill(&long, "t");
+        let (kept, file) = spill(&long, "t", Some("shell-t"));
         assert_eq!(kept.chars().count(), MAX_RETURN_CHARS);
         assert!(long.ends_with(&kept), "the tail is what survives");
         let path = file.expect("the whole output is parked on disk").unwrap();
@@ -489,7 +485,7 @@ mod tests {
     /// Two chats' long outputs in one millisecond: the second replaced the first, and one chat read the other's.
     #[test]
     fn two_long_outputs_at_once_are_two_files() {
-        let files: Vec<String> = (0..50).map(|i| spill(&format!("{i:>width$}", width = MAX_RETURN_CHARS + 1), "twice").1.unwrap().unwrap()).collect();
+        let files: Vec<String> = (0..50).map(|i| spill(&format!("{i:>width$}", width = MAX_RETURN_CHARS + 1), "twice", Some("shell-t")).1.unwrap().unwrap()).collect();
         let kept: Vec<String> = files.iter().map(|f| std::fs::read_to_string(f).unwrap().trim().to_string()).collect();
         files.iter().for_each(|f| drop(std::fs::remove_file(f)));
         assert_eq!(kept, (0..50).map(|i| i.to_string()).collect::<Vec<_>>());
@@ -498,7 +494,7 @@ mod tests {
     /// With no room to park it, a cut output says it was cut.
     #[test]
     fn an_output_cut_with_no_room_to_keep_it_says_so() {
-        let (kept, file) = spill(&"x".repeat(MAX_RETURN_CHARS + 1), "no-such-folder/out");
+        let (kept, file) = spill(&"x".repeat(MAX_RETURN_CHARS + 1), "no-such-folder/out", Some("shell-t"));
         assert_eq!(kept.len(), MAX_RETURN_CHARS);
         assert!(file.expect("it was cut").is_err());
     }
@@ -696,7 +692,7 @@ mod tests {
     #[tokio::test]
     async fn endless_output_is_cut_and_says_so() {
         let args = json!({ "command": "yes 0123456789 | head -c 150000000; echo; echo the end" });
-        let v: Value = serde_json::from_str(&run(&args, &Value::Null, None, None).await.unwrap()).unwrap();
+        let v: Value = serde_json::from_str(&run(&args, &json!({ crate::tools::outputs::CHATS_KEY: ["shell-t"] }), None, None).await.unwrap()).unwrap();
         let file = v["stdout_file"].as_str().unwrap();
         let (size, text) = (std::fs::metadata(file).unwrap().len(), std::fs::read_to_string(file).unwrap());
         let _ = std::fs::remove_file(file);

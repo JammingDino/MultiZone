@@ -2859,7 +2859,7 @@ async fn agent_place_check(db: &sqlx::SqlitePool, agent: &Option<axum::Extension
         return Ok(());
     }
     let p = crate::own_data::real(std::path::Path::new(&crate::grants::clean_input(path)));
-    if crate::grants::within_known_roots(db, &crate::grants::strip_verbatim(&p)).await? {
+    if !crate::tools::outputs::within(&p) && crate::grants::within_known_roots(db, &crate::grants::strip_verbatim(&p)).await? {
         return Ok(());
     }
     Err(ApiError(crate::error::AppError::Invalid(format!("{path} is outside every folder a chat was given and every project; for the chat's own folder use the `read`, `glob` and `grep` tools"))))

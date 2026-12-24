@@ -170,7 +170,7 @@ fn file_len(path: &Path) -> u64 {
 
 /// What is indexed, an agent can search.
 pub(crate) fn off_limits(path: &Path) -> bool {
-    crate::own_data::refuse(path).is_some() || crate::key_guard::shut(path)
+    crate::own_data::refuse(path).is_some() || crate::key_guard::shut(path) || crate::tools::outputs::within(path)
 }
 
 /// Another program has the file open for itself (Windows refuses the read): it is there, only not to be read now.

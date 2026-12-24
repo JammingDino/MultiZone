@@ -474,6 +474,7 @@ pub async fn reset_database(
     if state.attachments_dir.exists() {
         let _ = std::fs::remove_dir_all(&state.attachments_dir);
     }
+    let _ = std::fs::remove_dir_all(crate::tools::outputs::root());
     // Drop the installer-safe settings backup too, so the reset is a true fresh
     // start and isn't silently undone by restore-on-launch.
     if state.settings_backup_path.exists() {

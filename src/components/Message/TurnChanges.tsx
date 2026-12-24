@@ -1,4 +1,4 @@
-import { useState } from "react";
+import { useEffect, useState } from "react";
 import { useKept } from "@/lib/kept";
 import {
   FilePlus2,
@@ -276,25 +276,23 @@ function FileRow({
   const [diffError, setDiffError] = useState<string | null>(null);
   const [why, setWhy] = useState(false); // a finger has no hover: a press shows the reason
 
-  async function toggleDiff() {
-    if (!turnId) return;
-    const next = !showDiff;
-    setShowDiff(next);
-    if (next && !diff) {
-      try {
-        setDiff(await turnChangeDiff(chatId, turnId, file.path));
-      } catch (e) {
-        setDiffError(errorText(e));
-      }
-    }
-  }
+  // Read at each opening, and again when the file's row changes: a diff kept from before showed the file as it was then.
+  useEffect(() => {
+    if (!showDiff || !turnId) return;
+    let stale = false;
+    turnChangeDiff(chatId, turnId, file.path).then(
+      (d) => { if (!stale) { setDiff(d); setDiffError(null); } },
+      (e) => { if (!stale) { setDiff(null); setDiffError(errorText(e)); } },
+    );
+    return () => { stale = true; };
+  }, [showDiff, chatId, turnId, file.path, file.change, file.added, file.removed, checkpoint?.diverged]);
 
   return (
     <li>
       <div className="flex items-center gap-2 px-3 py-1.5">
         <Icon size={12} className="shrink-0 text-[var(--color-text-muted)]" />
         <button
-          onClick={() => void toggleDiff()}
+          onClick={() => setShowDiff((v) => !v)}
           disabled={!turnId}
           aria-expanded={turnId ? showDiff : undefined}
           className="group flex min-w-0 items-center gap-2 text-left coarse:min-h-11"

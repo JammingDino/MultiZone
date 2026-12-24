@@ -762,7 +762,8 @@ pub(crate) fn allowed_roots(zone_config: &Value, project_dir: Option<&str>) -> V
         }
     }
     // Output `bash` had to cut is parked here and the model is handed the path.
-    roots.push(super::shell::spill_dir());
+    roots.extend(super::outputs::roots(zone_config));
+    roots.push(super::shell::old_spill_dir());
     roots
 }
 
@@ -1601,6 +1602,10 @@ pub(crate) fn checked_path(
     if path.trim().is_empty() {
         return Err(json!({ "error": "a 'path' is required" }).to_string());
     }
+    // Whatever roots there are: a chat's saved outputs are its own.
+    if let Some(why) = readings(path, project_dir).iter().find_map(|p| super::outputs::refuse(p, zone_config)) {
+        return Err(json!({ "error": why }).to_string());
+    }
     let p = resolve_in_roots(path, &roots, project_dir)?;
     match crate::own_data::refuse(&p) {
         Some(why) => Err(json!({ "error": why }).to_string()),
@@ -1839,7 +1844,7 @@ pub async fn create_folder(
 /// real project from drowning in dependency and VCS noise.
 pub(crate) const SKIP_DIRS: &[&str] = &[
     ".git", "node_modules", "target", "dist", "build", ".next", ".venv",
-    "venv", "__pycache__", ".cache", ".svelte-kit",
+    "venv", "__pycache__", ".cache", ".svelte-kit", super::outputs::DIR,
 ];
 
 const MAX_WALK_ENTRIES: usize = 20_000;
@@ -1912,13 +1917,16 @@ pub(crate) fn search_root(
     }
     match args.get("path").and_then(|v| v.as_str()).map(str::trim) {
         Some(p) if !p.is_empty() => checked_path(p, zone_config, project_dir),
-        _ => Ok(project_dir
-            .filter(|d| !d.trim().is_empty())
-            .map(PathBuf::from)
-            .into_iter()
-            .chain(roots.iter().cloned())
-            .find(|r| r.is_dir())
-            .unwrap_or_else(|| roots[0].clone())),
+        _ => {
+            let root = project_dir
+                .filter(|d| !d.trim().is_empty())
+                .map(PathBuf::from)
+                .into_iter()
+                .chain(roots.iter().cloned())
+                .find(|r| r.is_dir())
+                .unwrap_or_else(|| roots[0].clone());
+            super::outputs::refuse(&root, zone_config).map_or(Ok(root), |why| Err(json!({ "error": why }).to_string()))
+        }
     }
 }
 
