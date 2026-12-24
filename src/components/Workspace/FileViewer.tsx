@@ -682,7 +682,7 @@ function PdfPreview({ path, name, version, zoom }: { path: string; name: string;
           className="min-w-0 flex-1 bg-transparent outline-none"
         />
         <span className="shrink-0 tabular-nums text-[var(--color-text-muted)]">
-          {find.trim() ? (hits.length ? `${at + 1} of ${hits.length}` : "No matches") : ""}
+          {find.trim() ? (hits.length ? `${at + 1} of ${hits.length}` : shown < doc.numPages ? `No matches in the first ${shown} pages` : "No matches") : ""}
         </span>
         <button type="button" aria-label="Previous match" disabled={!hits.length} onClick={() => step(-1)} className="rounded p-0.5 disabled:opacity-40"><ChevronUp size={12} /></button>
         <button type="button" aria-label="Next match" disabled={!hits.length} onClick={() => step(1)} className="rounded p-0.5 disabled:opacity-40"><ChevronDown size={12} /></button>

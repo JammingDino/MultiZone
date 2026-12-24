@@ -16,6 +16,8 @@
 }
 .dark .mz-code .mz-hl { --edge: rgb(0 0 0 / 0.6); } /* a shadow there too: the text's colour made it a glow */
 
+/* Some token names are also Tailwind classes (table in TOML and Markdown, block, outline): they broke the line there. */
+.mz-hl .token { display: inline; outline: none; }
 .mz-hl .comment { color: var(--color-text-muted); font-style: italic; }
 .mz-hl .prolog { color: var(--color-text-muted); }
 .mz-hl .cdata { color: var(--color-text-muted); }

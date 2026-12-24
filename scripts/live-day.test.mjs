@@ -58,3 +58,11 @@ test("an answer beside another zone's shows what it changed, with its Undo, as o
 test("a research card opened while the run moves on keeps the newer state, not the list's", () => {
   assert.match(src("components/Chat/ResearchStrip.tsx"), /onStream\([\s\S]*?listResearch\(chatId\)[\s\S]*?cur\.find\(\(c\) => c\.id === r\.id\) \?\? r/);
 });
+
+test("Find in a PDF longer than what is shown says how far it looked", () => {
+  assert.match(src("components/Workspace/FileViewer.tsx"), /shown < doc\.numPages \? `No matches in the first \$\{shown\} pages` : "No matches"/);
+});
+
+test("a code token named like a layout class (TOML's table) stays in its line", () => {
+  assert.match(src("components/Renderers/codeTokens.css"), /\.mz-hl \.token \{ display: inline;/);
+});
