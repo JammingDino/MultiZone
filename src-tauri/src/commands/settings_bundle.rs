@@ -130,7 +130,7 @@ fn keyless_server(s: &mut Value, here: Option<&crate::db::models::McpServer>) ->
     let kept = here.is_some_and(|here| keep_local_server(s, here));
     if TYPED.iter().any(|(k, _)| lacks_key(s, k)) {
         s["enabled"] = json!(false);
-        return Some("is switched off, as a key was left out of the file: put it where the command or address says [removed], then switch it on");
+        return Some("is switched off, as a key was left out of the file. In Settings → MCP, type your key over the word [removed] in its command or address, then switch it on");
     }
     kept.then_some("kept the command, address and variables here, as the file has others and not the values saved with them")
 }
@@ -713,7 +713,7 @@ pub async fn apply(app: &AppHandle, bundle: &Value) -> AppResult<ImportResult> {
             if here.is_some_and(|(url, key)| keep_local_key(&mut p, &url, key)) {
                 r.failures.push(format!("{}: kept the address here, as the file has another one and no API key for it", label("provider", &p)));
             } else if lacks_key(&p, "baseUrl") {
-                r.failures.push(format!("{}: a key was left out of the file: put it where the address says [removed]", label("provider", &p)));
+                r.failures.push(format!("{}: a key was left out of the file. In Settings → Providers, type your key over the word [removed] in its address", label("provider", &p)));
             }
         }
         let out = match from(p) {

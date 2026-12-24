@@ -5,6 +5,7 @@ import type { Step } from "@/lib/grouping";
 import { analyzeToolStep, stepLabel, pastTense, summarizeRun, redoneKeys } from "@/lib/stepSummary";
 import { StepBlock, ToolStepVisual } from "./StepBlock";
 import { useApp } from "@/store/app";
+import { useAppWords } from "@/lib/useAppWords";
 import { missingConnection } from "@/lib/connect";
 import { openConnections } from "@/lib/connections";
 
@@ -62,10 +63,12 @@ export function ActivityRail({
   const redone = useMemo(() => redoneKeys(steps), [steps]);
 
   const issues = errors + warnings;
+  // A change to the app says what it does in the approval's own words, not the route it calls.
+  const words = useAppWords(current.kind === "tool" ? current.toolCall : null, chatId);
   const label = active
-    ? stepLabel(current)
+    ? words ?? stepLabel(current)
     : steps.length === 1
-      ? errors ? stepLabel(current) : pastTense(stepLabel(current)) // "Edited file" says it was done
+      ? words ?? (errors ? stepLabel(current) : pastTense(stepLabel(current))) // "Edited file" says it was done
       : `Worked through ${steps.length} steps`;
 
   /**

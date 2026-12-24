@@ -334,6 +334,15 @@ export function HomeScreen() {
   const setResearchArmed = (on: boolean) => setStart(on ? "research" : "chat");
   const chatLike = startKind === "chat" || startKind === "research" || startKind === "side";
   // Side by side: the models that answer stand in for the zone.
+  // A zone deleted while picked here would still be counted, and sent to.
+  useEffect(() => {
+    const keep = (s: Set<string>) => {
+      const left = [...s].filter((id) => zones.some((z) => z.id === id));
+      return left.length === s.size ? s : new Set(left);
+    };
+    setSelectedPerspectiveIds(keep);
+    setSelectedSubagentIds(keep);
+  }, [zones]);
   const sideOn = startKind === "side";
   const side = useSideModels(sideOn);
   // The list under the box: what needs you, then your latest work.

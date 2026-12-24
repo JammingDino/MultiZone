@@ -519,6 +519,9 @@ function SettingsTransferSection() {
   const skills = useApp((s) => s.skills);
   const mcpServers = useApp((s) => s.mcpServers);
   const memories = useApp((s) => s.memories);
+  const refreshMemories = useApp((s) => s.refreshMemories);
+  // The store reads them only when something asks: without this the count said 0.
+  useEffect(() => { refreshMemories().catch(reportError("Couldn't load memories")); }, [refreshMemories]);
   const stageImport = useApp((s) => s.stageImport);
 
   const [sel, setSel] = useState<ExportSelection>(DEFAULT_EXPORT_SELECTION);

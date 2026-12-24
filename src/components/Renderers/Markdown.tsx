@@ -4,7 +4,7 @@ import remarkGfm from "remark-gfm";
 import remarkMath from "remark-math";
 import { motionStep } from "@/lib/streamTick";
 import { fadeSteps, rehypeReveal, type RevealUnit } from "@/lib/streamReveal";
-import type { Components } from "react-markdown";
+import { defaultUrlTransform, type Components } from "react-markdown";
 import { CodeBlock } from "./CodeBlock";
 import { MarkdownTable } from "./DataTable";
 import type { Citation } from "@/lib/citations";
@@ -16,6 +16,7 @@ import { textOf } from "@/lib/grouping";
 import type { Message } from "@/lib/types";
 import { openPath } from "@/lib/tauri";
 import { openSource } from "@/lib/openSource";
+import { localPicture } from "@/lib/localPicture";
 import { reportError } from "@/lib/reportError";
 import { whenAway } from "@/lib/appActivity";
 import { StillWriting } from "@/lib/useSettledValue";
@@ -38,6 +39,10 @@ export const RemotePictures = createContext(true);
 function Picture({ src, alt, ...rest }: React.ImgHTMLAttributes<HTMLImageElement>) {
   const remote = useContext(RemotePictures);
   const rules = usePictureRules();
+  // A file here can't be drawn from the page, and an answer's word is not enough to read it: a link the reader presses.
+  const file = src ? localPicture(src) : null;
+  if (file)
+    return <button type="button" title={file} onClick={() => openSource(file)} className="text-[var(--color-accent)] underline coarse:min-h-11">{alt || file.split(/[\\/]/).pop()} (picture file)</button>;
   if (!remote && src && !/^(data|blob):/i.test(src))
     return <a href={src} target="_blank" rel="noopener noreferrer" onClick={(e) => { if (isExternal(src)) { e.preventDefault(); openPath(src).catch(reportError("Couldn't open it")); } }}>{alt || "Picture"}</a>;
   if (src && !mayLoad(src)) {
@@ -181,6 +186,8 @@ const parse = (text: string, remarkPlugins: unknown[], rehypePlugins: unknown[],
     remarkPlugins: remarkPlugins as never,
     rehypePlugins: rehypePlugins as never,
     components: plainTables ? MD_COMPONENTS_PLAIN_TABLES : MD_COMPONENTS,
+    // `file://` and `C:\` pictures would be emptied as unknown schemes before `Picture` could offer them as files.
+    urlTransform: (url, key) => (key === "src" && localPicture(url) ? url : defaultUrlTransform(url)),
   });
 
 /**

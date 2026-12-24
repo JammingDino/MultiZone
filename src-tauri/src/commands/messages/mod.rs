@@ -889,6 +889,12 @@ pub async fn answer_approval(
     }
 }
 
+/// The plain words for an `app_control` call (`app_words`), for the step's row: the card's own words, also after it ran.
+#[tauri::command(root = "crate")]
+pub async fn app_call_words(state: State<'_, AppState>, arguments: String, chat_id: String) -> AppResult<Value> {
+    Ok(crate::tools::app_words::of(&state.db, &arguments, &chat_id).await)
+}
+
 /// Every tool call currently blocked on the user, newest request last.
 ///
 /// The queue exists so a run can be left alone: a phone (or a second window, or

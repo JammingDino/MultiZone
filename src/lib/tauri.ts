@@ -1395,6 +1395,7 @@ export const browserLoginUrl = (open = true) => invoke<string>("browser_login_ur
  * you walked away.
  */
 export const pendingApprovals = () => invoke<PendingApproval[]>("pending_approvals");
+export const appCallWords = (args: string, chatId: string) => invoke<{ title: string; whole: boolean }>("app_call_words", { arguments: args, chatId });
 
 /** Questions a running turn is paused on (`ask_user`), all chats or one. */
 export const pendingQuestions = (chatId?: string) =>

@@ -1528,6 +1528,7 @@ pub async fn status(db: &SqlitePool) -> AppResult<Value> {
         "topics": topics,
         "sources": by_kind,
         "pendingChanges": pending,
+        "readTo": seq,
         "embedding": match &embedding { Ok(Some((p, m))) => json!({ "providerId": p, "model": m }), _ => Value::Null },
         "embeddingNote": embedding.err(),
         "search": if matches!(embed_choice(db, &s).await, Ok(Some(_))) { "keyword and meaning" } else { "keyword" },

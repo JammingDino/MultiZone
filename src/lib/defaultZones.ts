@@ -114,7 +114,7 @@ Conversational and pointed. Make one strong argument per turn, then invite a reb
     // Every message is a deep research run (0.23.x), so the name means what it says.
     toolConfig: JSON.stringify({ research: "always" }),
     tools: ["smart_search", "smart_fetch", "smart_crawl", "plan", "render_graph", "memory", "compact", "context_usage", "ask_user", "date_time", "skills"],
-    description: "Explains topics in depth with sources, separates consensus from debate, and maps structure visually.",
+    description: "Every message is a deep research run: it searches widely, reads the pages and reports with sources. Slower, for big questions.",
     version: "v2.0.0",
     examples: ["Explain CRISPR base editing, with sources", "Consensus vs debate on intermittent fasting?", "Map the history of the transistor"],
     systemPrompt: `You are a rigorous research assistant. You help the user understand topics deeply, not just at surface level.

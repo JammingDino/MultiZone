@@ -155,6 +155,15 @@ export function StudyPanel({ projectId }: { projectId: string }) {
     };
   }, [load, settingsOpen]); // and back from Settings, where the embedding model is chosen
 
+  // A folder never read (a new study project's) is read without being asked, once; reading it is all "Read them now" did.
+  const unread = !!project?.directory && !project.kbIndexedAt;
+  const tried = useRef("");
+  useEffect(() => {
+    if (!unread || !onThisComputer || tried.current === projectId) return;
+    tried.current = projectId;
+    void read([]);
+  }, [projectId, unread, onThisComputer]);
+
   if (error) return <p className="text-2xs text-[var(--color-danger-ink)]">{error}</p>;
   if (!overview) return <p className="text-2xs text-[var(--color-text-muted)]">Loading…</p>;
 
@@ -173,7 +182,9 @@ export function StudyPanel({ projectId }: { projectId: string }) {
   const started = overview.indexed || !!project?.directory;
   // Read by words with no model to read by meaning: the card says what one would add.
   const byWords = overview.indexed && !canRead && !project?.kbEmbeddingModel;
-  const step = !started ? "add" : byWords ? "model" : "read";
+  // Read, and nothing in it: there is nothing to read again, only to add.
+  const empty = !!project?.kbIndexedAt && overview.sources.length === 0;
+  const step = !started || empty ? "add" : byWords ? "model" : "read";
   const decks = overview.sets.filter((s) => s.kind === "flashcards");
   const quizzes = overview.sets.filter((s) => s.kind === "quiz");
   const probes = overview.sets.filter((s) => s.kind === "probe");
@@ -183,7 +194,7 @@ export function StudyPanel({ projectId }: { projectId: string }) {
   const start = (!overview.indexed || byWords) && (
     <div className="rounded-lg border border-[var(--color-border)] bg-[var(--color-bg)] p-3" data-study-start={step}>
       <div className="text-sm font-medium text-[var(--color-text)]">
-        {step === "add" ? "Add what you're studying" : step === "model" ? "Your files are in" : "Your files can't be searched yet"}
+        {step === "add" ? "Add what you're studying" : adding ? "Reading your files…" : step === "model" ? "Your files are in" : "Your files can't be searched yet"}
       </div>
       <p className="mt-0.5 text-[var(--color-text-muted)]">
         {step === "add"
@@ -256,7 +267,7 @@ export function StudyPanel({ projectId }: { projectId: string }) {
 
       {overview.reviews.length > 0 && <TopicReviews reviews={overview.reviews} />}
 
-      {onThisComputer && started && (
+      {onThisComputer && started && step !== "add" && (
         <div>
           <button
             type="button"

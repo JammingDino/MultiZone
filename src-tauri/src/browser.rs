@@ -455,8 +455,8 @@ pub async fn ensure(db: &SqlitePool, chat_id: &str, keep_for_zone: Option<&str>)
     }
     let setting = setting_str(db, "browserPath").await;
     let exe = find_browser(setting.as_deref()).ok_or_else(|| match &setting {
-        Some(p) if !p.trim().is_empty() => format!("app setting browserPath points at `{p}`, which does not exist"),
-        _ => "No Chrome or Edge was found on this computer. Install one, or set app setting browserPath (Settings → Runs → Agent browser) to a Chromium-based browser".to_string(),
+        Some(p) if !p.trim().is_empty() => format!("The browser chosen in Settings → Runs → Agent browser does not exist: `{p}`"),
+        _ => "No Chrome or Edge was found on this computer. Install one, or pick a Chromium-based browser in Settings → Runs → Agent browser".to_string(),
     })?;
     let persist = keep_for_zone.is_some();
     let profile = match keep_for_zone {
@@ -523,7 +523,7 @@ async fn connect(child: &mut tokio::process::Child, exe: &Path, profile: &Path, 
     let port_file = profile.join("DevToolsActivePort");
     let failed = |what: String| {
         let name = exe.file_name().unwrap_or(exe.as_os_str()).to_string_lossy();
-        format!("{name} {what}. Pick another browser in Settings → Runs → Agent browser (setting browserPath)")
+        format!("{name} {what}. If the agent's browser is already open, close it and try again. Otherwise pick another browser in Settings → Runs → Agent browser")
     };
     let start = Instant::now();
     let port = loop {
