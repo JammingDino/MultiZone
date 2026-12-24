@@ -42,7 +42,7 @@ import type { PendingAttachment } from "@/lib/attachFiles";
 import { errorText, isGuestsLimit } from "@/lib/errors";
 import { reportError } from "@/lib/reportError";
 import {
-  HOME_TAB, activeChat, restoredChat, chatOf, chatTab, planOf, closeTab, closeWhere, floatTab, focusedGroup, initialLayout, navigate, openBeside, openTab,
+  HOME_TAB, activeChat, restoredChat, chatOf, chatTab, planOf, closeTab, closeWhere, floatTab, focusedGroup, initialLayout, keptOutputOf, navigate, openBeside, openTab,
   SIDEBAR_TAB, DEFAULT_SECTIONS, allGroups, dockPanel, ensureHome, isPanelTab, revealSection, sectionOf, sectionTab,
   isShowing, parseLayout, type TabLayout, SETTINGS_TAB, settingsOpensIn,
   TAB_LAYOUT_KEY,
@@ -1707,8 +1707,8 @@ export const useApp = create<AppStore>()(batchable((set, get) => ({
     dropStaged((box) => deleted.has(box) || deleted.has(box.split(":")[1]));
     pruneDrafts((id) => deleted.has(id) || !!lockRoot(chats, id)); // not every chat this list lacks: another computer's are not here either
     // And so does its tab, wherever it was.
-    // A chat's plan tab too (sweep 10).
-    get().updateTabLayout((l) => closeWhere(l, (t) => { const c = chatOf(t) ?? planOf(t); return c !== null && !ids.has(c); }));
+    // A chat's plan tab and its saved command output too.
+    get().updateTabLayout((l) => closeWhere(l, (t) => { const c = chatOf(t) ?? planOf(t) ?? keptOutputOf(t); return c !== null && !ids.has(c); }));
   },
   pendingJump: null,
   async jumpToMessage(chatId, messageId) {

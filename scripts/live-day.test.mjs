@@ -2,6 +2,7 @@
 import test from "node:test";
 import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
+import { keptOutputOf } from "../src/lib/tabLayout.ts";
 
 const src = (f) => readFileSync(new URL(`../src/${f}`, import.meta.url), "utf8");
 
@@ -38,11 +39,18 @@ test("a plot or diagram still being written is not called a mistake", () => {
   assert.match(src("components/Renderers/MermaidBlock.tsx"), /if \(error && !writing\)/);
 });
 
-test("a locked chat's kept output and side panel close with it", () => {
-  const panel = src("components/Chat/ChatPanel.tsx");
-  const re = new RegExp(panel.match(/const keptFor = \/(.+)\/\.exec/)[1]);
-  assert.equal(re.exec("C:\\Users\\a\\multizone-chat-outputs\\c1\\out-1.txt")?.[1], "c1");
-  assert.equal(re.exec("/a/multizone-chat-outputs/c1/out-1.txt")?.[1], "c1");
-  assert.match(panel, /if \(keptFor\) return <LockGate chatId=\{keptFor\}>/);
+test("a locked chat's kept output and side panel close with it, and a deleted chat's go", () => {
+  assert.equal(keptOutputOf("C:\\Users\\a\\multizone-chat-outputs\\c1\\out-1.txt"), "c1");
+  assert.equal(keptOutputOf("/a/multizone-chat-outputs/c1/out-1.txt"), "c1");
+  assert.equal(keptOutputOf("/a/garden/out-1.txt"), null);
+  assert.match(src("components/Chat/ChatPanel.tsx"), /if \(keptFor\) return <LockGate chatId=\{keptFor\}>/);
   assert.match(src("components/Workspace/WorkspacePanel.tsx"), /if \(locked && section !== "study"\)/);
+  assert.match(src("store/app.ts"), /chatOf\(t\) \?\? planOf\(t\) \?\? keptOutputOf\(t\)/);
+});
+
+test("an answer beside another zone's shows what it changed, with its Undo, as one alone does", () => {
+  const card = src("components/Message/Message.tsx").split("function ParticipantCard(")[1];
+  for (const part of ["StoppedMark ids", "RecalledMemories chatId={chatId} messageIds", "TurnChanges chatId={chatId} messageIds", "ReviewCard chatId={chatId} messageIds"])
+    assert.ok(card.includes(`<${part}={messageIds} />`), part);
+  assert.match(card, /<StackTrace /);
 });

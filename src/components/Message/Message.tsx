@@ -759,6 +759,7 @@ function BotTurnViewImpl({ turn, isLatest = false }: { turn: BotTurn; isLatest?:
           isStreaming={isStreaming}
           chatId={chatId}
           text={allText}
+          messageIds={turn.messageIds}
           actionMessageId={lastMessageId}
           regenerateZoneId={null}
           canRegenerate={isLatest}
@@ -794,6 +795,7 @@ function BotTurnViewImpl({ turn, isLatest = false }: { turn: BotTurn; isLatest?:
           isStreaming={Boolean(p.streaming)}
           chatId={chatId}
           text={p.text}
+          messageIds={p.messageIds}
           actionMessageId={p.messageId}
           regenerateZoneId={p.askedBy ? null : p.zoneId}
           canRegenerate={isLatest && !p.askedBy}
@@ -954,6 +956,7 @@ function ParticipantCard({
   isStreaming,
   chatId,
   text,
+  messageIds,
   actionMessageId,
   regenerateZoneId,
   canRegenerate,
@@ -973,6 +976,8 @@ function ParticipantCard({
   isStreaming: boolean;
   chatId: string;
   text: string;
+  /** Every message of this answer: what it changed, used or stopped at may sit on any of them. */
+  messageIds: string[];
   actionMessageId: string;
   regenerateZoneId: string | null;
   canRegenerate: boolean;
@@ -999,6 +1004,7 @@ function ParticipantCard({
     () => withCitedCarried(turnCitations, citations),
     [turnCitations, citations],
   );
+  const spawnedIds = useMemo(() => spawnedSubchatIdsFromBlocks(blocks), [blocks]);
   // Names this answer inside the turn for what the reader opens in it (lib/kept.tsx).
   const cardId = `${zoneId ?? fallbackName}:${askedBy ?? ""}`;
   const [collapsed, setCollapsed] = useKept(`collapsed:${cardId}`, false);
@@ -1106,10 +1112,13 @@ function ParticipantCard({
                   chatId={chatId}
                   citations={citations}
                 />
-                {!isStreaming && <StoppedMark ids={[actionMessageId]} />}
+                {!isStreaming && <StoppedMark ids={messageIds} />}
                 {statusLine}
                 {!isStreaming && <CitationSources used={citations} all={allCitations} />}
-                {!isStreaming && chatId && actionMessageId && <RecalledMemories chatId={chatId} messageIds={[actionMessageId]} />}
+                {!isStreaming && chatId && <RecalledMemories chatId={chatId} messageIds={messageIds} />}
+                {!isStreaming && <TurnChanges chatId={chatId} messageIds={messageIds} />}
+                {!isStreaming && chatId && <ReviewCard chatId={chatId} messageIds={messageIds} />}
+                {!isStreaming && <StackTrace chatId={chatId} spawnedIds={spawnedIds} leaderZoneId={zoneId} />}
               </>
             ) : (
               <span className="text-xs italic text-[var(--color-text-muted)]">No response.</span>

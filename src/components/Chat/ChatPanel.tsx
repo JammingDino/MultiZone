@@ -27,7 +27,7 @@ import { Tiles, maximizeTab } from "./Tiles";
 import { afterPaint } from "@/lib/afterPaint";
 import { MobileTiles } from "./MobileTiles";
 import { widthsAsked } from "@/lib/sideWidths";
-import { chatOf, chatTab, closeTab, closeWhere, deskLayout, floatTab, focusGroup, isFileTab, isShowing, isStudyTab, navigate, parseLayout, planOf, boardOf, goalOf, revealSection, sectionOf, SIDEBAR_TAB } from "@/lib/tabLayout";
+import { chatOf, chatTab, closeTab, closeWhere, deskLayout, floatTab, focusGroup, isFileTab, isShowing, isStudyTab, keptOutputOf, navigate, parseLayout, planOf, boardOf, goalOf, revealSection, sectionOf, SIDEBAR_TAB } from "@/lib/tabLayout";
 import { part } from "@/lib/part";
 import { FromAnswer, PaneChat } from "@/lib/paneChat";
 import { InputBar, type InputBarHandle } from "./InputBar";
@@ -128,7 +128,7 @@ const renderTab = (tab: string) => {
   if (boardOf(tab)) return <BoardTab key={tab} boardId={boardOf(tab)!} />;
   if (goalOf(tab)) return <GoalTab key={tab} tab={tab} />;
   // So is the output kept for a chat (`tools/outputs.rs`).
-  const keptFor = /[\\/]multizone-chat-outputs[\\/]([^\\/]+)[\\/]/.exec(tab)?.[1];
+  const keptFor = keptOutputOf(tab);
   if (keptFor) return <LockGate chatId={keptFor}><FileViewer key={tab} path={tab} /></LockGate>;
   if (isFileTab(tab) && tab) return <FileViewer key={tab} path={tab} />;
   return (

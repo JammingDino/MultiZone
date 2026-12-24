@@ -32,6 +32,9 @@ export const isStudyTab = (tab: string) => tab.startsWith("study:");
 export const planTab = (chatId: string) => `plan:${chatId}`;
 export const planOf = (tab: string | undefined): string | null =>
   tab?.startsWith("plan:") && tab.length > 5 ? tab.slice(5) : null;
+/** The chat whose saved command output a file tab shows, if it shows one. */
+export const keptOutputOf = (tab: string): string | null =>
+  /[\\/]multizone-chat-outputs[\\/]([^\\/]+)[\\/]/.exec(tab)?.[1] ?? null;
 /** A drawing board as a tab (Workings phase 1): `board:<board id>`. */
 export const boardTab = (id: string) => `board:${id}`;
 export const boardOf = (tab: string | undefined): string | null =>
