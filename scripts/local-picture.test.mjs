@@ -7,5 +7,5 @@ test("a picture named by its path on this computer is a file, a web address is n
   assert.equal(localPicture("file:///a/b.JPG"), "/a/b.JPG");
   assert.equal(localPicture("file:///C:/a/b.png"), "C:/a/b.png");
   assert.equal(localPicture("C:%5Ca%5Cb.png"), "C:\\a\\b.png");
-  for (const no of ["https://x.example/a.png", "//x.example/a.png", "data:image/png;base64,AA==", "chart.png", "/a/run.html", "file://host/a.png"]) assert.equal(localPicture(no), null, no);
+  for (const no of ["https://x.example/a.png", "//x.example/a.png", "data:image/png;base64,AA==", "chart.png", "/a/run.html", "file://host/a.png", "/%5Chost%5Cs%5Ca.png", "%5C%5Chost%5Cs%5Ca.png"]) assert.equal(localPicture(no), null, no);
 });

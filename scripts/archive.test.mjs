@@ -29,7 +29,6 @@ test("a picker keeps what it already holds", () => {
 test("a project's page leaves out its archived chats and what hangs under them, and shows every automation that runs in it (T261)", () => {
   const own = [chat("top", { projectId: "p", archivedAt: 5 }), chat("branch", { projectId: "p", parentChatId: "top" }), chat("d", { projectId: "p" }), chat("e")];
   assert.deepEqual(ids(chatsIn("p", own)), ["d"]);
-  assert.deepEqual(ids(chatsIn("p", [chat("lead", { projectId: "p" }), chat("sub", { projectId: "p", parentChatId: "lead", initiatedByZoneId: "z" })])), ["lead", "sub"], "counted as the sidebar lists them");
   const its = new Set(["d"]), run = (projectId, chatId) => runsIn({ projectId, chatId }, "p", its);
   assert.deepEqual([run("p"), run(null, "d"), run("q", null), run(null, "e")], [true, true, false, false]);
 });

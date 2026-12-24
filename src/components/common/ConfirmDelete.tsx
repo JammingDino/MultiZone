@@ -62,8 +62,9 @@ export function DeleteProjectDialog({
   onDeleteChats: () => void;
   onCancel: () => void;
 }) {
-  // Counted as the sidebar and the project's page count them.
-  const chatCount = chats.filter((c) => c.projectId === project.id).length;
+  const all = chats.filter((c) => c.projectId === project.id);
+  // Counted as the project's page counts them; agents' chats left without their lead still count as chats to lose.
+  const chatCount = all.filter((c) => !c.initiatedByZoneId).length || all.length;
   const chatLabel = `${chatCount} chat${chatCount === 1 ? "" : "s"}`;
   const them = chatCount === 1 ? "it" : "them";
   return (
@@ -95,7 +96,7 @@ export function DeleteProjectDialog({
               {chatCount > 0 ? `Delete project and ${chatLabel}` : "Delete project"}
             </span>
             {chatCount > 0 && (
-              <span className="text-xs opacity-80">Permanently removes the chats and their messages</span>
+              <span className="text-xs opacity-80">Permanently removes the chats and their messages{all.length > chatCount && ", and their agents' chats"}</span>
             )}
           </button>
         </div>

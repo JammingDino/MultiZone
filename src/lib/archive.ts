@@ -53,9 +53,9 @@ export function liveProjects(projects: Project[], keep?: string | null): Project
 
 const NO_PROJECTS: Project[] = [];
 
-/** A project's chats, sub-agents' too, as the sidebar lists them; without those archived by themselves or with the chat they hang under: what its page shows, archived or not. */
+/** A project's own chats, without those archived by themselves or with the chat they hang under: what its page shows, archived or not. */
 export function chatsIn(projectId: string, chats: Chat[]): Chat[] {
-  return liveChats(chats, NO_PROJECTS).filter((c) => c.projectId === projectId);
+  return liveChats(chats, NO_PROJECTS).filter((c) => c.projectId === projectId && !c.initiatedByZoneId);
 }
 
 /** Whether an automation or a schedule runs in a project: filed there, or going into one of its chats (`its`). */
