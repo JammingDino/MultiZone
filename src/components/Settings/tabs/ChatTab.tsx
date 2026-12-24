@@ -363,7 +363,7 @@ export function ApprovalsTab() {
             placeholder={"git status\nnpm run test\nls"}
             value={appSettings.approvals.shellAllow}
             onChange={(shellAllow) =>
-              setAppSettings({ approvals: { ...appSettings.approvals, shellAllow } })
+              setAppSettings((s) => ({ approvals: { ...s.approvals, shellAllow } }))
             }
           />
           <PrefixList
@@ -371,7 +371,7 @@ export function ApprovalsTab() {
             placeholder={"git push\nrm -rf\ncurl"}
             value={appSettings.approvals.shellDeny}
             onChange={(shellDeny) =>
-              setAppSettings({ approvals: { ...appSettings.approvals, shellDeny } })
+              setAppSettings((s) => ({ approvals: { ...s.approvals, shellDeny } }))
             }
           />
         </div>
@@ -387,7 +387,7 @@ export function ApprovalsTab() {
             placeholder={"{project}\n{granted}\nC:\\Users\\me\\scratch"}
             value={appSettings.approvals.editAllow}
             onChange={(editAllow) =>
-              setAppSettings({ approvals: { ...appSettings.approvals, editAllow } })
+              setAppSettings((s) => ({ approvals: { ...s.approvals, editAllow } }))
             }
           />
           <PrefixList
@@ -395,7 +395,7 @@ export function ApprovalsTab() {
             placeholder={"{project}/.git\n{project}/node_modules"}
             value={appSettings.approvals.editDeny}
             onChange={(editDeny) =>
-              setAppSettings({ approvals: { ...appSettings.approvals, editDeny } })
+              setAppSettings((s) => ({ approvals: { ...s.approvals, editDeny } }))
             }
           />
         </div>
@@ -630,7 +630,7 @@ export function AgentsTab() {
               value={appSettings.smartCompact.outputChars}
               onChange={(e) => {
                 const n = Math.round(Number(e.target.value));
-                if (Number.isFinite(n)) setAppSettings({ smartCompact: { ...appSettings.smartCompact, outputChars: Math.max(100, n) } });
+                if (Number.isFinite(n)) setAppSettings((s) => ({ smartCompact: { ...s.smartCompact, outputChars: Math.max(100, n) } }));
               }}
               className="w-24 rounded border border-[var(--color-border)] bg-[var(--color-panel)] px-2 py-1.5 text-sm text-[var(--color-text)]"
             />
@@ -645,7 +645,7 @@ export function AgentsTab() {
               value={appSettings.smartCompact.inputChars}
               onChange={(e) => {
                 const n = Math.round(Number(e.target.value));
-                if (Number.isFinite(n)) setAppSettings({ smartCompact: { ...appSettings.smartCompact, inputChars: Math.max(100, n) } });
+                if (Number.isFinite(n)) setAppSettings((s) => ({ smartCompact: { ...s.smartCompact, inputChars: Math.max(100, n) } }));
               }}
               className="w-20 rounded border border-[var(--color-border)] bg-[var(--color-panel)] px-2 py-1.5 text-sm text-[var(--color-text)]"
             />
@@ -657,13 +657,13 @@ export function AgentsTab() {
             label="Drop repeated results"
             description="A file read twice keeps only the newer read."
             checked={appSettings.smartCompact.dedupe}
-            onChange={(v) => setAppSettings({ smartCompact: { ...appSettings.smartCompact, dedupe: v } })}
+            onChange={(v) => setAppSettings((s) => ({ smartCompact: { ...s.smartCompact, dedupe: v } }))}
           />
           <ToggleRow
             label="Drop old thinking"
 
             checked={appSettings.smartCompact.stripThinking}
-            onChange={(v) => setAppSettings({ smartCompact: { ...appSettings.smartCompact, stripThinking: v } })}
+            onChange={(v) => setAppSettings((s) => ({ smartCompact: { ...s.smartCompact, stripThinking: v } }))}
           />
         </div>
       </section>
@@ -821,7 +821,7 @@ export function AgentsTab() {
           label="Review file changes"
           description="Each review costs a call to the model below."
           checked={!!appSettings.reviewDefault?.enabled}
-          onChange={(enabled) => setAppSettings({ reviewDefault: { ...(appSettings.reviewDefault ?? {}), enabled } })}
+          onChange={(enabled) => setAppSettings((s) => ({ reviewDefault: { ...(s.reviewDefault ?? {}), enabled } }))}
         />
         {appSettings.reviewDefault?.enabled && (
           <div className="mt-2">

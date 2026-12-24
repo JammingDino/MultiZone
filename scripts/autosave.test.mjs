@@ -120,7 +120,7 @@ test("a save that never answers holds up neither the next change nor another ite
 
 test("a switch in Settings whose save fails says so: it only snapped back", async () => {
   const src = (await import("node:fs")).readFileSync(new URL("../src/store/app.ts", import.meta.url), "utf8");
-  for (const f of ["async setAppSettings(partial) {", "async setTheme(partial) {", "async setDefaultZone(id) {"]) {
+  for (const f of ["setAppSettings(change) {", "async setTheme(partial) {", "async setDefaultZone(id) {"]) {
     const at = src.indexOf(f);
     assert.match(src.slice(at, src.indexOf("\n  },", at)), /catch \(e\) \{[^]*reportError\("Your change wasn't saved"\)\(e\)/, f);
   }

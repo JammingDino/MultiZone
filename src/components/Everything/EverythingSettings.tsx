@@ -14,11 +14,13 @@ const dayInput = (ms: number | null) => (ms ? new Date(ms).toLocaleDateString("e
 /** Email in Everything: each connected mailbox is off until ticked, with its folder (or Gmail label) and a from date. */
 function MailSources() {
   const [list, setList] = useState<BrainMailSource[] | null>(null);
-  const load = () => void api.brainMailSources().then(setList).catch(() => setList([]));
+  const load = () => void api.brainMailSources().then(setList).catch(reportError("Couldn't read the mailboxes"));
   useEffect(load, []);
   const save = (m: BrainMailSource, patch: Partial<BrainMailSource>) => {
     const n = { ...m, ...patch };
-    void api.brainMailSetSource({ id: n.id, enabled: n.enabled, folder: n.folder, fromDate: n.fromDate, facts: n.facts }).then(load).catch(reportError("Couldn't change it"));
+    // Shown at once: a second change is made to this one, not to the row as it was.
+    setList((l) => l?.map((x) => (x.id === n.id ? n : x)) ?? l);
+    void api.brainMailSetSource({ id: n.id, enabled: n.enabled, folder: n.folder, fromDate: n.fromDate, facts: n.facts }).catch(reportError("Couldn't change it")).then(load);
   };
   return (
     <div data-testid="everything-mail-settings">
@@ -55,7 +57,7 @@ export function EverythingSettings() {
   const stored = useApp((s) => s.appSettings.brain);
   const setAppSettings = useApp((s) => s.setAppSettings);
   const b: BrainSetting = { ...DEFAULT_APP_SETTINGS.brain, ...stored };
-  const save = (patch: Partial<BrainSetting>) => void setAppSettings({ brain: { ...b, ...patch } }).catch(reportError("Couldn't save"));
+  const save = (patch: Partial<BrainSetting>) => void setAppSettings((s) => ({ brain: { ...DEFAULT_APP_SETTINGS.brain, ...s.brain, ...patch } }));
   const [, redraw] = useState(0);
   const [older, setOlder] = useState<number | null>(null);
   useEffect(() => { void api.brainStatus().then((st) => setOlder(Number((st as unknown as { olderChatsUnread?: number }).olderChatsUnread ?? 0))).catch(() => {}); }, [b.extractOlder]);
