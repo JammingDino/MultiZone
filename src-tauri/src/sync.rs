@@ -1124,10 +1124,15 @@ fn same(a: &Change, b: &Change) -> bool {
 /// A chat changed on both sides: copy this device's version into a branch
 /// (logged as ours, so it is pushed), then make the chat the computer's.
 async fn branch(db: &SqlitePool, chat: &str, theirs: &[Change], me: &str) -> AppResult<()> {
-    let version = theirs.iter().filter_map(updated).max().unwrap_or(0).to_string() + &theirs.len().to_string();
-    let new_chat = copy_id(chat, me, &version);
-    let made = exists(db, "chats", &new_chat).await?; // by a pass that failed later: do not copy again, still reset
+    if theirs.is_empty() {
+        return Err(AppError::Other("a chat was deleted or locked on the computer while syncing; the next sync takes that in".into()));
+    }
     let ours = chat_rows(db, chat).await?;
+    // By this device's version too: written in since a pass that failed, it is copied again, not taken as kept.
+    let version = [theirs, &ours].map(|side| format!("{}{}", side.iter().filter_map(updated).max().unwrap_or(0), side.len())).join(":");
+    let new_chat = copy_id(chat, me, &version);
+    let kept = ours.iter().filter(|c| c.tbl == "messages").all(|m| theirs.iter().any(|t| t.id == m.id && same(t, m)));
+    let made = kept || exists(db, "chats", &new_chat).await?; // by a pass that failed later: do not copy again, still reset
     let their_ids: HashSet<&str> = theirs.iter().map(|c| c.id.as_str()).collect();
     let fork_at = ours.iter().rev().find(|c| c.tbl == "messages" && their_ids.contains(c.id.as_str())).map(|c| c.id.clone());
     let now = crate::commands::now_ts();
@@ -2448,5 +2453,39 @@ mod tests {
         run(&p, &c, &mut st).await;
         assert_eq!(ids(&p, "SELECT id FROM chats").await, ["k"], "no copy");
         assert_eq!(ids(&p, "SELECT zone_id FROM messages WHERE id = 'said'").await, ["z"]);
+    }
+
+    /// Written on after a sync that stopped half way through making the copy: that goes into a copy as well.
+    #[tokio::test]
+    async fn words_written_before_a_retry_are_in_the_copy_too() {
+        let (p, c) = (pool().await, pool().await);
+        let mut st = SyncState::default();
+        chat(&c, "k", 1).await;
+        run(&p, &c, &mut st).await;
+        msg(&p, "one", "k", 2).await;
+        msg(&c, "theirs", "k", 2).await;
+        // The app was closed between the copy and the rest.
+        let theirs = chat_rows(&c, "k").await.unwrap();
+        sqlx::raw_sql("CREATE TRIGGER stop BEFORE DELETE ON messages BEGIN SELECT RAISE(ABORT, 'closed'); END").execute(&p).await.unwrap();
+        assert!(branch(&p, "k", &theirs, "phone1").await.is_err());
+        sqlx::raw_sql("DROP TRIGGER stop").execute(&p).await.unwrap();
+        msg(&p, "two", "k", 3).await;
+        run(&p, &c, &mut st).await;
+        run(&p, &c, &mut st).await;
+        for db in [&p, &c] {
+            let all = ids(db, "SELECT content FROM messages").await;
+            assert!(["one", "two", "theirs"].iter().all(|w| all.contains(&w.to_string())), "{all:?}");
+        }
+    }
+
+    /// The chat went, or was locked, between the computer's two answers: what is here is not emptied for it.
+    #[tokio::test]
+    async fn a_chat_gone_from_the_computer_while_syncing_keeps_its_words_here() {
+        let p = pool().await;
+        chat(&p, "k", 1).await;
+        msg(&p, "mine", "k", 1).await;
+        let _ = branch(&p, "k", &[], "phone1").await;
+        assert_eq!(ids(&p, "SELECT id FROM messages WHERE chat_id = 'k'").await, ["mine"]);
+        assert_eq!(ids(&p, "SELECT id FROM chats").await, ["k"]);
     }
 }
