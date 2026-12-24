@@ -18,6 +18,16 @@ fn split_head(raw: &[u8]) -> (&[u8], &[u8]) {
     (raw, &[])
 }
 
+/// One part between two boundaries. It may have no headers at all: then it starts with the blank line that ends them.
+fn split_part(chunk: &[u8]) -> (&[u8], &[u8]) {
+    let line_end = |b: &'_ [u8]| if b.starts_with(b"\r\n") { 2 } else { b.starts_with(b"\n") as usize };
+    let chunk = &chunk[line_end(chunk)..];
+    match line_end(chunk) {
+        0 => split_head(chunk),
+        n => (&[], &chunk[n..]),
+    }
+}
+
 /// Headers as (lowercase name, unfolded value).
 fn headers(head: &[u8]) -> Vec<(String, String)> {
     let text = String::from_utf8_lossy(head);
@@ -153,14 +163,14 @@ fn part_text(hs: &[(String, String)], body: &[u8], depth: u8) -> Option<(bool, S
             if chunk.starts_with(b"--") {
                 break;
             }
-            let chunk = chunk.strip_prefix(b"\r\n").or_else(|| chunk.strip_prefix(b"\n")).unwrap_or(chunk);
-            let (h, b) = split_head(chunk);
+            let (h, b) = split_part(chunk);
             let disposition = header(&headers(h), "content-disposition").to_ascii_lowercase();
             if disposition.starts_with("attachment") {
                 continue;
             }
-            if let Some(found) = part_text(&headers(h), b, depth + 1) {
-                if found.0 {
+            if let Some(found) = part_text(&headers(h), b, depth + 1).filter(|f| !f.1.is_empty()) {
+                // The same words twice: the plain ones. Otherwise the first is the message, and what follows is a footer.
+                if found.0 || mime != "multipart/alternative" {
                     return Some(found);
                 }
                 best.get_or_insert(found);
@@ -219,8 +229,7 @@ fn walk_attachments(hs: &[(String, String)], body: &[u8], depth: u8, out: &mut V
             if chunk.starts_with(b"--") {
                 break;
             }
-            let chunk = chunk.strip_prefix(b"\r\n").or_else(|| chunk.strip_prefix(b"\n")).unwrap_or(chunk);
-            let (h, b) = split_head(chunk);
+            let (h, b) = split_part(chunk);
             walk_attachments(&headers(h), b, depth + 1, out);
         }
         return;
@@ -298,6 +307,25 @@ mod tests {
         assert_eq!(parse(raw.as_bytes())["body"], "café softbreak");
         let html_only = "Content-Type: text/html\r\nContent-Transfer-Encoding: base64\r\n\r\nPGI+aGk8L2I+PGJyPnRoZXJl\r\n";
         assert_eq!(parse(html_only.as_bytes())["body"], "hi\nthere");
+    }
+
+    #[test]
+    fn an_empty_plain_part_does_not_hide_the_html_one() {
+        let raw = "Content-Type: multipart/alternative; boundary=b\r\n\r\n--b\r\nContent-Type: text/plain\r\n\r\n \r\n--b\r\nContent-Type: text/html\r\n\r\n<p>Your code is 42</p>\r\n--b--\r\n";
+        assert_eq!(parse(raw.as_bytes())["body"], "Your code is 42");
+    }
+
+    #[test]
+    fn a_part_with_no_headers_keeps_all_its_text() {
+        let raw = "Content-Type: multipart/mixed; boundary=b\r\n\r\n--b\r\n\r\nFirst paragraph\r\n\r\nSecond\r\n--b--\r\n";
+        assert_eq!(parse(raw.as_bytes())["body"], "First paragraph\r\n\r\nSecond");
+    }
+
+    /// Mailing lists add their footer as a plain part after the message.
+    #[test]
+    fn a_plain_footer_does_not_replace_an_html_message() {
+        let raw = "Content-Type: multipart/mixed; boundary=b\r\n\r\n--b\r\nContent-Type: text/html\r\n\r\n<p>The message</p>\r\n--b\r\nContent-Type: text/plain\r\n\r\n____\r\nlist mailing list\r\n--b--\r\n";
+        assert_eq!(parse(raw.as_bytes())["body"], "The message");
     }
 
     #[test]
