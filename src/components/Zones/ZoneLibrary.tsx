@@ -605,7 +605,7 @@ function LibraryView(props: {
               ref={saveRef}
               onClick={p.onToggleSave}
               disabled={p.zones.length === 0}
-              className="flex h-8 items-center gap-1.5 rounded-lg border border-[var(--color-border)] px-3 text-[0.78125rem] font-medium transition hover:bg-[var(--color-panel-hover)] disabled:cursor-not-allowed disabled:opacity-50"
+              className="flex h-8 coarse:h-11 items-center gap-1.5 rounded-lg border border-[var(--color-border)] px-3 text-[0.78125rem] font-medium transition hover:bg-[var(--color-panel-hover)] disabled:cursor-not-allowed disabled:opacity-50"
             >
               <Bookmark size={13} /> Save a zone…
             </button>
@@ -630,7 +630,7 @@ function LibraryView(props: {
           <button
             onClick={() => openPacks()}
             title="Share or install packs: zones, skills, servers and boards"
-            className="flex h-8 items-center gap-1.5 rounded-lg border border-[var(--color-border)] px-3 text-[0.78125rem] font-medium transition hover:bg-[var(--color-panel-hover)]"
+            className="flex h-8 coarse:h-11 items-center gap-1.5 rounded-lg border border-[var(--color-border)] px-3 text-[0.78125rem] font-medium transition hover:bg-[var(--color-panel-hover)]"
           >
             <Package size={13} /> Packs
           </button>
@@ -639,7 +639,7 @@ function LibraryView(props: {
             <button
               ref={addRef}
               onClick={p.onToggleAdd}
-              className={`flex h-8 items-center gap-1.5 rounded-lg border px-3 text-[0.78125rem] font-semibold transition ${
+              className={`flex h-8 coarse:h-11 items-center gap-1.5 rounded-lg border px-3 text-[0.78125rem] font-semibold transition ${
                 p.addOpen ? "border-[var(--color-accent)] bg-[var(--color-accent)]/10 text-[var(--color-accent)]" : "border-[var(--color-border)] hover:border-[var(--color-accent)]"
               }`}
             >
@@ -752,7 +752,7 @@ function LibraryView(props: {
       </div>
 
       {/* pagination */}
-      <div className="flex h-12 short:h-9 flex-shrink-0 items-center justify-between gap-2 border-t border-[var(--color-border)] px-6 narrow:px-3">
+      <div className="flex h-12 short:h-9 coarse:min-h-12 flex-shrink-0 items-center justify-between gap-2 border-t border-[var(--color-border)] px-6 narrow:px-3">
         <div className="min-w-0 truncate text-[0.71875rem] text-[var(--color-text-muted)]">{p.rangeLabel}</div>
         <div className="flex items-center gap-1.5">
           <PageBtn label="Previous page" disabled={p.page === 0} onClick={p.onPrev}><ChevronLeft size={15} /></PageBtn>
@@ -760,7 +760,7 @@ function LibraryView(props: {
             <button
               key={i}
               onClick={() => p.onPage(i)}
-              className={`flex h-7 min-w-[1.75rem] items-center justify-center rounded-md px-2 text-[0.78125rem] font-semibold transition ${
+              className={`flex h-7 min-w-[1.75rem] coarse:h-11 coarse:min-w-11 items-center justify-center rounded-md px-2 text-[0.78125rem] font-semibold transition ${
                 i === p.page ? "bg-[var(--color-text)] text-[var(--color-bg)]" : "border border-[var(--color-border)] text-[var(--color-text-muted)] hover:bg-[var(--color-panel-hover)]"
               }`}
             >
@@ -780,7 +780,7 @@ function PageBtn({ disabled, onClick, children, label }: { disabled: boolean; on
       aria-label={label}
       onClick={onClick}
       disabled={disabled}
-      className="flex h-7 w-7 items-center justify-center rounded-md border border-[var(--color-border)] text-[var(--color-text-muted)] transition hover:bg-[var(--color-panel-hover)] disabled:cursor-default disabled:opacity-40"
+      className="flex h-7 w-7 coarse:h-11 coarse:w-11 items-center justify-center rounded-md border border-[var(--color-border)] text-[var(--color-text-muted)] transition hover:bg-[var(--color-panel-hover)] disabled:cursor-default disabled:opacity-40"
     >
       {children}
     </button>
@@ -857,7 +857,7 @@ function TeamCard({
               key={m.id}
               onClick={() => onOpenMember(m)}
               title={m.description ?? m.name}
-              className={`flex items-center gap-1.5 rounded-full border px-2 py-1 text-2xs transition hover:border-[var(--color-accent)] ${
+              className={`flex items-center gap-1.5 rounded-full border px-2 py-1 coarse:min-h-11 text-2xs transition hover:border-[var(--color-accent)] ${
                 on ? "border-green-600/40 bg-green-600/5" : "border-[var(--color-border)]"
               }`}
             >
@@ -1029,7 +1029,7 @@ function DetailView({
         </button>
         <div className="flex items-center gap-2">
           {!entry.curated && (
-            <button onClick={onDelete} disabled={busy} className="flex h-8 items-center gap-1.5 rounded-lg border border-[var(--color-border)] px-3 text-[0.78125rem] font-medium text-[var(--color-text-muted)] transition hover:border-[var(--color-danger)] hover:text-[var(--color-danger-ink)] disabled:opacity-50">
+            <button onClick={onDelete} disabled={busy} className="flex h-8 coarse:h-11 items-center gap-1.5 rounded-lg border border-[var(--color-border)] px-3 text-[0.78125rem] font-medium text-[var(--color-text-muted)] transition hover:border-[var(--color-danger)] hover:text-[var(--color-danger-ink)] disabled:opacity-50">
               <Trash2 size={13} /> Remove
             </button>
           )}
@@ -1038,13 +1038,13 @@ function DetailView({
               onClick={onUpdate}
               disabled={busy}
               title="Bring in the newest version (keeps its name, provider and model)"
-              className="flex h-8 items-center gap-1.5 rounded-lg border border-amber-500/50 px-3 text-[0.78125rem] font-semibold text-amber-500 transition hover:bg-amber-500/10 disabled:opacity-50"
+              className="flex h-8 coarse:h-11 items-center gap-1.5 rounded-lg border border-amber-500/50 px-3 text-[0.78125rem] font-semibold text-amber-500 transition hover:bg-amber-500/10 disabled:opacity-50"
             >
               {busy ? <Loader2 size={14} className="animate-spin" /> : <Download size={14} />} Update from library
             </button>
           )}
           {installed ? (
-            <button onClick={onUninstall} disabled={busy} className="group flex h-8 items-center gap-1.5 rounded-lg border border-[var(--color-border)] px-3.5 text-[0.78125rem] font-semibold text-green-500 transition hover:border-[var(--color-danger)] hover:text-[var(--color-danger-ink)] disabled:opacity-50">
+            <button onClick={onUninstall} disabled={busy} className="group flex h-8 coarse:h-11 items-center gap-1.5 rounded-lg border border-[var(--color-border)] px-3.5 text-[0.78125rem] font-semibold text-green-500 transition hover:border-[var(--color-danger)] hover:text-[var(--color-danger-ink)] disabled:opacity-50">
               <Check size={14} /> <span className="group-hover:hidden">Installed</span><span className="hidden group-hover:inline">Uninstall</span>
             </button>
           ) : (

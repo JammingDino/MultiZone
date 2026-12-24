@@ -612,16 +612,27 @@ async function send<T>(command: string, args: Record<string, any>): Promise<T> {
     : null;
   const had = method === "GET" ? answers.get(url) : undefined;
   let res: Response;
+  const { token } = session;
+  const ask = () => fetch(url, {
+    method,
+    headers: {
+      Authorization: `Bearer ${token}`,
+      ...(had && { "If-None-Match": had.tag }),
+      ...(once && { "X-Once-Key": once }),
+      ...(body === undefined ? {} : { "Content-Type": "application/json" }),
+    },
+    body,
+    cache: "no-store", // a browser holds a second read of an address back, up to 20 s, behind a first that hangs on a dead link
+    signal: controller.signal,
+  });
+  // The computer does a change once for each key, so one whose answer was lost can be asked again. A page from the computer
+  // itself knows it keeps them; the phone app may be newer than the computer. A turn is held and sent again by the outbox.
+  const once = method === "GET" ? null : crypto.randomUUID();
   try {
-    res = await fetch(url, {
-      method,
-      headers: {
-        Authorization: `Bearer ${session.token}`,
-        ...(had && { "If-None-Match": had.tag }),
-        ...(body === undefined ? {} : { "Content-Type": "application/json" }),
-      },
-      body,
-      signal: controller.signal,
+    res = await ask().catch(async (e) => {
+      if (!once || STREAMING.has(command) || !browserRemote || controller.signal.aborted) throw e;
+      await sleep(700);
+      return ask();
     });
   } catch (e) {
     // Worded as the browser words a dead network, which `classifyUnreachable` reads.
@@ -731,7 +742,7 @@ const connectionWatchers = new Set<(s: ConnectionState) => void>();
 export function onConnectionChange(fn: (s: ConnectionState) => void): () => void {
   connectionWatchers.add(fn);
   fn(connectionState);
-  return () => connectionWatchers.delete(fn);
+  return () => void connectionWatchers.delete(fn);
 }
 
 function setConnectionState(next: ConnectionState) {
@@ -806,6 +817,7 @@ async function runEventStream() {
     try {
       const res = await fetch(`${session.baseUrl}/api/events`, {
         headers: { Authorization: `Bearer ${session.token}`, Accept: "text/event-stream" },
+        cache: "no-store",
         signal: controller.signal,
       });
       clearTimeout(deadline);

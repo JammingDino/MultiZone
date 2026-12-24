@@ -48,7 +48,7 @@ export function NotificationsTab() {
       <section className="flex items-center gap-3">
         <button
           onClick={async () => setTest((await sendTestNotification()) ? "sent" : "blocked")}
-          className="rounded border border-[var(--color-border)] px-3 py-1.5 text-xs hover:border-[var(--color-accent)]"
+          className="rounded border border-[var(--color-border)] px-3 py-1.5 coarse:min-h-11 text-xs hover:border-[var(--color-accent)]"
         >
           Send a test
         </button>

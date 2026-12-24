@@ -2361,7 +2361,7 @@ mod tests {
         assert!(!sent(P::PendingHeld { items: vec![] }));
         assert!(!sent(P::PendingCleared { ids: vec!["p".into()] }));
         // What the pages draw, by the names the engine really sends.
-        for e in [P::AssistantStart { message_id: "m".into(), draft: false }, P::Token { delta: "x".into() },
+        for e in [P::AssistantStart { message_id: "m".into(), draft: false }, P::Token { delta: "x".into(), at: 0 },
                   P::ToolCallStart { index: 0, id: "t".into(), name: "read".into() }, P::AnswerRemoved { ids: vec!["m".into()] }, P::Done, P::Cancelled, P::Error { message: "x".into() }] {
             assert!(sent(e.clone()), "{e:?}");
         }

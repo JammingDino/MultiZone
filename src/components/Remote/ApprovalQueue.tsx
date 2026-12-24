@@ -32,6 +32,7 @@ import { ScrollBox, WholeText } from "@/components/Message/visuals/WholeText";
 import { approvalsHere, queueForBar } from "@/lib/approvalHere";
 import { formatRemaining, recordDeadlines, useJustShown } from "@/lib/approvalClock";
 import { usePoll } from "@/lib/usePoll";
+import { onConnectionChange } from "@/lib/remote/transport";
 import { humanizeTool, parseMcpName } from "@/lib/useToolName";
 
 /** "enter_plan_mode" reads as "Enter plan mode"; an MCP tool by its own name; a change to the app by what it does. */
@@ -94,8 +95,10 @@ export function ApprovalQueue() {
   usePoll(look, 400, all.length > 0);
 
   // An answer given in a chat shows here at once, rather than at the next poll (else the bar flashes the stale row once the chat's card is gone).
-  const asked = useApp((s) => Object.entries(s.pendingApprovalByChat).flatMap(([c, l]) => (l?.length ? `${c}:${l.length}` : [])).join());
+  const asked = useApp((s) => Object.entries(s.pendingApprovalByChat).flatMap(([c, l]) => (l?.length ? `${c}:${l.map((a) => a.requestedAt)}` : [])).join());
   useEffect(() => { void refresh(); }, [asked, refresh]);
+  // One asked while the link was down had its event then.
+  useEffect(() => onConnectionChange((state) => { if (state === "live") void refresh(); }), [refresh]);
 
   usePoll(refresh, all.length ? POLL_MS : BACKSTOP_MS, anyLive || all.length > 0);
 
@@ -122,9 +125,10 @@ export function ApprovalQueue() {
       await goneIsDone(api.respondToolApproval(item.chatId, item.zoneId, approved, undefined, item.requestedAt));
     } catch (e) {
       reportError("Couldn't answer that")(e);
-      await refresh();
+      setQueue((q) => (q.some((i) => i.key === item.key) ? q : [item, ...q])); // still waiting, as far as we know
     } finally {
       setAnswering(null);
+      void refresh(); // the same chat may already ask the next thing
     }
   }
 

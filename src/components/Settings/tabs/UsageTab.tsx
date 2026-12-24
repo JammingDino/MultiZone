@@ -210,7 +210,7 @@ export function PriceCell({ model, onSaved }: { model: string; onSaved?: () => v
     return (
       <button
         onClick={() => setDraft([price?.input, price?.cachedInput, price?.output].map((n) => (n === undefined ? "" : String(n))))}
-        className="text-[var(--color-accent)] hover:underline"
+        className="mz-hit text-[var(--color-accent)] hover:underline"
       >
         {price ? `${price.input} · ${price.cachedInput ?? price.input} · ${price.output}` : "Add price"}
       </button>

@@ -954,7 +954,7 @@ export function ZoneForm({ zone, providers, back, action, onSaved, onDeleted }: 
                 type="button"
                 ref={templateBtnRef}
                 onClick={() => setTemplatePickerOpen((v) => !v)}
-                className="flex items-center gap-1 rounded border border-[var(--color-border)] px-2 py-0.5 text-2xs normal-case tracking-normal text-[var(--color-text-muted)] hover:border-[var(--color-accent)] hover:text-[var(--color-text)]"
+                className="mz-hit flex items-center gap-1 rounded border border-[var(--color-border)] px-2 py-0.5 text-2xs normal-case tracking-normal text-[var(--color-text-muted)] hover:border-[var(--color-accent)] hover:text-[var(--color-text)]"
               >
                 <BookOpen size={10} />
                 Start from a template
@@ -1020,7 +1020,7 @@ export function ZoneForm({ zone, providers, back, action, onSaved, onDeleted }: 
                   tabIndex={on ? 0 : -1}
                   onClick={o.pick}
                   title={o.title}
-                  className={`min-w-0 flex-1 truncate border-[var(--color-border)] px-2 py-2 text-xs transition last:col-span-2 [&:nth-child(-n+3)]:border-b [&:not(:nth-child(3n)):not(:last-child)]:border-r sm:border-b-0 sm:border-r sm:last:border-r-0 ${
+                  className={`min-w-0 flex-1 truncate border-[var(--color-border)] px-2 py-2 coarse:min-h-11 text-xs transition last:col-span-2 [&:nth-child(-n+3)]:border-b [&:not(:nth-child(3n)):not(:last-child)]:border-r sm:border-b-0 sm:border-r sm:last:border-r-0 ${
                     on
                       ? "bg-[var(--color-accent)]/15 font-medium text-[color-mix(in_srgb,var(--color-accent-ink)_85%,var(--color-text))]"
                       : "text-[var(--color-text-muted)] hover:bg-[var(--color-panel-hover)] hover:text-[var(--color-text)]"
@@ -1035,7 +1035,7 @@ export function ZoneForm({ zone, providers, back, action, onSaved, onDeleted }: 
             type="button"
             onClick={() => setToolsOpen((v) => !v)}
             aria-expanded={toolsOpen}
-            className="mt-2 flex w-full min-w-0 items-center gap-1 text-left text-xs"
+            className="mz-hit mt-2 flex w-full min-w-0 items-center gap-1 text-left text-xs"
           >
             <ChevronRight size={12} className={`shrink-0 text-[var(--color-text-muted)] transition-transform ${toolsOpen ? "rotate-90" : ""}`} />
             <span className="shrink-0 text-[var(--color-accent)]">Choose tools</span>
@@ -1618,7 +1618,7 @@ export function ZoneForm({ zone, providers, back, action, onSaved, onDeleted }: 
         {zone && (
           <button
             onClick={() => setAskDelete(true)}
-            className="flex items-center gap-1 rounded border border-[var(--color-danger)] px-3 py-1.5 text-xs text-[var(--color-danger-ink)] hover:bg-[var(--color-danger)] hover:text-white"
+            className="flex items-center gap-1 rounded border border-[var(--color-danger)] px-3 py-1.5 coarse:min-h-11 text-xs text-[var(--color-danger-ink)] hover:bg-[var(--color-danger)] hover:text-white"
           >
             <Trash2 size={12} /> Delete
           </button>
@@ -1658,7 +1658,7 @@ function CostGroup({ model, local }: { model: string; local: boolean }) {
             <p className="text-[var(--color-text-muted)]">
               {!priced && local ? "Runs on your own computer, so it counts as free. " : ""}
               Shared by every zone on this model. A cost the provider reports is used first.{" "}
-              <button type="button" onClick={() => setSettingsTab("usage")} className="text-[var(--color-accent)] hover:underline">All prices</button>
+              <button type="button" onClick={() => setSettingsTab("usage")} className="mz-hit text-[var(--color-accent)] hover:underline">All prices</button>
             </p>
           </>
         ) : (

@@ -276,7 +276,7 @@ export function Flashcard({
               type="button"
               disabled={busy}
               onClick={() => onGrade(g.grade)}
-              className={`rounded border border-[var(--color-border)] px-2 text-2xs transition-colors disabled:opacity-50 ${large ? "py-2" : "py-1"} ${g.cls}`}
+              className={`rounded border border-[var(--color-border)] px-2 text-2xs coarse:min-h-11 coarse:text-xs transition-colors disabled:opacity-50 ${large ? "py-2" : "py-1"} ${g.cls}`}
             >
               {g.label}
               {large && <span className="ml-1.5 text-2xs text-[var(--color-text-muted)] coarse:hidden">{g.key}</span>}

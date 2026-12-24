@@ -402,6 +402,47 @@ async fn same_as_before(req: axum::extract::Request, next: Next) -> Response {
     Response::from_parts(parts, axum::body::Body::from(bytes))
 }
 
+/// The header our own page puts on a change it asks for: a new key for each, the same one when the same request is sent again.
+const ONCE_KEY: &str = "x-once-key";
+
+/// A change whose answer was lost is not made twice. A browser sends a request again by itself when a kept connection drops
+/// before the answer, and the page does once more: the second gets the first one's answer. Keys are kept two minutes, by who asked.
+async fn once(req: axum::extract::Request, next: Next) -> Response {
+    use axum::body::HttpBody;
+    use std::{sync::{Arc, Mutex}, time::{Duration, Instant}};
+    type Answer = Arc<tokio::sync::Mutex<Option<(StatusCode, axum::http::HeaderMap, axum::body::Bytes)>>>;
+    static KEPT: Mutex<Vec<(String, Instant, Answer)>> = Mutex::new(Vec::new());
+    let Some(key) = req.headers().get(ONCE_KEY) else { return next.run(req).await };
+    let key = format!("{key:?} {:?} {} {}", req.headers().get("authorization"), req.method(), req.uri());
+    let kept = {
+        let mut all = KEPT.lock().unwrap_or_else(|e| e.into_inner());
+        all.retain(|(_, at, _)| at.elapsed() < Duration::from_secs(120));
+        match all.iter().find(|(k, ..)| *k == key) {
+            Some((.., answer)) => answer.clone(),
+            None => {
+                let answer = Answer::default();
+                all.push((key, Instant::now(), answer.clone()));
+                answer
+            }
+        }
+    };
+    // Held while the first runs, so a second that comes meanwhile waits for its answer.
+    let mut answer = kept.lock().await;
+    if let Some((status, headers, body)) = answer.clone() {
+        return (status, headers, body).into_response();
+    }
+    let (parts, body) = next.run(req).await.into_parts();
+    // shortcut: an answer over 64 KB, or one that streams, is not kept; keep it if such a route ever makes something new.
+    if !body.size_hint().exact().is_some_and(|n| n <= 64 * 1024) {
+        return Response::from_parts(parts, body);
+    }
+    let Ok(bytes) = axum::body::to_bytes(body, usize::MAX).await else {
+        return StatusCode::INTERNAL_SERVER_ERROR.into_response();
+    };
+    *answer = Some((parts.status, parts.headers.clone(), bytes.clone()));
+    Response::from_parts(parts, axum::body::Body::from(bytes))
+}
+
 fn build_router(state: ApiState) -> Router {
     use tower_http::cors::CorsLayer;
     use routes as h;
@@ -842,6 +883,7 @@ fn build_router(state: ApiState) -> Router {
     let protected = protected
         // Innermost, so a dry run passes the same doors (auth, chat locks) as the call it asks about.
         .route_layer(middleware::from_fn_with_state(state.clone(), h::dry_run))
+        .route_layer(middleware::from_fn(once))
         // Inside auth (route layers wrap outward), so a stranger is told
         // "unauthorized" rather than which chats are locked.
         .route_layer(middleware::from_fn_with_state(state.db.clone(), chat_lock_mw))
@@ -2228,6 +2270,37 @@ mod open_route_tests {
         assert_eq!(ask("/list", &[("if-none-match", "\"old\"")]).await.unwrap().status(), StatusCode::OK);
         assert_eq!(ask("/locked", &[("if-none-match", &tag)]).await.unwrap().status(), StatusCode::LOCKED);
         assert!(!ask("/events", &[("accept-encoding", "gzip")]).await.unwrap().headers().contains_key("content-encoding"), "an event waits for no block to fill");
+    }
+
+    #[tokio::test]
+    async fn a_change_sent_again_with_its_key_is_made_once() {
+        use std::sync::atomic::{AtomicUsize, Ordering::SeqCst};
+        static MADE: AtomicUsize = AtomicUsize::new(0);
+        let make = || async {
+            tokio::time::sleep(std::time::Duration::from_millis(30)).await;
+            (StatusCode::CREATED, Json(json!({ "id": MADE.fetch_add(1, SeqCst) })))
+        };
+        let app = Router::new().route("/make", post(make)).layer(middleware::from_fn(once));
+        let ask = |who: &'static str, key: Option<&'static str>| {
+            let app = app.clone();
+            async move {
+                let req = Request::post("/make").header("authorization", who);
+                let req = key.iter().fold(req, |r, k| r.header(ONCE_KEY, *k)).body(Body::empty()).unwrap();
+                let res = app.oneshot(req).await.unwrap();
+                (res.status(), axum::body::to_bytes(res.into_body(), 1000).await.unwrap())
+            }
+        };
+        let (a, b) = tokio::join!(ask("phone", Some("k1")), ask("phone", Some("k1")));
+        assert_eq!((&a, MADE.load(SeqCst)), (&b, 1), "sent again while the first still runs");
+        assert_eq!(ask("phone", Some("k1")).await, a, "and after it");
+        assert_ne!(ask("phone", Some("k2")).await, a);
+        assert_ne!(ask("another", Some("k1")).await, a, "nobody else's answer");
+        ask("phone", None).await;
+        ask("phone", None).await;
+        assert_eq!(MADE.load(SeqCst), 5, "without a key, as before");
+        // Given up on part-way: the next one with the key does it.
+        assert!(tokio::time::timeout(std::time::Duration::from_millis(5), ask("phone", Some("k3"))).await.is_err());
+        assert_eq!(ask("phone", Some("k3")).await.0, StatusCode::CREATED);
     }
 
     /// A route without a token answers the phone app and the pages this address serves, not another website; a script
