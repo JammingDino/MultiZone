@@ -460,6 +460,11 @@ pub fn list_files(dir: &Path) -> Vec<String> {
 /// tree can turn `load_skill` into an arbitrary file reader for a zone that was
 /// never given filesystem tools.
 pub fn read_file(dir: &Path, rel: &str) -> AppResult<String> {
+    Ok(String::from_utf8_lossy(&read_bytes(dir, rel)?).to_string())
+}
+
+/// [`read_file`], as the file is.
+pub fn read_bytes(dir: &Path, rel: &str) -> AppResult<Vec<u8>> {
     let rel = rel.trim().trim_start_matches(['/', '\\']);
     if rel.is_empty() {
         return Err(AppError::Other("no file path given".into()));
@@ -497,8 +502,7 @@ pub fn read_file(dir: &Path, rel: &str) -> AppResult<String> {
             MAX_FILE_BYTES / 1024
         )));
     }
-    let bytes = crate::own_data::read(&target).map_err(|e| AppError::Other(format!("could not read '{rel}': {e}")))?;
-    Ok(String::from_utf8_lossy(&bytes).to_string())
+    crate::own_data::read(&target).map_err(|e| AppError::Other(format!("could not read '{rel}': {e}")))
 }
 
 #[cfg(test)]
