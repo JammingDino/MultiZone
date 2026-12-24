@@ -9,6 +9,7 @@
 
 use crate::commands::{new_id, now_ts};
 use crate::error::{AppError, AppResult};
+use crate::schedule::at_local;
 use crate::state::AppState;
 use chrono::{DateTime, Duration, Local, NaiveDate, NaiveDateTime, NaiveTime, TimeZone};
 use serde::Serialize;
@@ -44,7 +45,7 @@ const MORNING: u32 = 9;
 /// When a to-do with this `due` reminds: its date and time; a date alone at 9:00; nothing
 /// (or something unreadable, or a time already past) at the next 9:00.
 pub fn reminder_time(due: Option<&str>, now: DateTime<Local>) -> i64 {
-    let at9 = |d: NaiveDate| Local.from_local_datetime(&d.and_time(NaiveTime::from_hms_opt(MORNING, 0, 0).unwrap())).earliest();
+    let at9 = |d: NaiveDate| at_local(d.and_time(NaiveTime::from_hms_opt(MORNING, 0, 0).unwrap()));
     let next_morning = || {
         let today = at9(now.date_naive()).filter(|t| *t > now);
         today.or_else(|| at9(now.date_naive() + Duration::days(1))).map_or(now.timestamp_millis() + 86_400_000, |t| t.timestamp_millis())
@@ -53,7 +54,7 @@ pub fn reminder_time(due: Option<&str>, now: DateTime<Local>) -> i64 {
     let t = DateTime::parse_from_rfc3339(d)
         .map(|t| t.with_timezone(&Local))
         .ok()
-        .or_else(|| ["%Y-%m-%dT%H:%M", "%Y-%m-%d %H:%M", "%Y-%m-%dT%H:%M:%S"].iter().find_map(|f| NaiveDateTime::parse_from_str(d, f).ok()).and_then(|n| Local.from_local_datetime(&n).earliest()))
+        .or_else(|| ["%Y-%m-%dT%H:%M", "%Y-%m-%d %H:%M", "%Y-%m-%dT%H:%M:%S"].iter().find_map(|f| NaiveDateTime::parse_from_str(d, f).ok()).and_then(at_local))
         .or_else(|| NaiveDate::parse_from_str(d, "%Y-%m-%d").ok().and_then(at9));
     match t {
         Some(t) if t > now => t.timestamp_millis(),
@@ -278,6 +279,17 @@ mod tests {
         assert_eq!(reminder_time(Some("2026-12-01"), afternoon), tomorrow9);
         // Before nine, the next morning is today's.
         assert_eq!(reminder_time(None, at("2026-12-12 07:30")), ms("2026-12-12 09:00"));
+    }
+
+    #[test]
+    fn a_time_in_the_hour_the_clocks_skip_reminds_an_hour_later_that_day() {
+        let hours = |n: i64| NaiveDate::from_ymd_opt(2026, 1, 1).unwrap().and_hms_opt(0, 30, 0).unwrap() + Duration::hours(n);
+        // A zone without daylight saving has none.
+        let Some(skipped) = (0..365 * 24).map(hours).find(|n| Local.from_local_datetime(n).earliest().is_none()) else { return };
+        let now = Local.from_local_datetime(&(skipped - Duration::days(2))).unwrap();
+        let due = skipped.format("%Y-%m-%dT%H:%M").to_string();
+        let want = Local.from_local_datetime(&(skipped + Duration::hours(1))).unwrap().timestamp_millis();
+        assert_eq!(reminder_time(Some(&due), now), want);
     }
 
     #[test]
