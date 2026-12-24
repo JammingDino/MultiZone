@@ -16,6 +16,7 @@ import {
 } from "lucide-react";
 import * as api from "@/lib/tauri";
 import { reportError } from "@/lib/reportError";
+import { isNotFound } from "@/lib/goneIsDone";
 import { useApp } from "@/store/app";
 import { studySetTab } from "@/lib/tabLayout";
 import { studyMath } from "@/lib/studyMath";
@@ -317,8 +318,9 @@ export function FlashcardDeckBlock({ setId, title, cards }: DeckData) {
       setNotes((n) => ({ ...n, [card.id]: `Next review in ${formatInterval(next.dueAt - Date.now())}` }));
       setError(null);
       if (idx < cards.length - 1) go(idx + 1);
-    } catch {
-      setError("This deck is no longer in the project, so grades can't be saved.");
+    } catch (e) {
+      if (isNotFound(e)) setError("This deck is no longer in the project, so grades can't be saved.");
+      else reportError("Couldn't save the grade")(e);
     } finally {
       setBusy(false);
     }
@@ -406,7 +408,7 @@ export function useQuizAnswers(setId: string) {
             return next;
           });
         })
-        .catch(() => live && setMissing(true));
+        .catch((e) => live && isNotFound(e) && setMissing(true));
     load();
     const un = api.onStudyChanged(load);
     return () => {
@@ -420,16 +422,18 @@ export function useQuizAnswers(setId: string) {
       if (choices[q.id] !== undefined || busy || missing) return;
       setBusy(q.id);
       setChoices((c) => ({ ...c, [q.id]: i }));
-      setCleared((s) => {
-        if (!s.has(q.id)) return s;
-        const n = new Set(s);
-        n.delete(q.id);
-        return n;
-      });
       try {
         await api.answerStudyQuestion(q.id, i);
-      } catch {
-        setMissing(true);
+        setCleared((s) => {
+          if (!s.has(q.id)) return s;
+          const n = new Set(s);
+          n.delete(q.id);
+          return n;
+        });
+      } catch (e) {
+        if (isNotFound(e)) return setMissing(true);
+        setChoices(({ [q.id]: _, ...rest }) => rest);
+        reportError("Couldn't save the answer")(e);
       } finally {
         setBusy(null);
       }
@@ -655,7 +659,7 @@ export function ProbeBlock({ setId, title, large }: { setId: string; title: stri
       api
         .studyProbe(setId)
         .then((p) => live && setProbe(p))
-        .catch(() => live && setMissing(true));
+        .catch((e) => live && isNotFound(e) && setMissing(true));
     load();
     const un = api.onStudyChanged(load);
     return () => {
