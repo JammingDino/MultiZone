@@ -685,6 +685,8 @@ export function ReviewSession({
   const own = useRef<HTMLDivElement>(null);
   const card = queue?.[0] ?? null;
   const ready = !!queue;
+  // A card that left from under the person (graded elsewhere) does not hand its turned side on.
+  useEffect(() => setFlipped(false), [card?.id]);
   // Heard from the start, and again after a grade is clicked: that button goes, and the focus with it.
   useEffect(() => {
     if (ready && (!reviewed || document.activeElement === document.body)) (keyScope ?? own).current?.focus({ preventScroll: true });
