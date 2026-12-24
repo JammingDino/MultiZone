@@ -635,6 +635,7 @@ function kindLabel(kind: string): string {
     tool_invalid: "tool call didn't work",
     nudge: "nudge",
     turn_error: "answer failed",
+    cut_off: "answer cut short",
     resumed: "resumed",
     guest_steer: "you added",
   };

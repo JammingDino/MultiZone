@@ -3089,7 +3089,7 @@ async fn deliver_steers(
         let now = now_ts();
         // Out of the queue and into the chat in one step.
         let saved: AppResult<Message> = async {
-            let mut tx = ctx.db.begin().await?;
+            let mut tx = ctx.db.begin_with(crate::db::WRITE).await?;
             sqlx::query(
                 "INSERT INTO messages (id, chat_id, role, content, tool_calls, tool_call_id, reasoning, created_at)
                  VALUES (?1, ?2, 'user', ?3, NULL, NULL, NULL, ?4)",

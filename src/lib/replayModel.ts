@@ -46,7 +46,7 @@ export const CATEGORY_LABEL: Record<Category, string> = {
   run: "Run",
 };
 
-const PROBLEM = new Set(["tool_error", "error", "tool_failed", "turn_error", "tool_invalid", "denial", "cancelled", "runaway", "checks_failed"]);
+const PROBLEM = new Set(["tool_error", "error", "tool_failed", "turn_error", "tool_invalid", "denial", "cancelled", "runaway", "checks_failed", "cut_off"]);
 const CONTEXT = new Set(["instructions", "zone_switch", "zone_fallback", "nudge", "tool_repair"]);
 
 export function categoryOf(kind: string): Category {
