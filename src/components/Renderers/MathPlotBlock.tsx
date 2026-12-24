@@ -310,7 +310,7 @@ export async function renderPlotSvg(data: MathPlotData): Promise<string | null> 
 }
 
 /** Parse YAML-ish spec used by legacy ```mathplot fenced code blocks. */
-function parseSpec(text: string): MathPlotData | { error: string } {
+export function parseSpec(text: string): MathPlotData | { error: string } {
   const lines = text.split(/\r?\n/);
   const out: Partial<MathPlotData> & { functions: PlotCurve[] } = {
     functions: [],

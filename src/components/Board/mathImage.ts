@@ -5,7 +5,7 @@ const toData = (b: Blob) => new Promise<string>((res) => { const r = new FileRea
 
 let css: Promise<string> | null = null;
 /** KaTeX's stylesheet with its fonts inlined: a picture drawn from SVG cannot fetch anything of its own. */
-function katexCss(): Promise<string> {
+export function katexCss(): Promise<string> {
   css ??= (async () => {
     let out = "";
     for (const sheet of Array.from(document.styleSheets)) {

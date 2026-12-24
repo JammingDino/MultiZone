@@ -1,7 +1,8 @@
-import { createElement } from "react";
+import { createElement, isValidElement, type ReactNode } from "react";
 import { renderToStaticMarkup } from "react-dom/server";
-import Markdown from "react-markdown";
+import Markdown, { type Components } from "react-markdown";
 import remarkGfm from "remark-gfm";
+import remarkMath from "remark-math";
 import { mayLoad, webSite } from "./webPictures";
 import {
   AlertCircle,
@@ -53,8 +54,12 @@ import { toPlanData } from "@/components/Renderers/PlanBlock";
 import { toDeckData, toQuizData, toSheetData } from "@/components/Renderers/StudyBlocks";
 import { frameDoc, sheetFrame } from "@/lib/sheetFrame";
 import { renderMermaidSvg } from "@/components/Renderers/MermaidBlock";
-import { renderPlotSvg, toMathPlotData } from "@/components/Renderers/MathPlotBlock";
+import { parseSpec, renderPlotSvg, toMathPlotData } from "@/components/Renderers/MathPlotBlock";
+import { parseChartFence } from "@/components/Renderers/CodeBlock";
 import { renderChartSvg, toChartData, type ChartTheme } from "@/lib/chart";
+import { ownMacros, rehypeKatexHtml } from "@/lib/markdownMath";
+import { normalizeMath } from "@/lib/normalizeMath";
+import { codeOf } from "@/lib/markdownBlocks";
 
 /**
  * Chat export (0.7.1). Two formats off the same resolved snapshot:
@@ -638,16 +643,39 @@ function escapeHtml(s: string): string {
     .replace(/"/g, "&quot;");
 }
 
+/** A diagram, plot or chart written in an answer as a fence: what it is, and what it says. */
+const FENCE = /^(`{3,}|~{3,})(mermaid|mathplot|chart)[ \t]*\n([\s\S]*?)\n\1/gm;
+const fenceKey = (language: string, code: string) => `${language}\n${code.trim()}`;
+
+const drawnHtml = (html: string) => ({ dangerouslySetInnerHTML: { __html: html } });
+let answers = 0;
+
 /** Render a message's markdown body to HTML so formatting survives export
- *  (headings, bold/italic, lists, code, blockquotes, tables, links). Uses the
- *  same markdown stack as the app (`react-markdown` + GFM); raw HTML in the
+ *  (headings, bold/italic, lists, code, blockquotes, tables, links, formulas,
+ *  drawn fences). Uses the same markdown stack as the app; raw HTML in the
  *  source is not rendered, so the output is safe to inline. */
-function renderMarkdown(text: string): string {
+function renderMarkdown(text: string, visuals: VisualCache): string {
   try {
-    // Opening the file would fetch its pictures, so a held one is a link.
-    const img = ({ src, alt }: { src?: string; alt?: string }) =>
-      !src || mayLoad(src) ? createElement("img", { src, alt }) : createElement("a", { href: src }, `Picture from ${webSite(src)}${alt ? `: ${alt}` : ""}`);
-    return renderToStaticMarkup(createElement(Markdown, { remarkPlugins: [remarkGfm], components: { img } }, text));
+    const components = {
+      // Opening the file would fetch its pictures, so a held one is a link.
+      img: ({ src, alt }: { src?: string; alt?: string }) =>
+        !src || mayLoad(src) ? createElement("img", { src, alt }) : createElement("a", { href: src }, `Picture from ${webSite(src)}${alt ? `: ${alt}` : ""}`),
+      pre: ({ children }: { children?: ReactNode }) => {
+        const { className = "", children: code } = (isValidElement(children) ? children.props : {}) as { className?: string; children?: unknown };
+        const drawn = visuals.get(fenceKey(className.replace("language-", ""), codeOf(code)));
+        return drawn ? createElement("div", drawnHtml(drawn)) : createElement("pre", null, children);
+      },
+      "mz-math": ({ html, className }: { html: string; className: string }) => createElement("span", { className, ...drawnHtml(html) }),
+      ...Object.fromEntries(["ul", "ol", "blockquote"].map((tag) => [tag, ({ node: _, ...props }: { node?: unknown }) => createElement(tag, { dir: "auto", ...props })])),
+    };
+    return renderToStaticMarkup(
+      createElement(Markdown, {
+        remarkPlugins: [remarkGfm, remarkMath],
+        rehypePlugins: [rehypeKatexHtml as never],
+        remarkRehypeOptions: { clobberPrefix: `a${++answers}-` }, // two answers can both have a footnote 1
+        components: components as Components,
+      }, normalizeMath(ownMacros(text))),
+    );
   } catch {
     return `<p>${escapeHtml(text)}</p>`;
   }
@@ -709,6 +737,7 @@ async function renderVisuals(
   units: TraceUnit[],
   subchats: ExportSubchat[] = [],
   chartTheme: ChartTheme = exportChartTheme(PALETTE.dark, "#4f9cf9", "dark"),
+  tools = true,
 ): Promise<VisualCache> {
   const cache: VisualCache = new Map();
   const jobs: Promise<void>[] = [];
@@ -719,7 +748,23 @@ async function renderVisuals(
 
   for (const unit of all) {
     for (const item of unit.items) {
-      if (item.kind !== "tool" || item.status === "error") continue;
+      if (item.kind === "text") {
+        for (const [, , language, code] of item.text.matchAll(FENCE)) {
+          const key = fenceKey(language, code);
+          if (cache.has(key)) continue;
+          const keep = (kind: string, svg: string | null) => { if (svg) cache.set(key, `<div class="${kind}">${svg}</div>`); };
+          if (language === "mermaid") jobs.push(renderMermaidSvg(code).then((svg) => keep("diagram", svg)));
+          else if (language === "mathplot") {
+            const plot = parseSpec(code);
+            if (!("error" in plot)) jobs.push(renderPlotSvg(plot).then((svg) => keep("plot", svg)));
+          } else {
+            const chart = parseChartFence(code);
+            if (chart) keep("chart", renderChartSvg(chart, chartTheme, { width: CHART_EXPORT_WIDTH, idPrefix: `mzx${cache.size}` }));
+          }
+        }
+        continue;
+      }
+      if (!tools || item.kind !== "tool" || item.status === "error") continue;
       const name = item.call.function.name;
       const body = item.result && typeof item.result === "object" ? (item.result as any) : null;
       const key = visualKey(item);
@@ -1203,7 +1248,7 @@ function renderUnit(
     const inner = unit.items
       .map((item) =>
         item.kind === "text"
-          ? `<div class="text">${renderMarkdown(item.text)}</div>`
+          ? `<div class="text">${renderMarkdown(item.text, visuals)}</div>`
           : item.kind === "images"
             ? `<div class="imgnote">${icon("image", 11)} ${item.count} image${
                 item.count === 1 ? "" : "s"
@@ -1254,7 +1299,7 @@ function renderUnit(
   if (detail === "text") {
     items = unit.items
       .map((item) =>
-        item.kind === "text" ? `<div class="text say">${renderMarkdown(item.text)}</div>` : "",
+        item.kind === "text" ? `<div class="text say">${renderMarkdown(item.text, visuals)}</div>` : "",
       )
       .join("");
     // A turn that only called tools has nothing to say in text-only mode — but a
@@ -1263,7 +1308,7 @@ function renderUnit(
   } else if (detail === "rails") {
     items = condenseRuns(unit.items)
       .map((item) => {
-        if (item.kind === "text") return `<div class="text say">${renderMarkdown(item.text)}</div>`;
+        if (item.kind === "text") return `<div class="text say">${renderMarkdown(item.text, visuals)}</div>`;
         if (item.kind === "run") return renderRun(item, visuals, zoneAccent, p);
         return "";
       })
@@ -1271,7 +1316,7 @@ function renderUnit(
   } else {
     items = unit.items
       .map((item) => {
-        if (item.kind === "text") return `<div class="text say">${renderMarkdown(item.text)}</div>`;
+        if (item.kind === "text") return `<div class="text say">${renderMarkdown(item.text, visuals)}</div>`;
         if (item.kind === "thinking") return renderThinking(item);
         if (item.kind === "tool") return renderToolCard(item, visuals, zoneAccent, p);
         return "";
@@ -1437,11 +1482,8 @@ export async function buildChatPrintHtml(
   const units = buildTrace(data.messages);
   const stats = traceStats(units);
   const ctx = chatContextEstimate(data.messages);
-  // Nothing a tool drew is shown in text-only mode, so nothing needs rendering.
-  const visuals =
-    options.detail === "text"
-      ? new Map()
-      : await renderVisuals(units, data.subchats, exportChartTheme(p, accent, theme.mode));
+  // Nothing a tool drew is shown in text-only mode, so only what the answers' words hold needs drawing.
+  const visuals = await renderVisuals(units, data.subchats, exportChartTheme(p, accent, theme.mode), options.detail !== "text");
 
   const index = new SubchatIndex(data.subchats);
   const look = { accent, p };
@@ -1454,12 +1496,15 @@ export async function buildChatPrintHtml(
     body += renderSubchat(orphan, data, visuals, look, options.detail, index, 1);
   }
 
+  const mathCss = body.includes('class="katex') ? await (await import("@/components/Board/mathImage")).katexCss() : "";
+
   return `<!doctype html>
 <html class="${theme.mode}">
 <head>
 <meta charset="utf-8" />
 <title>${escapeHtml(data.chat.title || "Chat export")}</title>
 <style>
+  ${mathCss}
   @page { margin: 0; }
   * { box-sizing: border-box; }
   html, body { margin: 0; padding: 0; background: ${p.bg}; color: ${p.text}; font-family: ${fontStack}; }
@@ -1627,6 +1672,7 @@ export async function buildChatPrintHtml(
   .chart svg { max-width: 100%; height: auto; display: block; margin: 0 auto; }
   .diagram, .plot { margin-top: 8px; padding: 8px; border: 1px solid ${p.border};
     border-radius: 8px; background: ${p.bg}; text-align: center; }
+  .text .diagram, .text .plot { margin-bottom: 8px; }
   .diagram svg, .plot svg { max-width: 100%; height: auto; background: transparent !important; }
   .plot text { fill: ${p.text} !important; font-family: ${fontStack} !important; font-size: 11px !important; }
   .plot .axis path, .plot .axis .domain, .plot .axis .tick line { stroke: ${p.muted} !important; }
@@ -1643,7 +1689,10 @@ export async function buildChatPrintHtml(
   .text p { margin: 0 0 8px; }
   .text h1, .text h2, .text h3, .text h4 { margin: 12px 0 6px; line-height: 1.25; }
   .text h1 { font-size: 18px; } .text h2 { font-size: 16px; } .text h3 { font-size: 14px; } .text h4 { font-size: 12.5px; }
-  .text ul, .text ol { margin: 0 0 8px; padding-left: 22px; }
+  /* Each paragraph runs the way its own words do, as in the chat. */
+  .text :is(p, li, h1, h2, h3, h4, h5, h6, th, td) { unicode-bidi: plaintext; }
+  .text :is(p, li, h1, h2, h3, h4, h5, h6) { text-align: start; }
+  .text ul, .text ol { margin: 0 0 8px; padding-inline-start: 22px; }
   .text li { margin: 2px 0; }
   .text a { color: ${accent}; text-decoration: underline; }
   .text code { font-family: ${mono}; font-size: 11px;
@@ -1651,7 +1700,7 @@ export async function buildChatPrintHtml(
   .text pre { background: ${p.code}; border: 1px solid ${p.border}; border-radius: 6px;
     padding: 10px 12px; overflow-x: auto; margin: 0 0 8px; }
   .text pre code { background: none; border: 0; padding: 0; white-space: pre-wrap; word-break: break-word; }
-  .text blockquote { margin: 0 0 8px; padding: 2px 0 2px 12px; border-left: 3px solid ${p.border}; color: ${p.muted}; }
+  .text blockquote { margin: 0 0 8px; padding-block: 2px; padding-inline-start: 12px; border-inline-start: 3px solid ${p.border}; color: ${p.muted}; }
   .text table { border-collapse: collapse; margin: 0 0 8px; font-size: 11px; }
   .text th, .text td { border: 1px solid ${p.border}; padding: 4px 8px; text-align: left; }
   .text hr { border: 0; border-top: 1px solid ${p.border}; margin: 12px 0; }
@@ -1718,9 +1767,10 @@ export async function exportChatPdf(
   document.body.appendChild(iframe);
 
   const cleanup = () => window.setTimeout(() => iframe.remove(), 1000);
-  iframe.onload = () => {
+  iframe.onload = async () => {
     const win = iframe.contentWindow;
     const doc = win?.document;
+    await doc?.fonts.ready; // a formula's own letters change its height
     if (!win || !doc) { cleanup(); reportError("Couldn't export the chat")(new Error("the page to print would not load")); return; }
     // Size the single page to the full rendered height → no pagination.
     const height = Math.max(doc.documentElement.scrollHeight, doc.body.scrollHeight);

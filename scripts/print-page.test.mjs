@@ -70,6 +70,21 @@ test("a phone hands the chat to its own print screen, in pages, paired or not", 
   }
 });
 
+test("a chart, a formula and Arabic in an answer print as in the chat, and each answer's footnotes are its own", async () => {
+  const { m } = await load(`export { buildChatPrintHtml } from "@/lib/export"`, { ua: WINDOWS });
+  globalThis.document.styleSheets = [];
+  const answer = (id) => ({ id, chatId: "c", role: "assistant", createdAt: 2, content: JSON.stringify([{ type: "text", text:
+    'Rain[^1] is $\\frac{1}{2}$\n\n```chart\n{"type":"line","labels":["Mon","Tue"],"series":[{"name":"mm","values":[1,5]}]}\n```\n\n- نقطة\n\n```js\nlet x = "$1$"\n```\n\n[^1]: Counted.' }]) });
+  const html = await m.buildChatPrintHtml({ ...DATA, messages: [...DATA.messages, answer("a"), answer("b")] }, THEME);
+  assert.equal(html.match(/<div class="chart"><svg/g).length, 2);
+  assert.equal(html.match(/<span class="katex">/g).length, 2);
+  assert.doesNotMatch(html, /language-chart|\$\\frac/);
+  assert.match(html, /<ul dir="auto">/);
+  assert.match(html, /<pre><code class="language-js">let x = &quot;\$1\$&quot;/);
+  const notes = [...html.matchAll(/<li id="([^"]+)"/g)].map((x) => x[1]);
+  assert.equal(new Set(notes).size, 2, notes.join());
+});
+
 test("a phone that cannot print says so to the caller", async () => {
   const { m } = await load(CHAT, { ua: ANDROID, refuse: "this phone has no printing, so it cannot make a PDF" });
   await assert.rejects(m.exportChatPdf(DATA, THEME), (e) => /no printing/.test(String(e)));
