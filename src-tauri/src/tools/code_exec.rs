@@ -125,6 +125,9 @@ pub async fn run(args: &Value, zone_config: &Value, project_dir: Option<&str>) -
             .stderr(Stdio::piped())
             // Kill the child if dropped (e.g. on timeout) so it doesn't orphan.
             .kill_on_drop(true);
+        // Its own process group, so running out of time ends what it started too (see `children::Tree`).
+        #[cfg(unix)]
+        cmd.process_group(0);
         #[cfg(windows)]
         if headless {
             const CREATE_NO_WINDOW: u32 = 0x0800_0000;
@@ -164,8 +167,9 @@ pub async fn run(args: &Value, zone_config: &Value, project_dir: Option<&str>) -
         .to_string());
     };
 
+    let pid = child.id();
     #[cfg(unix)]
-    crate::util::children::track(child.id());
+    crate::util::children::track(pid);
     if let Some(mut stdin) = child.stdin.take() {
         // For PowerShell, force UTF-8 on its piped output so captured bytes
         // decode cleanly instead of arriving in the OEM code page.
@@ -181,15 +185,14 @@ pub async fn run(args: &Value, zone_config: &Value, project_dir: Option<&str>) -
         drop(stdin);
     }
 
-    let exec = async {
-        let output = child.wait_with_output().await?;
-        Ok::<_, std::io::Error>(output)
-    };
+    let mut exec = Box::pin(super::shell::output_of(child));
+    let mut group = crate::util::children::Tree(pid); // after the child, so it goes first
 
-    let result = timeout(Duration::from_secs(timeout_secs), exec).await;
+    let result = timeout(Duration::from_secs(timeout_secs), &mut exec).await;
 
     match result {
         Ok(Ok(output)) => {
+            group.0 = None; // finished: what it left running is its to keep
             let mut v = json!({
                 "exit_code": output.status.code(),
                 "stdout": String::from_utf8_lossy(&output.stdout),
@@ -248,5 +251,20 @@ mod tests {
         assert_eq!(v["sandbox"], "on");
         assert!(v["sandbox_blocked"].is_string(), "{v}");
         let _ = std::fs::remove_dir_all(&proj);
+    }
+
+    /// What a snippet started ends with it at the time limit, as with `bash`.
+    #[cfg(unix)]
+    #[tokio::test]
+    async fn a_snippet_that_ran_out_of_time_leaves_nothing_behind() {
+        let pid = std::process::id();
+        let code = format!("sleep 47.{pid} & sleep 47.{pid}");
+        let cfg = json!({ "code_exec": { "timeout_secs": 1 } });
+        let v: Value = serde_json::from_str(&run(&json!({ "language": "bash", "code": code }), &cfg, None).await.unwrap()).unwrap();
+        assert_eq!(v["error_kind"], "timeout", "{v}");
+        let up = || std::process::Command::new("pgrep").args(["-f", &format!("sleep 47\\.{pid}( |$)")]).output().unwrap().status.success();
+        let left = (0..20).all(|_| up() && { std::thread::sleep(Duration::from_millis(50)); true });
+        let _ = std::process::Command::new("pkill").args(["-f", &format!("sleep 47\\.{pid}( |$)")]).status();
+        assert!(!left);
     }
 }
