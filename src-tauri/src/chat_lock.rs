@@ -634,8 +634,13 @@ pub async fn lock_root(db: &SqlitePool, chat_id: &str) -> Result<Option<String>,
 /// locked history) or a sub-agent would come out readable. Each child with no
 /// lock of its own takes the lock it was under — with its keys, since what the
 /// child holds may be encrypted under them.
-pub async fn hand_down(db: &SqlitePool, chat_id: &str) -> Result<(), sqlx::Error> {
+pub async fn hand_down(db: &SqlitePool, chat_id: &str) -> crate::error::AppResult<()> {
     let Some(root) = lock_root(db, chat_id).await? else { return Ok(()) };
+    // What was remembered in it stays behind its lock only while it is here to be locked.
+    let own: Vec<String> = sqlx::query_scalar("SELECT id FROM memories WHERE origin_chat_id = ?1").bind(chat_id).fetch_all(db).await?;
+    for id in own {
+        crate::tools::memory::delete_node(db, &id).await?; // what other chats filed under a topic of its own stays
+    }
     sqlx::query(
         "UPDATE chats SET (lock_kind, lock_hash, lock_public, lock_secret, lock_secret_app) =
                           (SELECT lock_kind, lock_hash, lock_public, lock_secret, lock_secret_app FROM chats WHERE id = ?1)

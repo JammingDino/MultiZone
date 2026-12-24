@@ -1125,6 +1125,8 @@ pub async fn after_delete(db: &sqlx::SqlitePool, id: &str) {
     // deleted chat's log has to be swept explicitly rather than cascading.
     crate::events::clear(db, &id).await.ok();
     crate::plans::delete_for_chat(db, &id).await;
+    // A chat's own memories are part of it, as sync already has it.
+    sqlx::query("DELETE FROM memories WHERE scope = 'chat' AND scope_id = ?1").bind(&id).execute(db).await.ok();
     if let Err(e) = crate::checkpoints::forget_deleted_chats(db).await {
         tracing::warn!("could not remove a deleted chat's checkpoints: {e}");
     }
@@ -2489,5 +2491,29 @@ mod home_tests {
         assert_eq!(opening_line("# Summary\n\nAll good").as_deref(), Some("All good"));
         assert_eq!(opening_line("## Only a title").as_deref(), Some("Only a title"));
         assert_eq!(opening_line(&"a".repeat(200)).map(|s| s.chars().count()), Some(161));
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    #[tokio::test]
+    async fn a_deleted_chat_takes_what_it_remembered_for_itself() {
+        let db = sqlx::sqlite::SqlitePoolOptions::new().max_connections(1).connect("sqlite::memory:").await.unwrap();
+        crate::db::MIGRATOR.run(&db).await.unwrap();
+        sqlx::raw_sql(
+            "INSERT INTO chats (id, title, lock_kind, created_at, updated_at) VALUES ('open', 't', NULL, 0, 0), ('shut', 't', 'chat', 0, 0);
+             INSERT INTO memories (id, scope, scope_id, content, origin_chat_id, created_at, updated_at) VALUES
+               ('own', 'chat', 'open', 'x', 'open', 0, 0), ('shared', 'global', NULL, 'x', 'open', 0, 0), ('secret', 'global', NULL, 'x', 'shut', 0, 0);
+             UPDATE memories SET title = 'Topic' WHERE id = 'secret'; UPDATE memories SET parent_id = 'secret' WHERE id = 'shared';",
+        ).execute(&db).await.unwrap();
+        for id in ["open", "shut"] {
+            crate::chat_lock::hand_down(&db, id).await.unwrap();
+            sqlx::query("DELETE FROM chats WHERE id = ?1").bind(id).execute(&db).await.unwrap();
+            super::after_delete(&db, id).await;
+        }
+        let left: Vec<String> = sqlx::query_scalar("SELECT id FROM memories").fetch_all(&db).await.unwrap();
+        assert_eq!(left, ["shared"]);
+        let under: Option<String> = sqlx::query_scalar("SELECT parent_id FROM memories").fetch_one(&db).await.unwrap();
+        assert_eq!(under, None, "not left under a topic that is gone");
     }
 }

@@ -33,6 +33,7 @@
  *    message box: what you typed after New chat went nowhere until a space pressed that button. A chat and the start page
  *    now take the caret in their message box. Not by touch: the on-screen keyboard would come up with every chat you open.
  *    A chat waiting for an approval has no box: its card takes it. Ctrl+Tab goes into the tab it picks (T264).
+ *    A review marks what hears its keys (`data-keys`): its first control is Stop, and Space there ended it.
  * 6. The side columns (T259). Trellis gives every pane a share of its row, so the sidebar shrank and grew with the window.
  *    `--mz-sides` (set by Tiles: the sidebar's width, the workspace's, both in rem, and the rem in px) makes every row
  *    with a side column in it go by `sideRow` in src/lib/sideWidths.ts, on every frame of a resize. While a divider
@@ -266,7 +267,7 @@ const EDITS: [from: string, to: string][] = [
     `    if (record?.content.contains(document.activeElement)) return; // in it already: typing goes on where it was
     const caret = /^(chat:|@home$)/.test(viewId) && !matchMedia("(pointer: coarse)").matches ? [...record?.content.querySelectorAll("textarea[data-composer], [data-approval-key][tabindex]") ?? []] : [];
     // The first that takes it: a hidden or switched-off one lets it fall on the page.
-    for (const target of [...caret, ...record?.content.querySelectorAll("[autofocus], iframe, input, textarea, select, button, [tabindex]:not([tabindex='-1'])") ?? []]) {
+    for (const target of [...caret, ...record?.content.querySelectorAll("[data-keys]") ?? [], ...record?.content.querySelectorAll("[autofocus], iframe, input, textarea, select, button, [tabindex]:not([tabindex='-1'])") ?? []]) {
       target.focus({ preventScroll: true });
       if (document.activeElement === target) return;
     }

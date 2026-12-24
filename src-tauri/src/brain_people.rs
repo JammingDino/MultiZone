@@ -169,7 +169,7 @@ async fn rows_has_email(db: &SqlitePool, id: &str) -> AppResult<bool> {
 
 /// The ~30 most mentioned topic names, to offer a model so it reuses one instead of coining a variant.
 pub async fn top_topic_names(db: &SqlitePool) -> Vec<String> {
-    sqlx::query_scalar("SELECT e.name FROM brain_entities e JOIN brain_mentions m ON m.entity_id = e.id WHERE e.kind = 'topic' AND e.hidden = 0 GROUP BY e.id ORDER BY COUNT(*) DESC LIMIT 30")
+    sqlx::query_scalar(&sql("SELECT e.name FROM brain_entities e JOIN brain_mentions m ON m.entity_id = e.id WHERE e.kind = 'topic' AND e.hidden = 0 AND {visible} GROUP BY e.id ORDER BY COUNT(*) DESC LIMIT 30"))
         .fetch_all(db).await.unwrap_or_default()
 }
 
@@ -241,7 +241,7 @@ pub fn automated(email: &str) -> bool {
 pub async fn scan_mail(db: &SqlitePool, limit: i64) -> AppResult<usize> {
     let rows: Vec<(String, String, String, String, i64, bool)> = sqlx::query_as(
         "SELECT m.id, m.sender, m.recipients, m.subject, m.at, m.bulk FROM brain_mail m JOIN brain_mail_sources s ON s.id = m.source_id
-          WHERE s.enabled = 1 AND NOT EXISTS (SELECT 1 FROM brain_mentions WHERE src_kind = 'email' AND src_id = m.id)
+          WHERE s.enabled = 1 AND m.people_read = 0
           ORDER BY m.at DESC LIMIT ?1",
     ).bind(limit).fetch_all(db).await?;
     let own = own_addresses(db).await;
@@ -261,6 +261,8 @@ pub async fn scan_mail(db: &SqlitePool, limit: i64) -> AppResult<usize> {
                 }
             }
         }
+        // Looked at, whether or not it named anyone.
+        sqlx::query("UPDATE brain_mail SET people_read = 1 WHERE id = ?1").bind(&id).execute(db).await?;
     }
     Ok(n)
 }
@@ -436,7 +438,7 @@ pub async fn page(db: &SqlitePool, http: &reqwest::Client, id: &str) -> AppResul
     let (kind, name, hidden): (String, String, bool) = sqlx::query_as("SELECT kind, name, hidden FROM brain_entities WHERE id = ?1").bind(id).fetch_optional(db).await?.ok_or_else(|| AppError::NotFound(format!("person or topic {id}")))?;
     let (aliases, emails) = aliases_of(db, id).await?;
     let filter = EntityFilter::load(db, &[id.to_string()]).await?;
-    let facts: Vec<Fact> = brain::facts(db, None, None).await?.into_iter().filter(|f| filter.passes_fact(f)).take(100).collect();
+    let facts: Vec<Fact> = brain::all_facts(db, None, None).await?.into_iter().filter(|f| filter.passes_fact(f)).take(100).collect();
     let mentions: Vec<(String, String, Option<String>, i64, String)> =
         sqlx::query_as(&sql("SELECT m.src_kind, m.src_id, m.ref, m.at, m.text FROM brain_mentions m WHERE m.entity_id = ?1 AND {visible} ORDER BY m.at DESC")).bind(id).fetch_all(db).await?;
     let (mut chats, mut mails, mut boards, mut other): (Vec<Value>, Vec<Value>, Vec<Value>, Vec<Value>) = Default::default();
@@ -680,5 +682,29 @@ mod tests {
         assert!(f.passes_fact(&fact("Build it in May", "m1")), "found at that message");
         assert!(!f.passes_fact(&fact("Build it in May", "m9")));
         assert!(f.passes_fact(&fact("Sam builds it", "m9")));
+    }
+
+    #[tokio::test]
+    async fn a_locked_chats_topics_are_not_offered_to_the_model() {
+        let db = db().await;
+        for (id, lock) in [("a", None), ("l", Some("chat"))] {
+            sqlx::query("INSERT INTO chats (id, title, lock_kind, created_at, updated_at) VALUES (?1, ?1, ?2, 0, 0)").bind(id).bind(lock).execute(&db).await.unwrap();
+        }
+        store_chat(&db, "a", &[], &[("shed".into(), None)]).await.unwrap();
+        store_chat(&db, "l", &[], &[("adoption".into(), None)]).await.unwrap();
+        assert_eq!(top_topic_names(&db).await, ["shed"]);
+    }
+
+    #[tokio::test]
+    async fn mail_that_names_no_one_does_not_keep_older_mail_from_being_read() {
+        let db = db().await;
+        sqlx::query("INSERT INTO brain_mail_sources (id, enabled) VALUES ('s', 1)").execute(&db).await.unwrap();
+        for (id, from, at, bulk) in [("old", "Priya Nair <priya@sup.com>", 1, 0), ("n1", "Deals <d@shop.com>", 2, 1), ("n2", "Deals <d@shop.com>", 3, 1)] {
+            sqlx::query("INSERT INTO brain_mail (id, source_id, ext_id, subject, sender, recipients, at, body, bulk) VALUES (?1, 's', ?1, 'x', ?2, '', ?3, '', ?4)").bind(id).bind(from).bind(at).bind(bulk).execute(&db).await.unwrap();
+        }
+        for _ in 0..3 {
+            scan_mail(&db, 2).await.unwrap();
+        }
+        assert_eq!(list(&db, Some("person"), None, false, false).await.unwrap().len(), 1);
     }
 }

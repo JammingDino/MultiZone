@@ -138,11 +138,15 @@ function EverythingBody() {
   const [opened, setOpened] = useState<Set<string>>(new Set());
   const filterBtn = useRef<HTMLButtonElement>(null);
   const list = useRef<HTMLDivElement>(null);
+  // A slow answer to an earlier search or question must not replace what a later one shows.
+  const latest = useRef({ search: 0, facts: 0, question: "" });
+  latest.current.question = query;
   const now = Date.now();
 
   const search = useCallback(async (q: string) => {
     const days = RANGES.find((r) => r.id === range)?.days ?? 0;
-    setHits(await api.brainSearch({
+    const mine = ++latest.current.search;
+    const found = await api.brainSearch({
       q: q.trim() || undefined,
       kinds: kinds.join(",") || undefined,
       from: days ? Date.now() - days * DAY : undefined,
@@ -150,13 +154,18 @@ function EverythingBody() {
       sort,
       limit: 60,
       entities: who.map((e) => e.id).join(",") || undefined,
-    }));
+    });
+    if (mine !== latest.current.search) return;
+    setHits(found);
     setLoaded(true);
     setOpened(new Set());
   }, [kinds, range, sort, projectId, who]);
 
   const loadFacts = useCallback(async (q: string) => {
-    if (tab === "decision" || tab === "todo") setFacts(await api.brainFacts(tab, q.trim() || undefined));
+    const mine = ++latest.current.facts;
+    if (tab !== "decision" && tab !== "todo") return;
+    const found = await api.brainFacts(tab, q.trim() || undefined);
+    if (mine === latest.current.facts) setFacts(found);
   }, [tab]);
 
   const loadStatus = () => void api.brainStatus().then(setStatus).catch(() => {});
@@ -182,7 +191,8 @@ function EverythingBody() {
     if (!query.trim()) return;
     setAsking(true);
     try {
-      setAnswer(await api.brainAsk(query, who.map((e) => e.id)));
+      const got = await api.brainAsk(query, who.map((e) => e.id));
+      if (latest.current.question === query) setAnswer(got);
     } catch (e) {
       reportError("Couldn't ask")(e);
     } finally {
@@ -437,7 +447,7 @@ function EverythingBody() {
                   <span className="mz-ev-meta" title={fullTime(f.at)}><time>{relTime(f.at, now)}</time></span>
                   <span className="mz-ev-text text-[var(--color-text-muted)]">{f.chatTitle}</span>
                 </button>
-                <button title="Delete: it's wrong" aria-label={`Delete: ${f.text}`} onClick={() => void api.brainDeleteFact(f.id).then(() => setFacts(facts.filter((x) => x.id !== f.id))).catch(reportError("Couldn't delete it"))} className="mz-ev-del">
+                <button title="Delete: it's wrong" aria-label={`Delete: ${f.text}`} onClick={() => void api.brainDeleteFact(f.id).then(() => setFacts((now) => now.filter((x) => x.id !== f.id))).catch(reportError("Couldn't delete it"))} className="mz-ev-del">
                   <Trash2 size={14} />
                 </button>
               </li>

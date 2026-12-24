@@ -610,6 +610,7 @@ async fn index_sources(db: &SqlitePool, http: &reqwest::Client, project_id: &str
                 .await?;
         }
     }
+    crate::knowledge::let_back(db, project_id, Some(added)).await?; // added again: it is wanted
     let summary = crate::knowledge::index_project(db, http, project_id).await?;
     crate::knowledge::watcher::resync().await;
     let mut failed = failures_of(&summary.errors, added);
@@ -710,7 +711,7 @@ pub async fn list_sources(db: &SqlitePool, project_id: &str) -> AppResult<Vec<So
     let dir = project.directory.as_deref().filter(|d| !d.trim().is_empty()).map(PathBuf::from);
     let rows: Vec<(String, String, i64, String, Option<String>, i64)> = sqlx::query_as(
         "SELECT id, path, chunk_count, status, error, indexed_at FROM kb_documents
-         WHERE project_id = ?1 ORDER BY indexed_at DESC, path ASC",
+         WHERE project_id = ?1 AND status <> 'removed' ORDER BY indexed_at DESC, path ASC",
     )
     .bind(project_id)
     .fetch_all(db)
@@ -730,13 +731,12 @@ pub async fn list_sources(db: &SqlitePool, project_id: &str) -> AppResult<Vec<So
 /// Returns whether the file was deleted.
 pub async fn remove_source(db: &SqlitePool, project_id: &str, document_id: &str) -> AppResult<bool> {
     let project = load_project(db, project_id).await?;
-    let path: Option<String> = sqlx::query_scalar("SELECT path FROM kb_documents WHERE id = ?1 AND project_id = ?2")
+    let path: Option<String> = sqlx::query_scalar("SELECT path FROM kb_documents WHERE id = ?1 AND project_id = ?2 AND status <> 'removed'")
         .bind(document_id)
         .bind(project_id)
         .fetch_optional(db)
         .await?;
     let path = path.ok_or_else(|| AppError::NotFound(format!("source {document_id}")))?;
-    sqlx::query("DELETE FROM kb_documents WHERE id = ?1").bind(document_id).execute(db).await?;
     let mut deleted = false;
     if project.study_mode {
         if let Some(dir) = project.directory.as_deref().filter(|d| !d.trim().is_empty()) {
@@ -745,6 +745,11 @@ pub async fn remove_source(db: &SqlitePool, project_id: &str, document_id: &str)
             let inside = file.canonicalize().ok().zip(Path::new(dir).canonicalize().ok()).is_some_and(|(f, d)| f.starts_with(d));
             deleted = inside && std::fs::remove_file(&file).is_ok();
         }
+    }
+    if deleted {
+        sqlx::query("DELETE FROM kb_documents WHERE id = ?1").bind(document_id).execute(db).await?;
+    } else {
+        crate::knowledge::leave_out(db, document_id).await?;
     }
     Ok(deleted)
 }

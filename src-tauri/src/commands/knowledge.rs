@@ -115,7 +115,7 @@ async fn apply_kb_config(
     let mut tx = state.db.begin_with(crate::db::WRITE).await?;
     if changed {
         // Different vector space — discard the old index (chunks cascade).
-        sqlx::query("DELETE FROM kb_documents WHERE project_id = ?1")
+        sqlx::query("DELETE FROM kb_documents WHERE project_id = ?1 AND status <> 'removed'")
             .bind(project_id)
             .execute(&mut *tx)
             .await?;
@@ -146,6 +146,7 @@ pub async fn index_project_knowledge(
     state: State<'_, AppState>,
     project_id: String,
 ) -> AppResult<IndexSummary> {
+    knowledge::let_back(&state.db, &project_id, None).await?;
     let summary = knowledge::index_project(&state.db, &state.http, &project_id).await?;
     // Now indexed → ensure it's being watched for live re-index.
     knowledge::watcher::resync().await;
@@ -159,7 +160,7 @@ pub async fn get_knowledge_status(
     project_id: String,
 ) -> AppResult<KnowledgeStatus> {
     let document_count: i64 =
-        sqlx::query_scalar("SELECT COUNT(*) FROM kb_documents WHERE project_id = ?1")
+        sqlx::query_scalar("SELECT COUNT(*) FROM kb_documents WHERE project_id = ?1 AND status <> 'removed'")
             .bind(&project_id)
             .fetch_one(&state.db)
             .await?;
@@ -179,7 +180,7 @@ pub async fn list_knowledge_documents(
 ) -> AppResult<Vec<KbDocument>> {
     let rows = sqlx::query_as::<_, KbDocument>(
         "SELECT id, path, title, chunk_count, status, error, indexed_at
-         FROM kb_documents WHERE project_id = ?1 ORDER BY indexed_at DESC, path ASC",
+         FROM kb_documents WHERE project_id = ?1 AND status <> 'removed' ORDER BY indexed_at DESC, path ASC",
     )
     .bind(&project_id)
     .fetch_all(&state.db)
@@ -193,11 +194,7 @@ pub async fn remove_knowledge_document(
     state: State<'_, AppState>,
     document_id: String,
 ) -> AppResult<()> {
-    let gone = sqlx::query("DELETE FROM kb_documents WHERE id = ?1")
-        .bind(&document_id)
-        .execute(&state.db)
-        .await?;
-    if gone.rows_affected() == 0 {
+    if !knowledge::leave_out(&state.db, &document_id).await? {
         return Err(AppError::NotFound(format!("knowledge document {document_id}")));
     }
     Ok(())
@@ -281,7 +278,7 @@ pub async fn get_global_kb(state: State<'_, AppState>) -> AppResult<GlobalKbView
     knowledge::ensure_global_project(&state.db).await?;
     let project = fetch_project(&state, GLOBAL_KB_ID).await?;
     let document_count: i64 =
-        sqlx::query_scalar("SELECT COUNT(*) FROM kb_documents WHERE project_id = ?1")
+        sqlx::query_scalar("SELECT COUNT(*) FROM kb_documents WHERE project_id = ?1 AND status <> 'removed'")
             .bind(GLOBAL_KB_ID)
             .fetch_one(&state.db)
             .await?;
@@ -338,6 +335,7 @@ async fn sync_global_directory(state: &AppState) -> AppResult<()> {
 pub async fn index_global_knowledge(state: State<'_, AppState>) -> AppResult<IndexSummary> {
     knowledge::ensure_global_project(&state.db).await?;
     sync_global_directory(&state).await?;
+    knowledge::let_back(&state.db, GLOBAL_KB_ID, None).await?;
     let summary = knowledge::index_project(&state.db, &state.http, GLOBAL_KB_ID).await?;
     knowledge::watcher::resync().await;
     Ok(summary)
@@ -347,7 +345,7 @@ pub async fn index_global_knowledge(state: State<'_, AppState>) -> AppResult<Ind
 pub async fn list_global_kb_documents(state: State<'_, AppState>) -> AppResult<Vec<KbDocument>> {
     let rows = sqlx::query_as::<_, KbDocument>(
         "SELECT id, path, title, chunk_count, status, error, indexed_at
-         FROM kb_documents WHERE project_id = ?1 ORDER BY indexed_at DESC, path ASC",
+         FROM kb_documents WHERE project_id = ?1 AND status <> 'removed' ORDER BY indexed_at DESC, path ASC",
     )
     .bind(GLOBAL_KB_ID)
     .fetch_all(&state.db)

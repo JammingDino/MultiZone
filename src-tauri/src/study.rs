@@ -946,7 +946,7 @@ async fn overview_as(db: &SqlitePool, project_id: &str, viewer: Option<&str>) ->
 /// overview of a long-lived project starts to show up in timings.
 pub async fn coverage(db: &SqlitePool, project_id: &str, viewer: Option<&str>) -> AppResult<Vec<SourceCoverage>> {
     let paths: Vec<String> =
-        sqlx::query_scalar("SELECT path FROM kb_documents WHERE project_id = ?1 ORDER BY path")
+        sqlx::query_scalar("SELECT path FROM kb_documents WHERE project_id = ?1 AND status <> 'removed' ORDER BY path")
             .bind(project_id)
             .fetch_all(db)
             .await?;

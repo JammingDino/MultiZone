@@ -83,6 +83,15 @@ pub async fn sources(db: &SqlitePool) -> AppResult<Value> {
     if g["connected"].as_bool() == Some(true) {
         out.push(json!({ "id": "gmail", "kind": "gmail", "label": format!("Gmail ({})", g["email"].as_str().unwrap_or("connected")), "via": "Google", "defaultFolder": "" }));
     }
+    // Opted in, and since disconnected (its automation deleted, Google signed out): still listed, so it can be taken out.
+    let on: Vec<String> = sqlx::query_scalar("SELECT id FROM brain_mail_sources WHERE enabled = 1 ORDER BY id").fetch_all(db).await?;
+    for id in on {
+        if !out.iter().any(|o| o["id"] == id.as_str()) {
+            let kind = if id == "gmail" { "gmail" } else { "imap" };
+            let label = if id == "gmail" { "Gmail (signed out)" } else { "Removed mailbox" };
+            out.push(json!({ "id": id, "kind": kind, "label": label, "via": "no longer connected", "defaultFolder": "" }));
+        }
+    }
     for o in out.iter_mut() {
         let id = o["id"].as_str().unwrap_or("").to_string();
         let row: Option<(i64, Option<String>, Option<i64>, i64, Option<String>, Option<i64>)> =
@@ -125,7 +134,7 @@ pub async fn set_source(db: &SqlitePool, i: &SourceInput) -> AppResult<()> {
         return Err(AppError::Invalid(format!("no connected mailbox {}", i.id)));
     }
     let folder = i.folder.as_deref().map(str::trim).filter(|f| !f.is_empty());
-    let old: Option<(Option<String>, Option<i64>)> = sqlx::query_as("SELECT folder, from_date FROM brain_mail_sources WHERE id = ?1").bind(&i.id).fetch_optional(db).await?;
+    let old: Option<(Option<String>, Option<i64>, bool)> = sqlx::query_as("SELECT folder, from_date, facts FROM brain_mail_sources WHERE id = ?1").bind(&i.id).fetch_optional(db).await?;
     sqlx::query(
         "INSERT INTO brain_mail_sources (id, enabled, folder, from_date, facts) VALUES (?1, ?2, ?3, ?4, ?5)
          ON CONFLICT(id) DO UPDATE SET enabled = excluded.enabled, folder = excluded.folder, from_date = excluded.from_date, facts = excluded.facts, error = NULL",
@@ -137,7 +146,11 @@ pub async fn set_source(db: &SqlitePool, i: &SourceInput) -> AppResult<()> {
     .bind(i.facts)
     .execute(db)
     .await?;
-    if !i.enabled || old.is_some_and(|(f, d)| f.as_deref() != folder || d != i.from_date) {
+    // Switched on for a mailbox already read: "each new message", not the ones stored before.
+    if i.facts && old.as_ref().is_some_and(|o| !o.2) {
+        sqlx::query("UPDATE brain_mail SET facts_read = 1 WHERE source_id = ?1").bind(&i.id).execute(db).await?;
+    }
+    if !i.enabled || old.is_some_and(|(f, d, _)| f.as_deref() != folder || d != i.from_date) {
         forget(db, &i.id).await?;
     }
     if !i.facts {
@@ -162,6 +175,7 @@ async fn forget(db: &SqlitePool, source: &str) -> AppResult<()> {
         .bind(source)
         .execute(db)
         .await?;
+    sqlx::query("DELETE FROM brain_queue WHERE key IN (SELECT k.p || m.id FROM brain_mail m, (SELECT 'facts:mail:' AS p UNION SELECT 'index:email:') k WHERE m.source_id = ?1)").bind(source).execute(db).await?;
     sqlx::query("DELETE FROM brain_mail WHERE source_id = ?1").bind(source).execute(db).await?;
     sqlx::query("UPDATE brain_mail_sources SET state = '{}' WHERE id = ?1").bind(source).execute(db).await?;
     Ok(())
@@ -203,15 +217,18 @@ pub async fn indexable(db: &SqlitePool, id: &str) -> AppResult<Option<(String, S
 
 // ── fetching ─────────────────────────────────────────────────────────────────
 
-async fn store(db: &SqlitePool, source: &str, folder: Option<&str>, m: &Mail) -> AppResult<Option<String>> {
+/// Keeps a message only while its mailbox is still opted in with the filter it was fetched under: the user can
+/// take it out while a fetch is running.
+async fn store(db: &SqlitePool, s: &Source, folder: Option<&str>, m: &Mail) -> AppResult<Option<String>> {
     let atts: Vec<Value> = m.attachments.iter().map(|(n, t)| json!({ "name": n, "text": t })).collect();
     let id = new_id();
     let r = sqlx::query(
         "INSERT OR IGNORE INTO brain_mail (id, source_id, ext_id, subject, sender, recipients, at, folder, body, attachments, bulk)
-         VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11)",
+         SELECT ?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11
+          WHERE EXISTS (SELECT 1 FROM brain_mail_sources WHERE id = ?2 AND enabled = 1 AND folder IS ?12 AND from_date IS ?13)",
     )
     .bind(&id)
-    .bind(source)
+    .bind(&s.id)
     .bind(&m.ext_id)
     .bind(&m.subject)
     .bind(&m.sender)
@@ -221,6 +238,8 @@ async fn store(db: &SqlitePool, source: &str, folder: Option<&str>, m: &Mail) ->
     .bind(&m.body)
     .bind(serde_json::to_string(&atts).unwrap_or_default())
     .bind(m.bulk)
+    .bind(&s.folder)
+    .bind(s.from_date)
     .execute(db)
     .await?;
     Ok((r.rows_affected() > 0).then_some(id))
@@ -243,7 +262,7 @@ async fn fetch_imap(db: &SqlitePool, s: &Source, tid: &str) -> AppResult<(Vec<St
     for (uid, raw) in got.messages {
         let m = extract(format!("{}:{uid}", got.uid_validity), &raw);
         if wanted(m.at, s.from_date) {
-            ids.extend(store(db, &s.id, cfg.folder.as_deref(), &m).await?);
+            ids.extend(store(db, s, cfg.folder.as_deref(), &m).await?);
         }
     }
     Ok((ids, json!({ "uidValidity": got.uid_validity, "lastUid": got.last_uid })))
@@ -264,7 +283,7 @@ async fn fetch_gmail(db: &SqlitePool, http: &reqwest::Client, s: &Source) -> App
         let (raw, _) = crate::google::gmail_raw(db, http, gid).await?;
         let m = extract(gid.clone(), &raw);
         if wanted(m.at, s.from_date) {
-            ids.extend(store(db, &s.id, s.folder.as_deref(), &m).await?);
+            ids.extend(store(db, s, s.folder.as_deref(), &m).await?);
         }
     }
     Ok(ids)
@@ -284,10 +303,13 @@ pub async fn fetch(db: &SqlitePool, http: &reqwest::Client) -> (Vec<String>, Vec
         match r {
             Ok((ids, state)) => {
                 new.extend(ids);
-                let _ = sqlx::query("UPDATE brain_mail_sources SET error = NULL, synced_at = ?2, state = COALESCE(?3, state) WHERE id = ?1")
+                // Not the bookmark of a mailbox taken out or refiltered meanwhile: it starts over.
+                let _ = sqlx::query("UPDATE brain_mail_sources SET error = NULL, synced_at = ?2, state = COALESCE(?3, state) WHERE id = ?1 AND enabled = 1 AND folder IS ?4 AND from_date IS ?5")
                     .bind(&s.id)
                     .bind(now_ts())
                     .bind(state.map(|v| v.to_string()))
+                    .bind(&s.folder)
+                    .bind(s.from_date)
                     .execute(db)
                     .await;
             }
@@ -306,33 +328,53 @@ const PROMPT: &str = "You read one email and list the decisions made in it and t
 Skip anything only discussed. Answer with JSON only: [{\"kind\": \"decision\" | \"todo\", \"text\": \"one short sentence\"}]. \
 Answer [] when there are none. [brain-extract]";
 
-/// Read the newest mail of sources with `facts` ticked, at most `limit` messages, with the brain's own model
-/// (an email has no chat to borrow a provider from, so none set means none read).
-pub async fn extract_facts(db: &SqlitePool, http: &reqwest::Client, s: &crate::brain::Setting, new: &[String], limit: usize) -> AppResult<usize> {
+/// Read mail of sources with `facts` ticked that has not been read yet, newest first, at most `limit` messages a
+/// time and as many an hour as chats, none older than chats are read (unless older ones are asked for), with the brain's own model (an email has no chat to borrow a provider from, so none set means none read).
+pub async fn extract_facts(db: &SqlitePool, http: &reqwest::Client, s: &crate::brain::Setting, limit: i64) -> AppResult<usize> {
     let Some(pid) = s.extract_provider_id.clone().filter(|p| !p.trim().is_empty()) else { return Ok(0) };
-    let mut n = 0;
-    for id in new.iter().take(limit) {
-        let r: Option<(String, String, String, i64)> = sqlx::query_as(
-            "SELECT m.subject, m.sender, m.body, m.at FROM brain_mail m JOIN brain_mail_sources s ON s.id = m.source_id WHERE m.id = ?1 AND s.enabled = 1 AND s.facts = 1",
-        )
-        .bind(id)
-        .fetch_optional(db)
-        .await?;
-        let Some((subject, from, body, at)) = r else { continue };
-        let model = match s.extract_model.clone().filter(|m| !m.trim().is_empty()) {
+    let now = now_ts();
+    // `facts_read` is when it was read (1: before that was kept).
+    let done: i64 = sqlx::query_scalar("SELECT COUNT(*) FROM brain_mail WHERE facts_read > ?1").bind(now - 3_600_000).fetch_one(db).await?;
+    let rows: Vec<(String, String, String, String, i64)> = sqlx::query_as(
+        "SELECT m.id, m.subject, m.sender, m.body, m.at FROM brain_mail m JOIN brain_mail_sources s ON s.id = m.source_id
+          WHERE s.enabled = 1 AND s.facts = 1 AND m.facts_read = 0 AND (?2 = 1 OR m.at >= ?3)
+            AND NOT EXISTS (SELECT 1 FROM brain_queue q WHERE q.key = 'facts:mail:' || m.id AND q.at > ?4)
+          ORDER BY m.at DESC LIMIT ?1",
+    )
+    .bind(limit.min(s.per_hour - done).max(0))
+    .bind(s.extract_older)
+    .bind(now - crate::brain::RECENT_DAYS * 86_400_000)
+    .bind(now)
+    .fetch_all(db)
+    .await?;
+    if rows.is_empty() {
+        return Ok(0);
+    }
+    let model = match s.extract_model.clone().filter(|m| !m.trim().is_empty()) {
+        Some(m) => m,
+        None => match crate::knowledge::load_provider(db, &pid).await?.default_model {
             Some(m) => m,
-            None => match crate::knowledge::load_provider(db, &pid).await?.default_model {
-                Some(m) => m,
-                None => continue,
-            },
-        };
+            None => return Ok(0),
+        },
+    };
+    let mut n = 0;
+    for (id, subject, from, body, at) in rows {
         let text = format!("From: {from}\nSubject: {subject}\n\n{}", body.chars().take(12_000).collect::<String>());
-        let answer = crate::brain::complete(db, http, &pid, &model, PROMPT, text).await?;
+        let key = format!("facts:mail:{id}"); // its own: one the model refuses must not hold up the rest
+        let answer = match crate::brain::complete(db, http, &pid, &model, PROMPT, text).await {
+            Ok(a) => a,
+            Err(e) => {
+                crate::brain::retry_later(db, &key).await?;
+                return Err(e);
+            }
+        };
         for (kind, text, _) in crate::brain::parse_facts(&answer, 0) {
             sqlx::query("INSERT INTO brain_mail_facts (id, kind, text, mail_id, at, created_at) VALUES (?1, ?2, ?3, ?4, ?5, ?6)")
-                .bind(new_id()).bind(kind).bind(text).bind(id).bind(at).bind(now_ts()).execute(db).await?;
+                .bind(new_id()).bind(kind).bind(text).bind(&id).bind(at).bind(now_ts()).execute(db).await?;
             n += 1;
         }
+        sqlx::query("UPDATE brain_mail SET facts_read = ?2 WHERE id = ?1").bind(&id).bind(now_ts()).execute(db).await?;
+        crate::brain::retry_done(db, &key).await?;
     }
     Ok(n)
 }
@@ -420,5 +462,30 @@ mod tests {
         let later = chrono::DateTime::parse_from_rfc3339("2026-12-20T00:00:00Z").unwrap().timestamp_millis();
         set_source(&db, &SourceInput { id, enabled: true, from_date: Some(later), ..Default::default() }).await.unwrap();
         assert!(fetch(&db, &reqwest::Client::new()).await.0.is_empty());
+    }
+
+    #[tokio::test]
+    async fn a_mailbox_whose_automation_was_deleted_can_still_be_taken_out() {
+        let f: fakes::Fake = Default::default();
+        fakes::add_mail(&f, "Sam <sam@example.com>", "Invoice 42", "due");
+        let (db, id) = db_with_imap(fakes::serve_imap(f, 0).await).await;
+        let http = reqwest::Client::new();
+        set_source(&db, &SourceInput { id: id.clone(), enabled: true, ..Default::default() }).await.unwrap();
+        assert_eq!(fetch(&db, &http).await.0.len(), 1);
+        sqlx::query("DELETE FROM triggers").execute(&db).await.unwrap();
+        assert_eq!(sources(&db).await.unwrap()[0]["id"], id.as_str(), "still listed");
+        set_source(&db, &SourceInput { id, enabled: false, ..Default::default() }).await.unwrap();
+        assert_eq!(sqlx::query_scalar::<_, i64>("SELECT COUNT(*) FROM brain_mail").fetch_one(&db).await.unwrap(), 0);
+        assert_eq!(sources(&db).await.unwrap().as_array().unwrap().len(), 0);
+    }
+
+    #[tokio::test]
+    async fn a_mailbox_taken_out_while_it_is_being_read_keeps_nothing() {
+        let (db, id) = db_with_imap(1).await;
+        set_source(&db, &SourceInput { id: id.clone(), enabled: true, ..Default::default() }).await.unwrap();
+        let reading = Source { id: id.clone(), folder: None, from_date: None, state: "{}".into() };
+        set_source(&db, &SourceInput { id, enabled: false, ..Default::default() }).await.unwrap();
+        let m = extract("1:1".into(), b"From: a@b.c\r\nSubject: x\r\n\r\ny");
+        assert_eq!(store(&db, &reading, None, &m).await.unwrap(), None);
     }
 }

@@ -452,6 +452,31 @@ pub async fn build_knowledge_block(db: &SqlitePool, project_id: &str) -> Option<
 /// shortcut: one lock for every scope, so a long index holds up another project's; key it by project if that bites.
 static INDEX_RUN: tokio::sync::Mutex<()> = tokio::sync::Mutex::const_new(());
 
+/// Take a document out of the index and keep it out: its row stays, marked, so that the watcher and the next
+/// start don't read the file in again. Only [`let_back`] (Read again, or adding the file again) undoes it.
+/// False when there is no such document.
+pub(crate) async fn leave_out(db: &SqlitePool, document_id: &str) -> AppResult<bool> {
+    let mut tx = db.begin_with(crate::db::WRITE).await?;
+    let r = sqlx::query("UPDATE kb_documents SET status = 'removed', hash = '', chunk_count = 0, error = NULL WHERE id = ?1 AND status <> 'removed'")
+        .bind(document_id)
+        .execute(&mut *tx)
+        .await?;
+    sqlx::query("DELETE FROM kb_chunks WHERE document_id = ?1").bind(document_id).execute(&mut *tx).await?;
+    tx.commit().await?;
+    Ok(r.rows_affected() > 0)
+}
+
+/// Forget what was taken out of a project's index — all of it, or the files named — so the next run reads it.
+pub(crate) async fn let_back(db: &SqlitePool, project_id: &str, names: Option<&[String]>) -> AppResult<()> {
+    let names = names.map(serde_json::to_string).transpose()?;
+    sqlx::query("DELETE FROM kb_documents WHERE project_id = ?1 AND status = 'removed' AND (?2 IS NULL OR path IN (SELECT value FROM json_each(?2)))")
+        .bind(project_id)
+        .bind(names)
+        .execute(db)
+        .await?;
+    Ok(())
+}
+
 /// The first statement of a write: the project still embeds with what this run started with. A Save that
 /// changed the model cleared the index without waiting for the run (4 Dec sweep 8); the run stops here
 /// instead of filling the cleared index with the old model's vectors. A write, so nothing lands between.
@@ -539,6 +564,13 @@ pub async fn index_project(
         .map(|(path, id, hash)| (path, (id, hash)))
         .collect();
 
+        let out: std::collections::HashSet<String> = sqlx::query_scalar("SELECT path FROM kb_documents WHERE project_id = ?1 AND status = 'removed'")
+            .bind(project_id)
+            .fetch_all(db)
+            .await?
+            .into_iter()
+            .collect();
+
         let mut summary = IndexSummary::default();
         let mut seen_paths: std::collections::HashSet<String> = std::collections::HashSet::new();
         let mut dimensions = stored_dims;
@@ -550,6 +582,10 @@ pub async fn index_project(
                 .unwrap_or(&abs)
                 .to_string_lossy()
                 .replace('\\', "/");
+            if out.contains(&rel) {
+                seen_paths.insert(rel);
+                continue;
+            }
 
             // A PDF is added to be read, so one too big to index says so.
             // A file gone since the walk reads as nothing below and is pruned, not called too large.
@@ -634,7 +670,7 @@ pub async fn index_project(
                             // swapped the model behind it): the old vectors can never
                             // match a query again, so start over from empty.
                             tracing::info!("{project_id}: embeddings are now {} wide, the index {}; re-indexing all", v.len(), stored_dims.unwrap_or(0));
-                            sqlx::query("DELETE FROM kb_documents WHERE project_id = ?1").bind(project_id).execute(db).await?;
+                            sqlx::query("DELETE FROM kb_documents WHERE project_id = ?1 AND status <> 'removed'").bind(project_id).execute(db).await?;
                             stored_dims = None;
                             continue 'run;
                         }
@@ -643,6 +679,14 @@ pub async fn index_project(
                     // Replace this document's chunks atomically.
                     let mut tx = db.begin_with(crate::db::WRITE).await?;
                     still_current(&mut tx, &project).await?;
+                    // Taken out while this file was being embedded: it stays out.
+                    let taken_out: bool = sqlx::query_scalar("SELECT EXISTS(SELECT 1 FROM kb_documents WHERE id = ?1 AND status = 'removed')")
+                        .bind(&doc_id)
+                        .fetch_one(&mut *tx)
+                        .await?;
+                    if taken_out {
+                        continue;
+                    }
                     sqlx::query("DELETE FROM kb_chunks WHERE document_id = ?1")
                         .bind(&doc_id)
                         .execute(&mut *tx)
@@ -1196,8 +1240,16 @@ mod index_tests {
         index_project(&db, &http, "p").await.unwrap();
         assert!(!stale(&db, "p", dir.path()).await.unwrap());
         // A document taken out of the index by hand stays out: its file hasn't changed.
-        sqlx::query("DELETE FROM kb_documents WHERE path = 'b.md'").execute(&db).await.unwrap();
+        let b: String = sqlx::query_scalar("SELECT id FROM kb_documents WHERE path = 'b.md'").fetch_one(&db).await.unwrap();
+        assert!(leave_out(&db, &b).await.unwrap() && !leave_out(&db, &b).await.unwrap());
         assert!(!stale(&db, "p", dir.path()).await.unwrap());
+        // Nor does a later run bring it back, changed or not; only asking for it does.
+        std::fs::write(dir.path().join("b.md"), "Beta changed.").unwrap();
+        index_project(&db, &http, "p").await.unwrap();
+        let chunks = || async { sqlx::query_scalar::<_, i64>("SELECT COUNT(*) FROM kb_chunks WHERE document_id = ?1").bind(&b).fetch_one(&db).await.unwrap() };
+        assert_eq!(chunks().await, 0, "taken out stays out");
+        let_back(&db, "p", None).await.unwrap();
+        assert_eq!(index_project(&db, &http, "p").await.unwrap().indexed, 1, "read again");
         tick();
         std::fs::write(dir.path().join("a.md"), "Changed.").unwrap();
         assert!(stale(&db, "p", dir.path()).await.unwrap(), "edited");

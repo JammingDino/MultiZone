@@ -8,7 +8,8 @@ import * as api from "@/lib/tauri";
 import type { BrainMailSource } from "@/lib/types";
 import { reportError } from "@/lib/reportError";
 
-const dayInput = (ms: number | null) => (ms ? new Date(ms).toISOString().slice(0, 10) : "");
+// The day here, not in UTC: "from the 10th" starts at this computer's midnight.
+const dayInput = (ms: number | null) => (ms ? new Date(ms).toLocaleDateString("en-CA") : "");
 
 /** Email in Everything: each connected mailbox is off until ticked, with its folder (or Gmail label) and a from date. */
 function MailSources() {
@@ -34,10 +35,10 @@ function MailSources() {
               </label>
               <label className="block">
                 <div className="mb-1 text-2xs text-[var(--color-text-muted)]">Only mail from</div>
-                <input type="date" className="input" defaultValue={dayInput(m.fromDate)} onBlur={(e) => e.target.value !== dayInput(m.fromDate) && save(m, { fromDate: e.target.value ? Date.parse(e.target.value) : null })} />
+                <input type="date" className="input" defaultValue={dayInput(m.fromDate)} onBlur={(e) => e.target.value !== dayInput(m.fromDate) && save(m, { fromDate: e.target.value ? Date.parse(`${e.target.value}T00:00`) : null })} />
               </label>
               <div className="col-span-2 narrow:col-span-1">
-                <ToggleRow label="Find decisions in this mail" description="Sends each new message to the model above. Off by default." checked={m.facts} onChange={(v) => save(m, { facts: v })} />
+                <ToggleRow label="Find decisions in this mail" description="Sends each new message from the last 14 days to the model above, as many an hour as chats. Off by default." checked={m.facts} onChange={(v) => save(m, { facts: v })} />
               </div>
             </div>
           )}
