@@ -1853,7 +1853,8 @@ async fn agent_share_check(db: &sqlx::SqlitePool, id: &str, b: &Value) -> Result
         return refuse("putting a share on the public internet");
     }
     let until = |hours: i64| commands::now_ts() + hours.clamp(1, 24 * 30) * 3_600_000;
-    if b["hours"].as_i64().is_some_and(|h| until(h) > live.expires_at) {
+    // A new code for a link whose time is up starts its time again (`share::update`).
+    if b["hours"].as_i64().is_some_and(|h| until(h) > live.expires_at) || (b["newCode"] == true && live.expires_at <= commands::now_ts()) {
         return refuse("making a share's link work for longer");
     }
     Ok(share::agent_cap(db, id, num(b, "capUsd")).await?)

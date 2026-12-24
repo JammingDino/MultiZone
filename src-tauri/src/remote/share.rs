@@ -325,7 +325,8 @@ pub async fn update(db: &SqlitePool, chat_id: &str, cap_usd: Option<f64>, hours:
     if let Some(c) = cap_usd {
         sqlx::query("UPDATE chat_shares SET daily_cap_micros = ?2 WHERE id = ?1").bind(&share.id).bind(usd_to_micros(c)?).execute(db).await?;
     }
-    if let Some(h) = hours {
+    // A new code for a link whose time is up would be dead as it is made: it gets a new link's time.
+    if let Some(h) = hours.or((new_code_now && share.expires_at <= now_ts()).then_some(DEFAULT_HOURS)) {
         sqlx::query("UPDATE chat_shares SET expires_at = ?2 WHERE id = ?1")
             .bind(&share.id)
             .bind(now_ts() + h.clamp(1, 24 * 30) * 3_600_000)
@@ -2312,6 +2313,17 @@ mod tests {
         start(&db, "c", Some(3.0), None).await.unwrap();
         assert!(agent_cap(&db, "c", Some(3.0)).await.is_ok() && agent_cap(&db, "c", None).await.is_ok());
         assert!(agent_cap(&db, "c", Some(3.01)).await.unwrap_err().to_string().contains("$3 a day"));
+    }
+
+    #[tokio::test]
+    async fn a_new_code_for_an_expired_link_works() {
+        let db = db().await;
+        start(&db, "c", None, Some(1)).await.unwrap();
+        sqlx::query("UPDATE chat_shares SET expires_at = 1").execute(&db).await.unwrap();
+        let fresh = update(&db, "c", None, None, true).await.unwrap();
+        assert!(join(&db, &fresh.code, "Sam", None, false).await.is_ok(), "{}", fresh.expires_at);
+        // A live link's time is left alone.
+        assert_eq!(update(&db, "c", None, None, true).await.unwrap().expires_at, fresh.expires_at);
     }
 
     #[tokio::test]
