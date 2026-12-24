@@ -18,7 +18,7 @@ function scaleOf(unit: string, money: boolean, spaced: boolean): number {
   const bytes = /^([kmgt])i?b(?:it|ps|\/s)?s?$/i.exec(unit);
   if (bytes) return POWER[bytes[1].toLowerCase()];
   if (/^(?:k|bn|t)$/i.test(unit) || (money && /^[mb]$/i.test(unit)) || unit === "M" || (unit === "B" && !spaced)) return POWER[unit.toLowerCase()];
-  return SECONDS[unit] ?? 1;
+  return Object.hasOwn(SECONDS, unit) ? SECONDS[unit] : 1;
 }
 
 /**
@@ -44,8 +44,10 @@ function parseCell(raw: string): { n: number; unit: string; scale: number } | nu
   // A bare unit suffix ("120ms", "4.2GB") is a number for sorting purposes.
   const m = /^(?:\d+\.?\d*|\.\d+)(?:e[+-]?\d+)?/i.exec(s);
   if (!m || /^[-–/:.]\d/.test(s.slice(m[0].length))) return null;
+  const n = Number(m[0]);
+  if (!Number.isFinite(n)) return null; // "7e50123": a commit, not a number
   const unit = /^\s*([a-zµ/]*)/i.exec(s.slice(m[0].length))!;
-  return { n: sign * Number(m[0]), unit: unit[1], scale: scaleOf(unit[1], !!lead[2], unit[0] !== unit[1]) };
+  return { n: sign * n, unit: unit[1], scale: scaleOf(unit[1], !!lead[2], unit[0] !== unit[1]) };
 }
 
 /** A column's cells as numbers (null: not one), in one unit: "$1.2B" is above "$300M", and "$3M" beside "$5M" stays 3 and 5. */

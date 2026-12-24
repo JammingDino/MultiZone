@@ -30,3 +30,7 @@ test("blanks come last both ways, in words as in numbers", () => {
   assert.deepEqual(sorted(["b", "", "a"], "desc"), ["b", "a", ""]);
   assert.deepEqual(sorted(["2", "n/a", "10"], "desc"), ["10", "2", "n/a"]);
 });
+
+test("a unit that is any word, and a number past all counting", () => {
+  assert.deepEqual(readColumn(["5 constructor", "7 ms", "7e50123"]), [5, 0.007, null]);
+});

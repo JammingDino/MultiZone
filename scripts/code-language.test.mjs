@@ -15,6 +15,7 @@ test("each short name stands for a language the highlighter can load", () => {
     assert.equal(codeLanguage(from), to);
   }
   assert.equal(codeLanguage("Python"), "python");
+  assert.equal(codeLanguage("constructor"), "constructor");
 });
 
 test("the name after the fence is kept whole", () => {

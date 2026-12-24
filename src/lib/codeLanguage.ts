@@ -10,5 +10,5 @@ const NAMES: Record<string, string> = {
 
 export function codeLanguage(written: string): string {
   const name = written.toLowerCase();
-  return NAMES[name] ?? name;
+  return Object.hasOwn(NAMES, name) ? NAMES[name] : name; // a fence can say "constructor"
 }
