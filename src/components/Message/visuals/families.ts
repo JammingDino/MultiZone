@@ -244,24 +244,35 @@ export function callText(tool: string, args: Record<string, unknown>): string {
 /** Tools that act in the user's name (Rust `tools::ALWAYS_ASK`): approved only where their whole text is shown, the chat's card. */
 export const OUTWARD = ["gmail_create_draft", "github_comment", "github_add_label"];
 
+/** What a call that changes the app itself would do, in plain words (Rust `app_words`, the one place they are made). `left`: the fields the
+ *  words don't say. `whole`: there are no words for it, so the call itself is shown. */
+export interface AppWords { title: string; line: string; left: string[]; whole: boolean }
+
 /** What to show for a call waiting for a yes: the app's own reason for asking, the call itself, and what the model wrote that its tool
  *  doesn't take (Rust `shown_arguments` sorts the three). The last is the model's words, never to be shown as the app's. */
-export function askedOf(tool: string, raw: string): { said: string; call: string; extra: string } {
+export function askedOf(tool: string, raw: string): { said: string; call: string; extra: string; does?: AppWords } {
   let args: Record<string, unknown>;
   try {
     args = Object(JSON.parse(raw));
   } catch {
     return { said: "", call: plainly(raw), extra: "" };
   }
-  const { "other fields": other, "submits (from the agent)": theirs, ...own } = args;
-  const extra = [other, theirs].filter((x) => x !== undefined).map((x) => JSON.stringify(x)).join(" ");
-  return { said: typeof args.submits === "string" ? plainly(args.submits) : "", call: callText(tool, own), extra: plainly(extra) };
+  const { "other fields": other, "submits (from the agent)": theirs, "in plain words": does, "in plain words (from the agent)": claimed, ...own } = args;
+  const extra = [other, theirs, claimed].filter((x) => x !== undefined).map((x) => JSON.stringify(x)).join(" ");
+  return { said: typeof args.submits === "string" ? plainly(args.submits) : "", call: callText(tool, own), extra: plainly(extra), ...(does ? { does: does as AppWords } : {}) };
+}
+
+/** What a waiting call would do, as the end of "wants to …": in the app's plain words where it has them, else null. */
+export function wantsTo(tool: string, raw: string): string | null {
+  const title = askedOf(tool, raw).does?.title;
+  return title ? title.charAt(0).toLowerCase() + title.slice(1) : null;
 }
 
 /** May a card that shows only one line of the call approve it? Not when there is more to read first: `call` has a line for each field
  *  beside the command, the path or the address. Nor for an MCP tool: its server may have changed what it does (`ToolChanged`),
  *  and only the whole question says so. */
 export function onePress(tool: string, raw: string): boolean {
-  const { said, call, extra } = askedOf(tool, raw);
+  const { said, call, extra, does } = askedOf(tool, raw);
+  if (does && !does.whole) return !said && !extra && !does.left.length;
   return !said && !extra && !tool.startsWith("mcp__") && !OUTWARD.includes(tool) && !/[\r\n]|\s{3}/.test(call) && raw.trim().startsWith("{");
 }

@@ -43,7 +43,7 @@ export interface FeedInput {
   homeChats: { id: string; line: string | null; at: number }[] | null;
   /** Locked chats: a name at most, never a line or a question. */
   locked: (id: string) => boolean;
-  /** Tool names waiting for approval, per chat. */
+  /** What waits for approval, per chat, as the end of "Wants to …". */
   approvals: Record<string, string[]>;
   /** The first question a chat's turn is paused on. */
   questions: Record<string, string>;
@@ -88,7 +88,7 @@ export function homeRows(f: FeedInput): { needs: HomeRow[]; rest: HomeRow[] } {
     const q = f.questions[id];
     const stop = f.stopped[id];
     row.need = tool
-      ? { what: "approval", text: `Wants to run ${tool}`, action: "Review" }
+      ? { what: "approval", text: locked ? "Waiting for your approval" : `Wants to ${tool}`, action: "Review" }
       : q !== undefined
       ? { what: "question", text: locked ? "Asks you something" : `Asks: ${q}`, action: "Answer" }
       : stop === "limit"

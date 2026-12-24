@@ -113,7 +113,7 @@ fn control_definition() -> Tool {
 ///   Adding a server is allowed; it waits in Settings → MCP.
 /// - So is the approval an automation's run waits on, and driving a browser the
 ///   user took over: the `browser_*` tools do that, and ask before a submit.
-fn refusal(method: &str, path: &str) -> Option<&'static str> {
+pub(super) fn refusal(method: &str, path: &str) -> Option<&'static str> {
     // Judge the path the router will see: the URI parser drops `?query` and `#fragment`.
     let uri = path.parse::<axum::http::Uri>().ok();
     let p = uri.as_ref().map_or(path, |u| u.path());

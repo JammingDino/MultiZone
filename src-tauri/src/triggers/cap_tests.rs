@@ -221,7 +221,7 @@ async fn an_agents_changes_stay_inside_the_cap() {
     let by = |chat: &str| FromAgent { chat: chat.into(), zone: None };
     let edit = |id: &str, on: Option<bool>| ScheduleInput { id: Some(id.into()), prompt: "more".into(), enabled: on, ..Default::default() };
     let e = rules::run_filed(&db, &by("night"), &edit("mine", None)).await.unwrap_err().to_string();
-    assert!(e.contains("works for \"night\"") && e.contains("\"mine\" is outside it") && e.contains("Make a new schedule"), "{e}");
+    assert!(e.contains("works for \"night\"") && e.contains("\"mine\" is outside that cap") && e.contains("Make a new schedule"), "{e}");
     for (chat, id, on) in [("night", "mine", Some(false)), ("night", "a", None), ("a", "a", None), ("a", "night", None), ("free", "mine", None), ("other", "mine", None), ("night", "new", None)] {
         rules::run_filed(&db, &by(chat), &edit(id, on)).await.unwrap_or_else(|e| panic!("{chat} changes {id}: {e}"));
     }

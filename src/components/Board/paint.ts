@@ -200,7 +200,7 @@ const strip = { c: null as HTMLCanvasElement | null, plus: null as HTMLCanvasEle
  * crowds them, they fade and leave every fifth, then every twenty-fifth. On dotted paper every fifth is a small plus.
  */
 export function paintGrid(ctx: CanvasRenderingContext2D, paper: BoardPaper, v: View, dpr: number, W: number, H: number, ink: string) {
-  if (paper === "plain") return;
+  if (paper === "plain" || !W || !H) return; // a pane squeezed to nothing: the browser throws on an empty strip
   let gap = PAPER_STEP * v.z;
   while (gap < 6) gap *= 5;
   const t = Math.min(1, (gap - 6) / 8), px = paper === "dots" ? Math.max(1, Math.round(2 * dpr)) : Math.max(1, Math.floor(dpr));

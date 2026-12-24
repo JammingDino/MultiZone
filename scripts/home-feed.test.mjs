@@ -14,11 +14,12 @@ test("approvals, questions, stopped runs and goal cards wait for you; the rest i
   const { needs, rest } = homeRows(base({
     chats,
     homeChats: chats.map((c) => ({ id: c.id, line: `line ${c.id}`, at: c.updatedAt })),
-    approvals: { a: ["bash"] }, questions: { b: "Every reading?" }, stopped: { c: "closed" },
+    approvals: { a: ["run bash"] }, questions: { b: "Every reading?" }, stopped: { c: "closed" },
     goals: [{ id: "g", title: "Firmware", status: "running", itemsTotal: 5, itemsMerged: 3, openCards: 2, updatedAt: 5, leadChatId: "e", boardId: null, kind: "code" }],
   }));
   assert.deepEqual(needs.map((r) => [r.id, r.need.what, r.need.action]), [["c", "stopped", "Resume"], ["b", "question", "Answer"], ["a", "approval", "Review"], ["g", "review", "Review"]]);
   assert.equal(needs[1].need.text, "Asks: Every reading?");
+  assert.equal(needs[2].need.text, "Wants to run bash");
   // The goal's own lead chat is the goal's row, not a chat of its own.
   assert.deepEqual(rest.map((r) => r.id), ["d"]);
   assert.equal(rest[0].detail, "line d");
@@ -44,6 +45,8 @@ test("locked chats show a name at most: no line, no question", () => {
   }));
   assert.equal(rest[0].detail, null);
   assert.equal(needs[0].need.text, "Asks you something");
+  const waits = homeRows(base({ chats: [chat("l", 9)], locked: () => true, approvals: { l: ["let this chat use “/secret”"] } })).needs[0];
+  assert.equal(waits.need.text, "Waiting for your approval");
   assert.equal(needs[0].detail, null);
 });
 

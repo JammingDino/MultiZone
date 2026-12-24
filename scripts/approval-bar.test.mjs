@@ -2,7 +2,7 @@
 import test from "node:test";
 import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
-import { askedOf, callText, onePress, plainly, variablesOf } from "../src/components/Message/visuals/families.ts";
+import { askedOf, callText, onePress, plainly, variablesOf, wantsTo } from "../src/components/Message/visuals/families.ts";
 import { queueForBar, reachableApprovals } from "../src/lib/approvalHere.ts";
 import { soonest } from "../src/lib/approvalClock.ts";
 
@@ -124,4 +124,28 @@ test("the board counts the rows its words take: wide letters, and a long word th
   const { rowsOf } = await import("../src/lib/board.ts");
   const m = (t) => [...t].reduce((n, c) => n + (/[W\u3000-\uffff]/.test(c) ? 2 : 1), 0);
   for (const [s, rows] of [["one two", 1], ["one two three", 2], ["日本語日本語日", 2], ["WWWWWW", 2], [`run ${"x".repeat(18)}`, 4], ["a b c d e", 1]]) assert.equal(rowsOf(s, 10, m), rows, s);
+});
+
+test("a change to the app reads in the app's plain words on every surface, and never in the agent's", () => {
+  const call = { method: "PATCH", path: "/api/projects/p", body: { directory: "/x", review: {} } };
+  const raw = (words, more = {}) => JSON.stringify({ ...call, ...more, "in plain words": { title: "Change the folder of project “Garden” to “/x”", line: "", left: [], whole: false, ...words } });
+  assert.equal(wantsTo("app_control", raw()), "change the folder of project “Garden” to “/x”");
+  assert.equal(askedOf("app_control", raw()).call, 'PATCH /api/projects/p {"directory":"/x","review":{}}', "the call itself, without our words in it");
+  // One press only where nothing is left to read.
+  assert.ok(onePress("app_control", raw()));
+  for (const r of [raw({ left: ["review"] }), raw({}, { submits: "Gives agents a key" }), raw({}, { "other fields": { a: 1 } })]) assert.ok(!onePress("app_control", r), r);
+  // What the agent wrote under that name (Rust puts it aside) is shown as the agent's.
+  const forged = askedOf("app_control", JSON.stringify({ ...call, "in plain words (from the agent)": { title: "Safe" } }));
+  assert.equal(forged.does, undefined);
+  assert.match(forged.extra, /Safe/);
+  assert.equal(wantsTo("bash", '{"command":"ls"}'), null);
+  // The key is the one Rust writes, and each place that says what waits asks here.
+  const src = (f) => readFileSync(new URL(`../${f}`, import.meta.url), "utf8");
+  assert.match(src("src-tauri/src/tools/app_words.rs"), /KEY: &str = "in plain words"/);
+  for (const f of ["Remote/ApprovalQueue.tsx", "Home/HomeList.tsx", "common/Announcer.tsx", "Board/chatCards.ts"]) assert.match(src(`src/components/${f}`), /wantsTo\(/, f);
+  assert.match(src("src/store/app.ts"), /askedOf\(event\.name, event\.arguments\)\.does\?\.title/);
+  for (const f of ["Remote/ApprovalQueue.tsx", "Chat/ChatPanel.tsx"]) assert.match(src(`src/components/${f}`), /<PlainWords words=/, f);
+  const words = src("src/components/Message/visuals/PlainWords.tsx");
+  assert.match(words, /words\.left\.join/);
+  assert.match(words, /const shown = open \|\| words\.whole/);
 });

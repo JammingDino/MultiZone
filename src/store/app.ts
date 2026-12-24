@@ -46,6 +46,7 @@ import {
   TAB_LAYOUT_KEY,
 } from "@/lib/tabLayout";
 import { afterPaint } from "@/lib/afterPaint";
+import { askedOf } from "@/components/Message/visuals/families";
 import { phoneNow } from "@/lib/mobileLayout";
 import { rereadAutomationRuns } from "@/lib/automationRuns";
 import { rereadNotes } from "@/lib/notebooks";
@@ -1856,10 +1857,10 @@ export const useApp = create<AppStore>()(batchable((set, get) => ({
       // Without previews a notice says what happened, not where or what the
       // answer was (0.18.3).
       const { notifyPreview: preview, notifyFlashTaskbar: flash } = s.appSettings;
-      const say = (title: string, body: string) => void notifyWaiting(title, preview ? body : "", flash, chatId);
+      const say = (title: string, body: string) => void notifyWaiting(title, preview && !lockRoot(s.chats, chatId) ? body : "", flash, chatId); // a locked chat shows a name at most
       if (s.appSettings.notifyWhenWaiting) {
         if (event.type === "tool_approval_required") {
-          say("Waiting for your approval", `${toolLabel(event.name)} in ${where}`);
+          say("Waiting for your approval", `${askedOf(event.name, event.arguments).does?.title ?? toolLabel(event.name)}, in ${where}`);
         } else if (event.type === "question_asked" || (event.type === "tool_call_result" && event.name === "ask_user" && event.result.includes("waiting_for_user"))) {
           say("A question for you", where);
         } else if (event.type === "tool_call_result" && event.name === "exit_plan_mode") {

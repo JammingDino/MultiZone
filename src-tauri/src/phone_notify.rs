@@ -61,6 +61,8 @@ pub async fn notify(app: &tauri::AppHandle, db: &sqlx::SqlitePool, chat_id: &str
         if !on {
             return;
         }
+        // Nothing of what is in a locked chat; not known: as if it were locked.
+        let preview = preview && crate::chat_lock::lock_root(db, chat_id).await.is_ok_and(|root| root.is_none());
         // A sub-agent's end is a step of someone else's turn.
         let sub: Option<String> = sqlx::query_scalar("SELECT initiated_by_zone_id FROM chats WHERE id = ?1")
             .bind(chat_id)

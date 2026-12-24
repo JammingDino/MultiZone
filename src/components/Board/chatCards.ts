@@ -28,7 +28,7 @@ import { isNotFound } from "@/lib/goneIsDone";
 import { bounds, rowsOf, type View } from "@/lib/board";
 import type { BoardAuto, BoardChat, BoardGoal, BoardItem, BoardNotebook, BoardWidget, BoardWindow, Chat, Message, StagedEdit, Trigger, TriggerInput, TriggerRun, WidgetFilter } from "@/lib/types";
 import { ChatReads, askReach, usedBox, CARD_RADIUS, GOAL_HEAD, LIVE_DEFAULT, NEEDS_MIN, READ_MIN, reviewPlaces, reviewReads, reviewWord, roomUnder, through, type ReviewKind, charsFor, chipWord, finishedStatus, gistOf, farTall, goalLayout, goalLines, inSight, isFar, joinRows, levelOf, localDay, money, spendDays, spendToday, stateOf, subState, tailOf, toolWord, waitingSize, whenWord, widgetRows, sameWidgets, widgetTitle, windowChat, windowOf, ripen, type CardState, type ItemStatus, type WidgetChat } from "@/lib/gridCards";
-import { askedOf, onePress } from "@/components/Message/visuals/families";
+import { askedOf, onePress, wantsTo } from "@/components/Message/visuals/families";
 import { LOOK_RADIUS, lookOf, paletteOf, wearTheme, wornLook } from "@/lib/gridTheme";
 import { reportError } from "@/lib/reportError";
 import { reuseRows } from "@/lib/byId";
@@ -386,7 +386,9 @@ const WEEK_FIRST = ["needs", "done", "failed", "working"];
 
 /** A short line saying what an approval would do: the app's own reason for asking, else the tool and its command or path. */
 function approvalLine(name: string, args: string): string {
-  const a = askedOf(name, args), what = (a.said || a.call).replace(/\s+/g, " ").trim();
+  const a = askedOf(name, args), does = !a.said && a.does && !a.does.whole ? a.does : null;
+  const what = (does ? [wantsTo(name, args), does.line].filter(Boolean).join(". ") : a.said || a.call).replace(/\s+/g, " ").trim();
+  if (does) return `Wants to ${what.length > 140 ? what.slice(0, 139) + "…" : what}`;
   return `Wants to ${name === "bash" ? "run" : toolWord(name)}${what ? `: ${what.length > 140 ? what.slice(0, 139) + "…" : what}` : ""}`;
 }
 

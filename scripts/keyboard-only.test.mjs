@@ -24,7 +24,8 @@ test("renaming in the sidebar by key puts the focus back on the row, and the box
 
 test("an approval that takes the composer's place gets the focus on its card, not on Approve", () => {
   const s = src("components/Chat/ChatPanel.tsx");
-  assert.match(s, /role="group" aria-label=\{`Allow \$\{shownTool\.label\}\?`\} tabIndex=\{-1\}/);
+  assert.match(s, /const question = asked\.does \? `\$\{asked\.does\.title\}\?` : `Allow \$\{shownTool\.label\}\?`/);
+  assert.match(s, /role="group" aria-label=\{question\} tabIndex=\{-1\}/);
   assert.match(s, /focusBack\(`\[\$\{APPROVAL_ATTR\}="\$\{approvalKey\}"\]`\)/);
   assert.doesNotMatch(s, /autoFocus[^>]*>\s*(<[^>]*>\s*)?Approve/);
 });

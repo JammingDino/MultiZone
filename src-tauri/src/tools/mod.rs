@@ -30,6 +30,7 @@ pub mod context_usage;
 pub mod wsl;
 pub mod terminal;
 pub mod app_control;
+pub mod app_words;
 pub mod study;
 pub mod boards;
 pub mod browser;

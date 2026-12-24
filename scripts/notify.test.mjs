@@ -6,6 +6,7 @@
 
 import test from "node:test";
 import assert from "node:assert/strict";
+import { readFileSync } from "node:fs";
 import { chatNoteId, competeNotice, finishedNotice, sendTestNotification } from "../src/lib/notify.ts";
 
 const answer = (text) => ({
@@ -89,4 +90,10 @@ test("a chat's notice id is stable, positive and matches phone_notify.rs", () =>
   assert.equal(chatNoteId("abc"), chatNoteId("abc"));
   assert.notEqual(chatNoteId("abc"), chatNoteId("abd"));
   assert.equal(chatNoteId("a"), 0x640c292c);
+});
+
+test("a notice about a locked chat shows nothing from inside it, on the computer and on the phone", () => {
+  const src = (f) => readFileSync(new URL(`../${f}`, import.meta.url), "utf8");
+  assert.match(src("src/store/app.ts"), /notifyWaiting\(title, preview && !lockRoot\(s\.chats, chatId\) \? body : "", flash, chatId\)/);
+  assert.match(src("src-tauri/src/phone_notify.rs"), /let preview = preview && crate::chat_lock::lock_root\(db, chat_id\)/);
 });

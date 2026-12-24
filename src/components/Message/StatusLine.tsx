@@ -61,7 +61,7 @@ function ZoneStatusLine({
     // Nothing moves until the user answers; a spinner reading "Waiting for
     // first token…" here sent people looking for a slow model.
     icon = <ShieldQuestion size={12} className="text-[var(--color-accent)]" />;
-    label = `Waiting for you to approve ${approving}`;
+    label = `Waiting for you to approve ${approving === "app_control" ? "a change to the app" : approving}`;
   } else if (queued) {
     label = `Waiting for ${queued}`;
   } else if (streaming.phase === "joined") {
