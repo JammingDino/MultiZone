@@ -113,6 +113,7 @@ function ThinkingStepView({ step, index }: { step: ThinkingStep; index: number }
     <div className="rounded-md border border-[var(--color-border)] bg-[var(--color-panel)]">
       <button
         onClick={() => setOpen((v) => !v)}
+        aria-expanded={open}
         className="flex w-full items-center gap-2 px-3 py-2 text-left text-xs hover:bg-[var(--color-panel-hover)]"
       >
         {open ? <ChevronDown size={12} /> : <ChevronRight size={12} />}
@@ -211,7 +212,7 @@ function ToolStepView({
         <Redo2 size={12} /> redone
       </span>
     ) : status === "error" ? (
-      <AlertCircle size={12} className="text-[var(--color-danger-ink)]" />
+      <AlertCircle size={12} className="text-[var(--color-danger-ink)]" aria-label="Failed" />
     ) : status === "warning" ? (
       <AlertTriangle size={12} className="text-amber-400" />
     ) : status === "stopped" ? (
@@ -225,6 +226,7 @@ function ToolStepView({
     <div className="rounded-xl border border-[var(--color-border)] bg-[var(--color-panel)]">
       <button
         onClick={() => setOpen((v) => !v)}
+        aria-expanded={open}
         className="flex w-full items-center gap-2.5 rounded-xl px-2.5 py-2 text-left text-[0.8125rem] hover:bg-[var(--color-panel-hover)] coarse:min-h-11"
       >
         <span className="flex h-7 w-7 shrink-0 items-center justify-center rounded-lg bg-[var(--color-accent)]/15">
@@ -423,6 +425,7 @@ function Tab({
   return (
     <button
       onClick={() => onPick(id)}
+      aria-pressed={on}
       className={`rounded px-2 py-1 text-2xs transition-colors ${
         on
           ? "bg-[var(--color-panel-hover)] text-[var(--color-text)]"
@@ -805,11 +808,10 @@ export function AskUserCard({
               value={currentAnswer}
               onChange={(e) => setAnswer(e.target.value)}
               onKeyDown={(e) => {
-                if (e.key === "Enter") {
-                  if (total === 1) submit();
-                  else if (isLast && hasCurrent) submit();
-                  else if (hasCurrent) setIdx((v) => v + 1);
-                }
+                // An empty box is no answer: "Decide yourself" is its own button.
+                if (e.key !== "Enter" || !hasCurrent) return;
+                if (isLast) submit();
+                else setIdx((v) => v + 1);
               }}
               aria-label="Your answer"
               placeholder={sent ? "Answer sent…" : opts.length ? "Or type your own answer…" : "Type your answer…"}

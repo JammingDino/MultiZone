@@ -57,3 +57,10 @@ test("an edit half made is still there when its turn is drawn again", () => {
 test("closing a chat stops only its own reading aloud", () => {
   assert.match(src("Chat/MessageThread.tsx"), /streamingByChat\[c\]\?\.messageId === speaking[^\n]*stop\(\);/);
 });
+
+test("Enter in a question's empty box answers nothing, and a step says whether it is open or failed", () => {
+  const step = src("Message/StepBlock.tsx");
+  assert.match(step, /if \(e\.key !== "Enter" \|\| !hasCurrent\) return;/);
+  assert.equal(step.match(/aria-expanded=\{open\}/g)?.length, 2);
+  assert.match(step, /aria-label="Failed"/);
+});
