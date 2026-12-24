@@ -293,7 +293,8 @@ mod tests {
             .execute(&pool)
             .await
             .unwrap();
-        for id in ["c1", "c2", "c3", "c4", "c-subs"] {
+        // `ask` is process-wide: a test that asks takes a chat no other test reads.
+        for id in ["c1", "c2", "c3", "c4", "c-subs", "c-grant", "c-regen"] {
             sqlx::query("INSERT INTO chats (id, title, created_at, updated_at) VALUES (?1,'t',0,0)")
                 .bind(id)
                 .execute(&pool)
@@ -368,14 +369,14 @@ mod tests {
                 t.into_iter().map(|t| t.function.name).collect::<Vec<_>>()
             }
         };
-        assert_eq!(run("c1").await, vec!["read_file"]);
-        let asked = ask("c1");
-        let names = run("c1").await;
+        assert_eq!(run("c-grant").await, vec!["read_file"]);
+        let asked = ask("c-grant");
+        let names = run("c-grant").await;
         assert!(names.contains(&"spawn_subagent".into()) && names.contains(&"send_subchat_message".into()), "{names:?}");
         drop(asked);
-        sqlx::query("INSERT INTO chats (id, title, parent_chat_id, initiated_by_zone_id, created_at, updated_at) VALUES ('s1','t','c1','z1',0,0)")
+        sqlx::query("INSERT INTO chats (id, title, parent_chat_id, initiated_by_zone_id, created_at, updated_at) VALUES ('s1','t','c-grant','z1',0,0)")
             .execute(&pool).await.unwrap();
-        let names = run("c1").await;
+        let names = run("c-grant").await;
         assert!(names.contains(&"send_subchat_message".into()) && !names.contains(&"spawn_subagent".into()), "{names:?}");
     }
 
@@ -462,24 +463,24 @@ mod tests {
         let pool = pool().await;
         let z = zone(r#"{"agents":"on_request"}"#, false);
         let say = |id: &'static str, at: i64, asked: bool| {
-            sqlx::query("INSERT INTO messages (id, chat_id, role, content, created_at, agents_asked) VALUES (?1,'c3','user','[]',?2,?3)")
+            sqlx::query("INSERT INTO messages (id, chat_id, role, content, created_at, agents_asked) VALUES (?1,'c-regen','user','[]',?2,?3)")
                 .bind(id)
                 .bind(at)
                 .bind(asked)
         };
-        assert!(ask_from_message(&pool, "c3").await.is_none(), "no message");
+        assert!(ask_from_message(&pool, "c-regen").await.is_none(), "no message");
         say("m1", 1, true).execute(&pool).await.unwrap();
         {
-            let _asked = ask_from_message(&pool, "c3").await.expect("the message asked");
-            assert!(!held(&pool, "c3", &z).await);
-            assert!(tell_asked(&pool, "c3", &z).await);
-            assert!(!tell_asked(&pool, "c3", &zone(r#"{"agents":"auto"}"#, false)).await, "nothing to tell an automatic zone");
-            assert!(tell_asked(&pool, "c3", &zone(r#"{"agents":"auto"}"#, true)).await, "a leader is told: the ask outranks its sizing");
-            assert!(ask_from_message(&pool, "c3").await.is_none(), "one ask per turn");
+            let _asked = ask_from_message(&pool, "c-regen").await.expect("the message asked");
+            assert!(!held(&pool, "c-regen", &z).await);
+            assert!(tell_asked(&pool, "c-regen", &z).await);
+            assert!(!tell_asked(&pool, "c-regen", &zone(r#"{"agents":"auto"}"#, false)).await, "nothing to tell an automatic zone");
+            assert!(tell_asked(&pool, "c-regen", &zone(r#"{"agents":"auto"}"#, true)).await, "a leader is told: the ask outranks its sizing");
+            assert!(ask_from_message(&pool, "c-regen").await.is_none(), "one ask per turn");
         }
-        assert!(held(&pool, "c3", &z).await && !tell_asked(&pool, "c3", &z).await);
+        assert!(held(&pool, "c-regen", &z).await && !tell_asked(&pool, "c-regen", &z).await);
         say("m2", 2, false).execute(&pool).await.unwrap();
-        assert!(ask_from_message(&pool, "c3").await.is_none(), "the next message did not ask");
+        assert!(ask_from_message(&pool, "c-regen").await.is_none(), "the next message did not ask");
     }
 
     /// The zone field as `POST /api/zones` takes it (camelCase, `toolConfig` a
