@@ -1133,6 +1133,12 @@ pub async fn sync_with(db: &SqlitePool, peer: &Peer, me: &str, st: &mut SyncStat
         mine.retain(|m| !old(m, &theirs) && (m.deleted || !gone.contains(&m.id)));
         remote.retain(|m| !old(m, &ours));
     }
+    // A row the computer holds just as this phone does, after pairing again, stays this phone's: taken, it would be
+    // logged as the computer's and never go to another computer. Which way a tie fell hung on a millisecond of skew.
+    {
+        let here: HashMap<(&str, &str), &Change> = mine.iter().filter(|c| !c.deleted).map(|c| ((c.tbl.as_str(), c.id.as_str()), c)).collect();
+        remote.retain(|r| r.deleted || here.get(&(r.tbl.as_str(), r.id.as_str())).is_none_or(|m| !same(r, m)));
+    }
     let mut clashes = board_clashes(&remote, &mine);
     for c in remote.iter().filter(|c| c.tbl == "boards" && !c.deleted) {
         if !clashes.contains(&c.id) && unsent(db, &c.id, COMPUTER).await? {
