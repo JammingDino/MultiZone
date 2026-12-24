@@ -77,6 +77,18 @@ fn schema() -> i64 {
     crate::db::MIGRATOR.iter().map(|m| m.version).max().unwrap_or(0)
 }
 
+/// Parents first: by table, and a chat after the one it hangs under, however late that one was last written.
+fn in_order<T: std::borrow::Borrow<Change>>(changes: &mut [T]) {
+    let up: HashMap<String, String> = changes
+        .iter()
+        .map(|c| c.borrow())
+        .filter(|c| c.tbl == "chats")
+        .filter_map(|c| Some((c.id.clone(), c.row.as_ref()?.get("parent_chat_id")?.as_str()?.to_string())))
+        .collect();
+    let depth = |c: &Change| if c.tbl == "chats" { std::iter::successors(up.get(&c.id), |p| up.get(*p)).take(up.len()).count() } else { 0 };
+    changes.sort_by_cached_key(|c| { let c = c.borrow(); (TABLES.iter().position(|t| *t == c.tbl), depth(c), c.seq) });
+}
+
 fn known(tbl: &str) -> AppResult<()> {
     if TABLES.contains(&tbl) { Ok(()) } else { Err(AppError::Invalid(format!("'{tbl}' is not synced"))) }
 }
@@ -200,11 +212,12 @@ pub async fn changes(db: &SqlitePool, since: i64, exclude: Option<&str>, limit: 
     Ok(Page { changes: to_changes(db, log).await?, next, more, now: crate::commands::now_ts(), schema: schema() })
 }
 
-/// What an app from before 0.23.13 skipped when it was sent it: the archived chats and the pins, as they are now.
+/// What an app from before 0.23.13 skipped or lost when it was sent it: the archived chats, the pins, and what each branch
+/// hangs under, as they are now.
 pub async fn marks(db: &SqlitePool) -> AppResult<Page> {
     let log: Vec<(i64, String, String, Option<String>, bool)> = sqlx::query_as(
         "SELECT seq, tbl, row_id, chat_id, deleted FROM sync_log
-          WHERE deleted = 0 AND (tbl = 'pins' OR (tbl = 'chats' AND row_id IN (SELECT id FROM chats WHERE archived_at IS NOT NULL))) ORDER BY seq",
+          WHERE deleted = 0 AND (tbl = 'pins' OR (tbl = 'chats' AND row_id IN (SELECT id FROM chats WHERE archived_at IS NOT NULL OR parent_chat_id IS NOT NULL))) ORDER BY seq",
     )
     .fetch_all(db)
     .await?;
@@ -295,7 +308,7 @@ pub async fn apply(db: &SqlitePool, changes: &[Change], origin: Option<&str>) ->
 /// passed changes over for, and the first one's `seq`.
 async fn apply_since(db: &SqlitePool, changes: &[Change], origin: Option<&str>, seen: Option<i64>, missed: &mut HashMap<String, i64>) -> AppResult<usize> {
     let mut sorted: Vec<&Change> = changes.iter().filter(|c| TABLES.contains(&c.tbl.as_str())).collect();
-    sorted.sort_by_key(|c| (TABLES.iter().position(|t| *t == c.tbl), c.seq));
+    in_order(&mut sorted);
     let mut info: HashMap<String, (Vec<(String, i64, bool)>, Vec<(String, String)>)> = HashMap::new();
     for t in TABLES {
         let fks: Vec<(String, String)> =
@@ -1016,7 +1029,7 @@ pub async fn sync_with(db: &SqlitePool, peer: &Peer, me: &str, st: &mut SyncStat
 
     let page = changes(db, st.local_seq, Some(COMPUTER), i64::MAX).await?;
     let mut out = page.changes;
-    out.sort_by_key(|c| (TABLES.iter().position(|t| *t == c.tbl), c.seq));
+    in_order(&mut out);
     // The route's body limit is raised, so a huge row goes in a push of its own.
     for chunk in batches(&out, 1_000_000) {
         peer.push(me, &chunk, since, skew).await?;
@@ -2279,6 +2292,24 @@ mod tests {
         for db in [&p, &c] {
             let r: Option<i64> = sqlx::query_scalar("SELECT rating FROM goal_cards WHERE id = 'c'").fetch_one(db).await.unwrap();
             assert_eq!(r, Some(7));
+        }
+    }
+
+    /// A chat's log row can be older than its parent's: it still hangs under it on the other device.
+    #[tokio::test]
+    async fn a_branch_older_in_the_log_than_its_parent_stays_a_branch() {
+        for on_the_phone in [false, true] {
+            let (p, c) = (pool().await, pool().await);
+            let mut st = SyncState::default();
+            let from = if on_the_phone { &p } else { &c };
+            for id in ["root", "kid", "grandkid"] {
+                chat(from, id, 1).await;
+            }
+            sqlx::raw_sql("UPDATE chats SET parent_chat_id = 'kid' WHERE id = 'grandkid'; UPDATE chats SET parent_chat_id = 'root' WHERE id = 'kid'; UPDATE chats SET updated_at = 5 WHERE id = 'root'").execute(from).await.unwrap();
+            run(&p, &c, &mut st).await;
+            for db in [&p, &c] {
+                assert_eq!(ids(db, "SELECT id || ' < ' || COALESCE(parent_chat_id, '') FROM chats").await, ["grandkid < kid", "kid < root", "root < "], "written on the phone: {on_the_phone}");
+            }
         }
     }
 }
