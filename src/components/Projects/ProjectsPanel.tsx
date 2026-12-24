@@ -11,6 +11,7 @@ import { DeleteProjectDialog, useConfirmDelete } from "@/components/common/Confi
 import { X, Plus, Trash2, Folder, FolderOpen, RefreshCw, FileText, Loader2, AlertTriangle, ChevronLeft, PenTool, PenLine, Flag, Archive } from "lucide-react";
 import { open } from "@tauri-apps/plugin-dialog";
 import { useApp } from "@/store/app";
+import { IS_MAC } from "@/lib/shortcuts";
 import { useShallow } from "zustand/react/shallow";
 import * as api from "@/lib/tauri";
 import { useAutosave } from "@/lib/useAutosave";
@@ -574,7 +575,7 @@ function ProjectForm({
                     spellCheck={false}
                     autoCapitalize="off"
                     autoCorrect="off"
-                    placeholder="C:\\Users\\you\\code\\thing"
+                    placeholder={IS_MAC ? "/Users/me/code/thing" : "C:\\Users\\me\\code\\thing"}
                     className="input font-mono text-xs"
                   />
                   <p>A folder on your computer, not on this device. Chats here read and write files in it.</p>

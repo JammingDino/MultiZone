@@ -1,3 +1,4 @@
+import { far } from "@/lib/part";
 import { Suspense, lazy, useEffect, useRef, useState, type ReactNode } from "react";
 import { ChevronLeft, Flag, GraduationCap, Library, Menu, MessageSquare, PenLine, Plus, Repeat, X } from "lucide-react";
 import { useApp } from "@/store/app";
@@ -10,7 +11,7 @@ import { iconFor } from "@/components/Workspace/FilesPanel";
 import { CHROME_QUIET } from "@/lib/chrome";
 import { nameOf } from "./Tiles";
 
-const EverythingView = lazy(() => import("@/components/Everything/EverythingView"));
+const EverythingView = lazy(() => far(() => import("@/components/Everything/EverythingView")));
 
 /**
  * The main column on a phone (0.21): one tab at a time, every open tab in a

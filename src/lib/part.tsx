@@ -1,4 +1,9 @@
 import { lazy, Suspense, useState, type ComponentType, type FC } from "react";
+import { insist } from "@/lib/insist";
+import { browserRemoteOrigin, isLocalBrowser } from "@/lib/remote/transport";
+
+/** `lazy`, for a page whose files come over a network that can drop. */
+export const far = <T,>(load: () => Promise<T>) => (browserRemoteOrigin() || isLocalBrowser() ? insist(load) : load());
 
 const waiting: (() => Promise<unknown>)[] = [];
 
@@ -9,7 +14,7 @@ const waiting: (() => Promise<unknown>)[] = [];
 export function part<P extends object>(load: () => Promise<ComponentType<P>>): FC<P> {
   let ready: ComponentType<P> | null = null;
   const get = () => load().then((c) => { ready = c; return { default: c }; });
-  const Later = lazy(get);
+  const Later = lazy(() => far(get));
   waiting.push(get);
   return function Part(props: P) {
     // Pinned for this mount: swapping `Later` for the component itself would remount it and lose its state.

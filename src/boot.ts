@@ -1,7 +1,8 @@
 // The page's first script. It is small, so it runs while the app's own megabyte and a half is still being fetched and
 // parsed, and asks for what the first screen draws: the answers are there when the app starts (lib/useAppData.ts).
 import "@/lib/plainHttp";
-import { needsPairing, readAhead } from "@/lib/remote/transport";
+import { browserRemoteOrigin, needsPairing, readAhead } from "@/lib/remote/transport";
+import { insist } from "@/lib/insist";
 import { startSplash } from "@/lib/bootSplash";
 import { chatOf, focusedGroup, parseLayout, TAB_LAYOUT_KEY } from "@/lib/tabLayout";
 
@@ -17,4 +18,5 @@ if (location.hash !== "#quick" && !needsPairing()) {
     if (chatId) for (const c of ["get_messages", "get_chat_tags", "get_chat_zones", "pending_plan", "plan_tree"]) readAhead(c, { chatId });
   } catch { /* no layout kept: the app asks once it knows */ }
 }
-void import("./main");
+const main = () => import("./main");
+void (browserRemoteOrigin() ? insist(main) : main()); // a link that drops here left the start picture up for good
