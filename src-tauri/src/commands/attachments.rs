@@ -162,14 +162,21 @@ pub async fn get_attachment_images(
     state: State<'_, AppState>,
     attachment_id: String,
 ) -> AppResult<Vec<String>> {
+    images_of(&state.db, &attachment_id).await
+}
+
+async fn images_of(db: &sqlx::SqlitePool, attachment_id: &str) -> AppResult<Vec<String>> {
     let row = sqlx::query_as::<_, Attachment>(
         "SELECT id, message_id, chat_id, file_name, file_type, storage_path, content, page_count, created_at
          FROM attachments WHERE id = ?1",
     )
-    .bind(&attachment_id)
-    .fetch_optional(&state.db)
+    .bind(attachment_id)
+    .fetch_optional(db)
     .await?
     .ok_or_else(|| AppError::NotFound(format!("attachment {attachment_id}")))?;
+    if let Some(chat) = &row.chat_id {
+        crate::chat_lock::ensure_open(db, chat).await?;
+    }
 
     let mut out = Vec::new();
     match row.file_type.as_str() {
@@ -289,6 +296,27 @@ pub async fn write_export_file(app: tauri::AppHandle, path: String, contents: St
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// As its messages are: only for who has the chat open.
+    #[tokio::test]
+    async fn a_locked_chats_pictures_are_closed_with_it() {
+        use crate::chat_lock::{as_holder, tests_support, Holder};
+        let db = sqlx::SqlitePool::connect("sqlite::memory:").await.unwrap();
+        crate::db::MIGRATOR.run(&db).await.unwrap();
+        let dir = tempfile::tempdir().unwrap();
+        let pic = dir.path().join("p.png");
+        std::fs::write(&pic, "png").unwrap();
+        sqlx::query("INSERT INTO chats (id, title, lock_kind, created_at, updated_at) VALUES ('att-lock', 't', 'app', 0, 0)").execute(&db).await.unwrap();
+        for (id, chat) in [("in", Some("att-lock")), ("loose", None)] {
+            sqlx::query("INSERT INTO attachments (id, chat_id, file_name, file_type, storage_path, created_at) VALUES (?1, ?2, 'p.png', 'image', ?3, 0)").bind(id).bind(chat).bind(pic.to_str()).execute(&db).await.unwrap();
+        }
+        let tab = Holder::Browser("att-tab".into());
+        tests_support::open_session("att-lock"); // the window has it open: that is not this tab
+        assert!(as_holder(tab.clone(), images_of(&db, "in")).await.unwrap_err().to_string().contains("locked"));
+        assert_eq!(as_holder(tab.clone(), images_of(&db, "loose")).await.unwrap().len(), 1);
+        tests_support::open_for(&tab, "att-lock");
+        assert_eq!(as_holder(tab, images_of(&db, "in")).await.unwrap().len(), 1);
+    }
 
     #[test]
     fn a_phone_writes_to_the_document_its_save_dialog_made() {
