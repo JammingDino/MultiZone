@@ -365,15 +365,18 @@ fn topic_status(items: &[&ProbeItem]) -> &'static str {
 
 /// The next question in one topic. It starts nearest the middle level; after a
 /// right answer it goes a level up, after a wrong one a level down. When there
-/// is no question at that level the topic is settled: right at the top, wrong
-/// at the bottom, or the edge found between two levels.
+/// is no question at that level it takes the one beyond, unless a level between
+/// was answered. With none left the topic is settled: right at the top, wrong at
+/// the bottom, or the edge found between two levels.
 fn next_in_topic<'a>(items: &[&'a ProbeItem]) -> Option<&'a ProbeItem> {
-    let mut open = items.iter().copied().filter(|i| i.first.is_none());
+    let open = items.iter().copied().filter(|i| i.first.is_none());
     match items.iter().filter_map(|i| i.first.map(|(ok, seq)| (seq, ok, i.difficulty))).max() {
         None => open.min_by_key(|i| ((i.difficulty - 2).abs(), i.difficulty)),
         Some((_, ok, d)) => {
-            let target = if ok { d + 1 } else { d - 1 };
-            open.find(|i| i.difficulty == target)
+            let away = |i: &ProbeItem| if ok { i.difficulty - d } else { d - i.difficulty };
+            let next = open.filter(|i| away(i) > 0).min_by_key(|i| away(i))?;
+            let crossed = items.iter().any(|i| i.first.is_some() && away(i) > 0 && away(i) < away(next));
+            (!crossed).then_some(next)
         }
     }
 }
@@ -2355,6 +2358,17 @@ mod tests {
         assert_eq!(st.topics[1].status, "known");
         assert_eq!(st.teach.unwrap().topic, "MOSFET", "Teach next moves on");
         assert!(st.curriculum.contains("2. BJT<br/><i>known</i>") && st.curriculum.contains("to learn · next"), "{}", st.curriculum);
+    }
+
+    #[test]
+    fn a_topic_without_a_middle_question_is_not_settled_by_one_answer() {
+        let next = |items: &[ProbeItem]| probe_state_of("s", "L", items, &serde_json::Value::Null, 0).next.map(|q| q.id);
+        let mut items = vec![item("a1", "Doping", 1), item("a3", "Doping", 3)];
+        answer(&mut items, "a1", true, 1);
+        assert_eq!(next(&items).as_deref(), Some("a3"), "an easy one right says nothing about the hard one");
+        answer(&mut items, "a3", false, 2);
+        assert_eq!(next(&items), None);
+        assert_eq!(probe_state_of("s", "L", &items, &serde_json::Value::Null, 0).topics[0].status, "edge");
     }
 
     #[test]

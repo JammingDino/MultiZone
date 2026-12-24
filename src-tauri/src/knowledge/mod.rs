@@ -173,6 +173,11 @@ pub(crate) fn off_limits(path: &Path) -> bool {
     crate::own_data::refuse(path).is_some() || crate::key_guard::shut(path)
 }
 
+/// Another program has the file open for itself (Windows refuses the read): it is there, only not to be read now.
+fn in_use(path: &Path) -> bool {
+    cfg!(windows) && std::fs::File::open(path).is_err_and(|e| matches!(e.raw_os_error(), Some(32 | 33)))
+}
+
 pub(crate) fn read_document_text(path: &Path) -> Option<String> {
     let ext = ext_lower(path)?;
     if off_limits(path) {
@@ -366,10 +371,11 @@ pub(crate) async fn embed_all(
     client: &LlmClient<'_>,
     model: &str,
     inputs: &[String],
+    patience: &mut u32,
 ) -> AppResult<Vec<Vec<f32>>> {
     let mut out = Vec::with_capacity(inputs.len());
     for batch in inputs.chunks(EMBED_BATCH) {
-        let vecs = client.embed(model, batch).await?;
+        let vecs = client.embed_patiently(model, batch, patience).await?;
         out.extend(vecs);
     }
     Ok(out)
@@ -557,7 +563,8 @@ pub async fn index_project(
     .into_iter()
     .collect();
     // From before the first file is read: one saved while a long run goes on is newer than this.
-    let started = now_ts();
+    let mut started = now_ts();
+    let mut patience = crate::llm::client::EMBED_RETRIES;
     let files = collect_files(&root);
     let mut stored_dims: Option<usize> = project.kb_dimensions.map(|d| d as usize);
 
@@ -623,6 +630,14 @@ pub async fn index_project(
                     continue;
                 }
             }
+            // Kept as last read, and still counted as changed, so the next start tries again.
+            if in_use(&abs) {
+                seen_paths.insert(rel.clone());
+                started = started.min(changed_at(&abs) - 1);
+                summary.failed += 1;
+                summary.errors.push(format!("{rel}: another program is using it"));
+                continue;
+            }
             // Seen only once it reads as text: a file emptied, made binary or gone
             // since the walk is pruned rather than left searchable as it was.
             let text = match read_document_text(&abs) {
@@ -674,7 +689,7 @@ pub async fn index_project(
             let now = now_ts();
 
             let embedded = match &target {
-                Some((client, model)) => embed_all(client, model, &chunks).await,
+                Some((client, model)) => embed_all(client, model, &chunks, &mut patience).await,
                 None => Ok(vec![Vec::new(); chunks.len()]),
             };
             let vectors = match embedded {
@@ -1295,6 +1310,21 @@ mod index_tests {
         std::fs::write(dir.path().join("a.md"), "Monday.").unwrap();
         index_project(&db, &reqwest::Client::new(), "p").await.unwrap();
         assert!(stale(&db, "p", dir.path()).await.unwrap(), "the index holds Monday, the file says Friday");
+    }
+
+    #[cfg(windows)]
+    #[tokio::test]
+    async fn a_file_another_program_holds_keeps_its_last_text() {
+        use std::os::windows::fs::OpenOptionsExt;
+        let (db, dir) = embedded_project(&embedder(Arc::new(AtomicUsize::new(4))).await).await;
+        let (http, path) = (reqwest::Client::new(), dir.path().join("a.md"));
+        std::fs::write(&path, "The exam is on Monday.").unwrap();
+        index_project(&db, &http, "p").await.unwrap();
+        let held = std::fs::OpenOptions::new().read(true).share_mode(0).open(&path).unwrap();
+        let s = index_project(&db, &http, "p").await.unwrap();
+        assert_eq!((s.removed, s.failed, docs(&db).await), (0, 1, vec!["a.md".to_string()]));
+        drop(held);
+        assert!(stale(&db, "p", dir.path()).await.unwrap(), "read again at the next start");
     }
 
     #[tokio::test]

@@ -29,6 +29,8 @@ fn set_thinking(req: &mut ChatRequest, shape: Option<crate::llm::thinking::Contr
     ask.style = shape;
 }
 
+/// Tries after the first when a busy server is asked for embeddings.
+pub const EMBED_RETRIES: u32 = 4;
 /// How long a batch of embeddings may take: 64 passages on a slow computer are minutes at most.
 const EMBED_TIMEOUT: Duration = Duration::from_secs(if cfg!(test) { 2 } else { 300 });
 
@@ -267,6 +269,12 @@ impl<'a> LlmClient<'a> {
     /// (`nomic-embed-text`, etc.), and any other compatible provider — an
     /// embedding model is just a model id on a normal provider.
     pub async fn embed(&self, model: &str, inputs: &[String]) -> AppResult<Vec<Vec<f32>>> {
+        self.embed_patiently(model, inputs, &mut 0).await
+    }
+
+    /// `embed`, waiting out a busy server up to `patience` times. An answer brings that back to `EMBED_RETRIES`, so an
+    /// index run rides out a rate limit, but one that lasts holds it up once and not at every file.
+    pub async fn embed_patiently(&self, model: &str, inputs: &[String], patience: &mut u32) -> AppResult<Vec<Vec<f32>>> {
         if self.cli().is_some() {
             return Err(AppError::Provider("a CLI provider cannot embed; pick an embedding model on another provider".into()));
         }
@@ -288,8 +296,15 @@ impl<'a> LlmClient<'a> {
 
         let body = EmbeddingRequest { model, input: inputs };
         // Every index run waits its turn behind this one: a server that takes the call and never answers must not hold them all.
-        let http_req = self.http.post(self.url("/embeddings")).json(&body).timeout(EMBED_TIMEOUT);
-        let res = self.auth(http_req).send().await?;
+        let res = loop {
+            let http_req = self.http.post(self.url("/embeddings")).json(&body).timeout(EMBED_TIMEOUT);
+            let res = self.auth(http_req).send().await?;
+            if !is_transient(Some(res.status())) || *patience == 0 {
+                break res;
+            }
+            *patience -= 1;
+            tokio::time::sleep(retry_after(res.headers()).unwrap_or_else(|| backoff_delay(EMBED_RETRIES.saturating_sub(*patience), jitter()))).await;
+        };
         if !res.status().is_success() {
             let status = res.status();
             let text = res.text().await.unwrap_or_default();
@@ -303,6 +318,7 @@ impl<'a> LlmClient<'a> {
         if resp.data.len() != inputs.len() {
             return Err(AppError::Provider(format!("embeddings: {} came back for {} texts", resp.data.len(), inputs.len())));
         }
+        *patience = EMBED_RETRIES;
         Ok(resp.data.into_iter().map(|d| d.embedding).collect())
     }
 
@@ -430,6 +446,7 @@ impl<'a> LlmClient<'a> {
         // Kept once a request without them goes through: one refused for something else (too long for the model, a name
         // it doesn't know) went on being refused, and thinking and token counts stayed off for that model until a restart.
         let (mut no_usage, mut shape) = (false, None);
+        let usage = req.stream_options.clone();
 
         loop {
             let has_usage = req.stream_options.is_some();
@@ -473,6 +490,11 @@ impl<'a> LlmClient<'a> {
                             shape = Some(next);
                         }
                         set_thinking(&mut req, next);
+                        // Thinking was refused without the counts too, so they were not shown to be at fault.
+                        no_usage = false;
+                        if next.is_none() {
+                            req.stream_options = usage.clone();
+                        }
                     } else {
                         tracing::debug!(
                             "{} refused stream_options ({body}); retrying without usage reporting",
@@ -637,9 +659,72 @@ mod tests {
         assert!(client.chat_stream(&req("long"), &|_, _, _| false).await.is_err());
         let next = client.prepared(&req("long"));
         assert!(next.reasoning_effort.is_some() && next.stream_options.is_some(), "nothing was learned from it");
-        assert!(client.chat_stream(&req("plain"), &|_, _, _| false).await.is_ok());
+        // Two fields at fault and neither named: one is learned from each message.
+        for _ in 0..2 {
+            assert!(client.chat_stream(&req("plain"), &|_, _, _| false).await.is_ok());
+        }
         let next = client.prepared(&req("plain"));
         assert!(next.reasoning_effort.is_none() && next.stream_options.is_none(), "what the provider really refuses is not sent again");
+    }
+
+    /// A refusal that doesn't say what it refuses costs the token counts only where they were at fault.
+    #[tokio::test]
+    async fn thinking_refused_without_a_name_keeps_the_token_counts() {
+        use axum::{http::StatusCode, response::IntoResponse, routing::post, Json};
+        let app = axum::Router::new().route("/v1/chat/completions", post(|Json(b): Json<serde_json::Value>| async move {
+            let has = |k: &str| b.get(k).is_some();
+            match has("reasoning_effort") || has("chat_template_kwargs") && b["model"] == "none" || has("reasoning") || has("think") || has("thinking") {
+                true => (StatusCode::BAD_REQUEST, "bad request").into_response(),
+                false => format!("data: {}\n\n", has("stream_options")).into_response(),
+            }
+        }));
+        let l = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let base = format!("http://{}/v1", l.local_addr().unwrap());
+        tokio::spawn(async move { axum::serve(l, app).await.unwrap() });
+        let http = reqwest::Client::new();
+        let client = LlmClient::new(&http, &base, None);
+        let ask = crate::llm::thinking::Ask { enabled: true, level: "high".into(), style: crate::llm::thinking::Control::Effort, family: "hosted model" };
+        for (model, guessed) in [("template", true), ("none", true), ("none", false)] {
+            let req = ChatRequest {
+                model: model.into(), messages: vec![], temperature: None, max_tokens: None, top_p: None, tools: None, tool_choice: None,
+                reasoning_effort: Some("high".into()), chat_template_kwargs: None, thinking_extra: Default::default(), thinking_ask: guessed.then(|| ask.clone()),
+                stream_options: Some(serde_json::json!({ "include_usage": true })), stream: true,
+            };
+            client.chat_stream(&req, &|_, _, _| false).await.unwrap();
+            // By the second message at the latest.
+            let said = client.chat_stream(&req, &|_, _, _| false).await.unwrap().response.text().await.unwrap();
+            assert_eq!(said, "data: true\n\n", "{model} {guessed}");
+        }
+    }
+
+    #[tokio::test]
+    async fn embeddings_wait_out_a_busy_server() {
+        use axum::{http::StatusCode, response::IntoResponse, routing::post, Json};
+        let calls = std::sync::Arc::new(std::sync::atomic::AtomicU32::new(0));
+        let n = calls.clone();
+        let app = axum::Router::new().route("/embeddings", post(move || async move {
+            match n.fetch_add(1, std::sync::atomic::Ordering::Relaxed) {
+                0 => StatusCode::TOO_MANY_REQUESTS.into_response(),
+                1 => StatusCode::SERVICE_UNAVAILABLE.into_response(),
+                2 | 3 => Json(serde_json::json!({ "data": [{ "index": 0, "embedding": [1.0] }] })).into_response(),
+                4 => StatusCode::UNAUTHORIZED.into_response(),
+                _ => StatusCode::TOO_MANY_REQUESTS.into_response(),
+            }
+        }));
+        let l = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let base = format!("http://{}", l.local_addr().unwrap());
+        tokio::spawn(async move { axum::serve(l, app).await.unwrap() });
+        let http = reqwest::Client::new();
+        let client = LlmClient::new(&http, &base, None);
+        let (text, mut patience) = (["a".to_string()], 2);
+        let asked = || calls.load(std::sync::atomic::Ordering::Relaxed);
+        assert_eq!(client.embed_patiently("m", &text, &mut patience).await.unwrap(), [[1.0]]);
+        assert_eq!(patience, EMBED_RETRIES, "an answer brings it back");
+        client.embed_patiently("m", &text, &mut patience).await.unwrap();
+        assert!(client.embed_patiently("m", &text, &mut patience).await.is_err() && asked() == 5, "a bad key is not tried again");
+        patience = 1;
+        assert!(client.embed_patiently("m", &text, &mut patience).await.is_err() && asked() == 7);
+        assert!(client.embed_patiently("m", &text, &mut patience).await.is_err() && asked() == 8, "the next file doesn't wait again");
     }
 
     #[test]
