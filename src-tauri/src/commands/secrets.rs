@@ -6,7 +6,7 @@ use tauri::State;
 
 #[tauri::command(root = "crate")]
 pub async fn list_secrets(state: State<'_, AppState>) -> AppResult<Vec<String>> {
-    Ok(crate::secrets::names(&state.db).await)
+    crate::secrets::names(&state.db).await
 }
 
 /// Save a secret, or a new value for one → the names.
