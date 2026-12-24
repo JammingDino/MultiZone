@@ -92,7 +92,7 @@ function classifyRest(s: string, body: string): Fallback | null {
   if (/os error 5\)|access is denied/.test(s))
     return rule("Windows denied access", "The file may be read-only, open in another program, or in a folder MultiZone can't write to.");
   if (/clipboard|(read|write) permission denied/.test(s))
-    return rule("The clipboard is blocked here", "Allow it in the system's or browser's settings, or select the text and copy or paste it with the keyboard.");
+    return rule("The clipboard is blocked here", "Use the keyboard instead, or allow it in the browser's settings.");
   if (/permission (denied|denial)/.test(s))
     return rule("MultiZone isn't allowed to use that place", "Pick another folder, or give it access in the system's settings.");
   if (/os error (32|33)\)|being used by another process/.test(s))
