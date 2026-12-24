@@ -271,7 +271,7 @@ fn text_of(content_json: &str) -> String {
 /// they have outgrown it. Returns the block to put in front of what is left:
 /// how much was forgotten, and the notes marked important. `None` when rolling
 /// is off, or when nothing is forgotten and nothing is marked.
-pub async fn apply(db: &SqlitePool, chat_id: &str, rows: &mut Vec<Message>) -> Option<ChatMessage> {
+pub async fn apply(db: &SqlitePool, chat_id: &str, rows: &mut Vec<Message>) -> Option<String> {
     let limit = limit(db, chat_id).await;
     if limit <= 0 {
         return None;
@@ -321,13 +321,7 @@ pub async fn apply(db: &SqlitePool, chat_id: &str, rows: &mut Vec<Message>) -> O
             }
         }
     }
-    Some(ChatMessage {
-        role: "system".into(),
-        content: Some(MessageContent::Text(block)),
-        tool_calls: None,
-        tool_call_id: None,
-        name: None,
-    })
+    Some(block)
 }
 
 /// Rough size of a request's conversation, for deciding mid-turn whether it
@@ -435,8 +429,7 @@ mod tests {
             .await
             .unwrap();
 
-        let block = apply(&db, "c", &mut rows).await.expect("a notice block");
-        let MessageContent::Text(text) = block.content.unwrap() else { panic!() };
+        let text = apply(&db, "c", &mut rows).await.expect("a notice block");
         assert!(text.contains("tests pass") && text.contains("THE-PINNED-OUTPUT"), "{text}");
         assert!(text.contains("earlier messages have been forgotten"));
         assert_eq!(rows[0].id, "u", "the task is never forgotten");

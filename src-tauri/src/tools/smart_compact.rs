@@ -167,7 +167,7 @@ pub(crate) async fn primary_rows(db: &SqlitePool, chat_id: &str) -> Vec<Message>
     .await
     .unwrap_or_default();
     if let Some((_, through)) = crate::tools::compact::compacted_prefix(db, chat_id).await {
-        rows.retain(|m| m.created_at > through);
+        crate::tools::rolling::split(&mut rows, Some(through));
     }
     rows
 }

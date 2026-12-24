@@ -561,7 +561,7 @@ async fn resolve_detect(base: &str, api_key: Option<&str>, model: &str) -> Optio
 /// The effort levels in `claude --help`: `--effort <level> … (low, medium, …)`.
 pub fn parse_cli_efforts(help: &str) -> Option<Vec<&'static str>> {
     let at = help.find("--effort")?;
-    let rest = &help[at..help.len().min(at + 400)];
+    let rest: String = help[at..].chars().take(400).collect();
     let open = rest.find('(')?;
     let close = open + rest[open..].find(')')?;
     let levels: Vec<&'static str> = rest[open + 1..close].split(',').filter_map(ladder_name).collect();
@@ -706,6 +706,14 @@ fn strip_pair(input: &str, open: &str, close: &str) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_cli_help_text_in_any_language_is_read_without_a_panic() {
+        for pad in 0..4 {
+            let help = format!("--effort <level> (low, medium, high) {}{}", "x".repeat(pad), "é—日".repeat(200));
+            assert_eq!(parse_cli_efforts(&help).unwrap(), ["low", "medium", "high"]);
+        }
+    }
 
     #[test]
     fn local_servers_are_recognised_by_host() {

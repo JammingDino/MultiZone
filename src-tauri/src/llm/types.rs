@@ -254,7 +254,9 @@ pub struct StreamDelta {
 
 #[derive(Debug, Clone, Deserialize)]
 pub struct StreamToolCall {
-    pub index: usize,
+    /// Gemini's endpoint sends none (see `streaming::slot_of`).
+    #[serde(default)]
+    pub index: Option<usize>,
     #[serde(default)]
     pub id: Option<String>,
     #[serde(default, rename = "type")]

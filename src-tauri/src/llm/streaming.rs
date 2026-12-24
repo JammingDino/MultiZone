@@ -451,6 +451,8 @@ where
                     }
                 }
             }
+            // All of the answer had come: how the connection ended after it says nothing about it.
+            Err(_) if finished => break,
             Err(e) => {
                 // Break rather than return: the flush and flatten below still
                 // run, so whatever arrived before the failure — text, reasoning,
@@ -500,6 +502,25 @@ where
     Ok(agg)
 }
 
+/// Which call a delta belongs to. Its index says so, except from a server that sends none (Gemini's endpoint) or 0 for
+/// every call (Ollama, for some models): there another id, or a name with no index and no id, begins the next call.
+fn slot_of(acc: &HashMap<usize, ToolCall>, d: &StreamToolCall) -> usize {
+    let last = acc.keys().max().copied();
+    let next = last.map_or(0, |l| l + 1);
+    let named = d.function.as_ref().and_then(|f| f.name.as_deref()).is_some_and(|n| !n.is_empty());
+    let id = d.id.as_deref().filter(|i| !i.is_empty());
+    let known = id.and_then(|id| acc.iter().find(|(_, c)| c.id == id).map(|(k, _)| *k));
+    match d.index {
+        Some(i) => match (acc.get(&i), id) {
+            (Some(open), Some(id)) if named && !open.id.is_empty() && open.id != id => known.unwrap_or(next),
+            _ => i,
+        },
+        None if id.is_some() => known.unwrap_or(next),
+        None if named => next,
+        None => last.unwrap_or(0),
+    }
+}
+
 fn apply_tool_call_delta<F>(
     acc: &mut HashMap<usize, ToolCall>,
     delta: StreamToolCall,
@@ -507,7 +528,7 @@ fn apply_tool_call_delta<F>(
 ) where
     F: FnMut(StreamEvent),
 {
-    let idx = delta.index;
+    let idx = slot_of(acc, &delta);
     // `ToolCallStart` opens the UI block that the arg deltas then fill in, so it
     // has to be announced the moment this index first appears — NOT only once a
     // function name has arrived. Providers disagree about what the opening delta
@@ -579,7 +600,7 @@ mod tests {
         args: Option<&str>,
     ) -> StreamToolCall {
         StreamToolCall {
-            index,
+            index: Some(index),
             id: id.map(str::to_string),
             call_type: None,
             function: Some(StreamFunction {
@@ -686,6 +707,43 @@ mod tests {
         assert_eq!(answer("application/json", r#"{"error":{"message":"model is not loaded"}}"#, false).await.error.as_deref(), Some("model is not loaded"));
         // A stream that calls itself JSON is read as the stream it is.
         assert_eq!(answer("application/json", &(chunk("Streamed") + "data: [DONE]\n\n"), false).await.content, "Streamed");
+    }
+
+    /// Gemini's endpoint sends no `index`, older Ollama sends 0 for every call: two calls are two calls either way.
+    #[tokio::test]
+    async fn calls_sent_without_an_index_or_all_under_one_are_kept_apart() {
+        let call = |index: serde_json::Value, id: &str, args: &str| {
+            let mut c = serde_json::json!({ "id": id, "type": "function", "function": { "name": "read", "arguments": args } });
+            if !index.is_null() {
+                c["index"] = index;
+            }
+            format!("data: {}\n\n", serde_json::json!({ "choices": [{ "index": 0, "delta": { "tool_calls": [c] } }] }))
+        };
+        let end = "data: [DONE]\n\n";
+        for (index, ids) in [(serde_json::Value::Null, ["a", "b"]), (serde_json::json!(0), ["a", "b"]), (serde_json::Value::Null, ["", ""])] {
+            let body = call(index.clone(), ids[0], r#"{"path":"a"}"#) + &call(index.clone(), ids[1], r#"{"path":"b"}"#) + end;
+            let agg = answer("text/event-stream", &body, false).await;
+            let args: Vec<&str> = agg.tool_calls.iter().map(|c| c.function.arguments.as_str()).collect();
+            assert_eq!(args, [r#"{"path":"a"}"#, r#"{"path":"b"}"#], "index {index}, ids {ids:?}");
+        }
+        // No index, and the arguments in pieces: they belong to the call that is open.
+        let piece = r#"data: {"choices":[{"index":0,"delta":{"tool_calls":[{"function":{"arguments":"\"a\"}"}}]}}]}"#;
+        let agg = answer("text/event-stream", &(call(serde_json::Value::Null, "a", r#"{"path":"#) + piece + "\n\n" + end), false).await;
+        assert_eq!((agg.tool_calls.len(), agg.tool_calls[0].function.arguments.as_str()), (1, r#"{"path":"a"}"#));
+    }
+
+    #[tokio::test]
+    async fn a_connection_that_breaks_after_the_end_of_an_answer_has_cut_nothing_off() {
+        let reason = r#"data: {"choices":[{"index":0,"delta":{},"finish_reason":"stop"}]}"#;
+        let broken = |body: String| async move {
+            let parts = futures_util::stream::iter([Ok(body), Err(std::io::Error::other("connection reset"))]);
+            let r = axum::http::Response::builder().header("content-type", "text/event-stream").body(reqwest::Body::wrap_stream(parts)).unwrap();
+            let s = LlmStream { response: reqwest::Response::from(r), dialect: Dialect::ChatCompletions, quiet: Quiet::new(None) };
+            consume_stream(s, Arc::default(), false, true, |_| {}).await.unwrap()
+        };
+        let whole = broken(chunk("All of it") + reason + "\n\n").await;
+        assert_eq!((whole.content.as_str(), whole.error), ("All of it", None));
+        assert!(broken(chunk("Half an")).await.error.is_some());
     }
 
     /// The common shape: id + name up front, then arguments-only deltas.

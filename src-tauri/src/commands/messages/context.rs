@@ -1140,16 +1140,99 @@ pub(crate) async fn build_message_history(
     persp: Option<&str>,
 ) -> AppResult<Vec<ChatMessage>> {
     let guest = crate::remote::share::turn_guest(chat_id);
-    history_for(db, chat_id, zone, persp, guest.as_deref()).await
+    history_for(db, chat_id, zone, persp, guest.as_deref(), None).await
+}
+
+/// Add to the request's one system message: some models' templates (Qwen 3.5's) refuse a second one.
+fn add_system(out: &mut Vec<ChatMessage>, text: String) {
+    if let Some(ChatMessage { content: Some(MessageContent::Text(t)), .. }) = out.first_mut().filter(|m| m.role == "system") {
+        t.push_str("\n\n");
+        t.push_str(&text);
+        return;
+    }
+    out.insert(0, ChatMessage { role: "system".into(), content: Some(MessageContent::Text(text)), tool_calls: None, tool_call_id: None, name: None });
+}
+
+/// What a model can be shown.
+pub(super) struct Takes {
+    vision: bool,
+    ocr_lang: String,
+    // Audio and video (0.18.1) are decided the same way. A recording sent
+    // while a listening model was on stays in the history; if the chat later
+    // moves to a model that cannot take it, the part becomes a line of text
+    // rather than a request the provider refuses outright.
+    audio: bool,
+    video: bool,
+}
+
+impl Takes {
+    pub(super) async fn of(db: &SqlitePool, model: &str) -> Self {
+        let vision = super::model_vision_capable(db, model).await;
+        Takes {
+            vision,
+            ocr_lang: if vision { String::new() } else { ocr_language(db).await },
+            audio: super::model_media_capable(db, model, super::MediaKind::Audio).await,
+            video: super::model_media_capable(db, model, super::MediaKind::Video).await,
+        }
+    }
+
+    /// Promote hidden parts to their visible equivalents for the API (the
+    /// hidden flag is only meaningful to the UI renderer). When the model is
+    /// vision-incapable, image parts are OCR'd into text here instead.
+    async fn parts(&self, parts: Vec<ContentPart>) -> Vec<ContentPart> {
+        let mut promoted: Vec<ContentPart> = Vec::with_capacity(parts.len());
+        for p in parts {
+            match p {
+                ContentPart::HiddenText { text } => promoted.push(ContentPart::Text { text }),
+                ContentPart::ImageUrl { image_url } | ContentPart::HiddenImage { image_url }
+                    if !self.vision =>
+                {
+                    let extracted =
+                        crate::ocr::ocr_data_url(image_url.url.clone(), self.ocr_lang.clone()).await;
+                    let text = match extracted {
+                        Some(t) => format!("[Image — text extracted via OCR]\n{t}"),
+                        None => "[Image attachment — the active model cannot view images, and no text could be extracted from it via OCR.]".to_string(),
+                    };
+                    promoted.push(ContentPart::Text { text });
+                }
+                ContentPart::HiddenImage { image_url } => {
+                    promoted.push(ContentPart::ImageUrl { image_url })
+                }
+                ContentPart::InputAudio { .. } if !self.audio => promoted.push(ContentPart::Text {
+                    text: "[Audio attachment — the active model cannot take audio.]".to_string(),
+                }),
+                ContentPart::VideoUrl { .. } if !self.video => promoted.push(ContentPart::Text {
+                    text: "[Video attachment — the active model cannot take video.]".to_string(),
+                }),
+                other => promoted.push(other),
+            }
+        }
+        promoted
+    }
+
+    /// The same for a request already built, for another model or from more than one zone's words.
+    pub(super) async fn fit(&self, messages: &mut [ChatMessage]) {
+        for m in messages {
+            if let Some(MessageContent::Parts(parts)) = &mut m.content {
+                let fitted = self.parts(std::mem::take(parts)).await;
+                m.content = Some(match fitted.as_slice() {
+                    [ContentPart::Text { text }] => MessageContent::Text(text.clone()),
+                    _ => MessageContent::Parts(fitted),
+                });
+            }
+        }
+    }
 }
 
 /// `guest`: the guest whose turn it is for; `None` gives the whole history, as the host's own turns get.
+/// `upto`: only what was said up to then (a summary made in parts).
 pub(crate) async fn history_for(
     db: &SqlitePool,
     chat_id: &str,
     zone: &Zone,
     persp: Option<&str>,
     guest: Option<&str>,
+    upto: Option<i64>,
 ) -> AppResult<Vec<ChatMessage>> {
     let is_perspective = persp.is_some();
     let chat = sqlx::query_as::<_, crate::db::models::Chat>(&format!(
@@ -1180,6 +1263,7 @@ pub(crate) async fn history_for(
 
     if multi_model {
         build_multi_model_history(db, chat_id, chat.as_ref(), persp, guest, &mut out).await?;
+        Takes::of(db, &zone.model).await.fit(&mut out).await;
         return Ok(out);
     }
 
@@ -1196,6 +1280,7 @@ pub(crate) async fn history_for(
     .bind(chat_id)
     .fetch_all(db)
     .await?;
+    rows.retain(|m| upto.is_none_or(|t| m.created_at <= t));
 
     if let Some(guest) = guest {
         as_the_guest_sees(&mut rows, guest);
@@ -1217,19 +1302,14 @@ pub(crate) async fn history_for(
         rows.reverse();
         rows.extend(since);
     } else if let Some((summary_block, cutoff)) = condensed {
-        let before = rows.len();
-        rows.retain(|m| m.created_at > cutoff);
+        // The message being answered stays, as rolling context keeps it: a turn condensed before its first word had only
+        // a summary to answer.
+        let elided = crate::tools::rolling::split(&mut rows, Some(cutoff));
         // Only claim the compaction if it actually elided something; a cutoff
         // older than every surviving message would otherwise inject a summary
         // alongside the very turns it summarizes.
-        if rows.len() < before {
-            out.push(ChatMessage {
-                role: "system".into(),
-                content: Some(MessageContent::Text(summary_block)),
-                tool_calls: None,
-                tool_call_id: None,
-                name: None,
-            });
+        if !elided.is_empty() {
+            add_system(&mut out, summary_block);
         }
     }
 
@@ -1243,7 +1323,7 @@ pub(crate) async fn history_for(
     // out, and what the model marked important is put in front of the rest.
     // Those notes are the model's own on the whole chat, so not for a guest's turn.
     if let Some(block) = crate::tools::rolling::apply(db, chat_id, &mut rows).await.filter(|_| guest.is_none()) {
-        out.push(block);
+        add_system(&mut out, block);
     }
 
     // A tool result whose call is no longer in the history is fatal, not
@@ -1284,14 +1364,7 @@ pub(crate) async fn history_for(
     // The per-model `visionOverrides` app setting (0.7.4) beats the name
     // heuristic in both directions, for models the heuristic can't classify
     // (e.g. fine-tunes whose names hide the base family).
-    let vision_capable = super::model_vision_capable(db, &zone.model).await;
-    let ocr_lang = if vision_capable { String::new() } else { ocr_language(db).await };
-    // Audio and video (0.18.1) are decided the same way. A recording sent
-    // while a listening model was on stays in the history; if the chat later
-    // moves to a model that cannot take it, the part becomes a line of text
-    // rather than a request the provider refuses outright.
-    let hears = super::model_media_capable(db, &zone.model, super::MediaKind::Audio).await;
-    let sees_video = super::model_media_capable(db, &zone.model, super::MediaKind::Video).await;
+    let takes = Takes::of(db, &zone.model).await;
 
     for m in rows.into_iter() {
         let mut content_parts: Vec<ContentPart> =
@@ -1313,37 +1386,7 @@ pub(crate) async fn history_for(
         if m.role == "assistant" && silent && tool_calls.as_ref().is_none_or(|c| c.is_empty()) {
             continue;
         }
-        // Promote hidden parts to their visible equivalents for the API (the
-        // hidden flag is only meaningful to the UI renderer). When the model is
-        // vision-incapable, image parts are OCR'd into text here instead.
-        let mut promoted: Vec<ContentPart> = Vec::with_capacity(content_parts.len());
-        for p in content_parts {
-            match p {
-                ContentPart::HiddenText { text } => promoted.push(ContentPart::Text { text }),
-                ContentPart::ImageUrl { image_url } | ContentPart::HiddenImage { image_url }
-                    if !vision_capable =>
-                {
-                    let extracted =
-                        crate::ocr::ocr_data_url(image_url.url.clone(), ocr_lang.clone()).await;
-                    let text = match extracted {
-                        Some(t) => format!("[Image — text extracted via OCR]\n{t}"),
-                        None => "[Image attachment — the active model cannot view images, and no text could be extracted from it via OCR.]".to_string(),
-                    };
-                    promoted.push(ContentPart::Text { text });
-                }
-                ContentPart::HiddenImage { image_url } => {
-                    promoted.push(ContentPart::ImageUrl { image_url })
-                }
-                ContentPart::InputAudio { .. } if !hears => promoted.push(ContentPart::Text {
-                    text: "[Audio attachment — the active model cannot take audio.]".to_string(),
-                }),
-                ContentPart::VideoUrl { .. } if !sees_video => promoted.push(ContentPart::Text {
-                    text: "[Video attachment — the active model cannot take video.]".to_string(),
-                }),
-                other => promoted.push(other),
-            }
-        }
-        let content_parts: Vec<ContentPart> = promoted;
+        let content_parts = takes.parts(content_parts).await;
         let content = if content_parts.is_empty() {
             None
         } else if content_parts.len() == 1 {
