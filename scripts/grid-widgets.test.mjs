@@ -3,7 +3,7 @@
 // joined apps, older apps' saves) is in src-tauri's remote/share.rs and commands/boards.rs tests.
 import test from "node:test";
 import assert from "node:assert/strict";
-import { localDay, pictureItems, spendToday, stateGroup, widgetRows, widgetTitle } from "../src/lib/gridCards.ts";
+import { localDay, pictureItems, sameWidgets, spendToday, stateGroup, widgetRows, widgetTitle } from "../src/lib/gridCards.ts";
 import { cleanItems, eraseAt, itemsText } from "../src/lib/board.ts";
 
 const row = (id, over = {}) => ({ id, title: id, zoneId: "z1", projectId: null, updatedAt: 1, state: "idle", word: "Idle", ...over });
@@ -70,4 +70,15 @@ test("a widget is kept whatever its kind or filter, so one from a newer app surv
   assert.equal(cleanItems([{ ...widget, kind: "calendar", filter: { week: 2 } }]).length, 1, "a kind this app doesn't know stays");
   assert.equal(cleanItems([{ ...widget, kind: 3 }, { ...widget, w: 0 }, { ...widget, filter: [] }]).length, 0);
   assert.equal(eraseAt([widget], 20, 30, 10).length, 1, "the eraser doesn't rub a widget out");
+});
+
+test("a list keeps its own box and words when another is put in front, taken off or moved (T287)", () => {
+  const list = (x, q, kind = "chats") => ({ t: "widget", kind, x, y: 0, w: 380, h: 460, ...(q && { filter: { q } }) });
+  const a = list(0), b = list(420), own = (was, now) => sameWidgets(was, now).map(([i, w]) => [i, now.indexOf(w)]).sort();
+  assert.deepEqual(own([a, b], [list(840), a, b]), [[0, 1], [1, 2]], "one put in front");
+  assert.deepEqual(own([a, b], [b]), [[1, 0]], "the first taken off");
+  assert.deepEqual(own([a, b], structuredClone([b, a])), [[0, 1], [1, 0]], "read again from the app, in another order");
+  assert.deepEqual(own([a, b], [list(0, "echo"), structuredClone(b)]), [[0, 0], [1, 1]], "its filter changed");
+  assert.deepEqual(own([list(0, "echo"), b], [list(99, "echo"), structuredClone(b)]), [[0, 0], [1, 1]], "moved");
+  assert.deepEqual(own([a], [list(0, "", "needs")]), [], "another kind in its place is another one");
 });

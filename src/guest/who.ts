@@ -8,6 +8,9 @@ export interface Who { name: string; icon: string }
 export const BOARD_KEY = "mz-guest-board";
 export function recall(key: string): string | null { try { return localStorage.getItem(key); } catch { return null; } }
 export function remember(key: string, value: string | null) { try { if (value === null) localStorage.removeItem(key); else localStorage.setItem(key, value); } catch { /* not kept */ } }
+/** The same for this tab alone, which comes before what the browser keeps: two tabs may be on two chats or boards. */
+export function recallHere(key: string): string | null { try { return sessionStorage.getItem(key); } catch { return null; } }
+export function rememberHere(key: string, value: string | null) { try { if (value === null) sessionStorage.removeItem(key); else sessionStorage.setItem(key, value); } catch { /* not kept */ } }
 
 export function parseWho(raw: string | null): Who {
   try {

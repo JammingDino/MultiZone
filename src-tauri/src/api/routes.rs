@@ -105,7 +105,7 @@ pub const ROUTES: &[RouteDef] = &[
     r("DELETE", "/api/brain/facts/:id", "Delete a wrong decision or to-do"),
     r("POST", "/api/brain/optout", "Leave a chat or a project out of Everything, or let it back in ({kind: chat|project, id, excluded}). Leaving out removes its passages and facts at once"),
     r("GET", "/api/brain/mail", "Mailboxes that can be put in Everything (email is off until opted in): [{id (imap:<automation id> | gmail), kind, label, via, defaultFolder, enabled, folder, fromDate (ms), facts, indexed, error, syncedAt}]. IMAP mailboxes are the accounts of your New email (IMAP) automations (password from the keychain); Gmail needs Google connected (Settings → Automations → Google)"),
-    r("POST", "/api/brain/mail/sources", "Opt a mailbox in or out ({id, enabled, folder? (IMAP folder or Gmail label; default INBOX / all mail), fromDate? (ms; older mail is not indexed), facts? (decisions and to-dos may be read out of its mail; needs app_settings brain.extractProviderId)}). Out removes its mail from search, the read view and the facts at once; a changed folder or date starts over. Mail is fetched 40 messages per mailbox per 30 s pass; subject, sender, date, body and small text/PDF attachments are indexed as kind `email` (search ?kinds=email)"),
+    r("POST", "/api/brain/mail/sources", "Opt a mailbox in or out (through app_control: out, or less of it) ({id, enabled, folder? (IMAP folder or Gmail label; default INBOX / all mail), fromDate? (ms; older mail is not indexed), facts? (decisions and to-dos may be read out of its mail; needs app_settings brain.extractProviderId)}). Out removes its mail from search, the read view and the facts at once; a changed folder or date starts over. Mail is fetched 40 messages per mailbox per 30 s pass; subject, sender, date, body and small text/PDF attachments are indexed as kind `email` (search ?kinds=email)"),
     r("GET", "/api/brain/mail/:id", "One indexed email (a search hit's sourceId): {id, subject, from, to, at, folder, body, attachments: [{name, text}], sourceId}"),
     r("GET", "/api/brain/entities", "People and topics found in Everything (?kind=person|topic&q=words&hidden=true lists the hidden&all=true also lists topics seen in only one source: by default those are left out unless renamed or merged): [{id, kind, name, hidden, aliases, emails, sources (chats, emails and notebooks they are in), lastAt}], most mentioned first. Found in the same background pass as decisions, so only while app_settings brain.extract is on, by the same model and the same 14-day rule: people named in a chat (by the model), guests of a shared chat, senders and recipients of opted-in mail, named notebook speakers; topics named by the model. The same email is one person; a bare first name joins the one person who has it. Nothing from a locked or left-out chat"),
     r("GET", "/api/brain/entities/:id", "One person's or topic's page: {id, kind, name, hidden, aliases, emails, facts (their decisions and to-dos, as /api/brain/facts), chats, boards, emailsList, other (memories, files): each [{kind, sourceId, title, ref, at, text}] newest first, notebookLines: [{notebookId, boardId, title, speaker, text, start (ms), at}]}"),
@@ -315,7 +315,7 @@ pub const ROUTES: &[RouteDef] = &[
     r("GET", "/api/fs/file", "One file's text (`path`), for the workspace viewer. An agent gets it only inside a folder a chat was given or a project's, and a file in a place with saved keys only with the user's yes"),
     r("GET", "/api/claude-code/scan", "What Claude Code has set up on this machine that could be brought over: its sub-agents (home folder and each project's `.claude/agents`) and MCP servers (`~/.claude.json`, each project's `.mcp.json`), as {agents, mcpServers}. Env and header values are blank; only their names show"),
     r("POST", "/api/claude-code/import", "Import from Claude Code as the window's Settings import does ({agents?, mcpServers?}: names from the scan; naming neither brings everything): agents become zones, MCP servers are added without their env and header values → {zones, mcpServers, skipped (a name already here), toFill (server → the env/header names to fill in), failed, notFound (a name asked for that the scan has not)}; a non-list agents or mcpServers is a 400"),
-    r("POST", "/api/fs/reveal", "Show a path in the file manager (Finder, Explorer, …) ({path}): a file selected in its folder, a folder opened; nothing is launched. Only inside a folder or file granted to a chat (a locked chat's once opened) or a project's directory: 403 otherwise, 400 for a path that doesn't exist"),
+    r("POST", "/api/fs/reveal", "Show a path in the file manager (Finder, Explorer, …) ({path}): a file selected in its folder, a folder opened (through app_control: selected in its own folder); nothing is launched. Only inside a folder or file granted to a chat (a locked chat's once opened) or a project's directory: 403 otherwise, 400 for a path that doesn't exist"),
     r("PUT", "/api/fs/file", "Overwrite an existing file's text (`path`, `content`, optional `modifiedMs`: the one GET gave; 409 if the file changed since). Its encoding and line ends stay as they were; 400 for a file that is not UTF-8 or UTF-16 text"),
     r("POST", "/api/chats/:id/fix-diagram", "Ask the chat's model to repair a broken Mermaid diagram ({source, error?, messageId?, toolCallId?}) → the corrected source; with messageId and toolCallId (a stored draw_diagram call) the fix is also saved in place"),
     r("GET", "/api/chats/:id/usage", "Estimated context carried by this chat's session"),
@@ -419,10 +419,10 @@ pub const ROUTES: &[RouteDef] = &[
     r("PUT", "/api/layout", "Replace the main column's layout ({layout}, the shape GET returns). Change `sides` ({sidebar: 20}) to set how wide the sidebar or the workspace is; a changed share of one in the outermost row's `sizes` does the same, and with neither changed it keeps its width. 409 when no window is open to carry it out (the app window hidden or closed and no browser tab or phone connected): the layout is the window's and is not kept for later"),
     r("GET", "/api/window", "The app window itself, in logical pixels: {x, y, width, height, maximized, fullscreen, minimized, alwaysOnTop, focused, visible, monitor, monitors: [{name, x, y, width, height, scaleFactor}]}"),
     r("PATCH", "/api/window", "Move, resize or arrange the app window ({x?, y?, width?, height?, maximized?, fullscreen?, minimized?, alwaysOnTop?, focus?, visible?}); visible false puts it away to the tray as its close button does (it never quits), true brings it back as the tray's Open app window does; a new frame leaves maximised or full screen first, and the OS keeps it at least 900 by 600. Refused when the title bar would end up off every display. Returns the window as GET does, once it has settled: animations (minimise, maximise, full screen) are waited for, up to about three seconds. Not remembered: the next launch opens where it always has"),
-    r("GET", "/api/sync/changes", "Phone sync (phase B): this device's synced rows (chats, messages, chat tags, tags, memories, plans) changed after ?since= (a sync_log seq), leaving out those ?exclude= (a device id) wrote; ?limit= (default 500). Returns {changes:[{seq,tbl,id,chatId,deleted,row}], next, more, now}. ?chat=<id> instead returns that chat and all its messages, ?marks=1 the archived chats and the pins as they are now. Locked chats are left out"),
+    r("GET", "/api/sync/changes", "Phone sync (phase B): this device's synced rows (chats, messages, chat tags, tags, memories, plans) changed after ?since= (a sync_log seq), leaving out those ?exclude= (a device id) wrote; ?limit= (default 500). A page also ends once it weighs about 16 MB. Returns {changes:[{seq,tbl,id,chatId,deleted,row}], next, more, now}; `next` below ?since= says this database was put back to an earlier copy. ?chat=<id> instead returns that chat and all its messages, ?marks=1 the archived chats, the pins and the branches as they are now. Locked chats are left out"),
     r("POST", "/api/sync/apply", "Phone sync: write {origin, changes} as they are (upsert by id, deletes as tombstones), logged as made by origin so they are not sent back to it"),
     r("POST", "/api/wake", "Send a Wake-on-LAN magic packet (UDP broadcast, port 9) from this device ({mac: \"aa:bb:cc:dd:ee:ff\"}). Same network only, and the target needs Wake-on-LAN enabled. A phone stores the computer's MAC from GET /api/health (`mac`, with a valid token) and POST /api/pair (`mac`)"),
-    r("POST", "/api/sync/now", "On a phone on its own with a paired computer: sync chats with it now and return the status (as GET /api/sync/status). Turn sync off with PATCH /api/settings/app_settings {\"phoneSync\": false}; the computer comes from the setting sync_peer ({baseUrl, token, id}), which the phone's window writes from its saved connection"),
+    r("POST", "/api/sync/now", "On a phone on its own with a paired computer: sync chats with it now and return the status (as GET /api/sync/status). Turn sync off with PATCH /api/settings/app_settings {\"phoneSync\": false}; the computer comes from the setting sync_peer ({baseUrl, token, id}), which the phone's window writes from its saved connection (an agent can't)"),
     r("GET", "/api/sync/status", "Phone sync status: {lastOk, lastAttempt, lastError, pulled, pushed, branched, running, blocked} — blocked says why this device does not sync (off, connected to the computer, no paired computer)"),
     r("GET", "/api/quick", "The quick assistant: {enabled, shortcut, registered, error, visible} — registered is false when another app owns the shortcut. Turn it on/off and change the shortcut with PATCH /api/settings/app_settings {\"quickAssistant\": bool, \"quickShortcut\": \"CmdOrCtrl+Shift+Space\"}"),
     r("POST", "/api/quick/window", "Show, hide or toggle the quick assistant window ({action: show|hide|toggle})"),
@@ -456,9 +456,9 @@ pub const ROUTES: &[RouteDef] = &[
     r("DELETE", "/api/chats/:id/handover/:key", "Take one off the chat's next message, as it is now (the chip's x); it comes back once what it hands over changes. Answers the list, as GET /api/chats/:id/handover; 404 when nothing goes as that key"),
     r("POST", "/api/boards/:id/arrows/:item/connect", "Connect an arrow into a chat card (item: \"#n\" as board_read numbers it, or its id), the board owner's yes that it hands what it starts on to that chat's next message; {on: false} makes it a line again. An arrow drawn in the window into a card is connected already; one an agent (board_write) or a guest draws stays a line until this, and their saves can't connect one. Only an arrow whose head is on a chat card connects (400 otherwise). {arrow, id, key, chat, connected}"),
     r("POST", "/api/boards/import-dpo", "Read a Workings .dpo or .board file into a new board: {path (absolute), projectId?}. Maps strokes (highlighters too), rect, ellipse, line and arrow shapes, text, notes, pictures, flow-chart nodes and edges, frames (as frames: a named rectangle that Present steps through; the first one's paper), and calculations as text. Answers {board, imported, dropped: {type: count}} so what was left out is named. 400 for a file that is not a board. 201"),
-    r("GET", "/api/boards/:id/versions", "A board's history, newest first: [{id, createdAt (ms), label, items (a count)}]. A version is kept before the first save after five quiet minutes (20 at most), and before a restore"),
+    r("GET", "/api/boards/:id/versions", "A board's history, newest first: [{id, createdAt (ms), label, items (a count)}]. A version is kept before the first save after five quiet minutes, and before a restore; those are thinned out by age (60 at most), and one you named stays"),
     r("POST", "/api/boards/:id/versions", "Keep the board as it is now as a named version: {label?}. Answers {versions}; nothing new when it matches the last one"),
-    r("POST", "/api/boards/:id/versions/:versionId/restore", "Put a version back (answers the board); the board as it was is kept first, so a restore can itself be restored. Open tabs reload. 404 for an unknown version"),
+    r("POST", "/api/boards/:id/versions/:versionId/restore", "Put a version back (answers the board); the board as it was is kept first, so a restore can itself be restored. Open tabs reload. 400 on a joined board (open the version as a new board instead). 404 for an unknown version"),
     r("POST", "/api/boards/:id/versions/:versionId/copy", "Open a version as a new board beside this one: {title?} (default: the title and \"(an earlier version)\"). Answers the new board; this board is left as it is. 404 for an unknown version"),
     r("POST", "/api/boards/:id/copy", "Make an editable copy of a joined board whose share has ended: a new, ordinary local board of yours (the title and \" (copy)\", the items, pages, paper and units; no link to the host, no guest token, no file paths). The joined board is left as it is. Answers the new board. 400 for a board that is not joined, or whose share is still live"),
     r("GET", "/api/boards/:id/audio", "The sound recorded with a board: {mime, ms, src (a data URL), events}. Strokes drawn while recording carry `at` (ms into the sound); the board's Play button replays them in time with it. 404 when there is none"),
@@ -538,7 +538,7 @@ pub const ROUTES: &[RouteDef] = &[
     r("GET", "/api/settings/:key", "Read one settings row. app_settings comes without apiToken for a paired device or an agent"),
     r("PUT", "/api/settings/:key", "Write one settings row ({value}: the row's JSON as a string). On app_settings a field of the wrong kind or outside its choices is refused, as with PATCH, and a paired device or an agent never changes apiToken (the stored one is kept). On the phone app, phone_mode (\"standalone\" | \"computer\") is \"Connect to my computer\", adopted at the app's next start. app_control may not raise or remove a limit this way, also not by leaving it out"),
     r("DELETE", "/api/settings/:key", "Delete one settings row, so it reads as its defaults again; 404 if there was none. app_control may not delete app_settings"),
-    r("PATCH", "/api/settings/:key", "Merge fields into a JSON settings row. On `app_settings` a field of the wrong kind for its default (fontSize: \"huge\"), or a value outside a field's fixed choices (sendKey is \"enter\" or \"ctrl_enter\"; the 400 names them), is refused with 400 and nothing is saved; null puts a field back to its default (e.g. {\"mode\":\"dark\"} on `theme`; on `app_settings`, {\"chatClickOpens\":\"tab\"|\"replace\"} sets whether clicking a chat opens a new tab, the default, or replaces the one on screen; {\"uiSizeAuto\":false} uses the sizes you set, uiFontSize (12 to 28 px; 16 is 100%) and fontSize for message text (10 to 32), in place of one that suits the screen each window is on (100% to 150%, the default); sending a size without uiSizeAuto sets it to false; {\"sideColumns\":\"share\"} makes the sidebar and the workspace grow and shrink with the window, where by default (\"steady\") they keep their width: `sides` in GET /api/layout; {\"protectGit\":false} lets file edits reach inside .git folders, which are refused by default; {\"rescueTextCalls\":true} runs a tool call the model wrote out as text, off by default because text it only quotes looks the same; {\"maxSessionTokens\":n} is the token limit a chat or project without its own gets (default 0: none); {\"unattendedSilenceMinutes\":0-240} is how long a model may send nothing before an automation, scheduled run or goal gives up on it (default 10; 0 never; it is then asked once more, and chats wait on); {\"sandboxReadAllow\":[\"~/.ssh/id_ed25519\"]} is the places with saved keys that sandboxed commands may read all the same (the whole list; each entry is one of the places they are kept out of, such as ~/.aws, or something in one, never wider; a sandboxed result that was refused names it as `sandbox_allow_place`), app_control may shorten it but not add to it, nor turn shellSandbox down, reviewQueue off, competeAutoPick on or planEntry looser, nor switch on apiEnabled, apiLan, apiServeUi or apiTailnetHttps or change apiBindAddress; {\"restoreWindow\":false} opens the main window at its default size and place instead of where it was last (on by default; read at launch); {\"searchJumpOpens\":\"tab\"|\"click\"} sets whether jumping to a message search result always opens a new tab, the default, or does what clicking a chat does; {\"changedFilesShow\":\"dropdown\"|\"tool\"} sets whether a turn's changed files are one collapsed dropdown at the end of the turn, the default, or listed under the tool call that made each change; {\"quickAssistant\":true|false, \"quickShortcut\":\"CmdOrCtrl+Shift+Space\"} switches the quick assistant's system-wide shortcut on (the default) or off and sets it, applied at once (GET /api/quick says whether it registered); {\"settingsOpenIn\":\"dialog\"|\"tab\"} sets whether Settings opens as a dialog, the default, or as a tab in the main column (a phone always gets the dialog; POST /api/layout/show {\"tab\":\"@settings\"} opens the tab once); {\"openIn\":\"window\"|\"browser\"} sets whether MultiZone opens in its own window, the default, or starts hidden in the tray and opens a tab in the default browser — applies from the next launch; {\"apiServeUi\":true|false} also serves the app itself on the network address while remote access (apiLan) is on, so a browser on another machine can open http://<this machine's IP>:<apiPort> and pair like a phone (default false; applies at once); {\"apiTailnetHttps\":true|false} serves the app to your own devices on Tailscale at https://<this computer>.<tailnet>.ts.net (a secure address, so the microphone, copy buttons and install-as-an-app work), through `tailscale serve` on port 443: your tailnet only, never Funnel, and only when nothing else is served on 443. Default false; applied at once while the API server is listening (it points at the API's address and follows it); GET /api/remote gives the address (tailnetUrl) or why not (tailnetError). Each browser still pairs, and one unused for 30 days is signed out. Off, the API stopping, or quitting removes only the serve config the app added. app_control may switch it off but not on; {\"chatLockIdleMinutes\": 0-1440} is how many minutes without activity before unlocked chats lock again, everywhere they are open (default 15; 0 never, which also keeps them open when the window goes to the tray). app_control may only make it shorter or switch it on from 0 — lengthening it or setting 0 is refused, here and through PUT, because loosening a lock is the user's, in Settings → Data → Chat locks). {\"homeWork\":false} leaves only the box on the home screen (default true: what needs you and your latest work under it); {\"homeLastLines\":false} lists chats there by name only (default true: the opening line of each one's newest message; never for a locked chat); {\"homeRows\":n} is how many rows that list has (default 0: 3 to 8, to fit the pane). The API server's own fields (apiEnabled, apiPort, apiToken, apiLan, apiBindAddress, apiDiscovery) are stored but take effect on the next start, and apiToken is refused from a paired device or an agent; rebinding the running server is window-only; on `ui`, the window's view state, followed live — sidebarTab (recent|projects|boards: what the sidebar lists), openProjects and collapsedProjects (project ids unfolded and folded by hand in its Projects tab; with a project in neither, only the one in front is open), collapsedBranches (chat ids), sidebarTagFilter (tag ids: the sidebar lists only chats with any of them; [] or left out shows all), sidebarWidth and workspaceWidth (px), workspace.tab, terminalPanel.collapsed, planReviewList, forkScope, forkStandalone, study.quizMode (focus|list), study.deckMode (study|browse), study.padCols, study.sheetCols, study.sheetDensity (comfortable|compact), study.shown (the ids of study projects whose Study tab has been opened once), home.start (chat|side|research|goal|board|meeting: which start the home screen's box has picked; side is Side by side; it goes back to chat once one is made), home.models ([{\"providerId\":\"…\",\"model\":\"…\"}]: the models Side by side asks, in place of the two it would pick), putAwayNotes ([\"<chat id> <time>\"]: stop notices you dismissed); a key left out is at its default. app_control may lower maxSessionTokens (the token limit for every chat; 0 is none) and shareGuestDailyCapUsd, never raise or remove one, and switch zoneSnapshots only where no chat begun before a zone was edited would be under looser rules"),
+    r("PATCH", "/api/settings/:key", "Merge fields into a JSON settings row. On `app_settings` a field of the wrong kind for its default (fontSize: \"huge\"), or a value outside a field's fixed choices (sendKey is \"enter\" or \"ctrl_enter\"; the 400 names them), is refused with 400 and nothing is saved; null puts a field back to its default (e.g. {\"mode\":\"dark\"} on `theme`; on `app_settings`, {\"chatClickOpens\":\"tab\"|\"replace\"} sets whether clicking a chat opens a new tab, the default, or replaces the one on screen; {\"uiSizeAuto\":false} uses the sizes you set, uiFontSize (12 to 28 px; 16 is 100%) and fontSize for message text (10 to 32), in place of one that suits the screen each window is on (100% to 150%, the default); sending a size without uiSizeAuto sets it to false; {\"sideColumns\":\"share\"} makes the sidebar and the workspace grow and shrink with the window, where by default (\"steady\") they keep their width: `sides` in GET /api/layout; {\"protectGit\":false} lets file edits reach inside .git folders, which are refused by default; {\"rescueTextCalls\":true} runs a tool call the model wrote out as text, off by default because text it only quotes looks the same; {\"maxSessionTokens\":n} is the token limit a chat or project without its own gets (default 0: none); {\"unattendedSilenceMinutes\":0-240} is how long a model may send nothing before an automation, scheduled run or goal gives up on it (default 10; 0 never; it is then asked once more, and chats wait on); {\"sandboxReadAllow\":[\"~/.ssh/id_ed25519\"]} is the places with saved keys that sandboxed commands may read all the same (the whole list; each entry is one of the places they are kept out of, such as ~/.aws, or something in one, never wider; a sandboxed result that was refused names it as `sandbox_allow_place`), app_control may shorten it but not add to it, nor turn shellSandbox down, reviewQueue off, competeAutoPick on or planEntry looser, nor switch on apiEnabled, apiLan, apiServeUi or apiTailnetHttps or change apiBindAddress or apiPort; {\"restoreWindow\":false} opens the main window at its default size and place instead of where it was last (on by default; read at launch); {\"searchJumpOpens\":\"tab\"|\"click\"} sets whether jumping to a message search result always opens a new tab, the default, or does what clicking a chat does; {\"changedFilesShow\":\"dropdown\"|\"tool\"} sets whether a turn's changed files are one collapsed dropdown at the end of the turn, the default, or listed under the tool call that made each change; {\"quickAssistant\":true|false, \"quickShortcut\":\"CmdOrCtrl+Shift+Space\"} switches the quick assistant's system-wide shortcut on (the default) or off and sets it, applied at once (GET /api/quick says whether it registered); {\"settingsOpenIn\":\"dialog\"|\"tab\"} sets whether Settings opens as a dialog, the default, or as a tab in the main column (a phone always gets the dialog; POST /api/layout/show {\"tab\":\"@settings\"} opens the tab once); {\"openIn\":\"window\"|\"browser\"} sets whether MultiZone opens in its own window, the default, or starts hidden in the tray and opens a tab in the default browser — applies from the next launch; {\"apiServeUi\":true|false} also serves the app itself on the network address while remote access (apiLan) is on, so a browser on another machine can open http://<this machine's IP>:<apiPort> and pair like a phone (default false; applies at once); {\"apiTailnetHttps\":true|false} serves the app to your own devices on Tailscale at https://<this computer>.<tailnet>.ts.net (a secure address, so the microphone, copy buttons and install-as-an-app work), through `tailscale serve` on port 443: your tailnet only, never Funnel, and only when nothing else is served on 443. Default false; applied at once while the API server is listening (it points at the API's address and follows it); GET /api/remote gives the address (tailnetUrl) or why not (tailnetError). Each browser still pairs, and one unused for 30 days is signed out. Off, the API stopping, or quitting removes only the serve config the app added. app_control may switch it off but not on; {\"chatLockIdleMinutes\": 0-1440} is how many minutes without activity before unlocked chats lock again, everywhere they are open (default 15; 0 never, which also keeps them open when the window goes to the tray). app_control may only make it shorter or switch it on from 0 — lengthening it or setting 0 is refused, here and through PUT, because loosening a lock is the user's, in Settings → Data → Chat locks). {\"homeWork\":false} leaves only the box on the home screen (default true: what needs you and your latest work under it); {\"homeLastLines\":false} lists chats there by name only (default true: the opening line of each one's newest message; never for a locked chat); {\"homeRows\":n} is how many rows that list has (default 0: 3 to 8, to fit the pane). The API server's own fields (apiEnabled, apiPort, apiToken, apiLan, apiBindAddress, apiDiscovery) are stored but take effect on the next start, and apiToken is refused from a paired device or an agent; rebinding the running server is window-only; on `ui`, the window's view state, followed live — sidebarTab (recent|projects|boards: what the sidebar lists), openProjects and collapsedProjects (project ids unfolded and folded by hand in its Projects tab; with a project in neither, only the one in front is open), collapsedBranches (chat ids), sidebarTagFilter (tag ids: the sidebar lists only chats with any of them; [] or left out shows all), sidebarWidth and workspaceWidth (px), workspace.tab, terminalPanel.collapsed, planReviewList, forkScope, forkStandalone, study.quizMode (focus|list), study.deckMode (study|browse), study.padCols, study.sheetCols, study.sheetDensity (comfortable|compact), study.shown (the ids of study projects whose Study tab has been opened once), home.start (chat|side|research|goal|board|meeting: which start the home screen's box has picked; side is Side by side; it goes back to chat once one is made), home.models ([{\"providerId\":\"…\",\"model\":\"…\"}]: the models Side by side asks, in place of the two it would pick), putAwayNotes ([\"<chat id> <time>\"]: stop notices you dismissed); a key left out is at its default. app_control may lower maxSessionTokens (the token limit for every chat; 0 is none) and shareGuestDailyCapUsd, never raise or remove one, and switch zoneSnapshots only where no chat begun before a zone was edited would be under looser rules"),
     // Remote access (0.17.0)
     r("GET", "/api/remote", "Whether the app is reachable from the network, on which address, and whether it is being advertised; tailnetUrl is the web app's https://<name>.ts.net address while Tailscale serves it (app_settings apiTailnetHttps), tailnetError why not"),
     r("GET", "/api/network-interfaces", "The addresses this machine could bind"),
@@ -556,8 +556,8 @@ pub const ROUTES: &[RouteDef] = &[
     r("GET", "/api/events", "SSE: every app event a window would receive — the turn, the sidebar, settings, devices"),
 
     r("GET", "/api/theme", "The appearance settings in force, with every field's type, range, default and meaning — and the CSS variables custom CSS should target"),
-    r("PATCH", "/api/theme", "Change appearance: mode, accent, the palette colours (background · panels · hover · borders · text · muted text), background effect, glass, the gap between panes and their corner radius (paneGap 0–24, paneRadius 0–20, px), the start-up animation (startupAnimation), and custom CSS. Validated, and says what is wrong with a patch it rejects. On macOS with windowBlur none, windowOpacity is raised to at least 0.72 (here and in the slider), so muted text stays at 4.5:1 over any desktop"),
-    r("POST", "/api/mirror", "Re-write every chat to the markdown mirror folder"),
+    r("PATCH", "/api/theme", "Change appearance: mode, accent, the palette colours (background · panels · hover · borders · text · muted text), background effect, glass, the gap between panes and their corner radius (paneGap 0–24, paneRadius 0–20, px), the start-up animation (startupAnimation), and custom CSS (app_control saves a sheet switched off; the user switches it on, in Settings → Appearance, under Advanced). Validated, and says what is wrong with a patch it rejects. On macOS with windowBlur none, windowOpacity is raised to at least 0.72 (here and in the slider), so muted text stays at 4.5:1 over any desktop"),
+    r("POST", "/api/mirror", "Re-write every chat to the markdown mirror folder. Switching the mirror on (markdownMirrorEnabled) and choosing its folder (markdownMirrorDir) are the user's, in Settings → Data; app_control may switch it off"),
     r("POST", "/api/import/chats", "Import conversations from another app as chats: {path (a ChatGPT or Claude.ai export .zip or its conversations.json, or a Claude Code / Codex session .jsonl on this machine), zoneId?, projectId?, dryRun?}. Pictures in the export come along; a conversation already imported is skipped, so the same file twice adds nothing. → {found, imported, skipped, source, chatIds}. Not through app_control into a project (or outside one) where the rules are looser, or the token limit higher, than in the chat the agent is in"),
     r("POST", "/api/import/chats/upload", "The same, for a file you hold rather than one on this machine: {name (the file name, so .zip/.json/.jsonl is known), data (its bytes, base64), zoneId?, projectId?, dryRun?}. Up to 256 MB. Not through app_control where POST /api/import/chats is not"),
     r("POST", "/api/mirror/import", "Import a markdown chat file on this machine as a new chat ({path}), in the project the file names. Not through app_control where POST /api/import/chats is not"),
@@ -1463,6 +1463,21 @@ async fn refused_early(st: &ApiState, agent: &crate::api::FromAgent, method: &st
             if let Ok(Value::Object(whole)) = serde_json::from_str::<Value>(value) {
                 commands::settings::check_kinds(&id, &whole)?;
                 agent_row_check(st, value).await?;
+            }
+        }
+        ("PATCH", "/api/theme") => {
+            if let Value::Object(patch) = &body {
+                agent_theme_check(st, patch, false).await?;
+            }
+        }
+        ("PATCH", "/api/settings/:key") if id == "theme" => {
+            if let Value::Object(patch) = &body {
+                agent_theme_check(st, patch, false).await?;
+            }
+        }
+        ("PUT", "/api/settings/:key") if id == "theme" => {
+            if let Ok(Value::Object(whole)) = serde_json::from_str::<Value>(body["value"].as_str().unwrap_or_default()) {
+                agent_theme_check(st, &whole, true).await?;
             }
         }
         ("POST", "/api/zones") => {
@@ -3788,8 +3803,9 @@ pub async fn list_boards(State(st): State<ApiState>, Query(q): Query<std::collec
     Ok(Json(commands::boards::list(&st.db, q.get("projectId").map(String::as_str)).await?).into_response())
 }
 
-pub async fn create_board(State(st): State<ApiState>, Json(body): Json<Value>) -> ApiResult<Response> {
+pub async fn create_board(State(st): State<ApiState>, agent: Option<axum::Extension<crate::api::FromAgent>>, Json(mut body): Json<Value>) -> ApiResult<Response> {
     commands::boards::check_sent(&st.db, None, &body).await?;
+    if agent.is_some() { commands::boards::from_agent(&st.db, None, &mut body).await?; }
     let b = commands::boards::create(&st.db, &body).await?;
     commands::boards::announce(&st.app, &b.id, false, None);
     Ok((StatusCode::CREATED, Json(b)).into_response())
@@ -3809,8 +3825,9 @@ pub async fn board_put_picture(State(st): State<ApiState>, Path(id): Path<String
     Ok(Json(commands::boards::put_picture(&st.db, &id, body["src"].as_str().unwrap_or("")).await?).into_response())
 }
 
-pub async fn update_board(State(st): State<ApiState>, Path(id): Path<String>, Json(body): Json<Value>) -> ApiResult<Response> {
+pub async fn update_board(State(st): State<ApiState>, agent: Option<axum::Extension<crate::api::FromAgent>>, Path(id): Path<String>, Json(mut body): Json<Value>) -> ApiResult<Response> {
     commands::boards::check_sent(&st.db, Some(&id), &body).await?;
+    if agent.is_some() { commands::boards::from_agent(&st.db, Some(&id), &mut body).await?; }
     let b = commands::boards::update(&st.db, &id, &body).await?;
     commands::boards::announce(&st.app, &b.id, false, body.get("source").and_then(Value::as_str));
     Ok(Json(b).into_response())
@@ -4307,13 +4324,21 @@ pub async fn brain_mail_sources(State(st): State<ApiState>) -> ApiResult<Respons
     Ok(Json(commands::brain::brain_mail_sources(app_state(&st)).await?).into_response())
 }
 
-pub async fn brain_mail_set_source(State(st): State<ApiState>, Json(body): Json<Value>) -> ApiResult<StatusCode> {
+pub async fn brain_mail_set_source(State(st): State<ApiState>, agent: Option<axum::Extension<crate::api::FromAgent>>, Json(body): Json<Value>) -> ApiResult<StatusCode> {
     let Some(id) = body["id"].as_str().filter(|i| !i.is_empty()).map(String::from) else {
         return Err(ApiError(crate::error::AppError::Invalid("id is required".into())));
     };
-    commands::brain::brain_mail_set_source(
-        app_state(&st), id, body["enabled"].as_bool().unwrap_or(false), body["folder"].as_str().map(String::from), body["fromDate"].as_i64(), body["facts"].as_bool(),
-    ).await?;
+    let source = crate::brain_mail::SourceInput {
+        id,
+        enabled: body["enabled"].as_bool().unwrap_or(false),
+        folder: body["folder"].as_str().map(String::from),
+        from_date: body["fromDate"].as_i64(),
+        facts: body["facts"].as_bool().unwrap_or(false),
+    };
+    if agent.is_some() && crate::brain_mail::reads_more(&st.db, &source).await? {
+        return Err(invalid("nothing was saved: which mail Everything reads is the user's to choose, on the Everything page; app_control may only take a mailbox out or have less of it read".into()));
+    }
+    crate::brain_mail::set_source(&st.db, &source).await?;
     Ok(NO_CONTENT)
 }
 
@@ -4465,11 +4490,24 @@ fn token_hidden(
     key == "app_settings" && (agent.is_some() || from_device(caller))
 }
 
+/// The computer a phone syncs with, and the phone's own token for it.
+const SYNC_PEER: &str = "sync_peer";
+
 /// The names behind `/api/secrets` live in a settings row; dropping one there would delete the secret.
 fn agent_secrets_row_check(agent: &Option<axum::Extension<crate::api::FromAgent>>, key: &str) -> Result<(), ApiError> {
     if agent.is_some() && key == crate::secrets::NAMES_KEY {
         return Err(ApiError(crate::error::AppError::Invalid(
             "saving, changing or deleting a secret is the user's to do, in Settings → Secrets".into(),
+        )));
+    }
+    if agent.is_some() && key == SYNC_PEER {
+        return Err(ApiError(crate::error::AppError::Invalid(
+            "which computer a phone syncs with is the user's to choose, by pairing it".into(),
+        )));
+    }
+    if agent.is_some() && key == commands::api::BIND_STATE_KEY {
+        return Err(ApiError(crate::error::AppError::Invalid(
+            "MultiZone writes down itself where it listens; the address is the user's to choose, in Settings → API".into(),
         )));
     }
     Ok(())
@@ -4527,6 +4565,9 @@ pub async fn get_setting(
     if agent.is_some() && key == "app_settings" {
         value = value.map(|v| edit_row(&v, crate::api::credentials::hide_google_client));
     }
+    if key == SYNC_PEER && (agent.is_some() || from_device(&caller)) {
+        value = value.map(|v| edit_row(&v, |m| drop(m.remove("token"))));
+    }
     Ok(Json(json!({ "key": key, "value": value })).into_response())
 }
 
@@ -4550,7 +4591,12 @@ pub async fn set_setting(
         }
     }
     match serde_json::from_str::<Value>(&value) {
-        Ok(Value::Object(whole)) => commands::settings::check_kinds(&key, &whole)?,
+        Ok(Value::Object(whole)) => {
+            commands::settings::check_kinds(&key, &whole)?;
+            if agent.is_some() && key == "theme" {
+                agent_theme_check(&st, &whole, true).await?;
+            }
+        }
         // The window reads these rows as objects; anything else (sweep 30: a theme
         // of "not json") left the theme unreadable and every change refused.
         _ if OBJECT_ROWS.contains(&key.as_str()) => {
@@ -4562,6 +4608,9 @@ pub async fn set_setting(
     }
     if agent.is_some() && key == "app_settings" {
         agent_row_check(&st, &value).await?;
+    }
+    if agent.is_some() && key == "default_zone_id" {
+        crate::api::credentials::default_zone_kept(&st.db, Some(&value)).await?;
     }
     commands::settings::set_setting(st.app.clone(), app_state(&st), key, value).await?;
     Ok(NO_CONTENT)
@@ -4580,6 +4629,9 @@ pub async fn delete_setting(
         return Err(ApiError(crate::error::AppError::Invalid(
             "app_control cannot reset all of app_settings; PATCH the fields to change instead".into(),
         )));
+    }
+    if agent.is_some() && key == "default_zone_id" {
+        crate::api::credentials::default_zone_kept(&st.db, None).await?;
     }
     if commands::settings::delete_setting(st.app.clone(), app_state(&st), key.clone()).await? {
         Ok(NO_CONTENT)
@@ -4604,6 +4656,24 @@ fn pictures_changed(incoming: &serde_json::Map<String, Value>, current: &Value) 
     PICTURE_KEYS.iter().any(|k| incoming.get(*k).is_some_and(|v| current.get(*k).unwrap_or(&Value::Null) != v))
 }
 
+/// Whether an agent's write would start the Markdown copy of every chat, or have it written somewhere else.
+fn mirror_moved(incoming: &serde_json::Map<String, Value>, current: &Value) -> bool {
+    let dir = |v: Option<&Value>| v.and_then(Value::as_str).unwrap_or("").trim().to_string();
+    let on = |v: Option<&Value>| v == Some(&Value::Bool(true));
+    on(incoming.get("markdownMirrorEnabled")) && !on(current.get("markdownMirrorEnabled"))
+        || incoming.contains_key("markdownMirrorDir") && dir(incoming.get("markdownMirrorDir")) != dir(current.get("markdownMirrorDir"))
+}
+
+/// An agent's write of the theme row: all of it (`whole`), or some fields.
+async fn agent_theme_check(st: &ApiState, fields: &serde_json::Map<String, Value>, whole: bool) -> Result<(), ApiError> {
+    let raw = commands::settings::get_setting(app_state(st), "theme".into()).await?;
+    let stored = raw.as_deref().and_then(|r| serde_json::from_str::<serde_json::Map<String, Value>>(r).ok()).unwrap_or_default();
+    let mut new = if whole { Default::default() } else { stored.clone() };
+    new.extend(fields.clone());
+    new.retain(|_, v| !v.is_null()); // back to its default
+    crate::theme::agent_change(&stored, &new).map_err(invalid)
+}
+
 /// The approval rules are the user's answer, as an approval prompt is: an
 /// agent may leave them as they are, never change them.
 fn agent_rules_refused(what: &str) -> ApiError {
@@ -4618,7 +4688,7 @@ async fn agent_row_check(st: &ApiState, value: &str) -> Result<(), ApiError> {
     agent_idle_check(whole.get(crate::chat_lock::IDLE_KEY))?;
     // A whole row without a rule field would reset it to its default, which is the loosest.
     let mut incoming = whole.as_object().cloned().unwrap_or_default();
-    for k in RULE_KEYS.into_iter().chain(SPEND_KEYS).chain(PICTURE_KEYS).chain(["shellSandbox", "reviewQueue", "guestTools", "planEntry", "apiBindAddress", "baseZoneId", "zoneSnapshots"]) {
+    for k in RULE_KEYS.into_iter().chain(SPEND_KEYS).chain(PICTURE_KEYS).chain(["shellSandbox", "reviewQueue", "guestTools", "planEntry", "apiBindAddress", "apiPort", "baseZoneId", "zoneSnapshots"]) {
         incoming.entry(k).or_insert(Value::Null);
     }
     agent_settings_check(st, &incoming).await
@@ -4649,6 +4719,9 @@ async fn agent_settings_check(st: &ApiState, incoming: &serde_json::Map<String, 
         return Err(ApiError(crate::error::AppError::Invalid(
             "nothing was saved: pictures from the web in answers are the user's to change, in Settings → Appearance; app_control leaves them as they are".into(),
         )));
+    }
+    if mirror_moved(incoming, &current) {
+        return Err(invalid("nothing was saved: keeping a Markdown copy of every chat, and the folder it goes to, are the user's to choose, in Settings → Data; app_control may only switch it off".into()));
     }
     if let Some(what) = spending_loosened(incoming, &current) {
         return Err(ApiError(crate::error::AppError::Invalid(format!("nothing was saved: {what} is the user's to do, in Settings"))));
@@ -4767,10 +4840,12 @@ fn reach_refused(incoming: &serde_json::Map<String, Value>, current: &Value) -> 
         )));
     }
     let address = |v: Option<&Value>| v.and_then(Value::as_str).unwrap_or("").trim().to_string();
-    let moved = incoming.contains_key("apiBindAddress") && address(incoming.get("apiBindAddress")) != address(current.get("apiBindAddress"));
+    let port = |v: Option<&Value>| v.and_then(Value::as_u64).filter(|p| (1..=65535).contains(p)).unwrap_or(8765); // as `read_api_config` has it
+    let moved = incoming.contains_key("apiBindAddress") && address(incoming.get("apiBindAddress")) != address(current.get("apiBindAddress"))
+        || incoming.contains_key("apiPort") && port(incoming.get("apiPort")) != port(current.get("apiPort"));
     if on("apiEnabled") || on("apiLan") || on("apiServeUi") || moved {
         return Err(ApiError(crate::error::AppError::Invalid(
-            "nothing was saved: switching the API on, putting it on the network and choosing its address are the user's to do, in Settings → API or Phone & remote; app_control may only switch it off".into(),
+            "nothing was saved: switching the API on, putting it on the network and choosing its address or port are the user's to do, in Settings → API or Phone & remote; app_control may only switch it off".into(),
         )));
     }
     Ok(())
@@ -4867,6 +4942,9 @@ pub async fn import_settings(
             prefs.insert("baseZoneId".into(), zone);
         }
         agent_settings_check(&st, &prefs).await?;
+        if let Some(theme) = bundle["theme"].as_object() {
+            agent_theme_check(&st, theme, false).await?;
+        }
         for row in plan.zones.iter().filter(|r| r.disposition != "skip") {
             let existing: Option<String> = sqlx::query_scalar("SELECT approvals FROM zones WHERE id = ?1")
                 .bind(&row.target_id)
@@ -5005,6 +5083,9 @@ pub async fn patch_setting(
     if agent.is_some() && key == "app_settings" {
         agent_patch_check(&st, &mut patch).await?;
     }
+    if agent.is_some() && key == "theme" {
+        agent_theme_check(&st, &patch, false).await?;
+    }
     let mut value =
         commands::settings::patch_setting(st.app.clone(), app_state(&st), key.clone(), patch)
             .await?;
@@ -5047,6 +5128,7 @@ pub async fn get_theme(State(st): State<ApiState>) -> ApiResult<Response> {
 /// answer, and the one a model then reports to the user as done.
 pub async fn patch_theme(
     State(st): State<ApiState>,
+    agent: Option<axum::Extension<crate::api::FromAgent>>,
     Json(body): Json<Value>,
 ) -> ApiResult<Response> {
     let Value::Object(patch) = body else {
@@ -5056,6 +5138,9 @@ pub async fn patch_theme(
     };
     crate::theme::validate_patch(&patch)
         .map_err(|why| ApiError(crate::error::AppError::Invalid(why)))?;
+    if agent.is_some() {
+        agent_theme_check(&st, &patch, false).await?;
+    }
     let mut patch = patch;
     let stored = commands::settings::get_setting(app_state(&st), "theme".into()).await?;
     crate::theme::floor_opacity(&crate::theme::resolve(stored.as_deref()), &mut patch, cfg!(target_os = "macos"));
@@ -5551,14 +5636,19 @@ pub async fn claude_code_import(State(st): State<ApiState>, Json(body): Json<Val
     .into_response())
 }
 
-pub async fn reveal_path(State(st): State<ApiState>, Json(body): Json<Value>) -> ApiResult<Response> {
+/// Whether Reveal opens the path itself: a folder, for the user. An agent only shows one.
+fn opens(is_dir: bool, agent: bool) -> bool {
+    is_dir && !agent
+}
+
+pub async fn reveal_path(State(st): State<ApiState>, agent: Option<axum::Extension<crate::api::FromAgent>>, Json(body): Json<Value>) -> ApiResult<Response> {
     let raw = required(&body, "path")?;
     let (path, is_dir) = crate::grants::normalize(&raw).map_err(crate::error::AppError::Invalid)?;
     if !crate::grants::within_known_roots(&st.db, &path).await? {
         return Ok(forbidden(format!("{} is outside every granted folder and project directory", path.display())));
     }
     let path = path.to_string_lossy().to_string();
-    if is_dir { commands::files::open_path(path).await? } else { commands::files::reveal_path(path).await? }
+    if opens(is_dir, agent.is_some()) { commands::files::open_path(path).await? } else { commands::files::reveal_path(path).await? }
     Ok(NO_CONTENT.into_response())
 }
 
@@ -5748,6 +5838,8 @@ mod tests {
             assert!(ok(json!({ k: true }), json!({ k: true })) && ok(json!({ k: false }), json!({ k: true })) && ok(json!({ k: null }), json!({ k: true })), "{k}");
         }
         assert!(!ok(json!({ "apiBindAddress": "192.0.2.1" }), json!({})) && !ok(json!({ "apiBindAddress": null }), json!({ "apiBindAddress": "192.0.2.1" })));
+        assert!(!ok(json!({ "apiPort": 9999 }), json!({})) && !ok(json!({ "apiPort": null }), json!({ "apiPort": 9999 })));
+        assert!(ok(json!({ "apiPort": 8765 }), json!({})) && ok(json!({ "apiPort": null }), json!({})) && ok(json!({ "apiPort": 9999 }), json!({ "apiPort": 9999 })));
         assert!(ok(json!({ "apiBindAddress": null }), json!({ "apiBindAddress": "" })) && ok(json!({ "fontSize": 15 }), json!({ "apiBindAddress": "192.0.2.1" })));
     }
 
@@ -5841,7 +5933,9 @@ mod tests {
         for (handler, call) in [
             ("import_settings", "agent_settings_check(&st, &prefs).await?"), ("import_settings", "agent_zone_fence_check(&st.db, &row.target_id,"), ("install_pack", "agent_zone_fence_check(&st.db, \"\","),
             ("patch_setting", "agent_patch_check(&st, &mut patch).await?"), ("agent_patch_check", "agent_settings_check(st, patch).await"), ("set_setting", "agent_row_check(&st, &value).await?"), ("agent_row_check", "agent_settings_check(st, &incoming).await"), ("upsert_zone", "agent_zone_check(&st.db, &mut body).await?"),
-            ("agent_goal_check", "return Err(sandbox_refused("), ("agent_settings_check", "return Err(sandbox_refused(what))"), ("agent_settings_check", "reach_refused(incoming, &current)?"), ("agent_settings_check", "yes_skipped(incoming, &current)"),
+            ("agent_goal_check", "return Err(sandbox_refused("), ("agent_settings_check", "return Err(sandbox_refused(what))"), ("agent_settings_check", "reach_refused(incoming, &current)?"), ("agent_settings_check", "yes_skipped(incoming, &current)"), ("agent_settings_check", "mirror_moved(incoming, &current)"),
+            ("set_setting", "agent_theme_check(&st, &whole, true).await?"), ("patch_setting", "agent_theme_check(&st, &patch, false).await?"), ("patch_theme", "agent_theme_check(&st, &patch, false).await?"), ("brain_mail_set_source", "brain_mail::reads_more(&st.db, &source).await?"), ("import_settings", "agent_theme_check(&st, theme, false).await?"),
+            ("create_board", "commands::boards::from_agent(&st.db, None, &mut body).await?"), ("update_board", "commands::boards::from_agent(&st.db, Some(&id), &mut body).await?"),
             ("list_dir", "agent_place_check(&st.db, &agent, &path).await?"), ("stat_path", "agent_place_check(&st.db, &agent, &path).await?"),
             ("upsert_library", "(entry.saved_here, entry.curated) = (false, false)"), ("start_chat_share", "agent_share_check(&st.db, &id, &b).await?"), ("update_chat_share", "agent_share_check(&st.db, &id, &b).await?"),
             ("start_board_share", "agent_share_check(&st.db, &id, &b).await?"), ("set_chat_guest_access", "if can_edit && agent.is_some()"),
@@ -5854,7 +5948,7 @@ mod tests {
             ("agent_zone_check", "credentials::zone_limit(db, id, body.max_tokens).await?"), ("import_settings", "credentials::zone_limit(&st.db, &row.target_id,"), ("update_goal_template", "credentials::template_cap(&st.db, &id, &body).await?"),
             ("upsert_scheduled_run", "credentials::run_filed(&st.db, agent, &run).await?"), ("schedule_reminder", "agent.as_ref().map("), ("create_goal", "goal.from_agent = agent"), ("resume_goal", "credentials::goal_resumed(&st.db, &id, cap).await?"), ("retry_goal_item", "credentials::goal_resumed(&st.db, &id, cap).await?"), ("create_goal", "agent_goal_check(&body)?"), ("agent_goal_check", "credentials::goal_cap(body"), ("upsert_trigger", "trigger_of(&st, agent.as_ref().map(|a| &a.0), body).await?"), ("trigger_of", "credentials::trigger_input(&st.db, agent, &t).await?"),
             ("set_chat_smart", "credentials::chat_smart(&st.db, &id).await?"), ("set_chat_models", "credentials::chat_models(&st.db, &id).await?"), ("refresh_zone_snapshot", "credentials::snapshot_retaken(&st.db, &id,"), ("delete_zone", "credentials::zone_deleted(&st.db, &id).await?"),
-            ("agent_zone_check", "credentials::fallback_kept(db, id,"), ("import_settings", "credentials::fallback_kept(&st.db, &row.target_id,"), ("agent_project_check", "credentials::project_zone_kept(&st.db,"), ("agent_settings_check", "credentials::base_zone_kept(&st.db,"), ("agent_settings_check", "credentials::snapshots_switched(&st.db,"), ("agent_row_check", "\"zoneSnapshots\""),
+            ("agent_zone_check", "credentials::fallback_kept(db, id,"), ("import_settings", "credentials::fallback_kept(&st.db, &row.target_id,"), ("agent_project_check", "credentials::project_zone_kept(&st.db,"), ("agent_settings_check", "credentials::base_zone_kept(&st.db,"), ("set_setting", "credentials::default_zone_kept(&st.db, Some(&value)).await?"), ("delete_setting", "credentials::default_zone_kept(&st.db, None).await?"), ("agent_settings_check", "credentials::snapshots_switched(&st.db,"), ("agent_row_check", "\"zoneSnapshots\""),
             // What is refused before a card is what the route itself refuses, by the same check and in the same order.
             ("set_trigger_enabled", "AGENT_TURNS_ON"), ("delete_trigger", "credentials::capped_deleted(&st.db, &id).await?"), ("delete_scheduled_run", "credentials::capped_deleted(&st.db, &id).await?"), ("trigger_of", "t.by_agent = true"),
             ("upsert_scheduled_run", "run.created_by_chat_id = Some(agent.chat.clone())"), ("refused_early", "AGENT_TURNS_ON"), ("refused_early", "rules::run_filed(&st.db, agent, &run).await?"),
@@ -5931,7 +6025,26 @@ mod tests {
         // Nor through the settings row that holds their names.
         let agent = Some(axum::Extension(crate::api::FromAgent { chat: "c".into(), zone: None }));
         assert!(agent_secrets_row_check(&agent, "user_secrets").is_err());
+        assert!(agent_secrets_row_check(&agent, "sync_peer").is_err());
+        assert!(agent_secrets_row_check(&agent, "api_bind_state").is_err() && agent_secrets_row_check(&None, "api_bind_state").is_ok());
         assert!(agent_secrets_row_check(&None, "user_secrets").is_ok() && agent_secrets_row_check(&agent, "theme").is_ok());
+    }
+
+    #[test]
+    fn an_agent_is_shown_a_folder_and_never_opens_it() {
+        assert!(opens(true, false) && !opens(false, false), "the user's own click opens a folder");
+        assert!(!opens(true, true) && !opens(false, true));
+    }
+
+    #[test]
+    fn an_agent_may_stop_the_markdown_copy_but_not_start_or_move_it() {
+        let write = |now: Value, new: Value| mirror_moved(new.as_object().unwrap(), &now);
+        let on = json!({ "markdownMirrorEnabled": true, "markdownMirrorDir": "/notes" });
+        assert!(write(json!({}), json!({ "markdownMirrorEnabled": true })));
+        assert!(write(on.clone(), json!({ "markdownMirrorDir": "/elsewhere" })) && write(on.clone(), json!({ "markdownMirrorDir": null })));
+        assert!(write(json!({}), json!({ "markdownMirrorDir": "/elsewhere" })), "it would be there once the user turns it on");
+        assert!(!write(on.clone(), on.clone()) && !write(on, json!({ "markdownMirrorEnabled": false })));
+        assert!(!write(json!({}), json!({ "markdownMirrorEnabled": false, "markdownMirrorDir": "" })) && !write(json!({}), json!({ "fontSize": 15 })));
     }
 
     #[test]
@@ -6288,7 +6401,7 @@ pub async fn sync_apply(State(st): State<ApiState>, Json(body): Json<SyncApply>)
         for id in goals {
             let _ = st.app.emit("goals-changed", json!({ "id": id }));
         }
-        let _ = st.app.emit("chats-changed", json!({}));
+        let _ = st.app.emit("chats-changed", json!({ "synced": true }));
     }
     Ok(Json(json!({ "applied": n })).into_response())
 }

@@ -12,7 +12,7 @@ import { imeEnter } from "@/lib/keyboard";
 import { paintTheme } from "@/lib/themeDom";
 import type { SharePerson } from "@/lib/types";
 import type { ThemePrefs } from "@/store/app";
-import { CODE, chatWithCode, forgetChat, fromBoard, keepChat, linkCode, TOKEN } from "./chats";
+import { beOn, chatHere, chatWithCode, draftOf, forgetChat, fromBoard, keepChat, keepDraft, linkCode } from "./chats";
 import { guestTheme, MODE, readTheme, system, THEME } from "./theme";
 import { thread } from "./thread";
 import { UnitView } from "./units";
@@ -115,8 +115,7 @@ function Join({ theme, why, onIn }: { theme: ReturnType<typeof useTheme>; why: s
       return location.replace(`/guest/board#${code}`);
     }
     token = r.body.token;
-    remember(TOKEN, token);
-    remember(CODE, code);
+    beOn(token, code);
     history.replaceState(null, "", location.pathname + location.search);
     await onIn();
   };
@@ -216,8 +215,10 @@ function Room({ first, theme, onOut }: { first: Room; theme: ReturnType<typeof u
   const [room, setRoom] = useState(first);
   const [ask, setAsk] = useState<HostAsk>({ ...emptyAsk, busy: first.busy });
   const [ended, setEnded] = useState(false);
+  const [away, setAway] = useState(false);
   const [tries, setTries] = useState(0);
-  const [text, setText] = useState("");
+  const [text, setText] = useState(() => draftOf(first.chat.id));
+  useEffect(() => keepDraft(first.chat.id, text), [first.chat.id, text]);
   const log = useRef<HTMLDivElement>(null);
   const box = useRef<HTMLTextAreaElement>(null);
   const pinned = useRef(true);
@@ -229,6 +230,8 @@ function Room({ first, theme, onOut }: { first: Room; theme: ReturnType<typeof u
   const reload = useCallback(async (all = false) => {
     const [r, m] = await Promise.all([call<Room>("GET", "/me"), all ? call("GET", "/messages") : null]);
     if (r.status === 401) return end();
+    if (r.status === 423) return location.reload(); // locked while this page was away: what it shows goes, and the invite is kept
+    setAway([0, 502, 504].includes(r.status)); // the last two: something in between, answering for a host that is away
     if (r.status !== 200) return;
     setRoom(r.body);
     if (r.body.theme) wear(r.body.theme);
@@ -326,6 +329,7 @@ function Room({ first, theme, onOut }: { first: Room; theme: ReturnType<typeof u
   const { me, capped, limited, ownKey, capUsd } = room;
   const writing = room.people.filter((p) => p.typing && p.id !== me.id).map((p) => p.name);
   const notice = ended ? GONE
+    : away ? "Can't reach the host just now. This page keeps trying."
     : !me.canEdit ? "The host made you view-only: you can read along, but not write."
     : ask.notice ? ask.notice.replace("The host's agent", "The agent")
     : capped && !ownKey ? `This chat has reached today's limit of $${capUsd.toFixed(2)} for all its guests together, so the agent can't answer you until tomorrow. You can still read along, and the host can raise the limit.`
@@ -358,13 +362,14 @@ function Room({ first, theme, onOut }: { first: Room; theme: ReturnType<typeof u
       <footer className="mx-auto w-full max-w-[49.5rem] px-3 pb-[max(0.75rem,env(safe-area-inset-bottom))]">
         <div className="flex h-6 items-center text-xs text-[var(--color-text-muted)]" aria-live="polite">{writing.length > 0 && `${writing.join(", ")} ${writing.length > 1 ? "are" : "is"} typing…`}</div>
         {notice && <p id="notice" role="status" className="mz-guest-note mb-2 text-pretty rounded-lg px-3 py-2 text-sm">{notice}</p>}
-        {ended ? <button type="button" onClick={onOut} className="mb-2 text-sm underline underline-offset-2">I have a new code</button> : me.canEdit && (
+        {ended && <button type="button" onClick={onOut} className="mb-2 text-sm underline underline-offset-2">I have a new code</button>}
+        {(ended ? text.trim() : me.canEdit) && (
           <form id="say" onSubmit={send} className="mz-composer flex items-end gap-2 border p-1.5">
-            <textarea id="text" ref={box} rows={1} value={text} placeholder="Message everyone and the agent" aria-label="Message" enterKeyHint="send"
+            <textarea id="text" ref={box} rows={1} value={text} readOnly={ended} placeholder="Message everyone and the agent" aria-label="Message" enterKeyHint="send"
               className="max-h-[38vh] min-h-9 flex-1 resize-none bg-transparent px-2 py-1.5 text-base leading-6 outline-none"
               onChange={(e) => { setText(e.target.value); if (e.target.value.trim()) typing(true); }} onBlur={() => typing(false)}
               onKeyDown={(e) => { if (e.key === "Enter" && !e.shiftKey && !imeEnter(e.nativeEvent)) { e.preventDefault(); void send(); } }} />
-            <button id="sendBtn" type="submit" aria-label="Send" title={ask.busy ? "The agent is answering" : "Send"} disabled={ask.busy || !text.trim()} className={`flex h-9 w-9 shrink-0 items-center justify-center rounded-lg ${PRIMARY_ACTION}`}><ArrowUp size={18} /></button>
+            <button id="sendBtn" type="submit" aria-label="Send" title={ask.busy ? "The agent is answering" : "Send"} disabled={ended || ask.busy || !text.trim()} className={`flex h-9 w-9 shrink-0 items-center justify-center rounded-lg ${PRIMARY_ACTION}`}><ArrowUp size={18} /></button>
           </form>
         )}
       </footer>
@@ -380,7 +385,7 @@ function Page() {
   const enter = useCallback(async () => {
     const r = await call<Room>("GET", "/me");
     if (r.status === 200 || r.status === 401) setAway("");
-    if (r.status === 200) { if (r.body.theme) theme.wear(r.body.theme); keepChat({ chat: r.body.chat.id, token, code: recall(CODE) ?? "" }); setRoom(r.body); return; }
+    if (r.status === 200) { if (r.body.theme) theme.wear(r.body.theme); keepChat({ chat: r.body.chat.id, token, code: chatHere().code }); setRoom(r.body); return; }
     if (r.status === 401) { forgetChat(token); token = ""; setWhy("Your invite has ended. Ask the host for a new link."); return; }
     // Out of reach is not the end of it: the invite is kept, and the host asked again.
     setAway(r.body.error ?? "Couldn't open the chat.");
@@ -391,8 +396,8 @@ function Page() {
     // Someone who joined before comes straight back in as themselves, unless the link is for another chat.
     const code = linkCode();
     const known = code ? chatWithCode(code) : null;
-    if (known) { remember(TOKEN, known.token); remember(CODE, known.code); }
-    token = known?.token ?? (code && code !== recall(CODE) ? "" : recall(TOKEN) ?? "");
+    if (known) beOn(known.token, known.code);
+    token = known?.token ?? (code && code !== chatHere().code ? "" : chatHere().token);
     if (token) void enter(); else setWhy("");
   }, [enter]);
   if (room) return <Room first={room} theme={theme} onOut={() => { token = ""; history.replaceState(null, "", location.pathname + location.search); setRoom(null); setWhy(""); }} />;

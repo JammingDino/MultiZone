@@ -148,7 +148,7 @@ impl BindState {
     }
 }
 
-const BIND_STATE_KEY: &str = "api_bind_state";
+pub(crate) const BIND_STATE_KEY: &str = "api_bind_state";
 
 pub async fn read_bind_state(db: &sqlx::SqlitePool) -> Option<BindState> {
     let raw: Option<String> = sqlx::query_scalar("SELECT value FROM settings WHERE key = ?1")

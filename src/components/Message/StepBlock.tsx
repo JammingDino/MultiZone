@@ -611,6 +611,9 @@ function optionLabel(o: unknown): string | null {
   return null;
 }
 
+/** What is typed and picked for a question that waits, by its id: its card goes and comes as you move about a board, change tab, or go into the chat. */
+const typedFor = new Map<string, { answers: string[]; picks: string[][]; idx: number }>();
+
 export function AskUserCard({
   chatId,
   questions,
@@ -624,9 +627,11 @@ export function AskUserCard({
   /** Don't take the keys as it appears (a card on a board comes into sight as you move about). */
   quiet?: boolean;
 }) {
-  const [answers, setAnswers] = useState<string[]>(() => questions.map(() => ""));
-  const [picks, setPicks] = useState<string[][]>(() => questions.map(() => []));
-  const [idx, setIdx] = useState(0);
+  const was = questionId ? typedFor.get(questionId) : undefined;
+  const [answers, setAnswers] = useState<string[]>(() => was?.answers ?? questions.map(() => ""));
+  const [picks, setPicks] = useState<string[][]>(() => was?.picks ?? questions.map(() => []));
+  const [idx, setIdx] = useState(was?.idx ?? 0);
+  useEffect(() => { if (questionId) typedFor.set(questionId, { answers, picks, idx }); }, [questionId, answers, picks, idx]);
   const [sent, setSent] = useState(false);
   const [submitting, setSubmitting] = useState(false);
   const refreshChats = useApp((s) => s.refreshChats);
@@ -668,6 +673,7 @@ export function AskUserCard({
     backToComposer(chatId);
     try {
       await api.answerQuestion(questionId!, final, skip);
+      typedFor.delete(questionId!);
       useApp.setState((st) => ({ questionsByChat: { ...st.questionsByChat, [chatId]: (st.questionsByChat[chatId] ?? []).filter((x) => x.id !== questionId) } }));
     } catch (e) {
       console.error(e);

@@ -209,8 +209,8 @@ measured. Not tried on real touch or a pen.
   ink; Esc leaves. A swipe of a finger or pen turns the page (not a mouse drag, which would flip pages while
   pointing). The laser is a red dot that follows the pointer; ink is red, drawn with the pointer down, and fades
   2.5 s after it lifts. Nothing drawn while presenting is kept. Leaving puts the view back.
-- **History.** Before the first save that follows five quiet minutes, the board as it was is kept (20 versions a
-  board, the oldest dropped; an unchanged board adds nothing). The History button lists them, newest first;
+- **History.** Before the first save that follows five quiet minutes, the board as it was is kept (thinned out by age,
+  60 a board at most; one you named stays; an unchanged board adds nothing). The History button lists them, newest first;
   "Keep this" names the board as it is now. Restore puts a version back and first keeps the board as it was
   ("Before a restore"), so a restore is undone by restoring that. Open tabs reload. Over the API:
   `GET/POST /api/boards/:id/versions`, `POST …/versions/:versionId/restore`.

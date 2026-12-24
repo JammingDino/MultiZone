@@ -210,3 +210,11 @@ test("an older word of the frame, its steps in another order, never moves a step
   assert.deepEqual(f.get().flow.at.a1, [344, 900]);
   off();
 });
+test("changed elsewhere, a yes asked for or a place picked before goes: it was about the steps as they were (T287)", async () => {
+  const { f, elsewhere, read } = await open(true, []), off = f.live();
+  f.addStep({ id: "x", kind: "run", name: "Extra", prompt: "p" }, null);
+  assert.ok(f.get().ask, "it is on, so it asks first");
+  elsewhere({ steps: [{ id: "s2", prompt: "more" }] }); read();
+  assert.equal(f.get().ask, null);
+  off();
+});

@@ -1,5 +1,5 @@
 import { createContext, useContext, useLayoutEffect, useMemo, useRef, type ReactElement } from "react";
-import ReactMarkdown from "react-markdown";
+import { markdownOr } from "@/lib/markdownOr";
 import remarkGfm from "remark-gfm";
 import remarkMath from "remark-math";
 import { motionStep } from "@/lib/streamTick";
@@ -171,7 +171,7 @@ export function warmMarkdown(messages: Message[], latest = 16): void {
 
 /** react-markdown as the plain function it is (no hooks), so its answer can be kept. */
 const parse = (text: string, remarkPlugins: unknown[], rehypePlugins: unknown[], plainTables: boolean) =>
-  ReactMarkdown({
+  markdownOr(text, {
     children: text,
     remarkPlugins: remarkPlugins as never,
     rehypePlugins: rehypePlugins as never,

@@ -44,7 +44,7 @@ export class GuestCards {
   private at: View | null = null; // the view the cards are laid out for
   private settle = 0;
   private drawing = 0;
-  private every = window.setInterval(() => this.balance(true), ASK_MS);
+  private every = window.setInterval(() => { if (!document.hidden) this.balance(true); }, ASK_MS);
   constructor(private api: string, above: HTMLElement, private on: { open: (chat: string) => void; ended: () => void; changed: () => void }) {
     this.layer.id = "cards";
     above.before(this.layer);

@@ -1021,6 +1021,13 @@ pub fn chat_deleted() {
     DELETED.send_replace(());
 }
 
+/// A chat's id, when words already said in it were edited or deleted: its guests' pages read it again. No bus event says so.
+static REWRITTEN: std::sync::LazyLock<tokio::sync::broadcast::Sender<String>> = std::sync::LazyLock::new(|| tokio::sync::broadcast::channel(64).0);
+
+pub fn chat_rewritten(chat_id: &str) {
+    let _ = REWRITTEN.send(chat_id.to_string()); // nobody listening is fine
+}
+
 fn new_uid() -> String {
     uuid::Uuid::new_v4().simple().to_string()[..12].to_string()
 }
@@ -1871,6 +1878,7 @@ pub async fn events(State(st): State<ApiState>, Extension(ctx): Extension<GuestC
 fn guest_stream(db: SqlitePool, ctx: GuestCtx, mut rx: tokio::sync::broadcast::Receiver<crate::api::events::BusEvent>, shown: HashSet<String>, here: impl Fn(&Guest) + Send + 'static) -> Response {
     let mut words = Words::default();
     let mut deleted = DELETED.subscribe();
+    let mut rewritten = REWRITTEN.subscribe();
     let stream = async_stream::stream! {
         yield Ok::<Event, std::convert::Infallible>(Event::default().event("ready").data(json!({ "people": people(&ctx.chat_id) }).to_string()));
         let mut tick = tokio::time::interval(std::time::Duration::from_secs(5));
@@ -1907,6 +1915,10 @@ fn guest_stream(db: SqlitePool, ctx: GuestCtx, mut rx: tokio::sync::broadcast::R
                         break;
                     }
                 }
+                // Fallen behind counts as theirs. The page reads everything again, as after any gap.
+                id = rewritten.recv() => if id.map_or(true, |id| id == ctx.chat_id) {
+                    yield Ok(Event::default().event("lagged").data("{}"));
+                },
                 _ = tick.tick() => {
                     if !still_in(&db, &ctx).await {
                         yield Ok(Event::default().event("ended").data("{}"));
@@ -3202,6 +3214,21 @@ mod tests {
         let b = crate::commands::boards::get(&srv.db, "b").await.unwrap();
         holds_none(&crate::tools::boards::read_text_for(&share_room(&srv.db).await, &b), &OF_THE_CHAT);
         holds_none(&crate::remote::joined::clean_items(&seen["board"]["items"]).to_string(), &OF_THE_CHAT);
+    }
+
+    #[tokio::test]
+    async fn a_guests_page_reads_again_when_words_already_said_are_edited_or_deleted() {
+        let (srv, _) = board_with_cards().await;
+        let (mine, _) = chat_guest(&srv, ID, "Ana").await;
+        let (other, _) = chat_guest(&srv, "quiet-chat-id", "Ben").await;
+        let (mut ana, mut ben) = (srv.listen(false, &mine).await, srv.listen(false, &other).await);
+        let id: String = sqlx::query_scalar("SELECT id FROM messages WHERE chat_id = ?1 AND role = 'assistant' LIMIT 1").bind(ID).fetch_one(&srv.db).await.unwrap();
+        crate::commands::messages::set_text(&srv.db, ID, &id, "better words".into()).await.unwrap();
+        assert!(ana.hears().await.contains("event: lagged"), "edited");
+        assert!(srv.raw(false, "/api/guest/messages", &mine, "").await.contains("better words"));
+        crate::commands::chats::delete_from(&srv.db, ID, &id).await.unwrap();
+        assert!(ana.hears().await.contains("event: lagged"), "deleted");
+        assert_eq!(ben.hears().await, "", "another chat's guest is told nothing");
     }
 
     #[tokio::test]

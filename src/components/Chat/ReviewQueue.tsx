@@ -26,7 +26,9 @@ export function useStagedEdits(chatId: string) {
   const [edits, setEdits] = useState<StagedEdit[]>([]);
   const refresh = useCallback(async () => {
     try {
-      setEdits(await api.listStagedEdits(chatId));
+      const edits = await api.listStagedEdits(chatId);
+      setEdits(edits);
+      window.dispatchEvent(new CustomEvent("mz-staged", { detail: { chat: chatId, edits } })); // its card on a board says the same (chatCards.ts)
     } catch (e) {
       reportError("Couldn't load the held edits")(e);
     }

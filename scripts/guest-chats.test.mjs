@@ -4,7 +4,7 @@ import test, { after } from "node:test";
 import assert from "node:assert/strict";
 import { createServer as http } from "node:http";
 import { createServer } from "vite";
-import { chatWithCode, codeIn, CHATS, forgetChat, joinedChats, keepChat, linkCode, parseChats, TOKEN } from "../src/guest/chats.ts";
+import { beOn, chatHere, chatWithCode, codeIn, CHATS, forgetChat, joinedChats, keepChat, linkCode, parseChats, TOKEN } from "../src/guest/chats.ts";
 import { events, follow } from "../src/guest/stream.ts";
 
 const T = (c) => c.repeat(64);
@@ -31,6 +31,18 @@ test("a chat that ended is forgotten here and on its own page, and no other is",
   forgetChat(T("2"));
   assert.equal(storage.getItem(TOKEN), T("9"));
   assert.equal(storage.getItem(CHATS), null, "nothing left: nothing kept");
+});
+
+test("two tabs on two chats each come back to their own", () => {
+  const tab = () => { const m = new Map(); return { getItem: (k) => m.get(k) ?? null, setItem: (k, v) => void m.set(k, String(v)), removeItem: (k) => void m.delete(k) }; };
+  const one = tab(), two = tab(), on = (t) => { globalThis.sessionStorage = t; };
+  on(one); beOn(T("1"), "AAAA-BBBB-CCCC");
+  on(two); beOn(T("2"), "DDDD-EEEE-FFFF");
+  on(one); assert.deepEqual(chatHere(), { token: T("1"), code: "AAAA-BBBB-CCCC" });
+  forgetChat(T("1"));
+  assert.equal(chatHere().token, "", "a chat that ended is not followed by the other tab's");
+  on(tab()); assert.equal(chatHere().token, T("2"), "a new tab: the last chat");
+  storage.removeItem(TOKEN);
 });
 
 test("what is stored may be nonsense, and nothing in it can break the header", () => {
@@ -141,6 +153,22 @@ for (const [how, shut] of [
   assert.ok(!body.all.includes("walrus"));
 });
 
+test("a tab nobody is looking at asks no chat how it is, every five seconds, for as long as it is open", async (t) => {
+  const { over } = page(), { GuestCards } = await vite.ssrLoadModule("/src/guest/cards.ts"), real = [globalThis.setInterval, globalThis.fetch];
+  let tick, asked = 0;
+  globalThis.setInterval = (f) => { tick = f; return 0; };
+  globalThis.fetch = (url, { signal } = {}) => { if (url.endsWith("/me")) asked++; return new Promise((_, no) => signal?.addEventListener("abort", () => no(new Error("stopped")))); };
+  const cards = new GuestCards("http://h", over, { open() {}, changed() {}, ended() {} });
+  t.after(() => { cards.drop(); [globalThis.setInterval, globalThis.fetch] = real; });
+  const chats = [..."1234"].map((c) => ({ chat: c, token: T(c), code: "" })); // three are followed live, the fourth is asked
+  cards.show(chats.map(({ chat }, i) => ({ t: "chat", u: `b${chat}`, chat: "", x: i * 200, y: 0, w: 180, h: 100 })), Object.fromEntries(chats.map(({ chat }) => [`b${chat}`, chat])), chats, { x: 0, y: 0, z: 1 });
+  asked = 0;
+  document.hidden = true; tick();
+  assert.equal(asked, 0);
+  document.hidden = false; tick();
+  assert.equal(asked, 1);
+});
+
 test("a stream that drops while the chat is still shared opens again", async (t) => {
   const h = await host(), stop = new AbortController();
   let ready = 0, shut = 0;
@@ -156,7 +184,7 @@ test("a code opened on the wrong page (a board's on the chat page, or the other 
   const { readFileSync } = await import("node:fs");
   const src = (f) => readFileSync(new URL(`../src/guest/${f}`, import.meta.url), "utf8");
   assert.match(src("chat.tsx"), /remember\(BOARD_KEY, JSON\.stringify\(\{ token: r\.body\.token, code \}\)\);\s*return location\.replace\(`\/guest\/board#/);
-  assert.match(src("board.ts"), /remember\(TOKEN, r\.token\); remember\(CODE, code\); location\.replace\(`\/guest#/);
+  assert.match(src("board.ts"), /beOn\(r\.token, code\); location\.replace\(`\/guest#/);
 });
 
 test("an address whose code can't be read opens the page with an empty code, never a blank page", () => {

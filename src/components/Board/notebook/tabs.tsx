@@ -67,15 +67,19 @@ export function Todos({ nb, all, fail }: { nb: Notebook; all: Reminder[]; fail: 
       setSendOn({ id: r.id, zones, autos, zoneId: zones[0]?.id ?? "", autoId: autos[0]?.id ?? "", note: null });
     } catch (e) { fail(e); }
   };
+  /** Sends it once: not again until that is done, and what came of it is said only in the menu it was sent from. */
+  const sending = useRef(false), [busyOn, setBusyOn] = useState(false);
+  const send = (r: Reminder, go: Promise<string>) => {
+    sending.current = true; setBusyOn(true);
+    void go.catch(plainError).then((note) => { sending.current = false; setBusyOn(false); setSendOn((s) => (s?.id === r.id ? { ...s, note } : s)); });
+  };
   const schedule = (r: Reminder) => {
-    if (!sendOn) return;
-    void api.scheduleReminder(r.id, sendOn.zoneId ? { zoneId: sendOn.zoneId } : {})
-      .then((out) => setSendOn({ ...sendOn, note: `Scheduled for ${new Date(out.schedule.nextRunAt ?? r.dueAt).toLocaleString()}: ${out.schedule.name}` }))
-      .catch((e) => setSendOn({ ...sendOn, note: plainError(e) }));
+    if (!sendOn || sending.current) return;
+    send(r, api.scheduleReminder(r.id, sendOn.zoneId ? { zoneId: sendOn.zoneId } : {}).then((out) => `Scheduled for ${new Date(out.schedule.nextRunAt ?? r.dueAt).toLocaleString()}: ${out.schedule.name}`));
   };
   const automate = (r: Reminder) => {
-    if (!sendOn?.autoId) return;
-    void api.runReminderAutomation(r.id, sendOn.autoId).then(() => setSendOn({ ...sendOn, note: "Started: see its history under Automations." })).catch((e) => setSendOn({ ...sendOn, note: plainError(e) }));
+    if (!sendOn?.autoId || sending.current) return;
+    send(r, api.runReminderAutomation(r.id, sendOn.autoId).then(() => "Started: see its history under Automations."));
   };
   return (
     <div className="nb-scroll nb-page" data-live="" aria-label="To-dos" tabIndex={0}>
@@ -91,14 +95,14 @@ export function Todos({ nb, all, fail }: { nb: Notebook; all: Reminder[]; fail: 
             <button type="button" className="nb-icon" onClick={() => void open(r)} title="Make this a schedule, or run an automation" aria-label={`Send on: ${r.title}`} aria-expanded={sendOn?.id === r.id}><Send size={13} /></button>
           </div>
           {sendOn?.id === r.id && (
-            <div role="group" aria-label="Send this to-do on" className="nb-send">
+            <div role="group" aria-label="Send this to-do on" className="nb-send" onKeyDown={(e) => { if (e.repeat && e.key === "Enter") e.preventDefault(); }}>
               <select aria-label="Zone for the schedule" value={sendOn.zoneId} onChange={(e) => setSendOn({ ...sendOn, zoneId: e.target.value })}>{sendOn.zones.map((z) => <option key={z.id} value={z.id}>{z.name}</option>)}</select>
-              <button type="button" className="nb-btn" onClick={() => schedule(r)} title="Schedule a run at the reminder time with this to-do">Make this a schedule</button>
+              <button type="button" className="nb-btn" disabled={busyOn} onClick={(e) => { if (e.detail < 2) schedule(r); }} title="Schedule a run at the reminder time with this to-do">Make this a schedule</button>
               <select aria-label="Automation to run" value={sendOn.autoId} onChange={(e) => setSendOn({ ...sendOn, autoId: e.target.value })}>
                 {sendOn.autos.length === 0 && <option value="">No automations yet</option>}
                 {sendOn.autos.map((t) => <option key={t.id} value={t.id}>{t.name}</option>)}
               </select>
-              <button type="button" className="nb-btn" disabled={!sendOn.autoId} onClick={() => automate(r)} title="Run now with this to-do's text">Run an automation</button>
+              <button type="button" className="nb-btn" disabled={!sendOn.autoId || busyOn} onClick={(e) => { if (e.detail < 2) automate(r); }} title="Run now with this to-do's text">Run an automation</button>
               {sendOn.note && <p role="status" className="nb-quiet">{sendOn.note}</p>}
             </div>
           )}
@@ -134,9 +138,18 @@ export function useBench(nb: Notebook | null, did: Did) {
   };
 }
 
+const halfDone = new Map<string, unknown>();
+/** What is being changed by hand, by `key`: it is there again when a card zoomed too small to show it, or on another tab, comes back. */
+function useKept<T>(key: string, none: T) {
+  const [v, set] = useState<T>(() => (halfDone.get(key) as T | undefined) ?? none);
+  useEffect(() => { if (v === none) halfDone.delete(key); else halfDone.set(key, v); }, [key, v, none]);
+  return [v, set] as const;
+}
+const NO_EDITS: Record<string, string> = {};
+
 /** The numbers read off photos, each waiting for a yes. */
 export function Checks({ nb, did }: { nb: Notebook; did: Did }) {
-  const [edits, setEdits] = useState<Record<string, string>>({});
+  const [edits, setEdits] = useKept(`checks ${nb.id}`, NO_EDITS);
   const all = nb.entries.filter((e) => e.state !== "ok");
   if (!all.length) return null;
   /** As it is, or as typed over it. */
@@ -164,7 +177,7 @@ export function Checks({ nb, did }: { nb: Notebook; did: Did }) {
 }
 
 export function Readings({ nb, did, bench, stuck, sound, onPick }: { nb: Notebook; did: Did; bench: ReturnType<typeof useBench>; stuck: boolean; sound: boolean; onPick: (ms: number) => void }) {
-  const [editing, setEditing] = useState<{ id: string; time: string; label: string; value: string; unit: string } | null>(null);
+  const [editing, setEditing] = useKept<{ id: string; time: string; label: string; value: string; unit: string } | null>(`reading ${nb.id}`, null);
   const all = nb.entries.filter((e) => e.state === "ok" && e.value !== null).sort((a, b) => (a.ms ?? Infinity) - (b.ms ?? Infinity) || a.at - b.at);
   const save = useCallback(() => {
     if (!editing) return;

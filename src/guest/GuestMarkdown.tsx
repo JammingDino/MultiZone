@@ -2,11 +2,12 @@
 // (charts, "ask about this", opening files). What it draws was written by strangers and by a model they can steer, so
 // nothing in it is fetched: a picture is a link to it, and only web and mail links work. Raw HTML is never rendered.
 import { memo, useCallback, useEffect, useMemo, useState } from "react";
-import ReactMarkdown, { type Components } from "react-markdown";
+import type { Components } from "react-markdown";
 import remarkGfm from "remark-gfm";
 import remarkMath from "remark-math";
 import { RawCode } from "@/components/Renderers/RawCode";
 import { codeOf, splitMarkdownBlocks } from "@/lib/markdownBlocks";
+import { markdownOr } from "@/lib/markdownOr";
 import { normalizeMath } from "@/lib/normalizeMath";
 import { safeUrl } from "./safeUrl";
 
@@ -54,9 +55,7 @@ const Block = memo(function Block({ text, part }: { text: string; part: string }
   const m = useMath(text);
   return (
     <div className={`markdown markdown-part ${part}`}>
-      <ReactMarkdown remarkPlugins={REMARK} rehypePlugins={m ? [m.rehypeKatexHtml as never] : []} components={COMPONENTS} urlTransform={safeUrl}>
-        {normalizeMath(m ? m.ownMacros(text) : text)}
-      </ReactMarkdown>
+      {markdownOr(text, { children: normalizeMath(m ? m.ownMacros(text) : text), remarkPlugins: REMARK, rehypePlugins: m ? [m.rehypeKatexHtml as never] : [], components: COMPONENTS, urlTransform: safeUrl })}
     </div>
   );
 });

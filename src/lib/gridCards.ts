@@ -592,6 +592,18 @@ export const localDay = (d = new Date()) => `${d.getFullYear()}-${String(d.getMo
 // the real thing, at most `gridLiveWindows` real at once with the chat cards in use. components/Board/chatCards.ts lays them
 // out; components/Chat/ChatPanel WindowInCard draws the real one.
 
+/** Which of the widgets there were (`was`, by index) each one of `items` is: the same one, else the same but for one change (moved,
+ * another size, another filter). By their order alone, words typed in one list went into another's filter once a widget was taken off or came in front. */
+export function sameWidgets(was: BoardWidget[], items: BoardItem[]): [number, BoardWidget][] {
+  const now = new Set(items.filter((it): it is BoardWidget => it.t === "widget")), left = new Set(was.keys()), out: [number, BoardWidget][] = [];
+  const at = (w: BoardWidget) => [w.x, w.y, w.w, w.h].join(), what = (w: BoardWidget) => JSON.stringify(Object.entries(w.filter ?? {}).sort());
+  for (const same of [(a, b) => a === b, (a, b) => at(a) === at(b) && what(a) === what(b), (a, b) => at(a) === at(b), (a, b) => what(a) === what(b)] as ((a: BoardWidget, b: BoardWidget) => boolean)[]) {
+    if (!now.size || !left.size) break;
+    for (const it of now) for (const i of left) if (was[i]!.kind === it.kind && same(was[i]!, it)) { out.push([i, it]); left.delete(i); now.delete(it); break; }
+  }
+  return out;
+}
+
 /** A window's size when none is given (src-tauri commands/boards.rs WINDOW). */
 export const WINDOW_SIZE: [number, number] = [560, 420];
 /** The workspace sections a window can show, each about one chat (src-tauri commands/boards.rs WINDOW_SECTIONS). */

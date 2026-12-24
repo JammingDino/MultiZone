@@ -3,17 +3,18 @@
 // notes and text, moves and erases items, and sees everyone's cursors. Saves merge with everyone else's
 // (src/lib/boardLive.ts); undo takes back only the guest's own edits. A guest's token works on
 // /api/guest/… only.
-import { bounds, cleanItems, undrawn, eraseAt, fitView, hits, inlineTex, moveItem, toBoard, zoomAt, type View } from "@/lib/board";
-import { isUnreachable, LiveSync, merge3, personColour, withIds } from "@/lib/boardLive";
+import { bounds, PX, cleanItems, undrawn, eraseAt, fitView, hits, inlineTex, moveItem, toBoard, zoomAt, type Units, type View } from "@/lib/board";
+import { isLight } from "@/lib/ink";
+import { isUnreachable, LiveSync, merge3, mergePages, personColour, sameList, withIds } from "@/lib/boardLive";
 import { joinPages, newPageId, normPages, splitPages, type BoardPage } from "@/lib/boardPages";
-import { paintItem, paintPaper } from "@/components/Board/paint";
+import { onImageLoaded, paintItem, paintPaper } from "@/components/Board/paint";
 import { paintCursors, throttleLast, type SeenCursor } from "@/components/Board/livePaint";
 import type { BoardCursor, BoardItem, BoardPaper } from "@/lib/types";
 import { plainError } from "@/lib/errors";
 import { emptyAsk, onStream, reread, stripThink, type HostAsk } from "@/lib/hostAsk";
 import type { GuestCards } from "./cards";
-import { CHATS, CODE, codeIn, forgetChat, fromBoard, joinedChats, keepChat, leaveBoard, linkCode, TOKEN } from "./chats";
-import { BOARD_KEY as KEY, keepWho, remember, who } from "./who";
+import { beOn, CHATS, codeIn, draftOf, forgetChat, fromBoard, joinedChats, keepChat, keepDraft, leaveBoard, linkCode } from "./chats";
+import { BOARD_KEY as KEY, keepWho, recall, recallHere, remember, rememberHere, who } from "./who";
 
 // For a dev page served by Vite: ?api=http://127.0.0.1:port. Served by the app, the API is this page's own origin.
 const API = (import.meta.env.DEV && new URLSearchParams(location.search).get("api")) || "";
@@ -29,7 +30,7 @@ let items: BoardItem[] = []; // every page's
 let pages: BoardPage[] = normPages();
 let page = 0;
 let view: View = { x: 0, y: 0, z: 1 };
-let paper: BoardPaper = "plain";
+let paper: BoardPaper = "plain", paperColour = "", units: Units = PX;
 let tool: Tool = "pen";
 let colour = "ink";
 let sel: string[] = [];
@@ -46,16 +47,22 @@ let pinch: { v: View; d: number; mx: number; my: number } | null = null;
 const fingers = new Map<number, [number, number]>();
 let tap: { id: number; sx: number; sy: number; at: number; box: Box; was: boolean; start: BoardItem[] } | null = null;
 
-const stored = () => { try { return JSON.parse(localStorage.getItem(KEY) ?? "null") as { token: string; code: string } | null; } catch { return null; } };
-const store = (v: { token: string; code: string } | null) => { try { if (v) localStorage.setItem(KEY, JSON.stringify(v)); else localStorage.removeItem(KEY); } catch { /* private window */ } };
+type Kept = { token: string; code: string };
+/** The board this tab is on, else the last one here; with a code in the address, the one of that code. */
+const stored = (code: string) => [recallHere(KEY), recall(KEY)].map((k) => { try { return JSON.parse(k ?? "null") as Kept | null; } catch { return null; } }).find((k) => k && (!code || k.code === code)) ?? null;
+const store = (v: Kept) => { for (const keep of [remember, rememberHere]) keep(KEY, JSON.stringify(v)); };
+/** The invite of `token` has ended: another tab's board stays. */
+const forget = (token: string) => { if (!token) return; if (recall(KEY)?.includes(token)) remember(KEY, null); if (recallHere(KEY)?.includes(token)) rememberHere(KEY, null); };
 
 /** The words `isUnreachable` (boardLive.ts) knows: an edit then waits for the host. */
 const AWAY = "Couldn't reach the host just now. Try again in a moment.";
+const LOST = "Can't reach the host just now. This page keeps trying.";
 
 async function call(method: string, path: string, body?: unknown, chats?: string) {
-  const r = await fetch(API + path, { method, headers: { "Content-Type": "application/json", ...(token ? { Authorization: `Bearer ${token}` } : {}), ...(chats ? { "X-Guest-Chats": chats } : {}) }, body: body === undefined ? undefined : JSON.stringify(body) }).catch(() => { throw new Error(AWAY); });
+  const r = await fetch(API + path, { method, headers: { ...(body instanceof Blob ? {} : { "Content-Type": "application/json" }), ...(token ? { Authorization: `Bearer ${token}` } : {}), ...(chats ? { "X-Guest-Chats": chats } : {}) }, body: body === undefined || body instanceof Blob ? body : JSON.stringify(body) }).catch(() => { throw new Error(AWAY); });
   const j = r.status === 204 ? {} : await r.json().catch(() => ({}));
   if (r.status === 401) { ended(); throw new Error("ended"); }
+  if (r.status === 423 && es) { es.close(); location.reload(); } // locked while this page was away: what it shows goes, and the invite is kept
   if (r.status === 502 || r.status === 504) throw new Error(AWAY); // something in between, answering for a host that is away
   if (!r.ok) throw new Error(j.error ? plainError(j.error) : `HTTP ${r.status}`);
   return j;
@@ -77,9 +84,8 @@ const say = (text: string) => { const n = $("notice"); n.textContent = text; n.c
 function openChat(chat: string) {
   const c = joinedChats().find((x) => x.chat === chat);
   if (!c) return;
-  remember(TOKEN, c.token);
-  remember(CODE, c.code);
-  leaveBoard({ view, page });
+  beOn(c.token, c.code);
+  leaveBoard({ view, page, me: me.id });
   window.clearTimeout(saveTimer);
   if (me.canEdit) sync.save();
   const go = () => (sync.busy ? void setTimeout(go, 30) : location.assign(import.meta.env.DEV ? `/guest-chat.html${location.search}` : "/guest")); // my last edit first
@@ -89,7 +95,11 @@ function openChat(chat: string) {
 const pageItems = () => splitPages(items, pages)[page] ?? [];
 const pageId = () => (page ? pages[page]?.id ?? null : null);
 const root = document.documentElement;
-const ink = () => ((root.classList.contains("mz-worn") ? root.classList.contains("dark") : matchMedia("(prefers-color-scheme: dark)").matches) ? "#ececf0" : "#1d1d1f");
+const ink = () => {
+  const light = isLight(paperColour); // on its own paper as the board's own page has it (BoardTab's inkOf)
+  if (light !== null) return light ? "#111827" : "#e5e7eb";
+  return (root.classList.contains("mz-worn") ? root.classList.contains("dark") : matchMedia("(prefers-color-scheme: dark)").matches) ? "#ececf0" : "#1d1d1f";
+};
 const cv = () => $<HTMLCanvasElement>("cv");
 
 function draw() {
@@ -101,7 +111,7 @@ function draw() {
   ctx.lineCap = ctx.lineJoin = "round";
   paintPaper(ctx, paper, view, c.clientWidth, c.clientHeight, ink());
   const shown = pageItems();
-  for (const it of shown) if (!isTypeset(it)) paintItem(ctx, it, ink());
+  for (const it of shown) if (!isTypeset(it)) paintItem(ctx, it, ink(), units);
   typeset(shown);
   cards?.show(shown, open, joinedChats(), view);
   const top = overCards(shown, dpr) ?? ctx;
@@ -144,7 +154,7 @@ function overCards(shown: BoardItem[], dpr: number): CanvasRenderingContext2D | 
     ctx.beginPath();
     for (const k of on) ctx.roundRect(k.x, k.y, k.w, k.h, Math.min(12, k.w / 4, k.h / 4));
     ctx.clip();
-    for (const it of over) if (!isTypeset(it)) paintItem(ctx, it, ink());
+    for (const it of over) if (!isTypeset(it)) paintItem(ctx, it, ink(), units);
     ctx.restore();
   }
   return ctx;
@@ -184,7 +194,7 @@ function step(back: boolean) {
 }
 
 function renderTools() {
-  const bar = $("tools");
+  const bar = $("tools"), pressed = [...bar.children].find((b) => b === document.activeElement)?.textContent;
   bar.replaceChildren();
   const b = (label: string, on: boolean, run: () => void, attrs: Record<string, string> = {}, off = false) => {
     const el = document.createElement("button");
@@ -209,6 +219,7 @@ function renderTools() {
   b("+ Page", false, () => { pages = [...pages, { id: newPageId(), name: "" }]; page = pages.length - 1; sel = []; sync.save(); renderTools(); redraw(); }, { "data-add-page": "" }, !edit);
   if (sel.length) b("Front", false, () => { const ss = new Set(sel), l = pageItems(); commit(withPage([...l.filter((i) => !ss.has(i.u!)), ...l.filter((i) => ss.has(i.u!))])); }, { "data-front": "" }, !edit);
   if (pages.length > 1) for (let i = 0; i < pages.length; i++) b(pages[i].name || `Page ${i + 1}`, page === i, () => { page = i; sel = []; renderTools(); redraw(); });
+  if (pressed) ([...bar.children] as HTMLElement[]).find((b) => b.textContent === pressed)?.focus(); // or the next Tab starts from the top of the page
   const n = $("notice");
   n.classList.toggle("hidden", edit);
   n.textContent = edit ? "" : "The host made you view-only: you can watch and move around, but not draw or ask the agent.";
@@ -337,6 +348,7 @@ function onUp(e: PointerEvent) {
 // ─── "Have a link to this chat?" ────────────────────────────────────────────
 // The same words on every private box, whatever is under it: a guest can't tell from it which chats are shared.
 let asked: Box | null = null;
+let joining = false; // a double tap joins once: each time makes another guest
 function offer(box: Box) {
   asked = box;
   const f = $("offer"), c = cv();
@@ -351,11 +363,13 @@ function closeOffer() { asked = null; $("offer").classList.add("hidden"); $<HTML
 /** The chat's link, pasted: joined under the name used here, then the host is asked again which boxes that opens. */
 async function useLink(e: Event) {
   e.preventDefault();
+  if (joining) return;
   const box = asked, f = $<HTMLInputElement>("link"), err = $("offerErr"), c = codeIn(f.value);
   err.textContent = "";
   if (!c) { err.textContent = "That isn't a chat's link. It looks like http://…/guest#ABCD-EFGH-JKMN."; return; }
   const BOARDS = "That link is for a board. Paste the one for the chat.";
   if (c.board) { err.textContent = BOARDS; return; }
+  joining = true;
   try {
     const r = await call("POST", "/api/guest/join", { code: c.code, name: who().name || me.name, icon: who().icon });
     if (r.boardId) { err.textContent = BOARDS; return; }
@@ -365,7 +379,7 @@ async function useLink(e: Event) {
     if (asked !== box) return;
     if (box?.u && open[box.u] === r.chatId) closeOffer();
     else { f.value = ""; err.textContent = Object.values(open).includes(r.chatId) ? "That chat is in another box here. It's open now." : "You're in that chat now, but it isn't on this board."; }
-  } catch (x) { err.textContent = (x instanceof Error ? x.message : String(x)); }
+  } catch (x) { err.textContent = (x instanceof Error ? x.message : String(x)); } finally { joining = false; }
 }
 function letGo() {
   if (!drag) return;
@@ -392,8 +406,7 @@ async function upload(blob: Blob, x: number, y: number, w: number, h: number) {
   const q = new URLSearchParams({ x: String(x), y: String(y), w: String(w), h: String(h) });
   const pg = pageId();
   if (pg) q.set("pg", pg);
-  const r = await fetch(`${API}/api/guest/board/image?${q}`, { method: "POST", headers: { Authorization: `Bearer ${token}` }, body: blob });
-  if (!r.ok) throw new Error((await r.json().catch(() => ({}))).error ?? `HTTP ${r.status}`);
+  await call("POST", `/api/guest/board/image?${q}`, blob);
 }
 
 /** A picture or PDF from the guest's own files. A PDF is read here and its first pages (up to 3, 10 MB) go up as pictures. */
@@ -428,18 +441,44 @@ function pick(accept: string, what: "image" | "pdf") {
   inp.click();
 }
 
+/** What the board is, beside what is on it. */
+function wear(b: { title: string; paper: BoardPaper; paperColor: string } & Units) {
+  $("title").textContent = b.title;
+  paper = b.paper;
+  cv().style.backgroundColor = paperColour = b.paperColor;
+  units = b;
+}
+
+/** What the host hasn't got yet outlives this page in its tab: a reload, a tab the browser cleared, a chat opened while the host is away. */
+const UNSENT = "mzGuestUnsent";
+function keepUnsent() {
+  if (!token || !me.id) return; // not open yet: what is kept waits to be put back
+  keepDraft(me.id, $<HTMLTextAreaElement>("text").value);
+  const sent = !me.canEdit || (sameList(items, sync.base) && JSON.stringify(pages) === JSON.stringify(sync.basePages));
+  rememberHere(UNSENT, sent ? null : JSON.stringify({ me: me.id, items: withIds(items), pages, base: sync.base, basePages: sync.basePages }));
+}
+/** Put back what `keepUnsent` kept, merged like any save. */
+function bringBack() {
+  try {
+    const k = JSON.parse(recallHere(UNSENT) ?? "null");
+    if (k?.me !== me.id || !me.canEdit) return;
+    items = merge3(k.base, k.items, items);
+    pages = mergePages(k.basePages, k.pages, pages);
+    sync.save();
+  } catch { /* none */ }
+}
+
 let odd: BoardItem[] = []; // what this page can't draw: part of every save, so drawing here deletes none of it
 async function loadBoard(first = false) {
   const v = await readBoard();
   me = v.me;
-  $("title").textContent = v.board.title;
-  paper = v.board.paper;
+  wear(v.board);
   odd = undrawn(v.board.items);
   const fresh = cleanItems(v.board.items), ps = normPages(v.board.pages);
   sync.reset(fresh, ps, v.board.updatedAt);
   items = fresh;
   pages = ps;
-  if (first) { const c = cv(); view = fitView(pageItems(), c.clientWidth, c.clientHeight, 60, 1); standAgain(); }
+  if (first) { bringBack(); $<HTMLTextAreaElement>("text").value ||= draftOf(me.id); const c = cv(); view = fitView(pageItems(), c.clientWidth, c.clientHeight, 60, 1); standAgain(); }
   renderPeople(v.people);
   renderTools();
   redraw();
@@ -449,7 +488,7 @@ async function loadBoard(first = false) {
 function standAgain() {
   try {
     const b = JSON.parse(fromBoard() ?? "null");
-    if (![b.view.x, b.view.y, b.view.z].every(Number.isFinite) || !pages[b.page]) return;
+    if (b.me !== me.id || ![b.view.x, b.view.y, b.view.z].every(Number.isFinite) || !pages[b.page]) return;
     view = b.view;
     page = b.page;
   } catch { /* a first visit */ }
@@ -466,8 +505,8 @@ async function tidyChats() {
 }
 
 async function refreshMe() {
-  const v = await call("GET", "/api/guest/me").catch(() => null);
-  if (v && v.me.canEdit !== me.canEdit) { me = v.me; if (!me.canEdit) { tool = "pan"; drag = null; } renderTools(); }
+  const v = await call("GET", "/api/guest/me").catch((e) => { if (token && !sync.offline && isUnreachable(e)) say(LOST); return null; });
+  if (v && v.me.canEdit !== me.canEdit) { me = v.me; if (!me.canEdit) { if (drag && drag.kind !== "pan") items = withPage(drag.start); tool = "pan"; drag = null; } renderTools(); redraw(); }
 }
 
 type KeyView = { ownKey?: boolean; keyFor?: { provider: string; host: string } };
@@ -487,17 +526,22 @@ async function loadMessages() {
 }
 function drawAsk(toEnd = false) {
   const log = $("log"), follow = toEnd || log.scrollHeight - log.scrollTop - log.clientHeight < 40;
-  log.replaceChildren(...ask.msgs.map((m) => {
-    const d = document.createElement("div");
-    const who = document.createElement("div");
-    who.className = "who";
-    who.textContent = m.role === "assistant" ? "Agent" : m.author ?? "Host";
-    const body = document.createElement("div");
-    body.className = "body";
-    body.textContent = stripThink(m.text) || "…";
-    d.append(who, body);
-    return d;
-  }));
+  log.setAttribute("aria-busy", String(ask.busy)); // read out once an answer is whole
+  // Only what changed is touched: words someone has selected stay selected while an answer is written.
+  ask.msgs.forEach((m, i) => {
+    if (!log.children[i]) {
+      const d = document.createElement("div"), who = document.createElement("div"), body = document.createElement("div");
+      who.className = "who";
+      body.className = "body";
+      d.append(who, body);
+      log.append(d);
+    }
+    [m.role === "assistant" ? "Agent" : m.author ?? "Host", stripThink(m.text) || "…"].forEach((text, n) => {
+      const el = log.children[i].children[n];
+      if (el.textContent !== text) el.textContent = text;
+    });
+  });
+  [...log.children].slice(ask.msgs.length).forEach((d) => d.remove());
   if (follow) log.scrollTop = log.scrollHeight;
 }
 
@@ -507,14 +551,16 @@ function ended() {
   cards = null;
   open = {};
   closeOffer();
+  forget(token);
   token = "";
-  store(null);
+  rememberHere(UNSENT, null);
   $("room").classList.add("hidden");
   $("join").classList.add("hidden");
   $("ended").classList.remove("hidden");
 }
 
 function listen() {
+  if (!token) return; // it ended while this waited to try again
   es = new EventSource(`${API}/api/guest/events?token=${encodeURIComponent(token)}`);
   es.addEventListener("boards-changed", () => sync.pull());
   es.addEventListener("board-cursor", (ev) => {
@@ -532,18 +578,27 @@ function listen() {
     askTimer ||= window.setTimeout(() => { askTimer = 0; drawAsk(); }, 100);
   });
   // On every (re)connect, and when the page fell behind: what was missed may be a whole answer.
-  for (const name of ["ready", "lagged"]) es.addEventListener(name, () => { if ($("notice").textContent === AWAY) $("notice").classList.add("hidden"); void loadMessages(); sync.pull(); });
+  for (const name of ["ready", "lagged"]) es.addEventListener(name, () => { if ([AWAY, LOST].includes($("notice").textContent!)) renderTools(); void loadMessages(); sync.pull(); });
   es.addEventListener("ended", ended);
-  // The browser tries again by itself, but gives up when something in between answers for the host.
-  es.onerror = (e) => { if ((e.target as EventSource).readyState === EventSource.CLOSED && token) window.setTimeout(listen, 5000); };
+  // The browser tries again by itself, but gives up when something in between answers for the host, or the share has ended: the host is asked which.
+  es.onerror = (e) => { void refreshMe(); if ((e.target as EventSource).readyState === EventSource.CLOSED && token) window.setTimeout(listen, 5000); };
 }
 
 async function enter() {
   sync = new LiveSync({
-    get: async () => { const v = await readBoard(); odd = undrawn(v.board.items); return { items: cleanItems(v.board.items), pages: normPages(v.board.pages), rev: v.board.updatedAt }; },
+    get: async () => { const v = await readBoard(); wear(v.board); odd = undrawn(v.board.items); return { items: cleanItems(v.board.items), pages: normPages(v.board.pages), rev: v.board.updatedAt }; },
     put: async (list, ps, baseRev) => (await call("PUT", "/api/guest/board", { items: [...list, ...odd], pages: ps, baseRev, knows: ["chat"] })).rev, // it draws chat cards (as private boxes): leaving one out deletes it
     local: () => ({ items, pages }),
-    apply: (list, ps) => { items = list; pages = ps; page = Math.min(page, pages.length - 1); const here = new Set(pageItems().map((i) => i.u)); sel = sel.filter((u) => here.has(u)); redraw(); },
+    apply: (list, ps) => {
+      const front = pages[page]?.id, was = JSON.stringify([pages, sel]);
+      items = list; pages = ps;
+      const at = ps.findIndex((p) => p.id === front); // others may put a page before it
+      page = at < 0 ? Math.min(page, ps.length - 1) : at;
+      const here = new Set(pageItems().map((i) => i.u));
+      sel = sel.filter((u) => here.has(u));
+      if (JSON.stringify([pages, sel]) !== was) renderTools();
+      redraw();
+    },
     idle: () => !drag,
     offline: (on) => { if (on) say("Can't reach the host just now. Keep this page open: what you draw is saved when it answers."); else $("notice").classList.add("hidden"); },
     error: (e) => { const n = $("notice"); n.textContent = String(e instanceof Error ? e.message : e); n.classList.remove("hidden"); },
@@ -562,7 +617,8 @@ function setup() {
   // A chat's link opened, or a chat ended, in another tab of this browser.
   addEventListener("storage", (e) => { if (e.key === CHATS && sync) void readBoard().then(redraw, () => {}); });
   // Nothing of a chat waits in the browser's memory for its Back button; coming back that way starts afresh.
-  addEventListener("pagehide", () => { cards?.drop(); cards = null; });
+  addEventListener("pagehide", () => { keepUnsent(); cards?.drop(); cards = null; });
+  document.addEventListener("visibilitychange", keepUnsent); // a phone may clear a hidden tab without another word
   addEventListener("pageshow", (e) => { if (e.persisted) location.reload(); });
   $("offer").onsubmit = (e) => void useLink(e);
   $("offerX").onclick = closeOffer;
@@ -582,6 +638,8 @@ function setup() {
     redraw();
   }, { passive: false });
   addEventListener("resize", redraw);
+  onImageLoaded(redraw);
+  matchMedia("(prefers-color-scheme: dark)").addEventListener("change", redraw);
   addEventListener("keydown", (e) => {
     if ((e.target as HTMLElement).closest("input, textarea") || !me.canEdit) return;
     if ((e.metaKey || e.ctrlKey) && e.key.toLowerCase() === "z") { e.preventDefault(); letGo(); step(!e.shiftKey); }
@@ -606,27 +664,27 @@ function setup() {
   };
   $("joinForm").onsubmit = async (e) => {
     e.preventDefault();
+    if (joining) return;
+    joining = true;
     const code = ($<HTMLInputElement>("code")).value, name = ($<HTMLInputElement>("name")).value;
     try {
       const r = await call("POST", "/api/guest/join", { code, name, icon: who().icon });
       keepWho({ ...who(), name });
-      if (!r.boardId) { remember(TOKEN, r.token); remember(CODE, code); location.replace(`/guest#${code}`); return; } // an invite to a chat, not a board: its page goes on as who just joined
+      if (!r.boardId) { beOn(r.token, code); location.replace(`/guest#${code}`); return; } // an invite to a chat, not a board: its page goes on as who just joined
       token = r.token;
       store({ token, code });
       await enter();
-    } catch (err) { $("joinErr").textContent = err instanceof Error ? err.message : String(err); }
+    } catch (err) { $("joinErr").textContent = err instanceof Error ? err.message : String(err); } finally { joining = false; }
   };
   ($<HTMLInputElement>("name")).value = who().name; // from last time
-  const code = linkCode(), kept = stored();
+  const code = linkCode(), kept = stored(code);
   const again = () => void enter().catch((e) => {
     // Only the host's "you are out" (`ended`, which drops the token) ends an invite: away, locked or in trouble, it is kept.
-    if (token) { say(`${isUnreachable(e) ? "Can't reach the host just now." : e.message} This page keeps trying.`); window.setTimeout(again, 4000); return; }
-    token = "";
-    store(null);
+    if (token) { say(isUnreachable(e) ? LOST : `${e.message} This page keeps trying.`); window.setTimeout(again, 4000); return; }
     $("ended").classList.add("hidden");
     $("join").classList.remove("hidden");
   });
-  if (kept && (!code || kept.code === code)) { token = kept.token; again(); }
+  if (kept) { token = kept.token; rememberHere(KEY, JSON.stringify(kept)); again(); }
   else { ($<HTMLInputElement>("code")).value = code; $("join").classList.remove("hidden"); }
 }
 

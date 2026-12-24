@@ -27,7 +27,7 @@ import * as api from "@/lib/tauri";
 import { isNotFound } from "@/lib/goneIsDone";
 import { bounds, rowsOf, type View } from "@/lib/board";
 import type { BoardAuto, BoardChat, BoardGoal, BoardItem, BoardNotebook, BoardWidget, BoardWindow, Chat, Message, StagedEdit, Trigger, TriggerInput, TriggerRun, WidgetFilter } from "@/lib/types";
-import { ChatReads, askReach, usedBox, CARD_RADIUS, GOAL_HEAD, LIVE_DEFAULT, NEEDS_MIN, READ_MIN, reviewPlaces, reviewReads, reviewWord, roomUnder, through, type ReviewKind, charsFor, chipWord, finishedStatus, gistOf, farTall, goalLayout, goalLines, inSight, isFar, joinRows, levelOf, localDay, money, spendDays, spendToday, stateOf, subState, tailOf, toolWord, waitingSize, whenWord, widgetRows, widgetTitle, windowChat, windowOf, ripen, type CardState, type ItemStatus, type WidgetChat } from "@/lib/gridCards";
+import { ChatReads, askReach, usedBox, CARD_RADIUS, GOAL_HEAD, LIVE_DEFAULT, NEEDS_MIN, READ_MIN, reviewPlaces, reviewReads, reviewWord, roomUnder, through, type ReviewKind, charsFor, chipWord, finishedStatus, gistOf, farTall, goalLayout, goalLines, inSight, isFar, joinRows, levelOf, localDay, money, spendDays, spendToday, stateOf, subState, tailOf, toolWord, waitingSize, whenWord, widgetRows, sameWidgets, widgetTitle, windowChat, windowOf, ripen, type CardState, type ItemStatus, type WidgetChat } from "@/lib/gridCards";
 import { askedOf, onePress } from "@/components/Message/visuals/families";
 import { LOOK_RADIUS, lookOf, paletteOf, wearTheme, wornLook } from "@/lib/gridTheme";
 import { reportError } from "@/lib/reportError";
@@ -97,7 +97,7 @@ interface NoteEl { key: string; it: BoardNotebook; z: number; el: HTMLDivElement
 /** A review card (step 5): what waits for your yes, beside the chat card or goal frame it belongs to (`of`), at `x, y, w, h`
  * on the board. Nothing of it is stored; it goes when it is answered. Drawn (`on`) only near the view and big enough on screen
  * to read; its body then holds the chat's own buttons (put in by the board through a portal). */
-interface Rev extends Box { ofAt: string; key: string; kind: ReviewKind; chat: string; goal: string; card: GoalCard | null; of: BoardItem & Box; n: number; el: HTMLDivElement; title: HTMLSpanElement; word: HTMLSpanElement; body: HTMLDivElement; L: Layer | null; on: boolean }
+interface Rev extends Box { ofAt: string; key: string; kind: ReviewKind; chat: string; goal: string; card: GoalCard | null; of: BoardItem & Box; n: number; el: HTMLDivElement; title: HTMLSpanElement; word: HTMLSpanElement; body: HTMLDivElement; L: Layer | null; on: boolean; /** has been on screen: its body stays, with what was typed in it, while it is out of sight */ made?: boolean }
 /** A review card big enough to answer on: the board puts the chat's own approval, question, review queue or goal card into `body`. */
 export interface ReviewCard { key: string; kind: ReviewKind; chat: string; goal: string; card: GoalCard | null; body: HTMLDivElement }
 /** A widget over the board (step 7): its kind and filter are the item's; what it lists is drawn from the app, by `drawn`.
@@ -203,11 +203,14 @@ const forget = () => { tails.keep(canRead); newest.keep(canRead); };
 useApp.subscribe((s, p) => { if (s.chats !== p.chats) forget(); });
 useChatLocks.subscribe(forget);
 
+/** After a read that failed, it is tried again. */
+const RETRY_MS = 4000;
+
 /** How many changes each chat has staged for review (review mode), read once for every board and again when its turn ends. */
-const staged = new Map<string, { n: number; asked: boolean; files?: string[] }>();
+const staged = new Map<string, { n: number; files?: string[] }>();
 /** Which files, or for a change to one file what changes in it too: what a card with room to spare says before you open it. */
 const stagedNow = (l: StagedEdit[]) => ({
-  n: l.length, asked: false,
+  n: l.length,
   files: [...l.map((e) => `${e.displayPath.split(/[\\/]/).slice(-2).join("/")}, +${e.diff.added} -${e.diff.removed}`),
     ...(l.length === 1 ? l[0]!.diff.hunks.flatMap((h) => h.lines).filter((d) => d.kind !== "context" && d.text.trim()).slice(0, 12).map((d) => `${d.kind === "add" ? "+" : "-"} ${d.text.trim()}`) : [])],
 });
@@ -215,18 +218,19 @@ const stagedWatch = new Set<() => void>();
 function stagedOf(chat: string): number {
   const e = staged.get(chat);
   if (e) return e.n;
-  staged.set(chat, { n: 0, asked: true });
-  api.listStagedEdits(chat).then((l) => { staged.set(chat, stagedNow(l)); if (l.length) stagedWatch.forEach((f) => f()); }, () => staged.set(chat, { n: 0, asked: false }));
+  staged.set(chat, { n: 0 });
+  restage(chat);
   return 0;
 }
 /** What waits for a yes in chat `chat` but a question: its tool approvals and its changes staged for review. */
 const yesOf = (chat: string) => (chat ? (useApp.getState().pendingApprovalByChat[chat]?.length ?? 0) + stagedOf(chat) : 0);
-/** Read chat `chat`'s staged changes again (its turn ended, or its review card was answered). */
-export function restage(chat: string) {
-  const was = staged.get(chat)?.n ?? 0;
-  staged.delete(chat);
-  api.listStagedEdits(chat).then((l) => { staged.set(chat, stagedNow(l)); if (l.length !== was) stagedWatch.forEach((f) => f()); }, () => {});
-}
+const stagedAre = (chat: string, l: StagedEdit[]) => { const was = staged.get(chat)?.n ?? 0; staged.set(chat, stagedNow(l)); if (l.length !== was) stagedWatch.forEach((f) => f()); };
+/** Read chat `chat`'s staged changes again (its turn ended, or its review card was answered). One that fails is asked once more, not for ever: a list asks for every chat there is, also while your computer is away. */
+export function restage(chat: string, again = true) { api.listStagedEdits(chat).then((l) => stagedAre(chat, l), () => { if (again) window.setTimeout(restage, RETRY_MS, chat, false); }); }
+// The chat's own review queue (ReviewQueue.tsx) read or answered them: the same here.
+window.addEventListener("mz-staged", (e) => { const { chat, edits } = (e as CustomEvent<{ chat: string; edits: StagedEdit[] }>).detail; if (staged.has(chat)) stagedAre(chat, edits); });
+// A turn that ended may have left changes to look over, whether or not a board is open or the chat has a card.
+useApp.subscribe((s, p) => { if (s.streamingByChat !== p.streamingByChat && s.appSettings.reviewQueue) for (const chat of staged.keys()) if (p.streamingByChat[chat] && !s.streamingByChat[chat]) restage(chat); });
 
 // ── Goals on boards (step 3): each goal's detail, read once for every board that shows it and again when it changes ──
 /** `old`: it changed while no board was open, so it is read when one next shows it, not each time it changes. */
@@ -246,7 +250,7 @@ function readGoal(id: string) {
     const gone = isNotFound(x);
     goals.set(id, { g: gone ? null : e.g, gone, failed: !gone && !e.g, asked: false });
     // Couldn't read it: try again by itself, or, with no board open, when one next shows it.
-    if (!gone && !goalSoon.has(id)) goalSoon.set(id, window.setTimeout(() => { goalSoon.delete(id); if (goalWatch.size) readGoal(id); else goals.delete(id); }, 4000));
+    if (!gone && !goalSoon.has(id)) goalSoon.set(id, window.setTimeout(() => { goalSoon.delete(id); if (goalWatch.size) readGoal(id); else goals.delete(id); }, RETRY_MS));
   })
     .finally(() => {
       if (e.old) goals.get(id)!.old = true; // changed, while out, with nobody looking
@@ -279,7 +283,7 @@ function readWeek(goal: string) {
   if (e.asked) { e.again = true; return; }
   e.asked = true;
   e.old = false;
-  api.goalsWeek(undefined, goal || undefined).then((s) => { weeks.set(goal, { s, asked: false }); }, () => { weeks.set(goal, { s: e.s, asked: false }); }).finally(() => {
+  api.goalsWeek(undefined, goal || undefined).then((s) => { weeks.set(goal, { s, asked: false }); }, () => { weeks.set(goal, { s: e.s, asked: false }); window.setTimeout(() => { if (weekWatch.size) readWeek(goal); else weeks.delete(goal); }, RETRY_MS); }).finally(() => {
     if (e.old) weeks.get(goal)!.old = true;
     weekWatch.forEach((f) => f());
     if (e.again) readWeek(goal);
@@ -302,9 +306,10 @@ let autoVer = 0;
 let autoOff: Promise<() => void> | null = null, autoSoon = 0, autosOld = false;
 export function readAutos(ids: string[]) {
   void Promise.all([api.listTriggers().then((l) => { autos.list = l; }), ...ids.map((id) => api.listTriggerRuns({ triggerId: id, limit: 8 }).then((r) => { autos.runs.set(id, r); }))])
-    .catch(() => {}).finally(() => { autoVer++; autoWatch.forEach((f) => f()); });
+    .catch(() => autosAgain(RETRY_MS)).finally(() => { autoVer++; autoWatch.forEach((f) => f()); });
 }
-const watchAutos = () => { autoOff ??= api.onTriggersChanged(whenSeen(() => { window.clearTimeout(autoSoon); autoSoon = window.setTimeout(() => { if (autoWatch.size) readAutos([...autos.runs.keys()]); else autosOld = true; }, 150); })); }; // a burst of changes reads once
+const autosAgain = (ms: number) => { window.clearTimeout(autoSoon); autoSoon = window.setTimeout(() => { if (autoWatch.size) readAutos([...autos.runs.keys()]); else autosOld = true; }, ms); };
+const watchAutos = () => { autoOff ??= api.onTriggersChanged(whenSeen(() => autosAgain(150))); }; // a burst of changes reads once
 /** Automation `id` as last read (null while it is first read, or if it is gone), with its last runs, newest first. */
 export function autoFor(id: string): { t: Trigger | null; gone: boolean; runs: TriggerRun[] } {
   watchAutos();
@@ -338,12 +343,12 @@ function spendNow(): Spend | null {
   // shortcut: the day turns over only when something else redraws the widget after midnight; add a timer if that matters
   const was = spend?.v ?? null;
   spend = { day, v: was, asked: true, stale: false };
-  api.usageHistory(7).then((h) => { spend = { day, v: { ...spendToday(h.daily, day), days: spendDays(h.daily, new Date()) }, asked: false, stale: false }; spendWatch.forEach((f) => f()); }, () => { if (spend) spend.asked = false; });
+  api.usageHistory(7).then((h) => { spend = { day, v: { ...spendToday(h.daily, day), days: spendDays(h.daily, new Date()) }, asked: false, stale: false }; spendWatch.forEach((f) => f()); }, () => { if (spend) spend.asked = false; spendStale(RETRY_MS); });
   return was;
 }
 let spendSoon = 0;
 /** A chat stopped writing: what it spent is in the history a moment later. */
-function spendStale() { window.clearTimeout(spendSoon); spendSoon = window.setTimeout(() => { if (spend) { spend.stale = true; spendWatch.forEach((f) => f()); } }, 1500); }
+function spendStale(ms = 1500) { window.clearTimeout(spendSoon); spendSoon = window.setTimeout(() => { if (spend) { spend.stale = true; spendWatch.forEach((f) => f()); } }, ms); }
 
 const COARSE = window.matchMedia("(pointer: coarse)");
 /** The smallest letters of a frame's title, in screen px: 12 by touch (as the cards' own words, styles.css). */
@@ -420,7 +425,7 @@ export class ChatCards {
   private expanded = new WeakMap<BoardItem[], { v: number; out: BoardItem[] }>();
   private subs = new WeakMap<BoardGoal, { v: number; cards: BoardChat[] }>();
   private onGoal = () => { this.opts.redraw?.(); if (this.widgets.size) { this.wDirty = true; this.kick(); } if (this.wins.size) this.winsChanged(); };
-  private widgets = new Map<string, WidgetEl>();
+  private widgets = new Map<string, WidgetEl>(); private widgetN = 0;
   /** The store moved on in a way a widget shows since the widgets were last drawn; drawn at most `gridCardUpdatesPerSecond`. */
   private wDirty = false; private wAt = -1e9;
   private wSeen: unknown[] = [];
@@ -647,6 +652,7 @@ export class ChatCards {
     let moved = 0;
     const keepG = new Set<string>(), keepW = new Set<string>(), keepN = new Set<string>(), keepA = new Set<string>(), keepB = new Set<string>();
     let flows = false, notes = false;
+    const had = [...this.widgets.values()], own = new Map(sameWidgets(had.map((w) => w.it), items).map(([i, it]) => [it, had[i]!.key]));
     items.forEach((it, z) => {
       if (it.t === "auto") {
         const n = nth.get("a:" + it.trigger) ?? 0; nth.set("a:" + it.trigger, n + 1);
@@ -680,9 +686,9 @@ export class ChatCards {
         return;
       }
       if (it.t === "widget") {
-        const key = `w|${keepW.size}`;
-        keepW.add(key);
         if (!this.widgets.size) void readAskedBefore();
+        const key = own.get(it) ?? `w|${++this.widgetN}`;
+        keepW.add(key);
         const w = this.widgets.get(key) ?? this.makeWidget(key, it, z);
         if (w.it !== it) { w.it = it; w.drawn = ""; this.wDirty = true; this.wAt = -1e9; } // its filter changed: shown at once
         if (w.z !== z) { w.z = z; w.el.style.zIndex = String(z); }
@@ -858,7 +864,6 @@ export class ChatCards {
       if (c.wasWorking && !st && chat) {
         if (s.activeChatId !== chat && this.entered?.chat !== chat) fresh.add(chat); // it finished while you weren't in it
         tails.drop(chat); // its end is read again, once the answer is saved
-        if (s.appSettings.reviewQueue) restage(chat); // a turn in review mode may have left changes to look over
         window.setTimeout(() => { tails.drop(chat); c.last = ""; c.want = true; this.dirty.add(c); this.kick(); }, 800);
       }
       c.wasWorking = !!st;
@@ -974,7 +979,7 @@ export class ChatCards {
       if (r.L !== L) { L.el.append(r.el); r.L = L; }
       const o = (where ? where(r.of) : r.of) as Box, st = r.el.style, b = this.spot(r.el, { x: r.x + o.x - r.of.x, y: r.y + o.y - r.of.y, w: r.w, h: r.h }, !r.on), { sx, sy, sw, sh, S } = b;
       const on = b.near && reviewReads(r, S.z);
-      if (on !== r.on) { r.on = on; st.display = on ? "" : "none"; flip = true; }
+      if (on !== r.on) { r.on = on; flip ||= !r.made; r.made = true; st.display = on ? "" : "none"; }
       if (!on) continue;
       st.transform = b.at(sx, sy);
       st.width = `${Math.round(sw)}px`; st.height = `${Math.round(sh)}px`;
@@ -984,7 +989,7 @@ export class ChatCards {
     if (flip) this.emitReviews();
   }
 
-  private emitReviews() { this.opts.reviews?.([...this.revs.values()].filter((r) => r.on).map((r) => ({ key: r.key, kind: r.kind, chat: r.chat, goal: r.goal, card: r.card, body: r.body }))); }
+  private emitReviews() { this.opts.reviews?.([...this.revs.values()].filter((r) => r.made).map((r) => ({ key: r.key, kind: r.kind, chat: r.chat, goal: r.goal, card: r.card, body: r.body }))); }
 
   /** What a card's words would be drawn from now; the same as last time draws nothing. */
   private sigOf(c: Card, row: Chat | undefined, st: StreamingState | null): string {
@@ -1577,7 +1582,7 @@ export class ChatCards {
       bar.append(states, row);
       w.el.insertBefore(bar, w.list);
       const more = el("button", "mz-gc-funnel"); more.type = "button"; more.innerHTML = mark('<path d="M2.5 3.5h11L9.4 8.6v4.6l-2.8-1.6v-3z"/>');
-      more.addEventListener("click", (ev) => { ev.stopPropagation(); const { q: a, zone, project } = w.it.filter ?? {}; w.more = !(w.bar!.dataset.picks === "1"); if (!w.more && (a || zone || project)) set({ q: undefined, zone: undefined, project: undefined }); w.drawn = ""; this.drawWidget(w); if (w.more) q.focus({ preventScroll: true }); });
+      more.addEventListener("click", (ev) => { ev.stopPropagation(); window.clearTimeout(t); const { q: a, zone, project } = w.it.filter ?? {}; w.more = !(w.bar!.dataset.picks === "1"); if (!w.more && (a || zone || project)) set({ q: undefined, zone: undefined, project: undefined }); w.drawn = ""; this.drawWidget(w); if (w.more) q.focus({ preventScroll: true }); });
       w.head.append(more);
     }
     const bar = w.bar, more = w.head.querySelector<HTMLButtonElement>(".mz-gc-funnel")!;

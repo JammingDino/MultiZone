@@ -1030,13 +1030,14 @@ pub async fn delete_messages_from(
     chat_id: String,
     message_id: String,
 ) -> AppResult<()> {
-    let (from, ids) = remove_from(&mut *state.db.acquire().await?, &chat_id, &message_id).await?;
-    note_removed(&state.db, &chat_id, from, ids.len()).await;
-    sqlx::query("UPDATE chats SET updated_at = ?1 WHERE id = ?2")
-        .bind(now_ts())
-        .bind(&chat_id)
-        .execute(&state.db)
-        .await?;
+    delete_from(&state.db, &chat_id, &message_id).await
+}
+
+pub(crate) async fn delete_from(db: &sqlx::SqlitePool, chat_id: &str, message_id: &str) -> AppResult<()> {
+    let (from, ids) = remove_from(&mut *db.acquire().await?, chat_id, message_id).await?;
+    crate::remote::share::chat_rewritten(chat_id);
+    note_removed(db, chat_id, from, ids.len()).await;
+    sqlx::query("UPDATE chats SET updated_at = ?1 WHERE id = ?2").bind(now_ts()).bind(chat_id).execute(db).await?;
     Ok(())
 }
 
@@ -1052,6 +1053,7 @@ pub async fn delete_participant_messages(
 ) -> AppResult<()> {
     crate::commands::messages::require_chat(&state.db, &chat_id).await?;
     remove_answer(&state.db, &chat_id, zone_id.as_deref()).await?;
+    crate::remote::share::chat_rewritten(&chat_id);
     Ok(())
 }
 

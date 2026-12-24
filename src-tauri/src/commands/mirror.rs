@@ -1046,6 +1046,7 @@ async fn sync_chat_from_parsed(
     }
 
     if changed {
+        crate::remote::share::chat_rewritten(chat_id);
         sqlx::query("UPDATE chats SET updated_at = ?1 WHERE id = ?2")
             .bind(now)
             .bind(chat_id)

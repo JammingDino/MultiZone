@@ -245,12 +245,18 @@ export function ChatPanel() {
     void useApp.getState().refreshPlanUsage();
     refreshLockStatus();
     watchIdle();
-    api.onChatsChanged(() => {
+    api.onChatsChanged(({ synced }) => {
       // A subchat was spawned (or the chat list otherwise changed) — refresh so
       // the sidebar shows it nested under its parent live.
       refreshChatsSoon();
       // Or a chat was locked over the API, which closes it here too.
       refreshLockStatus();
+      // A sync brought what the other device wrote: the chats held here are read again, not one an answer is streaming into.
+      if (synced) {
+        const s = useApp.getState();
+        void s.refreshTags().catch(() => {});
+        for (const id of Object.keys(s.messagesByChat)) if (!s.streamingByChat[id]) void s.loadMessages(id).catch(() => {});
+      }
     }).then((u) => {
       if (cancelled) u();
       else unlistenChats = u;

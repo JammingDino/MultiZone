@@ -101,6 +101,7 @@ export function stepKeys(F: FlowApi, e: React.KeyboardEvent, id: string, reveal:
   const stop = () => { e.preventDefault(); e.stopPropagation(); };
   if (e.key === "Escape" && !s.link) { if (s.open) { stop(); F.set({ open: null }); void F.save(); go(id); } return; }
   if (e.target !== e.currentTarget || e.ctrlKey || e.metaKey || e.altKey) return;
+  if (e.repeat && !/^(Arrow|Tab)/.test(e.key)) return stop(); // a key held down is one press: Delete took out step after step
   const all = order(f), ports = portsOf(me), port = ports[e.shiftKey ? ports.length - 1 : 0]!;
   if (s.link?.keys) {
     const can = all.filter((x) => landing(f, s.link!.from, s.link!.port, x.id).ok), i = can.findIndex((x) => x.id === s.link!.to);
@@ -122,6 +123,7 @@ export function stepKeys(F: FlowApi, e: React.KeyboardEvent, id: string, reveal:
 }
 /** The keys of the whole flow: undo, redo, run it once. */
 export function flowKeys(F: FlowApi, e: React.KeyboardEvent) {
+  if (e.repeat && e.key === "Enter" && (e.ctrlKey || e.metaKey || (e.target as HTMLElement).tagName === "BUTTON")) { e.preventDefault(); e.stopPropagation(); return; } // held down it is one press: each run spends
   if (!(e.ctrlKey || e.metaKey) || e.altKey) return;
   const k = e.key.toLowerCase(), eat = () => { e.preventDefault(); e.stopPropagation(); };
   if (k === "z") { eat(); if (e.shiftKey) F.redo(); else F.undo(); } else if (k === "y") { eat(); F.redo(); } else if (k === "enter") { eat(); F.root?.closest("[data-flow]")?.querySelector<HTMLElement>(".fe-runbtn")?.click(); }
