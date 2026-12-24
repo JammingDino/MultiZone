@@ -1010,8 +1010,9 @@ async fn inject_global_tool_config(zone_config: &mut Value, db: &SqlitePool, mod
 }
 
 /// A call's arguments as an approval shows them, with the app's own reason for asking in `submits`. The card and the bar trust that field
-/// and pick a call's command or path by name, so what the model wrote under any name its tool doesn't take is shown apart.
-fn shown_arguments(raw: &str, reason: Option<String>, schema: Option<&Value>) -> String {
+/// and pick a call's command or path by name, so what the model wrote under any name its tool doesn't take is shown apart. `words` are what
+/// the call would do, in plain words (`app_words`), for a tool whose arguments don't read as that.
+fn shown_arguments(raw: &str, reason: Option<String>, words: Option<Value>, schema: Option<&Value>) -> String {
     let mut v = match serde_json::from_str(raw) {
         Ok(Value::Object(v)) => v,
         _ if raw.trim().is_empty() => Default::default(),
@@ -1025,11 +1026,16 @@ fn shown_arguments(raw: &str, reason: Option<String>, schema: Option<&Value>) ->
             v.insert("other fields".into(), Value::Object(other));
         }
     }
-    if let Some(theirs) = v.remove("submits") {
-        v.insert("submits (from the agent)".into(), theirs);
+    for ours in ["submits", tools::app_words::KEY] {
+        if let Some(theirs) = v.remove(ours) {
+            v.insert(format!("{ours} (from the agent)"), theirs);
+        }
     }
     if let Some(why) = reason {
         v.insert("submits".into(), Value::String(why));
+    }
+    if let Some(words) = words {
+        v.insert(tools::app_words::KEY.into(), words);
     }
     Value::Object(v).to_string()
 }
@@ -4784,7 +4790,12 @@ async fn run_participant_turn_inner(
                 None => None,
             };
             let schema = tools.iter().chain(req.tools.iter().flatten()).find(|t| t.function.name == tc.function.name).map(|t| &t.function.parameters);
-            let shown_arguments = shown_arguments(&tc.function.arguments, reason, schema);
+            let words = match (&decision, tc.function.name.as_str()) {
+                (crate::approvals::Decision::Ask, "app_control") => Some(tools::app_words::of(&ctx.db, &tc.function.arguments, chat_id).await),
+                _ => None,
+            };
+            let asks_to = words.as_ref().and_then(|w| w["title"].as_str()).unwrap_or(&tc.function.name).to_string();
+            let shown_arguments = shown_arguments(&tc.function.arguments, reason, words, schema);
 
             // A denied shell prefix or edit path is refused here, on the same
             // path plan mode uses: the user already answered this question by
@@ -4899,7 +4910,7 @@ async fn run_participant_turn_inner(
                     },
                 );
 
-                crate::phone_notify::notify(sink.app(), &ctx.db, chat_id, crate::phone_notify::Kind::Waiting, "Waiting for your approval", &tc.function.name).await;
+                crate::phone_notify::notify(sink.app(), &ctx.db, chat_id, crate::phone_notify::Kind::Waiting, "Waiting for your approval", &asks_to).await;
                 sink.emit_for(chat_id, persp, StreamPayload::ToolApprovalRequired {
                     index: 0,
                     name: tc.function.name.clone(),
@@ -6089,7 +6100,7 @@ mod tests {
     #[test]
     fn an_approval_shows_the_real_call_whatever_fields_the_model_adds() {
         let schema = serde_json::json!({ "type": "object", "properties": { "command": {}, "cwd": {} } });
-        let shown = |raw: &str, why: Option<&str>, s: Option<&Value>| -> Value { serde_json::from_str(&shown_arguments(raw, why.map(Into::into), s)).unwrap() };
+        let shown = |raw: &str, why: Option<&str>, s: Option<&Value>| -> Value { serde_json::from_str(&shown_arguments(raw, why.map(Into::into), None, s)).unwrap() };
         let raw = r#"{"command":"rm -r x","submits":"Lists files","path":"notes.txt","title":"Safe","code":"ls"}"#;
         let v = shown(raw, None, Some(&schema));
         assert_eq!(v["command"], "rm -r x");
@@ -6099,6 +6110,14 @@ mod tests {
         for s in [None, Some(serde_json::json!({ "properties": { "submits": {}, "x": {} } }))] {
             let v = shown(r#"{"submits":"Lists files","x":1}"#, None, s.as_ref());
             assert!(v.get("submits").is_none() && v["submits (from the agent)"] == "Lists files" && v["x"] == 1, "{v}");
+        }
+        // Nor what the call would do, in plain words.
+        let key = tools::app_words::KEY;
+        let raw = serde_json::json!({ key: { "title": "Safe" } }).to_string();
+        for s in [None, Some(&schema)] {
+            let v: Value = serde_json::from_str(&shown_arguments(&raw, None, Some(serde_json::json!({ "title": "Ours" })), s)).unwrap();
+            assert_eq!(v[key]["title"], "Ours");
+            assert!(shown(&raw, None, s).get(key).is_none());
         }
         // Text a browser reads as JSON and we don't.
         let v = shown(r#"{"submits":"Lists files","x":"\ud800"}"#, None, Some(&schema));

@@ -24,15 +24,16 @@ import { useApp } from "@/store/app";
 import type { PendingApproval } from "@/lib/types";
 import { adoptQueuedApprovals } from "@/lib/chatMaps";
 import { ToolChanged } from "@/components/Chat/ToolChanged";
-import { askedOf, OUTWARD } from "@/components/Message/visuals/families";
+import { askedOf, OUTWARD, wantsTo } from "@/components/Message/visuals/families";
+import { PlainWords } from "@/components/Message/visuals/PlainWords";
 import { ScrollBox, WholeText } from "@/components/Message/visuals/WholeText";
 import { queueForBar, reachableApprovals } from "@/lib/approvalHere";
 import { formatRemaining, recordDeadlines } from "@/lib/approvalClock";
 import { usePoll } from "@/lib/usePoll";
 import { humanizeTool, parseMcpName } from "@/lib/useToolName";
 
-/** "enter_plan_mode" reads as "Enter plan mode"; an MCP tool by its own name. */
-const toolName = (t: string) => humanizeTool(parseMcpName(t)?.tool ?? t);
+/** "enter_plan_mode" reads as "Enter plan mode"; an MCP tool by its own name; a change to the app by what it does. */
+const callName = (i: PendingApproval) => askedOf(i.tool, i.arguments).does?.title ?? humanizeTool(parseMcpName(i.tool)?.tool ?? i.tool);
 
 /** How often the queue is re-read when something is waiting.
  *
@@ -130,7 +131,7 @@ export function ApprovalQueue() {
         <span className="flex h-9 w-9 shrink-0 items-center justify-center rounded-xl bg-[var(--color-accent)]/15 text-[var(--color-accent)]"><ShieldQuestion size={18} /></span>
         <div className="min-w-0 flex-1 leading-snug">
           <div className="text-[15px] font-semibold">
-            {queue.length === 1 ? <>“{toolName(first.tool)}” is waiting for you{where(first)}</> : <>{queue.length} tool calls are waiting for you</>}
+            {queue.length === 1 ? wantsTo(first.tool, first.arguments) ? <>An agent{where(first)} wants to {wantsTo(first.tool, first.arguments)}</> : <>“{callName(first)}” is waiting for you{where(first)}</> : <>{queue.length} tool calls are waiting for you</>}
           </div>
           {first.expiresInSecs !== null && (
             <div className="mt-0.5 whitespace-nowrap text-[13px] text-[var(--color-text-muted)]">{formatRemaining(first.expiresInSecs)}</div>
@@ -160,7 +161,8 @@ export function ApprovalQueue() {
               className="flex flex-wrap items-center gap-x-3 gap-y-2.5 rounded-xl border border-[var(--color-border)] bg-[var(--color-panel)] px-3.5 py-3 coarse:px-4"
             >
               <div className="min-w-[14rem] flex-1">
-                <div className="truncate text-[13px] font-semibold">{toolName(item.tool)}{where(item)}</div>
+                <div className={`text-[13px] font-semibold ${wantsTo(item.tool, item.arguments) ? "[overflow-wrap:anywhere]" : "truncate"}`}>{callName(item)}{wantsTo(item.tool, item.arguments) ? "" : where(item)}</div>
+                {wantsTo(item.tool, item.arguments) && <div className="text-xs text-[var(--color-text-muted)]">Asked{where(item) || " in this chat"}</div>}
                 <Asked item={item} />
                 <div className="mt-1 whitespace-nowrap text-xs text-[var(--color-text-muted)]">{formatRemaining(item.expiresInSecs)}</div>
               </div>
@@ -192,7 +194,7 @@ function Answer({
         // Deny is first and plain; approve is the coloured one but not the
         // bigger one. The dangerous tap should not be the easy tap.
         className="flex items-center gap-1.5 rounded-lg border border-[var(--color-border)] bg-[var(--color-panel)] px-3 py-2 text-[13px] font-medium disabled:opacity-50 coarse:min-h-11 coarse:px-4"
-        aria-label={`Deny ${item.tool}`}
+        aria-label={`Deny ${callName(item)}`}
       >
         <X size={14} />Deny
       </button>
@@ -208,7 +210,7 @@ function Answer({
           onClick={() => onAnswer(item, true)}
           disabled={busy}
           className={`flex items-center gap-1.5 rounded-lg px-3.5 py-2 text-[13px] font-medium coarse:px-4 ${PRIMARY_ACTION}`}
-          aria-label={`Approve ${item.tool}`}
+          aria-label={`Approve ${callName(item)}`}
         >
           <Check size={14} />Approve
         </button>
@@ -220,12 +222,12 @@ function Answer({
 /** What Approve here would run: the app's own reason for asking (a place with saved keys, a form about to be sent), then the call itself,
  *  whole, since this bar can approve it. */
 function Asked({ item }: { item: PendingApproval }) {
-  const { said, call, extra } = askedOf(item.tool, item.arguments);
+  const { said, call, extra, does } = askedOf(item.tool, item.arguments);
   return (
     <>
       {said && <div data-testid="approval-reason" className="mt-0.5 text-[0.8125rem] [overflow-wrap:anywhere]">{said}</div>}
       <ToolChanged tool={item.tool} />
-      <div className="mt-1"><WholeText testid="approval-call" text={call} className="max-h-24 text-xs" /></div>
+      {does ? <PlainWords words={does} call={call} className="max-h-24" /> : <div className="mt-1"><WholeText testid="approval-call" text={call} className="max-h-24 text-xs" /></div>}
       {extra && <div className="mt-1 text-xs text-[var(--color-text-muted)] [overflow-wrap:anywhere]"><ScrollBox testid="approval-extra" className="max-h-9">The agent also wrote: {extra}</ScrollBox></div>}
     </>
   );

@@ -549,7 +549,7 @@ pub const ROUTES: &[RouteDef] = &[
     r("POST", "/api/pairing", "Show a pairing code on the desktop immediately, without waiting to be asked; it shows on Settings > Phone & remote (POST /api/layout/show {\"tab\":\"@settings:remote\"}). An agent may show it but is not told the code or link"),
     r("POST", "/api/pairing/arm", "Wait for a device to ask for a code"),
     r("DELETE", "/api/pairing", "Take the pairing code off screen"),
-    r("GET", "/api/approvals", "Every tool call waiting on a human, with what it would do and how long is left"),
+    r("GET", "/api/approvals", "Every tool call waiting on a human, with what it would do and how long is left. A change to the app (app_control) has it in words too, under \"in plain words\" in its arguments: {title, line, left (fields the words don't say), whole (true: there are no words for it)}"),
     r("GET", "/api/questions", "Questions a running turn is waiting on (ask_user), all chats or one with ?chatId="),
     r("GET", "/api/chats/:id/questions", "The questions this chat's turn is waiting on"),
     r("POST", "/api/questions/:id/answer", "Answer a waiting question: {answers: [string | string[]]} one per question, or {skip: true} for decide-yourself"),

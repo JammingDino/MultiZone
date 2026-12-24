@@ -9,6 +9,7 @@ import { lockRoot } from "@/lib/chatLock";
 import { getZoneIcon } from "@/lib/zoneIcons";
 import { useZoneById } from "@/lib/zoneById";
 import { humanizeTool, parseMcpName } from "@/lib/useToolName";
+import { wantsTo } from "@/components/Message/visuals/families";
 import { openEverything } from "@/lib/everything";
 import { openConnections } from "@/lib/connections";
 import { openGoals } from "@/components/Goals/openGoals";
@@ -112,13 +113,15 @@ export function useHomeFeed(on: boolean) {
   return { all, goals, ready };
 }
 
-/** "npm test" for a command, the tool's own name otherwise. */
+/** What a call wants to do: "run npm test" for a command, the app's own words for a change to it, "run" and the tool's name otherwise. */
 function toolPhrase(name: string, args: string): string {
+  const does = wantsTo(name, args);
+  if (does) return does;
   try {
     const a = JSON.parse(args);
-    if (typeof a?.command === "string" && a.command.length < 80) return a.command;
+    if (typeof a?.command === "string" && a.command.length < 80) return `run ${a.command}`;
   } catch { /* not JSON: the name will do */ }
-  return humanizeTool(parseMcpName(name)?.tool ?? name).toLowerCase();
+  return "run " + humanizeTool(parseMcpName(name)?.tool ?? name).toLowerCase();
 }
 
 export function openRow(r: HomeRow, where: "here" | "right" | "tab" = "here") {

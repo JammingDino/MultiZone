@@ -191,7 +191,7 @@ pub async fn provider_input(db: &SqlitePool, p: &mut ProviderInput) -> AppResult
         if kept {
             if key.is_some() && !same_address(&p.base_url, &old.base_url) {
                 return bad(format!(
-                    "nothing was saved: the API key stored for \"{}\" was given for {} and does not move to a new address by itself. Send the new address with its own apiKey (\"\" for none), or ask the user to change the address in Settings → Providers",
+                    "nothing was saved: the API key stored for \"{}\" was given for {}. It does not move to a new address by itself. Send the new address with its own apiKey (\"\" for none), or ask the user to change the address in Settings → Providers",
                     old.name, mask_url(&old.base_url)
                 ));
             }
@@ -259,7 +259,7 @@ pub async fn mcp_input(db: &SqlitePool, s: &mut McpServerInput) -> AppResult<()>
         let varied = env_kept && object(env.as_deref()).iter().any(|(k, v)| had.get(k) != Some(v));
         if (moved || varied) && (env_kept || headers_kept) {
             return bad(format!(
-                "nothing was saved: \"{}\" has stored env or header values, and they do not go to a new command or address, or beside a new or changed variable, by themselves. Send env and headers with their real values (\"{{}}\" for none), or ask the user to make this change in Settings → MCP",
+                "nothing was saved: \"{}\" has stored env or header values. They do not go to a new command or address by themselves, nor beside a new or changed variable. Send env and headers with their real values (\"{{}}\" for none), or ask the user to make this change in Settings → MCP",
                 old.name
             ));
         }
@@ -390,8 +390,8 @@ impl Place {
         let fence = crate::api::routes::fence(config["shell_sandbox"].as_str(), app["shellSandbox"].as_str());
         let words = format!(
             "{} {}",
-            zone.as_ref().map_or("without a zone".into(), |z| format!("on zone {}", z.name)),
-            project.as_ref().map_or("outside every project".into(), |(name, _)| format!("in project {name}"))
+            zone.as_ref().map_or("no zone".into(), |z| format!("zone “{}”", z.name)),
+            project.as_ref().map_or("outside every project".into(), |(name, _)| format!("in project “{name}”"))
         );
         Ok(Rules {
             fence,
@@ -416,7 +416,7 @@ struct Rules {
     secrets: Vec<String>,
     /// The longest answer; none: no limit.
     max_tokens: Option<i64>,
-    /// The place: "on zone Lead in project Garden".
+    /// The place: "zone “Lead” in project “Garden”".
     words: String,
 }
 
@@ -437,14 +437,14 @@ impl Rules {
         out
     }
 
-    /// [`looser`](Self::looser) in words, for work that itself goes there: its answers get no longer either. (A helper's length is its own.)
+    /// [`looser`](Self::looser) in short sentences ("it …. It …"), for work that itself goes there: its answers get no longer either. (A helper's length is its own.)
     fn loosened(&self, to: &Rules, app: &Value) -> Option<String> {
-        let mut out: Vec<String> = self.looser(to, app).into_iter().map(|(what, _)| format!("it {what}")).collect();
+        let mut out: Vec<String> = self.looser(to, app).into_iter().map(|(what, _)| what).collect();
         if raises(self.max_tokens, to.max_tokens) {
             let new = to.max_tokens.map_or("no limit".into(), |n| format!("a limit of {n} tokens"));
-            out.push(format!("it has {new} on the length of an answer, not {} tokens", self.max_tokens.unwrap_or_default()));
+            out.push(format!("has {new} on the length of an answer, not {} tokens", self.max_tokens.unwrap_or_default()));
         }
-        (!out.is_empty()).then(|| out.join("; "))
+        (!out.is_empty()).then(|| format!("it {}", out.join(". It ")))
     }
 }
 
@@ -464,8 +464,8 @@ async fn rules_kept(db: &SqlitePool, from: &Place, to: &Place) -> AppResult<()> 
     let (here, there) = (from.rules(db, &app).await?, to.rules(db, &app).await?);
     if let Some(what) = here.loosened(&there, &app) {
         return bad(format!(
-            "nothing was saved or started: the rules {} are looser than {}: {what}. Working under looser rules is the user's to choose. Keep to a zone and project with rules as strict, or ask the user to do it",
-            there.words, here.words
+            "nothing was saved or started: the rules there are looser. It would go from {} to {}. There, {what}. Only the user can choose looser rules. Keep to a zone and project with rules as strict, or ask the user to do it",
+            here.words, there.words
         ));
     }
     Ok(())
@@ -533,7 +533,7 @@ async fn inside_cap(db: &SqlitePool, agent: &FromAgent, old: &crate::triggers::R
     }
     match crate::triggers::caps(db, &mine).await?.first() {
         Some(c) => bad(format!(
-            "nothing was saved: this chat works for \"{}\", which has a daily spend cap, and \"{}\" is outside it. Make a new schedule for this (it counts towards that cap), send enabled false, or leave the change to the user",
+            "nothing was saved: this chat works for \"{}\", which has a daily spend cap. \"{}\" is outside that cap. Make a new schedule for this (it counts towards the cap), send enabled false, or leave the change to the user",
             c.name, old.name
         )),
         None => Ok(()),
@@ -557,7 +557,7 @@ pub async fn run_filed(db: &SqlitePool, agent: &FromAgent, run: &crate::schedule
     }
     // Turning an automation on is the user's, and one with steps is more than what this shows and changes of it.
     if old.is_some_and(|o| !o.enabled) && !steps.is_empty() && run.enabled != Some(false) {
-        return bad("nothing was saved: this one was given steps and is turned off, and turning it on is the user's, in Settings → Automations. Send enabled false to change it as it is".into());
+        return bad("nothing was saved: this one was given steps and is turned off. Turning it on is the user's, in Settings → Automations. Send enabled false to change it as it is".into());
     }
     let here = Place::of_agent(db, agent).await?;
     let chat = run.chat_id.as_deref().filter(|_| run.target.as_deref() == Some("chat"));
@@ -614,7 +614,7 @@ pub async fn snapshots_switched(db: &SqlitePool, new: Option<&str>) -> AppResult
         let was = there.rules(db, &now).await?;
         if let Some(what) = was.loosened(&there.rules(db, &then).await?, &now) {
             return bad(format!(
-                "nothing was saved: with zoneSnapshots \"{}\" older chats {} would be under looser rules than now: {what}. Switching it is the user's to do, in Settings → Chat (Freeze each chat's zone)",
+                "nothing was saved: with zoneSnapshots \"{}\", older chats on {} would be under looser rules than now. There, {what}. Only the user can switch it, in Settings → Chat (Freeze each chat's zone)",
                 if keeps_zones(&then) { "keep" } else { "live" },
                 was.words
             ));
@@ -850,7 +850,7 @@ pub async fn trigger_input(db: &SqlitePool, agent: &FromAgent, t: &TriggerInput)
                 return bad(format!("nothing was saved: \"{}\" is turned on and has no steps yet. Send enabled false with them; turning it on again is the user's, in Settings → Automations", old.name));
             }
             if waits(&old.steps()) && shape(&old.steps()) != shape(&steps) {
-                return bad(format!("nothing was saved: \"{}\" is turned on and waits for the user's yes at a step. While it is on, send its steps in the same order with the same ids and questions (what a step is told may change), or send enabled false; turning it on again is the user's", old.name));
+                return bad(format!("nothing was saved: \"{}\" is turned on and waits for the user's yes at a step. While it is on, send its steps in the same order, with the same ids and questions. What a step is told may change. Or send enabled false: turning it on again is the user's", old.name));
             }
         }
         if old.config()["waitForPlan"] == true && t.config.as_ref().is_none_or(|c| c["waitForPlan"] != true) {
@@ -1028,7 +1028,7 @@ mod tests {
             }
         }
         let e = chat_moved(&db, "c-strict", None).await.unwrap_err().to_string();
-        assert!(e.contains("nothing was saved") && e.contains("without a zone outside every project are looser than without a zone in project S") && e.contains("ask the user"), "{e}");
+        assert!(e.contains("nothing was saved") && e.contains("It would go from no zone in project “S” to no zone outside every project") && e.contains("ask the user"), "{e}");
         assert!(work_filed(&db, &by("c-tight"), Some("plain"), None).await.unwrap_err().to_string().contains("1000 tokens now"));
 
         let run = |v: Value| serde_json::from_value::<crate::schedule::ScheduleInput>(v).unwrap();
@@ -1112,7 +1112,7 @@ mod tests {
             }
         }
         let e = chat_rezoned(&db, "a", "free").await.unwrap_err().to_string();
-        assert!(e.contains("on zone Free outside every project are looser than on zone Asks") && e.contains("ask the user"), "{e}");
+        assert!(e.contains("from zone “Asks” outside every project to zone “Free” outside every project") && e.contains("ask the user"), "{e}");
         let f = helper_named(&db, &by("a"), "free").await.unwrap().unwrap();
         assert_eq!((&f.why[..], f.refuses_less), ("“Free”, which may do more than “Asks”: it asks less before it may use the web", false));
         assert!(helper_named(&db, &by("a"), "open").await.unwrap().unwrap().refuses_less, "out of the sandbox");
@@ -1261,7 +1261,7 @@ mod tests {
         let f = helper_named(&db, &by("lead"), "keys").await.unwrap().unwrap();
         assert_eq!((&f.why[..], f.refuses_less), ("“Keys”, which may do more than “Lead”: it may use the saved secrets “DEPLOY”, “MAIL”", true));
         let e = chat_rezoned(&db, "reads", "lead").await.unwrap_err().to_string();
-        assert!(e.contains("on zone Lead outside every project are looser than on zone Reads outside every project: it may change things, not only read them") && e.contains("ask the user"), "{e}");
+        assert!(e.contains("It would go from zone “Reads” outside every project to zone “Lead” outside every project. There, it may change things, not only read them") && e.contains("ask the user"), "{e}");
         assert!(chat_rezoned(&db, "short", "lead").await.unwrap_err().to_string().contains("no limit on the length of an answer, not 1000 tokens"));
         assert!(chat_smart(&db, "lead").await.is_err() && fallback_kept(&db, "lead", Some("keys")).await.is_err() && zone_deleted(&db, "reads").await.is_err());
         assert!(chat_models(&db, "keys").await.is_ok());
@@ -1324,7 +1324,7 @@ mod tests {
         begin("c").await;
         kept("keep").await;
         let e = snapshots_switched(&db, None).await.unwrap_err().to_string();
-        assert!(e.contains("chats on zone Z") && e.contains("it may change things") && e.contains("Settings → Chat"), "{e}");
+        assert!(e.contains("chats on zone “Z”") && e.contains("it may change things") && e.contains("Settings → Chat"), "{e}");
     }
 
     /// Resumed by an agent, a goal keeps its cap or gets a lower one.

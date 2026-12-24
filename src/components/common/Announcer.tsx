@@ -1,3 +1,4 @@
+import { wantsTo } from "@/components/Message/visuals/families";
 import { useEffect, useRef, useState } from "react";
 import { useApp } from "@/store/app";
 import { useReported } from "@/lib/reportError";
@@ -20,7 +21,10 @@ export function Announcer() {
     const approval = grew(s.pendingApprovalByChat, was.pendingApprovalByChat);
     const question = grew(s.questionsByChat, was.questionsByChat);
     const id = s.activeChatId;
-    if (approval) setText(`${name(approval)} needs your approval to use ${s.pendingApprovalByChat[approval].at(-1)!.name}`);
+    if (approval) {
+      const a = s.pendingApprovalByChat[approval].at(-1)!;
+      setText(`${name(approval)} needs your approval to ${wantsTo(a.name, a.arguments) ?? `use ${a.name}`}`);
+    }
     else if (question) setText(`${name(question)} has a question for you`);
     else if (id && was.streamingByChat[id] && !s.streamingByChat[id]) {
       // A stop is written down a moment after the words end.

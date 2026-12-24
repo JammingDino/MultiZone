@@ -50,6 +50,7 @@ import {
 } from "@/components/Message/visuals/IntentVisual";
 import { ToolChanged } from "./ToolChanged";
 import { askedOf, variablesOf } from "@/components/Message/visuals/families";
+import { PlainWords } from "@/components/Message/visuals/PlainWords";
 import { ScrollBox } from "@/components/Message/visuals/WholeText";
 import { HomeScreen } from "./HomeScreen";
 import { getZoneIcon } from "@/lib/zoneIcons";
@@ -984,6 +985,7 @@ function ToolApprovalBanner({
   } catch { /* leave as-is */ }
 
   const asked = askedOf(toolName, toolArguments);
+  const question = asked.does ? `${asked.does.title}?` : `Allow ${shownTool.label}?`;
   const hunkCount = diff?.hunks.length ?? 0;
   const partial = hunkCount > 0 && taken.size < hunkCount;
 
@@ -1049,11 +1051,11 @@ function ToolApprovalBanner({
   return (
     // On a phone (a landscape one is ~390px tall) the card is compact, so the
     // conversation it asks about stays in view above it.
-    <div {...(approvalKey ? { [APPROVAL_ATTR]: approvalKey } : {})} role="group" aria-label={`Allow ${shownTool.label}?`} tabIndex={-1} className="rounded-xl border border-[var(--color-accent)]/40 bg-[var(--color-panel)] p-4 narrow:p-3">
+    <div {...(approvalKey ? { [APPROVAL_ATTR]: approvalKey } : {})} role="group" aria-label={question} tabIndex={-1} className="rounded-xl border border-[var(--color-accent)]/40 bg-[var(--color-panel)] p-4 narrow:p-3">
           <div className="mb-3 flex items-center gap-3 narrow:mb-2">
             <span className="flex h-9 w-9 shrink-0 items-center justify-center rounded-xl bg-[var(--color-accent)]/15 text-[var(--color-accent)]"><ShieldAlert size={18} /></span>
             <div className="min-w-0 flex-1 leading-snug">
-              <div className="truncate text-[0.9375rem] font-semibold">Allow {shownTool.label}?</div>
+              <div className={`text-[0.9375rem] font-semibold ${asked.does ? "[overflow-wrap:anywhere]" : "truncate"}`}>{question}</div>
               <div className="text-[0.8125rem] text-[var(--color-text-muted)]">
                 <ApprovalWait clockKey={clockKey} zoneName={zoneName} />
               </div>
@@ -1091,7 +1093,8 @@ function ToolApprovalBanner({
               <>
               {/* No changed lines to show (too big, binary, or an edit that will not match): the reason, then the call itself. */}
               {diff && <DiffView diff={diff} />}
-              <IntentVisual name={toolName} args={(({ submits: _said, "other fields": _other, "submits (from the agent)": _theirs, ...rest }) => rest)(parsedArgs ?? {})} />
+              {asked.does ? <PlainWords words={asked.does} call={asked.call} className="max-h-60 narrow:max-h-none" />
+              : <IntentVisual name={toolName} args={(({ submits: _said, "other fields": _other, "submits (from the agent)": _theirs, ...rest }) => rest)(parsedArgs ?? {})} />}
               </>
             )}
           </ScrollBox>
@@ -1117,12 +1120,12 @@ function ToolApprovalBanner({
             >
               Deny
             </button>
-            <button
+            {!asked.does && <button
               onClick={() => setShowArgs((v) => !v)}
               className="ml-auto rounded-lg px-2 text-xs coarse:min-h-11 text-[var(--color-text-muted)] hover:text-[var(--color-text)]"
             >
               {showArgs ? "Hide" : "Show"} raw arguments
-            </button>
+            </button>}
           </div>
 
           {/* Answer this one, or answer every command like it (0.14.3). The

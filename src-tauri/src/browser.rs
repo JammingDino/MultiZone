@@ -1076,11 +1076,21 @@ fn key_act(key: &str) -> Option<Act> {
 
 /// A page's own words, for the card: no quote marks to close ours with, nothing unseen or right-to-left.
 fn clean(text: &str) -> String {
-    let odd = |c: char| c.is_control() || matches!(c, '"' | '“' | '”' | '„' | '«' | '»' | '\u{ad}' | '\u{61c}' | '\u{180e}' | '\u{200b}'..='\u{200f}' | '\u{2028}'..='\u{202e}' | '\u{2060}'..='\u{206f}' | '\u{feff}' | '\u{e0000}'..='\u{e007f}');
+    clean_to(text, 60, &['"', '“', '”', '„', '«', '»'])
+}
+
+/// Text that isn't the app's, on one line, at most `most` characters, without `marks` (what we quote it with) and what can't be seen
+/// or turns the text round it about (the page's `plainly` spells the same ones out).
+pub(crate) fn clean_to(text: &str, most: usize, marks: &[char]) -> String {
+    let odd = |c: char| {
+        c.is_control() || marks.contains(&c)
+            || matches!(c, '\u{ad}' | '\u{34f}' | '\u{61c}' | '\u{115f}' | '\u{1160}' | '\u{17b4}' | '\u{17b5}' | '\u{180b}'..='\u{180f}' | '\u{200b}'..='\u{200f}' | '\u{2028}'..='\u{202e}'
+                | '\u{2060}'..='\u{206f}' | '\u{3164}' | '\u{fe00}'..='\u{fe0e}' | '\u{feff}' | '\u{ffa0}' | '\u{fff0}'..='\u{fffb}' | '\u{e0000}'..='\u{e0fff}')
+    };
     let kept: String = text.chars().map(|c| if c.is_whitespace() { ' ' } else { c }).filter(|c| !odd(*c)).collect();
     let kept = kept.split_whitespace().collect::<Vec<_>>().join(" ");
-    if kept.chars().count() > 60 {
-        kept.chars().take(59).chain(['…']).collect()
+    if kept.chars().count() > most {
+        kept.chars().take(most - 1).chain(['…']).collect()
     } else {
         kept
     }
