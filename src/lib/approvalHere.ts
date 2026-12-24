@@ -34,12 +34,33 @@ export function reachable(el: Element, doc: Document = document): boolean {
   return probes.every(([x, y]) => { const hit = doc.elementFromPoint(x, y); return !!hit && el.contains(hit); });
 }
 
+/** Whether the top of `el` can be seen: the rest may be off the screen, or behind the bar's own push. */
+export function glimpsed(el: Element, doc: Document = document): boolean {
+  const r = el.getBoundingClientRect();
+  if (r.width < 40 || r.height < 20) return false;
+  const hit = doc.elementFromPoint(r.left + r.width / 2, r.top + 8);
+  return !!hit && el.contains(hit);
+}
+
+/**
+ * The approvals the bar leaves to their cards. `before`: the ones glimpsed at the last look, which this brings up to date.
+ * A card that has just come into sight counts for one look even when it isn't all there: the bar may be what pushes it off a small
+ * screen, and would then never go. Without the bar, the next look says how it really is.
+ */
+export function approvalsHere(before: Set<string>, doc: Document = document): Set<string> {
+  const here = reachableApprovals(doc), seen = reachableApprovals(doc, glimpsed);
+  for (const k of seen) if (!before.has(k)) here.add(k);
+  before.clear();
+  for (const k of [...seen, ...here]) before.add(k);
+  return here;
+}
+
 /** Keys of the approvals whose chat card is reachable now. */
-export function reachableApprovals(doc: Document = document): Set<string> {
+export function reachableApprovals(doc: Document = document, test = reachable): Set<string> {
   const out = new Set<string>();
   for (const el of doc.querySelectorAll(`[${APPROVAL_ATTR}]`)) {
     const keys = el.getAttribute(APPROVAL_ATTR);
-    if (keys && reachable(el, doc)) for (const k of keys.split("\n")) out.add(k);
+    if (keys && test(el, doc)) for (const k of keys.split("\n")) out.add(k);
   }
   return out;
 }

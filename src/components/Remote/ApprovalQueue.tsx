@@ -16,7 +16,7 @@
  */
 
 import { focusBack } from "@/lib/keyboard";
-import { useCallback, useEffect, useState } from "react";
+import { useCallback, useEffect, useLayoutEffect, useRef, useState } from "react";
 import { Check, ChevronDown, ChevronUp, ShieldQuestion, X } from "lucide-react";
 import { PRIMARY_ACTION } from "@/lib/chrome";
 import * as api from "@/lib/tauri";
@@ -29,7 +29,7 @@ import { ToolChanged } from "@/components/Chat/ToolChanged";
 import { askedOf, OUTWARD, wantsTo } from "@/components/Message/visuals/families";
 import { PlainWords } from "@/components/Message/visuals/PlainWords";
 import { ScrollBox, WholeText } from "@/components/Message/visuals/WholeText";
-import { queueForBar, reachableApprovals } from "@/lib/approvalHere";
+import { approvalsHere, queueForBar } from "@/lib/approvalHere";
 import { formatRemaining, recordDeadlines } from "@/lib/approvalClock";
 import { usePoll } from "@/lib/usePoll";
 import { humanizeTool, parseMcpName } from "@/lib/useToolName";
@@ -81,10 +81,12 @@ export function ApprovalQueue() {
     void refresh();
   }, [refresh]);
 
-  const look = useCallback(() => setHere([...reachableApprovals()].sort().join("\n")), []);
+  const glimpsed = useRef(new Set<string>());
+  const look = useCallback(() => setHere([...approvalsHere(glimpsed.current)].sort().join("\n")), []);
   // Checked against the page itself (hidden tab, covered or collapsed pane, a full-screen view): the layout can change with no event of ours.
-  useEffect(() => {
-    if (all.length === 0) return setHere("");
+  // Before the paint, so the bar doesn't flash over a card that is in sight.
+  useLayoutEffect(() => {
+    if (all.length === 0) { glimpsed.current.clear(); return setHere(""); }
     look();
     window.addEventListener("resize", look);
     return () => window.removeEventListener("resize", look);
@@ -130,7 +132,7 @@ export function ApprovalQueue() {
 
   return (
     <div data-approval-queue="" role="region" aria-label="Waiting for your approval" className="border-b border-[var(--color-accent)]/30 bg-[var(--color-accent)]/10">
-      <div className="flex items-center gap-3 px-4 py-3 coarse:py-3.5">
+      <div className="flex flex-wrap items-center gap-x-3 gap-y-2 px-4 py-3 coarse:py-3.5">
         <span className="flex h-9 w-9 shrink-0 items-center justify-center rounded-xl bg-[var(--color-accent)]/15 text-[var(--color-accent)]"><ShieldQuestion size={18} /></span>
         <div className="min-w-0 flex-1 leading-snug">
           <div className="text-[15px] font-semibold">
@@ -150,11 +152,10 @@ export function ApprovalQueue() {
             {expanded ? <ChevronUp size={16} /> : <ChevronDown size={16} />}
           </button>
         ) : (
-          <Answer item={first} busy={answering === first.key} onAnswer={answer} />
+          <Answer item={first} busy={answering === first.key} onAnswer={answer} className="narrow:order-last" />
         )}
+        {queue.length === 1 && <div className="basis-full pl-12 narrow:pl-0"><Asked item={first} /></div>}
       </div>
-
-      {queue.length === 1 && <div className="-mt-1 pb-3 pl-16 pr-4 narrow:pl-4"><Asked item={first} /></div>}
 
       {expanded && (
         <div className="flex flex-col gap-2 px-4 pb-4 coarse:gap-2.5">
@@ -182,15 +183,17 @@ function Answer({
   item,
   busy,
   onAnswer,
+  className = "",
 }: {
   item: PendingApproval;
   busy: boolean;
   onAnswer: (item: PendingApproval, approved: boolean) => void;
+  className?: string;
 }) {
   // A draft, comment or label is approved where its whole text is shown: the chat's card.
   const outward = OUTWARD.includes(item.tool);
   return (
-    <div className="flex shrink-0 gap-2">
+    <div className={`flex shrink-0 gap-2 ${className}`}>
       <button
         onClick={() => onAnswer(item, false)}
         disabled={busy}
