@@ -111,7 +111,7 @@ async fn patch(dir: &Path, of: &[&str]) -> AppResult<String> {
     let (mut odd, mut file) = (BTreeSet::new(), None);
     for line in all.split_inclusive(|b| *b == b'\n') {
         if line.starts_with(b"diff --git ") {
-            file = std::str::from_utf8(line).ok().and_then(named).map(String::from);
+            file = std::str::from_utf8(line).ok().and_then(named);
         }
         if std::str::from_utf8(line).is_err() {
             odd.insert(file.clone().ok_or_else(cannot)?);
@@ -126,8 +126,38 @@ async fn patch(dir: &Path, of: &[&str]) -> AppResult<String> {
 }
 
 /// The file a patch's `diff --git a/x b/x` line is about.
-fn named(line: &str) -> Option<&str> {
-    let both = line.trim_end_matches(['\r', '\n']).strip_prefix("diff --git a/")?;
+fn named(line: &str) -> Option<String> {
+    let both = line.trim_end_matches(['\r', '\n']).strip_prefix("diff --git ")?;
+    match both.strip_prefix("\"a/") {
+        Some(quoted) => unquoted(quoted),
+        None => plainly(both.strip_prefix("a/")?).map(String::from),
+    }
+}
+
+/// A name with a quote, a backslash or a control character in it, as git writes it: up to its closing quote.
+fn unquoted(quoted: &str) -> Option<String> {
+    let mut out = Vec::new();
+    let mut rest = quoted.bytes();
+    loop {
+        out.push(match rest.next()? {
+            b'"' => return String::from_utf8(out).ok(),
+            b'\\' => match rest.next()? {
+                b'a' => 7,
+                b'b' => 8,
+                b't' => b'\t',
+                b'n' => b'\n',
+                b'v' => 11,
+                b'f' => 12,
+                b'r' => b'\r',
+                d @ b'0'..=b'3' => (d - b'0') * 64 + (rest.next()? & 7) * 8 + (rest.next()? & 7),
+                c => c,
+            },
+            c => c,
+        });
+    }
+}
+
+fn plainly(both: &str) -> Option<&str> {
     // The same name twice, which may itself have a ` b/` in it.
     let (a, b) = both.split_at_checked(both.len().saturating_sub(3) / 2)?;
     b.strip_prefix(" b/").filter(|b| *b == a).or_else(|| Some(both.split_once(" b/")?.1))
@@ -291,12 +321,16 @@ pub struct DiffStat {
 
 pub fn diff_stat(patch: &str) -> DiffStat {
     let mut s = DiffStat::default();
+    let mut lines = false; // past a file's own `---` and `+++`
     for line in patch.lines() {
         if let Some(file) = named(line) {
-            s.files.push(file.to_string());
-        } else if line.starts_with('+') && !line.starts_with("+++") {
+            s.files.push(file);
+            lines = false;
+        } else if line.starts_with("@@") {
+            lines = true;
+        } else if lines && line.starts_with('+') {
             s.added += 1;
-        } else if line.starts_with('-') && !line.starts_with("---") {
+        } else if lines && line.starts_with('-') {
             s.removed += 1;
         }
     }
@@ -309,7 +343,7 @@ pub fn only_files(patch: &str, paths: &[String]) -> String {
     let mut keep = false;
     for chunk in patch.split_inclusive('\n') {
         if let Some(file) = named(chunk) {
-            keep = paths.iter().any(|p| p == file);
+            keep = paths.contains(&file);
         }
         if keep {
             out.push_str(chunk);
@@ -375,11 +409,25 @@ pub async fn run_tests(dir: &Path, command: &str, limit: Duration, zone_config: 
     #[cfg(unix)]
     crate::util::children::track(pid);
     let (out, err) = (child.stdout.take(), child.stderr.take());
-    let output = std::pin::pin!(async { tokio::join!(read_run(out), read_run(err), child.wait()) });
     let mut tree = crate::util::children::Tree(pid);
-    match tokio::time::timeout(limit, output).await {
-        Ok(((mut failing, out), (more, err), Ok(status))) => {
-            tree.0 = None;
+    let (mut said, mut more) = (Said::default(), Said::default());
+    let (ended, over) = tokio::sync::oneshot::channel();
+    let whole = async { tokio::join!(read_run(out, &mut said), read_run(err, &mut more)) };
+    // What it left running in the background can hold its output open: then the run is over all the same, and that goes too.
+    let held = async { over.await.is_ok().then_some(tokio::time::sleep(HELD_OPEN))?.await; Some(()) };
+    let output = async {
+        tokio::join!(
+            async { let status = child.wait().await; let _ = ended.send(()); status },
+            async { tokio::select! { biased; _ = whole => true, Some(()) = held => false } },
+        )
+    };
+    let output = tokio::time::timeout(limit, output).await;
+    match output {
+        Ok((Ok(status), closed)) => {
+            if closed {
+                tree.0 = None;
+            }
+            let ((mut failing, out), (more, err)) = (said.all(), more.all());
             failing.extend(more);
             let text = out + &err;
             let code = status.code().unwrap_or(-1);
@@ -394,18 +442,33 @@ pub async fn run_tests(dir: &Path, command: &str, limit: Duration, zone_config: 
             }
             TestRun { exit_code: Some(code), failing, tail: said }
         }
-        Ok((_, _, Err(e))) => TestRun { exit_code: Some(-1), tail: e.to_string(), ..Default::default() },
+        Ok((Err(e), _)) => TestRun { exit_code: Some(-1), tail: e.to_string(), ..Default::default() },
         Err(_) => TestRun { exit_code: None, tail: format!("stopped after {} s", limit.as_secs()), ..Default::default() },
     }
 }
 
-/// What a test run writes, up to its end: the failing tests it names, and its last part. A test that loops may write without end.
-async fn read_run(pipe: Option<impl tokio::io::AsyncRead + Unpin>) -> (BTreeSet<String>, String) {
+/// How long a test run's output may stay open once the command has ended.
+const HELD_OPEN: Duration = Duration::from_secs(2);
+
+/// What a test run wrote so far: the failing tests named in what is no longer held, and its last part.
+#[derive(Default)]
+struct Said(BTreeSet<String>, Vec<u8>);
+
+impl Said {
+    /// The failing tests it names, and its last part.
+    fn all(self) -> (BTreeSet<String>, String) {
+        let (mut failing, text) = (self.0, String::from_utf8_lossy(&self.1).into_owned());
+        failing.extend(failing_tests(&text));
+        (failing, text)
+    }
+}
+
+/// Read a test run's output to its end. A test that loops may write without end.
+async fn read_run(pipe: Option<impl tokio::io::AsyncRead + Unpin>, Said(failing, text): &mut Said) {
     use tokio::io::AsyncReadExt;
     const KEEP: usize = 1 << 20;
-    let (mut failing, mut text) = (BTreeSet::new(), Vec::new());
-    let Some(mut pipe) = pipe else { return Default::default() };
-    while pipe.read_buf(&mut text).await.is_ok_and(|n| n > 0) {
+    let Some(mut pipe) = pipe else { return };
+    while pipe.read_buf(text).await.is_ok_and(|n| n > 0) {
         if text.len() > 4 * KEEP {
             let cut = text.len() - KEEP;
             let cut = text[..cut].iter().rposition(|b| *b == b'\n').map_or(cut, |n| n + 1);
@@ -413,9 +476,6 @@ async fn read_run(pipe: Option<impl tokio::io::AsyncRead + Unpin>) -> (BTreeSet<
             text.drain(..cut);
         }
     }
-    let text = String::from_utf8_lossy(&text).into_owned();
-    failing.extend(failing_tests(&text));
-    (failing, text)
 }
 
 fn tail(text: &str, lines: usize) -> String {
@@ -801,7 +861,9 @@ collected 12 items";
     #[tokio::test]
     async fn what_a_looping_test_writes_is_not_all_held() {
         let out = [&b"test a::b ... FAILED\n"[..], &b"round and round\n".repeat(1 << 20)].concat();
-        let (failing, text) = read_run(Some(&out[..])).await;
+        let mut said = Said::default();
+        read_run(Some(&out[..]), &mut said).await;
+        let (failing, text) = said.all();
         assert!(failing.contains("a::b") && text.len() <= 5 << 20 && text.ends_with("round and round\n"), "{}", text.len());
     }
 
@@ -847,6 +909,26 @@ collected 12 items";
             tokio::time::sleep(Duration::from_secs(4)).await;
             assert!(!late.exists(), "stopped: {stopped}");
         }
+    }
+
+    /// A server the tests leave in the background keeps the output open: the run ends with the command all the same.
+    #[cfg(unix)]
+    #[tokio::test]
+    async fn a_test_command_that_leaves_something_running_ends_when_it_does() {
+        let t = tempfile::tempdir().unwrap();
+        let started = std::time::Instant::now();
+        let r = run_tests(t.path(), "(sleep 6; echo x > late.txt) & echo '--- FAIL: TestX (0.1s)'; exit 1", Duration::from_secs(20), &Value::Null).await;
+        assert!(started.elapsed() < Duration::from_secs(5), "{:?}", started.elapsed());
+        assert_eq!((r.exit_code, r.failing.into_iter().collect::<Vec<_>>()), (Some(1), vec!["TestX".to_string()]));
+        tokio::time::sleep(Duration::from_millis(6500).saturating_sub(started.elapsed())).await;
+        assert!(!t.path().join("late.txt").exists(), "it is still at work in the copy");
+    }
+
+    #[test]
+    fn lines_that_look_like_a_patchs_own_are_counted() {
+        let patch = "diff --git a/q.sql b/q.sql\n--- a/q.sql\n+++ b/q.sql\n@@ -1,2 +1,2 @@\n--- a note\n-x\n+++ y\n+z\n";
+        let s = diff_stat(patch);
+        assert_eq!((s.added, s.removed, s.files.len()), (2, 2, 1));
     }
 
     #[tokio::test]

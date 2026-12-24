@@ -288,7 +288,7 @@ pub async fn delete(db: &SqlitePool, key: &str) -> AppResult<()> {
 async fn recorded(db: &SqlitePool, key: &str) -> bool {
     let has = |sql: &'static str, id: String| async move { sqlx::query_scalar::<_, i64>(sql).bind(id).fetch_optional(db).await.ok().flatten().is_some() };
     if let Some(name) = key.strip_prefix("user_secret:") {
-        crate::secrets::names(db).await.iter().any(|n| n == name)
+        crate::secrets::names(db).await.map_or(true, |all| all.iter().any(|n| n == name))
     } else if let Some(board) = key.strip_prefix("joined-board:") {
         has("SELECT 1 FROM joined_boards WHERE board_id = ?1 AND ended_at IS NULL", board.into()).await
     } else if let Some(id) = key.strip_prefix("trigger:").and_then(|k| k.strip_suffix(":imap")) {

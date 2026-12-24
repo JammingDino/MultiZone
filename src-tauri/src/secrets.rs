@@ -65,9 +65,10 @@ fn check_value(v: &str) -> AppResult<String> {
     Ok(v.to_string())
 }
 
-pub async fn names(db: &SqlitePool) -> Vec<String> {
-    let raw: Option<String> = sqlx::query_scalar("SELECT value FROM settings WHERE key = ?1").bind(NAMES_KEY).fetch_optional(db).await.ok().flatten();
-    raw.and_then(|r| serde_json::from_str(&r).ok()).unwrap_or_default()
+/// An error is not "none saved": the next save would write the list without the others.
+pub async fn names(db: &SqlitePool) -> AppResult<Vec<String>> {
+    let raw: Option<String> = sqlx::query_scalar("SELECT value FROM settings WHERE key = ?1").bind(NAMES_KEY).fetch_optional(db).await?;
+    Ok(raw.map(|r| serde_json::from_str(&r)).transpose()?.unwrap_or_default())
 }
 
 /// Held from reading the names to writing them back: two changes at once would lose one's.
@@ -88,8 +89,8 @@ pub async fn add(db: &SqlitePool, name: &str, value: &str) -> AppResult<Vec<Stri
     let name = normalise_name(name)?;
     let value = check_value(value)?;
     let _one = CHANGING.lock().await;
+    let mut all = names(db).await?;
     crate::secret_store::set(db, &store_key(&name), &value).await?;
-    let mut all = names(db).await;
     if !all.contains(&name) {
         all.push(name);
         all.sort();
@@ -102,29 +103,31 @@ pub async fn add(db: &SqlitePool, name: &str, value: &str) -> AppResult<Vec<Stri
 pub async fn update(db: &SqlitePool, name: &str, rename: Option<&str>, value: Option<&str>) -> AppResult<Vec<String>> {
     let name = normalise_name(name)?;
     let _one = CHANGING.lock().await;
-    let mut all = names(db).await;
+    let mut all = names(db).await?;
     if !all.contains(&name) {
         return Err(AppError::NotFound(format!("no secret named {name}")));
     }
-    if let Some(v) = value {
-        crate::secret_store::set(db, &store_key(&name), &check_value(v)?).await?;
-        reload(db).await;
-    }
+    // Both looked at before either is done: a refused rename changes nothing.
+    let value = value.map(check_value).transpose()?;
+    let rename = rename.map(normalise_name).transpose()?.filter(|to| *to != name);
     if let Some(to) = rename {
-        let to = normalise_name(to)?;
-        if to != name {
-            if all.contains(&to) {
-                return Err(AppError::Invalid(format!("there is already a secret named {to}")));
-            }
-            let v = crate::secret_store::get(db, &store_key(&name)).await?.ok_or_else(|| AppError::Invalid(format!("{name} has no value any more: give it a new one first")))?;
-            crate::secret_store::set(db, &store_key(&to), &v).await?;
-            crate::secret_store::delete(db, &store_key(&name)).await?;
-            all.retain(|n| n != &name);
-            all.push(to.clone());
-            all.sort();
-            save_names(db, &all).await?;
-            rewrite_zone_lists(db, &name, Some(&to)).await?;
+        if all.contains(&to) {
+            return Err(AppError::Invalid(format!("there is already a secret named {to}")));
         }
+        let v = match value {
+            Some(v) => v,
+            None => crate::secret_store::get(db, &store_key(&name)).await?.ok_or_else(|| AppError::Invalid(format!("{name} has no value any more: give it a new one first")))?,
+        };
+        crate::secret_store::set(db, &store_key(&to), &v).await?;
+        crate::secret_store::delete(db, &store_key(&name)).await?;
+        all.retain(|n| n != &name);
+        all.push(to.clone());
+        all.sort();
+        save_names(db, &all).await?;
+        rewrite_zone_lists(db, &name, Some(&to)).await?;
+    } else if let Some(v) = value {
+        crate::secret_store::set(db, &store_key(&name), &v).await?;
+        reload(db).await;
     }
     Ok(all)
 }
@@ -132,8 +135,8 @@ pub async fn update(db: &SqlitePool, name: &str, rename: Option<&str>, value: Op
 pub async fn remove(db: &SqlitePool, name: &str) -> AppResult<Vec<String>> {
     let name = normalise_name(name)?;
     let _one = CHANGING.lock().await;
+    let mut all = names(db).await?;
     crate::secret_store::delete(db, &store_key(&name)).await?;
-    let mut all = names(db).await;
     all.retain(|n| n != &name);
     save_names(db, &all).await?;
     // Else a later secret of the same name would inherit the old one's zones.
@@ -199,7 +202,7 @@ pub async fn keep_zone_list(db: &SqlitePool, zone_id: &str, tool_config: Option<
 pub async fn prompt_line(db: &SqlitePool, tool_config: &str) -> Option<String> {
     let zone: Value = serde_json::from_str(tool_config).unwrap_or(Value::Null);
     let ok = allowed(&zone);
-    let usable: Vec<String> = names(db).await.into_iter().filter(|n| ok.contains(n)).collect();
+    let usable: Vec<String> = names(db).await.unwrap_or_default().into_iter().filter(|n| ok.contains(n)).collect();
     if usable.is_empty() {
         return None;
     }
@@ -224,23 +227,36 @@ pub fn substitutes(tool: &str) -> bool {
 #[derive(Default)]
 pub struct Loaded {
     values: Vec<(String, String)>,
-    /// Saved, but not readable now: name and why.
+    /// Saved, but not readable now: name and why. No name: the list itself, so it may be any.
     unread: Vec<(String, String)>,
     /// (text to hide, its placeholder), longest first so a value inside another's encoding goes last.
     variants: Vec<(String, String)>,
 }
 
 static CACHE: RwLock<Option<Arc<Loaded>>> = RwLock::new(None);
+/// Every value since the app started, those of now first: a terminal opened before one changed still holds the old one.
+static EVER: RwLock<Option<Arc<Loaded>>> = RwLock::new(None);
 
-/// The values as last loaded, for output read on a task of its own (a terminal's reader).
+/// What a terminal's output must not show ([`EVER`]), for its reader, on a task of its own.
 pub fn current() -> Arc<Loaded> {
-    CACHE.read().ok().and_then(|c| c.clone()).unwrap_or_default()
+    EVER.read().ok().and_then(|c| c.clone()).unwrap_or_default()
+}
+
+fn keep(l: Arc<Loaded>) {
+    if let Ok(mut ever) = EVER.write() {
+        let mut values = l.values.clone();
+        values.extend(ever.iter().flat_map(|e| &e.values).filter(|v| !l.values.contains(v)).cloned());
+        *ever = Some(Arc::new(Loaded::from_values(values)));
+    }
+    if let Ok(mut c) = CACHE.write() {
+        *c = Some(l);
+    }
 }
 
 #[cfg(test)]
 pub fn set_current(values: &[(&str, &str)]) {
     let values = values.iter().map(|(n, v)| (n.to_string(), v.to_string())).collect();
-    *CACHE.write().unwrap() = Some(Arc::new(Loaded::from_values(values)));
+    keep(Arc::new(Loaded::from_values(values)));
 }
 
 /// encodeURIComponent's set: everything but A-Z a-z 0-9 - _ . ! ~ * ' ( ).
@@ -326,7 +342,13 @@ pub async fn loaded(db: &SqlitePool) -> Arc<Loaded> {
 /// Read every value again. Called when one changes; the old set hides until the new one is in.
 async fn reload(db: &SqlitePool) -> Arc<Loaded> {
     let (mut values, mut unread) = (Vec::new(), Vec::new());
-    for n in names(db).await {
+    let names = names(db).await.unwrap_or_else(|e| {
+        // The old set goes on hiding, and the next call looks again.
+        values = CACHE.read().ok().and_then(|c| c.as_ref().map(|l| l.values.clone())).unwrap_or_default();
+        unread.push((String::new(), e.to_string()));
+        Vec::new()
+    });
+    for n in names {
         match crate::secret_store::get(db, &store_key(&n)).await {
             Ok(Some(v)) => values.push((n, v)),
             Ok(None) => {}
@@ -335,9 +357,7 @@ async fn reload(db: &SqlitePool) -> Arc<Loaded> {
     }
     let l = Arc::new(Loaded { unread, ..Loaded::from_values(values) });
     if !cfg!(test) {
-        if let Ok(mut c) = CACHE.write() {
-            *c = Some(l.clone());
-        }
+        keep(l.clone());
     }
     l
 }
@@ -354,7 +374,7 @@ impl Stream {
         Stream { set, held: String::new() }
     }
 
-    /// [`Self::push`] with the values as they are now: a long-lived stream outlives changes to them.
+    /// [`Self::push`] with the values up to now: a long-lived stream outlives changes to them.
     pub fn push_current(&mut self, chunk: &str) -> String {
         self.set = current();
         self.push(chunk)
@@ -411,7 +431,7 @@ pub fn prepare(set: &Loaded, tool: &str, arguments: &str, allowed: &[String], gu
         return refuse("Saved secrets are never filled in for a guest's message in a shared chat, so this didn't run. Do it without the secret, or ask the host.".into());
     }
     for n in &wanted {
-        let unread = set.unread.iter().find(|(u, _)| u == n);
+        let unread = set.unread.iter().find(|(u, _)| u == n || u.is_empty());
         if set.value(n).is_none() && unread.is_none() {
             let have: Vec<&str> = set.values.iter().map(|(n, _)| n.as_str()).filter(|n| allowed.iter().any(|a| a == n)).collect();
             return refuse(format!(
@@ -424,7 +444,7 @@ pub fn prepare(set: &Loaded, tool: &str, arguments: &str, allowed: &[String], gu
                 "This zone isn't allowed to use the secret {n}, so this didn't run. The user can allow it in the zone's settings, under Secrets."
             ));
         }
-        if let Some((_, why)) = unread {
+        if let Some((_, why)) = unread.filter(|_| set.value(n).is_none()) {
             return refuse(format!("The secret {n} is saved but couldn't be read, so this didn't run. Tell the user: {why}"));
         }
     }
@@ -617,14 +637,14 @@ mod tests {
         assert!(!settings.contains("s3cret-value"), "settings hold names only");
         sqlx::query("INSERT INTO zones (id, name, model, tool_config, created_at, updated_at) VALUES ('z', 'Z', 'm', '{\"secrets\":[\"DEMO\"]}', 0, 0)").execute(&db).await.unwrap();
         update(&db, "DEMO", Some("renamed"), None).await.unwrap();
-        assert_eq!(names(&db).await, vec!["RENAMED".to_string()]);
+        assert_eq!(names(&db).await.unwrap(), vec!["RENAMED".to_string()]);
         assert_eq!(loaded(&db).await.value("RENAMED"), Some("s3cret-value"));
         let tc: String = sqlx::query_scalar("SELECT tool_config FROM zones WHERE id = 'z'").fetch_one(&db).await.unwrap();
         assert!(tc.contains("RENAMED") && !tc.contains("\"DEMO\""), "{tc}");
         remove(&db, "RENAMED").await.unwrap();
         let tc: String = sqlx::query_scalar("SELECT tool_config FROM zones WHERE id = 'z'").fetch_one(&db).await.unwrap();
         assert!(!tc.contains("RENAMED"), "a deleted secret leaves every zone's list");
-        assert!(names(&db).await.is_empty());
+        assert!(names(&db).await.unwrap().is_empty());
         assert!(loaded(&db).await.is_empty());
     }
 
@@ -638,7 +658,7 @@ mod tests {
             let f = keychain(mood, &[("user_secret:DEMO", "s3cret-value")]);
             assert!(update(&db, "DEMO", Some("OTHER"), None).await.is_err());
             assert_eq!((f.holds("user_secret:DEMO").as_deref(), f.holds("user_secret:OTHER")), (Some("s3cret-value"), None));
-            assert_eq!(names(&db).await, ["DEMO"]);
+            assert_eq!(names(&db).await.unwrap(), ["DEMO"]);
             let said = prepare(&*loaded(&db).await, "bash", r#"{"command":"echo <secret:DEMO>"}"#, &["DEMO".into()], false).unwrap_err();
             assert!(said.contains("DEMO is saved but couldn't be read") && !said.contains("no saved secret"), "{said}");
             f.mood(Mood::Refuses);
@@ -653,6 +673,33 @@ mod tests {
         assert_eq!((f.holds("user_secret:DEMO"), f.holds("user_secret:OTHER").as_deref()), (None, Some("a-new-value")));
     }
 
+    /// The list there but unreadable (here: stored as bytes), which is not the same as no list.
+    #[tokio::test]
+    async fn a_list_that_cant_be_read_is_not_written_over() {
+        let db = db().await;
+        add(&db, "ONE", "value-one").await.unwrap();
+        sqlx::query("UPDATE settings SET value = CAST(value AS BLOB) WHERE key = ?1").bind(NAMES_KEY).execute(&db).await.unwrap();
+        assert!(add(&db, "TWO", "value-two").await.is_err());
+        assert!(remove(&db, "ONE").await.is_err());
+        let said = prepare(&*loaded(&db).await, "bash", r#"{"command":"<secret:ONE>"}"#, &["ONE".into()], false).unwrap_err();
+        assert!(said.contains("couldn't be read") && !said.contains("no saved secret"), "{said}");
+        sqlx::query("UPDATE settings SET value = CAST(value AS TEXT) WHERE key = ?1").bind(NAMES_KEY).execute(&db).await.unwrap();
+        assert_eq!(loaded(&db).await.values, [("ONE".to_string(), "value-one".to_string())]);
+    }
+
+    #[tokio::test]
+    async fn a_refused_rename_leaves_the_value_sent_with_it_unsaved() {
+        let db = db().await;
+        add(&db, "ONE", "value-one").await.unwrap();
+        add(&db, "TWO", "value-two").await.unwrap();
+        for to in ["TWO", "not a name"] {
+            assert!(update(&db, "ONE", Some(to), Some("new-value")).await.is_err());
+            assert_eq!(loaded(&db).await.value("ONE"), Some("value-one"), "{to}");
+        }
+        update(&db, "ONE", Some("one"), Some("new-value")).await.unwrap();
+        assert_eq!(loaded(&db).await.value("ONE"), Some("new-value"), "the same name is no rename");
+    }
+
     async fn db() -> SqlitePool {
         let db = sqlx::sqlite::SqlitePoolOptions::new().max_connections(1).connect("sqlite::memory:").await.unwrap();
         crate::db::MIGRATOR.run(&db).await.unwrap();
@@ -664,10 +711,10 @@ mod tests {
         let db = db().await;
         let (a, b) = tokio::join!(add(&db, "ONE", "value-one"), add(&db, "TWO", "value-two"));
         (a.unwrap(), b.unwrap());
-        assert_eq!(names(&db).await, ["ONE", "TWO"]);
+        assert_eq!(names(&db).await.unwrap(), ["ONE", "TWO"]);
         let (a, b) = tokio::join!(update(&db, "ONE", Some("UNO"), None), add(&db, "THREE", "value-three"));
         (a.unwrap(), b.unwrap());
-        assert_eq!(names(&db).await, ["THREE", "TWO", "UNO"]);
+        assert_eq!(names(&db).await.unwrap(), ["THREE", "TWO", "UNO"]);
     }
 
     /// An open editor takes in a change it sees by `updated_at`; without that its next save puts the old list back.

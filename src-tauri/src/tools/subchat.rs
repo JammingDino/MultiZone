@@ -28,7 +28,7 @@
 
 use crate::api::credentials::Freer;
 use crate::approvals::Decision;
-use crate::commands::messages::{run_send_entry, EngineCtx, InputPart, StreamSink, TurnOverride};
+use crate::commands::messages::{run_send_entry, stops_so_far, EngineCtx, InputPart, StreamSink, TurnOverride};
 use crate::commands::{new_id, now_ts};
 use crate::error::AppResult;
 use crate::llm::types::{Tool, ToolFunction};
@@ -93,7 +93,7 @@ fn pending() -> &'static Mutex<HashMap<String, Pending>> {
 /// is stripped: the leader is the only one who can reach the user, and a
 /// sub-agent's question would otherwise wait on an answer nobody can give.
 fn agent_turn() -> TurnOverride {
-    TurnOverride { agent_driven: true, ..Default::default() }
+    TurnOverride { agent_driven: true, stops_before: Some(stops_so_far()), ..Default::default() }
 }
 
 /// A foreground sub-agent's turn, run as a task of its own and awaited. Stop
@@ -106,7 +106,8 @@ pub(crate) async fn run_turn_boxed(ctx: &EngineCtx, sink: &StreamSink, chat_id: 
 }
 
 /// [`run_turn_boxed`] with the caller's own override (a goal's worker: autonomous, its sandbox switch).
-pub(crate) async fn run_turn_boxed_as(ctx: &EngineCtx, sink: &StreamSink, chat_id: &str, parts: Vec<InputPart>, ov: TurnOverride) -> AppResult<()> {
+pub(crate) async fn run_turn_boxed_as(ctx: &EngineCtx, sink: &StreamSink, chat_id: &str, parts: Vec<InputPart>, mut ov: TurnOverride) -> AppResult<()> {
+    ov.stops_before.get_or_insert_with(stops_so_far); // before anything is awaited
     struct StopOnDrop(Option<(EngineCtx, tauri::AppHandle, String)>);
     impl Drop for StopOnDrop {
         fn drop(&mut self) {
@@ -879,8 +880,9 @@ fn start_background(
     let ctx = ctx.clone();
     let sink = sink.clone();
     let chat_id = subchat_id.to_string();
+    let mut ov = agent_turn(); // now: a Stop may come before the task has begun
     tokio::spawn(async move {
-        let (mut parts, mut ov) = (parts, agent_turn());
+        let mut parts = parts;
         loop {
             // The user may have started a turn of their own here meanwhile: this one would come straight back, over and over.
             while ctx.active_streams.read().await.contains_key(&chat_id) {
@@ -894,13 +896,14 @@ fn start_background(
                     RunState::Failed(e.to_string())
                 }
             };
+            let next_ov = agent_turn(); // before the queue is taken: a Stop later than that finds nothing in it to hold
             let settled = settle(&chat_id, state, &tx);
             crate::commands::pending::sync_chat(&ctx.db, &chat_id).await;
             match settled {
                 Some((next, asked, asks_first)) => {
                     keep_reply(&ctx.db, &chat_id, asked).await;
                     parts = next;
-                    ov = TurnOverride { asks_first, ..agent_turn() };
+                    ov = TurnOverride { asks_first, ..next_ov };
                 }
                 None => break,
             }
@@ -1628,6 +1631,17 @@ mod tests {
             lead_sent: vec![], earlier: vec![],
         });
         tx
+    }
+
+    /// Started by the lead's last tool call, after Stop had looked for what was running.
+    #[tokio::test]
+    async fn a_sub_agent_started_while_stop_is_at_work_is_stopped_too() {
+        use crate::commands::messages::{stop_turns, stopped_since};
+        let asked = stops_so_far();
+        let _tx = register("late-child"); // under "lead"
+        let mut targets = vec!["lead".to_string()];
+        stop_turns(&Default::default(), &mut targets).await;
+        assert!(targets.contains(&"late-child".to_string()) && stopped_since("late-child", asked), "{targets:?}");
     }
 
     /// 4 Dec: a lead's message to a sub-agent still working reaches it, instead of

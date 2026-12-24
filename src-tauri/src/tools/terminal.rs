@@ -1554,6 +1554,12 @@ mod tests {
         ui_write(&db, "csec", &old.id, value, true).await.unwrap();
         let r = ui_read(&db, "csec", &old.id, Some(0), Some(10_000)).await.unwrap();
         assert_eq!(r.output.trim(), "got <secret:TERM_TOK>");
+        // Changed while a terminal holds the old value, which it prints only now.
+        let held = ui_start(&db, "csec", Some(format!("x={value}; read y; echo got $x $y")), Some("bash".into()), None, None).await.unwrap();
+        crate::secrets::set_current(&[("TERM_TOK", "tok-term-the-next-one")]);
+        ui_write(&db, "csec", &held.id, "tok-term-the-next-one", true).await.unwrap();
+        let r = ui_read(&db, "csec", &held.id, Some(0), Some(10_000)).await.unwrap();
+        assert_eq!(r.output.trim(), "got <secret:TERM_TOK> <secret:TERM_TOK>");
         let cmd = format!("echo this-is-padding-padding-pad {value}");
         let out = start(&json!({ "command": cmd, "shell": "bash", "until": "exit" }), &db, "csec", None, &json!({})).await.unwrap();
         ui_start(&db, "csec", Some("true".into()), Some("bash".into()), None, Some(format!("deploy {value}"))).await.unwrap();

@@ -264,6 +264,8 @@ pub struct TurnOverride {
     pub not_yours: bool,
     /// The queued messages this turn sends: held again if it fails before they are in the chat.
     pub from_queue: Vec<crate::commands::pending::Pending>,
+    /// For a turn asked for on a task of its own: [`stops_so_far`] at that moment. A Stop of its chat since then is for it.
+    pub stops_before: Option<u64>,
 }
 
 impl TurnOverride {
@@ -723,16 +725,7 @@ pub async fn cancel_chat(
             crate::commands::pending::mark_held(&db, &ids).await;
         }
     }
-    {
-        let map = active_streams.read().await;
-        for id in &targets {
-            if let Some(flag) = map.get(id) {
-                flag.store(true, Ordering::Relaxed);
-            }
-            // A Claude Code or Codex process parked on the bridge ends too (0.23.2).
-            crate::llm::cli::drop_runs(id);
-        }
-    }
+    stop_turns(active_streams, &mut targets).await;
     // Deny every pending tool approval for the cancelled chats — the primary
     // (keyed by chat id) and any perspective zones (keyed `chat_id::zone_id`) —
     // so no participant's loop is left blocked waiting on the user.
@@ -762,6 +755,41 @@ pub async fn cancel_chat(
             let _ = pending.responder.send(ApprovalAnswer::denied());
         }
     }
+}
+
+/// Tell the turns of `targets` to stop, one that is asked for and not yet begun too, and add to them the sub-agents those
+/// turns started meanwhile.
+pub(crate) async fn stop_turns(streams: &RwLock<HashMap<String, Arc<AtomicBool>>>, targets: &mut Vec<String>) {
+    let map = streams.read().await;
+    let mut at = 0;
+    while let Some(id) = targets.get(at).cloned() {
+        // Noted before the flag is looked for, and a turn looks here once its flag is there: one of the two sees the other.
+        {
+            let mut s = STOPS.lock().unwrap();
+            s.0 += 1;
+            let n = s.0;
+            s.1.insert(id.clone(), n);
+        }
+        if let Some(flag) = map.get(&id) {
+            flag.store(true, Ordering::Relaxed);
+        }
+        // A Claude Code or Codex process parked on the bridge ends too (0.23.2).
+        crate::llm::cli::drop_runs(&id);
+        let more: Vec<String> = crate::tools::subchat::running_children(&id).into_iter().filter(|c| !targets.contains(c)).collect();
+        targets.extend(more);
+        at += 1;
+    }
+}
+
+/// How many stops there have been, and at which one each chat was last told to.
+static STOPS: std::sync::LazyLock<std::sync::Mutex<(u64, HashMap<String, u64>)>> = std::sync::LazyLock::new(Default::default);
+
+pub(crate) fn stops_so_far() -> u64 {
+    STOPS.lock().unwrap().0
+}
+
+pub(crate) fn stopped_since(chat_id: &str, before: u64) -> bool {
+    STOPS.lock().unwrap().1.get(chat_id).is_some_and(|n| *n > before)
 }
 
 /// Rewrite a file-writing call's arguments to only the hunks the user took.
@@ -1229,6 +1257,13 @@ impl Held {
         }));
     }
 
+    /// A Stop from before this turn was there to hear it.
+    fn heeds(&self, stops_before: Option<u64>) {
+        if stops_before.is_some_and(|n| stopped_since(&self.chat_id, n)) {
+            self.cancel.store(true, Ordering::SeqCst);
+        }
+    }
+
     /// The turn is over. Returns whether Stop ended it.
     async fn end(self, ctx: &EngineCtx, sink: &StreamSink) -> bool {
         let stopped = self.cancel.load(Ordering::SeqCst);
@@ -1564,6 +1599,7 @@ pub async fn run_send_entry(
             }
         };
         held.tells(ctx, sink);
+        held.heeds(ov.stops_before);
         let cancel = held.cancel.clone();
         crate::keep_alive::sync(sink.app(), &ctx.active_streams).await;
         // With the chat claimed: the board's host may take long to answer, and only a claimed chat hears Stop.
@@ -6273,6 +6309,24 @@ mod tests {
         sqlx::query("INSERT INTO chats (id, title, created_at, updated_at) VALUES ('c1', 't', 0, 0)")
             .execute(&db).await.unwrap();
         assert!(require_chat(&db, "c1").await.is_ok());
+    }
+
+    /// A sub-agent's turn is asked for on a task of its own: a Stop in the moment before it has the chat is for it too.
+    #[tokio::test]
+    async fn a_stop_that_comes_before_a_turn_has_begun_stops_it() {
+        let streams: Streams = Default::default();
+        let asked = Some(stops_so_far());
+        stop_turns(&streams, &mut vec!["early-stop".to_string()]).await;
+        let held = take_turn(&streams, "early-stop").await.unwrap();
+        held.heeds(asked);
+        assert!(held.cancel.load(Ordering::SeqCst), "it runs on behind a stopped chat");
+        // One asked for after it, and another chat's, are not.
+        for (chat, asked) in [("early-stop", Some(stops_so_far())), ("early-other", asked), ("early-stop", None)] {
+            streams.write().await.clear();
+            let held = take_turn(&streams, chat).await.unwrap();
+            held.heeds(asked);
+            assert!(!held.cancel.load(Ordering::SeqCst), "{chat} {asked:?}");
+        }
     }
 
     /// Regenerate on two columns at once: the second is refused, and its answer is still there.

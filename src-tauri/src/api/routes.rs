@@ -6568,7 +6568,7 @@ pub async fn check_connection(State(st): State<ApiState>, Json(body): Json<Value
 }
 
 pub async fn list_secrets(State(st): State<ApiState>) -> ApiResult<Response> {
-    Ok(Json(crate::secrets::names(&app_state(&st).db).await).into_response())
+    Ok(Json(crate::secrets::names(&app_state(&st).db).await?).into_response())
 }
 
 pub async fn keychain_status() -> Json<crate::secret_store::Status> {

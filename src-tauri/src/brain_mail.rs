@@ -285,8 +285,9 @@ async fn fetch_gmail(db: &SqlitePool, http: &reqwest::Client, s: &Source) -> App
     let mut ids = Vec::new();
     let mut failed = Vec::new();
     for gid in listed.iter().filter(|g| !known.contains(*g)).take(BATCH) {
-        let raw = match crate::google::gmail_raw(db, http, gid).await {
-            Ok((raw, _)) => raw,
+        let raw = match crate::google::unless_deleted(crate::google::gmail_raw(db, http, gid).await) {
+            Ok(Some((raw, _))) => raw,
+            Ok(None) => continue,
             // One message Gmail won't give must not keep out every older one; several are Gmail itself.
             Err(e) => {
                 failed.push(e);

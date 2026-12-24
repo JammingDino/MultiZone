@@ -1230,7 +1230,7 @@ pub async fn pick_tool(args: &Value, ctx: &EngineCtx, sink: &StreamSink, zone_id
     }
     let limit = Duration::from_secs(run.test_timeout_secs.map_or(DEFAULT_TEST_SECS, |s| s.max(10) as u64));
     // A fix round and the review take minutes; a Stop in that time has already removed the copies.
-    let stopped = || refuse("The compete run was stopped while you were choosing, so nothing was applied. Tell the user.");
+    let stopped = || refuse(STOPPED);
     let mut rounds: Vec<&str> = Vec::new();
     if let Some(idea) = args.get("fix_round").and_then(Value::as_str).map(str::trim).filter(|s| !s.is_empty()) {
         let text = format!(
@@ -1244,7 +1244,7 @@ pub async fn pick_tool(args: &Value, ctx: &EngineCtx, sink: &StreamSink, zone_id
         return stopped();
     }
     if get(db, &run.id).await?.candidates.iter().any(|c| c.k == k && c.diff.trim().is_empty()) {
-        return refuse(&format!("Candidate {k} changed nothing, so there is nothing to apply. The run is still open: pick another, or stop."));
+        return refuse(&changed_nothing(k));
     }
     let mut review = None;
     if args.get("review").and_then(Value::as_bool) != Some(false) && budget_left(db, chat_id).await {
@@ -1266,27 +1266,10 @@ pub async fn pick_tool(args: &Value, ctx: &EngineCtx, sink: &StreamSink, zone_id
             Err(e) => json!({ "error": e.to_string() }),
         });
     }
-    let _one = PICKING.lock().await;
-    let run = get(db, &run.id).await?;
-    if run.status != "ranked" {
-        return stopped();
-    }
-    let c = run.candidates.iter().find(|c| c.k == k).cloned().unwrap_or_default();
-    let project = run.project_dir.clone().unwrap_or_default();
-    if let Err(e) = apply_diff(db, chat_id, turn_id, zone_id, &project, &c.diff, false).await {
-        return refuse(&format!(
-            "Candidate {k}'s change could not be applied to the project: {e}. The run is still open: pick another, or stop."
-        ));
-    }
-    sqlx::query("UPDATE compete_runs SET status = 'applied', winner = ?2, reason = ?3, review = ?4, updated_at = ?5 WHERE id = ?1")
-        .bind(&run.id)
-        .bind(k as i64)
-        .bind(reason)
-        .bind(review.as_ref().map(Value::to_string))
-        .bind(now_ts())
-        .execute(db)
-        .await?;
-    discard_copies(&run).await;
+    let c = match apply_pick(db, &run.id, k, turn_id, zone_id, reason, review.as_ref()).await? {
+        Ok(c) => c,
+        Err(why) => return refuse(&why),
+    };
     announce_id(sink.app(), db, &run.id).await;
     Ok(json!({
         "applied": true,
@@ -1299,6 +1282,39 @@ pub async fn pick_tool(args: &Value, ctx: &EngineCtx, sink: &StreamSink, zone_id
         "note": "Applied to the project as part of this turn. Your file tools are back.",
     })
     .to_string())
+}
+
+const STOPPED: &str = "The compete run was stopped while you were choosing, so nothing was applied. Tell the user.";
+
+fn changed_nothing(k: usize) -> String {
+    format!("Candidate {k} changed nothing, so there is nothing to apply. The run is still open: pick another, or stop.")
+}
+
+/// The lead's pick goes in, as its fix rounds left it. `Err` says why it doesn't: nothing is applied.
+async fn apply_pick(db: &SqlitePool, id: &str, k: usize, turn_id: &str, zone_id: Option<&str>, reason: &str, review: Option<&Value>) -> AppResult<Result<Candidate, String>> {
+    let _one = PICKING.lock().await;
+    let run = get(db, id).await?;
+    if run.status != "ranked" {
+        return Ok(Err(STOPPED.into()));
+    }
+    let c = run.candidates.iter().find(|c| c.k == k).cloned().unwrap_or_default();
+    if c.diff.trim().is_empty() {
+        return Ok(Err(changed_nothing(k)));
+    }
+    let project = run.project_dir.clone().unwrap_or_default();
+    if let Err(e) = apply_diff(db, &run.chat_id, turn_id, zone_id, &project, &c.diff, false).await {
+        return Ok(Err(format!("Candidate {k}'s change could not be applied to the project: {e}. The run is still open: pick another, or stop.")));
+    }
+    sqlx::query("UPDATE compete_runs SET status = 'applied', winner = ?2, reason = ?3, review = ?4, updated_at = ?5 WHERE id = ?1")
+        .bind(&run.id)
+        .bind(k as i64)
+        .bind(reason)
+        .bind(review.map(Value::to_string))
+        .bind(now_ts())
+        .execute(db)
+        .await?;
+    discard_copies(&run).await;
+    Ok(Ok(c))
 }
 
 /// The window's or the API's pick: a ranked run's candidate applied as it
@@ -1404,10 +1420,11 @@ pub async fn apply_diff(db: &SqlitePool, chat_id: &str, turn_id: &str, zone_id: 
         return Ok(Vec::new());
     }
     let files = super::diff_stat(patch).files;
-    for f in &files {
-        let args = json!({ "path": f });
-        if let Err(e) = crate::checkpoints::capture(db, chat_id, turn_id, zone_id, "write", &args, Some(project)).await {
-            tracing::warn!("checkpoint before applying {f}: {e}");
+    // To the letter: a name may begin or end with a space.
+    let targets: Vec<_> = files.iter().map(|f| (f.clone(), crate::checkpoints::key(&Path::new(project).join(f)))).collect();
+    for t in &targets {
+        if let Err(e) = crate::checkpoints::capture_files(db, chat_id, turn_id, zone_id, "write", std::slice::from_ref(t)).await {
+            tracing::warn!("checkpoint before applying {}: {e}", t.0);
         }
     }
     let call = ["apply", "--binary", "--whitespace=nowarn"];
@@ -1432,10 +1449,9 @@ pub async fn apply_diff(db: &SqlitePool, chat_id: &str, turn_id: &str, zone_id: 
     if !out.status.success() {
         return Err(AppError::Other(String::from_utf8_lossy(&out.stderr).trim().to_string()));
     }
-    for f in &files {
-        let args = json!({ "path": f });
-        if let Err(e) = crate::checkpoints::record_after(db, chat_id, turn_id, zone_id, "write", &args, Some(project)).await {
-            tracing::warn!("checkpoint after applying {f}: {e}");
+    for t in &targets {
+        if let Err(e) = crate::checkpoints::record_files(db, chat_id, turn_id, zone_id, std::slice::from_ref(t)).await {
+            tracing::warn!("checkpoint after applying {}: {e}", t.0);
         }
     }
     Ok(files)
@@ -1622,6 +1638,35 @@ mod tests {
         super::super::remove(&copy).await;
     }
 
+    /// Names git writes in quotes, or that begin and end with a space, are covered by Undo as any other.
+    #[cfg(unix)]
+    #[tokio::test]
+    async fn a_change_to_oddly_named_files_is_checkpointed_too() {
+        let store: &'static tempfile::TempDir = Box::leak(Box::new(tempfile::tempdir().unwrap()));
+        crate::checkpoints::set_store_root(store.path().join("store"));
+        let db = pool().await;
+        let project = tempfile::tempdir().unwrap();
+        let names = [" spaced ", "caf\u{e9} \"q\".txt", "say \"hi\".txt", "ta\tb.txt", "two\nlines.txt", "bell\u{7}\u{7f}.txt"];
+        let write = |dir: &Path, text: &str| names.iter().for_each(|n| std::fs::write(dir.join(n), text).unwrap());
+        write(project.path(), "old\n");
+        sh(project.path(), "git init -q && git config user.email t@t && git config user.name t && git add -A && git commit -qm i");
+        let root = tempfile::tempdir().unwrap();
+        let copy = super::super::isolate(project.path(), &root.path().join("1")).await.unwrap();
+        write(&copy.dir, "new\n");
+        let patch = super::super::diff(&copy).await.unwrap();
+        let stat = super::super::diff_stat(&patch);
+        assert_eq!((stat.files.iter().map(String::as_str).collect::<std::collections::BTreeSet<_>>(), stat.added, stat.removed), (names.into(), 6, 6));
+        apply_diff(&db, "lead", "odd", None, &project.path().to_string_lossy(), &patch, false).await.unwrap();
+        let kept: Vec<String> = sqlx::query_scalar("SELECT path FROM checkpoint_files WHERE existed = 1 AND before_hash IS NOT NULL").fetch_all(&db).await.unwrap();
+        for n in names {
+            let at = project.path().join(n);
+            assert_eq!(std::fs::read_to_string(&at).unwrap(), "new\n");
+            assert!(kept.iter().any(|k| Path::new(k) == at), "{n:?} is not in {kept:?}");
+        }
+        assert_eq!(super::super::only_files(&patch, &["two\nlines.txt".into()]).matches("diff --git").count(), 1);
+        super::super::remove(&copy).await;
+    }
+
     #[tokio::test]
     async fn stop_on_the_chat_ends_its_open_run_and_the_pick_is_offered_only_while_ranked() {
         let db = pool().await;
@@ -1752,6 +1797,9 @@ mod tests {
         assert!(repick(&db, &run.id, 9, None, false).await.is_err());
         let empty = repick(&db, &run.id, 3, None, false).await.unwrap_err().to_string();
         assert!(empty.contains("nothing to apply"), "{empty}");
+        // As after a fix round that took its whole change back.
+        let why = apply_pick(&db, &run.id, 3, "t", None, "r", None).await.unwrap().unwrap_err();
+        assert!(why.contains("nothing to apply"), "{why}");
         assert_eq!((get(&db, &run.id).await.unwrap().status.as_str(), read().as_str()), ("ranked", "a - b\n"), "still open for another pick");
         let r = repick(&db, &run.id, 1, None, false).await.unwrap();
         assert_eq!((r.status.as_str(), r.winner, r.reason.as_deref(), read().as_str()), ("applied", Some(1), Some("picked by the user"), "a + b\n"));

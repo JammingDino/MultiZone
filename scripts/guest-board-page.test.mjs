@@ -6,9 +6,12 @@ import { createServer } from "vite";
 
 const vite = await createServer({ server: { middlewareMode: true, hmr: false, ws: false }, appType: "custom", logLevel: "error", optimizeDeps: { noDiscovery: true } });
 after(() => vite.close());
-afterEach(() => Stream.all.forEach((s) => s.send("ended"))); // a page left open would go on into the next test
+const later = globalThis.setTimeout, waiting = new Set();
+/** A page that is gone does nothing more: one that waits to try its host again (5 s) would find the next page's, and draw on it. */
+const gone = () => { waiting.forEach(clearTimeout); waiting.clear(); };
+afterEach(() => { Stream.all.forEach((s) => s.send("ended")); gone(); });
 
-const sleep = (ms) => new Promise((ok) => setTimeout(ok, ms));
+const sleep = (ms) => new Promise((ok) => later(ok, ms));
 const until = async (what, why) => { for (let i = 0; i < 200; i++) { if (what()) return; await sleep(20); } assert.fail(why); };
 const store = () => { const m = new Map(); return { getItem: (k) => m.get(k) ?? null, setItem: (k, v) => void m.set(k, String(v)), removeItem: (k) => void m.delete(k) }; };
 class Heard { on = {}; addEventListener(n, f) { (this.on[n] ??= []).push(f); } removeEventListener() {} fire(n, e = {}) { for (const f of this.on[n] ?? []) f(e); } }
@@ -34,6 +37,8 @@ const line = (u, y = 0) => ({ t: "stroke", c: "ink", w: 3, u, p: [0, y, 0.5, 40,
 /** The page opened afresh. `kept`: this tab's and this browser's storage, for a reload. */
 async function open(h, { local = store(), session = store(), joined = true } = {}) {
   const els = new Map(), page = new Heard();
+  gone();
+  globalThis.setTimeout = (f, ms) => { const t = later(() => { waiting.delete(t); f(); }, ms); waiting.add(t); return t; };
   Stream.all = [];
   if (joined && !local.getItem("mz-guest-board")) local.setItem("mz-guest-board", JSON.stringify({ token: "t".repeat(32), code: "ABCD-EFGH-JKMN" }));
   const doc = { documentElement: new El("html"), body: new El("body"), fonts: { status: "loaded", ready: Promise.resolve() }, createElement: (t) => (t === "input" ? (page.picked = new El(t)) : new El(t)), getElementById: (id) => els.get(id) ?? (els.set(id, new El(id)), els.get(id)), addEventListener() {}, visibilityState: "visible" };
