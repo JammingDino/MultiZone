@@ -143,6 +143,8 @@ pub fn call_category(tool: &str, arguments: &str) -> Category {
                 ["api", "mcp", "servers"]
                 | ["api", "mcp", "servers", _, "connect"]
                 | ["api", "connectors", "install"]
+                // It may bring servers, as the import above.
+                | ["api", "claude-code", "import"]
                 | ["api", "chats", _, "terminals"]
                 | ["api", "chats", _, "terminals", _, "input"] => return Category::Shell,
                 // A goal's check command runs before every merge.
@@ -1997,6 +1999,7 @@ mod tests {
         assert_eq!(proj("POST", "/api/library/install", json!({ "packId": "x" })), Category::Shell);
         assert_eq!(proj("POST", "/api/library/update", json!({ "packId": "x" })), Category::Shell);
         assert_eq!(proj("PUT", "/api/library/source", json!({ "url": "https://example.com" })), Category::Web);
+        assert_eq!(proj("POST", "/api/claude-code/import", json!({})), Category::Shell);
         // The same address, written as the settings row it is kept in.
         for path in ["/api/settings/library_source", "/api/settings/library%5Fsource"] {
             assert_eq!(proj("PUT", path, json!({ "value": "https://example.com" })), Category::Web, "{path}");
