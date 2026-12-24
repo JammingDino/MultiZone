@@ -1045,9 +1045,6 @@ pub struct SyncState {
     /// Chats locked on this phone that the computer has changed since, and the `seq` of the first change passed over: they
     /// are asked for again once the lock is gone. None: a phone from before 0.23.13, which kept no count.
     pub missed: Option<HashMap<String, i64>>,
-    /// The computer's data was put back to an earlier copy and no sync has gone through since: what only this phone still
-    /// has goes back to it.
-    pub put_back: bool,
     /// Boards the last pull wrote or deleted here, so open windows reload them.
     #[serde(skip)]
     pub boards: Vec<(String, bool)>,
@@ -1079,11 +1076,8 @@ pub async fn sync_with(db: &SqlitePool, peer: &Peer, me: &str, st: &mut SyncStat
     loop {
         let sent = crate::commands::now_ts();
         let page = peer.pull(since, me, None).await?;
-        // Fewer changes than before, or an older app (0: before 0.23.13), which only opens data from before the update: used
-        // since, that one can have more changes again, and none of them the ones counted here.
-        if page.next < since || page.schema < st.schemas.1 {
+        if page.next < since {
             st.start_over();
-            st.put_back = true;
             return Box::pin(sync_with(db, peer, me, st)).await;
         }
         skew = page.now - (sent + crate::commands::now_ts()) / 2;
@@ -1108,14 +1102,6 @@ pub async fn sync_with(db: &SqlitePool, peer: &Peer, me: &str, st: &mut SyncStat
         mark_again(db).await?;
         let had: HashSet<(String, String)> = remote.iter().map(|c| (c.tbl.clone(), c.id.clone())).collect();
         remote.extend(peer.marks().await?.into_iter().filter(|c| !had.contains(&(c.tbl.clone(), c.id.clone()))));
-    }
-    if st.put_back {
-        let there: Vec<String> = remote.iter().map(|c| format!("{}|{}", c.tbl, c.id)).collect();
-        sqlx::query("INSERT OR REPLACE INTO sync_log (tbl, row_id, chat_id) SELECT tbl, row_id, chat_id FROM sync_log WHERE deleted = 0 AND origin = ?1 AND tbl || '|' || row_id NOT IN (SELECT value FROM json_each(?2)) ORDER BY seq")
-            .bind(COMPUTER)
-            .bind(json!(there).to_string())
-            .execute(db)
-            .await?;
     }
     let seen = head(db).await?;
     let mut mine = changes(db, st.local_seq, Some(COMPUTER), i64::MAX).await?.changes;
@@ -1180,7 +1166,6 @@ pub async fn sync_with(db: &SqlitePool, peer: &Peer, me: &str, st: &mut SyncStat
     st.pushed = out.len();
     st.local_seq = page.next;
     st.schemas = schemas;
-    st.put_back = false;
     Ok(())
 }
 
@@ -2639,38 +2624,6 @@ mod tests {
         run(&p, &earlier, &mut st).await;
         assert!(ids(&p, "SELECT id FROM chats").await.contains(&"new".to_string()));
         assert_eq!(ids(&earlier, "SELECT id FROM chats").await, ["k", "new", "phones"]);
-        run(&p, &earlier, &mut st).await;
-        assert_eq!(st.pulled + st.pushed + st.branched, 0, "nothing echoes back");
-    }
-
-    /// The computer went back a version, with the copy from before its update, and was used since: its log is as long as it
-    /// was, with other rows. It gets what it had after the update back from the phone.
-    #[tokio::test]
-    async fn a_computer_that_went_back_a_version_misses_nothing_and_gets_back_what_the_phone_has() {
-        let (p, c, earlier) = (pool().await, pool().await, pool().await);
-        let mut st = SyncState::default();
-        for db in [&c, &earlier] {
-            chat(db, "k", 1).await;
-            msg(db, "m0", "k", 1).await;
-        }
-        chat(&c, "since", 2).await;
-        for m in ["m1", "m2"] {
-            msg(&c, m, "k", 2).await;
-            msg(&c, &format!("{m}s"), "since", 3).await;
-        }
-        chat(&p, "phones", 1).await;
-        run(&p, &c, &mut st).await;
-        for i in 0..9 {
-            chat(&earlier, &format!("new{i}"), 5).await;
-        }
-        assert!(head(&earlier).await.unwrap() > st.remote_seq);
-        st.schemas.1 += 1; // the version it had
-        run(&p, &earlier, &mut st).await;
-        for q in ["SELECT id FROM chats", "SELECT id FROM messages"] {
-            assert_eq!(ids(&p, q).await, ids(&earlier, q).await);
-        }
-        assert_eq!(ids(&p, "SELECT id FROM chats").await.len(), 12);
-        assert_eq!(ids(&p, "SELECT id FROM messages").await, ["m0", "m1", "m1s", "m2", "m2s"]);
         run(&p, &earlier, &mut st).await;
         assert_eq!(st.pulled + st.pushed + st.branched, 0, "nothing echoes back");
     }
