@@ -636,6 +636,8 @@ pub async fn lock_root(db: &SqlitePool, chat_id: &str) -> Result<Option<String>,
 /// child holds may be encrypted under them.
 pub async fn hand_down(db: &SqlitePool, chat_id: &str) -> Result<(), sqlx::Error> {
     let Some(root) = lock_root(db, chat_id).await? else { return Ok(()) };
+    // What was remembered in it stays behind its lock only while it is here to be locked.
+    sqlx::query("DELETE FROM memories WHERE origin_chat_id = ?1").bind(chat_id).execute(db).await?;
     sqlx::query(
         "UPDATE chats SET (lock_kind, lock_hash, lock_public, lock_secret, lock_secret_app) =
                           (SELECT lock_kind, lock_hash, lock_public, lock_secret, lock_secret_app FROM chats WHERE id = ?1)

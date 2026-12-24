@@ -750,6 +750,22 @@ pub enum Overlap {
     Replaces,
 }
 
+/// The words a sentence says no to: the next content word after "not", "no", "never" or an "n't".
+fn negated(text: &str) -> HashSet<String> {
+    let text = text.to_lowercase().replace('’', "'");
+    let mut out = HashSet::new();
+    let mut no = false;
+    for t in text.split(|c: char| !(c.is_alphanumeric() || c == '\'')) {
+        if matches!(t, "not" | "no" | "never") || t.ends_with("n't") {
+            no = true;
+        } else if let Some(w) = words(t).pop().filter(|_| no) {
+            out.insert(w);
+            no = false;
+        }
+    }
+    out
+}
+
 /// Near-identical by content words: Jaccard ≥ 0.8, or one wholly contains the
 /// other (at three words or more, so "uses rust" doesn't swallow everything).
 pub fn overlap(new: &str, saved: &str) -> Overlap {
@@ -762,6 +778,13 @@ pub fn overlap(new: &str, saved: &str) -> Overlap {
         return Overlap::None;
     }
     let inter = a.intersection(&b).count();
+    // The same words turned round ("don't deploy on Fridays") is a correction: the newer one stands.
+    let (not_new, not_saved) = (negated(new), negated(saved));
+    let turned = not_new.iter().any(|w| b.contains(w) && !not_saved.contains(w))
+        || not_saved.iter().any(|w| a.contains(w) && !not_new.contains(w));
+    if turned && (inter == a.len().min(b.len()) && inter >= 2 || inter as f64 / a.union(&b).count() as f64 >= 0.8) {
+        return Overlap::Replaces;
+    }
     if inter == a.len() && a.len() >= 3 {
         return Overlap::Covered;
     }
@@ -1093,7 +1116,7 @@ pub async fn save(args: &Value, db: &SqlitePool, chat_id: &str) -> AppResult<Str
         }
     };
     let id = new_row(db, place, &content, (None, short_title.as_deref()), parent.as_deref(), user_stated, chat_id, now).await?;
-    let trimmed = trim(db, place).await?;
+    let trimmed = trim(db, place, &id).await?;
     let rows = scope_rows(db, place.0, place.1).await?;
     Ok(json!({
         "status": "ok",
@@ -1228,13 +1251,14 @@ async fn update(
 /// they can be put back before what sat under them) for the chat's Undo.
 /// Only among what this turn may see: a locked chat's memories are neither
 /// counted nor dropped (nor returned) from outside it.
-async fn trim(db: &SqlitePool, (scope, scope_id): (&str, Option<&str>)) -> AppResult<Vec<Memory>> {
+async fn trim(db: &SqlitePool, (scope, scope_id): (&str, Option<&str>), new: &str) -> AppResult<Vec<Memory>> {
     let hidden = crate::chat_lock::hidden_chats_json(db).await?;
     let facts = sqlx::query_as::<_, Memory>(&format!(
         "DELETE FROM memories
          WHERE scope = ?1
            AND ((?2 IS NULL AND scope_id IS NULL) OR scope_id = ?2)
            AND title IS NULL AND {vis}
+           AND id <> ?5 -- just saved: a scope full of the user's own must not drop it at once
            AND id NOT IN (
              SELECT id FROM memories
              WHERE scope = ?1 AND ((?2 IS NULL AND scope_id IS NULL) OR scope_id = ?2) AND title IS NULL AND {vis}
@@ -1247,6 +1271,7 @@ async fn trim(db: &SqlitePool, (scope, scope_id): (&str, Option<&str>)) -> AppRe
     .bind(scope_id)
     .bind(scope_limit(db).await)
     .bind(&hidden)
+    .bind(new)
     .fetch_all(db)
     .await?;
     if facts.iter().all(|m| m.parent_id.is_none()) {
@@ -1476,6 +1501,26 @@ mod tests {
 
     async fn save_json(db: &SqlitePool, chat: &str, args: Value) -> Value {
         serde_json::from_str(&save(&args, db, chat).await.unwrap()).unwrap()
+    }
+
+    #[tokio::test]
+    async fn a_full_scope_does_not_drop_the_fact_just_saved() {
+        let db = pool().await;
+        sqlx::query("INSERT INTO settings (key, value) VALUES ('app_settings', '{\"memoryScopeLimit\":2}') ON CONFLICT(key) DO UPDATE SET value = excluded.value")
+            .execute(&db).await.unwrap();
+        for text in ["Coffee is taken black", "Standups happen Monday mornings"] {
+            save_json(&db, "c1", json!({ "content": text, "user_stated": true })).await;
+        }
+        let kept = save_json(&db, "c1", json!({ "content": "Deploys go through staging first" })).await;
+        let there: bool = sqlx::query_scalar("SELECT EXISTS(SELECT 1 FROM memories WHERE id = ?1)").bind(kept["id"].as_str().unwrap()).fetch_one(&db).await.unwrap();
+        assert!(there, "said it was saved: {kept}");
+    }
+
+    #[test]
+    fn a_correction_is_not_taken_for_a_repeat() {
+        assert_eq!(overlap("Deploy releases on Fridays", "Do not deploy releases on Fridays"), Overlap::Replaces);
+        assert_eq!(overlap("Never deploy releases on Fridays", "Deploy releases on Fridays"), Overlap::Replaces);
+        assert_eq!(overlap("Use spaces, not tabs, in Rust", "Use tabs, not spaces, in Rust"), Overlap::Replaces);
     }
 
     #[tokio::test]
