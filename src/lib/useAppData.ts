@@ -107,6 +107,32 @@ export function useAppData() {
     return () => { void a.then((f) => f()); void b.then((f) => f()); };
   }, []);
 
+  useChangesElsewhere();
+
+  // Opening a chat (or coming back to the app showing it) takes its notices out of the shade.
+  useEffect(() => {
+    const clear = () => { const id = useApp.getState().activeChatId; if (id && !document.hidden) void clearChatNotices(id); };
+    // After the frame that shows it: the calls out to the system were part of every switch.
+    const off = useApp.subscribe((s, p) => { if (s.activeChatId !== p.activeChatId) afterPaint(clear); });
+    document.addEventListener("visibilitychange", clear);
+    window.addEventListener("focus", clear);
+    clear();
+    return () => { off(); document.removeEventListener("visibilitychange", clear); window.removeEventListener("focus", clear); };
+  }, []);
+
+  // A goal that needs the user, or checked in, says so (docs/GOALS.md): on the desktop and on a paired phone.
+  useEffect(() => {
+    const unlisten = api.onGoalsChanged(({ notify }) => {
+      if (!notify) return;
+      const { notifyWhenWaiting, notifyPreview, notifyFlashTaskbar } = useApp.getState().appSettings;
+      if (notifyWhenWaiting) void notifyWaiting(notify.title, notifyPreview ? notify.body : "", notifyFlashTaskbar);
+    });
+    return () => { unlisten.then((fn) => fn()); };
+  }, []);
+}
+
+/** Settings and lists changed outside this window (the other one, the HTTP API, a model) are read again. The quick window uses it too. */
+export function useChangesElsewhere() {
   // A preference can now be changed from outside this window — over the HTTP
   // API, or by a model calling `app_control`. Re-read the key that changed so
   // "switch to dark mode" is a thing that happens rather than a row in the
@@ -147,27 +173,6 @@ export function useAppData() {
       else if (path === "/api/events") void s.resyncAfterReconnect();
       // A settings import writes every kind at once.
       else if (path === "/api/settings/import") { s.refreshZones(); s.refreshProviders(); s.refreshSkills(); s.refreshMcpServers().catch(() => {}); }
-    });
-    return () => { unlisten.then((fn) => fn()); };
-  }, []);
-
-  // Opening a chat (or coming back to the app showing it) takes its notices out of the shade.
-  useEffect(() => {
-    const clear = () => { const id = useApp.getState().activeChatId; if (id && !document.hidden) void clearChatNotices(id); };
-    // After the frame that shows it: the calls out to the system were part of every switch.
-    const off = useApp.subscribe((s, p) => { if (s.activeChatId !== p.activeChatId) afterPaint(clear); });
-    document.addEventListener("visibilitychange", clear);
-    window.addEventListener("focus", clear);
-    clear();
-    return () => { off(); document.removeEventListener("visibilitychange", clear); window.removeEventListener("focus", clear); };
-  }, []);
-
-  // A goal that needs the user, or checked in, says so (docs/GOALS.md): on the desktop and on a paired phone.
-  useEffect(() => {
-    const unlisten = api.onGoalsChanged(({ notify }) => {
-      if (!notify) return;
-      const { notifyWhenWaiting, notifyPreview, notifyFlashTaskbar } = useApp.getState().appSettings;
-      if (notifyWhenWaiting) void notifyWaiting(notify.title, notifyPreview ? notify.body : "", notifyFlashTaskbar);
     });
     return () => { unlisten.then((fn) => fn()); };
   }, []);

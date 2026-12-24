@@ -16,7 +16,7 @@ import { draftOf, keepDraft, pruneDrafts, watchDraft } from "@/lib/drafts";
 import { dropStaged, stage } from "@/lib/stagedFiles";
 import { keepUnsent, readUnsent, watchUnsent } from "@/lib/unsentStore";
 import { classifyUnreachable, unreachableText } from "@/lib/unreachable";
-import { connection, onConnectionChange } from "@/lib/remote/transport";
+import { connection, onConnectionChange, tellMissed } from "@/lib/remote/transport";
 import { setUi, getUi } from "@/lib/uiState";
 import { whenAway, whenSeen } from "@/lib/appActivity";
 import { chatsToForget, KEEP_READ, keepUnchangedMaps, pruneChatMaps, REREAD_ON_OPEN } from "@/lib/chatMaps";
@@ -2664,6 +2664,8 @@ export const useApp = create<AppStore>()(batchable((set, get) => ({
     // What has an editor that saves itself: one still open on the copy from before the gap would write it all back.
     const s = get();
     void Promise.allSettled([s.refreshZones(), s.refreshProjects(), s.refreshTags(), s.refreshSkills(), s.refreshProviders(), s.refreshMcpServers()]);
+    void Promise.allSettled([s.loadThemeFromBackend(), s.loadAppSettings(), s.loadDefaultZone()]);
+    tellMissed();
     // The chat on screen is read again too: an answer that finished while the screen was off (or the stream was down)
     // is in the database even if no event said so. Not while a turn here is streaming into it.
     const open = get().activeChatId;
@@ -2919,7 +2921,7 @@ export const useApp = create<AppStore>()(batchable((set, get) => ({
       console.warn("failed to load theme", e);
       retryLoad("theme", () => void get().loadThemeFromBackend());
     }
-    applyThemeToDom(DEFAULT_THEME);
+    applyThemeToDom(get().theme); // the default until one was read; a later read that failed leaves what is shown
   },
   async loadAppSettings() {
     try {

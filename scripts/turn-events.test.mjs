@@ -22,6 +22,8 @@ globalThis.setTimeout = (f, ms, ...a) => { const t = later(f, ms, ...a); if (ms 
 globalThis.__TAURI_INTERNALS__ = { invoke: async (c, a) => (answers[c] ? answers[c](a) : []), transformCallback: () => 0 };
 const { useApp } = await import("data:text/javascript;base64," + Buffer.from(outputFiles[0].text).toString("base64"));
 
+useApp.setState({ loadThemeFromBackend: async () => {}, loadAppSettings: async () => {} }); // they draw on the page, and there is none
+
 const app = useApp.getState;
 const msg = (id, role = "assistant", more = {}) => ({ id, chatId: "c", role, content: "[]", createdAt: 1, zoneId: null, toolCalls: null, ...more });
 const ids = (c) => (app().messagesByChat[c] ?? []).map((m) => m.id);

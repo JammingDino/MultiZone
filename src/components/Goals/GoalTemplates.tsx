@@ -31,7 +31,8 @@ export function useTemplatesAsked(open: () => void) {
 export function TemplateList({ onPick }: { onPick: (t: GoalTemplate) => void }) {
   const [list, setList] = useState<GoalTemplate[] | null>(null);
   const [ask, askDialog] = useConfirmDelete();
-  const load = () => { api.listGoalTemplates().then(setList, () => setList([])); };
+  const [one] = useState(oneAtATime);
+  const load = () => { api.listGoalTemplates().then(setList, reportError("Couldn't load the templates")); };
   useEffect(load, []);
   if (!list) return null;
   return (
@@ -45,7 +46,7 @@ export function TemplateList({ onPick }: { onPick: (t: GoalTemplate) => void }) 
             </span>
           </button>
           {t.builtin && (
-            <button type="button" className={BTN} aria-label={`Copy template ${t.name}`} title="Make your own copy to change" onClick={() => void api.copyGoalTemplate(t.id, `${t.name} (copy)`).then(load, reportError("Couldn't copy the template"))}><Copy size={13} /> Copy</button>
+            <button type="button" className={BTN} aria-label={`Copy template ${t.name}`} title="Make your own copy to change" onClick={() => void one(() => api.copyGoalTemplate(t.id, `${t.name} (copy)`).then(load, reportError("Couldn't copy the template")))}><Copy size={13} /> Copy</button>
           )}
           {!t.builtin && (
             <button type="button" className={BTN} aria-label={`Delete template ${t.name}`} onClick={() => void ask({ name: t.name, action: "Delete", detail: "Goals made from it stay." }).then((ok) => { if (ok) void api.deleteGoalTemplate(t.id).then(load, reportError("Couldn't delete the template")); })}><Trash2 size={13} /></button>

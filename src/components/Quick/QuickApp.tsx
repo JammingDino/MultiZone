@@ -11,6 +11,7 @@ import { layerOpen } from "@/lib/useDismissOnEscape";
 import { errorText } from "@/lib/errors";
 import { reportError } from "@/lib/reportError";
 import { CHROME_QUIET } from "@/lib/chrome";
+import { useChangesElsewhere } from "@/lib/useAppData";
 import * as api from "@/lib/tauri";
 
 /**
@@ -27,6 +28,7 @@ export function QuickApp() {
   const [chatId, setChatId] = useState<string | null>(null);
   const [error, setError] = useState<string | null>(null);
   const rootRef = useRef<HTMLDivElement>(null);
+  const shown = useRef(false);
   const hasMessages = useApp((s) => !!chatId && (s.messagesByChat[chatId]?.length ?? 0) > 0);
 
   const focusComposer = () => rootRef.current?.querySelector("textarea")?.focus();
@@ -41,10 +43,12 @@ export function QuickApp() {
       // window's tab layout, which this window must leave alone.
       useApp.setState({ activeChatId: chat.id });
       setChatId(chat.id);
+      shown.current = true;
       await s.loadMessages(chat.id);
       window.setTimeout(focusComposer, 30);
     } catch (e) {
       setError(errorText(e));
+      if (shown.current) reportError("Couldn't start a new chat")(e); // the line above is only drawn before the first one
     }
   }
 
@@ -59,6 +63,9 @@ export function QuickApp() {
     void start();
   }, [ready]);
 
+  // Kept open and hidden for days: a new theme, zone or setting reaches it as it does the main window.
+  useChangesElsewhere();
+
   // The answer streams in place: the same events the main window applies.
   useEffect(() => {
     let off: (() => void) | undefined;
@@ -67,11 +74,11 @@ export function QuickApp() {
       if (gone) u();
       else off = u;
     });
-    const shown = api.onQuickShown(focusComposer);
+    const back = api.onQuickShown(focusComposer);
     return () => {
       gone = true;
       off?.();
-      void shown.then((u) => u());
+      void back.then((u) => u());
     };
   }, []);
 

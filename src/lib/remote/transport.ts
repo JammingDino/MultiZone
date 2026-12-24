@@ -886,6 +886,13 @@ function deliver(name: string, payload: unknown) {
   }
 }
 
+/** After a gap in the stream: goal and study pages, which only read again when told of a change, are told of one
+ *  (an empty goal id: whichever). */
+export function tellMissed() {
+  deliver("goals-changed", { id: "" });
+  deliver("study-changed", null);
+}
+
 function sleep(ms: number) {
   return new Promise((resolve) => setTimeout(resolve, ms));
 }

@@ -11,6 +11,8 @@ import { plainError } from "@/lib/errors";
 import { isModEnter } from "@/lib/keyboard";
 import { IS_MAC } from "@/lib/shortcuts";
 import { reportError } from "@/lib/reportError";
+import { isNotFound } from "@/lib/goneIsDone";
+import { ErrorNote } from "@/components/common/ErrorNote";
 import { boardTab, goalOf, goalTab, openTab, closeTab } from "@/lib/tabLayout";
 import { openGoals } from "./openGoals";
 import { useGoalDraft } from "./goalDraft";
@@ -44,14 +46,15 @@ export function GoalTab({ tab }: { tab: string }) {
 function useGoalsChanged(reload: () => void, id?: string) {
   useEffect(() => {
     reload();
-    const again = whenSeen(reload), off = api.onGoalsChanged((e) => { if (!id || e.id === id) again(); });
+    const again = whenSeen(reload), off = api.onGoalsChanged((e) => { if (!id || !e.id || e.id === id) again(); });
     return () => { void off.then((f) => f()); };
   }, [reload, id]);
 }
 
 function GoalsHome() {
   const [goals, setGoals] = useState<GoalSummary[] | null>(null);
-  const reload = useCallback(() => { api.listGoals().then(setGoals, () => setGoals([])); }, []);
+  const [error, setError] = useState<unknown>(null);
+  const reload = useCallback(() => { api.listGoals().then((l) => { setGoals(l); setError(null); }, setError); }, []);
   useGoalsChanged(reload);
   // Asked for by name, the form is above the list: below many goals it was far down the page. A standalone phone only
   // reviews: goals are planned and run on the computer.
@@ -65,6 +68,7 @@ function GoalsHome() {
           Hand over work that takes days. A lead plans it, workers do it, and you comment on the cards as they go.
         </p>
       </div>
+      {!goals && <ErrorNote error={error} context="Couldn't load your goals" />}
       {first && form}
       {goals && goals.length > 0 && <GoalWeek />}
       {goals && goals.length > 0 && (
@@ -122,6 +126,9 @@ function NewGoal() {
       leadZone: t.leadZoneId ?? "", workerZone: t.workerZoneId ?? "",
     });
   };
+  // As they will be used: a template's own number, and a zone that may be gone since it was saved.
+  const most = kind === "code" ? 2 : maxWorkers, atOnce = Math.min(workers, most);
+  const here = (id: string) => (zones.some((z) => z.id === id) ? id : "");
   const blanksLeft = template ? template.blanks.filter((b) => !blanks[b]?.trim()) : [];
 
   const choose = async () => {
@@ -145,7 +152,7 @@ function NewGoal() {
       const g = await api.createGoal({
         templateId: template?.id, params: template ? blanks : undefined,
         kind, description: template ? fillBlanks(description, blanks) : description, folder: code ? folder : copyFolder.trim(), testCommand: (code && testCommand) || undefined, capUsd, checkinMinutes: checkin,
-        projectId: project?.id, leadZoneId: leadZone || undefined, workerZoneId: workerZone || undefined, maxWorkers: code ? Math.min(workers, 2) : Math.min(workers, maxWorkers),
+        projectId: project?.id, leadZoneId: here(leadZone) || undefined, workerZoneId: here(workerZone) || undefined, maxWorkers: atOnce,
         finishLine: (!code && (template ? fillBlanks(finishLine, blanks) : finishLine).trim()) || undefined,
       });
       set({ description: "", finishLine: "", template: null, projectId: null }); // the form is for the next one: a second press never starts this one twice
@@ -162,9 +169,9 @@ function NewGoal() {
   const [guess, setGuess] = useState<PlanEstimate | null>(null);
   useEffect(() => {
     if (!description.trim()) { setGuess(null); return; }
-    const t = setTimeout(() => { api.estimateGoal({ kind, items: [{ title: description.trim() }], maxWorkers: workers, capUsd: capBad || !cap.trim() ? undefined : Number(cap) }).then(setGuess, () => setGuess(null)); }, 600);
+    const t = setTimeout(() => { api.estimateGoal({ kind, items: [{ title: description.trim() }], maxWorkers: atOnce, capUsd: capBad || !cap.trim() ? undefined : Number(cap) }).then(setGuess, () => setGuess(null)); }, 600);
     return () => clearTimeout(t);
-  }, [description, kind, workers, cap, capBad]);
+  }, [description, kind, atOnce, cap, capBad]);
   const guessText = estimateText(guess?.items[0]);
   const guessCap = capWarning(guess?.total, cap.trim() && !capBad ? Number(cap) : null);
   return (
@@ -237,25 +244,25 @@ function NewGoal() {
           <input className={`${INPUT} mt-1`} inputMode="decimal" value={cap} onChange={(e) => set({ cap: e.target.value })} aria-invalid={capBad} />
         </label>
         <label className="block text-xs text-[var(--color-text-muted)]">Lead zone
-          <select className={`${INPUT} mt-1`} value={leadZone} onChange={(e) => set({ leadZone: e.target.value })}>
+          <select className={`${INPUT} mt-1`} value={here(leadZone)} onChange={(e) => set({ leadZone: e.target.value })}>
             <option value="">Chosen for you</option>
             {zones.map((z) => <option key={z.id} value={z.id}>{z.name}</option>)}
           </select>
         </label>
         <label className="block text-xs text-[var(--color-text-muted)]">Worker zone
-          <select className={`${INPUT} mt-1`} value={workerZone} onChange={(e) => set({ workerZone: e.target.value })}>
+          <select className={`${INPUT} mt-1`} value={here(workerZone)} onChange={(e) => set({ workerZone: e.target.value })}>
             <option value="">Same as the lead</option>
             {zones.map((z) => <option key={z.id} value={z.id}>{z.name}</option>)}
           </select>
         </label>
         <label className="block text-xs text-[var(--color-text-muted)]">Check in every
           <select className={`${INPUT} mt-1`} value={checkin} onChange={(e) => set({ checkin: Number(e.target.value) })}>
-            {[[30, "30 minutes"], [60, "hour"], [120, "2 hours"], [240, "4 hours"], [1440, "day"]].map(([v, l]) => <option key={v} value={v}>{l}</option>)}
+            {[[30, "30 minutes"], [60, "hour"], [120, "2 hours"], [240, "4 hours"], [1440, "day"]].concat([30, 60, 120, 240, 1440].includes(checkin) ? [] : [[checkin, `${checkin} minutes`]]).map(([v, l]) => <option key={v} value={v}>{l}</option>)}
           </select>
         </label>
         <label className="block text-xs text-[var(--color-text-muted)]">Workers at a time
-          <select className={`${INPUT} mt-1`} value={workers} onChange={(e) => set({ workers: Number(e.target.value) })}>
-            {Array.from({ length: code ? 2 : maxWorkers }, (_, i) => <option key={i + 1} value={i + 1}>{i + 1}</option>)}
+          <select className={`${INPUT} mt-1`} value={atOnce} onChange={(e) => set({ workers: Number(e.target.value) })}>
+            {Array.from({ length: most }, (_, i) => <option key={i + 1} value={i + 1}>{i + 1}</option>)}
           </select>
         </label>
       </div>
@@ -354,6 +361,7 @@ const ITEM_BADGE: Record<GoalItem["status"], string> = {
 function GoalView({ id }: { id: string }) {
   const [goal, setGoal] = useState<GoalDetail | null>(null);
   const [missing, setMissing] = useState(false);
+  const [error, setError] = useState<unknown>(null);
   const [asking, setAsking] = useState(false);
   const [deleting, setDeleting] = useState(false); // it waits for the workers to stop
   const [lost, setLost] = useState<number | null>(null);
@@ -369,14 +377,14 @@ function GoalView({ id }: { id: string }) {
     setMenu(null);
     void api.addBoardGoal(id, board).then((r) => { void useApp.getState().loadBoards(); useApp.getState().updateTabLayout((l) => openTab(l, boardTab(r.board.id))); }, reportError("Couldn't put the goal on a board"));
   };
-  const reload = useCallback(() => { api.getGoal(id).then((g) => { setGoal(g); setMissing(false); }, () => setMissing(true)); }, [id]);
+  const reload = useCallback(() => { api.getGoal(id).then((g) => { setGoal(g); setMissing(false); }, (e) => (isNotFound(e) ? setMissing(true) : setError(e))); }, [id]);
   useGoalsChanged(reload, id);
   // The tab strip's name for this tab (the store's tab-title map).
   useEffect(() => {
     if (goal) useApp.setState((s) => (s.studyTabTitles[goalTab(id)] === goal.title ? {} : { studyTabTitles: { ...s.studyTabTitles, [goalTab(id)]: goal.title } }));
   }, [goal, id]);
   if (missing) return <p className="text-sm text-[var(--color-text-muted)]">This goal was deleted. <button type="button" className="underline" onClick={() => openGoals()}>All goals</button></p>;
-  if (!goal) return null;
+  if (!goal) return <ErrorNote error={error} context="Couldn't open the goal" />;
   // Counted as it is asked: what the workers changed or made is what deleting would take.
   const askDelete = () => void (goal.kind === "general" ? api.goalChanges(id).then((c) => c.files.length, () => null) : Promise.resolve(null)).then((n) => { setLost(n); setAsking(true); });
   const act = (fn: () => Promise<unknown>, what: string) => () => void fn().then(reload, reportError(what));
