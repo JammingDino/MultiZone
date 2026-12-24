@@ -123,7 +123,7 @@ async fn row_json(db: &SqlitePool, tbl: &str, cols: &[(String, i64, bool)], id: 
     for p in &parts {
         q = q.bind(*p);
     }
-    Ok(q.fetch_optional(db).await?.and_then(|s| serde_json::from_str(&s).ok()))
+    Ok(q.fetch_optional(db).await?.map(|s| serde_json::from_str(&s)).transpose()?)
 }
 
 /// Every chat under a lock, its own or the one it hangs under.
@@ -156,7 +156,13 @@ async fn to_changes(db: &SqlitePool, log: Vec<(i64, String, String, Option<Strin
             continue;
         }
         let Some(c) = cols.get(tbl.as_str()) else { continue };
-        let row = if deleted { None } else { row_json(db, &tbl, c, &id).await? };
+        let row = match if deleted { Ok(None) } else { row_json(db, &tbl, c, &id).await } {
+            Err(AppError::Json(e)) => {
+                tracing::warn!("sync: {tbl} {id} can't be read, so it is not sent: {e}"); // not None: that would delete it over there
+                continue;
+            }
+            r => r?,
+        };
         // A chat's own memory (scope 'chat') belongs to that chat: it is deleted with it.
         let chat_id = chat_id.or_else(|| {
             let r = row.as_ref().filter(|r| r.get("scope").and_then(Value::as_str) == Some("chat"))?;
@@ -2576,5 +2582,20 @@ mod tests {
         assert_eq!(ids(&p, "SELECT content FROM memories").await, ["said meanwhile"]);
         apply_since(&p, &[theirs], Some(COMPUTER), Some(head(&p).await.unwrap()), &mut Default::default()).await.unwrap();
         assert_eq!(ids(&p, "SELECT content FROM memories").await, ["theirs"]);
+    }
+
+    /// A row that can't be read is not a deleted one.
+    #[tokio::test]
+    async fn a_row_that_cannot_be_read_is_not_deleted_on_the_other_device() {
+        let (p, c) = (pool().await, pool().await);
+        let mut st = SyncState::default();
+        board(&c, "b", "[1]", 1).await;
+        chat(&c, "k", 1).await;
+        run(&p, &c, &mut st).await;
+        sqlx::query("UPDATE boards SET unit_scale = 9e999").execute(&c).await.unwrap();
+        chat(&c, "k2", 1).await;
+        run(&p, &c, &mut st).await;
+        assert_eq!(ids(&p, "SELECT id FROM boards").await, ["b"]);
+        assert_eq!(ids(&p, "SELECT id FROM chats").await, ["k", "k2"], "and the rest goes on");
     }
 }
