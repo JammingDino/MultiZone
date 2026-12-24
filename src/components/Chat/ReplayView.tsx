@@ -117,6 +117,7 @@ export function ReplayView({ chatId, onClose }: { chatId: string; onClose: () =>
   const filteredSet = useMemo(() => new Set(filtered), [filtered]);
   // What the list shows and the arrows step through: a folded turn keeps only its header.
   const shown = useMemo(() => filtered.filter((p) => !folded.has(p.turn)), [filtered, folded]);
+  const places = useMemo(() => new Map(shown.map((p, i) => [p, i])), [shown]);
 
   // Auto-advance, stopping of its own accord at the end rather than looping —
   // a replay that starts again from the top is indistinguishable from one that
@@ -283,7 +284,7 @@ export function ReplayView({ chatId, onClose }: { chatId: string; onClose: () =>
             ) : (
               filtered.map((p, k) => {
                 const header = k === 0 || filtered[k - 1].turn !== p.turn;
-                const i = shown.indexOf(p);
+                const i = places.get(p) ?? -1;
                 const t = turns.get(p.turn);
                 return (
                   <div key={p.entry.id}>

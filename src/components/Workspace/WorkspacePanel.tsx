@@ -264,7 +264,7 @@ export function SectionBody({ chatId, section }: { chatId: string; section: Work
       {section === "review" && (
         <ReviewQueue chatId={chatId} embedded empty={<EmptyState icon={<ClipboardCheck size={16} />} title="Nothing to review">Edits waiting for your yes show here.</EmptyState>} />
       )}
-      {section === "context" && <ContextPanel chatId={chatId} />}
+      {section === "context" && <ContextPanel key={chatId} chatId={chatId} />}
       {section === "research" && <ResearchSection chatId={chatId} />}
       {section === "browser" && <BrowserPanel key={chatId} chatId={chatId} />}
     </div>

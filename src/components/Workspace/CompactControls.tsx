@@ -97,6 +97,7 @@ export function CompactControls({ chatId }: { chatId: string }) {
         </select>
         {own !== null && own > 0 && (
           <input
+            key={own} // filled once: a limit changed elsewhere fills it again
             type="number"
             aria-label="Tokens to keep"
             min={1000}

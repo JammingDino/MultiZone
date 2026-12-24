@@ -355,9 +355,9 @@ export function MessageThread({ chatId, bottomInset = 0, inCard = false }: {
   }, [deviceSpeech, streaming]);
   const ttsStatus = useTts((s) => s.status);
   useEffect(() => {
-    if (!autoSpeak || !ttsConfigured) return;
     const tts = useTts.getState();
     if (streaming) {
+      if (!autoSpeak || !ttsConfigured) return;
       if (autoSpokenIdRef.current !== streaming.messageId) {
         autoSpokenIdRef.current = streaming.messageId;
         const voice = zoneVoice(chatZone?.toolConfig) ?? (globalVoice || null);
@@ -365,9 +365,10 @@ export function MessageThread({ chatId, bottomInset = 0, inCard = false }: {
       }
       if (streaming.content) tts.feedStreaming(streaming.content);
     } else if (autoSpokenIdRef.current) {
-      // Stream ended — flush the tail so the last sentence is spoken.
+      // Stream ended — flush the tail so the last sentence is spoken. Ended out of sight, it is closed all the same:
+      // left open, the player waited for more of it, many times a second, until something else was read out.
+      if (tts.activeMessageId === autoSpokenIdRef.current) tts.finishStreaming(autoSpeak && ttsConfigured);
       autoSpokenIdRef.current = null;
-      tts.finishStreaming();
     }
   }, [autoSpeak, ttsConfigured, globalVoice, chatZone, streaming?.messageId, streaming?.content, streaming]);
 

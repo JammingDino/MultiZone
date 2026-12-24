@@ -16,6 +16,7 @@
  * pattern, a marker shape and a fill texture as well as a hue — which is not
  * something a general-purpose library does for us.
  */
+import { safeColour } from "./color.ts";
 
 // ─── Theme ───────────────────────────────────────────────────────────────────
 
@@ -97,11 +98,9 @@ const SERIES_MARKER = [
 ] as const;
 type MarkerShape = (typeof SERIES_MARKER)[number];
 
-const COLOR = /^(#[0-9a-f]{3,8}|[a-z]{3,24}|(rgb|hsl|oklch|lab|lch|oklab|hwb)a?\([\w\s.,%/+-]*\))$/i;
-
 export function seriesColor(theme: ChartTheme, index: number, override?: string): string {
-  // The model's word, and it goes into SVG and CSS as it stands: a colour or nothing.
-  if (override && COLOR.test(override)) return override;
+  const own = safeColour(override);
+  if (own) return own;
   if (index === 0) return theme.accent;
   return SERIES_HUES[theme.mode][index % SERIES_HUES[theme.mode].length];
 }

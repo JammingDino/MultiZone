@@ -26,6 +26,11 @@ export function normalizeHex(input: string): string | null {
   return null;
 }
 
+/** A CSS colour as it stands (hex, a name, `rgb()`), or null for text that is more than one: for markup built as a string. */
+export function safeColour(input: string | null | undefined): string | null {
+  return input && /^(#[0-9a-f]{3,8}|[a-z]{3,24}|(rgb|hsl|oklch|lab|lch|oklab|hwb)a?\([\w\s.,%/+-]*\))$/i.test(input) ? input : null;
+}
+
 /** True when the text is a colour this app can store. */
 export function isHex(input: string): boolean {
   return normalizeHex(input) !== null;

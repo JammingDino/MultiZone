@@ -11,6 +11,7 @@ import { open } from "@tauri-apps/plugin-dialog";
 import { useApp } from "@/store/app";
 import * as api from "@/lib/tauri";
 import { saveTextFile } from "@/lib/saveFile";
+import { fileSlug } from "@/lib/exportText";
 import { type SkillSeed, serializeSkill, parseSkill } from "@/lib/skillFile";
 import type { Skill, SkillPack } from "@/lib/types";
 import { PRIMARY_ACTION } from "@/lib/chrome";
@@ -441,7 +442,7 @@ function SkillEditor({
   } : null, [name, description, content, enabled]);
 
   async function onExport() {
-    const slug = name.trim().toLowerCase().replace(/[^a-z0-9]+/g, "-").replace(/(^-|-$)/g, "") || "skill";
+    const slug = fileSlug(name, "skill");
     // Emit name/description as YAML frontmatter so a skill exported here
     // round-trips intact through importFile() on another machine — previously
     // only `content` was written and the description was lost on import.
@@ -459,7 +460,7 @@ function SkillEditor({
 
       <label className="block">
         <div className="mb-1 text-xs text-[var(--color-text-muted)]">Name</div>
-        <input value={name} onChange={(e) => setName(e.target.value)} className="w-full rounded border border-[var(--color-border)] bg-[var(--color-panel)] px-3 py-2 text-sm outline-none focus:border-[var(--color-accent)]" placeholder="e.g. release-notes" />
+        <input value={name} onChange={(e) => setName(e.target.value)} onBlur={() => { if (skill && !name.trim()) setName(skill.name); }} className="w-full rounded border border-[var(--color-border)] bg-[var(--color-panel)] px-3 py-2 text-sm outline-none focus:border-[var(--color-accent)]" placeholder="e.g. release-notes" />
       </label>
 
       <label className="block">

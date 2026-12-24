@@ -469,10 +469,8 @@ function ProjectForm({
                   setDrawing(true);
                   setDrawError(null);
                   try {
-                    const drawn = await api.drawProjectIcon(project.id);
-                    // Taken into the form, or the next autosave would put the
-                    // old icon straight back.
-                    setIcon(drawn.icon ?? null);
+                    await api.drawProjectIcon(project.id);
+                    // It reaches the form as a change made elsewhere: another project may be open here by now.
                     await refreshProjects();
                   } catch (e) {
                     setDrawError(e);
@@ -489,7 +487,7 @@ function ProjectForm({
             )}
             {drawError ? <ErrorNote error={drawError} context="Couldn't draw an icon" className="mt-1 text-2xs text-[var(--color-danger-ink)]" /> : null}
           </IconPicker>
-          <input key={project ? "is" : "new"} value={name} onChange={(e) => setName(e.target.value)} aria-label="Project name" placeholder="Name this project" autoFocus={!project} className="mz-pj-name" />
+          <input key={project ? "is" : "new"} value={name} onChange={(e) => setName(e.target.value)} onBlur={() => { if (project && !name.trim()) setName(project.name); }} aria-label="Project name" placeholder="Name this project" autoFocus={!project} className="mz-pj-name" />
           {project && (
             <div className="mz-pj-acts">
               <button type="button" onClick={() => { closeProjectsPanel(); void newBoard(undefined, project.id).catch(reportError("Couldn't make a board")); }}><PenLine size={14} /> New board</button>
@@ -513,7 +511,7 @@ function ProjectForm({
               ) : (
                 <button type="button" onClick={() => openFold("folder")} title={directory ?? undefined} className="folder"><Folder size={13} aria-hidden /> <span>{directory ? shortDir(directory) : "Add a folder"}</span></button>
               ))}
-              <ProjectCost projectId={project.id} />
+              <ProjectCost key={project.id} projectId={project.id} />
               </div>
               {project.archivedAt && <ArchivedLine className="mt-1" onBack={() => void setProjectArchived(project, false).catch(reportError("Couldn't bring it back"))} />}
             </div>
@@ -650,7 +648,7 @@ function ProjectForm({
               persisted project id + directory. */}
           {!ALONE && project && (
             <Fold id="knowledge" title="Knowledge" now={project.kbIndexedAt ? "Chats can search its files" : "Off: chats can't search its files"}>
-              <KnowledgeSection project={project} />
+              <KnowledgeSection key={project.id} project={project} />
             </Fold>
           )}
           {project && !project.archivedAt && <button type="button" onClick={() => archiveProject(project)} className="mz-pj-arch"><Archive size={14} /> Archive project</button>}
@@ -874,7 +872,7 @@ function KnowledgeSection({ project }: { project: Project }) {
         </button>
         {status && status.documentCount > 0 && (
           <button
-            onClick={clearAll}
+            onClick={() => void clearAll().catch(reportError("Couldn't clear it"))}
             className="flex items-center gap-1 rounded border border-[var(--color-border)] px-2 py-1 text-xs text-[var(--color-text-muted)] hover:border-[var(--color-danger)] hover:text-[var(--color-danger-ink)]"
           >
             <Trash2 size={11} /> Clear
@@ -941,9 +939,10 @@ function KnowledgeSection({ project }: { project: Project }) {
                     <span className="shrink-0 text-2xs text-[var(--color-text-muted)]">{d.chunkCount} {d.chunkCount === 1 ? "passage" : "passages"}</span>
                   )}
                   <button
-                    onClick={() => void removeDoc(d.id, d.path)}
-                    className="shrink-0 text-[var(--color-text-muted)] opacity-0 transition hover:text-[var(--color-danger-ink)] group-hover:opacity-100"
+                    onClick={() => void removeDoc(d.id, d.path).catch(reportError("Couldn't take the file off"))}
+                    className="shrink-0 text-[var(--color-text-muted)] opacity-0 transition hover:text-[var(--color-danger-ink)] focus-visible:opacity-100 group-hover:opacity-100 coarse:opacity-100"
                     title="Stop searching this file"
+                    aria-label={`Stop searching ${d.path}`}
                   >
                     <X size={11} />
                   </button>
@@ -960,10 +959,9 @@ function KnowledgeSection({ project }: { project: Project }) {
           <span className="text-[var(--color-text-muted)]">Knowledge in new chats</span>
           <select
             value={project.kbDefaultEnabled === null ? "inherit" : project.kbDefaultEnabled ? "on" : "off"}
-            onChange={async (e) => {
+            onChange={(e) => {
               const v = e.target.value;
-              await api.setProjectKbDefault(project.id, v === "inherit" ? null : v === "on");
-              await refreshProjects();
+              void api.setProjectKbDefault(project.id, v === "inherit" ? null : v === "on").then(refreshProjects).catch(reportError("Couldn't change it"));
             }}
             className="input w-32"
           >
@@ -1115,7 +1113,7 @@ function TagForm({
       <div className="flex-1 overflow-y-auto p-4">
         <label className="mb-3 block">
           <div className="mb-1 text-xs text-[var(--color-text-muted)]">Name</div>
-          <input value={name} onChange={(e) => setName(e.target.value)} className="input" />
+          <input value={name} onChange={(e) => setName(e.target.value)} onBlur={() => { if (tag && !name.trim()) setName(tag.name); }} className="input" />
         </label>
 
         <div className="mb-4">
@@ -1143,7 +1141,7 @@ function TagForm({
           </span>
         ))}
         {tag && (
-          <button onClick={onDelete} className="flex items-center gap-1 rounded border border-[var(--color-danger)] px-3 py-1.5 text-xs text-[var(--color-danger-ink)] hover:bg-[var(--color-danger)] hover:text-white">
+          <button onClick={() => void onDelete().catch(reportError("Couldn't delete the tag"))} className="flex items-center gap-1 rounded border border-[var(--color-danger)] px-3 py-1.5 text-xs text-[var(--color-danger-ink)] hover:bg-[var(--color-danger)] hover:text-white">
             <Trash2 size={12} /> Delete
           </button>
         )}

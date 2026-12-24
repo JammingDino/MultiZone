@@ -42,7 +42,8 @@ interface TtsStore {
   readAloud: (messageId: string, chatId: string, text: string, voice: string | null) => Promise<void>;
   startStreaming: (messageId: string, voice: string | null) => void;
   feedStreaming: (fullTextSoFar: string) => void;
-  finishStreaming: () => void;
+  /** `tail`: also say the words after the last whole sentence. */
+  finishStreaming: (tail?: boolean) => void;
   pause: () => void;
   resume: () => void;
   stop: () => void;
@@ -138,18 +139,29 @@ function pump(token: number) {
         if (token !== sessionToken) return;
         results.set(idx, res);
       })
-      .catch((e) => {
-        if (token !== sessionToken) return;
-        console.error("[tts] synthesis failed:", e);
-        const failedId = sessionMessageId;
-        stopEngine();
-        store?.set({ error: errorText(e), errorMessageId: failedId });
-      })
+      .catch((e) => fail(token, e))
       .finally(() => {
         inFlight--;
         pump(token);
       });
   }
+}
+
+/** Ends the reading and says why beside the message. */
+function fail(token: number, e: unknown) {
+  if (token !== sessionToken) return;
+  console.error("[tts] reading aloud failed:", e);
+  const failedId = sessionMessageId;
+  stopEngine();
+  store?.set({ error: errorText(e), errorMessageId: failedId });
+}
+
+function startAudio(audio: HTMLAudioElement, token: number) {
+  audio.play().catch((e) => {
+    // Paused before the sound had started: it waits for resume, or this sentence would be skipped.
+    if (e?.name === "AbortError") return;
+    fail(token, e?.name === "NotAllowedError" ? "The browser didn't allow sound here. Press Read aloud to hear it." : e);
+  });
 }
 
 function playClip(clip: Clip, token: number): Promise<void> {
@@ -165,10 +177,10 @@ function playClip(clip: Clip, token: number): Promise<void> {
     // element (on teardown) never fires `ended`.
     currentPlayResolve = done;
     audio.onended = done;
-    audio.onerror = done;
+    audio.onerror = () => fail(token, "The provider's sound could not be played.");
     if (token === sessionToken && !paused) {
       setStatus("playing");
-      audio.play().catch(done);
+      startAudio(audio, token);
     } else if (paused) {
       setStatus("paused");
     }
@@ -225,7 +237,10 @@ function resetBuffers() {
 }
 
 function stopEngine() {
-  if (typeof speechSynthesis !== "undefined") speechSynthesis.cancel();
+  if (typeof speechSynthesis !== "undefined") {
+    speechSynthesis.cancel();
+    speechSynthesis.resume(); // cancel leaves it paused, and then the next message is never heard
+  }
   sessionToken++;
   deviceSession = false;
   streamingOpen = false;
@@ -348,9 +363,9 @@ export const useTts = create<TtsStore>((set, get) => {
       pendingBuffer = remainder;
     },
 
-    finishStreaming() {
+    finishStreaming(tail = true) {
       if (!streamingOpen) return;
-      if (pendingBuffer.trim()) chunksList.push(pendingBuffer.trim());
+      if (tail && pendingBuffer.trim()) chunksList.push(pendingBuffer.trim());
       pendingBuffer = "";
       emittedCount = 0;
       streamingOpen = false;
@@ -376,7 +391,7 @@ export const useTts = create<TtsStore>((set, get) => {
       }
       paused = false;
       if (currentAudio) {
-        currentAudio.play().catch(() => {});
+        startAudio(currentAudio, sessionToken);
         set({ status: "playing" });
       } else {
         set({ status: "loading" });

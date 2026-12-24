@@ -185,7 +185,7 @@ export function HomeList({ rows, tries, noModel, typing, onTry, onLeave }: {
       if (next < 0) onLeave(null);
       else items[Math.min(next, items.length - 1)]?.focus();
     } else if (e.key === "Escape") onLeave(null);
-    else if (e.key.length === 1 && !e.ctrlKey && !e.metaKey && !e.altKey) { e.preventDefault(); onLeave(e.key); }
+    else if (e.key.length === 1 && e.key !== " " && !e.ctrlKey && !e.metaKey && !e.altKey) { e.preventDefault(); onLeave(e.key); }
   };
 
   const own = rows.length > 0;

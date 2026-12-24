@@ -301,10 +301,7 @@ function Palette() {
         detail: sk.description ?? undefined,
         group: "Skills",
         icon: <Sparkles size={14} />,
-        run: go(async () => {
-          await api.setSkillEnabled(sk.id, !sk.enabled);
-          await s.refreshSkills();
-        }),
+        run: go(() => void api.setSkillEnabled(sk.id, !sk.enabled).then(s.refreshSkills).catch(reportError(`Couldn't change “${sk.name}”`))),
       });
     }
 

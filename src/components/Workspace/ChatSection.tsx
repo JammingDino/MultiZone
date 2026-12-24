@@ -296,6 +296,7 @@ export function ChatSection({ chatId }: { chatId: string }) {
                   <button
                     key={String(opt.value)}
                     onClick={() => void setChatPerspectiveMode(chatId, opt.value)}
+                    aria-pressed={mode === opt.value}
                     className={`px-1.5 py-0.5 ${
                       mode === opt.value
                         ? "bg-[var(--color-accent-fill)] text-[var(--color-on-accent)]"

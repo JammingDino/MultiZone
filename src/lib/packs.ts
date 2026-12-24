@@ -4,6 +4,7 @@
  * zone library) opens Settings → Data → Packs with something already chosen.
  */
 import { create } from "zustand";
+import { fileSlug } from "@/lib/exportText";
 import { useApp } from "@/store/app";
 
 export const PACK_KIND = "multizone.pack";
@@ -100,7 +101,7 @@ export function packFromText(text: string): Pack | null {
 
 /** A file name for a pack: `research-buddy.mzpack.json`. */
 export function packFileName(name: string): string {
-  return `${name.trim().toLowerCase().replace(/[^a-z0-9]+/g, "-").replace(/(^-|-$)/g, "") || "pack"}.mzpack.json`;
+  return `${fileSlug(name, "pack")}.mzpack.json`;
 }
 
 /** What an entry point asked the Packs section to show: a selection to share, or a file to install. */

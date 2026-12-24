@@ -2,6 +2,7 @@
  * A saved run as one shareable file (0.15.4), and the template checks the
  * editor shows. Import-free on purpose, so `node --test` can load it directly.
  */
+import { fileSlug } from "./exportText.ts";
 import type { RunParam, SavedRun } from "./types";
 
 export const RUN_FILE_KIND = "multizone.saved-run";
@@ -93,5 +94,5 @@ export function runFromFile(
 
 /** A file name for a run: its name, slugged. */
 export function runFileName(name: string): string {
-  return `${name.trim().toLowerCase().replace(/[^a-z0-9]+/g, "-").replace(/(^-|-$)/g, "") || "saved-run"}.run.json`;
+  return `${fileSlug(name, "saved-run")}.run.json`;
 }

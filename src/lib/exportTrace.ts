@@ -622,7 +622,7 @@ export function describeTool(item: TraceToolItem): ToolDescription {
     default:
       desc.subject = genericSubject(args);
   }
-  if (!desc.subject) desc.subject = genericSubject(args);
+  if (!desc.subject && !name.startsWith("terminal_")) desc.subject = genericSubject(args);
   if (desc.subject) desc.subject = truncate(desc.subject, 110);
 
   desc.outcome = describeOutcome(name, item, body);

@@ -5,7 +5,7 @@ import { open as pickDir } from "@tauri-apps/plugin-dialog";
 import { useApp } from "@/store/app";
 import { phoneStandalone } from "@/lib/remote/phone";
 import {
-  GUEST_SAFE, addAllowedFolder, allowedFolders, folderProblem, removeAllowedFolder, setZoneGuestTools, zoneGuestTools,
+  GUEST_SAFE, addAllowedFolder, allowedFolders, folderProblem, parse, removeAllowedFolder, setZoneGuestTools, zoneGuestTools,
 } from "@/lib/zoneGuestSandbox";
 
 type Props = { toolConfig: string; setToolConfig: (c: string) => void };
@@ -86,8 +86,7 @@ export function ZoneSandboxFolders({ toolConfig, setToolConfig }: Props) {
 export function ZoneSecrets({ toolConfig, setToolConfig }: Props) {
   const [names, setNames] = useState<string[] | null>(null);
   useEffect(() => { api.listSecrets().then(setNames).catch(() => setNames([])); }, []);
-  let cfg: Record<string, unknown> = {};
-  try { cfg = JSON.parse(toolConfig || "{}"); } catch { /* not JSON: shown as none ticked */ }
+  const cfg = parse(toolConfig) ?? {}; // not JSON: shown as none ticked
   const on = Array.isArray(cfg.secrets) ? (cfg.secrets as string[]) : [];
   const toggle = (n: string, tick: boolean) => {
     const next = tick ? [...on.filter((x) => x !== n), n] : on.filter((x) => x !== n);

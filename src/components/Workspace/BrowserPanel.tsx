@@ -212,7 +212,7 @@ export function BrowserPanel({ chatId }: { chatId: string }) {
         </form>
       )}
       <p className="text-xs text-[var(--color-text-muted)]">
-        {view.browser} · throwaway profile, deleted when the browser closes
+        {view.browser} · {/[\\/]zone-[^\\/]*$/.test(view.profile) ? "this zone's own profile: logins stay after it closes" : "throwaway profile, deleted when the browser closes"}
       </p>
     </div>
   );
