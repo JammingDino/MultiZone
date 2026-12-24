@@ -82,7 +82,7 @@ fn norm_path(path: &str, project_dir: Option<&str>) -> String {
     key(&crate::tools::filesystem::resolve_path(path, project_dir))
 }
 
-fn key(resolved: &Path) -> String {
+pub(crate) fn key(resolved: &Path) -> String {
     // By its parts, so `./x` and `x` are one.
     let s = resolved.components().collect::<PathBuf>().to_string_lossy().replace('\\', "/");
     if cfg!(windows) {
