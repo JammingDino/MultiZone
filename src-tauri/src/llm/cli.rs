@@ -211,6 +211,11 @@ struct Translator {
     /// The message hit the output-token limit while writing a tool call: the
     /// call is cut off, and the CLI will never make it (it retries on its own).
     cut_short: bool,
+    /// Words were written, and a new message has begun since: its words start a paragraph of their own.
+    said: bool,
+    gap: bool,
+    /// Codex's last `error` line. It also reports a connection it is mending that way, so only the end of the turn is a failure.
+    trouble: Option<String>,
 }
 
 /// The latest `rate_limit_info` each CLI reported, with `seenAt` (ms) added.
@@ -305,6 +310,15 @@ fn codex_limits_in(rollout: &str, now_s: i64) -> Option<Value> {
 const CLAUDE_PREFIX: &str = "mcp__multizone__";
 
 impl Translator {
+    fn words(&mut self, text: &str) -> Vec<Value> {
+        if text.is_empty() {
+            return vec![];
+        }
+        self.said = true;
+        let gap = if std::mem::take(&mut self.gap) { "\n\n" } else { "" };
+        vec![json!({ "choices": [{ "index": 0, "delta": { "content": format!("{gap}{text}") } }] })]
+    }
+
     /// Chunks for one line, or the error the CLI reported.
     fn line(&mut self, cli: Cli, v: &Value) -> Result<Vec<Value>, String> {
         let delta = |field: &str, s: &str| json!({ "choices": [{ "index": 0, "delta": { field: s } }] });
@@ -370,7 +384,7 @@ impl Translator {
                         Some("content_block_delta") => {
                             let d = &ev["delta"];
                             Ok(match d["type"].as_str() {
-                                Some("text_delta") => vec![delta("content", d["text"].as_str().unwrap_or(""))],
+                                Some("text_delta") => self.words(d["text"].as_str().unwrap_or("")),
                                 Some("thinking_delta") => {
                                     vec![delta("reasoning_content", d["thinking"].as_str().unwrap_or(""))]
                                 }
@@ -389,6 +403,7 @@ impl Translator {
                         // input side, `message_delta` fills in the output.
                         Some("message_start") => {
                             self.usage = Some(ev["message"]["usage"].clone());
+                            self.gap = self.said;
                             Ok(vec![])
                         }
                         Some("message_delta") => {
@@ -465,7 +480,10 @@ impl Translator {
                     let item = &v["item"];
                     let text = item["text"].as_str().unwrap_or("");
                     Ok(match item["type"].as_str() {
-                        Some("agent_message") => vec![delta("content", text)],
+                        Some("agent_message") => {
+                            self.gap = self.said;
+                            self.words(text)
+                        }
                         Some("reasoning") => vec![delta("reasoning_content", text)],
                         _ => vec![],
                     })
@@ -489,7 +507,10 @@ impl Translator {
                     }
                     Err(v["error"]["message"].as_str().unwrap_or("Codex couldn't finish the answer").to_string())
                 }
-                "error" => Err(v["message"].as_str().unwrap_or("Codex reported an error").to_string()),
+                "error" => {
+                    self.trouble = v["message"].as_str().map(str::to_string);
+                    Ok(vec![])
+                }
                 _ => Ok(vec![]),
             },
         }
@@ -645,7 +666,7 @@ struct Run {
     /// Claude's stdin, held open for the next turn. Codex reads one prompt.
     stdin: Option<tokio::process::ChildStdin>,
     lines: tokio::io::Lines<BufReader<tokio::process::ChildStdout>>,
-    stderr: Option<tokio::process::ChildStderr>,
+    stderr: tokio::task::JoinHandle<String>,
     calls: Calls,
     /// The user messages of the request it last answered, hashed in order and
     /// grouped by turn (the run of user messages between two replies).
@@ -1013,6 +1034,22 @@ fn park(key: String, mut run: Run, req: &ChatRequest) {
 /// timer would fire at once.
 const BRIDGE_TIMEOUT_MS: u64 = 2_147_483_647;
 
+/// What a CLI logs, read as it comes: nobody reading it, a full pipe would stop the CLI in the middle of an answer. Only
+/// the end is kept, which says why it went.
+fn drained(pipe: Option<tokio::process::ChildStderr>) -> tokio::task::JoinHandle<String> {
+    const KEEP: usize = 8_000;
+    tokio::spawn(async move {
+        let (mut kept, mut buf) = (Vec::new(), [0u8; 4096]);
+        if let Some(mut pipe) = pipe {
+            while let Ok(n @ 1..) = tokio::io::AsyncReadExt::read(&mut pipe, &mut buf).await {
+                kept.extend_from_slice(&buf[..n]);
+                kept.drain(..kept.len().saturating_sub(KEEP));
+            }
+        }
+        String::from_utf8_lossy(&kept).into_owned()
+    })
+}
+
 /// Start a CLI on this request's whole conversation.
 async fn spawn(cli: Cli, req: &ChatRequest, workdir: Option<&str>) -> AppResult<Run> {
     let model = safe_model(&req.model)?;
@@ -1131,8 +1168,10 @@ async fn spawn(cli: Cli, req: &ChatRequest, workdir: Option<&str>) -> AppResult<
     let stdin = match cli {
         // Kept open: the next turn is written to the same process.
         Cli::Claude => {
-            stdin.write_all(user_line(&prompt, &user_images(&req.messages)).as_bytes()).await?;
-            stdin.flush().await?;
+            // Refused when it exited at once (an option it doesn't know): reading its answer tells why.
+            if stdin.write_all(user_line(&prompt, &user_images(&req.messages)).as_bytes()).await.is_ok() {
+                let _ = stdin.flush().await;
+            }
             Some(stdin)
         }
         // Codex has no system-prompt flag, and starts once stdin closes.
@@ -1149,7 +1188,7 @@ async fn spawn(cli: Cli, req: &ChatRequest, workdir: Option<&str>) -> AppResult<
         }
     };
     let lines = BufReader::new(child.stdout.take().expect("piped")).lines();
-    let stderr = child.stderr.take();
+    let stderr = drained(child.stderr.take());
     Ok(Run {
         cli,
         model: req.model.clone(),
@@ -1240,10 +1279,8 @@ pub async fn stream(cli: Cli, req: &ChatRequest, session: &str, workdir: Option<
                 Ok(None) => {
                     // Exited without finishing: stderr says why.
                     let mut run = st.run.take()?;
-                    let mut err = String::new();
-                    if let Some(mut e) = run.stderr.take() {
-                        let _ = tokio::io::AsyncReadExt::read_to_string(&mut e, &mut err).await;
-                    }
+                    let err = (&mut run.stderr).await.unwrap_or_default();
+                    let err = [st.t.trouble.take().unwrap_or_default(), err].join("\n");
                     let status = run.child.wait().await.ok();
                     let msg = format!(
                         "{} exited ({}) without an answer: {}",
@@ -1512,6 +1549,23 @@ mod tests {
         assert_eq!(t.line(Cli::Codex, &fail).unwrap_err(), "usage limit");
     }
 
+    /// Codex says what it is about to do, then the answer; and it reports a dropped connection it is already mending
+    /// ("Reconnecting... 1/5") the same way as a failure. Only the end of the turn is the end.
+    #[test]
+    fn codexs_messages_are_kept_apart_and_its_reconnecting_is_not_the_end() {
+        let mut t = Translator::default();
+        let mut said = String::new();
+        for (kind, text) in [("reasoning", "hm"), ("agent_message", "I'll look at the files."), ("agent_message", "It is a tab.")] {
+            let v = json!({"type":"item.completed","item":{"id":"i","type":kind,"text":text}});
+            for c in t.line(Cli::Codex, &v).unwrap() {
+                said.push_str(c["choices"][0]["delta"]["content"].as_str().unwrap_or(""));
+            }
+        }
+        assert_eq!(said, "I'll look at the files.\n\nIt is a tab.");
+        assert!(t.line(Cli::Codex, &json!({"type":"error","message":"Reconnecting... 1/5"})).is_ok_and(|c| c.is_empty()));
+        assert!(t.line(Cli::Codex, &json!({"type":"turn.completed","usage":{}})).is_ok());
+    }
+
     #[test]
     fn a_claude_tool_call_is_handed_back_and_the_run_cut() {
         let mut t = Translator::default();
@@ -1519,7 +1573,7 @@ mod tests {
         let start = ev(json!({"type":"content_block_start","index":1,"content_block":{"type":"tool_use","id":"toolu_1","name":"mcp__multizone__read_file","input":{}}}));
         let c: StreamChunk = serde_json::from_value(t.line(Cli::Claude, &start).unwrap()[0].clone()).unwrap();
         let tc = &c.choices[0].delta.tool_calls.as_ref().unwrap()[0];
-        assert_eq!((tc.index, tc.id.as_deref()), (0, Some("toolu_1")));
+        assert_eq!((tc.index, tc.id.as_deref()), (Some(0), Some("toolu_1")));
         assert_eq!(tc.function.as_ref().unwrap().name.as_deref(), Some("read_file"), "prefix stripped");
 
         let args = ev(json!({"type":"content_block_delta","index":1,"delta":{"type":"input_json_delta","partial_json":"{\"path\":"}}));
@@ -1783,7 +1837,7 @@ mod tests {
         calls.lock().unwrap().push(Call { id: "toolu_1".into(), name: "bash".into(), args: json!({}), tx: Some(tx), rx: None });
         let run = Run {
             cli: Cli::Claude, model: "m".into(), tools_sig: tools_sig(&next),
-            stdin: child.stdin.take(), lines: BufReader::new(child.stdout.take().unwrap()).lines(), stderr: child.stderr.take(),
+            stdin: child.stdin.take(), lines: BufReader::new(child.stdout.take().unwrap()).lines(), stderr: drained(child.stderr.take()),
             _tree: None, child, calls, users: Vec::new(), sent: (0, 0), gen: 0, _server: None, _files: (None, None),
         };
         let key = run_key(session, Cli::Claude, &next, None);
@@ -1865,6 +1919,33 @@ sleep 60"#,
         drop_runs("cli-test-stop");
         until(|| !alive(pid2)).await;
         let _ = std::fs::remove_dir_all(dir);
+    }
+
+    /// A CLI that logs a lot: once the pipe nobody read was full it stood still, and the turn with it.
+    #[cfg(unix)]
+    #[tokio::test]
+    async fn a_cli_that_writes_a_lot_to_stderr_still_answers() {
+        let script = r#"echo '{"type":"tool_progress","heartbeat":true}'; sleep 1
+head -c 300000 /dev/zero | tr '\0' 'x' >&2; echo ' the reason' >&2
+[ -n "$FAIL" ] || echo '{"type":"result","result":"done","usage":{}}'"#;
+        for fails in [false, true] {
+            let session = format!("cli-test-noisy-{fails}");
+            let (_, next, _) = parked(&session, &format!("FAIL={}; {script}", if fails { "1" } else { "" })).await;
+            tokio::time::sleep(std::time::Duration::from_millis(200)).await;
+            let response = stream(Cli::Claude, &next, &session, None).await.unwrap();
+            let body = tokio::time::timeout(std::time::Duration::from_secs(10), response.text()).await.expect("answered").unwrap();
+            assert_eq!(body.contains("the reason"), fails, "how it ended is still told");
+            assert!(body.len() < 20_000, "but not all it logged: {}", body.len());
+        }
+    }
+
+    /// The process remembers the conversation as it was: after an edit the next message must not go to it.
+    #[cfg(unix)]
+    #[tokio::test]
+    async fn an_edited_message_ends_the_process_that_remembers_the_old_words() {
+        let (_, _, pid) = parked("cli-test-edited", "sleep 60").await;
+        crate::remote::share::chat_rewritten("cli-test-edited");
+        until(|| !alive(pid)).await;
     }
 
     /// A fake Claude Code that writes tool calls as text, forever (0.23.3): the

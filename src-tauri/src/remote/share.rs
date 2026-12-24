@@ -1026,6 +1026,8 @@ pub fn chat_deleted() {
 static REWRITTEN: std::sync::LazyLock<tokio::sync::broadcast::Sender<String>> = std::sync::LazyLock::new(|| tokio::sync::broadcast::channel(64).0);
 
 pub fn chat_rewritten(chat_id: &str) {
+    // A Claude Code process kept for the chat remembers it with the old words.
+    crate::llm::cli::drop_runs(chat_id);
     let _ = REWRITTEN.send(chat_id.to_string()); // nobody listening is fine
 }
 
