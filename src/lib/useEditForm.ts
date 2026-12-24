@@ -1,6 +1,5 @@
 import { useKept } from "./kept";
-import { keyOf } from "./boardLive";
-import { meetStored, toSave, type EditForm } from "./rebase";
+import { meetStored, openEdit, toSave, type EditForm } from "./rebase";
 
 /**
  * A form with a Save button, kept while Settings is closed. What it was opened on is kept with it: the stored item can
@@ -22,11 +21,10 @@ export function useEditForm<T extends { id?: string }>(slot: string) {
     /** `was`: the item as stored, where the form fills in more than that. */
     open: (draft: T | null, was = draft) => {
       if (!draft || !was) return setForm(null);
-      const id = draft.id, left = form && form.draft.id !== id ? form : null;
-      if (id && form && !left) return; // open already
-      const its = (f: EditForm<T>) => f.draft.id === id && (!!id || keyOf(f.was) === keyOf(was)); // a new one's: started the same way
-      setForm(((left || !form) && aside.find(its)) || { draft, was });
-      setAside([...aside.filter((f) => f.draft.id !== id), ...(left && keyOf(left.draft) !== keyOf(left.was) ? [left] : [])]);
+      const next = openEdit(form, aside, draft, was);
+      if (!next) return;
+      setForm(next.form);
+      setAside(next.aside);
     },
     edit: (f: (d: T) => T) => setForm((o) => o && { ...o, draft: f(o.draft) }),
     /** The item was deleted elsewhere: what is typed stays, and saving makes a new one only when that is asked for. */

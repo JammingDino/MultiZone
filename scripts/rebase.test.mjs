@@ -1,7 +1,7 @@
 // A form left open never writes old values over a newer change, nor drops what was typed (T164).
 import test from "node:test";
 import assert from "node:assert/strict";
-import { keepInStep, keepKeys, meetStored, rebase, toSave, setupWrite } from "../src/lib/rebase.ts";
+import { keepInStep, keepKeys, meetStored, openEdit, rebase, toSave, setupWrite, maker } from "../src/lib/rebase.ts";
 
 const was = { id: "a", name: "Scans", prompt: "File it", enabled: true, config: { path: "/in", globs: ["*.pdf"] }, steps: [] };
 
@@ -150,4 +150,35 @@ test("first-run setup doesn't undo a provider changed elsewhere (T285)", async (
   assert.deepEqual([db.apiKey, db.defaultModel], ["k3", "m2"]);
   await setupWrite(api, null, null, { ...was, name: "New" });
   assert.equal(db.name, "New");
+});
+
+test("a form left for another item comes back with its words, and with what was changed meanwhile", () => {
+  const a = { id: "a", name: "A", prompt: "pa" }, b = { id: "b", name: "B", prompt: "pb" };
+  const typed = { draft: { ...a, prompt: "typed" }, was: a };
+  const onB = openEdit(typed, [], b, b);
+  assert.deepEqual([onB.form.draft, onB.aside], [b, [typed]]);
+  const back = openEdit(onB.form, onB.aside, { ...a, name: "A2" }, { ...a, name: "A2" });
+  assert.deepEqual([back.form.draft, back.form.changed, back.aside], [{ ...a, name: "A2", prompt: "typed" }, true, []]);
+  assert.equal(openEdit(typed, [], a, a), null);
+});
+
+test("a new one half typed is kept by how it was started", () => {
+  const blank = { name: "", kind: "folder" }, mail = { name: "", kind: "mail" };
+  const typed = { draft: { ...blank, name: "half" }, was: blank };
+  const other = openEdit(typed, [], mail, mail);
+  assert.deepEqual([other.form.draft, other.aside], [mail, [typed]]);
+  assert.equal(openEdit(other.form, other.aside, { ...blank }, { ...blank }).form, typed);
+});
+
+test("words typed while a new item is being made go to it, and a second try does not make another", async () => {
+  let form = { name: "A", note: "one" }, refuse = false;
+  const sent = [], make = maker();
+  const write = async (f, id) => { sent.push([id, f.note]); if (sent.length === 1) form = { ...form, note: "one two" }; if (refuse && id) throw new Error("no"); return { id: "x" }; };
+  refuse = true;
+  await assert.rejects(make(() => form, write));
+  refuse = false;
+  assert.deepEqual(await make(() => form, write), { id: "x" });
+  assert.deepEqual(sent, [[undefined, "one"], ["x", "one two"], ["x", "one two"]]);
+  await make(() => form, write);
+  assert.equal(sent.at(-1)[0], undefined);
 });

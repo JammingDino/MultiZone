@@ -270,7 +270,7 @@ mod tests {
             assert!(!sh(s).contains("other"), "{s}");
         }
         assert_eq!(std::fs::read_to_string(&mine).unwrap(), "words of b-mine");
-        ["b-mine", "b-other"].map(remove);
+        ["b-mine", "b-other"].into_iter().for_each(remove);
     }
 
     #[cfg(unix)]

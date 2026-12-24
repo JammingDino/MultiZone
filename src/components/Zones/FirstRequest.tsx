@@ -266,11 +266,13 @@ export function PromptSectionDefaults() {
   const app = useApp((s) => s.appSettings.promptSections) ?? {};
   const setAppSettings = useApp((s) => s.setAppSettings);
   function set(id: string, on: boolean) {
-    const next = { ...app };
-    // Only "off" is stored, so a section added later is on by default.
-    if (on) delete next[id];
-    else next[id] = false;
-    void setAppSettings({ promptSections: next });
+    void setAppSettings(({ promptSections }) => {
+      const next = { ...promptSections };
+      // Only "off" is stored, so a section added later is on by default.
+      if (on) delete next[id];
+      else next[id] = false;
+      return { promptSections: next };
+    });
   }
   return (
     <section data-search="system prompt sections|system prompt|environment|skills catalog|identity|preamble">

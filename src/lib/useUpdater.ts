@@ -13,13 +13,15 @@
 // without credentials first; only when GitHub says "not visible" does the app
 // retry once with its built-in read token (see `updater_access.rs`).
 //
-// Kept as a hook (not a store slice) because update state is entirely local to
-// whatever is displaying it and never needs to survive a remount.
+// What a check found is local to whatever is displaying it. A download is not: it goes
+// on when Settings is closed, so its state is shared (`useInstall`).
 
 import { useCallback, useEffect, useRef, useState } from "react";
 import { invoke } from "@tauri-apps/api/core";
 import { check, type DownloadEvent, type Update } from "@tauri-apps/plugin-updater";
 import { errorText } from "@/lib/errors";
+import { explainUpdate } from "@/lib/updateErrors";
+import { create } from "zustand";
 import { relaunch } from "@tauri-apps/plugin-process";
 
 /** The Authorization value to retry with, or null when GitHub did not say "not visible". */
@@ -54,6 +56,9 @@ const INITIAL: UpdaterState = {
   error: null,
 };
 
+/** The download under way, done or failed, wherever it was started: two at once would install over each other. */
+export const useInstall = create<Partial<UpdaterState>>(() => ({}));
+
 export function useUpdater() {
   const [state, setState] = useState<UpdaterState>(INITIAL);
   // The resolved `Update` handle has to survive between the check and the
@@ -73,52 +78,6 @@ export function useUpdater() {
   }, []);
 
   /**
-   * Turn the plugin's error into something that names a cause.
-   *
-   * The raw message for every non-200 is "Could not fetch a valid release JSON
-   * from the remote", which covers three unrelated situations: there are no
-   * releases yet, the release has no `latest.json` (the build ran without the
-   * signing key), or the manifest is there but not readable. All three look identical to the client — it just
-   * gets a 404 — so the honest thing is to say so and list them rather than
-   * imply the server returned something malformed.
-   */
-  const explain = (raw: string, downloading = false): string => {
-    if (/not available in the browser/i.test(raw)) return "A browser can't update MultiZone. Check from the app window.";
-    // Requests go without credentials first, then once with the built-in token.
-    // A 401/403 after both means GitHub refused us — not something the user did,
-    // and not something retrying will fix, so say what actually has to happen.
-    if (/401|403|unauthorized|forbidden|bad credentials/i.test(raw)) {
-      return (
-        "GitHub refused to give MultiZone the update. Trying again won't help: " +
-        "download the newest version from the MultiZone page on GitHub and install it."
-      );
-    }
-    // During the download the manifest was already read, so a 404 is the
-    // installer it named — gone because the release was rebuilt after the
-    // manifest was written (0.18.1). Saying "no manifest" there sent the
-    // search the wrong way.
-    if (downloading && /404|not found/i.test(raw)) {
-      return (
-        "The update couldn't be downloaded: it was changed after it came out. " +
-        "Try again later."
-      );
-    }
-    if (/valid release JSON|404|not found/i.test(raw)) {
-      return (
-        "No update was found where MultiZone looks for one. It may still be on its " +
-        "way out: try again later."
-      );
-    }
-    if (/network|dns|connect|timed? ?out|unreachable/i.test(raw)) {
-      return "Couldn't reach GitHub. Check your connection and try again.";
-    }
-    if (/signature|verif/i.test(raw)) {
-      return "The update isn't signed by MultiZone, so it was not installed. Your version is unchanged. Try again later.";
-    }
-    return errorText(raw);
-  };
-
-  /**
    * Ask the manifest whether a newer version exists.
    *
    * `silent` suppresses the error state: a startup check that fails because the
@@ -128,7 +87,10 @@ export function useUpdater() {
    */
   const checkForUpdate = useCallback(
     async (silent = false) => {
-      if (!silent) set({ stage: "checking", error: null });
+      if (!silent) {
+        useInstall.setState({}, true);
+        set({ stage: "checking", version: null, notes: null, error: null });
+      }
       try {
         const endpoint = "https://raw.githubusercontent.com/JammingDino/MultiZone2/main/updater/latest.json";
         const update = await check().catch(async (e) => {
@@ -149,7 +111,7 @@ export function useUpdater() {
         }
       } catch (e) {
         if (silent) return;
-        set({ stage: "error", error: explain(e instanceof Error ? e.message : String(e)) });
+        set({ stage: "error", error: explainUpdate(e) });
       }
     },
     [set],
@@ -158,8 +120,9 @@ export function useUpdater() {
   /** Download the offered bundle and install it, reporting progress as it goes. */
   const downloadAndInstall = useCallback(async () => {
     const update = updateRef.current;
-    if (!update) return;
-    set({ stage: "downloading", progress: null, error: null });
+    if (!update || useInstall.getState().stage === "downloading") return;
+    const say = (patch: Partial<UpdaterState>) => { set(patch); useInstall.setState(patch); };
+    say({ stage: "downloading", version: update.version, progress: null, error: null });
     try {
       let total = 0;
       let received = 0;
@@ -168,16 +131,16 @@ export function useUpdater() {
           case "Started":
             total = event.data.contentLength ?? 0;
             received = 0;
-            set({ progress: total > 0 ? 0 : null });
+            say({ progress: total > 0 ? 0 : null });
             break;
           case "Progress":
             received += event.data.chunkLength;
             if (total > 0) {
-              set({ progress: Math.min(100, Math.round((received / total) * 100)) });
+              say({ progress: Math.min(100, Math.round((received / total) * 100)) });
             }
             break;
           case "Finished":
-            set({ progress: 100 });
+            say({ progress: 100 });
             break;
         }
       };
@@ -190,9 +153,9 @@ export function useUpdater() {
         if (!auth) throw e;
         await update.downloadAndInstall(onEvent, { headers: { Authorization: auth } });
       }
-      set({ stage: "ready" });
+      say({ stage: "ready" });
     } catch (e) {
-      set({ stage: "error", error: explain(e instanceof Error ? e.message : String(e), true) });
+      say({ stage: "error", error: explainUpdate(e, true) });
     }
   }, [set]);
 

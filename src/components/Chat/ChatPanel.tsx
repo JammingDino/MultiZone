@@ -1029,7 +1029,7 @@ function ToolApprovalBanner({
   const toolChanged = mcpServer?.changedTools && mcpToolName in mcpServer.changedTools;
   function addServerRule(rule: "allow" | "deny") {
     if (!mcpServer) return;
-    setAppSettings({ approvals: withMcpToolRule(appSettings.approvals, mcpServer, rule) });
+    void setAppSettings((s) => ({ approvals: withMcpToolRule(s.approvals, mcpServer, rule) }));
     // It agrees to what this tool says now, as shown here; another that changed still asks.
     if (rule === "allow" && toolChanged) void api.keepMcpTools(mcpServer.id, mcpServer.toolsFingerprint, mcpToolName).then(refreshMcpServers).catch(reportError("Couldn't save that; the tool will ask again"));
     if (rule === "allow") onApprove();
@@ -1039,11 +1039,8 @@ function ToolApprovalBanner({
   /** Add a prefix to the global allow or deny list, then answer this call. */
   function addRule(list: "shellAllow" | "shellDeny" | "editAllow" | "editDeny") {
     if (!chosenPrefix) return;
-    const current = appSettings.approvals[list];
-    if (!current.includes(chosenPrefix)) {
-      setAppSettings({
-        approvals: { ...appSettings.approvals, [list]: [...current, chosenPrefix] },
-      });
+    if (!appSettings.approvals[list].includes(chosenPrefix)) {
+      void setAppSettings((s) => ({ approvals: { ...s.approvals, [list]: [...s.approvals[list], chosenPrefix] } }));
     }
     if (list === "shellAllow" || list === "editAllow") {
       onApprove(partial ? [...taken].sort((a, b) => a - b) : undefined);

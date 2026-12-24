@@ -5,6 +5,9 @@ import { AlertTriangle } from "lucide-react";
 import { useApp } from "@/store/app";
 import * as api from "@/lib/tauri";
 import { RemoteAccess } from "@/components/Settings/RemoteAccess";
+import { applyApi } from "./ApiTab";
+import type { ApiChange } from "@/lib/applyApi";
+import { rawError } from "@/lib/errors";
 import { ErrorNote } from "@/components/common/ErrorNote";
 import { ToggleRow } from "@/components/common/Toggle";
 import { isLocalBrowser, isRemote } from "@/lib/remote/transport";
@@ -26,49 +29,19 @@ import { isPhoneApp, phoneMode, phoneStandalone, setPhoneMode } from "@/lib/remo
  * one restart. The tab is a place to stand, not a second mechanism.
  */
 export function RemoteTab() {
-  const appSettings = useApp((s) => s.appSettings);
-  const setAppSettings = useApp((s) => s.setAppSettings);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
 
-  async function apply(next: {
-    apiEnabled?: boolean;
-    apiLan?: boolean;
-    apiBindAddress?: string;
-    apiDiscovery?: boolean;
-  }) {
-    const merged = { ...appSettings, ...next };
+  async function apply(next: ApiChange) {
     setBusy(true);
     setError(null);
     try {
       // Turning on remote access turns on the server it needs. The alternative
       // is an error telling somebody to go and flip a switch on another tab,
       // which is the app refusing to do the obvious thing.
-      if (merged.apiLan) merged.apiEnabled = true;
-      if (merged.apiEnabled && !merged.apiToken) {
-        merged.apiToken = await api.generateApiToken();
-      }
-      await api.applyApiSettings(
-        merged.apiEnabled,
-        merged.apiPort,
-        merged.apiToken,
-        merged.apiLan,
-        merged.apiBindAddress,
-        merged.apiDiscovery,
-      );
-      await setAppSettings({
-        apiEnabled: merged.apiEnabled,
-        apiPort: merged.apiPort,
-        apiToken: merged.apiToken,
-        apiLan: merged.apiLan,
-        apiBindAddress: merged.apiBindAddress,
-        apiDiscovery: merged.apiDiscovery,
-      });
-    } catch (e: any) {
-      setError(e?.message || String(e));
-      // A refused bind must not leave the switch reading "on the network".
-      if (next.apiLan) await setAppSettings({ apiLan: false });
-      if (next.apiEnabled) await setAppSettings({ apiEnabled: false });
+      await applyApi(next.apiLan ?? useApp.getState().appSettings.apiLan ? { ...next, apiEnabled: true } : next);
+    } catch (e) {
+      setError(rawError(e));
     } finally {
       setBusy(false);
     }
@@ -227,7 +200,7 @@ function LiveSharing() {
         {GUEST_SAFE.map((t) => (
           <label key={t.id} className="flex items-center gap-1.5 text-xs">
             <input type="checkbox" checked={tools.includes(t.id)}
-              onChange={(e) => void setAppSettings({ guestTools: e.target.checked ? [...tools, t.id] : tools.filter((x) => x !== t.id) })} />
+              onChange={(e) => { const on = e.target.checked; void setAppSettings((s) => ({ guestTools: [...s.guestTools.filter((x) => x !== t.id), ...(on ? [t.id] : [])] })); }} />
             {t.label}
           </label>
         ))}

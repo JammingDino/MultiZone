@@ -239,6 +239,9 @@ test("an address is accepted in the forms a person types it", () => {
   assert.equal(normalizeBaseUrl("192.168.1.5:9000"), "http://192.168.1.5:9000");
   assert.equal(normalizeBaseUrl(" http://192.168.1.5:8765/ "), "http://192.168.1.5:8765");
   assert.throws(() => normalizeBaseUrl("   "), /address/);
+  // A typed port 80 is meant, also when the kept address is read again; it became 8765.
+  for (const typed of ["http://mz.lan:80", "mz.lan:80/", normalizeBaseUrl("mz.lan:80")]) assert.equal(normalizeBaseUrl(typed), "http://mz.lan:80");
+  assert.equal(normalizeBaseUrl("[fe80::80]"), "http://[fe80::80]:8765");
   // The web app over Tailscale HTTPS: 443, not the API's port.
   assert.equal(normalizeBaseUrl("https://mac.tail1.ts.net"), "https://mac.tail1.ts.net");
   assert.equal(normalizeBaseUrl("https://mac.tail1.ts.net/"), "https://mac.tail1.ts.net");
@@ -276,6 +279,7 @@ test("an error reads the way a Tauri command's would", () => {
   assert.equal(errorMessage({ error: "no chat abc" }, 404), "no chat abc");
   assert.match(errorMessage(undefined, 401), /no longer paired/);
   assert.equal(errorMessage(undefined, 500), "Your computer answered 500.");
+  assert.equal(errorMessage("<html><h1>502 Bad Gateway</h1></html>", 502), "Your computer answered 502.");
 });
 
 // ─── unwrapValue ─────────────────────────────────────────────────────────────
@@ -331,6 +335,9 @@ test("a browser names itself by browser and address", () => {
   assert.equal(browserDeviceName("Mozilla/5.0 (Macintosh) Gecko/20100101 Firefox/131.0"), "Firefox");
   assert.equal(browserDeviceName("Mozilla/5.0 (Macintosh) AppleWebKit/605.1.15 Version/18.0 Safari/605.1.15"), "Safari");
   assert.equal(browserDeviceName("curl/8", null), "Browser");
+  const iphone = (own) => `Mozilla/5.0 (iPhone; CPU iPhone OS 18_0 like Mac OS X) AppleWebKit/605.1.15 (KHTML, like Gecko) ${own} Mobile/15E148 Safari/604.1`;
+  assert.deepEqual(["CriOS/130.0", "FxiOS/131.0", "EdgiOS/130.0", "Version/18.0"].map((o) => browserDeviceName(iphone(o))), ["Chrome", "Firefox", "Edge", "Safari"]);
+  assert.equal(browserDeviceName(chrome + " EdgA/130.0"), "Edge");
 });
 
 test("a change made in the computer's own window is told to phones and other windows, a look is not (T271)", () => {

@@ -12,9 +12,9 @@ let busy = false;
 
 /** The open PDF behind a placed page (its file path), or null when it cannot be read here. Shared with search. */
 export async function pdfDoc(path: string) {
-  const url = previewUrl(path) ?? (window as { __pdfUrl?: (p: string) => string }).__pdfUrl?.(path);
-  if (!url) return null;
-  try { return await (docs.get(path) ?? docs.set(path, openPdf(url)).get(path)!); } catch { docs.delete(path); return null; }
+  // The hook is for browser-mode tests, whose PDF is not on the disk.
+  const open = async () => { const url = (window as { __pdfUrl?: (p: string) => string }).__pdfUrl?.(path) ?? (await previewUrl(path)); return url ? openPdf(url) : Promise.reject(new Error("not on this computer")); };
+  try { return await (docs.get(path) ?? docs.set(path, open()).get(path)!); } catch { docs.delete(path); return null; }
 }
 
 const boards = new Set<() => readonly BoardItem[]>();
@@ -52,11 +52,11 @@ export async function sharpen(items: BoardItem[], v: View, dpr: number, w: numbe
     }
   }
   const job = want[0];
-  const url = job && (previewUrl(job.path) ?? (window as { __pdfUrl?: (p: string) => string }).__pdfUrl?.(job.path)); // the hook is for browser-mode tests, which have no mzfile scheme
-  if (!job || !url) return;
+  if (!job) return;
   busy = true;
   try {
-    const doc = await (docs.get(job.path) ?? docs.set(job.path, openPdf(url)).get(job.path)!);
+    const doc = await pdfDoc(job.path);
+    if (!doc) return; // file moved or unreadable, or another computer's: the stored picture stays
     const page = await doc.getPage(job.pn);
     const base = page.getViewport({ scale: 1 });
     const vp = page.getViewport({ scale: job.px / Math.max(base.width, base.height) });
@@ -70,7 +70,7 @@ export async function sharpen(items: BoardItem[], v: View, dpr: number, w: numbe
     else hires.set(job.key, c);
     for (const m of [hires, tiles] as Map<string, unknown>[]) while (m.size > KEEP) { const old = [...m.keys()].sort((a, b) => (used.get(a) ?? 0) - (used.get(b) ?? 0))[0]!; m.delete(old); }
     done();
-  } catch { docs.delete(job.path); /* file moved or unreadable: the stored picture stays */ }
+  } catch { docs.delete(job.path); /* as above */ }
   finally { busy = false; }
 }
 

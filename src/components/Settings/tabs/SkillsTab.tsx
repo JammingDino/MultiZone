@@ -1,5 +1,6 @@
 import { useEffect, useRef, useState } from "react";
 import { useKept } from "@/lib/kept";
+import { useMaker } from "@/lib/useMaker";
 import { keepInStep } from "@/lib/rebase";
 import { ClampText } from "@/components/common/ClampText";
 import { MiddlePath } from "@/components/common/MiddlePath";
@@ -417,11 +418,12 @@ function SkillEditor({
     setEnabled(now.enabled);
   }, [skill?.updatedAt]); // eslint-disable-line react-hooks/exhaustive-deps
 
+  const make = useMaker(form, (f, id) => api.upsertSkill({ ...f, id }));
   async function onCreate() {
     if (!name.trim()) return;
     setSaving(true);
     try {
-      await api.upsertSkill({ id: skill?.id, name: name.trim(), description: description.trim() || null, content, enabled });
+      await make();
       onDone();
     } catch (e) {
       setSaveError(e); // e.g. another skill already has this name up to case

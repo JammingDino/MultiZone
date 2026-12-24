@@ -5,7 +5,7 @@ import { useConfirmDelete } from "@/components/common/ConfirmDelete";
 import { AlertCircle, ChevronDown, ChevronUp, Code2, Eye, Search, X, FileText as FileTextIcon, Loader2, Minus, Plus, RefreshCw, Save } from "lucide-react";
 import { useCloseGuard, useViewBadge } from "@danfessler/trellis-react";
 import * as api from "@/lib/tauri";
-import { currentSession, isLocalBrowser } from "@/lib/remote/transport";
+import { isLocalBrowser } from "@/lib/remote/transport";
 import { useApp } from "@/store/app";
 import { formatBytes } from "@/lib/format";
 import { Markdown } from "@/components/Renderers/Markdown";
@@ -104,11 +104,15 @@ function unsavedIn(path: string): { modifiedMs: number | null; text: string } | 
  * own CSP. A phone has neither and gets the file's text as a `srcdoc`, which
  * the served UI's CSP keeps from running scripts.
  */
-/** A file's text as a text box holds it: the box drops the \r of a Windows line end, and Save puts it back. */
-const asTyped = (f: FileTextData): FileTextData => ({ ...f, content: f.content.replace(/\r\n/g, "\n") });
+const boxed = (text: string) => text.replace(/\r\n?/g, "\n");
+/**
+ * A file's text as a text box holds it: with "\n" for every line end. Save puts a Windows file's back; an old Mac file's
+ * (a lone "\r", `oldMac`) are put back here.
+ */
+const asTyped = (f: FileTextData) => ({ ...f, content: boxed(f.content), oldMac: f.content.includes("\r") && !f.content.includes("\n") });
 
 export function FileViewer({ path }: { path: string }) {
-  const [file, setFile] = useState<FileTextData | null>(null);
+  const [file, setFile] = useState<ReturnType<typeof asTyped> | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [draft, setDraft] = useState("");
   const [saving, setSaving] = useState(false);
@@ -149,7 +153,7 @@ export function FileViewer({ path }: { path: string }) {
         // Unsaved words from before (the pane moved, the window went narrow, a reload), over the file they were typed in:
         // one that has changed since is refused at Save.
         const kept = unsavedIn(path);
-        const was = kept && kept.text.replace(/\r\n/g, "\n") !== f.content ? kept : null;
+        const was = kept && boxed(kept.text) !== f.content ? kept : null;
         if (kept && !was) keepDraft(`file:${path}`, "");
         setFile(was ? { ...f, modifiedMs: was.modifiedMs } : f);
         setDraft(was?.text ?? f.content);
@@ -180,7 +184,7 @@ export function FileViewer({ path }: { path: string }) {
     setSaving(true);
     setSaveError(null);
     try {
-      const f = asTyped(await api.writeWorkspaceFile(path, draft, over ? null : file.modifiedMs));
+      const f = asTyped(await api.writeWorkspaceFile(path, file.oldMac ? draft.replace(/\n/g, "\r") : draft, over ? null : file.modifiedMs));
       setFile(f);
       // What was typed while it saved stays, as an unsaved change.
       setDraft((d) => (d === draft ? f.content : d));
@@ -380,7 +384,7 @@ function Preview({
         // still having no reach into this window. A `srcdoc` would inherit
         // *this* origin, so there it stays opaque. Popups so links can open.
         // The API's link (a browser tab) is on the UI's own origin: never same-origin there.
-        sandbox={`allow-scripts allow-popups allow-forms allow-modals${url && api.previewUrl(path) ? " allow-same-origin" : ""}`}
+        sandbox={`allow-scripts allow-popups allow-forms allow-modals${url && !isLocalBrowser() ? " allow-same-origin" : ""}`}
         // CSS `zoom` rather than a transform: the page inside reflows to the
         // new size instead of being a scaled picture of the old one, and the
         // frame is cross-origin so its own styles are out of reach anyway.
@@ -547,7 +551,7 @@ function ImagePreview({
 
 /**
  * The `mzfile` URL the viewer loads `path` from, once the backend has been told
- * the window opened it (it serves nothing else to nobody): undefined until
+ * the window opened it (it serves nothing else to anybody): undefined until
  * then, null on a remote window. `version` busts the cache after a save or a re-read.
  */
 function usePreviewUrl(path: string, version: number): string | null | undefined {
@@ -564,18 +568,8 @@ function usePreviewUrl(path: string, version: number): string | null | undefined
     );
   });
   useEffect(() => {
-    const u = api.previewUrl(path);
-    if (!u && !isLocalBrowser()) {
-      setUrl(null);
-      return;
-    }
     let live = true;
-    const versioned = (x: string) => `${x}${x.includes("?") ? "&" : "?"}v=${version}`;
-    // A browser tab on this machine is answered with a URL of the API's own (`/api/local/file/…`).
-    void api
-      .allowPreview(path, project)
-      .then((link) => u ?? (link && `${currentSession()?.baseUrl ?? ""}${link}`), () => u)
-      .then((x) => { if (live) setUrl(x ? versioned(x) : null); });
+    void api.previewUrl(path, project).then((x) => { if (live) setUrl(x && `${x}?v=${version}`); });
     return () => { live = false; };
   }, [path, version, project]);
   return url;

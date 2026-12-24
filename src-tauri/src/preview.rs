@@ -9,10 +9,11 @@
 //! comes back through here.
 //!
 //! On Windows and Android the webview presents this as
-//! `http://mzfile.localhost/<path>`; elsewhere as `mzfile://localhost/<path>`.
-//! The frontend builds the URL with the path's slashes kept as slashes
-//! (`previewUrl` in `lib/tauri.ts`) — `convertFileSrc` would encode them, and
-//! then `chart.png` next to `/C:/x/report.html` would resolve to `/chart.png`.
+//! `http://mzfile.localhost/<link>`; elsewhere as `mzfile://localhost/<link>`.
+//! The link is `<token>/<path from its root>`, given for a file the window is
+//! about to show (`allow_preview`, called by `previewUrl` in `lib/tauri.ts`):
+//! the token stands for that one opening, so `chart.png` or `../shared/s.css`
+//! in the page resolves to a link with the same token.
 //!
 //! The scheme's origin is its own, distinct from the app's, so a served page cannot reach the app's DOM or IPC — the
 //! same isolation the sandboxed `srcdoc` had — and it is not registered for
@@ -21,17 +22,11 @@
 //!
 //! The window may show any file the user opens: it already reads any file
 //! they point it at (`read_workspace_file`). A served page may not reach
-//! further than its own folder. Its scripts run and the app sets no CSP, so a
-//! page that could fetch `/Users/me/.ssh/id_rsa` could also post it anywhere.
-//! So a file is served when the window opened it (`allow_preview`, before it
-//! builds the URL; WebKit sends that navigation with no Referer at all), or
-//! when a served page, or a stylesheet or script of its own, asks for
-//! something in the folder of a page the window opened, or below, never a
-//! dot-folder. Anything else is refused, including a request with no Referer.
-//!
-//! A page the window opened from inside a project reaches the whole project
-//! folder instead (30 Nov review: a report's `../shared/style.css` works), still
-//! never a dot-folder — so `.git` and `.env` stay out.
+//! further than its own folder: its scripts run and the app sets no CSP, so
+//! what it can read it can also post anywhere. So a link reaches the page's own
+//! folder and below, or, opened from inside a project, the whole project folder
+//! (30 Nov review: a report's `../shared/style.css` works); never a dot-folder,
+//! so `.git` and `.env` stay out. Without a link nothing is served.
 
 use std::borrow::Cow;
 use std::path::{Path, PathBuf};
@@ -43,17 +38,11 @@ pub const SCHEME: &str = "mzfile";
 
 /// The handler `register_uri_scheme_protocol` is given.
 pub fn serve(request: Request<Vec<u8>>) -> Response<Cow<'static, [u8]>> {
-    let Some(path) = path_of(request.uri().path()) else {
-        return status(StatusCode::BAD_REQUEST, "no path");
-    };
-    if !path.is_file() {
-        return status(StatusCode::NOT_FOUND, "not a file");
-    }
     let referer = request.headers().get(header::REFERER).and_then(|v| v.to_str().ok()).unwrap_or("");
-    if !allowed(referer, &path) {
-        tracing::warn!("mzfile refused {} (referer {referer:?})", path.display());
-        return status(StatusCode::FORBIDDEN, "a served page can only load files beside it");
-    }
+    let Some(path) = file_for(request.uri().path(), referer) else {
+        tracing::warn!("mzfile refused {} (referer {referer:?})", request.uri().path());
+        return status(StatusCode::NOT_FOUND, "not found: a served page can only load files beside it");
+    };
     match std::fs::read(&path) {
         Ok(bytes) => Response::builder()
             .status(StatusCode::OK)
@@ -66,6 +55,22 @@ pub fn serve(request: Request<Vec<u8>>) -> Response<Cow<'static, [u8]>> {
             .unwrap_or_else(|_| status(StatusCode::INTERNAL_SERVER_ERROR, "response")),
         Err(e) => status(StatusCode::INTERNAL_SERVER_ERROR, &e.to_string()),
     }
+}
+
+/// The file a request is for: by its own link, or, for a page that names a file beside it by its whole path
+/// (`<img src="/Users/me/site/chart.png">`), by the link of the page that asks.
+fn file_for(uri_path: &str, referer: &str) -> Option<PathBuf> {
+    let split = |path: &str| -> Option<(String, String)> {
+        let decoded = percent_decode_str(path).decode_utf8().ok()?;
+        let (token, rel) = decoded.trim_start_matches('/').split_once('/')?;
+        Some((token.to_string(), rel.to_string()))
+    };
+    if let Some(file) = split(uri_path).and_then(|(token, rel)| linked_file(&token, &rel)) {
+        return Some(file);
+    }
+    let asking = ["mzfile://localhost", "http://mzfile.localhost", "https://mzfile.localhost"].iter().find_map(|o| referer.strip_prefix(o))?;
+    let (token, _) = split(asking.split(['?', '#']).next()?)?;
+    linked_file(&token, &path_of(uri_path)?.to_string_lossy())
 }
 
 /// The filesystem path a request URI names.
@@ -85,38 +90,27 @@ pub fn path_of(uri_path: &str) -> Option<PathBuf> {
     Some(if is_windows_drive { PathBuf::from(trimmed) } else { PathBuf::from(format!("/{trimmed}")) })
 }
 
-/// Files the window has opened in the viewer, by canonical path.
-static OPENED: std::sync::Mutex<Vec<PathBuf>> = std::sync::Mutex::new(Vec::new());
-/// Pages opened from inside a project, and that project's folder: what they may load from.
-static PROJECT_ROOTS: std::sync::Mutex<Vec<(PathBuf, PathBuf)>> = std::sync::Mutex::new(Vec::new());
-
-/// The window is about to show `path`: serve it from now on. `project` is the
+/// The window is about to show `path`: the link that serves it, and what is beside it, from now on. `project` is the
 /// folder of the project it was opened from; ignored unless it holds `path`.
 #[tauri::command(root = "crate")]
-pub fn allow_preview(path: String, project: Option<String>) {
-    let Ok(p) = Path::new(&path).canonicalize() else { return };
-    if let Some(root) = project.and_then(|r| Path::new(&r).canonicalize().ok()).filter(|r| p.starts_with(r)) {
-        let mut roots = PROJECT_ROOTS.lock().unwrap_or_else(|e| e.into_inner());
-        roots.retain(|(page, _)| page != &p);
-        roots.push((p.clone(), root));
-    }
-    let mut opened = OPENED.lock().unwrap_or_else(|e| e.into_inner());
-    if !opened.contains(&p) {
-        opened.push(p);
-    }
+pub fn allow_preview(path: String, project: Option<String>) -> Option<String> {
+    link(&path, project.as_deref())
 }
 
-/// Pages a local browser tab opened in the viewer (2 Dec): token, the page,
-/// and the folder its relative references may load from. The browser has no
-/// `mzfile` scheme, and a `srcdoc` frame inherits the served UI's CSP, so a
-/// page's own scripts did not run there; `/api/local/file/<token>/…` serves it
-/// from a URL of its own instead, with the same reach as the window's scheme.
+/// Files opened in a viewer: token, the page, and the folder its relative
+/// references may load from. For the window's `mzfile` scheme, and for a local
+/// browser tab (2 Dec), which has no such scheme, and whose `srcdoc` frame
+/// inherits the served UI's CSP, so a page's own scripts did not run there;
+/// `/api/local/file/<token>/…` serves it from a URL of its own instead.
 static LINKS: std::sync::Mutex<Vec<(String, PathBuf, PathBuf)>> = std::sync::Mutex::new(Vec::new());
 
-/// The URL a local browser tab loads `path` from, relative to the UI's origin:
-/// `/api/local/file/<token>/<path from its root>`. The root is `project` when
-/// it holds the page, else the page's own folder, as for the window.
+/// The URL a local browser tab loads `path` from, relative to the UI's origin: `/api/local/file/<link>`.
 pub fn preview_link(path: &str, project: Option<&str>) -> Option<String> {
+    link(path, project).map(|l| format!("/api/local/file/{l}"))
+}
+
+/// `<token>/<path from its root>`. The root is `project` when it holds the page, else the page's own folder.
+fn link(path: &str, project: Option<&str>) -> Option<String> {
     use percent_encoding::{utf8_percent_encode, AsciiSet, NON_ALPHANUMERIC};
     // As encodeURIComponent leaves them.
     const SEGMENT: &AsciiSet = &NON_ALPHANUMERIC.remove(b'.').remove(b'-').remove(b'_').remove(b'~');
@@ -136,7 +130,7 @@ pub fn preview_link(path: &str, project: Option<&str>) -> Option<String> {
         Some((t, _, _)) => t.clone(),
         None => {
             let t = uuid::Uuid::new_v4().simple().to_string();
-            // shortcut: the oldest links lapse past 200, a tab still showing one reloads it.
+            // shortcut: the oldest links lapse past 200, a page still showing one reloads it.
             if links.len() >= 200 {
                 links.remove(0);
             }
@@ -144,7 +138,7 @@ pub fn preview_link(path: &str, project: Option<&str>) -> Option<String> {
             t
         }
     };
-    Some(format!("/api/local/file/{token}/{}", rel.join("/")))
+    Some(format!("{token}/{}", rel.join("/")))
 }
 
 /// The file `rel` names under a link's root: the page itself, or anything in
@@ -171,18 +165,15 @@ pub fn linked_file(token: &str, rel: &str) -> Option<PathBuf> {
 #[cfg(desktop)]
 #[tauri::command(root = "crate")]
 pub fn print_html(app: tauri::AppHandle, html: String, title: String) -> crate::error::AppResult<()> {
-    use percent_encoding::{utf8_percent_encode, NON_ALPHANUMERIC};
     use tauri::{webview::PageLoadEvent, Manager, WebviewUrl, WebviewWindowBuilder};
     let id = uuid::Uuid::new_v4().to_string();
     let dir = app.path().app_cache_dir().map_err(|e| crate::error::AppError::Other(e.to_string()))?.join("print");
     std::fs::create_dir_all(&dir)?;
     let file = dir.join(format!("{id}.html"));
     std::fs::write(&file, html)?;
-    let path = file.to_string_lossy().replace('\\', "/");
-    allow_preview(path.clone(), None);
-    let encoded: Vec<String> = path.split('/').map(|s| utf8_percent_encode(s, NON_ALPHANUMERIC).to_string()).collect();
+    let link = link(&file.to_string_lossy(), None).ok_or_else(|| crate::error::AppError::Other("print: the page could not be written".into()))?;
     let base = if cfg!(any(windows, target_os = "android")) { "http://mzfile.localhost/" } else { "mzfile://localhost/" };
-    let url = format!("{base}{}", encoded.join("/").trim_start_matches('/'));
+    let url = format!("{base}{link}");
     let url = url.parse().map_err(|e| crate::error::AppError::Other(format!("print: {e}")))?;
     WebviewWindowBuilder::new(&app, format!("print-{id}"), WebviewUrl::External(url))
         .title(format!("Print — {title}"))
@@ -233,30 +224,6 @@ pub async fn print_html(app: tauri::AppHandle, html: String, title: String) -> c
     let _ = std::fs::remove_file(&file); // still there only if it was never opened
     asked.map_err(|e| AppError::Other(e.to_string()))?.map_err(|e| AppError::Other(e.to_string()))?;
     Ok(())
-}
-
-/// Whether a request carrying `referer` may have `path`: a file the window
-/// opened, or, for what an opened page is made of, that page's folder tree
-/// (its project's, opened from one) without dot-folders.
-fn allowed(referer: &str, path: &Path) -> bool {
-    let Ok(target) = path.canonicalize() else { return false };
-    let opened = OPENED.lock().unwrap_or_else(|e| e.into_inner()).clone();
-    if opened.contains(&target) {
-        return true;
-    }
-    let page = ["mzfile://localhost", "http://mzfile.localhost", "https://mzfile.localhost"]
-        .iter()
-        .find_map(|o| referer.strip_prefix(o))
-        .map(|rest| rest.split(['?', '#']).next().unwrap_or(""))
-        .and_then(path_of);
-    let Some(page) = page else { return false };
-    let page = page.canonicalize().unwrap_or(page);
-    let projects = PROJECT_ROOTS.lock().unwrap_or_else(|e| e.into_inner());
-    opened.iter().filter(|o| content_type(o).starts_with("text/html")).any(|o| {
-        let Some(root) = projects.iter().find(|(p, _)| p == o).map(|(_, r)| r.as_path()).or_else(|| o.parent()) else { return false };
-        page.starts_with(root)
-            && target.strip_prefix(root).is_ok_and(|rel| !rel.components().any(|c| c.as_os_str().to_string_lossy().starts_with('.')))
-    })
 }
 
 /// The media type by extension — the handful a report is made of. Anything
@@ -341,63 +308,79 @@ mod tests {
         }
     }
 
-    #[test]
-    fn a_served_page_loads_only_what_is_beside_it() {
-        let dir = tempfile::tempdir().unwrap();
-        let root = dir.path().canonicalize().unwrap();
-        for f in ["site/report.html", "site/chart.png", "site/assets/app.js", "site/assets/app.css", "site/.env", "secret.txt"] {
+    fn made(root: &Path, files: &[&str]) {
+        for f in files {
             let p = root.join(f);
             std::fs::create_dir_all(p.parent().unwrap()).unwrap();
             std::fs::write(&p, "x").unwrap();
         }
-        // As `previewUrl` builds it: forward slashes, no `\\?\` from canonicalize.
-        let page_path = root.join("site/report.html").to_string_lossy().replace('\\', "/");
-        let page = format!("mzfile://localhost/{}", page_path.trim_start_matches("//?/").trim_start_matches('/'));
-        assert!(!allowed(&page, &root.join("site/chart.png")), "the window hasn't opened it");
-        allow_preview(root.join("site/report.html").to_string_lossy().into(), None);
-        assert!(allowed(&page, &root.join("site/chart.png")));
-        // A stylesheet's own picture, one folder over: asked for in the stylesheet's name.
-        let css = page.replace("report.html", "assets/app.css");
-        assert!(allowed(&css, &root.join("site/chart.png")));
-        assert!(!allowed(&page.replace("site/report.html", "other.html"), &root.join("secret.txt")), "no page the window opened is there");
-        assert!(allowed(&format!("{page}?v=3"), &root.join("site/assets/app.js")));
-        assert!(!allowed(&page, &root.join("secret.txt")), "outside the page's folder");
-        assert!(!allowed(&page, &root.join("site/../secret.txt")), "climbing out");
-        assert!(!allowed(&page, &root.join("site/.env")), "a dot-file");
+    }
+
+    /// What the webview asks for when `page` (a link) refers to `to`, resolved as it does.
+    fn asked(page: &str, to: &str) -> StatusCode {
+        let page = format!("http://mzfile.localhost/{page}");
+        let url = url::Url::parse(&page).unwrap().join(to).unwrap();
+        serve(Request::builder().uri(url.as_str()).header(header::REFERER, page).body(Vec::new()).unwrap()).status()
+    }
+
+    #[test]
+    fn a_served_page_loads_only_what_is_beside_it() {
+        let dir = tempfile::tempdir().unwrap();
+        let root = dir.path().canonicalize().unwrap();
+        made(&root, &["site/my report.html", "site/chart 1.png", "site/assets/app.js", "site/assets/app.css", "site/.env", "secret.txt"]);
+        let page = allow_preview(root.join("site/my report.html").to_string_lossy().into(), None).unwrap();
+        assert_eq!(asked(&page, ""), StatusCode::OK);
+        assert_eq!(asked(&page, "?v=3"), StatusCode::OK);
+        for ok in ["chart 1.png", "assets/app.js", "./assets/app.css?x=1"] {
+            assert_eq!(asked(&page, ok), StatusCode::OK, "{ok}");
+        }
+        // A stylesheet's own picture, one folder over.
+        assert_eq!(asked(&page.replace("my%20report.html", "assets/app.css"), "../chart 1.png"), StatusCode::OK);
+        for no in ["../secret.txt", ".env", "assets", "nothing.png", "%2e%2e/secret.txt", "..%2Fsecret.txt"] {
+            assert_eq!(asked(&page, no), StatusCode::NOT_FOUND, "{no}");
+        }
         #[cfg(unix)]
         {
             std::os::unix::fs::symlink(root.join("secret.txt"), root.join("site/link.txt")).unwrap();
-            assert!(!allowed(&page, &root.join("site/link.txt")), "a symlink out");
+            assert_eq!(asked(&page, "link.txt"), StatusCode::NOT_FOUND, "a symlink out");
         }
-        assert!(!allowed("", &root.join("site/chart.png")), "no referer");
-        assert!(!allowed("https://evil.example/", &root.join("site/chart.png")));
-        assert!(!allowed("tauri://localhost/", &root.join("secret.txt")), "a claimed origin is not a grant");
-        // What the window opened is served to whoever asks, a page included.
-        allow_preview(root.join("secret.txt").to_string_lossy().into(), None);
-        assert!(allowed("", &root.join("secret.txt")));
-        assert!(allowed(&page, &root.join("secret.txt")));
+        // By its whole path, a file beside it only.
+        let whole = |f: &str| format!("/{}", root.join(f).to_string_lossy().replace('\\', "/").trim_start_matches("//?/").trim_start_matches('/'));
+        assert_eq!(asked(&page, &whole("site/chart 1.png")), StatusCode::OK);
+        assert_eq!(asked(&page, &whole("secret.txt")), StatusCode::NOT_FOUND);
+    }
+
+    #[test]
+    fn one_opened_page_has_nothing_from_another_ones_folder() {
+        let dir = tempfile::tempdir().unwrap();
+        let root = dir.path().canonicalize().unwrap();
+        made(&root, &["a/a.html", "a/a.txt", "b/b.html", "b/b.txt"]);
+        let open = |f: &str| allow_preview(root.join(f).to_string_lossy().into(), None).unwrap();
+        let (a, b) = (open("a/a.html"), open("b/b.html"));
+        assert_ne!(a.split('/').next(), b.split('/').next());
+        let whole = |f: &str| format!("/{}", root.join(f).to_string_lossy().replace('\\', "/").trim_start_matches("//?/").trim_start_matches('/'));
+        assert_eq!(asked(&b, "b.txt"), StatusCode::OK);
+        // Asked for by name, by whole path, and as a page that says it is the other one by its path.
+        assert_eq!(asked(&a, "../b/b.txt"), StatusCode::NOT_FOUND);
+        assert_eq!(asked(&a, &whole("b/b.txt")), StatusCode::NOT_FOUND);
+        assert_eq!(asked(whole("b/b.html").trim_start_matches('/'), &whole("b/b.txt")), StatusCode::NOT_FOUND);
+        // Nothing is served without a link, an opened page itself included.
+        assert_eq!(asked("", &whole("b/b.html")), StatusCode::NOT_FOUND);
     }
 
     #[test]
     fn a_page_opened_from_a_project_reaches_the_project_folder() {
         let dir = tempfile::tempdir().unwrap();
         let root = dir.path().canonicalize().unwrap();
-        for f in ["proj/site/index.html", "proj/shared/style.css", "proj/.env", "outside.txt"] {
-            let p = root.join(f);
-            std::fs::create_dir_all(p.parent().unwrap()).unwrap();
-            std::fs::write(&p, "x").unwrap();
-        }
-        let page_path = root.join("proj/site/index.html");
-        let page = format!("mzfile://localhost/{}", page_path.to_string_lossy().replace('\\', "/").trim_start_matches("//?/").trim_start_matches('/'));
-        assert!(!allowed(&page, &root.join("proj/shared/style.css")), "not before it is opened from the project");
-        allow_preview(page_path.to_string_lossy().into(), Some(root.join("proj").to_string_lossy().into()));
-        assert!(allowed(&page, &root.join("proj/shared/style.css")), "../shared/style.css");
-        assert!(!allowed(&page, &root.join("proj/.env")), "a dot-file stays out");
-        assert!(!allowed(&page, &root.join("outside.txt")), "outside the project");
+        made(&root, &["proj/site/index.html", "proj/shared/style.css", "proj/.env", "outside.txt"]);
+        let open = |project: Option<&str>| allow_preview(root.join("proj/site/index.html").to_string_lossy().into(), project.map(|p| root.join(p).to_string_lossy().into())).unwrap();
+        assert_eq!(asked(&open(None), "../shared/style.css"), StatusCode::NOT_FOUND, "not before it is opened from the project");
+        let page = open(Some("proj"));
+        assert_eq!(asked(&page, "../shared/style.css"), StatusCode::OK);
+        assert_eq!(asked(&page, "../.env"), StatusCode::NOT_FOUND, "a dot-file stays out");
+        assert_eq!(asked(&page, "../../outside.txt"), StatusCode::NOT_FOUND, "outside the project");
         // A project that doesn't hold the page grants nothing extra.
-        let other = root.join("proj/site/index.html");
-        allow_preview(other.to_string_lossy().into(), Some(root.join("elsewhere").to_string_lossy().into()));
-        assert!(allowed(&page, &root.join("proj/shared/style.css")), "an unrelated project leaves the first grant alone");
+        assert_eq!(asked(&open(Some("elsewhere")), "../shared/style.css"), StatusCode::NOT_FOUND);
     }
 
     #[test]
@@ -412,37 +395,17 @@ mod tests {
     }
 
     #[test]
-    fn a_relative_reference_resolves_to_a_sibling() {
-        // What the webview asks for after `<img src="chart.png">` inside
-        // `http://mzfile.localhost/C:/Users/me/report.html`.
-        assert_eq!(path_of("/C:/Users/me/chart.png"), Some(PathBuf::from("C:/Users/me/chart.png")));
-        // A segment with a space arrives encoded.
-        assert_eq!(path_of("/C:/My%20Docs/a.css"), Some(PathBuf::from("C:/My Docs/a.css")));
-    }
-
-    #[test]
-    fn serves_a_file_and_refuses_what_is_not_one() {
-        let dir = std::env::temp_dir().join(format!("mz-preview-{}", std::process::id()));
-        std::fs::create_dir_all(&dir).unwrap();
-        let file = dir.join("report.html");
+    fn serves_a_file_with_its_type() {
+        let dir = tempfile::tempdir().unwrap();
+        let file = dir.path().join("report.html");
         std::fs::write(&file, "<h1>hi</h1>").unwrap();
-
-        let url_path = format!(
-            "/{}",
-            file.to_string_lossy().replace('\\', "/").split('/').map(|s| s.replace(' ', "%20")).collect::<Vec<_>>().join("/")
-        );
-        let ask = |path: &str| Request::builder().uri(format!("http://mzfile.localhost{path}")).body(Vec::new()).unwrap();
-        // Not opened by the window, and nobody vouching for it: refused.
-        assert_eq!(serve(ask(&url_path)).status(), StatusCode::FORBIDDEN);
-        allow_preview(file.to_string_lossy().into(), None);
-        let res = serve(ask(&url_path));
+        let link = allow_preview(file.to_string_lossy().into(), None).unwrap();
+        // The frame's own load: no Referer.
+        let res = serve(Request::builder().uri(format!("mzfile://localhost/{link}")).body(Vec::new()).unwrap());
         assert_eq!(res.status(), StatusCode::OK);
         assert_eq!(res.headers()[header::CONTENT_TYPE], "text/html; charset=utf-8");
         assert_eq!(&res.body()[..], b"<h1>hi</h1>");
-
-        let dir_path = url_path.rsplit_once('/').unwrap().0.to_string();
-        assert_eq!(serve(ask(&dir_path)).status(), StatusCode::NOT_FOUND);
-        std::fs::remove_dir_all(&dir).unwrap();
+        assert!(allow_preview(dir.path().join("gone.html").to_string_lossy().into(), None).is_none());
     }
 
     #[test]

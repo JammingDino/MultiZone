@@ -368,7 +368,7 @@ function VoiceCloningSettings() {
                       title="The sample's text; edit if wrong"
                     />
                     <button
-                      onClick={async () => { if (!(await ask({ name: v.name, detail: "The recording it was made from goes too. This can't be undone." }))) return; await api.deleteClonedVoice(v.name).catch(reportError("Couldn't delete the voice")); refreshVoices(); }}
+                      onClick={async () => { if (!(await ask({ name: v.name, detail: "The recording it was made from goes too. This can't be undone." }))) return; await api.deleteClonedVoice(v.name).then(() => setAppSettings((s) => (s.ttsVoice === v.name ? { ttsVoice: "" } : {})), reportError("Couldn't delete the voice")); refreshVoices(); }}
                       className="text-[var(--color-text-muted)] hover:text-red-500"
                       title="Delete voice"
                     >

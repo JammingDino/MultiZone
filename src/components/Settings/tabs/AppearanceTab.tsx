@@ -899,10 +899,12 @@ function PaletteSection() {
   const base = BASE_PALETTE[theme.mode === "light" ? "light" : "dark"];
 
   function setColor(key: ThemeColorKey, value: string | null) {
-    const next = { ...overrides };
-    if (value) next[key] = value;
-    else delete next[key];
-    setTheme({ [paletteKey]: next });
+    void setTheme((now) => {
+      const next = { ...now[paletteKey] };
+      if (value) next[key] = value;
+      else delete next[key];
+      return { [paletteKey]: next };
+    });
   }
 
   return (

@@ -10,7 +10,8 @@ import * as api from "@/lib/tauri";
 import { reportError } from "@/lib/reportError";
 import { friendlyError, lastRunProblem } from "@/lib/errors";
 import type { ScheduleInput, ScheduledRun } from "@/lib/types";
-import { ChangedNote, GoneNote, Field, SettingSelect } from "../controls";
+import { TypedInput } from "@/components/common/Typed";
+import { ChangedNote, GoneNote, Field, NumberInput, SettingSelect } from "../controls";
 import { ToggleRow } from "@/components/common/Toggle";
 import { SchedulesNudge, useNudgeRun } from "../UsageNudge";
 
@@ -46,7 +47,6 @@ function blank(): ScheduleInput {
     timeOfDay: "12:00",
     weekdays: [1, 2, 3, 4, 5],
     intervalMinutes: 60,
-    runAt: Date.now() + 60 * 60_000,
     enabled: true,
   };
 }
@@ -153,7 +153,7 @@ export function SchedulesTab() {
           </Field>
 
           <Field label="When">
-            <SettingSelect value={draft.repeat ?? "once"} onChange={(v) => set({ repeat: v })}>
+            <SettingSelect value={draft.repeat ?? "once"} onChange={(v) => set({ repeat: v, runAt: draft.runAt ?? Date.now() + 60 * 60_000 })}>
               <option value="once">Once</option>
               <option value="interval">Every N minutes</option>
               <option value="daily">Every day</option>
@@ -162,28 +162,22 @@ export function SchedulesTab() {
           </Field>
           {(draft.repeat === "once" || draft.repeat === "interval") && (
             <Field label={draft.repeat === "once" ? "At" : "Starting at"}>
-              <input
+              <TypedInput
                 type="datetime-local"
                 className={INPUT}
                 value={toLocalInput(draft.runAt ?? Date.now())}
-                onChange={(e) => set({ runAt: new Date(e.target.value).getTime() })}
+                onSave={(text) => text && set({ runAt: new Date(text).getTime() })}
               />
             </Field>
           )}
           {draft.repeat === "interval" && (
             <Field label="Every (minutes)">
-              <input
-                type="number"
-                min={1}
-                className={INPUT}
-                value={draft.intervalMinutes ?? 60}
-                onChange={(e) => set({ intervalMinutes: Math.max(1, Math.round(Number(e.target.value)) || 1) })}
-              />
+              <NumberInput min={1} className={INPUT} value={draft.intervalMinutes ?? 60} onCommit={(intervalMinutes) => set({ intervalMinutes })} />
             </Field>
           )}
           {(draft.repeat === "daily" || draft.repeat === "weekly") && (
             <Field label="Time">
-              <input type="time" className={INPUT} value={draft.timeOfDay ?? "12:00"} onChange={(e) => set({ timeOfDay: e.target.value })} />
+              <TypedInput type="time" className={INPUT} value={draft.timeOfDay ?? "12:00"} onSave={(timeOfDay) => timeOfDay && set({ timeOfDay })} />
             </Field>
           )}
           {draft.repeat === "weekly" && (

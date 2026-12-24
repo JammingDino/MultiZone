@@ -5,7 +5,6 @@ import { useApp, type WorkspaceSection } from "@/store/app";
 import { byId } from "@/lib/byId";
 import { useIsNarrow } from "@/lib/useIsNarrow";
 import { EmptyState } from "@/components/common/EmptyState";
-import { ResizeHandle, usePanelWidth } from "@/components/common/ResizeHandle";
 import { useBackDismiss } from "@/lib/useBackDismiss";
 import { dropTaps } from "@/lib/mobileLayout";
 import { usePersistentChoice } from "@/lib/uiState";
@@ -53,9 +52,6 @@ export function WorkspacePanel() {
   const narrow = useIsNarrow();
   useBackDismiss(narrow && open, () => setOpen(false));
   useEffect(() => (narrow && open ? () => dropTaps() : undefined), [narrow, open]);
-  // The column's width is the user's (0.17.10); a file open in the viewer wants
-  // more than the 340px it started at.
-  const size = usePanelWidth("workspaceWidth", 360, 260);
 
   // Kept mounted through its closing slide, and drawn collapsed for a frame
   // before opening, so the column animates both ways like the sidebar
@@ -74,50 +70,24 @@ export function WorkspacePanel() {
     return () => window.clearTimeout(t);
   }, [open]);
 
-  if (!chatId || !mounted) return null;
+  if (!chatId || !mounted || !narrow) return null; // wide, its sections are panes (Chat/Tiles.tsx)
 
-  const body = <PanelBody chatId={chatId} onClose={() => setOpen(false)} />;
-
-  if (narrow) {
-    return (
-      <>
-        <div
-          className={`absolute inset-0 z-30 bg-black/40 transition-opacity duration-200 ${shown ? "opacity-100" : "opacity-0"}`}
-          onClick={() => setOpen(false)}
-        />
-        <aside
-          className={`absolute inset-y-0 right-0 z-40 flex w-full flex-col border-l border-[var(--color-border)] bg-[var(--color-panel)] shadow-xl transition-transform duration-200 ease-in-out ${
-            shown ? "translate-x-0" : "translate-x-full"
-          }`}
-          // Solid over the chat, as the sidebar's drawer (App.tsx).
-          style={{ background: "var(--color-panel)" }}
-        >
-          {body}
-        </aside>
-      </>
-    );
-  }
   return (
-    <aside
-      className={`relative flex shrink-0 flex-col overflow-hidden bg-[var(--color-panel)] ${
-        shown ? "border-l border-[var(--color-border)]" : ""
-      } ${size.dragging ? "" : "transition-[width] duration-200 ease-in-out"}`}
-      style={{ width: shown ? size.width : 0 }}
-    >
-      <ResizeHandle
-        side="left"
-        width={size.width}
-        onResize={size.set}
-        onDragging={size.setDragging}
-        onReset={size.reset}
-        label="Resize workspace panel"
+    <>
+      <div
+        className={`absolute inset-0 z-30 bg-black/40 transition-opacity duration-200 ${shown ? "opacity-100" : "opacity-0"}`}
+        onClick={() => setOpen(false)}
       />
-      {/* Full width throughout, pinned to the right edge: the column slides
-          in and out rather than its contents re-wrapping at every frame. */}
-      <div className="flex min-h-0 flex-1 flex-col self-end" style={{ width: size.width }}>
-        {body}
-      </div>
-    </aside>
+      <aside
+        className={`absolute inset-y-0 right-0 z-40 flex w-full flex-col border-l border-[var(--color-border)] bg-[var(--color-panel)] shadow-xl transition-transform duration-200 ease-in-out ${
+          shown ? "translate-x-0" : "translate-x-full"
+        }`}
+        // Solid over the chat, as the sidebar's drawer (App.tsx).
+        style={{ background: "var(--color-panel)" }}
+      >
+        <PanelBody chatId={chatId} onClose={() => setOpen(false)} />
+      </aside>
+    </>
   );
 }
 

@@ -175,13 +175,13 @@ export function isBrowserRemote(p: {
 /** What a browser calls itself when it pairs: "Chrome on 192.168.1.20", or
  *  just "Chrome" when the desktop could not say where the request came from. */
 export function browserDeviceName(userAgent: string, address?: string | null): string {
-  const browser = /Edg\//.test(userAgent)
+  const browser = /Edg(A|iOS)?\//.test(userAgent)
     ? "Edge"
-    : /OPR\//.test(userAgent)
+    : /OP(R|T|iOS)\//.test(userAgent)
       ? "Opera"
-      : /Firefox\//.test(userAgent)
+      : /(Firefox|FxiOS)\//.test(userAgent)
         ? "Firefox"
-        : /Chrom(e|ium)\//.test(userAgent)
+        : /(Chrom(e|ium)|CriOS)\//.test(userAgent)
           ? "Chrome"
           : /Safari\//.test(userAgent)
             ? "Safari"
@@ -197,7 +197,8 @@ export function normalizeBaseUrl(input: string): string {
   if (!/^https?:\/\//i.test(s)) s = `http://${s}`;
   const url = new URL(s);
   // An https address (the web app over Tailscale, `https://<name>.ts.net`) is on 443, which a URL leaves out.
-  if (!url.port && url.protocol === "http:") url.port = "8765";
+  // So is a typed ":80" (a proxy in front of the computer), which has to stay in what is kept: this is read again from it.
+  if (!url.port && url.protocol === "http:") return `http://${url.hostname}:${/^http:\/\/[^/?#]*:80(?:[/?#]|$)/i.test(s) ? 80 : 8765}`;
   return `${url.protocol}//${url.host}`;
 }
 
@@ -233,7 +234,8 @@ export function errorMessage(body: unknown, status: number): string {
   if (body && typeof body === "object" && "error" in body) {
     return String((body as { error: unknown }).error);
   }
-  if (typeof body === "string" && body.trim()) return body;
+  // Not a whole web page: what a proxy in front of the computer answers when it can't reach it.
+  if (typeof body === "string" && body.trim() && !/^\s*</.test(body)) return body;
   if (status === 401) return "This device is no longer paired with your computer. Pair it again in Settings → Phone & remote.";
   return `Your computer answered ${status}.`;
 }

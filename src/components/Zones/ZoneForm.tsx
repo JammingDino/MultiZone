@@ -1,5 +1,6 @@
 import { type ReactNode, useEffect, useMemo, useRef, useState } from "react";
 import { useKept } from "@/lib/kept";
+import { useMaker } from "@/lib/useMaker";
 import { keepInStep } from "@/lib/rebase";
 import { ReviewerModel } from "@/components/common/ReviewerModel";
 
@@ -26,6 +27,7 @@ import { DEFAULT_ZONES } from "@/lib/defaultZones";
 import { EMPTY_APPROVALS, parseApprovals, serializeApprovals } from "@/lib/approvals";
 import { ApprovalsEditor } from "@/components/common/ApprovalsEditor";
 import { PromptSections } from "./FirstRequest";
+import { NumberInput } from "@/components/Settings/controls";
 import { ToggleRow } from "@/components/common/Toggle";
 import { ZoneGuestTools, ZoneSandboxFolders, ZoneSecrets } from "./ZoneGuestSandbox";
 import { parse as parseToolConfig } from "@/lib/zoneGuestSandbox";
@@ -672,11 +674,12 @@ export function ZoneForm({ zone, providers, back, action, onSaved, onDeleted }: 
   ]);
 
   /** Create a new zone. Editing an existing one saves itself — see below. */
+  const make = useMaker(buildPayload, (p, id) => api.upsertZone({ ...p, id }));
   async function onCreate() {
     if (!name.trim()) return;
     setSaving(true);
     try {
-      const saved = await api.upsertZone(buildPayload());
+      const saved = await make();
       made.current = true;
       setUnmade(null);
       onSaved(saved);
@@ -1439,10 +1442,10 @@ export function ZoneForm({ zone, providers, back, action, onSaved, onDeleted }: 
               <ReviewerModel who="Lead" none="This zone's" value={lead} onChange={setLead} />
               <label className="flex items-center gap-2 text-2xs">
                 Most check-ins in an answer
-                <input
-                  type="number" min={1} max={20} className="input w-16 text-xs" data-testid="lead-max"
+                <NumberInput
+                  min={1} max={20} className="input w-16 text-xs" data-testid="lead-max"
                   value={lead.maxConsults ?? 4}
-                  onChange={(e) => setLead({ ...lead, maxConsults: Math.max(1, Number(e.target.value) || 4) })}
+                  onCommit={(maxConsults) => setLead({ ...lead, maxConsults })}
                 />
               </label>
             </div>

@@ -93,3 +93,26 @@ test("the Android side answers what Rust calls", () => {
   assert.ok(rs.includes('"PrintPlugin"') && rs.includes('"print"') && mobile.includes("crate::preview::plugin()"));
   assert.ok(/fun print\(invoke: Invoke\)/.test(kt) && kt.includes("javaScriptEnabled = false"));
 });
+
+test("a chat too long for one PDF page is cut into even ones, each one a reader can open", async () => {
+  const { m } = await load(`export { pageCss } from "@/lib/export";`, { ua: WINDOWS });
+  const tall = (px) => Number(/820px (\d+)px/.exec(m.pageCss(px))[1]);
+  assert.equal(tall(5000), 5002);
+  assert.doesNotMatch(m.pageCss(5000), /break-/);
+  for (const px of [19_199, 21_000, 104_000]) {
+    assert.ok(tall(px) <= 19_200, `${px}`);
+    assert.match(m.pageCss(px), /break-inside: avoid/);
+    assert.ok(tall(px) * Math.ceil(px / (19_200 * 0.95)) >= px);
+  }
+});
+
+test("the window loads a file by the link it is given, and has none for one it can't open", async () => {
+  const { m } = await load(`export { previewUrl } from "@/lib/tauri";`, { ua: MAC });
+  const asked = [];
+  let link = "tok/site/my%20report.html";
+  Object.assign(globalThis.__TAURI_INTERNALS__, { convertFileSrc: (p, s) => `${s}://localhost/${encodeURIComponent(p)}`, invoke: async (cmd, args) => { asked.push([cmd, args]); return link; } });
+  assert.equal(await m.previewUrl("/p/site/my report.html", "/p"), "mzfile://localhost/tok/site/my%20report.html");
+  assert.deepEqual(asked, [["allow_preview", { path: "/p/site/my report.html", project: "/p" }]]);
+  link = null;
+  assert.equal(await m.previewUrl("/p/gone.html"), null);
+});

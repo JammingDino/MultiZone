@@ -45,7 +45,7 @@ test("every literal key the components persist is a ui key", () => {
   const files = [];
   const walk = (d) => { for (const f of readdirSync(d)) { const p = join(d, f); if (statSync(p).isDirectory()) walk(p); else if (p.endsWith(".tsx")) files.push(p); } };
   walk("src/components");
-  const keys = files.flatMap((f) => [...readFileSync(f, "utf8").matchAll(/use(?:PersistentSet|PersistentBool|PersistentChoice(?:<[^>]*>)?|PanelWidth)\(\s*"([^"]+)"/g)].map((m) => m[1]));
+  const keys = files.flatMap((f) => [...readFileSync(f, "utf8").matchAll(/use(?:PersistentSet|PersistentBool|PersistentChoice(?:<[^>]*>)?)\(\s*"([^"]+)"/g)].map((m) => m[1]));
   assert.ok(keys.length >= 8, `found ${keys.length}`);
   for (const k of keys) assert.ok(UI_KEYS.includes(k), `${k} is not in UI_KEYS, so the API cannot reach it`);
 });

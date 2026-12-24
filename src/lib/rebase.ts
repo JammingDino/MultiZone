@@ -129,3 +129,32 @@ export function meetStored<T>(form: EditForm<T>, now: T | undefined): { form: Ed
   if (!form.gone && keyOf(now) === keyOf(form.was)) return { form, news: false };
   return { form: { draft: rebase(form.was, form.draft, now), was: now, changed: true }, news: true };
 }
+
+/**
+ * A form opened on `draft` (`was`: its item as stored) while `form` is open. Null: it is open already. One left with
+ * something typed goes `aside`, and is there again when its item, or a new one started the same way, is opened.
+ */
+export function openEdit<T extends { id?: string }>(form: EditForm<T> | null, aside: EditForm<T>[], draft: T, was: T): { form: EditForm<T>; aside: EditForm<T>[] } | null {
+  const its = (f: EditForm<T>) => f.draft.id === draft.id && (!!draft.id || keyOf(f.was) === keyOf(was));
+  if (form && its(form)) return null;
+  const back = aside.find(its);
+  return {
+    form: !back ? { draft, was } : draft.id ? meetStored(back, was).form : back, // changed while it was aside: that shows too
+    aside: [...aside.filter((f) => !its(f)), ...(form && keyOf(form.draft) !== keyOf(form.was) ? [form] : [])],
+  };
+}
+
+/**
+ * Makes a new item from a form that can still be typed in: words typed while it was being made go to it too. Tried again
+ * after those words were refused, it writes to the one already made, not to a second.
+ */
+export function maker<F, T extends { id: string }>() {
+  let made: T | null = null;
+  return async (form: () => F, write: (form: F, id?: string) => Promise<T>): Promise<T> => {
+    for (;;) {
+      const sent = form();
+      const now = (made = await write(sent, made?.id));
+      if (keyOf(form()) === keyOf(sent)) { made = null; return now; }
+    }
+  };
+}
