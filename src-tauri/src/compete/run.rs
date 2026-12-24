@@ -383,7 +383,7 @@ pub async fn delete_chats_of(db: &SqlitePool, lead: &str) -> Vec<String> {
 pub async fn delete_orphaned_chats(db: &SqlitePool) -> Vec<String> {
     sqlx::query_scalar(
         "DELETE FROM chats WHERE parent_chat_id IS NULL AND work_dir IS NOT NULL
-           AND (title LIKE '↳ Candidate %' OR title = '↳ Reviewer (compete)') RETURNING id",
+           AND (title LIKE '↳ Candidate %' OR title = '↳ Reviewer (compete)') AND title NOT LIKE '% (branch)' RETURNING id",
     )
     .fetch_all(db)
     .await
@@ -925,7 +925,7 @@ pub async fn wait_tool(args: &Value, ctx: &EngineCtx, sink: &StreamSink, chat_id
             if asks {
                 crate::triggers::restart::ask_for_now(db, &c.subchat_id).await?;
             }
-            crate::commands::pending::push_as(&c.subchat_id, None, format!("From the lead: {text}"), vec![], crate::commands::pending::Mode::Steer, asks);
+            crate::commands::pending::push_as(&c.subchat_id, None, format!("From the lead: {text}"), vec![], crate::commands::pending::Mode::Steer, asks, true);
         } else {
             return refuse("With `candidate`, give `message` or `stop: true`.");
         }
@@ -1648,6 +1648,7 @@ mod tests {
         add("rev", Some("lead"), "↳ Reviewer (compete)", Some("/c/1")).await;
         add("agent", Some("lead"), "↳ Helper", None).await;
         add("old", None, "↳ Candidate 2: y", Some("/c/2")).await; // its lead deleted before the fix
+        add("branch", None, "↳ Candidate 2: y (branch)", Some("/c/2")).await;
         add("mine", None, "↳ Candidate 3: a chat the user named so", None).await;
         let mut gone = delete_chats_of(&db, "lead").await;
         gone.sort();

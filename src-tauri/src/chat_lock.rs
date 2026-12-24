@@ -648,6 +648,26 @@ pub async fn hand_down(db: &SqlitePool, chat_id: &str) -> Result<(), sqlx::Error
     Ok(())
 }
 
+/// `to` is a copy of `from` that hangs under no chat, so it takes the lock `from` is under as its own,
+/// open for whoever is copying. Before any text is copied into it.
+pub async fn copy_lock(db: &SqlitePool, from: &str, to: &str) -> Result<(), sqlx::Error> {
+    let Some(root) = lock_root(db, from).await? else { return Ok(()) };
+    if is_unlocked(&root) {
+        sessions(|s| s.open(&current_holder(), to, Instant::now()));
+    }
+    sqlx::query(
+        "UPDATE chats SET (lock_kind, lock_hash, lock_public, lock_secret, lock_secret_app) =
+                          (SELECT lock_kind, lock_hash, lock_public, lock_secret, lock_secret_app FROM chats WHERE id = ?1)
+          WHERE id = ?2",
+    )
+    .bind(&root)
+    .bind(to)
+    .execute(db)
+    .await?;
+    LOCK_GEN.fetch_add(1, Ordering::Relaxed);
+    Ok(())
+}
+
 /// For the window's own reads and for turns: refuse unless the chat is unlocked
 /// for this session (or not locked at all).
 pub async fn ensure_open(db: &SqlitePool, chat_id: &str) -> AppResult<()> {
@@ -1275,6 +1295,20 @@ mod tests {
         sqlx::query("DELETE FROM chats WHERE id IN ('a', 'b')").execute(&db).await.unwrap();
         assert_eq!(lock_root(&db, "a-2").await.unwrap().as_deref(), Some("a-2"));
         assert_eq!(lock_root(&db, "b-1").await.unwrap(), None);
+    }
+
+    #[tokio::test]
+    async fn a_copy_that_hangs_under_nothing_takes_the_lock_with_it() {
+        let db = pool().await;
+        sqlx::query("INSERT INTO chats (id, title, parent_chat_id, lock_kind, lock_hash, created_at, updated_at) VALUES ('cp-src', 'x', NULL, 'chat', 'h', 0, 0), ('cp-under', 'x', 'cp-src', NULL, NULL, 0, 0), ('cp-1', 'x', NULL, NULL, NULL, 0, 0), ('cp-2', 'x', NULL, NULL, NULL, 0, 0), ('cp-3', 'x', NULL, NULL, NULL, 0, 0)").execute(&db).await.unwrap();
+        copy_lock(&db, "cp-under", "cp-1").await.unwrap();
+        assert_eq!(lock_root(&db, "cp-1").await.unwrap().as_deref(), Some("cp-1"), "even from a chat under the lock");
+        assert!(!is_unlocked("cp-1"));
+        tests_support::open_session("cp-src");
+        copy_lock(&db, "cp-under", "cp-2").await.unwrap();
+        assert!(is_unlocked("cp-2"), "open for whoever had it open");
+        copy_lock(&db, "b", "cp-3").await.unwrap();
+        assert_eq!(lock_root(&db, "cp-3").await.unwrap(), None);
     }
 
     #[tokio::test]
