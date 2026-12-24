@@ -37,3 +37,12 @@ test("a plot or diagram still being written is not called a mistake", () => {
   assert.match(src("components/Renderers/MathPlotBlock.tsx"), /\{msg && !writing && \(/);
   assert.match(src("components/Renderers/MermaidBlock.tsx"), /if \(error && !writing\)/);
 });
+
+test("a locked chat's kept output and side panel close with it", () => {
+  const panel = src("components/Chat/ChatPanel.tsx");
+  const re = new RegExp(panel.match(/const keptFor = \/(.+)\/\.exec/)[1]);
+  assert.equal(re.exec("C:\\Users\\a\\multizone-chat-outputs\\c1\\out-1.txt")?.[1], "c1");
+  assert.equal(re.exec("/a/multizone-chat-outputs/c1/out-1.txt")?.[1], "c1");
+  assert.match(panel, /if \(keptFor\) return <LockGate chatId=\{keptFor\}>/);
+  assert.match(src("components/Workspace/WorkspacePanel.tsx"), /if \(locked && section !== "study"\)/);
+});

@@ -407,7 +407,7 @@ pub async fn read(args: &Value, db: &SqlitePool, chat_id: &str) -> AppResult<Str
             let pick = |status: &str| all.iter().rev().find(|p| p.status == status).cloned();
             pick("executing")
                 .or_else(|| pick("approved"))
-                .or_else(|| pick("paused")) // the next turn carries on with it (`active_plan`)
+                .or_else(|| all.iter().rev().find(|p| matches!(p.status.as_str(), "paused" | "stopped")).cloned()) // `active_plan`: the newest of them
                 .or_else(|| pick("draft"))
                 .or_else(|| pick("drafting"))
                 .or_else(|| all.last().cloned())

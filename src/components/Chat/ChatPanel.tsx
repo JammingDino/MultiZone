@@ -127,6 +127,9 @@ const renderTab = (tab: string) => {
   if (planOf(tab)) return <LockGate chatId={planOf(tab)!}><PlanTab tab={tab} /></LockGate>;
   if (boardOf(tab)) return <BoardTab key={tab} boardId={boardOf(tab)!} />;
   if (goalOf(tab)) return <GoalTab key={tab} tab={tab} />;
+  // So is the output kept for a chat (`tools/outputs.rs`).
+  const keptFor = /[\\/]multizone-chat-outputs[\\/]([^\\/]+)[\\/]/.exec(tab)?.[1];
+  if (keptFor) return <LockGate chatId={keptFor}><FileViewer key={tab} path={tab} /></LockGate>;
   if (isFileTab(tab) && tab) return <FileViewer key={tab} path={tab} />;
   return (
     <div className="flex min-h-0 flex-1 flex-col">

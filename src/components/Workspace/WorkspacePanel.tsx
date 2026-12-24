@@ -1,8 +1,9 @@
 import { phoneStandalone } from "@/lib/remote/phone";
 import { useEffect, useRef, useState, type ReactNode } from "react";
-import { ChevronLeft, ClipboardCheck, ClipboardList, FolderTree, Gauge, Globe, GraduationCap, MessageSquare, PanelRightClose, Telescope, TerminalSquare } from "lucide-react";
+import { ChevronLeft, ClipboardCheck, ClipboardList, FolderTree, Gauge, Globe, GraduationCap, Lock, MessageSquare, PanelRightClose, Telescope, TerminalSquare } from "lucide-react";
 import { useApp, type WorkspaceSection } from "@/store/app";
 import { byId } from "@/lib/byId";
+import { isLockedNow, useChatLocks } from "@/lib/chatLock";
 import { useIsNarrow } from "@/lib/useIsNarrow";
 import { EmptyState } from "@/components/common/EmptyState";
 import { ResizeHandle, usePanelWidth } from "@/components/common/ResizeHandle";
@@ -242,6 +243,11 @@ export function StudySection({ projectId }: { projectId: string }) {
  */
 export function SectionBody({ chatId, section }: { chatId: string; section: WorkspaceSection }) {
   const studyProjectId = useStudyProject(chatId);
+  const unlocked = useChatLocks((s) => s.unlocked);
+  const locked = useApp((s) => isLockedNow(s.chats, chatId, unlocked));
+  // Its plan, terminals and runs were read while it was open, and stay in memory: not to be seen here once it is locked.
+  if (locked && section !== "study")
+    return <EmptyState icon={<Lock size={16} />} title="This chat is locked">Unlock it in its own tab to see this.</EmptyState>;
   if (section === "files") return <FilesPanel chatId={chatId} />;
   // A terminal is as tall as its pane, not a scroller's 50vh band.
   if (section === "terminals")
