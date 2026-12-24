@@ -437,6 +437,7 @@ export function InputBar({ chatId, disabled, ref, notice, cardIn }: InputBarProp
     // wait for the transcript, and send that. `explicitText` is conversation
     // mode, which is already sending a transcript and must not stop the loop.
     const dictated = explicitText === undefined ? await dictation.finishForSend() : null;
+    if (dictated !== null) setText(dictated); // the recording is gone: a send that stops below keeps the words
     const typed = explicitText ?? dictated ?? text;
     // `/plan` switches the mode first, then anything else typed goes as the
     // message — "/plan refactor the parser" asks for that plan in one go.
@@ -561,6 +562,7 @@ export function InputBar({ chatId, disabled, ref, notice, cardIn }: InputBarProp
   async function queue(done: () => void) {
     if (pending.length > 0) return;
     const dictated = await dictation.finishForSend();
+    if (dictated !== null) setText(dictated);
     let body = (dictated ?? text).trim();
     // Mid-turn too: the running turn re-reads the mode after each tool step.
     if (commandsIn(body, PLAN_SET).length > 0) {

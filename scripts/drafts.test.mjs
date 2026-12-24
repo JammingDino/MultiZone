@@ -147,3 +147,9 @@ test("a box that opens with a draft has its caret after the draft", async () => 
   const src = readFileSync(new URL("../src/components/Chat/PromptHighlight.tsx", import.meta.url), "utf8");
   assert.match(src, /useEffect\(\(\) => \{ const el = taRef\.current; el\?\.setSelectionRange\(el\.value\.length, el\.value\.length\); \}, \[\]\)/);
 });
+
+test("words said into the box are in it before anything can stop the send", () => {
+  const box = readFileSync(new URL("../src/components/Chat/InputBar.tsx", import.meta.url), "utf8");
+  // Both Send and Queue: the recording is gone by then, so a mode that won't switch would lose them.
+  assert.equal(box.match(/await dictation\.finishForSend\(\).*;\n\s*if \(dictated !== null\) setText\(dictated\);/g)?.length, 2);
+});
