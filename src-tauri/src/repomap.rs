@@ -490,10 +490,11 @@ fn render(
 /// The map for a working directory, built if the tree has changed since last
 /// time and read from the cache if it has not.
 ///
-/// The walk still happens on every call — it is milliseconds and it is what
-/// decides whether anything changed. What the cache saves is reading and
-/// parsing several thousand files, which is the part that would otherwise be
-/// paid at the start of every session.
+/// The walk is what decides whether anything changed. In a project it is
+/// milliseconds; where it is not (a home folder, a disk of photos) it isn't
+/// made again until it has rested a hundred times as long as it took. What the
+/// cache saves is reading and parsing several thousand files, which is the part
+/// that would otherwise be paid at the start of every session.
 pub async fn cached(db: &SqlitePool, root: &Path, token_budget: usize) -> Option<RepoMap> {
     if token_budget == 0 {
         return None;
@@ -502,6 +503,17 @@ pub async fn cached(db: &SqlitePool, root: &Path, token_budget: usize) -> Option
     // A guarded folder (Downloads) that doesn't answer a cheap probe is skipped.
     if !crate::util::folder_read::probe(root).await {
         return None;
+    }
+    let rested = RESTING.lock().ok().and_then(|r| r.get(&key).copied()).filter(|(until, _)| std::time::Instant::now() < *until);
+    match rested {
+        Some((_, false)) => return None,
+        Some(_) => {
+            let last = last_map(db, &key, token_budget).await;
+            if last.is_some() {
+                return last;
+            }
+        }
+        None => {}
     }
     // A big folder can take a while to walk and map. The turn waits at most
     // BUILD_WAIT, else uses the last map cached (if any); the work carries on and
@@ -520,9 +532,13 @@ pub async fn cached(db: &SqlitePool, root: &Path, token_budget: usize) -> Option
             return out;
         }
     }
+    last_map(db, &key, token_budget).await
+}
+
+async fn last_map(db: &SqlitePool, key: &str, token_budget: usize) -> Option<RepoMap> {
     let last: Option<(String, i64)> =
         sqlx::query_as("SELECT content, symbols FROM repo_maps WHERE directory = ?1 AND token_budget = ?2")
-            .bind(&key)
+            .bind(key)
             .bind(token_budget as i64)
             .fetch_optional(db)
             .await
@@ -533,9 +549,15 @@ pub async fn cached(db: &SqlitePool, root: &Path, token_budget: usize) -> Option
 
 /// Walk `root`, and use the cached map or build and cache a new one.
 async fn map_now(db: &SqlitePool, key: &str, root: PathBuf, budget: usize) -> Option<RepoMap> {
+    let resting = key.to_string();
     let (entries, sig) = tokio::task::spawn_blocking(move || {
+        let began = std::time::Instant::now();
         let entries = walk(&root);
         let sig = signature(&entries);
+        let rest = (began.elapsed() * 100).min(std::time::Duration::from_secs(REFRESH_COOLDOWN_SECS as u64));
+        if let Ok(mut r) = RESTING.lock() {
+            r.insert(resting, (std::time::Instant::now() + rest, !entries.is_empty()));
+        }
         (entries, sig)
     })
     .await
@@ -605,6 +627,10 @@ fn build_wait() -> std::time::Duration {
 #[cfg(test)]
 static SLOW: std::sync::Mutex<std::collections::BTreeSet<String>> =
     std::sync::Mutex::new(std::collections::BTreeSet::new());
+
+/// Folders walked lately: when the next walk may be, and whether there was code.
+static RESTING: std::sync::Mutex<std::collections::BTreeMap<String, (std::time::Instant, bool)>> =
+    std::sync::Mutex::new(std::collections::BTreeMap::new());
 
 /// Folders whose map is being built right now.
 static BUILDING: std::sync::Mutex<std::collections::BTreeSet<String>> =
@@ -852,5 +878,19 @@ pub fn two() {}
         // filesystem's mtime resolution would not.
         t.write("src/a.rs", "pub fn one() {}\npub fn two() {}\n");
         assert_ne!(before, signature(&walk(&t.0)));
+    }
+
+    /// A home folder full of documents was walked in full for every message.
+    #[tokio::test]
+    async fn a_big_folder_without_code_is_not_walked_for_every_message() {
+        let db = SqlitePool::connect("sqlite::memory:").await.unwrap();
+        crate::db::MIGRATOR.run(&db).await.unwrap();
+        let t = Tree::new("nocode");
+        for i in 0..400 {
+            t.write(&format!("d{i}/a.txt"), "words");
+        }
+        assert!(cached(&db, &t.0, 1_000).await.is_none());
+        t.write("late.rs", "pub fn late() {}\n");
+        assert!(cached(&db, &t.0, 1_000).await.is_none(), "it was walked again straight away");
     }
 }
