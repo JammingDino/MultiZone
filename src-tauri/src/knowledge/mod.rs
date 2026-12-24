@@ -170,7 +170,7 @@ fn file_len(path: &Path) -> u64 {
 
 /// What is indexed, an agent can search.
 pub(crate) fn off_limits(path: &Path) -> bool {
-    crate::own_data::refuse(path).is_some() || crate::key_guard::shut(path)
+    crate::own_data::refuse(path).is_some() || crate::key_guard::shut(path) || crate::tools::outputs::within(path)
 }
 
 pub(crate) fn read_document_text(path: &Path) -> Option<String> {

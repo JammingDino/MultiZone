@@ -976,7 +976,7 @@ impl Manager {
     /// lazily if no live connection exists. Returns the tool output: text, or a
     /// JSON parts array when it carries images and `can_see` says the model
     /// can take them (see `render_tool_result`).
-    pub async fn call(&self, qualified: &str, arguments: Value, can_see: bool) -> AppResult<String> {
+    pub async fn call(&self, qualified: &str, arguments: Value, can_see: bool, chat_id: &str) -> AppResult<String> {
         let (short, tool) = parse_qualified(qualified)
             .ok_or_else(|| AppError::Invalid(format!("not an MCP tool: {qualified}")))?;
         let server = self.server_by_short_id(&short).await?;
@@ -1001,7 +1001,7 @@ impl Manager {
             }
             r => r?,
         };
-        Ok(render_tool_result(&result, can_see))
+        Ok(render_tool_result(&result, can_see, chat_id))
     }
 
     /// What a tool says it does and takes, as last listed.
@@ -1276,8 +1276,8 @@ fn render_prompt_messages(result: &Value) -> String {
 /// binary part (audio, blob resources).
 /// The first and last halves of the cap with a marker between them saying how
 /// much was left out and where the whole text is.
-pub(crate) fn fit(text: String, tag: &str) -> String {
-    let (_, Some(file)) = crate::tools::shell::spill(&text, tag) else { return text };
+pub(crate) fn fit(text: String, tag: &str, chat_id: &str) -> String {
+    let (_, Some(file)) = crate::tools::shell::spill(&text, tag, Some(chat_id)) else { return text };
     // As the shell's: a value split by the cut stays hidden.
     let text = crate::secrets::redact_active(&text);
     let rest = match file {
@@ -1294,7 +1294,7 @@ pub(crate) fn fit(text: String, tag: &str) -> String {
     )
 }
 
-fn render_tool_result(result: &Value, can_see: bool) -> String {
+fn render_tool_result(result: &Value, can_see: bool, chat_id: &str) -> String {
     let is_error = result.get("isError").and_then(Value::as_bool).unwrap_or(false);
     let mut text = String::new();
     let mut images: Vec<String> = Vec::new();
@@ -1348,7 +1348,7 @@ fn render_tool_result(result: &Value, can_see: bool) -> String {
     }
     // The same cap as the shell's, but a result's start (what it is) and end
     // (where it finished) both matter, so the middle is what goes.
-    text = fit(text, "mcp");
+    text = fit(text, "mcp", chat_id);
     if images.is_empty() {
         return text;
     }
@@ -1546,7 +1546,7 @@ mod tests {
         .await
         .unwrap();
         let m = Manager::for_test(db);
-        let err = m.call("mcp__abcd1234__read", json!({}), false).await.unwrap_err().to_string();
+        let err = m.call("mcp__abcd1234__read", json!({}), false, "mcp-t").await.unwrap_err().to_string();
         assert!(err.contains("turned off"), "{err}");
         assert!(m.conns.lock().await.is_empty());
     }
@@ -1673,19 +1673,19 @@ mod tests {
     #[test]
     fn a_huge_result_is_cut_and_parked_on_disk() {
         let big = "x".repeat(crate::tools::shell::MAX_RETURN_CHARS * 3);
-        let out = render_tool_result(&json!({ "content": [{ "type": "text", "text": big }] }), false);
+        let out = render_tool_result(&json!({ "content": [{ "type": "text", "text": big }] }), false, "mcp-t");
         assert!(out.chars().count() < crate::tools::shell::MAX_RETURN_CHARS + 400, "{}", out.len());
         assert!(out.contains("characters cut from the middle"), "{out}");
         let path = out.split("saved to ").nth(1).and_then(|r| r.split(';').next()).unwrap();
         assert_eq!(std::fs::read_to_string(path).unwrap(), big);
         let _ = std::fs::remove_file(path);
-        assert_eq!(render_tool_result(&json!({ "content": [{ "type": "text", "text": "small" }] }), false), "small");
+        assert_eq!(render_tool_result(&json!({ "content": [{ "type": "text", "text": "small" }] }), false, "mcp-t"), "small");
     }
 
     /// With a full disk there is nowhere to park it, and it went to the model whole.
     #[test]
     fn a_huge_result_is_cut_also_with_no_room_to_park_it() {
-        let out = fit("x".repeat(crate::tools::shell::MAX_RETURN_CHARS * 3), "no-such-folder/mcp");
+        let out = fit("x".repeat(crate::tools::shell::MAX_RETURN_CHARS * 3), "no-such-folder/mcp", "mcp-t");
         assert!(out.chars().count() < crate::tools::shell::MAX_RETURN_CHARS + 400, "{}", out.len());
         assert!(out.contains("could not be saved"));
     }
@@ -1792,12 +1792,12 @@ second");
         ]});
 
         let parts: Vec<ContentPart> =
-            serde_json::from_str(&render_tool_result(&v, true)).expect("a parts array");
+            serde_json::from_str(&render_tool_result(&v, true, "mcp-t")).expect("a parts array");
         assert!(matches!(&parts[0], ContentPart::Text { text } if text == "saved"));
         assert!(matches!(&parts[1], ContentPart::ImageUrl { image_url }
             if image_url.url == "data:image/png;base64,iVBORw0KGgo="));
 
-        let blind = render_tool_result(&v, false);
+        let blind = render_tool_result(&v, false, "mcp-t");
         assert!(blind.starts_with("saved\n[image (image/png)"), "{blind}");
         assert!(!blind.contains("iVBORw0KGgo"), "the bytes must not be inlined: {blind}");
     }
@@ -1925,7 +1925,7 @@ mod bad_server_tests {
                     case \"$pong\" in *result*) w=answered;; *) w=ignored;; esac\n\
                     echo \"{\\\"jsonrpc\\\":\\\"2.0\\\",\\\"id\\\":3,\\\"result\\\":{\\\"content\\\":[{\\\"type\\\":\\\"text\\\",\\\"text\\\":\\\"$w\\\"}]}}\"\nread l\n";
         let (m, server, _t) = with(&format!("{INIT}{LIST}{ping}")).await;
-        assert_eq!(within(8, m.call(&qualified_name(&server.id, "a"), json!({}), false)).await.unwrap(), "answered");
+        assert_eq!(within(8, m.call(&qualified_name(&server.id, "a"), json!({}), false, "mcp-t")).await.unwrap(), "answered");
         let frames = "data: {\"id\":1,\"method\":\"ping\"}\n\ndata: {\"id\":1,\"result\":7}\n\n";
         assert_eq!(parse_sse(frames, Some(&json!(1))).unwrap()["result"], 7);
     }
@@ -2149,7 +2149,7 @@ mod phone_tests {
         let files = m.server_by_id(STDIO).await.unwrap();
         for err in [
             m.connect(&files).await.unwrap_err(),
-            m.call(&qualified_name(STDIO, "echo"), json!({}), false).await.unwrap_err(),
+            m.call(&qualified_name(STDIO, "echo"), json!({}), false, "mcp-t").await.unwrap_err(),
             m.list_resources(STDIO).await.unwrap_err(),
             trust::approve(&m.db, &files).await.unwrap_err(),
         ] {
@@ -2173,11 +2173,11 @@ mod phone_tests {
         let m = fixture(&url).await;
         TEST_PHONE.set(true);
         let echo = qualified_name(HOSTED, "echo");
-        assert_eq!(m.call(&echo, json!({}), false).await.unwrap(), "hi");
+        assert_eq!(m.call(&echo, json!({}), false, "mcp-t").await.unwrap(), "hi");
         let tools: i64 = sqlx::query_scalar("SELECT COUNT(*) FROM mcp_tools WHERE server_id = ?1").bind(HOSTED).fetch_one(&m.db).await.unwrap();
         assert_eq!(tools, 2, "the server's new tool was saved");
         forget.store(true, Ordering::Relaxed);
-        let (a, b) = tokio::join!(m.call(&echo, json!({}), false), m.call(&echo, json!({}), false));
+        let (a, b) = tokio::join!(m.call(&echo, json!({}), false, "mcp-t"), m.call(&echo, json!({}), false, "mcp-t"));
         assert_eq!((a.unwrap(), b.unwrap()), ("hi".into(), "hi".into()));
         assert_eq!(calls.load(Ordering::Relaxed), 3);
     }
@@ -2197,10 +2197,10 @@ mod phone_tests {
         for ran in [0, 1] {
             said_before().await;
             forget.store(ran == 1, Ordering::Relaxed);
-            let err = m.call(&echo, json!({}), false).await.unwrap_err().to_string();
+            let err = m.call(&echo, json!({}), false, "mcp-t").await.unwrap_err().to_string();
             assert!(err.contains("echo") && err.contains("Settings → MCP"), "{err}");
             assert_eq!(calls.load(Ordering::Relaxed), ran);
-            assert_eq!(m.call(&echo, json!({}), false).await.unwrap(), "hi");
+            assert_eq!(m.call(&echo, json!({}), false, "mcp-t").await.unwrap(), "hi");
         }
     }
 
@@ -2215,7 +2215,7 @@ mod phone_tests {
     async fn an_unreachable_server_is_named_without_its_address() {
         let m = fixture("http://127.0.0.1:9/mcp/secretkey123?key=abc").await;
         TEST_PHONE.set(true);
-        let err = m.call(&qualified_name(HOSTED, "echo"), json!({}), false).await.unwrap_err().to_string();
+        let err = m.call(&qualified_name(HOSTED, "echo"), json!({}), false, "mcp-t").await.unwrap_err().to_string();
         assert!(err.contains("Couldn't reach 127.0.0.1") && err.contains("online"), "{err}");
         assert!(!err.contains("secretkey123") && !err.contains("abc"), "{err}");
     }

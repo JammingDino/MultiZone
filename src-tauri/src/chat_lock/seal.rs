@@ -5,7 +5,7 @@
 //! **What is encrypted.** While a chat is locked and nobody has it open, each of
 //! its messages' `content`, `reasoning` and `tool_calls`, its attachments'
 //! `file_name` and extracted `content`, its title and compaction summary, and
-//! its attachment files on disk are ciphertext. That covers the chat's branches
+//! its attachment files and saved long command results on disk are ciphertext. That covers the chat's branches
 //! and sub-agent chats too — the same members [`super::LOCKED_CTE`] puts under
 //! the lock. An encrypted message is not valid JSON, so the `messages_fts`
 //! triggers drop its row and search has nothing to find; decrypting writes the
@@ -272,19 +272,40 @@ fn files_at(path: &str) -> Vec<PathBuf> {
         .collect()
 }
 
+/// The long command results the members keep ([`crate::tools::outputs`]).
+async fn kept_outputs(db: &SqlitePool, root: &str) -> AppResult<Vec<PathBuf>> {
+    let members: Vec<String> = sqlx::query_scalar(&format!("{MEMBERS} SELECT id FROM t")).bind(root).fetch_all(db).await?;
+    Ok(members.iter().flat_map(|c| crate::tools::outputs::files(c)).filter(|f| !f.to_string_lossy().ends_with(TMP_SUFFIX)).collect())
+}
+
+/// Told by its first bytes: some of these files are large, and the sweep asks every minute.
+fn is_sealed_file(f: &Path) -> bool {
+    use std::io::Read;
+    let mut head = [0u8; FILE_MAGIC.len()];
+    std::fs::File::open(f).and_then(|mut r| r.read_exact(&mut head)).is_ok() && head == FILE_MAGIC
+}
+
 /// Write `bytes` over `f` by a rename, so a crash leaves the old file or the
 /// new one, never half of either.
 fn replace(f: &Path, bytes: &[u8]) -> std::io::Result<()> {
-    let mut tmp = f.as_os_str().to_owned();
-    tmp.push(TMP_SUFFIX);
-    let tmp = PathBuf::from(tmp);
-    {
+    let tmp = tmp_of(f);
+    let write = || {
         use std::io::Write;
         let mut w = std::fs::File::create(&tmp)?;
+        #[cfg(unix)]
+        w.set_permissions(std::fs::metadata(f)?.permissions())?;
         w.write_all(bytes)?;
         w.sync_all()?;
-    }
-    std::fs::rename(&tmp, f)
+        std::fs::rename(&tmp, f)
+    };
+    // On a full disk, no half of it stays beside the file.
+    write().inspect_err(|_| drop(std::fs::remove_file(&tmp)))
+}
+
+fn tmp_of(f: &Path) -> PathBuf {
+    let mut tmp = f.as_os_str().to_owned();
+    tmp.push(TMP_SUFFIX);
+    tmp.into()
 }
 
 async fn public_key(db: &SqlitePool, root: &str) -> AppResult<Option<Key>> {
@@ -383,11 +404,12 @@ pub async fn seal_root(db: &SqlitePool, root: &str, same_key: &[&String]) -> App
     .fetch_all(db)
     .await?;
     // One unreadable file must not keep the rest of the chat in the clear.
-    for f in paths.iter().flat_map(|p| files_at(p)) {
+    for f in paths.iter().flat_map(|p| files_at(p)).chain(kept_outputs(db, root).await?) {
+        let _ = std::fs::remove_file(tmp_of(&f)); // left by a crash
+        if is_sealed_file(&f) {
+            continue;
+        }
         let sealed = std::fs::read(&f).map_err(AppError::from).and_then(|data| {
-            if data.starts_with(FILE_MAGIC) {
-                return Ok(());
-            }
             let mut out = FILE_MAGIC.to_vec();
             out.extend(s.seal_bytes(&data)?);
             Ok(replace(&f, &out)?)
@@ -505,7 +527,7 @@ pub async fn unseal_root(db: &SqlitePool, root: &str, secret: &Key) -> AppResult
             .bind(root)
             .fetch_all(db)
             .await?;
-    for f in paths.iter().flat_map(|p| files_at(p)) {
+    for f in paths.iter().flat_map(|p| files_at(p)).chain(kept_outputs(db, root).await?) {
         let Ok(data) = std::fs::read(&f) else {
             failures += 1;
             continue;
@@ -655,11 +677,7 @@ pub async fn has_sealed(db: &SqlitePool, chat_id: &str) -> AppResult<bool> {
             .bind(chat_id)
             .fetch_all(db)
             .await?;
-    Ok(paths.iter().flat_map(|p| files_at(p)).any(|f| {
-        use std::io::Read;
-        let mut head = [0u8; 8];
-        std::fs::File::open(&f).and_then(|mut r| r.read_exact(&mut head)).is_ok() && head == FILE_MAGIC
-    }))
+    Ok(paths.iter().flat_map(|p| files_at(p)).chain(kept_outputs(db, chat_id).await?).any(|f| is_sealed_file(&f)))
 }
 
 #[cfg(test)]

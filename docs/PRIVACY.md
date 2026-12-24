@@ -23,6 +23,7 @@ On a computer, in the app's data folder:
 | --- | --- |
 | Chats, zones, projects, boards, memory, schedules, settings, usage and search indexes | `multizone.db` |
 | Attachments | `attachments` |
+| Command results too long to show whole, kept with their chat and deleted with it | `multizone-chat-outputs` |
 | Copies of files taken before the agent changes them | `checkpoints` |
 | Meeting recordings | `notebooks` |
 | Cookies and history of the browser the agent uses | `browser-profiles` |
@@ -47,8 +48,8 @@ Keychain on macOS, and in `multizone.db` in plain text everywhere else. If macOS
 one (it asks again after an update), the app says so and leaves it where it is.
 Chats you lock are encrypted.
 
-**Removing it.** Settings → Data can reset the database, which deletes it and the
-attachments. To remove the rest, delete the folder above, the log files and, on
+**Removing it.** Settings → Data can reset the database, which deletes it, the
+attachments and the saved command results. To remove the rest, delete the folder above, the log files and, on
 macOS, the `MultiZone` entries in Keychain Access.
 
 ---
