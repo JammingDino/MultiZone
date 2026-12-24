@@ -1390,7 +1390,8 @@ mod index_tests {
         let l = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
         let (db, dir) = embedded_project(&format!("http://{}", l.local_addr().unwrap())).await;
         std::fs::write(dir.path().join("a.md"), "Alpha.").unwrap();
-        let run = tokio::time::timeout(std::time::Duration::from_secs(20), async { index_project(&db, &reqwest::Client::new(), "p").await }).await;
+        // Index runs take turns across the whole process, so this one also waits for other tests'. One held for good never ends.
+        let run = tokio::time::timeout(std::time::Duration::from_secs(180), async { index_project(&db, &reqwest::Client::new(), "p").await }).await;
         assert_eq!(run.expect("the run ends").unwrap().failed, 1);
     }
 

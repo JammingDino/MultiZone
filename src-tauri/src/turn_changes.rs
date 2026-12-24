@@ -1011,7 +1011,8 @@ mod tests {
             let (db, files) = turn_of(&d, "tpipe", || assert!(Command::new("mkfifo").arg(d.join("pipe")).status().unwrap().success())).await;
             let _ = file_diff(&db, "c", "tpipe", &files[0].path).await.unwrap();
         };
-        let ended = tokio::time::timeout(Duration::from_secs(5), run).await.is_ok();
+        // A reader stuck on the pipe never ends, so a long limit tells it from a busy machine just as well.
+        let ended = tokio::time::timeout(Duration::from_secs(60), run).await.is_ok();
         // Lets a reader that is stuck go, so the test itself ends.
         let _ = std::fs::OpenOptions::new().read(true).write(true).open(d.join("pipe"));
         assert!(ended);

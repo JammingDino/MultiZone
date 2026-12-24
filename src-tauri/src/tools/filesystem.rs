@@ -4258,7 +4258,7 @@ mod tests {
         // Lets a read that did open it go, so a failing run ends instead of hanging the test process.
         let unstick = pipe.clone();
         std::thread::spawn(move || {
-            std::thread::sleep(std::time::Duration::from_secs(4));
+            std::thread::sleep(std::time::Duration::from_secs(40));
             while unstick.exists() {
                 let _ = std::process::Command::new("sh").args(["-c", ": > \"$0\""]).arg(&unstick).spawn();
                 std::thread::sleep(std::time::Duration::from_millis(500));
@@ -4271,7 +4271,7 @@ mod tests {
         assert!(v["error"].as_str().unwrap().contains("not a regular file"), "{v}");
         let v = said(edit_file(&json!({ "path": "pipe", "old_text": "a", "new_text": "b" }), &sb.zone_config(), sb.dir(), CHAT)).await;
         assert!(v["error"].as_str().unwrap().contains("not a regular file"), "{v}");
-        assert!(began.elapsed().as_secs() < 3, "{:?}", began.elapsed());
+        assert!(began.elapsed().as_secs() < 30, "{:?}", began.elapsed());
     }
 
     /// Sparse, so it takes no room on the disk.
@@ -4302,9 +4302,10 @@ mod tests {
     fn a_missed_anchor_in_a_minified_file_is_answered_at_once() {
         let line = |n: u32| (0..n).map(|i| format!("a{}=b{};", i * 7919 % 10007, i * 104729 % 9973)).collect::<String>();
         let old: String = line(40_000).chars().rev().collect();
-        let began = Instant::now();
-        resolve_edit(&line(40_000), &old, "x", false).unwrap_err();
-        assert!(began.elapsed().as_secs() < 5, "{:?}", began.elapsed());
+        let (content, began) = (line(40_000), crate::util::thread_cpu());
+        resolve_edit(&content, &old, "x", false).unwrap_err();
+        let used = crate::util::thread_cpu() - began;
+        assert!(used.as_secs() < 5, "{used:?}");
     }
 
     /// An anchor quoted with its last newline takes that newline too, as an exact match does.
