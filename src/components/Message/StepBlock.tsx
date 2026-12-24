@@ -31,6 +31,7 @@ import { RememberedLine } from "./visuals/StateVisual";
 import { familyIcon } from "./visuals/familyIcon";
 import { ToolChangedFiles, useToolChangeCount } from "./TurnChanges";
 import * as api from "@/lib/tauri";
+import { reportError } from "@/lib/reportError";
 import { useApp } from "@/store/app";
 import { useDictation, MicButton, DictationMeter } from "@/components/Chat/useDictation";
 import { CHROME_OUTLINED, PRIMARY_ACTION } from "@/lib/chrome";
@@ -676,7 +677,7 @@ export function AskUserCard({
       typedFor.delete(questionId!);
       useApp.setState((st) => ({ questionsByChat: { ...st.questionsByChat, [chatId]: (st.questionsByChat[chatId] ?? []).filter((x) => x.id !== questionId) } }));
     } catch (e) {
-      console.error(e);
+      reportError("Your answer wasn't sent")(e); // what was typed stays on the card
       setSent(false);
     } finally {
       setSubmitting(false);
@@ -702,7 +703,7 @@ export function AskUserCard({
       await api.sendMessage(chatId, [{ type: "text", text }]);
       refreshChats();
     } catch (e) {
-      console.error(e);
+      reportError("Your answer wasn't sent")(e);
       setSent(false);
     } finally {
       setSubmitting(false);
@@ -728,7 +729,7 @@ export function AskUserCard({
         await api.sendMessage(chatId, [{ type: "text", text: opt }]);
         refreshChats();
       } catch (e) {
-        console.error(e);
+        reportError("Your answer wasn't sent")(e);
         setSent(false);
       } finally {
         setSubmitting(false);
