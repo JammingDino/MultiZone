@@ -8,11 +8,13 @@ use crate::commands::{new_id, now_ts};
 use crate::error::{AppError, AppResult};
 use crate::llm::types::{ContentPart, ImageUrl};
 use crate::state::AppState;
+use regex::Regex;
 use serde::Serialize;
 use serde_json::Value;
 use sqlx::SqlitePool;
 use std::collections::HashMap;
 use std::io::Read;
+use std::sync::LazyLock;
 use tauri::State;
 
 const MAX_IMAGE: u64 = 6 * 1024 * 1024;
@@ -245,6 +247,22 @@ fn blocks_text(content: &Value, kinds: &[&str]) -> String {
     }
 }
 
+/// What the user wrote of a session's message: without the blocks the tool put before it (slash-command echoes, the file open in
+/// the editor, the environment), which are tags no web page has: `<command-name>`, `<ide_opened_file>`, `<environment_context>`.
+fn own_words(body: &str) -> &str {
+    static OPEN: LazyLock<Regex> = LazyLock::new(|| Regex::new(r"^<([A-Za-z]+[-_][\w-]*|skill)(?:\s[^>]*)?>").unwrap());
+    let mut rest = body.trim();
+    while let Some(tag) = OPEN.captures(rest) {
+        let end = format!("</{}>", &tag[1]);
+        match rest.find(&end) {
+            // What follows a finished background task is the tool's too.
+            Some(at) if &tag[1] != "task-notification" => rest = rest[at + end.len()..].trim_start(),
+            _ => return "",
+        }
+    }
+    rest
+}
+
 /// A Claude Code session file: one JSON object per line, `type` user/assistant,
 /// `message.content` a string or blocks (tool calls and results are left out),
 /// `timestamp` ISO, `sessionId`.
@@ -267,8 +285,8 @@ pub fn parse_claude_code(lines: &str, fallback_id: &str) -> Vec<ImpChat> {
             continue;
         }
         let body = blocks_text(v.pointer("/message/content").unwrap_or(&Value::Null), &["text"]);
-        // Slash-command echoes and the like are wrapped in tags, not something the user wrote.
-        if body.trim().is_empty() || (role == "user" && body.trim_start().starts_with('<')) {
+        let body = if role == "user" { own_words(&body).to_string() } else { body };
+        if body.trim().is_empty() {
             continue;
         }
         messages.push(ImpMsg { role, parts: vec![text(body)], ts: ms_from_iso(v.get("timestamp")) });
@@ -300,7 +318,8 @@ pub fn parse_codex(lines: &str, fallback_id: &str) -> Vec<ImpChat> {
         };
         let body = blocks_text(p.get("content").unwrap_or(&Value::Null), &["input_text", "output_text"]);
         // The first user turn of a rollout is the environment context, in tags.
-        if body.trim().is_empty() || (role == "user" && body.trim_start().starts_with('<')) {
+        let body = if role == "user" { own_words(&body).to_string() } else { body };
+        if body.trim().is_empty() {
             continue;
         }
         messages.push(ImpMsg { role, parts: vec![text(body)], ts: ms_from_iso(v.get("timestamp")) });
@@ -325,7 +344,7 @@ fn session_chat(source: &'static str, id: String, messages: Vec<ImpMsg>) -> Vec<
 pub fn parse_file(name: &str, bytes: &[u8]) -> AppResult<Vec<ImpChat>> {
     let lower = name.to_lowercase();
     let (json_bytes, images) = if lower.ends_with(".zip") || bytes.starts_with(b"PK") {
-        read_zip(bytes)?
+        read_zip(bytes, MAX_EXPORT)?
     } else {
         (bytes.to_vec(), Images::default())
     };
@@ -356,12 +375,12 @@ pub fn parse_file(name: &str, bytes: &[u8]) -> AppResult<Vec<ImpChat>> {
     }
 }
 
-fn read_zip(bytes: &[u8]) -> AppResult<(Vec<u8>, Images)> {
+fn read_zip(bytes: &[u8], cap: u64) -> AppResult<(Vec<u8>, Images)> {
     let mut zip = zip::ZipArchive::new(std::io::Cursor::new(bytes)).map_err(|e| AppError::Invalid(format!("not a readable zip: {e}")))?;
     // Newer ChatGPT exports split the chats over conversations-000.json, conversations-001.json, …
     let mut shards: Vec<(String, Vec<u8>)> = Vec::new();
     let mut images = Images::default();
-    let mut total = 0u64;
+    let (mut total, mut chats) = (0u64, 0u64);
     for i in 0..zip.len() {
         let mut f = zip.by_index(i).map_err(|e| AppError::Invalid(format!("zip entry: {e}")))?;
         let name = f.name().to_string();
@@ -369,11 +388,15 @@ fn read_zip(bytes: &[u8]) -> AppResult<(Vec<u8>, Images)> {
         let low = base.to_lowercase();
         if low.starts_with("conversations") && low.ends_with(".json") && (low == "conversations.json" || low[13..low.len() - 5].trim_start_matches('-').chars().all(|c| c.is_ascii_digit())) {
             let mut b = Vec::new();
-            f.read_to_end(&mut b).map_err(|e| AppError::Invalid(format!("reading {base}: {e}")))?;
+            // The packed size says nothing of what comes out: a small file can hold more than the memory here.
+            chats += f.by_ref().take(cap - chats + 1).read_to_end(&mut b).map_err(|e| AppError::Invalid(format!("reading {base}: {e}")))? as u64;
+            if chats > cap {
+                return Err(AppError::Invalid(format!("the conversations in this zip come to over {} MB: too large to import in one go", cap / 1_048_576)));
+            }
             shards.push((low, b));
         } else if [".png", ".jpg", ".jpeg", ".gif", ".webp"].iter().any(|e| low.ends_with(e)) && f.size() <= MAX_IMAGE && total + f.size() <= MAX_IMAGES_TOTAL {
             let mut b = Vec::new();
-            if f.read_to_end(&mut b).is_ok() {
+            if f.by_ref().take(MAX_IMAGE + 1).read_to_end(&mut b).is_ok_and(|n| n as u64 <= MAX_IMAGE) {
                 total += b.len() as u64;
                 images.0.insert(base, b);
             }
@@ -549,6 +572,35 @@ pub async fn import_chats_upload(app: tauri::AppHandle, state: State<'_, AppStat
 mod tests {
     use super::*;
     use serde_json::json;
+
+    #[test]
+    fn a_message_that_starts_with_a_tag_is_kept_and_the_tools_own_blocks_are_not() {
+        let line = |text: &str| json!({ "type": "user", "sessionId": "s", "message": { "content": text } }).to_string();
+        let said = [
+            "<Button> doesn't render",
+            "<ide_opened_file>The user opened a.ts</ide_opened_file>\n\nfix this",
+            "<command-name>/clear</command-name>\n<command-args></command-args>",
+            "<system-reminder>cut off",
+        ].map(|t| line(t)).join("\n");
+        let chat = parse_claude_code(&said, "f").remove(0);
+        let texts: Vec<&str> = chat.messages.iter().filter_map(|m| match &m.parts[0] { ContentPart::Text { text } => Some(text.as_str()), _ => None }).collect();
+        assert_eq!(texts, ["<Button> doesn't render", "fix this"]);
+    }
+
+    #[test]
+    fn a_zip_that_unpacks_to_too_much_is_refused() {
+        use std::io::Write;
+        let mut buf = std::io::Cursor::new(Vec::new());
+        let mut z = zip::ZipWriter::new(&mut buf);
+        for n in ["conversations-000.json", "conversations-001.json"] {
+            z.start_file(n, zip::write::SimpleFileOptions::default()).unwrap();
+            z.write_all(&[b' '; 700_000]).unwrap();
+        }
+        z.finish().unwrap();
+        assert!(buf.get_ref().len() < 10_000, "small until it is unpacked");
+        assert!(read_zip(buf.get_ref(), 1_048_576).err().unwrap().to_string().contains("too large"));
+        assert!(read_zip(buf.get_ref(), 1_400_000).is_ok());
+    }
 
     // Shapes as ChatGPT's export writes them: a `mapping` tree, the live branch ending at `current_node`.
     fn chatgpt() -> Value {
