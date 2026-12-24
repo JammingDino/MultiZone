@@ -25,34 +25,57 @@ use std::sync::LazyLock;
 pub const HIDDEN: &str = "(hidden: set)";
 pub const GOOGLE_CLIENT: &str = "googleOAuthClient";
 
+/// Stands for a hidden part while the masks run, so one never reads another's words.
+const MARK: &str = "\u{1}";
 /// `https://name:password@host`
-static USERINFO: LazyLock<Regex> = LazyLock::new(|| Regex::new(r"(://)[^/@\s]+@").unwrap());
-/// `--api-key abc`, `--token=abc`, `API_KEY=abc`, `X-Api-Key: abc`
+static USERINFO: LazyLock<Regex> = LazyLock::new(|| Regex::new(r"(://)[^/\s]+@").unwrap());
+/// `--api-key abc`, `--token=abc`, `API_KEY=abc`, `"Authorization: Bearer abc"`, `{"token":"abc"}`: one group before the value for each way of writing it.
 static ARG: LazyLock<Regex> = LazyLock::new(|| {
-    Regex::new(r#"(?i)((?:^|[\s"'])(?:--?[\w-]*(?:key|token|secret|password|passwd)[\w-]*\s+|[\w-]*(?:key|token|secret|password|passwd)[\w-]*(?:=|:\s*))["']?)([^\s"'-][^\s"']*)"#).unwrap()
+    let name = r"(?:[\w-]*(?:key|token|secret|password|passwd|bearer)[\w-]*|(?:[\w-]*[_-])?(?:auth|authorization|pass|pwd|pat|jwt|cookie))";
+    let set = format!(r#"{name}\\?["']?(?:=|:\s*)"#);
+    let start = r#"(?:^|[\s"'\\=,;{])"#;
+    Regex::new(&format!(
+        r#"(?i)("{name}(?:=|:\s*))[^"]+|('{name}(?:=|:\s*))[^']+|({start}(?:--?{name}\s+|{set})\\?")(?:\\.|[^"\\])+|({start}(?:--?{name}\s+|{set})')[^']+|({start}{set})(?:(?:bearer|basic|token)\s+)?[^\s"']+|({start}--?{name}\s+)[^\s"'-][^\s"']*"#
+    ))
+    .unwrap()
 });
+/// `${NAME}` as a value: where the key is, not the key.
+static VARIABLE: LazyLock<Regex> = LazyLock::new(|| Regex::new(r"(?i)^(?:(?:bearer|basic|token)\s+)?\$\{\w+\}$").unwrap());
 /// A long path segment, the key itself in some hosted servers' addresses.
-static SEGMENT: LazyLock<Regex> = LazyLock::new(|| Regex::new(r"/[A-Za-z0-9_=-]{20,}").unwrap());
+static SEGMENT: LazyLock<Regex> = LazyLock::new(|| Regex::new(r#"/([A-Za-z0-9_=:~+%-]{20,})[^/?#\s"']*"#).unwrap());
+static WEB: LazyLock<Regex> = LazyLock::new(|| Regex::new(r#"(?i)\b(?:https?|wss?)://[^\s"']+"#).unwrap());
 
-/// A web address without the credentials in it.
-pub fn mask_url(s: &str) -> String {
-    let s = USERINFO.replace_all(s, format!("${{1}}{HIDDEN}@"));
-    let s = QUERY.replace_all(&s, format!("${{1}}{HIDDEN}"));
+/// The credentials that look the same in an address and in a command line.
+fn mark(s: &str) -> String {
+    let s = USERINFO.replace_all(s, format!("${{1}}{MARK}@"));
+    let s = QUERY.replace_all(&s, format!("${{1}}{MARK}"));
+    SECRET.replace_all(&s, MARK).into_owned()
+}
+
+fn mark_url(s: &str) -> String {
+    let s = mark(s);
     SEGMENT
         .replace_all(&s, |c: &regex::Captures| {
-            let (seg, at) = (&c[0], c.get(0).map_or(0, |m| m.start()));
+            let at = c.get(0).map_or(0, |m| m.start());
             // Not the `//host` part.
-            let random = !s[..at].ends_with('/') && seg.bytes().any(|b| b.is_ascii_digit()) && seg.bytes().any(|b| b.is_ascii_alphabetic());
-            if random { format!("/{HIDDEN}") } else { seg.to_string() }
+            let random = !s[..at].ends_with('/') && c[1].bytes().any(|b| b.is_ascii_digit()) && c[1].bytes().any(|b| b.is_ascii_alphabetic());
+            if random { format!("/{MARK}") } else { c[0].to_string() }
         })
         .into_owned()
 }
 
+/// A web address without the credentials in it.
+pub fn mask_url(s: &str) -> String {
+    mark_url(s).replace(MARK, HIDDEN)
+}
+
 /// A command line without the credentials in it.
 pub fn mask_command(s: &str) -> String {
-    let s = ARG.replace_all(s, format!("${{1}}{HIDDEN}"));
-    let s = SECRET.replace_all(&s, HIDDEN);
-    QUERY.replace_all(&USERINFO.replace_all(&s, format!("${{1}}{HIDDEN}@")), format!("${{1}}{HIDDEN}")).into_owned()
+    let s = ARG.replace_all(s, |c: &regex::Captures| {
+        let before = c.iter().skip(1).flatten().next().map_or("", |m| m.as_str());
+        if VARIABLE.is_match(&c[0][before.len()..]) { c[0].to_string() } else { format!("{before}{MARK}") }
+    });
+    mark(&WEB.replace_all(&s, |c: &regex::Captures| mark_url(&c[0]))).replace(MARK, HIDDEN)
 }
 
 /// [`mask_command`] for a command line already split: `--token` and its value are two items.
@@ -60,7 +83,7 @@ fn mask_args(args: &mut [Value]) {
     let mut flag = String::new();
     for a in args {
         let Some(arg) = a.as_str().map(str::to_string) else { continue };
-        let after_flag = mask_command(&format!("{flag} {arg}")) == format!("{flag} {HIDDEN}");
+        let after_flag = !arg.starts_with('-') && mask_command(&format!("{flag} x")).ends_with(HIDDEN);
         *a = if after_flag { HIDDEN.into() } else { mask_command(&arg).into() };
         flag = arg;
     }
@@ -1411,6 +1434,33 @@ mod tests {
         for plain in ["npx -y @scope/keytool-mcp /Users/me/notes", "uvx monkey run --port 80"] {
             assert_eq!(mask_command(plain), plain);
         }
+        let kept = r#"npx mcp-remote https://h.example/mcp --header "Authorization: Bearer ${AUTH}""#;
+        assert_eq!(mask_command(kept), kept, "a variable's name is no key");
+        let long = "ab12cd34ab12cd34ab12cd34S3C";
+        for (url, shown) in [
+            (format!("https://h.example/mcp/{long}"), format!("https://h.example/mcp/{HIDDEN}")),
+            (format!("https://h.example/mcp/{long}.S3C?mode=a"), format!("https://h.example/mcp/{HIDDEN}?mode=a")),
+            ("https://h.example/mcp?exaApiKey=S3C&mode=a".into(), format!("https://h.example/mcp?exaApiKey={HIDDEN}&mode=a")),
+            ("https://me:p@S3C@h.example/mcp?key=S3C".into(), format!("https://{HIDDEN}@h.example/mcp?key={HIDDEN}")),
+        ] {
+            assert_eq!(mask_url(&url), shown);
+            assert_eq!(mask_command(&format!("npx mcp-remote \"{url}\" --port 80")), format!("npx mcp-remote \"{shown}\" --port 80"));
+        }
+        for (c, shown) in [
+            (r#"npx x -H "Authorization: Bearer S3C" --v"#, format!(r#"npx x -H "Authorization: {HIDDEN}" --v"#)),
+            ("npx x --header 'Authorization: S3C S3C' --v", format!("npx x --header 'Authorization: {HIDDEN}' --v")),
+            ("npx x --header=X-Api-Key:S3C --v", format!("npx x --header=X-Api-Key:{HIDDEN} --v")),
+            (r#"npx x --token "S3C S3C" --v"#, format!(r#"npx x --token "{HIDDEN}" --v"#)),
+            ("npx x --token=-S3C --v", format!("npx x --token={HIDDEN} --v")),
+            ("env GITHUB_PAT=S3C npx x --v", format!("env GITHUB_PAT={HIDDEN} npx x --v")),
+            (r#"npx x --headers '{"Authorization":"Bearer S3C"}' --v"#, format!(r#"npx x --headers '{{"Authorization":"{HIDDEN}"}}' --v"#)),
+            ("npx x --api-key=S3C https://me:S3C@h.example?token=S3C", format!("npx x --api-key={HIDDEN} https://{HIDDEN}@h.example?token={HIDDEN}")),
+            ("npx x postgres://me:S3C@h/db", format!("npx x postgres://{HIDDEN}@h/db")),
+        ] {
+            assert_eq!(mask_command(c), shown);
+            let removed = shown.replace(HIDDEN, "[removed]");
+            assert_eq!(mask_command(&removed), shown, "one masked already is masked the same");
+        }
         for c in ["npx x --api-key S3C --v", "npx x --token=S3C", "API_KEY=S3C npx x", r#"npx mcp-remote https://h --header "X-Api-Key: S3C""#, "npx x https://h?token=S3C"] {
             assert!(!mask_command(c).contains("S3C") && mask_command(c).contains(HIDDEN), "{c} → {}", mask_command(c));
         }
@@ -1418,9 +1468,9 @@ mod tests {
 
     #[test]
     fn the_approval_cards_split_command_is_masked_too() {
-        let mut v = json!({ "trust": { "program": "npx", "args": ["-y", "gh-mcp", "--token", "S3C", "--api-key=S3C", "/Users/me/notes"], "envKeys": ["TOKEN"] } });
+        let mut v = json!({ "trust": { "program": "npx", "args": ["-y", "gh-mcp", "--token", "S3C", "--api-key=S3C", "--secret", "S3C S3C", "/Users/me/notes"], "envKeys": ["TOKEN"] } });
         walk(&mut v);
-        assert_eq!(v["trust"]["args"], json!(["-y", "gh-mcp", "--token", HIDDEN, format!("--api-key={HIDDEN}"), "/Users/me/notes"]));
+        assert_eq!(v["trust"]["args"], json!(["-y", "gh-mcp", "--token", HIDDEN, format!("--api-key={HIDDEN}"), "--secret", HIDDEN, "/Users/me/notes"]));
         assert_eq!(v["trust"]["envKeys"], json!(["TOKEN"]));
     }
 

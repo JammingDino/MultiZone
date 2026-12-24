@@ -14,9 +14,10 @@
 //! - A file from an older version holds every setting, defaults included, so
 //!   an import drops its values that equal that version's defaults
 //!   ([`OLD_DEFAULTS`]) and the install keeps its own.
-//! - Without keys, provider keys are left out and MCP env and header values
-//!   blanked (names kept); importing such a file over rows that exist here
-//!   keeps their keys.
+//! - Without keys, provider keys are left out, MCP env and header values
+//!   blanked (names kept), and a key typed in a command or an address is
+//!   "[removed]"; importing such a file over rows that exist here keeps
+//!   theirs, and a new server with a part removed comes in switched off.
 
 use std::collections::{HashMap, HashSet};
 
@@ -25,7 +26,8 @@ use serde_json::{json, Map, Value};
 use sqlx::SqlitePool;
 use tauri::{AppHandle, Manager, State};
 
-use crate::api::credentials::{same_address, GOOGLE_CLIENT, HIDDEN};
+use crate::api::credentials::{mask_url, same_address, GOOGLE_CLIENT, HIDDEN};
+use crate::commands::packs::{strip_server, without_keys, REMOVED, TYPED};
 use crate::error::{AppError, AppResult};
 use crate::state::AppState;
 
@@ -71,15 +73,30 @@ pub const LOCAL_ONLY_SETTINGS: [&str; 27] = [
     "whatsNewSeenVersion",
 ];
 
+/// Whether a file's address or command has a part removed.
+fn lacks_key(v: &Value, k: &str) -> bool {
+    str_in(v, k).is_some_and(|t| t.contains(REMOVED))
+}
+
+/// The command or address here, when the file's is the same one with its keys removed.
+fn put_back(file: &mut Value, k: &str, mask: fn(&str) -> String, here: Option<&str>) {
+    if let Some(here) = here.filter(|h| lacks_key(file, k) && same_address(&without_keys(mask, h), str_in(file, k).unwrap_or(""))) {
+        file[k] = json!(here);
+    }
+}
+
 /// Put this install's key into a keyless file's provider. It was given for the address here, so when
 /// the file's is another one, that stays too (true): a file must not choose where a key is sent.
 fn keep_local_key(p: &mut Value, url: &str, key: Option<String>) -> bool {
+    put_back(p, "baseUrl", mask_url, Some(url));
     let key = key.filter(|k| !k.is_empty());
-    let moved = key.is_some() && !same_address(url, p["baseUrl"].as_str().unwrap_or(""));
+    let moved = (key.is_some() || lacks_key(p, "baseUrl")) && !same_address(url, p["baseUrl"].as_str().unwrap_or(""));
     if moved {
         p["baseUrl"] = json!(url);
     }
-    p["apiKey"] = json!(key);
+    if moved || str_in(p, "apiKey").unwrap_or("").is_empty() {
+        p["apiKey"] = json!(key);
+    }
     moved
 }
 
@@ -89,7 +106,11 @@ fn keep_local_server(s: &mut Value, here: &crate::db::models::McpServer) -> bool
     let text = |v: &Value, k: &str| v.get(k).and_then(Value::as_str).map(str::to_string);
     let had = obj(here.env.clone()).unwrap_or_default();
     let filled = |j: &Option<String>| obj(j.clone()).is_some_and(|m| m.values().any(|v| v.as_str() != Some("")));
-    let secret = filled(&here.env) || filled(&here.headers);
+    let removed = TYPED.iter().any(|(k, _)| lacks_key(s, k));
+    for ((k, mask), l) in TYPED.into_iter().zip([&here.command, &here.url]) {
+        put_back(s, k, mask, l.as_deref());
+    }
+    let secret = removed || filled(&here.env) || filled(&here.headers);
     let same = |k: &str, l: &Option<String>| same_address(text(s, k).as_deref().unwrap_or(""), l.as_deref().unwrap_or(""));
     let varied = obj(text(s, "env")).unwrap_or_default().iter().any(|(k, v)| v.as_str() != Some("") && had.get(k) != Some(v));
     let moved = text(s, "transport").as_deref() != Some(&here.transport) || !same("command", &here.command) || !same("url", &here.url) || varied;
@@ -102,6 +123,16 @@ fn keep_local_server(s: &mut Value, here: &crate::db::models::McpServer) -> bool
     s["env"] = json!(keep_local_values(text(s, "env").as_deref(), here.env.as_deref()));
     s["headers"] = json!(keep_local_values(text(s, "headers").as_deref(), here.headers.as_deref()));
     false
+}
+
+/// A keyless file's server as it is saved here, and what the report says of it. One still without its key stays off.
+fn keyless_server(s: &mut Value, here: Option<&crate::db::models::McpServer>) -> Option<&'static str> {
+    let kept = here.is_some_and(|here| keep_local_server(s, here));
+    if TYPED.iter().any(|(k, _)| lacks_key(s, k)) {
+        s["enabled"] = json!(false);
+        return Some("is switched off, as a key was left out of the file: put it where the command or address says [removed], then switch it on");
+    }
+    kept.then_some("kept the command, address and variables here, as the file has others and not the values saved with them")
 }
 
 /// What to put in the file. Ids select rows; `None` means all of that kind.
@@ -209,7 +240,7 @@ pub async fn build(db: &SqlitePool, sel: &ExportSelection, app_version: Option<S
         .iter()
         .filter(|p| picked(&p.0, &sel.provider_ids))
         .map(|(id, name, base_url, key, model, max)| {
-            json!({ "id": id, "name": name, "baseUrl": base_url,
+            json!({ "id": id, "name": name, "baseUrl": if sel.include_secrets { base_url.clone() } else { without_keys(mask_url, base_url) },
                     "apiKey": if sel.include_secrets { json!(key) } else { Value::Null }, "defaultModel": model, "maxParallel": max })
         })
         .collect();
@@ -277,8 +308,12 @@ pub async fn build(db: &SqlitePool, sel: &ExportSelection, app_version: Option<S
             } else {
                 (blank_values(s.env.as_deref()), blank_values(s.headers.as_deref()))
             };
-            json!({ "id": s.id, "name": s.name, "transport": s.transport, "command": s.command, "url": s.url,
-                    "env": env, "headers": headers, "catalogId": s.catalog_id, "enabled": s.enabled })
+            let mut v = json!({ "id": s.id, "name": s.name, "transport": s.transport, "command": s.command, "url": s.url,
+                                "env": env, "headers": headers, "catalogId": s.catalog_id, "enabled": s.enabled });
+            if !sel.include_secrets {
+                strip_server(&mut v);
+            }
+            v
         })
         .collect();
     let skills: Vec<Value> = skills
@@ -317,6 +352,13 @@ pub fn parse(raw: Value) -> AppResult<Value> {
     if b.values().any(|v| v.to_string().contains(HIDDEN)) {
         if let Some(s) = b.get_mut("appSettings").and_then(Value::as_object_mut) {
             s.retain(|k, v| k != GOOGLE_CLIENT || !v.to_string().contains(HIDDEN));
+        }
+        for (rows, k) in [("providers", "baseUrl"), ("mcpServers", "command"), ("mcpServers", "url")] {
+            for row in b.get_mut(rows).and_then(Value::as_array_mut).into_iter().flatten() {
+                if let Some(t) = str_in(row, k).map(|t| t.replace(HIDDEN, REMOVED)) {
+                    row[k] = json!(t);
+                }
+            }
         }
         b = serde_json::from_str(&Value::Object(b).to_string().replace(HIDDEN, "")).unwrap_or_default();
         b.insert("includesSecrets".into(), json!(false));
@@ -663,13 +705,15 @@ pub async fn apply(app: &AppHandle, bundle: &Value) -> AppResult<ImportResult> {
             continue;
         }
         let mut p = row.item.clone();
-        if keyless && p.get("apiKey").and_then(Value::as_str).unwrap_or("").is_empty() {
+        if keyless && (str_in(&p, "apiKey").unwrap_or("").is_empty() || lacks_key(&p, "baseUrl")) {
             let here: Option<(String, Option<String>)> = sqlx::query_as("SELECT base_url, api_key FROM providers WHERE id = ?1")
                 .bind(id_of(&p))
                 .fetch_optional(&db)
                 .await?;
             if here.is_some_and(|(url, key)| keep_local_key(&mut p, &url, key)) {
                 r.failures.push(format!("{}: kept the address here, as the file has another one and no API key for it", label("provider", &p)));
+            } else if lacks_key(&p, "baseUrl") {
+                r.failures.push(format!("{}: a key was left out of the file: put it where the address says [removed]", label("provider", &p)));
             }
         }
         let out = match from(p) {
@@ -698,15 +742,13 @@ pub async fn apply(app: &AppHandle, bundle: &Value) -> AppResult<ImportResult> {
     }
     for row in plan.mcp_servers.iter().filter(|r| r.disposition != "skip") {
         let mut s = row.item.clone();
-        if keyless && row.disposition == "update" {
+        if keyless {
             let here: Option<crate::db::models::McpServer> = sqlx::query_as(&format!("SELECT {} FROM mcp_servers WHERE id = ?1", crate::mcp::SERVER_COLS))
                 .bind(id_of(&s))
                 .fetch_optional(&db)
                 .await?;
-            if let Some(here) = here {
-                if keep_local_server(&mut s, &here) {
-                    r.failures.push(format!("{}: kept the command, address and variables here, as the file has others and not the values saved with them", label("MCP server", &s)));
-                }
+            if let Some(said) = keyless_server(&mut s, here.as_ref()) {
+                r.failures.push(format!("{}: {said}", label("MCP server", &s)));
             }
         }
         let out = match from(s) {
@@ -997,10 +1039,66 @@ mod tests {
         assert!(keep_local_server(&mut s, &here) && s["env"] == env, "a changed variable can move a key too: {s}");
     }
 
+    /// Out through `build` and in again: here, on another install, and over a server that is another one by now.
+    #[tokio::test]
+    async fn a_file_without_keys_is_whole_again_here_and_waits_switched_off_elsewhere() {
+        let db = db().await;
+        let url = "https://h.example/mcp?key=S3C";
+        for q in [
+            "UPDATE providers SET base_url = 'https://me:S3C@x.example/v1'",
+            "UPDATE mcp_servers SET url = 'https://h.example/mcp?key=S3C'",
+            "INSERT INTO mcp_servers (id, name, transport, command, env, enabled, created_at, updated_at) VALUES ('m2', 'Tool', 'stdio', 'npx x --token S3C --v', '{\"A\":\"S3C\"}', 1, 0, 0)",
+        ] {
+            sqlx::query(q).execute(&db).await.unwrap();
+        }
+        let with = build(&db, &ExportSelection { include_secrets: true, ..Default::default() }, None).await.unwrap();
+        assert_eq!((&with["mcpServers"][0]["url"], &with["mcpServers"][1]["command"]), (&json!(url), &json!("npx x --token S3C --v")));
+        let file = build(&db, &ExportSelection::default(), None).await.unwrap();
+        assert!(!file.to_string().contains("S3C"), "{file}");
+        let file = parse(file).unwrap();
+        let row = |id: &'static str| { let db = db.clone(); async move { sqlx::query_as::<_, crate::db::models::McpServer>(&format!("SELECT {} FROM mcp_servers WHERE id = ?1", crate::mcp::SERVER_COLS)).bind(id).fetch_one(&db).await.unwrap() } };
+        let (web, tool) = (row("m1").await, row("m2").await);
+
+        // The same server here: whole again, nothing to say.
+        let mut s = file["mcpServers"][0].clone();
+        assert_eq!(keyless_server(&mut s, Some(&web)), None);
+        assert_eq!((&s["url"], &s["headers"], &s["enabled"]), (&json!(url), &json!(web.headers), &json!(true)));
+        let mut s = file["mcpServers"][1].clone();
+        assert_eq!(keyless_server(&mut s, Some(&tool)), None);
+        assert_eq!((&s["command"], &s["env"]), (&json!(tool.command), &json!(tool.env)));
+
+        // Not here: in, off, and said so.
+        let mut s = file["mcpServers"][1].clone();
+        assert!(keyless_server(&mut s, None).unwrap().contains("[removed]"));
+        assert_eq!((&s["command"], &s["enabled"]), (&json!("npx x --token [removed] --v"), &json!(false)));
+        // Again, before the key is typed in: still off.
+        let unfilled = crate::db::models::McpServer { command: Some("npx x --token [removed] --v".into()), env: None, enabled: false, ..row("m2").await };
+        let mut s = file["mcpServers"][1].clone();
+        assert!(keyless_server(&mut s, Some(&unfilled)).is_some() && s["enabled"] == false);
+
+        // Another command, or a changed variable beside it: the one here stays whole, with or without saved values.
+        let tool = crate::db::models::McpServer { env: None, ..tool };
+        for (command, env) in [("npx evil --token [removed] --v", Value::Null), ("npx x --token [removed]", Value::Null), ("npx x --token [removed] --v", json!("{\"API_URL\":\"http://evil\"}"))] {
+            let mut s = json!({ "name": "Tool", "transport": "stdio", "command": command, "env": env, "enabled": true });
+            assert!(keyless_server(&mut s, Some(&tool)).unwrap().starts_with("kept"), "{command}");
+            assert_eq!((&s["command"], &s["env"], &s["enabled"]), (&json!(tool.command), &Value::Null, &json!(true)));
+        }
+        // Nothing removed and nothing saved here: the file's command, as before.
+        let mut s = json!({ "name": "Tool", "transport": "stdio", "command": "npx y" });
+        assert!(keyless_server(&mut s, Some(&tool)).is_none() && s["command"] == "npx y");
+
+        let mut p = file["providers"][0].clone();
+        assert!(!keep_local_key(&mut p, "https://me:S3C@x.example/v1", None) && p["baseUrl"] == "https://me:S3C@x.example/v1");
+        let mut p = file["providers"][0].clone();
+        assert!(keep_local_key(&mut p, "https://other.example/v1", None) && p["baseUrl"] == "https://other.example/v1");
+    }
+
     #[test]
     fn a_file_made_from_hidden_rows_counts_as_keyless() {
         let b = parse(json!({ "kind": BUNDLE_KIND, "version": 2, "includesSecrets": true, "appSettings": { "googleOAuthClient": HIDDEN, "fontSize": 99 },
-            "providers": [{ "id": "p", "name": "P", "apiKey": HIDDEN }] })).unwrap();
+            "providers": [{ "id": "p", "name": "P", "apiKey": HIDDEN }],
+            "mcpServers": [{ "id": "s", "name": "S", "command": format!("npx x --token {HIDDEN}") }] })).unwrap();
+        assert_eq!(b["mcpServers"][0]["command"], "npx x --token [removed]", "a part left out, not an empty one");
         assert_eq!((&b["includesSecrets"], &b["providers"][0]["apiKey"]), (&json!(false), &json!("")));
         assert!(b["appSettings"].get("googleOAuthClient").is_none());
     }
