@@ -3511,6 +3511,7 @@ dependencies = [
  "hkdf",
  "hmac",
  "hound",
+ "html5ever 0.27.0",
  "http",
  "if-addrs",
  "ignore",

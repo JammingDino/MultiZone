@@ -662,11 +662,9 @@ fn parse_duckduckgo(html: &str) -> Result<Vec<Hit>, String> {
     let doc = Html::parse_document(html);
     let link_sel = Selector::parse("a.result__a").map_err(|e| e.to_string())?;
     let snip_sel = Selector::parse(".result__snippet").map_err(|e| e.to_string())?;
-    let links: Vec<_> = doc.select(&link_sel).collect();
-    let snippets: Vec<_> = doc.select(&snip_sel).collect();
 
     let mut hits = Vec::new();
-    for (i, link) in links.iter().enumerate() {
+    for link in doc.select(&link_sel) {
         if hits.len() >= PER_ENGINE {
             break;
         }
@@ -676,8 +674,12 @@ fn parse_duckduckgo(html: &str) -> Result<Vec<Hit>, String> {
         if url.is_empty() || !url.starts_with("http") || url.contains("duckduckgo.com") {
             continue;
         }
-        let snippet = snippets
-            .get(i)
+        // The one in this result's own box, the largest that holds no other result: not every result has one.
+        let snippet = link
+            .ancestors()
+            .filter_map(scraper::ElementRef::wrap)
+            .take_while(|a| a.select(&link_sel).count() == 1)
+            .find_map(|a| a.select(&snip_sel).next())
             .map(|s| s.text().collect::<String>().trim().to_string())
             .unwrap_or_default();
         hits.push(Hit { title, url, snippet });
@@ -967,6 +969,14 @@ mod tests {
         assert_eq!(hits.len(), 2);
         assert_eq!(hits[0].url, "https://rust-lang.org/");
         assert_eq!(hits[1].url, "https://en.wikipedia.org/wiki/Rust");
+    }
+
+    #[test]
+    fn a_result_without_a_snippet_does_not_take_the_next_ones() {
+        let result = |n: &str, snippet: &str| format!("<div class='result'><h2><a class='result__a' href='https://{n}.example/'>{n}</a></h2>{snippet}</div>");
+        let html = format!("<div>{}{}</div>", result("one", ""), result("two", "<a class='result__snippet'>About two</a>"));
+        let hits = parse_duckduckgo(&html).unwrap();
+        assert_eq!(hits.iter().map(|h| h.snippet.as_str()).collect::<Vec<_>>(), ["", "About two"]);
     }
 
     const BING_DECOY: &str = include_str!("testdata/search/bing-decoy.html");

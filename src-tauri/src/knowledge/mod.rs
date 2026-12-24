@@ -195,8 +195,7 @@ pub(crate) fn read_document_text(path: &Path) -> Option<String> {
         return None;
     }
     if ext == "pdf" {
-        // pdf-extract panics on what it doesn't understand, which would end the whole index run.
-        return std::panic::catch_unwind(|| pdf_extract::extract_text(path).ok()).ok().flatten().filter(|s| !s.trim().is_empty());
+        return crate::tools::web_util::pdf_text(&std::fs::read(path).ok()?).ok().filter(|s| !s.trim().is_empty());
     }
     let text = decode_text(std::fs::read(path).ok()?)?;
     if text.trim().is_empty() {

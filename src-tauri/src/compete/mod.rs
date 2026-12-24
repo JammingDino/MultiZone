@@ -40,6 +40,10 @@ pub struct Copy {
 }
 
 async fn run(dir: &Path, prog: &str, args: &[&str], env: &[(&str, &str)]) -> AppResult<String> {
+    Ok(String::from_utf8_lossy(&run_raw(dir, prog, args, env).await?).into_owned())
+}
+
+async fn run_raw(dir: &Path, prog: &str, args: &[&str], env: &[(&str, &str)]) -> AppResult<Vec<u8>> {
     let out = crate::util::program::quiet(prog)
         .args(args)
         .current_dir(dir)
@@ -55,7 +59,7 @@ async fn run(dir: &Path, prog: &str, args: &[&str], env: &[(&str, &str)]) -> App
             String::from_utf8_lossy(&out.stderr).trim()
         )));
     }
-    Ok(String::from_utf8_lossy(&out.stdout).into_owned())
+    Ok(out.stdout)
 }
 
 /// [`programs::look`], off the async threads.
@@ -85,6 +89,48 @@ pub(crate) async fn add_worktree(repo: &Path, dir: &Path, args: &[&str]) -> AppR
         return Err(e);
     }
     Ok(())
+}
+
+/// `git diff <of>` as a patch `git apply` takes, however the user's own settings like a diff to look. A file whose text isn't UTF-8
+/// goes in as a binary one: read as text, its letters would be lost on the way.
+async fn patch(dir: &Path, of: &[&str]) -> AppResult<String> {
+    const PLAIN: [&str; 8] = ["diff", "--binary", "--no-renames", "--no-color", "-U3", "--src-prefix=a/", "--dst-prefix=b/", "--inter-hunk-context=0"];
+    let read = |attributes: String, paths: Vec<String>| async move {
+        let settings = ["-c", "core.quotepath=off", "-c", &attributes];
+        let paths = paths.iter().map(String::as_str);
+        let call: Vec<&str> = settings[..if attributes.is_empty() { 2 } else { 4 }].iter().copied().chain(PLAIN).chain(of.iter().copied()).chain(["--"]).chain(paths).collect();
+        let off = look(dir, &call).await?;
+        let all = off.args(&call, true);
+        run_raw(dir, "git", &all.iter().map(String::as_str).collect::<Vec<_>>(), &[]).await
+    };
+    let all = match String::from_utf8(read(String::new(), vec![]).await?) {
+        Ok(text) => return Ok(text),
+        Err(e) => e.into_bytes(),
+    };
+    let cannot = || AppError::Other("a changed file's name or text isn't UTF-8, and git wouldn't give its change as a binary one".into());
+    let (mut odd, mut file) = (BTreeSet::new(), None);
+    for line in all.split_inclusive(|b| *b == b'\n') {
+        if line.starts_with(b"diff --git ") {
+            file = std::str::from_utf8(line).ok().and_then(named).map(String::from);
+        }
+        if std::str::from_utf8(line).is_err() {
+            odd.insert(file.clone().ok_or_else(cannot)?);
+        }
+    }
+    let attributes = std::env::temp_dir().join(format!("multizone-binary-{}", crate::commands::new_id()));
+    std::fs::write(&attributes, "* -diff\n")?;
+    let text = read(String::new(), std::iter::once(":/".to_string()).chain(odd.iter().map(|p| format!(":(exclude,literal){p}"))).collect()).await;
+    let binary = read(format!("core.attributesFile={}", attributes.display()), odd.iter().map(|p| format!(":(literal){p}")).collect()).await;
+    let _ = std::fs::remove_file(&attributes);
+    String::from_utf8([text?, binary?].concat()).map_err(|_| cannot())
+}
+
+/// The file a patch's `diff --git a/x b/x` line is about.
+fn named(line: &str) -> Option<&str> {
+    let both = line.trim_end_matches(['\r', '\n']).strip_prefix("diff --git a/")?;
+    // The same name twice, which may itself have a ` b/` in it.
+    let (a, b) = both.split_at_checked(both.len().saturating_sub(3) / 2)?;
+    b.strip_prefix(" b/").filter(|b| *b == a).or_else(|| Some(both.split_once(" b/")?.1))
 }
 
 /// The copy's own index, so recording a tree never touches the index a
@@ -121,9 +167,8 @@ pub(crate) async fn is_repo(dir: &Path) -> bool {
     matches!((Path::new(top.trim()).canonicalize(), dir.canonicalize()), (Ok(a), Ok(b)) if a == b)
 }
 
-/// `cp -R` for Windows, which has no `cp`.
+/// `cp -R` without a `cp`, which Windows doesn't have.
 /// shortcut: links are left out, follow or remake them if a project without git needs them.
-#[cfg(any(windows, test))]
 fn copy_folder(src: &Path, dest: &Path) -> std::io::Result<()> {
     std::fs::create_dir(dest)?;
     for e in std::fs::read_dir(src)? {
@@ -164,22 +209,29 @@ async fn isolate_with(src: &Path, dest: &Path, try_clone: bool) -> AppResult<Cop
             add_worktree(src, dest, &["--detach", &d, "HEAD"]).await?;
             worktree_of = Some(src.to_path_buf());
             // The work not yet committed comes along: the tracked changes, then the untracked files.
-            let dirty = git(src, &["diff", "HEAD", "--binary"]).await?;
+            let dirty = patch(src, &["HEAD"]).await?;
             if !dirty.trim().is_empty() {
-                let patch = dest.join(".compete-dirty.patch");
-                std::fs::write(&patch, dirty)?;
+                let file = dest.join(".compete-dirty.patch");
+                std::fs::write(&file, dirty)?;
                 let applied = git(dest, &["apply", "--binary", "--whitespace=nowarn", ".compete-dirty.patch"]).await;
-                let _ = std::fs::remove_file(&patch);
+                let _ = std::fs::remove_file(&file);
                 applied?;
             }
             let untracked = git(src, &["ls-files", "--others", "--exclude-standard", "-z"]).await?;
             for rel in untracked.split('\0').filter(|r| !r.is_empty()) {
-                let to = dest.join(rel);
+                let (from, to) = (src.join(rel), dest.join(rel));
                 if let Some(p) = to.parent() {
                     std::fs::create_dir_all(p)?;
                 }
-                if crate::own_data::refuse(&src.join(rel)).is_none() && !crate::key_guard::shut(&src.join(rel)) {
-                    std::fs::copy(src.join(rel), to)?;
+                if from.is_symlink() {
+                    // As a clone has it; one may lead nowhere, or to a folder of any size.
+                    #[cfg(unix)]
+                    std::os::unix::fs::symlink(std::fs::read_link(&from)?, to)?;
+                } else if from.is_dir() {
+                    // Another repository inside this one, which git names as a folder.
+                    tokio::task::spawn_blocking(move || copy_folder(&from, &to)).await.map_err(|e| AppError::Other(e.to_string()))??;
+                } else if crate::own_data::refuse(&from).is_none() && !crate::key_guard::shut(&from) {
+                    std::fs::copy(from, to)?;
                 }
             }
             "worktree"
@@ -225,7 +277,7 @@ pub async fn diff(copy: &Copy) -> AppResult<String> {
 pub async fn diff_now(copy: &Copy) -> AppResult<(String, String)> {
     let now = snapshot(&copy.dir).await?;
     // No rename detection, and names as they are: every path the patch touches is named, for the checkpoints that cover applying it.
-    Ok((git(&copy.dir, &["-c", "core.quotepath=off", "diff", "--binary", "--no-renames", &copy.base, &now]).await?, now))
+    Ok((patch(&copy.dir, &[&copy.base, &now]).await?, now))
 }
 
 /// `+added -removed` and the files a patch touches.
@@ -240,10 +292,8 @@ pub struct DiffStat {
 pub fn diff_stat(patch: &str) -> DiffStat {
     let mut s = DiffStat::default();
     for line in patch.lines() {
-        if let Some(rest) = line.strip_prefix("diff --git a/") {
-            if let Some((_, b)) = rest.split_once(" b/") {
-                s.files.push(b.to_string());
-            }
+        if let Some(file) = named(line) {
+            s.files.push(file.to_string());
         } else if line.starts_with('+') && !line.starts_with("+++") {
             s.added += 1;
         } else if line.starts_with('-') && !line.starts_with("---") {
@@ -258,8 +308,8 @@ pub fn only_files(patch: &str, paths: &[String]) -> String {
     let mut out = String::new();
     let mut keep = false;
     for chunk in patch.split_inclusive('\n') {
-        if let Some(rest) = chunk.strip_prefix("diff --git a/") {
-            keep = rest.split_once(" b/").is_some_and(|(_, b)| paths.iter().any(|p| p == b.trim_end()));
+        if let Some(file) = named(chunk) {
+            keep = paths.iter().any(|p| p == file);
         }
         if keep {
             out.push_str(chunk);
@@ -317,20 +367,22 @@ pub async fn run_tests(dir: &Path, command: &str, limit: Duration, zone_config: 
         .kill_on_drop(true);
     #[cfg(unix)]
     cmd.process_group(0);
-    let child = match cmd.spawn() {
+    let mut child = match cmd.spawn() {
         Ok(c) => c,
         Err(e) => return TestRun { exit_code: Some(-1), tail: format!("could not start: {e}"), ..Default::default() },
     };
     let pid = child.id();
     #[cfg(unix)]
     crate::util::children::track(pid);
-    let output = std::pin::pin!(child.wait_with_output());
+    let (out, err) = (child.stdout.take(), child.stderr.take());
+    let output = std::pin::pin!(async { tokio::join!(read_run(out), read_run(err), child.wait()) });
     let mut tree = crate::util::children::Tree(pid);
     match tokio::time::timeout(limit, output).await {
-        Ok(Ok(out)) => {
+        Ok(((mut failing, out), (more, err), Ok(status))) => {
             tree.0 = None;
-            let text = format!("{}{}", String::from_utf8_lossy(&out.stdout), String::from_utf8_lossy(&out.stderr));
-            let code = out.status.code().unwrap_or(-1);
+            failing.extend(more);
+            let text = out + &err;
+            let code = status.code().unwrap_or(-1);
             let mut said = tail(&text, 40);
             // What the sandbox kept from a failed run is no fault in the code: said first, as a long tail is cut at the end.
             if code != 0 && crate::sandbox::active(zone_config) {
@@ -340,11 +392,30 @@ pub async fn run_tests(dir: &Path, command: &str, limit: Duration, zone_config: 
                     said = format!("{why}\n\n{said}");
                 }
             }
-            TestRun { exit_code: Some(code), failing: failing_tests(&text), tail: said }
+            TestRun { exit_code: Some(code), failing, tail: said }
         }
-        Ok(Err(e)) => TestRun { exit_code: Some(-1), tail: e.to_string(), ..Default::default() },
+        Ok((_, _, Err(e))) => TestRun { exit_code: Some(-1), tail: e.to_string(), ..Default::default() },
         Err(_) => TestRun { exit_code: None, tail: format!("stopped after {} s", limit.as_secs()), ..Default::default() },
     }
+}
+
+/// What a test run writes, up to its end: the failing tests it names, and its last part. A test that loops may write without end.
+async fn read_run(pipe: Option<impl tokio::io::AsyncRead + Unpin>) -> (BTreeSet<String>, String) {
+    use tokio::io::AsyncReadExt;
+    const KEEP: usize = 1 << 20;
+    let (mut failing, mut text) = (BTreeSet::new(), Vec::new());
+    let Some(mut pipe) = pipe else { return Default::default() };
+    while pipe.read_buf(&mut text).await.is_ok_and(|n| n > 0) {
+        if text.len() > 4 * KEEP {
+            let cut = text.len() - KEEP;
+            let cut = text[..cut].iter().rposition(|b| *b == b'\n').map_or(cut, |n| n + 1);
+            failing.extend(failing_tests(&String::from_utf8_lossy(&text[..cut])));
+            text.drain(..cut);
+        }
+    }
+    let text = String::from_utf8_lossy(&text).into_owned();
+    failing.extend(failing_tests(&text));
+    (failing, text)
 }
 
 fn tail(text: &str, lines: usize) -> String {
@@ -367,7 +438,8 @@ pub fn failing_tests(output: &str) -> BTreeSet<String> {
             }
         }
         // unittest / Django: "FAIL: test_x (app.tests.Case)" or "(app.tests.Case.test_x)"
-        if let Some(rest) = l.strip_prefix("FAIL: ").or_else(|| l.strip_prefix("ERROR: ")) {
+        // A name and where it is, or it is a line of a log.
+        if let Some(rest) = l.strip_prefix("FAIL: ").or_else(|| l.strip_prefix("ERROR: ")).filter(|r| r.split_once(" (").is_some_and(|(n, _)| !n.contains(' '))) {
             out.insert(rest.trim().to_string());
             continue;
         }
@@ -383,7 +455,9 @@ pub fn failing_tests(output: &str) -> BTreeSet<String> {
         }
         // jest / vitest: "✕ adds (3 ms)" / "× adds"
         if let Some(rest) = l.strip_prefix("✕ ").or_else(|| l.strip_prefix("× ")) {
-            out.insert(rest.rsplit_once(" (").map_or(rest, |(n, _)| n).to_string());
+            // The time it took is no part of its name: "(3 ms)", or vitest's "3ms".
+            let timed = |t: &str| t.trim_end_matches(['m', 's']).parse::<f64>().is_ok() && t.ends_with('s');
+            out.insert(rest.rsplit_once(" (").or_else(|| rest.rsplit_once(' ').filter(|(_, t)| timed(t))).map_or(rest, |(n, _)| n).to_string());
         }
     }
     out
@@ -413,22 +487,34 @@ pub fn verdict(baseline: &TestRun, run: &TestRun) -> Verdict {
 }
 
 /// What a candidate's repro test does against each copy: its patch (only the
-/// test files) is laid on the copy, the command run, and the patch taken off.
-pub async fn cross_check(copy: &Copy, test_patch: &str, command: &str, limit: Duration, zone_config: &Value) -> AppResult<bool> {
+/// test files) is laid on the copy, the command run, and the patch taken off. `own` is the copy's own such patch: two
+/// candidates often name their test file alike, so where theirs doesn't fit beside it, it is off meanwhile.
+pub async fn cross_check(copy: &Copy, own: &str, test_patch: &str, command: &str, limit: Duration, zone_config: &Value) -> AppResult<bool> {
     if test_patch.trim().is_empty() {
         return Ok(false);
     }
-    let file = copy.dir.join(".compete-repro.patch");
-    std::fs::write(&file, test_patch)?;
-    let name = ".compete-repro.patch";
+    // Under names `snapshot` leaves out.
+    let (theirs, ours) = (".compete-repro.patch", ".compete-own.patch");
+    std::fs::write(copy.dir.join(theirs), test_patch)?;
+    std::fs::write(copy.dir.join(ours), own)?;
+    let apply = |name: &'static str, how: &'static [&'static str]| async move { git(&copy.dir, &[&["apply", "--binary", "--whitespace=nowarn"], how, &[name]].concat()).await.is_ok() };
     // The candidate's own copy already has its test: run it as it is.
-    let laid = git(&copy.dir, &["apply", "--binary", "--whitespace=nowarn", name]).await.is_ok();
-    let run = run_tests(&copy.dir, command, limit, zone_config).await;
-    if laid {
-        git(&copy.dir, &["apply", "-R", "--binary", "--whitespace=nowarn", name]).await?;
+    let there = apply(theirs, &["--check", "-R"]).await;
+    let mut laid = !there && apply(theirs, &[]).await;
+    let aside = !there && !laid && !own.trim().is_empty() && apply(ours, &["-R"]).await;
+    if aside {
+        laid = apply(theirs, &[]).await;
     }
-    let _ = std::fs::remove_file(&file);
-    Ok(run.passed())
+    let passed = (there || laid) && run_tests(&copy.dir, command, limit, zone_config).await.passed();
+    let clean = !laid || apply(theirs, &["-R"]).await;
+    let back = !aside || apply(ours, &[]).await;
+    for name in [theirs, ours] {
+        let _ = std::fs::remove_file(copy.dir.join(name));
+    }
+    if !clean || !back {
+        return Err(AppError::Other("the copy could not be put back as it was after a test".into()));
+    }
+    Ok(passed)
 }
 
 /// What ranking reads of one candidate.
@@ -582,6 +668,8 @@ test parser::tests::full ... ok
 --- FAIL: TestSum (0.00s)
   ✕ adds two numbers (3 ms)
   × subtracts
+  × multiplies 12ms
+ERROR: could not reach the server (timed out)
 FAILED (failures=2)
 collected 12 items";
         let got: Vec<String> = failing_tests(out).into_iter().collect();
@@ -590,6 +678,7 @@ collected 12 items";
             [
                 "TestSum",
                 "adds two numbers",
+                "multiplies",
                 "parser::tests::empty",
                 "subtracts",
                 "test_count (queries.tests.QueryTests.test_count)",
@@ -648,13 +737,77 @@ collected 12 items";
         let repro = only_files(&diff(&a).await.unwrap(), &["wanted.txt".into()]);
         let cmd = "git grep --no-index -q -f wanted.txt calc.py"; // the same in sh and cmd
         let limit = Duration::from_secs(30);
-        assert!(cross_check(&a, &repro, cmd, limit, &Value::Null).await.unwrap(), "its own fix passes its test");
-        assert!(!cross_check(&b, &repro, cmd, limit, &Value::Null).await.unwrap(), "the unfixed copy fails it");
+        assert!(cross_check(&a, "", &repro, cmd, limit, &Value::Null).await.unwrap(), "its own fix passes its test");
+        assert!(!cross_check(&b, "", &repro, cmd, limit, &Value::Null).await.unwrap(), "the unfixed copy fails it");
         assert!(!b.dir.join("wanted.txt").exists(), "and the test is taken off again");
         assert_eq!(diff(&b).await.unwrap(), "");
         for c in [&a, &b] {
             remove(c).await;
         }
+    }
+
+    /// Two candidates that name their test file alike: each is judged by the other's test, not by its own twice.
+    #[tokio::test]
+    async fn a_repro_test_under_the_same_name_takes_the_place_of_the_copys_own() {
+        let src = repo();
+        let root = tempfile::tempdir().unwrap();
+        let (a, b) = (isolate(src.path(), &root.path().join("a")).await.unwrap(), isolate(src.path(), &root.path().join("b")).await.unwrap());
+        sh(&a.dir, "echo return a > wanted.txt");
+        sh(&b.dir, "echo a - b > wanted.txt");
+        let of = |p: String| only_files(&p, &["wanted.txt".into()]);
+        let (ours, theirs) = (of(diff(&b).await.unwrap()), of(diff(&a).await.unwrap()));
+        let (cmd, limit) = ("git grep --no-index -q -F -f wanted.txt calc.py", Duration::from_secs(30));
+        assert!(cross_check(&b, "", &ours, cmd, limit, &Value::Null).await.unwrap(), "its own passes");
+        assert!(cross_check(&b, &ours, &theirs, cmd, limit, &Value::Null).await.unwrap(), "so does the other's, once it is there");
+        assert_eq!(of(diff(&b).await.unwrap()), ours, "and its own is back");
+    }
+
+    /// A file saved in an older encoding, and git settings that change how a diff looks: the change still goes in as it was made.
+    #[tokio::test]
+    async fn a_change_goes_in_byte_for_byte_whatever_the_encoding_and_git_settings() {
+        for clone in [true, false] {
+            let src = repo();
+            let menu = src.path().join("menu.txt");
+            std::fs::write(&menu, b"caf\xe9\nth\xe9\n").unwrap();
+            sh(src.path(), "git add menu.txt && git commit -qm menu && git config diff.noprefix true && git config color.diff always && git config diff.context 0");
+            std::fs::write(&menu, b"caf\xe9\nth\xe9 vert\n").unwrap();
+            let root = tempfile::tempdir().unwrap();
+            let copy = isolate_with(src.path(), &root.path().join("1"), clone && cfg!(target_os = "macos")).await.unwrap();
+            assert_eq!(std::fs::read(copy.dir.join("menu.txt")).unwrap(), b"caf\xe9\nth\xe9 vert\n", "work not committed comes along");
+            let new = b"caf\xe9 cr\xe8me\nth\xe9 vert\n";
+            std::fs::write(copy.dir.join("menu.txt"), new).unwrap();
+            sh(&copy.dir, "echo more >> notes.txt");
+            let change = diff(&copy).await.unwrap();
+            let stat = diff_stat(&change);
+            assert_eq!((stat.files.len(), stat.added), (2, 1), "{change}");
+            std::fs::write(src.path().join("w.patch"), &change).unwrap();
+            sh(src.path(), "git apply --binary w.patch");
+            assert_eq!(std::fs::read(&menu).unwrap(), new);
+        }
+    }
+
+    #[tokio::test]
+    async fn a_worktree_takes_a_repository_inside_and_a_link_that_leads_nowhere() {
+        let src = repo();
+        sh(src.path(), "git init -q inner && echo x > inner/x.txt && git -C inner add . && git -C inner commit -qm inner");
+        #[cfg(unix)]
+        std::os::unix::fs::symlink("nowhere", src.path().join("gone")).unwrap();
+        let root = tempfile::tempdir().unwrap();
+        let copy = isolate_with(src.path(), &root.path().join("1"), false).await.unwrap();
+        assert!(copy.method == "worktree" && copy.dir.join("inner/x.txt").exists() && cfg!(unix) == copy.dir.join("gone").is_symlink());
+    }
+
+    /// A test that loops writes for as long as it may run: only its last part is held, and the names in the rest still count.
+    #[tokio::test]
+    async fn what_a_looping_test_writes_is_not_all_held() {
+        let out = [&b"test a::b ... FAILED\n"[..], &b"round and round\n".repeat(1 << 20)].concat();
+        let (failing, text) = read_run(Some(&out[..])).await;
+        assert!(failing.contains("a::b") && text.len() <= 5 << 20 && text.ends_with("round and round\n"), "{}", text.len());
+    }
+
+    #[test]
+    fn a_name_with_a_b_folder_in_it_is_read_whole() {
+        assert_eq!(diff_stat("diff --git a/plan b/x.md b/plan b/x.md\n").files, ["plan b/x.md"]);
     }
 
     /// However the folder is spelled; a folder inside a repository isn't one.

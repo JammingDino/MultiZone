@@ -607,9 +607,11 @@ pub fn repro_line(reply: &str) -> Option<String> {
         .filter(|c| !c.is_empty())
 }
 
-/// The test files in a patch: new or changed files with "test" in their path.
+/// The test files in a patch: new or changed files with "test" in their path, as more than a part of another word: a fix in
+/// `latest.py` laid on another copy with the test would be judged there too.
 pub fn test_files(stat: &DiffStat) -> Vec<String> {
-    stat.files.iter().filter(|f| f.to_ascii_lowercase().contains("test")).cloned().collect()
+    const OTHER: [&str; 7] = ["latest", "greatest", "fastest", "shortest", "contest", "attest", "protest"];
+    stat.files.iter().filter(|f| OTHER.iter().fold(f.to_ascii_lowercase(), |f, w| f.replace(w, "")).contains("test")).cloned().collect()
 }
 
 /// The candidates and what they spent together, so a stopped run's header counts it too.
@@ -1004,16 +1006,17 @@ async fn compete(
                 (c.steps, c.repeated) = (act.steps, act.repeated);
             })
             .await;
-            let diff = super::diff(&copy).await.unwrap_or_default();
+            let diff = super::diff(&copy).await;
             let tests = while_it_is(db, &run.id, "running", super::run_tests(&copy.dir, test_command, limit, cfg)).await.unwrap_or_default();
             // With the run already stopped, the turn or its tests were cut off by the Stop, not finished.
             let cut = !is(db, &run.id, "running").await;
             let reply = crate::tools::subchat::last_response(db, &sub).await.unwrap_or_default();
             let (tokens, cost) = usage_of(db, &sub).await;
             set(sink.app(), db, &run.id, &state, k, |c| {
-                c.diff_stat = super::diff_stat(&diff);
+                let unread = diff.as_ref().err().map(|e| format!("its change could not be read: {e}"));
+                c.diff = diff.unwrap_or_default();
+                c.diff_stat = super::diff_stat(&c.diff);
                 c.repro_files = test_files(&c.diff_stat);
-                c.diff = diff;
                 c.repro_command = repro_line(&reply);
                 c.summary = clip(&reply, SUMMARY_CHARS);
                 c.test_tail = tests.tail.clone();
@@ -1023,7 +1026,7 @@ async fn compete(
                 c.stopped_by_lead = lead_stopped().lock().unwrap().remove(&(run.id.clone(), k));
                 c.activity.clear();
                 c.status = if cut || c.stopped_by_lead { "stopped".into() } else if turn.is_ok() { "done".into() } else { "failed".into() };
-                c.error = turn.err().map(|e| e.to_string());
+                c.error = turn.err().map(|e| e.to_string()).or(unread);
             })
             .await;
             tests
@@ -1070,9 +1073,10 @@ async fn compete(
     let checks = cands.iter().map(|c| {
         let repros = &repros;
         async move {
+            let own = repros.iter().find(|r| r.0 == c.k).map_or("", |r| &r.1);
             let mut passed = Vec::new();
             for (j, patch, cmd) in repros {
-                if while_it_is(db, &run.id, "running", super::cross_check(c.copy.as_ref()?, patch, cmd, limit, cfg)).await?.unwrap_or(false) {
+                if while_it_is(db, &run.id, "running", super::cross_check(c.copy.as_ref()?, own, patch, cmd, limit, cfg)).await?.unwrap_or(false) {
                     passed.push(*j);
                 }
             }
@@ -1373,7 +1377,7 @@ async fn fix_round(ctx: &EngineCtx, sink: &StreamSink, run_id: &str, k: usize, t
             c.tests = Some(super::verdict(b, &tests));
         }
         c.own_repro = match &c.repro_command {
-            Some(cmd) => super::cross_check(&copy, &super::only_files(&c.diff, &c.repro_files), cmd, limit, cfg).await.unwrap_or(false),
+            Some(cmd) => super::cross_check(&copy, "", &super::only_files(&c.diff, &c.repro_files), cmd, limit, cfg).await.unwrap_or(false),
             None => false,
         };
         c.error = turn.err().map(|e| e.to_string());
@@ -1562,7 +1566,7 @@ mod tests {
         assert_eq!(repro_line("**Repro:** `x`").as_deref(), Some("x"), "bold markers round the label");
         assert_eq!(repro_line("- Repro: go test ./calc -run TestAdd").as_deref(), Some("go test ./calc -run TestAdd"));
         assert!(repro_line("no line").is_none());
-        let stat = DiffStat { files: vec!["calc.py".into(), "tests/test_add.py".into(), "Calc_TEST.go".into()], ..Default::default() };
+        let stat = DiffStat { files: vec!["calc.py".into(), "tests/test_add.py".into(), "Calc_TEST.go".into(), "src/latest.py".into()], ..Default::default() };
         assert_eq!(test_files(&stat), ["tests/test_add.py", "Calc_TEST.go"]);
     }
 

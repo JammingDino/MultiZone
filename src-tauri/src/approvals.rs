@@ -675,13 +675,13 @@ impl Policy {
                 }
                 _ => arguments,
             };
-            match self.path_verdict(arguments, project_dir) {
+            match self.path_verdict(arguments, project_dir, matches!(tool, "delete_file" | "move_file")) {
                 PathRule::Allowed => return Decision::Auto,
                 PathRule::Denied(path) => {
                     return Decision::Deny {
                         reason: format!(
                             "Refused: `{path}` is inside a path this app's approval settings \
-                             forbid editing. This is not a prompt you can retry — work somewhere \
+                             forbid editing, or a folder with such a path in it. This is not a prompt you can retry — work somewhere \
                              else, or tell the user which rule is in your way."
                         ),
                         rule: "editDeny",
@@ -760,7 +760,8 @@ impl Policy {
             && paths.iter().flat_map(|raw| crate::tools::filesystem::readings(raw, project_dir)).all(|p| matches_path(&path_key(&p), &root))
     }
 
-    fn path_verdict(&self, arguments: &str, project_dir: Option<&str>) -> PathRule {
+    /// `whole`: the call takes a folder with all that is in it, so a rule for something inside holds for the folder too.
+    fn path_verdict(&self, arguments: &str, project_dir: Option<&str>, whole: bool) -> PathRule {
         if self.protect_git {
             let in_git = |raw: &&String| {
                 crate::tools::filesystem::readings(raw, project_dir)
@@ -810,7 +811,10 @@ impl Policy {
             // lists resolve: `{project}` allowed with `{project}/.git` denied
             // reads the way it looks.
             let (allowed, denied) = (best(&allow, false), best(&deny, true));
+            let here = if whole { crate::own_data::id(&path) } else { None };
+            let holds = |r: &String| crate::own_data::real(Path::new(r)).exists() && Path::new(r).ancestors().any(|a| crate::own_data::id(a) == here);
             let verdict = match (allowed, denied) {
+                _ if here.is_some() && deny.iter().any(holds) => PathRule::Denied(raw.clone()),
                 (a, Some(d)) if a.is_none_or(|a| a <= d) => PathRule::Denied(raw.clone()),
                 (Some(_), _) => PathRule::Allowed,
                 (None, _) if allow.is_empty() => PathRule::Silent,
@@ -1310,15 +1314,18 @@ fn sub_end(c: &[char], start: usize, close: char, comments: bool, lost: &mut boo
 }
 
 /// A command word as the rules see it: its last path part (`/bin/rm` → `rm`,
-/// `./x` → `x`), without a Windows `.exe`.
+/// `./x` → `x`), without a Windows program's ending: npm is `npm.cmd` there.
+const PROGRAM_ENDS: [&str; 5] = [".exe", ".cmd", ".bat", ".com", ".ps1"];
+
 fn command_name(word: &str) -> String {
     let last = word.rsplit(['/', '\\']).next().unwrap_or(word).to_lowercase();
-    last.strip_suffix(".exe").map(str::to_string).unwrap_or(last)
+    PROGRAM_ENDS.iter().find_map(|e| last.strip_suffix(e)).map(str::to_string).unwrap_or(last)
 }
 
 /// Is this command named by a path outside the folders the system keeps its programs in? Those can't be written without the user.
+/// Nor is a script, which any project may bring: `git.cmd` is refused as `git` is, but allowed only where it is written so.
 fn own_path(word: &str) -> bool {
-    own_path_on(word, cfg!(windows))
+    PROGRAM_ENDS[1..].iter().any(|e| word.to_lowercase().ends_with(e)) || own_path_on(word, cfg!(windows))
 }
 
 fn own_path_on(word: &str, windows: bool) -> bool {
@@ -2444,6 +2451,30 @@ mod tests {
         assert!(matches!(got.0, Decision::Deny { rule: "editDeny", .. }), "{:?}", got.0);
         assert_eq!(got.1, Decision::Ask, "elsewhere/x.txt is outside the project");
         assert_eq!(got.2, Decision::Auto, "a plain `..` inside the project is still inside it");
+    }
+
+    /// Deleting or moving a folder takes what the user said is never edited along with it.
+    #[test]
+    fn a_folder_with_a_refused_path_in_it_is_not_deleted_or_moved() {
+        let t = tempfile::tempdir().unwrap();
+        std::fs::create_dir_all(t.path().join("app/keep")).unwrap();
+        std::fs::create_dir_all(t.path().join("lib")).unwrap();
+        let dir = t.path().to_string_lossy().to_string();
+        let p = path_policy(&[("edit", true)], &["{project}"], &["{project}/app/keep", "{project}/lib/none"]);
+        let refused = |tool: &str, args: Value| matches!(p.decide(tool, &args.to_string(), 2, Some(&dir)), Decision::Deny { rule: "editDeny", .. });
+        assert!(refused("delete_file", json!({ "path": "app", "recursive": true })));
+        assert!(refused("move_file", json!({ "from": "app", "to": "old" })) && refused("move_file", json!({ "from": "lib", "to": "app", "overwrite": true })));
+        assert!(!refused("delete_file", json!({ "path": "lib", "recursive": true })), "what the rule names isn't there");
+        assert!(!refused("create_folder", json!({ "path": "app" })) && !refused("move_file", json!({ "from": "lib", "to": "app/lib" })));
+    }
+
+    /// On Windows npm is a script, `npm.cmd`, and is often written so.
+    #[test]
+    fn a_refused_program_is_refused_by_its_windows_script_too() {
+        let p = policy(&[("shell", true)], &["npm"], &["npm publish"]);
+        let bash = |c: &str| p.decide("bash", &json!({ "command": c }).to_string(), 2, None);
+        assert!(matches!(bash("npm.cmd publish"), Decision::Deny { .. }) && matches!(bash("NPM.PS1 publish"), Decision::Deny { .. }));
+        assert_eq!(policy(&[("shell", false)], &["npm"], &[]).decide("bash", &json!({ "command": "npm.cmd test" }).to_string(), 2, None), Decision::Ask, "an allowance says no more than it did");
     }
 
     /// macOS folds case like Windows: `SECRETS` is the `secrets` folder.

@@ -110,7 +110,10 @@ impl Guard {
             let same = above.iter().find(|(i, _)| Some(i) == p.id.as_ref()).and_then(|(_, a)| to.strip_prefix(a).ok());
             let link = || p.links.iter().find(|(_, l)| to.starts_with(l)).and_then(|(e, _)| e.strip_prefix(&p.name).ok());
             let named = || path.strip_prefix(&p.name).ok().filter(|_| plain);
-            to.strip_prefix(&p.real).ok().or(same).or_else(link).or_else(named).map(Path::to_path_buf)
+            // One not made yet has only its name to go by, and these disks take any letter case for the same name.
+            let low = |p: &Path| PathBuf::from(p.to_string_lossy().to_lowercase());
+            let new = || (write && p.id.is_none() && cfg!(any(windows, target_os = "macos"))).then(|| low(&to).strip_prefix(low(&p.real)).ok().map(Path::to_path_buf)).flatten();
+            to.strip_prefix(&p.real).ok().or(same).or_else(link).or_else(named).map(Path::to_path_buf).or_else(new)
         };
         let shut = |p: &&Place| inside(p).is_some_and(|name| write || !is_public(&p.name, &name.to_string_lossy()));
         self.places.iter().find(shut).map(|p| p.name.as_path()).or_else(|| Some(self.linked(&to)?.1))
@@ -474,6 +477,9 @@ mod tests {
         for p in &other {
             assert!(g.holding(&home.join(p), false).is_some(), "{p}");
         }
+        // One that isn't there yet, made by another spelling of its name.
+        assert!(!home.join(".oci").exists() && g.holding(&home.join(".oci/x"), true).is_some());
+        assert_eq!(g.holding(&home.join(".OCI/x"), true).is_some(), cfg!(any(windows, target_os = "macos")));
         assert!(g.holding(&dir.join("docs/config"), false).is_none() && g.holding(&home.join(".zshrc"), false).is_none());
         assert!(shut(&test_home().join(".aws/credentials")) && !shut(&test_home().join(".zshrc")));
     }

@@ -324,7 +324,11 @@ pub async fn join(db: &SqlitePool, link: &str, name: &str) -> AppResult<Value> {
     let rev = b["updatedAt"].as_i64().ok_or_else(|| AppError::Invalid("The host sent no board".into()))?;
     let title = b["title"].as_str().map(str::trim).filter(|t| !t.is_empty()).unwrap_or("Shared board").to_string();
     let board = crate::commands::boards::create(db, &json!({ "title": title })).await?;
-    crate::secret_store::set(db, &key(&board.id), token).await?;
+    if let Err(e) = crate::secret_store::set(db, &key(&board.id), token).await {
+        // Not joined after all: no empty board stays behind for each try.
+        let _ = crate::commands::boards::delete(db, &board.id).await;
+        return Err(e);
+    }
     // The zone a new chat gets in the window (Settings' default zone), as a shared board's room chat does.
     let zone: Option<String> = sqlx::query_scalar("SELECT z.id FROM settings s JOIN zones z ON z.id = s.value WHERE s.key = 'default_zone_id'").fetch_optional(db).await?;
     let chat = crate::commands::chats::insert_titled_chat(db, zone, None, Some(&format!("{title} · joined board"))).await?;
@@ -351,6 +355,8 @@ fn relays() -> &'static Mutex<HashSet<String>> {
 
 /// A stream silent for this long is dead (the computer slept, the network changed): the host says something every few seconds.
 const QUIET: Duration = Duration::from_secs(crate::api::events::KEEPALIVE_SECS * 6);
+
+const MAX_EVENT: usize = 16 << 20;
 
 /// Keep one relay of the host's event stream running per live joined board, opened again when it drops: a board
 /// that is only being looked at reads nothing by itself.
@@ -431,6 +437,10 @@ async fn relay(db: &SqlitePool, j: &Joined, token: &str, quiet: Duration, again:
     let mut buf: Vec<u8> = Vec::new();
     while let Ok(Some(Ok(chunk))) = tokio::time::timeout(quiet, s.next()).await {
         buf.extend_from_slice(&chunk);
+        // No event is near this long: a host that never ends one would fill the memory.
+        if buf.len() > MAX_EVENT {
+            return true;
+        }
         while let Some(i) = buf.windows(2).position(|w| w == b"\n\n") {
             let block = String::from_utf8_lossy(&buf[..i]).replace('\r', "");
             buf.drain(..i + 2);
@@ -542,6 +552,34 @@ mod tests {
             assert!(open.expect("given up"), "it was open");
         }
         assert_eq!(*told.lock().unwrap(), [("boards-changed".to_string(), json!("local"))]);
+    }
+
+    #[tokio::test]
+    async fn an_event_without_end_is_given_up() {
+        let db = SqlitePool::connect("sqlite::memory:").await.unwrap();
+        let l = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let j = Joined { base: format!("http://{}", l.local_addr().unwrap()), ..j() };
+        let endless = || axum::body::Body::from_stream(futures_util::stream::repeat_with(|| Ok::<_, std::convert::Infallible>(vec![b'x'; 1 << 20])));
+        tokio::spawn(async move { axum::serve(l, axum::Router::new().route("/api/guest/events", axum::routing::get(move || async move { endless() }))).await.unwrap() });
+        assert!(tokio::time::timeout(Duration::from_secs(60), relay(&db, &j, "tok", QUIET, false, &|_, _| {})).await.expect("given up"));
+    }
+
+    #[tokio::test]
+    async fn a_join_whose_token_cannot_be_saved_leaves_no_board() {
+        let db = sqlx::sqlite::SqlitePoolOptions::new().max_connections(1).connect("sqlite::memory:").await.unwrap();
+        crate::db::MIGRATOR.run(&db).await.unwrap();
+        let l = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let link = format!("http://{}/guest/board#ABCD", l.local_addr().unwrap());
+        let app = axum::Router::new()
+            .route("/api/guest/join", axum::routing::post(|| async { axum::Json(json!({ "token": "t", "guestId": "g", "boardId": "b" })) }))
+            .route("/api/guest/board", axum::routing::get(|| async { axum::Json(json!({ "board": { "title": "Plan", "updatedAt": 5, "items": [], "pages": [] } })) }));
+        tokio::spawn(async move { axum::serve(l, app).await.unwrap() });
+        let boards = || async { sqlx::query_scalar::<_, i64>("SELECT COUNT(*) FROM boards").fetch_one(&db).await.unwrap() };
+        join(&db, &link, "Ben").await.unwrap();
+        assert_eq!(boards().await, 1);
+        sqlx::query("DROP TABLE secrets").execute(&db).await.unwrap(); // what stands in for the keychain here
+        assert!(join(&db, &link, "Ben").await.is_err());
+        assert_eq!(boards().await, 1);
     }
 
     #[tokio::test]

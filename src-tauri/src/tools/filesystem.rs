@@ -1255,7 +1255,7 @@ async fn read_pdf(
 /// extracted text as if it had seen the page.
 async fn pdf_text_fallback(path_str: &str, bytes: Vec<u8>, why: &str) -> String {
     let extracted =
-        tokio::task::spawn_blocking(move || pdf_extract::extract_text_from_mem_by_pages(&bytes))
+        tokio::task::spawn_blocking(move || super::web_util::pdf_pages(&bytes))
             .await;
     match extracted {
         Ok(Ok(pages)) => {
