@@ -363,20 +363,23 @@ pub fn readable_sql() -> String {
 
 /// Encrypt whatever of `root`'s data is still in the clear. Nothing to do for
 /// a root with no key yet (locked before 0.21, until its password is typed).
-pub async fn seal_root(db: &SqlitePool, root: &str) -> AppResult<()> {
+/// `same_key`: the other closed chats whose lock has this key (a standalone copy and its source).
+pub async fn seal_root(db: &SqlitePool, root: &str, same_key: &[&String]) -> AppResult<()> {
     let Some(public) = public_key(db, root).await? else { return Ok(()) };
     let s = Sealer::to(&public)?;
 
     // A file another chat outside the lock also uses (a branch made before the
     // lock) stays as it is: that chat shows the same file in the clear anyway,
-    // and encrypting it would break it there.
+    // and encrypting it would break it there. One in `same_key` opens it with its own unlock.
     let paths: Vec<String> = sqlx::query_scalar(&format!(
         "{MEMBERS} SELECT DISTINCT a.storage_path FROM attachments a WHERE {}
-           AND NOT EXISTS (SELECT 1 FROM attachments b WHERE b.storage_path = a.storage_path AND NOT IFNULL({}, 0))",
+           AND NOT EXISTS (SELECT 1 FROM attachments b WHERE b.storage_path = a.storage_path AND NOT IFNULL({}, 0)
+                            AND IFNULL(b.chat_id, '') NOT IN (SELECT value FROM json_each(?2)))",
         mine("a"),
         mine("b"),
     ))
     .bind(root)
+    .bind(serde_json::to_string(same_key)?)
     .fetch_all(db)
     .await?;
     // One unreadable file must not keep the rest of the chat in the clear.
