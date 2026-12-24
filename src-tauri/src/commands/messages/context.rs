@@ -1045,12 +1045,17 @@ pub async fn first_request(
 pub(crate) async fn trimmed_tokens(db: &SqlitePool, chat_id: &str) -> i64 {
     use crate::tools::{rolling, smart_compact};
     let cpt = crate::llm::tokens::DEFAULT_CHARS_PER_TOKEN;
+    let (cutoff, rolls) = (smart_compact::cutoff(db, chat_id).await, rolling_active(db, chat_id).await);
+    // Nothing is trimmed: no need to read the chat to say so.
+    if cutoff.is_none() && !rolls {
+        return 0;
+    }
     let mut rows = smart_compact::primary_rows(db, chat_id).await;
     let before = smart_compact::weight(&rows, cpt);
-    if let Some(through) = smart_compact::cutoff(db, chat_id).await {
+    if let Some(through) = cutoff {
         smart_compact::apply(&mut rows, through, &smart_compact::options(db).await);
     }
-    if rolling_active(db, chat_id).await {
+    if rolls {
         let limit = rolling::limit(db, chat_id).await;
         let stored = rolling::stored_through(db, chat_id).await;
         let through = rolling::advance(&rows, stored, limit, cpt).or(stored);
