@@ -1,4 +1,4 @@
-// Terminals, undo and MCP settings (T304): what a second press, a lost connection or a keyboard used to
+// Terminals, undo and MCP settings (T304): what a second press or a lost connection used to
 // break. Source checks: the behaviour itself was checked in a browser.
 import test from "node:test";
 import assert from "node:assert/strict";
@@ -19,11 +19,6 @@ test("a terminal goes on after a failed read, and keeps a line that could not be
   assert.match(terminal, /setInput\(\(typed\) => typed \|\| body\)/);
 });
 
-test("stopping a terminal, or cancelling a new one, leaves the focus on New", () => {
-  assert.match(terminal, /data-terminal-new=""/);
-  assert.equal(terminal.match(/focusBack\("\[data-terminal-new\]"\)/g)?.length, 2);
-});
-
 test("a second press on Branch does not make a second branch, and files not put back are told", () => {
   assert.match(actions, /setBranching\(true\);[^\n]*\n\s*try \{\s*const later = await api\.checkpointsSinceMessage/);
   assert.match(actions, /\[n\("conflict"\), n\("skipped"\)\]/);
@@ -33,9 +28,8 @@ test("notes that close on a press are real buttons", () => {
   assert.doesNotMatch(actions, /role="button"/);
 });
 
-test("undoing a turn's changes keeps the focus, and a double click does not skip the warning", () => {
-  assert.match(changes, /focusBack\(`\[data-turn-changes="\$\{checkpoint\.id\}"\]`\)/);
-  assert.match(changes, /data-turn-changes=\{checkpoint\?\.id\}/);
+test("undoing a file you edited: a double click does not skip the warning, and a phone shows the file's name", () => {
+  assert.match(changes, /<span className="narrow:sr-only">edited since<\/span>/);
   assert.match(changes, /\(!forced \|\| e\.detail < 2\) && onRevert\(forced\)/);
 });
 

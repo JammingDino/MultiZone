@@ -94,7 +94,6 @@ export function TerminalPanel({ chatId, embedded }: { chatId: string; embedded?:
     try {
       await api.stopTerminal(chatId, id);
       await refresh();
-      focusBack("[data-terminal-new]");
     } catch (e) {
       setError(String(e));
     }
@@ -153,7 +152,6 @@ export function TerminalPanel({ chatId, embedded }: { chatId: string; embedded?:
           ))}
         </div>
         <button
-          data-terminal-new=""
           onClick={() => {
             setStarting((v) => !v);
             setCollapsed(false);
@@ -185,10 +183,7 @@ export function TerminalPanel({ chatId, embedded }: { chatId: string; embedded?:
           </button>
           <button
             type="button"
-            onClick={() => {
-              setStarting(false);
-              focusBack("[data-terminal-new]");
-            }}
+            onClick={() => setStarting(false)}
             className="rounded p-1 text-[var(--color-text-muted)] hover:text-[var(--color-text)]"
             aria-label="Cancel"
           >

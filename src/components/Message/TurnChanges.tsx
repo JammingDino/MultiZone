@@ -18,7 +18,6 @@ import { DiffView } from "@/components/common/DiffView";
 import { CHROME_QUIET } from "@/lib/chrome";
 import { errorText } from "@/lib/errors";
 import { reportError } from "@/lib/reportError";
-import { focusBack } from "@/lib/keyboard";
 
 /**
  * What a turn did to the filesystem, and the way back (0.10.1).
@@ -126,7 +125,6 @@ export function TurnChanges({ chatId, messageIds }: { chatId: string; messageIds
       // A path that came back as a conflict is re-offered with the warning; one
       // that succeeded should not stay armed for a forced retry.
       setForced(new Set());
-      focusBack(`[data-turn-changes="${checkpoint.id}"]`); // the pressed Undo is gone
     } catch (e) {
       setResult(errorText(e));
     } finally {
@@ -149,7 +147,6 @@ export function TurnChanges({ chatId, messageIds }: { chatId: string; messageIds
           onClick={() => setOpen((v) => !v)}
           disabled={shown.length === 0}
           aria-expanded={open}
-          data-turn-changes={checkpoint?.id}
           className="flex min-w-0 items-center gap-1.5 text-left coarse:min-h-11 text-[var(--color-text-muted)] hover:text-[var(--color-text)] disabled:hover:text-[var(--color-text-muted)]"
         >
           {shown.length > 0 && (open ? <ChevronDown size={12} /> : <ChevronRight size={12} />)}
@@ -306,7 +303,7 @@ function FileRow({
           {turnId && (showDiff ? <ChevronDown size={12} className="-mr-1 shrink-0 text-[var(--color-text-muted)]" /> : <ChevronRight size={12} className="-mr-1 shrink-0 text-[var(--color-text-muted)]" />)}
           <span className="truncate font-mono group-hover:underline group-disabled:no-underline">{file.displayPath || basename(file.path)}</span>
           {/* The counts say "edited" too: on a phone the name needs the room. */}
-          <span className={`shrink-0 text-[var(--color-text-muted)] ${file.change === "changed" && file.added !== undefined ? "narrow:hidden" : ""}`}>{CHANGE_LABEL[file.change]}</span>
+          <span className={`shrink-0 text-[var(--color-text-muted)] ${(file.change === "changed" || checkpoint?.diverged) && file.added !== undefined ? "narrow:hidden" : ""}`}>{CHANGE_LABEL[file.change]}</span>
           {file.added !== undefined && (
             <span className="shrink-0 tabular-nums">
               <span className="text-emerald-500">+{file.added}</span>{" "}
@@ -321,7 +318,7 @@ function FileRow({
             title="Edited since the assistant wrote it. Undoing would lose that edit."
           >
             <TriangleAlert size={12} />
-            edited since
+            <span className="narrow:sr-only">edited since</span>
           </span>
         )}
 
