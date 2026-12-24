@@ -65,7 +65,7 @@ export function useAppData() {
     const gate = createResumeGate();
     const resume = () => {
       if (document.visibilityState === "hidden") { gate.hidden(); return; }
-      if (gate.visible()) void gate.run(() => { void readAskedBefore(); return useApp.getState().resyncAfterReconnect(); });
+      if (gate.visible()) void gate.run(() => useApp.getState().resyncAfterReconnect());
     };
     document.addEventListener("visibilitychange", resume);
     // The Android notification's Stop (MainActivity.onNewIntent) stops every run.

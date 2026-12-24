@@ -109,6 +109,20 @@ test("one lane's end leaves another lane's question", () => {
   assert.equal(app().questionsByChat[c], undefined);
 });
 
+test("back after a gap, a question answered in it goes and one asked in it shows", async () => {
+  const c = chat([], state({ answering: false })), d = chat([]);
+  const q = (id, chatId) => ({ id, chatId, questions: [], requestedAt: 1 });
+  app().applyStreamEvent(c, { type: "question_asked", id: "gone", questions: [] }, "z");
+  answers.pending_questions = async () => { app().applyStreamEvent(c, { type: "question_asked", id: "meanwhile", questions: [] }, "z"); return [q("new", d)]; };
+  await app().resyncAfterReconnect();
+  await soon();
+  assert.deepEqual([c, d].map((x) => app().questionsByChat[x].map((q) => q.id)), [["meanwhile"], ["new"]]);
+  answers.pending_questions = async () => { throw new Error("cut off"); };
+  await app().resyncAfterReconnect();
+  await soon();
+  assert.equal(app().questionsByChat[d].length, 1, "a read that failed says nothing");
+});
+
 test("a queued message's chip goes when the turn takes it, however late the call answers", async () => {
   const c = chat([]);
   answers.queue_chat_message = async ({ id }) => { app().applyStreamEvent(c, { type: "pending_cleared", ids: [id] }); return { running: true, id }; };

@@ -53,6 +53,7 @@ import { askedOf } from "@/components/Message/visuals/families";
 import { phoneNow } from "@/lib/mobileLayout";
 import { rereadAutomationRuns } from "@/lib/automationRuns";
 import { rereadNotes } from "@/lib/notebooks";
+import { readAskedBefore } from "@/lib/askedBefore";
 import { startupAnimation } from "@/lib/splash";
 import { SIDE_DEFAULT } from "@/lib/sideWidths";
 import { UI_PX, followsScreen, sizesFor, thisScreen } from "@/lib/uiScale";
@@ -2676,6 +2677,7 @@ export const useApp = create<AppStore>()(batchable((set, get) => ({
   },
   async resyncAfterReconnect() {
     void get().refreshChats().catch(() => {});
+    void readAskedBefore();
     void get().loadBoards();
     rereadAutomationRuns();
     rereadNotes();
