@@ -1,5 +1,5 @@
 import { useState } from "react";
-import { friendlyError } from "@/lib/errors";
+import { friendlyError, midLine } from "@/lib/errors";
 
 /**
  * An error, worded for the person reading it.
@@ -9,21 +9,24 @@ import { friendlyError } from "@/lib/errors";
  * that reading is not the raw text, the raw text is one click away: it is what
  * goes in a bug report. `className` is the caller's box; each panel keeps its
  * own look. `context` names what was being done ("Couldn't save the provider").
+ * `onRetry` reads again, where the note stands in place of what couldn't be read.
  */
 export function ErrorNote({
   error,
   context,
   className = "text-xs text-[var(--color-danger-ink)]",
+  onRetry,
 }: {
   error: unknown;
   context?: string;
   className?: string;
+  onRetry?: () => void;
 }) {
   const [open, setOpen] = useState(false);
   if (error == null || error === "") return null;
 
   const f = friendlyError(error);
-  const headline = context ? `${context}: ${f.headline.charAt(0).toLowerCase()}${f.headline.slice(1)}` : f.headline;
+  const headline = context ? `${context}: ${midLine(f.headline)}` : f.headline;
   const translated = !f.raw.toLowerCase().endsWith(f.headline.toLowerCase());
 
   return (
@@ -37,6 +40,11 @@ export function ErrorNote({
           className="ml-1.5 underline decoration-dotted opacity-70 hover:opacity-100"
         >
           {open ? "Hide details" : "Details"}
+        </button>
+      )}
+      {onRetry && (
+        <button type="button" onClick={onRetry} className="ml-3 font-medium text-[var(--color-accent)] hover:underline coarse:min-h-11">
+          Try again
         </button>
       )}
       {open && (

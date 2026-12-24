@@ -533,10 +533,51 @@ export function UsageTab() {
   const clis = Object.entries(trends ?? {});
   const days = [...(history?.daily ?? [])].reverse();
 
+  // Nothing in it comes from the numbers, so it is there when they can't be read.
+  const keeping = (
+    <section>
+      <h3 className="mb-1 text-sm font-medium">Usage history</h3>
+      <p className="mb-3 text-xs text-[var(--color-text-muted)]">
+        Kept on this computer only.
+      </p>
+      <div className="flex flex-col gap-2">
+        <ToggleRow
+          label="Keep usage history"
+          description="Plan use and tokens per day, for this page and the API."
+          checked={appSettings.usageHistory}
+          onChange={(v) => setAppSettings({ usageHistory: v })}
+        />
+        <label className="flex items-center gap-3">
+          <NumberField
+            value={appSettings.usageRetentionDays}
+            min={1}
+            max={366}
+            onCommit={(usageRetentionDays) => setAppSettings({ usageRetentionDays })}
+          />
+          <span className="text-xs text-[var(--color-text-muted)]">days kept</span>
+        </label>
+        <ToggleRow
+          label="Warn when plan goes unused"
+          description="Shown here and on Schedules only. Never a notification."
+          checked={appSettings.usageNudge}
+          onChange={(v) => setAppSettings({ usageNudge: v })}
+        />
+        <label className="flex items-center gap-3">
+          <NumberField
+            value={appSettings.usageNudgeUnusedPct}
+            min={1}
+            max={100}
+            onCommit={(usageNudgeUnusedPct) => setAppSettings({ usageNudgeUnusedPct })}
+          />
+          <span className="text-xs text-[var(--color-text-muted)]">% of the weekly plan projected unused before it says so</span>
+        </label>
+      </div>
+    </section>
+  );
   if (error && (!trends || !history)) return (
-    <div className="flex items-start gap-2">
-      <ErrorNote error={error} context="Couldn't read your usage" />
-      <button onClick={() => setNonce((n) => n + 1)} className="shrink-0 text-xs text-[var(--color-accent)] hover:underline">Try again</button>
+    <div className="flex flex-col gap-8">
+      <ErrorNote error={error} context="Couldn't read your usage" onRetry={() => setNonce((n) => n + 1)} />
+      {keeping}
     </div>
   );
   if (!trends || !history) return null; // both are read from this computer: a frame or two, and nothing moves once drawn
@@ -607,44 +648,7 @@ export function UsageTab() {
       {clis.length === 0 && plans}
       <HowItWorks />
 
-      <section>
-        <h3 className="mb-1 text-sm font-medium">Usage history</h3>
-        <p className="mb-3 text-xs text-[var(--color-text-muted)]">
-          Kept on this computer only.
-        </p>
-        <div className="flex flex-col gap-2">
-          <ToggleRow
-            label="Keep usage history"
-            description="Plan use and tokens per day, for this page and the API."
-            checked={appSettings.usageHistory}
-            onChange={(v) => setAppSettings({ usageHistory: v })}
-          />
-          <label className="flex items-center gap-3">
-            <NumberField
-              value={appSettings.usageRetentionDays}
-              min={1}
-              max={366}
-              onCommit={(usageRetentionDays) => setAppSettings({ usageRetentionDays })}
-            />
-            <span className="text-xs text-[var(--color-text-muted)]">days kept</span>
-          </label>
-          <ToggleRow
-            label="Warn when plan goes unused"
-            description="Shown here and on Schedules only. Never a notification."
-            checked={appSettings.usageNudge}
-            onChange={(v) => setAppSettings({ usageNudge: v })}
-          />
-          <label className="flex items-center gap-3">
-            <NumberField
-              value={appSettings.usageNudgeUnusedPct}
-              min={1}
-              max={100}
-              onCommit={(usageNudgeUnusedPct) => setAppSettings({ usageNudgeUnusedPct })}
-            />
-            <span className="text-xs text-[var(--color-text-muted)]">% of the weekly plan projected unused before it says so</span>
-          </label>
-        </div>
-      </section>
+      {keeping}
     </div>
   );
 }

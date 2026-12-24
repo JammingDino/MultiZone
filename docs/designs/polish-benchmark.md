@@ -726,3 +726,50 @@ The 2 judged worse than before are the four-pane screen at laptop size, where th
 | Four panes at once | 5.71 | 5.71 | 0 / 0 / 4 | only the edge of cut code in dark |
 
 Two of the three low marks were partly the pictures' fault. The script had zoomed the Grid by itself, where a real click brings the whole window into view, and the browser had kept a board's view from another screen size, so a meeting's board looked half empty. These pictures use a real click and a first opening. Four panes at once need a decision: on a laptop four columns are too narrow for a chat and a board, whatever is polished inside them.
+
+## Round 37 against 0.23.13, marked blind (25 Dec)
+
+About twenty jobs of faults were joined after 0.23.13 (be10103d). This round asks only whether they made any screen worse. The same made-up data and mock model on both sides, laptop and phone, dark and light, real clicks and a first opening. Of the 81 screens shot on a phone, 46 came out the same to the pixel, in dark and in light alike; on a laptop, Settings and the controls differed only in the times shown. The screens that did change, and a few controls, were marked: 82 pairs, two fresh markers, six criteria. **Scores compare only inside each marking.**
+
+| Group | Pairs | 0.23.13 | Joined | Newer / older / same better |
+|---|---|---|---|---|
+| All | 82 | 6.30 | 6.60 | 56 / 12 / 14 |
+| Laptop | 42 | 6.28 | 6.69 | 30 / 4 / 8 |
+| Phone | 40 | 6.32 | 6.50 | 26 / 8 / 6 |
+| Dark | 42 | 6.29 | 6.61 | 28 / 6 / 8 |
+| Light | 40 | 6.31 | 6.59 | 28 / 6 / 6 |
+| Approvals | 24 | 5.85 | 6.47 | 20 / 4 / 0 |
+| Forms, Settings, import | 12 | 6.31 | 6.93 | 12 / 0 / 0 |
+| Search and Help | 6 | 5.92 | 6.31 | 4 / 0 / 2 |
+| Chats and notices | 13 | 6.81 | 7.10 | 12 / 0 / 1 |
+| Pages that couldn't be read | 16 | 6.22 | 5.98 | 8 / 8 / 0 |
+| Controls (home, sidebar, chat, goals, board, notebook, a question) | 11 | 7.00 | 7.00 | 0 / 0 / 11 |
+
+By criterion (old, new): consistency 6.70, 6.79; hierarchy 6.17, 6.39; states 6.01, 6.49; wording 6.02, 6.95; fit 5.87, 5.78; belongs 7.04, 7.20. Ten sheets were marked again with the sides swapped, by one of the same markers: the same verdict in 10 of 10, scores 0.23 apart.
+
+**Older judged better, 12 pairs, three causes.** An approval on a phone (4): the bar at the top repeated the card in the chat, and the two together didn't fit. A goal (4) and a study set (4) that couldn't be read: a bare red line in a corner. The old page looked better there but said they had been deleted, which was wrong.
+
+**Fixed, and marked again** by two other fresh markers, against 0.23.13: 40 pairs, 5.90 to 6.68, newer better 32, older 0, same 8. The check marked 12 of them with the sides swapped: the same verdict in 9, never the opposite.
+
+| Screen (4 pairs each) | 0.23.13 | Now | Newer / older / same | What changed |
+|---|---|---|---|---|
+| Approval in plain words | 5.17 | 7.12 | 4 / 0 / 0 | the bar goes once the card is in sight; its buttons stand under its words on a phone |
+| The same, opened to all it sends | 5.17 | 5.83 | 4 / 0 / 0 | the same, and what is opened comes into sight; "Not said in full above" replaces a line that contradicted the words over it |
+| Usage that couldn't be read | 5.25 | 6.83 | 4 / 0 / 0 | its own settings stay on the page |
+| A goal that couldn't be read | 6.17 | 6.75 | 4 / 0 / 0 | in the middle, with Try again and All goals |
+| A study set that couldn't be read | 6.58 | 6.83 | 4 / 0 / 0 | the same, with Close the tab |
+| The goals list that couldn't be read | 6.75 | 6.92 | 0 / 0 / 4 | Try again |
+| No match in People and topics | 5.38 | 7.04 | 4 / 0 / 0 | looks like every other empty search |
+| Two notices | 5.92 | 6.33 | 4 / 0 / 0 | a blocked clipboard is called that, not a folder; "MultiZone" keeps its capital after a colon |
+| Help, searched | 5.25 | 5.96 | 4 / 0 / 0 | bold words are bold; stars were showing (in 0.23.13 too) |
+| What an import brought in | 7.33 | 7.17 | 0 / 0 / 4 | notes are amber, "One thing needs a look"; every note is listed since the joins, in red until now |
+
+Also fixed: a layout set over the API while a phone page was open could save the phone's width as the computer's column widths (0.23.13 too), and the wording of "Find decisions in this mail".
+
+**Left, with the reason.** Opened to all it sends, an approval is still a wall of raw text (5.5 on a phone): it has to be whole, since it is what gets approved. Two notices at once cover the top of a phone chat, as before. A step still reads "App control · /api/zones" beside an approval in plain words. The import's own sentence about a missing key ("put it where the address says [removed]") is clumsy.
+
+**Needs a decision, not built**
+- With an approval waiting elsewhere, the bar at the top and the amber strip over the message box say the same thing. Drop the strip while the bar is up?
+- With approvals set to ask for everything, a question from the agent first needs an approval, shown as raw data. Let questions through?
+
+**Limits.** Stills only: no motion, hover, pen, 4K or 1000 px window. Chromium on a Mac, a mock model, made-up data; failures were made by refusing the page's request. The Automations and Schedules pages, start-up and the Grid's card looks were left out as decided. The "same to the pixel" count leaves out the top bar.

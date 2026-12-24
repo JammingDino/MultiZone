@@ -2130,6 +2130,20 @@ export const SETTINGS_INDEX: SettingsEntry[] = [
   {
     "tab": "usage",
     "tabLabel": "Usage",
+    "heading": "Usage history",
+    "description": "Kept on this computer only.",
+    "keywords": [
+      "Keep usage history",
+      "Plan use and tokens per day, for this page and the API.",
+      "days kept",
+      "Warn when plan goes unused",
+      "Shown here and on Schedules only. Never a notification.",
+      "% of the weekly plan projected unused before it says so"
+    ]
+  },
+  {
+    "tab": "usage",
+    "tabLabel": "Usage",
     "heading": "Plans",
     "description": "Claude Code's 5-hour and weekly use, kept over time.",
     "keywords": [
@@ -2147,20 +2161,6 @@ export const SETTINGS_INDEX: SettingsEntry[] = [
       "Nothing recorded yet.",
       "By zone",
       "By model"
-    ]
-  },
-  {
-    "tab": "usage",
-    "tabLabel": "Usage",
-    "heading": "Usage history",
-    "description": "Kept on this computer only.",
-    "keywords": [
-      "Keep usage history",
-      "Plan use and tokens per day, for this page and the API.",
-      "days kept",
-      "Warn when plan goes unused",
-      "Shown here and on Schedules only. Never a notification.",
-      "% of the weekly plan projected unused before it says so"
     ]
   },
   {

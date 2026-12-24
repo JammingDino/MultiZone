@@ -6,7 +6,7 @@
 
 import test from "node:test";
 import assert from "node:assert/strict";
-import { failedAnswer, friendlyError, lastRunProblem, rawError, errorText, plainError } from "../src/lib/errors.ts";
+import { failedAnswer, friendlyError, lastRunProblem, midLine, rawError, errorText, plainError } from "../src/lib/errors.ts";
 
 const headline = (e) => friendlyError(e).headline;
 
@@ -101,4 +101,11 @@ test("a schedule stopped at a spending limit is not said to have failed", () => 
   const why = 'Paused: reached the daily spending limit of $1.00 of "Night check", which it counts towards.';
   assert.equal(lastRunProblem(why), why);
   assert.match(lastRunProblem("boom"), /^failed: /);
+});
+
+test("a refused clipboard is not a folder, and a name keeps its capital after a colon", () => {
+  assert.equal(headline("Failed to execute 'writeText' on 'Clipboard': Write permission denied."), "The clipboard is blocked here");
+  assert.equal(headline("Write permission denied."), "The clipboard is blocked here");
+  assert.equal(midLine(headline("io error: Permission denied (os error 13)")), "MultiZone isn't allowed to use that place");
+  assert.equal(midLine("The disk is full"), "the disk is full");
 });

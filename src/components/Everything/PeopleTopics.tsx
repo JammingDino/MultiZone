@@ -1,8 +1,9 @@
 import { useCallback, useEffect, useRef, useState } from "react";
-import { ArrowLeft, CheckCircle2, ListTodo, Loader2, Eye, EyeOff, Merge, Pencil, Sparkles, User, Hash, MessageSquare, PenLine, Mail, Mic, FileText } from "lucide-react";
+import { ArrowLeft, CheckCircle2, ListTodo, Loader2, Eye, EyeOff, Merge, Pencil, Sparkles, User, Hash, MessageSquare, PenLine, Mail, Mic, FileText, Search } from "lucide-react";
 import * as api from "@/lib/tauri";
 import { reportError } from "@/lib/reportError";
 import { isNotFound } from "@/lib/goneIsDone";
+import { EmptyState } from "@/components/common/EmptyState";
 import { ErrorNote } from "@/components/common/ErrorNote";
 import { openBoard } from "@/components/Sidebar/BoardList";
 import { openBoardMenu } from "@/components/Sidebar/BoardOptions";
@@ -159,7 +160,8 @@ export function PeopleTopics({ onOpen, onAsk, extracting }: { onOpen: Open; onAs
         <input value={q} onChange={(e) => setQ(e.target.value)} placeholder="Find a name" aria-label="Find a person or topic" className="input ml-auto h-7 w-40 text-xs narrow:ml-0 narrow:w-full" />
       </div>
       {!list ? <Loader2 size={14} className="mt-3 animate-spin" />
-        : list.length === 0 ? <p className="mt-3 text-xs text-[var(--color-text-muted)]">{q.trim() ? `Nothing matches “${q.trim()}”` : extracting ? (hidden ? "None hidden." : "No one yet. People and topics appear as chats go quiet.") : "Finding people and topics is off (Everything settings)."}</p>
+        : list.length === 0 && q.trim() ? <EmptyState icon={<Search size={16} />} title={`Nothing matches “${q.trim()}”`} action={<button type="button" onClick={() => setQ("")} className="rounded-md border border-[var(--color-border)] px-3 py-1.5 text-sm hover:border-[var(--color-accent)] coarse:min-h-11">Clear the name</button>} />
+        : list.length === 0 ? <p className="mt-3 text-xs text-[var(--color-text-muted)]">{extracting ? (hidden ? "None hidden." : "No one yet. People and topics appear as chats go quiet.") : "Finding people and topics is off (Everything settings)."}</p>
         : (
           <ul className="mt-2 flex flex-col gap-0.5" data-testid="entity-list">
             {list.map((e) => (

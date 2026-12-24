@@ -68,7 +68,7 @@ function GoalsHome() {
           Hand over work that takes days. A lead plans it, workers do it, and you comment on the cards as they go.
         </p>
       </div>
-      {!goals && <ErrorNote error={error} context="Couldn't load your goals" />}
+      {!goals && <ErrorNote error={error} context="Couldn't load your goals" onRetry={reload} />}
       {first && form}
       {goals && goals.length > 0 && <GoalWeek />}
       {goals && goals.length > 0 && (
@@ -389,8 +389,13 @@ function GoalView({ id }: { id: string }) {
   useEffect(() => {
     if (goal) useApp.setState((s) => (s.studyTabTitles[goalTab(id)] === goal.title ? {} : { studyTabTitles: { ...s.studyTabTitles, [goalTab(id)]: goal.title } }));
   }, [goal, id]);
-  if (missing) return <p className="text-sm text-[var(--color-text-muted)]">This goal was deleted. <button type="button" className="underline" onClick={() => openGoals()}>All goals</button></p>;
-  if (!goal) return <ErrorNote error={error} context="Couldn't open the goal" />;
+  if (missing || (!goal && error)) return (
+    <div className="flex flex-col items-center gap-2 py-24 text-center text-sm text-[var(--color-text-muted)]">
+      {missing ? <span>This goal was deleted.</span> : <ErrorNote error={error} context="Couldn't open the goal" className="text-[var(--color-danger-ink)]" onRetry={reload} />}
+      <button type="button" className="text-xs underline hover:text-[var(--color-text)] coarse:min-h-11" onClick={() => openGoals()}>All goals</button>
+    </div>
+  );
+  if (!goal) return null;
   // Counted as it is asked: what the workers changed or made is what deleting would take.
   const askDelete = () => void (goal.kind === "general" ? api.goalChanges(id).then((c) => c.files.length, () => null) : Promise.resolve(null)).then((n) => { setLost(n); setAsking(true); });
   const act = (fn: () => Promise<unknown>, what: string) => () => void fn().then(reload, reportError(what));

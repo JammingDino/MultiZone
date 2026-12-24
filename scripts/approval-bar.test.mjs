@@ -3,7 +3,7 @@ import test from "node:test";
 import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 import { askedOf, callText, onePress, plainly, variablesOf, wantsTo } from "../src/components/Message/visuals/families.ts";
-import { queueForBar, reachableApprovals } from "../src/lib/approvalHere.ts";
+import { approvalsHere, queueForBar, reachableApprovals } from "../src/lib/approvalHere.ts";
 import { soonest } from "../src/lib/approvalClock.ts";
 
 const q = [{ key: "a" }, { key: "b::z" }, { key: "c" }];
@@ -38,6 +38,24 @@ test("an ask on a widget counts only with every button of it in reach; its groun
   const under = (x, y) => parts.find((p) => { const r = p.getBoundingClientRect(); return x >= r.left && x <= r.right && y >= r.top && y <= r.bottom; }) ?? null;
   assert.deepEqual([...reachableApprovals(doc(under))], ["a"]);
   assert.equal(reachableApprovals(doc((x, y) => (y > 48 ? null : under(x, y)))).size, 0, "Approve covered: the bar keeps it");
+});
+
+test("a card the bar itself pushes off a small screen gets one look without the bar, and only one", () => {
+  let top = 700; // the bar is up: only the card's head can be seen
+  const el = { isConnected: true, getAttribute: () => "a", getBoundingClientRect: () => ({ left: 0, right: 380, top, bottom: top + 380, width: 380, height: 380 }), contains: (x) => x === el, querySelectorAll: () => [] };
+  const doc = { defaultView: { innerWidth: 390, innerHeight: 844 }, querySelectorAll: () => [el], elementFromPoint: (x, y) => (y >= top && y < 844 ? el : null) };
+  const before = new Set(), look = () => approvalsHere(before, doc).has("a");
+  assert.ok(look(), "just come into sight");
+  assert.ok(!look(), "still not all there without the bar: the bar has it");
+  assert.ok(!look(), "and keeps it, without flashing");
+  top = 460;
+  assert.ok(look(), "all there");
+  top = 700;
+  assert.ok(!look(), "pushed off later: the bar has it");
+  top = 900;
+  look();
+  top = 700;
+  assert.ok(look(), "gone and back in sight: one look again");
 });
 
 test("the bar shows the command or path the tool will use, whole, whatever else the model wrote", () => {
