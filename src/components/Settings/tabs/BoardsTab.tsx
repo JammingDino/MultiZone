@@ -3,6 +3,7 @@ import { useApp } from "@/store/app";
 import * as api from "@/lib/tauri";
 import { mb } from "@/lib/boardRoom";
 import { ToggleRow } from "@/components/common/Toggle";
+import { TypedInput } from "@/components/common/Typed";
 import { ChoiceRow, OptionCards, SliderRow } from "../controls";
 import { PEN_COLOURS } from "@/lib/ink";
 import { rovingKeyDown, rovingTab } from "@/lib/keyboard";
@@ -195,7 +196,7 @@ function PenSetups() {
   const raw = useApp((x) => x.appSettings.boardPens);
   const set = useApp((x) => x.setAppSettings);
   const pens = cleanPens(raw);
-  const put = (id: string, patch: Partial<(typeof pens)[number]>) => set({ boardPens: pens.map((p) => (p.id === id ? { ...p, ...patch } : p)) });
+  const put = (id: string, patch: Partial<(typeof pens)[number]>) => set((s) => ({ boardPens: cleanPens(s.boardPens).map((p) => (p.id === id ? { ...p, ...patch } : p)) }));
   return (
     <section data-search="alt+1|steadied|tool colour width">
       <h3 className="mb-1 text-sm font-medium">Pen setups</h3>
@@ -208,10 +209,10 @@ function PenSetups() {
           <li key={p.id} className="flex flex-wrap items-center gap-2 rounded-md border border-[var(--color-border)] px-2 py-1.5 text-xs">
             <span className="w-8 text-[var(--color-text-muted)]">Alt+{n + 1}</span>
             <span className="h-4 w-4 rounded-full border border-[var(--color-border)]" style={{ background: p.colour === "ink" ? "var(--color-text)" : p.colour }} />
-            <input aria-label={`Name of pen ${n + 1}`} value={p.name} maxLength={40} onChange={(e) => put(p.id, { name: e.target.value })}
+            <TypedInput aria-label={`Name of pen ${n + 1}`} value={p.name} maxLength={40} onSave={(name) => put(p.id, { name })}
               className="min-w-0 flex-1 rounded border border-[var(--color-border)] bg-[var(--color-bg)] px-1.5 py-0.5 outline-none focus:border-[var(--color-accent)]" />
             <span className="text-[var(--color-text-muted)]">{p.tool === "pen" ? "Pen" : "Highlighter"}, {["fine", "medium", "thick", "bold", "marker"][p.size]}{p.nib === "chisel" ? ", chisel" : ""}{p.pressure === false || p.pressure === 0 ? ", no pressure" : ""}</span>
-            <button type="button" aria-label={`Remove ${p.name}`} onClick={() => set({ boardPens: pens.filter((q) => q.id !== p.id) })} className="rounded px-1.5 py-0.5 text-[var(--color-text-muted)] hover:text-[var(--color-text)]">Remove</button>
+            <button type="button" aria-label={`Remove ${p.name}`} onClick={() => set((s) => ({ boardPens: cleanPens(s.boardPens).filter((q) => q.id !== p.id) }))} className="rounded px-1.5 py-0.5 text-[var(--color-text-muted)] hover:text-[var(--color-text)]">Remove</button>
           </li>
         ))}
       </ul>

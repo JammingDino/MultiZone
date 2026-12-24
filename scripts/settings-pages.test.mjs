@@ -26,6 +26,8 @@ test("two quick changes to one group or list are both kept", () => {
   assert.doesNotMatch(page("tabs/AppearanceTab.tsx"), /webPictureSites: appSettings\.webPictureSites/);
   assert.doesNotMatch(page("tabs/SkillsTab.tsx"), /setAppSettings\(\{ (disabledSkillPacks|skillPackDirs)/);
   assert.match(page("tabs/UsageTab.tsx"), /setAppSettings\(\(\{ modelPrices \}\) =>/);
+  assert.doesNotMatch(page("SandboxPlaces.tsx"), /setAppSettings\(\{ sandboxReadAllow/);
+  assert.doesNotMatch(page("tabs/BoardsTab.tsx"), /set\(\{ boardPens/);
 });
 
 test("custom CSS follows every change made elsewhere, and its last words are saved on leaving", () => {
