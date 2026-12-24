@@ -55,6 +55,7 @@ import {
   hostOf,
   saveConnection,
   setConnectionMac,
+  setConnectionName,
 } from "./connections";
 
 export { normalizeBaseUrl, parsePairingLink };
@@ -486,6 +487,8 @@ export async function renameThisDevice(name: string): Promise<void> {
     body: JSON.stringify({ name }),
   });
   if (!res.ok) throw new Error(errorMessage(await readBody(res), res.status));
+  setConnectionName(session.deviceId, name);
+  session = fromSaved();
 }
 
 /** What the message routes take (`MESSAGE_BODY` in api/mod.rs). */

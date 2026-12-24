@@ -15,7 +15,7 @@ import { CloudOff, Loader2, RefreshCw, Wifi } from "lucide-react";
 import { useEffect, useState } from "react";
 import { activeConnection } from "@/lib/remote/connections";
 import { isPhoneApp, wakeComputer } from "@/lib/remote/phone";
-import { currentSession, disconnect, isLocalBrowser, retryNow } from "@/lib/remote/transport";
+import { browserRemoteOrigin, currentSession, disconnect, isLocalBrowser, retryNow } from "@/lib/remote/transport";
 import type { ConnectionState } from "@/lib/remote/transport";
 
 export function ConnectionBanner({ state }: { state: ConnectionState }) {
@@ -92,8 +92,9 @@ export function ConnectionBanner({ state }: { state: ConnectionState }) {
             </button>
           )}
           {/* Disconnect, not sign out: every token is kept, and this drops back
-              to the list of computers so switching to the laptop is one tap. */}
-          {!isLocalBrowser() && (
+              to the list of computers so switching to the laptop is one tap.
+              A browser has no list: its page came from this one computer. */}
+          {!isLocalBrowser() && !browserRemoteOrigin() && (
             <button
               onClick={() => disconnect()}
               className="mz-tap rounded border border-[var(--color-border)] px-2.5 py-1.5 text-xs"

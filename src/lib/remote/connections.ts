@@ -138,6 +138,10 @@ export function setConnectionMac(id: string, mac: string) {
   write(LIST_KEY, listConnections().map((c) => (c.id === id ? { ...c, mac } : c)));
 }
 
+export function setConnectionName(id: string, deviceName: string) {
+  write(LIST_KEY, listConnections().map((c) => (c.id === id ? { ...c, deviceName } : c)));
+}
+
 export function renameConnection(id: string, label: string) {
   const list = listConnections().map((c) => (c.id === id ? { ...c, label } : c));
   write(LIST_KEY, list);
