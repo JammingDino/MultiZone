@@ -43,10 +43,8 @@ function writeSkipped(version: string) {
  * one interruption the app makes, so it carries the release notes rather than a
  * bare version number, and offers a way to say "not this one" that sticks.
  *
- * Settings → Data keeps its own control for checking on demand; the two are
- * independent instances of the hook and don't coordinate. That's deliberate —
- * downloading from one place and then opening the other mid-download is not a
- * flow worth the shared state it would cost.
+ * Settings → Data keeps its own control for checking on demand, and shows a
+ * download started here.
  */
 export function UpdatePrompt() {
   const u = useUpdater();

@@ -1,7 +1,7 @@
 import { useEffect, useState } from "react";
 import { getVersion } from "@tauri-apps/api/app";
 import { Download, RefreshCw, CheckCircle2, AlertTriangle } from "lucide-react";
-import { useUpdater } from "@/lib/useUpdater";
+import { useInstall, useUpdater } from "@/lib/useUpdater";
 import { Markdown } from "@/components/Renderers/Markdown";
 import { ToggleRow } from "@/components/common/Toggle";
 import { useApp } from "@/store/app";
@@ -17,7 +17,8 @@ import { hasReleaseNotes } from "@/lib/whatsNewNotes";
  * a network request either, and only the button does.
  */
 export function UpdateSection() {
-  const u = useUpdater();
+  const here = useUpdater(), install = useInstall();
+  const u = { ...here, ...install }; // a download goes on while Settings is closed, or was started where the update was announced
   const [currentVersion, setCurrentVersion] = useState("");
   const [notesOpen, setNotesOpen] = useState(false);
   const whatsNew = useApp((s) => s.appSettings.whatsNew);
@@ -103,7 +104,7 @@ export function UpdateSection() {
           <div className="flex items-start gap-2 text-xs">
             <AlertTriangle size={14} className="mt-0.5 shrink-0 text-amber-500" />
             <span className="text-[var(--color-text-muted)]">
-              Couldn't check for updates: {u.error}
+              {u.version ? <>Couldn't install version {u.version}: {u.error}</> : <>Couldn't check for updates: {u.error}</>}
             </span>
           </div>
         )}
@@ -128,7 +129,7 @@ export function UpdateSection() {
 
           <button
             onClick={() => void u.checkForUpdate(false)}
-            disabled={busy}
+            disabled={busy || u.stage === "ready"}
             className="flex items-center gap-1.5 rounded border border-[var(--color-border)] px-3 py-1 text-xs transition-colors hover:border-[var(--color-accent)] hover:text-[var(--color-accent)] disabled:opacity-50"
           >
             <RefreshCw size={12} className={u.stage === "checking" ? "animate-spin" : ""} />
