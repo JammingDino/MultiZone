@@ -11,6 +11,7 @@ import { formatBytes } from "@/lib/format";
 import { Markdown } from "@/components/Renderers/Markdown";
 import SyntaxHighlighter from "react-syntax-highlighter/dist/esm/prism-async-light";
 import "@/components/Renderers/codeTokens.css";
+import { INDENT, indentGuides } from "@/lib/indentGuides";
 import { openPdf, drawPdfPage, findInPdf, type PdfDoc } from "@/lib/pdf";
 import type { PdfMatch, PdfRect } from "@/lib/pdfSearch";
 import type { FileText as FileTextData } from "@/lib/types";
@@ -103,6 +104,9 @@ function unsavedIn(path: string): { modifiedMs: number | null; text: string } | 
  * own CSP. A phone has neither and gets the file's text as a `srcdoc`, which
  * the served UI's CSP keeps from running scripts.
  */
+/** A file's text as a text box holds it: the box drops the \r of a Windows line end, and Save puts it back. */
+const asTyped = (f: FileTextData): FileTextData => ({ ...f, content: f.content.replace(/\r\n/g, "\n") });
+
 export function FileViewer({ path }: { path: string }) {
   const [file, setFile] = useState<FileTextData | null>(null);
   const [error, setError] = useState<string | null>(null);
@@ -110,6 +114,8 @@ export function FileViewer({ path }: { path: string }) {
   const [saving, setSaving] = useState(false);
   const [saveError, setSaveError] = useState<string | null>(null);
   const [savedAt, setSavedAt] = useState<number | null>(null);
+  /** Counts saves and re-reads: a preview loads the file itself, and again when this moves. */
+  const [version, setVersion] = useState(0);
   /** The last save was refused because something else changed the file after it was read here. */
   const [newer, setNewer] = useState(false);
 
@@ -138,12 +144,12 @@ export function FileViewer({ path }: { path: string }) {
     setError(null);
     if (viewOnlyKind(path)) return;
     api.readWorkspaceFile(path)
+      .then(asTyped)
       .then((f) => {
         // Unsaved words from before (the pane moved, the window went narrow, a reload), over the file they were typed in:
         // one that has changed since is refused at Save.
         const kept = unsavedIn(path);
-        const lines = (t: string) => t.replace(/\r\n/g, "\n"); // a text box only knows these
-        const was = kept && lines(kept.text) !== lines(f.content) ? kept : null;
+        const was = kept && kept.text.replace(/\r\n/g, "\n") !== f.content ? kept : null;
         if (kept && !was) keepDraft(`file:${path}`, "");
         setFile(was ? { ...f, modifiedMs: was.modifiedMs } : f);
         setDraft(was?.text ?? f.content);
@@ -174,11 +180,12 @@ export function FileViewer({ path }: { path: string }) {
     setSaving(true);
     setSaveError(null);
     try {
-      const f = await api.writeWorkspaceFile(path, draft, over ? null : file.modifiedMs);
+      const f = asTyped(await api.writeWorkspaceFile(path, draft, over ? null : file.modifiedMs));
       setFile(f);
       // What was typed while it saved stays, as an unsaved change.
       setDraft((d) => (d === draft ? f.content : d));
       setSavedAt(Date.now());
+      setVersion((v) => v + 1);
       setNewer(false);
     } catch (e) {
       const now = await api.readWorkspaceFile(path).catch(() => null);
@@ -232,6 +239,7 @@ export function FileViewer({ path }: { path: string }) {
             if (!(await ask({ name, action: "Re-read", detail: "Your unsaved changes to it are lost." }))) return;
             keepDraft(`file:${path}`, "");
           }
+          setVersion((v) => v + 1);
           load();
         }}>
           <RefreshCw size={12} />
@@ -265,9 +273,9 @@ export function FileViewer({ path }: { path: string }) {
             *string*; a 6 MB screenshot displays perfectly well and used to be
             refused by a limit that had nothing to do with it. */}
         {kind === "image" ? (
-          <ImagePreview path={path} name={name} savedAt={savedAt} zoom={zoom} />
+          <ImagePreview path={path} name={name} version={version} zoom={zoom} />
         ) : kind === "pdf" ? (
-          <PdfPreview path={path} name={name} zoom={zoom} />
+          <PdfPreview path={path} name={name} version={version} zoom={zoom} />
         ) : error ? (
           <Notice icon={<AlertCircle size={12} />} danger>
             <ErrorNote error={error} className="" />
@@ -293,7 +301,7 @@ export function FileViewer({ path }: { path: string }) {
             </button>
           </Notice>
         ) : mode === "preview" && !asText ? (
-          <Preview kind={kind} content={draft} name={name} path={path} savedAt={savedAt} zoom={zoom} />
+          <Preview kind={kind} content={draft} name={name} path={path} version={version} zoom={zoom} />
         ) : (
           <Editor
             value={draft}
@@ -335,14 +343,14 @@ function Preview({
   content,
   name,
   path,
-  savedAt,
+  version,
   zoom,
 }: {
   kind: Kind;
   content: string;
   name: string;
   path: string;
-  savedAt: number | null;
+  version: number;
   zoom: number;
 }) {
   const svgSrc = useMemo(
@@ -351,7 +359,7 @@ function Preview({
   );
   // The served file, re-fetched after each save: the frame shows what is on
   // disk, which is what the report's own relative references see too.
-  const url = usePreviewUrl(path, savedAt);
+  const url = usePreviewUrl(path, version);
   // A page runs what it likes, so one that could reach the web waits while pictures from the web are held.
   const rules = usePictureRules();
   const key = `${path}\n${content}`;
@@ -509,18 +517,18 @@ function ZoomableImage({
 function ImagePreview({
   path,
   name,
-  savedAt,
+  version,
   zoom,
 }: {
   path: string;
   name: string;
-  savedAt: number | null;
+  version: number;
   zoom: number;
 }) {
   const [failed, setFailed] = useState(false);
-  const url = usePreviewUrl(path, savedAt);
+  const url = usePreviewUrl(path, version);
 
-  useEffect(() => setFailed(false), [path]);
+  useEffect(() => setFailed(false), [path, version]);
 
   if (url === undefined) return null;
   if (!url) {
@@ -540,9 +548,9 @@ function ImagePreview({
 /**
  * The `mzfile` URL the viewer loads `path` from, once the backend has been told
  * the window opened it (it serves nothing else to nobody): undefined until
- * then, null on a remote window. `savedAt` busts the cache after a save.
+ * then, null on a remote window. `version` busts the cache after a save or a re-read.
  */
-function usePreviewUrl(path: string, savedAt?: number | null): string | null | undefined {
+function usePreviewUrl(path: string, version: number): string | null | undefined {
   const [url, setUrl] = useState<string | null | undefined>(undefined);
   // The project the file is in: a page there may load from the whole project folder.
   const project = useApp((s) => {
@@ -562,14 +570,14 @@ function usePreviewUrl(path: string, savedAt?: number | null): string | null | u
       return;
     }
     let live = true;
-    const versioned = (x: string) => (savedAt === undefined ? x : `${x}${x.includes("?") ? "&" : "?"}v=${savedAt ?? 0}`);
+    const versioned = (x: string) => `${x}${x.includes("?") ? "&" : "?"}v=${version}`;
     // A browser tab on this machine is answered with a URL of the API's own (`/api/local/file/…`).
     void api
       .allowPreview(path, project)
       .then((link) => u ?? (link && `${currentSession()?.baseUrl ?? ""}${link}`), () => u)
       .then((x) => { if (live) setUrl(x ? versioned(x) : null); });
     return () => { live = false; };
-  }, [path, savedAt, project]);
+  }, [path, version, project]);
   return url;
 }
 
@@ -580,17 +588,15 @@ function usePreviewUrl(path: string, savedAt?: number | null): string | null | u
  * way to a real PDF reader, and this is the way to glance at one without
  * leaving the window.
  *
- * Pages render in order rather than on demand. A document in a project folder
- * is a report or a datasheet, not a book, and an IntersectionObserver per page
- * would be more machinery than the case deserves; past `MAX_PAGES` it stops
- * and says so instead of drawing a thousand canvases.
+ * Only the pages near the view hold a drawing: sixty at 200% held gigabytes.
+ * Past `MAX_PAGES` it stops and says so.
  */
 const MAX_PAGES = 60;
 
-function PdfPreview({ path, name, zoom }: { path: string; name: string; zoom: number }) {
+function PdfPreview({ path, name, version, zoom }: { path: string; name: string; version: number; zoom: number }) {
   const [doc, setDoc] = useState<PdfDoc | null>(null);
   const [error, setError] = useState<string | null>(null);
-  const url = usePreviewUrl(path);
+  const url = usePreviewUrl(path, version);
   // Find in the document (Mod+F with the viewer focused): hits on the pages drawn.
   const [find, setFind] = useState<string | null>(null); // null = closed
   const [hits, setHits] = useState<PdfMatch[]>([]);
@@ -641,7 +647,7 @@ function PdfPreview({ path, name, zoom }: { path: string; name: string; zoom: nu
     };
   }, [url]);
 
-  if (!url) {
+  if (url === null) {
     return (
       <Notice icon={<AlertCircle size={12} />}>
         PDFs open on the computer only. Use the arrow above to open it in its own app.
@@ -699,7 +705,7 @@ function PdfPreview({ path, name, zoom }: { path: string; name: string; zoom: nu
         style={{ width: `${zoom * 100}%`, maxWidth: zoom <= 1 ? "48rem" : "none" }}
       >
         {Array.from({ length: shown }, (_, i) => (
-          <PdfPage key={i} doc={doc} n={i + 1} total={doc.numPages} zoom={zoom}
+          <PdfPage key={i} doc={doc} n={i + 1} total={doc.numPages} zoom={zoom} scroller={scroller}
             marks={hits.flatMap((h, k) => (h.page === i + 1 ? h.rects.map((r) => ({ r, current: k === at })) : []))} />
         ))}
         {shown < doc.numPages && (
@@ -713,13 +719,27 @@ function PdfPreview({ path, name, zoom }: { path: string; name: string; zoom: nu
   );
 }
 
-function PdfPage({ doc, n, total, zoom, marks }: { doc: PdfDoc; n: number; total: number; zoom: number; marks: { r: PdfRect; current: boolean }[] }) {
+function PdfPage({ doc, n, total, zoom, scroller, marks }: { doc: PdfDoc; n: number; total: number; zoom: number; scroller: React.RefObject<HTMLDivElement | null>; marks: { r: PdfRect; current: boolean }[] }) {
   const ref = useRef<HTMLCanvasElement>(null);
   const [failed, setFailed] = useState(false);
+  const [near, setNear] = useState(false);
+
+  useEffect(() => {
+    const canvas = ref.current!;
+    // Its shape before it is drawn, or the pages below it would jump.
+    doc.getPage(n).then((p) => {
+      const { width, height } = p.getViewport({ scale: 1 });
+      canvas.style.aspectRatio = `${width} / ${height}`;
+    }).catch(() => {});
+    const seen = new IntersectionObserver((e) => setNear(e[e.length - 1].isIntersecting), { root: scroller.current, rootMargin: "100% 0px" });
+    seen.observe(canvas);
+    return () => seen.disconnect();
+  }, [doc, n, scroller]);
 
   useEffect(() => {
     const canvas = ref.current;
     if (!canvas) return;
+    if (!near) { canvas.width = canvas.height = 0; return; } // gives its memory back
     const stop = new AbortController();
     setFailed(false);
     // The canvas is laid out by CSS before anything is drawn, so its own width
@@ -732,7 +752,7 @@ function PdfPage({ doc, n, total, zoom, marks }: { doc: PdfDoc; n: number; total
     return () => stop.abort();
     // `zoom` is not read here — the container's width is — but it is what
     // changed that width, so it is what has to trigger the redraw.
-  }, [doc, n, zoom]);
+  }, [doc, n, zoom, near]);
 
   return (
     <div className="relative">
@@ -772,45 +792,6 @@ function PdfPage({ doc, n, total, zoom, marks }: { doc: PdfDoc; n: number; total
  * not a cleverer version of this.
  */
 const HIGHLIGHT_LIMIT = 200_000;
-
-/** Columns per indent level — the same two spaces Tab inserts. */
-const INDENT = 2;
-
-/**
- * The indent guides, as text.
- *
- * Every editor draws faint vertical lines down each level of indentation, and
- * the cheap way to get them is to notice that the columns they occupy are
- * blank by definition. So this builds one line per line of the file holding a
- * box-drawing character at each indent step and spaces elsewhere, and paints
- * it underneath in the same metrics. No per-line elements, no measuring of
- * character widths — a string, in a `<pre>`, that lands exactly where the
- * whitespace already is.
- *
- * A blank line gets the guides of the deeper of its neighbours, so a gap
- * inside a block does not cut the lines in half.
- */
-function indentGuides(value: string): string {
-  const lines = value.split("\n");
-  const depth = lines.map((line) => {
-    if (line.trim() === "") return -1;
-    const lead = /^[ \t]*/.exec(line)?.[0] ?? "";
-    return Math.floor(lead.replace(/\t/g, " ".repeat(INDENT)).length / INDENT);
-  });
-  // Fill each blank line from its neighbours, so a run of them keeps the
-  // guides that surround it rather than breaking them.
-  for (let i = 0; i < depth.length; i++) {
-    if (depth[i] !== -1) continue;
-    let before = 0;
-    for (let j = i - 1; j >= 0; j--) if (depth[j] !== -1) { before = depth[j]; break; }
-    let after = 0;
-    for (let j = i + 1; j < depth.length; j++) if (depth[j] !== -1) { after = depth[j]; break; }
-    depth[i] = Math.min(before, after);
-  }
-  return depth
-    .map((d) => ("\u2502" + " ".repeat(INDENT - 1)).repeat(Math.max(d, 0)))
-    .join("\n");
-}
 
 /** Prism's name for a file extension. An unknown one highlights as nothing. */
 const LANGUAGES: Record<string, string> = {
@@ -882,13 +863,8 @@ function Editor({
     // Ctrl+Tab is the pane's, to go to its next tab.
     if (e.key === "Tab" && !readOnly && !e.shiftKey && !e.ctrlKey && !e.metaKey) {
       e.preventDefault();
-      const el = e.currentTarget;
-      const { selectionStart: start, selectionEnd: end } = el;
-      const next = `${value.slice(0, start)}${" ".repeat(INDENT)}${value.slice(end)}`;
-      onChange(next);
-      requestAnimationFrame(() => {
-        el.selectionStart = el.selectionEnd = start + INDENT;
-      });
+      // Not a value write: this keeps undo, and fires the input event React listens for.
+      document.execCommand("insertText", false, " ".repeat(INDENT));
     }
   }
 
