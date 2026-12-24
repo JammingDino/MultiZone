@@ -360,7 +360,7 @@ pub enum StreamPayload<'a> {
     /// back as a queued follow-up instead (see [`run_send_entry`]). The chip
     /// the composer shows for it comes from this event, since the composer
     /// thought it was sending, not queueing.
-    PendingQueued { id: String, text: String },
+    PendingQueued { id: String, text: String, mode: crate::commands::pending::Mode },
     Cancelled,
     /// The provider was busy (429 / 5xx / dead socket) and the request is being
     /// retried after a wait. Emitted once a second while that wait runs, so the
@@ -630,7 +630,7 @@ async fn ask_call(
         Ok(q) => Value::Array(q),
         Err(e) => return serde_json::json!({ "error": e }).to_string(),
     };
-    let (id, rx) = questions::open(chat_id, qs.clone());
+    let (id, rx) = questions::open(chat_id, persp, qs.clone());
     sink.emit_for(chat_id, persp, StreamPayload::QuestionAsked { id: id.clone(), questions: qs.clone() });
     crate::phone_notify::notify(sink.app(), db_for_notify, chat_id, crate::phone_notify::Kind::Waiting, "A question for you", "").await;
     let wait = args.get("timeout_secs").and_then(Value::as_u64).map(|s| s.max(30));
@@ -1278,6 +1278,8 @@ pub async fn run_regenerate_entry(
     crate::chat_lock::ensure_open(&ctx.db, chat_id).await?;
     let mut held = take_turn(&ctx.active_streams, chat_id).await.ok_or_else(|| AppError::Conflict(BUSY.into()))?;
     held.tells(ctx, sink);
+    // The answer asked for now is instead of the one waiting for the usage limit to reset.
+    crate::limit_resume::cancel(&ctx.db, sink.app(), chat_id).await;
     crate::keep_alive::sync(sink.app(), &ctx.active_streams).await;
 
     let result = run_regenerate(ctx, sink, chat_id, held.cancel.clone()).await;
@@ -1380,6 +1382,9 @@ pub async fn run_regenerate_participant_entry(
     crate::chat_lock::ensure_open(&ctx.db, chat_id).await?;
     let (mut held, removed) = begin_again(ctx, chat_id, zone_id.as_deref(), resume).await?;
     held.tells(ctx, sink);
+    if zone_id.is_none() {
+        crate::limit_resume::cancel(&ctx.db, sink.app(), chat_id).await;
+    }
     crate::keep_alive::sync(sink.app(), &ctx.active_streams).await;
     note_watched(&ctx.db, chat_id, &TurnOverride::default()).await;
 
@@ -1540,24 +1545,20 @@ pub async fn run_send_entry(
                 let text = text.join("
 
 ");
-                if text.trim().is_empty() {
+                if text.trim().is_empty() && !parts.iter().any(|p| matches!(p, InputPart::HiddenText { .. })) {
                     return Ok(());
                 }
                 let asks = crate::triggers::restart::turn_asks(&ctx.db, chat_id, &ov, true).await;
-                let id = crate::commands::pending::push_as(
-                    chat_id,
-                    None,
-                    text.clone(),
-                    hidden,
-                    crate::commands::pending::Mode::Next,
-                    asks,
-                );
+                let mode = crate::commands::pending::Mode::Next;
+                let Some(id) = crate::commands::pending::push_if_running(&ctx.active_streams, chat_id, None, text.clone(), hidden, mode, asks, ov.agent_driven).await else {
+                    continue; // the turn ended meanwhile: this one is ours
+                };
                 crate::commands::pending::persist(&ctx.db, chat_id, &id).await;
                 // It is queued whatever happens here: at worst a repeat isn't known as one.
                 if let Ok(mut db) = ctx.db.acquire().await {
                     let _ = note_sent(&mut db, chat_id, &ov).await;
                 }
-                sink.emit(chat_id, StreamPayload::PendingQueued { id, text });
+                sink.emit(chat_id, StreamPayload::PendingQueued { id, text, mode });
                 return Ok(());
             }
         };
@@ -1822,11 +1823,12 @@ async fn run_send(
     let user_now = now_ts();
     // Only now, with nothing left that can refuse the message: one that isn't sent changes nothing.
     crate::triggers::restart::begin_turn(&ctx.db, chat_id, ov, shown).await?;
-    let removed = save_sent(&ctx.db, chat_id, ov, &user_msg_id, user_now, &content_json, agents_asked).await?;
+    let (user_msg, removed) = save_sent(&ctx.db, chat_id, ov, &user_msg_id, user_now, &content_json, agents_asked).await?;
     // A message in an archived chat brings it back. A sub-agent's own chat is left to the chat it works for.
     // `autonomous` marks what a schedule, automation or goal sends; `continues` the app's own carry-on after a limit.
     let by_a_person = !ov.autonomous && !ov.continues && ov.guest.is_none();
-    if !ov.agent_driven && crate::archive::posted(&ctx.db, chat_id, by_a_person).await? {
+    // It is saved: an error from here on would send it again (`from_queue`, the composer's draft).
+    if !ov.agent_driven && crate::archive::posted(&ctx.db, chat_id, by_a_person).await.unwrap_or(false) {
         let _ = sink.app().emit("chats-changed", serde_json::json!({}));
     }
     if let Some((from, ids)) = removed {
@@ -1834,12 +1836,6 @@ async fn run_send(
         sink.emit(chat_id, StreamPayload::AnswerRemoved { ids });
     }
 
-    let user_msg = sqlx::query_as::<_, Message>(&format!(
-        "SELECT {MSG_COLS} FROM messages WHERE id = ?1"
-    ))
-    .bind(&user_msg_id)
-    .fetch_one(&ctx.db)
-    .await?;
     sink.emit(chat_id, StreamPayload::UserMessageSaved { message: &user_msg });
 
     run_turn(ctx, sink, chat_id, ov, cancel).await;
@@ -1862,7 +1858,7 @@ pub async fn sent_before(db: &SqlitePool, chat_id: &str, client_id: &str) -> App
 
 /// Save a sent message and, for an edit sent again, delete what it replaces: all of it or nothing, so an error here always
 /// means nothing was sent. The write lock is taken before the first read; another chat answering would refuse it after.
-/// Returns what was deleted: from when, and which messages.
+/// Returns it as saved, and what was deleted: from when, and which messages.
 async fn save_sent(
     db: &SqlitePool,
     chat_id: &str,
@@ -1871,7 +1867,7 @@ async fn save_sent(
     now: i64,
     content: &str,
     agents_asked: bool,
-) -> AppResult<Option<(i64, Vec<String>)>> {
+) -> AppResult<(Message, Option<(i64, Vec<String>)>)> {
     let mut tx = db.begin_with(crate::db::WRITE).await?;
     let removed = match &ov.replaces {
         Some(id) => Some(crate::commands::chats::remove_from(&mut tx, chat_id, id).await?),
@@ -1893,8 +1889,9 @@ async fn save_sent(
     .await?;
     sqlx::query("UPDATE chats SET updated_at = ?1 WHERE id = ?2").bind(now).bind(chat_id).execute(&mut *tx).await?;
     note_sent(&mut tx, chat_id, ov).await?;
+    let saved = sqlx::query_as::<_, Message>(&format!("SELECT {MSG_COLS} FROM messages WHERE id = ?1")).bind(id).fetch_one(&mut *tx).await?;
     tx.commit().await?;
-    Ok(removed)
+    Ok((saved, removed))
 }
 
 /// Approve the chat's waiting plan when the user's reply reads as approving it
@@ -2780,6 +2777,17 @@ fn cut_off_note(finish_reason: Option<&str>, why: String) -> String {
         .to_string()
 }
 
+/// Arguments that are not JSON are never sent back, repair on or off: a strict gateway refuses the whole request over them,
+/// and every one after it. Such a call is refused, not run; one with no arguments at all runs as it did.
+fn empty_unreadable(calls: &mut [ToolCall], invalid: &mut HashMap<String, String>, finish_reason: Option<&str>) {
+    for tc in calls.iter_mut().filter(|tc| serde_json::from_str::<Value>(&tc.function.arguments).is_err()) {
+        if !std::mem::replace(&mut tc.function.arguments, "{}".into()).trim().is_empty() {
+            let why = format!("The arguments for `{}` were not valid JSON, so it was not run. Send one JSON object.", tc.function.name);
+            invalid.entry(tc.id.clone()).or_insert_with(|| cut_off_note(finish_reason, why));
+        }
+    }
+}
+
 fn corrective_note(failures: &[&(String, String)], tools: &[Tool], shown: &mut std::collections::HashSet<String>) -> Option<String> {
     if failures.is_empty() {
         return None;
@@ -3215,7 +3223,7 @@ async fn run_participant_turn(
     let stopped = cancel.load(Ordering::Relaxed);
     let finished = result.is_ok() && !stopped;
     // Before this returns, never in the detached work below: an automation reads how its turn ended from this line.
-    if !resume::turn_ended(&ctx.db, &turn_id).await {
+    if !resume::turn_ended(&ctx.db, chat_id, &turn_id).await {
         let (kind, label, detail) = match result.as_ref().err() {
             Some(e) => (
                 "turn_error",
@@ -4056,7 +4064,7 @@ async fn run_participant_turn_inner(
         let chat_id_for_emit = chat_id.to_string();
         let persp_for_emit = persp_zone_id.clone();
         let said = partial::Said::default();
-        let _keeper = (!(unattended || agent_driven || sandbox.unattended) && consult_id.is_none()).then(|| {
+        let keeper = (!(unattended || agent_driven || sandbox.unattended) && consult_id.is_none()).then(|| {
             let answer = partial::Answer {
                 message_id: assistant_msg_id.clone(),
                 chat_id: chat_id.to_string(),
@@ -4104,6 +4112,9 @@ async fn run_participant_turn_inner(
         // Silent after it had begun: the same, and the half that came is dropped. The last step has no turn of the loop left.
         if !asked_again && step + 1 < max_steps && agg.error.as_ref() == Some(&quiet.message()) {
             asked_again = true;
+            // Its half must not come back as a message of its own.
+            drop(keeper);
+            partial::done(&ctx.db, &assistant_msg_id).await;
             continue;
         }
         asked_again = false;
@@ -4214,17 +4225,13 @@ async fn run_participant_turn_inner(
                             })),
                         )
                         .await;
-                        // Unparseable arguments are not replayed: strict
-                        // gateways reject the whole request over them. The
-                        // original is in the event above.
-                        if serde_json::from_str::<Value>(&tc.function.arguments).is_err() {
-                            tc.function.arguments = "{}".into();
-                        }
                         invalid_calls.insert(tc.id.clone(), cut_off_note(agg.finish_reason.as_deref(), why));
                     }
                 }
             }
         }
+
+        empty_unreadable(&mut agg.tool_calls, &mut invalid_calls, agg.finish_reason.as_deref());
 
         // An `edit` that names no file (9 Dec bench: an `edits[]` block with
         // no `path`, and none at the top) cannot write anything, but under an
@@ -6084,6 +6091,11 @@ mod cut_off_tests {
     fn a_call_cut_off_at_the_output_limit_says_so() {
         let why = || "not valid JSON".to_string();
         assert_eq!(super::cut_off_note(Some("tool_calls"), why()), "not valid JSON");
+        let call = |id: &str, args: &str| crate::llm::types::ToolCall { id: id.into(), call_type: "function".into(), function: crate::llm::types::FunctionCall { name: "read".into(), arguments: args.into() } };
+        let (mut calls, mut invalid) = ([call("cut", r#"{"path": "a"#), call("none", " "), call("good", r#"{"path":"a"}"#)], std::collections::HashMap::new());
+        super::empty_unreadable(&mut calls, &mut invalid, None);
+        assert_eq!(calls.each_ref().map(|c| c.function.arguments.as_str()), ["{}", "{}", r#"{"path":"a"}"#]);
+        assert_eq!(invalid.keys().collect::<Vec<_>>(), ["cut"]);
         assert_eq!(super::cut_off_note(None, why()), "not valid JSON");
         assert!(super::cut_off_note(Some("length"), why()).contains("output-token limit"));
     }
@@ -6996,7 +7008,8 @@ mod save_sent_tests {
         tokio::time::sleep(std::time::Duration::from_millis(300)).await;
         sqlx::query("INSERT INTO messages (id, chat_id, role, content, created_at) VALUES ('x', 'other', 'assistant', '[]', 5)").execute(&mut *answers).await.unwrap();
         answers.commit().await.unwrap();
-        assert_eq!(save.await.unwrap().unwrap().unwrap().1.len(), 2);
+        let (saved, removed) = save.await.unwrap().unwrap();
+        assert_eq!((saved.id.as_str(), removed.unwrap().1.len()), ("new", 2));
         let left: Vec<String> = sqlx::query_scalar("SELECT id FROM messages WHERE chat_id = 'c'").fetch_all(&db).await.unwrap();
         assert_eq!(left, ["new"]);
         assert_eq!(sqlx::query_scalar::<_, i64>("SELECT updated_at FROM chats WHERE id = 'c'").fetch_one(&db).await.unwrap(), 30);
@@ -7041,7 +7054,7 @@ mod guest_busy_tests {
         sqlx::query("INSERT INTO plans (id, chat_id, zone_id, title, goal, context, steps, status, created_at, updated_at) VALUES ('p', 'c-mid', 'z', 't', 'g', '', '[]', 'approved', 0, 0)").execute(&db).await.unwrap();
         let host = Provider { id: "p".into(), name: "P".into(), base_url: "http://127.0.0.1:1/v1".into(), api_key: None, default_model: None, created_at: 0, max_parallel: None, updated_at: 0 };
         let zone = Zone { tool_config: r#"{"lead": {}}"#.into(), ..quick_zone(&host, "m".into()) };
-        let steer = crate::commands::pending::Pending { id: "s".into(), text: "Shorter, please.".into(), hidden: vec!["SKILL".into()], mode: crate::commands::pending::Mode::Steer, held: false, asks_first: false };
+        let steer = crate::commands::pending::Pending { id: "s".into(), text: "Shorter, please.".into(), hidden: vec!["SKILL".into()], mode: crate::commands::pending::Mode::Steer, held: false, asks_first: false, from_agent: false };
         assert!(asks_lead_itself("c-mid", &zone) && turns_plan(&db, "c-mid", "z").await.is_some());
         assert_eq!(steer_words(&steer, "c-mid"), "Shorter, please.\n\nSKILL");
         let _turn = GuestTurn::enter("c-mid", Some(&GuestRef { id: "g".into(), name: "Gina".into(), icon: None, own_key: None }));

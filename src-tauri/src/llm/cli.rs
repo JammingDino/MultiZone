@@ -206,8 +206,10 @@ struct Translator {
     calls: Vec<(String, String, String)>,
     /// Claude's running usage, for a turn cut before its `result` line.
     usage: Option<Value>,
-    /// Codex's thread id, which names its rollout file (plan limits).
+    /// Codex's thread id, which names its rollout file (plan limits). It is said once, at the start of the run.
     thread: Option<String>,
+    /// Goes on with a run whose earlier steps are booked.
+    resumed: bool,
     /// The message hit the output-token limit while writing a tool call: the
     /// call is cut off, and the CLI will never make it (it retries on its own).
     cut_short: bool,
@@ -497,6 +499,11 @@ impl Translator {
                     if let Some(t) = &self.thread {
                         note_codex_limits(t);
                     }
+                    // The total of every request since the user's message. The steps before this one are booked already, and
+                    // together they are many times what the conversation holds: this one is estimated as they were.
+                    if self.resumed {
+                        return Ok(vec![finish()]);
+                    }
                     let u = &v["usage"];
                     let cached = n(u, "cached_input_tokens");
                     Ok(vec![finish(), usage(n(u, "input_tokens"), cached, n(u, "output_tokens"))])
@@ -548,9 +555,12 @@ struct Call {
     id: String,
     name: String,
     args: Value,
-    tx: Option<tokio::sync::oneshot::Sender<String>>,
-    rx: Option<tokio::sync::oneshot::Receiver<String>>,
+    tx: Option<tokio::sync::oneshot::Sender<Answered>>,
+    rx: Option<tokio::sync::oneshot::Receiver<Answered>>,
 }
+
+/// A tool's result: its text and its pictures (`image_blocks`).
+type Answered = (String, Vec<Value>);
 
 type Calls = std::sync::Arc<std::sync::Mutex<Vec<Call>>>;
 
@@ -558,7 +568,7 @@ type Calls = std::sync::Arc<std::sync::Mutex<Vec<Call>>>;
 /// tool-use id, so the call is matched by name and arguments; by name alone if
 /// the CLI re-serialised the arguments differently. The CLI can call before the
 /// app has read the end of the message that made the call, so this waits.
-async fn claim(calls: &Calls, name: &str, args: &Value) -> Option<tokio::sync::oneshot::Receiver<String>> {
+async fn claim(calls: &Calls, name: &str, args: &Value) -> Option<tokio::sync::oneshot::Receiver<Answered>> {
     for _ in 0..600 {
         if let Ok(mut list) = calls.lock() {
             let open = |c: &&mut Call| c.rx.is_some() && c.name == name;
@@ -589,14 +599,19 @@ async fn rpc(tools: &Value, calls: &Calls, msg: &Value) -> Option<Value> {
             let p = &msg["params"];
             let name = p["name"].as_str().unwrap_or("");
             let args = p.get("arguments").cloned().unwrap_or_else(|| json!({}));
-            let (text, err) = match claim(calls, name, &args).await {
+            let ((text, images), err) = match claim(calls, name, &args).await {
                 Some(rx) => match rx.await {
-                    Ok(text) => (text, false),
-                    Err(_) => ("The app did not run this tool.".to_string(), true),
+                    Ok(answered) => (answered, false),
+                    Err(_) => (("The app did not run this tool.".to_string(), vec![]), true),
                 },
-                None => (format!("No call to {name} is waiting for a result."), true),
+                None => ((format!("No call to {name} is waiting for a result."), vec![]), true),
             };
-            json!({ "content": [{ "type": "text", "text": text }], "isError": err })
+            let mut content = vec![json!({ "type": "text", "text": text })];
+            content.extend(images.iter().map(|i| match &i["source"] {
+                s if s["type"] == "base64" => json!({ "type": "image", "data": s["data"], "mimeType": s["media_type"] }),
+                s => json!({ "type": "text", "text": format!("[a picture you were not sent: {}]", s["url"].as_str().unwrap_or("")) }),
+            }));
+            json!({ "content": content, "isError": err })
         }
         _ => {
             return Some(json!({ "jsonrpc": "2.0", "id": id,
@@ -676,7 +691,9 @@ struct Run {
     /// Bumped on every park, so a stale idle timer leaves a newer run alone.
     gen: u64,
     _server: Option<(String, Server)>,
-    _files: (Option<TempFile>, Option<TempFile>),
+    /// Codex's thread, for the steps after the first.
+    thread: Option<String>,
+    _files: Vec<TempFile>,
 }
 
 impl Run {
@@ -781,9 +798,9 @@ fn run_key(session: &str, cli: Cli, req: &ChatRequest, workdir: Option<&str>) ->
 /// How a request continues a parked run, if it does.
 #[derive(Debug, PartialEq)]
 enum Resume {
-    /// Results for the pending calls, by id. Any system notes the app added
+    /// Results for the pending calls, by id, with their pictures. Any system notes the app added
     /// since (step-budget nudges) ride on the last one.
-    Results(Vec<(String, String)>),
+    Results(Vec<(String, String, Vec<Value>)>),
     /// The next user message and its images, for a Claude run idle between turns.
     User(String, Vec<Value>),
 }
@@ -812,12 +829,12 @@ fn resume_plan(users: &[Vec<u64>], pending: &[String], has_stdin: bool, req: &Ch
         let mut reply = Vec::new();
         for m in &req.messages[last_call + 1..] {
             match m.role.as_str() {
-                "tool" if reply.is_empty() => results.push((m.tool_call_id.clone()?, text(m))),
+                "tool" if reply.is_empty() => results.push((m.tool_call_id.clone()?, text(m), image_blocks(m))),
                 // The app's mid-turn notes (a failed step, a stall, the last
                 // steps) are user messages it marked as notes.
                 "system" => notes.push(text(m)),
                 "user" if is_note(m) => notes.push(text(m)),
-                // A tool result cannot carry images: those take a fresh run.
+                // A reply with images takes a fresh run.
                 "user" if !results.is_empty() && image_blocks(m).is_empty() => reply.push(text(m)),
                 _ => return None,
             }
@@ -875,7 +892,7 @@ fn notes_plan(sent: (usize, u64), req: &ChatRequest) -> Option<Resume> {
 }
 
 /// A message's images as Claude content blocks: a data URL as base64, any
-/// other URL by reference. Codex is sent none (its print mode takes text).
+/// other URL by reference.
 fn image_blocks(m: &ChatMessage) -> Vec<Value> {
     let Some(MessageContent::Parts(parts)) = &m.content else { return Vec::new() };
     parts
@@ -891,9 +908,32 @@ fn image_blocks(m: &ChatMessage) -> Vec<Value> {
         .collect()
 }
 
-/// Every image the user messages of a request carry, in order.
-fn user_images(messages: &[ChatMessage]) -> Vec<Value> {
-    messages.iter().filter(|m| m.role == "user").flat_map(image_blocks).collect()
+/// Every image the user messages and tool results of a request carry, in order.
+fn all_images(messages: &[ChatMessage]) -> Vec<Value> {
+    messages.iter().filter(|m| m.role == "user" || m.role == "tool").flat_map(image_blocks).collect()
+}
+
+/// The images as files for `codex exec --image`, and the addresses of those it can't be given that way.
+fn image_files(images: &[Value], dir: &std::path::Path) -> AppResult<(Vec<TempFile>, Vec<String>)> {
+    use base64::Engine;
+    let (mut files, mut links) = (Vec::new(), Vec::new());
+    for s in images.iter().map(|i| &i["source"]) {
+        if let Some(url) = s["url"].as_str() {
+            links.push(url.to_string());
+            continue;
+        }
+        let Ok(bytes) = base64::engine::general_purpose::STANDARD.decode(s["data"].as_str().unwrap_or("")) else { continue };
+        let ext = match s["media_type"].as_str() {
+            Some("image/jpeg") => "jpg",
+            Some("image/gif") => "gif",
+            Some("image/webp") => "webp",
+            _ => "png",
+        };
+        let file = TempFile(dir.join(format!("multizone-image-{}.{ext}", uuid::Uuid::new_v4())));
+        std::fs::write(&file.0, bytes)?;
+        files.push(file);
+    }
+    Ok((files, links))
 }
 
 /// One user message in Claude's stream-json input: the text, then its images.
@@ -930,9 +970,9 @@ async fn resume(key: &str, cli: Cli, req: &ChatRequest) -> Option<Run> {
     match plan {
         Resume::Results(results) => {
             let mut list = run.calls.lock().ok()?;
-            for (id, text) in results {
+            for (id, text, images) in results {
                 if let Some(tx) = list.iter_mut().find(|c| c.id == id).and_then(|c| c.tx.take()) {
-                    let _ = tx.send(text);
+                    let _ = tx.send((text, images));
                 }
             }
             list.retain(|c| c.tx.is_some() || c.rx.is_some());
@@ -1061,8 +1101,7 @@ async fn spawn(cli: Cli, req: &ChatRequest, workdir: Option<&str>) -> AppResult<
         }
     }
     let dir = std::env::temp_dir();
-    let mut prompt_file = None;
-    let mut mcp_file = None;
+    let mut files = Vec::new();
     let calls: Calls = Default::default();
 
     // The tools this request offers, served to the CLI for the life of the run.
@@ -1110,14 +1149,14 @@ async fn spawn(cli: Cli, req: &ChatRequest, workdir: Option<&str>) -> AppResult<
                 // The app asks for approval itself; Claude Code's own check
                 // would refuse every call in print mode.
                 cmd.arg("--allowedTools=mcp__multizone");
-                mcp_file = Some(TempFile(path));
+                files.push(TempFile(path));
             }
             // A file, not an argument: system prompts outgrow Windows' 32K
             // command line.
             let path = dir.join(format!("multizone-cli-{}.txt", uuid::Uuid::new_v4()));
             std::fs::write(&path, claude_system(system.clone()))?;
             cmd.arg("--system-prompt-file").arg(&path);
-            prompt_file = Some(TempFile(path));
+            files.push(TempFile(path));
             // A tool call waits on the bridge for as long as an approval takes.
             cmd.env("MCP_TOOL_TIMEOUT", BRIDGE_TIMEOUT_MS.to_string());
         }
@@ -1132,6 +1171,17 @@ async fn spawn(cli: Cli, req: &ChatRequest, workdir: Option<&str>) -> AppResult<
             if let Some((url, _)) = &server {
                 cmd.args(["-c", &format!("mcp_servers.multizone.url={}", json!(url))]);
                 cmd.args(["-c", &format!("mcp_servers.multizone.tool_timeout_sec={}", BRIDGE_TIMEOUT_MS / 1000)]);
+            }
+            let (images, links) = image_files(&all_images(&req.messages), &dir)?;
+            for i in &images {
+                // One word: the bare option takes every word after it as a picture.
+                let mut arg = std::ffi::OsString::from("--image=");
+                arg.push(&i.0);
+                cmd.arg(arg);
+            }
+            files.extend(images);
+            if !links.is_empty() {
+                prompt.push_str(&format!("\n\n[Pictures you were not sent, by address: {}]", links.join(", ")));
             }
             cmd.arg("-");
         }
@@ -1169,7 +1219,7 @@ async fn spawn(cli: Cli, req: &ChatRequest, workdir: Option<&str>) -> AppResult<
         // Kept open: the next turn is written to the same process.
         Cli::Claude => {
             // Refused when it exited at once (an option it doesn't know): reading its answer tells why.
-            if stdin.write_all(user_line(&prompt, &user_images(&req.messages)).as_bytes()).await.is_ok() {
+            if stdin.write_all(user_line(&prompt, &all_images(&req.messages)).as_bytes()).await.is_ok() {
                 let _ = stdin.flush().await;
             }
             Some(stdin)
@@ -1203,7 +1253,8 @@ async fn spawn(cli: Cli, req: &ChatRequest, workdir: Option<&str>) -> AppResult<
         sent: (0, 0),
         gen: 0,
         _server: server,
-        _files: (prompt_file, mcp_file),
+        thread: None,
+        _files: files,
     })
 }
 
@@ -1230,7 +1281,8 @@ pub async fn stream(cli: Cli, req: &ChatRequest, session: &str, workdir: Option<
         keep: bool,
         req: ChatRequest,
     }
-    let st = St { run: Some(run), t: Translator::default(), key, keep, req: messages };
+    let t = Translator { thread: run.thread.clone(), resumed: run.sent.0 > 0, ..Default::default() };
+    let st = St { run: Some(run), t, key, keep, req: messages };
     let error = |msg: &str| format!("data: {}\n\n", json!({ "error": { "message": msg } }));
 
     // Dropping the stream (stop button) without parking drops the run, and
@@ -1247,7 +1299,8 @@ pub async fn stream(cli: Cli, req: &ChatRequest, session: &str, workdir: Option<
                             let mut sse: String = chunks.iter().map(|c| format!("data: {c}\n\n")).collect();
                             if st.t.cut || st.t.done {
                                 sse.push_str("data: [DONE]\n\n");
-                                let run = st.run.take()?;
+                                let mut run = st.run.take()?;
+                                run.thread = st.t.thread.clone();
                                 // A call cut off at the output limit is never made: the
                                 // CLI goes on without the app (0.23.3), so the run goes.
                                 if st.t.cut_short {
@@ -1421,17 +1474,17 @@ mod tests {
     fn images_go_to_claude_as_content_blocks() {
         // No images: the line is byte for byte what it always was.
         assert_eq!(
-            user_line("hi", &user_images(&[msg("user", "hi")])),
+            user_line("hi", &all_images(&[msg("user", "hi")])),
             "{\"message\":{\"content\":[{\"text\":\"hi\",\"type\":\"text\"}],\"role\":\"user\"},\"type\":\"user\"}\n"
         );
         let shot = with_image("user", "", "data:image/png;base64,iVBORw0");
         let linked = with_image("user", "and this?", "https://example.com/a.jpg");
-        let line: Value = serde_json::from_str(&user_line("what is this?", &user_images(&[shot.clone(), linked.clone()]))).unwrap();
+        let line: Value = serde_json::from_str(&user_line("what is this?", &all_images(&[shot.clone(), linked.clone()]))).unwrap();
         let content = line["message"]["content"].as_array().unwrap();
         assert_eq!(content[0]["text"], "what is this?", "the text first");
         assert_eq!(content[1], json!({"type": "image", "source": {"type": "base64", "media_type": "image/png", "data": "iVBORw0"}}));
         assert_eq!(content[2], json!({"type": "image", "source": {"type": "url", "url": "https://example.com/a.jpg"}}));
-        assert!(user_images(&[msg("assistant", "x"), with_image("tool", "", "data:image/png;base64,AA")]).is_empty(), "only the user's");
+        assert_eq!(all_images(&[msg("assistant", "x"), with_image("tool", "", "data:image/png;base64,AA")]).len(), 1, "a tool's picture too");
         // An earlier message says its image went to the end; the prompt text is unchanged otherwise.
         let (_, p) = flatten(&[shot.clone(), msg("assistant", "a cat"), msg("user", "name it")]);
         assert!(p.contains("[User]\n\n[1 image from this message, attached at the end]"), "{p}");
@@ -1549,6 +1602,25 @@ mod tests {
         assert_eq!(t.line(Cli::Codex, &fail).unwrap_err(), "usage limit");
     }
 
+    /// Codex's one count covers all its steps, and each was booked as it ended: booked again, a chat looked many times as full.
+    #[test]
+    fn codexs_total_is_not_booked_on_top_of_its_steps() {
+        let mut t = Translator { resumed: true, ..Default::default() };
+        let end = t.line(Cli::Codex, &json!({"type":"turn.completed","usage":{"input_tokens":90000,"output_tokens":9}})).unwrap();
+        assert!(t.done && end.len() == 1 && end[0]["usage"].is_null(), "{end:?}");
+    }
+
+    #[test]
+    fn codex_gets_its_pictures_as_files() {
+        let dir = tempfile::tempdir().unwrap();
+        let shots = [with_image("tool", "", "data:image/jpeg;base64,/9j/"), with_image("user", "", "https://example.com/a.png")];
+        let (files, links) = image_files(&all_images(&shots), dir.path()).unwrap();
+        assert_eq!((files.len(), links), (1, vec!["https://example.com/a.png".to_string()]));
+        assert!(files[0].0.extension().is_some_and(|e| e == "jpg") && std::fs::read(&files[0].0).unwrap() == [0xff, 0xd8, 0xff]);
+        drop(files);
+        assert_eq!(std::fs::read_dir(dir.path()).unwrap().count(), 0, "gone with the run");
+    }
+
     /// Codex says what it is about to do, then the answer; and it reports a dropped connection it is already mending
     /// ("Reconnecting... 1/5") the same way as a failure. Only the end of the turn is the end.
     #[test]
@@ -1658,9 +1730,10 @@ mod tests {
         tokio::time::sleep(std::time::Duration::from_millis(120)).await;
         let (tx, rx) = tokio::sync::oneshot::channel();
         calls.lock().unwrap().push(Call { id: "t1".into(), name: "read_file".into(), args: json!({"path":"a"}), tx: None, rx: Some(rx) });
-        tx.send("contents of a".into()).unwrap();
+        tx.send(("contents of a".into(), image_blocks(&with_image("tool", "", "data:image/png;base64,AA")))).unwrap();
         let reply = pending.await.unwrap().unwrap();
         assert_eq!(reply["result"]["content"][0]["text"], "contents of a");
+        assert_eq!(reply["result"]["content"][1], json!({"type":"image","data":"AA","mimeType":"image/png"}));
         assert_eq!(reply["result"]["isError"], false);
     }
 
@@ -1685,7 +1758,7 @@ mod tests {
         let step = [base.clone(), vec![called.clone(), result.clone(), msg("system", "two steps left")]].concat();
         assert_eq!(
             resume_plan(&users, &pending, true, &req(step)),
-            Some(Resume::Results(vec![("t1".into(), "A\n\n<system_note>\ntwo steps left\n</system_note>".into())])),
+            Some(Resume::Results(vec![("t1".into(), "A\n\n<system_note>\ntwo steps left\n</system_note>".into(), vec![])])),
             "the result, with the nudge riding on it",
         );
         // A note the app adds after a failed step is a user message it marked:
@@ -1694,14 +1767,14 @@ mod tests {
         let failed = [base.clone(), vec![called.clone(), result.clone(), msg("user", "the read failed: fix the path")]].concat();
         assert_eq!(
             resume_plan(&users, &pending, true, &req(failed)),
-            Some(Resume::Results(vec![("t1".into(), "A\n\n<system_note>\nthe read failed: fix the path\n</system_note>".into())])),
+            Some(Resume::Results(vec![("t1".into(), "A\n\n<system_note>\nthe read failed: fix the path\n</system_note>".into(), vec![])])),
         );
         // The turn ended on the call (`ask_user`): the user's answer rides on
         // the result rather than restarting the CLI with the whole transcript.
         let answered = [base.clone(), vec![called.clone(), result.clone(), msg("user", "b, not a")]].concat();
         assert_eq!(
             resume_plan(&users, &pending, true, &req(answered)),
-            Some(Resume::Results(vec![("t1".into(), "A\n\n<user_reply>\nb, not a\n</user_reply>".into())])),
+            Some(Resume::Results(vec![("t1".into(), "A\n\n<user_reply>\nb, not a\n</user_reply>".into(), vec![])])),
         );
         let shown = [base.clone(), vec![called.clone(), result.clone(), with_image("user", "this one", "data:image/png;base64,AA")]].concat();
         assert_eq!(resume_plan(&users, &pending, true, &req(shown)), None, "images take a fresh run");
@@ -1838,7 +1911,7 @@ mod tests {
         let run = Run {
             cli: Cli::Claude, model: "m".into(), tools_sig: tools_sig(&next),
             stdin: child.stdin.take(), lines: BufReader::new(child.stdout.take().unwrap()).lines(), stderr: drained(child.stderr.take()),
-            _tree: None, child, calls, users: Vec::new(), sent: (0, 0), gen: 0, _server: None, _files: (None, None),
+            _tree: None, child, calls, users: Vec::new(), sent: (0, 0), gen: 0, _server: None, thread: None, _files: vec![],
         };
         let key = run_key(session, Cli::Claude, &next, None);
         park(key.clone(), run, &req(base));

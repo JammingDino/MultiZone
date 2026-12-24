@@ -371,7 +371,7 @@ async fn a_chat_run_once_hands_to_asks_until_you_write_to_it() {
     let (yours, once) = (TurnOverride::default(), TurnOverride { asks_first: true, unattended: true, ..Default::default() });
     let asks = |id: &'static str| { let db = db.clone(); async move { restart::asks_first(&db, id).await } };
     // It was busy: the answer waits its turn, over a restart too, and the chat's own turn goes on as it was.
-    let id = pending::push_as("mine", None, "handed".into(), vec![], Mode::Next, restart::turn_asks(&db, "mine", &once, true).await);
+    let id = pending::push_as("mine", None, "handed".into(), vec![], Mode::Next, restart::turn_asks(&db, "mine", &once, true).await, false);
     pending::persist(&db, "mine", &id).await;
     assert!(!asks("mine").await);
     pending::take_all("mine");

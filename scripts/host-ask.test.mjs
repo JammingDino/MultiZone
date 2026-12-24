@@ -74,3 +74,8 @@ test("a page asleep from one answer into the next has what it missed, and the ne
   // The stream ahead of a read keeps what the read hasn't.
   assert.deepEqual(reread(asleep, now, now.messages.slice(0, 1)).msgs.map((m) => m.text), ["What is the plan?", "Draw boxes."]);
 });
+
+test("a think tag the answer talks about is part of it", () => {
+  const s = fromChat({ messages: [{ id: "a", role: "assistant", content: "<think>hm</think>Use the `<think>` tag, then close it." }] });
+  assert.equal(s.msgs[0].text, "Use the `<think>` tag, then close it.");
+});

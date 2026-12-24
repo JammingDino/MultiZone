@@ -20,8 +20,8 @@ export const emptyAsk: HostAsk = { busy: false, notice: "", msgs: [], canEdit: t
 /** Said on the guest's page and on a joined board's panel. */
 export const HOST_LIMIT = "The agent stopped at the host's limit. The host can continue it.";
 
-/** Some models think aloud in their answer; that is never shown. Words still arriving may not have closed it yet. */
-export const stripThink = (t: string) => t.replace(/<think>[\s\S]*?(<\/think>|$)/g, "").trim();
+/** Some models think aloud in their answer; that is never shown (a tag in quotes is one the answer talks about). Words still arriving may not have closed it yet. */
+export const stripThink = (t: string) => t.replace(/(^|[^`"'])<think>[\s\S]*?(<\/think>|$)/g, "$1").trim();
 function textOf(content: unknown): string {
   if (typeof content !== "string") return "";
   try {

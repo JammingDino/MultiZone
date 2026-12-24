@@ -232,11 +232,13 @@ async fn resolve(
         return found(t, "provider");
     }
     if is_private_host(base) {
-        if let Some(t) = from_ollama(http, base, model).await {
-            return (Some(ContextWindow { tokens: t, source: "ollama" }), Some(unix_now()));
+        // Not loaded yet, it said what the model could take: asked again in a minute, when a request may have loaded it with less.
+        let read = |loaded| Some(if loaded { unix_now() } else { unix_now().saturating_sub(kept_for(base) - 60) });
+        if let Some((tokens, loaded)) = from_ollama(http, base, model).await {
+            return (Some(ContextWindow { tokens, source: "ollama" }), read(loaded));
         }
-        if let Some(t) = from_lmstudio(http, base, model).await {
-            return (Some(ContextWindow { tokens: t, source: "lmstudio" }), Some(unix_now()));
+        if let Some((tokens, loaded)) = from_lmstudio(http, base, model).await {
+            return (Some(ContextWindow { tokens, source: "lmstudio" }), read(loaded));
         }
     }
     if let Some(t) = kept_catalog(app_data_dir).and_then(|c| c.find(base, model)) {
@@ -356,7 +358,13 @@ pub(crate) fn host_of(base: &str) -> String {
     authority.split(':').next().unwrap_or(authority).to_lowercase()
 }
 
-async fn from_ollama(http: &reqwest::Client, base: &str, model: &str) -> Option<i64> {
+/// The window, and whether the model is loaded with it (`/api/ps`); otherwise it is what the model could take.
+async fn from_ollama(http: &reqwest::Client, base: &str, model: &str) -> Option<(i64, bool)> {
+    let ps = http.get(format!("{}/api/ps", origin_of(base))).timeout(PROBE_TIMEOUT).send().await.ok()?;
+    let running: Value = if ps.status().is_success() { ps.json().await.unwrap_or_default() } else { Value::Null };
+    if let Some(n) = ollama_loaded(&running, model) {
+        return Some((n, true));
+    }
     let url = format!("{}/api/show", origin_of(base));
     let body: Value = http
         .post(url)
@@ -370,7 +378,15 @@ async fn from_ollama(http: &reqwest::Client, base: &str, model: &str) -> Option<
         .json()
         .await
         .ok()?;
-    ollama_window(&body)
+    Some((ollama_window(&body)?, false))
+}
+
+/// A name without a tag is its `latest`.
+fn ollama_loaded(ps: &Value, model: &str) -> Option<i64> {
+    let whole = |m: &str| if m.contains(':') { m.to_string() } else { format!("{m}:latest") };
+    let running = ps.get("models")?.as_array()?;
+    let ours = running.iter().find(|m| m["name"].as_str().is_some_and(|n| whole(n) == whole(model)))?;
+    positive(&ours["context_length"])
 }
 
 /// A Modelfile `num_ctx` wins over the architecture's ceiling: it is the size
@@ -392,7 +408,7 @@ fn ollama_window(show: &Value) -> Option<i64> {
         .and_then(|(_, v)| positive(v))
 }
 
-async fn from_lmstudio(http: &reqwest::Client, base: &str, model: &str) -> Option<i64> {
+async fn from_lmstudio(http: &reqwest::Client, base: &str, model: &str) -> Option<(i64, bool)> {
     let url = format!("{}/api/v0/models", origin_of(base));
     let body: Value = http
         .get(url)
@@ -410,7 +426,7 @@ async fn from_lmstudio(http: &reqwest::Client, base: &str, model: &str) -> Optio
         .iter()
         .find(|e| e.get("id").and_then(Value::as_str) == Some(model))
         // What it was loaded with is what a request must fit in; the other is what the model could take.
-        .and_then(|e| ["loaded_context_length", "max_context_length"].iter().find_map(|k| e.get(k).and_then(positive)))
+        .and_then(|e| [("loaded_context_length", true), ("max_context_length", false)].iter().find_map(|(k, loaded)| Some((positive(e.get(k)?)?, *loaded))))
 }
 
 // ── 3. The models.dev catalogue ─────────────────────────────────────────────
@@ -741,7 +757,21 @@ mod tests {
         let base = format!("http://{}/v1", l.local_addr().unwrap());
         tokio::spawn(async move { axum::serve(l, app).await });
         let http = reqwest::Client::new();
-        assert_eq!((from_lmstudio(&http, &base, "loaded").await, from_lmstudio(&http, &base, "idle").await), (Some(8192), Some(131072)));
+        assert_eq!((from_lmstudio(&http, &base, "loaded").await, from_lmstudio(&http, &base, "idle").await), (Some((8192, true)), Some((131072, false))));
+    }
+
+    /// Ollama loads a model with 4,096 tokens or so unless told more, whatever it was made for, and drops what doesn't fit without a word.
+    #[tokio::test]
+    async fn ollamas_window_is_the_one_the_model_was_loaded_with() {
+        use axum::routing::{get, post};
+        let ps = json!({"models": [{"name": "qwen3:latest", "model": "qwen3:latest", "context_length": 4096}]});
+        let show = json!({"model_info": {"qwen3.context_length": 262144}});
+        let app = axum::Router::new().route("/api/ps", get(move || async move { axum::Json(ps) })).route("/api/show", post(move || async move { axum::Json(show) }));
+        let l = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let base = format!("http://{}/v1", l.local_addr().unwrap());
+        tokio::spawn(async move { axum::serve(l, app).await });
+        let http = reqwest::Client::new();
+        assert_eq!((from_ollama(&http, &base, "qwen3").await, from_ollama(&http, &base, "qwen3:8b").await), (Some((4096, true)), Some((262144, false))));
     }
 
     #[test]

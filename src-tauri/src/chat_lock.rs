@@ -343,11 +343,20 @@ async fn seal_closed_with(db: &SqlitePool, busy: impl std::future::Future<Output
     for (id, root) in &locked {
         *roots.entry(root.as_str()).or_default() |= busy.contains(id);
     }
-    for (root, busy) in roots {
-        if busy || sessions(|s| s.open_anywhere(root, Instant::now(), backstop())) {
-            continue;
-        }
-        if let Err(e) = seal::seal_root(db, root).await {
+    let shut: HashSet<&str> = roots
+        .into_iter()
+        .filter(|(root, busy)| !busy && !sessions(|s| s.open_anywhere(root, Instant::now(), backstop())))
+        .map(|(root, _)| root)
+        .collect();
+    let Ok(keys) = sqlx::query_as::<_, (String, String)>("SELECT id, lock_public FROM chats WHERE lock_public IS NOT NULL").fetch_all(db).await else { return };
+    let keys: HashMap<String, String> = keys.into_iter().collect();
+    for &root in &shut {
+        let same_key: Vec<&String> = locked
+            .iter()
+            .filter(|(_, r)| r.as_str() != root && shut.contains(r.as_str()) && keys.get(*r) == keys.get(root))
+            .map(|(id, _)| id)
+            .collect();
+        if let Err(e) = seal::seal_root(db, root, &same_key).await {
             tracing::warn!("chat lock: encrypting {root} failed, will retry: {e}");
         }
     }
@@ -650,6 +659,26 @@ pub async fn hand_down(db: &SqlitePool, chat_id: &str) -> crate::error::AppResul
     .bind(chat_id)
     .execute(db)
     .await?;
+    Ok(())
+}
+
+/// `to` is a copy of `from` that hangs under no chat, so it takes the lock `from` is under as its own,
+/// open for whoever is copying. Before any text is copied into it.
+pub async fn copy_lock(db: &SqlitePool, from: &str, to: &str) -> Result<(), sqlx::Error> {
+    let Some(root) = lock_root(db, from).await? else { return Ok(()) };
+    if is_unlocked(&root) {
+        sessions(|s| s.open(&current_holder(), to, Instant::now()));
+    }
+    sqlx::query(
+        "UPDATE chats SET (lock_kind, lock_hash, lock_public, lock_secret, lock_secret_app) =
+                          (SELECT lock_kind, lock_hash, lock_public, lock_secret, lock_secret_app FROM chats WHERE id = ?1)
+          WHERE id = ?2",
+    )
+    .bind(&root)
+    .bind(to)
+    .execute(db)
+    .await?;
+    LOCK_GEN.fetch_add(1, Ordering::Relaxed);
     Ok(())
 }
 
@@ -1283,6 +1312,20 @@ mod tests {
     }
 
     #[tokio::test]
+    async fn a_copy_that_hangs_under_nothing_takes_the_lock_with_it() {
+        let db = pool().await;
+        sqlx::query("INSERT INTO chats (id, title, parent_chat_id, lock_kind, lock_hash, created_at, updated_at) VALUES ('cp-src', 'x', NULL, 'chat', 'h', 0, 0), ('cp-under', 'x', 'cp-src', NULL, NULL, 0, 0), ('cp-1', 'x', NULL, NULL, NULL, 0, 0), ('cp-2', 'x', NULL, NULL, NULL, 0, 0), ('cp-3', 'x', NULL, NULL, NULL, 0, 0)").execute(&db).await.unwrap();
+        copy_lock(&db, "cp-under", "cp-1").await.unwrap();
+        assert_eq!(lock_root(&db, "cp-1").await.unwrap().as_deref(), Some("cp-1"), "even from a chat under the lock");
+        assert!(!is_unlocked("cp-1"));
+        tests_support::open_session("cp-src");
+        copy_lock(&db, "cp-under", "cp-2").await.unwrap();
+        assert!(is_unlocked("cp-2"), "open for whoever had it open");
+        copy_lock(&db, "b", "cp-3").await.unwrap();
+        assert_eq!(lock_root(&db, "cp-3").await.unwrap(), None);
+    }
+
+    #[tokio::test]
     async fn deleting_a_closed_locked_chat_needs_its_password_and_never_takes_the_token() {
         let db = pool().await;
         sqlx::query("INSERT INTO chats (id, title, lock_kind, lock_hash, created_at, updated_at) VALUES ('del-locked', 't', 'chat', ?1, 0, 0)")
@@ -1862,6 +1905,32 @@ mod tests {
         // parent's key would strand it: refused.
         assert!(lock_as_asked(&db, "shr-sub", Some("x".into())).await.is_err());
         assert!(lock_with_app_password(&db, "shr-sub").await.is_err());
+        let _ = std::fs::remove_dir_all(dir);
+    }
+
+    /// A standalone copy of a locked chat uses its files: encrypted once both are closed, and back when either opens.
+    #[tokio::test]
+    async fn files_a_locked_chat_shares_with_its_copy_are_encrypted_too() {
+        let (db, dir) = enc_pool("dup").await;
+        set_app_password(&db, None, Some("app-pw".into())).await.unwrap();
+        lock_with_app_password(&db, "dup").await.unwrap();
+        sqlx::query("INSERT INTO chats (id, title, created_at, updated_at) VALUES ('dup-copy', 'x', 0, 0)").execute(&db).await.unwrap();
+        copy_lock(&db, "dup", "dup-copy").await.unwrap();
+        let file = dir.join("notes.txt");
+        sqlx::query("INSERT INTO attachments (id, chat_id, file_name, file_type, storage_path, created_at) VALUES ('att-dup', 'dup-copy', 'n', 'text', ?1, 0)")
+            .bind(file.to_string_lossy().to_string()).execute(&db).await.unwrap();
+        let clear = || std::fs::read(&file).unwrap() == format!("{SECRET_WORD} notes").as_bytes();
+        seal_closed(&db, &HashSet::from(["dup-copy".to_string()])).await;
+        assert!(clear(), "the copy is still at work with it");
+        for id in ["dup", "dup-copy"] {
+            seal_closed(&db, &HashSet::new()).await;
+            assert!(!clear());
+            assert!(unlock_as(&db, &Holder::Window, id, "app-pw").await.unwrap());
+            assert!(clear(), "opened by {id}");
+            seal_closed(&db, &HashSet::new()).await;
+            assert!(clear(), "{id} has it open");
+            close_everywhere(id);
+        }
         let _ = std::fs::remove_dir_all(dir);
     }
 

@@ -763,6 +763,10 @@ pub async fn branch_chat(
     .execute(&state.db)
     .await?;
 
+    if standalone {
+        crate::chat_lock::copy_lock(&state.db, &chat_id, &new_id).await?;
+    }
+
     // Messages and their attachments, up to the cut this scope decided on.
     let id_map = copy_messages_and_attachments(&state.db, &chat_id, &new_id, copy_through_ts).await?;
 
@@ -824,6 +828,17 @@ async fn copy_messages_and_attachments(
 ) -> AppResult<std::collections::HashMap<String, String>> {
     // A chat that asks first (Run once) is copied with that: the copy's last turn can be made again as it stands.
     sqlx::query("INSERT OR IGNORE INTO asks_first (chat_id, lasts) SELECT ?2, lasts FROM asks_first WHERE chat_id = ?1").bind(src).bind(dst).execute(db).await?;
+    // And with what decides how it works: a one-off helper's own tools and folder, plan mode, its context limit, the zones it may ask.
+    sqlx::query(
+        "UPDATE chats SET (agent_spec, work_dir, plan_mode, plan_entry, rolling_context_tokens) =
+                          (SELECT agent_spec, work_dir, plan_mode, plan_entry, rolling_context_tokens FROM chats WHERE id = ?1)
+          WHERE id = ?2",
+    )
+    .bind(src)
+    .bind(dst)
+    .execute(db)
+    .await?;
+    sqlx::query("INSERT OR IGNORE INTO chat_subagents (chat_id, zone_id) SELECT ?2, zone_id FROM chat_subagents WHERE chat_id = ?1").bind(src).bind(dst).execute(db).await?;
     // Copy messages up to and including the pivot. Each gets a fresh primary key;
     // tool_call_id is the model-supplied id (not a row PK) so copying it verbatim
     // keeps tool calls matched within the branch. Map old→new ids for attachments.
@@ -1007,11 +1022,17 @@ pub(crate) async fn sent_at(db: &mut sqlx::SqliteConnection, chat_id: &str, mess
 
 /// Delete a message and all after it in its chat: when it was sent, and the ids that went.
 pub(crate) async fn remove_from(db: &mut sqlx::SqliteConnection, chat_id: &str, message_id: &str) -> AppResult<(i64, Vec<String>)> {
-    let ts = sent_at(db, chat_id, message_id).await?;
+    let ts = sent_at(&mut *db, chat_id, message_id).await?;
     let ids = sqlx::query_scalar("DELETE FROM messages WHERE chat_id = ?1 AND created_at >= ?2 RETURNING id")
         .bind(chat_id)
         .bind(ts)
-        .fetch_all(db)
+        .fetch_all(&mut *db)
+        .await?;
+    // A summary that stands in for any of them still tells the model what they said.
+    sqlx::query("UPDATE chats SET context_summary = NULL, context_summary_through = NULL WHERE id = ?1 AND context_summary_through >= ?2")
+        .bind(chat_id)
+        .bind(ts)
+        .execute(db)
         .await?;
     Ok((ts, ids))
 }
@@ -1059,10 +1080,17 @@ pub async fn delete_participant_messages(
 
 /// [`delete_participant_messages`], and what per-participant regenerate starts with: the ids it deleted.
 pub async fn remove_answer(db: &sqlx::SqlitePool, chat_id: &str, zone_id: Option<&str>) -> AppResult<Vec<String>> {
+    // A message steered into a running turn starts no round: a side-by-side answer may have been saved before it.
     let last_user_ts: Option<i64> = sqlx::query_scalar(
-        "SELECT created_at FROM messages WHERE chat_id = ?1 AND role = 'user' ORDER BY created_at DESC LIMIT 1",
+        "SELECT created_at FROM messages m WHERE chat_id = ?1 AND role = 'user'
+           AND (?2 IS NULL OR NOT EXISTS (
+             SELECT 1 FROM session_events s JOIN session_events e ON e.chat_id = s.chat_id AND e.turn_id = s.turn_id
+              WHERE s.chat_id = ?1 AND s.zone_id IS NULL AND s.kind = 'turn_start' AND s.created_at < m.created_at
+                AND e.kind IN ('turn_end', 'cancelled', 'turn_error', 'spend_limit') AND e.created_at > m.created_at))
+         ORDER BY created_at DESC LIMIT 1",
     )
     .bind(chat_id)
+    .bind(zone_id)
     .fetch_optional(db)
     .await?;
     let Some(ts) = last_user_ts else { return Ok(vec![]); };
@@ -2030,6 +2058,53 @@ mod fork_tests {
         assert_eq!(left().await, ["m1", "m2", "m3"]);
         remove_from(&mut *pool.acquire().await.unwrap(), "a", "m2").await.unwrap();
         assert_eq!(left().await, ["m1"]);
+    }
+
+    #[tokio::test]
+    async fn deleting_what_a_summary_stands_for_deletes_the_summary() {
+        let pool = pool().await;
+        chat(&pool, "a", None, None).await;
+        for (id, ts) in [("m1", 1), ("m2", 2), ("m3", 3)] { msg(&pool, id, "a", ts).await; }
+        sqlx::query("UPDATE chats SET context_summary = 'm1 and m2 said', context_summary_through = 2").execute(&pool).await.unwrap();
+        let summary = || async { sqlx::query_scalar::<_, Option<String>>("SELECT context_summary FROM chats").fetch_one(&pool).await.unwrap() };
+        remove_from(&mut *pool.acquire().await.unwrap(), "a", "m3").await.unwrap();
+        assert!(summary().await.is_some(), "it says nothing of m3");
+        remove_from(&mut *pool.acquire().await.unwrap(), "a", "m2").await.unwrap();
+        assert_eq!(summary().await, None);
+    }
+
+    /// A message steered into the turn came after the other zone's answer: asked again, that answer stayed beside the new one.
+    #[tokio::test]
+    async fn an_answer_given_before_a_steered_message_is_replaced_too() {
+        let pool = pool().await;
+        chat(&pool, "a", None, None).await;
+        for (id, ts) in [("q0", 1), ("q1", 10), ("steer", 30)] { msg(&pool, id, "a", ts).await; }
+        sqlx::query("INSERT INTO zones (id, name, model, created_at, updated_at) VALUES ('z', 'Z', 'm', 0, 0)").execute(&pool).await.unwrap();
+        for (id, ts) in [("old", 5), ("beside", 20)] {
+            sqlx::query("INSERT INTO messages (id, chat_id, role, content, zone_id, created_at) VALUES (?1, 'a', 'assistant', '[]', 'z', ?2)")
+                .bind(id).bind(ts).execute(&pool).await.unwrap();
+        }
+        for (kind, ts) in [("turn_start", 11), ("turn_end", 40)] {
+            sqlx::query("INSERT INTO session_events (id, chat_id, turn_id, kind, label, created_at) VALUES (?1, 'a', 't1', ?1, '', ?2)")
+                .bind(kind).bind(ts).execute(&pool).await.unwrap();
+        }
+        assert_eq!(remove_answer(&pool, "a", Some("z")).await.unwrap(), ["beside"], "this round's, not the one before");
+    }
+
+    #[tokio::test]
+    async fn a_copied_chat_works_the_way_its_source_did() {
+        let pool = pool().await;
+        chat(&pool, "src", None, None).await;
+        chat(&pool, "dst", None, None).await;
+        sqlx::query("INSERT INTO zones (id, name, model, created_at, updated_at) VALUES ('z', 'Z', 'm', 0, 0)").execute(&pool).await.unwrap();
+        sqlx::query("INSERT INTO chat_subagents (chat_id, zone_id) VALUES ('src', 'z')").execute(&pool).await.unwrap();
+        sqlx::query("UPDATE chats SET agent_spec = '{}', work_dir = '/copy', plan_mode = 1, plan_entry = 'manual', rolling_context_tokens = 9 WHERE id = 'src'").execute(&pool).await.unwrap();
+        copy_messages_and_attachments(&pool, "src", "dst", i64::MAX).await.unwrap();
+        let got: (Option<String>, Option<String>, bool, Option<String>, Option<i64>) =
+            sqlx::query_as("SELECT agent_spec, work_dir, plan_mode, plan_entry, rolling_context_tokens FROM chats WHERE id = 'dst'").fetch_one(&pool).await.unwrap();
+        assert_eq!(got, (Some("{}".into()), Some("/copy".into()), true, Some("manual".into()), Some(9)));
+        let asked: i64 = sqlx::query_scalar("SELECT COUNT(*) FROM chat_subagents WHERE chat_id = 'dst'").fetch_one(&pool).await.unwrap();
+        assert_eq!(asked, 1);
     }
 
     #[tokio::test]

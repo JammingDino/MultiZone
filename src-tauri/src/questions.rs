@@ -25,6 +25,8 @@ pub enum Reply {
 
 struct Pending {
     chat_id: String,
+    /// The zone that asks, when it answers beside the chat's own.
+    zone_id: Option<String>,
     questions: Value,
     requested_at: i64,
     tx: oneshot::Sender<Reply>,
@@ -37,6 +39,7 @@ static GATE: LazyLock<Mutex<HashMap<String, Pending>>> = LazyLock::new(Default::
 pub struct PendingQuestion {
     pub id: String,
     pub chat_id: String,
+    pub zone_id: Option<String>,
     pub questions: Value,
     pub requested_at: i64,
 }
@@ -47,14 +50,14 @@ pub fn skipped_result(why: &str) -> String {
 }
 
 /// Register a question and hand back its id and the channel its answer arrives on.
-pub fn open(chat_id: &str, questions: Value) -> (String, oneshot::Receiver<Reply>) {
+pub fn open(chat_id: &str, zone_id: Option<&str>, questions: Value) -> (String, oneshot::Receiver<Reply>) {
     let (tx, rx) = oneshot::channel();
     let id = crate::commands::new_id();
     let mut gate = GATE.lock().unwrap();
     gate.retain(|_, p| !p.tx.is_closed()); // a turn dropped before it could close its question must not leave it here for good
     gate.insert(
         id.clone(),
-        Pending { chat_id: chat_id.to_string(), questions, requested_at: crate::commands::now_ts(), tx },
+        Pending { chat_id: chat_id.to_string(), zone_id: zone_id.map(str::to_string), questions, requested_at: crate::commands::now_ts(), tx },
     );
     drop(gate);
     (id, rx)
@@ -71,7 +74,7 @@ pub fn pending(chat_id: Option<&str>) -> Vec<PendingQuestion> {
     let mut out: Vec<PendingQuestion> = gate
         .iter()
         .filter(|(_, p)| chat_id.map_or(true, |c| p.chat_id == c))
-        .map(|(id, p)| PendingQuestion { id: id.clone(), chat_id: p.chat_id.clone(), questions: p.questions.clone(), requested_at: p.requested_at })
+        .map(|(id, p)| PendingQuestion { id: id.clone(), chat_id: p.chat_id.clone(), zone_id: p.zone_id.clone(), questions: p.questions.clone(), requested_at: p.requested_at })
         .collect();
     out.sort_by_key(|q| q.requested_at);
     out
@@ -132,7 +135,7 @@ mod tests {
     #[tokio::test]
     async fn the_answer_resumes_the_waiting_call() {
         let qs = json!([{ "question": "Which?", "options": ["A", "B"] }]);
-        let (id, rx) = open("chat-q1", qs.clone());
+        let (id, rx) = open("chat-q1", None, qs.clone());
         assert_eq!(pending(Some("chat-q1")).len(), 1);
         let waiter = tokio::spawn(async move { rx.await });
         assert_eq!(answer(&id, vec![json!("B")], false).as_deref(), Some("chat-q1"));
@@ -145,10 +148,10 @@ mod tests {
 
     #[tokio::test]
     async fn skip_and_stop_say_decide_yourself() {
-        let (id, rx) = open("chat-q2", json!([]));
+        let (id, rx) = open("chat-q2", None, json!([]));
         answer(&id, vec![], true);
         assert!(matches!(rx.await, Ok(Reply::Skipped)));
-        let (_id, rx) = open("chat-q3", json!([]));
+        let (_id, rx) = open("chat-q3", None, json!([]));
         cancel_chats(&["chat-q3".to_string()]);
         assert!(matches!(rx.await, Ok(Reply::Skipped)));
         assert!(skipped_result("Nobody is at the window.").contains("Decide yourself"));
@@ -156,9 +159,9 @@ mod tests {
 
     #[test]
     fn a_question_whose_turn_vanished_is_swept_by_the_next_one() {
-        let (id, rx) = open("chat-q4", json!([]));
+        let (id, rx) = open("chat-q4", None, json!([]));
         drop(rx); // the turn was dropped without closing it
-        let (_id2, _rx2) = open("chat-q5", json!([]));
+        let (_id2, _rx2) = open("chat-q5", None, json!([]));
         assert!(!GATE.lock().unwrap().contains_key(&id));
     }
 

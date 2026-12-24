@@ -146,7 +146,10 @@ impl InlineThinkParser {
 
         loop {
             if !self.in_think {
-                if let Some(pos) = self.pending.find(OPEN) {
+                // Thinking comes before the answer. Once that has begun, a `<think>` is one the answer talks about.
+                let begun = !agg.content.trim_start().is_empty();
+                let tag = self.pending.find(OPEN).filter(|&at| !begun && self.pending[..at].trim().is_empty());
+                if let Some(pos) = tag {
                     if pos > 0 {
                         let before = self.pending[..pos].to_string();
                         agg.content.push_str(&before);
@@ -157,7 +160,7 @@ impl InlineThinkParser {
                 } else {
                     // Emit all but the last (tag_len - 1) bytes — they might be
                     // the start of a tag that spans chunk boundaries.
-                    let (out, rest) = split_safe(&self.pending, OPEN.len() - 1);
+                    let (out, rest) = split_safe(&self.pending, if begun { 0 } else { OPEN.len() - 1 });
                     if !out.is_empty() {
                         let (emit, rest) = (out.to_string(), rest.to_string());
                         agg.content.push_str(&emit);
@@ -383,7 +386,7 @@ where
                             continue;
                         }
                     },
-                    None => match serde_json::from_str::<StreamChunk>(&data) {
+                    None => match crate::llm::types::lenient::<StreamChunk>(&data) {
                         Ok(c) => vec![c],
                         Err(e) => {
                             // Skipping the chunk is right — one unparsable frame
@@ -655,6 +658,31 @@ mod tests {
         let body: String = said.iter().map(|t| chunk(t)).collect::<String>() + "data: [DONE]\n\n";
         let agg = answer("text/event-stream", &body, true).await;
         assert_eq!((agg.reasoning.as_str(), agg.content.as_str()), ("réfléchir 日本語", "Il a mangé à Québec, déjà 日本語のテキスト🙂🙂"));
+    }
+
+    #[tokio::test]
+    async fn a_think_tag_the_answer_talks_about_is_part_of_it() {
+        for said in [vec!["<think>hm</think>", "Wrap it in `<thi", "nk>` first."], vec!["\n<think>hm</think>Wrap it in `<think>` first."]] {
+            let body: String = said.iter().map(|t| chunk(t)).collect::<String>() + "data: [DONE]\n\n";
+            let agg = answer("text/event-stream", &body, true).await;
+            assert_eq!((agg.reasoning.as_str(), agg.content.trim()), ("hm", "Wrap it in `<think>` first."));
+        }
+    }
+
+    /// Mistral's reasoning models send lists; some servers send null counts, and arguments as the object they are.
+    #[tokio::test]
+    async fn frames_shaped_another_way_lose_nothing() {
+        let frames = [
+            r#"{"choices":[{"index":0,"delta":{"role":"assistant","content":[{"type":"thinking","thinking":[{"type":"text","text":"17 times 23"}]}]}}]}"#,
+            r#"{"choices":[{"index":0,"delta":{"content":[{"type":"thinking","thinking":[{"type":"text","text":" is 391."}]},{"type":"text","text":"It is "}]}}]}"#,
+            r#"{"choices":[{"index":0,"delta":{"content":"391."}}],"usage":{"prompt_tokens":null,"completion_tokens":null}}"#,
+            r#"{"choices":[{"index":0,"delta":{"tool_calls":[{"index":0,"id":"a","function":{"name":"read","arguments":{"path":"a.txt"}}}]},"finish_reason":"tool_calls"}],"usage":{"prompt_tokens":7,"completion_tokens":null}}"#,
+        ];
+        let body: String = frames.iter().map(|f| format!("data: {f}\n\n")).collect::<String>() + "data: [DONE]\n\n";
+        let agg = answer("text/event-stream", &body, false).await;
+        assert_eq!((agg.reasoning.as_str(), agg.content.as_str()), ("17 times 23 is 391.", "It is 391."));
+        assert_eq!(agg.tool_calls[0].function.arguments, r#"{"path":"a.txt"}"#);
+        assert_eq!(agg.usage.unwrap().prompt_tokens, 7);
     }
 
     #[tokio::test]

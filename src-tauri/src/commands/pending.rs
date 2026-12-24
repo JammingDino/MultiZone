@@ -57,6 +57,9 @@ pub struct Pending {
     /// Run once's work (`triggers::restart::turn_asks`): the turn it starts asks before what has an effect.
     #[serde(skip)]
     pub asks_first: bool,
+    /// An agent sent it (a sub-agent's lead), so the turn it starts is no person's.
+    #[serde(skip)]
+    pub from_agent: bool,
 }
 
 static QUEUES: OnceLock<Mutex<HashMap<String, Vec<Pending>>>> = OnceLock::new();
@@ -65,19 +68,36 @@ fn queues() -> &'static Mutex<HashMap<String, Vec<Pending>>> {
     QUEUES.get_or_init(|| Mutex::new(HashMap::new()))
 }
 
-/// Add a message to a chat's queue. Returns its id.
+/// Add your own message to a chat's queue. Returns its id.
+#[cfg(test)]
 pub fn push(chat_id: &str, id: Option<String>, text: String, hidden: Vec<String>, mode: Mode) -> String {
-    push_as(chat_id, id, text, hidden, mode, false)
+    push_as(chat_id, id, text, hidden, mode, false, false)
 }
 
-/// [`push`], saying whether it is Run once's work.
-pub fn push_as(chat_id: &str, id: Option<String>, text: String, hidden: Vec<String>, mode: Mode, asks_first: bool) -> String {
+/// [`push`], saying whether it is Run once's work and whether an agent sent it.
+pub fn push_as(chat_id: &str, id: Option<String>, text: String, hidden: Vec<String>, mode: Mode, asks_first: bool, from_agent: bool) -> String {
     let id = crate::commands::id_or_new(id);
     let mut map = queues().lock().unwrap();
     map.entry(chat_id.to_string())
         .or_default()
-        .push(Pending { id: id.clone(), text, hidden, mode, held: false, asks_first });
+        .push(Pending { id: id.clone(), text, hidden, mode, held: false, asks_first, from_agent });
     id
+}
+
+/// [`push_as`] behind the chat's running turn; `None` when none is running. The turn's end takes the chat out of `streams`
+/// and then empties the queue, so with `streams` locked across the look and the push nothing is left with no turn to send it.
+pub async fn push_if_running(
+    streams: &tokio::sync::RwLock<HashMap<String, std::sync::Arc<std::sync::atomic::AtomicBool>>>,
+    chat_id: &str,
+    id: Option<String>,
+    text: String,
+    hidden: Vec<String>,
+    mode: Mode,
+    asks_first: bool,
+    from_agent: bool,
+) -> Option<String> {
+    let running = streams.read().await;
+    running.contains_key(chat_id).then(|| push_as(chat_id, id, text, hidden, mode, asks_first, from_agent))
 }
 
 /// One chat's queued and held messages, in order.
@@ -171,7 +191,7 @@ pub async fn restore(db: &SqlitePool) {
             continue;
         }
         let mode = if mode == "steer" { Mode::Steer } else { Mode::Next };
-        list.push(Pending { id, text, hidden: serde_json::from_str(&hidden).unwrap_or_default(), mode, held: true, asks_first });
+        list.push(Pending { id, text, hidden: serde_json::from_str(&hidden).unwrap_or_default(), mode, held: true, asks_first, from_agent: false });
     }
 }
 
@@ -217,10 +237,10 @@ pub fn put_back(chat_id: &str, queued: Vec<Pending>) {
     queues().lock().unwrap().entry(chat_id.to_string()).or_default().splice(0..0, queued);
 }
 
-/// Keep what a failed or stopped turn left behind, for the user to send or discard.
+/// Keep what a failed or stopped turn left behind, for the user to send or discard: sent, it is theirs.
 pub fn hold(chat_id: &str, queued: Vec<Pending>) {
     let mut map = queues().lock().unwrap();
-    map.entry(chat_id.to_string()).or_default().extend(queued.into_iter().map(|p| Pending { held: true, ..p }));
+    map.entry(chat_id.to_string()).or_default().extend(queued.into_iter().map(|p| Pending { held: true, from_agent: false, ..p }));
 }
 
 /// Drop one queued message before it is delivered (the ✕ on its chip).
@@ -254,29 +274,29 @@ pub async fn queue_chat_message(
     hidden: Option<Vec<String>>,
     mode: Mode,
 ) -> AppResult<serde_json::Value> {
-    let running = state.active_streams.read().await.contains_key(&chat_id);
-    if !running {
+    let Some(id) = push_if_running(&state.active_streams, &chat_id, id, text.clone(), hidden.unwrap_or_default(), mode, false, false).await else {
         return Ok(serde_json::json!({ "running": false, "id": serde_json::Value::Null }));
-    }
-    let id = push(&chat_id, id, text.clone(), hidden.unwrap_or_default(), mode);
+    };
     persist(&state.db, &chat_id, &id).await;
     // Every window and the phone show the chip, not only the one that typed it.
-    StreamSink::tauri(app).emit(&chat_id, StreamPayload::PendingQueued { id: id.clone(), text });
+    StreamSink::tauri(app).emit(&chat_id, StreamPayload::PendingQueued { id: id.clone(), text, mode });
     Ok(serde_json::json!({ "running": true, "id": id }))
 }
 
 /// Queued `next` messages as one turn's input: their text joined, then every
 /// hidden part they carried.
 pub fn as_parts(queued: &[Pending]) -> Vec<InputPart> {
-    let text = queued.iter().map(|p| p.text.as_str()).collect::<Vec<_>>().join("\n\n");
+    let text = queued.iter().map(|p| p.text.as_str()).filter(|t| !t.is_empty()).collect::<Vec<_>>().join("\n\n");
     let hidden = queued.iter().flat_map(|p| p.hidden.iter().cloned()).map(|text| InputPart::HiddenText { text });
-    std::iter::once(InputPart::Text { text }).chain(hidden).collect()
+    // Hidden parts alone (the app's own line) stay that: an empty text would show as an empty message.
+    (!text.is_empty()).then_some(InputPart::Text { text }).into_iter().chain(hidden).collect()
 }
 
-/// How the turn that sends them runs: as your own message, unless one of them is Run once's work.
+/// How the turn that sends them runs: as your own message, unless one of them is Run once's work or agents sent them all.
 pub fn turn_of(queued: &[Pending]) -> crate::commands::messages::TurnOverride {
     crate::commands::messages::TurnOverride {
         asks_first: queued.iter().any(|p| p.asks_first),
+        agent_driven: !queued.is_empty() && queued.iter().all(|p| p.from_agent),
         from_queue: queued.to_vec(),
         ..Default::default()
     }
@@ -372,13 +392,53 @@ mod tests {
     #[test]
     fn queued_messages_keep_their_hidden_skill_parts() {
         let q = vec![
-            Pending { id: "a".into(), text: "one /review".into(), hidden: vec!["skill: review".into()], mode: Mode::Next, held: false, asks_first: false },
-            Pending { id: "b".into(), text: "two".into(), hidden: vec![], mode: Mode::Next, held: false, asks_first: false },
+            Pending { id: "a".into(), text: "one /review".into(), hidden: vec!["skill: review".into()], mode: Mode::Next, held: false, asks_first: false, from_agent: false },
+            Pending { id: "b".into(), text: "two".into(), hidden: vec![], mode: Mode::Next, held: false, asks_first: false, from_agent: false },
         ];
         let parts = as_parts(&q);
         assert!(matches!(&parts[0], InputPart::Text { text } if text == "one /review\n\ntwo"));
         assert!(matches!(&parts[1], InputPart::HiddenText { text } if text == "skill: review"));
         assert_eq!(parts.len(), 2);
+    }
+
+    /// The turn's end takes the chat out and then empties its queue. A message that saw it running, and was put in the queue
+    /// after that, was never sent. The queue held here is the pause between the look and the push.
+    #[tokio::test(flavor = "multi_thread")]
+    async fn a_turn_cannot_end_between_the_look_and_the_push() {
+        let chat = format!("chat-{}", new_id());
+        let streams = std::sync::Arc::new(tokio::sync::RwLock::new(HashMap::from([(chat.clone(), Default::default())])));
+        let send = |streams: std::sync::Arc<tokio::sync::RwLock<_>>, chat: String| tokio::spawn(async move { push_if_running(&streams, &chat, None, "hi".into(), vec![], Mode::Next, false, false).await });
+        let queue = queues().lock().unwrap();
+        let sent = send(streams.clone(), chat.clone());
+        std::thread::sleep(std::time::Duration::from_millis(200));
+        let could_end = streams.try_write().is_ok();
+        drop(queue);
+        assert!(!could_end);
+        assert!(sent.await.unwrap().is_some());
+        streams.write().await.remove(&chat);
+        assert_eq!(take_all(&chat).len(), 1, "the turn's end finds it");
+        assert_eq!(send(streams, chat.clone()).await.unwrap(), None);
+        assert!(list(&chat).is_empty(), "nothing is left to send it");
+    }
+
+    #[test]
+    fn hidden_text_alone_is_queued_as_it_was_sent() {
+        let line = Pending { id: "a".into(), text: "".into(), hidden: vec!["The plan was approved".into()], mode: Mode::Next, held: false, asks_first: false, from_agent: false };
+        assert!(matches!(&as_parts(std::slice::from_ref(&line))[..], [InputPart::HiddenText { .. }]), "no empty message above it");
+        let words = Pending { text: "go".into(), hidden: vec![], ..line.clone() };
+        assert!(matches!(&as_parts(&[line, words])[0], InputPart::Text { text } if text == "go"));
+    }
+
+    #[test]
+    fn a_leads_late_message_starts_a_turn_nobody_sits_at() {
+        let chat = format!("chat-{}", new_id());
+        push_as(&chat, None, "from the lead".into(), vec![], Mode::Steer, false, true);
+        let left = take_all(&chat);
+        assert!(turn_of(&left).agent_driven);
+        push(&chat, None, "mine".into(), vec![], Mode::Next);
+        assert!(!turn_of(&[left[0].clone(), take_all(&chat).remove(0)]).agent_driven, "you are there");
+        hold(&chat, left);
+        assert!(!turn_of(&list(&chat)).agent_driven, "Send now is yours");
     }
 
     async fn db() -> SqlitePool {
