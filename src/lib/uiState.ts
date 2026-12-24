@@ -197,9 +197,3 @@ export function usePersistentValue(key: string): [unknown, (v: unknown) => void]
   return [useUi(key), useCallback((v: unknown) => setUi(key, v), [key])];
 }
 
-/** A stored number (a panel's width), or undefined. */
-export function usePersistentNumber(key: string): number | undefined {
-  const raw = useUi(key);
-  const n = typeof raw === "number" ? raw : typeof raw === "string" ? Number(raw) : NaN;
-  return Number.isFinite(n) ? n : undefined;
-}
