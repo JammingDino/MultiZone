@@ -46,6 +46,8 @@ const UNLOCKED: &str = "unlocked";
 /// On the phone, the origin of rows written from the computer.
 pub const COMPUTER: &str = "computer";
 const PAGE: i64 = 500;
+/// How long the computer has for one answer, a whole board on a slow network included.
+const WAIT: std::time::Duration = std::time::Duration::from_secs(if cfg!(test) { 2 } else { 600 });
 /// A page ends once its rows weigh this much, so a few big boards don't make one answer of hundreds of MB.
 const PAGE_BYTES: usize = 16 << 20;
 
@@ -942,7 +944,7 @@ impl Peer {
     async fn pull(&self, since: i64, me: &str, chat: Option<&str>) -> AppResult<Page> {
         match self {
             Peer::Http { base, token, http } => {
-                let mut req = http.get(format!("{base}/api/sync/changes")).bearer_auth(token);
+                let mut req = http.get(format!("{base}/api/sync/changes")).timeout(WAIT).bearer_auth(token);
                 req = match chat {
                     Some(c) => req.query(&[("chat", c)]),
                     None => req.query(&[("since", since.to_string()), ("exclude", me.into()), ("limit", PAGE.to_string())]),
@@ -965,7 +967,7 @@ impl Peer {
     async fn marks(&self) -> AppResult<Vec<Change>> {
         match self {
             Peer::Http { base, token, http } => {
-                let res = http.get(format!("{base}/api/sync/changes")).query(&[("marks", "1")]).bearer_auth(token).send().await?;
+                let res = http.get(format!("{base}/api/sync/changes")).query(&[("marks", "1")]).timeout(WAIT).bearer_auth(token).send().await?;
                 if !res.status().is_success() {
                     return Err(AppError::Other(format!("the computer answered {}", res.status())));
                 }
@@ -981,6 +983,7 @@ impl Peer {
             Peer::Http { base, token, http } => {
                 let res = http
                     .post(format!("{base}/api/sync/apply"))
+                    .timeout(WAIT)
                     .bearer_auth(token)
                     .json(&json!({ "origin": me, "changes": changes, "since": since, "skewMs": skew_ms }))
                     .send()
@@ -1219,6 +1222,14 @@ static RUNNING: AtomicBool = AtomicBool::new(false);
 /// A kick that arrived while a sync was running: one more pass picks up what it missed.
 static AGAIN: AtomicBool = AtomicBool::new(false);
 
+/// While it lives a sync is running. Dropped however that ends: an API caller that hangs up drops the sync with it.
+struct Running;
+impl Drop for Running {
+    fn drop(&mut self) {
+        RUNNING.store(false, Ordering::SeqCst);
+    }
+}
+
 async fn setting(db: &SqlitePool, key: &str) -> Option<String> {
     sqlx::query_scalar("SELECT value FROM settings WHERE key = ?1").bind(key).fetch_optional(db).await.ok().flatten()
 }
@@ -1271,6 +1282,7 @@ pub async fn run_now(app: &tauri::AppHandle) -> Value {
         if RUNNING.swap(true, Ordering::SeqCst) {
             AGAIN.store(true, Ordering::SeqCst);
         } else {
+            let running = Running;
             let mut st = load_state(&db).await;
             st.last_attempt = Some(crate::commands::now_ts());
             let peer = Peer::Http { base, token, http: state.http.clone() };
@@ -1282,7 +1294,7 @@ pub async fn run_now(app: &tauri::AppHandle) -> Value {
                 Err(e) => st.last_error = Some(error_text(&e.to_string())),
             }
             save_state(&db, &st).await;
-            RUNNING.store(false, Ordering::SeqCst);
+            drop(running);
             if st.pulled + st.branched > 0 {
                 let _ = app.emit("chats-changed", json!({}));
             }
@@ -2629,5 +2641,15 @@ mod tests {
         }
         assert_eq!(got, ["b0", "b1", "b2", "b3", "b4", "b5"]);
         assert!(pages > 1);
+    }
+
+    /// A computer that takes the call and never answers.
+    #[tokio::test]
+    async fn a_computer_that_never_answers_ends_the_sync() {
+        let l = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let base = format!("http://{}", l.local_addr().unwrap());
+        let peer = Peer::Http { base, token: "t".into(), http: reqwest::Client::new() };
+        let ended = tokio::time::timeout(std::time::Duration::from_secs(20), peer.pull(0, "phone1", None)).await;
+        assert!(ended.expect("still waiting").is_err());
     }
 }
