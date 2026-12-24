@@ -108,6 +108,8 @@ base64 = "0.22"
 # output. Cross-platform, no native deps.
 opener = { version = "0.7", features = ["reveal"] }
 scraper = "0.20"
+# The parser under it, for a page read in parts with a time limit.
+html5ever = "0.27"
 pdf-extract = "0.7"
 encoding_rs = "0.8"
 url = "2"

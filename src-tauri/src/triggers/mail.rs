@@ -240,7 +240,7 @@ fn walk_attachments(hs: &[(String, String)], body: &[u8], depth: u8, out: &mut V
     }
     // shortcut: pdf_extract runs inline (bytes are capped at 200 KB); move it to spawn_blocking if mail polling ever shares a hot path.
     let text = if is_pdf {
-        std::panic::catch_unwind(|| pdf_extract::extract_text_from_mem(&bytes).unwrap_or_default()).unwrap_or_default()
+        crate::tools::web_util::pdf_text(&bytes).unwrap_or_default()
     } else {
         let t = decode_charset(&bytes, &param(ctype, "charset").unwrap_or_else(|| "utf-8".into()));
         if mime == "text/html" { strip_html(&t) } else { t }

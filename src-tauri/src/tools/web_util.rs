@@ -172,17 +172,12 @@ fn resolve_raw(base: &str, href: &str) -> String {
     if href.is_empty() {
         return String::new();
     }
-    let lower = href.to_ascii_lowercase();
-    if lower.starts_with("javascript:")
-        || lower.starts_with("mailto:")
-        || lower.starts_with("tel:")
-        || lower.starts_with("data:")
-        || href.starts_with('#')
-    {
-        return String::new();
-    }
     if is_http_link(href) {
         return href.to_string();
+    }
+    // Any other scheme (`mailto:`, `whatsapp:`): a colon before the path begins.
+    if href.starts_with('#') || href.split(['/', '?', '#']).next().is_some_and(|s| s.contains(':')) {
+        return String::new();
     }
     if let Some(rest) = href.strip_prefix("//") {
         let scheme = base.split(':').next().unwrap_or("https");
@@ -201,7 +196,10 @@ fn resolve_raw(base: &str, href: &str) -> String {
     }
     // path-relative: drop the base's last segment (and any query) first
     let base_path = base.split(['?', '#']).next().unwrap_or(base);
-    let path_base = base_path.rsplit_once('/').map(|(a, _)| a).unwrap_or(origin);
+    if href.starts_with('?') {
+        return format!("{base_path}{href}");
+    }
+    let path_base = base_path.rsplit_once('/').map(|(a, _)| a).filter(|a| a.len() >= origin.len()).unwrap_or(origin);
     format!("{path_base}/{href}")
 }
 
@@ -424,10 +422,7 @@ pub async fn fetch_and_render(
             return Err(format!("PDF too large to read here (over {} MB)", MAX_PDF_BYTES >> 20));
         }
         // pdf_extract is CPU-bound and blocking — keep it off the async runtime.
-        let text = tokio::task::spawn_blocking(move || pdf_extract::extract_text_from_mem(&bytes))
-            .await
-            .map_err(|e| format!("pdf task failed: {e}"))?
-            .map_err(|e| format!("could not parse PDF: {e}"))?;
+        let text = tokio::task::spawn_blocking(move || pdf_text(&bytes)).await.map_err(|e| format!("pdf task failed: {e}"))??;
         let text = collapse_blank_lines(&text);
         if text.trim().is_empty() {
             return Err("PDF contained no extractable text (it may be a scanned image — OCR is not applied here)".into());
@@ -476,7 +471,11 @@ pub async fn fetch_and_render(
         });
     }
 
-    let mut page = render_html(&body, &final_url, query, max_chars, include_images, want_links);
+    // Reading a page is work of its own, off the async runtime; its time limit is `PARSE_LIMIT`.
+    let query = query.map(String::from);
+    let mut page = tokio::task::spawn_blocking(move || render_html(&body, &final_url, query.as_deref(), max_chars, include_images, want_links))
+        .await
+        .map_err(|e| format!("reading the page failed: {e}"))?;
     page.truncated |= cut;
     Ok(page)
 }
@@ -565,6 +564,111 @@ fn explain_status(code: u16) -> String {
     }
 }
 
+/// How long reading one page's HTML may take. Tags nested thousands deep cost their depth again for every one more.
+const PARSE_LIMIT: std::time::Duration = std::time::Duration::from_secs(10);
+
+/// The page, as far as it could be parsed by `until`, and whether that is not all of it.
+fn parse_until(html: &str, until: std::time::Instant) -> (Html, bool) {
+    use html5ever::tendril::TendrilSink;
+    let mut parser = html5ever::driver::parse_document(Html::new_document(), Default::default());
+    let mut rest = html;
+    while !rest.is_empty() && std::time::Instant::now() < until {
+        let mut at = rest.len().min(4096);
+        while !rest.is_char_boundary(at) {
+            at += 1;
+        }
+        parser.process(rest[..at].into());
+        rest = &rest[at..];
+    }
+    (parser.finish(), !rest.is_empty())
+}
+
+const ODD_PDF: &str = "could not read this PDF: its parts lead back to each other or go too deep";
+
+/// A PDF's text. `pdf_extract` follows whatever a file says, without end, and a stack that runs out takes the whole app
+/// with it: a file that goes round in circles or absurdly deep is refused first.
+/// shortcut: what is packed inside a compressed part is not measured, only given a big stack; read PDFs in a process of their own if that is not enough.
+pub(crate) fn pdf_text(bytes: &[u8]) -> Result<String, String> {
+    let (mut deep, mut deepest) = (0i64, 0);
+    for b in bytes {
+        match b {
+            b'[' | b'<' => deep += 1,
+            b']' | b'>' => deep = (deep - 1).max(0),
+            _ => {}
+        }
+        deepest = deepest.max(deep);
+    }
+    if deepest > 5_000 {
+        return Err(ODD_PDF.into());
+    }
+    let read = || {
+        let failed = |e: &dyn std::fmt::Display| format!("could not parse PDF: {e}");
+        let mut doc = pdf_extract::Document::load_mem(bytes).map_err(|e| failed(&e))?;
+        if doc.is_encrypted() {
+            doc.decrypt("").map_err(|e| failed(&e))?;
+        }
+        if !pdf_ends(&doc) {
+            return Err(ODD_PDF.into());
+        }
+        let mut text = String::new();
+        pdf_extract::output_doc(&doc, &mut pdf_extract::PlainTextOutput::new(&mut text)).map_err(|e| failed(&e))?;
+        Ok(text)
+    };
+    std::thread::scope(|s| {
+        let reader = std::thread::Builder::new().stack_size(128 << 20).spawn_scoped(s, read).map_err(|e| format!("could not read the PDF: {e}"))?;
+        reader.join().unwrap_or_else(|_| Err("could not parse PDF: it is damaged".into()))
+    })
+}
+
+/// Does drawing its pages come to an end, and soon: each part may draw others, and a page asks the folders above it.
+fn pdf_ends(doc: &pdf_extract::Document) -> bool {
+    use pdf_extract::{content::Content, Dictionary, Document, Object, ObjectId};
+    use std::collections::HashMap;
+    const MOST: u64 = 200_000;
+    fn dict<'a>(doc: &'a Document, of: &'a Dictionary, key: &[u8]) -> Option<&'a Dictionary> {
+        doc.dereference(of.get(key).ok()?).ok()?.1.as_dict().ok()
+    }
+    /// How many parts are drawn in all; `None` for too many or a circle. A part without resources uses those of what draws it.
+    fn drawn(doc: &Document, content: &[u8], resources: &Dictionary, depth: usize, seen: &mut HashMap<(ObjectId, usize), Option<u64>>) -> Option<u64> {
+        let mut all = 1;
+        // What doesn't decode is not drawn either.
+        for op in Content::decode(content).map(|c| c.operations).unwrap_or_default().iter().filter(|o| o.operator == "Do") {
+            let name = op.operands.first().and_then(|n| n.as_name().ok()).unwrap_or_default();
+            let Some(Ok(id)) = dict(doc, resources, b"XObject").and_then(|x| x.get(name).ok()).map(Object::as_reference) else { continue };
+            let Ok(part) = doc.get_object(id).and_then(Object::as_stream) else { continue };
+            let resources = dict(doc, &part.dict, b"Resources").unwrap_or(resources);
+            let key = (id, std::ptr::from_ref(resources) as usize);
+            let n = match seen.get(&key) {
+                Some(n) => (*n)?,
+                None if depth > 50 => return None,
+                None => {
+                    seen.insert(key, None);
+                    let n = drawn(doc, &part.decompressed_content().unwrap_or_else(|_| part.content.clone()), resources, depth + 1, seen)?;
+                    seen.insert(key, Some(n));
+                    n
+                }
+            };
+            all += n;
+            if all > MOST {
+                return None;
+            }
+        }
+        Some(all)
+    }
+    let (none, mut seen, mut all) = (Dictionary::new(), HashMap::new(), 0);
+    doc.get_pages().into_values().all(|page| {
+        let Ok(page_dict) = doc.get_object(page).and_then(Object::as_dict) else { return true };
+        let up: Vec<&Dictionary> = std::iter::successors(Some(page_dict), |d| dict(doc, d, b"Parent")).take(100).collect();
+        let resources = up.iter().find_map(|d| dict(doc, d, b"Resources")).unwrap_or(&none);
+        // A thousand a page is nothing odd, however many pages there are.
+        all += drawn(doc, &doc.get_page_content(page).unwrap_or_default(), resources, 0, &mut seen).map_or(MOST, |n| n.saturating_sub(1_000));
+        up.len() < 100 && all < MOST
+    })
+}
+
+/// Fewer bytes than this in a page's paragraphs and lists, and its text is looked for elsewhere.
+const BARE_PAGE: usize = 100;
+
 /// Parse HTML into markdown, harvesting links and images. Fully synchronous so
 /// no `scraper` (non-`Send`) value is ever held across an await.
 fn render_html(
@@ -575,7 +679,8 @@ fn render_html(
     include_images: bool,
     want_links: bool,
 ) -> RenderedPage {
-    let doc = Html::parse_document(html);
+    let (doc, mut truncated) = parse_until(html, std::time::Instant::now() + PARSE_LIMIT);
+    let until = std::time::Instant::now() + PARSE_LIMIT;
 
     let title = Selector::parse("title")
         .ok()
@@ -610,6 +715,10 @@ fn render_html(
     let mut paragraphs: Vec<Para> = Vec::new();
     let mut seen: std::collections::HashSet<String> = std::collections::HashSet::new();
     for el in root.select(&block_sel) {
+        if std::time::Instant::now() > until {
+            truncated = true;
+            break;
+        }
         if is_in_chrome(&el) || in_row(&el) {
             continue;
         }
@@ -625,6 +734,9 @@ fn render_html(
                 .filter(|c| !c.is_empty())
                 .collect::<Vec<_>>()
                 .join(" | ")
+        } else if el.value().name() == "pre" {
+            // Its lines and their indents are what it says.
+            el.text().collect::<String>().trim_matches(['\r', '\n']).trim_end().to_string()
         } else {
             collapse_ws(&el.text().collect::<String>())
         };
@@ -638,12 +750,27 @@ fn render_html(
         paragraphs.push(Para { text, rendered });
     }
 
+    // A page laid out in plain `<div>`s has (nearly) all its text outside those blocks.
+    if paragraphs.iter().map(|p| p.text.len()).sum::<usize>() < BARE_PAGE {
+        let mut text = String::new();
+        for node in root.descendants().take_while(|_| std::time::Instant::now() < until) {
+            if let Some(t) = node.value().as_text().filter(|t| !t.trim().is_empty() && !node.parent().and_then(ElementRef::wrap).is_some_and(|p| is_in_chrome(&p))) {
+                text.push_str(t);
+                text.push(' ');
+            }
+        }
+        let text = collapse_ws(&text);
+        // Shorter, it is a page's "Loading…".
+        if text.len() >= 4 * BARE_PAGE {
+            paragraphs = vec![Para { rendered: text.clone(), text }];
+        }
+    }
+
     // With a query, keep the passages most relevant to it, then show them in
     // the page's own order so they still read as the page. Without one, the
     // page's opening up to the cap.
     let terms = query.map(query_terms).unwrap_or_default();
     let mut content = String::new();
-    let mut truncated = false;
     if terms.is_empty() {
         for p in &paragraphs {
             if content.len() + p.rendered.len() + 2 > max_chars {
@@ -683,9 +810,20 @@ fn render_html(
         content = kept.iter().map(|&i| pieces[i].as_str()).collect::<Vec<_>>().join("\n\n");
     }
     if content.is_empty() {
-        content = NO_TEXT.to_string();
+        // Not even one passage fits: the start of the first.
+        content = match paragraphs.first() {
+            Some(p) if truncated => trim_to(&p.rendered, max_chars).0,
+            _ => NO_TEXT.to_string(),
+        };
     }
 
+    let base = Selector::parse("base[href]")
+        .ok()
+        .and_then(|sel| doc.select(&sel).next())
+        .map(|b| resolve_url(base_url, b.value().attr("href").unwrap_or("")))
+        .filter(|b| is_http_link(b));
+    let page_url = base_url;
+    let base_url = base.as_deref().unwrap_or(base_url);
     let links = if want_links {
         collect_links(&doc, base_url)
     } else {
@@ -704,7 +842,7 @@ fn render_html(
         kind: "html",
         links,
         images,
-        final_url: base_url.to_string(),
+        final_url: page_url.to_string(),
     }
 }
 
@@ -1019,5 +1157,82 @@ mod tests {
         assert_eq!(t2, "short");
         assert!(!trunc2);
     }
-}
 
+    #[test]
+    fn a_link_resolves_as_a_browser_reads_it() {
+        assert_eq!(resolve_url("https://a.example/news/list?page=1", "?page=2"), "https://a.example/news/list?page=2");
+        for other in ["whatsapp://send?text=x", "sms:123", "Mailto:a@b.example", "javascript:x()", "#top"] {
+            assert_eq!(resolve_url("https://a.example/x", other), "", "{other}");
+        }
+        assert_eq!(resolve_url("https://a.example/x/y", "z?at=1:2"), "https://a.example/x/z?at=1:2");
+        assert_eq!(resolve_url("https://a.example", "z"), "https://a.example/z");
+        let html = "<head><base href='/docs/'></head><body><p>Some text here.</p><a href='two'>Two</a><img src='i.png'></body>";
+        let p = render_html(html, "https://a.example/x/y", None, 1000, true, true);
+        assert_eq!((p.links[0].url.as_str(), p.images[0].as_str(), p.final_url.as_str()), ("https://a.example/docs/two", "https://a.example/docs/i.png", "https://a.example/x/y"));
+    }
+
+    #[test]
+    fn a_page_of_one_long_paragraph_is_not_called_empty() {
+        let html = format!("<body><p>{}</p></body>", "word ".repeat(400));
+        for query in [None, Some("something else")] {
+            let p = render_html(&html, "https://a.example/", query, 60, false, false);
+            assert!(p.content.starts_with("word word") && p.content.len() <= 64 && p.truncated, "{}", p.content);
+        }
+    }
+
+    #[test]
+    fn code_keeps_its_lines_and_text_in_plain_divs_is_read() {
+        let p = render_html("<body><p>Do this now, please.</p><pre>\nif x:\n    go()\n</pre></body>", "https://a.example/", None, 1000, false, false);
+        assert!(p.content.contains("```\nif x:\n    go()\n```"), "{}", p.content);
+        let said = "The bridge opened on a Tuesday, to nobody's surprise. ".repeat(10);
+        let p = render_html(&format!("<body><h1>News</h1><nav>Menu</nav><div>{said}<br>End.</div><script>var x</script></body>"), "https://a.example/", None, 4000, false, false);
+        assert!(p.content.contains("nobody's surprise") && p.content.ends_with("End.") && !p.content.contains("Menu") && !p.content.contains("var x"), "{}", p.content);
+        assert_eq!(render_html("<body><div>Loading…</div></body>", "https://a.example/", None, 4000, false, false).content, NO_TEXT);
+    }
+
+    #[test]
+    fn a_page_nested_without_end_is_read_only_so_far() {
+        let html = format!("<p>First, a few words.</p>{}", "<div>".repeat(200_000));
+        let started = std::time::Instant::now();
+        let p = render_html(&html, "https://a.example/", None, 1000, false, true);
+        assert!(started.elapsed() < PARSE_LIMIT * 3, "{:?}", started.elapsed());
+        assert!(p.truncated && p.content.contains("a few words"));
+    }
+
+    /// A PDF of these objects, numbered from 1; the first is the catalog.
+    fn pdf(objects: &[&str]) -> Vec<u8> {
+        let (mut out, mut at) = ("%PDF-1.4\n".to_string(), vec![]);
+        for (i, o) in objects.iter().enumerate() {
+            at.push(out.len());
+            out += &format!("{} 0 obj\n{o}\nendobj\n", i + 1);
+        }
+        let start = out.len();
+        out += &format!("xref\n0 {}\n0000000000 65535 f \n", at.len() + 1);
+        at.iter().for_each(|a| out += &format!("{a:010} 00000 n \n"));
+        out += &format!("trailer\n<</Size {}/Root 1 0 R>>\nstartxref\n{start}\n%%EOF", at.len() + 1);
+        out.into_bytes()
+    }
+
+    #[test]
+    fn a_pdf_that_goes_round_in_circles_is_refused_and_an_ordinary_one_is_read() {
+        let page = |more: &str| format!("<</Type/Page/Parent 2 0 R/MediaBox[0 0 9 9]/Resources<</Font<</F 6 0 R>>/XObject<</X 5 0 R/Y 7 0 R>>>>/Contents 4 0 R{more}>>");
+        let stream = |dict: &str, s: &str| format!("<<{dict}/Length {}>>stream\n{s}\nendstream", s.len());
+        let form = |s: &str| stream("/Type/XObject/Subtype/Form/BBox[0 0 9 9]", s);
+        let font = "<</Type/Font/Subtype/Type1/BaseFont/Helvetica/Encoding/WinAnsiEncoding>>";
+        let read = |page: &str, x: &str, y: &str| pdf_text(&pdf(&["<</Type/Catalog/Pages 2 0 R>>", "<</Type/Pages/Kids[3 0 R]/Count 1>>", page, &stream("", "/X Do"), x, font, y]));
+        let words = form("BT /F 1 Tf 1 1 Td (Hello there) Tj ET");
+        assert!(read(&page(""), &form("/Y Do"), &words).unwrap().contains("Hello there"));
+        assert_eq!(read(&page(""), &form("/Y Do"), &form("/X Do")), Err(ODD_PDF.into()));
+        assert_eq!(read(&page(&format!("/A{}{}", "[".repeat(90_000), "]".repeat(90_000))), &words, &words), Err(ODD_PDF.into()));
+        let own = page("").replace("/Parent 2 0 R", "/Parent 3 0 R");
+        assert_eq!(read(&own, &words, &words), Err(ODD_PDF.into()));
+        // Each draws the next many times over.
+        let many = |n: usize| stream(&format!("/Type/XObject/Subtype/Form/BBox[0 0 9 9]/Resources<</XObject<</N {n} 0 R>>>>"), &"/N Do ".repeat(50));
+        let (page, all) = (page(""), (6..14).map(many).collect::<Vec<_>>());
+        let first = stream("", "/X Do");
+        let mut objects = vec!["<</Type/Catalog/Pages 2 0 R>>", "<</Type/Pages/Kids[3 0 R]/Count 1>>", &page, &first];
+        objects.extend(all.iter().map(String::as_str));
+        objects.push(&words);
+        assert_eq!(pdf_text(&pdf(&objects)), Err(ODD_PDF.into()));
+    }
+}
