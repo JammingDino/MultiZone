@@ -1499,9 +1499,9 @@ export function onLimitResumeChanged(handler: (e: { chatId: string }) => void): 
 export function onSchedulesChanged(handler: () => void): Promise<UnlistenFn> {
   return listen("schedules-changed", () => handler());
 }
-/** Emitted when the chat list changes server-side (e.g. a subchat was spawned). */
-export function onChatsChanged(handler: () => void): Promise<UnlistenFn> {
-  return listen("chats-changed", () => handler());
+/** Emitted when the chat list changes server-side (e.g. a subchat was spawned). `synced`: a phone's sync wrote it, messages and tags too. */
+export function onChatsChanged(handler: (e: { synced?: boolean }) => void): Promise<UnlistenFn> {
+  return listen<{ synced?: boolean }>("chats-changed", (e) => handler(e.payload ?? {}));
 }
 /**
  * Which window this page is (docs/MULTI_WINDOW.md): `main`, or an extra

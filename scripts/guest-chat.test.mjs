@@ -41,6 +41,15 @@ test("headings, lists, tables and code are drawn", () => {
   for (const part of ["<h2", "<ol", "<table", "<th", "mz-code", "copy"]) assert.ok(html.includes(part), part);
 });
 
+test("an answer or a formula nested thousands deep is its words, and never closes the page it is on", async () => {
+  const deep = ">".repeat(5000) + " x";
+  assert.ok(draw(deep).includes("&gt;".repeat(5000) + " x"));
+  assert.match(readFileSync(new URL("../src/components/Renderers/Markdown.tsx", import.meta.url), "utf8"), /=>\s+markdownOr\(text/, "the host's own window draws it the same way");
+  const { typesetIn } = await vite.ssrLoadModule("/src/lib/boardTex.ts"), el = {}, tex = "{".repeat(20000);
+  typesetIn(el, tex);
+  assert.equal(el.textContent, tex);
+});
+
 test("a code block that has only just opened is empty, here and in the app", () => {
   assert.doesNotMatch(draw("Here:\n\n```js"), /undefined/);
   assert.match(readFileSync(new URL("../src/components/Renderers/Markdown.tsx", import.meta.url), "utf8"), /code=\{codeOf\(children\)\}/, "the app's own draws it the same way");

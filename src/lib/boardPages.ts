@@ -113,7 +113,8 @@ export async function packBlob(d: ReturnType<typeof deltaOf>, rest: () => Promis
   let t0 = performance.now(), text: string[] = [];
   const close = () => { if (text.length) parts.push(new Blob([(parts.length > 1 ? "," : "") + text.join(",")])); text = []; };
   for (const x of d) {
-    text.push(JSON.stringify(x));
+    const s = JSON.stringify(x);
+    text.push(/\\ud[89a-f]/.test(s) ? JSON.stringify(wellFormed(x)) : s); // the web route reads these as written
     if (performance.now() - t0 > SLICE_MS) { close(); await rest(); t0 = performance.now(); }
   }
   close();

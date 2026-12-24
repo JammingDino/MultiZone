@@ -887,7 +887,15 @@ pub async fn card_in(db: &SqlitePool, id: &str, v: &Value) -> AppResult<Value> {
     let nb = get(db, id).await?;
     let first = sqlx::query("UPDATE notebooks SET carded = 1 WHERE id = ? AND carded = 0").bind(id).execute(db).await?.rows_affected() > 0;
     if v["once"] == true && !first { return Ok(json!({ "board": null, "item": null })); }
-    let r = put_card(db, &nb, v).await;
+    let drawn = boards::get(db, v["boardId"].as_str().filter(|b| !b.is_empty()).unwrap_or(&nb.board_id)).await.map(|b| b.drawn_at);
+    let mut r = put_card(db, &nb, v).await;
+    // Given by the app when an old board opens, not drawn: the board keeps its place in the lists.
+    if let (true, Ok(out), Ok(at)) = (v["once"] == true, &mut r, drawn) {
+        if let Some(b) = out["board"]["id"].as_str().map(str::to_string) {
+            sqlx::query("UPDATE boards SET drawn_at = ? WHERE id = ?").bind(at).bind(b).execute(db).await?;
+            out["board"]["drawnAt"] = json!(at);
+        }
+    }
     if r.is_err() && first { sqlx::query("UPDATE notebooks SET carded = 0 WHERE id = ?").bind(id).execute(db).await?; } // the next opening tries again
     r
 }
@@ -2325,7 +2333,10 @@ mod tests {
     async fn an_older_notebook_gets_its_card_once_and_one_taken_off_stays_off() {
         let db = with_board().await;
         let once = json!({ "once": true, "x": 500, "y": 40 });
+        sqlx::query("UPDATE boards SET updated_at = 10 WHERE id = 'b'").execute(&db).await.unwrap();
         let out = card_in(&db, "nbook", &once).await.unwrap();
+        // The app's own tidying is no drawing: opening an old meeting leaves its board where it was in the lists.
+        assert_eq!((boards::get(&db, "b").await.unwrap().drawn_at, out["board"]["drawnAt"].as_i64()), (10, Some(10)));
         assert_eq!((out["item"]["x"].as_f64(), out["item"]["w"].as_f64()), (Some(500.0), Some(CARD.0)));
         assert_eq!(out["item"]["keep"]["todos"][0]["who"], "Ana");
         assert!(card_in(&db, "nbook", &once).await.unwrap()["item"].is_null(), "a second window opening the board adds none");
