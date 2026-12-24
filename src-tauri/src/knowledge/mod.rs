@@ -174,7 +174,8 @@ pub(crate) fn read_document_text(path: &Path) -> Option<String> {
         return None; // what is indexed, an agent can search
     }
     if ext == "pdf" {
-        return pdf_extract::extract_text(path).ok().filter(|s| !s.trim().is_empty());
+        // pdf-extract panics on what it doesn't understand, which would end the whole index run.
+        return std::panic::catch_unwind(|| pdf_extract::extract_text(path).ok()).ok().flatten().filter(|s| !s.trim().is_empty());
     }
     let bytes = std::fs::read(path).ok()?;
     let text = if let Some((enc, bom)) = encoding_rs::Encoding::for_bom(&bytes) {
@@ -615,9 +616,19 @@ pub async fn index_project(
                 Some((client, model)) => embed_all(client, model, &chunks).await,
                 None => Ok(vec![Vec::new(); chunks.len()]),
             };
-            match embedded {
-                Ok(vectors) => {
-                    if let Some(v) = vectors.first().filter(|_| target.is_some()) {
+            let vectors = match embedded {
+                Ok(v) => Some(v),
+                Err(e) => {
+                    summary.failed += 1;
+                    summary.errors.push(format!("{rel}: {e}"));
+                    // A file already in the index must not go on answering with its old text: the new
+                    // text is kept for search by words, and gets its vectors on a later run.
+                    existing.contains_key(&rel).then(|| vec![Vec::new(); chunks.len()])
+                }
+            };
+            match vectors {
+                Some(vectors) => {
+                    if let Some(v) = vectors.first().filter(|v| !v.is_empty()) {
                         if stored_dims.is_some_and(|d| d != v.len()) {
                             // Same model name, another vector space (a local server
                             // swapped the model behind it): the old vectors can never
@@ -672,10 +683,7 @@ pub async fn index_project(
                     summary.indexed += 1;
                     summary.total_chunks += chunks.len();
                 }
-                Err(e) => {
-                    summary.failed += 1;
-                    summary.errors.push(format!("{rel}: {e}"));
-                }
+                None => {}
             }
         }
 
@@ -704,6 +712,28 @@ pub async fn index_project(
 
         return Ok(summary);
     }
+}
+
+/// Whether the folder differs from what was last read: an indexed file gone, or one changed or
+/// moved in since. Only file times are looked at, so asking costs next to nothing.
+pub(crate) async fn stale(db: &SqlitePool, project_id: &str, root: &Path) -> AppResult<bool> {
+    let Some(at) = load_project(db, project_id).await?.kb_indexed_at else { return Ok(false) };
+    let paths: Vec<String> = sqlx::query_scalar("SELECT path FROM kb_documents WHERE project_id = ?1").bind(project_id).fetch_all(db).await?;
+    Ok(paths.iter().any(|p| !root.join(p).is_file()) || collect_files(root).iter().any(|f| changed_at(f) > at))
+}
+
+/// When a file last changed in any way, in ms: a rename or move keeps its old modified time.
+fn changed_at(path: &Path) -> i64 {
+    let Ok(m) = std::fs::metadata(path) else { return i64::MAX };
+    let ms = |t: std::io::Result<std::time::SystemTime>| t.ok().and_then(|t| t.duration_since(std::time::UNIX_EPOCH).ok()).map_or(0, |d| d.as_millis() as i64);
+    #[cfg(unix)]
+    let moved = {
+        use std::os::unix::fs::MetadataExt;
+        m.ctime() * 1000 + m.ctime_nsec() / 1_000_000
+    };
+    #[cfg(not(unix))]
+    let moved = ms(m.created());
+    ms(m.modified()).max(moved)
 }
 
 /// Whether the project has an embedding provider and model chosen.
@@ -1103,6 +1133,74 @@ mod index_tests {
         width.store(16, Ordering::SeqCst);
         let e = search(&db, &http, "p", "delta", 3).await.unwrap_err().to_string();
         assert!(e.contains("re-index"), "{e}");
+    }
+
+    /// pdf-extract panics on PDFs it doesn't understand: the run names the file and reads the rest.
+    #[tokio::test]
+    async fn a_pdf_the_reader_chokes_on_is_named_and_the_rest_is_still_indexed() {
+        let dir = tempfile::tempdir().unwrap();
+        let db = sqlx::sqlite::SqlitePoolOptions::new().max_connections(1).connect("sqlite::memory:").await.unwrap();
+        crate::db::MIGRATOR.run(&db).await.unwrap();
+        sqlx::query("INSERT INTO projects (id, name, directory, created_at, updated_at) VALUES ('p', 'p', ?1, 0, 0)")
+            .bind(dir.path().to_string_lossy().to_string()).execute(&db).await.unwrap();
+        let bad = String::from_utf8(pdf_with_text("tides", 0)).unwrap().replace("/BaseFont /Helvetica", "/Encoding /Nonsense ");
+        std::fs::write(dir.path().join("odd.pdf"), bad).unwrap();
+        std::fs::write(dir.path().join("a.md"), "Alpha.").unwrap();
+        let http = reqwest::Client::new();
+        let s = index_project(&db, &http, "p").await.unwrap();
+        assert_eq!((s.indexed, s.failed), (1, 1), "{:?}", s.errors);
+        assert!(s.errors[0].starts_with("odd.pdf: no text could be read"), "{:?}", s.errors);
+    }
+
+    #[tokio::test]
+    async fn a_changed_file_does_not_answer_with_its_old_text_when_embedding_fails() {
+        let dir = tempfile::tempdir().unwrap();
+        let base = embedder(Arc::new(AtomicUsize::new(4))).await;
+        let db = sqlx::sqlite::SqlitePoolOptions::new().max_connections(1).connect("sqlite::memory:").await.unwrap();
+        crate::db::MIGRATOR.run(&db).await.unwrap();
+        sqlx::query("INSERT INTO providers (id, name, base_url, created_at) VALUES ('e', 'e', ?1, 0)").bind(&base).execute(&db).await.unwrap();
+        sqlx::query("INSERT INTO projects (id, name, directory, kb_provider_id, kb_embedding_model, created_at, updated_at) VALUES ('p', 'p', ?1, 'e', 'm', 0, 0)")
+            .bind(dir.path().to_string_lossy().to_string()).execute(&db).await.unwrap();
+        let http = reqwest::Client::new();
+        std::fs::write(dir.path().join("a.md"), "The exam is on Monday.").unwrap();
+        index_project(&db, &http, "p").await.unwrap();
+        // The embedding server is gone when the file changes.
+        sqlx::query("UPDATE providers SET base_url = 'http://127.0.0.1:1'").execute(&db).await.unwrap();
+        std::fs::write(dir.path().join("a.md"), "The exam is on Friday.").unwrap();
+        let s = index_project(&db, &http, "p").await.unwrap();
+        assert_eq!(s.failed, 1);
+        let texts: Vec<String> = sqlx::query_scalar("SELECT text FROM kb_chunks").fetch_all(&db).await.unwrap();
+        assert_eq!(texts, ["The exam is on Friday."]);
+        // Back again: it gets its vectors, though its text hasn't changed since.
+        sqlx::query("UPDATE providers SET base_url = ?1").bind(&base).execute(&db).await.unwrap();
+        assert_eq!(index_project(&db, &http, "p").await.unwrap().indexed, 1);
+        let width: i64 = sqlx::query_scalar("SELECT length(embedding) / 4 FROM kb_chunks").fetch_one(&db).await.unwrap();
+        assert_eq!(width, 4);
+    }
+
+    #[tokio::test]
+    async fn a_folder_changed_while_nothing_watched_reads_as_stale() {
+        let dir = tempfile::tempdir().unwrap();
+        let db = sqlx::sqlite::SqlitePoolOptions::new().max_connections(1).connect("sqlite::memory:").await.unwrap();
+        crate::db::MIGRATOR.run(&db).await.unwrap();
+        sqlx::query("INSERT INTO projects (id, name, directory, created_at, updated_at) VALUES ('p', 'p', ?1, 0, 0)")
+            .bind(dir.path().to_string_lossy().to_string()).execute(&db).await.unwrap();
+        let http = reqwest::Client::new();
+        let tick = || std::thread::sleep(std::time::Duration::from_millis(20));
+        std::fs::write(dir.path().join("a.md"), "Alpha.").unwrap();
+        std::fs::write(dir.path().join("b.md"), "Beta.").unwrap();
+        tick();
+        index_project(&db, &http, "p").await.unwrap();
+        assert!(!stale(&db, "p", dir.path()).await.unwrap());
+        // A document taken out of the index by hand stays out: its file hasn't changed.
+        sqlx::query("DELETE FROM kb_documents WHERE path = 'b.md'").execute(&db).await.unwrap();
+        assert!(!stale(&db, "p", dir.path()).await.unwrap());
+        tick();
+        std::fs::write(dir.path().join("a.md"), "Changed.").unwrap();
+        assert!(stale(&db, "p", dir.path()).await.unwrap(), "edited");
+        index_project(&db, &http, "p").await.unwrap();
+        std::fs::remove_file(dir.path().join("a.md")).unwrap();
+        assert!(stale(&db, "p", dir.path()).await.unwrap(), "deleted");
     }
 
     #[tokio::test]

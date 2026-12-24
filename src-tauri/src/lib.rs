@@ -477,6 +477,7 @@ pub fn run() {
                         });
                     }
                     knowledge::watcher::resync().await;
+                    tauri::async_runtime::spawn(knowledge::watcher::catch_up());
                     commands::mirror::resync().await;
                 });
             });
