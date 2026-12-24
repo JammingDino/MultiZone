@@ -65,7 +65,7 @@ pub(crate) static SECRET: LazyLock<Regex> = LazyLock::new(|| {
 });
 /// `?api_key=…` and friends in a URL: the value goes, the name stays.
 pub(crate) static QUERY: LazyLock<Regex> = LazyLock::new(|| {
-    Regex::new(r#"(?i)([?&](?:api[_-]?key|key|token|access[_-]?token|secret|password|auth|sig)=)[^&#\s"']+"#).unwrap()
+    Regex::new(r#"(?i)([?&#](?:[\w.-]*(?:api[_-]?key|access[_-]?key|token|secret|password|passwd)|key|auth|authorization|sig|signature|pat)=)[^&#\s"']+"#).unwrap()
 });
 /// A key whose value is a secret, as a JSON field or inside JSON held as text.
 const SECRET_KEY: &str = r"(?:[A-Za-z_-]*(?:api[_-]?key|secret|password|passwd|credential|private[_-]?key|access[_-]?token|auth[_-]?token|refresh[_-]?token)[A-Za-z_-]*|token|authorization|apikey)";
@@ -102,6 +102,26 @@ pub fn scrub(v: &mut Value) {
             }
         }
         _ => {}
+    }
+}
+
+/// What stands where [`without_keys`] took a key out.
+pub(super) const REMOVED: &str = "[removed]";
+
+/// A command line or an address as a shared file holds it, through its mask in `api::credentials`.
+pub(super) fn without_keys(mask: fn(&str) -> String, s: &str) -> String {
+    mask(s).replace(HIDDEN, REMOVED)
+}
+
+/// The parts of an MCP server a key can be typed into, each with its mask.
+pub(super) const TYPED: [(&str, fn(&str) -> String); 2] = [("command", mask_command), ("url", mask_url)];
+
+/// An MCP server without the keys typed in its command line and address.
+pub(super) fn strip_server(s: &mut Value) {
+    for (k, mask) in TYPED {
+        if let Some(t) = s[k].as_str().map(|t| without_keys(mask, t)) {
+            s[k] = json!(t);
+        }
     }
 }
 
@@ -172,13 +192,7 @@ pub async fn build(db: &SqlitePool, sel: &PackSelection, app_version: Option<Str
         if let Some(items) = b["items"].as_array_mut() { items.retain(|i| i["t"] != "notebook"); }
     }
     scrub(&mut pack);
-    for s in pack["mcpServers"].as_array_mut().into_iter().flatten() {
-        for (k, mask) in [("command", mask_command as fn(&str) -> String), ("url", mask_url)] {
-            if let Some(t) = s[k].as_str().map(mask) {
-                s[k] = json!(t.replace(HIDDEN, "[removed]"));
-            }
-        }
-    }
+    pack["mcpServers"].as_array_mut().into_iter().flatten().for_each(strip_server);
     Ok(pack)
 }
 
