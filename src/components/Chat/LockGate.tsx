@@ -2,6 +2,8 @@ import { useEffect, useState, type FormEvent, type ReactNode } from "react";
 import { Loader2, Lock } from "lucide-react";
 import * as api from "@/lib/tauri";
 import { useApp } from "@/store/app";
+import { useTts } from "@/store/tts";
+import { REREAD_ON_OPEN, pruneChatMaps } from "@/lib/chatMaps";
 import { byId } from "@/lib/byId";
 import { idleExpired, idleMinutes, lockRoot, setUnlocked, useChatLocks } from "@/lib/chatLock";
 import { isLocalBrowser, isRemote } from "@/lib/remote/transport";
@@ -41,13 +43,15 @@ export function refreshLockStatus() {
 }
 
 /** The transcripts in memory for a lock and its branches, so nothing on screen keeps showing them. */
-function dropTranscripts(root: string) {
+export function dropTranscripts(root: string) {
   setUnlocked(root, false);
-  useApp.setState((s) => {
-    const messagesByChat = { ...s.messagesByChat };
-    for (const c of s.chats) if (lockRoot(s.chats, c.id) === root) delete messagesByChat[c.id];
-    return { messagesByChat };
-  });
+  const { chats, messagesByChat, replayChatId } = useApp.getState();
+  const ids = new Set(chats.filter((c) => lockRoot(chats, c.id) === root).map((c) => c.id));
+  // An answer being read aloud goes on without the page; one of another chat may.
+  const { activeMessageId, stop } = useTts.getState();
+  if (activeMessageId && !Object.entries(messagesByChat).some(([id, ms]) => !ids.has(id) && ms.some((m) => m.id === activeMessageId))) stop();
+  // The run replay covers the whole panel, so no unlock screen takes its place.
+  useApp.setState((s) => ({ ...pruneChatMaps(s, ids, REREAD_ON_OPEN), ...(replayChatId && ids.has(replayChatId) ? { replayChatId: null } : {}) }));
   void useApp.getState().refreshChats();
 }
 

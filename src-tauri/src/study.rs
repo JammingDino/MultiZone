@@ -1648,6 +1648,7 @@ pub async fn review_card(db: &SqlitePool, card_id: &str, grade: Grade) -> AppRes
         .fetch_optional(db)
         .await?
         .ok_or_else(|| AppError::NotFound(format!("study card {card_id}")))?;
+    get_set(db, &card.set_id).await?; // hidden with the locked chat it came from
     let next = schedule(
         Schedule {
             ease: card.ease,
@@ -1697,14 +1698,15 @@ pub struct AnswerResult {
 }
 
 pub async fn answer_question(db: &SqlitePool, question_id: &str, chosen: i64) -> AppResult<AnswerResult> {
-    let row: Option<(String, i64, Option<String>, Option<String>)> = sqlx::query_as(
-        "SELECT project_id, answer_index, explanation, source FROM study_questions WHERE id = ?1",
+    let row: Option<(String, i64, Option<String>, Option<String>, String)> = sqlx::query_as(
+        "SELECT project_id, answer_index, explanation, source, set_id FROM study_questions WHERE id = ?1",
     )
     .bind(question_id)
     .fetch_optional(db)
     .await?;
-    let (project_id, answer_index, explanation, source) =
+    let (project_id, answer_index, explanation, source, set_id) =
         row.ok_or_else(|| AppError::NotFound(format!("study question {question_id}")))?;
+    get_set(db, &set_id).await?;
     let correct = chosen == answer_index;
     sqlx::query(
         "INSERT INTO study_attempts (id, question_id, project_id, chosen_index, correct, answered_at)

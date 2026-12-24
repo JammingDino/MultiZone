@@ -3767,10 +3767,12 @@ pub async fn list_compete(State(st): State<ApiState>, Path(chat_id): Path<String
 }
 
 pub async fn get_compete(State(st): State<ApiState>, Path(id): Path<String>) -> ApiResult<Response> {
+    crate::chat_lock::ensure_row_open(&st.db, "compete_runs", &id).await?;
     Ok(Json(crate::compete::run::view(&crate::compete::run::get(&st.db, &id).await?)).into_response())
 }
 
 pub async fn compete_diff(State(st): State<ApiState>, Path((id, k)): Path<(String, usize)>) -> ApiResult<Response> {
+    crate::chat_lock::ensure_row_open(&st.db, "compete_runs", &id).await?;
     let run = crate::compete::run::get(&st.db, &id).await?;
     let diff = run.candidates.into_iter().find(|c| c.k == k).map(|c| c.diff).ok_or_else(|| crate::error::AppError::NotFound(format!("candidate {k}")))?;
     Ok(([(axum::http::header::CONTENT_TYPE, "text/x-diff; charset=utf-8")], diff).into_response())
@@ -3783,11 +3785,13 @@ pub async fn chat_markdown(State(st): State<ApiState>, Path(id): Path<String>) -
 }
 
 pub async fn stop_compete(State(st): State<ApiState>, Path(id): Path<String>) -> ApiResult<Response> {
+    crate::chat_lock::ensure_row_open(&st.db, "compete_runs", &id).await?;
     let run = crate::compete::run::stop_by_user(&st.app, &id).await?;
     Ok(Json(crate::compete::run::view(&run)).into_response())
 }
 
 pub async fn pick_compete(State(st): State<ApiState>, Path(id): Path<String>, Json(body): Json<Value>) -> ApiResult<Response> {
+    crate::chat_lock::ensure_row_open(&st.db, "compete_runs", &id).await?;
     let k = body.get("candidate").and_then(Value::as_u64).ok_or_else(|| crate::error::AppError::Invalid("give `candidate`, a candidate's number".into()))?;
     let chat_id = crate::compete::run::get(&st.db, &id).await?.chat_id;
     let live = st.active_streams.read().await.contains_key(&chat_id);
@@ -4219,10 +4223,12 @@ pub async fn board_desk(State(st): State<ApiState>, Path(id): Path<String>, body
 }
 
 pub async fn get_review(State(st): State<ApiState>, Path(id): Path<String>) -> ApiResult<Response> {
+    crate::chat_lock::ensure_row_open(&st.db, "reviews", &id).await?;
     Ok(Json(crate::reviewer::get(&st.db, &id).await?).into_response())
 }
 
 pub async fn dismiss_review(State(st): State<ApiState>, Path(id): Path<String>) -> ApiResult<Response> {
+    crate::chat_lock::ensure_row_open(&st.db, "reviews", &id).await?;
     let review = crate::reviewer::dismiss(&st.db, &id).await?;
     crate::reviewer::announce(&st.app, &review);
     Ok(Json(review).into_response())

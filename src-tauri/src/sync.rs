@@ -185,6 +185,10 @@ async fn page_of(db: &SqlitePool, log: Vec<(i64, String, String, Option<String>,
         if !deleted && chats_in(&tbl, &id, chat_id.as_deref(), row.as_ref()).into_iter().any(|c| locked.contains(c)) {
             continue;
         }
+        // Nor one encrypted since `locked` was read.
+        if row.iter().flat_map(|r| r.values()).filter_map(Value::as_str).any(crate::chat_lock::seal::is_sealed) {
+            continue;
+        }
         let deleted = row.is_none();
         if tbl == "boards" {
             if let Some(r) = &row {

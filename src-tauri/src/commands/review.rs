@@ -18,6 +18,7 @@ pub async fn list_staged_edits(
     chat_id: String,
 ) -> AppResult<Vec<StagedEdit>> {
     crate::commands::messages::require_chat(&state.db, &chat_id).await?;
+    crate::chat_lock::ensure_open(&state.db, &chat_id).await?;
     review::list(&state.db, &chat_id).await
 }
 
@@ -33,11 +34,13 @@ pub async fn apply_staged_edit(
     hunks: Option<Vec<usize>>,
     force: Option<bool>,
 ) -> AppResult<ApplyOutcome> {
+    crate::chat_lock::ensure_row_open(&state.db, "staged_edits", &id).await?;
     review::apply(&state.db, &id, hunks.as_deref(), force.unwrap_or(false)).await
 }
 
 #[tauri::command(root = "crate")]
 pub async fn discard_staged_edit(state: State<'_, AppState>, id: String) -> AppResult<()> {
+    crate::chat_lock::ensure_row_open(&state.db, "staged_edits", &id).await?;
     review::discard(&state.db, &id).await
 }
 
@@ -53,6 +56,7 @@ pub async fn apply_all_staged_edits(
     force: Option<bool>,
 ) -> AppResult<Vec<ApplyOutcome>> {
     crate::commands::messages::require_chat(&state.db, &chat_id).await?;
+    crate::chat_lock::ensure_open(&state.db, &chat_id).await?;
     let force = force.unwrap_or(false);
     let mut out = Vec::new();
     for id in review::ids_for_chat(&state.db, &chat_id).await? {
@@ -68,6 +72,7 @@ pub async fn discard_all_staged_edits(
     chat_id: String,
 ) -> AppResult<()> {
     crate::commands::messages::require_chat(&state.db, &chat_id).await?;
+    crate::chat_lock::ensure_open(&state.db, &chat_id).await?;
     for id in review::ids_for_chat(&state.db, &chat_id).await? {
         review::discard(&state.db, &id).await?;
     }

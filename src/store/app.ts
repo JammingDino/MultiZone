@@ -1793,6 +1793,7 @@ export const useApp = create<AppStore>()(batchable((set, get) => ({
     if (isLockedNow(get().chats, chatId, useChatLocks.getState().unlocked)) return;
     const before = new Set(get().messagesByChat[chatId]?.map((m) => m.id));
     const read = await api.getMessages(chatId);
+    if (isLockedNow(get().chats, chatId, useChatLocks.getState().unlocked)) return; // locked while it was read
     gathered.delete(chatId);
     // Saved while this was read: not in it yet.
     const ids = new Set(read.map((m) => m.id)), late = (get().messagesByChat[chatId] ?? []).filter((m) => !before.has(m.id) && !ids.has(m.id));

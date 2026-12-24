@@ -253,7 +253,7 @@ fn mine(a: &str) -> String {
     format!("({a}.chat_id IN t OR {a}.message_id IN (SELECT id FROM messages WHERE chat_id IN t))")
 }
 
-fn sealed_sql(col: &str) -> String {
+pub(crate) fn sealed_sql(col: &str) -> String {
     format!("substr({col}, 1, {}) = '{PREFIX}'", PREFIX.len())
 }
 
@@ -318,15 +318,43 @@ async fn public_key(db: &SqlitePool, root: &str) -> AppResult<Option<Key>> {
 /// Other tables that quote a member chat: (table, its rows under the lock,
 /// the columns that say anything). Each value carries its own marker, so a
 /// row is picked up while any of them is in the clear (or encrypted).
-const QUOTES: &[(&str, &str, &[&str])] = &[
+/// Whatever writes one of these while its chat is closed must leave an encrypted value alone.
+pub(super) const QUOTES: &[(&str, &str, &[&str])] = &[
     ("plans", "chat_id IN t", &["title", "goal", "context", "steps", "doc_path"]),
     ("research_runs", "chat_id IN t", &["question", "queries", "sources", "sub_questions", "notes"]),
     ("memories", "((scope = 'chat' AND scope_id IN t) OR origin_chat_id IN t)", &["content", "title", "label"]),
     // Not `guest_steer`: it holds only a message's id, and SQL reads it as JSON (remote/share.rs).
-    ("session_events", "chat_id IN t AND kind != 'guest_steer'", &["detail"]),
+    ("session_events", "chat_id IN t AND kind != 'guest_steer'", &["label", "detail"]),
     ("brain_facts", "chat_id IN t", &["text"]),
     ("brain_mentions", "src_kind = 'chat' AND src_id IN t", &["text"]),
+    ("context_pins", "chat_id IN t", &["note"]),
+    ("reviews", "chat_id IN t", &["findings", "fix_prompt", "error"]),
+    ("compete_runs", "chat_id IN t", &["task", "test_command", "baseline", "candidates", "ranking", "reason", "review", "error"]),
+    ("staged_edits", "chat_id IN t", &["path", "display_path", "content"]),
+    ("pending_messages", "chat_id IN t", &["text", "hidden"]),
+    // By the session, not the author: a sub-agent locked on its own must not hide its notes from the lead that reads them.
+    ("work_notes", "session_id IN t", &["text"]),
+    ("browser_shots", "chat_id IN t", &["url", "title"]),
 ];
+
+/// Pass the pictures of the agent browser's steps (`browser_shots.image`, bytes marked like a file) through `f`, one at a
+/// time: they are large. `sealed`: those that are encrypted, or those that aren't. `None` from `f` leaves one as it is.
+async fn pass_shots(
+    tx: &mut sqlx::SqliteConnection, root: &str, sealed: bool, mut f: impl FnMut(Vec<u8>) -> AppResult<Option<Vec<u8>>>,
+) -> AppResult<()> {
+    for id in sqlx::query_scalar::<_, String>(&shots_sql(sealed)).bind(root).bind(FILE_MAGIC).fetch_all(&mut *tx).await? {
+        let image: Vec<u8> = sqlx::query_scalar("SELECT image FROM browser_shots WHERE id = ?1").bind(&id).fetch_one(&mut *tx).await?;
+        if let Some(image) = f(image)? {
+            sqlx::query("UPDATE browser_shots SET image = ?2 WHERE id = ?1").bind(&id).bind(image).execute(&mut *tx).await?;
+        }
+    }
+    Ok(())
+}
+
+/// `?2` is [`FILE_MAGIC`].
+fn shots_sql(sealed: bool) -> String {
+    format!("{MEMBERS} SELECT id FROM browser_shots WHERE chat_id IN t AND substr(image, 1, length(?2)) {} ?2", if sealed { "=" } else { "!=" })
+}
 
 /// Pass the [`QUOTES`] values of `root`'s rows that `which` picks
 /// (`plain_sql` or `sealed_sql`) through `f`; a row is only updated if it
@@ -457,6 +485,7 @@ pub async fn seal_root(db: &SqlitePool, root: &str, same_key: &[&String]) -> App
         .await?;
     }
     pass_quotes(&mut tx, root, plain_sql, |v| s.seal_opt(v)).await?;
+    pass_shots(&mut tx, root, false, |plain| Ok(Some([FILE_MAGIC, &s.seal_bytes(&plain)?].concat()))).await?;
     let rows: Vec<MsgRow> = sqlx::query_as(&format!(
         "{MEMBERS} SELECT id, content, reasoning, tool_calls FROM messages
           WHERE chat_id IN t AND ({} OR {} OR {})",
@@ -565,8 +594,18 @@ pub async fn unseal_root(db: &SqlitePool, root: &str, secret: &Key) -> AppResult
     }
 
     let docs = plan_docs(db, root, false).await?;
+    let queued: Vec<String> = sqlx::query_scalar(&format!("{MEMBERS} SELECT id FROM pending_messages WHERE chat_id IN t AND {}", sealed_sql("text")))
+        .bind(root)
+        .fetch_all(db)
+        .await?;
     let mut tx = db.begin_with(crate::db::WRITE).await?;
     pass_quotes(&mut tx, root, sealed_sql, |v| Ok(o.open_opt(v, &mut failures))).await?;
+    pass_shots(&mut tx, root, true, |sealed| {
+        let plain = sealed.strip_prefix(FILE_MAGIC).and_then(|blob| o.open_bytes(blob));
+        failures += usize::from(plain.is_none());
+        Ok(plain)
+    })
+    .await?;
     let rows: Vec<MsgRow> = sqlx::query_as(&format!(
         "{MEMBERS} SELECT id, content, reasoning, tool_calls FROM messages
           WHERE chat_id IN t AND ({} OR {} OR {})",
@@ -659,6 +698,7 @@ pub async fn unseal_root(db: &SqlitePool, root: &str, secret: &Key) -> AppResult
     for (plan, _) in docs.iter().filter(|(id, _)| !still.contains(id)) {
         crate::plans::refresh_doc(db, plan).await;
     }
+    crate::commands::pending::bring_back(db, Some(&queued)).await;
     if failures > 0 {
         tracing::warn!("chat lock: {failures} encrypted value(s) under {root} did not open with its key; left as they are");
     }
@@ -695,6 +735,9 @@ pub async fn has_sealed(db: &SqlitePool, chat_id: &str) -> AppResult<bool> {
         if found {
             return Ok(true);
         }
+    }
+    if sqlx::query_scalar::<_, String>(&shots_sql(true)).bind(chat_id).bind(FILE_MAGIC).fetch_optional(db).await?.is_some() {
+        return Ok(true);
     }
     let paths: Vec<String> =
         sqlx::query_scalar(&format!("{MEMBERS} SELECT DISTINCT a.storage_path FROM attachments a WHERE {}", mine("a")))

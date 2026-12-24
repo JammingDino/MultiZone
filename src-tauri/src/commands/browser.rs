@@ -16,6 +16,7 @@ pub async fn browser_view(chat_id: String, image: Option<bool>) -> AppResult<Vie
 /// Every step the agent's browser took in this chat, oldest first.
 #[tauri::command(root = "crate")]
 pub async fn browser_steps(state: State<'_, AppState>, chat_id: String) -> AppResult<Vec<Step>> {
+    crate::chat_lock::ensure_open(&state.db, &chat_id).await?;
     Ok(browser::steps(&state.db, &chat_id).await?)
 }
 
@@ -23,6 +24,7 @@ pub async fn browser_steps(state: State<'_, AppState>, chat_id: String) -> AppRe
 #[tauri::command(root = "crate")]
 pub async fn browser_shot(state: State<'_, AppState>, id: String) -> AppResult<String> {
     use base64::Engine;
+    crate::chat_lock::ensure_row_open(&state.db, "browser_shots", &id).await?;
     let bytes = browser::shot(&state.db, &id).await.ok_or_else(|| AppError::NotFound(format!("no browser step {id}")))?;
     Ok(format!("data:image/jpeg;base64,{}", base64::engine::general_purpose::STANDARD.encode(bytes)))
 }
