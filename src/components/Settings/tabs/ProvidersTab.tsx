@@ -14,6 +14,7 @@ import { PROVIDER_PRESETS, presetForBaseUrl, type ProviderPreset } from "@/lib/p
 import type { Provider } from "@/lib/types";
 import { errorText, rawError } from "@/lib/errors";
 import { reportError } from "@/lib/reportError";
+import { useNewDraft } from "@/lib/kept";
 import { goneIsDone } from "@/lib/goneIsDone";
 import { keepInStep, keepKeys } from "@/lib/rebase";
 import { ProblemNote } from "../ProblemNote";
@@ -216,9 +217,11 @@ export function ProviderForm({ value, onClose, onDeleted, onConnected }: {
 }) {
   const refreshProviders = useApp((s) => s.refreshProviders);
   const [id, setId] = useState<string | null>(value.id ?? null);
-  const [name, setName] = useState(value.name ?? "");
-  const [baseUrl, setBaseUrl] = useState(value.baseUrl ?? "");
-  const [apiKey, setApiKey] = useState(value.apiKey ?? "");
+  const [start, keepNew] = useNewDraft("provider", value);
+  const [name, setName] = useState(start.name ?? "");
+  const [baseUrl, setBaseUrl] = useState(start.baseUrl ?? "");
+  const [apiKey, setApiKey] = useState(start.apiKey ?? "");
+  useEffect(() => { if (onConnected) keepNew(id ? null : { name, baseUrl, apiKey }); }, [id, name, baseUrl, apiKey]); // eslint-disable-line react-hooks/exhaustive-deps
   const [defaultModel, setDefaultModel] = useState(value.defaultModel ?? "");
   const [maxParallel, setMaxParallel] = useState(value.maxParallel == null ? "" : String(value.maxParallel));
   const [models, setModels] = useState<string[]>([]);
@@ -315,6 +318,7 @@ export function ProviderForm({ value, onClose, onDeleted, onConnected }: {
     const id = await saves.current;
     try {
       if (id) await goneIsDone(api.deleteProvider(id));
+      keepNew(null);
       onDeleted();
     } catch (e) {
       reportError("Couldn't delete the provider")(e);

@@ -1,3 +1,4 @@
+import { useNewDraft } from "@/lib/kept";
 import { keepInStep, keepKeys } from "@/lib/rebase";
 import { useEffect, useRef, useState } from "react";
 import { useConfirmDelete } from "@/components/common/ConfirmDelete";
@@ -756,11 +757,15 @@ function ConnectorInstallForm({
   onCancel: () => void;
 }) {
   const fields: ConnectorField[] = [...(entry.env ?? []), ...(entry.headers ?? [])];
-  const [values, setValues] = useState<Record<string, string>>(() =>
-    Object.fromEntries(fields.map((f) => [f.key, initial?.[f.key] ?? f.default ?? ""])),
-  );
-  const [name, setName] = useState(entry.name);
-  const [suffix, setSuffix] = useState("");
+  const [start, keepNew] = useNewDraft(`connector.${entry.id}`, {
+    values: Object.fromEntries(fields.map((f) => [f.key, initial?.[f.key] ?? f.default ?? ""])) as Record<string, string>,
+    name: entry.name,
+    suffix: "",
+  });
+  const [values, setValues] = useState(start.values);
+  const [name, setName] = useState(start.name);
+  const [suffix, setSuffix] = useState(start.suffix);
+  useEffect(() => keepNew({ values, name, suffix }), [values, name, suffix]); // eslint-disable-line react-hooks/exhaustive-deps
   const [replace, setReplace] = useState(alreadyInstalled);
   const [saving, setSaving] = useState(false);
   const [error, setError] = useState("");
@@ -778,6 +783,7 @@ function ConnectorInstallForm({
         commandSuffix: suffix.trim() || null,
         replace,
       });
+      keepNew(null);
       onInstalled(saved.id);
     } catch (e) {
       setError(String(e));
@@ -860,7 +866,7 @@ function ConnectorInstallForm({
       {error && <ErrorNote error={error} className="rounded border border-red-600/40 bg-red-600/10 p-2 text-2xs text-red-500" />}
 
       <div className="flex items-center justify-end gap-2 border-t border-[var(--color-border)] pt-3">
-        <button onClick={onCancel} className="rounded px-3 py-1.5 coarse:min-h-11 text-xs text-[var(--color-text-muted)] hover:bg-[var(--color-panel-hover)]">Cancel</button>
+        <button onClick={() => { keepNew(null); onCancel(); }} className="rounded px-3 py-1.5 coarse:min-h-11 text-xs text-[var(--color-text-muted)] hover:bg-[var(--color-panel-hover)]">Cancel</button>
         <button
           onClick={install}
           disabled={saving || missing.length > 0}
@@ -1016,7 +1022,7 @@ export function McpServerEditor({
   onDone: (serverId?: string) => void;
   onCancel: () => void;
 }) {
-  const [start] = useState(() => toForm(server, initial));
+  const [start, keepNew] = useNewDraft(server ? `mcp.${server.id}` : "mcp", toForm(server, initial));
   const [name, setName] = useState(start.name);
   const [transport, setTransport] = useState(start.transport);
   const [command, setCommand] = useState(start.command);
@@ -1043,6 +1049,7 @@ export function McpServerEditor({
   }
 
   const form = () => ({ name, transport, command, url, env, headers, enabled });
+  useEffect(() => { if (!server) keepNew(form()); }, [name, transport, command, url, env, headers, enabled]); // eslint-disable-line react-hooks/exhaustive-deps
   function payload({ name, transport, command, url, env, headers, enabled } = form()) {
     return {
       id: server?.id,
@@ -1073,7 +1080,9 @@ export function McpServerEditor({
     setSaving(true);
     setError("");
     try {
-      onDone((await api.upsertMcpServer(payload())).id);
+      const { id } = await api.upsertMcpServer(payload());
+      keepNew(null);
+      onDone(id);
     } catch (e) {
       setError(String(e));
     } finally {
@@ -1159,7 +1168,7 @@ export function McpServerEditor({
           </>
         ) : (
           <>
-            <button onClick={onCancel} className="rounded px-3 py-1.5 coarse:min-h-11 text-xs text-[var(--color-text-muted)] hover:bg-[var(--color-panel-hover)]">Cancel</button>
+            <button onClick={() => { keepNew(null); onCancel(); }} className="rounded px-3 py-1.5 coarse:min-h-11 text-xs text-[var(--color-text-muted)] hover:bg-[var(--color-panel-hover)]">Cancel</button>
             <button onClick={onCreate} disabled={saving || !name.trim()} className={`rounded px-3 py-1.5 coarse:min-h-11 text-xs ${PRIMARY_ACTION}`}>
               Add server
             </button>
