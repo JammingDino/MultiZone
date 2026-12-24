@@ -91,7 +91,7 @@ export function ApiTab() {
     <div className="flex flex-col gap-6">
       <section data-search="http|rest|server|enable|local http api|enable api server">
         <h3 className="mb-1 text-sm font-medium">API for scripts and other apps</h3>
-        <p className="mb-3 text-xs text-[var(--color-text-muted)]">Everything the app does, over HTTP. Only this computer can use it unless remote access is on.</p>
+        <p className="mb-3 text-xs text-[var(--color-text-muted)]">Everything the app does, over HTTP. Only your computer can use it unless remote access is on.</p>
         {/* Rebinding is window-only (it could cut off the tab asking), as on Phone & remote. */}
         {inBrowser && (
           <p className="mb-3 text-xs text-[var(--color-text-muted)]">Change this on the computer itself.</p>

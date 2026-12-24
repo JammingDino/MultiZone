@@ -92,9 +92,9 @@ export function LocalDictation() {
   return (
     <section>
       <h3 className="mb-1 flex items-center gap-1.5 text-sm font-medium">
-        <Cpu size={14} /> Dictation on this computer
+        <Cpu size={14} /> Dictation on your computer
       </h3>
-      <p className="mb-3 text-xs text-[var(--color-text-muted)]">Turns speech into text here, with whisper.cpp. Recordings never leave this computer.</p>
+      <p className="mb-3 text-xs text-[var(--color-text-muted)]">Turns speech into text here, with whisper.cpp. Recordings never leave your computer.</p>
       {status.gpu && (
         <div className="mb-3">
           <ToggleRow
@@ -129,7 +129,7 @@ export function LocalDictation() {
       )}
       {!status.supported ? (
         <p className="text-xs text-amber-600 dark:text-amber-400">
-          There is no ready-made whisper.cpp for this computer. Install one so{" "}
+          There is no ready-made whisper.cpp for your computer. Install one so{" "}
           <span className="font-mono">whisper-server</span> is on your PATH (on macOS:{" "}
           <span className="font-mono">brew install whisper-cpp</span>), then reopen this tab.
         </p>

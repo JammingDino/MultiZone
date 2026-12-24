@@ -757,7 +757,7 @@ function ChatLocksSection() {
       {isRemote() ? (
         // set_app_lock_password is window-only: say so here, not after the user has typed one.
         <p className="max-w-sm text-xs text-[var(--color-text-muted)]">
-          {appPasswordSet ? "An app password is set." : "No app password yet."} Set only in the app window on this computer, never over the network.
+          {appPasswordSet ? "An app password is set." : "No app password yet."} Set only in the app window on your computer, never over the network.
         </p>
       ) : (
       <div className="flex max-w-sm flex-col gap-2">

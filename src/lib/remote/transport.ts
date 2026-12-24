@@ -629,6 +629,8 @@ async function send<T>(command: string, args: Record<string, any>): Promise<T> {
   } finally {
     if (deadline) clearTimeout(deadline);
   }
+  // It answered, so the stream need not sit out the rest of its wait.
+  if (connectionState === "offline" && res.status !== 401) retryNow();
 
   // A turn is driven by the server, not by whoever asked for it: the route
   // spawns the run and streams a copy. The events we care about arrive on

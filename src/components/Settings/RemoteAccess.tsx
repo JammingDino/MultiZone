@@ -165,7 +165,7 @@ export function RemoteAccess({ apply, busy }: RemoteAccessProps) {
               ? "No network address right now, so nothing can reach it."
               : readOnly
                 ? "Change this on the computer itself."
-                : "Devices on your network can then ask to pair with this computer."
+                : "Devices on your network can then ask to pair with your computer."
           }
           checked={lanOn}
           onChange={(v) => {
@@ -182,7 +182,7 @@ export function RemoteAccess({ apply, busy }: RemoteAccessProps) {
             <AlertTriangle size={13} className="mt-0.5 shrink-0 text-[var(--color-accent)]" />
             <span>
               Other devices can reach MultiZone. Anything that can reach{" "}
-              <span className="font-mono">{status?.baseUrl ?? "this computer"}</span> and is
+              <span className="font-mono">{status?.baseUrl ?? "your computer"}</span> and is
               paired can read your chats and run your tools. Pair only devices you own, and
               sign out ones you no longer carry.
             </span>
@@ -235,7 +235,7 @@ export function RemoteAccess({ apply, busy }: RemoteAccessProps) {
         {lanOn && (
           <div className="mt-3">
             <ToggleRow
-              label="Show this computer to nearby devices"
+              label="Show your computer to nearby devices"
               description={readOnly ? "Change this on the computer itself." : "They find it without typing its address."}
               checked={appSettings.apiDiscovery}
               onChange={(v) => {
@@ -446,7 +446,7 @@ function PairingSection({
   return (
     <section data-search="one-time code|phone">
       <h3 className="mb-1 text-sm font-medium">Pair a device</h3>
-      <p className="mb-3 last:mb-0 text-xs text-[var(--color-text-muted)]">{canPair ? "Tap below, then pick this computer on the device." : "Turn on remote access first."}</p>
+      <p className="mb-3 last:mb-0 text-xs text-[var(--color-text-muted)]">{canPair ? "Tap below, then pick your computer on the device." : "Turn on remote access first."}</p>
 
       {canPair && !offer && (
         <button
@@ -467,7 +467,7 @@ function PairingSection({
             Waiting for a device…
           </div>
           <p className="mt-2 text-xs text-[var(--color-text-muted)]">
-            On your phone, choose this computer. A code appears here.
+            On your phone, choose your computer. A code appears here.
             {remaining > 0 && (
               <> Waiting for another {Math.floor(remaining / 60)}:{String(remaining % 60).padStart(2, "0")}.</>
             )}

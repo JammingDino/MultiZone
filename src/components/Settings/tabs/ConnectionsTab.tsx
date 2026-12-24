@@ -482,7 +482,7 @@ function List({ go }: { go: (s: Step) => void }) {
   const talks = [settings.sttProviderId ? ["voice", "Dictation", settings.sttProviderId] : null, settings.ttsProviderId ? ["speech", "Read aloud", settings.ttsProviderId] : null].filter((x): x is string[] => !!x);
   for (const [tab, name, by] of talks) {
     const via = providers.find((p) => p.id === by);
-    rows.push({ id: tab, icon: tab === "voice" ? <Mic size={17} /> : <Volume2 size={17} />, name, state: "ok", word: "Set up", detail: by === LOCAL_STT_PROVIDER ? "On this computer" : via ? `Through ${via.name}` : "On this device", action: "Open", go: () => setTab(tab) });
+    rows.push({ id: tab, icon: tab === "voice" ? <Mic size={17} /> : <Volume2 size={17} />, name, state: "ok", word: "Set up", detail: by === LOCAL_STT_PROVIDER ? "On your computer" : via ? `Through ${via.name}` : "On this device", action: "Open", go: () => setTab(tab) });
   }
   const paired = devices.filter((d) => !d.revokedAt);
   if (paired.length) rows.push({ id: "devices", icon: <Smartphone size={17} />, name: "Phone & web", state: "ok", word: "Paired", detail: paired.slice(0, 3).map((d) => d.name).join(", "), action: "Open", go: () => setTab("remote") });
@@ -660,7 +660,7 @@ function OnThisComputer({ providers, searxng, go }: { providers: Provider[]; sea
   return (
     <section data-found>
       <div className="mb-2 flex items-center gap-2">
-        <h3 className="text-sm font-medium">On this computer</h3>
+        <h3 className="text-sm font-medium">On your computer</h3>
         <button type="button" onClick={look} disabled={!found} aria-label="Look again" title="Look again" className={`flex size-7 items-center justify-center rounded-md coarse:size-10 ${MUTED} hover:bg-[var(--color-panel-hover)] hover:text-[var(--color-text)]`}>
           <RefreshCw size={13} className={found ? "" : "animate-spin"} />
         </button>

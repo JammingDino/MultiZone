@@ -158,7 +158,7 @@ export function AppearanceTab() {
       <section>
         <h3 className="mb-1 text-sm font-medium">Pictures from the web in answers</h3>
         <p className="mb-3 text-xs text-[var(--color-text-muted)]">
-          Fetching a picture tells its site your address, and the picture's address can carry words from your chat to it. Pictures on this computer and in a chat's own files always show.
+          Fetching a picture tells its site your address, and the picture's address can carry words from your chat to it. Pictures on your computer and in a chat's own files always show.
         </p>
         <OptionCards
           value={appSettings.webPictures}

@@ -47,11 +47,11 @@ export function VoiceTab() {
       <section>
         <h3 className="mb-1 text-sm font-medium">Dictation provider</h3>
         <p className="mb-3 text-xs text-[var(--color-text-muted)]">
-          Any OpenAI-compatible provider that turns speech into words. A whisper server on this computer keeps recordings here.
+          Any OpenAI-compatible provider that turns speech into words. A whisper server on your computer keeps recordings here.
         </p>
         {local ? (
           <p className="text-xs text-[var(--color-text-muted)]">
-            Using this computer (see above).{" "}
+            Using your computer (see above).{" "}
             <button
               onClick={() => setAppSettings({ sttProviderId: null, sttModel: "" })}
               className="underline hover:text-[var(--color-text)]"
@@ -100,7 +100,7 @@ export function VoiceTab() {
             value={appSettings.notebookSttProviderId ?? ""}
             onChange={(v) => setAppSettings({ notebookSttProviderId: v || null, notebookSttModel: "" })}
           >
-            <option value="">This computer (whisper)</option>
+            <option value="">Your computer (whisper)</option>
             {providers.map((p) => (
               <option key={p.id} value={p.id}>{p.name}</option>
             ))}

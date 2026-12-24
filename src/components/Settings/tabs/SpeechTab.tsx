@@ -72,7 +72,7 @@ function SpeechSynthesisSettings() {
         <h3 className="mb-1 text-sm font-medium">Speech (read aloud)</h3>
         <p className="mb-3 text-xs text-[var(--color-text-muted)]">
           Any provider with an OpenAI-compatible <span className="font-mono">/audio/speech</span>{" "}
-          address, including one on this computer.
+          address, including one on your computer.
         </p>
         {providers.length === 0 ? (
           <p className="text-xs text-amber-600 dark:text-amber-400">

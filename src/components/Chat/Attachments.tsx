@@ -464,7 +464,7 @@ export function AttachmentChip({
 
   return (
     <div
-      className={`group flex items-center gap-1.5 rounded border bg-[var(--color-panel)] px-2 py-1 text-xs ${
+      className={`group flex items-center gap-1.5 rounded border bg-[var(--color-panel)] px-2 py-1 text-xs coarse:min-h-11 ${
         failed ? "border-red-500/50" : large ? "border-amber-500/60" : "border-[var(--color-border)]"
       } ${canPreview ? "cursor-pointer hover:border-[var(--color-accent)]" : ""}`}
       onClick={onPreview}
@@ -511,7 +511,7 @@ export function AttachmentChip({
       ) : null}
       <button
         onClick={(e) => { e.stopPropagation(); onRemove(); }}
-        className="text-[var(--color-text-muted)] hover:text-[var(--color-text)]"
+        className="mz-hit text-[var(--color-text-muted)] hover:text-[var(--color-text)] coarse:-my-1 coarse:-mr-2 coarse:flex coarse:w-11 coarse:justify-center"
         aria-label={`Remove ${attachment.fileName}`}
         title="Remove"
       >

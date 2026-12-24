@@ -422,7 +422,7 @@ export function ProviderForm({ value, onClose, onDeleted, onConnected }: {
       {/* Said where the key is typed rather than only in the privacy statement,
           because this is the moment someone decides whether to paste one. */}
       {apiKey.trim() !== "" && (
-        <p className="-mt-1 mb-2 text-2xs text-[var(--color-text-muted)]">Stored on this computer, not encrypted.</p>
+        <p className="-mt-1 mb-2 text-2xs text-[var(--color-text-muted)]">Stored on your computer, not encrypted.</p>
       )}
       {preset?.keyUrl && (
         <p className="-mt-1 mb-2 text-2xs text-[var(--color-text-muted)]">

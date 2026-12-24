@@ -279,7 +279,7 @@ function PairBrowser({ baseUrl, onPaired }: { baseUrl: string; onPaired: () => v
     <>
       <div className="mb-5 flex items-center gap-2.5">
         <Monitor size={20} className="text-[var(--color-accent)]" />
-        <h1 className="text-lg font-medium">Pair this browser with {machine || "this computer"}</h1>
+        <h1 className="text-lg font-medium">Pair this browser with {machine || "your computer"}</h1>
       </div>
       {error && (
         <div className="mb-4 flex items-start gap-2 rounded-lg border border-[var(--color-danger)]/50 bg-[var(--color-danger)]/5 px-3 py-2.5 text-sm">

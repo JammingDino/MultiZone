@@ -88,7 +88,7 @@ export function EverythingSettings() {
             onSave={(model) => save({ embedModel: model || null })} />
         </label>
       </div>
-      <p className="text-2xs text-[var(--color-text-muted)]">Uses only a model on this computer or your network, never a cloud service. Changing it reads everything again.</p>
+      <p className="text-2xs text-[var(--color-text-muted)]">Uses only a model on your computer or your network, never a cloud service. Changing it reads everything again.</p>
       <ToggleRow label="Find decisions and to-dos" description={`Reads a chat once it has been quiet for ${b.quietMinutes} minutes, at most ${b.perHour} chats an hour.`} checked={b.extract} onChange={(v) => save({ extract: v })} />
       {b.extract && (
         <div className="grid grid-cols-2 narrow:grid-cols-1 gap-2">

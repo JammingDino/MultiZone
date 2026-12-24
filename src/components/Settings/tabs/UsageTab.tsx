@@ -538,7 +538,7 @@ export function UsageTab() {
     <section>
       <h3 className="mb-1 text-sm font-medium">Usage history</h3>
       <p className="mb-3 text-xs text-[var(--color-text-muted)]">
-        Kept on this computer only.
+        Kept on your computer only.
       </p>
       <div className="flex flex-col gap-2">
         <ToggleRow

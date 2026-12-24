@@ -54,7 +54,7 @@ export function NotificationsTab() {
         </button>
         {test === "sent" && <span className="text-xs text-[var(--color-text-muted)]">Sent. It should appear now.</span>}
         {test === "blocked" && (
-          <span className="text-xs text-[var(--color-danger-ink)]">This computer blocks them. Allow MultiZone in the system's notification settings.</span>
+          <span className="text-xs text-[var(--color-danger-ink)]">Blocked here. Allow MultiZone in the system's notification settings.</span>
         )}
       </section>
     </div>

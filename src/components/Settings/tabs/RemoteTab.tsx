@@ -150,7 +150,7 @@ function OpenIn() {
       <h3 className="mb-1 text-sm font-medium">Open MultiZone in</h3>
       <ToggleRow
         label="Your browser"
-        description={readOnly ? "Change this on the computer itself." : "Starts in the tray and opens a browser tab signed in on this computer only. Applies at next start."}
+        description={readOnly ? "Change this on the computer itself." : "Starts in the tray and opens a browser tab signed in on your computer only. Applies at next start."}
         checked={openIn === "browser"}
         onChange={(v) => { if (!readOnly) void setAppSettings({ openIn: v ? "browser" : "window" }); }}
       />
