@@ -273,6 +273,9 @@ pub fn parse_reply(raw: &str) -> Result<(bool, Vec<Finding>), String> {
         return Err("the reviewer's reply had neither a verdict nor findings".into());
     }
     let issues = findings.iter().any(|f| f.severity != "low");
+    if findings.is_empty() && v["verdict"].as_str().is_some_and(|s| s.eq_ignore_ascii_case("issues")) {
+        return Err("the reviewer says there are problems, but not in a form that can be read".into());
+    }
     Ok((issues, findings))
 }
 
@@ -667,6 +670,7 @@ mod tests {
         assert!(!issues && f.is_empty());
         let (issues, f) = parse_reply("{\"verdict\":\"issues\",\"findings\":[{\"severity\":\"low\",\"text\":\"nit\"}]}").unwrap();
         assert!(!issues && f.len() == 1, "low only counts as ok");
+        assert!(parse_reply(r#"{"verdict":"issues","findings":["the loop never ends"]}"#).is_err(), "problems that can't be read are not ok");
         assert!(parse_reply("looks fine to me").is_err(), "no JSON is could-not-review");
         assert!(parse_reply("{not json}").is_err());
         assert!(parse_reply("{\"something\": 1}").is_err());
