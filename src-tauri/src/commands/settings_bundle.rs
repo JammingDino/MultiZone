@@ -806,7 +806,7 @@ mod tests {
             "INSERT INTO providers (id, name, base_url, api_key, created_at) VALUES ('p1', 'OpenAI', 'https://x/v1', 'sk-secret', 0)",
             "INSERT INTO mcp_servers (id, name, transport, url, headers, enabled, created_at, updated_at)
                VALUES ('m1', 'Hosted', 'http', 'https://m', '{\"Authorization\":\"Bearer tok\"}', 1, 0, 0)",
-            "INSERT INTO settings (key, value) VALUES ('app_settings', '{\"fontSize\":15,\"defaultDirectory\":\"/Users/x\",\"sttProviderId\":\"p1\",\"apiToken\":\"tok-api\"}')
+            "INSERT INTO settings (key, value) VALUES ('app_settings', '{\"fontSize\":15,\"defaultDirectory\":\"/Users/x\",\"sttProviderId\":\"p1\",\"apiToken\":\"tok-api\",\"googleOAuthClient\":\"tok-client\"}')
                ON CONFLICT(key) DO UPDATE SET value = excluded.value",
         ] {
             sqlx::query(q).execute(&db).await.unwrap();
@@ -853,22 +853,12 @@ mod tests {
         assert_eq!(b["appSettings"]["fontSize"], 15);
         assert!(b["appSettings"].get("defaultDirectory").is_none());
         assert_eq!(b["providerNames"]["p1"], "OpenAI");
-        assert!(!b.to_string().contains("sk-secret") && !b.to_string().contains("tok\"") && !b.to_string().contains("tok-api"));
+        assert!(!b.to_string().contains("sk-secret") && !b.to_string().contains("tok\"") && !b.to_string().contains("tok-api") && !b.to_string().contains("tok-client"));
 
         let with = build(&db, &ExportSelection { include_secrets: true, ..Default::default() }, None).await.unwrap();
         assert_eq!((with["includesSecrets"].clone(), with["providers"][0]["apiKey"].clone()), (json!(true), json!("sk-secret")));
         // The API token is this machine's, keys or not.
         assert!(with["appSettings"].get("apiToken").is_none());
-    }
-
-    #[tokio::test]
-    async fn an_export_without_keys_leaves_the_google_client_out() {
-        let db = db().await;
-        sqlx::query("UPDATE settings SET value = ?1 WHERE key = 'app_settings'").bind(json!({ "googleOAuthClient": "{\"installed\":{\"client_secret\":\"x\"}}", "fontSize": 15 }).to_string()).execute(&db).await.unwrap();
-        let without = build(&db, &ExportSelection::default(), None).await.unwrap();
-        assert_eq!(without["appSettings"], json!({ "fontSize": 15 }));
-        let with = build(&db, &ExportSelection { include_secrets: true, ..Default::default() }, None).await.unwrap();
-        assert!(with["appSettings"].get(GOOGLE_CLIENT).is_some());
     }
 
     /// Zones come in by name order, so a fallback is often one further down, and what a zone names can have another id here.

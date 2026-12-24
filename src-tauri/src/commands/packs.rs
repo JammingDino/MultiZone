@@ -896,7 +896,7 @@ mod tests {
     }
 
     #[test]
-    fn a_windows_home_with_a_space_in_its_name_goes_whole() {
+    fn a_home_folder_goes_whole() {
         assert_eq!(scrub_text(r"run C:\Users\Ann Lee\code\x.bat, not C:\Users\ann or D:\x"), r"run ~\code\x.bat, not ~ or D:\x");
     }
 
