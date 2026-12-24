@@ -1997,6 +1997,7 @@ mod tests {
 
     // ─── Second reading (0.23.14) ────────────────────────────────────────────
 
+    #[cfg(unix)]
     async fn chat_db(chat: &str) -> SqlitePool {
         let db = SqlitePool::connect("sqlite::memory:").await.unwrap();
         sqlx::migrate!("./migrations").run(&db).await.unwrap();
