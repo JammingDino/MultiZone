@@ -57,11 +57,12 @@ export function ApprovalQueue() {
 
   const refresh = useCallback(async () => {
     try {
+      const before = useApp.getState().pendingApprovalByChat;
       const q = await api.pendingApprovals();
       setQueue(q);
       recordDeadlines(q);
       // A call asked before this window loaded: its chat gets the card too (and loses it with the queue).
-      const adopted = adoptQueuedApprovals(useApp.getState().pendingApprovalByChat, q);
+      const adopted = adoptQueuedApprovals(useApp.getState().pendingApprovalByChat, q, before);
       if (adopted) useApp.setState({ pendingApprovalByChat: adopted });
     } catch {
       // A desktop that cannot be reached is the connection banner's story to

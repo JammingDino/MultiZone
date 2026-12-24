@@ -74,14 +74,15 @@ export const FROM_QUEUE = -1;
  * approvals queue: a card for every queued call the chat doesn't hold, and
  * those queue cards dropped once the queue no longer has them (answered
  * elsewhere, expired). Cards from stream events are left to their events, unless
- * the queue has a later call in their place. The queue's primary has a null
+ * the queue has a later call in their place, or they were held already when the
+ * list was asked for (`before`) and are not on it: a computer that restarted sends no event for them. The queue's primary has a null
  * zoneId where the store's has none. Returns null when nothing changes.
  */
-export function adoptQueuedApprovals<T extends Held>(byChat: Record<string, T[]>, queue: Queued[]): Record<string, T[]> | null {
+export function adoptQueuedApprovals<T extends Held>(byChat: Record<string, T[]>, queue: Queued[], before: Record<string, T[]> = {}): Record<string, T[]> | null {
   const queued = (chatId: string, zoneId?: string) => queue.some((a) => a.chatId === chatId && (a.zoneId ?? undefined) === zoneId);
   let next: Record<string, T[]> | null = null;
   for (const [chatId, list] of Object.entries(byChat)) {
-    const kept = list.filter((p) => p.index !== FROM_QUEUE || queued(chatId, p.zoneId));
+    const kept = list.filter((p) => (p.index !== FROM_QUEUE && !before[chatId]?.includes(p)) || queued(chatId, p.zoneId));
     if (kept.length !== list.length) (next ??= { ...byChat })[chatId] = kept;
   }
   for (const a of queue) {

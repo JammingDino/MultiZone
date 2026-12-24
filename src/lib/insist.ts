@@ -13,8 +13,8 @@ const real = {
 
 /**
  * Fetch a screen's own file, and don't give up over a bad link: a failed one took the whole app off the page for good, as
- * React keeps the failure. Out of reach, it waits. In reach and still not there, the computer has been updated since the
- * page was opened, so the page is loaded again (drafts are kept on the device).
+ * React keeps the failure. Out of reach, it waits. In reach and still not there, the page is loaded again (drafts are kept
+ * on the device): the computer was updated since, or the browser remembers the failure, as Chromium does.
  * For a page that came over a network; the app's own window has its files at hand.
  */
 export async function insist<T>(load: () => Promise<T>, on = real): Promise<T> {

@@ -50,6 +50,9 @@ test("an approval waiting in the queue gets its chat's card, once, beside the ca
   assert.deepEqual(later.b, []);
   assert.deepEqual(later.a.map((p) => p.zoneId), [undefined]);
   assert.equal(adoptQueuedApprovals(later, []), null, "nothing to change");
+  const live = { a: [{ index: 0, name: "bash", arguments: "{}", diff: null, requestedAt: 9 }] };
+  assert.equal(adoptQueuedApprovals(live, [], {}), null, "one that came while the list was on its way stays");
+  assert.deepEqual(adoptQueuedApprovals(live, [], live), { a: [] }, "one the computer no longer waits for goes");
 });
 
 test("keepUnchangedMaps: a token keeps the identity of every map it did not change", () => {
