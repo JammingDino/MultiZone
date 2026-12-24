@@ -557,7 +557,7 @@ pub const ROUTES: &[RouteDef] = &[
 
     r("GET", "/api/theme", "The appearance settings in force, with every field's type, range, default and meaning — and the CSS variables custom CSS should target"),
     r("PATCH", "/api/theme", "Change appearance: mode, accent, the palette colours (background · panels · hover · borders · text · muted text), background effect, glass, the gap between panes and their corner radius (paneGap 0–24, paneRadius 0–20, px), the start-up animation (startupAnimation), and custom CSS. Validated, and says what is wrong with a patch it rejects. On macOS with windowBlur none, windowOpacity is raised to at least 0.72 (here and in the slider), so muted text stays at 4.5:1 over any desktop"),
-    r("POST", "/api/mirror", "Re-write every chat to the markdown mirror folder"),
+    r("POST", "/api/mirror", "Re-write every chat to the markdown mirror folder. Switching the mirror on (markdownMirrorEnabled) and choosing its folder (markdownMirrorDir) are the user's, in Settings → Data; app_control may switch it off"),
     r("POST", "/api/import/chats", "Import conversations from another app as chats: {path (a ChatGPT or Claude.ai export .zip or its conversations.json, or a Claude Code / Codex session .jsonl on this machine), zoneId?, projectId?, dryRun?}. Pictures in the export come along; a conversation already imported is skipped, so the same file twice adds nothing. → {found, imported, skipped, source, chatIds}. Not through app_control into a project (or outside one) where the rules are looser, or the token limit higher, than in the chat the agent is in"),
     r("POST", "/api/import/chats/upload", "The same, for a file you hold rather than one on this machine: {name (the file name, so .zip/.json/.jsonl is known), data (its bytes, base64), zoneId?, projectId?, dryRun?}. Up to 256 MB. Not through app_control where POST /api/import/chats is not"),
     r("POST", "/api/mirror/import", "Import a markdown chat file on this machine as a new chat ({path}), in the project the file names. Not through app_control where POST /api/import/chats is not"),
@@ -4622,6 +4622,14 @@ fn pictures_changed(incoming: &serde_json::Map<String, Value>, current: &Value) 
     PICTURE_KEYS.iter().any(|k| incoming.get(*k).is_some_and(|v| current.get(*k).unwrap_or(&Value::Null) != v))
 }
 
+/// Whether an agent's write would start the Markdown copy of every chat, or have it written somewhere else.
+fn mirror_moved(incoming: &serde_json::Map<String, Value>, current: &Value) -> bool {
+    let dir = |v: Option<&Value>| v.and_then(Value::as_str).unwrap_or("").trim().to_string();
+    let on = |v: Option<&Value>| v == Some(&Value::Bool(true));
+    on(incoming.get("markdownMirrorEnabled")) && !on(current.get("markdownMirrorEnabled"))
+        || incoming.contains_key("markdownMirrorDir") && dir(incoming.get("markdownMirrorDir")) != dir(current.get("markdownMirrorDir"))
+}
+
 /// The approval rules are the user's answer, as an approval prompt is: an
 /// agent may leave them as they are, never change them.
 fn agent_rules_refused(what: &str) -> ApiError {
@@ -4667,6 +4675,9 @@ async fn agent_settings_check(st: &ApiState, incoming: &serde_json::Map<String, 
         return Err(ApiError(crate::error::AppError::Invalid(
             "nothing was saved: pictures from the web in answers are the user's to change, in Settings → Appearance; app_control leaves them as they are".into(),
         )));
+    }
+    if mirror_moved(incoming, &current) {
+        return Err(invalid("nothing was saved: keeping a Markdown copy of every chat, and the folder it goes to, are the user's to choose, in Settings → Data; app_control may only switch it off".into()));
     }
     if let Some(what) = spending_loosened(incoming, &current) {
         return Err(ApiError(crate::error::AppError::Invalid(format!("nothing was saved: {what} is the user's to do, in Settings"))));
@@ -5864,7 +5875,7 @@ mod tests {
         for (handler, call) in [
             ("import_settings", "agent_settings_check(&st, &prefs).await?"), ("import_settings", "agent_zone_fence_check(&st.db, &row.target_id,"), ("install_pack", "agent_zone_fence_check(&st.db, \"\","),
             ("patch_setting", "agent_patch_check(&st, &mut patch).await?"), ("agent_patch_check", "agent_settings_check(st, patch).await"), ("set_setting", "agent_row_check(&st, &value).await?"), ("agent_row_check", "agent_settings_check(st, &incoming).await"), ("upsert_zone", "agent_zone_check(&st.db, &mut body).await?"),
-            ("agent_goal_check", "return Err(sandbox_refused("), ("agent_settings_check", "return Err(sandbox_refused(what))"), ("agent_settings_check", "reach_refused(incoming, &current)?"), ("agent_settings_check", "yes_skipped(incoming, &current)"),
+            ("agent_goal_check", "return Err(sandbox_refused("), ("agent_settings_check", "return Err(sandbox_refused(what))"), ("agent_settings_check", "reach_refused(incoming, &current)?"), ("agent_settings_check", "yes_skipped(incoming, &current)"), ("agent_settings_check", "mirror_moved(incoming, &current)"),
             ("create_board", "commands::boards::from_agent(&st.db, None, &mut body).await?"), ("update_board", "commands::boards::from_agent(&st.db, Some(&id), &mut body).await?"),
             ("list_dir", "agent_place_check(&st.db, &agent, &path).await?"), ("stat_path", "agent_place_check(&st.db, &agent, &path).await?"),
             ("upsert_library", "(entry.saved_here, entry.curated) = (false, false)"), ("start_chat_share", "agent_share_check(&st.db, &id, &b).await?"), ("update_chat_share", "agent_share_check(&st.db, &id, &b).await?"),
@@ -5964,6 +5975,17 @@ mod tests {
     fn an_agent_is_shown_a_folder_and_never_opens_it() {
         assert!(opens(true, false) && !opens(false, false), "the user's own click opens a folder");
         assert!(!opens(true, true) && !opens(false, true));
+    }
+
+    #[test]
+    fn an_agent_may_stop_the_markdown_copy_but_not_start_or_move_it() {
+        let write = |now: Value, new: Value| mirror_moved(new.as_object().unwrap(), &now);
+        let on = json!({ "markdownMirrorEnabled": true, "markdownMirrorDir": "/notes" });
+        assert!(write(json!({}), json!({ "markdownMirrorEnabled": true })));
+        assert!(write(on.clone(), json!({ "markdownMirrorDir": "/elsewhere" })) && write(on.clone(), json!({ "markdownMirrorDir": null })));
+        assert!(write(json!({}), json!({ "markdownMirrorDir": "/elsewhere" })), "it would be there once the user turns it on");
+        assert!(!write(on.clone(), on.clone()) && !write(on, json!({ "markdownMirrorEnabled": false })));
+        assert!(!write(json!({}), json!({ "markdownMirrorEnabled": false, "markdownMirrorDir": "" })) && !write(json!({}), json!({ "fontSize": 15 })));
     }
 
     #[test]
