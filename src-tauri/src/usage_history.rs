@@ -35,6 +35,12 @@ pub(crate) fn local_day(ms: i64) -> String {
     Local.timestamp_millis_opt(ms).single().unwrap_or_else(Local::now).format("%Y-%m-%d").to_string()
 }
 
+/// The day `back` days before the one `ms` falls in. By the calendar: a day with a clock change isn't 24 hours.
+fn day_before<Tz: TimeZone>(tz: &Tz, ms: i64, back: i64) -> String {
+    let day = tz.timestamp_millis_opt(ms).single().map_or_else(|| Local::now().date_naive(), |t| t.date_naive());
+    (day - chrono::Duration::days(back)).format("%Y-%m-%d").to_string()
+}
+
 /// Add one request to today's row for its provider, its zone (`zone_id`, else
 /// the chat's) and the model. Best-effort, like the `chat_usage` write beside it.
 #[allow(clippy::too_many_arguments)]
@@ -149,7 +155,7 @@ struct ProjectRow {
 pub async fn by_project(db: &SqlitePool, days: Option<i64>) -> AppResult<Value> {
     let rows: Vec<ProjectRow> = match days {
         Some(days) => {
-            let from = local_day(now_ts() - (days.clamp(1, 366) - 1) * 24 * HOUR_MS);
+            let from = day_before(&Local, now_ts(), days.clamp(1, 366) - 1);
             // Reported and unreported rows apart: a reported sum stands for its own requests only.
             sqlx::query_as(
                 "SELECT p.id AS project_id, p.name, u.model, SUM(u.input_tokens) AS input_tokens,
@@ -227,6 +233,9 @@ pub struct Sample {
     pub seen_at: i64,
 }
 
+/// Two resets this close (seconds) are one window's; the shortest window is 5 hours.
+const SAME_WINDOW_S: i64 = 300;
+
 const SAMPLE_COLS: &str = "cli, window, utilization, resets_at, status, seen_at";
 
 /// The samples in one `plan_usage` map (`{claude: rate_limit_info + seenAt}`).
@@ -264,7 +273,7 @@ async fn sample_from(db: &SqlitePool, usage: &Value) -> AppResult<()> {
     if found.is_empty() || !enabled(db).await {
         return Ok(());
     }
-    for s in found {
+    for mut s in found {
         let last: Option<(f64, i64, String)> = sqlx::query_as(
             "SELECT utilization, resets_at, status FROM plan_usage_samples
               WHERE cli = ?1 AND window = ?2 ORDER BY seen_at DESC LIMIT 1",
@@ -273,6 +282,10 @@ async fn sample_from(db: &SqlitePool, usage: &Value) -> AppResult<()> {
         .bind(&s.window)
         .fetch_optional(db)
         .await?;
+        // A reset told as "in so many seconds" comes out a little different each time: still the same window.
+        if let Some((_, r, _)) = last.as_ref().filter(|(_, r, _)| (r - s.resets_at).abs() <= SAME_WINDOW_S) {
+            s.resets_at = *r;
+        }
         if last.is_some_and(|(u, r, st)| u == s.utilization && r == s.resets_at && st == s.status) {
             continue;
         }
@@ -884,6 +897,34 @@ mod tests {
         // A status change alone is a row (a limit hit).
         sample_from(&db, &report(0.3, 0.4, "rejected", NOW + 3000)).await.unwrap();
         assert_eq!(count(&db).await, 4);
+    }
+
+    /// Older Codex says "resets in 600 seconds", so the time worked out from it moves a little with every answer.
+    #[tokio::test]
+    async fn a_reset_that_wobbles_is_one_window() {
+        let db = db().await;
+        for i in 0..5 {
+            let mut r = report(0.1 * i as f64, 0.4, "allowed", NOW + i * 60_000);
+            r["claude"]["unifiedWindows"]["five_hour"]["resetsAt"] = json!(1_796_183_400 + i * 2);
+            sample_from(&db, &r).await.unwrap();
+        }
+        let windows = |all: Vec<(String, Vec<Sample>)>| windows_of(&all[0].1).iter().filter(|w| w.window == "five_hour").count();
+        let samples = || async { by_cli(samples_since(&db, 0).await.unwrap()).into_iter().collect::<Vec<_>>() };
+        assert_eq!(windows(samples().await), 1);
+        let mut next = report(0.0, 0.4, "allowed", NOW + 6 * HOUR_MS);
+        next["claude"]["unifiedWindows"]["five_hour"]["resetsAt"] = json!(1_796_183_400 + 5 * 3600);
+        sample_from(&db, &next).await.unwrap();
+        assert_eq!(windows(samples().await), 2);
+    }
+
+    #[test]
+    fn the_first_day_is_right_when_the_clocks_change() {
+        let nz = chrono_tz::Pacific::Auckland;
+        let at = |s: &str| nz.from_local_datetime(&chrono::NaiveDateTime::parse_from_str(s, "%Y-%m-%d %H:%M").unwrap()).unwrap().timestamp_millis();
+        // Spring forward on 27 September 2026 (a 23-hour day), back on 5 April (25 hours).
+        assert_eq!(day_before(&nz, at("2026-09-28 00:30"), 1), "2026-09-27");
+        assert_eq!(day_before(&nz, at("2026-04-05 23:30"), 1), "2026-04-04");
+        assert_eq!(day_before(&nz, at("2026-04-05 23:30"), 0), "2026-04-05");
     }
 
     #[tokio::test]
