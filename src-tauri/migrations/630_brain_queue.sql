@@ -1,5 +1,5 @@
 -- What Everything still has to do again: a source that failed to index (`index:<kind>:<id>`) or to be read for
--- decisions (`facts:chat:<id>`, `facts:mail`), tried again after `at`, longer each time.
+-- decisions (`facts:chat:<id>`, `facts:mail:<id>`), tried again after `at`, longer each time.
 CREATE TABLE brain_queue (
   key   TEXT PRIMARY KEY,
   tries INTEGER NOT NULL DEFAULT 0,
@@ -16,7 +16,7 @@ END;
 -- The recordings already there are read once more.
 INSERT OR IGNORE INTO brain_queue (key) SELECT 'index:board:' || board_id FROM notebooks;
 
--- Which stored mail has been looked at. What is here already counts as read for decisions: no old mail goes to a
+-- Which stored mail has been looked at (for decisions: when). What is here already counts as read for decisions: no old mail goes to a
 -- model because of an update.
 ALTER TABLE brain_mail ADD COLUMN facts_read INTEGER NOT NULL DEFAULT 0;
 ALTER TABLE brain_mail ADD COLUMN people_read INTEGER NOT NULL DEFAULT 0;

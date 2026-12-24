@@ -309,8 +309,6 @@ fn notebook_pieces(nb: &crate::notebook::Notebook, at: i64) -> Vec<Piece> {
     out
 }
 
-/// A board's words: its title, page names, every item's text (notes, text,
-/// shape labels, frames, maths) and the text of each PDF placed on it.
 /// The words of a board's PDF, read once per version of the file: a 200-page one
 /// takes about a second, and a board being drawn on is indexed again and again.
 // shortcut: kept until the app closes; bound it if someone holds hundreds of large PDFs on boards.
@@ -333,6 +331,8 @@ fn pdf_text(path: &std::path::Path) -> Option<String> {
     text
 }
 
+/// A board's words: its title, page names, every item's text (notes, text,
+/// shape labels, frames, maths) and the text of each PDF placed on it.
 fn board_pieces(title: &str, items: &str, pages: &str, at: i64) -> Vec<Piece> {
     let items: Vec<Value> = serde_json::from_str(items).unwrap_or_default();
     let pages: Vec<Value> = serde_json::from_str(pages).unwrap_or_default();
@@ -594,10 +594,6 @@ pub(crate) async fn retry_later(db: &SqlitePool, key: &str) -> AppResult<()> {
 pub(crate) async fn retry_done(db: &SqlitePool, key: &str) -> AppResult<()> {
     sqlx::query("DELETE FROM brain_queue WHERE key = ?1").bind(key).execute(db).await?;
     Ok(())
-}
-
-pub(crate) async fn waiting(db: &SqlitePool, key: &str) -> AppResult<bool> {
-    Ok(sqlx::query_scalar("SELECT EXISTS(SELECT 1 FROM brain_queue WHERE key = ?1 AND at > ?2)").bind(key).bind(now_ts()).fetch_one(db).await?)
 }
 
 static PASS: tokio::sync::Mutex<()> = tokio::sync::Mutex::const_new(());
@@ -1799,11 +1795,41 @@ mod tests {
         crate::secret_store::set(&db, &crate::triggers::password_key("t"), "secret").await.unwrap();
         crate::brain_mail::set_source(&db, &crate::brain_mail::SourceInput { id: "imap:t".into(), enabled: true, facts: true, ..Default::default() }).await.unwrap();
         sqlx::query("INSERT INTO settings (key, value) VALUES ('app_settings', ?1) ON CONFLICT(key) DO UPDATE SET value = excluded.value")
-            .bind(json!({ "brain": { "extractProviderId": "p", "extractModel": "m" } }).to_string()).execute(&db).await.unwrap();
+            .bind(json!({ "brain": { "extractProviderId": "p", "extractModel": "m", "extractOlder": true } }).to_string()).execute(&db).await.unwrap();
         for _ in 0..3 {
             pass(&db, &http).await.unwrap();
         }
         assert_eq!(sqlx::query_scalar::<_, i64>("SELECT COUNT(*) FROM brain_mail_facts").fetch_one(&db).await.unwrap(), 12);
+    }
+
+    #[tokio::test]
+    async fn email_keeps_to_the_hourly_limit_and_one_refused_message_does_not_hold_up_the_rest() {
+        let db = db().await;
+        let http = reqwest::Client::new();
+        let app = axum::Router::new().route("/v1/chat/completions", axum::routing::post(|body: String| async move {
+            if body.contains("refuse me") {
+                return Err(axum::http::StatusCode::BAD_REQUEST);
+            }
+            Ok(axum::Json(json!({ "choices": [{ "index": 0, "message": { "role": "assistant", "content": "[]" }, "finish_reason": "stop" }] })))
+        }));
+        let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+        model_at(&db, listener.local_addr().unwrap().port()).await;
+        tokio::spawn(async move { axum::serve(listener, app).await.unwrap() });
+        sqlx::query("INSERT INTO brain_mail_sources (id, enabled, facts) VALUES ('s', 1, 1)").execute(&db).await.unwrap();
+        let day = 86_400_000;
+        for (id, age, body) in [("bad", 0, "refuse me"), ("a", 1, "x"), ("b", 2, "x"), ("c", 3, "x"), ("old", 30, "x")] {
+            sqlx::query("INSERT INTO brain_mail (id, source_id, ext_id, subject, sender, recipients, at, body) VALUES (?1, 's', ?1, 'x', 'y', '', ?2, ?3)").bind(id).bind(now_ts() - age * day).bind(body).execute(&db).await.unwrap();
+        }
+        let read = || async { sqlx::query_scalar::<_, String>("SELECT id FROM brain_mail WHERE facts_read > 0 ORDER BY id").fetch_all(&db).await.unwrap() };
+        let mut s = Setting { extract_provider_id: Some("p".into()), extract_model: Some("m".into()), per_hour: 2, ..Default::default() };
+        assert!(crate::brain_mail::extract_facts(&db, &http, &s, 5).await.is_err());
+        for _ in 0..3 {
+            crate::brain_mail::extract_facts(&db, &http, &s, 5).await.unwrap();
+        }
+        assert_eq!(read().await, ["a", "b"], "two an hour");
+        s.per_hour = 20;
+        crate::brain_mail::extract_facts(&db, &http, &s, 5).await.unwrap();
+        assert_eq!(read().await, ["a", "b", "c"], "not the month-old one");
     }
 
     /// A chat model that answers every request with `answer`.

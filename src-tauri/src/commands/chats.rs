@@ -2503,7 +2503,8 @@ mod tests {
         sqlx::raw_sql(
             "INSERT INTO chats (id, title, lock_kind, created_at, updated_at) VALUES ('open', 't', NULL, 0, 0), ('shut', 't', 'chat', 0, 0);
              INSERT INTO memories (id, scope, scope_id, content, origin_chat_id, created_at, updated_at) VALUES
-               ('own', 'chat', 'open', 'x', 'open', 0, 0), ('shared', 'global', NULL, 'x', 'open', 0, 0), ('secret', 'global', NULL, 'x', 'shut', 0, 0);",
+               ('own', 'chat', 'open', 'x', 'open', 0, 0), ('shared', 'global', NULL, 'x', 'open', 0, 0), ('secret', 'global', NULL, 'x', 'shut', 0, 0);
+             UPDATE memories SET title = 'Topic' WHERE id = 'secret'; UPDATE memories SET parent_id = 'secret' WHERE id = 'shared';",
         ).execute(&db).await.unwrap();
         for id in ["open", "shut"] {
             crate::chat_lock::hand_down(&db, id).await.unwrap();
@@ -2512,5 +2513,7 @@ mod tests {
         }
         let left: Vec<String> = sqlx::query_scalar("SELECT id FROM memories").fetch_all(&db).await.unwrap();
         assert_eq!(left, ["shared"]);
+        let under: Option<String> = sqlx::query_scalar("SELECT parent_id FROM memories").fetch_one(&db).await.unwrap();
+        assert_eq!(under, None, "not left under a topic that is gone");
     }
 }

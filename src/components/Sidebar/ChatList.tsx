@@ -139,7 +139,8 @@ export function ChatList({ rows, kids: childrenByParent, onSelect, mark, now, li
   async function onDelete(chatId: string) {
     setMenu(null);
     const kept = await api.keptEdits(chatId, false).catch(() => 0);
-    if (kept && !(await askDelete({ name: allChats.find((c) => c.id === chatId)?.title || "Untitled", detail: `${keptGoes(kept)} This can't be undone.` }))) return;
+    const goes = [kept ? keptGoes(kept) : "", lockRoot(allChats, chatId) ? "What this locked chat saved to memory goes too." : ""].filter(Boolean).join(" ");
+    if (goes && !(await askDelete({ name: allChats.find((c) => c.id === chatId)?.title || "Untitled", detail: `${goes} This can't be undone.` }))) return;
     await api.deleteChat(chatId).then(refreshChats).catch(reportError("Couldn't delete the chat"));
   }
 

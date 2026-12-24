@@ -175,6 +175,7 @@ async fn forget(db: &SqlitePool, source: &str) -> AppResult<()> {
         .bind(source)
         .execute(db)
         .await?;
+    sqlx::query("DELETE FROM brain_queue WHERE key IN (SELECT k.p || m.id FROM brain_mail m, (SELECT 'facts:mail:' AS p UNION SELECT 'index:email:') k WHERE m.source_id = ?1)").bind(source).execute(db).await?;
     sqlx::query("DELETE FROM brain_mail WHERE source_id = ?1").bind(source).execute(db).await?;
     sqlx::query("UPDATE brain_mail_sources SET state = '{}' WHERE id = ?1").bind(source).execute(db).await?;
     Ok(())
@@ -328,18 +329,22 @@ Skip anything only discussed. Answer with JSON only: [{\"kind\": \"decision\" | 
 Answer [] when there are none. [brain-extract]";
 
 /// Read mail of sources with `facts` ticked that has not been read yet, newest first, at most `limit` messages a
-/// time, with the brain's own model (an email has no chat to borrow a provider from, so none set means none read).
+/// time and as many an hour as chats, none older than chats are read (unless older ones are asked for), with the brain's own model (an email has no chat to borrow a provider from, so none set means none read).
 pub async fn extract_facts(db: &SqlitePool, http: &reqwest::Client, s: &crate::brain::Setting, limit: i64) -> AppResult<usize> {
-    const KEY: &str = "facts:mail";
     let Some(pid) = s.extract_provider_id.clone().filter(|p| !p.trim().is_empty()) else { return Ok(0) };
-    if crate::brain::waiting(db, KEY).await? {
-        return Ok(0);
-    }
+    let now = now_ts();
+    // `facts_read` is when it was read (1: before that was kept).
+    let done: i64 = sqlx::query_scalar("SELECT COUNT(*) FROM brain_mail WHERE facts_read > ?1").bind(now - 3_600_000).fetch_one(db).await?;
     let rows: Vec<(String, String, String, String, i64)> = sqlx::query_as(
         "SELECT m.id, m.subject, m.sender, m.body, m.at FROM brain_mail m JOIN brain_mail_sources s ON s.id = m.source_id
-          WHERE s.enabled = 1 AND s.facts = 1 AND m.facts_read = 0 ORDER BY m.at DESC LIMIT ?1",
+          WHERE s.enabled = 1 AND s.facts = 1 AND m.facts_read = 0 AND (?2 = 1 OR m.at >= ?3)
+            AND NOT EXISTS (SELECT 1 FROM brain_queue q WHERE q.key = 'facts:mail:' || m.id AND q.at > ?4)
+          ORDER BY m.at DESC LIMIT ?1",
     )
-    .bind(limit)
+    .bind(limit.min(s.per_hour - done).max(0))
+    .bind(s.extract_older)
+    .bind(now - crate::brain::RECENT_DAYS * 86_400_000)
+    .bind(now)
     .fetch_all(db)
     .await?;
     if rows.is_empty() {
@@ -355,10 +360,11 @@ pub async fn extract_facts(db: &SqlitePool, http: &reqwest::Client, s: &crate::b
     let mut n = 0;
     for (id, subject, from, body, at) in rows {
         let text = format!("From: {from}\nSubject: {subject}\n\n{}", body.chars().take(12_000).collect::<String>());
+        let key = format!("facts:mail:{id}"); // its own: one the model refuses must not hold up the rest
         let answer = match crate::brain::complete(db, http, &pid, &model, PROMPT, text).await {
             Ok(a) => a,
             Err(e) => {
-                crate::brain::retry_later(db, KEY).await?;
+                crate::brain::retry_later(db, &key).await?;
                 return Err(e);
             }
         };
@@ -367,9 +373,9 @@ pub async fn extract_facts(db: &SqlitePool, http: &reqwest::Client, s: &crate::b
                 .bind(new_id()).bind(kind).bind(text).bind(&id).bind(at).bind(now_ts()).execute(db).await?;
             n += 1;
         }
-        sqlx::query("UPDATE brain_mail SET facts_read = 1 WHERE id = ?1").bind(&id).execute(db).await?;
+        sqlx::query("UPDATE brain_mail SET facts_read = ?2 WHERE id = ?1").bind(&id).bind(now_ts()).execute(db).await?;
+        crate::brain::retry_done(db, &key).await?;
     }
-    crate::brain::retry_done(db, KEY).await?;
     Ok(n)
 }
 

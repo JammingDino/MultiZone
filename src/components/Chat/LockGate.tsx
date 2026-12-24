@@ -327,7 +327,7 @@ export function DeleteLockedDialog({ chatId, onClose }: { chatId: string; onClos
       <form onSubmit={submit}>
         <div className="flex flex-col gap-3 px-5 py-4">
           <p className="text-xs text-[var(--color-text-muted)]">
-            Locked. Enter its password or the app password to delete it and its branches. This can't be undone.
+            Locked. Enter its password or the app password to delete it and its branches. What it saved to memory goes too. This can't be undone.
           </p>
           <input type="password" autoFocus value={password} onChange={(e) => setPassword(e.target.value)}
             placeholder="Its password, or the app password" aria-label="Password" className={INPUT} />
