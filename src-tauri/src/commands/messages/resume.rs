@@ -91,6 +91,8 @@ pub struct StopNote {
 #[serde(rename_all = "camelCase")]
 pub struct TurnState {
     pub running: bool,
+    /// The chat's own answer is still being written: false while only the zones beside it are at work.
+    pub answering: bool,
     pub interrupted: Option<Interrupted>,
     /// The latest turn failed outright (a refused request, a bad key) and nothing has run or been said since: the red card and its Retry, kept across a reload and a restart. Reason `"failed"`.
     pub failed: Option<Interrupted>,
@@ -107,12 +109,13 @@ pub struct TurnState {
 }
 
 /// Has this turn written its ending?
-pub async fn turn_ended(db: &SqlitePool, turn_id: &str) -> bool {
+pub async fn turn_ended(db: &SqlitePool, chat_id: &str, turn_id: &str) -> bool {
     let kinds = ENDINGS.iter().map(|k| format!("'{k}'")).collect::<Vec<_>>().join(",");
     sqlx::query_scalar::<_, i64>(&format!(
-        "SELECT COUNT(*) FROM session_events WHERE turn_id = ?1 AND kind IN ({kinds})"
+        "SELECT COUNT(*) FROM session_events WHERE chat_id = ?2 AND turn_id = ?1 AND kind IN ({kinds})"
     ))
     .bind(turn_id)
+    .bind(chat_id)
     .fetch_one(db)
     .await
     .map(|n| n > 0)
@@ -349,9 +352,10 @@ pub async fn turn_to_resume(db: &SqlitePool, chat_id: &str, retry: bool) -> Opti
     .await
     .ok()??;
     let mut events: Vec<(String, Option<String>)> = sqlx::query_as(
-        "SELECT kind, detail FROM session_events WHERE turn_id = ?1 ORDER BY created_at, rowid",
+        "SELECT kind, detail FROM session_events WHERE chat_id = ?2 AND turn_id = ?1 ORDER BY created_at, rowid", // the index starts with the chat
     )
     .bind(&turn_id)
+    .bind(chat_id)
     .fetch_all(db)
     .await
     .ok()?;
@@ -445,7 +449,23 @@ pub async fn turn_state(ctx: &EngineCtx, chat_id: &str) -> TurnState {
     };
     let asks_first = crate::triggers::restart::asks_how(&ctx.db, chat_id).await;
     let (spend_stop, stop_note) = if running { (None, None) } else { limit_stop(&ctx.db, chat_id).await };
-    TurnState { running, interrupted, failed, runaway, spend_stop, stop_note, limit_resume, queued_for, asks_first }
+    let answering = running && !answered(&ctx.db, chat_id).await;
+    TurnState { running, answering, interrupted, failed, runaway, spend_stop, stop_note, limit_resume, queued_for, asks_first }
+}
+
+/// The chat's own latest answer ended and nothing was sent since.
+async fn answered(db: &SqlitePool, chat_id: &str) -> bool {
+    let kinds = ENDINGS.iter().map(|k| format!("'{k}'")).collect::<Vec<_>>().join(",");
+    sqlx::query_scalar::<_, i64>(&format!(
+        "SELECT COUNT(*) FROM session_events e WHERE e.chat_id = ?1 AND e.kind IN ({kinds})
+           AND e.turn_id = (SELECT turn_id FROM session_events WHERE chat_id = ?1 AND kind = 'turn_start' AND zone_id IS NULL
+                             ORDER BY created_at DESC, rowid DESC LIMIT 1)
+           AND NOT EXISTS (SELECT 1 FROM messages m WHERE m.chat_id = ?1 AND m.role = 'user' AND m.created_at >= e.created_at)"
+    ))
+    .bind(chat_id)
+    .fetch_one(db)
+    .await
+    .is_ok_and(|n| n > 0)
 }
 
 /// The provider named by the chat's latest queue event, when it is still waiting (`queued` with no `queue_done` after it).
@@ -465,7 +485,7 @@ pub async fn queued_provider(db: &SqlitePool, chat_id: &str) -> Option<String> {
 pub async fn stop_reason(db: &SqlitePool, chat_id: &str) -> Option<String> {
     let rows: Vec<(String, String)> = sqlx::query_as(
         "SELECT kind, label FROM session_events
-         WHERE turn_id = (SELECT turn_id FROM session_events
+         WHERE chat_id = ?1 AND turn_id = (SELECT turn_id FROM session_events
                           WHERE chat_id = ?1 AND kind = 'turn_start' AND zone_id IS NULL
                           ORDER BY created_at DESC, rowid DESC LIMIT 1)
            AND kind IN ('runaway', 'turn_error', 'spend_limit', 'cancelled')
@@ -672,6 +692,7 @@ async fn resume_as(ctx: &EngineCtx, sink: &StreamSink, chat_id: &str, ov: TurnOv
     crate::chat_lock::ensure_open(&ctx.db, chat_id).await?;
     let (i, mut sides, mut held) = claim(ctx, chat_id, &ov).await?;
     held.tells(ctx, sink);
+    crate::limit_resume::cancel(&ctx.db, sink.app(), chat_id).await;
     crate::keep_alive::sync(sink.app(), &ctx.active_streams).await;
     // A guest's question goes on as the guest's turn (and never takes up the host's plan again).
     let mut asked = match ov.guest {
@@ -739,6 +760,27 @@ mod tests {
         assert_eq!(queued_provider(&db, "c").await.as_deref(), Some("Local box"));
         crate::events::record(&db, "c", None, None, "queue_done", "Got a slot", None).await;
         assert_eq!(queued_provider(&db, "c").await, None, "it has its slot");
+    }
+
+    /// A window that opened the chat while only a zone beside it was at work waited for an answer that had already come.
+    #[tokio::test]
+    async fn only_the_zones_beside_it_are_still_at_work() {
+        let db = SqlitePool::connect("sqlite::memory:").await.unwrap();
+        crate::db::MIGRATOR.run(&db).await.unwrap();
+        sqlx::query("INSERT INTO chats (id, title, created_at, updated_at) VALUES ('c', 't', 0, 0)").execute(&db).await.unwrap();
+        let ctx = EngineCtx { db, http: Default::default(), active_streams: Default::default(), tool_approvals: Default::default() };
+        ctx.active_streams.write().await.insert("c".into(), Default::default());
+        let answering = || async { turn_state(&ctx, "c").await.answering };
+        assert!(answering().await, "it has only begun");
+        crate::events::record(&ctx.db, "c", Some("t1"), None, "turn_start", "", None).await;
+        crate::events::record(&ctx.db, "c", Some("s1"), Some("z"), "turn_start", "", None).await;
+        crate::events::record(&ctx.db, "c", Some("s1"), Some("z"), "turn_end", "", None).await;
+        assert!(answering().await, "the other zone was done first");
+        crate::events::record(&ctx.db, "c", Some("t1"), None, "turn_end", "", None).await;
+        let st = turn_state(&ctx, "c").await;
+        assert!(st.running && !st.answering);
+        sqlx::query("INSERT INTO messages (id, chat_id, role, content, created_at) VALUES ('m', 'c', 'user', '[]', ?1)").bind(now_ts() + 1).execute(&ctx.db).await.unwrap();
+        assert!(answering().await, "the next message's turn");
     }
 
     /// An automation's run carried on after a restart has the silence limit again; one the user resumes has not.

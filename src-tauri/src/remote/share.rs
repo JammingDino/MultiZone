@@ -2357,7 +2357,7 @@ mod tests {
     fn a_guest_never_sees_what_the_host_queued_or_holds() {
         use crate::commands::messages::StreamPayload as P;
         let sent = |e: P| for_chat("stream", &json!({ "chatId": "c", "event": e }).to_string(), "c", None);
-        assert!(!sent(P::PendingQueued { id: "p".into(), text: "draft".into() }));
+        assert!(!sent(P::PendingQueued { id: "p".into(), text: "draft".into(), mode: crate::commands::pending::Mode::Next }));
         assert!(!sent(P::PendingHeld { items: vec![] }));
         assert!(!sent(P::PendingCleared { ids: vec!["p".into()] }));
         // What the pages draw, by the names the engine really sends.

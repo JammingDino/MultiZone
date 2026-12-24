@@ -607,6 +607,11 @@ pub async fn send(args: &Value, ctx: &EngineCtx, sink: &StreamSink, chat_id: &st
         .to_string());
     }
 
+    // The user's own turn in that chat: a message sent now would only be queued behind it, and the reply read back be an old one.
+    if ctx.active_streams.read().await.contains_key(&subchat_id) {
+        return Ok(err("That sub-agent is answering the user in its own chat right now, so nothing was sent. Go on with other work, then send it again."));
+    }
+
     let background = bool_arg(args, "background");
     let parts = vec![InputPart::Text { text: message.clone() }];
 
@@ -705,13 +710,14 @@ pub async fn collect(args: &Value, db: &SqlitePool, chat_id: &str) -> AppResult<
                 // making the model work out why the id "doesn't exist".
                 let response = last_response(db, id).await?;
                 let (_, zone_name) = subchat_meta(db, id).await.unwrap_or_default();
-                results.push(json!({
+                let out = json!({
                     "subchat_id": id,
                     "zone": zone_name,
                     "status": if response.is_empty() { "unknown" } else { "ok" },
                     "response": response,
                     "note": "Not an in-flight background run — this is the subchat's latest reply.",
-                }));
+                });
+                results.push(with_outcome(db, id, out).await);
                 continue;
             }
         };
@@ -876,6 +882,10 @@ fn start_background(
     tokio::spawn(async move {
         let (mut parts, mut ov) = (parts, agent_turn());
         loop {
+            // The user may have started a turn of their own here meanwhile: this one would come straight back, over and over.
+            while ctx.active_streams.read().await.contains_key(&chat_id) {
+                tokio::time::sleep(Duration::from_millis(200)).await;
+            }
             let result = run_turn_owned_as(ctx.clone(), sink.clone(), chat_id.clone(), parts, ov).await;
             let state = match result {
                 Ok(()) => RunState::Done,
@@ -909,7 +919,7 @@ fn steer_if_running(subchat_id: &str, message: &str, asks: bool) -> bool {
     let Some(p) = map.get_mut(subchat_id).filter(|p| matches!(*p.state.borrow(), RunState::Running)) else {
         return false;
     };
-    p.lead_sent.push(crate::commands::pending::push_as(subchat_id, None, message.to_string(), vec![], crate::commands::pending::Mode::Steer, asks));
+    p.lead_sent.push(crate::commands::pending::push_as(subchat_id, None, message.to_string(), vec![], crate::commands::pending::Mode::Steer, asks, true));
     true
 }
 
