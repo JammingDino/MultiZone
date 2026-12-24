@@ -556,8 +556,17 @@ mod tests {
         let text = format!("{}hunter2-xyz{tail}", "a".repeat(100));
         let (kept, file) = scope(s, async { crate::tools::shell::spill(&text, "secret-test") }).await;
         assert!(!kept.contains("2-xyz") && !kept.contains("hunter"), "no half value at the edge");
-        let parked = std::fs::read_to_string(file.expect("parked")).unwrap();
+        let parked = std::fs::read_to_string(file.expect("parked").unwrap()).unwrap();
         assert!(parked.contains("<secret:DEMO>") && !parked.contains("hunter2"), "the parked file is redacted too");
+    }
+
+    #[tokio::test]
+    async fn a_result_cut_in_the_middle_hides_a_value_split_by_the_cut() {
+        let half = crate::tools::shell::MAX_RETURN_CHARS / 2;
+        let text = format!("{}hunter2-xyz{}", "a".repeat(half - 5), "b".repeat(half * 3));
+        let out = scope(Arc::new(set()), async { crate::mcp::fit(text, "secret-test") }).await;
+        let _ = std::fs::remove_file(out.split("saved to ").nth(1).and_then(|r| r.split(';').next()).unwrap());
+        assert!(!out.contains("hunte"), "{}", &out[half - 20..half + 40]);
     }
 
     #[test]

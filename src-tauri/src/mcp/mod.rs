@@ -29,7 +29,7 @@ use std::time::Duration;
 use sqlx::SqlitePool;
 use tokio::io::{AsyncBufReadExt, AsyncReadExt, AsyncWriteExt, BufReader};
 use tokio::process::{Child, ChildStdin};
-use tokio::sync::{oneshot, Mutex};
+use tokio::sync::{oneshot, Mutex, Notify, Semaphore};
 
 pub mod review;
 pub mod trust;
@@ -46,6 +46,8 @@ const KNOWN_START_TIMEOUT_SECS: u64 = 30;
 const MAX_MESSAGE_BYTES: usize = 64 << 20;
 /// Pages read of one list, so a server that always names another does not hold us for ever.
 const MAX_LIST_PAGES: usize = 100;
+/// Replies waiting to be written to one server. One that has asked for more is not reading them.
+const MAX_REPLIES_WAITING: usize = 64;
 
 // ---------------------------------------------------------------------------
 // Qualified tool names
@@ -194,7 +196,13 @@ impl Connection {
     }
 }
 
-type Pending = Arc<Mutex<HashMap<i64, oneshot::Sender<Value>>>>;
+type Pending = Arc<Mutex<HashMap<i64, Waiting>>>;
+
+/// A request on its way: where its answer goes, and what rings when the server says it is getting on with it.
+struct Waiting {
+    answer: oneshot::Sender<Value>,
+    progress: Arc<Notify>,
+}
 
 /// The tail of a stdio child's stderr, shared with the task draining it.
 type StderrLog = Arc<Mutex<String>>;
@@ -232,6 +240,39 @@ struct StdioConn {
     child: Mutex<Child>,
 }
 
+/// A request without its answer yet. Dropped so (Stop, or out of time), it tells the server to leave it: it would work on.
+struct Unanswered<'a> {
+    conn: &'a StdioConn,
+    id: i64,
+    /// The handshake may not be cancelled, says the protocol.
+    tell: bool,
+}
+
+impl Drop for Unanswered<'_> {
+    fn drop(&mut self) {
+        let (id, tell) = (self.id, self.tell);
+        let (pending, stdin) = (self.conn.pending.clone(), self.conn.stdin.clone());
+        let Ok(rt) = tokio::runtime::Handle::try_current() else { return };
+        rt.spawn(async move {
+            // Gone already: answered, or the server ended.
+            if pending.lock().await.remove(&id).is_none() || !tell {
+                return;
+            }
+            let telling = async {
+                let mut stdin = stdin.lock().await;
+                if !stdin.cut {
+                    let _ = stdin.send(&format!("{}\n", cancelled(id))).await;
+                }
+            };
+            let _ = tokio::time::timeout(Duration::from_secs(REQUEST_TIMEOUT_SECS), telling).await;
+        });
+    }
+}
+
+fn cancelled(id: i64) -> Value {
+    json!({ "jsonrpc": "2.0", "method": "notifications/cancelled", "params": { "requestId": id, "reason": "stopped by the user or out of time" } })
+}
+
 /// `npx` and `sh` run the real server as a child of theirs, which killing only them would leave running.
 impl Drop for StdioConn {
     fn drop(&mut self) {
@@ -265,20 +306,31 @@ impl StdioConn {
         self.request_within(method, params, REQUEST_TIMEOUT_SECS).await
     }
 
-    async fn request_within(&self, method: &str, params: Value, secs: u64) -> AppResult<Value> {
+    /// `secs` without a word from the server: a tool call that reports progress may take longer.
+    async fn request_within(&self, method: &str, mut params: Value, secs: u64) -> AppResult<Value> {
         let id = self.next_id.fetch_add(1, Ordering::Relaxed);
-        let (tx, rx) = oneshot::channel();
-        self.pending.lock().await.insert(id, tx);
+        if method == "tools/call" {
+            params["_meta"] = json!({ "progressToken": id });
+        }
         let line = Self::next_line(&json!({
             "jsonrpc": "2.0", "id": id, "method": method, "params": params,
         }))?;
+        let (tx, rx) = oneshot::channel();
+        let progress = Arc::new(Notify::new());
+        self.pending.lock().await.insert(id, Waiting { answer: tx, progress: progress.clone() });
+        let _unanswered = Unanswered { conn: self, id, tell: method != "initialize" };
         // The writing counts too: a server that stopped reading would hold it for ever.
         let answer = async {
             self.stdin.lock().await.send(&line).await?;
             Ok::<_, std::io::Error>(rx.await)
         };
-        let answered = tokio::time::timeout(Duration::from_secs(secs), answer).await;
-        self.pending.lock().await.remove(&id);
+        tokio::pin!(answer);
+        let answered = loop {
+            tokio::select! {
+                got = tokio::time::timeout(Duration::from_secs(secs), &mut answer) => break got,
+                _ = progress.notified() => {}
+            }
+        };
         let resp = match answered {
             Err(_) => return Err(AppError::Other(self.with_stderr("MCP request timed out").await)),
             Ok(sent) => match sent? {
@@ -343,23 +395,28 @@ impl HttpConn {
         })
     }
 
-    async fn send(&self, body: Value, expect_response: bool) -> AppResult<Option<Value>> {
+    fn post(&self, body: &Value, session: Option<&str>) -> reqwest::RequestBuilder {
         let mut req = self
             .http
             .post(&self.url)
             .header("Content-Type", "application/json")
             .header("Accept", "application/json, text/event-stream")
-            .json(&body);
+            .json(body);
         // Applied after the defaults, so a server that needs a different `Accept`
         // (some hosted servers refuse the SSE offer) can say so.
         for (k, v) in &self.headers {
             req = req.header(k.as_str(), v.as_str());
         }
-        // A handshake starts a session, so it never names an old one.
-        let session = self.session.lock().await.clone().filter(|_| body.get("method").and_then(Value::as_str) != Some("initialize"));
-        if let Some(s) = &session {
+        if let Some(s) = session {
             req = req.header("Mcp-Session-Id", s);
         }
+        req
+    }
+
+    async fn send(&self, body: Value, expect_response: bool) -> AppResult<Option<Value>> {
+        // A handshake starts a session, so it never names an old one.
+        let session = self.session.lock().await.clone().filter(|_| body.get("method").and_then(Value::as_str) != Some("initialize"));
+        let mut req = self.post(&body, session.as_deref());
         if let Some(wait) = patience(body.get("method").and_then(Value::as_str).unwrap_or_default(), self.gives_up) {
             req = req.timeout(wait);
         }
@@ -460,13 +517,29 @@ impl HttpConn {
     async fn ask(&self, method: &str, params: &Value) -> AppResult<Value> {
         let id = self.next_id.fetch_add(1, Ordering::Relaxed);
         let body = json!({ "jsonrpc": "2.0", "id": id, "method": method, "params": params });
-        self.send(body, true).await?.ok_or_else(|| AppError::Other("MCP returned no response".into()))
+        // A dropped connection does not mean "stop" to a server: Stop says so.
+        let session = self.session.lock().await.clone();
+        let mut stop = StopHosted(Some(self.post(&cancelled(id), session.as_deref())).filter(|_| method == "tools/call"));
+        let answer = self.send(body, true).await;
+        stop.0 = None;
+        answer?.ok_or_else(|| AppError::Other("MCP returned no response".into()))
     }
 
     async fn notify(&self, method: &str, params: Value) -> AppResult<()> {
         let body = json!({ "jsonrpc": "2.0", "method": method, "params": params });
         self.send(body, false).await?;
         Ok(())
+    }
+}
+
+/// What to post when a hosted server's tool call is dropped before its answer.
+struct StopHosted(Option<reqwest::RequestBuilder>);
+
+impl Drop for StopHosted {
+    fn drop(&mut self) {
+        if let (Some(req), Ok(rt)) = (self.0.take(), tokio::runtime::Handle::try_current()) {
+            rt.spawn(req.timeout(Duration::from_secs(10)).send());
+        }
     }
 }
 
@@ -811,6 +884,9 @@ impl Manager {
         let closed = Arc::new(AtomicBool::new(false));
         let (reader_stdin, reader_closed) = (Arc::downgrade(&stdin), closed.clone());
         let server_id = server.id.clone();
+        let replies = Arc::new(Semaphore::new(MAX_REPLIES_WAITING));
+        // One reading of the tools at a time and one waiting, which sees whatever the notices since were about.
+        let (rereads, one_reread) = (Arc::new(Semaphore::new(2)), Arc::new(Mutex::new(())));
         tokio::spawn(async move {
             let mut stdout = BufReader::new(stdout);
             while let Some(line) = read_line(&mut stdout, MAX_MESSAGE_BYTES).await {
@@ -820,8 +896,10 @@ impl Manager {
                 if let Ok(v) = serde_json::from_str::<Value>(&line) {
                     if v.get("method").and_then(Value::as_str) == Some("notifications/tools/list_changed") {
                         // Off the reader: listing needs this loop free to read the answer.
-                        let id = server_id.clone();
+                        let Ok(slot) = rereads.clone().try_acquire_owned() else { continue };
+                        let (id, one) = (server_id.clone(), one_reread.clone());
                         tokio::spawn(async move {
+                            let (_slot, _one) = (slot, one.lock().await);
                             if let Err(e) = manager().refresh_tools(&id).await {
                                 tracing::warn!("MCP: could not re-read tools after a change: {e}");
                             }
@@ -831,13 +909,23 @@ impl Manager {
                     // A request of the server's own. Its number is from its own count and may be one of ours, so it
                     // is never an answer; it gets one, or the server may wait for it before going on.
                     if let Some(method) = v.get("method").and_then(Value::as_str) {
+                        if method == "notifications/progress" {
+                            if let Some(id) = v["params"]["progressToken"].as_i64() {
+                                if let Some(w) = reader_pending.lock().await.get(&id) {
+                                    w.progress.notify_one();
+                                }
+                            }
+                            continue;
+                        }
                         if let (Some(id), Some(stdin)) = (v.get("id").filter(|id| !id.is_null()), reader_stdin.upgrade()) {
+                            let Ok(slot) = replies.clone().try_acquire_owned() else { continue };
                             let reply = match method {
                                 "ping" => json!({ "jsonrpc": "2.0", "id": id, "result": {} }),
                                 _ => json!({ "jsonrpc": "2.0", "id": id, "error": { "code": -32601, "message": "not supported" } }),
                             };
                             // Off the reader: a full pipe would stop it, and with it the answers that empty the pipe.
                             tokio::spawn(async move {
+                                let _slot = slot;
                                 let sending = async { stdin.lock().await.send(&format!("{reply}\n")).await };
                                 let _ = tokio::time::timeout(Duration::from_secs(REQUEST_TIMEOUT_SECS), sending).await;
                             });
@@ -845,8 +933,8 @@ impl Manager {
                         continue;
                     }
                     if let Some(id) = v.get("id").and_then(Value::as_i64) {
-                        if let Some(tx) = reader_pending.lock().await.remove(&id) {
-                            let _ = tx.send(v);
+                        if let Some(w) = reader_pending.lock().await.remove(&id) {
+                            let _ = w.answer.send(v);
                         }
                     }
                 }
@@ -1188,13 +1276,20 @@ fn render_prompt_messages(result: &Value) -> String {
 /// binary part (audio, blob resources).
 /// The first and last halves of the cap with a marker between them saying how
 /// much was left out and where the whole text is.
-fn cut_middle(text: &str, file: &str) -> String {
+pub(crate) fn fit(text: String, tag: &str) -> String {
+    let (_, Some(file)) = crate::tools::shell::spill(&text, tag) else { return text };
+    // As the shell's: a value split by the cut stays hidden.
+    let text = crate::secrets::redact_active(&text);
+    let rest = match file {
+        Ok(file) => format!("the full text is saved to {file}; `read` it with offset/limit for the rest"),
+        Err(e) => format!("they could not be saved to a file ({e}); ask for less at a time if you need them"),
+    };
     let chars: Vec<char> = text.chars().collect();
     let keep = crate::tools::shell::MAX_RETURN_CHARS / 2;
     let head: String = chars[..keep].iter().collect();
     let tail: String = chars[chars.len() - keep..].iter().collect();
     format!(
-        "{head}\n\n[... {} characters cut from the middle; the full text is saved to {file}; `read` it with offset/limit for the rest ...]\n\n{tail}",
+        "{head}\n\n[... {} characters cut from the middle; {rest} ...]\n\n{tail}",
         chars.len() - 2 * keep
     )
 }
@@ -1253,9 +1348,7 @@ fn render_tool_result(result: &Value, can_see: bool) -> String {
     }
     // The same cap as the shell's, but a result's start (what it is) and end
     // (where it finished) both matter, so the middle is what goes.
-    if let (_, Some(file)) = crate::tools::shell::spill(&text, "mcp") {
-        text = cut_middle(&text, &file);
-    }
+    text = fit(text, "mcp");
     if images.is_empty() {
         return text;
     }
@@ -1540,8 +1633,10 @@ mod tests {
             &script,
             "read l; echo '{\"jsonrpc\":\"2.0\",\"id\":1,\"result\":{}}'\nread l; read l\n\
              echo '{\"jsonrpc\":\"2.0\",\"id\":2,\"result\":{\"tools\":[{\"name\":\"a\"}]}}'\n\
-             echo '{\"jsonrpc\":\"2.0\",\"method\":\"notifications/tools/list_changed\"}'\n\
-             read l; echo '{\"jsonrpc\":\"2.0\",\"id\":3,\"result\":{\"tools\":[{\"name\":\"a\"},{\"name\":\"b\"}]}}'\nsleep 5\n",
+             for i in 1 2 3 4 5 6 7 8 9 10 11 12 13 14 15 16 17 18 19 20; do\n\
+             echo '{\"jsonrpc\":\"2.0\",\"method\":\"notifications/tools/list_changed\"}'; done\n\
+             while read l; do echo asked >> \"$0.asked\"; id=$(echo \"$l\" | sed 's/^{\"id\":\\([0-9]*\\).*/\\1/')\n\
+             echo '{\"jsonrpc\":\"2.0\",\"id\":'$id',\"result\":{\"tools\":[{\"name\":\"a\"},{\"name\":\"b\"}]}}'; done\n",
         )
         .unwrap();
         sqlx::query(
@@ -1566,7 +1661,13 @@ mod tests {
             if names.len() == 2 { break; }
         }
         assert_eq!(names, ["a", "b"]);
-        let _ = std::fs::remove_file(&script);
+        // Twenty notices at once are not twenty readings of the list.
+        tokio::time::sleep(Duration::from_millis(700)).await;
+        let asked = std::path::PathBuf::from(format!("{}.asked", script.display()));
+        let times = std::fs::read_to_string(&asked).unwrap().lines().count();
+        manager().disconnect(&server.id).await;
+        let _ = (std::fs::remove_file(&script), std::fs::remove_file(&asked));
+        assert!(times <= 3, "{times}");
     }
 
     #[test]
@@ -1579,6 +1680,14 @@ mod tests {
         assert_eq!(std::fs::read_to_string(path).unwrap(), big);
         let _ = std::fs::remove_file(path);
         assert_eq!(render_tool_result(&json!({ "content": [{ "type": "text", "text": "small" }] }), false), "small");
+    }
+
+    /// With a full disk there is nowhere to park it, and it went to the model whole.
+    #[test]
+    fn a_huge_result_is_cut_also_with_no_room_to_park_it() {
+        let out = fit("x".repeat(crate::tools::shell::MAX_RETURN_CHARS * 3), "no-such-folder/mcp");
+        assert!(out.chars().count() < crate::tools::shell::MAX_RETURN_CHARS + 400, "{}", out.len());
+        assert!(out.contains("could not be saved"));
     }
 
     #[test]
@@ -1819,6 +1928,68 @@ mod bad_server_tests {
         assert_eq!(within(8, m.call(&qualified_name(&server.id, "a"), json!({}), false)).await.unwrap(), "answered");
         let frames = "data: {\"id\":1,\"method\":\"ping\"}\n\ndata: {\"id\":1,\"result\":7}\n\n";
         assert_eq!(parse_sse(frames, Some(&json!(1))).unwrap()["result"], 7);
+    }
+
+    /// It reports progress: as good as an answer for how long to wait, and silence after it still runs out.
+    #[tokio::test]
+    async fn a_call_that_reports_progress_may_take_longer() {
+        let tick = "echo '{\"jsonrpc\":\"2.0\",\"method\":\"notifications/progress\",\"params\":{\"progressToken\":'$t',\"progress\":1}}'; sleep 0.5\n";
+        let work = format!("read l; t=$(echo \"$l\" | sed 's/.*\"progressToken\":\\([0-9]*\\).*/\\1/')\n{}", tick.repeat(5));
+        let (m, server, _t) = with(&format!("{INIT}{LIST}{work}echo '{{\"jsonrpc\":\"2.0\",\"id\":3,\"result\":{{}}}}'\n{work}sleep 30\n")).await;
+        within(8, m.connect(&server)).await.unwrap();
+        let conn = m.conns.lock().await.get(&server.id).cloned().unwrap();
+        let call = || conn.request_within("tools/call", json!({ "name": "a", "arguments": {} }), 1);
+        within(8, call()).await.unwrap();
+        assert!(within(8, call()).await.unwrap_err().to_string().contains("timed out"));
+    }
+
+    /// Stop, and running out of time, tell the server which call to leave.
+    #[tokio::test]
+    async fn a_dropped_call_is_cancelled_on_the_server() {
+        let (m, server, t) = with(&format!("{INIT}{LIST}while read l; do echo \"$l\" >> \"$0.got\"; done\n")).await;
+        within(8, m.connect(&server)).await.unwrap();
+        let conn = m.conns.lock().await.get(&server.id).cloned().unwrap();
+        let stopped = conn.request("tools/call", json!({ "name": "a", "arguments": {} }));
+        assert!(tokio::time::timeout(Duration::from_millis(300), stopped).await.is_err());
+        let _ = conn.request_within("tools/call", json!({ "name": "a", "arguments": {} }), 1).await;
+        tokio::time::sleep(Duration::from_millis(300)).await;
+        let got = std::fs::read_to_string(t.path().join("s.sh.got")).unwrap();
+        let left: Vec<i64> = got.lines().map(|l| serde_json::from_str::<Value>(l).unwrap()).filter(|v| v["method"] == "notifications/cancelled").map(|v| v["params"]["requestId"].as_i64().unwrap()).collect();
+        assert_eq!(left, [3, 4], "{got}");
+        let Connection::Stdio(c) = &*conn else { unreachable!() };
+        assert!(c.pending.lock().await.is_empty());
+    }
+
+    /// It asks and asks and never reads a reply: the replies do not pile up.
+    #[tokio::test]
+    async fn a_flood_of_requests_does_not_pile_up() {
+        let (m, server, _t) = with(&format!("{INIT}{LIST}yes '{{\"jsonrpc\":\"2.0\",\"id\":1,\"method\":\"ping\"}}' | head -n 50000\necho '{{\"jsonrpc\":\"2.0\",\"id\":3,\"result\":{{}}}}'\nsleep 30\n")).await;
+        within(8, m.connect(&server)).await.unwrap();
+        let conn = m.conns.lock().await.get(&server.id).cloned().unwrap();
+        within(20, conn.request("tools/call", json!({ "name": "a", "arguments": {} }))).await.unwrap();
+        let waiting = tokio::runtime::Handle::current().metrics().num_alive_tasks();
+        assert!(waiting < 100, "{waiting} tasks");
+    }
+
+    /// The same Stop for a hosted server.
+    #[tokio::test]
+    async fn a_dropped_call_is_cancelled_on_a_hosted_server() {
+        use tokio::io::AsyncReadExt;
+        let l = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let url = format!("http://{}/", l.local_addr().unwrap());
+        let conn = HttpConn { http: reqwest::Client::new(), url, gives_up: false, headers: vec![("X-Key".into(), "k".into())], session: Mutex::new(Some("s1".into())), reopening: Mutex::default(), next_id: AtomicI64::new(7) };
+        let call = conn.request("tools/call", json!({}));
+        assert!(tokio::time::timeout(Duration::from_millis(300), call).await.is_err());
+        let _asked = l.accept().await.unwrap();
+        let (mut s, _) = within(5, l.accept()).await.unwrap();
+        let mut raw = Vec::new();
+        while !raw.ends_with(b"}}") {
+            let mut buf = [0u8; 4096];
+            let n = within(5, s.read(&mut buf)).await.unwrap();
+            raw.extend_from_slice(&buf[..n]);
+        }
+        let text = String::from_utf8_lossy(&raw).to_lowercase();
+        assert!(text.contains("notifications/cancelled") && text.contains("\"requestid\":7") && text.contains("x-key: k") && text.contains("mcp-session-id: s1"), "{text}");
     }
 
     /// An answer with no list in it is a fault, not "I have no tools": the saved ones, and what was allowed of them, stay.

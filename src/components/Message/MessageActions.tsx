@@ -133,10 +133,12 @@ function ActionBar({
    */
   async function onBranch() {
     if (isBusy || branching || !branchFromMessageId) return;
+    setBranching(true); // from the press: the look below takes a moment, and a second press made a second branch
     try {
       const later = await api.checkpointsSinceMessage(chatId, branchFromMessageId);
       if (later.length > 0) {
         setRewind(later);
+        setBranching(false);
         return;
       }
     } catch (e) {
@@ -160,19 +162,9 @@ function ActionBar({
         forkScope,
         forkStandalone,
       );
-      // A file edited outside the app is left exactly as found; the branch
-      // still happened, so say which paths didn't come back rather than
-      // letting the user assume the tree matches the history.
-      const conflicts = reports
-        .flatMap((r) => r.files)
-        .filter((f) => f.outcome === "conflict");
-      setRewindNote(
-        conflicts.length > 0
-          ? `${conflicts.length} file${conflicts.length === 1 ? " was" : "s were"} edited outside the app and left as found.`
-          : null,
-      );
+      setRewindNote(leftAsFound(reports));
     } catch (e) {
-      reportError("Couldn't rewind")(e);
+      reportError("Couldn't branch")(e);
     } finally {
       setBranching(false);
     }
@@ -279,14 +271,14 @@ function ActionBar({
       )}
 
       {rewindNote && (
-        <span
+        <button
+          type="button"
           className="max-w-[26.25rem] truncate text-2xs text-amber-500"
           title={rewindNote}
           onClick={() => setRewindNote(null)}
-          role="button"
         >
           {rewindNote}
-        </span>
+        </button>
       )}
 
       {variant !== "user" && stats && (
@@ -501,14 +493,14 @@ function TurnHistory({
       </ActionButton>
 
       {note && (
-        <span
+        <button
+          type="button"
           className="max-w-[26.25rem] truncate text-2xs text-[var(--color-text-muted)]"
           title={note}
           onClick={() => setNote(null)}
-          role="button"
         >
           {note}
-        </span>
+        </button>
       )}
       {forwardConflicts > 0 && canForward && !busy && (
         <button
@@ -626,6 +618,17 @@ function TurnHistory({
       </Popover>
     </div>
   );
+}
+
+/** Files a branch's rewind did not put back, and why: the branch happened, but the files do not all match its history. */
+function leftAsFound(reports: RestoreReport[]): string | null {
+  const n = (outcome: string) => new Set(reports.flatMap((r) => r.files).filter((f) => f.outcome === outcome).map((f) => f.path)).size;
+  const files = (count: number) => `${count} file${count === 1 ? " was" : "s were"}`;
+  const [edited, lost] = [n("conflict"), n("skipped")];
+  return [
+    edited > 0 && `${files(edited)} edited outside the app and left as found.`,
+    lost > 0 && `${files(lost)} not put back: no copy could be used.`,
+  ].filter(Boolean).join(" ") || null;
 }
 
 /** "3 restored, 1 conflict" — what actually happened, counted by outcome. */
@@ -755,14 +758,14 @@ function ReadAloudButton({
           <Volume2 size={ACTION_ICON} />
         </ActionButton>
         {error && errorMessageId === messageId && (
-          <span
+          <button
+            type="button"
             className="max-w-[26.25rem] truncate text-2xs text-red-500"
             title={error}
             onClick={clearError}
-            role="button"
           >
             {error}
-          </span>
+          </button>
         )}
       </>
     );

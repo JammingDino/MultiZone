@@ -303,7 +303,7 @@ function FileRow({
           {turnId && (showDiff ? <ChevronDown size={12} className="-mr-1 shrink-0 text-[var(--color-text-muted)]" /> : <ChevronRight size={12} className="-mr-1 shrink-0 text-[var(--color-text-muted)]" />)}
           <span className="truncate font-mono group-hover:underline group-disabled:no-underline">{file.displayPath || basename(file.path)}</span>
           {/* The counts say "edited" too: on a phone the name needs the room. */}
-          <span className={`shrink-0 text-[var(--color-text-muted)] ${file.change === "changed" && file.added !== undefined ? "narrow:hidden" : ""}`}>{CHANGE_LABEL[file.change]}</span>
+          <span className={`shrink-0 text-[var(--color-text-muted)] ${(file.change === "changed" || checkpoint?.diverged) && file.added !== undefined ? "narrow:hidden" : ""}`}>{CHANGE_LABEL[file.change]}</span>
           {file.added !== undefined && (
             <span className="shrink-0 tabular-nums">
               <span className="text-emerald-500">+{file.added}</span>{" "}
@@ -318,7 +318,7 @@ function FileRow({
             title="Edited since the assistant wrote it. Undoing would lose that edit."
           >
             <TriangleAlert size={12} />
-            edited since
+            <span className="narrow:sr-only">edited since</span>
           </span>
         )}
 
@@ -350,7 +350,8 @@ function FileRow({
               </button>
             ) : (
               <button
-                onClick={() => onRevert(forced)}
+                // The second press of a double click on "Undo anyway…" lands here, unread.
+                onClick={(e) => (!forced || e.detail < 2) && onRevert(forced)}
                 disabled={busy !== null}
                 className={`flex items-center gap-1 rounded px-1.5 py-0.5 ${CHROME_QUIET} disabled:opacity-50`}
               >

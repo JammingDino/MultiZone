@@ -70,6 +70,7 @@ export function McpTab() {
 
   async function connect(s: McpServerView) {
     setBusyId(s.id);
+    setDiagById(({ [s.id]: _old, ...rest }) => rest); // what was wrong before this try
     setErrorById((e) => ({ ...e, [s.id]: "" }));
     try {
       await api.connectMcpServer(s.id);
@@ -104,7 +105,7 @@ export function McpTab() {
   }
 
   async function disconnect(s: McpServerView) {
-    await api.disconnectMcpServer(s.id);
+    await api.disconnectMcpServer(s.id).catch(reportError("Couldn't disconnect it"));
     await refreshMcpServers();
   }
 
@@ -127,12 +128,12 @@ export function McpTab() {
 
   async function remove(s: McpServerView) {
     if (!(await ask({ name: s.name, action: "Remove", detail: "Its tools are taken out of every zone." }))) return;
-    await api.deleteMcpServer(s.id);
+    await api.deleteMcpServer(s.id).catch(reportError(`Couldn't remove ${s.name}`));
     await refreshMcpServers();
   }
 
   async function setDanger(toolId: string, level: number) {
-    await api.setMcpToolDanger(toolId, level);
+    await api.setMcpToolDanger(toolId, level).catch(reportError("Couldn't change how risky it is"));
     await refreshMcpServers();
   }
 
@@ -483,6 +484,7 @@ function McpToolList({
     <div className="mt-3 border-t border-[var(--color-border)] pt-2">
       <button
         onClick={() => setOpen((v) => !v)}
+        aria-expanded={open}
         className="flex w-full items-center gap-1 text-2xs font-medium text-[var(--color-text-muted)] hover:text-[var(--color-text)]"
       >
         <ChevronRight size={11} className={`transition-transform ${open ? "rotate-90" : ""}`} />
@@ -877,7 +879,7 @@ function McpToolRow({ tool, onSetDanger }: { tool: McpTool; onSetDanger: (level:
   return (
     <div className="rounded border border-[var(--color-border)] bg-[var(--color-panel)] p-2 text-xs">
       <div className="flex items-start justify-between gap-2">
-        <button onClick={() => setOpen((v) => !v)} className="min-w-0 flex-1 text-left">
+        <button onClick={() => setOpen((v) => !v)} aria-expanded={open} className="min-w-0 flex-1 text-left">
           <div className="flex items-center gap-1.5">
             <span className="truncate font-mono text-2xs font-medium">{tool.name}</span>
             <span className={`rounded border px-1.5 py-0.5 text-2xs font-medium ${badge.cls}`}>{badge.label}</span>
@@ -891,6 +893,7 @@ function McpToolRow({ tool, onSetDanger }: { tool: McpTool; onSetDanger: (level:
           onChange={(e) => onSetDanger(Number(e.target.value))}
           className="shrink-0 rounded border border-[var(--color-border)] bg-[var(--color-bg)] px-1.5 py-1 text-2xs outline-none focus:border-[var(--color-accent)]"
           title="How risky it is (decides if it asks)"
+          aria-label={`How risky ${tool.name} is`}
         >
           <option value={0}>Safe</option>
           <option value={1}>Moderate</option>

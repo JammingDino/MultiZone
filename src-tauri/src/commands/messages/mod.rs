@@ -1921,7 +1921,8 @@ async fn approve_plan_from_reply(db: &SqlitePool, chat_id: &str, parts: &[InputP
     let keep = if whole { None } else { Some(crate::plans::steps_from_reply(&text, steps.len())?) };
     if let Some(keep) = &keep {
         for (i, s) in steps.iter_mut().enumerate() {
-            s.status = if keep.contains(&i) { "pending" } else { "skipped" }.into();
+            // "skip step 3" says nothing of a step the user had skipped already: it stays so.
+            s.status = if keep.0.contains(&i) && !(keep.1 && s.status == "skipped") { "pending" } else { "skipped" }.into();
         }
     }
     let plan = crate::plans::approve(db, &plan.id, keep.as_ref().map(|_| steps.as_slice()), plan.edited_by_user).await.ok()?;
@@ -1941,8 +1942,8 @@ async fn approve_plan_from_reply(db: &SqlitePool, chat_id: &str, parts: &[InputP
     .await;
     Some(match keep {
         None => "[MultiZone] The user approved the plan with this message — carry out the plan.".into(),
-        Some(keep) => {
-            let n: Vec<String> = keep.iter().map(|i| (i + 1).to_string()).collect();
+        Some(_) => {
+            let n: Vec<String> = steps.iter().enumerate().filter(|(_, s)| s.status == "pending").map(|(i, _)| (i + 1).to_string()).collect();
             format!(
                 "[MultiZone] The user approved only step{} {} of the plan with this message; the other steps are \
                  marked skipped. Carry out those steps and nothing else.",
@@ -6775,6 +6776,21 @@ mod tests {
         assert!(!crate::plans::in_plan_mode(&pool, "c1").await);
         // Nothing left waiting, so another "yes" approves nothing.
         assert!(approve_plan_from_reply(&pool, "c1", &text("yes")).await.is_none());
+    }
+
+    /// "Skip step 2" on a plan whose step 3 the user had skipped in the window ran step 3.
+    #[tokio::test]
+    async fn skipping_a_step_in_words_keeps_the_ones_skipped_before() {
+        let pool = pool_with_long_chat().await;
+        let steps: Vec<_> = ["a", "b", "c"].iter().map(|s| crate::plans::PlanStep::sanitize(&serde_json::json!({ "step": s })).unwrap()).collect();
+        for (reply, want, said) in [("go ahead but skip step 2", ["pending", "skipped", "skipped"], "step 1 of"), ("only do steps 1 and 3", ["pending", "skipped", "pending"], "steps 1, 3 of")] {
+            let plan = crate::plans::save_draft(&pool, "c1", None, "P", None, None, &steps).await.unwrap();
+            crate::plans::set_step_skipped(&pool, &plan.id, &steps[2].id, true).await.unwrap();
+            let note = approve_plan_from_reply(&pool, "c1", &[InputPart::Text { text: reply.into() }]).await.unwrap();
+            let got: Vec<String> = crate::plans::get(&pool, &plan.id).await.unwrap().parsed_steps().into_iter().map(|s| s.status).collect();
+            assert_eq!(got, want, "{reply}");
+            assert!(note.contains(said), "{note}");
+        }
     }
 
     /// A plan is filed under the zone whose tools filed it; the prompt has to

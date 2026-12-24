@@ -86,8 +86,8 @@ pub fn spill_dir() -> std::path::PathBuf {
 }
 
 /// Keep the tail of a long output and park the whole thing on disk. Returns
-/// what to send and, when cut, where the rest is.
-pub(crate) fn spill(text: &str, tag: &str) -> (String, Option<String>) {
+/// what to send and, when cut, where the rest is (or why it could not be kept).
+pub(crate) fn spill(text: &str, tag: &str) -> (String, Option<std::io::Result<String>>) {
     // Before the cut and the file: a value split by the cut, or parked on disk, stays hidden.
     let text = &crate::secrets::redact_active(text);
     let n = text.chars().count();
@@ -95,13 +95,13 @@ pub(crate) fn spill(text: &str, tag: &str) -> (String, Option<String>) {
         return (text.to_string(), None);
     }
     let dir = spill_dir();
-    let path = dir.join(format!("{tag}-{}.txt", chrono::Utc::now().timestamp_millis()));
+    // The id: two chats' outputs of one millisecond are two files.
+    let path = dir.join(format!("{tag}-{}-{}.txt", chrono::Utc::now().timestamp_millis(), &crate::commands::new_id()[..8]));
     let saved = std::fs::create_dir_all(&dir)
         .and_then(|_| std::fs::write(&path, text))
-        .ok()
         .map(|_| path.to_string_lossy().to_string());
     let tail: String = text.chars().skip(n - MAX_RETURN_CHARS).collect();
-    (tail, saved)
+    (tail, Some(saved))
 }
 
 /// One way to launch the command. `stdin` carries the script when the shell
@@ -231,10 +231,8 @@ pub async fn run(args: &Value, zone_config: &Value, project_dir: Option<&str>, c
             Ok(mut child) => {
                 // Feed the command via stdin when the shell expects it.
                 if let Some(script) = &cand.stdin {
-                    if let Some(mut stdin) = child.stdin.take() {
-                        let _ = stdin.write_all(script.as_bytes()).await;
-                        let _ = stdin.shutdown().await;
-                        drop(stdin);
+                    if let Some(stdin) = child.stdin.take() {
+                        feed(stdin, script.clone());
                     }
                 }
                 spawned = Some(child);
@@ -325,6 +323,15 @@ fn resolve_timeout(call: Option<u64>, zone: Option<u64>, cap: u64) -> u64 {
     }
 }
 
+/// Send a script while the shell already runs it: one that is waited for here is outside the time limit, and stuck for good
+/// when the shell stops reading to print. Ends with the shell.
+pub(super) fn feed(mut stdin: tokio::process::ChildStdin, script: String) {
+    tokio::spawn(async move {
+        let _ = stdin.write_all(script.as_bytes()).await;
+        let _ = stdin.shutdown().await;
+    });
+}
+
 /// The most of one stream that is kept while a command runs; past it the oldest goes.
 const MAX_KEPT_BYTES: usize = 64 << 20;
 
@@ -370,13 +377,21 @@ fn put_output(v: &mut Value, stdout: &str, stderr: &str) {
     v["stderr"] = json!(stderr);
     if out_file.is_some() || err_file.is_some() {
         v["truncated"] = json!(true);
-        v["note"] = json!(format!(
-            "Output longer than {MAX_RETURN_CHARS} characters: only the tail is shown. \
-             The full text is saved to a file — `read` it (with offset/limit) if the \
-             part you need is earlier, or re-run with a narrower command."
-        ));
-        if let Some(f) = out_file { v["stdout_file"] = json!(f); }
-        if let Some(f) = err_file { v["stderr_file"] = json!(f); }
+        let mut lost = None;
+        for (key, file) in [("stdout_file", out_file), ("stderr_file", err_file)] {
+            match file {
+                Some(Ok(f)) => v[key] = json!(f),
+                Some(Err(e)) => lost = Some(e),
+                None => {}
+            }
+        }
+        let rest = match lost {
+            None => "The full text is saved to a file — `read` it (with offset/limit) if the \
+                     part you need is earlier, or re-run with a narrower command."
+                .to_string(),
+            Some(e) => format!("The rest could not be saved to a file ({e}): re-run with a narrower command if the part you need is earlier."),
+        };
+        v["note"] = json!(format!("Output longer than {MAX_RETURN_CHARS} characters: only the tail is shown. {rest}"));
     }
 }
 
@@ -466,9 +481,26 @@ mod tests {
         let (kept, file) = spill(&long, "t");
         assert_eq!(kept.chars().count(), MAX_RETURN_CHARS);
         assert!(long.ends_with(&kept), "the tail is what survives");
-        let path = file.expect("the whole output is parked on disk");
+        let path = file.expect("the whole output is parked on disk").unwrap();
         assert_eq!(std::fs::read_to_string(&path).unwrap(), long);
         let _ = std::fs::remove_file(path);
+    }
+
+    /// Two chats' long outputs in one millisecond: the second replaced the first, and one chat read the other's.
+    #[test]
+    fn two_long_outputs_at_once_are_two_files() {
+        let files: Vec<String> = (0..50).map(|i| spill(&format!("{i:>width$}", width = MAX_RETURN_CHARS + 1), "twice").1.unwrap().unwrap()).collect();
+        let kept: Vec<String> = files.iter().map(|f| std::fs::read_to_string(f).unwrap().trim().to_string()).collect();
+        files.iter().for_each(|f| drop(std::fs::remove_file(f)));
+        assert_eq!(kept, (0..50).map(|i| i.to_string()).collect::<Vec<_>>());
+    }
+
+    /// With no room to park it, a cut output says it was cut.
+    #[test]
+    fn an_output_cut_with_no_room_to_keep_it_says_so() {
+        let (kept, file) = spill(&"x".repeat(MAX_RETURN_CHARS + 1), "no-such-folder/out");
+        assert_eq!(kept.len(), MAX_RETURN_CHARS);
+        assert!(file.expect("it was cut").is_err());
     }
 
     /// The model asked for the whole hour on a broad sympy run whose change
