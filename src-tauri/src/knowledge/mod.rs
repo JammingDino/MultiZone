@@ -178,6 +178,17 @@ fn in_use(path: &Path) -> bool {
     cfg!(windows) && std::fs::File::open(path).is_err_and(|e| matches!(e.raw_os_error(), Some(32 | 33)))
 }
 
+/// A text file's words, whatever wrote it: UTF-8, UTF-16 with its mark, else the Windows character set. None for what isn't text.
+pub(crate) fn decode_text(bytes: Vec<u8>) -> Option<String> {
+    if let Some((enc, bom)) = encoding_rs::Encoding::for_bom(&bytes) {
+        return Some(enc.decode_without_bom_handling(&bytes[bom..]).0.into_owned());
+    }
+    if bytes.contains(&0) {
+        return None;
+    }
+    Some(String::from_utf8(bytes).unwrap_or_else(|e| encoding_rs::WINDOWS_1252.decode_without_bom_handling(e.as_bytes()).0.into_owned()))
+}
+
 pub(crate) fn read_document_text(path: &Path) -> Option<String> {
     let ext = ext_lower(path)?;
     if off_limits(path) {
@@ -187,14 +198,7 @@ pub(crate) fn read_document_text(path: &Path) -> Option<String> {
         // pdf-extract panics on what it doesn't understand, which would end the whole index run.
         return std::panic::catch_unwind(|| pdf_extract::extract_text(path).ok()).ok().flatten().filter(|s| !s.trim().is_empty());
     }
-    let bytes = std::fs::read(path).ok()?;
-    let text = if let Some((enc, bom)) = encoding_rs::Encoding::for_bom(&bytes) {
-        enc.decode_without_bom_handling(&bytes[bom..]).0.into_owned()
-    } else if bytes.contains(&0) {
-        return None;
-    } else {
-        String::from_utf8(bytes).unwrap_or_else(|e| encoding_rs::WINDOWS_1252.decode_without_bom_handling(e.as_bytes()).0.into_owned())
-    };
+    let text = decode_text(std::fs::read(path).ok()?)?;
     if text.trim().is_empty() {
         None
     } else {
