@@ -227,8 +227,10 @@ async fn callback(listener: tokio::net::TcpListener, state: &str) -> AppResult<S
             continue;
         }
         let q: std::collections::HashMap<String, String> = url.query_pairs().into_owned().collect();
-        let (ok, text) = if q.get("state").map(String::as_str) != Some(state) {
-            (Err(err("The sign-in answer didn't match (state); try again.")), "That sign-in link is stale. Start again from MultiZone.")
+        // Another sign-in's answer: said there, and this one still waits for its own.
+        let stale = q.get("state").map(String::as_str) != Some(state);
+        let (ok, text) = if stale {
+            (Err(err("stale")), "That sign-in link is stale. Finish in the newest tab, or start again from MultiZone.")
         } else if let Some(e) = q.get("error") {
             (Err(err(format!("Google said: {e}"))), "Sign-in was cancelled. You can close this tab.")
         } else if let Some(code) = q.get("code") {
@@ -240,7 +242,9 @@ async fn callback(listener: tokio::net::TcpListener, state: &str) -> AppResult<S
         let _ = sock
             .write_all(format!("HTTP/1.1 200 OK\r\nContent-Type: text/html; charset=utf-8\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{page}", page.len()).as_bytes())
             .await;
-        return ok;
+        if !stale {
+            return ok;
+        }
     }
 }
 
@@ -344,7 +348,8 @@ async fn get_json(db: &SqlitePool, http: &reqwest::Client, url: &str, query: &[(
         let status = res.status();
         let body: Value = res.json().await.unwrap_or_default();
         if !status.is_success() {
-            return Err(err(format!("Google answered {status}: {}", body["error"]["message"].as_str().unwrap_or(""))));
+            let why = format!("Google answered {status}: {}", body["error"]["message"].as_str().unwrap_or(""));
+            return Err(if status == reqwest::StatusCode::NOT_FOUND { AppError::NotFound(why) } else { err(why) });
         }
         return Ok(body);
     }
@@ -358,9 +363,17 @@ pub async fn gmail_search(db: &SqlitePool, http: &reqwest::Client, query: &str, 
     let list = get_json(db, http, &format!("{base}/users/me/messages"), &[("q", query.to_string()), ("maxResults", max.clamp(1, 50).to_string())]).await?;
     let mut out = Vec::new();
     for m in list["messages"].as_array().cloned().unwrap_or_default() {
-        out.push(gmail_head(db, http, m["id"].as_str().unwrap_or_default()).await?.0);
+        out.extend(unless_deleted(gmail_head(db, http, m["id"].as_str().unwrap_or_default()).await)?.map(|h| h.0));
     }
     Ok(out)
+}
+
+/// `None` for a message that went between the list that named it and its reading: no reason to stop at the others.
+pub fn unless_deleted<T>(read: AppResult<T>) -> AppResult<Option<T>> {
+    match read {
+        Err(AppError::NotFound(_)) => Ok(None),
+        r => r.map(Some),
+    }
 }
 
 /// A message's headers and snippet, and when Gmail got it (ms).
@@ -537,7 +550,7 @@ pub async fn poll_gmail(db: &SqlitePool, http: &reqwest::Client, t: &crate::trig
             ids.retain(|i| *i != id);
             continue;
         }
-        let (head, got) = gmail_head(db, http, &id).await?;
+        let Some((head, got)) = unless_deleted(gmail_head(db, http, &id).await)? else { continue };
         // Google's clock and this one differ.
         if got < from - OVERLAP {
             continue;
@@ -547,7 +560,7 @@ pub async fn poll_gmail(db: &SqlitePool, http: &reqwest::Client, t: &crate::trig
             left_out.push(name(&head));
             continue;
         }
-        let mut full = gmail_message(db, http, &id).await?;
+        let Some(mut full) = unless_deleted(gmail_message(db, http, &id).await)? else { continue };
         full["snippet"] = head["snippet"].clone();
         events.push((name(&full), full));
     }
@@ -697,6 +710,21 @@ mod tests {
         assert_eq!(code.unwrap(), "c");
     }
 
+    /// An older tab, or a stranger's link, answers with another `state`: the sign-in under way still waits for its own.
+    #[tokio::test]
+    async fn a_stale_link_does_not_end_the_sign_in_under_way() {
+        let l = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let at = l.local_addr().unwrap();
+        let get = |q: &str| reqwest::Client::new().get(format!("http://{at}/callback?{q}")).send();
+        let browser = async {
+            let stale = get("state=old&code=theirs").await.unwrap().text().await.unwrap();
+            assert!(stale.contains("stale"), "{stale}");
+            get("state=s&code=c").await
+        };
+        let (code, _) = tokio::time::timeout(Duration::from_secs(20), async { tokio::join!(callback(l, "s"), browser) }).await.unwrap();
+        assert_eq!(code.unwrap(), "c");
+    }
+
     #[test]
     fn event_times_are_given_in_local_time() {
         let local = local_time("2026-12-13T02:45:54+00:00");
@@ -825,6 +853,29 @@ mod live_fake {
         assert_eq!(told, want, "all of them over a few checks, past the first page, and the old one never");
         let seen: Vec<String> = serde_json::from_value(state["seen"].clone()).unwrap();
         assert_eq!(seen.len(), 34, "each id once");
+
+        // One deleted between the list and its reading: the rest of the check goes on.
+        {
+            use axum::{extract::Path, http::StatusCode, response::IntoResponse, routing::get, Json, Router};
+            let mail = |Path(id): Path<String>| async move {
+                if id.starts_with("gone") { return StatusCode::NOT_FOUND.into_response(); }
+                Json(json!({ "id": id, "threadId": "t", "internalDate": crate::commands::now_ts().to_string(), "raw": base64::engine::general_purpose::URL_SAFE_NO_PAD.encode("Subject: kept\n\nx") })).into_response()
+            };
+            let app = Router::new()
+                .route("/gmail/v1/users/me/messages", get(|| async { Json(json!({ "messages": [{ "id": "gone1" }, { "id": "kept" }, { "id": "gone2" }, { "id": "gone3" }, { "id": "gone4" }] })) }))
+                .route("/gmail/v1/users/me/messages/:id", get(mail));
+            let l = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+            std::env::set_var("MULTIZONE_GOOGLE_BASE", format!("http://{}", l.local_addr().unwrap()));
+            tokio::spawn(async move { axum::serve(l, app).await });
+            let state = json!({ "seen": [], "from": now });
+            let found = poll_gmail(&db, &http, &row("gmail", json!({}), state).await, None, now).await.unwrap();
+            assert_eq!(found.events.iter().map(|e| e.1["subject"].as_str().unwrap()).collect::<Vec<_>>(), ["kept"]);
+            assert_eq!(gmail_search(&db, &http, "", 10).await.unwrap().len(), 1);
+            assert!(gmail_message(&db, &http, "gone1").await.is_err(), "asked for by name, it is said");
+            let (new, errors) = fetch(&db, &http).await;
+            assert_eq!((new.len(), errors.len()), (1, 0), "{errors:?}");
+            std::env::set_var("MULTIZONE_GOOGLE_BASE", &base);
+        }
 
         // A weekly meeting is one new event, on the second page of a busy calendar.
         let state = json!({ "since": now - 1000, "from": now - 1000 });
