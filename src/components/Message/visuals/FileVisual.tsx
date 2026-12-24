@@ -1,5 +1,6 @@
 import { FileText, FolderPlus, MoveRight, Copy, Trash2 } from "lucide-react";
 import { revealPath } from "@/lib/tauri";
+import { reportError } from "@/lib/reportError";
 import { Shaped } from "./Shaped";
 
 /**
@@ -143,7 +144,7 @@ function Card({
           </>
         )}
         <button
-          onClick={() => revealPath(path)}
+          onClick={() => revealPath(path).catch(reportError("Couldn't show it in its folder"))}
           title={`${path}\nClick to show in folder`}
           className={`min-w-0 truncate text-left hover:underline ${
             struck ? "text-[var(--color-text-muted)] line-through" : "text-[var(--color-text)]"

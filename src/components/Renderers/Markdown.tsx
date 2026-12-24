@@ -65,7 +65,7 @@ function Formula({ html, className }: { html: string; className: string }) {
 const MD_COMPONENTS: Components = {
   code(props) {
     const { children, className, ...rest } = props as any;
-    const match = /language-(\w+)/.exec(className || "");
+    const match = /language-(\S+)/.exec(className || "");
     if (!match) {
       return <code {...rest}>{children}</code>;
     }

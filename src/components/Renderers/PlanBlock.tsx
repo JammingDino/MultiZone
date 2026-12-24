@@ -57,6 +57,7 @@ export function PlanBlock({ steps, done, total }: { steps: PlanStep[]; done: num
               }
             >
               {s.step}
+              {s.status !== "pending" && <span className="sr-only"> ({s.status === "in_progress" ? "under way" : s.status})</span>}
             </span>
           </li>
         ))}

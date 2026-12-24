@@ -16,3 +16,9 @@ test("every fold in an answer has aria-expanded", () => {
 test("the agents' tree is not read again because reading it failed", () => {
   assert.match(read("StackTrace.tsx"), /\}, \[open, chatId, spawned\]\);/);
 });
+
+test("an answered question and a plan's steps say how they stand in words", () => {
+  const drawn = (f) => readFileSync(new URL(`../src/components/Renderers/${f}`, import.meta.url), "utf8");
+  assert.match(drawn("StudyBlocks.tsx"), /role="status" className="sr-only">\s*\{done && \(chosen === q\.answerIndex/);
+  assert.match(drawn("PlanBlock.tsx"), /className="sr-only"> \(\{s\.status/);
+});

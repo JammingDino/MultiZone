@@ -2,12 +2,16 @@ import { useState } from "react";
 import { Copy, Check } from "lucide-react";
 import SyntaxHighlighter from "react-syntax-highlighter/dist/esm/prism-async-light";
 import "./codeTokens.css";
+import { codeLanguage } from "@/lib/codeLanguage";
+import { useSettledValue } from "@/lib/useSettledValue";
 import { CHROME_QUIET } from "@/lib/chrome";
 import "@/lib/plainHttp"; // a guest's page has no boot.ts
 
 /** A block of code with its language, its colours and a copy button. No store, so a guest's page can use it. */
 export function RawCode({ language, code }: { language: string; code: string }) {
   const [copied, setCopied] = useState(false);
+  // A long block being written gets its colours when it stops: colouring all of it again at every step froze the window.
+  const growing = useSettledValue(code, 1000) !== code && code.length > 20_000;
 
   async function onCopy() {
     if (!(await navigator.clipboard.writeText(code).then(() => true, () => false))) return;
@@ -28,7 +32,7 @@ export function RawCode({ language, code }: { language: string; code: string }) 
         </button>
       </div>
       <SyntaxHighlighter
-        language={language || "text"}
+        language={growing ? "text" : codeLanguage(language) || "text"}
         // Classes, not an inline style per token: a long chat's code was thousands of style objects (codeTokens.css).
         useInlineStyles={false}
         className="mz-hl"
