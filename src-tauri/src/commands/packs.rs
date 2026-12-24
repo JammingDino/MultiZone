@@ -182,6 +182,17 @@ pub async fn build(db: &SqlitePool, sel: &PackSelection, app_version: Option<Str
     Ok(pack)
 }
 
+/// A folder skill's files as a pack carries them. Text only: a picture turned into text would arrive broken.
+/// Nor a name no pack may hold: the whole pack would be refused where it is installed.
+fn folder_files(dir: &Path) -> Map<String, Value> {
+    let rels = crate::skillpacks::list_files(dir).into_iter().filter(|r| safe_rel(r).is_some()).take(MAX_SKILL_FILES);
+    rels.filter_map(|rel| {
+        let text = String::from_utf8(crate::skillpacks::read_bytes(dir, &rel).ok()?).ok()?;
+        Some((rel, json!(text)))
+    })
+    .collect()
+}
+
 /// A board as a pack carries it.
 pub(super) fn board_item(b: &super::boards::Board) -> Value {
     json!({ "id": b.id, "title": b.title, "items": b.items, "paper": b.paper, "paperColor": b.paper_color,
@@ -258,15 +269,7 @@ pub(super) async fn unstripped(db: &SqlitePool, sel: &PackSelection, app_version
                 continue;
             }
             let dir = Path::new(&p.dir);
-            let mut files = Map::new();
-            // Text files only: a picture turned into text would arrive broken.
-            // Nor a name no pack may hold: the whole pack would be refused where it is installed.
-            for rel in crate::skillpacks::list_files(dir).into_iter().filter(|r| safe_rel(r).is_some()).take(MAX_SKILL_FILES) {
-                if let Some(text) = crate::skillpacks::read_bytes(dir, &rel).ok().and_then(|b| String::from_utf8(b).ok()) {
-                    files.insert(rel, json!(text));
-                }
-            }
-            folders.push(json!({ "name": p.name, "description": p.description, "files": files }));
+            folders.push(json!({ "name": p.name, "description": p.description, "files": folder_files(dir) }));
         }
     }
     let saved_runs: Vec<Value> = runs
@@ -893,6 +896,14 @@ mod tests {
         assert!(!root.path().join("s").exists());
         write_folder(root.path(), "s", &json!({ "name": "s", "files": { "SKILL.md": "x", "a/b": "y" } })).unwrap();
         assert!(write_folder(root.path(), "s", &bad).is_err() && root.path().join("s/a/b").exists(), "one already there stays");
+    }
+
+    #[test]
+    fn a_skills_pictures_are_left_out_rather_than_sent_broken() {
+        let dir = tempfile::tempdir().unwrap();
+        std::fs::write(dir.path().join("SKILL.md"), "é").unwrap();
+        std::fs::write(dir.path().join("logo.png"), [137u8, 80, 78, 71, 255]).unwrap();
+        assert_eq!(Value::Object(folder_files(dir.path())), json!({ "SKILL.md": "é" }));
     }
 
     #[test]

@@ -14,7 +14,7 @@ A pack is one JSON file (`name.mzpack.json`) holding any mix of zones, skills, f
 
 - API keys, tokens, passwords: MCP env and header values are blanked (the names stay, so the friend is told what to fill in); fields named like a secret (`apiKey`, `token`, `password`, `Authorization`, …) are emptied; strings that look like a key (`sk-…`, `ghp_…`, `xox…-`, `AKIA…`, JWTs, `Bearer …`) become `[removed]`; `?api_key=…` in a URL loses its value.
 - Paths in your home folder: `/Users/you/…`, `/home/you/…`, `C:\Users\you\…` become `~/…`.
-- A zone's provider and model (it follows the friend's chat model), its fallback zone and library link.
+- A zone's provider and model (it follows the friend's chat model), its lead (a provider and model too), its fallback zone and library link.
 - Board sound recordings and project links.
 - An automation's webhook address, mail server, app password, token, your email address, calendar, project and run history. An installed pack can't set the mail server either, so a password you type never goes to one its maker chose. What you wrote in its prompts and filters ("from", "subject") does travel.
 
