@@ -4482,6 +4482,11 @@ fn agent_secrets_row_check(agent: &Option<axum::Extension<crate::api::FromAgent>
             "which computer a phone syncs with is the user's to choose, by pairing it".into(),
         )));
     }
+    if agent.is_some() && key == commands::api::BIND_STATE_KEY {
+        return Err(ApiError(crate::error::AppError::Invalid(
+            "MultiZone writes down itself where it listens; the address is the user's to choose, in Settings → API".into(),
+        )));
+    }
     Ok(())
 }
 
@@ -5946,6 +5951,7 @@ mod tests {
         let agent = Some(axum::Extension(crate::api::FromAgent { chat: "c".into(), zone: None }));
         assert!(agent_secrets_row_check(&agent, "user_secrets").is_err());
         assert!(agent_secrets_row_check(&agent, "sync_peer").is_err());
+        assert!(agent_secrets_row_check(&agent, "api_bind_state").is_err() && agent_secrets_row_check(&None, "api_bind_state").is_ok());
         assert!(agent_secrets_row_check(&None, "user_secrets").is_ok() && agent_secrets_row_check(&agent, "theme").is_ok());
     }
 
