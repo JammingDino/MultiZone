@@ -828,10 +828,11 @@ async fn copy_messages_and_attachments(
 ) -> AppResult<std::collections::HashMap<String, String>> {
     // A chat that asks first (Run once) is copied with that: the copy's last turn can be made again as it stands.
     sqlx::query("INSERT OR IGNORE INTO asks_first (chat_id, lasts) SELECT ?2, lasts FROM asks_first WHERE chat_id = ?1").bind(src).bind(dst).execute(db).await?;
-    // And with what decides how it works: a one-off helper's own tools and folder, plan mode, its context limit, the zones it may ask.
+    // And with what decides how it works: a one-off helper's own tools, plan mode, its context limit, the zones it may ask.
+    // Not `work_dir`: a compete run's or a goal's copy of the project, which goes when that is over, and the branch's work with it.
     sqlx::query(
-        "UPDATE chats SET (agent_spec, work_dir, plan_mode, plan_entry, rolling_context_tokens) =
-                          (SELECT agent_spec, work_dir, plan_mode, plan_entry, rolling_context_tokens FROM chats WHERE id = ?1)
+        "UPDATE chats SET (agent_spec, plan_mode, plan_entry, rolling_context_tokens) =
+                          (SELECT agent_spec, plan_mode, plan_entry, rolling_context_tokens FROM chats WHERE id = ?1)
           WHERE id = ?2",
     )
     .bind(src)
@@ -2121,7 +2122,7 @@ mod fork_tests {
         copy_messages_and_attachments(&pool, "src", "dst", i64::MAX).await.unwrap();
         let got: (Option<String>, Option<String>, bool, Option<String>, Option<i64>) =
             sqlx::query_as("SELECT agent_spec, work_dir, plan_mode, plan_entry, rolling_context_tokens FROM chats WHERE id = 'dst'").fetch_one(&pool).await.unwrap();
-        assert_eq!(got, (Some("{}".into()), Some("/copy".into()), true, Some("manual".into()), Some(9)));
+        assert_eq!(got, (Some("{}".into()), None, true, Some("manual".into()), Some(9)));
         let asked: i64 = sqlx::query_scalar("SELECT COUNT(*) FROM chat_subagents WHERE chat_id = 'dst'").fetch_one(&pool).await.unwrap();
         assert_eq!(asked, 1);
     }
