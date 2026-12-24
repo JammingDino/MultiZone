@@ -243,26 +243,19 @@ impl P<'_> {
         for (sup, n) in [("²", 2.0), ("³", 3.0)] {
             while self.eat(sup) { a = pow(&a, &plain(n))?; }
         }
-        if self.eat("^") {
-            let neg = self.eat("-");
-            let mut e = self.pow_arg()?;
-            if neg { e.v = -e.v; }
-            a = pow(&a, &e)?;
-        }
-        Ok(a)
+        self.raised(a)
     }
-    fn pow_arg(&mut self) -> Result<Q, String> {
-        let save = self.i;
-        let a = self.atom()?;
-        if self.is("^") {
-            self.i = save;
-            if self.depth >= MAX_DEPTH { return Err("too deeply nested".into()); }
-            self.depth += 1;
-            let r = self.pow_();
-            self.depth -= 1;
-            return r;
-        }
-        Ok(a)
+    /// `a`, to the power that follows it if one does; `2^3^2` is `2^(3^2)`.
+    fn raised(&mut self, a: Q) -> Result<Q, String> {
+        if !self.eat("^") { return Ok(a); }
+        if self.depth >= MAX_DEPTH { return Err("too deeply nested".into()); }
+        self.depth += 1;
+        let neg = self.eat("-");
+        let base = self.atom()?;
+        let mut e = self.raised(base)?;
+        self.depth -= 1;
+        if neg { e.v = -e.v; }
+        pow(&a, &e)
     }
     fn atom(&mut self) -> Result<Q, String> {
         if self.depth >= MAX_DEPTH { return Err("too deeply nested".into()); }
@@ -383,5 +376,14 @@ mod tests {
         assert_eq!(out("2 N * 3 m"), ["6 N·m"]);
         assert_eq!(out("sin(30)\n2^-2\n1/2 m"), ["-0.988032", "0.25", "0.5 1/m"]);
         assert_eq!(out("10 m / 2 s\n# note\n"), ["5 m/s", "", ""]);
+    }
+
+    #[test]
+    fn exponents_inside_exponents_are_read_once() {
+        let deep = (0..28).fold("1".to_string(), |s, _| format!("1^({s})^1"));
+        let (done, answer) = std::sync::mpsc::channel();
+        std::thread::spawn(move || done.send(out(&deep)));
+        assert_eq!(answer.recv_timeout(std::time::Duration::from_secs(5)).unwrap(), ["1"]);
+        assert_eq!(out("2^3^2\n2^-3^2\n2^(1+1)^3"), ["512", "0.00195312", "256"]);
     }
 }
