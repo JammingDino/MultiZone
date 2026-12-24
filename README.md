@@ -95,7 +95,7 @@ stdin/stdout are **pipes, not a PTY**. Servers, build tools and REPLs work; prog
 
 ## Replaying a session
 
-The clock icon in the chat header opens **Replay** — the run as it actually happened, in order, at whatever pace you read at (0.12.2+). It is not the transcript scrolled back: it carries the parts the transcript never had, like an approval you declined, a tool that failed, a zone that switched mid-turn, or a plan you rewrote before approving.
+**Replay this chat**, in the chat's ⋯ menu, opens **Replay** — the run as it actually happened, in order, at whatever pace you read at (0.12.2+). It is not the transcript scrolled back: it carries the parts the transcript never had, like an approval you declined, a tool that failed, a zone that switched mid-turn, or a plan you rewrote before approving.
 
 From 0.12.3 it carries the conversation too, woven into the same timeline: what you asked, what each zone answered, and every tool call with its **arguments, its output and how long it took**. That is the point — "where did that number come from?" is answerable after the fact and not only while it scrolls past. Each row shows elapsed time from the first event alongside the wall clock; **Play** steps at a fixed cadence for skimming, and the chips filter by kind.
 
@@ -141,7 +141,7 @@ Dictate instead of typing (0.8.0+). Transcription goes to a provider you configu
 
 **Or run it on this computer** (0.18). Under **Settings → Dictation → Dictation on this computer**, pick a model and press *Download and use*: the app downloads [whisper.cpp](https://github.com/ggml-org/whisper.cpp)'s server and the model, checks both against their published checksums, and dictation uses them from then on — no account, no server to set up, and recordings never leave the machine. The server starts when you dictate and stops after ten idle minutes. Models run from *Tiny* (75 MB, fastest) to *Large v3 Turbo* (550 MB, best, every language); *Base (English)* is a good start on any machine. Ready-made for Windows and Linux; on macOS, `brew install whisper-cpp` first and the app uses that (Homebrew's build uses the Mac's GPU by itself).
 
-**On the GPU.** With an NVIDIA graphics card on Windows, the section offers *Use the GPU*: a one-time 670 MB download of whisper.cpp's CUDA build, which brings its own CUDA libraries, so only the ordinary NVIDIA driver is needed. On an RTX 4070 Ti SUPER, Large v3 Turbo transcribed an 11-second clip in 0.13 s against about 16 s on the CPU. The same download runs on the CPU when the toggle is off, or by itself if the GPU cannot be used (an old driver, say), so it never leaves dictation broken. AMD and Intel GPUs, and Linux GPUs, are not offered: whisper.cpp publishes no ready-made build for them.
+**On the GPU.** With an NVIDIA graphics card on Windows, the section offers *Use the graphics card*: a one-time 670 MB download of whisper.cpp's CUDA build, which brings its own CUDA libraries, so only the ordinary NVIDIA driver is needed. On an RTX 4070 Ti SUPER, Large v3 Turbo transcribed an 11-second clip in 0.13 s against about 16 s on the CPU. The same download runs on the CPU when the toggle is off, or by itself if the GPU cannot be used (an old driver, say), so it never leaves dictation broken. AMD and Intel GPUs, and Linux GPUs, are not offered: whisper.cpp publishes no ready-made build for them.
 
 Dictation behaves like typing: start a recording with text selected and what you say **replaces the selection**, leaving the caret after it. With nothing selected, the transcript is inserted at the cursor — unless **Settings → Dictation → Where the words go** is set to *Replace what you typed*, which always overwrites the whole composer.
 
@@ -162,7 +162,7 @@ Two choices under **Settings → Dictation → Audio uploads**, both overridable
 | When a transcript is ready | **Use it** — the words go straight into the message box. **Review first** — the chip holds the transcript for you to read and correct; click it to open an editable transcript, then *Use as message*. |
 | How it reaches the model | **As my message** — the transcript is the text you send. **As an attachment** — the model gets the full transcript as context while the message box stays yours, which is the mode that works for anything long: attach the meeting, then type *"what did I agree to?"*. |
 
-Turning on **Include timestamps and language** asks the endpoint for `verbose_json`, which prefixes the transcript with its duration and detected language and breaks it into `[0:00]`-stamped lines, marking any passage the model itself flagged as unclear. Not every OpenAI-compatible server implements it; one that doesn't still returns a plain transcript.
+Turning on **Timestamps and language** asks the endpoint for `verbose_json`, which prefixes the transcript with its duration and detected language and breaks it into `[0:00]`-stamped lines, marking any passage the model itself flagged as unclear. Not every OpenAI-compatible server implements it; one that doesn't still returns a plain transcript.
 
 Language is auto-detected by default (the **Language** setting above forces one instead). Size and duration ceilings are yours to set — 25 MB and two hours out of the box, the first because that is OpenAI's own hard limit for the endpoint. Raise them for a local server with a different one.
 
@@ -170,7 +170,7 @@ There are no speaker labels. OpenAI's transcription endpoint does not diarize, a
 
 ## Appearance
 
-**Settings → Appearance** covers the palette, fonts, bloom and shadows, plus an animated **background effect** — every one of which reacts to your cursor, and none of which need it to keep moving:
+**Settings → Appearance** covers the palette, fonts and shadows, plus an animated **background effect** — every one of which reacts to your cursor, and none of which need it to keep moving:
 
 | Effect | What it does |
 |--------|--------------|
@@ -182,13 +182,13 @@ There are no speaker labels. OpenAI's transcription endpoint does not diarize, a
 | Waves | Layered sine curves that rise and fall with the pointer. |
 | Fireflies | Wandering lights that pulse and drift gently toward the cursor. |
 | Boids | A flock that aligns, crowds and scatters from the cursor like a predator. |
-| Matrix | Falling glyph rain that fades behind itself; the cursor burns the columns it passes brighter. |
+| Matrix rain | Falling glyph rain that fades behind itself; the cursor burns the columns it passes brighter. |
 | Topography | Breathing contour lines of a slowly morphing landscape, with the cursor pushing a hill into it. |
 | Puzzle | An interlocking jigsaw where pieces near the cursor lift, tilt and light up. |
 | Mountains | Parallax ridgelines under a drifting sun or moon, with a starfield above. |
 | Fish | Procedurally animated fish — jointed spines that swim with fins and a trailing tail — schooling, and darting away when you get close. |
 
-Four sliders shape whichever you pick: **Speed**, **Density**, **Opacity**, and **Hue variation**, which spreads each element's colour around your accent instead of painting everything one flat tone. Leave it at 0 for a single-colour look.
+Four sliders shape whichever you pick: **Speed**, **Density**, **Opacity**, and **Colour variety**, which spreads each element's colour around your accent instead of painting everything one flat tone. Leave it at 0 for a single-colour look.
 
 Every colour control takes a hex value as well as the swatch — type or paste `#4f9cf9` (the `#` is optional, and `#abc` shorthand works) instead of converting it to three numbers in the OS picker.
 
@@ -212,8 +212,8 @@ Everything in this section — the palette, the effects and the custom sheet —
 **Settings → MCP → MCP server catalog.** A catalog entry carries everything about a Model Context
 Protocol server except the part only you have: the command or URL, the environment variables or
 headers it needs, what has to be installed first, and a link to the page each credential comes
-from. Installing one writes the server and stops — nothing is launched or contacted until you
-press **Connect**, and then you set a danger level per tool and enable the ones you want per zone.
+from. Installing one adds the server and connects it, and then you set a danger level per tool and enable
+the ones you want per zone.
 
 **From the next launch on, enabled servers start themselves** (0.14.0). Every server whose own
 switch is on connects in the background as the app opens, so its tool list is current before the
@@ -237,7 +237,7 @@ the worked example: enable the two APIs on a Cloud project, set up the consent s
 is paste-again-when-it-expires until signed-in connectors (OAuth with refresh, per-scope consent,
 tokens in the OS keychain) land after 1.0.
 
-**Diagnose** answers the question "why isn't this working" properly. It runs the checks in the order
+**Find the problem** answers the question "why isn't this working" properly. It runs the checks in the order
 they can fail — is the server enabled, is there a command, is that program on the PATH the app
 inherited, are the values the catalog marks required actually filled in, and only then the handshake
 — and reports the first false one with what to do about it. A stdio server's own stderr is captured
@@ -320,6 +320,8 @@ API-driven activity also updates any matching chat open in the app live — and 
 
 ## Your phone as a second window
 
+*Since 0.17 the phone app can also work on its own with its own models, and reach your computer over Tailscale. What follows is the remote-control side.*
+
 *0.17.x.* MultiZone on a phone is **a remote for your computer, not a second app**. Same chats, same zones, same projects — you send from the phone and the machine at home runs the turn, with its providers, its models, its files, its MCP servers. Nothing infers on the phone and nothing is stored there.
 
 That shape is deliberate, and the alternative is the tempting one. A phone cannot run a 30B local model, which is the premise of the product. Every tool that matters — `read`, the shell, the knowledge index, an `npx` MCP server — is meaningless without your computer's filesystem. And two independent stores would have to sync, which is the cloud-sync feature this app refuses; a remote client has no second copy, so the hard problem is deleted rather than solved.
@@ -330,7 +332,7 @@ Android identifies an app by its signing key, so an install signed with a *diffe
 
 **Setting it up.** Under **Settings → Phone & remote** on the computer:
 
-1. Turn on **Reachable from this network**. The app says plainly that it is now on your network, and shows the address it bound. It binds one interface you choose, never `0.0.0.0`.
+1. Turn on **Let other devices connect**. The app says plainly that it is now on your network, and shows the address it bound. It binds one interface you choose, never `0.0.0.0`.
 2. Tap **Pair a device**. Nothing is shown yet — the computer is now *waiting*.
 3. Open the app on the phone. It sweeps your network for computers running MultiZone, or you can type the address. Tap **Next**.
 4. The code appears on the computer **with the phone's name on it** — six digits and a QR. Enter it on the phone, then name the device.
@@ -344,8 +346,6 @@ The phone gets **its own token**, not a copy of yours. Each paired device is lis
 **Android's own controls work.** Back closes the panel you are in — a dialog, Settings, the sidebar drawer — and only leaves the app at the top level.
 
 **Approvals reach the phone.** A tool call waiting on a human appears at the top of the screen with what it would do and how long is left before it denies itself. That, plus per-category auto-approval (0.14.2), is what makes leaving a long run unattended a decision rather than a gamble.
-
-**Deliberately not built:** any access from outside your LAN — no relay, no tunnel, no account, because that is cloud sync wearing a different hat — and no offline mode. If your computer cannot be reached, the phone says so rather than showing you a stale copy. The honest failure mode is **your computer being asleep**, and the app names it instead of spinning.
 
 The desktop half stands on its own: the same LAN bind, pairing and device registry are what a tablet, a second laptop, or a script on your network needs, and none of it requires a phone.
 

@@ -54,8 +54,8 @@ export function SecretsTab() {
         <p className="text-xs text-[var(--color-text-muted)]">Tokens and passwords agents can use without seeing them. A zone uses only the ones you tick for it.</p>
         <More className="mb-3 mt-1">
           The model writes <code>&lt;secret:NAME&gt;</code>; the value is filled in when a command, code run, HTTP request,
-          terminal or MCP tool runs, and shows as <code>&lt;secret:NAME&gt;</code> in every result. Values are kept in the
-          keychain and never shown again. A tool can still leak a value it changes first (reversed, split, hashed): only tick
+          terminal or MCP tool runs, and shows as <code>&lt;secret:NAME&gt;</code> in every result. On a Mac, values are kept in the
+          keychain, elsewhere in the app&rsquo;s database. They are never shown again. A tool can still leak a value it changes first (reversed, split, hashed): only tick
           a secret for zones you trust with it.
         </More>
         <ul className="mb-3 space-y-1">

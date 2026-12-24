@@ -1763,7 +1763,7 @@ export const SETTINGS_INDEX: SettingsEntry[] = [
       "The model writes",
       "<secret:NAME>",
       "; the value is filled in when a command, code run, HTTP request, terminal or MCP tool runs, and shows as",
-      "in every result. Values are kept in the keychain and never shown again. A tool can still leak a value it changes first (reversed, split, hashed): only tick a secret for zones you trust with it.",
+      "in every result. On a Mac, values are kept in the keychain, elsewhere in the app’s database. They are never shown again. A tool can still leak a value it changes first (reversed, split, hashed): only tick a secret for zones you trust with it.",
       "No secrets yet",
       "Add one below; zones see only the ones you tick.",
       "GITHUB_TOKEN",
@@ -1860,7 +1860,7 @@ export const SETTINGS_INDEX: SettingsEntry[] = [
       "its own provider's small model",
       "Stop",
       "Projects included",
-      "Leave one chat out from its pane menu."
+      "Leave one chat out from its pane menu, on a computer."
     ]
   },
   {

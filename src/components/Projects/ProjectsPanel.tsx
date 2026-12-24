@@ -545,7 +545,7 @@ function ProjectForm({
                 placeholder="What it is, who it is for, and how you want things done."
               />
             </label>
-            <ToggleRow label="Tell new chats about it" description="They start out knowing what you wrote above. You can switch it for one chat, in its Chat pane." checked={defaultContextEnabled} onChange={setDefaultContextEnabled} />
+            <ToggleRow label="Tell new chats about it" description="They start out knowing what you wrote above. You can switch it for one chat, under This chat." checked={defaultContextEnabled} onChange={setDefaultContextEnabled} />
             <label className="block">
               <span className="mz-pj-label">Zone</span>
               <SettingSelect value={defaultZoneId ?? ""} onChange={(v) => setDefaultZoneId(v || null)}>
