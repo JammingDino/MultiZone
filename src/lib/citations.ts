@@ -3,6 +3,7 @@
 // The list drives both the inline `[n]` markers (see remarkCitations) and the
 // collapsible source list at the bottom of the message.
 
+import { CODE } from "./normalizeMath.ts";
 import type { ContentPart, Message, ToolCall } from "./types";
 import type { TurnBlock } from "./grouping";
 
@@ -307,7 +308,8 @@ function usedMarkers(answer: string): Set<number> {
   const used = new Set<number>();
   const re = /\[(\d+)\]/g;
   let m: RegExpExecArray | null;
-  while ((m = re.exec(answer)) !== null) used.add(Number(m[1]));
+  const prose = answer.replace(CODE, " "); // `args[1]` cites nothing
+  while ((m = re.exec(prose)) !== null) used.add(Number(m[1]));
   return used;
 }
 

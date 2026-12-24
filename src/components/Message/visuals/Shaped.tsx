@@ -1,5 +1,6 @@
 import { useState } from "react";
 import { KeptScope, useKept } from "@/lib/kept";
+import { readJson } from "@/lib/exactJson";
 import { ChevronRight, ChevronDown } from "lucide-react";
 
 /**
@@ -48,7 +49,7 @@ function ShapedString({ text }: { text: string }) {
   const trimmed = text.trim();
   if ((trimmed.startsWith("{") || trimmed.startsWith("[")) && trimmed.length > 2) {
     try {
-      return <Shaped value={JSON.parse(trimmed)} depth={1} />;
+      return <Shaped value={readJson(trimmed)} depth={1} />;
     } catch {
       /* not JSON after all — fall through */
     }
@@ -75,6 +76,8 @@ function isTabular(items: unknown[]): items is Record<string, unknown>[] {
       !!it &&
       typeof it === "object" &&
       !Array.isArray(it) &&
+      // A field only some rows have would have no column, and be lost.
+      Object.keys(it).length === keys.length &&
       keys.every((k) => k in (it as object)) &&
       // Nested structure doesn't belong in a table cell.
       keys.every((k) => {
@@ -150,9 +153,10 @@ function ShapedObject({ obj, depth }: { obj: Record<string, unknown>; depth: num
   }
   return (
     <div className="space-y-1">
-      {entries.map(([k, v]) => (
+      {entries.slice(0, MAX_ROWS).map(([k, v]) => (
         <Row key={k} label={k} value={v} depth={depth} />
       ))}
+      {entries.length > MAX_ROWS && <Truncation count={entries.length - MAX_ROWS} />}
     </div>
   );
 }
@@ -186,6 +190,7 @@ function Row({ label, value, depth }: { label: string; value: unknown; depth: nu
     <div>
       <button
         onClick={() => setOpen((v) => !v)}
+        aria-expanded={open}
         className="flex w-full items-center gap-1 text-left hover:text-[var(--color-text)]"
       >
         {open ? <ChevronDown size={10} /> : <ChevronRight size={10} />}

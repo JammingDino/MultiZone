@@ -2,7 +2,7 @@
 
 import test from "node:test";
 import assert from "node:assert/strict";
-import { collectCitations } from "../src/lib/citations.ts";
+import { collectCitations, matchedCitations } from "../src/lib/citations.ts";
 
 const step = (name, result) => ({
   kind: "step",
@@ -69,4 +69,11 @@ test("a page smart_crawl read is a source under its ref; a page that failed is n
     step("smart_fetch", { results: [{ ref: 5, url: "https://gone.example", error: "HTTP 410 — page not found." }] }),
   ]);
   assert.deepEqual(list.map((c) => [c.refs, c.url]), [[[1], "https://s.example"], [[2], "https://site.example/"], [[4], "https://site.example/a"]]);
+});
+
+test("a number in brackets inside code is no citation", () => {
+  const pool = [{ index: 1, refs: [1], kind: "web", title: "A", url: "https://a.test" }];
+  const said = (text) => matchedCitations(pool, [{ kind: "text", text }]).length;
+  assert.equal(said("Use `args[1]`:\n```js\nargs[1]\n```"), 0);
+  assert.equal(said("It is so [1]."), 1);
 });

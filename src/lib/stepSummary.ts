@@ -1,4 +1,5 @@
 import { canonicalToolName } from "../components/Message/visuals/families.ts";
+import { readJson } from "./exactJson.ts";
 import type { Step, ToolStep } from "@/lib/grouping";
 import type { ContentPart } from "@/lib/types";
 
@@ -169,7 +170,7 @@ export function extractToolResultText(json: string): string {
 export function parseJson(s: string | null): any {
   if (s === null) return null;
   try {
-    return JSON.parse(s);
+    return readJson(s);
   } catch {
     return null;
   }

@@ -60,7 +60,7 @@ export function normalizeMath(src: string): string {
  * Code: a fenced block, closed by a fence as long as its own or still running (an answer being written, or cut off), and
  * a span between backticks of one length.
  */
-const CODE =
+export const CODE =
   /^[ \t>]*(?:(?:[-*+]|\d+[.)])[ \t]+)?(?:(`{3,})[^`\n]*|(~{3,})[^\n]*)(?:\n(?:[\s\S]*?^)??[ \t>]*(?:(?=`)\1`*|(?=~)\2~*)[ \t]*$|(?:\n[\s\S]*)?(?![\s\S]))|(?<!`)(`+)(?!`)[^\n]*?[^`\n]\3(?!`)/gm;
 
 // amsmath environments KaTeX auto-numbers when unstarred.
