@@ -1595,7 +1595,7 @@ pub async fn run_send_entry(
                 let asks = crate::triggers::restart::turn_asks(&ctx.db, chat_id, &ov, true).await;
                 let mode = crate::commands::pending::Mode::Next;
                 let tell = |id: &str| sink.emit(chat_id, StreamPayload::PendingQueued { id: id.into(), text: text.clone(), mode });
-                let Some(id) = crate::commands::pending::push_if_running(&ctx.active_streams, chat_id, None, text.clone(), hidden, mode, asks, ov.agent_driven, tell).await else {
+                let Some(id) = crate::commands::pending::push_if_running(&ctx.active_streams, chat_id, None, text.clone(), hidden, mode, asks, ov.agent_driven, ov.stops_before, tell).await else {
                     continue; // the turn ended meanwhile: this one is ours
                 };
                 crate::commands::pending::persist(&ctx.db, chat_id, &id).await;
@@ -1639,7 +1639,8 @@ pub async fn run_send_entry(
 
         // An error from `run_send` means nothing was saved: what it was to send from the queue is nowhere else.
         let mut queued = if result.is_err() { std::mem::take(&mut ov.from_queue) } else { Vec::new() };
-        queued.extend(crate::commands::pending::take_all(chat_id));
+        let (stops, waiting) = next_up(ctx, sink, chat_id).await;
+        queued.extend(waiting);
         if queued.is_empty() {
             return result;
         }
@@ -1657,8 +1658,20 @@ pub async fn run_send_entry(
 
         crate::tools::subchat::keep_follow_up(&ctx.db, chat_id, &queued).await;
         parts = crate::commands::pending::as_parts(&queued);
-        ov = crate::commands::pending::turn_of(&queued);
+        ov = TurnOverride { stops_before: Some(stops), ..crate::commands::pending::turn_of(&queued) };
     }
+}
+
+/// What waited for the turn's end and goes out now. What a Stop was for is held instead: an agent's message, or a continue,
+/// asked for before it and queued after it. With it the `stops_so_far` before the queue was taken: a later Stop finds
+/// nothing in it to hold.
+async fn next_up(ctx: &EngineCtx, sink: &StreamSink, chat_id: &str) -> (u64, Vec<crate::commands::pending::Pending>) {
+    let stops = stops_so_far();
+    let (late, queued): (Vec<_>, Vec<_>) = crate::commands::pending::take_all(chat_id).into_iter().partition(|p| p.stopped(chat_id));
+    if !late.is_empty() {
+        hold_after_failure(ctx, sink, chat_id, late).await;
+    }
+    (stops, queued)
 }
 
 /// The room chat of a board joined from another app: the agent reads the board as it is now, as a host's room does
@@ -1736,7 +1749,7 @@ fn queues_when_busy(ov: &TurnOverride) -> bool {
 /// the queue a stop left behind was dropped by `cancel_chat`, so whatever is
 /// here now is delivered as a new turn.
 async fn flush_pending_after(ctx: &EngineCtx, sink: &StreamSink, chat_id: &str, failed: bool) {
-    let queued = crate::commands::pending::take_all(chat_id);
+    let (stops, queued) = next_up(ctx, sink, chat_id).await;
     if queued.is_empty() {
         return;
     }
@@ -1749,7 +1762,7 @@ async fn flush_pending_after(ctx: &EngineCtx, sink: &StreamSink, chat_id: &str, 
     crate::commands::pending::forget(&ctx.db, &ids).await;
     sink.emit(chat_id, StreamPayload::PendingCleared { ids });
     let parts = crate::commands::pending::as_parts(&queued);
-    if let Err(e) = run_send_entry(ctx, sink, chat_id, parts, crate::commands::pending::turn_of(&queued)).await {
+    if let Err(e) = run_send_entry(ctx, sink, chat_id, parts, TurnOverride { stops_before: Some(stops), ..crate::commands::pending::turn_of(&queued) }).await {
         tracing::warn!("queued follow-up for {chat_id} failed: {e}");
     }
 }
@@ -7175,7 +7188,7 @@ mod guest_busy_tests {
         sqlx::query("INSERT INTO plans (id, chat_id, zone_id, title, goal, context, steps, status, created_at, updated_at) VALUES ('p', 'c-mid', 'z', 't', 'g', '', '[]', 'approved', 0, 0)").execute(&db).await.unwrap();
         let host = Provider { id: "p".into(), name: "P".into(), base_url: "http://127.0.0.1:1/v1".into(), api_key: None, default_model: None, created_at: 0, max_parallel: None, updated_at: 0 };
         let zone = Zone { tool_config: r#"{"lead": {}}"#.into(), ..quick_zone(&host, "m".into()) };
-        let steer = crate::commands::pending::Pending { id: "s".into(), text: "Shorter, please.".into(), hidden: vec!["SKILL".into()], mode: crate::commands::pending::Mode::Steer, held: false, asks_first: false, from_agent: false };
+        let steer = crate::commands::pending::Pending { id: "s".into(), text: "Shorter, please.".into(), hidden: vec!["SKILL".into()], mode: crate::commands::pending::Mode::Steer, held: false, asks_first: false, from_agent: false, stops_before: None };
         assert!(asks_lead_itself("c-mid", &zone) && turns_plan(&db, "c-mid", "z").await.is_some());
         assert_eq!(steer_words(&steer, "c-mid"), "Shorter, please.\n\nSKILL");
         let _turn = GuestTurn::enter("c-mid", Some(&GuestRef { id: "g".into(), name: "Gina".into(), icon: None, own_key: None }));
