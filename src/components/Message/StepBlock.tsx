@@ -776,7 +776,7 @@ export function AskUserCard({
               onClick={() => pickOption(opt)}
               disabled={sent || submitting || isStreaming}
               data-testid="ask-option"
-              className={`rounded border px-2.5 py-1 text-xs transition
+              className={`rounded border px-2.5 py-1 text-left text-xs transition coarse:min-h-11 coarse:px-3 coarse:text-sm
                 ${(multi ? picks[idx]?.includes(opt) : currentAnswer === opt)
                   ? "border-[var(--color-accent)] bg-[var(--color-accent)]/10 text-[var(--color-accent)]"
                   : "border-[var(--color-border)] bg-[var(--color-bg)] hover:border-[var(--color-accent)] hover:bg-[var(--color-panel-hover)]"

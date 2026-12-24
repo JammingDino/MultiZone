@@ -35,5 +35,5 @@ test("a browser paired with the computer it came from is not offered another", (
 });
 
 test("an answer that didn't reach the agent says so; one given elsewhere first is no error", () => {
-  assert.match(read("components/Remote/ApprovalQueue.tsx"), /await goneIsDone\(api\.respondToolApproval[\s\S]{0,80}reportError\("Couldn't answer that"\)/);
+  assert.match(read("components/Remote/ApprovalQueue.tsx"), /await goneIsDone\(api\.respondToolApproval[\s\S]{0,120}reportError\("Couldn't answer that"\)/);
 });

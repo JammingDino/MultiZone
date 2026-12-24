@@ -45,7 +45,7 @@ test("the slash menu takes only its own box's keys, and a question none meant fo
 
 test("an approval card is new for each call, and files dropped on it wait for the box", () => {
   const panel = src("Chat/ChatPanel.tsx");
-  assert.match(panel, /key=\{`\$\{pa\.zoneId \?\? ""\} \$\{pa\.name\} \$\{pa\.arguments\}`\}/);
+  assert.match(panel, /key=\{`\$\{pa\.zoneId \?\? ""\} \$\{pa\.requestedAt\}`\}/);
   assert.doesNotMatch(panel, /inputRef\.current\?\.addFiles/);
 });
 

@@ -111,8 +111,11 @@ function classifyRest(s: string, body: string): Fallback | null {
     return rule("The database is busy", "Try again in a moment.", "retry");
 
   // Reaching a server.
-  if (/connection refused|os error 10061|dns|timed out|timeout|unreachable|error sending request|tcp connect|network|failed to fetch/.test(s)) {
+  if (/connection refused|os error 10061|dns|timed out|timeout|unreachable|error sending request|tcp connect|network|failed to fetch|^load failed/.test(s)) {
     const at = classifyUnreachable(body);
+    // The page's own fetch: a phone or browser that can't get to the computer it drives.
+    if (at?.kind === "computer" && /^(typeerror: )?(failed to fetch|load failed|networkerror)/.test(s))
+      return rule("Can't reach your computer", "It may be asleep, or your connection may be down. Try again when it's back.", "retry");
     return rule(
       at?.name ? `Couldn't connect to ${at.name}` : "Couldn't connect",
       at?.local === false

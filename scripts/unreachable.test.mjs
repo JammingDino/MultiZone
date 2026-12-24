@@ -1,6 +1,6 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import { classifyUnreachable, isTailscaleHost, unreachableText } from "../src/lib/unreachable.ts";
+import { classifyUnreachable, isTailscaleHost, unlessArrived, unreachableText } from "../src/lib/unreachable.ts";
 
 test("Tailscale range is 100.64.0.0/10", () => {
   for (const h of ["100.64.0.1", "100.67.198.76", "100.127.255.254", "mac.tail1234.ts.net"]) assert.ok(isTailscaleHost(h), h);
@@ -23,6 +23,16 @@ test("other hosts do not mention Tailscale", () => {
 test("a phone's failed fetch is the computer, not the model", () => {
   for (const m of ["Failed to fetch", "Load failed", new TypeError("NetworkError when attempting to fetch resource.")])
     assert.equal(classifyUnreachable(m)?.kind, "computer");
+});
+
+test("an answer whose reply was lost is only called unsent when it still waits", async () => {
+  const lost = () => Promise.reject(new TypeError("Failed to fetch"));
+  assert.equal(await unlessArrived(lost(), async () => false), undefined);
+  await assert.rejects(unlessArrived(lost(), async () => true), /Failed to fetch/);
+  await assert.rejects(unlessArrived(lost(), lost), /Failed to fetch/, "still out of reach: nobody can tell");
+  await assert.rejects(unlessArrived(Promise.reject(new Error("not found: x")), async () => false), /not found/, "a refusal is an answer");
+  assert.match(errorText(new TypeError("Failed to fetch")), /^Can't reach your computer\./);
+  assert.match(errorText("provider error: failed to fetch models"), /^Couldn't connect\./);
 });
 
 test("ordinary errors are not unreachability", () => {

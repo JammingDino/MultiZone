@@ -17,7 +17,8 @@ import { isLockedNow, keepable, lockRoot, rememberLocked, useChatLocks } from "@
 import { draftOf, keepDraft, pruneDrafts, watchDraft } from "@/lib/drafts";
 import { dropStaged, stage } from "@/lib/stagedFiles";
 import { keepUnsent, readUnsent, watchUnsent } from "@/lib/unsentStore";
-import { classifyUnreachable, unreachableText } from "@/lib/unreachable";
+import { classifyUnreachable, unlessArrived, unreachableText } from "@/lib/unreachable";
+import { goneIsDone } from "@/lib/goneIsDone";
 import { connection, forgetAnswers, onConnectionChange, tellMissed } from "@/lib/remote/transport";
 import { setUi, getUi } from "@/lib/uiState";
 import { whenAway, whenSeen } from "@/lib/appActivity";
@@ -516,6 +517,8 @@ export interface PendingApproval {
   diff: import("@/lib/types").FileDiff | null;
   /** Perspective zone awaiting approval; undefined = the primary turn. */
   zoneId?: string;
+  /** Which request this is: sent back with the answer. */
+  requestedAt: number;
 }
 
 /**
@@ -887,6 +890,8 @@ interface AppStore {
     zoneId: string | undefined,
     approved: boolean,
     hunks?: number[],
+    /** The `requestedAt` of the request being answered. */
+    asked?: number,
   ) => Promise<void>;
 
   /** Open Settings: the dialog, or the tab (see `settingsOpensIn`). */
@@ -2084,7 +2089,7 @@ export const useApp = create<AppStore>()(batchable((set, get) => ({
           case "tool_approval_required":
             pendingApprovalByChat[chatId] = [
               ...dropApproval(pendingApprovalByChat[chatId], perspectiveZoneId),
-              { index: event.index, name: event.name, arguments: event.arguments, diff: event.diff, zoneId: perspectiveZoneId },
+              { index: event.index, name: event.name, arguments: event.arguments, diff: event.diff, zoneId: perspectiveZoneId, requestedAt: event.requestedAt },
             ];
             break;
           case "tool_call_executing":
@@ -2304,7 +2309,7 @@ export const useApp = create<AppStore>()(batchable((set, get) => ({
         case "tool_approval_required":
           pendingApprovalByChat[chatId] = [
             ...dropApproval(pendingApprovalByChat[chatId], undefined),
-            { index: event.index, name: event.name, arguments: event.arguments, diff: event.diff },
+            { index: event.index, name: event.name, arguments: event.arguments, diff: event.diff, requestedAt: event.requestedAt },
           ];
           break;
 
@@ -2622,7 +2627,7 @@ export const useApp = create<AppStore>()(batchable((set, get) => ({
   },
   async approvePlan(chatId, planId, steps, edited) {
     await planEditsSaved(planId);
-    await api.approvePlan(planId, steps, edited);
+    await unlessArrived(api.approvePlan(planId, steps, edited), async () => (await api.pendingPlan(chatId))?.id === planId);
     // Approving is what clears plan mode (the backend does it in the same
     // transaction); mirror it here so the composer stops saying "planning"
     // before the chat list next refreshes.
@@ -2892,7 +2897,7 @@ export const useApp = create<AppStore>()(batchable((set, get) => ({
     await get().resumeRun(chatId);
   },
 
-  async respondApproval(chatId, zoneId, approved, hunks) {
+  async respondApproval(chatId, zoneId, approved, hunks, asked) {
     backToComposer(chatId);
     set((s) => ({
       pendingApprovalByChat: {
@@ -2906,7 +2911,7 @@ export const useApp = create<AppStore>()(batchable((set, get) => ({
     if (!Object.values(get().pendingApprovalByChat).some((l) => l?.length)) {
       void clearAttention();
     }
-    await api.respondToolApproval(chatId, zoneId ?? null, approved, hunks);
+    await goneIsDone(api.respondToolApproval(chatId, zoneId ?? null, approved, hunks, asked));
   },
   setTheme: inOrder<ThemePrefs>(async (change) => {
     // Same rule as `setAppSettings`: only the change is sent. Following the

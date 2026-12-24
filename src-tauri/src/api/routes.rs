@@ -282,7 +282,7 @@ pub const ROUTES: &[RouteDef] = &[
     r("GET", "/api/plan-usage", "The latest plan usage each CLI reported, keyed by program: {claude: {status, resetsAt, rateLimitType, unifiedWindows: {five_hour, seven_day: {utilization 0–1, resetsAt (s), status}}, seenAt (ms)}}. Setting planUsagePauseAt (percent of weekly) holds scheduled runs while above it"),
     r("GET", "/api/interrupted", "Runs interrupted by a crash, a forced quit or a provider outage in the last 7 days, newest first"),
     r("POST", "/api/chats/:id/cancel", "Cancel the in-flight turn"),
-    r("POST", "/api/chats/:id/approval", "Answer a pending tool approval ({approved: bool (left out is a refusal), zoneId? for the request of a zone answering side by side, hunks? to accept only part of a file change}). 404 when nothing is waiting yet (or any more): wait for it and try again"),
+    r("POST", "/api/chats/:id/approval", "Answer a pending tool approval ({approved: bool (left out is a refusal), zoneId? for the request of a zone answering side by side, hunks? to accept only part of a file change, requestedAt? (from GET /api/approvals) to answer that request and no other}). 404 when nothing is waiting yet (or any more): wait for it and try again"),
     r("POST", "/api/chats/:id/queue", "Queue a message while a turn runs ({text, mode?, id?, hidden?}): mode \"steer\" (the default) hands it to the model at the turn's next step boundary; \"next\" holds it until the turn ends and sends it as a new message"),
     r("DELETE", "/api/chats/:id/queue/:messageId", "Drop a queued message"),
     r("GET", "/api/chats/:id/pending", "The chat's queued and held messages, in order: [{id, text, hidden, mode, held}]. Held ones were cut off by a stop, a failure or a restart and are never sent on their own"),
@@ -2624,7 +2624,7 @@ pub async fn respond_approval(
     // A script answering before the turn asks used to get a 204 for an
     // answer that went nowhere; it is told, so it can wait and try again.
     let zone = s(&body, "zoneId");
-    if !commands::messages::answer_approval(&st.tool_approvals, &id, zone.as_deref(), b(&body, "approved").unwrap_or(false), hunks).await {
+    if !commands::messages::answer_approval(&st.tool_approvals, &id, zone.as_deref(), b(&body, "approved").unwrap_or(false), hunks, body.get("requestedAt").and_then(Value::as_i64)).await {
         return Err(crate::error::AppError::NotFound(
             "no tool call is waiting for approval in this chat: it hasn't been asked yet, \
              or was already answered or expired (GET /api/approvals lists what is waiting)"

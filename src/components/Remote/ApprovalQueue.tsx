@@ -30,7 +30,7 @@ import { askedOf, OUTWARD, wantsTo } from "@/components/Message/visuals/families
 import { PlainWords } from "@/components/Message/visuals/PlainWords";
 import { ScrollBox, WholeText } from "@/components/Message/visuals/WholeText";
 import { approvalsHere, queueForBar } from "@/lib/approvalHere";
-import { formatRemaining, recordDeadlines } from "@/lib/approvalClock";
+import { formatRemaining, recordDeadlines, useJustShown } from "@/lib/approvalClock";
 import { usePoll } from "@/lib/usePoll";
 import { humanizeTool, parseMcpName } from "@/lib/useToolName";
 
@@ -119,7 +119,7 @@ export function ApprovalQueue() {
     setQueue((q) => q.filter((i) => i.key !== item.key));
     focusBack("[data-approval-queue] button, textarea[data-composer]"); // the pressed button goes with its row
     try {
-      await goneIsDone(api.respondToolApproval(item.chatId, item.zoneId, approved));
+      await goneIsDone(api.respondToolApproval(item.chatId, item.zoneId, approved, undefined, item.requestedAt));
     } catch (e) {
       reportError("Couldn't answer that")(e);
       await refresh();
@@ -192,10 +192,12 @@ function Answer({
 }) {
   // A draft, comment or label is approved where its whole text is shown: the chat's card.
   const outward = OUTWARD.includes(item.tool);
+  const justShown = useJustShown(`${item.key} ${item.requestedAt}`);
+  const answer = (yes: boolean) => { if (!justShown()) onAnswer(item, yes); };
   return (
     <div className={`flex shrink-0 gap-2 ${className}`}>
       <button
-        onClick={() => onAnswer(item, false)}
+        onClick={() => answer(false)}
         disabled={busy}
         // Deny is first and plain; approve is the coloured one but not the
         // bigger one. The dangerous tap should not be the easy tap.
@@ -213,7 +215,7 @@ function Answer({
         </button>
       ) : (
         <button
-          onClick={() => onAnswer(item, true)}
+          onClick={() => answer(true)}
           disabled={busy}
           className={`flex items-center gap-1.5 rounded-lg px-3.5 py-2 text-[13px] font-medium coarse:px-4 ${PRIMARY_ACTION}`}
           aria-label={`Approve ${callName(item)}`}

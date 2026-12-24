@@ -24,6 +24,7 @@ import { parsePlanSteps } from "@/lib/types";
 import { PLAN_APPROVED, PLAN_CONTINUE, systemTurnParts } from "@/lib/systemTurn";
 import { CHROME_QUIET, PRIMARY_ACTION } from "@/lib/chrome";
 import { reportError } from "@/lib/reportError";
+import { classifyUnreachable } from "@/lib/unreachable";
 import { phoneNow } from "@/lib/mobileLayout";
 import { ChangeTag, DiscardPlan, RemovedSteps, RiskChip, SkipToggle, useRevision } from "./PlanReview";
 import { CodeSpans } from "@/components/common/CodeSpans";
@@ -37,14 +38,23 @@ export async function approveAndRun(chatId: string, plan: Plan, steps: PlanStep[
   await useApp.getState().approvePlan(chatId, plan.id, steps, edited || plan.editedByUser);
   // The Approve button went with the waiting plan, dropping keyboard focus to the page.
   setTimeout(() => { if (document.activeElement === document.body) useApp.getState().focusComposer(); }, 0);
-  await api.sendMessage(chatId, systemTurnParts(PLAN_APPROVED));
+  await startRun(chatId, PLAN_APPROVED);
+}
+
+/** The turn that starts the run. The link dropping right after the approval must not leave a plan nobody carries out: it waits like a message. */
+async function startRun(chatId: string, words: string) {
+  const parts = systemTurnParts(words), opts = { clientId: crypto.randomUUID() };
+  await api.sendMessage(chatId, parts, opts).catch((e) => {
+    if (classifyUnreachable(e)?.kind !== "computer") throw e;
+    useApp.getState().holdUnsent(chatId, { parts, opts, text: words, at: Date.now() });
+  });
 }
 
 /** "Continue" on a plan a turn left unfinished: back on the task list, then a system turn to run it. */
 export async function continuePlanRun(chatId: string, plan: Plan) {
   await api.continuePlan(plan.id);
   await useApp.getState().loadPlanTree(chatId);
-  await api.sendMessage(chatId, systemTurnParts(PLAN_CONTINUE));
+  await startRun(chatId, PLAN_CONTINUE);
 }
 
 /** A turn ended with this plan's steps left (paused by itself, or stopped by Stop): Continue picks it up. */
@@ -95,6 +105,7 @@ export function PlanStrip({ chatId }: { chatId: string }) {
   const waited = useRef<string | null>(null);
   const messages = useApp((s) => s.messagesByChat[chatId]);
   const streaming = useApp((s) => Boolean(s.streamingByChat[chatId]));
+  const unsent = useApp((s) => !!s.unsentByChat[chatId]?.length);
   const byMessage = useApp((s) => s.appSettings.planApproveByMessage);
   const setPlanSteps = useApp((s) => s.setPlanSteps);
   const requestPlanStop = useApp((s) => s.requestPlanStop);
@@ -229,7 +240,7 @@ export function PlanStrip({ chatId }: { chatId: string }) {
                   setOpen(true);
                   setEditMode(true);
                 }}
-                className={`flex items-center gap-1 rounded px-2 py-0.5 ${CHROME_QUIET}`}
+                className={`flex items-center gap-1 rounded px-2 py-0.5 coarse:min-h-11 coarse:min-w-11 coarse:justify-center ${CHROME_QUIET}`}
                 title="Reorder, edit or remove steps"
                 aria-label="Edit the plan"
               >
@@ -239,17 +250,22 @@ export function PlanStrip({ chatId }: { chatId: string }) {
                 onClick={() => act(() => approveAndRun(chatId, plan, null, false), "Couldn't approve the plan")}
                 disabled={busy || streaming || steps.length === 0 || allSkipped}
                 title={allSkipped ? "Every step is skipped: bring one back, or discard the plan" : undefined}
-                className={`flex items-center gap-1 rounded px-2.5 py-0.5 font-medium ${PRIMARY_ACTION}`}
+                className={`flex items-center gap-1 rounded px-2.5 py-0.5 font-medium coarse:min-h-11 coarse:px-4 ${PRIMARY_ACTION}`}
               >
                 <Check size={11} /> {approveLabel(plan.editedByUser)}
               </button>
             </>
+          ) : plan.status === "approved" && !streaming && !busy && !unsent ? (
+            // Approved, and the turn that carries it out never came: the link or the app went in between.
+            <button onClick={() => act(() => startRun(chatId, PLAN_APPROVED), "Couldn't start the plan")} className={`flex items-center gap-1 rounded px-2.5 py-0.5 font-medium coarse:min-h-11 coarse:px-4 ${PRIMARY_ACTION}`}>
+              <Play size={10} /> Start
+            </button>
           ) : planHalted(plan) ? (
             <button
               onClick={() => act(() => continuePlanRun(chatId, plan), "Couldn't continue the plan")}
               disabled={busy || streaming}
               title="Carry on with the steps left"
-              className={`flex items-center gap-1 rounded px-2.5 py-0.5 font-medium ${PRIMARY_ACTION}`}
+              className={`flex items-center gap-1 rounded px-2.5 py-0.5 font-medium coarse:min-h-11 coarse:px-4 ${PRIMARY_ACTION}`}
             >
               <Play size={10} /> Continue
             </button>
@@ -261,7 +277,7 @@ export function PlanStrip({ chatId }: { chatId: string }) {
                 disabled={busy}
                 title="Let the step in hand finish, then stop"
                 aria-label="Stop after step"
-                className={`flex items-center gap-1 rounded px-2 py-0.5 ${CHROME_QUIET}`}
+                className={`flex items-center gap-1 rounded px-2 py-0.5 coarse:min-h-11 coarse:min-w-11 coarse:justify-center ${CHROME_QUIET}`}
               >
                 <Square size={10} /> <span className="hidden sm:inline">Stop after step</span>
               </button>
@@ -270,7 +286,7 @@ export function PlanStrip({ chatId }: { chatId: string }) {
           <button
             aria-expanded={open} onClick={() => setOpen(!open)}
             aria-label={open ? "Collapse the plan" : "Expand the plan"}
-            className={`rounded p-1 ${CHROME_QUIET}`}
+            className={`rounded p-1 coarse:flex coarse:size-11 coarse:items-center coarse:justify-center ${CHROME_QUIET}`}
           >
             {open ? <ChevronDown size={12} /> : <ChevronUp size={12} />}
           </button>

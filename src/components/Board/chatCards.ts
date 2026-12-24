@@ -1432,8 +1432,8 @@ export class ChatCards {
     const answer = (yes: boolean) => () => {
       const now = useApp.getState().pendingApprovalByChat[c.id]?.[0];
       // Only what it says, and not a press meant for the one before it that has just gone.
-      if (!now || now.name !== a.name || now.arguments !== a.arguments) { w.drawn = ""; this.drawWidget(w); return; }
-      if (performance.now() - w.asked > 400) useApp.getState().respondApproval(c.id, now.zoneId, yes).catch(reportError("Couldn't answer that"));
+      if (!now || now.requestedAt !== a.requestedAt) { w.drawn = ""; this.drawWidget(w); return; }
+      if (performance.now() - w.asked > 400) useApp.getState().respondApproval(c.id, now.zoneId, yes, undefined, now.requestedAt).catch(reportError("Couldn't answer that"));
     };
     return { what, from: d && (d.added || d.removed) ? `${c.title}, +${d.added} -${d.removed}` : c.title, when: "", open, no: { text: "Deny", run: answer(false) }, ...(onePress(a.name, a.arguments) && whole(what) && !what.endsWith("…") ? { yes: { text: "Approve", run: answer(true) }, key: a.zoneId ? `${c.id}::${a.zoneId}` : c.id } : {}) };
   }

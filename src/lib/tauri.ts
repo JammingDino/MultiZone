@@ -7,6 +7,7 @@ import { convertFileSrc, invoke as shellInvoke, isTauri } from "@tauri-apps/api/
 import { noteLocalSend } from "@/lib/stickToBottom";
 import { plainGoal } from "@/lib/goals";
 import { goneIsDone, settledIsDone } from "@/lib/goneIsDone";
+import { unlessArrived } from "@/lib/unreachable";
 import { ownWrites } from "@/lib/ownWrites";
 import type { ProcessUse } from "@/lib/idleUse";
 import type { PdfReadPage } from "@/lib/pdf";
@@ -1170,7 +1171,10 @@ export const respondToolApproval = (
   zoneId: string | null,
   approved: boolean,
   hunks?: number[],
-) => invoke<void>("respond_tool_approval", { chatId, zoneId, approved, hunks: hunks ?? null });
+  /** The request being answered. */
+  requestedAt?: number,
+) => unlessArrived(invoke<void>("respond_tool_approval", { chatId, zoneId, approved, hunks: hunks ?? null, requestedAt: requestedAt ?? null }),
+  async () => (await pendingApprovals()).some((a) => a.chatId === chatId && a.zoneId === zoneId && (!requestedAt || a.requestedAt === requestedAt)));
 
 // ─── Review queue (0.10.2) ───────────────────────────────────────────────────
 
@@ -1402,7 +1406,7 @@ export const pendingQuestions = (chatId?: string) =>
 
 /** Answer one: an entry per question (a string, or strings for a multi-select), or `skip` = decide yourself. */
 export const answerQuestion = (questionId: string, answers: (string | string[])[], skip = false) =>
-  invoke<void>("answer_question", { id: questionId, answers, skip });
+  unlessArrived(invoke<void>("answer_question", { id: questionId, answers, skip }), async () => (await pendingQuestions()).some((q) => q.id === questionId));
 
 /** Emitted when a device asks a waiting desktop for a code (0.17.4), so the
  *  panel that armed it shows the digits without anyone pressing refresh. */

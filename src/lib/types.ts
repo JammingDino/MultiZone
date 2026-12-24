@@ -1186,7 +1186,7 @@ export type StreamEvent =
   | { type: "tool_call_args_delta"; index: number; delta: string }
   | { type: "routing_started" }
   | { type: "routing_done"; zoneId: string; zoneName: string }
-  | { type: "tool_approval_required"; index: number; name: string; arguments: string; diff: FileDiff | null }
+  | { type: "tool_approval_required"; index: number; name: string; arguments: string; diff: FileDiff | null; requestedAt: number }
   | { type: "question_asked"; id: string; questions: AskedQuestion[] }
   | { type: "tool_call_executing"; index: number; name: string }
   | { type: "tool_call_result"; index: number; name: string; result: string }

@@ -77,6 +77,18 @@ export function classifyUnreachable(e: unknown): Unreachable | null {
   return null;
 }
 
+/**
+ * An answer whose reply was lost on the way back may still have arrived. Before saying it wasn't sent, ask the computer
+ * whether it still `waits`; if that can't be reached either, the first failure stands.
+ */
+export async function unlessArrived<T>(sent: Promise<T>, waits: () => Promise<boolean>): Promise<T | undefined> {
+  try {
+    return await sent;
+  } catch (e) {
+    if (classifyUnreachable(e)?.kind !== "computer" || (await waits().catch(() => true))) throw e;
+  }
+}
+
 export function unreachableText(u: Unreachable): { headline: string; hint: string } {
   if (u.kind === "computer") {
     return {
