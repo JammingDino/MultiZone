@@ -1608,7 +1608,7 @@ pub async fn delete_project(
     if agent.is_some() {
         crate::api::credentials::project_deleted(&st.db, &id, q.delete_chats.unwrap_or(false)).await?;
     }
-    commands::projects::delete_project(app_state(&st), id, q.delete_chats).await?;
+    commands::projects::delete_project(st.app.clone(), app_state(&st), id, q.delete_chats).await?;
     Ok(NO_CONTENT)
 }
 

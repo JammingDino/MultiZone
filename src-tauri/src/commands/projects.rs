@@ -514,6 +514,7 @@ pub async fn project_schema(db: &SqlitePool) -> AppResult<Value> {
 /// messages) before removing the project.
 #[tauri::command(root = "crate")]
 pub async fn delete_project(
+    app: AppHandle,
     state: State<'_, AppState>,
     id: String,
     delete_chats: Option<bool>,
@@ -535,6 +536,8 @@ pub async fn delete_project(
         for chat in &ids {
             crate::chat_lock::hand_down(&state.db, chat).await?;
             crate::archive::hand_down(&state.db, chat).await?;
+            // A turn still running would go on calling the model, its chat gone.
+            crate::commands::chats::stop_before_delete(&app, &state, chat).await;
         }
         let ids: Vec<String> = sqlx::query_scalar("DELETE FROM chats WHERE project_id = ?1 RETURNING id")
             .bind(&id)
