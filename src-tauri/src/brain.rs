@@ -311,6 +311,28 @@ fn notebook_pieces(nb: &crate::notebook::Notebook, at: i64) -> Vec<Piece> {
 
 /// A board's words: its title, page names, every item's text (notes, text,
 /// shape labels, frames, maths) and the text of each PDF placed on it.
+/// The words of a board's PDF, read once per version of the file: a 200-page one
+/// takes about a second, and a board being drawn on is indexed again and again.
+// shortcut: kept until the app closes; bound it if someone holds hundreds of large PDFs on boards.
+fn pdf_text(path: &std::path::Path) -> Option<String> {
+    type Read = std::collections::HashMap<std::path::PathBuf, (Option<std::time::SystemTime>, u64, Option<String>)>;
+    static READ: std::sync::LazyLock<std::sync::Mutex<Read>> = std::sync::LazyLock::new(Default::default);
+    let meta = std::fs::metadata(path).ok().filter(|m| m.len() <= 50_000_000)?;
+    // Asked every time: a file that has since become off limits must not be served from here.
+    if crate::own_data::refuse(path).is_some() || crate::key_guard::shut(path) {
+        return None;
+    }
+    let version = (meta.modified().ok(), meta.len());
+    if let Some((m, len, text)) = READ.lock().unwrap().get(path) {
+        if (*m, *len) == version {
+            return text.clone();
+        }
+    }
+    let text = knowledge::read_document_text(path).map(|t| t.chars().take(200_000).collect::<String>());
+    READ.lock().unwrap().insert(path.to_path_buf(), (version.0, version.1, text.clone()));
+    text
+}
+
 fn board_pieces(title: &str, items: &str, pages: &str, at: i64) -> Vec<Piece> {
     let items: Vec<Value> = serde_json::from_str(items).unwrap_or_default();
     let pages: Vec<Value> = serde_json::from_str(pages).unwrap_or_default();
@@ -328,12 +350,9 @@ fn board_pieces(title: &str, items: &str, pages: &str, at: i64) -> Vec<Piece> {
         if let Some(p) = it["pdf"].as_str().filter(|p| !pdfs.contains(p)) {
             pdfs.push(p);
             let path = std::path::Path::new(p);
-            if std::fs::metadata(path).is_ok_and(|m| m.len() <= 50_000_000) {
-                if let Some(text) = knowledge::read_document_text(path) {
-                    let name = path.file_name().map(|f| f.to_string_lossy().to_string()).unwrap_or_default();
-                    let text: String = text.chars().take(200_000).collect();
-                    out.push(Piece { reference: id, at, text: format!("PDF {name}:\n{text}") });
-                }
+            if let Some(text) = pdf_text(path) {
+                let name = path.file_name().map(|f| f.to_string_lossy().to_string()).unwrap_or_default();
+                out.push(Piece { reference: id, at, text: format!("PDF {name}:\n{text}") });
             }
         }
     }
@@ -1655,6 +1674,22 @@ mod tests {
     /// As if the wait before the next try had passed.
     async fn later(db: &SqlitePool) {
         sqlx::query("UPDATE brain_queue SET at = 0").execute(db).await.unwrap();
+    }
+
+    #[test]
+    fn a_boards_pdf_is_read_again_only_when_the_file_changes() {
+        let dir = std::env::temp_dir().join(format!("mz-pdf-{}", uuid::Uuid::new_v4()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let path = dir.join("a.txt"); // any readable document stands in for the PDF
+        std::fs::write(&path, "first").unwrap();
+        let then = std::fs::metadata(&path).unwrap().modified().unwrap();
+        assert_eq!(pdf_text(&path).as_deref(), Some("first"));
+        std::fs::write(&path, "other").unwrap();
+        std::fs::File::options().write(true).open(&path).unwrap().set_modified(then).unwrap();
+        assert_eq!(pdf_text(&path).as_deref(), Some("first"), "same size and time: not read again");
+        std::fs::write(&path, "a longer one").unwrap();
+        assert_eq!(pdf_text(&path).as_deref(), Some("a longer one"));
+        std::fs::remove_dir_all(&dir).ok();
     }
 
     #[tokio::test]
