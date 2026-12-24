@@ -23,11 +23,11 @@ use crate::llm::types::{Tool, ToolFunction};
 use serde::Serialize;
 use serde_json::{json, Value};
 use std::collections::HashMap;
-use std::sync::atomic::{AtomicI64, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicI64, Ordering};
 use std::sync::{Arc, OnceLock};
 use std::time::Duration;
 use sqlx::SqlitePool;
-use tokio::io::{AsyncBufReadExt, AsyncWriteExt, BufReader};
+use tokio::io::{AsyncBufReadExt, AsyncReadExt, AsyncWriteExt, BufReader};
 use tokio::process::{Child, ChildStdin};
 use tokio::sync::{oneshot, Mutex};
 
@@ -42,6 +42,10 @@ const PHONE_CALL_TIMEOUT_SECS: u64 = 120;
 /// downloading it. Once it has started before, a hang is a hang.
 const FIRST_START_TIMEOUT_SECS: u64 = 300;
 const KNOWN_START_TIMEOUT_SECS: u64 = 30;
+/// The largest message taken from a server; past it a server printing without end would fill the memory.
+const MAX_MESSAGE_BYTES: usize = 64 << 20;
+/// Pages read of one list, so a server that always names another does not hold us for ever.
+const MAX_LIST_PAGES: usize = 100;
 
 // ---------------------------------------------------------------------------
 // Qualified tool names
@@ -64,7 +68,8 @@ pub fn qualified_name(server_id: &str, tool_name: &str) -> String {
 /// a fixed 8 chars, so a tool name containing `__` round-trips correctly.
 pub fn parse_qualified(name: &str) -> Option<(String, String)> {
     let rest = name.strip_prefix("mcp__")?;
-    if rest.len() < 10 || &rest[8..10] != "__" {
+    // `get`: a name a model made up may be cut inside a character here.
+    if rest.get(8..10) != Some("__") {
         return None;
     }
     let short = rest[..8].to_string();
@@ -178,7 +183,12 @@ impl Connection {
     /// A stdio server whose process has exited; an HTTP one has no process here.
     async fn exited(&self) -> bool {
         match self {
-            Connection::Stdio(c) => matches!(c.child.lock().await.try_wait(), Ok(Some(_))),
+            // Its output closed, or a message to it cut off half way (it stopped reading): as good as gone.
+            Connection::Stdio(c) => {
+                c.closed.load(Ordering::Relaxed)
+                    || c.stdin.try_lock().is_ok_and(|s| s.cut)
+                    || matches!(c.child.lock().await.try_wait(), Ok(Some(_)))
+            }
             Connection::Http(_) => false,
         }
     }
@@ -193,14 +203,44 @@ type StderrLog = Arc<Mutex<String>>;
 /// message; not enough for a chatty server to grow without bound.
 const STDERR_KEEP_BYTES: usize = 8192;
 
+/// A server's stdin, and whether the last message to it was cut off part way: anything written after that would be
+/// read as the rest of it.
+struct Input {
+    pipe: ChildStdin,
+    cut: bool,
+}
+
+impl Input {
+    async fn send(&mut self, line: &str) -> std::io::Result<()> {
+        self.cut = true; // stays so when the caller's time runs out in here
+        self.pipe.write_all(line.as_bytes()).await?;
+        self.pipe.flush().await?;
+        self.cut = false;
+        Ok(())
+    }
+}
+
 struct StdioConn {
-    stdin: Mutex<ChildStdin>,
+    stdin: Arc<Mutex<Input>>,
+    /// Its stdout has ended: no answer will come.
+    closed: Arc<AtomicBool>,
     pending: Pending,
     next_id: AtomicI64,
     stderr: StderrLog,
     // Kept alive so the child isn't reaped; `kill_on_drop` tears it down when the
     // connection is dropped (server removed / reconnected).
     child: Mutex<Child>,
+}
+
+/// `npx` and `sh` run the real server as a child of theirs, which killing only them would leave running.
+impl Drop for StdioConn {
+    fn drop(&mut self) {
+        let child = self.child.get_mut();
+        // One that has ended is left alone: its number may be another process's by now.
+        if let (Ok(None), Some(pid)) = (child.try_wait(), child.id()) {
+            crate::util::children::kill_tree(pid);
+        }
+    }
 }
 
 impl StdioConn {
@@ -232,21 +272,25 @@ impl StdioConn {
         let line = Self::next_line(&json!({
             "jsonrpc": "2.0", "id": id, "method": method, "params": params,
         }))?;
-        {
-            let mut stdin = self.stdin.lock().await;
-            stdin.write_all(line.as_bytes()).await?;
-            stdin.flush().await?;
-        }
-        let resp = match tokio::time::timeout(Duration::from_secs(secs), rx).await {
+        // The writing counts too: a server that stopped reading would hold it for ever.
+        let answer = async {
+            self.stdin.lock().await.send(&line).await?;
+            Ok::<_, std::io::Error>(rx.await)
+        };
+        let answered = tokio::time::timeout(Duration::from_secs(secs), answer).await;
+        self.pending.lock().await.remove(&id);
+        let resp = match answered {
             Err(_) => return Err(AppError::Other(self.with_stderr("MCP request timed out").await)),
-            Ok(Err(_)) => {
+            Ok(sent) => match sent? {
+                Ok(v) => v,
                 // The reader task cleared the pending map: the child's stdout is
                 // closed, which means it exited. Its stderr is the answer.
-                return Err(AppError::Other(
-                    self.with_stderr("the MCP server exited without answering").await,
-                ));
-            }
-            Ok(Ok(v)) => v,
+                Err(_) => {
+                    return Err(AppError::Other(
+                        self.with_stderr("the MCP server exited without answering").await,
+                    ))
+                }
+            },
         };
         extract_result(resp)
     }
@@ -255,10 +299,11 @@ impl StdioConn {
         let line = Self::next_line(&json!({
             "jsonrpc": "2.0", "method": method, "params": params,
         }))?;
-        let mut stdin = self.stdin.lock().await;
-        stdin.write_all(line.as_bytes()).await?;
-        stdin.flush().await?;
-        Ok(())
+        let sending = async { self.stdin.lock().await.send(&line).await };
+        match tokio::time::timeout(Duration::from_secs(REQUEST_TIMEOUT_SECS), sending).await {
+            Ok(sent) => Ok(sent?),
+            Err(_) => Err(AppError::Other(self.with_stderr("the MCP server is not reading what it is sent").await)),
+        }
     }
 }
 
@@ -315,11 +360,10 @@ impl HttpConn {
         if let Some(s) = &session {
             req = req.header("Mcp-Session-Id", s);
         }
-        if self.gives_up {
-            let call = body.get("method").and_then(Value::as_str) == Some("tools/call");
-            req = req.timeout(Duration::from_secs(if call { PHONE_CALL_TIMEOUT_SECS } else { REQUEST_TIMEOUT_SECS }));
+        if let Some(wait) = patience(body.get("method").and_then(Value::as_str).unwrap_or_default(), self.gives_up) {
+            req = req.timeout(wait);
         }
-        let resp = req.send().await.map_err(|e| self.net_error(e))?;
+        let mut resp = req.send().await.map_err(|e| self.net_error(e))?;
         if let Some(sid) = resp
             .headers()
             .get("mcp-session-id")
@@ -334,7 +378,28 @@ impl HttpConn {
             .and_then(|v| v.to_str().ok())
             .unwrap_or("")
             .to_string();
-        let text = resp.text().await.map_err(|e| self.net_error(e))?;
+        if status.is_success() && !expect_response {
+            return Ok(None);
+        }
+        let want_id = body.get("id").cloned();
+        let sse = status.is_success() && ct.contains("text/event-stream");
+        // Read as it comes: a server may answer and keep the stream open for later notices, so its end is not waited for.
+        let (mut raw, mut frame) = (Vec::new(), 0);
+        while let Some(chunk) = resp.chunk().await.map_err(|e| self.net_error(e))? {
+            let mut from = raw.len().saturating_sub(3).max(frame);
+            raw.extend_from_slice(&chunk);
+            if raw.len() > MAX_MESSAGE_BYTES {
+                return Err(AppError::Other(format!("the MCP server's answer is larger than {} MB", MAX_MESSAGE_BYTES >> 20)));
+            }
+            while let Some(end) = sse.then(|| frame_end(&raw[from..])).flatten().map(|e| from + e) {
+                let msg = sse_message(&String::from_utf8_lossy(&raw[frame..end]));
+                if let Some(msg) = msg.filter(|m| want_id.is_some() && m.get("id") == want_id.as_ref()) {
+                    return Ok(Some(msg));
+                }
+                (frame, from) = (end, end);
+            }
+        }
+        let text = String::from_utf8_lossy(&raw);
         if !status.is_success() {
             // The server forgot this session (it restarted, or we were away too long): 404 in the
             // spec, 400 "No valid session ID" from the reference server. `request` opens a new one.
@@ -360,11 +425,7 @@ impl HttpConn {
             let said = if body.trim().is_empty() { String::new() } else { format!(": {}", body.trim()) };
             return Err(AppError::Other(format!("MCP HTTP {status}{said}{hint}")));
         }
-        if !expect_response {
-            return Ok(None);
-        }
-        let want_id = body.get("id").cloned();
-        let msg = if ct.contains("text/event-stream") {
+        let msg = if sse {
             parse_sse(&text, want_id.as_ref())?
         } else if text.trim().is_empty() {
             return Err(AppError::Other("MCP returned empty response".into()));
@@ -409,6 +470,44 @@ impl HttpConn {
     }
 }
 
+/// How long to wait for an answer over HTTP; `None`: as long as it takes. Only a tool call on a computer may: a
+/// handshake or a list that never comes would hold everything that waits for the server.
+fn patience(method: &str, gives_up: bool) -> Option<Duration> {
+    match (method, gives_up) {
+        ("tools/call", false) => None,
+        ("tools/call", true) => Some(Duration::from_secs(PHONE_CALL_TIMEOUT_SECS)),
+        _ => Some(Duration::from_secs(REQUEST_TIMEOUT_SECS)),
+    }
+}
+
+/// The next line, without its newline, whatever its bytes; one longer than `max` is passed over. `None` at the end.
+async fn read_line<R: tokio::io::AsyncBufRead + Unpin>(r: &mut R, max: usize) -> Option<String> {
+    let (mut line, mut len) = (Vec::new(), 0usize);
+    loop {
+        let chunk = r.fill_buf().await.ok()?;
+        if chunk.is_empty() {
+            return (len > 0 && len <= max).then(|| String::from_utf8_lossy(&line).into_owned());
+        }
+        let newline = chunk.iter().position(|b| *b == b'\n');
+        let part = &chunk[..newline.unwrap_or(chunk.len())];
+        len += part.len();
+        if len <= max {
+            line.extend_from_slice(part);
+        } else {
+            line = Vec::new();
+        }
+        let used = part.len() + usize::from(newline.is_some());
+        r.consume(used);
+        if newline.is_some() {
+            if len <= max {
+                return Some(String::from_utf8_lossy(&line).into_owned());
+            }
+            tracing::warn!("MCP: a message of {} MB was passed over", len >> 20);
+            len = 0;
+        }
+    }
+}
+
 fn init_params() -> Value {
     json!({
         "protocolVersion": PROTOCOL_VERSION,
@@ -417,28 +516,32 @@ fn init_params() -> Value {
     })
 }
 
+/// Just past the blank line that ends an SSE frame. Frames may end in CRLF (the Python SDK's do).
+fn frame_end(raw: &[u8]) -> Option<usize> {
+    raw.iter().enumerate().filter(|(_, b)| **b == b'\n').find_map(|(i, _)| match raw.get(i + 1..) {
+        Some([b'\n', ..]) => Some(i + 2),
+        Some([b'\r', b'\n', ..]) => Some(i + 3),
+        _ => None,
+    })
+}
+
+/// The JSON-RPC answer in one SSE frame, whose payload is on `data:` lines. A request or notice of the server's own is
+/// not one, even with the number our request has.
+fn sse_message(frame: &str) -> Option<Value> {
+    let data: String = frame.lines().filter_map(|l| l.strip_prefix("data:")).map(str::trim_start).collect();
+    serde_json::from_str::<Value>(&data).ok().filter(|v| v.get("method").is_none())
+}
+
 /// Pull a JSON-RPC message out of an SSE body, preferring the frame whose `id`
-/// matches the request. SSE frames carry the payload on `data:` lines.
+/// matches the request.
 fn parse_sse(body: &str, want_id: Option<&Value>) -> AppResult<Value> {
     let mut fallback: Option<Value> = None;
-    // Frames may end in CRLF (the Python SDK's do).
-    for chunk in body.replace("\r\n", "\n").split("\n\n") {
-        let mut data = String::new();
-        for line in chunk.lines() {
-            if let Some(rest) = line.strip_prefix("data:") {
-                data.push_str(rest.trim_start());
-            }
+    for v in body.replace("\r\n", "\n").split("\n\n").filter_map(sse_message) {
+        if want_id.is_some() && v.get("id") == want_id {
+            return Ok(v);
         }
-        if data.trim().is_empty() {
-            continue;
-        }
-        if let Ok(v) = serde_json::from_str::<Value>(&data) {
-            if want_id.is_some() && v.get("id") == want_id {
-                return Ok(v);
-            }
-            if v.get("result").is_some() || v.get("error").is_some() {
-                fallback.get_or_insert(v);
-            }
+        if v.get("result").is_some() || v.get("error").is_some() {
+            fallback.get_or_insert(v);
         }
     }
     fallback.ok_or_else(|| AppError::Other("no JSON-RPC message in MCP SSE response".into()))
@@ -644,6 +747,9 @@ impl Manager {
             cmd.env(k, v);
         }
 
+        // Its own process group, so what it starts goes with it (see `Drop for StdioConn`).
+        #[cfg(unix)]
+        cmd.process_group(0);
         // Suppress the console window flash on Windows for the child process.
         // `creation_flags` is an inherent method on tokio's Command on Windows.
         #[cfg(windows)]
@@ -678,14 +784,14 @@ impl Manager {
         // Keep the tail of the child's stderr. A server that refuses to start
         // says so here and nowhere else.
         let stderr_log: StderrLog = Arc::new(Mutex::new(String::new()));
-        if let Some(stderr) = child.stderr.take() {
+        if let Some(mut stderr) = child.stderr.take() {
             let log = stderr_log.clone();
             tokio::spawn(async move {
-                let mut lines = BufReader::new(stderr).lines();
-                while let Ok(Some(line)) = lines.next_line().await {
+                // Bytes, not lines: one that is not UTF-8 ended the reading, and a full pipe then stopped the server.
+                let mut raw = [0u8; 4096];
+                while let Ok(n @ 1..) = stderr.read(&mut raw).await {
                     let mut buf = log.lock().await;
-                    buf.push_str(line.trim_end());
-                    buf.push('\n');
+                    buf.push_str(&String::from_utf8_lossy(&raw[..n]));
                     if buf.len() > STDERR_KEEP_BYTES {
                         let cut = buf.len() - STDERR_KEEP_BYTES;
                         let cut = buf
@@ -701,10 +807,13 @@ impl Manager {
 
         let pending: Pending = Arc::new(Mutex::new(HashMap::new()));
         let reader_pending = pending.clone();
+        let stdin = Arc::new(Mutex::new(Input { pipe: stdin, cut: false }));
+        let closed = Arc::new(AtomicBool::new(false));
+        let (reader_stdin, reader_closed) = (Arc::downgrade(&stdin), closed.clone());
         let server_id = server.id.clone();
         tokio::spawn(async move {
-            let mut lines = BufReader::new(stdout).lines();
-            while let Ok(Some(line)) = lines.next_line().await {
+            let mut stdout = BufReader::new(stdout);
+            while let Some(line) = read_line(&mut stdout, MAX_MESSAGE_BYTES).await {
                 if line.trim().is_empty() {
                     continue;
                 }
@@ -719,6 +828,22 @@ impl Manager {
                         });
                         continue;
                     }
+                    // A request of the server's own. Its number is from its own count and may be one of ours, so it
+                    // is never an answer; it gets one, or the server may wait for it before going on.
+                    if let Some(method) = v.get("method").and_then(Value::as_str) {
+                        if let (Some(id), Some(stdin)) = (v.get("id").filter(|id| !id.is_null()), reader_stdin.upgrade()) {
+                            let reply = match method {
+                                "ping" => json!({ "jsonrpc": "2.0", "id": id, "result": {} }),
+                                _ => json!({ "jsonrpc": "2.0", "id": id, "error": { "code": -32601, "message": "not supported" } }),
+                            };
+                            // Off the reader: a full pipe would stop it, and with it the answers that empty the pipe.
+                            tokio::spawn(async move {
+                                let sending = async { stdin.lock().await.send(&format!("{reply}\n")).await };
+                                let _ = tokio::time::timeout(Duration::from_secs(REQUEST_TIMEOUT_SECS), sending).await;
+                            });
+                        }
+                        continue;
+                    }
                     if let Some(id) = v.get("id").and_then(Value::as_i64) {
                         if let Some(tx) = reader_pending.lock().await.remove(&id) {
                             let _ = tx.send(v);
@@ -727,11 +852,13 @@ impl Manager {
                 }
             }
             // stdout closed — fail any awaiting requests by dropping their senders.
+            reader_closed.store(true, Ordering::Relaxed);
             reader_pending.lock().await.clear();
         });
 
         Ok(Connection::Stdio(StdioConn {
-            stdin: Mutex::new(stdin),
+            stdin,
+            closed,
             pending,
             next_id: AtomicI64::new(1),
             stderr: stderr_log,
@@ -815,28 +942,23 @@ impl Manager {
     pub async fn list_resources(&self, server_id: &str) -> AppResult<Vec<DiscoveredResource>> {
         let server = self.server_by_id(server_id).await?;
         let conn = self.ensure_connected(&server).await?;
-        let result = conn.request("resources/list", json!({})).await?;
-        Ok(result
-            .get("resources")
-            .and_then(Value::as_array)
-            .map(|rs| {
-                rs.iter()
-                    .filter_map(|r| {
-                        let uri = r.get("uri")?.as_str()?.to_string();
-                        Some(DiscoveredResource {
-                            name: r
-                                .get("name")
-                                .and_then(Value::as_str)
-                                .unwrap_or(&uri)
-                                .to_string(),
-                            uri,
-                            description: r.get("description").and_then(Value::as_str).map(str::to_string),
-                            mime_type: r.get("mimeType").and_then(Value::as_str).map(str::to_string),
-                        })
-                    })
-                    .collect()
+        let listed = list_all(&conn, "resources/list", "resources").await?;
+        Ok(listed
+            .iter()
+            .filter_map(|r| {
+                let uri = r.get("uri")?.as_str()?.to_string();
+                Some(DiscoveredResource {
+                    name: r
+                        .get("name")
+                        .and_then(Value::as_str)
+                        .unwrap_or(&uri)
+                        .to_string(),
+                    uri,
+                    description: r.get("description").and_then(Value::as_str).map(str::to_string),
+                    mime_type: r.get("mimeType").and_then(Value::as_str).map(str::to_string),
+                })
             })
-            .unwrap_or_default())
+            .collect())
     }
 
     /// Read one resource, flattened to text the model can be handed.
@@ -851,26 +973,21 @@ impl Manager {
     pub async fn list_prompts(&self, server_id: &str) -> AppResult<Vec<DiscoveredPrompt>> {
         let server = self.server_by_id(server_id).await?;
         let conn = self.ensure_connected(&server).await?;
-        let result = conn.request("prompts/list", json!({})).await?;
-        Ok(result
-            .get("prompts")
-            .and_then(Value::as_array)
-            .map(|ps| {
-                ps.iter()
-                    .filter_map(|p| {
-                        Some(DiscoveredPrompt {
-                            name: p.get("name")?.as_str()?.to_string(),
-                            description: p.get("description").and_then(Value::as_str).map(str::to_string),
-                            arguments: p
-                                .get("arguments")
-                                .and_then(Value::as_array)
-                                .cloned()
-                                .unwrap_or_default(),
-                        })
-                    })
-                    .collect()
+        let listed = list_all(&conn, "prompts/list", "prompts").await?;
+        Ok(listed
+            .iter()
+            .filter_map(|p| {
+                Some(DiscoveredPrompt {
+                    name: p.get("name")?.as_str()?.to_string(),
+                    description: p.get("description").and_then(Value::as_str).map(str::to_string),
+                    arguments: p
+                        .get("arguments")
+                        .and_then(Value::as_array)
+                        .cloned()
+                        .unwrap_or_default(),
+                })
             })
-            .unwrap_or_default())
+            .collect())
     }
 
     /// Expand a prompt template into the text it stands for.
@@ -959,14 +1076,27 @@ pub fn json_string_map(raw: Option<&str>) -> Vec<(String, String)> {
     }
 }
 
+/// Every page of a list. An answer with no list in it is an error: read as "none", it cleared the server's saved
+/// tools and how each was to be asked about.
+async fn list_all(conn: &Connection, method: &str, key: &str) -> AppResult<Vec<Value>> {
+    let (mut out, mut params) = (Vec::new(), json!({}));
+    for _ in 0..MAX_LIST_PAGES {
+        let mut result = conn.request(method, params).await?;
+        let Some(Value::Array(items)) = result.get_mut(key).map(Value::take) else {
+            return Err(AppError::Other(format!("the MCP server answered {method} without a list")));
+        };
+        out.extend(items);
+        match result.get("nextCursor").filter(|c| c.as_str().is_some_and(|c| !c.is_empty())) {
+            Some(next) => params = json!({ "cursor": next }),
+            None => break,
+        }
+    }
+    Ok(out)
+}
+
 async fn list_tools(conn: &Connection) -> AppResult<Vec<DiscoveredTool>> {
-    let result = conn.request("tools/list", json!({})).await?;
-    let tools = result
-        .get("tools")
-        .and_then(Value::as_array)
-        .cloned()
-        .unwrap_or_default();
-    Ok(tools
+    Ok(list_all(conn, "tools/list", "tools")
+        .await?
         .into_iter()
         .filter_map(|t| {
             let name = t.get("name")?.as_str()?.to_string();
@@ -1616,6 +1746,139 @@ and more");
         let name = r.get("name").and_then(Value::as_str)
             .unwrap_or_else(|| r.get("uri").unwrap().as_str().unwrap());
         assert_eq!(name, "file:///notes.md");
+    }
+}
+
+/// Servers that misbehave: each is a small script or socket here, never a real one.
+#[cfg(all(test, unix))]
+mod bad_server_tests {
+    use super::*;
+
+    const INIT: &str = "read l; echo '{\"jsonrpc\":\"2.0\",\"id\":1,\"result\":{}}'\nread l\n";
+    const LIST: &str = "read l; echo '{\"jsonrpc\":\"2.0\",\"id\":2,\"result\":{\"tools\":[{\"name\":\"a\"}]}}'\n";
+
+    /// A manager with one approved server that runs `script`.
+    async fn with(script: &str) -> (Manager, McpServer, tempfile::TempDir) {
+        let db = sqlx::sqlite::SqlitePoolOptions::new().max_connections(1).connect("sqlite::memory:").await.unwrap();
+        crate::db::MIGRATOR.run(&db).await.unwrap();
+        let t = tempfile::tempdir().unwrap();
+        let file = t.path().join("s.sh");
+        std::fs::write(&file, script).unwrap();
+        sqlx::query("INSERT INTO mcp_servers (id, name, transport, command, enabled, created_at, updated_at, trusted_fp) VALUES ('badbad00-0000', 'bad', 'stdio', ?1, 1, 1, 1, 'legacy')")
+            .bind(format!("sh {}", file.display()))
+            .execute(&db)
+            .await
+            .unwrap();
+        let m = Manager::for_test(db);
+        let server = m.server_by_id("badbad00-0000").await.unwrap();
+        (m, server, t)
+    }
+
+    async fn within<T>(secs: u64, f: impl std::future::Future<Output = T>) -> T {
+        tokio::time::timeout(Duration::from_secs(secs), f).await.expect("hung")
+    }
+
+    #[tokio::test]
+    async fn output_that_is_not_utf8_does_not_end_the_connection() {
+        let noise = "head -c 300000 /dev/zero | tr '\\0' '\\377' >&2\nprintf '\\377 starting\\n'\n";
+        let (m, server, _t) = with(&format!("{noise}{INIT}printf '\\377\\n'\n{LIST}read l\n")).await;
+        assert_eq!(within(8, m.connect(&server)).await.unwrap().len(), 1);
+    }
+
+    #[tokio::test]
+    async fn a_line_without_end_is_passed_over_not_kept() {
+        let text = [b"x".repeat(5000).as_slice(), b"\nshort\r\n\xff\nlast"].concat();
+        let mut r = BufReader::with_capacity(64, &text[..]);
+        let mut got = Vec::new();
+        while let Some(l) = read_line(&mut r, 1000).await {
+            got.push(l);
+        }
+        assert_eq!(got, ["short\r", "\u{FFFD}", "last"]);
+    }
+
+    /// The server stops reading: the pipe fills and the write never ends. It is given up on, and the server started again.
+    #[tokio::test]
+    async fn a_server_that_stops_reading_is_given_up_on() {
+        let (m, server, _t) = with(&format!("{INIT}{LIST}sleep 30\n")).await;
+        within(8, m.connect(&server)).await.unwrap();
+        let first = m.conns.lock().await.get(&server.id).cloned().unwrap();
+        let big = json!({ "name": "a", "arguments": { "text": "x".repeat(1 << 20) } });
+        let e = within(8, first.request_within("tools/call", big, 1)).await.unwrap_err().to_string();
+        assert!(e.contains("timed out"), "{e}");
+        let again = within(8, m.ensure_connected(&server)).await.unwrap();
+        assert!(!Arc::ptr_eq(&first, &again), "half a request was left in the pipe");
+    }
+
+    /// The server's own request, with the number ours has, is not the answer to ours; a ping gets its reply.
+    #[tokio::test]
+    async fn a_servers_ping_is_answered_and_not_taken_for_the_answer() {
+        let ping = "read l; echo '{\"jsonrpc\":\"2.0\",\"id\":3,\"method\":\"ping\"}'\nread pong\n\
+                    case \"$pong\" in *result*) w=answered;; *) w=ignored;; esac\n\
+                    echo \"{\\\"jsonrpc\\\":\\\"2.0\\\",\\\"id\\\":3,\\\"result\\\":{\\\"content\\\":[{\\\"type\\\":\\\"text\\\",\\\"text\\\":\\\"$w\\\"}]}}\"\nread l\n";
+        let (m, server, _t) = with(&format!("{INIT}{LIST}{ping}")).await;
+        assert_eq!(within(8, m.call(&qualified_name(&server.id, "a"), json!({}), false)).await.unwrap(), "answered");
+        let frames = "data: {\"id\":1,\"method\":\"ping\"}\n\ndata: {\"id\":1,\"result\":7}\n\n";
+        assert_eq!(parse_sse(frames, Some(&json!(1))).unwrap()["result"], 7);
+    }
+
+    /// An answer with no list in it is a fault, not "I have no tools": the saved ones, and what was allowed of them, stay.
+    #[tokio::test]
+    async fn an_answer_without_a_list_keeps_the_saved_tools_and_every_page_is_read() {
+        let (m, server, _t) = with(&format!("{INIT}read l; echo '{{\"jsonrpc\":\"2.0\",\"id\":2,\"result\":null}}'\nread l\n")).await;
+        sqlx::query("INSERT INTO mcp_tools (id, server_id, name, danger_level, created_at, updated_at) VALUES ('t', ?1, 'a', 2, 1, 1)").bind(&server.id).execute(&m.db).await.unwrap();
+        assert!(within(8, m.ensure_connected(&server)).await.is_err());
+        let left: i64 = sqlx::query_scalar("SELECT COUNT(*) FROM mcp_tools").fetch_one(&m.db).await.unwrap();
+        assert_eq!(left, 1);
+
+        let page = |id: u8, name: &str, next: &str| format!("read l; echo '{{\"jsonrpc\":\"2.0\",\"id\":{id},\"result\":{{\"tools\":[{{\"name\":\"{name}\"}}]{next}}}}}'\n");
+        let (m, server, _t) = with(&format!("{INIT}{}{}read l\n", page(2, "a", ",\"nextCursor\":\"p2\""), page(3, "b", ""))).await;
+        let names: Vec<String> = within(8, m.connect(&server)).await.unwrap().into_iter().map(|t| t.name).collect();
+        assert_eq!(names, ["a", "b"]);
+    }
+
+    /// `npx` and `sh` start the real server as a child of theirs: it goes with them.
+    #[tokio::test]
+    async fn disconnecting_ends_what_the_command_started() {
+        let pid = std::process::id();
+        let (m, server, _t) = with(&format!("sleep 49.{pid} &\n{INIT}{LIST}read l\n")).await;
+        let up = || std::process::Command::new("pgrep").args(["-f", &format!("sleep 49\\.{pid}( |$)")]).output().unwrap().status.success();
+        within(8, m.connect(&server)).await.unwrap();
+        assert!(up());
+        m.disconnect(&server.id).await;
+        let left = (0..20).all(|_| up() && { std::thread::sleep(Duration::from_millis(50)); true });
+        let _ = std::process::Command::new("pkill").args(["-f", &format!("sleep 49\\.{pid}( |$)")]).status();
+        assert!(!left);
+    }
+
+    /// The answer has come, and the server keeps the stream open for later notices.
+    #[tokio::test]
+    async fn an_event_stream_left_open_still_gives_its_answer() {
+        use tokio::io::AsyncReadExt;
+        let l = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let url = format!("http://{}/", l.local_addr().unwrap());
+        tokio::spawn(async move {
+            let (mut s, _) = l.accept().await.unwrap();
+            let mut buf = [0u8; 4096];
+            let _ = s.read(&mut buf).await;
+            for part in ["HTTP/1.1 200 OK\r\nContent-Type: text/event-stream\r\n\r\n: hello\r\n\r\ndata: {\"id\":1,\"re", "sult\":{\"ok\":1}}\r", "\n\r\n"] {
+                let _ = s.write_all(part.as_bytes()).await;
+                tokio::time::sleep(Duration::from_millis(50)).await;
+            }
+            tokio::time::sleep(Duration::from_secs(60)).await;
+        });
+        let conn = HttpConn { http: reqwest::Client::new(), url, gives_up: false, headers: vec![], session: Mutex::default(), reopening: Mutex::default(), next_id: AtomicI64::new(1) };
+        assert_eq!(within(5, conn.request("tools/call", json!({}))).await.unwrap(), json!({ "ok": 1 }));
+    }
+
+    #[test]
+    fn only_a_tool_call_may_take_as_long_as_it_takes() {
+        assert_eq!(patience("tools/call", false), None);
+        assert!(patience("initialize", false).is_some() && patience("tools/list", false).is_some() && patience("tools/call", true).is_some());
+    }
+
+    #[test]
+    fn a_made_up_name_in_another_alphabet_is_no_tool_and_no_crash() {
+        assert_eq!(parse_qualified("mcp__検索サーバー__x"), None);
     }
 }
 

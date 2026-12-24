@@ -395,7 +395,7 @@ async fn one_shot(command: &str, timeout: Duration, fence: Option<&Fence>) -> St
         }
     };
 
-    match tokio::time::timeout(timeout, child.wait_with_output()).await {
+    match tokio::time::timeout(timeout, super::shell::output_of(child)).await {
         Err(_) => json!({
             "error": format!("timed out after {}s", timeout.as_secs()),
             "error_kind": "timeout",

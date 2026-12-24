@@ -395,7 +395,11 @@ pub async fn read(args: &Value, db: &SqlitePool, chat_id: &str) -> AppResult<Str
     let all = plans::list_for_chat(db, chat_id).await.unwrap_or_default();
 
     let plan = match wanted {
-        Some(id) => plans::get(db, id).await.ok(),
+        // An id can name any chat's plan: reachable as that chat's sub-agents are.
+        Some(id) => match plans::get(db, id).await {
+            Ok(p) if crate::chat_lock::ensure_reachable(db, Some(chat_id), &p.chat_id).await.is_ok() => Some(p),
+            _ => None,
+        },
         None => {
             // The one that matters now, in order: what is running, what the
             // user is being asked about, what is being written, then whatever
@@ -403,6 +407,7 @@ pub async fn read(args: &Value, db: &SqlitePool, chat_id: &str) -> AppResult<Str
             let pick = |status: &str| all.iter().rev().find(|p| p.status == status).cloned();
             pick("executing")
                 .or_else(|| pick("approved"))
+                .or_else(|| pick("paused")) // the next turn carries on with it (`active_plan`)
                 .or_else(|| pick("draft"))
                 .or_else(|| pick("drafting"))
                 .or_else(|| all.last().cloned())
@@ -585,4 +590,28 @@ pub async fn exit(
         );
     }
     Ok(payload.to_string())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[tokio::test]
+    async fn read_plan_gives_the_plan_the_next_turn_works_through() {
+        let db = SqlitePool::connect("sqlite::memory:").await.unwrap();
+        crate::db::MIGRATOR.run(&db).await.unwrap();
+        for (chat, lock) in [("mine", None), ("other", Some("app"))] {
+            sqlx::query("INSERT INTO chats (id, title, created_at, updated_at, lock_kind) VALUES (?1, 't', 0, 0, ?2)").bind(chat).bind(lock).execute(&db).await.unwrap();
+        }
+        for (id, chat, status, at) in [("paused", "mine", "paused", 1), ("dropped", "mine", "discarded", 2), ("theirs", "other", "approved", 3)] {
+            sqlx::query("INSERT INTO plans (id, chat_id, title, steps, status, created_at, updated_at) VALUES (?1, ?2, ?1, '[]', ?3, ?4, ?4)")
+                .bind(id).bind(chat).bind(status).bind(at).execute(&db).await.unwrap();
+        }
+        assert_eq!(plans::active_plan(&db, "mine", None).await.unwrap().id, "paused");
+        let read = |args: Value| { let db = db.clone(); async move { serde_json::from_str::<Value>(&read(&args, &db, "mine").await.unwrap()).unwrap() } };
+        let v = read(json!({})).await;
+        assert_eq!(v["title"], "paused", "{v}");
+        assert_eq!(read(json!({ "plan_id": "dropped" })).await["title"], "dropped");
+        assert!(read(json!({ "plan_id": "theirs" })).await["error"].is_string());
+    }
 }

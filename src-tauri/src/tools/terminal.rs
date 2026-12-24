@@ -84,6 +84,11 @@ const BUFFER_SLACK: usize = 32_000;
 /// the context window with it.
 const MAX_RETURN_CHARS: usize = 30_000;
 
+/// Finished terminals one session keeps to look back at.
+const MAX_FINISHED: usize = 20;
+/// How long typing may wait for a program that is not reading.
+const TYPE_LIMIT: Duration = Duration::from_secs(5);
+
 const DEFAULT_START_WAIT_MS: u64 = 700;
 const DEFAULT_WRITE_WAIT_MS: u64 = 400;
 const DEFAULT_TIMEOUT_MS: u64 = 15_000;
@@ -281,7 +286,8 @@ impl Buffer {
                 .unwrap_or(self.text.len());
             // Drop the rest of the line it cut into too, or the window opens on a
             // fragment that reads as a line of its own ("29" before "271430").
-            if let Some(nl) = self.text[byte..].find('\n') {
+            // Only a near one: past that it is one long line, and dropping it whole would lose everything.
+            if let Some(nl) = self.text[byte..].find('\n').filter(|nl| *nl < 2_000) {
                 excess += self.text[byte..byte + nl + 1].chars().count();
                 byte += nl + 1;
             }
@@ -369,6 +375,38 @@ impl Terminal {
         self.exit.lock().await.is_none()
     }
 
+    /// The output after `from`, the cursor just past it and whether some was lost, read as one: a cursor asked
+    /// for afterwards would step over whatever was printed in between, and no later read would show it.
+    async fn take(&self, from: u64) -> (String, u64, bool) {
+        let buf = self.out.lock().await;
+        let (text, lost) = buf.since(from);
+        (text, buf.total(), lost)
+    }
+
+    /// Type `payload`. Bounded: a program that never reads leaves the pipe full, and the write would never end.
+    async fn type_in(&self, payload: &str) -> Result<(), String> {
+        let typing = async {
+            let mut guard = self.stdin.lock().await;
+            let pipe = guard.as_mut().ok_or("this terminal's input has been closed")?;
+            pipe.write_all(payload.as_bytes()).await.map_err(|e| format!("write failed: {e}"))?;
+            pipe.flush().await.map_err(|e| format!("flush failed: {e}"))
+        };
+        tokio::time::timeout(TYPE_LIMIT, typing)
+            .await
+            .unwrap_or_else(|_| Err("the program is not reading what is typed, so only part of it (or none) went in".into()))
+    }
+
+    /// [`kill`](Self::kill), and a moment for the process to be gone, so what is said next is true.
+    async fn kill_and_wait(&self) {
+        self.kill().await;
+        let gone = async {
+            while self.running().await {
+                tokio::time::sleep(Duration::from_millis(20)).await;
+            }
+        };
+        let _ = tokio::time::timeout(Duration::from_secs(2), gone).await;
+    }
+
     /// Stop the process *and everything it started*.
     ///
     /// A shell's children are not its own to lose: `terminal_start` with a
@@ -382,7 +420,9 @@ impl Terminal {
     /// shell. Kill the shell first and the server is simply re-parented, out of
     /// reach, still serving.
     async fn kill(&self) {
-        if let Some(pid) = self.pid {
+        // On Windows one that has ended leaves nothing to find its children by, and its number may be another program's by now.
+        let there = cfg!(unix) || self.running().await;
+        if let Some(pid) = self.pid.filter(|_| there) {
             let _ = tokio::task::spawn_blocking(move || crate::util::children::kill_tree(pid)).await;
         }
         // Then let the supervisor reap, so `exit` is recorded either way — and so
@@ -488,7 +528,7 @@ impl Terminal {
     }
 
     /// Collect output for a fixed span, returning early only if the process exits.
-    async fn wait_span(&self, from: u64, span: Duration) -> String {
+    async fn wait_span(&self, span: Duration) {
         let deadline = tokio::time::Instant::now() + span;
         loop {
             let waiter = self.bell.notified();
@@ -502,7 +542,6 @@ impl Terminal {
                 break;
             }
         }
-        self.out.lock().await.since(from).0
     }
 }
 
@@ -537,6 +576,21 @@ async fn session_terminals(session: &str) -> Vec<Arc<Terminal>> {
         .collect();
     v.sort_by_key(|t| t.created_at);
     v
+}
+
+/// Register a new terminal, and let go of the oldest finished ones once its session has many: each holds its output.
+async fn keep(term: &Arc<Terminal>) {
+    let mut done = Vec::new();
+    for t in session_terminals(&term.session).await {
+        if !t.running().await {
+            done.push(t.id.clone());
+        }
+    }
+    let mut map = registry().lock().await;
+    for id in done.iter().take(done.len().saturating_sub(MAX_FINISHED)) {
+        map.remove(id);
+    }
+    map.insert(term.id.clone(), term.clone());
 }
 
 /// Resolve a terminal id within the caller's session. Refuses ids owned by
@@ -712,7 +766,15 @@ fn decode(bytes: &[u8]) -> (String, Vec<u8>) {
     }
 }
 
-fn pump<R>(mut reader: R, out: Arc<Mutex<Buffer>>, bell: Arc<Notify>)
+/// Where an escape code (a colour) at the end of `text` was cut off, to be joined to what follows.
+fn cut_escape(text: &str) -> Option<usize> {
+    let i = text.rfind('\x1b').filter(|i| text.len() - i < 32)?;
+    let code = &text[i + 1..];
+    let open = code.is_empty() || code.strip_prefix('[').is_some_and(|c| c.bytes().all(|b| (0x20..0x40).contains(&b)));
+    open.then_some(i)
+}
+
+fn pump<R>(mut reader: R, out: Arc<Mutex<Buffer>>, bell: Arc<Notify>) -> tokio::task::JoinHandle<()>
 where
     R: tokio::io::AsyncRead + Unpin + Send + 'static,
 {
@@ -727,7 +789,7 @@ where
         loop {
             match reader.read(&mut raw).await {
                 Ok(0) | Err(_) => {
-                    let rest = hide.finish();
+                    let rest = hide.push_current(&String::from_utf8_lossy(&carry)) + &hide.finish();
                     if !rest.is_empty() {
                         out.lock().await.push(&rest);
                         bell.notify_waiters();
@@ -736,8 +798,11 @@ where
                 }
                 Ok(n) => {
                     carry.extend_from_slice(&raw[..n]);
-                    let (text, rest) = decode(&carry);
-                    carry = rest;
+                    let (mut text, rest) = decode(&carry);
+                    carry = match cut_escape(&text) {
+                        Some(i) => [text.split_off(i).into_bytes(), rest].concat(),
+                        None => rest,
+                    };
                     let text = hide.push_current(&text);
                     if text.is_empty() {
                         continue;
@@ -747,7 +812,7 @@ where
                 }
             }
         }
-    });
+    })
 }
 
 async fn spawn_terminal(
@@ -815,13 +880,14 @@ async fn spawn_terminal(
 
         let out = Arc::new(Mutex::new(Buffer::new()));
         let bell = Arc::new(Notify::new());
+        let mut pumps = Vec::new();
         if let Some(o) = stdout {
-            pump(o, out.clone(), bell.clone());
+            pumps.push(pump(o, out.clone(), bell.clone()));
         }
         // stderr is folded into the same window: a program's error output belongs
         // in the transcript next to what it was doing, not in a separate stream.
         if let Some(e) = stderr {
-            pump(e, out.clone(), bell.clone());
+            pumps.push(pump(e, out.clone(), bell.clone()));
         }
 
         let exit: Arc<Mutex<Option<i32>>> = Arc::new(Mutex::new(None));
@@ -841,6 +907,9 @@ async fn spawn_terminal(
                         child.wait().await
                     }
                 };
+                // Its last words are still in the pipes: read before it counts as ended. Bounded, because
+                // something it left running can hold them open.
+                let _ = tokio::time::timeout(Duration::from_millis(500), futures_util::future::join_all(pumps)).await;
                 *exit.lock().await = Some(status.ok().and_then(|s| s.code()).unwrap_or(-1));
                 bell.notify_waiters();
             });
@@ -938,11 +1007,11 @@ fn clip(text: &str) -> (String, bool) {
 
 /// The status fields every call reports, so the model never has to guess whether
 /// the thing it is talking to is still alive.
-async fn envelope(t: &Terminal, output: &str, clipped: bool, lost: bool) -> Value {
+async fn envelope(t: &Terminal, output: &str, cursor: u64, clipped: bool, lost: bool) -> Value {
     let mut v = json!({
         "terminal_id": t.id,
         "output": output,
-        "cursor": t.out.lock().await.total(),
+        "cursor": cursor,
         "running": t.running().await,
     });
     if let Some(code) = t.exit_code().await {
@@ -962,6 +1031,9 @@ async fn envelope(t: &Terminal, output: &str, clipped: bool, lost: bool) -> Valu
 /// the call named a finishing condition — which one ended it.
 struct Waited {
     text: String,
+    /// Just past `text`: where the next read goes on.
+    cursor: u64,
+    lost: bool,
     matched: Option<bool>,
     /// `"exit"`, `"match"`, `"idle"`, `"output"` or `"timeout"`; `None` when the
     /// call only asked to collect output for a fixed span.
@@ -993,8 +1065,9 @@ async fn apply_wait(t: &Terminal, args: &Value, from: u64, default_ms: u64) -> W
         } else {
             ms(args, "wait_ms", MAX_WAIT_MS).unwrap_or(default_ms)
         };
-        let text = t.wait_span(from, Duration::from_millis(span)).await;
-        return Waited { text, matched: bad_pattern.then_some(false), reason: None };
+        t.wait_span(Duration::from_millis(span)).await;
+        let (text, cursor, lost) = t.take(from).await;
+        return Waited { text, cursor, lost, matched: bad_pattern.then_some(false), reason: None };
     }
 
     // A named condition is worth minutes; a prompt that has not appeared in
@@ -1013,7 +1086,8 @@ async fn apply_wait(t: &Terminal, args: &Value, from: u64, default_ms: u64) -> W
     } else {
         re.as_ref().map(|r| r.is_match(&text))
     };
-    Waited { text, matched, reason: Some(reason) }
+    let (text, cursor, lost) = t.take(from).await;
+    Waited { text, cursor, lost, matched, reason: Some(reason) }
 }
 
 /// Report how the wait ended, and — when the clock ran out on something still
@@ -1082,7 +1156,7 @@ pub async fn start(
         Ok(t) => t,
         Err(e) => return Ok(e.to_string()),
     };
-    registry().lock().await.insert(term.id.clone(), term.clone());
+    keep(&term).await;
 
     if let Some(delay) = ms(args, "delay_ms", MAX_DELAY_MS) {
         tokio::time::sleep(Duration::from_millis(delay)).await;
@@ -1090,7 +1164,7 @@ pub async fn start(
     let waited = apply_wait(&term, args, 0, DEFAULT_START_WAIT_MS).await;
     let (output, clipped) = clip(&clean_output(&waited.text));
 
-    let mut v = envelope(&term, &output, clipped, false).await;
+    let mut v = envelope(&term, &output, waited.cursor, clipped, waited.lost).await;
     v["name"] = json!(term.name);
     v["shell"] = json!(term.shell);
     if let Some(dir) = &term.cwd {
@@ -1122,9 +1196,9 @@ pub async fn write(args: &Value, db: &SqlitePool, chat_id: &str, zone_config: &V
     }
 
     if !term.running().await {
-        let (text, _) = term.out.lock().await.since(0);
+        let (text, cursor, _) = term.take(0).await;
         let (output, clipped) = clip(&clean_output(&text));
-        let mut v = envelope(&term, &output, clipped, false).await;
+        let mut v = envelope(&term, &output, cursor, clipped, false).await;
         v["error"] = json!("the process has exited; nothing is reading its input");
         v["error_kind"] = json!("not_running");
         return Ok(v.to_string());
@@ -1134,26 +1208,13 @@ pub async fn write(args: &Value, db: &SqlitePool, chat_id: &str, zone_config: &V
     let submit = args.get("submit").and_then(|v| v.as_bool()).unwrap_or(true);
     let payload = if submit { format!("{input}\n") } else { input.to_string() };
 
-    {
-        let mut guard = term.stdin.lock().await;
-        let Some(pipe) = guard.as_mut() else {
-            return Ok(json!({
-                "error": "this terminal's input has been closed",
-                "error_kind": "not_running",
-            })
-            .to_string());
-        };
-        if let Err(e) = pipe.write_all(payload.as_bytes()).await {
-            return Ok(json!({ "error": format!("write failed: {e}"), "error_kind": "io" }).to_string());
-        }
-        if let Err(e) = pipe.flush().await {
-            return Ok(json!({ "error": format!("flush failed: {e}"), "error_kind": "io" }).to_string());
-        }
+    if let Err(e) = term.type_in(&payload).await {
+        return Ok(json!({ "error": e, "error_kind": "io" }).to_string());
     }
 
     let waited = apply_wait(&term, args, from, DEFAULT_WRITE_WAIT_MS).await;
     let (output, clipped) = clip(&clean_output(&waited.text));
-    let mut v = envelope(&term, &output, clipped, false).await;
+    let mut v = envelope(&term, &output, waited.cursor, clipped, waited.lost).await;
     note_wait(&mut v, &waited);
     Ok(v.to_string())
 }
@@ -1169,16 +1230,13 @@ pub async fn read(args: &Value, db: &SqlitePool, chat_id: &str) -> AppResult<Str
     };
 
     let cursor = args.get("cursor").and_then(|v| v.as_u64());
-    let mut lost = false;
     let mut waited: Option<Waited> = None;
-    let text = match cursor {
+    let (text, cursor, lost) = match cursor {
         Some(from) => {
             let mut w = apply_wait(&term, args, from, 0).await;
-            // A cursor read reports its own gap; the wait helper only sees text.
-            lost = term.out.lock().await.since(from).1;
-            let text = std::mem::take(&mut w.text);
+            let read = (std::mem::take(&mut w.text), w.cursor, w.lost);
             waited = Some(w);
-            text
+            read
         }
         None => {
             // No cursor: wait first if asked, then hand back the tail, so a
@@ -1195,12 +1253,13 @@ pub async fn read(args: &Value, db: &SqlitePool, chat_id: &str) -> AppResult<Str
                 .and_then(|v| v.as_u64())
                 .unwrap_or(200)
                 .clamp(1, 5_000) as usize;
-            term.out.lock().await.tail(lines)
+            let buf = term.out.lock().await;
+            (buf.tail(lines), buf.total(), false)
         }
     };
 
     let (output, clipped) = clip(&clean_output(&text));
-    let mut v = envelope(&term, &output, clipped, lost).await;
+    let mut v = envelope(&term, &output, cursor, clipped, lost).await;
     if let Some(w) = &waited {
         note_wait(&mut v, w);
     }
@@ -1267,11 +1326,14 @@ pub async fn stop(args: &Value, db: &SqlitePool, chat_id: &str) -> AppResult<Str
         Err(e) => return Ok(e.to_string()),
     };
     registry().lock().await.remove(&id);
-    term.kill().await;
+    term.kill_and_wait().await;
 
-    let tail = term.out.lock().await.tail(60);
+    let (tail, cursor) = {
+        let buf = term.out.lock().await;
+        (buf.tail(60), buf.total())
+    };
     let (output, clipped) = clip(&clean_output(&tail));
-    let mut v = envelope(&term, &output, clipped, false).await;
+    let mut v = envelope(&term, &output, cursor, clipped, false).await;
     v["stopped"] = json!(true);
     Ok(v.to_string())
 }
@@ -1388,17 +1450,13 @@ pub async fn ui_read(
     let session = crate::tools::teamwork::session_root(db, chat_id).await?;
     let term = lookup(terminal_id, &session).await.map_err(ui_err)?;
 
-    let (raw, gap) = match cursor {
-        None => term.out.lock().await.since(0),
-        Some(from) => {
-            let timeout = Duration::from_millis(timeout_ms.unwrap_or(20_000).min(MAX_TIMEOUT_MS));
-            let (text, _) = term.wait_until(from, None, Goal::Output, timeout).await;
-            let gap = term.out.lock().await.since(from).1;
-            (text, gap)
-        }
-    };
+    if let Some(from) = cursor {
+        let timeout = Duration::from_millis(timeout_ms.unwrap_or(20_000).min(MAX_TIMEOUT_MS));
+        term.wait_until(from, None, Goal::Output, timeout).await;
+    }
+    // Before the text: said to have ended, a viewer reads no more, so what it is handed then has to be all of it.
     let exit_code = term.exit_code().await;
-    let cursor = term.out.lock().await.total();
+    let (raw, cursor, gap) = term.take(cursor.unwrap_or(0)).await;
     Ok(TerminalRead {
         output: strip_ansi(&raw),
         cursor,
@@ -1425,17 +1483,7 @@ pub async fn ui_write(
         ));
     }
     let payload = if submit { format!("{input}\n") } else { input.to_string() };
-    let mut guard = term.stdin.lock().await;
-    let Some(pipe) = guard.as_mut() else {
-        return Err(crate::error::AppError::Other("this terminal's input has been closed".into()));
-    };
-    pipe.write_all(payload.as_bytes())
-        .await
-        .map_err(|e| crate::error::AppError::Other(format!("write failed: {e}")))?;
-    pipe.flush()
-        .await
-        .map_err(|e| crate::error::AppError::Other(format!("flush failed: {e}")))?;
-    Ok(())
+    term.type_in(&payload).await.map_err(crate::error::AppError::Other)
 }
 
 pub async fn ui_stop(db: &SqlitePool, chat_id: &str, terminal_id: &str) -> AppResult<()> {
@@ -1485,7 +1533,7 @@ pub async fn ui_start(
     let term = spawn_terminal(name, command, &shell, cwd, session, None)
         .await
         .map_err(ui_err)?;
-    registry().lock().await.insert(term.id.clone(), term.clone());
+    keep(&term).await;
     Ok(info(&term).await)
 }
 
@@ -1907,7 +1955,7 @@ mod tests {
             async move {
             let t = spawn_terminal("t".into(), Some(script), "bash", Some(cwd), "s-sbx".into(), profile).await.expect("spawn");
             let (text, _) = t.wait_until(0, None, Goal::Exit, Duration::from_secs(30)).await;
-            envelope(&t, &text, false, false).await
+            envelope(&t, &text, 0, false, false).await
             }
         };
         let cfg = |allow: &[&std::path::Path]| {
@@ -1945,5 +1993,101 @@ mod tests {
         assert!(other.join("typed.txt").exists(), "{yes}");
         registry().lock().await.remove(&t.id);
         let _ = std::fs::remove_dir_all(base);
+    }
+
+    // ─── Second reading (0.23.14) ────────────────────────────────────────────
+
+    #[cfg(unix)]
+    async fn chat_db(chat: &str) -> SqlitePool {
+        let db = SqlitePool::connect("sqlite::memory:").await.unwrap();
+        sqlx::migrate!("./migrations").run(&db).await.unwrap();
+        sqlx::query("INSERT INTO chats (id, title, created_at, updated_at) VALUES (?1, 't', 0, 0)").bind(chat).execute(&db).await.unwrap();
+        db
+    }
+
+    /// Followed the way the panel does it, a chatty command shows every line it printed, the last ones included.
+    #[cfg(unix)]
+    #[tokio::test(flavor = "multi_thread")]
+    async fn following_a_chatty_command_misses_nothing() {
+        let db = chat_db("cchat").await;
+        for round in 0..6 {
+            let t = ui_start(&db, "cchat", Some("for i in $(seq 1 4000); do echo \"line $i\"; done".into()), Some("bash".into()), None, None).await.unwrap();
+            let (mut got, mut cursor) = (String::new(), 0);
+            loop {
+                let r = ui_read(&db, "cchat", &t.id, Some(cursor), Some(10_000)).await.unwrap();
+                got.push_str(&r.output);
+                cursor = r.cursor;
+                if !r.running {
+                    break;
+                }
+            }
+            let want: String = (1..=4000).map(|i| format!("line {i}\n")).collect();
+            assert_eq!(got.len(), want.len(), "round {round}");
+        }
+        close_session("cchat").await;
+    }
+
+    #[test]
+    fn a_very_long_line_is_not_thrown_away_whole() {
+        let mut b = Buffer::new();
+        b.push(&"x".repeat(BUFFER_CHARS + BUFFER_SLACK + 1));
+        b.push("\n");
+        assert!(b.len_chars >= BUFFER_CHARS, "{} kept", b.len_chars);
+        let mut b = Buffer::new();
+        b.push(&("x".repeat(BUFFER_CHARS + BUFFER_SLACK + 1) + "\n"));
+        assert!(b.len_chars >= BUFFER_CHARS, "{} kept", b.len_chars);
+    }
+
+    /// A program that never reads what is typed must not hold the call, or the terminal, for ever.
+    #[cfg(unix)]
+    #[tokio::test]
+    async fn typing_at_a_program_that_does_not_read_comes_back() {
+        let db = chat_db("cdeaf").await;
+        let t = ui_start(&db, "cdeaf", Some("sleep 60".into()), Some("bash".into()), None, None).await.unwrap();
+        let big = "x".repeat(1 << 20);
+        let e = tokio::time::timeout(TYPE_LIMIT + Duration::from_secs(3), ui_write(&db, "cdeaf", &t.id, &big, true))
+            .await
+            .expect("came back")
+            .unwrap_err();
+        assert!(e.to_string().contains("not reading"), "{e}");
+        close_session("cdeaf").await;
+    }
+
+    #[cfg(unix)]
+    #[tokio::test]
+    async fn a_stopped_terminal_is_reported_as_stopped() {
+        let db = chat_db("cstop").await;
+        let t = ui_start(&db, "cstop", Some("sleep 60".into()), Some("bash".into()), None, None).await.unwrap();
+        let v: Value = serde_json::from_str(&stop(&json!({ "terminal_id": t.id }), &db, "cstop").await.unwrap()).unwrap();
+        assert_eq!((&v["stopped"], &v["running"]), (&json!(true), &json!(false)), "{v}");
+    }
+
+    /// Each finished terminal holds up to 200,000 characters: the oldest go once there are many.
+    #[cfg(unix)]
+    #[tokio::test]
+    async fn finished_terminals_do_not_pile_up() {
+        let db = chat_db("cpile").await;
+        for i in 0..MAX_FINISHED + 3 {
+            start(&json!({ "command": format!("echo {i}"), "shell": "sh", "until": "exit" }), &db, "cpile", None, &json!({})).await.unwrap();
+        }
+        let left = ui_list(&db, "cpile").await.unwrap();
+        assert_eq!(left.len(), MAX_FINISHED + 1);
+        assert_eq!(left.last().unwrap().name, format!("echo {}", MAX_FINISHED + 2), "the newest stay");
+        close_session("cpile").await;
+    }
+
+    /// A colour code split across two reads showed as "31m" in the panel.
+    #[tokio::test]
+    async fn an_escape_code_split_across_reads_is_joined() {
+        let (mut into, from) = tokio::io::duplex(64);
+        let out = Arc::new(Mutex::new(Buffer::new()));
+        pump(from, out.clone(), Arc::new(Notify::new()));
+        into.write_all(b"a\x1b[3").await.unwrap();
+        tokio::time::sleep(Duration::from_millis(100)).await;
+        assert_eq!(out.lock().await.text, "a");
+        into.write_all(b"1mred\x1b[").await.unwrap();
+        drop(into);
+        tokio::time::sleep(Duration::from_millis(100)).await;
+        assert_eq!(out.lock().await.text, "a\x1b[31mred\x1b[");
     }
 }

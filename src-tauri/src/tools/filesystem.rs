@@ -943,6 +943,28 @@ fn bytes_to_string(mut bytes: Vec<u8>) -> String {
     }
 }
 
+/// A whole file's bytes. A named pipe or device is refused (opening one can wait for ever), and so
+/// is a file too large to hold in memory.
+pub(crate) fn read_whole(path: &Path) -> std::io::Result<Vec<u8>> {
+    let meta = std::fs::metadata(path)?;
+    if !meta.is_file() {
+        return Err(std::io::Error::other("not a regular file (a folder, a pipe or a device), so it cannot be read here"));
+    }
+    if meta.len() > MAX_WHOLE_BYTES {
+        return Err(std::io::Error::other(format!(
+            "too large to open whole ({} MB; the most is {} MB). Take the part you need with `bash`, e.g. head, tail or sed -n",
+            meta.len() >> 20,
+            MAX_WHOLE_BYTES >> 20
+        )));
+    }
+    std::fs::read(path)
+}
+
+async fn read_whole_async(path: &Path) -> std::io::Result<Vec<u8>> {
+    let p = path.to_path_buf();
+    tokio::task::spawn_blocking(move || read_whole(&p)).await.unwrap_or_else(|e| Err(std::io::Error::other(e.to_string())))
+}
+
 pub async fn read_file(
     args: &Value,
     zone_config: &Value,
@@ -996,7 +1018,7 @@ pub async fn read_file(
                 .to_string());
             }
         };
-        let bytes = match tokio::fs::read(&p).await {
+        let bytes = match read_whole_async(&p).await {
             Ok(b) => b,
             Err(e) => return Ok(json!({ "error": e.to_string() }).to_string()),
         };
@@ -1039,7 +1061,7 @@ pub async fn read_file(
     }
 
     if is_pdf {
-        let bytes = match tokio::fs::read(&p).await {
+        let bytes = match read_whole_async(&p).await {
             Ok(b) => b,
             Err(e) => return Ok(json!({ "error": e.to_string() }).to_string()),
         };
@@ -1056,7 +1078,7 @@ pub async fn read_file(
         return read_pdf(&p, args, bytes, zone_config, sink).await;
     }
 
-    match tokio::fs::read(&p).await {
+    match read_whole_async(&p).await {
         Ok(bytes) => {
             remember(chat_id, &p, &bytes);
             let path_str = p.to_string_lossy().to_string();
@@ -1394,7 +1416,14 @@ pub async fn create_file(
     // Overwriting is an edit of everything: the same rule applies, held under
     // the file's lease so nothing lands between the check and the write.
     let _lease = lease(std::slice::from_ref(&p)).await;
-    let current = tokio::fs::read(&p).await.ok();
+    let current = match read_whole_async(&p).await {
+        Ok(b) => Some(b),
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => None,
+        // There but unreadable (no permission, open in another program): replacing it would lose what nobody has seen.
+        Err(e) => {
+            return Ok(json!({ "error": format!("{} is there but could not be read: {e}. Nothing was written.", p.to_string_lossy()) }).to_string())
+        }
+    };
     match check_seen(chat_id, &p, current.as_deref()) {
         Err(e) => return Ok(e),
         // A whole-file write is never merged: it would overwrite the other change unseen.
@@ -1814,6 +1843,8 @@ pub(crate) const SKIP_DIRS: &[&str] = &[
 ];
 
 const MAX_WALK_ENTRIES: usize = 20_000;
+/// The most a tool takes into memory of one file.
+const MAX_WHOLE_BYTES: u64 = 256 << 20;
 /// Files above this size are skipped by the content search — they are almost
 /// always binaries or build artifacts, and reading them would blow the budget.
 const MAX_SEARCHABLE_BYTES: u64 = 2 * 1024 * 1024;
@@ -1861,6 +1892,10 @@ fn walk_files(root: &Path) -> Vec<PathBuf> {
     out
 }
 
+fn walk_cut_note() -> String {
+    format!("Only the first {MAX_WALK_ENTRIES} files here were looked at, so others may match. Give a folder further down as `path`.")
+}
+
 /// Search root: the caller's `path` when given, else the project directory, else
 /// the first allowed root. Always scope-checked.
 pub(crate) fn search_root(
@@ -1877,10 +1912,12 @@ pub(crate) fn search_root(
     }
     match args.get("path").and_then(|v| v.as_str()).map(str::trim) {
         Some(p) if !p.is_empty() => checked_path(p, zone_config, project_dir),
-        _ => Ok(roots
-            .iter()
+        _ => Ok(project_dir
+            .filter(|d| !d.trim().is_empty())
+            .map(PathBuf::from)
+            .into_iter()
+            .chain(roots.iter().cloned())
             .find(|r| r.is_dir())
-            .cloned()
             .unwrap_or_else(|| roots[0].clone())),
     }
 }
@@ -1922,7 +1959,8 @@ pub async fn find_files(
         .unwrap_or_default();
 
     let mut matches: Vec<String> = Vec::new();
-    let mut truncated = false;
+    let cut = files.len() >= MAX_WALK_ENTRIES;
+    let mut truncated = cut;
     for f in &files {
         let rel = f.strip_prefix(&root).unwrap_or(f);
         let rel_str = rel.to_string_lossy().replace('\\', "/");
@@ -1943,7 +1981,7 @@ pub async fn find_files(
         "count": matches.len(),
         "truncated": truncated,
         "files": matches,
-        "note": if matches.is_empty() { Some("No files matched. Try a looser pattern, e.g. \"*name*\".") } else { None },
+        "note": if cut { Some(walk_cut_note()) } else if matches.is_empty() { Some("No files matched. Try a looser pattern, e.g. \"*name*\".".to_string()) } else { None },
     })
     .to_string())
 }
@@ -2002,12 +2040,14 @@ pub async fn search_file_text(
     let root_for_walk = root.clone();
     let root_for_scan = root.clone();
     let guard = crate::key_guard::Guard::new(zone_config);
+    let roots = allowed_roots(zone_config, project_dir);
     let scan = tokio::task::spawn_blocking(move || {
         let files = walk_files(&root_for_walk);
         let shut = guard.passes_over(&root_for_walk);
         let mut passed_over = 0usize;
         let mut hits: Vec<Value> = Vec::new();
-        let mut truncated = false;
+        let cut = files.len() >= MAX_WALK_ENTRIES;
+        let mut truncated = cut;
         let mut files_searched = 0usize;
         let held = crate::own_data::held();
 
@@ -2025,17 +2065,17 @@ pub async fn search_file_text(
                     continue;
                 }
             }
-            let too_big = std::fs::metadata(&f)
-                .map(|m| m.len() > MAX_SEARCHABLE_BYTES)
+            let unsearchable = std::fs::metadata(&f)
+                .map(|m| !m.is_file() || m.len() > MAX_SEARCHABLE_BYTES)
                 .unwrap_or(true);
-            if too_big || held.has_file(&f) {
+            if unsearchable || held.has_file(&f) || (f.is_symlink() && !is_within_roots(&f, &roots)) {
                 continue;
             }
             if shut(&f) {
                 passed_over += 1;
                 continue;
             }
-            let bytes = match std::fs::read(&f) {
+            let bytes = match read_whole(&f) {
                 Ok(b) => b,
                 Err(_) => continue,
             };
@@ -2065,11 +2105,11 @@ pub async fn search_file_text(
                 }
             }
         }
-        (hits, truncated, files_searched, passed_over)
+        (hits, truncated, cut, files_searched, passed_over)
     })
     .await;
 
-    let (hits, truncated, files_searched, passed_over) = match scan {
+    let (hits, truncated, cut, files_searched, passed_over) = match scan {
         Ok(v) => v,
         Err(e) => return Ok(json!({ "error": format!("search task failed: {e}") }).to_string()),
     };
@@ -2082,6 +2122,9 @@ pub async fn search_file_text(
         "truncated": truncated,
         "matches": hits,
     });
+    if cut {
+        out["note"] = json!(walk_cut_note());
+    }
     if passed_over > 0 {
         out["not_searched"] = json!(format!("{passed_over} files in places where keys or passwords are saved were passed over. To search one, give its path as `path`: the user is asked first"));
     }
@@ -2187,7 +2230,10 @@ pub fn resolve_edit(
 /// other harnesses reach for. `llm::repair` leaves keys it doesn't know alone,
 /// and it never looks inside `edits[]`, so the aliases are read here.
 fn edit_pair(v: &Value) -> (&str, &str) {
-    let get = |keys: &[&str]| keys.iter().find_map(|k| v.get(*k).and_then(Value::as_str)).unwrap_or("");
+    // Without a byte order mark: the file is matched without its own, which is put back on writing.
+    let get = |keys: &[&str]| {
+        keys.iter().find_map(|k| v.get(*k).and_then(Value::as_str)).unwrap_or("").trim_start_matches('\u{feff}')
+    };
     (get(&["old_text", "search", "old_string"]), get(&["new_text", "replace", "new_string"]))
 }
 
@@ -2225,10 +2271,16 @@ fn closest_region(current: &str, old_text: &str) -> Option<String> {
     if k == 0 || lines.len() * k > 100_000 {
         return None;
     }
+    // The line count says nothing about a minified file, whose one line took minutes: a hint is
+    // worth a moment, and half a comparison is no hint.
+    let until = Instant::now() + std::time::Duration::from_secs(1);
     let mut best = (0.0f32, 0usize);
     for start in 0..=lines.len() - k {
+        if Instant::now() > until {
+            return None;
+        }
         let score = (0..k)
-            .map(|i| similar::TextDiff::from_chars(lines[start + i].trim(), needle[i]).ratio())
+            .map(|i| similar::TextDiff::configure().deadline(until).diff_chars(lines[start + i].trim(), needle[i]).ratio())
             .sum::<f32>()
             / needle.len() as f32;
         if score > best.0 {
@@ -2240,7 +2292,7 @@ fn closest_region(current: &str, old_text: &str) -> Option<String> {
     }
     let (from, to) = (best.1, best.1 + k);
     let shown: Vec<String> =
-        lines[from..to].iter().enumerate().map(|(i, l)| format!("{:>5}| {l}", from + i + 1)).collect();
+        lines[from..to].iter().enumerate().map(|(i, l)| format!("{:>5}| {}", from + i + 1, l.chars().take(MAX_LINE_CHARS).collect::<String>())).collect();
     Some(format!(
         "The closest is lines {}-{} ({}% alike):\n{}",
         from + 1,
@@ -2305,7 +2357,11 @@ fn resolve_edit_lf(
         )),
         1 => {
             let (start, end) = spans[0];
-            let indented = reindent(current, old_text, new_text, start);
+            let mut indented = reindent(current, old_text, new_text, start);
+            // The span took the last newline; moving the lines over dropped the replacement's.
+            if old_text.ends_with('\n') && new_text.ends_with('\n') && !indented.ends_with('\n') {
+                indented.push('\n');
+            }
             let mut updated = String::with_capacity(current.len() + indented.len());
             updated.push_str(&current[..start]);
             updated.push_str(&indented);
@@ -2332,6 +2388,8 @@ fn tolerant_spans(current: &str, old_text: &str) -> Vec<(usize, usize)> {
     // (byte offset, line) for every line in the file.
     let mut lines: Vec<(usize, &str)> = Vec::new();
     let mut offset = 0usize;
+    // An anchor quoted with its last newline takes the file's too, as an exact match does.
+    let with_newline = old_text.ends_with('\n');
     for line in current.split_inclusive('\n') {
         lines.push((offset, line.trim_end_matches(['\n', '\r'])));
         offset += line.len();
@@ -2349,9 +2407,13 @@ fn tolerant_spans(current: &str, old_text: &str) -> Vec<(usize, usize)> {
         }
         let begin = lines[start].0;
         let last = start + needle.len() - 1;
-        // End at the last matched line's end, keeping its newline out of the
-        // span so the replacement doesn't have to reproduce it.
-        let end = lines[last].0 + lines[last].1.len();
+        // Otherwise end at the last matched line's end, keeping its newline out of
+        // the span so the replacement doesn't have to reproduce it.
+        let end = if with_newline {
+            lines.get(last + 1).map_or(current.len(), |l| l.0)
+        } else {
+            lines[last].0 + lines[last].1.len()
+        };
         out.push((begin, end));
     }
     out
@@ -2447,26 +2509,62 @@ fn syntax_regression(path: &Path, before: &str, after: &str) -> Option<String> {
     if !BRACKETED.contains(&ext.as_str()) {
         return None;
     }
-    // Rust char literals ('(' and friends) and lifetimes both live behind a
-    // single quote, and telling them apart needs a real lexer — so quotes of
-    // that kind are simply not treated as string delimiters there.
-    let single_quotes_are_strings = ext != "rs";
-    if !balanced(before, single_quotes_are_strings) {
-        return None;
-    }
-    let line = unbalanced_at(after, single_quotes_are_strings)?;
+    unbalanced_at(before, &ext).is_none().then_some(())?;
+    let line = unbalanced_at(after, &ext)?;
     Some(format!("it leaves brackets unbalanced, first going wrong at line {line} (they were balanced before)"))
 }
 
-/// Whether `()`, `[]` and `{}` pair up outside strings and comments.
-fn balanced(src: &str, single_quotes_are_strings: bool) -> bool {
-    unbalanced_at(src, single_quotes_are_strings).is_none()
+/// The index just past a literal that starts at `i` and could hold a quote or a bracket the scan below
+/// would take for code: a Rust char or raw string, a JavaScript regex, a string on one line. `Err` is a
+/// quote that opens nothing (a lifetime, the apostrophe in JSX text, a C++ digit separator).
+///
+/// shortcut: a regex is told from a division by what comes before it; use a real lexer if that ever misfires.
+fn literal_end(src: &[char], i: usize, ext: &str) -> Result<Option<usize>, ()> {
+    let js = matches!(ext, "js" | "jsx" | "ts" | "tsx" | "mjs" | "cjs");
+    let on_this_line = |close: char| {
+        let (mut j, mut in_class) = (i + 1, false);
+        while j < src.len() && src[j] != '\n' {
+            match src[j] {
+                '\\' => j += 1,
+                '[' if close == '/' => in_class = true,
+                ']' if close == '/' => in_class = false,
+                c if c == close && !in_class => return Some(j + 1),
+                _ => {}
+            }
+            j += 1;
+        }
+        None
+    };
+    match src[i] {
+        '\'' if ext == "rs" => match (src.get(i + 1), src.get(i + 2)) {
+            (Some('\\'), _) => on_this_line('\'').map(Some).ok_or(()),
+            (Some(_), Some('\'')) => Ok(Some(i + 3)),
+            _ => Err(()),
+        },
+        '\'' => on_this_line('\'').map(Some).ok_or(()),
+        '"' if js => on_this_line('"').map(Some).ok_or(()),
+        'r' if ext == "rs" && !(i > 0 && (src[i - 1].is_alphanumeric() || src[i - 1] == '_') && src[i - 1] != 'b') => {
+            let hashes = src[i + 1..].iter().take_while(|c| **c == '#').count();
+            let open = i + 1 + hashes;
+            if src.get(open) != Some(&'"') {
+                return Ok(None);
+            }
+            let close = |j: &usize| src[*j] == '"' && src[j + 1..].iter().take(hashes).filter(|c| **c == '#').count() == hashes;
+            Ok((open + 1..src.len()).find(close).map(|j| j + 1 + hashes))
+        }
+        '/' if js && !matches!(src.get(i + 1), Some('/' | '*')) => {
+            let before = src[..i].iter().rev().find(|c| **c != ' ');
+            let starts = before.is_none_or(|c| "(,=:[!&|?{;\n".contains(*c)) || src[..i].ends_with(&['r', 'e', 't', 'u', 'r', 'n', ' ']);
+            Ok(starts.then(|| on_this_line('/')).flatten())
+        }
+        _ => Ok(None),
+    }
 }
 
 /// The 1-based line where `()`, `[]` and `{}` stop pairing up outside strings
 /// and comments — a stray closer, or the innermost opener never closed — or
 /// `None` when they all pair.
-fn unbalanced_at(src: &str, single_quotes_are_strings: bool) -> Option<usize> {
+fn unbalanced_at(src: &str, ext: &str) -> Option<usize> {
     #[derive(PartialEq)]
     enum Mode {
         Code,
@@ -2485,6 +2583,20 @@ fn unbalanced_at(src: &str, single_quotes_are_strings: bool) -> Option<usize> {
         let next = bytes.get(i + 1).copied();
         if c == '\n' {
             line += 1;
+        }
+        if mode == Mode::Code {
+            match literal_end(&bytes, i, ext) {
+                Ok(Some(end)) => {
+                    line += bytes[i..end.min(bytes.len())].iter().filter(|c| **c == '\n').count();
+                    i = end;
+                    continue;
+                }
+                Err(()) => {
+                    i += 1;
+                    continue;
+                }
+                Ok(None) => {}
+            }
         }
         match mode {
             Mode::LineComment => {
@@ -2508,6 +2620,8 @@ fn unbalanced_at(src: &str, single_quotes_are_strings: bool) -> Option<usize> {
                 }
             }
             Mode::Code => match c {
+                // `https://` in a stylesheet or in JSX text is no comment.
+                '/' if next == Some('/') && i > 0 && bytes[i - 1] == ':' => i += 1,
                 '/' if next == Some('/') => {
                     mode = Mode::LineComment;
                     i += 1;
@@ -2518,10 +2632,6 @@ fn unbalanced_at(src: &str, single_quotes_are_strings: bool) -> Option<usize> {
                     i += 1;
                 }
                 '"' | '`' => {
-                    mode = Mode::Str(c);
-                    opened_at = line;
-                }
-                '\'' if single_quotes_are_strings => {
                     mode = Mode::Str(c);
                     opened_at = line;
                 }
@@ -2655,7 +2765,7 @@ pub async fn edit_file(
 
     let mut plans: Vec<Planned> = Vec::with_capacity(files.len());
     for (display, p, call) in files {
-        let original = match tokio::fs::read(&p).await {
+        let original = match read_whole_async(&p).await {
             Ok(b) => b,
             Err(e) => {
                 let why = label(&display, format!("failed to read file: {e}. Nothing was written."));
@@ -3115,21 +3225,25 @@ mod tests {
         assert!(syntax_regression(Path::new("f.rs"), before, repaired).is_none());
     }
 
+    fn balanced(src: &str, ext: &str) -> bool {
+        unbalanced_at(src, ext).is_none()
+    }
+
     /// Brackets inside strings and comments are text, not structure — counting
     /// them is the classic way a checker like this produces false positives.
     #[test]
     fn brackets_in_strings_and_comments_are_not_structure() {
-        assert!(balanced(r#"let s = "a { b (";  // and } here"#, true));
-        assert!(balanced("/* } } } */ fn a() {}", true));
-        assert!(balanced(r#"let s = "\" { ";"#, true));
-        assert!(!balanced("fn a() { let s = \"ok\";", true));
+        assert!(balanced(r#"let s = "a { b (";  // and } here"#, "ts"));
+        assert!(balanced("/* } } } */ fn a() {}", "ts"));
+        assert!(balanced(r#"let s = "\" { ";"#, "ts"));
+        assert!(!balanced("fn a() { let s = \"ok\";", "ts"));
     }
 
     /// Rust lifetimes and char literals both sit behind a single quote, so a
     /// quote is not a string delimiter there.
     #[test]
     fn rust_lifetimes_do_not_open_a_string() {
-        assert!(balanced("fn a<'x>(v: &'x [u8]) -> Option<&'x u8> { v.first() }", false));
+        assert!(balanced("fn a<'x>(v: &'x [u8]) -> Option<&'x u8> { v.first() }", "rs"));
     }
 
     #[test]
@@ -4068,5 +4182,160 @@ mod tests {
         assert!(out.contains("outside the project directory"), "{out}");
         assert!(!s.root.join("out.txt").exists());
         assert!(create_file(&json!({ "path": "new/../in.txt", "content": "x" }), &json!({}), Some(&dir), CHAT).await.unwrap().contains("\"ok\":true"));
+    }
+
+    // ─── Second reading (0.23.14) ────────────────────────────────────────────
+
+    async fn said(f: impl std::future::Future<Output = AppResult<String>>) -> Value {
+        serde_json::from_str(&f.await.unwrap()).unwrap()
+    }
+
+    /// With no `path`, a search is of the working directory, whatever else the zone may open.
+    #[tokio::test]
+    async fn a_search_with_no_path_is_of_the_working_directory() {
+        let (zone, project) = (Sandbox::new("zone_root"), Sandbox::new("project_root"));
+        zone.write("elsewhere.txt", "needle\n");
+        project.write("here.txt", "needle\n");
+        let v = said(find_files(&json!({ "pattern": "*.txt" }), &zone.zone_config(), project.dir())).await;
+        assert_eq!(v["files"], json!(["here.txt"]), "{v}");
+        let v = said(search_file_text(&json!({ "query": "needle" }), &zone.zone_config(), project.dir())).await;
+        assert_eq!(v["matches"][0]["file"], "here.txt", "{v}");
+    }
+
+    /// A folder with more files than a search looks at must not be reported as searched whole.
+    #[tokio::test]
+    async fn a_search_cut_short_says_so() {
+        let sb = Sandbox::new("walkcap");
+        for i in 0..MAX_WALK_ENTRIES + 1 {
+            std::fs::File::create(sb.root.join(format!("f{i}"))).unwrap();
+        }
+        let v = said(find_files(&json!({ "pattern": "*.nothing" }), &sb.zone_config(), sb.dir())).await;
+        assert_eq!(v["truncated"], true, "{v}");
+        assert!(v["note"].as_str().unwrap().contains("first 20000"), "{v}");
+        let v = said(search_file_text(&json!({ "query": "x" }), &sb.zone_config(), sb.dir())).await;
+        assert_eq!(v["truncated"], true, "{v}");
+    }
+
+    /// Opening a named pipe waits for a writer that may never come.
+    #[cfg(unix)]
+    #[tokio::test]
+    async fn a_named_pipe_never_hangs_a_file_tool() {
+        let sb = Sandbox::new("fifo");
+        sb.write("a.txt", "needle\n");
+        let pipe = sb.root.join("pipe");
+        assert!(std::process::Command::new("mkfifo").arg(&pipe).status().unwrap().success());
+        // Lets a read that did open it go, so a failing run ends instead of hanging the test process.
+        let unstick = pipe.clone();
+        std::thread::spawn(move || {
+            std::thread::sleep(std::time::Duration::from_secs(4));
+            while unstick.exists() {
+                let _ = std::process::Command::new("sh").args(["-c", ": > \"$0\""]).arg(&unstick).spawn();
+                std::thread::sleep(std::time::Duration::from_millis(500));
+            }
+        });
+        let began = Instant::now();
+        let v = said(search_file_text(&json!({ "query": "needle" }), &sb.zone_config(), sb.dir())).await;
+        assert_eq!(v["count"], 1, "{v}");
+        let v = said(create_file(&json!({ "path": "pipe", "content": "x" }), &sb.zone_config(), sb.dir(), CHAT)).await;
+        assert!(v["error"].as_str().unwrap().contains("not a regular file"), "{v}");
+        let v = said(edit_file(&json!({ "path": "pipe", "old_text": "a", "new_text": "b" }), &sb.zone_config(), sb.dir(), CHAT)).await;
+        assert!(v["error"].as_str().unwrap().contains("not a regular file"), "{v}");
+        assert!(began.elapsed().as_secs() < 3, "{:?}", began.elapsed());
+    }
+
+    /// Sparse, so it takes no room on the disk.
+    #[tokio::test]
+    async fn a_file_of_gigabytes_is_not_read_into_memory() {
+        let sb = Sandbox::new("huge");
+        std::fs::File::create(sb.root.join("big.log")).unwrap().set_len(MAX_WHOLE_BYTES + 1).unwrap();
+        let e = read_whole(&sb.root.join("big.log")).unwrap_err().to_string();
+        assert!(e.contains("too large") && e.contains("bash"), "{e}");
+    }
+
+    /// A file that is there but cannot be read is not "a new file".
+    #[cfg(unix)]
+    #[tokio::test]
+    async fn write_does_not_replace_a_file_it_could_not_read() {
+        use std::os::unix::fs::PermissionsExt;
+        let sb = Sandbox::new("unreadable");
+        let p = sb.root.join("n.txt");
+        std::fs::write(&p, "the only copy\n").unwrap();
+        std::fs::set_permissions(&p, std::fs::Permissions::from_mode(0o200)).unwrap();
+        let v = said(create_file(&json!({ "path": "n.txt", "content": "new" }), &sb.zone_config(), sb.dir(), CHAT)).await;
+        std::fs::set_permissions(&p, std::fs::Permissions::from_mode(0o600)).unwrap();
+        assert_eq!(std::fs::read_to_string(&p).unwrap(), "the only copy\n", "{v}");
+    }
+
+    /// One very long line (a minified file) is compared for a moment at most.
+    #[test]
+    fn a_missed_anchor_in_a_minified_file_is_answered_at_once() {
+        let line = |n: u32| (0..n).map(|i| format!("a{}=b{};", i * 7919 % 10007, i * 104729 % 9973)).collect::<String>();
+        let old: String = line(40_000).chars().rev().collect();
+        let began = Instant::now();
+        resolve_edit(&line(40_000), &old, "x", false).unwrap_err();
+        assert!(began.elapsed().as_secs() < 5, "{:?}", began.elapsed());
+    }
+
+    /// An anchor quoted with its last newline takes that newline too, as an exact match does.
+    #[test]
+    fn a_tolerant_edit_ending_in_a_newline_adds_no_blank_line() {
+        let r = resolve_edit("a\n  b  \nc\n", "a\n  b\n", "a\n  B\n", false).unwrap();
+        assert_eq!((r.matched, r.updated.as_str()), (EditMatch::Tolerant, "a\n  B\nc\n"));
+        assert_eq!(resolve_edit("a\n  b  \nc\n", "  b\n", "", false).unwrap().updated, "a\nc\n");
+        assert_eq!(resolve_edit("a\n    b\nc\n", "  b \n", "  B\n", false).unwrap().updated, "a\n    B\nc\n");
+        assert_eq!(resolve_edit("a\n  b  ", "  b\n", "  B\n", false).unwrap().updated, "a\n  B\n");
+    }
+
+    /// Correct code the bracket check used to refuse.
+    #[test]
+    fn quotes_that_open_no_string_do_not_unbalance_a_file() {
+        for (file, after) in [
+            ("a.tsx", "const a = <p>Don't</p>;\nf({ b });\n"),
+            ("a.tsx", "{open && <p>Don't</p>}\n"),
+            ("a.tsx", "<p>A 5\" pipe {x}</p>\n"),
+            ("a.ts", "const q = s.replace(/[\"']/g, '');\nf({ b });\n"),
+            ("a.js", "if (/\\(/.test(s)) { go(); }\n"),
+            ("a.css", "a { background: url(https://x.test/a.png); }\n"),
+            ("a.cpp", "f(1'000, { 2 });\n"),
+            ("a.rs", "fn a(c: char) { if c == '\"' || c == '{' || c == '\\'' { b(); } }\n"),
+            ("a.rs", "let r = r#\"href=\"([^\"]+)\"\"#;\n"),
+            ("a.rs", "let r = r\"C:\\\"; f();\n"),
+        ] {
+            assert_eq!(syntax_regression(Path::new(file), "", after), None, "{file}: {after}");
+        }
+        // Still caught, and a division is not a regex.
+        for (file, after) in [
+            ("a.tsx", "const a = <p>Don't</p>;\nf({ b );\n"),
+            ("a.ts", "f(a / b, (c / d);\n"),
+            ("a.rs", "fn a<'x>(v: &'x str) { if v == \"'\" { b(); }\n"),
+        ] {
+            assert!(syntax_regression(Path::new(file), "", after).is_some(), "{file}: {after}");
+        }
+    }
+
+    /// Taking some of a change's hunks sends the whole text back, mark and all.
+    #[tokio::test]
+    async fn an_edit_quoting_the_byte_order_mark_still_matches() {
+        let sb = Sandbox::new("bomquote");
+        sb.write("b.txt", "\u{feff}one\ntwo\n");
+        let v = said(edit_file(
+            &json!({ "path": "b.txt", "old_text": "\u{feff}one\ntwo\n", "new_text": "\u{feff}one\nTWO\n" }),
+            &sb.zone_config(), sb.dir(), CHAT,
+        )).await;
+        assert_eq!(v["ok"], true, "{v}");
+        assert_eq!(std::fs::read_to_string(sb.root.join("b.txt")).unwrap(), "\u{feff}one\nTWO\n");
+    }
+
+    /// A search opens what `read` would open, no more.
+    #[cfg(unix)]
+    #[tokio::test]
+    async fn a_search_reads_only_what_read_would() {
+        let (sb, out) = (Sandbox::new("scope"), Sandbox::new("other"));
+        out.write("o.txt", "needle\n");
+        sb.write("in.txt", "needle\n");
+        std::os::unix::fs::symlink(out.root.join("o.txt"), sb.root.join("l.txt")).unwrap();
+        std::os::unix::fs::symlink(sb.root.join("in.txt"), sb.root.join("same.txt")).unwrap();
+        let v = said(search_file_text(&json!({ "query": "needle" }), &sb.zone_config(), sb.dir())).await;
+        assert_eq!(v["count"], 2, "{v}");
     }
 }

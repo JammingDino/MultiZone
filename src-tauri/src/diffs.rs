@@ -17,7 +17,7 @@
 //!   guessing at syntax.
 
 use serde::{Deserialize, Serialize};
-use similar::{ChangeTag, TextDiff};
+use similar::{Algorithm, ChangeTag, TextDiff};
 use std::collections::HashSet;
 
 /// A file past this is summarised rather than diffed. A model does not
@@ -102,17 +102,8 @@ fn split_lines(s: &str) -> Vec<&str> {
     if s.is_empty() {
         return Vec::new();
     }
-    s.split('\n')
-        .enumerate()
-        .filter_map(|(i, l)| {
-            // A trailing "\n" yields a final empty element that is not a line.
-            if l.is_empty() && i > 0 && s.ends_with('\n') && i == s.matches('\n').count() {
-                None
-            } else {
-                Some(l)
-            }
-        })
-        .collect()
+    // A trailing "\n" ends the last line; it does not start another.
+    s.strip_suffix('\n').unwrap_or(s).split('\n').collect()
 }
 
 fn join_lines(lines: &[String], trailing_newline: bool) -> String {
@@ -127,7 +118,10 @@ fn join_lines(lines: &[String], trailing_newline: bool) -> String {
 pub fn diff_hunks(before: &str, after: &str) -> Vec<Hunk> {
     let old_lines = split_lines(before);
     let new_lines = split_lines(after);
-    let diff = TextDiff::from_slices(&old_lines, &new_lines);
+    // Myers takes time by how much differs: 14 s for a rewritten 400 KB file, against 0.1 s this way.
+    // shortcut: a rewrite made of a few lines repeated is still slow; cap the size here if one turns up.
+    let algorithm = if old_lines.len() + new_lines.len() > 10_000 { Algorithm::Histogram } else { Algorithm::Myers };
+    let diff = TextDiff::configure().algorithm(algorithm).diff_slices(&old_lines, &new_lines);
 
     let mut hunks = Vec::new();
     for group in diff.grouped_ops(CONTEXT) {
@@ -439,5 +433,24 @@ mod tests {
         let hunks = diff_hunks(before, after);
         let all: HashSet<usize> = hunks.iter().map(|h| h.index).collect();
         assert_eq!(apply_hunks(before, after, &hunks, &all), after);
+    }
+
+    /// Was quadratic in blank lines: a second and more for a file within [`MAX_DIFF_BYTES`].
+    #[test]
+    fn a_file_of_blank_lines_is_split_at_once() {
+        let s = "x\n\n".repeat(MAX_DIFF_BYTES / 3);
+        let began = std::time::Instant::now();
+        assert_eq!(split_lines(&s).len(), MAX_DIFF_BYTES / 3 * 2);
+        assert!(began.elapsed().as_millis() < 1000, "{:?}", began.elapsed());
+        assert_eq!((split_lines("\n"), split_lines("a"), split_lines("a\n\n")), (vec![""], vec!["a"], vec!["a", ""]));
+    }
+
+    #[test]
+    fn a_file_rewritten_whole_is_diffed_in_a_moment() {
+        let text = |k: u64| (0..20_000u64).map(|i| format!("{}\n", (i * k) % 1_000_003)).collect::<String>();
+        let began = std::time::Instant::now();
+        let hunks = diff_hunks(&text(7919), &text(104_729));
+        assert!(began.elapsed().as_secs() < 5, "{:?}", began.elapsed());
+        assert!(!hunks.is_empty());
     }
 }

@@ -136,8 +136,8 @@ fn literal(name: &str, args: &Value, project_dir: Option<&str>) -> Vec<Target> {
 enum Snapshot {
     /// Nothing there. Restoring means deleting whatever is there now.
     Absent,
-    /// Captured: content hash and size.
-    Stored { hash: String, size: u64 },
+    /// Captured: content hash, size, and its permissions where the system has them.
+    Stored { hash: String, size: u64, mode: Option<u32> },
     /// Present but not captured, with the reason.
     Unstorable(String),
 }
@@ -179,13 +179,42 @@ fn snapshot(path: &Path) -> Snapshot {
             return Snapshot::Unstorable(format!("could not be stored: {e}"));
         }
     }
-    Snapshot::Stored { hash, size: meta.len() }
+    #[cfg(unix)]
+    let mode = Some(std::os::unix::fs::PermissionsExt::mode(&meta.permissions()));
+    #[cfg(not(unix))]
+    let mode = None;
+    Snapshot::Stored { hash, size: meta.len(), mode }
+}
+
+/// Take `path` as it is now into a checkpoint (`insert`: what to do when it holds the path already). Some: why it can't be put back.
+async fn store_state(db: &SqlitePool, insert: &'static str, checkpoint_id: &str, path: &str, display: &str) -> AppResult<Option<String>> {
+    let (existed, hash, size, mode, unstorable) = match snapshot(Path::new(path)) {
+        Snapshot::Absent => (0i64, None, None, None, None),
+        Snapshot::Stored { hash, size, mode } => (1, Some(hash), Some(size as i64), mode, None),
+        Snapshot::Unstorable(why) => (1, None, None, None, Some(why)),
+    };
+    sqlx::query(&format!(
+        "{insert} INTO checkpoint_files
+           (checkpoint_id, path, display_path, existed, before_hash, before_size, unstorable, mode)
+         VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8)"
+    ))
+    .bind(checkpoint_id)
+    .bind(path)
+    .bind(display)
+    .bind(existed)
+    .bind(&hash)
+    .bind(size)
+    .bind(&unstorable)
+    .bind(mode)
+    .execute(db)
+    .await?;
+    Ok(unstorable)
 }
 
 /// Hash a path's current contents without storing them — used to tell "the
 /// agent left it like this" from "somebody edited it afterwards".
 fn current_hash(path: &Path) -> Option<String> {
-    let bytes = std::fs::read(path).ok()?;
+    let bytes = crate::tools::filesystem::read_whole(path).ok()?;
     Some(hex(&Sha256::digest(&bytes)))
 }
 
@@ -194,6 +223,10 @@ fn current_hash(path: &Path) -> Option<String> {
 /// was NULL too, so a file the user created afterwards was overwritten without
 /// a conflict (sweep 27).
 const GONE: &str = "-";
+
+/// `after_hash` for a file someone else changed between two of the turn's own edits. What the turn left now holds
+/// their work too, so no state of the file counts as "as it was left" and undo asks before it writes over it.
+const MIXED: &str = "+";
 
 /// What a path is left as, for `after_hash`.
 fn after_of(path: &Path) -> String {
@@ -247,42 +280,48 @@ pub async fn capture_files(
     let checkpoint_id = open_checkpoint(db, chat_id, turn_id, zone_id, name).await?;
 
     for (display, key) in paths {
-        let already: Option<Option<String>> = sqlx::query_scalar(
-            "SELECT unstorable FROM checkpoint_files WHERE checkpoint_id = ?1 AND path = ?2",
+        let already: Option<(Option<String>, Option<String>)> = sqlx::query_as(
+            "SELECT unstorable, after_hash FROM checkpoint_files WHERE checkpoint_id = ?1 AND path = ?2",
         )
         .bind(&checkpoint_id)
         .bind(key)
         .fetch_optional(db)
         .await?;
-        if let Some(why) = already {
+        if let Some((why, after)) = already {
+            if after.is_some_and(|a| !still_as_left(&a, current_hash(Path::new(key)).as_deref())) {
+                sqlx::query("UPDATE checkpoint_files SET after_hash = ?1 WHERE checkpoint_id = ?2 AND path = ?3")
+                    .bind(MIXED)
+                    .bind(&checkpoint_id)
+                    .bind(key)
+                    .execute(db)
+                    .await?;
+            }
             lost = lost.or(why);
             continue;
         }
 
-        let (existed, hash, size, unstorable) = match snapshot(Path::new(key)) {
-            Snapshot::Absent => (0i64, None, None, None),
-            Snapshot::Stored { hash, size } => (1, Some(hash), Some(size as i64), None),
-            Snapshot::Unstorable(why) => (1, None, None, Some(why)),
-        };
-
-        sqlx::query(
-            "INSERT INTO checkpoint_files
-               (checkpoint_id, path, display_path, existed, before_hash, before_size, unstorable)
-             VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7)",
-        )
-        .bind(&checkpoint_id)
-        .bind(key)
-        .bind(display)
-        .bind(existed)
-        .bind(&hash)
-        .bind(size)
-        .bind(&unstorable)
-        .execute(db)
-        .await?;
+        let unstorable = store_state(db, "INSERT", &checkpoint_id, key, display).await?;
         // A folder that is there already is left as it is.
         lost = lost.or(unstorable.filter(|_| name != "create_folder"));
     }
     Ok(lost)
+}
+
+/// The turn's files still as it left them. Taken before a command of its own and passed to [`record_files`] after
+/// it, so what a formatter did to them counts as the turn's work and not as someone else's edit.
+pub async fn as_left(db: &SqlitePool, chat_id: &str, turn_id: &str, zone_id: Option<&str>) -> AppResult<Vec<Target>> {
+    let Some(id) = find_checkpoint(db, chat_id, turn_id, zone_id).await? else { return Ok(Vec::new()) };
+    let rows: Vec<(String, String, String)> = sqlx::query_as(
+        "SELECT display_path, path, after_hash FROM checkpoint_files WHERE checkpoint_id = ?1 AND after_hash IS NOT NULL",
+    )
+    .bind(&id)
+    .fetch_all(db)
+    .await?;
+    Ok(rows
+        .into_iter()
+        .filter(|(_, key, after)| still_as_left(after, current_hash(Path::new(key)).as_deref()))
+        .map(|(display, key, _)| (display, key))
+        .collect())
 }
 
 /// [`record_files`] for a change [`capture`] took.
@@ -312,10 +351,11 @@ pub async fn record_files(db: &SqlitePool, chat_id: &str, turn_id: &str, zone_id
     };
     for (_, key) in paths {
         let after = after_of(Path::new(key));
-        sqlx::query("UPDATE checkpoint_files SET after_hash = ?1 WHERE checkpoint_id = ?2 AND path = ?3")
+        sqlx::query("UPDATE checkpoint_files SET after_hash = ?1 WHERE checkpoint_id = ?2 AND path = ?3 AND after_hash IS NOT ?4")
             .bind(&after)
             .bind(&checkpoint_id)
             .bind(key)
+            .bind(MIXED)
             .execute(db)
             .await?;
         // Left as it was before the turn (a refused or no-op call): nothing to
@@ -593,9 +633,9 @@ pub async fn restore(
     only: Option<&[String]>,
     force: bool,
 ) -> AppResult<RestoreReport> {
-    let rows: Vec<(String, String, i64, Option<String>, Option<String>, Option<String>, bool)> =
+    let rows: Vec<(String, String, i64, Option<String>, Option<String>, Option<String>, bool, Option<u32>)> =
         sqlx::query_as(
-            "SELECT path, display_path, existed, before_hash, after_hash, unstorable, undone_by IS NOT NULL
+            "SELECT path, display_path, existed, before_hash, after_hash, unstorable, undone_by IS NOT NULL, mode
                FROM checkpoint_files WHERE checkpoint_id = ?1 ORDER BY path",
         )
         .bind(checkpoint_id)
@@ -624,29 +664,11 @@ pub async fn restore(
     let undo_id = open_checkpoint(db, &chat_id, &undo_turn, None, REVERT)
         .await?;
     for (path, display, ..) in &chosen {
-        let (existed, hash, size, unstorable) = match snapshot(Path::new(path)) {
-            Snapshot::Absent => (0i64, None, None, None),
-            Snapshot::Stored { hash, size } => (1, Some(hash), Some(size as i64), None),
-            Snapshot::Unstorable(why) => (1, None, None, Some(why)),
-        };
-        sqlx::query(
-            "INSERT OR REPLACE INTO checkpoint_files
-               (checkpoint_id, path, display_path, existed, before_hash, before_size, unstorable)
-             VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7)",
-        )
-        .bind(&undo_id)
-        .bind(path)
-        .bind(display)
-        .bind(existed)
-        .bind(&hash)
-        .bind(size)
-        .bind(&unstorable)
-        .execute(db)
-        .await?;
+        store_state(db, "INSERT OR REPLACE", &undo_id, path, display).await?;
     }
 
     let mut files = Vec::new();
-    for (path, display_path, existed, before_hash, after_hash, unstorable, was_undone) in chosen {
+    for (path, display_path, existed, before_hash, after_hash, unstorable, was_undone, mode) in chosen {
         if gone.as_ref().is_some_and(|dir| path.starts_with(dir)) {
             files.push(RestoredFile { path, display_path, outcome: "skipped".into(), detail: Some(COPY_GONE.into()) });
             continue;
@@ -748,7 +770,15 @@ pub async fn restore(
             if let Some(parent) = to.parent() {
                 std::fs::create_dir_all(parent)?;
             }
-            crate::util::atomic::write(&to, &bytes)
+            crate::util::atomic::write(&to, &bytes)?;
+            // A file that is still there keeps its own permissions; one made again had lost them.
+            #[cfg(unix)]
+            if let Some(mode) = mode.filter(|_| now.is_none()) {
+                std::fs::set_permissions(&to, std::os::unix::fs::PermissionsExt::from_mode(mode))?;
+            }
+            #[cfg(not(unix))]
+            let _ = mode;
+            Ok(())
         }) {
             Ok(()) => RestoredFile { path, display_path, outcome: "restored".into(), detail: None },
             Err(e) => RestoredFile {
@@ -773,6 +803,9 @@ pub async fn restore(
     for f in files.iter().filter(|f| matches!(f.outcome.as_str(), "restored" | "deleted")) {
         sqlx::query(sql).bind(checkpoint_id).bind(&f.path).bind(&undo_id).execute(db).await?;
     }
+
+    // Undoing this undo then stops at an edit made after it, like any other restore.
+    seal_mark(db, &undo_id).await?;
 
     sqlx::query("UPDATE checkpoints SET restored_at = ?1 WHERE id = ?2")
         .bind(now_ts())
@@ -937,25 +970,7 @@ async fn mark_current(
         .await?;
     for cp in later {
         for file in &cp.files {
-            let (existed, hash, size, unstorable) = match snapshot(Path::new(&file.path)) {
-                Snapshot::Absent => (0i64, None, None, None),
-                Snapshot::Stored { hash, size } => (1, Some(hash), Some(size as i64), None),
-                Snapshot::Unstorable(why) => (1, None, None, Some(why)),
-            };
-            sqlx::query(
-                "INSERT OR IGNORE INTO checkpoint_files
-                   (checkpoint_id, path, display_path, existed, before_hash, before_size, unstorable)
-                 VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7)",
-            )
-            .bind(&mark_id)
-            .bind(&file.path)
-            .bind(&file.display_path)
-            .bind(existed)
-            .bind(&hash)
-            .bind(size)
-            .bind(&unstorable)
-            .execute(db)
-            .await?;
+            store_state(db, "INSERT OR IGNORE", &mark_id, &file.path, &file.display_path).await?;
         }
     }
     Ok(mark_id)
@@ -2251,5 +2266,85 @@ mod tests {
         // addressing is what makes a file unchanged across ten turns cost one copy.
         let blob = blob_path(&hashes[0].0).unwrap();
         assert!(blob.is_file());
+    }
+
+    /// The turn edits a file, the user edits it, the turn edits it again: undoing the turn puts back what was there
+    /// before the first edit, which would lose the user's, so it asks first.
+    #[tokio::test]
+    async fn the_users_edit_between_two_of_a_turns_is_not_undone_unasked() {
+        let (db, dir) = (pool().await, workspace("between"));
+        let file = dir.join("a.txt");
+        let args = json!({ "path": file.to_string_lossy() });
+        std::fs::write(&file, "one\n").unwrap();
+        for text in ["one\nagent\n", "one\nagent\nuser\nagent again\n"] {
+            capture(&db, "c", "t", None, "edit", &args, None).await.unwrap();
+            std::fs::write(&file, text).unwrap();
+            record_after(&db, "c", "t", None, "edit", &args, None).await.unwrap();
+            if text == "one\nagent\n" {
+                std::fs::write(&file, "one\nagent\nuser\n").unwrap();
+            }
+        }
+        let id = find_checkpoint(&db, "c", "t", None).await.unwrap().unwrap();
+        assert!(list_for_chat(&db, "c").await.unwrap()[0].files[0].diverged);
+        assert_eq!(restore(&db, &id, None, false).await.unwrap().files[0].outcome, "conflict");
+        assert!(std::fs::read_to_string(&file).unwrap().contains("user"));
+        assert_eq!(restore(&db, &id, None, true).await.unwrap().files[0].outcome, "restored");
+        assert_eq!(std::fs::read_to_string(&file).unwrap(), "one\n");
+    }
+
+    /// A command of the turn's own (a formatter) between its edits is the turn's work, not someone else's.
+    #[tokio::test]
+    async fn a_turns_own_command_does_not_stop_its_undo() {
+        let (db, dir) = (pool().await, workspace("own-command"));
+        let file = dir.join("a.txt");
+        let args = json!({ "path": file.to_string_lossy() });
+        std::fs::write(&file, "one\n").unwrap();
+        for text in ["two\n", "three\n"] {
+            capture(&db, "c", "t", None, "edit", &args, None).await.unwrap();
+            std::fs::write(&file, text).unwrap();
+            record_after(&db, "c", "t", None, "edit", &args, None).await.unwrap();
+            let left = as_left(&db, "c", "t", None).await.unwrap();
+            std::fs::write(&file, format!("formatted {text}")).unwrap();
+            record_files(&db, "c", "t", None, &left).await.unwrap();
+        }
+        let id = find_checkpoint(&db, "c", "t", None).await.unwrap().unwrap();
+        assert_eq!(restore(&db, &id, None, false).await.unwrap().files[0].outcome, "restored");
+        assert_eq!(std::fs::read_to_string(&file).unwrap(), "one\n");
+    }
+
+    /// Undoing an undo is a restore like any other: an edit made since stops it.
+    #[tokio::test]
+    async fn undoing_an_undo_keeps_a_later_edit() {
+        let (db, dir) = (pool().await, workspace("undo-undo"));
+        let file = dir.join("a.txt");
+        let args = json!({ "path": file.to_string_lossy() });
+        std::fs::write(&file, "one\n").unwrap();
+        capture(&db, "c", "t", None, "edit", &args, None).await.unwrap();
+        std::fs::write(&file, "two\n").unwrap();
+        record_after(&db, "c", "t", None, "edit", &args, None).await.unwrap();
+        let id = find_checkpoint(&db, "c", "t", None).await.unwrap().unwrap();
+        let undo = restore(&db, &id, None, false).await.unwrap().undo_checkpoint_id.unwrap();
+        std::fs::write(&file, "mine\n").unwrap();
+        assert_eq!(restore(&db, &undo, None, false).await.unwrap().files[0].outcome, "conflict");
+        assert_eq!(std::fs::read_to_string(&file).unwrap(), "mine\n");
+    }
+
+    #[cfg(unix)]
+    #[tokio::test]
+    async fn a_deleted_script_comes_back_able_to_run() {
+        use std::os::unix::fs::PermissionsExt;
+        let (db, dir) = (pool().await, workspace("mode"));
+        for (name, mode) in [("run.sh", 0o755), ("private.txt", 0o600)] {
+            let file = dir.join(name);
+            std::fs::write(&file, name).unwrap();
+            std::fs::set_permissions(&file, std::fs::Permissions::from_mode(mode)).unwrap();
+            let args = json!({ "path": file.to_string_lossy() });
+            capture(&db, "c", name, None, "delete_file", &args, None).await.unwrap();
+            std::fs::remove_file(&file).unwrap();
+            record_after(&db, "c", name, None, "delete_file", &args, None).await.unwrap();
+            let id = find_checkpoint(&db, "c", name, None).await.unwrap().unwrap();
+            restore(&db, &id, None, false).await.unwrap();
+            assert_eq!(std::fs::metadata(&file).unwrap().permissions().mode() & 0o777, mode, "{name}");
+        }
     }
 }

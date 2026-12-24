@@ -325,6 +325,9 @@ fn resolve_timeout(call: Option<u64>, zone: Option<u64>, cap: u64) -> u64 {
     }
 }
 
+/// The most of one stream that is kept while a command runs; past it the oldest goes.
+const MAX_KEPT_BYTES: usize = 64 << 20;
+
 /// Collect a pipe into a buffer that outlives the command.
 fn drain<R: AsyncRead + Unpin + Send + 'static>(pipe: Option<R>) -> (Arc<Mutex<Vec<u8>>>, tokio::task::JoinHandle<()>) {
     let buf = Arc::new(Mutex::new(Vec::new()));
@@ -336,10 +339,26 @@ fn drain<R: AsyncRead + Unpin + Send + 'static>(pipe: Option<R>) -> (Arc<Mutex<V
             if n == 0 {
                 break;
             }
-            sink.lock().unwrap_or_else(|e| e.into_inner()).extend_from_slice(&chunk[..n]);
+            let mut kept = sink.lock().unwrap_or_else(|e| e.into_inner());
+            kept.extend_from_slice(&chunk[..n]);
+            if kept.len() > MAX_KEPT_BYTES + MAX_KEPT_BYTES / 4 {
+                let cut = kept.len() - MAX_KEPT_BYTES;
+                let note = format!("[earlier output was dropped: only the last {} MB is kept]\n", MAX_KEPT_BYTES >> 20);
+                kept.splice(..cut, note.into_bytes());
+            }
         }
     });
     (buf, task)
+}
+
+/// `wait_with_output`, holding no more than [`MAX_KEPT_BYTES`] of each stream.
+pub(super) async fn output_of(mut child: tokio::process::Child) -> std::io::Result<std::process::Output> {
+    let (out, out_reader) = drain(child.stdout.take());
+    let (err, err_reader) = drain(child.stderr.take());
+    let status = child.wait().await?;
+    let _ = tokio::join!(out_reader, err_reader);
+    let taken = |b: Arc<Mutex<Vec<u8>>>| std::mem::take(&mut *b.lock().unwrap_or_else(|e| e.into_inner()));
+    Ok(std::process::Output { status, stdout: taken(out), stderr: taken(err) })
 }
 
 /// stdout and stderr into the result, long ones cut to their tail with the
@@ -638,5 +657,19 @@ mod tests {
         assert!(take_stopped("shell-stale-test").is_none(), "drained");
         park();
         assert_eq!(take_stopped_for("shell-stale-test", "bash").unwrap()["stdout"], "old");
+    }
+
+    /// Output without end used to be held in memory until the time limit, gigabytes of it.
+    #[cfg(unix)]
+    #[tokio::test]
+    async fn endless_output_is_cut_and_says_so() {
+        let args = json!({ "command": "yes 0123456789 | head -c 150000000; echo; echo the end" });
+        let v: Value = serde_json::from_str(&run(&args, &Value::Null, None, None).await.unwrap()).unwrap();
+        let file = v["stdout_file"].as_str().unwrap();
+        let (size, text) = (std::fs::metadata(file).unwrap().len(), std::fs::read_to_string(file).unwrap());
+        let _ = std::fs::remove_file(file);
+        assert!(size <= (MAX_KEPT_BYTES + MAX_KEPT_BYTES / 4) as u64, "{size}");
+        assert!(text.starts_with("[earlier output was dropped"), "{}", &text[..80]);
+        assert!(v["stdout"].as_str().unwrap().ends_with("the end\n"));
     }
 }

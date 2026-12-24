@@ -503,7 +503,10 @@ fn connect_in_background(app: AppHandle, db: SqlitePool, server: McpServer) {
                         ),
                     }
                 }
-                Err(e) => tracing::warn!("MCP: {name} failed to connect: {e}"),
+                Err(e) => {
+                    let why = crate::api::credentials::hide(&db, e.to_string()).await.unwrap_or_default();
+                    tracing::warn!("MCP: {name} failed to connect: {why}")
+                }
             }
             // Edits save as they are typed, so a slower connect for an earlier
             // save can finish after a later one's: go again until the
