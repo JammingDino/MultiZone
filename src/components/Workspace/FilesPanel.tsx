@@ -1,5 +1,5 @@
 import { liveChats } from "@/lib/archive";
-import { createContext, useCallback, useContext, useEffect, useState } from "react";
+import { createContext, useCallback, useContext, useEffect, useRef, useState } from "react";
 import {
   ChevronDown,
   ChevronRight,
@@ -166,7 +166,7 @@ export function FilesPanel({ chatId }: { chatId: string }) {
               <ExternalLink size={11} />
             </IconButton>
           </div>
-          <div className="min-h-0 flex-1 overflow-auto overscroll-contain py-1">
+          <div data-files-tree className="min-h-0 flex-1 overflow-auto overscroll-contain py-1">
             {/* Keyed by chat and root too: a `Dir` reads its folder once, so without
                 a remount switching chats kept showing the last chat's tree. */}
             <PanelChat.Provider value={chatId}>
@@ -242,6 +242,7 @@ function IconButton({ title, onClick, children }: { title: string; onClick: () =
 function Dir({ path, depth, open }: { path: string; depth: number; open: boolean }) {
   const [entries, setEntries] = useState<DirEntry[] | null>(null);
   const [error, setError] = useState<string | null>(null);
+  const [drawn, setDrawn] = useState<ReadonlySet<number>>(FIRST_BLOCK);
 
   const load = useCallback(() => {
     api.listDir(path)
@@ -285,11 +286,34 @@ function Dir({ path, depth, open }: { path: string; depth: number; open: boolean
   return (
     // From the top one, over all the rows that show.
     <ul onKeyDown={depth ? undefined : (e) => rovingKeyDown(e, "button", { orientation: "vertical" })}>
-      {entries.map((e) => (
-        <Row key={e.path} entry={e} depth={depth} />
-      ))}
+      {entries.map((e, i) => {
+        const block = Math.floor(i / BLOCK), last = i >= entries.length - BLOCK;
+        if (last || drawn.has(block)) return <Row key={e.path} entry={e} depth={depth} />;
+        return i % BLOCK ? null : <Undrawn key={`undrawn ${block}`} rows={Math.min(BLOCK, entries.length - BLOCK - i)} onNear={() => setDrawn((d) => new Set(d).add(block))} />;
+      })}
     </ul>
   );
+}
+
+/**
+ * Rows drawn at a time: a folder of 10,000 files froze the window for two seconds while it drew them all. The first and
+ * the last lot are drawn from the start (End goes to the last row), the rest once scrolled near, and then they stay.
+ */
+const BLOCK = 100;
+const FIRST_BLOCK: ReadonlySet<number> = new Set([0]);
+
+/** The space of rows not drawn yet. */
+function Undrawn({ rows, onNear }: { rows: number; onNear: () => void }) {
+  const ref = useRef<HTMLLIElement>(null);
+  const near = useRef(onNear);
+  near.current = onNear;
+  useEffect(() => {
+    const el = ref.current!;
+    const seen = new IntersectionObserver((e) => { if (e[e.length - 1].isIntersecting) near.current(); }, { root: el.closest("[data-files-tree]"), rootMargin: "100% 0px" });
+    seen.observe(el);
+    return () => seen.disconnect();
+  }, []);
+  return <li ref={ref} aria-hidden style={{ "--rows": rows } as React.CSSProperties} className="h-[calc(var(--rows)*1.375rem)] coarse:h-[calc(var(--rows)*2.75rem)]" />;
 }
 
 /** Thin guide lines, one per level, so a deep tree still reads as one. */
