@@ -871,6 +871,7 @@ pub async fn approve(
 ) -> AppResult<Plan> {
     // Only the draft waiting on the user. A second click on an approved plan is
     // a no-op; a replaced or finished one must not come back to life.
+    let _one = STEPS.lock().await;
     let current = get(db, id).await?;
     match current.status.as_str() {
         "draft" => {}
@@ -2402,6 +2403,37 @@ mod tests {
 
     /// Only the waiting draft can be approved: a replaced plan stays replaced,
     /// and approving twice changes nothing.
+    /// An edit being saved is finished first, so it cannot land on the approved steps afterwards.
+    #[tokio::test]
+    async fn approving_waits_for_an_edit_being_saved() {
+        let db = pool().await;
+        let plan = save_draft(&db, "c1", None, "Port it", None, None, &[step("a", "aa")]).await.unwrap();
+        let saving = STEPS.lock().await;
+        let wait = std::time::Duration::from_millis(100);
+        assert!(tokio::time::timeout(wait, approve(&db, &plan.id, None, false)).await.is_err());
+        assert_eq!(get(&db, &plan.id).await.unwrap().status, "draft");
+        drop(saving);
+        assert_eq!(approve(&db, &plan.id, None, false).await.unwrap().status, "approved");
+    }
+
+    /// Stop lands while the run's last report waits its turn: the plan stays stopped.
+    #[tokio::test]
+    async fn a_late_report_does_not_set_a_stopped_plan_running() {
+        let db = pool().await;
+        let plan = save_draft(&db, "c1", None, "Port it", None, None, &[step("a", "aa"), step("b", "bb")]).await.unwrap();
+        approve(&db, &plan.id, None, false).await.unwrap();
+        let args = serde_json::json!({ "steps": [{ "step": "aa", "status": "done" }, { "step": "bb", "status": "in_progress" }] });
+        let stopping = STEPS.lock().await;
+        let stop = async {
+            tokio::time::sleep(std::time::Duration::from_millis(100)).await;
+            set_status(&db, &plan.id, "stopped").await.unwrap();
+            drop(stopping);
+        };
+        let (said, ()) = tokio::join!(crate::tools::plan::run(&args, &db, "c1", None), stop);
+        assert!(said.unwrap().contains("stopped"));
+        assert_eq!(get(&db, &plan.id).await.unwrap().status, "stopped");
+    }
+
     #[tokio::test]
     async fn only_the_waiting_draft_can_be_approved() {
         let db = pool().await;

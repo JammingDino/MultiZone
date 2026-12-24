@@ -2,12 +2,13 @@ import { setPictureRules } from "@/lib/webPictures";
 import { knowProviders } from "@/lib/unreachable";
 import { withoutStale } from "@/lib/errorCards";
 import { create } from "zustand";
-import { DEFAULT_APP_SETTINGS, type AppSettings, type Board, type Chat, type Checkpoint, type TurnChangeSet, type Review, type PlanEntry, type RestoreReport, type RewindReport, type RewindStatus, type ChatTagEntry, type ChatTagLink, type ChatZone, type McpServerView, type Memory, type Message, type PendingMessage, type PendingQuestion, type PendingMode, type Plan, type PlanStep, type Project, type GeneratedIcon, type Provider, type Skill, type SkillPack, type Tag, type Zone } from "@/lib/types";
+import { DEFAULT_APP_SETTINGS, parsePlanSteps, type AppSettings, type Board, type Chat, type Checkpoint, type TurnChangeSet, type Review, type PlanEntry, type RestoreReport, type RewindReport, type RewindStatus, type ChatTagEntry, type ChatTagLink, type ChatZone, type McpServerView, type Memory, type Message, type PendingMessage, type PendingQuestion, type PendingMode, type Plan, type PlanStep, type Project, type GeneratedIcon, type Provider, type Skill, type SkillPack, type Tag, type Zone } from "@/lib/types";
 import * as api from "@/lib/tauri";
 import { createOutbox, createSender } from "@/lib/outbox";
 import { pickedFontHref } from "@/lib/fontHref";
 import type { InputPart } from "@/lib/types";
 import { putIfNew, reuseRows } from "@/lib/byId";
+import { planEditsSaved, savePlanEdit } from "@/lib/planSaves";
 import { coalesce } from "@/lib/coalesce";
 import * as speed from "@/lib/speed";
 import { backToComposer } from "@/lib/keyboard";
@@ -1106,6 +1107,18 @@ function withPlan(s: Pick<AppStore, "pendingPlanByChat" | "planTreeByChat">, cha
       [chatId]: (s.planTreeByChat[chatId] ?? []).map((p) => (p.id === updated.id ? updated : p)),
     },
   };
+}
+
+/** A change to a plan's steps: on screen at once, then saved after the changes before it. */
+function editPlan(chatId: string, planId: string, change: (steps: PlanStep[]) => PlanStep[], save: () => Promise<Plan>) {
+  const { pendingPlanByChat, planTreeByChat, loadPendingPlan, loadPlanTree } = useApp.getState();
+  const pending = pendingPlanByChat[chatId];
+  const plan = pending?.id === planId ? pending : planTreeByChat[chatId]?.find((p) => p.id === planId);
+  if (plan) useApp.setState((s) => withPlan(s, chatId, { ...plan, steps: JSON.stringify(change(parsePlanSteps(plan))) }));
+  return savePlanEdit(planId, save, {
+    saved: (updated) => useApp.setState((s) => withPlan(s, chatId, updated)),
+    failed: () => void Promise.all([loadPendingPlan(chatId), loadPlanTree(chatId)]),
+  });
 }
 
 /** When each chat's last turn ended in this window, so a stale "running" turn-state can't revive it. */
@@ -2553,12 +2566,12 @@ export const useApp = create<AppStore>()(batchable((set, get) => ({
     }
   },
   async setPlanSteps(chatId, planId, steps) {
-    const updated = await api.updatePlanSteps(planId, steps);
-    set((s) => withPlan(s, chatId, updated));
+    await editPlan(chatId, planId, () => steps, () => api.updatePlanSteps(planId, steps));
   },
   async skipPlanStep(chatId, planId, stepId, skip) {
-    const updated = await api.skipPlanStep(planId, stepId, skip);
-    set((s) => withPlan(s, chatId, updated));
+    const status = skip ? "skipped" : "pending";
+    const change = (steps: PlanStep[]) => steps.map((p) => (p.id === stepId ? { ...p, status } as PlanStep : p));
+    await editPlan(chatId, planId, change, () => api.skipPlanStep(planId, stepId, skip));
   },
   async requestPlanStop(chatId, planId) {
     await api.requestPlanStop(planId);
@@ -2593,6 +2606,7 @@ export const useApp = create<AppStore>()(batchable((set, get) => ({
     }
   },
   async approvePlan(chatId, planId, steps, edited) {
+    await planEditsSaved(planId);
     await api.approvePlan(planId, steps, edited);
     // Approving is what clears plan mode (the backend does it in the same
     // transaction); mirror it here so the composer stops saying "planning"

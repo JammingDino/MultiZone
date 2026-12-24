@@ -207,6 +207,10 @@ mod tests {
 async fn sync_active_plan(args: &Value, db: &SqlitePool, plan: plans::Plan) -> AppResult<String> {
     let _one = plans::STEPS.lock().await;
     let plan = plans::get(db, &plan.id).await?;
+    // Stopped (or finished) while this call waited: reporting on it would set it running again.
+    if !matches!(plan.status.as_str(), "approved" | "executing" | "paused") {
+        return Ok(json!({ "error": format!("That plan is {} now, so its steps were not updated.", plan.status) }).to_string());
+    }
     let approved = plan.parsed_steps();
     let incoming = args
         .get("steps")

@@ -76,13 +76,13 @@ export function TaskPanel({
   if (!root) return null;
   const children = live.filter((p) => p.parentPlanId === root.id && p.id !== root.id);
 
-  async function strike(plan: Plan, step: PlanStep) {
+  function strike(plan: Plan, step: PlanStep) {
     const steps = parsePlanSteps(plan).map((s) =>
       s.id === step.id
         ? { ...s, status: (s.status === "skipped" ? "pending" : "skipped") as PlanStep["status"] }
         : s,
     );
-    await setPlanSteps(chatId, plan.id, steps);
+    void setPlanSteps(chatId, plan.id, steps).catch(reportError("Couldn't change the plan"));
   }
 
   async function addStep(plan: Plan) {
@@ -91,19 +91,26 @@ export function TaskPanel({
       setAdding(null);
       return;
     }
-    const steps = parsePlanSteps(plan);
-    await setPlanSteps(chatId, plan.id, [
-      ...steps,
-      {
-        id: `user-${Date.now()}`,
-        step: text,
-        files: [],
-        risk: "low",
-        status: "pending",
-      },
-    ]);
+    // Closed before it is saved: a second Enter meanwhile added the step twice.
     setDraft("");
     setAdding(null);
+    const steps = parsePlanSteps(plan);
+    try {
+      await setPlanSteps(chatId, plan.id, [
+        ...steps,
+        {
+          id: `user-${Date.now()}`,
+          step: text,
+          files: [],
+          risk: "low",
+          status: "pending",
+        },
+      ]);
+    } catch (e) {
+      reportError("Couldn't add the step")(e);
+      setDraft(text);
+      setAdding(plan.id);
+    }
   }
 
   return (
@@ -128,7 +135,7 @@ export function TaskPanel({
         onToggle={() => setCollapsed((v) => !v)}
         streaming={streaming}
         onStrike={strike}
-        onStop={() => requestPlanStop(chatId, root.id)}
+        onStop={() => void requestPlanStop(chatId, root.id).catch(reportError("Couldn't ask the run to stop"))}
         onContinue={() => continuePlanRun(chatId, root).catch(reportError("Couldn't continue the plan"))}
         adding={adding === root.id}
         draft={draft}
@@ -146,7 +153,7 @@ export function TaskPanel({
               collapsed={false}
               streaming={streaming}
               onStrike={strike}
-              onStop={() => requestPlanStop(chatId, child.id)}
+              onStop={() => void requestPlanStop(chatId, child.id).catch(reportError("Couldn't ask the run to stop"))}
               adding={adding === child.id}
               draft={draft}
               setDraft={setDraft}
@@ -359,13 +366,16 @@ function StepRow({ step, onStrike }: { step: PlanStep; onStrike: () => void }) {
             {open ? <ChevronDown size={11} /> : <ChevronRight size={11} />}
           </button>
         )}
-        <button
-          onClick={onStrike}
-          title={step.status === "skipped" ? "Put this step back" : "Strike this step"}
-          className="shrink-0 rounded p-0.5 text-[var(--color-text-muted)] opacity-0 transition hover:text-[var(--color-text)] group-hover:opacity-100"
-        >
-          {step.status === "skipped" ? <Undo2 size={11} /> : <Minus size={11} />}
-        </button>
+        {/* Striking a finished step marked its work as skipped, and putting it back had it done again. */}
+        {step.status !== "done" && (
+          <button
+            onClick={onStrike}
+            title={step.status === "skipped" ? "Put this step back" : "Strike this step"}
+            className="shrink-0 rounded p-0.5 text-[var(--color-text-muted)] opacity-0 transition hover:text-[var(--color-text)] group-hover:opacity-100"
+          >
+            {step.status === "skipped" ? <Undo2 size={11} /> : <Minus size={11} />}
+          </button>
+        )}
       </div>
       {open && hasDetail && (
         <div className="ml-5 max-h-56 overflow-y-auto rounded border border-[var(--color-border)] bg-[var(--color-bg)]/40 px-2 py-1.5">
