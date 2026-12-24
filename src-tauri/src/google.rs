@@ -214,7 +214,11 @@ async fn callback(listener: tokio::net::TcpListener, state: &str) -> AppResult<S
     loop {
         let (mut sock, _) = listener.accept().await?;
         let mut buf = vec![0u8; 8192];
-        let n = sock.read(&mut buf).await.unwrap_or(0);
+        // A browser may open a connection ahead and say nothing on it: the answer then comes on the next one.
+        let n = match tokio::time::timeout(Duration::from_secs(2), sock.read(&mut buf)).await {
+            Ok(n) => n.unwrap_or(0),
+            Err(_) => continue,
+        };
         let head = String::from_utf8_lossy(&buf[..n]).into_owned();
         let target = head.split_whitespace().nth(1).unwrap_or("/").to_string();
         let Ok(url) = url::Url::parse(&format!("http://127.0.0.1{target}")) else { continue };
@@ -681,6 +685,16 @@ mod tests {
     fn pkce_challenge_is_rfc7636() {
         // RFC 7636 appendix B.
         assert_eq!(challenge("dBjftJeZ4CVP-mB92K27uhbUJU1p1r_wW1gFWFOEjXk"), "E9Melhoa2OwvFrEMTJguCHaoeK1t8URWbuGJSstw-cM");
+    }
+
+    #[tokio::test]
+    async fn a_connection_that_says_nothing_does_not_hold_up_the_sign_in() {
+        let l = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let at = l.local_addr().unwrap();
+        let _silent = tokio::net::TcpStream::connect(at).await.unwrap();
+        let page = reqwest::Client::new().get(format!("http://{at}/callback?state=s&code=c")).send();
+        let (code, _) = tokio::time::timeout(Duration::from_secs(20), async { tokio::join!(callback(l, "s"), page) }).await.expect("not held up");
+        assert_eq!(code.unwrap(), "c");
     }
 
     #[test]
