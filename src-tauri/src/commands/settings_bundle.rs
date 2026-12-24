@@ -1041,7 +1041,7 @@ mod tests {
 
     /// Out through `build` and in again: here, on another install, and over a server that is another one by now.
     #[tokio::test]
-    async fn a_file_without_keys_leaves_typed_ones_out_and_never_writes_over_them_here() {
+    async fn a_file_without_keys_is_whole_again_here_and_waits_switched_off_elsewhere() {
         let db = db().await;
         let url = "https://h.example/mcp?key=S3C";
         for q in [
