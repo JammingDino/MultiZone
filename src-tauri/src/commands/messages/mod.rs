@@ -262,6 +262,8 @@ pub struct TurnOverride {
     /// Not the user's own message, though nothing else here says so: an agent sent it through the app's API. It leaves a
     /// chat that asks first as it is.
     pub not_yours: bool,
+    /// The queued messages this turn sends: held again if it fails before they are in the chat.
+    pub from_queue: Vec<crate::commands::pending::Pending>,
 }
 
 impl TurnOverride {
@@ -1471,7 +1473,12 @@ pub async fn run_send_entry(
     mut parts: Vec<InputPart>,
     ov: TurnOverride,
 ) -> AppResult<()> {
-    crate::chat_lock::ensure_open(&ctx.db, chat_id).await?;
+    if let Err(e) = crate::chat_lock::ensure_open(&ctx.db, chat_id).await {
+        if !ov.from_queue.is_empty() {
+            hold_after_failure(ctx, sink, chat_id, ov.from_queue).await;
+        }
+        return Err(e);
+    }
     // A new message replaces a wait for the usage limit to reset (0.23.0).
     crate::limit_resume::cancel(&ctx.db, sink.app(), chat_id).await;
     // The one-shot zone/model override belongs to the message it was set for.
@@ -1578,7 +1585,9 @@ pub async fn run_send_entry(
             sink.emit(chat_id, StreamPayload::Error { message: e.to_string() });
         }
 
-        let queued = crate::commands::pending::take_all(chat_id);
+        // An error from `run_send` means nothing was saved: what it was to send from the queue is nowhere else.
+        let mut queued = if result.is_err() { std::mem::take(&mut ov.from_queue) } else { Vec::new() };
+        queued.extend(crate::commands::pending::take_all(chat_id));
         if queued.is_empty() {
             return result;
         }
@@ -1631,7 +1640,10 @@ async fn hold_after_failure(ctx: &EngineCtx, sink: &StreamSink, chat_id: &str, q
     let ids: Vec<String> = queued.iter().map(|p| p.id.clone()).collect();
     sink.emit(chat_id, held_event(&queued));
     crate::commands::pending::hold(chat_id, queued);
-    crate::commands::pending::mark_held(&ctx.db, &ids).await;
+    // Written again rather than marked: the row of one that was being sent is gone.
+    for id in &ids {
+        crate::commands::pending::persist(&ctx.db, chat_id, id).await;
+    }
 }
 
 /// Whether a turn that just ended failed: an error returned, or one reported on the stream.
@@ -2972,6 +2984,39 @@ fn no_answer_text(last_failure: Option<&(String, String)>, found: Option<String>
     text
 }
 
+/// What a turn is told beside the question it answers (memories, the task list, a nudge): before it, and after it.
+type Beside = (Vec<ChatMessage>, Vec<ChatMessage>);
+
+/// Take them from a request whose history alone had `built` messages.
+fn told_beside(api_messages: &[ChatMessage], built: usize) -> Beside {
+    let tail = &api_messages[built.saturating_sub(1).min(api_messages.len())..];
+    let asked = tail.iter().position(|m| !crate::llm::cli::is_note(m)).unwrap_or(tail.len());
+    (tail[..asked].to_vec(), tail.iter().skip(asked + 1).cloned().collect())
+}
+
+/// The history from the database again, in the middle of a turn (it was condensed), with what the turn was told back in its place.
+async fn rebuild_history(db: &SqlitePool, chat_id: &str, zone: &Zone, beside: &Beside) -> AppResult<Vec<ChatMessage>> {
+    let mut out = build_message_history(db, chat_id, zone, None).await?;
+    if let Some(asked) = out.iter().rposition(|m| m.role == "user") {
+        out.splice(asked + 1..asked + 1, beside.1.iter().cloned());
+        out.splice(asked..asked, beside.0.iter().cloned());
+    }
+    Ok(out)
+}
+
+/// A server may give its calls no id, or the same one every time ("call_0"). A result is matched to its call by it, in the
+/// request and in the chat, so such a call gets one of its own.
+fn own_ids(calls: &mut [crate::llm::types::ToolCall], before: &[ChatMessage]) {
+    let mut used: std::collections::HashSet<String> =
+        before.iter().flat_map(|m| m.tool_calls.iter().flatten()).map(|c| c.id.clone()).collect();
+    for c in calls {
+        if c.id.is_empty() || used.contains(&c.id) {
+            c.id = format!("call_{}", new_id());
+        }
+        used.insert(c.id.clone());
+    }
+}
+
 fn push_system_note(api_messages: &mut Vec<ChatMessage>, text: String) {
     let note = ChatMessage {
         role: "user".into(),
@@ -3036,37 +3081,47 @@ async fn deliver_steers(
     api_messages: &mut Vec<ChatMessage>,
 ) -> AppResult<()> {
     let queued = crate::commands::pending::take_steers(chat_id);
-    if queued.is_empty() {
-        return Ok(());
-    }
-    crate::commands::pending::forget(&ctx.db, &queued.iter().map(|p| p.id.clone()).collect::<Vec<_>>()).await;
-    for p in queued {
+    for (i, p) in queued.iter().enumerate() {
         let mut content = vec![ContentPart::Text { text: p.text.clone() }];
         content.extend(p.hidden.iter().map(|t| ContentPart::HiddenText { text: t.clone() }));
         let content_json = serde_json::to_string(&content)?;
         let msg_id = new_id();
         let now = now_ts();
-        sqlx::query(
-            "INSERT INTO messages (id, chat_id, role, content, tool_calls, tool_call_id, reasoning, created_at)
-             VALUES (?1, ?2, 'user', ?3, NULL, NULL, NULL, ?4)",
-        )
-        .bind(&msg_id)
-        .bind(chat_id)
-        .bind(&content_json)
-        .bind(now)
-        .execute(&ctx.db)
-        .await?;
-        sqlx::query("UPDATE chats SET updated_at = ?1 WHERE id = ?2")
-            .bind(now)
+        // Out of the queue and into the chat in one step.
+        let saved: AppResult<Message> = async {
+            let mut tx = ctx.db.begin().await?;
+            sqlx::query(
+                "INSERT INTO messages (id, chat_id, role, content, tool_calls, tool_call_id, reasoning, created_at)
+                 VALUES (?1, ?2, 'user', ?3, NULL, NULL, NULL, ?4)",
+            )
+            .bind(&msg_id)
             .bind(chat_id)
-            .execute(&ctx.db)
+            .bind(&content_json)
+            .bind(now)
+            .execute(&mut *tx)
             .await?;
-        let msg = sqlx::query_as::<_, Message>(&format!(
-            "SELECT {MSG_COLS} FROM messages WHERE id = ?1"
-        ))
-        .bind(&msg_id)
-        .fetch_one(&ctx.db)
-        .await?;
+            sqlx::query("DELETE FROM pending_messages WHERE id = ?1").bind(&p.id).execute(&mut *tx).await?;
+            sqlx::query("UPDATE chats SET updated_at = ?1 WHERE id = ?2")
+                .bind(now)
+                .bind(chat_id)
+                .execute(&mut *tx)
+                .await?;
+            let msg = sqlx::query_as::<_, Message>(&format!("SELECT {MSG_COLS} FROM messages WHERE id = ?1"))
+                .bind(&msg_id)
+                .fetch_one(&mut *tx)
+                .await?;
+            tx.commit().await?;
+            Ok(msg)
+        }
+        .await;
+        let msg = match saved {
+            Ok(msg) => msg,
+            // The turn ends on this, and then holds what it was sent.
+            Err(e) => {
+                crate::commands::pending::put_back(chat_id, queued[i..].to_vec());
+                return Err(e);
+            }
+        };
         crate::remote::share::note_steer(&ctx.db, chat_id, &msg_id).await;
         sink.emit(chat_id, StreamPayload::SteerDelivered { id: p.id.clone(), message: &msg });
         // The model got it as the note below, not as this message, so a CLI
@@ -3084,7 +3139,7 @@ async fn deliver_steers(
                 "The user sent this just now, while you were working. It is more recent than \
                  anything above and it is not a new task — take it into account before you decide \
                  your next step:\n\n{}",
-                steer_words(&p, chat_id)
+                steer_words(p, chat_id)
             ),
         );
     }
@@ -3407,6 +3462,7 @@ async fn run_participant_turn_inner(
 
     // Build initial messages array (full history)
     let mut api_messages = build_message_history(&ctx.db, chat_id, &zone, persp).await?;
+    let built = api_messages.len();
     if let Some(dir) = project_dir.as_deref().map(std::path::Path::new).filter(|d| crate::util::folder_read::stuck(d)) {
         sink.emit_for(chat_id, persp, StreamPayload::Notice { text: crate::util::folder_read::note(dir) });
     }
@@ -3492,6 +3548,8 @@ async fn run_participant_turn_inner(
             }
         }
     }
+
+    let beside = told_beside(&api_messages, built);
 
     // With a fallback still to hand the turn to, a refused connection fails
     // over at once instead of spending the retry budget on a dead host.
@@ -3585,6 +3643,8 @@ async fn run_participant_turn_inner(
     // compacted and retried once per turn, whatever the configured window says.
     let mut compacted_for_overflow = false;
     let mut trimmed_for_overflow = false;
+    // An error a provider sent inside its stream before any words: a refusal like one it answers with, and handled as one.
+    let mut refused: Option<String> = None;
     // Whether a model that went silent has been asked this step once more.
     let mut asked_again = false;
     // What the history was built against. A compaction mid-turn — the model's
@@ -3634,8 +3694,9 @@ async fn run_participant_turn_inner(
                     &api_messages,
                     crate::llm::tokens::DEFAULT_CHARS_PER_TOKEN,
                 ) > rolling_limit;
-            if epoch != context_epoch || outgrown {
-                api_messages = build_message_history(&ctx.db, chat_id, &zone, None).await?;
+            // Several zones' history is never condensed, and leaves out this turn's own steps: rebuilt here, they were lost.
+            if (epoch != context_epoch || outgrown) && !is_multi_model(&ctx.db, chat_id).await {
+                api_messages = rebuild_history(&ctx.db, chat_id, &zone, &beside).await?;
                 context_epoch = compaction_epoch(&ctx.db, chat_id).await;
             }
         }
@@ -3821,7 +3882,7 @@ async fn run_participant_turn_inner(
             _ = crate::llm::streaming::until_cancelled(&cancel) => None,
         };
         quiet.heard();
-        let sent = if slot.is_none() { None } else { loop { tokio::select! {
+        let sent = if slot.is_none() { None } else if let Some(e) = refused.take() { Some(Err(AppError::Provider(e))) } else { loop { tokio::select! {
             r = client.chat_stream(&req, &on_retry) => break Some(r.map(|s| crate::llm::client::LlmStream { quiet: quiet.clone(), ..s })),
             // Nothing of an answer has run, so asking once more does nothing twice, whatever the run's own retries are.
             _ = quiet.too_long(), if !asked_again => {
@@ -3837,12 +3898,13 @@ async fn run_participant_turn_inner(
             sink.emit_for(chat_id, persp, StreamPayload::Cancelled);
             return Ok(());
         };
+        let too_long = persp.is_none()
+            && matches!(&sent, Err(e) if crate::tools::compact::is_context_overflow(&e.to_string()))
+            && !is_multi_model(&ctx.db, chat_id).await;
         let response = match sent {
             Ok(res) => res,
             Err(e)
-                if !trimmed_for_overflow
-                    && persp.is_none()
-                    && crate::tools::compact::is_context_overflow(&e.to_string()) =>
+                if !trimmed_for_overflow && too_long =>
             {
                 // Overflow, first time this turn: try the free rewrite before
                 // paying for a summary (0.18). If that was not enough, the retry
@@ -3867,7 +3929,7 @@ async fn run_participant_turn_inner(
                             .await;
                         }
                         sink.notify_chats_changed();
-                        api_messages = build_message_history(&ctx.db, chat_id, &zone, None).await?;
+                        api_messages = rebuild_history(&ctx.db, chat_id, &zone, &beside).await?;
                         context_epoch = compaction_epoch(&ctx.db, chat_id).await;
                         continue;
                     }
@@ -3876,9 +3938,8 @@ async fn run_participant_turn_inner(
             }
             Err(e)
                 if !compacted_for_overflow
-                    && persp.is_none()
-                    && !crate::remote::share::on_own_key(chat_id) // a summary is made with the host's key
-                    && crate::tools::compact::is_context_overflow(&e.to_string()) =>
+                    && too_long
+                    && !crate::remote::share::on_own_key(chat_id) => // a summary is made with the host's key
             {
                 // The window setting was too generous for this model (or unset
                 // for a small one): the provider has just told us the real
@@ -3900,7 +3961,7 @@ async fn run_participant_turn_inner(
                         )
                         .await;
                         sink.notify_chats_changed();
-                        api_messages = build_message_history(&ctx.db, chat_id, &zone, None).await?;
+                        api_messages = rebuild_history(&ctx.db, chat_id, &zone, &beside).await?;
                         context_epoch = compaction_epoch(&ctx.db, chat_id).await;
                         continue;
                     }
@@ -3974,7 +4035,9 @@ async fn run_participant_turn_inner(
                 inject_global_tool_config(&mut zone_config, &ctx.db, &zone.model, chat_id, sandbox).await;
                 client =
                     LlmClient::new(&ctx.http, &provider.base_url, crate::remote::share::key_for(chat_id, &provider)?.as_deref())
-                        .for_chat(chat_id);
+                        .for_chat(chat_id)
+                        .in_dir(project_dir.as_deref());
+                context::Takes::of(&ctx.db, &zone.model).await.fit(&mut api_messages).await;
                 sink.emit_event(
                     "chat-zone-updated",
                     serde_json::json!({ "chatId": chat_id, "zoneId": zone.id }),
@@ -4026,10 +4089,8 @@ async fn run_participant_turn_inner(
                         StreamPayload::ToolCallArgsDelta { index, delta },
                     );
                 }
-                StreamEvent::Done { .. } => {}
-                StreamEvent::Error { message } => {
-                    sink_for_emit.emit_for(&chat_id_for_emit, persp, StreamPayload::Error { message });
-                }
+                // An error is told once, by the turn that ends on it (or not at all, when the turn goes on after it).
+                StreamEvent::Done { .. } | StreamEvent::Error { .. } => {}
             }
         })
         .await?;
@@ -4040,8 +4101,19 @@ async fn run_participant_turn_inner(
             continue;
         }
         asked_again = false;
+        if let Some(e) = agg.error.as_ref().filter(|_| agg.error_reported && !agg.cancelled && step + 1 < max_steps) {
+            let nothing = agg.content.is_empty() && agg.reasoning.is_empty() && agg.tool_calls.is_empty();
+            let another_way = crate::tools::compact::is_context_overflow(e) || (!cli && fallback_of(chat_id, &zone, used_fallback).is_some());
+            if nothing && another_way {
+                refused = Some(stream_failure(&zone.name, e, true, false));
+                continue;
+            }
+        }
         agg
         };
+        if replaying.is_none() && !cli {
+            own_ids(&mut agg.tool_calls, &api_messages);
+        }
         // A reply cut off by the reply guard may hold a call whose arguments
         // were still arriving; it is never run.
         if agg.runaway.is_some() {
@@ -4529,6 +4601,16 @@ async fn run_participant_turn_inner(
                 continue;
             }
             if stall == Stall::None {
+                // Its last words are the middle of a sentence, and nothing else says why.
+                let why = match agg.finish_reason.as_deref() {
+                    Some("length") => Some("The answer stops here because it reached the longest the model may write. Send \"continue\" to have it go on"),
+                    Some("content_filter") => Some("The provider's content filter stopped the answer here"),
+                    _ => None,
+                };
+                if let Some(why) = why.filter(|_| !visible_empty) {
+                    crate::events::record(&ctx.db, chat_id, Some(&turn_id), persp, "cut_off", why.to_string(), None).await;
+                    sink.emit_for(chat_id, persp, StreamPayload::Notice { text: why.into() });
+                }
                 break;
             }
             // Stalled. Ask again rather than ending a half-done task on a
@@ -4610,6 +4692,8 @@ async fn run_participant_turn_inner(
         // A declined approval is not in here: the user said no, nothing broke.
         let mut step_failures: Vec<(String, String)> = Vec::new();
         let mut stopped_mid_call = false;
+        // What this step's calls brought up, told once they are all answered: between two results it parts one from its call.
+        let mut found_notes: Vec<String> = Vec::new();
         loop_guard.write_offered = tools.iter().any(|t| t.function.name == "write");
         for tc in &agg.tool_calls {
             if cancel.load(Ordering::Relaxed) {
@@ -5326,7 +5410,7 @@ async fn run_participant_turn_inner(
                             })),
                         )
                         .await;
-                        push_system_note(&mut api_messages, note);
+                        found_notes.push(note);
                     }
                 }
             }
@@ -5340,12 +5424,31 @@ async fn run_participant_turn_inner(
 
         last_failure = step_failures.last().cloned();
 
+        // The calls a loop's end left out are answered too: a provider refuses the request otherwise.
+        if runaway.is_some() {
+            let answered: Vec<String> =
+                api_messages.iter().rev().take_while(|m| m.role == "tool").filter_map(|m| m.tool_call_id.clone()).collect();
+            for tc in agg.tool_calls.iter().filter(|tc| !answered.contains(&tc.id)) {
+                api_messages.push(ChatMessage {
+                    role: "tool".into(),
+                    content: Some(MessageContent::Text(r#"{"error":"Not run: this turn was stopped for repeating itself.","error_kind":"interrupted"}"#.into())),
+                    tool_calls: None,
+                    tool_call_id: Some(tc.id.clone()),
+                    name: None,
+                });
+            }
+        }
+
         // The results go before the note, right behind the calls they answer.
         if replaying.is_some() {
-            api_messages = build_message_history(&ctx.db, chat_id, &zone, None).await?;
+            api_messages = rebuild_history(&ctx.db, chat_id, &zone, &beside).await?;
             if let Some(note) = &consult_note {
                 push_system_note(&mut api_messages, note.clone());
             }
+        }
+
+        for note in found_notes {
+            push_system_note(&mut api_messages, note);
         }
 
         // A runaway turn (0.14.1) ends the way an out-of-steps turn does: one
@@ -5516,7 +5619,9 @@ async fn run_participant_turn_inner(
                             &provider.base_url,
                             crate::remote::share::key_for(chat_id, &provider)?.as_deref(),
                         )
-                        .for_chat(chat_id);
+                        .for_chat(chat_id)
+                        .in_dir(project_dir.as_deref());
+                        context::Takes::of(&ctx.db, &zone.model).await.fit(&mut api_messages).await;
                         sink.emit_event(
                             "chat-zone-updated",
                             serde_json::json!({ "chatId": chat_id, "zoneId": new_zone_id }),
@@ -6740,6 +6845,35 @@ mod tests {
         .await
         .unwrap();
         pool
+    }
+
+    #[test]
+    fn calls_with_no_id_or_a_used_one_get_their_own() {
+        let call = |id: &str| crate::llm::types::ToolCall {
+            id: id.into(),
+            call_type: "function".into(),
+            function: crate::llm::types::FunctionCall { name: "read".into(), arguments: "{}".into() },
+        };
+        let before = [ChatMessage { role: "assistant".into(), content: None, tool_calls: Some(vec![call("call_0")]), tool_call_id: None, name: None }];
+        let mut calls = vec![call("call_0"), call("new"), call(""), call(""), call("new")];
+        own_ids(&mut calls, &before);
+        let ids: std::collections::HashSet<&str> = calls.iter().map(|c| c.id.as_str()).collect();
+        assert!(ids.len() == 5 && !ids.contains("call_0") && !ids.contains("") && calls[1].id == "new", "{ids:?}");
+    }
+
+    /// An attached file is stored as hidden text, a kind of part no provider knows: with several zones it went out as it was.
+    #[tokio::test]
+    async fn several_zones_are_sent_attachments_as_one_zone_is() {
+        let pool = pool_with_two_zones("parallel").await;
+        sqlx::query("UPDATE messages SET content = ?1 WHERE id = 'u1'")
+            .bind(r#"[{"type":"text","text":"question"},{"type":"hidden_text","text":"THE FILE"},{"type":"input_audio","input_audio":{"data":"AAAA","format":"wav"}}]"#)
+            .execute(&pool)
+            .await
+            .unwrap();
+        for lane in [None, Some("zb")] {
+            let sent = serde_json::to_string(&build_message_history(&pool, "c1", &zone_with_compact_tool(), lane).await.unwrap()).unwrap();
+            assert!(sent.contains("THE FILE") && !sent.contains("hidden_text") && !sent.contains("input_audio"), "{sent}");
+        }
     }
 
     async fn last_user_for(pool: &SqlitePool, persp: Option<&str>) -> String {

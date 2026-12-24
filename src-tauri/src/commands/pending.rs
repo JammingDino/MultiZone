@@ -212,6 +212,11 @@ pub fn take_all(chat_id: &str) -> Vec<Pending> {
     taken
 }
 
+/// Back at the front of the queue: taken, and then not saved.
+pub fn put_back(chat_id: &str, queued: Vec<Pending>) {
+    queues().lock().unwrap().entry(chat_id.to_string()).or_default().splice(0..0, queued);
+}
+
 /// Keep what a failed or stopped turn left behind, for the user to send or discard.
 pub fn hold(chat_id: &str, queued: Vec<Pending>) {
     let mut map = queues().lock().unwrap();
@@ -270,7 +275,11 @@ pub fn as_parts(queued: &[Pending]) -> Vec<InputPart> {
 
 /// How the turn that sends them runs: as your own message, unless one of them is Run once's work.
 pub fn turn_of(queued: &[Pending]) -> crate::commands::messages::TurnOverride {
-    crate::commands::messages::TurnOverride { asks_first: queued.iter().any(|p| p.asks_first), ..Default::default() }
+    crate::commands::messages::TurnOverride {
+        asks_first: queued.iter().any(|p| p.asks_first),
+        from_queue: queued.to_vec(),
+        ..Default::default()
+    }
 }
 
 /// Drop a queued message that hasn't been delivered yet.
