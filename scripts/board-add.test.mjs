@@ -64,7 +64,7 @@ test("a frame or a ring of ink round the middle takes it in; ink across it, or a
   assert.deepEqual(at([{ t: "frame", x: -200, y: -200, w: 400, h: 400 }]), [-50, -50]);
   assert.deepEqual(at([ink([-200, 0], [0, -200], [200, 0], [0, 200])]), [-50, -50]);
   assert.notDeepEqual(at([ink([-200, -200], [0, 0], [200, 200])]), [-50, -50]);
-  const page = Array.from({ length: 10000 }, (_, i) => ink([(i % 100) * 40 - 2000, Math.floor(i / 100) * 40 - 2000], [(i % 100) * 40 - 1970, Math.floor(i / 100) * 40 - 1970])), t0 = performance.now(), [, y] = at(page);
+  const page = Array.from({ length: 10000 }, (_, i) => ink([(i % 100) * 40 - 2000, Math.floor(i / 100) * 40 - 2000], [(i % 100) * 40 - 1970, Math.floor(i / 100) * 40 - 1970])), t0 = process.cpuUsage(), [, y] = at(page), used = process.cpuUsage(t0);
   assert.ok(y > 1990, "under all of it");
-  assert.ok(performance.now() - t0 < 1000);
+  assert.ok((used.user + used.system) / 1000 < 1000); // work done, not time passed: a busy Mac waits without working
 });

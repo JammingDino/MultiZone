@@ -44,9 +44,10 @@ const viewer = src("components/Workspace/FileViewer.tsx");
 
 test("indent guides: a blank run takes the shallower side, and a long one is quick", () => {
   assert.equal(indentGuides("a\n    b\n\n\n  c\n\n"), "\n│ │ \n│ \n│ \n│ \n\n");
-  const from = performance.now();
+  const from = process.cpuUsage(); // work done, not time passed: a busy Mac waits without working
   indentGuides("a" + "\n".repeat(200_000) + "b");
-  assert.ok(performance.now() - from < 1000);
+  const used = process.cpuUsage(from);
+  assert.ok((used.user + used.system) / 1000 < 1000);
 });
 
 test("the file editor: Tab keeps undo and works on Windows line ends, and reading again reloads a preview", () => {
