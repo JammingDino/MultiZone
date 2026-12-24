@@ -281,32 +281,64 @@ fn gmail_query(s: &Source) -> String {
 
 async fn fetch_gmail(db: &SqlitePool, http: &reqwest::Client, s: &Source) -> AppResult<Vec<String>> {
     let listed = crate::google::gmail_ids(db, http, &gmail_query(s), GMAIL_WINDOW).await?;
+    read_listed(db, s, &listed, |gid| async move { Ok(crate::google::gmail_raw(db, http, &gid).await?.0) }).await
+}
+
+/// Store what is listed (newest first) and not here yet. A message that could not be read is kept in the mailbox's
+/// `state` and tried again after the others: the same few must not stand in front of every older one.
+async fn read_listed<F: std::future::Future<Output = AppResult<Vec<u8>>>>(db: &SqlitePool, s: &Source, listed: &[String], read: impl Fn(String) -> F) -> AppResult<Vec<String>> {
     let known: std::collections::HashSet<String> = sqlx::query_scalar("SELECT ext_id FROM brain_mail WHERE source_id = ?1").bind(&s.id).fetch_all(db).await?.into_iter().collect();
+    let state: Value = serde_json::from_str(&s.state).unwrap_or_default();
+    let before: Vec<String> = serde_json::from_value(state["unreadable"].clone()).unwrap_or_default();
+    let mut unreadable: Vec<String> = before.iter().filter(|g| listed.contains(g) && !known.contains(*g)).cloned().collect();
+    let (again, first): (Vec<&String>, Vec<&String>) = listed.iter().filter(|g| !known.contains(*g)).partition(|g| unreadable.contains(g));
     let mut ids = Vec::new();
     let mut failed = Vec::new();
-    for gid in listed.iter().filter(|g| !known.contains(*g)).take(BATCH) {
-        let raw = match crate::google::unless_deleted(crate::google::gmail_raw(db, http, gid).await) {
-            Ok(Some((raw, _))) => raw,
-            Ok(None) => continue,
+    for gid in first.into_iter().chain(again).take(BATCH) {
+        let raw = match crate::google::unless_deleted(read(gid.clone()).await) {
+            Ok(Some(raw)) => raw,
+            Ok(None) => {
+                unreadable.retain(|g| g != gid);
+                continue;
+            }
             // One message Gmail won't give must not keep out every older one; several are Gmail itself.
             Err(e) => {
                 failed.push(e);
+                if !unreadable.contains(gid) {
+                    unreadable.push(gid.clone());
+                }
                 if failed.len() == 3 {
                     break;
                 }
                 continue;
             }
         };
+        unreadable.retain(|g| g != gid);
         let m = extract(gid.clone(), &raw);
         if wanted(m.at, s.from_date) {
             ids.extend(store(db, s, s.folder.as_deref(), &m).await?);
         }
+    }
+    if unreadable != before {
+        bookmark(db, s, &json!({ "unreadable": unreadable })).await?;
     }
     // Said on the mailbox; what did come is kept, and indexed from where it is stored.
     match failed.pop() {
         Some(e) => Err(AppError::Provider(format!("{} of its messages could not be read, the rest were: {e}", failed.len() + 1))),
         None => Ok(ids),
     }
+}
+
+/// Keep how far a mailbox was read. Not of one taken out or refiltered meanwhile: it starts over.
+async fn bookmark(db: &SqlitePool, s: &Source, state: &Value) -> AppResult<()> {
+    sqlx::query("UPDATE brain_mail_sources SET state = ?2 WHERE id = ?1 AND enabled = 1 AND folder IS ?3 AND from_date IS ?4")
+        .bind(&s.id)
+        .bind(state.to_string())
+        .bind(&s.folder)
+        .bind(s.from_date)
+        .execute(db)
+        .await?;
+    Ok(())
 }
 
 /// Fetch new mail for every opted-in mailbox. The ids of messages stored now
@@ -522,5 +554,36 @@ mod tests {
         set_source(&db, &SourceInput { id, enabled: false, ..Default::default() }).await.unwrap();
         let m = extract("1:1".into(), b"From: a@b.c\r\nSubject: x\r\n\r\ny");
         assert_eq!(store(&db, &reading, None, &m).await.unwrap(), None);
+    }
+
+    /// Three that Gmail never gives (a broken one gives an error each time) used to end every pass before the older mail.
+    #[tokio::test]
+    async fn messages_gmail_never_gives_do_not_hold_up_the_older_ones() {
+        let (db, _) = db_with_imap(1).await;
+        sqlx::query("INSERT INTO brain_mail_sources (id, enabled) VALUES ('gmail', 1)").execute(&db).await.unwrap();
+        let mut listed: Vec<String> = ["bad1", "bad2", "bad3", "bad4", "good1", "good2"].map(String::from).to_vec();
+        let pass = |listed: Vec<String>, broken: bool| {
+            let db = db.clone();
+            async move {
+                let s: Source = sqlx::query_as("SELECT id, folder, from_date, state FROM brain_mail_sources WHERE id = 'gmail'").fetch_one(&db).await.unwrap();
+                read_listed(&db, &s, &listed, |gid| async move {
+                    if broken && gid.starts_with("bad") {
+                        return Err(AppError::Other("Gmail said 500".into()));
+                    }
+                    Ok(format!("From: a@b.c\r\nSubject: {gid}\r\nDate: Sat, 12 Dec 2026 10:00:00 +1300\r\n\r\n{gid}").into_bytes())
+                })
+                .await
+            }
+        };
+        let stored = || async { sqlx::query_scalar::<_, String>("SELECT ext_id FROM brain_mail ORDER BY ext_id").fetch_all(&db).await.unwrap() };
+        assert!(pass(listed.clone(), true).await.is_err());
+        assert!(stored().await.is_empty(), "three in a row may be Gmail itself: it stops there");
+        assert!(pass(listed.clone(), true).await.unwrap_err().to_string().contains("could not be read"), "still said");
+        assert_eq!(stored().await, ["good1", "good2"]);
+        // New mail is read first, and one that reads after all is taken.
+        listed.insert(0, "good3".into());
+        assert_eq!(pass(listed, false).await.unwrap().len(), 5);
+        let state: String = sqlx::query_scalar("SELECT state FROM brain_mail_sources").fetch_one(&db).await.unwrap();
+        assert_eq!((stored().await.len(), state.as_str()), (7, r#"{"unreadable":[]}"#));
     }
 }

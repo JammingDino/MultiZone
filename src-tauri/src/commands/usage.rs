@@ -42,6 +42,7 @@ use serde::Serialize;
 use serde_json::Value;
 use sqlx::SqlitePool;
 use std::collections::HashMap;
+use std::sync::{LazyLock, Mutex};
 use tauri::State;
 
 use crate::error::AppResult;
@@ -250,32 +251,66 @@ pub(crate) fn tool_call_chars(json: Option<&str>) -> i64 {
         .sum()
 }
 
+/// What each message came to when it was last read, by its id: (stored bytes, characters,
+/// characters of thinking and tool calls, images). The meter asks every
+/// few seconds while agents work, and reading a long chat with pictures in it takes most of a second.
+static MEASURED: LazyLock<Mutex<HashMap<String, (i64, i64, i64, i64)>>> = LazyLock::new(Default::default);
+
+/// Of these messages (id, role, stored bytes), the ones that are new or have changed since they were measured.
+fn unmeasured(messages: &[(String, String, i64)]) -> Vec<&str> {
+    let known = MEASURED.lock().unwrap_or_else(|e| e.into_inner());
+    messages.iter().filter(|(id, _, bytes)| known.get(id).is_none_or(|m| m.0 != *bytes)).map(|(id, _, _)| id.as_str()).collect()
+}
+
 /// Estimate one chat's conversation from its stored messages.
 async fn chat_usage(db: &SqlitePool, chat_id: &str) -> AppResult<(i64, i64, i64)> {
-    let rows: Vec<(String, String, Option<String>, Option<String>)> = sqlx::query_as(
-        "SELECT role, content, reasoning, tool_calls FROM messages WHERE chat_id = ?1",
+    use futures_util::TryStreamExt;
+    // The sizes alone: SQLite knows them without reading the text.
+    let rows: Vec<(String, String, i64)> = sqlx::query_as(
+        "SELECT id, role, octet_length(content) + COALESCE(octet_length(reasoning), 0) + COALESCE(octet_length(tool_calls), 0)
+           FROM messages WHERE chat_id = ?1",
     )
     .bind(chat_id)
     .fetch_all(db)
     .await?;
+    let fresh = unmeasured(&rows);
+    if !fresh.is_empty() {
+        let sizes: HashMap<&str, i64> = rows.iter().map(|(id, _, bytes)| (id.as_str(), *bytes)).collect();
+        // One at a time: a chat's pictures are not all held at once.
+        let mut read = sqlx::query_as::<_, (String, String, Option<String>, Option<String>)>(
+            "SELECT id, content, reasoning, tool_calls FROM messages WHERE id IN (SELECT value FROM json_each(?1))",
+        )
+        .bind(serde_json::to_string(&fresh)?)
+        .fetch(db);
+        while let Some((id, content, reasoning, tool_calls)) = read.try_next().await? {
+            let (chars, images) = content_chars(&content);
+            let own = reasoning.as_deref().map_or(0, |r| r.chars().count() as i64) + tool_call_chars(tool_calls.as_deref());
+            let bytes = sizes.get(id.as_str()).copied().unwrap_or(-1);
+            let mut known = MEASURED.lock().unwrap_or_else(|e| e.into_inner());
+            if known.len() >= 200_000 {
+                known.clear(); // measured again when next asked for
+            }
+            known.insert(id, (bytes, chars, own, images));
+        }
+    }
 
     let messages = rows.len() as i64;
     let mut input_chars = 0i64;
     let mut output_chars = 0i64;
     let mut images = 0i64;
 
-    for (role, content, reasoning, tool_calls) in &rows {
-        let (chars, imgs) = content_chars(content);
+    let known = MEASURED.lock().unwrap_or_else(|e| e.into_inner());
+    for (id, role, _) in &rows {
+        let Some((_, chars, own, imgs)) = known.get(id) else { continue };
         images += imgs;
         if role == "assistant" {
-            output_chars += chars
-                + reasoning.as_deref().map_or(0, |r| r.chars().count() as i64)
-                + tool_call_chars(tool_calls.as_deref());
+            output_chars += chars + own;
         } else {
             // user, tool results and system are all read by the model as input.
             input_chars += chars;
         }
     }
+    drop(known);
 
     let input = estimate_tokens(input_chars) + images * IMAGE_TOKEN_ESTIMATE;
     let output = estimate_tokens(output_chars);
@@ -1006,5 +1041,26 @@ mod tests {
     fn unparseable_content_falls_back_to_its_length() {
         assert_eq!(content_chars("not json at all"), (15, 0));
         assert_eq!(tool_call_chars(Some("not json")), 8);
+    }
+
+    #[tokio::test]
+    async fn the_meter_reads_only_messages_that_changed() {
+        let db = fixture().await;
+        let add = |id: &'static str, role: &'static str, content: String, reasoning: Option<&'static str>| {
+            sqlx::query("INSERT INTO messages (id, chat_id, role, content, reasoning, created_at) VALUES (?1, 'c1', ?2, ?3, ?4, 1)").bind(id).bind(role).bind(content).bind(reasoning).execute(&db)
+        };
+        let sizes = || async { sqlx::query_as::<_, (String, String, i64)>("SELECT id, role, octet_length(content) + COALESCE(octet_length(reasoning), 0) FROM messages ORDER BY id").fetch_all(&db).await.unwrap() };
+        add("meter-1", "user", json!([{ "type": "text", "text": "ā".repeat(400) }, { "type": "image_url", "image_url": { "url": "data:," } }]).to_string(), None).await.unwrap();
+        add("meter-2", "assistant", "b".repeat(200), Some("why")).await.unwrap();
+        let first = chat_usage(&db, "c1").await.unwrap();
+        assert_eq!(first, (estimate_tokens(400) + IMAGE_TOKEN_ESTIMATE, estimate_tokens(203), 2));
+        assert!(unmeasured(&sizes().await).is_empty());
+        assert_eq!(chat_usage(&db, "c1").await.unwrap(), first);
+        // An answer still being written, and one taken out.
+        sqlx::query("UPDATE messages SET content = content || ?1 WHERE id = 'meter-2'").bind("b".repeat(100)).execute(&db).await.unwrap();
+        assert_eq!(unmeasured(&sizes().await), ["meter-2"]);
+        assert_eq!(chat_usage(&db, "c1").await.unwrap().1, estimate_tokens(303));
+        sqlx::query("DELETE FROM messages WHERE id = 'meter-1'").execute(&db).await.unwrap();
+        assert_eq!(chat_usage(&db, "c1").await.unwrap(), (0, estimate_tokens(303), 1));
     }
 }

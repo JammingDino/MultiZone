@@ -20,19 +20,40 @@ use crate::error::{AppError, AppResult};
 /// what the UI's metadata header surfaces so a user can see which passages the
 /// model was unsure about rather than trusting a flat wall of text.
 #[derive(Debug, Clone, serde::Serialize, serde::Deserialize, Default)]
-#[serde(rename_all = "camelCase")]
+#[serde(rename_all = "camelCase", from = "SentSegment")]
 pub struct TranscriptSegment {
-    #[serde(default)]
     pub start: f64,
-    #[serde(default)]
     pub end: f64,
-    #[serde(default)]
     pub text: String,
-    #[serde(default, alias = "no_speech_prob")]
     pub no_speech_prob: Option<f64>,
     /// Who spoke, when the provider labels speakers ("A", "SPEAKER_00", a name, or a number).
-    #[serde(default, alias = "speaker_id", alias = "speaker_label", deserialize_with = "speaker_label", skip_serializing_if = "Option::is_none")]
+    #[serde(skip_serializing_if = "Option::is_none")]
     pub speaker: Option<String>,
+}
+
+/// A segment as servers send it: some give the speaker's name and number both.
+#[derive(serde::Deserialize)]
+struct SentSegment {
+    #[serde(default)]
+    start: f64,
+    #[serde(default)]
+    end: f64,
+    #[serde(default)]
+    text: String,
+    #[serde(default, alias = "noSpeechProb")]
+    no_speech_prob: Option<f64>,
+    #[serde(default, deserialize_with = "speaker_label")]
+    speaker: Option<String>,
+    #[serde(default, deserialize_with = "speaker_label")]
+    speaker_label: Option<String>,
+    #[serde(default, deserialize_with = "speaker_label")]
+    speaker_id: Option<String>,
+}
+
+impl From<SentSegment> for TranscriptSegment {
+    fn from(s: SentSegment) -> Self {
+        Self { start: s.start, end: s.end, text: s.text, no_speech_prob: s.no_speech_prob, speaker: s.speaker.or(s.speaker_label).or(s.speaker_id) }
+    }
 }
 
 fn speaker_label<'de, D: serde::Deserializer<'de>>(d: D) -> Result<Option<String>, D::Error> {
@@ -150,8 +171,7 @@ pub async fn transcribe_via_provider(
         api_key.map(|k| !k.is_empty()).unwrap_or(false),
     );
 
-    // Any address: a request to another provider only keeps this computer's server a little longer.
-    let _in_use = crate::local_stt::in_use();
+    let _in_use = crate::local_stt::in_use(base_url);
     let mut req = http.post(&url).multipart(form);
     if let Some(key) = api_key {
         if !key.is_empty() {
@@ -356,5 +376,13 @@ mod tests {
         assert_eq!(audio_mime_for("notes.m4a"), "audio/mp4");
         assert_eq!(audio_mime_for("dictation.wav"), "audio/wav");
         assert_eq!(audio_mime_for("mystery.bin"), "application/octet-stream");
+    }
+
+    /// Some servers send the number and the name both.
+    #[test]
+    fn a_speaker_named_twice_keeps_the_times() {
+        let t = parse_transcription(r#"{"text":"Hi.","segments":[{"start":1.5,"end":2.0,"text":"Hi.","speaker":"Ana","speaker_id":0},{"start":2.0,"end":3.0,"text":"Yo.","speaker_id":1,"speaker":null}]}"#).unwrap();
+        let got: Vec<_> = t.segments.iter().map(|s| (s.start, s.speaker.as_deref())).collect();
+        assert_eq!(got, [(1.5, Some("Ana")), (2.0, Some("1"))]);
     }
 }

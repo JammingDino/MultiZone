@@ -180,6 +180,43 @@ pub fn run() {
     mobile::run();
 }
 
+/// Keep only the end of a log that has grown past 5 MB: nothing else ever empties it. In place, as a second launch gets
+/// here while the first copy still writes to it.
+#[cfg(any(test, all(desktop, not(debug_assertions))))]
+fn trim_log(path: &std::path::Path) {
+    use std::io::{Read, Seek, SeekFrom};
+    const MOST: u64 = 5 << 20;
+    const KEEP: i64 = 1 << 20;
+    let mut end = Vec::new();
+    let read = std::fs::File::open(path).and_then(|mut f| {
+        if f.metadata()?.len() <= MOST {
+            return Ok(0);
+        }
+        f.seek(SeekFrom::End(-KEEP))?;
+        f.read_to_end(&mut end)
+    });
+    if read.is_ok_and(|n| n > 0) {
+        let line = end.iter().position(|b| *b == b'\n').map_or(0, |i| i + 1);
+        let _ = std::fs::write(path, &end[line..]);
+    }
+}
+
+#[cfg(test)]
+#[test]
+fn a_log_is_cut_to_its_end_once_it_is_big() {
+    let dir = tempfile::tempdir().unwrap();
+    let log = dir.path().join("multizone.log");
+    trim_log(&log);
+    assert!(!log.exists());
+    std::fs::write(&log, "a line\n").unwrap();
+    trim_log(&log);
+    assert_eq!(std::fs::read_to_string(&log).unwrap(), "a line\n");
+    std::fs::write(&log, format!("{}last\n", "an older line\n".repeat(400_000))).unwrap();
+    trim_log(&log);
+    let left = std::fs::read_to_string(&log).unwrap();
+    assert!(left.len() <= 1 << 20 && left.starts_with("an older line\n") && left.ends_with("line\nlast\n"));
+}
+
 #[cfg(all(desktop, not(debug_assertions)))]
 fn install_panic_hook(path: std::path::PathBuf) {
     std::panic::set_hook(Box::new(move |info| {
@@ -227,6 +264,7 @@ pub fn run() {
     let _log_guard = {
         let log_dir = std::env::temp_dir();
         install_panic_hook(log_dir.join("multizone_crash.txt"));
+        trim_log(&log_dir.join("multizone.log"));
         let appender = tracing_appender::rolling::never(&log_dir, "multizone.log");
         // The default queue is 128,000 lines, allocated up front: 4 MB resident for a log that writes a few lines a minute.
         let (writer, guard) = tracing_appender::non_blocking::NonBlockingBuilder::default().buffered_lines_limit(2048).finish(appender);

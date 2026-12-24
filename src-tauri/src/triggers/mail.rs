@@ -86,11 +86,23 @@ fn quoted_printable(s: &[u8], header_mode: bool) -> Vec<u8> {
     out
 }
 
+/// Base64 as mail really carries it: folded, with no padding or bits left over, a stray character, or a list's footer after it.
+fn unbase64(s: &[u8]) -> Vec<u8> {
+    use base64::engine::{general_purpose::NO_PAD, DecodePaddingMode, GeneralPurpose};
+    let engine = GeneralPurpose::new(&base64::alphabet::STANDARD, NO_PAD.with_decode_padding_mode(DecodePaddingMode::Indifferent).with_decode_allow_trailing_bits(true));
+    let mut clean: Vec<u8> = s.iter().copied().take_while(|c| *c != b'=').filter(|c| c.is_ascii_alphanumeric() || matches!(c, b'+' | b'/')).collect();
+    if clean.len() % 4 == 1 {
+        clean.pop(); // six bits of a byte that never came
+    }
+    engine.decode(clean).unwrap_or_default()
+}
+
 /// Decode RFC 2047 encoded words (`=?UTF-8?B?…?=`) in a header value.
 pub fn decode_words(value: &str) -> String {
     let mut out = String::new();
     let mut rest = value;
-    let mut last_was_word = false;
+    // The bytes of the words read so far, and their charset: a letter can be split over two.
+    let mut words: Option<(&str, Vec<u8>)> = None;
     while let Some(start) = rest.find("=?") {
         let (before, tail) = rest.split_at(start);
         let parsed = (|| {
@@ -98,31 +110,45 @@ pub fn decode_words(value: &str) -> String {
             let (charset, inner) = inner.split_once('?')?;
             let (enc, inner) = inner.split_once('?')?;
             let end = inner.find("?=")?;
+            let used = tail.len() - inner.len() + end + 2;
             let text = &inner[..end];
             let bytes = match enc.to_ascii_uppercase().as_str() {
-                "B" => base64::engine::general_purpose::STANDARD.decode(text.trim()).ok()?,
+                "B" => Some(unbase64(text.as_bytes())).filter(|b| !b.is_empty() || text.trim().is_empty())?,
                 "Q" => quoted_printable(text.as_bytes(), true),
                 _ => return None,
             };
-            Some((decode_charset(&bytes, charset), 2 + charset.len() + 1 + enc.len() + 1 + end + 2))
+            // `utf-8*en`: the language after it is not part of the charset's name.
+            Some((charset.split('*').next().unwrap_or(charset), bytes, used))
         })();
         match parsed {
-            Some((word, used)) => {
+            Some((charset, bytes, used)) => {
                 // Whitespace between two encoded words is not part of the text.
-                if !(last_was_word && before.trim().is_empty()) {
-                    out.push_str(before);
+                let follows = words.is_some() && before.trim().is_empty();
+                match &mut words {
+                    Some((c, so_far)) if follows && c.eq_ignore_ascii_case(charset) => so_far.extend(bytes),
+                    _ => {
+                        if let Some((c, b)) = words.replace((charset, bytes)) {
+                            out.push_str(&decode_charset(&b, c));
+                        }
+                        if !follows {
+                            out.push_str(before);
+                        }
+                    }
                 }
-                out.push_str(&word);
                 rest = &tail[used..];
-                last_was_word = true;
             }
             None => {
+                if let Some((c, b)) = words.take() {
+                    out.push_str(&decode_charset(&b, c));
+                }
                 out.push_str(before);
                 out.push_str("=?");
                 rest = &tail[2..];
-                last_was_word = false;
             }
         }
+    }
+    if let Some((c, b)) = words {
+        out.push_str(&decode_charset(&b, c));
     }
     out.push_str(rest);
     out
@@ -139,10 +165,7 @@ fn strip_html(html: &str) -> String {
 /// A part's bytes with its transfer encoding undone.
 fn decode_body(hs: &[(String, String)], body: &[u8]) -> Vec<u8> {
     match header(hs, "content-transfer-encoding").to_ascii_lowercase().as_str() {
-        "base64" => {
-            let clean: Vec<u8> = body.iter().copied().filter(|c| !c.is_ascii_whitespace()).collect();
-            base64::engine::general_purpose::STANDARD.decode(clean).unwrap_or_default()
-        }
+        "base64" => unbase64(body),
         "quoted-printable" => quoted_printable(body, false),
         _ => body.to_vec(),
     }
@@ -335,5 +358,25 @@ mod tests {
         let raw = format!("Subject: s\r\nContent-Type: multipart/mixed; boundary=\"b\"\r\n\r\n--b\r\nContent-Type: text/plain\r\n\r\nSee attached\r\n--b\r\nContent-Type: text/plain; name=\"notes.txt\"\r\nContent-Disposition: attachment; filename=\"notes.txt\"\r\nContent-Transfer-Encoding: base64\r\n\r\n{note}\r\n--b\r\nContent-Type: text/plain\r\nContent-Disposition: attachment; filename=\"huge.txt\"\r\nContent-Transfer-Encoding: base64\r\n\r\n{big}\r\n--b\r\nContent-Type: image/png\r\nContent-Disposition: attachment; filename=\"a.png\"\r\nContent-Transfer-Encoding: base64\r\n\r\nAAAA\r\n--b--\r\n");
         assert_eq!(attachment_texts(raw.as_bytes()), vec![("notes.txt".to_string(), "Invoice 42 is due on Friday".to_string())]);
         assert_eq!(parse(raw.as_bytes())["body"], "See attached");
+    }
+
+    #[test]
+    fn encoded_words_as_real_senders_write_them() {
+        // One letter's bytes split over two words, padding left out, a language tag, a word folded in its middle.
+        assert_eq!(decode_words("=?UTF-8?B?Y2Fmww==?= =?UTF-8?B?qSBvcGVu?="), "café open");
+        assert_eq!(decode_words("=?utf-8?Q?caf=C3?=\t=?utf-8?q?=A9?= x"), "café x");
+        assert_eq!(decode_words("=?UTF-8?B?Y2Fmw6k?="), "café");
+        assert_eq!(decode_words("=?iso-8859-1*en?Q?caf=E9?="), "café");
+        assert_eq!(decode_words("=?UTF-8?B?Y2Fm w6k=?="), "café");
+        assert_eq!(decode_words("=?utf-8?B?YQ==?= =?iso-8859-1?Q?=E9?= b =?nope"), "aé b =?nope");
+    }
+
+    #[test]
+    fn a_base64_body_that_is_not_perfect_is_still_read() {
+        let body = |b: &str| parse(format!("Content-Type: text/plain; charset=utf-8\r\nContent-Transfer-Encoding: base64\r\n\r\n{b}").as_bytes())["body"].as_str().unwrap().to_string();
+        assert_eq!(body("SGVsbG8gdGhl\r\ncmU=\r\n"), "Hello there");
+        assert_eq!(body("SGVsbG8gdGhl\r\ncmU"), "Hello there", "no padding");
+        assert_eq!(body("SGVsbG8gdGhlcmU=\r\n____\r\nlist mailing list\r\n"), "Hello there", "a list's footer after it");
+        assert_eq!(body("SGVsbG8g!dGhlcmU="), "Hello there");
     }
 }

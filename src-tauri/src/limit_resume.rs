@@ -154,8 +154,27 @@ pub async fn list(db: &SqlitePool) -> AppResult<Vec<LimitResume>> {
     .await?)
 }
 
-/// Remove the chat's wait, returning it: claimed by whoever removed it, so a
-/// wait fires at most once.
+/// Count a continue about to be sent and put the wait's next try half an hour off, so nothing else sends one meanwhile.
+/// The wait itself stays until the message is saved (`sent`): a quit or an error before then loses nothing. `None`: no
+/// wait, or all its tries are used.
+async fn claim(db: &SqlitePool, chat_id: &str, now: i64) -> AppResult<Option<LimitResume>> {
+    Ok(sqlx::query_as(&format!(
+        "UPDATE limit_resumes SET attempts = attempts + 1, resets_at = ?2 WHERE chat_id = ?1 AND attempts < ?3 RETURNING {COLS}"
+    ))
+    .bind(chat_id)
+    .bind(now + UNKNOWN_RESET_MS)
+    .bind(MAX_ATTEMPTS)
+    .fetch_optional(db)
+    .await?)
+}
+
+/// The continue message is saved (or queued): its wait is over.
+pub async fn sent(db: &mut sqlx::SqliteConnection, chat_id: &str) -> AppResult<()> {
+    sqlx::query("DELETE FROM limit_resumes WHERE chat_id = ?1").bind(chat_id).execute(db).await?;
+    Ok(())
+}
+
+/// Remove the chat's wait, returning it.
 async fn take(db: &SqlitePool, chat_id: &str) -> AppResult<Option<LimitResume>> {
     Ok(sqlx::query_as(&format!(
         "DELETE FROM limit_resumes WHERE chat_id = ?1 RETURNING {COLS}"
@@ -264,6 +283,7 @@ pub async fn on_turn_error(
             }
             if let Err(e) = send_continue(&app, &chat_id, attempt).await {
                 tracing::warn!("continue on the fallback zone failed for {chat_id}: {e}");
+                gave_up(&app, &chat_id, format!("The other zone could not carry on after the usage limit: {e}")).await;
             }
         }));
         return;
@@ -289,46 +309,62 @@ pub async fn on_turn_error(
             let msg = format!(
                 "Still at the usage limit after {MAX_ATTEMPTS} continue messages, so MultiZone stopped waiting. Send a message to carry on."
             );
-            crate::events::record(
-                &ctx.db,
-                chat_id,
-                None,
-                None,
-                "limit_gave_up",
-                msg.clone(),
-                None,
-            )
-            .await;
-            sink.emit(
-                chat_id,
-                crate::commands::messages::StreamPayload::Error { message: msg },
-            );
+            gave_up(sink.app(), chat_id, msg).await;
         }
         Err(e) => tracing::warn!("could not store the usage-limit wait for {chat_id}: {e}"),
     }
     changed(sink.app(), chat_id);
 }
 
-/// Send the continue message now (the clock, or Run now).
+/// The chat goes on no further by itself: said in the chat, and kept in its log.
+async fn gave_up(app: &AppHandle, chat_id: &str, msg: String) {
+    crate::events::record(&app.state::<AppState>().db, chat_id, None, None, "limit_gave_up", msg.clone(), None).await;
+    StreamSink::tauri(app.clone()).emit(chat_id, crate::commands::messages::StreamPayload::Error { message: msg });
+}
+
+/// Send the continue message now (the clock, or Run now). One that could not be sent is tried again in half an hour,
+/// and the chat says so once the tries are used up.
 pub async fn fire(app: &AppHandle, chat_id: &str) -> AppResult<()> {
-    let state = app.state::<AppState>();
-    let ctx = EngineCtx::from_state(&state);
-    let row = take(&ctx.db, chat_id)
-        .await?
-        .ok_or_else(|| AppError::NotFound("no usage-limit wait for this chat".into()))?;
-    changed(app, chat_id);
-    let attempt = row.attempts + 1;
-    crate::events::record(
-        &ctx.db,
-        chat_id,
-        None,
-        None,
-        "limit_resume",
-        format!("Sent a continue message after the usage limit (try {attempt} of {MAX_ATTEMPTS})"),
-        None,
-    )
-    .await;
-    send_continue(app, chat_id, attempt).await
+    let db = app.state::<AppState>().db.clone();
+    let Some(row) = claim(&db, chat_id, now_ts()).await? else {
+        // The app was closed during the last try.
+        take(&db, chat_id).await?.ok_or_else(|| AppError::NotFound("no usage-limit wait for this chat".into()))?;
+        gave_up(app, chat_id, unsent("")).await;
+        changed(app, chat_id);
+        return Ok(());
+    };
+    let attempt = row.attempts;
+    let label = format!("Sending a continue message after the usage limit (try {attempt} of {MAX_ATTEMPTS})");
+    crate::events::record(&db, chat_id, None, None, "limit_resume", label, None).await;
+    let sent = send_continue(app, chat_id, attempt).await;
+    if let Err(e) = &sent {
+        if let Some(over) = not_sent(&db, chat_id, attempt).await? {
+            if over {
+                gave_up(app, chat_id, unsent(&format!(" ({e})"))).await;
+            } else {
+                let label = format!("The continue message could not be sent; MultiZone tries again in half an hour ({e})");
+                crate::events::record(&db, chat_id, None, None, "limit_wait", label, None).await;
+            }
+            changed(app, chat_id);
+        }
+    }
+    sent
+}
+
+fn unsent(why: &str) -> String {
+    format!("The usage limit has reset, but MultiZone could not send its continue message{why}. Send a message to carry on.")
+}
+
+/// After the `attempt`-th continue failed: is that the last try (the wait is then dropped)? `None` when the message was
+/// saved after all, or the wait was cancelled or replaced meanwhile.
+async fn not_sent(db: &SqlitePool, chat_id: &str, attempt: i64) -> AppResult<Option<bool>> {
+    if get(db, chat_id).await?.is_none_or(|w| w.attempts != attempt) {
+        return Ok(None);
+    }
+    if attempt >= MAX_ATTEMPTS {
+        take(db, chat_id).await?;
+    }
+    Ok(Some(attempt >= MAX_ATTEMPTS))
 }
 
 /// Send the continue message into the chat; `attempt` counts towards the cap
@@ -367,7 +403,7 @@ fn send_continue<'a>(
 }
 
 /// The waits due now. A chat under a lock nobody has open is left waiting:
-/// the continue would be refused, and firing takes the wait.
+/// the continue would be refused, and firing uses up a try.
 async fn due(db: &SqlitePool, now: i64) -> AppResult<Vec<String>> {
     let ids: Vec<String> = sqlx::query_scalar("SELECT chat_id FROM limit_resumes WHERE resets_at + ?1 <= ?2")
         .bind(AFTER_RESET_MS)
@@ -460,7 +496,7 @@ pub async fn run_limit_resume_now(
     get(&state.db, &chat_id)
         .await?
         .ok_or_else(|| AppError::NotFound("no usage-limit wait for this chat".into()))?;
-    // Refused here rather than after `fire` has taken the wait.
+    // Refused here rather than as one of the wait's tries.
     crate::chat_lock::ensure_open(&state.db, &chat_id).await?;
     // Carried: the caller (a phone, a browser tab) is who has the chat open.
     tauri::async_runtime::spawn(crate::chat_lock::carry(async move {
@@ -583,9 +619,11 @@ mod tests {
             due(&db, NOW + AFTER_RESET_MS).await.unwrap(),
             vec!["c".to_string()]
         );
-        // Fired (taken), refused again: waits for the new reset.
-        assert!(take(&db, "c").await.unwrap().is_some());
-        assert!(take(&db, "c").await.unwrap().is_none(), "fires once");
+        // Fired and sent, refused again: waits for the new reset.
+        assert_eq!(claim(&db, "c", NOW + AFTER_RESET_MS).await.unwrap().unwrap().attempts, 1);
+        assert!(due(&db, NOW + AFTER_RESET_MS + 15_000).await.unwrap().is_empty(), "fires once");
+        sent(&mut db.acquire().await.unwrap(), "c").await.unwrap();
+        assert!(get(&db, "c").await.unwrap().is_none());
         let w = record(&db, "c", Some("z"), NOW + 5, 1)
             .await
             .unwrap()
@@ -603,6 +641,28 @@ mod tests {
             None
         );
         assert!(list(&db).await.unwrap().is_empty());
+    }
+
+    /// The wait went before its message was saved: a quit in between, or a send that failed, and the chat never went on.
+    #[tokio::test]
+    async fn a_continue_that_could_not_be_sent_is_tried_again_then_said() {
+        let db = db().await;
+        record(&db, "c", None, NOW, 0).await.unwrap();
+        let mut now = NOW + AFTER_RESET_MS;
+        for attempt in 1..=MAX_ATTEMPTS {
+            assert_eq!(due(&db, now).await.unwrap(), ["c"], "try {attempt}");
+            assert_eq!(claim(&db, "c", now).await.unwrap().unwrap().attempts, attempt);
+            // A quit here leaves the wait, due again later.
+            assert!(get(&db, "c").await.unwrap().is_some());
+            now += UNKNOWN_RESET_MS + AFTER_RESET_MS;
+            if attempt == MAX_ATTEMPTS {
+                assert!(claim(&db, "c", now).await.unwrap().is_none(), "no fourth try");
+            }
+            assert_eq!(not_sent(&db, "c", attempt).await.unwrap(), Some(attempt == MAX_ATTEMPTS));
+        }
+        assert!(get(&db, "c").await.unwrap().is_none(), "given up");
+        // Cancelled, or saved after all, while it was being sent: nothing to say.
+        assert_eq!(not_sent(&db, "c", 1).await.unwrap(), None);
     }
 
     /// A locked chat nobody has open can't take the continue (`run_send_entry`

@@ -568,6 +568,8 @@ pub async fn index_project(
     // From before the first file is read: one saved while a long run goes on is newer than this.
     let mut started = now_ts();
     let mut patience = crate::llm::client::EMBED_RETRIES;
+    // Why the embedding server can't be reached: each try waits up to 10 seconds, so the files after it don't ask again.
+    let mut unreachable: Option<String> = None;
     let files = collect_files(&root);
     let mut stored_dims: Option<usize> = project.kb_dimensions.map(|d| d as usize);
 
@@ -691,9 +693,15 @@ pub async fn index_project(
                 .unwrap_or_else(|| rel.clone());
             let now = now_ts();
 
-            let embedded = match &target {
-                Some((client, model)) => embed_all(client, model, &chunks, &mut patience).await,
-                None => Ok(vec![Vec::new(); chunks.len()]),
+            let embedded = match (&target, &unreachable) {
+                (None, _) => Ok(vec![Vec::new(); chunks.len()]),
+                (_, Some(why)) => Err(why.clone()),
+                (Some((client, model)), None) => embed_all(client, model, &chunks, &mut patience).await.map_err(|e| {
+                    if matches!(&e, AppError::Http(h) if h.is_connect()) {
+                        unreachable = Some(e.to_string());
+                    }
+                    e.to_string()
+                }),
             };
             let vectors = match embedded {
                 Ok(v) => v,
@@ -1224,6 +1232,34 @@ mod index_tests {
         width.store(16, Ordering::SeqCst);
         let e = search(&db, &http, "p", "delta", 3).await.unwrap_err().to_string();
         assert!(e.contains("re-index"), "{e}");
+    }
+
+    /// Each try at a server that can't be reached waits for the connection, up to 10 seconds.
+    #[tokio::test]
+    async fn a_server_that_cannot_be_reached_is_tried_once_a_run() {
+        static ASKED: AtomicUsize = AtomicUsize::new(0);
+        struct Down;
+        impl reqwest::dns::Resolve for Down {
+            fn resolve(&self, _: reqwest::dns::Name) -> reqwest::dns::Resolving {
+                ASKED.fetch_add(1, Ordering::SeqCst);
+                Box::pin(async { Err::<reqwest::dns::Addrs, _>("no such computer".into()) })
+            }
+        }
+        let dir = tempfile::tempdir().unwrap();
+        let db = sqlx::sqlite::SqlitePoolOptions::new().max_connections(1).connect("sqlite::memory:").await.unwrap();
+        crate::db::MIGRATOR.run(&db).await.unwrap();
+        sqlx::query("INSERT INTO providers (id, name, base_url, created_at) VALUES ('e', 'e', 'http://embedder.invalid/v1', 0)").execute(&db).await.unwrap();
+        sqlx::query("INSERT INTO projects (id, name, directory, kb_provider_id, kb_embedding_model, created_at, updated_at) VALUES ('p', 'p', ?1, 'e', 'm', 0, 0)")
+            .bind(dir.path().to_string_lossy().to_string()).execute(&db).await.unwrap();
+        for n in ["a.md", "b.md", "c.md"] {
+            std::fs::write(dir.path().join(n), format!("Words of {n}.")).unwrap();
+        }
+        let http = reqwest::Client::builder().dns_resolver(Arc::new(Down)).build().unwrap();
+        for run in 1..=2 {
+            let s = index_project(&db, &http, "p").await.unwrap();
+            assert_eq!((s.indexed, s.failed, s.errors.len()), (3, 3, 3), "kept for search by words, each one said: {:?}", s.errors);
+            assert_eq!(ASKED.load(Ordering::SeqCst), run, "once a run, and again the next");
+        }
     }
 
     /// pdf-extract panics on PDFs it doesn't understand: the run names the file and reads the rest.

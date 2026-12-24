@@ -177,6 +177,18 @@ impl Keychain {
     }
 }
 
+/// What the keychain's error means. Only an answer of no is kept until the user asks again: anything else (locked, busy,
+/// not running) may read well the next time.
+#[cfg(any(target_os = "macos", test))]
+fn unreadable(code: i32) -> Read {
+    match code {
+        -25300 => Read::Missing, // errSecItemNotFound
+        // errSecUserCanceled, errSecAuthFailed, errSecNoAccessForItem, errSecMissingEntitlement
+        -128 | -25293 | -25243 | -34018 => Read::Refused,
+        _ => Read::Failed,
+    }
+}
+
 #[cfg(all(target_os = "macos", not(test)))]
 struct Login;
 
@@ -195,14 +207,13 @@ impl Source for Login {
     fn read(&self, key: &str) -> Read {
         match security_framework::passwords::get_generic_password(&Self::service(), key) {
             Ok(b) => Read::Value(String::from_utf8_lossy(&b).into_owned()),
-            Err(e) => match e.code() {
-                -25300 => Read::Missing, // errSecItemNotFound
-                -25308 => Read::Failed,  // errSecInteractionNotAllowed: locked, and no question could be put
-                code => {
-                    tracing::warn!("the keychain didn't give {key}: {code}");
-                    Read::Refused
+            Err(e) => {
+                let why = unreadable(e.code());
+                if !matches!(why, Read::Missing) {
+                    tracing::warn!("the keychain didn't give {key}: {}", e.code());
                 }
-            },
+                why
+            }
         }
     }
     fn write(&self, key: &str, value: &str) -> Result<(), String> {
@@ -417,6 +428,18 @@ mod tests {
         let db = sqlx::sqlite::SqlitePoolOptions::new().max_connections(1).connect("sqlite::memory:").await.unwrap();
         crate::db::MIGRATOR.run(&db).await.unwrap();
         db
+    }
+
+    #[test]
+    fn only_a_no_counts_as_refused() {
+        assert!(matches!(unreadable(-25300), Read::Missing));
+        for code in [-128, -25293, -25243, -34018] {
+            assert!(matches!(unreadable(code), Read::Refused), "{code}");
+        }
+        // Locked with nobody to ask, not available, no such keychain, a parameter, an I/O error, the service gone.
+        for code in [-25308, -25291, -25294, -50, -36, -67585, -26276] {
+            assert!(matches!(unreadable(code), Read::Failed), "{code}");
+        }
     }
 
     async fn why(db: &SqlitePool, key: &str) -> String {

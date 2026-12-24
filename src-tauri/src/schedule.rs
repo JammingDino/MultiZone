@@ -10,7 +10,7 @@
 
 use crate::commands::now_ts;
 use crate::error::{AppError, AppResult};
-use chrono::{DateTime, Datelike, Duration, Local, NaiveDate, NaiveTime, TimeZone};
+use chrono::{DateTime, Datelike, Duration, Local, NaiveDateTime, NaiveTime, TimeZone};
 use serde::{Deserialize, Serialize};
 use serde_json::json;
 use sqlx::SqlitePool;
@@ -87,10 +87,10 @@ fn parse_time(s: &str) -> Option<NaiveTime> {
     NaiveTime::parse_from_str(s.trim(), "%H:%M").ok()
 }
 
-fn at_local(date: NaiveDate, time: NaiveTime) -> Option<DateTime<Local>> {
+/// A wall-clock time on this computer. None only for one no calendar has.
+pub(crate) fn at_local(at: NaiveDateTime) -> Option<DateTime<Local>> {
     // `earliest` resolves the hour a DST change repeats; a time in the hour it
     // skips runs an hour later, as a clock on the wall would have it, not a day later.
-    let at = date.and_time(time);
     Local.from_local_datetime(&at).earliest().or_else(|| Local.from_local_datetime(&(at + Duration::hours(1))).earliest())
 }
 
@@ -115,7 +115,7 @@ pub fn next_after(
                 let date = after.date_naive() + Duration::days(d);
                 let day_ok = repeat == "daily"
                     || weekdays.contains(&date.weekday().num_days_from_sunday());
-                at_local(date, time).filter(|t| day_ok && *t > after).map(|t| t.timestamp_millis())
+                at_local(date.and_time(time)).filter(|t| day_ok && *t > after).map(|t| t.timestamp_millis())
             })
         }
         _ => None,

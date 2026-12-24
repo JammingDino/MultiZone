@@ -830,6 +830,7 @@ async fn search(db: &SqlitePool, run: &ResearchRun, args: &Value) -> AppResult<S
     let query = args.get("query").and_then(Value::as_str).unwrap_or("").trim().to_string();
     let raw = crate::tools::smart_search::run(db, args).await?;
     let v: Value = serde_json::from_str(&raw).unwrap_or(Value::Null);
+    let failed = v.get("error").is_some_and(|e| !e.is_null());
     let read: Vec<Value> = ResearchRun::list(&run.sources);
     let hits: Vec<Value> = v
         .get("results")
@@ -848,10 +849,16 @@ async fn search(db: &SqlitePool, run: &ResearchRun, args: &Value) -> AppResult<S
         })
         .unwrap_or_default();
     note_hits(&run.id, hits.iter().filter(|h| h.get("read_as").is_none()).filter_map(|h| h["url"].as_str()));
-    record_search(db, run, &b, &query).await?;
+    // As a failed page read, a search no engine answered is free.
+    let budget = if failed && hits.is_empty() {
+        format!("{} (the failed search was not charged)", run.budget().line())
+    } else {
+        record_search(db, run, &b, &query).await?;
+        b.line()
+    };
     // `hits`, not `results`: these carry no citation number, and the window's
     // citation list reads `results`.
-    let mut out = json!({ "query": query, "hits": hits, "budget": b.line() });
+    let mut out = json!({ "query": query, "hits": hits, "budget": budget });
     // The engines' own reasons go with it: the error says "reasons per engine follow".
     for k in ["error", "note", "web_search", "for_the_user", "engine_failures", "partial_engine_failures"] {
         if let Some(e) = v.get(k) {
@@ -1341,6 +1348,17 @@ mod tests {
             unfinished(&db, "c1").await.unwrap(),
             "**What it had noted**\n\n- It is blue. [1]\n- Unsure why.\n\n**Sources**\n\n- [1] [A](https://a.org/)"
         );
+    }
+
+    #[tokio::test]
+    async fn a_search_that_did_not_work_costs_nothing() {
+        let db = pool().await;
+        sqlx::query("INSERT INTO research_runs (id, chat_id, question, status, max_searches, max_fetches, created_at, updated_at) VALUES ('rf', 'c1', 'q', 'running', 2, 1, 0, 0)")
+            .execute(&db).await.unwrap();
+        let run = get(&db, "rf").await.unwrap();
+        let out = search(&db, &run, &json!({})).await.unwrap();
+        assert!(out.contains("\"error\"") && out.contains("not charged"), "{out}");
+        assert_eq!(get(&db, "rf").await.unwrap().searches, 0);
     }
 
     #[tokio::test]

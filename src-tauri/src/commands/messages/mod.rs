@@ -1526,8 +1526,10 @@ pub async fn run_send_entry(
         }
         return Err(e);
     }
-    // A new message replaces a wait for the usage limit to reset (0.23.0).
-    crate::limit_resume::cancel(&ctx.db, sink.app(), chat_id).await;
+    // A new message replaces a wait for the usage limit to reset (0.23.0). The wait's own continue ends it once saved.
+    if ov.limit_attempt == 0 {
+        crate::limit_resume::cancel(&ctx.db, sink.app(), chat_id).await;
+    }
     // The one-shot zone/model override belongs to the message it was set for.
     // A queued follow-up is a plain user turn against the chat's own zone.
     let mut ov = ov.from_caller();
@@ -1874,13 +1876,19 @@ async fn run_send(
     }
 
     sink.emit(chat_id, StreamPayload::UserMessageSaved { message: &user_msg });
+    if ov.limit_attempt > 0 {
+        crate::limit_resume::changed(sink.app(), chat_id);
+    }
 
     run_turn(ctx, sink, chat_id, ov, cancel).await;
     Ok(())
 }
 
-/// Remember a sent message by its sender's id. A phone offers one it holds for 30 days (`unsentStore.ts`).
+/// A usage-limit continue ends its wait here. Remember a sent message by its sender's id. A phone offers one it holds for 30 days (`unsentStore.ts`).
 async fn note_sent(db: &mut sqlx::SqliteConnection, chat_id: &str, ov: &TurnOverride) -> AppResult<()> {
+    if ov.limit_attempt > 0 {
+        crate::limit_resume::sent(db, chat_id).await?;
+    }
     let Some(id) = &ov.client_id else { return Ok(()) };
     sqlx::query("DELETE FROM sent_ids WHERE sent_at < ?1").bind(now_ts() - 40 * 24 * 3600_000).execute(&mut *db).await?;
     sqlx::query("INSERT OR IGNORE INTO sent_ids (chat_id, client_id, sent_at) VALUES (?1, ?2, ?3)").bind(chat_id).bind(id).bind(now_ts()).execute(&mut *db).await?;
@@ -7089,6 +7097,13 @@ mod save_sent_tests {
         let ov = TurnOverride { replaces: Some("old".into()), client_id: Some("c2".into()), ..Default::default() };
         assert!(save_sent(&db, "c", &ov, "new2", 40, "[]", false).await.is_err());
         assert!(!sent_before(&db, "c", "c2").await.unwrap());
+        // The wait for a usage limit ends with its continue message saved, not before.
+        crate::limit_resume::record(&db, "c", None, 1, 0).await.unwrap();
+        let ov = TurnOverride { limit_attempt: 1, replaces: Some("old".into()), ..Default::default() };
+        assert!(save_sent(&db, "c", &ov, "go", 50, "[]", false).await.is_err());
+        assert!(crate::limit_resume::get(&db, "c").await.unwrap().is_some());
+        save_sent(&db, "c", &TurnOverride { limit_attempt: 1, ..Default::default() }, "go", 50, "[]", false).await.unwrap();
+        assert!(crate::limit_resume::get(&db, "c").await.unwrap().is_none());
         db.close().await;
     }
 }

@@ -50,18 +50,25 @@ fn issue_event(kind: &str, repo: &str, issue: &Value) -> Value {
     })
 }
 
+/// What the bookmark counts by: an issue's number, an event's or a comment's id.
+fn id_of(cfg: &Value, i: &Value) -> i64 {
+    if matches!(cfg["event"].as_str().unwrap_or("issue"), "issue" | "pr") { i["number"].as_i64() } else { i["id"].as_i64() }.unwrap_or(0)
+}
+
 /// What is new in one response: the events to fire (oldest first) and the new
 /// bookmark. `last` is None on the first poll, which fires nothing. Past
 /// `most` the bookmark stays before the rest, for the next poll.
 pub fn extract(cfg: &Value, items: &[Value], last: Option<i64>, most: usize) -> (Vec<(String, Value)>, i64) {
     let event = cfg["event"].as_str().unwrap_or("issue");
     let repo = cfg["repo"].as_str().unwrap_or("");
-    let id_of = |i: &Value| if event == "issue" || event == "pr" { i["number"].as_i64() } else { i["id"].as_i64() }.unwrap_or(0);
+    let id_of = |i: &Value| id_of(cfg, i);
     let newest = items.iter().map(id_of).max().unwrap_or(0).max(last.unwrap_or(0));
     let Some(last) = last else { return (vec![], newest) };
     let (label, word) = (lower(&cfg["label"]), lower(&cfg["word"]));
     let mut fresh: Vec<&Value> = items.iter().filter(|i| id_of(i) > last).collect();
     fresh.sort_by_key(|i| id_of(i));
+    // One made between two pages pushes the last of the first page onto the second.
+    fresh.dedup_by_key(|i| id_of(i));
     let mut out = vec![];
     for i in fresh {
         let is_pr = !i["pull_request"].is_null();
@@ -99,31 +106,42 @@ fn listed(body: Value) -> AppResult<Vec<Value>> {
     }
 }
 
+const PER_PAGE: usize = 100;
+/// shortcut: past 1000 new ones between two checks the oldest are missed, raise it when a repository is that busy.
+const MAX_PAGES: usize = 10;
+
 /// Ask GitHub and say what is new. State keys: `ghPrimed`, `ghLast`.
 pub async fn poll(http: &reqwest::Client, cfg: &Value, token: &str, state: &Value, most: usize) -> AppResult<(Vec<(String, Value)>, Value)> {
     let repo = cfg["repo"].as_str().unwrap_or("");
     let path = match cfg["event"].as_str().unwrap_or("issue") {
-        "label" => "issues/events?per_page=50",
-        "comment" => "issues/comments?sort=created&direction=desc&per_page=50",
-        _ => "issues?state=all&sort=created&direction=desc&per_page=50",
+        "label" => "issues/events?",
+        "comment" => "issues/comments?sort=created&direction=desc&",
+        _ => "issues?state=all&sort=created&direction=desc&",
     };
-    let resp = http
-        .get(format!("{}/repos/{repo}/{path}", base()))
-        .bearer_auth(token)
-        .header("Accept", "application/vnd.github+json")
-        .header("X-GitHub-Api-Version", "2022-11-28")
-        .header("User-Agent", "MultiZone")
-        .send()
-        .await
-        .map_err(|e| AppError::Other(format!("GitHub didn't answer: {e}")))?;
-    let status = resp.status();
-    let body: Value = resp.json().await.unwrap_or(Value::Null);
-    if !status.is_success() {
-        let msg = body["message"].as_str().unwrap_or("");
-        return Err(AppError::Other(format!("GitHub said {status} for {repo}{}{msg}", if msg.is_empty() { "" } else { ": " })));
-    }
-    let items = listed(body)?;
     let last = (state["ghPrimed"].as_bool() == Some(true)).then(|| state["ghLast"].as_i64().unwrap_or(0));
+    let mut items = vec![];
+    for page in 1..=MAX_PAGES {
+        let resp = http
+            .get(format!("{}/repos/{repo}/{path}per_page={PER_PAGE}&page={page}", base()))
+            .bearer_auth(token)
+            .header("Accept", "application/vnd.github+json")
+            .header("X-GitHub-Api-Version", "2022-11-28")
+            .header("User-Agent", "MultiZone")
+            .send()
+            .await
+            .map_err(|e| AppError::Other(format!("GitHub didn't answer: {e}")))?;
+        let status = resp.status();
+        let body: Value = resp.json().await.unwrap_or(Value::Null);
+        if !status.is_success() {
+            let msg = body["message"].as_str().unwrap_or("");
+            return Err(AppError::Other(format!("GitHub said {status} for {repo}{}{msg}", if msg.is_empty() { "" } else { ": " })));
+        }
+        let got = listed(body)?;
+        // Newest first: the first check needs one page, a later one goes back to what it has seen.
+        let more = got.len() == PER_PAGE && last.is_some_and(|l| got.iter().all(|i| id_of(cfg, i) > l));
+        items.extend(got);
+        if !more { break }
+    }
     let (events, newest) = extract(cfg, &items, last, most);
     Ok((events, json!({ "ghPrimed": true, "ghLast": newest })))
 }
@@ -282,6 +300,22 @@ mod tests {
         assert_eq!((events[0].1["title"].clone(), events[0].1["body"].clone()), (json!("Login is broken"), json!("Steps: open the app")));
         assert!(poll(&http, &cfg, "ghtoken", &state, 9).await.unwrap().0.is_empty());
         assert!(poll(&http, &cfg, "wrong", &state, 9).await.unwrap_err().to_string().contains("401"));
+        // More than one page between two checks: every one fires, oldest first, over as many checks as it takes.
+        let busy: crate::triggers::fakes::Fake = Default::default();
+        crate::triggers::fakes::add_issue(&busy, "Old", "", false);
+        let two = crate::triggers::fakes::serve_github(busy.clone(), 0).await;
+        std::env::set_var("MULTIZONE_GITHUB_BASE", &two);
+        let (_, mut seen) = poll(&http, &cfg, "ghtoken", &json!({}), 20).await.unwrap();
+        (0..230).for_each(|i| { crate::triggers::fakes::add_issue(&busy, &format!("n{i}"), "", false); });
+        let mut titles = vec![];
+        loop {
+            let (events, state) = poll(&http, &cfg, "ghtoken", &seen, 20).await.unwrap();
+            if events.is_empty() { break }
+            titles.extend(events.iter().map(|e| e.1["title"].as_str().unwrap().to_string()));
+            seen = state;
+        }
+        assert_eq!(titles, (0..230).map(|i| format!("n{i}")).collect::<Vec<_>>());
+        std::env::set_var("MULTIZONE_GITHUB_BASE", &url);
 
         // Acting: only with the user's approval of exactly that call, with the watching automation's token.
         std::env::set_var("MULTIZONE_SECRETS", "db");

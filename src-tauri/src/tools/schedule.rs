@@ -77,7 +77,7 @@ fn parse_local(s: &str) -> Option<i64> {
     ["%Y-%m-%d %H:%M", "%Y-%m-%dT%H:%M", "%Y-%m-%d %H:%M:%S", "%Y-%m-%dT%H:%M:%S"]
         .iter()
         .find_map(|f| NaiveDateTime::parse_from_str(s, f).ok())
-        .and_then(|n| Local.from_local_datetime(&n).earliest())
+        .and_then(schedule::at_local)
         .map(|t| t.timestamp_millis())
 }
 
