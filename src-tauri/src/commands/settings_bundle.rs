@@ -221,6 +221,7 @@ pub async fn build(db: &SqlitePool, sel: &ExportSelection, app_version: Option<S
         .filter(|z| picked(&z.id, &sel.zone_ids))
         .map(|z| {
             note(z.provider_id.as_deref());
+            note(crate::tools::lead::setting(&z.tool_config).and_then(|l| l.provider_id).as_deref());
             let mut v = serde_json::to_value(z).unwrap_or_default();
             if let Some(m) = v.as_object_mut() {
                 m.remove("createdAt");
@@ -248,7 +249,11 @@ pub async fn build(db: &SqlitePool, sel: &ExportSelection, app_version: Option<S
         let s = settings.as_ref();
         note(s.and_then(|s| s.get("sttProviderId")).and_then(Value::as_str));
         note(s.and_then(|s| s.get("ttsProviderId")).and_then(Value::as_str));
-        without_local(s)
+        let mut s = without_local(s);
+        if !sel.include_secrets {
+            s.remove(GOOGLE_CLIENT);
+        }
+        s
     } else {
         Map::new()
     };
@@ -504,6 +509,9 @@ pub fn plan_against(bundle: &Value, local: &Local) -> ImportPlan {
                 unresolved_provider_zones.push(name_of(&row.item));
             }
         }
+        if let Some(p) = str_in(&row.item, "toolConfig").and_then(crate::tools::lead::setting).and_then(|l| l.provider_id) {
+            resolve(&p);
+        }
     }
     let settings = bundle.get("appSettings").cloned().unwrap_or(json!({}));
     for k in ["sttProviderId", "ttsProviderId"] {
@@ -545,6 +553,85 @@ pub struct ImportResult {
     pub skipped: usize,
     pub failures: Vec<String>,
     pub unresolved_providers: Vec<String>,
+}
+
+fn str_in<'a>(v: &'a Value, k: &str) -> Option<&'a str> {
+    v.get(k).and_then(Value::as_str)
+}
+
+/// The provider here that a file's `id` becomes. One that is not here after the provider pass (`live`) is dropped and reported.
+fn map_provider(plan: &ImportPlan, live: &HashSet<String>, id: Option<&str>, what: String, r: &mut ImportResult) -> Option<String> {
+    let id = id.filter(|i| !i.is_empty())?;
+    let mapped = plan.provider_id_map.get(id).cloned().unwrap_or_else(|| id.to_string());
+    if live.contains(&mapped) {
+        return Some(mapped);
+    }
+    if !r.unresolved_providers.contains(&what) {
+        r.unresolved_providers.push(what);
+    }
+    None
+}
+
+/// The plan's zones, with the providers, MCP servers and fallback zones they name turned into the ones here.
+async fn write_zones(db: &SqlitePool, plan: &ImportPlan, live: &HashSet<String>, r: &mut ImportResult) -> AppResult<()> {
+    // Servers matched by name: a zone's tools and refusals name them by id.
+    let short = crate::mcp::short_id;
+    let shorts: HashMap<String, String> =
+        plan.mcp_servers.iter().map(|m| (short(&id_of(&m.item)), short(&m.target_id))).filter(|(was, now)| !was.is_empty() && was != now).collect();
+    let ids: Vec<(String, String)> = plan.mcp_servers.iter().filter(|m| shorts.contains_key(&short(&id_of(&m.item)))).map(|m| (id_of(&m.item), m.target_id.clone())).chain(shorts.clone()).collect();
+    let mut fallbacks = Vec::new();
+    for row in plan.zones.iter().filter(|r| r.disposition != "skip") {
+        let (mut z, label) = (row.item.clone(), format!("zone \"{}\"", name_of(&row.item)));
+        z["providerId"] = json!(map_provider(plan, live, str_in(&z, "providerId"), name_of(&z), r));
+        let mut config = str_in(&z, "toolConfig").unwrap_or("{}").to_string();
+        if let Some(lead) = crate::tools::lead::setting(&config).and_then(|l| l.provider_id) {
+            let here = map_provider(plan, live, Some(&lead), format!("{}: its lead", name_of(&z)), r);
+            let mut cfg: Value = serde_json::from_str(&config).unwrap_or_default();
+            match here {
+                Some(p) => cfg["lead"]["providerId"] = json!(p),
+                None => { cfg.as_object_mut().map(|m| m.remove("lead")); }
+            }
+            config = cfg.to_string();
+        }
+        // Which secrets a zone may use is ticked here, never by a file.
+        z["toolConfig"] = json!(crate::secrets::keep_zone_list(db, &row.target_id, Some(&config)).await?);
+        for k in ["toolsEnabled", "toolConfig", "approvals"] {
+            if let Some(t) = str_in(&z, k) {
+                let mut t = super::packs::remap_mcp(t, &shorts);
+                if k == "approvals" {
+                    // `mcpDeny` holds "<id>" or "<id>@<pin>".
+                    t = ids.iter().fold(t, |t, (was, now)| t.replace(&format!("\"{was}\""), &format!("\"{now}\"")).replace(&format!("\"{was}@"), &format!("\"{now}@")));
+                }
+                z[k] = json!(t);
+            }
+        }
+        // A fallback can be a zone further down the file: those are set once all are in.
+        let fallback = str_in(&z, "fallbackZoneId").filter(|f| !f.is_empty()).map(|f| plan.zone_id_map.get(f).map_or(f, String::as_str).to_string());
+        let there: bool = sqlx::query_scalar("SELECT EXISTS(SELECT 1 FROM zones WHERE id = ?1)").bind(&fallback).fetch_one(db).await?;
+        z["fallbackZoneId"] = json!(fallback.as_ref().filter(|_| there));
+        let out = match from::<crate::commands::zones::ZoneInput>(z) {
+            Ok(input) => crate::commands::zones::upsert_zone_in(db, input).await,
+            Err(e) => Err(e),
+        };
+        match out {
+            Ok(zone) => {
+                r.zones += 1;
+                fallbacks.extend(fallback.filter(|_| !there).map(|f| (zone.id, f, label)));
+            }
+            Err(e) => r.failures.push(format!("{label}: {e}")),
+        }
+    }
+    for (zone, fallback, label) in fallbacks {
+        let set = sqlx::query("UPDATE zones SET fallback_zone_id = ?1, updated_at = updated_at + 1 WHERE id = ?2 AND id <> ?1 AND EXISTS(SELECT 1 FROM zones WHERE id = ?1)")
+            .bind(fallback)
+            .bind(zone)
+            .execute(db)
+            .await?;
+        if set.rows_affected() == 0 {
+            r.failures.push(format!("{label}: came in without its fallback zone, which is not here"));
+        }
+    }
+    Ok(())
 }
 
 fn from<T: serde::de::DeserializeOwned>(v: Value) -> AppResult<T> {
@@ -598,31 +685,7 @@ pub async fn apply(app: &AppHandle, bundle: &Value) -> AppResult<ImportResult> {
             Err(e) => r.failures.push(format!("{}: {e}", label("provider", &row.item))),
         }
     }
-    // A reference to a provider that is not here after that pass is dropped and reported.
-    let map_provider = |id: Option<&str>, what: String, r: &mut ImportResult| -> Option<String> {
-        let id = id.filter(|i| !i.is_empty())?;
-        let mapped = plan.provider_id_map.get(id).cloned().unwrap_or_else(|| id.to_string());
-        if live.contains(&mapped) {
-            return Some(mapped);
-        }
-        if !r.unresolved_providers.contains(&what) {
-            r.unresolved_providers.push(what);
-        }
-        None
-    };
-    for row in plan.zones.iter().filter(|r| r.disposition != "skip") {
-        let mut z = row.item.clone();
-        z["providerId"] = json!(map_provider(z.get("providerId").and_then(Value::as_str), name_of(&z), &mut r));
-        // Which secrets a zone may use is ticked here, never by a file.
-        z["toolConfig"] = json!(crate::secrets::keep_zone_list(&db, &row.target_id, z.get("toolConfig").and_then(Value::as_str)).await?);
-        match from::<crate::commands::zones::ZoneInput>(z) {
-            Ok(input) => match crate::commands::zones::upsert_zone_in(&db, input).await {
-                Ok(_) => r.zones += 1,
-                Err(e) => r.failures.push(format!("{}: {e}", label("zone", &row.item))),
-            },
-            Err(e) => r.failures.push(format!("{}: {e}", label("zone", &row.item))),
-        }
-    }
+    write_zones(&db, &plan, &live, &mut r).await?;
     for row in plan.skills.iter().filter(|r| r.disposition != "skip") {
         let out = match from(row.item.clone()) {
             Ok(input) => crate::commands::skills::upsert_skill_in(&db, input).await.map(|_| ()),
@@ -688,7 +751,7 @@ pub async fn apply(app: &AppHandle, bundle: &Value) -> AppResult<ImportResult> {
         }
         for (k, what) in [("sttProviderId", "dictation provider"), ("ttsProviderId", "speech provider")] {
             if let Some(id) = s.get(k).and_then(Value::as_str).map(str::to_string) {
-                s.insert(k.into(), json!(map_provider(Some(&id), what.into(), &mut r)));
+                s.insert(k.into(), json!(map_provider(&plan, &live, Some(&id), what.into(), &mut r)));
             }
         }
         if let Err(e) = crate::commands::settings::patch_setting(app.clone(), app.state(), "app_settings".into(), s).await {
@@ -697,7 +760,7 @@ pub async fn apply(app: &AppHandle, bundle: &Value) -> AppResult<ImportResult> {
         // Files before 0.23.3 carry none: the knowledge base keeps its own.
         if let Some(kb) = bundle.get("knowledge").filter(|k| k.is_object()) {
             let model = kb.get("embeddingModel").and_then(Value::as_str).map(str::to_string);
-            let provider = map_provider(kb.get("providerId").and_then(Value::as_str), "knowledge base embedding".into(), &mut r);
+            let provider = map_provider(&plan, &live, str_in(kb, "providerId"), "knowledge base embedding".into(), &mut r);
             if provider.is_some() && model.is_some() {
                 let here: Option<(Option<String>, Option<String>)> =
                     sqlx::query_as("SELECT kb_provider_id, kb_embedding_model FROM projects WHERE id = ?1")
@@ -796,6 +859,47 @@ mod tests {
         assert_eq!((with["includesSecrets"].clone(), with["providers"][0]["apiKey"].clone()), (json!(true), json!("sk-secret")));
         // The API token is this machine's, keys or not.
         assert!(with["appSettings"].get("apiToken").is_none());
+    }
+
+    #[tokio::test]
+    async fn an_export_without_keys_leaves_the_google_client_out() {
+        let db = db().await;
+        sqlx::query("UPDATE settings SET value = ?1 WHERE key = 'app_settings'").bind(json!({ "googleOAuthClient": "{\"installed\":{\"client_secret\":\"x\"}}", "fontSize": 15 }).to_string()).execute(&db).await.unwrap();
+        let without = build(&db, &ExportSelection::default(), None).await.unwrap();
+        assert_eq!(without["appSettings"], json!({ "fontSize": 15 }));
+        let with = build(&db, &ExportSelection { include_secrets: true, ..Default::default() }, None).await.unwrap();
+        assert!(with["appSettings"].get(GOOGLE_CLIENT).is_some());
+    }
+
+    /// Zones come in by name order, so a fallback is often one further down, and what a zone names can have another id here.
+    #[tokio::test]
+    async fn a_zones_fallback_lead_and_mcp_tools_are_the_ones_here() {
+        let db = db().await;
+        sqlx::query("PRAGMA foreign_keys = ON").execute(&db).await.unwrap();
+        sqlx::query("INSERT INTO zones (id, name, model, created_at, updated_at) VALUES ('here-w', 'Writer', 'm', 0, 0)").execute(&db).await.unwrap();
+        let zone = |id: &str, name: &str, fallback: Value, cfg: Value| json!({ "id": id, "name": name, "model": "m", "fallbackZoneId": fallback, "toolConfig": cfg.to_string(),
+            "toolsEnabled": "[\"date_time\",\"mcp__aaaabbbb__find\"]", "approvals": "{\"mcpDeny\":[\"aaaabbbb-1\"]}" });
+        let bundle = parse(json!({ "kind": BUNDLE_KIND, "version": 2,
+            "mcpServers": [{ "id": "aaaabbbb-1", "name": "hosted", "transport": "http" }],
+            "providerNames": { "other": "OpenAI" },
+            "zones": [
+                zone("a", "Alpha", json!("z"), json!({ "lead": { "providerId": "other", "model": "big" } })),
+                zone("b", "Beta", json!("w"), json!({ "lead": { "providerId": "gone" }, "read_only": true })),
+                zone("c", "Gamma", json!("nowhere"), json!({})),
+                { "id": "w", "name": "Writer", "model": "m" },
+                zone("z", "Zed", Value::Null, json!({})),
+            ] })).unwrap();
+        let plan = plan_against(&bundle, &read_local(&db).await.unwrap());
+        let mut r = ImportResult::default();
+        write_zones(&db, &plan, &HashSet::from(["p1".to_string()]), &mut r).await.unwrap();
+        assert_eq!((r.zones, r.failures.as_slice()), (4, &["zone \"Gamma\": came in without its fallback zone, which is not here".to_string()][..]));
+        assert_eq!(r.unresolved_providers, ["Beta: its lead"]);
+        let rows: Vec<(String, Option<String>, String, String, String)> =
+            sqlx::query_as("SELECT id, fallback_zone_id, tool_config, tools_enabled, approvals FROM zones WHERE id IN ('a', 'b', 'c') ORDER BY id").fetch_all(&db).await.unwrap();
+        assert_eq!(rows.iter().map(|z| z.1.as_deref()).collect::<Vec<_>>(), [Some("z"), Some("here-w"), None]);
+        assert_eq!(serde_json::from_str::<Value>(&rows[0].2).unwrap(), json!({ "lead": { "providerId": "p1", "model": "big" } }));
+        assert_eq!(rows[1].2, r#"{"read_only":true}"#);
+        assert_eq!((rows[0].3.as_str(), rows[0].4.as_str()), (r#"["date_time","mcp__m1__find"]"#, r#"{"mcpDeny":["m1"]}"#));
     }
 
     #[tokio::test]
