@@ -1710,15 +1710,25 @@ mod tests {
         add("branch", None, "↳ Candidate 2: y (branch)", Some("/c/2")).await;
         add("mine", None, "↳ Candidate 3: a chat the user named so", None).await;
         add("my-branch", Some("lead"), "A branch of a chat with its own folder", Some("/w")).await;
-        add("of-cand", Some("cand"), "A branch of a candidate", None).await;
-        sqlx::query("UPDATE chats SET lock_kind = 'chat', lock_hash = 'h' WHERE id = 'lead'").execute(&db).await.unwrap();
         let mut gone = delete_chats_of(&db, "lead").await;
         gone.sort();
         assert_eq!(gone, ["cand", "rev"]);
         assert_eq!(delete_orphaned_chats(&db).await, ["old"]);
         let left: Vec<String> = sqlx::query_scalar("SELECT id FROM chats ORDER BY id").fetch_all(&db).await.unwrap();
         assert!(["agent", "mine", "lead", "my-branch"].iter().all(|id| left.contains(&id.to_string())), "{left:?}");
-        assert_eq!(crate::chat_lock::lock_root(&db, "of-cand").await.unwrap().as_deref(), Some("of-cand"), "its lock came with it");
+    }
+    #[tokio::test]
+    async fn a_branch_of_a_deleted_candidate_keeps_its_lock() {
+        let db = pool().await;
+        sqlx::raw_sql(
+            "INSERT INTO zones (id, name, model, created_at, updated_at) VALUES ('z', 'z', 'm', 0, 0);
+             UPDATE chats SET lock_kind = 'chat', lock_hash = 'h' WHERE id = 'lead';
+             INSERT INTO chats (id, title, parent_chat_id, work_dir, initiated_by_zone_id, created_at, updated_at) VALUES ('cand', 't', 'lead', '/c/1', 'z', 0, 0);
+             INSERT INTO chats (id, title, parent_chat_id, created_at, updated_at) VALUES ('of-cand', 't', 'cand', 0, 0)",
+        )
+        .execute(&db).await.unwrap();
+        assert_eq!(delete_chats_of(&db, "lead").await, ["cand"]);
+        assert_eq!(crate::chat_lock::lock_root(&db, "of-cand").await.unwrap().as_deref(), Some("of-cand"));
     }
     #[tokio::test]
     async fn a_run_the_app_closed_on_ends_at_the_next_start_and_its_copies_go() {

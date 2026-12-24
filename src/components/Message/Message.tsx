@@ -124,6 +124,7 @@ function TextBlockView({
 }
 
 function parseParts(json: string): ContentPart[] {
+  if (json.startsWith("mzenc:v1:")) return [{ type: "text", text: "*This message couldn't be decrypted.*" }]; // kept as it is (chat_lock/seal.rs)
   try {
     const arr = JSON.parse(json);
     if (Array.isArray(arr)) return arr;

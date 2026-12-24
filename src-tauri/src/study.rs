@@ -1971,6 +1971,27 @@ mod tests {
         assert!(get_set(&db, &deck.set.id).await.is_ok());
     }
 
+    /// Marking a card or answering a question hands back its words, so it waits for the lock as the set does.
+    #[tokio::test]
+    async fn a_locked_chats_cards_and_questions_are_not_answered_until_it_is_opened() {
+        let db = pool().await;
+        let chat = "study-locked-answers";
+        sqlx::query("INSERT INTO chats (id, title, project_id, lock_kind, created_at, updated_at) VALUES (?1, 't', 'p', 'app', 0, 0)")
+            .bind(chat).execute(&db).await.unwrap();
+        let deck = create_deck(&db, "p", None, "Deck", &[NewCard { front: "Q".into(), back: "A".into(), source: None }]).await.unwrap();
+        sqlx::query("UPDATE study_sets SET chat_id = ?1").bind(chat).execute(&db).await.unwrap();
+        sqlx::query("INSERT INTO study_questions (id, set_id, project_id, ordinal, question, options, answer_index, explanation, created_at) VALUES ('q', ?1, 'p', 0, 'Q', '[]', 0, 'why', 0)")
+            .bind(&deck.set.id).execute(&db).await.unwrap();
+        let marks = || async { sqlx::query_scalar::<_, i64>("SELECT (SELECT COUNT(*) FROM study_attempts) + (SELECT COUNT(*) FROM study_cards WHERE last_reviewed_at IS NOT NULL)").fetch_one(&db).await.unwrap() };
+        assert!(review_card(&db, &deck.cards[0].id, Grade::Good).await.is_err());
+        assert!(answer_question(&db, "q", 0).await.is_err());
+        assert_eq!(marks().await, 0, "and nothing is marked");
+        crate::chat_lock::tests_support::open_session(chat);
+        assert_eq!(review_card(&db, &deck.cards[0].id, Grade::Good).await.unwrap().back, "A");
+        assert_eq!(answer_question(&db, "q", 0).await.unwrap().explanation.as_deref(), Some("why"));
+        assert_eq!(marks().await, 2);
+    }
+
     /// The screen locks, and the chat with it, while its turn goes on: what the turn makes is handed back to it,
     /// not called missing, or it makes the same set again.
     #[tokio::test]

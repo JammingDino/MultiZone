@@ -2662,6 +2662,20 @@ mod tests {
         assert_eq!(ids(&p, "SELECT id FROM chats").await, ["k", "k2"], "and the rest goes on");
     }
 
+    /// A chat encrypted after the page was begun: what is encrypted stays here, the rest goes.
+    #[tokio::test]
+    async fn an_encrypted_value_is_never_sent() {
+        let c = pool().await;
+        chat(&c, "free", 1).await;
+        msg(&c, "plain", "free", 1).await;
+        msg(&c, "shut", "free", 2).await;
+        sqlx::query("UPDATE messages SET content = 'mzenc:v1:AAAA' WHERE id = 'shut'").execute(&c).await.unwrap();
+        let page = changes(&c, 0, None, PAGE).await.unwrap();
+        let sent: Vec<&str> = page.changes.iter().filter(|c| c.tbl == "messages").map(|c| c.id.as_str()).collect();
+        assert_eq!(sent, ["plain"], "nor is it sent as deleted");
+        assert!(!serde_json::to_string(&page).unwrap().contains("mzenc"));
+    }
+
     #[tokio::test]
     async fn a_page_of_big_boards_is_cut_short_and_nothing_is_left_out() {
         let c = pool().await;

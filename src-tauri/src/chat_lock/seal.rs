@@ -569,11 +569,21 @@ pub async fn seal_root(db: &SqlitePool, root: &str, same_key: &[&String]) -> App
     Ok(())
 }
 
-/// Decrypt everything of `root`'s that `secret` opens. Returns how many values
-/// would not open (left as they are, so nothing is lost by trying).
-pub async fn unseal_root(db: &SqlitePool, root: &str, secret: &Key) -> AppResult<usize> {
+/// What [`unseal_root`] left encrypted.
+#[derive(Clone, Copy, Default)]
+pub struct Left {
+    /// Values its own key does not open: damaged, or from a key that is gone. Nothing will ever open them.
+    pub unreadable: usize,
+    /// A file could not be read or written just now (a full disk): the key still opens it, so the key must stay.
+    pub stuck: bool,
+}
+
+/// Decrypt everything of `root`'s that `secret` opens; what does not open is
+/// left as it is, so nothing is lost by trying.
+pub async fn unseal_root(db: &SqlitePool, root: &str, secret: &Key) -> AppResult<Left> {
     let mut o = Opener::new(secret);
     let mut failures = 0;
+    let mut stuck = false;
 
     let paths: Vec<String> =
         sqlx::query_scalar(&format!("{MEMBERS} SELECT DISTINCT a.storage_path FROM attachments a WHERE {}", mine("a")))
@@ -581,15 +591,14 @@ pub async fn unseal_root(db: &SqlitePool, root: &str, secret: &Key) -> AppResult
             .fetch_all(db)
             .await?;
     for f in paths.iter().flat_map(|p| files_at(p)).chain(kept_outputs(db, root).await?) {
-        let Ok(data) = std::fs::read(&f) else {
-            failures += 1;
-            continue;
-        };
-        if let Some(blob) = data.strip_prefix(FILE_MAGIC) {
-            match o.open_bytes(blob).map(|plain| replace(&f, &plain)) {
-                Some(Ok(())) => {}
-                _ => failures += 1,
-            }
+        let done = std::fs::read(&f).and_then(|data| match data.strip_prefix(FILE_MAGIC).map(|blob| o.open_bytes(blob)) {
+            Some(Some(plain)) => replace(&f, &plain),
+            Some(None) => Ok(failures += 1),
+            None => Ok(()),
+        });
+        if let Err(e) = done {
+            tracing::warn!("chat lock: could not decrypt {}: {e}", f.display());
+            stuck = true;
         }
     }
 
@@ -702,7 +711,7 @@ pub async fn unseal_root(db: &SqlitePool, root: &str, secret: &Key) -> AppResult
     if failures > 0 {
         tracing::warn!("chat lock: {failures} encrypted value(s) under {root} did not open with its key; left as they are");
     }
-    Ok(failures)
+    Ok(Left { unreadable: failures, stuck })
 }
 
 /// Whether any of `chat_id`'s data (as a lock root) is encrypted. Its key must

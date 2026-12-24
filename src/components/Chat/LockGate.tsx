@@ -106,12 +106,20 @@ export function watchIdle() {
   });
 }
 
+const couldNotRead = (n: number) => `${n === 1 ? "One part" : `${n} parts`} of this chat couldn't be decrypted and ${n === 1 ? "is" : "are"} kept as ${n === 1 ? "it is" : "they are"}. Everything else is open.`;
+
 /** The pane: the chat itself, or its unlock screen while it is locked. */
 export function LockGate({ chatId, children }: { chatId: string; children: ReactNode }) {
   const chats = useApp((s) => s.chats);
   const unlocked = useChatLocks((s) => s.unlocked);
   const root = lockRoot(chats, chatId);
-  if (!root || unlocked.includes(root)) return <>{children}</>;
+  const unreadable = useChatLocks((s) => (root && s.unreadable?.[root]) || 0);
+  if (!root || unlocked.includes(root)) return (
+    <>
+      {unreadable > 0 && <div role="status" className="border-b border-[var(--color-border)] px-4 py-2 text-xs text-[var(--color-text-muted)]">{couldNotRead(unreadable)}</div>}
+      {children}
+    </>
+  );
   return <UnlockScreen root={root} chatId={chatId} />;
 }
 
@@ -131,6 +139,7 @@ function UnlockScreen({ root, chatId }: { root: string; chatId: string }) {
     try {
       if (await api.unlockChat(root, password)) {
         setUnlocked(root, true);
+        refreshLockStatus(); // whether anything in it could not be decrypted
         // Lists call a locked chat "Locked chat"; fetch them again for its real title.
         void useApp.getState().refreshChats();
       }
@@ -265,6 +274,7 @@ export function RemoveLockDialog({ chatId, onClose }: { chatId: string; onClose:
   const [password, setPassword] = useState("");
   const [error, setError] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
+  const [gone, setGone] = useState<string | null>(null);
 
   async function submit(e: FormEvent) {
     e.preventDefault();
@@ -272,11 +282,12 @@ export function RemoveLockDialog({ chatId, onClose }: { chatId: string; onClose:
     setBusy(true);
     setError(null);
     try {
-      if (await api.removeChatLock(chatId, password)) {
-        setUnlocked(chatId, false);
-        await refreshChats();
-        onClose();
-      } else setError("Wrong password.");
+      const unreadable = await api.removeChatLock(chatId, password);
+      if (unreadable === null) return setError("Wrong password.");
+      setUnlocked(chatId, false);
+      await refreshChats();
+      if (unreadable) setGone(`The lock is off. ${couldNotRead(unreadable)}`);
+      else onClose();
     } catch (err) {
       setError(errorText(err));
     } finally {
@@ -288,15 +299,15 @@ export function RemoveLockDialog({ chatId, onClose }: { chatId: string; onClose:
     <Modal onClose={onClose} header={<ModalTitle>Remove lock</ModalTitle>} size="dialog" className="w-[23.75rem]">
       <form onSubmit={submit}>
         <div className="flex flex-col gap-3 px-5 py-4">
-          <input type="password" autoFocus value={password} onChange={(e) => setPassword(e.target.value)}
-            placeholder="Its password, or the app password" aria-label="Password" className={INPUT} />
+          {gone ? <p role="status" className="text-sm">{gone}</p> : <input type="password" autoFocus value={password} onChange={(e) => setPassword(e.target.value)}
+            placeholder="Its password, or the app password" aria-label="Password" className={INPUT} />}
           {error && <div className="text-xs text-[var(--color-danger-ink)]">{error}</div>}
         </div>
         <div className="flex justify-end gap-2 border-t border-[var(--color-border)] px-5 py-3">
-          <button type="button" onClick={onClose} className={SECONDARY}>Cancel</button>
-          <button type="submit" disabled={!password || busy} className={`rounded px-3 py-1.5 text-xs ${PRIMARY_ACTION}`}>
+          <button type="button" onClick={onClose} className={SECONDARY}>{gone ? "Close" : "Cancel"}</button>
+          {!gone && <button type="submit" disabled={!password || busy} className={`rounded px-3 py-1.5 text-xs ${PRIMARY_ACTION}`}>
             Remove lock
-          </button>
+          </button>}
         </div>
       </form>
     </Modal>

@@ -919,7 +919,7 @@ export const newestMessages = (chatId: string, last: number) => invoke<Message[]
 // Chat locks (0.20). Hashing and checking happen in Rust; the window only ever
 // sends a password and hears yes or no.
 export const chatLockStatus = () =>
-  invoke<{ appPasswordSet: boolean; unlocked: string[] }>("chat_lock_status");
+  invoke<{ appPasswordSet: boolean; unlocked: string[]; unreadable?: Record<string, number> }>("chat_lock_status");
 /** With `password`, a per-chat lock; without, the app password. */
 export const lockChat = (chatId: string, password?: string) =>
   invoke<void>("lock_chat", { chatId, password: password ?? null });
@@ -929,7 +929,7 @@ export const relockChat = (chatId: string) => invoke<void>("relock_chat", { chat
 /** Keep this screen's unlocks open (the person is here), or close them all (`idle`). */
 export const chatLockActivity = (idle: boolean) => invoke<void>("chat_lock_activity", { idle });
 export const removeChatLock = (chatId: string, password: string) =>
-  invoke<boolean>("remove_chat_lock", { chatId, password });
+  invoke<number | null>("remove_chat_lock", { chatId, password });
 /** Set (`current` null), change, or remove (`next` null) the app password. */
 export const setAppLockPassword = (current: string | null, next: string | null) =>
   invoke<void>("set_app_lock_password", { current, new: next });

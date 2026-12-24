@@ -697,11 +697,15 @@ pub async fn ensure_open(db: &SqlitePool, chat_id: &str) -> AppResult<()> {
 /// The same for a row reached by its own id (a review, a run's candidate, a step's picture): refused while the chat it
 /// belongs to is closed to the caller, as that chat's own routes are. A row that isn't there is its reader's to report.
 pub async fn ensure_row_open(db: &SqlitePool, table: &'static str, id: &str) -> AppResult<()> {
-    let chat: Option<String> = sqlx::query_scalar(&format!("SELECT chat_id FROM {table} WHERE id = ?1")).bind(id).fetch_optional(db).await?;
-    match chat {
+    match chat_of(db, table, id).await? {
         Some(chat) => ensure_open(db, &chat).await,
         None => Ok(()),
     }
+}
+
+/// The chat a row belongs to.
+pub async fn chat_of(db: &SqlitePool, table: &'static str, id: &str) -> Result<Option<String>, sqlx::Error> {
+    sqlx::query_scalar(&format!("SELECT chat_id FROM {table} WHERE id = ?1")).bind(id).fetch_optional(db).await
 }
 
 /// For a tool or job reaching into `target` from `from` (a chat's turn, or
@@ -846,10 +850,27 @@ async fn key_root(
     Ok(secret)
 }
 
+/// What each lock root's last decrypting left encrypted. A root is open only after one, so this says why.
+fn left<T>(f: impl FnOnce(&mut HashMap<String, seal::Left>) -> T) -> T {
+    static L: OnceLock<Mutex<HashMap<String, seal::Left>>> = OnceLock::new();
+    f(&mut L.get_or_init(Default::default).lock().unwrap_or_else(|p| p.into_inner()))
+}
+
+async fn unseal(db: &SqlitePool, root: &str, key: &seal::Key) -> AppResult<seal::Left> {
+    let now = seal::unseal_root(db, root, key).await?;
+    left(|l| l.insert(root.to_string(), now));
+    Ok(now)
+}
+
 /// Before a chat's lock or key changes: nothing under it may still be
-/// encrypted under the key it has now (or under the lock above it).
+/// encrypted that the key it has now (or the lock above it) opens. What no key
+/// opens is no reason to refuse: it stays as it is under any lock.
 async fn ensure_rekeyable(db: &SqlitePool, chat_id: &str) -> AppResult<()> {
-    if seal::has_sealed(db, chat_id).await? {
+    let waits = match lock_root(db, chat_id).await? {
+        Some(root) => !sessions(|s| s.open_anywhere(&root, Instant::now(), backstop())) || left(|l| l.get(&root).is_none_or(|l| l.stuck)),
+        None => false,
+    };
+    if waits && seal::has_sealed(db, chat_id).await? {
         return Err(AppError::Invalid(
             "part of this chat is still encrypted (it did not all decrypt when it was opened); its lock can't change until it does".into(),
         ));
@@ -985,13 +1006,16 @@ pub struct LockStatus {
     /// Lock roots the caller has open — the window's, or this device's — so a
     /// reloaded page agrees with us.
     pub unlocked: Vec<String>,
+    /// Of those, the ones holding values that could not be decrypted, and how many.
+    pub unreadable: HashMap<String, usize>,
 }
 
 #[tauri::command(root = "crate")]
 pub async fn chat_lock_status(state: State<'_, AppState>) -> AppResult<LockStatus> {
     let h = current_holder();
     let unlocked = sessions(|s| s.roots(&h, Instant::now(), backstop()));
-    Ok(LockStatus { app_password_set: app_hash(&state.db).await?.is_some(), unlocked })
+    let unreadable = left(|l| unlocked.iter().filter_map(|r| Some((r.clone(), l.get(r)?.unreadable))).filter(|(_, n)| *n > 0).collect());
+    Ok(LockStatus { app_password_set: app_hash(&state.db).await?.is_some(), unlocked, unreadable })
 }
 
 /// The caller's user did something (`idle` false), keeping its unlocks open;
@@ -1029,7 +1053,7 @@ pub async fn unlock_as(db: &SqlitePool, holder: &Holder, chat_id: &str, password
     // Decrypted before the unlock opens, so no reader meets ciphertext; a
     // value that would not open stays as it is, and the rest still opens.
     if let Some(key) = key {
-        seal::unseal_root(db, &root, &key).await?;
+        unseal(db, &root, &key).await?;
     }
     sessions(|s| s.open(holder, &root, Instant::now()));
     Ok(true)
@@ -1138,31 +1162,35 @@ pub async fn relock_chat(app: AppHandle, chat_id: String) -> AppResult<()> {
 }
 
 /// Remove a chat's lock for good. Needs the password again, not just an open
-/// session, so a window left unlocked cannot be stripped of its lock.
+/// session, so a window left unlocked cannot be stripped of its lock. `None`
+/// for a wrong password, else how many values could not be decrypted.
 #[tauri::command(root = "crate")]
 pub async fn remove_chat_lock(
     app: AppHandle,
     state: State<'_, AppState>,
     chat_id: String,
     password: String,
-) -> AppResult<bool> {
-    if !remove_lock(&state.db, &chat_id, &password).await? {
-        return Ok(false);
-    }
+) -> AppResult<Option<usize>> {
+    let Some(unreadable) = remove_lock(&state.db, &chat_id, &password).await? else { return Ok(None) };
     crate::commands::mirror::mirror_chat_best_effort(&state.db, &chat_id).await;
     notify(&app);
-    Ok(true)
+    Ok(Some(unreadable))
 }
 
-async fn remove_lock(db: &SqlitePool, chat_id: &str, password: &str) -> AppResult<bool> {
+async fn remove_lock(db: &SqlitePool, chat_id: &str, password: &str) -> AppResult<Option<usize>> {
     let _g = CRYPT.lock().await;
-    let Some(key) = open_key(db, chat_id, password).await? else { return Ok(false) };
+    let Some(key) = open_key(db, chat_id, password).await? else { return Ok(None) };
     // Decrypted for good first; a lock is only removed once nothing under it
     // is left that its key alone could open.
-    if let Some(key) = key {
-        seal::unseal_root(db, chat_id, &key).await?;
+    let left = match key {
+        Some(key) => unseal(db, chat_id, &key).await?,
+        None => seal::Left::default(),
+    };
+    if left.stuck {
+        return Err(AppError::Invalid(
+            "a file of this chat could not be decrypted just now (is the disk full?); its lock stays until it can".into(),
+        ));
     }
-    ensure_rekeyable(db, chat_id).await?;
     let mut tx = db.begin_with(crate::db::WRITE).await?;
     sqlx::query(
         "UPDATE chats SET lock_kind = NULL, lock_hash = NULL, lock_public = NULL, lock_secret = NULL, lock_secret_app = NULL
@@ -1175,7 +1203,7 @@ async fn remove_lock(db: &SqlitePool, chat_id: &str, password: &str) -> AppResul
     crate::sync::unlocked(&mut tx, chat_id).await?;
     tx.commit().await?;
     close_everywhere(chat_id);
-    Ok(true)
+    Ok(Some(left.unreadable))
 }
 
 /// Set, change (`current` + `new`) or remove (`new` = None) the app password.
@@ -1643,7 +1671,7 @@ mod tests {
         sqlx::query("INSERT INTO messages (id, chat_id, role, content, created_at) VALUES ('m-late', 'synclock-branch', 'user', 'while open', 5)").execute(&db).await.unwrap();
         sync_with(&phone, &Peer::Db(db.clone()), "ph", &mut st).await.unwrap();
         assert_eq!(said(phone.clone()).await, "mem-freethe user likes tea");
-        assert!(remove_lock(&db, "synclock", "app-pw").await.unwrap());
+        assert_eq!(remove_lock(&db, "synclock", "app-pw").await.unwrap(), Some(0));
         sync_with(&phone, &Peer::Db(db.clone()), "ph", &mut st).await.unwrap();
         assert!(said(phone.clone()).await.contains("while open"));
         assert_eq!(said(phone.clone()).await, said(db.clone()).await);
@@ -1942,8 +1970,8 @@ mod tests {
         seal_closed(&db, &HashSet::new()).await;
 
         // Removing the lock needs the password and leaves it decrypted for good.
-        assert!(!remove_lock(&db, "pcl", "nope").await.unwrap());
-        assert!(remove_lock(&db, "pcl", "chat-pw").await.unwrap());
+        assert_eq!(remove_lock(&db, "pcl", "nope").await.unwrap(), None);
+        assert_eq!(remove_lock(&db, "pcl", "chat-pw").await.unwrap(), Some(0));
         seal_closed(&db, &HashSet::new()).await;
         assert_eq!(dump(&db, &dir).await, plain);
         let keys: (Option<String>, Option<String>) =
@@ -1961,9 +1989,6 @@ mod tests {
             let plain = dump(&db, &dir).await;
             lock_as_asked(&db, "chg", Some("one".into())).await.unwrap();
             assert!(unlock_as(&db, &me, "chg", "one").await.unwrap());
-            // There is no app password to change to.
-            assert!(lock_as_asked(&db, "chg", None).await.is_err());
-            assert_eq!(lock_root(&db, "chg").await.unwrap().as_deref(), Some("chg"), "still locked");
             // The keys can't be written.
             sqlx::query("CREATE TRIGGER full BEFORE UPDATE OF lock_public ON chats BEGIN SELECT RAISE(ABORT, 'full'); END").execute(&db).await.unwrap();
             set_app_password(&db, None, Some("app".into())).await.unwrap();
@@ -1986,6 +2011,93 @@ mod tests {
             assert!(unlock_as(&db, &me, "chg", "app").await.unwrap());
             assert_eq!(dump(&db, &dir).await, plain);
             close_everywhere("chg");
+            let _ = std::fs::remove_dir_all(dir);
+        })
+        .await;
+    }
+
+    /// Asked for the app password's lock when no app password is set, the chat keeps the one it has.
+    #[tokio::test]
+    async fn without_an_app_password_a_chat_keeps_its_own_lock() {
+        let me = Holder::Device("no_app".into()); // another test closes everything the window has open
+        as_holder(me.clone(), async move {
+            let (db, dir) = enc_pool("noapp").await;
+            let plain = dump(&db, &dir).await;
+            lock_as_asked(&db, "noapp", Some("one".into())).await.unwrap();
+            assert!(unlock_as(&db, &me, "noapp", "one").await.unwrap());
+            assert!(lock_as_asked(&db, "noapp", None).await.is_err());
+            assert_eq!(lock_root(&db, "noapp").await.unwrap().as_deref(), Some("noapp"), "still locked");
+            close_everywhere("noapp");
+            seal_closed(&db, &HashSet::new()).await;
+            sealed_everywhere(&db, &dir).await;
+            assert!(unlock_as(&db, &me, "noapp", "one").await.unwrap());
+            assert_eq!(dump(&db, &dir).await, plain);
+            close_everywhere("noapp");
+            let _ = std::fs::remove_dir_all(dir);
+        })
+        .await;
+    }
+
+    /// A damaged value stays as it is, everything else opens, and the lock can still be changed, taken off and set again.
+    #[tokio::test]
+    async fn a_value_nothing_opens_does_not_hold_the_lock() {
+        let me = Holder::Device("damaged".into()); // another test closes everything the window has open
+        as_holder(me.clone(), async move {
+            let (db, dir) = enc_pool("dmg").await;
+            lock_as_asked(&db, "dmg", Some("one".into())).await.unwrap();
+            seal_closed(&db, &HashSet::new()).await;
+            let page = dir.join("pdf").join("page_0001.jpg");
+            let mut bytes = std::fs::read(&page).unwrap();
+            *bytes.last_mut().unwrap() ^= 1;
+            std::fs::write(&page, &bytes).unwrap();
+            sqlx::query("UPDATE messages SET content = 'mzenc:v1:AAAA' WHERE id = 'm-dmg'").execute(&db).await.unwrap();
+            let kept = || async {
+                let content: String = sqlx::query_scalar("SELECT content FROM messages WHERE id = 'm-dmg'").fetch_one(&db).await.unwrap();
+                assert!(content == "mzenc:v1:AAAA" && std::fs::read(&page).unwrap() == bytes, "as they were");
+                let notes = std::fs::read_to_string(dir.join("notes.txt")).unwrap();
+                let reasoning: String = sqlx::query_scalar("SELECT reasoning FROM messages WHERE id = 'm-dmg'").fetch_one(&db).await.unwrap();
+                assert!(notes.contains(SECRET_WORD) && reasoning.contains(SECRET_WORD), "the rest is open");
+            };
+            assert!(unlock_as(&db, &me, "dmg", "one").await.unwrap());
+            assert_eq!(left(|l| l["dmg"].unreadable), 2);
+            kept().await;
+            lock_as_asked(&db, "dmg", Some("two".into())).await.unwrap();
+            seal_closed(&db, &HashSet::new()).await;
+            // Closed, everything else under it is encrypted, so nothing under it can take another lock.
+            assert!(lock_as_asked(&db, "dmg-sub", Some("x".into())).await.is_err());
+            assert!(unlock_as(&db, &me, "dmg", "two").await.unwrap());
+            kept().await;
+            assert_eq!(remove_lock(&db, "dmg", "two").await.unwrap(), Some(2));
+            kept().await;
+            lock_as_asked(&db, "dmg", Some("three".into())).await.unwrap();
+            seal_closed(&db, &HashSet::new()).await;
+            assert!(unlock_as(&db, &me, "dmg", "three").await.unwrap());
+            kept().await;
+            close_everywhere("dmg");
+            let _ = std::fs::remove_dir_all(dir);
+        })
+        .await;
+    }
+
+    /// A file the key does open but that could not be written back keeps the key: it opens the next time.
+    #[cfg(unix)]
+    #[tokio::test]
+    async fn a_file_that_could_not_be_written_back_keeps_its_key() {
+        use std::os::unix::fs::PermissionsExt;
+        let me = Holder::Device("stuck".into()); // another test closes everything the window has open
+        as_holder(me.clone(), async move {
+            let (db, dir) = enc_pool("stk").await;
+            let plain = dump(&db, &dir).await;
+            lock_as_asked(&db, "stk", Some("one".into())).await.unwrap();
+            seal_closed(&db, &HashSet::new()).await;
+            let may = |mode| std::fs::set_permissions(dir.join("pdf"), std::fs::Permissions::from_mode(mode)).unwrap();
+            may(0o500);
+            assert!(unlock_as(&db, &me, "stk", "one").await.unwrap());
+            assert!(lock_as_asked(&db, "stk", Some("two".into())).await.is_err());
+            assert!(remove_lock(&db, "stk", "one").await.is_err());
+            may(0o700);
+            assert_eq!(remove_lock(&db, "stk", "one").await.unwrap(), Some(0));
+            assert_eq!(dump(&db, &dir).await, plain);
             let _ = std::fs::remove_dir_all(dir);
         })
         .await;
