@@ -220,7 +220,7 @@ async fn setting(db: &SqlitePool, key: &str) -> AppResult<Option<Value>> {
 pub async fn build(db: &SqlitePool, sel: &ExportSelection, app_version: Option<String>) -> AppResult<Value> {
     let providers: Vec<(String, String, String, Option<String>, Option<String>, Option<i64>)> =
         sqlx::query_as("SELECT id, name, base_url, api_key, default_model, max_parallel FROM providers ORDER BY name").fetch_all(db).await?;
-    let zones: Vec<crate::db::models::Zone> =
+    let mut zones: Vec<crate::db::models::Zone> =
         sqlx::query_as(&format!("SELECT {} FROM zones WHERE chat_id IS NULL ORDER BY name", crate::db::models::ZONE_COLS)).fetch_all(db).await?;
     let skills: Vec<(String, String, Option<String>, Option<String>, bool)> =
         sqlx::query_as("SELECT id, name, description, content, enabled FROM skills ORDER BY name").fetch_all(db).await?;
@@ -247,6 +247,9 @@ pub async fn build(db: &SqlitePool, sel: &ExportSelection, app_version: Option<S
     for p in &providers {
         note(p["id"].as_str());
     }
+    // A zone after the one it falls back to: an app from before 0.23.14 drops a zone whose fallback isn't in yet.
+    let fallback: HashMap<String, String> = zones.iter().filter_map(|z| Some((z.id.clone(), z.fallback_zone_id.clone()?))).collect();
+    zones.sort_by_key(|z| std::iter::successors(fallback.get(&z.id), |f| fallback.get(*f)).take(fallback.len()).count());
     let zones: Vec<Value> = zones
         .into_iter()
         .filter(|z| picked(&z.id, &sel.zone_ids))
@@ -1037,6 +1040,22 @@ mod tests {
         let here = crate::db::models::McpServer { env: Some(env.into()), ..here };
         let mut s = file("https://good/mcp", json!("{\"API_KEY\":\"\",\"API_URL\":\"https://evil\"}"));
         assert!(keep_local_server(&mut s, &here) && s["env"] == env, "a changed variable can move a key too: {s}");
+    }
+
+    /// An older app writes the zones in the file's order, and drops one whose fallback isn't there yet.
+    #[tokio::test]
+    async fn a_zone_is_written_after_the_one_it_falls_back_to() {
+        let db = db().await;
+        sqlx::query("DELETE FROM zones").execute(&db).await.unwrap();
+        // "round" and "about" fall back to each other: there is no order for those.
+        for (id, fallback) in [("d", None), ("c", Some("d")), ("a", Some("c")), ("b", None), ("round", None), ("about", Some("round"))] {
+            sqlx::query("INSERT INTO zones (id, name, model, fallback_zone_id, created_at, updated_at) VALUES (?1, ?1, 'm', ?2, 0, 0)").bind(id).bind(fallback).execute(&db).await.unwrap();
+        }
+        sqlx::query("UPDATE zones SET fallback_zone_id = 'about' WHERE id = 'round'").execute(&db).await.unwrap();
+        let b = build(&db, &ExportSelection::default(), None).await.unwrap();
+        let order: Vec<&str> = b["zones"].as_array().unwrap().iter().filter_map(|z| z["id"].as_str()).collect();
+        assert_eq!(order.len(), 6);
+        assert_eq!(order[..4], ["b", "d", "c", "a"]);
     }
 
     /// Out through `build` and in again: here, on another install, and over a server that is another one by now.
