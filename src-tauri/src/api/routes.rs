@@ -315,7 +315,7 @@ pub const ROUTES: &[RouteDef] = &[
     r("GET", "/api/fs/file", "One file's text (`path`), for the workspace viewer. An agent gets it only inside a folder a chat was given or a project's, and a file in a place with saved keys only with the user's yes"),
     r("GET", "/api/claude-code/scan", "What Claude Code has set up on this machine that could be brought over: its sub-agents (home folder and each project's `.claude/agents`) and MCP servers (`~/.claude.json`, each project's `.mcp.json`), as {agents, mcpServers}. Env and header values are blank; only their names show"),
     r("POST", "/api/claude-code/import", "Import from Claude Code as the window's Settings import does ({agents?, mcpServers?}: names from the scan; naming neither brings everything): agents become zones, MCP servers are added without their env and header values → {zones, mcpServers, skipped (a name already here), toFill (server → the env/header names to fill in), failed, notFound (a name asked for that the scan has not)}; a non-list agents or mcpServers is a 400"),
-    r("POST", "/api/fs/reveal", "Show a path in the file manager (Finder, Explorer, …) ({path}): a file selected in its folder, a folder opened; nothing is launched. Only inside a folder or file granted to a chat (a locked chat's once opened) or a project's directory: 403 otherwise, 400 for a path that doesn't exist"),
+    r("POST", "/api/fs/reveal", "Show a path in the file manager (Finder, Explorer, …) ({path}): a file selected in its folder, a folder opened (through app_control: selected in its own folder); nothing is launched. Only inside a folder or file granted to a chat (a locked chat's once opened) or a project's directory: 403 otherwise, 400 for a path that doesn't exist"),
     r("PUT", "/api/fs/file", "Overwrite an existing file's text (`path`, `content`, optional `modifiedMs`: the one GET gave; 409 if the file changed since). Its encoding and line ends stay as they were; 400 for a file that is not UTF-8 or UTF-16 text"),
     r("POST", "/api/chats/:id/fix-diagram", "Ask the chat's model to repair a broken Mermaid diagram ({source, error?, messageId?, toolCallId?}) → the corrected source; with messageId and toolCallId (a stored draw_diagram call) the fix is also saved in place"),
     r("GET", "/api/chats/:id/usage", "Estimated context carried by this chat's session"),
@@ -5569,14 +5569,19 @@ pub async fn claude_code_import(State(st): State<ApiState>, Json(body): Json<Val
     .into_response())
 }
 
-pub async fn reveal_path(State(st): State<ApiState>, Json(body): Json<Value>) -> ApiResult<Response> {
+/// Whether Reveal opens the path itself: a folder, for the user. An agent only shows one.
+fn opens(is_dir: bool, agent: bool) -> bool {
+    is_dir && !agent
+}
+
+pub async fn reveal_path(State(st): State<ApiState>, agent: Option<axum::Extension<crate::api::FromAgent>>, Json(body): Json<Value>) -> ApiResult<Response> {
     let raw = required(&body, "path")?;
     let (path, is_dir) = crate::grants::normalize(&raw).map_err(crate::error::AppError::Invalid)?;
     if !crate::grants::within_known_roots(&st.db, &path).await? {
         return Ok(forbidden(format!("{} is outside every granted folder and project directory", path.display())));
     }
     let path = path.to_string_lossy().to_string();
-    if is_dir { commands::files::open_path(path).await? } else { commands::files::reveal_path(path).await? }
+    if opens(is_dir, agent.is_some()) { commands::files::open_path(path).await? } else { commands::files::reveal_path(path).await? }
     Ok(NO_CONTENT.into_response())
 }
 
@@ -5953,6 +5958,12 @@ mod tests {
         assert!(agent_secrets_row_check(&agent, "sync_peer").is_err());
         assert!(agent_secrets_row_check(&agent, "api_bind_state").is_err() && agent_secrets_row_check(&None, "api_bind_state").is_ok());
         assert!(agent_secrets_row_check(&None, "user_secrets").is_ok() && agent_secrets_row_check(&agent, "theme").is_ok());
+    }
+
+    #[test]
+    fn an_agent_is_shown_a_folder_and_never_opens_it() {
+        assert!(opens(true, false) && !opens(false, false), "the user's own click opens a folder");
+        assert!(!opens(true, true) && !opens(false, true));
     }
 
     #[test]
