@@ -103,7 +103,8 @@ function TopBars({ children }: { children: ReactNode }) {
     seen.observe(el);
     return () => seen.disconnect();
   }, []);
-  return <div ref={ref} className="shrink-0">{children}</div>;
+  // Taller than a phone's window (five approvals, the keyboard up), they scroll: the last Approve has to be in reach.
+  return <div ref={ref} className="min-h-0 overflow-y-auto">{children}</div>;
 }
 
 export default function App() {

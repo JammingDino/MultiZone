@@ -451,11 +451,11 @@ export function DictationMeter({ dictation }: { dictation: DictationController }
       <div className="mb-2 flex w-fit items-center gap-1.5 rounded-full border border-red-500/40 bg-red-500/10 px-2.5 py-1 text-xs text-red-600 dark:text-red-400">
         <span>{dictation.voiceError}</span>
         {dictation.canRetry && (
-          <button onClick={dictation.retryTranscript} className="font-medium underline hover:text-[var(--color-text)]" title="Send the same recording again">
+          <button onClick={dictation.retryTranscript} className="mz-hit px-1.5 font-medium underline hover:text-[var(--color-text)]" title="Send the same recording again">
             Retry
           </button>
         )}
-        <button onClick={dictation.dismissVoiceError} className="hover:text-[var(--color-text)]" title="Dismiss">
+        <button onClick={dictation.dismissVoiceError} className="mz-hit coarse:px-3 hover:text-[var(--color-text)]" title="Dismiss">
           <X size={11} />
         </button>
       </div>
@@ -544,7 +544,7 @@ export function MicButton({
       // Recording keeps its red — that one is a state, not chrome, and it has
       // to stay legible as "live" rather than as "hovered".
       className={`rounded p-1.5 disabled:opacity-40 ${
-        voiceRecording ? "border border-red-500 text-red-500 transition" : CHROME_QUIET
+        voiceRecording ? "mz-tap border border-red-500 text-red-500 transition" : CHROME_QUIET
       }`}
     >
       {transcribing ? (
