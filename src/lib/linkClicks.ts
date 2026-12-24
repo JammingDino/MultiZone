@@ -9,9 +9,13 @@ export function linkKind(href: string): "web" | "here" | "nowhere" | "own" {
   return /^blob:/i.test(href) ? "own" : "nowhere";
 }
 
+let onClick = (_: MouseEvent) => {};
+/** For what keeps its clicks from the window, as a dialog does. */
+export const linkClick = (e: MouseEvent) => onClick(e);
+
 /** Installed once a window. In the bubble phase, so a link with a handler of its own (`preventDefault`) keeps it. */
 export function installLinkClicks(open: (url: string) => void) {
-  const onClick = (e: MouseEvent) => {
+  onClick = (e) => {
     if (e.defaultPrevented || e.button > 1 || !(e.target instanceof Element)) return;
     const a = e.target.closest("a");
     const href = (a?.getAttribute("href") ?? a?.getAttribute("xlink:href"))?.trim(); // a diagram's links are xlink
