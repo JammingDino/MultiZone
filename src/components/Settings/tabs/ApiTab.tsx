@@ -8,6 +8,15 @@ import { errorText } from "@/lib/errors";
 import { reportError } from "@/lib/reportError";
 import { currentSession, isLocalBrowser } from "@/lib/remote/transport";
 import { isRemoteShell } from "@/lib/remote/useRemote";
+import { apiApplier, type ApiChange } from "@/lib/applyApi";
+
+/** Settings → API and Phone & remote change the same server: the network address and the port are one restart. */
+export const applyApi = apiApplier({
+  now: () => useApp.getState().appSettings,
+  save: (s) => useApp.getState().setAppSettings(s),
+  token: api.generateApiToken,
+  run: (s) => api.applyApiSettings(s.apiEnabled, s.apiPort, s.apiToken, s.apiLan, s.apiBindAddress, s.apiDiscovery),
+});
 
 export function ApiTab() {
   const appSettings = useApp((s) => s.appSettings);
@@ -42,66 +51,17 @@ export function ApiTab() {
   const parsedPort = parseInt(portInput, 10);
   const portInvalid = !Number.isFinite(parsedPort) || parsedPort < 1 || parsedPort > 65535;
 
-  // Push the current config to the backend, persist it, and reflect any error.
-  //
-  // The LAN bind and its address go through here too (0.17.0) rather than
-  // through a second command: all of them decide which socket is open, and a
-  // panel that could change the bind without restarting the server would be
-  // describing a server that does not exist. Settings are persisted only after
-  // the restart succeeds, so a refused bind does not leave the panel claiming a
-  // configuration the server is not running.
-  async function apply(next: {
-    apiEnabled?: boolean;
-    apiPort?: number;
-    apiToken?: string;
-    apiLan?: boolean;
-    apiBindAddress?: string;
-    apiDiscovery?: boolean;
-  }) {
-    const merged = { ...appSettings, ...next };
+  async function apply(next: ApiChange) {
     setBusy(true);
     setStatus(null);
     try {
-      // Ensure a token exists before enabling. Still generated even in the
-      // LAN case: pairing mints per-device tokens, but the static one is what
-      // a script on this machine uses and the server refuses to start without.
-      if (merged.apiEnabled && !merged.apiToken) {
-        merged.apiToken = await api.generateApiToken();
-      }
-      await api.applyApiSettings(
-        merged.apiEnabled,
-        merged.apiPort,
-        merged.apiToken,
-        merged.apiLan,
-        merged.apiBindAddress,
-        merged.apiDiscovery,
-      );
-      await setAppSettings({
-        apiEnabled: merged.apiEnabled,
-        apiPort: merged.apiPort,
-        apiToken: merged.apiToken,
-        apiLan: merged.apiLan,
-        apiBindAddress: merged.apiBindAddress,
-        apiDiscovery: merged.apiDiscovery,
-      });
-      setStatus(merged.apiEnabled ? "Running." : "Stopped.");
-      await refreshBind();
-    } catch (e: any) {
+      setStatus((await applyApi(next)).apiEnabled ? "Running." : "Stopped.");
+    } catch (e) {
       setStatus(errorText(e));
-      // Roll the toggle back if start failed. Same for the LAN bind: a refused
-      // bind that left the switch reading "on the network" would be the exact
-      // dishonesty the persisted bind outcome was added to end.
-      if (next.apiEnabled) await setAppSettings({ apiEnabled: false });
-      if (next.apiLan) await setAppSettings({ apiLan: false });
-      await refreshBind();
     } finally {
+      await refreshBind();
       setBusy(false);
     }
-  }
-
-  async function regenerateToken() {
-    const token = await api.generateApiToken();
-    await apply({ apiToken: token });
   }
 
   function commitPort() {
@@ -223,7 +183,7 @@ export function ApiTab() {
             {copied ? <Check size={12} /> : <Copy size={12} />} {copied ? "Copied" : "Copy"}
           </button>
           <button
-            onClick={regenerateToken}
+            onClick={() => void apply({ apiToken: "" })}
             disabled={busy || inBrowser}
             className="flex shrink-0 items-center gap-1 rounded border border-[var(--color-border)] px-2 py-1 coarse:min-h-10.5 text-xs hover:border-[var(--color-accent)] hover:text-[var(--color-accent)] disabled:opacity-50"
           >

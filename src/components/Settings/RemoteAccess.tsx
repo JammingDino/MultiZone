@@ -27,6 +27,7 @@ import {
 import * as api from "@/lib/tauri";
 import { browserRemoteOrigin, currentSession, disconnect, isLocalBrowser, isRemote, signOutThisBrowser } from "@/lib/remote/transport";
 import { useApp } from "@/store/app";
+import type { ApiChange } from "@/lib/applyApi";
 import { Toggle, ToggleRow } from "@/components/common/Toggle";
 import type { PairedDevice, PairingView, RemoteStatus } from "@/lib/types";
 import { ErrorNote } from "@/components/common/ErrorNote";
@@ -37,12 +38,7 @@ import { HelpLink } from "@/components/common/HelpModal";
 export interface RemoteAccessProps {
   /** Restart the server with these settings merged in. Owned by the API tab,
    *  because the LAN bind and the port are the same restart. */
-  apply: (next: {
-    apiEnabled?: boolean;
-    apiLan?: boolean;
-    apiBindAddress?: string;
-    apiDiscovery?: boolean;
-  }) => Promise<void>;
+  apply: (next: ApiChange) => Promise<void>;
   busy: boolean;
 }
 
@@ -175,16 +171,7 @@ export function RemoteAccess({ apply, busy }: RemoteAccessProps) {
           onChange={(v) => {
             if (readOnly || (!canGoLan && v)) return;
             setError(null);
-            // Built conditionally rather than passing `apiEnabled: undefined`
-            // to mean "leave it alone". Spreading an explicit `undefined` over
-            // a value *overwrites* it — `{...s, apiEnabled: undefined}` is not
-            // `{...s}` — so turning remote access off was writing
-            // `apiEnabled: undefined` into settings and quietly switching the
-            // API server off with it. Found by reading `/api/health` on a
-            // running app and seeing `enabled: false` on a bound socket.
-            const patch: Parameters<typeof apply>[0] = { apiLan: v };
-            if (v) patch.apiEnabled = true;
-            void apply(patch).then(refresh);
+            void apply({ apiLan: v }).then(refresh);
           }}
         />
 
