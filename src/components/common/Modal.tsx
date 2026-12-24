@@ -6,6 +6,7 @@ import { useDialogFocus } from "@/lib/useDialogFocus";
 import { useBackDismiss } from "@/lib/useBackDismiss";
 import { useReported } from "@/lib/reportError";
 import { CHROME_QUIET } from "@/lib/chrome";
+import { linkClick } from "@/lib/linkClicks";
 
 /**
  * The one workspace footprint. Every full panel — Settings, Configure Zones,
@@ -114,7 +115,7 @@ export function Modal({
         aria-labelledby={headerId}
         tabIndex={-1}
         className={`flex max-h-[94vh] outline-none max-w-[96vw] flex-col rounded-xl border border-[var(--color-border)] bg-[var(--color-panel)] shadow-2xl ${size === "dialog" ? SHEET_SIZE : `${MOBILE_SIZE} ${size === "fit" ? FIT_SIZE : WORKSPACE_SIZE}`} ${className}`}
-        onClick={(e) => e.stopPropagation()}
+        onClick={(e) => { linkClick(e.nativeEvent); e.stopPropagation(); }}
       >
         <div className="flex h-14 short:h-11 shrink-0 items-center justify-between gap-3 border-b border-[var(--color-border)] px-5">
           <div id={headerId} className="flex min-w-0 items-center gap-2">{header}</div>

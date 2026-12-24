@@ -1,6 +1,7 @@
 // What the window makes of a turn's events (T301): a chat gathered from events, one opened mid-turn, side answers, and queued chips.
 import test from "node:test";
 import assert from "node:assert/strict";
+import { readFileSync } from "node:fs";
 import { build } from "esbuild";
 
 const src = new URL("../src", import.meta.url).pathname;
@@ -109,6 +110,20 @@ test("one lane's end leaves another lane's question", () => {
   assert.equal(app().questionsByChat[c], undefined);
 });
 
+test("back after a gap, a question answered in it goes and one asked in it shows", async () => {
+  const c = chat([], state({ answering: false })), d = chat([]);
+  const q = (id, chatId) => ({ id, chatId, questions: [], requestedAt: 1 });
+  app().applyStreamEvent(c, { type: "question_asked", id: "gone", questions: [] }, "z");
+  answers.pending_questions = async () => { app().applyStreamEvent(c, { type: "question_asked", id: "meanwhile", questions: [] }, "z"); return [q("new", d)]; };
+  await app().resyncAfterReconnect();
+  await soon();
+  assert.deepEqual([c, d].map((x) => app().questionsByChat[x].map((q) => q.id)), [["meanwhile"], ["new"]]);
+  answers.pending_questions = async () => { throw new Error("cut off"); };
+  await app().resyncAfterReconnect();
+  await soon();
+  assert.equal(app().questionsByChat[d].length, 1, "a read that failed says nothing");
+});
+
 test("a queued message's chip goes when the turn takes it, however late the call answers", async () => {
   const c = chat([]);
   answers.queue_chat_message = async ({ id }) => { app().applyStreamEvent(c, { type: "pending_cleared", ids: [id] }); return { running: true, id }; };
@@ -120,4 +135,18 @@ test("a queued message's chip goes when the turn takes it, however late the call
   answers.queue_chat_message = async () => ({ running: false, id: null });
   await app().queuePendingMessage(c, "hi", "next");
   assert.equal(app().pendingByChat[c].length, 1);
+});
+
+test("an approval that didn't get through is said, one answered elsewhere first isn't", async () => {
+  const c = chat([]);
+  answers.respond_tool_approval = async () => { throw new Error("not found: nothing is waiting"); };
+  await app().respondApproval(c, null, true);
+  answers.respond_tool_approval = async () => { throw new Error("Failed to fetch"); };
+  answers.pending_approvals = async () => [];
+  await app().respondApproval(c, null, true); // only its reply was lost
+  answers.pending_approvals = async () => [{ chatId: c, zoneId: null, requestedAt: 1 }];
+  await assert.rejects(app().respondApproval(c, null, true), /Failed to fetch/);
+  // The chat's own card says it, as the bar and a board do.
+  const card = readFileSync(new URL("../src/components/Chat/ChatPanel.tsx", import.meta.url), "utf8");
+  assert.equal(card.match(/respondApproval\(chatId, pa\.zoneId, .*\)\.catch\(unanswered\)/g)?.length, 2);
 });

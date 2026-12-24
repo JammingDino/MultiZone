@@ -5,7 +5,7 @@ import { Paperclip, Send, X, Loader2, Square, SlidersHorizontal, Maximize2, Mini
 import { Popover } from "@/components/common/Popover";
 import { Toggle } from "@/components/common/Toggle";
 import * as api from "@/lib/tauri";
-import { draftOf, keepDraft, returnDraft, watchDraft } from "@/lib/drafts";
+import { draftOf, holdDraft, keepDraft, returnDraft, watchDraft } from "@/lib/drafts";
 import { keepable } from "@/lib/chatLock";
 import { useApp } from "@/store/app";
 import { byId } from "@/lib/byId";
@@ -91,9 +91,9 @@ interface InputBarProps {
 
 export function InputBar({ chatId, disabled, ref, notice, cardIn }: InputBarProps) {
   const [text, setText] = useState(() => draftOf(chatId));
-  // Not for a chat under a lock: what is typed there is not left readable (`pruneDrafts` drops one locked later).
+  // Not on the device for a chat under a lock: what is typed there is not left readable (`pruneDrafts` drops one locked later).
   const mayKeep = useApp((s) => keepable(s.chats, chatId));
-  useEffect(() => { if (mayKeep || !text) keepDraft(chatId, text); }, [text, mayKeep]);
+  useEffect(() => { (mayKeep ? keepDraft : holdDraft)(chatId, text); }, [text, mayKeep]);
   useEffect(() => watchDraft(chatId, (was, now) => setText((cur) => (cur === was ? now : cur))), [chatId]);
   // A tall editor for reading a long prompt back before it goes (0.18.1).
   const [expanded, setExpanded] = useState(false);
@@ -437,6 +437,7 @@ export function InputBar({ chatId, disabled, ref, notice, cardIn }: InputBarProp
     // wait for the transcript, and send that. `explicitText` is conversation
     // mode, which is already sending a transcript and must not stop the loop.
     const dictated = explicitText === undefined ? await dictation.finishForSend() : null;
+    if (dictated !== null) setText(dictated); // the recording is gone: a send that stops below keeps the words
     const typed = explicitText ?? dictated ?? text;
     // `/plan` switches the mode first, then anything else typed goes as the
     // message — "/plan refactor the parser" asks for that plan in one go.
@@ -547,7 +548,7 @@ export function InputBar({ chatId, disabled, ref, notice, cardIn }: InputBarProp
       // putting it back in the box would send it twice. Retry on the card resumes.
       if (down?.kind === "model") return;
       setText((cur) => (cur.trim() ? cur : savedText));
-      if (keepable(useApp.getState().chats, chatId)) returnDraft(chatId, savedText); // the box may be gone by now
+      returnDraft(chatId, savedText, keepable(useApp.getState().chats, chatId) ? keepDraft : holdDraft); // the box may be gone by now
       tray.setPending((cur) => (cur.length ? cur : savedPending));
       if (/too large to send/.test(String(e))) reportError("Couldn't send your message")(e); // it never reached the chat, so no card says it
     }
@@ -561,6 +562,7 @@ export function InputBar({ chatId, disabled, ref, notice, cardIn }: InputBarProp
   async function queue(done: () => void) {
     if (pending.length > 0) return;
     const dictated = await dictation.finishForSend();
+    if (dictated !== null) setText(dictated);
     let body = (dictated ?? text).trim();
     // Mid-turn too: the running turn re-reads the mode after each tool step.
     if (commandsIn(body, PLAN_SET).length > 0) {

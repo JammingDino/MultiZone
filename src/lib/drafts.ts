@@ -15,13 +15,15 @@ const said = (t: Words) => (typeof t === "function" ? t() : t);
 const waiting = new Map<string, { text: Words; by?: string; timer: ReturnType<typeof setTimeout> }>();
 /** What could not be stored (storage full or off): this window still has it. */
 const unstored = new Map<string, string>();
+/** Typed in an open chat that has a lock: never stored, and let go of when it locks. */
+const held = new Map<string, string>();
 
 const words = (raw: string | null) => {
   try { const v = JSON.parse(raw ?? '""'); return typeof v === "string" ? v : ""; } catch { return ""; }
 };
 
 export function draftOf(id: string): string {
-  const here = waiting.get(id)?.text ?? unstored.get(id);
+  const here = held.get(id) ?? waiting.get(id)?.text ?? unstored.get(id);
   if (here !== undefined) return said(here);
   try { return words(localStorage.getItem(PREFIX + id)); } catch { return ""; }
 }
@@ -41,7 +43,14 @@ function store(id: string, what: Words, by?: string) {
   } catch { if (text) unstored.set(id, text); }
 }
 
+/** As `keepDraft`, in this window's memory alone: a card that takes the box's place takes the box down with it. */
+export function holdDraft(id: string, text: string) {
+  keepDraft(id, "");
+  if (text) held.set(id, text);
+}
+
 export function keepDraft(id: string, text: Words) {
+  held.delete(id);
   const w = waiting.get(id);
   // Later keys don't restart the clock: someone who types without a pause is stored too.
   if (text && w) {
@@ -63,8 +72,8 @@ globalThis.addEventListener?.("pagehide", () => {
 });
 
 /** A message that was refused goes back to its chat, never over newer words. */
-export function returnDraft(id: string, text: string) {
-  if (!draftOf(id).trim()) keepDraft(id, text);
+export function returnDraft(id: string, text: string, keep: (id: string, text: string) => void = keepDraft) {
+  if (!draftOf(id).trim()) keep(id, text);
 }
 
 /**
@@ -83,12 +92,16 @@ export function clearDrafts() {
   keepDraft("home", "");
 }
 
-/** Drop the drafts of chats that are gone or under a lock: what is typed there is not left readable. */
-export function pruneDrafts(drop: (chatId: string) => boolean) {
+/** Drop the drafts of chats that are gone or under a lock: what is typed there is not left readable. `shut`: those whose
+ *  words this window lets go of too; a lock that is open has them in memory. */
+export function pruneDrafts(drop: (chatId: string) => boolean, shut = drop) {
+  const open = [...held].filter(([id]) => !shut(id));
   const ids = new Set([...waiting.keys(), ...unstored.keys()]);
   for (let i = 0; i < localStorage.length; i++) {
     const k = localStorage.key(i);
     if (k?.startsWith(PREFIX)) ids.add(k.slice(PREFIX.length));
   }
   for (const id of ids) if (id !== "home" && drop(id)) keepDraft(id, "");
+  held.clear();
+  for (const [id, text] of open) held.set(id, text);
 }

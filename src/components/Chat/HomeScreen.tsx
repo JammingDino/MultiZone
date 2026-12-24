@@ -456,12 +456,6 @@ export function HomeScreen() {
       ? selectedZone
       : null;
   const leaderSelected = !!effectiveLeaderZone;
-  // One deleted since it was picked can't answer, and isn't counted.
-  useEffect(() => {
-    const here = (was: Set<string>) => ([...was].every((id) => zones.some((z) => z.id === id)) ? was : new Set([...was].filter((id) => zones.some((z) => z.id === id))));
-    setSelectedPerspectiveIds(here);
-    setSelectedSubagentIds(here);
-  }, [zones]);
 
   const quickSelectedButUnavailable =
     (mode.type === "quick" || mode.type === "smart") && !quickAvailable;
