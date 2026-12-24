@@ -3,7 +3,7 @@ import { useKept } from "@/lib/kept";
 import { keepInStep } from "@/lib/rebase";
 import { ReviewerModel } from "@/components/common/ReviewerModel";
 
-import { ConfirmDelete, ZONE_GOES } from "@/components/common/ConfirmDelete";
+import { ConfirmDelete, ZONE_GOES, useConfirmDelete } from "@/components/common/ConfirmDelete";
 import { RefreshCw, Trash2, BookOpen, Cable, ChevronDown, ChevronRight, Crown } from "lucide-react";
 import { Popover } from "@/components/common/Popover";
 import * as api from "@/lib/tauri";
@@ -28,6 +28,7 @@ import { ApprovalsEditor } from "@/components/common/ApprovalsEditor";
 import { PromptSections } from "./FirstRequest";
 import { ToggleRow } from "@/components/common/Toggle";
 import { ZoneGuestTools, ZoneSandboxFolders, ZoneSecrets } from "./ZoneGuestSandbox";
+import { parse as parseToolConfig } from "@/lib/zoneGuestSandbox";
 import { promptUsesAgents, setAgentsMode, zoneAgentsMode } from "@/lib/agentsMode";
 import { pastYourRules } from "@/lib/settingsBundleFile";
 import { approvalsSummary, moreOptionsSummary } from "@/lib/zoneMoreOptions";
@@ -171,6 +172,7 @@ function ToolGroup({
         <button
           type="button"
           onClick={() => onOpenChange(!open)}
+          aria-expanded={open}
           className="flex min-w-0 flex-1 items-center gap-1.5 text-left"
         >
           <ChevronDown
@@ -453,7 +455,9 @@ export function ZoneForm({ zone, providers, back, action, onSaved, onDeleted }: 
       setUsage([]);
       return;
     }
-    api.getToolUsage(zone.id).then(setUsage).catch(console.error);
+    let live = true;
+    api.getToolUsage(zone.id).then((u) => { if (live) setUsage(u); }).catch(console.error);
+    return () => { live = false; };
   }, [zone?.id]);
   const mcpServers = useApp((s) => s.mcpServers);
   const refreshMcpServers = useApp((s) => s.refreshMcpServers);
@@ -516,7 +520,11 @@ export function ZoneForm({ zone, providers, back, action, onSaved, onDeleted }: 
   const [moreOpen, setMoreOpen] = useState(false);
   const [approvalsOpen, setApprovalsOpen] = useState(false);
   const [rawOpen, setRawOpen] = useState(false);
+  /** The raw box's text while it is typed in: it reaches the zone only once it reads as settings. */
+  const [rawText, setRawText] = useState<string | null>(null);
+  const rawBad = !parseToolConfig(rawText ?? toolConfig);
   useEffect(() => {
+    setRawText(null);
     setToolsOpen(false);
     setMoreOpen(false);
     setApprovalsOpen(false);
@@ -546,17 +554,7 @@ export function ZoneForm({ zone, providers, back, action, onSaved, onDeleted }: 
       } catch {
         setTools([]);
       }
-      const tc = from.toolConfig || "{}";
-      setToolConfig(tc);
-      try {
-        const parsed = JSON.parse(tc);
-        setTtsVoice(typeof parsed?.tts_voice === "string" ? parsed.tts_voice : "");
-        setDescOverrides(
-          parsed?.tool_descriptions && typeof parsed.tool_descriptions === "object"
-            ? (parsed.tool_descriptions as Record<string, string>)
-            : {},
-        );
-      } catch { /* ignore */ }
+      takeToolConfig(from.toolConfig || "{}");
       setThinkingEnabled(from.thinkingEnabled ?? true);
       setThinkingEffort(from.thinkingEffort ?? "medium");
       setIncludeThinkingInContext(from.includeThinkingInContext ?? false);
@@ -589,16 +587,26 @@ export function ZoneForm({ zone, providers, back, action, onSaved, onDeleted }: 
     }
     if (!zone || shown.current !== zone.id) setOpenGroups({});
     shown.current = zone?.id;
-  }, [zone?.id, zone?.updatedAt, providers]);
+  }, [zone?.id, zone?.updatedAt]);
+
+  /** The tool settings, and the two of them that have fields of their own. */
+  function takeToolConfig(tc: string) {
+    setToolConfig(tc);
+    const o = parseToolConfig(tc);
+    setTtsVoice(typeof o?.tts_voice === "string" ? o.tts_voice : "");
+    setDescOverrides(o?.tool_descriptions && typeof o.tool_descriptions === "object" ? (o.tool_descriptions as Record<string, string>) : {});
+  }
 
   useEffect(() => {
+    setLoadingModels(false);
     if (!providerId) return;
+    let live = true; // a slow list from the provider picked before would land over this one's
     setLoadingModels(true);
     api
       .fetchModels(providerId)
-      .then(setModels)
-      .catch(() => setModels([]))
-      .finally(() => setLoadingModels(false));
+      .catch(() => [])
+      .then((list) => { if (live) { setModels(list); setLoadingModels(false); } });
+    return () => { live = false; };
   }, [providerId]);
 
   useEffect(() => {
@@ -672,6 +680,8 @@ export function ZoneForm({ zone, providers, back, action, onSaved, onDeleted }: 
       made.current = true;
       setUnmade(null);
       onSaved(saved);
+    } catch (e) {
+      reportError("Couldn't make the zone")(e);
     } finally {
       setSaving(false);
     }
@@ -776,15 +786,19 @@ export function ZoneForm({ zone, providers, back, action, onSaved, onDeleted }: 
   function applyPreset(p: ToolPreset) {
     setTools((prev) => [...new Set([...prev.filter(keepAcrossPresets), ...p.tools])]);
     setToolConfig((tc) => {
-      let obj: Record<string, unknown> = {};
-      try { obj = JSON.parse(tc || "{}"); } catch { /* start clean */ }
+      const obj = parseToolConfig(tc) ?? {};
       if (p.readOnly) obj.read_only = true;
       else delete obj.read_only;
       return JSON.stringify(obj, null, 2);
     });
   }
 
-  function applyTemplate(tpl: PromptTemplate) {
+  const [askTemplate, templateDialog] = useConfirmDelete();
+  async function applyTemplate(tpl: PromptTemplate) {
+    setTemplatePickerOpen(false);
+    const written = systemPrompt.trim();
+    if (written && !PROMPT_TEMPLATES.some((t) => t.prompt.trim() === written)
+      && !(await askTemplate({ name: tpl.label, action: "Use", button: "Replace", detail: "It replaces the instructions you wrote here. This can't be undone." }))) return;
     setSystemPrompt(tpl.prompt);
     if (tpl.suggestedTools) {
       setTools((prev) => {
@@ -793,7 +807,6 @@ export function ZoneForm({ zone, providers, back, action, onSaved, onDeleted }: 
         return [...next];
       });
     }
-    setTemplatePickerOpen(false);
   }
 
   const lead = (() => { try { return (JSON.parse(toolConfig || "{}").lead ?? null) as LeadSetting | null; } catch { return null; } })();
@@ -846,6 +859,7 @@ export function ZoneForm({ zone, providers, back, action, onSaved, onDeleted }: 
           <input
             value={name}
             onChange={(e) => setName(e.target.value)}
+            onBlur={() => { if (zone && !name.trim()) setName(zone.name); }} // nothing saves without a name
             aria-label="Zone name"
             placeholder="Name this zone"
             className="min-w-0 flex-1 rounded border border-transparent bg-transparent px-2 py-1 text-lg font-semibold outline-none hover:border-[var(--color-border)] focus:border-[var(--color-accent)]"
@@ -956,7 +970,7 @@ export function ZoneForm({ zone, providers, back, action, onSaved, onDeleted }: 
                     <button
                       key={tpl.id}
                       type="button"
-                      onClick={() => applyTemplate(tpl)}
+                      onClick={() => void applyTemplate(tpl)}
                       className="flex w-full flex-col items-start px-3 py-2 text-left hover:bg-[var(--color-panel-hover)]"
                     >
                       <span className="text-xs font-medium text-[var(--color-text)]">{tpl.label}</span>
@@ -1140,6 +1154,7 @@ export function ZoneForm({ zone, providers, back, action, onSaved, onDeleted }: 
                               <button
                                 type="button"
                                 onClick={() => setEditingDesc(editingDesc === t.id ? null : t.id)}
+                                aria-expanded={editingDesc === t.id}
                                 className="flex w-full items-center gap-1 px-2 py-1 text-2xs text-[var(--color-text-muted)] hover:text-[var(--color-accent)]"
                               >
                                 <ChevronDown
@@ -1177,6 +1192,7 @@ export function ZoneForm({ zone, providers, back, action, onSaved, onDeleted }: 
                                           setDescOverrides((d) => ({ ...d, [f.name]: e.target.value }))
                                         }
                                         placeholder={f.description}
+                                        aria-label={`What the model is told about ${f.name}`}
                                         rows={3}
                                         className="input w-full resize-y font-mono text-2xs leading-relaxed"
                                       />
@@ -1555,8 +1571,7 @@ export function ZoneForm({ zone, providers, back, action, onSaved, onDeleted }: 
                     <button
                       type="button"
                       onClick={async () => {
-                        await api.resetToolUsage(zone.id);
-                        setUsage([]);
+                        await api.resetToolUsage(zone.id).then(() => setUsage([]), reportError("Couldn't clear the counts"));
                       }}
                       className="ml-auto text-2xs text-[var(--color-accent)] hover:underline"
                     >
@@ -1566,13 +1581,18 @@ export function ZoneForm({ zone, providers, back, action, onSaved, onDeleted }: 
                 </div>
                 {rawOpen && (
                   <textarea
-                    value={toolConfig}
-                    onChange={(e) => setToolConfig(e.target.value)}
+                    value={rawText ?? buildPayload().toolConfig}
+                    onChange={(e) => { setRawText(e.target.value); if (parseToolConfig(e.target.value)) takeToolConfig(e.target.value); }}
+                    onBlur={() => { if (!rawBad) setRawText(null); }}
                     rows={6}
                     aria-label="Tool settings as text (JSON)"
+                    aria-invalid={rawBad}
                     className="input mt-2 font-mono text-xs"
                     placeholder='{ "code_exec": { "timeout_secs": 10, "enabled_languages": ["python"] } }'
                   />
+                )}
+                {rawOpen && rawBad && (
+                  <p role="status" className="mt-1 text-2xs text-[var(--color-danger-ink)]">Not saved: this isn't valid JSON yet. The zone keeps the settings it had.</p>
                 )}
               </div>
             </div>
@@ -1588,8 +1608,9 @@ export function ZoneForm({ zone, providers, back, action, onSaved, onDeleted }: 
             {saving ? "Saving…" : "Changes save as you make them"}
           </span>
         ))}
+        {templateDialog}
         {askDelete && zone && (
-          <ConfirmDelete name={zone.name} detail={ZONE_GOES} onConfirm={() => { setAskDelete(false); void handleDelete(); }} onCancel={() => setAskDelete(false)} />
+          <ConfirmDelete name={zone.name} detail={ZONE_GOES} onConfirm={() => { setAskDelete(false); void handleDelete().catch(reportError("Couldn't delete the zone")); }} onCancel={() => setAskDelete(false)} />
         )}
         {zone && (
           <button

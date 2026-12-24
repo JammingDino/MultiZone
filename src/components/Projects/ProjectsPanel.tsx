@@ -489,7 +489,7 @@ function ProjectForm({
             )}
             {drawError ? <ErrorNote error={drawError} context="Couldn't draw an icon" className="mt-1 text-2xs text-[var(--color-danger-ink)]" /> : null}
           </IconPicker>
-          <input key={project ? "is" : "new"} value={name} onChange={(e) => setName(e.target.value)} aria-label="Project name" placeholder="Name this project" autoFocus={!project} className="mz-pj-name" />
+          <input key={project ? "is" : "new"} value={name} onChange={(e) => setName(e.target.value)} onBlur={() => { if (project && !name.trim()) setName(project.name); }} aria-label="Project name" placeholder="Name this project" autoFocus={!project} className="mz-pj-name" />
           {project && (
             <div className="mz-pj-acts">
               <button type="button" onClick={() => { closeProjectsPanel(); void newBoard(undefined, project.id).catch(reportError("Couldn't make a board")); }}><PenLine size={14} /> New board</button>
@@ -1115,7 +1115,7 @@ function TagForm({
       <div className="flex-1 overflow-y-auto p-4">
         <label className="mb-3 block">
           <div className="mb-1 text-xs text-[var(--color-text-muted)]">Name</div>
-          <input value={name} onChange={(e) => setName(e.target.value)} className="input" />
+          <input value={name} onChange={(e) => setName(e.target.value)} onBlur={() => { if (tag && !name.trim()) setName(tag.name); }} className="input" />
         </label>
 
         <div className="mb-4">

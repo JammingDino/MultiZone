@@ -16,7 +16,8 @@ export const GUEST_SAFE: { id: string; label: string }[] = [
   { id: "draw_diagram", label: "Diagrams" },
 ];
 
-const parse = (cfg: string): Record<string, unknown> | null => {
+/** A tool config read as an object; null when the text isn't one (yet). */
+export const parse = (cfg: string): Record<string, unknown> | null => {
   try {
     const o = JSON.parse(cfg || "{}");
     return o && typeof o === "object" && !Array.isArray(o) ? o : null;

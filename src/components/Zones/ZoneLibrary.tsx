@@ -36,12 +36,15 @@ import { NavItem } from "@/components/common/NavRail";
 import { ClaudeImportPanel } from "@/components/Settings/ClaudeImportPanel";
 import { useDismissOnEscape } from "@/lib/useDismissOnEscape";
 import { useConfirmDelete } from "@/components/common/ConfirmDelete";
+import { reportError } from "@/lib/reportError";
 
 type View = "library" | "detail" | "editor" | "claude";
 
 function toolLabel(id: string): string {
   return ALL_TOOLS.find((t) => t.id === id)?.label ?? id;
 }
+/** The zone's MCP tools: the user's own checklist, which no library entry has an opinion on. */
+const mcpTools = (zone: Zone) => parseTools(zone.toolsEnabled).filter((t) => t.startsWith("mcp__"));
 /**
  * True when an installed zone no longer matches the library preset it came from
  * — which, for a curated entry, usually means the shipped prompt or toolset has
@@ -54,7 +57,7 @@ function toolLabel(id: string): string {
 function driftsFromLibrary(entry: LibraryEntry, zone: Zone): boolean {
   return (
     (zone.systemPrompt ?? "") !== (entry.systemPrompt ?? "") ||
-    parseTools(zone.toolsEnabled).join(",") !== parseTools(entry.toolsEnabled).join(",") ||
+    parseTools(zone.toolsEnabled).filter((t) => !t.startsWith("mcp__")).join(",") !== parseTools(entry.toolsEnabled).join(",") ||
     zone.temperature !== entry.temperature ||
     zone.thinkingEnabled !== entry.thinkingEnabled ||
     (zone.thinkingEffort ?? "medium") !== (entry.thinkingEffort ?? "medium") ||
@@ -141,7 +144,7 @@ export function ZoneLibrary({ rail }: { rail: (items: React.ReactNode) => React.
       setLoading(false);
     }
   }
-  useEffect(() => { load(); }, []);
+  useEffect(() => { load().catch(reportError("Couldn't load the library")); }, []);
 
   // A zone is linked to its entry by the id stored at install (0.23.2), so a
   // rename on either side keeps the link; zones from before that are marked
@@ -289,6 +292,8 @@ export function ZoneLibrary({ rail }: { rail: (items: React.ReactNode) => React.
   async function onUpdateFromLibrary(e: LibraryEntry) {
     const z = liveZoneFor(e);
     if (!z || busy) return;
+    // The button shows for a zone changed here just as for one the library has moved past.
+    if (!(await ask({ name: z.name, action: "Update", detail: "Its instructions, tools, icon and colour become the library's. Changes you made to them are replaced." }))) return;
     setBusy(true);
     try {
       await api.upsertZone({
@@ -297,7 +302,7 @@ export function ZoneLibrary({ rail }: { rail: (items: React.ReactNode) => React.
         temperature: e.temperature,
         maxTokens: e.maxTokens,
         topP: e.topP,
-        toolsEnabled: e.toolsEnabled,
+        toolsEnabled: JSON.stringify([...parseTools(e.toolsEnabled), ...mcpTools(z)]),
         toolConfig: updatedToolConfig(z.toolConfig, e.toolConfig),
         thinkingEnabled: e.thinkingEnabled,
         thinkingEffort: e.thinkingEffort ?? "medium",
@@ -326,6 +331,8 @@ export function ZoneLibrary({ rail }: { rail: (items: React.ReactNode) => React.
       await api.deleteZone(z.id);
       await refreshZones();
       flash(`Removed “${e.name}”`);
+    } catch (err) {
+      reportError("Couldn't remove the zone")(err);
     } finally {
       setBusy(false);
     }
@@ -339,6 +346,8 @@ export function ZoneLibrary({ rail }: { rail: (items: React.ReactNode) => React.
       await load();
       setView("library");
       flash(`Deleted “${e.name}” from library`);
+    } catch (err) {
+      reportError("Couldn't delete it from the library")(err);
     } finally {
       setBusy(false);
     }
@@ -353,7 +362,7 @@ export function ZoneLibrary({ rail }: { rail: (items: React.ReactNode) => React.
       await Promise.all([load(), refreshZones()]);
       flash(`Saved “${z.name}” to library`);
     } catch (e) {
-      console.error(e);
+      reportError("Couldn't save it to the library")(e);
     }
   }
 
@@ -376,7 +385,8 @@ export function ZoneLibrary({ rail }: { rail: (items: React.ReactNode) => React.
 
   async function importUrl() {
     const url = urlValue.trim();
-    if (!url) return;
+    if (!url || busy) return;
+    setBusy(true);
     try {
       const res = await fetch(url).catch(() => null);
       // A 404 page used to be read as the zone and fail as "Not valid JSON";
@@ -394,6 +404,8 @@ export function ZoneLibrary({ rail }: { rail: (items: React.ReactNode) => React.
       flash(`Added “${e.name}” to library`);
     } catch (err) {
       flash(`Couldn't add it: ${(err as Error).message}`, false);
+    } finally {
+      setBusy(false);
     }
   }
 
@@ -524,7 +536,7 @@ export function ZoneLibrary({ rail }: { rail: (items: React.ReactNode) => React.
         />
 
         {toast && (
-          <div className="absolute bottom-5 left-1/2 z-[60] flex -translate-x-1/2 items-center gap-2 rounded-lg bg-[var(--color-text)] px-4 py-2 text-[0.78125rem] font-medium text-[var(--color-bg)] shadow-xl">
+          <div role="status" className="absolute bottom-5 left-1/2 z-[60] flex -translate-x-1/2 items-center gap-2 rounded-lg bg-[var(--color-text)] px-4 py-2 text-[0.78125rem] font-medium text-[var(--color-bg)] shadow-xl">
             {toastOk ? <Check size={14} className="text-green-400" /> : <AlertTriangle size={14} className="text-amber-400" />}
             {toast}
           </div>
