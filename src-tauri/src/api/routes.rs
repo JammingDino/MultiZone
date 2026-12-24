@@ -5377,7 +5377,17 @@ pub async fn close_pairing(
 /// difference between a run you left alone and a run that quietly denied itself
 /// five minutes after you walked away.
 pub async fn pending_approvals(State(st): State<ApiState>) -> ApiResult<Response> {
-    Ok(Json(commands::messages::pending_approvals(app_state(&st)).await?).into_response())
+    let rows = commands::messages::pending_approvals(app_state(&st)).await?;
+    Ok(Json(of_open_chats(&st.db, rows, |a| &a.chat_id).await?).into_response())
+}
+
+/// `rows` that each tell of a chat, as the caller may read them: none of a chat whose lock they have not opened.
+async fn of_open_chats<T>(db: &sqlx::SqlitePool, mut rows: Vec<T>, chat: impl Fn(&T) -> &String) -> ApiResult<Vec<T>> {
+    if !rows.is_empty() {
+        let locked = crate::chat_lock::locked_chats(db).await.map_err(crate::error::AppError::from)?;
+        rows.retain(|r| locked.get(chat(r)).is_none_or(|root| crate::chat_lock::is_unlocked(root)));
+    }
+    Ok(rows)
 }
 
 pub async fn app_call_words(State(st): State<ApiState>, Json(body): Json<Value>) -> ApiResult<Response> {
@@ -5387,9 +5397,11 @@ pub async fn app_call_words(State(st): State<ApiState>, Json(body): Json<Value>)
 
 /// Questions a running turn is waiting on (`ask_user`): all of them, or one chat's with `?chatId=`.
 pub async fn pending_questions(
+    State(st): State<ApiState>,
     axum::extract::Query(q): axum::extract::Query<std::collections::HashMap<String, String>>,
 ) -> ApiResult<Response> {
-    Ok(Json(commands::messages::pending_questions(q.get("chatId").cloned()).await?).into_response())
+    let rows = commands::messages::pending_questions(q.get("chatId").cloned()).await?;
+    Ok(Json(of_open_chats(&st.db, rows, |q| &q.chat_id).await?).into_response())
 }
 
 pub async fn chat_questions(Path(id): Path<String>) -> ApiResult<Response> {
@@ -5747,6 +5759,19 @@ pub async fn remove_local_stt_gpu_engine(State(st): State<ApiState>) -> ApiResul
 
 #[cfg(test)]
 mod tests {
+    #[tokio::test]
+    async fn a_list_of_what_waits_leaves_out_chats_the_caller_has_not_opened() {
+        use crate::chat_lock::{as_holder, tests_support::open_for, Holder};
+        let db = sqlx::SqlitePool::connect("sqlite::memory:").await.unwrap();
+        crate::db::MIGRATOR.run(&db).await.unwrap();
+        sqlx::query("INSERT INTO chats (id, title, lock_kind, parent_chat_id, created_at, updated_at) VALUES ('wait-shut', 'S', 'app', NULL, 0, 0), ('wait-sub', 'S', NULL, 'wait-shut', 0, 0), ('wait-open', 'O', NULL, NULL, 0, 0)").execute(&db).await.unwrap();
+        let (opened, other) = (Holder::Device("wait-opened".into()), Holder::Device("wait-other".into()));
+        open_for(&opened, "wait-shut");
+        let rows = || ["wait-shut", "wait-sub", "wait-open"].map(String::from).to_vec();
+        assert_eq!(as_holder(opened, super::of_open_chats(&db, rows(), |r| r)).await.ok().unwrap(), rows());
+        assert_eq!(as_holder(other, super::of_open_chats(&db, rows(), |r| r)).await.ok().unwrap(), ["wait-open"]);
+    }
+
     #[test]
     fn a_value_of_the_wrong_kind_is_refused_not_read_as_left_out() {
         let body = serde_json::json!({ "limit": "5", "n": -1, "ok": 5, "no": null });

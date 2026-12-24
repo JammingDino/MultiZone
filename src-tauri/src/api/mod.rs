@@ -124,7 +124,7 @@ pub async fn start(
 
     let addr = SocketAddr::from((address, port));
     let listener = tokio::net::TcpListener::bind(addr).await?;
-    let handle = serve(listener, router);
+    let handle = serve(listener, router, true);
 
     if address.is_loopback() {
         tracing::info!("API server listening on http://{addr}");
@@ -159,12 +159,28 @@ pub(crate) async fn start_local(
         db, http, active_streams, tool_approvals, app, token: new_id(), events, local_port: Some(port),
     };
     tracing::info!("browser UI listening on http://127.0.0.1:{port}");
-    Ok(serve(listener, build_router(state)))
+    Ok(serve(listener, build_router(state), true))
 }
 
-fn serve(listener: tokio::net::TcpListener, router: Router) -> ApiHandle {
+/// `ends_streams`: an open event stream ends when the server stops. The server itself waits for it, and it has no end of its own.
+fn serve(listener: tokio::net::TcpListener, mut router: Router, ends_streams: bool) -> ApiHandle {
+    use futures_util::FutureExt;
     let port = listener.local_addr().map(|a| a.port()).unwrap_or(0);
     let (shutdown_tx, shutdown_rx) = oneshot::channel::<()>();
+    let stopped = shutdown_rx.map(|_| ()).shared();
+    if ends_streams {
+        let stopped = stopped.clone();
+        router = router.layer(middleware::map_response(move |res: Response| {
+            let stopped = stopped.clone();
+            async move {
+                if !res.headers().get(axum::http::header::CONTENT_TYPE).is_some_and(|v| v.as_bytes().starts_with(b"text/event-stream")) {
+                    return res;
+                }
+                let (parts, body) = res.into_parts();
+                Response::from_parts(parts, axum::body::Body::from_stream(body.into_data_stream().take_until(stopped)))
+            }
+        }));
+    }
     tokio::spawn(async move {
         // `into_make_service_with_connect_info` rather than the plain service:
         // the auth layer records which address a device was last seen from, and
@@ -173,9 +189,7 @@ fn serve(listener: tokio::net::TcpListener, router: Router) -> ApiHandle {
             listener,
             router.into_make_service_with_connect_info::<SocketAddr>(),
         )
-        .with_graceful_shutdown(async move {
-            let _ = shutdown_rx.await;
-        });
+        .with_graceful_shutdown(stopped);
         if let Err(e) = server.await {
             tracing::error!("api server error: {e}");
         }
@@ -336,6 +350,7 @@ pub(crate) fn build_public_router(state: ApiState) -> Router {
         .merge(guest_routes(&state))
         .fallback(crate::remote::funnel::public_asset)
         .layer(middleware::from_fn(json_errors_mw))
+        .layer(middleware::from_fn(same_as_before))
         .layer(squeezed())
         .layer(middleware::from_fn(crate::remote::funnel::allow_only))
         .with_state(state)
@@ -358,7 +373,8 @@ pub(crate) async fn start_public(app: &AppHandle) -> crate::error::AppResult<Api
         token: new_id(),
         local_port: None,
     };
-    Ok(serve(listener, build_public_router(state)))
+    // Guests hear that the share ended on the stream they have open, and it ends by itself then.
+    Ok(serve(listener, build_public_router(state), false))
 }
 
 /// Answers are compressed for whoever asks for it (every browser does), so the app and its lists reach a phone on a mobile
@@ -406,41 +422,57 @@ async fn same_as_before(req: axum::extract::Request, next: Next) -> Response {
 const ONCE_KEY: &str = "x-once-key";
 
 /// A change whose answer was lost is not made twice. A browser sends a request again by itself when a kept connection drops
-/// before the answer, and the page does once more: the second gets the first one's answer. Keys are kept two minutes, by who asked.
+/// before the answer, and the page does once more: the second gets the first one's answer. An answer is kept two minutes, by who asked.
 async fn once(req: axum::extract::Request, next: Next) -> Response {
-    use axum::body::HttpBody;
-    use std::{sync::{Arc, Mutex}, time::{Duration, Instant}};
-    type Answer = Arc<tokio::sync::Mutex<Option<(StatusCode, axum::http::HeaderMap, axum::body::Bytes)>>>;
-    static KEPT: Mutex<Vec<(String, Instant, Answer)>> = Mutex::new(Vec::new());
+    use axum::{body::{Body, Bytes, HttpBody}, http::{header::CONTENT_TYPE, HeaderMap}};
+    use std::sync::{Arc, Mutex};
+    type Answer = Arc<tokio::sync::Mutex<Option<(StatusCode, HeaderMap, Bytes)>>>;
+    static KEPT: Mutex<Vec<(String, Answer)>> = Mutex::new(Vec::new());
     let Some(key) = req.headers().get(ONCE_KEY) else { return next.run(req).await };
     let key = format!("{key:?} {:?} {} {}", req.headers().get("authorization"), req.method(), req.uri());
     let kept = {
         let mut all = KEPT.lock().unwrap_or_else(|e| e.into_inner());
-        all.retain(|(_, at, _)| at.elapsed() < Duration::from_secs(120));
-        match all.iter().find(|(k, ..)| *k == key) {
-            Some((.., answer)) => answer.clone(),
+        match all.iter().find(|(k, _)| *k == key) {
+            Some((_, answer)) => answer.clone(),
             None => {
                 let answer = Answer::default();
-                all.push((key, Instant::now(), answer.clone()));
+                all.push((key, answer.clone()));
                 answer
             }
         }
     };
     // Held while the first runs, so a second that comes meanwhile waits for its answer.
-    let mut answer = kept.lock().await;
+    let mut answer = kept.clone().lock_owned().await;
     if let Some((status, headers, body)) = answer.clone() {
         return (status, headers, body).into_response();
     }
-    let (parts, body) = next.run(req).await.into_parts();
-    // shortcut: an answer over 64 KB, or one that streams, is not kept; keep it if such a route ever makes something new.
-    if !body.size_hint().exact().is_some_and(|n| n <= 64 * 1024) {
-        return Response::from_parts(parts, body);
-    }
-    let Ok(bytes) = axum::body::to_bytes(body, usize::MAX).await else {
-        return StatusCode::INTERNAL_SERVER_ERROR.into_response();
-    };
-    *answer = Some((parts.status, parts.headers.clone(), bytes.clone()));
-    Response::from_parts(parts, axum::body::Body::from(bytes))
+    // On its own, not as part of this request: when the link drops, the request ends there and then, and the change half-way with it.
+    let made = tokio::spawn(crate::chat_lock::carry(async move {
+        let (parts, mut body) = next.run(req).await.into_parts();
+        if parts.headers.get(CONTENT_TYPE).is_some_and(|v| v.as_bytes().starts_with(b"text/event-stream")) {
+            // The turn runs on without its listener, and is not started again: the second hears only that it was.
+            *answer = Some((parts.status, parts.headers.clone(), Bytes::new()));
+        } else if parts.status.as_u16() < 400 && body.size_hint().exact().is_some_and(|n| n <= 32 * 1024 * 1024) {
+            // shortcut: an answer over 32 MB is not kept; keep it on disk if such a route ever makes something new.
+            let Ok(bytes) = axum::body::to_bytes(body, usize::MAX).await else {
+                return StatusCode::INTERNAL_SERVER_ERROR.into_response();
+            };
+            *answer = Some((parts.status, parts.headers.clone(), bytes.clone()));
+            body = Body::from(bytes);
+        }
+        // A refusal is not kept: it may be about the half that arrived.
+        let keep = answer.is_some();
+        drop(answer);
+        tokio::spawn(async move {
+            if keep {
+                tokio::time::sleep(std::time::Duration::from_secs(120)).await;
+            }
+            // Two hold what nobody else waits for: the list and this. One who waits makes the change, and comes by here after.
+            KEPT.lock().unwrap_or_else(|e| e.into_inner()).retain(|(_, a)| !Arc::ptr_eq(a, &kept) || (!keep && Arc::strong_count(a) > 2));
+        });
+        Response::from_parts(parts, body)
+    }));
+    made.await.unwrap_or_else(|e| ApiError(AppError::Other(format!("the change stopped unexpectedly: {e}"))).into_response())
 }
 
 fn build_router(state: ApiState) -> Router {
@@ -2302,6 +2334,87 @@ mod open_route_tests {
         // Given up on part-way: the next one with the key does it.
         assert!(tokio::time::timeout(std::time::Duration::from_millis(5), ask("phone", Some("k3"))).await.is_err());
         assert_eq!(ask("phone", Some("k3")).await.0, StatusCode::CREATED);
+    }
+
+    /// Asks over a socket as a page does. `sends` of the body goes out; `waits`: hang up after that long, else read the answer.
+    async fn over_a_socket(port: u16, key: &str, body: &str, sends: usize, waits: Option<u64>) -> String {
+        use tokio::io::{AsyncReadExt, AsyncWriteExt};
+        let mut to = tokio::net::TcpStream::connect(("127.0.0.1", port)).await.unwrap();
+        let head = format!("POST /make HTTP/1.1\r\nhost: x\r\nconnection: close\r\ncontent-type: application/json\r\n{ONCE_KEY}: {key}\r\ncontent-length: {}\r\n\r\n", body.len());
+        to.write_all(&[head.as_bytes(), &body.as_bytes()[..sends]].concat()).await.unwrap();
+        if let Some(ms) = waits {
+            tokio::time::sleep(std::time::Duration::from_millis(ms)).await;
+            return String::new();
+        }
+        let mut said = String::new();
+        to.read_to_string(&mut said).await.unwrap();
+        said
+    }
+
+    /// The link that dropped is the reason it is sent again: what the first had begun isn't stopped half-way and begun anew, and
+    /// what never arrived whole isn't answered with that.
+    #[tokio::test]
+    async fn a_change_cut_off_on_the_way_is_made_once_and_whole() {
+        use std::sync::atomic::{AtomicUsize, Ordering::SeqCst};
+        static MADE: AtomicUsize = AtomicUsize::new(0);
+        let make = |Json(b): Json<Value>| async move {
+            let n = MADE.fetch_add(1, SeqCst);
+            tokio::time::sleep(std::time::Duration::from_millis(300)).await;
+            Json(json!({ "id": n, "of": b }))
+        };
+        let app = Router::new().route("/make", post(make)).layer(middleware::from_fn(once));
+        let server = serve(tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap(), app, true);
+        let body = r#"{"words":"a picture, or a long message"}"#;
+        over_a_socket(server.port, "half", body, 10, Some(50)).await;
+        let said = over_a_socket(server.port, "half", body, body.len(), None).await;
+        assert!(said.starts_with("HTTP/1.1 200"), "the half that arrived is not the answer to the whole: {said}");
+        assert_eq!(MADE.load(SeqCst), 1);
+        over_a_socket(server.port, "begun", body, body.len(), Some(100)).await;
+        let said = over_a_socket(server.port, "begun", body, body.len(), None).await;
+        assert!(said.contains(r#""id":1"#), "{said}");
+        assert_eq!(MADE.load(SeqCst), 2, "made once");
+    }
+
+    #[tokio::test]
+    async fn a_change_with_a_big_answer_or_a_streamed_one_is_made_once_too() {
+        use std::sync::atomic::{AtomicUsize, Ordering::SeqCst};
+        static MADE: AtomicUsize = AtomicUsize::new(0);
+        let copy = || async { Json(json!({ "id": MADE.fetch_add(1, SeqCst), "items": "x".repeat(300_000) })) };
+        let turn = || async {
+            MADE.fetch_add(1, SeqCst);
+            Sse::new(futures_util::stream::iter([Ok::<_, Infallible>(Event::default().data("word"))]))
+        };
+        let app = Router::new().route("/copy", post(copy)).route("/turn", post(turn)).layer(middleware::from_fn(once));
+        for path in ["/copy", "/turn"] {
+            let ask = || app.clone().oneshot(Request::post(path).header(ONCE_KEY, "k").body(Body::empty()).unwrap());
+            let (a, b) = (ask().await.unwrap(), ask().await.unwrap());
+            assert_eq!((a.status(), &a.headers()["content-type"]), (b.status(), &b.headers()["content-type"]));
+        }
+        assert_eq!(MADE.load(SeqCst), 2, "one copy, one turn");
+    }
+
+    /// What a guest reads over the public address carries the headers it does over the network. Read from the source: the router
+    /// itself needs a running app.
+    #[test]
+    fn the_public_router_marks_its_answers_as_the_network_one_does() {
+        let source = include_str!("mod.rs");
+        let public = source.split("fn build_public_router").nth(1).unwrap().split("\n}\n").next().unwrap();
+        assert!(public.contains("from_fn(same_as_before)"));
+    }
+
+    /// Whoever holds an event stream open when the server stops (switched off, another port) hears no more on it.
+    #[tokio::test]
+    async fn a_stopped_server_ends_its_event_streams() {
+        let words = || async { Sse::new(futures_util::stream::unfold((), |_| async {
+            tokio::time::sleep(std::time::Duration::from_millis(20)).await;
+            Some((Ok::<_, Infallible>(Event::default().data("word")), ()))
+        })) };
+        let server = serve(tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap(), Router::new().route("/api/events", get(words)), true);
+        let mut heard = reqwest::get(format!("http://127.0.0.1:{}/api/events", server.port)).await.unwrap().bytes_stream();
+        assert!(heard.next().await.is_some());
+        server.stop();
+        let ended = tokio::time::timeout(std::time::Duration::from_secs(2), async { while heard.next().await.is_some_and(|b| b.is_ok()) {} }).await;
+        assert!(ended.is_ok(), "still talking two seconds after it was switched off");
     }
 
     /// A route without a token answers the phone app and the pages this address serves, not another website; a script
