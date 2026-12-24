@@ -197,6 +197,17 @@ impl Drop for Cdp {
     }
 }
 
+/// A message of the browser's. Text cut in the middle of an emoji (a label at its 80th letter, or the page's own) comes with half a
+/// letter in it, which is no JSON to us: unread, whoever asked would wait their whole 30 s.
+fn message(text: &str) -> Option<Value> {
+    static ESCAPES: OnceLock<regex::Regex> = OnceLock::new();
+    let escapes = ESCAPES.get_or_init(|| regex::Regex::new(r"\\(?:u[dD][89abAB][0-9a-fA-F]{2}\\u[dD][c-fC-F][0-9a-fA-F]{2}|(u[dD][89a-fA-F][0-9a-fA-F]{2})|.)").unwrap());
+    serde_json::from_str(text).ok().or_else(|| {
+        let whole = escapes.replace_all(text, |c: &regex::Captures| if c.get(1).is_some() { r"\ufffd".to_string() } else { c[0].to_string() });
+        serde_json::from_str(&whole).ok()
+    })
+}
+
 impl Cdp {
     /// `downloads` hears of the downloads the page began (see [`Session::dl`]).
     async fn connect(ws_url: &str, downloads: Arc<Downloads>, hands: Arc<Hands>) -> Result<Self, String> {
@@ -206,7 +217,7 @@ impl Cdp {
             .map_err(|e| format!("could not connect to the browser: {e}"))?;
         let (mut sink, mut stream) = ws.split();
         let (tx, mut rx) = mpsc::unbounded_channel::<Message>();
-        tokio::spawn(async move {
+        let writer = tokio::spawn(async move {
             while let Some(m) = rx.recv().await {
                 if sink.send(m).await.is_err() {
                     break;
@@ -222,7 +233,7 @@ impl Cdp {
         tokio::spawn(async move {
             while let Some(Ok(msg)) = stream.next().await {
                 let Message::Text(text) = msg else { continue };
-                let Ok(v) = serde_json::from_str::<Value>(text.as_str()) else { continue };
+                let Some(v) = message(text.as_str()) else { continue };
                 if let Some(id) = v.get("id").and_then(Value::as_u64) {
                     if let Some(s) = p.lock().unwrap().remove(&id) {
                         let _ = s.send(v);
@@ -293,6 +304,9 @@ impl Cdp {
                     }
                 }
             }
+            // Nothing more can be asked: a call made from here on is told so at once, not after its 30 s.
+            writer.abort();
+            let _ = writer.await;
             // Dropping the senders wakes every waiting call with "closed".
             p.lock().unwrap().clear();
         });
@@ -433,6 +447,9 @@ fn args(headed: bool, restore: bool, profile: &Path) -> Vec<String> {
 /// The chat's browser, started on a fresh profile if it has none.
 /// `keep_for_zone`: the zone whose kept profile to use (its folder survives closing); `None` is a throwaway.
 pub async fn ensure(db: &SqlitePool, chat_id: &str, keep_for_zone: Option<&str>) -> Result<Arc<Handle>, String> {
+    // One at a time: two starting at once would share a kept profile, or leave the first browser running unseen.
+    static STARTING: Mutex<()> = Mutex::const_new(());
+    let _one = STARTING.lock().await;
     if let Some(h) = get(chat_id).await {
         return Ok(h);
     }
@@ -1453,6 +1470,10 @@ impl Session {
     /// Judge a step before it runs. An element that isn't there, or can't be judged, approves nothing.
     async fn verdict(&mut self, tool: &str, args: &Value) -> Verdict {
         let mut v = Verdict::default();
+        // The step itself will say so.
+        if self.stuck(10).await {
+            return v;
+        }
         let target = match tool {
             "browser_click" if click_point(args).is_none() => Some(args.clone()),
             "browser_type" => typed_field(args),
@@ -1551,13 +1572,29 @@ impl Session {
 
     async fn wait_settled(&self) {
         tokio::time::sleep(Duration::from_millis(350)).await;
-        let start = Instant::now();
-        while start.elapsed() < Duration::from_secs(10) {
-            if self.cdp.eval("document.readyState").await.ok().as_ref().and_then(Value::as_str) == Some("complete") {
-                return;
+        let settled = async {
+            while self.cdp.eval("document.readyState").await.ok().as_ref().and_then(Value::as_str) != Some("complete") {
+                tokio::time::sleep(Duration::from_millis(150)).await;
             }
-            tokio::time::sleep(Duration::from_millis(150)).await;
-        }
+        };
+        let _ = tokio::time::timeout(Duration::from_secs(10), settled).await;
+    }
+
+    /// Does the page say nothing at all for this long: a script of its own never ends? Every question to it would wait its 30 s.
+    async fn stuck(&self, wait: u64) -> bool {
+        tokio::time::timeout(Duration::from_secs(wait), self.cdp.eval("1")).await.is_err()
+    }
+
+    /// Leave a stuck page: it holds its tab, so a new one takes its place.
+    async fn new_tab(&mut self) -> Result<(), String> {
+        let old = self.target_id.clone();
+        // Its script goes on until its process ends, and it closes no sooner.
+        let _ = self.cdp.tx.send(Message::text(json!({ "id": 0, "method": "Page.crash" }).to_string()));
+        let made = self.cdp.call("Target.createTarget", json!({ "url": "about:blank" })).await?;
+        self.switch_to(made["targetId"].as_str().unwrap_or("")).await?;
+        self.known.push(self.target_id.clone());
+        let _ = self.cdp.call("Target.closeTarget", json!({ "targetId": old })).await;
+        Ok(())
     }
 
     async fn where_(&self) -> (String, String) {
@@ -1659,6 +1696,8 @@ impl Session {
     }
 }
 
+const STUCK: &str = "The page does not answer: a script on it may be stuck. Wait a little and look again, or go on with browser_open.";
+
 /// One agent step. Returns the result JSON (and a screenshot for a look).
 /// What a step needs to know about the chat it runs for.
 pub struct Env<'a> {
@@ -1670,7 +1709,17 @@ pub struct Env<'a> {
 
 pub async fn act(db: &SqlitePool, chat_id: &str, tool: &str, args: &Value, env: &Env<'_>) -> Result<(Value, Option<Vec<u8>>), String> {
     let none = || "No browser is open in this chat, so there is nothing on the user's screen either. Start with browser_open and a URL.".to_string();
-    let h = match get(chat_id).await {
+    let mut found = get(chat_id).await;
+    if let Some(h) = found.as_ref().filter(|h| tool == "browser_open" && ![&h.hands.taken, &h.hands.shown].into_iter().any(Hands::on)) {
+        // It crashed, or we lost it: opening a page starts a new one.
+        let mut s = h.inner.lock().await;
+        if s.cdp.tx.is_closed() || s.gone().await {
+            drop(s);
+            close(chat_id).await;
+            found = None;
+        }
+    }
+    let h = match found {
         Some(h) => h,
         None if tool == "browser_open" => ensure(db, chat_id, env.keep_zone).await?,
         None if tool == "browser_close" => return Ok((json!({ "closed": false, "profile_deleted": false }), None)),
@@ -1679,15 +1728,23 @@ pub async fn act(db: &SqlitePool, chat_id: &str, tool: &str, args: &Value, env: 
     if tool == "browser_show" {
         return show(chat_id, args["reason"].as_str()).await.map(|v| (v, None));
     }
+    // Closed while this step waited its turn.
+    let closed = || async { !get(chat_id).await.is_some_and(|now| Arc::ptr_eq(&now, &h)) };
     let waited = Instant::now();
     let mut s = loop {
         while Hands::on(&h.hands.taken) {
+            if closed().await {
+                return Err(none());
+            }
             if waited.elapsed() > TAKEOVER_WAIT {
                 return Err("The user has taken over the browser and has not handed it back. Tell them what you were about to do and stop here.".into());
             }
             tokio::time::sleep(Duration::from_millis(400)).await;
         }
         let s = h.inner.lock().await;
+        if closed().await {
+            return Err(none());
+        }
         // Taken while this step waited for the lock (the window opening, say): wait on.
         if !Hands::on(&h.hands.taken) {
             break s;
@@ -1721,6 +1778,10 @@ pub async fn act(db: &SqlitePool, chat_id: &str, tool: &str, args: &Value, env: 
     let mut out = json!({});
     let mut image = None;
     let begun0 = s.dl.begun.load(Ordering::SeqCst);
+    // Opening a page or changing tab is the way out of one.
+    if !matches!(tool, "browser_open" | "browser_tabs") && s.stuck(10).await {
+        return Err(STUCK.into());
+    }
     match tool {
         "browser_open" => {
             let url = args["url"].as_str().unwrap_or("").trim();
@@ -1734,6 +1795,9 @@ pub async fn act(db: &SqlitePool, chat_id: &str, tool: &str, args: &Value, env: 
             // Nothing the agent writes itself: not `javascript:`, not a `data:` page.
             if !url.eq_ignore_ascii_case("about:blank") && !reqwest::Url::parse(&url).is_ok_and(|u| matches!(u.scheme(), "http" | "https" | "file")) {
                 return Err(format!("browser_open opens web pages (http, https), files and about:blank, not {url}"));
+            }
+            if s.stuck(5).await {
+                s.new_tab().await?;
             }
             let r = s.cdp.call("Page.navigate", json!({ "url": url })).await?;
             if let Some(e) = r["errorText"].as_str() {
@@ -1761,8 +1825,10 @@ pub async fn act(db: &SqlitePool, chat_id: &str, tool: &str, args: &Value, env: 
         "browser_read" => {
             let max = args["max_chars"].as_u64().unwrap_or(8000).clamp(500, 40_000);
             let mut text = String::new();
+            // Cut in the page: a very long one is more than the connection takes in one message.
+            let read = format!("(document.body ? document.body.innerText : '').slice(0, {})", max * 2 + 2);
             for (i, f) in s.frames().await.iter().enumerate() {
-                if let Ok(Value::String(t)) = s.eval_frame(f, "document.body ? document.body.innerText : ''").await {
+                if let Ok(Value::String(t)) = s.eval_frame(f, &read).await {
                     if i > 0 {
                         text.push_str(&format!("\n--- inside a frame: {} ---\n", f.url));
                     }
@@ -1907,18 +1973,27 @@ pub async fn act(db: &SqlitePool, chat_id: &str, tool: &str, args: &Value, env: 
         }
         other => return Err(format!("unknown browser tool `{other}`")),
     }
-    // The user took it while this step ran: what is on the page from here on is theirs, so nothing of it is kept or sent.
-    if Hands::on(&h.hands.taken) {
-        drop(s);
-        changed(chat_id);
-        let note = "The user took over the browser during this step, so what it read is left out. Your next browser step waits until they hand back; look again then.";
+    // What was done, without what was read.
+    let did = |note: &str| {
         let mut kept = json!({ "note": note });
         for k in ["clicked", "typed", "uploaded"] {
             if let Some(v) = out.get(k) {
                 kept[k] = v.clone();
             }
         }
-        return Ok((kept, None));
+        kept
+    };
+    // The user took it while this step ran: what is on the page from here on is theirs, so nothing of it is kept or sent.
+    if Hands::on(&h.hands.taken) {
+        drop(s);
+        changed(chat_id);
+        let note = "The user took over the browser during this step, so what it read is left out. Your next browser step waits until they hand back; look again then.";
+        return Ok((did(note), None));
+    }
+    if s.stuck(10).await {
+        drop(s);
+        changed(chat_id);
+        return Ok((did(STUCK), None));
     }
     // A page may have opened a tab (or closed ours): the agent and the pane go there.
     if tool != "browser_tabs" {
@@ -1984,14 +2059,21 @@ pub async fn view(chat_id: &str, with_image: bool) -> View {
     let (taken_over, shown) = (Hands::on(&h.hands.taken), Hands::on(&h.hands.shown));
     // The user is in the window: what they do there is on their own screen, and theirs to move about in.
     let theirs = taken_over && shown;
+    let mut stuck = false;
     let (url, title, tabs) = if theirs {
         s.snap.front()
     } else {
         s.follow_tabs().await;
-        let (url, title) = s.where_().await;
-        (url, title, s.tabs().await.len())
+        stuck = s.stuck(3).await;
+        let tabs = s.tabs().await;
+        let (url, title) = match tabs.iter().find(|t| stuck && t.id == s.target_id) {
+            Some(t) => (t.url.clone(), t.title.clone()),
+            None if stuck => Default::default(),
+            None => s.where_().await,
+        };
+        (url, title, tabs.len())
     };
-    let image = if with_image && !theirs {
+    let image = if with_image && !theirs && !stuck {
         use base64::Engine;
         s.screenshot(60).await.ok().map(|b| format!("data:image/jpeg;base64,{}", base64::engine::general_purpose::STANDARD.encode(b)))
     } else {
@@ -2288,7 +2370,7 @@ mod tests {
                 tokio::spawn(async move {
                     let mut buf = [0u8; 4096];
                     let n = c.read(&mut buf).await.unwrap_or(0);
-                    let body = if buf[..n].starts_with(b"GET /odd") { ODD } else if buf[..n].starts_with(b"GET /frame") { FRAME } else if buf[..n].starts_with(b"GET /more") { MORE } else if buf[..n].starts_with(b"GET /last") { LAST } else if buf[..n].starts_with(b"GET /nest") { NEST } else if buf[..n].starts_with(b"GET /inner") { INNER } else if buf[..n].starts_with(b"GET /list") { LIST } else if buf[..n].starts_with(b"GET /hover") { HOVER } else if buf[..n].starts_with(b"GET /smooth") { SMOOTH } else if buf[..n].starts_with(b"GET /deep") { DEEP } else if buf[..n].starts_with(b"GET /twice") { TWICE } else { PAGE };
+                    let body = if buf[..n].starts_with(b"GET /odd") { ODD } else if buf[..n].starts_with(b"GET /frame") { FRAME } else if buf[..n].starts_with(b"GET /more") { MORE } else if buf[..n].starts_with(b"GET /last") { LAST } else if buf[..n].starts_with(b"GET /nest") { NEST } else if buf[..n].starts_with(b"GET /inner") { INNER } else if buf[..n].starts_with(b"GET /list") { LIST } else if buf[..n].starts_with(b"GET /hover") { HOVER } else if buf[..n].starts_with(b"GET /smooth") { SMOOTH } else if buf[..n].starts_with(b"GET /deep") { DEEP } else if buf[..n].starts_with(b"GET /twice") { TWICE } else if buf[..n].starts_with(b"GET /loop") { "<script>while (true);</script>" } else { PAGE };
                     // A server can't send the page on to a script either.
                     if buf[..n].starts_with(b"GET /redirect") {
                         let _ = c.write_all(b"HTTP/1.1 302 Found\r\nlocation: javascript:window.hits.push('address')\r\ncontent-length: 0\r\nconnection: close\r\n\r\n").await;
@@ -2829,6 +2911,82 @@ mod tests {
     }
     async fn hit_list(chat: &str) -> String {
         run_js(chat, "(window.hits||[]).join()").await.as_str().unwrap_or("").to_string()
+    }
+
+    #[test]
+    fn half_a_letter_does_not_spoil_a_message() {
+        assert_eq!(message(r#"{"a":"x\ud83d","b":"\ud83d\ude00","c":"\\ud83d"}"#).unwrap(), json!({ "a": "x\u{fffd}", "b": "\u{1f600}", "c": "\\ud83d" }));
+        assert!(message("{").is_none());
+    }
+
+    #[tokio::test]
+    async fn a_very_long_page_is_read_and_a_letter_cut_in_half_is_no_matter() {
+        if test_browser().is_none() { return eprintln!("skipped: no Playwright Chromium here"); }
+        let (db, _) = on("t-long", "/smooth").await;
+        run_js("t-long", "document.body.innerText = 'x'.repeat(2e7); 1").await;
+        let r = step(&db, "t-long", "browser_read", json!({ "max_chars": 500 })).await.unwrap();
+        assert_eq!((r["text"].as_str().unwrap().len(), &r["truncated"]), (500, &json!(true)));
+        run_js("t-long", "document.body.innerHTML = `<button>${'a'.repeat(79)}\u{1F600}</button>`; 1").await;
+        let r = tokio::time::timeout(Duration::from_secs(10), step(&db, "t-long", "browser_look", json!({}))).await.expect("answered").unwrap();
+        assert!(r["elements"][0].as_str().unwrap().contains("aaaa"), "{r}");
+        close("t-long").await;
+    }
+
+    #[tokio::test]
+    async fn a_browser_that_is_gone_is_said_at_once_and_started_again() {
+        if test_browser().is_none() { return eprintln!("skipped: no Playwright Chromium here"); }
+        let (db, page) = on("t-gone", "/smooth").await;
+        get("t-gone").await.unwrap().inner.lock().await.child.start_kill().unwrap();
+        tokio::time::sleep(Duration::from_millis(500)).await;
+        let said = tokio::time::timeout(Duration::from_secs(10), step(&db, "t-gone", "browser_read", json!({}))).await.expect("said at once");
+        assert!(said.is_ok_and(|r| r["text"] == ""));
+        assert_eq!(step(&db, "t-gone", "browser_open", json!({ "url": page })).await.unwrap()["url"], json!(page));
+        // Closed while the user had it: the step that waits for them ends.
+        set_taken_over("t-gone", true).await.unwrap();
+        let args = json!({});
+        let (said, _) = tokio::join!(tokio::time::timeout(Duration::from_secs(20), step(&db, "t-gone", "browser_look", args)), async {
+            tokio::time::sleep(Duration::from_millis(600)).await;
+            close("t-gone").await
+        });
+        assert!(said.expect("not left waiting").unwrap_err().contains("No browser is open"));
+    }
+
+    #[tokio::test]
+    async fn two_starts_at_once_are_one_browser() {
+        if test_browser().is_none() { return eprintln!("skipped: no Playwright Chromium here"); }
+        let (db, _) = on("t-first", "/smooth").await;
+        close("t-first").await;
+        let (a, b) = tokio::join!(ensure(&db, "t-two", None), ensure(&db, "t-two", None));
+        assert!(Arc::ptr_eq(&a.unwrap(), &b.unwrap()));
+        close("t-two").await;
+        let zone = Some("t-zone-two");
+        let (a, b) = tokio::join!(ensure(&db, "t-two", zone), ensure(&db, "t-three", zone));
+        let no = [a, b].into_iter().filter_map(|r| r.err()).collect::<Vec<_>>();
+        assert!(no.len() == 1 && no[0].contains("open in another chat"), "{no:?}");
+        close("t-two").await;
+        close("t-three").await;
+        assert!(wipe_kept("t-zone-two").await);
+    }
+
+    #[tokio::test]
+    async fn a_page_stuck_in_a_loop_is_said_soon_and_another_can_be_opened() {
+        if test_browser().is_none() { return eprintln!("skipped: no Playwright Chromium here"); }
+        let (db, page) = on("t-hang", "/smooth").await;
+        run_js("t-hang", "setTimeout(() => { while (true); }, 50); 1").await;
+        tokio::time::sleep(Duration::from_millis(300)).await;
+        let at = Instant::now();
+        for (tool, args) in [("browser_look", json!({})), ("browser_click", json!({ "x": 5, "y": 5 }))] {
+            assert_eq!(step(&db, "t-hang", tool, args).await.unwrap_err(), STUCK);
+        }
+        assert!(view("t-hang", true).await.url.ends_with("/smooth"));
+        let r = step(&db, "t-hang", "browser_open", json!({ "url": page })).await.unwrap();
+        assert_eq!(r["url"], json!(page));
+        assert!(step(&db, "t-hang", "browser_tabs", json!({})).await.unwrap()["tabs"].as_array().unwrap().len() == 1);
+        // And one that stops as it opens.
+        let r = step(&db, "t-hang", "browser_open", json!({ "url": page.replace("/smooth", "/loop") })).await.unwrap();
+        assert_eq!(r["note"], json!(STUCK));
+        assert!(at.elapsed() < Duration::from_secs(80), "{:?}", at.elapsed());
+        close("t-hang").await;
     }
 
     #[tokio::test]
