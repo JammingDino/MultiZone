@@ -433,11 +433,15 @@ pub async fn seal_root(db: &SqlitePool, root: &str, same_key: &[&String]) -> App
     }
 
     // Before the rows, so that a crash between them leaves it to be done again.
-    if sqlx::query_scalar(&readable_sql()).bind(root).bind(LOCKED_TITLE).fetch_one(db).await? {
+    let readable: bool = sqlx::query_scalar(&readable_sql()).bind(root).bind(LOCKED_TITLE).fetch_one(db).await?;
+    if readable {
         crate::db::upgrade_copy::forget_if_readable(db, root).await;
     }
 
     let mut tx = db.begin_with(crate::db::WRITE).await?;
+    if readable {
+        crate::db::wipe_search_words(&mut tx, true).await?;
+    }
     pass_quotes(&mut tx, root, plain_sql, |v| s.seal_opt(v)).await?;
     let rows: Vec<MsgRow> = sqlx::query_as(&format!(
         "{MEMBERS} SELECT id, content, reasoning, tool_calls FROM messages
@@ -512,7 +516,13 @@ pub async fn seal_root(db: &SqlitePool, root: &str, same_key: &[&String]) -> App
         .execute(&mut *tx)
         .await?;
     }
+    if readable {
+        crate::db::wipe_search_words(&mut tx, false).await?;
+    }
     tx.commit().await?;
+    if readable {
+        crate::db::empty_log(db).await;
+    }
     Ok(())
 }
 

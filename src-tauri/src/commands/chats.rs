@@ -1120,15 +1120,23 @@ pub async fn delete_chat(app: AppHandle, state: State<'_, AppState>, id: String,
     crate::archive::hand_down(&state.db, &id).await?;
     // A running turn would otherwise keep waiting on an approval no window can show any more.
     stop_before_delete(&app, &state, &id).await;
-    let gone = sqlx::query("DELETE FROM chats WHERE id = ?1")
-        .bind(&id)
-        .execute(&state.db)
-        .await?;
+    let gone = delete_row(&state.db, &id).await?;
     after_delete(&state.db, &id).await;
-    if gone.rows_affected() == 0 {
+    crate::db::empty_log(&state.db).await;
+    if !gone {
         return Err(AppError::NotFound(format!("chat {id}")));
     }
     Ok(())
+}
+
+/// Delete a chat's row, its messages, and their words in the search index. False: there was no such chat.
+pub(crate) async fn delete_row(db: &sqlx::SqlitePool, id: &str) -> AppResult<bool> {
+    let mut tx = db.begin_with(crate::db::WRITE).await?;
+    crate::db::wipe_search_words(&mut tx, true).await?;
+    let gone = sqlx::query("DELETE FROM chats WHERE id = ?1").bind(id).execute(&mut *tx).await?;
+    crate::db::wipe_search_words(&mut tx, false).await?;
+    tx.commit().await?;
+    Ok(gone.rows_affected() > 0)
 }
 
 /// Stop everything still at work in a chat that is about to be deleted.

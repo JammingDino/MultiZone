@@ -1831,6 +1831,37 @@ mod tests {
         let _ = std::fs::remove_dir_all(dir);
     }
 
+    /// Not only the rows: the database file itself keeps no old copies, for a program that reads it (T313). A few
+    /// may stay where SQLite rebuilt a page while the text was still there; only "Compact the database" clears those.
+    #[tokio::test]
+    async fn the_text_of_a_locked_or_deleted_chat_goes_from_the_database_file() {
+        let dir = tempfile::tempdir().unwrap();
+        let db = crate::db::init(dir.path()).await.unwrap();
+        for chat in ["wipelocked", "wipegone", "wipekept"] {
+            sqlx::query("INSERT INTO chats (id, title, created_at, updated_at) VALUES (?1, 'x', 0, 0)").bind(chat).execute(&db).await.unwrap();
+            for n in 0..200 {
+                let content = serde_json::json!([{ "type": "text", "text": format!("line {n} says word{chat} again") }]).to_string();
+                sqlx::query("INSERT INTO messages (id, chat_id, role, content, created_at) VALUES (?1, ?2, 'user', ?3, 0)")
+                    .bind(format!("{chat}{n}")).bind(chat).bind(content).execute(&db).await.unwrap();
+            }
+        }
+        let on_disk = |word: &str| -> usize {
+            let count = |f: &str| std::fs::read(dir.path().join(f)).unwrap_or_default().windows(word.len()).filter(|w| *w == word.as_bytes()).count();
+            count("multizone.db") + count("multizone.db-wal")
+        };
+        assert!(on_disk("wordwipelocked") >= 400 && on_disk("wordwipegone") >= 400, "in the messages and in the index");
+        set_app_password(&db, None, Some("app-pw".into())).await.unwrap();
+        lock_with_app_password(&db, "wipelocked").await.unwrap();
+        seal_closed(&db, &HashSet::new()).await;
+        assert!(on_disk("wordwipelocked") < 10, "the locked chat's: {}", on_disk("wordwipelocked"));
+        assert!(crate::commands::chats::delete_row(&db, "wipegone").await.unwrap());
+        crate::db::empty_log(&db).await;
+        assert!(on_disk("wordwipegone") < 10, "the deleted chat's: {}", on_disk("wordwipegone"));
+        let hits = |w: &'static str| sqlx::query_scalar::<_, i64>("SELECT COUNT(*) FROM messages_fts WHERE messages_fts MATCH ?1").bind(w).fetch_one(&db);
+        assert_eq!((hits("wordwipekept").await.unwrap(), hits("wordwipelocked").await.unwrap(), hits("wordwipegone").await.unwrap()), (200, 0, 0));
+        sqlx::query("INSERT INTO messages_fts(messages_fts, rank) VALUES ('integrity-check', 1)").execute(&db).await.unwrap();
+    }
+
     #[tokio::test]
     async fn a_per_chat_lock_opens_with_its_own_or_the_app_password_and_survives_a_password_change() {
         let (db, dir) = enc_pool("pcl").await;
