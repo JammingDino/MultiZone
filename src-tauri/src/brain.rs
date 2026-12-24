@@ -726,6 +726,17 @@ pub async fn set_optout(db: &SqlitePool, kind: &str, id: &str, excluded: bool) -
             sqlx::query("DELETE FROM brain_mentions WHERE (src_kind = 'chat' AND src_id IN (SELECT id FROM chats WHERE project_id = ?1)) OR (src_kind = 'notebook' AND src_id IN (SELECT n.id FROM notebooks n JOIN boards b ON b.id = n.board_id WHERE b.project_id = ?1))").bind(id).execute(db).await?;
         }
     }
+    // What was remembered in those chats follows them, out and back in.
+    let memories: Vec<String> = sqlx::query_scalar(
+        "SELECT id FROM memories WHERE origin_chat_id IN (SELECT id FROM chats WHERE (?1 = 'chat' AND id = ?2) OR (?1 = 'project' AND project_id = ?2))",
+    )
+    .bind(kind)
+    .bind(id)
+    .fetch_all(db)
+    .await?;
+    for m in memories {
+        index_one(db, &None, "memory", &m).await?;
+    }
     // Vectors for what came back in: the next pass sees the hash without them.
     if !excluded {
         sqlx::query("UPDATE kb_documents SET hash = hash || '~' WHERE project_id = ?1 AND hash NOT LIKE '%~' AND chunk_count > 0 AND id IN (SELECT document_id FROM kb_chunks WHERE project_id = ?1 AND length(embedding) = 0)")
@@ -815,6 +826,14 @@ fn src_sql() -> String {
             WHERE (?1 = '[]' OR kind IN (SELECT value FROM json_each(?1)))
               AND (?2 IS NULL OR at >= ?2) AND (?3 IS NULL OR at < ?3)
               AND (?4 IS NULL OR project_id = ?4)
+              -- The index follows a change up to half a minute later (never, with indexing off).
+              AND NOT (kind = 'board' AND source_id NOT IN (SELECT id FROM boards))
+              AND NOT (kind = 'memory' AND source_id NOT IN (
+                    SELECT m.id FROM memories m LEFT JOIN chats oc ON oc.id = m.origin_chat_id
+                     WHERE COALESCE(m.origin_chat_id, '') NOT IN (SELECT id FROM locked)
+                       AND COALESCE(m.origin_chat_id, '') NOT IN (SELECT id FROM brain_optout WHERE kind = 'chat')
+                       AND COALESCE(oc.project_id, '') NOT IN (SELECT id FROM brain_optout WHERE kind = 'project')))
+              AND NOT (kind = 'chat' AND source_id NOT IN (SELECT id FROM chats))
               AND NOT (kind = 'chat' AND (source_id IN (SELECT id FROM locked)
                                           OR source_id IN (SELECT id FROM brain_optout WHERE kind = 'chat')))
               AND (project_id IS NULL OR project_id NOT IN (SELECT id FROM brain_optout WHERE kind = 'project'))
@@ -1440,6 +1459,38 @@ mod tests {
 
     fn p(r: &str, at: i64, t: &str) -> Piece {
         Piece { reference: r.into(), at, text: t.into() }
+    }
+
+    #[tokio::test]
+    async fn what_was_deleted_or_left_out_stops_answering_at_once() {
+        let db = db().await;
+        ensure_project(&db).await.unwrap();
+        chat(&db, "c", "t", None, &[("user", "the zeolite order")]).await;
+        chat(&db, "d", "t", None, &[("user", "the zeolite delivery")]).await;
+        sqlx::query("INSERT INTO memories (id, scope, content, origin_chat_id, created_at, updated_at) VALUES ('m', 'global', 'zeolite supplier is Acme', 'c', 0, 0)").execute(&db).await.unwrap();
+        for (kind, id) in [("chat", "c"), ("chat", "d"), ("memory", "m")] {
+            index_one(&db, &None, kind, id).await.unwrap();
+        }
+        let found = || async {
+            let q = Query { q: "zeolite".into(), ..Default::default() };
+            let mut v: Vec<String> = search(&db, &reqwest::Client::new(), &q).await.unwrap().into_iter().map(|h| h.source_id).collect();
+            v.sort();
+            v
+        };
+        assert_eq!(found().await, ["c", "d", "m"]);
+        // Deleted, before (or without) a pass.
+        sqlx::query("DELETE FROM chats WHERE id = 'd'").execute(&db).await.unwrap();
+        assert_eq!(found().await, ["c", "m"]);
+        // Left out: what was remembered in it goes too, and comes back with it.
+        set_optout(&db, "chat", "c", true).await.unwrap();
+        assert!(found().await.is_empty(), "{:?}", found().await);
+        set_optout(&db, "chat", "c", false).await.unwrap();
+        assert_eq!(found().await, ["c", "m"]);
+        sqlx::query("UPDATE chats SET lock_kind = 'app' WHERE id = 'c'").execute(&db).await.unwrap();
+        assert!(found().await.is_empty(), "locked: {:?}", found().await);
+        sqlx::query("DELETE FROM memories WHERE id = 'm'").execute(&db).await.unwrap();
+        sqlx::query("UPDATE chats SET lock_kind = NULL WHERE id = 'c'").execute(&db).await.unwrap();
+        assert_eq!(found().await, ["c"]);
     }
 
     #[test]
