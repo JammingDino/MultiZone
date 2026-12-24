@@ -296,7 +296,12 @@ pub fn file_diff(path: &str, display_path: &str, before: Option<&str>, after: &s
     let removed = hunks.iter().map(|h| h.removed).sum();
     let note = hunks
         .is_empty()
-        .then(|| "no change — the proposed content matches what is already there".to_string());
+        .then(|| match before {
+            None => "an empty file",
+            Some(b) if b != after => "only the line break at the end of the file changes",
+            Some(_) => "no change — the proposed content matches what is already there",
+        }
+        .to_string());
 
     FileDiff {
         path: path.to_string(),
@@ -423,6 +428,14 @@ mod tests {
         let d = file_diff("/tmp/same.txt", "same.txt", Some("unchanged\n"), "unchanged\n");
         assert!(d.hunks.is_empty());
         assert_eq!(d.note.as_deref(), Some("no change — the proposed content matches what is already there"));
+    }
+
+    #[test]
+    fn a_change_with_no_line_to_show_is_not_called_no_change() {
+        for (before, after) in [(Some("a\n"), "a"), (Some("a"), "a\n"), (None, "")] {
+            let note = file_diff("/tmp/x", "x", before, after).note.unwrap();
+            assert!(!note.starts_with("no change"), "{before:?} {after:?}: {note}");
+        }
     }
 
     /// A file with no trailing newline keeps not having one.
