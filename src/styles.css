@@ -575,7 +575,8 @@ input[type="color"]:hover { border-color: var(--color-accent); }
 }
 .msg-row:hover .msg-actions,
 .msg-row:focus-within .msg-actions,
-.msg-row .msg-actions:hover {
+.msg-row .msg-actions:hover,
+.msg-row .msg-actions:has([data-note]) { /* what an undo left as found is told, pointed at or not */
   opacity: 1;
   pointer-events: auto;
 }

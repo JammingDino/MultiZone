@@ -278,6 +278,7 @@ function ActionBar({
         <button
           type="button"
           className="max-w-[26.25rem] truncate text-2xs text-amber-500"
+          data-note
           title={rewindNote}
           onClick={() => setRewindNote(null)}
         >
@@ -432,6 +433,7 @@ function TurnHistory({
   const btnRef = useRef<HTMLDivElement>(null);
   const [busy, setBusy] = useState(false);
   const [note, setNote] = useState<string | null>(null);
+  const loadCheckpoints = useApp((s) => s.loadCheckpoints);
   // Files a forward left as found because they were edited since: offered for overwriting.
   const [forwardConflicts, setForwardConflicts] = useState(0);
 
@@ -483,7 +485,11 @@ function TurnHistory({
   return (
     <div ref={btnRef} className="flex items-center gap-1">
       <ActionButton
-        onClick={() => setOpen((v) => !v)}
+        onClick={() => {
+          // A file may have been edited by hand since the list was read: what is on disk now decides the warning.
+          if (!open) void loadCheckpoints(chatId).catch(() => {});
+          setOpen((v) => !v);
+        }}
         label={
           busy
             ? "Rewinding…"
@@ -500,6 +506,7 @@ function TurnHistory({
         <button
           type="button"
           className="max-w-[26.25rem] truncate text-2xs text-[var(--color-text-muted)]"
+          data-note
           title={note}
           onClick={() => setNote(null)}
         >

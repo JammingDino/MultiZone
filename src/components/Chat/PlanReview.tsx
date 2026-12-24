@@ -77,6 +77,8 @@ export function PlanReview({
   const original = useMemo(() => parsePlanSteps(plan), [plan.id, plan.steps]); // eslint-disable-line react-hooks/exhaustive-deps
   const [steps, setSteps] = useState<PlanStep[]>(original);
   const [editingId, setEditingId] = useState<string | null>(null);
+  // Focus is in the open step's fields.
+  const [typing, setTyping] = useState(false);
   // Which step is on screen. Held by id rather than index so reordering the
   // list keeps the reader on the step they were reading.
   const [cursorId, setCursorId] = useState<string | null>(original[0]?.id ?? null);
@@ -115,13 +117,13 @@ export function PlanReview({
   // Edits are saved to the plan as they are made, as the strip's are, so every
   // way of approving it ("Approve" in the strip, "go ahead" in the composer)
   // runs what is on screen, and a reload keeps them. Not while a step's fields
-  // are open: half-typed text is not an edit yet.
+  // are being typed in; leaving them is enough, as pressing "Approve" does.
   const setPlanSteps = useApp((s) => s.setPlanSteps);
   useEffect(() => {
-    if (editingId || JSON.stringify(steps) === JSON.stringify(original)) return;
+    if ((editingId && typing) || JSON.stringify(steps) === JSON.stringify(original)) return;
     if (!steps.every((s) => s.step.trim())) return;
     void setPlanSteps(plan.chatId, plan.id, steps).catch(reportError("Couldn't save the plan"));
-  }, [steps, editingId]); // eslint-disable-line react-hooks/exhaustive-deps
+  }, [steps, editingId, typing]); // eslint-disable-line react-hooks/exhaustive-deps
 
   const changedHere = useMemo(
     () => JSON.stringify(steps) !== JSON.stringify(proposal.current.steps),
@@ -143,6 +145,7 @@ export function PlanReview({
     const next = steps[clamped];
     if (!next) return;
     setOnContext(false);
+    setEditingId(null);
     setCursorId(next.id);
     // A long step scrolled halfway down should not leave the next one opening
     // mid-paragraph.
@@ -179,7 +182,7 @@ export function PlanReview({
 
   const allSkipped = steps.length > 0 && steps.every((s) => s.status === "skipped");
   const canApprove = steps.length > 0 && !allSkipped && steps.every((s) => s.step.trim().length > 0);
-  const thin = steps.filter((s) => (s.detail?.trim().length ?? 0) < 120).length;
+  const thin = steps.filter((s) => !s.detail?.trim()).length;
 
   return (
     /* A fixed height: without one the card resizes on every page turn — tall
@@ -262,7 +265,7 @@ export function PlanReview({
             {steps.map((s, i) => (
               <div key={s.id} data-plan-step className="flex flex-col border-t border-[var(--color-border)] pt-3">
                 {editingId === s.id ? (
-                  <StepEditor step={s} index={i} onChange={(fields) => patch(s.id, fields)} onDone={() => setEditingId(null)} />
+                  <StepEditor step={s} index={i} onChange={(fields) => patch(s.id, fields)} onDone={() => setEditingId(null)} onTyping={setTyping} />
                 ) : (
                   <StepPage
                     mark={revision?.marks[s.id]}
@@ -313,6 +316,7 @@ export function PlanReview({
                 index={index}
                 onChange={(fields) => patch(current.id, fields)}
                 onDone={() => setEditingId(null)}
+                onTyping={setTyping}
               />
             </div>
           ) : (
@@ -641,14 +645,16 @@ function StepEditor({
   index,
   onChange,
   onDone,
+  onTyping,
 }: {
   step: PlanStep;
   index: number;
   onChange: (fields: Partial<PlanStep>) => void;
   onDone: () => void;
+  onTyping: (on: boolean) => void;
 }) {
   return (
-    <div className="flex flex-col gap-1.5">
+    <div className="flex flex-col gap-1.5" onFocus={() => onTyping(true)} onBlur={() => onTyping(false)}>
       <div className="flex items-center gap-2">
         <span className="text-2xs tabular-nums text-[var(--color-text-muted)]">{index + 1}.</span>
         <input

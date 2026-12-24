@@ -1,0 +1,24 @@
+// Found by using the joined app for a day (T313). Source checks: each was seen, and seen fixed, in a browser.
+import test from "node:test";
+import assert from "node:assert/strict";
+import { readFileSync } from "node:fs";
+
+const src = (f) => readFileSync(new URL(`../src/${f}`, import.meta.url), "utf8");
+
+test("a step typed in the plan panel is saved when its fields are left, so the strip's Approve runs it", () => {
+  const review = src("components/Chat/PlanReview.tsx");
+  assert.match(review, /if \(\(editingId && typing\) \|\| JSON/);
+  assert.match(review, /onFocus=\{\(\) => onTyping\(true\)\} onBlur=\{\(\) => onTyping\(false\)\}/);
+  assert.equal(review.match(/onTyping=\{setTyping\}/g)?.length, 2);
+});
+
+test("a result cut before it reached the page offers the kept file, not a tab that has only the end too", () => {
+  const terminal = src("components/Message/visuals/TerminalVisual.tsx");
+  for (const s of ["stdout", "stderr"]) assert.ok(terminal.includes(`kept={str(result.${s}_file)}`));
+  assert.match(terminal, /kept \? \([\s\S]*?openSource\(kept\)/);
+});
+
+test("history reads the files again as it opens, and what an undo left as found stays in sight", () => {
+  assert.match(src("components/Message/MessageActions.tsx"), /if \(!open\) void loadCheckpoints\(chatId\)/);
+  assert.match(src("styles.css"), /\.msg-actions:has\(\[data-note\]\)/);
+});

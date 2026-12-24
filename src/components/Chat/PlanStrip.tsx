@@ -195,9 +195,9 @@ export function PlanStrip({ chatId }: { chatId: string }) {
           className="flex min-w-0 flex-1 basis-full items-center gap-2 overflow-hidden text-left sm:basis-0"
         >
           <ClipboardList size={13} className="shrink-0 text-[var(--color-accent)]" />
-          <span className="min-w-[3rem] flex-1 truncate font-medium text-[var(--color-text)] sm:max-w-[14rem] sm:flex-none"><CodeSpans text={plan.title || "Plan"} /></span>
+          <span className="min-w-[3rem] flex-1 truncate font-medium text-[var(--color-text)] sm:max-w-[14rem] sm:flex-initial"><CodeSpans text={plan.title || "Plan"} /></span>
           <span
-            className={`min-w-0 max-w-[60%] shrink-0 truncate whitespace-nowrap rounded px-1.5 py-0.5 text-2xs sm:max-w-none sm:shrink ${
+            className={`min-w-0 max-w-[60%] shrink-0 truncate whitespace-nowrap rounded px-1.5 py-0.5 text-2xs sm:max-w-none ${
               draft ? "bg-[var(--color-accent)]/15 text-[var(--color-accent)]" : "bg-[var(--color-panel-hover)] text-[var(--color-text-muted)]"
             }`}
           >
@@ -215,7 +215,7 @@ export function PlanStrip({ chatId }: { chatId: string }) {
             </span>
           )}
           {current && !open && (
-            <span className="hidden min-w-0 truncate text-[var(--color-text-muted)] sm:inline">
+            <span className="hidden min-w-0 shrink-[999] truncate text-[var(--color-text-muted)] sm:inline">
               {draft ? "1. " : "Now: "}
               {draft ? steps[0]?.step : current.step}
             </span>

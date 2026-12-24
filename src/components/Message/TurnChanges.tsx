@@ -288,7 +288,7 @@ function FileRow({
   }, [showDiff, chatId, turnId, file.path, file.change, file.added, file.removed, checkpoint?.diverged]);
 
   return (
-    <li>
+    <li className="@container">
       <div className="flex items-center gap-2 px-3 py-1.5">
         <Icon size={12} className="shrink-0 text-[var(--color-text-muted)]" />
         <button
@@ -301,7 +301,7 @@ function FileRow({
           {turnId && (showDiff ? <ChevronDown size={12} className="-mr-1 shrink-0 text-[var(--color-text-muted)]" /> : <ChevronRight size={12} className="-mr-1 shrink-0 text-[var(--color-text-muted)]" />)}
           <span className="truncate font-mono group-hover:underline group-disabled:no-underline">{file.displayPath || basename(file.path)}</span>
           {/* The counts say "edited" too: on a phone the name needs the room. */}
-          <span className={`shrink-0 text-[var(--color-text-muted)] ${(file.change === "changed" || checkpoint?.diverged) && file.added !== undefined ? "narrow:hidden" : ""}`}>{CHANGE_LABEL[file.change]}</span>
+          <span className={`shrink-0 text-[var(--color-text-muted)] ${(file.change === "changed" || checkpoint?.diverged) && file.added !== undefined ? "narrow:hidden @max-[26rem]:hidden" : ""}`}>{CHANGE_LABEL[file.change]}</span>
           {file.added !== undefined && (
             <span className="shrink-0 tabular-nums">
               <span className="text-emerald-500">+{file.added}</span>{" "}
@@ -316,7 +316,7 @@ function FileRow({
             title="Edited since the assistant wrote it. Undoing would lose that edit."
           >
             <TriangleAlert size={12} />
-            <span className="narrow:sr-only">edited since</span>
+            <span className="narrow:sr-only @max-[26rem]:sr-only">edited since</span>
           </span>
         )}
 
