@@ -1653,6 +1653,7 @@ function OpenBoard({ boardId, onGone }: { boardId: string; onGone: () => void })
       openTab: (tab, chat) => openWindowTab(tab, chat),
     });
     cards.current = c;
+    if (!inView) c.sleep(true); // opened behind another tab: the effect that says so ran before there were cards
     redraw();
     // A chat dragged in from the sidebar lands as a card where it is let go.
     const el = wrapRef.current, drop = (e: Event) => dropRef.current(e);

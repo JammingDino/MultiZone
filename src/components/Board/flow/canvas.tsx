@@ -5,6 +5,7 @@ import { createPortal } from "react-dom";
 import { Plus } from "lucide-react";
 import type { Trigger } from "@/lib/types";
 import { useApp } from "@/store/app";
+import { useInFront } from "@/lib/paneChat";
 import { usePoll } from "@/lib/usePoll";
 import { flowRows, type FlowHost } from "../chatCards";
 import { Adder, Asks, FlowBar, Gone } from "./bar";
@@ -118,7 +119,8 @@ function Canvas({ host }: { host: FlowHost }) {
   // The light along a working step: eight times a second by hand, never at the screen's rate.
   const dids = run && didsOf(run), busy = useApp((a) => !!dids && f.steps.some((s) => { const d = dids[s.id]; return d?.state === "working" && !(d.chat && asking(a, d.chat)); })); // not while it waits for you
   const lit = useRef(0);
-  usePoll(() => { lit.current = (lit.current + 1) % 12; for (const e of root.current!.querySelectorAll<HTMLElement>('[data-state="working"] > .fe-run > i')) e.style.transform = `translateX(${-100 + (lit.current * 400) / 12}%)`; }, 125, busy && !matchMedia("(prefers-reduced-motion: reduce)").matches);
+  const inFront = useInFront(busy); // behind another tab nobody sees it
+  usePoll(() => { lit.current = (lit.current + 1) % 12; for (const e of root.current!.querySelectorAll<HTMLElement>('[data-state="working"] > .fe-run > i')) e.style.transform = `translateX(${-100 + (lit.current * 400) / 12}%)`; }, 125, busy && inFront && !matchMedia("(prefers-reduced-motion: reduce)").matches);
 
   useEffect(() => { // over a step the wheel is still the board's, unless something in it has its own to scroll
     const l = root.current!, wheel = (e: WheelEvent) => {
