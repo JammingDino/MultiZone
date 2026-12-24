@@ -2930,7 +2930,8 @@ mod tests {
     async fn a_very_long_page_is_read_and_a_letter_cut_in_half_is_no_matter() {
         if test_browser().is_none() { return eprintln!("skipped: no Playwright Chromium here"); }
         let (db, _) = on("t-long", "/smooth").await;
-        run_js("t-long", "document.body.innerText = 'x'.repeat(2e7); 1").await;
+        // Waited for: laying out that much can outlast the ten seconds a step gives a page before calling it stuck.
+        run_js("t-long", "document.body.innerText = 'x'.repeat(2e7); new Promise((ok) => requestAnimationFrame(() => setTimeout(() => ok(1))))").await;
         let r = step(&db, "t-long", "browser_read", json!({ "max_chars": 500 })).await.unwrap();
         assert_eq!((r["text"].as_str().unwrap().len(), &r["truncated"]), (500, &json!(true)));
         run_js("t-long", "document.body.innerHTML = `<button>${'a'.repeat(79)}\u{1F600}</button>`; 1").await;
