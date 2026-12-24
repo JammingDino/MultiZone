@@ -775,7 +775,8 @@ pub async fn list_for_chat(db: &SqlitePool, chat_id: &str) -> AppResult<Vec<Plan
 
 /// The plan a turn should be working through: the newest approved, executing
 /// or paused one for this chat and participant (paused: a turn ended with steps
-/// left, and a reply carries on with it as before; stopped plans wait for Continue). `None` for an ordinary unplanned turn.
+/// left, and a reply carries on with it as before; stopped plans wait for Continue). A paused plan the user has since gone
+/// past, by running a newer one, does not come back by itself. `None` for an ordinary unplanned turn.
 pub async fn active_plan(
     db: &SqlitePool,
     chat_id: &str,
@@ -785,7 +786,9 @@ pub async fn active_plan(
         "SELECT {PLAN_COLS} FROM plans
          WHERE chat_id = ?1
            AND (zone_id IS ?2 OR (zone_id IS NULL AND ?2 IS NULL))
-           AND status IN ('approved', 'executing', 'paused')
+           AND (status IN ('approved', 'executing') OR (status = 'paused' AND NOT EXISTS (
+                SELECT 1 FROM plans newer WHERE newer.chat_id = ?1 AND newer.zone_id IS ?2
+                  AND newer.created_at > plans.created_at AND newer.status IN ('stopped', 'done'))))
          ORDER BY created_at DESC LIMIT 1"
     ))
     .bind(chat_id)
@@ -2430,6 +2433,23 @@ mod tests {
         let (said, ()) = tokio::join!(crate::tools::plan::run(&args, &db, "c1", None), stop);
         assert!(said.unwrap().contains("stopped"));
         assert_eq!(get(&db, &plan.id).await.unwrap().status, "stopped");
+    }
+
+    /// Stopping or finishing a newer plan does not bring an older, paused one back as the task list of every later turn (T313).
+    #[tokio::test]
+    async fn an_older_paused_plan_does_not_come_back_after_a_newer_one() {
+        let db = pool().await;
+        let old = save_draft(&db, "c1", None, "Old", None, None, &[step("a", "aa")]).await.unwrap();
+        set_status(&db, &old.id, "paused").await.unwrap();
+        assert_eq!(active_plan(&db, "c1", None).await.unwrap().id, old.id);
+        tokio::time::sleep(std::time::Duration::from_millis(5)).await;
+        let new = save_draft(&db, "c1", None, "New", None, None, &[step("b", "bb")]).await.unwrap();
+        for status in ["stopped", "done"] {
+            set_status(&db, &new.id, status).await.unwrap();
+            assert!(active_plan(&db, "c1", None).await.is_none(), "{status}");
+        }
+        set_status(&db, &old.id, "executing").await.unwrap();
+        assert_eq!(active_plan(&db, "c1", None).await.unwrap().id, old.id, "Continue still picks it up");
     }
 
     /// Only the waiting draft can be approved: a replaced plan stays replaced,

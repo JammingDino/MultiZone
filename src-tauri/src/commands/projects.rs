@@ -539,13 +539,10 @@ pub async fn delete_project(
             // A turn still running would go on calling the model, its chat gone.
             crate::commands::chats::stop_before_delete(&app, &state, chat).await;
         }
-        let ids: Vec<String> = sqlx::query_scalar("DELETE FROM chats WHERE project_id = ?1 RETURNING id")
-            .bind(&id)
-            .fetch_all(&state.db)
-            .await?;
-        for chat in ids {
+        for chat in crate::commands::chats::delete_rows(&state.db, "project_id", &id).await? {
             crate::commands::chats::after_delete(&state.db, &chat).await;
         }
+        crate::db::empty_log(&state.db).await;
     }
     if remove_row(&state.db, &id).await? == 0 {
         return Err(AppError::NotFound(format!("project {id}")));

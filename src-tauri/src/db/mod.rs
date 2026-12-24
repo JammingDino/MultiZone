@@ -20,6 +20,32 @@ pub const WRITE: &str = "BEGIN IMMEDIATE";
 /// the real schema rather than a hand-written approximation of it.
 pub(crate) static MIGRATOR: Migrator = sqlx::migrate!("./migrations");
 
+/// Whether text taken out of the two search indexes (messages; the second brain's) is wiped from them or only marked deleted. SQLite remembers it, and
+/// wiping makes each delete slower, so it is on only inside the transaction that encrypts or deletes a chat.
+pub async fn wipe_search_words(tx: &mut sqlx::SqliteConnection, on: bool) -> Result<(), sqlx::Error> {
+    sqlx::query("INSERT INTO messages_fts(messages_fts, rank) VALUES ('secure-delete', ?1)").bind(on).execute(&mut *tx).await?;
+    sqlx::query("INSERT INTO kb_chunks_fts(kb_chunks_fts, rank) VALUES ('secure-delete', ?1)").bind(on).execute(tx).await?;
+    Ok(())
+}
+
+/// Fold the write-ahead log into the database and empty it: it still holds the text a chat had before it was
+/// encrypted or deleted. shortcut: given up after a second when others are busy; the log is then overwritten as the
+/// app goes on writing. Try again later if that turns out to be common.
+pub async fn empty_log(db: &SqlitePool) {
+    let done: Result<(), sqlx::Error> = async {
+        let mut c = db.acquire().await?;
+        // Everyone who writes waits behind this one, so not for the usual ten seconds.
+        sqlx::query("PRAGMA busy_timeout = 1000").execute(&mut *c).await?;
+        let folded = sqlx::query("PRAGMA wal_checkpoint(TRUNCATE)").execute(&mut *c).await;
+        sqlx::query("PRAGMA busy_timeout = 10000").execute(&mut *c).await?;
+        folded.map(|_| ())
+    }
+    .await;
+    if let Err(e) = done {
+        tracing::warn!("could not empty the database's log: {e}");
+    }
+}
+
 fn sha384(s: &str) -> Vec<u8> {
     Sha384::digest(s.as_bytes()).to_vec()
 }
@@ -140,6 +166,9 @@ pub async fn init(app_data_dir: &Path) -> AppResult<SqlitePool> {
         // concurrently with the primary turn, make a blocked writer wait for the
         // lock instead of failing immediately with SQLITE_BUSY.
         .busy_timeout(Duration::from_secs(10))
+        // What is deleted or encrypted is wiped from the file, not left readable in its free pages.
+        // shortcut: a stray copy can stay in a page SQLite rebuilt earlier; "Compact the database" clears those.
+        .pragma("secure_delete", "ON")
         .foreign_keys(true);
 
     let pool = SqlitePoolOptions::new()

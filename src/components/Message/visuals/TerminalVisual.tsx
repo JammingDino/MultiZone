@@ -1,3 +1,4 @@
+import { openSource } from "@/lib/openSource";
 import { Shaped } from "./Shaped";
 
 /**
@@ -83,8 +84,8 @@ export function TerminalVisual({
             <pre className="whitespace-pre-wrap break-words text-[var(--color-text)]">{command}</pre>
           </div>
         )}
-        <Stream text={out} />
-        <Stream text={stderr} tone="text-[var(--color-danger-ink)]" />
+        <Stream text={out} kept={str(result.stdout_file)} />
+        <Stream text={stderr} kept={str(result.stderr_file)} tone="text-[var(--color-danger-ink)]" />
         {!out && !stderr && (
           <div className="text-[var(--color-text-muted)]">(no output)</div>
         )}
@@ -108,14 +109,21 @@ export function TerminalVisual({
   );
 }
 
-function Stream({ text, tone }: { text: string; tone?: string }) {
+function Stream({ text, kept, tone }: { text: string; kept: string; tone?: string }) {
   if (!text) return null;
   const lines = text.replace(/\r\n/g, "\n").split("\n");
   const clipped = lines.length > MAX_LINES;
   const shown = clipped ? lines.slice(lines.length - MAX_LINES) : lines;
   return (
     <>
-      {clipped && (
+      {kept ? (
+        <div className="font-sans text-2xs text-[var(--color-text-muted)]">
+          Only the end is shown.{" "}
+          <button onClick={() => openSource(kept)} title={kept} className="underline underline-offset-2 hover:text-[var(--color-text)] coarse:min-h-11">
+            Open the whole output
+          </button>
+        </div>
+      ) : clipped && (
         <div className="text-2xs text-[var(--color-text-muted)]">
           … first {lines.length - MAX_LINES} lines hidden — full output on the Output tab
         </div>

@@ -155,7 +155,7 @@ export function TurnChanges({ chatId, messageIds }: { chatId: string; messageIds
             {changeSet?.truncated ? " (and more; big folder, partly checked)" : ""}
           </span>
           {total.any && (
-            <span className="tabular-nums">
+            <span className="whitespace-nowrap tabular-nums">
               <span className="text-emerald-500">+{total.added}</span>{" "}
               <span className="text-red-500">−{total.removed}</span>
             </span>
@@ -165,11 +165,11 @@ export function TurnChanges({ chatId, messageIds }: { chatId: string; messageIds
           <button
             onClick={() => run("all", undefined, diverged.length === 0 ? undefined : false)}
             disabled={busy !== null || restorable.length === 0}
-            className={`ml-auto flex items-center gap-1 rounded px-1.5 py-0.5 ${CHROME_QUIET} disabled:opacity-50`}
+            className={`ml-auto flex shrink-0 items-center gap-1 whitespace-nowrap rounded px-1.5 py-0.5 ${CHROME_QUIET} disabled:opacity-50`}
             title="Put back every file this answer changed"
           >
             {busy === "all" ? <Loader2 size={12} className="animate-spin" /> : <Undo2 size={12} />}
-            Undo these changes
+            <span>Undo<span className="max-sm:hidden"> these changes</span></span>
           </button>
         )}
       </div>
@@ -288,7 +288,7 @@ function FileRow({
   }, [showDiff, chatId, turnId, file.path, file.change, file.added, file.removed, checkpoint?.diverged]);
 
   return (
-    <li>
+    <li className="@container">
       <div className="flex items-center gap-2 px-3 py-1.5">
         <Icon size={12} className="shrink-0 text-[var(--color-text-muted)]" />
         <button
@@ -301,7 +301,7 @@ function FileRow({
           {turnId && (showDiff ? <ChevronDown size={12} className="-mr-1 shrink-0 text-[var(--color-text-muted)]" /> : <ChevronRight size={12} className="-mr-1 shrink-0 text-[var(--color-text-muted)]" />)}
           <span className="truncate font-mono group-hover:underline group-disabled:no-underline">{file.displayPath || basename(file.path)}</span>
           {/* The counts say "edited" too: on a phone the name needs the room. */}
-          <span className={`shrink-0 text-[var(--color-text-muted)] ${(file.change === "changed" || checkpoint?.diverged) && file.added !== undefined ? "narrow:hidden" : ""}`}>{CHANGE_LABEL[file.change]}</span>
+          <span className={`shrink-0 text-[var(--color-text-muted)] ${(file.change === "changed" || checkpoint?.diverged) && file.added !== undefined ? "narrow:hidden @max-[26rem]:hidden" : ""}`}>{CHANGE_LABEL[file.change]}</span>
           {file.added !== undefined && (
             <span className="shrink-0 tabular-nums">
               <span className="text-emerald-500">+{file.added}</span>{" "}
@@ -316,7 +316,7 @@ function FileRow({
             title="Edited since the assistant wrote it. Undoing would lose that edit."
           >
             <TriangleAlert size={12} />
-            <span className="narrow:sr-only">edited since</span>
+            <span className="narrow:sr-only @max-[26rem]:sr-only">edited since</span>
           </span>
         )}
 

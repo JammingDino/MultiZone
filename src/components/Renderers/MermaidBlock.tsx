@@ -1,6 +1,6 @@
 import { mayReachWeb, pictureRules, showOnce, usePictureRules, wasShown } from "@/lib/webPictures";
 import { HeldBack } from "./WebPicture";
-import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { useCallback, useContext, useEffect, useMemo, useRef, useState } from "react";
 import { contentKey, useKept } from "@/lib/kept";
 import { createPortal } from "react-dom";
 import type { Mermaid } from "mermaid";
@@ -10,7 +10,7 @@ import {
 } from "lucide-react";
 import { useApp } from "@/store/app";
 import { usePaneChatId } from "@/lib/paneChat";
-import { useSettledValue } from "@/lib/useSettledValue";
+import { StillWriting, useSettledValue } from "@/lib/useSettledValue";
 import { useDismissOnEscape } from "@/lib/useDismissOnEscape";
 import { useDialogFocus } from "@/lib/useDialogFocus";
 import * as api from "@/lib/tauri";
@@ -283,6 +283,7 @@ export function MermaidBlock({
   // unclosed fence is already a code block, so every intermediate length would
   // otherwise be handed to `mermaid.render` and fail to parse (0.16.1).
   const cleanSource = useSettledValue(repaired ?? originalSource);
+  const writing = useContext(StillWriting);
   useChartTheme(); // draws this block again when the colours or the text size change
   const paint = paintKey();
   const shown = useRef("");
@@ -420,7 +421,7 @@ export function MermaidBlock({
     );
   }
 
-  if (error) {
+  if (error && !writing) {
     return (
       <MermaidErrorView
         error={error}
@@ -432,7 +433,8 @@ export function MermaidBlock({
     );
   }
 
-  if (loading || !svg) {
+  // While it is written, what is drawn so far stays up until the next drawing is there.
+  if ((loading && !writing) || !svg) {
     return (
       <div ref={holderRef} className="my-2 flex items-center gap-3 rounded border border-[var(--color-border)] bg-[var(--color-panel)] p-4 text-xs text-[var(--color-text-muted)]">
         <div className="relative flex h-9 w-9 items-center justify-center">

@@ -205,7 +205,7 @@ export function makeFlow(id: string, board: FlowBoard | null, openChat: (chat: s
     const s = stepOf(get().flow, from);
     set({ adding: null, link: null, drop: null });
     if (s?.kind !== "run") return say("Only a step that gives an answer can hand one to a chat");
-    costly(`With every run, ${nameOf(get().flow, s)}'s answer will go into "${chat.title}" and that chat will answer it, which spends.`, () => { saved().then(() => { board?.hand(from, chat.id); say(`"${chat.title}" gets its answer with each run`); }).catch(failed(`"${chat.title}" doesn't get it`)); });
+    costly(`With every run, the answer of "${nameOf(get().flow, s)}" will go into "${chat.title}" and that chat will answer it, which spends.`, () => { saved().then(() => { board?.hand(from, chat.id); say(`"${chat.title}" gets its answer with each run`); }).catch(failed(`"${chat.title}" doesn't get it`)); });
   }
   function addStep(s: Step, spot: Spot, at?: [number, number]) {
     const no = full(get().flow, s.kind);

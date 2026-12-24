@@ -18,6 +18,7 @@ import { openPath } from "@/lib/tauri";
 import { openSource } from "@/lib/openSource";
 import { reportError } from "@/lib/reportError";
 import { whenAway } from "@/lib/appActivity";
+import { StillWriting } from "@/lib/useSettledValue";
 import { mayLoad, showOnce, usePictureRules, webSite } from "@/lib/webPictures";
 import { useApp } from "@/store/app";
 import { HeldBack } from "./WebPicture";
@@ -259,6 +260,7 @@ export function Markdown({
   }
 
   return (
+    <StillWriting.Provider value={passing}>
     <div
       className={`${part ? `markdown markdown-part${part === true ? "" : ` markdown-${part}`}` : "markdown"}${className ? ` ${className}` : ""}`}
       style={{
@@ -270,5 +272,6 @@ export function Markdown({
     >
       {body}
     </div>
+    </StillWriting.Provider>
   );
 }

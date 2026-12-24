@@ -167,6 +167,12 @@ test("a study tab pops out beside the chat, and later ones join it", () => {
   assert.equal(groups(l.root).flatMap((g) => g.tabs).length, 3);
 });
 
+test("a second source opened from an answer joins the first's pane, so the chat is not cut into slivers", () => {
+  let l = openBeside(navigate(initialLayout(), A), "/a/one.md");
+  l = openBeside({ ...l, focused: groupOf(l, A).id }, "/a/two.md");
+  assert.deepEqual(shape(l.root), { row: [[A], ["/a/one.md", "/a/two.md"]] });
+});
+
 test("navigating from the sidebar keeps a study tab on screen, as it does a file", () => {
   const Q = studySetTab("q1");
   let l = openTab(navigate(initialLayout(), A), Q);

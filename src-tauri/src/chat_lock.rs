@@ -1707,6 +1707,14 @@ mod tests {
                 .bind(id).bind(scope).bind(scope_id).bind(origin).bind(content).bind(title)
                 .execute(&db).await.unwrap();
         }
+        // What its turns did, and what the second brain read in it.
+        crate::events::record(&db, &sub, None, None, "tool_call", "Ran", Some(serde_json::json!({ "command": format!("echo {SECRET_WORD}") }))).await;
+        crate::events::record(&db, root, None, None, "guest_steer", "Added", Some(serde_json::json!({ "message": format!("m-{root}") }))).await;
+        sqlx::query("INSERT INTO brain_facts (id, kind, text, chat_id, at, created_at) VALUES ('fact', 'todo', ?1, ?2, 0, 0)")
+            .bind(format!("order the {SECRET_WORD}")).bind(&branch).execute(&db).await.unwrap();
+        sqlx::query("INSERT INTO brain_entities (id, kind, name, created_at) VALUES ('ana', 'person', 'Ana', 0)").execute(&db).await.unwrap();
+        sqlx::query("INSERT INTO brain_mentions (id, entity_id, src_kind, src_id, at, text) VALUES ('mention', 'ana', 'chat', ?1, 0, ?2)")
+            .bind(root).bind(format!("Ana sells {SECRET_WORD}")).execute(&db).await.unwrap();
         (db, dir)
     }
 
@@ -1727,6 +1735,9 @@ mod tests {
             sqlx::query_as("SELECT id, question, notes FROM research_runs ORDER BY id").fetch_all(db).await.unwrap();
         let mems: Vec<(String, String, Option<String>)> =
             sqlx::query_as("SELECT id, content, title FROM memories ORDER BY id").fetch_all(db).await.unwrap();
+        let quotes: Vec<(String, Option<String>)> =
+            sqlx::query_as("SELECT id, detail FROM session_events UNION ALL SELECT id, text FROM brain_facts UNION ALL SELECT id, text FROM brain_mentions ORDER BY 1")
+                .fetch_all(db).await.unwrap();
         // This fixture's plan documents, by the plan id at the end of the name.
         let mut docs: Vec<(String, String)> = std::fs::read_dir(crate::plans::docs_root().unwrap())
             .unwrap()
@@ -1736,7 +1747,7 @@ mod tests {
             .collect();
         docs.sort();
         let kept: Vec<String> = chats.iter().flat_map(|c| crate::tools::outputs::files(&c.0)).map(|f| String::from_utf8_lossy(&std::fs::read(f).unwrap()).into()).collect();
-        format!("{chats:?}\n{msgs:?}\n{atts:?}\n{files:?}\n{plans:?}\n{runs:?}\n{mems:?}\n{docs:?}\n{kept:?}")
+        format!("{chats:?}\n{msgs:?}\n{atts:?}\n{files:?}\n{plans:?}\n{runs:?}\n{mems:?}\n{docs:?}\n{kept:?}\n{quotes:?}")
     }
 
     async fn fts_hits(db: &SqlitePool) -> i64 {
@@ -1789,6 +1800,7 @@ mod tests {
         seal_closed(&db, &HashSet::new()).await;
         sealed_everywhere(&db, &dir).await;
         let sealed = dump(&db, &dir).await;
+        assert!(crate::remote::share::asked_again(&db, "enc").await.is_ok(), "a guest's note is still read by SQL");
         let free: String = sqlx::query_scalar("SELECT content FROM memories WHERE id = 'mem-free'").fetch_one(&db).await.unwrap();
         assert_eq!(free, "the user likes tea", "a memory that quotes no locked chat stays as it is");
         let topic: Option<String> = sqlx::query_scalar("SELECT title FROM memories WHERE id = 'mem-topic'").fetch_one(&db).await.unwrap();
@@ -1829,6 +1841,44 @@ mod tests {
         assert_eq!(title, format!("{SECRET_WORD} title enc-sub"));
         close_everywhere("enc-branch");
         let _ = std::fs::remove_dir_all(dir);
+    }
+
+    /// Not only the rows: the database file itself keeps no old copies, for a program that reads it (T313). A few
+    /// may stay where SQLite rebuilt a page while the text was still there; only "Compact the database" clears those.
+    #[tokio::test]
+    async fn the_text_of_a_locked_or_deleted_chat_goes_from_the_database_file() {
+        let dir = tempfile::tempdir().unwrap();
+        let db = crate::db::init(dir.path()).await.unwrap();
+        for chat in ["wipelocked", "wipegone", "wipekept"] {
+            sqlx::query("INSERT INTO chats (id, title, created_at, updated_at) VALUES (?1, 'x', 0, 0)").bind(chat).execute(&db).await.unwrap();
+            for n in 0..200 {
+                let content = serde_json::json!([{ "type": "text", "text": format!("line {n} says word{chat} again") }]).to_string();
+                sqlx::query("INSERT INTO messages (id, chat_id, role, content, created_at) VALUES (?1, ?2, 'user', ?3, 0)")
+                    .bind(format!("{chat}{n}")).bind(chat).bind(content).execute(&db).await.unwrap();
+            }
+        }
+        let (kb, http) = (crate::brain::BRAIN_ID, reqwest::Client::new());
+        crate::brain::pass(&db, &http).await.unwrap();
+        for chat in ["wipelocked", "wipegone"] {
+            assert!(sqlx::query_scalar::<_, bool>("SELECT EXISTS(SELECT 1 FROM kb_documents WHERE project_id = ?1 AND source_id = ?2)").bind(kb).bind(chat).fetch_one(&db).await.unwrap());
+            sqlx::query("INSERT INTO brain_facts (id, kind, text, chat_id, at, created_at) VALUES (?1, 'todo', ?2, ?1, 0, 0)").bind(chat).bind(format!("ask word{chat}")).execute(&db).await.unwrap();
+            crate::events::record(&db, chat, None, None, "tool_call", "Ran", Some(serde_json::json!({ "command": format!("echo word{chat}") }))).await;
+        }
+        let on_disk = |word: &str| -> usize {
+            let count = |f: &str| std::fs::read(dir.path().join(f)).unwrap_or_default().windows(word.len()).filter(|w| *w == word.as_bytes()).count();
+            count("multizone.db") + count("multizone.db-wal")
+        };
+        assert!(on_disk("wordwipelocked") >= 400 && on_disk("wordwipegone") >= 400, "in the messages and in the index");
+        set_app_password(&db, None, Some("app-pw".into())).await.unwrap();
+        lock_with_app_password(&db, "wipelocked").await.unwrap();
+        seal_closed(&db, &HashSet::new()).await;
+        assert!(on_disk("wordwipelocked") < 10, "the locked chat's: {}", on_disk("wordwipelocked"));
+        assert!(crate::commands::chats::delete_row(&db, "wipegone").await.unwrap());
+        crate::db::empty_log(&db).await;
+        assert!(on_disk("wordwipegone") < 10, "the deleted chat's: {}", on_disk("wordwipegone"));
+        let hits = |w: &'static str| sqlx::query_scalar::<_, i64>("SELECT COUNT(*) FROM messages_fts WHERE messages_fts MATCH ?1").bind(w).fetch_one(&db);
+        assert_eq!((hits("wordwipekept").await.unwrap(), hits("wordwipelocked").await.unwrap(), hits("wordwipegone").await.unwrap()), (200, 0, 0));
+        sqlx::query("INSERT INTO messages_fts(messages_fts, rank) VALUES ('integrity-check', 1)").execute(&db).await.unwrap();
     }
 
     #[tokio::test]
@@ -1930,7 +1980,8 @@ mod tests {
         for id in ["dup", "dup-copy"] {
             seal_closed(&db, &HashSet::new()).await;
             assert!(!clear());
-            assert!(unlock_as(&db, &Holder::Window, id, "app-pw").await.unwrap());
+            // Not the window: another test, run at the same time, closes everything the window has open.
+            assert!(unlock_as(&db, &Holder::Device("dup-phone".into()), id, "app-pw").await.unwrap());
             assert!(clear(), "opened by {id}");
             seal_closed(&db, &HashSet::new()).await;
             assert!(clear(), "{id} has it open");

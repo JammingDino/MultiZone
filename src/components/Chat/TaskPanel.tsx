@@ -20,7 +20,7 @@ import { parsePlanSteps } from "@/lib/types";
 import { getZoneIcon } from "@/lib/zoneIcons";
 import { Markdown } from "@/components/Renderers/Markdown";
 import { CodeSpans } from "@/components/common/CodeSpans";
-import { continuePlanRun, planHalted } from "./PlanStrip";
+import { continuePlanRun, planHalted, stripPlan } from "./PlanStrip";
 import { reportError } from "@/lib/reportError";
 
 /**
@@ -72,7 +72,8 @@ export function TaskPanel({
       ),
     [plans],
   );
-  const root = live.find((p) => !p.parentPlanId) ?? live[0];
+  // The newest, as the strip and the run itself take it: an older one paused half-way must not stand in for it.
+  const root = stripPlan(null, plans, chatId, false) ?? live[0];
   if (!root) return null;
   const children = live.filter((p) => p.parentPlanId === root.id && p.id !== root.id);
 

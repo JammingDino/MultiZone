@@ -43,7 +43,7 @@ export function CodeBlock({ language, code }: Props) {
 }
 
 /** A ```chart fence's body, if it is JSON describing a chart. */
-function parseChartFence(code: string): ChartData | null {
+export function parseChartFence(code: string): ChartData | null {
   try {
     return toChartData(JSON.parse(code));
   } catch {

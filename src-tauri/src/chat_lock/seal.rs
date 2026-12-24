@@ -13,8 +13,9 @@
 //! [`super::LOCKED_TITLE`] while the real one is in `sealed_title`. The rows
 //! elsewhere that quote a member chat are encrypted with it (2 Dec, [`QUOTES`]):
 //! its plans (their Markdown copy on disk is deleted and written again on
-//! unlock), research runs, and memories kept in or remembered from it. Not
-//! covered: the event log — the access checks in `chat_lock` keep it out.
+//! unlock), research runs, memories kept in or remembered from it, what the
+//! second brain noted from it, and the details in its event log (what each step
+//! was asked to do). The second brain's own copy of its words is deleted.
 //!
 //! **Keys.** Each lock root has an X25519 key pair (`chats.lock_public`). Its
 //! secret is never stored as it is: it is wrapped under a key derived from the
@@ -321,6 +322,10 @@ const QUOTES: &[(&str, &str, &[&str])] = &[
     ("plans", "chat_id IN t", &["title", "goal", "context", "steps", "doc_path"]),
     ("research_runs", "chat_id IN t", &["question", "queries", "sources", "sub_questions", "notes"]),
     ("memories", "((scope = 'chat' AND scope_id IN t) OR origin_chat_id IN t)", &["content", "title", "label"]),
+    // Not `guest_steer`: it holds only a message's id, and SQL reads it as JSON (remote/share.rs).
+    ("session_events", "chat_id IN t AND kind != 'guest_steer'", &["detail"]),
+    ("brain_facts", "chat_id IN t", &["text"]),
+    ("brain_mentions", "src_kind = 'chat' AND src_id IN t", &["text"]),
 ];
 
 /// Pass the [`QUOTES`] values of `root`'s rows that `which` picks
@@ -433,11 +438,24 @@ pub async fn seal_root(db: &SqlitePool, root: &str, same_key: &[&String]) -> App
     }
 
     // Before the rows, so that a crash between them leaves it to be done again.
-    if sqlx::query_scalar(&readable_sql()).bind(root).bind(LOCKED_TITLE).fetch_one(db).await? {
+    let readable: bool = sqlx::query_scalar(&readable_sql()).bind(root).bind(LOCKED_TITLE).fetch_one(db).await?;
+    if readable {
         crate::db::upgrade_copy::forget_if_readable(db, root).await;
     }
 
     let mut tx = db.begin_with(crate::db::WRITE).await?;
+    if readable {
+        crate::db::wipe_search_words(&mut tx, true).await?;
+        // Its next pass would do it too, half a minute from now and without wiping the words.
+        sqlx::query(&format!(
+            "{MEMBERS} DELETE FROM kb_documents WHERE project_id = ?2 AND ((kind = 'chat' AND source_id IN t)
+               OR (kind = 'memory' AND source_id IN (SELECT id FROM memories WHERE (scope = 'chat' AND scope_id IN t) OR origin_chat_id IN t)))"
+        ))
+        .bind(root)
+        .bind(crate::brain::BRAIN_ID)
+        .execute(&mut *tx)
+        .await?;
+    }
     pass_quotes(&mut tx, root, plain_sql, |v| s.seal_opt(v)).await?;
     let rows: Vec<MsgRow> = sqlx::query_as(&format!(
         "{MEMBERS} SELECT id, content, reasoning, tool_calls FROM messages
@@ -512,7 +530,13 @@ pub async fn seal_root(db: &SqlitePool, root: &str, same_key: &[&String]) -> App
         .execute(&mut *tx)
         .await?;
     }
+    if readable {
+        crate::db::wipe_search_words(&mut tx, false).await?;
+    }
     tx.commit().await?;
+    if readable {
+        crate::db::empty_log(db).await;
+    }
     Ok(())
 }
 
