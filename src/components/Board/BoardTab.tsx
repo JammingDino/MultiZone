@@ -4712,7 +4712,7 @@ function OpenBoard({ boardId, onGone }: { boardId: string; onGone: () => void })
               <input type="color" aria-label="Any colour" value={/^#[0-9a-f]{6}$/i.test(colourNow ?? "") ? colourNow! : "#4f6bff"} ref={(el) => { if (el) el.onchange = () => { endTrial(); pickColour(el.value, true); }; /* the picker closed: this is the one */ }} onChange={(e) => { if (picked.length) tryOut(recolour(strokes.current, pickedIx, e.target.value)); pickColour(e.target.value); }} className="absolute inset-0 cursor-pointer opacity-0" />
             </label>
             <button type="button" aria-label="Pick a colour from the board" title="Pick a colour from the board" aria-pressed={dropper} onClick={() => setDropper((d) => !d)}
-              className={`grid h-8 w-8 shrink-0 place-items-center rounded-full coarse:h-10 coarse:w-10 ${dropper ? "mz-ink-on" : "text-[var(--color-text-muted)] hover:bg-[var(--color-panel-hover)] hover:text-[var(--color-text)]"}`}><Pipette size={15} /></button>
+              className={`grid h-8 w-8 shrink-0 place-items-center rounded-full coarse:h-11 coarse:w-11 ${dropper ? "mz-ink-on" : "text-[var(--color-text-muted)] hover:bg-[var(--color-panel-hover)] hover:text-[var(--color-text)]"}`}><Pipette size={15} /></button>
           </>)}
           {inkCtx && sizeCtx && <span aria-hidden className="my-1.5 h-px w-6 shrink-0 bg-[var(--color-border)]" />}
           {sizeCtx && SIZES.map((w, i) => {
@@ -4727,7 +4727,7 @@ function OpenBoard({ boardId, onGone }: { boardId: string; onGone: () => void })
           </div>
           {(inkCtx || sizeCtx) && <span aria-hidden className="my-1.5 h-px w-6 shrink-0 bg-[var(--color-border)]" />}
           <button type="button" aria-label="More style" title={detailsOn ? "Fewer style settings" : "More style settings: opacity, pressure, fill, arrange…"} aria-pressed={detailsOn} aria-expanded={detailsOn} onClick={() => { setDetailsAway(false); setApp({ boardStyleMore: !detailsOn }); }}
-            className={`grid h-9 w-9 shrink-0 place-items-center rounded-full coarse:h-10 coarse:w-10 ${detailsOn ? "bg-[var(--color-panel-hover)] text-[var(--color-text)]" : "text-[var(--color-text-muted)] hover:bg-[var(--color-panel-hover)] hover:text-[var(--color-text)]"}`}><SlidersHorizontal size={16} /></button>
+            className={`grid h-9 w-9 shrink-0 place-items-center rounded-full coarse:h-11 coarse:w-11 ${detailsOn ? "bg-[var(--color-panel-hover)] text-[var(--color-text)]" : "text-[var(--color-text-muted)] hover:bg-[var(--color-panel-hover)] hover:text-[var(--color-text)]"}`}><SlidersHorizontal size={16} /></button>
           <EdgeTab inline side="right" what="style panel" open onToggle={() => foldPanel(false)} className="grid h-7 w-9 shrink-0 place-items-center rounded-full hover:bg-[var(--color-panel-hover)]" />
         </div>
         </div>
@@ -4931,7 +4931,7 @@ function OpenBoard({ boardId, onGone }: { boardId: string; onGone: () => void })
       , layerRef.current)}
       {selN > 0 && !present && barOn && layerRef.current && createPortal(
         <div ref={(el) => { barRef.current = el; if (el) requestAnimationFrame(() => draw()); }} role="toolbar" aria-label="Selection actions" style={{ position: "absolute", left: 0, top: 0, visibility: "hidden" }}
-          className="mz-ink pointer-events-auto z-20 flex max-w-[calc(100%-16px)] items-center gap-0.5 overflow-x-auto rounded-full bg-[var(--color-panel)] p-1 [scrollbar-width:none]">
+          className="mz-ink pointer-events-auto z-20 flex max-w-[calc(100%-16px)] items-center gap-0.5 overflow-x-auto rounded-full bg-[var(--color-panel)] p-1 [scrollbar-width:none] coarse:narrow:grid coarse:narrow:grid-cols-5 coarse:narrow:rounded-2xl">
           {([
             ["Copy", Copy, () => { copySelection(false); toast("Copied"); }],
             ["Cut", Scissors, () => copySelection(true)],
@@ -4945,7 +4945,7 @@ function OpenBoard({ boardId, onGone }: { boardId: string; onGone: () => void })
             ...(selN === 1 && ["text", "note", "math", "shape", "frame"].includes(chosen()[0]?.t) ? [["Edit the text", Pencil, () => startEdit(sel.current[0])] as [string, typeof Copy, () => void]] : []),
           ] as [string, typeof Copy, () => void][]).map(([label, Icon, run]) => (
             <button key={label} type="button" aria-label={label} title={label} onClick={run}
-              className={`flex h-9 w-9 shrink-0 items-center justify-center rounded-full hover:bg-[var(--color-panel-hover)] ${label === "Delete" ? "text-[var(--color-danger-ink,#e5484d)]" : "text-[var(--color-text)]"}`}><Icon size={18} /></button>
+              className={`flex h-9 w-9 shrink-0 items-center justify-center rounded-full hover:bg-[var(--color-panel-hover)] coarse:h-11 coarse:w-11 ${label === "Delete" ? "text-[var(--color-danger-ink,#e5484d)]" : "text-[var(--color-text)]"}`}><Icon size={18} /></button>
           ))}
         </div>
       , layerRef.current)}

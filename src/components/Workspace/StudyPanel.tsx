@@ -708,7 +708,7 @@ export function ReviewSession({
       if (!card || busy) return;
       setBusy(true);
       try {
-        const next = await api.reviewStudyCard(card.id, g);
+        const next = await api.reviewStudyCard(card.id, g, card.setId);
         setReviewed((n) => n + 1);
         setQueue((q) => {
           const rest = (q ?? []).filter((c) => c.id !== card.id); // by id: the news of this very grade may have taken it out already

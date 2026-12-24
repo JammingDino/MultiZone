@@ -314,7 +314,7 @@ export function FlashcardDeckBlock({ setId, title, cards }: DeckData) {
   async function grade(g: StudyGrade) {
     setBusy(true);
     try {
-      const next = await api.reviewStudyCard(card.id, g);
+      const next = await api.reviewStudyCard(card.id, g, setId);
       setNotes((n) => ({ ...n, [card.id]: `Next review in ${formatInterval(next.dueAt - Date.now())}` }));
       setError(null);
       if (idx < cards.length - 1) go(idx + 1);

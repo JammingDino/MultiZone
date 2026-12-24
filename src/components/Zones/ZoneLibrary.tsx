@@ -978,7 +978,7 @@ function EditorView({
         onSaved={onSaved}
         onDeleted={onDeleted}
         back={
-          <button onClick={onBack} aria-label="Back to the library" title="Back to the library" className="-ml-2 -mr-2 flex h-8 w-8 shrink-0 items-center justify-center rounded-md text-[var(--color-text-muted)] hover:bg-[var(--color-panel-hover)] hover:text-[var(--color-text)] coarse:h-10 coarse:w-10">
+          <button onClick={onBack} aria-label="Back to the library" title="Back to the library" className="-ml-2 -mr-2 flex h-8 w-8 shrink-0 items-center justify-center rounded-md text-[var(--color-text-muted)] hover:bg-[var(--color-panel-hover)] hover:text-[var(--color-text)] coarse:h-11 coarse:w-11">
             <ChevronLeft size={18} />
           </button>
         }

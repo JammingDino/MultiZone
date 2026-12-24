@@ -89,6 +89,25 @@ export async function unlessArrived<T>(sent: Promise<T>, waits: () => Promise<bo
   }
 }
 
+/** When a study card was last graded, as told by the grades this page gave. */
+const heard = new Map<string, number>();
+
+/**
+ * Grades a study card. When every reply is lost the card is `read` again: a grade other than the last one heard of, from
+ * about now, is this one. A minute is let go for a phone's clock.
+ */
+export async function gradeArrived<C extends { id: string; lastReviewedAt: number | null }>(id: string, sent: Promise<C>, read: () => Promise<C | undefined>): Promise<C> {
+  const from = Date.now() - 60_000;
+  let saved: C | undefined;
+  const card = (await unlessArrived(sent, async () => {
+    saved = await read();
+    const at = saved?.lastReviewedAt ?? 0;
+    return at < from || at === heard.get(id);
+  })) ?? saved!;
+  if (card.lastReviewedAt) heard.set(id, card.lastReviewedAt);
+  return card;
+}
+
 export function unreachableText(u: Unreachable): { headline: string; hint: string } {
   if (u.kind === "computer") {
     return {

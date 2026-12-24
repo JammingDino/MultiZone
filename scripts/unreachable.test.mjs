@@ -1,6 +1,6 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import { classifyUnreachable, isTailscaleHost, unlessArrived, unreachableText } from "../src/lib/unreachable.ts";
+import { classifyUnreachable, gradeArrived, isTailscaleHost, unlessArrived, unreachableText } from "../src/lib/unreachable.ts";
 
 test("Tailscale range is 100.64.0.0/10", () => {
   for (const h of ["100.64.0.1", "100.67.198.76", "100.127.255.254", "mac.tail1234.ts.net"]) assert.ok(isTailscaleHost(h), h);
@@ -86,4 +86,14 @@ test("a failed provider is called by its name, with advice for where it runs", (
   assert.equal(errorText("http error: couldn't connect to https://api.openai.com/v1/models: dns error"), "Couldn't connect to OpenAI. Check your internet connection, and the provider's address.");
   assert.doesNotMatch(errorText("connection refused"), /Ollama|LM Studio/);
   knowProviders([]);
+});
+
+test("a study grade whose replies were all lost counts when the card says so, and an older grade doesn't stand in for it", async () => {
+  const lost = () => Promise.reject(new TypeError("Failed to fetch")), now = Date.now(), card = (lastReviewedAt) => ({ id: "c", lastReviewedAt });
+  await assert.rejects(gradeArrived("c", lost(), async () => card(null)), /Failed to fetch/);
+  await assert.rejects(gradeArrived("c", lost(), async () => card(now - 3_600_000)), /Failed to fetch/, "graded an hour ago");
+  await assert.rejects(gradeArrived("c", lost(), async () => undefined), /Failed to fetch/, "the card is gone");
+  assert.equal((await gradeArrived("c", lost(), async () => card(now))).lastReviewedAt, now);
+  await assert.rejects(gradeArrived("c", lost(), async () => card(now)), /Failed to fetch/, "that is the grade before this one");
+  assert.equal((await gradeArrived("c", Promise.resolve(card(now + 5)), lost)).lastReviewedAt, now + 5);
 });

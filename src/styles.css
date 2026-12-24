@@ -1494,8 +1494,8 @@ html[data-splash="out"] :is(#root, .mz-overlay) { transition: opacity 260ms cubi
 
   /* Opt-in, for a control whose own height is incidental rather than load-bearing. */
   .mz-tap {
-    min-height: 2.5rem;
-    min-width: 2.5rem;
+    min-height: 2.75rem;
+    min-width: 2.75rem;
   }
 
   /* The board's tool strip lays its buttons out itself, so they are grown

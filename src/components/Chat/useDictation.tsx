@@ -258,9 +258,10 @@ export function useDictation({
    * just emptied — the message went out short, and the words the user had
    * already said were sitting in the box afterwards as if they had typed them
    * again. Returns null when nothing was being recorded, in which case the
-   * caller sends what it already had.
+   * caller sends what it already had; false when the words couldn't be read: the caller
+   * sends nothing, as the recording is kept in this box for Retry.
    */
-  async function finishForSend(): Promise<string | null> {
+  async function finishForSend(): Promise<string | null | false> {
     const p = runStop();
     if (!p) return null;
     // Claimed synchronously, so a stop started by the mic button a moment
@@ -277,7 +278,7 @@ export function useDictation({
     } catch (e) {
       setVoiceError(errorText(e));
       setCanRetry(true);
-      return null;
+      return false;
     }
   }
 

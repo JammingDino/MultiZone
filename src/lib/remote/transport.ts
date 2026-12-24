@@ -473,7 +473,7 @@ export async function signOutThisBrowser(): Promise<void> {
   clearUnsent();
   dropStaged(() => true);
   forgetConnection(session.deviceId);
-  useConnection(null);
+  location.reload(); // to the pairing screen, on a fresh page
 }
 
 /** Rename this device on the desktop it is paired with. */

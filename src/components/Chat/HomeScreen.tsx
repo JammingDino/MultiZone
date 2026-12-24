@@ -560,6 +560,8 @@ export function HomeScreen() {
     // the final land back in a composer this is about to empty.
     const dictated = await dictation.finishForSend();
     startingRef.current = false;
+    if (dictated === false) return;
+    if (!(dictated ?? text).trim() && pending.length === 0) return; // nothing was said: not worth a chat
     setSending(true);
 
     // Build parts before any *further* awaits. This is the safest point: the

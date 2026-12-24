@@ -10,7 +10,7 @@
 - **What a result says**: its title, then a line or two in plain words from where it matches best, with the matching words marked (`text` and `marks` on `GET /api/brain/search`). Markdown, tables, formula source, code and JSON are taken out of the line, and a goal's own instructions to its lead are never indexed. `ask_everything` and Ask still read the passage as it was written (600 characters). One row for each chat or board; its other matches open under "2 more places".
 - **Timeline**: with no words, or "Newest first", results group under Today, Yesterday, This week, Last week and then months. Filter (one button) by kind (chats, boards, memories, files), time (week, month, year) and project.
 - **Zones can search it**: the `ask_everything` tool (in the Memory tool group) returns numbered sources for the model to cite.
-- **Leave things out**: a chat from its pane menu (Include in Everything), a project from Settings → Knowledge → Everything. Locked chats are never indexed.
+- **Leave things out**: a chat from its menu in the sidebar or its pane menu (Include in Everything), a project from Settings → Knowledge → Everything. Locked chats are never indexed.
 
 Where to find it: the palette ("Everything"), the sidebar search ("Search everything for …") and the sidebar footer (open or collapsed), **Everything →** over the home screen's list, and every pane menu.
 

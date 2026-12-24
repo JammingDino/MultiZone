@@ -505,7 +505,7 @@ function DeckTab({ detail }: { detail: StudySetDetail }) {
       if (!card || busy) return;
       setBusy(true);
       try {
-        const next = await api.reviewStudyCard(card.id, g);
+        const next = await api.reviewStudyCard(card.id, g, set.id);
         setNotes((n) => ({ ...n, [card.id]: `Next review in ${formatInterval(next.dueAt - Date.now())}` }));
         if (pos < deck.length - 1) go(pos + 1);
         else setFlipped(false);
@@ -698,6 +698,11 @@ function SheetTab({ detail }: { detail: StudySetDetail }) {
     setError(null);
     try {
       await api.updateStudyCheatsheet(set.id, draft, draftTitle, base.current);
+      base.current = draft;
+      // Typed on while it was being saved: that is still to save.
+      const now = unsaved.get(set.id);
+      if (now && (now.draft !== draft || now.title !== draftTitle)) return void (now.base = draft);
+      unsaved.delete(set.id);
       setEditing(false);
     } catch (e) {
       setError(String(e));

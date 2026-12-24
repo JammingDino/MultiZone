@@ -437,6 +437,7 @@ export function InputBar({ chatId, disabled, ref, notice, cardIn }: InputBarProp
     // wait for the transcript, and send that. `explicitText` is conversation
     // mode, which is already sending a transcript and must not stop the loop.
     const dictated = explicitText === undefined ? await dictation.finishForSend() : null;
+    if (dictated === false) return;
     if (dictated !== null) setText(dictated); // the recording is gone: a send that stops below keeps the words
     const typed = explicitText ?? dictated ?? text;
     // `/plan` switches the mode first, then anything else typed goes as the
@@ -562,6 +563,7 @@ export function InputBar({ chatId, disabled, ref, notice, cardIn }: InputBarProp
   async function queue(done: () => void) {
     if (pending.length > 0) return;
     const dictated = await dictation.finishForSend();
+    if (dictated === false) return;
     if (dictated !== null) setText(dictated);
     let body = (dictated ?? text).trim();
     // Mid-turn too: the running turn re-reads the mode after each tool step.
@@ -998,7 +1000,7 @@ export function InputBar({ chatId, disabled, ref, notice, cardIn }: InputBarProp
               </button>
               <button
                 onClick={() => useApp.getState().stopChat(chatId).catch(reportError("Couldn't stop the answer"))}
-                className="flex items-center gap-1 rounded bg-[var(--color-panel-hover)] p-1.5 coarse:min-h-10 coarse:min-w-10 coarse:justify-center text-[var(--color-text)] hover:bg-[var(--color-border)]"
+                className="flex items-center gap-1 rounded bg-[var(--color-panel-hover)] p-1.5 coarse:min-h-11 coarse:min-w-11 coarse:justify-center text-[var(--color-text)] hover:bg-[var(--color-border)]"
                 title="Stop the answer"
               >
                 <Loader2 size={14} className="animate-spin text-[var(--color-accent)]" />

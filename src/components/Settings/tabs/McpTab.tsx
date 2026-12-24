@@ -986,7 +986,7 @@ function SecretRows({ label, value, onChange, name }: { label: string; value: st
         <div key={i} className="mb-1.5 flex gap-1.5">
           <input aria-label={`Name ${i + 1}`} value={k} onChange={(e) => set(rows.map((r, j) => (j === i ? [e.target.value, r[1]] : r)))} autoCapitalize="none" spellCheck={false} placeholder={name} className="input min-w-0 flex-1 font-mono" />
           <input aria-label={`Value of ${k || `name ${i + 1}`}`} type="password" autoComplete="off" value={v} onChange={(e) => set(rows.map((r, j) => (j === i ? [r[0], e.target.value] : r)))} placeholder="Value" className="input min-w-0 flex-[1.5] font-mono" />
-          <button type="button" aria-label={`Remove ${k || "this row"}`} onClick={() => set(rows.filter((_, j) => j !== i))} className="shrink-0 rounded px-2 coarse:min-w-10 text-[var(--color-text-muted)] hover:text-[var(--color-danger-ink)]"><X size={13} /></button>
+          <button type="button" aria-label={`Remove ${k || "this row"}`} onClick={() => set(rows.filter((_, j) => j !== i))} className="shrink-0 rounded px-2 coarse:min-h-11 coarse:min-w-11 text-[var(--color-text-muted)] hover:text-[var(--color-danger-ink)]"><X size={13} /></button>
         </div>
       ))}
       <button type="button" onClick={() => set([...rows, ["", ""]])} className="flex items-center gap-1 py-1 coarse:min-h-11 text-xs text-[var(--color-text-muted)] hover:text-[var(--color-accent)]"><Plus size={12} /> Add one</button>

@@ -224,7 +224,7 @@ export function AutomationsTab() {
                   title={k.label}
                   disabled={!!draft.id && draft.kind !== k.id}
                   onClick={() => !draft.id && edit((d) => switchSource(d, blank(k.id), kind.example))}
-                  className={`rounded-full border px-3 py-1 text-sm disabled:opacity-40 ${draft.kind === k.id ? "border-[var(--color-accent)] bg-[var(--color-accent)]/10 font-medium text-[var(--color-text)]" : "border-[var(--color-border)] text-[var(--color-text-muted)] hover:border-[var(--color-accent)]"}`}
+                  className={`rounded-full border px-3 py-1 text-sm disabled:opacity-40 coarse:min-h-11 ${draft.kind === k.id ? "border-[var(--color-accent)] bg-[var(--color-accent)]/10 font-medium text-[var(--color-text)]" : "border-[var(--color-border)] text-[var(--color-text-muted)] hover:border-[var(--color-accent)]"}`}
                 >
                   {CHIP[k.id]}
                 </button>

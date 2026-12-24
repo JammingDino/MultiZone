@@ -2718,7 +2718,9 @@ export const useApp = create<AppStore>()(batchable((set, get) => ({
     // The chat on screen is read again too: an answer that finished while the screen was off (or the stream was down)
     // is in the database even if no event said so. Not while a turn here is streaming into it.
     const open = get().activeChatId;
-    if (open && !get().streamingByChat[open]) void get().loadMessages(open).catch(() => {});
+    // A read still on its way is let in first: the next one is then answered "the same", where a page opened straight into a
+    // long chat fetched it twice. Not waited for long, as one asked over the link that was lost may never end.
+    if (open && !get().streamingByChat[open]) void Promise.race([reading.get(open), new Promise((r) => setTimeout(r, 5000))]).catch(() => {}).then(() => get().loadMessages(open)).catch(() => {});
     // Events missed in the gap are gone (the stream has no replay), so a turn
     // whose "done" fell in it was drawn as running for good.
     const lanes = get().perspectiveStreamsByChat;

@@ -249,9 +249,10 @@ export function Sidebar() {
 
   return (
     <aside className="@container relative flex h-full w-full flex-col overflow-hidden bg-[var(--color-panel)]">
-      <div className="grid shrink-0 grid-cols-[1fr_auto_auto_auto] gap-1.5 px-2 pb-[1.0625rem] pt-2.5">
+      {/* With large text on a phone the four don't fit one row: "New chat" takes one of its own. */}
+      <div className="grid shrink-0 grid-cols-[1fr_auto_auto_auto] gap-1.5 px-2 pb-[1.0625rem] pt-2.5 coarse:@max-[17rem]:grid-cols-3">
         <button {...onPress(() => newChat())} aria-label="New chat"
-          className="flex h-[2.125rem] min-w-0 items-center justify-center gap-[7px] rounded-lg border border-transparent bg-[var(--color-accent-fill)] px-2 text-sm font-semibold text-[var(--color-on-accent)] transition hover:bg-[var(--color-accent-fill-hover)] coarse:h-11">
+          className="flex h-[2.125rem] min-w-0 items-center justify-center gap-[7px] rounded-lg border border-transparent bg-[var(--color-accent-fill)] px-2 text-sm font-semibold text-[var(--color-on-accent)] transition hover:bg-[var(--color-accent-fill-hover)] coarse:h-11 coarse:@max-[17rem]:col-span-3">
           <Plus size={16} className="shrink-0" />
           <span className="truncate">New chat</span>
         </button>
@@ -423,7 +424,7 @@ function Named({ name, about, run, children }: { name: string; about: string; ru
   return (
     <>
       <button ref={el} type="button" onClick={run} onContextMenu={(e) => { e.preventDefault(); setTold(true); }} title={`${name}: ${about}`} aria-label={name}
-        className={`${SQUARE} border-[var(--color-border)] text-[var(--color-text)]`}>
+        className={`${SQUARE} border-[var(--color-border)] text-[var(--color-text)] coarse:@max-[17rem]:w-full`}>
         {children}
       </button>
       <Popover open={told} onClose={() => setTold(false)} anchorRef={el} zIndex={40} className="pointer-events-none max-w-60 rounded-md border border-[var(--color-border)] bg-[var(--color-panel)] px-2.5 py-1.5 text-xs shadow-lg">

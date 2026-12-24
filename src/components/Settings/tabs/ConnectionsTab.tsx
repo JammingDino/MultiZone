@@ -106,7 +106,7 @@ export function ConnectionsTab() {
   return (
     <div ref={box} tabIndex={-1} className="outline-none" data-search="-" data-connect-step={step.k}>
       <div className="mb-4 flex items-center gap-2">
-        <button type="button" onClick={() => setStep(null)} aria-label="Back to Connections" className={`-ml-1.5 flex size-8 items-center justify-center rounded-md coarse:size-10 ${MUTED} hover:bg-[var(--color-panel-hover)] hover:text-[var(--color-text)]`}>
+        <button type="button" onClick={() => setStep(null)} aria-label="Back to Connections" className={`-ml-1.5 flex size-8 items-center justify-center rounded-md coarse:size-11 ${MUTED} hover:bg-[var(--color-panel-hover)] hover:text-[var(--color-text)]`}>
           <ArrowLeft size={16} />
         </button>
         <h3 className="text-base font-medium">{TITLES[step.k]}</h3>
@@ -661,7 +661,7 @@ function OnThisComputer({ providers, searxng, go }: { providers: Provider[]; sea
     <section data-found>
       <div className="mb-2 flex items-center gap-2">
         <h3 className="text-sm font-medium">On your computer</h3>
-        <button type="button" onClick={look} disabled={!found} aria-label="Look again" title="Look again" className={`flex size-7 items-center justify-center rounded-md coarse:size-10 ${MUTED} hover:bg-[var(--color-panel-hover)] hover:text-[var(--color-text)]`}>
+        <button type="button" onClick={look} disabled={!found} aria-label="Look again" title="Look again" className={`flex size-7 items-center justify-center rounded-md coarse:size-11 ${MUTED} hover:bg-[var(--color-panel-hover)] hover:text-[var(--color-text)]`}>
           <RefreshCw size={13} className={found ? "" : "animate-spin"} />
         </button>
       </div>

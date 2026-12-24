@@ -7,7 +7,7 @@ import { convertFileSrc, invoke as shellInvoke, isTauri } from "@tauri-apps/api/
 import { noteLocalSend } from "@/lib/stickToBottom";
 import { plainGoal } from "@/lib/goals";
 import { goneIsDone, settledIsDone } from "@/lib/goneIsDone";
-import { unlessArrived } from "@/lib/unreachable";
+import { gradeArrived, unlessArrived } from "@/lib/unreachable";
 import { ownWrites } from "@/lib/ownWrites";
 import type { ProcessUse } from "@/lib/idleUse";
 import type { PdfReadPage } from "@/lib/pdf";
@@ -404,8 +404,8 @@ export const getStudySet = (setId: string) => invoke<StudySetDetail>("get_study_
 export const studyProbe = (setId: string) => invoke<StudyProbe>("study_probe", { setId });
 export const dueStudyCards = (projectId: string, limit?: number) =>
   invoke<StudyCard[]>("due_study_cards", { projectId, limit });
-export const reviewStudyCard = (cardId: string, grade: StudyGrade) =>
-  invoke<StudyCard>("review_study_card", { cardId, grade });
+export const reviewStudyCard = (cardId: string, grade: StudyGrade, setId: string) =>
+  gradeArrived(cardId, invoke<StudyCard>("review_study_card", { cardId, grade }), async () => (await getStudySet(setId)).cards.find((c) => c.id === cardId));
 export const answerStudyQuestion = (questionId: string, chosenIndex: number) =>
   invoke<StudyAnswerResult>("answer_study_question", { questionId, chosenIndex });
 export const deleteStudySet = (setId: string) => goneIsDone(invoke<void>("delete_study_set", { setId }));
