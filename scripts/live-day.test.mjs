@@ -54,3 +54,7 @@ test("an answer beside another zone's shows what it changed, with its Undo, as o
     assert.ok(card.includes(`<${part}={messageIds} />`), part);
   assert.match(card, /<StackTrace /);
 });
+
+test("a research card opened while the run moves on keeps the newer state, not the list's", () => {
+  assert.match(src("components/Chat/ResearchStrip.tsx"), /onStream\([\s\S]*?listResearch\(chatId\)[\s\S]*?cur\.find\(\(c\) => c\.id === r\.id\) \?\? r/);
+});

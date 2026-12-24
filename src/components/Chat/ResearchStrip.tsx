@@ -23,13 +23,14 @@ export function useResearchRuns(chatId: string) {
     let on = true;
     setRuns([]);
     setHeard(new Set());
-    api.listResearch(chatId).then((rs) => on && setRuns(rs), () => {});
     const off = api.onStream((env) => {
       if (env.chatId !== chatId || env.event.type !== "research") return;
       const run = env.event.run;
       setRuns((cur) => (cur.some((r) => r.id === run.id) ? cur.map((r) => (r.id === run.id ? run : r)) : [run, ...cur]));
       setHeard((h) => new Set(h).add(run.id));
     });
+    // Asked for after the listening starts; a run heard of meanwhile is newer than the list's copy of it.
+    api.listResearch(chatId).then((rs) => on && setRuns((cur) => [...cur.filter((c) => !rs.some((r) => r.id === c.id)), ...rs.map((r) => cur.find((c) => c.id === r.id) ?? r)]), () => {});
     return () => {
       on = false;
       void off.then((u) => u());
