@@ -55,8 +55,11 @@ enum Current {
 }
 
 fn read_current(path: &Path) -> Current {
-    let Ok(bytes) = std::fs::read(path) else {
-        return Current::Absent;
+    let bytes = match crate::tools::filesystem::read_whole(path) {
+        Ok(b) => b,
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => return Current::Absent,
+        // There, but not to be shown: the tool says why it will not touch it.
+        Err(_) => return Current::Binary,
     };
     // A NUL byte in the first block is the same heuristic every diff tool uses,
     // and it is right about the files that matter (images, archives, binaries).

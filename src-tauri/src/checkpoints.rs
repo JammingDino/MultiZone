@@ -185,7 +185,7 @@ fn snapshot(path: &Path) -> Snapshot {
 /// Hash a path's current contents without storing them — used to tell "the
 /// agent left it like this" from "somebody edited it afterwards".
 fn current_hash(path: &Path) -> Option<String> {
-    let bytes = std::fs::read(path).ok()?;
+    let bytes = crate::tools::filesystem::read_whole(path).ok()?;
     Some(hex(&Sha256::digest(&bytes)))
 }
 

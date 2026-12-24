@@ -162,7 +162,7 @@ tracing-appender = "0.2"
 # ~2.3: 2.4 requires tauri 2.12, which fails the release build against @tauri-apps/api 2.11.
 # The main window's size and place across restarts (`windowRestore`, on).
 # ~2.4: 2.5 requires tauri 2.12, the same wall as global-shortcut above.
-similar = { version = "3.1.2", default-features = false, features = ["text"] }
+similar = { version = "3.1.2", default-features = false, features = ["std", "text"] } # std: without it a time limit on a diff does nothing
 
 # Remote access (0.17.0) — a phone as a second window onto this desktop.
 # `mdns-sd` advertises the desktop so nobody has to type an address; `rand`
