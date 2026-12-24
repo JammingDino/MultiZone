@@ -3923,7 +3923,7 @@ async fn run_participant_turn_inner(
                 return Err(AppError::Invalid(if shared { CLI_REFUSAL } else { CLI_REFUSAL_UNSHARED }.into()));
             }
         }
-        let (req, parse_inline_think) = step_request(
+        let (mut req, parse_inline_think) = step_request(
             &ctx.db,
             &zone,
             &provider,
@@ -3938,6 +3938,21 @@ async fn run_participant_turn_inner(
         // any steer delivered above — without a second code path being asked to
         // predict what the builder produced.
         let cpt = crate::llm::tokens::chars_per_token(&ctx.db, &zone.model).await;
+        // A server that leaves out what it has no room for also counts only the rest: what it taught reads long chats as short.
+        let room_cpt = cpt.min(crate::llm::tokens::DEFAULT_CHARS_PER_TOKEN);
+        let size = |req: &ChatRequest| crate::llm::tokens::measure_request(req, room_cpt).input_tokens;
+        let known = crate::llm::context_window::loaded(&provider.base_url, &zone.model);
+        if known.is_some_and(|w| crate::tools::rolling::outgrown(size(&req), w)) {
+            // It may have been loaded with more since.
+            let now = or_stopped(&cancel, crate::llm::context_window::loaded_now(&ctx.http, &provider, &zone.model)).await;
+            let window = now.flatten().or(known).unwrap_or(i64::MAX);
+            let left_out = crate::tools::rolling::make_room(&mut api_messages, size(&req), window, room_cpt);
+            if left_out > 0 {
+                req.messages = api_messages.clone();
+                let label = format!("Older messages left out: {left_out}. {} is loaded with room for {window} tokens", zone.model);
+                crate::events::record(&ctx.db, chat_id, Some(&turn_id), persp, "compacted", label, None).await;
+            }
+        }
         let mut measure = crate::llm::tokens::measure_request(&req, cpt);
 
         let mut agg = if let Some((_, calls)) = &replaying {
@@ -4204,6 +4219,19 @@ async fn run_participant_turn_inner(
             if nothing && another_way {
                 refused = Some(stream_failure(&zone.name, e, true, false));
                 continue;
+            }
+        }
+        // Asked after the answer: only then is the model surely loaded.
+        if !told_no_room && !cli && agg.error.is_none() && size(&req) > 2_000 {
+            let loaded = crate::llm::context_window::loaded_now(&ctx.http, &provider, &zone.model);
+            if let Some(window) = or_stopped(&cancel, loaded).await.flatten().filter(|w| size(&req) > *w) {
+                told_no_room = true;
+                let text = format!(
+                    "{} is loaded with room for {window} tokens and this needed about {}, so it may not have seen all of it, even your question. Load it with a larger context length, or give the zone fewer tools",
+                    zone.model,
+                    size(&req),
+                );
+                sink.emit_for(chat_id, persp, StreamPayload::Notice { text });
             }
         }
         agg
