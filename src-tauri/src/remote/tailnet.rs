@@ -285,7 +285,7 @@ fn off_blocking(target: &str) {
 /// Run the CLI and wait up to 5 seconds. shortcut: stdout is read after the
 /// exit, so an answer over a pipe's buffer (64 KB) would stall until the
 /// timeout; serve status is a few hundred bytes.
-fn run_blocking<S: AsRef<std::ffi::OsStr>>(cli: &Path, args: &[S]) -> Result<String, String> {
+pub(super) fn run_blocking<S: AsRef<std::ffi::OsStr>>(cli: &Path, args: &[S]) -> Result<String, String> {
     use std::io::Read;
     let mut child = crate::util::program::no_window(&mut std::process::Command::new(cli))
         .args(args)
