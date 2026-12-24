@@ -24,8 +24,8 @@ import { OptionCards } from "@/components/Settings/controls";
 import { Modal, ModalTitle } from "@/components/common/Modal";
 import { useConfirmDelete } from "@/components/common/ConfirmDelete";
 
-const BTN = "inline-flex items-center gap-1.5 rounded-md border border-[var(--color-border)] px-2.5 py-1 text-xs coarse:py-2 hover:border-[var(--color-accent)] hover:text-[var(--color-accent)] disabled:opacity-50";
-const BTN_MAIN = "inline-flex items-center gap-1.5 rounded-md border border-transparent bg-[var(--color-accent-fill)] px-2.5 py-1 text-xs font-medium text-[var(--color-on-accent)] coarse:py-2 hover:opacity-90";
+const BTN = "inline-flex items-center gap-1.5 rounded-md border border-[var(--color-border)] px-2.5 py-1 text-xs coarse:min-h-11 hover:border-[var(--color-accent)] hover:text-[var(--color-accent)] disabled:opacity-50";
+const BTN_MAIN = "inline-flex items-center gap-1.5 rounded-md border border-transparent bg-[var(--color-accent-fill)] px-2.5 py-1 text-xs font-medium text-[var(--color-on-accent)] coarse:min-h-11 hover:opacity-90";
 const MENU = "min-w-[13.75rem] rounded-lg bg-[var(--color-panel)] py-1 shadow-lg ring-1 ring-[var(--color-border)]";
 const ROW = "flex w-full items-center gap-2 px-3 py-1.5 text-left text-sm hover:bg-[var(--color-panel-hover)] coarse:py-2.5";
 import { GoalWeek } from "./GoalWeek";
@@ -526,7 +526,7 @@ function GoalView({ id }: { id: string }) {
                 {(it.note || it.chatId || it.status === "failed") && (
                   <div className="mt-1 flex flex-wrap items-center gap-2 pl-7 text-2xs text-[var(--color-text-muted)]">
                     {it.note && <span className="min-w-0 break-words">{it.note}</span>}
-                    {it.chatId && !review && <button type="button" className="underline hover:text-[var(--color-text)]" onClick={() => openChat(it.chatId!)}>worker's chat</button>}
+                    {it.chatId && !review && <button type="button" className="mz-hit underline hover:text-[var(--color-text)]" onClick={() => openChat(it.chatId!)}>worker's chat</button>}
                     {it.status === "failed" && !review && goal.status !== "cancelled" && <button type="button" className={BTN} onClick={tryAgain(it.id)}><RefreshCw size={13} /> Try again</button>}
                   </div>
                 )}

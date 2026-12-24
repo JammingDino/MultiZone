@@ -376,7 +376,7 @@ fn squeezed() -> tower_http::compression::CompressionLayer<impl tower_http::comp
 /// A list or a chat read again says "the same" (304) in place of all of it, when `If-None-Match` names what it still is.
 /// The handler and every check before it have run: nobody learns more than the answer itself would tell them.
 async fn same_as_before(req: axum::extract::Request, next: Next) -> Response {
-    use axum::http::header::{CONTENT_LENGTH, CONTENT_TYPE, ETAG, IF_NONE_MATCH};
+    use axum::http::header::{CACHE_CONTROL, CONTENT_LENGTH, CONTENT_TYPE, ETAG, IF_NONE_MATCH};
     use sha2::{Digest, Sha256};
     let get = req.method() == axum::http::Method::GET;
     let has = req.headers().get(IF_NONE_MATCH).cloned();
@@ -392,6 +392,8 @@ async fn same_as_before(req: axum::extract::Request, next: Next) -> Response {
     let tag: axum::http::HeaderValue = format!("\"{:x}\"", Sha256::digest(&bytes)).parse().expect("hex in quotes");
     let same = has.as_ref() == Some(&tag);
     parts.headers.insert(ETAG, tag);
+    // The page keeps the last answers in memory; a browser given a tag would write them, chats too, to the phone's disk.
+    parts.headers.entry(CACHE_CONTROL).or_insert(axum::http::HeaderValue::from_static("no-store"));
     if same {
         parts.status = StatusCode::NOT_MODIFIED;
         parts.headers.remove(CONTENT_LENGTH);
@@ -2215,6 +2217,7 @@ mod open_route_tests {
         };
         let plain = ask("/list", &[]).await.unwrap();
         let tag = plain.headers()["etag"].to_str().unwrap().to_string();
+        assert_eq!(plain.headers()["cache-control"], "no-store", "a chat is not left on the phone's disk");
         let whole = axum::body::to_bytes(plain.into_body(), usize::MAX).await.unwrap();
         let small = ask("/list", &[("accept-encoding", "gzip")]).await.unwrap();
         assert_eq!((small.headers()["content-encoding"].as_bytes(), small.headers()["etag"].to_str().unwrap()), (&b"gzip"[..], &tag[..]));

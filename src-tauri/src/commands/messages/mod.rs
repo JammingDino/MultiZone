@@ -319,8 +319,9 @@ pub enum StreamPayload<'a> {
     /// `draft`: a research run would send an answer from this step back, so the
     /// window streams its text as a draft step, not as the answer.
     AssistantStart { message_id: String, draft: bool },
-    Token { delta: String },
-    ThinkingToken { delta: String },
+    /// `at`: how much of the answer came before it, so a page that missed some can tell.
+    Token { delta: String, at: usize },
+    ThinkingToken { delta: String, at: usize },
     ToolCallStart { index: usize, id: String, name: String },
     ToolCallArgsDelta { index: usize, delta: String },
     /// Emitted at the start of a Smart-chat routing call (before the LLM picks a zone).
@@ -4118,6 +4119,8 @@ async fn run_participant_turn_inner(
         let chat_id_for_emit = chat_id.to_string();
         let persp_for_emit = persp_zone_id.clone();
         let said = partial::Said::default();
+        partial::began(chat_id, persp, &assistant_msg_id, &said);
+        let (mut said_len, mut thought_len) = (0, 0);
         let keeper = (!(unattended || agent_driven || sandbox.unattended) && consult_id.is_none()).then(|| {
             let answer = partial::Answer {
                 message_id: assistant_msg_id.clone(),
@@ -4132,15 +4135,15 @@ async fn run_participant_turn_inner(
             let persp = persp_for_emit.as_deref();
             match ev {
                 StreamEvent::Token { delta } => {
-                    said.lock().unwrap().0.push_str(&delta);
-                    sink_for_emit.emit_for(&chat_id_for_emit, persp, StreamPayload::Token { delta });
+                    let at = partial::say(&mut said.lock().unwrap().0, &mut said_len, &delta);
+                    sink_for_emit.emit_for(&chat_id_for_emit, persp, StreamPayload::Token { delta, at });
                 }
                 StreamEvent::ThinkingToken { delta } => {
-                    said.lock().unwrap().1.push_str(&delta);
+                    let at = partial::say(&mut said.lock().unwrap().1, &mut thought_len, &delta);
                     sink_for_emit.emit_for(
                         &chat_id_for_emit,
                         persp,
-                        StreamPayload::ThinkingToken { delta },
+                        StreamPayload::ThinkingToken { delta, at },
                     );
                 }
                 StreamEvent::ToolCallStart { index, name, id } => {

@@ -18,7 +18,7 @@ const UNSEEN_MS = 500;
 const TICK_LOST_MS = 600;
 
 const TEXT = new Set(["token", "thinking_token", "tool_call_args_delta"]);
-type TextEvent = { type: string; delta: string; index?: number };
+type TextEvent = { type: string; delta: string; index?: number; at?: number };
 
 /** Chats whose thread is on screen here, and how many times. */
 const watched = new Map<string, number>();
@@ -59,7 +59,7 @@ export function streamDrain(apply: (batch: StreamEnvelope[]) => void): { push: (
     const more = TEXT.has(e.type) && saying.get(run) === e.type;
     if (TEXT.has(e.type)) saying.set(run, e.type); else saying.delete(run);
     const t = tail?.event as TextEvent | undefined;
-    if (more && t && tail!.perspectiveZoneId === env.perspectiveZoneId && t.type === e.type && t.index === e.index)
+    if (more && t && tail!.perspectiveZoneId === env.perspectiveZoneId && t.type === e.type && t.index === e.index && (e.at === undefined || e.at === (t.at ?? 0) + t.delta.length))
       queue[end!] = { ...tail!, event: { ...t, delta: t.delta + e.delta } as StreamEnvelope["event"] };
     else ends.set(env.chatId, queue.push(env) - 1);
     const now = performance.now(), inView = watched.has(env.chatId);
