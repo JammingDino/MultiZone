@@ -517,6 +517,14 @@ async fn apply_since(db: &SqlitePool, changes: &[Change], origin: Option<&str>, 
                 (*items, found) = (stored, f);
             }
         }
+        // Moved to another time there: it reminds here again, as one moved here does.
+        if tbl == "reminders" {
+            sqlx::query("DELETE FROM reminders_fired WHERE reminder_id = ?1 AND EXISTS (SELECT 1 FROM reminders WHERE id = ?1 AND due_at IS NOT ?2)")
+                .bind(c.id.as_str())
+                .bind(row.get("due_at").and_then(Value::as_i64))
+                .execute(&mut *tx)
+                .await?;
+        }
         let mut q = sqlx::query(&sql);
         for v in &vals {
             q = bind_json(q, v);
@@ -2682,5 +2690,21 @@ mod tests {
         crate::util::TEST_PHONE.set(true);
         assert!(gate(&db).await.is_ok());
         crate::util::TEST_PHONE.set(false);
+    }
+
+    /// Moved to another time on one device: it reminds again on the other, which had shown it.
+    #[tokio::test]
+    async fn a_reminder_moved_on_the_other_device_reminds_here_again() {
+        let (p, c) = (pool().await, pool().await);
+        let mut st = SyncState::default();
+        sqlx::query("INSERT INTO reminders (id, title, due_at, created_at, updated_at) VALUES ('r', 'Tea', 5, 1, 1)").execute(&c).await.unwrap();
+        run(&p, &c, &mut st).await;
+        sqlx::query("INSERT INTO reminders_fired VALUES ('r', 6)").execute(&p).await.unwrap();
+        crate::reminders::update(&c, "r", &json!({ "title": "Green tea" })).await.unwrap();
+        run(&p, &c, &mut st).await;
+        assert_eq!(ids(&p, "SELECT reminder_id FROM reminders_fired").await, ["r"], "shown once");
+        crate::reminders::update(&c, "r", &json!({ "dueAt": 50 })).await.unwrap();
+        run(&p, &c, &mut st).await;
+        assert!(ids(&p, "SELECT reminder_id FROM reminders_fired").await.is_empty());
     }
 }
