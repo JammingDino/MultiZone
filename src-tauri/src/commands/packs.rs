@@ -22,6 +22,7 @@ use serde_json::{json, Map, Value};
 use sqlx::SqlitePool;
 use tauri::{AppHandle, Emitter, Manager, State};
 
+use crate::api::credentials::{mask_command, mask_url, HIDDEN};
 use crate::error::{AppError, AppResult};
 use crate::state::AppState;
 use crate::util::names::{is_plain_path, plain};
@@ -51,7 +52,7 @@ pub struct PackSelection {
 
 /// A path inside someone's home folder: `/Users/ann`, `/home/ann`, `C:\Users\ann`.
 static HOME: LazyLock<Regex> =
-    LazyLock::new(|| Regex::new(r#"(?:/Users|/home)/[^/\s"'`]+|[A-Za-z]:\\+Users\\+[^\\\s"'`]+"#).unwrap());
+    LazyLock::new(|| Regex::new(r#"(?:/Users|/home)/[^/\s"'`]+|[A-Za-z]:\\+Users\\+(?:[^\\/:"'`\r\n]{1,60}(\\)|[^\\\s"'`]+)"#).unwrap());
 /// Strings that look like a credential on their own.
 pub(crate) static SECRET: LazyLock<Regex> = LazyLock::new(|| {
     Regex::new(concat!(
@@ -70,7 +71,7 @@ pub(crate) static QUERY: LazyLock<Regex> = LazyLock::new(|| {
 const SECRET_KEY: &str = r"(?:[A-Za-z_-]*(?:api[_-]?key|secret|password|passwd|credential|private[_-]?key|access[_-]?token|auth[_-]?token|refresh[_-]?token)[A-Za-z_-]*|token|authorization|apikey)";
 static SECRET_FIELD: LazyLock<Regex> = LazyLock::new(|| Regex::new(&format!("(?i)^{SECRET_KEY}$")).unwrap());
 static SECRET_FIELD_IN_TEXT: LazyLock<Regex> =
-    LazyLock::new(|| Regex::new(&format!(r#"(?i)("{SECRET_KEY}"\s*:\s*")[^"]*(")"#)).unwrap());
+    LazyLock::new(|| Regex::new(&format!(r#"(?i)("{SECRET_KEY}"\s*:\s*")(?:\\.|[^"\\])*(")"#)).unwrap());
 
 /// One string with secrets and home paths taken out. A `data:` URL (a board's
 /// image) is left alone: it is pixels, and a regex over megabytes of base64 is
@@ -79,7 +80,7 @@ pub fn scrub_text(s: &str) -> String {
     if s.starts_with("data:") {
         return s.to_string();
     }
-    let s = HOME.replace_all(s, "~");
+    let s = HOME.replace_all(s, "~${1}");
     let s = SECRET.replace_all(&s, "[removed]");
     let s = QUERY.replace_all(&s, "${1}");
     SECRET_FIELD_IN_TEXT.replace_all(&s, "${1}${2}").into_owned()
@@ -171,7 +172,25 @@ pub async fn build(db: &SqlitePool, sel: &PackSelection, app_version: Option<Str
         if let Some(items) = b["items"].as_array_mut() { items.retain(|i| i["t"] != "notebook"); }
     }
     scrub(&mut pack);
+    for s in pack["mcpServers"].as_array_mut().into_iter().flatten() {
+        for (k, mask) in [("command", mask_command as fn(&str) -> String), ("url", mask_url)] {
+            if let Some(t) = s[k].as_str().map(mask) {
+                s[k] = json!(t.replace(HIDDEN, "[removed]"));
+            }
+        }
+    }
     Ok(pack)
+}
+
+/// A folder skill's files as a pack carries them. Text only: a picture turned into text would arrive broken.
+/// Nor a name no pack may hold: the whole pack would be refused where it is installed.
+fn folder_files(dir: &Path) -> Map<String, Value> {
+    let rels = crate::skillpacks::list_files(dir).into_iter().filter(|r| safe_rel(r).is_some()).take(MAX_SKILL_FILES);
+    rels.filter_map(|rel| {
+        let text = String::from_utf8(crate::skillpacks::read_bytes(dir, &rel).ok()?).ok()?;
+        Some((rel, json!(text)))
+    })
+    .collect()
 }
 
 /// A board as a pack carries it.
@@ -250,15 +269,7 @@ pub(super) async fn unstripped(db: &SqlitePool, sel: &PackSelection, app_version
                 continue;
             }
             let dir = Path::new(&p.dir);
-            let mut files = Map::new();
-            // Text files only (read_file refuses what isn't UTF-8 or is too big).
-            // Nor a name no pack may hold: the whole pack would be refused where it is installed.
-            for rel in crate::skillpacks::list_files(dir).into_iter().filter(|r| safe_rel(r).is_some()).take(MAX_SKILL_FILES) {
-                if let Ok(text) = crate::skillpacks::read_file(dir, &rel) {
-                    files.insert(rel, json!(text));
-                }
-            }
-            folders.push(json!({ "name": p.name, "description": p.description, "files": files }));
+            folders.push(json!({ "name": p.name, "description": p.description, "files": folder_files(dir) }));
         }
     }
     let saved_runs: Vec<Value> = runs
@@ -539,8 +550,8 @@ pub(super) fn renamed_skill_md(raw: &str, name: &str) -> String {
 
 /// A zone from a pack's zone, MCP ids remapped; provider, model and fallback left for this machine.
 /// Zone `toolConfig` keys that are this machine's own: the sandbox's extra
-/// writable folders, keeping a browser profile, opening its window unattended and the saved secrets it may use. A pack neither carries nor sets them.
-pub(super) const MACHINE_KEYS: [&str; 4] = ["shell_sandbox_allow", "browser_profile", "browser_show_unattended", "secrets"];
+/// writable folders, keeping a browser profile, opening its window unattended, the saved secrets it may use and its lead (a provider and model). A pack neither carries nor sets them.
+pub(super) const MACHINE_KEYS: [&str; 5] = ["shell_sandbox_allow", "browser_profile", "browser_show_unattended", "secrets", "lead"];
 
 /// `toolConfig` text without [`MACHINE_KEYS`] and the folders of this machine its file tools may reach; anything that isn't a JSON object stays as it is.
 pub(super) fn without_machine_keys(tool_config: &str) -> String {
@@ -670,6 +681,34 @@ pub(super) fn zone_input(z: &Value, name: String, mcp_map: &HashMap<String, Stri
     }
 }
 
+/// A pack's folder skill as `root`/`name`, whole or not at all: half of one would still be offered to agents.
+fn write_folder(root: &Path, name: &str, s: &Value) -> AppResult<()> {
+    let dir = root.join(name);
+    if dir.exists() {
+        return Err(AppError::Conflict(format!("{} already exists", dir.display())));
+    }
+    let files = s.get("files").and_then(Value::as_object).cloned().unwrap_or_default();
+    if !files.contains_key("SKILL.md") {
+        return Err(AppError::Invalid("it has no SKILL.md".into()));
+    }
+    let write = || -> AppResult<()> {
+        for (rel, text) in files.iter().take(MAX_SKILL_FILES) {
+            let Some(rel) = safe_rel(rel) else { continue };
+            let mut text = text.as_str().unwrap_or_default().to_string();
+            if rel == "SKILL.md" && name != str_of(s, "name") {
+                text = renamed_skill_md(&text, name);
+            }
+            let path = dir.join(rel);
+            std::fs::create_dir_all(path.parent().unwrap_or(&dir))?;
+            std::fs::write(path, text)?;
+        }
+        Ok(())
+    };
+    write().inspect_err(|_| {
+        let _ = std::fs::remove_dir_all(&dir);
+    })
+}
+
 /// Install a parsed pack, following its preview. Each item that fails is
 /// reported and the rest go on.
 pub async fn install(app: &AppHandle, pack: &Value) -> AppResult<InstallResult> {
@@ -740,28 +779,7 @@ pub async fn install_seeded(app: &AppHandle, pack: &Value, seed: HashMap<String,
     }
     for s in list("skillFolders") {
         let name = next();
-        let written = (|| -> AppResult<()> {
-            let root = crate::skillpacks::managed_root().ok_or_else(|| AppError::Other("no skills folder".into()))?;
-            let dir = root.join(&name);
-            if dir.exists() {
-                return Err(AppError::Conflict(format!("{} already exists", dir.display())));
-            }
-            let files = s.get("files").and_then(Value::as_object).cloned().unwrap_or_default();
-            if !files.contains_key("SKILL.md") {
-                return Err(AppError::Invalid("it has no SKILL.md".into()));
-            }
-            for (rel, text) in files.iter().take(MAX_SKILL_FILES) {
-                let Some(rel) = safe_rel(rel) else { continue };
-                let mut text = text.as_str().unwrap_or_default().to_string();
-                if rel == "SKILL.md" && name != str_of(&s, "name") {
-                    text = renamed_skill_md(&text, &name);
-                }
-                let path = dir.join(rel);
-                std::fs::create_dir_all(path.parent().unwrap_or(&dir))?;
-                std::fs::write(path, text)?;
-            }
-            Ok(())
-        })();
+        let written = crate::skillpacks::managed_root().ok_or_else(|| AppError::Other("no skills folder".into())).and_then(|root| write_folder(&root, &name, &s));
         match written {
             Ok(()) => out.installed.push(Installed { pack_id: str_of(&s, "name").to_string(), kind: "skillFolder", id: name.clone(), name }),
             Err(e) => out.failures.push(format!("skill \"{name}\": {e}")),
@@ -867,6 +885,47 @@ mod tests {
         assert_eq!(v["toolConfig"], "{\"web\":{\"apiKey\":\"\",\"limit\":3}}");
         assert_eq!((v["maxTokens"].clone(), v["skill"].clone()), (json!(4096), json!("task-management-helper-tool")));
         assert_eq!(v["image"], "data:image/png;base64,/Users/ann", "a data URL is pixels, left alone");
+    }
+
+    #[test]
+    fn a_folder_skill_that_cant_be_written_leaves_nothing_behind() {
+        let root = tempfile::tempdir().unwrap();
+        // "a" is a file and a folder: the second can't be made.
+        let bad = json!({ "name": "s", "files": { "SKILL.md": "x", "a": "x", "a/b": "y" } });
+        assert!(write_folder(root.path(), "s", &bad).is_err());
+        assert!(!root.path().join("s").exists());
+        write_folder(root.path(), "s", &json!({ "name": "s", "files": { "SKILL.md": "x", "a/b": "y" } })).unwrap();
+        assert!(write_folder(root.path(), "s", &bad).is_err() && root.path().join("s/a/b").exists(), "one already there stays");
+    }
+
+    #[test]
+    fn a_skills_pictures_are_left_out_rather_than_sent_broken() {
+        let dir = tempfile::tempdir().unwrap();
+        std::fs::write(dir.path().join("SKILL.md"), "é").unwrap();
+        std::fs::write(dir.path().join("logo.png"), [137u8, 80, 78, 71, 255]).unwrap();
+        assert_eq!(Value::Object(folder_files(dir.path())), json!({ "SKILL.md": "é" }));
+    }
+
+    #[test]
+    fn a_home_folder_goes_whole() {
+        assert_eq!(scrub_text(r"run C:\Users\Ann Lee\code\x.bat, not C:\Users\ann or D:\x"), r"run ~\code\x.bat, not ~ or D:\x");
+    }
+
+    #[test]
+    fn a_pack_leaves_a_zones_lead_behind() {
+        assert_eq!(without_machine_keys(r#"{"lead":{"providerId":"p","model":"m"},"read_only":true}"#), r#"{"read_only":true}"#);
+    }
+
+    #[tokio::test]
+    async fn a_packs_server_is_stripped_whole() {
+        let db = sqlx::sqlite::SqlitePoolOptions::new().max_connections(1).connect("sqlite::memory:").await.unwrap();
+        crate::db::MIGRATOR.run(&db).await.unwrap();
+        sqlx::query("INSERT INTO mcp_servers (id, name, transport, command, url, enabled, created_at, updated_at) VALUES
+            ('a', 'A', 'stdio', 'npx -y srv --api-key plainvalue1 --root code', NULL, 1, 0, 0), ('b', 'B', 'http', NULL, 'https://me:plainvalue2@x.example/mcp', 1, 0, 0)").execute(&db).await.unwrap();
+        let pack = build(&db, &PackSelection { mcp_server_ids: vec!["a".into(), "b".into()], ..Default::default() }, None).await.unwrap();
+        assert_eq!(pack["mcpServers"][0]["command"], "npx -y srv --api-key [removed] --root code");
+        assert_eq!(pack["mcpServers"][1]["url"], "https://[removed]@x.example/mcp");
+        assert_eq!(scrub_text(r#"{"apiKey":"one\"two","limit":3}"#), r#"{"apiKey":"","limit":3}"#);
     }
 
     /// Security review 4: a pack can ask for a saved secret, never get it, and the preview says it asked.

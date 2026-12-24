@@ -482,7 +482,8 @@ const TRIGGER_MAX: usize = 150;
 /// word boundary.
 fn trigger(description: &str) -> String {
     let d = description.split_whitespace().collect::<Vec<_>>().join(" ");
-    let lower = d.to_lowercase();
+    // ASCII only: other letters can change length in lower case, and `lower`'s places are used in `d`.
+    let lower = d.to_ascii_lowercase();
     let start = ["use when", "use whenever", "use this when", "use this skill when", "use it when"]
         .iter()
         .filter_map(|p| lower.find(p))
@@ -525,6 +526,7 @@ mod tests {
         assert_eq!(trigger("Make charts, e.g. bars. Lots more."), "Make charts, e.g. bars.");
         assert_eq!(trigger("  One line\n with   spaces  "), "One line with spaces");
         assert_eq!(trigger(""), "");
+        assert_eq!(trigger("İİİİ notes. Use when é. More."), "Use when é.", "İ is longer in lower case");
         // A long one is cut on a word, with an ellipsis and no dangling comma.
         let long = format!("Use when {}, done.", "word ".repeat(60).trim());
         let t = trigger(&long);

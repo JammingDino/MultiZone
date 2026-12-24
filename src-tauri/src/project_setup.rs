@@ -385,13 +385,20 @@ pub async fn draw_icon(
         .bind(now_ts())
         .execute(db)
         .await?;
-    sqlx::query("UPDATE projects SET icon = ?1, updated_at = ?2 WHERE id = ?3")
+    wear_icon(db, &project, &id).await?;
+    load_project(db, project_id).await
+}
+
+/// Make drawn icon `id` the project's, unless the user has picked another since `was` was read (drawing takes a while).
+async fn wear_icon(db: &SqlitePool, was: &Project, id: &str) -> AppResult<()> {
+    sqlx::query("UPDATE projects SET icon = ?1, updated_at = MAX(?2, updated_at + 1) WHERE id = ?3 AND icon IS ?4")
         .bind(format!("{GENERATED_PREFIX}{id}"))
         .bind(now_ts())
-        .bind(project_id)
+        .bind(&was.id)
+        .bind(&was.icon)
         .execute(db)
         .await?;
-    load_project(db, project_id).await
+    Ok(())
 }
 
 pub async fn list_icons(db: &SqlitePool) -> AppResult<Vec<GeneratedIcon>> {
@@ -903,6 +910,11 @@ mod tests {
         store_identity(&db, &now, "Garden Planner", &model).await.unwrap();
         let now = load_project(&db, "p").await.unwrap();
         assert_eq!((now.name.as_str(), now.accent_color.as_deref()), ("Garden Planner", Some("#445566")));
+        // And the icon picked while one was being drawn.
+        wear_icon(&db, &was, "drawn").await.unwrap();
+        assert_eq!(load_project(&db, "p").await.unwrap().icon.as_deref(), Some("Code"));
+        wear_icon(&db, &now, "drawn").await.unwrap();
+        assert_eq!(load_project(&db, "p").await.unwrap().icon.as_deref(), Some("gen:drawn"));
     }
 
     #[test]
