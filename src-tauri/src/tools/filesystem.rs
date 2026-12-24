@@ -3896,14 +3896,16 @@ mod tests {
     async fn a_big_file_without_a_base_falls_back_to_stale() {
         let sb = Sandbox::new("nobase");
         let p = sb.root.join("big.txt");
-        let big: String = (0..30_000).map(|i| format!("row {i:05}\n")).collect();
+        // Long rows, few of them: the hint in the refusal is given up after a second.
+        let row = |i: usize| format!("row {i:05} {}\n", "-".repeat(290));
+        let big: String = (0..1_000).map(row).collect();
         assert!(big.len() > MAX_BASE_BYTES);
         std::fs::write(&p, &big).unwrap();
         note_seen(CHAT, &p);
-        std::fs::write(&p, big.replace("row 00001\n", "ROW 1\n")).unwrap();
-        let v = run_edit(&sb, CHAT, edit_args("big.txt", "row 20000\n", "x\n")).await;
+        std::fs::write(&p, big.replace("row 00001 ", "ROW 1 ")).unwrap();
+        let v = run_edit(&sb, CHAT, edit_args("big.txt", &row(500), "x\n")).await;
         assert_eq!(v["error_kind"], "stale", "{v}");
-        assert!(v["current"].as_str().unwrap().contains("row 20000"), "{v}");
+        assert!(v["current"].as_str().unwrap().contains("row 00500"), "{v}");
     }
 
     /// A whole-file write over someone else's change is refused with it, never
