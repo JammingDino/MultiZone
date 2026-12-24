@@ -1608,7 +1608,7 @@ pub async fn delete_project(
     if agent.is_some() {
         crate::api::credentials::project_deleted(&st.db, &id, q.delete_chats.unwrap_or(false)).await?;
     }
-    commands::projects::delete_project(app_state(&st), id, q.delete_chats).await?;
+    commands::projects::delete_project(st.app.clone(), app_state(&st), id, q.delete_chats).await?;
     Ok(NO_CONTENT)
 }
 
@@ -1853,7 +1853,8 @@ async fn agent_share_check(db: &sqlx::SqlitePool, id: &str, b: &Value) -> Result
         return refuse("putting a share on the public internet");
     }
     let until = |hours: i64| commands::now_ts() + hours.clamp(1, 24 * 30) * 3_600_000;
-    if b["hours"].as_i64().is_some_and(|h| until(h) > live.expires_at) {
+    // A new code for a link whose time is up starts its time again (`share::update`).
+    if b["hours"].as_i64().is_some_and(|h| until(h) > live.expires_at) || (b["newCode"] == true && live.expires_at <= commands::now_ts()) {
         return refuse("making a share's link work for longer");
     }
     Ok(share::agent_cap(db, id, num(b, "capUsd")).await?)

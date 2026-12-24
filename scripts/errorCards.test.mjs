@@ -1,6 +1,6 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { cannotResume, keptSteps, turnCards, stoppedAnswers, goOnWords, turnEnd, withoutStale } from "../src/lib/errorCards.ts";
+import { heard, cannotResume, keptSteps, turnCards, stoppedAnswers, goOnWords, turnEnd, withoutStale } from "../src/lib/errorCards.ts";
 
 const msg = (role, zoneId = null, toolCalls = null) => ({ role, zoneId, toolCalls });
 const err = (message, zoneId) => ({ message, at: 1, zoneId });
@@ -70,4 +70,12 @@ test("a failure from before the answer was stopped is left out", () => {
   assert.deepEqual(withoutStale(all, { reason: "stopped", at: 20 }, null), [lane, note, later]);
   assert.deepEqual(withoutStale(all, undefined, { at: 20 }), [lane, note, later]);
   assert.deepEqual(withoutStale(all, { reason: "outage", at: 20 }, null), all);
+});
+
+// T297: one live line: a second thing said at once must not write over the first before it is read.
+test("two things said close together are both heard, and the same words again are read again", () => {
+  assert.equal(heard("One has a question for you", "Two has a question for you", true), "One has a question for you. Two has a question for you");
+  assert.equal(heard("Reply finished in One.", "Two needs you", true), "Reply finished in One. Two needs you");
+  assert.equal(heard("old", "new", false), "new");
+  assert.notEqual(heard("same", "same", false), "same");
 });

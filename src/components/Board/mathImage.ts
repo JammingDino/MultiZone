@@ -35,11 +35,13 @@ export function mathImage(it: BoardMath, ink: string): Promise<{ img: HTMLImageE
     p = (async () => {
       const probe = document.createElement("div");
       probe.style.cssText = `position:fixed;left:-9999px;top:0;white-space:nowrap;line-height:1.25;font-size:${it.size}px`;
-      typesetIn(probe, it.s);
+      // In a box of its own: where KaTeX gives up the words would sit in `probe` itself, and go into the picture off screen with it.
+      const set = probe.appendChild(document.createElement("span"));
+      typesetIn(set, it.s);
       document.body.append(probe);
       await document.fonts.ready; // KaTeX's fonts load when first used; measure with them
       const [w, h] = [probe.offsetWidth + 8, probe.offsetHeight + 4];
-      const xhtml = new XMLSerializer().serializeToString(probe.firstElementChild ?? probe); // well-formed, as a picture needs
+      const xhtml = new XMLSerializer().serializeToString(set); // well-formed, as a picture needs
       probe.remove();
       const svg = `<svg xmlns="http://www.w3.org/2000/svg" width="${w}" height="${h}"><foreignObject width="100%" height="100%"><div xmlns="http://www.w3.org/1999/xhtml" style="white-space:nowrap;line-height:1.25;font-size:${it.size}px;color:${colour}"><style><![CDATA[${await katexCss()}]]></style>${xhtml}</div></foreignObject></svg>`;
       const img = new Image();

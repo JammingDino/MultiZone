@@ -333,3 +333,19 @@ async fn the_schedules_routes_touch_only_schedules_and_only_what_they_show() {
     assert_eq!((t.steps.len(), t.daily_cap_usd, t.created_at), (1, Some(2.0), s.created_at));
     assert_eq!(t.config, json!({ "repeat": "daily", "timeOfDay": "08:00", "waitForPlan": false }));
 }
+
+// T297: an edit or a pause that lands between the clock reading a row and writing its mark.
+#[tokio::test]
+async fn an_edit_as_the_clock_fires_is_not_lost() {
+    let db = db().await;
+    let mk = |id: Option<String>, minutes: i64| TriggerInput { id, kind: "schedule".into(), prompt: "p".into(), config: Some(json!({ "repeat": "interval", "intervalMinutes": minutes })), ..Default::default() };
+    let id = upsert(&db, mk(None, 5)).await.unwrap().id;
+    let later = now_ts() + 3_600_000;
+    let t = get_row(&db, &id).await.unwrap().unwrap();
+    let (what, skipped, mark) = clock(&db, &t, later, false, None, &[]).await.unwrap().unwrap();
+    upsert(&db, mk(Some(id.clone()), 600)).await.unwrap();
+    let edited = get_row(&db, &id).await.unwrap().unwrap().state()["nextRunAt"].clone();
+    let (ids, _) = record(&db, &get_row(&db, &id).await.unwrap().unwrap(), what, skipped, mark, false, false).await.unwrap();
+    assert!(ids.is_empty(), "a run of the clock the edit replaced");
+    assert_eq!(get_row(&db, &id).await.unwrap().unwrap().state()["nextRunAt"], edited, "the edit's clock stands");
+}

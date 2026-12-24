@@ -1051,6 +1051,8 @@ pub enum Mark {
     None,
     /// Merged into the trigger's state (a poller's bookmark, the next time on the clock).
     State(Value),
+    /// The clock's next time, worked out from the row as saved at this `updated_at`: saved since, nothing is done.
+    Clock(Value, i64),
     Files(Vec<folder::Seen>),
     /// A webhook's call, by the id its caller gave it: one made again starts nothing.
     Call { delivery: String, body: String },
@@ -1071,8 +1073,8 @@ pub async fn fire_all(app: &AppHandle, trigger_id: &str, happened: Vec<Happened>
     let t = get_row(&db, trigger_id).await?.ok_or_else(|| AppError::NotFound(format!("trigger {trigger_id}")))?;
     let broke = !manual && !happened.is_empty() && cap_reached(&db, &t).await;
     let (ids, start) = record(&db, &t, happened, skipped, mark, broke, manual).await?;
-    if broke {
-        pause_at_cap(app, &t, &ids[0], None).await;
+    if let Some(first) = ids.first().filter(|_| broke) {
+        pause_at_cap(app, &t, first, None).await;
     }
     for id in &ids {
         changed(app, json!({ "id": t.id, "runId": id }));
@@ -1091,6 +1093,13 @@ pub async fn fire_all(app: &AppHandle, trigger_id: &str, happened: Vec<Happened>
 async fn record(db: &SqlitePool, t: &Row, happened: Vec<Happened>, skipped: Vec<(Happened, String)>, mark: Mark, broke: bool, manual: bool) -> AppResult<(Vec<String>, Vec<String>)> {
     // Counted with the write lock held: two that come at once must not both take the last place, nor both be the first.
     let mut tx = db.begin_with(crate::db::WRITE).await?;
+    if let Mark::Clock(_, read) = &mark {
+        // Edited or paused since the clock read it: the next look goes by what is stored now.
+        let now: Option<i64> = sqlx::query_scalar("SELECT updated_at FROM triggers WHERE id = ?1").bind(&t.id).fetch_optional(&mut *tx).await?;
+        if now != Some(*read) {
+            return Ok((vec![], vec![]));
+        }
+    }
     if let Mark::Call { delivery, body } = &mark {
         if let Some(run) = delivered(&mut *tx, &t.id, delivery, body).await? {
             return Ok((vec![run], vec![]));
@@ -1140,7 +1149,7 @@ async fn record(db: &SqlitePool, t: &Row, happened: Vec<Happened>, skipped: Vec<
     }
     match mark {
         Mark::None | Mark::Call { .. } => {}
-        Mark::State(b) => {
+        Mark::State(b) | Mark::Clock(b, _) => {
             let mut state = state_now(&mut tx, &t.id).await?;
             if let (Some(s), Some(b)) = (state.as_object_mut(), b.as_object()) {
                 s.extend(b.clone());
@@ -1158,7 +1167,7 @@ async fn record(db: &SqlitePool, t: &Row, happened: Vec<Happened>, skipped: Vec<
 /// here when it is over. `capped`: today's spend cap is reached, so nothing more starts.
 async fn go(app: &AppHandle, run_id: &str, capped: bool) {
     let db = app.state::<AppState>().db.clone();
-    match claim(&db, run_id, capped).await {
+    match written(|| claim(&db, run_id, capped)).await {
         Ok((id, start)) => {
             for at in start {
                 step_on(app, run_id, at, Going::new(&id));
@@ -1210,6 +1219,30 @@ async fn claim(db: &SqlitePool, run_id: &str, capped: bool) -> AppResult<(String
     Ok((t.id, start))
 }
 
+/// A write of how a run stands, tried again until the database takes it: left unwritten, the run reads "running" until
+/// the next start.
+async fn written<T, Fut: std::future::Future<Output = AppResult<T>>>(mut write: impl FnMut() -> Fut) -> AppResult<T> {
+    let mut wait = 1;
+    loop {
+        match write().await {
+            Err(AppError::Db(e)) if !matches!(e, sqlx::Error::RowNotFound) => tracing::warn!("automation run not written, trying again in {wait} s: {e}"),
+            done => return done,
+        }
+        tokio::time::sleep(std::time::Duration::from_secs(wait)).await;
+        wait = (wait * 2).min(60);
+    }
+}
+
+async fn step_failed(db: &SqlitePool, run_id: &str, at: usize, error: String) -> AppResult<()> {
+    sqlx::query("UPDATE trigger_runs SET error = ?1, steps_log = json_set(steps_log, ?2 || '.status', 'failed', ?2 || '.error', ?1) WHERE id = ?3 AND json_extract(steps_log, ?2 || '.status') IS NOT 'stopped'")
+        .bind(error)
+        .bind(format!("$[{at}]"))
+        .bind(run_id)
+        .execute(db)
+        .await?;
+    Ok(())
+}
+
 /// Run entry `at` of a run's log (step `at` + 1), then see what comes after it.
 fn step_on(app: &AppHandle, run_id: &str, at: usize, going: Going) {
     let (app, run_id) = (app.clone(), run_id.to_string());
@@ -1219,12 +1252,9 @@ fn step_on(app: &AppHandle, run_id: &str, at: usize, going: Going) {
         let capped = match result.unwrap_or_else(|_| Err(AppError::Other("the run stopped unexpectedly (a bug in MultiZone)".into()))) {
             Ok(capped) => capped,
             Err(e) => {
-                let _ = sqlx::query("UPDATE trigger_runs SET error = ?1, steps_log = json_set(steps_log, ?2 || '.status', 'failed', ?2 || '.error', ?1) WHERE id = ?3 AND json_extract(steps_log, ?2 || '.status') IS NOT 'stopped'")
-                    .bind(e.to_string())
-                    .bind(format!("$[{at}]"))
-                    .bind(&run_id)
-                    .execute(&db)
-                    .await;
+                if let Err(w) = written(|| step_failed(&db, &run_id, at, e.to_string())).await {
+                    tracing::warn!("automation run {run_id}: {w}");
+                }
                 at_cap(&db, &run_id).await // it may have spent the last of it, or have been refused for that
             }
         };
@@ -2401,7 +2431,7 @@ async fn clock(db: &SqlitePool, t: &Row, now: i64, running: bool, plan: Option<&
         return Ok(None);
     }
     // Moved on as it fires: a crash mid-run must not fire it again.
-    let mark = Mark::State(json!({ "nextRunAt": next_time(&c, now), "lastDue": due }));
+    let mark = Mark::Clock(json!({ "nextRunAt": next_time(&c, now), "lastDue": due }), t.updated_at);
     let at = |ms: i64, f: &str| chrono::TimeZone::timestamp_millis_opt(&Local, ms).single().map(|d| d.format(f).to_string()).unwrap_or_default();
     let (n, late) = (passed(&c, due, now), now - due > 120_000);
     let source = match (late, n) {

@@ -718,6 +718,8 @@ pub async fn create(db: &SqlitePool, body: &Value) -> AppResult<Board> {
     let (items, found) = shelve_text(items);
     let id = super::new_id();
     let now = super::now_ts();
+    // One write: a crash in between must not leave a board without its pictures.
+    let mut tx = db.begin_with(crate::db::WRITE).await?;
     sqlx::query("INSERT INTO boards (id, title, project_id, items, paper, paper_color, touch, pressure, unit, unit_scale, pages, created_at, updated_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)")
         .bind(&id)
         .bind(&title)
@@ -732,13 +734,10 @@ pub async fn create(db: &SqlitePool, body: &Value) -> AppResult<Board> {
         .bind(&pages)
         .bind(now)
         .bind(now)
-        .execute(db)
+        .execute(&mut *tx)
         .await?;
-    let kept = keep_pictures(&mut *db.acquire().await?, &id, &items, &found).await; // lets its connection go first
-    if let Err(e) = kept {
-        sqlx::query("DELETE FROM boards WHERE id = ?").bind(&id).execute(db).await?; // nothing half made
-        return Err(e);
-    }
+    keep_pictures(&mut *tx, &id, &items, &found).await?;
+    tx.commit().await?;
     get(db, &id).await
 }
 
@@ -2388,6 +2387,20 @@ mod tests {
         assert_eq!(delta_between("[]", "[]").unwrap().0, "[]");
         assert_eq!(delta_between(r#"[{"t":"a","x":1,"p":[2,0.5]}]"#, r#"[{"p":[2.0,0.5],"x":1.0,"t":"a"}]"#).unwrap().0, "[[0,1]]", "1 and 1.0, fields in another order");
         assert!(delta_between("x", "[]").is_none());
+    }
+
+    // T297: a crash between a new board's row and its pictures. The tidy-up never runs, which the second trigger stands for.
+    #[tokio::test]
+    async fn a_board_and_its_pictures_are_made_together() {
+        let db = pool().await;
+        for t in ["BEFORE INSERT ON board_blobs", "BEFORE DELETE ON boards"] {
+            let n = if t.contains("INSERT") { "a" } else { "b" };
+            sqlx::query(&format!("CREATE TRIGGER {n} {t} BEGIN SELECT RAISE(ABORT, 'crash'); END")).execute(&db).await.unwrap();
+        }
+        let item = json!({ "t": "image", "x": 0, "y": 0, "w": 10, "h": 10, "src": format!("data:image/png;base64,{}", "A".repeat(5000)) });
+        assert!(create(&db, &json!({ "title": "B", "items": [item] })).await.is_err());
+        let left: i64 = sqlx::query_scalar("SELECT count(*) FROM boards").fetch_one(&db).await.unwrap();
+        assert_eq!(left, 0, "a board without its pictures");
     }
 
     /// One connection: two at once would each open a memory database of their own.

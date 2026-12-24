@@ -91,6 +91,12 @@ export function named(base: BoardItem[], mine: BoardItem[], theirs: BoardItem[])
   return [name(base), name(mine)];
 }
 
+/** Where `it` is now in a list that may have changed since it was taken: itself, its shared name, or one just like it. -1: gone. */
+export function indexOfItem(items: BoardItem[], it: BoardItem): number {
+  const i = items.indexOf(it);
+  return i >= 0 ? i : items.findIndex((x) => (it.u ? x.u === it.u : keyOf(x) === keyOf(it)));
+}
+
 /** An item as text, whatever order its fields are kept in (the app's database keeps its own), and to a millionth: the app reads a number of many digits back with its last one changed now and then. */
 export function keyOf(v: unknown): string {
   if (!v || typeof v !== "object") return JSON.stringify(tidy(v));
