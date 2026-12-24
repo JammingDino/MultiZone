@@ -179,17 +179,17 @@ function SetTab({ tab, setId }: { tab: string; setId: string }) {
     };
   }, [setId, tab, setTitle, again]);
 
-  if (missing) {
+  if (missing || (!detail && error)) {
     return (
-      <div className="flex flex-1 flex-col items-center justify-center gap-2 text-sm text-[var(--color-text-muted)]">
-        <span>This set has been deleted from the project.</span>
+      <div className="flex flex-1 flex-col items-center justify-center gap-2 px-4 text-center text-sm text-[var(--color-text-muted)]">
+        {missing ? <span>This set has been deleted from the project.</span> : <ErrorNote error={error} context="Couldn't open the set" className="text-[var(--color-danger-ink)]" onRetry={() => setAgain((n) => n + 1)} />}
         <button type="button" onClick={() => close(tab)} className="text-xs underline hover:text-[var(--color-text)]">
           Close the tab
         </button>
       </div>
     );
   }
-  if (!detail) return error ? <ErrorNote error={error} context="Couldn't open the set" className="p-4 text-xs text-[var(--color-danger-ink)]" onRetry={() => setAgain((n) => n + 1)} /> : <div className="p-4 text-xs text-[var(--color-text-muted)]">Loading…</div>;
+  if (!detail) return <div className="p-4 text-xs text-[var(--color-text-muted)]">Loading…</div>;
   if (detail.set.kind === "quiz") return <QuizTab detail={detail} />;
   if (detail.set.kind === "probe")
     return (

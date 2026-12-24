@@ -1,4 +1,4 @@
-import { useId, useState } from "react";
+import { useEffect, useId, useRef, useState } from "react";
 import type { AppWords } from "./families";
 import { WholeText } from "./WholeText";
 
@@ -7,6 +7,9 @@ import { WholeText } from "./WholeText";
 export function PlainWords({ words, call, className = "" }: { words: AppWords; call: string; className?: string }) {
   const [open, setOpen] = useState(false);
   const id = useId();
+  const all = useRef<HTMLDivElement>(null);
+  // On a phone the card's own box is short: opened below its edge, there was nothing to see.
+  useEffect(() => { if (open) all.current?.scrollIntoView({ block: "nearest" }); }, [open]);
   const shown = open || words.whole;
   return (
     <div data-testid="plain-words" className="text-sm leading-relaxed [overflow-wrap:anywhere]">
@@ -28,7 +31,7 @@ export function PlainWords({ words, call, className = "" }: { words: AppWords; c
           </button>
         </div>
       )}
-      {shown && <div id={id} className="mt-1.5"><WholeText testid="approval-call" text={call} className={`text-xs ${className}`} /></div>}
+      {shown && <div ref={all} id={id} className="mt-1.5"><WholeText testid="approval-call" text={call} className={`text-xs ${className}`} /></div>}
     </div>
   );
 }
