@@ -33,6 +33,7 @@ export function TerminalPanel({ chatId, embedded }: { chatId: string; embedded?:
   const [selected, setSelected] = useState<string | null>(null);
   const [collapsed, setCollapsed] = usePersistentBool("terminalPanel.collapsed", false);
   const [starting, setStarting] = useState(false);
+  const opening = useRef(false);
   const [startCmd, setStartCmd] = useState("");
   const [error, setError] = useState<string | null>(null);
 
@@ -69,6 +70,9 @@ export function TerminalPanel({ chatId, embedded }: { chatId: string; embedded?:
   usePoll(refresh, terms.some((t) => t.running) ? 4000 : 15_000, !hidden);
 
   const start = async () => {
+    // A second Enter while it opens is the same press, not a second dev server.
+    if (opening.current) return;
+    opening.current = true;
     setError(null);
     try {
       const t = await api.startTerminal(chatId, { command: startCmd.trim() || null });
@@ -80,6 +84,8 @@ export function TerminalPanel({ chatId, embedded }: { chatId: string; embedded?:
       focusBack(`[data-terminal="${t.id}"]`, true);
     } catch (e) {
       setError(String(e));
+    } finally {
+      opening.current = false;
     }
   };
 
@@ -88,6 +94,7 @@ export function TerminalPanel({ chatId, embedded }: { chatId: string; embedded?:
     try {
       await api.stopTerminal(chatId, id);
       await refresh();
+      focusBack("[data-terminal-new]");
     } catch (e) {
       setError(String(e));
     }
@@ -146,6 +153,7 @@ export function TerminalPanel({ chatId, embedded }: { chatId: string; embedded?:
           ))}
         </div>
         <button
+          data-terminal-new=""
           onClick={() => {
             setStarting((v) => !v);
             setCollapsed(false);
@@ -177,7 +185,10 @@ export function TerminalPanel({ chatId, embedded }: { chatId: string; embedded?:
           </button>
           <button
             type="button"
-            onClick={() => setStarting(false)}
+            onClick={() => {
+              setStarting(false);
+              focusBack("[data-terminal-new]");
+            }}
             className="rounded p-1 text-[var(--color-text-muted)] hover:text-[var(--color-text)]"
             aria-label="Cancel"
           >
@@ -257,11 +268,11 @@ function TerminalView({
             return;
           }
         } catch (e) {
-          // The terminal was stopped (by the agent, or the Stop button) — the
-          // list refresh will drop it; nothing to follow any more.
-          console.warn("terminal follow ended", e);
+          // Stopped (by the agent, or the Stop button): the list refresh drops it, and this view with it.
+          // Still here after that, only the connection failed (a phone away for a moment): follow on from the cursor.
+          console.warn("terminal follow interrupted", e);
           if (alive) onChanged();
-          return;
+          await new Promise((r) => setTimeout(r, 2000));
         }
       }
     })();
@@ -292,6 +303,7 @@ function TerminalView({
     try {
       await api.writeTerminal(chatId, term.id, body, true);
     } catch (e) {
+      setInput((typed) => typed || body); // it never got there: still in the box to send again
       setText((prev) => `${prev}\n[input failed: ${errorText(e)}]\n`);
     }
   };

@@ -18,6 +18,7 @@ import { DiffView } from "@/components/common/DiffView";
 import { CHROME_QUIET } from "@/lib/chrome";
 import { errorText } from "@/lib/errors";
 import { reportError } from "@/lib/reportError";
+import { focusBack } from "@/lib/keyboard";
 
 /**
  * What a turn did to the filesystem, and the way back (0.10.1).
@@ -125,6 +126,7 @@ export function TurnChanges({ chatId, messageIds }: { chatId: string; messageIds
       // A path that came back as a conflict is re-offered with the warning; one
       // that succeeded should not stay armed for a forced retry.
       setForced(new Set());
+      focusBack(`[data-turn-changes="${checkpoint.id}"]`); // the pressed Undo is gone
     } catch (e) {
       setResult(errorText(e));
     } finally {
@@ -147,6 +149,7 @@ export function TurnChanges({ chatId, messageIds }: { chatId: string; messageIds
           onClick={() => setOpen((v) => !v)}
           disabled={shown.length === 0}
           aria-expanded={open}
+          data-turn-changes={checkpoint?.id}
           className="flex min-w-0 items-center gap-1.5 text-left coarse:min-h-11 text-[var(--color-text-muted)] hover:text-[var(--color-text)] disabled:hover:text-[var(--color-text-muted)]"
         >
           {shown.length > 0 && (open ? <ChevronDown size={12} /> : <ChevronRight size={12} />)}
@@ -350,7 +353,8 @@ function FileRow({
               </button>
             ) : (
               <button
-                onClick={() => onRevert(forced)}
+                // The second press of a double click on "Undo anyway…" lands here, unread.
+                onClick={(e) => (!forced || e.detail < 2) && onRevert(forced)}
                 disabled={busy !== null}
                 className={`flex items-center gap-1 rounded px-1.5 py-0.5 ${CHROME_QUIET} disabled:opacity-50`}
               >
