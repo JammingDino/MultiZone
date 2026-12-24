@@ -179,6 +179,8 @@ function blocksText(blocks: TurnBlock[]): string {
 function buildBlocks(msgs: Message[]): { blocks: TurnBlock[]; messageIds: string[] } {
   const blocks: TurnBlock[] = [];
   const messageIds: string[] = [];
+  /** The steps still without a result, by call id: looked up, not searched for, or a run of thousands of steps is slow on every token. */
+  const waiting = new Map<string, ToolStep[]>();
 
   for (const m of msgs) {
     if (m.role === "assistant") {
@@ -204,31 +206,16 @@ function buildBlocks(msgs: Message[]): { blocks: TurnBlock[]; messageIds: string
         });
       }
       for (const tc of callsOf(m)) {
-        blocks.push({
-          kind: "step",
-          step: {
-            kind: "tool",
-            key: `${m.id}:${tc.id}`,
-            messageId: m.id,
-            toolCall: tc,
-            toolResult: null,
-            pending: false,
-          },
-        });
+        const step: ToolStep = { kind: "tool", key: `${m.id}:${tc.id}`, messageId: m.id, toolCall: tc, toolResult: null, pending: false };
+        blocks.push({ kind: "step", step });
+        const same = waiting.get(tc.id);
+        if (same) same.push(step);
+        else waiting.set(tc.id, [step]);
       }
     } else if (m.role === "tool") {
       // Attach the tool result to its matching pending ToolStep block.
-      for (const block of blocks) {
-        if (
-          block.kind === "step" &&
-          block.step.kind === "tool" &&
-          block.step.toolCall.id === m.toolCallId &&
-          block.step.toolResult === null
-        ) {
-          block.step.toolResult = m;
-          break;
-        }
-      }
+      const step = waiting.get(m.toolCallId ?? "")?.shift();
+      if (step) step.toolResult = m;
     }
   }
 

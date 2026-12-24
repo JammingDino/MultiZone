@@ -119,8 +119,9 @@ export function GoalFields({ text, project, onLeaveProject, onStarted, planRef }
   useEffect(() => {
     const capN = cap.trim() && !capBad ? Number(cap) : undefined;
     if (!text.trim()) { setGuess(null); return; }
-    const t = setTimeout(() => { api.estimateGoal({ kind: folder ? "code" : "general", items: [{ title: text.trim() }], capUsd: capN }).then((r) => setGuess(capWarning(r.total, capN ?? null)), () => setGuess(null)); }, 600);
-    return () => clearTimeout(t);
+    let live = true;
+    const t = setTimeout(() => { api.estimateGoal({ kind: folder ? "code" : "general", items: [{ title: text.trim() }], capUsd: capN }).then((r) => live && setGuess(capWarning(r.total, capN ?? null)), () => live && setGuess(null)); }, 600);
+    return () => { live = false; clearTimeout(t); };
   }, [text, folder, cap, capBad]);
   const name = folder ? folder.split(/[\\/]/).filter(Boolean).pop() : null;
 

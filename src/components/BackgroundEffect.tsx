@@ -1,6 +1,7 @@
 import { useEffect, useRef, useState } from "react";
 import { useApp } from "@/store/app";
 import { appActivity, onAppActivity } from "@/lib/appActivity";
+import { normalizeHex } from "@/lib/color";
 
 /**
  * Pacing for the ambient effects. They are pure decoration and each draws the
@@ -53,11 +54,8 @@ function pacedLoop(draw: (steps: number) => void, lively: () => boolean): () => 
 }
 
 function hexToRgb(hex: string): string {
-  const clean = (hex.startsWith("#") ? hex.slice(1) : hex).padEnd(6, "0");
-  const r = parseInt(clean.slice(0, 2), 16) || 79;
-  const g = parseInt(clean.slice(2, 4), 16) || 156;
-  const b = parseInt(clean.slice(4, 6), 16) || 249;
-  return `${r},${g},${b}`;
+  const c = normalizeHex(hex) ?? "#4f9cf9";
+  return [1, 3, 5].map((i) => parseInt(c.slice(i, i + 2), 16)).join(",");
 }
 
 function hexToHsl(hex: string): { h: number; s: number; l: number } {

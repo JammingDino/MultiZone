@@ -522,8 +522,8 @@ function settingsEntry(): MenuEntry {
 // The file viewer's toolbar keeps what is used while reading; the rest is here.
 function fileMenu(view: { id: string }): MenuEntry[] {
   return [
-    { label: "Open in the default app", run: () => void api.openPath(view.id).catch(console.warn) },
-    { label: "Show in the file manager", run: () => void api.revealPath(view.id).catch(console.warn) },
+    { label: "Open in the default app", run: () => void api.openPath(view.id).catch(reportError("Couldn't open the file")) },
+    { label: "Show in the file manager", run: () => void api.revealPath(view.id).catch(reportError("Couldn't show the file")) },
     "separator",
   ];
 }
@@ -585,12 +585,12 @@ function sectionMenu(): MenuEntry[] {
 function windowEntries(panelId: string, tab: string): MenuEntry[] {
   if (!("__TAURI_INTERNALS__" in window) || isRemote() || phoneNow()) return [];
   const tabs = allGroups(useApp.getState().tabLayout).find((g) => g.id === panelId)?.tabs ?? [];
-  const warn = (e: unknown) => console.warn("window:", e);
+  const fail = reportError("Couldn't move it to another window");
   return [
     "separator",
-    { id: "window-tab", label: "Move tab to new window", run: () => void api.openWindow([tab]).catch(warn) },
-    ...(tabs.length > 1 ? [{ id: "window-pane", label: "Move pane to new window", run: () => void api.openWindow(tabs).catch(warn) }] : []),
-    ...(api.WINDOW !== "main" ? [{ id: "window-main", label: "Move tab to main window", run: () => void api.moveTab(tab, "main").catch(warn) }] : []),
+    { id: "window-tab", label: "Move tab to new window", run: () => void api.openWindow([tab]).catch(fail) },
+    ...(tabs.length > 1 ? [{ id: "window-pane", label: "Move pane to new window", run: () => void api.openWindow(tabs).catch(fail) }] : []),
+    ...(api.WINDOW !== "main" ? [{ id: "window-main", label: "Move tab to main window", run: () => void api.moveTab(tab, "main").catch(fail) }] : []),
   ];
 }
 

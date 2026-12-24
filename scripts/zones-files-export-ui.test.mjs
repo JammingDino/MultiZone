@@ -7,6 +7,7 @@ import { seriesColor } from "../src/lib/chart.ts";
 import { safeColour } from "../src/lib/color.ts";
 import { closeFence, fileSlug, yamlValue } from "../src/lib/exportText.ts";
 import { indentGuides } from "../src/lib/indentGuides.ts";
+import { groupMessages } from "../src/lib/grouping.ts";
 import { parse } from "../src/lib/zoneGuestSandbox.ts";
 
 const src = (f) => readFileSync(new URL(`../src/${f}`, import.meta.url), "utf8");
@@ -95,4 +96,46 @@ test("a chat that could not be started leaves no empty project or chat, and one 
   assert.match(home, /made\.unshift\(\(\) => api\.deleteChat\(chat\.id\)\);/);
   assert.match(home, /await setActiveChat\(chat\.id\);\s*made\.length = 0;/);
   assert.match(home, /!zoneGone && !multizoneSelectedButUnavailable\)/);
+});
+
+test("projects: an icon drawn slowly stays with its project, and what couldn't be done is told", () => {
+  const p = src("components/Projects/ProjectsPanel.tsx");
+  assert.match(p, /await api\.drawProjectIcon\(project\.id\);/);
+  assert.doesNotMatch(p, /setIcon\(drawn/);
+  assert.match(p, /<KnowledgeSection key=\{project\.id\}/);
+  for (const f of ["clearAll()", "removeDoc(d.id, d.path)", "onDelete()"]) assert.ok(p.includes(`void ${f}.catch(reportError(`), f);
+  assert.match(src("components/CommandPalette.tsx"), /setSkillEnabled\(sk\.id, !sk\.enabled\)\.then\(s\.refreshSkills\)\.catch\(reportError\(/);
+  assert.doesNotMatch(src("components/Chat/Tiles.tsx"), /catch\((console\.warn|warn)\)/);
+});
+
+test("home: Space presses the focused row, and an estimate for words that are gone is dropped", () => {
+  assert.match(src("components/Home/HomeList.tsx"), /e\.key\.length === 1 && e\.key !== " "/);
+  assert.match(src("components/Home/StartBox.tsx"), /live && setGuess\(capWarning/);
+});
+
+test("a run of thousands of steps is grouped without searching every step for each result", () => {
+  const msgs = [{ id: "u", role: "user", content: '[{"type":"text","text":"q"}]', createdAt: 1, zoneId: null }];
+  // Two calls with one id: the first result goes to the first of them.
+  const call = (i, id) => msgs.push({ id: "a" + i, role: "assistant", content: "[]", createdAt: 2, zoneId: null, toolCalls: JSON.stringify([{ id, callType: "function", function: { name: "x", arguments: "{}" } }]) });
+  const answer = (i, id) => msgs.push({ id: "t" + i, role: "tool", toolCallId: id, content: "[]", createdAt: 2, zoneId: null });
+  call(1, "same"); call(2, "same"); answer(1, "same"); answer(2, "same"); answer(3, "nobody");
+  const steps = groupMessages(msgs)[1].blocks.map((b) => b.step.toolResult?.id);
+  assert.deepEqual(steps, ["t1", "t2"]);
+  assert.doesNotMatch(src("lib/grouping.ts"), /for \(const block of blocks\)/);
+});
+
+test("reading aloud: a pause loses no sentence, refused sound is told, and an answer that ended out of sight closes the player", () => {
+  const tts = src("store/tts.ts");
+  assert.match(tts, /if \(e\?\.name === "AbortError"\) return;\s*fail\(token/);
+  assert.match(tts, /speechSynthesis\.cancel\(\);\s*speechSynthesis\.resume\(\);/);
+  assert.match(tts, /audio\.onerror = \(\) => fail\(token/);
+  const thread = src("components/Chat/MessageThread.tsx");
+  assert.match(thread, /if \(streaming\) \{\s*if \(!autoSpeak \|\| !ttsConfigured\) return;/);
+  assert.match(thread, /if \(tts\.activeMessageId === autoSpokenIdRef\.current\) tts\.finishStreaming\(autoSpeak && ttsConfigured\);/);
+});
+
+test("a background effect keeps a colour that has no red, green or blue in it", () => {
+  const effect = src("components/BackgroundEffect.tsx");
+  assert.match(effect, /const c = normalizeHex\(hex\) \?\? "#4f9cf9";/);
+  assert.doesNotMatch(effect, /16\) \|\| \d/);
 });
