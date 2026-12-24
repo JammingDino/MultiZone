@@ -1980,12 +1980,12 @@ mod bad_server_tests {
         let conn = HttpConn { http: reqwest::Client::new(), url, gives_up: false, headers: vec![("X-Key".into(), "k".into())], session: Mutex::new(Some("s1".into())), reopening: Mutex::default(), next_id: AtomicI64::new(7) };
         let call = conn.request("tools/call", json!({}));
         assert!(tokio::time::timeout(Duration::from_millis(300), call).await.is_err());
-        let _asked = l.accept().await.unwrap();
-        let (mut s, _) = within(5, l.accept()).await.unwrap();
+        let _asked = within(60, l.accept()).await.unwrap();
+        let (mut s, _) = within(60, l.accept()).await.unwrap();
         let mut raw = Vec::new();
         while !raw.ends_with(b"}}") {
             let mut buf = [0u8; 4096];
-            let n = within(5, s.read(&mut buf)).await.unwrap();
+            let n = within(60, s.read(&mut buf)).await.unwrap();
             raw.extend_from_slice(&buf[..n]);
         }
         let text = String::from_utf8_lossy(&raw).to_lowercase();

@@ -709,7 +709,7 @@ mod tests {
         let url = format!("http://127.0.0.1:{port}/v1");
         let ask = crate::stt_api::transcribe_via_provider(&http, &url, None, "tiny.en", vec![0; 10], "a.wav", None, false);
         let answer = async {
-            let (mut s, _) = l.accept().await.unwrap();
+            let (mut s, _) = tokio::time::timeout(Duration::from_secs(60), l.accept()).await.expect("never asked").unwrap();
             let _ = s.read(&mut [0u8; 4096]).await;
             let during = now_idle();
             let _ = s.write_all(b"HTTP/1.1 200 OK\r\nContent-Length: 13\r\nConnection: close\r\n\r\n{\"text\":\"hi\"}").await;
