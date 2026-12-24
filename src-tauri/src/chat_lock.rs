@@ -1845,6 +1845,13 @@ mod tests {
                     .bind(format!("{chat}{n}")).bind(chat).bind(content).execute(&db).await.unwrap();
             }
         }
+        let (kb, http) = (crate::brain::BRAIN_ID, reqwest::Client::new());
+        crate::brain::pass(&db, &http).await.unwrap();
+        for chat in ["wipelocked", "wipegone"] {
+            assert!(sqlx::query_scalar::<_, bool>("SELECT EXISTS(SELECT 1 FROM kb_documents WHERE project_id = ?1 AND source_id = ?2)").bind(kb).bind(chat).fetch_one(&db).await.unwrap());
+            sqlx::query("INSERT INTO brain_facts (id, kind, text, chat_id, at, created_at) VALUES (?1, 'todo', ?2, ?1, 0, 0)").bind(chat).bind(format!("ask word{chat}")).execute(&db).await.unwrap();
+            crate::events::record(&db, chat, None, None, "tool_call", "Ran", Some(serde_json::json!({ "command": format!("echo word{chat}") }))).await;
+        }
         let on_disk = |word: &str| -> usize {
             let count = |f: &str| std::fs::read(dir.path().join(f)).unwrap_or_default().windows(word.len()).filter(|w| *w == word.as_bytes()).count();
             count("multizone.db") + count("multizone.db-wal")
@@ -1961,7 +1968,8 @@ mod tests {
         for id in ["dup", "dup-copy"] {
             seal_closed(&db, &HashSet::new()).await;
             assert!(!clear());
-            assert!(unlock_as(&db, &Holder::Window, id, "app-pw").await.unwrap());
+            // Not the window: another test, run at the same time, closes everything the window has open.
+            assert!(unlock_as(&db, &Holder::Device("dup-phone".into()), id, "app-pw").await.unwrap());
             assert!(clear(), "opened by {id}");
             seal_closed(&db, &HashSet::new()).await;
             assert!(clear(), "{id} has it open");

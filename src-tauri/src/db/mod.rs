@@ -20,10 +20,11 @@ pub const WRITE: &str = "BEGIN IMMEDIATE";
 /// the real schema rather than a hand-written approximation of it.
 pub(crate) static MIGRATOR: Migrator = sqlx::migrate!("./migrations");
 
-/// Whether text taken out of the search index is wiped from it or only marked deleted. SQLite remembers it, and
+/// Whether text taken out of the two search indexes (messages; the second brain's) is wiped from them or only marked deleted. SQLite remembers it, and
 /// wiping makes each delete slower, so it is on only inside the transaction that encrypts or deletes a chat.
 pub async fn wipe_search_words(tx: &mut sqlx::SqliteConnection, on: bool) -> Result<(), sqlx::Error> {
-    sqlx::query("INSERT INTO messages_fts(messages_fts, rank) VALUES ('secure-delete', ?1)").bind(on).execute(tx).await?;
+    sqlx::query("INSERT INTO messages_fts(messages_fts, rank) VALUES ('secure-delete', ?1)").bind(on).execute(&mut *tx).await?;
+    sqlx::query("INSERT INTO kb_chunks_fts(kb_chunks_fts, rank) VALUES ('secure-delete', ?1)").bind(on).execute(tx).await?;
     Ok(())
 }
 

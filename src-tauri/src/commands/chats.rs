@@ -1129,10 +1129,11 @@ pub async fn delete_chat(app: AppHandle, state: State<'_, AppState>, id: String,
     Ok(())
 }
 
-/// Delete a chat's row, its messages, and their words in the search index. False: there was no such chat.
+/// Delete a chat's row, its messages, and their words in the search indexes. False: there was no such chat.
 pub(crate) async fn delete_row(db: &sqlx::SqlitePool, id: &str) -> AppResult<bool> {
     let mut tx = db.begin_with(crate::db::WRITE).await?;
     crate::db::wipe_search_words(&mut tx, true).await?;
+    sqlx::query("DELETE FROM kb_documents WHERE project_id = ?1 AND kind = 'chat' AND source_id = ?2").bind(crate::brain::BRAIN_ID).bind(id).execute(&mut *tx).await?;
     let gone = sqlx::query("DELETE FROM chats WHERE id = ?1").bind(id).execute(&mut *tx).await?;
     crate::db::wipe_search_words(&mut tx, false).await?;
     tx.commit().await?;
