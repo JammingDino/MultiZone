@@ -409,8 +409,8 @@ async fn from_lmstudio(http: &reqwest::Client, base: &str, model: &str) -> Optio
         .as_array()?
         .iter()
         .find(|e| e.get("id").and_then(Value::as_str) == Some(model))
-        .and_then(|e| e.get("max_context_length"))
-        .and_then(positive)
+        // What it was loaded with is what a request must fit in; the other is what the model could take.
+        .and_then(|e| ["loaded_context_length", "max_context_length"].iter().find_map(|k| e.get(k).and_then(positive)))
 }
 
 // ── 3. The models.dev catalogue ─────────────────────────────────────────────
@@ -730,6 +730,18 @@ mod tests {
         ask("e").await;
         assert_eq!(asked.load(std::sync::atomic::Ordering::SeqCst), 1);
         let _ = std::fs::remove_dir_all(dir);
+    }
+
+    /// LM Studio says what a model could take and what it was loaded with; a request longer than the second is refused.
+    #[tokio::test]
+    async fn lm_studios_window_is_the_one_the_model_was_loaded_with() {
+        let list = r#"{"data":[{"id":"loaded","max_context_length":131072,"loaded_context_length":8192},{"id":"idle","max_context_length":131072,"loaded_context_length":null}]}"#;
+        let app = axum::Router::new().route("/api/v0/models", axum::routing::get(move || async move { ([("content-type", "application/json")], list) }));
+        let l = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let base = format!("http://{}/v1", l.local_addr().unwrap());
+        tokio::spawn(async move { axum::serve(l, app).await });
+        let http = reqwest::Client::new();
+        assert_eq!((from_lmstudio(&http, &base, "loaded").await, from_lmstudio(&http, &base, "idle").await), (Some(8192), Some(131072)));
     }
 
     #[test]

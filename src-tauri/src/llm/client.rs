@@ -369,7 +369,8 @@ impl<'a> LlmClient<'a> {
                     // Not the provider's health — a bad key, an unknown model, a
                     // malformed body. It will fail identically next time, and
                     // retrying only delays the message that says so.
-                    if !is_transient(status) {
+                    // Nor can a request that could not even be made (an address without http://).
+                    if !is_transient(status) || matches!(&e, AppError::Http(re) if re.is_builder()) {
                         return Err(e);
                     }
                     // A refused or unresolvable host, with a fallback waiting:
@@ -575,6 +576,24 @@ mod tests {
         assert!(!is_transient(code(401)), "a bad key");
         assert!(!is_transient(code(404)), "a model that does not exist");
         assert!(!is_transient(code(400)));
+    }
+
+    /// An address without http://, or a key with a line break in it: no try can send that, so it is said at once.
+    #[tokio::test]
+    async fn a_request_that_cannot_be_made_is_not_tried_again() {
+        let http = reqwest::Client::new();
+        let req = ChatRequest {
+            model: "m".into(), messages: vec![], temperature: None, max_tokens: None, top_p: None, tools: None, tool_choice: None,
+            reasoning_effort: None, chat_template_kwargs: None, thinking_extra: Default::default(), thinking_ask: None, stream_options: None, stream: true,
+        };
+        for (base, key) in [("localhost:1234/v1", None), ("http://127.0.0.1:1/v1", Some("sk-a\nb"))] {
+            let tries = std::sync::atomic::AtomicU32::new(0);
+            let r = LlmClient::new(&http, base, key).chat_stream(&req, &|_, _, _| {
+                tries.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+                false
+            }).await;
+            assert!(r.is_err() && tries.into_inner() == 0, "{base}");
+        }
     }
 
     #[test]

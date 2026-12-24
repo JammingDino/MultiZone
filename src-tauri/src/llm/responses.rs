@@ -287,7 +287,7 @@ impl Translator {
                     out.push(delta_chunk(
                         StreamDelta {
                             tool_calls: Some(vec![StreamToolCall {
-                                index: idx,
+                                index: Some(idx),
                                 id: item
                                     .get("call_id")
                                     .and_then(|v| v.as_str())
@@ -314,7 +314,7 @@ impl Translator {
                     out.push(delta_chunk(
                         StreamDelta {
                             tool_calls: Some(vec![StreamToolCall {
-                                index: idx,
+                                index: Some(idx),
                                 id: None,
                                 call_type: None,
                                 function: Some(StreamFunction {
@@ -339,7 +339,7 @@ impl Translator {
                     out.push(delta_chunk(
                         StreamDelta {
                             tool_calls: Some(vec![StreamToolCall {
-                                index: idx,
+                                index: Some(idx),
                                 id: None,
                                 call_type: None,
                                 function: Some(StreamFunction {
@@ -577,7 +577,7 @@ mod tests {
             .translate(&json!({ "type": "response.output_item.added", "item": { "type": "function_call", "id": "fc_1", "call_id": "call_9", "name": "read_file" } }))
             .unwrap();
         let tc = &c[0].choices[0].delta.tool_calls.as_ref().unwrap()[0];
-        assert_eq!(tc.index, 0);
+        assert_eq!(tc.index, Some(0));
         assert_eq!(tc.id.as_deref(), Some("call_9"));
         assert_eq!(
             tc.function.as_ref().unwrap().name.as_deref(),
