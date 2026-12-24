@@ -19,7 +19,8 @@
 //!   `edited_at` on the other side, the chat goes by whole rows.
 //! - A board changed (differently) on both sides keeps both: the computer's version stays the
 //!   board, the phone's becomes a copy "… (this phone)" on both devices. Board versions and
-//!   board audio stay on their device; a board over 32 MB is not sent. Its place in the lists (`drawn_at`) moves here
+//!   board audio stay on their device; a board too big to send ([`board_max`]) is not, and a change to the other side's
+//!   old one is kept as a copy too. Its place in the lists (`drawn_at`) moves here
 //!   only when what is on it changes, so an app from before that column can't move or reset it.
 //! - Reminders sync, so a phone notifies too; which ones a device has shown (`reminders_fired`)
 //!   stays on it.
@@ -167,13 +168,10 @@ async fn to_changes(db: &SqlitePool, log: Vec<(i64, String, String, Option<Strin
         }
         let deleted = row.is_none();
         if tbl == "boards" {
-            // Its pictures beside it go over inline (below), so they weigh here as they always did.
-            let beside = match row.as_ref().and_then(|r| r.get("items")).and_then(Value::as_str) {
-                Some(items) => crate::commands::boards::pictures_beside(db, &id, items).await?,
-                None => 0,
-            };
-            if row.as_ref().is_some_and(|r| serde_json::to_string(r).map_or(0, |s| s.len()).saturating_add(beside) > board_max()) {
-                continue;
+            if let Some(r) = &row {
+                if board_weight(db, &id, r).await? > board_max() {
+                    continue;
+                }
             }
         }
         let mut row = row;
@@ -190,6 +188,27 @@ async fn to_changes(db: &SqlitePool, log: Vec<(i64, String, String, Option<Strin
         out.push(Change { seq, tbl, id, chat_id, deleted, row });
     }
     Ok(out)
+}
+
+/// A board's row on its way over: its pictures beside it go inline, so they weigh as they always did.
+async fn board_weight(db: &SqlitePool, id: &str, row: &Map<String, Value>) -> AppResult<usize> {
+    let beside = match row.get("items").and_then(Value::as_str) {
+        Some(items) => crate::commands::boards::pictures_beside(db, id, items).await?,
+        None => 0,
+    };
+    Ok(serde_json::to_string(row).map_or(0, |s| s.len()).saturating_add(beside))
+}
+
+/// Whether board `id` was changed here and is too big to go over: `peer` still has it as it was before that.
+async fn unsent(db: &SqlitePool, id: &str, peer: &str) -> AppResult<bool> {
+    let ours: Option<i64> = sqlx::query_scalar("SELECT 1 FROM sync_log WHERE tbl = 'boards' AND row_id = ?1 AND deleted = 0 AND origin IS NOT ?2").bind(id).bind(peer).fetch_optional(db).await?;
+    if ours.is_none() {
+        return Ok(false);
+    }
+    Ok(match row_json(db, "boards", &columns(db, "boards").await?, id).await? {
+        Some(row) => board_weight(db, id, &row).await? > board_max(),
+        None => false,
+    })
 }
 
 /// This device's changes after `since`, leaving out the ones `exclude` wrote.
@@ -605,8 +624,12 @@ pub async fn apply_push(db: &SqlitePool, changes: Vec<Change>, origin: &str, sin
     apply(db, &changes, Some(origin)).await
 }
 
+/// The origin of a copy that follows the phone's board until someone here changes it.
+const FOLLOWS: &str = "follows";
+
 /// A board drawn on here since the phone's pull is not written over by the phone's: that one is
-/// kept beside it (logged as this computer's, so the phone gets it too), whichever stroke is later.
+/// kept beside it (logged as this computer's, so the phone gets it too), whichever stroke is later. So is one the phone drew
+/// on without having this one, which is too big to send.
 async fn copy_clashing_boards(db: &SqlitePool, changes: Vec<Change>, since: i64, origin: &str) -> AppResult<Vec<Change>> {
     let cols = columns(db, "boards").await?;
     let mut out = Vec::new();
@@ -621,13 +644,20 @@ async fn copy_clashing_boards(db: &SqlitePool, changes: Vec<Change>, since: i64,
             .bind(origin)
             .fetch_optional(db)
             .await?;
-        let mine = match changed {
-            Some(_) => row_json(db, "boards", &cols, &c.id).await?,
-            None => None,
-        };
+        let big = unsent(db, &c.id, origin).await?;
+        let mine = if changed.is_some() || big { row_json(db, "boards", &cols, &c.id).await? } else { None };
         if mine.is_none_or(|m| board_body(&m) == board_body(theirs)) {
             out.push(c);
             continue;
+        }
+        if big {
+            // The phone goes on drawing on its old one: one copy follows it, not a new one at every sync.
+            let one = copy_id(&c.id, origin, "big");
+            let last: Option<Option<String>> = sqlx::query_scalar("SELECT origin FROM sync_log WHERE tbl = 'boards' AND row_id = ?1").bind(&one).fetch_optional(db).await?;
+            if last.is_none_or(|o| o.as_deref() == Some(FOLLOWS)) {
+                apply(db, &[copy_of(theirs.clone(), one, "from phone")], Some(FOLLOWS)).await?;
+                continue;
+            }
         }
         let new = copy_id(&c.id, origin, &updated(&c).unwrap_or(0).to_string());
         if !exists(db, "boards", &new).await? {
@@ -1006,7 +1036,12 @@ pub async fn sync_with(db: &SqlitePool, peer: &Peer, me: &str, st: &mut SyncStat
             remote.retain(|m| !old(m, &here));
         }
     }
-    let clashes = board_clashes(&remote, &mine);
+    let mut clashes = board_clashes(&remote, &mine);
+    for c in remote.iter().filter(|c| c.tbl == "boards" && !c.deleted) {
+        if !clashes.contains(&c.id) && unsent(db, &c.id, COMPUTER).await? {
+            clashes.push(c.id.clone());
+        }
+    }
     let (rest, forced): (Vec<Change>, Vec<Change>) = remote.iter().cloned().partition(|c| !(c.tbl == "boards" && clashes.contains(&c.id)));
     let (mut take, both) = resolve(rest, &mine, skew);
     for id in &clashes {
@@ -2310,6 +2345,32 @@ mod tests {
             for db in [&p, &c] {
                 assert_eq!(ids(db, "SELECT id || ' < ' || COALESCE(parent_chat_id, '') FROM chats").await, ["grandkid < kid", "kid < root", "root < "], "written on the phone: {on_the_phone}");
             }
+        }
+    }
+
+    /// The other device has it as it was before it grew: drawn on there, that is a board beside it, not one over it.
+    #[tokio::test]
+    async fn a_board_too_big_to_send_is_not_written_over_by_the_other_devices_old_copy() {
+        for big_on_the_phone in [false, true] {
+            let (p, c) = (pool().await, pool().await);
+            let mut st = SyncState::default();
+            board(&c, "b", "[0]", 1).await;
+            run(&p, &c, &mut st).await;
+            let (big, other) = if big_on_the_phone { (&p, &c) } else { (&c, &p) };
+            let h = "a".repeat(64);
+            let full = format!(r#"[{{"t":"image","x":0,"y":0,"w":1,"h":1,"src":"blob:{h}"}}]"#);
+            sqlx::query("INSERT INTO board_blobs (board_id, hash, data) VALUES ('b', ?1, ?2)").bind(&h).bind("Q".repeat(board_max() + 1)).execute(big).await.unwrap();
+            sqlx::query("UPDATE boards SET items = ?1, updated_at = 2").bind(&full).execute(big).await.unwrap();
+            run(&p, &c, &mut st).await;
+            assert_eq!(ids(other, "SELECT items FROM boards").await, ["[0]"], "not sent");
+            for (n, drawn) in [(3, "[\"one\"]"), (4, "[\"two\"]")] {
+                sqlx::query("UPDATE boards SET items = ?1, updated_at = ?2 WHERE id = 'b'").bind(drawn).bind(n).execute(other).await.unwrap();
+                run(&p, &c, &mut st).await;
+                run(&p, &c, &mut st).await;
+                assert_eq!(ids(big, "SELECT items FROM boards").await, [drawn.to_string(), full.clone()], "big on the phone: {big_on_the_phone}");
+            }
+            run(&p, &c, &mut st).await;
+            assert_eq!(st.pulled + st.pushed + st.branched, 0, "nothing echoes back");
         }
     }
 }
