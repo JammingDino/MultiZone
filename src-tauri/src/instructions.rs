@@ -201,28 +201,25 @@ pub fn triggered(
         return None;
     }
     let root = PathBuf::from(working_dir.map(str::trim).filter(|d| !d.is_empty())?);
-    let raw = serde_json::from_str::<serde_json::Value>(arguments)
-        .ok()?
-        .get("path")?
-        .as_str()?
-        .trim()
-        .to_string();
-    // As the file tools read it: `~/x`, `/x` and `project-name/x` can be a file of the project.
-    let file = crate::tools::filesystem::readings(&raw, working_dir).into_iter().find(|p| p.starts_with(&root))?;
+    let args = serde_json::from_str::<serde_json::Value>(arguments).ok()?;
+    // An `edit` can name a file on each of its blocks.
+    let paths: Vec<String> = if tool == "edit" {
+        crate::tools::filesystem::edit_groups(&args).into_iter().map(|(p, _)| p).collect()
+    } else {
+        args.get("path").and_then(|p| p.as_str()).map(|p| p.trim().to_string()).into_iter().collect()
+    };
 
     // Outermost first, matching `collect`, and stopping at the working
     // directory: a file two folders down picks up both folders' rules in the
     // order a person would read them.
     let mut dirs: Vec<PathBuf> = Vec::new();
-    let mut cur = file.parent()?.to_path_buf();
-    while cur != root && cur.starts_with(&root) {
-        dirs.push(cur.clone());
-        match cur.parent() {
-            Some(p) if p != cur => cur = p.to_path_buf(),
-            _ => break,
-        }
+    for raw in paths.iter().filter(|p| !p.is_empty()) {
+        // As the file tools read it: `~/x`, `/x` and `project-name/x` can be a file of the project.
+        let Some(file) = crate::tools::filesystem::readings(raw, working_dir).into_iter().find(|p| p.starts_with(&root)) else { continue };
+        let mut above: Vec<PathBuf> = file.ancestors().skip(1).take_while(|d| *d != root && d.starts_with(&root)).map(PathBuf::from).collect();
+        above.reverse();
+        dirs.extend(above);
     }
-    dirs.reverse();
 
     let mut files: Vec<InstructionFile> = Vec::new();
     for dir in dirs {
@@ -511,5 +508,19 @@ mod tests {
         }
         std::fs::write(dir.path().join("AGENTS.md"), b"\0\x01\x02binary").unwrap();
         assert!(read_dir_instructions(dir.path()).is_empty());
+    }
+
+    #[test]
+    fn an_edit_of_several_files_brings_in_each_folders_rules() {
+        let t = Tree::new("edits");
+        t.write("src/a/AGENTS.md", "Rules of a.");
+        t.write("src/b/AGENTS.md", "Rules of b.");
+        let args = r#"{"path":"src/a/x.rs","edits":[{"old_text":"1","new_text":"2"},{"path":"src/b/y.rs","old_text":"1","new_text":"2"}]}"#;
+        let mut seen = HashSet::new();
+        let note = triggered("edit", args, t.0.to_str(), &mut seen).unwrap();
+        assert!(note.contains("Rules of a.") && note.contains("Rules of b."), "{note}");
+        let only = r#"{"edits":[{"path":"src/b/y.rs","old_text":"1","new_text":"2"}]}"#;
+        assert!(triggered("edit", only, t.0.to_str(), &mut HashSet::new()).unwrap().contains("Rules of b."));
+        assert!(triggered("edit", only, t.0.to_str(), &mut seen).is_none(), "once a turn");
     }
 }
