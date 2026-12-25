@@ -74,13 +74,14 @@ pub fn init(dir: &Path) -> usize {
         let now = if kept.children.is_empty() { vec![] } else { table() };
         let running = now.iter().any(|p| p.pid == kept.app.pid && p.start == kept.app.start);
         ANOTHER_COPY.store(running, std::sync::atomic::Ordering::SeqCst);
-        let reaped = if running { 0 } else { kept.children.iter().filter(|r| reap(r, &now, &kept.mark)).count() };
+        if running {
+            return 0; // and the file stays that copy's
+        }
+        let reaped = kept.children.iter().filter(|r| reap(r, &now, &kept.mark)).count();
         if reaped > 0 {
             tracing::info!("stopped {reaped} program(s) left running when MultiZone last closed without quitting");
         }
-        if !running {
-            let _ = std::fs::remove_file(&path);
-        }
+        let _ = std::fs::remove_file(&path);
         let _ = FILE.set(path);
         reaped
     }

@@ -31,6 +31,8 @@ fn set_thinking(req: &mut ChatRequest, shape: Option<crate::llm::thinking::Contr
 
 /// Tries after the first when a busy server is asked for embeddings.
 pub const EMBED_RETRIES: u32 = 4;
+/// An answer that is not streamed says nothing while it is made: only one that will surely never come is given up.
+const LONGEST: Duration = Duration::from_secs(3600);
 /// How long a batch of embeddings may take: 64 passages on a slow computer are minutes at most.
 const EMBED_TIMEOUT: Duration = Duration::from_secs(if cfg!(test) { 2 } else { 300 });
 
@@ -341,11 +343,11 @@ impl<'a> LlmClient<'a> {
 
     pub async fn chat_completion(&self, req: &ChatRequest) -> AppResult<ChatResponse> {
         if let Some(cli) = self.cli() {
-            return crate::llm::cli::complete(cli, req, &self.session, self.workdir.as_deref()).await;
+            let answer = crate::llm::cli::complete(cli, req, &self.session, self.workdir.as_deref());
+            return tokio::time::timeout(LONGEST, answer).await.unwrap_or_else(|_| Err(AppError::Provider("no answer within an hour".into())));
         }
         let (path, body) = self.wire(req);
-        // Not streamed, so silence says nothing: only one that will surely never answer is given up.
-        let http_req = self.http.post(self.url(path)).json(&body).timeout(Duration::from_secs(3600));
+        let http_req = self.http.post(self.url(path)).json(&body).timeout(LONGEST);
         let res = self.auth(http_req).send().await?;
         if !res.status().is_success() {
             let status = res.status();
