@@ -19,7 +19,8 @@ export function PlainWords({ words, sent, className = "" }: { words: AppWords; s
         ? <p className="text-[0.8125rem] leading-snug text-[var(--color-text-muted)]">{words.line}</p>
         : <div className="space-y-1 leading-snug">{wordLines(words.line).map((s, i) => <p key={i}>{s}</p>)}</div>)}
       {!words.whole && (
-        <div className="mt-2 flex flex-wrap items-center gap-2 text-xs">
+        // Room for the finger's reach past the button, or a box that has it last says there is a line below.
+        <div className="mt-2 flex flex-wrap items-center gap-2 text-xs coarse:pb-2.5">
           {words.left.length > 0 && (
             <span data-testid="not-said" className="rounded-md border border-[var(--color-notice)]/50 bg-[var(--color-notice)]/10 px-2 py-1 text-[var(--color-text)]">
               Not said in full above: {words.left.map((k) => (/^[a-z]\w*$/.test(k) ? fieldName(k) : k)).join(", ")}

@@ -1110,7 +1110,7 @@ function ToolApprovalBanner({
               <>
               {/* No changed lines to show (too big, binary, or an edit that will not match): the reason, then the call itself. */}
               {diff && <DiffView diff={diff} />}
-              {asked.does && asked.sent ? <div className="text-sm"><PlainWords words={asked.does} sent={asked.sent} className="max-h-60 narrow:max-h-none" /></div>
+              {asked.does && asked.sent ? <div className="text-sm"><PlainWords words={asked.does} sent={asked.sent} className="max-h-72 narrow:max-h-none" /></div>
               : <IntentVisual name={toolName} args={(({ submits: _said, "other fields": _other, "submits (from the agent)": _theirs, ...rest }) => rest)(parsedArgs ?? {})} />}
               </>
             )}
