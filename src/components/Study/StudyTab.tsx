@@ -132,7 +132,7 @@ function ToolButton({
       title={title}
       aria-pressed={active}
       disabled={disabled}
-      className={`flex h-7 items-center gap-1 rounded px-2 text-2xs coarse:h-11 transition-colors disabled:opacity-40 ${
+      className={`mz-hit flex h-7 items-center gap-1 rounded px-2 text-2xs transition-colors disabled:opacity-40 ${
         active
           ? "bg-[var(--color-accent)]/15 text-[var(--color-accent)]"
           : "text-[var(--color-text-muted)] hover:bg-[var(--color-panel-hover)] hover:text-[var(--color-text)]"

@@ -291,7 +291,7 @@ export function MarkdownTable({ node, children, ...rest }: any) {
 
       {chart && <ChartBlock data={chart} />}
 
-      <div className="overflow-x-auto">
+      <div className="overflow-x-auto coarse:-mt-2 coarse:pt-2">
         <table {...rest}>
           <thead>
             <tr>
@@ -302,7 +302,8 @@ export function MarkdownTable({ node, children, ...rest }: any) {
                   <button
                     onClick={() => toggleSort(i)}
                     title="Sort by this column"
-                    className="inline-flex items-center gap-1 coarse:min-h-11 hover:text-[var(--color-text)]"
+                    // By touch the press reaches 8px above the header: 44px, without a header taller than its rows ask for.
+                    className="inline-flex items-center gap-1 hover:text-[var(--color-text)] coarse:relative coarse:min-h-9 coarse:before:absolute coarse:before:inset-x-0 coarse:before:-top-2 coarse:before:bottom-0"
                   >
                     {th.props.children}
                     {sort?.col === i &&

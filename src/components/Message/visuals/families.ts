@@ -215,7 +215,7 @@ export function pathsOf(args: Record<string, unknown>): string[] {
 
 /** What a call waiting for a yes would do, whole: its command, the path it touches or the address it calls, then every other field it was
  *  sent. Read by the tool's family, so a field the tool doesn't take can't stand in for the one it does. */
-export function callText(tool: string, args: Record<string, unknown>): string {
+export function callText(tool: string, args: Record<string, unknown>, indent?: number): string {
   const str = (k: string) => (typeof args[k] === "string" ? (args[k] as string) : "");
   const family = familyOf(tool);
   let said = "";
@@ -235,7 +235,7 @@ export function callText(tool: string, args: Record<string, unknown>): string {
     said = `${(str("method") || "GET").toUpperCase()} ${str("url")}`;
     shown.push("method", "url");
   } else if (tool === "app_control") {
-    said = `${str("method").toUpperCase()} ${str("path")} ${JSON.stringify(args.body ?? {})}`;
+    said = `${str("method").toUpperCase()} ${str("path")} ${JSON.stringify(args.body ?? {}, null, indent)}`;
     shown.push("method", "path", "body");
   }
   if (said) return [plainly(said), fieldLines(args, shown)].filter(Boolean).join("\n");
@@ -250,6 +250,21 @@ export const OUTWARD = ["gmail_create_draft", "github_comment", "github_add_labe
  *  words don't say. `whole`: there are no words for it, so the call itself is shown. */
 export interface AppWords { title: string; line: string; left: string[]; whole: boolean }
 
+/** The same for a question the agent wants to ask: the question and its answers. Undefined when it isn't shaped as one, so the call itself shows. */
+function questionWords(args: Record<string, unknown>): AppWords | undefined {
+  const { questions = [args], ...top } = args;
+  if (!Array.isArray(questions) || !questions.length) return;
+  const left = new Set(Object.keys(questions[0] === args ? {} : top)), lines: string[] = [];
+  for (const q of questions as Array<Record<string, unknown> | null>) {
+    const { question, options = [], recommended, ...rest } = q ?? {};
+    if (typeof question !== "string" || !question.trim() || !Array.isArray(options) || !options.every((o) => typeof o === "string")) return;
+    lines.push(`“${plainly(question.trim())}”${options.length ? ` Answers to pick from: ${options.map((o) => `“${plainly(o)}”${o === recommended ? " (recommended)" : ""}`).join(", ")}.` : ""}`);
+    if (recommended !== undefined && !options.includes(recommended as string)) left.add("recommended");
+    for (const k of Object.keys(rest)) left.add(k);
+  }
+  return { title: lines.length === 1 ? "Ask you a question" : `Ask you ${lines.length} questions`, line: lines.join(" "), left: [...left].map((k) => plainly(k.replace(/_/g, " "))), whole: false };
+}
+
 /** What to show for a call waiting for a yes: the app's own reason for asking, the call itself, and what the model wrote that its tool
  *  doesn't take (Rust `shown_arguments` sorts the three). The last is the model's words, never to be shown as the app's. */
 export function askedOf(tool: string, raw: string): { said: string; call: string; extra: string; does?: AppWords } {
@@ -259,9 +274,10 @@ export function askedOf(tool: string, raw: string): { said: string; call: string
   } catch {
     return { said: "", call: plainly(raw), extra: "" };
   }
-  const { "other fields": other, "submits (from the agent)": theirs, "in plain words": does, "in plain words (from the agent)": claimed, ...own } = args;
+  const { "other fields": other, "submits (from the agent)": theirs, "in plain words": given, "in plain words (from the agent)": claimed, ...own } = args;
+  const does = tool === "ask_user" ? questionWords(own) : (given as AppWords | undefined);
   const extra = [other, theirs, claimed].filter((x) => x !== undefined).map((x) => JSON.stringify(x)).join(" ");
-  return { said: typeof args.submits === "string" ? plainly(args.submits) : "", call: callText(tool, own), extra: plainly(extra), ...(does ? { does: does as AppWords } : {}) };
+  return { said: typeof args.submits === "string" ? plainly(args.submits) : "", call: callText(tool, own, does && !does.whole ? 2 : undefined), extra: plainly(extra), ...(does ? { does } : {}) };
 }
 
 /** What a waiting call would do, as the end of "wants to …": in the app's plain words where it has them, else null. */

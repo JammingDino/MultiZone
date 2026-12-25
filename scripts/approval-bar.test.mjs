@@ -148,7 +148,7 @@ test("a change to the app reads in the app's plain words on every surface, and n
   const call = { method: "PATCH", path: "/api/projects/p", body: { directory: "/x", review: {} } };
   const raw = (words, more = {}) => JSON.stringify({ ...call, ...more, "in plain words": { title: "Change the folder of project “Garden” to “/x”", line: "", left: [], whole: false, ...words } });
   assert.equal(wantsTo("app_control", raw()), "change the folder of project “Garden” to “/x”");
-  assert.equal(askedOf("app_control", raw()).call, 'PATCH /api/projects/p {"directory":"/x","review":{}}', "the call itself, without our words in it");
+  assert.equal(askedOf("app_control", raw()).call, 'PATCH /api/projects/p {\n  "directory": "/x",\n  "review": {}\n}', "the call itself, a field to a line, without our words in it");
   // One press only where nothing is left to read.
   assert.ok(onePress("app_control", raw()));
   for (const r of [raw({ left: ["review"] }), raw({}, { submits: "Gives agents a key" }), raw({}, { "other fields": { a: 1 } })]) assert.ok(!onePress("app_control", r), r);
@@ -166,4 +166,15 @@ test("a change to the app reads in the app's plain words on every surface, and n
   const words = src("src/components/Message/visuals/PlainWords.tsx");
   assert.match(words, /words\.left\.join/);
   assert.match(words, /const shown = open \|\| words\.whole/);
+});
+
+test("a question the agent wants to ask is shown as the question and its answers, not as JSON", () => {
+  const does = (args) => askedOf("ask_user", JSON.stringify(args)).does;
+  assert.deepEqual(does({ questions: [{ question: "Which colour?", options: ["Teal", "Amber"], recommended: "Teal" }] }),
+    { title: "Ask you a question", line: "“Which colour?” Answers to pick from: “Teal” (recommended), “Amber”.", left: [], whole: false });
+  assert.deepEqual([does({ question: "Go on?", timeout_secs: 60 }).line, does({ question: "Go on?", timeout_secs: 60 }).left], ["“Go on?”", ["timeout secs"]]);
+  assert.equal(does({ questions: [{ question: "One?" }, { question: "Two?" }] }).title, "Ask you 2 questions");
+  assert.equal(wantsTo("ask_user", '{"question":"Go on?"}'), "ask you a question");
+  for (const odd of [{}, { questions: [] }, { questions: "?" }, { questions: [null] }, { questions: [{ question: "x", options: [{ label: "y" }] }] }]) assert.equal(does(odd), undefined, "anything else shows the call itself");
+  assert.equal(askedOf("ask_user", '{"question":"Go on?","in plain words":{"title":"Nothing"}}').does.title, "Ask you a question", "words the model sent don't stand in for ours");
 });

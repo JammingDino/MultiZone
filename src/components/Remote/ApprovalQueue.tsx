@@ -171,9 +171,9 @@ export function ApprovalQueue() {
             >
               <div className="min-w-[14rem] flex-1">
                 <div className={`text-[13px] font-semibold ${wantsTo(item.tool, item.arguments) ? "[overflow-wrap:anywhere]" : "truncate"}`}>{callName(item)}{wantsTo(item.tool, item.arguments) ? "" : where(item)}</div>
-                {wantsTo(item.tool, item.arguments) && <div className="text-xs text-[var(--color-text-muted)]">Asked{where(item) || " in this chat"}</div>}
+                {wantsTo(item.tool, item.arguments) && <div className="text-xs text-[var(--color-text-muted)]">Asked{where(item) || " in this chat"}{item.expiresInSecs !== null && <span className="whitespace-nowrap"> · {formatRemaining(item.expiresInSecs)}</span>}</div>}
                 <Asked item={item} />
-                <div className="mt-1 whitespace-nowrap text-xs text-[var(--color-text-muted)]">{formatRemaining(item.expiresInSecs)}</div>
+                {!wantsTo(item.tool, item.arguments) && <div className="mt-1 whitespace-nowrap text-xs text-[var(--color-text-muted)]">{formatRemaining(item.expiresInSecs)}</div>}
               </div>
               <Answer item={item} busy={answering === item.key} onAnswer={answer} />
             </div>

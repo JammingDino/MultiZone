@@ -834,6 +834,7 @@ input[type="color"]:hover { border-color: var(--color-accent); }
   background: var(--color-panel);
   font-weight: 600;
 }
+@media (pointer: coarse) { .mz-datatable th { padding-block: 0; } } /* its sort button is the height */
 
 .markdown :not(pre) > code {
   background: var(--color-panel);
@@ -2830,6 +2831,8 @@ html.backdrop:not(.glass) .mz-guest-page { background: color-mix(in srgb, var(--
 @media (pointer: coarse) {
   .mz-fold-acts button:not([role="switch"]) { display: inline-flex; min-width: 2.75rem; min-height: 2.75rem; align-items: center; justify-content: center; }
   .mz-fold-words > button { padding: 0 0.625rem; font-size: 0.8125rem; }
+  /* Two rows of actions line up under one another. */
+  @container mz-fold (max-width: 34rem) { .mz-fold-line > .mz-fold-words { display: grid; grid-template-columns: repeat(3, auto); justify-content: start; } .mz-fold-acts.mz-fold-words > button { justify-content: flex-start; padding: 0 0.5rem; white-space: nowrap; } }
 }
 /* ── end: settings rows ── */
 

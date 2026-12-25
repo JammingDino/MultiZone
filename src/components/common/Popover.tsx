@@ -82,7 +82,9 @@ export function placeMenu(
     side = side === "bottom" ? "top" : "bottom";
   }
   const room = side === "bottom" ? roomBelow : roomAbove;
-  const maxHeight = Math.max(MIN_HEIGHT, Math.min(size.height, room));
+  // A menu at a point (a right-click) too tall for either side slides over the point, whole, as the system's own menus do.
+  const over = anchor.height === 0 && size.height > room && size.height <= viewport.height - 2 * MARGIN;
+  const maxHeight = over ? size.height : Math.max(MIN_HEIGHT, Math.min(size.height, room));
   const top =
     side === "bottom"
       ? Math.min(anchor.bottom + OFFSET, viewport.height - MARGIN - maxHeight)

@@ -266,10 +266,10 @@ export function Sidebar() {
       ) : (
         <div className="mx-2 flex shrink-0 items-center gap-1.5">
           <div role="tablist" aria-label="What the sidebar lists" onKeyDown={tabKeys}
-            className="flex min-w-0 flex-1 gap-0.5 rounded-[9px] bg-[color-mix(in_srgb,var(--color-bg)_70%,var(--color-panel))] p-[3px]">
+            className="flex min-w-0 flex-1 gap-0.5 coarse:@max-[17rem]:gap-0 rounded-[9px] bg-[color-mix(in_srgb,var(--color-bg)_70%,var(--color-panel))] p-[3px]">
             {TABS.map((t) => (
               <button key={t} type="button" role="tab" aria-selected={t === tab} aria-controls="mz-side-list" tabIndex={t === tab ? 0 : -1} {...onPress(() => { letGo(); setTab(t); })}
-                className={`h-7 min-w-0 flex-auto truncate rounded-[7px] px-1 text-[0.8125rem] transition-colors coarse:h-[2.375rem] ${t === tab ? "bg-[var(--color-panel-hover)] font-semibold text-[var(--color-text)]" : "text-[var(--color-text-muted)] hover:text-[var(--color-text)]"}`}>
+                className={`h-7 min-w-0 flex-auto truncate rounded-[7px] px-1 text-[0.8125rem] transition-colors coarse:h-[2.375rem] coarse:@max-[17rem]:px-0 ${t === tab ? "bg-[var(--color-panel-hover)] font-semibold text-[var(--color-text)]" : "text-[var(--color-text-muted)] hover:text-[var(--color-text)]"}`}>
                 {TAB_NAMES[t]}
               </button>
             ))}

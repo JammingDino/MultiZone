@@ -12,7 +12,7 @@ export function PlainWords({ words, call, className = "" }: { words: AppWords; c
   useEffect(() => { if (open) all.current?.scrollIntoView({ block: "nearest" }); }, [open]);
   const shown = open || words.whole;
   return (
-    <div data-testid="plain-words" className="text-sm leading-relaxed [overflow-wrap:anywhere]">
+    <div data-testid="plain-words" className="text-sm leading-relaxed narrow:text-[0.8125rem] narrow:leading-snug [overflow-wrap:anywhere]">
       {words.line && <p>{words.line}</p>}
       {!words.whole && (
         <div className="mt-1.5 flex flex-wrap items-center gap-x-2 gap-y-1 text-xs">
