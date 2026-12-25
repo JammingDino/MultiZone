@@ -314,10 +314,10 @@ pub async fn join(db: &SqlitePool, link: &str, name: &str) -> AppResult<Value> {
     if name.is_empty() {
         return Err(AppError::Invalid("Give your name: the others see it beside your cursor.".into()));
     }
-    let key = once_key(&format!("{} {} {name}", l.base, l.code));
+    let once = once_key(&format!("{} {} {name}", l.base, l.code));
     let r = http()
         .post(format!("{}/api/guest/join", l.base))
-        .header(crate::api::ONCE_KEY, &key)
+        .header(crate::api::ONCE_KEY, &once)
         .json(&json!({ "code": l.code, "name": name }))
         .timeout(Duration::from_secs(10))
         .send()
@@ -330,7 +330,7 @@ pub async fn join(db: &SqlitePool, link: &str, name: &str) -> AppResult<Value> {
         Err(_) => Value::Null,
     };
     if !status.is_success() {
-        heard(&key);
+        heard(&once);
         return Err(host_error(&v, status));
     }
     let (Some(token), Some(guest_id)) = (v["token"].as_str(), v["guestId"].as_str()) else { return Err(host_error(&v, status)) };
@@ -340,7 +340,7 @@ pub async fn join(db: &SqlitePool, link: &str, name: &str) -> AppResult<Value> {
     let r = http().get(format!("{}/api/guest/board", l.base)).bearer_auth(token).timeout(Duration::from_secs(10)).send().await.map_err(|_| unreachable(&l.base))?;
     let status = r.status();
     let v2: Value = r.json().await.unwrap_or(Value::Null);
-    heard(&key); // not before: tried again after a board that never came, it is the same guest
+    heard(&once); // not before: tried again after a board that never came, it is the same guest
     if !status.is_success() {
         return Err(host_error(&v2, status));
     }

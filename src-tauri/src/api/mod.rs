@@ -405,7 +405,11 @@ async fn same_as_before(req: axum::extract::Request, next: Next) -> Response {
     let Ok(bytes) = axum::body::to_bytes(body, usize::MAX).await else {
         return StatusCode::INTERNAL_SERVER_ERROR.into_response();
     };
-    let tag: axum::http::HeaderValue = format!("\"{:x}\"", Sha256::digest(&bytes)).parse().expect("hex in quotes");
+    let large = bytes.len() > 1 << 20;
+    let mark = move || (axum::http::HeaderValue::from_str(&format!("\"{:x}\"", Sha256::digest(&bytes))).expect("hex in quotes"), bytes);
+    // A full board's 10 MB takes 18 ms on a Mac, and every other request and stream waited for it.
+    let marked = if large { tokio::task::spawn_blocking(mark).await } else { Ok(mark()) };
+    let Ok((tag, bytes)) = marked else { return StatusCode::INTERNAL_SERVER_ERROR.into_response() };
     let same = has.as_ref() == Some(&tag);
     parts.headers.insert(ETAG, tag);
     // The page keeps the last answers in memory; a browser given a tag would write them, chats too, to the phone's disk.
@@ -2396,6 +2400,31 @@ mod open_route_tests {
             assert_eq!((a.status(), &a.headers()["content-type"]), (b.status(), &b.headers()["content-type"]));
         }
         assert_eq!(MADE.load(SeqCst), 2, "one copy, one turn");
+    }
+
+    #[tokio::test]
+    async fn a_large_answer_is_marked_while_others_are_served() {
+        let big = json!("x".repeat(8 << 20));
+        let app = Router::new().route("/big", get(move || async move { Json(big) })).layer(middleware::from_fn(same_as_before));
+        // One thread for everything here: what is worked out on it holds up the other.
+        let served = std::sync::atomic::AtomicUsize::new(0);
+        let answer = tokio::select! {
+            biased;
+            r = app.oneshot(Request::get("/big").body(Body::empty()).unwrap()) => r.unwrap(),
+            _ = async { loop { served.fetch_add(1, std::sync::atomic::Ordering::SeqCst); tokio::task::yield_now().await; } } => unreachable!(),
+        };
+        assert!(answer.headers().contains_key("etag"));
+        assert!(served.into_inner() > 0, "nothing else ran until it was done");
+    }
+
+    /// Pairing and a guest's join and message stand behind `once`, like every change of the app's own. Read from
+    /// the source: the router itself needs a running app.
+    #[test]
+    fn what_makes_a_device_a_guest_or_a_message_is_made_once() {
+        let source = include_str!("mod.rs").split("mod open_route_tests").next().unwrap();
+        for (route, times) in [("made_once(post(h::pair))", 1), ("made_once(post(crate::remote::share::say))", 1), ("made_once(post(crate::remote::share::join_route)", 2)] {
+            assert_eq!(source.matches(route).count(), times, "{route}");
+        }
     }
 
     /// What a guest reads over the public address carries the headers it does over the network. Read from the source: the router
