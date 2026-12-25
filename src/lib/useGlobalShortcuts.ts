@@ -6,7 +6,7 @@ import { backToComposer, isTyping, shortcutFires } from "@/lib/keyboard";
 import { layerOpen } from "@/lib/useDismissOnEscape";
 import { newBoard } from "@/components/Sidebar/BoardList";
 import { reportError } from "@/lib/reportError";
-import { boardOf, chatOf, focusedGroup } from "@/lib/tabLayout";
+import { boardOf, chatOf, focusedGroup, HOME_TAB } from "@/lib/tabLayout";
 
 /** Does this event match the shortcut's modifier + key combination? */
 function matches(e: KeyboardEvent, s: GlobalShortcut): boolean {
@@ -127,12 +127,14 @@ export function useGlobalShortcuts() {
         }
       }
       // A chat or board just picked with the mouse leaves the focus on its row or tab: typing goes to that chat's box
-      // (T203), a board's letters to the board (T229).
+      // (T203), a board's letters to the board (T229). So does a tab closed or a zone picked, which leave it on the page or
+      // on a button (T337): a letter does nothing there.
+      const at = e.target as Element, loose = at === document.body || at.matches?.('[data-row], [data-trellis-part="tab"]');
       if (e.key.length === 1 && e.key !== " " && !e.metaKey && !e.ctrlKey && !e.altKey && !e.defaultPrevented && !layerOpen()
-        && (e.target as Element).matches?.('[data-row], [data-trellis-part="tab"]')) {
-        const front = focusedGroup(useApp.getState().tabLayout).active, id = boardOf(front);
+        && (loose || at.matches?.("button"))) {
+        const front = focusedGroup(useApp.getState().tabLayout).active, id = loose && boardOf(front);
         // The key itself is left alone, so it lands in the box that now has the focus.
-        if (chatOf(front)) useApp.getState().focusComposer();
+        if (chatOf(front) || front === HOME_TAB) useApp.getState().focusComposer();
         const board = id && document.querySelector<HTMLElement>(`[data-board-tab="${id}"]`);
         if (board) { // the board hears keys on itself, and this one is already on its way to the row: send it again
           e.preventDefault();

@@ -25,3 +25,15 @@ test("a chat looked for in vain or late doesn't take the front from one opened m
   const again = setActiveChat("slow"); there(); await again;
   assert.deepEqual(opened, ["slow"]);
 });
+
+test("deleting a zone reads its chats again, or their message box stays off for a zone that is gone (T337)", async () => {
+  const at = src.indexOf("async refreshZones() {"), code = src.slice(at, src.indexOf("// One-time cleanup", at));
+  const { refreshZones } = new Function("api", "set", "get", `return ${stripTypeScriptTypes(`({ ${code} } })`)}`)(
+    { listZones: async () => [{ id: "z1", chatId: null }] }, () => {}, () => state);
+  let read = 0, state = { chats: [{ id: "a", zoneId: "z1" }, { id: "b", zoneId: null }], refreshChats: async () => { read++; } };
+  await refreshZones();
+  assert.equal(read, 0, "nothing to put right");
+  state.chats.push({ id: "c", zoneId: "gone" });
+  await refreshZones();
+  assert.equal(read, 1);
+});

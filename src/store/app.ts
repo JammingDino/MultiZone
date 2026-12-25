@@ -1720,6 +1720,8 @@ export const useApp = create<AppStore>()(batchable((set, get) => ({
       chatOnlyZones: every.filter((z) => z.chatId),
       chatZonesByChat: Object.fromEntries(Object.entries(s.chatZonesByChat).map(([id, zs]) => [id, zs.every((z) => there.has(z.zoneId)) ? zs : zs.filter((z) => there.has(z.zoneId))])),
     }));
+    // And the chats it answered: they go on with no zone, where the old id would keep their message box off.
+    if (get().chats.some((c) => c.zoneId && !there.has(c.zoneId))) await get().refreshChats();
 
     // One-time cleanup: the retired `web_search` tool kept its provider and key
     // in each zone's `tool_config`. Nothing reads that block any more (the tool
